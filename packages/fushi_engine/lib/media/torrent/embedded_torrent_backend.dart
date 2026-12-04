@@ -354,14 +354,23 @@ class EmbeddedTorrentBackend implements TorrentBackend {
     }
   }
 
+  /// session 已关 / native 读取失败按 [TorrentBackend.listTorrents] 的契约抛
+  /// [TorrentBackendUnreachable]，不折叠成空列表（[EmbeddedTorrentSession.tryListTorrents]）。
   @override
   Future<List<TorrentSnapshot>> listTorrents({
     String? category,
     Set<String>? hashes,
   }) async {
+    final List<FtTorrentStatus>? listed = _session.tryListTorrents();
+    if (listed == null) {
+      throw TorrentBackendUnreachable(
+        _session.isClosed
+            ? 'the torrent session is closed'
+            : 'the torrent session could not list its torrents',
+      );
+    }
     _applyPendingFirstLast();
-    return _session
-        .listTorrents()
+    return listed
         .where(
           (FtTorrentStatus t) =>
               torrentHashSelected(hashes, t.id) &&

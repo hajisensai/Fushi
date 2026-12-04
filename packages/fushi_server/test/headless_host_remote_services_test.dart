@@ -193,7 +193,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: uid,
-          videoPath: video.path,
+          videoPath: rootRegistry.toStored(video.path),
         ),
       );
     }

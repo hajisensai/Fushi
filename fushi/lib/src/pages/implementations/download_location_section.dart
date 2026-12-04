@@ -141,8 +141,8 @@ class _DownloadLocationSectionState
             t.download_location_move_failed_nested,
           DownloadRootMoveFailure.copyFailed =>
             t.download_location_move_failed_copy(reason: detail),
-          DownloadRootMoveFailure.databaseFailed =>
-            t.download_location_move_failed_db(reason: detail),
+          DownloadRootMoveFailure.commitFailed =>
+            t.download_location_move_failed_commit(reason: detail),
         },
         severity: ToastSeverity.error,
       );

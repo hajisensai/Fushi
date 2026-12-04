@@ -89,7 +89,11 @@ void main() {
         child: TranslationProvider(
           child: MaterialApp(
             theme: ThemeData.light(useMaterial3: true),
-            home: VideoRemotePage(repository: repository, peer: peer),
+            home: VideoRemotePage(
+              repository: repository,
+              peer: peer,
+              hostKey: peer.hostId ?? '',
+            ),
           ),
         ),
       ),

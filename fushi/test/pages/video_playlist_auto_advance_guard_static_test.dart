@@ -7,11 +7,7 @@ void main() {
   final String pageSource = readVideoFushiSource();
 
   test('_applyLoad binds completed callback before controller.load', () {
-    final String fn = _functionSource(
-      pageSource,
-      '  Future<void> _applyLoad({',
-      '  /// 位置持久化',
-    );
+    final String fn = methodBody(pageSource, '  Future<void> _applyLoad({');
     final int bindAt = fn.indexOf(
       'controller.setOnCompleted(_handlePlaybackCompleted);',
     );
@@ -193,11 +189,7 @@ void main() {
       pageSource,
       '  Future<void> _loadSingle(',
     );
-    final String loadFn = _functionSource(
-      pageSource,
-      '  Future<void> _applyLoad({',
-      '  /// 位置持久化',
-    );
+    final String loadFn = methodBody(pageSource, '  Future<void> _applyLoad({');
 
     expect(loadSingleFn, contains('EpisodeStartIntent.initialOpen'));
     expect(

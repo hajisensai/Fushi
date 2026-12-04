@@ -9,7 +9,7 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, MangaOnlineSourceRow, VideoBookRow;
+    show FushiDatabase, MangaOnlineSourceRow, VideoBookRow, rootRegistry;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -29,8 +29,12 @@ Map<String, String?> animeSourceStreamingNames(
   };
   return <String, String?>{
     for (final VideoBookRow member in members)
-      if (isAnimeSourceVideoPath(member.videoPath))
-        member.bookUid: switch (parseAnimeSourceVideoPath(member.videoPath)) {
+      if (isAnimeSourceVideoPath(
+        rootRegistry.tryResolveNullable(member.videoPath),
+      ))
+        member.bookUid: switch (parseAnimeSourceVideoPath(
+          rootRegistry.tryResolveNullable(member.videoPath),
+        )) {
           (:final String extensionPackage, :final String sourceId) =>
             nameByRef['$extensionPackage/$sourceId'],
           null => null,
@@ -43,7 +47,10 @@ Future<Map<String, String?>> loadAnimeSourceStreamingNames(
   FushiDatabase database,
   List<VideoBookRow> members,
 ) async {
-  if (!members.any((VideoBookRow m) => isAnimeSourceVideoPath(m.videoPath))) {
+  if (!members.any(
+    (VideoBookRow m) =>
+        isAnimeSourceVideoPath(rootRegistry.tryResolveNullable(m.videoPath)),
+  )) {
     return const <String, String?>{};
   }
   final List<MangaOnlineSourceRow> sources = await database

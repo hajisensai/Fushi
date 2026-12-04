@@ -105,6 +105,7 @@ import 'package:fushi_engine/tts/render/tts_cast.dart' show kTtsNarrator;
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
+import 'package:fushi_engine/tts/tts_resume_store.dart';
 import 'package:fushi/src/media/audiobook/audiobook_speed_slider.dart'
     show AudiobookSpeedSlider;
 import 'package:fushi/src/media/audiobook/lyrics_cue_window_slide.dart';
@@ -1728,8 +1729,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 读配对 SrtBook 的封面列；书没配字幕书行时保持 null。
   Future<void> _loadPairedSrtCover(FushiDatabase db) async {
     try {
-      final SrtBookRow? row = await db.getSrtBookByBookKey(widget.bookKey);
-      final String? cover = row?.coverPath;
+      final AudiobookSessionRecord? record = await AudiobookRepository(
+        db,
+      ).resolveReaderBook(widget.bookKey);
+      final String? cover = record?.srtBook?.coverPath;
       if (!mounted || cover == _pairedSrtCoverPath) return;
       setState(() => _pairedSrtCoverPath = cover);
     } catch (e, stack) {
@@ -3428,7 +3431,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // Locate the book on disk by its stored extract_dir column (the on-disk
     // folder name may still be a legacy int id; the column is the truth).
     final EpubBookRow? bookRow = await db.getEpubBook(widget.bookKey);
-    final String extractDir = bookRow?.extractDir ?? '';
+    final String extractDir = rootRegistry.localPathOrEmpty(
+      bookRow?.extractDir,
+    );
     final bool exists = await EpubStorage.bookDirExists(extractDir);
     return _BookLocateResult(
       bookRow: bookRow,

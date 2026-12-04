@@ -456,7 +456,8 @@ Map<String, Object?> videoDownloadJobSubtitleToWire(
   if (row.season != null) 'season': row.season,
   if (row.episode != null) 'episode': row.episode,
   if (row.originalFileName != null) 'originalFileName': row.originalFileName,
-  if (row.finalPath != null) 'finalPath': row.finalPath,
+  if (row.finalPath != null)
+    'finalPath': rootRegistry.tryResolveNullable(row.finalPath),
   if (row.error != null) 'error': row.error,
   'createdAt': row.createdAt,
   'updatedAt': row.updatedAt,

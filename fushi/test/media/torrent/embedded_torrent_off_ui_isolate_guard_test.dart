@@ -25,6 +25,9 @@ const Set<String> _allowedHostStatics = <String>{
   'probeAvailable',
   'probeCapabilities',
   'lastProbeFailure',
+  // 编译期常量（维护时钟周期的单一来源），读它不碰 DLL / session；服务端的下载宿主拿它
+  // 当默认值，交给工作 isolate 打拍。
+  'maintenanceInterval',
 };
 
 final RegExp _forbiddenTypes = RegExp(

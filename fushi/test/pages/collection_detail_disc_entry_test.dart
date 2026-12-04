@@ -28,6 +28,8 @@ import 'package:path/path.dart' as p;
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
 late MemoryHost _testHost;
@@ -69,10 +71,14 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(uid),
-        videoPath: Value(path),
-        lastPlayedAt: Value(playedAt),
-        lastPositionMs: Value(positionMs),
+        videoPath: Value(rootRegistry.toStored(path)),
       ),
+    );
+    await seedVideoProgress(
+      db,
+      uid,
+      positionMs: positionMs,
+      playedAt: playedAt,
     );
     await db.addToCollection(collectionId, MediaKind.video, uid);
   }

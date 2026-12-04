@@ -407,7 +407,7 @@ void main() {
           bookKey: 'MyBook',
           title: 'MyBook',
           epubPath: '/fake/mybook.epub',
-          extractDir: '/fake/extract',
+          extractDir: rootRegistry.toStored('/fake/extract'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1,
@@ -420,19 +420,23 @@ void main() {
       await srcDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: srcKey,
-          audioRoot: Value(srcAudioRoot.path),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
+          audioRoot: Value(rootRegistry.toStored(srcAudioRoot.path)),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
           alignmentFormat: 'srt',
-          alignmentPath: align.path,
+          alignmentPath: rootRegistry.toStored(align.path),
         ),
       );
       await srcDb.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'srt-$srcKey',
+          uid: 'srtbook_epub_$srcKey',
           title: 'MyBook',
-          audioRoot: Value(srcAudioRoot.path),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
-          srtPath: align.path,
+          audioRoot: Value(rootRegistry.toStored(srcAudioRoot.path)),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
+          srtPath: rootRegistry.toStored(align.path),
           importedAt: 1,
           bookKey: Value(srcKey),
         ),
@@ -464,7 +468,7 @@ void main() {
           bookKey: 'MyBook',
           title: 'MyBook',
           epubPath: '/fake/mybook.epub',
-          extractDir: '/fake/extract2',
+          extractDir: rootRegistry.toStored('/fake/extract2'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 2,
@@ -901,7 +905,7 @@ void main() {
           bookKey: title,
           title: title,
           epubPath: '/fake/$title.epub',
-          extractDir: '/fake/$title',
+          extractDir: rootRegistry.toStored('/fake/$title'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1,
@@ -922,19 +926,23 @@ void main() {
       await db.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: key,
-          audioRoot: Value(audioRoot.path),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
+          audioRoot: Value(rootRegistry.toStored(audioRoot.path)),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
           alignmentFormat: 'srt',
-          alignmentPath: align.path,
+          alignmentPath: rootRegistry.toStored(align.path),
         ),
       );
       await db.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'srt-$key',
+          uid: 'srtbook_epub_$key',
           title: key,
-          audioRoot: Value(audioRoot.path),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
-          srtPath: align.path,
+          audioRoot: Value(rootRegistry.toStored(audioRoot.path)),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
+          srtPath: rootRegistry.toStored(align.path),
           importedAt: 1,
           bookKey: Value(key),
         ),
@@ -1135,7 +1143,9 @@ void main() {
             bookKey: title,
             title: title,
             epubPath: 'manga.json',
-            extractDir: '${work.path}/fushi_books/$title',
+            extractDir: rootRegistry.toStored(
+              '${work.path}/fushi_books/$title',
+            ),
             chapterCount: 1,
             chaptersJson: '[]',
             importedAt: 1,
@@ -1156,13 +1166,11 @@ void main() {
       }
 
       final EpubBookRow before = (await db.getEpubBook(missingTitle))!;
-      await db.upsertReaderPosition(
-        ReaderPositionsCompanion(
-          bookUid: Value(before.uid),
-          sectionIndex: const Value(0),
-          normCharOffset: const Value(9),
-          updatedAt: const Value(100),
-        ),
+      // 漫画卷的进度在本地卷那一章的状态上（设计 §3.9）。
+      await db.saveMangaChapterState(
+        bookUid: before.uid,
+        chapterKey: kLocalVolumeChapterKey,
+        lastPage: 9,
       );
 
       final SyncRunReport report = await _orchestrator(
@@ -1179,16 +1187,23 @@ void main() {
         'root/$missingTitle/$missingTitle.manga.zip',
       ]);
       expect(
-        await File('${before.extractDir}/pages/1.jpg').readAsBytes(),
+        await File(
+          '${rootRegistry.resolve(before.extractDir!)}/pages/1.jpg',
+        ).readAsBytes(),
         page,
       );
       final EpubBookRow after = (await db.getEpubBook(missingTitle))!;
       expect(after.uid, before.uid);
       expect(after.extractDir, before.extractDir);
-      expect((await db.getReaderPosition(before.uid))?.normCharOffset, 9);
+      expect((await db.getBookPosition(before.uid))?.sectionIndex, 9);
       expect(await db.getEpubBook(remoteOnlyTitle), isNull);
       final EpubBookRow ambiguous = (await db.getEpubBook(ambiguousTitle))!;
-      expect(await Directory(ambiguous.extractDir).exists(), isFalse);
+      expect(
+        await Directory(
+          rootRegistry.localPathOrEmpty(ambiguous.extractDir),
+        ).exists(),
+        isFalse,
+      );
     });
   }
 

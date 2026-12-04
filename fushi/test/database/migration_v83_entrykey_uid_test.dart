@@ -38,6 +38,7 @@ void main() {
   /// bookKey 键形。user_version=82 → 只走 from<83 步。
   Future<FushiDatabase> openV82Db() async {
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 83),
       NativeDatabase.memory(
         setup: (rawDb) {
           rawDb.execute('PRAGMA foreign_keys = OFF');

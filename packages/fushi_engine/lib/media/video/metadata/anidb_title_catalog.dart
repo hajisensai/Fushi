@@ -32,6 +32,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 typedef AniDbCatalogNow = DateTime Function();
 
@@ -373,7 +374,7 @@ class AniDbTitleCatalog {
     final TransferableTypedData transferable = TransferableTypedData.fromList(
       <Uint8List>[body],
     );
-    final _ParsedPayload payload = await Isolate.run(
+    final _ParsedPayload payload = await runIsolateWithRoots(
       () => _parseTitleCatalogBytes(transferable),
       debugName: 'anidb-title-catalog',
     );
@@ -389,7 +390,7 @@ class AniDbTitleCatalog {
     }
     // 文件在后台 isolate 里流式读取，UI isolate 不加载整份缓存。
     final String path = cacheFile.path;
-    final _ParsedPayload payload = await Isolate.run(
+    final _ParsedPayload payload = await runIsolateWithRoots(
       () => _parseTitleCatalogFile(path),
       debugName: 'anidb-title-catalog',
     );

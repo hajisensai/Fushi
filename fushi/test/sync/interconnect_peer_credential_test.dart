@@ -124,10 +124,11 @@ void main() {
         ),
       ]);
 
-      await repo.clearFushiClientUrlTokens();
+      await repo.overrideFushiClientToken('pasted');
 
       final List<FushiClientUrl> urls = await repo.getFushiClientUrls();
       expect(urls.map((FushiClientUrl u) => u.token), everyElement(isNull));
+      expect(await repo.getFushiClientToken(), 'pasted');
       // 清的只是凭据，地址身份（指纹/展示名/启用位）一个都不能掉。
       expect(urls[1].fingerprintSha256, 'aa:bb');
       expect(urls[1].deviceName, 'B');

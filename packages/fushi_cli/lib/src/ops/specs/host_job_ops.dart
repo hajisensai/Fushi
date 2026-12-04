@@ -14,9 +14,10 @@
 /// [HostJobOps.resultNamed]）。
 library;
 
-import '../../ctl_routes.dart' show CtlCall, CtlPathStyle, CtlRoute;
-import '../fushi_op.dart';
-import '../op_spec.dart';
+import 'package:fushi_cli/src/ctl_routes.dart'
+    show CtlCall, CtlPathStyle, CtlRoute;
+import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
 
 /// 任务能力的 JSON 操作种类（每个挂载面各一条 [OpSpec]，没挂的为 null）。
 enum HostJobOpKind {

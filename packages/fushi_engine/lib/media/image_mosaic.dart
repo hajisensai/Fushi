@@ -8,7 +8,6 @@
 /// 坐标一律是相对**未裁切原图**的 0..1 归一化矩形（[MiningMosaicRegion]）。
 library;
 
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -16,7 +15,8 @@ import 'package:fushi_anki/fushi_anki_core.dart' show MiningMosaicRegion;
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:image/image.dart' as img;
-import 'package:fushi_core/fushi_core.dart' show ContractError;
+import 'package:fushi_core/fushi_core.dart'
+    show ContractError, runIsolateWithRoots;
 
 /// 马赛克块边长占图像长边的比例：长边 1920 → 40px 一块，糊到看不出细节，又能看出
 /// 大致色块（不至于像一块纯色贴纸）。
@@ -168,7 +168,7 @@ Future<MosaicEncodedImage?> mosaicEncodedImageAsync(
   int jpegQuality = 92,
 }) {
   final List<MiningMosaicRegion> frozen = List<MiningMosaicRegion>.of(regions);
-  return Isolate.run<MosaicEncodedImage?>(
+  return runIsolateWithRoots<MosaicEncodedImage?>(
     () => mosaicEncodedImage(bytes, frozen, jpegQuality: jpegQuality),
   );
 }

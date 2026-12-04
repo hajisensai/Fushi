@@ -120,7 +120,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'p4_v1',
           title: '视频显示名',
-          videoPath: '/tmp/p4.mp4',
+          videoPath: rootRegistry.toStored('/tmp/p4.mp4'),
         ),
       );
       final VideoBookRow row = (await db.getVideoBookByBookUid('p4_v1'))!;

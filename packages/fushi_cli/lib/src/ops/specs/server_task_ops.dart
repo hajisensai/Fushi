@@ -7,7 +7,7 @@
 /// 404（任务视为已结束）。
 library;
 
-import '../../ctl_routes.dart' show CtlPathStyle;
+import 'package:fushi_cli/src/ctl_routes.dart' show CtlPathStyle;
 import 'package:fushi_cli/src/ops/fushi_op.dart';
 import 'package:fushi_cli/src/ops/op_spec.dart';
 

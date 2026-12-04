@@ -2160,7 +2160,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     MediaCollectionRow collection,
   ) {
     final List<String?> candidates = <String?>[
-      collection.coverPath,
+      rootRegistry.tryResolveNullable(collection.coverPath),
       for (final CollectionOrderingItem<GalgameEntry> it in group.items)
         it.payload.coverPath,
     ];
@@ -2223,7 +2223,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
       for (final CollectionOrderingItem<GalgameEntry> it in group.items)
         it.payload,
     ];
-    final String? own = collection.coverPath;
+    final String? own = rootRegistry.tryResolveNullable(collection.coverPath);
     final bool hasOwnCover =
         own != null && own.isNotEmpty && File(own).existsSync();
     // NSFW 逐张判定（拍板台 w04vrhUAaX）：合集自设封面按合集，成员封面按成员
@@ -2445,9 +2445,8 @@ List<DiscoveryDownloadTask> pendingGameDownloads(
 /// 不是**存**出来的：下载完成走既有的入库路径落成真条目；失败的留在块里标「下载
 /// 失败」（在下载页重试 / 清除），取消的自然消失。
 ///
-/// 只覆盖发现页的 HTTP 直链队列（shinnku / AList）——torrent 通道的游戏计划落 JSON
-/// 文件、无变更通知，且 `AnimeDownloadPlan.coverUrl` 对游戏恒为 null，没有可占位的
-/// 名称+封面。见本条 bug 档的备注。
+/// 只覆盖发现页的 HTTP 直链队列（shinnku / AList）——torrent 通道的游戏任务在下载
+/// 管线表里（`discovery-game`），手动磁力没有可占位的名称+封面。见本条 bug 档的备注。
 ///
 /// 库页下载块逐项列的任务：游戏域里还在队列中（排队 / 下载中 / 等待重试）的，
 /// 加上**失败**的——失败是用户得知道的真实状态（重试 / 清除在下载页）；已完成
@@ -2839,7 +2838,9 @@ class GameItemScrapeArt {
       final List<ItemImageRow> rows =
           (await db.getItemImagesOfKind(kind))
               .where(
-                (ItemImageRow r) => r.mediaType == game && r.path.isNotEmpty,
+                (ItemImageRow r) =>
+                    r.mediaType == game &&
+                    rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
               )
               .toList()
             ..sort(
@@ -2849,7 +2850,9 @@ class GameItemScrapeArt {
       final Map<String, String> out = <String, String>{};
       for (final ItemImageRow row in rows) {
         if (out.containsKey(row.entryKey)) continue;
-        if (await File(row.path).exists()) out[row.entryKey] = row.path;
+        if (await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
+          out[row.entryKey] = rootRegistry.localPathOrEmpty(row.path);
+        }
       }
       return out;
     }
@@ -2897,7 +2900,8 @@ Future<Map<int, String>> _firstExistingGameCollectionImages(
       (await db.getMediaImagesOfKind(kind))
           .where(
             (MediaImageRow r) =>
-                collectionIds.contains(r.collectionId) && r.path.isNotEmpty,
+                collectionIds.contains(r.collectionId) &&
+                rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
           )
           .toList()
         ..sort(
@@ -2908,7 +2912,9 @@ Future<Map<int, String>> _firstExistingGameCollectionImages(
   for (final MediaImageRow row in rows) {
     final int cid = row.collectionId!;
     if (out.containsKey(cid)) continue;
-    if (await File(row.path).exists()) out[cid] = row.path;
+    if (await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
+      out[cid] = rootRegistry.localPathOrEmpty(row.path);
+    }
   }
   return out;
 }

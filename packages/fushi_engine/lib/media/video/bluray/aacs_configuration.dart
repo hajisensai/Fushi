@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;
-import 'dart:isolate' show Isolate;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -13,6 +12,7 @@ import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// libaacs 约定的系统配置目录名（`%APPDATA%/aacs`、`~/.config/aacs`…）：用户自己放
 /// 密钥库的地方，不归 app 管；与 app 的副本区域 [EngineStorageArea.aacs] 只是同名。
@@ -234,7 +234,7 @@ final RegExp _keyDbEntry = RegExp(
 /// [Isolate.run] 原样抛回调用方。
 Future<Uint8List?> _scanKeyDb(io.File file, String discId) {
   final String path = file.path;
-  return Isolate.run(() => _scanKeyDbSync(path, discId));
+  return runIsolateWithRoots(() => _scanKeyDbSync(path, discId));
 }
 
 Uint8List? _scanKeyDbSync(String path, String discId) {

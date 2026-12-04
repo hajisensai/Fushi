@@ -1,6 +1,6 @@
 /// 有声漫画导出包的读写底层：错误类型、取消令牌、在独立 isolate 里流式写包 / 解包。
 ///
-/// 写包与解包都在 `runIsolateJob` 起的工作 isolate 里跑（几百 MB 的页图与音频不能占住
+/// 写包与解包都在 `runIsolateJobWithRoots` 起的工作 isolate 里跑（几百 MB 的页图与音频不能占住
 /// UI isolate），进度按字节经 [SendPort] 回传；取消 = 直接杀掉工作 isolate，再由调用方
 /// 删掉半成品（写包写的是 `<目标>.part`，解包解在调用方独占的暂存目录里）。zip 条目
 /// 一律流式（`native_zip.dart`：原生 zlib / CRC，任何时刻只有一个读块在内存里）。
@@ -15,7 +15,8 @@ import 'dart:typed_data';
 import 'package:archive/archive_io.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
-import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show runIsolateJobWithRoots, runIsolateWithRoots;
 
 /// 导出 / 导入失败。[code] 稳定（路由的错误码、界面文案都按它分），[details] 是逐条
 /// 说明（缺失的文件、出错的卷）。
@@ -132,7 +133,7 @@ Future<void> extractMangaAudioPackageZip({
 
 /// 包里所有文件条目的解压后总字节（读中央目录，不解压）。
 Future<int> mangaAudioPackageUncompressedBytes(String zipPath) =>
-    Isolate.run(() {
+    runIsolateWithRoots(() {
       final InputFileStream input = InputFileStream(zipPath);
       try {
         int total = 0;
@@ -150,7 +151,7 @@ Future<int> mangaAudioPackageUncompressedBytes(String zipPath) =>
 Future<MangaAudioPackageManifest> readMangaAudioPackageManifest(
   String zipPath,
 ) async {
-  final String? text = await Isolate.run(() {
+  final String? text = await runIsolateWithRoots(() {
     final InputFileStream input;
     try {
       input = InputFileStream(zipPath);
@@ -184,7 +185,7 @@ Future<MangaAudioPackageManifest> readMangaAudioPackageManifest(
 // 工作 isolate
 // ─────────────────────────────────────────────────────────────────────────
 
-/// 起一个工作 isolate 跑 [entry]（[runIsolateJob]：进度、结果与原错误对象经共享回信信封），
+/// 起一个工作 isolate 跑 [entry]（[runIsolateJobWithRoots]：带根，进度、结果与原错误对象经共享回信信封），
 /// 转发进度字节、等它结束。取消时杀掉 isolate 并抛 [MangaAudioPackageCancelled]。
 ///
 /// 工作端的业务失败（`Exception`：读写文件、坏 zip）换成 [MangaAudioPackageException]
@@ -202,7 +203,7 @@ Future<void> _runWorker<A>(
     if (!abort.isCompleted) abort.complete(const MangaAudioPackageCancelled());
   });
   try {
-    await runIsolateJob<A, void>(
+    await runIsolateJobWithRoots<A, void>(
       entry,
       argument,
       onProgress: (Object? bytes) => onBytes?.call(bytes! as int),

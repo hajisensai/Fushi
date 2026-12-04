@@ -49,7 +49,7 @@ MusicTracksCompanion _track(
   int bitDepth = 24,
 }) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: '/m/$uid.flac',
+  path: rootRegistry.toStored('/m/$uid.flac'),
   title: 'Song $uid',
   albumUid: Value<String?>(album),
   artistCredit: const Value<String?>('Singer'),
@@ -539,7 +539,7 @@ void main() {
         tracks: <MusicTracksCompanion>[
           MusicTracksCompanion.insert(
             trackUid: 'drama',
-            path: '/m/drama.flac',
+            path: rootRegistry.toStored('/m/drama.flac'),
             title: 'Drama 1',
             durationMs: const Value<int?>(40 * 60000),
             fileMtimeAt: 1,
@@ -706,10 +706,12 @@ void main() {
       final List<MusicTrackRow> tracks = <MusicTrackRow>[
         for (final MusicTrackRow r in snap.tracksOfAlbum(album.albumUid))
           r.copyWith(
-            path: localFiles
-                ? '${Directory.systemTemp.path}${Platform.pathSeparator}'
-                      '${r.trackUid}.flac'
-                : 'https://example.invalid/${r.trackUid}.flac',
+            path: rootRegistry.toStored(
+              localFiles
+                  ? '${Directory.systemTemp.path}${Platform.pathSeparator}'
+                        '${r.trackUid}.flac'
+                  : 'https://example.invalid/${r.trackUid}.flac',
+            ),
           ),
       ];
       await _pump(tester, app, MusicAlbumPage(album: album, tracks: tracks));

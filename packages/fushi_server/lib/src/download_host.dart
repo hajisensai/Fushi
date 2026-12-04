@@ -1,10 +1,10 @@
 /// 服务端的代下载：用引擎的 `VideoDownloadPipelineService` + 内置 libtorrent 引擎
 /// 或外接 qBittorrent。
 ///
-/// 与 app 的 `AppModel.startAnimeDownloadService` 同一条管线、同一张
+/// 与 app 的 `AppModel.startDownloadCenter` 同一条管线、同一张
 /// `video_download_jobs` 表；区别只在装配：后端按 `torrent.engine` 三态解析
 /// （auto：找得到 libfushi_torrent_ffi 就内置，否则配了 qBittorrent 就外接）、
-/// 目标视频源固定为 `<documents>/downloads`（首次启动自动建 media_sources 行）。
+/// 目标视频源固定为 `<documents>/anime_downloads/content`（首次启动自动建 media_sources 行）。
 ///
 /// 非视频域（小说 / 漫画 / 有声书）下载完整包交给引擎的发现导入执行器按域入库
 /// （见 `discovery_import_host.dart`）；游戏与小说包里的 PDF 服务端接不了，能力位
@@ -21,9 +21,9 @@ import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/bt_site_providers.dart';
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
-import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_slot.dart';
+import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart'
     show
         EmbeddedTorrentHostFactory,
@@ -77,7 +77,7 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
     required this.scrape,
     this.backendOverride,
     this.pollInterval = const Duration(seconds: 5),
-    this.maintenanceInterval = const Duration(seconds: 20),
+    this.maintenanceInterval = EmbeddedTorrentHost.maintenanceInterval,
     String Function()? subtitleLanguage,
     VideoSubtitleRegistry Function()? subtitleRegistryFactory,
     List<String> Function()? peerTorrentRoots,
@@ -185,8 +185,7 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
     return null;
   }
 
-  Directory get downloadRoot =>
-      paths.hostArea(HostSubsystemArea.downloadSaveRoot);
+  Directory get downloadRoot => paths.downloads;
 
   /// 已配对设备借本机引擎下载时登记的种子（`/api/torrent-engine`）。内置引擎的
   /// resume 保留集合 = 本机任务行 ∪ 这些租约，否则重启剪枝会删掉远程任务。
@@ -325,7 +324,7 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
   VideoDownloadPipelineService? get pipeline => _pipeline;
   VideoResourceRegistry? get registry => _registry;
 
-  /// `<documents>/downloads` 的托管来源行；[start] 没起管线时 null。
+  /// 下载落盘根 `<documents>/anime_downloads/content` 的托管来源行；[start] 没起管线时 null。
   Future<MediaSourceRow?> downloadSource() async {
     final int? id = _sourceId;
     return id == null ? null : db.getMediaSourceById(id);
@@ -498,9 +497,7 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
     subtitleAligner: serverSubtitleAligner(prefs),
     // 非视频域：整包按域入库（书 / 漫画 / 有声书），见 discovery_import_host.dart。
     discoveryImporter: serverDiscoveryImporter(db),
-    manualTorrentDirectory: paths.area(
-      kServerHostAreas[HostSubsystemArea.manualTorrents],
-    ),
+    manualTorrentDirectory: paths.area(EngineStorageArea.manualTorrents),
     // 目标来源失效的任务重试时改绑到服务端自己的下载来源（BUG-2755）。
     defaultTargetSourceId: () async => _sourceId,
     pipelineHooks: VideoDownloadPipelineHooks(
@@ -734,7 +731,8 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
     }
   }
 
-  /// `<documents>/downloads` 的托管视频源行（管线 organize/import 要靠它落库）。
+  /// 下载落盘根 `<documents>/anime_downloads/content`（[downloadRoot]）的托管视频源行（管线
+  /// organize/import 要靠它落库）。
   Future<int> _ensureDownloadSource() async {
     final String root = p.normalize(downloadRoot.absolute.path);
     for (final MediaSourceRow row in await db.getMediaSourcesByKind('video')) {

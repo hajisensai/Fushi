@@ -674,7 +674,7 @@ void main() {
         );
       }
       final AudiobookRepository repo = AudiobookRepository(db);
-      final Audiobook ab = (await repo.findByBookKey('vol'))!;
+      final Audiobook ab = (await repo.registrationForBook('vol'))!;
       expect(ab.alignmentFormat, kMangaAlignmentFormat);
       expect(ab.alignmentPath, manifestFile.absolute.path);
       expect(ab.audioPaths, <String>[
@@ -739,7 +739,7 @@ void main() {
         ..sort((AudioCue a, AudioCue b) => a.audioFileIndex - b.audioFileIndex);
       expect(cues.map((AudioCue c) => c.endMs), <int>[1200, 800, 1100, 1500]);
       expect(cues[2].text, 'filled');
-      final Audiobook ab = (await repo.findByBookKey('vol'))!;
+      final Audiobook ab = (await repo.registrationForBook('vol'))!;
       expect(ab.audioPaths![2], endsWith('p2b1_s1.wav'));
       expect(ab.audioPaths![1], endsWith('p0b3.wav'));
       expect(await repo.readPositionMs('vol'), 1200 + 800 + 1100 + 300);
@@ -897,7 +897,7 @@ void main() {
           bookKey: 'vol',
           title: 'Volume 1',
           epubPath: p.join(tmp.path, 'vol.cbz'),
-          extractDir: extract.path,
+          extractDir: rootRegistry.toStored(extract.path),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1000,

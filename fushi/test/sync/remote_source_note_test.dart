@@ -36,6 +36,7 @@ final String ownerIdentity = sourcePeerPairingIdentity(
     token: 'owner',
     fingerprintSha256: 'fp',
   ),
+  null,
 );
 
 class _Service
@@ -480,6 +481,13 @@ void main() {
       return repo;
     }
 
+    /// 客户端绑定时按配对账本认身份（[HostIdentity.of]），测试取同一份口径。
+    Future<String> pairingOf(SyncRepository repo, FushiClientUrl row) async =>
+        sourcePeerPairingIdentity(
+          row,
+          (await repo.getHostIdentityBook()).identityOf(row),
+        );
+
     test(
       'a locally read handle is rejected even when the source is bound',
       () async {
@@ -493,7 +501,7 @@ void main() {
         await client.bindSourcePeer(
           sourceId,
           hostA.url,
-          pairingIdentity: sourcePeerPairingIdentity(hostA),
+          pairingIdentity: await pairingOf(repo, hostA),
         );
         expect(await client.readSourceNote(sourceId), isNotNull);
         expect(seen['host-a'], <String>['/api/anki/source/read']);
@@ -531,7 +539,7 @@ void main() {
         await first.bindSourcePeer(
           sourceId,
           hostA.url,
-          pairingIdentity: sourcePeerPairingIdentity(hostA),
+          pairingIdentity: await pairingOf(repo, hostA),
         );
         final AnkiSourceNote fromA = (await first.readSourceNote(sourceId))!;
         expect(firstSeen['host-a'], <String>['/api/anki/source/read']);
@@ -540,7 +548,7 @@ void main() {
           first.bindSourcePeer(
             sourceId,
             hostB.url,
-            pairingIdentity: sourcePeerPairingIdentity(hostB),
+            pairingIdentity: await pairingOf(repo, hostB),
           ),
           throwsStateError,
         );
@@ -556,7 +564,7 @@ void main() {
         await boundToB.bindSourcePeer(
           sourceId,
           hostB.url,
-          pairingIdentity: sourcePeerPairingIdentity(hostB),
+          pairingIdentity: await pairingOf(repo, hostB),
         );
         expect(
           await boundToB.prepareForwardedSourceNote(payload, original: fromA),

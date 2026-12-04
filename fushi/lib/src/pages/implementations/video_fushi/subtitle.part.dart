@@ -1327,13 +1327,11 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final String persisted = source.toPersistedValue();
     // 卡片片段回看中暂存、继续观看时补存（BUG-3490）。
     await _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
-      await widget.repo.updateSecondarySubtitleSource(bookUid, persisted);
-      // 本机镜像盖戳（互联 LWW 载体，播放偏好同步泛化批）：使 host 侧
-      // getVideoPlayback / 清单以带戳值参与逐字段 LWW，对端能跟随本机选择。
-      await _stampRemoteStringPref(
-        videoRemoteSecondarySubtitlePrefKey(bookUid),
-        videoRemoteSecondarySubtitleAtPrefKey(bookUid),
-        persisted,
+      // 值与戳同行写进逐条播放设置：本机播放与互联 LWW 读的是同一份，对端能
+      // 跟随本机选择。
+      await _playbackSettings.stampSecondarySubtitle(
+        bookUid,
+        storedSubtitleSourceOf(persisted),
       );
     });
     if (!current()) return false;
@@ -1365,15 +1363,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
     controller.clearSecondaryCues();
     // 卡片片段回看中暂存、继续观看时补存（BUG-3490）。
     await _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
-      await widget.repo.updateSecondarySubtitleSource(
+      // 显式关闭同样带戳写，跨设备传播（off 哨兵原样入通道）。
+      await _playbackSettings.stampSecondarySubtitle(
         bookUid,
-        const SubtitleTrackOff().persisted,
-      );
-      // 本机镜像盖戳（互联 LWW 载体）：显式关闭同样跨设备传播（off 哨兵原样入通道）。
-      await _stampRemoteStringPref(
-        videoRemoteSecondarySubtitlePrefKey(bookUid),
-        videoRemoteSecondarySubtitleAtPrefKey(bookUid),
-        const SubtitleTrackOff().persisted,
+        StoredSubtitleSource.off,
       );
     });
     if (!current()) return;
@@ -1659,7 +1652,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
       // 「当前季」= 正在播的这一集在面板分季里的季，与合集详情页季 tab 同口径；
       // 不用 [_jimakuSeasonNumber]：它只认文件名里的显式季号，`Season 2/01.mkv`
       // 这类父目录写季号的集会被当成「不知道」。
-      final String? playingPath = _currentVideoPath;
+      // 正在播的文件按逻辑路径认（列值解析成本机文本再比，本机解析不了的读成「没有」）。
+      final StoredPath? playingPath = rootRegistry.toStoredNullable(
+        _currentVideoPath,
+      );
       VideoBookRow? playing;
       for (final VideoBookRow row in members) {
         if (row.bookUid == _activeBookUid ||
@@ -2503,10 +2499,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final EpisodeProgressKey(uid: String uid) = _progressKeyOf(session);
     unawaited(
       _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
-        final int nowMs = await _stampRemoteStringPref(
-          videoRemoteSecondarySubtitlePrefKey(uid),
-          videoRemoteSecondarySubtitleAtPrefKey(uid),
-          source,
+        final int nowMs = await _playbackSettings.stampSecondarySubtitle(
+          uid,
+          storedSubtitleSourceOf(source),
         );
         _pushRemotePlayback(
           uid,
@@ -2607,10 +2602,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final EpisodeProgressKey(uid: String uid) = _progressKeyOf(seq);
     unawaited(
       _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
-        final int nowMs = await _stampRemoteStringPref(
-          videoRemoteSecondarySubtitlePrefKey(uid),
-          videoRemoteSecondarySubtitleAtPrefKey(uid),
-          source,
+        final int nowMs = await _playbackSettings.stampSecondarySubtitle(
+          uid,
+          storedSubtitleSourceOf(source),
         );
         _pushRemotePlayback(
           uid,
@@ -2686,9 +2680,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final EpisodeProgressKey(uid: String uid) = _currentProgressKey;
     unawaited(
       _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
-        final int nowMs = await _stampRemoteStringPref(
-          videoRemoteSecondarySubtitlePrefKey(uid),
-          videoRemoteSecondarySubtitleAtPrefKey(uid),
+        final int nowMs = await _playbackSettings.stampSecondarySubtitle(
+          uid,
           null,
         );
         _pushRemotePlayback(
@@ -5310,7 +5303,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         _ReviewChoiceKind.primarySubtitle,
         () => widget.repo.saveSubtitleSelection(
           bookUid: bookUid,
-          subtitleSource: persisted,
+          subtitleSource: storedSubtitleSourceOf(persisted),
           cues: const <AudioCue>[],
         ),
       );
@@ -5438,11 +5431,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
       if (singleVideo) {
         await widget.repo.saveSubtitleSelection(
           bookUid: bookUid,
-          subtitleSource: persisted,
+          subtitleSource: storedSubtitleSourceOf(persisted),
           cues: cues,
         );
       } else {
-        await widget.repo.updateSubtitleSource(bookUid, persisted);
+        await widget.repo.updateSubtitleSource(
+          bookUid,
+          storedSubtitleSourceOf(persisted),
+        );
       }
     });
     if (!isCurrent()) return false;
@@ -5486,13 +5482,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
       if (singleVideo) {
         await widget.repo.saveSubtitleSelection(
           bookUid: bookUid,
-          subtitleSource: const SubtitleTrackOff().persisted,
+          subtitleSource: StoredSubtitleSource.off,
           cues: const <AudioCue>[],
         );
       } else {
         await widget.repo.updateSubtitleSource(
           bookUid,
-          const SubtitleTrackOff().persisted,
+          StoredSubtitleSource.off,
         );
       }
     });

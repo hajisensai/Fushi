@@ -7,10 +7,15 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/storage_area.dart'
+    show EngineStorageArea, StorageAreaPath;
 import 'package:path/path.dart' as p;
 
 import 'sync_settings_schema_source_corpus.dart';
+import '../helpers/app_prefs_host_context.dart';
+import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
+import '../helpers/stored_playlist_fixture.dart';
 
 /// TODO-106/TODO-249: the export dialog lets the user pick which sidecar trees
 /// travel in the backup. [BackupService.createBackup]'s [categories] param
@@ -25,6 +30,7 @@ void main() {
     dst = await Directory.systemTemp.createTemp('bk_cat_dst_');
   });
   tearDown(() async {
+    restoreEmptyTestStorageRoots();
     for (final d in [src, dst]) {
       try {
         if (d.existsSync()) await cleanupTempDir(d);
@@ -53,6 +59,7 @@ void main() {
     final String dict = p.join(src.path, 'dictionaryResources');
     final String videos = p.join(src.path, 'external_videos');
     Directory(dbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: src.path, support: dbDir);
 
     await writeFile(p.join(books, 'Bk', 'original.epub'), 'EPUB');
     await writeFile(p.join(audio, 'h', 'a.mp3'), 'MP3');
@@ -67,7 +74,7 @@ void main() {
         bookKey: 'Bk',
         title: 'Bk',
         epubPath: p.join(books, 'Bk', 'original.epub'),
-        extractDir: p.join(books, 'Bk'),
+        extractDir: rootRegistry.toStored(p.join(books, 'Bk')),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -77,8 +84,8 @@ void main() {
       AudiobooksCompanion.insert(
         bookKey: 'Bk',
         alignmentFormat: 'srt',
-        alignmentPath: p.join(audio, 'h', 'align.srt'),
-        audioRoot: Value(p.join(audio, 'h')),
+        alignmentPath: rootRegistry.toStored(p.join(audio, 'h', 'align.srt')),
+        audioRoot: Value(rootRegistry.toStored(p.join(audio, 'h'))),
       ),
     );
     // A dictionary meta row whose resource dir exists → counts as "complete".
@@ -93,13 +100,10 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/film',
         title: 'Film',
-        videoPath: p.join(videos, 'Film.mp4'),
-        playlistJson: Value(
-          jsonEncode(<Map<String, Object?>>[
-            <String, Object?>{
-              'title': 'Episode 1',
-              'path': p.join(videos, 'Episode1.mkv'),
-            },
+        videoPath: rootRegistry.toStored(p.join(videos, 'Film.mp4')),
+        playlistJson: Value<List<StoredPlaylistEntry>?>(
+          storedPlaylist(<({String title, String path})>[
+            (title: 'Episode 1', path: p.join(videos, 'Episode1.mkv')),
           ]),
         ),
       ),
@@ -125,10 +129,6 @@ void main() {
       db: db,
       dbDirectory: dbDir,
       appVersion: '1.0.0',
-      dictionaryResourceDirectory: dict,
-      booksRootDirectory: books,
-      audiobooksRootDirectory: audio,
-      fontsRootDirectory: fonts,
     );
     return (service: service, db: db, dictRoot: dict);
   }
@@ -169,7 +169,7 @@ void main() {
         bookKey: 'Bk',
         title: 'Bk',
         epubPath: 'x',
-        extractDir: 'y',
+        extractDir: rootRegistry.toStored('y'),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -196,7 +196,9 @@ void main() {
             createdAt: 1,
           ),
         );
-    await db.setPref('audiobook_pos_Bk', '12345');
+    await AudiobookStateStore(
+      db,
+    ).putPosition('Bk', positionMs: 12345, stampMs: 1);
     await db.setReadingStatistic(
       ReadingStatisticsCompanion.insert(
         title: 'Bk',
@@ -221,8 +223,8 @@ void main() {
       GalgamesCompanion.insert(
         id: '111000000',
         name: 'G1',
-        exePath: r'D:\g\g.exe',
-        workdir: r'D:\g',
+        exePath: rootRegistry.toStored(r'D:\g\g.exe'),
+        workdir: rootRegistry.toStored(r'D:\g'),
         addedAt: 1,
       ),
     );
@@ -279,10 +281,11 @@ void main() {
       isTrue,
     );
     expect(archive.findFile('fushi.db'), isNotNull);
-    // Meta records every packed tree's root.
-    expect(meta.booksRoot, isNotNull);
-    expect(meta.audiobooksRoot, isNotNull);
-    expect(meta.fontsRoot, isNotNull);
+    // 格式 2：库里是逻辑路径，清单不再记源设备的内容根（第 3 批 D2-backup）。
+    expect(meta.formatVersion, kBackupFormatVersion);
+    expect(meta.booksRoot, isNull);
+    expect(meta.audiobooksRoot, isNull);
+    expect(meta.fontsRoot, isNull);
   });
 
   test(
@@ -311,8 +314,8 @@ void main() {
         archive.files.any((ArchiveFile f) => f.name.startsWith('videos/')),
         isFalse,
       );
-      // Meta only records the packed tree's root; omitted trees are null.
-      expect(meta.booksRoot, isNotNull);
+      // 格式 2 的清单不记内容根。
+      expect(meta.booksRoot, isNull);
       expect(meta.audiobooksRoot, isNull);
       expect(meta.fontsRoot, isNull);
     },
@@ -364,11 +367,11 @@ void main() {
       final String dstDbDir = p.join(dst.path, 'db');
       final String dstVideos = p.join(dst.path, 'videos');
       Directory(dstDbDir).createSync(recursive: true);
+      registerTestStorageRoots(documents: dst.path, support: dstDbDir);
 
       await BackupRestoreService.restoreBackup(
         dbDirectory: dstDbDir,
         zipPath: zip,
-        videosRootDirectory: dstVideos,
       );
 
       final FushiDatabase restored = FushiDatabase(dstDbDir);
@@ -377,12 +380,17 @@ void main() {
           'video/film',
         );
         expect(row, isNotNull);
-        expect(row!.videoPath, startsWith(dstVideos));
-        expect(File(row.videoPath).readAsStringSync(), 'MP4');
-        final List<dynamic> playlist =
-            jsonDecode(row.playlistJson!) as List<dynamic>;
-        final String episodePath =
-            (playlist.single as Map<String, dynamic>)['path'] as String;
+        expect(
+          rootRegistry.resolveNullable(row!.videoPath),
+          startsWith(dstVideos),
+        );
+        expect(
+          File(rootRegistry.localPathOrEmpty(row.videoPath)).readAsStringSync(),
+          'MP4',
+        );
+        final String episodePath = rootRegistry.localPathOrEmpty(
+          row.playlistJson!.single.path,
+        );
         expect(episodePath, startsWith(dstVideos));
         expect(File(episodePath).readAsStringSync(), 'EP1');
       } finally {
@@ -404,13 +412,12 @@ void main() {
     final String dstBooks = p.join(dst.path, 'fushi_books');
     final String dstAudio = p.join(dst.path, 'audiobooks');
     Directory(dstDbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: dst.path, support: dstDbDir);
     await writeFile(p.join(dstAudio, 'keep', 'kept.mp3'), 'KEEP');
 
     await BackupRestoreService.restoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zip,
-      booksRootDirectory: dstBooks,
-      audiobooksRootDirectory: dstAudio,
     );
 
     expect(
@@ -517,28 +524,39 @@ void main() {
     );
   });
 
-  test('selecting localAudio packs the local_audio_*.db files (not fushi.db) '
+  test('selecting localAudio packs the library copies (not fushi.db) '
       'and import restores them + rebases the local_audio_dbs pref', () async {
     final String dbDir = p.join(src.path, 'db');
     Directory(dbDir).createSync(recursive: true);
-    // Two local-audio DBs + a wal sidecar living flat next to fushi.db.
-    await writeFile(p.join(dbDir, 'local_audio_111.db'), 'LA1');
-    await writeFile(p.join(dbDir, 'local_audio_111.db-wal'), 'LA1WAL');
-    await writeFile(p.join(dbDir, 'local_audio_222.db'), 'LA2');
+    // v183 布局（`d2/layout_app` 跑完之后）：两份副本 + 一个 wal 旁文件在库目录
+    // `<support>/local_audio/` 里（EngineStorageArea.localAudioLibraries）。
+    final String libDir = EngineStorageArea.localAudioLibraries.pathUnder(
+      dbDir,
+    );
+    await writeFile(p.join(libDir, 'local_audio_111.db'), 'LA1');
+    await writeFile(p.join(libDir, 'local_audio_111.db-wal'), 'LA1WAL');
+    await writeFile(p.join(libDir, 'local_audio_222.db'), 'LA2');
     // An unrelated support file that must NOT be swept into the backup.
     await writeFile(p.join(dbDir, 'unrelated.db'), 'NOPE');
+    // 第 3 批 D2-backup：偏好里的路径存逻辑路径（`fushi-root://support/…`），两台设备各自
+    // 登记受管根，库用带 app 偏好登记表的上下文开（写入 / 读出边界按形态换算）。
+    addTearDown(restoreEmptyTestStorageRoots);
+    registerTestStorageRoots(documents: src.path, support: dbDir);
 
-    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    final FushiDatabase db = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+      hostContext: appPrefsTestHostContext(),
+    );
     await db.setPref(
       'local_audio_dbs',
       jsonEncode(<Map<String, Object?>>[
         <String, Object?>{
-          'path': p.join(dbDir, 'local_audio_111.db'),
+          'path': p.join(libDir, 'local_audio_111.db'),
           'displayName': 'Forvo',
           'enabled': true,
         },
         <String, Object?>{
-          'path': p.join(dbDir, 'local_audio_222.db'),
+          'path': p.join(libDir, 'local_audio_222.db'),
           'displayName': 'NHK',
           'enabled': true,
         },
@@ -549,6 +567,11 @@ void main() {
       db: db,
       dbDirectory: dbDir,
       appVersion: '1.0.0',
+    );
+    // 预览计数按库目录数（只数库文件本身，不数 -wal）。
+    expect(
+      (await service.summarizeLiveContent()).counts[BackupCategory.localAudio],
+      2,
     );
     final String zip = p.join(src.path, 'la.zip');
     final BackupMeta meta = await service.createBackup(
@@ -571,37 +594,49 @@ void main() {
       ),
       isFalse,
     );
-    expect(meta.localAudioRoot, dbDir);
+    expect(meta.localAudioRoot, isNull, reason: '格式 2 的清单不记内容根');
 
     // Restore into a fresh device with a DIFFERENT support dir → the pref must
-    // be rebased and the files must land flat alongside the new fushi.db.
+    // resolve there and the files must land straight in the library directory
+    // (no flat copies left for the next start's layout step to tidy up).
     final String dstDbDir = p.join(dst.path, 'db');
+    final String dstLibDir = EngineStorageArea.localAudioLibraries.pathUnder(
+      dstDbDir,
+    );
     Directory(dstDbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: dst.path, support: dstDbDir);
     await BackupRestoreService.restoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zip,
     );
 
     expect(
-      File(p.join(dstDbDir, 'local_audio_111.db')).readAsStringSync(),
+      File(p.join(dstLibDir, 'local_audio_111.db')).readAsStringSync(),
       'LA1',
     );
     expect(
-      File(p.join(dstDbDir, 'local_audio_222.db')).readAsStringSync(),
+      File(p.join(dstLibDir, 'local_audio_222.db')).readAsStringSync(),
       'LA2',
     );
+    expect(File(p.join(dstDbDir, 'local_audio_111.db')).existsSync(), isFalse);
 
-    final FushiDatabase restored = FushiDatabase(dstDbDir);
+    final FushiDatabase restored = FushiDatabase(
+      dstDbDir,
+      hostContext: appPrefsTestHostContext(),
+    );
     try {
-      final Map<String, String> prefs = await restored.getAllPrefs();
+      // 低层读口交库内形态；按本机路径断言经同一个读出换算。
+      final PrefsCore prefs = restored.fixedPrefsCore(
+        await restored.getAllPrefs(),
+      );
       final List<dynamic> dbs =
-          jsonDecode(prefs['local_audio_dbs']!) as List<dynamic>;
+          jsonDecode(prefs.rawOf('local_audio_dbs')!) as List<dynamic>;
       for (final dynamic e in dbs) {
         final String path = (e as Map<String, dynamic>)['path'] as String;
         expect(
-          path,
-          startsWith(dstDbDir),
-          reason: 'pref path rebased onto this device support dir',
+          p.dirname(path),
+          dstLibDir,
+          reason: 'pref path rebased onto this device library dir',
         );
         expect(File(path).existsSync(), isTrue);
       }
@@ -623,9 +658,12 @@ void main() {
       // Destination already has a local-audio DB + matching pref that must
       // survive the books-only restore.
       final String dstDbDir = p.join(dst.path, 'db');
-      final String dstBooks = p.join(dst.path, 'fushi_books');
       Directory(dstDbDir).createSync(recursive: true);
-      await writeFile(p.join(dstDbDir, 'local_audio_999.db'), 'KEEPLA');
+      registerTestStorageRoots(documents: dst.path, support: dstDbDir);
+      final String dstLibDir = EngineStorageArea.localAudioLibraries.pathUnder(
+        dstDbDir,
+      );
+      await writeFile(p.join(dstLibDir, 'local_audio_999.db'), 'KEEPLA');
 
       // Seed the device pref BEFORE the import overwrites the DB. The overwrite
       // import keeps the backup's preferences, so this exercises only the FILE
@@ -633,11 +671,10 @@ void main() {
       await BackupRestoreService.restoreBackup(
         dbDirectory: dstDbDir,
         zipPath: zip,
-        booksRootDirectory: dstBooks,
       );
 
       expect(
-        File(p.join(dstDbDir, 'local_audio_999.db')).existsSync(),
+        File(p.join(dstLibDir, 'local_audio_999.db')).existsSync(),
         isTrue,
         reason: 'localAudio absent from backup → existing DB file untouched',
       );
@@ -707,6 +744,7 @@ void main() {
     final String dbDir = p.join(src.path, 'db');
     final String books = p.join(src.path, 'fushi_books');
     Directory(dbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: src.path, support: dbDir);
     await writeFile(p.join(books, 'Keep', 'k.epub'), 'KEEP');
     await writeFile(p.join(books, 'Keep', 'text', 'c1.html'), 'HK');
     await writeFile(p.join(books, 'Drop', 'd.epub'), 'DROP');
@@ -717,7 +755,7 @@ void main() {
         bookKey: 'Keep',
         title: 'Keep',
         epubPath: p.join(books, 'Keep', 'k.epub'),
-        extractDir: p.join(books, 'Keep'),
+        extractDir: rootRegistry.toStored(p.join(books, 'Keep')),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -728,7 +766,7 @@ void main() {
         bookKey: 'Drop',
         title: 'Drop',
         epubPath: p.join(books, 'Drop', 'd.epub'),
-        extractDir: p.join(books, 'Drop'),
+        extractDir: rootRegistry.toStored(p.join(books, 'Drop')),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -739,7 +777,6 @@ void main() {
       db: db,
       dbDirectory: dbDir,
       appVersion: '1.0.0',
-      booksRootDirectory: books,
     );
     final String zip = p.join(src.path, 'onebook.zip');
     final BackupMeta meta = await service.createBackup(
@@ -795,41 +832,40 @@ void main() {
 
   // ── TODO-1193: DB-only data categories (progress/statistics/settings/
   //    profiles) selectable to EXCLUDE ────────────────────────────────
-  test('unticking progress strips reader_positions/bookmarks/audiobook_pos_ '
-      '(statistics + settings kept)', () async {
-    final built = await buildDataSource();
-    final zip = p.join(src.path, 'no_progress.zip');
-    await built.service.createBackup(
-      zip,
-      categories: allExcept(BackupCategory.progress),
-    );
-    await built.db.close();
+  test(
+    'unticking progress strips reader_positions/bookmarks/audiobook_progress '
+    '(statistics + settings kept)',
+    () async {
+      final built = await buildDataSource();
+      final zip = p.join(src.path, 'no_progress.zip');
+      await built.service.createBackup(
+        zip,
+        categories: allExcept(BackupCategory.progress),
+      );
+      await built.db.close();
 
-    final FushiDatabase db = await openBackupDb(zip, dst);
-    try {
-      expect(await countRows(db, 'reader_positions'), 0);
-      expect(await countRows(db, 'bookmarks'), 0);
-      final Map<String, String> prefs = await db.getAllPrefs();
-      expect(
-        prefs.keys.any((String k) => k.startsWith('audiobook_pos_')),
-        isFalse,
-      );
-      expect(await countRows(db, 'reading_statistics'), 1);
-      expect(
-        await countRows(db, 'activity_events'),
-        1,
-        reason: '统计勾选 → 活动事实流照常随包',
-      );
-      expect(
-        await countRows(db, 'galgame_sessions'),
-        1,
-        reason: '统计勾选 → 游戏会话事实照常随包',
-      );
-      expect(prefs['theme_mode'], 'dark');
-    } finally {
-      await db.close();
-    }
-  });
+      final FushiDatabase db = await openBackupDb(zip, dst);
+      try {
+        expect(await countRows(db, 'reader_positions'), 0);
+        expect(await countRows(db, 'bookmarks'), 0);
+        expect(await countRows(db, 'audiobook_progress'), 0);
+        expect(await countRows(db, 'reading_statistics'), 1);
+        expect(
+          await countRows(db, 'activity_events'),
+          1,
+          reason: '统计勾选 → 活动事实流照常随包',
+        );
+        expect(
+          await countRows(db, 'galgame_sessions'),
+          1,
+          reason: '统计勾选 → 游戏会话事实照常随包',
+        );
+        expect((await db.getAllPrefs())['theme_mode'], 'dark');
+      } finally {
+        await db.close();
+      }
+    },
+  );
 
   test(
     'unticking statistics strips the statistics tables (progress kept)',
@@ -888,9 +924,9 @@ void main() {
         reason: 'pure setting stripped',
       );
       expect(
-        prefs['audiobook_pos_Bk'],
-        '12345',
-        reason: 'progress pref preserved under a settings strip',
+        (await AudiobookStateStore(db).position('Bk')).positionMs,
+        12345,
+        reason: 'audiobook progress preserved under a settings strip',
       );
       expect(
         (await db

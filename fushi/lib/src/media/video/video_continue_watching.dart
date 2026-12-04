@@ -1,5 +1,3 @@
-import 'dart:isolate';
-
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -32,7 +30,8 @@ import 'package:fushi_core/fushi_core.dart'
         VideoBookRow,
         VideoMetadataExtraRow,
         VideoMetadataWorkRow,
-        kActivityMediaVideo;
+        kActivityMediaVideo,
+        runIsolateWithRoots;
 import 'package:fushi_engine/stats/stat_facts.dart'
     show StatRecency, loadStatRecency;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
@@ -75,7 +74,6 @@ class VideoContinueInputs {
     required this.sortIndexByUid,
     required this.watchAtByUid,
     required this.legacyWatchAtByTitle,
-    required this.durationMsOf,
     this.excludedUids = const <String>{},
     this.metadataWorkByCollection = const <int, VideoMetadataWorkRow>{},
     this.collectionScrapeMetaById = const <int, CollectionScrapeMetaRow>{},
@@ -86,9 +84,6 @@ class VideoContinueInputs {
   final Map<String, int> sortIndexByUid;
   final Map<String, DateTime> watchAtByUid;
   final Map<String, DateTime> legacyWatchAtByTitle;
-
-  /// 播放器记下的片长（`video_duration_pref`）；没播过 → null。
-  final int? Function(String bookUid) durationMsOf;
 
   /// 不进继续观看的本地条目（刮削认定的特典）。
   final Set<String> excludedUids;
@@ -134,7 +129,7 @@ class VideoContinueInputs {
                 ? slot.local!.completedAt != null
                 : slot.remote!.completedAt != null,
             durationMs: slot.local != null
-                ? durationMsOf(slot.local!.bookUid)
+                ? slot.local!.durationMs
                 : slot.remote!.durationMs,
           ),
       ];
@@ -261,7 +256,7 @@ List<VideoContinueCandidate> selectVideoContinueCandidates({
         CollectionMemberProgress(
           positionMs: book.lastPositionMs,
           completed: book.completedAt != null,
-          durationMs: inputs.durationMsOf(book.bookUid),
+          durationMs: book.durationMs,
         ).isFinished) {
       continue;
     }
@@ -392,7 +387,7 @@ Future<VideoLibraryMembership> loadVideoLibraryMembership(
 Future<VideoLibraryMembership> _loadVideoLibraryMembershipInBackground(
   FushiSharedConnection connection,
   List<VideoBookRow> books,
-) => Isolate.run<VideoLibraryMembership>(() async {
+) => runIsolateWithRoots<VideoLibraryMembership>(() async {
   final FushiDatabase db = await connection.open();
   try {
     return await _loadVideoLibraryMembershipHere(db, books);
@@ -518,9 +513,7 @@ class VideoContinueLibrary {
   final Map<int, VideoMetadataWorkRow> metadataWorkByCollection;
   final Map<int, CollectionScrapeMetaRow> collectionScrapeMetaById;
 
-  VideoContinueInputs inputs({
-    required int? Function(String bookUid) durationMsOf,
-  }) => VideoContinueInputs(
+  VideoContinueInputs inputs() => VideoContinueInputs(
     collectionIdByUid: entriesOfKind<int>(
       primaryCollectionByEntry,
       MediaKind.video,
@@ -529,7 +522,6 @@ class VideoContinueLibrary {
     sortIndexByUid: entriesOfKind<int>(memberSortIndex, MediaKind.video),
     watchAtByUid: recency.byUid,
     legacyWatchAtByTitle: recency.legacyByTitle,
-    durationMsOf: durationMsOf,
     excludedUids: localExtraBookUids,
     metadataWorkByCollection: metadataWorkByCollection,
     collectionScrapeMetaById: collectionScrapeMetaById,

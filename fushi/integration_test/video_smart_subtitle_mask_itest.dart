@@ -105,7 +105,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value(_kBookUid),
           title: const Value('itest smart subtitle mask'),
-          videoPath: Value(File(_fixture).absolute.path),
+          videoPath: Value(rootRegistry.toStored(File(_fixture).absolute.path)),
         ),
       );
       final NavigatorState navigator = tester.state<NavigatorState>(

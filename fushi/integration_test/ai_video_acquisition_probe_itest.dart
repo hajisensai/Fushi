@@ -80,7 +80,7 @@ void main() {
     await appModel.prefsRepo.setAiVideoDownloadSubtitleLanguage('');
 
     if (appModel.videoResourceRegistry == null) {
-      await appModel.startAnimeDownloadService();
+      await appModel.startDownloadCenter();
     }
     for (int i = 0; i < 20 && appModel.videoResourceRegistry == null; i++) {
       await tester.pump(const Duration(milliseconds: 500));

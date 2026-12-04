@@ -24,8 +24,8 @@ void main() {
     GalgamesCompanion.insert(
       id: id,
       name: id,
-      exePath: '/games/$id/$id.exe',
-      workdir: '/games/$id',
+      exePath: rootRegistry.toStored('/games/$id/$id.exe'),
+      workdir: rootRegistry.toStored('/games/$id'),
       addedAt: 0,
     ),
   );
@@ -398,7 +398,7 @@ void main() {
 
     await db.setGalgamePlayStatus('a', 3); // 在玩
     await db.setGalgameCustomData('a', '{"userRating":8.5}');
-    await db.setGalgameCoverPath('a', '/covers/a.png');
+    await db.setGalgameCoverPath('a', rootRegistry.toStored('/covers/a.png'));
     await db.setGalgameScrapeResult(
       'a',
       primarySource: 'bgm',
@@ -409,12 +409,12 @@ void main() {
     expect(row, isNotNull);
     expect(row!.playStatus, 3);
     expect(row.customDataJson, '{"userRating":8.5}');
-    expect(row.coverPath, '/covers/a.png');
+    expect(rootRegistry.resolveNullable(row.coverPath), '/covers/a.png');
     expect(row.primarySource, 'bgm');
     expect(row.releaseDate, '2020-01-31');
     // 本地字段没被这些定点更新踩坏。
     expect(row.name, 'a');
-    expect(row.exePath, '/games/a/a.exe');
+    expect(rootRegistry.resolveNullable(row.exePath), '/games/a/a.exe');
 
     // 清空自定义数据回落 null（展示回落到刮削值/本地默认名）。
     await db.setGalgameCustomData('a', null);

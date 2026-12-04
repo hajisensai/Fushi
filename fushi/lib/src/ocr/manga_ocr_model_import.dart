@@ -20,7 +20,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
@@ -28,6 +27,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_model_manifest.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 一个来源被拒绝的原因。
 enum MangaOcrModelImportRejectReason {
@@ -350,7 +350,7 @@ class MangaOcrModelImporter {
     // 会把 UI 冻住几十秒。
     final List<_ZipEntry> entries;
     try {
-      entries = await Isolate.run(
+      entries = await runIsolateWithRoots(
         () => _scanZipEntries(zipPath, wanted, wantedSizes),
       );
     } on Object catch (error) {
@@ -405,7 +405,7 @@ class MangaOcrModelImporter {
       final String stagedPath = staged.path;
       final String entryName = entry.name;
       try {
-        await Isolate.run(
+        await runIsolateWithRoots(
           () => _extractZipEntry(zipPath, entryName, stagedPath),
         );
         final int actual = await staged.length();

@@ -27,7 +27,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(uid),
           title: Value<String>(uid),
-          videoPath: Value<String>(path),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -422,7 +422,12 @@ void main() {
     ).plan(source)).single;
     expect(work.isEpisodic, isTrue);
     expect(work.title, '魔女の旅々');
-    expect(work.members.map((VideoBookRow row) => row.videoPath), paths);
+    // 比逻辑路径（StoredPath）：解析成本机路径的拼接分隔符随根的写法与宿主而变，
+    // 库里存的身份才是「同一个文件」的判据。
+    expect(
+      work.members.map((VideoBookRow row) => row.videoPath),
+      paths.map(rootRegistry.toStored),
+    );
     final Map<String, (int, int)> overrides = discOrdinalEpisodeOverrides(work);
     expect(
       <(int, int)>[

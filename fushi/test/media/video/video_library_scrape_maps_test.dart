@@ -26,7 +26,7 @@ void main() {
     VideoBooksCompanion.insert(
       bookUid: uid,
       title: uid,
-      videoPath: 'D:/Videos/$uid.mkv',
+      videoPath: rootRegistry.toStored('D:/Videos/$uid.mkv'),
     ),
   );
 
@@ -230,14 +230,14 @@ void main() {
       MediaImagesCompanion.insert(
         collectionId: Value<int?>(cidA),
         kind: MediaImageKind.backdrop.dbValue,
-        path: 'D:/generated/a-backdrop.jpg',
+        path: rootRegistry.toStored('D:/generated/a-backdrop.jpg'),
       ),
     ]);
     await db.replaceMediaImagesForBook('loose', <MediaImagesCompanion>[
       MediaImagesCompanion.insert(
         bookUid: const Value<String?>('loose'),
         kind: MediaImageKind.logo.dbValue,
-        path: 'D:/generated/loose-logo.png',
+        path: rootRegistry.toStored('D:/generated/loose-logo.png'),
       ),
     ]);
     await db.upsertCollectionScrapeMeta(

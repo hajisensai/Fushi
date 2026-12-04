@@ -25,6 +25,9 @@ final class _Recording
 
   /// 本台会话的读数（区分「问到的是哪一台」）。
   final TorrentSessionStatusInfo? session;
+
+  /// 非 null：此刻连不上，列种子按契约抛 [TorrentBackendUnreachable]。
+  String? listFailure;
   final List<String> calls = <String>[];
   int closed = 0;
 
@@ -70,6 +73,8 @@ final class _Recording
     Set<String>? hashes,
   }) async {
     calls.add('list');
+    final String? failure = listFailure;
+    if (failure != null) throw TorrentBackendUnreachable(failure);
     return <TorrentSnapshot>[
       for (final String h in this.hashes)
         if (torrentHashSelected(hashes, h)) _snapshot(h),
@@ -145,10 +150,10 @@ void main() {
 
   test('列表合并全部持有者，同一颗只记落点那一台', () async {
     final RoutedTorrentBackend backend = routed();
-    final List<RoutedTorrentSnapshot> all = await backend
-        .listTorrentsByBackend();
+    final RoutedTorrentListing all = await backend.listTorrentsByBackend();
+    expect(all.unreachable, isEmpty);
     expect(
-      <String>[for (final s in all) '${s.backend}:${s.torrent.hash}'],
+      <String>[for (final s in all.torrents) '${s.backend}:${s.torrent.hash}'],
       <String>['embedded:aaa', 'qbittorrent:bbb'],
     );
     expect((await backend.listTorrents()).length, 2);
@@ -308,15 +313,98 @@ void main() {
     });
   });
 
-  test('逐台探测持有者', () async {
-    final RoutedTorrentBackend backend = routed();
-    expect(
-      <String>[
-        for (final RoutedTorrentProbe p in await backend.probeHolders())
-          '${p.backend}:${p.outcome.ok}',
-      ],
-      <String>['embedded:true', 'qbittorrent:true'],
-    );
-    backend.close();
+  group('一台持有者连不上（列种子抛 TorrentBackendUnreachable）', () {
+    test('按后端列：其余几台照样列，连不上的那台随结果交出', () async {
+      qb.listFailure = 'qb offline';
+      final RoutedTorrentBackend backend = routed();
+      final RoutedTorrentListing listing = await backend
+          .listTorrentsByBackend();
+      expect(
+        <String>[
+          for (final s in listing.torrents) '${s.backend}:${s.torrent.hash}',
+        ],
+        <String>['embedded:aaa'],
+      );
+      expect(listing.unreachable, <RoutedTorrentUnreachable>[
+        (backend: 'qbittorrent', reason: 'qb offline'),
+      ]);
+      backend.close();
+    });
+
+    test('视图的 listTorrents 只交完整结果：全量不完整抛，按 hash 问且都找到才返回', () async {
+      qb.listFailure = 'qb offline';
+      final RoutedTorrentBackend backend = routed();
+      await expectLater(
+        backend.listTorrents(),
+        throwsA(isA<TorrentBackendUnreachable>()),
+      );
+      expect(
+        <String>[
+          for (final TorrentSnapshot t in await backend.listTorrents(
+            hashes: <String>{'aaa'},
+          ))
+            t.hash,
+        ],
+        <String>['aaa'],
+        reason: '要的那颗在问到的那台上：结果完整，连不上的那台不影响',
+      );
+      await expectLater(
+        backend.listTorrents(hashes: <String>{'bbb'}),
+        throwsA(isA<TorrentBackendUnreachable>()),
+        reason: '没找到又有连不上的：不能答「没有」',
+      );
+      backend.close();
+    });
+
+    test('找得到的种子照样分派，不因另一台连不上失败', () async {
+      embedded.listFailure = 'embedded offline';
+      final RoutedTorrentBackend backend = routed();
+      expect(await backend.backendOf('bbb'), 'qbittorrent');
+      expect(await backend.pauseTorrent('bbb'), isTrue);
+      expect(qb.calls, contains('pause:bbb'));
+      backend.close();
+    });
+
+    test('问到的都没有、连不上的只有一台：在哪说不清，backendOf 抛，操作交给连不上的那台', () async {
+      embedded.listFailure = 'embedded offline';
+      final RoutedTorrentBackend backend = routed();
+      await expectLater(
+        backend.backendOf('zzz'),
+        throwsA(isA<TorrentBackendUnreachable>()),
+      );
+      await backend.pauseTorrent('zzz');
+      expect(embedded.calls, contains('pause:zzz'));
+      expect(qb.calls, isNot(contains('pause:zzz')));
+      backend.close();
+    });
+
+    test('连不上的不止一台：操作一律失败值、能力位为空，不落到落点那一台', () async {
+      final _Recording host = _Recording('fushi_host', <String>{'ccc'})
+        ..listFailure = 'host offline';
+      embedded.listFailure = 'embedded offline';
+      final RoutedTorrentBackend backend = RoutedTorrentBackend(
+        primary: RoutedTorrentBackendMember('embedded', () => embedded),
+        holders: <RoutedTorrentBackendMember>[
+          RoutedTorrentBackendMember('embedded', () => embedded),
+          RoutedTorrentBackendMember('qbittorrent', () => qb),
+          RoutedTorrentBackendMember('fushi_host', () => host),
+        ],
+        unreachable: const <String>[],
+      );
+      expect(await backend.pauseTorrent('zzz'), isFalse);
+      expect((await backend.renameFile('zzz', 0, 'x.mkv')).ok, isFalse);
+      expect(
+        await backend.capabilitiesOf('zzz'),
+        TorrentBackendCapabilities.none,
+      );
+      for (final _Recording r in <_Recording>[embedded, qb, host]) {
+        expect(
+          r.calls.where((String c) => c.endsWith(':zzz')),
+          isEmpty,
+          reason: r.name,
+        );
+      }
+      backend.close();
+    });
   });
 }

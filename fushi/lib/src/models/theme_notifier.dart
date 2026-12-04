@@ -898,7 +898,7 @@ class ThemeNotifier extends ChangeNotifier {
       _readOnlyView = true,
       // 库页布局出厂值是设备本地键、不在配置快照里：没选过布局的配置按这台设备的
       // 出厂值读，与 live 一致。
-      _core = PrefsCore.fixed(<String, String>{
+      _core = live._db.fixedPrefsCore(<String, String>{
         ShellLayoutInstallDefault.prefKey: ?live._core.baseRawOf(
           ShellLayoutInstallDefault.prefKey,
         ),

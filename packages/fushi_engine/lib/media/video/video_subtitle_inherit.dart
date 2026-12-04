@@ -16,7 +16,10 @@ import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 // 全部是纯函数（不碰文件系统，不碰 Flutter），由视频页负责枚举与加载。
 
 /// 兄弟集上的一次字幕选择：那一集的视频路径 + 它持久化的 `subtitleSource`。
-typedef SiblingSubtitleChoice = ({String videoPath, String subtitleSource});
+typedef SiblingSubtitleChoice = ({
+  String videoPath,
+  StoredSubtitleSource subtitleSource,
+});
 
 /// 从合集的各集行 [episodes] 里挑「最近一次的字幕选择」，跳过当前集 [currentBookUid]。
 ///
@@ -34,8 +37,7 @@ SiblingSubtitleChoice? pickLatestSiblingSubtitleChoice(
   int bestPlayedAt = 0;
   for (final VideoBookRow row in episodes) {
     if (row.bookUid == currentBookUid) continue;
-    final String? source = row.subtitleSource;
-    if (source == null || source.isEmpty) continue;
+    if (row.subtitleSource == null) continue;
     final int? playedAt = row.lastPlayedAt;
     if (playedAt == null) continue;
     if (best == null || playedAt > bestPlayedAt) {
@@ -44,7 +46,10 @@ SiblingSubtitleChoice? pickLatestSiblingSubtitleChoice(
     }
   }
   if (best == null) return null;
-  return (videoPath: best.videoPath, subtitleSource: best.subtitleSource!);
+  return (
+    videoPath: rootRegistry.localPathOrEmpty(best.videoPath),
+    subtitleSource: best.subtitleSource!,
+  );
 }
 
 /// 兄弟集的选择在新集上意味着什么（[inheritedSubtitleIntent] 的结果）。
@@ -84,23 +89,28 @@ final class InheritSidecarSubtitle extends InheritedSubtitleIntent {
 /// - 外挂档不是兄弟集视频的同目录同名 sidecar——下载 / 导入进 `<appDocs>/video_subtitles/`
 ///   的档、从别的文件夹挑的档，都只属于那一集，搬到新集上就是字幕卡在上一集（BUG-165）。
 /// - 互联 host 的外挂编码（`hostsidecar:`）、坏掉的 `embedded:` 值。
+/// - 兄弟集的字幕文件读不出，或在本机解析不了（宿主没有该根 / 来源）。
 InheritedSubtitleIntent? inheritedSubtitleIntent(SiblingSubtitleChoice choice) {
-  switch (SubtitleTrackRef.parse(choice.subtitleSource)) {
-    case SubtitleTrackOff():
+  switch (choice.subtitleSource) {
+    case StoredSubtitleOff():
       return const InheritSubtitleOff();
-    case SubtitleTrackEmbedded(:final int streamIndex):
+    case StoredSubtitleEmbedded(:final int? streamIndex):
+      if (streamIndex == null) return null;
       return InheritEmbeddedSubtitle(
         previousVideoPath: choice.videoPath,
         streamIndex: streamIndex,
       );
-    case SubtitleTrackFile(:final String path):
+    case StoredSubtitleFile(:final StoredPathElement path):
+      final String? subtitlePath = rootRegistry.tryResolveElement(path);
+      if (subtitlePath == null ||
+          SubtitleTrackRef.parse(subtitlePath) is! SubtitleTrackFile) {
+        return null;
+      }
       final String? suffix = sidecarSubtitleSuffix(
         videoPath: choice.videoPath,
-        subtitlePath: path,
+        subtitlePath: subtitlePath,
       );
       return suffix == null ? null : InheritSidecarSubtitle(suffix);
-    case SubtitleTrackHostSidecar() || SubtitleTrackUnrecognized() || null:
-      return null;
   }
 }
 

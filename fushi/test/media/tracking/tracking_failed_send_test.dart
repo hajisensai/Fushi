@@ -135,7 +135,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'v1',
         title: 'Frieren 01',
-        videoPath: '/anime/v1.mkv',
+        videoPath: rootRegistry.toStored('/anime/v1.mkv'),
       ),
     );
     await repository.saveMapping(

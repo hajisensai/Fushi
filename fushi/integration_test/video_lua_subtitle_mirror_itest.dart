@@ -42,7 +42,8 @@ import 'package:fushi/src/models/app_model.dart' show AppModel;
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show VideoFushiPage, VideoFushiTestHooks;
 import 'package:fushi/src/storage/app_paths.dart' show AppPaths;
-import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBooksCompanion, rootRegistry;
 import 'package:fushi_engine/media/video/video_book_repository.dart'
     show VideoBookRepository;
 import 'package:fushi_engine/media/video/video_library_import.dart'
@@ -209,7 +210,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value(bookUid),
           title: const Value('Lua Mirror Test'),
-          videoPath: Value(File(videoPath).absolute.path),
+          videoPath: Value(
+            rootRegistry.toStored(File(videoPath).absolute.path),
+          ),
         ),
       );
 

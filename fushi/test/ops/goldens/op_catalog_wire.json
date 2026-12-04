@@ -199,6 +199,7 @@
     "POST /api/admin/downloads/:id/resume",
     "POST /api/admin/downloads/:id/priority",
     "DELETE /api/admin/downloads/:id",
+    "POST /api/admin/downloads/:id/relocate",
     "GET /api/admin/subscriptions",
     "GET /api/admin/subscriptions/:id",
     "GET /api/admin/subscriptions/:id/items",
@@ -473,8 +474,6 @@
     "POST /api/admin/feedback",
     "GET /api/admin/leaderboard",
     "POST /api/admin/leaderboard/recovery-code",
-    "GET /api/admin/anime-downloads",
-    "POST /api/admin/anime-downloads/:id/import-now",
     "POST /api/admin/ai/agent/ask",
     "GET /api/admin/ai/agent/sessions/:id",
     "POST /api/admin/ai/agent/sessions/:id/answer",
@@ -486,53 +485,6 @@
     "POST /api/admin/ops/call"
   ],
   "ops": {
-    "anime.plan.import-now": {
-      "describe": {
-        "id": "anime.plan.import-now",
-        "summary": "Add a still-downloading anime plan to the video library now (\"Play while downloading\"): episodes not downloaded yet show as missing until the download fills them in.",
-        "method": "POST",
-        "path": "/api/admin/anime-downloads/:id/import-now",
-        "risk": "irreversible",
-        "params": [
-          {
-            "name": "id",
-            "type": "string",
-            "description": "Plan id from anime.plan.list.",
-            "required": true,
-            "inPath": true
-          }
-        ]
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "Plan id from anime.plan.list."
-          }
-        },
-        "required": [
-          "id"
-        ]
-      },
-      "needsConfirmation": true
-    },
-    "anime.plan.list": {
-      "describe": {
-        "id": "anime.plan.list",
-        "summary": "Anime download plans (series, torrent, status, imported early, failure reason).",
-        "method": "GET",
-        "path": "/api/admin/anime-downloads",
-        "risk": "read",
-        "params": []
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {},
-        "required": []
-      },
-      "needsConfirmation": false
-    },
     "anki.deck.list": {
       "describe": {
         "id": "anki.deck.list",
@@ -3155,6 +3107,64 @@
         ]
       },
       "needsConfirmation": false
+    },
+    "downloads.job.relocate": {
+      "describe": {
+        "id": "downloads.job.relocate",
+        "summary": "Rename or move what a completed download job downloaded, through the download engine so seeding keeps working; library entries follow the new paths. Either moveTo (folder), or fileIndex + name (one file). Only completed video jobs whose torrent is still in its client.",
+        "method": "POST",
+        "path": "/api/admin/downloads/:id/relocate",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Download job id (see `dl ls`).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "moveTo",
+            "type": "string",
+            "description": "Move the whole task to this folder on this device (absolute path). Give either moveTo, or fileIndex + name."
+          },
+          {
+            "name": "fileIndex",
+            "type": "integer",
+            "description": "Rename: index of the file inside the torrent (`dl detail`)."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Rename: new path of that file inside the torrent (`/`-separated, may add sub-folders; cannot leave the torrent)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Download job id (see `dl ls`)."
+          },
+          "moveTo": {
+            "type": "string",
+            "description": "Move the whole task to this folder on this device (absolute path). Give either moveTo, or fileIndex + name."
+          },
+          "fileIndex": {
+            "type": "integer",
+            "description": "Rename: index of the file inside the torrent (`dl detail`)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Rename: new path of that file inside the torrent (`/`-separated, may add sub-folders; cannot leave the torrent)."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": true
     },
     "downloads.job.remove": {
       "describe": {

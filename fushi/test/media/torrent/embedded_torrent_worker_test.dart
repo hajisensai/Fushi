@@ -363,7 +363,11 @@ void main() {
     expect((await backend.listTorrents()).single.phase, TorrentPhase.paused);
 
     backend.close();
-    expect(await backend.listTorrents(), isEmpty);
+    // 列种子不把「列不出来」折叠成空列表（TorrentBackend.listTorrents 契约）。
+    await expectLater(
+      backend.listTorrents(),
+      throwsA(isA<TorrentBackendUnreachable>()),
+    );
     // 关掉的只是视图：同一宿主派发的新视图照常可用。
     final EmbeddedTorrentBackendProxy next = client.backendView();
     addTearDown(next.close);
@@ -466,7 +470,10 @@ void main() {
       client.sweepAntiLeech(),
       throwsA(isA<EmbeddedTorrentWorkerClosed>()),
     );
-    expect(await backend.listTorrents(), isEmpty);
+    await expectLater(
+      backend.listTorrents(),
+      throwsA(isA<TorrentBackendUnreachable>()),
+    );
     expect(await backend.pauseTorrent(_torrentId), isFalse);
     // 关闭后再刷退出 flush 是 no-op（关闭与退出竞发）。
     await client.flushResumeForExit();

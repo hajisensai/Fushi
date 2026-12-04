@@ -4,6 +4,7 @@ import 'episode_session_threading.dart';
 import 'exit_code_from_table.dart';
 import 'host_assembly_shape.dart';
 import 'import_section_order.dart';
+import 'isolate_with_roots.dart';
 import 'ledger.dart';
 import 'manga_chapter_navigation_boundary.dart';
 import 'no_dynamic_calls.dart';
@@ -24,6 +25,9 @@ import 'seek_landing_guess.dart';
 import 'seek_target_unwrap.dart';
 import 'stat_fact_reads_via_service.dart';
 import 'storage_write_access.dart';
+import 'stored_path_compare_by_value.dart';
+import 'stored_path_expect_mismatch.dart';
+import 'stored_path_untyped_leak.dart';
 import 'sync_stage_error_boundary.dart';
 import 'tree_bytes_via_storage_walk.dart';
 import 'video_rows_via_intake.dart';
@@ -50,6 +54,9 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   ExitCodeFromTable.ledger,
   SeekLandingGuess.ledger,
   SeekTargetUnwrap.ledger,
+  StoredPathComparisons.ledger,
+  StoredPathExpectMismatches.ledger,
+  StoredPathUntypedLeaks.ledger,
   StorageWriteAccessLedger.ledger,
   OpsGateReads.ledger,
   RawPrefAccessLedger.ledger,
@@ -58,4 +65,5 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   VideoRowsViaIntake.ledger,
   ImportSectionOrder.ledger,
   DynamicCalls.ledger,
+  IsolateWithRoots.ledger,
 ];

@@ -25,16 +25,28 @@ void main() {
   ).readAsStringSync().replaceAll('\r\n', '\n');
 
   test('video persistence and study collection reject review before writing', () {
+    // 本页一切断点写入（本地 / 网页档 / 远端流）都经 _recordProgress 这一个出口，
+    // 回看拦截只在它开头判一次；远端的「记进度 + 上报」以它返回的戳为准，没写就不报。
+    expect(
+      _body(video, '_recordProgress'),
+      startsWith('{if(_sourceReviewActive)return'),
+      reason: 'review must return before any persistence side effect',
+    );
     for (final String method in <String>[
-      '_persistPosition',
-      '_persistRemotePosition',
+      '_recordLocalProgress',
+      '_recordAndReportRemoteProgress',
     ]) {
       expect(
         _body(video, method),
-        startsWith('{if(_sourceReviewActive)return;'),
-        reason: 'review must return before any persistence side effect',
+        contains('_recordProgress('),
+        reason: 'every playback write goes through the single gated exit',
       );
     }
+    expect(
+      _body(video, '_recordAndReportRemoteProgress'),
+      contains('if(nowMs==null)return;'),
+      reason: 'nothing recorded (review / gated) means nothing reported',
+    );
     expect(
       _body(video, '_ensureWatchTracker'),
       startsWith('{if(_sourceReviewActive||_discLearningBlocked)return;'),
@@ -127,10 +139,15 @@ void main() {
         streamBranch,
         isNot(contains('card_source_review_local_required')),
       );
+      // 第 3 批起 videoPath 是 StoredPath，判网页站前先换成本机文本；按去空白比，
+      // dart format 怎么折行都不影响。
       expect(
-        streamBranch,
+        guard.compactCode(streamBranch),
         contains(
-          'if (!_sourceReviewActive && shouldOpenInWebVideoPlayer(row.videoPath))',
+          guard.compactCode(
+            'if (!_sourceReviewActive && shouldOpenInWebVideoPlayer('
+            'rootRegistry.localPathOrEmpty(row.videoPath),))',
+          ),
         ),
       );
     },
@@ -354,7 +371,7 @@ void main() {
       );
       expect(
         RegExp(
-          r'\(\) async \{\n\s*final int nowMs = await _stampRemoteStringPref\(',
+          r'\(\) async \{\n\s*final int nowMs = await _playbackSettings\.stamp\w+\(',
         ).allMatches(all).length,
         greaterThanOrEqualTo(3),
         reason: 'remote secondary subtitle writes are deferred closures too',

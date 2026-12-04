@@ -3,23 +3,6 @@
 // （extension 方案在此翻车过）；私有 mixin 不进公共 API 面。
 part of 'database.dart';
 
-/// 视频「已看过的片内区间并集」偏好键前缀（BUG-2108：观看时长只计首次覆盖）。值是
-/// `WatchCoverage.toJson()`；按视频稳定身份 bookUid 键控，删该视频统计时连带删。
-const String kVideoWatchCoveragePrefPrefix = 'video_watch_coverage_';
-
-String videoWatchCoveragePrefKey(String bookUid) =>
-    '$kVideoWatchCoveragePrefPrefix$bookUid';
-
-/// 远端 host-playlist（同一 id 多集，TODO-885）按集的覆盖并集键（BUG-2587）：
-/// [episodeIndex] == 0 回退到整书 [videoWatchCoveragePrefKey]（与单视频 / 合集成员
-/// 完全同键），index>0 才带 `#ep<index>` 后缀——与断点键
-/// `videoRemotePositionEpisodePrefKey` 同一约定。各集片内区间从 0 起算，共用一份
-/// 并集会把第 2 集起整段判成「已看过」而一秒不计。
-String videoWatchCoverageEpisodePrefKey(String bookUid, int episodeIndex) =>
-    episodeIndex <= 0
-    ? videoWatchCoveragePrefKey(bookUid)
-    : '${videoWatchCoveragePrefKey(bookUid)}#ep$episodeIndex';
-
 /// 「统计日」重置整点的偏好键（int 0..23，默认 0）。见
 /// [FushiDatabase.statDayResetHour]。
 const String kStatDayResetHourPrefKey = 'stats_day_reset_hour';
@@ -164,6 +147,27 @@ mixin _FushiDbStatistics
   ) => (select(
     readingStatistics,
   )..where(($ReadingStatisticsTable t) => t.title.equals(title))).get();
+
+  /// 每个统计书名（行的 `title`）最新的 `lastStatisticModified`，一条分组查询读齐。
+  ///
+  /// 云同步给没有书级进度的书（章节式漫画）做「本书有没有变」的本地戳：它们只交换
+  /// 阅读统计，统计文件名里的时间戳就是同一口径（各行 `lastStatisticModified` 取大）。
+  Future<Map<String, int>> getReadingStatisticsLatestModifiedByTitle() async {
+    final Expression<int> latest = readingStatistics.lastStatisticModified
+        .max();
+    final List<TypedResult> rows =
+        await (selectOnly(readingStatistics)
+              ..addColumns(<Expression<Object>>[
+                readingStatistics.title,
+                latest,
+              ])
+              ..groupBy(<Expression<Object>>[readingStatistics.title]))
+            .get();
+    return <String, int>{
+      for (final TypedResult row in rows)
+        row.read(readingStatistics.title)!: row.read(latest) ?? 0,
+    };
+  }
 
   // ── reading hourly logs ─────────────────────────────────────────
   /// 云聚合同步专用：把旧端（不带 format 的 wire 快照）贡献的、无法归因到任何
@@ -954,9 +958,9 @@ mixin _FushiDbStatistics
       );
 
   /// 只改本地封面路径（null = 回落默认手柄图标）。
-  Future<int> setGalgameCoverPath(String id, String? path) =>
+  Future<int> setGalgameCoverPath(String id, StoredPath? path) =>
       (update(galgames)..where((t) => t.id.equals(id))).write(
-        GalgamesCompanion(coverPath: Value<String?>(path)),
+        GalgamesCompanion(coverPath: Value<StoredPath?>(path)),
       );
 
   /// 只改该游戏的窗口超分档位（'auto' / 'installed_only' / 'off'；空串 = 未设置，
@@ -1170,6 +1174,8 @@ mixin _FushiDbStatistics
                   // 视频库行不在这里：`video_books` 的表级监听只许书库行读缓存
                   // （fushi_engine `VideoLibraryProjection`）一家挂，app 的首页信号
                   // 在 `watchHomeDataChanges` 里把读缓存的展示变化并进来。
+                  // v183 H1：视频进度不再写 video_books，「继续」的视频断点在这里。
+                  videoProgressRecords,
                   // 合集归属与合集封面（「继续」的合并卡 / 封面）。从前靠各写入方
                   // 写完合集后手动 `notifyVideoLibraryChanged` 借 video_books 的表级
                   // 信号带动首页；现在按数据订阅，写入方不用记得通知谁。合集写入
@@ -1181,6 +1187,9 @@ mixin _FushiDbStatistics
                   // reader_positions 后，首页「继续」不刷新、要重启 app 才生效——
                   // 同步回灌与本机关书是同一张表的写入，理应同一条失效通道。
                   readerPositions,
+                  // v183（设计 §3.9）：漫画的书级进度是章状态的投影，`reader_positions`
+                  // 里没有漫画行，漫画的「继续」随这张表失效。
+                  mangaChapterStates,
                   // BUG-2918：读完标记 `completedAt` 的真相源。「继续」区按它剔除读完
                   // 的书（末页位置永远 < duration，不能只看进度），手动标记 / 阅读器
                   // 自动置完成 / 同步回灌都写这张表，必须同一条失效通道。写入都是低频
@@ -1296,12 +1305,6 @@ mixin _FushiDbStatistics
       target: [videoHourlyLogs.dateKey, videoHourlyLogs.hour],
     ),
   );
-
-  /// 仅当当前 completed_at 为 null 时写入（幂等首次完成；重看不覆盖）。
-  Future<void> markVideoCompleted(String bookUid, DateTime completedAt) =>
-      (update(videoBooks)
-            ..where((t) => t.bookUid.equals(bookUid) & t.completedAt.isNull()))
-          .write(VideoBooksCompanion(completedAt: Value(completedAt)));
 
   // ── favorite words ──────────────────────────────────────────────
   /// 收藏一个词条（幂等：(expression, reading, sourceType) 已存在则跳过）。

@@ -10,6 +10,7 @@ library;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
 import 'package:fushi_engine/sync/downloads/download_ops.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi_engine/sync/downloads/host_download_host.dart'
     show
         HostDownloadAddRequest,
@@ -101,7 +102,7 @@ Future<CtlDownloadDevice> _resolveCtlDownloadDeviceWith(
   if (selector == 'local') return const CtlDownloadDeviceLocal();
   final HostDownloadTarget? target = matchDownloadHost(
     await client.probeAll(),
-    await repo.getFushiClientUrls(),
+    await repo.getHostIdentityBook(),
     selector,
   );
   if (target == null) {
@@ -347,14 +348,11 @@ class RemoteDownloadOpFacade implements DownloadOpFacade {
 /// `dl targets`：视频任务可投的目标库 + 当前执行设备偏好 + 在线且能代下载的 host。
 Future<Map<String, Object?>> ctlDownloadTargets(AppModel appModel) async {
   final SyncRepository repo = SyncRepository(appModel.database);
-  final List<FushiClientUrl> paired = await repo.getFushiClientUrls();
+  final HostIdentityBook<FushiClientUrl> paired = await repo
+      .getHostIdentityBook();
   final List<MediaSourceRow> sources = await appModel
       .getManagedVideoDownloadSources();
-  final int? preferred = appModel.prefsRepo.videoDownloadTargetSourceId;
-  final int? defaultId =
-      preferred != null && sources.any((MediaSourceRow s) => s.id == preferred)
-      ? preferred
-      : sources.firstOrNull?.id;
+  final int? defaultId = (await appModel.defaultVideoDownloadSource())?.id;
   final String executionUrl = appModel.prefsRepo.downloadExecutionHostUrl;
   final InterconnectDownloadClient client = InterconnectDownloadClient(
     repo: repo,

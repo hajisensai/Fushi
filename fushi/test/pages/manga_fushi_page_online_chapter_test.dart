@@ -22,10 +22,13 @@ import 'package:fushi/src/media/manga/manga_view_prefs.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
+import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/media/manga/manga_progress_store.dart';
+import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
@@ -345,7 +348,10 @@ void main() {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
       // 新读者从最旧一话（列表末尾 = Chapter 1）开始。
-      await _writeDownloadedChapter(row.extractDir, '/chapter/1');
+      await _writeDownloadedChapter(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        '/chapter/1',
+      );
 
       await tester.pumpWidget(_harness(appModel, bookKey));
       await _pumpUntil(
@@ -412,6 +418,71 @@ void main() {
       )!.currentChapter?.key,
       '/chapter/1',
     );
+  });
+
+  // BUG-5655 的章级等价物：章节式作品的当前章开着时，互联按章 LWW 落进来的更新章状态——
+  // 阅读器没翻过就跟过去，关书 flush 不把它盖回去（各章进度归章状态仓的章会话）。
+  testWidgets('章节式作品开着某章时外部落地：没翻过就跟过去，关书不盖回', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(600, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final _MangaTestAppModel appModel = _MangaTestAppModel(db, library, root);
+    const String chapterKey = '/chapter/1';
+    final Finder currentPage = find.byKey(
+      const ValueKey<String>('manga_slider_current_page'),
+    );
+
+    await tester.runAsync(() async {
+      final EpubBookRow row = await library.add(_entry());
+      await _writeDownloadedChapter(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        chapterKey,
+      );
+      final int opened = DateTime.now().millisecondsSinceEpoch - 60000;
+      Future<void> land(int page, int stamp) async => expect(
+        await landMangaChapterStates(
+          db,
+          bookUid: row.uid,
+          incoming: <String, RemoteMangaChapterState>{
+            chapterKey: RemoteMangaChapterState(
+              lastPage: page,
+              lastFraction: 0,
+              pageCount: 2,
+              readAt: null,
+              updatedAtMs: stamp,
+            ),
+          },
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        ),
+        <String>[chapterKey],
+      );
+      // 本机上次读到这一章第 2 页。
+      await land(1, opened);
+
+      await tester.pumpWidget(_harness(appModel, row.bookKey));
+      await _pumpUntil(
+        tester,
+        find.byKey(const ValueKey<String>('manga_content_ready')),
+      );
+      await tester.pump();
+      expect(tester.widget<Text>(currentPage).data, '2');
+
+      // 另一台设备把这一章读回第 1 页，经互联按章 LWW 落到本机。
+      await land(0, DateTime.now().millisecondsSinceEpoch + 1000);
+      await untilRealAsync(() async {
+        await tester.pump();
+        return tester.widget<Text>(currentPage).data == '1';
+      }, what: 'reader followed the external chapter landing to page 1');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await ExitFlushRegistry.instance.flushAll();
+      expect(
+        (await MangaProgressStore(
+          db,
+        ).chapter(bookUid: row.uid, chapterKey: chapterKey))?.page,
+        0,
+      );
+    });
   });
 
   testWidgets('在线条目 + 当前章未下载且直读失败 → 「本章未下载」态：入队按钮在、返回键在', (
@@ -484,7 +555,7 @@ void main() {
     await tester.runAsync(() async {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
-      bookDir = row.extractDir;
+      bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
       await tester.pumpWidget(_harness(appModel, bookKey));
       await _pumpUntil(
         tester,
@@ -507,7 +578,10 @@ void main() {
     // runAsync 里跑，FakeAsync 区里 await 它会永远挂住。
     final EpubBookRow after = (await db.getEpubBook(bookKey))!;
     final bool downloaded = (await tester.runAsync(
-      () => isChapterDownloaded(after.extractDir, '/chapter/1'),
+      () => isChapterDownloaded(
+        rootRegistry.localPathOrEmpty(after.extractDir),
+        '/chapter/1',
+      ),
     ))!;
     expect(downloaded, isFalse);
     expect(

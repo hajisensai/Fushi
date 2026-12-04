@@ -19,7 +19,7 @@ import 'package:fushi_audio/fushi_audio.dart'
         AudioTextNormalizer,
         AudiobookRepository,
         SubtitleRematchCodec;
-import 'package:fushi_core/fushi_core.dart' show EpubBookRow;
+import 'package:fushi_core/fushi_core.dart' show EpubBookRow, rootRegistry;
 import 'package:fushi_engine/epub/epub_importer.dart';
 
 import 'helpers/generate_test_image.dart' show TestImageGenerator;
@@ -274,7 +274,7 @@ Future<List<String>> _runPhase(
   await audio.replaceAlignment(
     bookKey: bookKey,
     format: 'srt',
-    path: audioFile.path,
+    path: rootRegistry.toStored(audioFile.path),
   );
   await audio.replaceAudio(
     bookKey: bookKey,

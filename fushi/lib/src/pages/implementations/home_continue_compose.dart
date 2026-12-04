@@ -202,7 +202,6 @@ class HomeContinueInputs {
     required this.collectionNamesById,
     required this.videoIndex,
     required this.videoWatchAtByUid,
-    required this.videoDurationMsOf,
     required this.localMediaServerItemKeyOf,
     required this.games,
     required this.remote,
@@ -241,9 +240,6 @@ class HomeContinueInputs {
 
   /// 每个视频的最近观看时刻（事实面的 `statRecencyOf(...).byKey`）。
   final Map<String, int> videoWatchAtByUid;
-
-  /// 播放器记下的片长（BUG-3491，分辨「已打勾的集正在重看」）。
-  final int? Function(String bookUid) videoDurationMsOf;
 
   /// 已入库到本机的媒体服务器视频行 → `mediaServerItemKey`；不是媒体服务器行为
   /// null（`localMediaServerItemKeyOfVideo`）。
@@ -372,10 +368,7 @@ List<HomeContinueVideoUnit> _videoUnits(HomeContinueInputs input) {
     final HomeContinueVideoTarget? target =
         input.videoResumeTargetOf?.call(collectionId) ??
         (input.videoResumeTargetOf == null
-            ? homeContinueVideoResumeTarget(
-                index.sortedMembersOf(collectionId),
-                durationMsOf: input.videoDurationMsOf,
-              )
+            ? homeContinueVideoResumeTarget(index.sortedMembersOf(collectionId))
             : null);
     if (target == null) continue;
     // 单元活跃时刻 = 成员观看时刻最大值（含已完成集——Next-Up 卡按「刚看完上一集」
@@ -436,9 +429,8 @@ List<HomeContinueGameUnit> _gameUnits(HomeContinueInputs input) {
 /// sortIndex 排好，跑 [continueMemberIndex]（最靠后有痕迹一集；它已完成则推进下一
 /// 集）。整组无痕迹（没看过，不劝人从头开始）或目标仍是已完成集（整季看完）→ null。
 HomeContinueVideoTarget? homeContinueVideoResumeTarget(
-  List<VideoBookRow> sorted, {
-  required int? Function(String bookUid) durationMsOf,
-}) {
+  List<VideoBookRow> sorted,
+) {
   final bool anyTrace = sorted.any(
     (VideoBookRow m) => m.completedAt != null || m.lastPositionMs > 0,
   );
@@ -450,7 +442,7 @@ HomeContinueVideoTarget? homeContinueVideoResumeTarget(
         completed: m.completedAt != null,
         lastPlayedAt: m.lastPlayedAt,
         // BUG-3491：片长用来分辨「已打勾的集正在重看」。
-        durationMs: durationMsOf(m.bookUid),
+        durationMs: m.durationMs,
       ),
   ];
   final int idx = continueMemberIndex(progress);

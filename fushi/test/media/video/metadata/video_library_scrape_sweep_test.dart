@@ -220,7 +220,7 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(title ?? uid),
-      videoPath: Value<String>(path),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
       sourceId: Value<int?>(sourceId),
     ),
   );
@@ -248,7 +248,7 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(title ?? uid),
-      videoPath: Value<String>(path),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
       videoGroupingMode: Value<String?>(groupingMode),
     ),
   );
@@ -387,7 +387,10 @@ void main() {
     );
     await db.addToCollection(collectionId, MediaKind.video, 'e1');
     await db.addToCollection(collectionId, MediaKind.video, 'e2');
-    Set<String> onDisk = <String>{'D:/A/Show/Show S01E02.mkv'};
+    // 判在不在盘上的是成员逻辑路径在本机解析出的路径（与生产 `File(...).exists()` 同一入参）。
+    String onHost(String path) =>
+        rootRegistry.localPathOrEmpty(rootRegistry.toStored(path));
+    Set<String> onDisk = <String>{onHost('D:/A/Show/Show S01E02.mkv')};
     VideoLibraryScrapeSweep service() => VideoLibraryScrapeSweep(
       database: db,
       controller: controller,
@@ -557,13 +560,15 @@ void main() {
     );
     await seedIdentityForBook('movie-c');
     await db.upsertAnidbFileIdentity(
-      const AnidbFileIdentitiesCompanion(
+      AnidbFileIdentitiesCompanion(
         ed2k: Value<String>('0123456789abcdef0123456789abcdef'),
         fileSize: Value<int>(1),
         anidbFileId: Value<int?>(1),
         anidbAnimeId: Value<int?>(2),
         anidbEpisodeId: Value<int?>(3),
-        filePath: Value<String?>('D:/A/Known Movie (2022).mkv'),
+        filePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable('D:/A/Known Movie (2022).mkv'),
+        ),
         resolvedAt: Value<int>(1),
         updatedAt: Value<int>(1),
       ),
@@ -1199,7 +1204,9 @@ void main() {
         backendFileIndex: const Value<int?>(0),
         originalRelativePath: 'S01E01.mkv',
         currentRelativePath: 'S01E01.mkv',
-        finalAbsolutePath: const Value<String?>('D:/A/S01E01.mkv'),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable('D:/A/S01E01.mkv'),
+        ),
         kind: const Value<String>('video'),
         status: const Value<String>(VideoDownloadJobFileStatus.imported),
         createdAt: now,
@@ -1546,7 +1553,9 @@ void main() {
             VideoBooksCompanion(
               bookUid: Value<String>('$root-$i'),
               title: Value<String>('Movie $root $i'),
-              videoPath: Value<String>('$root/Movie $i (202$i).mkv'),
+              videoPath: Value<StoredPath?>(
+                rootRegistry.toStored('$root/Movie $i (202$i).mkv'),
+              ),
               sourceId: Value<int?>(sourceId),
             ),
           );
@@ -1561,7 +1570,9 @@ void main() {
 
       expect(await service.pendingWorks(), hasLength(12));
 
-      expect(counter.countFrom('video_books'), 1);
+      // 第 3 批 H1：视频库的读模型是视图 `video_book_entries`（`video_books` 左连进度投影）。
+      expect(counter.countFrom('video_book_entries'), 1);
+      expect(counter.countFrom('video_books'), 0);
       expect(counter.countFrom('media_collection_items'), 1);
       expect(counter.countFrom('media_collections'), 1);
       expect(counter.countFrom('video_metadata_works'), 1);

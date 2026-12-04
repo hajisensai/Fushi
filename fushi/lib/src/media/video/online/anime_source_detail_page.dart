@@ -8,6 +8,7 @@ import 'package:fushi/src/media/downloads/download_source_method.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_action.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
@@ -50,7 +51,7 @@ import 'package:url_launcher/url_launcher.dart';
 /// 作品的集列表当 `remoteCollectionMembers`，看完自动连播下一集。
 ///
 /// 主操作「继续观看」落到最近看过的那一集：播放页在合集模式下按「成员 id, 0」
-/// 记远端断点（`videoRemotePositionEpisodeAtPrefKey`），本页按同一把键取最新的一集。
+/// 记断点（`video_progress (成员 id, 0)`），本页按同一把键取最近留下断点的一集。
 /// 另有「加入媒体库 / 移出媒体库」「下载全部」与每集的下载按钮（阶段 2b，见
 /// [AnimeSourceLibrary]）：入库是每集一行流媒体书，下载交给 app 级下载管理器
 /// （任务在「浏览 › 下载」），下完的集就是普通本地视频，点它直接播本地文件。
@@ -168,7 +169,7 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
     }
     // 在详情加载的 try 之外：断点只决定「继续观看」落点，读不到不能冒充成「详情
     // 加载失败」。
-    _reloadResumeIndex();
+    unawaited(_reloadResumeIndex());
     unawaited(_reloadLibraryState());
   }
 
@@ -178,10 +179,6 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
     return AnimeSourceLibrary(
       database: appModel.database,
       repository: widget.repositoryOverride,
-      // 下载完登记本地行时把在线断点接过去。闭包只抓 appModel（不抓 ref）：下载
-      // 可能在本页退出后才完成。
-      onlinePositionReader: (String id) =>
-          readAnimeOnlinePosition(appModel.prefsRepo, id),
     );
   }
 
@@ -297,26 +294,28 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
     }
   }
 
-  /// 按远端断点时间戳找最近看过的一集。键与播放页合集模式的落盘同式：
+  /// 按最近播放时刻（`video_progress.played_at`）找最近看过的一集。键与播放页合集模式的落盘同式：
   /// `(成员 id, 0)`（见 `_VideoFushiPageState._remoteEpisodeIdentity`）。
-  void _reloadResumeIndex() {
+  Future<void> _reloadResumeIndex() async {
     final AnimeSourceVideoClient? client = _client;
     final AppModel? appModel = _appModelOrNull;
     if (client == null || appModel == null || !mounted) return;
     final List<RemoteVideoInfo> members = client.remoteVideos;
+    final Map<VideoProgressKey, VideoProgress> progress =
+        await VideoProgressStore.of(
+          appModel.database,
+        ).readMany(<String>[for (final RemoteVideoInfo m in members) m.id]);
     int best = -1;
     int bestAt = 0;
     for (int index = 0; index < members.length; index++) {
-      final Object? at = appModel.prefsRepo.getPref(
-        videoRemotePositionEpisodeAtPrefKey(members[index].id, 0),
-        defaultValue: 0,
-      );
-      final int atMs = at is int ? at : 0;
+      final VideoProgress? p = progress[VideoProgressKey(members[index].id)];
+      final int atMs = p?.playedAt ?? 0;
       if (atMs > bestAt) {
         bestAt = atMs;
         best = index;
       }
     }
+    if (!mounted || !identical(_client, client)) return;
     if (best != _resumeIndex) setState(() => _resumeIndex = best);
   }
 
@@ -351,7 +350,7 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
               VideoFushiPage.neutralized(bookUid: id, repo: repo),
         ),
       );
-      _reloadResumeIndex();
+      unawaited(_reloadResumeIndex());
       return;
     }
     await _openPlayer(client, index);
@@ -386,8 +385,8 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
         ),
       ),
     );
-    // 播放页退出时已把断点落进 prefs：回来立刻刷新「继续观看」落点。
-    _reloadResumeIndex();
+    // 播放页退出时已把断点落进进度表：回来立刻刷新「继续观看」落点。
+    unawaited(_reloadResumeIndex());
   }
 
   /// 本源能不能在 app 里登录（运行时接受浏览器登录态、baseUrl 解析得出 host）。

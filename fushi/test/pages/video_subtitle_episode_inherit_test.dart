@@ -34,6 +34,8 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/pump_real_until.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 class _TestAppModel extends AppModel {
   _TestAppModel(PlatformServices platformServices, this._db)
     : super(platformServices);
@@ -132,12 +134,18 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>(uid),
             title: Value<String>(uid),
-            videoPath: Value<String>(video(uid)),
-            subtitleSource: Value<String?>(
-              uid == 'ep1' ? ep1Subtitle : ep2Subtitle,
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(video(uid))),
+            subtitleSource: Value<StoredSubtitleSource?>(
+              storedSubtitleSourceOrNull(
+                uid == 'ep1' ? ep1Subtitle : ep2Subtitle,
+              ),
             ),
-            lastPlayedAt: Value<int?>(uid == 'ep1' ? ep1PlayedAt : null),
           ),
+        );
+        await seedVideoProgress(
+          db,
+          uid,
+          playedAt: uid == 'ep1' ? ep1PlayedAt : null,
         );
         await db.upsertCollectionItemAt(
           id,
@@ -183,7 +191,9 @@ void main() {
   Future<String?> ep2RowSubtitle(WidgetTester tester) async {
     String? source;
     await tester.runAsync(() async {
-      source = (await db.getVideoBookByBookUid('ep2'))?.subtitleSource;
+      source = localSubtitleSourceText(
+        (await db.getVideoBookByBookUid('ep2'))?.subtitleSource,
+      );
     });
     return source;
   }

@@ -278,7 +278,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     );
     final Audiobook? existing = await AudiobookRepository(
       db,
-    ).findByBookKey(widget.bookKey);
+    ).registrationForBook(widget.bookKey);
     final TtsCastBundle bundle = await _loadCastBundle();
     final int unvoiced = await _loadUnvoicedCount();
     if (!mounted) return;

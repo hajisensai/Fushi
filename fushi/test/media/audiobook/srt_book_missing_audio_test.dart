@@ -1,34 +1,23 @@
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, BatchedStatements, QueryExecutor, QueryInterceptor;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
 import 'package:fushi/src/media/audiobook/srt_book_missing_audio.dart';
-import 'package:fushi/src/sync/settings_sync.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/foundation/pref_store.dart';
 
 /// 反馈 IHgBrvHizT：断链书卡的「不再提示」与「转成纯字幕书」都可撤销、都保留原路径。
-class _MemoryPrefs implements PrefStore {
-  final Map<String, Object?> values = <String, Object?>{};
-
-  @override
-  dynamic getPref(String key, {dynamic defaultValue}) =>
-      values.containsKey(key) ? values[key] : defaultValue;
-
-  @override
-  Future<void> setPref(String key, dynamic value) async {
-    values[key] = value;
-  }
-}
-
+/// v183（I1）起两样状态都是 `srt_books` 行上的列，不再走偏好表。
 void main() {
   late FushiDatabase db;
   late SrtBookRepository repo;
-  late _MemoryPrefs prefs;
   late Set<String> existing;
   late SrtBookMissingAudio missing;
 
   const List<String> brokenPaths = <String>['/gone/a.mp3', '/gone/b.mp3'];
+  // 库内形态与仓库写入同一个换算（写入边界）。
+  List<StoredPath> storedBroken() => rootRegistry.toStoredAll(brokenPaths);
 
   SrtBook book({required String uid, String bookKey = 'BK'}) => SrtBook()
     ..uid = uid
@@ -44,13 +33,8 @@ void main() {
   setUp(() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     repo = SrtBookRepository(db);
-    prefs = _MemoryPrefs();
     existing = <String>{};
-    missing = SrtBookMissingAudio(
-      prefs: prefs,
-      repository: repo,
-      exists: existing.contains,
-    );
+    missing = SrtBookMissingAudio(repository: repo, exists: existing.contains);
   });
 
   tearDown(() async {
@@ -72,14 +56,20 @@ void main() {
 
     await missing.undismiss(stored);
     expect(missing.showsWarning(stored), isTrue);
+    expect(missing.showsWarning(await reload('srtbook_1')), isTrue);
   });
 
   test('a dismissal is bound to the exact path list: relocating to other '
       'paths that are also missing warns again', () async {
     final SrtBook b = book(uid: 'srtbook_2');
+    await repo.save(b);
     await missing.dismiss(b);
     expect(missing.showsWarning(b), isFalse);
-    b.audioPaths = <String>['/elsewhere/c.mp3'];
+    b
+      ..audioPaths = <String>['/elsewhere/c.mp3']
+      ..storedAudioPaths = rootRegistry.toStoredAll(<String>[
+        '/elsewhere/c.mp3',
+      ]);
     expect(missing.showsWarning(b), isTrue);
   });
 
@@ -96,7 +86,7 @@ void main() {
       expect(converted.audioPaths, isNull);
       expect(missing.hasMissingAudio(converted), isFalse);
       expect(missing.showsWarning(converted), isFalse);
-      expect(missing.detachedAudioPaths(converted), brokenPaths);
+      expect(missing.detachedAudioPaths(converted), storedBroken());
       expect(
         await AudiobookSessionLauncher(db).resolve('K3'),
         isNull,
@@ -116,7 +106,9 @@ void main() {
     await repo.save(b);
     await missing.convertToSubtitleOnly(b);
     final SrtBook converted = await reload('srtbook_4');
-    converted.audioPaths = <String>['/new/a.mp3'];
+    converted
+      ..audioPaths = <String>['/new/a.mp3']
+      ..storedAudioPaths = rootRegistry.toStoredAll(<String>['/new/a.mp3']);
     expect(missing.detachedAudioPaths(converted), isNull);
   });
 
@@ -134,25 +126,29 @@ void main() {
     expect(await missing.convertToSubtitleOnly(b), isFalse);
   });
 
-  test('both pref keys stay on this device (never synced as settings)', () {
+  test('both states live on the srt_books row (survive a reload), not in '
+      'preferences', () async {
+    final SrtBook b = book(uid: 'srtbook_6', bookKey: 'K6');
+    await repo.save(b);
+    await missing.dismiss(b);
+    SrtBook stored = await reload('srtbook_6');
+    expect(stored.audioMissingDismissedPaths, storedBroken());
+    await missing.convertToSubtitleOnly(stored);
+    stored = await reload('srtbook_6');
+    expect(stored.detachedAudioPaths, storedBroken());
     expect(
-      PortableSettingsPolicy.isPortable(
-        SrtBookMissingAudio.dismissedPrefKey('srtbook_1'),
-      ),
-      isFalse,
-    );
-    expect(
-      PortableSettingsPolicy.isPortable(
-        SrtBookMissingAudio.detachedPathsPrefKey('srtbook_1'),
-      ),
-      isFalse,
+      await db
+          .customSelect(
+            "SELECT 1 FROM preferences WHERE substr(key, 1, 9) = 'srt_book_'",
+          )
+          .get(),
+      isEmpty,
     );
   });
 
   group('gap-novelmisc-2：书架断链结论异步算一次、按 uid 缓存', () {
     test('showsWarning 用调用方给的结论，不现场探盘', () {
       final SrtBookMissingAudio noProbe = SrtBookMissingAudio(
-        prefs: prefs,
         repository: repo,
         exists: (String path) => fail('build 路径不该同步探盘：$path'),
       );
@@ -160,5 +156,100 @@ void main() {
       expect(noProbe.showsWarning(b, hasMissing: true), isTrue);
       expect(noProbe.showsWarning(b, hasMissing: false), isFalse);
     });
+
+    test('probeMissingAudioUids: only files-mode books with a missing file, '
+        'each path probed once in the background', () async {
+      const String fine = '/ok/a.mp3';
+      await repo.save(
+        book(uid: 'srtbook_broken', bookKey: 'K_broken')
+          ..srtPath = '/x/broken.srt'
+          ..audioPaths = <String>[fine, '/gone/x.mp3'],
+      );
+      await repo.save(
+        book(uid: 'srtbook_fine', bookKey: 'K_fine')
+          ..srtPath = '/x/fine.srt'
+          ..audioPaths = <String>[fine],
+      );
+      await repo.save(
+        book(uid: 'srtbook_subtitle_only', bookKey: 'K_sub')
+          ..srtPath = '/x/sub.srt'
+          ..audioPaths = null,
+      );
+
+      final Set<String> uids = await repo.probeMissingAudioUids(
+        exists: (String path) => path == fine,
+      );
+      expect(uids, <String>{'srtbook_broken'});
+    });
+
+    test('BUG-5705: listAll issues no write statement', () async {
+      final _WriteRecorder writes = _WriteRecorder();
+      final FushiDatabase recorded = FushiDatabase.forTesting(
+        NativeDatabase.memory().interceptWith(writes),
+      );
+      addTearDown(recorded.close);
+      final SrtBookRepository recordedRepo = SrtBookRepository(recorded);
+      await recordedRepo.save(book(uid: 'srtbook_1'));
+
+      writes.statements.clear();
+      final List<SrtBook> books = await recordedRepo.listAll();
+
+      expect(books.single.audioPaths, brokenPaths);
+      expect(writes.statements, isEmpty, reason: '列书是纯读，断链判定不写库');
+    });
   });
+}
+
+/// 记下经过执行器的每一条写语句（插入 / 更新 / 删除 / 批量 / 自定义语句）。
+class _WriteRecorder extends QueryInterceptor {
+  final List<String> statements = <String>[];
+
+  @override
+  Future<int> runInsert(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    statements.add(statement);
+    return super.runInsert(executor, statement, args);
+  }
+
+  @override
+  Future<int> runUpdate(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    statements.add(statement);
+    return super.runUpdate(executor, statement, args);
+  }
+
+  @override
+  Future<int> runDelete(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    statements.add(statement);
+    return super.runDelete(executor, statement, args);
+  }
+
+  @override
+  Future<void> runCustom(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    statements.add(statement);
+    return super.runCustom(executor, statement, args);
+  }
+
+  @override
+  Future<void> runBatched(
+    QueryExecutor executor,
+    BatchedStatements statements,
+  ) {
+    this.statements.addAll(statements.statements);
+    return super.runBatched(executor, statements);
+  }
 }

@@ -508,7 +508,7 @@ class _EngineOwner {
         final _Maintenance kind = command.kind;
         return _Deferred(
           _borrows.track<Object?>(
-            Isolate.run<Object?>(
+            runIsolateWithRoots<Object?>(
               _maintainEntry(libraryPath, kind, dir),
               debugName: switch (kind) {
                 _Maintenance.redirectFlag => kRedirectFlagIsolateName,
@@ -564,7 +564,7 @@ class _EngineOwner {
     final Completer<void> returned = Completer<void>();
     _borrows.track<void>(returned.future);
     final Future<Object?> running =
-        Isolate.run<Object?>(
+        runIsolateWithRoots<Object?>(
           _borrowedJobEntry(address, libraryPath, scanLength, job),
           debugName: kCorpusIngestIsolateName,
         ).whenComplete(() {

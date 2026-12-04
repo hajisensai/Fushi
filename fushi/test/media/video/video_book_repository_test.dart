@@ -1,8 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show QueryRow, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
@@ -16,20 +15,16 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_p
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show isPickerImportCopyPath;
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
-import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show
-        videoRemoteAudioTrackAtPrefKey,
-        videoRemoteAudioTrackPrefKey,
-        videoRemoteDelayAtPrefKey,
-        videoRemoteDelayPrefKey,
-        videoRemotePositionAtPrefKey,
-        videoRemotePositionPrefKey,
-        videoRemoteSecondaryDelayAtPrefKey,
-        videoRemoteSecondaryDelayPrefKey;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
+import '../../helpers/video_progress_seed.dart';
+import '../../helpers/video_progress_fields.dart';
+import '../../helpers/stored_playlist_fixture.dart';
 
 class _PausingDeleteVideoBookRepository extends VideoBookRepository {
   _PausingDeleteVideoBookRepository(super.db);
@@ -65,10 +60,10 @@ void main() {
       final repo = VideoBookRepository(db);
 
       await repo.database.upsertVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/1'),
           title: Value('T'),
-          videoPath: Value('/v.mp4'),
+          videoPath: Value(rootRegistry.toStored('/v.mp4')),
         ),
       );
       final cue = AudioCue()
@@ -88,7 +83,11 @@ void main() {
       expect(cues, hasLength(1));
       expect(cues.first.text, 'hello');
 
-      await repo.updatePosition('video/1', 5000);
+      await repo.progress.putPosition(
+        VideoProgressKey('video/1'),
+        positionMs: 5000,
+        at: DateTime.now().millisecondsSinceEpoch,
+      );
       final row2 = await repo.getByBookUid('video/1');
       expect(row2!.lastPositionMs, 5000);
     },
@@ -101,10 +100,10 @@ void main() {
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
       await repo.database.upsertVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/off'),
           title: Value('Off'),
-          videoPath: Value('/off.mp4'),
+          videoPath: Value(rootRegistry.toStored('/off.mp4')),
         ),
       );
       final cue = AudioCue()
@@ -132,28 +131,28 @@ void main() {
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
       await repo.database.upsertVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/relocated'),
           title: Value('Relocated'),
-          videoPath: Value('/old/movie.mp4'),
-          subtitleSource: Value('/old/movie.srt'),
-          lastPositionMs: Value(1234),
-          delayMs: Value(250),
+          videoPath: Value(rootRegistry.toStored('/old/movie.mp4')),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull('/old/movie.srt'),
+          ),
         ),
       );
+      await seedVideoProgress(db, 'video/relocated', positionMs: 1234);
 
       await repo.updateLocalMediaPaths(
         'video/relocated',
-        videoPath: '/new/movie.mp4',
-        subtitleSource: '/new/movie.srt',
+        videoPath: rootRegistry.toStored('/new/movie.mp4'),
+        subtitleSource: storedSubtitleSourceOf('/new/movie.srt'),
       );
 
       final VideoBookRow row = (await repo.getByBookUid('video/relocated'))!;
-      expect(row.videoPath, '/new/movie.mp4');
-      expect(row.subtitleSource, '/new/movie.srt');
+      expect(rootRegistry.resolveNullable(row.videoPath), '/new/movie.mp4');
+      expect(localSubtitleSourceText(row.subtitleSource), '/new/movie.srt');
       expect(row.title, 'Relocated');
       expect(row.lastPositionMs, 1234);
-      expect(row.delayMs, 250);
     },
   );
 
@@ -163,30 +162,28 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/relink'),
         title: Value('Relink'),
-        videoPath: Value('/cleared/cache/movie.mp4'),
-        subtitleSource: Value('/keep/movie.srt'),
-        audioTrackId: Value('aid1'),
-        lastPositionMs: Value(4321),
-        delayMs: Value(180),
+        videoPath: Value(rootRegistry.toStored('/cleared/cache/movie.mp4')),
+        subtitleSource: Value<StoredSubtitleSource?>(
+          storedSubtitleSourceOrNull('/keep/movie.srt'),
+        ),
       ),
     );
+    await seedVideoProgress(db, 'video/relink', positionMs: 4321);
 
     // Missing-video relink: only videoPath is passed (subtitleSource absent).
     // Everything else must survive so playback resumes with prior state.
     await repo.updateLocalMediaPaths(
       'video/relink',
-      videoPath: '/new/real/movie.mp4',
+      videoPath: rootRegistry.toStored('/new/real/movie.mp4'),
     );
 
     final VideoBookRow row = (await repo.getByBookUid('video/relink'))!;
-    expect(row.videoPath, '/new/real/movie.mp4');
-    expect(row.subtitleSource, '/keep/movie.srt');
-    expect(row.audioTrackId, 'aid1');
+    expect(rootRegistry.resolveNullable(row.videoPath), '/new/real/movie.mp4');
+    expect(localSubtitleSourceText(row.subtitleSource), '/keep/movie.srt');
     expect(row.lastPositionMs, 4321);
-    expect(row.delayMs, 180);
     expect(row.title, 'Relink');
   });
 
@@ -197,10 +194,10 @@ void main() {
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
       await repo.database.upsertVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/sel'),
           title: Value('Sel'),
-          videoPath: Value('/sel.mp4'),
+          videoPath: Value(rootRegistry.toStored('/sel.mp4')),
         ),
       );
       final cue = AudioCue()
@@ -215,12 +212,14 @@ void main() {
 
       await repo.saveSubtitleSelection(
         bookUid: 'video/sel',
-        subtitleSource: '/subs/sel.ass',
+        subtitleSource: storedSubtitleSourceOf('/subs/sel.ass'),
         cues: [cue],
       );
       expect(await repo.loadCues('video/sel'), hasLength(1));
       expect(
-        (await repo.getByBookUid('video/sel'))!.subtitleSource,
+        localSubtitleSourceText(
+          (await repo.getByBookUid('video/sel'))!.subtitleSource,
+        ),
         '/subs/sel.ass',
       );
 
@@ -231,41 +230,71 @@ void main() {
         cues: const [],
       );
       expect(await repo.loadCues('video/sel'), isEmpty);
-      expect((await repo.getByBookUid('video/sel'))!.subtitleSource, isNull);
+      expect(
+        localSubtitleSourceText(
+          (await repo.getByBookUid('video/sel'))!.subtitleSource,
+        ),
+        isNull,
+      );
     },
   );
 
-  test('updateSecondarySubtitleSource round-trips independently of '
-      'primary subtitle (TODO-857)', () async {
+  test('副字幕源存在逐条播放设置里，与主字幕互不影响（TODO-857；v183 F5b）', () async {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/dual'),
         title: Value('Dual'),
-        videoPath: Value('/dual.mp4'),
+        videoPath: Value(rootRegistry.toStored('/dual.mp4')),
       ),
     );
 
-    // Fresh row: secondary subtitle defaults to NULL (no secondary subtitle).
+    final VideoPlaybackSettingsStore settings = VideoPlaybackSettingsStore(db);
+    // Fresh row: no secondary subtitle.
     expect(
-      (await repo.getByBookUid('video/dual'))!.secondarySubtitleSource,
+      localSubtitleSourceText(
+        (await settings.row('video/dual'))?.secondarySubtitle,
+      ),
       isNull,
     );
 
     // Set primary + secondary to different sources; both persist independently.
-    await repo.updateSubtitleSource('video/dual', 'embedded:0');
-    await repo.updateSecondarySubtitleSource('video/dual', 'embedded:1');
-    final row = (await repo.getByBookUid('video/dual'))!;
-    expect(row.subtitleSource, 'embedded:0');
-    expect(row.secondarySubtitleSource, 'embedded:1');
+    await repo.updateSubtitleSource(
+      'video/dual',
+      StoredSubtitleSource.embedded(0),
+    );
+    await settings.stampSecondarySubtitle(
+      'video/dual',
+      StoredSubtitleSource.embedded(1),
+    );
+    expect(
+      localSubtitleSourceText(
+        (await repo.getByBookUid('video/dual'))!.subtitleSource,
+      ),
+      'embedded:0',
+    );
+    expect(
+      localSubtitleSourceText(
+        (await settings.row('video/dual'))!.secondarySubtitle,
+      ),
+      'embedded:1',
+    );
 
-    // Clearing secondary (null) leaves primary untouched.
-    await repo.updateSecondarySubtitleSource('video/dual', null);
-    final row2 = (await repo.getByBookUid('video/dual'))!;
-    expect(row2.subtitleSource, 'embedded:0');
-    expect(row2.secondarySubtitleSource, isNull);
+    // Clearing secondary (null) leaves primary untouched; the clear is stamped.
+    await settings.stampSecondarySubtitle('video/dual', null);
+    expect(
+      localSubtitleSourceText(
+        (await repo.getByBookUid('video/dual'))!.subtitleSource,
+      ),
+      'embedded:0',
+    );
+    final VideoPlaybackSettingsRow cleared = (await settings.row(
+      'video/dual',
+    ))!;
+    expect(localSubtitleSourceText(cleared.secondarySubtitle), isNull);
+    expect(cleared.secondarySubtitleAt, greaterThan(0));
   });
 
   // video-36k：循环判重的调用方读一次整表建查表，口径与 findByVideoPath 相同。
@@ -275,7 +304,11 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     Future<void> add(String uid, String path) => db.upsertVideoBook(
-      VideoBooksCompanion.insert(bookUid: uid, title: uid, videoPath: path),
+      VideoBooksCompanion.insert(
+        bookUid: uid,
+        title: uid,
+        videoPath: rootRegistry.toStored(path),
+      ),
     );
     // 旧库行存的是未归一路径（反斜杠 / 冗余段）。
     await add('video/a', r'D:\Anime\Show\ep01.mkv');
@@ -312,17 +345,17 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/a'),
         title: Value('A'),
-        videoPath: Value('/a.mp4'),
+        videoPath: Value(rootRegistry.toStored('/a.mp4')),
       ),
     );
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/b'),
         title: Value('B'),
-        videoPath: Value('/b.mp4'),
+        videoPath: Value(rootRegistry.toStored('/b.mp4')),
       ),
     );
     final all = await repo.listAll();
@@ -330,79 +363,93 @@ void main() {
     expect(all.map((e) => e.bookUid), containsAll(['video/a', 'video/b']));
   });
 
-  test('updatePlaylistJson round-trips per-episode positions', () async {
+  test('playlistJson 读改写：改一集的路径写回，本机解析不了的集与读不出的集原样（BUG-5812）', () async {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
-        bookUid: Value('video/playlist/x'),
+      VideoBooksCompanion(
+        bookUid: Value('video/playlist/p'),
         title: Value('PL'),
-        videoPath: Value('/e0.mkv'),
-        playlistJson: Value('[]'),
+        videoPath: Value(rootRegistry.toStored('/e0.mkv')),
+      ),
+    );
+    // 库里的原文：第 0 集本机可解析；第 1 集在另一台设备的来源里（本机没有来源 999）；
+    // 第 2 集路径是空串、第 3 集不是对象（读不出的坏元素）；各集带 v182 遗留的 positionMs。
+    final String e0 = rootRegistry.toStored('/e0.mkv').encode();
+    final String stored =
+        '[{"title":"e0","path":"$e0","positionMs":0},'
+        '{"title":"e1","path":"fushi-src://999/Show/e1.mkv","positionMs":7},'
+        '{"title":"e2","path":"","positionMs":0},'
+        '42]';
+    await db.customStatement(
+      'UPDATE video_books SET playlist_json = ? WHERE book_uid = ?',
+      <Object?>[stored, 'video/playlist/p'],
+    );
+
+    final List<StoredPlaylistEntry> read = (await repo.getByBookUid(
+      'video/playlist/p',
+    ))!.playlistJson!;
+    expect(read, hasLength(4), reason: '坏一集不坏整列，下标不变');
+    expect(rootRegistry.tryResolveElement(read[1].path), isNull);
+    expect(read[2].path, isA<UnreadablePathElement>());
+    expect(read[3].path, isA<UnreadablePathElement>());
+    expect(rootRegistry.tryResolveElement(read[2].path), isNull);
+
+    // 第 0 集的文件被搬走：读出的模型只换这一集的路径、整列写回。
+    final StoredPath moved = rootRegistry.toStored('/moved/e0.mkv');
+    final List<StoredPlaylistEntry> next = <StoredPlaylistEntry>[
+      read[0].withPath(moved),
+      ...read.skip(1),
+    ];
+    await (db.update(
+      db.videoBooks,
+    )..where((t) => t.bookUid.equals('video/playlist/p'))).write(
+      VideoBooksCompanion(
+        playlistJson: Value<List<StoredPlaylistEntry>?>(next),
       ),
     );
 
-    const String updated =
-        '[{"title":"e0","path":"/e0.mkv","positionMs":8000},'
-        '{"title":"e1","path":"/e1.mkv","positionMs":3000}]';
-    await repo.updatePlaylistJson('video/playlist/x', updated);
-
-    final row = await repo.getByBookUid('video/playlist/x');
-    expect(row!.playlistJson, updated);
+    expect(
+      await db
+          .customSelect(
+            'SELECT playlist_json AS v FROM video_books '
+            "WHERE book_uid = 'video/playlist/p'",
+          )
+          .map((QueryRow r) => r.read<String>('v'))
+          .getSingle(),
+      '[{"title":"e0","path":"${moved.encode()}","positionMs":0},'
+      '{"title":"e1","path":"fushi-src://999/Show/e1.mkv","positionMs":7},'
+      '{"title":"e2","path":"","positionMs":0},'
+      '42]',
+      reason: '只有换了路径的那一集变；解析不了的集、读不出的集与别的字段逐字不变',
+    );
   });
-
-  test(
-    'per-episode position survives a playlistJson round-trip via repo',
-    () async {
-      // Mirrors the exit-flush path: VideoFushiPage._persistPosition encodes the
-      // updated _episodes back to playlistJson; on re-open _init reads
-      // entry.positionMs and seeks there. This locks the persistence half.
-      final db = FushiDatabase.forTesting(NativeDatabase.memory());
-      addTearDown(db.close);
-      final repo = VideoBookRepository(db);
-      await repo.database.upsertVideoBook(
-        const VideoBooksCompanion(
-          bookUid: Value('video/playlist/p'),
-          title: Value('PL'),
-          videoPath: Value('/e0.mkv'),
-          playlistJson: Value(
-            '[{"title":"e0","path":"/e0.mkv","positionMs":0},'
-            '{"title":"e1","path":"/e1.mkv","positionMs":0}]',
-          ),
-        ),
-      );
-
-      // Simulate the exit flush of episode 1 at 42_500ms.
-      const String flushed =
-          '[{"title":"e0","path":"/e0.mkv","positionMs":0},'
-          '{"title":"e1","path":"/e1.mkv","positionMs":42500}]';
-      await repo.updatePlaylistJson('video/playlist/p', flushed);
-
-      expect(
-        (await repo.getByBookUid('video/playlist/p'))!.playlistJson,
-        flushed,
-      );
-    },
-  );
 
   test('clearWatchProgress 清行级四列并把互联 LWW 镜像键盖成「0 @ 现在」', () async {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/ep2'),
         title: Value('EP2'),
-        videoPath: Value('/v/ep2.mkv'),
+        videoPath: Value(rootRegistry.toStored('/v/ep2.mkv')),
         currentEpisode: Value(3),
       ),
     );
-    // 本机播放路径留下的进度 + 镜像键（video_fushi_page._persistPosition 同形）。
-    await repo.updatePosition('video/ep2', 2000, playedAt: 5000);
-    await db.markVideoCompleted('video/ep2', DateTime(2026, 1, 1));
-    await db.setPrefTyped<int>(videoRemotePositionPrefKey('video/ep2'), 2000);
-    await db.setPrefTyped<int>(videoRemotePositionAtPrefKey('video/ep2'), 5000);
+    // 本机播放路径留下的进度 + 镜像键（video_fushi_page._recordLocalProgress 同形）。
+    await repo.progress.putPosition(
+      const VideoProgressKey('video/ep2'),
+      positionMs: 2000,
+      at: 5000,
+    );
+    await VideoProgressStore.of(db).markCompleted(
+      'video/ep2',
+      at: (DateTime(2026, 1, 1)).millisecondsSinceEpoch,
+    );
+    await setTestVideoPositionMs(db, 'video/ep2', 2000);
+    await setTestVideoPositionAt(db, 'video/ep2', 5000);
 
     final int before = DateTime.now().millisecondsSinceEpoch;
     await repo.clearWatchProgress('video/ep2');
@@ -413,12 +460,12 @@ void main() {
     expect(row.completedAt, isNull);
     expect(row.currentEpisode, 0);
     expect(
-      await db.getPrefTyped<int>(videoRemotePositionPrefKey('video/ep2'), -1),
+      await testVideoPositionMs(db, 'video/ep2'),
       0,
       reason: '镜像位置也归零，否则 host 清单读到的还是旧进度',
     );
     expect(
-      await db.getPrefTyped<int>(videoRemotePositionAtPrefKey('video/ep2'), 0),
+      await testVideoPositionAt(db, 'video/ep2'),
       greaterThanOrEqualTo(before),
       reason:
           '时间戳必须盖成现在：LWW 里「清除」要严格新于 host 的旧进度才推得出去，'
@@ -426,27 +473,27 @@ void main() {
     );
   });
 
-  test('updateDelayMs round-trips the A/V delay', () async {
+  test('stampDelay round-trips the A/V delay (逐条播放设置，v183 F5b)', () async {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/d'),
         title: Value('D'),
-        videoPath: Value('/d.mp4'),
+        videoPath: Value(rootRegistry.toStored('/d.mp4')),
       ),
     );
 
-    // Default is 0; negative and positive both persist.
-    final row0 = await repo.getByBookUid('video/d');
-    expect(row0!.delayMs, 0);
+    final VideoPlaybackSettingsStore settings = VideoPlaybackSettingsStore(db);
+    // Default is no row (reads as 0); negative and positive both persist.
+    expect((await settings.row('video/d'))?.delayMs, isNull);
 
-    await repo.updateDelayMs('video/d', -350);
-    expect((await repo.getByBookUid('video/d'))!.delayMs, -350);
+    await settings.stampDelay('video/d', -350);
+    expect((await settings.row('video/d'))!.delayMs, -350);
 
-    await repo.updateDelayMs('video/d', 1200);
-    expect((await repo.getByBookUid('video/d'))!.delayMs, 1200);
+    await settings.stampDelay('video/d', 1200);
+    expect((await settings.row('video/d'))!.delayMs, 1200);
   });
 
   test(
@@ -460,7 +507,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value(uid),
             title: Value(uid),
-            videoPath: Value('/$uid.mp4'),
+            videoPath: Value(rootRegistry.toStored('/$uid.mp4')),
           ),
         );
       }
@@ -473,12 +520,12 @@ void main() {
       expect((await db.getMediaCollectionById(cid))!.subtitleDelayMs, -777);
       for (final String uid in <String>['video/m1', 'video/m2']) {
         expect(
-          await db.getPrefTyped<int>(videoRemoteDelayPrefKey(uid), 0),
+          ((await db.getVideoPlaybackSettings(uid))?.delayMs ?? 0),
           -777,
           reason: '系列级调轴对全体成员生效，须镜像进每个成员的互联 LWW 键空间',
         );
         expect(
-          await db.getPrefTyped<int>(videoRemoteDelayAtPrefKey(uid), 0),
+          ((await db.getVideoPlaybackSettings(uid))?.delayAt ?? 0),
           greaterThan(0),
           reason: '无戳（0）会让本机系列级调轴永远输给对端旧戳、传不出去',
         );
@@ -488,7 +535,7 @@ void main() {
       await repo.updateCollectionSubtitleDelayMs(cid, null);
       expect((await db.getMediaCollectionById(cid))!.subtitleDelayMs, isNull);
       expect(
-        await db.getPrefTyped<int>(videoRemoteDelayPrefKey('video/m1'), 0),
+        ((await db.getVideoPlaybackSettings('video/m1'))?.delayMs ?? 0),
         -777,
       );
 
@@ -497,35 +544,24 @@ void main() {
       await repo.updateCollectionSecondarySubtitleDelayMs(cid, 250);
       for (final String uid in <String>['video/m1', 'video/m2']) {
         expect(
-          await db.getPrefTyped<String>(videoRemoteAudioTrackPrefKey(uid), ''),
+          ((await db.getVideoPlaybackSettings(uid))?.audioTrackId ?? ''),
           '3',
         );
         expect(
-          await db.getPrefTyped<int>(videoRemoteAudioTrackAtPrefKey(uid), 0),
+          ((await db.getVideoPlaybackSettings(uid))?.audioTrackAt ?? 0),
           greaterThan(0),
         );
-        expect(
-          await db.getPrefTyped<String>(
-            videoRemoteSecondaryDelayPrefKey(uid),
-            '',
-          ),
-          '250',
-        );
+        expect((await db.getVideoPlaybackSettings(uid))?.secondaryDelayMs, 250);
       }
       // 副字幕调轴清除（回跟随）也是带戳写：值空 + at 存活 → 清除跨设备收敛。
       await repo.updateCollectionSecondarySubtitleDelayMs(cid, null);
       expect(
-        await db.getPrefTyped<String>(
-          videoRemoteSecondaryDelayPrefKey('video/m1'),
-          '',
-        ),
-        '',
+        (await db.getVideoPlaybackSettings('video/m1'))?.secondaryDelayMs,
+        isNull,
       );
       expect(
-        await db.getPrefTyped<int>(
-          videoRemoteSecondaryDelayAtPrefKey('video/m1'),
-          0,
-        ),
+        ((await db.getVideoPlaybackSettings('video/m1'))?.secondaryDelayAt ??
+            0),
         greaterThan(0),
         reason: '清除必须带戳，否则对端旧值在 LWW 里复活',
       );
@@ -573,10 +609,10 @@ void main() {
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
       await repo.database.upsertVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/del'),
           title: Value('Del'),
-          videoPath: Value('/del.mp4'),
+          videoPath: Value(rootRegistry.toStored('/del.mp4')),
         ),
       );
       final cue = AudioCue()
@@ -591,10 +627,10 @@ void main() {
       await repo.saveCues(bookUid: 'video/del', cues: [cue]);
       // A second, unrelated video's cues must NOT be collaterally deleted.
       await repo.database.upsertVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/other'),
           title: Value('Other'),
-          videoPath: Value('/other.mp4'),
+          videoPath: Value(rootRegistry.toStored('/other.mp4')),
         ),
       );
       final otherCue = AudioCue()
@@ -624,92 +660,15 @@ void main() {
     },
   );
 
-  test(
-    'collectReferencedAssetPaths gathers covers + subtitles (BUG-276 GC set)',
-    () async {
-      final db = FushiDatabase.forTesting(NativeDatabase.memory());
-      addTearDown(db.close);
-      final repo = VideoBookRepository(db);
-      await repo.database.upsertVideoBook(
-        const VideoBooksCompanion(
-          bookUid: Value('video/a'),
-          title: Value('A'),
-          videoPath: Value('/a.mp4'),
-          coverPath: Value('/docs/video_covers/a.jpg'),
-          subtitleSource: Value('/docs/video_subtitles/a.ass'),
-        ),
-      );
-      await repo.database.upsertVideoBook(
-        const VideoBooksCompanion(
-          bookUid: Value('video/b'),
-          title: Value('B'),
-          videoPath: Value('/b.mp4'),
-          coverPath: Value('/docs/video_covers/b.jpg'),
-          // No subtitle source (embedded track only).
-        ),
-      );
-
-      final refs = await repo.collectReferencedAssetPaths();
-      expect(
-        refs.covers,
-        containsAll(<String>[
-          '/docs/video_covers/a.jpg',
-          '/docs/video_covers/b.jpg',
-        ]),
-      );
-      expect(refs.subtitles, contains('/docs/video_subtitles/a.ass'));
-      // null/empty values are not included.
-      expect(refs.subtitles, hasLength(1));
-    },
-  );
-
-  test(
-    'collectReferencedAssetPaths(excludeBookUid) drops the deleted book\'s own '
-    'refs (BUG-276 delete guard set)',
-    () async {
-      final db = FushiDatabase.forTesting(NativeDatabase.memory());
-      addTearDown(db.close);
-      final repo = VideoBookRepository(db);
-      await repo.database.upsertVideoBook(
-        const VideoBooksCompanion(
-          bookUid: Value('video/keep'),
-          title: Value('Keep'),
-          videoPath: Value('/keep.mp4'),
-          coverPath: Value('/docs/video_covers/keep.jpg'),
-          subtitleSource: Value('/docs/video_subtitles/keep.ass'),
-        ),
-      );
-      await repo.database.upsertVideoBook(
-        const VideoBooksCompanion(
-          bookUid: Value('video/del'),
-          title: Value('Del'),
-          videoPath: Value('/del.mp4'),
-          coverPath: Value('/docs/video_covers/del.jpg'),
-          subtitleSource: Value('/docs/video_subtitles/del.ass'),
-        ),
-      );
-
-      // The delete path collects the "all OTHER books" reference set so the
-      // deleted book's own paths don't accidentally protect themselves.
-      final refs = await repo.collectReferencedAssetPaths(
-        excludeBookUid: 'video/del',
-      );
-      expect(refs.covers, contains('/docs/video_covers/keep.jpg'));
-      expect(refs.covers, isNot(contains('/docs/video_covers/del.jpg')));
-      expect(refs.subtitles, contains('/docs/video_subtitles/keep.ass'));
-      expect(refs.subtitles, isNot(contains('/docs/video_subtitles/del.ass')));
-    },
-  );
-
   test('database VACUUM after delete runs without error (BUG-276)', () async {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/vac'),
         title: Value('Vac'),
-        videoPath: Value('/vac.mp4'),
+        videoPath: Value(rootRegistry.toStored('/vac.mp4')),
       ),
     );
     await repo.deleteVideoBook('video/vac');
@@ -725,10 +684,10 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/rename'),
         title: Value('Old Episode Filename'),
-        videoPath: Value('/e0.mkv'),
+        videoPath: Value(rootRegistry.toStored('/e0.mkv')),
       ),
     );
 
@@ -736,7 +695,12 @@ void main() {
     expect((await repo.getByBookUid('video/rename'))!.title, '我的番剧系列');
 
     // 其它列不被改名波及（只动 title）。
-    expect((await repo.getByBookUid('video/rename'))!.videoPath, '/e0.mkv');
+    expect(
+      rootRegistry.resolveNullable(
+        (await repo.getByBookUid('video/rename'))!.videoPath,
+      ),
+      '/e0.mkv',
+    );
   });
   test('findByVideoPath returns the row referencing a physical file; '
       'isDuplicateVideoPath delegates to it (TODO-903 dedup source)', () async {
@@ -746,10 +710,10 @@ void main() {
 
     // 库内导入的身份是 video/<basename>。
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/movie.mkv'),
         title: Value('Movie'),
-        videoPath: Value('/library/movie.mkv'),
+        videoPath: Value(rootRegistry.toStored('/library/movie.mkv')),
       ),
     );
 
@@ -784,10 +748,10 @@ void main() {
 
     // 库内导入存的是 file_picker 原始路径：Windows 反斜杠分隔符。
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/bar.mp4'),
         title: Value('Bar'),
-        videoPath: Value(r'D:\Foo\bar.mp4'),
+        videoPath: Value(rootRegistry.toStored(r'D:\Foo\bar.mp4')),
       ),
     );
 
@@ -804,10 +768,10 @@ void main() {
 
     // 反向：库内存正斜杠、查询用反斜杠，同样命中（归一对称）。
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/baz.mkv'),
         title: Value('Baz'),
-        videoPath: Value('E:/Movies/baz.mkv'),
+        videoPath: Value(rootRegistry.toStored('E:/Movies/baz.mkv')),
       ),
     );
     final back = await repo.findByVideoPath(r'E:\Movies\baz.mkv');
@@ -824,10 +788,10 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/cover-gate'),
         title: Value('Cover gate'),
-        videoPath: Value('/cover-gate.mkv'),
+        videoPath: Value(rootRegistry.toStored('/cover-gate.mkv')),
       ),
     );
 
@@ -835,7 +799,10 @@ void main() {
         VideoScrapeOperationGate.tryEnterMaintenance()!;
     try {
       await expectLater(
-        repo.updateCover('video/cover-gate', '/must-not-be-written.jpg'),
+        repo.updateCover(
+          'video/cover-gate',
+          rootRegistry.toStored('/must-not-be-written.jpg'),
+        ),
         throwsA(isA<VideoScrapeMaintenanceActiveError>()),
       );
     } finally {
@@ -850,10 +817,10 @@ void main() {
     addTearDown(db.close);
     final repo = _PausingDeleteVideoBookRepository(db);
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/delete-gate'),
         title: Value('Delete gate'),
-        videoPath: Value('/delete-gate.mkv'),
+        videoPath: Value(rootRegistry.toStored('/delete-gate.mkv')),
       ),
     );
 
@@ -919,7 +886,9 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value('video/$ep'),
             title: Value(ep),
-            videoPath: Value(p.join(dir.path, '$ep.mkv')),
+            videoPath: Value(
+              rootRegistry.toStored(p.join(dir.path, '$ep.mkv')),
+            ),
           ),
         );
       }
@@ -954,7 +923,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/ep01'),
           title: const Value('ep01'),
-          videoPath: Value(p.join(dir.path, 'ep01.mkv')),
+          videoPath: Value(rootRegistry.toStored(p.join(dir.path, 'ep01.mkv'))),
         ),
       );
 
@@ -980,7 +949,9 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value(uid),
             title: Value(uid),
-            videoPath: Value(p.join(dir.path, 'ep01.mkv')),
+            videoPath: Value(
+              rootRegistry.toStored(p.join(dir.path, 'ep01.mkv')),
+            ),
           ),
         );
       }
@@ -1012,7 +983,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/ep01'),
           title: const Value('ep01'),
-          videoPath: Value(p.join(dir.path, 'ep01.mkv')),
+          videoPath: Value(rootRegistry.toStored(p.join(dir.path, 'ep01.mkv'))),
         ),
       );
       // ep02 用的是 ep01 的字幕（用户手动挂的）。
@@ -1020,8 +991,10 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/ep02'),
           title: const Value('ep02'),
-          videoPath: Value(p.join(dir.path, 'ep02.mkv')),
-          subtitleSource: Value(p.join(dir.path, 'ep01.srt')),
+          videoPath: Value(rootRegistry.toStored(p.join(dir.path, 'ep02.mkv'))),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(p.join(dir.path, 'ep01.srt')),
+          ),
         ),
       );
 
@@ -1054,17 +1027,13 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/list'),
           title: const Value('list'),
-          videoPath: Value(p.join(dir.path, 'list.m3u8')),
-          playlistJson: Value(
-            jsonEncode(<Map<String, String>>[
-              <String, String>{
-                'title': 'ep01',
-                'path': p.join(dir.path, 'ep01.mkv'),
-              },
-              <String, String>{
-                'title': 'ep02',
-                'path': p.join(dir.path, 'ep02.mkv'),
-              },
+          videoPath: Value(
+            rootRegistry.toStored(p.join(dir.path, 'list.m3u8')),
+          ),
+          playlistJson: Value<List<StoredPlaylistEntry>?>(
+            storedPlaylist(<({String title, String path})>[
+              (title: 'ep01', path: p.join(dir.path, 'ep01.mkv')),
+              (title: 'ep02', path: p.join(dir.path, 'ep02.mkv')),
             ]),
           ),
         ),
@@ -1137,7 +1106,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value(uid),
             title: Value(uid),
-            videoPath: Value(path),
+            videoPath: Value(rootRegistry.toStored(path)),
           ),
         );
       }
@@ -1191,14 +1160,14 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/copy'),
           title: const Value('copy'),
-          videoPath: Value(copy),
+          videoPath: Value(rootRegistry.toStored(copy)),
         ),
       );
       await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value('video/original'),
           title: const Value('original'),
-          videoPath: Value(original),
+          videoPath: Value(rootRegistry.toStored(original)),
         ),
       );
 
@@ -1224,7 +1193,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value(uid),
             title: Value(uid),
-            videoPath: Value(copy),
+            videoPath: Value(rootRegistry.toStored(copy)),
           ),
         );
       }
@@ -1245,7 +1214,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/drama'),
           title: const Value('drama'),
-          videoPath: Value(copy),
+          videoPath: Value(rootRegistry.toStored(copy)),
         ),
       );
 

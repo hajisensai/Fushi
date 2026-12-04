@@ -202,13 +202,25 @@ void main() {
     );
 
     // 迁移 PR 若照老习惯把 getter 改回字面量（或合并冲突时取了对方的 `=> N`），清单里的
-    // schema 就和库真实版本脱钩；getter 必须只读这个常量。
+    // schema 就和库真实版本脱钩；getter 必须只读这个常量（唯一例外是测试上下文的
+    // `migrateToVersion`，生产构造器恒为 null，BUG-5790）。
     final String database = File(
       '../packages/fushi_core/lib/src/database/database.dart',
     ).readAsStringSync();
+    final int getterAt = database.indexOf('int get schemaVersion {');
+    expect(getterAt, isNonNegative, reason: 'schemaVersion getter 形状变了');
+    final String getter = database.substring(
+      getterAt,
+      database.indexOf(RegExp(r'\r?\n  \}\r?\n'), getterAt),
+    );
     expect(
-      database,
-      contains('int get schemaVersion => kFushiDbSchemaVersion;'),
+      getter,
+      contains('if (target == null) return kFushiDbSchemaVersion;'),
+    );
+    expect(
+      RegExp(r'(?:=>|return)\s*[0-9]+\s*;').hasMatch(getter),
+      isFalse,
+      reason: 'schemaVersion getter 里不许出现字面量版本号',
     );
 
     final String script = File(

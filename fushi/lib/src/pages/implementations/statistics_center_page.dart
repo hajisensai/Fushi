@@ -326,7 +326,8 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
       _games = await appModel.galgameRepo.load();
       _videoCoverPathByUid = <String, String>{
         for (final VideoBookRow b in await VideoLibraryProjection.of(db).rows())
-          if (b.coverPath case final String path when path.isNotEmpty)
+          if (rootRegistry.tryResolveNullable(b.coverPath)
+              case final String path when path.isNotEmpty)
             b.bookUid: path,
       };
       _bookItemsByKey = <String, MediaItem>{

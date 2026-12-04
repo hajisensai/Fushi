@@ -206,16 +206,19 @@ void main() {
       expect(
         await db.setMusicAlbumScrapedCover(
           albumUid: 'a1',
-          coverPath: '/covers/caa.jpg',
+          coverPath: rootRegistry.toStored('/covers/caa.jpg'),
           updatedAt: 5,
         ),
         isTrue,
       );
-      expect((await db.getMusicAlbum('a1'))?.coverPath, '/covers/caa.jpg');
+      expect(
+        rootRegistry.resolveNullable((await db.getMusicAlbum('a1'))?.coverPath),
+        '/covers/caa.jpg',
+      );
       expect(
         await db.setMusicAlbumScrapedCover(
           albumUid: 'a1',
-          coverPath: '/covers/other.jpg',
+          coverPath: rootRegistry.toStored('/covers/other.jpg'),
           updatedAt: 6,
         ),
         isFalse,
@@ -288,7 +291,7 @@ MusicTracksCompanion _track(
   String? mbRecordingId,
 }) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: '/music/$uid.flac',
+  path: rootRegistry.toStored('/music/$uid.flac'),
   title: 'title-$uid',
   albumUid: Value<String?>(album),
   mbRecordingId: Value<String?>(mbRecordingId),

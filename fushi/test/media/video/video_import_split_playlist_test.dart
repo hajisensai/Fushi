@@ -6,27 +6,21 @@ import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../../helpers/video_progress_seed.dart';
+
 /// 统一合集 Phase 2：[VideoLibraryIntake.admitSplitPlaylist] 把一个多集播放列表拆成
 /// N 条独立 VideoBooks 行 + 一个 playlist 合集（成员按序），与 v38 迁移落库形状对齐。
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
 void main() {
-  test('拆成 N 条独立集行 + playlist 合集，每集自带进度、首集不与他集撞 uid', () async {
+  test('拆成 N 条独立集行 + playlist 合集，首集不与他集撞 uid', () async {
     final FushiDatabase db = _memDb();
     addTearDown(db.close);
     final VideoBookRepository repo = VideoBookRepository(db);
 
     final List<PlaylistEntry> entries = <PlaylistEntry>[
-      const PlaylistEntry(
-        title: 'E1',
-        path: '/v/Show E01.mkv',
-        positionMs: 1000,
-      ),
-      const PlaylistEntry(
-        title: 'E2',
-        path: '/v/Show E02.mkv',
-        positionMs: 2000,
-      ),
+      const PlaylistEntry(title: 'E1', path: '/v/Show E01.mkv'),
+      const PlaylistEntry(title: 'E2', path: '/v/Show E02.mkv'),
       const PlaylistEntry(title: '', path: '/v/Show E03.mkv'),
     ];
 
@@ -46,10 +40,10 @@ void main() {
     final Map<String, VideoBookRow> byUid = <String, VideoBookRow>{
       for (final VideoBookRow r in rows) r.bookUid: r,
     };
-    // 每集自带进度进 lastPositionMs；playlistJson 不写；标题空则回退文件名。
-    expect(byUid['video/Show E01']!.lastPositionMs, 1000);
-    expect(byUid['video/Show E02']!.lastPositionMs, 2000);
-    expect(byUid['video/Show E03']!.lastPositionMs, 0);
+    // 新建的集没有断点；playlistJson 不写；标题空则回退文件名。
+    for (final VideoBookRow r in rows) {
+      expect(r.lastPositionMs, 0);
+    }
     expect(byUid['video/Show E03']!.title, 'Show E03'); // 空标题→文件名
     for (final VideoBookRow r in rows) {
       expect(r.playlistJson, isNull);
@@ -203,7 +197,7 @@ void main() {
         collectionId,
       )) {
         final VideoBookRow? row = await repo.getByBookUid(m.entryKey);
-        if (row != null) out.add(row.videoPath);
+        if (row != null) out.add(rootRegistry.localPathOrEmpty(row.videoPath));
       }
       return out;
     }
@@ -290,13 +284,15 @@ void main() {
             ],
           );
       await repo.database.upsertVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value<String>('manual-e2'),
           title: Value<String>('Manual E2'),
-          videoPath: Value<String>('/v/Show E02.mkv'),
-          lastPositionMs: Value<int>(1234),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored('/v/Show E02.mkv'),
+          ),
         ),
       );
+      await seedVideoProgress(db, 'manual-e2', positionMs: 1234);
 
       final ({int added, int removed}) recon =
           await VideoLibraryIntake(repo.database).reconcileSplitPlaylist(

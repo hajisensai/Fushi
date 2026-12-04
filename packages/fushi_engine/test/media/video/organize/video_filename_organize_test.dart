@@ -21,6 +21,8 @@ import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
 /// 内置引擎替身：一个种子，save_path 就是本机目录；改名真的改磁盘（与
 /// libtorrent `rename_file` 一样由引擎动文件）。
 class _FakeBackend
@@ -49,7 +51,7 @@ class _FakeBackend
     String? category,
     Set<String>? hashes,
   }) async {
-    if (failListing) throw const SocketException('backend offline');
+    if (failListing) throw const TorrentBackendUnreachable('backend offline');
     return <TorrentSnapshot>[
       TorrentSnapshot(
         hash: 'abc123',
@@ -110,17 +112,19 @@ class _FakeBackend
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// 一颗种子都没有的后端（落点那一台、或连不上时按容错契约回空列表的那台）。
+/// 一颗种子都没有的后端（落点那一台）；[listFailure] 非 null 时列种子按契约抛
+/// [TorrentBackendUnreachable]（连不上的那台）。
 class _EmptyBackend
     with TorrentBackendWithoutOptionalOps
     implements TorrentBackend {
-  _EmptyBackend({this.probe = const TorrentProbeOutcome.ok('empty')});
+  _EmptyBackend({this.listFailure});
 
-  final TorrentProbeOutcome probe;
+  final String? listFailure;
   final List<String> renameCalls = <String>[];
 
   @override
-  Future<TorrentProbeOutcome> probeConnection() async => probe;
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('empty');
 
   @override
   Future<bool> prepareCategory(String category) async => true;
@@ -138,7 +142,11 @@ class _EmptyBackend
   Future<List<TorrentSnapshot>> listTorrents({
     String? category,
     Set<String>? hashes,
-  }) async => const <TorrentSnapshot>[];
+  }) async {
+    final String? failure = listFailure;
+    if (failure != null) throw TorrentBackendUnreachable(failure);
+    return const <TorrentSnapshot>[];
+  }
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
@@ -170,6 +178,9 @@ RoutedTorrentBackend _single(TorrentBackend backend) =>
 
 void main() {
   group('规范名与 sidecar 认领（纯函数）', () {
+    // 不开库的用例也要换算路径值（toStored / tryResolve）：先登记一张空根表。
+    setUp(() => rootRegistry.registerRoots(StorageRootTable.none));
+
     test('电影：标题 (年份)；Windows 非法字符换全角替身而不是 _', () {
       expect(
         canonicalVideoFileStem(
@@ -277,30 +288,44 @@ void main() {
       );
     });
 
-    test('playlistJson 只换命中集的 path，各集进度原样保留', () {
+    test('playlistJson 只换命中集的 path，条目别的字段与本机解析不了的集原样保留', () {
       final String a = p.join(Directory.systemTemp.path, 'a.mkv');
       final String b = p.join(Directory.systemTemp.path, 'b.mkv');
-      final String next = remapPlaylistJson(
-        jsonEncode(<Object?>[
-          <String, Object?>{'title': 'A', 'path': a, 'positionMs': 42},
-          <String, Object?>{'title': 'B', 'path': b, 'positionMs': 7},
-        ]),
+      // 另一台设备来源里的一集：本机解析不了，不得被换算成别的值（BUG-5812）。
+      final StoredPath elsewhere = StoredPath.inSource(999, 'Show/c.mkv');
+      // 库内原文（路径按 JSON 转义：Windows 路径里有反斜杠）。
+      String stored(String title, StoredPath path, int positionMs) =>
+          jsonEncode(<String, Object?>{
+            'title': title,
+            'path': path.encode(),
+            'positionMs': positionMs,
+          });
+      final List<StoredPlaylistEntry> read = StoredPlaylistConverter.decode(
+        '[${stored('A', rootRegistry.toStored(a), 42)},'
+        '${stored('B', rootRegistry.toStored(b), 7)},'
+        '${stored('C', elsewhere, 3)}]',
+      );
+      final List<StoredPlaylistEntry> next = remapPlaylist(
+        read,
         MovedMediaFiles(<String, String>{a: '$a.new'}),
       )!;
-      final List<Object?> decoded = jsonDecode(next) as List<Object?>;
-      expect(decoded[0], <String, Object?>{
-        'title': 'A',
-        'path': p.normalize('$a.new'),
-        'positionMs': 42,
-      });
-      expect((decoded[1]! as Map<String, Object?>)['path'], b);
+      expect(next[0].title, 'A');
       expect(
-        remapPlaylistJson(
-          jsonEncode(<Object?>[
-            <String, Object?>{'title': 'B', 'path': b},
-          ]),
-          MovedMediaFiles(<String, String>{a: '$a.new'}),
-        ),
+        rootRegistry.tryResolveElement(next[0].path),
+        p.normalize('$a.new'),
+      );
+      expect(next[1].path, rootRegistry.toStored(b));
+      expect(next[2].path, elsewhere);
+      expect(
+        StoredPlaylistConverter.encode(next),
+        '[${stored('A', next[0].path.readable!, 42)},'
+        '${stored('B', rootRegistry.toStored(b), 7)},'
+        '${stored('C', elsewhere, 3)}]',
+      );
+      expect(
+        remapPlaylist(<StoredPlaylistEntry>[
+          StoredPlaylistEntry(title: 'B', path: rootRegistry.toStored(b)),
+        ], MovedMediaFiles(<String, String>{a: '$a.new'})),
         isNull,
       );
     });
@@ -320,10 +345,16 @@ void main() {
           remapSubtitleOverrideSourceKeys(
             bookUid: 'video/show',
             videoPath: p.join(d1, 'ep01.mkv'),
-            playlistJson: jsonEncode(<Object?>[
-              <String, Object?>{'path': p.join(d1, 'ep01.mkv')},
-              <String, Object?>{'path': p.join(d2, 'ep02.mkv')},
-            ]),
+            playlist: <StoredPlaylistEntry>[
+              StoredPlaylistEntry(
+                title: '1',
+                path: rootRegistry.toStored(p.join(d1, 'ep01.mkv')),
+              ),
+              StoredPlaylistEntry(
+                title: '2',
+                path: rootRegistry.toStored(p.join(d2, 'ep02.mkv')),
+              ),
+            ],
             subtitleSource: p.join(d1, 'ep01.ja.srt'),
             secondarySubtitleSource: 'embedded:1',
             moved: moved,
@@ -360,10 +391,21 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/re',
           title: 'ぼっち・ざ・ろっく！ Re:',
-          videoPath: video,
-          subtitleSource: Value<String?>(subtitle),
-          secondarySubtitleSource: const Value<String?>('embedded:2'),
-          lastPositionMs: const Value<int>(12345),
+          videoPath: rootRegistry.toStored(video),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(subtitle),
+          ),
+        ),
+      );
+      await VideoProgressStore.of(
+        db,
+      ).putPosition(VideoProgressKey('video/re'), positionMs: 12345, at: 0);
+      await db.patchVideoPlaybackSettings(
+        'video/re',
+        const VideoPlaybackSettingsCompanion(
+          secondarySubtitle: Value<StoredSubtitleSource?>(
+            StoredSubtitleEmbedded('2'),
+          ),
         ),
       );
       await db
@@ -381,7 +423,7 @@ void main() {
           .into(db.videoFileSpecs)
           .insert(
             VideoFileSpecsCompanion.insert(
-              filePath: video,
+              filePath: rootRegistry.toStored(video),
               fileSizeBytes: 4,
               fileModifiedAt: 1,
               probedAt: 1,
@@ -429,14 +471,28 @@ void main() {
       expect(File(newSubtitle()).existsSync(), isTrue);
       expect(File(video).existsSync(), isFalse);
       final VideoBookRow row = await book('video/re');
-      expect(row.videoPath, p.normalize(newVideo()));
-      expect(row.subtitleSource, p.normalize(newSubtitle()));
-      expect(row.secondarySubtitleSource, 'embedded:2');
+      expect(
+        rootRegistry.resolveNullable(row.videoPath),
+        p.normalize(newVideo()),
+      );
+      expect(
+        localSubtitleSourceText(row.subtitleSource),
+        p.normalize(newSubtitle()),
+      );
+      expect(
+        localSubtitleSourceText(
+          (await db.getVideoPlaybackSettings('video/re'))?.secondarySubtitle,
+        ),
+        'embedded:2',
+      );
       expect(row.lastPositionMs, 12345);
       final List<VideoFileSpecRow> specs = await db
           .select(db.videoFileSpecs)
           .get();
-      expect(specs.single.filePath, p.normalize(newVideo()));
+      expect(
+        rootRegistry.resolveNullable(specs.single.filePath),
+        p.normalize(newVideo()),
+      );
 
       final VideoFilenameOrganizeResult undo = await service.apply(
         result.undoPlan!,
@@ -444,7 +500,10 @@ void main() {
       expect(undo.renamedCount, 1);
       expect(File(video).existsSync(), isTrue);
       expect(File(subtitle).existsSync(), isTrue);
-      expect((await book('video/re')).videoPath, p.normalize(video));
+      expect(
+        rootRegistry.resolveNullable((await book('video/re')).videoPath),
+        p.normalize(video),
+      );
     });
 
     test('在做种：种子里的文件走引擎改名，种子外的字幕直接改，任务行跟着改', () async {
@@ -459,7 +518,9 @@ void main() {
           fingerprint: 'fp',
           torrentHash: const Value<String?>('abc123'),
           backendTaskId: const Value<String?>('abc123'),
-          observedSavePath: Value<String?>(p.join(tmp.path, 'dl')),
+          observedSavePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(p.join(tmp.path, 'dl')),
+          ),
           createdAt: 1,
           updatedAt: 1,
         ),
@@ -470,7 +531,9 @@ void main() {
           backendFileIndex: const Value<int?>(0),
           originalRelativePath: 'Bocchi/${p.basename(video)}',
           currentRelativePath: 'Bocchi/${p.basename(video)}',
-          finalAbsolutePath: Value<String?>(video),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(video),
+          ),
           createdAt: 1,
           updatedAt: 1,
         ),
@@ -511,7 +574,10 @@ void main() {
       final VideoDownloadJobFileRow jobFile =
           (await db.getVideoDownloadJobFiles('job')).single;
       expect(jobFile.currentRelativePath, 'Bocchi/${p.basename(newVideo())}');
-      expect(jobFile.finalAbsolutePath, p.normalize(newVideo()));
+      expect(
+        rootRegistry.resolveNullable(jobFile.finalAbsolutePath),
+        p.normalize(newVideo()),
+      );
 
       await service.apply(result.undoPlan!);
       expect(backend.renameCalls.last, 'abc123#0->Bocchi/${p.basename(video)}');
@@ -628,12 +694,23 @@ void main() {
       expect(plan.torrentCheckError, contains('embedded'));
     });
 
-    test('持有者连得上却列不全（容错契约下的空列表）：探测失败即说不清', () async {
+    test('两台持有者一台列不出来：另一台照样核对，连不上的那台记为说不清', () async {
+      final _FakeBackend embedded = _FakeBackend(
+        savePath: dir,
+        files: <TorrentFileEntry>[],
+      );
       final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
         database: db,
-        backendFactory: () => RoutedTorrentBackend.single(
-          'qbittorrent',
-          _EmptyBackend(probe: const TorrentProbeOutcome.failed('refused')),
+        backendFactory: () => RoutedTorrentBackend(
+          primary: RoutedTorrentBackendMember('embedded', () => embedded),
+          holders: <RoutedTorrentBackendMember>[
+            RoutedTorrentBackendMember('embedded', () => embedded),
+            RoutedTorrentBackendMember(
+              'qbittorrent',
+              () => _EmptyBackend(listFailure: 'refused'),
+            ),
+          ],
+          unreachable: const <String>[],
         ),
       );
       final VideoFilenameOrganizePlan plan = await service.plan(<String>[
@@ -688,7 +765,10 @@ void main() {
       expect(File(video).existsSync(), isTrue);
       expect(File(subtitle).existsSync(), isTrue);
       expect(File(newVideo()).existsSync(), isFalse);
-      expect((await book('video/re')).videoPath, video);
+      expect(
+        rootRegistry.resolveNullable((await book('video/re')).videoPath),
+        video,
+      );
     });
 
     test('剧集：取作品名 + 季集号命名（分集标题不进文件名）', () async {
@@ -721,7 +801,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep3',
           title: 'Episode title',
-          videoPath: ep,
+          videoPath: rootRegistry.toStored(ep),
         ),
       );
       await db
@@ -756,7 +836,7 @@ void main() {
       File(fanart).writeAsStringSync('fanart');
       // 共享目录电影：封面就是视频旁的 <stem>-poster.jpg（刮削经
       // updateVideoBookCover 写入）。
-      await db.updateVideoBookCover('video/re', poster);
+      await db.updateVideoBookCover('video/re', rootRegistry.toStored(poster));
       final int workId =
           (await db.select(db.videoMetadataWorks).get()).single.id;
       await db
@@ -765,7 +845,7 @@ void main() {
             MediaImagesCompanion.insert(
               bookUid: const Value<String?>('video/re'),
               kind: 'backdrop',
-              path: fanart,
+              path: rootRegistry.toStored(fanart),
             ),
           );
       await db
@@ -776,7 +856,9 @@ void main() {
               provider: 'tmdb',
               kind: 'cover',
               remoteUrl: 'https://image.example/poster.jpg',
-              localPath: Value<String?>(poster),
+              localPath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable(poster),
+              ),
               updatedAt: 1,
             ),
           );
@@ -818,10 +900,20 @@ void main() {
       final String newPoster = p.normalize(p.join(dir, '$newStem-poster.jpg'));
       final String newFanart = p.normalize(p.join(dir, '$newStem-fanart.jpg'));
       expect(File(newPoster).existsSync(), isTrue);
-      expect((await book('video/re')).coverPath, newPoster);
-      expect((await db.select(db.mediaImages).get()).single.path, newFanart);
       expect(
-        (await db.select(db.videoMetadataImages).get()).single.localPath,
+        rootRegistry.resolveNullable((await book('video/re')).coverPath),
+        newPoster,
+      );
+      expect(
+        rootRegistry.resolveNullable(
+          (await db.select(db.mediaImages).get()).single.path,
+        ),
+        newFanart,
+      );
+      expect(
+        rootRegistry.resolveNullable(
+          (await db.select(db.videoMetadataImages).get()).single.localPath,
+        ),
         newPoster,
       );
       // 播放器按新字幕路径算出的键仍命中那条改动。
@@ -829,12 +921,14 @@ void main() {
           .getVideoSubtitleTextOverrides(
             videoKey: 'video/re',
             sourceKey: subtitleTextOverrideSourceKey(
-              (await book('video/re')).subtitleSource,
+              localSubtitleSourceText((await book('video/re')).subtitleSource),
             ),
           );
       expect(mine.single.editedText, '改后');
       expect(
-        subtitleTextOverrideSourceKey((await book('video/re')).subtitleSource),
+        subtitleTextOverrideSourceKey(
+          localSubtitleSourceText((await book('video/re')).subtitleSource),
+        ),
         isNot(oldKey),
       );
       final List<VideoSubtitleTextOverrideRow> other = await db
@@ -846,9 +940,14 @@ void main() {
 
       // 撤销：全部回到旧路径 / 旧键。
       await service.apply(result.undoPlan!);
-      expect((await book('video/re')).coverPath, p.normalize(poster));
       expect(
-        (await db.select(db.videoMetadataImages).get()).single.localPath,
+        rootRegistry.resolveNullable((await book('video/re')).coverPath),
+        p.normalize(poster),
+      );
+      expect(
+        rootRegistry.resolveNullable(
+          (await db.select(db.videoMetadataImages).get()).single.localPath,
+        ),
         p.normalize(poster),
       );
       expect(
@@ -865,7 +964,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/raw',
           title: 'raw',
-          videoPath: p.join(dir, 'raw.mkv'),
+          videoPath: rootRegistry.toStored(p.join(dir, 'raw.mkv')),
         ),
       );
       File(p.join(dir, 'raw.mkv')).writeAsStringSync('x');
@@ -1022,12 +1121,16 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: movieTitle,
-          videoPath: path ?? video,
-          subtitleSource: Value<String?>(path == null ? subtitle : null),
+          videoPath: rootRegistry.toStored(path ?? video),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(path == null ? subtitle : null),
+          ),
           sourceId: Value<int?>(sourceId),
-          lastPositionMs: const Value<int>(777),
         ),
       );
+      await VideoProgressStore.of(
+        db,
+      ).putPosition(VideoProgressKey(uid), positionMs: 777, at: 0);
       return db
           .into(db.videoMetadataWorks)
           .insert(
@@ -1095,8 +1198,14 @@ void main() {
       expect(Directory(p.join(root, 'dl')).existsSync(), isFalse);
       expect(Directory(root).existsSync(), isTrue, reason: '库根本身绝不删');
       final VideoBookRow row = await book('video/re');
-      expect(row.videoPath, p.normalize(newVideo()));
-      expect(row.subtitleSource, p.normalize(newSubtitle()));
+      expect(
+        rootRegistry.resolveNullable(row.videoPath),
+        p.normalize(newVideo()),
+      );
+      expect(
+        localSubtitleSourceText(row.subtitleSource),
+        p.normalize(newSubtitle()),
+      );
       expect(row.lastPositionMs, 777);
 
       final VideoFilenameOrganizeResult undo = await service.apply(
@@ -1106,7 +1215,10 @@ void main() {
       expect(File(video).readAsStringSync(), 'mkv!');
       expect(File(subtitle).existsSync(), isTrue);
       expect(Directory(newDir()).existsSync(), isFalse);
-      expect((await book('video/re')).videoPath, p.normalize(video));
+      expect(
+        rootRegistry.resolveNullable((await book('video/re')).videoPath),
+        p.normalize(video),
+      );
     });
 
     // HBK-AUDIT-031：两次独立发起的搬动（ctl / 对话框各一次）落到同一个目标。
@@ -1181,7 +1293,10 @@ void main() {
       expect(File(newVideo()).readAsStringSync(), 'another video entirely');
       expect(File(video).existsSync(), isFalse);
       expect(File(newSubtitle()).existsSync(), isTrue, reason: '整条不动');
-      expect((await book('video/re')).videoPath, p.normalize(newVideo()));
+      expect(
+        rootRegistry.resolveNullable((await book('video/re')).videoPath),
+        p.normalize(newVideo()),
+      );
     });
 
     test('不在任何来源库根下：outsideLibraryRoot；只改文件名照常可做', () async {
@@ -1261,8 +1376,10 @@ void main() {
             MediaCollectionsCompanion.insert(
               name: 'dl',
               createdAt: 1,
-              sourceFolderPath: Value<String?>(
-                videoSourceFolderPath(video, root),
+              sourceFolderPath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable(
+                  videoSourceFolderPath(video, root),
+                ),
               ),
             ),
           );
@@ -1279,14 +1396,18 @@ void main() {
       );
       final VideoFilenameOrganizeResult result = await service.apply(plan);
       expect(result.appliedCollectionMoves, hasLength(1));
+      // 目录键是规整过的键文本，列里存它的 StoredPath：按 StoredPath 比（解析回本机路径
+      // 不还原键文本——Windows 上盘符大小写、分隔符都不同）。
       expect(
         (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
-        videoSourceFolderPath(newVideo(), root),
+        rootRegistry.toStored(videoSourceFolderPath(newVideo(), root)),
       );
       await service.apply(result.undoPlan!);
+      // 目录键是规整过的键文本，列里存它的 StoredPath：按 StoredPath 比（解析回本机路径
+      // 不还原键文本——Windows 上盘符大小写、分隔符都不同）。
       expect(
         (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
-        videoSourceFolderPath(video, root),
+        rootRegistry.toStored(videoSourceFolderPath(video, root)),
       );
 
       // 同一目录合集里还有一个不在这一批的成员：搬走一个就把合集拆了。
@@ -1296,7 +1417,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/other',
           title: 'other',
-          videoPath: other,
+          videoPath: rootRegistry.toStored(other),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -1344,14 +1465,12 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/pl',
           title: 'Show',
-          videoPath: a,
+          videoPath: rootRegistry.toStored(a),
           sourceId: Value<int?>(sourceId),
-          playlistJson: Value<String?>(
-            jsonEncode(<Object?>[
-              <String, Object?>{'title': '1', 'path': a, 'positionMs': 11},
-              <String, Object?>{'title': '2', 'path': b, 'positionMs': 22},
-            ]),
-          ),
+          playlistJson: Value<List<StoredPlaylistEntry>?>(<StoredPlaylistEntry>[
+            StoredPlaylistEntry(title: '1', path: rootRegistry.toStored(a)),
+            StoredPlaylistEntry(title: '2', path: rootRegistry.toStored(b)),
+          ]),
         ),
       );
       for (final int n in <int>[1, 2]) {
@@ -1376,7 +1495,7 @@ void main() {
             VideoSidecarArtifactsCompanion.insert(
               workId: Value<int?>(workId),
               artifactKind: 'nfo',
-              path: nfo,
+              path: rootRegistry.toStored(nfo),
               sha256: 'x',
               generatorVersion: '1',
               writePolicy: 'managed',
@@ -1408,16 +1527,19 @@ void main() {
       final String newNfo = p.join(root, 'Show (2020)', 'tvshow.nfo');
       expect(File(newNfo).existsSync(), isTrue);
       expect(
-        (await db.select(db.videoSidecarArtifacts).get()).single.path,
+        rootRegistry.resolveNullable(
+          (await db.select(db.videoSidecarArtifacts).get()).single.path,
+        ),
         p.normalize(newNfo),
       );
       final VideoBookRow row = await book('video/pl');
-      expect(row.videoPath, p.normalize(p.join(season, 'show 01.mkv')));
-      final List<Object?> entries =
-          jsonDecode(row.playlistJson!) as List<Object?>;
-      expect((entries[1]! as Map<String, Object?>)['positionMs'], 22);
       expect(
-        (entries[1]! as Map<String, Object?>)['path'],
+        rootRegistry.resolveNullable(row.videoPath),
+        p.normalize(p.join(season, 'show 01.mkv')),
+      );
+      final List<StoredPlaylistEntry> entries = row.playlistJson!;
+      expect(
+        rootRegistry.tryResolveElement(entries[1].path),
         p.normalize(p.join(season, 'show 02.mkv')),
       );
       // 旧目录里还有不相干的文件（setUp 放的电影）：不是搬空的目录，原样保留。

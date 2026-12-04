@@ -28,7 +28,6 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_data_wire.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/sync/backup_service.dart';
@@ -123,25 +122,12 @@ void _runDetached(String label, Future<Object?> Function() body) {
 
 // ── 备份 ─────────────────────────────────────────────────────────────
 
-/// 与设置页「导出备份」同一份构造（`backup.part.dart` 的 `_export`）：数据根下的
-/// 书 / 有声书 / 字体 / 游戏封面树一起打包。
+/// 与设置页「导出备份」同一份构造（`backup.part.dart` 的 `_export`）：按树打包的内容
+/// （词典、书、有声书、字体、游戏封面……）由 [BackupArchiveTree] 从存储区域登记表派生。
 BackupService _backupServiceFor(AppModel appModel) => BackupService(
   db: appModel.database,
   dbDirectory: appModel.databaseDirectory.path,
-  dictionaryResourceDirectory: appModel.dictionaryResourceDirectory.path,
   appVersion: appModel.packageInfo.version,
-  booksRootDirectory: EngineStorageArea.epubBooks.pathUnder(
-    appModel.appDirectory.path,
-  ),
-  audiobooksRootDirectory: EngineStorageArea.audiobooks.pathUnder(
-    appModel.appDirectory.path,
-  ),
-  fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
-    appModel.appDirectory.path,
-  ),
-  gameCoversRootDirectory: AppStorageArea.gameCovers.pathUnder(
-    appModel.appDirectory.path,
-  ),
   srsStorage: appModel.srsStorageForBackup,
 );
 
@@ -225,8 +211,9 @@ List<CtlRoute> _backupRoutes(
       'path': path,
       'bytes': await File(path).length(),
       ...backupMetaToWire(meta),
-      'newerThanApp':
-          meta.schemaVersion > context.appModel.database.schemaVersion,
+      'newerThanApp': meta.isFromNewerApp(
+        context.appModel.database.schemaVersion,
+      ),
       'counts': backupSummaryToWire(summary),
     };
   }),
@@ -400,6 +387,11 @@ List<CtlRoute> _backupRoutes(
     if (preset != null) {
       final BackupMeta? meta = await BackupRestoreService.validateBackup(path);
       if (meta == null) throw const CtlFailure.rejected('不是有效的 Fushi 备份包');
+      if (meta.formatVersion > kBackupFormatVersion) {
+        throw CtlFailure.rejected(
+          '备份来自更新版本的 Fushi（备份格式 ${meta.formatVersion}），先升级 app',
+        );
+      }
       if (meta.schemaVersion > appModel.database.schemaVersion) {
         throw CtlFailure.rejected(
           '备份来自更新版本的 Fushi（schema ${meta.schemaVersion}），先升级 app',
@@ -729,7 +721,7 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
           if (reassignedFromHostId != null) {
             await reconcileDownloadExecutionHostAfterReassign(
               appModel.prefsRepo,
-              await repo.getFushiClientUrls(),
+              await repo.getHostIdentityBook(),
               url: baseUrl,
               previousHostId: reassignedFromHostId,
             );
@@ -807,7 +799,8 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   }),
   // 忘记本机作为 client 记住的一台 host：与设置页地址行「删除」同一变换
   // [withoutInterconnectHost]，经 [SyncRepository.updateFushiClientUrls] 串行写库
-  // （与后台地址学习、链接配对互斥）。按 hostId 认：同一台 host 的全部地址一起删。
+  // （与后台地址学习、链接配对互斥）。按行上记的 hostId 认：同一 hostId 的全部地址一起删；
+  // hostId 在写入前解析好显式传入，解析出的那一行在写入前被地址学习删掉也照删其余地址。
   CtlRoute.delete('/api/admin/peers/hosts/:host', (CtlCall call) async {
     _requireConfirm(call, '忘记 host');
     final SyncRepository repo = SyncRepository(context.appModel.database);

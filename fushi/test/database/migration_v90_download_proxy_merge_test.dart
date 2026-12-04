@@ -109,6 +109,7 @@ void main() {
     String? globalProxy,
   }) {
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 90),
       NativeDatabase.memory(
         setup: (dynamic rawDb) => _seedV88(
           rawDb,
@@ -132,7 +133,7 @@ void main() {
     final QueryRow version = await db
         .customSelect('PRAGMA user_version')
         .getSingle();
-    expect(version.read<int>('user_version'), kFushiDbSchemaVersion);
+    expect(version.read<int>('user_version'), 90, reason: '阶梯只跑到被测这一步');
 
     expect(await _prefs(db), <String, String>{
       'theme': 's:dark',

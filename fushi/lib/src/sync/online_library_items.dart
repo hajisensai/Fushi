@@ -95,7 +95,7 @@ Future<OnlineLibraryManifest> buildLocalOnlineLibraryManifest(
   for (final VideoBookRow row in await _networkVideoRows(db)) {
     if (!isSyncableOnlineVideo(
       bookUid: row.bookUid,
-      videoPath: row.videoPath,
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
     )) {
       continue;
     }
@@ -106,7 +106,7 @@ Future<OnlineLibraryManifest> buildLocalOnlineLibraryManifest(
         title: row.title,
         addedAt: row.importedAt ?? 0,
         payloadJson: jsonEncode(<String, Object?>{
-          'videoPath': row.videoPath.trim(),
+          'videoPath': rootRegistry.localPathOrEmpty(row.videoPath).trim(),
           if (row.streamSpecJson != null) 'spec': row.streamSpecJson,
         }),
       ),
@@ -474,12 +474,18 @@ class OnlineLibraryApplier {
         final String? url = AnimeSourceBookSpec.tryParse(spec)?.anime.coverUrl;
         if (url == null || url.isEmpty) return;
         final VideoBookRow? row = await _db.getVideoBookByBookUid(bookUid);
-        if (row == null || (row.coverPath?.isNotEmpty ?? false)) return;
+        if (row == null ||
+            (rootRegistry.tryResolveNullable(row.coverPath)?.isNotEmpty ??
+                false)) {
+          return;
+        }
         final String? cover = await downloadVideoCoverToPath(
           coverUrl: url,
           outputPath: p.join(coversDir.path, videoCoverFileName(bookUid)),
         );
-        if (cover != null) await _db.updateVideoBookCover(bookUid, cover);
+        if (cover != null) {
+          await _db.updateVideoBookCover(bookUid, rootRegistry.toStored(cover));
+        }
         return;
       }
       if (isSyncableStreamVideo(bookUid: bookUid, videoPath: path)) {
@@ -598,9 +604,16 @@ Future<List<EpubBookRow>> _onlineBookRows(FushiDatabase db) =>
         ))
         .get();
 
-Future<List<VideoBookRow>> _networkVideoRows(FushiDatabase db) => (db.select(
-  db.videoBooks,
-)..where(($VideoBooksTable t) => t.videoPath.like('%://%'))).get();
+/// 视频路径是 URL 的行（在线源 / 网络来源）。库内形态里受管根 `fushi-root://` 也带
+/// `://`，先排除；来源形态 `fushi-src://` 留着（网络来源的行就是它），由调用方按解析后的
+/// 本机值再判。
+Future<List<VideoBookRow>> _networkVideoRows(FushiDatabase db) =>
+    (db.select(db.videoBookEntries)..where(
+          (VideoBookEntries t) =>
+              t.videoPath.like('%://%') &
+              t.videoPath.like('${StoredPath.rootPrefix}%').not(),
+        ))
+        .get();
 
 OnlineLibraryItem? _mangaItemOf(EpubBookRow row) {
   final OnlineMangaLibraryEntry? entry = OnlineMangaLibraryEntry.tryParse(

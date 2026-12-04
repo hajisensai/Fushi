@@ -370,7 +370,11 @@ Future<ExitCode> subsSearch(
       );
     }
     libraryTitle = book.title;
-    if (videoPathFileExistsSync(book.videoPath)) videoPath = book.videoPath;
+    if (videoPathFileExistsSync(
+      rootRegistry.localPathOrEmpty(book.videoPath),
+    )) {
+      videoPath = rootRegistry.tryResolveNullable(book.videoPath);
+    }
   }
   final VideoNameInfo? parsed = videoPath == null
       ? null

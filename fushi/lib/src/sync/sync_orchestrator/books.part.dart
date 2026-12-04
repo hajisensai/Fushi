@@ -197,8 +197,10 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
           orElse: () => null,
         );
         if (row == null ||
-            row.extractDir.isEmpty ||
-            !Directory(row.extractDir).existsSync()) {
+            rootRegistry.localPathOrEmpty(row.extractDir).isEmpty ||
+            !Directory(
+              rootRegistry.localPathOrEmpty(row.extractDir),
+            ).existsSync()) {
           // 本地内容不可用，跳过（与 importRemoteBooks 对称语义）。
           report.errors.add(
             'live push book "$title": extractDir missing or empty',
@@ -237,7 +239,9 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
         }
         // 在线合集只有元数据占位，没有可上传的漫画页图。
         if (format == BookFormat.manga &&
-            !hasExportableMangaContent(row.extractDir)) {
+            !hasExportableMangaContent(
+              rootRegistry.localPathOrEmpty(row.extractDir),
+            )) {
           index++;
           continue;
         }
@@ -251,8 +255,14 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
           // 漫画 → 书目录整树 zip（manga.json 标记，host importBook 内容嗅探分流）；
           // EPUB → 既有 repackage。
           final bool built = format == BookFormat.manga
-              ? await repackageMangaBook(row.extractDir, tmp.path)
-              : await repackageExtractedEpub(row.extractDir, tmp.path);
+              ? await repackageMangaBook(
+                  rootRegistry.localPathOrEmpty(row.extractDir),
+                  tmp.path,
+                )
+              : await repackageExtractedEpub(
+                  rootRegistry.localPathOrEmpty(row.extractDir),
+                  tmp.path,
+                );
           if (!built) {
             report.errors.add(
               'live push book "$title": repackage produced no output',
@@ -318,10 +328,10 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
       db: _db,
       backend: backend,
     );
-    // 没有书级进度可与 host 对齐的书（章节式互联漫画，BUG-5352）不进本阶段。
+    // 没有书级进度的书（章节式漫画，BUG-5352、设计 §3.9）不进本阶段。
     final List<EpubBookRow> localBooks = <EpubBookRow>[
       for (final EpubBookRow book in await _db.getAllEpubBooks())
-        if (InterconnectBookProgressSync.syncsBookProgress(book)) book,
+        if (book.progressShape.hasBookLevel) book,
     ];
     if (localBooks.isEmpty) return;
     // 先绑定这一轮的 host（BUG-4434）：基线读写落这台 host 的作用域，之后的 host

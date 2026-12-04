@@ -128,7 +128,7 @@ void main() {
           bookKey: key,
           title: 'Tap geometry fixture',
           epubPath: 'manga.json',
-          extractDir: bookDir.path,
+          extractDir: rootRegistry.toStored(bookDir.path),
           chapterCount: beforePages.length,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,

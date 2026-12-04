@@ -46,7 +46,7 @@ void main() {
           bookUid: uid,
           title: uid,
           // 网络流地址：不需要随包文件就算「本机可达」，合并一定插入。
-          videoPath: 'https://media.example/$uid.mp4',
+          videoPath: rootRegistry.toStored('https://media.example/$uid.mp4'),
           sourceId: Value(sourceId),
           videoGroupingMode: Value(grouping),
         ),
@@ -58,7 +58,7 @@ void main() {
           bookKey: key,
           title: key,
           epubPath: '$key.epub',
-          extractDir: '/books/$key',
+          extractDir: rootRegistry.toStored('/books/$key'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: now(),
@@ -115,7 +115,7 @@ void main() {
     String uid,
   ) async {
     final VideoBookRow row = await (db.select(
-      db.videoBooks,
+      db.videoBookEntries,
     )..where((t) => t.bookUid.equals(uid))).getSingle();
     return (sourceId: row.sourceId, grouping: row.videoGroupingMode);
   }

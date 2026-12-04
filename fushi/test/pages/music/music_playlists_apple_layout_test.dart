@@ -63,7 +63,7 @@ Future<void> _pumpLibrary(
         tracks: <MusicTracksCompanion>[
           MusicTracksCompanion.insert(
             trackUid: 't1',
-            path: '/m/t1.flac',
+            path: rootRegistry.toStored('/m/t1.flac'),
             title: 'Song t1',
             fileMtimeAt: 1,
             fileSize: 1,

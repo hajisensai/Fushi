@@ -95,7 +95,7 @@ Future<void> _seedProgressTargets(FushiDatabase db) async {
       bookKey: 'book-a',
       title: 'book-a',
       epubPath: '/tmp/book-a.epub',
-      extractDir: '/tmp/book-a',
+      extractDir: rootRegistry.toStored('/tmp/book-a'),
       chapterCount: 3,
       chaptersJson: '["ch1","ch2","ch3"]',
       importedAt: 1700000000000,
@@ -105,14 +105,14 @@ Future<void> _seedProgressTargets(FushiDatabase db) async {
     VideoBooksCompanion.insert(
       bookUid: 'video/a',
       title: 'Video A',
-      videoPath: '/tmp/video-a.mp4',
+      videoPath: rootRegistry.toStored('/tmp/video-a.mp4'),
     ),
   );
   await db.upsertAudiobook(
     AudiobooksCompanion.insert(
       bookKey: 'book-a',
       alignmentFormat: 'srt',
-      alignmentPath: '/tmp/book-a.srt',
+      alignmentPath: rootRegistry.toStored('/tmp/book-a.srt'),
     ),
   );
 }

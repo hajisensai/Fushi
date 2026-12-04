@@ -41,6 +41,9 @@ import 'package:fushi/src/updates/app_update_check.dart';
 import 'package:fushi/src/updates/usage_heartbeat.dart';
 import 'package:fushi_engine/media/metadata/books/rakuten_books.dart'
     show RakutenBooksCredentials;
+import 'package:fushi_engine/foundation/host_steps.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart';
+import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi/src/models/preference_keys.dart';
 import 'package:fushi_engine/srs/srs_miner.dart';
@@ -85,6 +88,8 @@ import 'package:path/path.dart' as path;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
+import 'package:fushi/src/utils/misc/app_icon_apply.dart'
+    show reloadAppIconAfterLayoutMove;
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
 import 'package:fushi/src/utils/misc/storage_readonly_notice.dart';
 import 'package:fushi/src/utils/misc/system_tts.dart'
@@ -212,13 +217,14 @@ import 'package:fushi/src/models/home_widget_layout.dart';
 import 'package:fushi/src/storage/android_stray_library_merge.dart';
 import 'package:fushi/src/storage/library_content_audit.dart';
 import 'package:fushi/src/storage/library_sentinel.dart';
+import 'package:fushi/src/storage/app_database_host_context.dart';
+import 'package:fushi/src/storage/app_host_steps.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/books_directory.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi/src/storage/download_root_migrator.dart';
 import 'package:fushi/src/storage/export_directory.dart';
 import 'package:fushi/src/storage/installer_data_root_bootstrap.dart';
-import 'package:fushi/src/storage/sandbox_relocation.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart'
     show StorageUsageService;
 import 'package:fushi/src/startup/database_session.dart';
@@ -245,7 +251,6 @@ import 'package:fushi/src/media/floating_dict_channel.dart';
 import 'package:fushi/src/models/app_font_loader.dart';
 import 'package:fushi/src/models/app_ui_font_chain.dart';
 import 'package:fushi/src/sync/browser_extension_font_catalog.dart';
-import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
@@ -291,9 +296,11 @@ import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
+import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/online/host/online_host_usage.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
+import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_online_manga_host_reader.dart';
@@ -325,7 +332,6 @@ import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_volume_downloader.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/download_timeouts.dart';
-import 'package:fushi/src/media/torrent/download_relocate_service.dart';
 import 'package:fushi_engine/media/torrent/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
@@ -353,8 +359,8 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
 import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
+import 'package:fushi/src/media/video/download/video_download_target_source.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
-import 'package:fushi/src/media/torrent/anime_download_importer.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart'
     show AudiobookshelfApi;
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart'
@@ -380,10 +386,6 @@ import 'package:fushi/src/media/discovery/sources/core_audio_discovery_source.da
 import 'package:fushi/src/media/discovery/sources/nyaa_discovery_source.dart';
 import 'package:fushi/src/media/discovery/sources/opds_discovery_source.dart';
 import 'package:fushi/src/media/discovery/sources/shinnku_discovery_source.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
-import 'package:fushi/src/media/torrent/anime_download_service.dart';
-import 'package:fushi/src/media/torrent/anime_download_subtitle_resolver.dart';
-import 'package:fushi/src/media/torrent/anime_download_subscription.dart';
 import 'package:fushi/src/media/video/browser_video_study_bridge.dart';
 import 'package:fushi/src/media/video/dandanplay_client.dart';
 import 'package:fushi/src/media/video/video_lua_capability.dart';
@@ -420,8 +422,6 @@ import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/organize/video_filename_organize_service.dart'
     show VideoFilenameOrganizeService;
-import 'package:fushi_engine/media/video/video_path_migration.dart'
-    show DownloadRelocation;
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
 import 'package:fushi/src/media/video/video_control_customization.dart';
 import 'package:fushi/src/media/video/video_custom_action_bindings.dart';
@@ -477,6 +477,8 @@ import 'package:fushi_engine/sync/host_jobs/host_audiobook_inputs.dart';
 import 'package:fushi_engine/sync/host_jobs/host_input_matcher.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_runner.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
+import 'package:fushi_engine/sync/host_identity.dart'
+    show HostIdentity, HostIdentityBook;
 import 'package:fushi/src/sync/fushi_api_access_policy.dart';
 import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
@@ -940,6 +942,23 @@ class _LocalDictionaryLookup {
   final bool isTerminal;
 }
 
+/// 主库开库后是否起入库后增强 worker（`AppModel._startLibraryEnrichment`）。生产恒为
+/// true。
+///
+/// worker 逐条做真实文件 I/O 与 ffmpeg，登记成库上的后台工作；组件测试的 FakeAsync 推不动
+/// 这些回调，tearDown 的关库会一直等。`test/flutter_test_config.dart` 在整个测试套件里把它
+/// 关掉；测 worker 本身的用例直接建 `LibraryEnrichmentWorker`。只有测试写它。
+bool debugLibraryEnrichmentWorkerEnabled = true;
+
+/// 主库开库后是否起受管文件账本的跟随者 / 回收器（[ManagedFileKeeper]，第 3 批 D3）。生产
+/// 恒为 true。
+///
+/// 它订阅表更新、挂防抖与对账定时器并做真实文件 I/O；组件测试的 FakeAsync 推不动，
+/// `test/flutter_test_config.dart` 在整个测试套件里把它关掉；账本与回收器的行为由
+/// `packages/fushi_engine/test/foundation/managed_file_keeper_test.dart` 直接建实例测。
+/// 只有测试写它。
+bool debugManagedFileKeeperEnabled = true;
+
 /// TODO-1151：本地备份导入/恢复的全屏遮罩阶段。[validating] 选完文件后正在读取/校验
 /// 备份并生成合并预览（DB 仍打开、可取消）——旧实现这段只有设置行 24px 小圈，大 zip
 /// 校验/预览要数十秒无明显反馈；[running] 正在解压落盘（DB 已关、阻塞、请勿关闭）；
@@ -1120,13 +1139,11 @@ class AppModel
   /// 同一文件不重算（见 `FileContentHashCache`）。
   ///
   /// 纯派生缓存（按绝对路径记，换设备 / 换数据位置后全部失效），落平台缓存根
-  /// （[HostSubsystemArea.contentHashCache]）：不进数据根，就不会被「更改数据位置」
+  /// （[EngineStorageArea.contentHashCache]）：不进数据根，就不会被「更改数据位置」
   /// 整树搬走，也不在备份的打包范围里；系统 / 用户清缓存只意味着下次重算。
   late final FileContentHashCache contentHashCache = FileContentHashCache(
     locateStore: () async => File(
-      (await AppPaths.areaDirectory(
-        kAppHostAreas[HostSubsystemArea.contentHashCache],
-      )).path,
+      (await AppPaths.areaDirectory(EngineStorageArea.contentHashCache)).path,
     ),
   );
 
@@ -1264,7 +1281,7 @@ class AppModel
             final MusicRemoteStream? s = await resolver.resolve(
               MusicPlayItem(
                 trackUid: row.trackUid,
-                path: row.path,
+                path: rootRegistry.localPathOrEmpty(row.path),
                 title: row.title,
                 sourceId: row.sourceId,
               ),
@@ -1377,16 +1394,11 @@ class AppModel
               (File pdfFile, String title) =>
                   PdfImporter.importPushed(database, pdfFile, title),
             ),
-            // 对端删书时 host 上 DB 行以外的东西：有声书 / 配对字幕书持久目录、override
-            // 书名与封面（#3722 c37 审查遗留，同 BUG-4973）。
+            // 对端删书时 host 上 DB 行以外、只有 app 知道放在哪的东西：override 书名与封面
+            // （#3722 c37 审查遗留，同 BUG-4973）。解压目录与有声书持久目录归回收器（BUG-5825）。
             bookDiskCleanup: HostProvided<LibraryBookDiskCleanup>(
-              (EpubBookRow row, String? pairedSrtUid) =>
-                  ReaderFushiSource.instance.cleanupBookFilesForHostDelete(
-                    db: database,
-                    appModel: this,
-                    row: row,
-                    pairedSrtUid: pairedSrtUid,
-                  ),
+              (EpubBookRow row) => ReaderFushiSource.instance
+                  .cleanupBookFilesForHostDelete(appModel: this, row: row),
             ),
             // 书架上的在线漫画没下载的章由本机运行时现取给对端（iPhone 没有在线源
             // 宿主，只能经互联读）。
@@ -1445,8 +1457,8 @@ class AppModel
             },
             // BUG-2815：现读而非快照——host 服务只在互联启动时构造一次，快照会让之后
             // 新增 / 删除的本地音频库在对端清单与导出里都看不见。
-            // BUG-3702：path 归一到本机落点，别的设备带来的库引用才能按本机文件导出。
-            localAudioEntries: () => localAudioDbsOnThisDevice,
+            // BUG-3702：path 是本机落点（偏好读边界按本机的根解析逻辑路径）。
+            localAudioEntries: () => localAudioDbs,
             localAudioStagingDir: temporaryDirectory,
             onLocalAudioImported: importSyncedLocalAudioDb,
             audioDatabaseRoot: Directory(
@@ -1614,7 +1626,7 @@ class AppModel
     };
     // 本地音频库：itemKey 是内容身份（HBK-AUDIT-022），展示本机这份库的显示名。
     final Map<String, String> localAudioTitles = <String, String>{};
-    for (final LocalAudioDbEntry e in localAudioDbsOnThisDevice) {
+    for (final LocalAudioDbEntry e in localAudioDbs) {
       final String? id = await resolveLocalAudioContentId(e);
       if (id != null) localAudioTitles.putIfAbsent(id, () => e.displayName);
     }
@@ -1690,9 +1702,19 @@ class AppModel
                 );
             deletedVideoBook = deletedVideoBook || deleted;
           case SyncTombstoneKind.audiobook:
-            await AudiobookRepository(
-              database,
-            ).deleteAudiobook(c.itemKey, propagateDeletion: false);
+            // itemKey 是 wire 身份（= progress_key）：换算成单一身份后按身份删，与互联
+            // host 消费同一条墓碑落成同一个终态。
+            final AudiobookIdentityRows? rows =
+                await loadAudiobookIdentityRowsByWireIdentity(
+                  database,
+                  c.itemKey,
+                );
+            if (rows != null) {
+              await AudiobookRepository(database).deleteAudiobookIdentity(
+                rows.identity.audiobookId,
+                propagateDeletion: false,
+              );
+            }
           case SyncTombstoneKind.srtbook:
             // 纯字幕书：itemKey = srt_books.uid。propagateDeletion 默认 false——
             // 消费远端删除标记时绝不回写墓碑，否则形成传播循环。
@@ -1892,6 +1914,15 @@ class AppModel
       );
     }
     _ownDatabaseCloseQuiescers(session);
+    // 第 3 批 D2：`fushi-src://<来源>/<rel>` 与 `fushi-root://downloads/<rel>` 按这一代库
+    // 的来源表与下载根偏好解析。
+    final DatabaseRootsBinding databaseRoots = await bindDatabaseDefinedRoots(
+      database,
+    );
+    session.onClosing(
+      () => unawaited(databaseRoots.cancel()),
+      label: 'databaseDefinedRoots',
+    );
     return session;
   }
 
@@ -2011,6 +2042,112 @@ class AppModel
   ResourceScope get _ownerScope {
     final DatabaseSession? session = _session;
     return session == null || session.isClosed ? _processLifetime : session;
+  }
+
+  /// 本代主库的 v183 宿主文件步骤执行器（[_runHostSteps] 建，本代关闭时随之清空）。
+  /// 只有主进程的开库路径建它：弹窗 / 悬浮词典进程不跑宿主步骤。执行器只持有库引用，
+  /// 收尾无事可做。
+  final OwnedSlot<HostStepRunner> _hostStepRunnerSlot =
+      OwnedSlot<HostStepRunner>('hostSteps', (HostStepRunner _) {});
+
+  /// 建本代的宿主步骤执行器并按序跑一遍。失败按各步骤声明的
+  /// [HostStepFailurePolicy]：`abortStartup` 的失败与任何 [Error] 原样抛出、初始化
+  /// 失败；`retryByConsumer` 的 [Exception] 被执行器隔离进 [HostStepReport.failed]，
+  /// 这里记错误日志，该步骤的消费端按「步骤没完成」显示类型化的失败并经
+  /// [_runHostStep] 重跑。
+  Future<void> _runHostSteps(DatabaseSession session) async {
+    final Directory animeDownloadsDirectory = await AppPaths.areaDirectory(
+      AppStorageArea.animeDownloads,
+    );
+    final Directory platformSupportDirectory =
+        await AppPaths.platformSupportRootDirectory();
+    final HostStepRunner runner = _hostStepRunnerSlot.obtain(
+      session,
+      () => buildAppHostStepRunner(
+        database: session.database,
+        databaseDirectory: _databaseDirectory.path,
+        platformSupportDirectory: platformSupportDirectory.path,
+        animeDownloadsDirectory: animeDownloadsDirectory,
+        resolveLegacyDownloadBackend: () =>
+            _legacyDownloadBackend(session.database),
+        resolveLegacySubscriptionTargetSourceId:
+            _legacySubscriptionTargetSourceId,
+        onLegacyImportIssue: (LegacyImportIssue issue) =>
+            ErrorLogService.instance.log(
+              'AppModel.videoDownloadLegacyImport.${issue.kind.name}',
+              '${issue.fileName}: ${issue.message}',
+              StackTrace.current,
+            ),
+      ),
+    );
+    final HostStepReport report = await session.whileOpen(runner.run());
+    for (final HostStepFailure failure in report.failed) {
+      ErrorLogService.instance.log(
+        'AppModel.hostStep.${failure.step.id}',
+        failure.error,
+        failure.stackTrace,
+      );
+    }
+    // `d2/layout_app` 刚把自选窗口图标搬进 `window_icons/`：启动早期（开库之前）按新落点
+    // 读选择时文件还在旧处，这里按新落点重读并重设一次窗口图标。
+    if (report.applied.contains(V183HostStepId.d2LayoutApp)) {
+      unawaited(reloadAppIconAfterLayoutMove());
+    }
+  }
+
+  /// 本代主库的入库后增强 worker（设计 §3.4：app 在服务装配处起，不挂页面）。只有主进程的
+  /// 开库路径建它（[_startLibraryEnrichment]）；弹窗 / 悬浮词典进程不消费队列。随本代关闭
+  /// 停下（在做的那一条是登记过的库后台工作，关库时被取消，下次起动复位成 `pending`）。
+  late final OwnedSlot<LibraryEnrichmentWorker> _libraryEnrichmentSlot =
+      OwnedSlot<LibraryEnrichmentWorker>(
+        'libraryEnrichment',
+        (LibraryEnrichmentWorker worker) => worker.stop(),
+      );
+
+  /// 封面等增强结果落库后书架怎么刷新：worker 写库行，书库读缓存（VideoLibraryProjection）
+  /// 按书库日志增量带上，不另设完成流（test/media/video/video_cover_source_filter_test.dart）。
+  void _startLibraryEnrichment(DatabaseSession session) {
+    if (!debugLibraryEnrichmentWorkerEnabled) return;
+    _libraryEnrichmentSlot.obtain(session, () {
+      final LibraryEnrichmentWorker worker = createLibraryEnrichmentWorker(
+        session.database,
+        workerId: 'app',
+      );
+      return worker..start();
+    });
+  }
+
+  /// 本代主库的受管文件账本跟随者 + 唯一回收器（第 3 批 D3，设计 §3.2）：排空属主写入时
+  /// 在同一事务里入队的路径值（登记文件与引用）、删引用数归零的受管文件（封面 / 书目录 / 字幕副本 / 附加图）。只有主进程的
+  /// 开库路径起它；弹窗 / 悬浮词典进程不回收（同一个库只要一个回收器）。随本代关闭停下。
+  void _startManagedFileKeeper(DatabaseSession session) {
+    if (!debugManagedFileKeeperEnabled) return;
+    session.own<ManagedFileKeeper>(
+      () {
+        final ManagedFileKeeper keeper = ManagedFileKeeper(
+          session.database,
+          areas: kAppStorageAreas.managedAreas,
+        )..start();
+        // 存储页的受管区域占用读这一代的账本（BUG-5818）。
+        StorageUsageService.shared.attachManagedLedger(keeper.storageView);
+        return keeper;
+      },
+      (ManagedFileKeeper keeper) {
+        StorageUsageService.shared.detachManagedLedger(keeper.storageView);
+        return keeper.stop();
+      },
+      label: 'ManagedFileKeeper',
+    );
+  }
+
+  /// 单步重跑入口（各步骤消费端的「重试」）：已完成时只补收尾，失败原样抛。本进程
+  /// 没有执行器（非主进程 / 测试 seam）时抛 [StateError]。
+  Future<void> _runHostStep(V183HostStepId id) async {
+    final HostStepRunner? runner = _hostStepRunnerSlot.valueOrNull;
+    if (runner == null) {
+      throw StateError('no host step runner in this process (${id.id})');
+    }
+    await runner.runStep(id);
   }
 
   /// 当前这一代（初始化路径上登记用）。没开过库时抛，与读 [_database] 同语义。
@@ -2229,6 +2366,7 @@ class AppModel
       FushiDatabase.open(
         _databaseDirectory.path,
         access: StorageWriteAccess.gated(_installedStorageReadonly),
+        hostContext: AppDatabaseHostContexts.live,
         isMainProcess: false,
       ),
       label: 'srsWriteHost',
@@ -2460,7 +2598,7 @@ class AppModel
       ),
     );
     final UpdateCheckScheduler scheduler = UpdateCheckScheduler(
-      prefs: prefsRepo,
+      db: database,
       // 番剧新集域只看 `video_library_auto_update`，不看提醒开关（见
       // [updateCheckKindGate]）。
       isKindEnabled: updateCheckKindGate(
@@ -2728,7 +2866,12 @@ class AppModel
     final MediaTrackingService service = mediaTrackingService;
     for (final String uid in videoUids) {
       final VideoBookRow? row = await _database.getVideoBookByBookUid(uid);
-      if (row == null || !isMediaServerVideoPath(row.videoPath)) continue;
+      if (row == null ||
+          !isMediaServerVideoPath(
+            rootRegistry.tryResolveNullable(row.videoPath),
+          )) {
+        continue;
+      }
       try {
         final RemoteAnimeEpisode? episode = await mediaServerTrackingEpisodeOf(
           row: row,
@@ -4970,7 +5113,7 @@ class AppModel
     if (FushiDicts.unionFilterCacheDirectory != null) return;
     try {
       FushiDicts.unionFilterCacheDirectory = (await AppPaths.areaDirectory(
-        kAppHostAreas[HostSubsystemArea.dictionaryFilterCache],
+        EngineStorageArea.dictionaryFilterCache,
       )).path;
     } on Exception catch (e) {
       debugPrint(
@@ -5560,14 +5703,16 @@ class AppModel
   Future<void> forgetRemoteDictionaryHost(String hostId) =>
       dictRepo.forgetRemoteDictionaryHost(hostId);
 
-  /// 配对列表里每台 host（[remoteDictionaryHostIdOf] 口径）的展示名：配对记下的
+  /// 配对列表里每台 host（[HostIdentity.key]）的展示名：配对记下的
   /// 设备名，没有时用地址。词典管理页的来源标签与 host 提示用它。
   Future<Map<String, String>> remoteDictionaryHostNames() async {
     final Map<String, String> names = <String, String>{};
-    for (final FushiClientUrl u in await SyncRepository(
+    final HostIdentityBook<FushiClientUrl> book = await SyncRepository(
       _database,
-    ).getFushiClientUrls()) {
-      final String id = remoteDictionaryHostIdOf(u);
+    ).getHostIdentityBook();
+    for (final FushiClientUrl u in book.rows) {
+      final String? id = book.identityOf(u)?.key;
+      if (id == null) continue;
       final String? device = u.deviceName?.trim();
       if (device != null && device.isNotEmpty) {
         names[id] = device;
@@ -5582,9 +5727,10 @@ class AppModel
   /// 词典」的——卡片上要能把它打开），带全部目录行（各类型、含已缺席的）。按配对
   /// 列表里首次出现排。
   Future<List<RemoteDictionaryHostSource>> remoteDictionaryHostSources() async {
-    final List<FushiClientUrl> urls = await SyncRepository(
+    final HostIdentityBook<FushiClientUrl> book = await SyncRepository(
       _database,
-    ).getFushiClientUrls();
+    ).getHostIdentityBook();
+    final List<FushiClientUrl> urls = book.rows;
     final Map<String, List<RemoteDictionary>> catalogs =
         <String, List<RemoteDictionary>>{};
     for (final RemoteDictionaryMetaRow row
@@ -5597,8 +5743,8 @@ class AppModel
     final List<RemoteDictionaryHostSource> out = <RemoteDictionaryHostSource>[];
     final Set<String> seen = <String>{};
     for (final FushiClientUrl u in urls) {
-      final String id = remoteDictionaryHostIdOf(u);
-      if (!seen.add(id)) continue;
+      final String? id = book.identityOf(u)?.key;
+      if (id == null || !seen.add(id)) continue;
       final List<RemoteDictionary>? catalog = catalogs[id];
       if (catalog == null || catalog.isEmpty) continue;
       out.add(
@@ -5607,7 +5753,7 @@ class AppModel
           name: names[id] ?? id,
           lookupEnabled: urls.any(
             (FushiClientUrl c) =>
-                remoteDictionaryHostIdOf(c) == id && c.lookupEnabled,
+                book.identityOf(c)?.key == id && c.lookupEnabled,
           ),
           catalog: List<RemoteDictionary>.unmodifiable(
             catalog..sort(RemoteDictionary.compareByOrder),
@@ -5628,6 +5774,7 @@ class AppModel
     await applyInterconnectHostLookupIntent(
       hostId: hostId,
       enabled: enabled,
+      fallbackToken: await SyncRepository(_database).getFushiClientToken(),
       mutateUrls:
           (List<FushiClientUrl> Function(List<FushiClientUrl>) transform) =>
               SyncRepository(_database).updateFushiClientUrls(transform),
@@ -5649,10 +5796,10 @@ class AppModel
   }
 
   /// 词典管理页「推送到 <服务器>」的候选 host：已配对、开着「用它查词典」的 host
-  /// （[remoteDictionaryHostIdOf] 口径）。
+  /// （[HostIdentity.key]）。
   Future<Set<String>> remoteDictionaryPushHostIds() async =>
       remoteDictionaryLookupHostIdsOf(
-        await SyncRepository(_database).getFushiClientUrls(),
+        await SyncRepository(_database).getHostIdentityBook(),
       );
 
   /// 按 host 推送 / 下载单本词典的服务（与目录服务同在主进程；弹窗进程没有 = null，
@@ -6038,6 +6185,9 @@ class AppModel
     _temporaryDirectory = _appPaths.tempRoot;
     _appDirectory = _appPaths.documentsRoot;
     _databaseDirectory = _appPaths.supportRoot;
+    // 第 3 批 D2：库里的路径列存逻辑路径，运行期经引擎根注册表解析；根表与 v183 迁移
+    // 用的是同一张（[AppDatabaseHostContexts.liveRoots]）。必须在开库前登记。
+    await registerAppStorageRoots();
   }
 
   /// Public entry point for app initialisation.
@@ -6117,6 +6267,7 @@ class AppModel
       FushiDatabase.open(
         _databaseDirectory.path,
         access: StorageWriteAccess.gated(_storageReadonlyWithNotices),
+        hostContext: AppDatabaseHostContexts.live,
       ),
       label: 'main',
       srs: (
@@ -6126,9 +6277,27 @@ class AppModel
             : null,
       ),
     );
+    // v183 宿主文件步骤：主库升级之后、任何媒体服务读写文件之前（设计 §2.5）。
+    // 不受功能模块开关控制：旧 JSON 下载计划在「浏览」关着时也要导入（N1）。执行器跟着
+    // 这一代库走；同一个实例也是各步骤消费端的重试入口（LNReader 面的「状态读取失败 →
+    // 重试」），见 [_runHostStep]。
+    await _runHostSteps(session);
+    // 上次改下载根「搬已下载内容」中途崩溃：在任何读写下载目录的服务起来之前，按库里的
+    // 下载根是否已提交续完或撤回（[DownloadRootMigrator.recoverInterruptedMove]）。
+    final DownloadRootMoveRecovery? downloadRootRecovery = await session
+        .whileOpen(_downloadRootMigrator().recoverInterruptedMove());
+    if (downloadRootRecovery != null) {
+      ErrorLogService.instance.log(
+        'AppModel.downloadRootMoveRecovery',
+        downloadRootRecovery.toString(),
+        StackTrace.current,
+      );
+    }
     // 上一个进程硬退出留下的 `running` 刮削 run 收成中断：本进程的刮削批次都在
     // initialise 之后才起，这里先于它们（F8：不再挂在开库的 beforeOpen 里）。
     await session.database.interruptStaleVideoSourceScrapeRuns();
+    _startLibraryEnrichment(session);
+    _startManagedFileKeeper(session);
     _installMediaServerRouteFailover(session);
     // 服务器曲目的离线副本（v175）：进程内索引跟着表走，播放项据此换成本地文件。
     // 单例的表订阅绑的是这一代连接：本代关闭时撤掉，下一代重新 attach。
@@ -6189,20 +6358,10 @@ class AppModel
       _databaseDirectory.path,
     );
 
-    // 沙箱重定位自愈：数据根被**平台**挪走后，把库里的绝对路径重基过去。
-    //
-    // iOS 每次安装/更新都会换掉 app 容器 UUID，文件随容器走、库里记的旧路径
-    // 集体悬空 —— 症状是「更新一次，整个书架全部『找不到书籍文件』」，每次更新
-    // 复发。这一步必须在**任何消费路径的东西读库之前**跑（下面的 SyncRepository
-    // 迁移、各 repository 的 load、媒体历史都要读路径列），也必须在
-    // recoverPendingImport **之后**：崩在半途的备份导入恢复出来的库同样带着
-    // 导出设备的旧根，要一起重基。
-    //
-    // 自愈失败只上报、不阻塞启动：用户至多回到修复前的状态，绝不能因为对账
-    // 出错而进不去 app（台账故意不写，下次启动会重试）。
     StartupTimeline.mark('pending-restore');
-    // 改写了全库路径、或被磁盘反证拒绝的，都要能从反馈日志里看见（反馈
-    // RCv76PPoiJ 时这一步做了什么完全无迹可查）。
+    // 书库根位置的启动期纠正要能从反馈日志里看见（反馈 RCv76PPoiJ 时这一步做了什么
+    // 完全无迹可查）。库里存逻辑路径（第 3 批 D2）：根换了位置（iOS 每次更新换容器
+    // UUID、Android 内外部判定翻转）只需按本次解析出的根登记，库不改写。
     for (final String note in AppPaths.androidLocationCorrections) {
       ErrorLogService.instance.logDataLocation(
         'AppPaths.androidLocation',
@@ -6210,37 +6369,18 @@ class AppModel
       );
     }
     // 拍板台 review-library-anchor-both-roots：两个书库根都有书、主库作证选定之后，
-    // 把散在落选根里的书并回书库根（先改写库内路径再搬文件；有内容不同的同名文件
-    // 就整次放弃、什么都不动）。必须在台账重基之前：并完之后库里不再有落选根前缀的
-    // 路径，台账若停在落选根，重基抽样也不会被那几本散书反证拦下。
+    // 把散在落选根里的书并回书库根（搬文件 + 把这批行的根从落选根改成书库根；有内容
+    // 不同的同名文件就整次放弃、什么都不动）。
     final Directory? strayLibraryRoot = AppPaths.androidStrayLibraryRoot;
     if (strayLibraryRoot != null) {
       final AndroidStrayMergeOutcome merge = await AndroidStrayLibraryMerge.run(
         db: _database,
         libraryRoot: _appDirectory,
         strayRoot: strayLibraryRoot,
-        supportRoot: _databaseDirectory.path,
       );
       ErrorLogService.instance.logDataLocation(
         'AppPaths.androidStrayLibrary',
         '${strayLibraryRoot.path} → ${_appDirectory.path}：${merge.describe()}',
-      );
-    }
-    final SandboxRelocationOutcome relocation =
-        await SandboxRelocation.reconcile(
-          db: _database,
-          documentsRoot: _appDirectory.path,
-          supportRoot: _databaseDirectory.path,
-          onError: (Object e, StackTrace stack) => ErrorLogService.instance.log(
-            'AppModel.sandboxRelocation',
-            e,
-            stack,
-          ),
-        );
-    if (relocation.isNoteworthy) {
-      ErrorLogService.instance.logDataLocation(
-        'AppModel.sandboxRelocation',
-        relocation.toString(),
       );
     }
     // BUG-5490：本次启动用的数据根。只在和环里上一次记的不一样时占一条——平静的启动
@@ -6255,7 +6395,7 @@ class AppModel
       ),
     );
     // BUG-5492：书库消失哨兵（只 Android：外部 `Android/data` 书库能被文件管理器 / 电脑 /
-    // 清理工具整树删掉）。必须在书库根判定、散书合并、沙箱重定位之后：此刻的
+    // 清理工具整树删掉）。必须在书库根判定、散书合并之后：此刻的
     // `_appDirectory` 才是本次真正用的书库根。只判定、只写哨兵与记录，不动书库文件；
     // 发现被清空就把现场留在记录里，首页提示用户上传日志。
     if (Platform.isAndroid) {
@@ -6411,6 +6551,14 @@ class AppModel
       mediaHistoryRepo.loadFromDb(),
     ]);
     StartupTimeline.mark('repositories-load');
+    // 按 host 记账的状态：升级前按旧口径（每条老地址各自的伪 id）落下的键并进规范键
+    // （host_keyed_state.dart）。先于下面的配对改写与词典目录服务。失败时整个事务回滚、
+    // 状态原样留在旧键下，记进错误日志，下次启动重来——不挡启动。
+    try {
+      await SyncRepository(_database).settleHostKeys();
+    } catch (e, stack) {
+      ErrorLogService.instance.log('AppModel.settleHostKeys', e, stack);
+    }
     // 全局「远程查词」开关并入每台 host 的「用这台服务器查词典」：原先关着的，把
     // 已配对 host 的开关一次性关掉，更新后不会突然开始向服务器查词 / 拉目录。必须
     // 先于目录服务启动（它一启动就给查词 host 拉目录）；改了配对列表就让词典仓库
@@ -6507,9 +6655,7 @@ class AppModel
     );
 
     _dictionaryResourceDirectory = Directory(
-      kAppHostAreas[HostSubsystemArea.dictionaryResources].pathUnder(
-        appDirectory.path,
-      ),
+      EngineStorageArea.dictionaryResources.pathUnder(appDirectory.path),
     );
 
     _dictionaryImportWorkingDirectory = Directory(
@@ -6893,19 +7039,17 @@ class AppModel
         );
       }
     }());
-    // 番剧下载：启动 qb 完成监听 + 自动入库（fire-and-forget；未配置 qb 时每
-    // tick 直接返回，无网络开销，绝不阻塞/中断 init）。
-    // 模块门（downloads）：番剧下载完成监听是「下载中心」专属后台（计划仓储 +
-    // 完成轮询 + 自动入库）。关掉 downloads 后不再自启，代价是已推给 qb / 内置引擎
-    // 的种子下完后不会被自动识别入库（种子本身照常下完，重开模块后下一 tick 补上）。
+    // 下载中心：落盘根 / resume 目录 / 续传恢复 / 下载管线（fire-and-forget，绝不
+    // 阻塞/中断 init）。模块门（downloads）：关掉后不再自启，管线不跑，已交给后端的
+    // 种子下完后等重开模块时由管线对账入库。
     //
-    // 门只加在调用点：[startAnimeDownloadService] 函数体内部顺序敏感（懒建 session、
+    // 门只加在调用点：[startDownloadCenter] 函数体内部顺序敏感（懒建 session、
     // resume 剪枝哨兵），守卫测试按源码顺序扫它，绝不能把判断插进函数中段。
     //
     // BUG（反馈 cliIUL82nf）：启动与「功能模块」开关走同一个入口
-    // [ensureAnimeDownloadServiceRunning]，模块门也只在那里判一次——以前只有
+    // [ensureDownloadCenterRunning]，模块门也只在那里判一次——以前只有
     // 这里起服务，会话中途打开「浏览」不补跑，内置引擎就一直被判成未就绪。
-    unawaited(ensureAnimeDownloadServiceRunning());
+    unawaited(ensureDownloadCenterRunning());
     // 推荐包（9.5 GB zip）的包目录进场收尾：删掉「已导入」的残包、搬改名前的旧
     // 半截文件，再把下载阶段对齐磁盘。
     //
@@ -7067,6 +7211,7 @@ class AppModel
       FushiDatabase.open(
         _databaseDirectory.path,
         access: StorageWriteAccess.gated(_storageReadonlyWithNotices),
+        hostContext: AppDatabaseHostContexts.live,
         isMainProcess: false,
       ),
       label: 'popup',
@@ -7126,6 +7271,9 @@ class AppModel
     // 本进程没有目录服务：后台再探测由查词客户端自己做（BUG-4692），判死的 host
     // 不在查词路径上重付连接超时。
     _remoteDictionaryReachability.probe = _probeRemoteDictionaryHost;
+    await _remoteDictionaryReachability.watchPairings(
+      SyncRepository(_database),
+    );
 
     mediaHistoryRepo = MediaHistoryRepository(_database);
     await mediaHistoryRepo.loadFromDb();
@@ -7137,9 +7285,7 @@ class AppModel
       AppStorageArea.thumbnails.pathUnder(appDirectory.path),
     );
     _dictionaryResourceDirectory = Directory(
-      kAppHostAreas[HostSubsystemArea.dictionaryResources].pathUnder(
-        appDirectory.path,
-      ),
+      EngineStorageArea.dictionaryResources.pathUnder(appDirectory.path),
     );
     _dictionaryImportWorkingDirectory = Directory(
       AppStorageArea.dictionaryImportWorking.pathUnder(appDirectory.path),
@@ -8254,12 +8400,6 @@ class AppModel
   Future<void> setVideoDanmakuConfig(DandanplayConfig config) =>
       prefsRepo.setVideoDanmakuConfig(config);
 
-  int? getVideoDanmakuEpisodeId(String bookUid) =>
-      prefsRepo.getVideoDanmakuEpisodeId(bookUid);
-
-  Future<void> setVideoDanmakuEpisodeId(String bookUid, int episodeId) =>
-      prefsRepo.setVideoDanmakuEpisodeId(bookUid, episodeId);
-
   /// 弹幕样式（字号/不透明度/速度/显示区域，TODO-1376）。
   VideoDanmakuStyle get videoDanmakuStyle => prefsRepo.videoDanmakuStyle;
 
@@ -8313,13 +8453,6 @@ class AppModel
 
   Future<void> setVideoRememberOrientation(bool value) =>
       prefsRepo.setVideoRememberOrientation(value);
-
-  /// 某部作品记住的方向（`landscape` / `portrait`，空串 = 没记过）。
-  String videoOrientationForWork(String bookUid) =>
-      prefsRepo.videoOrientationForWork(bookUid);
-
-  Future<void> setVideoOrientationForWork(String bookUid, String value) =>
-      prefsRepo.setVideoOrientationForWork(bookUid, value);
 
   /// YouTube 显式画质目标高度（0=自动；非 0 起播即选 ≤目标 的最高档，可达 1440p/4K）。
   int get youtubeQualityTargetHeight => prefsRepo.youtubeQualityTargetHeight;
@@ -8611,28 +8744,6 @@ class AppModel
     _applyEmbeddedTorrentProxy();
   }
 
-  /// 番剧下载：计划存储（选种对话框写计划/暂存字幕，与完成监听服务共用同一实例）。
-  AnimeDownloadPlanStore? _animeDownloadPlanStore;
-  AnimeDownloadPlanStore? get animeDownloadPlanStore => _animeDownloadPlanStore;
-
-  /// 番剧下载：qb 完成监听 + 自动入库服务（app 生命周期常驻；未配置时每 tick 空转）。
-  ///
-  /// 服务的 tick 会写这一代的库、导入器握着这一代的连接：随这一代停下并丢弃，下一代的
-  /// [startAnimeDownloadService] 重新建（重试开库之后下载中心照常启动）。
-  late final OwnedSlot<AnimeDownloadService> _animeDownloadServiceSlot =
-      OwnedSlot<AnimeDownloadService>(
-        'animeDownloadService',
-        (AnimeDownloadService service) => service.stop(),
-      );
-  AnimeDownloadService? get _animeDownloadService =>
-      _animeDownloadServiceSlot.valueOrNull;
-  AnimeDownloadService? get animeDownloadService => _animeDownloadService;
-
-  AnimeDownloadSubscriptionStore? _animeDownloadSubscriptionStore;
-  @override
-  AnimeDownloadSubscriptionStore? get animeDownloadSubscriptionStore =>
-      _animeDownloadSubscriptionStore;
-
   /// 漫画下载服务（懒建，app 生命周期常驻；设计稿 2026-09-12 §4）：在线章节 +
   /// mokuro.moe 整卷共用一张任务表、一个 worker。
   ///
@@ -8867,7 +8978,13 @@ class AppModel
           mihonExtensionAutoUpdate && OnlineSourceKind.novel.isAvailable,
       prepareCreated: (LnReaderManager manager) async {
         await manager.initialise();
-        return manager.installed.isNotEmpty;
+        // 导入失败（[LnReaderLoadFailed]）已落进 loadError 由扩展页画「状态读取
+        // 失败」，此时没有可信的已装列表，不查更新。
+        return switch (manager.state) {
+          LnReaderReady(:final List<LnReaderInstalledPlugin> installed) =>
+            installed.isNotEmpty,
+          LnReaderLoading() || LnReaderLoadFailed() => false,
+        };
       },
     ),
   };
@@ -8965,7 +9082,9 @@ class AppModel
         label: 'lnReaderManager',
         runtime: OnlineHostRuntime.lnReader,
         usage: _onlineHostUsage,
-        scope: () => _processLifetime,
+        // 状态在主库的 `lnreader_*` 表里（第 3 批 M2b），所以与 [mihonManager] 一样跟着
+        // 库的这一代走，换代后按新库重建。
+        scope: () => _ownerScope,
         create: _createLnReaderManager,
         close: (LnReaderManager manager) => manager.dispose(),
       );
@@ -8992,6 +9111,9 @@ class AppModel
     );
     manager = LnReaderManager(
       rootDirectory: root,
+      store: LnReaderStateStore(database),
+      // v182 旧状态导入走本代的宿主步骤执行器（与启动表同一个实例、同一份崩溃纪律）。
+      ensureImported: () => _runHostStep(V183HostStepId.m2LnreaderImport),
       runtime: runtime,
       cloudflare: cloudflare,
       httpClientFactory: createAppHttpClient,
@@ -9113,17 +9235,6 @@ class AppModel
   Directory get aidokuLibraryRoot =>
       Directory(AppStorageArea.aidoku.pathUnder(databaseDirectory.path));
 
-  late final OwnedSlot<AnimeDownloadSubscriptionService>
-  _animeDownloadSubscriptionServiceSlot =
-      OwnedSlot<AnimeDownloadSubscriptionService>(
-        'animeDownloadSubscriptionService',
-        (AnimeDownloadSubscriptionService service) => service.stop(),
-      );
-  AnimeDownloadSubscriptionService? get _animeDownloadSubscriptionService =>
-      _animeDownloadSubscriptionServiceSlot.valueOrNull;
-  AnimeDownloadSubscriptionService? get animeDownloadSubscriptionService =>
-      _animeDownloadSubscriptionService;
-
   /// schema v78 的通用视频下载闭环的整套运行时（流水线 / 订阅 / 保活 / 刮削协调 / 补字幕 /
   /// 来源注册表 / 后端 / 缺字幕重试，见 [VideoDownloadPipelineRuntime]）。旧 JSON service
   /// 仅继续兼容本次启动后由旧对话框新写入的计划；启动前已有 JSON 会先迁入这里并归档。
@@ -9146,7 +9257,7 @@ class AppModel
   /// [reloadVideoDownloadPipelineRuntime] 曾拿 `_videoDownloadPipelineService
   /// == null` 当门闩，把「还没到启动时机」和「重启中途失败死掉」混成一态：一旦启动抛出，
   /// service 永久留 null，此后所有设置变更都在门闩上原地返回，管线再也救不回来。意图与
-  /// 结果分开存：[startAnimeDownloadService] 走到该起运行时那一步时把这一项登记在它那一代
+  /// 结果分开存：[startDownloadCenter] 走到该起运行时那一步时把这一项登记在它那一代
   /// 上（意图），运行时本身在 [_videoDownloadPipelineRuntimeSlot]（结果，可能因启动失败
   /// 而空着，下一次设置变更再建）。这一代关闭时两者都清空；这一项的收尾等在飞的启动 /
   /// 重建落地（它们停在各自的 await 上，见 [DatabaseSession.whileOpen]）。
@@ -9178,7 +9289,7 @@ class AppModel
   /// 扩展的查字幕桥共用这一个入口。
   ///
   /// 优先复用下载管线那一套（同一批 provider 实例、同一份 AJATT 目录缓存）。但
-  /// 管线只在**浏览（下载）模块开着**、且 [startAnimeDownloadService] 跑完前面的
+  /// 管线只在**浏览（下载）模块开着**、且 [startDownloadCenter] 跑完前面的
   /// 旧任务迁移 / torrent 会话恢复之后才启动，而「给一个视频找字幕」跟下不下载种子
   /// 毫无关系。BUG-3000：字幕工作台曾直接读 [videoSubtitleRegistry]，管线没起来
   /// （模块关着 / 启动途中 / 启动抛错）时拿到 null，合集页就报「请先填写 Jimaku
@@ -9271,7 +9382,7 @@ class AppModel
   /// （见 [_ensureEmbeddedTorrentHost]）；DLL 缺失/加载失败为 null，服务回退外接
   /// qb。app 释放时 dispose。
   ///
-  /// BUG-1053：以前是在 [startAnimeDownloadService] 里对**所有桌面用户无条件**
+  /// BUG-1053：以前是在 [startDownloadCenter] 里对**所有桌面用户无条件**
   /// 创建——而创建 = 起一个 libtorrent session（绑 6881 TCP+UDP + 默认开 DHT）。
   /// 于是没有任何下载任务的用户，只要 Fushi 开着就一直在跑全球 DHT，路由器
   /// NAT/conntrack 被小包撑爆 → 整机网络周期性高延迟，关掉 Fushi 即恢复。
@@ -9335,7 +9446,7 @@ class AppModel
     );
   }
 
-  /// 内置下载根集合（懒建 host 时需要）。[startAnimeDownloadService] 里算好存下，
+  /// 内置下载根集合（懒建 host 时需要）。[startDownloadCenter] 里算好存下，
   /// 避免懒建路径再去 await 一次目录解析。TODO-1961：活动根 = 用户配置目录（未配置
   /// 或不可用时 = 默认根），历史根让改过目录的旧任务在下载页仍然可见。
   TorrentSaveRoots? _embeddedTorrentSaveRoots;
@@ -9361,7 +9472,6 @@ class AppModel
   /// 返回时 session 已关、文件句柄已放（在途的懒建也等它落地后一并关掉）。
   Future<void> releaseEmbeddedTorrentForDataRootMove() async {
     _embeddedTorrentReleasedForDataRootMove = true;
-    _animeDownloadService?.stop();
     _stopTorrentNetworkMonitor();
     final Future<EmbeddedTorrentHostClient?> releasing =
         _embeddedTorrentHostSlot.take();
@@ -9370,10 +9480,12 @@ class AppModel
     await host?.dispose();
   }
 
-  /// 内置引擎 resume 的持有登记：旧 JSON 计划、Drift 下载任务、远程租约三类
-  /// 持有者各报各的全量，保留集合由登记派生（[TorrentRetentionLedger]）。三类都报
-  /// 过之前保留集合不完整，宿主的剪枝 / 恢复一律拒绝——不靠启动顺序防删光。
-  /// 登记一变就推给宿主（[_publishTorrentRetention]），宿主的保存 / 关闭只读它。
+  /// 内置引擎 resume 的持有登记：还没导入下载管线的旧 JSON 计划（v183 宿主步骤
+  /// `n1/legacy_plans_final` 没提交 / 进了隔离区的，见 [pendingLegacyPlanTorrentIds]）、
+  /// Drift 下载任务、远程租约三类持有者各报各的全量，保留集合由登记派生
+  /// （[TorrentRetentionLedger]）。三类都报过之前保留集合不完整，宿主的剪枝 / 恢复一律
+  /// 拒绝——不靠启动顺序防删光。登记一变就推给宿主（[_publishTorrentRetention]），宿主的
+  /// 保存 / 关闭只读它。
   final TorrentRetentionLedger _torrentRetention =
       TorrentRetentionLedger(const <TorrentRetentionHolder>{
         TorrentRetentionHolder.legacyPlans,
@@ -9606,7 +9718,7 @@ class AppModel
 
   /// 解析并记下默认下载根 `<documents>/anime_downloads/content`。幂等。
   ///
-  /// 与下载中心（[startAnimeDownloadService]）解耦：那条服务只在「浏览」模块启用时
+  /// 与下载中心（[startDownloadCenter]）解耦：那条服务只在「浏览」模块启用时
   /// 才起（iOS 上恒不可用），而 iOS 照样能从用户自配服务器「下载到本机」，
   /// 落点不能依赖它有没有跑过（[discoveryDownloadDirFor]）。
   Future<String> _resolveDownloadDefaultSaveRoot() async {
@@ -9687,25 +9799,32 @@ class AppModel
     if (trimmed.isEmpty) return DownloadSaveRootIssue.notAbsolute;
     final DownloadSaveRootIssue? issue = await checkDownloadSaveRoot(trimmed);
     if (issue != null) return issue;
-    await _applyDownloadSaveRoot(trimmed);
+    await _applyDownloadSaveRoot(trimmed, contentMoved: false);
     return null;
   }
 
   /// 恢复默认下载根（清空配置 key）。旧根同样降级为历史根，不丢任务。
-  Future<void> resetDownloadSaveRoot() => _applyDownloadSaveRoot('');
+  Future<void> resetDownloadSaveRoot() =>
+      _applyDownloadSaveRoot('', contentMoved: false);
 
   /// 旧下载根里有没有可以搬的已下载内容（在线漫画 / 音乐插件曲目）。设置页据此
   /// 决定改目录时要不要问「把已下载的内容一起搬过去吗」。
   Future<bool> downloadRootHasMovableContent() async => _downloadRootMigrator()
       .hasMovableContent(await _effectiveDownloadSaveRoot());
 
-  DownloadRootMigrator _downloadRootMigrator() =>
-      DownloadRootMigrator(database: database);
+  DownloadRootMigrator _downloadRootMigrator() => DownloadRootMigrator(
+    database: database,
+    journal: File(
+      AppStorageArea.downloadRootMoveJournal.pathUnder(_databaseDirectory.path),
+    ),
+  );
 
   /// 设置页的改下载根入口：[newRoot] 空串 = 恢复默认根。
   ///
-  /// [moveContent]=true 时先把旧根里可搬的域（[kMigratableDownloadDomains]）搬到新根
-  /// 并改写书库路径，**搬成功才切根**；搬失败旧根原样生效、返回原因（不静默）。
+  /// [moveContent]=true 时先把旧根里可搬的域（[kMigratableDownloadDomains]）落到新根，
+  /// 落好后由迁移器在删旧目录**之前**提交新下载根（[_commitDownloadSaveRoot]，库里的行不动，
+  /// 提交后按新根解析）；落文件或提交失败旧根原样生效、返回原因（不静默）。不搬时这些域
+  /// 留在旧根，库里归下载根的行与新下载根在一个事务里提交（行按旧位置重新判根）。
   /// torrent 与发现页下载从不搬（见 [kMigratableDownloadDomains]）。[busyReason] 由
   /// 调用方给出（还有在写这些目录的下载任务时非空），非空则拒绝搬移。
   Future<({DownloadSaveRootIssue? issue, DownloadRootMoveReport? move})>
@@ -9719,37 +9838,80 @@ class AppModel
       final DownloadSaveRootIssue? issue = await checkDownloadSaveRoot(trimmed);
       if (issue != null) return (issue: issue, move: null);
     }
-    DownloadRootMoveReport? report;
-    if (moveContent) {
-      final String oldRoot = await _effectiveDownloadSaveRoot();
-      final String newActive = trimmed.isEmpty
-          ? await _resolveDownloadDefaultSaveRoot()
-          : trimmed;
-      report = await _downloadRootMigrator().move(
-        oldRoot: oldRoot,
-        newRoot: newActive,
-        busyReason: busyReason,
-      );
-      if (!report.succeeded) return (issue: null, move: report);
+    if (!moveContent) {
+      await _applyDownloadSaveRoot(trimmed, contentMoved: false);
+      OnlineMangaReshelf.notifyChanged();
+      return (issue: null, move: null);
     }
-    await _applyDownloadSaveRoot(trimmed);
+    final String previousActive = _activeDownloadSaveRootForHistory;
+    final String oldRoot = await _effectiveDownloadSaveRoot();
+    final String newActive = trimmed.isEmpty
+        ? await _resolveDownloadDefaultSaveRoot()
+        : trimmed;
+    final DownloadRootMoveReport report = await _downloadRootMigrator().move(
+      oldRoot: oldRoot,
+      newRoot: newActive,
+      busyReason: busyReason,
+      commitRoot: () => _commitDownloadSaveRoot(
+        trimmed,
+        previousActive: previousActive,
+        detachRows: false,
+      ),
+    );
+    if (!report.succeeded) return (issue: null, move: report);
+    _activateDownloadSaveRoot(trimmed, previousActive: previousActive);
     OnlineMangaReshelf.notifyChanged();
     return (issue: null, move: report);
   }
 
+  /// 换根前的活动根（进历史根列表）。
+  String get _activeDownloadSaveRootForHistory =>
+      _embeddedTorrentSaveRoots?.active ?? prefsRepo.downloadSaveRoot.trim();
+
   /// 落盘 + 就地换活动根。[newRoot] 空串 = 恢复默认根。
-  Future<void> _applyDownloadSaveRoot(String newRoot) async {
-    final String previousActive =
-        _embeddedTorrentSaveRoots?.active ?? prefsRepo.downloadSaveRoot.trim();
-    await prefsRepo.setDownloadSaveRoot(newRoot);
-    if (previousActive.isNotEmpty) {
-      await prefsRepo.setDownloadSaveRootHistory(
-        encodeSaveRootHistory(<String>[
-          previousActive,
-          ...decodeSaveRootHistory(prefsRepo.downloadSaveRootHistory),
-        ]),
-      );
+  ///
+  /// [contentMoved]=false：旧下载根里可搬域的产物留在原处，库里归下载根的行与新根在同一个
+  /// 事务里提交（[DownloadRootMigrator.detach] 按旧位置重新判根）——否则它们会跟着下载根
+  /// 解析到新根下不存在的位置。
+  Future<void> _applyDownloadSaveRoot(
+    String newRoot, {
+    required bool contentMoved,
+  }) async {
+    final String previousActive = _activeDownloadSaveRootForHistory;
+    await _commitDownloadSaveRoot(
+      newRoot,
+      previousActive: previousActive,
+      detachRows: !contentMoved,
+    );
+    _activateDownloadSaveRoot(newRoot, previousActive: previousActive);
+  }
+
+  /// 提交新下载根（一个库事务）：[detachRows] 时先把归旧下载根的行改判根，再写根与历史根
+  /// 偏好。下载根就是库里的偏好，行与根一起提交或一起回滚。
+  Future<void> _commitDownloadSaveRoot(
+    String newRoot, {
+    required String previousActive,
+    required bool detachRows,
+  }) => database.transaction(() async {
+    if (detachRows) {
+      await _downloadRootMigrator().detach(newRootPref: newRoot);
     }
+    final List<String> history = decodeSaveRootHistory(
+      prefsRepo.downloadSaveRootHistory,
+    );
+    await prefsRepo.setDownloadSaveRootWithHistory(
+      root: newRoot,
+      history: previousActive.isEmpty
+          ? prefsRepo.downloadSaveRootHistory
+          : encodeSaveRootHistory(<String>[previousActive, ...history]),
+    );
+  });
+
+  /// 新下载根已提交后，就地换活动根（内存状态与下载会话，不碰库）。
+  void _activateDownloadSaveRoot(
+    String newRoot, {
+    required String previousActive,
+  }) {
     final String active = newRoot.trim().isEmpty
         ? downloadDefaultSaveRoot
         : newRoot.trim();
@@ -9777,10 +9939,10 @@ class AppModel
     notifyListeners();
   }
 
-  /// 在飞的 [startAnimeDownloadService]（并发去重用；落地后清空）。
-  Future<void>? _animeDownloadServiceStarting;
+  /// 在飞的 [startDownloadCenter]（并发去重用；落地后清空）。
+  Future<void>? _downloadCenterStarting;
 
-  /// 下载中心（番剧下载完成监听 + 内置引擎落盘路径）的**唯一**启动入口：启动时
+  /// 下载中心（内置引擎落盘路径 + 续传恢复 + 下载管线）的**唯一**启动入口：启动时
   /// 与「功能模块」开关打开「浏览」时都走这里，模块门也只在这里判。
   ///
   /// 反馈 cliIUL82nf：以前只有 init 在「浏览」开着时起一次服务，会话中途从
@@ -9788,15 +9950,15 @@ class AppModel
   /// 内置引擎被判未就绪，下载后端引导还把它说成「缺少运行库」。
   ///
   /// 并发调用共享同一个在飞 future（init 与模块开关可能撞在一起），完成后清空，
-  /// 下次调用由 [startAnimeDownloadService] 自身的幂等判断兜住。失败只记日志、
+  /// 下次调用由 [startDownloadCenter] 自身的幂等判断兜住。失败只记日志、
   /// 不抛：调用方都是 fire-and-forget，或（下载后端引导）随后按就绪判据重读状态。
-  Future<void> ensureAnimeDownloadServiceRunning() {
+  Future<void> ensureDownloadCenterRunning() {
     // 在飞的启动只对它所属的那一代算数：上一代一开始关闭，它的启动就停在当时那个 await 上
     // （[DatabaseSession.whileOpen]），不能让新一代的调用搭它的车。
     final DatabaseSession? session = _session;
-    final Future<void>? inFlight = _animeDownloadServiceStarting;
+    final Future<void>? inFlight = _downloadCenterStarting;
     if (inFlight != null &&
-        identical(_animeDownloadServiceStartingSession, session)) {
+        identical(_downloadCenterStartingSession, session)) {
       return inFlight;
     }
     if (!moduleVisibility.isEnabled(ModuleId.browse)) {
@@ -9805,7 +9967,7 @@ class AppModel
     late final Future<void> starting;
     starting = () async {
       try {
-        await startAnimeDownloadService();
+        await startDownloadCenter();
       } on Exception catch (e, s) {
         // 启动所属的那一代在途中开始关闭：启动按设计停在那一步，不是失败，不记错误日志
         // （与 DatabaseWorkCancelledException 同一口径）。其余一律照记。
@@ -9814,32 +9976,29 @@ class AppModel
             session != null &&
             !session.isOpen;
         if (!endedWithItsSession) {
-          ErrorLogService.instance.log(
-            'AppModel.startAnimeDownloadService',
-            e,
-            s,
-          );
+          ErrorLogService.instance.log('AppModel.startDownloadCenter', e, s);
         }
       } finally {
-        if (identical(_animeDownloadServiceStarting, starting)) {
-          _animeDownloadServiceStarting = null;
-          _animeDownloadServiceStartingSession = null;
+        if (identical(_downloadCenterStarting, starting)) {
+          _downloadCenterStarting = null;
+          _downloadCenterStartingSession = null;
         }
       }
       // 就绪判据（[isEmbeddedTorrentReady]）随服务启动而变：让读它的 UI 重算。
       notifyListeners();
     }();
-    _animeDownloadServiceStartingSession = session;
-    return _animeDownloadServiceStarting = starting;
+    _downloadCenterStartingSession = session;
+    return _downloadCenterStarting = starting;
   }
 
-  /// [_animeDownloadServiceStarting] 是替哪一代启动的。
-  DatabaseSession? _animeDownloadServiceStartingSession;
+  /// [_downloadCenterStarting] 是替哪一代启动的。
+  DatabaseSession? _downloadCenterStartingSession;
 
-  /// 启动番剧下载完成监听。幂等（重复调用不重建）；失败由调用方记日志，不破坏 init。
-  /// 生产代码不要直接调：走 [ensureAnimeDownloadServiceRunning]（模块门 + 并发去重）。
-  Future<void> startAnimeDownloadService() async {
-    if (_animeDownloadService != null) return;
+  /// 启动下载中心。幂等（这一代已起过就不重起）；失败由调用方记日志，不破坏 init。
+  /// 生产代码不要直接调：走 [ensureDownloadCenterRunning]（模块门 + 并发去重）。
+  Future<void> startDownloadCenter() async {
+    // 幂等：这一代已登记过下载管线运行时（下载中心启动的最后一步）就不重起。
+    if (_videoDownloadPipelineLaunchSlot.valueOrNull != null) return;
     // 整个启动只认它开始时的这一代：连接只取 `session.database`，偏好仓库只用这里取的
     // 这一份，每个 await 都经 `session.whileOpen`——这一代一开始关闭，启动就停在当时那个
     // await 上，后面的步骤（旧任务迁移、写进程级字段、建服务）不会跑到下一代的库上。已
@@ -9850,18 +10009,14 @@ class AppModel
     final Directory baseDir = await session.whileOpen(
       AppPaths.areaDirectory(AppStorageArea.animeDownloads),
     );
-    final AnimeDownloadPlanStore store = AnimeDownloadPlanStore(
-      baseDir: baseDir,
-    );
-    _animeDownloadPlanStore = store;
 
-    // 内置引擎宿主：桌面 + Android（iOS 无内置引擎）。默认下载根就在计划目录旁的
+    // 内置引擎宿主：桌面 + Android（iOS 无内置引擎）。默认下载根就在下载数据根下的
     // `content/` 子目录（分类再往下分）；TODO-1961 起用户可在设置里改成任意目录。
     //
     // BUG-1053：这里**只记路径，不建 session**。真正的 libtorrent session 会绑
     // 6881 并起 DHT，对没有下载任务的用户是纯粹的网络噪声（整机延迟）。改由
-    // [_ensureEmbeddedTorrentHost] 在第一次真要用后端时懒建；`_tickOnce` 本就
-    // 「没有等待中的计划就不建连接」，所以空闲用户永远不会走到那一步。
+    // [_ensureEmbeddedTorrentHost] 在第一次真要用后端时懒建；管线没有任务就不
+    // 取后端，所以空闲用户永远不会走到那一步。
     //
     // TODO-1961：配置目录不可写/建不出时**回退默认根并记下原因**（设置页显示警告），
     // 绝不静默把下载丢进一个写不进去的目录。默认根本身不预检——它是既有行为，
@@ -9886,9 +10041,7 @@ class AppModel
       history: decodeSaveRootHistory(prefs.downloadSaveRootHistory),
     );
     _embeddedTorrentResumeDir = (await session.whileOpen(
-      AppPaths.areaDirectory(
-        kAppHostAreas[HostSubsystemArea.torrentFastResume],
-      ),
+      AppPaths.areaDirectory(EngineStorageArea.torrentFastResume),
     )).path;
     // 租约跟 resume 同在下载数据根下（数据根迁移时一起搬）；在下面第一次登记
     // 之前建好，那次登记才含远程任务（没建好时 peerLeases 未报，登记不完整）。
@@ -9900,87 +10053,20 @@ class AppModel
       );
     }
 
-    // schema v78 cut-over 必须先于两个 JSON service 的首次 tick。每个 JSON 文件
-    // 事务提交后才归档；崩溃重放依靠稳定 legacy id 幂等，不移动字幕 staging。
-    await session.whileOpen(
-      _importLegacyVideoDownloads(session, prefs, baseDir),
-    );
-
-    // 下面两个 service 的 `..start()` 会立刻 tick → 可能建出内置宿主。先把三类
-    // 持有者登记齐，宿主一建出来就能按完整保留集合恢复；顺序真被调乱也只是推迟
-    // 恢复（登记不完整时宿主拒绝剪枝 / 恢复，登记完整时自己补做），不会删 resume。
-    await session.whileOpen(_refreshTorrentRetention(store, session));
-
-    _animeDownloadServiceSlot.obtain(
-      session,
-      () => AnimeDownloadService(
-        store: store,
-        configProvider: () => effectiveTorrentConfig(prefs.qbConnectionConfig),
-        importer: buildAnimeDownloadImporter(session.database),
-        // BUG-5387 审查遗留：下载完成后的入库都是后台写手，一律登记成这一代库的后台工作
-        // ——换库时关库等它们停稳，它们的 SQL / 网络 / 抽帧随关库中断。
-        bookImporter: (AnimeDownloadPlan plan, List<String> paths) =>
-            session.database.runBackgroundWork<int?>(
-              'torrent.bookImport',
-              (DatabaseWorkToken _) => _importDownloadedBooks(plan, paths),
-            ),
-        // 发现页新内容类型（有声书/游戏）：整包直通发现导入执行器。
-        discoveryImporter: (AnimeDownloadPlan plan, List<String> paths) =>
-            session.database.runBackgroundWork<DiscoveryImportOutcome?>(
-              'torrent.discoveryImport',
-              (DatabaseWorkToken _) => _importDiscoveryDownload(plan, paths),
-            ),
-        // BUG-1206：字幕在下载完成时按包内真实文件名反查补取，不在选种时预下。
-        subtitleResolver: JimakuPlanSubtitleResolver(
-          apiKeyProvider: () => prefs.jimakuApiKey,
-          httpClientFactory: createDownloadHttpClient,
-          stagingDirFor: store.subsDirFor,
-          defaultContentLanguageProvider: () => prefs.defaultContentLanguage,
-        ).resolve,
-        // 对时间轴在视频真正下完后做（边下边播那一轮视频还残缺）。
-        subtitleAligner: alignDownloadedSubtitle,
-        // 旧计划的种子可能落在配置容得下的任何一台后端上（auto 落点翻转），轮询按种子
-        // 所在的那台问；新投递仍落在落点那一台。
-        backendFactory: _torrentBackends.routed,
-        // 维护扫描与 resume 周期落盘是内置引擎宿主自己的时钟
-        // （EmbeddedTorrentHost.runMaintenance），这里只把旧计划这一类持有者的
-        // 保留登记跟上（旧计划没有别的变更信号；任务行与租约各有自己的信号）。
-        onTick: () => session.postResourceCallback(
-          'torrent.legacyPlanRetentionTick',
-          _refreshLegacyPlanRetentionTick,
-        ),
-      )..start(),
-    );
-    final AnimeDownloadSubscriptionStore subscriptionStore =
-        AnimeDownloadSubscriptionStore(baseDir: baseDir);
-    _animeDownloadSubscriptionStore = subscriptionStore;
-    _animeDownloadSubscriptionServiceSlot.obtain(
-      session,
-      () => AnimeDownloadSubscriptionService(
-        store: subscriptionStore,
-        planStore: store,
-        configProvider: () => effectiveTorrentConfig(prefs.qbConnectionConfig),
-        backendFactory: _torrentBackends.routed,
-        jimakuApiKeyProvider: () => prefs.jimakuApiKey,
-        httpClientFactory: createDownloadHttpClient,
-        animeSiteProvider: () => prefs.btSites
-            .where(
-              (BtSiteConfig site) =>
-                  site.enabled &&
-                  site.format == BtSiteFormat.nyaa &&
-                  site.effectiveDomains.contains(BtSiteDomain.anime),
-            )
-            .firstOrNull,
-      )..start(),
-    );
+    // 下面的续传恢复与下载管线都可能建出内置宿主。先把两类持有者（下载任务、远程
+    // 租约）登记齐，宿主一建出来就能按完整保留集合恢复；顺序真被调乱也只是推迟恢复
+    // （登记不完整时宿主拒绝剪枝 / 恢复，登记完整时自己补做），不会删 resume。维护
+    // 扫描与 resume 周期落盘是内置引擎宿主自己的时钟（EmbeddedTorrentHost.runMaintenance），
+    // 这里不另起节拍。
+    await session.whileOpen(_refreshTorrentRetention(session));
 
     // TODO-1961-a：上次会话留下的种子在这里接回来（续传 + 继续做种）。
     //
     // BUG-1053 的边界必须守住：**只有真的有种子要恢复时才建 session**。
-    // 判据是「resume 目录里有属于现存计划的 .resume 文件」——从没下载过东西的
+    // 判据是「resume 目录里有属于保留集合的 .resume 文件」——从没下载过东西的
     // 用户永远没有这种文件，于是永远不建 session、不绑端口、不起 DHT，与
     // BUG-1053 修复后的行为逐字节一致。
-    await session.whileOpen(_restoreEmbeddedTorrentSession(store, session));
+    await session.whileOpen(_restoreEmbeddedTorrentSession(session));
     await session.whileOpen(_launchVideoDownloadPipeline(session, prefs));
   }
 
@@ -10000,86 +10086,69 @@ class AppModel
   Future<void> launchVideoDownloadPipelineForTesting() =>
       _launchVideoDownloadPipeline(_requireSession(), prefsRepo);
 
-  /// schema v78 cut-over：旧 JSON 任务迁进 [session] 这一代的库。
-  Future<void> _importLegacyVideoDownloads(
-    DatabaseSession session,
-    PreferencesRepository prefs,
-    Directory baseDir,
-  ) async {
+  /// 宿主步骤 `n1/legacy_plans_final` 这一跳的下载后端（[db] 是刚升级完的主库）。
+  ///
+  /// 这一刻偏好仓库还没加载：下载配置直接从库里读（只读）。内置引擎不现连核对——引擎
+  /// 宿主此刻还没起，懒建出来的宿主会跳过恢复、什么都列不出（旧计划因此全部绑不上，
+  /// 随后 resume 被剪掉）；旧计划的 id 就是 infohash，按安装身份直接绑定。外接后端
+  /// （qBittorrent / 下载设备）建**一个**后端实例、每个分类列一次种子，所有旧计划在这
+  /// 份快照里核对（总时长由步骤封顶，见 [kLegacyExternalSnapshotTimeout]）。
+  Future<LegacyDownloadBackend> _legacyDownloadBackend(FushiDatabase db) async {
+    final String? raw = await db.getPref(kQbConnectionConfigPrefKey);
     final QbConnectionConfig config = effectiveTorrentConfig(
-      prefs.qbConnectionConfig,
+      decodeQbConnectionConfig(
+        raw == null ? '' : PrefCodec.decode<String>(raw, ''),
+      ),
     );
-    _VideoDownloadPlacement? placed;
+    // 内置引擎与否按「本平台支不支持」判（不看宿主此刻就没就绪）：这一刻下载中心还没
+    // 起、内置宿主的落盘根也还没登记，按就绪判据的落点规则（[TorrentBackendFactory.placement]）
+    // 会把 `auto` 的内置用户误判成外接或「没落点」。
+    final String resolved = config.resolveBackend(
+      embeddedSupported: _supportsEmbeddedTorrent(),
+    );
+    if (resolved == QbConnectionConfig.backendEmbedded) {
+      return LegacyEmbeddedDownloadBackend(config: config);
+    }
+    final VideoDownloadBackendIdentity identity;
     try {
-      placed = await session.whileOpen(_videoDownloadPlacement(config, prefs));
-    } on VideoDownloadBackendUnavailable {
-      // Release 包缺少内置引擎时也必须完成迁移并继续启动；新旧任务会在
-      // pipeline 中得到可操作的 needsAttention 原因。
-      placed = null;
-    } on ArgumentError {
-      // 未配置可用后端时仍要完成 JSON→Drift 的幂等迁移；任务会保留为
-      // needsAttention，而不是让整个下载 runtime 因身份无法构造而启动失败。
-      placed = null;
-    }
-    // 被放弃的那一次（这一代在迁移途中开始关闭）只可能继续写它自己这一代的连接：连接是
-    // 上面按 session 取的。它没有登记成库的后台工作（不在取消令牌的 Zone 里），关库不等
-    // 它；[FushiDatabase.close] 一开始就封口，此后它的下一条 SQL 抛
-    // [DatabaseWorkCancelledException]（不论出自哪里），所在事务没有提交。JSON 在
-    // 事务提交之后才归档、迁移按稳定 legacy id 幂等，下一代重跑一遍即可。
-    final LegacyVideoDownloadImportReport report = await session.whileOpen(
-      VideoDownloadLegacyImporter(
-        database: session.database,
-        baseDirectory: baseDir,
-        torrentMatcher: (LegacyTorrentProbe probe) async {
-          final _VideoDownloadPlacement? confirmed = placed;
-          if (confirmed == null) return null;
-          final VideoDownloadBackendIdentity confirmedIdentity =
-              confirmed.identity;
-          // 旧记录自己的分类就是它的事实：拿它去后端核对 hash+title 即可。
-          // 不能再要求它等于**当前配置**的分类——用户改一次分类（或升级后默认
-          // 分类漂移）会让全部旧任务无法被认领（BUG-1879）。
-          // 与身份同一个落点：认领到的就是身份所指的那台后端。
-          final TorrentBackend backend = confirmed.placement.open();
-          try {
-            final TorrentSnapshot? snapshot = await session.whileOpen(
-              findTorrentByHash(
-                backend,
-                probe.torrentHash,
-                category: probe.category,
-              ),
-            );
-            if (snapshot != null) {
-              if (snapshot.name.trim() == probe.title.trim()) {
-                return LegacyTorrentBinding(
-                  torrentHash: snapshot.hash.toLowerCase(),
-                  title: snapshot.name,
-                  category: probe.category,
-                  backendKind: confirmedIdentity.kind,
-                  backendProfileId: confirmedIdentity.profileId,
-                  fingerprint: confirmedIdentity.fingerprint,
-                  backendTaskId: snapshot.hash.toLowerCase(),
-                  observedSavePath: snapshot.savePath,
-                );
-              }
-            }
-            return null;
-          } finally {
-            backend.close();
-          }
-        },
-        // 旧订阅 JSON 没有可同时核对的 torrent hash/title/category，不能仅因
-        // “当前恰好配置了一个后端”就把它接管。Importer 会保留记录、禁用并标成
-        // needsAttention，等待用户明确重新确认实例与严格版本规则。
-        subscriptionBackendResolver: null,
-      ).importAll(),
-    );
-    for (final LegacyImportIssue issue in report.issues) {
-      ErrorLogService.instance.log(
-        'AppModel.videoDownloadLegacyImport.${issue.kind.name}',
-        '${issue.fileName}: ${issue.message}',
-        StackTrace.current,
+      identity = buildVideoDownloadBackendIdentity(
+        config: config,
+        resolvedBackend: resolved,
+        // 外接后端的身份不含安装 id。
+        embeddedInstallationId: '',
       );
+    } on ArgumentError {
+      // 没配可用的外接后端（地址空 / 没选下载设备）：旧计划与订阅照样导入，标
+      // needsAttention，等用户配好后端后在面板里处理。
+      return const LegacyUnavailableDownloadBackend();
     }
+    // 外接后端按配置精确取（[TorrentBackendFactory.exact]，与身份同一台），不走落点规则。
+    return LegacyExternalDownloadBackend(
+      config: config,
+      identity: identity,
+      snapshotCategories: legacyBackendTorrentLister(
+        () =>
+            _torrentBackends.exact(config) ??
+            (throw TorrentBackendUnreachable(
+              'no ${identity.kind} backend instance for the configured '
+              'download backend',
+            )),
+      ),
+    );
+  }
+
+  /// 宿主步骤 `n1/legacy_plans_final` 里旧订阅的落地来源：与新建订阅同一条规则
+  /// （[pickDefaultVideoDownloadSource]）。这一刻偏好仓库还没加载，默认来源偏好直接从
+  /// [db] 读。
+  static Future<int?> _legacySubscriptionTargetSourceId(
+    FushiDatabase db,
+  ) async {
+    final String? raw = await db.getPref(kVideoDownloadTargetSourceIdPrefKey);
+    final int preferred = raw == null ? 0 : PrefCodec.decode<int>(raw, 0);
+    return pickDefaultVideoDownloadSource(
+      await managedVideoDownloadSourcesIn(db),
+      preferred: preferred > 0 ? preferred : null,
+    )?.id;
   }
 
   /// 本机当前的落点后端（[TorrentBackendFactory.placement]，与就绪判据
@@ -10169,17 +10238,17 @@ class AppModel
     pathMappings: downloadPathMappingsForProfile,
   );
 
-  /// 对端代下载的视频落地来源：用户选的默认受管来源，没选就取第一个可用的
-  /// （与手动添加任务对话框的默认值同一规则）；一个都没有 → null。
-  Future<int?> _defaultVideoDownloadSourceId() async {
-    final List<MediaSourceRow> sources = await getManagedVideoDownloadSources();
-    final int? preferred = prefsRepo.videoDownloadTargetSourceId;
-    if (preferred != null &&
-        sources.any((MediaSourceRow s) => s.id == preferred)) {
-      return preferred;
-    }
-    return sources.firstOrNull?.id;
-  }
+  /// 视频下载默认落地的受管来源：用户选的默认来源（还可用时），否则第一个可用的；
+  /// 一个都没有 → null。对端代下载、番剧选种、`dl` 命令共用这一条规则。
+  Future<MediaSourceRow?> defaultVideoDownloadSource() async =>
+      pickDefaultVideoDownloadSource(
+        await getManagedVideoDownloadSources(),
+        preferred: prefsRepo.videoDownloadTargetSourceId,
+      );
+
+  /// [defaultVideoDownloadSource] 的 id（对端代下载 / 订阅面要的形态）。
+  Future<int?> _defaultVideoDownloadSourceId() async =>
+      (await defaultVideoDownloadSource())?.id;
 
   /// `/api/jobs` ASR / 字幕任务的 `videoId`（+ 播放列表集下标 [episodeIndex]）→ 本机
   /// 视频文件（host 库）。按集取文件与播放端点同一判据（[videoBookEpisodePath]）。
@@ -10192,7 +10261,7 @@ class AppModel
     ).getByBookUid(videoId);
     if (row == null) return null;
     final String? path = videoBookEpisodePath(
-      videoPath: row.videoPath,
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
       playlistJson: row.playlistJson,
       episodeIndex: episodeIndex,
     );
@@ -10213,7 +10282,7 @@ class AppModel
     ).getByBookUid(videoId);
     if (row == null) return null;
     final String? path = videoBookDiscTitlePath(
-      videoPath: row.videoPath,
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
       discTitle: discTitle,
     );
     if (path == null) return null;
@@ -10221,19 +10290,8 @@ class AppModel
   }
 
   /// 只暴露当前设备可访问的本地受管视频来源，供发现页新任务/订阅选择。
-  Future<List<MediaSourceRow>> getManagedVideoDownloadSources() async {
-    final List<MediaSourceRow> sources = await database.getMediaSourcesByKind(
-      'video',
-    );
-    return sources
-        .where(
-          (MediaSourceRow source) =>
-              source.transport == 'local' &&
-              path.isAbsolute(source.rootPath) &&
-              Directory(source.rootPath).existsSync(),
-        )
-        .toList(growable: false);
-  }
+  Future<List<MediaSourceRow>> getManagedVideoDownloadSources() =>
+      managedVideoDownloadSourcesIn(database);
 
   /// 起 [launch] 那一代的下载流水线运行时（已有一套就什么都不做）。只经
   /// `launch.lane` 调用：同一代里的启动与重建一次只跑一个。
@@ -10443,9 +10501,7 @@ class AppModel
         discoveryImporter: (DiscoveryMediaKind kind, List<String> paths) =>
             discoveryImportExecutor.importPaths(kind, paths),
         manualTorrentDirectory: Directory(
-          kAppHostAreas[HostSubsystemArea.manualTorrents].pathUnder(
-            appDirectory.path,
-          ),
+          EngineStorageArea.manualTorrents.pathUnder(appDirectory.path),
         ),
         // 目标来源被删的任务重试时改绑到默认下载来源（BUG-2755）。
         defaultTargetSourceId: _defaultVideoDownloadSourceId,
@@ -10614,7 +10670,7 @@ class AppModel
       try {
         await _startVideoDownloadPipelineRuntime(launch);
       } on Exception catch (e, stack) {
-        // 这一代在重建途中开始关闭：不是失败（见 [ensureAnimeDownloadServiceRunning]）。
+        // 这一代在重建途中开始关闭：不是失败（见 [ensureDownloadCenterRunning]）。
         if (e is DatabaseSessionClosedException && !session.isOpen) return;
         ErrorLogService.instance.log(
           'AppModel.reloadVideoDownloadPipelineRuntime',
@@ -10685,25 +10741,6 @@ class AppModel
     );
   }
 
-  /// TODO-1961-c+d：下载内容改名 / 移动（引擎侧动，做种不断；库路径同步迁移）。
-  ///
-  /// 后端经统一工厂的已有内容视图（[TorrentBackendFactory.routed]）取：种子在配置
-  /// 容得下的哪台后端上就分派到哪台（`auto` 落点翻转后旧任务仍在原来那台）。
-  /// 库迁移走 [VideoBookRepository.applyDownloadRelocation]。两步的原子性由
-  /// [DownloadRelocateService] 保证（引擎失败则库不动）。
-  ///
-  /// 后端坐标 ↔ 本机坐标走**种子所在那台**后端配置档的下载路径映射（BUG-3539，
-  /// [_downloadPathMappingsForBackend]），与下载流水线是同一份契约。
-  DownloadRelocateService get downloadRelocateService =>
-      DownloadRelocateService(
-        backendFactory: () => _torrentBackends.routed(
-          effectiveTorrentConfig(prefsRepo.qbConnectionConfig),
-        ),
-        pathMappings: _downloadPathMappingsForBackend,
-        applyRelocation: (DownloadRelocation relocation) =>
-            VideoBookRepository(database).applyDownloadRelocation(relocation),
-      );
-
   /// 视频库「整理文件名」（反馈 ZDYNkAP3Ln）：按刮削资料改文件名，做种的文件在
   /// 引擎侧改名。种子可能在配置容得下的任何一台后端上（`auto` 落点翻转），所以核对
   /// 与改名走已有内容视图（[TorrentBackendFactory.routed]）：全部持有者合并核对、每台
@@ -10759,18 +10796,19 @@ class AppModel
 
   /// 按 [db] 这一代读三类持有者各自的全量。只读、不写任何字段：写登记的是两类
   /// 调用方各自的那一层——启动流程的 [_refreshTorrentRetention]、资源回调的
-  /// [_refreshTorrentRetentionInCallback]。[store] 为 null（旧 JSON 计划系统没起）
-  /// 时不报 [TorrentRetentionHolder.legacyPlans]。
+  /// [_refreshTorrentRetentionInCallback]。[db] 由调用方按自己握的那一代给，这里不读
+  /// 「当前的库」。
   Future<Map<TorrentRetentionHolder, Set<String>>> _loadTorrentRetentionReports(
-    AnimeDownloadPlanStore? store,
     FushiDatabase db,
   ) async {
     final PeerTorrentLeaseStore? leases = _peerTorrentLeases;
     return <TorrentRetentionHolder, Set<String>>{
-      if (store != null)
-        TorrentRetentionHolder.legacyPlans: <String>{
-          for (final AnimeDownloadPlan plan in await store.loadAll()) plan.id,
-        },
+      // 宿主步骤 `n1/legacy_plans_final` 还没提交时（导入失败，下次启动重做），`plans/`
+      // 里的旧计划仍是它们种子的所有者；提交后内容坏、进了隔离区的计划没有任务行认领，
+      // 同样保留（见 [pendingLegacyPlanTorrentIds]）。
+      TorrentRetentionHolder.legacyPlans: await pendingLegacyPlanTorrentIds(
+        await AppPaths.areaDirectory(AppStorageArea.animeDownloads),
+      ),
       TorrentRetentionHolder.downloadJobs: await loadEmbeddedTorrentResumeIds(
         db,
       ),
@@ -10800,11 +10838,10 @@ class AppModel
   /// ——上一代读到一半的报告不会晚到一步盖掉下一代刚报的那份（盖掉 = 下一次剪枝按旧
   /// 集合删 resume）。
   Future<TorrentRetention> _refreshTorrentRetention(
-    AnimeDownloadPlanStore store,
     DatabaseSession session,
   ) async {
     final Future<Map<TorrentRetentionHolder, Set<String>>> load =
-        _loadTorrentRetentionReports(store, session.database);
+        _loadTorrentRetentionReports(session.database);
     return _recordTorrentRetention(await session.whileOpen(load));
   }
 
@@ -10814,11 +10851,10 @@ class AppModel
   /// 在那之后才打开，所以不会盖掉下一代的登记；万一那一代已经关完（排空超过了退出
   /// 上限），只返回、不写登记。
   Future<TorrentRetention> _refreshTorrentRetentionInCallback(
-    AnimeDownloadPlanStore? store,
     SessionCallback callback,
   ) async {
     final Map<TorrentRetentionHolder, Set<String>> reports =
-        await _loadTorrentRetentionReports(store, callback.database);
+        await _loadTorrentRetentionReports(callback.database);
     if (callback.sessionClosed) return _torrentRetention.current;
     return _recordTorrentRetention(reports);
   }
@@ -10874,23 +10910,6 @@ class AppModel
           in await getManagedVideoDownloadSources())
         source.rootPath,
     ];
-  }
-
-  /// 发现页新内容类型（有声书/游戏）种子完成后的入库回调：整包路径交给
-  /// [DiscoveryImportExecutor]（分类 → 解压 → 复用各域既有导入原语）。
-  /// 返回入库结果（条目数 / 移交转录）；分类不出/解压失败抛 [DiscoveryImportBlockedException]，
-  /// service 侧收进 failReason 展示。
-  Future<DiscoveryImportOutcome?> _importDiscoveryDownload(
-    AnimeDownloadPlan plan,
-    List<String> absolutePaths,
-  ) async {
-    final DiscoveryMediaKind? kind = switch (plan.contentKind) {
-      AnimeDownloadPlan.kindAudiobook => DiscoveryMediaKind.audiobook,
-      AnimeDownloadPlan.kindGame => DiscoveryMediaKind.game,
-      _ => null,
-    };
-    if (kind == null) return null;
-    return discoveryImportExecutor.importPaths(kind, absolutePaths);
   }
 
   /// 发现页自动导入执行器（懒建；域导入器全接生产原语）。
@@ -11313,20 +11332,6 @@ class AppModel
         ),
       );
     }
-    // 旧番剧订阅（JSON 存储、走 Nyaa 式站点）同样会因缺站停在「没有可用的 BT 站」。
-    final AnimeDownloadSubscriptionService? animeSubscriptions =
-        _animeDownloadSubscriptionService;
-    if (animeSubscriptions != null) {
-      unawaited(
-        animeSubscriptions.wakeBtSiteMissingSubscriptions().catchError(
-          (Object error, StackTrace stack) => ErrorLogService.instance.log(
-            'AppModel.setBtSites.wakeAnime',
-            error,
-            stack,
-          ),
-        ),
-      );
-    }
     notifyListeners();
   }
 
@@ -11492,10 +11497,7 @@ class AppModel
     final EmbeddedResumeSnapshotSaver? save = embeddedResumeSnapshotSaver;
     if (save == null) return;
     try {
-      await _refreshTorrentRetentionInCallback(
-        _animeDownloadPlanStore,
-        callback,
-      );
+      await _refreshTorrentRetentionInCallback(callback);
       await save(force: true);
     } catch (e) {
       debugPrint('[torrent] post-enqueue resume checkpoint failed: $e');
@@ -11507,14 +11509,11 @@ class AppModel
   ///
   /// 保留集合读自 [session] 这一代的库；这一代在途中开始关闭就停下（见
   /// [DatabaseSession.whileOpen]），不拿上一代的集合去恢复 / 剪枝。
-  Future<void> _restoreEmbeddedTorrentSession(
-    AnimeDownloadPlanStore store,
-    DatabaseSession session,
-  ) async {
+  Future<void> _restoreEmbeddedTorrentSession(DatabaseSession session) async {
     final String? resumeDir = _embeddedTorrentResumeDir;
     if (resumeDir == null || !_supportsEmbeddedTorrent()) return;
     final TorrentRetention retention = await session.whileOpen(
-      _refreshTorrentRetention(store, session),
+      _refreshTorrentRetention(session),
     );
     final Set<String> planIds = retention.keep ?? const <String>{};
     if (planIds.isEmpty) return;
@@ -11544,29 +11543,6 @@ class AppModel
     await session.whileOpen(_ensureEmbeddedTorrentHost());
   }
 
-  /// 旧下载服务的 tick：把旧 JSON 计划这一类持有者的全量重报进登记并推给宿主（旧计划
-  /// 没有别的变更信号）。宿主自己的维护时钟按登记剪枝 resume
-  /// （[EmbeddedTorrentHost.runMaintenance]）。任务行（[_reportDownloadJobRetention]）与
-  /// 远程租约（[_onPeerTorrentLeasesChanged]）各有自己的变更信号，这里不碰。没有会话时不为
-  /// 此读盘。[callback] 指向发起它的资源所属的那一代（那一代已关完就只返回、不写登记）。
-  Future<void> _refreshLegacyPlanRetentionTick(SessionCallback callback) async {
-    final AnimeDownloadPlanStore? store = _animeDownloadPlanStore;
-    if (_embeddedTorrentHost == null || store == null) return;
-    try {
-      final Set<String> plans = <String>{
-        for (final AnimeDownloadPlan plan in await store.loadAll()) plan.id,
-      };
-      if (callback.sessionClosed) return;
-      await _recordTorrentRetention(<TorrentRetentionHolder, Set<String>>{
-        TorrentRetentionHolder.legacyPlans: plans,
-      });
-    } catch (e) {
-      // 刷新失败不打断下载轮询（下轮再试），但必须留痕：登记长期跟不上等于剪枝
-      // 按旧集合删 resume，静默吞掉用户和开发者都看不见。
-      debugPrint('[torrent] legacy plan retention tick failed: $e');
-    }
-  }
-
   /// 下载运行时报来 downloadJobs 这一类持有者的新全量（保留集合本身变了才报）：记进登记
   /// 并推给宿主。[callback] 那一代已关完时不写——上一代的报告不能盖掉下一代刚报的那份。
   Future<void> _reportDownloadJobRetention(
@@ -11577,32 +11553,6 @@ class AppModel
     await _recordTorrentRetention(<TorrentRetentionHolder, Set<String>>{
       TorrentRetentionHolder.downloadJobs: hashes,
     });
-  }
-
-  /// 下载完成的书籍（epub）入库回调：逐个走 [EpubImporter] 进阅读库
-  /// （DuplicatePolicy.skip()，重复导入不报错），返回成功入库的书本数。单本失败跳过。
-  Future<int?> _importDownloadedBooks(
-    AnimeDownloadPlan plan,
-    List<String> bookAbsolutePaths,
-  ) async {
-    int imported = 0;
-    for (final String filePath in bookAbsolutePaths) {
-      try {
-        await EpubImporter.importFromPath(
-          db: database,
-          filePath: filePath,
-          fileName: path.basename(filePath),
-          policy: const DuplicatePolicy.skip(),
-        );
-        imported++;
-      } on DatabaseWorkCancelledException {
-        // 换库 / 关库中断（BUG-5387 审查遗留）不是单本失败：整批停下，计划留待重放。
-        rethrow;
-      } on Exception {
-        // 单本导入失败跳过，不影响其它书与计划状态（有成功即算入库）。
-      }
-    }
-    return imported;
   }
 
   /// 本次安装的内置引擎运行库能否加载（本平台支持 + DLL 能加载）。**只看运行库**，
@@ -12523,7 +12473,6 @@ class AppModel
             session.database,
           );
           return RemoteDictionaryCatalogService(
-            db: session.database,
             syncRepository: syncRepository,
             transport: InterconnectHostFanout(repo: syncRepository),
             dictionaries: dictRepo,
@@ -12555,11 +12504,12 @@ class AppModel
   /// 隐藏与排序在三条路径上一致生效（拍板台 pr3602：尊重接收端的选择）。
   ///
   /// 词典仓库没装载就抛（BUG-5637）：不把「没装载」当成「没有选择」按旧版形状发。
+  ///
+  /// [hostId] 是那台 host 的 [HostIdentity.key]（查词客户端按候选算好传进来）。
   RemoteLookupDictionaryConfig? remoteLookupDictionaryConfigFor(
-    FushiClientUrl candidate, {
+    String hostId, {
     ProfileSettingsView? profileView,
   }) {
-    final String hostId = remoteDictionaryHostIdOf(candidate);
     if (profileView != null) return profileView.filtersForHost(hostId);
     return dictRepo.filtersForHost(hostId);
   }
@@ -12600,9 +12550,9 @@ class AppModel
             rubySpans: rubySpans,
             // 本端生效配置（作品 / 扩展所选配置视图，否则激活配置）对每台 host 的词典
             // 选择：host 只按它排除与排序，不需要知道配置是什么。
-            dictionaryConfigFor: (FushiClientUrl candidate) =>
+            dictionaryConfigFor: (String hostKey) =>
                 remoteLookupDictionaryConfigFor(
-                  candidate,
+                  hostKey,
                   profileView: profileView,
                 ),
           );
@@ -13600,7 +13550,7 @@ class AppModel
     // 关掉时沿用既有规则——不在会话中途停服务（已推给引擎的种子照常下完），只是
     // 下次启动不再拉起。
     if (module == ModuleId.browse && value) {
-      unawaited(ensureAnimeDownloadServiceRunning());
+      unawaited(ensureDownloadCenterRunning());
     }
     // Media tracking back on: the first sync catches up what happened while it
     // was off (reconcile watermarks did not move); the screens re-read status.
@@ -14623,16 +14573,21 @@ class AppModel
   /// 配对列表的内存副本（主进程跟随 [SyncRepository.fushiClientUrlsRevision]），只给
   /// 设置页「查词 › 词典服务器」那行的同步副标题用（[remoteDictionaryServersSummary]）。
   /// 查词闸门不读它（弹窗进程没有这条广播），读 [remoteLookupEnabled]。
-  List<FushiClientUrl> get pairedFushiClientUrls => _pairedFushiClientUrls;
-  List<FushiClientUrl> _pairedFushiClientUrls = const <FushiClientUrl>[];
+  HostIdentityBook<FushiClientUrl> get pairedFushiClientUrls =>
+      _pairedFushiClientUrls;
+  HostIdentityBook<FushiClientUrl> _pairedFushiClientUrls =
+      HostIdentityBook<FushiClientUrl>(
+        const <FushiClientUrl>[],
+        fallbackToken: null,
+      );
 
   /// 重读 [pairedFushiClientUrls]。读失败只记日志、保留旧副本（只是一行副标题）。
   Future<void> refreshPairedFushiClientUrls() async {
     if (!isDatabaseReady) return;
     try {
-      _pairedFushiClientUrls = List<FushiClientUrl>.unmodifiable(
-        await SyncRepository(_database).getFushiClientUrls(),
-      );
+      _pairedFushiClientUrls = await SyncRepository(
+        _database,
+      ).getHostIdentityBook();
     } catch (e, stack) {
       ErrorLogService.instance.log('AppModel.pairedFushiClientUrls', e, stack);
     }
@@ -15112,17 +15067,10 @@ class AppModel
     );
   }
 
-  /// 登记条目 [e]（存储 path）的内容身份：登记里存了就用，否则按本机实际落点现算
-  /// （后台 isolate，带进程内缓存）。文件不在本机也没存身份返回 null。
+  /// 登记条目 [e] 的内容身份：登记里存了就用，否则按本机落点现算（后台 isolate，带
+  /// 进程内缓存）。文件不在本机也没存身份返回 null。
   Future<String?> _localAudioContentIdOf(LocalAudioDbEntry e) =>
-      resolveLocalAudioContentId(
-        e.copyWith(
-          path: LocalAudioManager.resolveInternalPath(
-            e.path,
-            databaseDirectory.path,
-          ),
-        ),
-      );
+      resolveLocalAudioContentId(e);
 
   /// 删掉内容身份为 [contentId] 的所有本地音频登记（含内部副本文件），返回删掉的
   /// 条数。删除墓碑与互联删除端点只认内容身份（HBK-AUDIT-022）：显示名在各端可以
@@ -15852,13 +15800,8 @@ class AppModel
 
   // ── local audio DB (delegated to LocalAudioManager) ─────────────────
 
+  /// 本地发音库登记（`path` 是本机路径：库里存逻辑路径，偏好读边界按本机的根解析）。
   List<LocalAudioDbEntry> get localAudioDbs => _localAudioManager.entries;
-
-  /// [localAudioDbs] 的 path 归一到本机实际文件位置（见
-  /// [LocalAudioManager.entriesOnThisDevice]）。互联同步只认这份：存储 path 可能
-  /// 是别的设备的（BUG-3702）。
-  List<LocalAudioDbEntry> get localAudioDbsOnThisDevice =>
-      _localAudioManager.entriesOnThisDevice;
 
   /// 把外部音频库文件拷进库目录，返回内部副本 entry（不写 prefs、不通知 native）。
   /// 持久化交给后续 [setAudioSourceConfigs]。
@@ -15889,13 +15832,8 @@ class AppModel
     await _localAudioManager.bindForNativeHandler();
   }
 
-  Future<bool> isLocalAudioDbAvailable(String storedPath) async {
-    final String resolved = LocalAudioManager.resolveInternalPath(
-      storedPath,
-      databaseDirectory.path,
-    );
-    return File(resolved).exists();
-  }
+  /// 登记里的 [path]（偏好读边界已解析成本机路径）在本机有没有文件。
+  Future<bool> isLocalAudioDbAvailable(String path) => File(path).exists();
 
   /// 枚举一个本地音频库内的全部子来源名（用于「编辑来源」对话框）。
   Future<List<String>> listLocalAudioSources(String path) =>
@@ -15955,10 +15893,7 @@ class AppModel
       final String? id = available
           ? await resolveLocalAudioContentId(
               LocalAudioDbEntry(
-                path: LocalAudioManager.resolveInternalPath(
-                  stored,
-                  databaseDirectory.path,
-                ),
+                path: stored,
                 displayName: s.displayLabel,
                 contentId: storedId,
               ),

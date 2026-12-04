@@ -100,7 +100,9 @@ Future<({int workId, int collectionId})> _insertLibraryWork(
       VideoBooksCompanion(
         bookUid: Value<String>(bookUid),
         title: Value<String>(fileName),
-        videoPath: Value<String>('D:\\Videos\\$fileName'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('D:\\Videos\\$fileName'),
+        ),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -292,7 +294,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('video/example-single'),
           title: const Value<String>('Example Show'),
-          videoPath: const Value<String>(r'D:\Videos\Example.S01E01.mkv'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(r'D:\Videos\Example.S01E01.mkv'),
+          ),
           sourceId: Value<int?>(sourceId),
         ),
       );

@@ -18,7 +18,7 @@ import 'package:fushi/src/sync/extension_profile_api.dart';
 /// 视图按配置 id 缓存：每次 hover 查词都现读整份快照太重。`profile_settings` /
 /// `dictionary_metadata` / `profiles` 任一表有写入即整份作废（drift 表级变更流，与写入方是谁
 /// 无关），下一次请求重建。`preferences` 表写得很频繁（App 激活配置的每次设置改动、有声书进度等
-/// 状态键、每次写入都跳的 `prefs_version`），而视图只从它读设备本地键
+/// 状态键、设置写入时跳的 `prefs_version`），而视图只从它读设备本地键
 /// （[ProfileRepository.settingsViewReadsLivePref]，含 Anki 设置）：它有写入时只把缓存标脏，下一次
 /// 请求读一遍这些键，和建视图时那份比，真变了才作废。
 class AppExtensionProfileApi implements ExtensionProfileApi {

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Table, TableInfo, Variable;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -73,7 +74,7 @@ void main() {
     await abRepo.replaceAlignment(
       bookKey: bookKey,
       format: 'srt',
-      path: alignment.path,
+      path: rootRegistry.toStored(alignment.path),
     );
     await abRepo.replaceAudio(bookKey: bookKey, audioPaths: paths);
     await abRepo.updatePositionMs(bookKey: bookKey, positionMs: 1234);
@@ -165,21 +166,33 @@ void main() {
 
     final SrtBook? srt = await SrtBookRepository(db).findByUid(uid);
     expect(srt!.audioPaths, before);
-    final Audiobook? ab = await AudiobookRepository(db).findByBookKey(bookKey);
+    final Audiobook? ab = await AudiobookRepository(
+      db,
+    ).registrationForBook(bookKey);
     expect(ab!.audioPaths, before);
   });
 
   test('两行原登记数互相不等：报冲突带两边的数，两行一字不改', () async {
     final List<File> audio = await seedEpubAudiobook();
     final List<String> srtBefore = <String>[for (final File f in audio) f.path];
-    // 脏数据：audiobooks 行登记了三个文件，srt 行只有两个。
+    // 脏数据（v182 遗留；v183 起两份登记同事务写，API 写不出这种状态，只能直写库）：
+    // audiobooks 行登记了三个文件，srt 行只有两个。
     final List<String> abBefore = <String>[
       ...srtBefore,
       p.join(docsDir.path, 'old', '03.mp3'),
     ];
-    await AudiobookRepository(
-      db,
-    ).replaceAudio(bookKey: bookKey, audioPaths: abBefore);
+    await db.customUpdate(
+      'UPDATE audiobooks SET audio_paths_json = ?1 WHERE book_key = ?2',
+      variables: <Variable<Object>>[
+        Variable<String>(
+          StoredPathListConverter.encode(<StoredPathElement>[
+            for (final String path in abBefore) rootRegistry.toStored(path),
+          ]),
+        ),
+        Variable<String>(bookKey),
+      ],
+      updates: <TableInfo<Table, Object?>>{db.audiobooks},
+    );
 
     for (final int count in <int>[2, 3]) {
       final List<String> picked = <String>[
@@ -206,7 +219,9 @@ void main() {
     }
     final SrtBook? srt = await SrtBookRepository(db).findByUid(uid);
     expect(srt!.audioPaths, srtBefore);
-    final Audiobook? ab = await AudiobookRepository(db).findByBookKey(bookKey);
+    final Audiobook? ab = await AudiobookRepository(
+      db,
+    ).registrationForBook(bookKey);
     expect(ab!.audioPaths, abBefore);
   });
 
@@ -233,7 +248,7 @@ void main() {
     );
   }
 
-  test('没有对齐字幕的 audiobooks 脏行：重新定位后被删，启动器读到新文件', () async {
+  test('没有对齐字幕的 audiobooks 脏行：重新定位两份登记一起改，行与 cue 都留着', () async {
     const String dirtyKey = 'dirty';
     final Directory dirtyPersist = await AudiobookStorage.ensurePersistDir(
       dirtyKey,
@@ -241,6 +256,20 @@ void main() {
     final File stale = File(p.join(dirtyPersist.path, 'stale.mp3'))
       ..writeAsStringSync('S');
     await seedDirtyRow(dirtyKey, stale.path);
+    await AudiobookRepository(db).saveCues(
+      bookKey: dirtyKey,
+      cues: <AudioCue>[
+        AudioCue()
+          ..bookKey = dirtyKey
+          ..chapterHref = 'ch1.xhtml'
+          ..sentenceIndex = 0
+          ..textFragmentId = '#s0'
+          ..text = 'Hello'
+          ..startMs = 0
+          ..endMs = 1000
+          ..audioFileIndex = 0,
+      ],
+    );
     final Directory freshDir = Directory(p.join(docsDir.path, 'fresh'))
       ..createSync(recursive: true);
     final File fresh = File(p.join(freshDir.path, 'fresh.mp3'))
@@ -250,23 +279,29 @@ void main() {
       db,
     ).relocateAudioPaths('srtbook_epub_$dirtyKey', <String>[fresh.path]);
     expect(result, isA<SrtBookRelocated>());
+    final Audiobook? ab = await AudiobookRepository(
+      db,
+    ).registrationForBook(dirtyKey);
+    expect(ab!.audioPaths, <String>[
+      fresh.path,
+    ], reason: '会话按身份读 audiobooks 行：只改配对行等于没改');
     expect(
-      await AudiobookRepository(db).findByBookKey(dirtyKey),
-      isNull,
-      reason: '脏行不救活也不删时，启动器永远优先读它，重新定位不生效',
+      await AudiobookRepository(db).cuesForBook(dirtyKey),
+      hasLength(1),
+      reason: 'v182 删脏行会连带删掉正文 bookKey 命名空间里的 cue',
     );
-    expect(dirtyPersist.existsSync(), isFalse, reason: '脏行的持久目录随行删除');
+    expect(dirtyPersist.existsSync(), isTrue);
 
     final AudiobookSessionStartRequest? request =
         await AudiobookSessionLauncher(db).resolve(dirtyKey);
     expect(request, isNotNull);
-    expect(request!.isSrtBookSource, isTrue);
+    expect(request!.isSrtBookSource, isFalse);
     expect(request.audioFiles.map((File f) => f.path).toList(), <String>[
       fresh.path,
     ]);
   });
 
-  test('新选的文件就在脏行持久目录里：删行但保留目录，不删刚选的文件', () async {
+  test('新选的文件就在脏行持久目录里：照常改两份登记，不删任何文件', () async {
     const String dirtyKey = 'dirty-inside';
     final Directory dirtyPersist = await AudiobookStorage.ensurePersistDir(
       dirtyKey,
@@ -282,13 +317,17 @@ void main() {
       db,
     ).relocateAudioPaths('srtbook_epub_$dirtyKey', <String>[picked.path]);
     expect(result, isA<SrtBookRelocated>());
-    expect(await AudiobookRepository(db).findByBookKey(dirtyKey), isNull);
-    expect(picked.existsSync(), isTrue, reason: '整目录删除会删掉用户刚选的文件');
+    final Audiobook? ab = await AudiobookRepository(
+      db,
+    ).registrationForBook(dirtyKey);
+    expect(ab!.audioPaths, <String>[picked.path]);
+    expect(picked.existsSync(), isTrue);
+    expect(stale.existsSync(), isTrue);
 
     final AudiobookSessionStartRequest? request =
         await AudiobookSessionLauncher(db).resolve(dirtyKey);
     expect(request, isNotNull);
-    expect(request!.isSrtBookSource, isTrue);
+    expect(request!.isSrtBookSource, isFalse);
     expect(request.audioFiles.map((File f) => f.path).toList(), <String>[
       picked.path,
     ]);
@@ -313,7 +352,9 @@ void main() {
       db,
     ).relocateAudioPaths('srtbook_epub_$dirtyKey', picked);
     expect(result, isA<SrtBookRelocateCountMismatch>());
-    final Audiobook? ab = await AudiobookRepository(db).findByBookKey(dirtyKey);
+    final Audiobook? ab = await AudiobookRepository(
+      db,
+    ).registrationForBook(dirtyKey);
     expect(ab!.audioPaths, <String>[stale.path]);
     expect(stale.existsSync(), isTrue);
   });

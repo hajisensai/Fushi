@@ -12,7 +12,7 @@ library;
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_core/fushi_core.dart'
-    show VideoBookRow, VideoBooksCompanion;
+    show VideoBookRow, VideoBooksCompanion, StoredPath, rootRegistry;
 import 'package:fushi_engine/media/video/external_video.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
@@ -57,40 +57,49 @@ Future<ExternalVideoUpsert> upsertExternalVideoBook(
 ) => runExternalVideoCoverMutation((bool allowAutoCover) async {
   CoverMetaStore? coverMetaStore;
   String? coverPath;
-  final VideoAdmitted
-  admitted = (await VideoLibraryIntake(repo.database).admitLocalFiles(<
-    LocalVideoFileAdmission
-  >[
-    LocalVideoFileAdmission(
-      path: videoPath,
-      identity: VideoPathIdentity(uidBase: externalVideoBookUid(videoPath)),
-      prepare: (String bookUid, VideoBookRow? existing) async {
-        if (allowAutoCover) {
-          try {
-            final CoverMetaStore store = CoverMetaStore(
-              await VideoStorage.coversDir(),
-            );
-            if (await store.allowsAutoFrameWrite(bookUid)) {
-              coverMetaStore = store;
-              // 封面：复用库内导入同款 extractVideoCover（桌面 ffmpeg 抽帧；
-              // 移动端无 ffmpeg 时返 null 留空占位）。仅新建外部条目时抽一次。
-              coverPath = await extractVideoCover(
-                videoPath: videoPath,
-                bookUid: bookUid,
+  final VideoAdmitted admitted =
+      (await VideoLibraryIntake(repo.database).admitLocalFiles(
+        <LocalVideoFileAdmission>[
+          LocalVideoFileAdmission(
+            path: videoPath,
+            identity: VideoPathIdentity(
+              uidBase: externalVideoBookUid(videoPath),
+            ),
+            prepare: (String bookUid, VideoBookRow? existing) async {
+              if (allowAutoCover) {
+                try {
+                  final CoverMetaStore store = CoverMetaStore(
+                    await VideoStorage.coversDir(),
+                  );
+                  if (await store.allowsAutoFrameWrite(bookUid)) {
+                    coverMetaStore = store;
+                    // 封面：复用库内导入同款 extractVideoCover（桌面 ffmpeg 抽帧；
+                    // 移动端无 ffmpeg 时返 null 留空占位）。仅新建外部条目时抽一次。
+                    coverPath = await extractVideoCover(
+                      videoPath: videoPath,
+                      bookUid: bookUid,
+                    );
+                  }
+                } on Object catch (error) {
+                  // provenance 不可读时 fail closed：仍建无封面的媒体行。
+                  debugPrint(
+                    '[Fushi] external video cover admission failed: $error',
+                  );
+                }
+              }
+              return VideoRowDraft(
+                title: p.basenameWithoutExtension(videoPath),
+                fields: VideoBooksCompanion(
+                  coverPath: Value<StoredPath?>(
+                    rootRegistry.toStoredNullable(coverPath),
+                  ),
+                ),
               );
-            }
-          } on Object catch (error) {
-            // provenance 不可读时 fail closed：仍建无封面的媒体行。
-            debugPrint('[Fushi] external video cover admission failed: $error');
-          }
-        }
-        return VideoRowDraft(
-          title: p.basenameWithoutExtension(videoPath),
-          fields: VideoBooksCompanion(coverPath: Value<String?>(coverPath)),
-        );
-      },
-    ),
-  ], atomicity: VideoAdmissionAtomicity.allOrNothing)).single.admittedOrThrow;
+            },
+          ),
+        ],
+        atomicity: VideoAdmissionAtomicity.allOrNothing,
+      )).single.admittedOrThrow;
   final String bookUid = admitted.bookUid;
   final CoverMetaStore? store = coverMetaStore;
   if (admitted.isNew && coverPath != null && store != null) {

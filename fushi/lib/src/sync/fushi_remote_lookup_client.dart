@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi/src/sync/interconnect_host_channel.dart'
+    show InterconnectRowFilter;
 import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/remote_dictionary_reachability.dart';
 import 'package:fushi/src/sync/remote_lookup_reply.dart';
@@ -10,6 +12,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_engine/dictionary/dictionary_media_types.dart'
     show kRemoteDictionaryMediaMaxBytes, safeDictionaryMediaPath;
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart'
     show StorageFileEntry, measureTreeFiles;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
@@ -33,6 +36,10 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 /// [FushiRemoteLookupClient.searchDictionary] 现在**对称**抛出：词典路径此前是
 /// 全仓唯一不消费 `allUnreachable` 的调用点，导致配对设备离线时每次查词都要把
 /// 「3s × 候选数」重付一遍（BUG-1302）。
+/// 本端生效配置对某台 host（[HostIdentity.key]）的词典选择；null = 不发选择。
+typedef RemoteLookupDictionaryConfigFor =
+    RemoteLookupDictionaryConfig? Function(String hostKey);
+
 class RemoteLookupUnreachableError implements Exception {
   RemoteLookupUnreachableError(this.message);
 
@@ -56,7 +63,8 @@ class FushiRemoteLookupClient {
     Duration audioTransferTimeout = kInterconnectAssetTransferTimeout,
     bool trackDictionaryStyles = false,
     bool Function(String hostId)? skipDictionaryHost,
-  }) : _transport = InterconnectHostFanout(
+  }) : _repo = repo,
+       _transport = InterconnectHostFanout(
          repo: repo,
          httpClient: httpClient,
          pinnedClientFactory: pinnedClientFactory,
@@ -78,6 +86,9 @@ class FushiRemoteLookupClient {
   /// 之后的请求照常发。
   void cancelPending() => _transport.cancelPending();
 
+  /// 配对列表（按 host 给词典选择时要知道候选属于哪台 host，[HostIdentity.of]）。
+  final SyncRepository _repo;
+
   /// 绑定会话（游戏串流 / 视频遥控）的那台 host：被查的内容在它上面播放，查词必须由它
   /// 回答。这类客户端不做「词典来源」选择，所以 [FushiClientUrl.lookupEnabled] 与
   /// [_skipDictionaryHost] 对它不适用（BUG-4962）。
@@ -91,7 +102,7 @@ class FushiRemoteLookupClient {
   /// 之后查词直接跳过（[_skipDictionaryHost]），恢复由后台探测发现。
   final Duration _timeout;
 
-  /// 词典端点要跳过的 host（[remoteDictionaryHostIdOf] 口径）：可达性追踪判为不可达的
+  /// 词典端点要跳过的 host（[HostIdentity.key]）：可达性追踪判为不可达的
   /// host 不再发请求（BUG-4692）。全部跳过 = 没有候选 = 「无结果」（返回 null），不抛
   /// [RemoteLookupUnreachableError]——那只留给真正试过且全失败的那一次。
   final bool Function(String hostId)? _skipDictionaryHost;
@@ -120,7 +131,7 @@ class FushiRemoteLookupClient {
   /// [hostDictionaryStyles] 对应的 host 指纹。
   String? get dictionaryStylesRevision => _dictionaryStylesRevision;
 
-  /// 每台 host（[remoteDictionaryHostIdOf]）最近一次**带了词典选择**的查词回执：
+  /// 每台 host（[HostIdentity.key]）最近一次**带了词典选择**的查词回执：
   /// true = host 按请求方的选择查了（回包 `dictionaryConfigApplied: true`）；
   /// false = host 收到了选择却没套用（老 host 不认这个字段）——UI 据此提示
   /// 「这台服务器还不支持按配置选词典」。没发过选择的 host 不在表里。
@@ -169,8 +180,7 @@ class FushiRemoteLookupClient {
     String? language,
     bool? chineseScriptVariants,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-    RemoteLookupDictionaryConfig? Function(FushiClientUrl candidate)?
-    dictionaryConfigFor,
+    RemoteLookupDictionaryConfigFor? dictionaryConfigFor,
   }) async {
     final String? lookupLanguage = (language == null || language.trim().isEmpty)
         ? null
@@ -189,13 +199,19 @@ class FushiRemoteLookupClient {
         'stylesRevision': _dictionaryStylesRevision ?? '',
     };
     // 每台 host 各自的选择：同一 host 的多条地址算出同一份，只算一次。
+    final HostIdentityBook<FushiClientUrl>? book = dictionaryConfigFor == null
+        ? null
+        : await _repo.getHostIdentityBook();
     final Map<String, RemoteLookupDictionaryConfig?> configByHost =
         <String, RemoteLookupDictionaryConfig?>{};
-    RemoteLookupDictionaryConfig? configFor(FushiClientUrl candidate) =>
-        configByHost.putIfAbsent(
-          remoteDictionaryHostIdOf(candidate),
-          () => dictionaryConfigFor!(candidate),
-        );
+    String? hostKeyOf(FushiClientUrl candidate) =>
+        book?.identityOf(candidate)?.key;
+    RemoteLookupDictionaryConfig? configFor(FushiClientUrl candidate) {
+      final String? host = hostKeyOf(candidate);
+      if (host == null) return null;
+      return configByHost.putIfAbsent(host, () => dictionaryConfigFor!(host));
+    }
+
     // 回包整段字节交给 [decodeRemoteDictionaryLookupReply] 解码成形（大回包在后台
     // isolate 里），UI isolate 上不 `jsonDecode`。
     final InterconnectDecodedOutcome<RemoteDictionaryLookupReply> outcome =
@@ -219,8 +235,8 @@ class FushiRemoteLookupClient {
         );
     final FushiClientUrl? winner = outcome.candidate;
     final RemoteDictionaryLookupReply? reply = outcome.value;
-    if (winner != null && reply != null) {
-      final String hostId = remoteDictionaryHostIdOf(winner);
+    final String? hostId = winner == null ? null : hostKeyOf(winner);
+    if (hostId != null && reply != null) {
       if (configByHost[hostId] != null) {
         _dictionaryConfigAppliedByHost[hostId] = reply.dictionaryConfigApplied;
       }
@@ -403,7 +419,7 @@ class FushiRemoteLookupClient {
     return RemoteDictionaryMedia(bytes: bytes, contentType: contentType);
   }
 
-  /// 后台再探测一台判死的词典 host（[remoteDictionaryHostIdOf] 口径）：用 [_timeout]
+  /// 后台再探测一台判死的词典 host（[HostIdentity.key]）：用 [_timeout]
   /// 的预算 GET 一次目录清单（[kRemoteDictionaryCatalogPath]，与主进程目录服务的探测
   /// 同一个端点），只看传输层结局——结局由传输层经全局上报点
   /// （`reportInterconnectCandidateReached` / `Unreachable`）记进可达性追踪；回包内容不用。给没有目录服务的进程（`:popup` / 悬浮词典 engine）挂到
@@ -414,9 +430,10 @@ class FushiRemoteLookupClient {
       path: kRemoteDictionaryCatalogPath,
       timeout: _timeout,
       authErrorMessage: 'Fushi server rejected dictionary catalog token',
-      candidateFilter: (FushiClientUrl candidate) =>
-          candidate.isDictionaryLookupCandidate &&
-          remoteDictionaryHostIdOf(candidate) == hostId,
+      candidateFilter:
+          (FushiClientUrl candidate, HostIdentityBook<FushiClientUrl> book) =>
+              candidate.isDictionaryLookupCandidate &&
+              book.identityOf(candidate)?.key == hostId,
     );
   }
 
@@ -467,14 +484,14 @@ class FushiRemoteLookupClient {
   static const String _authErrorMessage =
       'Fushi server rejected remote lookup token';
 
-  bool Function(FushiClientUrl candidate)? _candidateFilter({
-    required bool dictionaryLookup,
-  }) {
+  InterconnectRowFilter? _candidateFilter({required bool dictionaryLookup}) {
     if (!dictionaryLookup || _onlyCandidate != null) return null;
     final bool Function(String hostId)? skip = _skipDictionaryHost;
-    return (FushiClientUrl candidate) =>
-        candidate.lookupEnabled &&
-        !(skip?.call(remoteDictionaryHostIdOf(candidate)) ?? false);
+    return (FushiClientUrl candidate, HostIdentityBook<FushiClientUrl> book) {
+      if (!candidate.lookupEnabled) return false;
+      final String? host = book.identityOf(candidate)?.key;
+      return host != null && !(skip?.call(host) ?? false);
+    };
   }
 }
 

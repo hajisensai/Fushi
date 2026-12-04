@@ -152,6 +152,12 @@ abstract final class StatFactReads {
     'repairLatin1MojibakeStatistics': '乱码书名修复：统计行逐字段 MAX 回剥层后的原桶（写）',
     // 名字与表同名的偏好键（v166 前收藏句存在偏好里），指的是偏好不是表。
     'kFavoriteSentencesPrefKey': '收藏句旧版偏好键名（与表同名，只给迁移阶梯与旧备份读偏好）',
+    // 云同步的本地变更戳：没有书级进度的书（章节式漫画）按统计行最新修改时刻判「本书
+    // 动没动过」，只取时刻、不出任何统计数。
+    'getReadingStatisticsLatestModifiedByTitle':
+        '云同步逐书变更戳：每个书名最新的统计修改时刻（不出统计数）',
+    // v183 路径列盘点：登记不承载文件引用的文本列（表名 / 列名 + 理由），不读行。
+    'kNotStoredPathTextColumns': '路径列盘点：列出不承载文件引用的文本列（只登记表名 / 列名，不读行）',
   };
 
   static const String _write = '写入面：计时器 / 计数器落一条事实（写）';
@@ -465,30 +471,6 @@ abstract final class StatFactReads {
       'fushi/lib/src/sync/backup_service/restore.part.dart',
       'favorite_sentences',
       3,
-      _backupRestore,
-    ),
-    Allowance(
-      'fushi/lib/src/sync/backup_service/restore.part.dart',
-      'mining_statistics',
-      1,
-      _backupRestore,
-    ),
-    Allowance(
-      'fushi/lib/src/sync/backup_service/restore.part.dart',
-      'reading_statistics',
-      1,
-      _backupRestore,
-    ),
-    Allowance(
-      'fushi/lib/src/sync/backup_service/restore.part.dart',
-      'study_segments',
-      1,
-      _backupRestore,
-    ),
-    Allowance(
-      'fushi/lib/src/sync/backup_service/restore.part.dart',
-      'video_watch_statistics',
-      1,
       _backupRestore,
     ),
     Allowance(

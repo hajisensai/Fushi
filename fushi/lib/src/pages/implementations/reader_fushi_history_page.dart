@@ -120,7 +120,6 @@ import 'package:fushi/src/media/collections/add_to_collection_dialog.dart';
 import 'package:fushi/src/media/collections/book_continue.dart'
     show BookContinueCandidate, selectMediaItemContinueCandidates;
 import 'package:fushi/src/media/collections/batch_combine.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
 import 'package:fushi/src/media/collections/library_organize_runner.dart';
 import 'package:fushi/src/media/identity/app_pending_identity.dart';
 import 'package:fushi/src/media/identity/pending_identity_widgets.dart';
@@ -178,6 +177,7 @@ import 'package:fushi/src/sync/interconnect_download_background_tasks.dart'
     show interconnectDownloadStageLabel, interconnectDownloadStageStatus;
 import 'package:fushi/src/sync/hidden_remote_books.dart';
 import 'package:fushi/src/sync/remote_book_source_host.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/sync/hidden_remote_book.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_remote_channel.dart';
@@ -408,14 +408,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     final repo = AudiobookRepository(appModel.database);
     final allAudiobooks = await repo.buildBookKeyMap();
     final result = <String, _AudiobookInfo>{};
-    // 一次前缀查询取完全部健康度覆盖，替代每本一条 getPref 的 N+1。
-    final Map<String, AudiobookHealth> healths = await repo.resolveAllHealth(
-      allAudiobooks,
-    );
+    // 健康度就在已读出的 audiobooks 行上（唯一真相），不再逐本另查。
     for (final entry in allAudiobooks.entries) {
       result[entry.key] = _AudiobookInfo(
         hasAudiobook: true,
-        healthKind: healths[entry.key]?.kind ?? HealthKind.notApplicable,
+        healthKind: AudiobookHealth.fromAudiobook(entry.value).kind,
       );
     }
     _batchAudiobookInfoResult = result;
@@ -868,11 +865,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       _onCollectionTablesChanged,
     );
     // 阅读进度同理：本机作为互联 host 时，对端推来的进度经 putBookProgress 直接
-    // 落 reader_positions，不经本机同步收尾的 refreshTab，书架进度条与「继续阅读」
+    // 落书级进度（reader_positions / 漫画章状态），不经本机同步收尾的 refreshTab，书架进度条与「继续阅读」
     // 会一直停在旧值（手机读到 2%，电脑书架仍显示 17%）。订阅表信号，任何写入者
     // 天然覆盖。
     _readerPositionsSub = appModelNoUpdate.database
-        .watchReaderPositionsChanged()
+        .watchBookPositionsChanged()
         .listen(_onReaderPositionsChanged);
     // 统一下载中心：mokuro.moe 卷经漫画下载服务后台落库（可能在「在线目录」
     // 页关闭后才完成）。监听 mokuroImportedCount 增量失效书架 provider，取代旧的
@@ -1900,7 +1897,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         (await appModel.database.getMediaImagesOfKind(kind))
             .where(
               (MediaImageRow r) =>
-                  collectionIds.contains(r.collectionId) && r.path.isNotEmpty,
+                  collectionIds.contains(r.collectionId) &&
+                  rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
             )
             .toList()
           ..sort(
@@ -1911,7 +1909,9 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     for (final MediaImageRow row in rows) {
       final int cid = row.collectionId!;
       if (out.containsKey(cid)) continue;
-      if (await File(row.path).exists()) out[cid] = row.path;
+      if (await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
+        out[cid] = rootRegistry.localPathOrEmpty(row.path);
+      }
     }
     return out;
   }
@@ -1930,7 +1930,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         (await appModel.database.getItemImagesOfKind(kind))
             .where(
               (ItemImageRow r) =>
-                  _isShelfItemKind(r.mediaType) && r.path.isNotEmpty,
+                  _isShelfItemKind(r.mediaType) &&
+                  rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
             )
             .toList()
           ..sort(
@@ -1941,7 +1942,9 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     for (final ItemImageRow row in rows) {
       final String key = '${row.mediaType}|${row.entryKey}';
       if (out.containsKey(key)) continue;
-      if (await File(row.path).exists()) out[key] = row.path;
+      if (await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
+        out[key] = rootRegistry.localPathOrEmpty(row.path);
+      }
     }
     return out;
   }
@@ -2228,11 +2231,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     List<MediaItem> books, [
     AsyncSnapshot<_RemoteBookState?>? remoteSnapshot,
   ]) {
-    if (!_mangaOnly) {
-      // 书单出一份就体检一次（自愈被旧数据根遗弃的路径 + 断链集合）：由书单本身触发，
-      // 与哪张字幕书卡被 build 脱钩——卡还没滚到、收在合集里、被筛选掉时照样自愈。
-      ref.watch(srtBookPathHealthProvider);
-    }
     final List<SrtBook> srtBooks = _mangaOnly
         ? const <SrtBook>[]
         : ref.watch(srtBooksProvider).valueOrNull ?? const <SrtBook>[];
@@ -3622,7 +3620,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     final int? frontIndex;
     final Widget front;
     final MediaCollectionRow? collection = group.collection;
-    final String? own = collection?.coverPath;
+    final String? own = rootRegistry.tryResolveNullable(collection?.coverPath);
     if (own != null && own.isNotEmpty && File(own).existsSync()) {
       frontIndex = null;
       front = MediaNsfwCover(
@@ -3805,7 +3803,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   Future<ImageProvider?> _collectionMenuCoverImage(
     MediaCollectionRow collection,
   ) async {
-    final String? own = collection.coverPath;
+    final String? own = rootRegistry.tryResolveNullable(collection.coverPath);
     if (own != null && own.isNotEmpty && File(own).existsSync()) {
       return resizedFileImage(File(own));
     }

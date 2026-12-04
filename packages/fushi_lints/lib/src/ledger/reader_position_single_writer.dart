@@ -4,11 +4,12 @@ import 'ledger.dart';
 /// `lib/src/rules/reader_position_single_writer.dart`。
 ///
 /// 两层不变式：
-/// - **库层**（全 app 作用域）：`reader_positions` 只经单一进度仓 `ReaderProgressStore`
-///   （`fushi_audio`）写入。数据库写入 API、表对象、companion、manager API 在进度仓之外
-///   一处都没有（BUG-5655 收口后存量为 0）；进度仓里通往落库的引用只能出现在打了
-///   `@progressWriter` 的写口里（[unmarkedKind]，额度恒为 0）；手写 SQL 改这张表只有
-///   备份导出清空副本里的进度一处（[sqlKind]）。
+/// - **库层**（全 app 作用域）：书级进度（`reader_positions`、单章漫画那一章的章状态）只经
+///   单一进度仓 `ReaderProgressStore`（`fushi_audio`）写入。数据库写入 API（落库原语
+///   `putBookPosition` 与它文字书分支的后端 `upsertReaderPosition`）、表对象、companion、
+///   manager API 在进度仓之外一处都没有（BUG-5655 收口后存量为 0）；进度仓里通往落库的
+///   引用只能出现在打了 `@progressWriter` 的写口里（[unmarkedKind]，额度恒为 0）；手写
+///   SQL 改这张表存量为 0（备份导出按表规则整表清副本，不写表名字面量）。
 /// - **页面层**（[pagePrefixes]）：阅读器页面只有一个位置所有者，没有位置的镜像字段
 ///   （架构重构 G1）。
 ///
@@ -17,8 +18,8 @@ import 'ledger.dart';
 abstract final class ReaderPositionWriters {
   static const String ruleName = 'fushi_reader_position_single_writer';
 
-  /// 绕开进度仓、直接调 `reader_positions` 的数据库写入 API
-  /// （`FushiDatabase.upsertReaderPosition`）。
+  /// 绕开进度仓、直接调书级进度的数据库写入 API（`FushiDatabase.putBookPosition` 落库
+  /// 原语、它文字书分支的后端 `upsertReaderPosition`）。
   static const String writeKind = 'positionWrite';
 
   /// 直接碰 `reader_positions` 表对象或它的 companion（drift 的 `into` / `update` /
@@ -93,7 +94,7 @@ abstract final class ReaderPositionWriters {
       'fushi/lib/src/media/manga/reader/manga_fushi_page.dart',
       commitKind,
       1,
-      '漫画阅读器的唯一写口 _persistPosition（会话提交，章级进度随同一事务）',
+      '漫画阅读器的唯一写口 _commitProgress（单章作品的会话提交，篇幅 / 读完随同一事务）',
     ),
     Allowance(
       'fushi/lib/src/pages/implementations/reader_history/remote.part.dart',
@@ -111,7 +112,7 @@ abstract final class ReaderPositionWriters {
       'fushi/lib/src/sync/interconnect_book_progress_sync.dart',
       commitKind,
       1,
-      '互联 client 落地对端进度（比较后写入，单卷漫画章级随同一事务）',
+      '互联 client 落地对端书级进度（比较后写入，文字书 / 单卷漫画同一入口）',
     ),
     Allowance(
       'packages/fushi_engine/lib/sync/local_library_host_service/books.part.dart',
@@ -132,6 +133,12 @@ abstract final class ReaderPositionWriters {
       'Kavita 开书对账采用服务器进度',
     ),
     Allowance(
+      'packages/fushi_engine/lib/media/manga/manga_progress_store.dart',
+      commitKind,
+      1,
+      '作品页给单章漫画标已读 / 未读：章状态仓按形态转交书级进度仓（读完标记随同一事务）',
+    ),
+    Allowance(
       'fushi/lib/src/media/library_progress_reset.dart',
       commitKind,
       1,
@@ -148,12 +155,6 @@ abstract final class ReaderPositionWriters {
       commitKind,
       1,
       '备份合并导入：门面把 src 库的阅读位置整批经进度仓 commitAll（来源更新 / 只补缺才落）',
-    ),
-    Allowance(
-      'fushi/lib/src/sync/backup_service.dart',
-      sqlKind,
-      1,
-      '备份导出：没勾「进度」时清空导出副本里的 reader_positions（副本库，不是本库的进度写者）',
     ),
     // ALLOWANCES-END
   ];

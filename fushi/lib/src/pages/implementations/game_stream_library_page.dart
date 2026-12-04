@@ -40,6 +40,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
@@ -94,12 +95,14 @@ class GameStreamLibraryServices {
     final PreferencesRepository prefs = appModel.prefsRepo;
     return GameStreamLibraryServices(
       // 每台 host 一次：同一台机器的多条地址只取组内最先可达的那条。
-      loadPeers: () async =>
-          resolveInterconnectPeerConnections(<FushiClientUrl>[
-            for (final FushiClientUrl peer
-                in await repository.getFushiClientUrls())
-              if (peer.enabled) peer,
-          ]),
+      loadPeers: () async {
+        final HostIdentityBook<FushiClientUrl> book = await repository
+            .getHostIdentityBook();
+        return resolveInterconnectPeerConnections(book, <FushiClientUrl>[
+          for (final FushiClientUrl peer in book.rows)
+            if (peer.enabled) peer,
+        ]);
+      },
       createClient: (FushiClientUrl peer) => FushiGameStreamClient(
         transport: InterconnectGameStreamTransport(repo: repository),
       )..bindPeer(peer),

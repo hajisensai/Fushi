@@ -37,6 +37,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
+import '../helpers/stored_playlist_fixture.dart';
 
 const String _srtOriginal =
     '1\n'
@@ -91,7 +92,7 @@ Future<File> _seedVideo(FushiDatabase db, Directory dir) async {
     VideoBooksCompanion.insert(
       bookUid: 'video/movie',
       title: 'Movie',
-      videoPath: vid.path,
+      videoPath: rootRegistry.toStored(vid.path),
     ),
   );
   return vid;
@@ -107,11 +108,11 @@ Future<(File, File)> _seedPlaylist(FushiDatabase db, Directory dir) async {
     VideoBooksCompanion.insert(
       bookUid: 'video/show',
       title: 'Show',
-      videoPath: ep1.path,
-      playlistJson: Value<String?>(
-        jsonEncode(<Map<String, String>>[
-          <String, String>{'title': 'EP1', 'path': ep1.path},
-          <String, String>{'title': 'EP2', 'path': ep2.path},
+      videoPath: rootRegistry.toStored(ep1.path),
+      playlistJson: Value<List<StoredPlaylistEntry>?>(
+        storedPlaylist(<({String title, String path})>[
+          (title: 'EP1', path: ep1.path),
+          (title: 'EP2', path: ep2.path),
         ]),
       ),
     ),
@@ -211,7 +212,7 @@ void main() {
         landed.path,
       );
       final VideoBookRow row = (await db.getVideoBookByBookUid('video/movie'))!;
-      expect(row.subtitleSource, landed.path);
+      expect(localSubtitleSourceText(row.subtitleSource), landed.path);
       expect(row.subtitleFormat, 'ass');
     });
 
@@ -280,8 +281,12 @@ void main() {
         ep2Ja.path,
       );
       final VideoBookRow row = (await db.getVideoBookByBookUid('video/show'))!;
-      expect(row.videoPath, ep1.path);
-      expect(row.subtitleSource, isNull, reason: '行上的字幕源属于第 0 集');
+      expect(rootRegistry.resolveNullable(row.videoPath), ep1.path);
+      expect(
+        localSubtitleSourceText(row.subtitleSource),
+        isNull,
+        reason: '行上的字幕源属于第 0 集',
+      );
       expect(await db.getCuesForBook('video/show'), isEmpty);
       expect(ep2.existsSync(), isTrue);
 
@@ -450,7 +455,7 @@ void main() {
       final VideoBookRow row = (await hostDb.getVideoBookByBookUid(
         'video/movie',
       ))!;
-      expect(row.subtitleSource, oldJa.path);
+      expect(localSubtitleSourceText(row.subtitleSource), oldJa.path);
     });
 
     test('client 没有学习语言标记（后缀只有 .srt）：host 照样认出格式并设为默认', () async {

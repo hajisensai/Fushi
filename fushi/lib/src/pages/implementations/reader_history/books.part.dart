@@ -625,10 +625,8 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       _srtMissingAudio.hasMissingAudio(book);
 
   /// 反馈 IHgBrvHizT：断链书卡的处置（不再提示 / 转纯字幕书）与各自撤销的唯一入口。
-  SrtBookMissingAudio get _srtMissingAudio => SrtBookMissingAudio(
-    prefs: appModel.prefsRepo,
-    repository: SrtBookRepository(appModel.database),
-  );
+  SrtBookMissingAudio get _srtMissingAudio =>
+      SrtBookMissingAudio(repository: SrtBookRepository(appModel.database));
 
   /// 反馈 IHgBrvHizT：书架卡菜单里处理「音频文件丢失」的几项。
   ///
@@ -1152,7 +1150,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         await runShelfBatchDeleteItems<int>(
           toDissolve,
           (int id) async =>
-              await deleteMediaCollectionWithAssets(appModel.database, id) > 0,
+              await appModel.database.deleteMediaCollection(id) > 0,
           onItemDone: () => progress.value++,
           logSource: 'ReaderHistory.batchDissolveCollection',
         );
@@ -1926,7 +1924,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
           // P4：页标题给人看，过门面；插画定位身份走 extractDir + uid（v82：
           // revealed_images 键 = EpubBooks.uid，行在手直接取）。
           bookTitle: displayTitleForBook(item: item, rawTitle: item.title),
-          extractDir: row.extractDir,
+          extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
           bookUid: row.uid,
           database: appModel.database,
           // 「跳到此插图」：画廊已自行 pop，这里按插图所在章 / 章内位置开书
@@ -1949,26 +1947,19 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
 
   /// 书架卡片菜单「重新导入」（字幕书）：音频 + 字幕两半一起换。
   ///
-  /// **先按播放侧真相分流**，这是旧实现最要命的 bug：EPUB 有声书除了 `audiobooks`
-  /// 行还会落一条配对的 `srt_books` 行（`srtbook_epub_<bookKey>`，TODO-894 为打通
-  /// 同步导出），书架把它渲染成 SRT 卡片，于是这个菜单项也出现在**有声书**卡上。
-  /// 旧实现无条件走 [SrtBookRepository.replaceAudio] 写 `SrtBooks.audioPaths`，
-  /// 而 [AudiobookSessionLauncher.resolve] 是**先查 `Audiobooks` 再回退 `SrtBooks`**
-  /// 的——命中 Audiobooks 就返回，刚写的新音频永远读不到。用户报的「导入音频没用」
-  /// 就是这条：写了，但播放侧根本不看那一列。
+  /// **先按有声书身份分流**：EPUB / 漫画有声书除了 `audiobooks` 行还有一条配对的
+  /// `srt_books` 行（`srtbook_epub_<bookKey>`），书架把它渲染成 SRT 卡片，这个菜单项
+  /// 因此也出现在有声书卡上。配对行的身份绑定在正文书上（[SrtBook.textBookKey]），
+  /// cue 与进度都在正文 bookKey 命名空间：交给有声书导入对话框（它会补 `audiobooks`
+  /// 行、音频与字幕两半都能换）。只有独立字幕书走字幕书重新导入。
   ///
-  /// 判据用「该 bookKey 是否有 `audiobooks` 行」而不是 uid 形态：它正是 resolve 的
-  /// 判据本身，与播放侧逐字同源，不会因为 uid 命名将来变形而悄悄漂开。
+  /// 判据只看身份绑定，不看「这个 bookKey 有没有 `audiobooks` 行」：只剩配对行的有声书
+  /// 没有那一行，按表判会把它当独立字幕书，换完字幕 cue 落进它不读的命名空间（v183 I1
+  /// 复审）。
   Future<void> _openSrtBookReimport(SrtBook book) async {
-    final String bookKey = book.bookKey;
-    final AudiobookRow? audiobookRow = bookKey.isEmpty
-        ? null
-        : await appModel.database.getAudiobookByBookKey(bookKey);
-    if (!mounted) return;
-
-    if (audiobookRow != null) {
-      // 播放侧读 Audiobooks：交给管那张表的对话框（它音频/字幕两半都能换）。
-      await _openAudiobookImportForKey(bookKey);
+    final String? textBookKey = book.textBookKey;
+    if (textBookKey != null) {
+      await _openAudiobookImportForKey(textBookKey);
       return;
     }
 
@@ -2065,7 +2056,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         prefs: appModel.prefsRepo,
         bookKey: bookKey,
         repo: AudiobookRepository(appModel.database),
-        extractDir: row?.extractDir,
+        extractDir: rootRegistry.tryResolveNullable(row?.extractDir),
       ),
     );
     if (mounted) {
@@ -2120,7 +2111,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
 
   Future<void> _openCssEditor(String bookKey) async {
     final EpubBookRow? row = await appModel.database.getEpubBook(bookKey);
-    final String extractDir = row?.extractDir ?? '';
+    final String extractDir = rootRegistry.localPathOrEmpty(row?.extractDir);
     final bool exists = await EpubStorage.bookDirExists(extractDir);
     if (!exists) {
       if (mounted) {

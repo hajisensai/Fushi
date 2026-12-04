@@ -72,8 +72,8 @@ Future<void> _putGame(FushiDatabase db, String id) => db.upsertGalgame(
   GalgamesCompanion.insert(
     id: id,
     name: 'G',
-    exePath: '$id.exe',
-    workdir: '.',
+    exePath: rootRegistry.toStored('$id.exe'),
+    workdir: rootRegistry.toStored('.'),
     addedAt: 0,
   ),
 );

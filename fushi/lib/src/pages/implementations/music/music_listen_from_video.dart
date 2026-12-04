@@ -78,7 +78,10 @@ List<String> musicListenablePaths(Iterable<String> paths) {
       <String, List<MusicTrackRow>>{};
   for (final MusicTrackRow t in library) {
     byKey
-        .putIfAbsent(musicTrackPathKey(t.path), () => <MusicTrackRow>[])
+        .putIfAbsent(
+          musicTrackPathKey(rootRegistry.localPathOrEmpty(t.path)),
+          () => <MusicTrackRow>[],
+        )
         .add(t);
   }
   final List<MusicTrackRow> tracks = <MusicTrackRow>[];

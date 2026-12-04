@@ -57,7 +57,7 @@ Future<void> _seedFacts(AppModel appModel) async {
     VideoBooksCompanion.insert(
       bookUid: 'goals-video-zh',
       title: '中文剧 测试',
-      videoPath: 'C:/fixtures/zh.mp4',
+      videoPath: rootRegistry.toStored('C:/fixtures/zh.mp4'),
       language: const Value<String>('zh'),
     ),
   );
@@ -65,7 +65,7 @@ Future<void> _seedFacts(AppModel appModel) async {
     VideoBooksCompanion.insert(
       bookUid: 'goals-video-ja',
       title: 'アニメ テスト',
-      videoPath: 'C:/fixtures/ja.mp4',
+      videoPath: rootRegistry.toStored('C:/fixtures/ja.mp4'),
       language: const Value<String>('ja'),
     ),
   );

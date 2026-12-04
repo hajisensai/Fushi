@@ -4,11 +4,14 @@
 /// （宿主绑定只装一次、数据库开关成对）。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart';
+import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart';
 import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
@@ -18,6 +21,8 @@ import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/host_bindings.dart';
 import 'package:fushi_server/src/self_update/server_update_recovery.dart';
 import 'package:fushi_server/src/server_data_lock.dart';
+import 'package:fushi_server/src/server_database_host_context.dart';
+import 'package:fushi_server/src/server_host_steps.dart';
 import 'package:fushi_server/src/server_identity.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
@@ -40,7 +45,11 @@ class ServerRuntime {
     required this.prefs,
     required this.identity,
     required this.dataLock,
-  });
+  }) : enrichment = createLibraryEnrichmentWorker(db, workerId: 'server'),
+       managedFiles = ManagedFileKeeper(
+         db,
+         areas: kServerStorageAreas.managedAreas,
+       );
 
   final ServerConfig config;
   final File configFile;
@@ -50,11 +59,24 @@ class ServerRuntime {
   final ServerPrefs prefs;
   final ServerIdentity identity;
 
+  /// 入库后增强队列的 worker（设计 §3.4：服务端在 runtime 起，不在扫描循环里内联抽封面）。
+  ///
+  /// 建好不自动跑：`serve` 起动它常驻消费；一次性的 `scan` 起动它并在退出前 [LibraryEnrichmentWorker.drain]
+  /// 把本轮入列的增强做完；其余离线命令（`status` / `pair` …）不碰它。[dispose] 先停它再关库。
+  final LibraryEnrichmentWorker enrichment;
+
+  /// 受管文件账本的跟随者 + 唯一回收器（第 3 批 D3，设计 §3.2）：引用数归零的封面 / 书
+  /// 目录 / 字幕副本由它删。建好不自动跑：`serve` 起动它常驻；一次性的 `scan` 起动它并在
+  /// 退出前跑完一轮（排空本轮入库时入队的路径值、回收待删）。[dispose] 先停它再关库。
+  final ManagedFileKeeper managedFiles;
+
   /// 数据目录排他锁（见 server_data_lock.dart）；数据库关掉之后才放。
   final ServerDataLock dataLock;
 
   Future<void> dispose() async {
     try {
+      await enrichment.stop();
+      await managedFiles.stop();
       // 书库行读缓存（互联 host 清单在用）随库连接撤掉：停表级监听、关流。
       VideoLibraryProjection.release(db);
       await db.close();
@@ -227,13 +249,20 @@ Future<ExitCode> _withInstalledRuntime(
   await primeAppProxy();
   final String? ffmpegProblem = await validateFfmpeg(config);
   if (ffmpegProblem != null) log.info(ffmpegProblem);
+  // 第 3 批 D2：库里的路径列存逻辑路径，运行期经引擎根注册表解析（与 v183 迁移同一张根表）。
+  rootRegistry.registerRoots(serverStorageRoots(paths));
   final FushiDatabase db = FushiDatabase.open(
     paths.support.path,
     access: _serverAccess,
+    hostContext: serverDatabaseHostContext(paths),
   );
+  // v183 宿主文件步骤：开库（升级）之后、任何服务读写文件之前（设计 §2.5）。
+  await runServerHostSteps(db, paths);
   // 上一个进程硬退出留下的 `running` 刮削 run 收成中断，先于本进程任何刮削批次
   // （与 app 主进程 initialise 对偶；F8：不再挂在开库的 beforeOpen 里）。
   await db.interruptStaleVideoSourceScrapeRuns();
+  // `fushi-src://<来源>/<rel>` 按来源表解析，跟着来源表变化（第 3 批 D2）。
+  final DatabaseRootsBinding sourceRoots = await bindDatabaseDefinedRoots(db);
   final ServerPrefs prefs = await ServerPrefs.open(db);
   await settleServerLegacyBuiltinBtSites(db, prefs);
   final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
@@ -250,6 +279,7 @@ Future<ExitCode> _withInstalledRuntime(
   try {
     return await body(rt);
   } finally {
+    await sourceRoots.cancel();
     await rt.dispose();
   }
 }

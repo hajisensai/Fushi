@@ -28,7 +28,9 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     await tts.seedBuiltinVoiceIfUnset();
     final TtsMediaVoice? voice = await _ttsMediaVoice();
     if (!mounted) return;
-    final bool hasResume = tts.store.resumeFor(widget.bookKey) != null;
+    final bool hasResume =
+        await TtsResumeStore(appModel.database).load(widget.bookKey) != null;
+    if (!mounted) return;
     final _ListenEntryChoice? choice = await _studyClock.whilePaused(
       () => showFushiChoiceDialog<_ListenEntryChoice>(
         context: context,
@@ -275,6 +277,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
             ? null
             : (preset: voice.preset, descriptor: voice.descriptor),
         autoplay: autoplay,
+        resume: TtsResumeStore(appModel.database),
         // 制作台给角色配过声音的书（含系列里记住的声音）：朗读也按角色换声音。
         cast: (await loadTtsCastBundle(appModel, widget.bookKey)).cast,
       );

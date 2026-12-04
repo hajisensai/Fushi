@@ -40,7 +40,7 @@ Future<void> _seed(AppModel appModel) async {
     VideoBooksCompanion.insert(
       bookUid: 'fav-video-frieren',
       title: '葬送のフリーレン 第7話',
-      videoPath: 'C:/fixtures/frieren-07.mp4',
+      videoPath: rootRegistry.toStored('C:/fixtures/frieren-07.mp4'),
       language: const Value<String>('ja'),
     ),
   );

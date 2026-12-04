@@ -37,6 +37,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../../integration_test/helpers/focus_driver.dart';
 import '../../helpers/test_platform_services.dart';
 
+import '../../helpers/video_progress_seed.dart';
+
 final class _Session implements TrackingProviderSession {
   @override
   void close() {}
@@ -233,21 +235,27 @@ void main() {
     await settle(tester);
   }
 
-  Future<void> seedVideo(String uid, String title) => db.upsertVideoBook(
-    VideoBooksCompanion.insert(
-      bookUid: uid,
-      title: title,
-      videoPath: '/anime/$uid.mkv',
-      completedAt: Value<DateTime?>(DateTime.fromMillisecondsSinceEpoch(2000)),
-    ),
-  );
+  Future<void> seedVideo(String uid, String title) async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion.insert(
+        bookUid: uid,
+        title: title,
+        videoPath: rootRegistry.toStored('/anime/$uid.mkv'),
+      ),
+    );
+    await seedVideoProgress(
+      db,
+      uid,
+      completedAt: DateTime.fromMillisecondsSinceEpoch(2000),
+    );
+  }
 
   Future<void> seedGame() => db.upsertGalgame(
     GalgamesCompanion.insert(
       id: 'game',
       name: 'Some game',
-      exePath: '/games/game.exe',
-      workdir: '/games',
+      exePath: rootRegistry.toStored('/games/game.exe'),
+      workdir: rootRegistry.toStored('/games'),
       addedAt: 1000,
       playStatus: const Value<int>(2),
     ),
@@ -887,7 +895,7 @@ void main() {
           bookKey: 'Ajin 01',
           title: 'Ajin 01',
           epubPath: '/books/ajin01.cbz',
-          extractDir: '/books/ajin01',
+          extractDir: rootRegistry.toStored('/books/ajin01'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1,
@@ -987,7 +995,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'btg46',
           title: title,
-          videoPath: 'C:/anime/$title.mkv',
+          videoPath: rootRegistry.toStored('C:/anime/$title.mkv'),
         ),
       ),
     );
@@ -1064,7 +1072,7 @@ void main() {
           bookKey: 'Ajin 01.pdf',
           title: 'Ajin 01.pdf',
           epubPath: '/books/ajin01.pdf',
-          extractDir: '/books/ajin01',
+          extractDir: rootRegistry.toStored('/books/ajin01'),
           chapterCount: 200,
           chaptersJson: '[]',
           importedAt: 1,
@@ -1123,7 +1131,7 @@ void main() {
           bookKey: 'Ajin 01.pdf',
           title: 'Ajin 01.pdf',
           epubPath: '/books/ajin01.pdf',
-          extractDir: '/books/ajin01',
+          extractDir: rootRegistry.toStored('/books/ajin01'),
           chapterCount: 200,
           chaptersJson: '[]',
           importedAt: 1,
@@ -1170,7 +1178,7 @@ void main() {
             bookKey: 'Ajin 01',
             title: 'Ajin 01',
             epubPath: '/books/ajin01.cbz',
-            extractDir: '/books/ajin01',
+            extractDir: rootRegistry.toStored('/books/ajin01'),
             chapterCount: 1,
             chaptersJson: '[]',
             importedAt: 1,
