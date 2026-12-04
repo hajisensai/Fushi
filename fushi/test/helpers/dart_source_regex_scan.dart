@@ -24,7 +24,10 @@
 ///   方法与 getter 同样当函数追进去：接收者是构造调用（或初值是构造调用的变量）时字段只绑
 ///   那一处构造的实参，extension 成员的 `this` 绑到接收者）：来源里有 `.dart` 路径字面量即
 ///   是；只有别的文件扩展名（`.css` / `.cpp` / `.rs` / `.pbxproj` …，正则里转义过的 `\.css`
-///   不算路径）即不是；看不出扩展名的，来源里读了文件、调了追不进去的函数（`package:` /
+///   不算路径）即不是；列目录再按扩展名过滤的（`dir.listSync().where((f) =>
+///   f.path.endsWith('.patch'))`，中间只经过 `whereType` / `toList` 这类不换元素的方法；谓词
+///   按逻辑取保证：`&&` 任一边、`||` 两边都要、否定不算）由过滤条件里的扩展名直接定：`.dart`
+///   即是，别的扩展名即不是（不看名单）；看不出扩展名的，来源里读了文件、调了追不进去的函数（`package:` /
 ///   SDK 导入的函数，实参里的路径照记）、或是追不到调用方的入口形参 / 构造器字段，保守算
 ///   是；程序里解析不到声明的方法（SDK 的 `String` / `List` 方法）结果按内容随 target 走；
 ///   纯内存字符串（字面量、构造器包起来的字面量）不是。
@@ -382,6 +385,92 @@ class _Origin {
   /// 文本（或被读文件的路径）经过了来源判不了的形参（[_Flow._unknownParams]）：不管别的
   /// 来源里有没有非 Dart 路径，都按 Dart 算（fail-closed）。
   bool unknown = false;
+
+  /// 列目录再按扩展名过滤（`dir.listSync().where((f) => f.path.endsWith('.patch'))`）保证
+  /// 了的扩展名，小写、带点（[_listedExts]）。`.dart` 即已证明是 Dart；别的扩展名即非 Dart，
+  /// 不靠 [_otherPath] 的名单。
+  final Set<String> filterExts = <String>{};
+}
+
+/// 谓词 [e] 为真时保证的扩展名集合；保证不了（否定、比较、别的调用）为 null。`a && b` 取
+/// 任一边的保证，`a || b` 要两边都有保证、取并集，`x.endsWith('lit')` 取字面量的扩展名。
+Set<String>? _filterExts(Expression e) {
+  final Expression x = e.unParenthesized;
+  if (x is BinaryExpression) {
+    final Set<String>? l = _filterExts(x.leftOperand);
+    final Set<String>? r = _filterExts(x.rightOperand);
+    return switch (x.operator.lexeme) {
+      '&&' => l ?? r,
+      '||' => l != null && r != null ? <String>{...l, ...r} : null,
+      _ => null,
+    };
+  }
+  final Expression? arg =
+      x is MethodInvocation &&
+          x.methodName.name == 'endsWith' &&
+          x.argumentList.arguments.length == 1
+      ? x.argumentList.arguments.single.argumentExpression
+      : null;
+  if (arg case final SimpleStringLiteral lit) {
+    final int dot = lit.value.lastIndexOf('.');
+    final String ext = dot < 0 ? '' : lit.value.substring(dot).toLowerCase();
+    return RegExp(r'^\.\w+$').hasMatch(ext) ? <String>{ext} : null;
+  }
+  return null;
+}
+
+/// 只保留 / 重排元素、不换元素的 Iterable 方法：列目录的结果经过它们仍是列出来的文件。
+const Set<String> _elementPreserving = <String>{
+  'where',
+  'whereType',
+  'toList',
+  'toSet',
+  'skip',
+  'take',
+  'skipWhile',
+  'takeWhile',
+  'cast',
+};
+
+/// [m] 是「列目录（`listSync` / `list`），经只保留元素的方法，再
+/// `where((f) => f.path.endsWith('.ext'))`」时，谓词保证的扩展名；别的为 null。谓词里的
+/// `endsWith` 要落在闭包形参（列出来的那个文件）上，扩展名按 [_filterExts] 的谓词逻辑取。
+Set<String>? _listedExts(MethodInvocation m) {
+  if (m.methodName.name != 'where' || m.argumentList.arguments.length != 1) {
+    return null;
+  }
+  final Expression arg = m.argumentList.arguments.single.argumentExpression;
+  if (arg is! FunctionExpression) return null;
+  final List<FormalParameter> ps =
+      arg.parameters?.parameters ?? const <FormalParameter>[];
+  final String? element = ps.length == 1 ? ps.single.name?.lexeme : null;
+  final Expression? predicate = switch (arg.body) {
+    ExpressionFunctionBody(:final Expression expression) => expression,
+    BlockFunctionBody(
+      block: Block(
+        statements: [ReturnStatement(:final Expression? expression)],
+      ),
+    ) =>
+      expression,
+    _ => null,
+  };
+  if (element == null || predicate == null) return null;
+  for (final MethodInvocation e in _all<MethodInvocation>(predicate)) {
+    if (e.methodName.name == 'endsWith' &&
+        _Flow._rootName(e.realTarget) != element) {
+      return null;
+    }
+  }
+  Expression? t = m.realTarget;
+  while (t != null) {
+    t = t.unParenthesized;
+    if (t is! MethodInvocation) return null;
+    final String name = t.methodName.name;
+    if (name == 'listSync' || name == 'list') break;
+    if (!_elementPreserving.contains(name)) return null;
+    t = t.realTarget;
+  }
+  return t == null ? null : _filterExts(predicate);
 }
 
 /// 一份参与数据流的文件：被扫文件本身，或它相对 import / export 进来的文件。
@@ -1649,9 +1738,13 @@ class _Flow {
   _Verdict? dartVerdict(Expression subject, _Bound bound) {
     final _Origin o = _Origin();
     _source(subject, bound, 0, o);
-    if (o.paths.any(_dartPath.hasMatch)) return _Verdict.proven;
+    if (o.paths.any(_dartPath.hasMatch) || o.filterExts.contains('.dart')) {
+      return _Verdict.proven;
+    }
     if (o.unknown) return _Verdict.undetermined;
-    if (o.paths.any(_otherPath.hasMatch)) return null;
+    if (o.filterExts.isNotEmpty || o.paths.any(_otherPath.hasMatch)) {
+      return null;
+    }
     return o.opaque ? _Verdict.undetermined : null;
   }
 
@@ -1897,6 +1990,11 @@ class _Flow {
     // 函数值（闭包字面量）不是路径：它被调用时的结果由调用点追（带着那一处实参），闭包体里
     // 的形参不当路径来源。
     if (n is FunctionExpression && n.parent is! FunctionDeclaration) return;
+    // 列目录再按扩展名过滤（`dir.listSync().where((f) => f.path.endsWith('.patch'))`）：
+    // 元素的扩展名就是过滤条件里的字面量。
+    for (final MethodInvocation m in _all<MethodInvocation>(n)) {
+      o.filterExts.addAll(_listedExts(m) ?? const <String>{});
+    }
     for (final StringLiteral s in _all<StringLiteral>(n)) {
       if (s is SimpleStringLiteral) o.paths.add(s.value);
       if (s is StringInterpolation) {

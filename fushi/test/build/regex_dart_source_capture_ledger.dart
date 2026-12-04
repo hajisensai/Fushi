@@ -16,9 +16,25 @@
 ///
 /// 相对基线只随判据收紧而升：`fushi/tool/test_flow/regex_ledger_monotonic.dart`（history-guard.yml
 /// 的 regex-ledger-monotonic job）在有上调时拿基线版与 HEAD 版判据在同一棵树上各扫一遍，只放行
-/// 判据收紧多数出来的那部分。基线判据要带 `regexCapturesUnderTest` 一族入口（#4830 引入）；
-/// #4830 本身的 PR 与它合入 develop 的那次推送，基线都没有这组入口，这个 job 按设计红一次
-/// （集成方拍板接受，不加特例）。之后基线早于 #4830 的分支有上调就先合 develop。
+/// 判据收紧多数出来的那部分；判据闭包有改动时也两版各扫一遍，任何键上 HEAD 判据数得比基线
+/// 判据少（判据放宽）即红。基线判据要带 `regexCapturesUnderTest` 一族入口（#4830 引入），
+/// 没有这组入口的基线遇上表上调或判据改动就红，所以这个 job 按设计各红一次、共 4 次（集成方
+/// 拍板接受，不加特例）：
+/// 1. #4830 本身的 PR（基线是 develop）；
+/// 2. #4830 合入 develop 的那次推送（before 是合入前的 develop）；
+/// 3. #4830 之后第一次往 main 合的 PR（基线是 #4830 之前的 main；正式版的 main 同步是
+///    release.yml 直推，平时没有这条 PR，只在自动同步失败、有人手工开 PR 时出现）；
+/// 4. #4830 之后第一次触发 workflow 的推 main（before 是 #4830 之前的 main）。正式版发布后
+///    release.yml 的「Sync main to develop after formal release」用 GITHUB_TOKEN 直推 main，
+///    这种推送不触发 workflow，所以自动同步本身不红；红在之后第一次由人推 main 的时候（手工
+///    同步、热修）。history-guard.yml 对 main 的 PR 与 push 一样触发。
+/// 这几次红**挡不住发版**：仓库没有分支保护也没有 ruleset，PR 上的检查只是参考（见
+/// pr-merge-gate.yml），没有 workflow 用 `workflow_run` 等 history-guard，发布 workflow
+/// （release.yml / release-desktop.yml）不读它的结论；main 同步排在 GitHub Release 与更新清单
+/// 发布之后。发版人不用处理：确认红的只有
+/// regex-ledger-monotonic 一个 job、报的是「判据没有 regexCapturesUnderTest …（早于 #4830）」
+/// 那一条（不是形状问题、不是代码引入的上调），就当已知的一次性红放过，不重跑、不改表；
+/// 同一 job 的其它报错照常按根因修。之后基线早于 #4830 的分支有上调或改判据就先合 develop。
 const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/android/local_audio_null_reading_query_guard_test.dart': 1,
   'test/android/notification_small_icon_guard_test.dart': 1,
@@ -213,14 +229,11 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/tools/epub_chapter_parse_entry_guard_test.dart': 1,
   'test/tools/ffmpeg_unified_mobile_guard_test.dart': 1,
   'test/tools/file_picker_discipline_guard_test.dart': 2,
-  // develop 新代码（#4830 合 develop 时带进）：读 ci/patches 下的 .patch 取 `+++ b/` 路径，
-  // 扩展名只在 where 过滤里，判据看不出不是 Dart
-  'test/tools/flutter_sdk_launcher_git_env_test.dart': 1,
-  'test/tools/flutter_sdk_patch_apply_test.dart': 1,
   'test/tools/fushi_rename_guard_test.dart': 2,
   // develop 新代码（#4830 合 develop 时带进）：多语言 git 入口扫描器扫 `git ls-files` 的全部
   // 受跟踪文件（含 .dart），判据追到了 .dart 路径（40 处已证明、1 处判不了）；develop 的旧
-  // 判据追不进 ls-files 输出。#4848 按语言分流后值捕获清零，非值捕获按合并后实测
+  // 判据追不进 ls-files 输出。#4848 按语言分流后值捕获清零，非值捕获按合并后实测（23 → 41，
+  // 净增 18 处来自 #4848）。BUG-5833：改走语法树查询，清零为止
   'test/tools/git_entry_env_test.dart': 41,
   'test/tools/local_media_cover_perf_guard_test.dart': 1,
   'test/tools/media_kind_persistence_guard_test.dart': 2,

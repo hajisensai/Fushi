@@ -19,13 +19,17 @@
 //    字面量里有展开 / 集合 if / for、键不是单个字符串字面量、值不是整数字面量（豁免表是
 //    `(字符串, 整数)` 记录）一律红——表的处数只能是字面量，不能换个写法躲过比较。基线侧
 //    宽松读（读不懂的条目跳过）。
-// 2. 表里有上调（新键或处数变大）时，在同一棵树（HEAD）上用基线版判据与 HEAD 版判据各扫
-//    一遍：只有 HEAD 判据数出来比基线判据多的那部分上调放行（判据收紧带来的）；基线判据在
-//    HEAD 树上也数得出来的上调（代码引入的）判红。没有上调不扫。判据 = 扫描器
-//    `fushi/test/helpers/dart_source_regex_scan.dart` 及它相对 import 的全部文件（按语法树
-//    取闭包），各取对应提交的版本放进 `fushi/.dart_tool/regex_ledger_monotonic/` 下的临时
-//    目录、按同一个包解析运行，全树循环、计数与豁免判定都在判据文件里
-//    （regexCapturesUnderTest 等），两版一起比。
+// 2. 判据只许收紧、不许放宽：判据闭包（扫描器
+//    `fushi/test/helpers/dart_source_regex_scan.dart` 及它相对 import 的全部文件，按语法树
+//    取闭包）里有任何文件与基线不同，或表里有上调（新键或处数变大）时，在同一棵树（HEAD）
+//    上用基线版与 HEAD 版判据各扫一遍。两版判据各取对应提交的版本放进
+//    `fushi/.dart_tool/regex_ledger_monotonic/` 下的临时目录、按同一个包解析运行，全树循环、
+//    计数与豁免判定都在判据文件里（regexCapturesUnderTest 等）。
+//    - 放宽：任何一个键（账本与豁免表两种计数）上 HEAD 判据数出来的比基线判据少，判红——
+//      判据少数一处就是对一处正则捕获视而不见，与往表里多记一处是同一件事。
+//    - 上调归因：只有 HEAD 判据数出来比基线判据多的那部分上调放行（判据收紧带来的）；基线
+//      判据在 HEAD 树上也数得出来的上调（代码引入的）判红。
+//    判据没动、表也没上调时不扫。
 import 'dart:convert';
 import 'dart:io';
 
@@ -149,6 +153,26 @@ List<String> attributionProblems({
 
 int _positive(int n) => n > 0 ? n : 0;
 
+/// 判据放宽：同一棵树上 HEAD 判据在某个键上数得比基线判据少（含整键消失），判红。
+List<String> looseningProblems({
+  required String table,
+  required Map<String, int> baseJudge,
+  required Map<String, int> headJudge,
+}) => <String>[
+  for (final MapEntry<String, int> b in baseJudge.entries)
+    if ((headJudge[b.key] ?? 0) < b.value)
+      '$table 的 ${b.key}：在同一棵树上基线判据数出 ${b.value}、HEAD 判据只数出 '
+          '${headJudge[b.key] ?? 0}——判据放宽了。判据只许收紧；要降表里的数，改被扫的代码'
+          '（改走语法树，dart_decl_ast.dart），不改判据',
+];
+
+/// 两版判据闭包里不同的文件（新增、删掉或内容变了），按路径排序。
+List<String> judgeDiff(Map<String, String> base, Map<String, String> head) =>
+    <String>{
+      ...base.keys,
+      ...head.keys,
+    }.where((String p) => base[p] != head[p]).toList()..sort();
+
 void _put(
   Map<String, int> out,
   String key,
@@ -236,7 +260,7 @@ Map<String, String> judgeClosure(String? Function(String path) show) {
 }
 
 /// 判据源码缺稳定入口（`regexCapturesUnderTest` 一族，#4830 起）时的提示，带着则为 null。
-/// 只有表里有上调、要拿基线判据归因时才查：基线早于 #4830 的分支先合 develop。
+/// 只在要拿两版判据各扫一遍时查（判据有改动或表有上调）：基线早于 #4830 的分支先合 develop。
 String? staleJudgeProblem(String judgeSource, {required String label}) {
   final Set<String> names = <String>{
     for (final CompilationUnitMember d in parseString(
@@ -358,33 +382,46 @@ Future<void> main(List<String> args) async {
     readExemptions(at(base, guardFile), strict: false).table,
     exemptions.table,
   );
-  if (ledgerRaises.isEmpty && exemptionRaises.isEmpty) {
-    stdout.writeln('regex_ledger_monotonic：$range 账本 / 豁免表没有上调');
-    return;
-  }
-  final String fushi = '$root/fushi';
-  final Directory work = Directory(
-    '$fushi/.dart_tool/regex_ledger_monotonic/$pid',
-  );
   final Map<String, String> baseJudge = judgeClosure(
     (String path) => at(base, path),
   );
   final Map<String, String> headJudge = judgeClosure(
     (String path) => at(head, path),
   );
+  final List<String> changed = judgeDiff(baseJudge, headJudge);
+  final int raiseCount = ledgerRaises.length + exemptionRaises.length;
+  if (raiseCount == 0 && changed.isEmpty) {
+    stdout.writeln('regex_ledger_monotonic：$range 判据没动，账本 / 豁免表没有上调');
+    return;
+  }
   final List<String> stale = <String>[
     ?staleJudgeProblem(baseJudge[judgeEntry]!, label: '基线 $range'),
     ?staleJudgeProblem(headJudge[judgeEntry]!, label: head),
   ];
-  if (stale.isNotEmpty) _report('$range 有上调但判据归因不了', stale);
+  if (stale.isNotEmpty) _report('$range 的判据改动 / 表上调没法用两版判据核对', stale);
   stdout.writeln(
-    'regex_ledger_monotonic：$range 有 '
-    '${ledgerRaises.length + exemptionRaises.length} 处上调，用两版判据各扫一遍 HEAD 树归因',
+    'regex_ledger_monotonic：$range 判据改了 ${changed.length} 个文件'
+    '${changed.isEmpty ? '' : '（${changed.join('、')}）'}、表有 $raiseCount 处上调，'
+    '用两版判据各扫一遍 HEAD 树',
+  );
+  final String fushi = '$root/fushi';
+  final Directory work = Directory(
+    '$fushi/.dart_tool/regex_ledger_monotonic/$pid',
   );
   try {
     final JudgeTally baseTally = await _runJudge('base', baseJudge, work, root);
     final JudgeTally headTally = await _runJudge('HEAD', headJudge, work, root);
     final List<String> problems = <String>[
+      ...looseningProblems(
+        table: '账本计数',
+        baseJudge: baseTally.ledger,
+        headJudge: headTally.ledger,
+      ),
+      ...looseningProblems(
+        table: '可豁免计数',
+        baseJudge: baseTally.exemptable,
+        headJudge: headTally.exemptable,
+      ),
       ...attributionProblems(
         table: '账本',
         raises: ledgerRaises,
@@ -399,9 +436,9 @@ Future<void> main(List<String> args) async {
       ),
     ];
     if (problems.isNotEmpty) {
-      _report('$range 有代码引入的上调', problems);
+      _report('$range 判据放宽或有代码引入的上调', problems);
     }
-    stdout.writeln('regex_ledger_monotonic：$range 的上调都由判据收紧带来');
+    stdout.writeln('regex_ledger_monotonic：$range 判据没有放宽，表的上调都由判据收紧带来');
   } finally {
     if (work.existsSync()) work.deleteSync(recursive: true);
   }

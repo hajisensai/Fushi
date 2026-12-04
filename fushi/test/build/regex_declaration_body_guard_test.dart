@@ -975,6 +975,53 @@ Future<String> snapshot(Runner git) async {
     );
   });
 
+  test('判据自检：列目录再按扩展名过滤，元素的扩展名取过滤条件里的字面量', () async {
+    Future<List<RegexCapture>> scan(String filter) =>
+        dartSourceRegexCapturesIn(<String, String>{
+          'test/a/a_test.dart':
+              "import 'dart:io';\n"
+              'void main() {\n'
+              '  final List<File> fs = Directory(\'x\')\n'
+              '      .listSync(recursive: true)\n'
+              '      .whereType<File>()\n'
+              '      .where((File f) => $filter)\n'
+              '      .toList()\n'
+              '    ..sort((File a, File b) => a.path.compareTo(b.path));\n'
+              '  for (final File p in fs) {\n'
+              "    for (final RegExpMatch m in RegExp(r'^\\+\\+\\+ b/(\\S+)')\n"
+              '        .allMatches(p.readAsStringSync())) {\n'
+              '      print(m.group(1));\n'
+              '    }\n'
+              '  }\n'
+              '}\n',
+        }, 'test/a/a_test.dart');
+    // 名单外的扩展名（`.patch`）也定成非 Dart：扩展名来自过滤条件，不看名单。
+    expect(await scan("f.path.endsWith('.patch')"), isEmpty);
+    expect(
+      await scan("f.path.endsWith('.diff') || f.path.endsWith('.PATCH')"),
+      isEmpty,
+    );
+    expect(
+      await scan("f.path.endsWith('.patch') && !f.path.contains('tmp')"),
+      isEmpty,
+    );
+    // `.dart` 即已证明是 Dart。
+    final List<RegexCapture> dart = await scan("f.path.endsWith('_test.dart')");
+    expect(dart.single.proven, isTrue);
+    expect(
+      (await scan(
+        "f.path.endsWith('.patch') || f.path.endsWith('.dart')",
+      )).single.proven,
+      isTrue,
+    );
+    // 保证不了扩展名的谓词（否定、`||` 一边没有过滤）照旧：读了文件、看不出扩展名，算 Dart。
+    expect(await scan("!f.path.endsWith('.patch')"), hasLength(1));
+    expect(
+      await scan("f.path.endsWith('.patch') || f.path.contains('x')"),
+      hasLength(1),
+    );
+  });
+
   test('test/ 下不拿正则从 Dart 源码原文抠值；其余正则捕获只减不增', () async {
     final Map<String, List<RegexCapture>> found = await regexCapturesUnderTest(
       Directory.current.path,
@@ -1168,6 +1215,56 @@ Future<String> snapshot(Runner git) async {
       expect(attribute((1, 2), baseJudge: 2, headJudge: 3), isEmpty);
       // 判据放松（HEAD 比基线少数）不给上调额度。
       expect(attribute((1, 2), baseJudge: 3, headJudge: 1), hasLength(1));
+    });
+
+    test('判据只许收紧：判据有改动就两版各扫，任何键上 HEAD 判据少数一处即红', () {
+      const Map<String, String> judge = <String, String>{
+        'fushi/test/helpers/dart_source_regex_scan.dart': 'a',
+        'fushi/test/helpers/ast_receiver.dart': 'b',
+      };
+      // 判据闭包任何文件的增、删、改都触发两版各扫（不只在表有上调时）。
+      expect(judgeDiff(judge, judge), isEmpty);
+      expect(
+        judgeDiff(judge, <String, String>{...judge, judge.keys.last: 'b2'}),
+        <String>['fushi/test/helpers/ast_receiver.dart'],
+      );
+      expect(
+        judgeDiff(judge, <String, String>{
+          ...judge,
+          'fushi/test/helpers/new.dart': 'c',
+        }),
+        <String>['fushi/test/helpers/new.dart'],
+      );
+      expect(
+        judgeDiff(judge, <String, String>{judge.keys.first: 'a'}),
+        <String>['fushi/test/helpers/ast_receiver.dart'],
+      );
+
+      const Map<String, int> base = <String, int>{
+        'test/a.dart': 2,
+        'test/b.dart': 1,
+      };
+      List<String> loosen(Map<String, int> head) =>
+          looseningProblems(table: '账本计数', baseJudge: base, headJudge: head);
+      // 变异：判据改宽、跳过 test/b.dart（HEAD 判据数不到它）→ 红。
+      expect(loosen(<String, int>{'test/a.dart': 2}), <Matcher>[
+        allOf(contains('test/b.dart'), contains('判据放宽')),
+      ]);
+      // 变异：判据少认一处（某个键少数）→ 红。
+      expect(
+        loosen(<String, int>{'test/a.dart': 1, 'test/b.dart': 1}),
+        hasLength(1),
+      );
+      // 收紧（多数）或不变 → 不红；多出来的新键也不算放宽。
+      expect(loosen(base), isEmpty);
+      expect(
+        loosen(<String, int>{
+          'test/a.dart': 3,
+          'test/b.dart': 1,
+          'test/c.dart': 1,
+        }),
+        isEmpty,
+      );
     });
 
     test('判据闭包按语法树取：入口及它相对 import 的文件；缺入口的基线判红', () {
