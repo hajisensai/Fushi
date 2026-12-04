@@ -46,12 +46,12 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'sched_launch.dart' show schedLockKey, schedProcessLocks, schedTryLock;
 import 'sched_machine_record.dart';
 
-/// The directory of the records under the heavy directory. Generation 30
+/// The directory of the records under the heavy directory. Generation 31
 /// moved it from `remote-slots`: its schedulers take a lock with consent
 /// to hand it over between batches (worker_slot.sh `handover`) and send
 /// every shim step as `as <tenure> <verb>`, so a step never runs on a
-/// checkout another machine took over meanwhile. A generation-29 scheduler
-/// of this machine sharing the tenure would send plain steps, which a shim
+/// checkout another machine took over meanwhile. An older scheduler of
+/// this machine sharing the tenure would send plain steps, which a shim
 /// accepts on any owner's lock: the two generations keep separate records
 /// (and so separate tenures) and meet each other as busy until the older
 /// ones are gone. (BUG-5831, 2026-12-04.)

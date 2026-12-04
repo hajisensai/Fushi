@@ -1087,7 +1087,7 @@ class SshSchedRemote implements SchedRemote {
         SchedRemoteFailureKind.busy,
         '${_label(s)}: $tail (not the tenure on record here for it, '
         '${s.tenure ?? 'none'}: a scheduler on another machine holds it, or '
-        'one here older than generation 29, which keeps no record)',
+        'one here older than generation 31, which keeps its record apart)',
       );
     }
     s.lost();

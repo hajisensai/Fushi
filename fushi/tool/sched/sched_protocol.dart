@@ -237,7 +237,13 @@ const int kSchedProtocol = 1;
 /// under the same tenure. 2026-12-04: the shared daemon met slots held by
 /// this machine's private daemons busy 471 times.
 ///
-/// 30: a remote slot's lock is taken with consent to hand it over between
+/// 30: an inherited-stdio step of a process without a console (a detached
+/// daemon) gets CREATE_NO_WINDOW instead of a visible console window, and
+/// the WMI-started daemon's own console window is hidden (SW_HIDE) rather
+/// than a focus-taking Windows Terminal window (step_processes_windows.dart,
+/// sched_launch.dart schedSpawnViaWmi).
+///
+/// 31: a remote slot's lock is taken with consent to hand it over between
 /// batches (worker_slot.sh `take ... handover`): another machine's
 /// scheduler gets it once nobody worked on the checkout for HOLDER_GRACE
 /// seconds, instead of being turned away busy until the owner's idle
@@ -245,10 +251,10 @@ const int kSchedProtocol = 1;
 /// the tenure (trusted: the owner check; shim: `as <tenure> <verb>`), and
 /// a batch that finds its lock gone never started (busy, no fault of its
 /// units). Leftovers that cannot be ended are `leftovers` (the slot rests).
-/// The slot records moved to <heavyDir>/remote-slots-2/ so generation-29
-/// daemons, which send plain shim steps, never share a tenure with them.
-/// (BUG-5831, 2026-12-04.)
-const int kSchedGeneration = 30;
+/// The slot records moved to <heavyDir>/remote-slots-2/ so daemons of
+/// generation 30 and older, which send plain shim steps, never share a
+/// tenure with them. (BUG-5831, 2026-12-04.)
+const int kSchedGeneration = 31;
 
 /// How long a `placeable` question waits for remote nodes not yet probed
 /// (a daemon just started) before it is answered with what is known.

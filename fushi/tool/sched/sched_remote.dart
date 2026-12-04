@@ -133,8 +133,8 @@ class SchedRemoteFailure implements Exception {
 
 enum SchedRemoteFailureKind {
   /// The slot's lock is held by a run this machine's schedulers do not
-  /// know (another machine's scheduler, one here older than generation 29):
-  /// try that slot again later.
+  /// know (another machine's scheduler, one here older than generation 31,
+  /// which keeps its record apart): try that slot again later.
   busy,
 
   /// Another scheduler on this machine claimed the slot between the
