@@ -25,19 +25,25 @@
 //    上用基线版与 HEAD 版判据各扫一遍。两版判据各取对应提交的版本放进
 //    `fushi/.dart_tool/regex_ledger_monotonic/` 下的临时目录、按同一个包解析运行，全树循环、
 //    计数与豁免判定都在判据文件里（regexCapturesUnderTest 等）。
-//    - 放宽：逐处捕获（`文件:行`）比。HEAD 判据比基线判据少数的每一处，都必须在 HEAD 判据
-//      输出的证据清单（[RegexClearance]：判成非 Dart 的扩展名 / 路径来源，或正则不含捕获组，
-//      定位到同一处用途）里；有一处没有证据（跳过文件、漏数某类）就判红。只看计数分不清
-//      「判据变准」与「判据放宽」，按捕获逐个对证据才分得清。放行的每一处连同证据打印出来
-//      供审查。
-//    - 上调归因：只有 HEAD 判据数出来比基线判据多的那部分上调放行（判据收紧带来的）；基线
-//      判据在 HEAD 树上也数得出来的上调（代码引入的）判红。
+//    - 逐处按类别比（[compareCaptures]）：键是 `文件:行`，每处捕获一个类别，按严格程度
+//      已证明 Dart 的值捕获（3）> 判不了来源的值捕获（2）> 非值捕获（1）> 不算捕获（0）。
+//      同一行上基线的每处捕获都要在 HEAD 里配到不低于它的一处；配不上的（少数或降级）每处
+//      都要对上一条**本脚本核验得过**的「不算捕获」证据，否则判红。证据是判据报的结构化
+//      记录（[RegexProof]），核验是本脚本自己的小检查（[verifyProof]）：「正则不含捕获组」
+//      自己解析正则原文、并在捕获所在文件里找到这条正则字面量；「非 Dart 字面量」核对那段
+//      字面量确实出现在它报的文件那一行、且不是 `.dart`。别的类型（纯内存字符串、没有调用点
+//      绑定……）判据之外核验不了，一律不算证据。降到 0 以外的降级（已证明 → 判不了、值捕获 →
+//      非值捕获）没有可核验的证据类型，一律红。放行的每一处连同证据打印出来供审查。
+//    - 上调归因：表的上调只放行有升级依据的部分——HEAD 里配不上基线（新出现）或比所配基线
+//      更严的捕获，落进账本类别（1）的按文件、落进可豁免类别（2）的按「文件 ⟂ 正则」计
+//      额度（[attributionProblems]）；代码引入的、靠降级挪进来的，判红。
 //    判据没动、表也没上调时不扫。
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
 
 /// 账本所在文件（仓库相对路径）。
 const String ledgerFile =
@@ -53,13 +59,28 @@ const String judgeEntry = 'fushi/test/helpers/dart_source_regex_scan.dart';
 /// 一张表读出来的条目与（严格读时）形状问题。
 typedef TableRead = ({Map<String, int> table, List<String> problems});
 
-/// 两版判据各自在同一棵树上数出来的、两张表形状的计数。
+/// 一处捕获的类别（[rank]：3 已证明 Dart 的值捕获、2 判不了来源的值捕获、1 非值捕获）与
+/// 候选正则。
+typedef CaptureClass = ({int rank, List<String> patterns});
+
+/// 证据里的一段字面量（判据报的，本脚本核验）。
+typedef ProofItem = ({String text, String file, int line});
+
+/// 一个调用点绑定下「不算捕获」的证据（判据 `RegexProof` 的 JSON 形状）。
+typedef Proof = ({String kind, List<ProofItem> items});
+
+/// 两版判据各自在同一棵树上扫出来的：两张表形状的计数、逐处捕获的类别（`文件:行` → 该行
+/// 各处），HEAD 版另有「不算捕获」的证据（`文件:行` → 该行各处用途 → 各调用点绑定的证据）。
 typedef JudgeTally = ({
   Map<String, int> ledger,
   Map<String, int> exemptable,
-  Map<String, int> captures,
-  Map<String, List<String>> cleared,
+  Map<String, List<CaptureClass>> captures,
+  Map<String, List<List<Proof>>> cleared,
 });
+
+/// 捕获的类别：值捕获按是否已证明分 3 / 2，非值捕获 1。
+int captureRank({required bool valueCapture, required bool proven}) =>
+    valueCapture ? (proven ? 3 : 2) : 1;
 
 /// 账本源码里 `regexDartSourceCaptureLedger` 的条目。[strict] 时形状不对的都记成问题。
 TableRead readLedger(String? source, {required bool strict}) {
@@ -141,53 +162,229 @@ Map<String, (int, int)> raisesOf(Map<String, int> was, Map<String, int> now) =>
         if (e.value > (was[e.key] ?? 0)) e.key: (was[e.key] ?? 0, e.value),
     };
 
-/// 上调的归因：键 k 最多可以升到「基线处数 + max(0, HEAD 判据数 − 基线判据数)」，超出的
-/// 那部分是基线判据在同一棵树上也数得出来的（代码引入的），判红。
+/// 上调的归因：键 k 最多可以升到「基线处数 + 升级额度」（[allowance]，[compareCaptures]
+/// 按逐处升级算出），超出的部分（代码引入的、降级挪进来的）判红。
 List<String> attributionProblems({
   required String table,
   required Map<String, (int, int)> raises,
-  required Map<String, int> baseJudge,
-  required Map<String, int> headJudge,
+  required Map<String, int> allowance,
 }) => <String>[
   for (final MapEntry<String, (int, int)> r in raises.entries)
-    if (r.value.$2 >
-        r.value.$1 +
-            _positive((headJudge[r.key] ?? 0) - (baseJudge[r.key] ?? 0)))
-      '$table 的 ${r.key} ${r.value.$1} → ${r.value.$2}：在同一棵树上基线判据数出 '
-          '${baseJudge[r.key] ?? 0}、HEAD 判据数出 ${headJudge[r.key] ?? 0}，判据收紧只'
-          '解释得了 ${_positive((headJudge[r.key] ?? 0) - (baseJudge[r.key] ?? 0))} 处上调。'
-          '代码引入的正则捕获改走语法树（dart_decl_ast.dart），不许往表里加',
+    if (r.value.$2 > r.value.$1 + (allowance[r.key] ?? 0))
+      '$table 的 ${r.key} ${r.value.$1} → ${r.value.$2}：同一棵树上两版判据逐处比，只有 '
+          '${allowance[r.key] ?? 0} 处是 HEAD 判据升级出来的（新认出的捕获或类别变严）。'
+          '代码引入的正则捕获改走语法树（dart_decl_ast.dart），不许往表里加；降级挪进来的'
+          '不算判据收紧',
 ];
 
-int _positive(int n) => n > 0 ? n : 0;
+/// 正则原文 [pattern] 有没有捕获组（本脚本自己的解析，不用判据的）：跳过转义与字符类，
+/// `(` 不跟 `?` 的、`(?<name>` 命名组算；`(?:` / `(?=` / `(?!` / `(?<=` / `(?<!` 不算。
+bool regexHasGroup(String pattern) {
+  bool inClass = false;
+  for (int i = 0; i < pattern.length; i++) {
+    final String c = pattern[i];
+    if (c == r'\') {
+      i++;
+      continue;
+    }
+    if (inClass) {
+      if (c == ']') inClass = false;
+      continue;
+    }
+    if (c == '[') {
+      inClass = true;
+      if (i + 1 < pattern.length && pattern[i + 1] == '^') i++;
+      if (i + 1 < pattern.length && pattern[i + 1] == ']') i++;
+      continue;
+    }
+    if (c != '(') continue;
+    if (i + 1 >= pattern.length || pattern[i + 1] != '?') return true;
+    if (i + 3 < pattern.length &&
+        pattern[i + 2] == '<' &&
+        pattern[i + 3] != '=' &&
+        pattern[i + 3] != '!') {
+      return true;
+    }
+  }
+  return false;
+}
 
-/// 判据少数的捕获逐处对证据：键是 `文件:行`（[baseCaptures] / [headCaptures] 是该行的捕获
-/// 处数），HEAD 判据少数的每一处都要在 [headCleared] 的同一个键下有一条证据。返回没有证据的
-/// （判红）与有证据放行的（打印供审查）。
-({List<String> problems, List<String> released}) dropEvidence({
-  required Map<String, int> baseCaptures,
-  required Map<String, int> headCaptures,
-  required Map<String, List<String>> headCleared,
+/// [text] 是带非 Dart 扩展名的字面量：有 `.扩展名`、没有一个是 `.dart`。
+bool nonDartText(String text) {
+  final List<String> exts = <String>[
+    for (final RegExpMatch m in RegExp(r'\.([A-Za-z0-9_]+)').allMatches(text))
+      m.group(1)!.toLowerCase(),
+  ];
+  return exts.isNotEmpty && !exts.contains('dart');
+}
+
+/// 读被扫树（`fushi/` 相对路径）里文件原文的函数；读不到为 null。
+typedef SourceOf = String? Function(String file);
+
+/// [source] 里有没有值为 [text] 的字符串字面量片段（单个字面量，或插值里的字面部分）；
+/// [line] 不为 0 时要在那一行。
+bool hasStringLiteral(String? source, String text, {int line = 0}) {
+  if (source == null) return false;
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  bool at(AstNode n) =>
+      line == 0 || unit.lineInfo.getLocation(n.offset).lineNumber == line;
+  for (final StringLiteral s in _all<StringLiteral>(unit)) {
+    if (s is SimpleStringLiteral && s.value == text && at(s)) return true;
+    if (s is StringInterpolation) {
+      for (final InterpolationElement e in s.elements) {
+        if (e is InterpolationString && e.value == text && at(e)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/// 判据报的一条证据能不能用来放行（本脚本自己核验，不信判据）：
+/// - `noGroup`：每条候选正则本脚本解析不含捕获组，且是捕获所在文件 [file] 里的一个字面量；
+/// - `nonDartLiteral`：每段字面量带非 Dart 扩展名（[nonDartText]），且确实出现在它报的文件
+///   那一行；
+/// - 别的类型（`memory`、`noBinding`……）核验不了，不算。
+bool verifyProof(Proof proof, String file, SourceOf source) =>
+    proof.items.isNotEmpty &&
+    switch (proof.kind) {
+      'noGroup' => proof.items.every(
+        (ProofItem i) =>
+            !regexHasGroup(i.text) && hasStringLiteral(source(file), i.text),
+      ),
+      'nonDartLiteral' => proof.items.every(
+        (ProofItem i) =>
+            nonDartText(i.text) &&
+            i.file.isNotEmpty &&
+            i.line > 0 &&
+            hasStringLiteral(source(i.file), i.text, line: i.line),
+      ),
+      _ => false,
+    };
+
+/// 逐处按类别比的结果：[problems] 判红；[released] 有核验过的证据放行（打印供审查）；
+/// [ledgerAllowance] / [exemptAllowance] 是升级额度（[attributionProblems]）。
+typedef CaptureComparison = ({
+  List<String> problems,
+  List<String> released,
+  Map<String, int> ledgerAllowance,
+  Map<String, int> exemptAllowance,
+});
+
+/// 同一棵树上两版判据逐处比（键 `文件:行`）：基线每处捕获按类别从高到低，配 HEAD 里不低于
+/// 它的最低一处。配不上的里，超出 HEAD 处数的部分是「不再算」，每处要消耗一条核验得过的
+/// 「不算捕获」证据（该行的一处用途，各调用点绑定的证据全部核验得过才算一条），不够即红；
+/// 其余是降级（同一行处数没少、类别降了），一律红。HEAD 里没配上基线的、
+/// 或比所配基线更严的，是升级：落进账本类别（1）的按文件、落进可豁免类别（2）的按
+/// 「文件 ⟂ 正则」记额度。
+CaptureComparison compareCaptures({
+  required Map<String, List<CaptureClass>> base,
+  required Map<String, List<CaptureClass>> head,
+  required Map<String, List<List<Proof>>> headCleared,
+  required SourceOf source,
 }) {
   final List<String> problems = <String>[];
   final List<String> released = <String>[];
-  for (final String key in baseCaptures.keys.toList()..sort()) {
-    final int dropped = baseCaptures[key]! - (headCaptures[key] ?? 0);
-    if (dropped <= 0) continue;
-    final List<String> proof = headCleared[key] ?? const <String>[];
-    if (proof.length < dropped) {
+  final Map<String, int> ledger = <String, int>{};
+  final Map<String, int> exempt = <String, int>{};
+  String names(Iterable<CaptureClass> cs) =>
+      '[${cs.map((CaptureClass c) => c.rank).join(', ')}]';
+  for (final String key in <String>{
+    ...base.keys,
+    ...head.keys,
+  }.toList()..sort()) {
+    final String file = key.substring(0, key.lastIndexOf(':'));
+    final List<CaptureClass> b = <CaptureClass>[...?base[key]]
+      ..sort((CaptureClass x, CaptureClass y) => y.rank - x.rank);
+    final List<CaptureClass> free = <CaptureClass>[...?head[key]]
+      ..sort((CaptureClass x, CaptureClass y) => x.rank - y.rank);
+    final List<CaptureClass> unmatched = <CaptureClass>[];
+    for (final CaptureClass c in b) {
+      final int i = free.indexWhere((CaptureClass h) => h.rank >= c.rank);
+      if (i < 0) {
+        unmatched.add(c);
+        continue;
+      }
+      final CaptureClass h = free.removeAt(i);
+      if (h.rank == 2 && c.rank < 2) {
+        for (final String p in h.patterns.toSet()) {
+          exempt['$file ⟂ $p'] = (exempt['$file ⟂ $p'] ?? 0) + 1;
+        }
+      }
+    }
+    for (final CaptureClass h in free) {
+      if (h.rank == 1) ledger[file] = (ledger[file] ?? 0) + 1;
+      if (h.rank == 2) {
+        for (final String p in h.patterns.toSet()) {
+          exempt['$file ⟂ $p'] = (exempt['$file ⟂ $p'] ?? 0) + 1;
+        }
+      }
+    }
+    if (unmatched.isEmpty) continue;
+    // 配不上的里，超出 HEAD 处数的那几处是「不再算」（可凭证据放行）；其余是同一行处数没少、
+    // 类别降了（降级到 0 以外没有可核验的证据类型），一律红。
+    final int dropped = (b.length - (head[key]?.length ?? 0)).clamp(
+      0,
+      b.length,
+    );
+    if (unmatched.length > dropped) {
       problems.add(
-        '$key：同一棵树上基线判据数出 ${baseCaptures[key]} 处捕获、HEAD 判据数出 '
-        '${headCaptures[key] ?? 0} 处，少数的 $dropped 处只有 ${proof.length} 条证据'
-        '${proof.isEmpty ? '' : '（${proof.join('；')}）'}——判据放宽了（跳过文件、漏数某类）。'
-        '判据只许收紧、变准要给出同一处的证据；要降表里的数，改被扫的代码（改走语法树，'
+        '$key：基线判据类别 ${names(b)}、HEAD 判据 ${names(head[key] ?? const <CaptureClass>[])}，'
+        '${unmatched.length - dropped} 处降级（已证明 → 判不了、值捕获 → 非值捕获……）——判据放宽了。'
+        '降级没有判据之外核验得了的证据，判据只许收紧',
+      );
+      continue;
+    }
+    final List<List<Proof>> uses = headCleared[key] ?? const <List<Proof>>[];
+    final List<String> verified = <String>[
+      for (final List<Proof> use in uses)
+        if (use.isNotEmpty &&
+            use.every((Proof p) => verifyProof(p, file, source)))
+          use.map(_describe).join('；'),
+    ];
+    if (verified.length < unmatched.length) {
+      problems.add(
+        '$key：基线判据类别 ${names(b)}、HEAD 判据 ${names(head[key] ?? const <CaptureClass>[])}，'
+        '${unmatched.length} 处少数或降级（${names(unmatched)}），核验得过的「不算捕获」证据只有 '
+        '${verified.length} 条（判据报了 ${uses.length} 条'
+        '${uses.isEmpty ? '' : '：${uses.map((List<Proof> u) => u.map(_describe).join('；')).join(' / ')}'}）'
+        '——判据放宽了（跳过文件、漏数某类、分类降级）。判据只许收紧；变准要给出本脚本核验'
+        '得过的证据（正则不含捕获组、非 Dart 字面量），要降表里的数改被扫的代码（改走语法树，'
         'dart_decl_ast.dart）',
       );
     } else {
-      released.add('$key：少数 $dropped 处，证据 ${proof.join('；')}');
+      released.add(
+        '$key：${unmatched.length} 处不再算捕获，证据 ${verified.take(unmatched.length).join(' / ')}',
+      );
     }
   }
-  return (problems: problems, released: released);
+  return (
+    problems: problems,
+    released: released,
+    ledgerAllowance: ledger,
+    exemptAllowance: exempt,
+  );
+}
+
+String _describe(Proof p) =>
+    '${p.kind}(${p.items.map((ProofItem i) => i.line > 0 ? "'${i.text}' @ ${i.file}:${i.line}" : "'${i.text}'").join(', ')})';
+
+List<T> _all<T extends AstNode>(AstNode root) {
+  final _Collect<T> v = _Collect<T>();
+  root.accept(v);
+  return v.found;
+}
+
+class _Collect<T extends AstNode> extends GeneralizingAstVisitor<void> {
+  final List<T> found = <T>[];
+
+  @override
+  void visitNode(AstNode node) {
+    if (node is T) found.add(node);
+    super.visitNode(node);
+  }
 }
 
 /// 两版判据闭包里不同的文件（新增、删掉或内容变了），按路径排序。
@@ -285,7 +482,7 @@ Map<String, String> judgeClosure(String? Function(String path) show) {
 
 /// 判据源码缺稳定入口（`regexCapturesUnderTest` 一族，#4830 起）时的提示，带着则为 null。
 /// 只在要拿两版判据各扫一遍时查（判据有改动或表有上调）：基线早于 #4830 的分支先合 develop。
-/// [evidence]：HEAD 版判据还要能给出证据清单（`regexClearedKeys`）。
+/// [evidence]：HEAD 版判据还要能给出结构化证据（`regexClearedProofs`）。
 String? staleJudgeProblem(
   String judgeSource, {
   required String label,
@@ -302,7 +499,7 @@ String? staleJudgeProblem(
     'regexCapturesUnderTest',
     'regexLedgerCounts',
     'regexExemptableCounts',
-    if (evidence) 'regexClearedKeys',
+    if (evidence) 'regexClearedProofs',
   ];
   if (names.containsAll(entry)) return null;
   return '$label 判据没有 ${entry.join(' / ')}（早于 #4830），表里的上调没法归因到判据收紧：'
@@ -323,8 +520,9 @@ String _join(String from, String rel) {
 
 const String _tallyMarker = 'REGEX_LEDGER_TALLY ';
 
-/// 驱动：[evidence] 时（HEAD 版判据）连证据清单一起输出；基线版判据只要带
-/// `regexCapturesUnderTest` 一族（逐处捕获的键在驱动里由 `line` 算，不要求基线带新函数）。
+/// 驱动：[evidence] 时（HEAD 版判据）连结构化证据一起输出；基线版判据只要带
+/// `regexCapturesUnderTest` 一族（逐处类别在驱动里由 `line` / `valueCapture` / `proven` /
+/// `patterns` 算，不要求基线带新函数）。
 String _driver({required bool evidence}) =>
     '''
 import 'dart:convert';
@@ -336,17 +534,20 @@ Future<void> main(List<String> args) async {
   ${evidence ? 'final Map<String, List<RegexClearance>> cleared = <String, List<RegexClearance>>{};' : ''}
   final Map<String, List<RegexCapture>> found =
       await regexCapturesUnderTest(args.single${evidence ? ', cleared: cleared' : ''});
-  final Map<String, int> captures = <String, int>{};
+  final Map<String, List<Object>> captures = <String, List<Object>>{};
   for (final MapEntry<String, List<RegexCapture>> f in found.entries) {
     for (final RegexCapture c in f.value) {
-      captures['\${f.key}:\${c.line}'] = (captures['\${f.key}:\${c.line}'] ?? 0) + 1;
+      (captures['\${f.key}:\${c.line}'] ??= <Object>[]).add(<Object>[
+        c.valueCapture ? (c.proven ? 3 : 2) : 1,
+        c.patterns,
+      ]);
     }
   }
   stdout.writeln('$_tallyMarker\${jsonEncode(<String, Object>{
     'ledger': regexLedgerCounts(found),
     'exemptable': regexExemptableCounts(found),
     'captures': captures,
-    'cleared': ${evidence ? 'regexClearedKeys(cleared)' : '<String, Object>{}'},
+    'cleared': ${evidence ? 'regexClearedProofs(cleared)' : '<String, Object>{}'},
   })}');
 }
 ''';
@@ -452,27 +653,30 @@ Future<void> main(List<String> args) async {
   try {
     final JudgeTally baseTally = await _runJudge('base', baseJudge, work, root);
     final JudgeTally headTally = await _runJudge('HEAD', headJudge, work, root);
-    final ({List<String> problems, List<String> released}) drops = dropEvidence(
-      baseCaptures: baseTally.captures,
-      headCaptures: headTally.captures,
+    final Map<String, String?> sources = <String, String?>{};
+    final CaptureComparison cmp = compareCaptures(
+      base: baseTally.captures,
+      head: headTally.captures,
       headCleared: headTally.cleared,
+      source: (String file) => sources.putIfAbsent(file, () {
+        final File f = File('$fushi/$file');
+        return f.existsSync() ? f.readAsStringSync() : null;
+      }),
     );
-    for (final String r in drops.released) {
+    for (final String r in cmp.released) {
       stdout.writeln('regex_ledger_monotonic：判据变准放行 $r');
     }
     final List<String> problems = <String>[
-      ...drops.problems,
+      ...cmp.problems,
       ...attributionProblems(
         table: '账本',
         raises: ledgerRaises,
-        baseJudge: baseTally.ledger,
-        headJudge: headTally.ledger,
+        allowance: cmp.ledgerAllowance,
       ),
       ...attributionProblems(
         table: '_notDartSource',
         raises: exemptionRaises,
-        baseJudge: baseTally.exemptable,
-        headJudge: headTally.exemptable,
+        allowance: cmp.exemptAllowance,
       ),
     ];
     if (problems.isNotEmpty) {
@@ -534,16 +738,47 @@ Future<JudgeTally> _runJudge(
     };
   }
 
-  final Object? cleared = json is Map<String, Object?> ? json['cleared'] : null;
-  if (cleared is! Map<String, Object?>) _fail('$label 判据的输出缺 cleared：$line');
+  Map<String, Object?> map(String key) {
+    final Object? m = json is Map<String, Object?> ? json[key] : null;
+    if (m is! Map<String, Object?>) _fail('$label 判据的输出缺 $key：$line');
+    return m;
+  }
+
   return (
     ledger: counts('ledger'),
     exemptable: counts('exemptable'),
-    captures: counts('captures'),
-    cleared: <String, List<String>>{
-      for (final MapEntry<String, Object?> e in cleared.entries)
-        if (e.value case final List<Object?> l)
-          e.key: <String>[...l.whereType<String>()],
+    captures: <String, List<CaptureClass>>{
+      for (final MapEntry<String, Object?> e in map('captures').entries)
+        e.key: <CaptureClass>[
+          for (final Object? c in e.value as List<Object?>)
+            if (c case [final int rank, final List<Object?> ps])
+              (rank: rank, patterns: <String>[...ps.whereType<String>()]),
+        ],
+    },
+    cleared: <String, List<List<Proof>>>{
+      for (final MapEntry<String, Object?> e in map('cleared').entries)
+        e.key: <List<Proof>>[
+          for (final Object? use in e.value as List<Object?>)
+            <Proof>[
+              for (final Object? p in use as List<Object?>)
+                if (p case {
+                  'kind': final String kind,
+                  'items': final List<Object?> items,
+                })
+                  (
+                    kind: kind,
+                    items: <ProofItem>[
+                      for (final Object? i in items)
+                        if (i case {
+                          'text': final String text,
+                          'file': final String file,
+                          'line': final int line,
+                        })
+                          (text: text, file: file, line: line),
+                    ],
+                  ),
+            ],
+        ],
     },
   );
 }

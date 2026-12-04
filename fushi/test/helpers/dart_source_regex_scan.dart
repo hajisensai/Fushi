@@ -131,12 +131,23 @@ typedef RegexCapture = ({
   String evidence,
 });
 
+/// 证据里的一段源码字面量：原文 [text]，出现在 [file]（树根相对路径）的第 [line] 行
+/// （正则原文不定位，[line] 为 0）。
+typedef RegexProofItem = ({String text, String file, int line});
+
+/// 一个调用点绑定下「不算捕获」的结构化证据。[kind]：
+/// - `noGroup`：正则不含捕获组，[items] 是候选正则原文；
+/// - `nonDartLiteral`：文本判成非 Dart，[items] 是定下来的字面量（列目录按扩展名过滤的
+///   `'.patch'`、追到的非 Dart 路径）及其位置；
+/// - `memory`（纯内存字符串）、`noBinding`（没有调用点绑定）：说得出、但判据之外核验不了。
+/// 判据只负责报；能不能拿来放行由账本检查（regex_ledger_monotonic.dart）用它自己的小检查
+/// 逐条核验（[kind] 判据之外核验不了的、核验不过的，一律不算证据）。
+typedef RegexProof = ({String kind, List<RegexProofItem> items});
+
 /// 一处拿正则匹配文本、但判据**不算**捕获的用途（[line] 是同一处用途的行号，与
-/// [RegexCapture.line] 同一口径），[evidence] 是不算的证据：每个调用点绑定下要么文本判成非
-/// Dart（按扩展名过滤出的扩展名、追到的非 Dart 路径，或纯内存字符串），要么正则不含捕获组。
-/// 判据变准让某处捕获不再计数时，账本只随判据收紧而升的检查（regex_ledger_monotonic.dart）
-/// 按它逐处核对：少数的那一处必须在这里有证据，否则就是判据放宽（跳过文件、漏数某类）。
-typedef RegexClearance = ({int line, String evidence});
+/// [RegexCapture.line] 同一口径）：[proofs] 是每个调用点绑定下不算的证据（[RegexProof]），
+/// [evidence] 是给人看的摘要。判据变准让某处捕获不再计数时，账本检查按它逐处核验。
+typedef RegexClearance = ({int line, String evidence, List<RegexProof> proofs});
 
 /// [tree] 里路径 [path]（相对树根、`/` 分隔）的文件里对 Dart 源码原文做正则捕获的调用，
 /// 源码顺序。数据流在整棵树上追（文件头），树按需解析（[ResolvedDartTree.settle]）。
@@ -188,7 +199,7 @@ const Set<String> regexScanSelf = <String>{
 /// （[regexValueCaptureProblems]）都是判据：账本只减不增的检查
 /// （`tool/test_flow/regex_ledger_monotonic.dart`）在同一棵树上拿基线版与 HEAD 版判据各调
 /// 一次它们比计数与逐处捕获，改名或改签名时那边按基线是否带这几个函数分流。[cleared] 不为
-/// null 时收判据不算捕获的用途与证据（文件 → [RegexClearance]，[regexClearedKeys]）。
+/// null 时收判据不算捕获的用途与证据（文件 → [RegexClearance]，[regexClearedProofs]）。
 Future<Map<String, List<RegexCapture>>> regexCapturesUnderTest(
   String root, {
   Map<String, List<RegexClearance>>? cleared,
@@ -228,14 +239,31 @@ Map<String, int> regexCaptureKeys(Map<String, List<RegexCapture>> found) {
   return out;
 }
 
-/// 判据不算捕获的用途的键：`文件:行` → 证据（同一行多处按处列）。
-Map<String, List<String>> regexClearedKeys(
+/// 判据不算捕获的用途的键：`文件:行` → 每处用途的证据（同一行多处按处列；每处是各调用点
+/// 绑定的 [RegexProof] 的 JSON 形状：`{kind, items: [{text, file, line}]}`）。
+Map<String, List<List<Map<String, Object>>>> regexClearedProofs(
   Map<String, List<RegexClearance>> cleared,
 ) {
-  final Map<String, List<String>> out = <String, List<String>>{};
+  final Map<String, List<List<Map<String, Object>>>> out =
+      <String, List<List<Map<String, Object>>>>{};
   for (final MapEntry<String, List<RegexClearance>> f in cleared.entries) {
     for (final RegexClearance c in f.value) {
-      (out['${f.key}:${c.line}'] ??= <String>[]).add(c.evidence);
+      (out['${f.key}:${c.line}'] ??= <List<Map<String, Object>>>[]).add(
+        <Map<String, Object>>[
+          for (final RegexProof p in c.proofs)
+            <String, Object>{
+              'kind': p.kind,
+              'items': <Map<String, Object>>[
+                for (final RegexProofItem i in p.items)
+                  <String, Object>{
+                    'text': i.text,
+                    'file': i.file,
+                    'line': i.line,
+                  },
+              ],
+            },
+        ],
+      );
     }
   }
   return out;
@@ -301,6 +329,7 @@ List<RegexCapture> _captures(
     final Set<String> patterns = <String>{};
     final Set<String> evidence = <String>{};
     final Set<String> clearance = <String>{};
+    final List<RegexProof> proofs = <RegexProof>[];
     bool hit = false;
     bool value = false;
     bool proven = false;
@@ -308,11 +337,19 @@ List<RegexCapture> _captures(
       final List<String>? ps = flow.patternsOf(re, bound);
       if (ps != null && !ps.any(_mayHaveGroup)) {
         clearance.add('正则不含捕获组：${ps.join(' | ')}');
+        proofs.add((
+          kind: 'noGroup',
+          items: <RegexProofItem>[
+            for (final String p in ps) (text: p, file: path, line: 0),
+          ],
+        ));
         continue;
       }
-      final (_Verdict? verdict, String why) = flow.dartEvidence(subject, bound);
+      final (_Verdict? verdict, String why, RegexProof? proof) = flow
+          .dartEvidence(subject, bound);
       if (verdict == null) {
         clearance.add(why);
+        proofs.add(proof!);
         continue;
       }
       evidence.add(why);
@@ -332,6 +369,9 @@ List<RegexCapture> _captures(
         evidence: clearance.isEmpty
             ? '没有调用点绑定（入口没被调用）'
             : (clearance.toList()..sort()).join('；'),
+        proofs: proofs.isEmpty
+            ? const <RegexProof>[(kind: 'noBinding', items: <RegexProofItem>[])]
+            : proofs,
       ));
       continue;
     }
@@ -460,18 +500,28 @@ class _Origin {
   /// 了的扩展名，小写、带点（[_listedExts]）。`.dart` 即已证明是 Dart；别的扩展名即非 Dart，
   /// 不靠 [_otherPath] 的名单。
   final Set<String> filterExts = <String>{};
+
+  /// 定下 [filterExts] 的过滤字面量（`'.patch'`）→ 位置（文件, 行）。
+  final Map<String, (String, int)> filterLiterals = <String, (String, int)>{};
+
+  /// [paths] 里各字面量首次出现的位置（文件, 行）。
+  final Map<String, (String, int)> pathAt = <String, (String, int)>{};
 }
 
-/// 谓词 [e] 为真时保证的扩展名集合；保证不了（否定、比较、别的调用）为 null。`a && b` 取
-/// 任一边的保证，`a || b` 要两边都有保证、取并集，`x.endsWith('lit')` 取字面量的扩展名。
-Set<String>? _filterExts(Expression e) {
+/// 谓词 [e] 为真时保证的扩展名 → 定下它的字面量；保证不了（否定、比较、别的调用）为 null。
+/// `a && b` 取任一边的保证，`a || b` 要两边都有保证、取并集，`x.endsWith('lit')` 取字面量的
+/// 扩展名。
+Map<String, SimpleStringLiteral>? _filterExts(Expression e) {
   final Expression x = e.unParenthesized;
   if (x is BinaryExpression) {
-    final Set<String>? l = _filterExts(x.leftOperand);
-    final Set<String>? r = _filterExts(x.rightOperand);
+    final Map<String, SimpleStringLiteral>? l = _filterExts(x.leftOperand);
+    final Map<String, SimpleStringLiteral>? r = _filterExts(x.rightOperand);
     return switch (x.operator.lexeme) {
       '&&' => l ?? r,
-      '||' => l != null && r != null ? <String>{...l, ...r} : null,
+      '||' =>
+        l != null && r != null
+            ? <String, SimpleStringLiteral>{...l, ...r}
+            : null,
       _ => null,
     };
   }
@@ -484,7 +534,9 @@ Set<String>? _filterExts(Expression e) {
   if (arg case final SimpleStringLiteral lit) {
     final int dot = lit.value.lastIndexOf('.');
     final String ext = dot < 0 ? '' : lit.value.substring(dot).toLowerCase();
-    return RegExp(r'^\.\w+$').hasMatch(ext) ? <String>{ext} : null;
+    return RegExp(r'^\.\w+$').hasMatch(ext)
+        ? <String, SimpleStringLiteral>{ext: lit}
+        : null;
   }
   return null;
 }
@@ -505,7 +557,7 @@ const Set<String> _elementPreserving = <String>{
 /// [m] 是「列目录（`listSync` / `list`），经只保留元素的方法，再
 /// `where((f) => f.path.endsWith('.ext'))`」时，谓词保证的扩展名；别的为 null。谓词里的
 /// `endsWith` 要落在闭包形参（列出来的那个文件）上，扩展名按 [_filterExts] 的谓词逻辑取。
-Set<String>? _listedExts(MethodInvocation m) {
+Map<String, SimpleStringLiteral>? _listedExts(MethodInvocation m) {
   if (m.methodName.name != 'where' || m.argumentList.arguments.length != 1) {
     return null;
   }
@@ -1808,7 +1860,11 @@ class _Flow {
   ///
   /// 连同证据返回：已证明时是追到的 `.dart` 路径 / 过滤扩展名，判不了时是原因，非 Dart 时是
   /// 按扩展名过滤出的扩展名、追到的非 Dart 路径，或「纯内存字符串」。
-  (_Verdict?, String) dartEvidence(Expression subject, _Bound bound) {
+  /// 非 Dart 时另给结构化证据（[RegexProof]，供判据之外核验）。
+  (_Verdict?, String, RegexProof?) dartEvidence(
+    Expression subject,
+    _Bound bound,
+  ) {
     final _Origin o = _Origin();
     _source(subject, bound, 0, o);
     final List<String> dart = <String>[
@@ -1816,23 +1872,53 @@ class _Flow {
       if (o.filterExts.contains('.dart')) '列目录按扩展名过滤 .dart',
     ]..sort();
     if (dart.isNotEmpty) {
-      return (_Verdict.proven, '已证明 Dart：${dart.join(', ')}');
+      return (_Verdict.proven, '已证明 Dart：${dart.join(', ')}', null);
     }
     if (o.unknown) {
-      return (_Verdict.undetermined, '来源判不了：经过来源未知的形参');
+      return (_Verdict.undetermined, '来源判不了：经过来源未知的形参', null);
     }
+    RegexProof literals(
+      Map<String, (String, int)> at,
+      Iterable<String> texts,
+    ) => (
+      kind: 'nonDartLiteral',
+      items: <RegexProofItem>[
+        for (final String t in texts)
+          (text: t, file: at[t]?.$1 ?? '', line: at[t]?.$2 ?? 0),
+      ],
+    );
     if (o.filterExts.isNotEmpty) {
+      final List<String> lits = o.filterLiterals.keys.toList()..sort();
       return (
         null,
         '非 Dart：列目录按扩展名过滤 ${(o.filterExts.toList()..sort()).join(', ')}',
+        literals(o.filterLiterals, lits),
       );
     }
     final List<String> other = o.paths.where(_otherPath.hasMatch).toList()
       ..sort();
-    if (other.isNotEmpty) return (null, '非 Dart：路径 ${other.join(', ')}');
+    if (other.isNotEmpty) {
+      return (null, '非 Dart：路径 ${other.join(', ')}', literals(o.pathAt, other));
+    }
     return o.opaque
-        ? (_Verdict.undetermined, '来源判不了：读了文件或调了追不进去的函数，看不出扩展名')
-        : (null, '非 Dart：纯内存字符串（没有读文件、没有追不进去的调用）');
+        ? (_Verdict.undetermined, '来源判不了：读了文件或调了追不进去的函数，看不出扩展名', null)
+        : (
+            null,
+            '非 Dart：纯内存字符串（没有读文件、没有追不进去的调用）',
+            (kind: 'memory', items: const <RegexProofItem>[]),
+          );
+  }
+
+  /// [n] 所在的文件与行（树根相对路径；不在程序里的节点为 `('', 0)`）。
+  (String, int) _at(AstNode n) {
+    final _Unit? u = program._byUnit[n.root];
+    if (u == null) return ('', 0);
+    return (u.path, u.cu.lineInfo.getLocation(n.offset).lineNumber);
+  }
+
+  void _addPath(_Origin o, String text, AstNode at) {
+    o.paths.add(text);
+    o.pathAt.putIfAbsent(text, () => _at(at));
   }
 
   /// 按「文本」追 [n] 的来源：读文件的调用记下路径（[_path]）并记为 opaque；追得进去的
@@ -2042,7 +2128,7 @@ class _Flow {
 
   /// [n] 外层 `if` / `?:` 的 then 分支条件里的扩展名过滤（`if (name.endsWith('.pbxproj'))`）：
   /// 过滤用的字面量记成候选路径，与 for-in 循环体里的过滤同一口径。
-  static void _guardPaths(AstNode n, _Origin o) {
+  void _guardPaths(AstNode n, _Origin o) {
     AstNode child = n;
     for (AstNode? p = n.parent; p != null; child = p, p = p.parent) {
       final Expression? condition = switch (p) {
@@ -2056,7 +2142,7 @@ class _Flow {
       for (final MethodInvocation m in _all<MethodInvocation>(condition)) {
         if (m.methodName.name != 'endsWith') continue;
         for (final StringLiteral s in _all<StringLiteral>(m.argumentList)) {
-          if (s is SimpleStringLiteral) o.paths.add(s.value);
+          if (s is SimpleStringLiteral) _addPath(o, s.value, s);
         }
       }
     }
@@ -2080,13 +2166,18 @@ class _Flow {
     // 列目录再按扩展名过滤（`dir.listSync().where((f) => f.path.endsWith('.patch'))`）：
     // 元素的扩展名就是过滤条件里的字面量。
     for (final MethodInvocation m in _all<MethodInvocation>(n)) {
-      o.filterExts.addAll(_listedExts(m) ?? const <String>{});
+      for (final MapEntry<String, SimpleStringLiteral> f
+          in (_listedExts(m) ?? const <String, SimpleStringLiteral>{})
+              .entries) {
+        o.filterExts.add(f.key);
+        o.filterLiterals.putIfAbsent(f.value.value, () => _at(f.value));
+      }
     }
     for (final StringLiteral s in _all<StringLiteral>(n)) {
-      if (s is SimpleStringLiteral) o.paths.add(s.value);
+      if (s is SimpleStringLiteral) _addPath(o, s.value, s);
       if (s is StringInterpolation) {
         for (final InterpolationElement e in s.elements) {
-          if (e is InterpolationString) o.paths.add(e.value);
+          if (e is InterpolationString) _addPath(o, e.value, e);
         }
       }
     }

@@ -1208,29 +1208,22 @@ Future<String> snapshot(Runner git) async {
       expect(raisesOf(was, <String, int>{}), isEmpty);
     });
 
-    test('归因：只有 HEAD 判据比基线判据多数出来的那部分上调放行', () {
-      List<String> attribute(
-        (int, int) raise, {
-        required int baseJudge,
-        required int headJudge,
-      }) => attributionProblems(
-        table: '账本',
-        raises: <String, (int, int)>{'test/a.dart': raise},
-        baseJudge: <String, int>{'test/a.dart': baseJudge},
-        headJudge: <String, int>{'test/a.dart': headJudge},
-      );
-      // 变异：判据只改了空格 / 注释（两版在同一棵树上数得一样），表却上调了 → 红。
-      expect(attribute((1, 2), baseJudge: 2, headJudge: 2), hasLength(1));
-      // 真收紧判据：基线判据数 1、HEAD 判据数 2 → 放行。
-      expect(attribute((1, 2), baseJudge: 1, headJudge: 2), isEmpty);
-      // 代码引入一处（基线判据也数得出）+ 同时收紧判据一处：只放行收紧的那一处。
-      expect(attribute((1, 3), baseJudge: 2, headJudge: 3), hasLength(1));
-      expect(attribute((1, 2), baseJudge: 2, headJudge: 3), isEmpty);
-      // 判据放松（HEAD 比基线少数）不给上调额度。
-      expect(attribute((1, 2), baseJudge: 3, headJudge: 1), hasLength(1));
+    test('归因：表的上调只放行有升级依据的部分', () {
+      List<String> attribute((int, int) raise, int allowance) =>
+          attributionProblems(
+            table: '账本',
+            raises: <String, (int, int)>{'test/a.dart': raise},
+            allowance: <String, int>{'test/a.dart': allowance},
+          );
+      // 变异：判据只改了空格 / 注释（没有升级），表却上调了 → 红。
+      expect(attribute((1, 2), 0), hasLength(1));
+      // 真收紧判据：一处升级 → 放行一处。
+      expect(attribute((1, 2), 1), isEmpty);
+      // 代码引入一处 + 收紧一处：只放行收紧的那一处。
+      expect(attribute((1, 3), 1), hasLength(1));
     });
 
-    test('判据只许收紧：判据有改动就两版各扫，少数的捕获逐处对证据', () {
+    test('判据只许收紧：判据有改动就两版各扫，逐处按类别比、降级要有核验得过的证据', () {
       const Map<String, String> judge = <String, String>{
         'fushi/test/helpers/dart_source_regex_scan.dart': 'a',
         'fushi/test/helpers/ast_receiver.dart': 'b',
@@ -1253,66 +1246,244 @@ Future<String> snapshot(Runner git) async {
         <String>['fushi/test/helpers/ast_receiver.dart'],
       );
 
-      // 逐处捕获（`文件:行`）比，少数的每一处都要在 HEAD 判据的证据清单里有同一处的证据。
-      const Map<String, int> base = <String, int>{
-        'test/a.dart:10': 1,
-        'test/a.dart:20': 2,
-        'test/b.dart:5': 1,
+      // 被扫的树（本脚本核验证据时读的原文）。
+      const Map<String, String> tree = <String, String>{
+        'test/a.dart':
+            "void main() {\n"
+            "  final fs = Directory('x').listSync().where((f) => f.path.endsWith('.patch'));\n"
+            "  RegExp(r'^ab+c').firstMatch(t);\n"
+            "  final css = 'theme.css';\n"
+            "}\n",
       };
-      ({List<String> problems, List<String> released}) drop(
-        Map<String, int> head, [
-        Map<String, List<String>> cleared = const <String, List<String>>{},
-      ]) => dropEvidence(
-        baseCaptures: base,
-        headCaptures: head,
+      String? source(String file) => tree[file];
+      CaptureClass c(int rank, [List<String> ps = const <String>[]]) =>
+          (rank: rank, patterns: ps);
+      Proof proof(String kind, List<ProofItem> items) =>
+          (kind: kind, items: items);
+      final Proof patch = proof('nonDartLiteral', <ProofItem>[
+        (text: '.patch', file: 'test/a.dart', line: 2),
+      ]);
+      CaptureComparison cmp(
+        Map<String, List<CaptureClass>> base,
+        Map<String, List<CaptureClass>> head, [
+        Map<String, List<List<Proof>>> cleared =
+            const <String, List<List<Proof>>>{},
+      ]) => compareCaptures(
+        base: base,
+        head: head,
         headCleared: cleared,
+        source: source,
       );
-      // 判据变准：test/b.dart:5 判成非 Dart，证据定位到同一处 → 放行，证据打印出来。
-      final ({List<String> problems, List<String> released}) precise = drop(
-        <String, int>{'test/a.dart:10': 1, 'test/a.dart:20': 2},
-        <String, List<String>>{
-          'test/b.dart:5': <String>['非 Dart：列目录按扩展名过滤 .patch'],
+
+      // 判据变准：一处非值捕获不再算，证据是核验得过的 `.patch` 字面量 → 放行并打印证据。
+      final CaptureComparison precise = cmp(
+        <String, List<CaptureClass>>{
+          'test/a.dart:5': <CaptureClass>[c(1)],
+        },
+        <String, List<CaptureClass>>{},
+        <String, List<List<Proof>>>{
+          'test/a.dart:5': <List<Proof>>[
+            <Proof>[patch],
+          ],
         },
       );
       expect(precise.problems, isEmpty);
-      expect(precise.released.single, contains('.patch'));
-      // 变异：判据改宽、跳过 test/b.dart（没有证据）→ 红。
+      expect(precise.released.single, contains("'.patch' @ test/a.dart:2"));
+      // 「正则不含捕获组」本脚本自己解析、并在捕获所在文件里找到这条正则字面量。
       expect(
-        drop(<String, int>{'test/a.dart:10': 1, 'test/a.dart:20': 2}).problems,
+        cmp(
+          <String, List<CaptureClass>>{
+            'test/a.dart:3': <CaptureClass>[c(1)],
+          },
+          <String, List<CaptureClass>>{},
+          <String, List<List<Proof>>>{
+            'test/a.dart:3': <List<Proof>>[
+              <Proof>[
+                proof('noGroup', <ProofItem>[
+                  (text: '^ab+c', file: 'test/a.dart', line: 0),
+                ]),
+              ],
+            ],
+          },
+        ).problems,
+        isEmpty,
+      );
+      // 变异：判据跳过某个文件（没有证据）→ 红。
+      expect(
+        cmp(<String, List<CaptureClass>>{
+          'test/b.dart:5': <CaptureClass>[c(1)],
+        }, <String, List<CaptureClass>>{}).problems,
         <Matcher>[allOf(contains('test/b.dart:5'), contains('判据放宽'))],
       );
-      // 变异：误判成非 Dart，但证据对不上同一处捕获（行号错开 / 别的文件）→ 红。
+      // 复审变异 1：一律报「纯内存字符串」/「没有调用点绑定」——判据之外核验不了 → 红。
+      for (final String kind in <String>['memory', 'noBinding']) {
+        expect(
+          cmp(
+            <String, List<CaptureClass>>{
+              'test/a.dart:5': <CaptureClass>[c(3)],
+            },
+            <String, List<CaptureClass>>{},
+            <String, List<List<Proof>>>{
+              'test/a.dart:5': <List<Proof>>[
+                <Proof>[proof(kind, const <ProofItem>[])],
+              ],
+            },
+          ).problems,
+          hasLength(1),
+          reason: kind,
+        );
+      }
+      // 核验不过的证据：行号对不上、字面量不存在、是 .dart、正则其实有组、正则不在文件里。
+      for (final Proof bad in <Proof>[
+        proof('nonDartLiteral', <ProofItem>[
+          (text: '.patch', file: 'test/a.dart', line: 3),
+        ]),
+        proof('nonDartLiteral', <ProofItem>[
+          (text: 'x.yml', file: 'test/a.dart', line: 2),
+        ]),
+        proof('nonDartLiteral', <ProofItem>[
+          (text: '.patch', file: 'test/zz.dart', line: 2),
+        ]),
+        proof('noGroup', <ProofItem>[
+          (text: '^a(b)c', file: 'test/a.dart', line: 0),
+        ]),
+        proof('noGroup', <ProofItem>[
+          (text: 'abc', file: 'test/a.dart', line: 0),
+        ]),
+        proof('nonDartLiteral', const <ProofItem>[]),
+      ]) {
+        expect(
+          cmp(
+            <String, List<CaptureClass>>{
+              'test/a.dart:5': <CaptureClass>[c(1)],
+            },
+            <String, List<CaptureClass>>{},
+            <String, List<List<Proof>>>{
+              'test/a.dart:5': <List<Proof>>[
+                <Proof>[bad],
+              ],
+            },
+          ).problems,
+          hasLength(1),
+          reason: '$bad',
+        );
+      }
+      // 一处用途里有一个调用点绑定的证据核验不过，整处不算。
       expect(
-        drop(
-          <String, int>{'test/a.dart:10': 1, 'test/a.dart:20': 2},
-          <String, List<String>>{
-            'test/b.dart:6': <String>['非 Dart：纯内存字符串'],
-            'test/a.dart:5': <String>['非 Dart：纯内存字符串'],
+        cmp(
+          <String, List<CaptureClass>>{
+            'test/a.dart:5': <CaptureClass>[c(1)],
+          },
+          <String, List<CaptureClass>>{},
+          <String, List<List<Proof>>>{
+            'test/a.dart:5': <List<Proof>>[
+              <Proof>[patch, proof('memory', const <ProofItem>[])],
+            ],
           },
         ).problems,
         hasLength(1),
       );
-      // 同一行少数两处只有一条证据 → 红（按处数对，不按行放行）。
+      // 复审变异 2：值捕获（已证明 Dart，3）改判成非值捕获（1）并登账：处数不变也红，且
+      // 不给账本升级额度。
+      final CaptureComparison demoted = cmp(
+        <String, List<CaptureClass>>{
+          'test/a.dart:5': <CaptureClass>[c(3)],
+        },
+        <String, List<CaptureClass>>{
+          'test/a.dart:5': <CaptureClass>[c(1)],
+        },
+      );
+      expect(demoted.problems, <Matcher>[contains('降级')]);
+      // 已证明 → 判不了（3 → 2）同样是降级。
       expect(
-        drop(
-          <String, int>{'test/a.dart:10': 1, 'test/b.dart:5': 1},
-          <String, List<String>>{
-            'test/a.dart:20': <String>['正则不含捕获组：x'],
+        cmp(
+          <String, List<CaptureClass>>{
+            'test/a.dart:5': <CaptureClass>[
+              c(3, <String>['x']),
+            ],
+          },
+          <String, List<CaptureClass>>{
+            'test/a.dart:5': <CaptureClass>[
+              c(2, <String>['x']),
+            ],
           },
         ).problems,
-        <Matcher>[contains('test/a.dart:20')],
+        hasLength(1),
       );
-      // 收紧（多数）或不变 → 不红，也没有要放行的。
-      expect(drop(base).problems, isEmpty);
-      expect(drop(base).released, isEmpty);
+      // 降级连证据也不放：降到 0 以外没有可核验的证据类型（同一行挂一条核验得过的证据也不行）。
       expect(
-        drop(<String, int>{
-          ...base,
-          'test/a.dart:10': 2,
-          'test/c.dart:1': 1,
-        }).problems,
+        cmp(
+          <String, List<CaptureClass>>{
+            'test/a.dart:5': <CaptureClass>[c(3)],
+          },
+          <String, List<CaptureClass>>{
+            'test/a.dart:5': <CaptureClass>[c(1)],
+          },
+          <String, List<List<Proof>>>{
+            'test/a.dart:5': <List<Proof>>[
+              <Proof>[patch],
+            ],
+          },
+        ).problems,
+        <Matcher>[contains('降级')],
+      );
+      // 同一行一处不再算（有证据）、另一处不变：放行。
+      expect(
+        cmp(
+          <String, List<CaptureClass>>{
+            'test/a.dart:5': <CaptureClass>[c(3), c(1)],
+          },
+          <String, List<CaptureClass>>{
+            'test/a.dart:5': <CaptureClass>[c(1)],
+          },
+          <String, List<List<Proof>>>{
+            'test/a.dart:5': <List<Proof>>[
+              <Proof>[patch],
+            ],
+          },
+        ).problems,
         isEmpty,
       );
+      // 升级：新认出的非值捕获给账本额度，判不了的值捕获给豁免额度，不变不给。
+      final CaptureComparison up = cmp(
+        <String, List<CaptureClass>>{
+          'test/a.dart:5': <CaptureClass>[c(1)],
+          'test/a.dart:6': <CaptureClass>[
+            c(1, <String>['p']),
+          ],
+        },
+        <String, List<CaptureClass>>{
+          'test/a.dart:5': <CaptureClass>[c(1), c(1)],
+          'test/a.dart:6': <CaptureClass>[
+            c(2, <String>['p']),
+          ],
+          'test/a.dart:7': <CaptureClass>[c(3)],
+        },
+      );
+      expect(up.problems, isEmpty);
+      expect(up.ledgerAllowance, <String, int>{'test/a.dart': 1});
+      expect(up.exemptAllowance, <String, int>{'test/a.dart ⟂ p': 1});
+      expect(
+        cmp(
+          <String, List<CaptureClass>>{
+            'test/a.dart:5': <CaptureClass>[c(1)],
+          },
+          <String, List<CaptureClass>>{
+            'test/a.dart:5': <CaptureClass>[c(1)],
+          },
+        ).ledgerAllowance,
+        isEmpty,
+      );
+
+      // 本脚本自己的正则解析。
+      expect(regexHasGroup(r'a(b)c'), isTrue);
+      expect(regexHasGroup(r'a(?<n>b)c'), isTrue);
+      expect(regexHasGroup(r'a(?:b)(?=c)(?!d)(?<=e)(?<!f)'), isFalse);
+      expect(regexHasGroup(r'a\(b\)'), isFalse);
+      expect(regexHasGroup(r'[(]x[^)(]'), isFalse);
+      expect(nonDartText('.patch'), isTrue);
+      expect(nonDartText('ci/a.dart.yml'), isFalse);
+      expect(nonDartText('noext'), isFalse);
     });
 
     test('判据闭包按语法树取：入口及它相对 import 的文件；缺入口的基线判红', () {
