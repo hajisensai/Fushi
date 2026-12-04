@@ -42,6 +42,7 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     host = VideoRemoteHost(
       favorites: () => FavoriteSentenceRepository(db),
+      pauseOnLookup: () => true,
       now: () => DateTime(2026, 10, 29),
     );
     tabA = WebBrowserTab(id: 'a', url: Uri.parse('https://example.com/v1'));

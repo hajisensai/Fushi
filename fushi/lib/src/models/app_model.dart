@@ -1134,6 +1134,8 @@ class AppModel
   /// 经 [syncServerController] 把它注入为 `videoRemoteControlV1` 能力。
   late final VideoRemoteHost videoRemoteHost = VideoRemoteHost(
     favorites: () => FavoriteSentenceRepository(database),
+    // 手机点字幕行查词：电脑是否暂停跟「查词时暂停」走（BUG-5824）。
+    pauseOnLookup: () => ReaderFushiSource.instance.pauseOnLookup,
     favoriteChanges: () => FavoriteSentenceRepository(database).watchChanges(),
     // 点播：手机遥控从电脑视频库里选片、让电脑播放（不必先在电脑上开视频）。
     library: createVideoRemoteLibrary(

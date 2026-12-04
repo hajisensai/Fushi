@@ -71,7 +71,7 @@ void main() {
 
   group('单个持有者', () {
     test('在播：按住即暂停，放手续播', () {
-      expect(holds.acquire(PlaybackHoldReason.lookup), isTrue);
+      expect(holds.acquire(PlaybackHoldReason.lookup, pause: true), isTrue);
       expect(playback.pauseCalls, 1);
       expect(playback.playing, isFalse);
       expect(holds.resumeOwed, isTrue);
@@ -86,7 +86,7 @@ void main() {
 
     test('按住之前本来就停着：不暂停，放手也不播（BUG-072）', () {
       playback.setPlaying(false);
-      expect(holds.acquire(PlaybackHoldReason.lookup), isFalse);
+      expect(holds.acquire(PlaybackHoldReason.lookup, pause: true), isFalse);
       expect(holds.release(PlaybackHoldReason.lookup), isFalse);
       expect(playback.pauseCalls, 0);
       expect(playback.resumeCalls, 0);
@@ -94,8 +94,8 @@ void main() {
     });
 
     test('同一来源重复按住只暂停一次、只续播一次', () {
-      holds.acquire(PlaybackHoldReason.lookup);
-      holds.acquire(PlaybackHoldReason.lookup);
+      holds.acquire(PlaybackHoldReason.lookup, pause: true);
+      holds.acquire(PlaybackHoldReason.lookup, pause: true);
       expect(playback.pauseCalls, 1);
       holds.release(PlaybackHoldReason.lookup);
       expect(playback.resumeCalls, 1);
@@ -114,7 +114,7 @@ void main() {
     });
 
     test('resume: false 只销账、保持暂停（副屏被拔走）', () {
-      holds.acquire(PlaybackHoldReason.companionLookup);
+      holds.acquire(PlaybackHoldReason.companionLookup, pause: true);
       expect(
         holds.release(PlaybackHoldReason.companionLookup, resume: false),
         isFalse,
@@ -125,7 +125,7 @@ void main() {
     });
 
     test('媒体已自然播完：放手不把片子从头重播（BUG-4131）', () {
-      holds.acquire(PlaybackHoldReason.lookup);
+      holds.acquire(PlaybackHoldReason.lookup, pause: true);
       playback.atEnd = true;
       expect(holds.release(PlaybackHoldReason.lookup), isFalse);
       expect(playback.resumeCalls, 0);
@@ -135,8 +135,8 @@ void main() {
     test('暂停还没生效时再按一次：仍只欠一次续播', () {
       final _LaggyPlayback laggy = _LaggyPlayback();
       final PlaybackHoldSet set = PlaybackHoldSet(laggy);
-      set.acquire(PlaybackHoldReason.companionLookup);
-      set.acquire(PlaybackHoldReason.companionLookup);
+      set.acquire(PlaybackHoldReason.companionLookup, pause: true);
+      set.acquire(PlaybackHoldReason.companionLookup, pause: true);
       expect(laggy.pauseCalls, 2, reason: '还在播就再发一次暂停，幂等');
       set.release(PlaybackHoldReason.companionLookup);
       expect(laggy.resumeCalls, 1);
@@ -145,8 +145,8 @@ void main() {
 
   group('多个持有者：最后一个放手才续播', () {
     test('浮层关了、选词光标还在 → 不续播；退出光标才续', () {
-      holds.acquire(PlaybackHoldReason.caret);
-      holds.acquire(PlaybackHoldReason.lookup);
+      holds.acquire(PlaybackHoldReason.caret, pause: true);
+      holds.acquire(PlaybackHoldReason.lookup, pause: true);
       expect(holds.release(PlaybackHoldReason.lookup), isFalse);
       expect(playback.playing, isFalse);
       expect(holds.release(PlaybackHoldReason.caret), isTrue);
@@ -154,22 +154,22 @@ void main() {
     });
 
     test('页内浮层关了、副屏查词还开着 → 不续播；副屏关了才续', () {
-      holds.acquire(PlaybackHoldReason.companionLookup);
-      holds.acquire(PlaybackHoldReason.lookup);
+      holds.acquire(PlaybackHoldReason.companionLookup, pause: true);
+      holds.acquire(PlaybackHoldReason.lookup, pause: true);
       expect(holds.release(PlaybackHoldReason.lookup), isFalse);
       expect(holds.release(PlaybackHoldReason.companionLookup), isTrue);
     });
 
     test('副屏带着查词消失（resume: false）而页内浮层还在 → 浮层关时照常续播', () {
-      holds.acquire(PlaybackHoldReason.lookup);
-      holds.acquire(PlaybackHoldReason.companionLookup);
+      holds.acquire(PlaybackHoldReason.lookup, pause: true);
+      holds.acquire(PlaybackHoldReason.companionLookup, pause: true);
       holds.release(PlaybackHoldReason.companionLookup, resume: false);
       expect(holds.resumeOwed, isTrue, reason: '还有持有者时不销账');
       expect(holds.release(PlaybackHoldReason.lookup), isTrue);
     });
 
     test('查词按着时进后台再回来 → 不续播，关浮层才续（BUG-2544）', () {
-      holds.acquire(PlaybackHoldReason.lookup);
+      holds.acquire(PlaybackHoldReason.lookup, pause: true);
       // 进后台时已经停着：页面不 acquire(background)；回前台无条件 release。
       expect(holds.release(PlaybackHoldReason.background), isFalse);
       expect(playback.playing, isFalse);
@@ -177,7 +177,7 @@ void main() {
     });
 
     test('进后台停的、回前台续播；账不攒到下一次', () {
-      holds.acquire(PlaybackHoldReason.background);
+      holds.acquire(PlaybackHoldReason.background, pause: true);
       expect(holds.release(PlaybackHoldReason.background), isTrue);
       playback.setPlaying(false); // 用户自己暂停
       expect(holds.release(PlaybackHoldReason.background), isFalse);
@@ -185,9 +185,9 @@ void main() {
     });
 
     test('后来的持有者进来时又在播（用户中途播了）→ 再暂停、照样欠续播', () {
-      holds.acquire(PlaybackHoldReason.lookup);
+      holds.acquire(PlaybackHoldReason.lookup, pause: true);
       playback.setPlaying(true);
-      expect(holds.acquire(PlaybackHoldReason.lookup), isTrue);
+      expect(holds.acquire(PlaybackHoldReason.lookup, pause: true), isTrue);
       expect(playback.pauseCalls, 2);
       expect(holds.release(PlaybackHoldReason.lookup), isTrue);
     });
@@ -195,7 +195,7 @@ void main() {
 
   group('用户接管', () {
     test('surrender：持有者照旧按着，放手不再续播（制卡后不续播 / 外部恢复）', () {
-      holds.acquire(PlaybackHoldReason.lookup);
+      holds.acquire(PlaybackHoldReason.lookup, pause: true);
       holds.surrender();
       expect(holds.holds(PlaybackHoldReason.lookup), isTrue);
       expect(holds.resumeOwed, isFalse);
@@ -205,8 +205,8 @@ void main() {
     });
 
     test('clear：换了媒体，全部持有作废且不续播', () {
-      holds.acquire(PlaybackHoldReason.lookup);
-      holds.acquire(PlaybackHoldReason.caret);
+      holds.acquire(PlaybackHoldReason.lookup, pause: true);
+      holds.acquire(PlaybackHoldReason.caret, pause: true);
       holds.clear();
       expect(holds.isHeld, isFalse);
       expect(holds.release(PlaybackHoldReason.caret), isFalse);
@@ -219,7 +219,7 @@ void main() {
         playback: playback,
       );
       addTearDown(watched.dispose);
-      watched.acquire(PlaybackHoldReason.lookup);
+      watched.acquire(PlaybackHoldReason.lookup, pause: true);
       playback.setPlaying(true); // 用户在卡开着时自己按了播放
       playback.setPlaying(false); // 又自己按了暂停
       expect(watched.release(PlaybackHoldReason.lookup), isFalse);
@@ -233,9 +233,9 @@ void main() {
         playback: playback,
       );
       addTearDown(watched.dispose);
-      watched.acquire(PlaybackHoldReason.lookup);
+      watched.acquire(PlaybackHoldReason.lookup, pause: true);
       expect(watched.release(PlaybackHoldReason.lookup), isTrue);
-      watched.acquire(PlaybackHoldReason.lookup);
+      watched.acquire(PlaybackHoldReason.lookup, pause: true);
       expect(watched.resumeOwed, isTrue);
       expect(watched.release(PlaybackHoldReason.lookup), isTrue);
       expect(playback.resumeCalls, 2);
@@ -246,7 +246,7 @@ void main() {
         playback,
         playback: playback,
       );
-      watched.acquire(PlaybackHoldReason.lookup);
+      watched.acquire(PlaybackHoldReason.lookup, pause: true);
       watched.dispose();
       playback.setPlaying(true);
       expect(watched.resumeOwed, isTrue);
@@ -283,21 +283,21 @@ void main() {
         );
 
     test('close: card closes, music stays paused', () {
-      watched.acquire(PlaybackHoldReason.lookup);
+      watched.acquire(PlaybackHoldReason.lookup, pause: true);
       mineAccepted(AfterMiningPopupAction.close);
       expect(playback.resumeCalls, 0);
       expect(playback.playing, isFalse);
     });
 
     test('close and resume: card closes, music resumes', () {
-      watched.acquire(PlaybackHoldReason.lookup);
+      watched.acquire(PlaybackHoldReason.lookup, pause: true);
       mineAccepted(AfterMiningPopupAction.closeAndResume);
       expect(playback.resumeCalls, 1);
       expect(playback.playing, isTrue);
     });
 
     test('keep open: nothing happens, still held for lookup', () {
-      watched.acquire(PlaybackHoldReason.lookup);
+      watched.acquire(PlaybackHoldReason.lookup, pause: true);
       mineAccepted(AfterMiningPopupAction.keepOpen);
       expect(playback.resumeCalls, 0);
       expect(watched.resumeOwed, isTrue);
@@ -318,7 +318,7 @@ void main() {
     );
     final PlaybackHoldSet set = PlaybackHoldSet(target);
     expect(target.isAtNaturalEnd, isFalse);
-    set.acquire(PlaybackHoldReason.dialog);
+    set.acquire(PlaybackHoldReason.dialog, pause: true);
     set.release(PlaybackHoldReason.dialog);
     expect(paused, 1);
     expect(resumed, 1);
@@ -330,7 +330,7 @@ void main() {
       final PlaybackHoldSet holds = PlaybackHoldSet(p);
       holds.acquire(PlaybackHoldReason.lookup, pause: false);
       expect(p.playing, isTrue);
-      expect(holds.acquire(PlaybackHoldReason.dialog), isTrue);
+      expect(holds.acquire(PlaybackHoldReason.dialog, pause: true), isTrue);
       expect(p.playing, isFalse);
       expect(holds.release(PlaybackHoldReason.dialog), isTrue);
       expect(p.playing, isTrue, reason: '查词没要求过暂停，不该把播放扣住');
@@ -342,9 +342,9 @@ void main() {
       final _FakePlayback p = _FakePlayback()..playing = true;
       final PlaybackHoldSet holds = PlaybackHoldSet(p);
       holds.acquire(PlaybackHoldReason.lookup, pause: false);
-      holds.acquire(PlaybackHoldReason.lookup);
+      holds.acquire(PlaybackHoldReason.lookup, pause: true);
       expect(p.playing, isFalse);
-      holds.acquire(PlaybackHoldReason.dialog);
+      holds.acquire(PlaybackHoldReason.dialog, pause: true);
       expect(holds.release(PlaybackHoldReason.dialog), isFalse);
       expect(p.playing, isFalse, reason: '查词还按着');
       expect(holds.release(PlaybackHoldReason.lookup), isTrue);
@@ -353,9 +353,9 @@ void main() {
     test('已经按着的来源再以「不暂停」登记一次：仍算按着', () {
       final _FakePlayback p = _FakePlayback()..playing = true;
       final PlaybackHoldSet holds = PlaybackHoldSet(p);
-      holds.acquire(PlaybackHoldReason.lookup);
+      holds.acquire(PlaybackHoldReason.lookup, pause: true);
       holds.acquire(PlaybackHoldReason.lookup, pause: false);
-      holds.acquire(PlaybackHoldReason.background);
+      holds.acquire(PlaybackHoldReason.background, pause: true);
       expect(holds.release(PlaybackHoldReason.background), isFalse);
       expect(holds.release(PlaybackHoldReason.lookup), isTrue);
     });
@@ -365,7 +365,10 @@ void main() {
     test('本来停着时被按住（试听），翻屏要续播：记成欠的续播，放手时续上', () {
       final _FakePlayback p = _FakePlayback();
       final PlaybackHoldSet holds = PlaybackHoldSet(p);
-      expect(holds.acquire(PlaybackHoldReason.clipPreview), isFalse);
+      expect(
+        holds.acquire(PlaybackHoldReason.clipPreview, pause: true),
+        isFalse,
+      );
       expect(holds.resumeOwed, isFalse);
       expect(holds.deferResumeWhileHeld(), isTrue);
       expect(p.playing, isFalse, reason: '试听还按着，不压着它起播');
@@ -392,7 +395,7 @@ void main() {
     test('记下的续播之后用户接管（surrender）：放手不续', () {
       final _FakePlayback p = _FakePlayback();
       final PlaybackHoldSet holds = PlaybackHoldSet(p);
-      holds.acquire(PlaybackHoldReason.clipPreview);
+      holds.acquire(PlaybackHoldReason.clipPreview, pause: true);
       expect(holds.deferResumeWhileHeld(), isTrue);
       holds.surrender();
       expect(holds.release(PlaybackHoldReason.clipPreview), isFalse);
@@ -404,9 +407,12 @@ void main() {
     test('遥控查词暂停期间桌面又开了页内查词：遥控端关掉不把视频播起来', () {
       final _FakePlayback p = _FakePlayback()..playing = true;
       final PlaybackHoldSet holds = PlaybackHoldSet(p);
-      expect(holds.acquire(PlaybackHoldReason.remoteLookup), isTrue);
+      expect(
+        holds.acquire(PlaybackHoldReason.remoteLookup, pause: true),
+        isTrue,
+      );
       // 此时不在播，页内查词不欠账，但它按着。
-      expect(holds.acquire(PlaybackHoldReason.lookup), isFalse);
+      expect(holds.acquire(PlaybackHoldReason.lookup, pause: true), isFalse);
       expect(holds.release(PlaybackHoldReason.remoteLookup), isFalse);
       expect(p.playing, isFalse);
       expect(holds.release(PlaybackHoldReason.lookup), isTrue);
@@ -416,7 +422,7 @@ void main() {
     test('桌面上有人接管了播放：遥控端只销账（resume: false）', () {
       final _FakePlayback p = _FakePlayback()..playing = true;
       final PlaybackHoldSet holds = PlaybackHoldSet(p);
-      holds.acquire(PlaybackHoldReason.remoteLookup);
+      holds.acquire(PlaybackHoldReason.remoteLookup, pause: true);
       expect(
         holds.release(PlaybackHoldReason.remoteLookup, resume: false),
         isFalse,

@@ -84,17 +84,25 @@ void main() {
   group('video', () {
     final String src = maskComments(readVideoFushiSource());
 
-    test('popup, caret and companion share the pause entry', () {
+    test('popup and companion share the pause entry; the caret always '
+        'holds', () {
       final String lookupAt = methodBody(src, 'Future<int> _lookupAt(');
       expect(
         lookupAt.indexOf('_pauseForLookup(PlaybackHoldReason.lookup);'),
         greaterThan(lookupAt.indexOf('routeCompanionLookup(')),
       );
+      // The caret pauses whatever "Pause on lookup" says: subtitles moving on
+      // under it would lose its anchor (BUG-5824 keeps it out of the setting).
       final String caret = methodBody(
         src,
         'void _enterSubtitleCaret(VideoPlayerController controller) {',
       );
-      expect(caret, contains('_pauseForLookup(PlaybackHoldReason.caret);'));
+      expect(
+        caret,
+        contains(
+          '_playbackHolds.acquire(PlaybackHoldReason.caret, pause: true);',
+        ),
+      );
       final String opened = methodBody(src, 'void lookupOpened() {');
       expect(
         opened,

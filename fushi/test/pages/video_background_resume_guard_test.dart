@@ -180,7 +180,7 @@ void main() {
       );
       expect(
         pauseBody.contains(
-          '_playbackHolds.acquire(PlaybackHoldReason.background)',
+          '_playbackHolds.acquire(PlaybackHoldReason.background, pause: true)',
         ),
         isTrue,
         reason: '续播判据在 PlaybackHoldSet 里，页面只登记持有（BUG-2544）',

@@ -2445,7 +2445,7 @@ final class _CoordinatorMainPlayerHolds implements AudiobookMainPlayerHolds {
 
   @override
   bool acquire(AudiobookHoldReason reason) =>
-      _c._mainHolds.acquire(_reason(reason));
+      _c._mainHolds.acquire(_reason(reason), pause: true);
 
   @override
   bool release(AudiobookHoldReason reason, {bool resume = true}) =>
