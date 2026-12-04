@@ -53,6 +53,9 @@
 #                    that is dead: a coordinator that is alive drops a
 #                    checkout whose prepare failed within seconds, so that
 #                    lock has nobody behind it.
+#   lock.aside.<pid> a lock another run moved aside for a moment to judge
+#                    whether it may be taken over (try_lock): put back, or
+#                    replaced by the taker's.
 #   holder           `<pid> <start> <what> [<child pid> <child start>]`: the
 #                    script at work, written by the worker scripts of the
 #                    checked-out snapshot. <start> is the process's start
@@ -469,35 +472,79 @@ occupant() {
   fi
 }
 
-# Takes the lock over from $1 (its owner) for this run, saying so.
-take_over() {
-  local was=$1 why=$2
-  rm -rf "$state/lock" && mkdir "$state/lock" 2>/dev/null || return 1
-  echo "took the lock over from dist_test run ${was:-unknown}: $why"
-  return 0
+# Why the lock in directory $1 (the checkout's, moved aside) may be taken
+# over, on stdout; false when it may not.
+#   * no heartbeat for LOCK_STALE_MIN minutes;
+#   * its prepare died HOLDER_GRACE seconds ago (a coordinator that is alive
+#     drops a checkout whose prepare failed within seconds);
+#   * consented to (lock/handover) and nobody works on it: no holder alive,
+#     no heartbeat for HOLDER_GRACE seconds (each step refreshes it, so a
+#     batch between two of its steps is not taken from).
+takeable() {
+  local idle
+  idle=$(( $(now) - $(mtime "$1") ))
+  if [ "$idle" -gt $((LOCK_STALE_MIN * 60)) ]; then
+    echo "no heartbeat for ${LOCK_STALE_MIN} minutes"
+    return 0
+  fi
+  [ "$idle" -gt "$HOLDER_GRACE" ] || return 1
+  if holder && [ "$h_what" = prepare ] && [ -z "$h_alive" ]; then
+    echo "its prepare died ${idle}s ago"
+    return 0
+  fi
+  if [ -f "$1/handover" ] && ! { holder && [ -n "$h_alive" ]; }; then
+    echo "nobody worked on it for ${idle}s"
+    return 0
+  fi
+  return 1
+}
+
+# Puts the lock moved aside to $1 back -- unless another run made a lock in
+# its place meanwhile (a plain mkdir on the empty spot): that one stands,
+# and this one, moved into it by mv, goes.
+put_back() {
+  mv "$1" "$state/lock" 2>/dev/null
+  rm -rf "$state/lock/${1##*/}" "$1"
+}
+
+# Asides of takers that died between the move and the put back: their lock
+# is lost either way (its owner's next step is refused and takes it again).
+clear_asides() {
+  local a p
+  for a in "$state"/lock.aside.*; do
+    [ -d "$a" ] || continue
+    p=${a##*.}
+    kill -0 "$p" 2>/dev/null || rm -rf "$a"
+  done
 }
 
 try_lock() {
   mkdir "$state/lock" 2>/dev/null && return 0
   [ "$(owner)" = "$run" ] && return 0
-  local was idle
-  was=$(owner)
-  idle=$(( $(now) - $(mtime "$state/lock") ))
-  if [ -n "$(find "$state/lock" -maxdepth 0 -mmin +$LOCK_STALE_MIN 2>/dev/null)" ]; then
-    take_over "$was" "no heartbeat for ${LOCK_STALE_MIN} minutes" && return 0
+  # Every way to take a lock over wants HOLDER_GRACE seconds without a
+  # heartbeat (LOCK_STALE_MIN minutes when that is shorter): a lock in use
+  # is never moved, so its owner's steps never find it gone.
+  local need=$HOLDER_GRACE aside why was
+  [ "$need" -lt $((LOCK_STALE_MIN * 60)) ] || need=$((LOCK_STALE_MIN * 60))
+  [ $(( $(now) - $(mtime "$state/lock") )) -gt "$need" ] || return 1
+  # Judged on the lock moved aside, not in place (2026-12-04, review of
+  # #4872): between a look at the lock and a takeover its owner may start a
+  # step, which writes the holder first and checks the lock after
+  # (worker_proc.sh wp_claim). Moved, the lock is gone for any step starting
+  # now, and a step that started before is seen -- as its holder, or as the
+  # heartbeat its owner check gave. Two takers: only one moves it. The move
+  # keeps the directory's mtime (rename(2) changes only its ctime).
+  aside="$state/lock.aside.$$"
+  mv "$state/lock" "$aside" 2>/dev/null || return 1
+  if ! why=$(takeable "$aside"); then
+    put_back "$aside"
+    return 1
   fi
-  if holder && [ "$h_what" = prepare ] && [ -z "$h_alive" ] &&
-     [ "$idle" -gt "$HOLDER_GRACE" ]; then
-    take_over "$was" "its prepare died ${idle}s ago" && return 0
-  fi
-  # Consented to (lock/handover) and nobody works on it: no holder alive,
-  # no step for HOLDER_GRACE seconds (each step refreshes the heartbeat,
-  # so a batch between two of its steps is not taken from).
-  if [ -f "$state/lock/handover" ] && [ "$idle" -gt "$HOLDER_GRACE" ] &&
-     ! { holder && [ -n "$h_alive" ]; }; then
-    take_over "$was" "nobody worked on it for ${idle}s" && return 0
-  fi
-  return 1
+  was=$(cat "$aside/owner" 2>/dev/null)
+  rm -rf "$aside"
+  mkdir "$state/lock" 2>/dev/null || return 1
+  echo "took the lock over from dist_test run ${was:-unknown}: $why"
+  return 0
 }
 
 # Ends what still works on the checkout: the installed worker_kill.sh
@@ -536,6 +583,7 @@ cmd_take() {
     esac
   done
   sweep_orphans
+  clear_asides
   if [ "$(owner)" = "$run" ] && [ -d "$state/lock" ]; then
     # Its own lock asked for again: a refresh (or a lost answer), or a
     # reclaim, whose leftovers go before the lock is handed back.

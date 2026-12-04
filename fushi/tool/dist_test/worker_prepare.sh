@@ -1,14 +1,22 @@
 #!/usr/bin/env bash
-# dist_test worker: get this checkout ready for `flutter test --no-pub`.
-# Called by tool/dist_test.dart over ssh right after it checked out the run's
-# snapshot (docs/specs/2026-10-24-distributed-unit-tests.md §2). Each step is
-# keyed by a content hash under .git/fushi-dist/ and skipped when unchanged.
+# dist_test worker: check the run's snapshot out and get the checkout ready
+# for `flutter test --no-pub`.
+#   worker_prepare.sh <commit>     (DIST_TENURE: the run the lock is for)
+#   worker_prepare.sh --missing
+# Run over ssh by the scheduler (sched_remote_ssh.dart) or the shim's
+# `prepare` (docs/specs/2026-10-24-distributed-unit-tests.md §2). Each step
+# after the checkout is keyed by a content hash under .git/fushi-dist/ and
+# skipped when unchanged.
 #
-# The whole script runs under worker_watch.sh (it starts itself there): tied
-# to the ssh session that asked for it, killed with its process group once a
-# phase makes no progress for its stall limit or runs past its ceiling, and
-# the checkout lock gets its heartbeat only while there is progress. Every
-# phase below names itself and its limits with `phase`.
+# The whole script runs under worker_watch.sh (it starts itself there), the
+# checkout first among its phases: tied to the ssh session that asked for
+# it, killed with its process group once a phase makes no progress for its
+# stall limit or runs past its ceiling, and the checkout lock gets its
+# heartbeat only while there is progress. The watch is the checkout's holder
+# from its first command on, so a lock taken with handover never goes to
+# another run while the work tree changes (2026-12-04, review of #4872: the
+# checkout ran before the watch, with nothing alive on record for up to 15
+# minutes). Every phase below names itself and its limits with `phase`.
 set -euo pipefail
 # The worker scripts' directory (installed: ~/.fushi-worker, the official
 # develop's copies, worker_files.txt; in a checkout: fushi/tool/dist_test) and
@@ -41,11 +49,15 @@ cd "${DIST_CHECKOUT:-$WD/../../..}" || { echo "error: no checkout ${DIST_CHECKOU
 DIST_CHECKOUT=$(pwd)
 export DIST_CHECKOUT
 
+commit=${1:-}
+grep -Eq '^[0-9a-f]{40}$' <<< "$commit" ||
+  { echo "error: usage: worker_prepare.sh <commit> (got '$commit')" >&2; exit 2; }
+
 state=.git/fushi-dist
 mkdir -p "$state"
 if [ -z "${DIST_WATCH_PHASE:-}" ]; then
   exec bash "$WD/worker_watch.sh" "$state" prepare \
-    bash "$WD/worker_prepare.sh"
+    bash "$WD/worker_prepare.sh" "$commit"
 fi
 
 # phase <name> <stall seconds> <ceiling seconds>: what comes next, how long
@@ -55,6 +67,16 @@ phase() {
   mv -f "$DIST_WATCH_PHASE.new" "$DIST_WATCH_PHASE"
   echo "==> $1"
 }
+
+# The snapshot onto the work tree. Its failure is no failure of the
+# snapshot's dependencies: exit 2, as a refused step. DIST_CHECKOUT_MAX: the
+# ceiling (900 s) for an owner whose disk is slow.
+phase checkout 300 "${DIST_CHECKOUT_MAX:-900}"
+if ! { git checkout -q --detach --force "$commit" &&
+       git clean -qfd -e 'native/*/prebuilt/' -e 'native/*/target/'; }; then
+  echo "error: checkout $commit failed" >&2
+  exit 2
+fi
 
 # `flutter --version` downloads the Dart SDK / engine artifacts of a freshly
 # switched SDK: a network step like pub get.

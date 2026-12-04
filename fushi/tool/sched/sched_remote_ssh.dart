@@ -85,7 +85,6 @@ import 'sched_worker_config.dart'
         distWorkerSaidStalled,
         kDistAliveMarker,
         kDistBaseRef,
-        kDistCheckoutCeiling,
         kDistPrepareCeiling,
         kDistPrepareStall,
         kDistPushStall,
@@ -948,8 +947,12 @@ class SshSchedRemote implements SchedRemote {
   }
 
   /// The trusted worker's installed copy of worker script [script] run in
-  /// the slot's checkout (cwd), as shell words.
+  /// the slot's checkout (cwd), as shell words. DIST_TENURE: the run the
+  /// step is for -- the script checks the lock against it once it is the
+  /// checkout's holder (worker_proc.sh wp_claim), since the lock may change
+  /// hands between the owner check and then.
   String _trustedScript(_Slot s, String script) =>
+      '${s.tenure == null ? '' : 'DIST_TENURE=${s.tenure} '}'
       'DIST_CHECKOUT="\$HOME"/${shellQuote(_workdir(s))} '
       'bash ${schedTrustedScriptsDir(s.scripts!)}/$script';
 
@@ -1214,7 +1217,13 @@ class SshSchedRemote implements SchedRemote {
     );
   }
 
-  /// Checks [commit] out on the slot and runs worker_prepare.sh.
+  /// Checks [commit] out on the slot and gets it ready: one step,
+  /// worker_prepare.sh <commit>, whose first phase is the checkout -- under
+  /// worker_watch.sh, the checkout's holder from its first command on, so a
+  /// lock taken with handover never goes to another run while the work tree
+  /// changes. (2026-12-04, review of #4872: the trusted checkout was a step
+  /// of its own with nobody on record as its holder for up to 15 minutes,
+  /// and the prepare after it had no owner check.)
   Future<void> _onto(
     _Slot s,
     String commit,
@@ -1227,22 +1236,10 @@ class SshSchedRemote implements SchedRemote {
     if (_shim) {
       await _prepareStep(
         s,
-        'prepare',
         _shimStep(s, 'prepare', <String>['${s.index + 1}', commit]),
         log,
-        dependencies: true,
       );
     } else {
-      await _prepareStep(
-        s,
-        'checkout',
-        '${_prefix(s)}${_ownerCheck(s.tenure!)}'
-            'git checkout -q --detach --force $commit && '
-            "git clean -qfd -e 'native/*/prebuilt/' -e 'native/*/target/'",
-        log,
-        dependencies: false,
-        ceiling: kDistCheckoutCeiling,
-      );
       final String env = <String>[
         _envWords(config.prepareEnv),
         // Secondary slots copy matching native libraries from the first.
@@ -1251,11 +1248,10 @@ class SshSchedRemote implements SchedRemote {
       ].where((String w) => w.isNotEmpty).join(' ');
       await _prepareStep(
         s,
-        'prepare',
-        '${_prefix(s)}${env.isEmpty ? '' : 'env $env '}'
-            '${_trustedScript(s, 'worker_prepare.sh')}',
+        '${_prefix(s)}${_ownerCheck(s.tenure!)}'
+        '${env.isEmpty ? '' : 'env $env '}'
+        '${_trustedScript(s, 'worker_prepare.sh')} $commit',
         log,
-        dependencies: true,
       );
     }
     s
@@ -1263,26 +1259,25 @@ class SshSchedRemote implements SchedRemote {
       ..confirmed = _clock();
   }
 
-  /// One prepare-side step. [dependencies]: a plain failure is the
+  /// The prepare (checkout included) on [s]. A plain failure is the
   /// snapshot's dependencies failing to prepare here
-  /// ([SchedRemoteFailureKind.prepare]); otherwise it is
+  /// ([SchedRemoteFailureKind.prepare]); a refused one, exit 2 -- the
+  /// checkout failed, the lock is not the run's -- is
   /// [SchedRemoteFailureKind.other].
   Future<void> _prepareStep(
     _Slot s,
-    String step,
     String remote,
-    void Function(String line) log, {
-    required bool dependencies,
-    Duration ceiling = kDistPrepareCeiling,
-  }) async {
+    void Function(String line) log,
+  ) async {
+    const String step = 'prepare';
     final Stopwatch watch = Stopwatch()..start();
     final ({ProcessResult result, bool stalled, bool overran}) done;
     try {
       done = await _ssh(
         remote,
-        stallAfter: dependencies ? kDistPrepareStall : null,
-        onceStreaming: dependencies,
-        ceiling: ceiling,
+        stallAfter: kDistPrepareStall,
+        onceStreaming: true,
+        ceiling: kDistPrepareCeiling,
       );
     } on Object catch (e) {
       throw SchedRemoteFailure(
@@ -1311,7 +1306,7 @@ class SshSchedRemote implements SchedRemote {
     if (err.contains(kSchedLockLostMarker)) throw _LockLost(tail);
     if (distWorkerSaidStalled(r.exitCode, err) ||
         r.exitCode == kDistWorkerStalledExit) {
-      // worker_watch.sh / quiet_step gave the lock up.
+      // worker_watch.sh gave the lock up.
       s.lost();
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.other,
@@ -1335,7 +1330,7 @@ class SshSchedRemote implements SchedRemote {
         '$where: this machine refuses it: $machine',
       );
     }
-    if (dependencies && code != kDistShimRefused) {
+    if (code != kDistShimRefused) {
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.prepare,
         '$where failed (exit ${r.exitCode}): $tail',

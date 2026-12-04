@@ -1440,6 +1440,25 @@ void main() {
       expect(r1.probes, 1);
     });
 
+    // Review of #4872: generation 31 sends every shim step as `as
+    // <tenure>`; a daemon of 30 or before sends them bare, which a shim
+    // takes on any owner's lock. Sharing a slot record (and so a tenure)
+    // with one would undo that, so 31 keeps its records in a directory of
+    // its own -- this pins the pair, so the directory never goes back to
+    // remote-slots by accident.
+    test(
+      'generation 31 on keeps the remote slot records in remote-slots-2 '
+      'of the heavy directory, apart from the records of 30 and before',
+      () async {
+        final SchedDaemon d = await startDaemon();
+        expect(kSchedGeneration, greaterThanOrEqualTo(31));
+        expect(
+          d.remoteClaims.dir.path.replaceAll(r'\', '/'),
+          '${tmp.path.replaceAll(r'\', '/')}/remote-slots-2',
+        );
+      },
+    );
+
     test('placeable names the other machines that could run each work at '
         'all, by what the machine measured: a scope ended past a node\'s '
         'budget is not placeable there, one never measured is', () async {

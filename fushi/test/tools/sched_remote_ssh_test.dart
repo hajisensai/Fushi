@@ -1322,14 +1322,20 @@ void main() {
       );
       expect(take.stdin, _slotScript);
       expect(t.pushes.single.args, contains('me@mac:fushi-dist/work-2'));
-      final _Call checkout = t.calls.firstWhere(
-        (_Call c) => !c.isGit && c.step.contains('git checkout'),
+      // Review of #4872: the checkout is the prepare's first phase (under
+      // worker_watch.sh, the checkout's holder from its first command on),
+      // never a step of its own; the prepare checks the lock is the
+      // tenure's, and names the tenure for the script to check it again.
+      expect(
+        t.calls.where((_Call c) => !c.isGit && c.step.contains('checkout -q')),
+        isEmpty,
       );
-      expect(checkout.step, contains('lock/owner'));
-      expect(checkout.step, contains(tenure));
       final _Call prepare = t.calls.firstWhere(
         (_Call c) => !c.isGit && c.step.contains('worker_prepare.sh'),
       );
+      expect(prepare.step, contains('lock/owner 2>/dev/null)" != $tenure ]'));
+      expect(prepare.step, contains('DIST_TENURE=$tenure '));
+      expect(prepare.step, endsWith('worker_prepare.sh $_a'));
       expect(prepare.step, contains("HTTPS_PROXY='http://p:1'"));
       expect(prepare.step, contains('bash $scripts/worker_prepare.sh'));
       expect(prepare.step, contains('DIST_CHECKOUT="\$HOME"/'));
@@ -1346,6 +1352,7 @@ void main() {
       );
       expect(t.calls.last.step, contains('bash $scripts/worker_run.sh itest'));
       expect(t.calls.last.step, contains(tenure));
+      expect(t.calls.last.step, contains('DIST_TENURE=$tenure '));
 
       // The ceiling goes to the worker; what its work took comes back and
       // is not output of the step.
@@ -1381,7 +1388,7 @@ void main() {
         t.calls.last.step,
         contains(
           'DIST_MEM_CAP_MB=13928 DIST_MEM_NEED_MB=9984 '
-          'DIST_MEM_FLOOR_MB=2048 DIST_CHECKOUT=',
+          'DIST_MEM_FLOOR_MB=2048 DIST_TENURE=$tenure DIST_CHECKOUT=',
         ),
       );
       expect(capped.peakMb, 14100);

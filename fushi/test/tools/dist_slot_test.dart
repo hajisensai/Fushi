@@ -103,6 +103,12 @@ void main() {
   String owner() =>
       File('$checkout/.git/fushi-dist/lock/owner').readAsStringSync().trim();
   bool locked() => Directory('$checkout/.git/fushi-dist/lock').existsSync();
+  List<String> asides() => <String>[
+    for (final FileSystemEntity e in Directory(
+      '$checkout/.git/fushi-dist',
+    ).listSync())
+      if (e.path.contains('lock.aside')) e.path,
+  ];
 
   test('exes: a capability counts when one of its programs is on PATH; '
       'arguments are checked', () {
@@ -269,6 +275,39 @@ void main() {
     expect('${r.stdout}', contains('rc=75'), reason: '${r.stderr}');
     expect('${r.stderr}', contains('in use by dist_test run $_runA'));
     expect(owner(), _runA);
+    // Judged moved aside (review of #4872), and put back as it was: its
+    // consent, its heartbeat, nothing left beside it.
+    expect(
+      File('$checkout/.git/fushi-dist/lock/handover').existsSync(),
+      isTrue,
+    );
+    expect(
+      DateTime.now().millisecondsSinceEpoch - heartbeat(),
+      greaterThan(500 * 1000),
+      reason: 'the move keeps the heartbeat it had',
+    );
+    expect(asides(), isEmpty);
+  });
+
+  // Review of #4872: a takeover looked at the lock, then removed it and made
+  // its own; two runs doing so at once could both end up "owning" it.
+  test('runs that take an idle lock over at once: exactly one gets it', () {
+    expect(take(_runA, <String>['handover']).exitCode, 0);
+    idle(600);
+    final ProcessResult r = Process.runSync(bash, <String>[
+      '-c',
+      'for i in 1 2 3 4 5 6; do '
+          'bash "$_absSlot" take "$checkout" 20261115-12010\$i-cccc 0 '
+          '> "$checkout/.git/take.\$i" 2>&1 & done; wait; '
+          'cat "$checkout"/.git/take.*',
+    ], environment: slotEnv(<String, String>{'DIST_HOLDER_GRACE': '60'}));
+    final List<String> won = '${r.stdout}'
+        .split('\n')
+        .where((String l) => l.startsWith('took the lock over'))
+        .toList();
+    expect(won, hasLength(1), reason: '${r.stdout}');
+    expect(owner(), startsWith('20261115-12010'));
+    expect(asides(), isEmpty);
   });
 
   test('another run is turned down busy at once, whatever wait it asks', () {
