@@ -3,6 +3,7 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_server/src/commands/audiobook_commands.dart';
 import 'package:fushi_server/src/commands/import_commands.dart';
@@ -88,6 +89,50 @@ void main() {
     try {
       final AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
       expect(row, isNotNull);
+    } finally {
+      await db.close();
+    }
+  });
+
+  test('独立字幕书由字幕生成的正文：拒绝对齐（退出码 1），不给同一个书架条目再造身份', () async {
+    final String bookKey = await importBook();
+    final FushiDatabase seed = h.openDb();
+    try {
+      // 这本 EPUB 是独立字幕书 cue 生成的正文（BUG-4197）：字幕书行的 book_key 指向它，
+      // 正文名下没有 bk: 身份。
+      await SrtBookRepository(seed).save(
+        SrtBook()
+          ..uid = 'srt_standalone'
+          ..title = 'Neko'
+          ..srtPath = '/src/neko.srt'
+          ..importedAt = 1
+          ..bookKey = bookKey,
+      );
+    } finally {
+      await seed.close();
+    }
+    final Directory dir = audioDir(<String, String>{
+      '01.mp3': 'fake audio',
+      'book.srt': srt,
+    });
+    final int code = await h.run(module, <String>[
+      'audiobook',
+      'align',
+      bookKey,
+      '--audio',
+      dir.path,
+    ]);
+    expect(code, 1, reason: '${h.err}');
+    expect('${h.err}', contains('srt_standalone'));
+    final FushiDatabase db = h.openDb();
+    try {
+      expect(await db.getAudiobookByBookKey(bookKey), isNull);
+      expect(
+        (await AudiobookRepository(
+          db,
+        ).standaloneSrtForGeneratedBody(bookKey))?.uid,
+        'srt_standalone',
+      );
     } finally {
       await db.close();
     }

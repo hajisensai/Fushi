@@ -8,10 +8,15 @@
 /// 1. 生产 Dart 代码里「拿两个戳比大小」只出现在 `position_lww.dart`，以及下面登记过
 ///    理由的其他 LWW。戳按字段名认：`updatedAtMs`（含 `localUpdatedAtMs` 这类前缀）、
 ///    `positionAt`、带戳值类型的 `.at`——只认 `updatedAtMs` 会漏掉换了字段名的断点戳
-///    比较（`VideoProgressStore.mergeFrom` 曾用 `positionAt` 另比一次，第 4 轮复审）；
-/// 2. SQL 里对进度表 `position_at` 列的比较只在备份合并引擎（批量合并只能用 SQL 写，
-///    它是这份规则唯一的 SQL 镜像，行为由 `backup_merge_video_progress_test.dart` 的
-///    「平局取较大位置」钉住）；
+///    比较（`VideoProgressStore.mergeFrom` 曾用 `positionAt` 另比一次，第 4 轮复审）。
+///    「比大小」认全等价写法（第 5 轮复审）：中缀 `<` / `>` / `<=` / `>=`、
+///    `a.updatedAtMs.compareTo(b.updatedAtMs)`、`max` / `min` / `math.max` /
+///    `Comparable.compare` 取两个戳。`==` / `!=` 不算：判「是不是同一个戳」不决定胜者；
+/// 2. SQL 里直接引用进度表 `position_at` 列（`<表>_progress.position_at`，不论 SELECT、
+///    SET 还是比较）只在备份合并引擎：运行期读写一律经 store，按列名直接摸断点戳的 SQL 只有
+///    批量合并这一份（它是这份规则唯一的 SQL 镜像，行为由
+///    `backup_merge_video_progress_test.dart` 的「平局取较大位置」钉住）。匹配面故意比
+///    「比较」宽：SQL 里的比较还能写成 `MAX(...)`、`CASE`、子查询，逐种认不全；
 /// 3. 视频进度的唯一读写口经委托取这份规则，续播页不再自带判定。
 library;
 
@@ -34,6 +39,10 @@ _allowed = <String, ({int count, String why})>{
   'lib/src/sync/interconnect_book_progress_sync.dart': (
     count: 1,
     why: '书籍进度三方判定（双维位置）',
+  ),
+  'lib/src/media/kavita/kavita_manga_sync.dart': (
+    count: 1,
+    why: 'Kavita 同步记账超上限时按记账时刻淘汰最旧的条目（排序），不是断点的合并',
   ),
   'lib/src/media/video/video_library_overview.dart': (
     count: 1,
@@ -70,13 +79,23 @@ const Map<String, ({int count, String why})> _allowedSql =
 
 const String _canonical = '../packages/fushi_engine/lib/sync/position_lww.dart';
 
+/// 一个断点戳操作数（见库文档第 1 条）。
+const String _stamp = r'[\w.]*(?:updatedAtMs|positionAt|\.at)\b';
+
+/// 两个戳比大小的全部等价写法（见库文档第 1 条）。
 final RegExp _stampCompare = RegExp(
-  r'(?:updatedAtMs|positionAt|\.at)\s*[<>]=?\s*[\w.]*'
-  r'(?:updatedAtMs|positionAt|\.at)\b',
+  <String>[
+    // 中缀：`a.updatedAtMs > b.updatedAtMs`、`<=` …
+    '$_stamp\\s*[<>]=?\\s*$_stamp',
+    // `a.updatedAtMs.compareTo(b.updatedAtMs)`
+    '$_stamp\\s*\\.compareTo\\(\\s*$_stamp',
+    // `max(a.positionAt, b.positionAt)` / `math.min(…)` / `Comparable.compare(…)`
+    '\\b(?:max|min|compare)\\s*\\(\\s*$_stamp\\s*,\\s*$_stamp',
+  ].join('|'),
   caseSensitive: false,
 );
 
-/// SQL 里限定到进度表的 `position_at` 列（比较的目标侧必是限定了表名的列）。
+/// SQL 里直接引用进度表的 `position_at` 列（限定了表名的列引用，不论出现在哪个子句）。
 final RegExp _sqlStampColumn = RegExp(r'\b\w+_progress\.position_at\b');
 
 Iterable<File> _dartSources(String root) => Directory(root)
@@ -128,12 +147,12 @@ void main() {
     );
   });
 
-  test('SQL 里的进度表断点戳比较只在备份合并引擎', () {
+  test('SQL 直接引用进度表 position_at 列只在备份合并引擎', () {
     expect(
       _countIn(_sqlStampColumn),
       _counts(_allowedSql),
       reason:
-          '新出现了 SQL 里的 *_progress.position_at 比较：运行期一律经 '
+          '新出现了直接引用 *_progress.position_at 列的 SQL：运行期一律经 '
           'VideoProgressStore / AudiobookStateStore 走 resolvePositionLww；'
           '确属批量合并的 SQL 镜像就登记进 _allowedSql 并补行为测试',
     );

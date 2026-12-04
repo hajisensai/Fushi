@@ -13,6 +13,27 @@ import 'audiobook_storage.dart';
 import 'srt_book_model.dart';
 import 'srt_book_repository.dart';
 
+/// 往独立字幕书由 cue 生成的正文（BUG-4197）上挂有声书：那本正文是字幕书本身，不是能另配
+/// 有声书的正文书，挂上去会给同一个书架条目再造一个 `bk:` 身份，之后
+/// [AudiobookRepository.resolveReaderBook] 先返回 `bk:`、字幕书在阅读器里被遮住。
+/// [AudiobookRepository.requireBodyBook] 抛出，各入口按自己的面换算回 [srtBook] 或拒绝。
+final class AudiobookOnGeneratedBodyException implements Exception {
+  /// 见字段。
+  const AudiobookOnGeneratedBodyException(this.bookKey, this.srtBook);
+
+  /// 被当成正文书的生成正文。
+  final String bookKey;
+
+  /// 它所属的独立字幕书。
+  final SrtBook srtBook;
+
+  @override
+  String toString() =>
+      'AudiobookOnGeneratedBodyException: $bookKey is the text generated from '
+      'the subtitle-only book ${srtBook.uid}; it cannot get its own audiobook. '
+      'Replace the subtitle or audio on that subtitle book instead.';
+}
+
 class AudiobookRepository {
   const AudiobookRepository(this._db);
 
@@ -77,6 +98,17 @@ class AudiobookRepository {
       StandaloneSrtTextBinding() => record!.srtBook,
       BookTextBinding() || null => null,
     };
+  }
+
+  /// 往 [bookKey] 上挂音频 / 对齐 / 渲染之前的判据：它是独立字幕书的生成正文
+  /// （[standaloneSrtForGeneratedBody] 非 null）时抛 [AudiobookOnGeneratedBodyException]。
+  ///
+  /// 建 `audiobooks` 行的仓库入口 [ensureAudiobook]（换音频 / 换字幕 / 回写健康度都先经它）
+  /// 第一步就调它，上层入口绕不开；耗时的入口（对齐、换音频的复制、TTS 渲染）另在动手前
+  /// 先调一次，不白跑一遍再在落库时被拒。
+  Future<void> requireBodyBook(String bookKey) async {
+    final SrtBook? srt = await standaloneSrtForGeneratedBody(bookKey);
+    if (srt != null) throw AudiobookOnGeneratedBodyException(bookKey, srt);
   }
 
   /// 正文书 [bookKey] 名下的**全部**有声书（EPUB / 漫画有声书在前，其次正文指向它的独立
@@ -200,8 +232,11 @@ class AudiobookRepository {
   // 而是**不给整行入口**：调用方只能说「换音频」「换字幕」「回写 health」，
   // 每个动作只写自己那几列，想清空别的列都无从下手。
 
-  /// 保证 [bookKey] 有一行；已存在则原样不动。附加音频/字幕前先调它。
+  /// 保证 [bookKey] 有一行；已存在则原样不动。附加音频/字幕前先调它。[bookKey] 是独立
+  /// 字幕书的生成正文时抛 [AudiobookOnGeneratedBodyException]（[requireBodyBook]）：这是
+  /// app 侧建 `audiobooks` 行的唯一入口（守卫 `audiobook_identity_single_lookup_guard_test`）。
   Future<void> ensureAudiobook(String bookKey) async {
+    await requireBodyBook(bookKey);
     await _db.ensureAudiobookRow(bookKey);
     // 删除传播：重新导入同 bookKey 的有声书 → 清其 sync 删除墓碑，防「删了又加、
     // 墓碑还在」误判（范式仿书/视频的插入清墓碑）。

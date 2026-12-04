@@ -1180,6 +1180,7 @@
   "audiobook_studio_failure_book_missing": "책 파일을 열 수 없습니다",
   "audiobook_studio_failure_cache_busy": "일부 문장이 재생 중이어서 다시 생성할 수 없습니다",
   "audiobook_studio_failure_encode_failed": "오디오 인코딩 실패",
+  "audiobook_studio_failure_generated_body": "This book's text was generated from a subtitle-only book, so it can't get its own audiobook",
   "audiobook_studio_failure_internal": "예기치 않은 오류",
   "audiobook_studio_failure_rate_limited_paused": "일시정지됨: 온라인 서비스가 속도를 제한하고 있습니다. 나중에 다시 시도하면 멈춘 곳부터 계속합니다.",
   "audiobook_studio_failure_verify_failed": "음성 인식 실패",

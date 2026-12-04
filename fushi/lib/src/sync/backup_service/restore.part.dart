@@ -280,8 +280,15 @@ class BackupRestoreService {
   }
 
   /// Streams the backup's main-DB blob (entry [dbEntryName]; the small metadata
-  /// DB — media lives in separate zip entries) to a temp file and returns its
-  /// `video_books` and `audiobooks` row counts, or null on any failure.
+  /// DB — media lives in separate zip entries) to a temp file and returns the
+  /// current row counts of every row-counted category
+  /// ([BackupMeta.rowCountedCategories]: videos, audiobooks, games, progress,
+  /// statistics, music, SRS notes), or null on any failure. Used by
+  /// [summarizeBackupFile] to offer the import toggles for backups whose
+  /// manifest counts are missing or were counted under an older category rule
+  /// ([BackupMeta.currentRuleRowCount]; BUG-779 / BUG-781). Reuses the
+  /// isolate-backed [_extractEntriesStreaming] so a large metadata DB never
+  /// materializes on the UI isolate.
   ///
   /// 数之前先用 [hostContext]（与覆盖 / 合并导入打开包内库同一个入口）把临时副本迁到当前
   /// schema：计数用的是本版规则表的表名（[backupTablesFollowing]），覆盖导入剥离的也是迁移
@@ -289,12 +296,6 @@ class BackupRestoreService {
   /// `audiobook_pos_*` / `tts_resume_*` 偏好键 → `audiobook_progress` / `tts_resume_points`，
   /// `*_coverage_*` → `media_play_coverage`），会把只有这些数据的包判成「没有进度 / 统计」。
   /// 迁移失败（如第 3 批段未齐时的 `Batch3IncompleteError`）返回 null，调用方按未知处理。
-  /// Used by
-  /// [summarizeBackupFile] to offer the video / audiobooks import toggles for
-  /// OLD backups that predate [BackupMeta.videoBookCount] /
-  /// [BackupMeta.audiobookCount] (BUG-779 / BUG-781). Reuses the isolate-backed
-  /// [_extractEntriesStreaming] so a large metadata DB never materializes on
-  /// the UI isolate.
   static Future<_ContentRowCounts?> _peekContentRowCounts(
     String zipPath,
     String dbEntryName, {
@@ -373,7 +374,6 @@ class BackupRestoreService {
     }
   }
 
-  /// `SELECT COUNT(*)` of [table] on an open read-only sqlite [db], or 0 when the
   /// 从 [dbDirectory] 的库里删掉「音乐」类别的用户数据表（子表在前）。
   static Future<void> _stripMusicUserData(String dbDirectory) async {
     final FushiDatabase db = FushiDatabase(
@@ -391,6 +391,7 @@ class BackupRestoreService {
     }
   }
 
+  /// `SELECT COUNT(*)` of [table] on an open read-only sqlite [db], or 0 when the
   /// table is absent (older-schema backup blob). [where] 可选的行过滤条件。
   static int _countTableIfPresent(
     sqlite.Database db,
