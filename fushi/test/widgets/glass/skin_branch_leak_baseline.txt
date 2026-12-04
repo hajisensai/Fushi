@@ -93,7 +93,7 @@ lib/src/pages/implementations/ai_provider_settings_section.dart: 5
 lib/src/pages/implementations/ai_video_acquisition_page.dart: 2
 lib/src/pages/implementations/ai_web_knowledge_sites_section.dart: 1
 lib/src/pages/implementations/airing_calendar_page.dart: 2
-lib/src/pages/implementations/anime_download_dialog.dart: 3
+lib/src/pages/implementations/anime_download_dialog.dart: 2
 lib/src/pages/implementations/book_drag_target.dart: 1
 lib/src/pages/implementations/book_import_page.dart: 1
 lib/src/pages/implementations/browse_page.dart: 2

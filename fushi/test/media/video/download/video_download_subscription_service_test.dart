@@ -1060,7 +1060,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('video/mushoku-iii-s03e02'),
           title: const Value<String>('Mushoku Tensei III - S03E02'),
-          videoPath: const Value<String>(r'D:\Videos\Mushoku.S03E02.mkv'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(r'D:\Videos\Mushoku.S03E02.mkv'),
+          ),
           sourceId: Value<int?>(sourceId),
         ),
       );

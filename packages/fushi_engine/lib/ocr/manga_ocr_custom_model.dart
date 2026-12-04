@@ -32,7 +32,6 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_core/sha256_digest.dart';
@@ -54,6 +53,7 @@ import 'package:fushi_engine/ocr/ppocr_line_recognizer.dart'
         kPpRecHeight,
         kPpRecMinWidth,
         parseCharacterDict;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// Metadata file name inside the slot folder.
 const String kCustomMangaOcrInfoFileName = 'custom_model.json';
@@ -417,7 +417,7 @@ Future<List<int>> probeCustomMangaOcrRecognizer(String modelPath) async {
   }
   final OcrIsolateBootstrap? bootstrap = ocrIsolateBootstrap;
   final Object? bootstrapArg = ocrIsolateBootstrapArg;
-  final _ProbeOutcome outcome = await Isolate.run<_ProbeOutcome>(
+  final _ProbeOutcome outcome = await runIsolateWithRoots<_ProbeOutcome>(
     () => _probeInIsolate(modelPath, builder, bootstrap, bootstrapArg),
     debugName: 'manga_ocr_custom_model_probe',
   );

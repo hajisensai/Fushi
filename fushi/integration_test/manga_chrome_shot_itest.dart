@@ -66,7 +66,7 @@ void main() {
         bookKey: bookKey,
         title: 'ゆるキャン△ 第1巻',
         epubPath: 'manga.json',
-        extractDir: bookDir.path,
+        extractDir: rootRegistry.toStored(bookDir.path),
         chapterCount: 2,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,

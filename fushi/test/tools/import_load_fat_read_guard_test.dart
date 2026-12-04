@@ -14,7 +14,8 @@ import '../helpers/source_guard.dart';
 ///
 /// 书架列书曾对每本各查一次阅读位置（`findByBookUid`，Drift 单连接串行，
 /// `Future.wait` 重叠不了 SQL），现在一次 `findAllByBookUid()` 取完；有声书健康度
-/// 同理走 `resolveAllHealth`。源码级守卫是这些私有方法的最强可落地层。
+/// 就在已读出的 `audiobooks` 行上（v183 `i2/state` 起偏好里不再有健康度覆盖），
+/// 不另查。源码级守卫是这些私有方法的最强可落地层。
 void main() {
   String read(String rel) => File(rel).readAsStringSync();
 
@@ -130,18 +131,21 @@ void main() {
       );
     });
 
-    test('audiobook health is resolved in one prefix query', () {
+    test('audiobook health comes from the already-loaded rows', () {
       final String src = read(
         'lib/src/pages/implementations/reader_fushi_history_page.dart',
       );
       final int start = src.indexOf('_loadAllAudiobookInfo()');
       expect(start, greaterThan(0));
       final String body = src.substring(start, src.indexOf('\n  }\n', start));
-      expect(body.contains('resolveAllHealth('), isTrue);
       expect(
-        body.contains('resolveHealth(entry'),
-        isFalse,
-        reason: '每本一条 getPref 是 N+1',
+        body.contains('AudiobookHealth.fromAudiobook(entry.value)'),
+        isTrue,
+      );
+      expect(
+        RegExp(r'\bawait\b').allMatches(body).length,
+        1,
+        reason: '只有 buildBookKeyMap 一次查询；循环里再 await 就是 N+1',
       );
     });
 

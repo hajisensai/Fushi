@@ -12,27 +12,48 @@
 library;
 
 import 'package:fushi_core/src/database/pref_codec.dart';
+import 'package:fushi_core/src/storage/stored_path_shape.dart';
 import 'package:fushi_failures/fushi_failures.dart';
 
 /// 键的类别：用户选的设置，还是 app 自己写的状态（进度、标记、缓存、基线、迁移结论）。
 ///
 /// 必填、没有默认值——「忘了归类」写不出来。
+///
+/// 类别同时决定写这个键要不要抬跨进程水位 `prefs_version`（架构重构 F5 第一步，
+/// [signalsOtherProcesses]）：水位是别的进程（Android `:popup`、同进程的悬浮词典
+/// engine、第二块屏面板）判断「偏好缓存要不要整表重载」的唯一信号。用户改设置它们
+/// 必须看到；播放进度、同步游标这类高频状态它们不读缓存值，每写一次就让它们整表重读
+/// 是白付的代价。
 enum PrefKind {
-  /// 用户的设置。
+  /// 用户的设置。写入抬 `prefs_version`。
   setting,
 
-  /// app 写的状态。
+  /// app 写的状态。写入**不**抬 `prefs_version`：别的进程不从自己的偏好缓存读它
+  /// （要读就直接读库，或像 `popupWrittenKeys` 那样按行重读）。
   state,
+
+  /// app 写的状态，但别的进程从**自己的偏好缓存**读它、靠 `prefs_version` 看到变化
+  /// （主进程发布给 `:popup` 镜像的作品会话、弹窗宿主的 getter 读到的判定标记 / 冷却
+  /// 记录）。判据：读它的 getter 会在 `initialiseForDictionaryPopup` 宿主上被调用。
+  /// 写入抬 `prefs_version`。
+  crossProcessState;
+
+  /// 写这一类键要不要抬 `prefs_version`。
+  bool get signalsOtherProcesses => switch (this) {
+    PrefKind.setting || PrefKind.crossProcessState => true,
+    PrefKind.state => false,
+  };
 }
 
 /// 键在备份里归哪一类（勾选导出类别时跟着谁走）。进不进备份是另一个正交字段
 /// [PrefPolicy.backedUp]。
 ///
-/// **声明顺序就是 [PrefPolicy.merge] 的严格顺序**（越靠后越严，`settings < content <
-/// progress`），改顺序等于改合并结果。进度排在内容之后是因为进度类按键族整族处理
-/// （不勾进度导出 = 整族剔除）：一个键同时落在进度族和内容族里时必须仍算进度，
-/// [PrefTrait.progressBackup] 与 [PrefTrait.outsideSettingsBackup] 才都满足
-/// 「合并后成立 ⇔ 命中的某条声明成立」，派生出的名单 / SQL 才和逐键判定一致。
+/// **声明顺序就是 [PrefPolicy.merge] 的严格顺序**（越靠后越严，`settings < content`），
+/// 改顺序等于改合并结果。
+///
+/// 没有「进度」档：偏好表里不再存任何进度（v182 唯一的进度键族 `audiobook_pos_` 已由
+/// v183 `i2/state` 搬进 `audiobook_progress`，备份进度类别全部是表，见 app 的
+/// `backupTablesFollowing`）。
 enum PrefBackup {
   /// 归「设置」类别：不勾设置导出时剔除、导入时从备份取。
   settings,
@@ -40,9 +61,6 @@ enum PrefBackup {
   /// 内容或内容注册表（收藏句、本地音频库、字体目录、书名改名）：不归设置类别，
   /// 跟各自的资产通道走。
   content,
-
-  /// 归「进度」类别（有声书播放位置）。
-  progress,
 }
 
 /// 一个键在各条出境 / 切换通道上的策略。字段彼此正交，[PrefPolicy.merge] 按「更严」合并。
@@ -124,14 +142,6 @@ final class PrefPolicy {
     syncable: false,
     backedUp: true,
     backup: PrefBackup.content,
-  );
-
-  /// 进度：不随 Profile、不同步、归备份进度类。
-  static const PrefPolicy progress = PrefPolicy(
-    profileScoped: false,
-    syncable: false,
-    backedUp: true,
-    backup: PrefBackup.progress,
   );
 
   /// 不随 Profile、不同步、不进备份，但不是机密（ctl 照常读值）：功能模块开关这类。
@@ -246,11 +256,8 @@ enum PrefTrait {
   /// 任何类别组合下都不进备份、导入时保留本机值。
   notBackedUp,
 
-  /// 备份里不归「设置」类别（内容或进度）。
+  /// 备份里不归「设置」类别（内容）。
   outsideSettingsBackup,
-
-  /// 备份里归「进度」类别。
-  progressBackup,
 
   /// 设备本地。
   deviceLocal,
@@ -270,7 +277,6 @@ enum PrefTrait {
     PrefTrait.unsyncable => !policy.syncable,
     PrefTrait.notBackedUp => !policy.backedUp,
     PrefTrait.outsideSettingsBackup => policy.backup != PrefBackup.settings,
-    PrefTrait.progressBackup => policy.backup == PrefBackup.progress,
     PrefTrait.deviceLocal => policy.deviceLocal,
     PrefTrait.credential => policy.credential,
     PrefTrait.installScoped => policy.installScoped,
@@ -333,13 +339,18 @@ final class PrefUntypedCodec implements PrefValueCodec<Object?> {
 
 /// 一条登记：一个固定键 [PrefKey] 或一个动态键族 [PrefKeyFamily]。
 sealed class PrefKeyDef {
-  const PrefKeyDef({required this.policy, required this.kind});
+  const PrefKeyDef({required this.policy, required this.kind, this.pathShape});
 
   /// 各通道策略。
   final PrefPolicy policy;
 
   /// 设置还是状态。
   final PrefKind kind;
+
+  /// 值里承载文件引用时，路径在值里的位置（第 3 批 D2，设计 §3.1）：库里存逻辑路径
+  /// （`StoredPath` 文本），v183 `d2/preferences` / `d2/profile_settings` 按它改写存量，
+  /// 偏好仓库在读写边界按它换算。null = 值里没有文件引用。
+  final PathValueShape? pathShape;
 
   /// [key] 是否属于这条登记。
   bool matches(String key);
@@ -359,6 +370,7 @@ final class PrefKey<T> extends PrefKeyDef {
     required this.defaultValue,
     required super.policy,
     required super.kind,
+    super.pathShape,
     PrefValueCodec<T>? codec,
   }) : _codec = codec;
 
@@ -367,11 +379,13 @@ final class PrefKey<T> extends PrefKeyDef {
     String name, {
     required PrefPolicy policy,
     required PrefKind kind,
+    PathValueShape? pathShape,
   }) => PrefKey<Object?>(
     name,
     defaultValue: null,
     policy: policy,
     kind: kind,
+    pathShape: pathShape,
     codec: const PrefUntypedCodec(),
   );
 
@@ -442,6 +456,7 @@ final class PrefKeyFamily<T> extends PrefKeyDef {
     PrefValueCodec<T>? codec,
   }) : _codec = codec,
        isOpenNamespace = false,
+       retiredMovedTo = null,
        assert(
          prefix != '' || suffix != '' || marker != '',
          'a family needs a prefix, a suffix or a marker',
@@ -457,7 +472,48 @@ final class PrefKeyFamily<T> extends PrefKeyDef {
        marker = '',
        _codec = codec,
        isOpenNamespace = true,
+       retiredMovedTo = null,
        assert(prefix != '', 'an open namespace needs a prefix');
+
+  const PrefKeyFamily._retired({
+    required this.prefix,
+    required this.suffix,
+    required this.marker,
+    required String movedTo,
+    required this.defaultValue,
+    required PrefValueCodec<T> codec,
+  }) : _codec = codec,
+       isOpenNamespace = false,
+       retiredMovedTo = movedTo,
+       assert(
+         prefix != '' || suffix != '' || marker != '',
+         'a family needs a prefix, a suffix or a marker',
+       ),
+       super(policy: PrefPolicy.local, kind: PrefKind.state);
+
+  /// 已退役的键族（第 3 批 F5 第二步）：这族的值已由 v183 迁移段搬进专用表 [movedTo]。
+  ///
+  /// 只允许 v183 段读。退役判定只认 fushi_core 的 `kV183RetiredPrefKeyFamilies`
+  /// （`v183RetiredPrefFamilyOf`），各消费点见那个文件的库文档：库的偏好写入口写它抛
+  /// [StateError]；Profile 设置项准入丢弃；设置同步与备份合并的可移植判定按本族的
+  /// [PrefPolicy.local] 不收；v183 的 `z99/verify` 断言它们在 `preferences` 与
+  /// `profile_settings` 里零行。策略按设备本地登记：从此不出境。
+  ///
+  /// 声明放在 fushi_core `kV183RetiredPrefKeyFamilies`（app 与服务端登记表都展开它），
+  /// 并删掉该族原来的声明。
+  static PrefKeyFamily<Object?> retired({
+    String prefix = '',
+    String suffix = '',
+    String marker = '',
+    required String movedTo,
+  }) => PrefKeyFamily<Object?>._retired(
+    prefix: prefix,
+    suffix: suffix,
+    marker: marker,
+    movedTo: movedTo,
+    defaultValue: null,
+    codec: const PrefUntypedCodec(),
+  );
 
   /// 开放命名空间：[prefix] 底下是**各自起名的键**（`src:<来源>:<设置名>`），还没逐个
   /// 登记进登记表。这条登记只给整个命名空间定策略的下限；成员在登记表看来仍是
@@ -508,6 +564,12 @@ final class PrefKeyFamily<T> extends PrefKeyDef {
 
   /// 是不是开放命名空间（见 [PrefKeyFamily.openNamespace]）。
   final bool isOpenNamespace;
+
+  /// 已退役时值搬去的地方（表名，见 [PrefKeyFamily.retired]）；未退役为 null。
+  final String? retiredMovedTo;
+
+  /// 是不是已退役的键族（见 [PrefKeyFamily.retired]）。
+  bool get isRetired => retiredMovedTo != null;
 
   final PrefValueCodec<T>? _codec;
 
@@ -767,6 +829,13 @@ final class PrefKeyRegistry {
   List<PrefKeyFamily<Object?>> get families =>
       List<PrefKeyFamily<Object?>>.unmodifiable(_families);
 
+  /// [key] 的值里路径的位置（[PrefKeyDef.pathShape]）；不是路径类键时 null。
+  PathValueShape? pathShapeOf(String key) => lookup(key)?.pathShape;
+
+  /// 声明了 [PrefKeyDef.pathShape] 的固定键（v183 `d2/preferences` 按它逐键改写）。
+  Iterable<PrefKey<Object?>> get pathKeys =>
+      _keys.values.where((PrefKey<Object?> k) => k.pathShape != null);
+
   /// [key] 的登记：固定键优先，否则最具体的键族；未登记返回 null。
   PrefKeyDef? lookup(String key) {
     final PrefKey<Object?>? exact = _keys[key];
@@ -791,6 +860,26 @@ final class PrefKeyRegistry {
     }
     final PrefPolicy policy = merged ?? fallbackPolicy;
     return declared ? policy : _withShapesOf(key, policy);
+  }
+
+  /// 写 [key] 要不要抬跨进程水位 `prefs_version`（[PrefKind.signalsOtherProcesses]）。
+  ///
+  /// 命中的固定键声明与键族（开放命名空间不算：成员还没逐个声明）里**只要有一条**要抬就
+  /// 抬；一条声明都没命中的键按设置处理（保守：宁可让别的进程多重载一次，也不让它拿着
+  /// 过期的设置）。偏好写库入口按它决定，不由调用方挑。
+  bool signalsOtherProcesses(String key) {
+    bool declared = false;
+    final PrefKey<Object?>? exact = _keys[key];
+    if (exact != null) {
+      if (exact.kind.signalsOtherProcesses) return true;
+      declared = true;
+    }
+    for (final PrefKeyFamily<Object?> family in _families) {
+      if (family.isOpenNamespace || !family.matches(key)) continue;
+      if (family.kind.signalsOtherProcesses) return true;
+      declared = true;
+    }
+    return !declared;
   }
 
   /// [key] 有没有**声明**：是一个固定键，或落在某个键族里（开放命名空间不算，见

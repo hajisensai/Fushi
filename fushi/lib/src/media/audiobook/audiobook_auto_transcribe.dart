@@ -13,7 +13,6 @@
 library;
 
 import 'dart:async';
-import 'dart:isolate';
 
 import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
@@ -33,6 +32,7 @@ import 'package:fushi/src/asr_host/asr_model_assets.dart' show AsrPackAsset;
 import 'package:fushi/src/model_assets/app_model_assets.dart';
 import 'package:fushi/src/media/audiobook/audiobook_material_library.dart';
 import 'package:fushi/src/media/audiobook/audiobook_material_service.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 转录语言：书有正文（EPUB `dc:language`）跟书走；否则用「上次转录语言」偏好；
 /// 都认不出时日语（与转录弹层同一条回退链）。
@@ -42,7 +42,7 @@ Future<AsrLanguage> resolveAutoTranscribeLanguage({
 }) async {
   if (contentPath != null && contentPath.toLowerCase().endsWith('.epub')) {
     try {
-      final String? language = await Isolate.run(
+      final String? language = await runIsolateWithRoots(
         () => EpubParser.readLanguageSync(contentPath),
       );
       final AsrLanguage? fromBook = AsrLanguage.fromBookLanguage(language);

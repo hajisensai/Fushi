@@ -99,28 +99,26 @@ void main() {
     expect(page.contains('manga://'), isFalse, reason: '页面也不得引入 manga:// 身份');
   });
 
-  // ── 进度：ReaderPositions 页码口径 ──────────────────────────────────
+  // ── 进度：章状态单表（设计 §3.9 L1） ─────────────────────────────────
 
-  test('页码进度落 ReaderPositions.sectionIndex，且显式传 charOffset', () {
+  test('页码进度每本书一条写路径：单章作品经书级进度仓会话、章节式经章状态仓的章会话', () {
     final String src = read('lib/src/media/manga/reader/manga_fushi_page.dart');
-    expect(src.contains('ReaderProgressStore('), isTrue);
+    // 单章作品（本地卷、互联单卷）的书级进度归书级进度仓：会话裁决写入、跟随外部落地
+    // （BUG-5655）。
+    expect(src.contains('ReaderProgressStore(db).openSession('), isTrue);
+    expect(src.contains('onExternalLanding: _onExternalLanding'), isTrue);
+    expect(src.contains('session.commit('), isTrue);
+    // 章节式作品各章进度归 MangaProgressStore 的章会话：同一条裁决、跟随外部落地。
+    expect(src.contains('store.openChapterSession('), isTrue);
+    expect(src.contains('onExternalLanding: _onChapterLanding'), isTrue);
+    expect(src.contains('chapterSession.commit('), isTrue);
     expect(
-      src.contains('sectionIndex: page'),
-      isTrue,
-      reason: '漫画用 sectionIndex 存 0-based 页码',
+      src.contains('ReaderPositionRepository('),
+      isFalse,
+      reason: '漫画没有第二份书级位置，reader_positions 拒收漫画书',
     );
-    // charOffset 传 null 会掉进 EPUB 专用的「跨 section 精确锚失效」启发式；
-    // spread 传 0，webtoon 存页内滚动千分比。
-    // 落库与外部落地的裁决共用 _progressAnchor（同一个完整位置，BUG-5655 复审）。
-    expect(
-      src.contains('charAnchor: _progressAnchor(fraction)') &&
-          src.contains(
-            'ReaderCharAnchor _progressAnchor(double fraction) => '
-            'ReaderCharAnchor.exact(',
-          ),
-      isTrue,
-      reason: '必须显式传精确锚（spread 0 / webtoon 千分比），不能传 unmeasured',
-    );
+    expect(src.contains('page: page,'), isTrue, reason: '章状态存 0-based 页码');
+    // 翻页 / 双页存 0，webtoon 存页内滚动千分比；-1 只留给「重置阅读状态」。
     expect(src.contains('webtoonFractionToCharOffset'), isTrue);
     expect(
       src.contains('markEpubBookCompletedIfUnset'),

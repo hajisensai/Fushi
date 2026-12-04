@@ -39,8 +39,6 @@ import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/media/import/import_inbox_text.dart';
 import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/media/source_library/game_source_scanner.dart'
-    show countGamesOfSource;
 import 'package:fushi/src/media/alist/alist_source_url.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/source_library/source_library_credential_store.dart';
@@ -493,13 +491,10 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     return counts;
   }
 
-  /// 来源 [sourceId] 累计拥有的条目数。游戏行不挂来源外键，归属记在来源扫描索引里
-  /// （`game_source_scanner.dart`），走 [countGamesOfSource]；其余按登记的条目落点选表。
+  /// 来源 [sourceId] 累计拥有的条目数（按种类登记的条目落点，见
+  /// [FushiDatabase.countMediaBySourceId]）。
   Future<int> _countOwnedMedia(int sourceId) =>
-      switch (widget.kind.entryStore) {
-        SourceEntryStore.galgameIndex => countGamesOfSource(_db, sourceId),
-        _ => _db.countMediaBySourceId(sourceId, widget.kind),
-      };
+      _db.countMediaBySourceId(sourceId, widget.kind);
 
   /// 重读单个来源的累计计数（重新扫描后刷新该行用）。
   Future<void> _refreshCount(int sourceId) async {

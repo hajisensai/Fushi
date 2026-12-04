@@ -2,9 +2,9 @@
 /// design-nmv-video-move-fingerprint，表 `video_content_fingerprints`，schema v165）。
 ///
 /// 指纹必须在文件**还在原处时**算好存下——搬家之后旧路径已经没有文件。所以有两个入口：
-/// 来源扫描新建 / 改指一行时当场记（[recordVideoContentFingerprint]），以及
-/// [backfillVideoContentFingerprints] 给存量行补算（升级后第一次、手动导入的行、
-/// 文件原地换掉后重算）。
+/// 来源扫描新建 / 改指一行时当场记（[recordVideoContentFingerprint]）、扫描复查本轮文件
+/// （[backfillVideoContentFingerprints] 的 `recheckUids`），以及入库后增强队列的指纹作业
+/// （`library_enrichment/video_fingerprint_enrichment.dart`）给其余入口落的行补算。
 ///
 /// 两级指纹（拍板台 hbk-audit-004-video-move-full-hash）：
 ///
@@ -207,10 +207,15 @@ Future<void> recordVideoContentFingerprint(
 /// [row] 是不是能记内容指纹的视频：本地普通文件（不是流媒体 / 播放列表 / URL）、
 /// 绝对路径。
 bool isVideoContentFingerprintCandidate(VideoBookRow row) {
-  final String path = row.videoPath;
   if (row.playlistJson != null || row.streamSpecJson != null) return false;
-  if (path.isEmpty || path.contains('://')) return false;
-  return p.isAbsolute(path);
+  // 判「是不是本地文件」只看库内形态，不看本宿主此刻能否解析：解析不了的本地文件之后按
+  // 「文件不在」记失败，不被当成流静默放过（BUG-5788）。
+  return switch (row.videoPath) {
+    null || UriPath() => false,
+    ExternalPath(:final String absolute) =>
+      !absolute.contains('://') && p.isAbsolute(absolute),
+    RootedPath() || SourcePath() => true,
+  };
 }
 
 /// 给库里的视频行补算 / 重算内容指纹，返回写入的行数。
@@ -233,7 +238,8 @@ Future<int> backfillVideoContentFingerprints(
       computeVideoContentFingerprint,
   bool Function()? isCancelled,
 }) async {
-  final List<VideoBookRow> all = rows ?? await (db.select(db.videoBooks)).get();
+  final List<VideoBookRow> all =
+      rows ?? await (db.select(db.videoBookEntries)).get();
   final Map<String, VideoContentFingerprintRow> existing =
       known ?? await db.allVideoContentFingerprints();
   final Map<String, bool> volumeOnline = <String, bool>{};
@@ -244,7 +250,7 @@ Future<int> backfillVideoContentFingerprints(
     final VideoContentFingerprintRow? have = existing[row.bookUid];
     final bool recheck = recheckUids.contains(row.bookUid);
     if (have != null && !recheck) continue;
-    final String path = row.videoPath;
+    final String path = rootRegistry.localPathOrEmpty(row.videoPath);
     final String? volume = videoStorageVolumeRoot(path);
     if (volume == null) continue;
     final bool online = volumeOnline[volume] ??= await videoStorageVolumeOnline(
@@ -296,20 +302,24 @@ Future<int> upgradeVideoContentFingerprintsToFullHash(
   };
   if (pending.isEmpty) return 0;
   final List<VideoBookRow> rows = await (db.select(
-    db.videoBooks,
-  )..where(($VideoBooksTable t) => t.bookUid.isIn(pending))).get();
+    db.videoBookEntries,
+  )..where((VideoBookEntries t) => t.bookUid.isIn(pending))).get();
   final Map<String, bool> volumeOnline = <String, bool>{};
   int written = 0;
   for (final VideoBookRow row in rows) {
     if (isCancelled?.call() ?? false) break;
     if (!isVideoContentFingerprintCandidate(row)) continue;
-    final String? volume = videoStorageVolumeRoot(row.videoPath);
+    final String? volume = videoStorageVolumeRoot(
+      rootRegistry.localPathOrEmpty(row.videoPath),
+    );
     if (volume == null) continue;
     final bool online = volumeOnline[volume] ??= await videoStorageVolumeOnline(
       volume,
     );
     if (!online) continue;
-    final VideoContentFingerprint? full = await fullHashOf(row.videoPath);
+    final VideoContentFingerprint? full = await fullHashOf(
+      rootRegistry.localPathOrEmpty(row.videoPath),
+    );
     if (full == null || !full.isFullHash) continue;
     if (isCancelled?.call() ?? false) break;
     if (await _recordFullHashIfUnchanged(
@@ -335,8 +345,8 @@ Future<bool> _recordFullHashIfUnchanged(
   VideoContentFingerprint full,
 ) => db.transaction<bool>(() async {
   final VideoBookRow? live =
-      await (db.select(db.videoBooks)
-            ..where(($VideoBooksTable t) => t.bookUid.equals(row.bookUid)))
+      await (db.select(db.videoBookEntries)
+            ..where((VideoBookEntries t) => t.bookUid.equals(row.bookUid)))
           .getSingleOrNull();
   if (live == null || live.videoPath != row.videoPath) return false;
   final VideoContentFingerprintRow? now =

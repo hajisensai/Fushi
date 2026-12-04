@@ -20,7 +20,10 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
 import '../support/app_host_test_assembly.dart';
+import '../helpers/video_progress_fields.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -206,19 +209,18 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _streamUid,
         title: 'Korean Podcast 59',
-        videoPath: _streamUrl,
+        videoPath: rootRegistry.toStored(_streamUrl),
         streamSpecJson: const Value<String?>(_spec),
         importedAt: const Value<int?>(1000),
       ),
     );
     // 本机看到 6:20（resume 路径写的位置 + 戳）。
     final int at = DateTime.now().millisecondsSinceEpoch - 60000;
-    await local.updateVideoBookPosition(_streamUid, 380000, playedAt: at);
-    await local.setPrefTyped<int>(
-      videoRemotePositionPrefKey(_streamUid),
-      380000,
-    );
-    await local.setPrefTyped<int>(videoRemotePositionAtPrefKey(_streamUid), at);
+    await VideoProgressStore.of(
+      local,
+    ).putPosition(VideoProgressKey(_streamUid), positionMs: 380000, at: at);
+    await setTestVideoPositionMs(local, _streamUid, 380000);
+    await setTestVideoPositionAt(local, _streamUid, at);
 
     final InterconnectSyncBackend backend = await _clientBackend(base, token);
     final SyncRunReport report = await _orchestrator(
@@ -232,7 +234,7 @@ void main() {
     final VideoBookRow hosted = (await hostDb.allVideoBooks()).single;
     expect(hosted.bookUid, _streamUid);
     expect(hosted.title, 'Korean Podcast 59');
-    expect(hosted.videoPath, _streamUrl);
+    expect(rootRegistry.resolveNullable(hosted.videoPath), _streamUrl);
     expect(hosted.streamSpecJson, _spec);
     // 同一轮里进度就对上了：host 断点 = 本机的 6:20。
     final RemoteVideoInfo info = (await backend.listRemoteVideos()).single;
@@ -255,7 +257,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _streamUid,
         title: 'Stream',
-        videoPath: _streamUrl,
+        videoPath: rootRegistry.toStored(_streamUrl),
       ),
     );
     final _RaceBackend backend = _RaceBackend();
@@ -281,7 +283,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: uid,
-          videoPath: _streamUrl,
+          videoPath: rootRegistry.toStored(_streamUrl),
         ),
       );
     }
@@ -309,20 +311,14 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _streamUid,
         title: 'Korean Podcast 59',
-        videoPath: _streamUrl,
+        videoPath: rootRegistry.toStored(_streamUrl),
         streamSpecJson: const Value<String?>(_spec),
         importedAt: const Value<int?>(2000),
       ),
     );
     final int at = DateTime.now().millisecondsSinceEpoch - 60000;
-    await hostDb.setPrefTyped<int>(
-      videoRemotePositionPrefKey(_streamUid),
-      380000,
-    );
-    await hostDb.setPrefTyped<int>(
-      videoRemotePositionAtPrefKey(_streamUid),
-      at,
-    );
+    await setTestVideoPositionMs(hostDb, _streamUid, 380000);
+    await setTestVideoPositionAt(hostDb, _streamUid, at);
 
     final FushiDatabase local = _memDb();
     addTearDown(local.close);
@@ -339,7 +335,7 @@ void main() {
     final VideoBookRow pulled = (await local.allVideoBooks()).single;
     expect(pulled.bookUid, _streamUid);
     expect(pulled.title, 'Korean Podcast 59');
-    expect(pulled.videoPath, _streamUrl);
+    expect(rootRegistry.resolveNullable(pulled.videoPath), _streamUrl);
     expect(pulled.streamSpecJson, _spec);
     expect(pulled.importedAt, 2000);
     // 同一轮里 host 的 6:20 就写回了本机行。
@@ -363,7 +359,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _streamUid,
         title: 'Stream',
-        videoPath: _streamUrl,
+        videoPath: rootRegistry.toStored(_streamUrl),
       ),
     );
     final InterconnectSyncBackend backend = await _clientBackend(base, token);
@@ -383,7 +379,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _streamUid,
         title: 'Stream',
-        videoPath: _streamUrl,
+        videoPath: rootRegistry.toStored(_streamUrl),
       ),
     );
     final FushiDatabase local = _memDb();
@@ -409,7 +405,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _streamUid,
         title: 'Stream',
-        videoPath: _streamUrl,
+        videoPath: rootRegistry.toStored(_streamUrl),
       ),
     );
     final _NoStreamCapabilityBackend backend = _NoStreamCapabilityBackend();
@@ -447,7 +443,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _streamUid,
         title: 'Host title',
-        videoPath: _streamUrl,
+        videoPath: rootRegistry.toStored(_streamUrl),
       ),
     );
     expect(

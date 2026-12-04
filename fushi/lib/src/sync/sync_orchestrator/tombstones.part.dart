@@ -34,12 +34,12 @@ extension _SyncOrchestratorTombstones on SyncOrchestrator {
         for (final AudiobookRow r in await _db.getAllAudiobooks())
           r.bookKey: null,
       },
-      // 纯字幕书（standalone SRT）身份 = uid。**只收 bookKey 为空的行**：与
+      // 纯字幕书（standalone SRT）身份 = uid。**只收 [ownsSrtbookTombstone] 的行**：与
       // [SrtBookRepository.delete] 的写墓碑判据同源——srt-backed 行的身份是 bookKey，
       // 已由上面的 book 键覆盖，重复收进来会让同一资产在对端弹两条确认（TODO-2470）。
       SyncTombstoneKind.srtbook.dbValue: <String, int?>{
         for (final SrtBookRow r in await _db.getAllSrtBooks())
-          if (r.bookKey.isEmpty) r.uid: r.localAddedAt,
+          if (ownsSrtbookTombstone(r)) r.uid: r.localAddedAt,
       },
       SyncTombstoneKind.video.dbValue: <String, int?>{
         for (final VideoBookRow r in await _db.allVideoBooks())

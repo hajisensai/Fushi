@@ -123,10 +123,10 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/list-1'),
         title: Value('List One'),
-        videoPath: Value('/abs/list-1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/list-1.mp4')),
       ),
     );
 
@@ -155,10 +155,10 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     // 一本本地视频 + 一条远端占位，验证两者同网格混排。
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-1'),
         title: Value('Local One'),
-        videoPath: Value('/abs/local-1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-1.mp4')),
       ),
     );
 
@@ -215,10 +215,10 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/dup'),
         title: Value('Local Dup'),
-        videoPath: Value('/abs/dup.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/dup.mp4')),
       ),
     );
 
@@ -254,10 +254,10 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await prefs.setShowRemoteEntries(false);
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-1'),
         title: Value('Local One'),
-        videoPath: Value('/abs/local-1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-1.mp4')),
       ),
     );
 
@@ -287,10 +287,10 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-1'),
         title: Value('Local One'),
-        videoPath: Value('/abs/local-1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-1.mp4')),
       ),
     );
 
@@ -317,17 +317,17 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-hit'),
         title: Value('Local Sakamoto'),
-        videoPath: Value('/abs/local-hit.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-hit.mp4')),
       ),
     );
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-miss'),
         title: Value('Local Other'),
-        videoPath: Value('/abs/local-miss.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-miss.mp4')),
       ),
     );
 

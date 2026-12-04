@@ -1,4 +1,4 @@
-import 'dart:isolate';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 import '../audiobook/audiobook_model.dart';
 
@@ -46,7 +46,7 @@ class CueParseDispatch {
     required List<AudioCue> Function() parse,
   }) {
     if (shouldParseInIsolate(content)) {
-      return Isolate.run(parse);
+      return runIsolateWithRoots(parse);
     }
     return Future<List<AudioCue>>.value(parse());
   }

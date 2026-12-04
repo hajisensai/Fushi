@@ -197,7 +197,13 @@ void main() {
   test('pdf_raster.dart 在后台 isolate 里交 Rust 编码', () {
     final String src = sources[kRasterOwner]!;
     expect(src.contains('bgraEncode('), isTrue);
-    expect(src.contains('Isolate.run'), isTrue);
+    // 后台 isolate 经带根入口起（第 3 批：裸 Isolate.run 起的 isolate 没有根登记，lint
+    // fushi_isolate_with_roots 禁用）。
+    expect(
+      RegExp(r'\brunIsolateWithRoots\(').hasMatch(src),
+      isTrue,
+      reason: '编码必须经 runIsolateWithRoots 在后台 isolate 里跑',
+    );
     expect(src.contains('package:flutter'), isFalse);
     expect(src.contains('dart:ui'), isFalse);
   });

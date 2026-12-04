@@ -252,7 +252,9 @@ extension _VideoLayout on _VideoFushiPageState {
       listenable: controller,
       builder: (BuildContext context, Widget? _) {
         if (controller.hasFirstFrame) return const SizedBox.shrink();
-        final String? cover = _bookRow?.coverPath;
+        final String? cover = rootRegistry.tryResolveNullable(
+          _bookRow?.coverPath,
+        );
         final Widget placeholder = FushiIcon(
           Icons.music_note_rounded,
           size: 96,

@@ -91,11 +91,6 @@ const String kOnlineLibraryLedgerPrefKey = 'sync_online_library_known_v1';
 /// 与页签顺序同族：设备本地，不进 Profile 快照（偏好键登记表 kFushiPrefRegistry）。
 const String kLibraryManualOrderPrefKeyPrefix = 'library_manual_order::';
 
-/// 「记住每部作品的方向」（拍板台 P9AS-fvjJh）：后缀 = 视频 bookUid，值是这部作品上次
-/// 手动转到的方向（`landscape` / `portrait`，见 `VideoOrientationLock.storageValue`）。
-/// 只在 `video_remember_orientation` 开着时读写。
-const String kVideoOrientationPrefKeyPrefix = 'video_orientation::';
-
 /// 「联网搜索抓前几页网页交给 AI」的一次性确认（String：`''` 没问过 /
 /// [kAiWebSearchPageFetchAllow] / [kAiWebSearchPageFetchDeny]）。跟着 `ai_web_search`
 /// 设备本地：同意的是这台设备上配的那个后端。
@@ -149,8 +144,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'ai_web_knowledge_disabled_sites',
   // String：旧版（只有三个维基时）启用的站点 id。只读迁移用，新版不再写。
   'ai_web_knowledge_sources',
-  // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
-  'airing_calendar_cache',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'anki_video_template_fallback_noticed',
   // bool：应用外快捷键总开关（OS 热键 / 鼠标侧键 / 手柄触发），默认 true。
@@ -344,7 +337,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // String（JSON：客户区归一化 left/top/width/height）：OCR 游戏模式上次框选的台词区域
   // （gal_ocr_line_source.dart 的 GalOcrRegion）。
   'gal_ocr_region',
-  'galgame_library',
   'galgame_library_view',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'game_stream_video_overrides',
@@ -431,7 +423,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'listening_reminder_enabled',
   'listening_reminder_minutes',
   'local_audio_db_display_name',
-  'local_audio_db_path',
   'lookup.global_context_capture',
   'lookup.ime_language',
   // bool（默认 false）：中文查词时简体 ↔ 繁體双向互查（查 这个 也出 這個 的词条）。开发者
@@ -762,10 +753,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'remote_lookup_enabled',
   'reverse_navigation_bar',
   'reverse_reader_bottom_bar',
-  // BUG-2100 沙箱重定位台账：上次启动时的两个数据根。根变了（iOS 每次更新都会换
-  // app 容器 UUID）就据此把全库绝对路径重基过去，见 storage/sandbox_relocation.dart。
-  'sandbox_last_documents_root',
-  'sandbox_last_support_root',
   'saved_tags',
   'scan_non_japanese_text',
   // bool：截屏识字制卡前先推出截图框选页（默认 false，拍板 EuOLprw_dV）。
@@ -1074,11 +1061,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // 手机字幕遥控器控制卡按钮布局 JSON（VideoRemoteControlLayout，v1 槽位表）。
   'video_remember_orientation',
   'video_remote_control_layout',
-  'video_remote_subtitle',
-  // JSON map `{remoteSubtitleKey: [绝对路径...]}`：远端视频按集记下的本机字幕档
-  // （在线下载 / 手动导入，落 <documents>/video_subtitles），重进 / 换集时重建字幕轨
-  // 列表里的「本机字幕」行（Xt3RCTPKhX）。数据根迁移按 kPathRebasePrefs 改写。
-  'video_remote_subtitle_files',
   // 旧「内置视频资源索引器」停用清单（逗号分隔）。内置 BT 站已整体移除（用户
   // 自己添加 BT 站，见 resource_bt_sites），存量键冻结、不再写；只有一次性升级迁移
   // （引擎 bt_site_legacy_migration.dart）读它决定迁出站点的启停。留在这里也为键名

@@ -50,15 +50,12 @@ import 'package:fushi/src/media/video/web_video_subtitle_media.dart'
         kWebVideoGeneratedTrackLang,
         webVideoGeneratedSubtitleLanguage,
         webVideoGeneratedTrackKey;
-import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show SubtitleTrackFile, SubtitleTrackRef;
 import 'package:fushi/src/web_adblock/web_adblock_service.dart'
     show WebAdblockService, webAdblockServiceProvider;
 import 'package:fushi/src/media/video/web_video_shaders.dart';
 import 'package:fushi/src/media/video/video_shader_tier.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart';
 import 'package:fushi/src/mining/galgame_audio_source.dart';
@@ -120,8 +117,7 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
     show WindowFullscreenHost;
-import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show videoRemotePositionEpisodeAtPrefKey, videoRemotePositionEpisodePrefKey;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptivePageRoute;
 import 'package:fushi/src/utils/app_ui_scale.dart';
@@ -797,7 +793,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     );
     _studyClockGate.dispose();
     _studyAccrualClaim.release();
-    // 机器驱动的播放头不是用户的续播点，[_persistPosition] 自己会挡（[_playheadIsUsers]）。
+    // 机器驱动的播放头不是用户的续播点，[_recordProgress] 自己会挡（[_playheadIsUsers]）。
     unawaited(_flushPosition());
     final OverlayEntry? entry = _popupOverlayEntry;
     if (entry != null) {
@@ -831,7 +827,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       setState(() => _failReason = t.video_load_failed_not_found);
       return;
     }
-    final Uri? uri = Uri.tryParse(row.videoPath);
+    final Uri? uri = Uri.tryParse(rootRegistry.localPathOrEmpty(row.videoPath));
     if (uri == null || uri.host.isEmpty) {
       setState(() => _failReason = t.video_load_failed_not_found);
       return;
@@ -846,7 +842,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     if (!mounted) return;
     final WebVideoSession session = WebVideoSession(
       bookUid: widget.bookUid,
-      pageUrl: row.videoPath,
+      pageUrl: rootRegistry.localPathOrEmpty(row.videoPath),
       hosting: WebVideoHosting.builtin,
       softwareDrm: _softwareDrm,
       // Flutter 叠层画在 WebView 上面、WebView 照常收输入，整页始终是播放页。
@@ -1001,7 +997,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       );
       // 机器驱动的播放头（队列重放期间 / 制卡宿主页全程）不算观看进度、不计观看时长。
       if (_playheadIsUsers) {
-        _maybePersistPosition(pos);
+        _maybeRecordProgress(pos);
         _syncWatchTracker();
       }
     }
@@ -1137,31 +1133,25 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
 
   // ── 进度 / 统计登记（与视频页远端分支同口径）──────────────────────────
 
-  void _maybePersistPosition(int posMs) {
+  void _maybeRecordProgress(int posMs) {
     final int sec = posMs ~/ 1000;
     if (sec == _lastPersistedSec) return;
     _lastPersistedSec = sec;
-    unawaited(_persistPosition(posMs));
+    unawaited(_recordProgress(posMs));
   }
 
-  /// 续播点写库的唯一出口（每秒一次的 [_maybePersistPosition]、dispose / 切宿主档的
-  /// [_flushPosition] 都经这里），所以「不是用户的播放头不写」只在这里判一次。
-  Future<void> _persistPosition(int posMs) async {
-    if (!_playheadIsUsers) return;
-    if (posMs < kWebVideoMinPersistPositionMs || _row == null) return;
-    final int now = DateTime.now().millisecondsSinceEpoch;
-    // 偏好在 try 外取：下面的 catch 只兜写库失败，不兜「偏好没装载」。
-    final PreferencesRepository prefs = _appModel.prefsRepo;
+  /// 续播点写库的唯一出口（每秒一次的 [_maybeRecordProgress]、dispose / 切宿主档的
+  /// [_flushPosition] 都经这里），所以「不是用户的播放头不写」只在这里判一次。进度表按
+  /// 远端流的门槛记（[VideoProgressSource.remotePlayback]：近起点不算看过）。
+  Future<void> _recordProgress(int posMs) async {
+    if (!_playheadIsUsers || _row == null) return;
     try {
-      await prefs.setPref(
-        videoRemotePositionEpisodePrefKey(widget.bookUid, 0),
+      await VideoProgressStore.of(_appModel.database).record(
+        VideoProgressKey(widget.bookUid),
         posMs,
+        source: VideoProgressSource.remotePlayback,
+        durationMs: _state?.durationMs,
       );
-      await prefs.setPref(
-        videoRemotePositionEpisodeAtPrefKey(widget.bookUid, 0),
-        now,
-      );
-      await widget.repo.updatePosition(widget.bookUid, posMs, playedAt: now);
     } catch (e) {
       ErrorLogService.instance.log('web_video', 'persist: $e');
     }
@@ -1170,7 +1160,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   Future<void> _flushPosition() async {
     final int? pos = _state?.positionMs;
     if (pos == null) return;
-    await _persistPosition(pos);
+    await _recordProgress(pos);
   }
 
   /// 每条站点播放快照都过一次（队列重放 / 制卡宿主页除外，见 [_playheadIsUsers]）：按需建 tracker、采样没在
@@ -1205,9 +1195,12 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           deferWrite: ExitFlushRegistry.instance.defer,
         ),
         loadCoverage: () =>
-            db.getPref(videoWatchCoveragePrefKey(widget.bookUid)),
-        saveCoverage: (String json) =>
-            db.setPref(videoWatchCoveragePrefKey(widget.bookUid), json),
+            db.getMediaPlayCoverage(kMediaPlayCoverageVideo, widget.bookUid),
+        saveCoverage: (String json) => db.setMediaPlayCoverage(
+          kMediaPlayCoverageVideo,
+          widget.bookUid,
+          json,
+        ),
         onPlayingChanged: _studyClockGate.setPlaying,
       )..attach(_controller);
       _watchTracker = tracker;
@@ -1285,7 +1278,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final String videoKey = _trackSel.videoKey;
     final String href = _state?.href.isNotEmpty == true
         ? _state!.href
-        : row.videoPath;
+        : rootRegistry.localPathOrEmpty(row.videoPath);
     final String sentence = fieldSentence.isEmpty
         ? simultaneousCueText(_controller.cueStreamOwning(cue), cue)
         : fieldSentence;
@@ -2577,7 +2570,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     if (row == null || state == null) return null;
     return webVideoBookSubtitleEpisode(
       bookUid: widget.bookUid,
-      bookVideoPath: row.videoPath,
+      bookVideoPath: rootRegistry.localPathOrEmpty(row.videoPath),
       title: row.title,
       href: state.href,
       audioTrack: state.siteAudioTrackCurrent,
@@ -2588,9 +2581,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 字幕轨装上（站点视频 key 还没到时，到了再挂）。
   Future<void> _restoreGeneratedSubtitle(VideoBookRow row) async {
     final String source;
-    if (SubtitleTrackRef.parse(row.subtitleSource) case SubtitleTrackFile(
-      :final String path,
-    ) when await File(path).exists()) {
+    if (localSubtitleFileOf(row.subtitleSource) case final String path
+        when await File(path).exists()) {
       source = path;
     } else {
       return;
@@ -2900,7 +2892,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       );
       return;
     }
-    if (await isLocalVideoResourceMissing(row.videoPath)) {
+    if (await isLocalVideoResourceMissing(
+      rootRegistry.tryResolveNullable(row.videoPath),
+    )) {
       throw favoriteSourceUnavailableException(
         FavoriteVideoOriginFailure.localFileMissing,
       );
@@ -2939,7 +2933,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final String sentence = videoRemoteMineSentence(selection, parsed.sentence);
     final String href = _state?.href.isNotEmpty == true
         ? _state!.href
-        : row.videoPath;
+        : rootRegistry.localPathOrEmpty(row.videoPath);
     final String videoKey = _trackSel.videoKey;
     Future<void> enqueue() async {
       await _mineQueue.enqueue(

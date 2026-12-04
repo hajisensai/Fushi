@@ -332,9 +332,18 @@ class LnReaderNovelAcquisitionBackend implements MediaAcquisitionBackend {
 
   @override
   Future<List<MediaAcquisitionCandidate>> search(String query) async {
-    await _manager.initialise();
+    // 已装列表只在就绪视图上：旧状态导入没完成时 requireReady 抛
+    // LnReaderStateUnavailable。按本接口「单源失败自己吞掉（记日志）」的契约记下
+    // 这次失败，而不是把空占位当成「没有已装源」去搜。
+    final LnReaderReady ready;
+    try {
+      ready = await _manager.requireReady();
+    } on LnReaderStateUnavailable catch (error, stack) {
+      ErrorLogService.instance.log('MediaAcquisition.lnreader', error, stack);
+      return const <MediaAcquisitionCandidate>[];
+    }
     final List<LnReaderInstalledPlugin> plugins = <LnReaderInstalledPlugin>[
-      for (final LnReaderInstalledPlugin plugin in _manager.installed)
+      for (final LnReaderInstalledPlugin plugin in ready.installed)
         if (plugin.enabled) plugin,
     ];
     final List<List<MediaAcquisitionCandidate>> perPlugin =

@@ -19,7 +19,6 @@
 library;
 
 import 'dart:async';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart'
     show QueryRow, ResultSetImplementation, TableUpdate, TableUpdateQuery;
@@ -207,7 +206,7 @@ const String kWorkGraphIsolateDebugName = 'fushi-work-graph';
 Future<WorkGraphSnapshot> loadWorkGraphSnapshotOffUi(FushiDatabase db) async {
   if (debugWorkGraphInline) return loadWorkGraphSnapshot(db);
   final FushiSharedConnection connection = await db.backgroundConnection();
-  return Isolate.run<WorkGraphSnapshot>(
+  return runIsolateWithRoots<WorkGraphSnapshot>(
     () => _loadWorkGraphSnapshotOnConnection(connection),
     debugName: kWorkGraphIsolateDebugName,
   );

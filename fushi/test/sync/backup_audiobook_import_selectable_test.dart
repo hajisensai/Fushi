@@ -50,7 +50,7 @@ void main() {
         AudiobooksCompanion.insert(
           bookKey: k,
           alignmentFormat: 'srt',
-          alignmentPath: '/gone/$k.srt',
+          alignmentPath: rootRegistry.toStored('/gone/$k.srt'),
         ),
       );
     }

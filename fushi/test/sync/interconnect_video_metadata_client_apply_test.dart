@@ -43,10 +43,12 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     // 客户端典型形态：合集经清单同步建出来，成员一个在本机、一个只在 host。
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('Show S01E01'),
         title: Value<String>('Show S01E01'),
-        videoPath: Value<String>('D:/dl/Show S01E01.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('D:/dl/Show S01E01.mkv'),
+        ),
       ),
     );
     collectionId = await db.createMediaCollection(

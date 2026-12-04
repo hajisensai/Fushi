@@ -78,6 +78,8 @@ import 'package:fushi/src/media/video/media_server/media_server_config.dart'
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
+    show videoFileSpecsByLocalPath;
 
 /// 快照里每个封面最多探测的候选数 = 书架上限，封面文件探测只对入选的几条做。
 const int _kCoverProbeLimit = kWidgetShelfLimit;
@@ -1175,9 +1177,11 @@ class WidgetSnapshotSource {
       if (uid.isEmpty) continue;
       if (w.lastActiveMs > (watchAt[uid] ?? 0)) watchAt[uid] = w.lastActiveMs;
     }
-    final Map<String, VideoFileSpecRow> specs = await db.videoFileSpecsByPath(
-      <String>[for (final VideoBookRow v in watching) v.videoPath],
-    );
+    final Map<String, VideoFileSpecRow> specs =
+        await videoFileSpecsByLocalPath(db, <String>[
+          for (final VideoBookRow v in watching)
+            rootRegistry.localPathOrEmpty(v.videoPath),
+        ]);
     return <WidgetMediaInput>[
       for (final VideoBookRow v in watching)
         WidgetMediaInput(
@@ -1188,20 +1192,22 @@ class WidgetSnapshotSource {
               dashboardVideoContinueProgress(
                 completed: false,
                 positionMs: v.lastPositionMs,
-                durationMs: specs[v.videoPath]?.durationMs,
+                durationMs: specs[rootRegistry.localPathOrEmpty(v.videoPath)]
+                    ?.durationMs,
                 currentEpisode: v.currentEpisode,
                 playlistEpisodeCount: playlistEpisodeCount(v.playlistJson),
               ).fraction ??
               0,
           recentAt: watchAt[v.bookUid] ?? v.importedAt ?? 0,
           // 视频封面候选先放在 coverPath，真正是否存在在 [_withCovers] 里探测。
-          coverPath: v.coverPath ?? '',
+          coverPath: rootRegistry.localPathOrEmpty(v.coverPath),
           // Real playback time: duration - position of the single file. Playlists
           // (several episodes in one row) have no whole-playlist duration: omitted.
           remainingMs: playlistEpisodeCount(v.playlistJson) >= 2
               ? null
               : widgetRemainingPlaybackMs(
-                  durationMs: specs[v.videoPath]?.durationMs,
+                  durationMs: specs[rootRegistry.localPathOrEmpty(v.videoPath)]
+                      ?.durationMs,
                   positionMs: v.lastPositionMs,
                 ),
         ),

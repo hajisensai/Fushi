@@ -125,7 +125,7 @@ void main() {
         bookKey: key,
         title: 'Auto volume OCR fixture',
         epubPath: 'manga.json',
-        extractDir: bookDir.path,
+        extractDir: rootRegistry.toStored(bookDir.path),
         chapterCount: _pageCount,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,

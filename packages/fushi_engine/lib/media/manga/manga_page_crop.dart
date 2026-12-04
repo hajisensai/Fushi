@@ -8,7 +8,6 @@
 /// 宿主一律经 [cropMangaPageAsync] / [mangaPageOrientedSizeAsync] 送进后台 isolate。
 library;
 
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -17,7 +16,8 @@ import 'package:fushi_compute/fushi_compute.dart' show FfcImageFormat;
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/image_mosaic.dart';
 import 'package:image/image.dart' as img;
-import 'package:fushi_core/fushi_core.dart' show NativeLibraryUnavailableError;
+import 'package:fushi_core/fushi_core.dart'
+    show NativeLibraryUnavailableError, runIsolateWithRoots;
 
 /// 裁出的卡图编码。
 enum MangaCropEncoding {
@@ -67,8 +67,9 @@ class MangaPageCropResult {
 /// [mangaPageOrientedSize] 的后台 isolate 变体。
 Future<({int width, int height})?> mangaPageOrientedSizeAsync(
   Uint8List bytes,
-) =>
-    Isolate.run<({int width, int height})?>(() => mangaPageOrientedSize(bytes));
+) => runIsolateWithRoots<({int width, int height})?>(
+  () => mangaPageOrientedSize(bytes),
+);
 
 /// 把归一化矩形换成像素矩形：向外取整（宁可多一像素也不切掉边上的字），夹进页面，
 /// 并保证至少 1×1。纯函数，便于单测。
@@ -184,7 +185,7 @@ Future<MangaPageCropResult?> cropMangaPageAsync(
   List<MiningMosaicRegion> mosaic = const <MiningMosaicRegion>[],
 }) {
   final List<MiningMosaicRegion> frozen = List<MiningMosaicRegion>.of(mosaic);
-  return Isolate.run<MangaPageCropResult?>(
+  return runIsolateWithRoots<MangaPageCropResult?>(
     () => cropMangaPage(
       bytes,
       left: left,

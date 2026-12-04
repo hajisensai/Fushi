@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/fushi_remote_lookup_client.dart'
+    show RemoteLookupDictionaryConfigFor;
 import 'package:fushi/src/sync/game_stream_client.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -38,8 +40,7 @@ void main() {
   });
 
   Future<Map<String, dynamic>> streamLookupBody({
-    RemoteLookupDictionaryConfig? Function(FushiClientUrl candidate)?
-    dictionaryConfigFor,
+    RemoteLookupDictionaryConfigFor? dictionaryConfigFor,
   }) async {
     Map<String, dynamic>? body;
     final InterconnectGameStreamDictionaryLookup lookup =
@@ -76,8 +77,8 @@ void main() {
   test('串流查词带上接收端对这台 host 的词典选择', () async {
     final List<String> askedHosts = <String>[];
     final Map<String, dynamic> body = await streamLookupBody(
-      dictionaryConfigFor: (FushiClientUrl candidate) {
-        askedHosts.add(remoteDictionaryHostIdOf(candidate));
+      dictionaryConfigFor: (String hostKey) {
+        askedHosts.add(hostKey);
         return const RemoteLookupDictionaryConfig(
           excluded: <String>{'B'},
           order: <String>['C', 'A'],
@@ -96,7 +97,7 @@ void main() {
 
   test('接收端没有可说的（null）⇒ 不发 dictionaries 字段，host 用自己的配置', () async {
     final Map<String, dynamic> body = await streamLookupBody(
-      dictionaryConfigFor: (FushiClientUrl candidate) => null,
+      dictionaryConfigFor: (String hostKey) => null,
     );
     expect(body.containsKey(kRemoteLookupDictionariesField), isFalse);
     final Map<String, dynamic> legacy = await streamLookupBody();

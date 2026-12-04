@@ -303,7 +303,9 @@ extension _VideoWebSource on _VideoFushiPageState {
         widget.webHosting ??
         resolveWebVideoHostingFromPrefs(
           appModel.prefsRepo.getPref,
-          siteKey: webVideoSiteKey(Uri.parse(row.videoPath)),
+          siteKey: webVideoSiteKey(
+            Uri.parse(rootRegistry.localPathOrEmpty(row.videoPath)),
+          ),
           underlaySupported: underlay,
           displayHeightPx: webVideoDisplayHeightPx(context),
         );
@@ -403,9 +405,12 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 页面（登录页在有视频之前就要能用）。
   Future<void> _initWebSource(VideoBookRow row) async {
     _setLoadingPhase(_VideoLoadPhase.connecting);
-    _delayMs = row.delayMs;
-    _secondaryDelayMs = row.secondaryDelayMs;
-    _restorePagePlaybackPreferences();
+    final VideoPlaybackSettingsRow? playbackRow = await _playbackSettings.row(
+      row.bookUid,
+    );
+    _delayMs = playbackRow?.delayMs ?? 0;
+    _secondaryDelayMs = playbackRow?.secondaryDelayMs;
+    await _restorePagePlaybackPreferences();
     // 浏览器共享的站点设置（广告拦截 / 网页深色 / 网站设置）：与 app 内浏览器同一个服务、同一份
     // 偏好，见 `web_video_browser_settings.dart`。与浏览器标签页同法：建 WebView 前先等缓存
     // 引擎进内存（本地反序列化，不等网络），否则首页子资源请求与 documentStart 取的
@@ -416,7 +421,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     final bool captureFirst = _webHosting == WebVideoHosting.builtin;
     final WebVideoSession session = WebVideoSession(
       bookUid: _activeBookUid,
-      pageUrl: row.videoPath,
+      pageUrl: rootRegistry.localPathOrEmpty(row.videoPath),
       hosting: _webHosting,
       // 「制卡优先」：可捕获档（软件 DRM 垫片 + Chrome UA），离屏纹理画在 Flutter 树里；输入归属
       // 由 [_wrapWebVideoSurface] 的命中测试管，不经底层合成。
@@ -459,12 +464,12 @@ extension _VideoWebSource on _VideoFushiPageState {
       _pendingController = controller;
       handedToPlayer = true;
       _webBoundEpisodeUrl = widget.webSite == null
-          ? webVideoEpisodeUrl(row.videoPath)
+          ? webVideoEpisodeUrl(rootRegistry.localPathOrEmpty(row.videoPath))
           : null;
       await controller.loadWeb(
         platform: platform,
         bookUid: _activeBookUid,
-        pageUrl: row.videoPath,
+        pageUrl: rootRegistry.localPathOrEmpty(row.videoPath),
         initialSpeed: _playbackSpeed,
         initialVolume: _playbackVolume,
       );
@@ -489,7 +494,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     }
     controller.setDelayMs(_delayMs);
     controller.setSecondaryDelayMs(_secondaryDelayMs);
-    controller.onPositionWrite = _persistWebPosition;
+    controller.onPositionWrite = _recordWebProgress;
     _titleNotifier.value = row.title;
     session.mainFrameUrl.addListener(_onWebNav);
     _rebuild(() {
@@ -545,12 +550,15 @@ extension _VideoWebSource on _VideoFushiPageState {
     }
   }
 
-  /// 进度写库：与本地书同一条 [_persistPosition]（lastPositionMs + 远端进度镜像 + 片长），
-  /// 但播放头不足 [kWebVideoMinPersistPositionMs] 不算「看过」（站点自己从片头起播 /
-  /// 片头广告，不能把已有进度抹成 0）。
-  Future<void> _persistWebPosition(String uid, int posMs) async {
-    if (posMs < kWebVideoMinPersistPositionMs) return;
-    await _persistPosition(uid, posMs);
+  /// 进度写库：与本地书同一个写入口 [_recordProgress]（断点 + 片长），按远端流的门槛
+  /// 记（[VideoProgressSource.remotePlayback]）：播放头近起点不算「看过」（站点自己从
+  /// 片头起播 / 片头广告，不能把已有进度抹成 0）。
+  Future<void> _recordWebProgress(String uid, int posMs) async {
+    await _recordProgress(
+      VideoProgressKey(uid),
+      posMs,
+      source: VideoProgressSource.remotePlayback,
+    );
   }
 
   /// 页面快照 → 播放器状态；换集 / 有无视频的切换驱动选轨、输入归属与布局。
@@ -695,6 +703,10 @@ extension _VideoWebSource on _VideoFushiPageState {
     } catch (e, st) {
       ErrorLogService.instance.log('VideoFushi.webEpisode', e, st);
     }
+    // 这一集的两条调轴在逐条播放设置里（v183 F5b）。
+    final VideoPlaybackSettingsRow? playbackRow = row == null
+        ? null
+        : await _playbackSettings.row(row.bookUid);
     if (_webBindingEpisodeUrl == url) _webBindingEpisodeUrl = null;
     final WebVideoPlaybackState? latest = session.lastState;
     if (!mounted ||
@@ -707,7 +719,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     }
     final VideoBookRow bound = row;
     // 站内换到了另一集（落到另一本书上）：新一程，上一集还在途的任务（含各类任务票）
-    // 作废。网页档的断点由站点状态回调按书落（[_persistWebPosition]），旧一程没有要
+    // 作废。网页档的断点由站点状态回调按书落（[_recordWebProgress]），旧一程没有要
     // 另落的。
     _episodeSlot.open(
       _localEpisodeIdentity(bound.bookUid),
@@ -718,8 +730,8 @@ extension _VideoWebSource on _VideoFushiPageState {
       _webBoundEpisodeUrl = url;
       _bookRow = bound;
       _title = bound.title;
-      _delayMs = bound.delayMs;
-      _secondaryDelayMs = bound.secondaryDelayMs;
+      _delayMs = playbackRow?.delayMs ?? 0;
+      _secondaryDelayMs = playbackRow?.secondaryDelayMs;
       _favoritedVideoSentences.clear();
       _webTrackSel.clearTracks();
     });
@@ -780,9 +792,11 @@ extension _VideoWebSource on _VideoFushiPageState {
     }
     final bool needsTitle = webVideoEpisodeTitleIsPlaceholder(
       row.title,
-      row.videoPath,
+      rootRegistry.localPathOrEmpty(row.videoPath),
     );
-    final bool needsCover = row.coverPath == null || row.coverPath!.isEmpty;
+    final bool needsCover =
+        row.coverPath == null ||
+        rootRegistry.localPathOrEmpty(row.coverPath!).isEmpty;
     if (!needsTitle && !needsCover) {
       _webEpisodeMetaDoneUrl = url;
       return;
@@ -813,10 +827,11 @@ extension _VideoWebSource on _VideoFushiPageState {
       }
       final bool titleDone = !webVideoEpisodeTitleIsPlaceholder(
         updated.title,
-        updated.videoPath,
+        rootRegistry.localPathOrEmpty(updated.videoPath),
       );
       final bool coverDone =
-          updated.coverPath != null && updated.coverPath!.isNotEmpty;
+          updated.coverPath != null &&
+          rootRegistry.localPathOrEmpty(updated.coverPath!).isNotEmpty;
       if (titleDone && coverDone) _webEpisodeMetaDoneUrl = url;
     } catch (e, st) {
       ErrorLogService.instance.log('VideoFushi.webEpisodeMeta', e, st);
@@ -1699,9 +1714,8 @@ extension _VideoWebSource on _VideoFushiPageState {
       bookUid,
     );
     final String source;
-    if (SubtitleTrackRef.parse(row?.subtitleSource) case SubtitleTrackFile(
-      :final String path,
-    ) when await File(path).exists()) {
+    if (localSubtitleFileOf(row?.subtitleSource) case final String path
+        when await File(path).exists()) {
       source = path;
     } else {
       return;
@@ -1972,7 +1986,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     final String fieldSentence = (fields['sentence'] ?? '').trim();
     final String href = state != null && state.href.isNotEmpty
         ? state.href
-        : row.videoPath;
+        : rootRegistry.localPathOrEmpty(row.videoPath);
     final String sentence = fieldSentence.isEmpty
         ? cue.text.trim()
         : fieldSentence;
@@ -2120,7 +2134,9 @@ extension _VideoWebSource on _VideoFushiPageState {
     final WebVideoSession? session = _webSession;
     final WebVideoPlaybackState? state = session?.lastState;
     final Uri? site = Uri.tryParse(
-      session?.pageUrl ?? _bookRow?.videoPath ?? '',
+      session?.pageUrl ??
+          rootRegistry.tryResolveNullable(_bookRow?.videoPath) ??
+          '',
     );
     if (site != null && site.host.isNotEmpty) {
       await appModel.prefsRepo.setPref(

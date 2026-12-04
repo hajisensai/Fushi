@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_cli/cli_output.dart';
@@ -26,6 +27,7 @@ class AdminContext {
     required this.host,
     required this.startedAt,
     this.pruneOverride,
+    this.managedFiles,
     Map<String, String>? environment,
   }) : _config = config,
        _environment = environment;
@@ -42,6 +44,10 @@ class AdminContext {
   /// 启动参数 `serve --prune` / `--no-prune`（没给为 null）：本进程内**所有**扫描
   /// （启动扫描与 WebUI 触发的）都按它，优先于配置里的 `scan_prune`。
   final bool? pruneOverride;
+
+  /// 本进程的受管文件回收器（`ServerRuntime.managedFiles`）：存储占用的账本区域读它的账本
+  /// （BUG-5818）。null = 没有回收器的上下文（测试），账本区域整树测量。
+  final ManagedFileKeeper? managedFiles;
 
   /// 进程环境变量（`FUSHI_*` 凭据的先后判断用；测试注入）。
   final Map<String, String>? _environment;

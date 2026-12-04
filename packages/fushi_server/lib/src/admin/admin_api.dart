@@ -8,6 +8,8 @@ import 'dart:io';
 import 'package:fushi_asr_core/asr_core.dart' as asr;
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart'
+    show retryFailedLibraryEnrichment;
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/anki_sync/anki_box_landing.dart';
 import 'package:fushi_engine/anki_sync/anki_sync_session.dart';
@@ -149,7 +151,10 @@ class AdminApi {
   /// 存储占用（`GET /api/admin/storage/usage`）：与 app 同一个扫描器、同一种占用快照，
   /// 一个进程一份（见 server_storage_usage.dart）。
   late final StorageUsageSnapshotService storageUsage =
-      serverStorageUsageService(ctx.paths);
+      serverStorageUsageService(
+        ctx.paths,
+        ledger: ctx.managedFiles?.storageView,
+      );
 
   /// 整机备份端点（`/api/admin/backups*`，见 admin_backups.dart）。
   late final AdminBackups backups = AdminBackups(ctx);
@@ -811,8 +816,8 @@ class AdminApi {
   /// 判据仍只有「文件确实不存在」。对账没做成（租约被占 / 删除出错）就**不移除**
   /// 配置、回 409：移除后这些行不在任何库根下，再也没有机会被清理。
   ///
-  /// 书 / 漫画根只认本服务端扫描时记进来源索引的书（`BookSourceIndex`）；该根从没被
-  /// 扫描过（没有来源行）就没有可清理的条目。
+  /// 只认来源成员表（`source_entries`）里的条目；该根还没有来源行时先按扫描同一口径
+  /// 登记，视频根下还没有归属的旧行由成员同步认进来（见 `LibraryScanner.purgeRoot`）。
   Future<CtlReply> _removeLibrary(String id, {bool purge = false}) async {
     final LibraryRootConfig? library = ctx.config.libraries
         .cast<LibraryRootConfig?>()
@@ -856,7 +861,6 @@ class AdminApi {
       LibraryScanner(
         db: ctx.db,
         subtitleLanguage: ctx.config.subtitleLanguage,
-        extractCovers: false,
       ).purgeRoot(library);
 
   CtlReply _scan(Map<String, dynamic> body) {
@@ -872,6 +876,9 @@ class AdminApi {
     final ({AdminTask task, bool started}) scan = tasks.start(
       AdminTaskKind.scan,
       run: () async {
+        // 用户点的「扫描」= 「重新获取」：之前失败的入库后增强（抽不出的封面等）放回
+        // 队列再试一次（serve 起动时的自动扫描不放，失败跨重启记住）。
+        await retryFailedLibraryEnrichment(ctx.db);
         // 任务跟的就是那一次真实扫描的 Future：扫描整体抛错 → failed + error。
         // 扫描器逐文件 / 逐库根出的错不抛、只记在摘要里，终态按摘要判
         // （[scanTaskOutcome]）。

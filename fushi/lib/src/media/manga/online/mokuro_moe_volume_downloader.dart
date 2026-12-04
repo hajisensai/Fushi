@@ -11,7 +11,7 @@
 /// 下载范式照 `manga_ocr_model_downloader.dart`（Range 续传 / 416 / 非 206 处理），
 /// 但 CBZ 无预知长度：完整性校验放宽为「zip 中央目录可解析」，不做 expectedBytes
 /// 强校验。解包范式照 `backup_service.dart` 的 `_backupExtractWorker`（
-/// `runIsolateJob` + `InputFileStream` + 4MB 分块 + 进度消息回报）。
+/// `runIsolateJobWithRoots` + `InputFileStream` + 4MB 分块 + 进度消息回报）。
 ///
 /// 多卷排队由 UI 层顺序 await，本类只管一卷；[cancel] 置标志、循环内检查，
 /// 中止时保留 `.part` 以便续传；用户真正取消任务时由下载服务再调
@@ -35,7 +35,6 @@ import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
-import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
 /// 两次字节进度事件之间至少累积的字节数（避免大 CBZ 每 chunk 一事件淹没 UI）。
 const int kMokuroMoeProgressInterval = 512 * 1024;
@@ -528,13 +527,13 @@ class MokuroMoeVolumeDownloader {
     };
   }
 
-  /// 后台 isolate 解包（[runIsolateJob]：进度、原错误对象经共享回信信封；与 backup_service
+  /// 后台 isolate 解包（[runIsolateJobWithRoots]：带根，进度、原错误对象经共享回信信封；与 backup_service
   /// `_extractEntriesStreaming` 同一份）。
   Future<void> _extractInIsolate({
     required String zipPath,
     required String destDirPath,
     required void Function(int chunkBytes) onBytes,
-  }) => runIsolateJob<(String, String), void>(
+  }) => runIsolateJobWithRoots<(String, String), void>(
     _extractCbzWorker,
     (zipPath, destDirPath),
     onProgress: (Object? bytes) => onBytes(bytes! as int),

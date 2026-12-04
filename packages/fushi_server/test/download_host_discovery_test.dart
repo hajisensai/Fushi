@@ -271,7 +271,9 @@ void main() {
           backendFileIndex: const Value<int?>(0),
           originalRelativePath: p.basename(file.path),
           currentRelativePath: p.basename(file.path),
-          finalAbsolutePath: Value<String?>(file.path),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(file.path),
+          ),
           kind: const Value<String>('video'),
           status: const Value<String>(VideoDownloadJobFileStatus.imported),
           createdAt: now,

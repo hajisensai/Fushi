@@ -140,7 +140,7 @@ void main() {
           bookKey: key,
           title: 'OCR dehyphenation',
           epubPath: 'manga.json',
-          extractDir: book.path,
+          extractDir: rootRegistry.toStored(book.path),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,

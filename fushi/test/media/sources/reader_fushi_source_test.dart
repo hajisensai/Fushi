@@ -508,7 +508,7 @@ void main() {
         title: key,
         author: author == null ? const Value.absent() : Value(author),
         epubPath: '/tmp/$key.epub',
-        extractDir: '/tmp/$key',
+        extractDir: rootRegistry.toStored('/tmp/$key'),
         chapterCount: 1,
         chaptersJson: '["ch1"]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -678,7 +678,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: '/tmp/$key.epub',
-        extractDir: '/tmp/$key',
+        extractDir: rootRegistry.toStored('/tmp/$key'),
         chapterCount: 1,
         chaptersJson: '["ch1"]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -858,7 +858,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: uid,
           title: uid,
-          srtPath: '/tmp/$uid.srt',
+          srtPath: rootRegistry.toStored('/tmp/$uid.srt'),
           importedAt: 0,
           bookKey: Value(bookKey),
         );
@@ -985,7 +985,7 @@ void main() {
             bookKey: 'LockedBook',
             title: 'LockedBook',
             epubPath: '/tmp/LockedBook.epub',
-            extractDir: extractDir.path,
+            extractDir: rootRegistry.toStored(extractDir.path),
             chapterCount: 1,
             chaptersJson: '["ch1"]',
             importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1008,9 +1008,9 @@ void main() {
       },
     );
 
-    // 源码守卫（跨平台确定性）：磁盘/偏好清理必须被一个只记日志、不翻转结果的
-    // try/catch 包住，且位于 deleteEpubBook 之后、成功返回之前。撤掉这层 wrapper 会
-    // 让 deleteBookDir 抛出的异常重新冒泡到最外层 catch → 又回到「删不掉」。
+    // 源码守卫（跨平台确定性）：删行之后的磁盘尾活（派生插图表缓存、勾选时的原始音频）
+    // 必须被一个只记日志、不翻转结果的 try/catch 包住，且位于 deleteEpubBook 之后、成功
+    // 返回之前。解压目录与有声书持久目录不在这里删（行的受管文件，归回收器，BUG-5825）。
     test('post-DB on-disk cleanups are wrapped in a tolerant try/catch', () {
       final String src = File(
         'lib/src/media/sources/reader_fushi_source.dart',
@@ -1028,7 +1028,7 @@ void main() {
       final int cleanupCatch = body.indexOf(
         "'ReaderFushiSource.deleteBook.cleanup'",
       );
-      final int diskCleanup = body.indexOf('EpubStorage.deleteBookDir(');
+      final int diskCleanup = body.indexOf('await deleteEpubImageIndexCache(');
       final int vacuum = body.indexOf(
         'if (compactDatabase) await compactAfterBookDeleteBestEffort(db);',
       );
@@ -1180,7 +1180,7 @@ void main() {
           bookKey: key,
           title: androidsTitle,
           epubPath: '/tmp/x.epub',
-          extractDir: '/tmp/$key',
+          extractDir: rootRegistry.toStored('/tmp/$key'),
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,

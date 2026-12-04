@@ -98,7 +98,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/alpha'),
         title: const Value('Alpha'),
-        videoPath: const Value('/abs/alpha.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/alpha.mp4')),
         importedAt: Value(DateTime(2026, 1, 1).millisecondsSinceEpoch),
       ),
     );
@@ -139,7 +139,7 @@ void main() {
     ),
   );
 
-  // 视频库页挂载即起后台封面回填，关库前要在用例体内卸页推进（见 helper）。
+  // 视频库页挂载即起后台读库工作（书架列表、刮削映射），关库前在用例体内卸页推进（见 helper）。
   Future<void> closeDbInBody(WidgetTester tester) async {
     await unmountAndCloseDb(tester, db);
     dbClosed = true;

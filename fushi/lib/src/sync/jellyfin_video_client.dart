@@ -4292,7 +4292,7 @@ class JellyfinVideoClient
 
   /// 进度心跳的最小间隔。Jellyfin web 客户端就是 10s 一档。
   ///
-  /// 调用方（video_fushi_page 的 _persistRemotePosition）是**每秒**级的位置回调；
+  /// 调用方（video_fushi_page 的 _recordAndReportRemoteProgress）是**每秒**级的位置回调；
   /// 不节流就是一集 24 分钟番打约 1400 次上报。
   static const int kPositionReportIntervalMs = 10000;
 

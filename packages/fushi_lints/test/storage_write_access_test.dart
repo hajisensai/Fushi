@@ -67,7 +67,7 @@ Object a() => FushiDatabase('d');
 Object b() => FushiDatabase.atFile('f');
 Object c = FushiDatabase.forTesting;
 ''';
-            final String path = t.writePackageFile(_migrator, src);
+            final String path = t.writePackageFile(_oneExemptOpen, src);
             await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
               t.lintAt(src, 'FushiDatabase'),
               t.lintAt(src, 'FushiDatabase.atFile'),
@@ -92,7 +92,7 @@ Object f() {
         ]);
       },
       'allowance_exactCount_clean': (StorageWriteAccessTest t) async {
-        final String path = t.writePackageFile(_migrator, '''
+        final String path = t.writePackageFile(_oneExemptOpen, '''
 import 'package:fushi_core/fushi_core.dart';
 
 FushiDatabase f() =>
@@ -108,14 +108,14 @@ const StorageWriteAccess x = StorageWriteAccess.exempt('x');
 FushiDatabase f() => FushiDatabase.open('d', access: x);
 FushiDatabase g() => FushiDatabase.open('e', access: x);
 ''';
-        final String path = t.writePackageFile(_migrator, src);
+        final String path = t.writePackageFile(_oneExemptOpen, src);
         await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
           t.lintAt(src, 'FushiDatabase.open'),
           t.lintAt(src, 'FushiDatabase.open', occurrence: 1),
         ]);
       },
       'allowance_unused_isStale': (StorageWriteAccessTest t) async {
-        final String path = t.writePackageFile(_migrator, 'void f() {}\n');
+        final String path = t.writePackageFile(_oneExemptOpen, 'void f() {}\n');
         await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
           t.staleAllowance(),
         ]);
@@ -132,7 +132,8 @@ Object a() => FushiDatabase('d');
   );
 }
 
-const String _migrator = 'lib/src/storage/data_root_migrator.dart';
+/// 账里登记了恰好一处 exemptOpen 的文件（推荐包导出：独占自己新建的库文件）。
+const String _oneExemptOpen = 'tool/pack/export_recommended_pack.dart';
 
 const String _database = '''
 import 'storage_write_gate.dart';

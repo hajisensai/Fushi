@@ -153,7 +153,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: '/x/$key.epub',
-        extractDir: '/x/$key',
+        extractDir: rootRegistry.toStored('/x/$key'),
         chapterCount: 12,
         chaptersJson: '["c"]',
         importedAt: importedAt,
@@ -237,7 +237,7 @@ void main() {
             AudiobooksCompanion.insert(
               bookKey: 'Narrated',
               alignmentFormat: 'srt',
-              alignmentPath: '/x/a.srt',
+              alignmentPath: rootRegistry.toStored('/x/a.srt'),
             ),
           );
       await insertBook('Plain1', _binding(4, lastOpenedAt: 4));
@@ -612,7 +612,7 @@ void main() {
           bookKey: 'Plain',
           title: 'Plain',
           epubPath: '/x/p.epub',
-          extractDir: '/x/p',
+          extractDir: rootRegistry.toStored('/x/p'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 0,

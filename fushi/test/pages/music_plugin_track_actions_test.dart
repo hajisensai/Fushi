@@ -649,9 +649,9 @@ void main() {
   });
 
   testWidgets('本地曲目列表整行右键：播放 / 曲目详情；行尾有「⋯」（触屏入口）', (WidgetTester tester) async {
-    const MusicTrackRow track = MusicTrackRow(
+    final MusicTrackRow track = MusicTrackRow(
       trackUid: 'lt1',
-      path: '/m/local.flac',
+      path: rootRegistry.toStored('/m/local.flac'),
       title: 'Local One',
       isLossless: true,
       fileMtimeAt: 1,
@@ -661,10 +661,10 @@ void main() {
     );
     await pumpHome(
       tester,
-      const Scaffold(
+      Scaffold(
         body: MusicTrackList(
           tracks: <MusicTrackRow>[track],
-          albums: <String, MusicAlbumRow>{},
+          albums: const <String, MusicAlbumRow>{},
           context: MusicQueueContext.mixed,
         ),
       ),
@@ -691,9 +691,9 @@ void main() {
     WidgetTester tester,
   ) async {
     // 拍板台 jeNKF9u0WJ：音乐来源里的视频容器进曲库，标 MV，看画面交给视频播放页。
-    const MusicTrackRow track = MusicTrackRow(
+    final MusicTrackRow track = MusicTrackRow(
       trackUid: 'mv1',
-      path: '/m/Song MV.mkv',
+      path: rootRegistry.toStored('/m/Song MV.mkv'),
       title: 'Song MV',
       artistCredit: 'Artist',
       codec: 'unknown',
@@ -705,10 +705,10 @@ void main() {
     );
     await pumpHome(
       tester,
-      const Scaffold(
+      Scaffold(
         body: MusicTrackList(
           tracks: <MusicTrackRow>[track],
-          albums: <String, MusicAlbumRow>{},
+          albums: const <String, MusicAlbumRow>{},
           context: MusicQueueContext.mixed,
         ),
       ),
@@ -728,9 +728,9 @@ void main() {
     WidgetTester tester,
   ) async {
     // 网络曲目的 path 是 URL，视频播放页没有本地文件可开：只放音轨，不给必然打不开的入口。
-    const MusicTrackRow track = MusicTrackRow(
+    final MusicTrackRow track = MusicTrackRow(
       trackUid: 'mvnet1',
-      path: 'https://dav.example/music/Song MV.mkv',
+      path: rootRegistry.toStored('https://dav.example/music/Song MV.mkv'),
       title: 'Net MV',
       artistCredit: 'Artist',
       codec: 'unknown',
@@ -742,10 +742,10 @@ void main() {
     );
     await pumpHome(
       tester,
-      const Scaffold(
+      Scaffold(
         body: MusicTrackList(
           tracks: <MusicTrackRow>[track],
-          albums: <String, MusicAlbumRow>{},
+          albums: const <String, MusicAlbumRow>{},
           context: MusicQueueContext.mixed,
         ),
       ),
@@ -816,9 +816,9 @@ void main() {
   });
 
   testWidgets('混排曲目列表：远程曲目行带「⋯」菜单，点行以整列为队列从这首起播', (WidgetTester tester) async {
-    const MusicTrackRow local = MusicTrackRow(
+    final MusicTrackRow local = MusicTrackRow(
       trackUid: 'lt1',
-      path: '/m/local.flac',
+      path: rootRegistry.toStored('/m/local.flac'),
       title: 'Local One',
       isLossless: true,
       fileMtimeAt: 1,
@@ -843,7 +843,7 @@ void main() {
       Scaffold(
         body: MusicTrackList.entries(
           entries: <MusicLibraryEntry>[
-            const MusicLocalEntry(local),
+            MusicLocalEntry(local),
             MusicRemoteEntry(remote),
           ],
           albums: const <String, MusicAlbumRow>{},

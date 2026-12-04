@@ -126,7 +126,7 @@ class PreferencesViaPrefsCoreRule extends RatchetedRule {
     "Don't touch the preferences table outside the preference entry ({0}): {1}",
     correctionMessage:
         'Read and write preferences through FushiDatabase.getPref / '
-        'getPrefsByPrefix / setPref / putPrefStateRow / deletePrefStateRows / '
+        'getPrefsByPrefix / setPref / putPrefRowUnstamped / deletePrefs / '
         'writePrefRowsDirect / watchPref* (database_prefs_media.part.dart), or '
         'through PrefsCore (appPrefsCore(db) / prefsRepo / prefProvider). Read '
         'preferences directly after initialisation instead of branching on the '
@@ -444,9 +444,6 @@ class _Collector extends CodeVisitor {
     if (PreferencesViaPrefsCore.ledger.isUncounted(path, kind)) return;
     sites.add(RuleSite(node, kind, detail));
   }
-
-  @override
-  void visitComment(Comment node) {}
 
   /// `@throwsUntilLoaded` 只补派生看不见的地方：抽象 / external 成员（没有体）与返回
   /// riverpod provider 的函数（不经返回值追到 provider）。有体的成员由体派生，再标就是

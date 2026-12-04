@@ -22,6 +22,7 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:path/path.dart' as p;
@@ -59,6 +60,9 @@ String _offlineVolumePath() {
   expect(Directory('/storage/FUSHI-0FF1').existsSync(), isFalse);
   return path;
 }
+
+/// 行上存的路径在本机的形态（测试库没有登记受管根，全是外部路径）。
+String _local(StoredPath? path) => rootRegistry.localPathOrEmpty(path);
 
 void main() {
   late FushiDatabase db;
@@ -126,9 +130,9 @@ void main() {
       admission(first, transientCopy: pickedCopy(first)),
     );
     expect(created.kind, VideoAdmissionKind.created);
-    final String stored = (await db.getVideoBookByBookUid(
-      created.bookUid,
-    ))!.videoPath;
+    final String stored = _local(
+      (await db.getVideoBookByBookUid(created.bookUid))!.videoPath,
+    );
     expect(p.isWithin(copies.path, stored), isTrue);
     expect(File(first).existsSync(), isFalse);
 
@@ -167,7 +171,7 @@ void main() {
     expect(other.kind, VideoAdmissionKind.created);
     expect(other.bookUid, isNot(first.bookUid));
     final VideoBookRow row = (await db.getVideoBookByBookUid(other.bookUid))!;
-    expect(p.isWithin(copies.path, row.videoPath), isTrue);
+    expect(p.isWithin(copies.path, _local(row.videoPath)), isTrue);
     expect(adoptedUids, <String>[other.bookUid]);
     final VideoContentFingerprintRow? fp = (await db
         .allVideoContentFingerprints())[other.bookUid];
@@ -182,9 +186,9 @@ void main() {
       bytes,
     ).path;
     final VideoAdmitted created = await admitOne(admission(gone));
-    await (db.update(db.videoBooks)
-          ..where(($VideoBooksTable t) => t.bookUid.equals(created.bookUid)))
-        .write(const VideoBooksCompanion(lastPositionMs: Value<int>(9000)));
+    await VideoProgressStore.of(
+      db,
+    ).putPosition(VideoProgressKey(created.bookUid), positionMs: 9000, at: 1);
     File(gone).deleteSync();
 
     final String picked = _write(
@@ -199,7 +203,7 @@ void main() {
     expect(moved.bookUid, created.bookUid);
     final List<VideoBookRow> rows = await db.allVideoBooks();
     expect(rows, hasLength(1));
-    expect(p.isWithin(copies.path, rows.single.videoPath), isTrue);
+    expect(p.isWithin(copies.path, _local(rows.single.videoPath)), isTrue);
     expect(rows.single.lastPositionMs, 9000);
     expect(adoptedUids, <String>[created.bookUid]);
   });
@@ -219,7 +223,11 @@ void main() {
       expect(isFullVideoContentHash(fp.fingerprint), isTrue);
       await (db.update(db.videoBooks)
             ..where(($VideoBooksTable t) => t.bookUid.equals(created.bookUid)))
-          .write(VideoBooksCompanion(videoPath: Value<String>(rowPath)));
+          .write(
+            VideoBooksCompanion(
+              videoPath: Value<StoredPath?>(rootRegistry.toStored(rowPath)),
+            ),
+          );
       if (rowPath != real) File(real).deleteSync();
       return created.bookUid;
     }
@@ -241,7 +249,7 @@ void main() {
       expect(picked.kind, VideoAdmissionKind.created);
       expect(picked.bookUid, isNot(uid));
       expect(
-        (await db.getVideoBookByBookUid(uid))!.videoPath,
+        _local((await db.getVideoBookByBookUid(uid))!.videoPath),
         offline,
         reason: '盘回来时旧行仍要指着它',
       );
@@ -257,7 +265,7 @@ void main() {
       expect(picked.kind, VideoAdmissionKind.moved);
       expect(picked.bookUid, uid);
       final VideoBookRow row = (await db.getVideoBookByBookUid(uid))!;
-      expect(p.isWithin(copies.path, row.videoPath), isTrue);
+      expect(p.isWithin(copies.path, _local(row.videoPath)), isTrue);
       expect(await db.allVideoBooks(), hasLength(1));
     });
 
@@ -272,7 +280,7 @@ void main() {
 
       expect(picked.kind, VideoAdmissionKind.reused);
       expect(picked.bookUid, uid);
-      expect((await db.getVideoBookByBookUid(uid))!.videoPath, kept);
+      expect(_local((await db.getVideoBookByBookUid(uid))!.videoPath), kept);
       expect(await db.allVideoBooks(), hasLength(1));
     });
   });
@@ -321,7 +329,9 @@ void main() {
     final VideoAdmitted legacy = await admitOne(
       admission(tmpPath, identity: const VideoPathIdentity()),
     );
-    await db.updateVideoBookPosition(legacy.bookUid, 4200, playedAt: 1);
+    await VideoProgressStore.of(
+      db,
+    ).putPosition(VideoProgressKey(legacy.bookUid), positionMs: 4200, at: 1);
 
     // 再选同一个文件：选择器先删旧副本再把新副本挪到同一路径。
     File(tmpPath).deleteSync();
@@ -333,10 +343,10 @@ void main() {
     expect(again.kind, VideoAdmissionKind.moved);
     expect(again.bookUid, legacy.bookUid);
     final VideoBookRow row = (await db.getVideoBookByBookUid(legacy.bookUid))!;
-    expect(row.videoPath, again.videoPath);
-    expect(p.isWithin(copies.path, row.videoPath), isTrue);
+    expect(_local(row.videoPath), again.videoPath);
+    expect(p.isWithin(copies.path, _local(row.videoPath)), isTrue);
     expect(
-      File(row.videoPath).existsSync(),
+      File(_local(row.videoPath)).existsSync(),
       isTrue,
       reason: '行上的文件不能被当成多余副本删掉',
     );
@@ -362,7 +372,7 @@ void main() {
     expect(p.isWithin(copies.path, picked.videoPath), isTrue);
     expect(File(picked.videoPath).existsSync(), isTrue);
     expect(
-      (await db.getVideoBookByBookUid(legacy.bookUid))!.videoPath,
+      _local((await db.getVideoBookByBookUid(legacy.bookUid))!.videoPath),
       tmpPath,
       reason: '别的内容不改指旧行',
     );

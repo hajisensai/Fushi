@@ -5,9 +5,10 @@ import 'package:drift/drift.dart'
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:test/test.dart';
 
-/// 数落到 video_books 上的整表读（不带 WHERE 的 SELECT）。
+/// 数落到书库行视图 video_book_entries 上的整表读（不带 WHERE 的 SELECT）。
 class _FullReadCounter extends QueryInterceptor {
   int fullReads = 0;
 
@@ -17,7 +18,7 @@ class _FullReadCounter extends QueryInterceptor {
     String statement,
     List<Object?> args,
   ) {
-    if (statement.contains('FROM "video_books"') &&
+    if (statement.contains('FROM "video_book_entries"') &&
         !statement.contains('WHERE')) {
       fullReads++;
     }
@@ -28,12 +29,20 @@ class _FullReadCounter extends QueryInterceptor {
 VideoBooksCompanion _book(String uid) => VideoBooksCompanion.insert(
   bookUid: uid,
   title: uid,
-  videoPath: '/abs/$uid.mp4',
+  videoPath: StoredPath.external('/abs/$uid.mp4'),
 );
 
+final StoredPath _cover = StoredPath.external('/abs/a.jpg');
+
+/// 本机播放留下的断点（进度只在 `video_progress`，写口是 [VideoProgressStore]）。
+Future<void> _played(FushiDatabase db, String uid, int positionMs, int at) =>
+    VideoProgressStore.of(
+      db,
+    ).putPosition(VideoProgressKey(uid), positionMs: positionMs, at: at);
+
 /// 架构重构 H5：视频库行读缓存。任意写入路径（DAO / 裸 SQL）落库后按 uid 增量
-/// 带到（BUG-793 入库自动出现、BUG-3610 别处播放的进度跟上），播放每秒一次的断点
-/// 写入不再触发整表重读，空写不发新快照。
+/// 带到（BUG-793 入库自动出现、BUG-3610 别处播放的进度跟上——进度在 `video_progress`，
+/// 它的写入同样按 uid 带到），播放每秒一次的断点写入不再触发整表重读，空写不发新快照。
 void main() {
   late _FullReadCounter counter;
   late FushiDatabase db;
@@ -60,9 +69,10 @@ void main() {
     expect(first.changedUids, isNull);
     expect(counter.fullReads, 1);
 
-    await db.updateVideoBookPosition('a', 5000, playedAt: 1700);
+    await _played(db, 'a', 5000, 1700);
     final VideoLibrarySnapshot progressed = await projection.current();
     expect(progressed.byUid['a']!.lastPositionMs, 5000);
+    expect(progressed.byUid['a']!.lastPlayedAt, 1700);
     expect(progressed.changedUids, <String>{'a'});
     expect(progressed.uidSetChanged, isFalse);
     expect(
@@ -70,6 +80,19 @@ void main() {
       isTrue,
       reason: '没被写到的行原样复用',
     );
+
+    // 看完标记同样是进度表的写入。
+    await VideoProgressStore.of(db).markCompleted('b', at: 1800000);
+    expect((await projection.current()).byUid['b']!.completedAt, isNotNull);
+
+    // 远端视频的分集进度（本机没有行、不是第 0 集）不碰书库行。
+    final int revision = (await projection.current()).revision;
+    await VideoProgressStore.of(db).putPosition(
+      const VideoProgressKey('remote/x', episodeIndex: 2),
+      positionMs: 1,
+      at: 1,
+    );
+    expect((await projection.current()).revision, revision);
 
     // 裸 SQL（不经 DAO）删除与插入同样带到。
     await db.customStatement("DELETE FROM video_books WHERE book_uid = 'b'");
@@ -92,13 +115,13 @@ void main() {
     expect(seen, hasLength(1));
     expect(seen.single.rows.single.bookUid, 'a');
 
-    await db.updateVideoBookCover('a', '/abs/a.jpg');
+    await db.updateVideoBookCover('a', _cover);
     await pumpEventQueue();
     expect(seen, hasLength(2));
-    expect(seen.last.byUid['a']!.coverPath, '/abs/a.jpg');
+    expect(seen.last.byUid['a']!.coverPath, _cover);
 
     // 同值重写：日志记了 uid，但行没变，不发新快照。
-    await db.updateVideoBookCover('a', '/abs/a.jpg');
+    await db.updateVideoBookCover('a', _cover);
     await pumpEventQueue();
     expect(seen, hasLength(2));
 
@@ -121,12 +144,12 @@ void main() {
     bool coverChanged(VideoBookRow? before, VideoBookRow? after) =>
         before?.coverPath != after?.coverPath;
 
-    await db.updateVideoBookPosition('a', 1000, playedAt: 1);
+    await _played(db, 'a', 1000, 1);
     final VideoLibrarySnapshot progressed = await projection.current();
     expect(progressed.previousByUid['a']!.lastPositionMs, 0);
     expect(progressed.changedWhere(coverChanged), isFalse);
 
-    await db.updateVideoBookCover('a', '/abs/a.jpg');
+    await db.updateVideoBookCover('a', _cover);
     expect((await projection.current()).changedWhere(coverChanged), isTrue);
 
     await db.upsertVideoBook(_book('b'));
@@ -150,7 +173,7 @@ void main() {
     await pumpEventQueue();
     expect(seen, isEmpty);
 
-    await db.updateVideoBookPosition('a', 1000, playedAt: 1);
+    await _played(db, 'a', 1000, 1);
     await pumpEventQueue();
     expect(seen.single.changedUids, <String>{'a'});
   });

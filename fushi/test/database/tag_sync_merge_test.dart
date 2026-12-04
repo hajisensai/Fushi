@@ -13,7 +13,7 @@ Future<void> _seedBook(FushiDatabase db, String bookKey) => db.insertEpubBook(
     bookKey: bookKey,
     title: bookKey,
     epubPath: '/tmp/$bookKey.epub',
-    extractDir: '/tmp/$bookKey',
+    extractDir: rootRegistry.toStored('/tmp/$bookKey'),
     chapterCount: 1,
     chaptersJson: '["ch1"]',
     importedAt: 0,
@@ -124,7 +124,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/v1',
           title: 'V1',
-          videoPath: '/tmp/v1.mp4',
+          videoPath: rootRegistry.toStored('/tmp/v1.mp4'),
         ),
       );
       await db.mergeRemoteVideoTags(

@@ -25,6 +25,7 @@ import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_host_failure_text.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -150,9 +151,9 @@ class _RemoteDownloadTasksSectionState
   Future<void> _probe() async {
     final AppModel appModel = ref.read(appProvider);
     final List<InterconnectCapabilityOutcome<HostDownloadTarget>> outcomes;
-    final List<FushiClientUrl> rows;
+    final HostIdentityBook<FushiClientUrl> book;
     try {
-      rows = await SyncRepository(appModel.database).getFushiClientUrls();
+      book = await SyncRepository(appModel.database).getHostIdentityBook();
       outcomes = await _client.probeAllOutcomes();
     } on InterconnectChannelException catch (e) {
       if (e.kind == InterconnectChannelFailure.cancelled) return;
@@ -162,7 +163,7 @@ class _RemoteDownloadTasksSectionState
     final String preferredUrl = appModel.prefsRepo.downloadExecutionHostUrl;
     final InterconnectHostRef? preferred = preferredUrl.isEmpty
         ? null
-        : interconnectHostRefForUrl(rows, preferredUrl);
+        : interconnectHostRefForUrl(book, preferredUrl);
     final List<InterconnectCapabilityOutcome<HostDownloadTarget>> ordered =
         <InterconnectCapabilityOutcome<HostDownloadTarget>>[
           ...outcomes.where(

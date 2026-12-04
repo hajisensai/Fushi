@@ -31,12 +31,6 @@ import 'package:fushi_core/fushi_core.dart'
         fushiDatabaseFileName,
         legacyHibikiDatabaseFileName;
 import 'package:fushi_engine/foundation/storage_area.dart';
-import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
-    show kEmbeddedTorrentFastResumeDirName;
-import 'package:fushi_engine/sync/fushi_sync_server.dart'
-    show kInterconnectSyncDataDirName, kInterconnectVideoFingerprintsFileName;
-import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart'
-    show kInterconnectTlsDirName;
 
 import 'package:fushi/src/storage/export_directory.dart'
     show kExportDirectoryName, kLegacyExportDirectoryName;
@@ -55,8 +49,7 @@ const String kLibraryContentAuditFileName = 'library_content_audit.json';
 /// 「临时文件 + 改名」整份替换时，写到一半的那份接在正式名后面的后缀。
 const String kAtomicWritePendingSuffix = '.tmp';
 
-/// app 独有的区域。两个宿主都有的在引擎：落点相同的是 [EngineStorageArea]，落点不同的是
-/// [HostSubsystemArea]（app 上的落点见 [kAppHostAreas]）。
+/// app 独有的区域。两个宿主都有的在引擎（[EngineStorageArea]，两边落点相同）。
 enum AppStorageArea implements StorageArea {
   /// 游戏库封面 `<documents>/game_covers`：手选与自动获取同名混放，还进备份包。
   gameCovers(
@@ -107,10 +100,11 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.libraryContent,
   ),
 
-  /// 动画下载 `<documents>/anime_downloads`（`AppModel.startAnimeDownloadService`）：
-  /// 下载计划与租约直接放在里面；内置引擎的默认落盘根 `content/` 与续传目录 `resume/`
+  /// 动画下载 `<documents>/anime_downloads`（`AppModel.startDownloadCenter`）：
+  /// 对端种子租约直接放在里面（旧版的 `plans/` / `subscriptions/` 由宿主步骤
+  /// `n1/legacy_plans_final` 最后导入一次）；内置引擎的默认落盘根 `content/` 与续传目录 `resume/`
   /// 是它里面的两个子目录，两个宿主都有，声明在引擎的
-  /// [HostSubsystemArea.downloadSaveRoot] / [HostSubsystemArea.torrentFastResume]。
+  /// [EngineStorageArea.downloadSaveRoot] / [EngineStorageArea.torrentFastResume]。
   animeDownloads(
     id: 'anime_downloads',
     relativePath: 'anime_downloads',
@@ -132,6 +126,17 @@ enum AppStorageArea implements StorageArea {
     relativePath: 'music_downloads',
     category: StorageCategoryId.videoDownloads,
     lifecycle: StorageLifecycle.libraryContent,
+  ),
+
+  /// 改下载根时「搬已下载内容」的进行中记录 `<support>/download_root_move.json`
+  /// （`DownloadRootMigrator.move`）：动任何文件之前写下，搬完删掉。中途崩溃留下的由启动时
+  /// `DownloadRootMigrator.recoverInterruptedMove` 按库里的下载根是否已提交续完或撤回。
+  downloadRootMoveJournal(
+    id: 'download_root_move_journal',
+    root: StorageRootId.support,
+    relativePath: 'download_root_move.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
   ),
 
   /// iOS「文件」App 收件箱收进来的文件（拍板台 nLXhu0d7gV，`inbox_imports/<域>/<批次>/`）。
@@ -828,6 +833,32 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
+  /// 覆盖导入暂存的包内库 `<support>/fushi.db.restore-src`：备份里的主库先解到这里、迁到
+  /// 当前 schema（格式 1 的包按源设备根做 v183），迁好了才改名换进主库；换进去之前崩掉
+  /// 留下的由启动恢复清掉（第 3 批 D2-backup）。
+  restoreSourceDatabase(
+    id: 'restore_source_database',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.restore-src',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 覆盖导入时本机旧库的回灌副本 `<support>/fushi.db.restore-local`：与
+  /// `pre-restore.bak` 同一份内容，但 `fushi-src://<来源 id>` 已换成换进来的库的来源 id；
+  /// 设备本地表、设置层、档案、内容注册表偏好、保留的设备本地偏好、词典表的回灌与启动恢复
+  /// 都只读它（`pre-restore.bak` 本体原样留作覆盖前快照）。待恢复标记在时归启动恢复，标记
+  /// 不在时是残留、由启动恢复清掉（第 3 批 D2-backup）。
+  restoreLocalLayer(
+    id: 'restore_local_layer',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.restore-local',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
   /// 覆盖导入动手前验备份库 schema 版本用的探针副本 `<support>/fushi.db.restore-probe`
   /// （只解出库文件头那一段，验完就删；崩在中途才留得下来）。
   restoreSchemaProbe(
@@ -1045,11 +1076,14 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
-  /// 用户自选的窗口图标 `<平台 support>/window_icon_custom.png`（单个文件）。
-  windowIconCustom(
-    id: 'window_icon_custom',
+  /// 窗口图标目录 `<平台 support>/window_icons`：用户自选的图标 `custom.png` 与预设图标的
+  /// 导出副本 `preset_<预设>.png`（Windows 原生 `setWindowIcon` 从文件路径解码，
+  /// `app_icon_preferences.dart`）。v182 散在平台 support 顶层（`window_icon_*.png`），由
+  /// v183 宿主步骤 `d2/layout_app` 收进来。
+  windowIcons(
+    id: 'window_icons',
     root: StorageRootId.platformSupport,
-    relativePath: 'window_icon_custom.png',
+    relativePath: 'window_icons',
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
   ),
@@ -1360,7 +1394,7 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.cache,
   ),
 
-  /// 本机截屏识字的工作目录（互联 host 的那份见 `HostSubsystemArea.screenOcr`） `<专属临时根>/fushi_screen_ocr`。
+  /// 本机截屏识字的工作目录（互联 host 的那份见 `EngineStorageArea.screenOcr`） `<专属临时根>/fushi_screen_ocr`。
   localScreenOcrTemp(
     id: 'local_screen_ocr_temp',
     root: StorageRootId.scratch,
@@ -1492,67 +1526,11 @@ enum AppStorageArea implements StorageArea {
   final bool staysBehindOnDataRootMove;
 }
 
-/// 两个宿主都有、落点不同的区域在 **app** 上落在哪（声明在引擎的 [HostSubsystemArea]，
-/// 这里只给落点；服务端的落点见 fushi_server `server_paths.dart`）。
-final HostStorageLayout kAppHostAreas = HostStorageLayout(
-  (HostSubsystemArea area) => switch (area) {
-    HostSubsystemArea.interconnectSyncData => const StoragePlacement(
-      StorageRootId.support,
-      kInterconnectSyncDataDirName,
-    ),
-    HostSubsystemArea.mangaOcrJobs => const StoragePlacement(
-      StorageRootId.support,
-      'manga_ocr_jobs',
-    ),
-    HostSubsystemArea.manualTorrents => const StoragePlacement(
-      StorageRootId.documents,
-      'manual_torrents',
-    ),
-    HostSubsystemArea.dictionaryResources => const StoragePlacement(
-      StorageRootId.documents,
-      'dictionaryResources',
-    ),
-    HostSubsystemArea.dictionaryFilterCache => const StoragePlacement(
-      StorageRootId.appCache,
-      'fushidicts',
-    ),
-    // app 当 host 时互联的基目录就是 support 根本身。
-    HostSubsystemArea.interconnectTlsIdentity => const StoragePlacement(
-      StorageRootId.support,
-      kInterconnectTlsDirName,
-    ),
-    HostSubsystemArea.videoFingerprints => const StoragePlacement(
-      StorageRootId.support,
-      kInterconnectVideoFingerprintsFileName,
-    ),
-    HostSubsystemArea.screenOcr => const StoragePlacement(
-      StorageRootId.support,
-      'screen_ocr',
-    ),
-    HostSubsystemArea.graphicSubTracks => const StoragePlacement(
-      StorageRootId.temp,
-      'fushi_graphic_sub_tracks',
-    ),
-    HostSubsystemArea.contentHashCache => const StoragePlacement(
-      StorageRootId.appCache,
-      'content_hash_cache.json',
-    ),
-    // 下面两个嵌在 [AppStorageArea.animeDownloads] 里面（根下那一项归它）。
-    HostSubsystemArea.downloadSaveRoot => const StoragePlacement(
-      StorageRootId.documents,
-      'anime_downloads/content',
-    ),
-    HostSubsystemArea.torrentFastResume => const StoragePlacement(
-      StorageRootId.documents,
-      'anime_downloads/$kEmbeddedTorrentFastResumeDirName',
-    ),
-  },
-);
-
 /// 备份恢复整树覆盖导入的目标区域（`BackupRestoreService.restoreBackup` 把归档里的
 /// 对应目录树换进去）。每个目标旁边会出现 [TreeImportStaging] 的两个同级暂存目录，
-/// 登记表从这张表派生它们（[TreeImportStagingArea]）；`backup_tree_import_targets_test.dart`
-/// 钉住生产调用点传给恢复的根都在这张表里。
+/// 登记表从这张表派生它们（[TreeImportStagingArea]）。恢复的落点由备份的
+/// `BackupArchiveTree` 从区域派生（不收调用方传的根）；`backup_tree_import_targets_test.dart`
+/// 钉住这张表与它的整树替换目标一致。
 const List<StorageArea> kTreeImportTargetAreas = <StorageArea>[
   EngineStorageArea.epubBooks,
   EngineStorageArea.audiobooks,
@@ -1562,11 +1540,10 @@ const List<StorageArea> kTreeImportTargetAreas = <StorageArea>[
   EngineStorageArea.srsMedia,
 ];
 
-/// app 进程的区域登记表（引擎区域 + 两个宿主共有的区域在 app 上的落点 + app 区域 +
-/// 覆盖导入目标旁边的暂存目录；构造期校验唯一性与可删性约束）。
+/// app 进程的区域登记表（两个宿主共有的引擎区域 + app 区域 + 覆盖导入目标旁边的暂存
+/// 目录；构造期校验唯一性与可删性约束）。
 final StorageAreaRegistry kAppStorageAreas = StorageAreaRegistry(<StorageArea>[
   ...EngineStorageArea.values,
-  ...kAppHostAreas.areas,
   ...AppStorageArea.values,
   for (final StorageArea target in kTreeImportTargetAreas)
     ...TreeImportStagingArea.allOf(target),

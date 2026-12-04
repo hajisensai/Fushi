@@ -149,7 +149,13 @@ class LnReaderInstalledSourcesSection extends StatelessWidget {
               LnReaderInstalledPlugin
             >(
               keyPrefix: 'novel',
-              rows: () => manager.installed,
+              // 列表只在就绪态上（[LnReaderState]）；加载中 / 读取失败由共用段按
+              // isLocalReady / loadError 画骨架或错误态，不读这里。
+              rows: () => switch (manager.state) {
+                final LnReaderReady ready => ready.installed,
+                LnReaderLoading() ||
+                LnReaderLoadFailed() => const <LnReaderInstalledPlugin>[],
+              },
               keyOf: (LnReaderInstalledPlugin plugin) => plugin.id,
               isPinned: (LnReaderInstalledPlugin plugin) => plugin.pinned,
               isEnabled: (LnReaderInstalledPlugin plugin) => plugin.enabled,

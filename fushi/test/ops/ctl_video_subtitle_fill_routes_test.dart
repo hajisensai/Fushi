@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/subtitle/library_subtitle_fill.dart';
 
 import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_controller.dart';
@@ -93,7 +94,7 @@ void main() {
       videoPath: r'D:\video\A\BDMV\PLAYLIST\00001.p01.mpls',
       action: SubtitleFillAction.downloadedRetimed,
       path: r'C:\support\video_subtitles\disc-a.ja.srt',
-      previousSubtitleSource: 'embedded:2',
+      previousSubtitleSource: StoredSubtitleEmbedded('2'),
       selectionChanged: true,
       extraFiles: <String>[r'C:\support\jobs\disc_out\ep1.ja.srt'],
     );
@@ -103,7 +104,7 @@ void main() {
     expect(back.bookUid, original.bookUid);
     expect(back.action, SubtitleFillAction.downloadedRetimed);
     expect(back.path, original.path);
-    expect(back.previousSubtitleSource, 'embedded:2');
+    expect(back.previousSubtitleSource, const StoredSubtitleEmbedded('2'));
     expect(back.selectionChanged, isTrue);
     expect(back.extraFiles, original.extraFiles);
     expect(back.wroteFile, isTrue);

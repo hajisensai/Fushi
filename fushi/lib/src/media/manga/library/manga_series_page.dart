@@ -44,6 +44,7 @@ import 'package:fushi/src/media/online/online_shelf_removal.dart';
 import 'package:fushi/src/media/online/online_work_detail.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail_view.dart';
+import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart'
     show ItemScrapeKey;
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
@@ -1868,17 +1869,13 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     final List<String> keys = <String>[
       for (final OnlineMangaChapter c in chapters) c.key,
     ];
-    if (read) {
-      await _appModel.database.markMangaChaptersRead(
-        bookUid: bookUid,
-        chapterKeys: keys,
-      );
-    } else {
-      await _appModel.database.clearMangaChaptersRead(
-        bookUid: bookUid,
-        chapterKeys: keys,
-      );
-    }
+    // 每种书一条写路径：章节式作品写章状态，单章作品（互联单卷）那一章是书级进度，
+    // 由章状态仓按形态转交书级进度仓（开着的阅读器都收得到落地）。
+    final MangaChapterWriteResult marked = await MangaProgressStore(
+      _appModel.database,
+    ).markChaptersRead(bookUid: bookUid, chapterKeys: keys, read: read);
+    // 书在标记期间被删了：什么都没写，也没有进度可报。
+    if (marked is MangaBookGone) return;
     await _reloadChapterStates();
     _reportTracking();
   }
@@ -2051,10 +2048,13 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       _reportTracking();
       return;
     }
-    await _appModel.database.markMangaChaptersRead(
-      bookUid: bookUid,
-      chapterKeys: <String>[for (final c in targets) c.key],
-    );
+    final MangaChapterWriteResult marked =
+        await MangaProgressStore(_appModel.database).markChaptersRead(
+          bookUid: bookUid,
+          chapterKeys: <String>[for (final c in targets) c.key],
+          read: true,
+        );
+    if (marked is MangaBookGone) return;
     await _reloadChapterStates();
     _reportTracking();
   }
@@ -2717,7 +2717,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     // AppModel（无 ProviderScope 的源浏览树）就只有这一档。
     if (appModel == null) {
       return ReaderFushiSource.resolveCoverFilePath(
-        extractDir: row.extractDir,
+        extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
         coverPath: row.coverPath,
       );
     }
@@ -2725,7 +2725,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
         .displayCoverFileForBook(
           appModel: appModel,
           bookKey: row.bookKey,
-          extractDir: row.extractDir,
+          extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
           coverPath: row.coverPath,
         )
         ?.path;
@@ -3258,12 +3258,14 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       db
           .tableUpdates(
             TableUpdateQuery.onAllTables(
-              <ResultSetImplementation<dynamic, dynamic>>[db.epubBooks],
+              <ResultSetImplementation<dynamic, dynamic>>[
+                db.epubBooks,
+                // 本地卷的进度是它唯一那一章的状态（设计 §3.9），不在 reader_positions。
+                db.mangaChapterStates,
+              ],
             ),
           )
           .listen(sync),
-      // 阅读位置的变化信号只经数据层入口取（reader_positions 的表对象不出数据层）。
-      db.watchReaderPositionsChanged().listen(sync),
       // 改名覆盖层在偏好里：偏好表的变化信号只经偏好入口取。
       db.watchPrefRowsChanged().listen(sync),
     ];
@@ -3296,7 +3298,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     final EpubBookRow? row = _row;
     final AppModel? appModel = _appModelOrNull;
     if (row == null || appModel == null || _busy) return;
-    final String directory = row.extractDir;
+    final String directory = rootRegistry.localPathOrEmpty(row.extractDir);
     final MangaReaderVolumeOcrOutcome outcome = await startMangaReaderVolumeOcr(
       bookKey: row.bookKey,
       imageDirPath: directory,

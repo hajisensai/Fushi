@@ -34,9 +34,8 @@ import '../helpers/source_guard.dart';
 
 /// 替某一代跑的启动 / 重建流程（签名到参数表左括号为止）。
 const List<String> _startupFlows = <String>[
-  'Future<void> startAnimeDownloadService()',
+  'Future<void> startDownloadCenter()',
   'Future<void> _launchVideoDownloadPipeline(',
-  'Future<void> _importLegacyVideoDownloads(',
   'Future<TorrentRetention> _refreshTorrentRetention(',
   'Future<void> _restoreEmbeddedTorrentSession(',
   'Future<void> _startVideoDownloadPipelineRuntime(',
@@ -50,15 +49,12 @@ const Map<String, String> _resourceCallbacks = <String, String>{
   'Future<void> _checkpointEmbeddedVideoDownload(':
       'Future<void>_checkpointEmbeddedVideoDownload('
       'VideoDownloadJobRowjob,SessionCallbackcallback,)async{',
-  'Future<void> _refreshLegacyPlanRetentionTick(':
-      'Future<void>_refreshLegacyPlanRetentionTick('
-      'SessionCallbackcallback)async{',
   'Future<void> _reportDownloadJobRetention(':
       'Future<void>_reportDownloadJobRetention('
       'Set<String>hashes,SessionCallbackcallback,)async{',
   'Future<TorrentRetention> _refreshTorrentRetentionInCallback(':
       'Future<TorrentRetention>_refreshTorrentRetentionInCallback('
-      'AnimeDownloadPlanStore?store,SessionCallbackcallback,)async{',
+      'SessionCallbackcallback,)async{',
 };
 
 /// 两类调用方共用的只读一层：连接由调用方按自己握的那一代给。
@@ -69,7 +65,7 @@ const List<String> _sharedReads = <String>[
 
 /// 流程开头「取这一代」的那两行：只有流程的入口可以读当前的一代与它的偏好仓库。
 const Map<String, List<String>> _entryCaptures = <String, List<String>>{
-  'Future<void> startAnimeDownloadService()': <String>[
+  'Future<void> startDownloadCenter()': <String>[
     'final DatabaseSession session = _requireSession();',
     'final PreferencesRepository prefs = prefsRepo;',
   ],
@@ -241,7 +237,7 @@ void main() {
         ),
       ),
       contains(
-        '_loadTorrentRetentionReports(store,session.database);'
+        '_loadTorrentRetentionReports(session.database);'
         'return_recordTorrentRetention(awaitsession.whileOpen(load));',
       ),
     );
@@ -252,7 +248,7 @@ void main() {
           'Future<TorrentRetention> _refreshTorrentRetentionInCallback(',
         ),
       ),
-      contains('await_loadTorrentRetentionReports(store,callback.database);'),
+      contains('await_loadTorrentRetentionReports(callback.database);'),
     );
   });
 
@@ -277,15 +273,17 @@ void main() {
       isEmpty,
       reason: '租约表是进程级的：变更处理不读库、不归任何一代',
     );
+    final String startCenter = compactCode(
+      methodBody(source, 'Future<void> startDownloadCenter()'),
+    );
     expect(
-      compactCode(
-        methodBody(source, 'Future<void> startAnimeDownloadService()'),
-      ),
-      contains(
-        "session.postResourceCallback('torrent.legacyPlanRetentionTick',"
-        '_refreshLegacyPlanRetentionTick,)',
-      ),
-      reason: '旧计划的周期保留登记刷新是番剧下载服务（这一代的资源）发出的回调',
+      startCenter.contains('RetentionTick') ||
+          startCenter.contains('postMaintenanceSweep'),
+      isFalse,
+      reason:
+          '下载中心不再挂周期节拍：维护扫描与 resume 周期落盘是内置引擎宿主自己的时钟'
+          '（EmbeddedTorrentHost.runMaintenance）；旧 JSON 计划在开库后的宿主步骤里一次'
+          '导入，运行期没有变更、不需要周期重报',
     );
     expect(
       compactCode(

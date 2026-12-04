@@ -430,7 +430,9 @@ class _LibraryCtlHandlers {
         final LibraryCtlKind kind = LibraryCtlKind.forBookFormat(format);
         final MediaItem? item = await ReaderFushiSource.instance
             .mediaItemForBookKey(key.id);
-        final SrtBook? srt = await SrtBookRepository(_db).findByBookKey(key.id);
+        final SrtBook? srt = (await AudiobookRepository(
+          _db,
+        ).resolveReaderBook(key.id))?.srtBook;
         return <String, Object?>{
           'key': key.wire,
           'kind': kind.wireName,
@@ -449,7 +451,7 @@ class _LibraryCtlHandlers {
           'chapterCount': row.chapterCount,
           'importedAt': row.importedAt,
           if (row.language != null) 'language': row.language,
-          'extractDir': row.extractDir,
+          'extractDir': rootRegistry.tryResolveNullable(row.extractDir),
           if (row.sourceId != null) 'sourceId': row.sourceId,
           if (srt != null)
             'audiobookKey': '${LibraryCtlStore.srt.prefix}:${srt.uid}',
@@ -485,8 +487,11 @@ class _LibraryCtlHandlers {
           ..._videoEntry(row).toJson(),
           // 看完时刻（撤销「标记已看 / 未看」原样恢复用）。
           'completedAt': row.completedAt?.millisecondsSinceEpoch,
-          'videoPath': row.videoPath,
-          if (row.subtitleSource != null) 'subtitleSource': row.subtitleSource,
+          'videoPath': rootRegistry.tryResolveNullable(row.videoPath),
+          // 本机文本形态；本机解析不了的字幕文件不发（与 videoPath 同一规则）。
+          if (row.subtitleSource case final StoredSubtitleSource source)
+            if (localSubtitleSourceText(source) case final String text)
+              'subtitleSource': text,
           'currentEpisode': row.currentEpisode,
           'hasPlaylist': row.playlistJson != null,
           if (row.sourceId != null) 'sourceId': row.sourceId,

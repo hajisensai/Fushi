@@ -88,8 +88,11 @@ void main() {
     await prefs.loadFromDb();
     // Keep this test on the text overlay route; no injected game lookup surface.
     await prefs.setPref('gal_hook_ingame_lookup_enabled', false);
+    // 浮层启动时整表读每游戏捕获记忆与查词浮层方案（`galgame_capture_memories` /
+    // `galgame_lookup_surfaces`，第 3 批状态搬出偏好表）：接上库会话，同生产。
     model = AppModel(testPlatformServices())
-      ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: scratch);
+      ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: scratch)
+      ..wireDatabaseForTesting(db);
     calls = <MethodCall>[];
     liveWrites = <({bool requested, bool persisted})>[];
     showing = false;

@@ -259,9 +259,17 @@ final class DynamicPrefKeyScanner {
       ]) {
         final Expression? body = _stringBuilderBody(f);
         if (body == null) continue;
+        // 调用只认带参数表的声明、不带括号的访问只认 getter（[_builderKey]）：字段读
+        // `family.prefix` 不能被认成同名函数 `prefix(...)` 的调用。
         final String name = switch (f) {
-          FunctionDeclaration() => f.name.lexeme,
-          MethodDeclaration() => f.name.lexeme,
+          FunctionDeclaration() => _builderKey(
+            f.name.lexeme,
+            isCall: f.functionExpression.parameters != null,
+          ),
+          MethodDeclaration() => _builderKey(
+            f.name.lexeme,
+            isCall: f.parameters != null,
+          ),
           _ => '',
         };
         final String code = body.toSource();
@@ -524,8 +532,9 @@ final class DynamicPrefKeyScanner {
     required String? receiver,
     required bool isCall,
   }) {
-    final List<String>? local = _fileBuilders[path]?[name];
-    final List<String> global = _globalBuilders[name] ?? const <String>[];
+    final String key = _builderKey(name, isCall: isCall);
+    final List<String>? local = _fileBuilders[path]?[key];
+    final List<String> global = _globalBuilders[key] ?? const <String>[];
     final List<String> picked =
         local ??
         (receiver == null
@@ -535,6 +544,11 @@ final class DynamicPrefKeyScanner {
             : const <String>[]);
     return <Expression>[for (final String code in picked) _bodyNode(code)];
   }
+
+  /// 键构造函数表的键：带参数表的函数 / 方法（只有调用 `name(...)` 能用到）与 getter
+  /// （只有不带括号的访问 `name` / `x.name` 能用到）分开登记，同名也不串。
+  static String _builderKey(String name, {required bool isCall}) =>
+      isCall ? '$name()' : name;
 
   /// 键构造函数体（[DynamicPrefKeyScanner] 构造时存下的源码）重新解析成表达式节点。
   Expression _bodyNode(String code) => _parsedBodies.putIfAbsent(code, () {
@@ -767,6 +781,21 @@ String? _defaultLiteralOf(MethodInvocation call) {
             : dynamicKey;
       case StringInterpolation() || MethodInvocation():
         return dynamicKey;
+      // 批量写（`setPrefs({k1: v1, k2: v2})`）：每一项都是普通条目、键都解析成常量时，
+      // 整个字面量就是这几个常量键；有展开 / `if` / `for` 元素或解析不出的键就不透明。
+      // 未解析的语法树上 `isMap` 恒为 false，按元素认：每一项都是 `k: v` 才是 Map。
+      case SetOrMapLiteral(:final NodeList<CollectionElement> elements)
+          when elements.isNotEmpty:
+        final List<String> keys = <String>[];
+        for (final CollectionElement element in elements) {
+          if (element is! MapLiteralEntry) return opaque;
+          final ({PrefKeyOrigin origin, List<String> keys}) key = resolve(
+            element.key,
+          );
+          if (key.origin != PrefKeyOrigin.constant) return opaque;
+          keys.addAll(key.keys);
+        }
+        return keys.isEmpty ? opaque : constant(keys);
       case SimpleIdentifier(:final String name):
         switch (_localBindingOf(e, name)) {
           case _LocalVariable(:final VariableDeclaration declaration):

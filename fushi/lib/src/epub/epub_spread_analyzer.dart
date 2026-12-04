@@ -10,18 +10,16 @@ import 'package:path/path.dart' as p;
 /// Analyzes adjacent image-only EPUB chapters for spread pairing.
 ///
 /// Runs edge-pixel comparison in an isolate and caches results in the
-/// Drift preferences table so subsequent opens are instant.
+/// `epub_spread_cache` table so subsequent opens are instant.
 class EpubSpreadAnalyzer {
   EpubSpreadAnalyzer._();
-
-  static String _cacheKey(String bookId) => 'spread_match:$bookId';
 
   /// Load cached results. Returns `null` if no cache exists.
   static Future<Map<int, bool>?> loadCached(
     FushiDatabase db,
     String bookId,
   ) async {
-    final String? raw = await db.getPref(_cacheKey(bookId));
+    final String? raw = await db.getEpubSpreadCache(bookId);
     if (raw == null) return null;
     try {
       final Map<String, dynamic> decoded =
@@ -62,7 +60,7 @@ class EpubSpreadAnalyzer {
 
     if (pairs.isEmpty) return <int, bool>{};
 
-    return compute(_analyzeInIsolate, pairs);
+    return computeWithRoots(_analyzeInIsolate, pairs);
   }
 
   /// Save results to Drift preferences.
@@ -74,7 +72,7 @@ class EpubSpreadAnalyzer {
     final Map<String, bool> stringKeyed = results.map(
       (int k, bool v) => MapEntry<String, bool>(k.toString(), v),
     );
-    await db.setPref(_cacheKey(bookId), jsonEncode(stringKeyed));
+    await db.setEpubSpreadCache(bookId, jsonEncode(stringKeyed));
   }
 
   static String? _resolveImagePath(EpubBook book, int index) {

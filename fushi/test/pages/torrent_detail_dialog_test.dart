@@ -11,7 +11,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_network_diagnosis.dart';
@@ -21,15 +20,6 @@ import 'package:fushi/src/pages/implementations/torrent_detail_dialog.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 const String _hash = 'aa11bb22cc33dd44ee55ff66aa77bb88cc99dd00';
-
-AnimeDownloadPlan _plan() => const AnimeDownloadPlan(
-  id: _hash,
-  createdAtMs: 0,
-  seriesTitle: 'Series X',
-  torrentTitle: '[Sub] Series X - 01',
-  magnet: 'magnet:?xt=urn:btih:$_hash',
-  qbCategory: 'hibiki-anime',
-);
 
 TorrentSnapshot _snapshot() => const TorrentSnapshot(
   hash: _hash,
@@ -262,9 +252,14 @@ Future<void> _pump(WidgetTester tester, TorrentBackend backend) async {
     ProviderScope(
       child: MaterialApp(
         home: Material(
-          child: TorrentTaskDetailDialog(
-            plan: _plan(),
+          child: TorrentTaskDetailDialog.task(
+            torrentId: _hash,
+            title: 'Series X',
+            torrentTitle: '[Sub] Series X - 01',
             backendOverride: backend,
+            initialSnapshot: null,
+            initialFiles: null,
+            liveDataAbsence: VideoDownloadLiveDataAbsence.none,
           ),
         ),
       ),

@@ -71,7 +71,7 @@ void main() {
       (LnReaderRepoPlugin p) => p.id == id,
     );
     await settle(tester, manager.install(plugin));
-    return manager.installedById(id)!;
+    return (await manager.requireReady()).installedById(id)!;
   }
 
   /// 热门 → 首部详情 → 首个正文章节，全部经真 WebView 运行时。

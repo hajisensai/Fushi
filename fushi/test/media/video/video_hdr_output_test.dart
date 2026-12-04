@@ -189,7 +189,7 @@ void main() {
     ).readAsStringSync();
     final String restore = methodBody(
       src,
-      'void _restorePagePlaybackPreferences()',
+      'Future<void> _restorePagePlaybackPreferences() async',
     );
     expect(
       restore,

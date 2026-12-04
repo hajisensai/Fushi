@@ -809,10 +809,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     if (bookUid == null) return;
     List<Bookmark> bookmarks;
     try {
-      // legacyBookKey：`bookmarks_<bookKey>` 遗留偏好一次性迁进 DB（键换 uid）。
       bookmarks = await BookmarkRepository(
         appModel.database,
-      ).getBookmarks(bookUid, legacyBookKey: widget.bookKey);
+      ).getBookmarks(bookUid);
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderPdfPage.getBookmarks', e, stack);
       return;

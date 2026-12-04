@@ -3,7 +3,8 @@
 ///
 /// 编解码放在一起：入队/建订阅写它，管线 subtitle/scrape 阶段与订阅轮询读它，
 /// 两侧共用同一份字段名，避免各写一次而悄悄漂开。解码对任何损坏/缺字段都退化
-/// 成 null（调用方回退旧的「任务列重建」路径），绝不让一条陈旧行把管线炸掉。
+/// 成 null（调用方回退旧的「任务列重建」路径），绝不让一条陈旧行把管线炸掉；可选字段
+/// 类型不符按缺省处理（逐字段判型，不强转）。
 library;
 
 import 'dart:convert';
@@ -73,27 +74,26 @@ VideoMediaReference? decodeVideoMediaReference(String? json) {
     mediaKind: mediaKind,
     discoveryCategory: category,
     title: title,
-    originalTitle: map['originalTitle'] as String?,
+    originalTitle: stringAt('originalTitle'),
     aliases: <String>[
-      for (final Object? alias
-          in map['aliases'] as List<Object?>? ?? const <Object?>[])
-        if (alias is String) alias,
+      if (map['aliases'] case final List<Object?> aliases)
+        for (final Object? alias in aliases)
+          if (alias is String) alias,
     ],
     year: intAt('year'),
     season: intAt('season'),
     episode: intAt('episode'),
     tmdbId: intAt('tmdbId'),
-    imdbId: map['imdbId'] as String?,
+    imdbId: stringAt('imdbId'),
     tvdbId: intAt('tvdbId'),
     anidbId: intAt('anidbId'),
     anilistId: intAt('anilistId'),
     bangumiId: intAt('bangumiId'),
     externalIds: <String, String>{
-      for (final MapEntry<String, Object?> entry
-          in (map['externalIds'] as Map<String, Object?>? ??
-                  const <String, Object?>{})
-              .entries)
-        if (entry.value is String) entry.key: entry.value as String,
+      if (map['externalIds'] case final Map<String, Object?> ids)
+        for (final MapEntry<String, Object?>(:String key, :Object? value)
+            in ids.entries)
+          if (value is String) key: value,
     },
   );
 }

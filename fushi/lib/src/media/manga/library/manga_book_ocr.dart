@@ -14,7 +14,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_storage.dart';
@@ -94,7 +93,7 @@ Future<Set<String>> ocrCompletedChapterKeys(
 ) {
   final List<String> keys = chapterKeys.toList(growable: false);
   if (keys.isEmpty) return Future<Set<String>>.value(const <String>{});
-  return Isolate.run(() => _ocrCompletedChapterKeys(bookDir, keys));
+  return runIsolateWithRoots(() => _ocrCompletedChapterKeys(bookDir, keys));
 }
 
 Future<Set<String>> _ocrCompletedChapterKeys(
@@ -155,12 +154,14 @@ Future<List<MangaOcrTarget>> mangaOcrTargetsForBook(
     row.sourceMetadata,
   );
   if (entry == null) {
-    final File json = File(p.join(row.extractDir, row.epubPath));
+    final File json = File(
+      p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
+    );
     if (!await wanted(json)) return const <MangaOcrTarget>[];
     return <MangaOcrTarget>[
       MangaOcrTarget(
         bookKey: row.bookKey,
-        directory: row.extractDir,
+        directory: rootRegistry.localPathOrEmpty(row.extractDir),
         mangaJsonPath: json.path,
         title: row.title,
         onlyMissing: !force,
@@ -168,7 +169,7 @@ Future<List<MangaOcrTarget>> mangaOcrTargetsForBook(
     ];
   }
   // [row] 是书架行本身（不是章目录副本），extractDir 就是书目录。
-  final String bookDir = row.extractDir;
+  final String bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
   final List<MangaOcrTarget> targets = <MangaOcrTarget>[];
   for (final OnlineMangaChapter chapter in entry.chapters.reversed) {
     if (!await isChapterDownloaded(bookDir, chapter.key)) continue;

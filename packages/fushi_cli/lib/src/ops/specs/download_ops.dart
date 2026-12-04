@@ -16,9 +16,9 @@
 /// 共用（[OpArgs] 按对象身份取值）。
 library;
 
-import '../../ctl_routes.dart' show CtlFailure, CtlPathStyle;
-import '../fushi_op.dart';
-import '../op_spec.dart';
+import 'package:fushi_cli/src/ctl_routes.dart' show CtlFailure, CtlPathStyle;
+import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
 
 /// 下载能力的操作种类（每个挂载面各一条 [OpSpec]，没挂的为 null）。顺序即路由匹配
 /// 顺序：带字面后缀的 `:id/details`、`:id/subtitles` 排在 `:id` 之前。

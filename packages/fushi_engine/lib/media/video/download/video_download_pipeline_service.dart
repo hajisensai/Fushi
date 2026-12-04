@@ -20,6 +20,7 @@ import 'package:fushi_engine/media/media_extensions.dart'
     show isAudioOnlyMediaPath;
 import 'package:fushi_engine/media/metadata/credential_redaction.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
+import 'package:fushi_engine/media/torrent/download_relocate_service.dart';
 import 'package:fushi_engine/media/torrent/download_save_root.dart'
     show sourceIncomingCategoryPath;
 import 'package:fushi_engine/media/torrent/magnet_utils.dart';
@@ -28,6 +29,7 @@ import 'package:fushi_engine/media/torrent/public_trackers.dart'
     show kPublicTrackers;
 import 'package:fushi_engine/media/torrent/public_video_index_provider.dart'
     show kApibayResourceProviderId, kKnabenResourceProviderId;
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_add_coordinator.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
@@ -188,6 +190,45 @@ bool videoDownloadJobTargetSourceRebindable(VideoDownloadJobRow job) =>
     videoDownloadJobUsesManagedSource(job) &&
     job.lifecycle != VideoDownloadJobLifecycle.completed &&
     kVideoDownloadSourceRebindableStages.contains(job.stage);
+
+/// 这条任务下好的内容能不能在 app 里改名 / 移动（TODO-1961-c+d，经下载引擎改，
+/// 做种不断；库路径同步迁移，见 [VideoDownloadPipelineService.relocateJob]）：
+/// - 已完成：管线不再动它的文件（整理阶段自己会改名 / 搬进来源，中途插手会和它
+///   抢同一批文件）；
+/// - 有后端任务 id：改名 / 移动是引擎侧操作；
+/// - 落进视频库的任务（受管来源 / 旧计划导入）：库侧迁移只认视频表的路径列
+///   （[VideoBookRepository.applyMediaFileMoves]）。按域入库 / 仅下载的任务
+///   （书、漫画、有声书、游戏）原地入库，各自的库表不在那份清单里，搬了就断。
+bool videoDownloadJobCanRelocate(VideoDownloadJobRow job) =>
+    job.lifecycle == VideoDownloadJobLifecycle.completed &&
+    (job.backendTaskId ?? job.torrentHash ?? '').trim().isNotEmpty &&
+    discoveryKindOfOrganizationPolicy(job.organizationPolicy) == null &&
+    downloadOnlyKindOfOrganizationPolicy(job.organizationPolicy) == null;
+
+/// [VideoDownloadPipelineService.relocateJob] 的一次请求。
+sealed class VideoDownloadJobRelocation {
+  const VideoDownloadJobRelocation();
+}
+
+/// 把整个任务的内容移到本机目录 [newLocalSaveRoot]（本机坐标）。
+final class VideoDownloadJobMove extends VideoDownloadJobRelocation {
+  const VideoDownloadJobMove(this.newLocalSaveRoot);
+
+  final String newLocalSaveRoot;
+}
+
+/// 把种子内下标 [fileIndex] 的文件改名为 [newRelativePath]（种子内相对路径，`/`
+/// 分隔）。当前的种子内路径由 [VideoDownloadPipelineService.relocateJob] 向后端
+/// 现取，调用方不传（传了也可能已过时）。
+final class VideoDownloadJobRename extends VideoDownloadJobRelocation {
+  const VideoDownloadJobRename({
+    required this.fileIndex,
+    required this.newRelativePath,
+  });
+
+  final int fileIndex;
+  final String newRelativePath;
+}
 
 /// 受管视频来源此刻是否可用：存在、视频、本地、根目录可访问。与整理阶段的
 /// 校验同一判据，只是不抛异常。
@@ -371,10 +412,12 @@ VideoDownloadJobDetails buildPersistedVideoDownloadJobDetails(
     0,
     (int total, VideoDownloadJobFileRow row) => total + (row.sizeBytes ?? 0),
   );
-  final String savePath = job.observedSavePath?.trim() ?? '';
+  final String savePath =
+      rootRegistry.tryResolveNullable(job.observedSavePath)?.trim() ?? '';
   String contentPath = '';
   for (final VideoDownloadJobFileRow row in rows) {
-    final String finalPath = row.finalAbsolutePath?.trim() ?? '';
+    final String finalPath =
+        rootRegistry.tryResolveNullable(row.finalAbsolutePath)?.trim() ?? '';
     if (finalPath.isNotEmpty) {
       contentPath = finalPath;
       break;
@@ -580,19 +623,38 @@ Future<void> deletePersistedVideoDownloadJob({
     final Set<String> managedPaths = <String>{
       for (final VideoDownloadJobFileRow file in files)
         if (!selective || file.selected)
-          if (file.finalAbsolutePath?.trim().isNotEmpty == true)
-            p.normalize(file.finalAbsolutePath!.trim()),
+          if (rootRegistry
+                  .tryResolveNullable(file.finalAbsolutePath)
+                  ?.trim()
+                  .isNotEmpty ==
+              true)
+            p.normalize(
+              rootRegistry.localPathOrEmpty(file.finalAbsolutePath!).trim(),
+            ),
       for (final VideoDownloadJobSubtitleRow subtitle in subtitles)
-        if (subtitle.finalPath?.trim().isNotEmpty == true)
-          p.normalize(subtitle.finalPath!.trim()),
+        if (rootRegistry
+                .tryResolveNullable(subtitle.finalPath)
+                ?.trim()
+                .isNotEmpty ==
+            true)
+          p.normalize(
+            rootRegistry.localPathOrEmpty(subtitle.finalPath!).trim(),
+          ),
       for (final VideoDownloadJobSubtitleRow subtitle in subtitles)
-        if (subtitle.stagedPath?.trim().isNotEmpty == true)
-          p.normalize(subtitle.stagedPath!.trim()),
+        if (rootRegistry
+                .tryResolveNullable(subtitle.stagedPath)
+                ?.trim()
+                .isNotEmpty ==
+            true)
+          p.normalize(
+            rootRegistry.localPathOrEmpty(subtitle.stagedPath!).trim(),
+          ),
     };
     // `observedSavePath` 是**后端坐标**（外接远端 qBittorrent 报告的是它那台
     // 机器上的路径），必须经路径映射换成本机路径才能拼出要删的文件；映射不到
     // （远端且没配映射）就不走这条兜底，绝不把远端路径当本机路径删（BUG-3539）。
-    final String observedSavePath = job.observedSavePath?.trim() ?? '';
+    final String observedSavePath =
+        rootRegistry.tryResolveNullable(job.observedSavePath)?.trim() ?? '';
     final String? localSaveRoot = observedSavePath.isEmpty
         ? null
         : videoDownloadRemoteToLocal(
@@ -658,9 +720,15 @@ Future<void> deletePersistedVideoDownloadJob({
     // `VIDEO_TS.IFO`（镜像是 `.iso`）——DVD title 路径是虚拟的，从不在删除清单里。
     final List<String> deletedBookUids = <String>[
       for (final VideoBookRow book in await repository.listAll())
-        if (removedNormalized.contains(normalizeVideoPath(book.videoPath)) ||
+        if (removedNormalized.contains(
+              normalizeVideoPath(rootRegistry.localPathOrEmpty(book.videoPath)),
+            ) ||
             removedNormalized.contains(
-              normalizeVideoPath(discMemberBackingFilePath(book.videoPath)),
+              normalizeVideoPath(
+                discMemberBackingFilePath(
+                  rootRegistry.localPathOrEmpty(book.videoPath),
+                ),
+              ),
             ))
           book.bookUid,
     ];
@@ -722,8 +790,16 @@ List<VideoDownloadJobFileRow> _jobFilesMatching(
   Set<String> pathKeys,
 ) => <VideoDownloadJobFileRow>[
   for (final VideoDownloadJobFileRow file in files)
-    if ((file.finalAbsolutePath?.trim().isNotEmpty ?? false) &&
-        pathKeys.contains(platformPathKey(file.finalAbsolutePath!.trim())))
+    if ((rootRegistry
+                .tryResolveNullable(file.finalAbsolutePath)
+                ?.trim()
+                .isNotEmpty ??
+            false) &&
+        pathKeys.contains(
+          platformPathKey(
+            rootRegistry.localPathOrEmpty(file.finalAbsolutePath!).trim(),
+          ),
+        ))
       file,
 ];
 
@@ -2129,9 +2205,12 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     final files = await database.getVideoDownloadJobFiles(jobId);
     final subtitles = await database.getVideoDownloadJobSubtitles(jobId);
     final List<String?> candidates = <String?>[
-      for (final file in files) file.finalAbsolutePath,
-      for (final subtitle in subtitles) subtitle.finalPath,
-      for (final subtitle in subtitles) subtitle.stagedPath,
+      for (final file in files)
+        rootRegistry.tryResolveNullable(file.finalAbsolutePath),
+      for (final subtitle in subtitles)
+        rootRegistry.tryResolveNullable(subtitle.finalPath),
+      for (final subtitle in subtitles)
+        rootRegistry.tryResolveNullable(subtitle.stagedPath),
     ];
 
     // 快照里的 content/save path 与任务记的 observedSavePath 都是**后端坐标**：
@@ -2147,7 +2226,8 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     } on Object {
       // 后端离线 / 换了配置档：只按同机视角解释。
     }
-    final String observed = job.observedSavePath?.trim() ?? '';
+    final String observed =
+        rootRegistry.tryResolveNullable(job.observedSavePath)?.trim() ?? '';
     String? toLocal(String? remotePath) {
       final String value = remotePath?.trim() ?? '';
       if (value.isEmpty) return null;
@@ -2193,6 +2273,86 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       }
     }
     return null;
+  }
+
+  /// 改名 / 移动这条任务下好的内容（TODO-1961-c+d）：引擎侧改（做种不断），成了
+  /// 再把库与任务表的路径一并迁过去（[VideoBookRepository.applyDownloadRelocation]，
+  /// 一个事务）。引擎失败则库不动；两步的成对纪律见 [DownloadRelocateService]。
+  ///
+  /// 只认任务**自己绑定的**后端（[backendResolver] + 身份校验），不拿当前全局后端
+  /// 顶替——那可能是另一台下载器。可用性判据 [videoDownloadJobCanRelocate]，不满足
+  /// 抛 [VideoDownloadPipelineActionRequired]。
+  Future<RelocateOutcome> relocateJob(
+    String jobId,
+    VideoDownloadJobRelocation request,
+  ) async {
+    final VideoDownloadJobRow? job = await database.getVideoDownloadJob(jobId);
+    if (job == null) {
+      throw const VideoDownloadPipelineActionRequired(
+        'The selected download job no longer exists',
+      );
+    }
+    if (!videoDownloadJobCanRelocate(job)) {
+      throw const VideoDownloadPipelineActionRequired(
+        'Only completed video download jobs can be renamed or moved',
+      );
+    }
+    final String torrentId = (job.backendTaskId ?? job.torrentHash ?? '')
+        .trim();
+    final VideoDownloadBackendBinding? binding = await backendResolver(job);
+    _validateBackendBinding(job, binding);
+    final TorrentBackend backend = binding!.backend;
+    final TorrentSnapshot? snapshot = await findTorrentByHash(
+      backend,
+      torrentId,
+    );
+    final String savePath = snapshot?.savePath.trim() ?? '';
+    if (snapshot == null || savePath.isEmpty) {
+      throw const VideoDownloadPipelineActionRequired(
+        'The torrent is no longer in its download backend',
+      );
+    }
+    final DownloadRelocateService service = DownloadRelocateService(
+      // 任务绑定的就是种子所在的那一台：单台视图，路径映射取这份绑定的。
+      backendFactory: () =>
+          RoutedTorrentBackend.single(binding.identity.kind, backend),
+      // 绑定的后端由解析方持有（带缓存），这里只借用，不关。
+      releaseBackend: (TorrentBackend _) {},
+      pathMappings: (String _) async => binding.pathMappings,
+      applyRelocation: VideoBookRepository(database).applyDownloadRelocation,
+    );
+    switch (request) {
+      case VideoDownloadJobMove(:final String newLocalSaveRoot):
+        return service.moveTorrent(
+          infoHash: torrentId,
+          backendSaveRoot: savePath,
+          newLocalSaveRoot: newLocalSaveRoot,
+        );
+      case VideoDownloadJobRename(
+        :final int fileIndex,
+        :final String newRelativePath,
+      ):
+        // 改名要的是文件此刻在种子里的路径：只认后端现报的，不用任务表里的记录
+        // （用户可能刚在别处改过，或任务表还没跟上）。
+        TorrentFileEntry? current;
+        for (final TorrentFileEntry file in await backend.listFiles(
+          torrentId,
+        )) {
+          if (file.index == fileIndex) current = file;
+        }
+        if (current == null) {
+          throw VideoDownloadPipelineActionRequired(
+            'The torrent has no file #$fileIndex',
+          );
+        }
+        return service.renameFile(
+          infoHash: torrentId,
+          fileIndex: fileIndex,
+          currentRelativePath: current.name,
+          newRelativePath: newRelativePath,
+          backendSaveRoot: savePath,
+        );
+    }
   }
 
   /// Loads details for a durable job. Live data is preferred when the exact
@@ -3346,7 +3506,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         job.jobId,
         VideoDownloadJobsCompanion(
           stageProgress: Value<double>(snapshot.progress.clamp(0, 1)),
-          observedSavePath: Value<String?>(snapshot.savePath),
+          observedSavePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(snapshot.savePath),
+          ),
           updatedAt: Value<int>(now),
         ),
       );
@@ -3603,7 +3765,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     }
     final List<VideoDownloadPathMapping> mappings = _effectivePathMappings(
       binding,
-      observedSavePath: job.observedSavePath,
+      observedSavePath: rootRegistry.tryResolveNullable(job.observedSavePath),
       sourceRoot: source.rootPath,
     );
     await _validateObservedSavePath(job, mappings);
@@ -3681,7 +3843,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
           VideoDownloadJobFilesCompanion(
             currentRelativePath: Value<String>(file.targetRelativePath),
             targetRelativePath: Value<String?>(file.targetRelativePath),
-            finalAbsolutePath: Value<String?>(file.finalLocalPath),
+            finalAbsolutePath: Value<StoredPath?>(
+              rootRegistry.toStoredNullable(file.finalLocalPath),
+            ),
             season: Value<int?>(file.seasonNumber),
             episode: Value<int?>(file.episodeNumber),
             updatedAt: Value<int>(_now().millisecondsSinceEpoch),
@@ -3835,7 +3999,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
           byIndex[move.ownerBackendFileIndex];
       final VideoDownloadJobFileRow? row = byIndex[move.backendFileIndex];
       if (owner == null || row == null) continue;
-      final String ownerPath = owner.finalAbsolutePath!;
+      final String ownerPath = rootRegistry.localPathOrEmpty(
+        owner.finalAbsolutePath!,
+      );
       if (!await File(ownerPath).exists()) {
         engineLog.log(
           'VideoDownloadCompanions',
@@ -3891,7 +4057,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         VideoDownloadJobFilesCompanion(
           currentRelativePath: Value<String>(move.targetRelativePath),
           targetRelativePath: Value<String?>(move.targetRelativePath),
-          finalAbsolutePath: Value<String?>(finalPath),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(finalPath),
+          ),
           kind: const Value<String>(videoDownloadCompanionFileKind),
           status: const Value<String>(VideoDownloadJobFileStatus.organized),
           updatedAt: Value<int>(_now().millisecondsSinceEpoch),
@@ -3947,7 +4115,11 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
             row.selected &&
             row.backendFileIndex != null &&
             row.targetRelativePath != null &&
-            (row.finalAbsolutePath?.trim().isNotEmpty ?? false) &&
+            (rootRegistry
+                    .tryResolveNullable(row.finalAbsolutePath)
+                    ?.trim()
+                    .isNotEmpty ??
+                false) &&
             norm(row.currentRelativePath) == norm(row.targetRelativePath!))
           VideoCompanionAnchor(
             backendFileIndex: row.backendFileIndex!,
@@ -4021,7 +4193,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     }
     final List<VideoDownloadPathMapping> mappings = _effectivePathMappings(
       binding,
-      observedSavePath: job.observedSavePath,
+      observedSavePath: rootRegistry.tryResolveNullable(job.observedSavePath),
     );
     final ({VideoDownloadPathMapping mapping, String localPath}) saveRoot =
         await _validateObservedSavePath(job, mappings);
@@ -4060,7 +4232,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         );
       }
       final String? absolutePath = _resolveBackendFileLocalPath(
-        remoteSavePath: job.observedSavePath!,
+        remoteSavePath: rootRegistry.localPathOrEmpty(job.observedSavePath!),
         relativePath: backendFile.name,
         mapping: saveRoot.mapping,
         localSaveRoot: saveRoot.localPath,
@@ -4088,7 +4260,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         row.id,
         VideoDownloadJobFilesCompanion(
           currentRelativePath: Value<String>(backendFile.name),
-          finalAbsolutePath: Value<String?>(absolutePath),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(absolutePath),
+          ),
           sizeBytes: Value<int?>(backendFile.size),
           status: const Value<String>(VideoDownloadJobFileStatus.organized),
           error: const Value<String?>(null),
@@ -4140,7 +4314,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     }
     final List<VideoDownloadPathMapping> mappings = _effectivePathMappings(
       binding,
-      observedSavePath: job.observedSavePath,
+      observedSavePath: rootRegistry.tryResolveNullable(job.observedSavePath),
     );
     final ({VideoDownloadPathMapping mapping, String localPath}) saveRoot =
         await _validateObservedSavePath(job, mappings);
@@ -4168,7 +4342,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
           : byIndex[row.backendFileIndex!];
       if (backendFile == null) continue;
       final String? absolutePath = _resolveBackendFileLocalPath(
-        remoteSavePath: job.observedSavePath!,
+        remoteSavePath: rootRegistry.localPathOrEmpty(job.observedSavePath!),
         relativePath: backendFile.name,
         mapping: saveRoot.mapping,
         localSaveRoot: saveRoot.localPath,
@@ -4200,7 +4374,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         row.id,
         VideoDownloadJobFilesCompanion(
           currentRelativePath: Value<String>(backendFile.name),
-          finalAbsolutePath: Value<String?>(absolutePath),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(absolutePath),
+          ),
           kind: Value<String>(isVideo ? 'video' : 'other'),
           season: Value<int?>(parsed.season),
           episode: Value<int?>(parsed.episode),
@@ -4351,7 +4527,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         row.id,
         VideoDownloadJobFilesCompanion(
           targetRelativePath: Value<String?>(file.targetRelativePath),
-          finalAbsolutePath: Value<String?>(file.finalLocalPath),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(file.finalLocalPath),
+          ),
           // 同包并列作品也是 `video`，靠「无集号」区分（见
           // [isVideoDownloadSiblingWorkRow]）。
           // 原盘里的文件（BUG-4245）不是散装视频：`other`，入库按整盘走
@@ -4405,7 +4583,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         .toList();
     if (planned.isEmpty) return false;
     for (final VideoDownloadJobFileRow row in planned) {
-      final File file = File(row.finalAbsolutePath!);
+      final File file = File(
+        rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
+      );
       if (!await file.exists()) return false;
       if (row.sizeBytes != null && await file.length() != row.sizeBytes) {
         return false;
@@ -4544,7 +4724,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
           .firstOrNull;
       if (prior?.status == VideoDownloadJobSubtitleStatus.placed &&
           prior?.finalPath != null &&
-          await File(prior!.finalPath!).exists()) {
+          await File(
+            rootRegistry.localPathOrEmpty(prior!.finalPath!),
+          ).exists()) {
         anyInstalled = true;
         continue;
       }
@@ -4574,7 +4756,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       final String subtitleId =
           persistedSelection?.subtitleId ?? '${job.jobId}:${file.id}';
       try {
-        final File video = File(file.finalAbsolutePath!);
+        final File video = File(
+          rootRegistry.localPathOrEmpty(file.finalAbsolutePath!),
+        );
         final ProviderBatchResult<VideoSubtitleCandidate> result =
             await subtitleRegistry.search(
               VideoSubtitleSearchRequest(
@@ -4678,8 +4862,12 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
             season: Value<int?>(file.season),
             episode: Value<int?>(file.episode),
             originalFileName: Value<String?>(candidate.fileName),
-            stagedPath: Value<String?>(initialTempPath),
-            finalPath: Value<String?>(initialTarget),
+            stagedPath: Value<StoredPath?>(
+              rootRegistry.toStoredNullable(initialTempPath),
+            ),
+            finalPath: Value<StoredPath?>(
+              rootRegistry.toStoredNullable(initialTarget),
+            ),
             status: const Value<String>(
               VideoDownloadJobSubtitleStatus.resolving,
             ),
@@ -4727,8 +4915,12 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
           subtitleId,
           VideoDownloadJobSubtitlesCompanion(
             originalFileName: Value<String?>(resolvedFileName),
-            stagedPath: Value<String?>(tempPath),
-            finalPath: Value<String?>(selectedTarget),
+            stagedPath: Value<StoredPath?>(
+              rootRegistry.toStoredNullable(tempPath),
+            ),
+            finalPath: Value<StoredPath?>(
+              rootRegistry.toStoredNullable(selectedTarget),
+            ),
             updatedAt: Value<int>(_now().millisecondsSinceEpoch),
           ),
         );
@@ -4742,8 +4934,10 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         await database.updateVideoDownloadJobSubtitle(
           subtitleId,
           VideoDownloadJobSubtitlesCompanion(
-            stagedPath: const Value<String?>(null),
-            finalPath: Value<String?>(installed),
+            stagedPath: const Value<StoredPath?>(null),
+            finalPath: Value<StoredPath?>(
+              rootRegistry.toStoredNullable(installed),
+            ),
             status: const Value<String>(VideoDownloadJobSubtitleStatus.placed),
             error: const Value<String?>(null),
             updatedAt: Value<int>(_now().millisecondsSinceEpoch),
@@ -4897,6 +5091,10 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// This mirrors the pre-v78 workflow: a video that already has any sidecar
   /// is left untouched, because that sidecar may have been placed or edited by
   /// the user outside Fushi.
+  ///
+  /// 暂存件是字幕原稿：旧版在视频真正下完那一轮才对轴（计划的
+  /// `subtitleAlignPending`），所以这里与管线自己下的字幕同一条规则——装了对齐器
+  /// 就按视频对轴再落盘（[_sidecarBytes]）。
   Future<void> _installLegacyStagedSubtitles(VideoDownloadJobRow job) async {
     final VideoDownloadSubtitlePolicy policy =
         VideoDownloadSubtitlePolicy.values.asNameMap()[job.subtitlePolicy] ??
@@ -4920,7 +5118,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       _ensureLeaseHeld();
       if (subtitle.status == VideoDownloadJobSubtitleStatus.placed &&
           subtitle.finalPath != null &&
-          await File(subtitle.finalPath!).exists()) {
+          await File(
+            rootRegistry.localPathOrEmpty(subtitle.finalPath!),
+          ).exists()) {
         installed = true;
         continue;
       }
@@ -4929,7 +5129,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         subtitle,
         videos,
       );
-      final String? stagedPath = subtitle.stagedPath;
+      final String? stagedPath = rootRegistry.tryResolveNullable(
+        subtitle.stagedPath,
+      );
       if (video == null || stagedPath == null || stagedPath.trim().isEmpty) {
         await _markLegacySubtitleUnavailable(
           subtitle,
@@ -4957,10 +5159,12 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         }
         continue;
       }
-      final String videoPath = video.finalAbsolutePath!;
+      final String videoPath = rootRegistry.localPathOrEmpty(
+        video.finalAbsolutePath!,
+      );
       final String? existingSidecar = await _firstSidecarPath(videoPath);
       if (existingSidecar != null) {
-        final bool sameContent = await _filesHaveSameContent(
+        final bool sameContent = await _isSidecarOfStaged(
           staged,
           File(existingSidecar),
         );
@@ -4968,7 +5172,11 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
           subtitle.subtitleId,
           VideoDownloadJobSubtitlesCompanion(
             jobFileId: Value<int?>(video.id),
-            finalPath: Value<String?>(sameContent ? existingSidecar : null),
+            finalPath: Value<StoredPath?>(
+              rootRegistry.toStoredNullable(
+                sameContent ? existingSidecar : null,
+              ),
+            ),
             status: Value<String>(
               sameContent
                   ? VideoDownloadJobSubtitleStatus.placed
@@ -5013,7 +5221,14 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       final File temp = File(tempPath);
       if (await temp.exists()) await temp.delete();
       await target.parent.create(recursive: true);
-      await staged.copy(temp.path);
+      await temp.writeAsBytes(
+        await _sidecarBytes(
+          await staged.readAsBytes(),
+          videoPath: videoPath,
+          initialTarget: targetPath,
+        ),
+        flush: true,
+      );
       _ensureLeaseHeld();
       if (await target.exists()) {
         await temp.delete();
@@ -5035,7 +5250,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         subtitle.subtitleId,
         VideoDownloadJobSubtitlesCompanion(
           jobFileId: Value<int?>(video.id),
-          finalPath: Value<String?>(target.path),
+          finalPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(target.path),
+          ),
           status: const Value<String>(VideoDownloadJobSubtitleStatus.placed),
           error: const Value<String?>(null),
           updatedAt: Value<int>(_now().millisecondsSinceEpoch),
@@ -5103,6 +5320,21 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       names,
     );
     return sidecars.isEmpty ? null : p.join(directory.path, sidecars.first);
+  }
+
+  /// [existing] 是不是由暂存件 [staged] 落成的 sidecar：内容相同，或它是对过轴的
+  /// 那份（经对齐备份能反查到的原稿就是 [staged]）。续跑时上一轮已落盘的产物据此
+  /// 认领，不被当成用户自己放的字幕。与 [_sidecarBytes] 同一判据：没装对齐器就只认
+  /// 内容相同。
+  Future<bool> _isSidecarOfStaged(File staged, File existing) async {
+    if (await _filesHaveSameContent(staged, existing)) return true;
+    if (subtitleAligner == null) return false;
+    if (!await staged.exists() || !await existing.exists()) return false;
+    final Uint8List? original = await findSubtitleAlignmentOriginal(
+      await existing.readAsBytes(),
+    );
+    return original != null &&
+        sha256.convert(original) == sha256.convert(await staged.readAsBytes());
   }
 
   static Future<bool> _filesHaveSameContent(File left, File right) async {
@@ -5274,8 +5506,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
           .map(
             (VideoDownloadJobFileRow file) => PlaylistEntry(
               title: _episodeTitle(job.title, file),
-              path: file.finalAbsolutePath!,
-              positionMs: 0,
+              path: rootRegistry.localPathOrEmpty(file.finalAbsolutePath!),
             ),
           )
           .toList();
@@ -5335,7 +5566,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
             <LocalVideoFileAdmission>[
               for (final VideoDownloadJobFileRow file in admittedFiles)
                 LocalVideoFileAdmission(
-                  path: file.finalAbsolutePath!,
+                  path: rootRegistry.localPathOrEmpty(file.finalAbsolutePath!),
                   prepare: videoRowDraft(
                     VideoRowDraft(
                       title: file.id == movieMain?.id
@@ -5377,7 +5608,10 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       if (uid != null &&
           subtitle.status == VideoDownloadJobSubtitleStatus.placed &&
           subtitle.finalPath != null) {
-        await _videoRepository.updateSubtitleSource(uid, subtitle.finalPath);
+        await _videoRepository.updateSubtitleSource(
+          uid,
+          StoredSubtitleSource.file(subtitle.finalPath!),
+        );
       }
     }
     final _DiscImportOutcome discOutcome = await _importDiscs(discs, source);
@@ -5487,7 +5721,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     final Map<String, List<VideoDownloadJobFileRow>> byDirectory =
         <String, List<VideoDownloadJobFileRow>>{};
     for (final VideoDownloadJobFileRow row in siblings) {
-      (byDirectory[p.dirname(row.finalAbsolutePath!)] ??=
+      (byDirectory[p.dirname(
+                rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
+              )] ??=
               <VideoDownloadJobFileRow>[])
           .add(row);
     }
@@ -5497,17 +5733,20 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       final List<VideoDownloadJobFileRow> rows = group.value.toList()
         ..sort(
           (VideoDownloadJobFileRow a, VideoDownloadJobFileRow b) => p
-              .basename(a.finalAbsolutePath!)
-              .compareTo(p.basename(b.finalAbsolutePath!)),
+              .basename(rootRegistry.localPathOrEmpty(a.finalAbsolutePath!))
+              .compareTo(
+                p.basename(storedPathNamingText(b.finalAbsolutePath!)),
+              ),
         );
       await VideoLibraryIntake(database).admitSplitPlaylist(
         collectionName: p.basename(group.key),
         entries: <PlaylistEntry>[
           for (final VideoDownloadJobFileRow row in rows)
             PlaylistEntry(
-              title: p.basenameWithoutExtension(row.finalAbsolutePath!),
-              path: row.finalAbsolutePath!,
-              positionMs: 0,
+              title: p.basenameWithoutExtension(
+                storedPathNamingText(row.finalAbsolutePath!),
+              ),
+              path: rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
             ),
         ],
         sourceId: source?.id,
@@ -5601,8 +5840,13 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         .getVideoDownloadJobFiles(job.jobId);
     final List<String> paths = <String>[
       for (final VideoDownloadJobFileRow row in rows)
-        if (row.selected && (row.finalAbsolutePath?.trim().isNotEmpty ?? false))
-          row.finalAbsolutePath!,
+        if (row.selected &&
+            (rootRegistry
+                    .tryResolveNullable(row.finalAbsolutePath)
+                    ?.trim()
+                    .isNotEmpty ??
+                false))
+          rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
     ];
     if (paths.isEmpty) return;
     try {
@@ -5632,8 +5876,13 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         .getVideoDownloadJobFiles(job.jobId);
     final List<String> paths = <String>[
       for (final VideoDownloadJobFileRow row in rows)
-        if (row.selected && (row.finalAbsolutePath?.trim().isNotEmpty ?? false))
-          row.finalAbsolutePath!,
+        if (row.selected &&
+            (rootRegistry
+                    .tryResolveNullable(row.finalAbsolutePath)
+                    ?.trim()
+                    .isNotEmpty ??
+                false))
+          rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
     ];
     if (paths.isEmpty) {
       throw const VideoDownloadPipelineActionRequired(
@@ -5714,6 +5963,8 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     final Set<String> importedPaths = rows
         .where((VideoDownloadJobFileRow row) => row.kind == 'video')
         .map((VideoDownloadJobFileRow row) => row.finalAbsolutePath)
+        .whereType<StoredPath>()
+        .map(rootRegistry.tryResolve)
         .whereType<String>()
         .map(normalizeVideoPath)
         .toSet();
@@ -5748,7 +5999,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
           normalizeVideoPath(disc.rootPath),
       };
       for (final VideoBookRow book in await database.allVideoBooks()) {
-        final String? root = discRootForMemberPath(book.videoPath);
+        final String? root = discRootForMemberPath(
+          rootRegistry.localPathOrEmpty(book.videoPath),
+        );
         if (root == null || !discRoots.contains(normalizeVideoPath(root))) {
           continue;
         }
@@ -5850,7 +6103,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       progress: 0,
       backendTaskId: backendTaskId,
       torrentHash: torrentHash,
-      observedSavePath: observedSavePath,
+      observedSavePath: rootRegistry.toStoredNullable(observedSavePath),
       targetRelativeRoot: targetRelativeRoot,
       resetAttempts: resetAttempts,
     ),
@@ -5918,7 +6171,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     VideoDownloadJobRow job,
     List<VideoDownloadPathMapping> mappings,
   ) async {
-    final String? observed = job.observedSavePath?.trim();
+    final String? observed = rootRegistry
+        .tryResolveNullable(job.observedSavePath)
+        ?.trim();
     if (observed == null || observed.isEmpty) {
       throw const VideoDownloadPipelineActionRequired(
         'The download backend did not report its save path',
@@ -5948,14 +6203,17 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     String remoteSavePath,
   ) async {
     if (remoteSavePath.trim().isEmpty ||
-        job.observedSavePath?.trim() == remoteSavePath.trim()) {
+        rootRegistry.tryResolveNullable(job.observedSavePath)?.trim() ==
+            remoteSavePath.trim()) {
       return;
     }
     _ensureLeaseHeld();
     await database.updateVideoDownloadJob(
       job.jobId,
       VideoDownloadJobsCompanion(
-        observedSavePath: Value<String?>(remoteSavePath),
+        observedSavePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(remoteSavePath),
+        ),
         updatedAt: Value<int>(_now().millisecondsSinceEpoch),
       ),
     );
@@ -6041,7 +6299,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     final Map<String, int> hits = <String, int>{};
     for (final VideoDownloadJobFileRow file in files) {
       if (file.id == mainFileId || file.finalAbsolutePath == null) continue;
-      final String stem = p.basenameWithoutExtension(file.finalAbsolutePath!);
+      final String stem = p.basenameWithoutExtension(
+        storedPathNamingText(file.finalAbsolutePath!),
+      );
       final String series = parseVideoFilename(stem).series.trim();
       raw[file.id] = stem;
       parsed[file.id] = series;
@@ -6101,7 +6361,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
           : null;
       final String? imagePath = await _episodeNotificationImage(
         bookUid: uid,
-        videoPath: file?.finalAbsolutePath,
+        videoPath: rootRegistry.tryResolveNullable(file?.finalAbsolutePath),
         collectionId: collectionId,
       );
       final String subtitle = <String>[
@@ -6154,14 +6414,19 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
             videoCoversDirectory ?? await VideoStorage.coversDir(),
           );
           if (!await store.allowsAutoFrameWrite(bookUid)) {
-            return (await database.getVideoBookByBookUid(bookUid))?.coverPath;
+            return rootRegistry.tryResolveNullable(
+              (await database.getVideoBookByBookUid(bookUid))?.coverPath,
+            );
           }
           final String? cover = await _coverExtractor(
             videoPath: videoPath!,
             bookUid: bookUid,
           );
           if (cover == null || cover.isEmpty) return null;
-          await database.updateVideoBookCover(bookUid, cover);
+          await database.updateVideoBookCover(
+            bookUid,
+            rootRegistry.toStored(cover),
+          );
           if (!await store.markAutoFrameAfterWrite(bookUid)) {
             engineLog.log(
               'videoDownload.episodeCover.provenanceConflict',
@@ -6180,7 +6445,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     if (frame != null && frame.isNotEmpty) return frame;
     final MediaCollectionRow? collection = await database
         .getMediaCollectionById(collectionId);
-    final String? poster = collection?.coverPath;
+    final String? poster = rootRegistry.tryResolveNullable(
+      collection?.coverPath,
+    );
     return poster == null || poster.isEmpty ? null : poster;
   }
 

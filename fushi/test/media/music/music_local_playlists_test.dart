@@ -11,7 +11,7 @@ final p.Context _posix = p.Context(style: p.Style.posix);
 
 MusicTrackRow _row(String uid, String path, {int? cueStartMs}) => MusicTrackRow(
   trackUid: uid,
-  path: path,
+  path: rootRegistry.toStored(path),
   title: uid,
   cueStartMs: cueStartMs,
   isLossless: false,
@@ -24,7 +24,7 @@ MusicTrackRow _row(String uid, String path, {int? cueStartMs}) => MusicTrackRow(
 MusicTracksCompanion _insert(String uid, String path) =>
     MusicTracksCompanion.insert(
       trackUid: uid,
-      path: path,
+      path: rootRegistry.toStored(path),
       title: 'title-$uid',
       durationMs: const Value<int?>(1000),
       fileMtimeAt: 1,
@@ -428,6 +428,17 @@ void main() {
           ),
         ),
       ];
+      // 扫描收尾按来源对齐成员表（`SourceEntryStore.syncMembers` 推进来源行的
+      // `last_scan_id`）：与生产一样，扫描只发生在已登记的来源上。
+      await db.insertMediaSource(
+        MediaSourcesCompanion.insert(
+          id: const Value<int>(1),
+          label: 'Music',
+          mediaKind: 'music',
+          rootPath: '/m',
+          createdAt: 1,
+        ),
+      );
       final MusicScanSummary s1 = await MusicLibraryScanner(
         db,
         scanner: _scripted(records),

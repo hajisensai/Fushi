@@ -46,6 +46,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/source_review_session.dart';
 import 'package:fushi/src/anki/source_review_navigation.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -366,7 +367,9 @@ import 'package:fushi/src/media/video/video_horizontal_seek_gesture.dart';
 import 'package:fushi/src/media/video/video_seek_indicator_label.dart';
 import 'package:fushi_engine/media/video/series_playback_prefs.dart';
 import 'package:fushi/src/media/video/video_asbplayer_config.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/media/video/video_path_migration.dart'
     show MovedMediaFiles;
 import 'package:fushi/src/media/video/video_chrome_colors.dart';
@@ -493,7 +496,6 @@ import 'package:fushi/src/media/video/video_thumbnail_preview_controller.dart';
 import 'package:fushi/src/media/video/video_thumbnail_preview_overlay.dart';
 import 'package:fushi/src/media/video/video_episode_axis_source.dart';
 import 'package:fushi/src/media/video/video_watch_tracker.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/media/video/remote_video_resume.dart';
 import 'package:fushi/src/media/video/subtitle/remote_online_subtitle_search.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_search_seed.dart';
@@ -538,8 +540,6 @@ import 'package:fushi_asr_subtitles/asr_subtitles.dart'
 import 'package:fushi_engine/media/video/video_duration_probe.dart'
     show probeVideoDurationMs;
 import 'package:fushi/src/media/video/video_volume_overlays.dart';
-import 'package:fushi/src/media/video/video_speed_pref.dart';
-import 'package:fushi/src/media/video/video_volume_pref.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/diagnostics/video_frame_timing_probe.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
@@ -2845,6 +2845,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 本次会话的显式方向（控件栏转屏按钮按过之后）；null = 跟「记住的作品方向」/ 设置。
   VideoOrientationLock? _orientationOverride;
 
+  /// 「记住每部作品的方向」记下的方向（视频就绪时由 [_VideoPortrait.
+  /// _refreshRememberedOrientation] 从逐条播放设置表读出）。
+  VideoOrientationLock? _rememberedOrientationLock;
+
   /// 当前视频宽高比（尺寸出来前 null）：竖版视频判据与「按视频比例」进入方向用。
   double? _videoAspectRatio;
 
@@ -4810,7 +4814,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 常落在网络盘（BUG-3756），冷目录一次同步 stat 就是数秒的 UI 冻结。缓存未命中先不
   /// 带封面，交给 [_probeBackgroundMediaCover] 异步探测，探完再把卡片重推一次。
   Uri? _backgroundMediaCoverUri() {
-    final String? path = _bookRow?.coverPath;
+    final String? path = rootRegistry.tryResolveNullable(_bookRow?.coverPath);
     if (path == null || path.isEmpty) return null;
     final ({String path, Uri? uri})? cached = _backgroundMediaCover;
     if (cached != null && cached.path == path) return cached.uri;
@@ -5181,7 +5185,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 播放器，会记进站点观看记录）在回看中不进，见下方分流。
       // 在线视频源（Aniyomi）入库集：按行里的规格重建扩展 client（起播时向扩展
       // 取流），合集里同一作品的在线行作连播成员。
-      if (isAnimeSourceVideoPath(row.videoPath)) {
+      if (isAnimeSourceVideoPath(
+        rootRegistry.tryResolveNullable(row.videoPath),
+      )) {
         _setLoadingPhase(_VideoLoadPhase.connecting);
         try {
           // 合规门 + 运行时平台门（iOS 不带在线源宿主、没有 Mihon 宿主的平台）：
@@ -5235,7 +5241,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       }
       // 媒体服务器入库条目：按行里的服务器身份找设置里同一台服务器现建客户端
       // （流地址带令牌、换线路就变，不落库），合集里同一部剧的入库行作连播成员。
-      if (isMediaServerVideoPath(row.videoPath)) {
+      if (isMediaServerVideoPath(
+        rootRegistry.tryResolveNullable(row.videoPath),
+      )) {
         _setLoadingPhase(_VideoLoadPhase.connecting);
         // 当前线路不通时由客户端的请求漏斗自动换线路（MediaServerRouteFailover），
         // 这里不用管。
@@ -5288,7 +5296,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 引擎能做底层合成时**就在本页**播（站点画面垫在原生控件下面，控件 / 字幕 / 查词
       // 与本地视频同一套），否则交给内置网页播放器页。在这里分流而非各 push 点：书架 /
       // 首页 / 合集 / 作品页 / app 外打开 8 处入口全部自动覆盖。见 web_source.part.dart。
-      if (!_sourceReviewActive && shouldOpenInWebVideoPlayer(row.videoPath)) {
+      if (!_sourceReviewActive &&
+          shouldOpenInWebVideoPlayer(
+            rootRegistry.localPathOrEmpty(row.videoPath),
+          )) {
         if (!session.isCurrent) return;
         await _openWebSource(row);
         return;
@@ -5305,7 +5316,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         // 只用于读 `.strm` 本身（它在来源根内），目标多为第三方主机，下面按目标
         // 地址重新解析、自然拿不到来源凭据。
         VideoBookRow launchRow = row;
-        if (isStrmPath(row.videoPath)) {
+        if (isStrmPath(rootRegistry.localPathOrEmpty(row.videoPath))) {
           final StreamUrlResolver? strmResolver =
               await resolveSourceStreamUrlResolver(
                 db: appModel.database,
@@ -5313,15 +5324,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               );
           try {
             final String strmTarget = await resolveStrmStreamTarget(
-              row.videoPath,
+              rootRegistry.localPathOrEmpty(row.videoPath),
               strmHttpHeaders: await resolveSourceStreamHeaders(
                 db: appModel.database,
                 sourceId: row.sourceId,
-                targetUrl: row.videoPath,
+                targetUrl: rootRegistry.localPathOrEmpty(row.videoPath),
               ),
               urlResolver: strmResolver,
             );
-            launchRow = row.copyWith(videoPath: strmTarget);
+            launchRow = row.copyWith(
+              videoPath: Value<StoredPath?>(rootRegistry.toStored(strmTarget)),
+            );
           } finally {
             strmResolver?.close();
           }
@@ -5335,7 +5348,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             await resolveSourceStreamHeaders(
               db: appModel.database,
               sourceId: row.sourceId,
-              targetUrl: launchRow.videoPath,
+              targetUrl: rootRegistry.localPathOrEmpty(launchRow.videoPath),
             );
         // AList / OpenList 来源：条目地址不能直接播，起播前经 fs/get 换临期签名
         // 直链；非该来源解析为 null，零分支。
@@ -5381,18 +5394,26 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
     // 记录持久化的字幕源（菜单高亮当前项用）+ 音轨偏好（换集复用）+ 音画延迟
     // （跨重启保留）+ 播放倍速（per-book 偏好，速度记忆）。
-    _currentSubtitleSource = row.subtitleSource;
-    _currentSecondarySubtitleSource = row.secondarySubtitleSource;
-    _currentAudioTrackId = row.audioTrackId;
+    // 播放器的选择状态是本机文本形态；本机解析不了的字幕文件 = 没有可加载的字幕。
+    _currentSubtitleSource = localSubtitleSourceText(row.subtitleSource);
+    // 副字幕源 / 音轨 / 两条调轴是逐条播放设置（`video_playback_settings`，v183 F5b）。
+    final VideoPlaybackSettingsRow? playbackRow = await _playbackSettings.row(
+      row.bookUid,
+    );
+    if (!mounted) return;
+    _currentSecondarySubtitleSource = localSubtitleSourceText(
+      playbackRow?.secondarySubtitle,
+    );
+    _currentAudioTrackId = playbackRow?.audioTrackId;
     // 下面按持久化值重设 _delayMs：先作废「对齐产物 → 调轴归零」的旧结论与在途检查，
     // 由 _applyLoad 按本次实际选中的字幕档重算（否则在途检查可能在系列级调轴赋值
     // 之前回来，把系列值当成生效值留下）。
     _primarySubtitleAligned = false;
     _episodeSlot.cancelTask(VideoEpisodeTaskKind.subtitleAlignmentCheck);
-    _delayMs = row.delayMs;
+    _delayMs = playbackRow?.delayMs ?? 0;
     // TODO-2837：副字幕独立调轴（null = 跟随主字幕）。
-    _secondaryDelayMs = row.secondaryDelayMs;
-    _restorePagePlaybackPreferences();
+    _secondaryDelayMs = playbackRow?.secondaryDelayMs;
+    await _restorePagePlaybackPreferences();
 
     // 统一合集 Phase 3：本集若作为某 playlist 合集的一集打开（widget.playlistCollectionId
     // 非空），从合集成员建兄弟集列表（剧集面板 / 上下集 / 连播上下文）。每集是独立
@@ -5411,13 +5432,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 统一合集迁移前「多集共享一行 → 整片一个音轨/一个调轴」的行为。
       _currentAudioTrackId = effectiveSeriesAudioTrackId(
         col?.audioTrackId,
-        row.audioTrackId,
+        playbackRow?.audioTrackId,
       );
-      _delayMs = effectiveSeriesDelayMs(col?.subtitleDelayMs, row.delayMs);
+      _delayMs = effectiveSeriesDelayMs(
+        col?.subtitleDelayMs,
+        playbackRow?.delayMs ?? 0,
+      );
       // TODO-2837：副轨调轴同款系列级优先（两层都 null = 跟随主字幕）。
       _secondaryDelayMs = effectiveSeriesSecondaryDelayMs(
         col?.secondarySubtitleDelayMs,
-        row.secondaryDelayMs,
+        playbackRow?.secondaryDelayMs,
       );
       // v68 Jellyfin 对齐：剧集面板要 ①集级刮削集名 ②合集横图回退链 ③看完/在看
       // 角标。作品名作集名判据（集名缺失时集级刮削会把作品名回填进 title，那不是
@@ -5446,7 +5470,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // widget.initialCueStartMs 与该行 lastPositionMs 续播）。
     if (widget.openBlurayMenu) {
       final _DiscMenuRuntimeCheck? runtime = await _ensureDiscMenuRuntime(
-        row.videoPath,
+        rootRegistry.localPathOrEmpty(row.videoPath),
       );
       if (runtime == null || !mounted || !session.isCurrent) return;
       _currentSubtitleSource = null;
@@ -5456,7 +5480,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _secondaryDelayMs = null;
       await _applyLoad(
         session: session,
-        videoPath: row.videoPath,
+        videoPath: rootRegistry.tryResolveNullable(row.videoPath),
         cues: const <AudioCue>[],
         title: row.title,
         initialPositionMs: 0,
@@ -5475,10 +5499,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _bookRow = VideoBookRow(
       bookUid: widget.bookUid,
       title: source.title,
-      videoPath: source.representativeMemberPath,
+      videoPath: rootRegistry.toStored(source.representativeMemberPath),
       lastPositionMs: 0,
       currentEpisode: 0,
-      delayMs: 0,
     );
     String? verifiedJavaHome;
     if (!source.isDvd) {
@@ -5507,7 +5530,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _currentAudioTrackId = null;
     _delayMs = 0;
     _secondaryDelayMs = null;
-    _restorePagePlaybackPreferences();
+    await _restorePagePlaybackPreferences();
+    if (!mounted || !session.isCurrent) return;
     await _applyLoad(
       session: session,
       videoPath: null,
@@ -5539,7 +5563,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 远端音轨恢复（BUG-1636 → 播放偏好同步泛化批）：本地带戳选择与 host 下发值
     // 逐字段 LWW；都无 = null 跟随 libmpv 默认轨。_applyLoad 里 _restoreAudioTrack
     // 会按它选轨。
-    _currentAudioTrackId = _resolveRemoteInitialAudioTrackId(
+    _currentAudioTrackId = await _resolveRemoteInitialAudioTrackId(
       info,
       _activeBookUid,
     );
@@ -5547,11 +5571,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 通道已就绪——_applyLoad 里 controller.setDelayMs(_delayMs) 会应用它。
     // 互联远端调轴不持久化 bug：host 值与本地 prefs 经 LWW 取严格较新者——本机调过
     // 的轴退出重进不再被 host 的 0 覆盖。
-    _delayMs = _resolveRemoteInitialDelayMs(info, _activeBookUid);
+    _delayMs = await _resolveRemoteInitialDelayMs(info, _activeBookUid);
     // TODO-2837 远端副字幕支持：先置中性值，真实来源/调轴在 [_loadRemoteEpisode]
     // 按 (uid, ep) 从本地 prefs 恢复（副字幕轨是本机自选的，host 不参与同步）。
     _secondaryDelayMs = null;
-    _restorePagePlaybackPreferences();
+    await _restorePagePlaybackPreferences();
 
     // 客户端合集连播（Phase 3 合集 = N 个独立 VideoBooks 行）：host 不把兄弟集填进
     // RemoteVideoInfo.episodes（那是旧单行 playlistJson 模型），故由 client 用合集成员列表
@@ -5589,11 +5613,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           ),
       ];
       _activeRemoteMember = _remoteMembers[startIndex];
-      _delayMs = _resolveRemoteInitialDelayMs(
+      _delayMs = await _resolveRemoteInitialDelayMs(
         _remoteMembers[startIndex],
         _remoteMembers[startIndex].id,
       );
-      _currentAudioTrackId = _resolveRemoteInitialAudioTrackId(
+      _currentAudioTrackId = await _resolveRemoteInitialAudioTrackId(
         _remoteMembers[startIndex],
         _remoteMembers[startIndex].id,
       );
@@ -5651,23 +5675,40 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 合集连播模式：换集换的是**兄弟成员 id**（各自独立单视频，host 集序号恒 0），并把
     // 当前成员指针切到目标成员，使 _effectiveRemoteInfo / 断点键 / 字幕键 / host 上报跟随。
     // host-playlist / 单视频模式：同一 info.id 换 host 集序号（旧行为，零变化）。
-    if (_isRemoteCollection) {
-      _activeRemoteMember = info;
-      _delayMs = _resolveRemoteInitialDelayMs(info, info.id);
-      _currentAudioTrackId = _resolveRemoteInitialAudioTrackId(info, info.id);
-    }
+    if (_isRemoteCollection) _activeRemoteMember = info;
+    _remoteLastAttemptedEpisode = index;
+    final VideoEpisodeSession session = _episodeSlot.open(identity, exit: exit);
+    // 逐条播放设置在表里（`video_playback_settings`，读是异步的）：先开这一程再读，读回
+    // 来时这一程已被更晚的换集取代就整份丢弃——快速连切时较早那集的设置晚回来，不会盖到
+    // 当前集上。
+    // 合集连播：调轴 / 音轨按成员 id 与 host 下发值逐字段 LWW；host-playlist / 单视频
+    // 换集复用同一值。
+    final int? delayMs = _isRemoteCollection
+        ? await _resolveRemoteInitialDelayMs(info, info.id)
+        : null;
+    final String? audioTrackId = _isRemoteCollection
+        ? await _resolveRemoteInitialAudioTrackId(info, info.id)
+        : null;
     // TODO-2837 远端副字幕（播放偏好同步泛化批）：来源与独立调轴按 uid 做本地带戳
     // 值 vs host 下发值的逐字段 LWW。_applyLoad 内 setSecondaryDelayMs 应用调轴、
     // _restoreSecondarySubtitle 远端分支重放来源。同一集重载不重算（用户这一集里改过
     // 的副字幕照旧）。
     final String secUid = identity.progressKey.uid;
-    _currentSecondarySubtitleSource = _resolveRemoteInitialSecondarySource(
+    final String? secondarySource = await _resolveRemoteInitialSecondarySource(
       info,
       secUid,
     );
-    _secondaryDelayMs = _resolveRemoteInitialSecondaryDelayMs(info, secUid);
-    _remoteLastAttemptedEpisode = index;
-    final VideoEpisodeSession session = _episodeSlot.open(identity, exit: exit);
+    final int? secondaryDelayMs = await _resolveRemoteInitialSecondaryDelayMs(
+      info,
+      secUid,
+    );
+    if (!mounted || !session.isCurrent) return;
+    if (_isRemoteCollection) {
+      _delayMs = delayMs!;
+      _currentAudioTrackId = audioTrackId;
+    }
+    _currentSecondarySubtitleSource = secondarySource;
+    _secondaryDelayMs = secondaryDelayMs;
     await _loadRemoteStream(
       session,
       startIntent: startIntent,
@@ -6221,31 +6262,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     await _applyYoutubeCaptionTrack(controller, best, loadSeq: seq);
   }
 
-  /// 播放倍速偏好的写入 key（速度记忆，跨重启保留）：作为播放列表合集某一集打开时
-  /// 写**系列级**键、全系列共享，单视频写本条目键（[videoSpeedWriteKey]，video-s2-2）。
-  String get _speedPrefKey => videoSpeedWriteKey(
-    bookUid: _activeBookUid,
-    collectionId: widget.playlistCollectionId,
-  );
-
-  /// 播放音量偏好的写入 key（音量记忆）：作为播放列表合集某一集打开时写**系列级**
-  /// 键、全系列共享，单视频写本条目键（[videoVolumeWriteKey]，cehHSgF04K）。
-  String get _volumePrefKey => videoVolumeWriteKey(
-    bookUid: _activeBookUid,
-    collectionId: widget.playlistCollectionId,
-  );
-
-  /// 起播前读一次页面级播放偏好：按条目 / 系列记的倍速与音量，以及字幕样式、
-  /// asbplayer 配置、控件布局、自定义动作、窗口跟随视频比例、画面 fit、HDR 输出这些
-  /// 全局设置。
+  /// 起播前读一次页面级播放偏好：按条目 / 系列记的倍速与音量（逐条播放设置表），以及
+  /// 字幕样式、asbplayer 配置、控件布局、自定义动作、窗口跟随视频比例、画面 fit、HDR 输出
+  /// 这些全局设置。
   ///
   /// 本地（[_initVideo]）、远端（[_initRemote]）、远端光盘（[_initRemoteDisc]）、网页
   /// （[_initWebSource]）四个起播入口都只调这一处，不各抄一份：此前各入口各抄一段、
   /// 各漏一块——远端漏读 fit / HDR（BUG-2691）、远端与网页漏读窗口比例锁、远端光盘
   /// 整段没读（音量 / 倍速恒为 100 / 1.0，BUG-5755）。
-  void _restorePagePlaybackPreferences() {
-    _playbackSpeed = _readPersistedSpeed();
-    _playbackVolume = _readPersistedVolume();
+  Future<void> _restorePagePlaybackPreferences() async {
+    _playbackSpeed = await _readPersistedSpeed();
+    _playbackVolume = await _readPersistedVolume();
     _subtitleStyle = VideoSubtitleStyle.decode(appModel.videoSubtitleStyle);
     _asbConfig = VideoAsbplayerConfig.decode(appModel.videoAsbplayerConfig);
     _controlLayoutNotifier.value = appModel.videoControlLayout;
@@ -6257,35 +6284,27 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _videoHdrOutputMode = appModel.videoHdrOutputMode;
   }
 
-  /// 读持久化倍速（无则 1.0）：系列键优先、回退本条目键（[videoSpeedReadKeys]）。
-  double _readPersistedSpeed() {
-    Object? raw;
-    for (final String key in videoSpeedReadKeys(
-      bookUid: _activeBookUid,
-      collectionId: widget.playlistCollectionId,
-    )) {
-      raw = appModel.prefsRepo.getPref(key);
-      if (raw != null) break;
-    }
-    final double v = raw is num
-        ? raw.toDouble()
-        : double.tryParse(raw?.toString() ?? '') ?? 1.0;
+  /// 读持久化倍速（无则 1.0）：作为播放列表合集某一集打开时系列值优先、回退本条目值
+  /// （[VideoPlaybackSettingsStore.speed]，video-s2-2）。
+  Future<double> _readPersistedSpeed() async {
+    final double v =
+        await _playbackSettings.speed(
+          videoUid: _activeBookUid,
+          collectionId: widget.playlistCollectionId,
+        ) ??
+        1.0;
     return v.clamp(0.25, 4.0).toDouble();
   }
 
-  /// 读持久化音量（无则 100）：系列键优先、回退本条目键（[videoVolumeReadKeys]）。
-  double _readPersistedVolume() {
-    Object? raw;
-    for (final String key in videoVolumeReadKeys(
-      bookUid: _activeBookUid,
-      collectionId: widget.playlistCollectionId,
-    )) {
-      raw = appModel.prefsRepo.getPref(key);
-      if (raw != null) break;
-    }
-    final double v = raw is num
-        ? raw.toDouble()
-        : double.tryParse(raw?.toString() ?? '') ?? 100.0;
+  /// 读持久化音量（无则 100）：系列值优先、回退本条目值
+  /// （[VideoPlaybackSettingsStore.volume]，cehHSgF04K）。
+  Future<double> _readPersistedVolume() async {
+    final double v =
+        await _playbackSettings.volume(
+          videoUid: _activeBookUid,
+          collectionId: widget.playlistCollectionId,
+        ) ??
+        100.0;
     // 上限随 mpv 配置的「音量上限」；controller 开片时还会按同一上限再 clamp 一次。
     final double max = VideoMpvConfig.decode(
       appModel.videoMpvConfig,
@@ -6293,39 +6312,21 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     return v.clamp(0.0, max).toDouble();
   }
 
-  /// 读本地持久化的远端视频 [uid] 字幕调轴（prefs，无记录返回 0）。与断点同款
-  /// per-uid prefs 范式（互联远端调轴不持久化 bug：远端无 VideoBooks 行，
-  /// `updateDelayMs` 是静默 0 行 UPDATE，调轴必须落 prefs 才能跨重启保留）。
-  int _readPersistedRemoteDelayMs(String uid) {
-    final Object? raw = appModel.prefsRepo.getPref(
-      videoRemoteDelayPrefKey(uid),
-      defaultValue: 0,
-    );
-    return raw is num ? raw.toInt() : int.tryParse(raw?.toString() ?? '') ?? 0;
-  }
-
-  /// 读 [_readPersistedRemoteDelayMs] 对应的本地「最后更新时间」（无则 0）。LWW 用。
-  int _readPersistedRemoteDelayAtMs(String uid) {
-    final Object? raw = appModel.prefsRepo.getPref(
-      videoRemoteDelayAtPrefKey(uid),
-      defaultValue: 0,
-    );
-    final int v = raw is num
-        ? raw.toInt()
-        : int.tryParse(raw?.toString() ?? '') ?? 0;
-    return v < 0 ? 0 : v;
-  }
-
   /// 远端视频起播字幕调轴：host 下发值（[info].delayMs@delayUpdatedAtMs）与本地
   /// prefs 经 [resolveDelayLww]「严格较新者胜」。平局（两侧都无戳 = 本机从未调过、
   /// host 也无带戳记录）跟随 host（保留 BUG-996 行为）；本机调过而 host 无新主张
   /// 时本机值胜——这正是「退出重进归 0」的修复点。
-  int _resolveRemoteInitialDelayMs(RemoteVideoInfo info, String uid) {
+  Future<int> _resolveRemoteInitialDelayMs(
+    RemoteVideoInfo info,
+    String uid,
+  ) async {
+    final VideoPlaybackSettingsRow? local = await _playbackSettings.row(uid);
     final ({int delayMs, int updatedAtMs}) winner = resolveDelayLww(
       aDelayMs: info.delayMs,
       aUpdatedAtMs: info.delayUpdatedAtMs,
-      bDelayMs: _readPersistedRemoteDelayMs(uid),
-      bUpdatedAtMs: _readPersistedRemoteDelayAtMs(uid),
+      bDelayMs: local?.delayMs ?? 0,
+      bUpdatedAtMs: local?.delayAt ?? 0,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
     );
     return winner.delayMs.clamp(
       -kVideoSubtitleDelayLimitMs,
@@ -6333,39 +6334,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
   }
 
-  // ── 远端播放偏好统一键对读写（播放偏好同步泛化批）───────────────────────────
-  // 每偏好 = (值键, at 键) 一对；字符串值空串 = null（「显式清除」有 at 无值，与
-  // 「从未设过」at==0 区分）。与 host 侧 getVideoPlayback 同一键、同一语义。
+  // ── 远端播放偏好（播放偏好同步泛化批）：逐条播放设置表的带戳字段 ───────────
+  // 值 null 且戳 > 0 = 「显式清除」，与「从未设过」（戳 0）区分。与 host 侧
+  // getVideoPlayback 同一张表、同一语义。
 
-  /// 读远端播放偏好的字符串值键（缺失/空串 → null）。
-  @rawPrefAccess
-  String? _readRemoteStringPref(String key) {
-    final Object? raw = appModel.prefsRepo.getPref(key, defaultValue: '');
-    final String s = raw?.toString() ?? '';
-    return s.isEmpty ? null : s;
-  }
-
-  /// 读远端播放偏好的 at 键（缺失 → 0）。
-  @rawPrefAccess
-  int _readRemoteAtPref(String key) {
-    final Object? raw = appModel.prefsRepo.getPref(key, defaultValue: 0);
-    final int v = raw is num
-        ? raw.toInt()
-        : int.tryParse(raw?.toString() ?? '') ?? 0;
-    return v < 0 ? 0 : v;
-  }
-
-  /// 写远端播放偏好键对（值 null → 空串哨兵 = 显式清除；at = now）。返回盖下的 at。
-  Future<int> _stampRemoteStringPref(
-    String valueKey,
-    String atKey,
-    String? value,
-  ) async {
-    final int nowMs = DateTime.now().millisecondsSinceEpoch;
-    await appModel.prefsRepo.setPref(valueKey, value ?? '');
-    await appModel.prefsRepo.setPref(atKey, nowMs);
-    return nowMs;
-  }
+  /// 逐条视频播放设置的读写口。
+  VideoPlaybackSettingsStore get _playbackSettings =>
+      VideoPlaybackSettingsStore(appModel.database);
 
   /// 记住用户为远端集选的主字幕（`off:` 哨兵 = 显式关闭）。卡片片段回看中暂存，
   /// 继续观看时补存（BUG-3490）。
@@ -6400,31 +6375,37 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 远端起播音轨：本地带戳选择严格新于 host → 本地；否则跟随 host 下发
   /// （系列级 ?? row 基底或对端带戳值）。平局（双 0）= 都没选过 → host 基底。
-  String? _resolveRemoteInitialAudioTrackId(RemoteVideoInfo info, String uid) =>
-      _readRemoteAtPref(videoRemoteAudioTrackAtPrefKey(uid)) >
-          info.audioTrackUpdatedAtMs
-      ? _readRemoteStringPref(videoRemoteAudioTrackPrefKey(uid))
-      : info.audioTrackId;
+  Future<String?> _resolveRemoteInitialAudioTrackId(
+    RemoteVideoInfo info,
+    String uid,
+  ) async {
+    final VideoPlaybackSettingsRow? local = await _playbackSettings.row(uid);
+    return (local?.audioTrackAt ?? 0) > info.audioTrackUpdatedAtMs
+        ? local!.audioTrackId
+        : info.audioTrackId;
+  }
 
   /// 远端起播副字幕来源（TODO-2837 副字幕入同步通道）。值可能是对端设备的本地
   /// 文件路径——恢复侧文件不存在自然跳过，无特例分支。
-  String? _resolveRemoteInitialSecondarySource(
+  Future<String?> _resolveRemoteInitialSecondarySource(
     RemoteVideoInfo info,
     String uid,
-  ) =>
-      _readRemoteAtPref(videoRemoteSecondarySubtitleAtPrefKey(uid)) >
-          info.secondarySubtitleUpdatedAtMs
-      ? _readRemoteStringPref(videoRemoteSecondarySubtitlePrefKey(uid))
-      : info.secondarySubtitleSource;
+  ) async {
+    final VideoPlaybackSettingsRow? local = await _playbackSettings.row(uid);
+    return (local?.secondarySubtitleAt ?? 0) > info.secondarySubtitleUpdatedAtMs
+        ? localSubtitleSourceText(local!.secondarySubtitle)
+        : info.secondarySubtitleSource;
+  }
 
   /// 远端起播副字幕独立调轴（null = 跟随主字幕；「显式清除」也带戳同步）。
-  int? _resolveRemoteInitialSecondaryDelayMs(RemoteVideoInfo info, String uid) {
+  Future<int?> _resolveRemoteInitialSecondaryDelayMs(
+    RemoteVideoInfo info,
+    String uid,
+  ) async {
+    final VideoPlaybackSettingsRow? local = await _playbackSettings.row(uid);
     final int? winner =
-        _readRemoteAtPref(videoRemoteSecondaryDelayAtPrefKey(uid)) >
-            info.secondaryDelayUpdatedAtMs
-        ? int.tryParse(
-            _readRemoteStringPref(videoRemoteSecondaryDelayPrefKey(uid)) ?? '',
-          )
+        (local?.secondaryDelayAt ?? 0) > info.secondaryDelayUpdatedAtMs
+        ? local!.secondaryDelayMs
         : info.secondaryDelayMs;
     return winner?.clamp(
       -kVideoSubtitleDelayLimitMs,
@@ -6434,7 +6415,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 远端视频开播位置（TODO-653/885）：在 host 真相（[info] 随清单带回的整书 positionMs，
   /// 仅对起播集 [episodeIndex]==currentEpisode 有意义）与本地按集断点之间「取较新时间
-  /// 戳」（[resolvePositionLww]）。host 进度新于本地时跨设备恢复；本地新于 host 时
+  /// 戳」（[VideoProgressStore.resumePoint]）。host 进度新于本地时跨设备恢复；本地新于 host 时
   /// 不被旧 host 回退。非起播集清单不带进度，只比本地按集断点与互联 host 按集断点。
   /// BUG-4304：本机断点读库（不读 prefsRepo 内存缓存——互联 sweep / 冲突弹窗只写库）、
   /// 互联 host 再读一次此刻断点，见 [resolveRemoteVideoResumeMs]。首开与换集 / 连播
@@ -6463,70 +6444,46 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 远端视频断点位置持久化（controller 每秒至多一次回调 / flush / dispose）。
   ///
-  /// 与本地 [_persistPosition] 对应：远端无 DB 行，按集的偏好键 [key] 落 prefs（离线时
-  /// 仍可恢复）。[key] 是**这个位置所属那一程**的身份（载入时绑进控制器的写入回调、
-  /// 换集时由旧一程的收尾传入），不在写入时现读「当前集」——换集途中旧播放器的最后
-  /// 几拍不会落到新一集的键上。
+  /// 断点落本机进度表（[_recordProgress]，与本地 [_recordLocalProgress] 同一个写入口；
+  /// 离线时仍可恢复）。[identity] 是**这个位置所属那一程**的身份（载入时绑进控制器的
+  /// 写入回调、换集时由旧一程的收尾传入），不在写入时现读「当前集」——换集途中旧播放器
+  /// 的最后几拍不会落到新一集的键上。键：合集模式 = (成员 id, 0)（成员天然隔离，书架
+  /// 上的在线源集就是它自己那一行）；单视频 / 书架流媒体书 = (_activeBookUid, 0)；
+  /// host-playlist = (_activeBookUid, 集号)。
   ///
-  /// TODO-653：同时把进度 best-effort 上报到 host（跨设备同步真相源）。上报失败
-  /// （离线 / 旧 host 无端点）只记日志不抛——本地 prefs 已写，不阻塞播放也不丢进度。
-  Future<void> _persistRemotePosition(
+  /// 门槛按后端（`ProgressPolicy`）：远端流近起点不记（BUG-996），直播频道（IPTV 频道
+  /// 列表导入的频道行，按条目来源判定）报不出总时长时不记（[streamProgressSource]）。
+  ///
+  /// TODO-653：落了本机就把同一拍（同一个戳）best-effort 上报到 host（跨设备同步真相
+  /// 源）。上报失败（离线 / 旧 host 无端点）只记日志不抛——本机已写，不阻塞播放也不丢
+  /// 进度。
+  Future<void> _recordAndReportRemoteProgress(
     EpisodeIdentity identity,
     int posMs,
   ) async {
-    if (_sourceReviewActive) return;
-    final int nowMs = DateTime.now().millisecondsSinceEpoch;
     final int clamped = posMs < 0 ? 0 : posMs;
-    // BUG-996：位置低于「真观看」阈值（近视频起点）时不落本地带戳断点、也不上报 host。
-    // 否则慢远端流 resume 未落地（BUG-179 恢复守护耗尽兜底到 ~0）时写入的 ~0 断点带
-    // now 戳，会在 LWW 里完胜 host 的真进度（host `lastPositionMs` 派生进度 updatedAtMs=0）
-    // → 下次打开从头播放。近起点不算有效进度，跳过不写即可。
-    const int kMeaningfulRemoteWatchMs = 5000;
-    if (clamped < kMeaningfulRemoteWatchMs) return;
-    // TODO-885 / 合集连播：按这一集的 key 落库 + 上报。合集模式键 = (成员 id, 0)（成员天然
-    // 隔离，与 host 按成员带回的 positionMs 对齐）；单视频/host-playlist = (_activeBookUid,
-    // 集号)。
     final String keyUid = identity.progressKey.uid;
     final int episodeIndex = identity.progressKey.episodeIndex;
     final HostEpisodeIndex hostEpisode =
         identity.hostEpisodeIndex ?? HostEpisodeIndex.single;
-    // 直播频道（IPTV 频道列表导入的频道行，按条目来源判定）报不出总时长：它的
-    // position 只是「开播至今」，写下去下次会带着 start=<旧位置> 起播、跳出直播窗口。
-    // 其它远端（互联转码 / Jellyfin 渐进式 …）mpv 暂时报不出时长也照常写与上报。
-    // 见 [shouldPersistStreamPosition]。
-    if (!shouldPersistStreamPosition(
-      isLiveChannel:
-          isIptvChannelBookUid(keyUid) || isIptvChannelBookUid(_activeBookUid),
-      durationMs: _controller?.durationMs,
-    )) {
-      return;
-    }
-    await appModel.prefsRepo.setPref(
-      videoRemotePositionEpisodePrefKey(keyUid, episodeIndex),
+    final int? nowMs = await _recordProgress(
+      VideoProgressKey(keyUid, episodeIndex: episodeIndex),
       clamped,
+      source: streamProgressSource(
+        isLiveChannel:
+            isIptvChannelBookUid(keyUid) ||
+            isIptvChannelBookUid(_activeBookUid),
+        durationMs: _controller?.durationMs,
+      ),
     );
-    await appModel.prefsRepo.setPref(
-      videoRemotePositionEpisodeAtPrefKey(keyUid, episodeIndex),
-      nowMs,
-    );
-    // 书架流媒体书（YouTube/直链，TODO-1157）**有** VideoBooks 行（[_bookRow] 非空），
-    // 只写 prefs 会让书架的「继续观看 / 在看筛选 / 合集续播选集」对它全部失明——那些
-    // 读的是 `lastPositionMs` / `lastPlayedAt`。与本地 [_persistPosition] 对齐补写 DB 行
-    // （resume 仍走上面的 prefs LWW，两者读写路径互不干扰）。互联远端无行，保持原样。
-    //
-    // 合集连播（在线视频源入库集）时当前成员就是它自己那一行：写 keyUid，不是起播
-    // 那一集的 _activeBookUid——否则换集后的进度全写进第一集的行。
-    if (_bookRow != null) {
-      final String rowUid = _isRemoteCollection ? keyUid : _activeBookUid;
-      await widget.repo.updatePosition(rowUid, clamped, playedAt: nowMs);
-    }
+    if (nowMs == null) return;
     final RemoteVideoClient? client = _effectiveRemoteClient;
     if (client == null) return;
     try {
-      // BUG-3367：互联 host 的当前集 / 单视频（episodeIndex<=0，正是 sweep 用的
-      // `video_remote_position_<uid>` 键）走与 sweep 同一入口，上报成功即推进位置
-      // 基线——否则顺序接力（本机看完、另一台接着看）会被下轮 sweep 误判成冲突。
-      // host-playlist 的非首集（`#ep<n>` 键）sweep 不同步，也就不记基线。
+      // BUG-3367：互联 host 的当前集 / 单视频（集号 0，正是 sweep 同步的那一行）走与
+      // sweep 同一入口，上报成功即推进位置基线——否则顺序接力（本机看完、另一台接着
+      // 看）会被下轮 sweep 误判成冲突。host-playlist 的非首集 sweep 不同步，也就不记
+      // 基线。
       final InterconnectSyncBackend? reportHost = !hostEpisode.isPlaylistEpisode
           ? interconnectHostOf(client)
           : null;
@@ -6683,7 +6640,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       flush: (EpisodeIdentity identity, int? positionMs) =>
           positionMs == null || identical(identity, EpisodeIdentity.unopened)
           ? Future<void>.value()
-          : _persistRemotePosition(identity, positionMs),
+          : _recordAndReportRemoteProgress(identity, positionMs),
     );
   }
 
@@ -6702,7 +6659,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ) async {
     // iOS：下面先要读同目录字幕 / 封面等原文件，访问窗口得在第一次读盘前就位
     // （BUG-3697；控制器 load 里还有一道，覆盖不经这里的打开路径）。
-    await SourceFolderAccess.instance.ensureForPath(row.videoPath);
+    await SourceFolderAccess.instance.ensureForPath(
+      rootRegistry.localPathOrEmpty(row.videoPath),
+    );
     if (!session.isCurrent) return;
     _loadAlignmentHint = null;
     // 这一集自动挑字幕（同目录外挂 / 字幕文件夹 / 内封轨）的目标语言：读库解析一次，
@@ -6718,20 +6677,21 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         '';
     if (!session.isCurrent) return;
     _resolvedSubtitleLanguageTag = languageTag;
-    final bool subtitleExplicitlyOff =
-        SubtitleTrackRef.parse(row.subtitleSource) is SubtitleTrackOff;
+    final bool subtitleExplicitlyOff = row.subtitleSource is StoredSubtitleOff;
     // BUG-5464：本行自己没有选择（null / 空；`off:` 是自己的选择）时，兄弟集最近一次的
     // 选择翻译成在本集上的意图。只用于本次加载、不写回本行——用户在本集真正选了才写。
-    final String? ownSubtitleChoice = row.subtitleSource;
+    // 本机解析不了的字幕文件也是本行自己的选择：不拿兄弟集的选择替它。
+    final StoredSubtitleSource? ownSubtitleChoice = row.subtitleSource;
     final SiblingSubtitleChoice? siblingChoice = _siblingSubtitleChoice;
     final InheritedSubtitleIntent? inheritedSubtitle =
-        (ownSubtitleChoice == null || ownSubtitleChoice.isEmpty) &&
-            siblingChoice != null
+        ownSubtitleChoice == null && siblingChoice != null
         ? inheritedSubtitleIntent(siblingChoice)
         : null;
-    final ({String videoPath, String? subtitleSource}) paths =
-        await _relocateSingleMediaPaths(row);
-    if (!session.isCurrent) return;
+    // 库里存逻辑路径（第 3 批 D2）：容器 / 数据根换位置后按本次登记的根解析，不在读时倒推。
+    final ({String videoPath, String? subtitleSource}) paths = (
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
+      subtitleSource: localSubtitleSourceText(row.subtitleSource),
+    );
     // video-20：DB 缓存 cue（整表读）改惰性——字幕显式关闭时读了就丢、外挂档重解析
     // 成功时被覆盖，只在真要用它（回退 / 内嵌轨判定 / 兜底链入口）时才读。
     List<AudioCue> cues = const <AudioCue>[];
@@ -6913,32 +6873,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
   }
 
-  Future<({String videoPath, String? subtitleSource})>
-  _relocateSingleMediaPaths(VideoBookRow row) async {
-    final String? relocatedVideo = await relocateMissingAppDocumentPath(
-      row.videoPath,
-    );
-    final String videoPath = relocatedVideo ?? row.videoPath;
-    final String? subtitleSource = row.subtitleSource;
-    final String? relocatedSubtitle =
-        subtitleSource == null || subtitleSource.isEmpty
-        ? null
-        : await relocateMissingAppDocumentPath(subtitleSource);
-    final String? effectiveSubtitle = relocatedSubtitle ?? subtitleSource;
-    if (relocatedVideo != null || relocatedSubtitle != null) {
-      await widget.repo.updateLocalMediaPaths(
-        _activeBookUid,
-        videoPath: relocatedVideo,
-        subtitleSource: relocatedSubtitle,
-      );
-      debugPrint(
-        '[VideoFushiPage] relocated app-owned media path(s): '
-        'video=${relocatedVideo != null} subtitle=${relocatedSubtitle != null}',
-      );
-    }
-    return (videoPath: videoPath, subtitleSource: effectiveSubtitle);
-  }
-
   /// 恢复本视频行自己持久化的字幕源 [persisted]：在 [videoPath] 的可用字幕源里用
   /// [SubtitleSource.matchesPersisted] 精确匹配同一源并加载 cue。
   ///
@@ -7035,9 +6969,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final String bookUid = _activeBookUid;
     final VideoPlayerController? controller = _controller;
     final bool disc = controller?.isBlurayNavigationSession == true;
-    final String? savedPrimary = disc ? _bookRow?.subtitleSource : null;
+    final String? savedPrimary = disc
+        ? localSubtitleSourceText(_bookRow?.subtitleSource)
+        : null;
     final String? savedSecondary = disc
-        ? _bookRow?.secondarySubtitleSource
+        ? localSubtitleSourceText(
+            (await _playbackSettings.row(bookUid))?.secondarySubtitle,
+          )
         : null;
     final List<SubtitleSource> sources =
         controller?.isBlurayNavigationSession == true
@@ -7521,9 +7459,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         ? null
         : _isRemote
         ? (String _, int posMs) => _remoteTeardown.track(
-            () => _persistRemotePosition(loadSeq.identity, posMs),
+            () => _recordAndReportRemoteProgress(loadSeq.identity, posMs),
           )
-        : _persistPosition;
+        : _recordLocalProgress;
     if (!mounted || !loadSeq.isCurrent) {
       releaseOwnInitialController(); // BUG-772：在途结束（页已卸载 / 本程作废），清标记
       return;
@@ -7638,7 +7576,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 拍板台 P9AS-fvjJh：视频就绪时作品 uid 与画面尺寸都有了——记住的作品方向、
     // 「按视频比例」进入方向在这里落定。
     _syncVideoAspectRatio(controller);
-    unawaited(_applyVideoOrientationLock());
+    unawaited(_refreshRememberedOrientation());
 
     // 视频就绪后预热查词浮层（BUG-094）：seed 一个常驻隐藏热 WebView，全程复用，
     // 查词不再每次冷加载白屏。放成功分支（缺书/错误态不预热，无视频无需查词）。
@@ -7863,10 +7801,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // host 的 bookUid（同步后与 host 同一媒体归并），媒体服务器 = 服务器条目 id；
     // 统计页对不在库的键已按「已删视频的历史」容错展示（段自带 title）。
     final (String uid, int episodeIndex) = _watchStatsIdentity;
-    final String coverageKey = videoWatchCoverageEpisodePrefKey(
-      uid,
-      episodeIndex,
-    );
+    final String coverageKey = videoCoverageUid(uid, episodeIndex);
     // 原盘「全部播放」：采集器看的是当前这一集的时间轴（BUG-5356），区间变了同样重建。
     final BlurayMenuEpisode? axis = _discMenuActiveEpisode;
     final VideoWatchTracker? current = _watchTracker;
@@ -7920,8 +7855,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             ),
             // 已看过的片内区间并集按视频身份持久化：只给字幕字数判「看过没」（次日
             // 重看不再计字；时长照计）。
-            loadCoverage: () => db.getPref(coverageKey),
-            saveCoverage: (String json) => db.setPref(coverageKey, json),
+            loadCoverage: () =>
+                db.getMediaPlayCoverage(kMediaPlayCoverageVideo, coverageKey),
+            saveCoverage: (String json) => db.setMediaPlayCoverage(
+              kMediaPlayCoverageVideo,
+              coverageKey,
+              json,
+            ),
             // BUG-3491（所有者 2026-10-17 拍板）：播放不再给库条目自动打「已看」勾；
             // 列表显示时间进度 + 百分比，续播 / 已看计数认「手动标记或进度到片尾区」。
             // 只保留单集看完的媒体追踪上报。
@@ -8073,10 +8013,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 倍速等按 bookUid 的列不动。旧值不是本地绝对路径（早年入库的 content:// 等）时
     // 没有任何路径列可迁，只写 videoPath。
     final int migrated = await widget.repo.applyMediaFileMoves(
-      moved: MovedMediaFiles(<String, String>{row.videoPath: newPath}),
+      moved: MovedMediaFiles(<String, String>{
+        rootRegistry.localPathOrEmpty(row.videoPath): newPath,
+      }),
     );
     if (migrated == 0) {
-      await widget.repo.updateLocalMediaPaths(row.bookUid, videoPath: newPath);
+      await widget.repo.updateLocalMediaPaths(
+        row.bookUid,
+        videoPath: rootRegistry.toStored(newPath),
+      );
     }
     // 重读最新行（承载新 videoPath + 其它未变列），清缺失态后原地重新载入播放。
     final VideoBookRow? updated = await widget.repo.getByBookUid(row.bookUid);
@@ -8200,77 +8145,41 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
   }
 
-  /// 位置持久化（controller 每秒至多一次回调）。
+  /// 本地片源的位置持久化（controller 每秒至多一次回调 / flush / dispose）。
   ///
-  /// 播放列表：把进度记到**当前集**的 [PlaylistEntry.positionMs] 并回写整段
-  /// playlistJson（每集各记自己的进度，换集互不干扰）。单视频：写
-  /// VideoBook.lastPositionMs，并镜像到 `video_remote_position_<uid>` +
-  /// `video_remote_position_at_<uid>` prefs（TODO-816 断点②）。
-  ///
-  /// 镜像目的：host 本机播放此视频时，client 拉清单经 host 的 getVideoPosition 读的是
-  /// prefs 键空间；若本机播放只写 lastPositionMs / playlistJson 不写 prefs，host 自看
-  /// 进度就进不了同步读取键 → client 拿不到（用户报「服务端看了视频，客户端再看进度是
-  /// 0」）。镜像后与远端 resume 路径（[_persistRemotePosition]）统一键空间。TODO-885：
-  /// 播放列表也按集镜像到 `video_remote_position_<uid>#ep<N>`，让 client 按集恢复 host
-  /// 自看进度（与远端剧集列表的按集 key 同源）。
-  Future<void> _persistPosition(String uid, int posMs) async {
-    if (_sourceReviewActive) return;
+  /// 统一合集 Phase 3 起每集是独立视频行 → 恒按 `(uid, 0)` 记。本机作为互联 host
+  /// 时对端经 host 端点读的也是这一行（`video_progress`），本机自看的进度对端照样拿得到。
+  Future<void> _recordLocalProgress(String uid, int posMs) async {
     // 原盘「全部播放」：位置在整条播放列表上，记到播放头所在的那一集、按那一集自己的
-    // 时间轴（BUG-5312 / BUG-5356）。
+    // 时间轴与片长（播放器的时长是整条播放列表，BUG-5312 / BUG-5356）。
     final ({String uid, int positionMs, int durationMs})? episode =
         _discMenuEpisodeProgress(uid, posMs);
-    if (episode != null) {
-      return _persistLibraryPosition(
-        episode.uid,
-        episode.positionMs,
-        durationMs: episode.durationMs,
-      );
-    }
-    return _persistLibraryPosition(uid, posMs);
+    await _recordProgress(
+      VideoProgressKey(episode?.uid ?? uid),
+      episode?.positionMs ?? posMs,
+      source: VideoProgressSource.localPlayback,
+      durationMs: episode?.durationMs,
+    );
   }
 
-  /// [_persistPosition] 的落库部分：[posMs] 已在库行 [uid] 自己的时间轴上。
-  /// [durationMs] 见 [_persistKnownDuration]。
-  Future<void> _persistLibraryPosition(
-    String uid,
+  /// 本页一切播放断点写入的唯一出口（本地片源 / 网页档 / 远端流）：写进进度表
+  /// （[VideoProgressStore.record]，门槛按 [source]），连同播放器此刻知道的真实片长
+  /// （BUG-3491：合集续播靠它分清「已打勾的集重看到一半」与「看完了」，集卡靠它算观看
+  /// 百分比）。[durationMs] 给了就用它（原盘「全部播放」里的一集）。源审阅期间不写。
+  /// 返回这一拍盖的戳（没写为 null）。
+  Future<int?> _recordProgress(
+    VideoProgressKey key,
     int posMs, {
+    required VideoProgressSource source,
     int? durationMs,
-  }) async {
-    final int clamped = posMs < 0 ? 0 : posMs;
-    final int nowMs = DateTime.now().millisecondsSinceEpoch;
-    // 统一合集 Phase 3：每集是独立 VideoBooks 行 → 恒单视频持久化（写该集自己的
-    // lastPositionMs + 按集 0 镜像远端进度键）。播放列表不再靠 playlistJson 存每集进度。
-    await widget.repo.updatePosition(uid, posMs);
-    await appModel.prefsRepo.setPref(
-      videoRemotePositionEpisodePrefKey(uid, 0),
-      clamped,
+  }) {
+    if (_sourceReviewActive) return Future<int?>.value();
+    return VideoProgressStore.of(appModel.database).record(
+      key,
+      posMs,
+      source: source,
+      durationMs: durationMs ?? _controller?.durationMs,
     );
-    await appModel.prefsRepo.setPref(
-      videoRemotePositionEpisodeAtPrefKey(uid, 0),
-      nowMs,
-    );
-    await _persistKnownDuration(uid, durationMs: durationMs);
-  }
-
-  /// 上次为哪一集记下了多长的片长（只在变化时重写，见 [_persistKnownDuration]）。
-  (String uid, int durationMs)? _persistedDuration;
-
-  /// BUG-3491：把本集**真实片长**记进 `video_duration_ms_<uid>`。库里没有片长列，
-  /// 合集续播要靠它分清「已打勾的集重看到一半」与「看完了」，集卡要靠它算观看
-  /// 百分比（见 video_duration_pref.dart）。片长是文件事实，同一集只写一次。
-  ///
-  /// [durationMs] 给了就用它（原盘「全部播放」里的一集：播放器的时长是整条播放列表）。
-  Future<void> _persistKnownDuration(String uid, {int? durationMs}) async {
-    durationMs ??= _controller?.durationMs;
-    if (durationMs == null || durationMs <= 0) return;
-    final (String uid, int durationMs)? last = _persistedDuration;
-    if (last != null && last.$1 == uid && last.$2 == durationMs) return;
-    final int? stored = videoDurationMsFromPref(
-      appModel.prefsRepo.getPref(videoDurationPrefKey(uid)),
-    );
-    _persistedDuration = (uid, durationMs);
-    if (stored == durationMs) return;
-    await appModel.prefsRepo.setPref(videoDurationPrefKey(uid), durationMs);
   }
 
   void _prewarmNextEpisodeSubtitleCache() {
@@ -13032,9 +12941,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final int? collectionId = widget.playlistCollectionId;
     await _saveReviewableChoice(_ReviewChoiceKind.primaryDelay, () async {
       if (remote) {
-        final int nowMs = DateTime.now().millisecondsSinceEpoch;
-        await appModel.prefsRepo.setPref(videoRemoteDelayPrefKey(uid), clamped);
-        await appModel.prefsRepo.setPref(videoRemoteDelayAtPrefKey(uid), nowMs);
+        final int nowMs = await _playbackSettings.stampDelay(uid, clamped);
         _pushRemotePlayback(
           uid,
           VideoPlaybackSyncState(delayMs: clamped, delayAt: nowMs),
@@ -13042,24 +12949,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       } else {
         if (collectionId != null) {
           // 系列级写入内聚盖戳：repo 会把值 + now 镜像进**全体视频成员**的
-          // `video_remote_delay_` prefs 对（互联 LWW 用，见 repo doc），此处无需重复。
+          // 逐条播放设置带戳字段（互联 LWW 用，见 repo doc），此处无需重复。
           await widget.repo.updateCollectionSubtitleDelayMs(
             collectionId,
             clamped,
           );
         } else {
-          await widget.repo.updateDelayMs(bookUid, clamped);
-          // 本机调轴镜像盖戳（断点 TODO-816 同范式）：调轴 + now 写进与互联同一键
-          // 空间，使 host 侧 getVideoDelay / 清单以带戳值参与 LWW——否则对端上报过
-          // 一次后，本机后续调轴（row 无戳恒 0）永远输给旧戳、再也传不出去。
-          await appModel.prefsRepo.setPref(
-            videoRemoteDelayPrefKey(bookUid),
-            clamped,
-          );
-          await appModel.prefsRepo.setPref(
-            videoRemoteDelayAtPrefKey(bookUid),
-            DateTime.now().millisecondsSinceEpoch,
-          );
+          // 值与戳同行写进逐条播放设置：本机播放与互联 LWW 读的是同一份。
+          await _playbackSettings.stampDelay(bookUid, clamped);
         }
       }
     });
@@ -13099,10 +12996,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // TODO-2837 副字幕调轴入同步通道（播放偏好同步泛化批）：远端按 uid 落带戳
       // 键对 + 上报 host；null（回跟随）也是一次带戳写，清除同样跨设备收敛。
       if (remote) {
-        final int nowMs = await _stampRemoteStringPref(
-          videoRemoteSecondaryDelayPrefKey(uid),
-          videoRemoteSecondaryDelayAtPrefKey(uid),
-          clamped?.toString(),
+        final int nowMs = await _playbackSettings.stampSecondaryDelay(
+          uid,
+          clamped,
         );
         _pushRemotePlayback(
           uid,
@@ -13114,24 +13010,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         return;
       }
       if (collectionId != null) {
+        // 系列级写入同时把值 + now 盖进全体成员的逐条设置（含本集）；重置为跟随
+        // 时同样清掉本集的逐条值（见 doc，消除回退复活特例）。
         await widget.repo.updateCollectionSecondarySubtitleDelayMs(
           collectionId,
           clamped,
         );
-        if (clamped == null) {
-          // 重置为跟随：连本集 per-book 旧值一起清（见 doc，消除回退复活特例）。
-          await widget.repo.updateSecondaryDelayMs(bookUid, null);
-        }
       } else {
-        await widget.repo.updateSecondaryDelayMs(bookUid, clamped);
+        // 值与戳同行写进逐条播放设置：本机播放与互联 LWW 读的是同一份。
+        await _playbackSettings.stampSecondaryDelay(bookUid, clamped);
       }
-      // 本机镜像盖戳（互联 LWW 载体；断点 TODO-816 同范式）：使 host 侧
-      // getVideoPlayback / 清单以带戳值参与逐字段 LWW。
-      await _stampRemoteStringPref(
-        videoRemoteSecondaryDelayPrefKey(bookUid),
-        videoRemoteSecondaryDelayAtPrefKey(bookUid),
-        clamped?.toString(),
-      );
     });
     if (mounted) setState(() {});
   }

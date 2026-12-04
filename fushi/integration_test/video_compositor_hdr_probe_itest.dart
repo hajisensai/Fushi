@@ -92,7 +92,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value(_kBookUid),
           title: const Value('compositor hdr probe'),
-          videoPath: Value(File(videoPath!).absolute.path),
+          videoPath: Value(
+            rootRegistry.toStored(File(videoPath!).absolute.path),
+          ),
         ),
       );
 

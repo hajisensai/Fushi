@@ -8,7 +8,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
-import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -205,16 +204,21 @@ void main() {
       await SourceLibraryScanner(db, transcribeAudiobook: null).scan(fresh);
     });
 
+    // 书级写入口：文字书落 reader_positions，漫画落本地卷那一章的状态（设计 §3.9）；
+    // 第 42 页是两种形态都存得下的标记。
     Future<void> savePosition(FushiDatabase db, String uid) =>
-        db.upsertReaderPosition(
-          ReaderPositionsCompanion.insert(
+        db.putBookPosition(
+          BookPosition(
             bookUid: uid,
-            sectionIndex: 0,
-            normCharOffset: 4242,
-            charOffset: const Value<int>(7),
+            sectionIndex: 42,
+            normCharOffset: 0,
+            charOffset: 7,
             updatedAt: 1,
           ),
         );
+
+    Future<int?> savedMarker(FushiDatabase db, String uid) async =>
+        (await db.getBookPosition(uid))?.sectionIndex;
 
     testWidgets('解包目录丢了（原件未变）→ 原条目原地重建，身份与进度不变', (WidgetTester tester) async {
       final FushiDatabase db = _memDb();
@@ -226,11 +230,13 @@ void main() {
       final EpubBookRow before = (await db.getAllEpubBooks()).single;
       await savePosition(db, before.uid);
 
-      Directory(before.extractDir).deleteSync(recursive: true);
+      Directory(
+        rootRegistry.localPathOrEmpty(before.extractDir),
+      ).deleteSync(recursive: true);
       expect(
         await bookManagedContentIntact(
           format: before.format,
-          extractDir: before.extractDir,
+          extractDir: rootRegistry.localPathOrEmpty(before.extractDir),
           epubPath: before.epubPath,
         ),
         false,
@@ -246,12 +252,17 @@ void main() {
       expect(row.extractDir, before.extractDir);
       expect(row.chaptersJson, before.chaptersJson);
       expect(
-        File(p.join(row.extractDir, 'META-INF', 'container.xml')).existsSync(),
+        File(
+          p.join(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+            'META-INF',
+            'container.xml',
+          ),
+        ).existsSync(),
         true,
         reason: '扫描必须从可用的原件重建丢掉的解包目录',
       );
-      final ReaderPositionRow? pos = await db.getReaderPosition(row.uid);
-      expect(pos?.normCharOffset, 4242, reason: '阅读进度挂在原条目上，原样保留');
+      expect(await savedMarker(db, row.uid), 42, reason: '阅读进度挂在原条目上，原样保留');
       final SourceLibraryRow scanned = (await db.getMediaSourceById(
         source.id,
       ))!;
@@ -272,7 +283,9 @@ void main() {
 
       // 同名书换成另一版（章数不同 → 大小 / 修改时刻都变）。
       _writeEpub(path, 'ChangedNovel', chapters: 3);
-      Directory(before.extractDir).deleteSync(recursive: true);
+      Directory(
+        rootRegistry.localPathOrEmpty(before.extractDir),
+      ).deleteSync(recursive: true);
 
       await scan(tester, db, source);
 
@@ -280,14 +293,16 @@ void main() {
       expect(row.uid, before.uid);
       expect(row.chapterCount, 3, reason: '章节元数据要与重建出来的新树一致');
       expect(
-        File(p.join(row.extractDir, 'META-INF', 'container.xml')).existsSync(),
+        File(
+          p.join(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+            'META-INF',
+            'container.xml',
+          ),
+        ).existsSync(),
         true,
       );
-      expect(
-        (await db.getReaderPosition(row.uid))?.normCharOffset,
-        4242,
-        reason: '不静默重置进度',
-      );
+      expect(await savedMarker(db, row.uid), 42, reason: '不静默重置进度');
       final SourceLibraryRow scanned = (await db.getMediaSourceById(
         source.id,
       ))!;
@@ -316,7 +331,9 @@ void main() {
       });
       final EpubBookRow before = (await db.getEpubBook(bookKey))!;
       await savePosition(db, before.uid);
-      Directory(before.extractDir).deleteSync(recursive: true);
+      Directory(
+        rootRegistry.localPathOrEmpty(before.extractDir),
+      ).deleteSync(recursive: true);
 
       _writeEpub(p.join(tmp.path, 'other.epub'), 'ManualNovel');
       final SourceLibraryRow source = await addSource(db);
@@ -329,10 +346,16 @@ void main() {
       expect(row.uid, before.uid);
       expect(row.sourceId, isNull, reason: '重建不改归属');
       expect(
-        File(p.join(row.extractDir, 'META-INF', 'container.xml')).existsSync(),
+        File(
+          p.join(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+            'META-INF',
+            'container.xml',
+          ),
+        ).existsSync(),
         true,
       );
-      expect((await db.getReaderPosition(row.uid))?.normCharOffset, 4242);
+      expect(await savedMarker(db, row.uid), 42);
       final SourceLibraryRow scanned = (await db.getMediaSourceById(
         source.id,
       ))!;
@@ -354,8 +377,9 @@ void main() {
         );
       });
       final EpubBookRow before = (await db.getEpubBook(bookKey))!;
-      final File marker = File(p.join(before.extractDir, 'marker.txt'))
-        ..writeAsStringSync('keep');
+      final File marker = File(
+        p.join(rootRegistry.localPathOrEmpty(before.extractDir), 'marker.txt'),
+      )..writeAsStringSync('keep');
 
       _writeEpub(p.join(tmp.path, 'other.epub'), 'IntactNovel', chapters: 3);
       final SourceLibraryRow source = await addSource(db);
@@ -382,7 +406,9 @@ void main() {
       final EpubBookRow before = (await db.getEpubBook(bookKey))!;
       expect(before.format, BookFormat.manga.dbValue);
       await savePosition(db, before.uid);
-      Directory(before.extractDir).deleteSync(recursive: true);
+      Directory(
+        rootRegistry.localPathOrEmpty(before.extractDir),
+      ).deleteSync(recursive: true);
 
       _writeMokuro(tmp.path, title: 'ManualVolume', pages: 2);
       final SourceLibraryRow source = await addMangaSource(db);
@@ -393,8 +419,13 @@ void main() {
       final EpubBookRow row = after.single;
       expect(row.uid, before.uid);
       expect(row.extractDir, before.extractDir);
-      expect(File(p.join(row.extractDir, row.epubPath)).existsSync(), true);
-      expect((await db.getReaderPosition(row.uid))?.normCharOffset, 4242);
+      expect(
+        File(
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
+        ).existsSync(),
+        true,
+      );
+      expect(await savedMarker(db, row.uid), 42);
       final SourceLibraryRow scanned = (await db.getMediaSourceById(
         source.id,
       ))!;
@@ -419,7 +450,9 @@ void main() {
       });
       final EpubBookRow before = (await db.getEpubBook(firstKey))!;
       await savePosition(db, before.uid);
-      Directory(before.extractDir).deleteSync(recursive: true);
+      Directory(
+        rootRegistry.localPathOrEmpty(before.extractDir),
+      ).deleteSync(recursive: true);
 
       int asked = 0;
       late String againKey;
@@ -441,10 +474,16 @@ void main() {
       expect(row.uid, before.uid);
       expect(row.extractDir, before.extractDir);
       expect(
-        File(p.join(row.extractDir, 'META-INF', 'container.xml')).existsSync(),
+        File(
+          p.join(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+            'META-INF',
+            'container.xml',
+          ),
+        ).existsSync(),
         true,
       );
-      expect((await db.getReaderPosition(row.uid))?.normCharOffset, 4242);
+      expect(await savedMarker(db, row.uid), 42);
     });
 
     testWidgets('导入器：同名书内容完好 → skip 照旧判重复', (WidgetTester tester) async {
@@ -495,7 +534,9 @@ void main() {
         );
       });
       final EpubBookRow before = (await db.getEpubBook(firstKey))!;
-      Directory(before.extractDir).deleteSync(recursive: true);
+      Directory(
+        rootRegistry.localPathOrEmpty(before.extractDir),
+      ).deleteSync(recursive: true);
 
       late String againKey;
       await tester.runAsync(() async {
@@ -519,7 +560,12 @@ void main() {
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
       expect(row.uid, before.uid);
       expect(row.chapterCount, 7);
-      expect(File(p.join(row.extractDir, row.epubPath)).existsSync(), true);
+      expect(
+        File(
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
+        ).existsSync(),
+        true,
+      );
     });
 
     // 审查发现（PR #4612）：同一来源里两份同名文件，撞上的是另一份文件导入的行时，
@@ -535,14 +581,22 @@ void main() {
 
       // 同来源里又放进一份同名、章数不同的文件，然后原条目的内容丢了。
       _writeEpub(p.join(tmp.path, 'b.epub'), 'TwinNovel', chapters: 3);
-      Directory(before.extractDir).deleteSync(recursive: true);
+      Directory(
+        rootRegistry.localPathOrEmpty(before.extractDir),
+      ).deleteSync(recursive: true);
       await scan(tester, db, source);
 
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
       expect(row.uid, before.uid);
       expect(row.chapterCount, 1, reason: '必须由 a.epub 重建，不能装进 b.epub');
       expect(
-        File(p.join(row.extractDir, 'META-INF', 'container.xml')).existsSync(),
+        File(
+          p.join(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+            'META-INF',
+            'container.xml',
+          ),
+        ).existsSync(),
         true,
       );
     });
@@ -565,7 +619,9 @@ void main() {
         (EpubBookRow r) => r.chapterCount == 3,
       );
 
-      Directory(twoPages.extractDir).deleteSync(recursive: true);
+      Directory(
+        rootRegistry.localPathOrEmpty(twoPages.extractDir),
+      ).deleteSync(recursive: true);
       await scan(tester, db, source);
 
       final List<EpubBookRow> after = await db.getAllEpubBooks();
@@ -575,7 +631,12 @@ void main() {
       );
       expect(rebuilt.chapterCount, 2, reason: '由 a/ 那一卷重建，不装进 b/ 的 3 页');
       expect(
-        File(p.join(rebuilt.extractDir, rebuilt.epubPath)).existsSync(),
+        File(
+          p.join(
+            rootRegistry.localPathOrEmpty(rebuilt.extractDir),
+            rebuilt.epubPath,
+          ),
+        ).existsSync(),
         true,
       );
       final EpubBookRow other = after.singleWhere(
@@ -595,7 +656,7 @@ void main() {
       await scan(tester, db, source);
       final EpubBookRow book = (await db.getAllEpubBooks()).single;
       final AudiobookRepository repo = AudiobookRepository(db);
-      final Audiobook ab = (await repo.findByBookKey(book.bookKey))!;
+      final Audiobook ab = (await repo.registrationForBook(book.bookKey))!;
       final List<String> audio = ab.audioPaths!;
       expect(audio, hasLength(1));
       final int cueCount = (await db.getCuesForBook(book.bookKey)).length;
@@ -603,7 +664,9 @@ void main() {
       await repo.updatePositionMs(bookKey: book.bookKey, positionMs: 1500);
 
       // 整个受管库丢了：解包目录 + 音频 + 字幕副本。
-      Directory(book.extractDir).deleteSync(recursive: true);
+      Directory(
+        rootRegistry.localPathOrEmpty(book.extractDir),
+      ).deleteSync(recursive: true);
       File(audio.single).deleteSync();
       File(ab.alignmentPath).deleteSync();
 
@@ -611,10 +674,18 @@ void main() {
 
       expect(await db.getAllEpubBooks(), hasLength(1));
       expect(
-        File(p.join(book.extractDir, 'META-INF', 'container.xml')).existsSync(),
+        File(
+          p.join(
+            rootRegistry.localPathOrEmpty(book.extractDir),
+            'META-INF',
+            'container.xml',
+          ),
+        ).existsSync(),
         true,
       );
-      final Audiobook repaired = (await repo.findByBookKey(book.bookKey))!;
+      final Audiobook repaired = (await repo.registrationForBook(
+        book.bookKey,
+      ))!;
       expect(repaired.audioPaths, audio, reason: '补回原路径，音频清单不变');
       expect(File(audio.single).readAsStringSync(), 'fake-mp3-bytes');
       expect(repaired.alignmentPath, ab.alignmentPath);
@@ -642,7 +713,7 @@ void main() {
       await scan(tester, db, source);
       final EpubBookRow book = (await db.getAllEpubBooks()).single;
       final AudiobookRepository repo = AudiobookRepository(db);
-      final Audiobook ab = (await repo.findByBookKey(book.bookKey))!;
+      final Audiobook ab = (await repo.registrationForBook(book.bookKey))!;
       final List<AudioCueRow> cues = await db.getCuesForBook(book.bookKey);
       File(ab.audioPaths!.single).deleteSync();
 
@@ -670,7 +741,7 @@ void main() {
       await scan(tester, db, source);
       final EpubBookRow book = (await db.getAllEpubBooks()).single;
       final AudiobookRepository repo = AudiobookRepository(db);
-      final Audiobook ab = (await repo.findByBookKey(book.bookKey))!;
+      final Audiobook ab = (await repo.registrationForBook(book.bookKey))!;
       // 用户后来手动换成了另一份音频（同在持久目录），之后这份副本也丢了。
       final String other = p.join(
         p.dirname(ab.audioPaths!.single),
@@ -684,9 +755,10 @@ void main() {
       await scan(tester, db, source);
 
       expect(File(other).existsSync(), false);
-      expect((await repo.findByBookKey(book.bookKey))!.audioPaths, <String>[
-        other,
-      ]);
+      expect(
+        (await repo.registrationForBook(book.bookKey))!.audioPaths,
+        <String>[other],
+      );
       final SourceLibraryRow scanned = (await db.getMediaSourceById(
         source.id,
       ))!;
@@ -705,7 +777,9 @@ void main() {
       final EpubBookRow before = (await db.getAllEpubBooks()).single;
       expect(before.format, BookFormat.manga.dbValue);
       await savePosition(db, before.uid);
-      Directory(before.extractDir).deleteSync(recursive: true);
+      Directory(
+        rootRegistry.localPathOrEmpty(before.extractDir),
+      ).deleteSync(recursive: true);
 
       await scan(tester, db, source);
 
@@ -715,8 +789,13 @@ void main() {
       expect(row.uid, before.uid);
       expect(row.extractDir, before.extractDir);
       expect(row.chapterCount, 2);
-      expect(File(p.join(row.extractDir, row.epubPath)).existsSync(), true);
-      expect((await db.getReaderPosition(row.uid))?.normCharOffset, 4242);
+      expect(
+        File(
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
+        ).existsSync(),
+        true,
+      );
+      expect(await savedMarker(db, row.uid), 42);
       final SourceLibraryRow scanned = (await db.getMediaSourceById(
         source.id,
       ))!;
@@ -734,7 +813,9 @@ void main() {
       await scan(tester, db, source);
       final EpubBookRow before = (await db.getAllEpubBooks()).single;
       expect(before.chapterCount, 2);
-      Directory(before.extractDir).deleteSync(recursive: true);
+      Directory(
+        rootRegistry.localPathOrEmpty(before.extractDir),
+      ).deleteSync(recursive: true);
       _writeCbz(cbz, pages: 3);
 
       await scan(tester, db, source);
@@ -742,7 +823,12 @@ void main() {
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
       expect(row.uid, before.uid);
       expect(row.chapterCount, 3);
-      expect(File(p.join(row.extractDir, row.epubPath)).existsSync(), true);
+      expect(
+        File(
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
+        ).existsSync(),
+        true,
+      );
       final SourceLibraryRow scanned = (await db.getMediaSourceById(
         source.id,
       ))!;

@@ -47,9 +47,9 @@ void main() {
     final List<String> probed = <String>[];
     final List<VideoRemoteTarget> targets = await probeVideoRemoteTargets(
       repository: repo,
-      probe: (SyncRepository _, FushiClientUrl peer) async {
-        probed.add(peer.hostId!);
-        return peer.hostId == 'pc';
+      probe: (SyncRepository _, InterconnectHostTarget target) async {
+        probed.add(target.hostId);
+        return target.hostId == 'pc';
       },
     );
     expect(probed, unorderedEquals(<String>['pc', 'laptop']));
@@ -73,7 +73,7 @@ void main() {
     ]);
     final List<VideoRemoteTarget> targets = await probeVideoRemoteTargets(
       repository: repo,
-      probe: (SyncRepository _, FushiClientUrl peer) async => true,
+      probe: (SyncRepository _, InterconnectHostTarget target) async => true,
     );
     expect(targets.single.peer.url, 'http://127.0.0.1:40002');
     expect(targets.single.peer.fingerprintSha256, 'aa:bb');
@@ -94,8 +94,8 @@ void main() {
     final List<String> probed = <String>[];
     final List<VideoRemoteTarget> targets = await probeVideoRemoteTargets(
       repository: repo,
-      probe: (SyncRepository _, FushiClientUrl peer) async {
-        probed.add(peer.url);
+      probe: (SyncRepository _, InterconnectHostTarget target) async {
+        probed.add(target.peer.url);
         return true;
       },
     );
@@ -109,8 +109,8 @@ void main() {
     final List<VideoRemoteTarget> targets = await probeVideoRemoteTargets(
       repository: repo,
       timeout: const Duration(milliseconds: 50),
-      probe: (SyncRepository _, FushiClientUrl peer) {
-        if (peer.hostId == 'pc') return never.future;
+      probe: (SyncRepository _, InterconnectHostTarget target) {
+        if (target.hostId == 'pc') return never.future;
         throw StateError('offline');
       },
     );
@@ -118,7 +118,7 @@ void main() {
 
     final List<VideoRemoteTarget> unknown = await probeVideoRemoteTargets(
       repository: repo,
-      probe: (SyncRepository _, FushiClientUrl peer) async => null,
+      probe: (SyncRepository _, InterconnectHostTarget target) async => null,
     );
     expect(unknown, isEmpty);
   });
@@ -126,7 +126,7 @@ void main() {
   test('本机正在做互联 host 或互联未启用：不探、不列', () async {
     await repo.setFushiClientUrls(<FushiClientUrl>[pcLan]);
     int calls = 0;
-    Future<bool?> probe(SyncRepository _, FushiClientUrl peer) async {
+    Future<bool?> probe(SyncRepository _, InterconnectHostTarget target) async {
       calls++;
       return true;
     }

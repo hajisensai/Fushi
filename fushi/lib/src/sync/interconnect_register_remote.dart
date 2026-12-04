@@ -45,7 +45,6 @@ abstract base class InterconnectRegisterRemote<K, V, B>
       logicalDimensions: <String>[logicalDimension, logicalPendingDimension],
       tag: tag,
       adoption: scope.adoption,
-      predecessorTags: scope.predecessorTags,
     );
     _pin = scope.pin;
     return RegisterSlot(

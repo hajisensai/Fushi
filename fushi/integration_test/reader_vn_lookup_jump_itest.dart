@@ -16,6 +16,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart' show rootRegistry;
 import 'package:fushi_engine/epub/epub_importer.dart';
 
 import 'helpers/focus_driver.dart';
@@ -134,7 +135,7 @@ Future<String> _seedAudiobook(
   await repo.replaceAlignment(
     bookKey: bookKey,
     format: 'srt',
-    path: audio.path,
+    path: rootRegistry.toStored(audio.path),
   );
   await repo.replaceAudio(bookKey: bookKey, audioPaths: <String>[audio.path]);
   await repo.saveCues(bookKey: bookKey, cues: cues);

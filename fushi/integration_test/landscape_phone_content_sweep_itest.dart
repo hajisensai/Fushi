@@ -20,7 +20,8 @@ import 'package:fushi/src/pages/implementations/tag_filter_sheet.dart'
 import 'package:fushi/src/pages/implementations/video_work_detail_page.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBooksCompanion, rootRegistry;
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:integration_test/integration_test.dart';
@@ -280,7 +281,7 @@ Future<List<String>> _seedVideos(WidgetTester tester, AppModel appModel) async {
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(title),
-        videoPath: Value(file.absolute.path),
+        videoPath: Value(rootRegistry.toStored(file.absolute.path)),
       ),
     );
     uids.add(uid);

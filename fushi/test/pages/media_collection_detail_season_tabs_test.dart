@@ -9,6 +9,8 @@ import 'package:fushi/src/utils/components/fushi_reorderable_grid.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/memory_prefs.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
 late MemoryHost _testHost;
@@ -53,12 +55,14 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: Value(title),
-          videoPath: Value('/v/$title.mkv'),
-          completedAt: completed.contains(uid)
-              ? Value(DateTime(2026))
-              : const Value<DateTime?>(null),
-          lastPositionMs: Value(started.contains(uid) ? 60000 : 0),
+          videoPath: Value(rootRegistry.toStored('/v/$title.mkv')),
         ),
+      );
+      await seedVideoProgress(
+        db,
+        uid,
+        positionMs: started.contains(uid) ? 60000 : 0,
+        completedAt: completed.contains(uid) ? DateTime(2026) : null,
       );
     }
     collectionId = await db.createMediaCollection(

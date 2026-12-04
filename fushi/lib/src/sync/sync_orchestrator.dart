@@ -11,6 +11,8 @@ import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/stream_video_sync.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show listSidecarSubtitles;
@@ -41,6 +43,7 @@ import 'package:fushi/src/sync/book_change_gate.dart';
 import 'package:fushi/src/sync/book_content_recovery.dart';
 import 'package:fushi/src/sync/cloud_book_content_names.dart';
 import 'package:fushi/src/sync/font_sync.dart';
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/online_library_items.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
@@ -100,7 +103,11 @@ import 'package:fushi_engine/sync/online_novel_book.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/sync/video_manifest.dart';
 import 'package:fushi_audio/fushi_audio.dart'
-    show FavoriteSentence, FavoriteSentenceRepository;
+    show
+        FavoriteSentence,
+        FavoriteSentenceRepository,
+        loadAudiobookIdentityRowsByWireIdentity,
+        ownsSrtbookTombstone;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -1844,20 +1851,26 @@ class SyncOrchestrator {
         // （BUG-3756）。下面按字节上传，只认路径本身装着全部媒体字节的单文件
         // （video_member_file.dart 第 3 种问法）：网络流 / `.strm` / 原盘成员一律
         // 按缺失处理。
-        if (!await hasLocalSingleMediaFile(v.videoPath)) {
+        if (!await hasLocalSingleMediaFile(
+          rootRegistry.localPathOrEmpty(v.videoPath),
+        )) {
           report.errors.add(
-            'video "${v.title}": local file missing: ${v.videoPath}',
+            'video "${v.title}": local file missing: '
+            '${rootRegistry.tryResolveNullable(v.videoPath)}',
           );
           index++;
           continue;
         }
-        final File file = File(v.videoPath);
+        final File file = File(rootRegistry.localPathOrEmpty(v.videoPath));
         final int size = await file.length();
-        final String assetName = videoAssetName(v.bookUid, v.videoPath);
+        final String assetName = videoAssetName(
+          v.bookUid,
+          rootRegistry.localPathOrEmpty(v.videoPath),
+        );
 
         // 封面（可选、独立资产）：本地有文件且远端尚无同名资产才上传。
         String? coverAsset;
-        final String? coverPath = v.coverPath;
+        final String? coverPath = rootRegistry.tryResolveNullable(v.coverPath);
         if (coverPath != null &&
             coverPath.isNotEmpty &&
             await File(coverPath).exists()) {
@@ -2091,11 +2104,13 @@ class SyncOrchestrator {
           outcome == SingleDictionaryTransferOutcome.transferred) {
         remote = await b.listRemoteDictionaries();
       }
-      await RemoteDictionaryCatalogService.reconcileHost(
-        _db,
-        hostId: await b.connectedHostIdentity(),
-        infos: remote,
-        now: DateTime.now().millisecondsSinceEpoch,
+      await SyncRepository(_db).updateHostKeyedState(
+        await b.connectedHostIdentity(),
+        (HostKeyedScope scope) => RemoteDictionaryCatalogService.reconcileHost(
+          scope,
+          infos: remote,
+          now: DateTime.now().millisecondsSinceEpoch,
+        ),
       );
     } catch (e) {
       _noteDimensionError(report, 'refresh server dictionary catalog', e);
@@ -2437,11 +2452,14 @@ class SyncOrchestrator {
       final AudiobookRow? ab = audiobookByKey[book.bookKey];
       if (ab == null) continue;
       try {
-        final SrtBookRow? srt = await _db.getSrtBookByBookKey(book.bookKey);
+        final SrtBookRow? srt = (await loadAudiobookIdentityRowsByWireIdentity(
+          _db,
+          book.bookKey,
+        ))?.srtBook;
         if (srt == null) continue;
         if (!await audiobookAudioIsIntact(
           audioPathsJson: ab.audioPathsJson,
-          audioRoot: ab.audioRoot,
+          audioRoot: rootRegistry.tryResolveNullable(ab.audioRoot),
         )) {
           continue;
         }
@@ -2689,7 +2707,7 @@ Future<void> _applyRemoteBookFolderCss(
   final List<({String relativePath, String content, bool deleted})> changed =
       await db.mergeRemoteBookCss(book.uid, remote);
   if (changed.isEmpty) return;
-  final String extractDir = book.extractDir;
+  final String extractDir = rootRegistry.localPathOrEmpty(book.extractDir);
   if (extractDir.isEmpty) return;
   final BookCssRepository repo = BookCssRepository(extractDir);
   final Map<String, CssFileEntry> byRel = <String, CssFileEntry>{

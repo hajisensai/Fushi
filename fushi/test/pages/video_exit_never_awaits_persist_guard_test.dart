@@ -52,14 +52,15 @@ void main() {
         enclosingCall(source, m.end),
     ];
     expect(background, isNotEmpty, reason: '换集必须经 persistInBackground 落库');
-    // 换集有本地 / 远端（以及每集一本流媒体书的网页档）几条落库分支：可以合成一次
-    // persistInBackground 里按来源分派，也可以各写一次；不变式是**每一条**都落在
-    // persistInBackground 的实参里——本地、远端两条缺一不可。
+    // 换集有本地 / 网页档 / 远端几条落库分支：可以合成一次 persistInBackground 里
+    // 按来源分派，也可以各写一次；不变式是**每一条**都落在 persistInBackground 的
+    // 实参里——三条缺一不可。
     for (final String persist in <String>[
-      '_persistPosition',
+      '_recordLocalProgress',
+      '_recordWebProgress',
       // 远端分支此前漏在外面：守卫只查了本地那个符号，用例名却声称覆盖了整个
       // episode.part，于是远端 await 稳稳地绿着通过。
-      '_persistRemotePosition',
+      '_recordAndReportRemoteProgress',
     ]) {
       final List<int> calls = <int>[
         for (final Match m in identifierCall(

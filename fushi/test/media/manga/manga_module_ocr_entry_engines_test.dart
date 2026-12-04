@@ -130,7 +130,7 @@ void main() {
             bookKey: 'manga1',
             title: '巻一',
             epubPath: p.join(imageDir.path, 'manga.json'),
-            extractDir: imageDir.path,
+            extractDir: rootRegistry.toStored(imageDir.path),
             chapterCount: 1,
             chaptersJson: '[]',
             importedAt: 1700000000000,

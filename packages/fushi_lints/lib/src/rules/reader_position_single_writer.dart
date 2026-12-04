@@ -20,7 +20,9 @@ import 'sql_text.dart';
 ///
 /// 判据全部按**解析出的元素与静态类型**认，不按写法：
 /// - [ReaderPositionWriters.writeKind]：引用（调用、tear-off、级联、前缀导入、子类继承来的
-///   同一成员）解析到 fushi_core 数据库的 `upsertReaderPosition`。
+///   同一成员）解析到 fushi_core 数据库的书级进度写入 API：落库原语 `putBookPosition`（按
+///   书的进度形态写 `reader_positions` 或单章漫画那一章的章状态）与它文字书分支的后端
+///   `upsertReaderPosition`。
 /// - [ReaderPositionWriters.tableKind]：静态类型是 drift 为这张表生成的类——表对象
 ///   （`$ReaderPositionsTable`）、companion（`ReaderPositionsCompanion`），以及 manager API
 ///   的一族（名字以 `$$ReaderPositionsTable` 开头：`TableManager` / `FilterComposer` /
@@ -154,7 +156,12 @@ class ReaderPositionSingleWriter extends RatchetedRule {
 
 /// 进度仓写口的标记注解类（fushi_audio，`@progressWriter`）。
 const String _writerMarker = 'ProgressWriter';
-const String _databaseWrite = 'upsertReaderPosition';
+
+/// fushi_core 数据库的书级进度写入 API（落库原语与它文字书分支的后端）。
+const Set<String> _databaseWrites = <String>{
+  'putBookPosition',
+  'upsertReaderPosition',
+};
 const String _companionType = 'ReaderPositionsCompanion';
 const Set<String> _tableTypes = <String>{
   r'$ReaderPositionsTable',
@@ -253,7 +260,7 @@ class _Collector extends CodeVisitor {
               : RuleSite(
                   node,
                   ReaderPositionWriters.writeKind,
-                  'reader_positions is written only by ReaderProgressStore; '
+                  'book-level progress is written only by ReaderProgressStore; '
                   'commit a ReaderProgressWrite (or the reader session) '
                   'instead.',
                 ),
@@ -318,7 +325,7 @@ class _Collector extends CodeVisitor {
   }
 
   /// 表类型的命中。进度仓里的表对象 / manager API 一律报
-  /// [ReaderPositionWriters.unmarkedKind]：进度仓只经 `upsertReaderPosition` 落库，表
+  /// [ReaderPositionWriters.unmarkedKind]：进度仓只经 `putBookPosition` 落库，表
   /// 对象是能被向上转型带出写口、在写口外按类型认不出的落库路径的值（见类注释）。
   /// companion 是裁决拼整行的正常写法，仍按 [ReaderPositionWriters.tableKind] 计，进度仓
   /// 不计数。
@@ -328,7 +335,7 @@ class _Collector extends CodeVisitor {
           node,
           ReaderPositionWriters.unmarkedKind,
           'ReaderProgressStore lands only through '
-          'FushiDatabase.upsertReaderPosition; a table object / manager can be '
+          'FushiDatabase.putBookPosition; a table object / manager can be '
           'upcast and carried out of a @progressWriter call.',
         )
       : RuleSite(
@@ -371,7 +378,7 @@ class _Collector extends CodeVisitor {
 /// [element] 解析到 fushi_core 数据库的 `reader_positions` 写入 API。
 bool _isDatabaseWrite(Element? element) =>
     element is ExecutableElement &&
-    element.name == _databaseWrite &&
+    _databaseWrites.contains(element.name) &&
     _inPackage(element, 'fushi_core');
 
 /// [element] 解析到进度仓的写口：fushi_audio 里打了 `@progressWriter`（`ProgressWriter`

@@ -2,6 +2,9 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
+import '../helpers/video_progress_seed.dart';
 
 Future<FushiDatabase> _openDb() async {
   final db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -9,10 +12,10 @@ Future<FushiDatabase> _openDb() async {
   return db;
 }
 
-VideoBooksCompanion _book() => const VideoBooksCompanion(
+VideoBooksCompanion _book() => VideoBooksCompanion(
   bookUid: Value('video/1'),
   title: Value('Sample'),
-  videoPath: Value('/abs/sample.mp4'),
+  videoPath: Value(rootRegistry.toStored('/abs/sample.mp4')),
   subtitleFormat: Value('srt'),
 );
 
@@ -27,10 +30,12 @@ void main() {
       expect(row.lastPositionMs, 0);
     });
 
-    test('updateVideoBookPosition writes through', () async {
+    test('progress store position reads back through the row view', () async {
       final db = await _openDb();
       await db.upsertVideoBook(_book());
-      await db.updateVideoBookPosition('video/1', 12345, playedAt: 1700);
+      await VideoProgressStore.of(
+        db,
+      ).putPosition(VideoProgressKey('video/1'), positionMs: 12345, at: 1700);
       final row = await db.getVideoBookByBookUid('video/1');
       expect(row!.lastPositionMs, 12345);
     });
@@ -41,18 +46,18 @@ void main() {
         final db = await _openDb();
         await db.upsertVideoBook(_book());
         await db.upsertVideoBook(
-          const VideoBooksCompanion(
+          VideoBooksCompanion(
             bookUid: Value('video/1'),
             title: Value('Updated'),
-            videoPath: Value('/abs/sample2.mp4'),
-            lastPositionMs: Value(999),
+            videoPath: Value(rootRegistry.toStored('/abs/sample2.mp4')),
           ),
         );
+        await seedVideoProgress(db, 'video/1', positionMs: 999);
         final row = await db.getVideoBookByBookUid('video/1');
         expect(row!.title, 'Updated');
-        expect(row.videoPath, '/abs/sample2.mp4');
+        expect(rootRegistry.resolveNullable(row.videoPath), '/abs/sample2.mp4');
         expect(row.lastPositionMs, 999);
-        final all = await db.select(db.videoBooks).get();
+        final all = await db.select(db.videoBookEntries).get();
         expect(all, hasLength(1));
       },
     );

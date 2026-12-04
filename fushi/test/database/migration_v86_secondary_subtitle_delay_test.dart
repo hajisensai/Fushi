@@ -12,6 +12,10 @@ import 'package:fushi_core/fushi_core.dart';
 ///  2. **跟随语义**：升级后两列全 NULL = 副字幕继续跟随主字幕调轴——v86 前
 ///     「主副共用一个 offset」的行为逐字节保留（Never break userspace），任何
 ///     非 NULL 回填都是在替用户做没做过的决定。
+///
+/// 阶梯只跑到 v86（[DatabaseHostContext.migrateToVersion]）：夹具是手写的 v85 局部形状，
+/// 走不到只认真实 v182 形状的 v183（BUG-5790）；逐条调轴并进 `video_playback_settings`
+/// 由 F5b 的段测试守。
 void _seedV85(dynamic rawDb) {
   // v85 形状的 video_books：**没有** secondary_delay_ms。列集照抄升级前真实形状
   // （v84 形状 + v85 的 last_played_at），多写少写都会让这条迁移在测试里走上一条
@@ -77,6 +81,7 @@ Future<int?> _colInt(FushiDatabase db, String sql) async {
 void main() {
   FushiDatabase openUpgraded() {
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 86),
       NativeDatabase.memory(setup: _seedV85),
     );
     addTearDown(db.close);
@@ -89,20 +94,26 @@ void main() {
     final QueryRow version = await db
         .customSelect('PRAGMA user_version')
         .getSingle();
-    expect(version.read<int>('user_version'), kFushiDbSchemaVersion);
+    expect(version.read<int>('user_version'), 86, reason: '阶梯只跑到被测这一步');
 
-    final List<VideoBookRow> rows = await db.select(db.videoBooks).get();
+    final List<QueryRow> rows = await db
+        .customSelect('SELECT book_uid, delay_ms FROM video_books')
+        .get();
     expect(rows, hasLength(2), reason: '迁移丢一行就是丢一部视频的记录');
-    final VideoBookRow ep0 = rows.firstWhere(
-      (VideoBookRow r) => r.bookUid == 'video/ep0',
+    final QueryRow ep0 = rows.firstWhere(
+      (QueryRow r) => r.read<String>('book_uid') == 'video/ep0',
     );
-    expect(ep0.delayMs, 800, reason: '主轨调轴值不许被迁移动到');
+    expect(ep0.read<int>('delay_ms'), 800, reason: '主轨调轴值不许被迁移动到');
 
-    final List<MediaCollectionRow> cols = await db
-        .select(db.mediaCollections)
+    final List<QueryRow> cols = await db
+        .customSelect('SELECT subtitle_delay_ms FROM media_collections')
         .get();
     expect(cols, hasLength(1));
-    expect(cols.single.subtitleDelayMs, -450, reason: '系列级主轨调轴值不许被迁移动到');
+    expect(
+      cols.single.read<int>('subtitle_delay_ms'),
+      -450,
+      reason: '系列级主轨调轴值不许被迁移动到',
+    );
   });
 
   test('跟随语义：升级后两层副轨列全 NULL = 副字幕继续跟随主字幕（行为不变）', () async {
@@ -131,33 +142,12 @@ void main() {
     );
   });
 
-  test('升级后新写入照常（per-book 与合集级两层写入口）', () async {
+  test('升级后合集级副轨写入口照常', () async {
     final FushiDatabase db = openUpgraded();
-    await db.updateVideoBookSecondaryDelayMs('video/ep0', -250);
-    expect(
-      await _colInt(
-        db,
-        "SELECT secondary_delay_ms FROM video_books WHERE book_uid = 'video/ep0'",
-      ),
-      -250,
-    );
-    // 重置为跟随：写回 NULL（不是 0——0 是显式独立值）。
-    await db.updateVideoBookSecondaryDelayMs('video/ep0', null);
-    expect(
-      await _colInt(
-        db,
-        "SELECT secondary_delay_ms FROM video_books WHERE book_uid = 'video/ep0'",
-      ),
-      isNull,
-    );
-
-    final List<MediaCollectionRow> cols = await db
-        .select(db.mediaCollections)
-        .get();
-    await db.updateMediaCollectionSecondarySubtitleDelayMs(
-      cols.single.id,
-      1200,
-    );
+    final int collectionId =
+        (await db.customSelect('SELECT id FROM media_collections').getSingle())
+            .read<int>('id');
+    await db.updateMediaCollectionSecondarySubtitleDelayMs(collectionId, 1200);
     expect(
       await _colInt(
         db,

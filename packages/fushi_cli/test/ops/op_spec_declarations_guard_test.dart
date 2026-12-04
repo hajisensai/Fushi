@@ -10,8 +10,6 @@ import 'package:test/test.dart';
 /// `admin_endpoints.dart`）由 `packages/fushi_server/test/admin_route_table_guard_test.dart`
 /// 按登记后的路由表逐条过同一道 [validateOpSpec]。
 const Map<String, OpSpec> _declared = <String, OpSpec>{
-  'AnimeDownloadOps.planList': AnimeDownloadOps.planList,
-  'AnimeDownloadOps.planImportNow': AnimeDownloadOps.planImportNow,
   'AppDownloadOps.list': AppDownloadOps.list,
   'AppDownloadOps.targets': AppDownloadOps.targets,
   'AppDownloadOps.details': AppDownloadOps.details,
@@ -40,6 +38,7 @@ const Map<String, OpSpec> _declared = <String, OpSpec>{
   'InterconnectDownloadOps.cancel': InterconnectDownloadOps.cancel,
   'InterconnectDownloadOps.retry': InterconnectDownloadOps.retry,
   'InterconnectDownloadOps.delete': InterconnectDownloadOps.delete,
+  'DownloadJobOps.relocate': DownloadJobOps.relocate,
   'HostJobOps.input': HostJobOps.input,
   'HostJobOps.result': HostJobOps.result,
   'HostJobOps.resultNamed': HostJobOps.resultNamed,

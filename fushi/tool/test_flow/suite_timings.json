@@ -3431,8 +3431,6 @@
     "test/storage/legacy_support_dir_migration_test.dart": 200,
     "test/storage/legacy_support_dir_test_isolation_test.dart": 100,
     "test/storage/macos_data_root_bookmark_guard_test.dart": 100,
-    "test/storage/path_rebase_coverage_guard_test.dart": 3700,
-    "test/storage/sandbox_relocation_test.dart": 300,
     "test/storage/storage_usage_service_test.dart": 400,
     "test/storage/write_paths_data_root_test.dart": 100,
     "test/sync/aggregate_favorite_tombstone_sync_test.dart": 700,

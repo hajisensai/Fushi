@@ -336,7 +336,7 @@ void main() {
           bookKey: 'bk-locked',
           title: '上锁的书',
           epubPath: '/tmp/a.epub',
-          extractDir: '/tmp/a',
+          extractDir: rootRegistry.toStored('/tmp/a'),
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: 0,
@@ -346,7 +346,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'v-in',
           title: '合集里的视频',
-          videoPath: '/tmp/v.mp4',
+          videoPath: rootRegistry.toStored('/tmp/v.mp4'),
         ),
       );
       await db
@@ -354,7 +354,7 @@ void main() {
           .insert(
             MusicTracksCompanion.insert(
               trackUid: 't1',
-              path: '/m/t1.flac',
+              path: rootRegistry.toStored('/m/t1.flac'),
               title: 'T1',
               fileMtimeAt: 1,
               fileSize: 1,

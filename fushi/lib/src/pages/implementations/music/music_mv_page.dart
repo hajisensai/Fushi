@@ -29,7 +29,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -126,7 +125,7 @@ class MusicKaraokeTrack {
   factory MusicKaraokeTrack.fromRow(MusicTrackRow row, {String? coverPath}) =>
       MusicKaraokeTrack(
         trackUid: row.trackUid,
-        path: row.path,
+        path: rootRegistry.localPathOrEmpty(row.path),
         title: row.title,
         artist: row.artistCredit,
         durationMs: row.durationMs,
@@ -408,13 +407,16 @@ Future<void> openMusicTrackVideo({
     );
     return;
   }
-  if (!await File(track.path).exists()) {
+  if (!await File(rootRegistry.localPathOrEmpty(track.path)).exists()) {
     FushiToast.show(msg: t.video_file_not_found, severity: ToastSeverity.error);
     return;
   }
   final String bookUid;
   try {
-    bookUid = await ensureMusicVideoInVideoLibrary(app.database, track.path);
+    bookUid = await ensureMusicVideoInVideoLibrary(
+      app.database,
+      rootRegistry.localPathOrEmpty(track.path),
+    );
   } on Object catch (e, st) {
     ErrorLogService.instance.log('openMusicTrackVideo', e, st);
     FushiToast.show(msg: t.music_mv_open_failed, severity: ToastSeverity.error);
@@ -524,7 +526,7 @@ Future<String> _canvasFor({
       cover = null;
     }
   }
-  final Uint8List png = await Isolate.run(
+  final Uint8List png = await runIsolateWithRoots(
     () => renderMusicKaraokeCanvasPng(
       width: size.width,
       height: size.height,

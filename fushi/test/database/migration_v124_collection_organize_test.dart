@@ -1,10 +1,13 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show QueryRow;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/collections/collection_merge.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
+
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
 
 /// v124（AI 整理库 spec `docs/specs/2026-10-20-ai-library-organize-design.md` §5）：
 /// 合集来源 / 分组身份列、删除哨兵上的分组键与「并掉」标记、整理记录表；以及 DAO 的
@@ -21,44 +24,53 @@ void main() {
     final String path = '${dir.path}/test.db';
     final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     final int folder = await db.createMediaCollection('Folder');
-    await db.customStatement(
-      "UPDATE media_collections SET source_folder_path = '/x' WHERE id = $folder",
-    );
     await db.createMediaCollection('Mine');
     await db.close();
 
-    final sqlite.Database raw = sqlite.sqlite3.open(path);
-    raw.execute('DROP TABLE library_organize_changes');
-    raw.execute('DROP TABLE library_organize_runs');
-    for (final String col in <String>[
-      'origin',
-      'organize_key',
-      'organize_aliases',
-    ]) {
-      raw.execute('ALTER TABLE media_collections DROP COLUMN $col');
-    }
-    raw.execute(
-      'ALTER TABLE collection_member_tombstones DROP COLUMN organize_key',
-    );
-    raw.execute(
-      'ALTER TABLE collection_member_tombstones DROP COLUMN organize_merged',
-    );
-    raw.execute('PRAGMA user_version = 123');
-    raw.dispose();
+    forgeLegacyVersion(path, 123, (sqlite.Database raw) {
+      // v123 的目录合集：来源目录是裸绝对路径串（StoredPath 形态是 v183 才改写的）。
+      raw.execute(
+        "UPDATE media_collections SET source_folder_path = '/x' WHERE id = $folder",
+      );
+      raw.execute('DROP TABLE library_organize_changes');
+      raw.execute('DROP TABLE library_organize_runs');
+      for (final String col in <String>[
+        'origin',
+        'organize_key',
+        'organize_aliases',
+      ]) {
+        raw.execute('ALTER TABLE media_collections DROP COLUMN $col');
+      }
+      raw.execute(
+        'ALTER TABLE collection_member_tombstones DROP COLUMN organize_key',
+      );
+      raw.execute(
+        'ALTER TABLE collection_member_tombstones DROP COLUMN organize_merged',
+      );
+    });
+
+    Future<Map<String, String>> originByName(FushiDatabase db) async =>
+        <String, String>{
+          for (final QueryRow r
+              in await db
+                  .customSelect('SELECT name, origin FROM media_collections')
+                  .get())
+            r.read<String>('name'): r.read<String>('origin'),
+        };
 
     final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
+      hostContext: ladderTo(124),
     );
-    final Map<String, String> originByName = <String, String>{
-      for (final MediaCollectionRow r
-          in await migrated.getAllMediaCollections())
-        r.name: r.origin,
-    };
-    expect(originByName, <String, String>{'Folder': 'folder', 'Mine': 'user'});
+    expect(await originByName(migrated), <String, String>{
+      'Folder': 'folder',
+      'Mine': 'user',
+    });
     await migrated.close();
 
     final sqlite.Database probe = sqlite.sqlite3.open(path);
+    expect(probe.select('PRAGMA user_version').first.values.first, 124);
     expect(
       columnsOf(probe, 'media_collections'),
       containsAll(<String>['origin', 'organize_key', 'organize_aliases']),
@@ -77,9 +89,13 @@ void main() {
     final FushiDatabase reopened = FushiDatabase.atFile(
       path,
       isMainProcess: false,
+      hostContext: ladderTo(124),
     );
-    expect((await reopened.getAllMediaCollections()).length, 2);
-    await reopened.close();
+    addTearDown(reopened.close);
+    expect(await originByName(reopened), <String, String>{
+      'Folder': 'folder',
+      'Mine': 'user',
+    }, reason: '重跑 v124 不清数据、不改已回填的来源');
   });
 
   group('所有权单调', () {

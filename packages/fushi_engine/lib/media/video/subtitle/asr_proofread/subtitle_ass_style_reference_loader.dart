@@ -7,10 +7,10 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_audio/fushi_audio_core.dart' show readTextWithEncoding;
-import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
+import 'package:fushi_core/fushi_core.dart'
+    show fushiDebugPrint, runIsolateWithRoots;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_ass_style_transfer.dart';
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart'
     show isCandidateReferenceTrack, isNetworkMediaPath, referenceTrackLabel;
@@ -102,7 +102,7 @@ Future<AssStyleReference?> _parseFile(File file, String label) async {
   try {
     final String content = await readTextWithEncoding(file);
     // 大 ASS（特效字幕几万行）的逐行解析放后台 isolate。
-    return await Isolate.run(
+    return await runIsolateWithRoots(
       () => parseAssStyleReference(content, label: label),
     );
   } on Exception catch (e) {

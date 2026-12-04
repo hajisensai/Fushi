@@ -9,6 +9,7 @@ import 'package:fushi/src/media/video/video_subtitle_attach_messages.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/stored_playlist_fixture.dart';
 
 /// TODO-079: 主页把字幕拖到视频卡 -> 字幕应挂到**那张卡所代表的现有视频**
 /// （不新建 `video/<name> (2)` 重复条目）。这一层钉死「附加」核心：解析 cue +
@@ -39,10 +40,10 @@ void main() {
 
       // 现有单视频卡（无字幕）。
       await repo.database.upsertVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/My Movie'),
           title: Value('My Movie'),
-          videoPath: Value('/movies/My Movie.mkv'),
+          videoPath: Value(rootRegistry.toStored('/movies/My Movie.mkv')),
         ),
       );
       final VideoBookRow book = (await repo.getByBookUid('video/My Movie'))!;
@@ -71,7 +72,10 @@ void main() {
 
       // 字幕源指针 + cue 都落到了原视频书上（saveSubtitleSelection 原子写）。
       final updated = (await repo.getByBookUid('video/My Movie'))!;
-      expect(updated.subtitleSource, p.join(destDir, 'My Movie.srt'));
+      expect(
+        localSubtitleSourceText(updated.subtitleSource),
+        p.join(destDir, 'My Movie.srt'),
+      );
       final cues = await repo.loadCues('video/My Movie');
       expect(cues, hasLength(2));
       expect(cues.first.text, 'こんにちは');
@@ -89,13 +93,15 @@ void main() {
       final repo = VideoBookRepository(db);
 
       await repo.database.upsertVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/playlist/Show'),
           title: Value('Show'),
-          videoPath: Value('/show/e0.mkv'),
-          playlistJson: Value(
-            '[{"title":"e0","path":"/show/e0.mkv"},'
-            '{"title":"e1","path":"/show/e1.mkv"}]',
+          videoPath: Value(rootRegistry.toStored('/show/e0.mkv')),
+          playlistJson: Value<List<StoredPlaylistEntry>?>(
+            storedPlaylist(<({String title, String path})>[
+              (title: 'e0', path: '/show/e0.mkv'),
+              (title: 'e1', path: '/show/e1.mkv'),
+            ]),
           ),
         ),
       );
@@ -118,7 +124,7 @@ void main() {
       expect(result.outcome, SubtitleAttachOutcome.playlistNeedsPlayer);
       // 不落库：源指针仍为 null，cue 仍为空。
       final row = (await repo.getByBookUid('video/playlist/Show'))!;
-      expect(row.subtitleSource, isNull);
+      expect(localSubtitleSourceText(row.subtitleSource), isNull);
       expect(await repo.loadCues('video/playlist/Show'), isEmpty);
     },
   );
@@ -128,10 +134,10 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/x'),
         title: Value('X'),
-        videoPath: Value('/x.mkv'),
+        videoPath: Value(rootRegistry.toStored('/x.mkv')),
       ),
     );
     final book = (await repo.getByBookUid('video/x'))!;
@@ -146,7 +152,12 @@ void main() {
 
     expect(result.outcome, SubtitleAttachOutcome.cueLoadFailed);
     expect(result.cueFailure, SubtitleCueLoadFailure.unsupportedFormat);
-    expect((await repo.getByBookUid('video/x'))!.subtitleSource, isNull);
+    expect(
+      localSubtitleSourceText(
+        (await repo.getByBookUid('video/x'))!.subtitleSource,
+      ),
+      isNull,
+    );
   });
 
   test(
@@ -156,10 +167,10 @@ void main() {
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
       await repo.database.upsertVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/e'),
           title: Value('E'),
-          videoPath: Value('/e.mkv'),
+          videoPath: Value(rootRegistry.toStored('/e.mkv')),
         ),
       );
       final book = (await repo.getByBookUid('video/e'))!;
@@ -176,7 +187,12 @@ void main() {
       expect(result.outcome, SubtitleAttachOutcome.cueLoadFailed);
       expect(result.cueFailure, SubtitleCueLoadFailure.parseFailed);
       // 不覆盖现有（此处本就空）：源指针仍 null、无 cue。
-      expect((await repo.getByBookUid('video/e'))!.subtitleSource, isNull);
+      expect(
+        localSubtitleSourceText(
+          (await repo.getByBookUid('video/e'))!.subtitleSource,
+        ),
+        isNull,
+      );
       expect(await repo.loadCues('video/e'), isEmpty);
     },
   );
@@ -192,10 +208,10 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/m'),
         title: Value('M'),
-        videoPath: Value('/m.mkv'),
+        videoPath: Value(rootRegistry.toStored('/m.mkv')),
       ),
     );
     final book = (await repo.getByBookUid('video/m'))!;
@@ -210,7 +226,12 @@ void main() {
     );
 
     expect(result.outcome, SubtitleAttachOutcome.persistFailed);
-    expect((await repo.getByBookUid('video/m'))!.subtitleSource, isNull);
+    expect(
+      localSubtitleSourceText(
+        (await repo.getByBookUid('video/m'))!.subtitleSource,
+      ),
+      isNull,
+    );
   });
 
   test('读文件抛异常 -> cueLoadFailed(fileUnreadable)，不作为异步异常逃逸', () async {
@@ -218,10 +239,10 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/r'),
         title: Value('R'),
-        videoPath: Value('/r.mkv'),
+        videoPath: Value(rootRegistry.toStored('/r.mkv')),
       ),
     );
     final book = (await repo.getByBookUid('video/r'))!;
@@ -242,17 +263,22 @@ void main() {
 
     expect(result.outcome, SubtitleAttachOutcome.cueLoadFailed);
     expect(result.cueFailure, SubtitleCueLoadFailure.fileUnreadable);
-    expect((await repo.getByBookUid('video/r'))!.subtitleSource, isNull);
+    expect(
+      localSubtitleSourceText(
+        (await repo.getByBookUid('video/r'))!.subtitleSource,
+      ),
+      isNull,
+    );
   });
 
   test('落库抛异常 -> persistFailed，不作为异步异常逃逸', () async {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     final repo = VideoBookRepository(db);
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/s'),
         title: Value('S'),
-        videoPath: Value('/s.mkv'),
+        videoPath: Value(rootRegistry.toStored('/s.mkv')),
       ),
     );
     final book = (await repo.getByBookUid('video/s'))!;

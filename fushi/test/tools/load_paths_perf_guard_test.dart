@@ -194,7 +194,7 @@ void main() {
       );
       expect(loader.contains('_inFlight'), isTrue, reason: '并发下同名家族只注册一次');
       expect(
-        loader.contains('await Isolate.run('),
+        loader.contains('await runIsolateWithRoots('),
         isTrue,
         reason: 'WOFF/WOFF2 解码不得留在 UI isolate',
       );
@@ -234,7 +234,7 @@ void main() {
         src,
         'static Future<String> sha256OfFile(File file)',
       );
-      expect(body.contains('Isolate.run('), isTrue);
+      expect(body.contains('runIsolateWithRoots('), isTrue);
     });
   });
 }

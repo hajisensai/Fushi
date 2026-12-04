@@ -6,7 +6,7 @@
 /// 样式表、以及大结果搬去后台 isolate。
 library;
 
-import 'dart:isolate';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 import '../lookup/lookup_document.dart';
 import '../models/dictionary_search_result.dart';
@@ -163,7 +163,7 @@ typedef _MergeArgs = ({
 // 闭包只捕获 [args]：Isolate.run 拷贝的是闭包的整个上下文，放在独立函数里才不会
 // 把调用方的局部变量（样式表等）一起拷过去。
 Future<LookupDocument> _mergeInIsolate(_MergeArgs args) =>
-    Isolate.run<LookupDocument>(() {
+    runIsolateWithRoots<LookupDocument>(() {
       _applyCatalog(args.catalog);
       return mergeLookupDocuments(
         local: args.local,
@@ -177,7 +177,7 @@ Future<LookupDocument> _mergeInIsolate(_MergeArgs args) =>
 Future<LookupDocument> _markInIsolate(
   LookupDocument remote,
   _CatalogSnapshot catalog,
-) => Isolate.run<LookupDocument>(() {
+) => runIsolateWithRoots<LookupDocument>(() {
   _applyCatalog(catalog);
   return remote.markedRemote()..toPopupJson();
 }, debugName: 'markRemoteLookupDocument');

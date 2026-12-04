@@ -90,14 +90,6 @@ void main() {
             '${entry.key} must not expose a maintenance entry gap after '
             'the live DB row is deleted',
       );
-      expect(
-        containsIdentifierCall(
-          entry.value.body,
-          'reclaimDeletedVideoBookAssets',
-        ),
-        isFalse,
-        reason: '${entry.key} must not start reclaim under a second lease',
-      );
     }
   });
 

@@ -33,7 +33,7 @@ Future<void> _seedBook(FushiDatabase db) => db.insertEpubBook(
     bookKey: _bookKey,
     title: _bookKey,
     epubPath: '/tmp/$_bookKey.epub',
-    extractDir: '/tmp/$_bookKey',
+    extractDir: rootRegistry.toStored('/tmp/$_bookKey'),
     chapterCount: 1,
     chaptersJson: '[{"characters":1000}]',
     importedAt: 1,

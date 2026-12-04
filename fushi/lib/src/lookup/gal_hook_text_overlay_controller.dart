@@ -315,13 +315,12 @@ class GalHookTextOverlayController extends ChangeNotifier {
     _attachedText =
         attachedText ??
         GalAttachedTextController(
-          profileReader: (String exePath) => _readPreference(
-            GalLookupSurfaceProfileV1.preferenceKeyForExePath(exePath),
-            '',
+          profileReader: (String exePath) => _readAttachedProfile(
+            GalLookupSurfaceProfileV1.storeKeyForExePath(exePath),
           ),
           profileWriter: (String exePath, Object? value) =>
-              _writeAttachedPreference(
-                GalLookupSurfaceProfileV1.preferenceKeyForExePath(exePath),
+              _writeAttachedProfile(
+                GalLookupSurfaceProfileV1.storeKeyForExePath(exePath),
                 value,
               ),
           onBeforeAttachedActivation: _beforeAttachedActivation,
@@ -572,17 +571,20 @@ class GalHookTextOverlayController extends ChangeNotifier {
       modeReader: () => _upscalingModeForCurrentSession(appModel),
     );
     _session.attachMagpieUpscaling(magpie);
-    // 每游戏捕获选择记忆（文本线程 / 语音轨 / BGM 排除集）：真值落偏好表，每游戏
-    // 一个 key，值是 [GalCaptureMemory] 的 JSON。会话内 id（source_ptr、native
-    // thread_id）跨启动全都会变，能持久化的只有弱指纹——错恢复可在工作台一键改，
-    // 且用户一改就同步覆盖记忆，见 session 侧注释。
+    // 每游戏捕获选择记忆（文本线程 / 语音轨 / BGM 排除集）：真值落
+    // `galgame_capture_memories` 表，每游戏一行，值是 [GalCaptureMemory] 的 JSON。会话
+    // 读记忆是同步热路径，所以启动时整表读进内存（一款游戏一行，量很小），写入同时
+    // 落表。会话内 id（source_ptr、native thread_id）跨启动全都会变，能持久化的只有
+    // 弱指纹——错恢复可在工作台一键改，且用户一改就同步覆盖记忆，见 session 侧注释。
+    final Map<String, String> captureMemories = await appModel.database
+        .getAllGalgameCaptureMemories();
+    _lookupSurfaces
+      ..clear()
+      ..addAll(await appModel.database.getAllGalgameLookupSurfaces());
     _session.attachCaptureMemory(
       load: (String gameKey) {
-        final Object? stored = appModel.prefsRepo.getPref(
-          'gal_capture_memory::$gameKey',
-          defaultValue: '',
-        );
-        if (stored is! String || stored.isEmpty) {
+        final String? stored = captureMemories[gameKey];
+        if (stored == null || stored.isEmpty) {
           return const GalCaptureMemory();
         }
         try {
@@ -594,12 +596,9 @@ class GalHookTextOverlayController extends ChangeNotifier {
         return const GalCaptureMemory();
       },
       save: (String gameKey, GalCaptureMemory memory) {
-        unawaited(
-          appModel.prefsRepo.setPref(
-            'gal_capture_memory::$gameKey',
-            jsonEncode(memory.toJson()),
-          ),
-        );
+        final String json = jsonEncode(memory.toJson());
+        captureMemories[gameKey] = json;
+        unawaited(appModel.database.setGalgameCaptureMemory(gameKey, json));
       },
     );
     // 启动期对账：上次崩溃 / 被任务管理器结束时，退出清理根本没跑过，配置里会留着
@@ -750,13 +749,30 @@ class GalHookTextOverlayController extends ChangeNotifier {
         fallback;
   }
 
-  Future<void> _writeAttachedPreference(String key, Object? value) async {
+  /// 每个游戏的查词浮层方案（`galgame_lookup_surfaces`，键 = 规范化 exe 路径）：附着
+  /// 控制器同步读，所以启动时整表读进内存（一款游戏一行），写入同时落表。
+  final Map<String, String> _lookupSurfaces = <String, String>{};
+
+  Object? _readAttachedProfile(String exeKey) {
+    final GalHookPreferenceReader? reader = _preferenceReader;
+    if (reader != null) return reader(exeKey, defaultValue: '');
+    return _lookupSurfaces[exeKey] ?? '';
+  }
+
+  /// 写一个游戏的方案；空串 / null = 删掉。
+  Future<void> _writeAttachedProfile(String exeKey, Object? value) async {
     final GalHookPreferenceWriter? writer = _preferenceWriter;
     if (writer != null) {
-      await writer(key, value);
+      await writer(exeKey, value);
       return;
     }
-    await _appModel?.prefsRepo.setPref(key, value);
+    final String? json = value is String && value.isNotEmpty ? value : null;
+    if (json == null) {
+      _lookupSurfaces.remove(exeKey);
+    } else {
+      _lookupSurfaces[exeKey] = json;
+    }
+    await _appModel?.database.setGalgameLookupSurface(exeKey, json);
   }
 
   GalLookupTextLayoutV1 _attachedLayoutFor(

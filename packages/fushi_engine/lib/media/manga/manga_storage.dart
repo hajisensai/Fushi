@@ -52,10 +52,6 @@ class MangaStorage {
   static Future<String> bookPath(String bookKey) =>
       EpubStorage.bookPath(bookKey);
 
-  /// 按绝对 [extractDir] 删除书目录（回滚/删书用）。
-  static Future<void> deleteBookDir(String extractDir) =>
-      EpubStorage.deleteBookDir(extractDir);
-
   /// 把一个相对 `img_path`（[raw]）逐段 sanitize 成**正斜杠**相对段序列，**保留子目录
   /// 结构**（防跨卷同名页互相覆盖），并剥离冗余的首个 `images/` 段（多数样本 img_path 已带
   /// 该前缀，避免落盘成 `images/images/...`）。

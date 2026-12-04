@@ -22,7 +22,7 @@ MusicTrackRow _track(
   int? sourceId,
 }) => MusicTrackRow(
   trackUid: path,
-  path: path,
+  path: rootRegistry.toStored(path),
   sourceId: sourceId,
   title: 't',
   codec: codec,
@@ -177,7 +177,7 @@ void main() {
       expect(uid, externalVideoBookUid(path));
       final VideoBookRow? row = await repo.getByBookUid(uid);
       expect(row, isNotNull);
-      expect(row!.videoPath, path);
+      expect(rootRegistry.resolveNullable(row!.videoPath), path);
       expect(row.title, 'Song MV');
       expect(await tagsOf(uid), <String>[kMusicVideoTagName]);
 
@@ -187,7 +187,7 @@ void main() {
       expect(await ensureMusicVideoInVideoLibrary(db, path), uid);
       expect(await tagsOf(uid), isEmpty);
       expect(
-        (await db.select(db.videoBooks).get()).length,
+        (await db.select(db.videoBookEntries).get()).length,
         1,
         reason: '同一个文件只有一行',
       );
@@ -196,16 +196,16 @@ void main() {
     test('文件已在视频库（别的身份导入）：复用那一行，不动用户标签', () async {
       const String path = '/video/Song MV.mkv';
       await repo.database.upsertVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value<String>('video/Song MV.mkv'),
           title: Value<String>('Song MV'),
-          videoPath: Value<String>(path),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
         ),
       );
       final String uid = await ensureMusicVideoInVideoLibrary(db, path);
       expect(uid, 'video/Song MV.mkv');
       expect(await tagsOf(uid), isEmpty);
-      expect((await db.select(db.videoBooks).get()).length, 1);
+      expect((await db.select(db.videoBookEntries).get()).length, 1);
     });
   });
 }

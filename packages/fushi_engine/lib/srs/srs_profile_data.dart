@@ -6,11 +6,11 @@
 /// 都是不针对单个副本的库级命令。
 library;
 
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart' show parseContract;
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore, SrsKernelOp;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 一个 profile 在本机 srs.db 里的规模。
 class SrsProfileFootprint {
@@ -76,7 +76,7 @@ Future<Map<String, Object?>> _run(
 ]) {
   final int address = core.address;
   final String? libraryPath = core.libraryPath;
-  return Isolate.run<Map<String, Object?>>(
+  return runIsolateWithRoots<Map<String, Object?>>(
     () => SrsCore.fromAddress(
       address,
       libraryPath: libraryPath,

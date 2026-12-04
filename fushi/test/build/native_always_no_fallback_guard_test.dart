@@ -362,7 +362,9 @@ void main() {
     });
     expect(
       scan.executors.derivedKeys,
-      containsAll(<String>['runIsolateJob#0']),
+      // 带根入口把 job 包进闭包再交给 runIsolateJob：派生要穿过这层闭包追到它（漏了，经它交出的
+      // worker 罩在兜底里就看不到）。
+      containsAll(<String>['runIsolateJob#0', 'runIsolateJobWithRoots#0']),
       reason: scan.executors.derivedKeys.join('\n'),
     );
   });
@@ -1082,9 +1084,9 @@ void main() {
     );
 
     test(
-      '(z3) 备份摘要 / peek / 合并预览删掉点名转交、只剩 catch-all：runIsolateJob 交出的解包 worker 照样追到，红（BUG-5813 复审）',
+      '(z3) 备份摘要 / peek / 合并预览删掉点名转交、只剩 catch-all：runIsolateJobWithRoots 交出的解包 worker 照样追到，红（BUG-5813 复审）',
       () {
-        // _backupExtractWorker 经 runIsolateJob（登记的 spawn 执行器）在后台 isolate 用原生 zlib，
+        // _backupExtractWorker 经 runIsolateJobWithRoots（包一层交给登记的 spawn 执行器 runIsolateJob）在后台 isolate 用原生 zlib，
         // 加载失败以原 Error 带回 await 处；这三处必须先把它原样上抛。注释首句 → 删掉后守卫点名的
         // 那个被罩住的调用（summarizeBackupFile 经 _peekContentRowCounts 解包）。
         for (final MapEntry<String, String> e in <String, String>{
@@ -1092,7 +1094,7 @@ void main() {
               'BackupRestoreService._extractEntriesStreaming',
           '原生 zlib 加载失败原样上抛，不退回通用确认框':
               'BackupRestoreService._extractEntriesStreaming',
-          '解包跑在 [runIsolateJob] 里':
+          '解包跑在 [runIsolateJobWithRoots] 里':
               'BackupRestoreService._peekContentRowCounts',
         }.entries) {
           final List<_Finding> added = mutate(
@@ -6305,11 +6307,12 @@ List<_ArgSlot>? _closureChain(AstNode node, FunctionBody body) {
 typedef _SpawnExecutor = ({String file, String name, int? index});
 
 const List<_SpawnExecutor> _spawnExecutors = <_SpawnExecutor>[
-  // 与 `Isolate.spawn` 同参同义（另把所有者的退出传给被起的 isolate）：返回起好的 isolate，
-  // entryPoint 跑的失败不回到这次调用。
+  // `spawnOwnedIsolate` / `spawnJobScopedIsolate` 共用的起跑实现：与 `Isolate.spawn` 同参同义
+  // （另先登记根、按需把所有者的退出传给被起的 isolate），返回起好的 isolate，entryPoint 跑的
+  // 失败不回到这次调用。
   (
     file: 'packages/fushi_core/lib/src/utils/owned_isolate.dart',
-    name: 'spawnOwnedIsolate',
+    name: '_spawn',
     index: null,
   ),
   // 「与 `Isolate.run` 同一口径」：以 job 的结果或原错误对象结束。

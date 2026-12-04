@@ -149,7 +149,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: uid,
         title: 'Video $uid',
-        videoPath: '/anime/$uid.mkv',
+        videoPath: rootRegistry.toStored('/anime/$uid.mkv'),
       ),
     );
     await repository.saveMapping(

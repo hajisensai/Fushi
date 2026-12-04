@@ -336,8 +336,10 @@ Future<void> _serveWorker(_WorkerBoot boot, ReceivePort requests) async {
   }
 }
 
-/// 工作 isolate 已经退出（关闭后再调用 / isolate 意外死亡）。
-class EmbeddedTorrentWorkerClosed extends Error {
+/// 工作 isolate 已经退出（关闭后再调用 / isolate 意外死亡）。运行期失败，是
+/// [Exception]：调用方的 `on Exception` 接得住，不必为它单开分支（命令自身的失败
+/// 经共享信封以原错误对象回来，见 [_serveWorker]）。
+final class EmbeddedTorrentWorkerClosed implements Exception {
   @override
   String toString() => 'EmbeddedTorrentWorkerClosed';
 }

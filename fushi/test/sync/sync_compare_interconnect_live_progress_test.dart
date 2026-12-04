@@ -27,6 +27,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
+import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 /// BUG-2506：互联通道的冲突对比弹窗此前只看 host 上的 WebDAV 文件箱
 /// （`progress_*.json`，client 自己写、host 从不读回），永远看不到「host DB 与本机
@@ -82,10 +83,14 @@ class _FakeInterconnectBackend extends InterconnectSyncBackend
     // 与真 host 同语义：取较新落库。
     final RemoteBookProgress current =
         hostProgress[bookKey] ?? RemoteBookProgress.empty;
-    hostProgress[bookKey] = resolveBookProgressSync(
-      local: current,
-      remote: progress,
-    );
+    // 与真 host 同一判定（`putBookProgress` 即无前置条件的 `resolveRegisterWrite`）。
+    hostProgress[bookKey] = resolveRegisterWrite(
+      kBookProgressRegister,
+      current: current,
+      incoming: progress,
+      expected: null,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    ).next;
   }
 
   /// host 有声书清单与断点（bookKey → 断点）。
@@ -157,7 +162,7 @@ Future<EpubBookRow> _seedBook(FushiDatabase db, String title) async {
       bookKey: title,
       title: title,
       epubPath: '/fake/$title.epub',
-      extractDir: '/fake/$title',
+      extractDir: rootRegistry.toStored('/fake/$title'),
       chapterCount: 1,
       chaptersJson: _chaptersJson,
       importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -415,8 +420,8 @@ void main() {
     final EpubBookRow book = await _seedBook(db, 'BookA');
     await _seedPosition(db, book.uid, norm: 3000, updatedAt: 1000);
     await SyncRepository(db).setInterconnectSyncStatsEnabled(true);
-    await db.setPrefTyped<int>(audiobookPositionPrefKey('BookA'), 4000);
-    await db.setPrefTyped<int>(audiobookPositionAtPrefKey('BookA'), 2000);
+    await db.seedAudiobookPosition('BookA', 4000);
+    await db.seedAudiobookPositionStamp('BookA', 2000);
     final _FakeInterconnectBackend fake = _FakeInterconnectBackend(
       hostProgress: <String, RemoteBookProgress>{'BookA': _host(3000, 1000)},
     );
@@ -445,18 +450,15 @@ void main() {
       tempDir: tmp,
     );
     expect(result.errors, isEmpty);
-    expect(
-      await db.getPrefTyped<int>(audiobookPositionPrefKey('BookA'), 0),
-      9000,
-    );
+    expect(await db.audiobookPositionOr('BookA', 0), 9000);
     // 两端都没有统计：合并结果为空不 PUT（syncOverClient 的空合并短路），但必须向
     // host 取过一次聚合做并集。
     expect(fake.aggregateGets, getsBeforeApply + 1, reason: '统计按并集与 host 合并一次');
     expect(fake.aggregatePuts, 0);
 
     // 本机又听到 15000，选「用本地」：推给 host。
-    await db.setPrefTyped<int>(audiobookPositionPrefKey('BookA'), 15000);
-    await db.setPrefTyped<int>(audiobookPositionAtPrefKey('BookA'), 9000);
+    await db.seedAudiobookPosition('BookA', 15000);
+    await db.seedAudiobookPositionStamp('BookA', 9000);
     result = await applySyncCompareChoices(
       db: db,
       backend: fake,
@@ -481,8 +483,9 @@ void main() {
       dateKey: '2026-06-01',
       count: 3,
     );
-    await db.setPrefTyped<int>(audiobookPositionPrefKey('BookA'), 4000);
-    await db.setPrefTyped<int>(audiobookPositionAtPrefKey('BookA'), 2000);
+    await AudiobookStateStore(
+      db,
+    ).putPosition('BookA', positionMs: 4000, stampMs: 2000);
     final _FakeInterconnectBackend fake = _FakeInterconnectBackend(
       hostProgress: <String, RemoteBookProgress>{'BookA': _host(3000, 1000)},
     );
@@ -531,7 +534,7 @@ void main() {
         bookKey: localKey,
         title: 'BookA',
         epubPath: '',
-        extractDir: '',
+        extractDir: null,
         chapterCount: 0,
         chaptersJson: '[]',
         importedAt: 1,
@@ -550,16 +553,12 @@ void main() {
       ),
     );
     final EpubBookRow book = (await db.getEpubBook(localKey))!;
-    expect(InterconnectBookProgressSync.syncsBookProgress(book), isFalse);
-    // 本机留着「当前章第 6 页」：此前被当成书级进度推断为「推向远端」。
-    await db.upsertReaderPosition(
-      ReaderPositionsCompanion(
-        bookUid: Value(book.uid),
-        sectionIndex: const Value(5),
-        normCharOffset: const Value(0),
-        charOffset: const Value(0),
-        updatedAt: const Value(3000),
-      ),
+    expect(book.progressShape.hasBookLevel, isFalse);
+    // 本机在某一话读到第 6 页：章节式没有书级进度，这只是章状态。
+    await db.saveMangaChapterState(
+      bookUid: book.uid,
+      chapterKey: 'ch-1',
+      lastPage: 5,
     );
     final _FakeInterconnectBackend fake = _FakeInterconnectBackend(
       hostProgress: <String, RemoteBookProgress>{'BookA': _host(0, 1000)},
@@ -595,14 +594,11 @@ void main() {
     expect(result.errors, isEmpty, reason: result.describeFailures());
     expect(fake.bookProgressReads, 0);
     expect(fake.putProgress, isEmpty);
-    expect(
-      await db.getPrefTyped<int>(audiobookPositionPrefKey(localKey), 0),
-      9000,
-    );
+    expect(await db.audiobookPositionOr(localKey, 0), 9000);
 
     // 「全部用本地」：同样不碰书级端点，有声书断点推给 host。
-    await db.setPrefTyped<int>(audiobookPositionPrefKey(localKey), 15000);
-    await db.setPrefTyped<int>(audiobookPositionAtPrefKey(localKey), 9000);
+    await db.seedAudiobookPosition(localKey, 15000);
+    await db.seedAudiobookPositionStamp(localKey, 9000);
     result = await applySyncCompareChoices(
       db: db,
       backend: fake,
@@ -615,10 +611,14 @@ void main() {
     expect(fake.putProgress, isEmpty);
     expect(fake.putAudioPositions[localKey]?.positionMs, 15000);
     expect(
-      (await db.getReaderPosition(book.uid))!.sectionIndex,
+      (await db.getMangaChapterState(
+        bookUid: book.uid,
+        chapterKey: 'ch-1',
+      ))!.lastPage,
       5,
       reason: '章内页码不被书级同步改写',
     );
+    expect(await db.getBookPosition(book.uid), isNull);
   });
 
   testWidgets('Apply "use remote" lands host DB progress locally and records '
@@ -661,8 +661,8 @@ void main() {
     await _seedPosition(db, book.uid, norm: 3000, updatedAt: 1000);
     await _seedBaseline(db, 'BookA', 1000);
     // 有声书：基线 = 本端 4000；host 前进到 8000。
-    await db.setPrefTyped<int>(audiobookPositionPrefKey('BookA'), 4000);
-    await db.setPrefTyped<int>(audiobookPositionAtPrefKey('BookA'), 2000);
+    await db.seedAudiobookPosition('BookA', 4000);
+    await db.seedAudiobookPositionStamp('BookA', 2000);
     await db.setSyncBaseline(
       'BookA',
       kInterconnectAudiobookPositionDimension,
@@ -710,7 +710,7 @@ void main() {
     );
     expect(fake.hostAudioPositions['BookA']?.positionMs, 8000);
     expect(
-      await db.getPrefTyped<int>(audiobookPositionPrefKey('BookA'), 0),
+      await db.audiobookPositionOr('BookA', 0),
       8000,
       reason: '按三方结论把 host 断点落回本机',
     );
@@ -730,8 +730,8 @@ void main() {
     await _seedPosition(db, book.uid, norm: 3000, updatedAt: 1000);
     await _seedBaseline(db, 'BookA', 1000);
     // 有声书：基线 4000，本端 5000，host 7000 —— 真分叉。
-    await db.setPrefTyped<int>(audiobookPositionPrefKey('BookA'), 5000);
-    await db.setPrefTyped<int>(audiobookPositionAtPrefKey('BookA'), 2000);
+    await db.seedAudiobookPosition('BookA', 5000);
+    await db.seedAudiobookPositionStamp('BookA', 2000);
     await db.setSyncBaseline(
       'BookA',
       kInterconnectAudiobookPositionDimension,
@@ -775,10 +775,7 @@ void main() {
     expect(result.errors, isEmpty);
     expect(fake.putAudioPositions, isEmpty, reason: '用户没见过 7500，不覆盖');
     expect(fake.hostAudioPositions['BookA']?.positionMs, 7500);
-    expect(
-      await db.getPrefTyped<int>(audiobookPositionPrefKey('BookA'), 0),
-      5000,
-    );
+    expect(await db.audiobookPositionOr('BookA', 0), 5000);
     expect(
       await db.getSyncBaseline(
         'BookA',
@@ -810,8 +807,8 @@ void main() {
     final EpubBookRow book = await _seedBook(db, 'BookA');
     await _seedPosition(db, book.uid, norm: 3000, updatedAt: 1000);
     await _seedBaseline(db, 'BookA', 1000);
-    await db.setPrefTyped<int>(audiobookPositionPrefKey('BookA'), 5000);
-    await db.setPrefTyped<int>(audiobookPositionAtPrefKey('BookA'), 2000);
+    await db.seedAudiobookPosition('BookA', 5000);
+    await db.seedAudiobookPositionStamp('BookA', 2000);
     await db.setSyncBaseline(
       'BookA',
       kInterconnectAudiobookPositionDimension,

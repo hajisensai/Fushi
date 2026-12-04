@@ -1,4 +1,3 @@
-import 'package:fushi_cli/src/commands/anime_commands.dart';
 import 'package:fushi_cli/src/commands/book_metadata_commands.dart';
 import 'package:fushi_cli/src/commands/data_commands.dart';
 import 'package:fushi_cli/src/commands/disc_commands.dart';
@@ -39,5 +38,4 @@ const List<CtlCommandGroup> kCtlCommandGroups = <CtlCommandGroup>[
   ...webCommandGroups,
   ...feedbackCommandGroups,
   ...leaderboardCommandGroups,
-  ...animeCommandGroups,
 ];

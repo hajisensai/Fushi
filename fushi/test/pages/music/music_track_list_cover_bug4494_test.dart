@@ -27,7 +27,7 @@ MusicTrackRow _track(
   bool hasEmbeddedCover = false,
 }) => MusicTrackRow(
   trackUid: uid,
-  path: '/music/$uid.flac',
+  path: rootRegistry.toStored('/music/$uid.flac'),
   title: 'Title $uid',
   albumUid: albumUid,
   isLossless: true,
@@ -41,7 +41,7 @@ MusicAlbumRow _album(String uid, {String? coverPath, String? coverTrackUid}) =>
     MusicAlbumRow(
       albumUid: uid,
       title: 'Album $uid',
-      coverPath: coverPath,
+      coverPath: rootRegistry.toStoredNullable(coverPath),
       coverTrackUid: coverTrackUid,
       addedAt: 1,
       updatedAt: 1,

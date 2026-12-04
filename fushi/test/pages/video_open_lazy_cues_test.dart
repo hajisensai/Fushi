@@ -137,8 +137,10 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('video/lazy'),
           title: const Value<String>('Lazy'),
-          videoPath: Value<String>(videoPath),
-          subtitleSource: Value<String?>(subtitleSource),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(videoPath)),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(subtitleSource),
+          ),
         ),
       );
       await VideoBookRepository(db).saveCues(

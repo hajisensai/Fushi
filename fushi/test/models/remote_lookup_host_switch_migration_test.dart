@@ -38,7 +38,7 @@ void main() {
   });
 
   Future<Set<String>> lookupHosts() async =>
-      remoteDictionaryLookupHostIdsOf(await sync.getFushiClientUrls());
+      remoteDictionaryLookupHostIdsOf(await sync.getHostIdentityBook());
 
   test('global switch never set (default off) + paired hosts ⇒ all host '
       'switches turned off once', () async {

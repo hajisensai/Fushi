@@ -53,7 +53,6 @@ import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/source_library/source_scan_temp.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/media/collections/collection_continue.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/sync/interconnect_assistant_client.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
@@ -230,7 +229,8 @@ import 'package:fushi_core/fushi_core.dart'
         VideoMetadataProviderIdentityRow,
         VideoMetadataWorkRow,
         VideoSourceScrapeRunRow,
-        VideoSourceScrapeSettingRow;
+        VideoSourceScrapeSettingRow,
+        rootRegistry;
 import 'package:fushi_engine/sync/lookup_query.dart';
 
 export 'package:fushi/src/models/home_tab.dart';
@@ -559,7 +559,10 @@ class _HomePageState extends BasePageState<HomePage>
         final List<String> eligible = <String>[];
         for (final String uid in await store.pendingBookUids()) {
           final VideoBookRow? row = await repo.getByBookUid(uid);
-          if (row != null && shouldOpenInWebVideoPlayer(row.videoPath)) {
+          if (row != null &&
+              shouldOpenInWebVideoPlayer(
+                rootRegistry.localPathOrEmpty(row.videoPath),
+              )) {
             eligible.add(uid);
           }
         }
@@ -1007,7 +1010,7 @@ class _HomePageState extends BasePageState<HomePage>
         ),
       ),
       tempDir: appModel.temporaryDirectory,
-      localAudioEntries: appModel.localAudioDbsOnThisDevice,
+      localAudioEntries: appModel.localAudioDbs,
       onLocalAudioImported: appModel.importSyncedLocalAudioDb,
       onPostRun: appModel.refreshAfterSyncRun,
       onReport: appModel.presentSyncPrompts,
@@ -3658,8 +3661,8 @@ class _HomePageState extends BasePageState<HomePage>
   ///
   /// 在库判据与播放入口必须共用它。此前是两套真相源：日历徽章读
   /// `media_collections.anilistId`，详情页的 isInLibrary / 播放读
-  /// `video_metadata_works` + provider identities。而番剧下载的自动入库
-  /// （[AnimeDownloadImporter]）只写前者、从不写 metadata work —— 于是用户下好的番
+  /// `video_metadata_works` + provider identities。而早年番剧下载的自动入库（已删的
+  /// 旧 JSON 计划系统）只写前者、从不写 metadata work —— 于是用户下好的番
   /// 在日历上标着「在库」，点进去却没有播放按钮，从日历完全打不开自己下好的番。
   ///
   /// 回落只按 anilistId 走：那正是番剧下载入库唯一写入的身份列，也是日历徽章用的同
@@ -3750,11 +3753,7 @@ class _HomePageState extends BasePageState<HomePage>
               completed: book.completedAt != null,
               lastPlayedAt: book.lastPlayedAt,
               // BUG-3491：片长用来分辨「已打勾的集正在重看」。
-              durationMs: videoDurationMsFromPref(
-                appModelNoUpdate.prefsRepo.getPref(
-                  videoDurationPrefKey(book.bookUid),
-                ),
-              ),
+              durationMs: book.durationMs,
             ),
           )
           .toList(growable: false),

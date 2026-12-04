@@ -48,7 +48,7 @@ void main() {
             MusicTracksCompanion.insert(
               trackUid: uid,
               sourceId: Value<int?>(auto),
-              path: 'D:/Anime/Drama/$uid.mp3',
+              path: rootRegistry.toStored('D:/Anime/Drama/$uid.mp3'),
               title: uid,
               fileMtimeAt: 1,
               fileSize: 1,

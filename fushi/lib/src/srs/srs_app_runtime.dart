@@ -20,6 +20,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_anki/fushi_anki_core.dart'
     show fushiAnkiConnectCompatInstanceId;
 import 'package:fushi_engine/srs/sync2/srs_host_directory.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart'
+    show SrsLocationKey;
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_handler.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -248,7 +250,9 @@ class SrsAppRuntime {
     onLocalDirectoryPublished: app.syncServerController.notifySrsChanged,
     // 每个位置的端到端加密密钥（设备本地凭据；同步与历史页里开 / 输入口令）。
     locationKey: (String id) => app.srsLocationKeys[id],
-    onEncryptionEnabled: app.setSrsLocationKey,
+    // 回写隔了一次网络往返：按现读的配对账本规范化位置身份、只标库里现存的同一把密钥。
+    onEncryptionEnabled: (String id, SrsLocationKey key) =>
+        app.prefsRepo.markSrsLocationKeyEnabled(id, key),
     // 设置 › 同步「自动同步复习数据」（反馈 VNz9dsLeIy）：关掉后只剩手动同步与进复习页的节流同步。
     autoSyncEnabled: () => SyncRepository(app.database).isSrsAutoSyncEnabled(),
     // 同步与历史页「存储位置」上逐个关掉的通道位置（只停复习同步，通道本身照常）。

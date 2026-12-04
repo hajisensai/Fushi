@@ -281,7 +281,7 @@ void main() {
         bookKey: bookKey,
         title: '第1巻',
         epubPath: 'manga.json',
-        extractDir: volDir.path,
+        extractDir: rootRegistry.toStored(volDir.path),
         // 漫画卷的 chapterCount 是页数（MangaImporter 落库约定）。
         chapterCount: 3,
         chaptersJson: '[]',
@@ -294,7 +294,7 @@ void main() {
         bookKey: 'novel',
         title: '小説',
         epubPath: 'x.epub',
-        extractDir: '/x/novel',
+        extractDir: rootRegistry.toStored('/x/novel'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1000,
@@ -1081,7 +1081,10 @@ void main() {
     expect(r1, containsPair('durationMs', 2001));
     AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
     expect(row!.alignmentFormat, kMangaAlignmentFormat);
-    expect(row.alignmentPath, first.absolute.path);
+    expect(
+      rootRegistry.resolveNullable(row.alignmentPath),
+      first.absolute.path,
+    );
     expect(await db.getCuesForBook(bookKey), hasLength(2));
 
     final File second = await writeExternalManifest(
@@ -1093,7 +1096,9 @@ void main() {
       coded(409, 'manga_audio_exists', first.absolute.path),
     );
     expect(
-      (await db.getAudiobookByBookKey(bookKey))!.alignmentPath,
+      rootRegistry.resolveNullable(
+        (await db.getAudiobookByBookKey(bookKey))!.alignmentPath,
+      ),
       first.absolute.path,
     );
 
@@ -1114,8 +1119,11 @@ void main() {
 
     expect((await undoSecond()).status, OpUndoStatus.done);
     row = await db.getAudiobookByBookKey(bookKey);
-    expect(row!.alignmentPath, first.absolute.path);
-    expect(jsonDecode(row.audioPathsJson!) as List<dynamic>, hasLength(2));
+    expect(
+      rootRegistry.resolveNullable(row!.alignmentPath),
+      first.absolute.path,
+    );
+    expect(rootRegistry.localPathsOrEmpty(row.audioPathsJson!), hasLength(2));
     final List<AudioCueRow> cues = await db.getCuesForBook(bookKey);
     expect(cues.map((AudioCueRow c) => c.cueText), <String>[
       'line 0',
@@ -1362,7 +1370,7 @@ void main() {
     expect(rows.map((AudioCueRow c) => c.endMs), <int>[1500, 1200, 1500]);
     final Audiobook? book = await AudiobookRepository(
       db,
-    ).findByBookKey(bookKey);
+    ).registrationForBook(bookKey);
     expect(book!.audioPaths![0], endsWith(l0.file));
     // 断点原在第 3 句（p1b0）的 600 ms 处；第 1 句换了不归零，第 3 句自己也换了 →
     // 从第 3 句开头接着听。
@@ -1416,7 +1424,7 @@ void main() {
       Future<MangaRenderManifest> extManifest() async =>
           (await MangaRenderManifest.load(external))!;
       Future<Audiobook> book() async =>
-          (await AudiobookRepository(db).findByBookKey(bookKey))!;
+          (await AudiobookRepository(db).registrationForBook(bookKey))!;
 
       // 换本地音频：外部清单这句换成整形后的文件，写在外部目录里，登记仍指向外部清单。
       final (

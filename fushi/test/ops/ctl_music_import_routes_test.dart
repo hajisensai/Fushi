@@ -275,7 +275,7 @@ void main() {
       .insert(
         MusicTracksCompanion.insert(
           trackUid: uid,
-          path: path,
+          path: rootRegistry.toStored(path),
           title: 'Song $uid',
           addedAt: 1,
           fileMtimeAt: 1,

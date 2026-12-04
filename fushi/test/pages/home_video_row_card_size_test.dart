@@ -126,7 +126,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/loose-1'),
         title: const Value('Loose One'),
-        videoPath: const Value('/abs/loose-1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/loose-1.mp4')),
         importedAt: Value(DateTime.now().millisecondsSinceEpoch),
       ),
     );

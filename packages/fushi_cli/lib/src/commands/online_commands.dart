@@ -1,6 +1,5 @@
 import 'package:args/args.dart';
-
-import '../../subtitle_track_ref.dart';
+import 'package:fushi_cli/subtitle_track_ref.dart';
 import 'package:fushi_cli/src/commands/ai_download_commands.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
 

@@ -29,7 +29,9 @@ PdfTextSectionsLoader? debugPdfTextSectionsLoader;
 Future<List<EpubSection>> loadBookTextSectionsForRow(EpubBookRow row) {
   switch (BookFormat.parseOrEpub(row.format)) {
     case BookFormat.epub:
-      return loadEpubSectionsInBackground(row.extractDir);
+      return loadEpubSectionsInBackground(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+      );
     case BookFormat.pdf:
       return (debugPdfTextSectionsLoader ?? loadPdfTextSections)(row);
     case BookFormat.manga:

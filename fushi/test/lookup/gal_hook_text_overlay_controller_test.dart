@@ -521,7 +521,7 @@ void main() {
         heightPx: 1,
         dpi: 96,
       );
-      preferences[GalLookupSurfaceProfileV1.preferenceKeyForExePath(
+      preferences[GalLookupSurfaceProfileV1.storeKeyForExePath(
         exe,
       )] = jsonEncode(
         const GalLookupSurfaceProfileV1(
@@ -624,7 +624,7 @@ void main() {
       const String exe = r'C:\Synthetic\Game.exe';
       const String sha =
           '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
-      preferences[GalLookupSurfaceProfileV1.preferenceKeyForExePath(
+      preferences[GalLookupSurfaceProfileV1.storeKeyForExePath(
         exe,
       )] = jsonEncode(
         const GalLookupSurfaceProfileV1(

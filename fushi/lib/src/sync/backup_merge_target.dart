@@ -67,6 +67,8 @@ enum BackupMergeTable implements BackupMergeWriteTarget {
   activityEvents('activity_events'),
   ankiMappings('anki_mappings'),
   audioCues('audio_cues'),
+  audiobookPlaybackSettings('audiobook_playback_settings'),
+  audiobookProgress('audiobook_progress'),
   audiobooks('audiobooks'),
   bookCustomCss('book_custom_css'),
   bookProfiles('book_profiles'),
@@ -79,6 +81,7 @@ enum BackupMergeTable implements BackupMergeWriteTarget {
   galgames('galgames'),
   languageProfiles('language_profiles'),
   lookupMiningCounters('lookup_mining_counters'),
+  mangaChapterStates('manga_chapter_states'),
   mangaReaderOverrides('manga_reader_overrides'),
   mediaOpenHistory('media_open_history'),
   mediaTypeProfiles('media_type_profiles'),
@@ -103,6 +106,7 @@ enum BackupMergeTable implements BackupMergeWriteTarget {
   studySegments('study_segments'),
   videoBooks('video_books'),
   videoHourlyLogs('video_hourly_logs'),
+  videoProgress('video_progress'),
   videoWatchStatistics('video_watch_statistics');
 
   const BackupMergeTable(this.sql);

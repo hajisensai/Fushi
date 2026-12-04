@@ -385,11 +385,9 @@ class _OnlineCtl {
     return manager;
   }
 
-  Future<LnReaderManager> _lnReader() async {
-    final LnReaderManager manager = appModel.lnReaderManager;
-    await manager.initialise();
-    return manager;
-  }
+  /// 取 LNReader 的就绪视图（见 [lnReaderReadyForCtl]）。
+  Future<LnReaderReady> _lnReader() =>
+      lnReaderReadyForCtl(appModel.lnReaderManager);
 
   bool _confirmed(CtlCall call) => call.optBool('confirm') == true;
 
@@ -405,7 +403,7 @@ class _OnlineCtl {
   Future<OnlineSourceHost<Object?, Object?>> _host(
     OnlineSourceKind kind,
   ) async => switch (kind) {
-    OnlineSourceKind.novel => await _lnReader(),
+    OnlineSourceKind.novel => (await _lnReader()).manager,
     OnlineSourceKind.manga || OnlineSourceKind.anime => await _mihon(kind),
   };
 
@@ -664,11 +662,11 @@ class _OnlineCtl {
   Future<Object?> listSources(CtlCall call) async {
     final OnlineSourceKind kind = _kind(call);
     if (kind == OnlineSourceKind.novel) {
-      final LnReaderManager manager = await _lnReader();
+      final LnReaderReady ready = await _lnReader();
       return <String, Object?>{
         'kind': kind.name,
         'sources': <Map<String, Object?>>[
-          for (final LnReaderInstalledPlugin p in manager.installed)
+          for (final LnReaderInstalledPlugin p in ready.installed)
             <String, Object?>{
               'id': p.id,
               'name': p.name,
@@ -743,8 +741,8 @@ class _OnlineCtl {
         () => manager.contextForSource(_mihonSourceRow(manager, raw)),
       );
 
-  LnReaderInstalledPlugin _lnReaderPlugin(LnReaderManager manager, String id) {
-    final LnReaderInstalledPlugin? plugin = manager.installedById(id);
+  LnReaderInstalledPlugin _lnReaderPlugin(LnReaderReady ready, String id) {
+    final LnReaderInstalledPlugin? plugin = ready.installedById(id);
     if (plugin == null) throw CtlFailure.notFound('没有安装这个插件：$id');
     if (!plugin.enabled) throw CtlFailure.rejected('插件 $id 已停用');
     return plugin;
@@ -795,10 +793,10 @@ class _OnlineCtl {
 
   /// 已启用插件的取数会话（已 prepare）。
   Future<LnReaderSourceSession> _lnReaderSession(String id) async {
-    final LnReaderManager manager = await _lnReader();
+    final LnReaderReady ready = await _lnReader();
     final LnReaderSourceSession session = LnReaderSourceSession(
-      manager: manager,
-      plugin: _lnReaderPlugin(manager, id),
+      manager: ready.manager,
+      plugin: _lnReaderPlugin(ready, id),
     );
     await session.prepare();
     return session;
@@ -899,11 +897,9 @@ class _OnlineCtl {
     final String url = call.requireString('url');
     switch (kind) {
       case OnlineSourceKind.novel:
-        final LnReaderManager manager = await _lnReader();
-        final LnReaderInstalledPlugin plugin = _lnReaderPlugin(
-          manager,
-          sourceId,
-        );
+        final LnReaderReady ready = await _lnReader();
+        final LnReaderManager manager = ready.manager;
+        final LnReaderInstalledPlugin plugin = _lnReaderPlugin(ready, sourceId);
         await manager.load(plugin);
         final LnReaderNovel novel = await manager.runtime.novel(plugin.id, url);
         final EpubBookRow? shelf = await _lnReaderLibrary(
@@ -1026,11 +1022,9 @@ class _OnlineCtl {
     switch (kind) {
       case OnlineSourceKind.novel:
         // 作品页「加入书架」：占位 EPUB 入库，章节阅读时按需抓取。
-        final LnReaderManager manager = await _lnReader();
-        final LnReaderInstalledPlugin plugin = _lnReaderPlugin(
-          manager,
-          sourceId,
-        );
+        final LnReaderReady ready = await _lnReader();
+        final LnReaderManager manager = ready.manager;
+        final LnReaderInstalledPlugin plugin = _lnReaderPlugin(ready, sourceId);
         await manager.load(plugin);
         final LnReaderNovel novel = await manager.runtime.novel(plugin.id, url);
         if (novel.chapters.isEmpty) {
@@ -1163,11 +1157,7 @@ class _OnlineCtl {
         // template 可以随即释放（作品页退出时也是这样释放它的 client）。
         final Future<void> started = startAnimeEpisodeDownloads(
           manager: context.ref.read(interconnectDownloadManagerProvider),
-          library: AnimeSourceLibrary(
-            database: appModel.database,
-            onlinePositionReader: (String id) =>
-                readAnimeOnlinePosition(appModel.prefsRepo, id),
-          ),
+          library: AnimeSourceLibrary(database: appModel.database),
           template: client,
           episodeIds: ids,
         );
@@ -1192,8 +1182,9 @@ class _OnlineCtl {
     String url,
     String? range,
   ) async {
-    final LnReaderManager manager = await _lnReader();
-    final LnReaderInstalledPlugin plugin = _lnReaderPlugin(manager, sourceId);
+    final LnReaderReady ready = await _lnReader();
+    final LnReaderManager manager = ready.manager;
+    final LnReaderInstalledPlugin plugin = _lnReaderPlugin(ready, sourceId);
     await manager.load(plugin);
     final LnReaderNovel novel = await manager.runtime.novel(plugin.id, url);
     if (novel.chapters.isEmpty) {
@@ -1470,18 +1461,19 @@ class _OnlineCtl {
       throw const CtlFailure.badRequest('enabled / pinned 至少给一项');
     }
     if (kind == OnlineSourceKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      final LnReaderInstalledPlugin? plugin = manager.installedById(sourceId);
+      final LnReaderReady ready = await _lnReader();
+      final LnReaderManager manager = ready.manager;
+      final LnReaderInstalledPlugin? plugin = ready.installedById(sourceId);
       if (plugin == null) throw CtlFailure.notFound('没有安装这个插件：$sourceId');
       if (enabled != null) await manager.setExtensionEnabled(plugin, enabled);
       if (pinned != null) {
         await manager.setPinned(
-          manager.installedById(sourceId) ?? plugin,
+          ready.installedById(sourceId) ?? plugin,
           pinned,
         );
       }
       final LnReaderInstalledPlugin updated =
-          manager.installedById(sourceId) ?? plugin;
+          ready.installedById(sourceId) ?? plugin;
       return <String, Object?>{
         'kind': kind.name,
         'id': updated.id,
@@ -1569,8 +1561,9 @@ class _OnlineCtl {
     final String sourceId = call.params['sourceId']!;
     _requireConfirm(call, '清除源数据');
     if (kind == OnlineSourceKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      final LnReaderInstalledPlugin? plugin = manager.installedById(sourceId);
+      final LnReaderReady ready = await _lnReader();
+      final LnReaderManager manager = ready.manager;
+      final LnReaderInstalledPlugin? plugin = ready.installedById(sourceId);
       if (plugin == null) throw CtlFailure.notFound('没有安装这个插件：$sourceId');
       await manager.clearData(plugin);
       return null;
@@ -2072,6 +2065,21 @@ CtlOnlineTask startCtlNovelDownloadTask({
     }
   }());
   return task;
+}
+
+/// 控制通道取 LNReader 的就绪视图。旧状态导入（`m2/lnreader_import`）没完成时回
+/// 类型化的 503 `lnreader_state_unavailable`，而不是空列表——AI / CLI 不能把
+/// 「没读出来」当成「没有已装源」。
+Future<LnReaderReady> lnReaderReadyForCtl(LnReaderManager manager) async {
+  try {
+    return await manager.requireReady();
+  } on LnReaderStateUnavailable catch (error) {
+    throw CtlFailure(
+      503,
+      'lnreader_state_unavailable',
+      '小说源状态读取失败（旧状态导入未完成）：${error.cause}',
+    );
+  }
 }
 
 /// 这次调用点名的在线生态此刻有没有：与界面同一判据 [OnlineSourceKind.availability]

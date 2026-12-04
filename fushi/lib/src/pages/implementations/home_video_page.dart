@@ -45,7 +45,8 @@ import 'package:fushi/src/second_screen/companion/companion_protocol.dart'
     show CompanionLibraryKind;
 import 'package:fushi/src/second_screen/companion/modules/library_companion_hook.dart';
 import 'package:fushi/src/second_screen/companion/modules/library_companion_schema.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
+import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart'
+    show EnrichmentJobKind, EnrichmentUnitType, retryFailedLibraryEnrichment;
 import 'package:fushi_engine/media/collections/collection_cover.dart'
     show collectionOwnCoverCandidates;
 import 'package:fushi_engine/media/collections/collection_merge.dart';
@@ -76,13 +77,10 @@ import 'package:fushi/src/media/video/cover_ui/video_specs_badges.dart';
 import 'package:fushi/src/media/video/cover_ui/disc_format_badge.dart';
 import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi/src/media/video/video_specs_providers.dart';
-import 'package:fushi/src/media/torrent/anime_download_subscription.dart'
-    show AnimeDownloadSubscription, AnimeDownloadSubscriptionStore;
 import 'package:fushi/src/media/video/video_continue_watching.dart';
 import 'package:fushi/src/media/video/video_home_layout.dart';
 import 'package:fushi/src/media/video/video_library_memo.dart';
 import 'package:fushi/src/media/video/video_library_scrape_maps.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/media/video/video_online_services_banner.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_schema_services.dart';
@@ -95,13 +93,14 @@ import 'package:fushi_engine/media/video/video_duration_probe.dart'
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart'
     show blurayDiscRootForDirectory;
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
-import 'package:fushi_engine/media/video/library/video_library_maintenance.dart';
+import 'package:fushi_engine/media/video/library/auto_frame_cover_write.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi/src/media/video/scraper/cover_scraper_service.dart';
 import 'package:fushi/src/media/media_cover_service.dart';
 import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi/src/media/video/video_folder_collection_policy.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/disc/disc_share_manifest.dart'
@@ -138,7 +137,6 @@ import 'package:fushi/src/media/video/video_shader_manager.dart';
 import 'package:fushi/src/media/video/video_shader_tier.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/collections/library_organize_runner.dart';
 import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/pages/implementations/book_drag_target.dart';
@@ -649,7 +647,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// （app 级 provider），切 tab 不再必然重打一轮网络。
   RemoteLibraryCache get _remoteCache => ref.read(remoteLibraryCacheProvider);
 
-  /// BUG-4303：本机远端视频断点变化监听（[watchLocalRemoteVideoPositionsChanged]）。
+  /// BUG-4303：本机视频进度变化监听（[VideoProgressStore.watch]）。
   /// 远端卡的「看到 X」是清单快照与本机库断点取较新（[withLocalRemoteVideoPositions]）；
   /// 清单有 TTL 缓存、页面常驻，互联 sweep 落地 host 的新断点或本机刚看完回来时，
   /// 只有本机库断点变了——由它驱动重算远端卡，不等清单过期 / 下拉刷新。
@@ -1023,15 +1021,14 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 判成附件（与来源扫描排除特典同一个 [classifyLocalVideoExtra]）。
   bool _isLocalExtra(VideoBookRow book) =>
       _localExtraBookUids.contains(book.bookUid) ||
-      _isExtraPathCached(book.videoPath);
+      _isExtraPathCached(rootRegistry.localPathOrEmpty(book.videoPath));
 
   /// TODO-2486：横滚行控制器（每行独立，横向偏移在 rebuild 间不串行）。
   final ScrollController _recentRowController = ScrollController();
   final ScrollController _subscriptionRowController = ScrollController();
 
-  /// 「已更新未看」行的订阅表变更流；旧 JSON 订阅 store 走 [revision] 通知。
+  /// 「已更新未看」行的订阅表变更流。
   StreamSubscription<void>? _downloadSubscriptionsSub;
-  AnimeDownloadSubscriptionStore? _legacySubscriptionStore;
 
   @override
   void initState() {
@@ -1041,8 +1038,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       appModelNoUpdate.prefsRepo.videoAllSeriesFilterName,
     );
     // 书库行：库连接级读缓存，任意写入方落库后按 uid 增量到达（BUG-793 / BUG-3610）。
-    // 封面路径自愈、缺封面回填、内容指纹补算是库连接级后台维护
-    // （[VideoLibraryMaintenance]），不挂在本页。
+    // 缺封面补抽、内容指纹补算是入库后增强队列的 worker（app 装配处起），
+    // 不挂在本页。
     _librarySub = VideoLibraryProjection.of(
       appModelNoUpdate.database,
     ).watch().listen(_onLibrarySnapshot, onError: _onLibraryError);
@@ -1057,9 +1054,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     widget.importDropPort?.attach(_importSurfaceDrop);
     // BUG-4303：本机远端断点（sweep / 冲突弹窗 / 播放页 / 对端 PUT 写入）变了 →
     // 远端卡的「看到 X」跟着重算。
-    _remotePositionsSub = watchLocalRemoteVideoPositionsChanged(
+    _remotePositionsSub = VideoProgressStore.of(
       appModelNoUpdate.database,
-    ).listen(_onRemotePositionsChanged);
+    ).watch().listen(_onRemotePositionsChanged);
     // BUG-1699：订阅合集两张表，任意写入者（后台合集同步/备份导入/合集编辑）
     // 落库后自动重载折叠映射——远端占位卡与新同步的合集立即成组。
     _collectionTablesSub = appModelNoUpdate.database
@@ -1082,8 +1079,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _downloadSubscriptionsSub = appModelNoUpdate.database
         .watchVideoDownloadSubscriptionsChanged()
         .listen(_onCollectionTablesChanged);
-    _legacySubscriptionStore = appModelNoUpdate.animeDownloadSubscriptionStore
-      ?..revision.addListener(_onLegacySubscriptionStoreChanged);
     widget.libraryRefreshSignal?.addListener(_onLibraryRefreshRequested);
     widget.pendingScrapeChangedSignal?.addListener(_onPendingScrapeChanged);
     // BUG-1182：「显示远端条目」开关落在 prefsRepo（独立 ChangeNotifier），不经
@@ -1373,9 +1368,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _remotePositionsReloadDebounce?.cancel();
     _collectionTablesSub?.cancel();
     _downloadSubscriptionsSub?.cancel();
-    _legacySubscriptionStore?.revision.removeListener(
-      _onLegacySubscriptionStoreChanged,
-    );
     _collectionsReloadDebounce?.cancel();
     _scrapePresentationSub?.cancel();
     _scrapePresentationReloadDebounce?.cancel();
@@ -1463,8 +1455,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       if (mounted) _loadLibraryMapsKeepingInFlight();
     });
   }
-
-  void _onLegacySubscriptionStoreChanged() => _onCollectionTablesChanged(null);
 
   /// 刮削批次进行中，展示层表变化的整页重载最小间隔。
   ///
@@ -1745,11 +1735,15 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
     if (mounted) setState(() => _remoteFuture = remote);
     _loadLibraryMaps();
-    // BUG-1564：显式下拉 = 用户要「重新获取」——书库维护清掉封面回填的失败记账、
-    // 整库再过一遍，对此前失败的条目允许再试一次（自动路径仍被记账拦住）。
-    VideoLibraryMaintenance.of(
-      appModelNoUpdate.database,
-    ).requestFullPass(retryFailed: true);
+    // BUG-1564：显式下拉 = 用户要「重新获取」——抽帧失败的封面作业放回队列再试一次
+    // （自动路径仍被失败记账拦住：文件不变就不再白烧 ffmpeg）。
+    unawaited(
+      retryFailedLibraryEnrichment(
+        appModelNoUpdate.database,
+        unitType: EnrichmentUnitType.video,
+        kind: EnrichmentJobKind.cover,
+      ),
+    );
     final _RemoteVideoState? state = await remote;
     if (!mounted) return;
     if (state != null && state.anyFailed) {
@@ -1986,17 +1980,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final List<VideoDownloadJobRow> jobs = subscriptions.isEmpty
         ? const <VideoDownloadJobRow>[]
         : await db.getVideoDownloadJobs();
-    final List<AnimeDownloadSubscription> legacy =
-        await appModel.animeDownloadSubscriptionStore?.loadAll() ??
-        const <AnimeDownloadSubscription>[];
     return subscribedVideoCollectionIds(
       subscriptions: subscriptions,
       itemsBySubscription: itemsBySubscription,
       jobs: jobs,
       collectionIdByProviderIdentity: collectionIdByProviderIdentity,
-      legacyAnilistIds: <int>[
-        for (final AnimeDownloadSubscription s in legacy) s.anilistId,
-      ],
       collections: collections,
     );
   }
@@ -2010,8 +1998,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (rows == null) return null;
     for (final MediaImageKind kind in preference) {
       for (final MediaImageRow row in rows) {
-        if (row.kind != kind.dbValue || row.path.isEmpty) continue;
-        final ImageProvider? image = _localFileCover(row.path);
+        if (row.kind != kind.dbValue ||
+            rootRegistry.localPathOrEmpty(row.path).isEmpty) {
+          continue;
+        }
+        final ImageProvider? image = _localFileCover(
+          rootRegistry.localPathOrEmpty(row.path),
+        );
         if (image != null) return image;
       }
     }
@@ -2057,7 +2050,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     for (final String kind in kinds) {
       for (final VideoMetadataImageRow row in ordered) {
         if (row.kind != kind) continue;
-        final ImageProvider? local = _localFileCover(row.localPath);
+        final ImageProvider? local = _localFileCover(
+          rootRegistry.tryResolveNullable(row.localPath),
+        );
         if (local != null) return local;
         // 远程回落与本地分支（[_localFileCover] = 720 宽）同一解码上限（#3722
         // video-18）：刮削图默认是 TMDB 原图，裸解码几张就压满 ImageCache。
@@ -2715,7 +2710,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       ) &&
       matchesVideoMediaType(
         filter: _effectiveMediaTypeFilter,
-        isAudio: _isAudioOnlyPathCached(b.videoPath),
+        isAudio: _isAudioOnlyPathCached(
+          rootRegistry.localPathOrEmpty(b.videoPath),
+        ),
       ) &&
       // 特典判据要跑路径正则，「全部」档位不求值（每次 build 对全库求值）。
       (_effectiveExtrasFilter == VideoExtrasFilter.all ||
@@ -2734,7 +2731,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 合集按成员逐条判、再折成合集卡，所以「合集里任一成员命中」即整张卡出现。
   bool _passesSpecFilter(VideoBookRow b) {
     if (_specFilters.isEmpty) return true;
-    final String path = b.videoPath;
+    final String path = rootRegistry.localPathOrEmpty(b.videoPath);
     final DiscFormatResolver resolver = ref.read(discFormatResolverProvider);
     if (_specFilters.any(kVideoSpecCarrierFilters.contains) &&
         !resolver.isResolved(path)) {
@@ -3138,7 +3135,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (deleteSubscriptions) await subscriptions.delete(db);
     int dissolved = 0;
     for (final int id in toDissolve) {
-      final int removed = await deleteMediaCollectionWithAssets(db, id);
+      final int removed = await db.deleteMediaCollection(id);
       if (removed > 0) dissolved++;
     }
     // 再删选中散卡的媒体本体（现状语义）。
@@ -3815,8 +3812,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       context,
       adaptivePageRoute<void>(
         context: context,
-        builder: (_) =>
-            VideoRemotePage(repository: syncRepo, peer: target.peer),
+        builder: (_) => VideoRemotePage(
+          repository: syncRepo,
+          peer: target.peer,
+          hostKey: target.hostId,
+        ),
       ),
     );
   }
@@ -4466,18 +4466,17 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             VideoRowDraft(
               title: video.title,
               fields: VideoBooksCompanion(
-                subtitleSource: Value<String?>(subtitle.source),
+                subtitleSource: Value<StoredSubtitleSource?>(
+                  subtitle.source == null
+                      ? null
+                      : storedSubtitleSourceOf(subtitle.source!),
+                ),
                 subtitleFormat: Value<String?>(subtitle.format),
                 embeddedSubtitleTrack: subtitle.source == null
                     ? const Value<int?>(0)
                     : const Value<int?>(null),
                 importedAt: Value(
                   video.importedAt ?? DateTime.now().millisecondsSinceEpoch,
-                ),
-                completedAt: Value<DateTime?>(
-                  video.completedAt == null
-                      ? null
-                      : DateTime.fromMillisecondsSinceEpoch(video.completedAt!),
                 ),
               ),
             ),
@@ -4486,6 +4485,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       ],
       atomicity: VideoAdmissionAtomicity.allOrNothing,
     )).single.admittedOrThrow;
+    await widget.repo.progress.adoptRemoteCompleted(
+      bookUid,
+      completedAt: video.completedAt,
+      markedAt: video.completedMarkedAtMs,
+    );
     await adoption.adoptVideo(video);
     if (subtitle.cues.isNotEmpty) {
       await widget.repo.saveCues(bookUid: bookUid, cues: subtitle.cues);
@@ -4530,7 +4534,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
               hostCover ??
               await extractVideoCover(videoPath: dest.path, bookUid: bookUid);
           if (coverPath == null) return false;
-          await widget.repo.updateCover(bookUid, coverPath);
+          await widget.repo.updateCover(
+            bookUid,
+            rootRegistry.toStored(coverPath),
+          );
           return commitAutoFrameCoverWrite(coverMetaStore, bookUid);
         },
       );
@@ -4600,7 +4607,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       ],
       atomicity: VideoAdmissionAtomicity.allOrNothing,
     )).single.admittedOrThrow;
-    await _adoptCloudStreamPosition(bookUid);
     await RemoteCollectionAdoptionService(
       appModelNoUpdate.database,
     ).adoptVideo(video);
@@ -4626,7 +4632,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           try {
             final File coverDest = await _remoteCoverDestination(bookUid);
             if (await cloud.getRemoteVideoCover(bookUid, coverDest)) {
-              await widget.repo.updateCover(bookUid, coverDest.path);
+              await widget.repo.updateCover(
+                bookUid,
+                rootRegistry.toStored(coverDest.path),
+              );
               return await commitAutoFrameCoverWrite(coverMetaStore, bookUid);
             }
           } catch (e) {
@@ -4637,7 +4646,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             bookUid: bookUid,
           );
           if (coverPath == null) return false;
-          await widget.repo.updateCover(bookUid, coverPath);
+          await widget.repo.updateCover(
+            bookUid,
+            rootRegistry.toStored(coverPath),
+          );
           return commitAutoFrameCoverWrite(coverMetaStore, bookUid);
         },
       );
@@ -4645,30 +4657,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     } finally {
       coverLease.release();
     }
-  }
-
-  /// 流播过的云视频下载入库后接着看：流播断点落在按云端条目 uid 记的 prefs
-  /// （`videoRemotePositionEpisodePrefKey(uid, 0)`，见 [CloudStreamVideoClient]），
-  /// 本地行的 bookUid 就是同一个 uid，这里把它写进本地行的 `lastPositionMs`——同一
-  /// 视频不会变成两条进度各走各的记录（流播卡在下载后本就被去重隐藏）。
-  Future<void> _adoptCloudStreamPosition(String bookUid) async {
-    final PreferencesRepository prefs = appModelNoUpdate.prefsRepo;
-    final Object? rawPos = prefs.getPref(
-      videoRemotePositionEpisodePrefKey(bookUid, 0),
-      defaultValue: 0,
-    );
-    final int positionMs = rawPos is num ? rawPos.toInt() : 0;
-    if (positionMs <= 0) return;
-    final Object? rawAt = prefs.getPref(
-      videoRemotePositionEpisodeAtPrefKey(bookUid, 0),
-      defaultValue: 0,
-    );
-    final int at = rawAt is num ? rawAt.toInt() : 0;
-    await widget.repo.updatePosition(
-      bookUid,
-      positionMs,
-      playedAt: at > 0 ? at : null,
-    );
   }
 
   /// 云视频封面下载落点：`<documents>/remote_videos/<safeUid>.cover.jpg`（与视频落点
@@ -4885,7 +4873,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         // 从视频画面选封面（拍板 wb8RZZbn90）：紧跟「选择封面图片」，同一条手选落盘。
         // 只对本地可抽帧的源出现（网络流 / .strm / 播放列表清单 / 蓝光分集虚拟路径
         // 抽不了帧）。
-        if (isVideoFrameCoverPickableSource(book.videoPath))
+        if (isVideoFrameCoverPickableSource(
+          rootRegistry.localPathOrEmpty(book.videoPath),
+        ))
           DialogQuickAction(
             label: t.video_cover_from_frame,
             slot: ItemMenuSlot.edit,
@@ -5059,7 +5049,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         ),
         // 加入收听（拍板台 oo_8_5z6Aw）：交给音乐播放器只放声音，可后台 / 随机播放。
         // 只对本机视频文件出现（网络流 / 原盘 / 清单不行）。
-        if (musicListenAvailableFor(<String>[book.videoPath]))
+        if (musicListenAvailableFor(<String>[
+          rootRegistry.localPathOrEmpty(book.videoPath),
+        ]))
           DialogListAction(
             label: t.video_listen_action,
             icon: FushiIcons.audiobook,
@@ -5281,7 +5273,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     return <VideoBookRow>[
       for (final String uid in memberUidOrder)
         if (byUid[uid] case final VideoBookRow b
-            when musicListenAvailableFor(<String>[b.videoPath]))
+            when musicListenAvailableFor(<String>[
+              rootRegistry.localPathOrEmpty(b.videoPath),
+            ]))
           b,
     ];
   }
@@ -5292,7 +5286,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     await musicListenToVideos(
       context,
       appModel: ref.read(appProvider),
-      videoPaths: <String>[for (final VideoBookRow b in books) b.videoPath],
+      videoPaths: <String>[
+        for (final VideoBookRow b in books)
+          rootRegistry.localPathOrEmpty(b.videoPath),
+      ],
     );
   }
 
@@ -5398,7 +5395,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   bool _localCountsAsWatched(VideoBookRow book) => CollectionMemberProgress(
     positionMs: book.lastPositionMs,
     completed: book.completedAt != null,
-    durationMs: _knownDurationMs(book.bookUid),
+    durationMs: book.durationMs,
   ).countsAsWatched;
 
   /// 合集菜单「全部标记已看 / 未看」的目标：本地成员 + 媒体服务器上的成员。
@@ -5478,7 +5475,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   Future<void> _openVideoFileLocation(VideoBookRow book) async {
     final bool revealed = await revealFirstOf(
       localVideoFileCandidates(
-        videoPath: book.videoPath,
+        videoPath: rootRegistry.localPathOrEmpty(book.videoPath),
         playlistJson: book.playlistJson,
       ),
     );
@@ -5662,7 +5659,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   Future<void> _pickFrameCover(VideoBookRow book) async {
     final bool applied = await pickAndApplyVideoFrameCover(
       context: context,
-      videoPath: book.videoPath,
+      videoPath: rootRegistry.localPathOrEmpty(book.videoPath),
       probeDurationMs: widget.frameCoverDurationProbe,
       grabFrame: widget.frameCoverGrabber,
       apply: (String framePath) => MediaCoverService.applyVideoCoverManual(
@@ -6470,8 +6467,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         .clamp(0.0, double.infinity);
     final double cardWidth = videoHomePosterCardWidth(contentWidth);
     // 两份候选只在输入换掉时重算（[_continueItemsMemo] /
-    // [_subscriptionUpdatesMemo]）。片长（[_knownDurationMs]）读偏好、不进键：
-    // 它只在播放时写，播放写断点时读缓存会发新一代书库行，行列表换代即重算。
+    // [_subscriptionUpdatesMemo]）。片长随视频行（`VideoBookRow.durationMs`）：
+    // 它只在播放时写，播放写下时读缓存会发新一代书库行，行列表换代即重算。
     final List<Object?> slotInputs = <Object?>[
       filtered,
       remoteVideos,
@@ -6836,15 +6833,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     sortIndexByUid: _sortIndexByUid,
     watchAtByUid: _watchAtByUid,
     legacyWatchAtByTitle: _legacyWatchAtByTitle,
-    durationMsOf: _knownDurationMs,
     excludedUids: _localExtraBookUids,
     metadataWorkByCollection: _metadataWorkByCollection,
     collectionScrapeMetaById: _collectionScrapeMetaById,
-  );
-
-  /// 播放器记下的片长（BUG-3491，见 video_duration_pref.dart）；没播过 → null。
-  int? _knownDurationMs(String bookUid) => videoDurationMsFromPref(
-    appModelNoUpdate.prefsRepo.getPref(videoDurationPrefKey(bookUid)),
   );
 
   // ── 首页横滚行的「本地 / 远端」统一槽位 ───────────────────────────────
@@ -7498,7 +7489,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (playlistEpisodeCount(book.playlistJson) > 1) return null;
     final int? runtimeMinutes = _runtimeMinutesByBookUid[book.bookUid];
     final int? durationMs =
-        _knownDurationMs(book.bookUid) ??
+        book.durationMs ??
         (runtimeMinutes != null && runtimeMinutes > 0
             ? runtimeMinutes * 60000
             : null);
@@ -8391,7 +8382,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                               book.playlistJson,
                             ),
                           ) ??
-                          book.videoPath,
+                          rootRegistry.localPathOrEmpty(book.videoPath),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: FushiDesignTokens.of(context).type.metadata,
@@ -8620,7 +8611,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 本地卡朝向探测/渲染共用封面 provider（缺失/悬空路径 = null → 占位 + 恒竖卡）。
   ImageProvider? _localCoverProvider(VideoBookRow book) =>
-      _localFileCover(book.coverPath);
+      _localFileCover(rootRegistry.tryResolveNullable(book.coverPath));
 
   /// 远端占位卡封面 provider（本地缓存文件 → 钉扎客户端 URL；两者皆无 = null）。
   /// 渲染（[_buildRemoteVideoCover]）与其它取封面的地方都从这里拿：同一个 provider
@@ -8899,7 +8890,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       ),
       memberPaths: <String>[
         for (final CollectionOrderingItem<_VideoSlot> it in group.items)
-          if (it.payload.local case final VideoBookRow local) local.videoPath,
+          if (it.payload.local case final VideoBookRow local)
+            rootRegistry.localPathOrEmpty(local.videoPath),
       ],
     );
     // 菜单头部与本卡同源：封面走 [_buildCollectionCover] 的同一条取图链，标题同副行。
@@ -9142,7 +9134,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     for (final CollectionOrderingItem<_VideoSlot> it in group.items) {
       final VideoBookRow? local = it.payload.local;
       if (local == null) continue;
-      final ImageProvider? cover = _localFileCover(local.coverPath);
+      final ImageProvider? cover = _localFileCover(
+        rootRegistry.tryResolveNullable(local.coverPath),
+      );
       if (cover != null) {
         return (
           image: cover,
@@ -9198,7 +9192,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         completed: isCompleted,
         lastPlayedAt: _slotWatchedAtMs(slot),
         durationMs: slot.local != null
-            ? _knownDurationMs(slot.local!.bookUid)
+            ? slot.local!.durationMs
             : slot.remote?.durationMs,
       );
       // 与详情页「已看完 x/N」同口径：手动标记或进度到片尾区（BUG-3491）。
@@ -9247,7 +9241,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     CollectionGroup<_VideoSlot> group,
   ) => <String>[
     for (final CollectionOrderingItem<_VideoSlot> item in group.items)
-      item.payload.local?.videoPath ?? item.payload.remote!.parseName,
+      rootRegistry.tryResolveNullable(item.payload.local?.videoPath) ??
+          item.payload.remote!.parseName,
   ];
 
   /// 合集分组换代时把各合集的成员名单整批发往后台解析集号（名单没变的跳过）。
@@ -9292,7 +9287,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         (group.collection != null &&
             _canonicalCollectionPosterProvider(group.collection!.id) != null);
     ImageProvider? coverOf(_VideoSlot slot) => slot.local != null
-        ? _localFileCover(slot.local!.coverPath)
+        ? _localFileCover(
+            rootRegistry.tryResolveNullable(slot.local!.coverPath),
+          )
         : _remoteCoverProvider(slot.remote!);
     // 前层借成员封面时的那一张（与 [_buildCollectionCover] 同链：先本地后远端）。
     ImageProvider? front;
@@ -11102,7 +11099,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             slot: ItemMenuSlot.edit,
             onPressed: () => _setCollectionCoverOnline(collection),
           ),
-        if (collection.coverPath?.isNotEmpty ?? false)
+        if (rootRegistry.tryResolveNullable(collection.coverPath)?.isNotEmpty ??
+            false)
           DialogListAction(
             label: t.collection_cover_reset,
             icon: Icons.undo_outlined,
@@ -11219,12 +11217,12 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 合集右键「恢复默认封面」：清 `coverPath` + 回收那张图（与删合集共用同一套
-  /// 误删护栏，见 [clearCollectionOwnCover]），封面回落成员借用链 / canonical 海报。
+  /// 受管文件账本回收），封面回落成员借用链 / canonical 海报。
   Future<void> _resetCollectionCover(MediaCollectionRow collection) async {
-    await clearCollectionOwnCover(
-      ref.read(appProvider).database,
-      collection.id,
-    );
+    await ref
+        .read(appProvider)
+        .database
+        .updateMediaCollectionCoverPath(collection.id, null);
     _refresh();
   }
 
@@ -11641,7 +11639,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       );
       return peer == null
           ? null
-          : VideoRemoteClient(repository: repository, peer: peer);
+          : VideoRemoteClient(
+              repository: repository,
+              peer: peer,
+              hostKey: identity,
+            );
     }
 
     final InterconnectSyncBackend? interconnect = interconnectHostOf(source);
@@ -12197,12 +12199,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final bool selected = showSelection && _selectedUids.contains(book.bookUid);
     final Widget? discBadge = _discFormatBadge(
       badgeKey: ValueKey<String>('home_video_disc_badge_${book.bookUid}'),
-      memberPaths: <String>[book.videoPath],
+      memberPaths: <String>[rootRegistry.localPathOrEmpty(book.videoPath)],
     );
     // 原盘的规格由原盘角标说（BD / UHD），不再对盘目录跑 ffprobe。
-    final String? specsPath = isDiscMemberPath(book.videoPath)
+    final String? specsPath =
+        isDiscMemberPath(rootRegistry.localPathOrEmpty(book.videoPath))
         ? null
-        : book.videoPath;
+        : rootRegistry.tryResolveNullable(book.videoPath);
     final FushiCard fushiCard = shelfCoverCard(
       key: ValueKey<String>('home_video_${book.bookUid}'),
       focusId: FushiFocusId('home-video-${book.bookUid}'),
@@ -12857,7 +12860,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     bool poster = false,
     bool landscapeSlot = false,
   }) {
-    final String? cover = book.coverPath;
+    final String? cover = rootRegistry.tryResolveNullable(book.coverPath);
     // 已知不存在 / 还在探测的封面直接占位，避免对缺失文件发起无谓的异步解码。存在性
     // 读异步记忆表、零同步 IO（BUG-3756：封面常在网络盘上，旧实现在这里同步
     // existsSync，冷目录一次 stat 数秒、整页与同 isolate 的互联 host 一起冻结）。

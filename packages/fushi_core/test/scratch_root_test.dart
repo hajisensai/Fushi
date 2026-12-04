@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_core/scratch_root.dart';
 import 'package:fushi_core/src/utils/process_start_stamp.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 import 'support/dart_executable.dart';
 
@@ -108,7 +108,7 @@ void main() {
       final String name = scratchSessionName();
       expect(name, startsWith('p$pid-'));
       expect(name, scratchSessionName());
-      expect(await Isolate.run(scratchSessionName), name);
+      expect(await runIsolateWithRoots(scratchSessionName), name);
     });
 
     test('/proc/self/stat 的 starttime：进程名里带空格和括号也取对', () {
@@ -160,7 +160,7 @@ void main() {
     test('后台 isolate 用会话目录：同一个会话，本进程已经持锁就不另挂', () async {
       claimScratchSession();
       final String root = scratch.path;
-      final String background = await Isolate.run(() {
+      final String background = await runIsolateWithRoots(() {
         debugScratchRootOverride = Directory(root);
         return scratchSessionDirectory().path;
       });

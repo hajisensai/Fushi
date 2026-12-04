@@ -3,6 +3,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/ops/fushi_op.dart' show OpParam;
+import 'package:fushi_cli/src/ops/specs/download_job_ops.dart';
 import 'package:fushi_cli/src/ops/specs/download_ops.dart';
 import 'package:fushi_cli/src/ops/specs/subscription_ops.dart';
 import 'package:fushi_cli/src/commands/settings_ops_commands.dart'
@@ -170,6 +171,16 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
         op: AppDownloadOps.priority,
         call: _callDlPriority,
         render: _renderDlJob,
+      ),
+      CtlCommandSpec(
+        name: 'relocate',
+        summary:
+            '改名 / 移动已完成任务下好的内容（经下载引擎改，做种不断；库路径跟着迁）：'
+            '--to <目录> 移动整个任务，或 --file <下标> --name <新名> 改一个文件',
+        usage: '<jobId>',
+        configure: _configureDlRelocate,
+        op: DownloadJobOps.relocate,
+        call: _callDlRelocate,
       ),
       CtlCommandSpec(
         name: 'rm',
@@ -928,6 +939,40 @@ String _renderDlTargets(Object? data) {
       ('内容', 'kinds'),
     ], empty: '（无在线 host）'),
   ].join('\n');
+}
+
+void _configureDlRelocate(ArgParser parser) {
+  parser
+    ..addOption('to', help: '移动：目标目录（app 那台设备上的绝对路径，原样交给 app）')
+    ..addOption('file', help: '改名：种子内文件下标（dl detail 里看）')
+    ..addOption('name', help: '改名：该文件在种子内的新路径（/ 分隔）');
+}
+
+CtlOpCall _callDlRelocate(CtlCommandContext c) {
+  final String? to = c.option('to');
+  final String? file = c.option('file');
+  final String? name = c.option('name');
+  if ((to != null) == (file != null || name != null)) {
+    throw CtlUsageError('要么 --to <目录>，要么 --file <下标> --name <新名>');
+  }
+  final int? index = file == null ? null : int.tryParse(file.trim());
+  if (file != null && (index == null || index < 0)) {
+    throw CtlUsageError('--file 要非负整数：$file');
+  }
+  if (to == null && name == null) throw CtlUsageError('改名要同时给 --name');
+  // --to 是 app 那台设备上的目录：CLI 可能连着另一台 host，不能按 CLI 的工作目录解析，
+  // 原样交过去，由 app 按它自己的平台判是不是绝对路径。
+  if (to != null && to.trim().isEmpty) throw CtlUsageError('--to 不能为空');
+  return CtlOpCall(
+    pathArgs: <String, String>{
+      DownloadJobOps.id.name: c.positional(0, 'jobId').trim(),
+    },
+    args: <String, Object?>{
+      if (to != null) DownloadJobOps.moveTo.name: to.trim(),
+      DownloadJobOps.fileIndex.name: ?index,
+      DownloadJobOps.name.name: ?name,
+    },
+  );
 }
 
 void _configureDlRm(ArgParser parser) {

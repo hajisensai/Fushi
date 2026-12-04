@@ -62,6 +62,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/sync/mine_to_server_target_picker.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/sync/interconnect_device_name.dart';
 import 'package:fushi/src/sync/interconnect_link_pairing.dart';
 import 'package:fushi/src/media/downloads/download_execution_target.dart';
@@ -131,7 +132,6 @@ import 'package:fushi_platform/fushi_platform.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
@@ -1706,7 +1706,7 @@ class _SyncSettingsState {
 
   Future<void> _reloadPeerCount() async {
     final int count = interconnectPeerRepresentatives(
-      await _repo.getFushiClientUrls(),
+      await _repo.getHostIdentityBook(),
     ).length;
     if (peerCount == count) return;
     peerCount = count;
@@ -1824,9 +1824,10 @@ class _SyncSettingsState {
           .isInterconnectRemoteUpdateEnabled();
       serverEnabled = await _repo.isServerEnabled();
       serverPort = await _repo.getServerPort();
-      final List<FushiClientUrl> urls = await _repo.getFushiClientUrls();
-      hasClientConnection = urls.isNotEmpty;
-      peerCount = interconnectPeerRepresentatives(urls).length;
+      final HostIdentityBook<FushiClientUrl> book = await _repo
+          .getHostIdentityBook();
+      hasClientConnection = book.rows.isNotEmpty;
+      peerCount = interconnectPeerRepresentatives(book).length;
       _loaded = true;
       _settingsContext.refresh();
     } finally {
