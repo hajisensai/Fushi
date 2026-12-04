@@ -16,13 +16,13 @@ import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/dictionary_repository.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
 import '../helpers/noop_search_history.dart';
 
 class _OrphanCloseAppModel extends AppModel {

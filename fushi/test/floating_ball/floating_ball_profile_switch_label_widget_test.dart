@@ -18,10 +18,10 @@ import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
 import '../helpers/pump_real_until.dart';
 import '../helpers/real_until.dart';
 

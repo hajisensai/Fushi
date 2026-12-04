@@ -17,11 +17,11 @@ import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../../helpers/popup_mining_target_overrides.dart';
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/shortcut_scope.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
 
 /// 记下每次整队打开（[openPair]）的假后端：重建队列 = 多一次 openPair。
 class _Backend implements MusicOutputBackend {

@@ -9,9 +9,9 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
 
 class _PaperAppModel extends AppModel {
   _PaperAppModel() : super(testPlatformServices()) {

@@ -10,10 +10,10 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema_lookup.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 
 /// 阶段 E：查词设置页「防截屏」开关。守卫：
 /// 1) 查词 destination 确有此开关，且 Windows 门控；

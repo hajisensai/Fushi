@@ -20,10 +20,10 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
 import '../helpers/real_until.dart';
 
 /// 与 manga_fushi_page_test 同款测试 AppModel（内存库 + 弹窗布局 getter）。

@@ -23,13 +23,13 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/dictionary_repository.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 import '../helpers/real_until.dart';
 
 final Provider<ProfileDraftCoordinator> _testProfileDraftCoordinatorProvider =

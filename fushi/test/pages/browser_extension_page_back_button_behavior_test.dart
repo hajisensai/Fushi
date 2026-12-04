@@ -5,10 +5,10 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/browser_extension_page.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 
 /// BUG-1748 行为测试：源码守卫只钉住 `leading: Navigator.of(context).canPop()`
 /// 这个字面量存在，钉不住**运行时真的渲染出返回键**。用户在 12067 版本（已含

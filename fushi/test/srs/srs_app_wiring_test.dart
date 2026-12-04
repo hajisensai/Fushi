@@ -26,11 +26,11 @@ import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 
 class _NoLookup implements FushiRemoteLookupService {
   @override

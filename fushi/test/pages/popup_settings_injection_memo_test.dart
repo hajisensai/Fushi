@@ -20,12 +20,12 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-
-import '../helpers/test_platform_services.dart';
-import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+
+import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。

@@ -9,12 +9,12 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
-
-import '../helpers/test_platform_services.dart';
-import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+
+import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 class _LookupAppModel extends AppModel {
   _LookupAppModel()

@@ -21,11 +21,11 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:image/image.dart' as img;
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
 import '../helpers/noop_search_history.dart';
 
 /// 截屏识字制卡带图的接线（反馈 Gz7z6Y6Mbr / mOe5HjBtuG）：真 [PopupDictionaryPage]

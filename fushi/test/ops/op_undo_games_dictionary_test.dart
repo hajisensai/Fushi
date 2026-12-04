@@ -21,11 +21,11 @@ import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/dictionary_repository.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 
 /// 游戏与词典域写操作的撤销往返（spec §11）：经 [OpInvoker] 以模型身份执行 →
 /// `undo.revert` → 状态回到执行前；执行后被手动改过的，撤销报 superseded 且不覆盖。

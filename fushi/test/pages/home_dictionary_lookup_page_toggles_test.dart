@@ -12,13 +12,13 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/dictionary_repository.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
 import '../helpers/noop_search_history.dart';
 
 /// 反馈 3D-JH966Kr / cczhbM7ZOI（设计第 9 项）：查词页两个开关 + 收起键盘按钮。

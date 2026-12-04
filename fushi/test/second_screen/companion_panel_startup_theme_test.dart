@@ -4,9 +4,9 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/second_screen/panel/companion/companion_panel_session.dart';
 import 'package:fushi/src/second_screen/panel/companion_panel_app.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
 
 const Color _appSeed = Color(0xFF2E7D32);
 

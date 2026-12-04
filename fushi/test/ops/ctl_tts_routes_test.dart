@@ -28,7 +28,6 @@ import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
     show registerMangaAudio;
@@ -48,7 +47,6 @@ import 'package:fushi/src/ops/op_descriptions_tts.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 import '../helpers/real_until.dart';
 
 /// 只覆盖漫画有声路由用到的 AppModel 面：库、数据目录、模块门、只读态。

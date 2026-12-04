@@ -13,9 +13,9 @@ import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_search.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
 
 /// Appearance values without a ThemeNotifier behind them.
 class _AppearanceAppModel extends AppModel {

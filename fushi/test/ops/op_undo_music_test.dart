@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
-
 import 'package:fushi/src/media/music/music_library_data.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -15,11 +14,11 @@ import 'package:fushi/src/ops/ctl_music_routes.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_music.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/music_ctl_fakes.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 
 /// 音乐域可撤销操作的往返测试（spec §11）：播放遥控（换队列 / 续播 / 暂停 / 上一首 /
 /// 下一首 / 跳转）与加扫描根，各一条「执行 → 撤销 → 状态一致」，再加「执行后手动改过

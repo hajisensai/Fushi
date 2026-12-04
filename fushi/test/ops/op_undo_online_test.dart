@@ -3,14 +3,14 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
-
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
-import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+
+import '../helpers/memory_prefs.dart';
 
 /// 在线源 / 下载域撤销往返（spec §11）：真实描述 + 真实目录装配，路由 handler 换成
 /// 内存替身（同 METHOD + pattern），验证「执行 → 撤销 → 回到执行前」与

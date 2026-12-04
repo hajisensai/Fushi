@@ -20,10 +20,10 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/dictionary_repository.dart';
 import '../helpers/noop_search_history.dart';
 
 /// PR #997 给「下载」「查词」加模块开关后，`_HomePageState._selectTab` 新增

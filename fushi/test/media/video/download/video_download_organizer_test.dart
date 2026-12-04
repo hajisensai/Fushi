@@ -53,13 +53,10 @@ void main() {
         planFor(legacy: true).files.single.targetRelativePath,
         'Re_Zero_ _Ex_ (2016)/Season 01/Re_Zero_ _Ex_ (2016) - S01E03.mkv',
       );
-      expect(videoLibraryWorkDirectoryName('A: B', null), 'A： B');
+      expect(videoOrganizationDisplayRoot('A: B', null), 'A： B');
+      expect(videoOrganizationDisplayRoot('A: B', 1, legacy: true), 'A_ B (1)');
       expect(
-        videoLibraryWorkDirectoryName('A: B', 1, legacy: true),
-        'A_ B (1)',
-      );
-      expect(
-        () => videoLibraryWorkDirectoryName('\u0001', null),
+        () => videoOrganizationDisplayRoot('\u0001', null),
         throwsFormatException,
       );
     });

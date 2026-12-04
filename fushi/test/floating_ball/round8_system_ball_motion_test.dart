@@ -21,9 +21,9 @@ import 'package:fushi/src/settings/settings_schema_floating_ball.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
 import '../helpers/pump_real_until.dart';
 
 class _MotionAppModel extends AppModel {

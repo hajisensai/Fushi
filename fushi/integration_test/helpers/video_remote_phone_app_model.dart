@@ -1,13 +1,13 @@
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
-
-import '../../test/helpers/test_platform_services.dart';
-import '../../test/helpers/memory_prefs.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+
+import '../../test/helpers/test_platform_services.dart';
+import '../../test/helpers/memory_prefs.dart';
 import '../../test/helpers/noop_search_history.dart';
 
 /// 手机字幕遥控器 itest 用的 AppModel：只补查词弹框渲染要读的偏好。遥控页的查词

@@ -10,11 +10,11 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../../integration_test/helpers/focus_driver.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 
 /// 导航模块排序列表的非指针路径：拖拽只吃鼠标 / 触屏，键盘、手柄与读屏只能靠
 /// 每行的「上移 / 下移」按钮和同名无障碍自定义动作。外加落库失败时乐观顺序

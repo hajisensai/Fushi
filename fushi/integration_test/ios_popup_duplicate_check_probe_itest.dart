@@ -4,18 +4,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-
-import '../test/helpers/test_platform_services.dart';
-import '../test/helpers/memory_prefs.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+
+import '../test/helpers/test_platform_services.dart';
+import '../test/helpers/memory_prefs.dart';
 
 /// iOS 查词弹窗「已制卡 ✓」探针：生产 [DictionaryPopupLayer] 挂真 WKWebView，
 /// `onDuplicateCheck` 恒答 true 并计数，读 DOM 上 `.mine-button[data-mined]`。

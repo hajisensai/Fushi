@@ -19,11 +19,11 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
 
 import '../helpers/fushi_icon_fonts.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/dictionary_repository.dart';
 
 /// 设计稿 11-20 #18：手机端各模块页顶部大标题统一成书架的规格
 /// （[FushiPageTitleMetrics]）。

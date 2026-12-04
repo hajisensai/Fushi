@@ -8,11 +8,11 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
 
 /// 自定义主题编辑页重设计（2026-09）的行为测试：
 /// - 主题色默认所见即所得（保存时 primaryColor == seed == 所选色）；

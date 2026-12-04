@@ -402,12 +402,6 @@ import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/organize/video_filename_organize_service.dart'
     show VideoFilenameOrganizeService;
-import 'package:fushi/src/media/video/video_danmaku_model.dart';
-import 'package:fushi/src/media/video/video_control_customization.dart';
-import 'package:fushi/src/media/video/video_custom_action_bindings.dart';
-import 'package:fushi/src/media/video/video_immersive_control_layout.dart';
-import 'package:fushi/src/media/video/video_subtitle_mask_config.dart';
-import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/tracking_provider.dart'
     show TrackingProvider;
@@ -6484,7 +6478,7 @@ class AppModel
     // 经模块可见性判：正式版构建里复习整体缺席，不该替用户改统计日界。
     if (moduleVisibility.isEnabled(ModuleId.srs) &&
         loadedPrefs.getPref(kStatDayResetHourPrefKey) == null) {
-      await setStatDayResetHour(SrsDayContext.defaultRolloverHour);
+      await prefsRepo.setStatDayResetHour(SrsDayContext.defaultRolloverHour);
     }
     // TexthookerService 是没有 ref 的进程级单例：接上现读偏好的读取器，不推副本。
     // 推副本要在启动 / 改开关 / 切 Profile 各补一次，漏了切 Profile 那次开关就停在
@@ -6862,7 +6856,7 @@ class AppModel
     // 能力（端口 19633），开关落在恒在的「设置 → 查词」分类里，且移动端同样可用
     // （browserExtension 模块仅桌面存在）。挂 browserExtension 门会一次犯两个错：
     // 移动端直接失去该服务，桌面端则开关显示「开」而服务不跑。
-    if (fushiApiServerEnabled) {
+    if (prefsRepo.fushiApiServerEnabled) {
       // fail-open：自启动的业务失败（端口被占等）绝不阻塞 init、不改开关语义，但必须留痕
       // （BUG-911），与邻居 startSyncServer / refreshBrowserExtensionCopy 一致记日志。原生库
       // 加载失败是 Error，不在这里接，抛到 zone 总出口。
@@ -6903,8 +6897,8 @@ class AppModel
     // 文本拿去查词」的查词能力（不只 galgame），开关同样落在恒在的「设置 → 查词」
     // 分类里，且那个开关自己就直接 start/stop 本管理器——只在启动侧加门会让
     // 「开关是开的但重启后不连」，两处判据当场漂开。
-    if (texthookerEnabled) {
-      TexthookerWsClientManager.instance.start(texthookerUrls);
+    if (prefsRepo.texthookerEnabled) {
+      TexthookerWsClientManager.instance.start(prefsRepo.texthookerUrls);
     }
     // TODO-861③：启动 check-due 词典自动更新（前台、静默、不弹错）。fire-and-forget，
     // 失败自吞 + 记日志，绝不阻塞 / 中断 app init（守卫见 maybeAutoUpdateDictionaries）。
@@ -8165,7 +8159,8 @@ class AppModel
     // 插件才查。
     UpdateFeedKind.novelExtension: _lnReaderManagerSlot.updateCheckRegistration(
       shouldCreate: () async =>
-          mihonExtensionAutoUpdate && OnlineSourceKind.novel.isAvailable,
+          prefsRepo.mihonExtensionAutoUpdate &&
+          OnlineSourceKind.novel.isAvailable,
       prepareCreated: (LnReaderManager manager) async {
         await manager.initialise();
         // 导入失败（[LnReaderLoadFailed]）已落进 loadError 由扩展页画「状态读取

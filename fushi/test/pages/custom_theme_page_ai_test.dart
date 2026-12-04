@@ -16,10 +16,10 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
 
 class _RecordingAppModel extends AppModel {
   _RecordingAppModel() : super(testPlatformServices()) {

@@ -9,10 +9,10 @@ import 'package:fushi/src/lookup/browser_extension_setup.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/browser_extension_page.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 
 /// 安卓「准备扩展文件」要往公共 Download/Fushi 写，用户拒绝全文件访问时：
 /// ① 不去解压（否则抛 FileSystemException）；② 页面复位「准备中」，按钮可再点，

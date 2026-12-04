@@ -184,8 +184,11 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
       _error = null;
     });
     final AppModel app = ref.read(appProvider);
+    // 只有网络这一步的失败归「捐赠失败」：偏好写入不在这个 try 里，没就绪就照常抛出去，
+    // 不被当成一次上传失败吞掉。
+    final SrsDonationStatus status;
     try {
-      final SrsDonationStatus status = await runSrsDonation(
+      status = await runSrsDonation(
         store: store,
         client: ref.read(srsDonationClientProvider),
         preview: preview,
@@ -205,17 +208,6 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
           setState(() => _progress = sent / total);
         },
       );
-      ref.read(srsDonationStatusProvider.notifier).set(status);
-      await updateSrsDonationPrefs(
-        ref,
-        (SrsDonationPrefs p) => p.clearSnooze(),
-      );
-      if (!mounted) return;
-      setState(() => _busy = _Busy.none);
-      FushiToast.show(
-        msg: t.srs_donation_done,
-        severity: ToastSeverity.success,
-      );
     } catch (e, stack) {
       ErrorLogService.instance.log('SrsDonationPage.donate', e, stack);
       if (!mounted) return;
@@ -223,7 +215,13 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
         _busy = _Busy.none;
         _error = _errorText(e);
       });
+      return;
     }
+    ref.read(srsDonationStatusProvider.notifier).set(status);
+    await updateSrsDonationPrefs(ref, (SrsDonationPrefs p) => p.clearSnooze());
+    if (!mounted) return;
+    setState(() => _busy = _Busy.none);
+    FushiToast.show(msg: t.srs_donation_done, severity: ToastSeverity.success);
   }
 
   Future<void> _withdraw() async {
@@ -240,26 +238,11 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     );
     if (!ok || !mounted) return;
     setState(() => _busy = _Busy.withdrawing);
+    // 只有网络这一步的失败归「撤回失败」：偏好写入放在 try 外（同 [_donate]）。
     try {
       await ref
           .read(srsDonationClientProvider)
           .withdraw(donorId: id.donorId, donorKey: id.donorKey);
-      ref
-          .read(srsDonationStatusProvider.notifier)
-          .set(const SrsDonationStatus.none());
-      await updateSrsDonationPrefs(
-        ref,
-        (SrsDonationPrefs p) => p.clearExcluded(),
-      );
-      if (!mounted) return;
-      setState(() {
-        _busy = _Busy.none;
-        _excluded = <String>{};
-      });
-      FushiToast.show(
-        msg: t.srs_donation_withdrawn,
-        severity: ToastSeverity.success,
-      );
     } catch (e, stack) {
       ErrorLogService.instance.log('SrsDonationPage.withdraw', e, stack);
       if (!mounted) return;
@@ -268,7 +251,24 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
         msg: t.srs_donation_withdraw_failed(error: _errorText(e)),
         severity: ToastSeverity.error,
       );
+      return;
     }
+    ref
+        .read(srsDonationStatusProvider.notifier)
+        .set(const SrsDonationStatus.none());
+    await updateSrsDonationPrefs(
+      ref,
+      (SrsDonationPrefs p) => p.clearExcluded(),
+    );
+    if (!mounted) return;
+    setState(() {
+      _busy = _Busy.none;
+      _excluded = <String>{};
+    });
+    FushiToast.show(
+      msg: t.srs_donation_withdrawn,
+      severity: ToastSeverity.success,
+    );
   }
 
   static String _errorText(Object e) => e is SrsDonationHttpException

@@ -13,10 +13,10 @@ import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/audiobook/now_listening_mini_bar.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 
 /// TODO-831 行为守卫：关「退出后续播」(audiobookBackgroundPlay=false) 退出有声书时，
 /// 书架 [NowListeningMiniBar] 不得「先显一帧播放条再收起」。

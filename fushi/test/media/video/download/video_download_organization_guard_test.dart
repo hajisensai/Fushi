@@ -142,7 +142,7 @@ void main() {
       isEmpty,
       reason:
           '季目录名 / SxxEyy 手拼会和下载整理器、库内整理分叉：改用 '
-          'videoLibrarySeasonDirectoryName / videoLibraryEpisodeToken',
+          'videoSeasonDirectoryName / videoEpisodeToken',
     );
   });
 }

@@ -11,11 +11,11 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 
 // BUG-1858 守卫：设置页里**只有一条**输入框宽度规则——与普通设置行共用同一条
 // 16px 左右基线，正文吃满剩下的宽度。

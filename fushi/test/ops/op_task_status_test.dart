@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
-
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -13,8 +12,9 @@ import 'package:fushi/src/ops/ctl_video_player_support.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
-import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+
+import '../helpers/memory_prefs.dart';
 
 /// longRunning 操作的状态读数（spec §6.1）：真实描述 + 真实目录装配，状态路由换成
 /// 内存替身（同 METHOD + pattern）。每种状态来源验「进行中 → 非终态」「完成 →

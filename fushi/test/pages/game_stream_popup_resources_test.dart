@@ -9,12 +9,12 @@ import 'package:fushi/src/sync/game_stream_client.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
 
 /// BUG-3425：串流页的查词弹窗必须拿到查词源（host）的词典资源，否则
 /// `window.dictionaryStyles` 读的是本机（iPad 上为空），渲染与导出的 Glossary

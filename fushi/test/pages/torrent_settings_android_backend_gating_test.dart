@@ -11,11 +11,11 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 
 /// BUG-1207：无内置引擎的平台（Android 支持后只剩 iOS——它从不构建也从不
 /// 打包 `libfushi_torrent_ffi.so`）不得把「内置引擎」画出来让用户选中：

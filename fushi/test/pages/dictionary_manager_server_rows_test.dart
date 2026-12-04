@@ -24,11 +24,11 @@ import 'package:fushi/src/pages/implementations/dictionary_manager_panels.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart' show ToastSeverity;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/models/dictionary_repository.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 
 /// 词典管理页的服务器托管词典行（设计稿 1）：与本机词典同一条混排列表，
 /// 每行一个来源标签，列表上方来源筛选，服务器行的开关写配置的 hidden，服务器上
