@@ -9,7 +9,10 @@ import WidgetKit
 
 struct FushiSrsWidget: Widget {
   var body: some WidgetConfiguration {
-    StaticConfiguration(kind: "app.fushi.widgets.srs", provider: FushiSnapshotProvider()) { entry in
+    // 内容随配置变（目标 / 复习去向）：「编辑小组件」可以选配置，不选 = 跟随激活配置。
+    AppIntentConfiguration(
+      kind: "app.fushi.widgets.srs", intent: FushiProfileIntent.self, provider: FushiPinnedSnapshotProvider()
+    ) { entry in
       FushiSrsView(entry: entry).fushiWidgetBackground()
     }
     .configurationDisplayName(Text(FushiGallery.srsName))
@@ -33,7 +36,7 @@ struct FushiSrsView: View {
         // 复习去向是 Anki / 没开内置复习：Fushi 这边没有计数（两个 provider 的数永不混）。
         VStack(spacing: 6) {
           Image(systemName: "rectangle.stack").font(.title2).foregroundStyle(FushiPalette.accent)
-          Text(entry.label("srsOff", "Reviews are off"))
+          Text(entry.profileLabel("srsOff", "Reviews are off"))
             .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .widgetURL(FushiLinks.cardSettings.fushiURL)
@@ -62,7 +65,7 @@ struct FushiSrsView: View {
     #endif
     default:
       VStack(alignment: .leading, spacing: 0) {
-        FushiWidgetTag(text: label("providerFushi", "Reviews"))
+        FushiWidgetTag(text: entry.profileLabel("providerFushi", "Reviews"))
         Spacer(minLength: 6)
         Text("\(srs.due)")
           .font(.system(size: 44, weight: .bold, design: .rounded))
@@ -123,7 +126,10 @@ struct FushiSrsSplitBar: View {
 
 struct FushiStudyWidget: Widget {
   var body: some WidgetConfiguration {
-    StaticConfiguration(kind: "app.fushi.widgets.study", provider: FushiSnapshotProvider()) { entry in
+    // 内容随配置变（目标 / 复习去向）：「编辑小组件」可以选配置，不选 = 跟随激活配置。
+    AppIntentConfiguration(
+      kind: "app.fushi.widgets.study", intent: FushiProfileIntent.self, provider: FushiPinnedSnapshotProvider()
+    ) { entry in
       FushiStudyView(entry: entry).fushiWidgetBackground()
     }
     .configurationDisplayName(Text(FushiGallery.studyName))
@@ -166,7 +172,7 @@ struct FushiStudyView: View {
 
   private func small(snapshot: FushiWidgetSnapshot, streak: FushiWidgetSnapshot.Streak) -> some View {
     VStack(alignment: .leading, spacing: 0) {
-      FushiWidgetTag(text: entry.label("streak", "Streak"))
+      FushiWidgetTag(text: entry.profileLabel("streak", "Streak"))
       Spacer(minLength: 4)
       HStack(alignment: .firstTextBaseline, spacing: 3) {
         Text("\(streak.current)")

@@ -74,6 +74,8 @@ struct FushiWidgetSnapshot: Decodable {
   var generatedAt: Double
   var labels: [String: String]
   var privacy: Privacy
+  /// 这份快照显示的配置（激活配置，或组件实例选的配置，见 [pinned(to:)]）。
+  var profile: ActiveProfile
   var modules: [String: Bool]
   /// 书架（按最近活动倒序，第一张就是「继续」）。
   var shelf: [Media]
@@ -87,20 +89,80 @@ struct FushiWidgetSnapshot: Decodable {
   var heatmap: Heatmap?
   /// 下一个统计日的样子与切换时刻；timeline 在 `rollover.at` 换上（见 [resolved(at:)]）。
   var rollover: Rollover?
+  /// 全部配置（激活配置在前、不带 `blocks`）；单配置时为空。选了配置的组件见 [pinned(to:)]。
+  var profiles: [Profile]
+
+  /// `profiles` 的一项：小组件「编辑」里的配置选项。
+  struct Profile: Decodable {
+    /// Fushi `profiles.id`（组件实例存的就是它，改名不影响）。
+    var id: Int
+    var name: String
+    /// 非激活配置随配置走的块；激活配置为 nil（读顶层）。
+    var blocks: ProfileBlocks?
+
+    init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: AnyKey.self)
+      id = c.int("id", default: -1)
+      name = c.string("name")
+      blocks = try? c.decode(ProfileBlocks.self, forKey: AnyKey("blocks"))
+    }
+  }
+
+  /// 与 Dart `buildWidgetSnapshot` 里 `profileBlocks` 同一组键（同一个函数算的）：选了这个配置的
+  /// 组件把它们整块盖到顶层上。`goals` / `week` 只有 Android 用，这里不解。
+  struct ProfileBlocks: Decodable {
+    var today: Today?
+    var month: Month?
+    var streak: Streak?
+    var srs: Srs?
+    var heatmap: Heatmap?
+    var rollover: Rollover?
+
+    init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: AnyKey.self)
+      today = try? c.decode(Today.self, forKey: AnyKey("today"))
+      month = try? c.decode(Month.self, forKey: AnyKey("month"))
+      streak = try? c.decode(Streak.self, forKey: AnyKey("streak"))
+      srs = try? c.decode(Srs.self, forKey: AnyKey("srs"))
+      heatmap = try? c.decode(Heatmap.self, forKey: AnyKey("heatmap"))
+      rollover = try? c.decode(Rollover.self, forKey: AnyKey("rollover"))
+    }
+  }
 
   struct Privacy: Decodable {
     var hideTitles: Bool
     var hideDefinitions: Bool
+    /// app 的「隐藏配置名」：开着时标题不带配置名（[withProfile(_:)]）。
+    var hideProfile: Bool
 
-    init(hideTitles: Bool = false, hideDefinitions: Bool = false) {
+    init(hideTitles: Bool = false, hideDefinitions: Bool = false, hideProfile: Bool = false) {
       self.hideTitles = hideTitles
       self.hideDefinitions = hideDefinitions
+      self.hideProfile = hideProfile
     }
 
     init(from decoder: Decoder) throws {
       let c = try decoder.container(keyedBy: AnyKey.self)
       hideTitles = c.bool("hideTitles")
       hideDefinitions = c.bool("hideDefinitions")
+      hideProfile = c.bool("hideProfile")
+    }
+  }
+
+  /// 顶层 `profile`：名字与「配置多于一个」。
+  struct ActiveProfile: Decodable {
+    var name: String
+    var multi: Bool
+
+    init(name: String = "", multi: Bool = false) {
+      self.name = name
+      self.multi = multi
+    }
+
+    init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: AnyKey.self)
+      name = c.string("name")
+      multi = c.bool("multi")
     }
   }
 
@@ -416,15 +478,17 @@ struct FushiWidgetSnapshot: Decodable {
 
   init(
     day: String, generatedAt: Double, labels: [String: String] = [:], privacy: Privacy = Privacy(),
+    profile: ActiveProfile = ActiveProfile(),
     modules: [String: Bool] = [:], shelf: [Media] = [], today: Today? = nil, month: Month? = nil,
     streak: Streak? = nil, srs: Srs? = nil, vocab: [Vocab] = [], nowPlaying: NowPlaying? = nil,
-    heatmap: Heatmap? = nil, rollover: Rollover? = nil
+    heatmap: Heatmap? = nil, rollover: Rollover? = nil, profiles: [Profile] = []
   ) {
     v = Self.currentVersion
     self.day = day
     self.generatedAt = generatedAt
     self.labels = labels
     self.privacy = privacy
+    self.profile = profile
     self.modules = modules
     self.shelf = shelf
     self.today = today
@@ -435,6 +499,7 @@ struct FushiWidgetSnapshot: Decodable {
     self.nowPlaying = nowPlaying
     self.heatmap = heatmap
     self.rollover = rollover
+    self.profiles = profiles
   }
 
   init(from decoder: Decoder) throws {
@@ -444,6 +509,7 @@ struct FushiWidgetSnapshot: Decodable {
     generatedAt = c.double("generatedAt")
     labels = (try? c.decode([String: String].self, forKey: AnyKey("labels"))) ?? [:]
     privacy = (try? c.decode(Privacy.self, forKey: AnyKey("privacy"))) ?? Privacy()
+    profile = (try? c.decode(ActiveProfile.self, forKey: AnyKey("profile"))) ?? ActiveProfile()
     modules = (try? c.decode([String: Bool].self, forKey: AnyKey("modules"))) ?? [:]
     shelf = (try? c.decode([Media].self, forKey: AnyKey("shelf"))) ?? []
     today = try? c.decode(Today.self, forKey: AnyKey("today"))
@@ -454,6 +520,27 @@ struct FushiWidgetSnapshot: Decodable {
     nowPlaying = try? c.decode(NowPlaying.self, forKey: AnyKey("nowPlaying"))
     heatmap = try? c.decode(Heatmap.self, forKey: AnyKey("heatmap"))
     rollover = try? c.decode(Rollover.self, forKey: AnyKey("rollover"))
+    profiles = (try? c.decode([Profile].self, forKey: AnyKey("profiles"))) ?? []
+  }
+
+  /// 选了配置 `profileId` 的组件实例看到的快照：把该配置的 `blocks` 整块盖到顶层上（含它自己的
+  /// `rollover`，所以先调这个再 [resolved(at:)]）。nil、激活配置（没有 `blocks`）、已删除的配置
+  /// 都保持激活配置。与 Android `WidgetStore.resolveProfile` 同一规则。
+  func pinned(to profileId: Int?) -> FushiWidgetSnapshot {
+    guard let profileId, let entry = profiles.first(where: { $0.id == profileId }),
+      let blocks = entry.blocks
+    else {
+      return self
+    }
+    var out = self
+    out.profile.name = entry.name
+    out.today = blocks.today
+    out.month = blocks.month
+    out.streak = blocks.streak
+    out.srs = blocks.srs
+    out.heatmap = blocks.heatmap
+    out.rollover = blocks.rollover
+    return out
   }
 
   /// `date` 时刻小组件该显示的快照：过了 `rollover.at` 就换上下一个统计日的块（`day`
@@ -493,6 +580,12 @@ struct FushiWidgetSnapshot: Decodable {
   func label(_ key: String, _ fallback: String) -> String {
     if let value = labels[key], !value.isEmpty { return value }
     return fallback
+  }
+
+  /// 「标题 · 配置名」：配置多于一个、且没开「隐藏配置名」时带上，免得把一个配置的数字看成
+  /// 另一个的。只给内容随配置变的组件（复习、连续学习）用。与 Android `withProfile` 同一规则。
+  func withProfile(_ title: String) -> String {
+    profile.multi && !privacy.hideProfile && !profile.name.isEmpty ? "\(title) · \(profile.name)" : title
   }
 
   /// 模块关着 = false；快照没带该键时按开着处理。

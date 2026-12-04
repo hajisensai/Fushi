@@ -1,3 +1,4 @@
+import AppIntents
 import ImageIO
 import SwiftUI
 import WidgetKit
@@ -15,6 +16,12 @@ struct FushiWidgetEntry: TimelineEntry {
   /// 快照里 Dart 预翻译好的文案（跟随 app 语言）；没有快照时用英文兜底。
   func label(_ key: String, _ fallback: String) -> String {
     snapshot?.label(key, fallback) ?? fallback
+  }
+
+  /// [label] 加上配置名（[FushiWidgetSnapshot.withProfile(_:)]）。
+  func profileLabel(_ key: String, _ fallback: String) -> String {
+    let title = label(key, fallback)
+    return snapshot?.withProfile(title) ?? title
   }
 }
 
@@ -46,6 +53,60 @@ struct FushiSnapshotProvider: TimelineProvider {
     let dates = [now] + snapshot.changeDates(after: now, until: horizon)
     let entries = dates.map { FushiWidgetEntry(date: $0, snapshot: snapshot.resolved(at: $0)) }
     return Timeline(entries: entries, policy: .after(horizon))
+  }
+}
+
+// MARK: - 配置（Profile）
+
+/// 内容随配置变的组件（复习、连续学习）在「编辑小组件」里多一个「配置」选项；不选 = 跟随
+/// 激活配置。选项列表来自快照的 `profiles`（app 每次发布都会刷新）。选了配置的实例读
+/// [FushiWidgetSnapshot.pinned(to:)]，其余与 [FushiSnapshotProvider] 完全相同。
+struct FushiProfileEntity: AppEntity {
+  static var typeDisplayRepresentation: TypeDisplayRepresentation { TypeDisplayRepresentation(name: FushiGallery.profileTitle) }
+  static var defaultQuery: FushiProfileQuery { FushiProfileQuery() }
+
+  var id: Int
+  var name: String
+
+  var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
+}
+
+struct FushiProfileQuery: EntityQuery {
+  func entities(for identifiers: [Int]) async throws -> [FushiProfileEntity] {
+    Self.all().filter { identifiers.contains($0.id) }
+  }
+
+  func suggestedEntities() async throws -> [FushiProfileEntity] { Self.all() }
+
+  private static func all() -> [FushiProfileEntity] {
+    (FushiWidgetSnapshot.load()?.profiles ?? []).map { FushiProfileEntity(id: $0.id, name: $0.name) }
+  }
+}
+
+struct FushiProfileIntent: WidgetConfigurationIntent {
+  static var title: LocalizedStringResource { FushiGallery.profileTitle }
+  static var description: IntentDescription { IntentDescription(FushiGallery.profileDescription) }
+
+  @Parameter(title: LocalizedStringResource("widget.profile.title", defaultValue: "Profile"))
+  var profile: FushiProfileEntity?
+}
+
+struct FushiPinnedSnapshotProvider: AppIntentTimelineProvider {
+  func placeholder(in context: Context) -> FushiWidgetEntry {
+    FushiWidgetEntry(date: Date(), snapshot: FushiWidgetPreview.snapshot)
+  }
+
+  func snapshot(for configuration: FushiProfileIntent, in context: Context) async -> FushiWidgetEntry {
+    let now = Date()
+    let snapshot =
+      FushiWidgetSnapshot.load()?.pinned(to: configuration.profile?.id)
+      ?? (context.isPreview ? FushiWidgetPreview.snapshot : nil)
+    return FushiWidgetEntry(date: now, snapshot: snapshot?.resolved(at: now))
+  }
+
+  func timeline(for configuration: FushiProfileIntent, in context: Context) async -> Timeline<FushiWidgetEntry> {
+    FushiSnapshotProvider.timeline(
+      snapshot: FushiWidgetSnapshot.load()?.pinned(to: configuration.profile?.id), now: Date())
   }
 }
 

@@ -7,11 +7,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.datastore.preferences.core.Preferences
+import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.action.Action
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
@@ -20,6 +23,7 @@ import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.width
+import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -117,8 +121,13 @@ internal fun reviewAction(context: Context, s: WidgetSnapshot?): Action = when (
 class SrsWidget : FushiGlanceWidget() {
     private var initialAnki: AnkiDue? = null
 
-    override suspend fun prepare(context: Context) {
-        val s = WidgetStore.load(context)
+    override suspend fun prepare(context: Context, id: GlanceId) {
+        val profileId = try {
+            WidgetConfig.from(getAppWidgetState<Preferences>(context, PreferencesGlanceStateDefinition, id)).profileId
+        } catch (_: Exception) {
+            null
+        }
+        val s = WidgetStore.load(context, profileId)
         initialAnki = if (s?.srsProvider == "anki") {
             withContext(Dispatchers.IO) { AnkiDue.read(context, s.ankiPackage) }
         } else {
