@@ -9,7 +9,7 @@ import 'package:flutter/services.dart'
 import 'package:flutter/widgets.dart';
 
 import 'package:fushi/src/shortcuts/input_binding.dart'
-    show GamepadButton, InputBinding, ModifierKey;
+    show GamepadButton, ModifierKey;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';

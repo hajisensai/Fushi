@@ -1684,12 +1684,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   }
 
   /// 系统要内存时放掉统计事实面缓存（可随时重算的派生，见
-  /// [StatFactsService.maxEntries] 的常驻上限）。
+  /// [StatFactsService.maxEntries] 的常驻上限）。放缓存与库开没开无关，不问装载状态。
   @override
-  void didHaveMemoryPressure() {
-    final AppModel app = ref.read(appProvider);
-    if (app.isInitialised) StatFactsService.of(app.database).releaseCached();
-  }
+  void didHaveMemoryPressure() => StatFactsService.releaseAllCached();
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {

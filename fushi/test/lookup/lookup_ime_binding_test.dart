@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/lookup_ime_binding.dart';
 import 'package:fushi/src/lookup/lookup_ime_channel.dart';
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 import 'package:fushi_platform/fushi_channels.dart';
 
 /// 输入法语言绑定的行为契约。最要紧的是**还原**：桌面端切的是系统全局输入法，
@@ -158,7 +159,7 @@ void main() {
               FushiLookupImeMethods.persistLanguage,
               'ja',
             ),
-            throwsA(isA<FushiChannelUnsupportedError>()),
+            throwsA(isA<ContractError>()),
             reason: '${engine.name}：漏判就是编程错误，不等到 MissingPluginException',
           );
         } finally {
