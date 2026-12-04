@@ -34,14 +34,38 @@ WScript.Quit(shell.Run(
     true));
 '@
 
-# The launcher's path: outside every checkout (a worktree can be deleted), rewritten on each
-# registration.
-function Get-HiddenTaskLauncherPath {
-    return Join-Path $env:LOCALAPPDATA 'fushi\hidden_task_launcher.js'
+# The launcher, outside every checkout (a worktree can be deleted): its file name carries a hash of
+# its content (hidden_task_launcher-<sha8>.js), so tasks registered by different versions of this
+# file each keep theirs. Written once -- to a temporary file, then renamed -- and never again: a
+# running task never reads a half-written launcher, and concurrent registrations do not overwrite
+# each other (the loser of the rename drops its copy). Returns its path.
+function Install-HiddenTaskLauncher {
+    $bytes = (New-Object Text.UTF8Encoding $false).GetBytes($script:HiddenTaskLauncherJs)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = -join ($sha.ComputeHash($bytes)[0..3] | ForEach-Object { $_.ToString('x2') })
+    } finally {
+        $sha.Dispose()
+    }
+    $dir = Join-Path $env:LOCALAPPDATA 'fushi'
+    $path = Join-Path $dir "hidden_task_launcher-$hash.js"
+    if (Test-Path -LiteralPath $path) { return $path }
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $tmp = "$path.$PID.$([Guid]::NewGuid().ToString('N')).tmp"
+    [IO.File]::WriteAllBytes($tmp, $bytes)
+    try {
+        [IO.File]::Move($tmp, $path)
+    } catch [System.IO.IOException] {
+        # Another registration put the same content there first.
+        if (-not (Test-Path -LiteralPath $path)) { throw }
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+    }
+    return $path
 }
 
-# Layer 2's script: {0} the executable, {1} the arguments (both quoted for a single-quoted string).
-$script:HiddenTaskPayload = @'
+# Layer 2's script, around the two lines that name the command (New-HiddenTaskPayload).
+$script:HiddenTaskPayloadHead = @'
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
@@ -62,6 +86,18 @@ public static class FushiTaskJob {
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr j, int c, ref Extended i, int l);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr j, IntPtr p);
     [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [StructLayout(LayoutKind.Sequential)] struct BasicInfo {
+        public IntPtr ExitStatus; public IntPtr Peb; public IntPtr Affinity; public IntPtr Priority;
+        public IntPtr Pid; public IntPtr ParentPid;
+    }
+    [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr p, int c, ref BasicInfo i, int l, IntPtr r);
+    // The pid of the process that started this one (no WMI: it may be unavailable).
+    public static int ParentPid() {
+        BasicInfo info = new BasicInfo();
+        int status = NtQueryInformationProcess(GetCurrentProcess(), 0, ref info, Marshal.SizeOf(typeof(BasicInfo)), IntPtr.Zero);
+        if (status != 0) throw new InvalidOperationException("NtQueryInformationProcess: 0x" + status.ToString("x8"));
+        return info.ParentPid.ToInt32();
+    }
     // This process and all it starts from now on end when its last handle to the job closes.
     public static void JoinKillOnClose() {
         IntPtr job = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero);
@@ -76,11 +112,14 @@ public static class FushiTaskJob {
 }
 "@
 $ErrorActionPreference = 'Stop'
-$launcher = Get-Process -Id (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
+# The launcher waits for this process, so its pid is not reused while this looks it up; gone
+# already: the task was ended before this got going.
+try { $launcher = Get-Process -Id ([FushiTaskJob]::ParentPid()) } catch { exit 1 }
 [FushiTaskJob]::JoinKillOnClose()
 $i = New-Object System.Diagnostics.ProcessStartInfo
-$i.FileName = '{0}'
-$i.Arguments = '{1}'
+'@
+
+$script:HiddenTaskPayloadTail = @'
 $i.UseShellExecute = $false
 $p = [System.Diagnostics.Process]::Start($i)
 function Get-ExitHandle([System.Diagnostics.Process]$proc) {
@@ -94,17 +133,28 @@ $p.WaitForExit()
 exit $p.ExitCode
 '@
 
+# Layer 2's script for `[Execute] [Argument]`: the two values go in as single-quoted literals by
+# concatenation, never by substituting into a template (a path holding a placeholder's text stays
+# what it is).
+function New-HiddenTaskPayload {
+    param(
+        [Parameter(Mandatory = $true)][string]$Execute,
+        [string]$Argument = ''
+    )
+    return $script:HiddenTaskPayloadHead + "`n" +
+        "`$i.FileName = '" + $Execute.Replace("'", "''") + "'`n" +
+        "`$i.Arguments = '" + $Argument.Replace("'", "''") + "'`n" +
+        $script:HiddenTaskPayloadTail
+}
+
 function New-HiddenConsoleTaskAction {
     param(
         [Parameter(Mandatory = $true)][string]$Execute,
         [string]$Argument = ''
     )
-    $payload = $script:HiddenTaskPayload.Replace('{0}', $Execute.Replace("'", "''")).Replace(
-        '{1}', $Argument.Replace("'", "''"))
+    $payload = New-HiddenTaskPayload -Execute $Execute -Argument $Argument
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($payload))
-    $launcher = Get-HiddenTaskLauncherPath
-    New-Item -ItemType Directory -Force (Split-Path -Parent $launcher) | Out-Null
-    [IO.File]::WriteAllText($launcher, $script:HiddenTaskLauncherJs, (New-Object Text.UTF8Encoding $false))
+    $launcher = Install-HiddenTaskLauncher
     return New-ScheduledTaskAction -Execute 'wscript.exe' -Argument (
         "//E:jscript //B //Nologo `"$launcher`" $encoded")
 }

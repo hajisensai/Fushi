@@ -1,4 +1,4 @@
-// tests-for-changes: fushi/tool/** tool/**
+// tests-for-changes: **
 // No process the tools start pops a console window (Windows).
 //
 // 背景（2026-12-04）：heavy.dart 跑本地测试 / analyze 时屏幕上冒出 Windows
@@ -97,7 +97,7 @@ void main() {
   }, skip: Platform.isWindows ? false : 'Windows consoles');
 
   group('WMI Win32_Process Create hides its window, at every call site', () {
-    test('tool/ and fushi/tool/', () {
+    test('the whole repository', () {
       final List<String> bad = <String>[];
       int sites = 0;
       for (final (String rel, String text) in _scriptSources()) {
@@ -144,7 +144,7 @@ void main() {
   });
 
   group('scheduled tasks: registered only through hidden_task_action.ps1', () {
-    test('tool/ and fushi/tool/', () {
+    test('the whole repository', () {
       final List<String> bad = <String>[];
       bool home = false;
       for (final (String rel, String text) in _scriptSources()) {
@@ -202,6 +202,21 @@ void main() {
         v("subprocess.run(['SCHTASKS.EXE', '/Create'])", 'tool/x.py'),
         hasLength(1),
       );
+      // Changing an existing task's action goes through the entry too, in
+      // the home as well; commands match in any case, not inside a longer
+      // name.
+      expect(v(r'Set-ScheduledTask -TaskName n -Action $a'), <(int, String)>[
+        (1, 'Set-ScheduledTask'),
+      ]);
+      expect(
+        v(r'Set-ScheduledTask -TaskName n -Action $a', _kTaskHome),
+        hasLength(1),
+      );
+      expect(v(r'register-scheduledtask -TaskName n -Action $a'), hasLength(1));
+      expect(
+        v('Unregister-ScheduledTask -TaskName n -Confirm:\$false'),
+        isEmpty,
+      );
       // Off the interactive desktop (no window to show), judged per call.
       const String s4u =
           r'$p = New-ScheduledTaskPrincipal -UserId $u -LogonType S4U'
@@ -246,6 +261,58 @@ void main() {
       expect(home, contains('//B'));
     });
 
+    test('the launcher is content-addressed and written once; the payload '
+        'takes the command as it is and needs no WMI', () async {
+      final Directory appData = Directory.systemTemp.createTempSync(
+        'hidden_task_',
+      );
+      try {
+        final ProcessResult r = await Process.run(
+          'powershell.exe',
+          <String>[
+            '-NoProfile',
+            '-NonInteractive',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-Command',
+            _kLauncherScenario,
+          ],
+          environment: <String, String>{
+            'FUSHI_TASK_HELPER': File(
+              '../$_kTaskHome',
+            ).absolute.path.replaceAll('/', r'\'),
+            'LOCALAPPDATA': appData.path,
+          },
+        );
+        expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
+        final Map<String, Object?> j =
+            jsonDecode('${r.stdout}'.trim().split('\n').last)
+                as Map<String, Object?>;
+        // The name carries the first 8 hex digits of the content's sha256.
+        expect(j['name'], 'hidden_task_launcher-${j['sha8']}.js', reason: '$j');
+        expect(j['same'], isTrue, reason: '$j');
+        // Present already: not written again (a running task may read it).
+        expect(j['keptExisting'], isTrue, reason: '$j');
+        expect(j['tmpLeft'], 0, reason: '$j');
+        final String payload = j['payload']! as String;
+        expect(payload, contains(r"$i.FileName = 'C:\x{1}y{0}\a.exe'"));
+        expect(payload, contains(r"$i.Arguments = '/c echo {0} {1} it''s'"));
+        expect(
+          payload,
+          isNot(
+            matches(
+              RegExp(
+                r'Get-Cim|Get-Wmi|Win32_Process|Invoke-Cim',
+                caseSensitive: false,
+              ),
+            ),
+          ),
+        );
+      } finally {
+        appData.deleteSync(recursive: true);
+      }
+    });
+
     test('a real task: the exit code of its command is its LastTaskResult, '
         'and ending it ends the command', () async {
       final String helper = File(
@@ -286,6 +353,24 @@ void main() {
 }
 
 const String _kTaskHome = 'tool/hidden_task_action.ps1';
+
+/// Installs the launcher twice (under a LOCALAPPDATA of the test's), then
+/// once more over a file put at its path, and builds a payload for a command
+/// whose text looks like placeholders.
+const String _kLauncherScenario = r'''
+$ErrorActionPreference = 'Stop'
+. $env:FUSHI_TASK_HELPER
+$a = Install-HiddenTaskLauncher
+$b = Install-HiddenTaskLauncher
+$sha = [Security.Cryptography.SHA256]::Create()
+$hash = -join ($sha.ComputeHash([IO.File]::ReadAllBytes($a))[0..3] | ForEach-Object { $_.ToString('x2') })
+[IO.File]::WriteAllText($a, 'kept')
+$c = Install-HiddenTaskLauncher
+$kept = [IO.File]::ReadAllText($c) -eq 'kept'
+$tmp = @(Get-ChildItem (Split-Path -Parent $a) -Filter '*.tmp').Count
+$payload = New-HiddenTaskPayload -Execute 'C:\x{1}y{0}\a.exe' -Argument "/c echo {0} {1} it's"
+@{ name = (Split-Path -Leaf $a); sha8 = $hash; same = ($a -eq $b -and $b -eq $c); keptExisting = $kept; tmpLeft = $tmp; payload = $payload } | ConvertTo-Json -Compress
+''';
 
 /// Registers a temporary task (exit 7), runs it to its end, reads its
 /// LastTaskResult; then one that waits, ends it the way a time limit does
@@ -328,27 +413,61 @@ try {
 }
 ''';
 
-/// The scripts and tools under the repo's tool/ and fushi/tool/ (run from
-/// fushi/): (path from the repo root, text).
+/// This file: its rule tests spell out the forms the rules reject.
+const String _kSelf = 'fushi/test/tools/no_console_window_test.dart';
+
+/// Every script or source file of the repository (tracked or not yet,
+/// ignored ones aside) that could start a process through WMI or the Task
+/// Scheduler: (path from the repo root, text). git grep picks the candidates
+/// (any mention, any case); the rules read them whole. Run from fushi/.
 List<(String, String)> _scriptSources() {
-  final List<(String, String)> out = <(String, String)>[];
-  for (final (String root, String prefix) in <(String, String)>[
-    ('tool', 'fushi/tool'),
-    ('../tool', 'tool'),
-  ]) {
-    final Directory dir = Directory(root);
-    if (!dir.existsSync()) continue;
-    for (final FileSystemEntity e in dir.listSync(recursive: true)) {
-      if (e is! File) continue;
-      final String p = e.path.replaceAll(r'\', '/');
-      if (!RegExp(r'\.(dart|ps1|psm1|py|mjs|js|cmd|bat)$').hasMatch(p)) {
-        continue;
-      }
-      out.add(('$prefix${p.substring(root.length)}', e.readAsStringSync()));
-    }
-  }
-  return out;
+  final ProcessResult r = Process.runSync('git', <String>[
+    'grep',
+    '--untracked',
+    '-l',
+    '-i',
+    '-E',
+    r'win32_process|scheduledtask|schtasks|schedule\.service',
+    '--',
+    for (final String ext in _kScriptExtensions) '*.$ext',
+  ], workingDirectory: '..');
+  // 1: no match anywhere -- the scanner itself would be blind then, which
+  // the callers' "found the home / the daemon site" checks catch.
+  expect(r.exitCode, anyOf(0, 1), reason: '${r.stderr}');
+  return <(String, String)>[
+    for (final String rel in '${r.stdout}'.split('\n'))
+      if (rel.trim().isNotEmpty && rel.trim() != _kSelf)
+        (rel.trim(), File('../${rel.trim()}').readAsStringSync()),
+  ];
 }
+
+/// What is scanned: everything a process can be started from.
+const List<String> _kScriptExtensions = <String>[
+  'dart',
+  'ps1',
+  'psm1',
+  'psd1',
+  'py',
+  'js',
+  'mjs',
+  'cjs',
+  'ts',
+  'cmd',
+  'bat',
+  'sh',
+  'vbs',
+  'rs',
+  'kt',
+  'swift',
+  'cc',
+  'cpp',
+  'c',
+  'h',
+  'cs',
+  'go',
+  'yml',
+  'yaml',
+];
 
 final RegExp _wmiCreate = RegExp(r'Win32_Process\s+-MethodName\s+Create');
 
@@ -405,10 +524,15 @@ String _statementAt(String text, int from) {
   return text.substring(from, end);
 }
 
+/// [name] as a PowerShell command: any case, not inside a longer name
+/// (Unregister-ScheduledTask is not Register-ScheduledTask).
+RegExp _cmdlet(String name) =>
+    RegExp('(?<![\\w-])$name(?![\\w-])', caseSensitive: false);
+
 /// Why the scheduled-task code in [text] (the file [rel]) could show a
 /// console window, as (line, what). Tasks are registered only by
 /// Register-HiddenConsoleTask in [_kTaskHome]: elsewhere New-ScheduledTaskAction
-/// and Register-ScheduledTask are red -- except a Register-ScheduledTask whose
+/// and Register-ScheduledTask are red, Set-ScheduledTask everywhere -- except a Register-ScheduledTask whose
 /// own principal is off the interactive desktop (`-User SYSTEM`, or
 /// `-Principal $p` with `$p = New-ScheduledTaskPrincipal ... -LogonType
 /// S4U|ServiceAccount|Password` or `-UserId SYSTEM` before it). Everywhere:
@@ -417,15 +541,19 @@ List<(int, String)> _taskViolations(String rel, String text) {
   final List<(int, String)> out = <(int, String)>[];
   final bool home = rel == _kTaskHome;
   if (!home) {
-    for (final RegExpMatch m in RegExp(
-      r'New-ScheduledTaskAction\b',
+    for (final RegExpMatch m in _cmdlet(
+      'New-ScheduledTaskAction',
     ).allMatches(text)) {
       out.add((_lineOf(text, m.start), 'New-ScheduledTaskAction'));
     }
   }
+  // Changing an existing task's action is registering it again.
+  for (final RegExpMatch m in _cmdlet('Set-ScheduledTask').allMatches(text)) {
+    out.add((_lineOf(text, m.start), 'Set-ScheduledTask'));
+  }
   int previous = 0;
-  for (final RegExpMatch m in RegExp(
-    r'Register-ScheduledTask\b',
+  for (final RegExpMatch m in _cmdlet(
+    'Register-ScheduledTask',
   ).allMatches(text)) {
     final String call = _statementAt(text, m.end);
     final String before = text.substring(previous, m.start);
