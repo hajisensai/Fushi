@@ -88,6 +88,9 @@ function makeVn(options) {
     screenContainsCharOffset(s, t) { return t >= s.start && t < s.end; },
     screenEndCharCount(s) { return s.end; },
     screenIndexForProgress(p) { log.progressFallback.push(p); return 0; },
+    // 主对象的正文 walker（屏内搜索高亮经它跳过注音 / 非正文，见 highlightSearchMatchOnScreen）；
+    // 替身 DOM 没有注音，按文档序走 root（缺省当前屏）下的全部文本节点。
+    createWalker(root) { return document.createTreeWalker(root || vn.screen); },
     renderScreen(i) { log.render.push(i); vn.currentScreenIndex = i; },
     calculateProgress() { return 0.5; },
     // BUG-3395：主对象的「跟随跨过插图屏先停在图上」；本替身没有插图屏。

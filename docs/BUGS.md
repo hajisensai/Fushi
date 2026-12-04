@@ -37,12 +37,16 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5112 条。点号进各自文件。
+> 共 5117 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
 | [BUG-5857](bugs/BUG-5857-server-root-path-raw-update-bypasses-root-registry.md) | 🚧 | 🚧 | server-root-path-raw-update-bypasses-root-registry |
+| [BUG-5856](bugs/BUG-5856-dist-worker-prepare-python-missing.md) | 🚧 | 🚧 | dist-worker-prepare-python-missing |
+| [BUG-5855](bugs/BUG-5855-test-wait-wrong-condition-inventory.md) | 🚧 | 🚧 | test-wait-wrong-condition-inventory |
+| [BUG-5854](bugs/BUG-5854-download-ops-guard-backend-unavailable.md) | 🚧 | 🚧 | download-ops-guard-backend-unavailable |
 | [BUG-5853](bugs/BUG-5853-widget-test-db-close-hangs-on-drift-opening-lock-in-dead-fakeasync.md) | 🚧 | 🚧 | widget-test-db-close-hangs-on-drift-opening-lock-in-dead-fakeasync |
+| [BUG-5852](bugs/BUG-5852-reader-test-harness-hand-listed-engine-modules.md) | 🚧 | ✅ | 阅读器 JS 测试夹具各自手写引擎模块装配表，与 install.js 脱节（selection.js 委托判据后整批红） |
 | [BUG-5851](bugs/BUG-5851-overlay-mine-sentence-bridge-never-reaches-repo.md) | 🚧 | 🚧 | overlay-mine-sentence-bridge-never-reaches-repo |
 | [BUG-5850](bugs/BUG-5850-galgame-scrape-dialog-use-does-not-close.md) | 🚧 | 🚧 | galgame-scrape-dialog-use-does-not-close |
 | [BUG-5849](bugs/BUG-5849-beforeopen-long-lived-subscriptions-trapped-in-drift-open-zone.md) | 🚧 | ✅ | beforeopen-long-lived-subscriptions-trapped-in-drift-open-zone |
@@ -54,6 +58,7 @@
 | [BUG-5842](bugs/BUG-5842-video-page-stale-remote-episode-failure-test-hangs.md) | 🚧 | 🚧 | video-page-stale-remote-episode-failure-test-hangs |
 | [BUG-5841](bugs/BUG-5841-backup-merge-manga-chapter-states-no-landing-broadcast.md) | 🚧 | 🚧 | backup-merge-manga-chapter-states-no-landing-broadcast |
 | [BUG-5840](bugs/BUG-5840-subtitle-selection-two-typed-codecs.md) | 🚧 | 🚧 | subtitle-selection-two-typed-codecs |
+| [BUG-5838](bugs/BUG-5838-develop-reader-guard-reds.md) | ✅ | ✅ | develop-reader-guard-reds |
 | [BUG-5837](bugs/BUG-5837-server-audiobook-prune-test-persist-dir.md) | ✅ | ✅ | 服务端有声书对账用例仍按「对账直接删持久目录」断言（managed-ledger 合入后红） |
 | [BUG-5836](bugs/BUG-5836-sched-old-slot-no-take-lock.md) | 🚧 | 🚧 | 过渡期：代数 ≤30 的调度器发旧版 worker_slot.sh，不认接管者锁 take.lock |
 | [BUG-5835](bugs/BUG-5835-regex-ledger-evidence-full-source.md) | 🚧 | 🚧 | 正则账本证据核验只核一条来源，能被同行拼接 / 同名调用绕过 |
@@ -73,7 +78,7 @@
 | [BUG-5820](bugs/BUG-5820-b3-server-host-context-scratch-root-unregistered.md) | 🚧 | 🚧 | integration/batch3 守卫红：fushi_server 的 server_database_host_context.dart 直接取 scratchRootDirectory 未登记 |
 | [BUG-5819](bugs/BUG-5819-b3-integration-stale-guards.md) | 🚧 | 🚧 | b3-integration-stale-guards |
 | [BUG-5818](bugs/BUG-5818-storage-usage-ledger-bytes.md) | ✅ | ✅ | storage-usage-ledger-bytes |
-| [BUG-5817](bugs/BUG-5817-channel-unsupported-error-escapes-boundary.md) | 🚧 | 🚧 | channel-unsupported-error-escapes-boundary |
+| [BUG-5817](bugs/BUG-5817-channel-unsupported-error-escapes-boundary.md) | ✅ | ✅ | channel-unsupported-error-escapes-boundary |
 | [BUG-5816](bugs/BUG-5816-native-load-rethrow-boundaries-narrow.md) | 🚧 | 🚧 | native-load-rethrow-boundaries-narrow |
 | [BUG-5815](bugs/BUG-5815-git-list-default-param-and-list-program-launch.md) | 🚧 | 🚧 | git 登记面守卫：形参默认值里以 git 打头的表、程序取自列表变量的起进程，两处仍看不见 |
 | [BUG-5814](bugs/BUG-5814-isolate-root-registry-transitive.md) | ✅ | ✅ | 后台 isolate 里根注册表没登记：路径列换算在 `Isolate.run` / `compute` 闭包里抛 StateError |

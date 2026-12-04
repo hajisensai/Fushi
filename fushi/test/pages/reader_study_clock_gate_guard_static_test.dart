@@ -28,16 +28,16 @@ void main() {
   );
 
   group('BUG-2209：所有 start / stop 决策只经统一判据 studyClockMayRun', () {
-    test('_ensureStudyClock 按 _studyClockMayRun 起表，不再只看手动暂停旗', () {
+    test('ensure 按 mayRun 起表，不再只看手动暂停旗', () {
       final String body = _functionSource(
         corpus,
-        '  StudyClock _ensureStudyClock() {',
+        '  StudyClock ensure() {',
         '\n  }\n',
       );
-      expect(body, contains('if (_studyClockMayRun) clock.start();'));
+      expect(body, contains('if (mayRun) clock.start();'));
       expect(
         body,
-        isNot(contains('_studyClockManualPause')),
+        isNot(contains('manualPause')),
         reason: '旧形态只看手动暂停旗 → 后台听书跟随每次翻章都把已停表的时钟重新起表',
       );
     });
@@ -48,35 +48,35 @@ void main() {
         '  void didChangeAppLifecycleState(AppLifecycleState state) {',
         '\n  }\n',
       );
-      expect(body, contains('_studyClockLifecycleStopped = true;'));
-      expect(body, contains('_studyClockLifecycleStopped = false;'));
-      expect(
-        '_syncStudyClockRunState();'.allMatches(body),
-        hasLength(2),
-        reason: '两个分支都经 _syncStudyClockRunState 对齐运行态',
+      expect(body, contains('_studyClock.setLifecycleStopped(true);'));
+      expect(body, contains('_studyClock.setLifecycleStopped(false);'));
+      expect(body, isNot(contains('.start()')));
+      expect(body, isNot(contains('.stop()')));
+      final String flag = _functionSource(
+        corpus,
+        '  void setLifecycleStopped(bool stopped) {',
+        '\n  }\n',
       );
-      expect(body, isNot(contains('_studyClock?.start()')));
-      expect(body, isNot(contains('_studyClock?.stop()')));
+      expect(flag, contains('_lifecycleStopped = stopped;'));
+      expect(flag, contains('sync();'), reason: '两个分支都经 sync 对齐运行态');
+      expect(flag, isNot(contains('.start()')));
+      expect(flag, isNot(contains('.stop()')));
     });
 
     test('手动暂停开关只翻旗再 sync，不直接 start/stop', () {
       final String body = _functionSource(
         corpus,
-        '  void _toggleStudyClockManualPause() {',
+        '  void toggleManualPause() {',
         '\n  }\n',
       );
-      expect(body, contains('_syncStudyClockRunState();'));
+      expect(body, contains('sync();'));
       expect(body, isNot(contains('.start()')));
       expect(body, isNot(contains('.stop()')));
     });
 
-    test('_syncStudyClockRunState：可跑 start、不可跑 stop', () {
-      final String body = _functionSource(
-        corpus,
-        '  void _syncStudyClockRunState() {',
-        '\n  }\n',
-      );
-      expect(body, contains('_studyClockMayRun'));
+    test('sync：可跑 start、不可跑 stop', () {
+      final String body = _functionSource(corpus, '  void sync() {', '\n  }\n');
+      expect(body, contains('mayRun'));
       expect(body, contains('clock.start();'));
       expect(body, contains('unawaited(clock.stop());'));
     });
@@ -89,20 +89,24 @@ void main() {
       ).readAsStringSync().replaceAll('\r\n', '\n'),
     );
 
-    test('_studyClockMayRun 现读控制器播放态，不读镜像字段', () {
+    test('mayRun 现读控制器播放态，不读镜像字段', () {
       final String body = _functionSource(
         corpus,
-        '  bool get _studyClockMayRun =>',
+        '  bool get mayRun =>',
         ';\n',
       );
       expect(
         body,
-        contains('audiobookPlaying: _audiobookController?.isPlaying ?? false'),
+        contains('audiobookPlaying: _audiobookPlaying()'),
         reason: '判据读镜像字段就会在媒体中心暂停后多计到下一次事件',
       );
+      expect(body, isNot(contains('_audiobookPlayingMirror')));
       expect(
-        body,
-        isNot(contains('audiobookPlaying: _audiobookPlayingForStudyClock')),
+        corpus,
+        contains(
+          'audiobookPlaying: () => _audiobookController?.isPlaying ?? false,',
+        ),
+        reason: '页面喂进来的必须是控制器的现读播放态',
       );
     });
 
@@ -114,22 +118,19 @@ void main() {
       );
       expect(
         body,
-        contains('_noteAudiobookPlayingForStudyClock(controller.isPlaying);'),
+        contains('_studyClock.noteAudiobookPlaying(controller.isPlaying);'),
         reason: '不 sync 的话后台暂停后时钟一直空转到下一次前台事件',
       );
     });
 
-    test('_noteAudiobookPlayingForStudyClock 只在翻转时 sync', () {
+    test('noteAudiobookPlaying 只在翻转时 sync', () {
       final String body = _functionSource(
         corpus,
-        '  void _noteAudiobookPlayingForStudyClock(bool playing) {',
+        '  void noteAudiobookPlaying(bool playing) {',
         '\n  }\n',
       );
-      expect(
-        body,
-        contains('if (playing == _audiobookPlayingForStudyClock) return;'),
-      );
-      expect(body, contains('_syncStudyClockRunState();'));
+      expect(body, contains('if (playing == _audiobookPlayingMirror) return;'));
+      expect(body, contains('sync();'));
       expect(body, isNot(contains('.start()')));
       expect(body, isNot(contains('.stop()')));
     });
@@ -266,17 +267,17 @@ void main() {
   });
 
   group('BUG-2208：面板 / 弹层 / 全页路由压住正文期间停表', () {
-    test('_withStudyClockPaused 计数进出并 sync（finally 保证减计数）', () {
+    test('whilePaused 计数进出并 sync（finally 保证减计数）', () {
       final String body = _functionSource(
         corpus,
-        '  Future<T?> _withStudyClockPaused<T>(Future<T?> Function() body) async {',
+        '  Future<T?> whilePaused<T>(Future<T?> Function() body) async {',
         '\n  }\n',
       );
-      expect(body, contains('_studyClockModalDepth++;'));
+      expect(body, contains('_modalDepth++;'));
       expect(body, contains('finally'));
-      expect(body, contains('_studyClockModalDepth--;'));
+      expect(body, contains('_modalDepth--;'));
       expect(
-        '_syncStudyClockRunState();'.allMatches(body),
+        RegExp(r'\bsync\(\);').allMatches(body),
         hasLength(2),
         reason: '进入停表、退出按判据续表',
       );
@@ -298,11 +299,11 @@ void main() {
       '  Future<void> _showLyricsControlLayoutEditor() async {',
     ];
     for (final String entry in entries) {
-      test('入口经 _withStudyClockPaused：${entry.trim()}', () {
+      test('入口经 _studyClock.whilePaused：${entry.trim()}', () {
         final String body = _functionSource(corpus, entry, '\n  }\n');
         expect(
           body,
-          contains('_withStudyClockPaused('),
+          contains('_studyClock.whilePaused('),
           reason:
               '外观 / 导航 / 搜索 / 统计中心 / 导入 / 看图 / 画廊都不是阅读，'
               '压住期间必须停表',
@@ -326,19 +327,17 @@ void main() {
       expect(corpus, isNot(contains('RouteAware')));
       expect(
         corpus,
-        contains('_studyCoverWatch.attach(ModalRoute.of(context))'),
+        contains('_studyClock.attachRoute(ModalRoute.of(context))'),
       );
-      expect(corpus, contains('_studyCoverWatch.dispose()'));
+      expect(corpus, contains('_coverWatch.dispose()'));
       final String mayRun = _functionSource(
         corpus,
-        '  bool get _studyClockMayRun =>',
+        '  bool get mayRun =>',
         ';\n',
       );
       expect(
         compactCode(mayRun),
-        contains(
-          'modalDepth:_studyClockModalDepth+(_studyCoverWatch.covered?1:0)',
-        ),
+        contains('modalDepth:_modalDepth+(_coverWatch.covered?1:0)'),
       );
     });
 
@@ -367,16 +366,20 @@ void main() {
       expect(statistics, contains('return ReaderStatisticsSheet('));
       expect(
         statistics,
-        contains('onTogglePause: _toggleStudyClockManualPause,'),
+        contains('onTogglePause: _studyClock.toggleManualPause,'),
       );
-      expect(statistics, isNot(contains('_withStudyClockPaused(')));
+      expect(statistics, isNot(contains('_studyClock.whilePaused(')));
       final String hold = compactCode(
         methodBody(corpus, 'void _syncPanelClockHold('),
       );
       expect(hold, contains('kind!=null&&kind!=_kReaderPanelStatistics'));
       expect(hold, contains('if(want==_panelHoldsClock)return;'));
-      expect(hold, contains('_studyClockModalDepth+=want?1:-1;'));
-      expect(hold, contains('_syncStudyClockRunState()'));
+      expect(hold, contains('_studyClock.holdModal(want);'));
+      final String holdModal = compactCode(
+        methodBody(corpus, 'void holdModal('),
+      );
+      expect(holdModal, contains('_modalDepth+=hold?1:-1;'));
+      expect(holdModal, contains('sync()'));
       final String panel = methodBody(corpus, 'Future<void> _openReaderPanel(');
       expect(panel, contains('_syncPanelClockHold(kind)'));
       expect(panel, contains('_syncPanelClockHold(notifier.value)'));
@@ -404,7 +407,7 @@ void main() {
         compactPanel,
         contains('studyClockTransparentWhen:statisticsShown,'),
       );
-      expect(body, isNot(contains('_withStudyClockPaused(')));
+      expect(body, isNot(contains('_studyClock.whilePaused(')));
     });
 
     test('查词浮窗 / Anki 制卡（mining.part）不停表——那是阅读的一部分', () {
@@ -413,7 +416,7 @@ void main() {
           'lib/src/pages/implementations/reader_fushi/mining.part.dart',
         ).readAsStringSync().replaceAll('\r\n', '\n'),
       );
-      expect(mining, isNot(contains('_withStudyClockPaused(')));
+      expect(mining, isNot(contains('whilePaused(')));
     });
   });
 
@@ -443,7 +446,7 @@ void main() {
         '  void _onCueChanged() {',
         '\n  }\n',
       );
-      const String touch = 'if (controller.isPlaying) _studyClock?.touch();';
+      const String touch = 'if (controller.isPlaying) _studyClock.touch();';
       final int touchIdx = body.indexOf(touch);
       expect(touchIdx, isNonNegative, reason: '歌词模式没有滚动回传，听一小时只计 10 分钟');
       expect(touchIdx, lessThan(body.indexOf('if (_lyricsMode) {')));
@@ -451,17 +454,23 @@ void main() {
   });
 
   group('BUG-2213：空闲门分钟数不在建时钟时快照', () {
-    test('_ensureStudyClock 每次刷新 idleTimeout，构造期不传', () {
+    test('ensure 每次刷新 idleTimeout，构造期不传', () {
       final String body = _functionSource(
         corpus,
-        '  StudyClock _ensureStudyClock() {',
+        '  StudyClock ensure() {',
         '\n  }\n',
       );
-      expect(
-        body,
-        contains('clock.idleTimeout = appModel.readingIdleTimeout;'),
+      expect(body, contains('clock.idleTimeout = _idleTimeout();'));
+      final String create = _functionSource(
+        corpus,
+        'createClock: () => StudyClock(',
+        'startMode:',
       );
-      expect(body, isNot(contains('idleTimeout: appModel.readingIdleTimeout')));
+      expect(create, isNot(contains('idleTimeout')));
+      expect(
+        corpus,
+        contains('idleTimeout: () => appModel.readingIdleTimeout,'),
+      );
     });
 
     test('外观面板关闭时也刷一次', () {
@@ -470,9 +479,10 @@ void main() {
         '  Future<void> _openReaderPanel(',
         '\n  }\n',
       );
+      expect(body, contains('_studyClock.refreshIdleTimeout();'));
       expect(
-        body,
-        contains('_studyClock?.idleTimeout = appModel.readingIdleTimeout;'),
+        methodBody(corpus, 'void refreshIdleTimeout('),
+        contains('_clock?.idleTimeout = _idleTimeout()'),
       );
     });
   });

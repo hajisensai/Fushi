@@ -22,6 +22,7 @@ import 'package:fushi_compute/fushi_compute.dart'
         katakanaToHiragana;
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 
@@ -467,20 +468,11 @@ class _FullwidthShiftVisitor extends RecursiveAstVisitor<void> {
     while (true) {
       final AstNode? parent = current.parent;
       final String? member = switch (parent) {
-        MethodInvocation(
-          :final Expression? target,
-          :final SimpleIdentifier methodName,
-        )
-            when identical(target, current) =>
-          methodName.name,
-        PropertyAccess(
-          :final Expression? target,
-          :final SimpleIdentifier propertyName,
-        )
-            when identical(target, current) =>
-          propertyName.name,
-        IndexExpression(:final Expression? target)
-            when identical(target, current) =>
+        final MethodInvocation m when identical(chainReceiverOf(m), current) =>
+          m.methodName.name,
+        final PropertyAccess a when identical(chainReceiverOf(a), current) =>
+          a.propertyName.name,
+        final IndexExpression i when identical(chainReceiverOf(i), current) =>
           '[]',
         _ => null,
       };

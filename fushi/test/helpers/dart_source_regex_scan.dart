@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/test/**
+// tests-for-changes: fushi/tool/**
+// tests-for-changes: fushi/integration_test/**
+
 /// 「拿正则从 Dart 源码原文里抠值」扫描（`regex_declaration_body_guard_test.dart` 的判据）。
 ///
 /// 纯 Dart，不 import flutter_test，守卫与临时变异 / 盘点脚本共用同一份判据。
@@ -1415,8 +1419,8 @@ class _Flow {
       case FunctionExpressionInvocation(:final Expression function)
           when identical(function, e):
         s.calls.add(p.argumentList);
-      case MethodInvocation(:final Expression? target)
-          when identical(target, e) && p.methodName.name == 'call':
+      case MethodInvocation()
+          when identical(receiverOf(p), e) && p.methodName.name == 'call':
         s.calls.add(p.argumentList);
       case VariableDeclaration(:final Expression? initializer)
           when identical(initializer, e):

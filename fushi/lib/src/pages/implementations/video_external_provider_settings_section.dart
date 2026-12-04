@@ -158,8 +158,8 @@ class AppVideoExternalSettingsStore implements VideoExternalSettingsStore {
             : QbConnectionConfig.backendQbittorrent,
         embeddedInstallationId: '',
       ).profileId;
-    } on ArgumentError {
-      // An unconfigured remote backend has no stable profile identity yet.
+    } on VideoDownloadBackendUnavailable {
+      // 远端后端还没配好（没选下载设备 / 没填 qB 地址）：还没有稳定的实例身份。
     }
     return VideoExternalSettingsSnapshot(
       torznabConfigs: appModel.prefsRepo.videoResourceTorznabConfigs,

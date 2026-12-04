@@ -14,9 +14,9 @@ part of '../reader_fushi_page.dart';
 ///   (e) `_notFound` / `_forbidden` / `_isValidFontData` /
 ///       `_stripScriptTags` 五个 static 连同其唯一调用者一起搬来，作扩展 static 保留
 ///       （裸名可解析）。
-/// 样式/主题域（`_buildStyleTag` / `_computeStyleTag` / `_applyStylesLive` 等）被
-/// chrome / lyrics / navigation part 广泛引用，属另一域，留在主壳；本 part 通过共享
-/// 私有作用域调用它们（如 `_buildSanitizedChapterHtml` 调 `_buildStyleTag`）。
+/// 样式/主题域（`_computeStyleTag` / `_applyStylesLive` 等）被 chrome / lyrics /
+/// navigation part 广泛引用，属另一域，留在主壳；本 part 通过共享私有作用域调用它们
+/// （如 `_buildSanitizedChapterHtml` 经 `_chapterContent.styleTag(_computeStyleTag)`）。
 class _ReaderResourceResponse {
   const _ReaderResourceResponse({
     required this.contentType,
@@ -254,8 +254,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // 不会把占位页的缓存当正文发出去。字体分支没有缓存，照常读字节。
     final bool servesStyledHtml = isHtmlDocument && _settings != null;
     final Uint8List? cachedBytes = servesStyledHtml
-        ? _cachedChapterHtml(resolved)?.bytes
-        : (mime == 'text/css' ? _sanitizedCssCache[resolved] : null);
+        ? _chapterContent.takeHtml(resolved)?.bytes
+        : (mime == 'text/css' ? _chapterContent.css(resolved) : null);
     if (cachedBytes != null) {
       return _ReaderResourceResponse(
         contentType: mime,
@@ -284,23 +284,18 @@ extension _ReaderWebView on _ReaderFushiPageState {
     }
 
     if (mime == 'text/css') {
-      // 插入后按插入序逐出最老条目（[_kSanitizedCssCacheLimit] 封顶，见字段注释）。
-      while (_sanitizedCssCache.length >=
-              _ReaderFushiPageState._kSanitizedCssCacheLimit &&
-          !_sanitizedCssCache.containsKey(resolved)) {
-        _sanitizedCssCache.remove(_sanitizedCssCache.keys.first);
-      }
       // HBK-AUDIT-118: tolerate non-UTF-8 CSS bytes instead of throwing
       // (decode + rewrite + encode run natively in one FFI call).
       data = ReaderResourceSanitizer.sanitizeCssBytes(data);
-      _sanitizedCssCache[resolved] = data;
+      // 按插入序逐出最老条目（[ReaderChapterContentCache.cssLimit] 封顶）。
+      _chapterContent.putCss(resolved, data);
     }
 
     if (servesStyledHtml) {
       // BUG-270 (TODO-296 B): repeat chapter visits (forward/back paging,
       // prefetched chapters) are served from the LRU cache above, before the
       // disk read. Here is the cold miss: sanitize + inject once and cache. The
-      // cache is dropped on every style change (_invalidateStyleCache), so a
+      // cache is dropped on every style change (invalidateStyle), so a
       // cached entry always carries the current styleTag.
       data = _buildAndCacheChapterHtml(resolved, data).bytes;
     }
@@ -351,7 +346,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       );
       _onlineMissingImages?.chapterServed(chapterIndex);
       if (loaded == null) return;
-      _sanitizedHtmlCache.remove(chapterFile);
+      _chapterContent.dropHtml(chapterFile);
       final EpubBook? book = _book;
       if (book == null || loaded.index >= book.chapters.length) return;
       book.chapters[loaded.index].discardCachedHtml();
@@ -420,8 +415,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
   ) {
     final EpubBook? book = _book;
     if (book == null || index >= book.chapters.length) return false;
-    _sanitizedHtmlCache.removeWhere(
-      (EpubResolvedPath path, SanitizedChapterHtml _) => inChapter(path.path),
+    _chapterContent.dropHtmlWhere(
+      (EpubResolvedPath path) => inChapter(path.path),
     );
     book.chapters[index].discardCachedHtml();
     return true;
@@ -469,19 +464,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
     );
   }
 
-  // BUG-270 (TODO-296 B): the LRU hit path for the sanitized + style-injected
-  // chapter bytes of [filePath]. Looked up *before* any disk read (novel-17d);
-  // a hit is moved to most-recently-used.
-  SanitizedChapterHtml? _cachedChapterHtml(EpubResolvedPath filePath) {
-    final SanitizedChapterHtml? cached = _sanitizedHtmlCache.remove(filePath);
-    if (cached != null) {
-      _sanitizedHtmlCache[filePath] = cached; // bump to MRU
-    }
-    return cached;
-  }
-
   // BUG-270: the cold-miss path — [rawData] is the on-disk bytes the resource
-  // branch read after [_cachedChapterHtml] missed; sanitize + inject once and
+  // branch read after [ReaderChapterContentCache.takeHtml] missed; sanitize + inject once and
   // cache the result.
   SanitizedChapterHtml _buildAndCacheChapterHtml(
     EpubResolvedPath filePath,
@@ -491,7 +475,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       rawData,
       chapterIndex: _chapterIndexForFilePath(filePath),
     );
-    _putChapterHtml(filePath, built);
+    _chapterContent.putHtml(filePath, built);
     return built;
   }
 
@@ -506,33 +490,13 @@ extension _ReaderWebView on _ReaderFushiPageState {
     final String? dir = _extractDir;
     if (book == null || dir == null) return -1;
     final List<EpubChapter> chapters = book.chapters;
-    ReaderChapterPathIndex? index = _chapterPathIndex;
-    if (index == null ||
-        !index.describes(source: chapters, count: chapters.length, dir: dir)) {
-      index = ReaderChapterPathIndex.build(
-        source: chapters,
-        count: chapters.length,
-        dir: dir,
-        pathOf: _chapterFilePath,
-      );
-      _chapterPathIndex = index;
-    }
-    return index.indexOf(filePath);
-  }
-
-  // BUG-270: insert into the LRU, evicting the least-recently-used entry when
-  // over the size limit. LinkedHashMap preserves insertion order; the oldest key
-  // is removed first.
-  void _putChapterHtml(
-    EpubResolvedPath filePath,
-    SanitizedChapterHtml chapter,
-  ) {
-    _sanitizedHtmlCache.remove(filePath);
-    _sanitizedHtmlCache[filePath] = chapter;
-    while (_sanitizedHtmlCache.length >
-        _ReaderFushiPageState._kChapterHtmlCacheLimit) {
-      _sanitizedHtmlCache.remove(_sanitizedHtmlCache.keys.first);
-    }
+    return _chapterContent.chapterIndexOf(
+      filePath,
+      chapters: chapters,
+      count: chapters.length,
+      dir: dir,
+      pathOf: _chapterFilePath,
+    );
   }
 
   // BUG-270: the sanitize + style-inject pipeline, extracted from
@@ -577,7 +541,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // only 4/10 of the screen tall).
       headEnd:
           '${ReaderPaginationScripts.readerViewportMetaTag}\n'
-          '${_buildStyleTag()}',
+          '${_chapterContent.styleTag(_computeStyleTag)}',
     );
   }
 
@@ -646,9 +610,9 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // 调度纪律（渐进重建 phase2）：旧实现用 scheduleMicrotask + 同步读盘——microtask
   // 在当前任务展开后**立刻**执行，读盘+净化全落在同一帧内（还恰好在等
   // onRestoreComplete 的窗口里），「Runs off the UI frame」是错觉；同步执行也让
-  // _prefetchingHtmlPath 在飞守卫形同虚设（同步不可能重入）。现改事件队列任务 +
+  // 在飞预取守卫（ReaderChapterContentCache.beginPrefetch）形同虚设（同步不可能重入）。现改事件队列任务 +
   // 异步 IO：当前帧先收尾，IO 让出主 isolate，净化（单章 ms 级 sync CPU）保留；
-  // 真异步后按 _styleEpoch 丢弃跨样式失效的过期结果（styleTag 烤进缓存条目），
+  // 真异步后按样式代际（styleEpoch）丢弃跨样式失效的过期结果（styleTag 烤进缓存条目），
   // 在飞守卫此时才真正有防重入意义。
   /// novel-17f：从 [fromChapter] 沿阅读方向（[_chapterAdvanceDirection]，导航 /
   /// 无缝换章时采样）翻过章界后真正会加载的章。原先固定取 `+1`：倒着读时预取的是刚
@@ -671,15 +635,14 @@ extension _ReaderWebView on _ReaderFushiPageState {
     if (_settings == null) return;
     final EpubResolvedPath? filePath = _chapterFilePath(index);
     if (filePath == null) return;
-    if (_sanitizedHtmlCache.containsKey(filePath)) return;
-    if (_prefetchingHtmlPath == filePath) return;
-    _prefetchingHtmlPath = filePath;
-    final int styleEpochAtStart = _styleEpoch;
+    final ReaderChapterContentCache content = _chapterContent;
+    if (!content.beginPrefetch(filePath)) return;
+    final int styleEpochAtStart = content.styleEpoch;
     unawaited(
       Future<void>(() async {
         try {
           if (!mounted || _settings == null) return;
-          if (_sanitizedHtmlCache.containsKey(filePath)) return;
+          if (content.hasHtml(filePath)) return;
           final File file = filePath.file;
           if (!await file.exists()) return;
           final Uint8List raw = await file.readAsBytes();
@@ -696,8 +659,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
             raw,
             chapterIndex: index,
           );
-          if (!mounted || _styleEpoch != styleEpochAtStart) return;
-          _putChapterHtml(filePath, built);
+          if (!mounted || content.styleEpoch != styleEpochAtStart) return;
+          content.putHtml(filePath, built);
         } on Exception catch (e, stack) {
           ErrorLogService.instance.log(
             'ReaderFushi._prefetchAdjacentChapter',
@@ -705,9 +668,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
             stack,
           );
         } finally {
-          if (_prefetchingHtmlPath == filePath) {
-            _prefetchingHtmlPath = null;
-          }
+          content.endPrefetch(filePath);
         }
       }),
     );
@@ -729,7 +690,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   ///
   /// **配额**（PR#469 审查）：预热是把整解码后的位图塞进 WebView 图片缓存，整页插图书
   /// （1600×2400 PNG × N）在移动端是实打实的内存压力，而 HTML 预取那边早有
-  /// `_kChapterHtmlCacheLimit` LRU 上限。这里同样封顶：最多
+  /// [ReaderChapterContentCache.htmlLimit] LRU 上限。这里同样封顶：最多
   /// [_ReaderFushiPageState._kImagePrefetchMaxCount] 张、累计原始字节不超过
   /// [_ReaderFushiPageState._kImagePrefetchMaxBytes]（按磁盘文件大小计，读 stat 不读内容），
   /// 超出即停——预热本就是尽力而为，少热几张只是少省一点，不影响正确性。
@@ -901,13 +862,13 @@ extension _ReaderWebView on _ReaderFushiPageState {
   }
 
   /// 当前文档（[_currentChapter] 的章节文件，经资源分支下发时已连同映射表进
-  /// [_sanitizedHtmlCache]）的映射表总数，交引擎 install 时对账。只认**实际下发**的那份
+  /// [_chapterContent]）的映射表总数，交引擎 install 时对账。只认**实际下发**的那份
   /// 条目：不在缓存里就不对账，不拿原始章节 HTML 现算（对账要比的是下发给 WebView 的 DOM）。
   ({int studyUnits, int matchableLength})? _servedTextMapTotals() {
     final EpubResolvedPath? path = _chapterFilePath(_currentChapter);
     final ChapterTextMap? map = path == null
         ? null
-        : _sanitizedHtmlCache[path]?.textMap;
+        : _chapterContent.servedHtml(path)?.textMap;
     if (map == null) return null;
     return (
       studyUnits: map.studyUnitCount,

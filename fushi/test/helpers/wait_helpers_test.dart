@@ -8,15 +8,15 @@ import 'real_until.dart';
 /// 不挂到测试框架的默认超时。
 void main() {
   test('untilListenable：信号到来且条件成立即返回', () async {
-    final ValueNotifier<int> n = ValueNotifier<int>(0);
+    final _Probe n = _Probe();
     addTearDown(n.dispose);
     Future<void>.delayed(Duration.zero, () => n.value = 3);
     await untilListenable(n, () => n.value == 3, what: 'n 变成 3');
-    expect(n.hasListeners, isFalse, reason: '返回后要摘掉监听');
+    expect(n.listened, isFalse, reason: '返回后要摘掉监听');
   });
 
   test('untilListenable：信号源漏并时按 what 报失败，不挂到默认超时', () async {
-    final ValueNotifier<int> watched = ValueNotifier<int>(0);
+    final _Probe watched = _Probe();
     addTearDown(watched.dispose);
     bool other = false;
     // 条件读的是 other，但 signal 只并了 watched：other 变了也不会重判。
@@ -36,7 +36,7 @@ void main() {
         ),
       ),
     );
-    expect(watched.hasListeners, isFalse);
+    expect(watched.listened, isFalse);
   });
 
   test('untilReal / untilRealAsync：成立即返回，等不到按 what 报失败', () async {
@@ -61,4 +61,11 @@ void main() {
       ),
     );
   });
+}
+
+/// 能从外面看「还有没有监听者」的 [ValueNotifier]（`hasListeners` 是 protected）。
+class _Probe extends ValueNotifier<int> {
+  _Probe() : super(0);
+
+  bool get listened => hasListeners;
 }

@@ -170,7 +170,7 @@ void main() {
           '_page._onRestoreFailed(failure);',
       'void onSampleDeferredPastSettle() => '
           '_page._scheduleReanchorSettleProgressRefresh();',
-      'void onScrollThrottleElapsed() => _page._studyClock?.touch();',
+      'void onScrollThrottleElapsed() => _page._studyClock.touch();',
       'void sampleViewportNow() => _page._runScrollSample();',
       'bool get acceptsPositionWrites => _page._acceptsPositionWrites;',
       'Future<void> writePosition(ReadingAnchor anchor) => '

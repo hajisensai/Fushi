@@ -1,12 +1,12 @@
-// 没有 Player 的控制器（内置网页播放页：位置经 applyExternalPlaybackState 注入）的 seek
-// 在途记账。回归：这类控制器曾经照样登记在途记录，而没有任何后端能让它收场——字幕
-// 列表点一行之后高亮永远钉在被点的那句。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/web_video_seek_ledger.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+// 没有 Player 的控制器（内置网页播放页：位置经 applyExternalPlaybackState 注入）的 seek
+// 在途记账。回归：这类控制器曾经照样登记在途记录，而没有任何后端能让它收场——字幕
+// 列表点一行之后高亮永远钉在被点的那句。
 import '../../helpers/best_known_position.dart';
 
 AudioCue _cue(int i) => AudioCue()

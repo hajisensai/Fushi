@@ -4000,9 +4000,32 @@ List<bool> _nonCodeMask(String src) {
   return mask;
 }
 
+/// [at] 落在它所在那一行的注释里（`//` / `#` 行注释、行尾注释、本行内的 `/* */`）：
+/// 只按这一行自己的文字、用 [_nonCodeMask] 的同一套词法扫。按行扫是有意的——写在
+/// 字符串夹具里的代码（`python -c "…"`、测试语料）按那段文字自己的代码读，其中的
+/// 注释行同样不算。
+bool _inLineComment(String src, int at) {
+  final int s = at == 0 ? 0 : src.lastIndexOf('\n', at - 1) + 1;
+  final int nl = src.indexOf('\n', at);
+  final String line = src.substring(s, nl < 0 ? src.length : nl);
+  final List<int> comments = <int>[];
+  _lexCode(line, 0, <int>[], nested: false, comments: comments);
+  final int k = at - s;
+  for (int r = 0; r + 1 < comments.length; r += 2) {
+    if (k >= comments[r] && k < comments[r + 1]) return true;
+  }
+  return false;
+}
+
 /// 从 [i] 起按代码扫，把字符串 / 注释的区间（起、止成对）记进 [out]。[nested]
 /// 时是字符串插值里的代码，扫到与之配对的 `}` 为止并返回它的位置；否则扫到末尾。
-int _lexCode(String src, int i, List<int> out, {required bool nested}) {
+int _lexCode(
+  String src,
+  int i,
+  List<int> out, {
+  required bool nested,
+  List<int>? comments,
+}) {
   int depth = 0;
   while (i < src.length) {
     final String c = src[i];
@@ -4016,6 +4039,7 @@ int _lexCode(String src, int i, List<int> out, {required bool nested}) {
       final int nl = src.indexOf('\n', i);
       final int e = nl < 0 ? src.length : nl;
       out.addAll(<int>[i, e]);
+      comments?.addAll(<int>[i, e]);
       i = e;
       continue;
     }
@@ -4023,11 +4047,12 @@ int _lexCode(String src, int i, List<int> out, {required bool nested}) {
       final int close = src.indexOf('*/', i + 2);
       final int e = close < 0 ? src.length : close + 2;
       out.addAll(<int>[i, e]);
+      comments?.addAll(<int>[i, e]);
       i = e;
       continue;
     }
     if (c == "'" || c == '"' || c == '`') {
-      final int e = _lexString(src, i, out);
+      final int e = _lexString(src, i, out, comments);
       if (e >= 0) {
         i = e;
         continue;
@@ -4043,7 +4068,7 @@ final RegExp _identChar = RegExp(r'[\w$]');
 /// 引号在 [q] 的字符串字面量（[_nonCodeMask] 的口径）：成立就把字面部分与插值里
 /// 的字符串 / 注释区间记进 [out]、返回字符串之后的位置；不成立（单行串没在本行
 /// 闭合、反引号是续行符）返回 -1，[out] 不变。
-int _lexString(String src, int q, List<int> out) {
+int _lexString(String src, int q, List<int> out, [List<int>? comments]) {
   final String c = src[q];
   if (c == '`' && q + 1 < src.length && '\r\n'.contains(src[q + 1])) return -1;
   int j = q;
@@ -4057,6 +4082,7 @@ int _lexString(String src, int q, List<int> out) {
   final bool fString = prefix.contains('f');
   final bool triple = c != '`' && src.startsWith(c * 3, q);
   final List<int> local = <int>[];
+  final List<int>? localComments = comments == null ? null : <int>[];
   int seg = q;
   int i = q + (triple ? 3 : 1);
   while (i < src.length) {
@@ -4071,6 +4097,7 @@ int _lexString(String src, int q, List<int> out) {
       out
         ..addAll(local)
         ..addAll(<int>[seg, end]);
+      comments?.addAll(localComments!);
       return end;
     }
     if (fString && src.startsWith('{{', i)) {
@@ -4081,7 +4108,13 @@ int _lexString(String src, int q, List<int> out) {
     if (dollar || (fString && d == '{')) {
       final int open = i + (dollar ? 1 : 0);
       local.addAll(<int>[seg, open + 1]);
-      final int close = _lexCode(src, open + 1, local, nested: true);
+      final int close = _lexCode(
+        src,
+        open + 1,
+        local,
+        nested: true,
+        comments: localComments,
+      );
       if (close >= src.length) return -1;
       seg = close;
       i = close + 1;
@@ -4502,9 +4535,7 @@ void _scanGitProgramArgs(String src, GitConfigScan scan) {
   final List<bool> nonCode = scan._maskOf(src);
   for (final RegExpMatch m in RegExp(_gitProgram).allMatches(src)) {
     final String line = _lineAt(src, m.start);
-    if (line.startsWith('//') ||
-        line.startsWith('#') ||
-        _insideQuotes(src, m.start)) {
+    if (_inLineComment(src, m.start) || _insideQuotes(src, m.start)) {
       continue;
     }
     // 带目录的只在程序位置当 git；在这里（交给不起进程的调用）得后面紧跟像 git
@@ -4869,9 +4900,10 @@ List<(String, int)> _logicalLinesAt(String source) {
     pending.clear();
   }
   if (pending.isNotEmpty) lines.add((pending.toString(), start));
-  return lines
-      .where(((String, int) l) => !l.$1.trimLeft().startsWith('//'))
-      .toList();
+  return lines.where(((String, int) l) {
+    final int lead = l.$1.length - l.$1.trimLeft().length;
+    return lead == l.$1.length || !_inLineComment(l.$1, lead);
+  }).toList();
 }
 
 /// 带一个参数的 git 全局选项（不写成 `--opt=值` 时下一个词是它的参数）。
@@ -6011,8 +6043,8 @@ void _scanArgLists(String src, GitConfigScan scan) {
   for (final RegExpMatch m in RegExp(
     r'''(['"])(config|-c|--config-env)\1(?=[ \t]*(?:,|\r?\n))''',
   ).allMatches(src)) {
-    final String line = _lineAt(src, m.start);
-    if (line.startsWith('//') || !_atGitTopLevel(src, nonCode, m.start)) {
+    if (_inLineComment(src, m.start) ||
+        !_atGitTopLevel(src, nonCode, m.start)) {
       continue;
     }
     _readGitList(src, _gitListOpen(src, nonCode, m.start), scan);
@@ -6064,8 +6096,8 @@ void _scanOpaqueArgSources(String src, GitConfigScan scan) {
   // （[_sequenceParen]），整个括号按 git 的参数表读。其余（`'…'.split(…)`、
   // `<T>{…}.toList()`、变量、调用）一律交 [_judgeOpaque]。
   for (final RegExpMatch m in _gitArgsExpression.allMatches(src)) {
+    if (_inLineComment(src, m.start)) continue;
     final String line = _spanLine(src, m.start, m.end);
-    if (line.startsWith('//') || line.startsWith('#')) continue;
     // 带目录的程序名只在起进程 API 的程序实参上当 git（[_gitHeadCounts]）：
     // `writeFakeGit('$fakeBin/git', bash: …)` 的第一个实参是文件路径。
     final Match? programLit = RegExp(
@@ -6115,8 +6147,7 @@ void _scanOpaqueArgSources(String src, GitConfigScan scan) {
     _judgeOpaque(src, m.start, line, name, scan);
   }
   for (final RegExpMatch m in _spreadElement.allMatches(src)) {
-    final String line = _lineAt(src, m.start);
-    if (line.startsWith('//') || line.startsWith('#')) continue;
+    if (_inLineComment(src, m.start)) continue;
     if (_insideQuotes(src, m.start) || !_atGitTopLevel(src, nonCode, m.start)) {
       continue;
     }
@@ -6140,10 +6171,7 @@ void _scanOpaqueArgSources(String src, GitConfigScan scan) {
               !_isGitList(src, open)) {
       continue;
     }
-    final String line = _lineAt(src, open);
-    if (line.startsWith('//') ||
-        line.startsWith('#') ||
-        _insideQuotes(src, open)) {
+    if (_inLineComment(src, open) || _insideQuotes(src, open)) {
       continue;
     }
     // 名字带 git 的函数定义里的 `[`（Dart 可选位置参数组、Python 默认值）不是
@@ -6829,8 +6857,8 @@ void _scanEnvInjection(String src, GitConfigScan scan) {
   final Map<String, List<(int, _Element)>> values =
       <String, List<(int, _Element)>>{};
   for (final RegExpMatch m in assign.allMatches(src)) {
+    if (_inLineComment(src, m.start)) continue;
     final String line = _lineAt(src, m.start);
-    if (line.startsWith('//') || line.startsWith('#')) continue;
     final _Element v = _assignedValue(src, m.end);
     switch (m.group(1)) {
       case 'KEY':

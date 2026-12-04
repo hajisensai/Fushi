@@ -44,7 +44,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     _focusOwnership.reclaim(FocusReclaimCause.contentReady);
     // BUG-1052：失败路径也要起阅读计时——遮罩已摘、书能读，却一秒都不记时长
     // （字数照常累计 ⇒ 速度又爆表）。
-    _ensureStudyClock();
+    _studyClock.ensure();
     FushiToast.show(
       msg: failure.cause == RestoreAbandonCause.watchdogExpired
           ? t.reader_content_timeout
@@ -191,9 +191,9 @@ extension _ReaderNavigation on _ReaderFushiPageState {
 
     // BUG-1052：这里**不再**重锚任何会话时钟。本方法（恢复完成）每次重排版/重恢复
     // 都会跑，旧代码在此重置 `_sessionStartTime`，把上一段还没落库的前台阅读时长整段
-    // 抹掉。[_ensureStudyClock] 的 start() 对已在跑的时钟是 no-op，重排版
+    // 抹掉。[ReaderStudyClockController.ensure] 的 start() 对已在跑的时钟是 no-op，重排版
     // 不打断计时。
-    _ensureStudyClock();
+    _studyClock.ensure();
     // 字数账本（ReadUnitLedger）在恢复完成时**不碰**：不播种（旧标量水位要在这里
     // 播种，漏一处就是幻象字数，BUG-1107 / 2168），也不再判「原位恢复」——离开当前
     // 单元的结算已经在**离开那一刻**做掉（[_beginNavigation] 与同章跳转入口统一
@@ -353,7 +353,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     );
     // v92 阅读空闲门：滚动 / 翻页回传 = 用户输入（听书自动翻页也经此），喂时钟。
     // 10s 进度轮询走 [_refreshProgress] 不经这里，不会把挂机伪装成输入。
-    if (!gated) _studyClock?.touch();
+    if (!gated) _studyClock.touch();
     // TODO-151/164 / BUG-225 诊断（默认 off，DebugLogService.instance.enabled 门控）。
     if (DebugLogService.instance.enabled) {
       debugPrint(
@@ -382,7 +382,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     }
     _refreshProgress().whenComplete(() {
       if (!mounted) return;
-      if (_position.state.sampling.pending) _studyClock?.touch();
+      if (_position.state.sampling.pending) _studyClock.touch();
       _dispatchPosition(ScrollSampleFinished(now: DateTime.now()));
     });
   }
@@ -590,7 +590,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       _audiobookController?.noteManualReaderNavigation();
     }
     _progressPollTimer?.cancel();
-    _flushReadingStats();
+    _studyClock.flush();
 
     // BUG-162: 普通翻章去新位置，无该章精确锚 → -1 走分数；同章程序化重分页可显式
     // 传 charOffset 保不动点。
@@ -865,7 +865,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     } else {
       _audiobookController?.cancelChapterTransition();
     }
-    _flushReadingStats();
+    _studyClock.flush();
 
     // BUG-162: 新章/fragment 跳转走分数/fragment，非 char 锚 → -1。
     _beginNavigation(
@@ -991,7 +991,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     if (_book == null || _controller == null || !entry.isSpread) return;
 
     _progressPollTimer?.cancel();
-    _flushReadingStats();
+    _studyClock.flush();
 
     // BUG-162: spread 导航去章首，无 char 锚 → -1；不要 fragment 跳转（fragment=null）。
     _beginNavigation(
@@ -1347,11 +1347,11 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       // 翻走那一刻入账，落进刚开的段（BUG-3100：旧顺序先 arrive，时钟还停着，
       // 这页字数按停表丢弃，读完一页统计为 0）。
       arriveReadUnitThroughStartGate(
-        gate: _studyClockStartGate,
+        gate: _studyClock.startGate,
         ledger: _readLedger,
         start: unitStart,
         end: unitEnd,
-        onAutoStart: _onStudyClockAutoStartOnTurn,
+        onAutoStart: _studyClock.autoStartOnTurn,
       );
     } else if (unitStart >= 0 && snapshot.charOffsetEnd < 0) {
       // BUG-2492：JS 判起点不在本页 / 页尾探不到 → 第四段 -1 → 不 arrive（宁可不计）。
@@ -1765,7 +1765,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   Future<void> _flushAllForProcessExit() async {
     await _flushPosition();
     // 退出 / 退后台不是翻走：站着的那页不结算（`ReadUnitLedger` 类文档），只写穿时钟。
-    await _flushReadingStats();
+    await _studyClock.flush();
     await _audiobookController?.flushPosition();
     // BUG-4807：追踪上报不在位置落库的等待链上，但进程要走了——把刚发起的那次
     // 等完，否则这次阅读的进度要到下次开书才报得出去。放在本地写穿之后：慢网不
@@ -1832,131 +1832,6 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       );
     }
   }
-
-  /// 把本 session 累积的字数 + 阅读时长落库。返回的 Future 在 DB 写完成后才完成，
-  /// 供进程退出路径 await（TODO-086/BUG-191）；其余生命周期调用点 fire-and-forget
-  /// （不 await 返回的 Future，行为同旧版）。计数器在发起写之前清零，保证同一段
-  /// 时长/字数不会被重复累加。
-  /// v92：建好并启动本页唯一的阅读时钟（幂等；对已在跑的时钟 start() 是 no-op，
-  /// 重排版 / 重恢复不打断计时、不重锚任何账）。
-  ///
-  /// 时长与字数记到**同一段**（`study_segments` 同 uid 一行）：不存在第二本账可被
-  /// 重锚吃掉（BUG-1052），也不存在「有时长没字数被拒写」的口径分叉（BUG-1107）。
-  /// 空闲门（[kDefaultReadingIdleTimeout]）+ 生命周期 stop/start 的前台门只对阅读
-  /// 面生效（用户拍板：视频以播放态为准）。
-  StudyClock _ensureStudyClock() {
-    final StudyClock clock = _studyClock ??= StudyClock(
-      database: appModel.database,
-      mediaKind: kActivityMediaBook,
-      mediaKey: widget.bookKey,
-      title: _book?.title ?? widget.bookKey,
-      format: BookFormat.epub.dbValue,
-      onWriteError: (Object e, StackTrace st) =>
-          ErrorLogService.instance.log('StudyClock.write(epub)', e, st),
-      deferWrite: ExitFlushRegistry.instance.defer,
-    );
-    // BUG-2213：空闲门分钟数每次都从设置刷（字段本就可变）——旧实现只在建时钟时
-    // 快照一次，阅读中改设置要退出重开书才生效。
-    clock.idleTimeout = appModel.readingIdleTimeout;
-    // 手动暂停 / 切后台 / 面板打开时不自动起表（章导航 / 进度刷新都会经这里）：
-    // 统一判据，见 [studyClockMayRun]（BUG-2209：旧实现只看手动暂停旗，后台听书
-    // 跟随每次翻章都把生命周期已停掉的时钟重新起表）。
-    if (_studyClockMayRun) clock.start();
-    return clock;
-  }
-
-  /// 阅读计时开始方式「翻页后开始」：门刚判出首次向前翻页（判据
-  /// [readerStudyClockTurnAdvanced]：只比相邻两次落定、跳转后首次落定不算、重排
-  /// 漂移不算、回翻不算），按统一判据起表。由 [arriveReadUnitThroughStartGate] 在
-  /// 账本 arrive **之前**调用（BUG-3100）。
-  void _onStudyClockAutoStartOnTurn() {
-    studyDiag('clock', 'auto-start on first page turn');
-    _startStudyClockFromGate();
-  }
-
-  /// 开始方式门刚清掉暂停旗：建表（[_ensureStudyClock] 按判据 start）、刷新计时键
-  /// 的暂停态图标。面板压正文 / 切后台时判据仍不放行，与手动「继续」同律。
-  void _startStudyClockFromGate() {
-    if (!mounted) return;
-    _rebuild(() {});
-    _ensureStudyClock();
-    _syncStudyClockRunState();
-  }
-
-  /// 时钟此刻可跑（[studyClockMayRun]）。
-  ///
-  /// BUG-2558：`audiobookPlaying` 直接读控制器的**当前**播放态，不用任何镜像字段——
-  /// 判据要的是「此刻真在出声」，缓存一份就会在媒体中心暂停后多计到下一次事件。
-  /// [_noteAudiobookPlayingForStudyClock] 那枚镜像只负责边沿检测（何时该 sync），
-  /// 不参与判定。
-  bool get _studyClockMayRun =>
-      !_sourceReviewActive &&
-      studyClockMayRun(
-        manualPause: _studyClockManualPause,
-        lifecycleStopped: _studyClockLifecycleStopped,
-        modalDepth: _studyClockModalDepth + (_studyCoverWatch.covered ? 1 : 0),
-        audiobookPlaying: _audiobookController?.isPlaying ?? false,
-      );
-
-  /// 把时钟运行态对齐到判据：可跑 → `start()`（对已在跑的是 no-op），不可跑 →
-  /// `stop()`（结算部分窗口 + 封段落库；对已停的是 no-op）。三枚旗任一翻转后调用。
-  void _syncStudyClockRunState() {
-    final StudyClock? clock = _studyClock;
-    if (clock == null) return;
-    if (_studyClockMayRun) {
-      clock.start();
-    } else {
-      unawaited(clock.stop());
-    }
-  }
-
-  /// 有声书播放态翻转时把时钟运行态对齐回判据（BUG-2558）。
-  ///
-  /// 后台 / 失焦期间「有声书在播」是 [studyClockMayRun] 里唯一能豁免生命周期停表的
-  /// 输入，而**暂停之后不会再有 cue 推进**——媒体中心按下暂停 / 播完 / 耳机拔出那一刻
-  /// 若不立刻 sync，时钟会一直空转到下一次前台事件（回前台才结算，整段静音被计成阅读）。
-  /// 反向同理：后台按播放要立刻续表。
-  ///
-  /// 只在翻转时 sync（每次 cue 推进都 sync 语义等价，但会每 125ms 发起一次注定 no-op
-  /// 的 `stop()`）。镜像字段只做边沿检测，判据本身仍现读控制器。
-  void _noteAudiobookPlayingForStudyClock(bool playing) {
-    if (playing == _audiobookPlayingForStudyClock) return;
-    _audiobookPlayingForStudyClock = playing;
-    // 阅读计时开始方式「翻页后开始」：按下有声书播放同样算开始阅读（「手动」不受
-    // 影响——手动暂停旗照旧一票否决，听书也要用户自己点继续）。
-    if (_studyClockStartGate.noteAudiobookPlaying(playing)) {
-      studyDiag('clock', 'auto-start on audiobook play');
-      _startStudyClockFromGate();
-      return;
-    }
-    _syncStudyClockRunState();
-  }
-
-  /// 在面板 / 弹层 / 全页路由压住正文期间停表（BUG-2208，对齐 Hoshi Android 的
-  /// `modalPaused`）：进入时 `stop()` 结算到此刻并封段落库，退出后按判据续表
-  /// （手动暂停 / 后台仍不续）。查词浮窗与 Anki 制卡对话框**不**经这里——那是阅读的
-  /// 一部分。计数而非 bool：面板里再开对话框（有声书面板 → 导入）嵌套时不会提前续表。
-  Future<T?> _withStudyClockPaused<T>(Future<T?> Function() body) async {
-    _studyClockModalDepth++;
-    _syncStudyClockRunState();
-    try {
-      // Every reader-covering modal (including unbound audio import) shares
-      // the same selection boundary. Set depth before awaiting WebView cleanup.
-      await _clearReaderAppSelection();
-      if (!mounted) return null;
-      return await body();
-    } finally {
-      _studyClockModalDepth--;
-      if (mounted) _syncStudyClockRunState();
-    }
-  }
-
-  /// 把「上一次 tick 到现在」的部分窗口结算并落库（不停表）。章导航 / 退出 /
-  /// 生命周期节点调用，让最后一段不因随后的 dispose 而丢。写库失败由时钟 fail-open
-  /// 并在下个 tick 用绝对值重写，这里没有任何计数器可清、也没有任何东西能重复累加。
-  Future<void> _flushReadingStats() async {
-    await _studyClock?.flushNow();
-  }
 }
 
 /// 位置驱动器（[ReadingPositionDriver]）的宿主：把位置机效果里要页面做的事转回本页。
@@ -1995,7 +1870,7 @@ final class _ReaderPositionHost implements ReadingPositionHost {
 
   // v92 阅读空闲门：节流尾沿补采同样是用户滚动的延续，喂时钟。
   @override
-  void onScrollThrottleElapsed() => _page._studyClock?.touch();
+  void onScrollThrottleElapsed() => _page._studyClock.touch();
 
   @override
   void sampleViewportNow() => _page._runScrollSample();

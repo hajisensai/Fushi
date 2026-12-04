@@ -29,7 +29,6 @@ import 'package:fushi/src/media/source_library/source_scan_temp.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
-import 'package:fushi_engine/media/video/intake/video_move_identity.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 import 'package:path/path.dart' as p;

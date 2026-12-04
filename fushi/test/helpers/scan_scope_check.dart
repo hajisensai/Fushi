@@ -86,6 +86,44 @@ List<String> scanProbes(
   ];
 }
 
+/// [file] 顶上声明的 [globs] 里的死声明：仓库里一个文件都匹配不到（[repoFiles]，仓库根相对），
+/// 也不盖住 [file] 自己写出根的任何一处列目录的探针。[scans] 只在有 glob 匹配不到文件时才取
+/// （追根要读整个 import 闭包）。
+///
+/// 「声明」只有这一份判据：[checkScanScopes] 要求写出根的文件的声明盖住 [scanProbes] 造的
+/// 探针（建议的 glob 也按探针给），这里把盖住同一批探针的 glob 判成活的（它管的是「以后根下
+/// 出现这类文件也选中」，眼下一个都没有不算死）。扫描面守卫要求写的声明，tests_for_changes
+/// 守卫就不会判它死——以前那边只认按模式列目录的探针，非递归列目录而子目录下没有直接文件
+/// 时，扫描面守卫要的 `<根>/*/*` 被判成死声明，两边互相矛盾。
+List<String> deadDeclarations(
+  String file, {
+  required Iterable<String> globs,
+  required List<DirectoryScan> Function() scans,
+  required Iterable<String> repoFiles,
+  required List<String> Function(String root) filesUnder,
+}) {
+  List<String>? probes;
+  return <String>[
+    for (final String glob in globs)
+      if (!_declarationIsLive(
+        globToRegExp(glob),
+        repoFiles,
+        () => probes ??= <String>[
+          for (final DirectoryScan s in scans())
+            if (s.origin == file && s.root != null)
+              ...scanProbes(s, filesUnder),
+        ],
+      ))
+        glob,
+  ];
+}
+
+bool _declarationIsLive(
+  RegExp glob,
+  Iterable<String> repoFiles,
+  List<String> Function() probes,
+) => repoFiles.any(glob.hasMatch) || probes().any(glob.hasMatch);
+
 /// 跑一遍判定。[tests] 是要查的测试（仓库根相对）；[unscoped] / [broad] 是豁免账本；
 /// [summaries] 是测试经 `package:` 引到的产品代码里列目录函数的形参摘要（[listingSummaries]）；
 /// [parsed] 是与生成摘要共用的语法树缓存（不给就自建一份）。

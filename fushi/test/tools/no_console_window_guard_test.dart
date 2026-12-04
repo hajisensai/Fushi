@@ -23,6 +23,9 @@ library;
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -60,6 +63,33 @@ void main() {
       // A hidden site elsewhere in the file does not cover this one.
       expect(_wmiUnhidden('$hidden\n$shown'), <int>[2]);
       expect(_wmiUnhidden('$shown\n$hidden'), <int>[1]);
+      // In a Dart file only its string literals are the script (read through
+      // the syntax tree): a hiding `$si = ...` left in a comment does not
+      // hide, a Create in a comment is no call; lines stay the file's.
+      expect(
+        _wmiUnhidden(
+          _scriptText(
+            'tool/x.dart',
+            '// \$si = New-CimInstance -ClassName Win32_ProcessStartup '
+                '-ClientOnly -Property @{ShowWindow=[uint16]0};\n'
+                "const String c = r'Invoke-CimMethod -ClassName Win32_Process "
+                '-MethodName Create -Arguments @{CommandLine=\$c; '
+                "ProcessStartupInformation=\$si}';\n"
+                '// $shown\n',
+          ),
+        ),
+        <int>[2],
+      );
+      // An escaped `\$` in a Dart string is the `$` PowerShell gets.
+      expect(
+        _wmiUnhidden(
+          _scriptText(
+            'tool/x.dart',
+            "const String c = '${hidden.replaceAll(r'$', r'\$')}';",
+          ),
+        ),
+        isEmpty,
+      );
       // Startup information that does not hide the window is not enough.
       expect(
         _wmiUnhidden(
@@ -97,7 +127,7 @@ void main() {
 
     test('the rule itself', () {
       List<(int, String)> v(String text, [String rel = 'tool/x.ps1']) =>
-          _taskViolations(rel, text);
+          _taskViolations(rel, _scriptText(rel, text));
       // The forms the two installers had.
       expect(
         v(
@@ -125,12 +155,30 @@ void main() {
       expect(v(r"$s = New-Object -ComObject 'Schedule.Service'"), hasLength(1));
       expect(v("schtasks /create /tn x /tr 'cmd /c y'"), hasLength(1));
       expect(
-        v("Process.run('schtasks', ['/create', '/tn', 'x'])", 'tool/x.dart'),
+        v(
+          "void f() => Process.run('schtasks', ['/create', '/tn', 'x']);",
+          'tool/x.dart',
+        ),
         hasLength(1),
       );
       expect(
         v("subprocess.run(['SCHTASKS.EXE', '/Create'])", 'tool/x.py'),
         hasLength(1),
+      );
+      // A Dart file's comments are not script; its strings are.
+      expect(
+        v('// schtasks /create is gone\nvoid f() {}', 'tool/x.dart'),
+        isEmpty,
+      );
+      expect(
+        v(
+          r'// $p = New-ScheduledTaskPrincipal -UserId $u -LogonType S4U'
+              '\n'
+              r"const String c = r'Register-ScheduledTask -TaskName a -Action $x "
+              r"-Principal $p';",
+          'tool/x.dart',
+        ),
+        <(int, String)>[(2, 'Register-ScheduledTask')],
       );
       // Changing an existing task's action goes through the entry too, in
       // the home as well; commands match in any case, not inside a longer
@@ -201,7 +249,9 @@ const String _kSelf = 'fushi/test/tools/no_console_window_guard_test.dart';
 /// Every script or source file of the repository (tracked or not yet,
 /// ignored ones aside) that could start a process through WMI or the Task
 /// Scheduler: (path from the repo root, text). git grep picks the candidates
-/// (any mention, any case); the rules read them whole. Run from fushi/.
+/// (any mention, any case); the rules read them whole -- a Dart file as its
+/// string literals ([_scriptText]): the script it runs is there, its code and
+/// comments are not script. Run from fushi/.
 List<(String, String)> _scriptSources() {
   final ProcessResult r = Process.runSync('git', <String>[
     'grep',
@@ -219,9 +269,76 @@ List<(String, String)> _scriptSources() {
   return <(String, String)>[
     for (final String rel in '${r.stdout}'.split('\n'))
       if (rel.trim().isNotEmpty && rel.trim() != _kSelf)
-        (rel.trim(), File('../${rel.trim()}').readAsStringSync()),
+        (
+          rel.trim(),
+          _scriptText(rel.trim(), File('../${rel.trim()}').readAsStringSync()),
+        ),
   ];
 }
+
+/// The script text of the file [rel] with contents [raw]: of a Dart file only
+/// its string literals (where its PowerShell / commands are), read through
+/// the syntax tree -- code, comments and interpolated expressions blanked out
+/// to the same length with the line breaks kept (so lines are the file's), an
+/// escaped `\$` read as the `$` it is; any other file as it is.
+String _scriptText(String rel, String raw) {
+  if (!rel.endsWith('.dart')) return raw;
+  final List<String> out = <String>[
+    for (int i = 0; i < raw.length; i++)
+      raw[i] == '\n' || raw[i] == '\r' ? raw[i] : ' ',
+  ];
+  parseString(content: raw, throwIfDiagnostics: false).unit.accept(
+    _StringParts((int start, int end, {required bool rawString}) {
+      for (int i = start; i < end; i++) {
+        out[i] = raw[i];
+      }
+      if (rawString) return;
+      for (int i = start; i + 1 < end; i++) {
+        if (raw[i] != r'\') continue;
+        if (raw[i + 1] == r'$') out[i] = ' ';
+        i++;
+      }
+    }),
+  );
+  return out.join();
+}
+
+/// Hands the contents of each string literal part to [keep]: (start, end) in
+/// the source, and whether it is a raw string (no escapes).
+class _StringParts extends RecursiveAstVisitor<void> {
+  _StringParts(this.keep);
+
+  final void Function(int start, int end, {required bool rawString}) keep;
+
+  @override
+  void visitSimpleStringLiteral(SimpleStringLiteral node) =>
+      keep(node.contentsOffset, node.contentsEnd, rawString: node.isRaw);
+
+  @override
+  void visitInterpolationString(InterpolationString node) =>
+      keep(node.contentsOffset, node.contentsEnd, rawString: false);
+}
+
+/// The name of the PowerShell variable `$name` at [from] in [text] (white
+/// space before it skipped), or null when no variable stands there.
+String? _psVariableAt(String text, int from) {
+  int i = from;
+  while (i < text.length && text[i].trim().isEmpty) {
+    i++;
+  }
+  if (i >= text.length || text[i] != r'$') return null;
+  final int start = ++i;
+  while (i < text.length && _psWordChar(text.codeUnitAt(i))) {
+    i++;
+  }
+  return i > start ? text.substring(start, i) : null;
+}
+
+bool _psWordChar(int c) =>
+    c == 0x5f || // _
+    (c >= 0x30 && c <= 0x39) ||
+    (c >= 0x41 && c <= 0x5a) ||
+    (c >= 0x61 && c <= 0x7a);
 
 /// What is scanned: everything a process can be started from.
 const List<String> _kScriptExtensions = <String>[
@@ -277,21 +394,16 @@ List<int> _wmiUnhidden(String text) {
         }
       }
     }
-    // Hidden: the table's ProcessStartupInformation is a variable assigned a
-    // window-hiding New-CimInstance between the previous Create and this one.
-    final String? arguments = table;
+    final RegExpMatch? key = table == null
+        ? null
+        : RegExp(r'ProcessStartupInformation\s*=').firstMatch(table);
+    final String? si = key == null ? null : _psVariableAt(table!, key.end);
     final bool hidden =
-        arguments != null &&
-        _assignedVariables(
-          text.substring(previous, m.start),
-          r'New-CimInstance[^;]*ShowWindow\s*=\s*\[uint16\]0',
-        ).any(
-          (String v) => RegExp(
-            r'ProcessStartupInformation\s*=\s*'
-            '${RegExp.escape(v)}'
-            r'(?!\w)',
-          ).hasMatch(arguments),
-        );
+        si != null &&
+        RegExp(
+          '\\\$${RegExp.escape(si)}\\s*=\\s*New-CimInstance[^;]*'
+          r'ShowWindow\s*=\s*\[uint16\]0',
+        ).hasMatch(text.substring(previous, m.start));
     if (!hidden) out.add(_lineOf(text, m.start));
     previous = m.end;
   }
@@ -351,55 +463,35 @@ List<(int, String)> _taskViolations(String rel, String text) {
       continue;
     }
     if (home) continue;
-    // Off the desktop: `-User SYSTEM` on the call itself, or `-Principal $p`
-    // with `$p` assigned an off-desktop New-ScheduledTaskPrincipal before it.
+    final RegExpMatch? principalKey = RegExp(r'-Principal\s').firstMatch(call);
+    final String? principal = principalKey == null
+        ? null
+        : _psVariableAt(call, principalKey.end);
     final bool offDesktop =
         RegExp(
-          r'''-User(?:Id)?\s+['"]?(?:SYSTEM|NT AUTHORITY)''',
+          r'''-User(Id)?\s+['"]?(SYSTEM|NT AUTHORITY)''',
           caseSensitive: false,
         ).hasMatch(call) ||
-        _assignedVariables(
-          before,
-          r'''New-ScheduledTaskPrincipal[^\n]*(?:-LogonType\s+(?:S4U|ServiceAccount|Password)\b|-UserId\s+['"]?(?:SYSTEM|NT AUTHORITY))''',
-          caseSensitive: false,
-        ).any(
-          (String v) => RegExp(
-            r'-Principal\s+'
-            '${RegExp.escape(v)}'
-            r'(?!\w)',
-          ).hasMatch(call),
-        );
+        (principal != null &&
+            RegExp(
+              '\\\$${RegExp.escape(principal)}\\s*=\\s*New-ScheduledTaskPrincipal'
+              r'''[^\n]*(-LogonType\s+(S4U|ServiceAccount|Password)\b|-UserId\s+['"]?(SYSTEM|NT AUTHORITY))''',
+              caseSensitive: false,
+            ).hasMatch(before));
     if (!offDesktop) {
       out.add((_lineOf(text, m.start), 'Register-ScheduledTask'));
     }
   }
-  void flag(RegExp what, String name) {
-    for (final RegExpMatch m in what.allMatches(text)) {
-      out.add((_lineOf(text, m.start), name));
+  void anywhere(RegExp form, String what) {
+    for (final RegExpMatch m in form.allMatches(text)) {
+      out.add((_lineOf(text, m.start), what));
     }
   }
 
-  flag(
+  anywhere(
     RegExp(r'Schedule\.Service', caseSensitive: false),
     'COM Schedule.Service',
   );
-  flag(RegExp(r'\bschtasks\b', caseSensitive: false), 'schtasks');
+  anywhere(RegExp(r'\bschtasks\b', caseSensitive: false), 'schtasks');
   return out;
 }
-
-/// The PowerShell variables (`$name`, as written) in [text] assigned
-/// (`$name = …`) a value matching [value], a pattern without capture groups:
-/// the variable is the whole match (the value is a lookahead).
-List<String> _assignedVariables(
-  String text,
-  String value, {
-  bool caseSensitive = true,
-}) => <String>[
-  for (final RegExpMatch m in RegExp(
-    r'\$\w+(?=\s*=\s*(?:'
-    '$value'
-    r'))',
-    caseSensitive: caseSensitive,
-  ).allMatches(text))
-    m[0]!,
-];

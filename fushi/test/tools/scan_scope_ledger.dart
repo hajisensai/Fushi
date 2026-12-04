@@ -326,6 +326,12 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
     globs: <String>{'**'},
     reason: '判定读全仓库的文件清单（根下出现了哪些扩展名）',
   ),
+  'fushi/test/tools/no_console_window_guard_test.dart': (
+    globs: <String>{'**'},
+    reason:
+        '用 git grep 在全仓库（含未跟踪文件）找能起 WMI 进程 / 计划任务的脚本，'
+        '任何目录里的 .dart / .ps1 / .sh / .yml … 都可能新增这种调用点',
+  ),
   'fushi/test/anki/auto_reposition_repository_delegation_test.dart': (
     globs: <String>{'packages/**'},
     reason:

@@ -172,7 +172,7 @@ class _ReaderLyricsClock implements LyricsPlayerClock {
   @override
   LyricsPlayerStats get stats {
     if (!_state.mounted) return LyricsPlayerStats.empty;
-    final StudySessionTotals totals = _state._readingSessionTotals();
+    final StudySessionTotals totals = _state._studyClock.sessionTotals();
     return LyricsPlayerStats(
       sessionDurationMs: totals.durationMs,
       sessionChars: totals.chars,
@@ -518,7 +518,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     if (shown || !mounted) return;
     src.setPreference<bool>(key: kLyricsModeHintShownPrefShortKey, value: true);
     unawaited(
-      _withStudyClockPaused(
+      _studyClock.whilePaused(
         () => showAppDialog<void>(
           context: context,
           builder: (BuildContext ctx) => ReaderLyricsModeHintDialog(
@@ -650,11 +650,11 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     if (range != null) {
       _traceArrive(range.$1, range.$2);
       arriveReadUnitThroughStartGate(
-        gate: _studyClockStartGate,
+        gate: _studyClock.startGate,
         ledger: _readLedger,
         start: range.$1,
         end: range.$2,
-        onAutoStart: _onStudyClockAutoStartOnTurn,
+        onAutoStart: _studyClock.autoStartOnTurn,
       );
       _progressCurrentChars = range.$1;
     }
@@ -700,7 +700,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 正文一致）。
   void _noteLyricsUserActivity() {
     if (!_lyricsMode) return;
-    _studyClock?.touch();
+    _studyClock.touch();
   }
 
   /// 进歌词时：按章装 cue 的书（SMIL 等非整书家族）把控制器的章 cue 换成整书 cue。
@@ -801,7 +801,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       jumpMarks: _audioJumpMarks(),
       // 章名跟当前句走（正文停在进歌词时的章，不代表音频所在章）。
       chapterLabel: _book == null ? null : _currentChapterLabel(),
-      statsTimerPaused: _studyClockManualPause,
+      statsTimerPaused: _studyClock.manualPause,
       illustrations: _lyricsIllustrations
         // 提示方式随设置面板实时生效（只影响之后的自动弹出，不通知监听者）。
         ?..autoOpenCard =
@@ -846,7 +846,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       // ±10 秒与有声书侧栏同一条 seekRelative 漏斗。
       onSeekRelative: (int seconds) => unawaited(ctrl.seekRelative(seconds)),
       // 计时键：阅读器手动暂停旗（与顶栏计时键、快捷键 P 同一入口）。
-      onToggleStatsTimer: _toggleStudyClockManualPause,
+      onToggleStatsTimer: _studyClock.toggleManualPause,
       onSpeedPanel: (LyricsMenuAnchor anchor) =>
           unawaited(_showLyricsSpeedPanel(ctrl, anchor)),
       // 音画同步面板：整本偏移，与设置 › 有声书「音画同步」同一个偏好（反馈
@@ -886,7 +886,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 面板压着歌词页期间停表（BUG-2208，与阅读器的面板同一口径）。
   Future<void> _showLyricsTypographyPanel(LyricsMenuAnchor anchor) async {
     final ReaderFushiSource src = ReaderFushiSource.instance;
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => showLyricsTypographyPanel(
         anchorContext: anchor.context,
         fontSize: src.lyricsFontSize,
@@ -918,7 +918,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     LyricsMenuAnchor anchor,
   ) async {
     if (!mounted || !anchor.context.mounted) return;
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => showLyricsSpeedPanel(
         anchorContext: anchor.context,
         speed: ctrl.speed,
@@ -937,7 +937,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     LyricsMenuAnchor anchor,
   ) async {
     if (!mounted || !anchor.context.mounted) return;
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => showLyricsAvSyncPanel(
         anchorContext: anchor.context,
         delayMs: ctrl.delayMs,
@@ -960,7 +960,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   Future<void> _showLyricsControlLayoutEditor() async {
     if (!mounted) return;
     final ReaderFushiSource src = ReaderFushiSource.instance;
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => showLyricsControlLayoutEditorSheet(
         context: context,
         read: (bool compact) => src.lyricsControlLayoutFor(compact: compact),
@@ -991,13 +991,13 @@ extension _ReaderLyrics on _ReaderFushiPageState {
           onPressed: () => unawaited(_showLyricsSpeedPanel(ctrl, anchor)),
         );
       case LyricsControlItem.studyTimer:
-        final bool paused = _studyClockManualPause;
+        final bool paused = _studyClock.manualPause;
         return ReaderHeaderAction(
           icon: paused ? FushiIcons.timerOff : FushiIcons.timer,
           label: paused
               ? t.reader_stats_clock_resume
               : t.reader_stats_clock_pause,
-          onPressed: _toggleStudyClockManualPause,
+          onPressed: _studyClock.toggleManualPause,
         );
       case LyricsControlItem.replayCue:
         return ReaderHeaderAction(
@@ -1080,7 +1080,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     final List<String> audioPaths = <String>[
       for (final File f in ctrl.audioFiles) f.path,
     ];
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => runAudiobookSubtitleExport(
         cues: cues,
         audioPaths: audioPaths,

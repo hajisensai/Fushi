@@ -422,7 +422,7 @@ void main() {
 
     test('歌词页上的手动翻看喂空闲门（与正文滚动回传同律）', () {
       final String note = methodBody(src, '  void _noteLyricsUserActivity()');
-      expect(containsCodeLine(note, '_studyClock?.touch();'), isTrue);
+      expect(containsCodeLine(note, '_studyClock.touch();'), isTrue);
       expect(
         'if (event.browsing) _noteLyricsUserActivity();'.allMatches(src),
         hasLength(1),

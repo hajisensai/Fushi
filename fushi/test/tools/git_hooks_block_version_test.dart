@@ -62,14 +62,13 @@ void main() {
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('fushi_hook_version_');
     repo = '${tmp.path}/repo'.replaceAll('\\', '/');
-    for (final FileSystemEntity f in Directory(
+    // 只拷钩子目录下一层的文件（block_snapshots/ 子目录由快照用例另读）。
+    for (final File f in Directory(
       '$repoRoot/tool/git_hooks',
-    ).listSync()) {
-      if (f is File) {
-        File('$repo/tool/git_hooks/${f.uri.pathSegments.last}')
-          ..createSync(recursive: true)
-          ..writeAsStringSync(f.readAsStringSync().replaceAll('\r\n', '\n'));
-      }
+    ).listSync().whereType<File>()) {
+      File('$repo/tool/git_hooks/${f.uri.pathSegments.last}')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(f.readAsStringSync().replaceAll('\r\n', '\n'));
     }
     final ProcessResult init = git(<String>['init', '-q', '-b', 'main']);
     expect(init.exitCode, 0, reason: '${init.stdout}${init.stderr}');

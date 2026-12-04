@@ -15,7 +15,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
-import '../helpers/fake_platform_services.dart';
+import '../helpers/mining_app_model.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 
@@ -177,7 +177,7 @@ _startMine(DictionaryPopupWebViewState state) {
 // ---------------------------------------------------------------------------
 
 class _FailingAnkiRepo extends BaseAnkiRepository {
-  _FailingAnkiRepo({super.settingsStore});
+  _FailingAnkiRepo();
 
   @override
   Future<MineOutcome> mineEntry({
@@ -213,8 +213,7 @@ class _FailingAnkiRepo extends BaseAnkiRepository {
   Future<bool> createDeck(String name) async => false;
 }
 
-AppModel _desktopModel() =>
-    AppModel(fakePlatformServices(ankiRepositoryFactory: _FailingAnkiRepo.new));
+AppModel _desktopModel() => appModelMiningTo(_FailingAnkiRepo());
 
 /// 把一条 popup.js 的 overlay 桥消息喂给生产 handler，等它经 resolveBridge 回包。
 Future<Map<String, Object?>> _overlayRoundTrip(

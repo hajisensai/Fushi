@@ -32,8 +32,13 @@ void main() {
     );
     expect(
       persist,
-      contains('final int? exact = saveArgs.charOffset;'),
+      contains('charAnchor: _charAnchorOf(saveArgs.charOffset)'),
       reason: '会话提交的精确锚必须来自纯函数结果（-1 已映射 null → unmeasured）。',
+    );
+    expect(
+      persist,
+      isNot(contains('_charAnchorOf(charOffset)')),
+      reason: '原始 charOffset（可能是 -1）不得直接当精确锚提交——BUG-285 的回归入口。',
     );
     expect(
       persist,

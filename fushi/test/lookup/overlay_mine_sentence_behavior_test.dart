@@ -10,7 +10,7 @@ import 'package:fushi/src/mining/galgame_audio_source.dart' show GalAudioSlice;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
-import '../helpers/fake_platform_services.dart';
+import '../helpers/mining_app_model.dart';
 import '../mining/fake_loopback_native.dart';
 import '../helpers/real_until.dart';
 
@@ -59,11 +59,7 @@ class _CapturingAnkiRepo extends BaseAnkiRepository {
   Future<bool> createDeck(String name) async => false;
 }
 
-AppModel _desktopModel(_CapturingAnkiRepo repo) => AppModel(
-  fakePlatformServices(
-    ankiRepositoryFactory: ({AnkiSettingsStore? settingsStore}) => repo,
-  ),
-);
+AppModel _desktopModel(_CapturingAnkiRepo repo) => appModelMiningTo(repo);
 
 Map<String, Object?> _mineMessage(
   Map<String, Object?> fields, {

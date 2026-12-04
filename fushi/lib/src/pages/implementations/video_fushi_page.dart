@@ -1498,6 +1498,11 @@ abstract class VideoFushiTestHooks {
     required int positionMs,
     required int durationMs,
   });
+
+  /// 断流后的线路故障转移还在问（[debugHandlePlaybackEnded] 起的那一问没回来）。回来后
+  /// 「这一程是否已被取代 / 换线路成没成」的判定与清这个标记在同一个同步段里，所以它
+  /// 落下就说明这一问已经处理完——测试据此等，而不是转固定轮数猜。
+  bool get debugStreamRouteFailoverInFlight;
   bool get debugVideoFocusAttached;
   bool get debugVideoSurfaceHoldsFocus;
   VideoDiscNavigationState? get debugDiscNavigationState;
@@ -2221,6 +2226,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     required int positionMs,
     required int durationMs,
   }) => _handlePlaybackEnded(positionMs: positionMs, durationMs: durationMs);
+
+  @override
+  bool get debugStreamRouteFailoverInFlight => _streamRouteFailoverInFlight;
 
   @override
   VideoDiscNavigationState? get debugDiscNavigationState =>

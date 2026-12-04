@@ -45,7 +45,7 @@ void main() {
     expect(
       compactCode(body),
       contains(
-        'if(_sideSheetOpen||_appearanceSheetOpen||_studyClockModalDepth>0||'
+        'if(_sideSheetOpen||_appearanceSheetOpen||_studyClock.modalHeld||'
         '(owner!=null&&!owner.isCurrent)){',
       ),
     );
@@ -84,8 +84,12 @@ void main() {
     expect(body, contains('_selectionActionSectionIndex = null'));
   });
   test('all audio modal routes await the shared selection boundary', () {
-    final String navigation = File(
-      'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
+    final String clock = File(
+      'lib/src/pages/implementations/reader_fushi/controllers/'
+      'reader_study_clock_controller.dart',
+    ).readAsStringSync();
+    final String shell = File(
+      'lib/src/pages/implementations/reader_fushi_page.dart',
     ).readAsStringSync();
     final String audiobook = File(
       'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
@@ -94,20 +98,25 @@ void main() {
       'lib/src/pages/implementations/reader_fushi/tts.part.dart',
     ).readAsStringSync();
     final String boundary = maskComments(
-      methodBody(navigation, 'Future<T?> _withStudyClockPaused<T>('),
+      methodBody(clock, 'Future<T?> whilePaused<T>('),
     );
-    final int lock = boundary.indexOf('_studyClockModalDepth++');
-    final int clear = boundary.indexOf('await _clearReaderAppSelection();');
+    // 选区边界由主壳装配进阅读计时 controller（G6）。
+    expect(
+      maskComments(shell),
+      contains('beforeCover: _clearReaderAppSelection,'),
+    );
+    final int lock = boundary.indexOf('_modalDepth++');
+    final int clear = boundary.indexOf('await _beforeCover();');
     final int show = boundary.indexOf('return await body();');
     expect(lock, greaterThanOrEqualTo(0));
     expect(clear, greaterThan(lock));
     expect(show, greaterThan(clear));
     expect(
       boundary.substring(clear, show),
-      contains('if (!mounted) return null;'),
+      contains('if (!_isMounted()) return null;'),
     );
     expect(boundary, contains('finally'));
-    expect(boundary, contains('_studyClockModalDepth--;'));
+    expect(boundary, contains('_modalDepth--;'));
     for (final (String, String) route in <(String, String)>[
       (audiobook, 'Future<void> _openAudioImportDialog('),
       (audiobook, 'Future<void> _openSrtBookReimport('),
@@ -120,7 +129,7 @@ void main() {
     ]) {
       expect(
         maskComments(methodBody(route.$1, route.$2)),
-        contains('_withStudyClockPaused('),
+        contains('_studyClock.whilePaused('),
         reason: route.$2,
       );
     }

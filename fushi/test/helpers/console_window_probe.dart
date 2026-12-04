@@ -56,20 +56,31 @@ List<int> _consolePids() {
 /// start-up, after CreateProcessW returned: until then (bounded) attaching
 /// fails.
 Future<Map<String, Object>> _consoleOf(int pid) async {
-  final Stopwatch since = Stopwatch()..start();
-  bool attached = _attachConsole(pid) != 0;
-  while (!attached && since.elapsed < const Duration(seconds: 20)) {
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    attached = _attachConsole(pid) != 0;
-  }
-  final int window = attached ? _getConsoleWindow() : 0;
+  await _untilState(
+    () => _attachConsole(pid) != 0,
+    what: 'attach to the console of $pid',
+  );
+  final int window = _getConsoleWindow();
   final bool visible = window != 0 && _isWindowVisible(window) != 0;
-  if (attached) _freeConsole();
+  _freeConsole();
   return <String, Object>{
-    'attached': attached,
+    'attached': true,
     'window': window,
     'visible': visible,
   };
+}
+
+/// Waits on real time until [done] holds. The deadline is only a hang guard:
+/// running out of it throws (the probe exits non-zero and the test reports
+/// [what] with stderr), it never ends the wait as an ordinary outcome.
+Future<void> _untilState(bool Function() done, {required String what}) async {
+  final Stopwatch since = Stopwatch()..start();
+  while (!done()) {
+    if (since.elapsed > const Duration(seconds: 20)) {
+      throw StateError('$what: not within 20 s');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
 }
 
 /// The step every mode starts: a console program that waits.
@@ -94,14 +105,12 @@ Future<void> main(List<String> args) async {
       await inStepProcesses((StepProcesses steps) async {
         final Process p = await _startStep(steps);
         // The step joins the console during its own start-up, after
-        // CreateProcessW returned: until then (bounded) it is not listed.
-        final Stopwatch since = Stopwatch()..start();
-        bool shared = _consolePids().contains(p.pid);
-        while (!shared && since.elapsed < const Duration(seconds: 20)) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          shared = _consolePids().contains(p.pid);
-        }
-        out['shared'] = shared;
+        // CreateProcessW returned: until then it is not listed.
+        await _untilState(
+          () => _consolePids().contains(p.pid),
+          what: 'step ${p.pid} listed on this console',
+        );
+        out['shared'] = true;
       });
     case ['attach', final String pid]:
       _freeConsole();
