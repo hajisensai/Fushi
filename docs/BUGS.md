@@ -42,7 +42,7 @@
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
 | [BUG-5852](bugs/BUG-5852-reader-test-harness-hand-listed-engine-modules.md) | 🚧 | ✅ | 阅读器 JS 测试夹具各自手写引擎模块装配表，与 install.js 脱节（selection.js 委托判据后整批红） |
-| [BUG-5838](bugs/BUG-5838-develop-reader-guard-reds.md) | 🚧 | 🚧 | develop-reader-guard-reds |
+| [BUG-5838](bugs/BUG-5838-develop-reader-guard-reds.md) | ✅ | ✅ | develop-reader-guard-reds |
 | [BUG-5836](bugs/BUG-5836-sched-old-slot-no-take-lock.md) | 🚧 | 🚧 | 过渡期：代数 ≤30 的调度器发旧版 worker_slot.sh，不认接管者锁 take.lock |
 | [BUG-5835](bugs/BUG-5835-regex-ledger-evidence-full-source.md) | 🚧 | 🚧 | 正则账本证据核验只核一条来源，能被同行拼接 / 同名调用绕过 |
 | [BUG-5834](bugs/BUG-5834-srs-empty-legacy-main-tables-block-open.md) | ✅ | ✅ | srs-empty-legacy-main-tables-block-open |

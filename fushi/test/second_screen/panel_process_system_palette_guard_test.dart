@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// The `:popup` / second-screen panel processes initialise through
 /// `AppModel.initialiseForDictionaryPopup`, not the main `initialise`. The
 /// default app theme (`system-theme`) is built from the Android wallpaper
@@ -17,15 +19,7 @@ void main() {
       'theme notifier exists', () {
     final File file = File('lib/src/models/app_model.dart');
     expect(file.existsSync(), isTrue, reason: file.absolute.path);
-    final String source = file.readAsStringSync();
-
-    final int start = source.indexOf(
-      'Future<void> initialiseForDictionaryPopup() async {',
-    );
-    expect(start, isNonNegative, reason: 'initialiseForDictionaryPopup gone');
-    final int end = source.indexOf('\n  Future<', start + 1);
-    expect(end, greaterThan(start));
-    final String body = source.substring(start, end);
+    final String body = _popupInitSteps(file.readAsStringSync());
 
     final int notifier = body.indexOf('themeNotifier = ThemeNotifier(');
     final int palette = body.indexOf('await refreshSystemPalette();');
@@ -42,15 +36,8 @@ void main() {
 
   test('appearance (language, theme, palette) is ready right after the '
       'preferences load, before the slow part of the popup init', () {
-    final String source = File(
-      'lib/src/models/app_model.dart',
-    ).readAsStringSync();
-    final int start = source.indexOf(
-      'Future<void> initialiseForDictionaryPopup() async {',
-    );
-    final String body = source.substring(
-      start,
-      source.indexOf('\n  Future<', start + 1),
+    final String body = _popupInitSteps(
+      File('lib/src/models/app_model.dart').readAsStringSync(),
     );
     final int prefs = body.indexOf('await loadedPrefs.loadFromDb();');
     final int locales = body.indexOf('populateLocales();');
@@ -112,4 +99,33 @@ void main() {
       ),
     );
   });
+}
+
+/// The body that really runs the popup / panel initialisation.
+///
+/// `initialiseForDictionaryPopup` hands over to `_runInitialisation` (the one
+/// failure boundary of the three init entries), whose `dictionaryPopup` arm
+/// runs `_initialiseDictionaryPopupSteps`. Each hop is checked, so a guard on
+/// the steps cannot pass while the entry no longer reaches them.
+String _popupInitSteps(String source) {
+  final String entry = methodBody(
+    source,
+    'Future<void> initialiseForDictionaryPopup() async',
+  );
+  expect(entry, contains('_runInitialisation(_InitOutlet.dictionaryPopup)'));
+  final String outlet = methodBody(
+    source,
+    'Future<void> _runInitialisation(_InitOutlet outlet) async',
+  );
+  expect(
+    outlet.replaceAll(RegExp(r'\s+'), ' '),
+    contains(
+      'case _InitOutlet.dictionaryPopup: '
+      'await _initialiseDictionaryPopupSteps();',
+    ),
+  );
+  return methodBody(
+    source,
+    'Future<void> _initialiseDictionaryPopupSteps() async',
+  );
 }
