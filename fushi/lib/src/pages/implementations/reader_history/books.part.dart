@@ -709,8 +709,16 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// 落库（EPUB 有声书配对行连同 `audiobooks` 行同一事务改写，进度不动）。
   /// 复用与导入一致的「引用原路径」语义（重选的桌面真实路径直接存）。
   Future<void> _relocateSrtBookAudio(SrtBook book) async {
-    final List<String> picked = await _pickSrtAudioFiles();
-    if (picked.isEmpty || !mounted) return;
+    final List<String> selected = await _pickSrtAudioFiles();
+    if (selected.isEmpty || !mounted) return;
+    final SrtBookRepository repository = SrtBookRepository(appModel.database);
+    // 重新定位 = 同一批文件挪了位置：按文件名回到原来的下标（BUG-5843），给用户看
+    // 的就是要写下的那个顺序。
+    final List<String> picked = await repository.relocationOrder(
+      book.uid,
+      selected,
+    );
+    if (!mounted) return;
     // 选完即写库：多个文件时先让用户看一眼字幕会按什么顺序对应它们。
     final bool orderConfirmed = await confirmAudiobookFileOrder(
       context: context,
@@ -721,7 +729,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       icon: FushiIcons.audiobook,
     );
     if (!orderConfirmed || !mounted) return;
-    final SrtBookRepository repository = SrtBookRepository(appModel.database);
     SrtBookRelocateResult result = await repository.relocateAudioPaths(
       book.uid,
       picked,
@@ -748,9 +755,10 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       );
       if (!mounted) return;
     }
+    final List<String> written;
     switch (result) {
-      case SrtBookRelocated():
-        break;
+      case SrtBookRelocated(:final List<String> audioPaths):
+        written = audioPaths;
       case SrtBookRelocateCountChanged():
         // 已带 allowCountChange 重来，不会再回这个结果。
         return;
@@ -778,7 +786,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       case SrtBookRelocateNotFound():
         return;
     }
-    book.audioPaths = picked;
+    book.audioPaths = written;
     book.audioRoot = null;
     if (mounted) {
       _refreshSrtBooks();

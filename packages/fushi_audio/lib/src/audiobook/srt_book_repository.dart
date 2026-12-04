@@ -4,6 +4,7 @@ import 'dart:isolate';
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'audio_file_sort.dart';
 import 'audiobook_model.dart';
 import 'audiobook_path_relocator.dart';
 import 'audiobook_position_rebase.dart';
@@ -36,9 +37,12 @@ sealed class SrtBookRelocateResult {
   const SrtBookRelocateResult();
 }
 
-/// 已改写（配对的 `audiobooks` 行一并改写）。
+/// 已改写（配对的 `audiobooks` 行一并改写）。[audioPaths] 是实际写下的顺序
+/// （[alignRelocatedAudioPaths]：按文件名留在原来的位置上）。
 final class SrtBookRelocated extends SrtBookRelocateResult {
-  const SrtBookRelocated();
+  const SrtBookRelocated({required this.audioPaths});
+
+  final List<String> audioPaths;
 }
 
 /// 新文件数与原登记不等（或一个都没选），一行未写。[expected] 是拒绝所依据的
@@ -540,12 +544,18 @@ class SrtBookRepository {
   /// 没有第二份登记，数量变化可能是用户有意合并 / 拆分：数量不等且没带
   /// [allowCountChange] 时返回 [SrtBookRelocateCountChanged] 让 UI 先确认，确认后带
   /// `allowCountChange: true` 再写（选几个写几个）。原来一个都没登记的不问。
+  ///
+  /// 写下的顺序是 [alignRelocatedAudioPaths]（BUG-5843）：同名文件回到它原来的
+  /// 下标上，对不上名字的槽位才按名字顺序补——cue 的 `audioFileIndex` 与断点都按
+  /// 原来的位置算，重选时按名字重排会把自定义顺序的书整本打乱。界面先用
+  /// [relocationOrder] 拿同一个顺序给用户看。
   Future<SrtBookRelocateResult> relocateAudioPaths(
     String uid,
     List<String> newPaths, {
     bool allowCountChange = false,
   }) async {
     String bookKey = '';
+    List<String> written = const <String>[];
     final SrtBookRelocateResult result = await _db.transaction(() async {
       final SrtBookRow? row = await _db.getSrtBookByUid(uid);
       if (row == null) return const SrtBookRelocateNotFound();
@@ -554,16 +564,8 @@ class SrtBookRepository {
       if (newPaths.isEmpty) {
         return SrtBookRelocateCountMismatch(expected: srtOld.length);
       }
-      AudiobookRow? abRow;
+      final AudiobookRow? abRow = await _relocationAudiobookRow(row.bookKey);
       if (row.bookKey.isNotEmpty) {
-        final AudiobookRow? candidate = await _db.getAudiobookByBookKey(
-          row.bookKey,
-        );
-        if (candidate != null &&
-            (candidate.alignmentPath.isNotEmpty ||
-                candidate.alignmentFormat.isNotEmpty)) {
-          abRow = candidate;
-        }
         final List<String> abOld = abRow == null
             ? const <String>[]
             : _decodePaths(abRow.audioPathsJson);
@@ -584,7 +586,12 @@ class SrtBookRepository {
           srtOld.length != newPaths.length) {
         return SrtBookRelocateCountChanged(expected: srtOld.length);
       }
-      final String json = jsonEncode(newPaths);
+      final List<String> ordered = alignRelocatedAudioPaths(
+        registered: _relocationRegistered(srtOld: srtOld, audiobook: abRow),
+        picked: newPaths,
+      );
+      written = ordered;
+      final String json = jsonEncode(ordered);
       await _db.patchSrtBook(
         uid,
         SrtBooksCompanion(
@@ -601,13 +608,51 @@ class SrtBookRepository {
           ),
         );
       }
-      return const SrtBookRelocated();
+      return SrtBookRelocated(audioPaths: ordered);
     });
     // 排在事务之外：要删脏行的持久目录，磁盘操作回滚不了（与 [replaceAudio] 同理）。
     if (result is SrtBookRelocated) {
-      await _healDirtyAudiobookRow(bookKey: bookKey, keptAudio: newPaths);
+      await _healDirtyAudiobookRow(bookKey: bookKey, keptAudio: written);
     }
     return result;
+  }
+
+  /// [relocateAudioPaths] 会按什么顺序写下 [picked]：同一份原登记、同一个
+  /// [alignRelocatedAudioPaths]，供界面在写库前把顺序给用户看。uid 不存在时按
+  /// 名字顺序。
+  Future<List<String>> relocationOrder(String uid, List<String> picked) async {
+    final SrtBookRow? row = await _db.getSrtBookByUid(uid);
+    if (row == null) return orderAudiobookFiles(picked);
+    return alignRelocatedAudioPaths(
+      registered: _relocationRegistered(
+        srtOld: _decodePaths(row.audioPathsJson),
+        audiobook: await _relocationAudiobookRow(row.bookKey),
+      ),
+      picked: picked,
+    );
+  }
+
+  /// 重新定位要一并改写的配对 `audiobooks` 行：只认带对齐字幕的那一行（没有对齐的
+  /// 是旧版 audioOnly 脏行，见 [relocateAudioPaths]）。
+  Future<AudiobookRow?> _relocationAudiobookRow(String bookKey) async {
+    if (bookKey.isEmpty) return null;
+    final AudiobookRow? candidate = await _db.getAudiobookByBookKey(bookKey);
+    if (candidate == null) return null;
+    return candidate.alignmentPath.isNotEmpty ||
+            candidate.alignmentFormat.isNotEmpty
+        ? candidate
+        : null;
+  }
+
+  /// 重新定位时保位置所依据的原登记：配对行优先（会话启动器先读它），否则字幕书行。
+  static List<String> _relocationRegistered({
+    required List<String> srtOld,
+    required AudiobookRow? audiobook,
+  }) {
+    final List<String> abOld = audiobook == null
+        ? const <String>[]
+        : _decodePaths(audiobook.audioPathsJson);
+    return abOld.isNotEmpty ? abOld : srtOld;
   }
 
   static List<String> _decodePaths(String? json) {
