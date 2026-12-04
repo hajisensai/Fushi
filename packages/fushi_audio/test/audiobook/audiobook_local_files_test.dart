@@ -125,11 +125,12 @@ void main() {
       File(p.join(music.path, 'B-01.mp3')).writeAsStringSync('2');
       File(p.join(music.path, 'cover.jpg')).writeAsStringSync('x');
 
-      final List<File> playback = await resolveAudiobookPlaybackFiles(
-        audioPaths: null,
-        audioRoot: music.path,
-      );
-      expect(playback.map((File f) => p.basename(f.path)).toList(), <String>[
+      final AudiobookPlaybackFiles playback =
+          await resolveAudiobookPlaybackFiles(
+            audioPaths: null,
+            audioRoot: music.path,
+          );
+      expect(playback.paths.map(p.basename).toList(), <String>[
         'A-01.mp3',
         'B-01.mp3',
       ], reason: '播放侧照旧枚举目录（多认一个文件顶多多一条轨）');

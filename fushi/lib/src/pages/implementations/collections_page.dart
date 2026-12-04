@@ -435,7 +435,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
       : _items.where((_CollectionItem i) => i.type == _typeFilter).toList();
   Map<String, String> _bookTitleMap = {};
   Map<String, List<AudioCue>> _cueMap = {};
-  Map<String, List<File>> _audioFileMap = {};
+  Map<String, AudiobookPlaybackFiles> _audioFileMap = {};
 
   /// 视频来源收藏句的 [VideoBookRow]（按 bookUid 索引），由 [_load] 填充。视频句的
   /// 播放音频不走 [_cueMap]/[_audioFileMap]——收藏句字段自带 cue 时间窗，配上这里的
@@ -676,7 +676,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     }
 
     final cueMap = <String, List<AudioCue>>{};
-    final audioFileMap = <String, List<File>>{};
+    final audioFileMap = <String, AudiobookPlaybackFiles>{};
 
     final audiobookByKey = await abRepo.buildBookKeyMap();
 
@@ -690,7 +690,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
             audioPaths: srtBook.audioPaths,
             audioRoot: srtBook.audioRoot,
           );
-          if (audioFiles.isNotEmpty) {
+          if (audioFiles.hasLocalAudio) {
             cueMap[bookKey] = cues;
             audioFileMap[bookKey] = audioFiles;
             continue;
@@ -709,7 +709,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
         audioPaths: ab.audioPaths,
         audioRoot: ab.audioRoot,
       );
-      if (audioFiles.isEmpty) continue;
+      if (!audioFiles.hasLocalAudio) continue;
 
       cueMap[bookKey] = cues;
       audioFileMap[bookKey] = audioFiles;
@@ -810,8 +810,8 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
   );
 
   /// 收藏行的音频文件：与播放会话同一个解析（[resolveAudiobookPlaybackFiles]），
-  /// 下标即 `AudioCue.audioFileIndex`——此前这里手抄了一份同样的规则。
-  Future<List<File>> _resolveAudioFiles({
+  /// 槽位下标即 `AudioCue.audioFileIndex`，缺的文件占着自己的下标（BUG-5842）。
+  Future<AudiobookPlaybackFiles> _resolveAudioFiles({
     required List<String>? audioPaths,
     required String? audioRoot,
   }) => resolveAudiobookPlaybackFiles(
@@ -842,7 +842,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
       return;
     }
 
-    final List<File>? audioFiles = _audioFileMap[bookKey];
+    final AudiobookPlaybackFiles? audioFiles = _audioFileMap[bookKey];
     if (audioFiles == null || audioFiles.isEmpty) {
       FushiToast.show(
         msg: t.srt_audio_unresolved,
@@ -881,10 +881,19 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
       );
       return;
     }
+    // 这句所在的那个文件不在盘上：照实说缺文件，绝不拿别的文件顶上（BUG-5842）。
+    final File? inputFile = audioFiles.fileAt(range.audioFileIndex);
+    if (inputFile == null) {
+      FushiToast.show(
+        msg: t.audiobook_audio_missing,
+        severity: ToastSeverity.error,
+      );
+      return;
+    }
 
     await _extractAndPlay(
       itemKey: _itemKey(item),
-      inputPath: audioFiles[range.audioFileIndex].path,
+      inputPath: inputFile.path,
       startMs: range.startMs,
       endMs: range.endMs,
     );

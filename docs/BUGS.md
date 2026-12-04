@@ -37,10 +37,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5059 条。点号进各自文件。
+> 共 5060 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5842](bugs/BUG-5842-audiobook-missing-file-shifts-cues.md) | ✅ | ✅ | 多文件有声书中间缺一个文件，后面每个文件的字幕都挂到别的音频上 |
 | [BUG-5841](bugs/BUG-5841-audiobook-intake-file-order.md) | ✅ | ✅ | 同一批音频从不同入口进来播放顺序不同（拖放不排序、下载与素材按 code-unit 排） |
 | [BUG-5836](bugs/BUG-5836-sched-old-slot-no-take-lock.md) | 🚧 | 🚧 | 过渡期：代数 ≤30 的调度器发旧版 worker_slot.sh，不认接管者锁 take.lock |
 | [BUG-5835](bugs/BUG-5835-regex-ledger-evidence-full-source.md) | 🚧 | 🚧 | 正则账本证据核验只核一条来源，能被同行拼接 / 同名调用绕过 |

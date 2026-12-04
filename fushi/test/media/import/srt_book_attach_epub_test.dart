@@ -87,7 +87,25 @@ void main() {
       expect(prefill.subtitlePath, srt.path);
     });
 
-    test('explicit audioPaths keep order and drop missing files', () async {
+    test('explicit audioPaths keep their stored order', () async {
+      final File a = File(p.join(tmp.path, 'b.m4a'))..writeAsStringSync('x');
+      final File b = File(p.join(tmp.path, 'a.m4a'))..writeAsStringSync('x');
+
+      final SrtBookEpubAttachPrefill prefill =
+          await resolveSrtBookEpubAttachPrefill(
+            _book(
+              uid: 'srtbook_1',
+              srtPath: p.join(tmp.path, 'missing.srt'),
+              audioPaths: <String>[a.path, b.path],
+            ),
+          );
+
+      expect(prefill.audioPaths, <String>[a.path, b.path]);
+      expect(prefill.subtitlePath, isNull);
+    });
+
+    test('a missing registered file prefills no audio instead of shifting '
+        'later files onto earlier indices (BUG-5842)', () async {
       final File a = File(p.join(tmp.path, 'b.m4a'))..writeAsStringSync('x');
       final File b = File(p.join(tmp.path, 'a.m4a'))..writeAsStringSync('x');
       final String missing = p.join(tmp.path, 'gone.m4a');
@@ -101,8 +119,7 @@ void main() {
             ),
           );
 
-      expect(prefill.audioPaths, <String>[a.path, b.path]);
-      expect(prefill.subtitlePath, isNull);
+      expect(prefill.audioPaths, isEmpty);
     });
   });
 

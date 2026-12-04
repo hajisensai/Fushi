@@ -637,16 +637,15 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
       },
       commit: (List<String> landedAudio) async {
         // 单时间轴字幕 + 多个音频文件：按实测时长把 cue 分到各文件（BUG-4279）。
-        // 没传音频（只换字幕）时按这本书现有的音频分。
+        // 没传音频（只换字幕）时按这本书现有的音频分：登记的**全部**槽位（缺的文件
+        // 也占着它的下标，探不出时长就整组不切，不会把 cue 切到挪了位的文件上，
+        // BUG-5842）。
         final List<String> cueAudio = landedAudio.isNotEmpty
             ? landedAudio
-            : <String>[
-                for (final File f in await resolveAudiobookPlaybackFiles(
-                  audioPaths: existing?.audioPaths,
-                  audioRoot: existing?.audioRoot,
-                ))
-                  f.path,
-              ];
+            : (await resolveAudiobookPlaybackFiles(
+                audioPaths: existing?.audioPaths,
+                audioRoot: existing?.audioRoot,
+              )).paths;
         cues = await splitSingleTimelineCuesAcrossAudioFiles(
           cues: cues,
           subtitlePath: persistedSrt,

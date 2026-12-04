@@ -173,10 +173,10 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
     final bool streamsFromServer =
         binding != null &&
         !wantAudio &&
-        (await resolveAudiobookPlaybackFiles(
+        !(await resolveAudiobookPlaybackFiles(
           audioPaths: book.audioPaths,
           audioRoot: book.audioRoot,
-        )).isEmpty;
+        )).hasLocalAudio;
     if (binding != null && streamsFromServer) {
       cues = splitCuesAcrossTracks(cues, <AudioTrackSpan>[
         for (final RemoteAudioTrack t in binding.tracks) t.span,
@@ -187,15 +187,14 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
       cues = await splitSingleTimelineCuesAcrossAudioFiles(
         cues: cues,
         subtitlePath: subtitlePath,
+        // 现有音频取登记的全部槽位（缺的文件占着下标、探不出时长就整组不切，
+        // BUG-5842）。
         audioPaths: wantAudio
             ? audioPaths
-            : <String>[
-                for (final File f in await resolveAudiobookPlaybackFiles(
-                  audioPaths: book.audioPaths,
-                  audioRoot: book.audioRoot,
-                ))
-                  f.path,
-              ],
+            : (await resolveAudiobookPlaybackFiles(
+                audioPaths: book.audioPaths,
+                audioRoot: book.audioRoot,
+              )).paths,
       );
     }
     cueCount = cues.length;
@@ -300,13 +299,10 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
             await splitSingleTimelineCuesAcrossAudioFiles(
               cues: parsed,
               subtitlePath: book.srtPath,
-              audioPaths: <String>[
-                for (final File f in await resolveAudiobookPlaybackFiles(
-                  audioPaths: updated.audioPaths,
-                  audioRoot: updated.audioRoot,
-                ))
-                  f.path,
-              ],
+              audioPaths: (await resolveAudiobookPlaybackFiles(
+                audioPaths: updated.audioPaths,
+                audioRoot: updated.audioRoot,
+              )).paths,
             );
         await repo.saveCues(uid: uid, cues: split);
       }

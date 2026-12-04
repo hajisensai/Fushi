@@ -41,13 +41,10 @@ void main() {
       'packages/fushi_audio/lib/src/audiobook/audio_file_sort.dart':
           'definition + orderAudiobookFiles',
       'packages/fushi_audio/lib/src/audiobook/audiobook_playback_files.dart':
-          'legacy rows with only audioRoot: enumerate the folder',
+          'enumerateLegacyAudioRoot: the one folder-mode enumeration '
+          '(playback, sync, batch mining all call it)',
       'packages/fushi_engine/lib/epub/opened_epub_book.dart':
           'broken-EPUB fallback orders HTML chapter files (not audio)',
-      'packages/fushi_engine/lib/sync/sync_asset_package_service.dart':
-          'sync unpack re-sorts the package folder by name',
-      'fushi/lib/src/media/favorites/favorite_batch_mining_plan.dart':
-          'batch mining re-sorts stored paths by name',
       'packages/fushi_engine/lib/media/audiobook/book_audiobook_pairing.dart':
           'folder-tree pairing sorts directory-first (CD1/ before CD2/)',
     };

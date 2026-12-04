@@ -147,7 +147,7 @@ class FavoriteBatchMiningRunner {
     return planAudioFavoriteMedia(
       item: item,
       cues: audio?.cues ?? const <AudioCue>[],
-      audioFiles: audio?.audioFiles ?? const <String>[],
+      audioFiles: audio?.audioFiles ?? AudiobookPlaybackFiles.none,
     );
   }
 
@@ -510,11 +510,12 @@ class FavoriteBatchMiningRunner {
         _db,
       ).cuesFor(srtBook.uid);
       if (cues.isNotEmpty) {
-        final List<String> files = await _resolveAudioFiles(
-          audioPaths: srtBook.audioPaths,
-          audioRoot: srtBook.audioRoot,
-        );
-        if (files.isNotEmpty) {
+        final AudiobookPlaybackFiles files =
+            await resolveAudiobookPlaybackFiles(
+              audioPaths: srtBook.audioPaths,
+              audioRoot: srtBook.audioRoot,
+            );
+        if (files.hasLocalAudio) {
           return _AudiobookSource(cues: cues, audioFiles: files);
         }
       }
@@ -524,34 +525,12 @@ class FavoriteBatchMiningRunner {
     if (ab == null) return null;
     final List<AudioCue> cues = await abRepo.cuesForBook(ab.bookKey);
     if (cues.isEmpty) return null;
-    final List<String> files = await _resolveAudioFiles(
+    final AudiobookPlaybackFiles files = await resolveAudiobookPlaybackFiles(
       audioPaths: ab.audioPaths,
       audioRoot: ab.audioRoot,
     );
-    if (files.isEmpty) return null;
+    if (!files.hasLocalAudio) return null;
     return _AudiobookSource(cues: cues, audioFiles: files);
-  }
-
-  /// 文件模式：按给定顺序、只留仍在盘上的；文件夹模式：扫目录再排序。与收藏夹页
-  /// `_resolveAudioFiles` 同口径（cue 的 audioFileIndex 依赖这个顺序）。
-  static Future<List<String>> _resolveAudioFiles({
-    required List<String>? audioPaths,
-    required String? audioRoot,
-  }) async {
-    if (audioPaths != null && audioPaths.isNotEmpty) {
-      final List<String> files = <String>[];
-      for (final String path in audioPaths) {
-        if (await File(path).exists()) files.add(path);
-      }
-      return files;
-    }
-    if (audioRoot == null) return const <String>[];
-    final Directory dir = Directory(audioRoot);
-    if (!await dir.exists()) return const <String>[];
-    final List<FileSystemEntity> entries = await dir.list().toList();
-    return selectAudiobookFilesInRoot(
-      entries.whereType<File>().map((File f) => f.path),
-    );
   }
 }
 
@@ -559,7 +538,9 @@ class _AudiobookSource {
   const _AudiobookSource({required this.cues, required this.audioFiles});
 
   final List<AudioCue> cues;
-  final List<String> audioFiles;
+
+  /// 按 `audioFileIndex` 排的槽位（与播放同一个解析，缺的文件占着自己的下标）。
+  final AudiobookPlaybackFiles audioFiles;
 }
 
 @immutable

@@ -18,7 +18,8 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart'
 /// 回调 / 书元数据），供 reader 页与书架长按入口共用，消除「解析音频文件 + 装 persist」
 /// 这套逻辑在两处重复。
 ///
-/// 返回 null = 该书没有可播放的有声书 / 字幕书（无记录或无音频文件），调用方据此提示。
+/// 返回 null = 该书没有可播放的有声书 / 字幕书（无记录、无音频文件，或登记的音频
+/// 文件缺了任何一个——BUG-5842），调用方据此提示。
 class AudiobookSessionLauncher {
   AudiobookSessionLauncher(this._db, {this.remoteResolver});
 
@@ -57,11 +58,13 @@ class AudiobookSessionLauncher {
       _db,
     ).findByBookKey(bookKey);
     if (audiobook != null) {
-      final List<File> audioFiles = await _resolveAudioFiles(
+      final AudiobookPlaybackFiles files = await _resolveAudioFiles(
         audioPaths: audiobook.audioPaths,
         audioRoot: audiobook.audioRoot,
       );
-      if (audioFiles.isNotEmpty) {
+      if (files.hasLocalAudio) {
+        final List<File>? audioFiles = _playableOrNull(files, bookKey);
+        if (audioFiles == null) return null;
         return _SessionSource(
           audiobook: audiobook,
           audioFiles: audioFiles,
@@ -73,11 +76,11 @@ class AudiobookSessionLauncher {
       _db,
     ).findByBookKey(bookKey);
     if (srtBook == null) return null;
-    final List<File> audioFiles = await _resolveAudioFiles(
+    final AudiobookPlaybackFiles files = await _resolveAudioFiles(
       audioPaths: srtBook.audioPaths,
       audioRoot: srtBook.audioRoot,
     );
-    if (audioFiles.isEmpty) {
+    if (!files.hasLocalAudio) {
       // 本机没有音频：看是不是绑在服务器上的流式书（本机有音频的书永远走上面的老路，
       // 远端绑定只在「没有本机音频」时才起作用）。
       final AudiobookRemotePlayback? remote = await _resolveRemote(srtBook.uid);
@@ -93,6 +96,8 @@ class AudiobookSessionLauncher {
         remote: remote,
       );
     }
+    final List<File>? audioFiles = _playableOrNull(files, srtBook.uid);
+    if (audioFiles == null) return null;
     return _SessionSource(
       audiobook: Audiobook()
         ..bookKey = srtBook.uid
@@ -266,13 +271,30 @@ class AudiobookSessionLauncher {
   /// 注意它**不是**删除判据：`audioPaths` 为空时这里会枚举 `audioRoot` 整个目录，
   /// 多认一个文件顶多多一条轨；删除走 `audiobook_local_files.dart`，只认显式登记
   /// 的路径。
-  Future<List<File>> _resolveAudioFiles({
+  Future<AudiobookPlaybackFiles> _resolveAudioFiles({
     required List<String>? audioPaths,
     required String? audioRoot,
   }) => resolveAudiobookPlaybackFiles(
     audioPaths: audioPaths,
     audioRoot: audioRoot,
   );
+
+  /// 本机音频要么每个登记的文件都在、按下标整组交给会话，要么不起会话。
+  ///
+  /// BUG-5842：缺的文件不能从列表里抽掉——`AudioCue.audioFileIndex` 是位置下标，
+  /// 抽掉一个后面每个文件都挪到前一个下标上，cue 播到别的文件上。缺文件的书在书架
+  /// 卡上已有「音频文件丢失 · 重新定位文件」（`SrtBookRepository.healPaths` 的断链
+  /// 集合），这里只负责不播错的音频。
+  List<File>? _playableOrNull(AudiobookPlaybackFiles files, String key) {
+    final List<File>? complete = files.completeFiles;
+    if (complete == null) {
+      fushiDebugPrint(
+        '[AudiobookSessionLauncher] $key: audio files missing at '
+        '${files.missingIndices} of ${files.length}, not starting a session',
+      );
+    }
+    return complete;
+  }
 }
 
 /// 一本书的会话启动材料聚合。

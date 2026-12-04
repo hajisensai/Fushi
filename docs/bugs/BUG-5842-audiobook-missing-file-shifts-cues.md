@@ -1,0 +1,10 @@
+## BUG-5842 · 多文件有声书中间缺一个文件，后面每个文件的字幕都挂到别的音频上
+- **报告**：2026-12-04（维护者：提案 6 第 2 步「加固」沿代码发现）
+- **真实性**：✅ 真 bug，已用测试复现（修前 `audiobook_file_slot_launcher_test.dart` 两条红：登记 `[01, 02, 03]`、缺 `02` 时会话拿到 `[01, 03]`；缺 `01` 时拿到 `[02, 03]`）。
+  - 根因：`packages/fushi_audio/lib/src/audiobook/audiobook_playback_files.dart:23-29`（修前）只返回「登记里还在盘上的文件」。`AudioCue.audioFileIndex` 是登记列表的**位置下标**，抽掉一个，后面的文件全部前移一位。
+  - 会话启动器只要有一个文件在就起播：`fushi/lib/src/media/audiobook/audiobook_session_launcher.dart:64`、`:80`（修前）→ 控制器按 `cue.audioFileIndex` 直接索引这份残缺列表（`audiobook_controller.dart` 的 `_positionForCue` / `_fileDurationsMs` / `_globalBaseOfFile`），缺口之后的句子全播错音频。
+  - 同类：收藏夹「播放这句」`collections_page.dart:887`、批量制卡 `favorite_batch_mining_plan.dart:200` + 自抄的一份过滤 `favorite_batch_mining_runner.dart:544`（把错的音频切进 Anki 卡）、给字幕书补 EPUB 的预填 `srt_book_attach_epub.dart:49`（按残缺列表重新切字幕）、换字幕 / 换音频时按「现有音频」切单时间轴字幕（`audiobook_alignment_service.dart`、`srt_book_reimport.dart`，按残缺列表的时长切）。M4B 导出已自己拒绝缺文件，未受影响。
+  - 机制：解析函数的返回类型 `List<File>` 本身就是会错位的形态，每个调用方都可能拿它当下标表用。
+- **[x] ① 已修复** — 解析结果改成按下标排的槽位类型 `AudiobookPlaybackFiles`（每个 `AudiobookFileSlot` 自带在不在盘上），不再有「只给还在的文件」的列表形态：整本播放 / 导出只能拿 `completeFiles`（缺一个就是 null），按 cue 取单个文件拿 `fileAt`（缺的那个是 null），「本机有没有音频」拿 `hasLocalAudio`。逐个调用方定了缺口的含义：会话启动器缺任何一个文件就不起会话（书架卡已有「音频文件丢失 · 重新定位文件」）；收藏夹播放缺的那个文件提示「音频文件丢失」，其余句照常；批量制卡缺的那个文件给纯文字卡（新原因 `audioFileMissing`），其余照常；补 EPUB 预填缺文件时不预填音频；按现有音频切字幕时传登记的全部槽位（缺的探不出时长 → 整组不切，不会切到挪了位的文件上）；M4B 导出统一走 `completeFiles`。批量制卡自抄的那份解析删除，改用同一个解析函数。
+- **[x] ② 已加自动化测试** — `fushi/test/media/audiobook/audiobook_file_slot_launcher_test.dart`（会话启动器，EPUB 有声书行 + 独立字幕书行，修前红）；`packages/fushi_audio/test/audiobook/audiobook_playback_files_test.dart`（槽位类型、目录模式枚举）；`fushi/test/media/favorites/favorite_batch_mining_plan_test.dart`（缺前面的文件不错位、缺本句文件给纯文字卡）；`fushi/test/media/import/srt_book_attach_epub_test.dart`（缺文件不预填）。
+- **备注**：只有 `audioRoot`、没有 `audioPathsJson` 的旧目录模式行，三份按名枚举收成一份 `enumerateLegacyAudioRoot`（播放 / 同步打包与内容版本 / 批量制卡共用）；「一次性把枚举结果写进 `audioPathsJson`」没做：写进去的路径会变成删除确认框「同时删除本地文件」可删的原件（同一文件夹里别的书的音频会被一起删），且会撤销「转成纯字幕书」，需要拍板。

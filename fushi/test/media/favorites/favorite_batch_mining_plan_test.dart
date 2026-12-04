@@ -186,7 +186,10 @@ void main() {
         text: '猫が好きだ。',
       ),
     ];
-    const List<String> files = <String>['/a/01.mp3', '/a/02.mp3'];
+    final AudiobookPlaybackFiles files = _files(<String>[
+      '/a/01.mp3',
+      '/a/02.mp3',
+    ]);
 
     test('anchored audiobook sentence clips the matching cue', () {
       final FavoriteMiningMediaPlan plan = planAudioFavoriteMedia(
@@ -224,7 +227,7 @@ void main() {
         (planAudioFavoriteMedia(
                   item: _item(sectionIndex: 2, normCharOffset: 45),
                   cues: cues,
-                  audioFiles: const <String>[],
+                  audioFiles: AudiobookPlaybackFiles.none,
                 )
                 as FavoriteTextOnlyPlan)
             .reason,
@@ -244,15 +247,46 @@ void main() {
       );
     });
 
-    test('a cue pointing past the resolved audio files is text-only', () {
+    test('a cue pointing past the registered audio files is text-only', () {
       final FavoriteMiningMediaPlan plan = planAudioFavoriteMedia(
         item: _item(sectionIndex: 2, normCharOffset: 45, normCharLength: 10),
         cues: cues,
-        audioFiles: const <String>['/a/01.mp3'],
+        audioFiles: _files(<String>['/a/01.mp3']),
       );
       expect(
         (plan as FavoriteTextOnlyPlan).reason,
         FavoriteTextOnlyReason.audioRangeUnresolved,
+      );
+    });
+
+    test('a missing earlier file does not shift the clip onto another file '
+        '(BUG-5842)', () {
+      // 01 is gone: the sentence lives in 02 (index 1) and must still be cut
+      // from 02, not from whatever now sits at index 1 of a shortened list.
+      final FavoriteMiningMediaPlan plan = planAudioFavoriteMedia(
+        item: _item(sectionIndex: 2, normCharOffset: 45, normCharLength: 10),
+        cues: cues,
+        audioFiles: _files(
+          <String>['/a/01.mp3', '/a/02.mp3', '/a/03.mp3'],
+          missing: <int>{0},
+        ),
+      );
+      expect((plan as FavoriteAudioClipPlan).audioFilePath, '/a/02.mp3');
+    });
+
+    test('the file holding the sentence missing is text-only, never another '
+        'file (BUG-5842)', () {
+      final FavoriteMiningMediaPlan plan = planAudioFavoriteMedia(
+        item: _item(sectionIndex: 2, normCharOffset: 45, normCharLength: 10),
+        cues: cues,
+        audioFiles: _files(
+          <String>['/a/01.mp3', '/a/02.mp3', '/a/03.mp3'],
+          missing: <int>{1},
+        ),
+      );
+      expect(
+        (plan as FavoriteTextOnlyPlan).reason,
+        FavoriteTextOnlyReason.audioFileMissing,
       );
     });
   });
@@ -332,19 +366,6 @@ void main() {
     });
   });
 
-  test('selectAudiobookFilesInRoot keeps audio files in audiobook order', () {
-    expect(
-      selectAudiobookFilesInRoot(<String>[
-        '/a/10.mp3',
-        '/a/cover.jpg',
-        '/a/2.MP3',
-        '/a/notes.txt',
-        '/a/1.m4b',
-      ]),
-      <String>['/a/1.m4b', '/a/2.MP3', '/a/10.mp3'],
-    );
-  });
-
   test('FavoriteBatchSummary counts every status bucket', () {
     final FavoriteBatchSummary summary =
         FavoriteBatchSummary.of(const <FavoriteBatchItemResult>[
@@ -364,3 +385,12 @@ void main() {
     expect(summary.skipped, 2);
   });
 }
+
+/// Registered files in [paths] order; indices in [missing] are not on disk.
+AudiobookPlaybackFiles _files(
+  List<String> paths, {
+  Set<int> missing = const <int>{},
+}) => AudiobookPlaybackFiles(<AudiobookFileSlot>[
+  for (int i = 0; i < paths.length; i++)
+    AudiobookFileSlot(path: paths[i], present: !missing.contains(i)),
+]);

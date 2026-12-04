@@ -1334,11 +1334,10 @@ class _EffectiveAudio {
   final String? missingRoot;
 }
 
-/// 与播放端 `AudiobookSessionLauncher._resolveAudioFiles` **同序**解析音频文件：
-/// 优先 `audioPathsJson`（files 模式），为空时枚举 [audioRoot]（folder 模式，
-/// 非递归、只收 [AudiobookStorage.isAudioFile]、按 [compareAudioFilePath] 排序）。
+/// 与播放端同一份解析：优先 `audioPathsJson`（files 模式），为空时是旧目录模式行，
+/// 枚举 [audioRoot]（[enumerateLegacyAudioRoot]，全仓唯一一份目录枚举）。
 ///
-/// 排序必须与播放端一致：cue 的 `audioFileIndex` 是位置索引，两端顺序不同就整本错位。
+/// 顺序必须与播放端一致：cue 的 `audioFileIndex` 是位置索引，两端顺序不同就整本错位。
 Future<List<String>> resolvePlayableAudiobookAudioPaths(
   String? audioPathsJson,
   String? audioRoot,
@@ -1354,18 +1353,10 @@ Future<_EffectiveAudio> _resolveEffectiveAudio(
   if (audioRoot == null || audioRoot.isEmpty) {
     return const _EffectiveAudio.empty();
   }
-  final Directory dir = Directory(audioRoot);
-  if (!await dir.exists()) {
+  final List<String>? found = await enumerateLegacyAudioRoot(audioRoot);
+  if (found == null || found.isEmpty) {
     return _EffectiveAudio(const <String>[], audioRoot);
   }
-  final List<String> found = <String>[];
-  await for (final FileSystemEntity entity in dir.list()) {
-    if (entity is File && AudiobookStorage.isAudioFile(entity.path)) {
-      found.add(entity.path);
-    }
-  }
-  if (found.isEmpty) return _EffectiveAudio(const <String>[], audioRoot);
-  found.sort(compareAudioFilePath);
   return _EffectiveAudio(found, null);
 }
 
