@@ -1415,8 +1415,8 @@ class _Flow {
       case FunctionExpressionInvocation(:final Expression function)
           when identical(function, e):
         s.calls.add(p.argumentList);
-      case MethodInvocation(:final Expression? target)
-          when identical(target, e) && p.methodName.name == 'call':
+      case MethodInvocation()
+          when identical(receiverOf(p), e) && p.methodName.name == 'call':
         s.calls.add(p.argumentList);
       case VariableDeclaration(:final Expression? initializer)
           when identical(initializer, e):

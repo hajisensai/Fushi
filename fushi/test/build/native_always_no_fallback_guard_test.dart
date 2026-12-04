@@ -13,6 +13,7 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/source_guard.dart';
 
 /// 守卫：登记表（`native/crates.json`）里 `required: always` 的原生库，Dart 侧不得把「加载失败」
@@ -4496,10 +4497,8 @@ final RegExp _viaSharedLoader = RegExp(r'\bNativeLibraryLoader\s*\.');
 /// 抛 `ArgumentError` 的开库 / 查符号调用：`DynamicLibrary.open/process(…)`、`.lookup<…>(…)` /
 /// `.lookupFunction<…>(…)`（`NativeFn(sym, (s) => lib.lookupFunction<…>(s))` 在构造时就查）。
 bool _throwsArgumentError(MethodInvocation m) => switch (m) {
-  MethodInvocation(
-    target: SimpleIdentifier(name: 'DynamicLibrary'),
-    methodName: SimpleIdentifier(name: 'open' || 'process'),
-  ) =>
+  MethodInvocation(methodName: SimpleIdentifier(name: 'open' || 'process'))
+      when _isName(receiverOf(m), 'DynamicLibrary') =>
     true,
   MethodInvocation(
     operator: Token(),
@@ -4638,11 +4637,8 @@ final class _ArgumentErrorEscape {
                 null => unnamed,
                 final SimpleIdentifier n => named.contains(n.name),
               },
-        MethodInvocation(
-          target: SimpleIdentifier(name: final String owner),
-          :final SimpleIdentifier methodName,
-        )
-            when owner == name =>
+        MethodInvocation(:final SimpleIdentifier methodName)
+            when _isName(chainReceiverOf(e), name) =>
           named.contains(methodName.name),
         MethodInvocation(:final SimpleIdentifier methodName) =>
           methodName.name == name && unnamed,
@@ -4844,6 +4840,10 @@ const _State _start = (channels: null, carriers: '');
 typedef _Out = (_Flow, _State);
 
 /// [s] 以大写字母开头（类型名的写法）。
+/// [e] 是名为 [name] 的简单名字。
+bool _isName(Expression? e, String name) =>
+    e is SimpleIdentifier && e.name == name;
+
 bool _upper(String s) =>
     s.isNotEmpty &&
     s.codeUnitAt(0) >= 0x41 /* A */ &&
@@ -4872,12 +4872,13 @@ Expression _unwrap(Expression e) {
 String? _constructedType(Expression e) => switch (e) {
   InstanceCreationExpression(:final ConstructorName constructorName) =>
     constructorName.type.name.lexeme,
-  MethodInvocation(target: null, :final SimpleIdentifier methodName)
-      when _upper(methodName.name) =>
-    methodName.name,
-  MethodInvocation(target: SimpleIdentifier(:final String name))
-      when _upper(name) =>
-    name,
+  final MethodInvocation m when isBareCall(m) && _upper(m.methodName.name) =>
+    m.methodName.name,
+  // 级联段（`T..f()`）不是构造：按同一选择子链取 `T.named(…)` 的 `T`。
+  MethodInvocation() => switch (chainReceiverOf(e)) {
+    SimpleIdentifier(:final String name) when _upper(name) => name,
+    _ => null,
+  },
   _ => null,
 };
 
@@ -4886,10 +4887,15 @@ String? _constructedType(Expression e) => switch (e) {
 String? _thrownTypeName(Expression e) => switch (e) {
   InstanceCreationExpression(:final ConstructorName constructorName) =>
     constructorName.type.name.lexeme,
-  MethodInvocation(target: null, :final SimpleIdentifier methodName) =>
-    _upper(methodName.name) ? methodName.name : null,
-  MethodInvocation(:final Expression target) => _thrownTypeName(target),
-  PropertyAccess(:final Expression target) => _thrownTypeName(target),
+  final MethodInvocation m when isBareCall(m) =>
+    _upper(m.methodName.name) ? m.methodName.name : null,
+  // 级联的值就是级联目标（`throw X()..f()` 抛的是 `X`）。
+  MethodInvocation() ||
+  PropertyAccess() ||
+  CascadeExpression() => switch (receiverOf(e)) {
+    final Expression r => _thrownTypeName(r),
+    null => null,
+  },
   PrefixedIdentifier(:final SimpleIdentifier prefix) =>
     _upper(prefix.name) ? prefix.name : null,
   SimpleIdentifier(:final String name)
@@ -4903,8 +4909,10 @@ String? _thrownTypeName(Expression e) => switch (e) {
 /// 只由名字、`this`、`.` / `?.` 与后缀 `!` 组成的接收者链（`port`、`this._port`、`a!.b`）。
 bool _isNameChain(Expression e) => switch (e) {
   SimpleIdentifier() || ThisExpression() || PrefixedIdentifier() => true,
-  PropertyAccess(:final Expression? target, isCascaded: false) =>
-    target != null && _isNameChain(target),
+  PropertyAccess() => switch (chainReceiverOf(e)) {
+    final Expression t => _isNameChain(t),
+    null => false,
+  },
   PostfixExpression(:final Expression operand, operator: Token(lexeme: '!')) =>
     _isNameChain(operand),
   _ => false,
@@ -4913,7 +4921,7 @@ bool _isNameChain(Expression e) => switch (e) {
 /// 调用 [call]（接收者为空或是名字链）的调用链原文，去掉空白与 `!`（`port.send`、`this._die`、
 /// `a?.b.send`）。接收者是别的表达式时为 null。
 String? _chainOf(String code, MethodInvocation call) {
-  final Expression? target = call.target;
+  final Expression? target = chainReceiverOf(call);
   if (call.isCascaded || (target != null && !_isNameChain(target))) {
     return null;
   }
@@ -5040,12 +5048,7 @@ final class _LoadPath {
       propertyName,
       n,
     ),
-    MethodInvocation(
-      :final SimpleIdentifier methodName,
-      :final Expression? target,
-      :final bool isCascaded,
-    ) =>
-      !identical(methodName, n) || (target == null && !isCascaded),
+    final MethodInvocation m => !identical(m.methodName, n) || isBareCall(m),
     _ => true,
   };
 
@@ -5427,11 +5430,11 @@ final class _FlowScope {
         };
       // `Error.throwWithStackTrace(<值>, …)` 看第一个实参。
       case MethodInvocation(
-            target: SimpleIdentifier(name: 'Error'),
             methodName: SimpleIdentifier(name: 'throwWithStackTrace'),
             :final ArgumentList argumentList,
           )
-          when argumentList.arguments.isNotEmpty:
+          when _isName(receiverOf(e), 'Error') &&
+              argumentList.arguments.isNotEmpty:
         return <_Out>{
           (
             path.throws(
@@ -5496,19 +5499,19 @@ final class _FlowScope {
     Expression x = e is AwaitExpression ? e.expression : e;
     while (true) {
       switch (x) {
-        case MethodInvocation(:final Expression? target, isCascaded: false):
-          if (target == null || _isNameChain(target)) return x;
+        case final MethodInvocation m when !m.isCascaded:
+          final Expression? target = chainReceiverOf(m);
+          if (target == null || _isNameChain(target)) return m;
           x = target;
-        case PropertyAccess(:final Expression? target, isCascaded: false)
-            when target != null:
-          x = target;
+        case PropertyAccess() when chainReceiverOf(x) != null:
+          x = chainReceiverOf(x)!;
         case PostfixExpression(
           :final Expression operand,
           operator: Token(lexeme: '!'),
         ):
           x = operand;
-        case IndexExpression(:final Expression? target) when target != null:
-          x = target;
+        case IndexExpression() when chainReceiverOf(x) != null:
+          x = chainReceiverOf(x)!;
         default:
           return null;
       }
@@ -5971,17 +5974,22 @@ bool _handedToExecutor(
 /// `sync`）、它的限定名（`Isolate.run` 的 `Isolate`、`foundation.compute` 的 `foundation`、
 /// `this.x(` 的 `this`；接收者不是简单名字记 `''`；不带限定名为 null）、位次（第几个位置实参；命名
 /// 实参为 null）与命名实参的标签。
-typedef _ArgSlot = ({String callee, String? target, int? index, String? label});
+typedef _ArgSlot = ({
+  String callee,
+  String? qualifier,
+  int? index,
+  String? label,
+});
 
 /// [invocation]（方法调用 / 构造）的每个直接实参：实参表达式（命名实参取它的值）和它的位次。
 Iterable<(Expression, _ArgSlot)> _argSlotsOf(AstNode invocation) sync* {
   final String callee;
-  final String? target;
+  final String? qualifier;
   final ArgumentList args;
   switch (invocation) {
     case MethodInvocation():
       callee = invocation.methodName.name;
-      target = switch (invocation.target) {
+      qualifier = switch (receiverOf(invocation)) {
         null => null,
         SimpleIdentifier(:final String name) => name,
         ThisExpression() => 'this',
@@ -5991,7 +5999,7 @@ Iterable<(Expression, _ArgSlot)> _argSlotsOf(AstNode invocation) sync* {
     case InstanceCreationExpression(:final ConstructorName constructorName):
       final String type = constructorName.type.name.lexeme;
       callee = constructorName.name?.name ?? type;
-      target = constructorName.name == null ? null : type;
+      qualifier = constructorName.name == null ? null : type;
       args = invocation.argumentList;
     default:
       return;
@@ -6001,12 +6009,17 @@ Iterable<(Expression, _ArgSlot)> _argSlotsOf(AstNode invocation) sync* {
     if (a is NamedArgument) {
       yield (
         a.argumentExpression,
-        (callee: callee, target: target, index: null, label: a.name.lexeme),
+        (
+          callee: callee,
+          qualifier: qualifier,
+          index: null,
+          label: a.name.lexeme,
+        ),
       );
     } else {
       yield (
         a.argumentExpression,
-        (callee: callee, target: target, index: index++, label: null),
+        (callee: callee, qualifier: qualifier, index: index++, label: null),
       );
     }
   }
@@ -6066,7 +6079,7 @@ final class _Executors {
 
   /// [slot] 上交出去的函数在这次调用里就跑；[prefixes] 是调用方所在库的导入前缀。
   bool runs(_ArgSlot slot, Set<String> prefixes) {
-    final String? target = slot.target;
+    final String? target = slot.qualifier;
     final bool first = slot.index == 0;
     final bool bareOrPrefixed = target == null || prefixes.contains(target);
     switch (slot.callee) {
@@ -6243,10 +6256,9 @@ bool _looksLikeTypeName(String name) {
 
 /// [m] 是在调用名为 [p] 的函数值：`p(…)` 或 `p.call(…)`。
 bool _invokes(MethodInvocation m, String p) {
-  final Expression? t = m.target;
-  return t == null
+  return isBareCall(m)
       ? m.methodName.name == p
-      : t is SimpleIdentifier && t.name == p && m.methodName.name == 'call';
+      : _isName(receiverOf(m), p) && m.methodName.name == 'call';
 }
 
 /// [m] 所在的类 / mixin / enum / extension 名；顶层（或匿名 extension）为 null。
@@ -6317,10 +6329,7 @@ Set<String> _spawnForwarders(Map<String, _Parsed> parsed) {
     if (!f.identifiers.contains('spawn')) continue;
     for (final MethodInvocation spawn in f.nodes<MethodInvocation>()) {
       if (spawn.methodName.name != 'spawn') continue;
-      if (spawn.target case SimpleIdentifier(name: 'Isolate')) {
-      } else {
-        continue;
-      }
+      if (!_isName(receiverOf(spawn), 'Isolate')) continue;
       final (String, FormalParameterList?)? owner = _enclosingDeclaration(
         spawn,
       );
@@ -7268,11 +7277,8 @@ final class _Scan {
 bool _readAfter(_Parsed file, _ExpressionHandler h) {
   final String? name = switch (h.receiver) {
     SimpleIdentifier(:final String name) => name,
-    PropertyAccess(
-      target: ThisExpression(),
-      :final SimpleIdentifier propertyName,
-    ) =>
-      propertyName.name,
+    final PropertyAccess a when receiverOf(a) is ThisExpression =>
+      a.propertyName.name,
     _ => null,
   };
   if (name == null) return false;
@@ -7290,18 +7296,12 @@ bool _readAfter(_Parsed file, _ExpressionHandler h) {
         identifier,
         id,
       ),
-      PropertyAccess(
-        :final SimpleIdentifier propertyName,
-        :final Expression? target,
-      ) =>
-        identical(propertyName, id) && target is! ThisExpression,
-      MethodInvocation(
-        :final SimpleIdentifier methodName,
-        :final Expression? target,
-      ) =>
-        identical(methodName, id) &&
-            target != null &&
-            target is! ThisExpression,
+      final PropertyAccess a =>
+        identical(a.propertyName, id) && receiverOf(a) is! ThisExpression,
+      final MethodInvocation m =>
+        identical(m.methodName, id) &&
+            !isBareCall(m) &&
+            receiverOf(m) is! ThisExpression,
       _ => false,
     };
     if (member) continue;
@@ -7961,13 +7961,13 @@ const Set<String> _storingMembers = <String>{
 /// 写入的目标：名字或 `this.名字`（下标写入 `x[i]` 记到 `x`）。返回（名字, 写成 `this.`, 名字的下标）。
 (String, bool, int)? _storeTarget(Expression? e) => switch (e) {
   SimpleIdentifier(:final String name) => (name, false, e.offset),
-  PropertyAccess(
-    target: ThisExpression(),
-    :final SimpleIdentifier propertyName,
-  ) =>
-    (propertyName.name, true, e.offset),
-  IndexExpression(:final Expression? target) when target != null =>
-    _storeTarget(target),
+  final PropertyAccess a when receiverOf(a) is ThisExpression => (
+    a.propertyName.name,
+    true,
+    e.offset,
+  ),
+  // `x[i] = …` 与级联 `x..[i] = …` 都写进 `x`。
+  final IndexExpression i => _storeTarget(receiverOf(i)),
   _ => null,
 };
 
