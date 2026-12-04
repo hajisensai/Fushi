@@ -177,7 +177,7 @@ _startMine(DictionaryPopupWebViewState state) {
 // ---------------------------------------------------------------------------
 
 class _FailingAnkiRepo extends BaseAnkiRepository {
-  _FailingAnkiRepo({super.settingsStore});
+  _FailingAnkiRepo();
 
   @override
   Future<MineOutcome> mineEntry({
