@@ -1,8 +1,11 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show QueryRow;
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
+
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
 
 /// v97（schema 漂移修补，BUG-2162）：真实用户库 `user_version = 95`，却缺 v52 /
 /// v57 / v87 / v88 四级台阶的产物——五个 `language` 系列列、`media_collections`
@@ -45,8 +48,7 @@ void main() {
       "VALUES ('c', 'manual', 'book', 'k', 1234)",
     );
     await fresh.close();
-    final sqlite3.Database raw = sqlite3.sqlite3.open(dbPath);
-    try {
+    forgeLegacyVersion(dbPath, 95, (sqlite3.Database raw) {
       raw.execute('ALTER TABLE epub_books DROP COLUMN language');
       raw.execute(
         'ALTER TABLE dictionary_metadata DROP COLUMN language_override',
@@ -66,10 +68,7 @@ void main() {
         'ALTER TABLE book_tag_membership_tombstones '
         'RENAME COLUMN deleted_at TO removed_at',
       );
-      raw.execute('PRAGMA user_version = 95');
-    } finally {
-      raw.dispose();
-    }
+    });
   }
 
   bool hasColumn(sqlite3.Database db, String table, String column) {
@@ -102,6 +101,7 @@ void main() {
     final FushiDatabase migrated = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
+      hostContext: ladderTo(97),
     );
     // 线上炸的那一句：epub_books 插入带 language 列。
     await migrated.insertEpubBook(
@@ -115,11 +115,11 @@ void main() {
         importedAt: 1,
       ),
     );
-    final List<VideoBookRow> rows = await migrated
-        .select(migrated.videoBookEntries)
+    final List<QueryRow> rows = await migrated
+        .customSelect('SELECT language FROM video_books')
         .get();
     expect(rows, hasLength(1), reason: '迁移丢一行就是丢一部视频的记录');
-    expect(rows.single.language, isNull);
+    expect(rows.single.readNullable<String>('language'), isNull);
     final List<CollectionMemberTombstoneRow> tombs = await migrated
         .select(migrated.collectionMemberTombstones)
         .get();
@@ -132,10 +132,7 @@ void main() {
       mode: sqlite3.OpenMode.readOnly,
     );
     try {
-      expect(
-        probe.select('PRAGMA user_version').first.values.first,
-        kFushiDbSchemaVersion,
-      );
+      expect(probe.select('PRAGMA user_version').first.values.first, 97);
       for (final (String table, String column) in <(String, String)>[
         ('epub_books', 'language'),
         ('dictionary_metadata', 'language_override'),
@@ -179,6 +176,7 @@ void main() {
     final FushiDatabase migrated = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
+      hostContext: ladderTo(97),
     );
     await migrated.select(migrated.epubBooks).get();
     await migrated.close();
@@ -187,10 +185,7 @@ void main() {
       mode: sqlite3.OpenMode.readOnly,
     );
     try {
-      expect(
-        probe.select('PRAGMA user_version').first.values.first,
-        kFushiDbSchemaVersion,
-      );
+      expect(probe.select('PRAGMA user_version').first.values.first, 97);
     } finally {
       probe.dispose();
     }

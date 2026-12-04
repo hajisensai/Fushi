@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 void main() {
   Future<FushiDatabase> openV79Db() async {
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 80),
       NativeDatabase.memory(
         setup: (rawDb) {
           rawDb.execute('PRAGMA foreign_keys = OFF');

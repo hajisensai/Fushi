@@ -98,8 +98,9 @@ void main() {
       isNull,
       reason: '文件换了（大小变）声纹失效',
     );
-    expect((await reopened.allMusicVideoMatchChecks()).keys, <(String, String)>[
-      ('t', '/bd/00001.m2ts'),
-    ]);
+    expect(
+      (await reopened.allMusicVideoMatchChecks()).keys,
+      <(String, StoredPath)>[('t', rootRegistry.toStored('/bd/00001.m2ts'))],
+    );
   });
 }

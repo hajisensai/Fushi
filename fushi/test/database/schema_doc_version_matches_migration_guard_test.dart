@@ -132,9 +132,11 @@ void main() {
       80,
       reason: 'createTable 形态',
     );
+    // （原锚点 v85 的 videoBooks.lastPlayedAt 已随 v183 H1 从表定义删掉，v85 台阶改写死
+    // DDL，不再是 addColumn 形态。）
     expect(
-      index.columnAddedAt['videoBooks.lastPlayedAt'],
-      85,
+      index.columnAddedAt['videoBooks.language'],
+      88,
       reason: 'addColumn 形态',
     );
     expect(
@@ -175,6 +177,16 @@ void main() {
       index.tableRebuiltAt['mediaCollectionItems'],
       contains(83),
       reason: 'v83 重建形态',
+    );
+  });
+
+  test('迁移台阶一律写成 due(N)：阶梯测试能停在被测那一版（BUG-5790）', () {
+    // 裸 `if (from < N)` 不看本次目标版 `to`：测试用 migrateToVersion 把阶梯停在旧版时
+    // 它照跑，阶梯测试就又会一路走进只认真实 v182 形状的 v183。
+    expect(
+      _MigrationIndex.rawFromHeads(File(databasePath).readAsStringSync()),
+      isEmpty,
+      reason: 'onUpgrade 里的台阶头要写 `if (due(N))`，不要写 `if (from < N)`',
     );
   });
 
@@ -536,12 +548,16 @@ class _MigrationIndex {
     return tableCreatedAt[dot < 0 ? symbol : symbol.substring(0, dot)];
   }
 
-  // 块头两种形态：`if (from < 82)` 与带附加守卫的 `if (from < 83 && …)`（v83
+  // 块头两种形态：`if (due(82))` 与带附加守卫的 `if (due(83) && …)`（v83
   // 起加了 `_tableExists` 门控）。只认闭括号会把带守卫的块整个并进上一个块，
-  // 其中的建表/重建被错误归给上一个版本号。
+  // 其中的建表/重建被错误归给上一个版本号。`due(N)` = `from < N && N <= to`（测试可把
+  // 阶梯停在旧版，BUG-5790）；裸 `from < N` 块头由 [rawFromHeads] 单独报红。
   static final RegExp _blockHead = RegExp(
-    r'if\s*\(\s*from\s*<\s*(\d+)\s*(?:\)|&&)',
+    r'if\s*\(\s*due\(\s*(\d+)\s*\)\s*(?:\)|&&)',
   );
+
+  /// 绕过 `due(N)` 的裸 `if (from < N` 台阶头（`kMinSupportedSchemaVersion` 门槛除外）。
+  static final RegExp _rawFromHead = RegExp(r'if\s*\(\s*from\s*<\s*(\d+)');
   // dart format 把放不下一行的调用折成多行时会补尾逗号
   // （`m.addColumn(\n  t,\n  t.c,\n)`），闭括号前必须容许一个可选逗号，
   // 否则折行后的 addColumn 整条漏扫，列被误报成「找不到落地点」或回落到建表版本。
@@ -590,6 +606,17 @@ class _MigrationIndex {
       if (!maskComments(databaseSrc).contains(sig)) return m.group(0)!;
       return methodBody(databaseSrc, sig);
     });
+  }
+
+  /// 阶梯里还写成裸 `if (from < N` 的台阶头（应为空）：这种台阶不看本次目标版 `to`，
+  /// 测试把阶梯停在旧版时它照跑，阶梯测试就测不准（BUG-5790）。
+  static List<String> rawFromHeads(String databaseSrc) {
+    final String code = maskComments(
+      methodBody(databaseSrc, 'onUpgrade: (m, from, to) async'),
+    );
+    return <String>[
+      for (final RegExpMatch m in _rawFromHead.allMatches(code)) m.group(0)!,
+    ];
   }
 
   static _MigrationIndex parse(String databaseSrc, _TableModel model) {

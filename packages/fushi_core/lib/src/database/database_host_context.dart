@@ -293,7 +293,8 @@ final class DatabaseHostContext {
   }) : faults = null,
        snapshotBeforeV183 = true,
        allowPendingV183Segments = false,
-       pendingV183StepsOverride = null;
+       pendingV183StepsOverride = null,
+       migrateToVersion = null;
 
   /// 备份恢复 / 合并时打开包内库：[roots] 是包里记录的**源设备**根（设计 §4.1）。
   ///
@@ -305,7 +306,8 @@ final class DatabaseHostContext {
   }) : faults = null,
        snapshotBeforeV183 = false,
        allowPendingV183Segments = false,
-       pendingV183StepsOverride = null;
+       pendingV183StepsOverride = null,
+       migrateToVersion = null;
 
   /// 测试开库。默认不做快照、**允许未实现的 v183 段**（按空操作跳过、不记账本）——
   /// 集成分支上段实现陆续落地期间，既有的旧版本迁移测试照样能把夹具迁到当前版本。
@@ -323,6 +325,7 @@ final class DatabaseHostContext {
     this.snapshotBeforeV183 = false,
     this.allowPendingV183Segments = true,
     this.pendingV183StepsOverride,
+    this.migrateToVersion,
   }) : resolveRoots = resolveRoots ?? _noRoots,
        prefRegistry = prefRegistry ?? PrefKeyRegistry(const <PrefKeyDef>[]);
 
@@ -348,4 +351,16 @@ final class DatabaseHostContext {
   /// 仅测试：升级门（`checkV183Implemented`）用这份未实现清单（`<id> (<负责 PR>)`）
   /// 代替登记表算出的 `pendingV183Segments()`。null（生产构造器恒为 null）＝ 按登记表。
   final List<String>? pendingV183StepsOverride;
+
+  /// 仅测试：把升级阶梯只跑到这一版（含）就停，库的 `user_version` 停在这一版
+  /// （drift 的 `schemaVersion` 取它）。null（生产构造器恒为 null）＝ 升到当前版
+  /// [kFushiDbSchemaVersion]。
+  ///
+  /// 旧版本阶梯测试（`migration_vNN_*_test.dart`）用它只验自己守的那一步：夹具是 vN-1 的
+  /// 形状（手写局部 schema、或当前库退回去的近似形状），整条阶梯走到当前版时会撞上只认
+  /// 真实 v182 形状的 v183 段（BUG-5790）。停在目标版时开库收尾里「按当前 schema
+  /// 对账形状 / 建已声明索引 / 修 profiles 错位 / 绑库里定义的根」都不做——那些只对
+  /// 当前版形状成立；断言按目标版的形状用原始 SQL 读。取值范围由库的 `schemaVersion`
+  /// 校验（`[kMinSupportedSchemaVersion, kFushiDbSchemaVersion]`，越界抛 [ContractError]）。
+  final int? migrateToVersion;
 }

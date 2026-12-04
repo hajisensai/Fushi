@@ -377,14 +377,24 @@ final class DatabaseRootsBinding {
 ///   缓存按水位重载（[PrefsSnapshotCause.crossProcess] 等）后在这里重读。
 ///
 /// 返回的绑定在这一代连接关闭时取消。
-Future<DatabaseRootsBinding> bindDatabaseDefinedRoots(FushiDatabase db) async {
+///
+/// [liveZone]：此后变化驱动的重读（表更新订阅、偏好快照回调）跑在哪个 Zone，缺省是调用方
+/// 的 Zone。在 drift 的 `beforeOpen` 里绑定（测试库，`FushiDatabase` 的
+/// `_bindsDefinedRootsOnOpen`）必须传库的属主 Zone：首读要走开库中的执行器（在开库 Zone
+/// 里普通查询会等开库完成，互等），但之后的重读不能留在开库 Zone——那里的查询走的是只在
+/// 开库期间有效的执行器，开库结束后发出的语句永远等不到结果，关库等这次后台重读就挂死。
+Future<DatabaseRootsBinding> bindDatabaseDefinedRoots(
+  FushiDatabase db, {
+  Zone? liveZone,
+}) async {
   rootRegistry._boundDatabase = db;
   rootRegistry.registerDatabaseRoots(await readDatabaseDefinedRoots(db));
+  final Zone zone = liveZone ?? Zone.current;
   // 变化驱动的重读是这条连接上的后台工作（[FushiDatabase.runBackgroundWork]）：关库先封口、
   // 再等它退出，不会有漏登记的读打在正在关的库上。关库打断的那一次（
   // [DatabaseWorkCancelledException]）就是这条绑定的终点——绑定随连接一起解除，没有要
   // 重读的了；别的失败照常冲出。
-  Future<void> refreshInBackground() async {
+  Future<void> refreshInBackground() => zone.run(() async {
     try {
       await db.runBackgroundWork<void>(
         'rootRegistry.refreshDatabaseRoots',
@@ -393,14 +403,16 @@ Future<DatabaseRootsBinding> bindDatabaseDefinedRoots(FushiDatabase db) async {
     } on DatabaseWorkCancelledException {
       return;
     }
-  }
+  });
 
-  final StreamSubscription<void> tables = db
-      .watchPrefRowsOrTablesChanged(<ResultSetImplementation<dynamic, dynamic>>[
-        db.mediaSources,
-      ])
-      .asyncMap((void _) => refreshInBackground())
-      .listen(null);
+  final StreamSubscription<void> tables = zone.run(
+    () => db
+        .watchPrefRowsOrTablesChanged(
+          <ResultSetImplementation<dynamic, dynamic>>[db.mediaSources],
+        )
+        .asyncMap((void _) => refreshInBackground())
+        .listen(null),
+  );
   void onSnapshot(PrefsSnapshotReplaced event) {
     if (!event.baseReplaced) return;
     unawaited(refreshInBackground());

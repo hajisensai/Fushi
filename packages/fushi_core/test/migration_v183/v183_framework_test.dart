@@ -223,7 +223,11 @@ void main() {
   test('新装库：本批表、触发器齐全，全部 v183 段记为完成', () async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
-    expect(db.schemaVersion, 183);
+    expect(
+      db.schemaVersion,
+      greaterThanOrEqualTo(183),
+      reason: 'v183 = 本批段账本与触发器落地的版本',
+    );
     expect(
       await ledgerIds(db),
       <String>[

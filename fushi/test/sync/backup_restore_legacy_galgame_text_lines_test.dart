@@ -1,10 +1,10 @@
 // v147 删掉了游戏台词表 galgame_text_lines（「我库里的例句」下架后无读写者）。
 // 旧备份（v134–v146 导出）的主库里还带着这张表和存量台词：覆盖恢复与合并导入都必须
 // 照常完成、不报错，恢复后的库里没有这张表，游戏本身与其它数据照常落地。
+import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
+import 'package:archive/archive_io.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_service.dart';
@@ -12,7 +12,21 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/migration_v183/support/fixture_sql.dart';
 import 'temp_dir_cleanup.dart';
+
+/// 真实发版形状的主库夹具（v3.4.2，schema 182；与 `fushi_core` 的 v183 迁移夹具同一份）。
+/// `flutter test` 在 `fushi/` 包根跑，按工作目录定位。
+final File _v182Fixture = File(
+  p.join(
+    '..',
+    'packages',
+    'fushi_core',
+    'test',
+    'fixtures',
+    'v182_release.sql',
+  ),
+);
 
 /// 第 3 批（v183）还有未实现的段 / 宿主步骤时，生产开库（恢复 / 合并打开包内库与活库都是
 /// 生产上下文）按设计拒绝升级任何旧库（`checkV183Implemented`，第 3 批设计 §2.2）；
@@ -75,30 +89,25 @@ void main() {
     }
   }
 
-  /// 用当前代码导出一份备份，再把包里的主库改回 v146 的样子：补上 v134 的
-  /// galgame_text_lines 表与两句存量台词、user_version 退回 146——即旧版导出的备份。
+  /// 旧版（v134–v146）导出的备份：主库按真实发版形状建（v182 夹具——v183 只认真实 v182
+  /// 形状，拿当前库退回去会在 v183 撞重复列，BUG-5790），补上 v134 的 galgame_text_lines
+  /// 表与两句存量台词、游戏 G1（bgm:100），`user_version` 退回 146；清单是格式 1。
+  /// 147–182 的台阶都按表 / 列存在性守卫，v182 形状上重跑是空操作，只有 v147 删表真干活。
   Future<String> legacyBackupZip() async {
-    final String dbDir = p.join(src.path, 'support');
-    Directory(dbDir).createSync(recursive: true);
-    final FushiDatabase db = FushiDatabase(dbDir);
-    await addGame(db, 'G1', exePath: r'D:\games\g1\g1.exe');
-    final String fresh = p.join(src.path, 'fresh.zip');
-    await BackupService(
-      db: db,
-      dbDirectory: dbDir,
-      appVersion: '1.0.0',
-    ).createBackup(fresh);
-    await db.close();
-
-    final Archive archive = ZipDecoder().decodeBytes(
-      await File(fresh).readAsBytes(),
-    );
-    final ArchiveFile dbEntry = archive.findFile(fushiDatabaseFileName)!;
-    final String work = p.join(src.path, 'legacy.db');
-    File(work).writeAsBytesSync(dbEntry.content as List<int>);
+    final String work = p.join(src.path, fushiDatabaseFileName);
     final sqlite.Database raw = sqlite.sqlite3.open(work);
     try {
+      loadDump(raw, _v182Fixture.readAsStringSync());
       raw.execute('PRAGMA journal_mode = DELETE');
+      raw.execute(
+        'INSERT INTO galgames (id, name, exe_path, workdir, added_at) VALUES '
+        r"('G1', 'Game G1', 'D:\games\g1\g1.exe', 'D:\games\g1', 1)",
+      );
+      raw.execute(
+        'INSERT INTO galgame_sources '
+        '(game_id, source, external_id, data_json, fetched_at) VALUES '
+        "('G1', 'bgm', '100', '{}', 1)",
+      );
       raw.execute(
         'CREATE TABLE "galgame_text_lines" ('
         '"id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, '
@@ -115,24 +124,27 @@ void main() {
     } finally {
       raw.close();
     }
-    final Uint8List legacyBytes = File(work).readAsBytesSync();
     expect(hasTable(work), isTrue, reason: '夹具：旧备份的主库带着这张表');
 
-    final Archive legacy = Archive();
-    for (final ArchiveFile f in archive.files) {
-      if (!f.isFile) continue;
-      if (f.name == fushiDatabaseFileName) {
-        legacy.addFile(
-          ArchiveFile(f.name, legacyBytes.length, legacyBytes)
-            ..compress = false,
-        );
-      } else {
-        final List<int> bytes = f.content as List<int>;
-        legacy.addFile(ArchiveFile(f.name, bytes.length, bytes));
-      }
-    }
     final String zip = p.join(src.path, 'legacy.zip');
-    File(zip).writeAsBytesSync(ZipEncoder().encode(legacy)!);
+    final ZipFileEncoder enc = ZipFileEncoder()..create(zip);
+    await enc.addFile(File(work), fushiDatabaseFileName);
+    final List<int> metaBytes = utf8.encode(
+      jsonEncode(
+        BackupMeta(
+          appVersion: '3.0.0',
+          schemaVersion: 146,
+          createdAt: DateTime.utc(2026, 9, 1),
+          bookCount: 0,
+          statsCount: 0,
+          formatVersion: 1,
+        ).toJson(),
+      ),
+    );
+    enc.addArchiveFile(
+      ArchiveFile('backup_meta.json', metaBytes.length, metaBytes),
+    );
+    enc.close();
     return zip;
   }
 
