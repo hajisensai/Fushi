@@ -1009,11 +1009,28 @@ Future<String> snapshot(Runner git) async {
     expect(cleared, hasLength(1));
     expect(cleared.single.line, 10);
     expect(cleared.single.proofs.single.kind, 'nonDartLiteral');
-    expect(cleared.single.proofs.single.items.single, (
-      text: '.patch',
-      file: 'test/a/a_test.dart',
-      line: 6,
-    ));
+    final RegexProofItem item = cleared.single.proofs.single.items.single;
+    expect(
+      (item.text, item.file, item.line),
+      ('.patch', 'test/a/a_test.dart', 6),
+    );
+    // 源节点链：捕获那一行读的 `p` 在第 9 行（for-in）声明，取自 `fs`（第 3 行声明）。
+    expect(item.chain, <RegexLink?>[
+      (
+        name: 'p',
+        file: 'test/a/a_test.dart',
+        line: 9,
+        callFile: '',
+        callLine: 0,
+      ),
+      (
+        name: 'fs',
+        file: 'test/a/a_test.dart',
+        line: 3,
+        callFile: '',
+        callLine: 0,
+      ),
+    ]);
     expect(cleared.single.evidence, contains('列目录按扩展名过滤 .patch'));
     expect(
       await scan("f.path.endsWith('.diff') || f.path.endsWith('.PATCH')"),
@@ -1253,13 +1270,18 @@ Future<String> snapshot(Runner git) async {
         <String>['fushi/test/helpers/ast_receiver.dart'],
       );
 
-      // 被扫的树（本脚本核验证据时读的原文）。
+      // 被扫的树（本脚本核验证据时读的原文）。第 5 行的捕获读 for-in 变量 `p`，`p` 来自
+      // `fs`，`fs` 是列目录按 `.patch` 过滤的结果；第 4 行的 `theme.css` 与第 5 行的捕获无关。
       const Map<String, String> tree = <String, String>{
         'test/a.dart':
             'void main() {\n'
             "  final fs = Directory('x').listSync().where((f) => f.path.endsWith('.patch'));\n"
             "  RegExp(r'^ab+c').firstMatch(t);\n"
             "  final css = 'theme.css';\n"
+            "  for (final p in fs) { RegExp(r'(a)').firstMatch(p.readAsStringSync()); }\n"
+            "  RegExp(r'(b)').firstMatch(css);\n"
+            "  final re = RegExp(r'x+y');\n"
+            '  re.firstMatch(css);\n'
             '}\n',
       };
       String? source(String file) => tree[file];
@@ -1267,8 +1289,17 @@ Future<String> snapshot(Runner git) async {
           (rank: rank, patterns: ps);
       Proof proof(String kind, List<ProofItem> items) =>
           (kind: kind, items: items);
+      ChainLink hop(String name, int line) => (
+        name: name,
+        file: 'test/a.dart',
+        line: line,
+        callFile: '',
+        callLine: 0,
+      );
+      ProofItem lit(String text, int line, List<ChainLink?>? chain) =>
+          (text: text, file: 'test/a.dart', line: line, chain: chain);
       final Proof patch = proof('nonDartLiteral', <ProofItem>[
-        (text: '.patch', file: 'test/a.dart', line: 2),
+        lit('.patch', 2, <ChainLink?>[hop('p', 5), hop('fs', 2)]),
       ]);
       CaptureComparison cmp(
         Map<String, List<CaptureClass>> base,
@@ -1281,8 +1312,19 @@ Future<String> snapshot(Runner git) async {
         headCleared: cleared,
         source: source,
       );
+      List<String> dropAt(int line, Proof p) => cmp(
+        <String, List<CaptureClass>>{
+          'test/a.dart:$line': <CaptureClass>[c(1)],
+        },
+        <String, List<CaptureClass>>{},
+        <String, List<List<Proof>>>{
+          'test/a.dart:$line': <List<Proof>>[
+            <Proof>[p],
+          ],
+        },
+      ).problems;
 
-      // 判据变准：一处非值捕获不再算，证据是核验得过的 `.patch` 字面量 → 放行并打印证据。
+      // 判据变准：一处非值捕获不再算，证据是从捕获点逐跳追到的 `.patch` 字面量 → 放行。
       final CaptureComparison precise = cmp(
         <String, List<CaptureClass>>{
           'test/a.dart:5': <CaptureClass>[c(1)],
@@ -1296,23 +1338,50 @@ Future<String> snapshot(Runner git) async {
       );
       expect(precise.problems, isEmpty);
       expect(precise.released.single, contains("'.patch' @ test/a.dart:2"));
-      // 「正则不含捕获组」本脚本自己解析、并在捕获所在文件里找到这条正则字面量。
+      // 「正则不含捕获组」：正则直接是捕获那一行 `RegExp(...)` 的实参，或经链追到。
       expect(
-        cmp(
-          <String, List<CaptureClass>>{
-            'test/a.dart:3': <CaptureClass>[c(1)],
-          },
-          <String, List<CaptureClass>>{},
-          <String, List<List<Proof>>>{
-            'test/a.dart:3': <List<Proof>>[
-              <Proof>[
-                proof('noGroup', <ProofItem>[
-                  (text: '^ab+c', file: 'test/a.dart', line: 0),
-                ]),
-              ],
-            ],
-          },
-        ).problems,
+        dropAt(
+          3,
+          proof('noGroup', <ProofItem>[lit('^ab+c', 0, const <ChainLink?>[])]),
+        ),
+        isEmpty,
+      );
+      expect(
+        dropAt(
+          8,
+          proof('noGroup', <ProofItem>[
+            lit('x+y', 0, <ChainLink?>[hop('re', 7)]),
+          ]),
+        ),
+        isEmpty,
+      );
+      // 复审变异：指向同文件不相干的字面量——无链、链的名字在捕获那一行没被引用、链指向
+      // 不相干的声明、正则其实是同文件另一行的——一律红。
+      for (final Proof unrelated in <Proof>[
+        proof('nonDartLiteral', <ProofItem>[
+          lit('theme.css', 4, const <ChainLink?>[]),
+        ]),
+        proof('nonDartLiteral', <ProofItem>[
+          lit('theme.css', 4, <ChainLink?>[hop('css', 4)]),
+        ]),
+        proof('nonDartLiteral', <ProofItem>[
+          lit('theme.css', 4, <ChainLink?>[hop('p', 4)]),
+        ]),
+        proof('noGroup', <ProofItem>[lit('^ab+c', 0, const <ChainLink?>[])]),
+        proof('noGroup', <ProofItem>[
+          lit('x+y', 0, <ChainLink?>[hop('re', 7)]),
+        ]),
+      ]) {
+        expect(dropAt(5, unrelated), hasLength(1), reason: '$unrelated');
+      }
+      // 第 6 行确实读 `css`：链 css@4 追到 `theme.css`，放行（对照上面同一字面量在第 5 行红）。
+      expect(
+        dropAt(
+          6,
+          proof('nonDartLiteral', <ProofItem>[
+            lit('theme.css', 4, <ChainLink?>[hop('css', 4)]),
+          ]),
+        ),
         isEmpty,
       );
       // 变异：判据跳过某个文件（没有证据）→ 红。
@@ -1340,40 +1409,27 @@ Future<String> snapshot(Runner git) async {
           reason: kind,
         );
       }
-      // 核验不过的证据：行号对不上、字面量不存在、是 .dart、正则其实有组、正则不在文件里。
+      // 核验不过的证据：行号对不上、字面量不存在、文件不对、正则其实有组、正则不在那里、
+      // 没带链、链里有判据说不出的一步、空证据。
+      final List<ChainLink?> good = <ChainLink?>[hop('p', 5), hop('fs', 2)];
       for (final Proof bad in <Proof>[
+        proof('nonDartLiteral', <ProofItem>[lit('.patch', 3, good)]),
+        proof('nonDartLiteral', <ProofItem>[lit('x.yml', 2, good)]),
         proof('nonDartLiteral', <ProofItem>[
-          (text: '.patch', file: 'test/a.dart', line: 3),
+          (text: '.patch', file: 'test/zz.dart', line: 2, chain: good),
         ]),
         proof('nonDartLiteral', <ProofItem>[
-          (text: 'x.yml', file: 'test/a.dart', line: 2),
+          lit('.patch', 2, <ChainLink?>[hop('p', 5), hop('fs', 3)]),
         ]),
+        proof('noGroup', <ProofItem>[lit('(a)', 0, const <ChainLink?>[])]),
+        proof('noGroup', <ProofItem>[lit('abc', 0, const <ChainLink?>[])]),
+        proof('nonDartLiteral', <ProofItem>[lit('.patch', 2, null)]),
         proof('nonDartLiteral', <ProofItem>[
-          (text: '.patch', file: 'test/zz.dart', line: 2),
-        ]),
-        proof('noGroup', <ProofItem>[
-          (text: '^a(b)c', file: 'test/a.dart', line: 0),
-        ]),
-        proof('noGroup', <ProofItem>[
-          (text: 'abc', file: 'test/a.dart', line: 0),
+          lit('.patch', 2, <ChainLink?>[hop('p', 5), null]),
         ]),
         proof('nonDartLiteral', const <ProofItem>[]),
       ]) {
-        expect(
-          cmp(
-            <String, List<CaptureClass>>{
-              'test/a.dart:5': <CaptureClass>[c(1)],
-            },
-            <String, List<CaptureClass>>{},
-            <String, List<List<Proof>>>{
-              'test/a.dart:5': <List<Proof>>[
-                <Proof>[bad],
-              ],
-            },
-          ).problems,
-          hasLength(1),
-          reason: '$bad',
-        );
+        expect(dropAt(5, bad), hasLength(1), reason: '$bad');
       }
       // 一处用途里有一个调用点绑定的证据核验不过，整处不算。
       expect(

@@ -43,6 +43,7 @@ import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
 /// 账本所在文件（仓库相对路径）。
@@ -64,7 +65,22 @@ typedef TableRead = ({Map<String, int> table, List<String> problems});
 typedef CaptureClass = ({int rank, List<String> patterns});
 
 /// 证据里的一段字面量（判据报的，本脚本核验）。
-typedef ProofItem = ({String text, String file, int line});
+typedef ProofItem = ({
+  String text,
+  String file,
+  int line,
+  List<ChainLink?>? chain,
+});
+
+/// 源节点链的一跳（判据 `RegexLink` 的 JSON 形状）：名字 [name] 在 [file] 第 [line] 行声明；
+/// 形参时 [callFile] / [callLine] 是取实参的调用点 `(` 所在处。null 是判据说不出的一步。
+typedef ChainLink = ({
+  String name,
+  String file,
+  int line,
+  String callFile,
+  int callLine,
+});
 
 /// 一个调用点绑定下「不算捕获」的证据（判据 `RegexProof` 的 JSON 形状）。
 typedef Proof = ({String kind, List<ProofItem> items});
@@ -221,48 +237,406 @@ bool nonDartText(String text) {
 /// 读被扫树（`fushi/` 相对路径）里文件原文的函数；读不到为 null。
 typedef SourceOf = String? Function(String file);
 
-/// [source] 里有没有值为 [text] 的字符串字面量片段（单个字面量，或插值里的字面部分）；
-/// [line] 不为 0 时要在那一行。
-bool hasStringLiteral(String? source, String text, {int line = 0}) {
-  if (source == null) return false;
-  final CompilationUnit unit = parseString(
-    content: source,
-    throwIfDiagnostics: false,
-  ).unit;
+/// 被扫树里文件的语法树（按需解析、缓存），本脚本核对证据链用。
+class ParsedSources {
+  ParsedSources(this.source);
+
+  final SourceOf source;
+  final Map<String, CompilationUnit?> _units = <String, CompilationUnit?>{};
+  final Map<CompilationUnit, String> _files = <CompilationUnit, String>{};
+
+  CompilationUnit? unit(String file) => _units.putIfAbsent(file, () {
+    final String? text = source(file);
+    if (text == null) return null;
+    final CompilationUnit u = parseString(
+      content: text,
+      throwIfDiagnostics: false,
+    ).unit;
+    _files[u] = file;
+    return u;
+  });
+
+  String fileOf(AstNode n) => _files[n.root] ?? '';
+
+  int lineOf(AstNode inUnit, int offset) =>
+      (inUnit.root as CompilationUnit).lineInfo.getLocation(offset).lineNumber;
+}
+
+const Set<String> _matchCalls = <String>{
+  'firstMatch',
+  'allMatches',
+  'matchAsPrefix',
+};
+
+const Set<String> _mappedMatchCalls = <String>{
+  'replaceAllMapped',
+  'replaceFirstMapped',
+  'splitMapJoin',
+};
+
+/// [file] 第 [line] 行上拿正则匹配文本的用途（本脚本自己的认法，与判据口径相同）：文本那一
+/// 侧与正则那一侧的节点。
+({List<AstNode> text, List<AstNode> regex}) useRegions(
+  ParsedSources src,
+  String file,
+  int line,
+) {
+  final List<AstNode> text = <AstNode>[];
+  final List<AstNode> regex = <AstNode>[];
+  final CompilationUnit? u = src.unit(file);
+  if (u == null) return (text: text, regex: regex);
+  bool at(AstNode n) => src.lineOf(n, n.offset) == line;
+  for (final MethodInvocation m in _all<MethodInvocation>(u)) {
+    final Expression? target = m.realTarget;
+    if (target == null || m.argumentList.arguments.isEmpty || !at(m)) continue;
+    final Expression first = m.argumentList.arguments.first.argumentExpression;
+    if (_matchCalls.contains(m.methodName.name)) {
+      regex.add(target);
+      text.add(first);
+    } else if (_mappedMatchCalls.contains(m.methodName.name)) {
+      regex.add(first);
+      text.add(target);
+    }
+  }
+  for (final Expression e in <Expression>[
+    ..._all<PrefixedIdentifier>(u),
+    ..._all<PropertyAccess>(u),
+  ]) {
+    final (String name, Expression re) = switch (e) {
+      PrefixedIdentifier() => (e.identifier.name, e.prefix),
+      PropertyAccess() => (e.propertyName.name, e.realTarget),
+      _ => ('', e),
+    };
+    final AstNode? args = e.parent;
+    final AstNode? call = args?.parent;
+    if (!_matchCalls.contains(name) || !at(e)) continue;
+    if (args is ArgumentList && call is MethodInvocation) {
+      final Expression? subject = call.realTarget;
+      if (subject == null) continue;
+      regex.add(re);
+      text.add(subject);
+    }
+  }
+  return (text: text, regex: regex);
+}
+
+/// 从 [regions] 出发逐跳核对链 [chain]（不信判据，只按语法）：每一跳的名字在当前区域里被
+/// 引用，引用按词法作用域找到的声明正在那一跳报的位置（变量 / 字段、for-in 循环变量、对同一
+/// 声明的 `=` 赋值、函数 / 方法、形参 + 报的调用点），下一区域是那处声明的值（初值、迭代
+/// 对象、赋值右侧、返回值、调用点上对应的实参）。核对不了返回 null。
+List<AstNode>? followChain(
+  ParsedSources src,
+  List<AstNode> regions,
+  List<ChainLink?>? chain,
+) {
+  if (chain == null) return null;
+  List<AstNode> cur = regions;
+  for (final ChainLink? l in chain) {
+    if (l == null) return null;
+    final List<AstNode> next = <AstNode>[];
+    for (final AstNode r in cur) {
+      for (final SimpleIdentifier ref in _all<SimpleIdentifier>(r)) {
+        if (ref.name == l.name) next.addAll(_valuesAt(src, ref, l));
+      }
+    }
+    if (next.isEmpty) return null;
+    cur = next;
+  }
+  return cur;
+}
+
+List<AstNode> _valuesAt(ParsedSources src, SimpleIdentifier ref, ChainLink l) {
+  bool here(AstNode decl, int offset) =>
+      src.fileOf(decl) == l.file && src.lineOf(decl, offset) == l.line;
+  final List<AstNode> out = <AstNode>[];
+  for (final AstNode d in declarationsOf(src, ref)) {
+    switch (d) {
+      case VariableDeclaration():
+        if (here(d, d.name.offset)) {
+          if (d.initializer case final Expression init) out.add(init);
+          continue;
+        }
+        // 对同一声明的 `=` 赋值，左侧在报的那一行。
+        final CompilationUnit? u = src.unit(l.file);
+        for (final AssignmentExpression a
+            in u == null
+                ? const <AssignmentExpression>[]
+                : _all<AssignmentExpression>(u)) {
+          final Expression lhs = a.leftHandSide;
+          if (a.operator.lexeme != '=' ||
+              lhs is! SimpleIdentifier ||
+              lhs.name != l.name ||
+              src.lineOf(lhs, lhs.offset) != l.line) {
+            continue;
+          }
+          if (declarationsOf(src, lhs).any((AstNode x) => identical(x, d))) {
+            out.add(a.rightHandSide);
+          }
+        }
+      case DeclaredIdentifier(parent: final ForEachPartsWithDeclaration p):
+        if (here(d, d.name.offset)) out.add(p.iterable);
+      case FunctionDeclaration() || MethodDeclaration():
+        final Token name = d is FunctionDeclaration
+            ? d.name
+            : (d as MethodDeclaration).name;
+        if (here(d, name.offset)) out.addAll(_returns(d));
+      case FormalParameter():
+        final Token? name = d.name;
+        if (name == null || !here(d, name.offset)) continue;
+        out.addAll(_callArguments(src, d, l));
+    }
+  }
+  return out;
+}
+
+List<AstNode> _returns(AstNode f) {
+  final FunctionBody body = f is FunctionDeclaration
+      ? f.functionExpression.body
+      : (f as MethodDeclaration).body;
+  if (body is ExpressionFunctionBody) return <AstNode>[body.expression];
+  return <AstNode>[
+    for (final ReturnStatement r in _all<ReturnStatement>(body))
+      if (r.expression != null &&
+          identical(r.thisOrAncestorOfType<FunctionBody>(), body))
+        r.expression!,
+  ];
+}
+
+/// 形参 [p] 在 [l] 报的调用点上对应的实参：调用点调的是 [p] 所属的具名函数 / 方法 / 构造器，
+/// 命名形参取同名的命名实参，位置形参取同位置的位置实参。
+List<AstNode> _callArguments(
+  ParsedSources src,
+  FormalParameter p,
+  ChainLink l,
+) {
+  final FormalParameterList? list = p
+      .thisOrAncestorOfType<FormalParameterList>();
+  final AstNode? owner = list?.parent;
+  final String? fn = switch (owner) {
+    FunctionExpression(parent: final FunctionDeclaration f) => f.name.lexeme,
+    MethodDeclaration() => owner.name.lexeme,
+    ConstructorDeclaration() =>
+      owner.name?.lexeme ?? owner.typeName?.name ?? '',
+    _ => null,
+  };
+  final CompilationUnit? u = src.unit(l.callFile);
+  if (fn == null || list == null || u == null) return const <AstNode>[];
+  final FormalParameter top = p;
+  final int index = list.parameters
+      .where((FormalParameter x) => x.isPositional)
+      .toList()
+      .indexOf(top);
+  final List<AstNode> out = <AstNode>[];
+  for (final ArgumentList args in _all<ArgumentList>(u)) {
+    if (src.lineOf(args, args.offset) != l.callLine) continue;
+    final AstNode? call = args.parent;
+    final String? called = switch (call) {
+      MethodInvocation() => call.methodName.name,
+      InstanceCreationExpression() =>
+        call.constructorName.name?.name ??
+            call.constructorName.type.name.lexeme,
+      _ => null,
+    };
+    if (called != fn) continue;
+    final List<Argument> positional = <Argument>[
+      for (final Argument a in args.arguments)
+        if (a is! NamedArgument) a,
+    ];
+    for (final Argument a in args.arguments) {
+      if (a is NamedArgument &&
+          top.isNamed &&
+          a.name.lexeme == p.name?.lexeme) {
+        out.add(a.argumentExpression);
+      }
+    }
+    if (top.isPositional && index >= 0 && index < positional.length) {
+      out.add(positional[index].argumentExpression);
+    }
+  }
+  return out;
+}
+
+/// 引用 [ref] 按词法作用域找到的声明（只按语法：块里排在前面的局部变量 / 局部函数、for 的
+/// 循环变量、所在函数 / 方法 / 构造器的形参、所在类的字段与方法、本文件顶层，再到不带前缀
+/// 相对 import 进来的文件的公开顶层）。带显式接收者的成员（`x.name`、`x.m()`）判不了，空表。
+List<AstNode> declarationsOf(ParsedSources src, SimpleIdentifier ref) {
+  final String name = ref.name;
+  final AstNode? parent = ref.parent;
+  if (parent is PrefixedIdentifier && identical(parent.identifier, ref) ||
+      parent is PropertyAccess && identical(parent.propertyName, ref) ||
+      parent is MethodInvocation &&
+          identical(parent.methodName, ref) &&
+          parent.realTarget != null &&
+          parent.realTarget is! ThisExpression) {
+    return const <AstNode>[];
+  }
+  List<AstNode> params(FormalParameterList? ps) => <AstNode>[
+    for (final FormalParameter p in ps?.parameters ?? const <FormalParameter>[])
+      if (p.name?.lexeme == name) p,
+  ];
+  List<AstNode> members(AstNode owner) => <AstNode>[
+    for (final VariableDeclaration v in _all<VariableDeclaration>(owner))
+      if (v.name.lexeme == name &&
+          v.parent?.parent is FieldDeclaration &&
+          identical(_ownerOf(v), owner))
+        v,
+    for (final MethodDeclaration m in _all<MethodDeclaration>(owner))
+      if (m.name.lexeme == name && identical(_ownerOf(m), owner)) m,
+  ];
+  List<AstNode> topLevel(CompilationUnit u, {required bool public}) =>
+      <AstNode>[
+        if (!public || !name.startsWith('_'))
+          for (final CompilationUnitMember d in u.declarations) ...<AstNode>[
+            if (d is FunctionDeclaration && d.name.lexeme == name) d,
+            if (d is TopLevelVariableDeclaration)
+              for (final VariableDeclaration v in d.variables.variables)
+                if (v.name.lexeme == name) v,
+          ],
+      ];
+  AstNode child = ref;
+  for (AstNode? p = ref.parent; p != null; child = p, p = p.parent) {
+    final List<AstNode> found = switch (p) {
+      Block() => <AstNode>[
+        for (final Statement st in p.statements.takeWhile(
+          (Statement st) => !identical(st, child),
+        )) ...<AstNode>[
+          if (st is VariableDeclarationStatement)
+            for (final VariableDeclaration v in st.variables.variables)
+              if (v.name.lexeme == name) v,
+          if (st is FunctionDeclarationStatement &&
+              st.functionDeclaration.name.lexeme == name)
+            st.functionDeclaration,
+        ],
+      ],
+      ForStatement(:final ForLoopParts forLoopParts) ||
+      ForElement(:final ForLoopParts forLoopParts) => <AstNode>[
+        if (forLoopParts is ForEachPartsWithDeclaration &&
+            forLoopParts.loopVariable.name.lexeme == name)
+          forLoopParts.loopVariable,
+        if (forLoopParts is ForPartsWithDeclarations)
+          for (final VariableDeclaration v in forLoopParts.variables.variables)
+            if (v.name.lexeme == name) v,
+      ],
+      FunctionExpression() => params(p.parameters),
+      MethodDeclaration() => params(p.parameters),
+      ConstructorDeclaration() => params(p.parameters),
+      ClassDeclaration() ||
+      MixinDeclaration() ||
+      ExtensionDeclaration() ||
+      EnumDeclaration() => members(p),
+      CompilationUnit() => topLevel(p, public: false),
+      _ => const <AstNode>[],
+    };
+    if (found.isNotEmpty) return found;
+  }
+  final CompilationUnit? u = ref.root is CompilationUnit
+      ? ref.root as CompilationUnit
+      : null;
+  final String file = src.fileOf(ref);
+  return <AstNode>[
+    for (final Directive d in u?.directives ?? const <Directive>[])
+      if (d is ImportDirective && d.prefix == null)
+        if (d.uri.stringValue case final String uri when !uri.contains(':'))
+          if (src.unit(_join(file, uri)) case final CompilationUnit imported)
+            ...topLevel(imported, public: true),
+  ];
+}
+
+AstNode? _ownerOf(AstNode n) {
+  for (AstNode? p = n.parent; p != null; p = p.parent) {
+    if (p is ClassDeclaration ||
+        p is MixinDeclaration ||
+        p is ExtensionDeclaration ||
+        p is EnumDeclaration) {
+      return p;
+    }
+  }
+  return null;
+}
+
+/// [regions] 里有没有值为 [text] 的字符串字面量片段（单个字面量，或插值里的字面部分），在
+/// [file] 第 [line] 行。
+bool _literalIn(
+  ParsedSources src,
+  List<AstNode> regions,
+  String text,
+  String file,
+  int line,
+) {
   bool at(AstNode n) =>
-      line == 0 || unit.lineInfo.getLocation(n.offset).lineNumber == line;
-  for (final StringLiteral s in _all<StringLiteral>(unit)) {
-    if (s is SimpleStringLiteral && s.value == text && at(s)) return true;
-    if (s is StringInterpolation) {
-      for (final InterpolationElement e in s.elements) {
-        if (e is InterpolationString && e.value == text && at(e)) return true;
+      src.fileOf(n) == file && src.lineOf(n, n.offset) == line;
+  for (final AstNode r in regions) {
+    for (final StringLiteral s in _all<StringLiteral>(r)) {
+      if (s is SimpleStringLiteral && s.value == text && at(s)) return true;
+      if (s is StringInterpolation) {
+        for (final InterpolationElement e in s.elements) {
+          if (e is InterpolationString && e.value == text && at(e)) {
+            return true;
+          }
+        }
       }
     }
   }
   return false;
 }
 
-/// 判据报的一条证据能不能用来放行（本脚本自己核验，不信判据）：
-/// - `noGroup`：每条候选正则本脚本解析不含捕获组，且是捕获所在文件 [file] 里的一个字面量；
-/// - `nonDartLiteral`：每段字面量带非 Dart 扩展名（[nonDartText]），且确实出现在它报的文件
-///   那一行；
-/// - 别的类型（`memory`、`noBinding`……）核验不了，不算。
-bool verifyProof(Proof proof, String file, SourceOf source) =>
-    proof.items.isNotEmpty &&
-    switch (proof.kind) {
-      'noGroup' => proof.items.every(
-        (ProofItem i) =>
-            !regexHasGroup(i.text) && hasStringLiteral(source(file), i.text),
-      ),
-      'nonDartLiteral' => proof.items.every(
-        (ProofItem i) =>
-            nonDartText(i.text) &&
-            i.file.isNotEmpty &&
-            i.line > 0 &&
-            hasStringLiteral(source(i.file), i.text, line: i.line),
-      ),
-      _ => false,
-    };
+/// 区域 [r] 本身就是 `RegExp('<text>')`。
+bool _isRegExpOf(AstNode r, String text) {
+  final AstNode x = r is Expression ? r.unParenthesized : r;
+  final ArgumentList? args = switch (x) {
+    InstanceCreationExpression(
+      constructorName: ConstructorName(type: NamedType(:final name)),
+    )
+        when name.lexeme == 'RegExp' =>
+      x.argumentList,
+    MethodInvocation(
+      realTarget: null,
+      methodName: SimpleIdentifier(:final name),
+    )
+        when name == 'RegExp' =>
+      x.argumentList,
+    _ => null,
+  };
+  if (args == null || args.arguments.isEmpty) return false;
+  final Expression first = args.arguments.first.argumentExpression;
+  return first is SimpleStringLiteral && first.value == text;
+}
+
+/// 判据报的一条证据能不能用来放行（本脚本自己核验，不信判据）。证据要和这处捕获（[file]
+/// 第 [line] 行的用途）有关：从用途节点出发按证据带的源节点链逐跳核对（[followChain]）。
+/// - `noGroup`：每条候选正则本脚本解析不含捕获组，且链（从用途的正则那一侧出发）的终点
+///   就是那条 `RegExp('<正则>')`；
+/// - `nonDartLiteral`：每段字面量带非 Dart 扩展名（[nonDartText]），且链（从用途的文本那一
+///   侧出发）终点的值里，在它报的文件那一行，确实有这段字面量；
+/// - 别的类型（`memory`、`noBinding`……）、没带链或链核对不了的，不算。
+bool verifyProof(
+  Proof proof,
+  String file,
+  int line,
+  SourceOf source, [
+  ParsedSources? parsed,
+]) {
+  final ParsedSources src = parsed ?? ParsedSources(source);
+  if (proof.items.isEmpty) return false;
+  final ({List<AstNode> text, List<AstNode> regex}) use = useRegions(
+    src,
+    file,
+    line,
+  );
+  return switch (proof.kind) {
+    'noGroup' => proof.items.every((ProofItem i) {
+      if (regexHasGroup(i.text)) return false;
+      final List<AstNode>? end = followChain(src, use.regex, i.chain);
+      return end != null && end.any((AstNode r) => _isRegExpOf(r, i.text));
+    }),
+    'nonDartLiteral' => proof.items.every((ProofItem i) {
+      if (!nonDartText(i.text) || i.file.isEmpty || i.line <= 0) return false;
+      final List<AstNode>? end = followChain(src, use.text, i.chain);
+      return end != null && _literalIn(src, end, i.text, i.file, i.line);
+    }),
+    _ => false,
+  };
+}
 
 /// 逐处按类别比的结果：[problems] 判红；[released] 有核验过的证据放行（打印供审查）；
 /// [ledgerAllowance] / [exemptAllowance] 是升级额度（[attributionProblems]）。
@@ -285,6 +659,7 @@ CaptureComparison compareCaptures({
   required Map<String, List<List<Proof>>> headCleared,
   required SourceOf source,
 }) {
+  final ParsedSources parsed = ParsedSources(source);
   final List<String> problems = <String>[];
   final List<String> released = <String>[];
   final Map<String, int> ledger = <String, int>{};
@@ -296,6 +671,7 @@ CaptureComparison compareCaptures({
     ...head.keys,
   }.toList()..sort()) {
     final String file = key.substring(0, key.lastIndexOf(':'));
+    final int line = int.parse(key.substring(key.lastIndexOf(':') + 1));
     final List<CaptureClass> b = <CaptureClass>[...?base[key]]
       ..sort((CaptureClass x, CaptureClass y) => y.rank - x.rank);
     final List<CaptureClass> free = <CaptureClass>[...?head[key]]
@@ -341,7 +717,7 @@ CaptureComparison compareCaptures({
     final List<String> verified = <String>[
       for (final List<Proof> use in uses)
         if (use.isNotEmpty &&
-            use.every((Proof p) => verifyProof(p, file, source)))
+            use.every((Proof p) => verifyProof(p, file, line, source, parsed)))
           use.map(_describe).join('；'),
     ];
     if (verified.length < unmatched.length) {
@@ -369,7 +745,8 @@ CaptureComparison compareCaptures({
 }
 
 String _describe(Proof p) =>
-    '${p.kind}(${p.items.map((ProofItem i) => i.line > 0 ? "'${i.text}' @ ${i.file}:${i.line}" : "'${i.text}'").join(', ')})';
+    '${p.kind}(${p.items.map((ProofItem i) => "'${i.text}'${i.line > 0 ? ' @ ${i.file}:${i.line}' : ''}"
+        " 链 ${i.chain == null ? '无' : i.chain!.map((ChainLink? l) => l == null ? '?' : '${l.name}@${l.file}:${l.line}').join(' → ')}").join(', ')})';
 
 List<T> _all<T extends AstNode>(AstNode root) {
   final _Collect<T> v = _Collect<T>();
@@ -774,7 +1151,14 @@ Future<JudgeTally> _runJudge(
                           'file': final String file,
                           'line': final int line,
                         })
-                          (text: text, file: file, line: line),
+                          (
+                            text: text,
+                            file: file,
+                            line: line,
+                            chain: _chainOf(
+                              (i as Map<String, Object?>)['chain'],
+                            ),
+                          ),
                     ],
                   ),
             ],
@@ -802,4 +1186,28 @@ Never _report(String title, List<String> problems) {
 Never _fail(String message) {
   stderr.writeln('regex_ledger_monotonic：$message');
   exit(2);
+}
+
+/// 证据里的链（JSON）；没有或形状不对为 null（核对不了）。
+List<ChainLink?>? _chainOf(Object? json) {
+  if (json is! List<Object?>) return null;
+  return <ChainLink?>[
+    for (final Object? l in json)
+      if (l case {
+        'name': final String name,
+        'file': final String file,
+        'line': final int line,
+        'callFile': final String callFile,
+        'callLine': final int callLine,
+      })
+        (
+          name: name,
+          file: file,
+          line: line,
+          callFile: callFile,
+          callLine: callLine,
+        )
+      else
+        null,
+  ];
 }

@@ -131,9 +131,29 @@ typedef RegexCapture = ({
   String evidence,
 });
 
-/// 证据里的一段源码字面量：原文 [text]，出现在 [file]（树根相对路径）的第 [line] 行
-/// （正则原文不定位，[line] 为 0）。
-typedef RegexProofItem = ({String text, String file, int line});
+/// 源节点链的一跳：被引用的名字 [name] 在 [file]（树根相对路径）第 [line] 行声明（变量 /
+/// 字段的名字、for-in 的循环变量、`=` 赋值的左侧、函数 / 方法名；形参时 [callFile] /
+/// [callLine] 是取实参的那个调用点的 `(` 所在处，否则为空 / 0）。链从捕获那一行的用途节点
+/// 出发，每一跳的名字在上一处的取值（用途节点 / 上一跳声明的值）里被引用，声明的值里再引用
+/// 下一跳，最后一跳的值里就是证据的那段字面量。链里的 null 是判据追过去了、但这一步说不出
+/// 可核对的声明（成员读取、闭包值、写进对象……），整条链即核对不了。
+typedef RegexLink = ({
+  String name,
+  String file,
+  int line,
+  String callFile,
+  int callLine,
+});
+
+/// 证据里的一段源码字面量：原文 [text]，出现在 [file]（树根相对路径）的第 [line] 行，
+/// [chain] 是从捕获点到它的源节点链（[RegexLink]；空表即字面量就在用途节点里）。正则原文
+/// 的 [line] 为 0：链的终点是那条 `RegExp(...)` 本身。
+typedef RegexProofItem = ({
+  String text,
+  String file,
+  int line,
+  List<RegexLink?> chain,
+});
 
 /// 一个调用点绑定下「不算捕获」的结构化证据。[kind]：
 /// - `noGroup`：正则不含捕获组，[items] 是候选正则原文；
@@ -266,6 +286,18 @@ Map<String, List<List<Map<String, Object>>>> regexClearedProofs(
                     'text': i.text,
                     'file': i.file,
                     'line': i.line,
+                    'chain': <Object?>[
+                      for (final RegexLink? l in i.chain)
+                        l == null
+                            ? null
+                            : <String, Object>{
+                                'name': l.name,
+                                'file': l.file,
+                                'line': l.line,
+                                'callFile': l.callFile,
+                                'callLine': l.callLine,
+                              },
+                    ],
                   },
               ],
             },
@@ -344,10 +376,12 @@ List<RegexCapture> _captures(
       final List<String>? ps = flow.patternsOf(re, bound);
       if (ps != null && !ps.any(_mayHaveGroup)) {
         clearance.add('正则不含捕获组：${ps.join(' | ')}');
+        final List<RegexLink?> chain = flow.patternChain(re, bound);
         proofs.add((
           kind: 'noGroup',
           items: <RegexProofItem>[
-            for (final String p in ps) (text: p, file: path, line: 0),
+            for (final String p in ps)
+              (text: p, file: path, line: 0, chain: chain),
           ],
         ));
         continue;
@@ -513,6 +547,12 @@ class _Origin {
 
   /// [paths] 里各字面量首次出现的位置（文件, 行）。
   final Map<String, (String, int)> pathAt = <String, (String, int)>{};
+
+  /// 正在追的源节点链（[RegexLink]；null 是说不出可核对声明的一步）。
+  final List<RegexLink?> trail = <RegexLink?>[];
+
+  /// 字面量（[paths] / [filterLiterals] 的键）首次被收到时的 [trail]。
+  final Map<String, List<RegexLink?>> chainOf = <String, List<RegexLink?>>{};
 }
 
 /// 谓词 [e] 为真时保证的扩展名 → 定下它的字面量；保证不了（否定、比较、别的调用）为 null。
@@ -1891,7 +1931,12 @@ class _Flow {
       kind: 'nonDartLiteral',
       items: <RegexProofItem>[
         for (final String t in texts)
-          (text: t, file: at[t]?.$1 ?? '', line: at[t]?.$2 ?? 0),
+          (
+            text: t,
+            file: at[t]?.$1 ?? '',
+            line: at[t]?.$2 ?? 0,
+            chain: o.chainOf[t] ?? const <RegexLink?>[null],
+          ),
       ],
     );
     if (o.filterExts.isNotEmpty) {
@@ -1923,9 +1968,127 @@ class _Flow {
     return (u.path, u.cu.lineInfo.getLocation(n.offset).lineNumber);
   }
 
-  void _addPath(_Origin o, String text, AstNode at) {
+  void _addPath(_Origin o, String text, AstNode at, {bool onChain = true}) {
     o.paths.add(text);
     o.pathAt.putIfAbsent(text, () => _at(at));
+    _chain(o, text, <RegexLink?>[...o.trail, if (!onChain) null]);
+  }
+
+  /// 记下字面量 [text] 的链：先到先记，后到的能核对（不含 null）而先记的不能时换掉。
+  static void _chain(_Origin o, String text, List<RegexLink?> chain) {
+    final List<RegexLink?>? old = o.chainOf[text];
+    if (old == null || old.contains(null) && !chain.contains(null)) {
+      o.chainOf[text] = chain;
+    }
+  }
+
+  /// 沿 [link] 这一步追（[f]），追完退回：链记在 [_Origin.trail] 上。
+  void _via(_Origin o, RegexLink? link, void Function() f) {
+    o.trail.add(link);
+    f();
+    o.trail.removeLast();
+  }
+
+  /// [inUnit] 所在文件里偏移 [offset] 的行号。
+  int _lineAt(AstNode inUnit, int offset) =>
+      program._byUnit[inUnit.root]?.cu.lineInfo
+          .getLocation(offset)
+          .lineNumber ??
+      0;
+
+  RegexLink? _link(String name, AstNode decl, int offset, [AstNode? call]) {
+    final String file = _at(decl).$1;
+    if (file.isEmpty) return null;
+    return (
+      name: name,
+      file: file,
+      line: _lineAt(decl, offset),
+      callFile: call == null ? '' : _at(call).$1,
+      callLine: call == null ? 0 : _lineAt(call, call.offset),
+    );
+  }
+
+  /// 引用 [id] 的定义取到的值 [d] 对应的链上一步：变量 / 字段初值、for-in 迭代对象、`=`
+  /// 赋值右侧、调用点实参（形参）；别的（写进对象、过滤条件……）说不出可核对的声明，null。
+  RegexLink? _linkTo(SimpleIdentifier id, AstNode d) {
+    final AstNode? p = d.parent;
+    if (p is VariableDeclaration && identical(p.initializer, d)) {
+      return _link(id.name, p, p.name.offset);
+    }
+    if (p is ForEachPartsWithDeclaration && identical(p.iterable, d)) {
+      return _link(id.name, p, p.loopVariable.name.offset);
+    }
+    if (p is ForEachPartsWithIdentifier && identical(p.iterable, d)) {
+      return _link(id.name, p, p.identifier.offset);
+    }
+    if (p is AssignmentExpression &&
+        identical(p.rightHandSide, d) &&
+        p.operator.lexeme == '=') {
+      return _link(id.name, p, p.leftHandSide.offset);
+    }
+    final AstNode? list = p is NamedArgument ? p.parent : p;
+    if (list is ArgumentList) {
+      for (AstNode? a = id.parent; a != null; a = a.parent) {
+        final FormalParameterList? ps = switch (a) {
+          FunctionExpression(:final FormalParameterList? parameters) =>
+            parameters,
+          MethodDeclaration(:final FormalParameterList? parameters) =>
+            parameters,
+          ConstructorDeclaration(:final FormalParameterList parameters) =>
+            parameters,
+          _ => null,
+        };
+        for (final FormalParameter f
+            in ps?.parameters ?? const <FormalParameter>[]) {
+          if (f.name?.lexeme == id.name) {
+            return _link(id.name, f, f.name!.offset, list);
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /// 调用 [name] 走进函数 / 方法 [f] 取返回值的那一步：声明在函数名处。
+  RegexLink? _returnLink(String name, AstNode f) => switch (f) {
+    FunctionDeclaration() => _link(name, f, f.name.offset),
+    MethodDeclaration() => _link(name, f, f.name.offset),
+    _ => null,
+  };
+
+  /// 正则 [re] 到它的 `RegExp('字面量')` 的链：直接就是为空表，经一个变量 / 字段为一步；
+  /// 别的说不出（null）。
+  List<RegexLink?> patternChain(Expression re, _Bound bound) {
+    final Expression x = re.unParenthesized;
+    if (_regExpLiteral(x)) return const <RegexLink?>[];
+    if (x is SimpleIdentifier) {
+      final List<AstNode> defs = _definitions(x.name, x, bound);
+      if (defs.length == 1 && _regExpLiteral(defs.single)) {
+        return <RegexLink?>[_linkTo(x, defs.single)];
+      }
+    }
+    return const <RegexLink?>[null];
+  }
+
+  static bool _regExpLiteral(AstNode n) {
+    final AstNode x = n is Expression ? n.unParenthesized : n;
+    final ArgumentList? args = switch (x) {
+      InstanceCreationExpression(
+        constructorName: ConstructorName(type: NamedType(:final name)),
+      )
+          when name.lexeme == 'RegExp' =>
+        x.argumentList,
+      MethodInvocation(
+        realTarget: null,
+        methodName: SimpleIdentifier(:final name),
+      )
+          when name == 'RegExp' =>
+        x.argumentList,
+      _ => null,
+    };
+    return args != null &&
+        args.arguments.isNotEmpty &&
+        args.arguments.first.argumentExpression is SimpleStringLiteral;
   }
 
   /// 按「文本」追 [n] 的来源：读文件的调用记下路径（[_path]）并记为 opaque；追得进去的
@@ -1962,11 +2125,15 @@ class _Flow {
         );
         for (final (AstNode f, _Bound b) in fns) {
           for (final AstNode r in _returnsOf(f)) {
-            _source(
-              r,
-              <AstNode, AstNode>{...b, f: parent.argumentList},
-              depth + 1,
+            _via(
               o,
+              _returnLink(id.name, f),
+              () => _source(
+                r,
+                <AstNode, AstNode>{...b, f: parent.argumentList},
+                depth + 1,
+                o,
+              ),
             );
           }
         }
@@ -1976,6 +2143,7 @@ class _Flow {
         // （闭包形参只取这一处实参）；追不到的照旧追那个定义。
         if (isBareCall(parent)) {
           final List<AstNode> closures = _definitions(id.name, id, bound);
+          o.trail.add(null);
           for (final AstNode d in closures) {
             final List<(FunctionExpression, _Bound)> fns = _closureValues(
               d,
@@ -1994,6 +2162,7 @@ class _Flow {
               }
             }
           }
+          o.trail.removeLast();
           if (closures.isNotEmpty) continue;
         }
         if (_isExternalReceiver(receiverOf(parent), bound)) {
@@ -2012,7 +2181,7 @@ class _Flow {
       }
       if (_memberValues(id, bound) case final List<(AstNode, _Bound)> values) {
         for (final (AstNode v, _Bound b) in values) {
-          _source(v, b, depth + 1, o);
+          _via(o, null, () => _source(v, b, depth + 1, o));
         }
         continue;
       }
@@ -2022,13 +2191,17 @@ class _Flow {
           o.opaque = true;
           if (_unknownParams.containsKey(d)) o.unknown = true;
         } else {
-          _source(d, bound, depth + 1, o);
+          _via(o, _linkTo(id, d), () => _source(d, bound, depth + 1, o));
         }
       }
       for (final AstNode f in _functions(id.name, id)) {
         if (!_isGetter(f)) continue;
         for (final AstNode r in _returnsOf(f)) {
-          _source(r, bound, depth + 1, o);
+          _via(
+            o,
+            _returnLink(id.name, f),
+            () => _source(r, bound, depth + 1, o),
+          );
         }
       }
     }
@@ -2039,7 +2212,7 @@ class _Flow {
       if (receiver == null) {
         o.opaque = true;
       } else {
-        _source(receiver, bound, depth + 1, o);
+        _via(o, null, () => _source(receiver, bound, depth + 1, o));
       }
     }
   }
@@ -2149,7 +2322,9 @@ class _Flow {
       for (final MethodInvocation m in _all<MethodInvocation>(condition)) {
         if (m.methodName.name != 'endsWith') continue;
         for (final StringLiteral s in _all<StringLiteral>(m.argumentList)) {
-          if (s is SimpleStringLiteral) _addPath(o, s.value, s);
+          if (s is SimpleStringLiteral) {
+            _addPath(o, s.value, s, onChain: false);
+          }
         }
       }
     }
@@ -2178,6 +2353,7 @@ class _Flow {
               .entries) {
         o.filterExts.add(f.key);
         o.filterLiterals.putIfAbsent(f.value.value, () => _at(f.value));
+        _chain(o, f.value.value, <RegexLink?>[...o.trail]);
       }
     }
     for (final StringLiteral s in _all<StringLiteral>(n)) {
@@ -2199,12 +2375,16 @@ class _Flow {
           getter: false,
         )) {
           for (final AstNode r in _returnsOf(f)) {
-            _path(
-              r,
-              <AstNode, AstNode>{...b, f: parent.argumentList},
-              depth + 1,
+            _via(
               o,
-              read: read,
+              _returnLink(id.name, f),
+              () => _path(
+                r,
+                <AstNode, AstNode>{...b, f: parent.argumentList},
+                depth + 1,
+                o,
+                read: read,
+              ),
             );
           }
         }
@@ -2212,14 +2392,18 @@ class _Flow {
       }
       if (_memberValues(id, bound) case final List<(AstNode, _Bound)> values) {
         for (final (AstNode v, _Bound b) in values) {
-          _path(v, b, depth + 1, o, read: read);
+          _via(o, null, () => _path(v, b, depth + 1, o, read: read));
         }
         continue;
       }
       if (_isMemberName(id)) continue;
       for (final AstNode d in _definitions(id.name, id, bound)) {
         if (d is! FormalParameter) {
-          _path(d, bound, depth + 1, o, read: read);
+          _via(
+            o,
+            _linkTo(id, d),
+            () => _path(d, bound, depth + 1, o, read: read),
+          );
         } else if (read && _unknownParams.containsKey(d)) {
           o.unknown = true;
         }
@@ -2227,13 +2411,19 @@ class _Flow {
       for (final AstNode f in _functions(id.name, id)) {
         if (!_isGetter(f)) continue;
         for (final AstNode r in _returnsOf(f)) {
-          _path(r, bound, depth + 1, o, read: read);
+          _via(
+            o,
+            _returnLink(id.name, f),
+            () => _path(r, bound, depth + 1, o, read: read),
+          );
         }
       }
     }
     for (final ThisExpression t in _all<ThisExpression>(n)) {
       final AstNode? receiver = _thisReceiver(t, bound);
-      if (receiver != null) _path(receiver, bound, depth + 1, o, read: read);
+      if (receiver != null) {
+        _via(o, null, () => _path(receiver, bound, depth + 1, o, read: read));
+      }
     }
   }
 
