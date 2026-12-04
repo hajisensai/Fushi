@@ -164,11 +164,7 @@ void main() {
       ]);
       expect(fifo.exitCode, 0, reason: '${fifo.stderr}');
       final Future<ProcessResult> step = watch('echo ran');
-      final Stopwatch sw = Stopwatch()..start();
-      while (!File('$state/holder').existsSync() &&
-          sw.elapsed < const Duration(seconds: 10)) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
+      await until(() => File('$state/holder').existsSync());
       final bool before = File('$state/holder').existsSync();
       // Lets the check read run A and go on.
       Process.runSync(bash, <String>[
