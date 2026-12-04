@@ -1,0 +1,16 @@
+## BUG-5824 · 视频查词不遵守「查词时暂停」：开关关着也照停
+- **报告**：2026-12-03（用户：「查词时暂停」关着，在视频里查词仍然暂停）
+- **真实性**：✅ 真 bug。设置说明写的是「查词时暂停有声书 / 视频」，但视频侧三处查词都没读这个开关。
+  - 根因：`PlaybackHoldSet.acquire` 的 `pause` 默认 `true`（`fushi/lib/src/media/playback/playback_hold_set.dart:150`），漏传就等于「总是暂停」。阅读器 / 漫画朗读 / 歌词页都传了各自的开关，视频侧三处没传：
+    - 视频页 `_pauseForLookup`（`fushi/lib/src/pages/implementations/video_fushi/lookup_favorite.part.dart:175`，页内浮层与副屏查词共用）；
+    - 网页视频页 `_lookupAt`（`fushi/lib/src/pages/implementations/web_video_fushi_page.dart:2179`）；
+    - 手机遥控查词 `lookupBegin`（`fushi/lib/src/sync/video_remote_host.dart:1181`）。
+- **[x] ① 已修复** — 按类修：`acquire` 的 `pause` 改为必填，漏传编不过；查词类来源传「查词时暂停」，进后台 / 编辑对话框 / 系统音频打断 / 有声书插图停留与试听明写 `pause: true`。
+  - 视频页、网页视频页传 `ReaderFushiSource.instance.pauseOnLookup`。
+  - 选词光标（`subtitle_caret.part.dart`）不跟开关、照停：字幕随播放换掉，光标就失锚（该扩展的暂停契约）。改为直接 `acquire(caret, pause: true)`，不再借 `_pauseForLookup`。
+  - 手机遥控：`VideoRemoteHost` 新增必填 `pauseOnLookup`（app 注入同一开关）。开关关着时查词只登记、不暂停；手机第一次试听（`previewAudio` / `stopAudio`）会借走电脑播放器，此时 `_borrowPlayback` 才真正按住（在播就暂停、欠一次续播）并记下那一刻的播放头，关查词时照原流程回到该位置并续播。否则试听后会回到查词开始时的旧位置并停住。
+- **[x] ② 已增加自动化测试** —
+  - `fushi/test/sync/video_remote_host_test.dart`：开关关着查词不暂停、关闭不发命令；开关关着先试听再关闭，回到试听前位置并续播。
+  - `fushi/test/media/playback/playback_hold_set_guard_test.dart`：查词类来源（lookup / companionLookup / remoteLookup / desktopLyricsLookup）不许把 `pause` 写死成 `true`（唯一例外 `_borrowPlayback` 登记了理由）；每个查词入口把对应开关传进 `acquire`。
+  - `video_lookup_resume_static_test.dart` / `companion_lookup_pause_wiring_test.dart`：视频页入口带开关，选词光标明写 `pause: true`。
+- **备注**：「查词后从句首重播」（`restartSentenceAfterLookup`）视频侧同样没接，属于新增行为，另作提议，不在本修复范围。视频页面无法 headless 运行，视频页 / 网页视频页的接线只有源码守卫，未在真机复测。

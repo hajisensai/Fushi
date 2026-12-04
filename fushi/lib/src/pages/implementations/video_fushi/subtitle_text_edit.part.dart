@@ -74,7 +74,7 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
     // （整轨转文字 / ASR 恰好完成并换源），那时再取键会把这条改动存到新源名下。
     final _SubtitleTextOverrideKeys keys = _subtitleTextOverrideKeys;
     // 打字时视频别往前跑：编辑期间按住播放，关掉对话框后放手（原来在播才续）。
-    _playbackHolds.acquire(PlaybackHoldReason.dialog);
+    _playbackHolds.acquire(PlaybackHoldReason.dialog, pause: true);
     final String original = cue.sourceText;
     final String? edited = await showFushiTextInputDialog(
       context: context,

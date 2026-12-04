@@ -301,7 +301,7 @@ void main() {
         AudioInterruptionEvent(true, AudioInterruptionType.pause),
       );
       expect(target.isPlaying, isFalse);
-      holds.acquire(PlaybackHoldReason.lookup);
+      holds.acquire(PlaybackHoldReason.lookup, pause: true);
       focus.interruptionsCtrl.add(
         AudioInterruptionEvent(false, AudioInterruptionType.pause),
       );

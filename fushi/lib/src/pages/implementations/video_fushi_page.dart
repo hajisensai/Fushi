@@ -4721,7 +4721,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _enterBackgroundAudio(controller);
       return;
     }
-    _playbackHolds.acquire(PlaybackHoldReason.background);
+    _playbackHolds.acquire(PlaybackHoldReason.background, pause: true);
   }
 
   /// 拍板台 42UUu_kcwD-media：进入「后台继续放声音」。

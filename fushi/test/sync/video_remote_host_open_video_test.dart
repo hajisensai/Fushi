@@ -44,6 +44,7 @@ void main() {
     ];
     host = VideoRemoteHost(
       favorites: () => FavoriteSentenceRepository(db),
+      pauseOnLookup: () => true,
       library: VideoRemoteLibrary(
         list: () async => library,
         open: (String bookUid) async {
@@ -209,6 +210,7 @@ void main() {
     final List<String> discs = <String>[];
     final VideoRemoteHost discHost = VideoRemoteHost(
       favorites: () => FavoriteSentenceRepository(db),
+      pauseOnLookup: () => true,
       library: VideoRemoteLibrary(
         list: () async => library,
         open: (String bookUid) async => opened.add(bookUid),
@@ -243,6 +245,7 @@ void main() {
   test('a host without a library neither advertises nor answers', () async {
     final VideoRemoteHost bare = VideoRemoteHost(
       favorites: () => FavoriteSentenceRepository(db),
+      pauseOnLookup: () => true,
     );
     addTearDown(bare.dispose);
     final Map<String, Object?> snapshot = await bare.handle(

@@ -48,7 +48,10 @@ void main() {
       database,
     );
     final _PhonePlayer player = _PhonePlayer();
-    final VideoRemoteHost host = VideoRemoteHost(favorites: () => favorites);
+    final VideoRemoteHost host = VideoRemoteHost(
+      favorites: () => favorites,
+      pauseOnLookup: () => true,
+    );
     host.register(player.binding);
     final _RecordedService recording = _RecordedService(host);
     final _PhoneDictionary dictionary = _PhoneDictionary();

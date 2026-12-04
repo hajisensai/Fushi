@@ -185,7 +185,10 @@ void main() {
       final (Completer<void> hold, Future<void> queued) =
           await openWhileStopped();
       expect(
-        session.holds.acquire(PlaybackHoldReason.audioInterruption),
+        session.holds.acquire(
+          PlaybackHoldReason.audioInterruption,
+          pause: true,
+        ),
         isTrue,
         reason: '取流中的打开也要按住、欠续播',
       );
@@ -333,7 +336,10 @@ void main() {
         expect(engine().playIntent, isTrue, reason: '按下播放那一刻意图就是「要播」');
 
         expect(
-          session.holds.acquire(PlaybackHoldReason.audioInterruption),
+          session.holds.acquire(
+            PlaybackHoldReason.audioInterruption,
+            pause: true,
+          ),
           isTrue,
           reason: '起播在途也要按住、欠续播',
         );
@@ -411,7 +417,10 @@ void main() {
       expect(engine().isPlaying, isFalse);
       expect(engine().playIntent, isFalse);
       expect(
-        session.holds.acquire(PlaybackHoldReason.audioInterruption),
+        session.holds.acquire(
+          PlaybackHoldReason.audioInterruption,
+          pause: true,
+        ),
         isFalse,
         reason: '已经停了，不欠续播：放开时不能替用户播起来',
       );
