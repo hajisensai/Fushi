@@ -298,7 +298,7 @@ String? staleJudgeProblem(
     ).unit.declarations)
       if (d is FunctionDeclaration) d.name.lexeme,
   };
-  const List<String> entry = <String>[
+  final List<String> entry = <String>[
     'regexCapturesUnderTest',
     'regexLedgerCounts',
     'regexExemptableCounts',
