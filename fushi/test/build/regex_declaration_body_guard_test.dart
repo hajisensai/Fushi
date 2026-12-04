@@ -1005,8 +1005,15 @@ Future<String> snapshot(Runner git) async {
     // 连同证据输出，行号与算捕获时同一口径（regex_ledger_monotonic 逐处对证据）。
     final List<RegexClearance> cleared = <RegexClearance>[];
     expect(await scan("f.path.endsWith('.patch')", cleared), isEmpty);
+    // 判据按需解析时查询会重跑（settle），证据只取最后完整的那一遍，不重复。
     expect(cleared, hasLength(1));
     expect(cleared.single.line, 10);
+    expect(cleared.single.proofs.single.kind, 'nonDartLiteral');
+    expect(cleared.single.proofs.single.items.single, (
+      text: '.patch',
+      file: 'test/a/a_test.dart',
+      line: 6,
+    ));
     expect(cleared.single.evidence, contains('列目录按扩展名过滤 .patch'));
     expect(
       await scan("f.path.endsWith('.diff') || f.path.endsWith('.PATCH')"),

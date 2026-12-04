@@ -164,7 +164,14 @@ Future<List<RegexCapture>> dartSourceRegexCaptures(
     throwIfDiagnostics: false,
   ).unit;
   if (_uses(parsed).isEmpty) return const <RegexCapture>[];
-  return tree.settle(() => _captures(tree, path, cleared));
+  // [ResolvedDartTree.settle] 可能把查询跑好几遍（缺文件时结果作废重跑）：证据按每一遍
+  // 单独收，只取最后那一遍（完整的那一遍），不跨遍累加。
+  final (List<RegexCapture>, List<RegexClearance>) done = await tree.settle(() {
+    final List<RegexClearance> attempt = <RegexClearance>[];
+    return (_captures(tree, path, attempt), attempt);
+  });
+  cleared?.addAll(done.$2);
+  return done.$1;
 }
 
 /// 合成语料：[files]（路径 → 原文，路径相对一个不落盘的树根，在当前包的 `test/` 下）组成
