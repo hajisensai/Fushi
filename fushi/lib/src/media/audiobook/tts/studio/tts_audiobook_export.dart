@@ -465,6 +465,10 @@ enum AudiobookExportPhase {
   /// 探测 ffmpeg 能力与各文件参数。
   preparing,
 
+  /// 等用户决定要不要重新编码（确认框开着）。此时还没开始导出，界面不显示进度与
+  /// 取消——拒绝即结束，同意后才进入 [reencoding]。
+  awaitingConfirmation,
+
   /// 逐个文件重新编码（只在判定需要时出现）。
   reencoding,
 
@@ -668,8 +672,21 @@ Future<String?> exportAudiobookM4b({
         'ffmpeg lacks: ${missing.join(', ')}',
       );
     case AudiobookExportReencode():
+      onProgress(
+        const AudiobookExportProgress(
+          phase: AudiobookExportPhase.awaitingConfirmation,
+          fraction: null,
+        ),
+      );
       if (!await confirmReencode(plan)) return null;
       token.throwIfCancelled();
+      // 同意后回到「准备」，界面重新显示进度与取消，直到第一个文件开始编码。
+      onProgress(
+        const AudiobookExportProgress(
+          phase: AudiobookExportPhase.preparing,
+          fraction: null,
+        ),
+      );
     case AudiobookExportCopy():
       break;
   }

@@ -529,6 +529,12 @@ void main() {
         outputPath: out,
         onProgress: progress.add,
         confirmReencode: (AudiobookExportReencode plan) async {
+          // 确认框开着时最后一条进度是「等用户决定」，还没开始编码。
+          expect(
+            progress.last.phase,
+            AudiobookExportPhase.awaitingConfirmation,
+          );
+          expect(backend.runs, isEmpty);
           asked = plan;
           return true;
         },
@@ -550,6 +556,7 @@ void main() {
         progress.map((AudiobookExportProgress e) => e.phase).toSet(),
         <AudiobookExportPhase>{
           AudiobookExportPhase.preparing,
+          AudiobookExportPhase.awaitingConfirmation,
           AudiobookExportPhase.reencoding,
           AudiobookExportPhase.packaging,
         },

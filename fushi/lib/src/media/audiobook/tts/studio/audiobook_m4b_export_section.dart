@@ -88,8 +88,14 @@ class _AudiobookM4bExportSectionState extends State<AudiobookM4bExportSection> {
     }
   }
 
+  /// 确认框还开着：导出尚未开始，不显示进度与取消（取消由确认框负责）。
+  bool get _awaitingConfirmation =>
+      _progress?.phase == AudiobookExportPhase.awaitingConfirmation;
+
   String get _subtitle {
-    if (!_exporting) return t.audiobook_studio_export_hint;
+    if (!_exporting || _awaitingConfirmation) {
+      return t.audiobook_studio_export_hint;
+    }
     final AudiobookExportProgress? progress = _progress;
     if (progress != null &&
         progress.phase == AudiobookExportPhase.reencoding &&
@@ -120,7 +126,7 @@ class _AudiobookM4bExportSectionState extends State<AudiobookM4bExportSection> {
               ? null
               : () => unawaited(_export()),
         ),
-        if (_exporting)
+        if (_exporting && !_awaitingConfirmation)
           FushiStaggeredEntrance(
             key: ValueKey<String>('$prefix-progress'),
             index: 0,
@@ -129,7 +135,7 @@ class _AudiobookM4bExportSectionState extends State<AudiobookM4bExportSection> {
               child: FushiLinearProgressIndicator(value: _progress?.fraction),
             ),
           ),
-        if (_exporting && cancel != null)
+        if (_exporting && !_awaitingConfirmation && cancel != null)
           FushiStaggeredEntrance(
             index: 1,
             child: AdaptiveSettingsRow(
