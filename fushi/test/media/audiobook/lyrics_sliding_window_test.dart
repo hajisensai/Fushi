@@ -288,7 +288,7 @@ void main() {
       final String onCue = _between(
         source,
         '  void _onCueChanged() {',
-        '    final bool navigationReveal =',
+        '    final bool reveal = switch (revealDecision) {',
       );
       expect(onCue, contains('_syncLyricsOverlayCue(controller'));
 
