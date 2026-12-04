@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi_compute/fushi_compute.dart';
-import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
+import 'package:fushi_core/fushi_core.dart'
+    show createScratchTemp, runIsolateWithRoots;
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
@@ -137,7 +137,7 @@ class MigrationManifest {
   /// 路径与结果都是字符串，可跨 isolate 传。
   static Future<String> sha256OfFile(File file) {
     final String path = file.path;
-    return Isolate.run(() => ffcSha256FileSync(path));
+    return runIsolateWithRoots(() => ffcSha256FileSync(path));
   }
 
   /// 对归档做完整性校验（size + sha256）；一致返回空列表，否则返回人类可读的

@@ -153,6 +153,57 @@ void main() {
     );
   });
 
+  test('阅读时刻 viewed_at 照 v182 的最近阅读回填（review-b3-l1-manga-recency）', () {
+    final Map<String, Object?> viewed = readDatabase(
+      dbPath,
+      (sqlite3.Database db) => <String, Object?>{
+        for (final sqlite3.Row r in db.select(
+          'SELECT book_uid, chapter_key, viewed_at FROM manga_chapter_states '
+          "WHERE book_uid LIKE 'u-m-%' ORDER BY book_uid, chapter_key",
+        ))
+          '${r['book_uid']}|${r['chapter_key']}': r['viewed_at'],
+      },
+    );
+    expect(viewed, <String, Object?>{
+      // 章节式：派生书级行的时刻落到它当时写的那一章（不晚于它、最近动过的一章）。
+      'u-m-chapters|ch-1': null,
+      'u-m-chapters|ch-2': 1764000300000,
+      // 单章作品：有书级行时那一章的阅读时刻 = 书级行的时刻（搬过去或当副本删掉一样）。
+      'u-m-local|fushi:volume': 1764000200000,
+      'u-m-online|https://example.org/series/1/ch/2': 1764000300000,
+      'u-m-single-cloud|host-vol-10': 1764000450000,
+      'u-m-single-reset|host-vol-13': 1764000800000,
+      'u-m-single-synced|host-vol-11': 1764000550000,
+      'u-m-single-zero|host-vol-12': 1764000700000,
+      'u-m-single|host-vol-9': 1764000400000,
+    });
+  });
+
+  test('迁移后漫画的最近阅读 = v182 书级行时刻与各章 read_at 取大', () {
+    final Map<String, Object?> at = readDatabase(
+      dbPath,
+      (sqlite3.Database db) => <String, Object?>{
+        for (final sqlite3.Row r in db.select(
+          'SELECT book_uid, MAX(MAX(COALESCE(viewed_at, 0), '
+          'COALESCE(read_at, 0))) AS at FROM manga_chapter_states '
+          "WHERE book_uid LIKE 'u-m-%' GROUP BY book_uid ORDER BY book_uid",
+        ))
+          r['book_uid'] as String: r['at'],
+      },
+    );
+    expect(at, <String, Object?>{
+      'u-m-chapters': 1764000300000,
+      // 书级行 1764000200000；读完的书由 l1/manga 补上 read_at（completed_at 换成毫秒）。
+      'u-m-local': 1764000500000,
+      'u-m-online': 1764000300000,
+      'u-m-single': 1764000400000,
+      'u-m-single-cloud': 1764000450000,
+      'u-m-single-reset': 1764000800000,
+      'u-m-single-synced': 1764000550000,
+      'u-m-single-zero': 1764000700000,
+    });
+  });
+
   test('账本记下 l1/manga 与计数', () {
     final Map<String, Object?> row = readDatabase(
       dbPath,
@@ -172,6 +223,7 @@ void main() {
         contains('"moved":4'),
         contains('"dropped":4'),
         contains('"normalized":4'),
+        contains('"viewed":8'),
         contains('"deleted":8'),
       ),
     );

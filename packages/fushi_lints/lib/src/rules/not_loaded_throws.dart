@@ -1,11 +1,12 @@
 import 'package:analyzer/dart/analysis/results.dart';
 import 'package:analyzer/dart/analysis/session.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/scope.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/dart/element/type_system.dart';
+
+import '../code_visitor.dart';
 
 /// 装载状态标记 `LoadState`、`ThrowsUntilLoaded` 与失败类型 `PrefsNotLoadedError` 的
 /// 声明库。
@@ -450,7 +451,7 @@ bool _hasExit(Statement s, Block boundary) {
   return exits.found;
 }
 
-class _Exits extends RecursiveAstVisitor<void> {
+class _Exits extends CodeVisitor {
   _Exits(this.boundary);
 
   final Block boundary;
@@ -655,7 +656,7 @@ List<AstNode> _createRoots(Expression init) {
   return closures.bodies;
 }
 
-class _OuterClosures extends RecursiveAstVisitor<void> {
+class _OuterClosures extends CodeVisitor {
   final List<AstNode> bodies = <AstNode>[];
 
   @override
@@ -804,7 +805,7 @@ abstract class _Language {
 
 /// 当前库全部编译单元里的可执行体 → 执行的各段（[_Body.roots]）：具名函数 / 方法 /
 /// 构造函数（含没写出来的默认构造），以及懒初始化的变量。
-class _ResolvedBodies extends RecursiveAstVisitor<void> {
+class _ResolvedBodies extends CodeVisitor {
   final Map<Object, List<AstNode>> map = <Object, List<AstNode>>{};
 
   void _put(Element? element, List<AstNode> roots) {
@@ -921,7 +922,7 @@ bool _executableWithBody(Element element) {
 
 /// 已解析的一个体里的访问 / 抛出点（闭包与嵌套局部函数声明的体除外：它们各自是
 /// 可执行体，调用它们才是访问）。
-class _ResolvedSites extends RecursiveAstVisitor<void> {
+class _ResolvedSites extends CodeVisitor {
   final List<ThrowSite> sites = <ThrowSite>[];
 
   @override
@@ -1488,7 +1489,7 @@ final class _ParsedLanguage extends _Language {
   }
 }
 
-class _PatternNames extends RecursiveAstVisitor<void> {
+class _PatternNames extends CodeVisitor {
   final Set<String> names = <String>{};
 
   @override
@@ -1499,7 +1500,7 @@ class _PatternNames extends RecursiveAstVisitor<void> {
 }
 
 /// 解析树里一个体的访问 / 抛出点（闭包与嵌套局部函数声明的体除外）。
-class _ParsedSites extends RecursiveAstVisitor<void> {
+class _ParsedSites extends CodeVisitor {
   _ParsedSites(this.language, this.scope);
 
   final _ParsedLanguage language;

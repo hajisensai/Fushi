@@ -1,8 +1,7 @@
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, scratchRootDirectory;
+    show FushiDatabase, scratchRootDirectory, runIsolateWithRoots;
 import 'package:fushi_engine/storage/storage_ledger_view.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:fushi_engine/storage/storage_usage.dart';
@@ -40,7 +39,7 @@ class StorageUsageService {
     Future<bool> Function()? documentsRootIsFushiOwned,
     Future<List<Directory>> Function()? sharedDocumentsRoots,
     StorageIsolateRunner? isolateRunner,
-  }) : _run = isolateRunner ?? Isolate.run {
+  }) : _run = isolateRunner ?? runIsolateWithRoots {
     _snapshots = StorageUsageSnapshotService(
       StorageUsageHost(
         areas: kAppStorageAreas,

@@ -31,6 +31,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 一次 [downloadWithResumeSidecar] 调用内最多「断流后从断点接着拉」几次。
 ///
@@ -281,7 +282,7 @@ Future<void> runPinnedPackageDownloadInIsolate(
 Future<void> _spawnIsolatedDownload(
   PinnedPackageDownloadSpec spec,
   SendPort progress,
-) => Isolate.run(() => _isolatedDownloadMain(spec, progress));
+) => runIsolateWithRoots(() => _isolatedDownloadMain(spec, progress));
 
 Future<void> _isolatedDownloadMain(
   PinnedPackageDownloadSpec spec,

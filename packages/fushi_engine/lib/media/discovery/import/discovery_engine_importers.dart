@@ -12,7 +12,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_asr_core/asr_core.dart'
@@ -133,7 +132,9 @@ Future<bool> isDuplicateDiscoveryAudiobookContent(
   String contentPath,
 ) async {
   final String proposed = contentPath.toLowerCase().endsWith('.epub')
-      ? (await Isolate.run(() => EpubParser.readTitleSync(contentPath))) ??
+      ? (await runIsolateWithRoots(
+              () => EpubParser.readTitleSync(contentPath),
+            )) ??
             discoveryImportStem(contentPath)
       : discoveryImportStem(contentPath);
   final String key = sanitizeTtuFilename(proposed);

@@ -17,7 +17,7 @@ import 'temp_dir_cleanup.dart';
 ///
 /// 真实故障：用户把互联下载来的 6 本 SRT 有声书经 hibiki → fushi 改名迁移
 /// （`MigrationImporter` → `BackupRestoreService.mergeRestoreBackup`）带过来，合并引擎
-/// 逐列原样 INSERT `srt_books`，而 `_rebaseContentPaths` 只遍历 `epub_books` /
+/// 逐列原样 INSERT `srt_books`，而当时按前缀改写全库的 rebaser（已删）只遍历 `epub_books` /
 /// `audiobooks` → srt 行带着**旧数据根**进了新库 = 有字幕没声音（cue 存在
 /// `audio_cues`，不带路径）。
 void main() {

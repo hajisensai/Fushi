@@ -243,7 +243,6 @@ cd fushi && dart run tool/flutter_test_failures.dart --no-pub \
   test/database/package_schema_version_literal_guard_test.dart \
   test/sync/no_hardcoded_google_secret_test.dart test/sync/mime_types_test.dart \
   test/sync/desktop_lookup_foreground_guard_static_test.dart \
-  test/storage/path_rebase_coverage_guard_test.dart \
   test/storage/storage_area_derivation_guard_test.dart \
   test/storage/storage_owner_model_guard_test.dart \
   test/storage/scratch_root_guard_test.dart \

@@ -2,13 +2,12 @@
 /// 抽出：互联 host 收上传视频、无头服务端扫描库都要用，对话框只留 UI。
 library;
 
-import 'dart:isolate';
-
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_engine/media/video/external_video.dart'
     show decodedSourceBasename;
 import 'package:fushi_engine/media/video/subtitle/plain_subtitle_overlap.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 为 m3u8 播放列表生成跨设备稳定 bookUid：`video/playlist/<sanitize(文件名)>`。
 ///
@@ -92,7 +91,7 @@ Future<List<AudioCue>> parseSubtitleCues({
   if (content.length <= kSubtitleParseInlineMaxChars) {
     return _parseSubtitleCuesSync(content, normalized, bookUid);
   }
-  return Isolate.run(
+  return runIsolateWithRoots(
     () => _parseSubtitleCuesSync(content, normalized, bookUid),
     debugName: 'parseSubtitleCues',
   );

@@ -1180,6 +1180,7 @@
   "audiobook_studio_failure_book_missing": "Le fichier du livre n'a pas pu être ouvert",
   "audiobook_studio_failure_cache_busy": "Certaines phrases sont en cours de lecture et n'ont pas pu être régénérées",
   "audiobook_studio_failure_encode_failed": "Échec de l'encodage audio",
+  "audiobook_studio_failure_generated_body": "This book's text was generated from a subtitle-only book, so it can't get its own audiobook",
   "audiobook_studio_failure_internal": "Erreur inattendue",
   "audiobook_studio_failure_rate_limited_paused": "En pause : le service en ligne limite le débit. Réessayez plus tard pour reprendre là où il s'est arrêté.",
   "audiobook_studio_failure_verify_failed": "Échec de la reconnaissance vocale",

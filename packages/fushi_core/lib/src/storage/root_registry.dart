@@ -146,26 +146,69 @@ final class RootRegistry {
 /// 本 isolate 的根注册表。
 final RootRegistry rootRegistry = RootRegistry._();
 
+/// 本 isolate 根登记的可发送快照：起 isolate 的入口在起跑前 [IsolateRootsSnapshot.capture]，
+/// 子 isolate 在跑任何调用方代码之前 [adopt]。
+///
+/// 只给 fushi_core 里起 isolate 的入口用（[runIsolateWithRoots] / [computeWithRoots] /
+/// `spawnOwnedIsolate` / `spawnJobScopedIsolate`），`fushi_core.dart` 不导出它：调用方不自己
+/// 拼「裸起 isolate + 手动登记」，只有这几个入口（lint `fushi_isolate_with_roots`）。
+///
+/// 子 isolate 里登记的是起跑那一刻的快照；后台计算期间宿主改根（数据根迁移、改下载根）不会
+/// 同步进去，这与改根前要先停掉后台任务的现有约束一致。
+final class IsolateRootsSnapshot {
+  IsolateRootsSnapshot._(this._roots, this._databaseRoots);
+
+  /// 取本 isolate 当前的登记（没登记时快照也是「没登记」）。
+  factory IsolateRootsSnapshot.capture() =>
+      IsolateRootsSnapshot._(rootRegistry._roots, rootRegistry._databaseRoots);
+
+  final StorageRootTable? _roots;
+  final DatabaseDefinedRoots _databaseRoots;
+
+  /// 在当前（新起的）isolate 里按快照登记。快照是「没登记」时什么都不做。
+  void adopt() {
+    final StorageRootTable? roots = _roots;
+    if (roots == null) return;
+    rootRegistry
+      ..registerDatabaseRoots(_databaseRoots)
+      ..registerRoots(roots);
+  }
+}
+
 /// 在后台 isolate 里跑 [computation]，先把本 isolate 的根登记（宿主受管根 + 库里定义的根）
 /// 原样带过去再跑。
 ///
-/// `Isolate.run` / `compute` 起的 isolate 静态字段是全新的，[rootRegistry] 没登记：闭包里
-/// （含它调到的任何函数）一碰路径列的换算就抛 [StateError]。凡是引用 [rootRegistry] 的库，
-/// 后台计算一律经这里，不直接 `Isolate.run` / `compute`（守卫
-/// `isolate_root_registry_guard_test.dart`）。本 isolate 没登记时子 isolate 同样没登记。
+/// 裸 `Isolate.run` / `compute` 起的 isolate 静态字段是全新的，[rootRegistry] 没登记：闭包里
+/// （含它**传递调用**到的任何函数）一碰路径列的换算就抛 [StateError]。所以凡是能走到 fushi_core
+/// 的代码（依赖闭包含 fushi_core 的包：app、引擎、服务端……），一次性后台计算一律经这里或
+/// [computeWithRoots]，常驻 / 按任务起的 worker 经 `spawnOwnedIsolate` / `spawnJobScopedIsolate`，
+/// 不直接调 `Isolate.run` / `Isolate.spawn` / `compute`（lint `fushi_isolate_with_roots`，
+/// packages/fushi_lints）。本 isolate 没登记时子 isolate 同样没登记。
 Future<R> runIsolateWithRoots<R>(
   FutureOr<R> Function() computation, {
   String? debugName,
 }) {
-  final StorageRootTable? roots = rootRegistry._roots;
-  final DatabaseDefinedRoots databaseRoots = rootRegistry._databaseRoots;
+  final IsolateRootsSnapshot roots = IsolateRootsSnapshot.capture();
   return Isolate.run<R>(() {
-    if (roots != null) {
-      rootRegistry
-        ..registerDatabaseRoots(databaseRoots)
-        ..registerRoots(roots);
-    }
+    roots.adopt();
     return computation();
+  }, debugName: debugName);
+}
+
+/// Flutter `compute(callback, message)` 的等价物，另外带上根登记（同 [runIsolateWithRoots]）。
+///
+/// 与在调用点写 `runIsolateWithRoots(() => callback(message))` 的区别：这里的闭包建在本函数
+/// 里，只捕获 [callback]、[message] 与根快照；调用点的闭包会捕获调用方整个作用域的上下文
+/// （同一方法里别的闭包引用了 `this` 时连 `this` 一起发过去，碰上不可发送的字段就抛）。
+Future<R> computeWithRoots<M, R>(
+  FutureOr<R> Function(M message) callback,
+  M message, {
+  String? debugName,
+}) {
+  final IsolateRootsSnapshot roots = IsolateRootsSnapshot.capture();
+  return Isolate.run<R>(() {
+    roots.adopt();
+    return callback(message);
   }, debugName: debugName);
 }
 
@@ -190,11 +233,16 @@ final class DatabaseRootsBinding {
   final StreamSubscription<void> _tables;
   final void Function(PrefsSnapshotReplaced event) _snapshots;
 
-  /// 解除绑定：不再跟随这条连接（库里定义的根保留最后一次读到的值）。
-  Future<void> cancel() async {
+  /// 解除绑定：不再跟随这条连接。库里定义的根默认保留最后一次读到的值；[forgetRoots] 为
+  /// true 且注册表此刻仍绑在这条连接上时一并清掉（测试库随库关闭清场，见
+  /// `FushiDatabase.forTesting*`）。注册表已改绑别的库时不动它。
+  Future<void> cancel({bool forgetRoots = false}) async {
     _db.prefsCore.removeSnapshotListener(_snapshots);
     if (identical(rootRegistry._boundDatabase, _db)) {
       rootRegistry._boundDatabase = null;
+      if (forgetRoots) {
+        rootRegistry.registerDatabaseRoots(DatabaseDefinedRoots.none);
+      }
     }
     await _tables.cancel();
   }

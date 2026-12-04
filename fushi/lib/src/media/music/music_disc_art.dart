@@ -23,7 +23,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -33,6 +32,7 @@ import 'package:flutter/foundation.dart'
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/music/music_disc_art_store.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 认作盘面图的图片扩展名（小写，带点）。
 const Set<String> kMusicDiscArtImageExtensions = <String>{
@@ -694,7 +694,7 @@ class MusicDiscArtIndex {
     }.toList(growable: false);
     final Map<String, _RootScan> listed = unknown.isEmpty
         ? const <String, _RootScan>{}
-        : await Isolate.run(() => _scanRoots(unknown));
+        : await runIsolateWithRoots(() => _scanRoots(unknown));
     if (listed.isNotEmpty) {
       await MusicDiscArtStore.instance.ensureLoaded();
       _forgetStaleVerdicts(listed);
@@ -1028,7 +1028,7 @@ class MusicDiscFaceGeometryCache {
       final MusicDiscFaceSample? sample = await sampler(path);
       geometry = sample == null
           ? MusicDiscFaceGeometry.fallback
-          : await Isolate.run(() => measureMusicDiscFace(sample)) ??
+          : await runIsolateWithRoots(() => measureMusicDiscFace(sample)) ??
                 MusicDiscFaceGeometry.inscribed(
                   sample.sourceWidth,
                   sample.sourceHeight,

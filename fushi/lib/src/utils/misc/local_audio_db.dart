@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:collection/collection.dart' show mergeSort;
-import 'package:fushi_core/fushi_core.dart' show fnv1a32Hex;
+import 'package:fushi_core/fushi_core.dart'
+    show fnv1a32Hex, runIsolateWithRoots;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -216,7 +216,7 @@ class LocalAudioDb {
 
   static Future<void> _ensureIndexesImpl(String dbPath) async {
     try {
-      await Isolate.run(() {
+      await runIsolateWithRoots(() {
         // 先只读体检：缺哪条才建哪条。引用模式（BUG-483）下 [dbPath] 是**用户的
         // 原始文件**，「不复制」的用户显然也不想被我们写；真库自带等价索引时，
         // 这里连 readWrite 句柄都不会开（BUG-1667）。

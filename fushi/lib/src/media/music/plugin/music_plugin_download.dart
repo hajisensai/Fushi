@@ -28,7 +28,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -46,6 +45,7 @@ import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi/src/sync/remote_video_client.dart'
     show RemoteDownloadCancelled;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 下载中的字节暂存在 `<主名>.download`（下载器在它旁边再派生 `.part` / HLS 断点文件），
 /// 下完嗅探出格式后改名成 `<主名>.<扩展名>`。
@@ -457,7 +457,7 @@ class MusicPluginDownloadService {
   static Future<void> _rustWriteTags(
     String path,
     Map<MusicTagField, String> tags,
-  ) => Isolate.run(() => MusicTagFieldsIo.instance.write(path, tags));
+  ) => runIsolateWithRoots(() => MusicTagFieldsIo.instance.write(path, tags));
 
   static void _logSoftError(String where, Object error, StackTrace stack) =>
       ErrorLogService.instance.log(where, error, stack);

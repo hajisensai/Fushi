@@ -83612,6 +83612,17 @@ class $MangaChapterStatesTable extends MangaChapterStates
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _viewedAtMeta = const VerificationMeta(
+    'viewedAt',
+  );
+  @override
+  late final GeneratedColumn<int> viewedAt = GeneratedColumn<int>(
+    'viewed_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     bookUid,
@@ -83621,6 +83632,7 @@ class $MangaChapterStatesTable extends MangaChapterStates
     pageCount,
     readAt,
     updatedAt,
+    viewedAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -83685,6 +83697,12 @@ class $MangaChapterStatesTable extends MangaChapterStates
     } else if (isInserting) {
       context.missing(_updatedAtMeta);
     }
+    if (data.containsKey('viewed_at')) {
+      context.handle(
+        _viewedAtMeta,
+        viewedAt.isAcceptableOrUnknown(data['viewed_at']!, _viewedAtMeta),
+      );
+    }
     return context;
   }
 
@@ -83722,6 +83740,10 @@ class $MangaChapterStatesTable extends MangaChapterStates
         DriftSqlType.int,
         data['${effectivePrefix}updated_at'],
       )!,
+      viewedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}viewed_at'],
+      ),
     );
   }
 
@@ -83754,7 +83776,20 @@ class MangaChapterStateRow extends DataClass
 
   /// 读完时刻（毫秒）。NULL = 未读完（可能读了一部分，看 [lastPage]）。
   final int? readAt;
+
+  /// 最后一次改动这一行的时刻（毫秒）：章状态 LWW（互联 / 备份合并）与「继续阅读」选章的
+  /// 依据。阅读器之外的状态维护（作品页标为已读 / 未读、Kavita 对账）也刷新它。
   final int updatedAt;
+
+  /// 最后一次在阅读器里看这一章的时刻（毫秒，v183）；NULL = 没在阅读器里看过。
+  ///
+  /// 书的「最近阅读」（`getBookLastReadAt`）只认它与 [readAt]，不认 [updatedAt]：v182 的
+  /// 漫画最近阅读来自阅读器每翻一页写一次的书级 `reader_positions` 行，标为未读、Kavita
+  /// 对账不会把书顶到最近阅读前面；v183 去掉那份行后，阅读时刻落在这一列上（拍板
+  /// review-b3-l1-manga-recency）。只由阅读器（`MangaProgressStore.saveChapter`、单章作品
+  /// 的书级进度写口）写此刻；互联 / 备份把对端的这一列与本机的取大落地（本机看过就是看过）；
+  /// 其余写口沿用旧值。
+  final int? viewedAt;
   const MangaChapterStateRow({
     required this.bookUid,
     required this.chapterKey,
@@ -83763,6 +83798,7 @@ class MangaChapterStateRow extends DataClass
     this.pageCount,
     this.readAt,
     required this.updatedAt,
+    this.viewedAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -83778,6 +83814,9 @@ class MangaChapterStateRow extends DataClass
       map['read_at'] = Variable<int>(readAt);
     }
     map['updated_at'] = Variable<int>(updatedAt);
+    if (!nullToAbsent || viewedAt != null) {
+      map['viewed_at'] = Variable<int>(viewedAt);
+    }
     return map;
   }
 
@@ -83794,6 +83833,9 @@ class MangaChapterStateRow extends DataClass
           ? const Value.absent()
           : Value(readAt),
       updatedAt: Value(updatedAt),
+      viewedAt: viewedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(viewedAt),
     );
   }
 
@@ -83810,6 +83852,7 @@ class MangaChapterStateRow extends DataClass
       pageCount: serializer.fromJson<int?>(json['pageCount']),
       readAt: serializer.fromJson<int?>(json['readAt']),
       updatedAt: serializer.fromJson<int>(json['updatedAt']),
+      viewedAt: serializer.fromJson<int?>(json['viewedAt']),
     );
   }
   @override
@@ -83823,6 +83866,7 @@ class MangaChapterStateRow extends DataClass
       'pageCount': serializer.toJson<int?>(pageCount),
       'readAt': serializer.toJson<int?>(readAt),
       'updatedAt': serializer.toJson<int>(updatedAt),
+      'viewedAt': serializer.toJson<int?>(viewedAt),
     };
   }
 
@@ -83834,6 +83878,7 @@ class MangaChapterStateRow extends DataClass
     Value<int?> pageCount = const Value.absent(),
     Value<int?> readAt = const Value.absent(),
     int? updatedAt,
+    Value<int?> viewedAt = const Value.absent(),
   }) => MangaChapterStateRow(
     bookUid: bookUid ?? this.bookUid,
     chapterKey: chapterKey ?? this.chapterKey,
@@ -83842,6 +83887,7 @@ class MangaChapterStateRow extends DataClass
     pageCount: pageCount.present ? pageCount.value : this.pageCount,
     readAt: readAt.present ? readAt.value : this.readAt,
     updatedAt: updatedAt ?? this.updatedAt,
+    viewedAt: viewedAt.present ? viewedAt.value : this.viewedAt,
   );
   MangaChapterStateRow copyWithCompanion(MangaChapterStatesCompanion data) {
     return MangaChapterStateRow(
@@ -83856,6 +83902,7 @@ class MangaChapterStateRow extends DataClass
       pageCount: data.pageCount.present ? data.pageCount.value : this.pageCount,
       readAt: data.readAt.present ? data.readAt.value : this.readAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      viewedAt: data.viewedAt.present ? data.viewedAt.value : this.viewedAt,
     );
   }
 
@@ -83868,7 +83915,8 @@ class MangaChapterStateRow extends DataClass
           ..write('lastFraction: $lastFraction, ')
           ..write('pageCount: $pageCount, ')
           ..write('readAt: $readAt, ')
-          ..write('updatedAt: $updatedAt')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('viewedAt: $viewedAt')
           ..write(')'))
         .toString();
   }
@@ -83882,6 +83930,7 @@ class MangaChapterStateRow extends DataClass
     pageCount,
     readAt,
     updatedAt,
+    viewedAt,
   );
   @override
   bool operator ==(Object other) =>
@@ -83893,7 +83942,8 @@ class MangaChapterStateRow extends DataClass
           other.lastFraction == this.lastFraction &&
           other.pageCount == this.pageCount &&
           other.readAt == this.readAt &&
-          other.updatedAt == this.updatedAt);
+          other.updatedAt == this.updatedAt &&
+          other.viewedAt == this.viewedAt);
 }
 
 class MangaChapterStatesCompanion
@@ -83905,6 +83955,7 @@ class MangaChapterStatesCompanion
   final Value<int?> pageCount;
   final Value<int?> readAt;
   final Value<int> updatedAt;
+  final Value<int?> viewedAt;
   final Value<int> rowid;
   const MangaChapterStatesCompanion({
     this.bookUid = const Value.absent(),
@@ -83914,6 +83965,7 @@ class MangaChapterStatesCompanion
     this.pageCount = const Value.absent(),
     this.readAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
+    this.viewedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   MangaChapterStatesCompanion.insert({
@@ -83924,6 +83976,7 @@ class MangaChapterStatesCompanion
     this.pageCount = const Value.absent(),
     this.readAt = const Value.absent(),
     required int updatedAt,
+    this.viewedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : bookUid = Value(bookUid),
        chapterKey = Value(chapterKey),
@@ -83936,6 +83989,7 @@ class MangaChapterStatesCompanion
     Expression<int>? pageCount,
     Expression<int>? readAt,
     Expression<int>? updatedAt,
+    Expression<int>? viewedAt,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -83946,6 +84000,7 @@ class MangaChapterStatesCompanion
       if (pageCount != null) 'page_count': pageCount,
       if (readAt != null) 'read_at': readAt,
       if (updatedAt != null) 'updated_at': updatedAt,
+      if (viewedAt != null) 'viewed_at': viewedAt,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -83958,6 +84013,7 @@ class MangaChapterStatesCompanion
     Value<int?>? pageCount,
     Value<int?>? readAt,
     Value<int>? updatedAt,
+    Value<int?>? viewedAt,
     Value<int>? rowid,
   }) {
     return MangaChapterStatesCompanion(
@@ -83968,6 +84024,7 @@ class MangaChapterStatesCompanion
       pageCount: pageCount ?? this.pageCount,
       readAt: readAt ?? this.readAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      viewedAt: viewedAt ?? this.viewedAt,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -83996,6 +84053,9 @@ class MangaChapterStatesCompanion
     if (updatedAt.present) {
       map['updated_at'] = Variable<int>(updatedAt.value);
     }
+    if (viewedAt.present) {
+      map['viewed_at'] = Variable<int>(viewedAt.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -84012,6 +84072,7 @@ class MangaChapterStatesCompanion
           ..write('pageCount: $pageCount, ')
           ..write('readAt: $readAt, ')
           ..write('updatedAt: $updatedAt, ')
+          ..write('viewedAt: $viewedAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -155755,6 +155816,7 @@ typedef $$MangaChapterStatesTableCreateCompanionBuilder =
       Value<int?> pageCount,
       Value<int?> readAt,
       required int updatedAt,
+      Value<int?> viewedAt,
       Value<int> rowid,
     });
 typedef $$MangaChapterStatesTableUpdateCompanionBuilder =
@@ -155766,6 +155828,7 @@ typedef $$MangaChapterStatesTableUpdateCompanionBuilder =
       Value<int?> pageCount,
       Value<int?> readAt,
       Value<int> updatedAt,
+      Value<int?> viewedAt,
       Value<int> rowid,
     });
 
@@ -155810,6 +155873,11 @@ class $$MangaChapterStatesTableFilterComposer
 
   ColumnFilters<int> get updatedAt => $composableBuilder(
     column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get viewedAt => $composableBuilder(
+    column: $table.viewedAt,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -155857,6 +155925,11 @@ class $$MangaChapterStatesTableOrderingComposer
     column: $table.updatedAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get viewedAt => $composableBuilder(
+    column: $table.viewedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$MangaChapterStatesTableAnnotationComposer
@@ -155892,6 +155965,9 @@ class $$MangaChapterStatesTableAnnotationComposer
 
   GeneratedColumn<int> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get viewedAt =>
+      $composableBuilder(column: $table.viewedAt, builder: (column) => column);
 }
 
 class $$MangaChapterStatesTableTableManager
@@ -155941,6 +156017,7 @@ class $$MangaChapterStatesTableTableManager
                 Value<int?> pageCount = const Value.absent(),
                 Value<int?> readAt = const Value.absent(),
                 Value<int> updatedAt = const Value.absent(),
+                Value<int?> viewedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MangaChapterStatesCompanion(
                 bookUid: bookUid,
@@ -155950,6 +156027,7 @@ class $$MangaChapterStatesTableTableManager
                 pageCount: pageCount,
                 readAt: readAt,
                 updatedAt: updatedAt,
+                viewedAt: viewedAt,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -155961,6 +156039,7 @@ class $$MangaChapterStatesTableTableManager
                 Value<int?> pageCount = const Value.absent(),
                 Value<int?> readAt = const Value.absent(),
                 required int updatedAt,
+                Value<int?> viewedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MangaChapterStatesCompanion.insert(
                 bookUid: bookUid,
@@ -155970,6 +156049,7 @@ class $$MangaChapterStatesTableTableManager
                 pageCount: pageCount,
                 readAt: readAt,
                 updatedAt: updatedAt,
+                viewedAt: viewedAt,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

@@ -1180,6 +1180,7 @@
   "audiobook_studio_failure_book_missing": "無法開啟書籍檔案",
   "audiobook_studio_failure_cache_busy": "部分句子正在播放，無法重新生成",
   "audiobook_studio_failure_encode_failed": "音訊編碼失敗",
+  "audiobook_studio_failure_generated_body": "This book's text was generated from a subtitle-only book, so it can't get its own audiobook",
   "audiobook_studio_failure_internal": "發生意外錯誤",
   "audiobook_studio_failure_rate_limited_paused": "線上服務限流，已暫停。稍後按重試，會從停下的地方接着做。",
   "audiobook_studio_failure_verify_failed": "語音識別出錯",

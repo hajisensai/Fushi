@@ -1,8 +1,13 @@
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_core/fushi_core.dart'
-    show ExternalPath, PathPrefixAlias, RootedPath, StorageRootId, StoredPath;
+    show
+        ExternalPath,
+        PathPrefixAlias,
+        RootedPath,
+        StorageRootId,
+        StoredPath,
+        runIsolateWithRoots;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
@@ -68,7 +73,7 @@ class AndroidLibraryDbWitness {
     final String? path = await databasePathIn(supportRoot);
     if (path == null) return null;
     try {
-      return await Isolate.run<List<String>?>(
+      return await runIsolateWithRoots<List<String>?>(
         () => readStoredLibraryPathsSync(path),
       ).timeout(timeout, onTimeout: () => null);
     } catch (_) {
@@ -285,7 +290,7 @@ class AndroidLibraryDbWitness {
       for (final Directory d in roots) d.path,
     ];
     try {
-      return await Isolate.run<List<int>?>(() {
+      return await runIsolateWithRoots<List<int>?>(() {
         final List<String>? paths = readStoredLibraryPathsSync(path);
         if (paths == null) return null;
         return tallyRoots(
@@ -319,7 +324,7 @@ class AndroidLibraryDbWitness {
     final String anchored = anchoredRoot.path;
     final String other = otherRoot.path;
     try {
-      return await Isolate.run<AndroidLibraryDbWitness?>(() {
+      return await runIsolateWithRoots<AndroidLibraryDbWitness?>(() {
         final List<String>? paths = readStoredLibraryPathsSync(path);
         if (paths == null) return null;
         return tally(

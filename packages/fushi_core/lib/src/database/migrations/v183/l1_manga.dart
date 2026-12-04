@@ -20,6 +20,14 @@
 /// | 章节式（Mihon / Kavita / 网页 / 互联章节式条目） | 书级行是派生副本，直接删 |
 /// | 单章（本地卷 `fushi:volume`、互联单卷 = 对端 bookKey） | ① 那一章已有状态时把 `last_fraction < 0` 收成 0（不动 `updated_at`）；② 有书级行时：那一章还没有状态、或状态比书级行旧 → 书级行搬到那一章（`last_page = section_index`、`last_fraction = char_offset` 原值、`updated_at` 取书级行，页数沿用；书级行是重置标记「第 0 页 + -1」时撤掉读完标记，与 v183 的重置同形，否则书已读完（`completed_at`）且那一章还没有读完标记时写 `read_at = completed_at`）；状态不比书级行旧 → 书级行是同一位置的副本（阅读器 / 互联落地两张表同事务写），直接删 |
 ///
+/// 「阅读时刻」`viewed_at`（v183 新列，拍板 review-b3-l1-manga-recency）照 v182 的最近阅读回填：
+/// v182 书的最近阅读 = `reader_positions.updated_at` 与各章 `read_at` 取大，而漫画的那一行由
+/// 阅读器每翻一页写一次。单章作品：有书级行时那一章的 `viewed_at` = 书级行的时刻（搬过去、
+/// 还是当副本删掉都一样）。章节式作品：书级行是「上一章读到哪」的派生副本，时刻落到它
+/// 当时写的那一章——不晚于它的章里最近动过的一章（都晚于它时取时刻离它最近的一章；没有任何
+/// 章状态时这份时刻无处安放，与 v183 去掉副本后一样丢掉）。没有书级行的作品 `viewed_at`
+/// 留 NULL（v182 也只按 `read_at` 算它的最近阅读）。
+///
 /// 与设计表的两处细化（都更严）：互联单卷的章 key 用它真实的唯一一章（对端 bookKey，
 /// 阅读器、书签、章节下载目录都认它），不用 `fushi:volume`；「已有章状态就删」按
 /// 「那一章」与时刻 LWW 判——v182 的云同步落地只写 `reader_positions`，互联单卷那一行
@@ -49,6 +57,7 @@ Future<void> runL1Manga(V183SegmentContext ctx) async {
   int moved = 0;
   int dropped = 0;
   int normalized = 0;
+  int viewed = 0;
   for (final QueryRow book in books) {
     final String uid = book.read<String>('uid');
     final int? positionAt = book.readNullable<int>('updated_at');
@@ -57,7 +66,10 @@ Future<void> runL1Manga(V183SegmentContext ctx) async {
       sourceMetadata: book.readNullable<String>('source_metadata'),
     );
     if (shape is! MangaVolumeProgress) {
-      if (positionAt != null) dropped++;
+      if (positionAt != null) {
+        dropped++;
+        viewed += await _landChapteredViewedAt(db, uid, positionAt);
+      }
       continue;
     }
     final String chapterKey = shape.chapterKey;
@@ -84,6 +96,12 @@ Future<void> runL1Manga(V183SegmentContext ctx) async {
     final int? stateAt = state?.read<int>('updated_at');
     if (stateAt != null && stateAt >= positionAt) {
       dropped++;
+      viewed += await db.customUpdate(
+        'UPDATE manga_chapter_states SET viewed_at = ?3 '
+        'WHERE book_uid = ?1 AND chapter_key = ?2',
+        variables: <Variable<Object>>[...key, Variable<int>(positionAt)],
+        updates: <TableInfo<Table, Object?>>{db.mangaChapterStates},
+      );
       continue;
     }
     final int page = book.read<int>('section_index');
@@ -98,10 +116,11 @@ Future<void> runL1Manga(V183SegmentContext ctx) async {
     await db.customStatement(
       'INSERT INTO manga_chapter_states '
       '(book_uid, chapter_key, last_page, last_fraction, page_count, read_at, '
-      'updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) '
+      'updated_at, viewed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7) '
       'ON CONFLICT(book_uid, chapter_key) DO UPDATE SET '
       'last_page = excluded.last_page, last_fraction = excluded.last_fraction, '
-      'read_at = excluded.read_at, updated_at = excluded.updated_at',
+      'read_at = excluded.read_at, updated_at = excluded.updated_at, '
+      'viewed_at = excluded.viewed_at',
       <Object?>[
         uid,
         chapterKey,
@@ -113,6 +132,7 @@ Future<void> runL1Manga(V183SegmentContext ctx) async {
       ],
     );
     moved++;
+    viewed++;
   }
   final int deleted = await db.customUpdate(
     'DELETE FROM reader_positions WHERE book_uid IN '
@@ -123,5 +143,26 @@ Future<void> runL1Manga(V183SegmentContext ctx) async {
   ctx.detail['moved'] = moved;
   ctx.detail['dropped'] = dropped;
   ctx.detail['normalized'] = normalized;
+  ctx.detail['viewed'] = viewed;
   ctx.detail['deleted'] = deleted;
 }
+
+/// 章节式作品 [uid] 的派生书级行时刻 [positionAt] 落到它当时写的那一章（见库文档）。返回
+/// 改了几行（0 或 1）。
+Future<int> _landChapteredViewedAt(
+  FushiDatabase db,
+  String uid,
+  int positionAt,
+) => db.customUpdate(
+  'UPDATE manga_chapter_states SET viewed_at = ?2 '
+  'WHERE book_uid = ?1 AND chapter_key = ('
+  'SELECT chapter_key FROM manga_chapter_states WHERE book_uid = ?1 '
+  'ORDER BY CASE WHEN updated_at <= ?2 THEN 0 ELSE 1 END, '
+  'CASE WHEN updated_at <= ?2 THEN -updated_at ELSE updated_at END, '
+  'chapter_key DESC LIMIT 1)',
+  variables: <Variable<Object>>[
+    Variable<String>(uid),
+    Variable<int>(positionAt),
+  ],
+  updates: <TableInfo<Table, Object?>>{db.mangaChapterStates},
+);

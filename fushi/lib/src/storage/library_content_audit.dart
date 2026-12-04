@@ -27,13 +27,13 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/android_library_db_witness.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 对账的媒体种类（现场里的键，进日志；冻结名）。
 enum LibraryContentKind {
@@ -438,25 +438,28 @@ class LibraryContentAudit {
         );
       }
       final ({bool rootReadable, LibraryContentLoss? loss})? scanned =
-          await Isolate.run<({bool rootReadable, LibraryContentLoss? loss})?>(
-            () {
-              if (directoryReadable(root) != true) {
-                return (rootReadable: false, loss: null);
-              }
-              final List<LibraryContentRow>? rows = readRowsSync(databasePath);
-              if (rows == null) return null;
-              return (
-                rootReadable: true,
-                loss: tally(
-                  rows: rows,
-                  libraryRoot: root,
-                  exists: pathExists,
-                  bucketReadable: directoryReadable,
-                  at: at,
-                ),
-              );
-            },
-          ).timeout(timeout, onTimeout: () => null);
+          await runIsolateWithRoots<
+                ({bool rootReadable, LibraryContentLoss? loss})?
+              >(() {
+                if (directoryReadable(root) != true) {
+                  return (rootReadable: false, loss: null);
+                }
+                final List<LibraryContentRow>? rows = readRowsSync(
+                  databasePath,
+                );
+                if (rows == null) return null;
+                return (
+                  rootReadable: true,
+                  loss: tally(
+                    rows: rows,
+                    libraryRoot: root,
+                    exists: pathExists,
+                    bucketReadable: directoryReadable,
+                    at: at,
+                  ),
+                );
+              })
+              .timeout(timeout, onTimeout: () => null);
       if (scanned == null) {
         return const LibraryContentAuditResult(
           LibraryContentAuditStatus.error,

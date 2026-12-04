@@ -323,10 +323,12 @@ qBittorrent 密码、AI key 等凭据，要当密钥保管。**
 `support/manual_torrents/`、`support/torrent/`、`documents/downloads/` 在升级后第一次启动时自动搬过来（同盘改名，
 不复制），内置引擎续传文件里的保存路径同时改到新位置；新位置上已有同名的不同文件时拒绝启动并在日志里写明
 两边路径，手工处理后重启即可。**单独把 `documents/downloads` 挂成卷的部署要把挂载点改成
-`documents/anime_downloads/content`。** **用外接 qBittorrent 的部署**：qBittorrent 自己记着每个种子的
-保存路径，服务端改不了它；`documents/downloads` 里还有文件时升级后的第一次启动会拒绝搬并写明两边路径——
-先在 qBittorrent 里把这些种子「设置保存位置」到 `documents/anime_downloads/content`（连文件一起移），
-再重启。
+`documents/anime_downloads/content`。** **用过外接 qBittorrent 的部署**：qBittorrent 自己记着每个种子的
+保存路径，服务端改不了它；只要旧版的下载任务 / 远程引擎记录表明 `documents/downloads` 里有交给 qBittorrent
+的种子、且那里还有文件，升级后的第一次启动就拒绝搬并写明两边路径（按旧版实际用过的后端判，与这次
+`torrent.engine` 解析成哪个无关：`auto` 下旧版缺内置库用的是 qBittorrent、新版带上了内置库，照样拦）——
+先在 qBittorrent 里把这些种子「设置保存位置」到 `documents/anime_downloads/content`（连文件一起移；
+qBittorrent 里已经没有的就直接把文件移走），再重启。
 
 - 服务停着：`fushi_server backup create -o /backup/fushi.zip`。
 - 服务在跑：`fushi_server ctl backup create [--no-documents]` 在后台生成到 `<data>/backups/`，
@@ -665,7 +667,7 @@ host 开关三道门；开关关着回 403，能力位 `liveLibrary.profileTrans
 
 没装 Anki 的手机也能把卡送进 Anki：手机把 Fushi 的同步后端设为本服务端（互联），制卡时
 Anki 不可达 / 开了「批量制卡」的卡进待发队列，同步时经互联写进本机
-`<data>/interconnect/sync-data/fushi-data/__pending_mines__/`。本服务端当「落地设备」：
+`<data>/support/sync-data/fushi-data/__pending_mines__/`。本服务端当「落地设备」：
 收下这些卡，用 WebUI 里配的牌组 / 笔记类型 / 字段映射渲染，写进本地 Anki 牌组集合，
 再同步到 **自建 Anki 同步服务器** 或 **AnkiWeb**；落完写回执，手机下次同步出队。
 

@@ -551,7 +551,7 @@ class MokuroMoeVolumeDownloader {
         port.close();
       }
     });
-    final Isolate isolate = await Isolate.spawn(
+    final Isolate isolate = await spawnJobScopedIsolate(
       _extractCbzWorker,
       _ExtractRequest(zipPath, destDirPath, port.sendPort),
       onError: port.sendPort,

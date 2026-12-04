@@ -16,10 +16,9 @@ part of '../backup_service.dart';
 //    的回灌副本 → 换进来的库（[_prepareLocalLayer]，所有回灌只读这份副本）；从覆盖前快照
 //    恢复书库时快照副本 → 本机（[_alignSnapshotCopyWithLive]，预览与合并同一份）。
 
-/// 打开包内库的开库上下文：恢复、合并、合并预览、清单窥探、复习备料同一个入口
-/// （[BackupRestoreService.debugBackupBlobHostContext] 只给测试换）。
+/// 打开包内库的开库上下文：恢复、合并、合并预览、清单窥探、复习备料同一个入口，测试也走
+/// 这一个生产工厂（不留换上下文的口子，BUG-5807）。
 DatabaseHostContext _backupBlobContext(StorageRootTable sourceRoots) =>
-    BackupRestoreService.debugBackupBlobHostContext?.call(sourceRoots) ??
     AppDatabaseHostContexts.backupBlob(sourceRoots);
 
 /// 包内库迁到当前 schema 后、与路径有关的事实（[_migrateBackupBlob]）。

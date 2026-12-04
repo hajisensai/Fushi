@@ -7,13 +7,13 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 目录里残留的临时文件（任何以 `.tmp` 结尾的）。
 List<String> _leftoverTemporaries(Directory dir) => <String>[
@@ -51,7 +51,7 @@ void main() {
 
   test('四个 isolate 并发写同一个目标：都成功，目标是完整内容', () async {
     final String targetPath = p.join(temporary.path, 'page.json');
-    Future<void> writer(int seed) => Isolate.run<void>(() async {
+    Future<void> writer(int seed) => runIsolateWithRoots<void>(() async {
       for (int i = 0; i < 40; i++) {
         await writeTextFileAtomically(
           File(targetPath),
@@ -153,7 +153,7 @@ void main() {
       File(targetPath),
       jsonEncode(List<int>.filled(20000, 0)),
     );
-    Future<int> reader() => Isolate.run<int>(() async {
+    Future<int> reader() => runIsolateWithRoots<int>(() async {
       int reads = 0;
       while (!File(stopPath).existsSync()) {
         final Object? decoded = jsonDecode(
@@ -245,7 +245,7 @@ void main() {
       File(targetPath),
       jsonEncode(List<int>.filled(20000, 0)),
     );
-    final Future<int> prober = Isolate.run<int>(() {
+    final Future<int> prober = runIsolateWithRoots<int>(() {
       int probes = 0;
       while (!File(stopPath).existsSync()) {
         File(targetPath).existsSync();

@@ -85,7 +85,7 @@ export 'src/prefs/load_state.dart';
 export 'src/prefs/pref_key.dart';
 export 'src/prefs/prefs_core.dart';
 export 'src/storage/managed_area.dart';
-export 'src/storage/root_registry.dart';
+export 'src/storage/root_registry.dart' hide IsolateRootsSnapshot;
 export 'src/storage/storage_root_id.dart';
 export 'src/storage/stored_path.dart';
 export 'src/storage/stored_path_mapper.dart';

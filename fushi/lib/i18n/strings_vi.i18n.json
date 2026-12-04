@@ -1180,6 +1180,7 @@
   "audiobook_studio_failure_book_missing": "Không mở được tệp sách",
   "audiobook_studio_failure_cache_busy": "Một số câu đang phát nên không tạo lại được",
   "audiobook_studio_failure_encode_failed": "Mã hóa âm thanh thất bại",
+  "audiobook_studio_failure_generated_body": "This book's text was generated from a subtitle-only book, so it can't get its own audiobook",
   "audiobook_studio_failure_internal": "Lỗi không mong muốn",
   "audiobook_studio_failure_rate_limited_paused": "Đã tạm dừng: dịch vụ trực tuyến đang giới hạn tần suất. Hãy thử lại sau để tiếp tục từ chỗ đã dừng.",
   "audiobook_studio_failure_verify_failed": "Nhận dạng giọng nói thất bại",

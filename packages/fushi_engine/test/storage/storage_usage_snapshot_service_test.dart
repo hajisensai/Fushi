@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_core/fushi_core.dart' show ManagedFileOwner;
 import 'package:fushi_engine/foundation/storage_area.dart';
@@ -12,6 +11,7 @@ import 'package:fushi_engine/storage/storage_usage_snapshot.dart';
 import 'package:fushi_engine/storage/storage_usage_snapshot_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 「删除 = 删路径」的兜底所有者，记下被要求删了什么。
 class _FilesOwner extends StorageEntryOwner {
@@ -559,7 +559,7 @@ void main() {
           cacheRoots: () async => <Directory>[cache],
           documentsRootIsOwned: () async => true,
           sharedDocumentsRoots: () async => const <Directory>[],
-          run: Isolate.run,
+          run: runIsolateWithRoots,
         ),
       );
       final StorageUsageReport report = await s.report(

@@ -1180,6 +1180,7 @@
   "audiobook_studio_failure_book_missing": "No se pudo abrir el archivo del libro",
   "audiobook_studio_failure_cache_busy": "Algunas oraciones se están reproduciendo y no se pudieron regenerar",
   "audiobook_studio_failure_encode_failed": "Error en la codificación de audio",
+  "audiobook_studio_failure_generated_body": "This book's text was generated from a subtitle-only book, so it can't get its own audiobook",
   "audiobook_studio_failure_internal": "Error inesperado",
   "audiobook_studio_failure_rate_limited_paused": "En pausa: el servicio en línea está limitando las solicitudes. Reinténtalo más tarde para continuar desde donde se detuvo.",
   "audiobook_studio_failure_verify_failed": "Error en el reconocimiento de voz",

@@ -38,11 +38,8 @@ int _count(sqlite.Database db, String sql) =>
 /// [backupCategoryRulesSince]），否则窥探：包内库先用导入同一个开库入口迁到当前 schema，
 /// 再按本版口径现数（复审第 5 轮：不迁就数不到 v183 才从偏好键搬进表的有声书 / 朗读进度）。
 ///
-/// 摘要走 v182 原包两遍：生产开库上下文（第 3 批各段落齐之前拒绝升级真实旧库 → 窥探失败
-/// → 未知按存在处理）与测试开库上下文（迁移成功 → 按本版口径现数）。覆盖导入那一步交给
-/// `restoreBackup` 的包内库先用测试开库上下文迁到当前 schema（与
-/// `migration_import_v182_counts_test.dart` 同一处理，PendingSegment 清空后去掉预迁那一步，
-/// 见 BUG-5795）。
+/// 摘要与覆盖导入都直接吃 v182 原包，包内库走生产开库工厂（`AppDatabaseHostContexts.backupBlob`，
+/// 没有测试替换）；期望值来自同一份库的独立副本迁到当前 schema 后现数。
 /// v3.4.2 的 table_rules 里跟「进度」走的表（导出不勾进度时整表清空）。
 const List<String> _v182ProgressTables = <String>[
   'bookmarks',
@@ -106,14 +103,19 @@ Future<String> _zip(String zipPath, String dbPath, BackupMeta meta) async {
   return zipPath;
 }
 
-/// 用测试开库上下文把 [dbPath] 就地迁到当前 schema，返回本版规则里跟「进度」走的各表行数。
-Future<Map<String, int>> _migrateAndCountProgress(String dbPath) async {
-  final FushiDatabase migrate = FushiDatabase.forTestingDirectory(
-    p.dirname(dbPath),
-  );
+/// 把 [dbPath] 复制到 [scratch] 下迁到当前 schema（原库保持 v182 原样，交给导出包），返回
+/// 本版规则里跟「进度」走的各表行数——摘要现数与覆盖导入落地行数的期望值。
+Future<Map<String, int>> _migrateCopyAndCountProgress(
+  String dbPath,
+  Directory scratch,
+) async {
+  scratch.createSync(recursive: true);
+  final String copy = p.join(scratch.path, fushiDatabaseFileName);
+  File(dbPath).copySync(copy);
+  final FushiDatabase migrate = FushiDatabase.forTestingDirectory(scratch.path);
   await migrate.customSelect('SELECT 1').get();
   await migrate.close();
-  final sqlite.Database db = sqlite.sqlite3.open(dbPath);
+  final sqlite.Database db = sqlite.sqlite3.open(copy);
   try {
     db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
     return <String, int>{
@@ -198,12 +200,20 @@ void main() {
     final BackupMeta meta = _v182Meta(srcDb, progressCount: 0);
     final String rawZip = await _zip(p.join(tmp.path, 'v182.zip'), srcDb, meta);
 
-    // 生产开库上下文：迁移成功则现数，段未齐被拒则按未知处理——两种结果都必须出开关。
+    // 期望值：同一份库的副本迁到当前 schema 后跟「进度」走的各表行数。
+    final Map<String, int> migrated = await _migrateCopyAndCountProgress(
+      srcDb,
+      Directory(p.join(tmp.path, 'expected')),
+    );
+    final int migratedStates = migrated['manga_chapter_states']!;
+    expect(migratedStates, greaterThan(0));
+
+    // 窥探：包内库迁到当前 schema 后按本版口径现数（= 迁移后跟进度走的各表合计）。
     final BackupContentSummary summary =
         await BackupRestoreService.summarizeBackupFile(rawZip);
     expect(
-      summary.has(BackupCategory.progress),
-      isTrue,
+      summary.countFor(BackupCategory.progress),
+      _sum(migrated),
       reason: 'v182 清单的 progressCount 不是本版口径，不能当成「没有进度」',
     );
     final Set<BackupCategory> preset = backupImportPresetCategories(
@@ -212,27 +222,9 @@ void main() {
     );
     expect(preset, contains(BackupCategory.progress));
 
-    // 同一份库迁到当前 schema（测试开库上下文），再打成交给覆盖导入的包。
-    final Map<String, int> migrated = await _migrateAndCountProgress(srcDb);
-    final int migratedStates = migrated['manga_chapter_states']!;
-    expect(migratedStates, greaterThan(0));
-
-    // 测试开库上下文窥探：迁移走通，按本版口径现数（= 迁移后跟进度走的各表合计）。
-    final BackupContentSummary counted =
-        await BackupRestoreService.summarizeBackupFile(
-          rawZip,
-          peekHostContext: DatabaseHostContext.forTests(),
-        );
-    expect(counted.countFor(BackupCategory.progress), _sum(migrated));
-
-    final String migratedZip = await _zip(
-      p.join(tmp.path, 'v182_migrated.zip'),
-      srcDb,
-      meta,
-    );
     const List<String> states = <String>['manga_chapter_states'];
     expect(
-      await _importAndCount(tmp, 'kept', migratedZip, preset, states),
+      await _importAndCount(tmp, 'kept', rawZip, preset, states),
       <String, int>{'manga_chapter_states': migratedStates},
       reason: '默认勾选下覆盖导入必须保留包里的章状态（v182 覆盖导入原样保留）',
     );
@@ -241,7 +233,7 @@ void main() {
       await _importAndCount(
         tmp,
         'stripped',
-        migratedZip,
+        rawZip,
         preset.difference(<BackupCategory>{BackupCategory.progress}),
         states,
       ),
@@ -273,41 +265,32 @@ void main() {
     final BackupMeta meta = _v182Meta(srcDb, progressCount: abPosKeys);
     final String rawZip = await _zip(p.join(tmp.path, 'v182.zip'), srcDb, meta);
 
+    final Map<String, int> migrated = await _migrateCopyAndCountProgress(
+      srcDb,
+      Directory(p.join(tmp.path, 'expected')),
+    );
+    expect(migrated['audiobook_progress'], greaterThan(0));
+    expect(migrated['tts_resume_points'], greaterThan(0));
+
     final BackupContentSummary summary =
         await BackupRestoreService.summarizeBackupFile(rawZip);
-    expect(summary.has(BackupCategory.progress), isTrue);
+    expect(
+      summary.countFor(BackupCategory.progress),
+      _sum(migrated),
+      reason: '窥探必须先把包内库迁到当前 schema，再按本版口径数',
+    );
     final Set<BackupCategory> preset = backupImportPresetCategories(
       const BackupImportPreset(mode: BackupImportMode.overwrite),
       summary,
     );
     expect(preset, contains(BackupCategory.progress));
 
-    final Map<String, int> migrated = await _migrateAndCountProgress(srcDb);
-    expect(migrated['audiobook_progress'], greaterThan(0));
-    expect(migrated['tts_resume_points'], greaterThan(0));
-
-    final BackupContentSummary counted =
-        await BackupRestoreService.summarizeBackupFile(
-          rawZip,
-          peekHostContext: DatabaseHostContext.forTests(),
-        );
-    expect(
-      counted.countFor(BackupCategory.progress),
-      _sum(migrated),
-      reason: '窥探必须先把包内库迁到当前 schema，再按本版口径数',
-    );
-
-    final String migratedZip = await _zip(
-      p.join(tmp.path, 'v182_migrated.zip'),
-      srcDb,
-      meta,
-    );
     const List<String> moved = <String>[
       'audiobook_progress',
       'tts_resume_points',
     ];
     expect(
-      await _importAndCount(tmp, 'kept', migratedZip, preset, moved),
+      await _importAndCount(tmp, 'kept', rawZip, preset, moved),
       <String, int>{
         'audiobook_progress': migrated['audiobook_progress']!,
         'tts_resume_points': migrated['tts_resume_points']!,
@@ -318,7 +301,7 @@ void main() {
       await _importAndCount(
         tmp,
         'stripped',
-        migratedZip,
+        rawZip,
         preset.difference(<BackupCategory>{BackupCategory.progress}),
         moved,
       ),

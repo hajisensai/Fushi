@@ -130,14 +130,15 @@ final class AppLayoutStep extends FileHostStep {
   @override
   Future<Map<String, Object?>> apply(FushiDatabase db) async {
     // 本机现有的副本（support 顶层与库目录里的）在 [apply] 期间不变，扫一次。
-    final int rewritten = await V182LocalAudioCopies.scan(
-      supportDirectory,
-    ).rewritePrefRows(db);
+    final ({int rewritten, int undecodable}) prefRows =
+        await V182LocalAudioCopies.scan(supportDirectory).rewritePrefRows(db);
     return <String, Object?>{
       'localAudio': <String, Object?>{
         'from': supportDirectory.path,
         'to': _localAudioLibrary.path,
-        'prefRowsRewritten': rewritten,
+        'prefRowsRewritten': prefRows.rewritten,
+        // 解不开的登记行原样留着（同一行在 d2/preferences 段里同样解不开），只留计数。
+        'prefRowsUndecodable': prefRows.undecodable,
       },
       'windowIcons': <String, Object?>{
         'from': platformSupportDirectory.path,

@@ -1180,6 +1180,7 @@
   "audiobook_studio_failure_book_missing": "无法打开书籍文件",
   "audiobook_studio_failure_cache_busy": "部分句子正在播放，无法重新生成",
   "audiobook_studio_failure_encode_failed": "音频编码失败",
+  "audiobook_studio_failure_generated_body": "这本书的正文由纯字幕书的字幕生成，不能另配有声书",
   "audiobook_studio_failure_internal": "发生意外错误",
   "audiobook_studio_failure_rate_limited_paused": "在线服务限流，已暂停。稍后点重试，会从停下的地方接着做。",
   "audiobook_studio_failure_verify_failed": "语音识别出错",

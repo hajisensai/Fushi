@@ -8,13 +8,14 @@ import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart';
 import 'package:fushi_engine/media/source_library/book_library_prune.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/library_scanner.dart';
+import 'package:fushi_server/src/server_database_host_context.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
-import 'support/test_database_roots.dart';
 
 /// 服务端书 / 漫画根的扫描对账（BUG-2816）：用户删掉源 EPUB / 漫画卷后重扫，要回收
 /// 对应条目；此前书 / 漫画根完全不对账（导入把正文拷进 `fushi_books/`，行里记不住
@@ -86,6 +87,7 @@ void main() {
   late Directory tmp;
   late Directory libraryRoot;
   late FushiDatabase db;
+  late ManagedFileKeeper keeper;
 
   setUp(() async {
     tmp = await Directory.systemTemp.createTemp('fushi_server_book_prune_');
@@ -94,12 +96,23 @@ void main() {
     await paths.ensureLayout();
     enginePaths = paths;
     EpubStorage.debugBaseDirectoryOverride = null;
+    // 按服务端生产装配（`server_runtime.dart` 开库前 `registerRoots(serverStorageRoots)`、
+    // `ServerRuntime.managedFiles`）：正文副本落在受管区（`fushi-root://`），删行后由唯一
+    // 回收器 `ManagedFileKeeper` 删（第 3 批 D3，BUG-5829）。账本时刻晚于测试写下的文件。
+    rootRegistry.registerRoots(serverStorageRoots(paths));
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    await bindServerTestDatabaseRoots(db);
+    final int clock = DateTime.now().millisecondsSinceEpoch + 60000;
+    keeper = ManagedFileKeeper(
+      db,
+      areas: kServerStorageAreas.managedAreas,
+      now: () => clock,
+    );
   });
 
   tearDown(() async {
+    await keeper.stop();
     await db.close();
+    rootRegistry.reset();
     EpubStorage.debugBaseDirectoryOverride = null;
     enginePaths = const UninstalledEnginePaths();
     try {
@@ -127,7 +140,11 @@ void main() {
     final ScanSummary first = await scan(SourceLibraryKind.book);
     expect(first.errors, isEmpty);
     expect(first.booksAdded, 2);
+    // 跟随者登记本轮入库写下的正文副本（生产里表更新唤醒它）。
+    await keeper.runPass();
     final EpubBookRow drop = (await db.getEpubBook('Drop'))!;
+    final String dropCopy = rootRegistry.localPathOrEmpty(drop.extractDir);
+    expect(Directory(dropCopy).existsSync(), isTrue);
     final int sourceId = drop.sourceId!;
     expect(
       (await db.getMediaSourceById(sourceId))!.mediaKind,
@@ -147,9 +164,13 @@ void main() {
     expect(second.errors, isEmpty);
     expect(second.booksPruned, 1);
     expect(await titles(), <String>['Keep']);
+    // 对账只删行；删行触发器释放副本的引用，回收器删目录（引用数归零）。
+    await keeper.runPass();
+    expect(Directory(dropCopy).existsSync(), isFalse);
+    final EpubBookRow keep = (await db.getEpubBook('Keep'))!;
     expect(
-      Directory(rootRegistry.localPathOrEmpty(drop.extractDir)).existsSync(),
-      isFalse,
+      Directory(rootRegistry.localPathOrEmpty(keep.extractDir)).existsSync(),
+      isTrue,
     );
     expect(File(p.join(libraryRoot.path, 'keep.epub')).existsSync(), isTrue);
     expect(

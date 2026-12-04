@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 // BUG-835：extractFfmpegFailureReason 的正准实现在 ffmpeg_backend.dart（与
@@ -10,6 +9,7 @@ import 'package:fushi_engine/utils/misc/synchronized_video_exporter.dart'
     show missingMuxedVideoAndAudio;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// TODO-945 M1：把「有声书查词选区 → 整句 cue 区间」的边界判定抽成纯函数，方便单测
 /// 覆盖所有兜底分支（空选区 / 纯外字 / 跨章 / 跨音频文件），并让弹窗入口只负责收集
@@ -602,7 +602,7 @@ Future<Uint8List?> encodeClipTextFrameAsJpgAsync(
   Uint8List pngBytes, {
   int quality = 98,
 }) {
-  return Isolate.run<Uint8List?>(
+  return runIsolateWithRoots<Uint8List?>(
     () => encodeClipTextFrameAsJpg(pngBytes, quality: quality),
   );
 }

@@ -31,6 +31,8 @@ import 'package:fushi_engine/ocr/ppocr_line_detector.dart';
 import 'package:fushi_engine/ocr/ppocr_line_recognizer.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart'
+    show runIsolateWithRoots, computeWithRoots;
 
 part 'gal_lookup_ocr_ink_geometry.dart';
 part 'gal_lookup_ocr_character_advances.dart';
@@ -1737,7 +1739,7 @@ List<String?> debugLastGalCalibrationOcrStageIsolates = const <String?>[];
 // only its plain-data arguments (never the engine and its sessions).
 Future<GalCalibrationOcrDetectionPlan> _prepareInBackground(
   GalCalibrationOcrPrepareRequest request,
-) => Isolate.run(
+) => runIsolateWithRoots(
   () => galCalibrationOcrPrepare(request),
   debugName: kGalCalibrationOcrPrepareIsolateName,
 );
@@ -1745,14 +1747,14 @@ Future<GalCalibrationOcrDetectionPlan> _prepareInBackground(
 Future<GalCalibrationOcrLinePlans> _planInBackground(
   GalCalibrationOcrCrop crop,
   OcrTensor prob,
-) => Isolate.run(
+) => runIsolateWithRoots(
   () => galCalibrationOcrPlan(crop, prob),
   debugName: kGalCalibrationOcrPlanIsolateName,
 );
 
 Future<GalCalibrationOcrDecoded> _decodeInBackground(
   GalCalibrationOcrDecodeRequest request,
-) => Isolate.run(
+) => runIsolateWithRoots(
   () => galCalibrationOcrDecode(request),
   debugName: kGalCalibrationOcrDecodeIsolateName,
 );
@@ -2371,7 +2373,7 @@ class GalCalibrationOcrRunner {
             sampleIndex: i,
           );
         }
-        final GalCalibrationOcrAlignment alignment = await compute(
+        final GalCalibrationOcrAlignment alignment = await computeWithRoots(
           _alignCapturedLines,
           (text: sample.capture.sourceText, lines: lines),
         );

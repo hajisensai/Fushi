@@ -1,7 +1,8 @@
 /// 碰得到专属临时根的代码在哪：app（`fushi/lib/`）与依赖闭包里有 fushi_core 的工作区包
 /// （`packages/<名字>`，含 fushi_core 自己）。专属临时根、进程会话、占用遍历的规则
 /// （`fushi_process_entry_claims_scratch_session`、`fushi_tree_bytes_via_storage_walk`）
-/// 的作用域都从这里派生，不各写一份名单。
+/// 与起 isolate 必带根的规则（`fushi_isolate_with_roots`，管整个包目录）的作用域都从这里
+/// 派生，不各写一份名单。
 ///
 /// [packages] 必须恰好等于「pubspec 依赖闭包里有 fushi_core」的包集合，而且每个包的
 /// `analysis_options.yaml` 都挂了本插件——由

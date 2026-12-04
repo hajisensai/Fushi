@@ -1180,6 +1180,7 @@
   "audiobook_studio_failure_book_missing": "The book file could not be opened",
   "audiobook_studio_failure_cache_busy": "Some sentences are playing and could not be regenerated",
   "audiobook_studio_failure_encode_failed": "Audio encoding failed",
+  "audiobook_studio_failure_generated_body": "This book's text was generated from a subtitle-only book, so it can't get its own audiobook",
   "audiobook_studio_failure_internal": "Unexpected error",
   "audiobook_studio_failure_rate_limited_paused": "Paused: the online service is rate limiting. Retry later to continue from where it stopped.",
   "audiobook_studio_failure_verify_failed": "Speech recognition failed",

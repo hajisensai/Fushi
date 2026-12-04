@@ -3,7 +3,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
@@ -19,6 +18,7 @@ import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 final Uri kGoogleLensEndpoint = Uri.parse(
   'https://lensfrontend-pa.googleapis.com/v1/crupload',
@@ -322,7 +322,7 @@ class GoogleLensMangaOcrService implements GoogleLensMangaOcrRunner {
     required String language,
   }) async {
     final GoogleLensPreparedImage prepared =
-        await Isolate.run<GoogleLensPreparedImage>(
+        await runIsolateWithRoots<GoogleLensPreparedImage>(
           () => GoogleLensProtocol.prepareImage(source),
         );
     return _recognizePrepared(
@@ -339,7 +339,7 @@ class GoogleLensMangaOcrService implements GoogleLensMangaOcrRunner {
     required String language,
   }) async {
     final GoogleLensPreparedImage prepared =
-        await Isolate.run<GoogleLensPreparedImage>(
+        await runIsolateWithRoots<GoogleLensPreparedImage>(
           () => GoogleLensProtocol.prepareRgba(image),
         );
     return _recognizePrepared(

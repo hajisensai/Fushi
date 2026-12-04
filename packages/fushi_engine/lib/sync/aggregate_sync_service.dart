@@ -507,7 +507,7 @@ class AggregateSyncService {
   /// client 对比弹窗：host 报文体里每本书（按标题）的阅读统计条数。解码在后台
   /// isolate，只回小表。顶层不是 object 当空快照；非法 JSON 抛 [FormatException]。
   static Future<Map<String, int>> readingStatCountsByTitle(Uint8List body) =>
-      Isolate.run<Map<String, int>>(() {
+      runIsolateWithRoots<Map<String, int>>(() {
         final AggregateSnapshot? snapshot = decodeAggregateWireSnapshot(body);
         final Map<String, int> counts = <String, int>{};
         for (final ReadingStatRecord r

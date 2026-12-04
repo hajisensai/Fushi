@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive.dart' as archive;
 import 'package:archive/archive_io.dart' as archive_io;
@@ -12,6 +11,7 @@ import 'package:path/path.dart' as path;
 import 'package:recase/recase.dart';
 import '../models/dictionary_operations_params.dart';
 import 'dictionary_format.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// A dictionary format for archives following the latest Yomichan bank schema.
 /// Example dictionaries for this format may be downloaded from the Yomichan
@@ -115,14 +115,14 @@ Future<void> prepareDirectoryYomichanFormat(
   final sendPort = params.sendPort;
 
   // Try fast native FFI extraction first
-  await Isolate.run(() {
+  await runIsolateWithRoots(() {
     extractZipArchiveSync(File(filePath), Directory(dirPath));
   });
 
   // If native FFI produced nothing, fall back to Dart archive
   final extracted = Directory(dirPath).listSync();
   if (extracted.isEmpty) {
-    await Isolate.run(() {
+    await runIsolateWithRoots(() {
       final port = sendPort;
       final input = archive_io.InputFileStream(filePath);
       final zip = archive.ZipDecoder().decodeBuffer(input);

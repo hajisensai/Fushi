@@ -805,7 +805,7 @@ abstract final class MangaArchiveImporter {
     required int maxTotalBytes,
     required int maxEntryBytes,
     required SendPort progress,
-  }) => Isolate.run(() async {
+  }) => runIsolateWithRoots(() async {
     try {
       return await stageImageEpub(
         archivePath: archivePath,
