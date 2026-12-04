@@ -15,7 +15,8 @@ import 'dart:typed_data';
 import 'package:archive/archive_io.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots, spawnJobScopedIsolate;
+import 'package:fushi_core/fushi_core.dart'
+    show runIsolateWithRoots, spawnJobScopedIsolate;
 
 /// 导出 / 导入失败。[code] 稳定（路由的错误码、界面文案都按它分），[details] 是逐条
 /// 说明（缺失的文件、出错的卷）。

@@ -27,9 +27,9 @@ void main() {
     );
     final String flat = source.replaceAll(RegExp(r'\s+'), '');
     expect(
-      flat.contains('compute(preprocessPanelPageBytes,'),
+      flat.contains('runIsolateWithRoots(()=>preprocessPanelPageBytes('),
       isTrue,
-      reason: '预处理必须经 compute 送进后台 isolate',
+      reason: '预处理必须经 runIsolateWithRoots 送进后台 isolate',
     );
     expect(
       flat.contains('detector.detectPrepared('),

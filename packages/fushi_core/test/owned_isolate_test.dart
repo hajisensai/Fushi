@@ -3,7 +3,8 @@
 import 'dart:async';
 import 'dart:isolate';
 
-import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate, spawnJobScopedIsolate;
+import 'package:fushi_core/fushi_core.dart'
+    show spawnOwnedIsolate, spawnJobScopedIsolate;
 import 'package:test/test.dart';
 
 /// 常驻的辅助 isolate：开一个常驻端口（模拟常驻池），把自己交回去。

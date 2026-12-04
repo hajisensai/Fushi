@@ -11,7 +11,6 @@
 /// 同时报总命中数供「仅显示前 N 条」提示。
 library;
 
-import 'package:flutter/foundation.dart' show compute;
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 
 import 'package:fushi/src/media/media_search_text.dart';

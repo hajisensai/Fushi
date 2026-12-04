@@ -120,29 +120,35 @@ void main() {
       );
     });
 
-    test('desktop queryLocalAudio runs its SQLite body in runIsolateWithRoots', () {
-      final String body = _slice(
-        ttsSrc,
-        'Future<Map<String, dynamic>?> queryLocalAudio(',
-        'Future<String?> extractLocalAudio(',
-      );
-      expect(
-        body,
-        contains('runIsolateWithRoots('),
-        reason: '同步 SQLite 不下放 isolate，调用方 .timeout(500ms) 就是死代码',
-      );
-      expect(body, contains('LocalAudioDb.queryMeta('));
-    });
+    test(
+      'desktop queryLocalAudio runs its SQLite body in runIsolateWithRoots',
+      () {
+        final String body = _slice(
+          ttsSrc,
+          'Future<Map<String, dynamic>?> queryLocalAudio(',
+          'Future<String?> extractLocalAudio(',
+        );
+        expect(
+          body,
+          contains('runIsolateWithRoots('),
+          reason: '同步 SQLite 不下放 isolate，调用方 .timeout(500ms) 就是死代码',
+        );
+        expect(body, contains('LocalAudioDb.queryMeta('));
+      },
+    );
 
-    test('desktop extractLocalAudio runs its SQLite body in runIsolateWithRoots', () {
-      final String body = _slice(
-        ttsSrc,
-        'Future<String?> extractLocalAudio(',
-        'Future<bool> playFile(',
-      );
-      expect(body, contains('runIsolateWithRoots('));
-      expect(body, contains('LocalAudioDb.extractBlob('));
-    });
+    test(
+      'desktop extractLocalAudio runs its SQLite body in runIsolateWithRoots',
+      () {
+        final String body = _slice(
+          ttsSrc,
+          'Future<String?> extractLocalAudio(',
+          'Future<bool> playFile(',
+        );
+        expect(body, contains('runIsolateWithRoots('));
+        expect(body, contains('LocalAudioDb.extractBlob('));
+      },
+    );
 
     test('desktop queryLocalAudio waits out the binding-time index build', () {
       final String body = _slice(
