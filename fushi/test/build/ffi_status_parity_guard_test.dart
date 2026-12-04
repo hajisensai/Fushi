@@ -11,7 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:analyzer/dart/ast/ast.dart'
-    show FieldDeclaration, VariableDeclaration;
+    show ClassDeclaration, FieldDeclaration, VariableDeclaration;
 
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_mask.dart';

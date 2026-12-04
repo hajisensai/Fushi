@@ -893,37 +893,37 @@ class C extends B {
       reason: '条件 import 的分支，分析器与 VM 选的可能不同：来源未知',
     );
 
-    // 闭包的形参按调用点区分（上下文敏感）：`gitIn` 返回的闭包在 `snapshot` 里被调两次，
+    // 闭包的形参按调用点区分（上下文敏感）：`runIn` 返回的闭包在 `snapshot` 里被调两次，
     // 只有喂给正则的那次的实参算数，另一处调用点的 `.dart` 路径不并进来
-    // （dist_snapshot_test 的 `gitIn` 就是这个形状）。
-    const String gitRunner = r'''
+    // 程序名不是 git：起 git 的调用点归 git_entry_env 守卫管，这里只测数据流。
+    const String fileRunner = r'''
 import 'dart:io';
 typedef Runner = Future<ProcessResult> Function(List<String> args);
-Runner gitIn(String root) =>
-    (List<String> args) => Process.run('git', args, workingDirectory: root);
-Future<String> snapshot(Runner git) async {
-  await git(<String>['add', 'lib/x.dart']);
-  return '${(await git(<String>['write-tree'])).stdout}';
+Runner runIn(String root) =>
+    (List<String> args) => Process.run('cat', args, workingDirectory: root);
+Future<String> snapshot(Runner run) async {
+  await run(<String>['lib/x.dart']);
+  return '${(await run(<String>['--version'])).stdout}';
 }
 ''';
     Future<int> closureHits(
       String main,
     ) async => (await dartSourceRegexCapturesIn(<String, String>{
-      'tool/r.dart': gitRunner,
+      'tool/r.dart': fileRunner,
       'test/a/a_test.dart':
           "import '../../tool/r.dart';\nFuture<void> main() async {\n$main\n}\n",
     }, 'test/a/a_test.dart')).length;
     expect(
       await closureHits(
-        r"  RegExp(r'(\w+)').firstMatch(await snapshot(gitIn('/tmp/r')));",
+        r"  RegExp(r'(\w+)').firstMatch(await snapshot(runIn('/tmp/r')));",
       ),
       0,
       reason: '闭包形参只绑这一次调用的实参，别处调用点的 .dart 不并进来',
     );
     expect(
       await closureHits(
-        "  final Runner git = gitIn('/tmp/r');\n"
-        r"  RegExp(r'(\w+)').firstMatch('${(await git(<String>['show', 'lib/y.dart'])).stdout}');",
+        "  final Runner run = runIn('/tmp/r');\n"
+        r"  RegExp(r'(\w+)').firstMatch('${(await run(<String>['lib/y.dart'])).stdout}');",
       ),
       1,
       reason: '这一次调用的实参就是 .dart 路径',
