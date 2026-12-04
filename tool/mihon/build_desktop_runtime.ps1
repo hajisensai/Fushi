@@ -84,7 +84,7 @@ try {
     # `stateString` 字段被插到 `name` 与 `type` 之间——data class 的字段顺序是位置
     # 语义，编译照过、行为已错）。带上下文之后，上游只是整体位移则 git 自动重定位，
     # 内容真变了就硬失败。
-    Invoke-Checked -Executable git -Arguments @(
+    Invoke-Checked git @(
         "-C",
         $sourceRoot,
         "apply",

@@ -277,8 +277,14 @@ List<PatchTarget> readTargets(String repoRoot) {
   final Map<String, String> pins = readPins(repoRoot);
   final List<PatchTarget> targets = <PatchTarget>[];
   for (final String link in links.toList()..sort()) {
-    final List<Directory> hosted = _patchDirs(repoRoot, 'hosted', link);
-    final List<Directory> gitDirs = _patchDirs(repoRoot, 'git', link);
+    final List<Directory> hosted = _dirsWithPrefix(
+      '$repoRoot/ci/patches/hosted',
+      '$link-',
+    );
+    final List<Directory> gitDirs = _dirsWithPrefix(
+      '$repoRoot/ci/patches/git',
+      '$link-',
+    );
     if (hosted.length + gitDirs.length != 1) {
       throw PatchedPubException(
         'pubspec.yaml overrides a package with path $kLinkDir/$link, which needs exactly one '
@@ -340,11 +346,6 @@ String gitUrlFor(String repoRoot, String repo) {
   }
   return url;
 }
-
-/// `ci/patches/<source>/` 下属于 override [link] 的补丁目录（`<link>-<版本 / sha>`）；
-/// [source] 是 `hosted` 或 `git`。
-List<Directory> _patchDirs(String repoRoot, String source, String link) =>
-    _dirsWithPrefix('$repoRoot/ci/patches/$source', '$link-');
 
 List<Directory> _dirsWithPrefix(String parent, String prefix) {
   final List<Directory> dirs = _listDirs(parent) ?? <Directory>[];
