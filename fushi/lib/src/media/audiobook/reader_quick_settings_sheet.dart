@@ -158,6 +158,7 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
     this.onReloadChapter,
     this.onLyricsReload,
     this.onAudioImport,
+    this.onOpenAudiobookStudio,
     this.onPickAlignment,
     this.onTranscribe,
     this.onStopTts,
@@ -284,6 +285,10 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
   /// writing-mode 改了只能重建文档（[_loadLyricsPage]），不能 live 改样式。
   final Future<void> Function()? onLyricsReload;
   final VoidCallback? onAudioImport;
+
+  /// 「有声书工作室」（BUG-5827）：null = 本书不能进工作室（非 EPUB / 听书模块关闭 /
+  /// 正文由字幕生成），对应行不渲染。判据由阅读器按 `audiobookStudioAvailable` 给。
+  final VoidCallback? onOpenAudiobookStudio;
 
   /// 有声书面板「资源」页：选择 / 更换对齐文件（打开预填当前音频的导入对话框）。
   final VoidCallback? onPickAlignment;
@@ -1472,6 +1477,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
       chapterLabel: widget.chapterLabel,
       coverPath: widget.coverPath,
       onAudioImport: widget.onAudioImport,
+      onOpenAudiobookStudio: widget.onOpenAudiobookStudio,
       onPickAlignment: widget.onPickAlignment,
       onTranscribe: widget.onTranscribe,
       onStopTts: widget.onStopTts,
@@ -2670,7 +2676,8 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
         ),
         _buildAudioHighlightStyleSection(context),
         _buildPlayBarToggle(),
-        if (widget.onAudioImport != null)
+        if (widget.onAudioImport != null ||
+            widget.onOpenAudiobookStudio != null)
           AdaptiveSettingsSection(
             children: [
               // Action row, not navigation: a leading icon + state-layer ripple
@@ -2679,17 +2686,34 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
               // audio-import callback rather than opening a subpage, so there is
               // no trailing chevron (plain AdaptiveSettingsRow, not
               // NavigationRow which would force a chevron_right).
-              AdaptiveSettingsRow(
-                // 这一行现在换的是音频**与**字幕两半（[SrtBookReimportDialog]），
-                // 不再只是「替换音频文件」。
-                title: t.srt_book_reimport,
-                icon: FushiIcons.swap,
-                showIcon: true,
-                onTap: () {
-                  Navigator.pop(context);
-                  widget.onAudioImport!();
-                },
-              ),
+              if (widget.onAudioImport != null)
+                AdaptiveSettingsRow(
+                  // 这一行现在换的是音频**与**字幕两半（[SrtBookReimportDialog]），
+                  // 不再只是「替换音频文件」。
+                  title: t.srt_book_reimport,
+                  icon: FushiIcons.swap,
+                  showIcon: true,
+                  onTap: () {
+                    Navigator.pop(context);
+                    widget.onAudioImport!();
+                  },
+                ),
+              // 有声书工作室（BUG-5827）：已有音频的书也能进（替换提醒、重新生成所选、
+              // 补未配音句子、导出）。同一动作行约定：关面板再跑回调，不带 chevron。
+              if (widget.onOpenAudiobookStudio != null)
+                AdaptiveSettingsRow(
+                  key: const ValueKey<String>(
+                    'fushi_audiobook_settings_studio_row',
+                  ),
+                  title: t.audiobook_studio_title,
+                  subtitle: t.audiobook_studio_hint,
+                  icon: FushiIcons.audiobook,
+                  showIcon: true,
+                  onTap: () {
+                    Navigator.pop(context);
+                    widget.onOpenAudiobookStudio!();
+                  },
+                ),
             ],
           ),
       ],

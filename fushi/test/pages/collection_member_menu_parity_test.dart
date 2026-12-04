@@ -153,11 +153,17 @@ void main() {
     });
 
     test('卡片菜单含「标签」项（合集内也能选标签）', () {
+      // BUG-5827：书卡菜单委托给登记表构建点（书卡 / 有声书卡 / 合集成员卡同一个）。
       final String actions = methodBody(
         main,
         'List<DialogAction> _epubExtraActions(',
       );
-      expect(actions.contains('label: t.tag_label'), isTrue);
+      expect(actions.contains('_bookMenuActions('), isTrue);
+      final String build = methodBody(
+        books,
+        'List<DialogAction> _bookMenuAction(',
+      );
+      expect(build.contains('label: t.tag_label'), isTrue);
     });
   });
 }

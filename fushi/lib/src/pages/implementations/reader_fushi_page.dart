@@ -88,6 +88,7 @@ import 'package:fushi/src/media/audiobook/audiobook_follow_style.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/audiobook_studio_availability.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_page.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
@@ -1790,6 +1791,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// resolveEpubBookUid 的契约一致）。
   String? _bookUid;
 
+  /// 本书格式（开书定位时从书行读出；书行缺失为 null）。「有声书工作室」入口按它
+  /// 判（[audiobookStudioAvailable]，工作室只认 EPUB 正文）。
+  BookFormat? _bookFormat;
+
   /// 本书在进度仓里的写口（开书读到存档后开，基线 = 那一行）。位置只经它落库
   /// （[_persistPosition]）；别的写者（互联 / 云同步 / Kavita）落进来时按同一条裁决
   /// 决定要不要跟过去（[_onExternalLanding]）。
@@ -3280,6 +3285,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
     final String? locatedUid = bookRow?.uid;
     _bookUid = (locatedUid == null || locatedUid.isEmpty) ? null : locatedUid;
+    _bookFormat = bookRow == null
+        ? null
+        : BookFormat.parseOrEpub(bookRow.format);
 
     // 主解析、书行元数据回退、目录回退都在 [OpenedEpubBook.open] 的后台 isolate 里。
     // 书行里可复用的每章字数随之带回（TODO-131：命中就跳过整本计数）。
