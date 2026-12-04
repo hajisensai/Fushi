@@ -619,6 +619,11 @@ void main() {
           importedAt: DateTime.now().millisecondsSinceEpoch,
           bookKey: const Value('HostAudioBook'),
           audioRoot: Value(hostAudioRoot.path),
+          audioPathsJson: Value(
+            jsonEncode(<String>[
+              p.join(hostAudioRoot.path, 'host_track01.mp3'),
+            ]),
+          ),
         ),
       );
 
@@ -627,6 +632,11 @@ void main() {
         AudiobooksCompanion.insert(
           bookKey: 'HostAudioBook',
           audioRoot: Value(hostAudioRoot.path),
+          audioPathsJson: Value(
+            jsonEncode(<String>[
+              p.join(hostAudioRoot.path, 'host_track01.mp3'),
+            ]),
+          ),
           alignmentFormat: 'srt',
           alignmentPath: hostSrtFile.path,
         ),
@@ -947,12 +957,22 @@ void main() {
           importedAt: DateTime.now().millisecondsSinceEpoch,
           bookKey: const Value('LocalAudioBook'),
           audioRoot: Value(localAudioRoot.path),
+          audioPathsJson: Value(
+            jsonEncode(<String>[
+              p.join(localAudioRoot.path, 'local_track01.mp3'),
+            ]),
+          ),
         ),
       );
       await localDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'LocalAudioBook',
           audioRoot: Value(localAudioRoot.path),
+          audioPathsJson: Value(
+            jsonEncode(<String>[
+              p.join(localAudioRoot.path, 'local_track01.mp3'),
+            ]),
+          ),
           alignmentFormat: 'srt',
           alignmentPath: localSrtFile.path,
         ),

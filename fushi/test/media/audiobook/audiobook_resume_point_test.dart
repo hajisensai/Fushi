@@ -7,6 +7,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../../pages/reader_fushi_page_source_corpus.dart';
+import '../../helpers/audiobook_launch.dart';
 import '../../helpers/memory_prefs.dart';
 
 /// BUG-3430（取代 BUG-2390 的「开书时音频位置为主」，对齐 Hoshi）：普通开书时阅读
@@ -38,7 +39,10 @@ void main() {
     test(
       'book without playable audiobook or SRT source resolves null',
       () async {
-        expect(await AudiobookSessionLauncher(db).resolve('none'), isNull);
+        expect(
+          (await AudiobookSessionLauncher(db).resolve('none')).readyRequest,
+          isNull,
+        );
       },
     );
 
@@ -52,7 +56,7 @@ void main() {
       );
       await db.setPrefTyped('audiobook_pos_$bookKey', 4200);
       final AudiobookSessionStartRequest? request =
-          await AudiobookSessionLauncher(db).resolve(bookKey);
+          (await AudiobookSessionLauncher(db).resolve(bookKey)).readyRequest;
       expect(request, isNotNull);
       expect(request!.prefs.positionMs, 4200);
       expect(request.isSrtBookSource, isFalse);
@@ -71,7 +75,7 @@ void main() {
       await db.setPrefTyped('audiobook_pos_${book.uid}', 777);
       await db.setPrefTyped('audiobook_pos_$bookKey', 999);
       final AudiobookSessionStartRequest? request =
-          await AudiobookSessionLauncher(db).resolve(bookKey);
+          (await AudiobookSessionLauncher(db).resolve(bookKey)).readyRequest;
       expect(request, isNotNull);
       expect(
         request!.prefs.positionMs,
@@ -102,7 +106,7 @@ void main() {
         await db.setPrefTyped('audiobook_pos_$bookKey', 10);
         await db.setPrefTyped('audiobook_pos_${book.uid}', 20);
         final AudiobookSessionStartRequest? request =
-            await AudiobookSessionLauncher(db).resolve(bookKey);
+            (await AudiobookSessionLauncher(db).resolve(bookKey)).readyRequest;
         expect(request, isNotNull);
         expect(request!.prefs.positionMs, 10);
         expect(request.isSrtBookSource, isFalse);
@@ -130,7 +134,7 @@ void main() {
         await db.setPrefTyped('audiobook_pos_$bookKey', 10);
         await db.setPrefTyped('audiobook_pos_${book.uid}', 20);
         final AudiobookSessionStartRequest? request =
-            await AudiobookSessionLauncher(db).resolve(bookKey);
+            (await AudiobookSessionLauncher(db).resolve(bookKey)).readyRequest;
         expect(request, isNotNull);
         expect(request!.prefs.positionMs, 20);
         expect(request.isSrtBookSource, isTrue);

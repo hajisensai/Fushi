@@ -296,7 +296,10 @@ class AudiobookRepository {
     }
     await AudiobookStorage.deletePersistDir(bookKey);
     if (before == null) return const LocalFileDeleteReport();
-    return deleteAudiobookLocalFiles(before.audioPaths);
+    return deleteAudiobookLocalFiles(
+      before.audioPaths,
+      audioRoot: before.audioRoot,
+    );
   }
 
   // ── playback position (preferences) ────────────────────────────

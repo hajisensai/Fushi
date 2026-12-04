@@ -306,15 +306,25 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
     final AudiobookSessionLauncher launcher = appModel
         .newAudiobookSessionLauncher();
-    final AudiobookSessionStartRequest? req = await launcher.resolve(bookKey);
-    if (req != null) {
-      // 若进程级会话已持有本书控制器（退书后台听书后重进 / 同书重开），直接复用
-      // （session.book.bookKey 对 EPUB 是 bookKey、对 SRT 是 uid，与 req.info.bookKey 同源）。
-      if (session.isActive && session.book?.bookKey == req.info.bookKey) {
-        await _attachExistingSession(session);
-      } else {
-        await _startAndAttachSession(session, req);
-      }
+    final AudiobookLaunchResult launch = await launcher.resolve(bookKey);
+    _audiobookLaunchRefusal = null;
+    switch (launch) {
+      case AudiobookLaunchReady(:final AudiobookSessionStartRequest request):
+        // 若进程级会话已持有本书控制器（退书后台听书后重进 / 同书重开），直接复用
+        // （session.book.bookKey 对 EPUB 是 bookKey、对 SRT 是 uid，与
+        // request.info.bookKey 同源）。
+        if (session.isActive && session.book?.bookKey == request.info.bookKey) {
+          await _attachExistingSession(session);
+        } else {
+          await _startAndAttachSession(session, request);
+        }
+      case AudiobookLaunchNoAudio():
+        break;
+      case final AudiobookLaunchAudioIncomplete refusal:
+        // 登记的音频缺文件：不起会话（BUG-5842），但要说清楚缺的是哪个、怎么修——
+        // 以前这里静默，书打开了却不出声。
+        _audiobookLaunchRefusal = refusal;
+        if (mounted) showAudiobookAudioIncomplete(refusal);
     }
 
     await _primeAudioCuesForCurrentBook();

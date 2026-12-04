@@ -173,10 +173,9 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
     final bool streamsFromServer =
         binding != null &&
         !wantAudio &&
-        (await resolveAudiobookPlaybackFiles(
+        !(await resolveAudiobookPlaybackFiles(
           audioPaths: book.audioPaths,
-          audioRoot: book.audioRoot,
-        )).isEmpty;
+        )).hasLocalAudio;
     if (binding != null && streamsFromServer) {
       cues = splitCuesAcrossTracks(cues, <AudioTrackSpan>[
         for (final RemoteAudioTrack t in binding.tracks) t.span,
@@ -187,15 +186,13 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
       cues = await splitSingleTimelineCuesAcrossAudioFiles(
         cues: cues,
         subtitlePath: subtitlePath,
+        // 现有音频取登记的全部槽位（缺的文件占着下标、探不出时长就整组不切，
+        // BUG-5842）。
         audioPaths: wantAudio
             ? audioPaths
-            : <String>[
-                for (final File f in await resolveAudiobookPlaybackFiles(
-                  audioPaths: book.audioPaths,
-                  audioRoot: book.audioRoot,
-                ))
-                  f.path,
-              ],
+            : (await resolveAudiobookPlaybackFiles(
+                audioPaths: book.audioPaths,
+              )).paths,
       );
     }
     cueCount = cues.length;
@@ -272,7 +269,6 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
         ? 0
         : (await resolveAudiobookPlaybackFiles(
             audioPaths: book.audioPaths,
-            audioRoot: book.audioRoot,
           )).length;
     // 音频照旧走 `replaceAudio` 唯一写入路径（内部重新 findByUid，故排在字幕
     // 落库之后不会把刚写的 srtPath 覆盖回旧值）。
@@ -300,13 +296,9 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
             await splitSingleTimelineCuesAcrossAudioFiles(
               cues: parsed,
               subtitlePath: book.srtPath,
-              audioPaths: <String>[
-                for (final File f in await resolveAudiobookPlaybackFiles(
-                  audioPaths: updated.audioPaths,
-                  audioRoot: updated.audioRoot,
-                ))
-                  f.path,
-              ],
+              audioPaths: (await resolveAudiobookPlaybackFiles(
+                audioPaths: updated.audioPaths,
+              )).paths,
             );
         await repo.saveCues(uid: uid, cues: split);
       }

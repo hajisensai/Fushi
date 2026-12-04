@@ -855,16 +855,32 @@ enum _InitOutlet {
   srsWriteHost,
 }
 
-/// 书架长按「悬浮字幕」启动后台听书的结果（供 UI 决定提示）。
-enum BackgroundListenResult {
-  /// 已启动后台听书会话。
-  started,
+/// 书架长按「悬浮字幕」启动后台听书的结果（供 UI 决定提示）。每种结局一个类型，
+/// UI 按 `switch` 穷举——「音频缺文件」要带上缺的是哪个文件，不能混进「没有音频」。
+sealed class BackgroundListenResult {
+  const BackgroundListenResult();
+}
 
-  /// 该书没有可播放的有声书 / 字幕书（无记录或无音频文件）。
-  noAudio,
+/// 已启动后台听书会话。
+final class BackgroundListenStarted extends BackgroundListenResult {
+  const BackgroundListenStarted();
+}
 
-  /// 找到了音频但加载失败。
-  loadFailed,
+/// 该书没有可播放的有声书 / 字幕书（无记录或无音频文件）。
+final class BackgroundListenNoAudio extends BackgroundListenResult {
+  const BackgroundListenNoAudio();
+}
+
+/// 登记了本机音频但缺文件，不起会话（BUG-5842）；[refusal] 说缺的是哪几个。
+final class BackgroundListenAudioIncomplete extends BackgroundListenResult {
+  const BackgroundListenAudioIncomplete(this.refusal);
+
+  final AudiobookLaunchAudioIncomplete refusal;
+}
+
+/// 找到了音频但加载失败。
+final class BackgroundListenLoadFailed extends BackgroundListenResult {
+  const BackgroundListenLoadFailed();
 }
 
 /// [normalizeLookupTerm] 在查词前用 [lookupEdgePunctuationRegex]（`^[\p{P}\p{S}]+|[\p{P}\p{S}]+$`）
@@ -6129,6 +6145,19 @@ class AppModel
     // 上一个进程硬退出留下的 `running` 刮削 run 收成中断：本进程的刮削批次都在
     // initialise 之后才起，这里先于它们（F8：不再挂在开库的 beforeOpen 里）。
     await session.database.interruptStaleVideoSourceScrapeRuns();
+    // 只有 audioRoot 的旧目录模式有声书行：把目录里的音频清单落进文件列表，之后播放 /
+    // 同步 / 批量制卡只认存下来的顺序（幂等；要探目录，外接盘 / 网络盘可能慢，所以
+    // 不挡启动。书架体检 [SrtBookRepository.healPaths] 也会跑一次兜住没落成的行）。
+    unawaited(
+      materializeLegacyAudioRoots(session.database).then<void>(
+        (_) {},
+        onError: (Object e, StackTrace stack) => ErrorLogService.instance.log(
+          'AppModel.materializeLegacyAudioRoots',
+          e,
+          stack,
+        ),
+      ),
+    );
     _installMediaServerRouteFailover(session);
     // 服务器曲目的离线副本（v175）：进程内索引跟着表走，播放项据此换成本地文件。
     // 单例的表订阅绑的是这一代连接：本代关闭时撤掉，下一代重新 attach。
@@ -13337,9 +13366,14 @@ class AppModel
   ) async {
     await initialiseAudioHandler();
     final AudiobookSessionLauncher launcher = newAudiobookSessionLauncher();
-    final AudiobookSessionStartRequest? req = await launcher.resolve(bookKey);
-    if (req == null) {
-      return BackgroundListenResult.noAudio;
+    final AudiobookSessionStartRequest req;
+    switch (await launcher.resolve(bookKey)) {
+      case AudiobookLaunchReady(:final AudiobookSessionStartRequest request):
+        req = request;
+      case AudiobookLaunchNoAudio():
+        return const BackgroundListenNoAudio();
+      case final AudiobookLaunchAudioIncomplete refusal:
+        return BackgroundListenAudioIncomplete(refusal);
     }
     // 开启悬浮窗偏好，让 session.start 的 _startBackgroundSurfaces 自动拉起悬浮窗。
     if (!showFloatingLyric) {
@@ -13356,14 +13390,14 @@ class AppModel
         remote: req.remote,
         companion: req.companion,
       );
-      if (controller == null) return BackgroundListenResult.loadFailed;
+      if (controller == null) return const BackgroundListenLoadFailed();
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'AppModel.startBackgroundListening',
         e,
         stack,
       );
-      return BackgroundListenResult.loadFailed;
+      return const BackgroundListenLoadFailed();
     }
     // 无正在播则用该书开播（用户决策④：无正在播 → 用该书启动）。
     final controller = audiobookSession.controller;
@@ -13371,7 +13405,7 @@ class AppModel
       await controller.play();
     }
     notifyListeners();
-    return BackgroundListenResult.started;
+    return const BackgroundListenStarted();
   }
 
   /// 停止后台听书会话（迷你条 / 悬浮窗关闭 → 完全停止）。

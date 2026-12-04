@@ -7,6 +7,7 @@ import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/audiobook_launch.dart';
 import '../../helpers/memory_prefs.dart';
 
 /// BUG-3811（反馈 XDtB1kYT0C）：Windows 备份合并导入到 Android 后，EPUB 配对的
@@ -116,9 +117,9 @@ void main() {
       ], reason: 'audiobooks 行必须和配对 srt 行一起被修');
       expect(abRow.alignmentPath, srt.path);
 
-      final AudiobookSessionStartRequest? req = await AudiobookSessionLauncher(
+      final AudiobookSessionStartRequest? req = (await AudiobookSessionLauncher(
         db,
-      ).resolve(bookKey);
+      ).resolve(bookKey)).readyRequest;
       expect(req, isNotNull);
       expect(
         req!.isSrtBookSource,

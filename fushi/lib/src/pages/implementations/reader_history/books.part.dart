@@ -709,9 +709,26 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// 落库（EPUB 有声书配对行连同 `audiobooks` 行同一事务改写，进度不动）。
   /// 复用与导入一致的「引用原路径」语义（重选的桌面真实路径直接存）。
   Future<void> _relocateSrtBookAudio(SrtBook book) async {
-    final List<String> picked = await _pickSrtAudioFiles();
-    if (picked.isEmpty || !mounted) return;
+    final List<String> selected = await _pickSrtAudioFiles();
+    if (selected.isEmpty || !mounted) return;
     final SrtBookRepository repository = SrtBookRepository(appModel.database);
+    // 重新定位 = 同一批文件挪了位置：按文件名回到原来的下标（BUG-5843），给用户看
+    // 的就是要写下的那个顺序。
+    final List<String> picked = await repository.relocationOrder(
+      book.uid,
+      selected,
+    );
+    if (!mounted) return;
+    // 选完即写库：多个文件时先让用户看一眼字幕会按什么顺序对应它们。
+    final bool orderConfirmed = await confirmAudiobookFileOrder(
+      context: context,
+      paths: picked,
+      title: t.audiobook_relocate_order_title,
+      message: t.audiobook_relocate_order_message,
+      confirmLabel: t.audiobook_relocate,
+      icon: FushiIcons.audiobook,
+    );
+    if (!orderConfirmed || !mounted) return;
     SrtBookRelocateResult result = await repository.relocateAudioPaths(
       book.uid,
       picked,
@@ -738,9 +755,10 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       );
       if (!mounted) return;
     }
+    final List<String> written;
     switch (result) {
-      case SrtBookRelocated():
-        break;
+      case SrtBookRelocated(:final List<String> audioPaths):
+        written = audioPaths;
       case SrtBookRelocateCountChanged():
         // 已带 allowCountChange 重来，不会再回这个结果。
         return;
@@ -768,7 +786,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       case SrtBookRelocateNotFound():
         return;
     }
-    book.audioPaths = picked;
+    book.audioPaths = written;
     book.audioRoot = null;
     if (mounted) {
       _refreshSrtBooks();
@@ -1323,7 +1341,12 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
           db,
         ).findByUid(key.substring(4));
         if (book == null) continue;
-        if (await resolveAudiobookHasLocalFiles(book.audioPaths)) return true;
+        if (await resolveAudiobookHasLocalFiles(
+          book.audioPaths,
+          audioRoot: book.audioRoot,
+        )) {
+          return true;
+        }
         if (book.bookKey.isNotEmpty &&
             await ReaderFushiSource.instance.hasLocalFiles(
               db: db,
@@ -1652,7 +1675,10 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
 
   Future<void> _confirmDeleteSrtBook(SrtBook book) async {
     final bool hasLocalFiles =
-        await resolveAudiobookHasLocalFiles(book.audioPaths) ||
+        await resolveAudiobookHasLocalFiles(
+          book.audioPaths,
+          audioRoot: book.audioRoot,
+        ) ||
         (book.bookKey.isNotEmpty &&
             await ReaderFushiSource.instance.hasLocalFiles(
               db: appModel.database,
@@ -1752,20 +1778,22 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         .startBackgroundListening(bookKey);
     if (!mounted) return;
     switch (result) {
-      case BackgroundListenResult.started:
+      case BackgroundListenStarted():
         break;
-      case BackgroundListenResult.noAudio:
+      case BackgroundListenNoAudio():
         FushiToast.show(
           msg: t.floating_lyric_no_audio,
           severity: ToastSeverity.error,
         );
-        break;
-      case BackgroundListenResult.loadFailed:
+      case BackgroundListenAudioIncomplete(
+        :final AudiobookLaunchAudioIncomplete refusal,
+      ):
+        showAudiobookAudioIncomplete(refusal);
+      case BackgroundListenLoadFailed():
         FushiToast.show(
           msg: t.audiobook_load_error,
           severity: ToastSeverity.error,
         );
-        break;
     }
     _rebuild(() {});
   }
@@ -2031,8 +2059,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       appModel: appModel,
       allowedExtensions: audioExtensions,
     );
-    paths.sort(compareAudioFilePath);
-    return paths;
+    return orderAudiobookFiles(paths);
   }
 
   Future<void> _openAudiobookImport(MediaItem item, String bookKey) async {

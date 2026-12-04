@@ -15,13 +15,16 @@ import 'package:fushi_engine/foundation/pref_store.dart';
 ///   （重新定位、重新导入）旧的关闭自然失效，新的断链会重新提示，不需要任何
 ///   清理时机。
 /// - **转成纯字幕书**（[convertToSubtitleOnly] / [restoreAudio]）：清空行上的
-///   `audio_paths_json`，书按普通字幕书出卡、打开不再起有声书会话；原路径先存进
-///   本机偏好，菜单里「恢复音频」原样写回。
+///   `audio_paths_json` 与 `audio_root`，书按普通字幕书出卡、打开不再起有声书会话；
+///   两列原值先存进本机偏好，菜单里「恢复音频」原样写回（两边对称：旧目录模式行
+///   的 `audio_root` 标记跟着回来，否则启动修复会按目录把列表填回去、删除也会把
+///   目录扫描出来的文件当成这本书的原件）。
 ///
 /// 两个偏好键都只属于这台设备（值是本机文件路径 / 「dismissed」词元），
 /// `PortableSettingsPolicy` 按词元 `paths` / `dismissed` 判为不可移植，不会跟设置同步走。
 ///
-/// 只对 files 模式（`audioPaths`）生效，与断链判定同一口径；目录模式不在范围内。
+/// 判定只看登记的文件列表（`audioPaths`），与断链判定同一口径；旧目录模式行在启动
+/// 修复落表后同样有这张表。
 class SrtBookMissingAudio {
   SrtBookMissingAudio({
     required PrefStore prefs,
@@ -39,7 +42,8 @@ class SrtBookMissingAudio {
   static String dismissedPrefKey(String uid) =>
       'srt_book_audio_missing_dismissed_$uid';
 
-  /// 转成纯字幕书时暂存的原音频路径；值 = 路径 JSON，空串 = 没有暂存。
+  /// 转成纯字幕书时暂存的原音频登记；值 = `{"audioPaths": [...], "audioRoot": ...}`
+  /// （旧版只存路径数组，照样能读），空串 = 没有暂存。
   static String detachedPathsPrefKey(String uid) =>
       'srt_book_detached_audio_paths_$uid';
 
@@ -74,7 +78,11 @@ class SrtBookMissingAudio {
 
   /// 转成纯字幕书时暂存的原路径；没有暂存、或行上又有了音频（重新导入 / 重新定位）
   /// 时返回 null——此时「恢复音频」没有意义，不给。
-  List<String>? detachedAudioPaths(SrtBook book) {
+  List<String>? detachedAudioPaths(SrtBook book) =>
+      _detachedAudio(book)?.audioPaths;
+
+  /// 暂存的原音频登记（两列）；条件同 [detachedAudioPaths]。
+  ({List<String> audioPaths, String? audioRoot})? _detachedAudio(SrtBook book) {
     final List<String>? current = book.audioPaths;
     if (current != null && current.isNotEmpty) return null;
     final String? root = book.audioRoot;
@@ -82,10 +90,27 @@ class SrtBookMissingAudio {
     final Object? stored = _prefs.getPref(detachedPathsPrefKey(book.uid));
     if (stored is! String || stored.isEmpty) return null;
     final Object? decoded = jsonDecode(stored);
-    if (decoded is! List) return null;
-    final List<String> paths = decoded.whereType<String>().toList();
-    return paths.isEmpty ? null : paths;
+    final Object? rawPaths;
+    final Object? rawRoot;
+    if (decoded is Map) {
+      rawPaths = decoded[_detachedPathsField];
+      rawRoot = decoded[_detachedRootField];
+    } else {
+      // 旧版暂存值：只有路径数组。
+      rawPaths = decoded;
+      rawRoot = null;
+    }
+    if (rawPaths is! List) return null;
+    final List<String> paths = rawPaths.whereType<String>().toList();
+    if (paths.isEmpty) return null;
+    return (
+      audioPaths: paths,
+      audioRoot: rawRoot is String && rawRoot.isNotEmpty ? rawRoot : null,
+    );
   }
+
+  static const String _detachedPathsField = 'audioPaths';
+  static const String _detachedRootField = 'audioRoot';
 
   /// 不再提示当前这组断链路径。
   Future<void> dismiss(SrtBook book) async {
@@ -98,27 +123,40 @@ class SrtBookMissingAudio {
   Future<void> undismiss(SrtBook book) =>
       _prefs.setPref(dismissedPrefKey(book.uid), '');
 
-  /// 转成纯字幕书：先暂存原路径、再清行上的音频列（反过来一旦清完写暂存失败，
-  /// 原路径就再也找不回）。成功后 [book] 的内存副本同步清空，返回是否真写了行。
+  /// 转成纯字幕书：先暂存原登记（文件列表 + 目录标记）、再清行上的两列（反过来
+  /// 一旦清完写暂存失败，原路径就再也找不回）。成功后 [book] 的内存副本同步清空，
+  /// 返回是否真写了行。
   Future<bool> convertToSubtitleOnly(SrtBook book) async {
     if (!canConvertToSubtitleOnly(book)) return false;
-    final List<String> paths = List<String>.of(book.audioPaths!);
-    await _prefs.setPref(detachedPathsPrefKey(book.uid), jsonEncode(paths));
-    final bool written = await _repository.clearAudioPaths(book.uid);
-    if (written) book.audioPaths = null;
+    final String? root = book.audioRoot;
+    await _prefs.setPref(
+      detachedPathsPrefKey(book.uid),
+      jsonEncode(<String, Object>{
+        _detachedPathsField: List<String>.of(book.audioPaths!),
+        if (root != null && root.isNotEmpty) _detachedRootField: root,
+      }),
+    );
+    final bool written = await _repository.clearAudio(book.uid);
+    if (written) {
+      book.audioPaths = null;
+      book.audioRoot = null;
+    }
     return written;
   }
 
-  /// 撤销 [convertToSubtitleOnly]：把暂存的原路径写回行上，再清暂存。
+  /// 撤销 [convertToSubtitleOnly]：把暂存的两列原样写回行上，再清暂存。
   Future<bool> restoreAudio(SrtBook book) async {
-    final List<String>? paths = detachedAudioPaths(book);
-    if (paths == null) return false;
-    final bool written = await _repository.patchByUid(
+    final ({List<String> audioPaths, String? audioRoot})? detached =
+        _detachedAudio(book);
+    if (detached == null) return false;
+    final bool written = await _repository.restoreAudio(
       book.uid,
-      audioPaths: paths,
+      audioPaths: detached.audioPaths,
+      audioRoot: detached.audioRoot,
     );
     if (!written) return false;
-    book.audioPaths = paths;
+    book.audioPaths = detached.audioPaths;
+    book.audioRoot = detached.audioRoot;
     await _prefs.setPref(detachedPathsPrefKey(book.uid), '');
     return true;
   }

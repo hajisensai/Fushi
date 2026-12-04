@@ -1236,12 +1236,18 @@ class ReaderFushiSource extends ReaderMediaSource {
         if (deleteLocalFiles) {
           if (audiobookBefore != null) {
             localFileReport = localFileReport.merge(
-              await deleteAudiobookLocalFiles(audiobookBefore.audioPaths),
+              await deleteAudiobookLocalFiles(
+                audiobookBefore.audioPaths,
+                audioRoot: audiobookBefore.audioRoot,
+              ),
             );
           }
           if (srt != null) {
             localFileReport = localFileReport.merge(
-              await deleteAudiobookLocalFiles(srt.audioPaths),
+              await deleteAudiobookLocalFiles(
+                srt.audioPaths,
+                audioRoot: srt.audioRoot,
+              ),
             );
           }
           for (final LocalFileDeleteFailure failure
@@ -1481,11 +1487,19 @@ class ReaderFushiSource extends ReaderMediaSource {
   }) async {
     if (bookKey.isEmpty) return false;
     final Audiobook? ab = await AudiobookRepository(db).findByBookKey(bookKey);
-    if (ab != null && await resolveAudiobookHasLocalFiles(ab.audioPaths)) {
+    if (ab != null &&
+        await resolveAudiobookHasLocalFiles(
+          ab.audioPaths,
+          audioRoot: ab.audioRoot,
+        )) {
       return true;
     }
     final SrtBook? srt = await SrtBookRepository(db).findByBookKey(bookKey);
-    return srt != null && await resolveAudiobookHasLocalFiles(srt.audioPaths);
+    return srt != null &&
+        await resolveAudiobookHasLocalFiles(
+          srt.audioPaths,
+          audioRoot: srt.audioRoot,
+        );
   }
 
   // ── Settings (same keys as ReaderTtuSource for seamless migration) ──

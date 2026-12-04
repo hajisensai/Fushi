@@ -646,29 +646,24 @@ Future<String> exportTtsAudiobookM4b({
 Future<FfmpegRunResult> _query(FfmpegBackend backend, List<String> args) =>
     backend.runQuery(args, const Duration(seconds: 30));
 
-/// 登记的音频路径必须全部还在（少一个文件，`audioFileIndex` 就全错位）；旧的
-/// 目录模式按播放同一口径枚举。
+/// 登记的音频文件必须全部还在（少一个文件，`audioFileIndex` 就全错位，导出的
+/// 章节会挂在别的文件上，BUG-5842）；与播放同一口径，只认存下来的文件列表。
 Future<List<String>> _audioFiles(Audiobook audiobook) async {
-  final List<String>? paths = audiobook.audioPaths;
-  if (paths != null && paths.isNotEmpty) {
-    for (final String path in paths) {
-      if (!await File(path).exists()) {
-        throw AudiobookExportFailure(
-          'export_failed',
-          'audio file missing: ${p.basename(path)}',
-        );
-      }
-    }
-    return List<String>.of(paths);
-  }
-  final List<File> files = await resolveAudiobookPlaybackFiles(
-    audioPaths: paths,
-    audioRoot: audiobook.audioRoot,
+  final AudiobookPlaybackFiles files = await resolveAudiobookPlaybackFiles(
+    audioPaths: audiobook.audioPaths,
   );
   if (files.isEmpty) {
     throw const AudiobookExportFailure('export_failed', 'no audio files');
   }
-  return <String>[for (final File f in files) f.path];
+  final List<File>? complete = files.completeFiles;
+  if (complete == null) {
+    throw AudiobookExportFailure(
+      'export_failed',
+      'audio file missing: '
+          '${p.basename(files.slots[files.missingIndices.first].path)}',
+    );
+  }
+  return <String>[for (final File f in complete) f.path];
 }
 
 /// 选 M4B 封面：书库封面图优先（[libraryCover]，已过 [_usableCover] 与 image2

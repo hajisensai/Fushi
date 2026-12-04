@@ -13,12 +13,15 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart'
     show kMangaAlignmentFormat;
+import 'package:path/path.dart' as p;
 
 /// 从 bookKey 解析出启动 [AudiobookSession] 所需的全部材料（音频文件 / 初值 / persist
 /// 回调 / 书元数据），供 reader 页与书架长按入口共用，消除「解析音频文件 + 装 persist」
 /// 这套逻辑在两处重复。
 ///
-/// 返回 null = 该书没有可播放的有声书 / 字幕书（无记录或无音频文件），调用方据此提示。
+/// 结果是 [AudiobookLaunchResult]：起不了会话时说清楚为什么——没有有声书
+/// （[AudiobookLaunchNoAudio]），还是登记的音频文件缺了（[AudiobookLaunchAudioIncomplete]，
+/// 带缺的是哪几个文件，BUG-5842 之后这类书不起会话，调用方必须告诉用户）。
 class AudiobookSessionLauncher {
   AudiobookSessionLauncher(this._db, {this.remoteResolver});
 
@@ -32,36 +35,60 @@ class AudiobookSessionLauncher {
 
   /// 解析一本书的会话启动材料。优先 Audiobook 记录，回退 SrtBook（与 reader
   /// `_resolveAudioSlot` 同序）。
-  Future<AudiobookSessionStartRequest?> resolve(String bookKey) async {
-    final _SessionSource? source = await _pickSource(bookKey);
-    if (source == null) return null;
-    final SrtBook? srtBook = source.srtBook;
-    if (srtBook != null) {
-      return _resolveSrtBook(
-        srtBook,
-        source.audiobook,
-        source.audioFiles,
-        bookKey,
-        remote: source.remote,
-      );
+  Future<AudiobookLaunchResult> resolve(String bookKey) async {
+    final _SourcePick pick = await _pickSource(bookKey);
+    final _SessionSource source;
+    switch (pick) {
+      case _SourceNone():
+        return const AudiobookLaunchNoAudio();
+      case _SourceIncomplete(:final AudiobookLaunchAudioIncomplete refusal):
+        return refusal;
+      case final _SessionSource picked:
+        source = picked;
     }
-    return _resolveAudiobook(source.audiobook, source.audioFiles, bookKey);
+    final SrtBook? srtBook = source.srtBook;
+    final AudiobookSessionStartRequest? request = srtBook != null
+        ? await _resolveSrtBook(
+            srtBook,
+            source.audiobook,
+            source.audioFiles,
+            bookKey,
+            remote: source.remote,
+          )
+        : await _resolveAudiobook(source.audiobook, source.audioFiles, bookKey);
+    return request == null
+        ? const AudiobookLaunchNoAudio()
+        : AudiobookLaunchReady(request);
   }
 
-  /// 会话来源的唯一裁决点：Audiobook 行（有可播放音频）优先，否则 SrtBook 行（有可
-  /// 播放音频），都没有 = 无有声书。
-  Future<_SessionSource?> _pickSource(String bookKey) async {
+  /// 会话来源的唯一裁决点：Audiobook 行（有本机音频）优先，否则 SrtBook 行（有本机
+  /// 音频，或远端流式绑定），都没有 = 无有声书。本机音频登记了但缺文件 = 不起会话，
+  /// 带上缺的是哪几个。
+  Future<_SourcePick> _pickSource(String bookKey) async {
     // 行 → 模型只走仓库的那一份映射（gap-novelmisc-7：这里曾各抄一份、漏了
     // importedAt / language / 健康度等列）。
     final Audiobook? audiobook = await AudiobookRepository(
       _db,
     ).findByBookKey(bookKey);
+    final SrtBookRepository srtRepo = SrtBookRepository(_db);
+    // Audiobook 行登记了文件、但一个都不在盘上：先看字幕书行（可能已换过新音频，
+    // 见 heal），那边也起不了会话时，这本书的结论是「音频文件全丢了」而不是
+    // 「没有有声书」。
+    AudiobookPlaybackFiles? audiobookAllMissing;
     if (audiobook != null) {
-      final List<File> audioFiles = await _resolveAudioFiles(
+      final AudiobookPlaybackFiles files = await resolveAudiobookPlaybackFiles(
         audioPaths: audiobook.audioPaths,
-        audioRoot: audiobook.audioRoot,
       );
-      if (audioFiles.isNotEmpty) {
+      if (!files.isEmpty && !files.hasLocalAudio) audiobookAllMissing = files;
+      if (files.hasLocalAudio) {
+        final List<File>? audioFiles = files.completeFiles;
+        if (audioFiles == null) {
+          return _incomplete(
+            files,
+            bookKey,
+            relocatable: _relocatable(await srtRepo.findByBookKey(bookKey)),
+          );
+        }
         return _SessionSource(
           audiobook: audiobook,
           audioFiles: audioFiles,
@@ -69,19 +96,36 @@ class AudiobookSessionLauncher {
         );
       }
     }
-    final SrtBook? srtBook = await SrtBookRepository(
-      _db,
-    ).findByBookKey(bookKey);
-    if (srtBook == null) return null;
-    final List<File> audioFiles = await _resolveAudioFiles(
+    final SrtBook? srtBook = await srtRepo.findByBookKey(bookKey);
+    if (srtBook == null) {
+      return audiobookAllMissing == null
+          ? const _SourceNone()
+          : _incomplete(audiobookAllMissing, bookKey, relocatable: false);
+    }
+    final AudiobookPlaybackFiles files = await resolveAudiobookPlaybackFiles(
       audioPaths: srtBook.audioPaths,
-      audioRoot: srtBook.audioRoot,
     );
-    if (audioFiles.isEmpty) {
+    if (!files.hasLocalAudio) {
       // 本机没有音频：看是不是绑在服务器上的流式书（本机有音频的书永远走上面的老路，
       // 远端绑定只在「没有本机音频」时才起作用）。
       final AudiobookRemotePlayback? remote = await _resolveRemote(srtBook.uid);
-      if (remote == null) return null;
+      if (remote == null) {
+        // 登记了文件但全丢了：与缺一部分同一个结论，告诉用户缺的是哪些。
+        if (!files.isEmpty) {
+          return _incomplete(
+            files,
+            srtBook.uid,
+            relocatable: _relocatable(srtBook),
+          );
+        }
+        return audiobookAllMissing == null
+            ? const _SourceNone()
+            : _incomplete(
+                audiobookAllMissing,
+                bookKey,
+                relocatable: _relocatable(srtBook),
+              );
+      }
       return _SessionSource(
         audiobook: Audiobook()
           ..bookKey = srtBook.uid
@@ -91,6 +135,14 @@ class AudiobookSessionLauncher {
         positionKey: srtBook.uid,
         srtBook: srtBook,
         remote: remote,
+      );
+    }
+    final List<File>? audioFiles = files.completeFiles;
+    if (audioFiles == null) {
+      return _incomplete(
+        files,
+        srtBook.uid,
+        relocatable: _relocatable(srtBook),
       );
     }
     return _SessionSource(
@@ -261,25 +313,114 @@ class AudiobookSessionLauncher {
     );
   }
 
-  /// 播放装载的文件解析在 fushi_audio 的 [resolveAudiobookPlaybackFiles]。
-  ///
-  /// 注意它**不是**删除判据：`audioPaths` 为空时这里会枚举 `audioRoot` 整个目录，
-  /// 多认一个文件顶多多一条轨；删除走 `audiobook_local_files.dart`，只认显式登记
-  /// 的路径。
-  Future<List<File>> _resolveAudioFiles({
-    required List<String>? audioPaths,
-    required String? audioRoot,
-  }) => resolveAudiobookPlaybackFiles(
-    audioPaths: audioPaths,
-    audioRoot: audioRoot,
-  );
+  /// 本机音频登记了、但缺了文件：不起会话（BUG-5842：缺的文件不能从列表里抽掉——
+  /// `AudioCue.audioFileIndex` 是位置下标，抽掉一个后面每个文件都挪到前一个下标上，
+  /// cue 播到别的文件上），把缺的是哪几个交给调用方告诉用户。
+  _SourceIncomplete _incomplete(
+    AudiobookPlaybackFiles files,
+    String key, {
+    required bool relocatable,
+  }) {
+    fushiDebugPrint(
+      '[AudiobookSessionLauncher] $key: audio files missing at '
+      '${files.missingIndices} of ${files.length}, not starting a session',
+    );
+    return _SourceIncomplete(
+      AudiobookLaunchAudioIncomplete(
+        missing: <AudiobookMissingFile>[
+          for (final int i in files.missingIndices)
+            AudiobookMissingFile(index: i, path: files.slots[i].path),
+        ],
+        total: files.length,
+        relocatableFromShelf: relocatable,
+      ),
+    );
+  }
+
+  /// 书架卡菜单的「音频文件丢失 · 重新定位文件」给不给，与书架同一判据
+  /// （`SrtBookMissingAudio.hasMissingAudio`：字幕书行登记的文件里有断链）。
+  static bool _relocatable(SrtBook? srtBook) {
+    final List<String>? paths = srtBook?.audioPaths;
+    return paths != null &&
+        paths.isNotEmpty &&
+        AudiobookStorage.hasMissingPaths(paths);
+  }
+}
+
+/// [AudiobookSessionLauncher.resolve] 的结果。起不了会话的每种原因各是一个类型，
+/// 调用方按 `switch` 穷举处理——「登记的音频缺文件」不能再和「没有有声书」混成一个
+/// null（以前阅读器开书时这类书静默不出声，用户不知道为什么）。
+sealed class AudiobookLaunchResult {
+  const AudiobookLaunchResult();
+}
+
+/// 可以起会话。
+final class AudiobookLaunchReady extends AudiobookLaunchResult {
+  const AudiobookLaunchReady(this.request);
+
+  final AudiobookSessionStartRequest request;
+}
+
+/// 这本书没有可播放的有声书 / 字幕书音频（无记录、没登记本机音频且无远端绑定，或
+/// 漫画有声清单读不出来）。
+final class AudiobookLaunchNoAudio extends AudiobookLaunchResult {
+  const AudiobookLaunchNoAudio();
+}
+
+/// 本机登记了音频，但缺了 [missing] 这几个文件（共 [total] 个，可能全缺），不起会话。
+///
+/// [relocatableFromShelf]：书架卡菜单上有「音频文件丢失 · 重新定位文件」（字幕书行
+/// 登记的文件断链）；否则只能重新导入音频。
+final class AudiobookLaunchAudioIncomplete extends AudiobookLaunchResult {
+  const AudiobookLaunchAudioIncomplete({
+    required this.missing,
+    required this.total,
+    required this.relocatableFromShelf,
+  });
+
+  /// 缺的文件，按下标升序，至少一个。
+  final List<AudiobookMissingFile> missing;
+
+  /// 登记的文件总数（含缺的）。
+  final int total;
+
+  final bool relocatableFromShelf;
+}
+
+/// 播放顺序里缺的一个文件：[index] 是 0 起的下标（= `AudioCue.audioFileIndex`），
+/// [path] 是登记的路径。
+final class AudiobookMissingFile {
+  const AudiobookMissingFile({required this.index, required this.path});
+
+  final int index;
+  final String path;
+
+  /// 给人看的序号（1 起）。
+  int get position => index + 1;
+
+  /// 给人看的文件名（不含目录）。
+  String get fileName => p.basename(path);
+}
+
+sealed class _SourcePick {
+  const _SourcePick();
+}
+
+final class _SourceNone extends _SourcePick {
+  const _SourceNone();
+}
+
+final class _SourceIncomplete extends _SourcePick {
+  const _SourceIncomplete(this.refusal);
+
+  final AudiobookLaunchAudioIncomplete refusal;
 }
 
 /// 一本书的会话启动材料聚合。
 /// [AudiobookSessionLauncher._pickSource] 的裁决结果：要播的 [audiobook]（SrtBook 来源
 /// 时是 uid 身份的合成对象）、已确认存在的 [audioFiles]、持久化位置用的
 /// [positionKey]；[srtBook] 非空 = 来源是 SrtBook 行。
-class _SessionSource {
+final class _SessionSource extends _SourcePick {
   const _SessionSource({
     required this.audiobook,
     required this.audioFiles,

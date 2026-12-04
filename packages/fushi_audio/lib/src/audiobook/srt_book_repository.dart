@@ -4,11 +4,13 @@ import 'dart:isolate';
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'audio_file_sort.dart';
 import 'audiobook_model.dart';
 import 'audiobook_path_relocator.dart';
 import 'audiobook_position_rebase.dart';
 import 'audiobook_repository.dart';
 import 'audiobook_local_files.dart';
+import 'legacy_audio_root_repair.dart' show materializeLegacyAudioRoots;
 import 'srt_book_model.dart';
 import 'audiobook_storage.dart';
 import 'remote_audio_binding.dart';
@@ -36,9 +38,12 @@ sealed class SrtBookRelocateResult {
   const SrtBookRelocateResult();
 }
 
-/// 已改写（配对的 `audiobooks` 行一并改写）。
+/// 已改写（配对的 `audiobooks` 行一并改写）。[audioPaths] 是实际写下的顺序
+/// （[alignRelocatedAudioPaths]：按文件名留在原来的位置上）。
 final class SrtBookRelocated extends SrtBookRelocateResult {
-  const SrtBookRelocated();
+  const SrtBookRelocated({required this.audioPaths});
+
+  final List<String> audioPaths;
 }
 
 /// 新文件数与原登记不等（或一个都没选），一行未写。[expected] 是拒绝所依据的
@@ -127,6 +132,11 @@ class SrtBookRepository {
     bool Function(String path)? exists,
     List<String> Function(String root)? listEntries,
   }) async {
+    // 旧目录模式行先落表（幂等，没有这类行时只是一次全表读）：落成表的行与其它行
+    // 一样参加下面的断链判定，书架才看得到「这一格的文件丢了」。启动时也跑一次
+    // （见 [materializeLegacyAudioRoots] 的调用方），这里兜住启动时目录还不在
+    // （外接盘后插上）或数据根刚被下面修好的行。
+    final int legacyFilled = (await materializeLegacyAudioRoots(_db)).filled;
     final List<SrtBookRow> rows = await _db.getAllSrtBooks();
     final List<AudiobookRow> audiobookRows = await _db.getAllAudiobooks();
     final List<_PathRecord> records = <_PathRecord>[
@@ -149,7 +159,11 @@ class SrtBookRepository {
           audioPathsJson: r.audioPathsJson,
         ),
     ];
-    if (records.isEmpty) return const AudiobookPathHealth.healthy();
+    final AudiobookPathHealth nothingBroken = AudiobookPathHealth(
+      rowsChanged: legacyFilled,
+      missingAudioUids: const <String>{},
+    );
+    if (records.isEmpty) return nothingBroken;
 
     final Set<String> missing = await Isolate.run(
       () => _probeMissing(
@@ -158,7 +172,7 @@ class SrtBookRepository {
       ),
       debugName: 'audiobook-path-probe',
     );
-    if (missing.isEmpty) return const AudiobookPathHealth.healthy();
+    if (missing.isEmpty) return nothingBroken;
 
     final List<_PathRecord> broken = <_PathRecord>[
       for (final _PathRecord r in records)
@@ -227,7 +241,7 @@ class SrtBookRepository {
           r.key,
     };
     return AudiobookPathHealth(
-      rowsChanged: repairs.length,
+      rowsChanged: repairs.length + legacyFilled,
       missingAudioUids: missingAudioUids,
     );
   }
@@ -505,17 +519,46 @@ class SrtBookRepository {
     return true;
   }
 
-  /// 把一条字幕书的文件列表模式音频清空（`audio_paths_json` 置 NULL），其余列不动。
+  /// 把一条字幕书的音频登记整个摘掉（`audio_paths_json` 与 `audio_root` 都置 NULL），
+  /// 其余列不动。行不存在返回 false。
   ///
   /// 这是 [patchByUid] 文档里说的「真要把某列清空」的专门入口：音频断链的书转成纯
-  /// 字幕书（反馈 IHgBrvHizT）。目录模式的 `audio_root` 不在这里碰——断链判定只看
-  /// 文件列表。行不存在返回 false。
-  Future<bool> clearAudioPaths(String uid) async {
+  /// 字幕书（反馈 IHgBrvHizT）。`audio_root` 必须一起清：旧目录模式行的文件列表是
+  /// 启动修复按目录扫出来的（[materializeLegacyAudioRoots]），只清列表的话下次启动
+  /// 又按目录填回来，「转成纯字幕书」就被悄悄撤销了。撤销走 [restoreAudio]。
+  Future<bool> clearAudio(String uid) async {
     final int affected = await _db.patchSrtBook(
       uid,
-      const SrtBooksCompanion(audioPathsJson: Value<String?>(null)),
+      const SrtBooksCompanion(
+        audioPathsJson: Value<String?>(null),
+        audioRoot: Value<String?>(null),
+      ),
     );
     return affected > 0;
+  }
+
+  /// [clearAudio] 的撤销：把摘掉前的 [audioPaths] 与 [audioRoot] **原样**写回（目录
+  /// 模式行的 `audio_root` 标记跟着回来，删除本地文件仍然一个不删）。与 [patchByUid]
+  /// 不同，这里不把 `audio_root` 清成文件列表模式——这不是换音频。行不存在返回 false。
+  Future<bool> restoreAudio(
+    String uid, {
+    required List<String> audioPaths,
+    required String? audioRoot,
+  }) async {
+    final int affected = await _db.patchSrtBook(
+      uid,
+      SrtBooksCompanion(
+        audioPathsJson: Value<String?>(jsonEncode(audioPaths)),
+        audioRoot: Value<String?>(audioRoot),
+      ),
+    );
+    if (affected == 0) return false;
+    // 与 [patchByUid] 同一纪律：被写回音频的行是活的，不该留删除墓碑。
+    await _db.clearSyncDeletionTombstone(
+      SyncTombstoneKind.srtbook.dbValue,
+      uid,
+    );
+    return true;
   }
 
   /// 书架「重新定位文件」的唯一写入口：把一条字幕书登记的音频文件**原样换到新位置**
@@ -540,12 +583,18 @@ class SrtBookRepository {
   /// 没有第二份登记，数量变化可能是用户有意合并 / 拆分：数量不等且没带
   /// [allowCountChange] 时返回 [SrtBookRelocateCountChanged] 让 UI 先确认，确认后带
   /// `allowCountChange: true` 再写（选几个写几个）。原来一个都没登记的不问。
+  ///
+  /// 写下的顺序是 [alignRelocatedAudioPaths]（BUG-5843）：同名文件回到它原来的
+  /// 下标上，对不上名字的槽位才按名字顺序补——cue 的 `audioFileIndex` 与断点都按
+  /// 原来的位置算，重选时按名字重排会把自定义顺序的书整本打乱。界面先用
+  /// [relocationOrder] 拿同一个顺序给用户看。
   Future<SrtBookRelocateResult> relocateAudioPaths(
     String uid,
     List<String> newPaths, {
     bool allowCountChange = false,
   }) async {
     String bookKey = '';
+    List<String> written = const <String>[];
     final SrtBookRelocateResult result = await _db.transaction(() async {
       final SrtBookRow? row = await _db.getSrtBookByUid(uid);
       if (row == null) return const SrtBookRelocateNotFound();
@@ -554,16 +603,8 @@ class SrtBookRepository {
       if (newPaths.isEmpty) {
         return SrtBookRelocateCountMismatch(expected: srtOld.length);
       }
-      AudiobookRow? abRow;
+      final AudiobookRow? abRow = await _relocationAudiobookRow(row.bookKey);
       if (row.bookKey.isNotEmpty) {
-        final AudiobookRow? candidate = await _db.getAudiobookByBookKey(
-          row.bookKey,
-        );
-        if (candidate != null &&
-            (candidate.alignmentPath.isNotEmpty ||
-                candidate.alignmentFormat.isNotEmpty)) {
-          abRow = candidate;
-        }
         final List<String> abOld = abRow == null
             ? const <String>[]
             : _decodePaths(abRow.audioPathsJson);
@@ -584,7 +625,12 @@ class SrtBookRepository {
           srtOld.length != newPaths.length) {
         return SrtBookRelocateCountChanged(expected: srtOld.length);
       }
-      final String json = jsonEncode(newPaths);
+      final List<String> ordered = alignRelocatedAudioPaths(
+        registered: _relocationRegistered(srtOld: srtOld, audiobook: abRow),
+        picked: newPaths,
+      );
+      written = ordered;
+      final String json = jsonEncode(ordered);
       await _db.patchSrtBook(
         uid,
         SrtBooksCompanion(
@@ -601,13 +647,51 @@ class SrtBookRepository {
           ),
         );
       }
-      return const SrtBookRelocated();
+      return SrtBookRelocated(audioPaths: ordered);
     });
     // 排在事务之外：要删脏行的持久目录，磁盘操作回滚不了（与 [replaceAudio] 同理）。
     if (result is SrtBookRelocated) {
-      await _healDirtyAudiobookRow(bookKey: bookKey, keptAudio: newPaths);
+      await _healDirtyAudiobookRow(bookKey: bookKey, keptAudio: written);
     }
     return result;
+  }
+
+  /// [relocateAudioPaths] 会按什么顺序写下 [picked]：同一份原登记、同一个
+  /// [alignRelocatedAudioPaths]，供界面在写库前把顺序给用户看。uid 不存在时按
+  /// 名字顺序。
+  Future<List<String>> relocationOrder(String uid, List<String> picked) async {
+    final SrtBookRow? row = await _db.getSrtBookByUid(uid);
+    if (row == null) return orderAudiobookFiles(picked);
+    return alignRelocatedAudioPaths(
+      registered: _relocationRegistered(
+        srtOld: _decodePaths(row.audioPathsJson),
+        audiobook: await _relocationAudiobookRow(row.bookKey),
+      ),
+      picked: picked,
+    );
+  }
+
+  /// 重新定位要一并改写的配对 `audiobooks` 行：只认带对齐字幕的那一行（没有对齐的
+  /// 是旧版 audioOnly 脏行，见 [relocateAudioPaths]）。
+  Future<AudiobookRow?> _relocationAudiobookRow(String bookKey) async {
+    if (bookKey.isEmpty) return null;
+    final AudiobookRow? candidate = await _db.getAudiobookByBookKey(bookKey);
+    if (candidate == null) return null;
+    return candidate.alignmentPath.isNotEmpty ||
+            candidate.alignmentFormat.isNotEmpty
+        ? candidate
+        : null;
+  }
+
+  /// 重新定位时保位置所依据的原登记：配对行优先（会话启动器先读它），否则字幕书行。
+  static List<String> _relocationRegistered({
+    required List<String> srtOld,
+    required AudiobookRow? audiobook,
+  }) {
+    final List<String> abOld = audiobook == null
+        ? const <String>[]
+        : _decodePaths(audiobook.audioPathsJson);
+    return abOld.isNotEmpty ? abOld : srtOld;
   }
 
   static List<String> _decodePaths(String? json) {
@@ -672,6 +756,7 @@ class SrtBookRepository {
       deleted: deleted,
       localFiles: await deleteAudiobookLocalFiles(
         _decodeAudioPaths(before.audioPathsJson),
+        audioRoot: before.audioRoot,
       ),
     );
   }
@@ -771,7 +856,7 @@ class AudiobookPathHealth {
     : rowsChanged = 0,
       missingAudioUids = const <String>{};
 
-  /// 真改写了的行数（`srt_books` 与 `audiobooks` 合计）。
+  /// 真改写了的行数（`srt_books` 与 `audiobooks` 合计，含旧目录模式行落表）。
   final int rowsChanged;
 
   /// 自愈之后 files 模式音频（`audioPaths`）仍有断链的字幕书 uid——书架卡的

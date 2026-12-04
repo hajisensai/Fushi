@@ -1888,6 +1888,45 @@ mixin _FushiDbContentMisc
     ),
   );
 
+  /// 旧「目录模式」有声书行（只有 `audio_root`、没有文件列表）补写文件列表
+  /// （`legacy_audio_root_repair.dart`）。只在这一行**此刻仍是**那个目录、仍没有文件
+  /// 列表时才写：期间被导入 / 重新定位 / 转成纯字幕书改过的行不碰。`audio_root`
+  /// 不动——它留着当「这份列表来自目录扫描」的标记（删除本地文件据此一个不删）。
+  /// 返回是否真写了。
+  Future<bool> fillLegacyAudiobookAudioPaths(
+    String bookKey, {
+    required String audioRoot,
+    required String audioPathsJson,
+  }) async =>
+      await (update(audiobooks)..where(
+            (t) =>
+                t.bookKey.equals(bookKey) &
+                t.audioRoot.equals(audioRoot) &
+                _noAudioPathsJson(t.audioPathsJson),
+          ))
+          .write(AudiobooksCompanion(audioPathsJson: Value(audioPathsJson))) >
+      0;
+
+  /// [fillLegacyAudiobookAudioPaths] 的 `srt_books` 版（键是 uid，理由同
+  /// [updateSrtBookPaths]）。
+  Future<bool> fillLegacySrtBookAudioPaths(
+    String uid, {
+    required String audioRoot,
+    required String audioPathsJson,
+  }) async =>
+      await (update(srtBooks)..where(
+            (t) =>
+                t.uid.equals(uid) &
+                t.audioRoot.equals(audioRoot) &
+                _noAudioPathsJson(t.audioPathsJson),
+          ))
+          .write(SrtBooksCompanion(audioPathsJson: Value(audioPathsJson))) >
+      0;
+
+  /// 「没有文件列表」在库里的三种写法：NULL、空串、空 JSON 数组。
+  static Expression<bool> _noAudioPathsJson(GeneratedColumn<String> column) =>
+      column.isNull() | column.equals('') | column.equals('[]');
+
   /// Deletes a book and all of its dependent rows in one transaction. When
   /// [tombstone] is true (a user-initiated shelf/library delete), a
   /// `book_tombstones` row is recorded so a later backup MERGE import never

@@ -33,9 +33,76 @@ String _baseName(String value) {
   return cut < 0 ? value : value.substring(cut + 1);
 }
 
+/// The play order the app gives a set of audio files it is about to take in
+/// (picked, dropped, found next to a book, expanded from a folder, handed over
+/// by a download): natural name order by [compareAudioFilePath].
+///
+/// This is the only place that turns an unordered selection into an order.
+/// Position `i` of the result becomes `AudioCue.audioFileIndex == i` once the
+/// list is stored, so every intake path and every "this is the order the files
+/// will play in" preview goes through here, never through its own `sort`.
+/// A list that is already stored on a book is authoritative and must NOT be
+/// passed back through this (it would silently re-order an existing book).
+///
+/// Returns a new growable list; [paths] is not modified.
+List<String> orderAudiobookFiles(Iterable<String> paths) =>
+    List<String>.of(paths)..sort(compareAudioFilePath);
+
+/// The order to store a relocated set of audio files in, for a book whose
+/// stored list is [registered] (BUG-5843).
+///
+/// Relocating means "the same files moved", so every file keeps its position:
+/// a picked file whose base name (case-insensitive) matches registered slot
+/// `i` goes to slot `i`. Same-named registered slots (for example `CD1/01.mp3`
+/// and `CD2/01.mp3`) take same-named picked files in [orderAudiobookFiles]
+/// order. Slots no picked file matches by name take the remaining picked files
+/// in name order. A stored list is never re-sorted by name, so a book whose
+/// order was not name order keeps it through a relocation.
+///
+/// When [registered] is empty or the counts differ there are no positions to
+/// keep and the result is [orderAudiobookFiles] of [picked]; callers refuse or
+/// ask before writing a different count.
+///
+/// Depends only on the set of [picked] paths, so running it on its own output
+/// returns the same list (a preview and the write agree).
+List<String> alignRelocatedAudioPaths({
+  required List<String> registered,
+  required List<String> picked,
+}) {
+  final List<String> byNameOrder = orderAudiobookFiles(picked);
+  if (registered.isEmpty || registered.length != picked.length) {
+    return byNameOrder;
+  }
+  final Map<String, List<String>> pickedByName = <String, List<String>>{};
+  for (final String path in byNameOrder) {
+    (pickedByName[_relocateKey(path)] ??= <String>[]).add(path);
+  }
+  final List<String?> slots = List<String?>.filled(registered.length, null);
+  final List<int> unmatched = <int>[];
+  for (int i = 0; i < registered.length; i++) {
+    final List<String>? sameName = pickedByName[_relocateKey(registered[i])];
+    if (sameName != null && sameName.isNotEmpty) {
+      slots[i] = sameName.removeAt(0);
+    } else {
+      unmatched.add(i);
+    }
+  }
+  final List<String> leftovers = orderAudiobookFiles(<String>[
+    for (final List<String> rest in pickedByName.values) ...rest,
+  ]);
+  for (int k = 0; k < unmatched.length; k++) {
+    slots[unmatched[k]] = leftovers[k];
+  }
+  return <String>[for (final String? path in slots) path!];
+}
+
+String _relocateKey(String path) => _baseName(path).toLowerCase();
+
 /// Natural-sort comparator for audiobook file paths. Compares by file name
 /// first (so directory prefixes from multi-select across folders don't reorder
 /// files), then falls back to the full path for ties.
+///
+/// Intake code orders files with [orderAudiobookFiles], not with this directly.
 int compareAudioFilePath(String a, String b) {
   final int byName = _compareNormalized(_baseName(a), _baseName(b));
   if (byName != 0) return byName;
