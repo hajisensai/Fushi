@@ -9,6 +9,10 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:fushi_compute/fushi_compute.dart'
     show
         foldWidthCodePoint,
@@ -132,7 +136,8 @@ void main() {
   // 按类收口：「全角 ASCII 平移」以前在 17 处各手写一份（有的连全角空格一起折、有的不折，
   // 有的只折数字：`unit - 0xFF10 + 0x30`），完整 NFKC 也曾整张表写进 Dart 源码。现在宽度折叠只在
   // fushi_compute 的 jp_codepoint_fold.dart，完整 NFKC 只在同包的 UnicodeNormalizer（Rust）。
-  // 判据按语义（见 [fullwidthShiftOperand]）：平移量 0xFEE0 出现在任何位置、全角 ASCII 区间
+  // 判据按语义（Dart 按语法树 [fullwidthShiftLinesInDart]，Rust 按行 [fullwidthShiftOperand]，
+  // 同一套四种写法）：平移量 0xFEE0 出现在任何位置、全角 ASCII 区间
   // （U+FF01..U+FF5E）的码点或全角字符字面量的码点当加减操作数、0xFF00 基址配 ±0x20 / 0x21，
   // 都是在手写这个平移；复合赋值、具名常量、换基址都逃不掉。
   test('Dart 源码里不再手写全角 ASCII 平移（对 U+FF01..U+FF5E / 0xFEE0 做加减）', () {
@@ -153,13 +158,10 @@ void main() {
         final String rel = f.path.replaceAll(r'\', '/').substring(3);
         if (rel == owner) continue;
         if (rel.endsWith('.g.dart')) continue;
-        final List<String> lines = maskComments(
+        for (final int line in fullwidthShiftLinesInDart(
           f.readAsStringSync(),
-        ).split('\n');
-        for (int i = 0; i < lines.length; i++) {
-          if (fullwidthShiftOperand(lines[i]) != null) {
-            offenders.add('$rel:${i + 1}');
-          }
+        )) {
+          offenders.add('$rel:$line');
         }
       }
     }
@@ -227,7 +229,61 @@ void main() {
     }
   });
 
-  test('平移判据认得各种写法、不误报区间比较', () {
+  test('Dart 平移判据按语法树认各种写法、不误报区间比较 / 注释 / 字符串', () {
+    bool shifts(String statements) => fullwidthShiftLinesInDart(
+      'void f(int c, int d, int code, int unit, int x, int mask, int hi) {\n'
+      '$statements\n}\n',
+    ).isNotEmpty;
+    // 平移量 0xFEE0（65248）：不管是不是加减操作数、是不是复合赋值 / 具名常量。
+    expect(shifts('c - 0xFEE0;'), isTrue);
+    expect(shifts('c + 0xfee0;'), isTrue);
+    expect(shifts('c -= 0xFEE0;'), isTrue);
+    expect(shifts('c += 65248;'), isTrue);
+    expect(shifts('const int k = 0xFEE0;'), isTrue);
+    expect(shifts('code - 65248;'), isTrue);
+    // 全角 ASCII 区间的码点当加减操作数（含复合赋值、一元负号）。
+    expect(shifts('unit - 0xFF10 + 0x30;'), isTrue);
+    expect(shifts('0xFF21 + (c - 0x41);'), isTrue);
+    expect(shifts('c -= 0xFF01;'), isTrue);
+    expect(shifts('x = -0xFF01;'), isTrue);
+    // 基址写法：0xFF00 配 ±0x20 / 0x21，同一条语句（换行拆开也算）。
+    expect(shifts('c - 0xFF00 + 0x20;'), isTrue);
+    expect(shifts('c + 0x21 - 0xff00;'), isTrue);
+    expect(shifts('c - 65280 + 32;'), isTrue);
+    expect(shifts('x = c -\n    0xFF00 +\n    0x20;'), isTrue);
+    // 拿全角字符字面量的码点当基址。
+    expect(shifts("c - '！'.codeUnitAt(0) + 0x21;"), isTrue);
+    expect(shifts('c - "Ａ".runes.first + 0x41;'), isTrue);
+    expect(shifts("'０'.codeUnitAt(0) + d;"), isTrue);
+    expect(shifts("c - 'Ａ'.codeUnits[0];"), isTrue);
+    // 数字分隔符（Dart 3.6+）。
+    expect(shifts('c - 0xFE_E0;'), isTrue);
+    expect(shifts('c += 65_248;'), isTrue);
+    expect(shifts('c - 0xFF_01 + 0x21;'), isTrue);
+    expect(shifts('c - 0xFF_00 + 0x2_0;'), isTrue);
+
+    expect(shifts('if (c >= 0xFF01 && c <= 0xFF5E) {}'), isFalse);
+    expect(shifts("if (c == '！'.codeUnitAt(0)) {}"), isFalse);
+    // 半角片假名区（U+FF61..）不是本类。
+    expect(shifts('c - 0xFF61 + 0x30A1;'), isFalse);
+    expect(shifts('x - 0x10;'), isFalse);
+    expect(shifts('mask & 0xFF00;'), isFalse);
+    expect(shifts('hi = c - 0xFF00;'), isFalse);
+    expect(shifts('mask & 0xFF_00;'), isFalse);
+    expect(shifts('x_65248 - 1;'), isFalse);
+    // 基址与 ±0x20 分属两条语句：不是同一次平移。
+    expect(shifts('hi = c - 0xFF00;\nx = d + 0x20;'), isFalse);
+    // 注释、字符串里的写法不是代码。
+    expect(shifts('// c - 0xFEE0;'), isFalse);
+    expect(shifts("final String s = 'c - 0xFEE0';"), isFalse);
+    // 行号指向命中的字面量。
+    expect(
+      fullwidthShiftLinesInDart('void f(int c) {\n  c++;\n  c -= 0xFEE0;\n}\n'),
+      <int>[3],
+    );
+  });
+
+  test('Rust 平移判据（按行）认得各种写法、不误报区间比较', () {
     // 平移量 0xFEE0（65248）：不管是不是加减操作数、是不是复合赋值 / 具名常量。
     expect(fullwidthShiftOperand('c - 0xFEE0'), isNotNull);
     expect(fullwidthShiftOperand('c + 0xfee0'), isNotNull);
@@ -309,7 +365,8 @@ int? _literalValue(String literal) {
       : int.tryParse(bare);
 }
 
-/// [line] 里手写「全角 ASCII ↔ 半角」平移时返回命中的片段，否则 null。认四种写法：
+/// [line]（一行 Rust 源码，注释已掩掉）里手写「全角 ASCII ↔ 半角」平移时返回命中的片段，
+/// 否则 null。Dart 源码走语法树（[fullwidthShiftLinesInDart]），这里只服务 Rust。认四种写法：
 /// - 平移量 0xFEE0（65248）出现在任何位置（这个常量没有别的正当用途：具名常量、复合赋值都算）；
 /// - 全角 ASCII 区间（U+FF01..U+FF5E）的码点当加减操作数（含 `-=` / `+=`）；
 /// - 基址写法：0xFF00（65280）当加减操作数，同一行再有 ±0x20 / ±0x21；
@@ -332,4 +389,132 @@ String? fullwidthShiftOperand(String line) {
   final RegExpMatch? charCode = _fullwidthCharCodeOperand.firstMatch(line);
   if (charCode != null) return charCode.group(0);
   return null;
+}
+
+/// [source]（一份 Dart 文件）里手写「全角 ASCII ↔ 半角」平移的位置（命中字面量所在行，
+/// 1 起），按语法树认与 [fullwidthShiftOperand] 同样的四种写法：
+/// - 整数字面量 0xFEE0（65248）出现在任何位置；
+/// - 全角 ASCII 区间（U+FF01..U+FF5E）的整数字面量当加减操作数（二元 `+` / `-`、复合赋值
+///   `+=` / `-=` 的右侧、一元负号）；
+/// - 基址写法：0xFF00（65280）当加减操作数，同一条语句 / 声明里再有 0x20 / 0x21 当加减
+///   操作数；
+/// - 全角字符字面量取码点（`'！'.codeUnitAt(0)`、`'Ａ'.runes.first`、`'Ａ'.codeUnits[0]`）
+///   当加减操作数。
+///
+/// 注释与字符串里的同样写法不是代码，不算；一次平移拆成几行写照样算。
+List<int> fullwidthShiftLinesInDart(String source) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final _FullwidthShiftVisitor v = _FullwidthShiftVisitor();
+  unit.accept(v);
+  final List<int> hits = <int>[
+    ...v.hits,
+    for (final MapEntry<AstNode, IntegerLiteral> e in v.bases.entries)
+      if (v.smallShifts.contains(e.key)) e.value.offset,
+  ]..sort();
+  return <int>[
+    for (final int offset in hits) unit.lineInfo.getLocation(offset).lineNumber,
+  ];
+}
+
+class _FullwidthShiftVisitor extends RecursiveAstVisitor<void> {
+  /// 直接命中的偏移。
+  final List<int> hits = <int>[];
+
+  /// 0xFF00 当加减操作数的语句 / 声明 → 那个字面量。
+  final Map<AstNode, IntegerLiteral> bases = <AstNode, IntegerLiteral>{};
+
+  /// 0x20 / 0x21 当加减操作数的语句 / 声明。
+  final Set<AstNode> smallShifts = <AstNode>{};
+
+  @override
+  void visitIntegerLiteral(IntegerLiteral node) {
+    final int? value = _literalValue(node.literal.lexeme);
+    if (value == 0xFEE0) {
+      hits.add(node.offset);
+    } else if (value != null && _isAdditiveOperand(node)) {
+      if (value >= 0xFF01 && value <= 0xFF5E) hits.add(node.offset);
+      final AstNode? scope = _statementOf(node);
+      if (scope != null && value == 0xFF00) {
+        bases.putIfAbsent(scope, () => node);
+      }
+      if (scope != null && (value == 0x20 || value == 0x21)) {
+        smallShifts.add(scope);
+      }
+    }
+    super.visitIntegerLiteral(node);
+  }
+
+  @override
+  void visitSimpleStringLiteral(SimpleStringLiteral node) {
+    final List<int> runes = node.value.runes.toList();
+    if (runes.length == 1 && runes.single >= 0xFF01 && runes.single <= 0xFF5E) {
+      final Expression? codePoint = _codePointOf(node);
+      if (codePoint != null && _isAdditiveOperand(codePoint)) {
+        hits.add(node.offset);
+      }
+    }
+    super.visitSimpleStringLiteral(node);
+  }
+
+  /// 以 [literal] 为接收者、经 `codeUnitAt(…)` / `codeUnits…` / `runes…` 取出码点的整个
+  /// 选择子链；不是这种取法返回 null。
+  static Expression? _codePointOf(SimpleStringLiteral literal) {
+    Expression current = literal;
+    bool takesCode = false;
+    while (true) {
+      final AstNode? parent = current.parent;
+      final String? member = switch (parent) {
+        MethodInvocation(
+          :final Expression? target,
+          :final SimpleIdentifier methodName,
+        )
+            when identical(target, current) =>
+          methodName.name,
+        PropertyAccess(
+          :final Expression? target,
+          :final SimpleIdentifier propertyName,
+        )
+            when identical(target, current) =>
+          propertyName.name,
+        IndexExpression(:final Expression? target)
+            when identical(target, current) =>
+          '[]',
+        _ => null,
+      };
+      if (member == null) break;
+      if (const <String>{'codeUnitAt', 'codeUnits', 'runes'}.contains(member)) {
+        takesCode = true;
+      }
+      current = parent! as Expression;
+    }
+    return takesCode ? current : null;
+  }
+
+  /// [e] 直接是加减的操作数：二元 `+` / `-` 的任一侧、`+=` / `-=` 的右侧、一元负号。
+  static bool _isAdditiveOperand(Expression e) {
+    final AstNode? parent = e.parent;
+    return switch (parent) {
+      BinaryExpression(:final Token operator) =>
+        operator.lexeme == '+' || operator.lexeme == '-',
+      AssignmentExpression(
+        :final Token operator,
+        :final Expression rightHandSide,
+      ) =>
+        identical(rightHandSide, e) &&
+            (operator.lexeme == '+=' || operator.lexeme == '-='),
+      PrefixExpression(:final Token operator) => operator.lexeme == '-',
+      _ => false,
+    };
+  }
+
+  /// [n] 所在的语句或声明（基址与 ±0x20 要在同一处才算一次平移）。
+  static AstNode? _statementOf(AstNode n) {
+    for (AstNode? p = n.parent; p != null; p = p.parent) {
+      if (p is Statement || p is Declaration) return p;
+    }
+    return null;
+  }
 }
