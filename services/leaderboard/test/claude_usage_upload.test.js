@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { aggregate, emptyCache, loadCache, saveCache } from '../../../tool/claude_usage_upload.mjs';
+import { CHECKPOINT_MS, aggregate, emptyCache, loadCache, saveCache } from '../../../tool/claude_usage_upload.mjs';
 
 // 上传端的增量扫描：每个会话日志只解析上次之后追加的完整行，结果必须与整份重扫一致。
 const NOW = Date.UTC(2026, 11, 4, 12);
@@ -99,5 +99,46 @@ describe('claude_usage_upload 增量扫描', () => {
     expect(loadCache(path)).toEqual(emptyCache());
     writeFileSync(path, JSON.stringify({ version: 0, files: {} }));
     expect(loadCache(path)).toEqual(emptyCache());
+  });
+
+  it('窄窗口建的缓存给宽窗口用：更早的日子不漏，与新缓存的宽窗口结果一致', () => {
+    const f = join(dir, 'p', 'a.jsonl');
+    writeFileSync(f, line(1, 5, { day: '2026-11-30' }) + line(2, 7, { day: '2026-12-02' }) + line(3, 11));
+    const cache = emptyCache();
+    expect(total(aggregate(dir, 2, NOW, cache))).toEqual({ requests: 2, output: 18 });
+    const wide = aggregate(dir, 5, NOW, cache);
+    expect(wide).toEqual(aggregate(dir, 5, NOW));
+    expect(total(wide)).toEqual({ requests: 3, output: 23 });
+    // 再收窄回去照样对，缓存项随之收窄。
+    expect(aggregate(dir, 2, NOW, cache)).toEqual(aggregate(dir, 2, NOW));
+    expect(aggregate(dir, 5, NOW, cache)).toEqual(wide);
+  });
+
+  it('扫描中途定时落缓存：被杀在半途，落下的缓存接着用结果照样对', () => {
+    for (let i = 0; i < 4; i++) writeFileSync(join(dir, 'p', `f${i}.jsonl`), line(i, i + 1));
+    let t = 0;
+    const clock = () => (t += CHECKPOINT_MS);
+    const snapshots = [];
+    const cache = emptyCache();
+    aggregate(dir, 3, NOW, cache, { clock, checkpoint: () => snapshots.push(JSON.parse(JSON.stringify(cache))) });
+    expect(snapshots.length).toBeGreaterThanOrEqual(3);
+    const first = snapshots[0];
+    const files = Object.keys(first.files);
+    expect(files.length).toBe(1);
+    expect(first.files[files[0]].offset).toBe(statSync(files[0]).size);
+    appendFileSync(join(dir, 'p', 'f3.jsonl'), line(9, 50));
+    expect(aggregate(dir, 3, NOW, first)).toEqual(full());
+  });
+
+  it('读缓存时删掉已死进程留下的临时文件，活着的进程的不动', () => {
+    const path = join(dir, 'cache.json');
+    const dead = `${path}.2147483646.tmp`;
+    const live = `${path}.${process.ppid}.tmp`;
+    const other = `${path}.bak`;
+    for (const p of [dead, live, other]) writeFileSync(p, 'x');
+    loadCache(path);
+    expect(existsSync(dead)).toBe(false);
+    expect(existsSync(live)).toBe(true);
+    expect(existsSync(other)).toBe(true);
   });
 });

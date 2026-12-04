@@ -25,11 +25,12 @@ import {
   readSync,
   readdirSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir, hostname } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 const DAY_MS = 86400 * 1000;
 const MAX_ROWS = 400;
@@ -68,13 +69,16 @@ function* jsonlFiles(dir, sinceMs) {
 }
 
 /** 增量扫描缓存的格式版本；结构变了就加一，旧缓存整份作废、全量重扫一次。 */
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 /** 判定日志被整份重写（而不是只追加）时比对的文件头长度。 */
 const HEAD_BYTES = 4096;
+/** 扫描中途落缓存的间隔：冷缓存的全量扫描撞上计划任务时限被杀时，已扫的文件不白扫。 */
+export const CHECKPOINT_MS = 30_000;
 
 /**
  * @typedef {{day: string, model: string, input: number, output: number, cacheRead: number, cacheWrite: number}} Call
- * @typedef {{offset: number, head: string, calls: Record<string, Call>}} FileEntry
+ * @typedef {{firstDay: string, offset: number, head: string, calls: Record<string, Call>}} FileEntry
+ *   firstDay：calls 覆盖的最早一天。解析时更早的行跳过但偏移照推，所以窗口往前放宽时这一项不能接着用。
  * @typedef {{version: number, files: Record<string, FileEntry>}} ScanCache
  */
 
@@ -85,6 +89,7 @@ export function emptyCache() {
 
 /** @param {string} path @returns {ScanCache} */
 export function loadCache(path) {
+  removeStaleTemps(path);
   try {
     const c = JSON.parse(readFileSync(path, 'utf8'));
     if (c && c.version === CACHE_VERSION && c.files && typeof c.files === 'object') return c;
@@ -92,6 +97,37 @@ export function loadCache(path) {
     // 没有或坏了：全量重扫一次，扫完写回新的。
   }
   return emptyCache();
+}
+
+/**
+ * 删掉写缓存的进程死在改名前留下的临时文件（`<缓存>.<pid>.tmp`，pid 已不在）；还活着的进程的不动。
+ * @param {string} path
+ */
+function removeStaleTemps(path) {
+  const dir = dirname(path);
+  const prefix = `${basename(path)}.`;
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!name.startsWith(prefix) || !name.endsWith('.tmp')) continue;
+    const pid = Number(name.slice(prefix.length, -'.tmp'.length));
+    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid || processAlive(pid)) continue;
+    rmSync(join(dir, name), { force: true });
+  }
+}
+
+/** @param {number} pid @returns {boolean} */
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === 'EPERM';
+  }
 }
 
 /** @param {string} path @param {ScanCache} cache */
@@ -151,8 +187,9 @@ function parseLines(text, firstDay, calls) {
 }
 
 /**
- * 把一个日志文件的用量更新进它的缓存项：Claude Code 的会话日志只追加，所以只读上次读到的位置之后的
- * 完整行；文件变短或文件头变了（被重写）就整份重读。
+ * 把一个日志文件的用量更新进它的缓存项：只读上次读到的位置之后的完整行。前提是 Claude Code 的会话日志
+ * 只追加、不改已写的行；文件变短或文件头变了（整份重写）就整份重读，中段改写而开头 4 KB 不变的情况
+ * 不处理（会话日志不会这样写）。缓存项覆盖的最早一天晚于本次的 firstDay（窗口往前放宽了）也整份重读。
  * @param {string} file @param {FileEntry | undefined} entry @param {string} firstDay @returns {FileEntry}
  */
 function scanFile(file, entry, firstDay) {
@@ -162,7 +199,13 @@ function scanFile(file, entry, firstDay) {
     let from = 0;
     /** @type {Record<string, Call>} */
     let calls = {};
-    if (entry && entry.offset <= size && headHash(readRange(fd, 0, Math.min(entry.offset, HEAD_BYTES))) === entry.head) {
+    if (
+      entry &&
+      typeof entry.firstDay === 'string' &&
+      entry.firstDay <= firstDay &&
+      entry.offset <= size &&
+      headHash(readRange(fd, 0, Math.min(entry.offset, HEAD_BYTES))) === entry.head
+    ) {
       from = entry.offset;
       for (const [k, c] of Object.entries(entry.calls)) if (c.day >= firstDay) calls[k] = c;
     }
@@ -171,7 +214,7 @@ function scanFile(file, entry, firstDay) {
     const end = chunk.lastIndexOf(0x0a) + 1;
     parseLines(chunk.subarray(0, end).toString('utf8'), firstDay, calls);
     const offset = from + end;
-    return { offset, head: headHash(readRange(fd, 0, Math.min(offset, HEAD_BYTES))), calls };
+    return { firstDay, offset, head: headHash(readRange(fd, 0, Math.min(offset, HEAD_BYTES))), calls };
   } finally {
     closeSync(fd);
   }
@@ -182,31 +225,40 @@ function scanFile(file, entry, firstDay) {
  *
  * 只扫 mtime 在窗口内的日志，且借 cache 增量读：每个日志只解析上次之后追加的行（几 GB 的会话日志
  * 每小时整份重读，计划任务的低优先级下会读上十几分钟、撞上时限被杀）。cache 原地更新为本次的结果
- * （窗口外、已删除的日志随之移出）。
+ * （窗口外、已删除的日志随之移出）；扫描中每隔 CHECKPOINT_MS 调一次 checkpoint（main 用它落盘），
+ * 那时的 cache 是「已扫的文件是新项、没扫到的还是旧项」，每一项各自自洽，下次接着用。
  * @param {string} projects
  * @param {number} days
  * @param {number} now
  * @param {ScanCache} cache
+ * @param {{checkpoint?: () => void, clock?: () => number}} [opts]
  * @returns {{day: string, model: string, requests: number, input: number, output: number, cacheRead: number, cacheWrite: number}[]}
  */
-export function aggregate(projects, days, now = Date.now(), cache = emptyCache()) {
+export function aggregate(projects, days, now = Date.now(), cache = emptyCache(), opts = {}) {
+  const clock = opts.clock || Date.now;
   // 对齐到 UTC 日零点：首日必须完整，否则不完整的首日会覆盖服务端上次传好的整天数据。
   const firstDay = new Date(now - days * DAY_MS).toISOString().slice(0, 10);
   const sinceMs = Date.parse(`${firstDay}T00:00:00Z`);
-  /** @type {Record<string, FileEntry>} */
-  const files = {};
+  /** @type {Set<string>} */
+  const seen = new Set();
   /** @type {Map<string, Call>} */
   const calls = new Map();
+  cache.version = CACHE_VERSION;
+  let lastCheckpoint = clock();
   for (const file of jsonlFiles(projects, sinceMs)) {
     const entry = scanFile(file, cache.files[file], firstDay);
-    files[file] = entry;
+    cache.files[file] = entry;
+    seen.add(file);
+    if (opts.checkpoint && clock() - lastCheckpoint >= CHECKPOINT_MS) {
+      opts.checkpoint();
+      lastCheckpoint = clock();
+    }
     for (const [key, rec] of Object.entries(entry.calls)) {
       const prev = calls.get(key);
       if (!prev || rec.output >= prev.output) calls.set(key, rec);
     }
   }
-  cache.version = CACHE_VERSION;
-  cache.files = files;
+  for (const file of Object.keys(cache.files)) if (!seen.has(file)) delete cache.files[file];
   /** @type {Map<string, any>} */
   const rows = new Map();
   for (const c of calls.values()) {
@@ -238,7 +290,7 @@ function loadConfig() {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const cache = loadCache(args.cache);
-  const rows = aggregate(args.projects, args.days, Date.now(), cache);
+  const rows = aggregate(args.projects, args.days, Date.now(), cache, { checkpoint: () => saveCache(args.cache, cache) });
   saveCache(args.cache, cache);
   const cfg = loadConfig();
   console.log(`rows=${rows.length} source=${cfg.source} days=${args.days}`);
