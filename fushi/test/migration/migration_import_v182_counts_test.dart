@@ -6,8 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/migration/migration_exporter.dart';
 import 'package:fushi/src/migration/migration_importer.dart';
 import 'package:fushi/src/migration/migration_manifest.dart';
-import 'package:fushi/src/prefs/fushi_pref_registry.dart';
-import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -106,26 +104,16 @@ Future<void> _zipBatch({
 /// 聚合期望 → 校验活库。
 ///
 /// v182 原包直接交给 `mergeRestoreBackup`，由它自己把包内库迁到当前 schema（格式 1：按包里
-/// 记录的源设备根做 v183，随包视频的键用同一个换算器归一）。第 3 批各段落齐之前，生产开库
-/// 上下文对真实旧库抛 `Batch3IncompleteError`，所以开包内库的上下文换成测试上下文（未落地的段
-/// 按空操作），其余（根表、偏好登记、旧容器提示）与生产的 backupBlob 一致
-/// （[BackupRestoreService.debugBackupBlobHostContext]）。PendingSegment 清空后去掉这个替换
-/// （BUG-5795）。
+/// 记录的源设备根做 v183，随包视频的键用同一个换算器归一）。包内库走生产开库工厂
+/// `AppDatabaseHostContexts.backupBlob`，没有测试替换。
 void main() {
   late Directory tmp;
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('fushi_migration_v182_counts_');
-    BackupRestoreService.debugBackupBlobHostContext =
-        (StorageRootTable roots) => DatabaseHostContext.forTests(
-          resolveRoots: () async => roots,
-          prefRegistry: kFushiPrefRegistry,
-          legacyHints: AppDatabaseHostContexts.backupBlobLegacyHints,
-        );
   });
 
   tearDown(() async {
-    BackupRestoreService.debugBackupBlobHostContext = null;
     await cleanupTempDir(tmp);
   });
 

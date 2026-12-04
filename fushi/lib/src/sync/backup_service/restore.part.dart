@@ -30,14 +30,6 @@ typedef _SnapshotRebinder =
 class BackupRestoreService {
   BackupRestoreService._();
 
-  /// 仅测试：打开包内库用的开库上下文（缺省 `AppDatabaseHostContexts.backupBlob`，见
-  /// `_backupBlobContext`）。第 3 批各段落齐前生产上下文拒绝升级真实的 v182 库
-  /// （`Batch3IncompleteError`），格式 1 的导入用例借它按测试上下文（未落地的段按空操作）走
-  /// 同一条代码路径；根表仍是包里记录的源设备根（参数）。
-  @visibleForTesting
-  static DatabaseHostContext Function(StorageRootTable sourceRoots)?
-  debugBackupBlobHostContext;
-
   /// Item counts per file-tree category present in a backup's [archiveFileNames]
   /// (posix or windows separators). Pure over the name list + [meta] so it is
   /// trivially unit-testable and never opens the archive body / DB (TODO-1358).
@@ -215,8 +207,7 @@ class BackupRestoreService {
   /// [validateBackup]; returns an empty summary on any read error.
   ///
   /// 窥探时把包内库迁到当前 schema 用的开库上下文与覆盖 / 合并导入同一个入口
-  /// （`_backupBlobContext(meta.sourceRoots)`；测试换上下文也只走
-  /// [debugBackupBlobHostContext] 这一个口子）。
+  /// （`_backupBlobContext(meta.sourceRoots)`）。
   static Future<BackupContentSummary> summarizeBackupFile(
     String zipPath,
   ) async {
@@ -288,7 +279,7 @@ class BackupRestoreService {
   /// 之后的库，窥探必须看到同一形状。旧库不迁就数不到 v183 才搬进表里的数据（v182 的
   /// `audiobook_pos_*` / `tts_resume_*` 偏好键 → `audiobook_progress` / `tts_resume_points`，
   /// `*_coverage_*` → `media_play_coverage`），会把只有这些数据的包判成「没有进度 / 统计」。
-  /// 迁移失败（如第 3 批段未齐时的 `Batch3IncompleteError`）返回 null，调用方按未知处理。
+  /// 迁移失败（包内库损坏、来源契约违背等）返回 null，调用方按未知处理。
   ///
   /// Used by [summarizeBackupFile] to offer the DB-blob category toggles for
   /// OLD backups whose meta lacks the row counts (BUG-779 / BUG-781). Reuses the
@@ -2650,7 +2641,7 @@ class BackupRestoreService {
     // - 库 / 文件系统故障（`Exception`：SQLite 错误、IO 错误）可重来：标记、bak 都留着，
     //   下次启动重放同一组幂等操作。
     // - 确定性的契约违背（`Error`：bak 里有指向不存在来源的 `fushi-src://`
-    //   [_sourcePathTranslator]、第 3 批段未齐时的 `Batch3IncompleteError` 等）重来也一样：
+    //   [_sourcePathTranslator] 等）重来也一样：
     //   不吞、原样上抛，宿主中止这次启动并留下错误，标记与 bak 原样留着等修复——按可重来处理
     //   只会让每次启动都静默卡在同一处，后面的设置回灌与复习库收尾永远不跑。
     //
@@ -2688,12 +2679,19 @@ class BackupRestoreService {
       );
       return;
     }
-    // 标记读不懂（不是 JSON 对象、字段类型不对）：它描述不了要回灌什么，只能丢掉；bak 原样
-    // 留作覆盖前快照（用户可从快照补回）。
+    // 标记读不懂（不是 JSON 对象、字段类型不对）：它描述不了设置 / 偏好 / 复习库要怎么处置，
+    // 这几步跳过、标记丢掉，bak 原样留作覆盖前快照（用户可从快照补回）。设备本地表的回灌只看
+    // `preserveDeviceLocalTables` 这一个布尔，它单独能读出来就照做
+    // （[_PendingRestoreMarker.readPreserveDeviceLocalTables]）：别的字段坏了，不连累已经能
+    // 确定的回灌。
     final _PendingRestoreMarker? marker = _PendingRestoreMarker.parse(raw);
+    final bool preserveDeviceLocalTables =
+        marker?.preserveDeviceLocalTables ??
+        _PendingRestoreMarker.readPreserveDeviceLocalTables(raw);
     if (marker == null) {
       debugPrint(
-        'BackupRestoreService.recoverPendingRestore: corrupt sidecar dropped',
+        'BackupRestoreService.recoverPendingRestore: corrupt sidecar dropped '
+        '(device-local tables replayed: $preserveDeviceLocalTables)',
       );
     } else {
       try {
@@ -2726,17 +2724,17 @@ class BackupRestoreService {
         );
         return;
       }
-      if (marker.preserveDeviceLocalTables) {
-        final bool deviceLocalTablesReapplied =
-            await _reapplyDeviceLocalTablesFromBak(dbDirectory, localLayerPath);
-        if (!deviceLocalTablesReapplied) {
-          debugPrint(
-            'BackupRestoreService.recoverPendingRestore: retaining sidecar and '
-            'pre-restore.bak / restore-local copy because device-local table '
-            'replay did not finish.',
-          );
-          return;
-        }
+    }
+    if (preserveDeviceLocalTables) {
+      final bool deviceLocalTablesReapplied =
+          await _reapplyDeviceLocalTablesFromBak(dbDirectory, localLayerPath);
+      if (!deviceLocalTablesReapplied) {
+        debugPrint(
+          'BackupRestoreService.recoverPendingRestore: retaining sidecar and '
+          'pre-restore.bak / restore-local copy because device-local table '
+          'replay did not finish.',
+        );
+        return;
       }
     }
     await _safeDelete(sidecar.path);
@@ -3555,5 +3553,18 @@ final class _PendingRestoreMarker {
       prefs: prefs,
       srs: srs,
     );
+  }
+
+  /// 只读 `preserveDeviceLocalTables`（[parse] 判坏的标记也读）：它是独立的布尔，与别的字段
+  /// 无关；读不出（不是 JSON 对象、没有这个键、不是 `true`）就是 false。
+  static bool readPreserveDeviceLocalTables(String raw) {
+    try {
+      return switch (jsonDecode(raw)) {
+        <String, Object?>{'preserveDeviceLocalTables': true} => true,
+        _ => false,
+      };
+    } on FormatException {
+      return false;
+    }
   }
 }

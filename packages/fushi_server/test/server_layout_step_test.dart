@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show QueryRow, Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
@@ -229,6 +229,35 @@ void main() {
       (MediaSourceRow r) => r.id == sourceId,
     );
     expect(source.rootPath, paths.downloads.path);
+  });
+
+  test('解不开的本地发音库登记行原样留着，计数进账本 detail', () async {
+    await seedV182Layout();
+    await db.customStatement(
+      'INSERT INTO profile_settings (profile_id, category, key, value) '
+      "VALUES (77, 'pref', 'local_audio_dbs', 'j:[not json')",
+    );
+
+    final ServerLayoutStep s = ServerLayoutStep(
+      paths,
+      torrentEngine: () => torrentEngine,
+    );
+    await s.prepare();
+    final Map<String, Object?> detail = await db.transaction(() => s.apply(db));
+    await s.finish();
+
+    expect(detail['localAudioEntriesRewritten'], 1);
+    expect(detail['localAudioEntriesUndecodable'], 1);
+    expect(
+      await db
+          .customSelect(
+            'SELECT value FROM profile_settings '
+            "WHERE key = 'local_audio_dbs'",
+          )
+          .map((QueryRow r) => r.read<String>('value'))
+          .getSingle(),
+      'j:[not json',
+    );
   });
 
   test('改库提交后、搬文件前崩溃：下次启动只补搬，库不再改', () async {

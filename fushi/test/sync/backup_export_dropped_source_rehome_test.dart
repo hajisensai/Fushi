@@ -1,8 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/prefs/fushi_pref_registry.dart';
-import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -34,16 +32,9 @@ void main() {
     for (final String dir in <String>[srcSupport, srcAnime, dstSupport]) {
       Directory(dir).createSync(recursive: true);
     }
-    BackupRestoreService.debugBackupBlobHostContext =
-        (StorageRootTable roots) => DatabaseHostContext.forTests(
-          resolveRoots: () async => roots,
-          prefRegistry: kFushiPrefRegistry,
-          legacyHints: AppDatabaseHostContexts.backupBlobLegacyHints,
-        );
   });
 
   tearDown(() async {
-    BackupRestoreService.debugBackupBlobHostContext = null;
     restoreEmptyTestStorageRoots();
     await cleanupTempDir(tmp);
   });
