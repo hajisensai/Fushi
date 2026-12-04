@@ -619,7 +619,10 @@ void main() {
     });
 
     test('dispose restores nothing unconditionally (BUG-2105)', () {
-      final String b = DartSource(page).bodyCode('dispose');
+      // 同文件里还有 _VideoRepeatGestureButtonState.dispose（长按连触按钮），钉页面 State。
+      final String b = DartSource(
+        page,
+      ).bodyCode('dispose', owner: '_VideoFushiPageState');
       expect(
         b,
         contains('_releaseVideoDisplayClaim()'),

@@ -247,7 +247,10 @@ void main() {
     });
 
     test('tryParse never throws on type-mismatched nested fields', () {
-      // 「解析失败返回 null，绝不抛」：嵌套字段类型错（坏数据 / 手改）也不能炸重开。
+      // 「绝不抛」：嵌套字段类型错（坏数据 / 手改）也不能炸重开。`status` /
+      // `episode_number` 是 Mihon 扩展自填的可选数字字段，形状不符按 Mihon 缺省值
+      // 落（07294eef4b，`_intOf` / `_doubleOf`），定位本集的 url 照旧，规格仍可重开；
+      // 结构层形状不符（anime / episode 不是对象）才判「不是可用的规格」，见上一条。
       final Map<String, Object?> full =
           jsonDecode(spec.encode()) as Map<String, Object?>;
       final String badStatus = jsonEncode(<String, Object?>{
@@ -265,9 +268,21 @@ void main() {
         },
       });
       expect(() => AnimeSourceBookSpec.tryParse(badStatus), returnsNormally);
-      expect(AnimeSourceBookSpec.tryParse(badStatus), isNull);
+      final AnimeSourceBookSpec? statusParsed = AnimeSourceBookSpec.tryParse(
+        badStatus,
+      );
+      expect(statusParsed, isNotNull);
+      expect(statusParsed!.anime.status, 0);
+      expect(statusParsed.anime.url, spec.anime.url);
+      expect(statusParsed.episode.url, spec.episode.url);
       expect(() => AnimeSourceBookSpec.tryParse(badNumber), returnsNormally);
-      expect(AnimeSourceBookSpec.tryParse(badNumber), isNull);
+      final AnimeSourceBookSpec? numberParsed = AnimeSourceBookSpec.tryParse(
+        badNumber,
+      );
+      expect(numberParsed, isNotNull);
+      expect(numberParsed!.episode.number, 0);
+      expect(numberParsed.episode.url, spec.episode.url);
+      expect(numberParsed.sameWorkAs(spec), isTrue);
     });
   });
 
