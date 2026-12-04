@@ -288,6 +288,30 @@ void main() {
     expect(none.cursor, changes.cursor);
   });
 
+  test('书库行：进度表第 0 集的写入也是书库行变更（视图投影），别的集不是', () async {
+    await _insertVideo(db, 'b1');
+    final VideoScrapeJournalCursor cursor = await db
+        .videoScrapePresentationJournalCursor();
+
+    // 书库行是 `video_book_entries`：断点 / 看完标记投影自 `video_progress` 的
+    // `(book_uid, 0)`，写它不碰 `video_books`，读缓存照样要按 uid 重读。
+    await db.customStatement(
+      "UPDATE video_progress SET position_ms = 5000, position_at = 1 "
+      "WHERE video_uid = 'b1' AND episode_index = 0",
+    );
+    // 远端视频的分集进度不投影进任何书库行。
+    await db.customStatement(
+      "INSERT INTO video_progress (video_uid, episode_index, position_ms) "
+      "VALUES ('remote', 2, 10)",
+    );
+
+    final VideoBookRowChanges changes = (await db.readVideoBookRowChanges(
+      cursor,
+    ))!;
+    expect(changes.bookUids, <String>{'b1'});
+    expect((await _delta(db, cursor)).isEmpty, isTrue);
+  });
+
   test('书库行增量：别的日志（epoch 不符）的游标读到 null', () async {
     final VideoScrapeJournalCursor cursor = await db
         .videoScrapePresentationJournalCursor();

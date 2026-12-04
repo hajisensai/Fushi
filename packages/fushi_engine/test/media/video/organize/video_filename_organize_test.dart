@@ -51,7 +51,7 @@ class _FakeBackend
     String? category,
     Set<String>? hashes,
   }) async {
-    if (failListing) throw const SocketException('backend offline');
+    if (failListing) throw const TorrentBackendUnreachable('backend offline');
     return <TorrentSnapshot>[
       TorrentSnapshot(
         hash: 'abc123',
@@ -112,17 +112,19 @@ class _FakeBackend
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// 一颗种子都没有的后端（落点那一台、或连不上时按容错契约回空列表的那台）。
+/// 一颗种子都没有的后端（落点那一台）；[listFailure] 非 null 时列种子按契约抛
+/// [TorrentBackendUnreachable]（连不上的那台）。
 class _EmptyBackend
     with TorrentBackendWithoutOptionalOps
     implements TorrentBackend {
-  _EmptyBackend({this.probe = const TorrentProbeOutcome.ok('empty')});
+  _EmptyBackend({this.listFailure});
 
-  final TorrentProbeOutcome probe;
+  final String? listFailure;
   final List<String> renameCalls = <String>[];
 
   @override
-  Future<TorrentProbeOutcome> probeConnection() async => probe;
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('empty');
 
   @override
   Future<bool> prepareCategory(String category) async => true;
@@ -140,7 +142,11 @@ class _EmptyBackend
   Future<List<TorrentSnapshot>> listTorrents({
     String? category,
     Set<String>? hashes,
-  }) async => const <TorrentSnapshot>[];
+  }) async {
+    final String? failure = listFailure;
+    if (failure != null) throw TorrentBackendUnreachable(failure);
+    return const <TorrentSnapshot>[];
+  }
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
@@ -688,12 +694,23 @@ void main() {
       expect(plan.torrentCheckError, contains('embedded'));
     });
 
-    test('持有者连得上却列不全（容错契约下的空列表）：探测失败即说不清', () async {
+    test('两台持有者一台列不出来：另一台照样核对，连不上的那台记为说不清', () async {
+      final _FakeBackend embedded = _FakeBackend(
+        savePath: dir,
+        files: <TorrentFileEntry>[],
+      );
       final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
         database: db,
-        backendFactory: () => RoutedTorrentBackend.single(
-          'qbittorrent',
-          _EmptyBackend(probe: const TorrentProbeOutcome.failed('refused')),
+        backendFactory: () => RoutedTorrentBackend(
+          primary: RoutedTorrentBackendMember('embedded', () => embedded),
+          holders: <RoutedTorrentBackendMember>[
+            RoutedTorrentBackendMember('embedded', () => embedded),
+            RoutedTorrentBackendMember(
+              'qbittorrent',
+              () => _EmptyBackend(listFailure: 'refused'),
+            ),
+          ],
+          unreachable: const <String>[],
         ),
       );
       final VideoFilenameOrganizePlan plan = await service.plan(<String>[

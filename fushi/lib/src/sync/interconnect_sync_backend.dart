@@ -635,7 +635,8 @@ abstract class _InterconnectSession extends SyncRemote
 
   /// 当前会话已选定的 host 的身份（[HostIdentity.key]，与 [connectedHostIdentity] 同
   /// 一个值）；未解析 = null。不发请求。
-  String? get resolvedHostIdentity => _ops == null ? null : _activeHostIdentity;
+  String? get resolvedHostIdentity =>
+      _baseUrl == null ? null : _activeHostIdentity;
 
   /// BUG-891：当前选中 host 的 TOFU 钉扎证书 SHA-256 指纹（`aa:bb:..`），供制卡把它
   /// 下发给 ffmpeg 的 `-tls_pin_sha256` 以按指纹接受自签流。http 主机 / 未解析 = null。
@@ -868,7 +869,7 @@ abstract class _InterconnectSession extends SyncRemote
   List<InterconnectHostBinding> _bindingsOf(InterconnectHostRef host) {
     final Map<String, List<String>> pinsByToken = <String, List<String>>{};
     for (final FushiClientUrl u in _candidates) {
-      if (!host.matches(u)) continue;
+      if (!host.matches(u, _book)) continue;
       final String? token = interconnectTokenFor(u, _token);
       if (token == null) continue;
       final List<String> pins = pinsByToken.putIfAbsent(

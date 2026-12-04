@@ -271,6 +271,32 @@ class Repo {
     ], reason: '四种解析不出键名的写法都要作为名单新增报红');
   });
 
+  test('扫描器自检：批量写的 Map 字面量，键全是常量就逐个查登记，有展开 / 解析不出的键才算不透明', () {
+    const String sample = r'''
+class Repo {
+  void a(Prefs p, int v) => p.setPrefs(<String, Object>{
+    'w1qm_probe_unreg_a': v,
+    'w1qm_probe_unreg_b': v,
+  });
+  void b(Prefs p, Map<String, Object> m) =>
+      p.setPrefs(<String, Object>{...m, 'w1qm_probe_unreg_c': 1});
+  void c(Prefs p, String k) => p.setPrefs(<String, Object>{k: 1});
+}
+''';
+    final _KeyRegistrationScan scan = _scanKeyRegistration(<String, String>{
+      'lib/src/zz_probe.dart': maskComments(sample),
+    });
+    expect(scan.violations.keys.toSet(), <String>{
+      'w1qm_probe_unreg_a',
+      'w1qm_probe_unreg_b',
+    }, reason: '常量键的批量写与单键写同一口径查登记');
+    expect(
+      _ratchetDiff(scan.unresolved, const <String, int>{}).added,
+      hasLength(2),
+      reason: '带展开、键是形参的批量写仍算解析不出',
+    );
+  });
+
   test('扫描器自检：拆不出写死前后缀的动态键不放过（static final、裸实例字段、无字面量的键构造函数、字段作键的读）', () {
     const String sample = r'''
 class Repo {
@@ -457,6 +483,35 @@ class Repo {
       'loc_*_x',
       'brace_*_suffix',
     });
+  });
+
+  test('键构造函数按写法认：调用只认带参数表的、不带括号的访问只认 getter', () {
+    // 字段读 `family.prefix` 以前会被认成同名顶层函数 `prefix(...)` 的调用，拆出
+    // 函数体的前缀（键族守卫查的是假模式）。
+    const String sample = r'''
+class Family {
+  const Family(this.prefix);
+  final String prefix;
+}
+String prefix(String id) => 'fn_prefix_$id';
+class Repo {
+  void a(Prefs p, Family family, String id) =>
+      p.setPref('${family.prefix}$id', 1);
+  void b(Prefs p, String id) => p.setPref(prefix(id), 1);
+}
+''';
+    final Map<int, PrefKeyCallPatterns> found = DynamicPrefKeyScanner(
+      <String, String>{'sample.dart': maskComments(sample)},
+    ).callPatterns('sample.dart');
+    expect(
+      <Set<String>>[
+        for (final PrefKeyCallPatterns p in found.values) p.patterns,
+      ],
+      <Set<String>>[
+        <String>{'fn_prefix_*'},
+      ],
+      reason: '字段读不拆成同名函数的前缀；函数调用照样拆',
+    );
   });
 
   test('lib 全树：动态键（插值 / 键构造函数拼出来的）必须落在登记的键族里', () {
@@ -956,11 +1011,11 @@ const String _kNameRegistryPath = 'lib/src/models/preference_keys.dart';
 /// 偏好读写入口上键实参解析不出键名、登记守卫查不了登记的存量调用点：
 /// `<路径>|<声明路径>|<键实参原文>` → 该声明里这种调用点的处数（口径同
 /// [_kUnverifiableDefaultSites]，同一个判定 [prefKeyVerdict]）。来源是 [PrefKeyOrigin.opaque]
-/// （`this.x`、`var` / 可重新赋值的局部变量、下标、条件表达式、批量写的 Map 字面量……）、
+/// （`this.x`、`var` / 可重新赋值的局部变量、下标、条件表达式、带展开或键解析不出的批量写 Map 字面量……）、
 /// [PrefKeyOrigin.parameter]（带键形参的转发包装、存储层实现本身），或拆不出写死前后缀的
 /// [PrefKeyOrigin.dynamicKey]（`static final` / 不带 `this.` 的实例字段作键、体里没有字面量的键
-/// 构造函数、只有一部分取值拆得出前后缀的键构造函数——`videoRemotePositionEpisodePrefKey` 的
-/// `#ep` 那一路是插值字面量，`<= 0` 那一路经 `PositionPrefKeys` 对象拼键，拆不出……）。按调用点计数、双向逐项比次数（[_ratchetDiff]）：新写一处
+/// 构造函数、只有一部分取值拆得出前后缀的键构造函数……）。按调用点计数、双向逐项比次数
+/// （[_ratchetDiff]）：新写一处
 /// `var k = 'x'; setPref(k, …)` / `setPref(b ? 'a' : 'b', …)` / `setPref(ks[0], …)` /
 /// `setPref(_field, …)` 都是新增。
 /// 只减不增——根本解是 F2（读写只收类型化的 `PrefKey`），落地时清零，见 BUG-5740。
@@ -1105,13 +1160,9 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       2,
   'lib/src/models/preferences_repository.dart|PreferencesRepository.popupBottomDockedIn|key':
       2,
-  'lib/src/models/preferences_repository.dart|PreferencesRepository.removeSrsFolderLocation|<String, dynamic>{srsFolderLocationsKey : jsonEncode(<Object?>[for (final SrsFolderLocation l in folders) if (l.id != id) l.toJson()]), srsForgetPendingKey : jsonEncode((<String>{...srsPendingLocationForgets, gone.locationId}.toList()..sort()))}':
-      1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository.replaceSharedSourceListPref|key':
       1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository.setFloatingBallButtons|_floatingBallButtonsKey(scope)':
-      1,
-  r"lib/src/models/preferences_repository.dart|PreferencesRepository.setFloatingBallSystemPosition|<String, dynamic>{'floating_ball.system_dock' : dock, 'floating_ball.system_y' : fraction}":
       1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository.setFloatingLyricColor|role.prefKey':
       1,
@@ -1121,17 +1172,11 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   r"lib/src/models/preferences_repository.dart|PreferencesRepository.setPopupBottomDocked|<String, dynamic>{..._popupBottomDockedPerModuleUpgrade(), 'popup_bottom_docked' : value}":
       1,
-  r"lib/src/models/preferences_repository.dart|PreferencesRepository.setVideoSecondarySubtitleObscureMode|<String, dynamic>{'video_secondary_subtitle_blur' : mode.blurFlag, 'video_secondary_subtitle_obscure_hide' : mode.hideFlag}":
-      1,
-  r"lib/src/models/preferences_repository.dart|PreferencesRepository.setVideoSubtitleObscureMode|<String, dynamic>{'video_subtitle_blur' : mode.blurFlag, 'video_subtitle_obscure_hide' : mode.hideFlag}":
-      1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository.settleMiningImageModeInstallDefault|formatKey':
       1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository.settleMiningImageModeInstallDefault|modeKey':
       1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository.settleMiningImageModeInstallDefault|values':
-      1,
-  r"lib/src/models/preferences_repository.dart|PreferencesRepository.settleReaderToolbarStyleFloating|<String, dynamic>{'reader_toolbar_style' : 'floating', readerToolbarStyleFloatingMigratedKey : true}":
       1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository.settleSrsMiningTargetInstallDefault.stored|key':
       1,
@@ -1160,13 +1205,7 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   'lib/src/pages/implementations/video_fushi/fullscreen.part.dart|_VideoFullscreen._exitVideoNativeFullscreen|videoDeviceOrientationsFor(_videoOrientationLock)':
       1,
-  'lib/src/pages/implementations/video_fushi/speed.part.dart|_VideoSpeed._flushPersistedVideoSpeed|_speedPrefKey':
-      1,
   'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._applyVideoOrientationLock|videoDeviceOrientationsFor(_videoOrientationLock)':
-      1,
-  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._readPersistedSpeed|key':
-      1,
-  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._readPersistedVolume|key':
       1,
   'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._restoreOrientationOnExit|<DeviceOrientation>[DeviceOrientation.portraitUp, DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]':
       1,

@@ -1655,7 +1655,8 @@ mixin _FushiDbContentMisc
   /// [clearMangaChapterRead]，让两种意图在调用点就分开。
   ///
   /// [lastFraction] 的口径见 `MangaChapterStates.lastFraction`：缺省 0（页首）；-1 是
-  /// 「重置 / 回到开头」标记，只有重置写口（`putBookPosition` 写重置位置）传它。
+  /// 「重置 / 回到开头」标记，只由书级进度仓写重置位置时落下（[putBookPosition]），
+  /// 这里不传。
   ///
   /// [viewed] 为真 = 这次写来自阅读器（在看这一章）：`viewedAt` 记此刻，书的最近阅读跟着
   /// 走；缺省 false = 状态维护（Kavita 对账等），`viewedAt` 沿用旧值
@@ -1778,9 +1779,10 @@ mixin _FushiDbContentMisc
 
   // ── 书级进度（设计 §3.9 L1）──────────────────────────────────────
   //
-  // 书级进度的唯一读写口：文字书落 `reader_positions`，单章漫画落那一章的
+  // 书级进度的读口与落库原语：文字书落 `reader_positions`，单章漫画落那一章的
   // `manga_chapter_states`（无损投影），章节式漫画没有书级进度。形态判据只有
-  // [BookProgressShape.of] 一处。书架、继续阅读、互联 / 云同步、host 端点都经这里，
+  // [BookProgressShape.of] 一处。读：书架、继续阅读、互联 / 云同步、host 端点都经这里；
+  // 写：一律经书级进度仓 `ReaderProgressStore`（它是 [putBookPosition] 唯一的调用方），
   // 不直接碰 `reader_positions`（它的写入口拒收漫画书）。
 
   /// [bookUid] 的书级进度形态；不在 `epub_books` 里的 uid（字幕书等非 epub 域）按文字书。
@@ -1834,33 +1836,48 @@ mixin _FushiDbContentMisc
     return out;
   }
 
-  /// 写书级进度（[position] 的 `updatedAt` 原样落库）。文字书 upsert `reader_positions`；
-  /// 单章漫画写那一章的状态（页数 / 已读标记沿用既有值）；章节式漫画没有书级进度，
-  /// 抛 [ArgumentError]——调用方先按 [BookProgressShape.hasBookLevel] 过滤。
-  Future<void> putBookPosition(BookPosition position) => transaction(() async {
-    await _putBookPosition(
-      position,
-      await bookProgressShapeOf(position.bookUid),
-    );
-  });
+  /// 书级进度的**落库原语**：按形态写 [position]（`updatedAt` 原样落库）。文字书 upsert
+  /// `reader_positions`；单章漫画写那一章的状态（页数 / 已读标记沿用既有值，阅读时刻 =
+  /// 这份进度的时刻）；章节式漫画没有书级进度，抛 [ArgumentError]。
+  ///
+  /// **只有**书级进度仓 `ReaderProgressStore`（`fushi_audio`）在它的事务里、裁决之后调它
+  /// （BUG-5655）：比较后写入、来源时刻、未来戳截断、会话基线、向开着的阅读器广播落地都在
+  /// 进度仓，别处直接调就绕开了这一切。analyzer 规则 `fushi_reader_position_single_writer`
+  /// 把它与 [upsertReaderPosition] 一样当数据库写入 API 守着。读形态与写入的原子性由
+  /// 进度仓的事务提供（它的读当前行、裁决、落库同在一个事务里）。
+  Future<void> putBookPosition(BookPosition position) async =>
+      _putBookPosition(position, await bookProgressShapeOf(position.bookUid));
 
-  /// 「比较后写入」（BUG-3537）：仅当本地书级进度的时刻仍是 [expectedUpdatedAt]（无记录按
-  /// 0）时才写 [position]，返回是否写入。读-比较-写在同一个事务里：drift 把事务外的语句
-  /// 排到事务之后，本机阅读器的进度写入不会插进中间。章节式漫画同 [putBookPosition] 抛
-  /// [ArgumentError]。
-  Future<bool> putBookPositionIfUnchanged(
-    BookPosition position, {
-    required int expectedUpdatedAt,
-  }) => transaction(() async {
-    final BookProgressShape shape = await bookProgressShapeOf(position.bookUid);
-    final BookPosition? current = await _bookPositionFor(
-      position.bookUid,
-      shape,
-    );
-    if ((current?.updatedAt ?? 0) != expectedUpdatedAt) return false;
-    await _putBookPosition(position, shape);
-    return true;
-  });
+  /// 只改一章的篇幅与读完标记（不动位置列与 `updatedAt` / `viewedAt`）：书级进度仓给单章
+  /// 漫画落位置时、与位置同一事务的附带写入（阅读器记页数与读完、重置撤掉读完）。
+  /// [pageCount] / [readAt] 为 null 沿用既有值；[unread] 为真撤掉读完标记（与 [readAt]
+  /// 互斥）。没有这一章的行时不写（位置先落，行才存在）。
+  Future<void> updateMangaChapterExtent({
+    required String bookUid,
+    required String chapterKey,
+    int? pageCount,
+    int? readAt,
+    bool unread = false,
+  }) async {
+    assert(!unread || readAt == null, 'unread and readAt are exclusive');
+    if (bookUid.isEmpty || chapterKey.isEmpty) return;
+    if (pageCount == null && readAt == null && !unread) return;
+    await (update(mangaChapterStates)..where(
+          (t) => t.bookUid.equals(bookUid) & t.chapterKey.equals(chapterKey),
+        ))
+        .write(
+          MangaChapterStatesCompanion(
+            pageCount: pageCount == null
+                ? const Value<int?>.absent()
+                : Value<int?>(pageCount),
+            readAt: unread
+                ? const Value<int?>(null)
+                : readAt == null
+                ? const Value<int?>.absent()
+                : Value<int?>(readAt),
+          ),
+        );
+  }
 
   /// 每本书最近一次阅读的时刻（书 uid → 毫秒），按形态取：
   ///

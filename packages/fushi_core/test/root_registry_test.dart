@@ -10,10 +10,10 @@ import 'package:test/test.dart';
 void main() {
   tearDown(rootRegistry.reset);
 
-  test('没登记根就解析是编程错误：直接抛 StateError', () {
+  test('没登记根就解析是编程错误：直接抛 InvariantError', () {
     expect(
       () => rootRegistry.resolve(StoredPath.external('/x')),
-      throwsStateError,
+      throwsA(isA<InvariantError>()),
     );
   });
 

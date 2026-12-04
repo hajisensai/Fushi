@@ -87,7 +87,12 @@ void main() {
     final EpubBookRow row = (await db.getEpubBook('scan'))!;
     expect(row.format, BookFormat.pdf.dbValue);
     expect(row.chapterCount, 1);
-    expect(File(p.join(row.extractDir, row.epubPath)).existsSync(), isTrue);
+    expect(
+      File(
+        p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
+      ).existsSync(),
+      isTrue,
+    );
     expect(row.coverPath, isNotNull);
 
     // 同名再导一次：跳过（返回 null），不留副本。

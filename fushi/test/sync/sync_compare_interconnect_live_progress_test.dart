@@ -479,8 +479,9 @@ void main() {
       dateKey: '2026-06-01',
       count: 3,
     );
-    await db.setPrefTyped<int>(audiobookPositionPrefKey('BookA'), 4000);
-    await db.setPrefTyped<int>(audiobookPositionAtPrefKey('BookA'), 2000);
+    await AudiobookStateStore(
+      db,
+    ).putPosition('BookA', positionMs: 4000, stampMs: 2000);
     final _FakeInterconnectBackend fake = _FakeInterconnectBackend(
       hostProgress: <String, RemoteBookProgress>{'BookA': _host(3000, 1000)},
     );

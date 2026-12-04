@@ -1,13 +1,17 @@
-/// 漫画进度的唯一读写口（设计 §3.9 L1 漫画进度单表）。
+/// 章节式漫画各章进度的读写口（设计 §3.9 L1 漫画进度单表）。
 ///
 /// 漫画的进度只在 `manga_chapter_states`（每章一行）：在线章节式作品每章一行；本地卷是
 /// 单章作品，那一章的 key 是冻结常量 [kLocalVolumeChapterKey]；互联单卷的那一章是对端
-/// bookKey（[BookProgressShape]）。阅读器存进度、开章恢复、作品页续读都经本类，不再有
-/// `reader_positions` 里的第二份「书级」漫画位置（v183 起那张表拒收漫画书）。
+/// bookKey（[BookProgressShape]）。不再有 `reader_positions` 里的第二份「书级」漫画位置
+/// （v183 起那张表拒收漫画书）。
 ///
-/// 书级视图（书架进度、继续阅读、互联 / 云同步、host 端点）不经本类：它们按书统一走
-/// `FushiDatabase.getBookPosition` / `getAllBookPositions` / `putBookPosition*`，单章漫画在
-/// 那里被无损投影成书级进度，章节式漫画没有书级进度。
+/// 每本书的进度只有一个所有者、一条写路径：
+/// - **单章作品**（本地卷、互联单卷）的那一章就是它的书级进度，归书级进度仓
+///   `ReaderProgressStore`（`fushi_audio`）：阅读器会话、重置、同步 / 互联落地、host 收
+///   PUT、远程回填都经它裁决、落库、广播落地（BUG-5655）。本类的 [save] 拒收这种书。
+/// - **章节式作品**没有书级进度，阅读器存某一章的进度经本类 [save]。
+///
+/// 读不分形态：[chapter] 读任一章（开章恢复、作品页续读）。
 library;
 
 import 'package:fushi_core/fushi_core.dart';
@@ -48,9 +52,13 @@ final class MangaProgressStore {
     return row == null ? null : _progressOf(row);
   }
 
-  /// 阅读器存一章的进度。[fraction] 同 [MangaChapterProgress.fraction]；[readAt] 只在
-  /// **读完**该章时传（null = 不改已读状态，不是「标记未读」）；[pageCount] 为 null 时
-  /// 沿用既有值。时刻取本机此刻，同时记成这一章的阅读时刻（书的最近阅读跟着走）。
+  /// 阅读器存章节式作品一章的进度。[fraction] 同 [MangaChapterProgress.fraction]；
+  /// [readAt] 只在**读完**该章时传（null = 不改已读状态，不是「标记未读」）；[pageCount]
+  /// 为 null 时沿用既有值。时刻取本机此刻，同时记成这一章的阅读时刻（书的最近阅读跟着
+  /// 走）。
+  ///
+  /// 单章作品（[BookProgressShape.hasBookLevel]）抛 [ContractError]（调用方违约）：它那一章是书级进度，
+  /// 归书级进度仓（见库文档），从这里写就绕开了它的裁决与落地广播。
   Future<void> save({
     required String bookUid,
     required String chapterKey,
@@ -58,15 +66,26 @@ final class MangaProgressStore {
     required int fraction,
     int? pageCount,
     int? readAt,
-  }) => _db.saveMangaChapterState(
-    bookUid: bookUid,
-    chapterKey: chapterKey,
-    lastPage: page,
-    lastFraction: fraction,
-    pageCount: pageCount,
-    readAt: readAt,
-    viewed: true,
-  );
+  }) async {
+    if (bookUid.isEmpty || chapterKey.isEmpty) return;
+    if ((await _db.bookProgressShapeOf(bookUid)) is! MangaChapteredProgress) {
+      throw ContractError.value(
+        bookUid,
+        'bookUid',
+        'a single-chapter work keeps its progress at book level '
+            '(ReaderProgressStore), not per chapter',
+      );
+    }
+    await _db.saveMangaChapterState(
+      bookUid: bookUid,
+      chapterKey: chapterKey,
+      lastPage: page,
+      lastFraction: fraction,
+      pageCount: pageCount,
+      readAt: readAt,
+      viewed: true,
+    );
+  }
 
   static MangaChapterProgress _progressOf(MangaChapterStateRow row) => (
     chapterKey: row.chapterKey,

@@ -762,8 +762,8 @@ void main() {
         GalgamesCompanion.insert(
           id: g.id,
           name: g.name,
-          exePath: g.exe,
-          workdir: p.dirname(g.exe),
+          exePath: rootRegistry.toStored(g.exe),
+          workdir: rootRegistry.toStored(p.dirname(g.exe)),
           addedAt: 9,
         ),
       );
@@ -797,7 +797,6 @@ void main() {
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: curDbDir,
       zipPath: zip,
-      gameCoversRootDirectory: p.join(dst.path, 'documents', 'game_covers'),
     );
 
     final FushiDatabase cur = FushiDatabase(curDbDir);
@@ -847,7 +846,6 @@ void main() {
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: curDbDir,
       zipPath: zip,
-      gameCoversRootDirectory: p.join(dst.path, 'documents', 'game_covers'),
     );
 
     final FushiDatabase cur = FushiDatabase(curDbDir);

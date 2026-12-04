@@ -483,27 +483,40 @@ class VideoProgressStore {
 
   /// 对端的断点按 LWW 落到本机（严格较新者胜，平局取较大位置——与
   /// `resolvePositionLww` 同口径）。返回落地后的值。
+  ///
+  /// 对端断点是外来戳：判定与落地戳经 [syncStampToLand]（两侧毒戳按 0、落地戳截到未来
+  /// 余量内，BUG-3367）；「平局」按可信戳比。
   Future<VideoPositionStamp> mergePosition(
     VideoProgressKey key,
     VideoPositionStamp incoming,
   ) => _db.transaction(() async {
     final VideoProgress held = await read(key);
-    final VideoPositionStamp winner = newestVideoPosition(
-      held.position,
-      incoming,
+    final int now = _clock();
+    final int? landed = syncStampToLand(
+      incoming.updatedAtMs,
+      held.positionAt,
+      nowMs: now,
     );
-    if (winner != held.position) {
+    if (landed != null) {
+      await putPosition(key, positionMs: incoming.positionMs, at: landed);
+      return (positionMs: incoming.positionMs, updatedAtMs: landed);
+    }
+    final bool tie =
+        trustedStoredSyncStamp(incoming.updatedAtMs, nowMs: now) ==
+        trustedStoredSyncStamp(held.positionAt, nowMs: now);
+    if (tie && incoming.positionMs > held.position.positionMs) {
       await putPosition(
         key,
-        positionMs: winner.positionMs,
-        at: winner.updatedAtMs,
+        positionMs: incoming.positionMs,
+        at: held.positionAt,
       );
+      return (positionMs: incoming.positionMs, updatedAtMs: held.positionAt);
     }
-    return winner;
+    return held.position;
   });
 
   /// 对端的看完标记按戳落地：[stampAt] 严格较新才写（含显式取消：[completedAt] 为
-  /// null）。返回是否写了。
+  /// null），判定与落地戳经 [syncStampToLand]。返回是否写了。
   Future<bool> mergeCompleted(
     String videoUid, {
     required int? completedAt,
@@ -511,14 +524,19 @@ class VideoProgressStore {
   }) => _db.transaction(() async {
     final VideoProgressKey key = VideoProgressKey(videoUid);
     final VideoProgressRow? held = await _row(key);
-    if (stampAt <= (held?.completedStampAt ?? 0)) return false;
+    final int? landed = syncStampToLand(
+      stampAt,
+      held?.completedStampAt ?? 0,
+      nowMs: _clock(),
+    );
+    if (landed == null) return false;
     await _upsert(
       key,
       VideoProgressRecordsCompanion(
         completedAt: Value<int?>(
           completedAt != null && completedAt > 0 ? completedAt : null,
         ),
-        completedStampAt: Value<int>(stampAt),
+        completedStampAt: Value<int>(landed),
       ),
     );
     return true;

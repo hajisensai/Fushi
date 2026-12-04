@@ -32,6 +32,7 @@ library;
 
 import 'package:drift/drift.dart';
 
+import '../../../storage/storage_root_id.dart';
 import '../../../storage/stored_path.dart';
 import '../../../storage/stored_path_mapper.dart';
 import '../../../storage/stored_path_shape.dart';
@@ -40,7 +41,11 @@ import '../../database_host_context.dart';
 import '../../stored_path_inventory.dart';
 import '../../stored_path_rewrite.dart';
 import '../../stored_path_roots.dart';
-import 'retired_pref_families.dart' show kV182SandboxLedgerPrefKeys;
+import 'retired_pref_families.dart'
+    show
+        kV182SandboxLedgerDocumentsRootPrefKey,
+        kV182SandboxLedgerPrefKeys,
+        kV182SandboxLedgerSupportRootPrefKey;
 import 'segment.dart';
 
 /// 每批写进映射表的值个数（设计 §2.6）。
@@ -160,10 +165,14 @@ Future<LegacyRootHints> _legacyHintsOf(
   StorageRootTable roots,
 ) async {
   final LegacyRootHints hints = ctx.host.legacyHints;
-  if (hints.ledgerPrefKeys.isEmpty) return hints;
-  return hints.withDatabaseLedger(<String, String?>{
-    for (final String key in hints.ledgerPrefKeys.keys)
-      key: await ctx.db.getPref(key),
+  if (!hints.readsSandboxLedger) return hints;
+  return hints.withDatabaseLedger(<StorageRootId, String?>{
+    StorageRootId.documents: await ctx.db.getPref(
+      kV182SandboxLedgerDocumentsRootPrefKey,
+    ),
+    StorageRootId.support: await ctx.db.getPref(
+      kV182SandboxLedgerSupportRootPrefKey,
+    ),
   }, roots);
 }
 

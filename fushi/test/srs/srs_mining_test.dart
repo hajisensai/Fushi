@@ -28,10 +28,10 @@ import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_new_card_positions.dart';
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
-import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 import '../helpers/memory_prefs.dart';
 
 /// 数复习库被问了几次出处候选（= [SrsMiningAnkiRepository.readSourceNote] 读了几次复习）。

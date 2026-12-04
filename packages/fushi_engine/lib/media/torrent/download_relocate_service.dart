@@ -203,8 +203,10 @@ class DownloadRelocateService {
     'configure a download path mapping for this backend',
   );
 
-  /// 开一份后端视图、定出种子所在的那台（[RoutedTorrentBackend.backendOf]；哪台都不
-  /// 认识时按落点那一台算，它按自己的契约答「没有这颗」），再在同一份视图上做 [body]。
+  /// 开一份后端视图、定出种子所在的那台（[RoutedTorrentBackend.backendOf]；问遍了确实
+  /// 哪台都没有时按落点那一台算，它按自己的契约答「没有这颗」），再在同一份视图上做
+  /// [body]。问到的都没有、又有持有者连不上（在哪台说不清）时不动引擎、不按落点那一台
+  /// 的映射去解释路径，如实报引擎失败。
   Future<RelocateOutcome> _withBackend(
     String infoHash,
     Future<RelocateOutcome> Function(RoutedTorrentBackend backend, String owner)
@@ -212,8 +214,12 @@ class DownloadRelocateService {
   ) async {
     final RoutedTorrentBackend backend = _backendFactory();
     try {
-      final String owner =
-          await backend.backendOf(infoHash) ?? backend.primaryBackend;
+      final String owner;
+      try {
+        owner = await backend.backendOf(infoHash) ?? backend.primaryBackend;
+      } on TorrentBackendUnreachable catch (e) {
+        return RelocateOutcome.engineFailed(e.reason);
+      }
       return await body(backend, owner);
     } finally {
       _releaseBackend(backend);

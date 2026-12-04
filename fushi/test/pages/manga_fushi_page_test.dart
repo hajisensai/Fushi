@@ -454,12 +454,15 @@ void main() {
           format: const Value<String>('manga'),
         ),
       );
-      // 预存进度：第 2 页（0-based page=1），落本地卷那一章的状态（设计 §3.9）。
-      await MangaProgressStore(db).save(
-        bookUid: (await db.resolveEpubBookUid(bookKey))!,
-        chapterKey: kLocalVolumeChapterKey,
-        page: 1,
-        fraction: 0,
+      // 预存进度：第 2 页（0-based sectionIndex=1）。本地卷的书级进度经书级进度仓落本地卷
+      // 那一章的状态（设计 §3.9）。
+      await ReaderProgressStore(db).commit(
+        LocalProgressWrite(
+          bookUid: (await db.resolveEpubBookUid(bookKey))!,
+          sectionIndex: 1,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(0),
+        ),
       );
 
       await tester.pumpWidget(_harness(appModel, _item(bookKey), bookKey));
@@ -494,6 +497,91 @@ void main() {
           .data,
       '2',
     );
+  });
+
+  // BUG-5655 在漫画阅读器上的等价能力（合并收口）：本地卷的书级进度归书级进度仓，阅读器
+  // 开着时别的写者（互联落地 / host 收 PUT / 云同步）落进来，没翻过的阅读器跟过去，关书
+  // flush 也不把它盖回去。
+  testWidgets('本地卷开着时外部落地：没翻过就跟过去，关书不盖回', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(600, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
+    addTearDown(db.close);
+    final _MangaTestAppModel appModel = _MangaTestAppModel(db);
+    final Directory bookDir = Directory.systemTemp.createTempSync(
+      'manga_page_landing_',
+    );
+    addTearDown(() {
+      if (bookDir.existsSync()) bookDir.deleteSync(recursive: true);
+    });
+    File(p.join(bookDir.path, 'manga.json')).writeAsStringSync(_mangaJson());
+    Directory(p.join(bookDir.path, 'images')).createSync();
+    File(p.join(bookDir.path, 'images', 'p001.jpg')).writeAsBytesSync(<int>[1]);
+    File(p.join(bookDir.path, 'images', 'p002.jpg')).writeAsBytesSync(<int>[2]);
+    const String bookKey = 'landing-manga';
+    final Finder currentPage = find.byKey(
+      const ValueKey<String>('manga_slider_current_page'),
+    );
+    await tester.runAsync(() async {
+      await db.insertEpubBook(
+        EpubBooksCompanion.insert(
+          bookKey: bookKey,
+          title: bookKey,
+          epubPath: 'manga.json',
+          extractDir: rootRegistry.toStored(bookDir.path),
+          chapterCount: 2,
+          chaptersJson: '[]',
+          importedAt: DateTime.now().millisecondsSinceEpoch,
+          format: const Value<String>('manga'),
+        ),
+      );
+      final String uid = (await db.resolveEpubBookUid(bookKey))!;
+      final ReaderProgressStore store = ReaderProgressStore(db);
+      await store.commit(
+        LocalProgressWrite(
+          bookUid: uid,
+          sectionIndex: 1,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(0),
+        ),
+      );
+      final ReaderPosition opened = (await store.findByBookUid(uid))!;
+
+      await tester.pumpWidget(_harness(appModel, _item(bookKey), bookKey));
+      await _untilContentReady(tester);
+      expect(tester.widget<Text>(currentPage).data, '2');
+
+      // 另一台设备读回第 1 页，经进度仓落到本机（与阅读器同一个入口）。
+      final ReaderProgressOutcome landed = await store.commit(
+        AdoptedProgressWrite(
+          bookUid: uid,
+          sectionIndex: 0,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(0),
+          sourceStamp: opened.updatedAt + 1,
+          guard: DecidedAgainst(opened.updatedAt),
+        ),
+      );
+      expect(landed.written, isTrue);
+      await untilRealAsync(() async {
+        await tester.pump();
+        return tester.widget<Text>(currentPage).data == '1';
+      }, what: 'reader followed the external landing to page 1');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await ExitFlushRegistry.instance.flushAll();
+      expect((await store.findByBookUid(uid))?.sectionIndex, 0);
+      expect(
+        (await db.getMangaChapterState(
+          bookUid: uid,
+          chapterKey: kLocalVolumeChapterKey,
+        ))?.lastPage,
+        0,
+      );
+      expect(await db.getAllReaderPositions(), isEmpty);
+    });
   });
 
   testWidgets(
@@ -539,11 +627,13 @@ void main() {
         final String uid = (await db.resolveEpubBookUid(bookKey))!;
         // 书级视图（单章作品 = 那一章状态的投影）经进度仓读。
         final ReaderProgressStore positions = ReaderProgressStore(db);
-        await MangaProgressStore(db).save(
-          bookUid: uid,
-          chapterKey: kLocalVolumeChapterKey,
-          page: 0,
-          fraction: 0,
+        await positions.commit(
+          LocalProgressWrite(
+            bookUid: uid,
+            sectionIndex: 0,
+            normCharOffset: 0,
+            charAnchor: const ReaderCharAnchor.exact(0),
+          ),
         );
         final ReaderPosition? original = await positions.findByBookUid(uid);
         await tester.pumpWidget(
@@ -1654,31 +1744,51 @@ void main() {
     });
   });
 
-  test('webtoon 进度经章状态写穿：页内千分比往返', () async {
+  test('webtoon 进度经书级进度仓写穿本地卷那一章：页内千分比往返', () async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     await db.prefsCore.load();
     addTearDown(db.close);
     const String bookKey = 'webtoon_book';
-    final MangaProgressStore store = MangaProgressStore(db);
+    await db.insertEpubBook(
+      EpubBooksCompanion.insert(
+        bookKey: bookKey,
+        title: bookKey,
+        epubPath: 'manga.json',
+        extractDir: rootRegistry.toStored('/tmp/$bookKey'),
+        chapterCount: 1,
+        chaptersJson: '[]',
+        importedAt: 1,
+        format: const Value<String>('manga'),
+      ),
+    );
+    final String uid = (await db.resolveEpubBookUid(bookKey))!;
+    final ReaderProgressStore store = ReaderProgressStore(db);
 
-    // 页面的落库口径：page=页码、fraction=页内千分比。
-    await store.save(
-      bookUid: bookKey,
-      chapterKey: kLocalVolumeChapterKey,
-      page: 3,
-      fraction: MangaFushiPage.webtoonFractionToCharOffset(0.75),
+    // 页面的落库口径：sectionIndex=页码、normCharOffset=0、charOffset=页内千分比。
+    await store.commit(
+      LocalProgressWrite(
+        bookUid: uid,
+        sectionIndex: 3,
+        normCharOffset: 0,
+        charAnchor: ReaderCharAnchor.exact(
+          MangaFushiPage.webtoonFractionToCharOffset(0.75),
+        ),
+      ),
     );
-    final MangaChapterProgress? restored = await store.chapter(
-      bookUid: bookKey,
-      chapterKey: kLocalVolumeChapterKey,
-    );
+    final ReaderPosition? restored = await store.findByBookUid(uid);
     expect(restored, isNotNull);
-    expect(restored!.page, 3);
+    expect(restored!.sectionIndex, 3);
     expect(
-      MangaFushiPage.charOffsetToWebtoonFraction(restored.fraction),
+      MangaFushiPage.charOffsetToWebtoonFraction(restored.charOffset),
       0.75,
       reason: 'webtoon 页内滚动位置必须经 charOffset 千分比写穿并无损恢复',
     );
+    // 单章作品的书级进度就是它那一章的状态（设计 §3.9），reader_positions 不留漫画行。
+    final MangaChapterProgress? chapter = await MangaProgressStore(
+      db,
+    ).chapter(bookUid: uid, chapterKey: kLocalVolumeChapterKey);
+    expect(chapter?.page, 3);
+    expect(await db.getAllReaderPositions(), isEmpty);
   });
 
   group('键位经注册表解析后的上下文门控（inputActionForShortcut）', () {

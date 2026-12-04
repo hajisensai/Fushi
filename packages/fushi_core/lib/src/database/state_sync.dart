@@ -14,6 +14,8 @@ import 'dart:convert';
 
 import 'package:meta/meta.dart';
 
+import 'sync_stamp.dart';
+
 /// `video_playback_settings`：行键 = 视频 uid。
 const String kStateSyncVideoPlayback = 'video_playback_settings';
 
@@ -125,18 +127,22 @@ String stateSyncKey(String table, String row, String field) =>
   return (table, row, field);
 }
 
-/// 把多台对端的状态字段折叠成「每个字段戳最新的那份」。戳相同取值编码字典序较大的，
-/// 与折叠顺序无关（各设备折出同一个结果）。
+/// 把多台对端的状态字段折叠成「每个字段戳最新的那份」。戳按 [trustedStoredSyncStamp]
+/// 看（毒戳按 0，与偏好的 `foldSettingsSnapshots` 同一纪律，BUG-3367）；可信戳相同取值
+/// 编码字典序较大的，与折叠顺序无关（各设备折出同一个结果）。
 Map<String, StateSyncEntry> foldStateSyncEntries(
-  Iterable<Iterable<StateSyncEntry>> peers,
-) {
+  Iterable<Iterable<StateSyncEntry>> peers, {
+  required int nowMs,
+}) {
+  int stamp(StateSyncEntry e) => trustedStoredSyncStamp(e.at, nowMs: nowMs);
   final Map<String, StateSyncEntry> out = <String, StateSyncEntry>{};
   for (final Iterable<StateSyncEntry> peer in peers) {
     for (final StateSyncEntry e in peer) {
       final StateSyncEntry? cur = out[e.key];
       if (cur == null ||
-          e.at > cur.at ||
-          (e.at == cur.at && e.encodedValue.compareTo(cur.encodedValue) > 0)) {
+          stamp(e) > stamp(cur) ||
+          (stamp(e) == stamp(cur) &&
+              e.encodedValue.compareTo(cur.encodedValue) > 0)) {
         out[e.key] = e;
       }
     }
@@ -144,14 +150,21 @@ Map<String, StateSyncEntry> foldStateSyncEntries(
   return out;
 }
 
-/// 对端这个字段该不该落到本机：本机没有值也没有戳（从没设过）时有值就收；否则对端戳
-/// **严格更新**且值不同才收，平局保留本机——与偏好设置的 `settingsToAdopt` 同一规则。
-bool stateSyncShouldAdopt({
+/// 对端这个字段该不该落到本机，该落时返回要写下的戳（null = 不落）：本机没有值也没有戳
+/// （从没设过）时有值就收；否则对端戳**严格更新**且值不同才收，平局保留本机——与偏好
+/// 设置的 `settingsToAdopt` 同一规则。「更新」与落地戳都经 [syncStampToLand]（两侧毒戳
+/// 按 0、落地戳截到未来余量内）：调用方只能拿返回的戳落库，不会把对端原戳原样写下。
+int? stateSyncLandingStamp({
   required Object? localValue,
   required int localAt,
   required StateSyncEntry remote,
+  required int nowMs,
 }) {
-  final String remoteValue = remote.encodedValue;
-  if (localValue == null && localAt <= 0) return remote.value != null;
-  return remote.at > localAt && jsonEncode(localValue) != remoteValue;
+  if (localValue == null && localAt <= 0) {
+    return remote.value == null
+        ? null
+        : capFutureSyncStamp(remote.at, nowMs: nowMs);
+  }
+  if (jsonEncode(localValue) == remote.encodedValue) return null;
+  return syncStampToLand(remote.at, localAt, nowMs: nowMs);
 }

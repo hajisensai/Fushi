@@ -167,7 +167,7 @@ class SettingsSnapshot {
           table: parsed.$1,
           row: parsed.$2,
           field: parsed.$3,
-          value: e['v'],
+          value: _stateValueFromWire(e['v']),
           at: t is int && t > 0 ? t : 0,
         );
         state[entry.key] = entry;
@@ -181,6 +181,28 @@ class SettingsSnapshot {
     );
   }
 }
+
+/// 状态段一个字段的值（对端 JSON：标量 / 列表 / 对象）逐层拷成本进程的值，交给
+/// [StateSyncEntry] 的不再是对端文档的一部分。不是 JSON 值（对象键不是字符串等）抛
+/// [FormatException]，整份快照按坏快照处理。
+Object? _stateValueFromWire(Object? raw) => switch (raw) {
+  null => null,
+  final bool b => b,
+  final num n => n,
+  final String s => s,
+  final List<Object?> list => <Object?>[
+    for (final Object? item in list) _stateValueFromWire(item),
+  ],
+  final Map<Object?, Object?> map => <String, Object?>{
+    for (final MapEntry<Object?, Object?> entry in map.entries)
+      _stateKeyFromWire(entry.key): _stateValueFromWire(entry.value),
+  },
+  _ => throw FormatException('state value is not JSON: ${raw.runtimeType}'),
+};
+
+String _stateKeyFromWire(Object? key) => key is String
+    ? key
+    : throw FormatException('state value object key is not a string: $key');
 
 /// 同步根下设置快照的命名空间与文件名。
 const String kSyncSettingsNamespace = '__settings__';

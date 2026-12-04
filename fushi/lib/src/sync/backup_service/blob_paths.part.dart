@@ -72,8 +72,9 @@ Future<_BackupBlobPaths> _migrateBackupBlob({
 }) async {
   final StorageRootTable sourceRoots =
       meta?.sourceRoots ?? StorageRootTable.none;
-  final FushiDatabase db = FushiDatabase.atFile(
+  final FushiDatabase db = FushiDatabase.openFile(
     dbPath,
+    access: _backupAccess,
     hostContext: _backupBlobContext(sourceRoots),
   );
   try {
@@ -194,8 +195,9 @@ final class _LiveRoots {
         defined: DatabaseDefinedRoots.none,
       );
     }
-    final FushiDatabase db = FushiDatabase(
+    final FushiDatabase db = FushiDatabase.open(
       dbDirectory,
+      access: _backupAccess,
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
@@ -240,8 +242,9 @@ Future<StoredPath Function(StoredPath path)> _rekeyCopySourcePaths(
   required DatabaseDefinedRoots Function(DatabaseDefinedRoots copyDefined)
   target,
 }) async {
-  final FushiDatabase db = FushiDatabase.atFile(
+  final FushiDatabase db = FushiDatabase.openFile(
     copyPath,
+    access: _backupAccess,
     hostContext: AppDatabaseHostContexts.localCopy,
   );
   try {
@@ -312,8 +315,9 @@ Future<void> _relocatePackedPaths({
   required Map<String, String> targets,
 }) async {
   if (packed.isEmpty) return;
-  final FushiDatabase db = FushiDatabase(
+  final FushiDatabase db = FushiDatabase.open(
     dbDirectory,
+    access: _backupAccess,
     hostContext: AppDatabaseHostContexts.live,
   );
   try {
@@ -345,25 +349,25 @@ final Set<String> _packedFilePrefixes = <String>{
 };
 
 /// 校验清单里一条随包散文件的包内路径（不可信数据）并返回规范形态 `<前缀>/<相对路径>`：前缀
-/// 必须是 [_packedFilePrefixes] 之一，相对路径非空、不是绝对路径、规范化后不跳出前缀目录
-/// （与解压同一套越界规则）。不合格抛 [FormatException]——在 [_migrateBackupBlob] 里，早于
-/// 任何破坏性动作。
+/// 必须是 [_packedFilePrefixes] 之一，相对路径经 [PathContainment.untrustedTarget]（解压与
+/// 同步资产包同一套越界规则：空、带根、`..` 段、规范化后跳出前缀目录都拒）判在前缀目录之内，
+/// 且不是前缀目录本身。不合格抛 [FormatException]——在 [_migrateBackupBlob] 里，早于任何
+/// 破坏性动作。
 String _checkedPackedArchivePath(String archivePath) {
   final String slashed = archivePath.replaceAll(r'\', '/');
   final int slash = slashed.indexOf('/');
   final String prefix = slash <= 0 ? '' : slashed.substring(0, slash);
   final String relative = slash <= 0 ? '' : slashed.substring(slash + 1);
-  final String normalized = p.posix.normalize(relative);
-  if (!_packedFilePrefixes.contains(prefix) ||
-      relative.isEmpty ||
-      p.posix.isAbsolute(relative) ||
-      p.windows.isAbsolute(relative) ||
-      normalized == '.' ||
-      normalized == '..' ||
-      normalized.startsWith('../')) {
+  final String? target = _packedFilePrefixes.contains(prefix)
+      ? PathContainment.lexical(
+          prefix,
+          context: p.posix,
+        ).untrustedTarget(relative)
+      : null;
+  if (target == null || target == prefix || isRootedPath(relative)) {
     throw FormatException('Invalid backup archive path: $archivePath');
   }
-  return '$prefix/$normalized';
+  return target;
 }
 
 /// 覆盖导入：从本机旧库 [sourcePath]（主库换掉之前的那份，与 `pre-restore.bak` 同一份内容）

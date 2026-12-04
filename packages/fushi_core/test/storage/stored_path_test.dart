@@ -28,20 +28,22 @@ void main() {
     expect(StoredPath.looksLikeUri('Https://example.com/'), isTrue);
   });
 
-  test('非法 rel 在构造期拒绝', () {
+  test('非法 rel 在构造期拒绝（调用方违约：ContractError）', () {
+    expect(StoredPath.isValidRel('a/b'), isTrue);
+    expect(StoredPath.isValidRel(r'a\b'), isFalse);
     for (final String rel in <String>['/a', 'a//b', 'a/./b', '../a', r'a\b']) {
       expect(
         () => StoredPath.inRoot(StorageRootId.documents, rel),
-        throwsArgumentError,
+        throwsA(isA<ContractError>()),
         reason: rel,
       );
     }
-    expect(() => StoredPath.inSource(0, 'a'), throwsArgumentError);
-    expect(() => StoredPath.external(''), throwsArgumentError);
-    expect(() => StoredPath.uri('/abs/path'), throwsArgumentError);
+    expect(() => StoredPath.inSource(0, 'a'), throwsA(isA<ContractError>()));
+    expect(() => StoredPath.external(''), throwsA(isA<ContractError>()));
+    expect(() => StoredPath.uri('/abs/path'), throwsA(isA<ContractError>()));
     expect(
       () => StoredPath.uri('fushi-root://documents/a'),
-      throwsArgumentError,
+      throwsA(isA<ContractError>()),
     );
   });
 

@@ -19,6 +19,7 @@ library;
 import 'package:drift/drift.dart';
 
 import 'database.dart';
+import 'sync_stamp.dart';
 
 /// 一本有声书的位置：全书毫秒 + 最后变动时刻（epoch 毫秒；0 = 时刻未知 / 无记录）。
 typedef AudiobookPosition = ({int positionMs, int updatedAtMs});
@@ -106,37 +107,45 @@ final class AudiobookStateStore {
   /// 关书的强制 flush 不得重盖戳，否则开书 LWW 会被写入顺序而不是用户行为决定。变了就
   /// 把位置与戳一次写下、返回 true。
   ///
-  /// 戳取 `max(now, 已存戳 + 1)`：已存戳可能来自时钟略快的对端（host 允许 +5 分钟偏差），
-  /// 本机这次写入在因果上晚于它，必须严格更新，否则下一轮 LWW 会让旧的对端值把用户刚
-  /// 做的改动拉回去。
+  /// 戳取 [localSyncStampAfter]（`max(now, 已存戳 + 1)`，已存毒戳按 0）：已存戳可能来自
+  /// 时钟略快的对端（host 允许 +5 分钟偏差），本机这次写入在因果上晚于它，必须严格更新，
+  /// 否则下一轮 LWW 会让旧的对端值把用户刚做的改动拉回去。
   Future<bool> recordLocalPosition(String progressKey, int positionMs) =>
       _db.transaction(() async {
         final AudiobookProgressRow? row = await _progressRow(progressKey);
         if ((row?.positionMs ?? 0) == positionMs) return false;
-        final int stored = row?.positionAt ?? 0;
-        final int now = _nowMs();
         await _upsertProgress(
           progressKey,
           positionMs: positionMs,
-          positionAt: now > stored ? now : stored + 1,
+          positionAt: localSyncStampAfter(
+            row?.positionAt ?? 0,
+            nowMs: _nowMs(),
+          ),
         );
         return true;
       });
 
-  /// 落地对端带戳位置（同步 pull、下载后回填）：仅当 [stampMs] **严格大于**已存戳（无
-  /// 记录 0）时写下，返回是否写入。比较与写入同一事务，调用方拿着过期快照也不会盖掉
-  /// 期间本机写下的更新位置；平局保留本机。
+  /// 落地对端带戳位置（同步 pull、下载后回填）：仅当 [stampMs] **严格新于**已存戳（无
+  /// 记录 0）时写下，返回是否写入。判定与落地戳都经 [syncStampToLand]（两侧毒戳按 0、
+  /// 落地戳截到未来余量内，BUG-3367 / BUG-5716）。比较与写入同一事务，调用方拿着过期
+  /// 快照也不会盖掉期间本机写下的更新位置；平局保留本机。[nowMs] 缺省 = 现在。
   Future<bool> applyPositionIfNewer(
     String progressKey, {
     required int positionMs,
     required int stampMs,
+    int? nowMs,
   }) => _db.transaction(() async {
     final AudiobookProgressRow? row = await _progressRow(progressKey);
-    if (stampMs <= (row?.positionAt ?? 0)) return false;
+    final int? landed = syncStampToLand(
+      stampMs,
+      row?.positionAt ?? 0,
+      nowMs: nowMs ?? _nowMs(),
+    );
+    if (landed == null) return false;
     await _upsertProgress(
       progressKey,
       positionMs: positionMs,
-      positionAt: stampMs,
+      positionAt: landed,
     );
     return true;
   });
@@ -243,32 +252,39 @@ final class AudiobookStateStore {
           progressKey,
         );
         if ((row?.delayMs ?? 0) == delayMs) return false;
-        final int stored = row?.delayAt ?? 0;
-        final int now = _nowMs();
         await _patchSettings(
           progressKey,
           AudiobookPlaybackSettingsCompanion(
             delayMs: Value<int?>(delayMs),
-            delayAt: Value<int>(now > stored ? now : stored + 1),
+            delayAt: Value<int>(
+              localSyncStampAfter(row?.delayAt ?? 0, nowMs: _nowMs()),
+            ),
           ),
         );
         return true;
       });
 
-  /// 落地对端带戳调轴（同步 pull / host 收 PUT）：仅当 [stampMs] 严格大于已存戳时写下，
-  /// 返回是否写入；平局保留本机（与 `resolveDelayLww` 的 a 侧平局规则一致）。
+  /// 落地对端带戳调轴（同步 pull / host 收 PUT）：仅当 [stampMs] 严格新于已存戳时写下，
+  /// 返回是否写入；平局保留本机（与 `resolveDelayLww` 的 a 侧平局规则一致）。判定与落地
+  /// 戳经 [syncStampToLand]（与 [applyPositionIfNewer] 同一纪律）。[nowMs] 缺省 = 现在。
   Future<bool> applyDelayIfNewer(
     String progressKey, {
     required int delayMs,
     required int stampMs,
+    int? nowMs,
   }) => _db.transaction(() async {
     final AudiobookPlaybackSettingsRow? row = await _settingsRow(progressKey);
-    if (stampMs <= (row?.delayAt ?? 0)) return false;
+    final int? landed = syncStampToLand(
+      stampMs,
+      row?.delayAt ?? 0,
+      nowMs: nowMs ?? _nowMs(),
+    );
+    if (landed == null) return false;
     await _patchSettings(
       progressKey,
       AudiobookPlaybackSettingsCompanion(
         delayMs: Value<int?>(delayMs),
-        delayAt: Value<int>(stampMs),
+        delayAt: Value<int>(landed),
       ),
     );
     return true;

@@ -11,9 +11,9 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 import '../../helpers/video_progress_seed.dart';
-import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import '../../helpers/video_progress_fields.dart';
 
 /// 手动「标记已看 / 未看」：真写库 + 真跑「下一集」选择器，焊死两件事：

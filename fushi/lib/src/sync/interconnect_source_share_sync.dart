@@ -29,6 +29,7 @@
 /// 这台设备的主人自己打开了，host 才能往本机装插件。
 library;
 
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fushi/src/sync/host_keyed_scope.dart';

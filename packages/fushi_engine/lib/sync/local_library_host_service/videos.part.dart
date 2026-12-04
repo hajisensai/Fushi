@@ -303,6 +303,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     // （[VideoPlaybackSettingsStore.resolve]）；设置行已批量预取，不逐行发查询。
     final VideoPlaybackSyncState playback = VideoPlaybackSettingsStore.resolve(
       playbackRow,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
       series: collectionRow,
       baseCompletedAt: progress.completedAt,
       completedAt: progress.completedAt,
@@ -841,6 +842,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     ).read(VideoProgressKey(id));
     return VideoPlaybackSettingsStore.resolve(
       await VideoPlaybackSettingsStore(_db).row(id),
+      nowMs: DateTime.now().millisecondsSinceEpoch,
       series: col,
       baseCompletedAt: progress.completedAt,
       completedAt: progress.completedAt,

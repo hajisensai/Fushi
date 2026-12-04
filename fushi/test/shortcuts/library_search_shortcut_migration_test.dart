@@ -245,7 +245,7 @@ void main() {
         ShortcutSurface.home,
         KeyboardShortcutInput(
           LogicalKeyboardKey.keyF,
-          modifiers: <ModifierKey>{ModifierKey.ctrl},
+          modifiers: const <ModifierKey>{ModifierKey.ctrl},
         ),
       ),
       ShortcutAction.homeFocusSearch,
@@ -260,7 +260,7 @@ void main() {
         ShortcutSurface.home,
         KeyboardShortcutInput(
           LogicalKeyboardKey.keyF,
-          modifiers: <ModifierKey>{ModifierKey.ctrl},
+          modifiers: const <ModifierKey>{ModifierKey.ctrl},
         ),
       ),
       ShortcutAction.librarySearch,
@@ -270,7 +270,7 @@ void main() {
         ShortcutSurface.home,
         KeyboardShortcutInput(
           LogicalKeyboardKey.keyK,
-          modifiers: <ModifierKey>{ModifierKey.ctrl},
+          modifiers: const <ModifierKey>{ModifierKey.ctrl},
         ),
       ),
       ShortcutAction.homeFocusSearch,

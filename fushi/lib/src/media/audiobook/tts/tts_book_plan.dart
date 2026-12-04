@@ -12,12 +12,11 @@ library;
 
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/tts/tts_pronunciation.dart';
 
-import 'package:fushi/src/reader/reader_audio_position.dart';
 import 'package:fushi/src/reader/reader_resource_sanitizer.dart';
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 class TtsPlanSentence {
   const TtsPlanSentence({

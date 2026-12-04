@@ -34,6 +34,9 @@ VideoMetadataWork _work({
 );
 
 void main() {
+  // 不开库的纯函数用例：测试 isolate 里登记空根表（与生产开库前 registerRoots 同一装配）。
+  setUp(() => rootRegistry.registerRoots(StorageRootTable.none));
+
   group('scrapedMediaReference（准确率的分水岭：身份从刮削来，不从文件名猜）', () {
     test('外部 id 全量带过去——Jimaku 按 anilist_id 直查、OpenSubtitles 按 imdb', () {
       final VideoMediaReference ref = scrapedMediaReference(

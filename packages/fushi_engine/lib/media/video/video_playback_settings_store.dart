@@ -64,9 +64,11 @@ final class VideoPlaybackSettingsStore {
   /// 都经这一处，三处读到的同一条视频永远是同一组值。
   ///
   /// [baseCompletedAt] 是没有标记戳时的看完时刻；[completedAt] / [completedMarkedAt] 是
-  /// 带戳的看完标记（都不在这张表里，由调用方给）。
+  /// 带戳的看完标记（都不在这张表里，由调用方给）。[nowMs] 是调用方的当前时刻：库里
+  /// 存着的未来戳（毒戳，BUG-3367）按它判，压不过真实戳（[VideoPlaybackSyncState.merge]）。
   static VideoPlaybackSyncState resolve(
     VideoPlaybackSettingsRow? row, {
+    required int nowMs,
     MediaCollectionRow? series,
     int? baseCompletedAt,
     int? completedAt,
@@ -93,6 +95,7 @@ final class VideoPlaybackSettingsStore {
       completedAt: completedAt,
       completedMarkedAt: completedMarkedAt,
     ),
+    nowMs: nowMs,
   );
 
   /// 副字幕来源的本机文本形态（[VideoPlaybackSyncState] 是播放器 / wire 的形态）；字幕文件

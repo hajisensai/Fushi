@@ -17,10 +17,10 @@ import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 用户报告：底栏点「查词」进不了输入状态——搜索框既不聚焦（键盘不弹），上一次的
 /// 查询词还留在框里，得先手动点 × 再点框。

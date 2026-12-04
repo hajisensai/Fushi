@@ -1137,19 +1137,15 @@ class VideoFilenameOrganizeService {
         return const _TorrentScan(VideoFilenameTorrentCheck.verified);
       }
       unreachable.addAll(backend.unreachable);
-      // 列表按容错契约在连不上时是空的：先逐台探测，连不上的那台不能替自己作证。
-      for (final RoutedTorrentProbe probe in await backend.probeHolders()) {
-        if (!probe.outcome.ok) {
-          unreachable.add(
-            '${probe.backend}'
-            '${probe.outcome.failure == null ? '' : ' (${probe.outcome.failure})'}',
-          );
-        }
+      final RoutedTorrentListing listing = await backend
+          .listTorrentsByBackend();
+      // 连不上的那台不能替自己作证：它上面有没有做种的文件是未知的。
+      for (final RoutedTorrentUnreachable miss in listing.unreachable) {
+        unreachable.add('${miss.backend} (${miss.reason})');
       }
       final Map<String, List<VideoDownloadPathMapping>> configuredFor =
           <String, List<VideoDownloadPathMapping>>{};
-      for (final RoutedTorrentSnapshot entry
-          in await backend.listTorrentsByBackend()) {
+      for (final RoutedTorrentSnapshot entry in listing.torrents) {
         final TorrentSnapshot torrent = entry.torrent;
         final String remote = torrent.savePath.trim();
         if (remote.isEmpty) continue;

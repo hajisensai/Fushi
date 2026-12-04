@@ -44,9 +44,9 @@ import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_engine/sync/local_directory_asset_store.dart';
 import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 import 'srs_test_support.dart';
-import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 /// 协议 3 的读者版本：位置 meta 的 `minReader` 大于它就停下。
 const int kProtocol3Reader = 3;

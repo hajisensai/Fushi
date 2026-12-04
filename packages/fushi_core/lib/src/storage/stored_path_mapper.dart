@@ -24,6 +24,7 @@
 /// 纯 Dart、不碰文件系统（只做字符串换算），app 与无头服务端共用。
 library;
 
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 import 'package:path/path.dart' as p;
 
 import '../database/database_host_context.dart';
@@ -181,7 +182,7 @@ final class StoredPathMapper {
   /// [StoredPath]。[value] 不得为空（空串在库里表示「没有」，由调用方先判）。
   StoredPath classify(String value) {
     if (value.isEmpty) {
-      throw ArgumentError.value(value, 'value', 'must not be empty');
+      throw ContractError.value(value, 'value', 'must not be empty');
     }
     if (StoredPath.isFushiForm(value)) return StoredPath.parse(value);
     if (StoredPath.looksLikeUri(value)) return UriPath(value);
@@ -251,15 +252,13 @@ final class StoredPathMapper {
       }
       // 作用域外（不随这个根搬的顶层项）：交给更短的锚点，都不归就落外部路径。
       if (!anchor.covers(rel)) continue;
-      try {
-        final int? sourceId = anchor.sourceId;
-        return sourceId != null
-            ? SourcePath(sourceId, rel)
-            : RootedPath(anchor.root!, rel);
-      } on ArgumentError {
-        // rel 不合规（例如 POSIX 文件名里有反斜杠）：表达不了，留给外部路径。
-        return null;
-      }
+      // rel 不合规（例如 POSIX 文件名里有反斜杠）：表达不了，留给外部路径。构造前判，
+      // 构造器的违规是调用方的编程错误（ContractError），不拿它当校验。
+      if (!StoredPath.isValidRel(rel)) return null;
+      final int? sourceId = anchor.sourceId;
+      return sourceId != null
+          ? SourcePath(sourceId, rel)
+          : RootedPath(anchor.root!, rel);
     }
     return null;
   }
@@ -285,11 +284,7 @@ final class StoredPathMapper {
         final String rel = inContainer == subdir
             ? ''
             : inContainer.substring(subdir.length + 1);
-        try {
-          return RootedPath(root, rel);
-        } on ArgumentError {
-          return null;
-        }
+        return StoredPath.isValidRel(rel) ? RootedPath(root, rel) : null;
       }
     }
     return null;
@@ -313,7 +308,7 @@ final class StoredPathMapper {
 
   _Canon _canon(String path) =>
       _tryCanon(path) ??
-      (throw ArgumentError.value(path, 'path', 'not an absolute path'));
+      (throw ContractError.value(path, 'path', 'not an absolute path'));
 
   /// 规范形；不是绝对路径（相对路径、裸文件名）时 null。
   _Canon? _tryCanon(String raw) {

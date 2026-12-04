@@ -16,7 +16,7 @@ import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/manga/manga_progress_store.dart';
+import 'package:fushi_audio/fushi_audio.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
@@ -186,11 +186,13 @@ Future<void> _pumpBook(
     );
     if (savedPage > 0) {
       // 进度落本地卷那一章的状态（设计 §3.9）。
-      await MangaProgressStore(db).save(
-        bookUid: (await db.resolveEpubBookUid(bookKey))!,
-        chapterKey: kLocalVolumeChapterKey,
-        page: savedPage,
-        fraction: 0,
+      await ReaderProgressStore(db).commit(
+        LocalProgressWrite(
+          bookUid: (await db.resolveEpubBookUid(bookKey))!,
+          sectionIndex: savedPage,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(0),
+        ),
       );
     }
     await tester.pumpWidget(_harness(appModel, bookKey));

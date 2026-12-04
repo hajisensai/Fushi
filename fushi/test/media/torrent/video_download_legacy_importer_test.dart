@@ -16,6 +16,7 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart'
 import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/qbittorrent_client.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
@@ -177,7 +178,7 @@ void main() {
       LegacyExternalDownloadBackend(
         config: _qbConfig,
         identity: _qbIdentity,
-        listTorrents: listTorrents,
+        snapshotCategories: listTorrents,
       );
 
   LegacyBackendTorrentLister snapshot(List<LegacyBackendTorrent> torrents) =>
@@ -607,7 +608,13 @@ void main() {
       expect(await pendingLegacyPlanTorrentIds(root), isEmpty);
       final Set<String> keepIds = await loadEmbeddedTorrentResumeIds(database);
       expect(keepIds, contains(legacy.id));
-      expect(pruneResumeFiles(resumeDir: resumeDir.path, keepIds: keepIds), 0);
+      expect(
+        pruneResumeFiles(
+          resumeDir: resumeDir.path,
+          retention: TorrentRetention.of(keepIds),
+        ),
+        0,
+      );
       expect(resume.readAsStringSync(), 'resume bytes');
     },
   );

@@ -28,7 +28,6 @@ import 'package:fushi_engine/media/video/video_path_migration.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
-import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 
@@ -878,22 +877,9 @@ class VideoBookRepository {
   Future<void> updateCurrentEpisode(String bookUid, int episodeIndex) =>
       _db.updateVideoBookEpisode(bookUid, episodeIndex);
 
-  /// 回写整段播放列表 JSON（各集 positionMs 改变时持久化每集进度）。
-  Future<void> updatePlaylistJson(String bookUid, String playlistJson) =>
-      _db.updateVideoBookPlaylistJson(bookUid, playlistJson);
-
   /// 换掉已在库那一行的流规格（`streamSpecJson`）；行不存在返回 0。不是入库。
   Future<int> updateStreamSpec(String bookUid, String? streamSpecJson) =>
       _db.updateVideoBookStreamSpec(bookUid, streamSpecJson);
-
-  /// 更新音画延迟（毫秒）：字幕 cue 同步偏移，跨重启保留。
-  Future<void> updateDelayMs(String bookUid, int delayMs) =>
-      _db.updateVideoBookDelayMs(bookUid, delayMs);
-
-  /// 更新副字幕独立调轴（毫秒，schema v86，TODO-2837）。[secondaryDelayMs] 为
-  /// null = 清除独立值（副字幕回到跟随主字幕 [updateDelayMs] 的值）。
-  Future<void> updateSecondaryDelayMs(String bookUid, int? secondaryDelayMs) =>
-      _db.updateVideoBookSecondaryDelayMs(bookUid, secondaryDelayMs);
 
   /// 更新用户选中的字幕源（外挂存绝对路径；内嵌存 `embedded:<n>`；用户显式关闭存
   /// `off:` 哨兵 `SubtitleTrackOff`，TODO-818；null=无偏好/从未选过，按

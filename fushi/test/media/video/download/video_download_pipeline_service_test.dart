@@ -1514,7 +1514,7 @@ void main() {
             hash: _torrentHash,
             name: 'Show',
             progress: 1,
-            state: 'uploading',
+            phase: TorrentPhase.seeding,
             savePath: saveRoot.path,
             contentPath: p.join(saveRoot.path, 'Show'),
             amountLeft: 0,
@@ -4308,6 +4308,62 @@ void main() {
       expect(backend.pauseCalls, 0);
     },
   );
+
+  // BUG-5731 复审：删除任务摘种子只问**任务绑定的**那台后端（按 job.backendKind
+  // 认领），能力位也按它判。两台后端能力位互相错开：读回别的后端时「能摘的没摘」
+  // 或「不能摘的去摘」必有一条红（原 AnimeDownloadService.deletePlan 的同名闸门，
+  // 旧 JSON 计划系统删除后由管线接住）。
+  test('delete removes the torrent through the job-bound backend and gates '
+      "removal on that backend's capabilities", () async {
+    const VideoDownloadBackendIdentity qbIdentity =
+        VideoDownloadBackendIdentity(
+          kind: 'qbittorrent',
+          profileId: 'embedded',
+          fingerprint: 'installation-fingerprint',
+        );
+    final _UndeclaredRemovalBackend embedded = _UndeclaredRemovalBackend();
+    final _RemovingTorrentBackend qb = _RemovingTorrentBackend();
+    final _PipelineEnvironment environment = await _PipelineEnvironment.create(
+      backend: embedded,
+      backendResolver: (VideoDownloadJobRow job) async =>
+          job.backendKind == 'qbittorrent'
+          ? VideoDownloadBackendBinding(backend: qb, identity: qbIdentity)
+          : VideoDownloadBackendBinding(
+              backend: embedded,
+              identity: _expectedIdentity,
+            ),
+    );
+    addTearDown(environment.close);
+    const String onQb = 'cccccccccccccccccccccccccccccccccccccccc';
+    const String onEmbedded = 'dddddddddddddddddddddddddddddddddddddddd';
+    await environment.insertJob(
+      jobId: 'job-on-qb',
+      stage: VideoDownloadJobStage.scrape,
+      lifecycle: VideoDownloadJobLifecycle.completed,
+      backendKind: 'qbittorrent',
+      torrentHash: onQb,
+    );
+    await environment.insertJob(
+      jobId: 'job-on-embedded',
+      stage: VideoDownloadJobStage.scrape,
+      lifecycle: VideoDownloadJobLifecycle.completed,
+      torrentHash: onEmbedded,
+    );
+
+    await environment.service.deleteJob('job-on-qb', deleteFiles: false);
+    expect(qb.removals, <(String, bool)>[(onQb, false)]);
+
+    expect(embedded.removals, isEmpty);
+    // 内置引擎不宣告摘种子：不发删除（也不借 qB 去摘），任务行照样删掉。
+    await environment.service.deleteJob('job-on-embedded', deleteFiles: false);
+    expect(qb.removals, <(String, bool)>[(onQb, false)]);
+    expect(embedded.removals, isEmpty);
+    expect(await environment.database.getVideoDownloadJob('job-on-qb'), isNull);
+    expect(
+      await environment.database.getVideoDownloadJob('job-on-embedded'),
+      isNull,
+    );
+  });
 
   test('retry rejects a job that is already active', () async {
     final _PipelineEnvironment environment = await _PipelineEnvironment.create(
@@ -7353,5 +7409,20 @@ class _RemovingTorrentBackend extends _FakeTorrentBackend {
   }) async {
     removals.add((torrentId, deleteFiles));
     return !failingIds.contains(torrentId);
+  }
+}
+
+/// 不宣告 [TorrentEngineFeature.removal] 的后端，但仍记下误发的摘除调用——管线的
+/// 删除路径吞掉后端异常，不记录的话「越过能力闸门去摘」不会红。
+class _UndeclaredRemovalBackend extends _FakeTorrentBackend {
+  final List<(String, bool)> removals = <(String, bool)>[];
+
+  @override
+  Future<bool> removeTorrent(
+    String torrentId, {
+    bool deleteFiles = false,
+  }) async {
+    removals.add((torrentId, deleteFiles));
+    return true;
   }
 }

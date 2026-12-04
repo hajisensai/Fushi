@@ -1100,13 +1100,9 @@ class SyncManager {
           : const <TtuStatistics>[];
     }
 
-    if (toLand.isNotEmpty) {
-      // BUG-4434：落库前核对互联 host 没换（读到的可能是另一台 host 的文件箱）。
-      final ({String storageDimension, InterconnectHostPin? hostPin})? storage =
-          await _progressBaselineIfKnown();
-      if (storage != null) _checkHostPin(storage.hostPin);
-      await _writeStatisticsToDb(toLand);
-    }
+    // 互联不是文件箱后端（统计走互联 live 同步），这里只有云 / WebDAV 文件箱，没有
+    // 「会话中途换 host」要核对。
+    if (toLand.isNotEmpty) await _writeStatisticsToDb(toLand);
     if (toUpload.isNotEmpty) {
       await _backend.updateStatsFile(
         folderId: folderId,
@@ -1320,17 +1316,14 @@ class SyncManager {
     //
     // 远端只带 (章, 章内比例)，没有章内精确锚：文字书不留本地旧锚（恢复回退比例，否则重开书
     // 按旧锚恢复，TODO-1292 同一不变量）；页式书（PDF）锚记 0（页首）：-1 在页式书上是
-    // 「重置阅读状态」的标记（`isPageBasedResetPosition`）。落地按书的进度形态分派，每张表
-    // 各只有一个写者：
-    // - 文字书：进度仓 [ReaderProgressStore]（BUG-3367：远端文件名里的戳原样交出，进度仓
-    //   截到未来余量内再落本端，毒戳不进本端；下面的基线照记远端原值）。
-    // - 单卷漫画：它唯一那一章的章状态（书级进度是它的投影），戳同样先截到未来余量内。
-    // - 章节式漫画没有书级进度，不经文件箱进度文件同步。
-    final int nowMs = DateTime.now().millisecondsSinceEpoch;
-    final bool landed;
-    switch (book.progressShape) {
-      case TextBookProgress():
-        landed = (await ReaderProgressStore(_db).commit(
+    // 「重置阅读状态」的标记（`isPageBasedResetPosition`）。落地一律经书级进度仓
+    // [ReaderProgressStore]（BUG-5655；文字书的 `reader_positions` 行与单卷漫画那一章的章状态
+    // 由数据层按形态分派）。BUG-3367：远端文件名里的戳原样交出，进度仓截到未来余量内再落
+    // 本端，毒戳不进本端；下面的基线照记远端原值。章节式漫画没有书级进度，不经文件箱进度
+    // 文件同步。
+    final bool landed =
+        book.progressShape.hasBookLevel &&
+        (await ReaderProgressStore(_db).commit(
           AdoptedProgressWrite(
             bookUid: book.uid,
             sectionIndex: pos.sectionIndex,
@@ -1342,23 +1335,6 @@ class SyncManager {
             guard: DecidedAgainst(expectedLocalUpdatedAt),
           ),
         )).written;
-      case MangaVolumeProgress():
-        landed = await _db.putBookPositionIfUnchanged(
-          BookPosition(
-            bookUid: book.uid,
-            sectionIndex: pos.sectionIndex,
-            normCharOffset: pos.normCharOffset,
-            charOffset: 0,
-            updatedAt: capFutureSyncStamp(
-              remoteProgress.lastBookmarkModified,
-              nowMs: nowMs,
-            ),
-          ),
-          expectedUpdatedAt: expectedLocalUpdatedAt,
-        );
-      case MangaChapteredProgress():
-        landed = false;
-    }
     if (!landed) {
       return SyncBookResult(direction: SyncResult.skipped, title: book.title);
     }

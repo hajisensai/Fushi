@@ -130,15 +130,15 @@ class _Collector extends CodeVisitor {
   static Element? _qualifierElement(SimpleIdentifier node) {
     final AstNode? parent = node.parent;
     final Expression? target = switch (parent) {
-      MethodInvocation(:final Expression? target, :final methodName)
+      MethodInvocation(:final Expression? realTarget, :final methodName)
           when identical(methodName, node) =>
-        target,
+        realTarget,
       PrefixedIdentifier(:final SimpleIdentifier prefix, :final identifier)
           when identical(identifier, node) =>
         prefix,
-      PropertyAccess(:final Expression? target, :final propertyName)
+      PropertyAccess(:final Expression realTarget, :final propertyName)
           when identical(propertyName, node) =>
-        target,
+        realTarget,
       _ => null,
     };
     return switch (target) {

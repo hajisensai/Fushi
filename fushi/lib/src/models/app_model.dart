@@ -296,6 +296,7 @@ import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
+import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/online/host/online_host_usage.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
@@ -8988,7 +8989,13 @@ class AppModel
           mihonExtensionAutoUpdate && OnlineSourceKind.novel.isAvailable,
       prepareCreated: (LnReaderManager manager) async {
         await manager.initialise();
-        return manager.installed.isNotEmpty;
+        // 导入失败（[LnReaderLoadFailed]）已落进 loadError 由扩展页画「状态读取
+        // 失败」，此时没有可信的已装列表，不查更新。
+        return switch (manager.state) {
+          LnReaderReady(:final List<LnReaderInstalledPlugin> installed) =>
+            installed.isNotEmpty,
+          LnReaderLoading() || LnReaderLoadFailed() => false,
+        };
       },
     ),
   };
@@ -10130,7 +10137,7 @@ class AppModel
     return LegacyExternalDownloadBackend(
       config: config,
       identity: identity,
-      listTorrents: legacyBackendTorrentLister(
+      snapshotCategories: legacyBackendTorrentLister(
         () =>
             _torrentBackends.exact(config) ??
             (throw TorrentBackendUnreachable(

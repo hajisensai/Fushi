@@ -2,9 +2,9 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 import '../helpers/video_progress_seed.dart';
-import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 Future<FushiDatabase> _openDb() async {
   final db = FushiDatabase.forTesting(NativeDatabase.memory());

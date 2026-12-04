@@ -144,7 +144,11 @@ Future<String> applyCollectionDiscImage({
         source: File(sourcePath),
         destPath: destPath,
       );
-      await database.setCollectionDiscImage(collectionId, kind, destPath);
+      await database.setCollectionDiscImage(
+        collectionId,
+        kind,
+        rootRegistry.toStored(destPath),
+      );
       if (kind == MediaImageKind.discCover) {
         await yieldGeneratedCollectionCoverToDiscCover(database, collectionId);
       }

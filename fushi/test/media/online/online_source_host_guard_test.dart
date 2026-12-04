@@ -403,7 +403,13 @@ void main() {
   late final OnlineHostSlot<LnReaderManager> _lnSlot =
       OnlineHostSlot<LnReaderManager>(label: 'lnReaderManager', create: _create);
   LnReaderManager get lnReaderManager => _lnSlot.obtain();
-  LnReaderManager _create() => LnReaderManager(root: root);
+  LnReaderManager _create() => LnReaderManager(
+    rootDirectory: root,
+    store: LnReaderStateStore(database),
+    ensureImported: _importLegacyState,
+    runtime: runtime,
+    httpClientFactory: createClient,
+  );
   Map<UpdateFeedKind, OnlineHostRegistration>
   get _extensionHostsForUpdateCheck => <UpdateFeedKind, OnlineHostRegistration>{
     UpdateFeedKind.novelExtension: _lnSlot.updateCheckRegistration(

@@ -9,7 +9,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/second_screen/companion/companion_continue.dart';
-import 'package:fushi_engine/media/manga/manga_progress_store.dart';
+import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_engine/stats/stat_facts.dart';
@@ -47,14 +47,18 @@ void main() {
             format: const Value<String>('manga'),
           ),
         );
-    // The manga reader's write path: the volume's single chapter state.
-    final MangaProgressStore positions = MangaProgressStore(db);
-    await positions.save(
-      bookUid: 'uid-vol-1',
-      chapterKey: kLocalVolumeChapterKey,
-      page: 4,
-      fraction: 0,
+    // The manga reader's write path for a volume: book-level progress through
+    // the progress store, landing on the volume's single chapter state.
+    final ReaderProgressStore positions = ReaderProgressStore(db);
+    Future<void> save(int page) => positions.commit(
+      LocalProgressWrite(
+        bookUid: 'uid-vol-1',
+        sectionIndex: page,
+        normCharOffset: 0,
+        charAnchor: const ReaderCharAnchor.exact(0),
+      ),
     );
+    await save(4);
 
     final ProviderContainer container = ProviderContainer(
       overrides: [appProvider.overrideWith((ref) => appModel)],
@@ -92,12 +96,7 @@ void main() {
 
     // Reading on top saves positions; the shelf caches stay as they were
     // until the reader's exit hook invalidates them.
-    await positions.save(
-      bookUid: 'uid-vol-1',
-      chapterKey: kLocalVolumeChapterKey,
-      page: 6,
-      fraction: 0,
-    );
+    await save(6);
     expect(await progress(), closeTo(0.7, 1e-9));
   });
 }

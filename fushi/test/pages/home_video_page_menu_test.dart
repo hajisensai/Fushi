@@ -37,7 +37,6 @@ import 'package:fushi/src/media/video/video_library_section.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
-
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/home_video_page.dart';
 import 'package:fushi/src/pages/implementations/media_item_dialog_page.dart'
@@ -52,6 +51,7 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/shell_tab.dart';
@@ -59,8 +59,6 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/video_header_more.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/pump_real_until.dart';
-
-import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import '../helpers/video_progress_fields.dart';
 
 /// 永不被真调用的刮削 runner：菜单测试只需要一个在场的 controller 来点亮入口。

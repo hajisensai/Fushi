@@ -25,13 +25,12 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
 import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
-
 import '../helpers/video_progress_seed.dart';
-import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import '../helpers/video_progress_fields.dart';
 
 /// 记下 client DB 上执行的每条语句（`S|I|U|D|C|B <sql>`）。

@@ -132,7 +132,8 @@ SubtitleCoverage judgeSubtitleCoverage({
           normalizeSubtitleLanguageCode(track.language) == wanted) {
         return SubtitleCoverage(
           SubtitleCoverageKind.covered,
-          detail: p.basename(path),
+          trackIndex: index,
+          detail: 'selected embedded track $index',
         );
       }
     }

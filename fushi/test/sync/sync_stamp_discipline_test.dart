@@ -7,6 +7,7 @@ import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
 import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi/src/sync/settings_sync.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/sync/aggregate_merge_service.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:path/path.dart' as p;
@@ -135,35 +136,197 @@ void main() {
       expect(await healed.getPref('k'), 'real');
       expect(await healed.getPrefUpdatedAt('k'), real);
     });
+  });
 
-    test('applyStampedIntPrefIfNewer：同一纪律', () async {
+  // 第 3 批把有声书位置 / 调轴、视频进度、逐条播放设置等状态从偏好表搬进专用表后，
+  // develop 的 `applyStampedIntPrefIfNewer`（BUG-3367 / BUG-5716）没有了用武之地；同一份
+  // 纪律由各状态表的落地原语经 [syncStampToLand] / [localSyncStampAfter] 持有。
+  group('带戳状态表的落地原语', () {
+    test('有声书位置：对端毒戳不压本机，本机毒戳被盖掉，落地截戳', () async {
       final FushiDatabase db = memoryDb();
-      await db.setPrefs(<String, String>{
-        'v': PrefCodec.encode(1),
-        'at': PrefCodec.encode(poison),
-      });
+      final AudiobookStateStore store = AudiobookStateStore(db);
+      await store.putPosition('b', positionMs: 1, stampMs: poison);
       expect(
-        await db.applyStampedIntPrefIfNewer(
-          valueKey: 'v',
-          stampKey: 'at',
-          value: 2,
+        await store.applyPositionIfNewer(
+          'b',
+          positionMs: 2,
+          stampMs: real,
+          nowMs: now,
+        ),
+        isTrue,
+        reason: '本机已存的毒戳按 0，正常值盖掉它',
+      );
+      expect(
+        await store.applyPositionIfNewer(
+          'b',
+          positionMs: 3,
+          stampMs: poison,
+          nowMs: now,
+        ),
+        isFalse,
+        reason: '对端毒戳压不住本机较新值',
+      );
+      expect(await store.position('b'), (positionMs: 2, updatedAtMs: real));
+
+      expect(
+        await store.applyPositionIfNewer(
+          'fresh',
+          positionMs: 4,
+          stampMs: poison,
+          nowMs: now,
+        ),
+        isFalse,
+        reason: '毒戳按 0，与「无记录」平局，不落',
+      );
+      expect(
+        await store.applyPositionIfNewer(
+          'fresh',
+          positionMs: 4,
+          stampMs: now + 60000,
+          nowMs: now,
+        ),
+        isTrue,
+      );
+      expect((await store.position('fresh')).updatedAtMs, now + 60000);
+    });
+
+    test('有声书调轴：同一纪律；本机写不把已存毒戳续下去', () async {
+      final FushiDatabase db = memoryDb();
+      final AudiobookStateStore store = AudiobookStateStore(db);
+      await db.customStatement(
+        'INSERT INTO audiobook_playback_settings '
+        '(progress_key, delay_ms, delay_at, updated_at) VALUES (?, ?, ?, ?)',
+        <Object>['b', 10, poison, 0],
+      );
+      expect(
+        await store.applyDelayIfNewer(
+          'b',
+          delayMs: 20,
           stampMs: real,
           nowMs: now,
         ),
         isTrue,
       );
       expect(
-        await db.applyStampedIntPrefIfNewer(
-          valueKey: 'v',
-          stampKey: 'at',
-          value: 3,
+        await store.applyDelayIfNewer(
+          'b',
+          delayMs: 30,
           stampMs: poison,
           nowMs: now,
         ),
         isFalse,
       );
-      expect(await db.getPrefTyped<int>('v', 0), 2);
-      expect(await db.getPrefTyped<int>('at', 0), real);
+      expect(await store.delay('b'), (delayMs: 20, updatedAtMs: real));
+
+      // 本机写：已存毒戳按 0，盖下的戳是「现在」而不是毒戳 + 1。
+      await db.customStatement(
+        'UPDATE audiobook_playback_settings SET delay_at = ? '
+        'WHERE progress_key = ?',
+        <Object>[poison, 'b'],
+      );
+      expect(await store.recordLocalDelay('b', 40), isTrue);
+      expect(
+        (await store.delay('b')).updatedAtMs,
+        lessThan(DateTime.now().millisecondsSinceEpoch + 1000),
+      );
+    });
+
+    test('视频进度：断点与看完标记同一纪律', () async {
+      final FushiDatabase db = memoryDb();
+      final VideoProgressStore store = VideoProgressStore(db, clock: () => now);
+      const VideoProgressKey key = VideoProgressKey('v1');
+      await store.putPosition(key, positionMs: 100, at: poison);
+      expect(
+        await store.mergePosition(key, (positionMs: 200, updatedAtMs: real)),
+        (positionMs: 200, updatedAtMs: real),
+        reason: '本机已存的毒戳按 0，正常值盖掉它',
+      );
+      expect(
+        await store.mergePosition(key, (positionMs: 300, updatedAtMs: poison)),
+        (positionMs: 200, updatedAtMs: real),
+        reason: '对端毒戳压不住本机',
+      );
+      const VideoProgressKey other = VideoProgressKey('v2');
+      expect(
+        await store.mergePosition(other, (
+          positionMs: 5,
+          updatedAtMs: now + 60000,
+        )),
+        (positionMs: 5, updatedAtMs: now + 60000),
+      );
+
+      expect(
+        await store.mergeCompleted('v1', completedAt: real, stampAt: poison),
+        isFalse,
+        reason: '毒戳按 0，与「无标记」平局',
+      );
+      expect(
+        await store.mergeCompleted('v1', completedAt: real, stampAt: real),
+        isTrue,
+      );
+      expect(
+        await store.mergeCompleted('v1', completedAt: null, stampAt: poison),
+        isFalse,
+      );
+      expect((await store.read(key)).completedAt, real);
+    });
+
+    test('跨设备状态表字段：折叠与落地同一纪律', () async {
+      StateSyncEntry entry(Object? value, int at) => StateSyncEntry(
+        table: kStateSyncVideoPlayback,
+        row: 'v1',
+        field: 'volume',
+        value: value,
+        at: at,
+      );
+      // 折叠：毒戳按 0，压不过真实戳。
+      expect(
+        foldStateSyncEntries(<Iterable<StateSyncEntry>>[
+          <StateSyncEntry>[entry(0.9, poison)],
+          <StateSyncEntry>[entry(0.4, real)],
+        ], nowMs: now).values.single.value,
+        0.4,
+      );
+
+      final FushiDatabase db = memoryDb();
+      await db.patchVideoPlaybackSettings(
+        'v1',
+        const VideoPlaybackSettingsCompanion(
+          volume: Value<double?>(0.1),
+          volumeAt: Value<int>(poison),
+        ),
+      );
+      expect(
+        await db.applyStateSyncEntries(<StateSyncEntry>[
+          entry(0.4, real),
+        ], nowMs: now),
+        isNotEmpty,
+        reason: '本机已存的毒戳按 0，正常值盖掉它',
+      );
+      expect(
+        await db.applyStateSyncEntries(<StateSyncEntry>[
+          entry(0.9, poison),
+        ], nowMs: now),
+        isEmpty,
+        reason: '对端毒戳压不住本机',
+      );
+      VideoPlaybackSettingsRow row = (await db.getVideoPlaybackSettings('v1'))!;
+      expect(row.volume, 0.4);
+      expect(row.volumeAt, real);
+
+      // 本机从没设过：收，但落地戳截到未来余量内。
+      await db.applyStateSyncEntries(<StateSyncEntry>[
+        StateSyncEntry(
+          table: kStateSyncVideoPlayback,
+          row: 'v2',
+          field: 'volume',
+          value: 0.7,
+          at: poison,
+        ),
+      ], nowMs: now);
+      row = (await db.getVideoPlaybackSettings('v2'))!;
+      expect(row.volume, 0.7);
+      expect(row.volumeAt, cap);
     });
   });
 

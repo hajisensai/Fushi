@@ -11,6 +11,7 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/sync/sync_manager.dart';
 import 'package:fushi/src/sync/sync_state_apply_lock.dart';
+import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
@@ -225,7 +226,7 @@ void main() {
   final int now = DateTime.now().millisecondsSinceEpoch;
   final int phoneAt = now - 60000;
 
-  group('书级进度的比较后写入（putBookPositionIfUnchanged）', () {
+  group('书级进度的比较后写入（进度仓 DecidedAgainst，单卷漫画）', () {
     late FushiDatabase db;
     late EpubBookRow book;
 
@@ -235,54 +236,46 @@ void main() {
     });
     tearDown(() => db.close());
 
-    // 漫画卷的书级进度是本地卷那一章状态的投影（设计 §3.9），CAS 落在章状态上。
-    BookPosition pos(int page, int at) => BookPosition(
-      bookUid: book.uid,
-      sectionIndex: page,
-      normCharOffset: 0,
-      charOffset: 0,
-      updatedAt: at,
-    );
+    // 漫画卷的书级进度是本地卷那一章状态的投影（设计 §3.9），比较后写入经书级进度仓
+    // 落在章状态上（与文字书同一个入口、同一条裁决）。
+    Future<bool> land(int page, int at, {required int expected}) async =>
+        (await ReaderProgressStore(db).commit(
+          AdoptedProgressWrite(
+            bookUid: book.uid,
+            sectionIndex: page,
+            normCharOffset: 0,
+            charAnchor: const ReaderCharAnchor.exact(0),
+            sourceStamp: at,
+            guard: DecidedAgainst(expected),
+          ),
+        )).written;
 
     test('时间戳仍等于期望值才写', () async {
       await _setLocal(db, book, 10, 1000);
-      expect(
-        await db.putBookPositionIfUnchanged(
-          pos(20, 2000),
-          expectedUpdatedAt: 1000,
-        ),
-        isTrue,
-      );
+      expect(await land(20, 2000, expected: 1000), isTrue);
       expect((await db.getBookPosition(book.uid))!.sectionIndex, 20);
+      expect(
+        (await db.getMangaChapterState(
+          bookUid: book.uid,
+          chapterKey: kLocalVolumeChapterKey,
+        ))!.lastPage,
+        20,
+      );
+      expect(await db.getAllReaderPositions(), isEmpty);
     });
 
     test('时间戳已被改写则放弃，行保持原样', () async {
       await _setLocal(db, book, 10, 1500);
-      expect(
-        await db.putBookPositionIfUnchanged(
-          pos(20, 2000),
-          expectedUpdatedAt: 1000,
-        ),
-        isFalse,
-      );
+      expect(await land(20, 2000, expected: 1000), isFalse);
       final BookPosition row = (await db.getBookPosition(book.uid))!;
       expect(row.sectionIndex, 10);
       expect(row.updatedAt, 1500);
     });
 
     test('无行按 0 比较：期望 0 可插入，期望非 0 不插入', () async {
-      expect(
-        await db.putBookPositionIfUnchanged(
-          pos(5, 2000),
-          expectedUpdatedAt: 1000,
-        ),
-        isFalse,
-      );
+      expect(await land(5, 2000, expected: 1000), isFalse);
       expect(await db.getBookPosition(book.uid), isNull);
-      expect(
-        await db.putBookPositionIfUnchanged(pos(5, 2000), expectedUpdatedAt: 0),
-        isTrue,
-      );
+      expect(await land(5, 2000, expected: 0), isTrue);
       expect((await db.getBookPosition(book.uid))!.sectionIndex, 5);
     });
   });

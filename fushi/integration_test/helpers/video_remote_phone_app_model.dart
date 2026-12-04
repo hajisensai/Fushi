@@ -1,8 +1,8 @@
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../../test/helpers/test_platform_services.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 手机字幕遥控器 itest 用的 AppModel：只补查词弹框渲染要读的偏好。遥控页的查词
 /// 只问已配对电脑，本机词典一次都不该被查——[localSearches] 用来断言这一点。

@@ -65,7 +65,8 @@ extension _SyncOrchestratorSettings on SyncOrchestrator {
     final Set<String> stateAdopted = await _db.applyStateSyncEntries(
       foldStateSyncEntries(<Iterable<StateSyncEntry>>[
         for (final SettingsSnapshot p in peers) p.state.values,
-      ]).values,
+      ], nowMs: nowMs).values,
+      nowMs: nowMs,
     );
     report.settingsImported += stateAdopted.length;
 

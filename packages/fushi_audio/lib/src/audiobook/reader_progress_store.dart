@@ -1,27 +1,32 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'reader_position_model.dart';
 
-/// `reader_positions` 的唯一写者（单一进度仓，BUG-5655）。
+/// 书级进度的唯一写者（单一进度仓，BUG-5655）：每种有书级进度的书都只经它落库。
 ///
-/// 这张表的写者曾经各写各的：阅读器（小说 / PDF / 漫画）、云同步收尾、互联 client 落地、
+/// 书级进度的存放处因书而异（[BookProgressShape]，设计 §3.9）：文字书 / PDF / 字幕书是
+/// `reader_positions` 那一行，单章漫画（本地卷、互联单卷）是它唯一那一章的
+/// `manga_chapter_states`（无损投影），章节式漫画没有书级进度（各章进度归
+/// `MangaProgressStore`）。本仓对外只有一个入口：读当前书级进度、裁决、落库都经数据层的
+/// 书级读口 [FushiDatabase.getBookPosition] 与落库原语 [FushiDatabase.putBookPosition]，按
+/// 形态分到哪张表是数据层的事；调用方不再按形态分两条写路径。章节式漫画交来的写入由
+/// 落库原语抛 [ArgumentError]（调用方先按 [BookProgressShape.hasBookLevel] 过滤）。
+///
+/// 书级进度的写者曾经各写各的：阅读器（小说 / PDF / 漫画）、云同步收尾、互联 client 落地、
 /// 本机作互联 host 时对端的 PUT、Kavita（开书对账 / 后台采用 / 标已读未读）、重置进度、
 /// 外部阅读器导入、远程书架下载回填。每处自己决定「新旧谁赢」——有的比较后写、有的比
 /// 时间戳、有的直接覆盖，时间戳也各取各的（现在 / 来源时刻 / 旧行 +1）。阅读器开着时
 /// 别的写者落进来，关书 flush 又按会话里没动过的位置盖回去。
 ///
-/// 读是**书级进度**（[findByBookUid] / [findAllByBookUid]，单章漫画是章状态的投影）；写只收
-/// 文字书 / PDF / 字幕书：漫画的进度唯一真相源是 `manga_chapter_states`（经
-/// `MangaProgressStore`），`reader_positions` 的写入口拒收漫画书（v183 L1）。
+/// 读写都是**书级进度**（[findByBookUid] / [findAllByBookUid]，单章漫画是章状态的投影）。
 ///
 /// 现在所有写入都是一份 [ReaderProgressWrite] 交给 [commit] / [commitAll]，读当前行、裁决、
 /// 写入在同一个事务里完成，裁决规则只在本文件（[_decide]、[arbitrateSessionWrite]、
 /// [reconcileSessionLanding]），外来时间戳的未来截断（BUG-3367 / BUG-5612）也只在这里做。
-/// 写入 API（`FushiDatabase.upsertReaderPosition*`、表对象、companion、manager API、手写
-/// SQL）在本文件之外一处都不许碰——analyzer 规则 `fushi_reader_position_single_writer`
+/// 写入 API（`FushiDatabase.putBookPosition` / `upsertReaderPosition`、表对象、companion、
+/// manager API、手写 SQL）在本文件之外一处都不许碰——analyzer 规则 `fushi_reader_position_single_writer`
 /// （`packages/fushi_lints`）在全 app 作用域里守着。
 ///
 /// 同一个数据库只有一个实例（[ReaderProgressStore.new] 按库复用），[landings] 才能把每次
@@ -64,9 +69,9 @@ final class ReaderProgressStore {
 
   /// 提交一次写入：在一个事务里读当前行、按 [write] 的来源裁决、需要时写入。
   ///
-  /// [alongside]（与位置必须一起落或一起不落的附带写入，例如漫画的章级进度，BUG-5358）
-  /// 在「位置已在位」时于同一个事务里执行：写进去了（[ReaderProgressWritten]），或会话
-  /// 的位置库里本来就是（[ReaderProgressAligned]）。[alongside] 抛错时位置一并回滚。
+  /// [alongside]（与位置必须一起落或一起不落的附带写入，例如单章漫画那一章的篇幅 /
+  /// 读完标记）在「位置已在位」时于同一个事务里执行：写进去了（[ReaderProgressWritten]），
+  /// 或会话的位置库里本来就是（[ReaderProgressAligned]）。[alongside] 抛错时位置一并回滚。
   @progressWriter
   Future<ReaderProgressOutcome> commit(
     ReaderProgressWrite write, {
@@ -109,9 +114,7 @@ final class ReaderProgressStore {
   Future<int> countLandings(List<ReaderProgressWrite> writes) async {
     int n = 0;
     for (final ReaderProgressWrite write in writes) {
-      final ReaderPositionRow? current = await _db.getReaderPosition(
-        write.bookUid,
-      );
+      final BookPosition? current = await _db.getBookPosition(write.bookUid);
       if (_decide(write, current) is _WriteRow) n++;
     }
     return n;
@@ -169,31 +172,28 @@ final class ReaderProgressStore {
     return outcome;
   }
 
-  /// 已在事务里：读当前行、裁决、写入 / 跑附带写入。唯一调数据库写入 API 的地方。
+  /// 已在事务里：读当前书级进度、裁决、写入 / 跑附带写入。唯一调数据库写入 API（书级
+  /// 落库原语）的地方。
   @progressWriter
   Future<ReaderProgressOutcome> _commitInTransaction(
     ReaderProgressWrite write, {
     required Future<void> Function()? alongside,
   }) async {
-    final ReaderPositionRow? current = await _db.getReaderPosition(
-      write.bookUid,
-    );
+    final BookPosition? current = await _db.getBookPosition(write.bookUid);
     final ReaderPosition? currentPosition = current == null
         ? null
-        : readerPositionOfRow(current);
+        : readerPositionOfBookPosition(current);
     switch (_decide(write, current)) {
       case _KeepRow():
         return ReaderProgressKept(currentPosition);
       case _AlreadyInPlace():
         if (alongside != null) await alongside();
         return ReaderProgressAligned(currentPosition!);
-      case _WriteRow(:final ReaderPositionsCompanion row):
-        await _db.upsertReaderPosition(row);
+      case _WriteRow(:final BookPosition row):
+        await _db.putBookPosition(row);
         if (alongside != null) await alongside();
-        final ReaderPositionRow? landed = await _db.getReaderPosition(
-          write.bookUid,
-        );
-        return ReaderProgressWritten(readerPositionOfRow(landed!));
+        final BookPosition? landed = await _db.getBookPosition(write.bookUid);
+        return ReaderProgressWritten(readerPositionOfBookPosition(landed!));
     }
   }
 
@@ -204,7 +204,7 @@ final class ReaderProgressStore {
   /// 的写入不再「毒戳 + 1」往上叠，下一次正常写入就把它换掉）；外来写入的来源时刻在比较
   /// 时同样按可信值看、落地时截到余量内（毒戳不进本库）。只有 [DecidedAgainst] 的前置
   /// 条件比较已存原值：它问的是「这一行还是不是决定时读到的那一行」。
-  _Decision _decide(ReaderProgressWrite write, ReaderPositionRow? current) {
+  _Decision _decide(ReaderProgressWrite write, BookPosition? current) {
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
     final int storedStamp = current?.updatedAt ?? 0;
     final int localStamp = trustedStoredSyncStamp(storedStamp, nowMs: nowMs);
@@ -237,7 +237,9 @@ final class ReaderProgressStore {
       ):
         switch (arbitrateSessionWrite(
           base: base,
-          current: current == null ? null : readerPositionOfRow(current),
+          current: current == null
+              ? null
+              : readerPositionOfBookPosition(current),
           sectionIndex: write.sectionIndex,
           normCharOffset: write.normCharOffset,
           charAnchor: write.charAnchor,
@@ -254,12 +256,12 @@ final class ReaderProgressStore {
         }
     }
     return _WriteRow(
-      ReaderPositionsCompanion(
-        bookUid: Value<String>(write.bookUid),
-        sectionIndex: Value<int>(write.sectionIndex),
-        normCharOffset: Value<int>(write.normCharOffset),
+      BookPosition(
+        bookUid: write.bookUid,
+        sectionIndex: write.sectionIndex,
+        normCharOffset: write.normCharOffset,
         charOffset: _charOffsetValue(write, current),
-        updatedAt: Value<int>(stamp),
+        updatedAt: stamp,
       ),
     );
   }
@@ -269,29 +271,29 @@ final class ReaderProgressStore {
   static int _localStamp(int localStamp, int atMs) =>
       atMs > localStamp ? atMs : localStamp + 1;
 
-  /// 精确锚（char_offset 列）怎么写。
+  /// 精确锚（char_offset 列；单章漫画是 `last_fraction`）怎么写。
   ///
   /// TODO-1292 / BUG（退出图1重进图2）：char_offset（精确锚）与 norm_char_offset（分数）
   /// 是同一位置的两套坐标，恢复时精确锚优先。[ReaderCharAnchor.unmeasured]（阅读器当帧
   /// 算不出精确偏移：竖排 / ruby caret 失败、有声书 cue 派生位置）的不变量：精确锚绝不能
   /// 比分数陈旧——同 section 且分数未变（只是当帧测不到、位置没动）才保留旧锚；分数变了
   /// 或跨了 section，旧锚已陈旧，置 -1 失效，恢复回退到（始终最新的）分数。
-  static Value<int> _charOffsetValue(
+  static int _charOffsetValue(
     ReaderProgressWrite write,
-    ReaderPositionRow? current,
+    BookPosition? current,
   ) {
     switch (write.charAnchor) {
       case ExactCharAnchor(:final int offset):
-        return Value<int>(offset);
+        return offset;
       case NoCharAnchor():
-        return const Value<int>(-1);
+        return -1;
       case UnmeasuredCharAnchor():
         if (current == null ||
             current.sectionIndex != write.sectionIndex ||
             current.normCharOffset != write.normCharOffset) {
-          return const Value<int>(-1);
+          return -1;
         }
-        return const Value<int>.absent();
+        return current.charOffset;
     }
   }
 }
@@ -330,10 +332,10 @@ sealed class _Decision {
   const _Decision();
 }
 
-/// 写这一整行。
+/// 写这一整份书级进度。
 final class _WriteRow extends _Decision {
   const _WriteRow(this.row);
-  final ReaderPositionsCompanion row;
+  final BookPosition row;
 }
 
 /// 不写。
@@ -345,14 +347,6 @@ final class _KeepRow extends _Decision {
 final class _AlreadyInPlace extends _Decision {
   const _AlreadyInPlace();
 }
-
-/// 落库行 → 模型。
-ReaderPosition readerPositionOfRow(ReaderPositionRow r) => ReaderPosition()
-  ..bookUid = r.bookUid
-  ..sectionIndex = r.sectionIndex
-  ..normCharOffset = r.normCharOffset
-  ..charOffset = r.charOffset >= 0 ? r.charOffset : null
-  ..updatedAt = r.updatedAt;
 
 /// 书级进度（文字书行或单章漫画的章状态投影）→ 模型。
 ReaderPosition readerPositionOfBookPosition(BookPosition p) => ReaderPosition()

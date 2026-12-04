@@ -292,8 +292,8 @@ const String kBackupMergeSettingsPrefKey = 'backup_merge_import_settings';
 /// 不认某一种存法——[SyncRepository] 每次读库；互联同步后端的会话交出它在
 /// `restoreAuth` 时读到的那份快照（一次同步几千个请求，不为每个请求读两次库）。
 abstract interface class InterconnectPairingSource {
-  Future<List<FushiClientUrl>> getFushiClientUrls();
-  Future<String?> getFushiClientToken();
+  /// 配对地址行 + 全局回落凭据的身份账本：通道按它选地址、判「这条地址是哪台 host」。
+  Future<HostIdentityBook<FushiClientUrl>> getHostIdentityBook();
 }
 
 /// 同步配置和缓存的持久化层（基于 Preferences 表）。
@@ -1726,7 +1726,6 @@ class SyncRepository implements InterconnectPairingSource {
 
   /// 有序候选地址列表（下标即优先级）。新键缺失时，从旧的单地址键迁移种子，
   /// 保证老用户无感。
-  @override
   Future<List<FushiClientUrl>> getFushiClientUrls() async {
     final raw = await _db.getPref(_keyFushiClientUrls);
     if (raw != null) {
@@ -1845,6 +1844,7 @@ class SyncRepository implements InterconnectPairingSource {
   /// 配对地址行 + 全局凭据的身份账本（[HostIdentityBook]）：需要「这条地址是哪台
   /// host」的地方都从它判。按 host 记账的状态只在规范键名下（启动时 [settleHostKeys]、
   /// 写口 [_updatePairing] 负责归并）。
+  @override
   Future<HostIdentityBook<FushiClientUrl>> getHostIdentityBook() async {
     return HostIdentityBook<FushiClientUrl>(
       await getFushiClientUrls(),
@@ -1950,7 +1950,6 @@ class SyncRepository implements InterconnectPairingSource {
   /// 同语义的 norm，两份实现一旦漂开就会出现「铉扎握手过了、TOFU 说不符」）。
   static bool _fingerprintEquals(String a, String b) => fingerprintEquals(a, b);
 
-  @override
   Future<String?> getFushiClientToken() async {
     final encoded = await _db.getPref(_keyFushiClientToken);
     return encoded != null ? _decodeSecret(encoded) : null;

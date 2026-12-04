@@ -8,6 +8,7 @@ library;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/video/bitmap_subtitle/bitmap_subtitle_cue.dart';
 import 'package:fushi_engine/ocr/text_detector.dart';
@@ -15,7 +16,6 @@ import 'package:image/image.dart' as img;
 import 'package:test/test.dart';
 
 import 'synthetic_images.dart';
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 BitmapSubtitleImage _compose() {
   final Uint8List idx = Uint8List(64 * 20);

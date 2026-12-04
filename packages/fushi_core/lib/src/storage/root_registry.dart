@@ -13,13 +13,14 @@
 /// 宿主在根解析完成后登记（app：`AppPaths` 解析后、开库前；服务端：`ServerPaths`）；库里定义
 /// 的根（来源根 `media_sources.root_path`、下载根偏好 `download_save_root`）在开库后登记并随
 /// 库变化更新（[bindDatabaseDefinedRoots]）。每个 isolate 一份：没登记
-/// 就解析是编程错误，直接抛 [StateError]，不静默兜底（落错目录比抛异常更难查）。
+/// 就解析是编程错误，直接抛 [InvariantError]，不静默兜底（落错目录比抛异常更难查）。
 library;
 
 import 'dart:async';
 import 'dart:isolate';
 
 import 'package:drift/drift.dart' show ResultSetImplementation;
+import 'package:fushi_failures/fushi_failures.dart' show InvariantError;
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart'
     show runIsolateJob;
 import 'package:meta/meta.dart' show visibleForTesting;
@@ -49,15 +50,15 @@ final class RootRegistry {
   /// 当前的换算器（根或来源变了就换新的）。
   StoredPathMapper get mapper =>
       _mapper ??
-      (throw StateError(
+      (throw InvariantError(
         'RootRegistry: storage roots are not registered in this isolate; the '
         'host must call rootRegistry.registerRoots(...) before resolving '
         'stored paths',
       ));
 
-  /// 宿主登记的受管根表。没登记时抛 [StateError]（同 [mapper]）。
+  /// 宿主登记的受管根表。没登记时抛 [InvariantError]（同 [mapper]）。
   StorageRootTable get hostRoots {
-    mapper; // 没登记就抛 StateError。
+    mapper; // 没登记就抛 InvariantError。
     return _roots!;
   }
 
@@ -131,7 +132,7 @@ final class RootRegistry {
   /// 把一个**根的定义**（下载根偏好与它的历史）换成 [StoredPath]：不能相对 `downloads`
   /// 根自己表达（见 fushi_core `rootDefinitionMapper`）。
   StoredPath toStoredRootDefinition(String value) {
-    mapper; // 没登记就抛 StateError（同 [mapper]）。
+    mapper; // 没登记就抛 InvariantError（同 [mapper]）。
     return _rootDefinitionMapper!.classify(value);
   }
 
@@ -202,7 +203,7 @@ final class IsolateRootsSnapshot {
 /// 原样带过去再跑。
 ///
 /// 裸 `Isolate.run` / `compute` 起的 isolate 静态字段是全新的，[rootRegistry] 没登记：闭包里
-/// （含它**传递调用**到的任何函数）一碰路径列的换算就抛 [StateError]。所以凡是能走到 fushi_core
+/// （含它**传递调用**到的任何函数）一碰路径列的换算就抛 [InvariantError]。所以凡是能走到 fushi_core
 /// 的代码（依赖闭包含 fushi_core 的包：app、引擎、服务端……），一次性后台计算一律经这里或
 /// [computeWithRoots]，常驻 / 按任务起的 worker 经 `spawnOwnedIsolate` / `spawnJobScopedIsolate`，
 /// 不直接调 `Isolate.run` / `Isolate.spawn` / `compute`（lint `fushi_isolate_with_roots`，

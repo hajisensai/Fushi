@@ -12,9 +12,9 @@ import 'package:fushi/src/sync/remote_dictionary_catalog_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/test_platform_services.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// BUG-4692：查词与服务器词典目录服务共用一份可达性。
 ///

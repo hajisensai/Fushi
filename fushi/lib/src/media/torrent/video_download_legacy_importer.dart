@@ -133,7 +133,7 @@ final class LegacyExternalDownloadBackend extends LegacyDownloadBackend {
   const LegacyExternalDownloadBackend({
     required this.config,
     required this.identity,
-    required this.listTorrents,
+    required this.snapshotCategories,
   });
 
   /// 当前下载配置（订阅的投放分类取它的 `category`）。
@@ -142,8 +142,8 @@ final class LegacyExternalDownloadBackend extends LegacyDownloadBackend {
   /// 配置对应的后端实例身份。
   final VideoDownloadBackendIdentity identity;
 
-  /// 种子快照（只在 [VideoDownloadLegacyImportStep.prepare] 里调一次）。
-  final LegacyBackendTorrentLister listTorrents;
+  /// 按分类拍的种子快照（只在 [VideoDownloadLegacyImportStep.prepare] 里调一次）。
+  final LegacyBackendTorrentLister snapshotCategories;
 }
 
 /// 没有可用的下载后端（没配 / 配置残缺）：旧计划与订阅照样导入，标 needsAttention。
@@ -352,7 +352,7 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
     final Map<String, List<LegacyBackendTorrent>> snapshot;
     try {
       snapshot = await backend
-          .listTorrents(categories)
+          .snapshotCategories(categories)
           .timeout(externalSnapshotTimeout);
     } on Exception catch (error) {
       // 连不上的原因带进 issue（类型 + 脱敏原文），不吞：每条计划都标 needsAttention，

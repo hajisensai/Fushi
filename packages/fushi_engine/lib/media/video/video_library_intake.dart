@@ -41,6 +41,7 @@ import 'package:fushi_engine/media/video/external_video.dart'
 import 'package:fushi_engine/media/video/intake/video_move_identity.dart';
 import 'package:fushi_engine/media/video/intake/video_storage_presence.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart' show PlaylistEntry;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkOnlyVideoPath;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -49,6 +50,7 @@ import 'package:fushi_engine/media/video/video_library_import.dart'
     show singleVideoBookUid;
 import 'package:fushi_engine/media/video/video_path_migration.dart'
     show MovedMediaFiles;
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:path/path.dart' as p;
 
 /// [VideoLibraryIntake.admitSplitPlaylist] 的落库结果。
@@ -383,8 +385,9 @@ class VideoLibraryIntake {
 
   /// 统一合集：把一个多集清单拆成 N 条独立视频行 + 一个 playlist 合集（成员按序），
   /// 整批一个事务。是「导入时拆集」的单一真相源，落库形状沿用已删除的 v38 拆集迁移
-  /// （每集自带 positionMs 进 lastPositionMs；uid 由文件名派生、撞了加后缀；currentEpisode
-  /// 恒 0；completed_at 不设）。条目按路径分进三类准入（[videoAdmissionForPath]）。
+  /// （uid 由文件名派生、撞了加后缀；currentEpisode 恒 0；不带进度——进度只在
+  /// `video_progress`，由 `VideoProgressStore` 写）。条目按路径分进三类准入
+  /// （[videoAdmissionForPath]）。
   ///
   /// [reuseExistingPaths]：true 时同路径已在库的集复用（[VideoPathIdentity]，本地文件
   /// 还认搬家），无归属的认领到 [sourceId]；false 时每集都新建（[FreshVideoIdentity]）。
@@ -461,7 +464,9 @@ class VideoLibraryIntake {
       if (item.mediaType != MediaKind.video.dbValue) continue;
       final VideoBookRow? row = await _db.getVideoBookByBookUid(item.entryKey);
       if (row != null) {
-        memberBaseByUid[item.entryKey] = coreSingleVideoBookUid(row.videoPath);
+        memberBaseByUid[item.entryKey] = coreSingleVideoBookUid(
+          rootRegistry.localPathOrEmpty(row.videoPath),
+        );
         if (sourceId != null && row.sourceId == null) {
           await _repo.assignSourceIfNull(row.bookUid, sourceId);
         }
@@ -513,7 +518,7 @@ class VideoLibraryIntake {
     return (added: added, removed: removed);
   }
 
-  /// 清单条目 → 入库请求：标题空取文件名，位置进 lastPositionMs，默认内嵌轨 0。
+  /// 清单条目 → 入库请求：标题空取文件名，默认内嵌轨 0。
   static VideoAdmission _entry(PlaylistEntry e, bool reuseExistingPaths) {
     final String base = coreSingleVideoBookUid(e.path);
     return videoAdmissionForPath(
@@ -526,9 +531,8 @@ class VideoLibraryIntake {
           title: e.title.isNotEmpty
               ? e.title
               : p.basenameWithoutExtension(e.path),
-          fields: VideoBooksCompanion(
-            lastPositionMs: Value<int>(e.positionMs),
-            embeddedSubtitleTrack: const Value<int?>(0),
+          fields: const VideoBooksCompanion(
+            embeddedSubtitleTrack: Value<int?>(0),
           ),
         ),
       ),
@@ -636,7 +640,11 @@ class VideoLibraryIntake {
       case VideoUidIdentity(:final String uid):
         final VideoBookRow? existing = s.byUid[uid];
         if (existing != null && !physical) {
-          return _Plan.reuse(item, uid, existing.videoPath);
+          return _Plan.reuse(
+            item,
+            uid,
+            rootRegistry.localPathOrEmpty(existing.videoPath),
+          );
         }
         final String stored = await _settledPath(item, uid);
         final VideoRowDraft draft = await item.prepare(uid, existing);
@@ -701,7 +709,11 @@ class VideoLibraryIntake {
     if (sourceId != null && claim == VideoSourceClaim.unownedRows) {
       s.claimIfUnowned(liveUid);
     }
-    return _Plan.reuse(item, liveUid, row?.videoPath ?? item.path);
+    return _Plan.reuse(
+      item,
+      liveUid,
+      row == null ? item.path : rootRegistry.localPathOrEmpty(row.videoPath),
+    );
   }
 
   /// 临时副本（[TransientVideoCopy]）的路径对上了已在库的行 [row]：这一行存的就是易失的
@@ -750,9 +762,8 @@ class VideoLibraryIntake {
       final VideoBookRow? row = s.byUid[known.bookUid];
       if (row == null || !isVideoContentFingerprintCandidate(row)) continue;
       if (!await _sameContent(known, row, item.path)) continue;
-      final VideoRowFilePresence presence = await videoRowFilePresence(
-        row.videoPath,
-      );
+      final String rowPath = rootRegistry.localPathOrEmpty(row.videoPath);
+      final VideoRowFilePresence presence = await videoRowFilePresence(rowPath);
       // 存储不在线：不认这一行，看下一行。
       if (presence == VideoRowFilePresence.storageOffline) continue;
       if (presence == VideoRowFilePresence.missing) {
@@ -766,12 +777,12 @@ class VideoLibraryIntake {
       // 而内容 different 的行 [_sameContent] 不会认回来。下面仍按它守住删除：万一不变量
       // 被改坏，副本就是行上的文件，删了就丢数据。
       final bool copyIsRowFile =
-          normalizeVideoPath(row.videoPath) == normalizeVideoPath(item.path);
+          normalizeVideoPath(rowPath) == normalizeVideoPath(item.path);
       assert(!copyIsRowFile, 'content match on the admitted file own row path');
       return _Plan.reuse(
         item,
         row.bookUid,
-        row.videoPath,
+        rowPath,
         // 行上那份文件在别处还在：这次交来的临时副本多余，落库后删掉。
         discardsTransientCopy: item.transientCopy != null && !copyIsRowFile,
       );
@@ -803,7 +814,7 @@ class VideoLibraryIntake {
         final VideoContentFingerprint? mine = await contentProbe.full(path);
         if (mine == null || !mine.isFullHash) return false;
         final VideoContentFingerprint? theirs = await contentProbe.full(
-          row.videoPath,
+          rootRegistry.localPathOrEmpty(row.videoPath),
         );
         return theirs != null &&
             theirs.isFullHash &&
@@ -870,8 +881,9 @@ class VideoLibraryIntake {
     final VideoMoveEvidence evidence = await videoRowMoveEvidence(
       candidate,
       item.path,
-      knownSizeOf: (String oldPath) async =>
-          (await _db.videoFileSpec(oldPath))?.fileSizeBytes,
+      knownSizeOf: (String oldPath) async => (await _db.videoFileSpec(
+        rootRegistry.toStored(oldPath),
+      ))?.fileSizeBytes,
       knownContent: (await s.fingerprints(_db))[candidate.bookUid],
       contentOf: contentProbe.sampled,
       fullContentOf: contentProbe.full,
@@ -896,21 +908,38 @@ class VideoLibraryIntake {
   ) async {
     s.moveCandidates.remove(candidate.bookUid);
     final String stored = await _settledPath(item, candidate.bookUid);
-    s.moves[candidate.videoPath] = stored;
+    final String oldVideoPath = rootRegistry.localPathOrEmpty(
+      candidate.videoPath,
+    );
+    s.moves[oldVideoPath] = stored;
     final VideoSidecarSubtitleResolver? movedSubtitle = item.movedSubtitle;
-    if (movedSubtitle != null &&
-        await isDeadLocalVideoCompanion(candidate.subtitleSource)) {
-      if (await movedSubtitle() case final String newSubtitle) {
-        s.moves[candidate.subtitleSource!] = newSubtitle;
+    // 本机解析不了的字幕文件不是本机能判死活的文件，不跟着换。
+    if (movedSubtitle != null) {
+      if (candidate.subtitleSource case StoredSubtitleFile(
+        :final StoredPath path,
+      )) {
+        final String? oldSubtitle = rootRegistry.tryResolve(path);
+        if (await isDeadLocalVideoCompanion(oldSubtitle)) {
+          if (await movedSubtitle() case final String newSubtitle) {
+            s.moves[oldSubtitle!] = newSubtitle;
+          }
+        }
       }
     }
     s.moves.addAll(
       await movedVideoCompanionFiles(
-        oldVideoPath: candidate.videoPath,
+        oldVideoPath: oldVideoPath,
         newVideoPath: stored,
         candidates: <String?>[
-          candidate.coverPath,
-          candidate.secondarySubtitleSource,
+          rootRegistry.tryResolveNullable(candidate.coverPath),
+          // 副字幕源在逐条播放设置里（v183 F5b）。
+          switch ((await VideoPlaybackSettingsStore(
+            _db,
+          ).row(candidate.bookUid))?.secondarySubtitle) {
+            StoredSubtitleFile(:final StoredPath path) =>
+              rootRegistry.tryResolve(path),
+            _ => null,
+          },
           ...await s.sidecarArtifactPaths(_db),
         ],
       ),
@@ -951,7 +980,7 @@ class VideoLibraryIntake {
                 requestedPath: item.path,
                 bookUid: uid,
                 kind: VideoAdmissionKind.reused,
-                videoPath: raced.videoPath,
+                videoPath: rootRegistry.localPathOrEmpty(raced.videoPath),
               );
             // 本机落点：外部身份的内容以本次为准（与 [VideoAdmissionKind.replaced] 同）。
             case LocalVideoFileAdmission() || DiscTitleAdmission()
@@ -979,7 +1008,7 @@ class VideoLibraryIntake {
       draft.fields.copyWith(
         bookUid: Value<String>(uid),
         title: Value<String>(draft.title),
-        videoPath: Value<String>(storedPath),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(storedPath)),
         sourceId: created && sourceId != null
             ? Value<int?>(sourceId)
             : const Value<int?>.absent(),
@@ -1021,31 +1050,28 @@ class VideoLibraryIntake {
   }
 
   /// BUG-2979：把「文件搬走后旧行没认出、又以 `X (2)` 建出的新行」归并成一行：在世的
-  /// [liveUid] 留下，[stale] 上的用户状态搬过去后删掉 [stale]——观看进度取较晚播放的
-  /// 一份、看完取两者之一、标签与合集归属并入。学习统计按 bookUid 记账，留在旧键上不迁。
+  /// [liveUid] 留下，[stale] 上的用户状态搬过去后删掉 [stale]——观看进度按进度表自己的
+  /// LWW 并过去（[VideoProgressStore.mergeFrom] / [VideoProgressStore.mergeCompleted]）、
+  /// 标签与合集归属并入。学习统计按 bookUid 记账，留在旧键上不迁。
   Future<void> _mergeMovedDuplicate({
     required VideoBookRow stale,
     required String liveUid,
   }) async {
     final VideoBookRow? live = await _db.getVideoBookByBookUid(liveUid);
     if (live == null) return;
-    final bool staleNewer =
-        (stale.lastPlayedAt ?? 0) > (live.lastPlayedAt ?? 0);
-    await (_db.update(
-      _db.videoBooks,
-    )..where((t) => t.bookUid.equals(live.bookUid))).write(
-      VideoBooksCompanion(
-        lastPositionMs: staleNewer
-            ? Value<int>(stale.lastPositionMs)
-            : const Value<int>.absent(),
-        lastPlayedAt: staleNewer
-            ? Value<int?>(stale.lastPlayedAt)
-            : const Value<int?>.absent(),
-        completedAt: live.completedAt == null && stale.completedAt != null
-            ? Value<DateTime?>(stale.completedAt)
-            : const Value<DateTime?>.absent(),
-      ),
+    // 断点：较新的戳胜，连同它的播放时刻；看完标记：较新的标记戳胜。
+    final VideoProgressStore progress = VideoProgressStore.of(_db);
+    final VideoProgress staleProgress = await progress.read(
+      VideoProgressKey(stale.bookUid),
     );
+    await progress.mergeFrom(VideoProgressKey(live.bookUid), staleProgress);
+    if (live.completedAt == null && staleProgress.completedAt != null) {
+      await progress.mergeCompleted(
+        live.bookUid,
+        completedAt: staleProgress.completedAt,
+        stampAt: staleProgress.completedStampAt,
+      );
+    }
     for (final BookTagRow tag in await _db.getTagsForVideoBook(stale.bookUid)) {
       await _db.addTagToVideoBook(live.bookUid, tag.id);
     }
@@ -1210,7 +1236,10 @@ final class _Snapshot {
       moveCandidates = <String, VideoBookRow>{} {
     for (final VideoBookRow r in rows) {
       // 同一路径多行时认第一行（与旧的「扫到第一个就停」一致）。
-      uidByPath.putIfAbsent(normalizeVideoPath(r.videoPath), () => r.bookUid);
+      uidByPath.putIfAbsent(
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(r.videoPath)),
+        () => r.bookUid,
+      );
       moveCandidates[r.bookUid] = r;
     }
   }
@@ -1261,7 +1290,7 @@ final class _Snapshot {
       _sidecarArtifacts ??= <String>[
         for (final VideoSidecarArtifactRow a
             in await db.select(db.videoSidecarArtifacts).get())
-          a.path,
+          rootRegistry.localPathOrEmpty(a.path),
       ];
 
   /// 把 [considerReown] 记下的候选按来源根判定成 [reownUids]。

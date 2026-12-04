@@ -18,9 +18,9 @@ import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/test_platform_services.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// BUG-2719：首页 tab 正文跨布局断点保持 State。
 ///

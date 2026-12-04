@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 
 /// activity_events 表（schema v49）的 CRUD 守卫：写入 / 倒序读取 / limit / 类别过滤 /
 /// 按标题删除 / 清空。fresh DB 走 onCreate.createAll 建表，验证迁移与查询契约。
@@ -198,7 +199,8 @@ void main() {
     });
 
     test('watchHomeDataChanges 在视频改名（updateVideoBookTitle）时 emit，'
-        '只改播放配置列（字幕延迟）不 emit（P4 / 架构重构 H5）', () async {
+        '只改播放设置（字幕延迟，video_playback_settings 表）不 emit'
+        '（P4 / 架构重构 H5）', () async {
       final db = await _openDb();
       addTearDown(() => VideoLibraryProjection.release(db));
       await db.upsertVideoBook(
@@ -216,7 +218,7 @@ void main() {
       ).listen((_) => emitted++);
       addTearDown(sub.cancel);
 
-      await db.updateVideoBookDelayMs('v-rename', 250);
+      await VideoPlaybackSettingsStore(db).stampDelay('v-rename', 250);
       await VideoLibraryProjection.of(db).current();
       await pumpEventQueue();
       expect(emitted, 0, reason: '播放配置列只有播放页用，不唤醒首页');

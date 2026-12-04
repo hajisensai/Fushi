@@ -21,12 +21,12 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/startup/test_environment.dart';
 import 'package:fushi_core/fushi_core.dart' show fushiTestRootPath;
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/library_fixture.dart';
 import 'test_helpers.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 
 const String _testword = 'testword';
 const String _cat = '\u732b';

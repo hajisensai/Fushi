@@ -20,9 +20,9 @@ import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 import '../../helpers/video_progress_seed.dart';
-import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import '../../helpers/video_progress_fields.dart';
 import '../../helpers/stored_playlist_fixture.dart';
 

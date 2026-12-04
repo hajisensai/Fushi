@@ -125,28 +125,18 @@ final srtBooksProvider = FutureProvider<List<SrtBook>>((ref) {
   return SrtBookRepository(db).listAll();
 });
 
-/// 有声书路径体检（[SrtBookRepository.healPaths]）：随 [srtBooksProvider] 每出一份
-/// 新列表在后台 isolate 探一次盘，同一次结论既自愈被旧数据根遗弃的路径，也给出书架
-/// 卡的断链集合。书架 `buildBody` 与书单并列 watch 它，体检只由书单触发、与哪张字幕书卡
-/// 被 build 无关。真改写了行就让书单重读（模型要换成修好的路径）；重读后的这次体检
-/// 已无可修的行，不会再触发。
-final srtBookPathHealthProvider = FutureProvider<AudiobookPathHealth>((
+/// 书架字幕书卡「音频文件丢失」的断链 uid 集合（gap-novelmisc-2）：[srtBooksProvider]
+/// 每出一份新书单就经 [SrtBookRepository.probeMissingAudioUids] 在后台 isolate 探一次
+/// 盘，卡片 build 只查集合，不逐卡同步探盘。路径是「根 + 相对路径」（v183），换数据根
+/// 不再遗弃库里的路径，这里只判定、不改写行（读时自愈已随逻辑路径删除），所以只需由
+/// 显示断链态的字幕书卡订阅。
+final srtBookMissingAudioUidsProvider = FutureProvider<Set<String>>((
   ref,
 ) async {
   // 只要库句柄：重算由书单（[srtBooksProvider]）触发，不订阅整个 AppModel。
   final FushiDatabase db = ref.read(appProvider).database;
   await ref.watch(srtBooksProvider.future);
-  final AudiobookPathHealth health = await SrtBookRepository(db).healPaths();
-  if (health.rowsChanged > 0) ref.invalidate(srtBooksProvider);
-  return health;
-});
-
-/// 书架字幕书卡「音频文件丢失」的断链 uid 集合：来自 [srtBookPathHealthProvider] 那一次
-/// 探盘，卡片 build 只查集合，不逐卡同步探盘（gap-novelmisc-2）。
-final srtBookMissingAudioUidsProvider = FutureProvider<Set<String>>((
-  ref,
-) async {
-  return (await ref.watch(srtBookPathHealthProvider.future)).missingAudioUids;
+  return SrtBookRepository(db).probeMissingAudioUids();
 });
 
 /// 每本书的「最后阅读时间」（毫秒，key=书稳定身份：

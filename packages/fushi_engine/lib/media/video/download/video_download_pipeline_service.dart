@@ -2302,7 +2302,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     final VideoDownloadBackendBinding? binding = await backendResolver(job);
     _validateBackendBinding(job, binding);
     final TorrentBackend backend = binding!.backend;
-    final TorrentSnapshot? snapshot = await _findBackendTorrent(
+    final TorrentSnapshot? snapshot = await findTorrentByHash(
       backend,
       torrentId,
     );

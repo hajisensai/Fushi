@@ -543,7 +543,7 @@ void main() {
       final Completer<http.Response> gate = Completer<http.Response>();
       late final _TrackedClient built;
       final InterconnectHostChannel ch = channel(
-        const InterconnectHostRef.legacyUrl('https://10.0.0.1:8443'),
+        InterconnectHostRef.anchor('https://10.0.0.1:8443'),
         pinned: (String fp) => built = _TrackedClient(
           MockClient((http.Request req) {
             sent.complete();
@@ -577,7 +577,7 @@ void main() {
       ]);
       final StreamController<List<int>> body = StreamController<List<int>>();
       final InterconnectHostChannel ch = channel(
-        const InterconnectHostRef.legacyUrl('http://10.0.0.1:8080'),
+        InterconnectHostRef.anchor('http://10.0.0.1:8080'),
         plain: MockClient.streaming(
           (http.BaseRequest req, http.ByteStream _) async =>
               http.StreamedResponse(body.stream, 200),
@@ -617,7 +617,7 @@ void main() {
       final int before = debugInterconnectSharedPlainLeases;
       InterconnectHostChannel make() => InterconnectHostChannel(
         repo: repo,
-        host: InterconnectHostRef.legacyUrl(url),
+        host: InterconnectHostRef.anchor(url),
         probe: _alwaysReachable,
       );
       final InterconnectHostChannel a = make();

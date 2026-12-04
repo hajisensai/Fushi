@@ -5,9 +5,9 @@ import 'package:fushi_core/scratch_root.dart';
 import 'package:fushi_core/src/utils/process_start_stamp.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 import 'support/dart_executable.dart';
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 void main() {
   late Directory tmp;

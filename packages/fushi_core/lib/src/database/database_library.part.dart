@@ -3417,13 +3417,13 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   ).map((_) {});
 
   /// 写一行 `reader_positions`。**只收非漫画书**（设计 §3.9）：漫画的进度唯一真相源是
-  /// `manga_chapter_states`（`BookProgressShape`），书级读写走
-  /// [_FushiDbContentMisc.putBookPosition] / `MangaProgressStore`；漫画书的 uid 写到这里
-  /// 是调用方走错了口，抛 [ArgumentError]，不静默留一份第二真相。
+  /// `manga_chapter_states`（`BookProgressShape`）；漫画书的 uid 写到这里是调用方走错了口，
+  /// 抛 [ArgumentError]，不静默留一份第二真相。
   ///
-  /// 整行 upsert。**只有** `fushi_audio` 的 `ReaderProgressStore` 调它（单一进度仓，
-  /// BUG-5655）：裁决（比较后写入、来源时刻、会话基线）都在那里，别处直接调就绕开了
-  /// 裁决——analyzer 规则 `fushi_reader_position_single_writer` 守着。
+  /// 整行 upsert。它是书级落库原语 [_FushiDbContentMisc.putBookPosition] 文字书分支的
+  /// 后端；产品代码里只有书级进度仓 `ReaderProgressStore`（`fushi_audio`）经那个原语落库
+  /// （BUG-5655）：裁决（比较后写入、来源时刻、会话基线）都在那里，别处直接调就绕开了
+  /// 裁决——analyzer 规则 `fushi_reader_position_single_writer` 守着两个入口。
   Future<void> upsertReaderPosition(ReaderPositionsCompanion pos) async {
     await _requireNonMangaPositionOwner(pos.bookUid.value);
     await into(readerPositions).insert(

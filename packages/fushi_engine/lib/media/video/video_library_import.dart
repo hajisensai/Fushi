@@ -78,7 +78,7 @@ const int kSubtitleParseInlineMaxChars = 64 * 1024;
 /// - `srt` → [SrtParser]
 /// - `vtt` → [VttParser]
 /// - `ass` / `ssa` → [AssParser]
-/// - 其他 → 返回以 [ArgumentError] 完成的 Future（在起 isolate 之前判）
+/// - 其他 → 返回以 [FormatException] 完成的 Future（在起 isolate 之前判）
 Future<List<AudioCue>> parseSubtitleCues({
   required String content,
   required String format,
@@ -86,7 +86,8 @@ Future<List<AudioCue>> parseSubtitleCues({
 }) async {
   final String normalized = format.toLowerCase();
   if (!_kSubtitleFormats.contains(normalized)) {
-    throw ArgumentError.value(format, 'format', 'Unsupported subtitle format');
+    // 格式来自文件扩展名（运行期数据），不认识是可遇的失败，不是调用方违约。
+    throw FormatException('Unsupported subtitle format', format);
   }
   if (content.length <= kSubtitleParseInlineMaxChars) {
     return _parseSubtitleCuesSync(content, normalized, bookUid);

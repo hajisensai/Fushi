@@ -27,13 +27,7 @@ extension LnReaderManagerTestView on LnReaderManager {
   LnReaderInstalledPlugin? installedById(String id) =>
       readyView.installedById(id);
 
-  bool hasUpdate(LnReaderRepoPlugin plugin) => readyView.hasUpdate(plugin);
-
-  /// 导入失败的原始错误；没失败为 null。
-  Exception? get loadError => switch (state) {
-    LnReaderLoadFailed(:final LnReaderStateUnavailable error) => error.cause,
-    _ => null,
-  };
+  // `hasUpdate` / `loadError` 是 manager 自己的成员（宿主契约），不在这里另起。
 }
 
 /// 旧状态已导入（或没有旧状态）的宿主步骤替身。

@@ -10,10 +10,10 @@ import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
-import '../support/app_host_test_assembly.dart';
-
-import '../helpers/video_progress_seed.dart';
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
+import '../support/app_host_test_assembly.dart';
+import '../helpers/video_progress_seed.dart';
 import '../helpers/video_progress_fields.dart';
 import '../helpers/stored_playlist_fixture.dart';
 

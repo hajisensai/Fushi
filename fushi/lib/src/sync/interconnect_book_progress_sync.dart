@@ -225,10 +225,10 @@ final class _BookProgressRemote
 
 /// 书进度的本端：书级进度（v82 起子表键是书 uid；wire / 基线键仍是 bookKey）。
 ///
-/// 读经 [FushiDatabase.getBookPosition]（形态判据只在 [BookProgressShape]）；落地按形态分到
-/// 各自那张表的唯一写者：文字书的 `reader_positions` 归进度仓 [ReaderProgressStore]（裁决、
-/// 外来戳截断、向开着的阅读器会话广播落地都在那里，BUG-5655），单章漫画那一章的章状态
-/// 归 [FushiDatabase.putBookPositionIfUnchanged]（L1：`reader_positions` 里没有漫画行）。
+/// 读经 [FushiDatabase.getBookPosition]（形态判据只在 [BookProgressShape]）；落地一律经书级
+/// 进度仓 [ReaderProgressStore]（裁决、外来戳截断、向开着的阅读器会话广播落地都在那里，
+/// BUG-5655），文字书的 `reader_positions` 行与单章漫画那一章的章状态由数据层按形态分派
+/// （L1：`reader_positions` 里没有漫画行）。
 final class _BookProgressLocal
     implements RegisterLocalStore<EpubBookRow, RemoteBookProgress> {
   const _BookProgressLocal(this._db);
@@ -260,49 +260,35 @@ final class _BookProgressLocal
   /// 本端落地的唯一写口：仅当本地书级进度的时间戳仍是判定时读到的 [expected] 才写
   /// （BUG-3537），读-比较-写在同一个事务里，本机阅读器的进度写入插不进中间。
   ///
-  /// - 文字书：进度仓 [ReaderProgressStore] 的 [DecidedAgainst]。
-  /// - 单卷漫画：[FushiDatabase.putBookPositionIfUnchanged] 落它唯一那一章的章状态（书级
-  ///   进度是它的投影，设计 §3.9），书架开章、阅读器恢复都从这一页起（BUG-5352）；书级
-  ///   与章级不再是两张表两次写，BUG-5358 的半截落地无从发生。
-  /// - 章节式漫画没有书级进度，[InterconnectBookProgressSync.hostBookKeyOf] 已把它挡在
-  ///   同步之外，走到这里是调用方漏了过滤。
+  /// 进度仓 [ReaderProgressStore] 的 [DecidedAgainst]：文字书落 `reader_positions`；单卷漫画
+  /// 落它唯一那一章的章状态（书级进度是它的投影，设计 §3.9），书架开章、阅读器恢复都从
+  /// 这一页起（BUG-5352），开着这本书的阅读器会话收到落地广播。章节式漫画没有书级进度，
+  /// [InterconnectBookProgressSync.hostBookKeyOf] 已把它挡在同步之外，走到这里是调用方漏了
+  /// 过滤。
   Future<bool> _upsertLocalIfUnchanged(
     EpubBookRow book,
     RemoteBookProgress p, {
     required RemoteBookProgress expected,
   }) async {
-    switch (book.progressShape) {
-      case TextBookProgress():
-        return (await ReaderProgressStore(_db).commit(
-          AdoptedProgressWrite(
-            bookUid: book.uid,
-            sectionIndex: p.sectionIndex,
-            normCharOffset: p.normCharOffset,
-            charAnchor: p.charOffset >= 0
-                ? ReaderCharAnchor.exact(p.charOffset)
-                : ReaderCharAnchor.none,
-            sourceStamp: p.updatedAtMs,
-            guard: DecidedAgainst(expected.updatedAtMs),
-          ),
-        )).written;
-      case MangaVolumeProgress():
-        return _db.putBookPositionIfUnchanged(
-          BookPosition(
-            bookUid: book.uid,
-            sectionIndex: p.sectionIndex,
-            normCharOffset: p.normCharOffset,
-            charOffset: p.charOffset,
-            updatedAt: p.updatedAtMs,
-          ),
-          expectedUpdatedAt: expected.updatedAtMs,
-        );
-      case MangaChapteredProgress():
-        throw ArgumentError.value(
-          book.bookKey,
-          'book',
-          'has no book-level progress to sync with the interconnect host',
-        );
+    if (!book.progressShape.hasBookLevel) {
+      throw ArgumentError.value(
+        book.bookKey,
+        'book',
+        'has no book-level progress to sync with the interconnect host',
+      );
     }
+    return (await ReaderProgressStore(_db).commit(
+      AdoptedProgressWrite(
+        bookUid: book.uid,
+        sectionIndex: p.sectionIndex,
+        normCharOffset: p.normCharOffset,
+        charAnchor: p.charOffset >= 0
+            ? ReaderCharAnchor.exact(p.charOffset)
+            : ReaderCharAnchor.none,
+        sourceStamp: p.updatedAtMs,
+        guard: DecidedAgainst(expected.updatedAtMs),
+      ),
+    )).written;
   }
 }
 

@@ -93,8 +93,7 @@ import 'package:fushi_engine/media/video/video_duration_probe.dart'
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart'
     show blurayDiscRootForDirectory;
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
-import 'package:fushi_engine/media/video/library/video_library_maintenance.dart'
-    show commitAutoFrameCoverWrite, prepareAutoFrameCoverWrite;
+import 'package:fushi_engine/media/video/library/auto_frame_cover_write.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi/src/media/video/scraper/cover_scraper_service.dart';
 import 'package:fushi/src/media/media_cover_service.dart';

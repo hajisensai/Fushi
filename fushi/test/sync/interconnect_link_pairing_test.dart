@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'package:fushi_engine/sync/host_identity.dart';
 import 'dart:io';
 
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_link_pairing.dart';

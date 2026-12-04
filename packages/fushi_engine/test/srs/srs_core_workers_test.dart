@@ -4,13 +4,13 @@ import 'dart:async';
 import 'dart:io' show sleep;
 import 'dart:isolate';
 
+import 'package:fushi_core/fushi_core.dart' show spawnJobScopedIsolate;
 import 'package:fushi_engine/srs/srs_core_workers.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
 import 'package:test/test.dart';
 
 import 'support/srs_test_storage.dart';
-import 'package:fushi_core/fushi_core.dart' show spawnJobScopedIsolate;
 
 int _ping(SrsCore core) => 7;
 

@@ -41,7 +41,7 @@ const String kV182VideoDurationPrefix = 'video_duration_ms_';
 const String kV183VideoProgressTable = 'video_progress';
 
 /// v182 的沙盒重定位台账：上次启动时的 documents 根（app 的
-/// `LegacyRootHints.ledgerPrefKeys` 按它认旧根，见 `d2/legacy_root_ledger` 段）。
+/// `LegacyRootHints.readsSandboxLedger` 的宿主按它认旧根，见 `d2/legacy_root_ledger` 段）。
 const String kV182SandboxLedgerDocumentsRootPrefKey =
     'sandbox_last_documents_root';
 

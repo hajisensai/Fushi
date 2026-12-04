@@ -4,7 +4,6 @@
 // 同款 preRoll 落点）；显式 seek（±秒 / 拖进度条 / 跳句）撤武装，不会把人拽回原句；
 // 回绕之后滞后的旧位置 tick 不连发；暂停中不回绕；一次性「播完就停」优先；关掉即恢复
 // 正常往下播。UI 层：常驻标记随开关显隐、点它关闭；页面接线源码守卫。
-import '../../helpers/best_known_position.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +14,7 @@ import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/best_known_position.dart';
 import '../../helpers/source_guard.dart';
 import '../../pages/video_fushi_page_source_corpus.dart';
 import '../../helpers/fake_seek_backend.dart';

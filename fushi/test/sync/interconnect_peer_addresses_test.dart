@@ -1,9 +1,9 @@
 import 'dart:convert';
-import 'package:fushi_engine/sync/host_identity.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_lan_relocation.dart';
 import 'package:fushi/src/sync/interconnect_p2p_app.dart';

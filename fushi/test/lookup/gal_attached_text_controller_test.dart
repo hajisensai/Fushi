@@ -278,11 +278,9 @@ void main() {
     providerClaimGate = null;
     controller = GalAttachedTextController(
       profileReader: (String exePath) =>
-          preferences[GalLookupSurfaceProfileV1.preferenceKeyForExePath(
-            exePath,
-          )],
+          preferences[GalLookupSurfaceProfileV1.storeKeyForExePath(exePath)],
       profileWriter: (String exePath, Object? value) async {
-        final String key = GalLookupSurfaceProfileV1.preferenceKeyForExePath(
+        final String key = GalLookupSurfaceProfileV1.storeKeyForExePath(
           exePath,
         );
         final Completer<void>? gate = preferenceWriteGate;

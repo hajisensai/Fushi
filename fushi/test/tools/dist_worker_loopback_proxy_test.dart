@@ -122,7 +122,7 @@ Future<void> main(List<String> a) async {
     final ProcessResult r = await connect(viaWorkerProc: true);
     expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
     expect('${r.stdout}', contains('connected'));
-    final String want = 'corp.example,localhost,127.0.0.1,::1,[::1]';
+    const String want = 'corp.example,localhost,127.0.0.1,::1,[::1]';
     expect('${r.stdout}', contains('no_proxy=$want\n'));
     expect('${r.stdout}', contains('NO_PROXY=$want\n'));
   });

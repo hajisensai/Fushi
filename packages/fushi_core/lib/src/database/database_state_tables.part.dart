@@ -422,49 +422,60 @@ mixin _FushiDbStateTables on _$FushiDatabase {
   }
 
   /// 把对端（已折叠成每字段最新一份，[foldStateSyncEntries]）的状态字段按 LWW 落到本机
-  /// （[stateSyncShouldAdopt]，落库沿用对端的戳），一个事务。值形状不对的字段跳过；
+  /// （[stateSyncLandingStamp]：毒戳不胜出、落地戳截到未来余量内，BUG-3367），一个事务。
+  /// [nowMs] 缺省 = 现在。值形状不对的字段跳过；
   /// 本机没有对应合集的系列设置跳过。返回实际落库的字段键。
   ///
   /// 删除不跨设备（与 v182 设置同步删偏好键同样不传播）：本机删掉的行，对端还有时下一轮
   /// 会按「本机没有就收」回来。
-  Future<Set<String>> applyStateSyncEntries(Iterable<StateSyncEntry> remote) =>
-      transaction(() async {
-        final Set<String> adopted = <String>{};
-        final Map<String, Map<String, List<StateSyncEntry>>> byTable =
-            <String, Map<String, List<StateSyncEntry>>>{};
-        for (final StateSyncEntry e in remote) {
-          if (!(kStateSyncFields[e.table]?.contains(e.field) ?? false)) {
-            continue;
-          }
-          byTable
-              .putIfAbsent(e.table, () => <String, List<StateSyncEntry>>{})
-              .putIfAbsent(e.row, () => <StateSyncEntry>[])
-              .add(e);
+  Future<Set<String>> applyStateSyncEntries(
+    Iterable<StateSyncEntry> remote, {
+    int? nowMs,
+  }) {
+    final int now = nowMs ?? _stateNowMs();
+    return transaction(() async {
+      final Set<String> adopted = <String>{};
+      final Map<String, Map<String, List<StateSyncEntry>>> byTable =
+          <String, Map<String, List<StateSyncEntry>>>{};
+      for (final StateSyncEntry e in remote) {
+        if (!(kStateSyncFields[e.table]?.contains(e.field) ?? false)) {
+          continue;
         }
-        await _applyVideoPlaybackSync(
-          byTable[kStateSyncVideoPlayback] ?? <String, List<StateSyncEntry>>{},
-          adopted,
-        );
-        await _applyCollectionPlaybackSync(
-          byTable[kStateSyncCollectionPlayback] ??
-              <String, List<StateSyncEntry>>{},
-          adopted,
-        );
-        await _applyCoverageSync(
-          byTable[kStateSyncCoverage] ?? <String, List<StateSyncEntry>>{},
-          adopted,
-        );
-        await _applyTtsResumeSync(
-          byTable[kStateSyncTtsResume] ?? <String, List<StateSyncEntry>>{},
-          adopted,
-        );
-        return adopted;
-      });
+        byTable
+            .putIfAbsent(e.table, () => <String, List<StateSyncEntry>>{})
+            .putIfAbsent(e.row, () => <StateSyncEntry>[])
+            .add(e);
+      }
+      await _applyVideoPlaybackSync(
+        byTable[kStateSyncVideoPlayback] ?? <String, List<StateSyncEntry>>{},
+        adopted,
+        now,
+      );
+      await _applyCollectionPlaybackSync(
+        byTable[kStateSyncCollectionPlayback] ??
+            <String, List<StateSyncEntry>>{},
+        adopted,
+        now,
+      );
+      await _applyCoverageSync(
+        byTable[kStateSyncCoverage] ?? <String, List<StateSyncEntry>>{},
+        adopted,
+        now,
+      );
+      await _applyTtsResumeSync(
+        byTable[kStateSyncTtsResume] ?? <String, List<StateSyncEntry>>{},
+        adopted,
+        now,
+      );
+      return adopted;
+    });
+  }
 
   /// `video_playback_settings`：同一行的字段攒成一次 patch。
   Future<void> _applyVideoPlaybackSync(
     Map<String, List<StateSyncEntry>> byRow,
     Set<String> adopted,
+    int nowMs,
   ) async {
     if (byRow.isEmpty) return;
     final Map<String, VideoPlaybackSettingsRow> locals =
@@ -478,14 +489,14 @@ mixin _FushiDbStateTables on _$FushiDatabase {
         final _VideoPlaybackSyncField f = _kVideoPlaybackSyncFields[e.field]!;
         final (bool ok, Object? value) = f.parse(e.value);
         if (!ok) continue;
-        if (!stateSyncShouldAdopt(
+        final int? at = stateSyncLandingStamp(
           localValue: local == null ? null : f.value(local),
           localAt: local == null ? 0 : f.at(local),
           remote: e,
-        )) {
-          continue;
-        }
-        patch = f.put(patch, value, e.at);
+          nowMs: nowMs,
+        );
+        if (at == null) continue;
+        patch = f.put(patch, value, at);
         adopted.add(e.key);
         any = true;
       }
@@ -497,6 +508,7 @@ mixin _FushiDbStateTables on _$FushiDatabase {
   Future<void> _applyCollectionPlaybackSync(
     Map<String, List<StateSyncEntry>> byRow,
     Set<String> adopted,
+    int nowMs,
   ) async {
     if (byRow.isEmpty) return;
     final Map<String, List<int>> idsByKey = <String, List<int>>{};
@@ -525,21 +537,21 @@ mixin _FushiDbStateTables on _$FushiDatabase {
           final (bool ok, double? value) = _parseSyncDouble(e.value);
           if (!ok) continue;
           final bool isVolume = e.field == 'volume';
-          if (!stateSyncShouldAdopt(
+          final int? at = stateSyncLandingStamp(
             localValue: isVolume ? local?.volume : local?.speed,
             localAt: (isVolume ? local?.volumeAt : local?.speedAt) ?? 0,
             remote: e,
-          )) {
-            continue;
-          }
+            nowMs: nowMs,
+          );
+          if (at == null) continue;
           patch = isVolume
               ? patch.copyWith(
                   volume: Value<double?>(value),
-                  volumeAt: Value<int>(e.at),
+                  volumeAt: Value<int>(at),
                 )
               : patch.copyWith(
                   speed: Value<double?>(value),
-                  speedAt: Value<int>(e.at),
+                  speedAt: Value<int>(at),
                 );
           adopted.add(e.key);
           any = true;
@@ -553,6 +565,7 @@ mixin _FushiDbStateTables on _$FushiDatabase {
   Future<void> _applyCoverageSync(
     Map<String, List<StateSyncEntry>> byRow,
     Set<String> adopted,
+    int nowMs,
   ) async {
     for (final MapEntry<String, List<StateSyncEntry>> c in byRow.entries) {
       final Object? key = _tryJsonDecode(c.key);
@@ -570,19 +583,19 @@ mixin _FushiDbStateTables on _$FushiDatabase {
                       t.mediaUid.equals(mediaUid),
                 ))
                 .getSingleOrNull();
-        if (!stateSyncShouldAdopt(
+        final int? at = stateSyncLandingStamp(
           localValue: local?.coverageJson,
           localAt: local?.updatedAt ?? 0,
           remote: e,
-        )) {
-          continue;
-        }
+          nowMs: nowMs,
+        );
+        if (at == null) continue;
         await into(mediaPlayCoverage).insertOnConflictUpdate(
           MediaPlayCoverageCompanion.insert(
             mediaType: mediaType,
             mediaUid: mediaUid,
             coverageJson: value,
-            updatedAt: e.at,
+            updatedAt: at,
           ),
         );
         adopted.add(e.key);
@@ -594,6 +607,7 @@ mixin _FushiDbStateTables on _$FushiDatabase {
   Future<void> _applyTtsResumeSync(
     Map<String, List<StateSyncEntry>> byRow,
     Set<String> adopted,
+    int nowMs,
   ) async {
     for (final MapEntry<String, List<StateSyncEntry>> t in byRow.entries) {
       for (final StateSyncEntry e in t.value) {
@@ -610,7 +624,7 @@ mixin _FushiDbStateTables on _$FushiDatabase {
           continue;
         }
         final TtsResumePointRow? local = await getTtsResumePoint(t.key);
-        if (!stateSyncShouldAdopt(
+        final int? at = stateSyncLandingStamp(
           localValue: local == null ? null : _ttsPointValue(local),
           localAt: local?.updatedAt ?? 0,
           // 按本机的键序重编，值相同 ⇔ 规范编码相同。
@@ -626,9 +640,9 @@ mixin _FushiDbStateTables on _$FushiDatabase {
             },
             at: e.at,
           ),
-        )) {
-          continue;
-        }
+          nowMs: nowMs,
+        );
+        if (at == null) continue;
         await into(ttsResumePoints).insertOnConflictUpdate(
           TtsResumePointsCompanion.insert(
             bookKey: t.key,
@@ -636,7 +650,7 @@ mixin _FushiDbStateTables on _$FushiDatabase {
             matchStart: matchStart,
             offsetMs: offsetMs,
             audioKey: audioKey,
-            updatedAt: e.at,
+            updatedAt: at,
           ),
         );
         adopted.add(e.key);

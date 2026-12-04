@@ -2774,7 +2774,7 @@ mixin _FushiDbVideoDomain
     VideoDownloadSubscriptionsCompanion subscription,
   ) async {
     if (!subscription.subscriptionId.present) {
-      throw ArgumentError('video download subscription requires id');
+      throw ContractError('video download subscription requires id');
     }
     await into(videoDownloadSubscriptions).insert(
       subscription,

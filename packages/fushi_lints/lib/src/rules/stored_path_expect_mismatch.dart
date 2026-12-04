@@ -170,7 +170,7 @@ class _Collector extends CodeVisitor {
 
   /// 序列匹配器 `contains(x)`（含 `isNot(contains(x))`）里 x 的形状。
   static _Side _sideOfElementMatcher(Expression matcher) {
-    if (matcher is! MethodInvocation || matcher.target != null) {
+    if (matcher is! MethodInvocation || matcher.realTarget != null) {
       return _Side.other;
     }
     final NodeList<Argument> args = matcher.argumentList.arguments;
@@ -186,7 +186,7 @@ class _Collector extends CodeVisitor {
   static _Side _sideOfMatcher(Expression matcher) {
     final _Side direct = _sideOfValue(matcher.staticType);
     if (direct != _Side.other) return direct;
-    if (matcher is! MethodInvocation || matcher.target != null) {
+    if (matcher is! MethodInvocation || matcher.realTarget != null) {
       return _Side.other;
     }
     final Uri? library = matcher.methodName.element?.library?.uri;

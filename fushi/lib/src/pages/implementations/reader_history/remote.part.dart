@@ -1284,43 +1284,24 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
       final String? localUid = await appModel.database.resolveEpubBookUid(
         localBookKey,
       );
-      // 书级进度按形态落（设计 §3.9）：文字书经单一进度仓；单卷漫画落它那一章的状态；
-      // 章节式漫画没有书级进度。一次性回填，没有基线可比：host 的进度严格新于本地（或
-      // 本地没有）才落。
+      // 书级进度经书级进度仓落（BUG-5655；存放处按形态由数据层分派：文字书一行、单卷漫画
+      // 那一章的状态）；章节式漫画没有书级进度。一次性回填，没有基线可比：host 的进度
+      // 严格新于本地（或本地没有）才落。
       if (remote.updatedAtMs > 0 && localUid != null) {
         final FushiDatabase db = appModel.database;
-        switch (await db.bookProgressShapeOf(localUid)) {
-          case TextBookProgress():
-            await ReaderProgressStore(db).commit(
-              AdoptedProgressWrite(
-                bookUid: localUid,
-                sectionIndex: remote.sectionIndex,
-                normCharOffset: remote.normCharOffset,
-                charAnchor: remote.charOffset >= 0
-                    ? ReaderCharAnchor.exact(remote.charOffset)
-                    : ReaderCharAnchor.none,
-                sourceStamp: remote.updatedAtMs,
-                guard: const SourceNewer(),
-              ),
-            );
-          case MangaVolumeProgress():
-            final int localAt =
-                (await db.getBookPosition(localUid))?.updatedAt ?? 0;
-            if (remote.updatedAtMs > localAt) {
-              // 比较后写入：读到写之间本机阅读器落了更新的进度就不盖。
-              await db.putBookPositionIfUnchanged(
-                BookPosition(
-                  bookUid: localUid,
-                  sectionIndex: remote.sectionIndex,
-                  normCharOffset: remote.normCharOffset,
-                  charOffset: remote.charOffset,
-                  updatedAt: remote.updatedAtMs,
-                ),
-                expectedUpdatedAt: localAt,
-              );
-            }
-          case MangaChapteredProgress():
-            break;
+        if ((await db.bookProgressShapeOf(localUid)).hasBookLevel) {
+          await ReaderProgressStore(db).commit(
+            AdoptedProgressWrite(
+              bookUid: localUid,
+              sectionIndex: remote.sectionIndex,
+              normCharOffset: remote.normCharOffset,
+              charAnchor: remote.charOffset >= 0
+                  ? ReaderCharAnchor.exact(remote.charOffset)
+                  : ReaderCharAnchor.none,
+              sourceStamp: remote.updatedAtMs,
+              guard: const SourceNewer(),
+            ),
+          );
         }
       }
     } catch (e, stack) {

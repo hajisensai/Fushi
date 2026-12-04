@@ -11,12 +11,12 @@ import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import 'support/test_app_launcher.dart';
 import 'helpers/generate_test_epub.dart' show EpubGenerator;
 import 'helpers/library_fixture.dart';
 import 'test_helpers.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// BUG-712 查词时延实测 itest —— 只产出计时数据，不做性能断言（避免机器差异假红）。
 ///

@@ -29,10 +29,9 @@ import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/sync/register/register_semantics.dart';
 import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 import '../support/app_host_test_assembly.dart';
-
-import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import '../helpers/video_progress_fields.dart';
 
 FushiDatabase _memDb() =>

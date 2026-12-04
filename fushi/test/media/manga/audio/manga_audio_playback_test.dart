@@ -3,7 +3,6 @@
 // 高亮哪几块 / 翻到哪页、用户翻页重定位、纯听跳过页停留、占位句照常高亮）→
 // 后台入口（AudiobookSessionLauncher 遇到漫画格式走同一条编排）。
 // 翻页式（spread 两页一组）与条漫（spread 只有一页，isSameSpread 语义）各验一遍。
-import '../../../helpers/best_known_position.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -30,6 +29,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_timeline.dart';
 import 'package:path/path.dart' as p;
+
+import '../../../helpers/best_known_position.dart';
 import '../../../helpers/memory_prefs.dart';
 
 /// 手写清单：5 页。

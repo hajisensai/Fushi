@@ -25,6 +25,7 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 
+import '../../../prefs/raw_pref_access.dart' show rawPrefOpaqueAccess;
 import '../../database.dart';
 import '../../pref_codec.dart';
 import 'i1_audiobook_identity_sql.dart';
@@ -302,6 +303,7 @@ Future<void> _adoptNamespace(
 }
 
 /// 删掉 [uid] 命名空间里从未被会话读过的 cue 与状态键，返回删掉的行数。
+@rawPrefOpaqueAccess
 Future<int> _dropNamespace(FushiDatabase db, String uid) async {
   int removed = await _scalarWith(
     db,

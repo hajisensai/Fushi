@@ -28,6 +28,7 @@ library;
 import 'dart:convert' show jsonEncode;
 
 import 'package:drift/drift.dart';
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 
 import 'storage_root_id.dart';
 
@@ -107,7 +108,7 @@ sealed class StoredPath extends StoredPathElement {
   /// 解析文本形态。不认识的形态（例如裸绝对路径）与认得前缀但内容不合规的值（`rel` 含
   /// `..` / 空段 / 反斜杠、来源 id 不是正整数、外部路径为空）一律抛 [FormatException]，
   /// 不猜：列转换器读到坏值时，调用方按 `on FormatException` 接得住。直接构造时同样的
-  /// 违规仍抛 [ArgumentError]（那是调用方的编程错误）。
+  /// 违规抛 [ContractError]（那是调用方的编程错误；值来自外部时先经 [isValidRel] 判）。
   static StoredPath parse(String stored) {
     if (stored.startsWith(rootPrefix)) {
       final String body = stored.substring(rootPrefix.length);
@@ -177,10 +178,14 @@ sealed class StoredPath extends StoredPathElement {
     return null;
   }
 
-  /// 构造用：不合规抛 [ArgumentError]。
+  /// [rel] 能不能作 [RootedPath] / [SourcePath] 的相对路径（见 [_relProblem]）。由外部值
+  /// 拼出 `rel` 的调用方构造前先判，构造器的违规是编程错误。
+  static bool isValidRel(String rel) => _relProblem(rel) == null;
+
+  /// 构造用：不合规抛 [ContractError]（调用方违约）。
   static String _checkedRel(String rel) {
     final String? problem = _relProblem(rel);
-    if (problem != null) throw ArgumentError.value(rel, 'rel', problem);
+    if (problem != null) throw ContractError.value(rel, 'rel', problem);
     return rel;
   }
 
@@ -228,7 +233,7 @@ final class SourcePath extends StoredPath {
     : rel = StoredPath._checkedRel(rel),
       super._() {
     if (sourceId <= 0) {
-      throw ArgumentError.value(sourceId, 'sourceId', 'must be positive');
+      throw ContractError.value(sourceId, 'sourceId', 'must be positive');
     }
   }
 
@@ -254,7 +259,7 @@ final class ExternalPath extends StoredPath {
   /// 见 [StoredPath.external]。
   ExternalPath(this.absolute) : super._() {
     if (absolute.isEmpty) {
-      throw ArgumentError.value(absolute, 'absolute', 'must not be empty');
+      throw ContractError.value(absolute, 'absolute', 'must not be empty');
     }
   }
 
@@ -277,7 +282,7 @@ final class UriPath extends StoredPath {
   /// 见 [StoredPath.uri]。
   UriPath(this.uri) : super._() {
     if (!StoredPath.looksLikeUri(uri)) {
-      throw ArgumentError.value(
+      throw ContractError.value(
         uri,
         'uri',
         'not a non-Fushi "<scheme>://" URI',

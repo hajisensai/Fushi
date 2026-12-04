@@ -282,22 +282,18 @@ void main() {
   });
 
   group('LegacyRootHints.withDatabaseLedger', () {
-    const LegacyRootHints hints = LegacyRootHints(
-      ledgerPrefKeys: <String, StorageRootId>{
-        'docs': StorageRootId.documents,
-        'support': StorageRootId.support,
-      },
-    );
+    const LegacyRootHints hints = LegacyRootHints(readsSandboxLedger: true);
     final StorageRootTable current = StorageRootTable(<StorageRootId, String>{
       StorageRootId.documents: '/new/Documents',
       StorageRootId.support: '/new/Support',
     });
 
     test('台账里与当前根不同的旧根成为别名，旧根下的值落到对应根', () {
-      final LegacyRootHints withLedger = hints.withDatabaseLedger(
-        <String, String?>{'docs': '/old/Documents', 'support': '/new/Support'},
-        current,
-      );
+      final LegacyRootHints withLedger = hints
+          .withDatabaseLedger(<StorageRootId, String?>{
+            StorageRootId.documents: '/old/Documents',
+            StorageRootId.support: '/new/Support',
+          }, current);
       expect(withLedger.aliases, hasLength(1));
       final StoredPathMapper mapper = StoredPathMapper(
         roots: current,
@@ -323,8 +319,8 @@ void main() {
         '/new',
       ]) {
         expect(
-          hints.withDatabaseLedger(<String, String?>{
-            'docs': recorded,
+          hints.withDatabaseLedger(<StorageRootId, String?>{
+            StorageRootId.documents: recorded,
           }, current).aliases,
           isEmpty,
           reason: '$recorded',
