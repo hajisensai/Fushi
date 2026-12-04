@@ -102,9 +102,9 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
     unawaited(_measureLedger());
   }
 
-  /// 让回收器把受管文件账本重新量一遍（BUG-5818）：账本字节是上次核对时刻的整树大小，
-  /// 登记之后目录内容还会变；还没测过的条目显示「测量中」。测量写回了账本（字节变了 /
-  /// 补上了）就再读一次，页面不用手动刷新。
+  /// 让回收器补量受管文件账本里待测的条目（BUG-5818）：账本字节沿用到属主行变动为止
+  /// （属主行一写，库触发器就把它引用的条目清成待测），平时只有刚变过的几条要量，不整
+  /// 账本走盘；待测的条目显示「测量中」。测量写回了账本就再读一次，页面不用手动刷新。
   Future<void> _measureLedger() async {
     final bool changed;
     try {

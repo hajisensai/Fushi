@@ -249,6 +249,7 @@ void main() {
         kind.intakeUpdateTriggerName,
       ],
       kManagedFileReleaseTriggerName,
+      ...managedFileBytesTriggerNames(db),
       for (final Trigger trigger in audiobookIdentityTriggers())
         trigger.entityName,
       kVideoBookProgressRowTriggerName,

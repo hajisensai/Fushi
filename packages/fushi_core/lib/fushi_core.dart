@@ -32,7 +32,8 @@ export 'src/database/migrations/v183/managed_file_triggers.dart'
         ManagedFileOwnerKind,
         audiobookPersistDirName,
         kAudiobookPersistArea,
-        kManagedFileReleaseTriggerName;
+        kManagedFileReleaseTriggerName,
+        managedFileBytesTriggerNames;
 export 'src/database/migrations/v183/retired_pref_families.dart';
 export 'src/database/migrations/v183/runner.dart'
     show

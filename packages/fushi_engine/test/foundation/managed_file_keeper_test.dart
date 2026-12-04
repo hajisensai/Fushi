@@ -279,31 +279,28 @@ void main() {
       'video_covers/a.jpg:live',
       'video_covers/gone.jpg:missing',
     ]);
-    final Map<String, ManagedAreaUsage> usage = await keeper.ledger
-        .usageByArea();
-    expect(usage['video_covers']!.files, 2);
-    expect(usage['video_covers']!.measuredBytes, 'video_covers/a.jpg'.length);
+    Future<Map<String, int?>> usage() async => <String, int?>{
+      for (final ManagedUsageEntry e in await keeper.ledger.usageEntries())
+        e.key.rel: e.bytes,
+    };
+    expect(await usage(), <String, int?>{
+      'video_covers/a.jpg': 'video_covers/a.jpg'.length,
+    }, reason: 'gone.jpg 不在盘上，不占空间');
 
-    // 文件型：测过之后被覆盖写成别的大小，下一轮对账账本字节跟上（复审：字节曾只补空值）。
+    // 文件型：测过之后在 Fushi 之外被覆盖写成别的大小（属主行没动），低频对账全量重量时
+    // 账本字节跟上。
     await file(support, 'video_covers/a.jpg').writeAsString('y' * 300);
     await keeper.reconcile();
-    expect(
-      (await keeper.ledger.usageByArea())['video_covers']!.measuredBytes,
-      300,
-    );
+    expect(await usage(), <String, int?>{'video_covers/a.jpg': 300});
     // 不在盘上：置 missing 并清掉字节；重新出现时重测。
     await file(support, 'video_covers/a.jpg').delete();
     await keeper.reconcile();
-    expect(
-      (await keeper.ledger.usageByArea())['video_covers']!.measuredBytes,
-      0,
-    );
+    expect(await usage(), isEmpty);
     await write(support, 'video_covers/a.jpg');
     await keeper.reconcile();
-    expect(
-      (await keeper.ledger.usageByArea())['video_covers']!.measuredBytes,
-      'video_covers/a.jpg'.length,
-    );
+    expect(await usage(), <String, int?>{
+      'video_covers/a.jpg': 'video_covers/a.jpg'.length,
+    });
   });
 
   test('属主写下后在跟随者登记前就被删（导入失败后补偿删行）：目录照样由回收器删掉', () async {
@@ -498,7 +495,7 @@ void main() {
       );
     });
 
-    test('测过之后目录变大 / 变小：下一轮测量账本字节跟上（BUG-5818 复审）', () async {
+    test('字节沿用到属主行变动为止：存储页打开只补量待测的，属主行一写才重量（BUG-5818 复审）', () async {
       final ManagedFileKeeper live = ManagedFileKeeper(
         db,
         firstReconcileAfter: const Duration(hours: 1),
@@ -513,20 +510,60 @@ void main() {
           (await live.storageView()).entries.single.bytes;
       expect(await bytes(), first.lengthSync());
 
-      // 重新制作 / 换音频：目录里多了文件。
+      // 盘上变了但属主行没写：存储页打开不重新走盘（不整账本重量），账本字节沿用。
       final File second = await write(documents, '${home('g1')}/sub/02.mp3');
+      expect(await live.requestMeasure(), isFalse, reason: '没有待测条目，不走盘');
+      expect(await bytes(), first.lengthSync());
+
+      // 重新制作 / 换音频以写属主行收尾：触发器清成待测，下一次打开补量。
+      await db.customStatement(
+        "UPDATE srt_books SET title = 'redone' WHERE uid = 'g1'",
+      );
+      expect(await bytes(), isNull, reason: '待测：存储页显示「测量中」');
       expect(await live.requestMeasure(), isTrue);
       expect(await bytes(), first.lengthSync() + second.lengthSync());
 
-      // 删掉一部分：变小。
+      // 变小同理。
       await first.delete();
+      await db.customStatement(
+        "UPDATE srt_books SET title = 'trimmed' WHERE uid = 'g1'",
+      );
       expect(await live.requestMeasure(), isTrue);
       expect(await bytes(), second.lengthSync());
 
-      // 对账（低频那条路）用的是同一份测量。
+      // Fushi 之外的改动由低频对账（全量重量）兜底。
       await second.writeAsString('x' * 100);
       await live.reconcile();
       expect(await bytes(), 100);
+    });
+
+    test('测量与回收并发（测量不占串行锁）：量到一半被删的书不写回、照删，其余照常补上', () async {
+      final ManagedFileKeeper live = ManagedFileKeeper(
+        db,
+        firstReconcileAfter: const Duration(hours: 1),
+      );
+      addTearDown(live.stop);
+      live.start();
+      for (int i = 0; i < 3; i++) {
+        await write(documents, '${home('m$i')}/01.mp3');
+        await srt('m$i');
+      }
+      await live.runPass();
+      final Future<bool> measuring = live.requestMeasure();
+      await db.customStatement("DELETE FROM srt_books WHERE uid = 'm0'");
+      await live.runPass();
+      expect(
+        Directory(p.join(documents, home('m0'))).existsSync(),
+        isFalse,
+        reason: '回收照常删',
+      );
+      expect(await measuring, isTrue);
+      expect(
+        (await live.storageView()).entries.map(
+          (StorageLedgerEntry e) => e.bytes,
+        ),
+        everyElement(isNotNull),
+      );
     });
 
     test('同名覆盖作废的持久目录：再没人认领时由对账兜底收回', () async {

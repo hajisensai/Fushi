@@ -17,6 +17,12 @@
 ///   （`ManagedFileLedger.syncAll`）收掉，不会误释放。
 /// - `managed_file_refs` 的 `AFTER DELETE`：该文件已无引用时把 `managed_files.state`
 ///   （`live` / `missing`）置 `pending_delete`，交给引擎回收器。
+/// - 每张属主表一个 `AFTER INSERT`、一个 `AFTER UPDATE`（不限列）的**字节失效**触发器
+///   （[managedFileBytesTriggerNames]，BUG-5818 复审）：属主行一写，它引用的条目的 `bytes`
+///   与 `last_verified_at` 清空（罩着它们的目录随之算待测，见 [_bytesTrigger]）。内容变动（重新制作 TTS、
+///   换音频 / 字幕、同名覆盖封面）都以写属主行收尾，所以账本字节「沿用到属主行变动为止」，
+///   存储页只补量清空了的条目，不在每次打开时整账本重新走盘；`last_verified_at` 一并清掉
+///   是作废正在进行的那次测量（测量令牌，`ManagedMeasureTicket`）。
 ///
 /// 队列里的值由引擎分类（`ManagedFileLedger.drainIntake`）：判「落在哪个区域」要宿主的区域
 /// 登记表（`StorageRootTable.managedAreas`），那是宿主的事实、不该冻进库结构，所以触发器
@@ -353,8 +359,71 @@ Trigger _intakeTrigger(
   );
 }
 
-/// 全部受管文件触发器（每张属主表一个删除、一个改值释放、两个入队 + 释放触发器）。
+/// 属主表 → 落在它上面的属主种类（同一张表的种类共用一个主键公式）。
+Map<TableInfo<Table, Object?>, List<ManagedFileOwnerKind>> _kindsByOwnerTable(
+  FushiDatabase db,
+) {
+  final Map<TableInfo<Table, Object?>, List<ManagedFileOwnerKind>> out =
+      <TableInfo<Table, Object?>, List<ManagedFileOwnerKind>>{};
+  for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values) {
+    (out[kind.ownerTable(db)] ??= <ManagedFileOwnerKind>[]).add(kind);
+  }
+  return out;
+}
+
+/// 属主表 [table] 的字节失效触发器名（[insert] 为 true 是 `AFTER INSERT` 那个）。
+String _bytesTriggerName(
+  TableInfo<Table, Object?> table, {
+  required bool insert,
+}) => 'managed_files_bytes_${table.actualTableName}_${insert ? 'ai' : 'au'}';
+
+/// 全部字节失效触发器的名字（见库文档）。
+List<String> managedFileBytesTriggerNames(FushiDatabase db) => <String>[
+  for (final TableInfo<Table, Object?> table in _kindsByOwnerTable(db).keys)
+    for (final bool insert in const <bool>[true, false])
+      _bytesTriggerName(table, insert: insert),
+];
+
+/// 属主表 [table]（上面的种类是 [kinds]）的字节失效触发器（见库文档）。
+///
+/// 只在新行确实引用着账本条目时动（`WHEN EXISTS`，按 `idx_managed_file_refs_owner` 查），
+/// 没有引用的属主写入不碰账本；清的是它直接引用的条目（按主键）。罩着这些条目的目录型
+/// 条目不在触发器里找（SQL 里按前缀找祖先只能扫全表，触发器里又不能用 `WITH`）：目录里
+/// 有登记过的文件待测时，目录的字节也算待测，由账本读取时按「最外层」关系派生
+/// （`ManagedFileLedger.usageEntries` / `checkoutForMeasure`）。`INSERT` 也要：`INSERT OR
+/// REPLACE` / 同主键重插不走 `UPDATE`，但旧引用还挂在同一个主键上。
+Trigger _bytesTrigger(
+  TableInfo<Table, Object?> table,
+  List<ManagedFileOwnerKind> kinds,
+  FushiDatabase db, {
+  required bool insert,
+}) {
+  final String newId = kinds.first.ownerIdSql(db, row: 'NEW');
+  final String kindList = <String>[
+    for (final ManagedFileOwnerKind kind in kinds) "'${kind.sqlValue}'",
+  ].join(', ');
+  final String owned = 'owner_kind IN ($kindList) AND owner_id = $newId';
+  final String name = _bytesTriggerName(table, insert: insert);
+  return Trigger(
+    'CREATE TRIGGER $name AFTER ${insert ? 'INSERT' : 'UPDATE'} ON '
+    '"${table.actualTableName}" WHEN EXISTS (SELECT 1 FROM managed_file_refs '
+    'WHERE $owned) BEGIN '
+    'UPDATE managed_files SET bytes = NULL, last_verified_at = NULL WHERE '
+    '(bytes IS NOT NULL OR last_verified_at IS NOT NULL) AND '
+    '(root_id, rel_path) IN (SELECT root_id, rel_path FROM managed_file_refs '
+    'WHERE $owned); '
+    'END',
+    name,
+  );
+}
+
+/// 全部受管文件触发器（每张属主表一个删除、一个改值释放、两个入队；每张属主表两个字节
+/// 失效；一个释放触发器）。
 List<Trigger> managedFileTriggers(FushiDatabase db) => <Trigger>[
+  for (final MapEntry<TableInfo<Table, Object?>, List<ManagedFileOwnerKind>> e
+      in _kindsByOwnerTable(db).entries)
+    for (final bool insert in const <bool>[true, false])
+      _bytesTrigger(e.key, e.value, db, insert: insert),
   for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values) ...[
     Trigger(
       'CREATE TRIGGER ${kind.triggerName} AFTER DELETE ON '

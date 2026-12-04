@@ -1,7 +1,8 @@
 /// 存储页读受管文件账本（第 3 批 D3，BUG-5818）：账本登记的区域（书解压目录、有声书持久
 /// 目录、视频封面 / 字幕副本、游戏封面）的总量与明细取账本记的字节，不再整树走盘；
-/// 账本字节是上次核对时刻的整树大小：还没测过的条目让存储页显示「测量中」；存储页打开时
-/// 经 [StorageLedgerView.requestMeasure] 让回收器重新量一遍，变了再重读。
+/// 账本字节沿用到属主行变动为止（属主行一写，库触发器把它引用的条目清成待测）：待测的
+/// 条目让存储页显示「测量中」；存储页打开时经 [StorageLedgerView.requestMeasure] 让回收器
+/// 只补量待测的条目，写回了再重读。
 ///
 /// 账本之外的东西（区域里没登记的残留、非受管区域）照旧由扫描器整树测量。
 library;
@@ -47,7 +48,7 @@ class StorageLedgerView {
 
   final List<StorageLedgerEntry> entries;
 
-  /// 让回收器重新量一遍账本条目（`ManagedFileKeeper.requestMeasure`）；返回是否改了账本
+  /// 让回收器补量待测的账本条目（`ManagedFileKeeper.requestMeasure`）；返回是否改了账本
   /// （改了，调用方重读一次就拿到新字节）。
   final Future<bool> Function() requestMeasure;
 

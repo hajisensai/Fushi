@@ -151,9 +151,6 @@ final class ManagedLedgerSyncReport {
   };
 }
 
-/// 某区域在账本里的用量。
-typedef ManagedAreaUsage = ({int files, int measuredBytes, int unmeasured});
-
 /// 引用受管文件的一个属主：种类 + 属主主键的文本形态（`managed_file_refs.owner_id`，公式见
 /// [ManagedFileOwnerKind.ownerIdSql]）。
 typedef ManagedFileOwner = ({ManagedFileOwnerKind kind, String id});
@@ -184,6 +181,38 @@ final class ManagedUsageEntry {
 
   /// 引用它、或引用它里面登记过的文件的属主（目录的字节已含里面的文件，属主按目录聚合）。
   final Set<ManagedFileOwner> owners;
+}
+
+/// 一条要核对 / 测量的在册条目（[ManagedFileLedger.checkoutForMeasure]）。
+///
+/// [token] 是**测量令牌**：取条目时 `managed_files.last_verified_at` 的值（从没核对过的
+/// 先盖上本轮的取号时刻）。属主行写入时库触发器把字节连同 `last_verified_at` 一起清空
+/// （`managed_file_triggers.dart`「字节失效」），所以量完写回时令牌对不上 = 量的过程中
+/// 内容又变了，这次结果作废、条目留在待测里（[ManagedFileLedger.recordMeasured]）。
+final class ManagedMeasureTicket {
+  /// 见字段。
+  const ManagedMeasureTicket({
+    required this.key,
+    required this.isDir,
+    required this.live,
+    required this.bytes,
+    required this.token,
+  });
+
+  /// 条目的键。
+  final ManagedFileKey key;
+
+  /// 目录型条目。
+  final bool isDir;
+
+  /// 取条目时的状态是 `live`（否则是 `missing`）。
+  final bool live;
+
+  /// 取条目时账本记的字节；null = 待测。
+  final int? bytes;
+
+  /// 测量令牌（见类文档）。
+  final int token;
 }
 
 /// 属主想登记的一个文件。
@@ -217,17 +246,27 @@ const int _kChunk = 400;
 
 /// 一条在册（不是待删）的账本行，[ManagedFileLedger._inRegister] 读出来的形态。
 final class _RegisterRow {
-  const _RegisterRow(this.key, this.areaId, this.isDir, this.state, this.bytes);
+  const _RegisterRow(
+    this.key,
+    this.areaId,
+    this.isDir,
+    this.state,
+    this.bytes,
+    this.lastVerifiedAt,
+  );
 
   final ManagedFileKey key;
   final String areaId;
   final bool isDir;
   final String state;
   final int? bytes;
+  final int? lastVerifiedAt;
+
+  bool get live => state == ManagedFileState.live.sqlValue;
 }
 
-/// 在册的行与它们之间的「目录罩着」关系（[ManagedFileLedger.usageByArea] /
-/// [ManagedFileLedger.usageEntries] 的同一个「最外层」口径）。
+/// 在册的行与它们之间的「目录罩着」关系（[ManagedFileLedger.usageEntries] 的「最外层」
+/// 口径）。
 ///
 /// 「最外层」= 不落在另一条在册的目录型条目里面（目录的字节已含它，不重复计）。判定按每行
 /// 的祖先前缀在目录键集合里等值查：O(行数 × 路径深度)，不在 SQL 里做前缀自连接（那用不上
@@ -259,6 +298,19 @@ final class _Register {
   /// 最外层的在册行。
   Iterable<_RegisterRow> get topLevel =>
       rows.where((_RegisterRow r) => outermostDirAbove(r.key) == null);
+
+  /// 里面有登记过、在盘上却待测的条目的最外层目录：里面的文件变了（属主行写入时触发器
+  /// 清了那个文件的字节），目录的整树字节也跟着待测。触发器只清直接引用的条目（按前缀
+  /// 找祖先目录在 SQL 里只能扫全表），罩着它的目录在这里派生。
+  late final Set<ManagedFileKey> staleDirs = <ManagedFileKey>{
+    for (final _RegisterRow r in rows)
+      if (r.live && r.bytes == null)
+        if (outermostDirAbove(r.key) case final ManagedFileKey dir) dir,
+  };
+
+  /// [row] 当前可信的字节：自己待测或在 [staleDirs] 里为 null。
+  int? bytesOf(_RegisterRow row) =>
+      staleDirs.contains(row.key) ? null : row.bytes;
 }
 
 /// 账本会登记的全部区域（`StorageArea.id`）：路径清单上账本列声明的区域，加上属主派生
@@ -950,35 +1002,68 @@ final class ManagedFileLedger {
     return changed;
   }
 
-  /// 有引用的文件（`live` / `missing`），给对账核对磁盘。
-  Future<List<ManagedFileRow>> referencedFiles() =>
-      (_db.select(_db.managedFiles)..where(
-            ($ManagedFilesTable t) =>
-                t.state.isNotValue(ManagedFileState.pendingDelete.sqlValue),
-          ))
-          .get();
-
-  /// 对账 / 测量结果：[present] 时置 `live`、写这一次测到的 [bytes] 与核对时刻（[bytes] 为
-  /// null = 这次没量出来（被占用 / 权限），保留上次的值）；不在盘上置 `missing` 并清掉字节
-  /// （不占空间，重新出现时重测）。
+  /// 取一批要核对 / 测量的在册条目（`live` / `missing`），带测量令牌（[ManagedMeasureTicket]）。
   ///
-  /// 字节是「核对时刻的整树大小」：登记之后目录内容还会变（重新制作 TTS、换音频 / 字幕），
-  /// 所以每次测量都覆盖写，不是只补空值（引擎 `ManagedFileKeeper` 的测量一轮把每条都重新量）。
-  Future<void> recordVerified(
-    ManagedFileKey key, {
+  /// [unmeasuredOnly] 为 true 时只取待测的（`bytes` 为 NULL：新登记、复活、属主行写过之后
+  /// 被触发器清空的、`missing` 的；加上里面有待测条目的最外层目录 [_Register.staleDirs]）
+  /// ——存储页每次打开唤醒的就是这一种，平时只有刚变过的几条，不把整个账本重新走盘
+  /// （BUG-5818 复审）。为 false 时取全部（低频对账：核对每条
+  /// 在不在盘上，并兜底重量 Fushi 之外改动过的内容）。
+  ///
+  /// 从没核对过的（`last_verified_at` 为 NULL）先在同一个事务里盖上本轮取号时刻当令牌。
+  Future<List<ManagedMeasureTicket>> checkoutForMeasure({
+    required bool unmeasuredOnly,
+  }) {
+    return _db.transaction(() async {
+      await _db.customStatement(
+        'UPDATE managed_files SET last_verified_at = ? WHERE '
+        "state != 'pending_delete' AND last_verified_at IS NULL",
+        <Object>[_now()],
+      );
+      final _Register register = await _inRegister();
+      return <ManagedMeasureTicket>[
+        for (final _RegisterRow row in register.rows)
+          // 令牌在同一个事务里刚盖过，在册行都有。
+          if ((!unmeasuredOnly || register.bytesOf(row) == null) &&
+              row.lastVerifiedAt != null)
+            ManagedMeasureTicket(
+              key: row.key,
+              isDir: row.isDir,
+              live: row.live,
+              bytes: row.bytes,
+              token: row.lastVerifiedAt!,
+            ),
+      ];
+    });
+  }
+
+  /// 写回一条的核对 / 测量结果：[present] 时置 `live`、写测到的 [bytes]（null = 这次没量出来
+  /// （被占用 / 权限），保留原值）；不在盘上置 `missing` 并清掉字节（不占空间，重新出现时
+  /// 重测）。核对时刻记成现在。
+  ///
+  /// 只在令牌还对得上时写（[ManagedMeasureTicket]）：量的过程中属主行被写过（触发器清了
+  /// 字节与令牌）、条目被释放 / 改名墓碑，这次结果都作废。结果和账本原样相同时不写（不
+  /// 触发表更新，存储页不会因此重读）。返回是否写了库。
+  Future<bool> recordMeasured(
+    ManagedMeasureTicket ticket, {
     required bool present,
     required int? bytes,
-  }) {
+  }) async {
+    final bool changed = present
+        ? !ticket.live || (bytes != null && bytes != ticket.bytes)
+        : ticket.live || ticket.bytes != null;
+    if (!changed) return false;
     final int now = _now();
     final ManagedFileState state = present
         ? ManagedFileState.live
         : ManagedFileState.missing;
-    return _db.customUpdate(
+    final int n = await _db.customUpdate(
       'UPDATE managed_files SET state = ?, '
       'state_since = CASE WHEN state = ? THEN state_since ELSE ? END, '
       'bytes = CASE WHEN ? THEN COALESCE(?, bytes) ELSE NULL END, '
       'last_verified_at = ? '
-      "WHERE root_id = ? AND rel_path = ? AND state != 'pending_delete'",
+      'WHERE root_id = ? AND rel_path = ? '
+      "AND state != 'pending_delete' AND last_verified_at IS ?",
       variables: <Variable<Object>>[
         Variable<String>(state.sqlValue),
         Variable<String>(state.sqlValue),
@@ -986,12 +1071,14 @@ final class ManagedFileLedger {
         Variable<bool>(present),
         Variable<int>(bytes),
         Variable<int>(now),
-        Variable<String>(key.root.name),
-        Variable<String>(key.rel),
+        Variable<String>(ticket.key.root.name),
+        Variable<String>(ticket.key.rel),
+        Variable<int>(ticket.token),
       ],
       updates: <TableInfo<Table, Object?>>{_db.managedFiles},
       updateKind: UpdateKind.update,
     );
+    return n > 0;
   }
 
   /// 磁盘上有、账本里没有的孤儿文件登记为待删（对账扫区域发现的）：回收器删之前照样做
@@ -1054,29 +1141,9 @@ final class ManagedFileLedger {
     };
   }
 
-  /// 各区域在账本里的用量（存储页受管区域的总量，BUG-5818）：只算「最外层」的条目——落在
-  /// 另一条在册目录型条目里面的文件（有声书持久目录里登记过的音频）已经算在目录的字节里，
-  /// 不重复计。`files` 数最外层的在册条目（含 `missing`）；`measuredBytes` 只加在盘上
-  /// （`live`）且测过的；`unmeasured` = 在盘上、还没测过大小的条数（`missing` 的不在盘上，
-  /// 不算待测）。与 [usageEntries] 同一份读取、同一个「最外层」口径。
-  Future<Map<String, ManagedAreaUsage>> usageByArea() async {
-    final Map<String, ManagedAreaUsage> out = <String, ManagedAreaUsage>{};
-    for (final _RegisterRow row in (await _inRegister()).topLevel) {
-      final ManagedAreaUsage before =
-          out[row.areaId] ?? (files: 0, measuredBytes: 0, unmeasured: 0);
-      final bool onDisk = row.state == ManagedFileState.live.sqlValue;
-      out[row.areaId] = (
-        files: before.files + 1,
-        measuredBytes: before.measuredBytes + (onDisk ? row.bytes ?? 0 : 0),
-        unmeasured: before.unmeasured + (onDisk && row.bytes == null ? 1 : 0),
-      );
-    }
-    return out;
-  }
-
-  /// 最外层的在盘条目与它们的属主（存储页受管区域的明细与总量，BUG-5818）。与
-  /// [usageByArea] 同一个「最外层」口径，只取 `live`（`missing` 不在盘上，不占空间）；
-  /// 落在目录型条目里的文件的引用并到罩着它的最外层目录上。
+  /// 最外层的在盘条目与它们的属主（存储页受管区域的明细与总量，BUG-5818）。「最外层」=
+  /// 不落在另一条在册目录型条目里面（目录的字节已含它，不重复计）；只取 `live`（`missing`
+  /// 不在盘上，不占空间）；落在目录型条目里的文件的引用并到罩着它的最外层目录上。
   ///
   /// 两张表各顺序读一遍，归并在内存里做（见 [_Register]）：存储页每次扫描都读它，对账
   /// 也在同一条连接上，查询不能随条目数平方增长。
@@ -1085,12 +1152,12 @@ final class ManagedFileLedger {
     final Map<ManagedFileKey, ManagedUsageEntry> out =
         <ManagedFileKey, ManagedUsageEntry>{
           for (final _RegisterRow row in register.topLevel)
-            if (row.state == ManagedFileState.live.sqlValue)
+            if (row.live)
               row.key: ManagedUsageEntry(
                 key: row.key,
                 areaId: row.areaId,
                 isDir: row.isDir,
-                bytes: row.bytes,
+                bytes: register.bytesOf(row),
                 owners: <ManagedFileOwner>{},
               ),
         };
@@ -1124,7 +1191,8 @@ final class ManagedFileLedger {
   Future<_Register> _inRegister() async {
     final List<QueryRow> rows = await _db
         .customSelect(
-          'SELECT root_id, rel_path, area_id, is_dir, state, bytes FROM '
+          'SELECT root_id, rel_path, area_id, is_dir, state, bytes, '
+          'last_verified_at FROM '
           "managed_files WHERE state != 'pending_delete' "
           'ORDER BY root_id, rel_path',
           readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
@@ -1141,6 +1209,7 @@ final class ManagedFileLedger {
             row.read<int>('is_dir') == 1,
             row.read<String>('state'),
             row.readNullable<int>('bytes'),
+            row.readNullable<int>('last_verified_at'),
           ),
     ]);
   }
