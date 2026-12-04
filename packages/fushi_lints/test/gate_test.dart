@@ -727,9 +727,17 @@ plugins:
       write('packages/fushi_core/lib/b.dart', '');
       final List<RatchetedRule> rules = fushiRules();
       // 作用域只盖一个子目录 / 一个文件的规则：在它的作用域里放一个文件。
+      // 作用域落在别的包（fushi_exit_code_from_table 只管 CLI 包）的，先把那个包挂上插件。
       for (final RatchetedRule rule in rules) {
-        if (!rule.ledger.scope.first.startsWith('fushi/')) continue;
         final String place = rule.ledger.scope.first;
+        final RegExpMatch? pkg = RegExp(r'^packages/([^/]+)/')
+            .firstMatch(place);
+        if (pkg != null && pkg[1] != 'fushi_core') {
+          write('packages/${pkg[1]}/pubspec.yaml', 'name: ${pkg[1]}\n');
+          write('packages/${pkg[1]}/analysis_options.yaml', mounted);
+        } else if (!place.startsWith('fushi/')) {
+          continue;
+        }
         write(place.endsWith('.dart') ? place : '${place}a.dart', '');
       }
       final MountSurvey survey = check(rules);
