@@ -234,8 +234,8 @@ List<CollectionGroupRow<T>> groupCollectionItems<T>({
     0,
     episodeCount - 1,
   );
-  // 那一集在本机解析不了（宿主没有该根 / 来源）：没有可截的文件。
-  final String? path = rootRegistry.tryResolve(
+  // 那一集读不出或在本机解析不了（宿主没有该根 / 来源）：没有可截的文件。
+  final String? path = rootRegistry.tryResolveElement(
     row.playlistJson![episodeIndex].path,
   );
   if (path == null || path.isEmpty) return null;

@@ -48,7 +48,7 @@ final class VideoPlaybackSettingsStore {
     audioTrackId: row?.audioTrackId,
     audioTrackAt: row?.audioTrackAt ?? 0,
     secondarySubtitleSource: _localSecondary(row),
-    // 本机解析不了的副字幕文件不带戳：发出去的「null + 戳」会被对端当成显式清除。
+    // 读不出 / 本机解析不了的副字幕文件不带戳：发出去的「null + 戳」会被对端当成显式清除。
     secondarySubtitleAt: _secondaryUnresolvable(row)
         ? 0
         : row?.secondarySubtitleAt ?? 0,
@@ -95,8 +95,8 @@ final class VideoPlaybackSettingsStore {
     ),
   );
 
-  /// 副字幕来源的本机文本形态（[VideoPlaybackSyncState] 是播放器 / wire 的形态）；本机
-  /// 解析不了的文件 null。
+  /// 副字幕来源的本机文本形态（[VideoPlaybackSyncState] 是播放器 / wire 的形态）；字幕文件
+  /// 读不出或本机解析不了时 null（来源本身不是 null，见 [_secondaryUnresolvable]）。
   static String? _localSecondary(VideoPlaybackSettingsRow? row) =>
       switch (row?.secondarySubtitle) {
         final StoredSubtitleSource source => localSubtitleSourceText(source),

@@ -432,7 +432,7 @@ StoredPath? _snapshotPath(
 }
 
 /// 快照里的音频清单（同 [_snapshotPath]：v182 旧载荷 `audioPathsJson` 是本机路径的 JSON）。
-List<StoredPath>? _snapshotAudioPaths(Map<String, Object?> snapshot) {
+List<StoredPathElement>? _snapshotAudioPaths(Map<String, Object?> snapshot) {
   if (snapshot.containsKey('storedAudioPaths')) {
     if (snapshot['storedAudioPathsNull'] == true) return null;
     return StoredPathListConverter.fromJsonValues(
@@ -482,7 +482,7 @@ Future<void> restoreAudiobookRegistration(
           audioRoot: Value<StoredPath?>(
             _snapshotPath(snapshot, 'storedAudioRoot', 'audioRoot'),
           ),
-          audioPathsJson: Value<List<StoredPath>?>(
+          audioPathsJson: Value<List<StoredPathElement>?>(
             _snapshotAudioPaths(snapshot),
           ),
           alignmentFormat: Value<String>('${snapshot['alignmentFormat']}'),

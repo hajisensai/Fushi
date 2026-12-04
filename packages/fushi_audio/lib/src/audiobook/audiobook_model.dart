@@ -25,7 +25,7 @@ class Audiobook {
 
   /// 库里登记的音频路径（`audio_paths_json` 的原值）；读出的书才有，新建的书为 null。
   /// 认「同一组音频」（关提示、比对暂存）比它，不比本机视图。
-  List<StoredPath>? storedAudioPaths;
+  List<StoredPathElement>? storedAudioPaths;
 
   List<String>? get audioPathsInCueOrder {
     final List<String>? paths = audioPaths;

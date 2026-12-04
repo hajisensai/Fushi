@@ -329,12 +329,12 @@ void main() {
       );
       final List<StoredPlaylistEntry> entries =
           rows['playlist/mix']!.playlistJson!;
-      expect(rootRegistry.tryResolve(entries[1].path), newFile);
+      expect(rootRegistry.tryResolveElement(entries[1].path), newFile);
       expect(
         StoredPlaylistConverter.encode(entries),
         endsWith('"positionMs":2}]'),
       );
-      expect(rootRegistry.tryResolve(entries[0].path), otherEp);
+      expect(rootRegistry.tryResolveElement(entries[0].path), otherEp);
       expect(
         await db.getVideoSubtitleTextOverrides(
           videoKey: 'video/ep10',

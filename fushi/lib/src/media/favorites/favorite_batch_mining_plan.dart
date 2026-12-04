@@ -124,8 +124,8 @@ FavoriteMiningMediaPlan planVideoFavoriteMedia({
       episodeCount - 1,
     );
     final StoredPlaylistEntry entry = playlistJson![episodeIndex];
-    // 那一集在本机解析不了（宿主没有该根 / 来源）：没有可截的文件。
-    final String? entryPath = rootRegistry.tryResolve(entry.path);
+    // 那一集读不出或在本机解析不了（宿主没有该根 / 来源）：没有可截的文件。
+    final String? entryPath = rootRegistry.tryResolveElement(entry.path);
     if (entryPath == null || entryPath.isEmpty) {
       return const FavoriteTextOnlyPlan(
         FavoriteTextOnlyReason.videoAnchorUnusable,

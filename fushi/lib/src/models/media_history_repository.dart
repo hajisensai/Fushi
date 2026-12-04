@@ -54,9 +54,9 @@ class MediaHistoryRepository extends ChangeNotifier {
 
   static MediaItem _rowToMediaItem(MediaOpenHistoryRow r) {
     final MediaOpenSnapshot snapshot = r.snapshotJson;
-    // 封面在本机解析不了（宿主没有该根）：不显示封面，库里的值不动。
+    // 封面读不出或在本机解析不了（宿主没有该根）：不显示封面，库里的值不动。
     final String? imageUrl = switch (snapshot.image) {
-      final StoredPath image => localImageUrlOf(image),
+      final StoredPathElement image => localImageUrlOf(image),
       null => null,
     };
     final MediaItem item = MediaItem.fromJson(<String, dynamic>{
@@ -78,7 +78,7 @@ class MediaHistoryRepository extends ChangeNotifier {
     return item;
   }
 
-  /// 写 [item] 的整行。[item] 没有封面、库里那一行的封面在本机解析不了时（读出来就没有封面，
+  /// 写 [item] 的整行。[item] 没有封面、库里那一行的封面读不出 / 在本机解析不了时（读出来就没有封面，
   /// [_rowToMediaItem]）保留库里的封面：没显示不等于用户去掉了它，按读出的视图写回会把
   /// 另一台设备上的封面抹掉。读库里的封面与写整行在同一个事务里，并发写同一条历史时不会拿
   /// 旧读值覆盖。
@@ -88,7 +88,7 @@ class MediaHistoryRepository extends ChangeNotifier {
       await _db.upsertMediaOpenHistory(companion);
       return;
     }
-    final StoredPath? held = (await _db.getMediaOpenHistory(
+    final StoredPathElement? held = (await _db.getMediaOpenHistory(
       item.mediaSourceIdentifier,
       item.mediaIdentifier,
     ))?.snapshotJson.image;

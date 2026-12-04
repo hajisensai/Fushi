@@ -209,7 +209,7 @@ bool isVideoContentFingerprintCandidate(VideoBookRow row) {
   // 判「是不是本地文件」只看库内形态，不看本宿主此刻能否解析：解析不了的本地文件之后按
   // 「文件不在」记失败，不被当成流静默放过（BUG-5788）。
   return switch (row.videoPath) {
-    null || UriPath() || UnreadablePath() => false,
+    null || UriPath() => false,
     ExternalPath(:final String absolute) =>
       !absolute.contains('://') && p.isAbsolute(absolute),
     RootedPath() || SourcePath() => true,

@@ -307,7 +307,7 @@ class AudiobookRepository {
     await _db.patchAudiobook(
       bookKey,
       AudiobooksCompanion(
-        audioPathsJson: Value<List<StoredPath>?>(stored),
+        audioPathsJson: Value<List<StoredPathElement>?>(stored),
         audioRoot: const Value<StoredPath?>(null),
       ),
     );
@@ -317,7 +317,7 @@ class AudiobookRepository {
       _db.srtBooks,
     )..where((t) => t.audiobookId.equals(audiobookIdForBook(bookKey)))).write(
       SrtBooksCompanion(
-        audioPathsJson: Value<List<StoredPath>?>(stored),
+        audioPathsJson: Value<List<StoredPathElement>?>(stored),
         audioRoot: const Value<StoredPath?>(null),
       ),
     );
@@ -350,8 +350,8 @@ class AudiobookRepository {
     }
     // 没换的下标保留库里原来的 [StoredPath]（本机解析不了的照样保留），只把换上的新文件
     // 经写入边界判根。
-    final List<StoredPath> next = List<StoredPath>.of(
-      row.audioPathsJson ?? const <StoredPath>[],
+    final List<StoredPathElement> next = List<StoredPathElement>.of(
+      row.audioPathsJson ?? const <StoredPathElement>[],
     );
     for (final MapEntry<int, String> e in paths.entries) {
       if (e.key < 0 || e.key >= next.length) {
@@ -368,7 +368,9 @@ class AudiobookRepository {
     );
     await _db.patchAudiobook(
       bookKey,
-      AudiobooksCompanion(audioPathsJson: Value<List<StoredPath>?>(next)),
+      AudiobooksCompanion(
+        audioPathsJson: Value<List<StoredPathElement>?>(next),
+      ),
     );
     final List<int> newDurations = audiobookFileDurationsFromCues(cues);
     // 与 [rebaseStoredPositionForCueChange] 同一入口：只换编码、不盖戳。
@@ -422,7 +424,7 @@ class AudiobookRepository {
 
   /// 行上登记的音频在本机的路径（下标不变，本机解析不了的是空串；只用来比较 / 判进度）。
   static List<String> _audioPathsOf(AudiobookRow row) => rootRegistry
-      .localPathsOrEmpty(row.audioPathsJson ?? const <StoredPath>[]);
+      .localPathsOrEmpty(row.audioPathsJson ?? const <StoredPathElement>[]);
 
   /// 删一本有声书（v183 I1，设计 §3.7：删除路径先换算成 `audiobook_id`）。app 的删除弹窗、
   /// 消费远端 `audiobook` 墓碑、互联 host 的 DELETE 端点都调这一个实现，同一条墓碑在
@@ -520,10 +522,11 @@ class AudiobookRepository {
     // 坏掉的登记清单读出即 null（[StoredPathListConverter]）= **没登记**：一次解码失败绝不
     // 能把删除范围升级成别的什么（见 `audiobook_local_files.dart`）。本机解析不了的登记
     // 路径是空串，删除清单直接跳过。
-    for (final List<StoredPath>? registered in <List<StoredPath>?>[
-      audiobookRow?.audioPathsJson,
-      for (final SrtBookRow srt in srtRows) srt.audioPathsJson,
-    ]) {
+    for (final List<StoredPathElement>? registered
+        in <List<StoredPathElement>?>[
+          audiobookRow?.audioPathsJson,
+          for (final SrtBookRow srt in srtRows) srt.audioPathsJson,
+        ]) {
       report = report.merge(
         await deleteAudiobookLocalFiles(
           registered == null
@@ -642,7 +645,9 @@ class AudiobookRepository {
     ab.audioRoot = rootRegistry.tryResolveNullable(r.audioRoot);
     ab.storedAudioPaths = r.audioPathsJson;
     ab.audioPaths = switch (r.audioPathsJson) {
-      final List<StoredPath> paths => rootRegistry.localPathsOrEmpty(paths),
+      final List<StoredPathElement> paths => rootRegistry.localPathsOrEmpty(
+        paths,
+      ),
       null => null,
     };
     ab.alignmentFormat = r.alignmentFormat;

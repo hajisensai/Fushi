@@ -21,6 +21,7 @@ import 'package:fushi_core/fushi_core.dart'
     show
         LocalFileDeleteReport,
         StoredPath,
+        StoredPathElement,
         StoredPlaylistEntry,
         StoredSubtitleFile,
         StoredSubtitleSource,
@@ -73,10 +74,10 @@ bool isLocalVideoFilePath(String path) {
   return p.isAbsolute(trimmed);
 }
 
-/// 播放列表（`playlistJson`）各集在本机的路径，下标即集号；没有播放列表 → 空表。本机
-/// 解析不了的那一集是空串（[RootRegistry.localPathsOrEmpty]），按「文件不在」处理。
+/// 播放列表（`playlistJson`）各集在本机的路径，下标即集号；没有播放列表 → 空表。读不出
+/// 或本机解析不了的那一集是空串（[RootRegistry.localPathsOrEmpty]），按「文件不在」处理。
 List<String> playlistEntryPaths(List<StoredPlaylistEntry>? playlistJson) =>
-    rootRegistry.localPathsOrEmpty(<StoredPath>[
+    rootRegistry.localPathsOrEmpty(<StoredPathElement>[
       for (final StoredPlaylistEntry entry
           in playlistJson ?? const <StoredPlaylistEntry>[])
         entry.path,

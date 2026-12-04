@@ -2,7 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart'
-    show StoredPath, fnv1a32Hex, fushiDebugPrint, rootRegistry;
+    show
+        StoredPath,
+        StoredPathElement,
+        fnv1a32Hex,
+        fushiDebugPrint,
+        rootRegistry;
 import 'package:path/path.dart' as p;
 
 abstract final class AudiobookStorage {
@@ -134,14 +139,17 @@ abstract final class AudiobookStorage {
   /// 一行有声书 / 字幕书在库里记着的音频在本机的真实路径：legacy 的 `audioRoot`（目录模式）
   /// 加 `audioPathsJson`（文件列表模式），两列全取（重叠由调用方去嵌套）。同步导入的
   /// 有声书落的是明文目录而不是 [persistDirPathUnder] 的哈希目录（BUG-1893），所以
-  /// 「这本书的音频在哪」必须以这两列为准。传行上的原值；本机解析不了的（宿主没有该根 /
-  /// 来源）不在结果里——本机上没有它们占用的空间。
+  /// 「这本书的音频在哪」必须以这两列为准。传行上的原值；读不出的元素与本机解析不了的
+  /// （宿主没有该根 / 来源）不在结果里——本机上没有它们占用的空间。
   static List<String> recordedAudioPaths({
     required StoredPath? audioRoot,
-    required List<StoredPath>? audioPaths,
+    required List<StoredPathElement>? audioPaths,
   }) => <String>[
-    for (final StoredPath path in <StoredPath>[?audioRoot, ...?audioPaths])
-      if (rootRegistry.tryResolve(path) case final String local
+    for (final StoredPathElement path in <StoredPathElement>[
+      ?audioRoot,
+      ...?audioPaths,
+    ])
+      if (rootRegistry.tryResolveElement(path) case final String local
           when local.isNotEmpty)
         local,
   ];

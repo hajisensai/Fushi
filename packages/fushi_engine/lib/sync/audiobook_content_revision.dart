@@ -41,7 +41,7 @@ Future<AudiobookContentState> audiobookContentState({
 
   Future<bool> addAudio(
     String label,
-    List<StoredPath>? json,
+    List<StoredPathElement>? json,
     String? root,
   ) async {
     final List<String> paths = await resolveAudiobookAudioFiles(

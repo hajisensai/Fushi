@@ -391,10 +391,10 @@ void main() {
       'video/playlist/p',
     ))!.playlistJson!;
     expect(read, hasLength(4), reason: '坏一集不坏整列，下标不变');
-    expect(rootRegistry.tryResolve(read[1].path), isNull);
-    expect(read[2].path, isA<UnreadablePath>());
-    expect(read[3].path, isA<UnreadablePath>());
-    expect(rootRegistry.tryResolve(read[2].path), isNull);
+    expect(rootRegistry.tryResolveElement(read[1].path), isNull);
+    expect(read[2].path, isA<UnreadablePathElement>());
+    expect(read[3].path, isA<UnreadablePathElement>());
+    expect(rootRegistry.tryResolveElement(read[2].path), isNull);
 
     // 第 0 集的文件被搬走：读出的模型只换这一集的路径、整列写回。
     final StoredPath moved = rootRegistry.toStored('/moved/e0.mkv');

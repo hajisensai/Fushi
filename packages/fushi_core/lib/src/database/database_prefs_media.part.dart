@@ -894,7 +894,9 @@ mixin _FushiDbPrefsMedia
       AudiobooksCompanion.insert(
         bookKey: bookKey,
         audioRoot: Value<StoredPath?>(registered?.audioRoot),
-        audioPathsJson: Value<List<StoredPath>?>(registered?.audioPathsJson),
+        audioPathsJson: Value<List<StoredPathElement>?>(
+          registered?.audioPathsJson,
+        ),
         alignmentFormat: registered == null ? '' : 'srt',
         alignmentPath: registered?.srtPath,
       ),

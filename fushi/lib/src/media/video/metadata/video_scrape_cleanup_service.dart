@@ -1155,8 +1155,8 @@ class VideoScrapeCleanupService {
       }
       for (final StoredPlaylistEntry entry
           in book.playlistJson ?? const <StoredPlaylistEntry>[]) {
-        // 本机解析不了的那一集不在本机磁盘上，护不护都一样。
-        final String? path = rootRegistry.tryResolve(entry.path);
+        // 读不出 / 本机解析不了的那一集不在本机磁盘上，护不护都一样。
+        final String? path = rootRegistry.tryResolveElement(entry.path);
         if (path != null && path.isNotEmpty && !_isRemotePath(path)) {
           result.add(_pathKey(path));
         }

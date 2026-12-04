@@ -93,6 +93,13 @@ final class RootRegistry {
   String? tryResolveNullable(StoredPath? path) =>
       path == null ? null : mapper.tryResolve(path);
 
+  /// 路径值元素 [element]（路径清单 / 播放列表 / 快照封面 / 字幕文件）在本机的路径：元素为
+  /// null、读不出（[UnreadablePathElement]，不指向任何文件）或本机解析不了时 null。
+  String? tryResolveElement(StoredPathElement? element) => switch (element) {
+    final StoredPath path => mapper.tryResolve(path),
+    UnreadablePathElement() || null => null,
+  };
+
   /// 本机读文件 / 判存在用的路径文本：[path] 为 null（列里没有路径）或本机解析不了（来源已删、
   /// 宿主没有该根）时是空串——两种情形在读者那里是同一个「本机没有这个文件」分支（空串哨兵
   /// 列 `video_books.video_path`、`epub_books.extract_dir`……在 v182 就是这个约定）。
@@ -103,13 +110,16 @@ final class RootRegistry {
   /// - 写回库传原来的 [StoredPath]，**不得**把这里的结果再经 [toStored] 写回（解析不了时
   ///   是空串，会把路径抹掉）；
   /// - 认身份（同一个文件）比 [StoredPath] 本身（值相等），不比这里的文本。
-  String localPathOrEmpty(StoredPath? path) =>
-      path == null ? '' : mapper.tryResolve(path) ?? '';
+  ///
+  /// [path] 也可以是路径值的元素：读不出的元素（[UnreadablePathElement]）不指向任何文件，
+  /// 同样是空串。
+  String localPathOrEmpty(StoredPathElement? path) =>
+      tryResolveElement(path) ?? '';
 
   /// [paths] 逐个 [localPathOrEmpty]：下标不变（cue 的文件下标、播放列表的集号按它排），
-  /// 本机解析不了的元素是空串。同 [localPathOrEmpty]，结果不得再经 [toStored] 写回。
-  List<String> localPathsOrEmpty(Iterable<StoredPath> paths) => <String>[
-    for (final StoredPath path in paths) localPathOrEmpty(path),
+  /// 读不出 / 本机解析不了的元素是空串。同 [localPathOrEmpty]，结果不得再经 [toStored] 写回。
+  List<String> localPathsOrEmpty(Iterable<StoredPathElement> paths) => <String>[
+    for (final StoredPathElement path in paths) localPathOrEmpty(path),
   ];
 
   /// 把一个本机绝对路径（或 URI、或已是逻辑路径的文本）换成要写进库的 [StoredPath]。
@@ -225,37 +235,40 @@ Future<R> computeWithRoots<M, R>(
 
 /// 只用来**起名字**（标题、专辑名从文件名 / 目录名推断）的路径文本：本机解析得了用本机
 /// 路径，否则用逻辑路径里的相对段 / 外部路径 / URI——文件名与上级目录名在两种写法里相同。
-/// [path] 为 null（没有路径）时空串。不得拿它开文件、出 wire 或写回库。
-String storedPathNamingText(StoredPath? path) => path == null
-    ? ''
-    : rootRegistry.tryResolve(path) ??
-          switch (path) {
-            RootedPath(:final String rel) ||
-            SourcePath(:final String rel) => rel,
-            ExternalPath(:final String absolute) => absolute,
-            UriPath(:final String uri) => uri,
-            UnreadablePath() => '',
-          };
+/// [path] 为 null（没有路径）或是读不出的路径值元素（[UnreadablePathElement]）时空串。不得拿它
+/// 开文件、出 wire 或写回库。
+String storedPathNamingText(StoredPathElement? path) => switch (path) {
+  null || UnreadablePathElement() => '',
+  final StoredPath stored =>
+    rootRegistry.tryResolve(stored) ??
+        switch (stored) {
+          RootedPath(:final String rel) || SourcePath(:final String rel) => rel,
+          ExternalPath(:final String absolute) => absolute,
+          UriPath(:final String uri) => uri,
+        },
+};
 
 /// 字幕来源 [source] 在本机的文本形态（播放器的选择状态、互联 / 状态同步的 wire 值）：关闭与
-/// 内嵌轨是它们的编码（`off:` / `embedded:<n>`），本地字幕文件是本机路径；本机解析不了
-/// （宿主没有该根 / 来源）时 null——调用方按「文件不在」处理，出 wire 时不发该值。没有来源
-/// （[source] 为 null）同样 null。
+/// 内嵌轨是它们的编码（`off:` / `embedded:<n>`），本地字幕文件是本机路径；本地文件读不出
+/// （[UnreadablePathElement]）或本机解析不了（宿主没有该根 / 来源）时 null——调用方按「文件
+/// 不在」处理，出 wire 时不发该值。没有来源（[source] 为 null）同样 null：要区分「无偏好」与
+/// 「有来源但本机给不出文本」（同步导出就要），看 [source] 本身是不是 null。
 ///
 /// 写回库**不得**把这里的结果再经 [storedSubtitleSourceOf] 绕一圈：没改的值传库里原来的
 /// [StoredSubtitleSource]。
 String? localSubtitleSourceText(StoredSubtitleSource? source) =>
     switch (source) {
       null => null,
-      StoredSubtitleFile(:final StoredPath path) => rootRegistry.tryResolve(
-        path,
-      ),
+      StoredSubtitleFile(:final StoredPathElement path) =>
+        rootRegistry.tryResolveElement(path),
       StoredSubtitleOff() || StoredSubtitleEmbedded() => source.encode(),
     };
 
-/// 字幕来源里字幕文件在本机的路径；不是文件（关闭 / 内嵌轨）、没有来源、本机解析不了时 null。
+/// 字幕来源里字幕文件在本机的路径；不是文件（关闭 / 内嵌轨）、没有来源、文件读不出或本机
+/// 解析不了时 null。
 String? localSubtitleFileOf(StoredSubtitleSource? source) => switch (source) {
-  StoredSubtitleFile(:final StoredPath path) => rootRegistry.tryResolve(path),
+  StoredSubtitleFile(:final StoredPathElement path) =>
+    rootRegistry.tryResolveElement(path),
   _ => null,
 };
 
@@ -272,11 +285,12 @@ StoredSubtitleSource storedSubtitleSourceOf(String local) {
 }
 
 /// 打开历史快照封面（[MediaOpenSnapshot.image]）的本机文本形态（`MediaItem.imageUrl`）：
-/// 远端地址原样，本地封面是本机路径的 `file://` URI；本机解析不了时 null（不显示封面）。
-/// 同 [localSubtitleSourceText]，结果不得再经 [storedImageUrlOf] 写回没改过的值。
-String? localImageUrlOf(StoredPath image) => switch (image) {
+/// 远端地址原样，本地封面是本机路径的 `file://` URI；封面读不出（[UnreadablePathElement]）或
+/// 本机解析不了时 null（不显示封面）。同 [localSubtitleSourceText]，结果不得再经
+/// [storedImageUrlOf] 写回没改过的值。
+String? localImageUrlOf(StoredPathElement image) => switch (image) {
   UriPath(:final String uri) => uri,
-  _ => switch (rootRegistry.tryResolve(image)) {
+  _ => switch (rootRegistry.tryResolveElement(image)) {
     final String path => FileUriPathCodec.fileUriOf(path),
     null => null,
   },

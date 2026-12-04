@@ -89,7 +89,7 @@ final class InheritSidecarSubtitle extends InheritedSubtitleIntent {
 /// - 外挂档不是兄弟集视频的同目录同名 sidecar——下载 / 导入进 `<appDocs>/video_subtitles/`
 ///   的档、从别的文件夹挑的档，都只属于那一集，搬到新集上就是字幕卡在上一集（BUG-165）。
 /// - 互联 host 的外挂编码（`hostsidecar:`）、坏掉的 `embedded:` 值。
-/// - 兄弟集的字幕文件在本机解析不了（宿主没有该根 / 来源）。
+/// - 兄弟集的字幕文件读不出，或在本机解析不了（宿主没有该根 / 来源）。
 InheritedSubtitleIntent? inheritedSubtitleIntent(SiblingSubtitleChoice choice) {
   switch (choice.subtitleSource) {
     case StoredSubtitleOff():
@@ -100,8 +100,8 @@ InheritedSubtitleIntent? inheritedSubtitleIntent(SiblingSubtitleChoice choice) {
         previousVideoPath: choice.videoPath,
         streamIndex: streamIndex,
       );
-    case StoredSubtitleFile(:final StoredPath path):
-      final String? subtitlePath = rootRegistry.tryResolve(path);
+    case StoredSubtitleFile(:final StoredPathElement path):
+      final String? subtitlePath = rootRegistry.tryResolveElement(path);
       if (subtitlePath == null ||
           SubtitleSource.isHostSidecarPersisted(subtitlePath)) {
         return null;

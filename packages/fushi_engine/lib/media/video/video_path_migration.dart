@@ -133,8 +133,8 @@ VideoPathRemap remapVideoBookPaths({
 /// 多集播放列表书（`playlistJson`）在 [moved] 下的新播放列表；没有任何一集被搬走返回
 /// null = 这列不动。
 ///
-/// 只改命中集的路径（新路径经写入边界判根），其余集的路径原样是库里原来的
-/// [StoredPath]（本机解析不了的那几集照样保留）；命中集只换路径
+/// 只改命中集的路径（新路径经写入边界判根），其余集的路径原样是库里原来的元素（读不出 /
+/// 本机解析不了的那几集照样保留）；命中集只换路径
 /// （[StoredPlaylistEntry.withPath]），条目里别的字段原样。
 List<StoredPlaylistEntry>? remapPlaylist(
   List<StoredPlaylistEntry>? playlist,
@@ -145,7 +145,7 @@ List<StoredPlaylistEntry>? remapPlaylist(
   final List<StoredPlaylistEntry> next = <StoredPlaylistEntry>[];
   for (final StoredPlaylistEntry entry in playlist) {
     final String? newPath = moved.newPathFor(
-      rootRegistry.tryResolve(entry.path),
+      rootRegistry.tryResolveElement(entry.path),
     );
     if (newPath == null) {
       next.add(entry);
@@ -187,8 +187,8 @@ Map<String, Map<String, String>> remapSubtitleOverrideSourceKeys({
   final List<StoredPlaylistEntry> entries =
       playlist ?? const <StoredPlaylistEntry>[];
   for (int i = 0; i < entries.length; i++) {
-    // 本机解析不了的那一集不可能被本机的改名 / 移动搬走。
-    final String? path = rootRegistry.tryResolve(entries[i].path);
+    // 读不出 / 本机解析不了的那一集不可能被本机的改名 / 移动搬走。
+    final String? path = rootRegistry.tryResolveElement(entries[i].path);
     if (isRemappableMediaPath(path)) {
       (episodeVideos[i] ??= <String>[]).add(path!);
     }

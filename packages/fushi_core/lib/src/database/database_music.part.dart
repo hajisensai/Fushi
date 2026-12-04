@@ -2168,6 +2168,5 @@ String musicTrackStoredPathKey(StoredPath path, {p.Context? context}) {
       context: context,
     ),
     UriPath(:final String uri) => uri,
-    UnreadablePath() => path.encode(),
   };
 }

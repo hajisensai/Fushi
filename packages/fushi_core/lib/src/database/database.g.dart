@@ -15504,14 +15504,17 @@ class $AudiobooksTable extends Audiobooks
         requiredDuringInsert: false,
       ).withConverter<StoredPath?>($AudiobooksTable.$converteraudioRootn);
   @override
-  late final GeneratedColumnWithTypeConverter<List<StoredPath>?, String>
-  audioPathsJson = GeneratedColumn<String>(
-    'audio_paths_json',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  ).withConverter<List<StoredPath>?>($AudiobooksTable.$converteraudioPathsJson);
+  late final GeneratedColumnWithTypeConverter<List<StoredPathElement>?, String>
+  audioPathsJson =
+      GeneratedColumn<String>(
+        'audio_paths_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<List<StoredPathElement>?>(
+        $AudiobooksTable.$converteraudioPathsJson,
+      );
   static const VerificationMeta _alignmentFormatMeta = const VerificationMeta(
     'alignmentFormat',
   );
@@ -15753,8 +15756,8 @@ class $AudiobooksTable extends Audiobooks
       const StoredPathConverter();
   static TypeConverter<StoredPath?, String?> $converteraudioRootn =
       NullAwareTypeConverter.wrap($converteraudioRoot);
-  static TypeConverter<List<StoredPath>?, String?> $converteraudioPathsJson =
-      const StoredPathListConverter();
+  static TypeConverter<List<StoredPathElement>?, String?>
+  $converteraudioPathsJson = const StoredPathListConverter();
   static TypeConverter<StoredPath?, String> $converteralignmentPath =
       const OptionalStoredPathConverter();
 }
@@ -15763,7 +15766,7 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
   final int id;
   final String bookKey;
   final StoredPath? audioRoot;
-  final List<StoredPath>? audioPathsJson;
+  final List<StoredPathElement>? audioPathsJson;
   final String alignmentFormat;
   final StoredPath? alignmentPath;
   final String? healthKindRaw;
@@ -15863,7 +15866,7 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
       id: serializer.fromJson<int>(json['id']),
       bookKey: serializer.fromJson<String>(json['bookKey']),
       audioRoot: serializer.fromJson<StoredPath?>(json['audioRoot']),
-      audioPathsJson: serializer.fromJson<List<StoredPath>?>(
+      audioPathsJson: serializer.fromJson<List<StoredPathElement>?>(
         json['audioPathsJson'],
       ),
       alignmentFormat: serializer.fromJson<String>(json['alignmentFormat']),
@@ -15884,7 +15887,9 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
       'id': serializer.toJson<int>(id),
       'bookKey': serializer.toJson<String>(bookKey),
       'audioRoot': serializer.toJson<StoredPath?>(audioRoot),
-      'audioPathsJson': serializer.toJson<List<StoredPath>?>(audioPathsJson),
+      'audioPathsJson': serializer.toJson<List<StoredPathElement>?>(
+        audioPathsJson,
+      ),
       'alignmentFormat': serializer.toJson<String>(alignmentFormat),
       'alignmentPath': serializer.toJson<StoredPath?>(alignmentPath),
       'healthKindRaw': serializer.toJson<String?>(healthKindRaw),
@@ -15899,7 +15904,7 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
     int? id,
     String? bookKey,
     Value<StoredPath?> audioRoot = const Value.absent(),
-    Value<List<StoredPath>?> audioPathsJson = const Value.absent(),
+    Value<List<StoredPathElement>?> audioPathsJson = const Value.absent(),
     String? alignmentFormat,
     Value<StoredPath?> alignmentPath = const Value.absent(),
     Value<String?> healthKindRaw = const Value.absent(),
@@ -16013,7 +16018,7 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
   final Value<int> id;
   final Value<String> bookKey;
   final Value<StoredPath?> audioRoot;
-  final Value<List<StoredPath>?> audioPathsJson;
+  final Value<List<StoredPathElement>?> audioPathsJson;
   final Value<String> alignmentFormat;
   final Value<StoredPath?> alignmentPath;
   final Value<String?> healthKindRaw;
@@ -16081,7 +16086,7 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
     Value<int>? id,
     Value<String>? bookKey,
     Value<StoredPath?>? audioRoot,
-    Value<List<StoredPath>?>? audioPathsJson,
+    Value<List<StoredPathElement>?>? audioPathsJson,
     Value<String>? alignmentFormat,
     Value<StoredPath?>? alignmentPath,
     Value<String?>? healthKindRaw,
@@ -16854,14 +16859,17 @@ class $SrtBooksTable extends SrtBooks
         requiredDuringInsert: false,
       ).withConverter<StoredPath?>($SrtBooksTable.$converteraudioRootn);
   @override
-  late final GeneratedColumnWithTypeConverter<List<StoredPath>?, String>
-  audioPathsJson = GeneratedColumn<String>(
-    'audio_paths_json',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  ).withConverter<List<StoredPath>?>($SrtBooksTable.$converteraudioPathsJson);
+  late final GeneratedColumnWithTypeConverter<List<StoredPathElement>?, String>
+  audioPathsJson =
+      GeneratedColumn<String>(
+        'audio_paths_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<List<StoredPathElement>?>(
+        $SrtBooksTable.$converteraudioPathsJson,
+      );
   @override
   late final GeneratedColumnWithTypeConverter<StoredPath?, String> srtPath =
       GeneratedColumn<String>(
@@ -16938,7 +16946,7 @@ class $SrtBooksTable extends SrtBooks
     defaultValue: const Constant(''),
   );
   @override
-  late final GeneratedColumnWithTypeConverter<List<StoredPath>?, String>
+  late final GeneratedColumnWithTypeConverter<List<StoredPathElement>?, String>
   audioMissingDismissedPathsJson =
       GeneratedColumn<String>(
         'audio_missing_dismissed_paths_json',
@@ -16946,11 +16954,11 @@ class $SrtBooksTable extends SrtBooks
         true,
         type: DriftSqlType.string,
         requiredDuringInsert: false,
-      ).withConverter<List<StoredPath>?>(
+      ).withConverter<List<StoredPathElement>?>(
         $SrtBooksTable.$converteraudioMissingDismissedPathsJson,
       );
   @override
-  late final GeneratedColumnWithTypeConverter<List<StoredPath>?, String>
+  late final GeneratedColumnWithTypeConverter<List<StoredPathElement>?, String>
   detachedAudioPathsJson =
       GeneratedColumn<String>(
         'detached_audio_paths_json',
@@ -16958,7 +16966,7 @@ class $SrtBooksTable extends SrtBooks
         true,
         type: DriftSqlType.string,
         requiredDuringInsert: false,
-      ).withConverter<List<StoredPath>?>(
+      ).withConverter<List<StoredPathElement>?>(
         $SrtBooksTable.$converterdetachedAudioPathsJson,
       );
   @override
@@ -17150,17 +17158,17 @@ class $SrtBooksTable extends SrtBooks
       const StoredPathConverter();
   static TypeConverter<StoredPath?, String?> $converteraudioRootn =
       NullAwareTypeConverter.wrap($converteraudioRoot);
-  static TypeConverter<List<StoredPath>?, String?> $converteraudioPathsJson =
-      const StoredPathListConverter();
+  static TypeConverter<List<StoredPathElement>?, String?>
+  $converteraudioPathsJson = const StoredPathListConverter();
   static TypeConverter<StoredPath?, String> $convertersrtPath =
       const OptionalStoredPathConverter();
   static TypeConverter<StoredPath, String> $convertercoverPath =
       const StoredPathConverter();
   static TypeConverter<StoredPath?, String?> $convertercoverPathn =
       NullAwareTypeConverter.wrap($convertercoverPath);
-  static TypeConverter<List<StoredPath>?, String?>
+  static TypeConverter<List<StoredPathElement>?, String?>
   $converteraudioMissingDismissedPathsJson = const StoredPathListConverter();
-  static TypeConverter<List<StoredPath>?, String?>
+  static TypeConverter<List<StoredPathElement>?, String?>
   $converterdetachedAudioPathsJson = const StoredPathListConverter();
 }
 
@@ -17170,7 +17178,7 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
   final String title;
   final String? author;
   final StoredPath? audioRoot;
-  final List<StoredPath>? audioPathsJson;
+  final List<StoredPathElement>? audioPathsJson;
   final StoredPath? srtPath;
   final StoredPath? coverPath;
 
@@ -17194,11 +17202,11 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
   /// 提示时的那组音频路径（`StoredPath` 文本形态的 JSON 数组）；NULL = 没关过。提示只对
   /// **这一组**路径关闭，路径换了重新提示（`SrtBookMissingAudio.isDismissed` 的语义），
   /// 所以存路径集而不是时刻（设计稿 §3.7 写的 `audio_missing_dismissed_at` 表达不了它）。
-  final List<StoredPath>? audioMissingDismissedPathsJson;
+  final List<StoredPathElement>? audioMissingDismissedPathsJson;
 
   /// v183（I1，吸收 `srt_book_detached_audio_paths_` 键族）：已解绑的音频路径列表
   /// （`StoredPath` 文本形态的 JSON 数组）。
-  final List<StoredPath>? detachedAudioPathsJson;
+  final List<StoredPathElement>? detachedAudioPathsJson;
   const SrtBookRow({
     required this.id,
     required this.uid,
@@ -17321,7 +17329,7 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       title: serializer.fromJson<String>(json['title']),
       author: serializer.fromJson<String?>(json['author']),
       audioRoot: serializer.fromJson<StoredPath?>(json['audioRoot']),
-      audioPathsJson: serializer.fromJson<List<StoredPath>?>(
+      audioPathsJson: serializer.fromJson<List<StoredPathElement>?>(
         json['audioPathsJson'],
       ),
       srtPath: serializer.fromJson<StoredPath?>(json['srtPath']),
@@ -17331,10 +17339,11 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       bookKey: serializer.fromJson<String>(json['bookKey']),
       language: serializer.fromJson<String?>(json['language']),
       audiobookId: serializer.fromJson<String>(json['audiobookId']),
-      audioMissingDismissedPathsJson: serializer.fromJson<List<StoredPath>?>(
-        json['audioMissingDismissedPathsJson'],
-      ),
-      detachedAudioPathsJson: serializer.fromJson<List<StoredPath>?>(
+      audioMissingDismissedPathsJson: serializer
+          .fromJson<List<StoredPathElement>?>(
+            json['audioMissingDismissedPathsJson'],
+          ),
+      detachedAudioPathsJson: serializer.fromJson<List<StoredPathElement>?>(
         json['detachedAudioPathsJson'],
       ),
     );
@@ -17348,7 +17357,9 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       'title': serializer.toJson<String>(title),
       'author': serializer.toJson<String?>(author),
       'audioRoot': serializer.toJson<StoredPath?>(audioRoot),
-      'audioPathsJson': serializer.toJson<List<StoredPath>?>(audioPathsJson),
+      'audioPathsJson': serializer.toJson<List<StoredPathElement>?>(
+        audioPathsJson,
+      ),
       'srtPath': serializer.toJson<StoredPath?>(srtPath),
       'coverPath': serializer.toJson<StoredPath?>(coverPath),
       'importedAt': serializer.toJson<int>(importedAt),
@@ -17356,10 +17367,9 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       'bookKey': serializer.toJson<String>(bookKey),
       'language': serializer.toJson<String?>(language),
       'audiobookId': serializer.toJson<String>(audiobookId),
-      'audioMissingDismissedPathsJson': serializer.toJson<List<StoredPath>?>(
-        audioMissingDismissedPathsJson,
-      ),
-      'detachedAudioPathsJson': serializer.toJson<List<StoredPath>?>(
+      'audioMissingDismissedPathsJson': serializer
+          .toJson<List<StoredPathElement>?>(audioMissingDismissedPathsJson),
+      'detachedAudioPathsJson': serializer.toJson<List<StoredPathElement>?>(
         detachedAudioPathsJson,
       ),
     };
@@ -17371,7 +17381,7 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
     String? title,
     Value<String?> author = const Value.absent(),
     Value<StoredPath?> audioRoot = const Value.absent(),
-    Value<List<StoredPath>?> audioPathsJson = const Value.absent(),
+    Value<List<StoredPathElement>?> audioPathsJson = const Value.absent(),
     Value<StoredPath?> srtPath = const Value.absent(),
     Value<StoredPath?> coverPath = const Value.absent(),
     int? importedAt,
@@ -17379,9 +17389,10 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
     String? bookKey,
     Value<String?> language = const Value.absent(),
     String? audiobookId,
-    Value<List<StoredPath>?> audioMissingDismissedPathsJson =
+    Value<List<StoredPathElement>?> audioMissingDismissedPathsJson =
         const Value.absent(),
-    Value<List<StoredPath>?> detachedAudioPathsJson = const Value.absent(),
+    Value<List<StoredPathElement>?> detachedAudioPathsJson =
+        const Value.absent(),
   }) => SrtBookRow(
     id: id ?? this.id,
     uid: uid ?? this.uid,
@@ -17508,7 +17519,7 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
   final Value<String> title;
   final Value<String?> author;
   final Value<StoredPath?> audioRoot;
-  final Value<List<StoredPath>?> audioPathsJson;
+  final Value<List<StoredPathElement>?> audioPathsJson;
   final Value<StoredPath?> srtPath;
   final Value<StoredPath?> coverPath;
   final Value<int> importedAt;
@@ -17516,8 +17527,8 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
   final Value<String> bookKey;
   final Value<String?> language;
   final Value<String> audiobookId;
-  final Value<List<StoredPath>?> audioMissingDismissedPathsJson;
-  final Value<List<StoredPath>?> detachedAudioPathsJson;
+  final Value<List<StoredPathElement>?> audioMissingDismissedPathsJson;
+  final Value<List<StoredPathElement>?> detachedAudioPathsJson;
   const SrtBooksCompanion({
     this.id = const Value.absent(),
     this.uid = const Value.absent(),
@@ -17599,7 +17610,7 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     Value<String>? title,
     Value<String?>? author,
     Value<StoredPath?>? audioRoot,
-    Value<List<StoredPath>?>? audioPathsJson,
+    Value<List<StoredPathElement>?>? audioPathsJson,
     Value<StoredPath?>? srtPath,
     Value<StoredPath?>? coverPath,
     Value<int>? importedAt,
@@ -17607,8 +17618,8 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     Value<String>? bookKey,
     Value<String?>? language,
     Value<String>? audiobookId,
-    Value<List<StoredPath>?>? audioMissingDismissedPathsJson,
-    Value<List<StoredPath>?>? detachedAudioPathsJson,
+    Value<List<StoredPathElement>?>? audioMissingDismissedPathsJson,
+    Value<List<StoredPathElement>?>? detachedAudioPathsJson,
   }) {
     return SrtBooksCompanion(
       id: id ?? this.id,
@@ -111457,7 +111468,7 @@ typedef $$AudiobooksTableCreateCompanionBuilder =
       Value<int> id,
       required String bookKey,
       Value<StoredPath?> audioRoot,
-      Value<List<StoredPath>?> audioPathsJson,
+      Value<List<StoredPathElement>?> audioPathsJson,
       required String alignmentFormat,
       required StoredPath? alignmentPath,
       Value<String?> healthKindRaw,
@@ -111471,7 +111482,7 @@ typedef $$AudiobooksTableUpdateCompanionBuilder =
       Value<int> id,
       Value<String> bookKey,
       Value<StoredPath?> audioRoot,
-      Value<List<StoredPath>?> audioPathsJson,
+      Value<List<StoredPathElement>?> audioPathsJson,
       Value<String> alignmentFormat,
       Value<StoredPath?> alignmentPath,
       Value<String?> healthKindRaw,
@@ -111506,7 +111517,11 @@ class $$AudiobooksTableFilterComposer
     builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
-  ColumnWithTypeConverterFilters<List<StoredPath>?, List<StoredPath>, String>
+  ColumnWithTypeConverterFilters<
+    List<StoredPathElement>?,
+    List<StoredPathElement>,
+    String
+  >
   get audioPathsJson => $composableBuilder(
     column: $table.audioPathsJson,
     builder: (column) => ColumnWithTypeConverterFilters(column),
@@ -111632,7 +111647,7 @@ class $$AudiobooksTableAnnotationComposer
   GeneratedColumnWithTypeConverter<StoredPath?, String> get audioRoot =>
       $composableBuilder(column: $table.audioRoot, builder: (column) => column);
 
-  GeneratedColumnWithTypeConverter<List<StoredPath>?, String>
+  GeneratedColumnWithTypeConverter<List<StoredPathElement>?, String>
   get audioPathsJson => $composableBuilder(
     column: $table.audioPathsJson,
     builder: (column) => column,
@@ -111709,7 +111724,8 @@ class $$AudiobooksTableTableManager
                 Value<int> id = const Value.absent(),
                 Value<String> bookKey = const Value.absent(),
                 Value<StoredPath?> audioRoot = const Value.absent(),
-                Value<List<StoredPath>?> audioPathsJson = const Value.absent(),
+                Value<List<StoredPathElement>?> audioPathsJson =
+                    const Value.absent(),
                 Value<String> alignmentFormat = const Value.absent(),
                 Value<StoredPath?> alignmentPath = const Value.absent(),
                 Value<String?> healthKindRaw = const Value.absent(),
@@ -111735,7 +111751,8 @@ class $$AudiobooksTableTableManager
                 Value<int> id = const Value.absent(),
                 required String bookKey,
                 Value<StoredPath?> audioRoot = const Value.absent(),
-                Value<List<StoredPath>?> audioPathsJson = const Value.absent(),
+                Value<List<StoredPathElement>?> audioPathsJson =
+                    const Value.absent(),
                 required String alignmentFormat,
                 required StoredPath? alignmentPath,
                 Value<String?> healthKindRaw = const Value.absent(),
@@ -112087,7 +112104,7 @@ typedef $$SrtBooksTableCreateCompanionBuilder =
       required String title,
       Value<String?> author,
       Value<StoredPath?> audioRoot,
-      Value<List<StoredPath>?> audioPathsJson,
+      Value<List<StoredPathElement>?> audioPathsJson,
       required StoredPath? srtPath,
       Value<StoredPath?> coverPath,
       required int importedAt,
@@ -112095,8 +112112,8 @@ typedef $$SrtBooksTableCreateCompanionBuilder =
       Value<String> bookKey,
       Value<String?> language,
       Value<String> audiobookId,
-      Value<List<StoredPath>?> audioMissingDismissedPathsJson,
-      Value<List<StoredPath>?> detachedAudioPathsJson,
+      Value<List<StoredPathElement>?> audioMissingDismissedPathsJson,
+      Value<List<StoredPathElement>?> detachedAudioPathsJson,
     });
 typedef $$SrtBooksTableUpdateCompanionBuilder =
     SrtBooksCompanion Function({
@@ -112105,7 +112122,7 @@ typedef $$SrtBooksTableUpdateCompanionBuilder =
       Value<String> title,
       Value<String?> author,
       Value<StoredPath?> audioRoot,
-      Value<List<StoredPath>?> audioPathsJson,
+      Value<List<StoredPathElement>?> audioPathsJson,
       Value<StoredPath?> srtPath,
       Value<StoredPath?> coverPath,
       Value<int> importedAt,
@@ -112113,8 +112130,8 @@ typedef $$SrtBooksTableUpdateCompanionBuilder =
       Value<String> bookKey,
       Value<String?> language,
       Value<String> audiobookId,
-      Value<List<StoredPath>?> audioMissingDismissedPathsJson,
-      Value<List<StoredPath>?> detachedAudioPathsJson,
+      Value<List<StoredPathElement>?> audioMissingDismissedPathsJson,
+      Value<List<StoredPathElement>?> detachedAudioPathsJson,
     });
 
 class $$SrtBooksTableFilterComposer
@@ -112152,7 +112169,11 @@ class $$SrtBooksTableFilterComposer
     builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
-  ColumnWithTypeConverterFilters<List<StoredPath>?, List<StoredPath>, String>
+  ColumnWithTypeConverterFilters<
+    List<StoredPathElement>?,
+    List<StoredPathElement>,
+    String
+  >
   get audioPathsJson => $composableBuilder(
     column: $table.audioPathsJson,
     builder: (column) => ColumnWithTypeConverterFilters(column),
@@ -112195,13 +112216,21 @@ class $$SrtBooksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnWithTypeConverterFilters<List<StoredPath>?, List<StoredPath>, String>
+  ColumnWithTypeConverterFilters<
+    List<StoredPathElement>?,
+    List<StoredPathElement>,
+    String
+  >
   get audioMissingDismissedPathsJson => $composableBuilder(
     column: $table.audioMissingDismissedPathsJson,
     builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
-  ColumnWithTypeConverterFilters<List<StoredPath>?, List<StoredPath>, String>
+  ColumnWithTypeConverterFilters<
+    List<StoredPathElement>?,
+    List<StoredPathElement>,
+    String
+  >
   get detachedAudioPathsJson => $composableBuilder(
     column: $table.detachedAudioPathsJson,
     builder: (column) => ColumnWithTypeConverterFilters(column),
@@ -112318,7 +112347,7 @@ class $$SrtBooksTableAnnotationComposer
   GeneratedColumnWithTypeConverter<StoredPath?, String> get audioRoot =>
       $composableBuilder(column: $table.audioRoot, builder: (column) => column);
 
-  GeneratedColumnWithTypeConverter<List<StoredPath>?, String>
+  GeneratedColumnWithTypeConverter<List<StoredPathElement>?, String>
   get audioPathsJson => $composableBuilder(
     column: $table.audioPathsJson,
     builder: (column) => column,
@@ -112351,13 +112380,13 @@ class $$SrtBooksTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumnWithTypeConverter<List<StoredPath>?, String>
+  GeneratedColumnWithTypeConverter<List<StoredPathElement>?, String>
   get audioMissingDismissedPathsJson => $composableBuilder(
     column: $table.audioMissingDismissedPathsJson,
     builder: (column) => column,
   );
 
-  GeneratedColumnWithTypeConverter<List<StoredPath>?, String>
+  GeneratedColumnWithTypeConverter<List<StoredPathElement>?, String>
   get detachedAudioPathsJson => $composableBuilder(
     column: $table.detachedAudioPathsJson,
     builder: (column) => column,
@@ -112400,7 +112429,8 @@ class $$SrtBooksTableTableManager
                 Value<String> title = const Value.absent(),
                 Value<String?> author = const Value.absent(),
                 Value<StoredPath?> audioRoot = const Value.absent(),
-                Value<List<StoredPath>?> audioPathsJson = const Value.absent(),
+                Value<List<StoredPathElement>?> audioPathsJson =
+                    const Value.absent(),
                 Value<StoredPath?> srtPath = const Value.absent(),
                 Value<StoredPath?> coverPath = const Value.absent(),
                 Value<int> importedAt = const Value.absent(),
@@ -112408,9 +112438,9 @@ class $$SrtBooksTableTableManager
                 Value<String> bookKey = const Value.absent(),
                 Value<String?> language = const Value.absent(),
                 Value<String> audiobookId = const Value.absent(),
-                Value<List<StoredPath>?> audioMissingDismissedPathsJson =
+                Value<List<StoredPathElement>?> audioMissingDismissedPathsJson =
                     const Value.absent(),
-                Value<List<StoredPath>?> detachedAudioPathsJson =
+                Value<List<StoredPathElement>?> detachedAudioPathsJson =
                     const Value.absent(),
               }) => SrtBooksCompanion(
                 id: id,
@@ -112436,7 +112466,8 @@ class $$SrtBooksTableTableManager
                 required String title,
                 Value<String?> author = const Value.absent(),
                 Value<StoredPath?> audioRoot = const Value.absent(),
-                Value<List<StoredPath>?> audioPathsJson = const Value.absent(),
+                Value<List<StoredPathElement>?> audioPathsJson =
+                    const Value.absent(),
                 required StoredPath? srtPath,
                 Value<StoredPath?> coverPath = const Value.absent(),
                 required int importedAt,
@@ -112444,9 +112475,9 @@ class $$SrtBooksTableTableManager
                 Value<String> bookKey = const Value.absent(),
                 Value<String?> language = const Value.absent(),
                 Value<String> audiobookId = const Value.absent(),
-                Value<List<StoredPath>?> audioMissingDismissedPathsJson =
+                Value<List<StoredPathElement>?> audioMissingDismissedPathsJson =
                     const Value.absent(),
-                Value<List<StoredPath>?> detachedAudioPathsJson =
+                Value<List<StoredPathElement>?> detachedAudioPathsJson =
                     const Value.absent(),
               }) => SrtBooksCompanion.insert(
                 id: id,

@@ -755,6 +755,8 @@ _kVideoPlaybackSyncFields = <String, _VideoPlaybackSyncField>{
       ),
       secondarySubtitleAt: Value<int>(at),
     ),
+    // 有来源但本机给不出文本（字幕文件读不出 / 本机解析不了）不发：发出去是「null + 戳」，
+    // 对端当成显式清除。null 只表示「无偏好」（坏值读成带不可读元素的来源，不读成 null）。
     exportable: (VideoPlaybackSettingsRow r) => switch (r.secondarySubtitle) {
       final StoredSubtitleSource s => localSubtitleSourceText(s) != null,
       null => true,

@@ -229,12 +229,15 @@ void main() {
         MovedMediaFiles(<String, String>{a: '$a.new'}),
       )!;
       expect(next[0].title, 'A');
-      expect(rootRegistry.tryResolve(next[0].path), p.normalize('$a.new'));
+      expect(
+        rootRegistry.tryResolveElement(next[0].path),
+        p.normalize('$a.new'),
+      );
       expect(next[1].path, rootRegistry.toStored(b));
       expect(next[2].path, elsewhere);
       expect(
         StoredPlaylistConverter.encode(next),
-        '[${stored('A', next[0].path, 42)},'
+        '[${stored('A', next[0].path.readable!, 42)},'
         '${stored('B', rootRegistry.toStored(b), 7)},'
         '${stored('C', elsewhere, 3)}]',
       );
@@ -1352,7 +1355,7 @@ void main() {
       );
       final List<StoredPlaylistEntry> entries = row.playlistJson!;
       expect(
-        rootRegistry.tryResolve(entries[1].path),
+        rootRegistry.tryResolveElement(entries[1].path),
         p.normalize(p.join(season, 'show 02.mkv')),
       );
       // 旧目录里还有不相干的文件（setUp 放的电影）：不是搬空的目录，原样保留。

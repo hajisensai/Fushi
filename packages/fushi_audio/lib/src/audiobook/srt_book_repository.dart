@@ -175,7 +175,7 @@ class SrtBookRepository {
     if (row != null) {
       await _mirrorAudioToAudiobook(
         row,
-        audioPathsJson: Value<List<StoredPath>?>(stored),
+        audioPathsJson: Value<List<StoredPathElement>?>(stored),
         audioRoot: const Value<StoredPath?>(null),
       );
     }
@@ -249,7 +249,7 @@ class SrtBookRepository {
   /// 正文 bookKey 命名空间里的 cue，v183 两份登记一起写，不删任何行。
   Future<void> _mirrorAudioToAudiobook(
     SrtBookRow row, {
-    required Value<List<StoredPath>?> audioPathsJson,
+    required Value<List<StoredPathElement>?> audioPathsJson,
     required Value<StoredPath?> audioRoot,
   }) async {
     if (!_isBookBound(row)) return;
@@ -264,7 +264,7 @@ class SrtBookRepository {
   /// 的本机路径。已有的书改几列走 [patchByUid] / [setAuthor]：读出的模型里，本机解析
   /// 不了的路径是空串（`localPathOrEmpty` 口径），整行写回会把它们抹掉。
   Future<void> save(SrtBook book) async {
-    final List<StoredPath>? storedAudio = book.audioPaths == null
+    final List<StoredPathElement>? storedAudio = book.audioPaths == null
         ? null
         : rootRegistry.toStoredAll(book.audioPaths!);
     await _db.upsertSrtBook(
@@ -278,7 +278,7 @@ class SrtBookRepository {
         title: Value(book.title),
         author: Value(book.author),
         audioRoot: Value(rootRegistry.toStoredNullable(book.audioRoot)),
-        audioPathsJson: Value<List<StoredPath>?>(storedAudio),
+        audioPathsJson: Value<List<StoredPathElement>?>(storedAudio),
         srtPath: Value(rootRegistry.toStoredNullable(book.srtPath)),
         coverPath: Value(rootRegistry.toStoredNullable(book.coverPath)),
         importedAt: Value(book.importedAt),
@@ -313,7 +313,7 @@ class SrtBookRepository {
     int? importedAt,
     String? author,
     StoredPath? coverPath,
-    List<StoredPath>? audioPaths,
+    List<StoredPathElement>? audioPaths,
     StoredPath? audioRoot,
   }) async {
     final int affected = await _db.patchSrtBook(
@@ -331,7 +331,7 @@ class SrtBookRepository {
             : Value<StoredPath?>(coverPath),
         audioPathsJson: audioPaths == null
             ? const Value.absent()
-            : Value<List<StoredPath>?>(audioPaths),
+            : Value<List<StoredPathElement>?>(audioPaths),
         // 换新音频一律文件列表模式：legacy 目录模式的 audioRoot 必须同时清掉，
         // 否则读取端在 audioPaths 断链时会回退去扫早已作废的旧目录。
         audioRoot: audioPaths != null
@@ -368,11 +368,13 @@ class SrtBookRepository {
     if (row == null) return false;
     await _db.patchSrtBook(
       uid,
-      const SrtBooksCompanion(audioPathsJson: Value<List<StoredPath>?>(null)),
+      const SrtBooksCompanion(
+        audioPathsJson: Value<List<StoredPathElement>?>(null),
+      ),
     );
     await _mirrorAudioToAudiobook(
       row,
-      audioPathsJson: const Value<List<StoredPath>?>(null),
+      audioPathsJson: const Value<List<StoredPathElement>?>(null),
       audioRoot: const Value<StoredPath?>.absent(),
     );
     return true;
@@ -382,73 +384,75 @@ class SrtBookRepository {
   /// [StoredPath]，不经本机路径绕一圈——本机解析不了的路径照样记得住）；false 是撤销（恢复
   /// 提示）。返回记下的那组路径（撤销时空列表）；行不存在、或要关提示但行上没有文件列表
   /// 音频时返回 null，一行不写。
-  Future<List<StoredPath>?> setAudioMissingDismissed(
+  Future<List<StoredPathElement>?> setAudioMissingDismissed(
     String uid, {
     required bool dismissed,
   }) => _db.transaction(() async {
     final SrtBookRow? row = await _db.getSrtBookByUid(uid);
     if (row == null) return null;
-    final List<StoredPath>? paths = dismissed ? row.audioPathsJson : null;
+    final List<StoredPathElement>? paths = dismissed
+        ? row.audioPathsJson
+        : null;
     if (dismissed && (paths == null || paths.isEmpty)) return null;
     await _db.patchSrtBook(
       uid,
       SrtBooksCompanion(
-        audioMissingDismissedPathsJson: Value<List<StoredPath>?>(paths),
+        audioMissingDismissedPathsJson: Value<List<StoredPathElement>?>(paths),
       ),
     );
-    return paths ?? const <StoredPath>[];
+    return paths ?? const <StoredPathElement>[];
   });
 
   /// 转成纯字幕书：把行上的文件列表音频挪进 `detached_audio_paths_json` 暂存并清空
   /// `audio_paths_json`，同一条 UPDATE 完成（不会出现「清了音频、暂存没写上」的半截）。
   /// 返回暂存下来的路径（库里原来的 [StoredPath]）；行不存在或没有文件列表音频时返回
   /// null，一行不写。
-  Future<List<StoredPath>?> detachAudio(String uid) => _db.transaction(
-    () async {
-      final SrtBookRow? row = await _db.getSrtBookByUid(uid);
-      if (row == null) return null;
-      final List<StoredPath> paths = row.audioPathsJson ?? const <StoredPath>[];
-      if (paths.isEmpty) return null;
-      await _db.patchSrtBook(
-        uid,
-        SrtBooksCompanion(
-          audioPathsJson: const Value<List<StoredPath>?>(null),
-          detachedAudioPathsJson: Value<List<StoredPath>?>(paths),
-        ),
-      );
-      await _mirrorAudioToAudiobook(
-        row,
-        audioPathsJson: const Value<List<StoredPath>?>(null),
-        audioRoot: const Value<StoredPath?>.absent(),
-      );
-      return paths;
-    },
-  );
-
-  /// 撤销 [detachAudio]：暂存的路径写回文件列表音频（清目录模式），清暂存。行不存在、
-  /// 没有暂存、或行上已经又有了音频（重新导入 / 重新定位）时返回 null，一行不写。
-  Future<List<StoredPath>?> restoreDetachedAudio(String uid) =>
+  Future<List<StoredPathElement>?> detachAudio(String uid) =>
       _db.transaction(() async {
         final SrtBookRow? row = await _db.getSrtBookByUid(uid);
         if (row == null) return null;
-        if ((row.audioPathsJson ?? const <StoredPath>[]).isNotEmpty) {
-          return null;
-        }
-        if (row.audioRoot != null) return null;
-        final List<StoredPath> paths =
-            row.detachedAudioPathsJson ?? const <StoredPath>[];
+        final List<StoredPathElement> paths =
+            row.audioPathsJson ?? const <StoredPathElement>[];
         if (paths.isEmpty) return null;
         await _db.patchSrtBook(
           uid,
           SrtBooksCompanion(
-            audioPathsJson: Value<List<StoredPath>?>(paths),
-            audioRoot: const Value<StoredPath?>(null),
-            detachedAudioPathsJson: const Value<List<StoredPath>?>(null),
+            audioPathsJson: const Value<List<StoredPathElement>?>(null),
+            detachedAudioPathsJson: Value<List<StoredPathElement>?>(paths),
           ),
         );
         await _mirrorAudioToAudiobook(
           row,
-          audioPathsJson: Value<List<StoredPath>?>(paths),
+          audioPathsJson: const Value<List<StoredPathElement>?>(null),
+          audioRoot: const Value<StoredPath?>.absent(),
+        );
+        return paths;
+      });
+
+  /// 撤销 [detachAudio]：暂存的路径写回文件列表音频（清目录模式），清暂存。行不存在、
+  /// 没有暂存、或行上已经又有了音频（重新导入 / 重新定位）时返回 null，一行不写。
+  Future<List<StoredPathElement>?> restoreDetachedAudio(String uid) =>
+      _db.transaction(() async {
+        final SrtBookRow? row = await _db.getSrtBookByUid(uid);
+        if (row == null) return null;
+        if ((row.audioPathsJson ?? const <StoredPathElement>[]).isNotEmpty) {
+          return null;
+        }
+        if (row.audioRoot != null) return null;
+        final List<StoredPathElement> paths =
+            row.detachedAudioPathsJson ?? const <StoredPathElement>[];
+        if (paths.isEmpty) return null;
+        await _db.patchSrtBook(
+          uid,
+          SrtBooksCompanion(
+            audioPathsJson: Value<List<StoredPathElement>?>(paths),
+            audioRoot: const Value<StoredPath?>(null),
+            detachedAudioPathsJson: const Value<List<StoredPathElement>?>(null),
+          ),
+        );
+        await _mirrorAudioToAudiobook(
+          row,
+          audioPathsJson: Value<List<StoredPathElement>?>(paths),
           audioRoot: const Value<StoredPath?>(null),
         );
         return paths;
@@ -480,8 +484,8 @@ class SrtBookRepository {
     return _db.transaction(() async {
       final SrtBookRow? row = await _db.getSrtBookByUid(uid);
       if (row == null) return const SrtBookRelocateNotFound();
-      final List<StoredPath> srtOld =
-          row.audioPathsJson ?? const <StoredPath>[];
+      final List<StoredPathElement> srtOld =
+          row.audioPathsJson ?? const <StoredPathElement>[];
       if (newPaths.isEmpty) {
         return SrtBookRelocateCountMismatch(expected: srtOld.length);
       }
@@ -490,8 +494,8 @@ class SrtBookRepository {
             await (_db.select(_db.audiobooks)
                   ..where((t) => t.audiobookId.equals(row.audiobookId)))
                 .getSingleOrNull();
-        final List<StoredPath> abOld =
-            abRow?.audioPathsJson ?? const <StoredPath>[];
+        final List<StoredPathElement> abOld =
+            abRow?.audioPathsJson ?? const <StoredPathElement>[];
         if (srtOld.isNotEmpty &&
             abOld.isNotEmpty &&
             srtOld.length != abOld.length) {
@@ -500,7 +504,9 @@ class SrtBookRepository {
             audiobookCount: abOld.length,
           );
         }
-        final List<StoredPath> registered = abOld.isNotEmpty ? abOld : srtOld;
+        final List<StoredPathElement> registered = abOld.isNotEmpty
+            ? abOld
+            : srtOld;
         if (registered.isNotEmpty && registered.length != newPaths.length) {
           return SrtBookRelocateCountMismatch(expected: registered.length);
         }
@@ -515,13 +521,13 @@ class SrtBookRepository {
       await _db.patchSrtBook(
         uid,
         SrtBooksCompanion(
-          audioPathsJson: Value<List<StoredPath>?>(stored),
+          audioPathsJson: Value<List<StoredPathElement>?>(stored),
           audioRoot: const Value<StoredPath?>(null),
         ),
       );
       await _mirrorAudioToAudiobook(
         row,
-        audioPathsJson: Value<List<StoredPath>?>(stored),
+        audioPathsJson: Value<List<StoredPathElement>?>(stored),
         audioRoot: const Value<StoredPath?>(null),
       );
       return const SrtBookRelocated();
@@ -580,7 +586,9 @@ class SrtBookRepository {
       localFiles: await deleteAudiobookLocalFiles(
         // 本机解析不了的登记路径是空串，删除清单直接跳过（删不了不在本机的文件）。
         switch (before.audioPathsJson) {
-          final List<StoredPath> paths => rootRegistry.localPathsOrEmpty(paths),
+          final List<StoredPathElement> paths => rootRegistry.localPathsOrEmpty(
+            paths,
+          ),
           null => null,
         },
       ),
@@ -654,7 +662,9 @@ class SrtBookRepository {
     book.audioRoot = rootRegistry.tryResolveNullable(r.audioRoot);
     book.storedAudioPaths = r.audioPathsJson;
     book.audioPaths = switch (r.audioPathsJson) {
-      final List<StoredPath> paths => rootRegistry.localPathsOrEmpty(paths),
+      final List<StoredPathElement> paths => rootRegistry.localPathsOrEmpty(
+        paths,
+      ),
       null => null,
     };
     book.srtPath = rootRegistry.tryResolveNullable(r.srtPath) ?? '';

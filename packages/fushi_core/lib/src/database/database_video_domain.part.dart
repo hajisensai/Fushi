@@ -3958,14 +3958,15 @@ int? _playlistSignature(List<StoredPlaylistEntry>? playlist) =>
 /// 永远没人回收。
 ///
 /// 播放列表各集的 `path` 与 `videoPath` 同语义，都是库里的 [StoredPath]（缓存表的键形态）。
-/// 坏掉的播放列表在读出时已读成 null（[StoredPlaylistConverter]），只清主视频：删书事务
-/// 绝不能因为一条脏缓存键而整个回滚。
+/// 只收可读的集：读不出路径的集（[UnreadablePathElement]）不指向任何文件、也不可能是缓存表的
+/// 键，类型上就进不了这份清单；整份坏掉的播放列表在读出时已读成 null
+/// （[StoredPlaylistConverter]），只清主视频。删书事务绝不能因为一条脏缓存键而整个回滚。
 List<StoredPath> videoBookFilePaths(VideoBookRow row) =>
     List<StoredPath>.unmodifiable(<StoredPath>{
       ?row.videoPath,
       for (final StoredPlaylistEntry e
           in row.playlistJson ?? const <StoredPlaylistEntry>[])
-        e.path,
+        if (e.path case final StoredPath path) path,
     });
 
 /// 批量删除类 `IN (...)` 每块的绑定变量数。低于旧 SQLite（Android 老系统库）

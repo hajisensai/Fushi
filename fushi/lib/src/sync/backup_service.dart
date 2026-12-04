@@ -2905,7 +2905,7 @@ class BackupService {
   /// 文本为键（[BackupMeta.externalFiles]），与恢复侧改写的值逐字节相同。[videoPath] /
   /// [playlistJson] 是库内原文，按列的类型化模型解码（[OptionalStoredPathConverter] /
   /// [StoredPlaylistConverter]，不经根注册表）；解不开的播放列表当没有，读不出路径的单集
-  /// （[UnreadablePath]）不指向任何文件、跳过。
+  /// （[UnreadablePathElement]）不指向任何文件、跳过。
   static Iterable<StoredPath> _storedVideoPaths(
     String? videoPath,
     String? playlistJson,
@@ -2917,7 +2917,7 @@ class BackupService {
     for (final StoredPlaylistEntry entry
         in const StoredPlaylistConverter().fromSql(playlistJson) ??
             const <StoredPlaylistEntry>[]) {
-      if (entry.path is! UnreadablePath) yield entry.path;
+      if (entry.path case final StoredPath path) yield path;
     }
   }
 

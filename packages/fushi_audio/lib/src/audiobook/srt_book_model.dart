@@ -1,5 +1,5 @@
 import 'package:fushi_core/fushi_core.dart'
-    show StoredPath, bookKeyOfAudiobookId;
+    show StoredPathElement, bookKeyOfAudiobookId;
 
 import 'audiobook_model.dart' show AudioCue;
 
@@ -32,7 +32,7 @@ class SrtBook {
 
   /// 库里登记的音频路径（`audio_paths_json` 的原值）；读出的书才有，新建的书为 null。
   /// 认「同一组音频」（关提示、比对暂存）比它，不比本机视图。
-  List<StoredPath>? storedAudioPaths;
+  List<StoredPathElement>? storedAudioPaths;
 
   /// SRT 文件路径（本地绝对路径）。
   late String srtPath;
@@ -64,9 +64,9 @@ class SrtBook {
 
   /// 用户对**这一组**音频路径关掉了「音频缺失」提示（`srt_books.
   /// audio_missing_dismissed_paths_json`）；null = 没关过。路径换了提示重新出现。
-  List<StoredPath>? audioMissingDismissedPaths;
+  List<StoredPathElement>? audioMissingDismissedPaths;
 
   /// 转成纯字幕书时暂存的原音频路径（`srt_books.detached_audio_paths_json`）；
   /// null = 没有暂存。
-  List<StoredPath>? detachedAudioPaths;
+  List<StoredPathElement>? detachedAudioPaths;
 }
