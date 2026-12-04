@@ -294,69 +294,144 @@ void main() {
   // Second review of #4872: while a lock was moved aside to be judged its
   // spot was empty, another taker's plain mkdir got a lock of its own, and
   // the put back merged the moved one into it. Making and judging locks is
-  // one taker at a time (take.mutex).
-  group('the takers\' mutex', () {
+  // one taker at a time, under the takers' lock (flock on take.lock).
+  // Third review: a mutex directory with a pid file let two takers in --
+  // (a) when its holder had died and two takers cleared it at once, (b)
+  // when a taker read it in the instant its holder let go and took the
+  // next holder's for dead. A kernel lock has neither case.
+  group('the takers\' lock', () {
     String state() => '$checkout/.git/fushi-dist';
 
     /// A dead process's pid.
     String deadPid() =>
         '${Process.runSync(bash, <String>['-c', r'echo $$']).stdout}'.trim();
 
-    test(
-      'held by a live taker: another one is turned away busy and the '
-      'lock is not touched; once that taker is dead, it is cleared',
-      () async {
-        expect(take(_runA, <String>['handover']).exitCode, 0);
-        idle(600);
-        final Process holder = await Process.start(bash, <String>[
-          '-c',
-          '. tool/dist_test/worker_proc.sh; '
-              'mkdir "${state()}/take.mutex" && '
-              r'echo "$$ $(wp_start $$)" > '
-              '"${state()}/take.mutex/pid" && '
-              // Waits on its stdin, which this test never writes: a holder
-              // with no child that could outlive it.
-              'read -r _',
-        ]);
-        unawaited(holder.stdout.drain<void>());
-        unawaited(holder.stderr.drain<void>());
-        final Stopwatch sw = Stopwatch()..start();
-        while (!File('${state()}/take.mutex/pid').existsSync() ||
-            File(
-              '${state()}/take.mutex/pid',
-            ).readAsStringSync().trim().isEmpty) {
-          expect(sw.elapsed, lessThan(const Duration(seconds: 20)));
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-        }
-        final ProcessResult b = take(
-          _runB,
-          <String>['handover'],
-          <String, String>{'DIST_HOLDER_GRACE': '60'},
-        );
-        expect(b.exitCode, 75, reason: '${b.stdout}\n${b.stderr}');
-        expect(
-          '${b.stderr}',
-          contains('another run is taking the checkout over'),
-        );
-        expect(owner(), _runA);
-        expect(asides(), isEmpty);
+    /// A `mv` in front of the real one that, while [pause] exists, stops a
+    /// taker inside its critical part -- right before it moves a lock aside
+    /// to judge it -- until `<pause>.go` exists (20 s at most). It says
+    /// where it stopped in `<pause>.at`: its own pid and its taker's.
+    late String pause;
+    late String binPath;
+    setUp(() {
+      pause = '${home.path.replaceAll(r'\', '/')}/pause';
+      final String real =
+          '${Process.runSync(bash, <String>['-c', 'command -v mv']).stdout}'
+              .trim();
+      final Directory bin = Directory('${home.path}/bin')..createSync();
+      File('${bin.path}/mv').writeAsStringSync(
+        '#!/usr/bin/env bash\n'
+        'case "\$2" in */lock.aside.*)\n'
+        '  if [ -f "$pause" ]; then\n'
+        '    echo "\$\$ \$PPID" > "$pause.at"\n'
+        '    i=0\n'
+        '    while [ ! -f "$pause.go" ] && [ \$i -lt 200 ]; do '
+        'sleep 0.1; i=\$((i + 1)); done\n'
+        '  fi ;;\n'
+        'esac\n'
+        'exec "$real" "\$@"\n',
+      );
+      Process.runSync(bash, <String>[
+        '-c',
+        'chmod +x "\$1"',
+        '-',
+        '${bin.path}/mv',
+      ]);
+      binPath = bin.path.replaceAll(r'\', '/');
+    });
 
-        holder.kill(ProcessSignal.sigkill);
-        await holder.exitCode;
-        final ProcessResult c = take(
-          _runB,
-          <String>['handover'],
-          <String, String>{'DIST_HOLDER_GRACE': '60'},
-        );
-        expect(c.exitCode, 0, reason: '${c.stdout}\n${c.stderr}');
-        expect(
-          '${c.stdout}',
-          contains('took the lock over from dist_test run $_runA'),
-        );
-        expect(owner(), _runB);
-        expect(Directory('${state()}/take.mutex').existsSync(), isFalse);
-      },
-    );
+    /// A take by [run] with the stopping `mv` first on PATH.
+    Future<Process> stoppable(String run) => Process.start(bash, <String>[
+      '-c',
+      r'b=$1; command -v cygpath > /dev/null && b=$(cygpath -u "$b"); '
+          r'shift; PATH="$b:$PATH" exec bash "$@"',
+      '-',
+      binPath,
+      _absSlot,
+      'take',
+      checkout,
+      run,
+      '0',
+      'handover',
+    ], environment: slotEnv(<String, String>{'DIST_HOLDER_GRACE': '60'}));
+
+    Future<({int code, String out, String err, Duration took})> finish(
+      Process p,
+    ) async {
+      final Stopwatch sw = Stopwatch()..start();
+      final Future<String> out = p.stdout
+          .transform(systemEncoding.decoder)
+          .join();
+      final Future<String> err = p.stderr
+          .transform(systemEncoding.decoder)
+          .join();
+      final int code = await p.exitCode;
+      return (code: code, out: await out, err: await err, took: sw.elapsed);
+    }
+
+    /// Starts B's take and waits until it is stopped inside its critical
+    /// part; the pids of its `mv` and of B.
+    Future<({Process b, List<String> pids})> stopB() async {
+      expect(take(_runA, <String>['handover']).exitCode, 0);
+      idle(600);
+      File(pause).writeAsStringSync('');
+      final Stopwatch sw = Stopwatch()..start();
+      final Process b = await stoppable(_runB);
+      while (!File('$pause.at').existsSync() ||
+          File('$pause.at').readAsStringSync().trim().isEmpty) {
+        expect(sw.elapsed, lessThan(const Duration(seconds: 20)));
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      File(pause).deleteSync();
+      return (
+        b: b,
+        pids: File('$pause.at').readAsStringSync().trim().split(' '),
+      );
+    }
+
+    // (b): another taker meets one that is inside -- whatever it has or
+    // has not written yet -- and is turned away busy, the lock untouched.
+    test('a taker inside its critical part turns another away busy at once; '
+        'the lock is not touched until it is done', () async {
+      final ({Process b, List<String> pids}) stopped = await stopB();
+      final Future<({int code, String out, String err, Duration took})> b =
+          finish(stopped.b);
+      final ({int code, String out, String err, Duration took}) c =
+          await finish(await stoppable(_runC));
+      expect(c.code, 75, reason: '${c.out}\n${c.err}');
+      expect(c.err, contains('another run is taking the checkout over'));
+      expect(c.took, lessThan(const Duration(seconds: 10)));
+      expect(owner(), _runA);
+      // B goes on and takes it over; C after it finds B's fresh lock.
+      File('$pause.go').writeAsStringSync('');
+      final ({int code, String out, String err, Duration took}) bDone = await b;
+      expect(bDone.code, 0, reason: '${bDone.out}\n${bDone.err}');
+      expect(owner(), _runB);
+      final ({int code, String out, String err, Duration took}) again =
+          await finish(await stoppable(_runC));
+      expect(again.code, 75);
+      expect(again.err, contains('in use by dist_test run $_runB'));
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    // (a): a taker that died inside leaves nothing to clear and nobody to
+    // judge: the kernel let go of its lock as it ended.
+    test('a taker that died inside its critical part holds nothing: the '
+        'next one gets in at once', () async {
+      final ({Process b, List<String> pids}) stopped = await stopB();
+      unawaited(stopped.b.stdout.drain<void>());
+      unawaited(stopped.b.stderr.drain<void>());
+      Process.runSync(bash, <String>[
+        '-c',
+        'kill -KILL ${stopped.pids.join(' ')}',
+      ]);
+      await stopped.b.exitCode;
+      // The stopped mv's last `sleep 0.1` ends by itself.
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      final ({int code, String out, String err, Duration took}) c =
+          await finish(await stoppable(_runC));
+      expect(c.code, 0, reason: '${c.out}\n${c.err}');
+      expect(c.out, contains('took the lock over from dist_test run $_runA'));
+      expect(owner(), _runC);
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('a lock a taker moved aside and died with is put back for its owner, '
         'never dropped', () {

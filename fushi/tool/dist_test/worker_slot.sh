@@ -57,9 +57,9 @@
 #                    whether it may be taken over (try_lock): put back, or
 #                    replaced by the taker's; put back by the next taker
 #                    when the one that moved it died.
-#   take.mutex/pid   `<pid> <start>` of the taker making or judging a lock
-#                    right now (mutex_take); another taker is turned away
-#                    busy meanwhile.
+#   take.lock        flock(2)ed by the taker making or judging a lock right
+#                    now (mutex_take); another taker is turned away busy
+#                    meanwhile.
 #   holder           `<pid> <start> <what> [<child pid> <child start>]`: the
 #                    script at work, written by the worker scripts of the
 #                    checked-out snapshot. <start> is the process's start
@@ -503,49 +503,32 @@ takeable() {
   return 1
 }
 
-# The takers' mutex (<state>/take.mutex, `<pid> <start>` in its pid file):
-# making a new lock and moving one aside, judging and putting it back run
-# under it, one taker at a time (2026-12-04, second review of #4872: with
-# the spot empty while a lock was judged, another taker's plain mkdir got a
-# lock of its own, the put back merged the moved one into it, and that
-# taker's end_leftovers killed the owner's live work). The owner's steps
-# never take it: they only read the lock. Held by a taker that is alive:
-# busy (the critical part takes milliseconds). Its taker died inside: moved
-# aside under a name of this script's own, checked to be that one, cleared.
-MUTEX=$state/take.mutex
-mutex_me=
-
+# The takers' lock: flock(2) on <state>/take.lock, held on fd 9 of this
+# script. Making a new lock and moving one aside, judging and putting it
+# back run under it, one taker at a time (2026-12-04, second review of
+# #4872: with the spot empty while a lock was judged, another taker's plain
+# mkdir got a lock of its own, the put back merged the moved one into it,
+# and that taker's end_leftovers killed the owner's live work). The owner's
+# steps never take it: they only read the lock. Held: busy (the critical
+# part takes milliseconds). A kernel lock, so whoever holds it holds it
+# until this script lets go or ends, however it ends -- nothing to judge
+# about a holder that died (third review of #4872: a mutex directory with a
+# pid file let two takers in when its holder died or was just letting go).
+# Taken through perl's flock: Git for Windows has no flock(1), and perl is
+# there as on macOS and Linux -- one way on every worker. Nothing that
+# outlives the critical part is started under it (fd 9 would keep it held).
 mutex_take() {
-  local p= s= dead
-  mutex_me="$$ $(started $$)"
-  if mkdir "$MUTEX" 2>/dev/null; then
-    echo "$mutex_me" > "$MUTEX/pid"
-    return 0
-  fi
-  read -r p s 2>/dev/null < "$MUTEX/pid" || true
-  if [ -z "$p" ]; then
-    # Made, its pid not written yet -- or its maker died in between.
-    [ $(( $(now) - $(mtime "$MUTEX") )) -gt 10 ] || return 1
-  elif kill -0 "$p" 2>/dev/null && [ "$(started "$p")" = "$s" ]; then
-    return 1
-  fi
-  dead="$state/take.mutex.dead.$$"
-  mv "$MUTEX" "$dead" 2>/dev/null || return 1
-  if [ "$(cat "$dead/pid" 2>/dev/null)" != "${p:+$p $s}" ]; then
-    # A live taker's, made since: back where it was.
-    [ -e "$MUTEX" ] || mv "$dead" "$MUTEX" 2>/dev/null
-    rm -rf "$dead"
-    return 1
-  fi
-  rm -rf "$dead"
-  mkdir "$MUTEX" 2>/dev/null || return 1
-  echo "$mutex_me" > "$MUTEX/pid"
+  exec 9>> "$state/take.lock" || die "cannot open $state/take.lock"
+  perl -e 'use Fcntl qw(:flock); open(my $f, ">>&=", 9) or exit 2;
+           exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)'
+  case $? in
+    0) return 0 ;;
+    1) exec 9>&-; return 1 ;;
+    *) exec 9>&-; die "cannot lock $state/take.lock (perl flock)" ;;
+  esac
 }
 
-mutex_drop() {
-  [ "$(cat "$MUTEX/pid" 2>/dev/null)" = "$mutex_me" ] && rm -rf "$MUTEX"
-  return 0
-}
+mutex_drop() { exec 9>&-; }
 
 # Puts the lock moved aside to $1 back: a plain rename onto the empty spot,
 # never into a lock that is there (under the mutex nobody makes one; one
