@@ -23,6 +23,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/source_guard.dart';
+
 final List<RegExp> _patterns = <RegExp>[
   // `x.hostId ==` / `!=` / `??` / `!` / `?.`
   RegExp(r'\.hostId\s*(==|!=|\?\?|\?\.|!(?!=))'),
@@ -135,10 +137,12 @@ void main() {
             .replaceAll(r'\', '/');
         if (rel == _home) continue;
         scanned++;
-        final List<String> lines = e.readAsLinesSync();
+        // 注释掩成等长空白，行号不变。
+        final List<String> lines = maskComments(
+          e.readAsStringSync(),
+        ).split('\n');
         for (int i = 0; i < lines.length; i++) {
           final String line = lines[i].trimLeft();
-          if (line.startsWith('//')) continue;
           if (_hit(line)) {
             (hits[rel] ??= <String>[]).add('$rel:${i + 1}: ${line.trim()}');
           }

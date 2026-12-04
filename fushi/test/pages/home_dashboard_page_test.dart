@@ -83,7 +83,6 @@ import 'package:fushi/src/sync/sync_activity.dart' show SyncActivityKind;
 import 'package:fushi/src/sync/sync_task_board.dart'
     show SyncTaskHandle, beginSyncTask, resetSyncTasksForTest;
 import '../helpers/pump_real_until.dart';
-import '../helpers/real_until.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
@@ -281,13 +280,12 @@ void main() {
       return false;
     }
 
-    await untilRealAsync(() async {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump();
-      return !await fileImagePending();
-    }, what: '封面读取没有收尾');
+    await pumpRealUntilAsync(
+      tester,
+      () async => !await fileImagePending(),
+      what: '封面读取没有收尾',
+      realStep: const Duration(milliseconds: 10),
+    );
   }
 
   /// v92 起阅读只写 `study_segments`，`reading_statistics` 冻结为 legacy 只读投影

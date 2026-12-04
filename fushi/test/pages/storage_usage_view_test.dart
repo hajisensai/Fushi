@@ -252,16 +252,14 @@ void main() {
     // 扫描，与上面删除用例同理要经 runAsync 用真实事件循环驱动。
     bytesB = 1024;
     measured.complete(true);
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (find.text(t.storage_category_measuring).evaluate().isEmpty &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
-        break;
-      }
-    }
+    await pumpRealUntil(
+      tester,
+      () =>
+          find.text(t.storage_category_measuring).evaluate().isEmpty &&
+          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      what: '回收器量完后页面重读收尾',
+      realStep: const Duration(milliseconds: 20),
+    );
     expect(find.text(t.storage_category_measuring), findsNothing);
     expect(find.text('4.0 KB'), findsWidgets);
   });

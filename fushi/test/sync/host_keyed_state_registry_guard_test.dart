@@ -29,6 +29,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/host_keyed_state.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/source_guard.dart';
+
 final List<RegExp> _tokens = <RegExp>[
   RegExp(r'\bconnectedHostIdentity\('),
   RegExp(r'\bresolvedHostIdentity\b'),
@@ -276,9 +278,10 @@ void main() {
             .replaceAll(r'\', '/');
         if (_exempt.contains(rel)) continue;
         scanned++;
-        for (final String line in e.readAsLinesSync()) {
+        for (final String line in maskComments(
+          e.readAsStringSync(),
+        ).split('\n')) {
           final String code = line.trimLeft();
-          if (code.startsWith('//')) continue;
           if (_tokens.any((RegExp r) => r.hasMatch(code))) {
             users.add(rel);
             break;
@@ -320,10 +323,9 @@ void main() {
         final String rel = p
             .relative(e.path, from: repo.path)
             .replaceAll(r'\', '/');
-        final List<String> code = <String>[
-          for (final String line in e.readAsLinesSync())
-            if (!line.trimLeft().startsWith('//')) line,
-        ];
+        final List<String> code = maskComments(
+          e.readAsStringSync(),
+        ).split('\n');
         for (final MapEntry<RegExp, Map<String, String>> w
             in _storageWrites.entries) {
           if (code.any(w.key.hasMatch)) {

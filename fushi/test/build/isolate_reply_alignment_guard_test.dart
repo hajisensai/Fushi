@@ -43,11 +43,7 @@ import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 不走共享回信信封的 spawn 点（`相对仓库根的库文件#入口函数`）→ 理由。只减不增。
-const Map<String, String> _kNotRequestReply = <String, String>{
-  'fushi/lib/src/dictionary/dict_resource_materializer.dart#_materializeWorker':
-      '逐目录「触读 1 字节」探测：回给宿主的本来就是每个目录的诊断文本（null = 可读），是结果不是'
-      '失败信封；纯 Dart 文件 I/O，不碰原生库',
-};
+const Map<String, String> _kNotRequestReply = <String, String>{};
 
 final Directory _repo = Directory.current.parent;
 

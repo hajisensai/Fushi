@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/app_model_init_source.dart';
 
 /// The `:popup` / second-screen panel processes initialise through
 /// `AppModel.initialiseForDictionaryPopup`, not the main `initialise`. The
@@ -19,7 +19,10 @@ void main() {
       'theme notifier exists', () {
     final File file = File('lib/src/models/app_model.dart');
     expect(file.existsSync(), isTrue, reason: file.absolute.path);
-    final String body = _popupInitSteps(file.readAsStringSync());
+    final String body = appModelInitSteps(
+      file.readAsStringSync(),
+      AppModelInitEntry.dictionaryPopup,
+    );
 
     final int notifier = body.indexOf('themeNotifier = ThemeNotifier(');
     final int palette = body.indexOf('await refreshSystemPalette();');
@@ -36,8 +39,9 @@ void main() {
 
   test('appearance (language, theme, palette) is ready right after the '
       'preferences load, before the slow part of the popup init', () {
-    final String body = _popupInitSteps(
+    final String body = appModelInitSteps(
       File('lib/src/models/app_model.dart').readAsStringSync(),
+      AppModelInitEntry.dictionaryPopup,
     );
     final int prefs = body.indexOf('await loadedPrefs.loadFromDb();');
     final int locales = body.indexOf('populateLocales();');
@@ -99,33 +103,4 @@ void main() {
       ),
     );
   });
-}
-
-/// The body that really runs the popup / panel initialisation.
-///
-/// `initialiseForDictionaryPopup` hands over to `_runInitialisation` (the one
-/// failure boundary of the three init entries), whose `dictionaryPopup` arm
-/// runs `_initialiseDictionaryPopupSteps`. Each hop is checked, so a guard on
-/// the steps cannot pass while the entry no longer reaches them.
-String _popupInitSteps(String source) {
-  final String entry = methodBody(
-    source,
-    'Future<void> initialiseForDictionaryPopup() async',
-  );
-  expect(entry, contains('_runInitialisation(_InitOutlet.dictionaryPopup)'));
-  final String outlet = methodBody(
-    source,
-    'Future<void> _runInitialisation(_InitOutlet outlet) async',
-  );
-  expect(
-    outlet.replaceAll(RegExp(r'\s+'), ' '),
-    contains(
-      'case _InitOutlet.dictionaryPopup: '
-      'await _initialiseDictionaryPopupSteps();',
-    ),
-  );
-  return methodBody(
-    source,
-    'Future<void> _initialiseDictionaryPopupSteps() async',
-  );
 }

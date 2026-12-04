@@ -89,8 +89,9 @@ void main() {
     expect(repo, contains('updateCheckCachePrefKey'));
     expect(repo, contains('UpdateCheckCacheEntry? get updateCheckCache'));
     expect(repo, contains('Future<void> setUpdateCheckCache('));
-    // 通过 getPref/setPref（key-value preferences 表），不新建表。
-    expect(repo, contains('getPref(updateCheckCachePrefKey'));
+    // 通过类型化读 prefOf / setPref（key-value preferences 表），不新建表
+    // （BUG-5711 起偏好读取一律类型化，3e71fd7f9b）。
+    expect(repo, contains('prefOf<String>(updateCheckCachePrefKey'));
     expect(repo, contains('setPref(updateCheckCachePrefKey'));
   });
 }

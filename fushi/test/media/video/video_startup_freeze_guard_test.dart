@@ -38,7 +38,10 @@ void main() {
     });
 
     test('dispose() 主动 dispose 在途 controller 且不与 _controller 二次 dispose', () {
-      final String b = DartSource(src).bodyCode('dispose');
+      // 同文件里还有 _VideoRepeatGestureButtonState.dispose（长按连触按钮），钉页面 State。
+      final String b = DartSource(
+        src,
+      ).bodyCode('dispose', owner: '_VideoFushiPageState');
       expect(
         b.contains('_pendingController'),
         isTrue,
