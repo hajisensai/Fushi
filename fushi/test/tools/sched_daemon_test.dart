@@ -1367,8 +1367,9 @@ void main() {
         in <({String what, void Function(_FakeRemote r) arm})>[
           (
             what: 'its lock went to another run between batches',
-            arm: (_FakeRemote r) => r.notStartedOnce =
-                'the lock of r1#1 went to another run between batches',
+            arm: (_FakeRemote r) => r.notStarted.add(
+              'the lock of r1#1 went to another run between batches',
+            ),
           ),
           (
             what: 'its leftovers could not be ended',
@@ -1389,6 +1390,9 @@ void main() {
         );
         final SchedClient c0 = await connect();
         await _until(() => d.debugWorld().nodes.last.healthy);
+        // Twice on the only node: were it the units' fault, the second
+        // would put them in avoid and the job would end unplaceable.
+        c.arm(r1);
         c.arm(r1);
         final List<SchedJobEvent> ev = collect(
           c0.submit(jobReq(1, localAllowed: false)),
@@ -2712,9 +2716,9 @@ class _FakeRemote implements SchedRemote {
   /// null for a verdict.
   String? Function()? runFault;
 
-  /// Set: the next run never starts -- its lock went to another run
+  /// Each entry: the next run never starts -- its lock went to another run
   /// between batches (SchedRemoteResult.infraKind busy).
-  String? notStartedOnce;
+  final List<String> notStarted = <String>[];
 
   /// run() comes back at once with exit 0 instead of waiting for finish().
   bool autoFinish = false;
@@ -2861,14 +2865,12 @@ class _FakeRemote implements SchedRemote {
         ),
       );
     }
-    final String? notStarted = notStartedOnce;
-    if (notStarted != null) {
-      notStartedOnce = null;
+    if (notStarted.isNotEmpty) {
       return Future<SchedRemoteResult>.value(
         SchedRemoteResult(
           exitCode: 1,
           ran: Duration.zero,
-          infra: notStarted,
+          infra: notStarted.removeAt(0),
           infraKind: SchedRemoteFailureKind.busy,
         ),
       );
