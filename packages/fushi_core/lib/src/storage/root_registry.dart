@@ -377,8 +377,9 @@ final class DatabaseRootsBinding {
 ///
 /// 返回的绑定在这一代连接关闭时取消。
 ///
-/// 第二条路只兜写入口之外的写（[FushiDatabase.watchDefinedRootsChangedUnhandled]）：本连接经
-/// 写入口的写已在写入口里刷新过，偏好写一律如此，不再为它们各重读一次。
+/// 第二条路只兜写库方自己没刷新的变化（[FushiDatabase.watchDefinedRootsChangedUnhandled]）：
+/// 本连接事务里的写（偏好写一律如此，来源表的增删也是）由写入口在事务结束后自己重读；
+/// 来源表的改行不改根，不重读。
 ///
 /// 变化驱动的重读跑在**引起变化的那一方**的 Zone 里，drift 的连接绑定换回 [db] 自己
 /// （[_refreshZone]）：

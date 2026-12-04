@@ -106,6 +106,31 @@ void main() {
     expect(rootRegistry.tryResolve(inSource), isNull, reason: '测试库关掉后它定义的根清掉');
   });
 
+  test('本连接事务里绕过写入口直接增来源：事务返回时注册表已是新的（写库方自己重读，不另起脱钩的重读）', () async {
+    rootRegistry.registerRoots(
+      StorageRootTable(<StorageRootId, String>{StorageRootId.documents: '/d'}),
+    );
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    expect(await db.select(db.mediaSources).get(), isEmpty);
+    final StoredPath inSource = StoredPath.inSource(1, 'ep1.mkv');
+    await db.transaction(
+      () => db
+          .into(db.mediaSources)
+          .insert(
+            MediaSourcesCompanion.insert(
+              id: const Value<int>(1),
+              label: 'src1',
+              mediaKind: 'video',
+              transport: const Value<String>('local'),
+              rootPath: '/mnt/anime',
+              createdAt: 1,
+            ),
+          ),
+    );
+    expect(rootRegistry.tryResolve(inSource), '/mnt/anime/ep1.mkv');
+  });
+
   test('来源根跟着 media_sources 变化（直接对表写的兜底：tableUpdates 流）', () async {
     rootRegistry.registerRoots(
       StorageRootTable(<StorageRootId, String>{StorageRootId.documents: '/d'}),

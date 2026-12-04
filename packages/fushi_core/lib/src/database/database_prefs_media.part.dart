@@ -396,18 +396,22 @@ mixin _FushiDbPrefsMedia
     ]),
   ).map((Set<TableUpdate> _) {});
 
-  /// 库里定义的根（来源表、下载根偏好）可能变了、而**写库方没有自己刷新根注册表**的信号
-  /// （不带数据；`bindDatabaseDefinedRoots` 的兜底订阅用）。
+  /// 库里定义的根（来源表、下载根偏好）可能变了、而**写库方没有在自己的写入里刷新根注册表**
+  /// 的信号（不带数据；`bindDatabaseDefinedRoots` 的兜底订阅用）。
   ///
-  /// 本连接经 [transaction] 的写在写入口里已按事务帧刷新过（[_noteDefinedRootsChanged]、
-  /// 下载根偏好经 [_recordPrefWrite] 自动登记，最外层结束后重读）：提交时派发的表更新
-  /// 若只碰了 `preferences`（偏好写一律在本连接事务里、经 [_recordPrefWrite]），或帧上已
-  /// 记了「根变了」，就不再发；剩下的才发——本连接绕过写入口直接写来源表、别的 isolate
-  /// 经共享连接写来的更新。
+  /// 根只由来源行的 `id` / `transport` / `root_path` 与下载根偏好定义，而 `transport` /
+  /// `root_path` 只在建行时写（[insertMediaSource]），来源表上的**改行**（UpdateKind.update：
+  /// 名称、扫描结果、轮次……）不会改根，不发。剩下的按写库方分：
   ///
-  /// 判断在派发表更新的那一刻、派发方的 Zone 里做（drift 的表更新流是同步广播）：订阅方
-  /// 必须让回调留在派发方的 Zone 里跑，且不能暂停订阅（暂停后积压的更新改由恢复方的
-  /// Zone 投递，看到的就不是写库方的事务帧了）。
+  /// - 在本连接的 [transaction] 里：偏好写一律经 [_recordPrefWrite]，下载根变了自动记在
+  ///   事务帧上；来源表的增删即便绕过写入口直接写，也在这里记到帧上。最外层事务结束后由
+  ///   写入口自己重读（写库方 await 得到，见 [transaction]），这里不发——不另起一份与写库方
+  ///   脱钩的重读。
+  /// - 不在本连接事务里（别的 isolate 经共享连接写来的、直接对表增删来源 / 写偏好的）：发。
+  ///
+  /// 判断在派发表更新的那一刻、派发方的 Zone 里做（drift 的表更新流是同步广播，事务的更新
+  /// 在提交时、仍在事务帧里派发）：订阅方必须让回调留在派发方的 Zone 里跑，且不能暂停订阅
+  /// （暂停后积压的更新改由恢复方的 Zone 投递，看到的就不是写库方的事务帧了）。
   Stream<void> watchDefinedRootsChangedUnhandled() =>
       tableUpdates(
             TableUpdateQuery.onAllTables(
@@ -418,12 +422,21 @@ mixin _FushiDbPrefsMedia
             ),
           )
           .where((Set<TableUpdate> updates) {
-            final _PrefTxFrame? frame = _openPrefTxFrame();
-            if (frame == null) return true;
-            if (frame.definedRootsChanged) return false;
-            return updates.any(
-              (TableUpdate u) => u.table == mediaSources.actualTableName,
+            // kind 为 null（自定义语句没声明种类）按「可能增删」算。
+            final bool sourcesAddedOrRemoved = updates.any(
+              (TableUpdate u) =>
+                  u.table == mediaSources.actualTableName &&
+                  u.kind != UpdateKind.update,
             );
+            final _PrefTxFrame? frame = _openPrefTxFrame();
+            if (frame != null) {
+              if (sourcesAddedOrRemoved) frame.definedRootsChanged = true;
+              return false;
+            }
+            return sourcesAddedOrRemoved ||
+                updates.any(
+                  (TableUpdate u) => u.table == preferences.actualTableName,
+                );
           })
           .map((Set<TableUpdate> _) {});
 
