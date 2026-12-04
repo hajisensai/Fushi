@@ -27,6 +27,8 @@ set -euo pipefail
 # scheduler's protocol (heartbeat, holder, peaks, process groups) must not
 # depend on which commit a run pushed.
 WD=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=worker_proc.sh
+. "$WD/worker_proc.sh"
 
 # `worker_prepare.sh --missing`: what this script needs that the machine
 # lacks, comma-separated, empty when nothing (the shim's hello and the
@@ -34,10 +36,11 @@ WD=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # scheduler gives such a machine no work and says why, instead of sending it
 # prepares that fail -- 2026-12-02: wight-win, no python, failed every
 # prepare at "vendored binaries"). Python: tool/vendored_binaries.py and
-# tool/native_crates.py below, on every platform.
+# tool/native_crates.py below, on every platform, found by wp_python
+# (worker_proc.sh: python3, python or Windows' `py -3`).
 prepare_missing() {
   local -a miss=()
-  { python3 -c '' || python -c ''; } > /dev/null 2>&1 || miss+=(python)
+  wp_python > /dev/null || miss+=(python)
   # bash < 4.4 under set -u calls an empty array unbound: count first.
   [ ${#miss[@]} -gt 0 ] || { echo; return 0; }
   local IFS=,
@@ -47,6 +50,12 @@ if [ "${1:-}" = --missing ]; then
   prepare_missing
   exit 0
 fi
+# The Python every phase below runs (`py -3` is two words: an array).
+py_cmd=$(wp_python) || {
+  echo "error: no Python 3 on this worker (tried python3, python, py -3)" >&2
+  exit 3
+}
+read -r -a py <<< "$py_cmd"
 cd "${DIST_CHECKOUT:-$WD/../../..}" || { echo "error: no checkout ${DIST_CHECKOUT:-}" >&2; exit 2; }
 DIST_CHECKOUT=$(pwd)
 export DIST_CHECKOUT
@@ -166,11 +175,7 @@ fi
 # come from the per-user cache shared by every slot on this machine, else the
 # release (prepareEnv's proxy applies). Runs before the Windows early exit.
 phase "vendored binaries" 300 3600
-if command -v python3 >/dev/null 2>&1 && python3 -c '' >/dev/null 2>&1; then
-  python3 tool/vendored_binaries.py fetch
-else
-  python tool/vendored_binaries.py fetch
-fi
+"${py[@]}" tool/vendored_binaries.py fetch
 
 # Native hard dependencies of this host: what `flutter test` loads (the Rust
 # crates and the C++ dictionary engine fushidicts, registry host_test_lib) and what
@@ -178,15 +183,13 @@ fi
 # tool/native_crates.py `list --host-local` -- the same list and the same source
 # key as tool/native_libs.ps1 / tool/bootstrap.sh), keyed by the crate's source
 # key in this snapshot. A crate that fails to build fails the prepare step.
-py=python3
-python3 -c '' >/dev/null 2>&1 || py=python
 case "$(uname -s)" in
   Darwin) host=macos ;;
   Linux) host=linux ;;
   MINGW*|MSYS*) host=windows ;;
   *) echo "error: unsupported worker OS $(uname -s)" >&2; exit 3 ;;
 esac
-native_crates="$("$py" tool/native_crates.py list --host-local "$host" | tr '\n' ' ')"
+native_crates="$("${py[@]}" tool/native_crates.py list --host-local "$host" | tr '\n' ' ')"
 # A crate's registry `test_features` (fushi_fsrs: `raw_sql`, the raw SQL channel
 # that fushi_engine / fushi tests use to poke the database; release builds leave
 # it out) are part of the key (`key --features`), so a library built without
@@ -196,8 +199,8 @@ native_crates="$("$py" tool/native_crates.py list --host-local "$host" | tr '\n'
 # The features reach the build script through the variables `build-env` derives
 # from the crate name (one NAME=VALUE per line, values carry no whitespace).
 native_key() {
-  build_env="$("$py" tool/native_crates.py build-env "$1")"
-  key="$("$py" tool/native_crates.py key "$1" --features)"
+  build_env="$("${py[@]}" tool/native_crates.py build-env "$1")"
+  key="$("${py[@]}" tool/native_crates.py key "$1" --features)"
 }
 # Each library set is kept under its key (worker_cache.sh): two runs that
 # take turns on this checkout batch by batch (worker_slot.sh) with different
@@ -234,7 +237,7 @@ for crate in $native_crates; do
   # all the way; the last link step is silent but busy.
   phase "native/$crate" 600 5400
   native_key "$crate"
-  script="$("$py" tool/native_crates.py get "$crate" "build.$host")"
+  script="$("${py[@]}" tool/native_crates.py get "$crate" "build.$host")"
   # shellcheck disable=SC2086
   bash "$WD/worker_cache.sh" native "$state" "$crate" "$key" "$plat" \
     "${DIST_NATIVE_PEER:-}" \

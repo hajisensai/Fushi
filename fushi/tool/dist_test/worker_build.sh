@@ -217,11 +217,11 @@ if [ "$need" = android ]; then
   # The registry's non-optional Android Rust crates (native/crates.json, same list
   # as tool/native_libs.ps1 -Android); the source key folds in the registry's
   # external_sources (BUG-4988), same function as worker_prepare.sh.
-  py=python3
-  python3 -c '' >/dev/null 2>&1 || py=python
-  android_crates="$("$py" tool/native_crates.py list --android-local | tr '\n' ' ')" || finish 3
+  py_cmd=$(wp_python) || { echo "error: no Python 3 on this worker (tried python3, python, py -3)" >> "$log"; finish 3; }
+  read -r -a py <<< "$py_cmd"
+  android_crates="$("${py[@]}" tool/native_crates.py list --android-local | tr '\n' ' ')" || finish 3
   for crate in $android_crates; do
-    key="$("$py" tool/native_crates.py key "$crate")$abis" || finish 3
+    key="$("${py[@]}" tool/native_crates.py key "$crate")$abis" || finish 3
     stamp="$state/android-$crate.key"
     have=1
     for abi in $abis; do
