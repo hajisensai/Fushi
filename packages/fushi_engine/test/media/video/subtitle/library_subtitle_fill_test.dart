@@ -17,6 +17,10 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 void main() {
+  // 纯函数用例按本机路径造字幕来源（storedSubtitleSourceOf 经写入边界判根）：先登记一张
+  // 空根表；开库的用例由库自己绑定根。
+  setUp(() => rootRegistry.registerRoots(StorageRootTable.none));
+
   group('judgeSubtitleCoverage', () {
     SubtitleCoverage judge({
       String? source,
@@ -26,7 +30,7 @@ void main() {
       List<SubtitleFillTrack> tracks = const <SubtitleFillTrack>[],
     }) => judgeSubtitleCoverage(
       wanted: 'ja',
-      subtitleSource: source,
+      subtitleSource: storedSubtitleSourceOrNull(source),
       registeredFileExists: exists,
       registeredFileLanguage: fileLanguage,
       coveringFiles: covering,
@@ -120,28 +124,28 @@ void main() {
     );
     expect(
       subtitleFillMayTakeSelection(
-        subtitleSource: 'embedded:0',
+        subtitleSource: storedSubtitleSourceOf('embedded:0'),
         registeredFileExists: false,
       ),
       isTrue,
     );
     expect(
       subtitleFillMayTakeSelection(
-        subtitleSource: '/x/zh.srt',
+        subtitleSource: storedSubtitleSourceOf('/x/zh.srt'),
         registeredFileExists: true,
       ),
       isFalse,
     );
     expect(
       subtitleFillMayTakeSelection(
-        subtitleSource: '/x/gone.srt',
+        subtitleSource: storedSubtitleSourceOf('/x/gone.srt'),
         registeredFileExists: false,
       ),
       isTrue,
     );
     expect(
       subtitleFillMayTakeSelection(
-        subtitleSource: 'off:',
+        subtitleSource: storedSubtitleSourceOf('off:'),
         registeredFileExists: false,
       ),
       isFalse,
@@ -179,7 +183,12 @@ void main() {
           videoPath: rootRegistry.toStored(video.path),
         ),
       );
-      if (source != null) await db.updateVideoBookSubtitleSource(uid, source);
+      if (source != null) {
+        await db.updateVideoBookSubtitleSource(
+          uid,
+          storedSubtitleSourceOf(source),
+        );
+      }
       return (await librarySubtitleFillItems(
         db,
         bookUids: <String>[uid],
@@ -241,7 +250,9 @@ void main() {
           ], const LibrarySubtitleFillOptions(language: 'ja'));
       expect(out.single.action, SubtitleFillAction.selectedEmbedded);
       expect(
-        (await db.getVideoBookByBookUid('a'))!.subtitleSource,
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('a'))!.subtitleSource,
+        ),
         'embedded:1',
       );
       expect(host.calls, isEmpty);
@@ -313,7 +324,9 @@ void main() {
       expect(out.single.action, SubtitleFillAction.generated);
       expect(out.single.selectionChanged, isFalse);
       expect(
-        (await db.getVideoBookByBookUid('e'))!.subtitleSource,
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('e'))!.subtitleSource,
+        ),
         zhFile.path,
       );
     });
@@ -378,10 +391,20 @@ void main() {
       );
       final String produced = out.single.path!;
       expect(File(produced).existsSync(), isTrue);
-      expect((await db.getVideoBookByBookUid('u'))!.subtitleSource, produced);
+      expect(
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('u'))!.subtitleSource,
+        ),
+        produced,
+      );
       expect(await undoLibrarySubtitleFill(db, out), 1);
       expect(File(produced).existsSync(), isFalse);
-      expect((await db.getVideoBookByBookUid('u'))!.subtitleSource, isNull);
+      expect(
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('u'))!.subtitleSource,
+        ),
+        isNull,
+      );
     });
 
     test('选集：分集取代的整卷、BDMV/STREAM 散 m2ts 不进', () async {
@@ -473,7 +496,9 @@ void main() {
       expect(out.single.matchPercent, 85);
       expect(host.calls, <String>['generate:ep2', 'retime:ep2']);
       expect(
-        (await db.getVideoBookByBookUid('ep2'))!.subtitleSource,
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('ep2'))!.subtitleSource,
+        ),
         out.single.path,
       );
       expect(
@@ -524,7 +549,12 @@ void main() {
       expect(await undoLibrarySubtitleFill(db, out), 1);
       expect(File(o.path!).existsSync(), isFalse);
       expect(File(reference).existsSync(), isFalse);
-      expect((await db.getVideoBookByBookUid('ep2'))!.subtitleSource, isNull);
+      expect(
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('ep2'))!.subtitleSource,
+        ),
+        isNull,
+      );
     });
 
     test('下载后取消：下载件照样进报告，撤销删得掉', () async {
@@ -558,12 +588,19 @@ void main() {
       expect(o.path, downloaded);
       expect(File(downloaded).existsSync(), isTrue);
       expect(
-        (await db.getVideoBookByBookUid('ep2'))!.subtitleSource,
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('ep2'))!.subtitleSource,
+        ),
         downloaded,
       );
       expect(await undoLibrarySubtitleFill(db, out), 1);
       expect(File(downloaded).existsSync(), isFalse);
-      expect((await db.getVideoBookByBookUid('ep2'))!.subtitleSource, isNull);
+      expect(
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('ep2'))!.subtitleSource,
+        ),
+        isNull,
+      );
     });
   });
 }

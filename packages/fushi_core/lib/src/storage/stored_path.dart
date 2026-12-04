@@ -10,6 +10,13 @@
 /// | [ExternalPath] | `fushi-ext:<绝对路径原样>` | 落不进任何根的外部路径（无损保留） |
 /// | [UriPath] | `content://…`、`http(s)://…`、`smb://…` 原样 | 不是本机文件系统路径 |
 ///
+/// 编码 / JSON 路径值（路径清单、播放列表、打开历史快照、字幕来源）的**元素**是
+/// [StoredPathElement]：要么是一条上面四种形态之一的 [StoredPath]，要么是库里读不出合法形态的
+/// [UnreadablePathElement]（空串、不是字符串……，原文原样保留、原样写回，不指向任何文件）。
+/// [UnreadablePathElement] **不是** [StoredPath]：单值路径列、按值比较（`equalsValue` /
+/// `isInValues`）、以 [StoredPath] 为键的缓存在类型上就收不到它，从元素取路径必须显式解包
+/// （`switch` / [StoredPathElement.readable]）。
+///
 /// 文本形态是**持久化格式**：前缀、根 id（`StorageRootId.name`）、`rel` 的规范都冻结。
 /// `rel` 用 `/` 分隔、不以 `/` 开头、不含空段 / `.` / `..` / 反斜杠，不做 URI 编码
 /// （按前缀切，不走 `Uri.parse`）；空 `rel` 表示根本身。
@@ -18,13 +25,33 @@
 /// 由引擎的根注册表负责（D2-core）。纯 Dart：app 与无头服务端共用。
 library;
 
+import 'dart:convert' show jsonEncode;
+
 import 'package:drift/drift.dart';
 
 import 'storage_root_id.dart';
 
+/// 编码 / JSON 路径值里的一个路径元素：可读的 [StoredPath]，或读不出合法形态的
+/// [UnreadablePathElement]。
+///
+/// 只在路径值模型（`stored_path_values.dart`）里出现。拿它开文件 / 比身份 / 写单值列前必须先
+/// 解包成 [StoredPath]（模式匹配或 [readable]）；不可读元素在类型上进不了这些 API。
+sealed class StoredPathElement {
+  const StoredPathElement._();
+
+  /// 可读时是这条 [StoredPath]，不可读时 null。
+  StoredPath? get readable => switch (this) {
+    final StoredPath path => path,
+    UnreadablePathElement() => null,
+  };
+
+  /// 写回 JSON 时的值：[StoredPath] 是库内文本，[UnreadablePathElement] 是库里的原值。
+  Object? get jsonValue;
+}
+
 /// 逻辑路径。构造只能经下面四个工厂或 [StoredPath.parse]，每种形态在构造期校验。
-sealed class StoredPath {
-  const StoredPath._();
+sealed class StoredPath extends StoredPathElement {
+  const StoredPath._() : super._();
 
   /// 受管根 [root] 下的 [rel]。
   factory StoredPath.inRoot(StorageRootId root, String rel) = RootedPath;
@@ -124,6 +151,9 @@ sealed class StoredPath {
 
   /// 文本形态（[parse] 的逆）。
   String encode();
+
+  @override
+  Object? get jsonValue => encode();
 
   static StorageRootId? _rootNamed(String name) {
     for (final StorageRootId root in StorageRootId.values) {
@@ -268,6 +298,42 @@ final class UriPath extends StoredPath {
   int get hashCode => Object.hash(UriPath, uri);
 }
 
+/// 编码 / JSON 路径值里读不出合法形态的**一个元素**（设计 §3.1「坏一条不坏整值」）：空串、
+/// 不是字符串的 JSON 值、认得前缀但内容不合规的文本……[raw] 是库里这个元素的 JSON 原值，
+/// 经模型读出、改别的元素 / 字段再写回时原样写回（[jsonValue]），不被抹掉也不被改写。
+///
+/// 它不是 [StoredPath]，不指向任何文件：读者拿不到路径，走「文件不在」分支；起名字的文本是
+/// 空串。只由路径值的元素解码（`stored_path_values.dart`）构造。
+final class UnreadablePathElement extends StoredPathElement {
+  /// 见 [raw]。
+  const UnreadablePathElement(this.raw) : super._();
+
+  /// 库里这个元素的 JSON 原值（字符串、数字、null、对象……）。
+  final Object? raw;
+
+  @override
+  Object? get jsonValue => raw;
+
+  /// 诊断 / 比较用的文本：字符串原值原样，其余是原值的 JSON 文本（不是合法的库内形态）。
+  String get rawText => switch (raw) {
+    final String text => text,
+    _ => jsonEncode(raw),
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is UnreadablePathElement &&
+      (other.raw is String) == (raw is String) &&
+      other.rawText == rawText;
+
+  @override
+  int get hashCode =>
+      Object.hash(UnreadablePathElement, raw is String, rawText);
+
+  @override
+  String toString() => 'UnreadablePathElement($rawText)';
+}
+
 /// drift 列转换器：列里存 [StoredPath.encode] 的文本，读出时 [StoredPath.parse]。
 ///
 /// 路径列改成 `text().map(const StoredPathConverter())()` 后，仓库写入只能传
@@ -299,5 +365,5 @@ final class OptionalStoredPathConverter
       fromDb.isEmpty ? null : StoredPath.parse(fromDb);
 
   @override
-  String toSql(StoredPath? value) => value?.encode() ?? '';
+  String toSql(StoredPath? value) => value == null ? '' : value.encode();
 }

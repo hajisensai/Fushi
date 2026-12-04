@@ -6,7 +6,11 @@
 ///
 /// - v183 `d2/*` 段：绝对路径 → `StoredPath` 文本（`StoredPathMapper.classify`）。
 /// - 运行期写入边界：本机绝对路径 → `StoredPath` 文本（引擎 `rootRegistry.toStored`）。
-/// - 运行期读取边界：`StoredPath` 文本 → 本机绝对路径（`rootRegistry.resolve`）。
+/// - 偏好值的读取边界：`StoredPath` 文本 → 本机绝对路径（`rootRegistry.resolve`）。
+///
+/// 编码 / JSON 路径**列**运行期不再走这里的读取方向：它们的 Dart 侧是元素为
+/// `StoredPath` 的类型化模型（`stored_path_values.dart`），解析在消费处逐元素做，
+/// 本机解析不了的元素以 `StoredPath` 原样留在模型里、读改写不丢（BUG-5812）。
 ///
 /// 纯 Dart，app 与无头服务端共用。
 library;

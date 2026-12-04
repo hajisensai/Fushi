@@ -4,10 +4,13 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart'
     show
         ManagedContentSink,
+        StoredPath,
+        StoredPathElement,
         WriteResidueKind,
         audiobookPersistDirName,
         deleteWriteResidue,
-        fushiDebugPrint;
+        fushiDebugPrint,
+        rootRegistry;
 import 'package:path/path.dart' as p;
 
 abstract final class AudiobookStorage {
@@ -135,30 +138,23 @@ abstract final class AudiobookStorage {
   static String _persistRootUnder(String documentsRootPath) =>
       p.join(documentsRootPath, 'audiobooks');
 
-  /// 一行有声书 / 字幕书在库里记着的音频真实路径：legacy 的 `audioRoot`（目录模式）加
-  /// `audioPathsJson`（文件列表模式），两列全取（重叠由调用方去嵌套）。同步导入的
+  /// 一行有声书 / 字幕书在库里记着的音频在本机的真实路径：legacy 的 `audioRoot`（目录模式）
+  /// 加 `audioPathsJson`（文件列表模式），两列全取（重叠由调用方去嵌套）。同步导入的
   /// 有声书落的是明文目录而不是 [persistDirPathUnder] 的哈希目录（BUG-1893），所以
-  /// 「这本书的音频在哪」必须以这两列为准。坏 JSON 降级成没有文件列表。
+  /// 「这本书的音频在哪」必须以这两列为准。传行上的原值；读不出的元素与本机解析不了的
+  /// （宿主没有该根 / 来源）不在结果里——本机上没有它们占用的空间。
   static List<String> recordedAudioPaths({
-    required String? audioRoot,
-    required String? audioPathsJson,
-  }) {
-    final List<String> out = <String>[
-      if (audioRoot != null && audioRoot.isNotEmpty) audioRoot,
-    ];
-    if (audioPathsJson == null || audioPathsJson.isEmpty) return out;
-    try {
-      final Object? decoded = jsonDecode(audioPathsJson);
-      if (decoded is List) {
-        for (final Object? item in decoded) {
-          if (item is String && item.isNotEmpty) out.add(item);
-        }
-      }
-    } on FormatException {
-      // 旧行 / 手改坏值：当作没有文件列表，仍保留 audioRoot。
-    }
-    return out;
-  }
+    required StoredPath? audioRoot,
+    required List<StoredPathElement>? audioPaths,
+  }) => <String>[
+    for (final StoredPathElement path in <StoredPathElement>[
+      ?audioRoot,
+      ...?audioPaths,
+    ])
+      if (rootRegistry.tryResolveElement(path) case final String local
+          when local.isNotEmpty)
+        local,
+  ];
 
   /// [bookUid] 的 persist 目录，**不创建**（只读已入库成品的调用方用，如 TTS 渲染开头
   /// 找可沿用的章节）。旧版按 `String.hashCode` 命名的目录在这里改名到位。

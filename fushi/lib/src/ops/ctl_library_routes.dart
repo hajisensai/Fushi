@@ -423,7 +423,10 @@ class _LibraryCtlHandlers {
           // 看完时刻（撤销「标记已看 / 未看」原样恢复用）。
           'completedAt': row.completedAt?.millisecondsSinceEpoch,
           'videoPath': rootRegistry.tryResolveNullable(row.videoPath),
-          if (row.subtitleSource != null) 'subtitleSource': row.subtitleSource,
+          // 本机文本形态；本机解析不了的字幕文件不发（与 videoPath 同一规则）。
+          if (row.subtitleSource case final StoredSubtitleSource source)
+            if (localSubtitleSourceText(source) case final String text)
+              'subtitleSource': text,
           'currentEpisode': row.currentEpisode,
           'hasPlaylist': row.playlistJson != null,
           if (row.sourceId != null) 'sourceId': row.sourceId,

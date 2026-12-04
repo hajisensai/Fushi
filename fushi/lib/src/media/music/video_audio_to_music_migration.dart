@@ -105,7 +105,7 @@ class VideoAudioMigrationReport {
 /// `videoPath` 只是其中一集，不在此列；网络来源的行见 [isLegacyRemoteAudioOnlyVideoBook]）。
 bool isLegacyAudioOnlyVideoBook(VideoBookRow row) =>
     isAudioOnlyMediaPath(rootRegistry.localPathOrEmpty(row.videoPath)) &&
-    (row.playlistJson ?? '').trim().isEmpty &&
+    (row.playlistJson ?? const <StoredPlaylistEntry>[]).isEmpty &&
     !isNetworkOnlyVideoPath(rootRegistry.tryResolveNullable(row.videoPath)) &&
     p.isAbsolute(rootRegistry.localPathOrEmpty(row.videoPath));
 
@@ -118,7 +118,9 @@ bool isLegacyRemoteAudioOnlyVideoBook(VideoBookRow row) {
   if (!isAudioOnlyMediaPath(rootRegistry.localPathOrEmpty(row.videoPath))) {
     return false;
   }
-  if ((row.playlistJson ?? '').trim().isNotEmpty) return false;
+  if ((row.playlistJson ?? const <StoredPlaylistEntry>[]).isNotEmpty) {
+    return false;
+  }
   final String lower = rootRegistry
       .localPathOrEmpty(row.videoPath)
       .toLowerCase();
@@ -357,9 +359,8 @@ Future<({int wrote, bool keepRow})> _carryOverSubtitles(
       ? p.setExtension(path, '.srt')
       : path;
 
-  final String? selected = row.subtitleSource?.trim().isEmpty ?? true
-      ? null
-      : row.subtitleSource!.trim();
+  // 只有选着的字幕文件有产物可认；本机解析不了的不认（找不到它）。
+  final String? selected = localSubtitleFileOf(row.subtitleSource);
   // 网络来源的行（条目地址）旁边没有本地文件可找：只认行上选着的那份。
   final bool localAudio = !isLegacyRemoteAudioOnlyVideoBook(row);
   final List<String> ownCandidates = <String>[

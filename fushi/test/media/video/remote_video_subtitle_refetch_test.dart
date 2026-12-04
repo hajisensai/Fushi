@@ -151,9 +151,12 @@ void main() {
     expect(server.requestedStreams, <int?>[null]);
     final VideoBookRow after = (await repo.getByBookUid(uid))!;
     // 与首次下载同名 → 原位覆盖，不在 video_subtitles 里堆副本。
-    expect(after.subtitleSource, p.join(destDir, '$uid.srt'));
     expect(
-      File(after.subtitleSource!).readAsStringSync(),
+      localSubtitleSourceText(after.subtitleSource),
+      p.join(destDir, '$uid.srt'),
+    );
+    expect(
+      File(localSubtitleFileOf(after.subtitleSource)!).readAsStringSync(),
       contains('新しい字幕その一'),
     );
     final List<AudioCue> cues = await repo.loadCues(uid);
@@ -189,7 +192,10 @@ void main() {
     expect(result.outcome, SubtitleAttachOutcome.attached);
     expect(server.requestedStreams, <int?>[2]);
     final VideoBookRow after = (await repo.getByBookUid(uid))!;
-    expect(after.subtitleSource, p.join(destDir, '$uid.s2.ass'));
+    expect(
+      localSubtitleSourceText(after.subtitleSource),
+      p.join(destDir, '$uid.s2.ass'),
+    );
     expect((await repo.loadCues(uid)).single.text, '内封の台詞');
     // 默认字幕文件原样保留，用户随时能切回去。
     expect(

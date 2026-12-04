@@ -40,6 +40,8 @@
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5832](bugs/BUG-5832-engine-video-tests-red-on-windows.md) | 🚧 | 🚧 | fushi_engine 两条视频用例只在 Windows 上红（integration/batch3 基线即红） |
+| [BUG-5830](bugs/BUG-5830-playlist-entry-position-dead-field.md) | ✅ | ✅ | 播放列表条目的逐集 positionMs 是没有写入方的死字段，video_position_restore 集成测试按它断言必红 |
 | [BUG-5829](bugs/BUG-5829-server-book-prune-test-keeper.md) | ✅ | ✅ | server-book-prune-test-keeper |
 | [BUG-5828](bugs/BUG-5828-v183-pending-segment-gate-test-premise-gone.md) | ✅ | ✅ | v183-pending-segment-gate-test-premise-gone |
 | [BUG-5825](bugs/BUG-5825-audiobook-persist-dir-second-deleter.md) | ✅ | ✅ | audiobook-persist-dir-second-deleter |

@@ -362,7 +362,9 @@ void main() {
       title: 'EP1',
       videoPath: rootRegistry.toStored(videoPath),
       coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(coverPath)),
-      subtitleSource: Value<String?>(sidecarPath),
+      subtitleSource: Value<StoredSubtitleSource?>(
+        storedSubtitleSourceOrNull(sidecarPath),
+      ),
       subtitleFormat: const Value<String?>('srt'),
     ),
   );

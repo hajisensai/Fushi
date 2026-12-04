@@ -128,7 +128,7 @@ typedef _DeletedVideoSnapshot = ({
   String bookUid,
   StoredPath? storedVideoPath,
   String videoPath,
-  String? playlistJson,
+  List<StoredPlaylistEntry>? playlistJson,
 });
 
 /// VideoBooks 仓库：视频元数据 + 进度；字幕 cue 复用 audioCues 表。
@@ -250,7 +250,7 @@ class VideoBookRepository {
 
   /// 统一合集 Phase 2：把一个多集播放列表拆成 N 条独立 VideoBooks 行 + 一个 playlist
   /// [MediaCollections]（成员按序）。是「导入时拆集」的单一真相源，落库形状沿用已
-  /// 删除的 v38 拆集迁移（每集自带的 positionMs 记成该集的断点，时刻未知；
+  /// 删除的 v38 拆集迁移（新建的集没有断点；
   /// 每集 uid = coreUniqueVideoBookUid(coreSingleVideoBookUid(path))；playlistJson 不写、
   /// currentEpisode 恒 0；completed_at 不设）。整批包一个事务：全成或全回滚。
   ///
@@ -321,7 +321,6 @@ class VideoBookRepository {
           ),
           sourceId: sourceId,
         );
-        await _adoptPlaylistEntryPosition(uid, e);
         if (reuseExistingPaths) {
           // 同一份清单里同一路径出现两次：第二次复用本次刚建的那行。
           final VideoBookRow created = (await _db.getVideoBookByBookUid(uid))!;
@@ -474,7 +473,6 @@ class VideoBookRepository {
           ),
           sourceId: sourceId,
         );
-        await _adoptPlaylistEntryPosition(uid, e);
         await _db.addToCollection(
           collectionId,
           MediaKind.video,
@@ -784,15 +782,6 @@ class VideoBookRepository {
     return out;
   }
 
-  /// 播放列表条目自带的断点（m3u8 清单里记的每集进度）记成新建那一集的断点；时刻
-  /// 未知（戳 0），任何带戳的进度都比它新。
-  Future<void> _adoptPlaylistEntryPosition(String uid, PlaylistEntry e) async {
-    if (e.positionMs <= 0) return;
-    await VideoProgressStore.of(
-      _db,
-    ).putPosition(VideoProgressKey(uid), positionMs: e.positionMs, at: 0);
-  }
-
   /// 清除观看进度（卡菜单「清除观看进度」）：进度表上断点归零、看完标记清掉，两者都
   /// 盖戳 = 现在（[VideoProgressStore.clear]）；同一事务把行上的集指针归零——这几项
   /// 合起来才是「这一集有没有看过的痕迹」。
@@ -853,7 +842,7 @@ class VideoBookRepository {
   Future<void> updateLocalMediaPaths(
     String bookUid, {
     StoredPath? videoPath,
-    String? subtitleSource,
+    StoredSubtitleSource? subtitleSource,
   }) {
     if (videoPath == null && subtitleSource == null) {
       return Future<void>.value();
@@ -867,7 +856,7 @@ class VideoBookRepository {
             : Value<StoredPath?>(videoPath),
         subtitleSource: subtitleSource == null
             ? const Value.absent()
-            : Value<String?>(subtitleSource),
+            : Value<StoredSubtitleSource?>(subtitleSource),
       ),
     );
   }
@@ -947,7 +936,8 @@ class VideoBookRepository {
     String? newBackendSavePath,
   }) async {
     final Map<String, VideoPathRemap> pending = <String, VideoPathRemap>{};
-    final Map<String, String> pendingPlaylists = <String, String>{};
+    final Map<String, List<StoredPlaylistEntry>> pendingPlaylists =
+        <String, List<StoredPlaylistEntry>>{};
     final Map<int, String> pendingJobFiles = <int, String>{};
     final Map<String, String> pendingJobSubtitles = <String, String>{};
     final Map<String, String> pendingSpecs = <String, String>{};
@@ -967,16 +957,22 @@ class VideoBookRepository {
             for (final VideoBookRow row in books) row.bookUid,
           ]);
       for (final VideoBookRow row in books) {
-        final String? secondarySubtitle =
-            settings[row.bookUid]?.secondarySubtitle;
+        // 字幕来源按本机文本形态判（本机解析不了的 = 不可能被本机的改名 / 移动搬走）。
+        final String? subtitleSource = localSubtitleFileOf(row.subtitleSource);
+        final String? secondarySubtitle = localSubtitleFileOf(
+          settings[row.bookUid]?.secondarySubtitle,
+        );
         final VideoPathRemap remap = remapVideoBookPaths(
           videoPath: rootRegistry.tryResolveNullable(row.videoPath),
-          subtitleSource: row.subtitleSource,
+          subtitleSource: subtitleSource,
           secondarySubtitleSource: secondarySubtitle,
           moved: moved,
         );
         if (!remap.isEmpty) pending[row.bookUid] = remap;
-        final String? playlist = remapPlaylistJson(row.playlistJson, moved);
+        final List<StoredPlaylistEntry>? playlist = remapPlaylist(
+          row.playlistJson,
+          moved,
+        );
         if (playlist != null) pendingPlaylists[row.bookUid] = playlist;
         final String? cover = moved.newPathFor(
           rootRegistry.tryResolveNullable(row.coverPath),
@@ -986,8 +982,8 @@ class VideoBookRepository {
           remapSubtitleOverrideSourceKeys(
             bookUid: row.bookUid,
             videoPath: rootRegistry.tryResolveNullable(row.videoPath),
-            playlistJson: row.playlistJson,
-            subtitleSource: row.subtitleSource,
+            playlist: row.playlistJson,
+            subtitleSource: subtitleSource,
             secondarySubtitleSource: secondarySubtitle,
             moved: moved,
           ),
@@ -1256,7 +1252,7 @@ class VideoBookRepository {
       }
       for (final String bookUid in touchedBooks) {
         final VideoPathRemap remap = pending[bookUid] ?? const VideoPathRemap();
-        final String? playlist = pendingPlaylists[bookUid];
+        final List<StoredPlaylistEntry>? playlist = pendingPlaylists[bookUid];
         final String? cover = pendingBookCovers[bookUid];
         await (_db.update(
           _db.videoBooks,
@@ -1269,10 +1265,14 @@ class VideoBookRepository {
                   ),
             subtitleSource: remap.subtitleSource == null
                 ? const Value.absent()
-                : Value<String?>(remap.subtitleSource),
+                : Value<StoredSubtitleSource?>(
+                    StoredSubtitleSource.file(
+                      rootRegistry.toStored(remap.subtitleSource!),
+                    ),
+                  ),
             playlistJson: playlist == null
                 ? const Value.absent()
-                : Value<String?>(playlist),
+                : Value<List<StoredPlaylistEntry>?>(playlist),
             coverPath: cover == null
                 ? const Value.absent()
                 : Value<StoredPath?>(rootRegistry.toStoredNullable(cover)),
@@ -1280,7 +1280,10 @@ class VideoBookRepository {
         );
         final String? secondary = remap.secondarySubtitleSource;
         if (secondary != null) {
-          await _playbackSettings.relocateSecondarySubtitle(bookUid, secondary);
+          await _playbackSettings.relocateSecondarySubtitle(
+            bookUid,
+            rootRegistry.toStored(secondary),
+          );
         }
       }
     });
@@ -1291,15 +1294,16 @@ class VideoBookRepository {
   Future<void> updateCurrentEpisode(String bookUid, int episodeIndex) =>
       _db.updateVideoBookEpisode(bookUid, episodeIndex);
 
-  /// 回写整段播放列表 JSON（各集 positionMs 改变时持久化每集进度）。
-  Future<void> updatePlaylistJson(String bookUid, String playlistJson) =>
-      _db.updateVideoBookPlaylistJson(bookUid, playlistJson);
-
   /// 更新用户选中的字幕源（外挂存绝对路径；内嵌存 `embedded:<n>`；用户显式关闭存
   /// `off:` 哨兵 `SubtitleSource.offSentinel`，TODO-818；null=无偏好/从未选过，按
   /// 「自动选默认」恢复，与「显式关闭」区分，勿混用）。
-  Future<void> updateSubtitleSource(String bookUid, String? subtitleSource) =>
-      _db.updateVideoBookSubtitleSource(bookUid, subtitleSource);
+  ///
+  /// 调用方手里是播放器的本机文本形态（新选择）时经 `storedSubtitleSourceOf` 换成库内
+  /// 模型；没改的值传库里原来的 [StoredSubtitleSource]，不经本机文本绕一圈。
+  Future<void> updateSubtitleSource(
+    String bookUid,
+    StoredSubtitleSource? subtitleSource,
+  ) => _db.updateVideoBookSubtitleSource(bookUid, subtitleSource);
 
   /// 更新系列（合集）级音轨偏好（schema v52，同系列音轨记忆）。合集内任一集选音轨
   /// 写这里，全系列共享；null=清除（加载回退各集 per-book / libmpv 默认）。
@@ -1989,7 +1993,7 @@ class VideoBookRepository {
   /// 标签不一致。播放列表不走此路（每集按磁盘动态解析，见 VideoFushiPage）。
   Future<void> saveSubtitleSelection({
     required String bookUid,
-    required String? subtitleSource,
+    required StoredSubtitleSource? subtitleSource,
     required List<AudioCue> cues,
   }) => _db.transaction(() async {
     await _db.replaceCuesForBook(bookUid, _persistableCues(cues));

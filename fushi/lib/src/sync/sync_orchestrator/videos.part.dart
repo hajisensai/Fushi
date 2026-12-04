@@ -207,7 +207,11 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
         if (merged.secondarySubtitleAt != local.secondarySubtitleAt) {
           await playbackStore.stampSecondarySubtitle(
             uid,
-            merged.secondarySubtitleSource,
+            switch (merged.secondarySubtitleSource) {
+              final String source when source.isNotEmpty =>
+                storedSubtitleSourceOf(source),
+              _ => null,
+            },
             atMs: merged.secondarySubtitleAt,
           );
         }

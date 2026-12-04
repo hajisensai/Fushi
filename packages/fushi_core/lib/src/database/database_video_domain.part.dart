@@ -3535,9 +3535,11 @@ mixin _FushiDbVideoDomain
           ..write(row.read(videoBooks.currentEpisode))
           ..write('\u0001')
           ..write(
-            row
-                .readWithConverter<String?, String>(videoBooks.playlistJson)
-                ?.hashCode,
+            _playlistSignature(
+              row.readWithConverter<List<StoredPlaylistEntry>?, String>(
+                videoBooks.playlistJson,
+              ),
+            ),
           )
           ..write('\u0002');
       }
@@ -3599,18 +3601,10 @@ mixin _FushiDbVideoDomain
         VideoBooksCompanion(currentEpisode: Value(episodeIndex)),
       );
 
-  /// 回写整段播放列表 JSON（各集 positionMs 改变时持久化每集进度）。
-  Future<void> updateVideoBookPlaylistJson(
-    String bookUid,
-    String playlistJson,
-  ) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-    VideoBooksCompanion(playlistJson: Value(playlistJson)),
-  );
-
-  /// 更新用户选中的字幕源（外挂存路径；内嵌存 `embedded:<n>`；关闭存 null）。
+  /// 更新用户选中的字幕源（null = 无偏好，按默认自动选）。
   Future<void> updateVideoBookSubtitleSource(
     String bookUid,
-    String? subtitleSource,
+    StoredSubtitleSource? subtitleSource,
   ) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
     VideoBooksCompanion(subtitleSource: Value(subtitleSource)),
   );
@@ -3953,41 +3947,27 @@ mixin _FushiDbVideoDomain
           .go();
 }
 
+/// 播放列表变更签名：只比变没变（按值，[StoredPlaylistEntry] 有值相等）。
+int? _playlistSignature(List<StoredPlaylistEntry>? playlist) =>
+    playlist == null ? null : Object.hashAll(playlist);
+
 /// 一本视频书涉及的全部本地文件路径：主视频 + 播放列表里的每一集。
 ///
 /// 规格缓存以**文件路径**为键、与 `video_books` 之间没有外键（键的粒度本就比 book 细，
 /// 见 `video_file_specs` 表注释），所以删书时必须由调用方按这份清单去清，否则那些行
 /// 永远没人回收。
 ///
-/// `playlistJson` 是 `[{title, path}]` 数组，其中 `path` 与 `videoPath` 同语义（行里是读出
-/// 换算后的本机形态，解析不了的仍是逻辑路径文本，这里经 `rootRegistry.toStored` 换回缓存表
-/// 的键形态）。**坏 JSON / 坏路径文本只当作「没有这一项」**：删书事务绝不能因为一条脏缓存
-/// 键而整个回滚。
-List<StoredPath> videoBookFilePaths(VideoBookRow row) {
-  final Set<StoredPath> out = <StoredPath>{?row.videoPath};
-  final String? playlist = row.playlistJson;
-  if (playlist != null && playlist.isNotEmpty) {
-    try {
-      final Object? decoded = jsonDecode(playlist);
-      if (decoded is List) {
-        for (final Object? item in decoded) {
-          if (item is! Map) continue;
-          final Object? path = item['path'];
-          if (path is String && path.isNotEmpty) {
-            try {
-              out.add(rootRegistry.toStored(path));
-            } on FormatException {
-              // 坏路径文本：同上。
-            }
-          }
-        }
-      }
-    } catch (_) {
-      // 见上：只清主视频，不抛。
-    }
-  }
-  return List<StoredPath>.unmodifiable(out);
-}
+/// 播放列表各集的 `path` 与 `videoPath` 同语义，都是库里的 [StoredPath]（缓存表的键形态）。
+/// 只收可读的集：读不出路径的集（[UnreadablePathElement]）不指向任何文件、也不可能是缓存表的
+/// 键，类型上就进不了这份清单；整份坏掉的播放列表在读出时已读成 null
+/// （[StoredPlaylistConverter]），只清主视频。删书事务绝不能因为一条脏缓存键而整个回滚。
+List<StoredPath> videoBookFilePaths(VideoBookRow row) =>
+    List<StoredPath>.unmodifiable(<StoredPath>{
+      ?row.videoPath,
+      for (final StoredPlaylistEntry e
+          in row.playlistJson ?? const <StoredPlaylistEntry>[])
+        if (e.path case final StoredPath path) path,
+    });
 
 /// 批量删除类 `IN (...)` 每块的绑定变量数。低于旧 SQLite（Android 老系统库）
 /// 999 的上限并给同条语句里其余谓词留余量，与 sidecar ledger 清理同一口径。

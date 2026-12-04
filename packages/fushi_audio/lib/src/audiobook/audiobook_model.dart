@@ -17,7 +17,15 @@ class Audiobook {
   String? audioRoot;
 
   /// 手动选择的音频文件路径列表。files 模式下非 null，folder 模式下为 null。
+  ///
+  /// 这是 [storedAudioPaths] 在本机的视图（读出时由根注册表解析，下标不变，本机解析
+  /// 不了的元素是空串）；新建的书由调用方填刚落盘的本机路径。改已有书的音频列走仓库的
+  /// 专门入口，**不得**把这份视图写回库。
   List<String>? audioPaths;
+
+  /// 库里登记的音频路径（`audio_paths_json` 的原值）；读出的书才有，新建的书为 null。
+  /// 认「同一组音频」（关提示、比对暂存）比它，不比本机视图。
+  List<StoredPathElement>? storedAudioPaths;
 
   List<String>? get audioPathsInCueOrder {
     final List<String>? paths = audioPaths;

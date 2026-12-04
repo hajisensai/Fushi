@@ -36,6 +36,7 @@ import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 import '../helpers/video_progress_seed.dart';
 import '../helpers/video_progress_fields.dart';
+import '../helpers/stored_playlist_fixture.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -1143,13 +1144,10 @@ void main() {
           title: 'Series',
           videoPath: rootRegistry.toStored(ep0.path),
           // 第 2 集在 host 本机也只是个地址：闸门只认 DB 行，不认媒体字节。
-          playlistJson: Value<String?>(
-            jsonEncode(<Map<String, Object?>>[
-              <String, Object?>{'title': 'E1', 'path': ep0.path},
-              <String, Object?>{
-                'title': 'E2',
-                'path': 'https://example.com/e2.m3u8',
-              },
+          playlistJson: Value<List<StoredPlaylistEntry>?>(
+            storedPlaylist(<({String title, String path})>[
+              (title: 'E1', path: ep0.path),
+              (title: 'E2', path: 'https://example.com/e2.m3u8'),
             ]),
           ),
         ),

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
@@ -235,17 +234,12 @@ List<CollectionGroupRow<T>> groupCollectionItems<T>({
     0,
     episodeCount - 1,
   );
-  try {
-    final dynamic decoded = jsonDecode(row.playlistJson!);
-    if (decoded is! List) return null;
-    final PlaylistEntry entry = PlaylistEntry.fromJson(
-      decoded[episodeIndex] as Map<String, dynamic>,
-    );
-    if (entry.path.isEmpty) return null;
-    return (filePath: entry.path, startMs: startMs, endMs: endMs);
-  } catch (_) {
-    return null;
-  }
+  // 那一集读不出或在本机解析不了（宿主没有该根 / 来源）：没有可截的文件。
+  final String? path = rootRegistry.tryResolveElement(
+    row.playlistJson![episodeIndex].path,
+  );
+  if (path == null || path.isEmpty) return null;
+  return (filePath: path, startMs: startMs, endMs: endMs);
 }
 
 /// 用「跳回原文」所需的最小信息重建一条 [MediaItem]。

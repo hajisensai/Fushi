@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -166,7 +165,9 @@ void main() {
       AudiobooksCompanion.insert(
         bookKey: 'book',
         audioRoot: Value(rootRegistry.toStored(audio.path)),
-        audioPathsJson: Value(jsonEncode(<String>[track.path])),
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(<String>[track.path]),
+        ),
         alignmentFormat: 'srt',
         alignmentPath: rootRegistry.toStored(alignment.path),
       ),
@@ -176,7 +177,9 @@ void main() {
         uid: 'srt-book',
         title: 'Book',
         audioRoot: Value(rootRegistry.toStored(audio.path)),
-        audioPathsJson: Value(jsonEncode(<String>[track.path])),
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(<String>[track.path]),
+        ),
         srtPath: rootRegistry.toStored(alignment.path),
         importedAt: 1,
         bookKey: const Value('book'),

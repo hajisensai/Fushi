@@ -991,7 +991,9 @@ void main() {
         bookKey: book.bookKey,
         alignmentFormat: 'srt',
         alignmentPath: rootRegistry.toStored('alignment.srt'),
-        audioPathsJson: Value(jsonEncode(<String>[audio.path])),
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(<String>[audio.path]),
+        ),
       ),
     );
 

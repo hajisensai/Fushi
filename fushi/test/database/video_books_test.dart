@@ -251,7 +251,10 @@ void main() {
           'video/1',
           rootRegistry.toStored('/abs/cover.jpg'),
         );
-        await db.updateVideoBookSubtitleSource('video/1', 'embedded:0');
+        await db.updateVideoBookSubtitleSource(
+          'video/1',
+          const StoredSubtitleEmbedded('0'),
+        );
         db.notifyVideoLibraryChanged();
         await pumpEventQueue();
         expect(emissions, 0, reason: '非进度列的写入不改签名');

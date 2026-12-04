@@ -23,6 +23,7 @@ import '../support/app_host_test_assembly.dart';
 
 import '../helpers/video_progress_seed.dart';
 import '../helpers/video_progress_fields.dart';
+import '../helpers/stored_playlist_fixture.dart';
 
 /// iPad 经互联看电脑上的视频，与「下载到本机再看」的三处差异（反馈 _sZllpFQWm）：
 ///
@@ -459,7 +460,9 @@ void main() {
           bookUid: 'video/ep01',
           title: 'Ep01',
           videoPath: rootRegistry.toStored(video.path),
-          subtitleSource: Value<String?>(downloaded.path),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(downloaded.path),
+          ),
         ),
       );
 
@@ -505,7 +508,9 @@ void main() {
           bookUid: 'video/ep02',
           title: 'Ep02',
           videoPath: rootRegistry.toStored(video.path),
-          subtitleSource: Value<String?>(downloaded.path),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(downloaded.path),
+          ),
         ),
       );
       expect(
@@ -527,7 +532,9 @@ void main() {
           bookUid: 'video/ep03',
           title: 'Ep03',
           videoPath: rootRegistry.toStored(video.path),
-          subtitleSource: const Value<String?>('embedded:0'),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull('embedded:0'),
+          ),
         ),
       );
       expect(await svc.resolveVideoSubtitle('video/ep03'), isNull);
@@ -543,11 +550,13 @@ void main() {
           bookUid: 'video/playlist',
           title: 'Playlist',
           videoPath: rootRegistry.toStored(video.path),
-          subtitleSource: Value<String?>(downloaded.path),
-          playlistJson: Value<String?>(
-            jsonEncode(<Map<String, String>>[
-              <String, String>{'path': video.path, 'title': 'a'},
-              <String, String>{'path': other.path, 'title': 'b'},
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(downloaded.path),
+          ),
+          playlistJson: Value<List<StoredPlaylistEntry>?>(
+            storedPlaylist(<({String title, String path})>[
+              (title: 'a', path: video.path),
+              (title: 'b', path: other.path),
             ]),
           ),
         ),

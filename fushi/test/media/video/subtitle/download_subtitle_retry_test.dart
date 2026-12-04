@@ -107,15 +107,18 @@ void main() {
           bookUid: 'video/$name',
           title: name,
           videoPath: rootRegistry.toStored(libraryVideoPath ?? video.path),
-          subtitleSource: Value<String?>(bookSubtitleSource),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(bookSubtitleSource),
+          ),
         ),
       );
     }
     return subtitleId;
   }
 
-  Future<String?> bookSource(String name) async =>
-      (await db.getVideoBookByBookUid('video/$name'))!.subtitleSource;
+  Future<String?> bookSource(String name) async => localSubtitleSourceText(
+    (await db.getVideoBookByBookUid('video/$name'))!.subtitleSource,
+  );
 
   Future<VideoDownloadJobSubtitleRow> row(String name) async =>
       (await db.getVideoDownloadJobSubtitles('job-$name')).single;
@@ -195,19 +198,36 @@ void main() {
     expect(await bookSource('file'), handPicked, reason: '用户选的外挂文件');
   });
 
-  test('subtitleSourceBlocksBackfill：空不挡，off: / 路径挡，内嵌轨按开关', () {
+  test('subtitleSourceBlocksBackfill：空不挡，off: / 文件挡，内嵌轨按开关', () {
     expect(subtitleSourceBlocksBackfill(null), isFalse);
-    expect(subtitleSourceBlocksBackfill('  '), isFalse);
-    expect(subtitleSourceBlocksBackfill('off:'), isTrue);
-    expect(
-      subtitleSourceBlocksBackfill('off:', embeddedSelectionBlocks: false),
-      isTrue,
-    );
-    expect(subtitleSourceBlocksBackfill(r'D:\v\a.ja.srt'), isTrue);
-    expect(subtitleSourceBlocksBackfill('embedded:0'), isTrue);
+    expect(subtitleSourceBlocksBackfill(StoredSubtitleSource.off), isTrue);
     expect(
       subtitleSourceBlocksBackfill(
-        'embedded:0',
+        StoredSubtitleSource.off,
+        embeddedSelectionBlocks: false,
+      ),
+      isTrue,
+    );
+    expect(
+      subtitleSourceBlocksBackfill(
+        StoredSubtitleSource.file(StoredPath.external(r'D:\v\a.ja.srt')),
+      ),
+      isTrue,
+    );
+    // 本机解析不了的字幕文件同样是用户的选择，挡住补字幕。
+    expect(
+      subtitleSourceBlocksBackfill(
+        StoredSubtitleSource.file(StoredPath.inSource(999, 'a.ja.srt')),
+      ),
+      isTrue,
+    );
+    expect(
+      subtitleSourceBlocksBackfill(StoredSubtitleSource.embedded(0)),
+      isTrue,
+    );
+    expect(
+      subtitleSourceBlocksBackfill(
+        StoredSubtitleSource.embedded(0),
         embeddedSelectionBlocks: false,
       ),
       isFalse,

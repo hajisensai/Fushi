@@ -12,8 +12,6 @@
 /// - 同 bookKey 二次调用幂等：行数不增、uid 不变。
 library;
 
-import 'dart:convert';
-
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
@@ -71,7 +69,7 @@ void main() {
         '/abs/persist/$bookKey/aligned.srt',
         reason: 'srtPath 必须等于 audiobook.alignmentPath（同批落盘文件）',
       );
-      expect((jsonDecode(row.audioPathsJson!) as List).cast<String>(), <String>[
+      expect(rootRegistry.localPathsOrEmpty(row.audioPathsJson!), <String>[
         '/abs/persist/$bookKey/disc1.mp3',
         '/abs/persist/$bookKey/disc2.mp3',
       ]);

@@ -1,7 +1,6 @@
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show QueryRow, Value, Variable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -61,8 +60,8 @@ void main() {
         uid: 'srtbook_1',
         title: 'Audio Book',
         audioRoot: Value(rootRegistry.toStored(p.join(srcAudio, 'u1'))),
-        audioPathsJson: Value(
-          jsonEncode(<String>[
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(<String>[
             p.join(srcAudio, 'u1', '01.mp3'),
             p.join(srcAudio, 'u1', '02.mp3'),
           ]),
@@ -128,7 +127,7 @@ void main() {
           rootRegistry.resolveNullable(row.coverPath),
           p.join(dstAudio, 'u1', 'cover.jpg'),
         );
-        expect(jsonDecode(row.audioPathsJson!), <String>[
+        expect(rootRegistry.localPathsOrEmpty(row.audioPathsJson!), <String>[
           p.join(dstAudio, 'u1', '01.mp3'),
           p.join(dstAudio, 'u1', '02.mp3'),
         ]);
@@ -138,7 +137,9 @@ void main() {
           isTrue,
         );
         expect(
-          File(jsonDecode(row.audioPathsJson!)[0] as String).existsSync(),
+          File(
+            rootRegistry.localPathsOrEmpty(row.audioPathsJson!)[0],
+          ).existsSync(),
           isTrue,
         );
       } finally {
@@ -175,7 +176,7 @@ void main() {
         rootRegistry.resolveNullable(row.coverPath),
         p.join(dstAudio, 'u1', 'cover.jpg'),
       );
-      expect(jsonDecode(row.audioPathsJson!), <String>[
+      expect(rootRegistry.localPathsOrEmpty(row.audioPathsJson!), <String>[
         p.join(dstAudio, 'u1', '01.mp3'),
         p.join(dstAudio, 'u1', '02.mp3'),
       ]);
@@ -205,7 +206,20 @@ void main() {
     try {
       final SrtBookRow? row = await dstDb.getSrtBookByUid('srtbook_1');
       expect(row, isNotNull, reason: '坏 JSON 不得让整次导入失败');
-      expect(row!.audioPathsJson, '{not json at all', reason: '坏值原样保留');
+      expect(row!.audioPathsJson, isNull, reason: '整值解不开：模型读成「没有」');
+      expect(
+        await dstDb
+            .customSelect(
+              'SELECT audio_paths_json AS v FROM srt_books WHERE uid = ?',
+              variables: <Variable<Object>>[
+                const Variable<String>('srtbook_1'),
+              ],
+            )
+            .map((QueryRow r) => r.read<String>('v'))
+            .getSingle(),
+        '{not json at all',
+        reason: '坏值原样保留',
+      );
       expect(
         rootRegistry.resolveNullable(row.srtPath),
         p.join(dstAudio, 'u1', 'sub.srt'),

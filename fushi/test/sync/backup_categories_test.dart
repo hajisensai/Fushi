@@ -15,6 +15,7 @@ import 'sync_settings_schema_source_corpus.dart';
 import '../helpers/app_prefs_host_context.dart';
 import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
+import '../helpers/stored_playlist_fixture.dart';
 
 /// TODO-106/TODO-249: the export dialog lets the user pick which sidecar trees
 /// travel in the backup. [BackupService.createBackup]'s [categories] param
@@ -100,12 +101,9 @@ void main() {
         bookUid: 'video/film',
         title: 'Film',
         videoPath: rootRegistry.toStored(p.join(videos, 'Film.mp4')),
-        playlistJson: Value(
-          jsonEncode(<Map<String, Object?>>[
-            <String, Object?>{
-              'title': 'Episode 1',
-              'path': p.join(videos, 'Episode1.mkv'),
-            },
+        playlistJson: Value<List<StoredPlaylistEntry>?>(
+          storedPlaylist(<({String title, String path})>[
+            (title: 'Episode 1', path: p.join(videos, 'Episode1.mkv')),
           ]),
         ),
       ),
@@ -396,10 +394,9 @@ void main() {
           File(rootRegistry.localPathOrEmpty(row.videoPath)).readAsStringSync(),
           'MP4',
         );
-        final List<dynamic> playlist =
-            jsonDecode(row.playlistJson!) as List<dynamic>;
-        final String episodePath =
-            (playlist.single as Map<String, dynamic>)['path'] as String;
+        final String episodePath = rootRegistry.localPathOrEmpty(
+          row.playlistJson!.single.path,
+        );
         expect(episodePath, startsWith(dstVideos));
         expect(File(episodePath).readAsStringSync(), 'EP1');
       } finally {

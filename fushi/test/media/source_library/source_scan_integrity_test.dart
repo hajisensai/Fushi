@@ -255,7 +255,9 @@ void main() {
           coverPath: Value<StoredPath?>(
             rootRegistry.toStoredNullable(oldCover),
           ),
-          subtitleSource: Value<String?>(oldSub),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(oldSub),
+          ),
         ),
       );
       await db.upsertVideoSubtitleTextOverride(
@@ -271,10 +273,21 @@ void main() {
       // 另一行播放列表也收着这一集：各集 path 跟着换，各集进度原样。
       final String otherEp = p.join(tmp.path, 'elsewhere', 'ep09.mkv');
       _video(otherEp, fill: 9);
-      final String playlist = jsonEncode(<Map<String, Object?>>[
-        <String, Object?>{'title': 'ep09', 'path': otherEp, 'positionMs': 1},
-        <String, Object?>{'title': 'ep10', 'path': oldFile, 'positionMs': 2},
-      ]);
+      // 库里的原文带 v182 遗留的逐集 positionMs：换路径时条目别的字段原样。
+      final List<StoredPlaylistEntry> playlist = StoredPlaylistConverter.decode(
+        jsonEncode(<Map<String, Object?>>[
+          <String, Object?>{
+            'title': 'ep09',
+            'path': rootRegistry.toStored(otherEp).encode(),
+            'positionMs': 1,
+          },
+          <String, Object?>{
+            'title': 'ep10',
+            'path': rootRegistry.toStored(oldFile).encode(),
+            'positionMs': 2,
+          },
+        ]),
+      );
       await db
           .into(db.videoBooks)
           .insert(
@@ -282,7 +295,7 @@ void main() {
               bookUid: 'playlist/mix',
               title: 'mix',
               videoPath: rootRegistry.toStored(otherEp),
-              playlistJson: Value<String?>(playlist),
+              playlistJson: Value<List<StoredPlaylistEntry>?>(playlist),
             ),
           );
 
@@ -310,12 +323,18 @@ void main() {
         rootRegistry.resolveNullable(row.coverPath),
         p.join(newDir, 'ep10-poster.jpg'),
       );
-      expect(row.subtitleSource, p.join(newDir, 'ep10.srt'));
-      final List<Object?> entries =
-          jsonDecode(rows['playlist/mix']!.playlistJson!) as List<Object?>;
-      expect((entries[1]! as Map<String, Object?>)['path'], newFile);
-      expect((entries[1]! as Map<String, Object?>)['positionMs'], 2);
-      expect((entries[0]! as Map<String, Object?>)['path'], otherEp);
+      expect(
+        localSubtitleSourceText(row.subtitleSource),
+        p.join(newDir, 'ep10.srt'),
+      );
+      final List<StoredPlaylistEntry> entries =
+          rows['playlist/mix']!.playlistJson!;
+      expect(rootRegistry.tryResolveElement(entries[1].path), newFile);
+      expect(
+        StoredPlaylistConverter.encode(entries),
+        endsWith('"positionMs":2}]'),
+      );
+      expect(rootRegistry.tryResolveElement(entries[0].path), otherEp);
       expect(
         await db.getVideoSubtitleTextOverrides(
           videoKey: 'video/ep10',

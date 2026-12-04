@@ -79,7 +79,7 @@ CREATE TABLE media_items (
     expect(online.position, 42);
     expect(online.duration, 100);
     final Map<String, dynamic> snap =
-        jsonDecode(online.snapshotJson) as Map<String, dynamic>;
+        jsonDecode(online.snapshotJson.encode()) as Map<String, dynamic>;
     expect(snap['title'], '在线漫画');
     expect(snap['imageUrl'], 'https://ex.com/c.jpg');
     expect(snap['author'], '作者');
@@ -89,7 +89,7 @@ CREATE TABLE media_items (
       (r) => r.mediaSource == 'hibiki',
     );
     final Map<String, dynamic> bookSnap =
-        jsonDecode(book.snapshotJson) as Map<String, dynamic>;
+        jsonDecode(book.snapshotJson.encode()) as Map<String, dynamic>;
     expect(
       bookSnap.containsKey('imageUrl'),
       isFalse,

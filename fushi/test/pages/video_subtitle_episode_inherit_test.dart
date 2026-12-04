@@ -134,8 +134,10 @@ void main() {
             bookUid: Value<String>(uid),
             title: Value<String>(uid),
             videoPath: Value<StoredPath?>(rootRegistry.toStored(video(uid))),
-            subtitleSource: Value<String?>(
-              uid == 'ep1' ? ep1Subtitle : ep2Subtitle,
+            subtitleSource: Value<StoredSubtitleSource?>(
+              storedSubtitleSourceOrNull(
+                uid == 'ep1' ? ep1Subtitle : ep2Subtitle,
+              ),
             ),
           ),
         );
@@ -187,7 +189,9 @@ void main() {
   Future<String?> ep2RowSubtitle(WidgetTester tester) async {
     String? source;
     await tester.runAsync(() async {
-      source = (await db.getVideoBookByBookUid('ep2'))?.subtitleSource;
+      source = localSubtitleSourceText(
+        (await db.getVideoBookByBookUid('ep2'))?.subtitleSource,
+      );
     });
     return source;
   }

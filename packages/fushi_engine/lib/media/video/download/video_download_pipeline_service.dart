@@ -5271,7 +5271,6 @@ class VideoDownloadPipelineService {
             (VideoDownloadJobFileRow file) => PlaylistEntry(
               title: _episodeTitle(job.title, file),
               path: rootRegistry.localPathOrEmpty(file.finalAbsolutePath!),
-              positionMs: 0,
             ),
           )
           .toList();
@@ -5391,7 +5390,7 @@ class VideoDownloadPipelineService {
           subtitle.finalPath != null) {
         await _videoRepository.updateSubtitleSource(
           uid,
-          rootRegistry.tryResolveNullable(subtitle.finalPath),
+          StoredSubtitleSource.file(subtitle.finalPath!),
         );
       }
     }
@@ -5528,7 +5527,6 @@ class VideoDownloadPipelineService {
                 storedPathNamingText(row.finalAbsolutePath!),
               ),
               path: rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
-              positionMs: 0,
             ),
         ],
         sourceId: source?.id,

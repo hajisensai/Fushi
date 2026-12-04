@@ -345,37 +345,48 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
     final _Valued<double>? speed = plain((d) => d.speed);
     final _Valued<String>? orientation = plain((d) => d.orientation);
     final _Valued<int>? danmaku = plain((d) => d.danmaku);
+    final VideoPlaybackSettingsCompanion settings =
+        VideoPlaybackSettingsCompanion.insert(
+          videoUid: uid,
+          delayMs: Value<int?>(delay?.value),
+          delayAt: Value<int>(delay?.at ?? 0),
+          audioTrackId: Value<String?>(audio?.value),
+          audioTrackAt: Value<int>(audio?.at ?? 0),
+          secondarySubtitleAt: Value<int>(secondary?.at ?? 0),
+          secondaryDelayMs: Value<int?>(secondaryDelay?.value),
+          secondaryDelayAt: Value<int>(secondaryDelay?.at ?? 0),
+          volume: Value<double?>(volume?.value),
+          volumeAt: Value<int>(volume?.at ?? 0),
+          speed: Value<double?>(speed?.value),
+          speedAt: Value<int>(speed?.at ?? 0),
+          orientation: Value<String?>(orientation?.value),
+          orientationAt: Value<int>(orientation?.at ?? 0),
+          danmakuEpisodeId: Value<int?>(danmaku?.value),
+          danmakuEpisodeAt: Value<int>(danmaku?.at ?? 0),
+          updatedAt: latest(<int?>[
+            delay?.at,
+            audio?.at,
+            secondary?.at,
+            secondaryDelay?.at,
+            volume?.at,
+            speed?.at,
+            orientation?.at,
+            danmaku?.at,
+          ]),
+        );
+    // 副字幕是 v182 的本机文本形态（绝对路径 / `embedded:<n>` / `off:`）：按库内文本原样
+    // 落列（不经列转换器——转换器只收库内模型），紧随其后的 `d2/video_playback_settings`
+    // 段按清单形态把路径换成逻辑路径（本段排在 d2 前就是为此，见 segments.dart）。
     await db
         .into(db.videoPlaybackSettings)
         .insert(
-          VideoPlaybackSettingsCompanion.insert(
-            videoUid: uid,
-            delayMs: Value<int?>(delay?.value),
-            delayAt: Value<int>(delay?.at ?? 0),
-            audioTrackId: Value<String?>(audio?.value),
-            audioTrackAt: Value<int>(audio?.at ?? 0),
-            secondarySubtitle: Value<String?>(secondary?.value),
-            secondarySubtitleAt: Value<int>(secondary?.at ?? 0),
-            secondaryDelayMs: Value<int?>(secondaryDelay?.value),
-            secondaryDelayAt: Value<int>(secondaryDelay?.at ?? 0),
-            volume: Value<double?>(volume?.value),
-            volumeAt: Value<int>(volume?.at ?? 0),
-            speed: Value<double?>(speed?.value),
-            speedAt: Value<int>(speed?.at ?? 0),
-            orientation: Value<String?>(orientation?.value),
-            orientationAt: Value<int>(orientation?.at ?? 0),
-            danmakuEpisodeId: Value<int?>(danmaku?.value),
-            danmakuEpisodeAt: Value<int>(danmaku?.at ?? 0),
-            updatedAt: latest(<int?>[
-              delay?.at,
-              audio?.at,
-              secondary?.at,
-              secondaryDelay?.at,
-              volume?.at,
-              speed?.at,
-              orientation?.at,
-              danmaku?.at,
-            ]),
+          RawValuesInsertable<VideoPlaybackSettingsRow>(
+            <String, Expression<Object>>{
+              ...settings.toColumns(false),
+              db.videoPlaybackSettings.secondarySubtitle.name: Variable<String>(
+                secondary?.value,
+              ),
+            },
           ),
           mode: InsertMode.insertOrReplace,
         );

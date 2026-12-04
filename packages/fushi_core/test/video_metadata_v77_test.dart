@@ -828,6 +828,64 @@ void main() {
       expect(await db.customSelect('PRAGMA foreign_key_check').get(), isEmpty);
     });
 
+    test('播放列表里有读不出的集也删得掉：好集的规格缓存照常清，坏集不进清单', () async {
+      final FushiDatabase db = _freshDatabase();
+      addTearDown(db.close);
+      await db
+          .into(db.videoBooks)
+          .insert(
+            VideoBooksCompanion.insert(
+              bookUid: 'pl',
+              title: 'pl',
+              videoPath: StoredPath.external('D:/Videos/main.mkv'),
+            ),
+          );
+      // 第 2 集的路径是空串、第 3 集不是对象：读成 UnreadablePathElement（坏一集不坏整列）。
+      await db.customStatement(
+        'UPDATE video_books SET playlist_json = ? WHERE book_uid = ?',
+        <Object?>[
+          '[{"title":"1","path":"fushi-ext:D:/Videos/a.mkv"},'
+              '{"title":"2","path":""},"junk"]',
+          'pl',
+        ],
+      );
+      for (final String name in <String>['main', 'a', 'other']) {
+        await db.upsertVideoFileSpec(
+          VideoFileSpecsCompanion.insert(
+            filePath: StoredPath.external('D:/Videos/$name.mkv'),
+            fileSizeBytes: 1,
+            fileModifiedAt: 1,
+            probedAt: 1,
+            probeVersion: 1,
+          ),
+        );
+      }
+      final VideoBookRow row = (await db.getVideoBookByBookUid('pl'))!;
+      expect(row.playlistJson, hasLength(3));
+      expect(videoBookFilePaths(row), <StoredPath>[
+        StoredPath.external('D:/Videos/main.mkv'),
+        StoredPath.external('D:/Videos/a.mkv'),
+      ], reason: '读不出的集不指向任何文件，类型上就进不了按值删除的清单');
+
+      final List<VideoBookRow> deleted = await db.deleteVideoBooks(<String>[
+        'pl',
+      ]);
+
+      expect(deleted.map((VideoBookRow r) => r.bookUid), <String>['pl']);
+      expect(await db.getVideoBookByBookUid('pl'), isNull);
+      for (final String name in <String>['main', 'a']) {
+        expect(
+          await db.videoFileSpec(StoredPath.external('D:/Videos/$name.mkv')),
+          isNull,
+          reason: name,
+        );
+      }
+      expect(
+        await db.videoFileSpec(StoredPath.external('D:/Videos/other.mkv')),
+        isNotNull,
+      );
+    });
+
     test('deleteVideoBooks chunks past the SQLite variable limit', () async {
       final FushiDatabase db = _freshDatabase();
       addTearDown(db.close);

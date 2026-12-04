@@ -614,10 +614,17 @@ void main() {
     expect(stopButton, findsNothing);
     expect(downloadButton(), findsOneWidget);
     expect(
-      (await repo.getByBookUid('video/show-01'))!.subtitleSource,
+      localSubtitleSourceText(
+        (await repo.getByBookUid('video/show-01'))!.subtitleSource,
+      ),
       isNotNull,
     );
-    expect((await repo.getByBookUid('video/show-02'))!.subtitleSource, isNull);
+    expect(
+      localSubtitleSourceText(
+        (await repo.getByBookUid('video/show-02'))!.subtitleSource,
+      ),
+      isNull,
+    );
   });
 
   testWidgets('BUG-4799 批量途中在输入框回车不重搜：在跑的行状态与来源不被清掉', (
@@ -1796,15 +1803,29 @@ void main() {
 
       expect(downloadedFiles, <String>['Show - 01.ja.srt', 'Show - 02.ja.srt']);
       expect(
-        (await repo.getByBookUid(s1e1.bookUid))!.subtitleSource,
+        localSubtitleSourceText(
+          (await repo.getByBookUid(s1e1.bookUid))!.subtitleSource,
+        ),
         isNotNull,
       );
       expect(
-        (await repo.getByBookUid(s1e2.bookUid))!.subtitleSource,
+        localSubtitleSourceText(
+          (await repo.getByBookUid(s1e2.bookUid))!.subtitleSource,
+        ),
         isNotNull,
       );
-      expect((await repo.getByBookUid(s2e1.bookUid))!.subtitleSource, isNull);
-      expect((await repo.getByBookUid(s2e2.bookUid))!.subtitleSource, isNull);
+      expect(
+        localSubtitleSourceText(
+          (await repo.getByBookUid(s2e1.bookUid))!.subtitleSource,
+        ),
+        isNull,
+      );
+      expect(
+        localSubtitleSourceText(
+          (await repo.getByBookUid(s2e2.bookUid))!.subtitleSource,
+        ),
+        isNull,
+      );
 
       downloadedFiles.clear();
       await tester.tap(
@@ -1825,9 +1846,9 @@ void main() {
         'Show S02E01.ja.srt',
         'Show S02E02.ja.srt',
       ]);
-      final String s2e1Sub = (await repo.getByBookUid(
-        s2e1.bookUid,
-      ))!.subtitleSource!;
+      final String s2e1Sub = localSubtitleFileOf(
+        (await repo.getByBookUid(s2e1.bookUid))!.subtitleSource,
+      )!;
       expect(s2e1Sub, contains('Show S02E01.ja.srt'));
       expect(File(s2e1Sub).readAsStringSync(), contains('Show S02E01.ja.srt'));
 
@@ -1974,7 +1995,12 @@ void main() {
         reason: '回退拿回的第一季条目季号未知，合集跨季时不当成第二季的来源',
       );
       for (final VideoBookRow m in members) {
-        expect((await repo.getByBookUid(m.bookUid))!.subtitleSource, isNull);
+        expect(
+          localSubtitleSourceText(
+            (await repo.getByBookUid(m.bookUid))!.subtitleSource,
+          ),
+          isNull,
+        );
       }
       expect(jimakuDownloads, isEmpty);
 
@@ -2004,19 +2030,27 @@ void main() {
         'Show - 02.ja.srt',
       });
       expect(
-        (await repo.getByBookUid(members[0].bookUid))!.subtitleSource,
+        localSubtitleSourceText(
+          (await repo.getByBookUid(members[0].bookUid))!.subtitleSource,
+        ),
         isNotNull,
       );
       expect(
-        (await repo.getByBookUid(members[1].bookUid))!.subtitleSource,
+        localSubtitleSourceText(
+          (await repo.getByBookUid(members[1].bookUid))!.subtitleSource,
+        ),
         isNotNull,
       );
       expect(
-        (await repo.getByBookUid(members[2].bookUid))!.subtitleSource,
+        localSubtitleSourceText(
+          (await repo.getByBookUid(members[2].bookUid))!.subtitleSource,
+        ),
         isNull,
       );
       expect(
-        (await repo.getByBookUid(members[3].bookUid))!.subtitleSource,
+        localSubtitleSourceText(
+          (await repo.getByBookUid(members[3].bookUid))!.subtitleSource,
+        ),
         isNull,
       );
     });
@@ -2146,7 +2180,12 @@ void main() {
         reason: '第一季条目的字幕不能成为第二季的来源',
       );
       for (final VideoBookRow m in members) {
-        expect((await repo.getByBookUid(m.bookUid))!.subtitleSource, isNull);
+        expect(
+          localSubtitleSourceText(
+            (await repo.getByBookUid(m.bookUid))!.subtitleSource,
+          ),
+          isNull,
+        );
       }
       expect(jimakuDownloads, isEmpty);
       expect(
@@ -2415,11 +2454,15 @@ void main() {
           'Re Zero S04E02.ja.srt',
         ], reason: '文件名带 S04 的正确候选不能被推断出的第 1 季滤掉');
         expect(
-          (await repo.getByBookUid(e1.bookUid))!.subtitleSource,
+          localSubtitleSourceText(
+            (await repo.getByBookUid(e1.bookUid))!.subtitleSource,
+          ),
           isNotNull,
         );
         expect(
-          (await repo.getByBookUid(e2.bookUid))!.subtitleSource,
+          localSubtitleSourceText(
+            (await repo.getByBookUid(e2.bookUid))!.subtitleSource,
+          ),
           isNotNull,
         );
       },

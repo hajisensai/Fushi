@@ -386,11 +386,11 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// 时另有沿用规则，按集下标下发会把它错配到别的集上——这类行维持原来只看 sidecar。
   /// 值来自 host 自己的 DB（不接受外部路径），扩展名再过一道字幕白名单。
   Future<String?> _persistedExternalSubtitlePath(VideoBookRow row) async {
-    final String? persisted = row.subtitleSource;
+    final String? persisted = localSubtitleFileOf(row.subtitleSource);
     if (persisted == null || !isImportedExternalSubtitlePath(persisted)) {
       return null;
     }
-    if (_parsePlaylistEntries(row.playlistJson).length > 1) return null;
+    if (playlistEpisodeCount(row.playlistJson) > 1) return null;
     if (isNetworkOnlyVideoPath(persisted)) return null;
     return _existingFilePathAsync(persisted);
   }
@@ -399,30 +399,13 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// （≤1 集）返回空列表 = 单视频语义（向后兼容）。**只取 index+title**，host 端
   /// 文件 path 留在 host（client 用 episodeIndex 反查），绝不进 [RemoteVideoEpisode]。
   List<RemoteVideoEpisode> _episodesFromRow(VideoBookRow row) {
-    final List<PlaylistEntry> entries = _parsePlaylistEntries(row.playlistJson);
+    final List<StoredPlaylistEntry> entries =
+        row.playlistJson ?? const <StoredPlaylistEntry>[];
     if (entries.length <= 1) return const <RemoteVideoEpisode>[];
     return <RemoteVideoEpisode>[
       for (int i = 0; i < entries.length; i++)
         RemoteVideoEpisode(index: HostEpisodeIndex(i), title: entries[i].title),
     ];
-  }
-
-  /// 纯解析 `playlistJson` 为 [PlaylistEntry] 列表（坏 JSON 返回空）。下标与
-  /// [videoBookEpisodePath]（按集反查文件）一致。
-  List<PlaylistEntry> _parsePlaylistEntries(String? playlistJson) {
-    if (playlistJson == null || playlistJson.isEmpty) {
-      return const <PlaylistEntry>[];
-    }
-    try {
-      final dynamic decoded = jsonDecode(playlistJson);
-      if (decoded is! List) return const <PlaylistEntry>[];
-      return <PlaylistEntry>[
-        for (final dynamic e in decoded)
-          if (e is Map) PlaylistEntry.fromJson(e.cast<String, dynamic>()),
-      ];
-    } catch (_) {
-      return const <PlaylistEntry>[];
-    }
   }
 
   /// 按 (bookUid=[id], [episodeIndex]) 从 host DB 反查该集真实视频文件路径（TODO-885）。
@@ -918,7 +901,12 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         merged.secondarySubtitleAt != held.secondarySubtitleAt) {
       await playback.stampSecondarySubtitle(
         id,
-        merged.secondarySubtitleSource,
+        switch (merged.secondarySubtitleSource) {
+          final String source when source.isNotEmpty => storedSubtitleSourceOf(
+            source,
+          ),
+          _ => null,
+        },
         atMs: merged.secondarySubtitleAt,
       );
     }
@@ -1261,12 +1249,18 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
       if (row == null) throw StateError('unknown video: $id');
       final Map<String, String?> cleared = <String, String?>{};
+      final List<String> clearedUnresolvable = <String>[];
       final Set<String> toBackUp = <String>{};
       if (which.clearsPrimary) {
-        cleared['primary'] = row.subtitleSource;
+        _recordClearedSource(
+          'primary',
+          row.subtitleSource,
+          cleared: cleared,
+          unresolvable: clearedUnresolvable,
+        );
         final String? own = _ownSidecarPath(
           rootRegistry.localPathOrEmpty(row.videoPath),
-          row.subtitleSource,
+          localSubtitleFileOf(row.subtitleSource),
         );
         if (own != null) toBackUp.add(own);
       }
@@ -1274,11 +1268,18 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         _db,
       );
       if (which.clearsSecondary) {
-        final String? secondary = (await playback.row(id))?.secondarySubtitle;
-        cleared['secondary'] = secondary;
+        final StoredSubtitleSource? secondary = (await playback.row(
+          id,
+        ))?.secondarySubtitle;
+        _recordClearedSource(
+          'secondary',
+          secondary,
+          cleared: cleared,
+          unresolvable: clearedUnresolvable,
+        );
         final String? own = _ownSidecarPath(
           rootRegistry.localPathOrEmpty(row.videoPath),
-          secondary,
+          localSubtitleFileOf(secondary),
         );
         if (own != null) toBackUp.add(own);
       }
@@ -1312,7 +1313,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
                 bookUid: Value(id),
                 title: Value(row.title),
                 videoPath: Value(row.videoPath),
-                subtitleSource: const Value<String?>(null),
+                subtitleSource: const Value<StoredSubtitleSource?>(null),
                 subtitleFormat: const Value<String?>(null),
               ),
             );
@@ -1331,6 +1332,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       }
       result = VideoSubtitleClearResult(
         clearedSources: cleared,
+        clearedUnresolvableSources: clearedUnresolvable,
         backedUpFiles: backedUp,
         remainingSidecars:
             isNetworkOnlyVideoPath(
@@ -1511,7 +1513,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         bookUid: Value(id),
         title: Value(row.title),
         videoPath: Value(row.videoPath),
-        subtitleSource: Value<String?>(preferred),
+        subtitleSource: Value<StoredSubtitleSource?>(
+          StoredSubtitleSource.file(rootRegistry.toStored(preferred)),
+        ),
         subtitleFormat: Value<String?>(ext),
         embeddedSubtitleTrack: const Value<int?>(null),
       ),
@@ -1595,6 +1599,23 @@ Future<List<String>?> _listDirFileNamesAsync(String dir) async {
     return names;
   } on FileSystemException {
     return null;
+  }
+}
+
+/// 把清掉的字幕来源 [source] 记进清字幕结果：本机文本形态进 [cleared]（null = 本来就空）；
+/// 本机解析不了的字幕文件只把 [key] 记进 [unresolvable]——它确实被清掉了，不能报成
+/// 「本来就空」，也不把库内的逻辑路径文本当本机路径发出去。
+void _recordClearedSource(
+  String key,
+  StoredSubtitleSource? source, {
+  required Map<String, String?> cleared,
+  required List<String> unresolvable,
+}) {
+  final String? local = localSubtitleSourceText(source);
+  if (source != null && local == null) {
+    unresolvable.add(key);
+  } else {
+    cleared[key] = local;
   }
 }
 

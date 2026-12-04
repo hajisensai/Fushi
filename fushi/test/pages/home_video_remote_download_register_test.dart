@@ -298,7 +298,7 @@ void main() {
     final VideoBookRow? row = await repo.getByBookUid('remote-clip');
     expect(row, isNotNull);
     expect(row!.subtitleFormat, 'srt');
-    expect(row.subtitleSource, isNotNull);
+    expect(localSubtitleSourceText(row.subtitleSource), isNotNull);
     final List<dynamic> cues = await repo.loadCues('remote-clip');
     expect(cues, isNotEmpty);
   });

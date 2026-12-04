@@ -377,8 +377,8 @@ Future<List<StorageBookRef>> loadStorageBookRefs(FushiDatabase db) async {
     if (ab.bookKey.isEmpty) continue;
     (audioPathsByBookKey[ab.bookKey] ??= <String>[]).addAll(
       AudiobookStorage.recordedAudioPaths(
-        audioRoot: rootRegistry.tryResolveNullable(ab.audioRoot),
-        audioPathsJson: ab.audioPathsJson,
+        audioRoot: ab.audioRoot,
+        audioPaths: ab.audioPathsJson,
       ),
     );
   }
@@ -401,8 +401,8 @@ Future<List<StorageBookRef>> loadStorageBookRefs(FushiDatabase db) async {
     );
     (audioPathsByBookKey[srt.bookKey] ??= <String>[]).addAll(
       AudiobookStorage.recordedAudioPaths(
-        audioRoot: rootRegistry.tryResolveNullable(srt.audioRoot),
-        audioPathsJson: srt.audioPathsJson,
+        audioRoot: srt.audioRoot,
+        audioPaths: srt.audioPathsJson,
       ),
     );
   }
@@ -426,8 +426,8 @@ Future<List<StorageBookRef>> loadStorageBookRefs(FushiDatabase db) async {
         extractDir: '',
         ledgerOwners: _srtBookOwners(srt),
         audioPaths: AudiobookStorage.recordedAudioPaths(
-          audioRoot: rootRegistry.tryResolveNullable(srt.audioRoot),
-          audioPathsJson: srt.audioPathsJson,
+          audioRoot: srt.audioRoot,
+          audioPaths: srt.audioPathsJson,
         ),
         standaloneSubtitleBook: true,
       ),

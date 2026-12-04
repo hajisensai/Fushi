@@ -80,12 +80,14 @@ void main() {
           bookUid: const Value('video/rehy'),
           title: const Value('Rehy'),
           videoPath: Value(rootRegistry.toStored('/v.mkv')),
-          subtitleSource: Value(assFile.path),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(assFile.path),
+          ),
         ),
       );
       await repo.saveSubtitleSelection(
         bookUid: 'video/rehy',
-        subtitleSource: assFile.path,
+        subtitleSource: storedSubtitleSourceOf(assFile.path),
         cues: parsed,
       );
       final List<AudioCue> fromDb = await repo.loadCues('video/rehy');

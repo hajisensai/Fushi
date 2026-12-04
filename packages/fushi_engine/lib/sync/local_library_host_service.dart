@@ -42,7 +42,8 @@ import 'package:fushi_engine/media/media_pref_keys.dart';
 import 'package:fushi_engine/privacy/media_lock.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
-import 'package:fushi_engine/media/video/m3u8_playlist.dart' show PlaylistEntry;
+import 'package:fushi_engine/media/video/m3u8_playlist.dart'
+    show playlistEpisodeCount;
 import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkOnlyVideoPath, isStrmPath, lacksLocalMediaFile;
 import 'package:fushi_engine/media/video/dandanplay_file_key.dart'

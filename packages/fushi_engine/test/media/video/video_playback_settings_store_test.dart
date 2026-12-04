@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show QueryRow;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/series_playback_prefs.dart';
@@ -23,7 +24,11 @@ void main() {
   test('带戳四字段：值与戳同行写；null + 戳 = 显式清除', () async {
     expect(await store.stampDelay('v', -1500, atMs: 100), 100);
     await store.stampAudioTrack('v', '3', atMs: 200);
-    await store.stampSecondarySubtitle('v', 'embedded:2', atMs: 300);
+    await store.stampSecondarySubtitle(
+      'v',
+      StoredSubtitleSource.embedded(2),
+      atMs: 300,
+    );
     await store.stampSecondaryDelay('v', 250, atMs: 400);
     VideoPlaybackSyncState s = VideoPlaybackSettingsStore.stampedOf(
       await store.row('v'),
@@ -45,6 +50,47 @@ void main() {
 
     final int stamped = await store.stampDelay('w', 10);
     expect(stamped, greaterThan(0), reason: '缺省戳 = 现在');
+  });
+
+  test('读不出的副字幕文件是「有来源但本机给不出」：不带戳、不导出、写回原样', () async {
+    await store.stampSecondarySubtitle(
+      'v',
+      StoredSubtitleSource.embedded(1),
+      atMs: 300,
+    );
+    // 认得 fushi-root 前缀但根 id 不认识：本地文件那一态读不出合法路径。
+    const String bad = 'fushi-root://no-such-root/a.srt';
+    await db.customStatement(
+      'UPDATE video_playback_settings SET secondary_subtitle = ? '
+      "WHERE video_uid = 'v'",
+      <Object?>[bad],
+    );
+    final VideoPlaybackSettingsRow? row = await store.row('v');
+    expect(
+      row?.secondarySubtitle,
+      const StoredSubtitleFile(UnreadablePathElement(bad)),
+      reason: '坏值不读成 null（null 只表示无偏好）',
+    );
+    final VideoPlaybackSyncState s = VideoPlaybackSettingsStore.stampedOf(row);
+    expect(s.secondarySubtitleSource, isNull);
+    expect(s.secondarySubtitleAt, 0, reason: '「null + 戳」会被对端当成显式清除');
+    expect(
+      (await db.readStateSyncEntries()).where(
+        (StateSyncEntry e) => e.field == 'secondary_subtitle',
+      ),
+      isEmpty,
+      reason: '同步导出不发本机给不出文本的来源',
+    );
+
+    // 经模型改别的字段写回：坏值原样留在库里。
+    await store.stampSecondaryDelay('v', 120, atMs: 400);
+    final QueryRow raw = await db
+        .customSelect(
+          'SELECT secondary_subtitle FROM video_playback_settings '
+          "WHERE video_uid = 'v'",
+        )
+        .getSingle();
+    expect(raw.read<String>('secondary_subtitle'), bad);
   });
 
   test('没有行时的同步状态是全空无戳', () async {

@@ -31,7 +31,9 @@ Future<void> _seedEverything(FushiDatabase db) async {
       delayAt: Value<int>(101),
       audioTrackId: Value<String?>('2'),
       audioTrackAt: Value<int>(102),
-      secondarySubtitle: Value<String?>('embedded:3'),
+      secondarySubtitle: Value<StoredSubtitleSource?>(
+        StoredSubtitleEmbedded('3'),
+      ),
       secondarySubtitleAt: Value<int>(103),
       secondaryDelayMs: Value<int?>(-40),
       secondaryDelayAt: Value<int>(104),

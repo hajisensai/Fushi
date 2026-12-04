@@ -54,24 +54,34 @@ void f(String local) {
         const String src = '''
 import 'package:drift/drift.dart';
 import 'package:fushi_core/src/storage/stored_path.dart';
+import 'package:fushi_core/src/storage/stored_path_values.dart';
 
 void f(
   TypedResult r,
   GeneratedColumnWithTypeConverter<StoredPath?, String> dir,
   GeneratedColumn<String> title,
-  GeneratedColumnWithTypeConverter<String, String> playlistJson,
+  GeneratedColumnWithTypeConverter<List<StoredPlaylistEntry>?, String>
+      playlistJson,
+  GeneratedColumnWithTypeConverter<List<StoredPath>?, String> audioPaths,
+  GeneratedColumnWithTypeConverter<StoredSubtitleSource?, String> subtitle,
+  GeneratedColumnWithTypeConverter<List<int>?, String> notPaths,
 ) {
   r.read(dir);
   r.readWithConverter(dir);
   r.read(title);
   r.read(playlistJson);
   playlistJson.equals('[]');
+  audioPaths.equals('[]');
+  subtitle.equals('off:');
+  notPaths.equals('[]');
 }
 ''';
         await t.assertDiagnostics(src, <ExpectedDiagnostic>[
           t.lintAt(src, 'read(dir)', length: 4),
           t.lintAt(src, 'read(playlistJson)', length: 4),
           t.lintAt(src, 'equals'),
+          t.lintAt(src, 'equals', occurrence: 1),
+          t.lintAt(src, 'equals', occurrence: 2),
         ]);
       },
       'byValue_andOtherColumns_clean': (StoredPathCompareByValueTest t) async {
@@ -135,7 +145,8 @@ class StoredPathCompareByValueTest extends FushiRuleTest {
   void setUp() {
     rule = StoredPathCompareByValue();
     newPackage('fushi_core')
-        .addFile('lib/src/storage/stored_path.dart', _storedPath);
+      ..addFile('lib/src/storage/stored_path.dart', _storedPath)
+      ..addFile('lib/src/storage/stored_path_values.dart', _storedPathValues);
     newPackage('drift').addFile('lib/drift.dart', _drift);
     super.setUp();
   }
@@ -143,6 +154,12 @@ class StoredPathCompareByValueTest extends FushiRuleTest {
 
 const String _storedPath = '''
 sealed class StoredPath {}
+''';
+
+const String _storedPathValues = '''
+sealed class StoredSubtitleSource {}
+
+final class StoredPlaylistEntry {}
 ''';
 
 const String _drift = '''

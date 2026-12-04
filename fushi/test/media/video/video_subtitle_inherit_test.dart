@@ -21,7 +21,7 @@ VideoBookRow _row(
   bookUid: uid,
   title: uid,
   videoPath: rootRegistry.toStored(videoPath ?? '/media/Show/$uid.mkv'),
-  subtitleSource: subtitleSource,
+  subtitleSource: storedSubtitleSourceOrNull(subtitleSource),
   lastPlayedAt: lastPlayedAt,
   lastPositionMs: 0,
   currentEpisode: 0,
@@ -73,7 +73,7 @@ void main() {
             _row('ep4', subtitleSource: 'embedded:0', lastPlayedAt: 200),
           ], currentBookUid: 'ep2');
       expect(choice, isNotNull);
-      expect(choice!.subtitleSource, 'embedded:2');
+      expect(localSubtitleSourceText(choice!.subtitleSource), 'embedded:2');
       expect(choice.videoPath, '/media/Show/ep3.mkv');
     });
 
@@ -86,29 +86,33 @@ void main() {
             _row('ep4', subtitleSource: '', lastPlayedAt: 700),
             _row('ep5', subtitleSource: '/media/Show/ep5.ja.srt'),
           ], currentBookUid: 'ep2');
-      expect(choice?.subtitleSource, 'embedded:1');
+      expect(localSubtitleSourceText(choice?.subtitleSource), 'embedded:1');
     });
 
     test('关闭哨兵也是一次选择', () {
       expect(
-        pickLatestSiblingSubtitleChoice(<VideoBookRow>[
-          _row('ep1', subtitleSource: 'embedded:1', lastPlayedAt: 100),
-          _row(
-            'ep3',
-            subtitleSource: SubtitleSource.offSentinel,
-            lastPlayedAt: 200,
-          ),
-        ], currentBookUid: 'ep2')?.subtitleSource,
+        localSubtitleSourceText(
+          pickLatestSiblingSubtitleChoice(<VideoBookRow>[
+            _row('ep1', subtitleSource: 'embedded:1', lastPlayedAt: 100),
+            _row(
+              'ep3',
+              subtitleSource: SubtitleSource.offSentinel,
+              lastPlayedAt: 200,
+            ),
+          ], currentBookUid: 'ep2')?.subtitleSource,
+        ),
         SubtitleSource.offSentinel,
       );
     });
 
     test('同一时刻取合集顺序靠前的一集', () {
       expect(
-        pickLatestSiblingSubtitleChoice(<VideoBookRow>[
-          _row('ep1', subtitleSource: 'embedded:1', lastPlayedAt: 100),
-          _row('ep3', subtitleSource: 'embedded:3', lastPlayedAt: 100),
-        ], currentBookUid: 'ep2')?.subtitleSource,
+        localSubtitleSourceText(
+          pickLatestSiblingSubtitleChoice(<VideoBookRow>[
+            _row('ep1', subtitleSource: 'embedded:1', lastPlayedAt: 100),
+            _row('ep3', subtitleSource: 'embedded:3', lastPlayedAt: 100),
+          ], currentBookUid: 'ep2')?.subtitleSource,
+        ),
         'embedded:1',
       );
     });
@@ -136,7 +140,7 @@ void main() {
       expect(
         inheritedSubtitleIntent((
           videoPath: '/media/Show/ep1.mkv',
-          subtitleSource: SubtitleSource.offSentinel,
+          subtitleSource: storedSubtitleSourceOf(SubtitleSource.offSentinel),
         )),
         isA<InheritSubtitleOff>(),
       );
@@ -145,7 +149,7 @@ void main() {
     test('embedded:<n> → 记下兄弟集视频与序号（只用来读描述）', () {
       final InheritedSubtitleIntent? intent = inheritedSubtitleIntent((
         videoPath: '/media/Show/ep1.mkv',
-        subtitleSource: 'embedded:2',
+        subtitleSource: storedSubtitleSourceOf('embedded:2'),
       ));
       expect(intent, isA<InheritEmbeddedSubtitle>());
       intent as InheritEmbeddedSubtitle;
@@ -163,7 +167,7 @@ void main() {
         expect(
           inheritedSubtitleIntent((
             videoPath: '/media/Show/ep1.mkv',
-            subtitleSource: bad,
+            subtitleSource: storedSubtitleSourceOf(bad),
           )),
           isNull,
           reason: bad,
@@ -174,7 +178,9 @@ void main() {
     test('同目录同名 sidecar → 去掉视频主名后的后缀（主名里带点也切得对）', () {
       final InheritedSubtitleIntent? intent = inheritedSubtitleIntent((
         videoPath: '/media/Show/[Grp] Show.S01E01.1080p.mkv',
-        subtitleSource: '/media/Show/[Grp] Show.S01E01.1080p.JA.srt',
+        subtitleSource: storedSubtitleSourceOf(
+          '/media/Show/[Grp] Show.S01E01.1080p.JA.srt',
+        ),
       ));
       expect(intent, isA<InheritSidecarSubtitle>());
       expect((intent! as InheritSidecarSubtitle).suffix, '.ja.srt');
@@ -184,9 +190,10 @@ void main() {
       expect(
         inheritedSubtitleIntent((
           videoPath: '/media/Anime/Re Zero/S04E01.mkv',
-          subtitleSource:
-              '/home/u/Documents/app/video_subtitles/'
-              '(Hi10)_Re_Zero_-_01_(BD_720p).ja-en.ass',
+          subtitleSource: storedSubtitleSourceOf(
+            '/home/u/Documents/app/video_subtitles/'
+            '(Hi10)_Re_Zero_-_01_(BD_720p).ja-en.ass',
+          ),
         )),
         isNull,
       );
@@ -201,7 +208,7 @@ void main() {
         expect(
           inheritedSubtitleIntent((
             videoPath: '/media/Show/ep1.mkv',
-            subtitleSource: path,
+            subtitleSource: storedSubtitleSourceOf(path),
           )),
           isNull,
           reason: path,

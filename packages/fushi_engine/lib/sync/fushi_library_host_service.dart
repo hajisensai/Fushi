@@ -526,12 +526,20 @@ enum VideoSubtitleClearScope {
 class VideoSubtitleClearResult {
   const VideoSubtitleClearResult({
     required this.clearedSources,
+    this.clearedUnresolvableSources = const <String>[],
     required this.backedUpFiles,
     required this.remainingSidecars,
   });
 
-  /// 被清掉的 DB 字幕源：`primary` / `secondary` → 清之前的值（null = 本来就空）。
+  /// 被清掉的 DB 字幕源：`primary` / `secondary` → 清之前的值（本机文本形态：`off:`、
+  /// `embedded:<n>` 或本机路径；null = 本来就空）。清之前是本宿主解析不了的字幕文件时
+  /// 该 key 不在这里，在 [clearedUnresolvableSources] 里。
   final Map<String, String?> clearedSources;
+
+  /// 被清掉、但清之前的值是本宿主解析不了的字幕文件（宿主没有它所在的根 / 来源）的
+  /// `primary` / `secondary`：确实清掉了，只是给不出本机路径——只报 key，库内的逻辑路径
+  /// 文本不出 wire。
+  final List<String> clearedUnresolvableSources;
 
   /// 被挪走的 sidecar：原路径 → 改名后的备份路径（`<原名>.fushi-bak`）。
   final Map<String, String> backedUpFiles;
@@ -542,6 +550,8 @@ class VideoSubtitleClearResult {
 
   Map<String, Object?> toJson() => <String, Object?>{
     'clearedSources': clearedSources,
+    if (clearedUnresolvableSources.isNotEmpty)
+      'clearedUnresolvableSources': clearedUnresolvableSources,
     'backedUpFiles': backedUpFiles,
     'remainingSidecars': remainingSidecars,
   };

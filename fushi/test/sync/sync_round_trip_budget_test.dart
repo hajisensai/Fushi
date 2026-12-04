@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -498,7 +497,9 @@ void main() {
           audioRoot: Value<StoredPath?>(
             rootRegistry.toStoredNullable(audioRoot.path),
           ),
-          audioPathsJson: Value<String>(jsonEncode(<String>[track.path])),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
           alignmentFormat: 'srt',
           alignmentPath: rootRegistry.toStored(align.path),
         ),
@@ -510,7 +511,9 @@ void main() {
           audioRoot: Value<StoredPath?>(
             rootRegistry.toStoredNullable(audioRoot.path),
           ),
-          audioPathsJson: Value<String>(jsonEncode(<String>[track.path])),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
           srtPath: rootRegistry.toStored(align.path),
           importedAt: 1,
           bookKey: Value<String>(key),

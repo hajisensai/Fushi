@@ -504,7 +504,9 @@ class SyncAssetPackageService {
         AudiobooksCompanion.insert(
           bookKey: bookKey,
           audioRoot: Value(rootRegistry.toStored(targetDir.path)),
-          audioPathsJson: Value(jsonEncode(playableAudioPaths)),
+          audioPathsJson: Value<List<StoredPathElement>?>(
+            rootRegistry.toStoredAll(playableAudioPaths),
+          ),
           alignmentFormat: _stringValue(audiobook, 'alignmentFormat'),
           alignmentPath: rootRegistry.toStored(alignmentPath),
           healthKindRaw: Value(_nullableString(audiobook, 'healthKindRaw')),
@@ -537,7 +539,9 @@ class SyncAssetPackageService {
           title: _stringValue(srtBook, 'title'),
           author: Value(_nullableString(srtBook, 'author')),
           audioRoot: Value(rootRegistry.toStored(targetDir.path)),
-          audioPathsJson: Value(jsonEncode(playableAudioPaths)),
+          audioPathsJson: Value<List<StoredPathElement>?>(
+            rootRegistry.toStoredAll(playableAudioPaths),
+          ),
           srtPath: rootRegistry.toStored(srtPath),
           coverPath: Value(rootRegistry.toStoredNullable(coverPath)),
           importedAt: _intValue(srtBook, 'importedAt'),
@@ -691,7 +695,9 @@ class SyncAssetPackageService {
             title: title,
             author: Value(author),
             audioRoot: Value(rootRegistry.toStored(targetDir.path)),
-            audioPathsJson: Value(jsonEncode(playableAudioPaths)),
+            audioPathsJson: Value<List<StoredPathElement>?>(
+              rootRegistry.toStoredAll(playableAudioPaths),
+            ),
             srtPath: rootRegistry.toStored(srtPath),
             coverPath: Value(rootRegistry.toStoredNullable(coverPath)),
             importedAt: _intValue(srtBook, 'importedAt'),
@@ -1004,11 +1010,8 @@ class SyncAssetPackageService {
         AudiobookSubtitleRefreshFailure.notLocal,
       );
     }
-    final List<String>? localAudioPaths = localRegistration.audioPaths;
     await _checkSubtitleAudioCount(
-      localAudioPathsJson: localAudioPaths == null
-          ? null
-          : jsonEncode(localAudioPaths),
+      localAudioPathsJson: localRegistration.storedAudioPaths,
       localAudioRoot: localRegistration.audioRoot,
       remoteCount: _stringList(audiobook, 'audioPaths').length,
     );
@@ -1085,7 +1088,7 @@ class SyncAssetPackageService {
   }
 
   Future<void> _checkSubtitleAudioCount({
-    required String? localAudioPathsJson,
+    required List<StoredPathElement>? localAudioPathsJson,
     required String? localAudioRoot,
     required int remoteCount,
   }) async {
@@ -1362,16 +1365,19 @@ class _EffectiveAudio {
 ///
 /// 排序必须与播放端一致：cue 的 `audioFileIndex` 是位置索引，两端顺序不同就整本错位。
 Future<List<String>> resolvePlayableAudiobookAudioPaths(
-  String? audioPathsJson,
+  List<StoredPathElement>? audioPathsJson,
   String? audioRoot,
 ) async => (await _resolveEffectiveAudio(audioPathsJson, audioRoot)).paths;
 
 /// [resolvePlayableAudiobookAudioPaths] 的完整结果（多带 folder 模式解析失败的目录）。
 Future<_EffectiveAudio> _resolveEffectiveAudio(
-  String? audioPathsJson,
+  List<StoredPathElement>? audioPathsJson,
   String? audioRoot,
 ) async {
-  final List<String> declared = _decodeStringList(audioPathsJson);
+  // 下标不变（cue 的 `audioFileIndex` 按它排）：本机解析不了的登记路径是空串，按缺失文件算。
+  final List<String> declared = rootRegistry.localPathsOrEmpty(
+    audioPathsJson ?? const <StoredPathElement>[],
+  );
   if (declared.isNotEmpty) return _EffectiveAudio(declared, null);
   if (audioRoot == null || audioRoot.isEmpty) {
     return const _EffectiveAudio.empty();
@@ -1487,7 +1493,7 @@ List<String> _stringListFrom(Object? raw) {
 /// 导出打包、host 清单的音频能力位、client sweep 的「本端到底有没有这本的音频」
 /// 都必须用同一份解析，否则三处各自推导必然漂开（BUG-2551）。
 Future<List<String>> resolveAudiobookAudioFiles({
-  required String? audioPathsJson,
+  required List<StoredPathElement>? audioPathsJson,
   required String? audioRoot,
 }) async => (await _resolveEffectiveAudio(audioPathsJson, audioRoot)).paths;
 
@@ -1497,7 +1503,7 @@ Future<List<String>> resolveAudiobookAudioFiles({
 /// 导入后原文件被移走的断链行，在 DB 里都长得像一本正常的有声书。同步的存在性
 /// 判据必须问磁盘，不能只问表。
 Future<bool> audiobookAudioIsIntact({
-  required String? audioPathsJson,
+  required List<StoredPathElement>? audioPathsJson,
   required String? audioRoot,
 }) async {
   final List<String> paths = await resolveAudiobookAudioFiles(
@@ -1509,13 +1515,6 @@ Future<bool> audiobookAudioIsIntact({
     if (!await File(path).exists()) return false;
   }
   return true;
-}
-
-List<String> _decodeStringList(String? json) {
-  if (json == null || json.isEmpty) return const <String>[];
-  final Object? decoded = jsonDecode(json);
-  if (decoded is! List) return const <String>[];
-  return decoded.map((Object? value) => value.toString()).toList();
 }
 
 Map<String, Object?> _mapValue(Map<String, Object?> map, String key) {

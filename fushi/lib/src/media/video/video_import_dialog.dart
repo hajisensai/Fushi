@@ -670,7 +670,11 @@ class _VideoImportDialogState extends State<VideoImportDialog>
                 bookUid: Value(bookUid),
                 title: Value(p.basenameWithoutExtension(videoPath)),
                 videoPath: Value(rootRegistry.toStored(videoPath)),
-                subtitleSource: Value(subtitlePath),
+                subtitleSource: Value<StoredSubtitleSource?>(
+                  StoredSubtitleSource.file(
+                    rootRegistry.toStored(subtitlePath),
+                  ),
+                ),
                 subtitleFormat: Value(format!),
                 coverPath: Value<StoredPath?>(
                   rootRegistry.toStoredNullable(coverPath),
@@ -686,7 +690,7 @@ class _VideoImportDialogState extends State<VideoImportDialog>
                 bookUid: Value(bookUid),
                 title: Value(p.basenameWithoutExtension(videoPath)),
                 videoPath: Value(rootRegistry.toStored(videoPath)),
-                subtitleSource: const Value<String?>(null),
+                subtitleSource: const Value<StoredSubtitleSource?>(null),
                 subtitleFormat: const Value<String?>(null),
                 embeddedSubtitleTrack: const Value<int?>(0),
                 coverPath: Value<StoredPath?>(

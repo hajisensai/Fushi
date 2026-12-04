@@ -5346,13 +5346,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
     // 记录持久化的字幕源（菜单高亮当前项用）+ 音轨偏好（换集复用）+ 音画延迟
     // （跨重启保留）+ 播放倍速（per-book 偏好，速度记忆）。
-    _currentSubtitleSource = row.subtitleSource;
+    // 播放器的选择状态是本机文本形态；本机解析不了的字幕文件 = 没有可加载的字幕。
+    _currentSubtitleSource = localSubtitleSourceText(row.subtitleSource);
     // 副字幕源 / 音轨 / 两条调轴是逐条播放设置（`video_playback_settings`，v183 F5b）。
     final VideoPlaybackSettingsRow? playbackRow = await _playbackSettings.row(
       row.bookUid,
     );
     if (!mounted) return;
-    _currentSecondarySubtitleSource = playbackRow?.secondarySubtitle;
+    _currentSecondarySubtitleSource = localSubtitleSourceText(
+      playbackRow?.secondarySubtitle,
+    );
     _currentAudioTrackId = playbackRow?.audioTrackId;
     // 下面按持久化值重设 _delayMs：先作废「对齐产物 → 调轴归零」的旧结论与在途检查，
     // 由 _applyLoad 按本次实际选中的字幕档重算（否则在途检查可能在系列级调轴赋值
@@ -6339,7 +6342,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ) async {
     final VideoPlaybackSettingsRow? local = await _playbackSettings.row(uid);
     return (local?.secondarySubtitleAt ?? 0) > info.secondarySubtitleUpdatedAtMs
-        ? local!.secondarySubtitle
+        ? localSubtitleSourceText(local!.secondarySubtitle)
         : info.secondarySubtitleSource;
   }
 
@@ -6620,20 +6623,20 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         '';
     if (!session.isCurrent) return;
     _resolvedSubtitleLanguageTag = languageTag;
-    final bool subtitleExplicitlyOff = SubtitleSource.isOff(row.subtitleSource);
+    final bool subtitleExplicitlyOff = row.subtitleSource is StoredSubtitleOff;
     // BUG-5464：本行自己没有选择（null / 空；`off:` 是自己的选择）时，兄弟集最近一次的
     // 选择翻译成在本集上的意图。只用于本次加载、不写回本行——用户在本集真正选了才写。
-    final String? ownSubtitleChoice = row.subtitleSource;
+    // 本机解析不了的字幕文件也是本行自己的选择：不拿兄弟集的选择替它。
+    final StoredSubtitleSource? ownSubtitleChoice = row.subtitleSource;
     final SiblingSubtitleChoice? siblingChoice = _siblingSubtitleChoice;
     final InheritedSubtitleIntent? inheritedSubtitle =
-        (ownSubtitleChoice == null || ownSubtitleChoice.isEmpty) &&
-            siblingChoice != null
+        ownSubtitleChoice == null && siblingChoice != null
         ? inheritedSubtitleIntent(siblingChoice)
         : null;
     // 库里存逻辑路径（第 3 批 D2）：容器 / 数据根换位置后按本次登记的根解析，不在读时倒推。
     final ({String videoPath, String? subtitleSource}) paths = (
       videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
-      subtitleSource: row.subtitleSource,
+      subtitleSource: localSubtitleSourceText(row.subtitleSource),
     );
     // video-20：DB 缓存 cue（整表读）改惰性——字幕显式关闭时读了就丢、外挂档重解析
     // 成功时被覆盖，只在真要用它（回退 / 内嵌轨判定 / 兜底链入口）时才读。
@@ -6909,9 +6912,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final String bookUid = _activeBookUid;
     final VideoPlayerController? controller = _controller;
     final bool disc = controller?.isBlurayNavigationSession == true;
-    final String? savedPrimary = disc ? _bookRow?.subtitleSource : null;
+    final String? savedPrimary = disc
+        ? localSubtitleSourceText(_bookRow?.subtitleSource)
+        : null;
     final String? savedSecondary = disc
-        ? (await _playbackSettings.row(bookUid))?.secondarySubtitle
+        ? localSubtitleSourceText(
+            (await _playbackSettings.row(bookUid))?.secondarySubtitle,
+          )
         : null;
     final List<SubtitleSource> sources =
         controller?.isBlurayNavigationSession == true

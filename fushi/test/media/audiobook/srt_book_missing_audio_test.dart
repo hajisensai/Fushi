@@ -19,6 +19,8 @@ void main() {
   late SrtBookMissingAudio missing;
 
   const List<String> brokenPaths = <String>['/gone/a.mp3', '/gone/b.mp3'];
+  // 库内形态与仓库写入同一个换算（写入边界）。
+  List<StoredPath> storedBroken() => rootRegistry.toStoredAll(brokenPaths);
 
   SrtBook book({required String uid, String bookKey = 'BK'}) => SrtBook()
     ..uid = uid
@@ -66,7 +68,11 @@ void main() {
     await repo.save(b);
     await missing.dismiss(b);
     expect(missing.showsWarning(b), isFalse);
-    b.audioPaths = <String>['/elsewhere/c.mp3'];
+    b
+      ..audioPaths = <String>['/elsewhere/c.mp3']
+      ..storedAudioPaths = rootRegistry.toStoredAll(<String>[
+        '/elsewhere/c.mp3',
+      ]);
     expect(missing.showsWarning(b), isTrue);
   });
 
@@ -83,7 +89,7 @@ void main() {
       expect(converted.audioPaths, isNull);
       expect(missing.hasMissingAudio(converted), isFalse);
       expect(missing.showsWarning(converted), isFalse);
-      expect(missing.detachedAudioPaths(converted), brokenPaths);
+      expect(missing.detachedAudioPaths(converted), storedBroken());
       expect(
         await AudiobookSessionLauncher(db).resolve('K3'),
         isNull,
@@ -103,7 +109,9 @@ void main() {
     await repo.save(b);
     await missing.convertToSubtitleOnly(b);
     final SrtBook converted = await reload('srtbook_4');
-    converted.audioPaths = <String>['/new/a.mp3'];
+    converted
+      ..audioPaths = <String>['/new/a.mp3']
+      ..storedAudioPaths = rootRegistry.toStoredAll(<String>['/new/a.mp3']);
     expect(missing.detachedAudioPaths(converted), isNull);
   });
 
@@ -127,10 +135,10 @@ void main() {
     await repo.save(b);
     await missing.dismiss(b);
     SrtBook stored = await reload('srtbook_6');
-    expect(stored.audioMissingDismissedPaths, brokenPaths);
+    expect(stored.audioMissingDismissedPaths, storedBroken());
     await missing.convertToSubtitleOnly(stored);
     stored = await reload('srtbook_6');
-    expect(stored.detachedAudioPaths, brokenPaths);
+    expect(stored.detachedAudioPaths, storedBroken());
     expect(
       await db
           .customSelect(

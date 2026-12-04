@@ -59,7 +59,9 @@ void main() {
         videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
         importedAt: const Value<int>(1),
         sourceId: Value<int?>(sourceId),
-        subtitleSource: Value<String?>(subtitleSource),
+        subtitleSource: Value<StoredSubtitleSource?>(
+          storedSubtitleSourceOrNull(subtitleSource),
+        ),
       ),
     );
     await seedVideoProgress(
@@ -433,7 +435,9 @@ void main() {
         title: const Value<String>('drama3'),
         videoPath: Value<StoredPath?>(rootRegistry.toStored(a3)),
         importedAt: const Value<int>(1),
-        subtitleSource: Value<String?>(imported),
+        subtitleSource: Value<StoredSubtitleSource?>(
+          storedSubtitleSourceOrNull(imported),
+        ),
       ),
     );
     await video('v/4', a4);

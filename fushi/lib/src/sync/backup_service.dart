@@ -2903,8 +2903,9 @@ class BackupService {
 
   /// 一行视频引用的本地文件（主文件 + 播放列表各集），按库内形态给出：随包散文件以库内路径
   /// 文本为键（[BackupMeta.externalFiles]），与恢复侧改写的值逐字节相同。[videoPath] /
-  /// [playlistJson] 是库内原文（`playlist_json` 每项的 `path` 已是库内形态，按清单的形态
-  /// [kPlaylistJsonShape] 取出，不经根注册表）；解不开的播放列表当没有。
+  /// [playlistJson] 是库内原文，按列的类型化模型解码（[OptionalStoredPathConverter] /
+  /// [StoredPlaylistConverter]，不经根注册表）；解不开的播放列表当没有，读不出路径的单集
+  /// （[UnreadablePathElement]）不指向任何文件、跳过。
   static Iterable<StoredPath> _storedVideoPaths(
     String? videoPath,
     String? playlistJson,
@@ -2913,20 +2914,11 @@ class BackupService {
         ? null
         : const OptionalStoredPathConverter().fromSql(videoPath);
     if (main != null) yield main;
-    if (playlistJson == null || playlistJson.isEmpty) return;
-    final List<StoredPath> episodes = <StoredPath>[];
-    try {
-      kPlaylistJsonShape.rewrite(
-        playlistJson,
-        MappingStoredPathElements((StoredPath path) {
-          episodes.add(path);
-          return path;
-        }),
-      );
-    } on FormatException {
-      return;
+    for (final StoredPlaylistEntry entry
+        in const StoredPlaylistConverter().fromSql(playlistJson) ??
+            const <StoredPlaylistEntry>[]) {
+      if (entry.path case final StoredPath path) yield path;
     }
-    yield* episodes;
   }
 
   static String _videoArchiveRelativePath({

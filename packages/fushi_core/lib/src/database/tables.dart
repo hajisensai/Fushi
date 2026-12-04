@@ -1,8 +1,7 @@
 import 'package:drift/drift.dart';
 
-import '../storage/root_registry.dart';
 import '../storage/stored_path.dart';
-import '../storage/stored_path_shape.dart';
+import '../storage/stored_path_values.dart';
 
 // ── media_open_history（v80：取代 jidoujisho 血统的 media_items） ────
 /// 「最近打开流」：一行 = 一个媒体条目最近一次被打开的事实。旧 media_items 把
@@ -35,10 +34,11 @@ class MediaOpenHistory extends Table {
   IntColumn get position => integer().withDefault(const Constant(0))();
   IntColumn get duration => integer().withDefault(const Constant(0))();
 
-  /// 其余展示/重开载荷（MediaItem.toJson 去掉列化字段后的 JSON）。
+  /// 其余展示/重开载荷（MediaItem.toJson 去掉列化字段后的 JSON）。Dart 侧是
+  /// [MediaOpenSnapshot]：封面 `imageUrl` 是 [StoredPath]（本地封面的逻辑路径或远端地址）。
   TextColumn get snapshotJson => text()
       .withDefault(const Constant('{}'))
-      .map(const PathValueConverter(kMediaSnapshotJsonShape))();
+      .map(const MediaOpenSnapshotConverter())();
 
   @override
   Set<Column> get primaryKey => {mediaSource, mediaId};
@@ -88,7 +88,7 @@ class Audiobooks extends Table {
   TextColumn get audioRoot =>
       text().nullable().map(const StoredPathConverter())();
   TextColumn get audioPathsJson =>
-      text().nullable().map(const PathValueConverter(kPathListJsonShape))();
+      text().nullable().map(const StoredPathListConverter())();
   TextColumn get alignmentFormat => text()();
   TextColumn get alignmentPath =>
       text().map(const OptionalStoredPathConverter())();
@@ -132,7 +132,7 @@ class SrtBooks extends Table {
   TextColumn get audioRoot =>
       text().nullable().map(const StoredPathConverter())();
   TextColumn get audioPathsJson =>
-      text().nullable().map(const PathValueConverter(kPathListJsonShape))();
+      text().nullable().map(const StoredPathListConverter())();
   TextColumn get srtPath => text().map(const OptionalStoredPathConverter())();
   TextColumn get coverPath =>
       text().nullable().map(const StoredPathConverter())();
@@ -159,12 +159,12 @@ class SrtBooks extends Table {
   /// **这一组**路径关闭，路径换了重新提示（`SrtBookMissingAudio.isDismissed` 的语义），
   /// 所以存路径集而不是时刻（设计稿 §3.7 写的 `audio_missing_dismissed_at` 表达不了它）。
   TextColumn get audioMissingDismissedPathsJson =>
-      text().nullable().map(const PathValueConverter(kPathListJsonShape))();
+      text().nullable().map(const StoredPathListConverter())();
 
   /// v183（I1，吸收 `srt_book_detached_audio_paths_` 键族）：已解绑的音频路径列表
   /// （`StoredPath` 文本形态的 JSON 数组）。
   TextColumn get detachedAudioPathsJson =>
-      text().nullable().map(const PathValueConverter(kPathListJsonShape))();
+      text().nullable().map(const StoredPathListConverter())();
 }
 
 // ── reader_positions ────────────────────────────────────────────────
@@ -942,8 +942,9 @@ class VideoBooks extends Table {
   /// 而内嵌轨的 language 又常被打包者写错，所以必须留一个用户说了算的入口。
   TextColumn get language => text().nullable()();
 
+  /// 字幕来源四态（[StoredSubtitleSource]：关闭 / 内嵌轨 / 本地字幕文件；NULL = 无偏好）。
   TextColumn get subtitleSource =>
-      text().nullable().map(const PathValueConverter(kSubtitleSourceShape))();
+      text().nullable().map(const StoredSubtitleSourceConverter())();
   TextColumn get subtitleFormat => text().nullable()();
   IntColumn get embeddedSubtitleTrack => integer().nullable()();
   TextColumn get coverPath =>
@@ -961,9 +962,10 @@ class VideoBooks extends Table {
   /// importedAt 回填存量行；importedAt 为 null 的旧行仍为 null（时刻未知）。
   IntColumn get localAddedAt => integer().nullable()();
 
-  /// m3u8 多集播放列表 JSON：`[{title,path}]`（绝对路径）。单视频导入时为 null。
+  /// m3u8 多集播放列表 JSON：`[{title,path,positionMs}]`。Dart 侧是
+  /// [StoredPlaylistEntry] 列表（`path` 是 [StoredPath]）。单视频导入时为 null。
   TextColumn get playlistJson =>
-      text().nullable().map(const PathValueConverter(kPlaylistJsonShape))();
+      text().nullable().map(const StoredPlaylistConverter())();
 
   /// 当前播放到的集索引（对应 [playlistJson] 数组下标）；单视频恒 0。
   IntColumn get currentEpisode => integer().withDefault(const Constant(0))();

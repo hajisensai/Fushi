@@ -820,7 +820,10 @@ void main() {
           rootRegistry.resolveNullable(videos.single.videoPath),
           p.join(tmp.path, 'movie.mp4'),
         );
-        expect(videos.single.subtitleSource, p.join(tmp.path, 'movie.srt'));
+        expect(
+          localSubtitleSourceText(videos.single.subtitleSource),
+          p.join(tmp.path, 'movie.srt'),
+        );
         // Sidecar srt was parsed into cues.
         final List<AudioCueRow> cues = await db.getCuesForBook(
           videos.single.bookUid,

@@ -20,9 +20,10 @@ import '../ratchet.dart';
 /// 先经列转换器换成库内形态再比，传的是 `StoredPath`，类型上就排除了混用。
 ///
 /// 按接收者的静态类型认（drift 的 `GeneratedColumnWithTypeConverter`，且 Dart 类型是
-/// fushi_core 的 `StoredPath`），比较方法按解析出的元素认（声明在 drift 里），不按名字
-/// 字面量。编码 / JSON 路径列（`PathValueConverter`，Dart 类型是 `String`）同样按库内
-/// 文本存，`equals` / `read` 一样拿到的是逻辑路径文本，一并管。
+/// fushi_core 的路径值类型：`StoredPath`，或 `stored_path_values.dart` 里元素为
+/// `StoredPath` 的类型化模型——字幕来源、播放列表、打开快照，及它们的 `List`），比较
+/// 方法按解析出的元素认（声明在 drift 里），不按名字字面量。编码 / JSON 路径列同样按
+/// 库内文本存，`equals` / `read` 一样拿到的是逻辑路径文本，一并管。
 class StoredPathCompareByValue extends RatchetedRule {
   StoredPathCompareByValue()
     : super(StoredPathComparisons.ledger, description: '路径列按值比较');
@@ -55,8 +56,11 @@ class StoredPathCompareByValue extends RatchetedRule {
     'isNotIn': 'isNotInValues',
   };
 
-  static const String _storedPathLibrary =
-      'package:fushi_core/src/storage/stored_path.dart';
+  /// 路径值类型所在的库：`StoredPath` 本身与元素为 `StoredPath` 的类型化列模型。
+  static const Set<String> _pathValueLibraries = <String>{
+    'package:fushi_core/src/storage/stored_path.dart',
+    'package:fushi_core/src/storage/stored_path_values.dart',
+  };
 
   @override
   LintCode get violationCode => code;
@@ -71,9 +75,8 @@ class StoredPathCompareByValue extends RatchetedRule {
     return collector.sites;
   }
 
-  /// [type] 是不是路径列：Dart 类型为 `StoredPath` 的 drift 转换器列（含可空），或 Dart
-  /// 类型为 `String` 的转换器列（编码 / JSON 路径列，`PathValueConverter`——schema 里
-  /// String→String 的转换器只有它）。
+  /// [type] 是不是路径列：Dart 类型为路径值类型（`StoredPath` 或元素为 `StoredPath` 的
+  /// 类型化模型，含可空与 `List<…>`）的 drift 转换器列。
   static bool isStoredPathColumn(DartType? type) {
     if (type is! InterfaceType) return false;
     for (final InterfaceType t in <InterfaceType>[
@@ -84,16 +87,19 @@ class StoredPathCompareByValue extends RatchetedRule {
           !_isDrift(t.element.library.uri)) {
         continue;
       }
-      final DartType dartType = t.typeArguments.first;
-      return dartType is InterfaceType &&
-          ((dartType.element.name == 'StoredPath' &&
-                  dartType.element.library.uri.toString() ==
-                      _storedPathLibrary) ||
-              // Dart 侧是 String 的转换器列只有编码 / JSON 路径列
-              // （`PathValueConverter`：行值是本机形态，库里是逻辑路径文本）。
-              dartType.isDartCoreString);
+      return isPathValueType(t.typeArguments.first);
     }
     return false;
+  }
+
+  /// [type] 是不是路径值类型：`StoredPath`、`stored_path_values.dart` 的类型化列模型
+  /// （字幕来源、播放列表条目、打开快照），或元素为它们的 `List`（含可空）。
+  static bool isPathValueType(DartType? type) {
+    if (type is! InterfaceType) return false;
+    if (_pathValueLibraries.contains(type.element.library.uri.toString())) {
+      return true;
+    }
+    return type.isDartCoreList && isPathValueType(type.typeArguments.first);
   }
 
   static bool _isDrift(Uri uri) =>

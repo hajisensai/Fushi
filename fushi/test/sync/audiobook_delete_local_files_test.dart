@@ -8,7 +8,6 @@
 ///    阅读器换算不到这本有声书、身份行消失。
 library;
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -47,8 +46,8 @@ void main() {
       bookKey: bookKey,
       alignmentFormat: 'srt',
       alignmentPath: rootRegistry.toStored(p.join(tmp.path, 'align.srt')),
-      audioPathsJson: Value<String?>(
-        audioPaths == null ? null : jsonEncode(audioPaths),
+      audioPathsJson: Value<List<StoredPath>?>(
+        audioPaths == null ? null : rootRegistry.toStoredAll(audioPaths),
       ),
       audioRoot: Value<StoredPath?>(rootRegistry.toStoredNullable(audioRoot)),
     ),
@@ -205,7 +204,9 @@ void main() {
             srtPath: rootRegistry.toStored(p.join(tmp.path, '$bookKey.srt')),
             importedAt: 1,
             bookKey: Value<String>(bookKey),
-            audioPathsJson: const Value<String?>('["/a.mp3"]'),
+            audioPathsJson: Value<List<StoredPath>?>(<StoredPath>[
+              StoredPath.external('/a.mp3'),
+            ]),
             audioRoot: Value<StoredPath?>(
               rootRegistry.toStoredNullable(audioRoot),
             ),

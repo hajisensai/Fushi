@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -93,7 +92,9 @@ void main() {
       SrtBooksCompanion.insert(
         uid: _uid,
         title: 'Solo Cast',
-        audioPathsJson: Value(jsonEncode(<String>[localAudio.path])),
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(<String>[localAudio.path]),
+        ),
         srtPath: rootRegistry.toStored(localSrt.path),
         importedAt: 1,
       ),
@@ -114,7 +115,9 @@ void main() {
       SrtBooksCompanion.insert(
         uid: _uid,
         title: 'Solo Cast',
-        audioPathsJson: Value(jsonEncode(<String>[hostAudio.path])),
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(<String>[hostAudio.path]),
+        ),
         srtPath: rootRegistry.toStored(hostSrt.path),
         importedAt: 1,
       ),

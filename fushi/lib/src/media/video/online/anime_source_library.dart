@@ -237,8 +237,10 @@ class AnimeSourceLibrary {
         // 源没有默认字幕轨时保留行上原有的字幕（用户在线时挂的外挂字幕等），
         // 不拿 null 盖掉。
         subtitleSource: hasSubtitle
-            ? Value<String?>(subtitle.source)
-            : const Value<String?>.absent(),
+            ? Value<StoredSubtitleSource?>(
+                storedSubtitleSourceOf(subtitle.source!),
+              )
+            : const Value<StoredSubtitleSource?>.absent(),
         subtitleFormat: hasSubtitle
             ? Value<String?>(subtitle.format)
             : const Value<String?>.absent(),

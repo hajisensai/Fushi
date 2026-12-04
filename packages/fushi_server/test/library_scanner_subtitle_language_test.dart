@@ -47,9 +47,9 @@ void main() {
         ),
       ],
     );
-    final String? sub = (await VideoBookRepository(
-      db,
-    ).listAll()).single.subtitleSource;
+    final String? sub = localSubtitleSourceText(
+      (await VideoBookRepository(db).listAll()).single.subtitleSource,
+    );
     return sub == null ? null : p.basename(sub);
   }
 
