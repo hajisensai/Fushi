@@ -430,6 +430,13 @@
     "POST /api/admin/tts/manga-packages/import",
     "GET /api/admin/tts/manga-packages/tasks/:id",
     "POST /api/admin/tts/manga-packages/tasks/:id/cancel",
+    "GET /api/admin/tts/studio/voices",
+    "GET /api/admin/tts/studio/books/:key",
+    "GET /api/admin/tts/studio/books/:key/status",
+    "GET /api/admin/tts/studio/books/:key/unvoiced",
+    "POST /api/admin/tts/studio/books/:key/render",
+    "POST /api/admin/tts/studio/books/:key/render/cancel",
+    "POST /api/admin/tts/studio/books/:key/render/retry",
     "GET /api/admin/book/scrape",
     "GET /api/admin/book/scrape/:source/:id",
     "GET /api/admin/book/scrape/:source/:id/volumes",
@@ -18052,6 +18059,330 @@
         "required": [
           "key"
         ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.book": {
+      "describe": {
+        "id": "tts.studio.book",
+        "summary": "Audiobook studio overview of an EPUB book: chapters (section number, title, sentence and character counts), whether the book already has an audiobook, the voice and options a render uses when not given (the last run's choices), the online voices such a render would call, the number of unvoiced lines and the latest render job.",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/books/:key",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cancel": {
+      "describe": {
+        "id": "tts.studio.cancel",
+        "summary": "Cancel the queued / running render of a book. Chapters already encoded are kept for a later retry. Undo queues it again.",
+        "method": "POST",
+        "path": "/api/admin/tts/studio/books/:key/render/cancel",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.render": {
+      "describe": {
+        "id": "tts.studio.render",
+        "summary": "Queue a text-to-speech audiobook render of an EPUB book, like Start in the Audiobook studio (same checks). Online voices send every line to that provider (may be billed). When the job finishes, the book's existing audiobook (imported or generated) is replaced by this run's chapters; chapters left out have no audio. Refused while a job of the book is queued or running. Options not given keep the last run's choices. tts.studio.cancel stops it.",
+        "method": "POST",
+        "path": "/api/admin/tts/studio/books/:key/render",
+        "risk": "irreversible",
+        "longRunning": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "sections",
+            "type": "stringList",
+            "description": "Chapters to render: section numbers from tts.studio.book. Omit for every chapter."
+          },
+          {
+            "name": "voice",
+            "type": "string",
+            "description": "Default voice id (tts.studio.voices) for lines without a cast assignment. Omit for the default shown by tts.studio.book."
+          },
+          {
+            "name": "verify",
+            "type": "boolean",
+            "description": "Check the result with on-device speech recognition and flag lines that sound wrong (default on where supported)."
+          },
+          {
+            "name": "pause",
+            "type": "string",
+            "description": "Pause style between sentences / paragraphs / scenes.",
+            "enum": [
+              "none",
+              "standard",
+              "literary",
+              "brisk"
+            ]
+          },
+          {
+            "name": "loudness",
+            "type": "boolean",
+            "description": "Normalize loudness when encoding."
+          },
+          {
+            "name": "onlineConcurrency",
+            "type": "integer",
+            "description": "Online voices: parallel requests, 1, 2 or 4 (omit = the last run's choice, else the voice preset's own setting)."
+          },
+          {
+            "name": "sentenceGapMs",
+            "type": "integer",
+            "description": "Online voices: wait after each request, milliseconds (0..2000)."
+          },
+          {
+            "name": "onRateLimit",
+            "type": "string",
+            "description": "Online voices on HTTP 429: waitRetry (back off and continue) or pause (stop the job; retry resumes).",
+            "enum": [
+              "waitRetry",
+              "pause"
+            ]
+          },
+          {
+            "name": "confirm",
+            "type": "boolean",
+            "description": "User agreed to start the render (online voices may be billed; the finished render replaces the book's audiobook).",
+            "userGate": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "sections": {
+            "type": "array",
+            "description": "Chapters to render: section numbers from tts.studio.book. Omit for every chapter.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "voice": {
+            "type": "string",
+            "description": "Default voice id (tts.studio.voices) for lines without a cast assignment. Omit for the default shown by tts.studio.book."
+          },
+          "verify": {
+            "type": "boolean",
+            "description": "Check the result with on-device speech recognition and flag lines that sound wrong (default on where supported)."
+          },
+          "pause": {
+            "type": "string",
+            "description": "Pause style between sentences / paragraphs / scenes.",
+            "enum": [
+              "none",
+              "standard",
+              "literary",
+              "brisk"
+            ]
+          },
+          "loudness": {
+            "type": "boolean",
+            "description": "Normalize loudness when encoding."
+          },
+          "onlineConcurrency": {
+            "type": "integer",
+            "description": "Online voices: parallel requests, 1, 2 or 4 (omit = the last run's choice, else the voice preset's own setting)."
+          },
+          "sentenceGapMs": {
+            "type": "integer",
+            "description": "Online voices: wait after each request, milliseconds (0..2000)."
+          },
+          "onRateLimit": {
+            "type": "string",
+            "description": "Online voices on HTTP 429: waitRetry (back off and continue) or pause (stop the job; retry resumes).",
+            "enum": [
+              "waitRetry",
+              "pause"
+            ]
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "tts.studio.retry": {
+      "describe": {
+        "id": "tts.studio.retry",
+        "summary": "Retry the failed or cancelled render of a book, resuming after the chapters already encoded (same voice and options). Like render: online voices are called again and the finished job replaces the book's audiobook.",
+        "method": "POST",
+        "path": "/api/admin/tts/studio/books/:key/render/retry",
+        "risk": "irreversible",
+        "longRunning": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "tts.studio.status": {
+      "describe": {
+        "id": "tts.studio.status",
+        "summary": "Latest render job of a book (null = none): status, phase, progress, error code, lines left unvoiced; plus the unvoiced line count.",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/books/:key/status",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.unvoiced": {
+      "describe": {
+        "id": "tts.studio.unvoiced",
+        "summary": "Lines a render left unvoiced (silence placeholders in the audiobook): line id (<section>:<offset>), text, last failure code, attempts.",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/books/:key/unvoiced",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Skip this many lines (paging)."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Lines per page (default 100, at most 500)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Skip this many lines (paging)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Lines per page (default 100, at most 500)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.voices": {
+      "describe": {
+        "id": "tts.studio.voices",
+        "summary": "Voices usable for a novel audiobook render (voice presets and voice-pack reference groups): id, name, engine, whether it is an online service (requests may be billed by the provider) and whether it is usable now (missing settings are listed).",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/voices",
+        "risk": "read",
+        "params": []
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
       },
       "needsConfirmation": false
     },

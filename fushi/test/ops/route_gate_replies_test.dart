@@ -70,6 +70,10 @@ enum _Change {
   /// ⑤ 分支新增的路由（develop 上没有，基线里自然没有它）：与同组路由一样挂模块门，
   /// 「模块全关」「两者同时」回模块关闭，「只读」与基准无差。
   newRoute,
+
+  /// ⑥ 分支新增的写路由（develop 上没有）：挂模块门 + 存储只读门——「模块全关」「两者同时」
+  /// 回模块关闭（模块门在前），「只读」回只读。
+  newWriteRoute,
 }
 
 const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
@@ -112,6 +116,13 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'POST /api/admin/downloads': _Change.paramsBeforeModule,
   'POST /api/admin/downloads/:id/priority': _Change.paramsBeforeModule,
   'GET /api/admin/downloads/:id/subtitles': _Change.newRoute,
+  'GET /api/admin/tts/studio/voices': _Change.newRoute,
+  'GET /api/admin/tts/studio/books/:key': _Change.newRoute,
+  'GET /api/admin/tts/studio/books/:key/status': _Change.newRoute,
+  'GET /api/admin/tts/studio/books/:key/unvoiced': _Change.newRoute,
+  'POST /api/admin/tts/studio/books/:key/render': _Change.newWriteRoute,
+  'POST /api/admin/tts/studio/books/:key/render/cancel': _Change.newWriteRoute,
+  'POST /api/admin/tts/studio/books/:key/render/retry': _Change.newWriteRoute,
 };
 
 /// 一条路由相对 develop 的差异不符合 [change] 那一组的形状时回原因。
@@ -167,6 +178,12 @@ String? _shapeMismatch(
     case _Change.moduleBeforeConfirm:
       if (develop.isNotEmpty) return 'develop 已有门的回包';
       if (branch['readonly'] != null) return '只读状态的回包也变了';
+      for (final String state in <String>['modulesOff', 'both']) {
+        if (!isModuleOff(branch[state])) return '$state 不是回模块关闭';
+      }
+    case _Change.newWriteRoute:
+      if (develop.isNotEmpty) return 'develop 已有门的回包';
+      if (branch['readonly'] != readonlyReply) return '只读状态不是回只读';
       for (final String state in <String>['modulesOff', 'both']) {
         if (!isModuleOff(branch[state])) return '$state 不是回模块关闭';
       }
