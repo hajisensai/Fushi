@@ -3,7 +3,7 @@
 //
 // 段排在 `d2/paths` 之后，种子直接写 `StoredPath` 文本（行用原始 SQL 插，不依赖列的运行期
 // 类型）。
-import 'package:drift/drift.dart' show QueryRow, Variable;
+import 'package:drift/drift.dart' show GeneratedColumn, QueryRow, Variable;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_core/src/database/migrations/v183/d3_backfill.dart';
@@ -59,6 +59,19 @@ Future<List<Map<String, Object?>>> _files(FushiDatabase db) async =>
               .get())
         row.data,
     ];
+
+/// [key] 的有声书 / 字幕书持久目录（区域 `audiobooks` 下按键派生，BUG-5825）。
+String _home(String key) => 'audiobooks/${audiobookPersistDirName(key)}';
+
+Future<void> _audiobook(
+  FushiDatabase db,
+  String bookKey, {
+  String? audioPaths,
+}) => db.customStatement(
+  'INSERT INTO audiobooks (book_key, audio_paths_json, alignment_format, '
+  "alignment_path) VALUES (?, ?, 'srt', '')",
+  <Object?>[bookKey, audioPaths],
+);
 
 Future<List<String>> _refs(FushiDatabase db) async => <String>[
   for (final QueryRow row
@@ -133,10 +146,29 @@ void main() {
 
   tearDown(() => db.close());
 
-  test('账本声明：每个属主种类都有账本列，账本列都在属主表上、不带行条件', () {
+  test('账本声明：每个属主种类恰有一种登记来源（账本列 / 派生目录），都在属主表上、不带行条件', () {
     for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values) {
       final List<StoredPathColumn> columns = kind.ledgerColumns();
-      expect(columns, isNotEmpty, reason: kind.name);
+      final ManagedDerivedDir? derived = kind.derivedDir;
+      expect(
+        columns.isNotEmpty != (derived != null),
+        isTrue,
+        reason: '${kind.name}：账本列与派生目录有且只有一种',
+      );
+      if (derived != null) {
+        final GeneratedColumn<String> key = derived.keyColumn(db);
+        expect(key.tableName, kind.ownerTable(db).actualTableName);
+        expect(
+          kStoredPathColumns.any(
+            (StoredPathColumn c) =>
+                c.of(db).tableName == key.tableName &&
+                c.of(db).name == key.name,
+          ),
+          isFalse,
+          reason: '${kind.name}：派生目录的键不是路径列',
+        );
+        expect(managedLedgerAreaIds(), contains(derived.areaId));
+      }
       for (final StoredPathColumn column in columns) {
         expect(
           column.of(db).tableName,
@@ -171,11 +203,21 @@ void main() {
     final Map<String, Map<String, Object?>> details = await _backfill(db);
     expect(details.keys, <String>[
       for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values)
-        'd3/${kind.ownerTable(db).actualTableName}',
+        kind.segmentId(db),
     ]);
+    expect(details.keys.toSet(), hasLength(details.length), reason: '段名不重');
     expect(details['d3/video_books']!['outsideArea'], 1);
     expect(details['d3/video_books']!['refsAdded'], 3);
+    expect(details['d3/srt_books/persist_dir']!['refsAdded'], 1);
     expect(await _files(db), <Map<String, Object?>>[
+      <String, Object?>{
+        'root_id': 'documents',
+        'rel_path': _home('s1'),
+        'area_id': 'audiobooks',
+        'is_dir': 1,
+        'state': 'live',
+        'bytes': null,
+      },
       <String, Object?>{
         'root_id': 'documents',
         'rel_path': 'audiobooks/s1',
@@ -210,6 +252,7 @@ void main() {
       },
     ]);
     expect(await _refs(db), <String>[
+      'srt_book_persist_dir:1->documents/${_home('s1')}',
       'srt_book:1->documents/audiobooks/s1',
       'srt_book:1->documents/audiobooks/s1/01.mp3',
       'video_book:v1->support/video_covers/a.jpg',
@@ -498,6 +541,119 @@ void main() {
       expect(await _refs(db), hasLength(7));
       expect(await _intake(db), isEmpty);
     });
+  });
+
+  group('有声书 / 字幕书持久目录按书键派生登记（BUG-5825）', () {
+    test('写行即入队；排空后登记成目录型受管文件，删行置待删', () async {
+      await _audiobook(db, 'B');
+      expect(await _intake(db), <String>['audiobook_persist_dir:1:book_key=B']);
+      await ledger.drainIntake();
+      expect(await _state(db, _home('B')), 'live');
+      expect(await _refs(db), <String>[
+        'audiobook_persist_dir:1->documents/${_home('B')}',
+      ]);
+      final List<Map<String, Object?>> files = await _files(db);
+      expect(files.single['is_dir'], 1);
+      expect(files.single['area_id'], 'audiobooks');
+
+      await db.customStatement("DELETE FROM audiobooks WHERE book_key = 'B'");
+      expect(await _refs(db), isEmpty);
+      expect(await _state(db, _home('B')), 'pending_delete');
+    });
+
+    test('同一行的路径列改值不释放持久目录；换书键释放旧目录、登记新目录', () async {
+      await _audiobook(
+        db,
+        'B',
+        audioPaths: '["fushi-root://documents/${_home('B')}/01.mp3"]',
+      );
+      await ledger.drainIntake();
+      await _clearIntake(db);
+      await db.customStatement(
+        "UPDATE audiobooks SET audio_paths_json = '[]' WHERE book_key = 'B'",
+      );
+      expect(await _state(db, _home('B')), 'live', reason: '路径列改值不碰持久目录');
+      expect(await _state(db, '${_home('B')}/01.mp3'), 'pending_delete');
+
+      await db.customStatement(
+        "UPDATE audiobooks SET book_key = 'B2' WHERE book_key = 'B'",
+      );
+      expect(await _state(db, _home('B')), 'pending_delete');
+      await ledger.drainIntake();
+      expect(await _state(db, _home('B2')), 'live');
+    });
+
+    test('属主写下后在排空前就删掉：持久目录照样以待删入账；空键不派生', () async {
+      await _srt(db, 'gone');
+      await db.customStatement("DELETE FROM srt_books WHERE uid = 'gone'");
+      await _audiobook(db, '');
+      await ledger.drainIntake();
+      expect(await _state(db, _home('gone')), 'pending_delete');
+      expect(
+        (await _files(db)).map((Map<String, Object?> f) => f['rel_path']),
+        <String>[_home('gone')],
+        reason: '空书键不派生持久目录',
+      );
+    });
+
+    test('回收前权威核对：还有属主行的键派生出它就算被引用', () async {
+      await _audiobook(db, 'Live');
+      final Set<ManagedFileKey> hit = await ledger
+          .referencedAnywhere(<(ManagedFileKey, bool)>[
+            (ManagedFileKey(StorageRootId.documents, _home('Live')), true),
+            (ManagedFileKey(StorageRootId.documents, _home('Dead')), true),
+            (ManagedFileKey(StorageRootId.documents, _home('Live')), false),
+          ]);
+      expect(hit, <ManagedFileKey>{
+        ManagedFileKey(StorageRootId.documents, _home('Live')),
+      });
+    });
+  });
+
+  test('用量：只算最外层在册条目（目录里登记过的文件不重复计），missing 不算待测', () async {
+    await db.customStatement(
+      'INSERT INTO managed_files (root_id, rel_path, area_id, is_dir, bytes, '
+      "state, state_since, created_at) VALUES "
+      "('documents', 'audiobooks/d', 'audiobooks', 1, 100, 'live', 1, 1), "
+      "('documents', 'audiobooks/d/01.mp3', 'audiobooks', 0, 60, 'live', 1, 1), "
+      "('documents', 'audiobooks/e.mp3', 'audiobooks', 0, NULL, 'live', 1, 1), "
+      "('documents', 'audiobooks/f', 'audiobooks', 1, NULL, 'missing', 1, 1), "
+      "('documents', 'audiobooks/g', 'audiobooks', 1, 7, 'pending_delete', 1, 1), "
+      "('documents', 'audiobooks/g/02.mp3', 'audiobooks', 0, 5, 'live', 1, 1)",
+    );
+    final ManagedAreaUsage usage = (await ledger.usageByArea())['audiobooks']!;
+    expect(usage.files, 4, reason: 'd、e.mp3、f、g/02.mp3（g 待删，不再罩着它）');
+    expect(usage.measuredBytes, 105);
+    expect(usage.unmeasured, 1, reason: '只有 e.mp3 待测');
+  });
+
+  test('discard：账本区域里没登记的路径以待删交给回收器；已在账本里的不动；区域外不归账本', () async {
+    await _audiobook(db, 'B');
+    await ledger.drainIntake();
+    expect(
+      await ledger.discard(
+        RootedPath(StorageRootId.documents, 'audiobooks/orphan'),
+        isDir: true,
+      ),
+      isTrue,
+    );
+    expect(await _state(db, 'audiobooks/orphan'), 'pending_delete');
+    expect(
+      await ledger.discard(
+        RootedPath(StorageRootId.documents, _home('B')),
+        isDir: true,
+      ),
+      isTrue,
+    );
+    expect(await _state(db, _home('B')), 'live', reason: '已在账本里的键不动');
+    expect(
+      await ledger.discard(
+        RootedPath(StorageRootId.documents, 'elsewhere/x'),
+        isDir: true,
+      ),
+      isFalse,
+    );
+    expect(await ledger.discard(ExternalPath('E:/x'), isDir: true), isFalse);
   });
 
   test('区域表：最长前缀、只认受管根、区域本身不算在区域里', () {

@@ -39,10 +39,17 @@ enum ManagedSweepKind {
   /// 目录只放账本文件：没登记的图片文件（非递归、只认图片扩展名）是孤儿。
   images,
 
-  /// 目录里放着账本管的目录（书的解压目录、有声书目录），没登记的目录**不**一定是孤儿
+  /// 目录里放着账本管的目录（书的解压目录），没登记的目录**不**一定是孤儿
   /// （见 [kEngineManagedSweeps]），只收回收器自己留下的墓碑（`*.fushi-reclaim-*`：
   /// 改名后、递归删完前进程被杀，账本行又随库事务回滚丢了的那种）。
   reclaimTombstones,
+
+  /// 目录的直接子项全由账本认领（有声书区域：每本书的持久目录按书键派生登记，BUG-5825）：
+  /// 既不是账本键、里面也没有账本键的直接子项（文件或目录，含回收墓碑）是孤儿——导入
+  /// 失败没落库的持久目录、被同名覆盖作废（`abandonSuperseded`）后再没人认领的目录。
+  /// 点开头的是导入暂存（`.staging`），不收；目录按整棵树里最新的修改时间判年龄（导入
+  /// 往子目录里慢慢写时不会被当成旧孤儿）。
+  unregisteredEntries,
 }
 
 /// 对账时扫描的目录：区域 [areaId] 下的 [subdir]（空串 = 区域本身），按 [kind] 收孤儿。
@@ -68,11 +75,11 @@ final class ManagedSweep {
 ///
 /// - 视频封面目录顶层（各书封面）与合集封面、附加图、条目附加图三个子目录只放账本文件，
 ///   没登记的图片是孤儿。
-/// - 书的解压目录区域、有声书区域只收回收墓碑，**不**把没登记的目录当孤儿：
-///   `fushi_books/` 里没人引用的书目录是「孤儿书找回」（app `orphan_book_recovery.dart`）
-///   列给用户找回的数据，自动删掉就毁了这项功能；`audiobooks/` 的目录有的只由书键哈希
-///   派生地认领（`AudiobookStorage.persistDirPathUnder`，存储页 `storage_owners.dart`），
-///   不全在路径列里。这两个区域的「属主写下又删掉」靠待分类队列入账，不靠扫盘。
+/// - 书的解压目录区域只收回收墓碑，**不**把没登记的目录当孤儿：`fushi_books/` 里没人
+///   引用的书目录是「孤儿书找回」（app `orphan_book_recovery.dart`）列给用户找回的数据，
+///   自动删掉就毁了这项功能；它的「属主写下又删掉」靠待分类队列入账，不靠扫盘。
+/// - 有声书区域的直接子项全由账本认领（持久目录按书键派生登记、同步来的明文目录在
+///   `audio_root` 上），没登记的就是孤儿（[ManagedSweepKind.unregisteredEntries]，BUG-5825）。
 /// - 字幕目录不扫：外挂字幕副本池里不是每一份都由路径列引用（见 `VideoStorage` 类文档）。
 const List<ManagedSweep> kEngineManagedSweeps = <ManagedSweep>[
   ManagedSweep('video_covers'),
@@ -80,7 +87,10 @@ const List<ManagedSweep> kEngineManagedSweeps = <ManagedSweep>[
   ManagedSweep('video_covers', subdir: 'images'),
   ManagedSweep('video_covers', subdir: 'items'),
   ManagedSweep('epub_books', kind: ManagedSweepKind.reclaimTombstones),
-  ManagedSweep('audiobooks', kind: ManagedSweepKind.reclaimTombstones),
+  ManagedSweep(
+    kAudiobookPersistArea,
+    kind: ManagedSweepKind.unregisteredEntries,
+  ),
 ];
 
 /// 回收器一页的条数（一页一个持写锁的事务：页小一点，前台写库等锁的时间就短）。
@@ -419,9 +429,8 @@ final class ManagedFileKeeper {
         // 释放之后又被写过（同名覆盖、重新导入到同一目录）：盘上已不是被释放的那份内容，
         // 这条待删作废——删账本行、不删文件。释放时刻不改写（改写成「现在」只挡得住一轮：
         // 下一轮 mtime 就早于新时刻、照删不误）。新内容的属主行落库时经待分类队列重新
-        // 登记；始终没人认领的就是未登记文件：图片区域由对账扫描（过了 [orphanMinAge]）
-        // 兜底，书的解压目录交给孤儿书找回；有声书目录**没有**兜底（`audiobooks/` 只扫
-        // 墓碑，见 [kEngineManagedSweeps]；持久目录全部入账后才能改扫未登记目录，BUG-5825）。
+        // 登记；始终没人认领的就是未登记文件：图片区域与有声书区域由对账扫描（过了
+        // [orphanMinAge]）兜底收回，书的解压目录交给孤儿书找回（见 [kEngineManagedSweeps]）。
         await _ledger.abandonSuperseded(key);
         report.superseded++;
         return;
@@ -527,42 +536,90 @@ final class ManagedFileKeeper {
       final Directory dir = Directory(dirPath);
       if (!await dir.exists()) continue;
       final Set<String> known = await _ledger.knownRels(area.root, '$baseRel/');
-      final List<(ManagedFileKey, String)> orphans =
+      // 账本键所在的直接子项（键本身是直接子项，或在某个直接子项里面）。
+      final Set<String> claimedChildren = <String>{
+        for (final String rel in known)
+          '$baseRel/${rel.substring(baseRel.length + 1).split('/').first}',
+      };
+      final List<(ManagedFileKey, String)> orphanFiles =
           <(ManagedFileKey, String)>[];
-      final bool tombstones = sweep.kind == ManagedSweepKind.reclaimTombstones;
+      final List<(ManagedFileKey, String)> orphanDirs =
+          <(ManagedFileKey, String)>[];
       try {
         await for (final FileSystemEntity e in dir.list(followLinks: false)) {
           final String name = p.basename(e.path);
-          if (tombstones) {
-            if (e is! Directory ||
-                !name.contains(kManagedReclaimTombstoneMarker)) {
-              continue;
-            }
-          } else {
-            if (e is! File) continue;
-            final String lower = name.toLowerCase();
-            if (!_kSweepExtensions.contains(p.extension(lower)) ||
-                lower.contains('.tmp.') ||
-                lower.contains('.fushi-scrape-cleanup')) {
-              continue;
-            }
-          }
           final String rel = '$baseRel/$name';
-          if (known.contains(rel)) continue;
-          final FileStat stat = await e.stat();
-          if (stat.modified.millisecondsSinceEpoch > cutoff) continue;
-          orphans.add((ManagedFileKey(area.root, rel), area.id));
+          switch (sweep.kind) {
+            case ManagedSweepKind.images:
+              if (e is! File) continue;
+              final String lower = name.toLowerCase();
+              if (!_kSweepExtensions.contains(p.extension(lower)) ||
+                  lower.contains('.tmp.') ||
+                  lower.contains('.fushi-scrape-cleanup') ||
+                  known.contains(rel)) {
+                continue;
+              }
+              final FileStat stat = await e.stat();
+              if (stat.modified.millisecondsSinceEpoch > cutoff) continue;
+              orphanFiles.add((ManagedFileKey(area.root, rel), area.id));
+            case ManagedSweepKind.reclaimTombstones:
+              if (e is! Directory ||
+                  !name.contains(kManagedReclaimTombstoneMarker) ||
+                  known.contains(rel)) {
+                continue;
+              }
+              final FileStat stat = await e.stat();
+              if (stat.modified.millisecondsSinceEpoch > cutoff) continue;
+              orphanDirs.add((ManagedFileKey(area.root, rel), area.id));
+            case ManagedSweepKind.unregisteredEntries:
+              if (name.startsWith('.') || claimedChildren.contains(rel)) {
+                continue;
+              }
+              if (e is Directory) {
+                if (await _newestModifiedMs(e) > cutoff) continue;
+                orphanDirs.add((ManagedFileKey(area.root, rel), area.id));
+              } else if (e is File) {
+                final FileStat stat = await e.stat();
+                if (stat.modified.millisecondsSinceEpoch > cutoff) continue;
+                orphanFiles.add((ManagedFileKey(area.root, rel), area.id));
+              }
+          }
         }
       } on FileSystemException catch (e) {
         engineLog.log('managedFiles.sweep', e);
         continue;
       }
-      if (orphans.isNotEmpty) {
-        await _ledger.adoptOrphans(orphans, isDir: tombstones);
-        adopted += orphans.length;
+      if (orphanFiles.isNotEmpty) {
+        await _ledger.adoptOrphans(orphanFiles);
+        adopted += orphanFiles.length;
+      }
+      if (orphanDirs.isNotEmpty) {
+        await _ledger.adoptOrphans(orphanDirs, isDir: true);
+        adopted += orphanDirs.length;
       }
     }
     return adopted;
+  }
+
+  /// [dir] 整棵树里最新的修改时间（目录自身与全部子项；读不到的子项跳过）。
+  static Future<int> _newestModifiedMs(Directory dir) async {
+    int newest = (await dir.stat()).modified.millisecondsSinceEpoch;
+    try {
+      await for (final FileSystemEntity e in dir.list(
+        recursive: true,
+        followLinks: false,
+      )) {
+        try {
+          final int at = (await e.stat()).modified.millisecondsSinceEpoch;
+          if (at > newest) newest = at;
+        } on FileSystemException {
+          continue;
+        }
+      }
+    } on FileSystemException {
+      // 列不全时按已看到的算：宁可晚收，不会把正在写的当旧孤儿（年龄只会被低估成更新）。
+    }
+    return newest;
   }
 
   static ManagedFileKey? _keyOf(ManagedFileRow row) {
@@ -572,3 +629,16 @@ final class ManagedFileKeeper {
     return null;
   }
 }
+
+/// 把受管区域里一个**没登记**的本机路径交给回收器删（[ManagedFileLedger.discard]）：导入
+/// 失败留下的持久目录、用户丢弃的孤儿书目录。受管区域里的删除只有 [ManagedFileKeeper] 一家
+/// （BUG-5825），调用方不直接递归删。按本 isolate 的根注册表换成逻辑路径、按宿主的受管区域
+/// 表判区域；返回 false = [path] 不在账本会登记的区域里（不归账本，调用方自行处置）。
+Future<bool> discardIntoManagedReclaim(
+  FushiDatabase db,
+  String path, {
+  required bool isDir,
+}) => ManagedFileLedger(
+  db,
+  rootRegistry.hostRoots.managedAreas,
+).discard(rootRegistry.toStored(path), isDir: isDir);

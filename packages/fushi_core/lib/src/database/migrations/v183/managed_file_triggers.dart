@@ -24,18 +24,53 @@
 /// 回收器删。**释放**只看文本、与宿主无关，所以直接在触发器里做。
 library;
 
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import '../../../storage/managed_area.dart';
 import '../../../storage/storage_root_id.dart';
 import '../../../storage/stored_path.dart';
 import '../../../storage/stored_path_shape.dart';
+import '../../../utils/stable_hash.dart';
 import '../../database.dart';
 import '../../stored_path_inventory.dart';
 
+/// 有声书 / 字幕书持久目录所在的区域（`StorageArea.id`，冻结的落库值）。
+const String kAudiobookPersistArea = 'audiobooks';
+
+/// 有声书 / 字幕书持久目录在 `audiobooks` 区域下的目录名：书键（`audiobooks.book_key` /
+/// `srt_books.uid`）的 FNV-1a 32 位（UTF-8）十六进制。导入落盘（fushi_audio
+/// `AudiobookStorage.persistDirPathUnder`）与账本登记（[ManagedDerivedDir]）共用这一个
+/// 函数——名字已固化在用户磁盘上，不得漂移（金标在 fushi_core `stable_hash_test.dart`）。
+String audiobookPersistDirName(String bookKey) =>
+    fnv1a32Hex(utf8.encode(bookKey));
+
+/// 属主按自己的键**派生**出、不写在任何路径列上的受管目录（BUG-5825）：有声书 / 字幕书的
+/// 持久目录 `audiobooks/<audiobookPersistDirName(键)>`。导入、对齐、朗读入库都往里写，删书
+/// 时整目录归回收器删，所以它和路径列上的值一样要进账本——登记成目录型受管文件，引用挂在
+/// 一个**只认这一个目录**的属主种类上（[ManagedFileOwnerKind.audiobookPersistDir] /
+/// [ManagedFileOwnerKind.srtBookPersistDir]），触发器据此判「键没变 = 目录还归它」，不必在
+/// SQL 里算哈希。
+final class ManagedDerivedDir {
+  /// 见字段。
+  const ManagedDerivedDir({required this.keyColumn, required this.areaId});
+
+  /// 派生用的键列（属主表上唯一、非路径的文本列）。
+  final GeneratedColumn<String> Function(FushiDatabase db) keyColumn;
+
+  /// 目录落在的区域（`StorageArea.id`），目录是它的直接子项。
+  final String areaId;
+
+  /// [key] 派生的目录在区域下的名字；空键不派生（null）。
+  String? leafOf(String key) =>
+      key.isEmpty ? null : audiobookPersistDirName(key);
+}
+
 /// 受管文件的属主种类（封闭集合；`sqlValue` 是 `managed_file_refs.owner_kind` 的落库值，
-/// 冻结）。每一种都至少有一列账本列（守卫 `test/migration_v183/d3_managed_files_test.dart`），账本列所在的表
-/// 就是 [ownerTable]。
+/// 冻结）。每一种恰有一种登记来源：账本列（[ledgerColumns]，路径清单上的声明）或派生目录
+/// （[derivedDir]），二者有且只有一个（守卫 `test/migration_v183/d3_managed_files_test.dart`）；
+/// 它们所在的表就是 [ownerTable]。
 enum ManagedFileOwnerKind {
   /// `epub_books`。
   epubBook('epub_book'),
@@ -78,12 +113,38 @@ enum ManagedFileOwnerKind {
   /// `video_subtitles` 里）。落库值沿用设计 §3.2 的 `video_download_job`：下载任务的几张
   /// 表里只有这一张的路径列落在受管区域（`observed_save_path` / `final_absolute_path`
   /// 在用户的下载根里，不归账本）。
-  videoDownloadJob('video_download_job');
+  videoDownloadJob('video_download_job'),
+
+  /// `audiobooks` 行的持久目录（按 `book_key` 派生，[ManagedDerivedDir]，BUG-5825）。与
+  /// [audiobook] 分开成一种：同一行的路径列改值时只按路径列判释放，不会误放持久目录。
+  audiobookPersistDir('audiobook_persist_dir'),
+
+  /// `srt_books` 行的持久目录（按 `uid` 派生，同 [audiobookPersistDir]）。
+  srtBookPersistDir('srt_book_persist_dir');
 
   const ManagedFileOwnerKind(this.sqlValue);
 
   /// 落库值（冻结）。
   final String sqlValue;
+
+  /// 本种类的派生目录声明；按路径列登记的种类为 null。
+  ManagedDerivedDir? get derivedDir => switch (this) {
+    ManagedFileOwnerKind.audiobookPersistDir => ManagedDerivedDir(
+      keyColumn: (FushiDatabase db) => db.audiobooks.bookKey,
+      areaId: kAudiobookPersistArea,
+    ),
+    ManagedFileOwnerKind.srtBookPersistDir => ManagedDerivedDir(
+      keyColumn: (FushiDatabase db) => db.srtBooks.uid,
+      areaId: kAudiobookPersistArea,
+    ),
+    _ => null,
+  };
+
+  /// 回填段名（`d3/<属主表>`；派生目录种类与同表的路径列种类分段：`d3/<属主表>/persist_dir`）。
+  String segmentId(FushiDatabase db) {
+    final String table = ownerTable(db).actualTableName;
+    return derivedDir == null ? 'd3/$table' : 'd3/$table/persist_dir';
+  }
 
   /// 属主表。
   TableInfo<Table, Object?> ownerTable(FushiDatabase db) => switch (this) {
@@ -100,6 +161,8 @@ enum ManagedFileOwnerKind {
     ManagedFileOwnerKind.collectionScrapeMeta => db.collectionScrapeMeta,
     ManagedFileOwnerKind.videoPlaybackSetting => db.videoPlaybackSettings,
     ManagedFileOwnerKind.videoDownloadJob => db.videoDownloadJobSubtitles,
+    ManagedFileOwnerKind.audiobookPersistDir => db.audiobooks,
+    ManagedFileOwnerKind.srtBookPersistDir => db.srtBooks,
   };
 
   /// 落库值 → 种类；不认识的值为 null（库里不该有）。
@@ -163,8 +226,12 @@ String _stillNamedSql(StoredPathColumn column, FushiDatabase db) {
 }
 
 /// [kind] 的改值释放触发器。
+///
+/// 派生目录种类（[ManagedFileOwnerKind.derivedDir]）的引用只有那一个目录：键列没变就还归
+/// 它，键列或主键变了就释放（新键的目录由入队值登记）。
 Trigger _updateTrigger(ManagedFileOwnerKind kind, FushiDatabase db) {
   final TableInfo<Table, Object?> table = kind.ownerTable(db);
+  final ManagedDerivedDir? derived = kind.derivedDir;
   // 粘性列（`releaseOnChange: false`）改值不释放：不看它们，它们区域里的引用也不删。
   final List<StoredPathColumn> columns = <StoredPathColumn>[
     for (final StoredPathColumn column in kind.ledgerColumns())
@@ -174,20 +241,28 @@ Trigger _updateTrigger(ManagedFileOwnerKind kind, FushiDatabase db) {
     for (final StoredPathColumn column in kind.ledgerColumns())
       if (!column.ledger!.releaseOnChange) ...column.ledger!.areas,
   ]..sort();
+  final List<String> named = <String>[
+    for (final StoredPathColumn column in columns) column.of(db).name,
+    if (derived != null) derived.keyColumn(db).name,
+  ];
   final List<String> watched = <String>[
-    for (final StoredPathColumn column in columns) '"${column.of(db).name}"',
+    for (final String name in named) '"$name"',
     for (final GeneratedColumn<Object> pk in table.$primaryKey)
-      if (!columns.any((StoredPathColumn c) => c.of(db).name == pk.name))
-        '"${pk.name}"',
+      if (!named.contains(pk.name)) '"${pk.name}"',
   ];
   final String oldId = kind.ownerIdSql(db);
   final String newId = kind.ownerIdSql(db, row: 'NEW');
-  final String stillNamed = columns.isEmpty
-      ? '0'
-      : <String>[
-          for (final StoredPathColumn column in columns)
-            _stillNamedSql(column, db),
-        ].join(' OR ');
+  final String stillNamed;
+  if (derived != null) {
+    final String key = derived.keyColumn(db).name;
+    stillNamed = 'NEW."$key" IS OLD."$key"';
+  } else if (columns.isEmpty) {
+    stillNamed = '0';
+  } else {
+    stillNamed = <String>[
+      for (final StoredPathColumn column in columns) _stillNamedSql(column, db),
+    ].join(' OR ');
+  }
   final String stickyList = <String>[
     for (final String area in stickyAreas.toSet()) "'$area'",
   ].join(', ');
@@ -217,18 +292,34 @@ String _mayNameManagedRootSql(String value) {
 
 /// [kind] 的入队触发器：[update] 为 false 是 `AFTER INSERT`，否则是 `AFTER UPDATE OF`
 /// 账本列与主键列（只入队值变了、或主键变了的列）。
+///
+/// 派生目录种类入队的是**键**（列名记键列名），由引擎分类时派生出目录（SQL 里不算哈希）；
+/// 空键不入队（不派生目录）。
 Trigger _intakeTrigger(
   ManagedFileOwnerKind kind,
   FushiDatabase db, {
   required bool update,
 }) {
   final TableInfo<Table, Object?> table = kind.ownerTable(db);
-  final List<StoredPathColumn> columns = kind.ledgerColumns();
+  final ManagedDerivedDir? derived = kind.derivedDir;
   final String newId = kind.ownerIdSql(db, row: 'NEW');
   final String oldId = kind.ownerIdSql(db);
+  // （列名, 入队条件）：路径列按受管根前缀粗筛，派生目录的键列只要非空。
+  final List<(String, String)> sources = <(String, String)>[
+    for (final StoredPathColumn column in kind.ledgerColumns())
+      (
+        column.of(db).name,
+        _mayNameManagedRootSql('NEW."${column.of(db).name}"'),
+      ),
+    if (derived != null)
+      (
+        derived.keyColumn(db).name,
+        'NEW."${derived.keyColumn(db).name}" IS NOT NULL AND '
+            'NEW."${derived.keyColumn(db).name}" != \'\'',
+      ),
+  ];
   final List<String> inserts = <String>[];
-  for (final StoredPathColumn column in columns) {
-    final String name = column.of(db).name;
+  for (final (String name, String filter) in sources) {
     final String value = 'NEW."$name"';
     final String changed = update
         ? ' AND ($value IS NOT OLD."$name" OR $newId IS NOT $oldId)'
@@ -236,7 +327,7 @@ Trigger _intakeTrigger(
     inserts.add(
       'INSERT INTO managed_file_intake (owner_kind, owner_id, column_name, '
       "value) SELECT '${kind.sqlValue}', $newId, '$name', $value "
-      'WHERE ${_mayNameManagedRootSql(value)}$changed;',
+      'WHERE $filter$changed;',
     );
   }
   if (!update) {
@@ -246,11 +337,13 @@ Trigger _intakeTrigger(
       kind.intakeInsertTriggerName,
     );
   }
+  final Set<String> sourceNames = <String>{
+    for (final (String name, String _) in sources) name,
+  };
   final List<String> watched = <String>[
-    for (final StoredPathColumn column in columns) '"${column.of(db).name}"',
+    for (final String name in sourceNames) '"$name"',
     for (final GeneratedColumn<Object> pk in table.$primaryKey)
-      if (!columns.any((StoredPathColumn c) => c.of(db).name == pk.name))
-        '"${pk.name}"',
+      if (!sourceNames.contains(pk.name)) '"${pk.name}"',
   ];
   return Trigger(
     'CREATE TRIGGER ${kind.intakeUpdateTriggerName} AFTER UPDATE OF '

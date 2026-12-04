@@ -78,7 +78,7 @@ LocalLibraryHostService _buildSvc({
           },
     cleanupBookOnDisk: deletedRows == null
         ? null
-        : (EpubBookRow row, List<String> _) async => deletedRows.add(row),
+        : (EpubBookRow row) async => deletedRows.add(row),
   );
 }
 
@@ -709,29 +709,36 @@ void main() {
     });
 
     // ── deleteBook ─────────────────────────────────────────────────────────
-    test('deleteBook 后 listBooks 不含该书，extractDir 被删', () async {
-      final String extractDir = p.join(tmp.path, 'DeleteMe');
-      await _insertBookWithExtractDir(
-        db: db,
-        title: 'DeleteMe',
-        extractDir: extractDir,
-      );
+    test(
+      'deleteBook 后 listBooks 不含该书；解压目录不由 host 删（行的受管文件，归回收器，BUG-5825）',
+      () async {
+        final String extractDir = p.join(tmp.path, 'DeleteMe');
+        await _insertBookWithExtractDir(
+          db: db,
+          title: 'DeleteMe',
+          extractDir: extractDir,
+        );
 
-      final List<EpubBookRow> deletedRows = <EpubBookRow>[];
-      final LocalLibraryHostService svc = _buildSvc(
-        db: db,
-        deletedRows: deletedRows,
-      );
+        final List<EpubBookRow> deletedRows = <EpubBookRow>[];
+        final LocalLibraryHostService svc = _buildSvc(
+          db: db,
+          deletedRows: deletedRows,
+        );
 
-      await svc.deleteBook('DeleteMe');
+        await svc.deleteBook('DeleteMe');
 
-      final List<RemoteBookInfo> list = await svc.listBooks();
-      expect(list, isEmpty);
-      expect(Directory(extractDir).existsSync(), isFalse);
-      // cleanupBookOnDisk 回调被调用且拿到了正确 row
-      expect(deletedRows, hasLength(1));
-      expect(deletedRows.first.title, 'DeleteMe');
-    });
+        final List<RemoteBookInfo> list = await svc.listBooks();
+        expect(list, isEmpty);
+        expect(
+          Directory(extractDir).existsSync(),
+          isTrue,
+          reason: '受管区域只有回收器 ManagedFileKeeper 一家删',
+        );
+        // cleanupBookOnDisk 回调被调用且拿到了正确 row
+        expect(deletedRows, hasLength(1));
+        expect(deletedRows.first.title, 'DeleteMe');
+      },
+    );
 
     test('deleteBook 不存在的书静默跳过（幂等）', () async {
       final LocalLibraryHostService svc = _buildSvc(db: db);

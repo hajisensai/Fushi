@@ -1,6 +1,8 @@
 /// `d3/backfill`：受管文件账本回填（设计 §3.2「回填」、§2.5 第 9 序）。
 ///
-/// 每张属主表一段 `d3/<表>`：按路径清单上的账本声明（`StoredPathColumn.ledger`），把属主
+/// 每个属主种类一段（`ManagedFileOwnerKind.segmentId`：`d3/<表>`，派生目录种类
+/// `d3/<表>/persist_dir`）：按路径清单上的账本声明（`StoredPathColumn.ledger`）与属主派生目录
+/// （`ManagedDerivedDir`，有声书 / 字幕书持久目录），把属主
 /// 行上落在声明区域里的 `fushi-root://` 值登记成文件行 + 引用行。与运行期对账是**同一个
 /// 实现**（`ManagedFileLedger.syncOwners`），迁移不另写一套判据。
 ///
@@ -21,7 +23,7 @@ Future<List<DbSegment>> expandD3Backfill(V183SegmentContext ctx) async =>
     <DbSegment>[
       for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values)
         DbSegment(
-          'd3/${kind.ownerTable(ctx.db).actualTableName}',
+          kind.segmentId(ctx.db),
           (V183SegmentContext c) => _backfillOwner(c, kind),
           owner: 'D3',
         ),

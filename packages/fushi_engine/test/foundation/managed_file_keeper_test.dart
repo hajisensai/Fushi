@@ -341,10 +341,17 @@ void main() {
       now: () => clock,
       orphanMinAge: Duration.zero,
     );
+    await write(documents, 'fushi_books/b1.fushi-reclaim-5/ch1.xhtml');
+    await write(documents, 'fushi_books/b2/ch1.xhtml');
     await write(documents, 'audiobooks/s1.fushi-reclaim-5/01.mp3');
-    await write(documents, 'audiobooks/s2/01.mp3');
     final ManagedReconcileReport report = await sweeper.reconcile();
-    expect(report.orphans, 1);
+    expect(report.orphans, 2);
+    expect(
+      Directory(
+        p.join(documents, 'fushi_books', 'b1.fushi-reclaim-5'),
+      ).existsSync(),
+      isFalse,
+    );
     expect(
       Directory(
         p.join(documents, 'audiobooks', 's1.fushi-reclaim-5'),
@@ -352,11 +359,113 @@ void main() {
       isFalse,
     );
     expect(
-      Directory(p.join(documents, 'audiobooks', 's2')).existsSync(),
+      Directory(p.join(documents, 'fushi_books', 'b2')).existsSync(),
       isTrue,
-      reason: '没登记的有声书目录不当孤儿（可能由书键哈希认领）',
+      reason: '没登记的书目录不当孤儿（孤儿书找回列给用户）',
     );
     await sweeper.stop();
+  });
+
+  group('有声书持久目录（BUG-5825）', () {
+    String home(String key) => 'audiobooks/${audiobookPersistDirName(key)}';
+
+    Future<void> srt(String uid, {String? audioPaths}) => db.customStatement(
+      'INSERT INTO srt_books (uid, title, audio_paths_json, srt_path, '
+      "imported_at, book_key) VALUES (?, ?, ?, 'fushi-ext:E:/s.srt', 1, '')",
+      <Object?>[uid, uid, audioPaths],
+    );
+
+    test('删书：按书键派生登记的持久目录由回收器整目录删（没有别的删除者）', () async {
+      final File audio = await write(documents, '${home('u1')}/01.mp3');
+      final File manifest = await write(documents, '${home('u1')}/c1.json');
+      await srt(
+        'u1',
+        audioPaths: '["fushi-root://documents/${home('u1')}/01.mp3"]',
+      );
+      await keeper.runPass();
+      expect(await state(home('u1')), 'live');
+      expect(await state('${home('u1')}/01.mp3'), 'live');
+
+      await db.customStatement("DELETE FROM srt_books WHERE uid = 'u1'");
+      await keeper.runPass();
+      expect(audio.existsSync(), isFalse);
+      expect(manifest.existsSync(), isFalse, reason: '没登记的副产物随目录一起删');
+      expect(Directory(p.join(documents, home('u1'))).existsSync(), isFalse);
+      expect(await rows(), isEmpty);
+    });
+
+    test('对账：没登记、里面也没有登记文件的旧目录与散文件交给回收器；在册的、暂存的、刚写的留着', () async {
+      // 账本时钟比墙钟晚两天：此刻写下的都已过了孤儿最小年龄（一小时）。
+      final int future = DateTime.now().millisecondsSinceEpoch + 2 * 86400000;
+      final ManagedFileKeeper sweeper = ManagedFileKeeper(
+        db,
+        now: () => future,
+      );
+      addTearDown(sweeper.stop);
+      // 导入失败没落库的持久目录 / 被同名覆盖作废后再没人认领的目录、散文件。
+      await write(documents, 'audiobooks/orphan/01.mp3');
+      final File stray = await write(documents, 'audiobooks/stray.mp3');
+      // 在册：持久目录（按键派生）、同步来的明文目录（目录本身没登记，里面的音频登记了）。
+      await write(documents, '${home('keep')}/01.mp3');
+      await srt('keep');
+      await write(documents, 'audiobooks/Plain Title/01.mp3');
+      await srt(
+        'plain',
+        audioPaths: '["fushi-root://documents/audiobooks/Plain Title/01.mp3"]',
+      );
+      // 导入暂存，与正在慢慢写的目录（里面的文件比孤儿最小年龄新）。
+      await write(documents, 'audiobooks/.staging/x.part');
+      await write(
+        documents,
+        'audiobooks/importing/sub/01.mp3',
+        modified: DateTime.fromMillisecondsSinceEpoch(future),
+      );
+
+      final ManagedReconcileReport report = await sweeper.reconcile();
+      expect(report.orphans, 2);
+      expect(
+        Directory(p.join(documents, 'audiobooks', 'orphan')).existsSync(),
+        isFalse,
+      );
+      expect(stray.existsSync(), isFalse);
+      expect(Directory(p.join(documents, home('keep'))).existsSync(), isTrue);
+      expect(
+        Directory(p.join(documents, 'audiobooks', 'Plain Title')).existsSync(),
+        isTrue,
+      );
+      expect(
+        Directory(p.join(documents, 'audiobooks', '.staging')).existsSync(),
+        isTrue,
+      );
+      expect(
+        Directory(p.join(documents, 'audiobooks', 'importing')).existsSync(),
+        isTrue,
+        reason: '按整棵树最新的修改时间判年龄',
+      );
+    });
+
+    test('同名覆盖作废的持久目录：再没人认领时由对账兜底收回', () async {
+      final Directory dir = Directory(p.join(documents, home('u2')));
+      await write(documents, '${home('u2')}/01.mp3');
+      await srt('u2');
+      await keeper.runPass();
+      await db.customStatement("DELETE FROM srt_books WHERE uid = 'u2'");
+      // 释放时刻早于目录最后一次写入：回收器把它当同名覆盖、作废待删、不删。
+      clock = DateTime.now().millisecondsSinceEpoch - 60000;
+      await db.customStatement(
+        'UPDATE managed_files SET state_since = ? WHERE rel_path = ?',
+        <Object>[clock, home('u2')],
+      );
+      await keeper.runPass();
+      expect(dir.existsSync(), isTrue);
+      expect(await state(home('u2')), isNull, reason: '待删作废，账本不再记它');
+
+      // 过了孤儿最小年龄、仍没人认领：对账收回。
+      clock = DateTime.now().millisecondsSinceEpoch + 2 * 3600 * 1000;
+      final ManagedReconcileReport report = await keeper.reconcile();
+      expect(report.orphans, 1);
+      expect(dir.existsSync(), isFalse);
+    });
   });
 
   test('宿主没给区域表时 start 抛（装配错误，不静默）', () async {

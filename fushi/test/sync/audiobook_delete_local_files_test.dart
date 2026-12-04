@@ -1,6 +1,7 @@
 /// 有声书删除 + 「同时删除本地文件」的端到端契约（仓库层）：
 /// ① 只删这条记录**显式登记**的原件，同目录里别的书的音频绝不牵连；
-/// ② app 持久目录里的副本不算原件（由 deletePersistDir 回收）；
+/// ② app 持久目录里的副本不算原件（持久目录是这本书的受管文件，删行后由回收器
+///    ManagedFileKeeper 整目录回收，BUG-5825；删除路径自己不碰它）；
 /// ③ 墓碑排在**所有**磁盘操作之前——磁盘尾活会抛（权限拒绝 / 网络盘掉线 / 句柄
 ///    占用），排在它后面一次失败就静默吞掉用户「从所有设备删除」的意图；
 /// ④ 按单一身份删（v183 I1）：身份名下的配对行、cue、各 uid 的持久目录一起走，删完
@@ -164,16 +165,19 @@ void main() {
       deleteLocalFiles: true,
     );
 
+    expect(report.isEmpty, isTrue, reason: '副本随持久目录归回收器，不该在原件删除里重复计数');
     expect(
-      report.isEmpty,
+      persist.existsSync(),
       isTrue,
-      reason: '副本由 deletePersistDir 回收，不该在原件删除里重复计数',
+      reason: '持久目录只由回收器删（BUG-5825），删除路径不是删除者',
     );
-    expect(persist.existsSync(), isFalse, reason: '持久目录整个被回收');
   });
 
-  test('磁盘清理抛异常时 audiobook 墓碑仍然写下去', () async {
-    await insertAudiobook(bookKey: 'book/throws');
+  test('磁盘尾活（原件删除的解析）抛异常时 audiobook 墓碑仍然写下去', () async {
+    await insertAudiobook(
+      bookKey: 'book/throws',
+      audioPaths: <String>[p.join(tmp.path, 'throws.mp3')],
+    );
     AudiobookStorage.documentsRootResolver = () async =>
         throw const FileSystemException('boom');
 
@@ -181,6 +185,7 @@ void main() {
       repo.deleteAudiobookIdentity(
         audiobookIdForBook('book/throws'),
         propagateDeletion: true,
+        deleteLocalFiles: true,
       ),
       throwsA(isA<FileSystemException>()),
     );
@@ -233,8 +238,10 @@ void main() {
       expect(await identityCount(), 0);
       expect(await db.getAllSrtBooks(), isEmpty);
       expect(await repo.cuesForBook('K'), isEmpty);
-      expect(bookDir.existsSync(), isFalse);
-      expect(uidDir.existsSync(), isFalse, reason: '配对行 uid 的持久目录也回收');
+      // 正文 bookKey 与配对行 uid 的持久目录都归回收器（按书键派生登记，BUG-5825）：
+      // 删除路径不碰，由 ManagedFileKeeper 整目录删。
+      expect(bookDir.existsSync(), isTrue);
+      expect(uidDir.existsSync(), isTrue);
     });
 
     test('只剩配对行（audiobooks 行已没了）的身份也能删', () async {

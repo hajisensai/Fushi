@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart' show fnv1a32Hex, fushiDebugPrint;
+import 'package:fushi_core/fushi_core.dart'
+    show audiobookPersistDirName, fushiDebugPrint;
 import 'package:path/path.dart' as p;
 
 abstract final class AudiobookStorage {
@@ -116,16 +117,15 @@ abstract final class AudiobookStorage {
     return probe(path);
   }
 
-  /// FNV-1a 32 位（UTF-8 逐字节），委托 fushi_core 单一真相源；输出与历史手写
-  /// 副本逐字节一致（金标锁在 fushi_core 的 stable_hash_test.dart）——哈希已
-  /// 固化进 `<docs>/audiobooks/<hash>/` 持久目录名，不得漂移。
-  static String _stableHash(String input) => fnv1a32Hex(utf8.encode(input));
-
   /// [bookUid] 的 persist 目录 `<documents>/audiobooks/<fnv1a32Hex(bookUid)>` 的纯派生
-  /// （**不创建**）。[ensurePersistDir] 与存储页的占用统计都走这一处：persist 目录
-  /// 长什么样只有这里知道，别处不另抄一份哈希规则。
+  /// （**不创建**）。目录名只由 fushi_core [audiobookPersistDirName] 给出：受管文件账本按
+  /// 同一个函数把它登记成这本书（`audiobooks` / `srt_books` 行）的目录型受管文件
+  /// （BUG-5825），删书时由唯一回收器 `ManagedFileKeeper` 整目录删——这里**没有**删除口。
   static String persistDirPathUnder(String documentsRootPath, String bookUid) =>
-      p.join(_persistRootUnder(documentsRootPath), _stableHash(bookUid));
+      p.join(
+        _persistRootUnder(documentsRootPath),
+        audiobookPersistDirName(bookUid),
+      );
 
   static String _persistRootUnder(String documentsRootPath) =>
       p.join(documentsRootPath, 'audiobooks');
@@ -718,54 +718,6 @@ abstract final class AudiobookStorage {
       if (dir.existsSync() && dir.listSync().isEmpty) await dir.delete();
     } catch (e) {
       fushiDebugPrint('[fushi-import] swap cleanup: ${dir.path} failed: $e');
-    }
-  }
-
-  /// [path] 是否落在 [bookUid] 的持久目录里：现行哈希目录或旧版 `hashCode` 目录，
-  /// 与 [deletePersistDir] 删的是同两处。整目录删除前用它排除「还有登记指着里面的
-  /// 文件」，否则会连用户刚选的音频一起删掉。
-  static Future<bool> persistDirContains(String bookUid, String path) async {
-    final Directory docs = await _documentsRoot();
-    for (final String name in <String>[
-      _stableHash(bookUid),
-      bookUid.hashCode.toRadixString(16),
-    ]) {
-      if (_isInside(
-        Directory(p.join(_persistRootUnder(docs.path), name)),
-        path,
-      )) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /// 删书时回收这本书的有声书持久目录：正文 [bookKey] 的与它名下每个 srt 行 uid 的
-  /// （[srtUids] 取 `loadSrtBookRowsForBody`）。app 删书与互联 host 删书共用这一处。
-  static Future<void> deleteBookAudioPersistDirs(
-    String bookKey,
-    Iterable<String> srtUids,
-  ) async {
-    for (final String key in <String>{bookKey, ...srtUids}) {
-      await deletePersistDir(key);
-    }
-  }
-
-  static Future<void> deletePersistDir(String bookUid) async {
-    final Directory docs = await _documentsRoot();
-    final Directory dir = Directory(persistDirPathUnder(docs.path, bookUid));
-    if (dir.existsSync()) {
-      await dir.delete(recursive: true);
-      fushiDebugPrint('[fushi-import] deleted persist dir: ${dir.path}');
-    }
-    final Directory oldDir = Directory(
-      p.join(_persistRootUnder(docs.path), bookUid.hashCode.toRadixString(16)),
-    );
-    if (oldDir.existsSync()) {
-      await oldDir.delete(recursive: true);
-      fushiDebugPrint(
-        '[fushi-import] deleted legacy persist dir: ${oldDir.path}',
-      );
     }
   }
 }

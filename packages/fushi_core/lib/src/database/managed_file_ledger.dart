@@ -28,6 +28,10 @@
 /// 落在宿主区域表（[ManagedAreaTable]，`StorageRootTable.managedAreas`）的某个区域里、且该
 /// 区域在本列声明的 [ManagedLedgerSpec.areas] 之内。其余（来源里的文件、外部路径、URL、
 /// 根下别处的文件）不登记、永远不由账本删除。
+///
+/// 另一种登记来源是属主按键派生的目录（[ManagedDerivedDir]：有声书 / 字幕书持久目录，
+/// BUG-5825）：属主行在、键非空，它就登记成该属主的目录型受管文件；入队、释放、权威核对
+/// 都按键列判，与路径列同一套流程。
 library;
 
 import 'dart:convert';
@@ -179,6 +183,24 @@ final class _CollectPathElements implements PathElementMapper {
 /// SQLite 一条语句的变量上限之内的分批大小。
 const int _kChunk = 400;
 
+/// `managed_files f` 上的「最外层在册条目」：不是待删，且不落在另一条不是待删的目录型
+/// 条目里面（目录的字节已含它，存储页不重复计）。
+const String _kTopLevelLiveSql =
+    "f.state != 'pending_delete' AND NOT EXISTS (SELECT 1 FROM managed_files d "
+    "WHERE d.is_dir = 1 AND d.state != 'pending_delete' AND d.root_id = "
+    "f.root_id AND substr(f.rel_path, 1, length(d.rel_path) + 1) = "
+    "d.rel_path || '/')";
+
+/// 账本会登记的全部区域（`StorageArea.id`）：路径清单上账本列声明的区域，加上属主派生
+/// 目录（[ManagedDerivedDir]）落在的区域。宿主据此知道哪些区域的占用由账本给出（存储页，
+/// BUG-5818），守卫据此核对这些区域都在宿主的受管区域表里。
+Set<String> managedLedgerAreaIds() => <String>{
+  for (final StoredPathColumn column in kStoredPathColumns)
+    ...?column.ledger?.areas,
+  for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values)
+    if (kind.derivedDir case final ManagedDerivedDir derived) derived.areaId,
+};
+
 /// 库侧账本（见库文档）。
 final class ManagedFileLedger {
   /// [areas] 是宿主的受管区域表；[now] 只给测试。
@@ -303,11 +325,11 @@ final class ManagedFileLedger {
     ManagedLedgerSyncReport report,
   ) async {
     final List<StoredPathColumn> columns = kind.ledgerColumns();
+    final ManagedDerivedDir? derived = kind.derivedDir;
     final TableInfo<Table, Object?> table = kind.ownerTable(_db);
     final String idSql = kind.ownerIdSql(_db, row: 't');
     final String select =
-        'SELECT $idSql AS owner_id, '
-        '${<String>[for (int i = 0; i < columns.length; i++) 't."${columns[i].of(_db).name}" AS c$i'].join(', ')} '
+        'SELECT ${<String>['$idSql AS owner_id', for (int i = 0; i < columns.length; i++) 't."${columns[i].of(_db).name}" AS c$i', if (derived != null) 't."${derived.keyColumn(_db).name}" AS k'].join(', ')} '
         'FROM "${table.actualTableName}" t';
     final Map<String, Map<ManagedFileKey, _Wanted>> out =
         <String, Map<ManagedFileKey, _Wanted>>{};
@@ -321,6 +343,14 @@ final class ManagedFileLedger {
         for (final _Wanted w in _classify(columns[i], value, report)) {
           mine.putIfAbsent(w.key, () => w);
         }
+      }
+      if (derived != null) {
+        final _Wanted? w = _derive(
+          derived,
+          row.readNullable<String>('k'),
+          report,
+        );
+        if (w != null) mine.putIfAbsent(w.key, () => w);
       }
     }
 
@@ -387,6 +417,26 @@ final class ManagedFileLedger {
       );
     }
     return out;
+  }
+
+  /// 派生目录声明 [derived] 上键为 [key] 的目录（空键不派生；区域不在宿主表里只计数）。
+  _Wanted? _derive(
+    ManagedDerivedDir derived,
+    String? key,
+    ManagedLedgerSyncReport report,
+  ) {
+    final String? leaf = key == null ? null : derived.leafOf(key);
+    if (leaf == null) return null;
+    final ManagedArea? area = areas.byId[derived.areaId];
+    if (area == null) {
+      report.outsideArea++;
+      return null;
+    }
+    return _Wanted(
+      ManagedFileKey(area.root, '${area.relativePath}/$leaf'),
+      area.id,
+      true,
+    );
   }
 
   /// [kind] 的现有引用（[ownerIds] 为 null = 全部）。
@@ -485,10 +535,15 @@ final class ManagedFileLedger {
       );
       if (kind == null) continue;
       (owners[kind] ??= <String>{}).add(row.read<String>('owner_id'));
-      final StoredPathColumn? column = _ledgerColumn(
-        kind,
-        row.read<String>('column_name'),
-      );
+      final String columnName = row.read<String>('column_name');
+      final ManagedDerivedDir? derived = kind.derivedDir;
+      if (derived != null) {
+        if (derived.keyColumn(_db).name != columnName) continue;
+        final _Wanted? w = _derive(derived, row.read<String>('value'), report);
+        if (w != null) named.putIfAbsent(w.key, () => w);
+        continue;
+      }
+      final StoredPathColumn? column = _ledgerColumn(kind, columnName);
       if (column == null) continue;
       for (final _Wanted w in _classify(
         column,
@@ -584,12 +639,13 @@ final class ManagedFileLedger {
   );
 
   /// [keys] 里仍被库里**任何**路径列（不只账本列：最近打开的快照、音乐播放记录……都算）
-  /// 指着的文件——回收前的权威核对。目录键还认「有值落在目录里面」。
+  /// 指着的文件——回收前的权威核对。目录键还认「有值落在目录里面」；派生目录
+  /// （[ManagedDerivedDir]）还认「有属主行的键派生出它」。
   Future<Set<ManagedFileKey>> referencedAnywhere(
     Iterable<(ManagedFileKey, bool)> keys,
   ) async {
     final List<(ManagedFileKey, bool)> all = keys.toList(growable: false);
-    final Set<ManagedFileKey> out = <ManagedFileKey>{};
+    final Set<ManagedFileKey> out = await _derivedReferenced(all);
     for (int i = 0; i < all.length; i += 50) {
       final List<(ManagedFileKey, bool)> chunk = all.sublist(
         i,
@@ -598,6 +654,47 @@ final class ManagedFileLedger {
       for (final StoredPathColumn column in kStoredPathColumns) {
         if (out.length == all.length) return out;
         await _referencedIn(column, chunk, out);
+      }
+    }
+    return out;
+  }
+
+  /// [keys] 里是某个属主行按键派生出的目录的那些（派生目录只按目录键核对）。
+  Future<Set<ManagedFileKey>> _derivedReferenced(
+    List<(ManagedFileKey, bool)> keys,
+  ) async {
+    final Set<ManagedFileKey> out = <ManagedFileKey>{};
+    for (final ManagedFileOwnerKind kind in ManagedFileOwnerKind.values) {
+      final ManagedDerivedDir? derived = kind.derivedDir;
+      if (derived == null) continue;
+      final ManagedArea? area = areas.byId[derived.areaId];
+      if (area == null) continue;
+      final String prefix = '${area.relativePath}/';
+      final Set<ManagedFileKey> candidates = <ManagedFileKey>{
+        for (final (ManagedFileKey key, bool isDir) in keys)
+          if (isDir &&
+              !out.contains(key) &&
+              areas.areaOf(key.root, key.rel) == area &&
+              key.rel.startsWith(prefix) &&
+              !key.rel.substring(prefix.length).contains('/'))
+            key,
+      };
+      if (candidates.isEmpty) continue;
+      // 派生不可逆（哈希），按属主表的键整列算一遍：属主表是书级的小表。
+      final String keyColumn = derived.keyColumn(_db).name;
+      final List<QueryRow> rows = await _db
+          .customSelect(
+            'SELECT "$keyColumn" AS k FROM '
+            '"${kind.ownerTable(_db).actualTableName}" WHERE "$keyColumn" != \'\'',
+          )
+          .get();
+      final Set<String> leaves = <String>{
+        for (final QueryRow row in rows)
+          if (derived.leafOf(row.read<String>('k')) case final String leaf)
+            leaf,
+      };
+      for (final ManagedFileKey key in candidates) {
+        if (leaves.contains(key.rel.substring(prefix.length))) out.add(key);
       }
     }
     return out;
@@ -756,8 +853,8 @@ final class ManagedFileLedger {
   ///
   /// 不用「把释放时刻推到现在」表达新内容：那样下一轮回收时 mtime 已早于新时刻，保护
   /// 只管得住一轮。新内容的属主行落库时经待分类队列重新登记；始终没人认领的按未登记
-  /// 文件处理：图片区域由对账扫描兜底、书的解压目录交孤儿书找回，有声书目录没有兜底
-  /// （`audiobooks/` 只扫回收墓碑）。回收器自己改名出来的墓碑不走这里（按构造就是被
+  /// 文件处理：图片区域与有声书区域由对账扫描（过了孤儿最小年龄）收回、交回收器删，书的
+  /// 解压目录交孤儿书找回。回收器自己改名出来的墓碑不走这里（按构造就是被
   /// 释放的内容，删失败照 [recordReclaimFailure] 留待下一轮）。
   Future<void> abandonSuperseded(ManagedFileKey key) => _forgetPending(key);
 
@@ -842,6 +939,21 @@ final class ManagedFileLedger {
     _notifyLedgerChanged();
   }
 
+  /// 把账本会登记的区域里一个**没登记**的路径交给回收器删（导入失败留下的持久目录、用户
+  /// 丢弃的孤儿书目录）：以待删入账，回收器删之前照样做 [referencedAnywhere] 核对。受管
+  /// 区域里的删除只有回收器一家（BUG-5825），别处不直接递归删。已在账本里的键不动（它有
+  /// 自己的引用 / 待删状态）。[path] 不在账本会登记的区域里返回 false：不归账本，调用方
+  /// 自行处置。
+  Future<bool> discard(StoredPath path, {required bool isDir}) async {
+    if (path is! RootedPath) return false;
+    final ManagedArea? area = areas.areaOf(path.root, path.rel);
+    if (area == null || !managedLedgerAreaIds().contains(area.id)) return false;
+    await adoptOrphans(<(ManagedFileKey, String)>[
+      (ManagedFileKey(path.root, path.rel), area.id),
+    ], isDir: isDir);
+    return true;
+  }
+
   /// 账本里已知的 [root] 下、以 [relPrefix] 开头的键（对账扫区域时比对用）。
   Future<Set<String>> knownRels(StorageRootId root, String relPrefix) async {
     final List<QueryRow> rows = await _db
@@ -860,13 +972,16 @@ final class ManagedFileLedger {
     };
   }
 
-  /// 各区域在账本里的用量（存储页的快速总量；`unmeasured` = 还没对账测过大小的条数）。
+  /// 各区域在账本里的用量（存储页受管区域的总量，BUG-5818）：只算「最外层」的条目——落在
+  /// 另一条目录型条目里面的文件（有声书持久目录里登记过的音频）已经算在目录的字节里，
+  /// 不重复计。`unmeasured` = 还在盘上、还没对账测过大小的条数（`missing` 的不在盘上，
+  /// 不算待测）。
   Future<Map<String, ManagedAreaUsage>> usageByArea() async {
     final List<QueryRow> rows = await _db
         .customSelect(
           'SELECT area_id, COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS b, '
-          'SUM(CASE WHEN bytes IS NULL THEN 1 ELSE 0 END) AS u '
-          "FROM managed_files WHERE state != 'pending_delete' GROUP BY area_id",
+          "SUM(CASE WHEN bytes IS NULL AND state = 'live' THEN 1 ELSE 0 END) "
+          'AS u FROM managed_files f WHERE $_kTopLevelLiveSql GROUP BY area_id',
           readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
             _db.managedFiles,
           },

@@ -127,7 +127,7 @@ const PathValueShape _stringList = kPathListJsonShape;
 const Set<String> _kCoverAreas = <String>{'video_covers'};
 const Set<String> _kSubtitleAreas = <String>{'video_subtitles'};
 const Set<String> _kBookAreas = <String>{'epub_books'};
-const Set<String> _kAudiobookAreas = <String>{'audiobooks'};
+const Set<String> _kAudiobookAreas = <String>{kAudiobookPersistArea};
 const Set<String> _kGameCoverAreas = <String>{'game_covers'};
 
 ManagedLedgerSpec _ledger(

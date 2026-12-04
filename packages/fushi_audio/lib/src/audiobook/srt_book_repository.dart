@@ -562,7 +562,8 @@ class SrtBookRepository {
         // best-effort：记账失败不影响字幕书已删。
       }
     }
-    await AudiobookStorage.deletePersistDir(uid);
+    // 持久目录是这一行的受管文件（按 uid 派生登记，BUG-5825）：删行触发器已释放引用，
+    // 由唯一回收器 `ManagedFileKeeper` 删，这里不碰。
     if (!deleteLocalFiles || before == null) {
       return SrtBookDeleteResult(deleted: deleted);
     }

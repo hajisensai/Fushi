@@ -38,8 +38,8 @@ void main() {
   setUp(() async {
     db = _memDb();
     repo = SrtBookRepository(db);
-    // AudiobookStorage.deletePersistDir 会解析文档目录；单测里没有 path_provider
-    // 平台通道，注入临时目录解析器（该目录不存在，deletePersistDir 直接 no-op）。
+    // 删除路径里的原件解析会取文档目录；单测里没有 path_provider 平台通道，注入临时
+    // 目录解析器。
     AudiobookStorage.documentsRootResolver = () async =>
         Directory.systemTemp.createTemp('srt_tombstone_test');
   });

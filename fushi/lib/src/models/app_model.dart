@@ -1495,16 +1495,11 @@ class AppModel
                 title: title,
               ),
             ),
-            // 对端删书时 host 上 DB 行以外的东西：有声书 / 配对字幕书持久目录、override
-            // 书名与封面（#3722 c37 审查遗留，同 BUG-4973）。
+            // 对端删书时 host 上 DB 行以外、只有 app 知道放在哪的东西：override 书名与封面
+            // （#3722 c37 审查遗留，同 BUG-4973）。解压目录与有声书持久目录归回收器（BUG-5825）。
             bookDiskCleanup: HostProvided<LibraryBookDiskCleanup>(
-              (EpubBookRow row, List<String> srtUids) =>
-                  ReaderFushiSource.instance.cleanupBookFilesForHostDelete(
-                    db: database,
-                    appModel: this,
-                    row: row,
-                    srtUids: srtUids,
-                  ),
+              (EpubBookRow row) => ReaderFushiSource.instance
+                  .cleanupBookFilesForHostDelete(appModel: this, row: row),
             ),
             // 书架上的在线漫画没下载的章由本机运行时现取给对端（iPhone 没有在线源
             // 宿主，只能经互联读）。

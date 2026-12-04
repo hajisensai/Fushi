@@ -768,19 +768,12 @@ class SyncAssetPackageService {
       ..tokenTiming = CueTokenTiming.tryParseJson(_cueTokenTimingJson(cue));
   }
 
-  /// 撤掉一本刚生成、还没被任何 SrtBooks 行引用的正文（行 + 解包目录）。失败只留痕：
-  /// 调用方正在把原始错误往上抛，清理失败不能盖掉它。
+  /// 撤掉一本刚生成、还没被任何 SrtBooks 行引用的正文（行；解包目录是这一行的受管文件，
+  /// 删行触发器释放引用、由回收器删，BUG-5825）。失败只留痕：调用方正在把原始错误往上抛，
+  /// 清理失败不能盖掉它。
   Future<void> _deleteGeneratedBody(String bookKey) async {
     try {
-      final EpubBookRow? row = await _db.getEpubBook(bookKey);
       await _db.deleteEpubBook(bookKey);
-      if (row != null &&
-          rootRegistry.localPathOrEmpty(row.extractDir).isNotEmpty) {
-        final Directory dir = Directory(
-          rootRegistry.localPathOrEmpty(row.extractDir),
-        );
-        if (await dir.exists()) await dir.delete(recursive: true);
-      }
     } catch (e, stack) {
       engineLog.log('SyncAssetPackageService.deleteGeneratedBody', e, stack);
     }

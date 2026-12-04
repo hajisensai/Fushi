@@ -462,9 +462,12 @@ class EpubStorage {
     return p.join(base, bookKey);
   }
 
-  /// Delete an extracted directory by its absolute path (the stored
-  /// `extract_dir` column). Use this to remove an existing book whose on-disk
-  /// folder name may still be a legacy int id.
+  /// 删一个**受管区域之外**的书目录（在线漫画留在下载根里、用户选择丢弃的那份）。
+  ///
+  /// 书库根（`fushi_books`，受管区域）里的书目录不走这里：库里书的解压目录是
+  /// `epub_books` 行的受管文件，删行后由回收器 `ManagedFileKeeper` 删；没登记的孤儿
+  /// 目录经 `discardIntoManagedReclaim` 交给回收器（受管区域只有回收器一家删，BUG-5825，
+  /// 守卫 `fushi/test/storage/managed_area_single_deleter_guard_test.dart`）。
   ///
   /// Also drops the book's derived illustration-index cache, which lives under
   /// the support root keyed by this path (BUG-3433) — first, so a locked

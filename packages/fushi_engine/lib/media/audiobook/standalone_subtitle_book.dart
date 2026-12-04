@@ -15,6 +15,8 @@ import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart'
+    show discardIntoManagedReclaim;
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart';
 import 'package:path/path.dart' as p;
 
@@ -206,10 +208,14 @@ Future<SrtBook> importStandaloneSubtitleBook({
 }
 
 /// [importStandaloneSubtitleBook] 正文落库之后失败时的回滚：删已落的 `SrtBook`
-/// （[savedBook]，连带它的持久目录）、正文 EPUB 行与解包目录、这本书的持久目录
-/// [persistDir]。每步各自记日志、不打断后续步骤，原始错误由调用方照常抛出（回滚
-/// 失败不能盖掉导入失败的真实原因）。建书成功后外层再失败（如远端绑定写不进去）
-/// 也走这里，保证同一种回滚只有一份实现。
+/// （[savedBook]）与正文 EPUB 行，把这本书的持久目录 [persistDir] 交给回收器。每步各自
+/// 记日志、不打断后续步骤，原始错误由调用方照常抛出（回滚失败不能盖掉导入失败的真实
+/// 原因）。建书成功后外层再失败（如远端绑定写不进去）也走这里，保证同一种回滚只有一份
+/// 实现。
+///
+/// 磁盘上不直接删任何东西（受管区域只有回收器一家删，BUG-5825）：删掉的行的解包目录与
+/// 持久目录由删行触发器释放、回收器删；行还没落就失败时持久目录没人登记，经
+/// [discardIntoManagedReclaim] 以待删交给回收器。
 Future<void> rollbackStandaloneSubtitleBook({
   required FushiDatabase db,
   required SrtBookRepository repo,
@@ -227,22 +233,14 @@ Future<void> rollbackStandaloneSubtitleBook({
   }
   if (bookKey.isNotEmpty) {
     try {
-      final EpubBookRow? row = await db.getEpubBook(bookKey);
       await db.deleteEpubBook(bookKey);
-      if (row != null &&
-          rootRegistry.localPathOrEmpty(row.extractDir).isNotEmpty) {
-        final Directory dir = Directory(
-          rootRegistry.localPathOrEmpty(row.extractDir),
-        );
-        if (dir.existsSync()) await dir.delete(recursive: true);
-      }
     } catch (e, stack) {
       engineLog.log('importStandaloneSubtitleBook.rollbackEpub', e, stack);
     }
   }
   if (persistDir != null) {
     try {
-      if (persistDir.existsSync()) await persistDir.delete(recursive: true);
+      await discardIntoManagedReclaim(db, persistDir.path, isDir: true);
     } catch (e, stack) {
       engineLog.log(
         'importStandaloneSubtitleBook.rollbackPersistDir',

@@ -951,9 +951,10 @@ void main() {
     // ── deleteAudiobook ──────────────────────────────────────────────────────
 
     test(
-      'deleteAudiobook 后 listAudiobooks 不含该书，内部复制的 audioRoot 目录被删',
+      'deleteAudiobook 后 listAudiobooks 不含该书；内部复制的 audioRoot 目录不由删除路径删',
       () async {
-        // 内部复制音频落在 <docs>/audiobooks 持久根内 → isReferencedPath=false → 删。
+        // 内部复制音频落在 <docs>/audiobooks 受管区域里：它是这本书的受管文件，删行后由
+        // 唯一回收器 ManagedFileKeeper 删（BUG-5825），删除路径自己不碰。
         final Directory audioDir = Directory(
           p.join(tmp.path, 'docs', 'audiobooks', 'del-audio'),
         );
@@ -966,7 +967,7 @@ void main() {
 
         final List<RemoteAudiobookInfo> list = await svc.listAudiobooks();
         expect(list, isEmpty);
-        expect(audioDir.existsSync(), isFalse);
+        expect(audioDir.existsSync(), isTrue, reason: '删除路径不是受管区域的删除者');
       },
     );
 

@@ -27,7 +27,12 @@ export 'src/database/migrations/v183/i1_audiobook_identity_sql.dart'
         kEpubBackedSrtUidPrefix;
 export 'src/database/migrations/v183/ledger.dart';
 export 'src/database/migrations/v183/managed_file_triggers.dart'
-    show ManagedFileOwnerKind, kManagedFileReleaseTriggerName;
+    show
+        ManagedDerivedDir,
+        ManagedFileOwnerKind,
+        audiobookPersistDirName,
+        kAudiobookPersistArea,
+        kManagedFileReleaseTriggerName;
 export 'src/database/migrations/v183/retired_pref_families.dart';
 export 'src/database/migrations/v183/runner.dart'
     show
