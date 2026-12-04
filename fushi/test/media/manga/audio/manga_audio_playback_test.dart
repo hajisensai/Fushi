@@ -131,11 +131,13 @@ class _Player extends ChangeNotifier implements MangaAudioPlayerPort {
       fromMs: pos,
     );
     final Completer<void>? gate = seekGate;
-    await _seekTracker.awaitCommand(request, () async {
+    Future<void> seekCommand() async {
       seeks.add(ms);
       if (gate != null) await gate.future;
       pos = ms;
-    });
+    }
+
+    await _seekTracker.awaitCommand(request, seekCommand);
     notifyListeners();
   }
 
