@@ -175,8 +175,8 @@ void main() {
         '\n  /// 播放指定 cue 单句后暂停',
       );
       final int jumpIdx = skipToCue.indexOf('onExplicitCueJump?.call(cue);');
-      // BUG-3798：物理 seek 收敛到 _seekPlatformForExplicitSeek（登记平台在途窗口）。
-      final int seekIdx = skipToCue.indexOf('_seekPlatformForExplicitSeek(');
+      // BUG-3798：物理 seek 收敛到 _seekTo（经 SeekTracker 登记在途窗口）。
+      final int seekIdx = skipToCue.indexOf('_seekTo(\n      SeekKind.cue,');
       expect(
         jumpIdx,
         isNonNegative,

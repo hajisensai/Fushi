@@ -72,7 +72,7 @@ void main() {
     expect(
       nav,
       contains(
-        'bool get_active=>_prefs.mangaPanelNavigation&&!_host.panelHostIsWebtoon;',
+        'boolget_active=>_prefs.mangaPanelNavigation&&!_host.panelHostIsWebtoon;',
       ),
       reason: 'tryTurn 与翻页预热共用同一个「导航开关 + 非条漫」判据',
     );

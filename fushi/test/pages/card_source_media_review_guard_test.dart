@@ -146,10 +146,12 @@ void main() {
         streamBranch,
         isNot(contains('card_source_review_local_required')),
       );
+      // 分流判据按条目的本地路径（受管根解析后）判网页站，与格式无关。
       expect(
-        streamBranch,
+        streamBranch.replaceAll(RegExp(r'\s+'), ''),
         contains(
-          'if (!_sourceReviewActive && shouldOpenInWebVideoPlayer(row.videoPath))',
+          'if(!_sourceReviewActive&&shouldOpenInWebVideoPlayer('
+          'rootRegistry.localPathOrEmpty(row.videoPath),))',
         ),
       );
     },
