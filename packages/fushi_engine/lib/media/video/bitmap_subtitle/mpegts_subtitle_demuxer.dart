@@ -16,7 +16,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_core/fushi_core.dart'
+    show InvariantError, runIsolateWithRoots;
 
 /// 一个字幕包：90 kHz 的显示时间戳 + 原始 payload。
 class BitmapSubtitlePacket {
@@ -80,12 +81,13 @@ class MpegTsSubtitleDemuxSession implements Finalizable {
   int get needOffset => FushiComputeTs.instance.needOffset(handle);
 
   /// 把 [path] 从 [needOffset] 起到文件尾的新字节喂进去（在后台 isolate 读文件 + 解析），
-  /// 返回本次新交出的包。文件比已解析的位置还短时抛 [StateError]（调用方换新会话）。
+  /// 返回本次新交出的包。文件比已解析的位置还短时抛 [TsPayloadShrankException]（调用方
+  /// 换新会话）。
   Future<List<BitmapSubtitlePacket>> readMore(
     String path, {
     required bool complete,
   }) async {
-    if (_closed) throw StateError('demux session closed');
+    if (_closed) throw InvariantError('demux session closed');
     if (completed) return const <BitmapSubtitlePacket>[];
     final int address = handle;
     final List<BitmapSubtitlePacket> fresh = await runIsolateWithRoots(
@@ -117,7 +119,7 @@ List<BitmapSubtitlePacket> _readAndFeed(
   try {
     final int length = file.lengthSync();
     if (length < from) {
-      throw StateError('TS payload shrank below the parsed offset');
+      throw TsPayloadShrankException(path, length, from);
     }
     file.setPositionSync(from);
     chunk = file.readSync(length - from);
@@ -133,4 +135,18 @@ List<BitmapSubtitlePacket> _readAndFeed(
     ))
       BitmapSubtitlePacket(pts90k: p.pts90k, data: p.data),
   ];
+}
+
+/// TS 文件比 demux 会话已解析到的位置还短（文件被替换 / 截断）：文件状态的运行期失败，
+/// 调用方丢掉旧会话、从头再解。
+final class TsPayloadShrankException implements Exception {
+  const TsPayloadShrankException(this.path, this.length, this.parsedOffset);
+
+  final String path;
+  final int length;
+  final int parsedOffset;
+
+  @override
+  String toString() =>
+      'TsPayloadShrankException: $path is $length bytes, parsed up to $parsedOffset';
 }

@@ -3,9 +3,9 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import 'reader_commands.dart';
-import 'shelf_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/reader_commands.dart';
+import 'package:fushi_cli/src/commands/shelf_commands.dart';
 
 /// library 域命令（app 侧路由见 `fushi/lib/src/ops/ctl_library_routes.dart`）。
 ///
@@ -875,8 +875,9 @@ void _configureSourceAdd(ArgParser parser) => parser.addOption(
 CtlRequestSpec _buildSourceAdd(CtlCommandContext context) {
   final String path = context.positional(0, '目录');
   final String? kind = context.option('kind');
-  if (kind == null)
+  if (kind == null) {
     throw const CtlUsageError('需要 --kind（book / video / manga）');
+  }
   return CtlRequestSpec.post(
     '$_root/sources',
     body: <String, Object?>{'path': ctlAbsolutePath(path), 'kind': kind},

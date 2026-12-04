@@ -33,7 +33,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:path/path.dart' as p;
-import 'package:pdfrx/pdfrx.dart';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/epub/book_file_location.dart';
@@ -47,15 +46,14 @@ import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
-import 'package:fushi/src/pdf/pdf_engine.dart';
-import 'package:fushi/src/pdf/pdf_importer.dart';
+import 'package:fushi_engine/pdf/pdf_raster.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
+import 'package:fushi_engine/pdf/pdfium_runtime.dart'
+    show PdfDocumentUnreadableException;
 import 'package:fushi_engine/sync/ttu_filename.dart';
 
-/// PDF 逐页导出页图时的目标宽度（px）。比封面的 600 大得多：页图是**要拿去 OCR 再
-/// 查词**的，600px 的扫描页在识别端就是一团糊。
-const double kPdfPageRasterWidth = 1600;
-
-/// 把 [pdfPath] 的每一页栅格化成 PNG 落进 [staging]，返回页数。
+/// 把 [pdfPath] 的每一页栅格化成页图落进 [staging]，返回页数（真实实现是引擎的
+/// [rasterizeDocumentToJpegs]：宽 [kPdfPageRasterWidth] 的 JPEG，编码在后台 isolate）。
 ///
 /// 注入点：PDFium 是平台原生库，`flutter test` 里拉不起来（native assets 不布置、
 /// worker isolate 直接 open 失败）。把这一处原生依赖收成可替换函数，转化的编排、
@@ -260,7 +258,7 @@ abstract final class BookFormatRebuild {
     void Function(int done, int total)? onProgress,
   }) async {
     // 暂存是书目录的兄弟 `.tmp-*`（生产上就是书库根），不放系统临时目录也不放书目录里面：与书目录同卷，
-    // 逐页栅格化出来的 PNG 移进 `images/` 是 rename（数据根在别的盘时，系统临时目录
+    // 逐页栅格化出来的页图移进 `images/` 是 rename（数据根在别的盘时，系统临时目录
     // 等于每页写两遍）；又不在书目录内，不会和 EPUB 解压树 / 已有 `images/` 撞名；
     // 被杀留下的残留归导入残留清扫管。
     final Directory staging = Directory(
@@ -339,28 +337,16 @@ abstract final class BookFormatRebuild {
     Directory staging,
     void Function(int done, int total)? onProgress,
   ) async {
-    await PdfEngine.ensureInitialized();
-    final PdfDocument document = await PdfDocument.openFile(pdfPath);
     try {
-      final int total = document.pages.length;
-      if (total <= 0) {
-        throw const MangaImportException('PDF has no pages');
-      }
-      for (int i = 0; i < total; i++) {
-        final Uint8List? png = await PdfEngine.renderPagePng(
-          document.pages[i],
-          targetWidth: kPdfPageRasterWidth,
-        );
-        if (png == null) {
-          throw MangaImportException('Could not rasterise PDF page ${i + 1}');
-        }
-        final String name = 'page_${i.toString().padLeft(6, '0')}.png';
-        await File(p.join(staging.path, name)).writeAsBytes(png, flush: true);
-        onProgress?.call(i + 1, total);
-      }
-      return total;
-    } finally {
-      await document.dispose();
+      return await rasterizeDocumentToJpegs(
+        pdfPath,
+        staging,
+        onProgress: onProgress,
+      );
+    } on PdfDocumentUnreadableException catch (e, stack) {
+      Error.throwWithStackTrace(MangaImportException(e.reason), stack);
+    } on PdfRasterException catch (e, stack) {
+      Error.throwWithStackTrace(MangaImportException(e.toString()), stack);
     }
   }
 
@@ -428,15 +414,7 @@ abstract final class BookFormatRebuild {
     });
   }
 
-  static Future<int> _countPdfPages(String pdfPath) async {
-    await PdfEngine.ensureInitialized();
-    final PdfDocument document = await PdfDocument.openFile(pdfPath);
-    try {
-      return document.pages.length;
-    } finally {
-      await document.dispose();
-    }
-  }
+  static Future<int> _countPdfPages(String pdfPath) => pdfPageCount(pdfPath);
 
   // ── 共享探测原语 ────────────────────────────────────────────────────
 
@@ -446,7 +424,7 @@ abstract final class BookFormatRebuild {
     if (!Directory(extractDir).existsSync()) return null;
     try {
       return EpubParser.parseFromExtracted(extractDir);
-    } catch (_) {
+    } on Exception {
       return null;
     }
   }

@@ -50,9 +50,10 @@ extension _SyncOrchestratorLocalAudio on SyncOrchestrator {
     // 改过名就会再传一次。两边都有库时才记——这时匹配结果才受影响。
     if (remoteEntries.isNotEmpty &&
         locals.isNotEmpty &&
-        !interconnectHostReportsLocalAudioContentId(
-          await _roundHostCapabilities(report, backend),
-        )) {
+        !(await _roundHostCapabilities(
+          report,
+          backend,
+        )).has(HostCapability.localAudioContentId)) {
       report.notePeerGap(
         SyncPeerGapDimension.localAudioIdentity,
         outdated: true,

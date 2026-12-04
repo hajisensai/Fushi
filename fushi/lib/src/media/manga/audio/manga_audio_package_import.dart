@@ -512,6 +512,17 @@ Future<void> _importVolume(
   final Directory backup = Directory(p.join(undoDir.path, volume.id));
   final List<Future<void> Function()> rollback = <Future<void> Function()>[];
   final Map<String, Object?> journal = <String, Object?>{'id': volume.id};
+  // 失败时倒序撤销已落下的每一步；撤销本身失败只记进原因，不挡住其余步骤。
+  Future<void> undoAll() async {
+    for (final Future<void> Function() undo in rollback.reversed) {
+      try {
+        await undo();
+      } on Object catch (rollbackError) {
+        o.reason = '${o.reason ?? ''}（回滚未完成：$rollbackError）';
+      }
+    }
+  }
+
   try {
     final String bookKey;
     if (o.plan.action == MangaPackageImportAction.useExisting) {
@@ -658,14 +669,8 @@ Future<void> _importVolume(
     }
     o.status = 'imported';
     o.journal = journal;
-  } on Object catch (e) {
-    for (final Future<void> Function() undo in rollback.reversed) {
-      try {
-        await undo();
-      } on Object catch (rollbackError) {
-        o.reason = '${o.reason ?? ''}（回滚未完成：$rollbackError）';
-      }
-    }
+  } on Exception catch (e) {
+    await undoAll();
     o
       ..status = 'failed'
       ..created = false
@@ -673,6 +678,11 @@ Future<void> _importVolume(
       ..audioWritten = false
       ..code = e is MangaAudioPackageException ? e.code : 'internal'
       ..reason = e is MangaAudioPackageException ? e.message : '$e';
+  } on Error {
+    // 原生库加载失败（硬依赖）与程序错误不记成「这一卷导入失败」：已落下的改动照样回滚，
+    // 错误原样上抛（BUG-5813）。
+    await undoAll();
+    rethrow;
   }
 }
 

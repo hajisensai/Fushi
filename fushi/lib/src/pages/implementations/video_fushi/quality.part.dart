@@ -265,7 +265,7 @@ extension _VideoQuality on _VideoFushiPageState {
       return;
     }
     final VideoPlayerController? controller = _controller;
-    final int posMs = controller?.resumePositionMs ?? 0;
+    final int posMs = controller?.resumePositionMs?.sinkMs ?? 0;
     final List<AudioCue> cues = controller != null
         ? List<AudioCue>.of(controller.cues)
         : const <AudioCue>[];
@@ -334,7 +334,7 @@ extension _VideoQuality on _VideoFushiPageState {
         );
       },
       reloadWithFallback: (String fallback) {
-        final int posMs = controller.resumePositionMs ?? 0;
+        final int posMs = controller.resumePositionMs?.sinkMs ?? 0;
         final List<AudioCue> cues = List<AudioCue>.of(controller.cues);
         _rebuild(() => _episode.selectedYoutubeVariantIndex = -1);
         return _applyLoad(
@@ -365,9 +365,11 @@ extension _VideoQuality on _VideoFushiPageState {
 
   /// 当前远端 client 是不是支持自适应的互联 host（有档可选才谈得上自适应）。
   InterconnectSyncBackend? get _adaptiveQualityClient {
-    final Object? client = _effectiveRemoteClient;
-    if (client is! InterconnectSyncBackend) return null;
-    return client.qualityPresets.isEmpty ? null : client;
+    final InterconnectSyncBackend? host = interconnectHostOf(
+      _effectiveRemoteClient,
+    );
+    if (host == null) return null;
+    return host.qualityPresets.isEmpty ? null : host;
   }
 
   /// 起播 / 换集后重新开始观察。
@@ -455,7 +457,7 @@ extension _VideoQuality on _VideoFushiPageState {
   ) async {
     _adaptiveQualitySwitching = true;
     try {
-      final int posMs = _controller?.resumePositionMs ?? 0;
+      final int posMs = _controller?.resumePositionMs?.sinkMs ?? 0;
       // 采样时的那一程：重载整程绑定它（HBK-AUDIT-005）。
       final VideoEpisodeSession session = _episodeSlot.current;
       // 写入 → 重载 → 失败回滚（BUG-4460）：取流 / 起播没立起来时，共享的
@@ -521,12 +523,12 @@ extension _VideoQuality on _VideoFushiPageState {
   /// 是人在外面用手机网络），共用一个下标会让同一个数字在两边指向不同画质——用户在
   /// Emby 上选的 `2` 跑到互联上就成了另一档。
   int _readQualityPresetIndex(Object client) =>
-      client is InterconnectSyncBackend
+      interconnectHostOf(client) != null
       ? appModel.prefsRepo.interconnectQualityPresetIndex
       : appModel.prefsRepo.mediaServerQualityPresetIndex;
 
   Future<void> _writeQualityPresetIndex(Object client, int index) =>
-      client is InterconnectSyncBackend
+      interconnectHostOf(client) != null
       ? appModel.prefsRepo.setInterconnectQualityPresetIndex(index)
       : appModel.prefsRepo.setMediaServerQualityPresetIndex(index);
 
@@ -541,7 +543,7 @@ extension _VideoQuality on _VideoFushiPageState {
       _hideVideoSidePanel();
       return;
     }
-    final int posMs = _controller?.resumePositionMs ?? 0;
+    final int posMs = _controller?.resumePositionMs?.sinkMs ?? 0;
     // 选档时的那一程：写偏好期间换了集就不再拿本集位置重载（HBK-AUDIT-005）。
     final VideoEpisodeSession session = _episodeSlot.current;
     _hideVideoSidePanel();
@@ -550,11 +552,12 @@ extension _VideoQuality on _VideoFushiPageState {
     _rebuild(() => server.qualityPresetIndex = target);
     // 用户显式选档 = 自动接管结束；选回「自动」则把自适应的当前取值清掉，让它从
     // 起点判据重新开始，而不是接着上次自动降到的那一档跑。
-    if (server is InterconnectSyncBackend) {
+    final InterconnectSyncBackend? host = interconnectHostOf(server);
+    if (host != null) {
       if (target != kRemoteVideoQualityAuto) {
         _stopAdaptiveQuality();
       } else {
-        server.adaptiveQualityIndex = null;
+        host.adaptiveQualityIndex = null;
       }
     }
     // 写偏好期间换了集：偏好已落，新集起播自己读它；不再拿本集位置重载（HBK-AUDIT-005）。
@@ -580,9 +583,11 @@ extension _VideoQuality on _VideoFushiPageState {
 
   /// 「原画」行的副标题：源文件码率（知道时）。
   String? get _originalQualitySubtitle {
-    final Object? client = _effectiveRemoteClient;
-    if (client is! InterconnectSyncBackend) return null;
-    return formatBitrate(client.sourceBitrate);
+    final InterconnectSyncBackend? host = interconnectHostOf(
+      _effectiveRemoteClient,
+    );
+    if (host == null) return null;
+    return formatBitrate(host.sourceBitrate);
   }
 
   /// 切到视频源扩展的第 [index] 条线路：选择记进 client（钉到当前集），再按当前集
@@ -597,7 +602,7 @@ extension _VideoQuality on _VideoFushiPageState {
       _hideVideoSidePanel();
       return;
     }
-    final int posMs = _controller?.resumePositionMs ?? 0;
+    final int posMs = _controller?.resumePositionMs?.sinkMs ?? 0;
     final VideoEpisodeSession session = _episodeSlot.current;
     final String label = variants[index].label;
     _hideVideoSidePanel();
@@ -622,7 +627,7 @@ extension _VideoQuality on _VideoFushiPageState {
     }
     final String target = index < 0 ? master : _episode.hlsVariants[index].url;
     final VideoPlayerController? controller = _controller;
-    final int posMs = controller?.resumePositionMs ?? 0;
+    final int posMs = controller?.resumePositionMs?.sinkMs ?? 0;
     final List<AudioCue> cues = controller != null
         ? List<AudioCue>.of(controller.cues)
         : const <AudioCue>[];

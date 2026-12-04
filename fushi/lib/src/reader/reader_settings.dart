@@ -17,8 +17,10 @@ import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/reader_tap_zones.dart';
 import 'package:fushi/src/reader/reader_chrome_floating.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/epub/reader_resource_host.dart' as engine_host;
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 /// The independent font targets a user can configure (TODO-049 / TODO-864):
 /// 软件系统字体 ([appUi]) / 小说正文字体 ([body]) / 词典字体 ([dictionary]) /
@@ -160,8 +162,13 @@ class ReaderSettings {
   }
 
   Future<void> _migrateMargins() async {
-    final double? first = _cache['first_dimension_margin'] as double?;
-    final double? second = _cache['second_dimension_margin'] as double?;
+    // 旧版本写下的偏好值：按型取，形状不符当没有。
+    double? margin(String key) => switch (_cache[key]) {
+      final num v => v.toDouble(),
+      _ => null,
+    };
+    final double? first = margin('first_dimension_margin');
+    final double? second = margin('second_dimension_margin');
     if (first == null && second == null) return;
     if (!_cache.containsKey('margin_top')) {
       final double topBottom = first ?? 0;
@@ -478,19 +485,22 @@ class ReaderSettings {
   String? get bookSpreadDirectionOverride =>
       followBookLayout ? activeBookLayout?.spreadDirection : null;
 
-  String get viewMode => _get<String>('view_mode', 'paginated');
-  Future<void> setViewMode(String v) => _set<String>('view_mode', v);
+  /// 偏好 `view_mode` 存冻结字符串（'paginated' / 'continuous' / 'vn'），编解码见
+  /// [ReaderViewMode.readPreference]。
+  ReaderViewMode get viewMode => ReaderViewMode.readPreference(_get<String>);
+  Future<void> setViewMode(ReaderViewMode v) =>
+      ReaderViewMode.writePreference(v, _set<String>);
 
   /// `true` only in the legacy native-scroll (连续) mode. VN mode is a
   /// distinct page-flip stage, NOT continuous — keep this strict so the
   /// continuous-only reanchor/scroll-zero guards (chrome/navigation parts) do
   /// NOT fire for VN. TODO-909.
-  bool get isContinuousMode => viewMode == 'continuous';
+  bool get isContinuousMode => viewMode == ReaderViewMode.continuous;
 
   /// TODO-909: VN (Visual-Novel) is the third book view-mode, alongside
   /// `'paginated'` / `'continuous'`. It detaches the chapter and renders one
   /// Block/sentence screen at a time on its own stage.
-  bool get isVnMode => viewMode == 'vn';
+  bool get isVnMode => viewMode == ReaderViewMode.vn;
 
   // ── VN (Visual-Novel) settings (TODO-909) ──────────────────────────────
   // Defaults copied from hoshi a ReaderSettings.kt (🔒③). per-Profile global,
@@ -1362,7 +1372,10 @@ class ReaderSettings {
       fontsForTarget(target),
     );
     if (index < 0 || index >= list.length) return;
-    list[index]['enabled'] = !(list[index]['enabled'] as bool? ?? true);
+    list[index]['enabled'] = !(switch (list[index]['enabled']) {
+      final bool v => v,
+      _ => true,
+    });
     await setFontsForTarget(target, list);
   }
 
@@ -1415,15 +1428,24 @@ class ReaderCustomFontCss {
         .map(p.canonicalize)
         .toSet();
     final Iterable<Map<String, dynamic>> enabled = fonts.where(
-      (e) => e['enabled'] as bool? ?? true,
+      (e) => switch (e['enabled']) {
+        final bool v => v,
+        _ => true,
+      },
     );
     final List<String> families = <String>[];
     final List<String> faces = <String>[];
     for (final Map<String, dynamic> e in enabled) {
-      final String? rawName = e['name'] as String?;
+      final String? rawName = switch (e['name']) {
+        final String v => v,
+        _ => null,
+      };
       if (rawName == null || rawName.isEmpty) continue;
       final String normalizedName = normalizedFontFamilyName(rawName);
-      final String? fontPath = e['path'] as String?;
+      final String? fontPath = switch (e['path']) {
+        final String v => v,
+        _ => null,
+      };
       if (fontPath == null) {
         families.add(cssFontFamilyName(normalizedName));
         continue;
@@ -1531,15 +1553,12 @@ class ReaderCustomFontCss {
     Iterable<String> allowedRoots = const <String>[],
   }) {
     final String canonicalPath = p.canonicalize(fontPath);
-    final List<String> roots = allowedRoots
+    final List<PathContainment> roots = allowedRoots
         .where((String root) => root.isNotEmpty)
-        .map(p.canonicalize)
+        .map(PathContainment.local)
         .toList();
     if (roots.isNotEmpty &&
-        !roots.any(
-          (String root) =>
-              canonicalPath == root || p.isWithin(root, canonicalPath),
-        )) {
+        !roots.any((PathContainment root) => root.containsOrIs(fontPath))) {
       return null;
     }
     return canonicalPath;

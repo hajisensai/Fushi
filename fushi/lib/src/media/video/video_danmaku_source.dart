@@ -83,7 +83,7 @@ Future<VideoDanmakuLoadResult> loadDanmakuSidecarFile(
       (content, ext == '.json'),
     );
     return VideoDanmakuLoadResult(items: items, sourcePath: file.path);
-  } catch (e) {
+  } on Exception catch (e) {
     return VideoDanmakuLoadResult(
       items: const <VideoDanmakuItem>[],
       sourcePath: file.path,
@@ -105,7 +105,7 @@ List<VideoDanmakuItem> _parseDanmakuContent((String, bool) request) {
 /// native/fushi_compute/src/parse/danmaku.rs）：它逐位复刻了旧 Dart 实现
 /// （`package:xml` / `jsonDecode` + 逐条转换 + `List.sort`）的结果，冻结向量见
 /// packages/fushi_compute/test/danmaku_parity_test.dart。原生库是硬依赖，缺失时抛
-/// `FushiComputeUnavailableError`（不是解析失败，不吞成空表）。
+/// `NativeLibraryUnavailableError`（不是解析失败，不吞成空表）。
 VideoDanmakuItem _danmakuItem(
   int startMs,
   String text,

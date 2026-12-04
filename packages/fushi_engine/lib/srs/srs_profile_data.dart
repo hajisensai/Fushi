@@ -8,6 +8,7 @@ library;
 
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show parseContract;
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore, SrsKernelOp;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
@@ -209,9 +210,13 @@ Future<Set<String>> srsEditMetaSet(
     SrsKernelOp.metaSetEdit,
     <String, Object?>{'set': set.wire, 'add': ?add, 'remove': ?remove},
   );
-  return <String>{
-    for (final Object? v
-        in (r['values'] as List<Object?>?) ?? const <Object?>[])
-      v! as String,
-  };
+  return parseContract(
+    'meta_set_edit',
+    r,
+    (reply) => <String>{
+      for (final Object? v
+          in (reply['values'] as List<Object?>?) ?? const <Object?>[])
+        v! as String,
+    },
+  );
 }

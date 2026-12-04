@@ -253,10 +253,7 @@ void main() {
       final int branchAt = load.indexOf('if (startupSub != null)');
       expect(branchAt, greaterThan(startupAt));
       expect(
-        load.indexOf(
-          'startupSub.startsWith(SubtitleSource.embeddedPrefix)',
-          branchAt,
-        ),
+        load.indexOf('startupRef is SubtitleTrackEmbedded', branchAt),
         greaterThan(branchAt),
       );
       final int planAt = load.indexOf('planRemoteBackendDefaultSubtitle(');

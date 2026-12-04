@@ -454,7 +454,9 @@ class VideoDownloadSubscriptionService {
           disable: stale,
         ),
       );
-    } on Object catch (error) {
+    } on NativeLibraryUnavailableError {
+      rethrow;
+    } catch (error) {
       _ensureLeaseHeld();
       final int failedAt = _now().millisecondsSinceEpoch;
       final Duration retryDelay = _retryDelay(subscription, error);
@@ -1489,8 +1491,8 @@ bool _failureBelongsToProvider(
 }
 
 List<String> _filterValues(Map<String, dynamic> raw, String key) {
-  if (!raw.containsKey(key) || raw[key] == null) return const <String>[];
-  final Object value = raw[key]!;
+  final Object? value = raw[key];
+  if (value == null) return const <String>[];
   final Iterable<Object?> values = value is List<Object?>
       ? value
       : value is String

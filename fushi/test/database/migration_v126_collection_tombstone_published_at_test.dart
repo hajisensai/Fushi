@@ -45,7 +45,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final List<CollectionMemberTombstoneRow> rows = await migrated
         .getAllCollectionMemberTombstones();
     expect(rows, hasLength(2), reason: '成员墓碑 + 合集级删除哨兵都保留');

@@ -30,9 +30,9 @@ import 'package:fushi_engine/media/music/apple_music/apple_music_catalog_client.
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
 
 import '../../../helpers/test_platform_services.dart';
-import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
 import '../../../helpers/shell_layout.dart';
 import '../../../helpers/memory_prefs.dart';
 
@@ -164,6 +164,7 @@ Future<void> _pump(WidgetTester tester, AppModel app, Widget home) async {
 
 /// 没装任何插件的插件管理器：根目录不存在，列表恒空，不碰磁盘。
 MusicPluginManager _noPlugins() => MusicPluginManager(
+  ensureWritable: (String _) {},
   rootDir: Directory(
     '${Directory.systemTemp.path}/fushi-music-server-test-no-plugins',
   ),

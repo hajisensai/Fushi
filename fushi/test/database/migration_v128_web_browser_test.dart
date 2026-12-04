@@ -49,7 +49,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     expect((await migrated.getAllMediaCollections()).single.name, 'Keep');
     await migrated.recordWebBrowserVisit(
       url: 'https://example.com/',

@@ -10,19 +10,10 @@
 // Run: node fushi/test/pages/pr910_popup_content_zoom_report_test.js
 
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
-
-const popupPath = path.resolve(__dirname, '../../assets/popup/popup.js');
-const source = fs.readFileSync(popupPath, 'utf8');
-const start = source.indexOf('function _reportPopupHeight()');
-const end = source.indexOf('// ===== N 列 masonry', start);
-assert(start >= 0 && end > start, 'popup render-signal source block must exist');
-const renderSignalSource = source.slice(start, end);
+const { runRenderSignal } = require('./_popup_dom_host.js');
 
 // scrollHeight 是容器 layout px；zoom 是施加在它祖先上的 CSS zoom。
-function makeSandbox(options) {
+function signalSandbox(options) {
   const scrollHeight = options.scrollHeight;
   const rootZoom = options.rootZoom;
   const shadowHostZoom = options.shadowHostZoom;
@@ -56,14 +47,12 @@ function makeSandbox(options) {
     },
     __fushiScrollHeight() { return scrollHeight; },
   };
-  sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(renderSignalSource, sandbox, { filename: 'popup-render-signal.js' });
+  runRenderSignal(sandbox);
   return { sandbox: sandbox, calls: calls };
 }
 
 function reportedArgs(options) {
-  const made = makeSandbox(options);
+  const made = signalSandbox(options);
   made.sandbox._reportPopupHeight();
   assert(made.calls.renderedArgs, 'popupRendered must fire');
   return made.calls.renderedArgs;

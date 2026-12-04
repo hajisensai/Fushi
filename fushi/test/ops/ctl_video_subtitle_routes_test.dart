@@ -28,7 +28,6 @@ void main() {
   late bool consented;
   late bool framesPref;
   late bool framesConsented;
-  late bool videoModule;
   late List<VideoSubtitleSegmenterMode> resolvedModes;
   late List<MossBackendPreference> resolvedBackends;
 
@@ -40,7 +39,6 @@ void main() {
     consented = false;
     framesPref = true;
     framesConsented = false;
-    videoModule = true;
     resolvedModes = <VideoSubtitleSegmenterMode>[];
     resolvedBackends = <MossBackendPreference>[];
     service = AppVideoSubtitleService(
@@ -81,7 +79,6 @@ void main() {
       framesConsented: () => framesConsented,
       defaultSegmenter: () => VideoSubtitleSegmenterMode.window,
       defaultMossBackend: () => MossBackendPreference.cpu,
-      videoModuleEnabled: () => videoModule,
       asrSupported: () => true,
     );
     final File video = File(p.join(tmp.path, 'ep01.mkv'))
@@ -124,16 +121,6 @@ void main() {
         post(<String, Object?>{'bookUid': 'zzz', 'proofread': false}),
       ),
       failure(404),
-    );
-  });
-
-  test('「视频」模块关闭：422', () async {
-    videoModule = false;
-    await expectLater(
-      handlers.generate(
-        post(<String, Object?>{'bookUid': 'a', 'proofread': false}),
-      ),
-      failure(422, 'rejected'),
     );
   });
 

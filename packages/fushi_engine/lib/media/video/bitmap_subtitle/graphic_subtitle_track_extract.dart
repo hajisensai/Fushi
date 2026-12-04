@@ -532,7 +532,7 @@ Future<List<BitmapSubtitlePacket>> _readTsPackets(
     }
     try {
       await current.session.readMore(path, complete: complete);
-    } on StateError {
+    } on TsPayloadShrankException {
       // 文件比已解析的位置还短：抽轨重来了，换新会话从头解。
       _retireSession(path, current);
       return _readTsPackets(path, complete: complete);

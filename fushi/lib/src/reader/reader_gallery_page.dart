@@ -721,7 +721,7 @@ class _ReaderGalleryPageState extends State<ReaderGalleryPage> {
     if (animate) {
       _scrollController.animateTo(
         target,
-        duration: FushiMotion.medium,
+        duration: fushiMotionDuration(context, FushiMotion.medium),
         curve: FushiSpringCurve.effects,
       );
     } else {

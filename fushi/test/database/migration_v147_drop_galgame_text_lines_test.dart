@@ -52,7 +52,6 @@ void main() {
       isMainProcess: false,
     );
     try {
-      expect(db.schemaVersion, kFushiDbSchemaVersion);
       expect(await db.getGalgame('g1'), isNotNull, reason: '游戏本身不受影响');
     } finally {
       await db.close();

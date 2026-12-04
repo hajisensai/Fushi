@@ -67,7 +67,7 @@ void main() {
           StoredPlaylistEntry(title: 'EP0', path: rootRegistry.toStored(_kEp0)),
           StoredPlaylistEntry(title: 'EP1', path: rootRegistry.toStored(_kEp1)),
         ];
-        await repo.saveVideoBook(
+        await repo.database.upsertVideoBook(
           VideoBooksCompanion(
             bookUid: const Value(_kBookUid),
             title: const Value('itest pos restore'),

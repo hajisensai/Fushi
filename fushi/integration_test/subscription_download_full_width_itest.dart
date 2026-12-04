@@ -6,7 +6,6 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'support/test_app_launcher.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
@@ -21,6 +20,7 @@ import 'package:fushi/src/pages/implementations/video_discovery_acquisition_dial
 import 'package:fushi_core/fushi_core.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/library_fixture.dart' show readyAppModel;
 import 'helpers/focus_driver.dart';
 import 'helpers/observe_capture.dart';

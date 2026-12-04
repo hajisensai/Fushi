@@ -198,8 +198,9 @@ void main() {
 
     Object? pushedJson;
     await AggregateSyncService(db).syncOverClient(
-      fetchRemote: () async =>
-          encodeAggregateWireJson(_peerSnapshot(sentence).toJson()),
+      fetchRemote: () async => AggregateRemoteSnapshot(
+        encodeAggregateWireJson(_peerSnapshot(sentence).toJson()),
+      ),
       pushMerged: (Uint8List body) async =>
           pushedJson = decodeAggregateWireJson(body),
     );
@@ -237,10 +238,12 @@ void main() {
 
     Object? pushedJson;
     await AggregateSyncService(db).syncOverClient(
-      fetchRemote: () async => encodeAggregateWireJson(
-        AggregateSnapshot(
-          favoriteSentences: <FavoriteSentence>[sentence],
-        ).toJson(),
+      fetchRemote: () async => AggregateRemoteSnapshot(
+        encodeAggregateWireJson(
+          AggregateSnapshot(
+            favoriteSentences: <FavoriteSentence>[sentence],
+          ).toJson(),
+        ),
       ),
       pushMerged: (Uint8List body) async {
         pushedJson = decodeAggregateWireJson(body);

@@ -60,7 +60,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await migrated.upsertVideoSubtitleTextOverride(row('直した字幕'));
     // 同一句再改一次是覆盖，不是第二行。
     await migrated.upsertVideoSubtitleTextOverride(row('もう一度直した'));

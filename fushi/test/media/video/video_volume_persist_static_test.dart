@@ -1,7 +1,17 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AstNode,
+        Block,
+        CompilationUnit,
+        ExpressionStatement,
+        FunctionBody,
+        MethodDeclaration,
+        MethodInvocation;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/control_dependence_scan.dart';
 import '../../pages/video_fushi_page_source_corpus.dart';
 import '../../helpers/source_guard.dart' show compactCode;
 
@@ -136,32 +146,93 @@ void main() {
       expect(_flat(read), contains(_flat('clamp(0.0, max)')));
     });
 
-    test('local and remote init read volume before loading media', () {
-      final String localInit = region(
-        page,
-        'Future<void> _init() async {',
-        'Future<void> _initRemote() async {',
-      );
-      // 统一合集 Phase 3：单视频与播放列表某一集都照 _loadSingle 加载（每集是独立
-      // VideoBooks 行），故只需保证持久化音量在 _loadSingle 前读到。
-      expect(
-        localInit.indexOf('_playbackVolume = await _readPersistedVolume()'),
-        lessThan(localInit.indexOf('_loadSingle(row)')),
-        reason: 'single-video / playlist-episode load must see volume first',
-      );
+    test('every playback start entry restores per-title prefs through the '
+        'single read entry before loading media', () {
+      // BUG-5755：远端光盘（_initRemoteDisc）起播不读按 bookUid 记的音量 / 倍速。
+      // 根因是四个起播入口各抄一段读取、各漏一块；现在只有一个读取入口
+      // `_restorePagePlaybackPreferences()`，按 AST 钉两条：
+      // ① `_readPersistedVolume` / `_readPersistedSpeed` 只在这个入口里调（不许再抄一份）；
+      // ② 起播入口（`_initVideo` 及它分流出去的每个 `_init*`，加网页的 `_initWebSource`）
+      //    里每一处起播调用之前，都有一句支配它的读取入口调用（同一个块里、排在前面）。
+      const String restoreName = '_restorePagePlaybackPreferences';
+      final List<String> files = videoFushiPageFiles();
+      final List<CompilationUnit> units = <CompilationUnit>[
+        for (final String f in files) parseDartUnit(File(f).readAsStringSync()),
+      ];
+      for (final String read in <String>[
+        '_readPersistedVolume',
+        '_readPersistedSpeed',
+      ]) {
+        final List<String> callers = <String>[
+          for (final CompilationUnit u in units)
+            for (final MethodInvocation m in invocationsNamed(u, read))
+              m.thisOrAncestorOfType<MethodDeclaration>()?.name.lexeme ?? '?',
+        ];
+        expect(callers, <String>[
+          restoreName,
+        ], reason: '$read 只许在 $restoreName 里调（起播入口共用这一处）');
+      }
 
-      final String remoteInit = region(
-        page,
-        'Future<void> _initRemote() async {',
-        'Future<double> _readPersistedSpeed() async',
-      );
+      FunctionBody bodyOf(String name) {
+        final FunctionBody? body = functionBodyInFiles(files, name);
+        expect(body, isNotNull, reason: '找不到 $name');
+        return body!;
+      }
+
+      final FunctionBody initVideo = bodyOf('_initVideo');
+      final List<String> entries = <String>[
+        '_initVideo',
+        for (final MethodInvocation m in invocationsWhere(
+          initVideo,
+          (String n) => n.startsWith('_init') && n != '_initVideo',
+        ))
+          m.methodName.name,
+        '_initWebSource',
+      ];
       expect(
-        remoteInit.indexOf('_playbackVolume = await _readPersistedVolume()'),
-        lessThan(remoteInit.indexOf('_applyLoad(')),
-        reason: 'remote load must also apply the saved bookUid volume',
+        entries,
+        containsAll(<String>['_initRemoteDisc', '_initRemote']),
+        reason: '_initVideo 应分流到远端光盘与远端入口',
       );
+      const Set<String> loads = <String>{
+        '_applyLoad',
+        '_loadSingle',
+        '_openRemoteEpisode',
+        'loadWeb',
+      };
+      for (final String entry in entries.toSet()) {
+        final FunctionBody body = bodyOf(entry);
+        final List<MethodInvocation> restores = invocationsNamed(
+          body,
+          restoreName,
+        );
+        final List<MethodInvocation> starts = invocationsWhere(
+          body,
+          loads.contains,
+        );
+        expect(starts, isNotEmpty, reason: '$entry 应有起播调用');
+        for (final MethodInvocation start in starts) {
+          final bool dominated = restores.any((MethodInvocation r) {
+            final AstNode? statement = r.parent;
+            final AstNode? block = statement?.parent;
+            return statement is ExpressionStatement &&
+                block is Block &&
+                statement.end <= start.offset &&
+                start.thisOrAncestorMatching(
+                      (AstNode n) => identical(n, block),
+                    ) !=
+                    null;
+          });
+          expect(
+            dominated,
+            isTrue,
+            reason:
+                '$entry 的 ${start.methodName.name} 起播之前必须先 $restoreName()'
+                '（同一块里排在前面的一条语句）',
+          );
+        }
+      }
     });
-
     test(
       '_applyLoad passes initialVolume and syncs display from controller',
       () {

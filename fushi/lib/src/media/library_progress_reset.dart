@@ -6,7 +6,7 @@
 /// * **位置**（书 / 漫画 / PDF）：不删 `reader_positions` 行，而是写一条「回到开头」
 ///   的新位置（section 0、分数 0、精确锚 -1）并把 `updatedAt` 抬到严格新于旧行。
 ///   删行在两条同步通道上都会被对端原样灌回：互联三方判定把「本端无记录」判成
-///   `applyRemote`（`resolveBookProgressThreeWay`），云通道把本端 null 时间戳判成
+///   `applyRemote`（`decideRegisterThreeWay`），云通道把本端 null 时间戳判成
 ///   从云导入；写一条新位置则是「本端动过」，两边都按推送处理，对端随之归零。
 ///   页式阅读器（漫画 / PDF）落位置恒传 `charOffset >= 0`，所以「section 0 + 精确锚
 ///   缺席」这一形状只会来自本函数，书架据此把它判成未读（见
@@ -112,33 +112,49 @@ Future<void> resetBookReadingState({
   if (bookKey.isEmpty) return;
   final EpubBookRow? book = await db.getEpubBook(bookKey);
   final String uid = book?.uid ?? '';
-  // 书级进度（单章漫画是它那一章的状态，设计 §3.9）；章节式漫画没有书级进度，
-  // 这里不动它的章状态。
-  if (uid.isNotEmpty && (book?.progressShape.hasBookLevel ?? false)) {
-    final BookPosition? existing = await db.getBookPosition(uid);
-    // 从没留过位置 = 本来就是未读，不凭空造一行（否则它会顶进「最近阅读」排序）。
-    if (existing != null) {
-      final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-      // 严格新于旧行：云通道按时间戳三方判定，同毫秒会被判成「没变」。
-      final int ts = now > existing.updatedAt ? now : existing.updatedAt + 1;
-      // 单卷漫画那一章的「读完」标记一并撤掉（读完与否和位置同属这一章的状态）；先撤
-      // 再写位置，位置那次写入的时刻才是这一章最后的 `updatedAt`。
-      if (book!.progressShape case MangaVolumeProgress(
-        :final String chapterKey,
-      )) {
-        await db.clearMangaChapterRead(bookUid: uid, chapterKey: chapterKey);
-      }
-      // 「第 0 页 + 精确锚 -1」是重置标记（[isPageBasedResetPosition]）。
-      await db.putBookPosition(
-        BookPosition(
-          bookUid: uid,
-          sectionIndex: 0,
-          normCharOffset: 0,
-          charOffset: -1,
-          updatedAt: ts,
-        ),
-      );
+  // 书级进度按形态落（设计 §3.9）：文字书 / PDF 在 `reader_positions`，经单一进度仓写；
+  // 单章漫画是它那一章的状态；章节式漫画没有书级进度，这里不动它的章状态。
+  if (uid.isNotEmpty) {
+    switch (book!.progressShape) {
+      case TextBookProgress():
+        // 「第 0 段 + 精确锚缺席」是重置标记（[isPageBasedResetPosition]）。时间戳由进度仓
+        // 定：现在且严格新于旧行（云通道按时间戳三方判定）。
+        await ReaderProgressStore(db).commit(
+          LocalProgressWrite(
+            bookUid: uid,
+            sectionIndex: 0,
+            normCharOffset: 0,
+            charAnchor: ReaderCharAnchor.none,
+            onlyIfPresent: true,
+            atMs: nowMs,
+          ),
+        );
+      case MangaVolumeProgress(:final String chapterKey):
+        final BookPosition? existing = await db.getBookPosition(uid);
+        if (existing != null) {
+          final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+          // 严格新于旧行：云通道按时间戳三方判定，同毫秒会被判成「没变」。
+          final int ts = now > existing.updatedAt
+              ? now
+              : existing.updatedAt + 1;
+          // 那一章的「读完」标记一并撤掉（读完与否和位置同属这一章的状态）；先撤再写
+          // 位置，位置那次写入的时刻才是这一章最后的 `updatedAt`。
+          await db.clearMangaChapterRead(bookUid: uid, chapterKey: chapterKey);
+          // 「第 0 页 + 精确锚 -1」是重置标记（[isPageBasedResetPosition]）。
+          await db.putBookPosition(
+            BookPosition(
+              bookUid: uid,
+              sectionIndex: 0,
+              normCharOffset: 0,
+              charOffset: -1,
+              updatedAt: ts,
+            ),
+          );
+        }
+      case MangaChapteredProgress():
+        break;
     }
+    // 从没留过位置 = 本来就是未读，不凭空造一行（否则它会顶进「最近阅读」排序）。
   }
   await clearBooksFinished(db: db, bookKeys: <String>[bookKey]);
   // 带有声书时首次按播放正文会跟到音频位置（BUG-3430），只回写阅读位置会被音频位置

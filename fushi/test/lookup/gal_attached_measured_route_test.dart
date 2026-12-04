@@ -336,8 +336,14 @@ void main() {
       lookups = <GalAttachedLookupHitV19>[];
       feed = TyranoDomFeed(port: 9222, gamePid: 1234);
       controller = GalAttachedTextController(
-        preferenceReader: (String key) => preferences[key],
-        preferenceWriter: (String key, Object? value) async {
+        profileReader: (String exePath) =>
+            preferences[GalLookupSurfaceProfileV1.preferenceKeyForExePath(
+              exePath,
+            )],
+        profileWriter: (String exePath, Object? value) async {
+          final String key = GalLookupSurfaceProfileV1.preferenceKeyForExePath(
+            exePath,
+          );
           preferences[key] = value;
         },
         surfacePort: port,

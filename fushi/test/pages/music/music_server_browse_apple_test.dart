@@ -15,9 +15,9 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 
 import '../../helpers/memory_prefs.dart';
-import 'package:fushi/src/platform/platform_providers.dart';
 import '../../helpers/test_platform_services.dart';
 
 /// 一台能按统计浏览的服务器（Jellyfin 家族形态）：主页三项、流派、专辑 / 艺人。

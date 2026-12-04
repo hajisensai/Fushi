@@ -87,7 +87,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     expect(
       await migrated.customSelect('PRAGMA foreign_key_check').get(),
       isEmpty,

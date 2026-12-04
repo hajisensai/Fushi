@@ -24,6 +24,8 @@ import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart'
+    show EmbeddedTorrentHostCapabilities;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
@@ -31,7 +33,7 @@ import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 
 import '../helpers/test_platform_services.dart';
 
-class _CountingDatabase extends FushiDatabase {
+final class _CountingDatabase extends FushiDatabase {
   _CountingDatabase(QueryExecutor executor) : super.forTesting(executor);
 
   int closeCalls = 0;
@@ -166,7 +168,7 @@ class _PipelineAppModel extends AppModel {
 
   /// 测试机上没有内置引擎的原生库。
   @override
-  bool probeEmbeddedTorrentRuntime() => false;
+  EmbeddedTorrentHostCapabilities? probeEmbeddedTorrentCapabilities() => null;
 
   @override
   Future<void> initialise() async {
@@ -241,7 +243,7 @@ void main() {
   }
 
   group('下载中心启动（startDownloadCenter，生产代码全程）', () {
-    test('重试开库后下一代重新登记内置引擎维护节拍与流水线运行时，旧的随上一代停', () async {
+    test('重试开库后下一代重新登记流水线运行时，旧的随上一代停', () async {
       await downloadsDirectory();
       final _PipelineAppModel model = await opened();
       // 直接调（不经吞错的入口）：启动里任何一步抛错都让用例红在原地。
@@ -249,25 +251,18 @@ void main() {
       final Object oldPipeline = model.videoDownloadPipelineService!;
       expect(
         ownedBySession(model),
-        containsAll(<String>[
-          'embeddedTorrentMaintenance',
-          'videoDownloadPipelineLaunch',
-          _runtimeLabel,
-        ]),
+        containsAll(<String>['videoDownloadPipelineLaunch', _runtimeLabel]),
       );
 
       await model.retryInitialise();
 
       expect(model.reopened.first.closeCalls, 1);
-      expect(
-        ownedBySession(model),
-        isNot(contains('embeddedTorrentMaintenance')),
-      );
+      expect(ownedBySession(model), isNot(contains(_runtimeLabel)));
       expect(model.videoDownloadPipelineService, isNull);
 
       await model.ensureDownloadCenterRunning();
 
-      expect(ownedBySession(model), contains('embeddedTorrentMaintenance'));
+      expect(ownedBySession(model), contains(_runtimeLabel));
       expect(model.videoDownloadPipelineService, isNotNull);
       expect(
         identical(model.videoDownloadPipelineService, oldPipeline),
@@ -297,7 +292,7 @@ void main() {
       expect(
         first.sourcesAsks,
         asksBefore + 1,
-        reason: '启动正卡在算 resume 保留集合（维护节拍登记之前）',
+        reason: '启动正卡在算 resume 保留集合（流水线拉起之前）',
       );
 
       // 下一代不自己起下载中心：之后出现的保留集合 / 服务只可能来自上一代的启动。
@@ -313,20 +308,17 @@ void main() {
       await gate.passed;
 
       expect(
-        model.embeddedTorrentKeepIdsForTesting,
+        model.torrentRetentionForTesting.keep,
         isNull,
         reason: '上一代读到一半的保留集合不能盖到下一代上（盖了 = 下一次剪枝按旧集合删 resume）',
       );
       expect(model.videoDownloadPipelineService, isNull);
-      expect(
-        ownedBySession(model),
-        isNot(contains('embeddedTorrentMaintenance')),
-      );
+      expect(ownedBySession(model), isNot(contains(_runtimeLabel)));
 
-      // 对照：下一代自己的启动照常算保留集合、登记维护节拍。
+      // 对照：下一代自己的启动照常算保留集合、拉起流水线运行时。
       await model.startDownloadCenter();
-      expect(model.embeddedTorrentKeepIdsForTesting, isNotNull);
-      expect(ownedBySession(model), contains('embeddedTorrentMaintenance'));
+      expect(model.torrentRetentionForTesting.keep, isNotNull);
+      expect(ownedBySession(model), contains(_runtimeLabel));
 
       await model.closeDatabase();
     });
@@ -392,7 +384,7 @@ void main() {
       );
       await model.startDownloadCenter();
       expect(
-        model.embeddedTorrentKeepIdsForTesting,
+        model.torrentRetentionForTesting.keep,
         isNot(contains(hash)),
         reason: '启动时算的保留集合里还没有这个任务',
       );
@@ -405,7 +397,9 @@ void main() {
       final Completer<void> saving = Completer<void>();
       final List<({Set<String>? keepIds, bool force, int connectionCloses})>
       saves = <({Set<String>? keepIds, bool force, int connectionCloses})>[];
-      model.resumeSaver = (Set<String>? keepIds, {bool force = false}) async {
+      model.resumeSaver = ({bool force = false}) async {
+        // 落盘按宿主持有的保留集合剪枝：记下落盘那一刻登记派生出的那份。
+        final Set<String>? keepIds = model.torrentRetentionForTesting.keep;
         saveReached.complete();
         await saving.future;
         saves.add((
@@ -421,7 +415,9 @@ void main() {
       bool checkpointLanded = false;
       final Future<void> checkpoint = model
           .videoDownloadPipelineService!
-          .onBackendTaskAdded!(job)
+          .hooks
+          .embeddedCheckpoint
+          .valueOrNull!(job)
           .whenComplete(() => checkpointLanded = true);
       final Future<void> closing = model.closeDatabase();
       expect(session.isOpen, isFalse, reason: '关库一被调用，这一代就已经在关');
@@ -453,7 +449,7 @@ void main() {
       expect(saves.single.keepIds, contains(hash), reason: '保留集合读自这一代的库');
       expect(saves.single.connectionCloses, 0, reason: '落盘先于关连接');
       expect(
-        model.embeddedTorrentKeepIdsForTesting,
+        model.torrentRetentionForTesting.keep,
         contains(hash),
         reason: '紧接着的数据根迁移 / 退出落盘按这份集合剪枝：必须是刷新过的',
       );
@@ -464,11 +460,13 @@ void main() {
       final _PipelineAppModel model = await opened();
       await model.launchVideoDownloadPipelineForTesting();
 
-      await model.videoDownloadPipelineService!.onBackendTaskAdded!(
-        embeddedJob(),
-      );
+      await model
+          .videoDownloadPipelineService!
+          .hooks
+          .embeddedCheckpoint
+          .valueOrNull!(embeddedJob());
 
-      expect(model.embeddedTorrentKeepIdsForTesting, isNull);
+      expect(model.torrentRetentionForTesting.keep, isNull);
       await model.closeDatabase();
     });
   });

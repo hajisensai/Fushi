@@ -21,6 +21,8 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/sync/register/register_semantics.dart';
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
@@ -150,12 +152,15 @@ void main() {
     expect(InterconnectBookProgressSync.hostBookKeyOf(book), _peerKey);
 
     final InterconnectBookProgressSync sync = newSync();
-    final RemoteBookProgress remote = await sync.remoteProgress(book);
+    final RemoteBookProgress remote = await sync.remoteValue(book);
     expect(remote.sectionIndex, 43);
     expect(remote.updatedAtMs, now - 1000);
 
-    final BookProgressSyncStep step = await sync.syncOne(book, remote: remote);
-    expect(step.action, BookProgressSyncAction.applyRemote);
+    final RegisterSyncStep<RemoteBookProgress> step = await sync.syncOne(
+      book,
+      remote: remote,
+    );
+    expect(step.action, RegisterSyncAction.applyRemote);
     expect(step.localChanged, isTrue);
     expect((await clientDb.getBookPosition(book.uid))!.sectionIndex, 43);
     // 单卷的进度只有一份：唯一一章（key = 对端键）的章状态，reader_positions 没有行。
@@ -193,16 +198,16 @@ void main() {
       chaptered: false,
     );
     final InterconnectBookProgressSync sync = newSync();
-    await sync.syncOne(book, remote: await sync.remoteProgress(book));
+    await sync.syncOne(book, remote: await sync.remoteValue(book));
 
     await _setPage(clientDb, book, 60, now);
-    final BookProgressSyncStep step = await sync.syncOne(
+    final RegisterSyncStep<RemoteBookProgress> step = await sync.syncOne(
       book,
-      remote: await sync.remoteProgress(book),
+      remote: await sync.remoteValue(book),
     );
 
-    expect(step.action, BookProgressSyncAction.pushLocal);
-    expect(step.pushed, isTrue);
+    expect(step.action, RegisterSyncAction.pushLocal);
+    expect(step.push, LivePushStatus.confirmed);
     expect((await host.getBookProgress(_peerKey)).sectionIndex, 60);
   });
 
@@ -217,38 +222,25 @@ void main() {
       chaptered: false,
     );
     final String chapterKey = InterconnectMangaCatalog.chapterFor(_peerKey).key;
+    final InterconnectBookProgressSync sync = newSync();
+    final RemoteBookProgress remote = await sync.remoteValue(book);
+    final RemoteBookProgress local = await sync.localValue(book);
     expect(
-      await clientDb.putBookPositionIfUnchanged(
-        BookPosition(
-          bookUid: book.uid,
-          sectionIndex: 43,
-          normCharOffset: 0,
-          charOffset: 0,
-          updatedAt: now - 1000,
-        ),
-        expectedUpdatedAt: 0,
-      ),
-      isTrue,
+      await sync.decide(book, local: local, remote: remote),
+      RegisterSyncAction.applyRemote,
     );
+
+    // 判定与落地之间本机阅读器翻到 0 基第 60 页（写的就是那唯一一章的章状态）。
     await clientDb.saveMangaChapterState(
       bookUid: book.uid,
       chapterKey: chapterKey,
       lastPage: 60,
     );
-    expect(
-      await clientDb.putBookPositionIfUnchanged(
-        BookPosition(
-          bookUid: book.uid,
-          sectionIndex: 43,
-          normCharOffset: 0,
-          charOffset: 0,
-          updatedAt: now - 1000,
-        ),
-        expectedUpdatedAt: now - 1000,
-      ),
-      isFalse,
-    );
+
+    expect(await sync.applyRemote(book, remote, local: local), isFalse);
     expect((await clientDb.getBookPosition(book.uid))!.sectionIndex, 60);
+    expect(await clientDb.getReaderPosition(book.uid), isNull);
+    expect(await sync.baseline(book), isNull, reason: '落空的落地不记基线');
   });
 
   test('章节式互联漫画：书级位置不带章身份，不参与书级进度同步', () async {
@@ -258,7 +250,7 @@ void main() {
     );
     expect(InterconnectBookProgressSync.hostBookKeyOf(book), isNull);
     expect(book.progressShape.hasBookLevel, isFalse);
-    expect(() => newSync().remoteProgress(book), throwsA(isA<ArgumentError>()));
+    expect(() => newSync().remoteValue(book), throwsA(isA<ArgumentError>()));
   });
 
   test('普通书：wire 键就是本机键', () async {

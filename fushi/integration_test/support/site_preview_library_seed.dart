@@ -13,7 +13,8 @@ import 'package:fushi/src/media/video/video_import_dialog.dart'
     show singleVideoBookUid;
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi_audio/fushi_audio.dart' show ReaderPositionRepository;
+import 'package:fushi_audio/fushi_audio.dart'
+    show LocalProgressWrite, ReaderCharAnchor, ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
@@ -104,7 +105,7 @@ Future<SitePreviewLibrary> seedSitePreviewLibrary(
       ),
     );
   }
-  final ReaderPositionRepository positions = ReaderPositionRepository(db);
+  final ReaderProgressStore positions = ReaderProgressStore(db);
   // 进度：第一本读到约四成（首页「继续阅读」主卡），后两本少量。
   const List<(int, int)> bookProgress = <(int, int)>[
     (1, 4200),
@@ -114,10 +115,13 @@ Future<SitePreviewLibrary> seedSitePreviewLibrary(
   for (int i = 0; i < bookKeys.length && i < bookProgress.length; i++) {
     final EpubBookRow? row = await db.getEpubBook(bookKeys[i]);
     if (row == null) continue;
-    await positions.save(
-      bookUid: row.uid,
-      sectionIndex: bookProgress[i].$1,
-      normCharOffset: bookProgress[i].$2,
+    await positions.commit(
+      LocalProgressWrite(
+        bookUid: row.uid,
+        sectionIndex: bookProgress[i].$1,
+        normCharOffset: bookProgress[i].$2,
+        charAnchor: ReaderCharAnchor.unmeasured,
+      ),
     );
   }
   for (int i = 0; i < bookKeys.length && i < 2; i++) {
@@ -149,7 +153,7 @@ Future<SitePreviewLibrary> seedSitePreviewLibrary(
   for (final Map<String, Object?> v in videos.reversed) {
     final String path = abs(v['file']);
     final String uid = singleVideoBookUid(path);
-    await videoRepo.saveVideoBook(
+    await videoRepo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(v['title']! as String),
@@ -220,13 +224,10 @@ Future<SitePreviewLibrary> seedSitePreviewLibrary(
       );
       final DateTime end = start.add(Duration(minutes: 70 - i * 12));
       await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: gameIds[i],
-          startMs: start.millisecondsSinceEpoch,
-          endMs: end.millisecondsSinceEpoch,
-          durationSeconds: end.difference(start).inSeconds,
-          dateKey: FushiDatabase.statDateKeyOf(end),
-        ),
+        gameId: gameIds[i],
+        startMs: start.millisecondsSinceEpoch,
+        endMs: end.millisecondsSinceEpoch,
+        durationSeconds: end.difference(start).inSeconds,
       );
     }
   }

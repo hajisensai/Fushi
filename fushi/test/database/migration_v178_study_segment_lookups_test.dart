@@ -53,7 +53,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final List<StudySegmentRow> rows = await migrated.getStudySegments();
     expect(rows.single.uid, 'old');
     expect(rows.single.lookups, 0, reason: '存量段没有查词');

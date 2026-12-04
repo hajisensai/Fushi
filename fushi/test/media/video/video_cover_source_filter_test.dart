@@ -375,51 +375,72 @@ void main() {
     });
   });
 
-  group('视频页回填接线守卫（源码扫描）', () {
+  group('书库页与书库维护回填接线守卫（源码扫描）', () {
     late String source;
+    late String page;
     setUpAll(() {
       source = File(
+        '../packages/fushi_engine/lib/media/video/library/video_library_maintenance.dart',
+      ).readAsStringSync();
+      page = File(
         'lib/src/pages/implementations/home_video_page.dart',
       ).readAsStringSync();
     });
 
-    /// 截取 [source] 中方法 [name] 的正文（从声明行到下一个兄弟成员的文档注释）。
-    String methodBody(String name) {
-      final int start = source.indexOf('Future<void> $name(');
-      expect(start, greaterThan(0), reason: '找不到方法 $name');
-      final int end = source.indexOf('\n  /// ', start);
-      return source.substring(start, end > start ? end : source.length);
+    /// 截取 [src] 中从 [signature] 起到下一个兄弟成员文档注释（「\n  /// 」）之前的
+    /// 粗粒度片段。粒度够断言调用存在即可。
+    String bodyOf(String src, String signature) {
+      final int start = src.indexOf(signature);
+      expect(start, greaterThanOrEqualTo(0), reason: '找不到 $signature');
+      final int end = src.indexOf('\n  /// ', start);
+      return src.substring(start, end > start ? end : src.length);
     }
 
-    test('视频页不再自己补封面：抽帧回填是入库后增强队列的 worker（E5）', () {
+    test('库页与书库维护都不自己补封面：抽帧回填是入库后增强队列的 worker（E5）', () {
       // 候选过滤、临界区重读、失败记账、诊断降级都在引擎的 VideoCoverEnrichment 里，
       // 由 packages/fushi_engine/test/media/library_enrichment/ 的行为用例钉住。
-      for (final String gone in <String>[
-        '_maybeBackfillCovers',
-        'CoverBackfillLedger',
-        'diagnosticOnly: true',
-      ]) {
-        expect(source.contains(gone), isFalse, reason: '页面里又长出了回填：$gone');
+      for (final String src in <String>[source, page]) {
+        for (final String gone in <String>[
+          '_maybeBackfillCovers',
+          '_backfillCovers',
+          'CoverBackfillLedger',
+          'diagnosticOnly: true',
+        ]) {
+          expect(src.contains(gone), isFalse, reason: '又长出了回填：$gone');
+        }
       }
-      expect(source, contains('libraryEnrichmentCompletions.listen('));
+      // 封面落盘后书架怎么刷新：worker 写 video_books.cover_path，书库读缓存
+      // （VideoLibraryProjection）按书库日志的 uid 增量自己带上，库页不另订阅完成流。
+      expect(page.contains('libraryEnrichmentCompletions'), isFalse);
     });
 
-    test('视频页不再自己预判空洞：判据唯一真相源在抽取器层（BUG-1867）', () {
-      // 同一事实两处真相源 + 同一文件两次 64KB 读。真门在
-      // video_cover_extractor.dart 的 _extractVideoCoverUnlocked，所有调用方
-      // （回填 / 导入 / 拆集 / host 服务）一并免疫，page 层不必也不该重复。
+    test('书库维护不做同步文件 IO（BUG-3756）', () {
+      // 维护（封面路径自愈等）跑在库连接所在 isolate，视频 / 封面常在网络盘上，
+      // 一次冷 stat 就能冻结界面与同 isolate 的互联 host 数秒。
       expect(
-        source.contains('hasHollowMediaHeader'),
-        isFalse,
-        reason: '判据被复制回 page 层了；门只留在 video_cover_extractor.dart',
+        source,
+        isNot(matches(RegExp(r'(existsSync|statSync|lengthSync|listSync)\('))),
       );
     });
 
+    test('库页与维护都不自己预判空洞：判据唯一真相源在抽取器层（BUG-1867）', () {
+      // 同一事实两处真相源 + 同一文件两次 64KB 读。真门在
+      // video_cover_extractor.dart 的 _extractVideoCoverUnlocked，所有调用方
+      // （回填 / 导入 / 拆集 / host 服务）一并免疫，上层不必也不该重复。
+      for (final String src in <String>[source, page]) {
+        expect(
+          src.contains('hasHollowMediaHeader'),
+          isFalse,
+          reason: '判据被复制到上层了；门只留在 video_cover_extractor.dart',
+        );
+      }
+    });
+
     test('_pullToRefresh：显式刷新是唯一「重新获取」入口', () {
-      final String body = methodBody('_pullToRefresh');
-      expect(body, contains('retryFailedLibraryEnrichment('));
+      final String pull = bodyOf(page, 'Future<void> _pullToRefresh(');
+      expect(pull, contains('retryFailedLibraryEnrichment('));
       expect(
-        RegExp(r'retryFailedLibraryEnrichment\(').allMatches(source).length,
+        RegExp(r'retryFailedLibraryEnrichment\(').allMatches(page).length,
         1,
       );
     });

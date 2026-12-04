@@ -1,22 +1,24 @@
 // 覆盖边界（勿误读）：本文件只验 reader 侧 JS 载荷的**语义**——生成函数返回的那个字符串
 // 里有什么、行为契约对不对。它证明不了这个载荷真的被拼进最终注入 WebView 的 setup 脚本。
-// 「装配完整性」（每个子载荷都被拼进去、压缩后还在）由
-// test/reader/reader_script_compactor_test.dart 的「setup 装配完整性」一组集中守——
-// 那里删掉模板中的 $caretJs / $selectionJs / $longPressDragJs 会立刻转红，本文件不会。
+// 「装配完整性」（每个引擎文件都按 manifest.json 装进该 view mode 的注入脚本）由
+// test/reader/reader_engine_bundle_test.dart 集中守——清单与磁盘不一致、某个 mode
+// 少装 / 多装一个模块都会立刻转红，本文件不会。
 // 改这里前先分清你要锁的是语义还是注入，别在本文件里重造装配断言。
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_search_navigation.dart';
+import 'package:fushi/src/reader/reader_js_event.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 void main() {
   test('VN shell builds and contains the object + restore + deps', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
-    expect(shell.contains('<script>'), isTrue);
-    expect(shell.contains('window.fushiReader = {'), isTrue);
-    expect(shell.contains('global.fushiReaderTextSemantics'), isTrue);
+    final String shell = readerEngineModeJs(ReaderViewMode.vn);
+    expect(shell.contains('window.fushiReader = Object.assign({'), isTrue);
+    // 文本语义只在 core 写一次（R.textSemantics），VN 不再自带一份。
+    expect(shell.contains('global.fushiReaderTextSemantics'), isFalse);
+    expect(shell.contains('R.textSemantics'), isTrue);
     expect(shell.contains('global.fushiReaderVnContentStream'), isTrue);
     expect(shell.contains('global.fushiReaderVnRangeMap'), isTrue);
     expect(shell.contains('global.fushiReaderMediaSemantics'), isTrue);
@@ -30,15 +32,16 @@ void main() {
       ),
       isTrue,
       reason:
-          'VN restore notification must send handler + perf placeholder + '
-          'the immutable document generation',
+          'VN restore notification (core R.restoreProtocol, shared by every '
+          'mode) must send handler + perf snapshot + the immutable document '
+          'generation',
     );
     // 整份 shell 被包成运行时可复用的安装函数（引擎静态化的前提）。
     expect(shell.contains('window.__fushiShells.vn = function(C) {'), isTrue);
   });
 
   test('VN reveal speed comes from runtime config', () {
-    final String shell0 = ReaderVisualNovelScripts.vnShellScript();
+    final String shell0 = readerEngineModeJs(ReaderViewMode.vn);
     expect(
       shell0.contains('revealSpeed: C.vnRevealSpeed,'),
       isTrue,
@@ -97,13 +100,13 @@ void main() {
 
   // TODO-1085 / BUG-513 症状①：VN 模式常驻遮罩。Dart 侧 loading 遮罩
   // (reader_fushi_page.dart `if (!_readerContentReady) Positioned.fill(ColoredBox)`)
-  // 只由 JS 的 notifyRestoreComplete -> callHandler('onRestoreComplete') 清除。
+  // 只由 JS 的 notifyRestoreComplete -> fushiBridge.emit('onRestoreComplete') 清除。
   // notifyRestoreComplete 是 initialize() readyPromise 链的最后一步，且所有 restore
   // 方法都 await 这同一个 readyPromise —— 链上任何一步 reject 都会静默吞掉 notify，
   // 遮罩只能等 8s 兜底才消。根因修复：readyPromise 补 .catch 兜底仍 fire notify。
   test('BUG-513①: VN initialize readyPromise has a .catch that still fires '
       'notifyRestoreComplete (fail-open, never a permanent mask)', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
+    final String shell = readerEngineModeJs(ReaderViewMode.vn);
     final String notifyBody = _extractBraceBlock(
       shell,
       'notifyRestoreComplete: function()',
@@ -143,82 +146,76 @@ void main() {
 
   test('restore handler validates and gates the reported document generation '
       'before settling Dart state', () {
-    final String webview = File(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    ).readAsStringSync();
+    final String webview = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged'],
+    );
     final String callback = _extractRestoreHandlerCallback(webview);
 
-    // The generation (args[1]) is parsed by the single shared validator that
-    // spreadReady also uses (BUG-3796); a null result must return before the
-    // restore gate is entered.
-    final int parse = callback.indexOf(
-      'final int? generation = readerReportedNavigationGeneration(args, 1);',
-    );
-    expect(
-      parse,
-      greaterThanOrEqualTo(0),
-      reason: 'Dart handler must validate args[1] with the shared parser',
-    );
-    final int rejectNull = callback.indexOf('if (generation == null) {');
-    final int accept = callback.indexOf('_acceptRestoreComplete(');
-    expect(rejectNull, greaterThan(parse));
-    expect(
-      _extractBraceBlockAt(callback, rejectNull).contains('return;'),
-      isTrue,
-      reason: 'an invalid generation must not reach the restore gate',
-    );
-    expect(accept, greaterThan(rejectNull));
+    // The generation comes from the envelope every event carries (G3, BUG-3796):
+    // [ReaderJsEnvelope.split] is the single validator, the router drops an
+    // event whose envelope is missing or malformed, so only a validated integer
+    // reaches the restore gate.
     expect(
       RegExp(
         r'_acceptRestoreComplete\(\s*'
-        r'reportedGeneration:\s*generation,\s*'
-        r'perfSnapshot:\s*args\.first,\s*\)',
+        r'reportedGeneration:\s*event\.generation,\s*'
+        r'perfSnapshot:\s*event\.perfSnapshot,\s*\)',
       ).hasMatch(callback),
       isTrue,
-      reason: 'only the validated generation may enter the restore gate',
+      reason: 'only the envelope generation may enter the restore gate',
     );
-    // The validator itself rejects missing / non-numeric / non-finite /
-    // fractional generations (what the old inline checks did).
-    expect(readerReportedNavigationGeneration(<dynamic>['perf'], 1), isNull);
+    Map<String, Object?> envelope(Object? gen) => <String, Object?>{
+      'doc': 1,
+      'gen': gen,
+    };
+    // The validator rejects missing / non-numeric / non-finite / fractional
+    // generations (what the old inline checks did).
+    expect(ReaderJsEnvelope.split(<dynamic>['perf']), isNull);
+    expect(ReaderJsEnvelope.split(<dynamic>['perf', envelope('7')]), isNull);
     expect(
-      readerReportedNavigationGeneration(<dynamic>['perf', '7'], 1),
+      ReaderJsEnvelope.split(<dynamic>['perf', envelope(double.infinity)]),
       isNull,
     );
+    expect(ReaderJsEnvelope.split(<dynamic>['perf', envelope(7.5)]), isNull);
     expect(
-      readerReportedNavigationGeneration(<dynamic>['perf', double.infinity], 1),
-      isNull,
+      ReaderJsEnvelope.split(<dynamic>['perf', envelope(7.0)])?.envelope.gen,
+      7,
     );
-    expect(
-      readerReportedNavigationGeneration(<dynamic>['perf', 7.5], 1),
-      isNull,
-    );
-    expect(readerReportedNavigationGeneration(<dynamic>['perf', 7.0], 1), 7);
 
     final String navigation = File(
       'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
     ).readAsStringSync();
+    // 「回报的代次必须是当前在飞的那一代」由阅读位置机判（RestoreCompleted，机测
+    // 「旧代的回执被忽略，不完成当前导航」）；收尾副作用只在它发出 RestoreSucceeded
+    // 之后执行。这里钉回执原样交给位置机、页面不在入口处自己做收尾。
     final int gateStart = navigation.indexOf('void _acceptRestoreComplete({');
-    final int settleStart = navigation.indexOf(
-      'void _onRestoreComplete()',
-      gateStart,
-    );
     expect(gateStart, greaterThanOrEqualTo(0));
-    expect(settleStart, greaterThan(gateStart));
-    final String gate = navigation.substring(gateStart, settleStart);
+    final String gate = navigation.substring(
+      gateStart,
+      navigation.indexOf('\n  }\n', gateStart),
+    );
     expect(
       RegExp(
-        r'isCurrentReaderRestoreCompletion\(\s*'
-        r'reportedGeneration:\s*reportedGeneration,\s*'
-        r'currentGeneration:\s*_navigateGeneration,\s*'
-        r'expectedGeneration:\s*_restoreExpectedGeneration,\s*\)',
+        r'RestoreCompleted\(\s*'
+        r'reportedGeneration:\s*reportedGeneration,',
       ).hasMatch(gate),
       isTrue,
-      reason: 'Dart must compare reported, current, and expected generations',
+      reason: 'the reported generation must reach the position machine',
     );
     expect(
-      gate.indexOf('isCurrentReaderRestoreCompletion('),
-      lessThan(gate.indexOf('_onRestoreComplete();')),
+      gate.contains('_onRestoreComplete('),
+      isFalse,
       reason: 'generation gate must run before restore side effects settle',
+    );
+    expect(
+      navigation.replaceAll(RegExp(r'\s+'), ' '),
+      contains(
+        'void onRestoreSucceeded(RestoreSucceeded success) => '
+        '_page._onRestoreSucceeded(success);',
+      ),
     );
   });
 
@@ -231,7 +228,7 @@ void main() {
   // applyImageMaxVars 设变量 + setupReaderImages 把大图提升为 .block-img。
   test('BUG-513②: VN shell sets --fushi-image-max vars and promotes large '
       'images to .block-img so they are not tiny', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
+    final String shell = readerEngineModeJs(ReaderViewMode.vn);
     // The image viewport vars are set (single source of truth ratio 0.95).
     expect(
       shell.contains("setProperty('--fushi-image-max-width'"),
@@ -244,10 +241,11 @@ void main() {
       reason: 'VN must set --fushi-image-max-height so images size to viewport',
     );
     expect(
-      shell.contains('var ratio = 0.95;'),
+      shell.contains('var ratio = K.imageWidthRatio;'),
       isTrue,
       reason:
-          'image width ratio must match paginated (imageWidthViewportRatio)',
+          'image width ratio must come from the shared engine constant '
+          '(imageWidthViewportRatio), same as paginated',
     );
     // applyImageMaxVars is invoked from initialize.
     expect(
@@ -306,7 +304,7 @@ void main() {
   test(
     'BUG-513: paginated shell is unchanged (VN-only promoteBlockImages)',
     () {
-      final String paginated = ReaderPaginationScripts.paginatedShellSource();
+      final String paginated = readerEngineModeJs(ReaderViewMode.paginated);
       expect(
         paginated.contains('this.promoteBlockImages('),
         isFalse,
@@ -325,7 +323,7 @@ void main() {
   // 挤出可视区）；「逐句跟随不略过图片屏」改由两条跟随路径经 pauseAtCrossedMediaScreen
   // 停在图上。几何与跟随行为由真 Chrome 跑手 vn_illustration_screen_test 覆盖。
   test('BUG-3395 VN image screens stay standalone; follow pauses on them', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
+    final String shell = readerEngineModeJs(ReaderViewMode.vn);
     expect(
       shell,
       isNot(contains('attachMediaScreensToAdjacentText')),
@@ -355,73 +353,61 @@ void main() {
   // visibility:hidden → 空白。根因修复：boot 块必须排在 shim IIFE 之后（restore*
   // 方法先定义再被调用），且 boot restore 套 try/catch，任何 restore 错误都不再
   // 连累 cloak 移除。headless WebView 跑不到真实 cloak 时序，这里钉死源码顺序契约。
-  test('BUG-718: charOffset-restore shim is defined BEFORE the boot calls it', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
-    // boot must restore by charOffset for a saved position（现在读运行时 C）。
-    final int bootCall = shell.indexOf(
-      'window.fushiReader.restoreToCharOffset(C.initialCharOffset)',
-    );
-    expect(
-      bootCall,
-      greaterThanOrEqualTo(0),
-      reason:
-          'charOffset restore must call restoreToCharOffset(C.initialCharOffset)',
-    );
-    // the host-compat shim that defines restoreToCharOffset must appear earlier
-    // in the script than the boot call site (so it is not undefined when called).
-    final int shimDef = shell.indexOf('vn.restoreToCharOffset = ');
-    expect(
-      shimDef,
-      greaterThanOrEqualTo(0),
-      reason: 'restoreToCharOffset shim must exist',
-    );
-    expect(
-      shimDef,
-      lessThan(bootCall),
-      reason:
-          'restoreToCharOffset shim must be defined BEFORE the boot block '
-          'calls it — otherwise a synchronous TypeError aborts the setup IIFE '
-          'and #fushi-cloak is never removed (BUG-718 blank screen)',
-    );
-    // boot restore must be wrapped so a future restore error cannot strand the
-    // cloak / caret / gesture setup that follows it in the outer IIFE.
-    final int loadListener = shell.indexOf(
-      "window.addEventListener('load', function() {",
-    );
-    expect(
-      loadListener,
-      greaterThan(shimDef),
-      reason: 'boot (load listener) must come after the shim IIFE',
-    );
-    expect(
-      shell.substring(loadListener).contains('try {'),
-      isTrue,
-      reason: 'boot restore must be wrapped in try/catch',
-    );
-    // 引擎里三种 shell 并存时，VN 那份仍保持 shim-before-boot 顺序。
-    final String engine = ReaderPaginationScripts.engineShell(
-      vnMode: true,
-      continuousMode: false,
-    );
-    final int engShim = engine.indexOf('vn.restoreToCharOffset = ');
-    final int engBoot = engine.indexOf(
-      'window.fushiReader.restoreToCharOffset(C.initialCharOffset)',
-      engShim,
-    );
-    expect(engShim, greaterThanOrEqualTo(0));
-    expect(
-      engBoot,
-      greaterThan(engShim),
-      reason: 'engine-assembled VN shell must keep shim-before-boot ordering',
-    );
-  });
+  test(
+    'BUG-718: restoreToCharOffset is part of the composition the boot runs after',
+    () {
+      // 现在 VN 的全部方法（含宿主契约 restoreToCharOffset）都在同一个
+      // `window.fushiReader = Object.assign(...)` 组合里，boot（core 的
+      // R.bootInitializeOnLoad）排在组合之后，且 boot 前先按 R.INTERFACE 核对——
+      // 「方法还没定义 boot 就调」这类时序在结构上写不出来。
+      final String mode = readerEngineFile('mode_vn');
+      const String opening = 'window.fushiReader = Object.assign({';
+      final int open = mode.indexOf(opening);
+      expect(open, greaterThanOrEqualTo(0));
+      final int close = mode.indexOf('\n});', open);
+      expect(close, greaterThan(open));
+      final String composition = mode.substring(open, close);
+      expect(
+        composition.contains('restoreToCharOffset: async function(charOffset)'),
+        isTrue,
+        reason: 'restoreToCharOffset must be defined inside the VN composition',
+      );
+      final int boot = mode.indexOf('R.bootInitializeOnLoad(C, function() {');
+      expect(
+        boot,
+        greaterThan(close),
+        reason:
+            'boot must run after the composition, otherwise a restore call can '
+            'hit an undefined method and strand #fushi-cloak (BUG-718 blank screen)',
+      );
+      expect(
+        mode.substring(boot).contains('R.restoreInitialPosition(C, false)'),
+        isTrue,
+        reason: 'VN boot restores through the shared three-way restore entry',
+      );
+      final String core = readerEngineFile('core');
+      final String bootFn = core.substring(
+        core.indexOf('R.bootInitializeOnLoad = function(C, afterInitialize) {'),
+      );
+      expect(
+        bootFn.indexOf('R.assertInterface(C);'),
+        lessThan(bootFn.indexOf('function boot() {')),
+        reason: 'the host contract is checked before boot runs',
+      );
+      expect(
+        bootFn.contains('} catch (e) {'),
+        isTrue,
+        reason: 'boot restore must be wrapped in try/catch',
+      );
+    },
+  );
 
-  // BUG-1742 / BUG-1743：shim 块是「VN 必须实现的宿主接口清单」的唯一真相点。
+  // BUG-1742 / BUG-1743：VN 组合的最后一段是「VN 必须实现的宿主接口」的实现处。
   // 宿主里有一批共享路径假定 window.fushiReader 上有这些方法，VN 缺哪个就在哪个
   // 功能上静默失效（跟随不翻屏 / 搜索点了没反应），而且 JS 的 TypeError 在
   // evaluateJavascript 通道上抓不到，线上只表现为「没反应」。
   test('BUG-1742/1573: VN 实现全部宿主接口（跟随 + 章内文本定位）', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
+    final String shell = readerEngineFile('mode_vn');
     for (final String method in <String>[
       'contentRoot',
       'screenIndexForCharOffset',
@@ -430,23 +416,20 @@ void main() {
       'clearSearchHighlight',
     ]) {
       expect(
-        shell.contains('vn.$method = '),
+        RegExp(
+          '^  $method: (async )?function',
+          multiLine: true,
+        ).hasMatch(shell),
         isTrue,
         reason: 'VN 缺宿主接口 $method —— 对应功能会在 VN 模式下静默失效',
       );
     }
-    // 引擎三 shell 并存时 VN 那份同样要带齐。
-    final String engine = ReaderPaginationScripts.engineShell(
-      vnMode: true,
-      continuousMode: false,
-    );
-    expect(engine.contains('vn.highlightSelectorCue = '), isTrue);
-    expect(engine.contains('vn.scrollToSearchMatch = '), isTrue);
+    // 齐不齐在运行时也由 core 在 boot 前按 R.INTERFACE 核对（缺一个就失败回执）。
   });
 
   test('BUG-1742: VN 的正文根取 sourceRoot，绝不是 document', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
-    final int start = shell.indexOf('vn.contentRoot = ');
+    final String shell = readerEngineFile('mode_vn');
+    final int start = shell.indexOf('  contentRoot: ');
     expect(start, greaterThanOrEqualTo(0));
     final String body = shell.substring(start, start + 200);
     // detachChapterSource 把整章正文搬进游离的 sourceRoot；从 document 取根
@@ -459,10 +442,10 @@ void main() {
   });
 
   test('BUG-1742: 选择器跟随走「字符偏移 → 屏」链路，而不是滚动', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
-    final int start = shell.indexOf('vn.highlightSelectorCue = ');
+    final String shell = readerEngineFile('mode_vn');
+    final int start = shell.indexOf('  highlightSelectorCue: ');
     expect(start, greaterThanOrEqualTo(0));
-    final int end = shell.indexOf('vn.scrollToSearchMatch = ', start);
+    final int end = shell.indexOf('  scrollToSearchMatch: ', start);
     expect(end, greaterThan(start));
     final String body = shell.substring(start, end);
     expect(
@@ -489,10 +472,10 @@ void main() {
   });
 
   test('BUG-1743: VN 搜索在整章 contentStream 上匹配并做坐标换算', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
-    final int start = shell.indexOf('vn.scrollToSearchMatch = ');
+    final String shell = readerEngineFile('mode_vn');
+    final int start = shell.indexOf('  scrollToSearchMatch: ');
     expect(start, greaterThanOrEqualTo(0));
-    final int end = shell.indexOf('vn.clearSearchHighlight = ', start);
+    final int end = shell.indexOf('  clearSearchHighlight: ', start);
     expect(end, greaterThan(start));
     final String body = shell.substring(start, end);
     // 分页版用 createWalker()（只走当前屏）+ scrollToRange（VN 无此方法）——
@@ -520,20 +503,16 @@ void main() {
 }
 
 String _extractRestoreHandlerCallback(String source) {
-  const String handlerMarker = "handlerName: 'onRestoreComplete'";
+  const String handlerMarker = 'case ReaderRestoreComplete():';
   final int handlerStart = source.indexOf(handlerMarker);
   expect(
     handlerStart,
     greaterThanOrEqualTo(0),
-    reason: 'Dart must register the onRestoreComplete handler',
+    reason: 'Dart must handle the onRestoreComplete event',
   );
-  final int callbackStart = source.indexOf('callback:', handlerStart);
-  expect(
-    callbackStart,
-    greaterThan(handlerStart),
-    reason: 'onRestoreComplete must have a callback',
-  );
-  return _extractBraceBlockAt(source, callbackStart);
+  final int next = source.indexOf('\n      case ', handlerStart + 1);
+  expect(next, greaterThan(handlerStart));
+  return source.substring(handlerStart, next);
 }
 
 String _extractBraceBlock(String source, String marker) {
@@ -566,7 +545,7 @@ String _extractBraceBlockAt(String source, int start) {
 
 bool _hasGenerationAwareRestoreCall(String source) {
   return RegExp(
-    r"callHandler\(\s*'onRestoreComplete'\s*,\s*null\s*,\s*"
+    r"fushiBridge\.emit\(\s*'onRestoreComplete'\s*,\s*this\.perfSnapshot\(\)\s*,\s*"
     r'C\.navigationGeneration\s*\)',
   ).hasMatch(source);
 }

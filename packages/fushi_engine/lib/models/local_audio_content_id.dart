@@ -129,7 +129,7 @@ final class _CanonicalHashSink {
 /// 同步计算 [dbPath] 的内容身份；文件不存在 / 不是本地音频库 / 读失败返回 null。
 /// 只读打开，不改动库文件（排序键落在连接私有的 TEMP 库）。要扫整库（含音频
 /// BLOB），调用方放后台 isolate（见 [computeLocalAudioContentIdInBackground]）。
-/// native/fushi_compute 缺失抛 `FushiComputeUnavailableError`（原生库是硬依赖，
+/// native/fushi_compute 缺失抛 `NativeLibraryUnavailableError`（原生库是硬依赖，
 /// 不静默退回）。
 String? computeLocalAudioContentId(String dbPath) {
   if (dbPath.isEmpty || !File(dbPath).existsSync()) return null;

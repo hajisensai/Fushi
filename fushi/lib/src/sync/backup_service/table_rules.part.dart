@@ -588,12 +588,15 @@ Map<String, List<String>> get backupNamedTableListsForTesting =>
 /// 表。跑在各段专门剥离之后，作为统一的兜底：专门逻辑已清过的表在这里是空操作。
 /// 外键保持开启、按 [backupTableRules] 的子表在前顺序删，cascade / setNull 照常生效。
 /// 最后 VACUUM + checkpoint，删掉的原文不留在空闲页 / WAL。
+///
+/// 表名逐个取自 [backupTableRules]，其中有同步内核的表，所以带内核写标注。
 Future<void> _stripTablesOfExcludedCategories(
   String dbDirectory,
   Set<BackupCategory> included,
 ) async {
-  final FushiDatabase db = FushiDatabase(
+  final FushiDatabase db = FushiDatabase.open(
     dbDirectory,
+    access: _backupAccess,
     hostContext: AppDatabaseHostContexts.live,
   );
   try {

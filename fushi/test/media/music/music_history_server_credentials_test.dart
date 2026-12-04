@@ -442,7 +442,6 @@ void main() {
       isMainProcess: false,
     );
     addTearDown(migrated.close);
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await expectNoCredentials(
       migrated,
       secrets: <String>[jfToken, ssToken, ssPassword],

@@ -6,11 +6,12 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/home_dictionary_page.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/platform/platform_providers.dart';
 
 /// TODO-555 回归守卫：首页词典查词抛异常时不得永久转圈、不得永久阻塞「加载更多」。
 ///
@@ -87,21 +88,19 @@ class _ErrorSearchAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
     searchCount++;
-    searchedTerms.add(searchTerm);
+    searchedTerms.add(query.rawTerm);
     if (failNextCall) {
       failNextCall = false;
       // 模拟真实失败路径：远程网络 / FFI 抛异常。
       throw StateError('boom: dictionary lookup failed');
     }
-    return _buildResult(searchTerm);
+    return _buildResult(query.rawTerm);
   }
 }
 

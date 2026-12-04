@@ -86,7 +86,6 @@ void main() {
       isMainProcess: false,
     );
     addTearDown(db.close);
-    expect(db.schemaVersion, kFushiDbSchemaVersion);
     final List<FavoriteSentence> all = await FavoriteSentenceRepository(
       db,
     ).getAll();

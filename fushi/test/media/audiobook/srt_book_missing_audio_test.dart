@@ -1,12 +1,9 @@
-import 'dart:io';
-
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, BatchedStatements, QueryExecutor, QueryInterceptor;
 import 'package:drift/native.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
 import 'package:fushi/src/media/audiobook/srt_book_missing_audio.dart';
-import 'package:fushi/src/media/sources/reader_fushi_source.dart'
-    show srtBookMissingAudioUidsProvider, srtBooksProvider;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -150,26 +147,6 @@ void main() {
   });
 
   group('gap-novelmisc-2：书架断链结论异步算一次、按 uid 缓存', () {
-    test('probeMissingUids 只收断链的书，每本遇到第一个断链就停', () async {
-      final List<String> probed = <String>[];
-      final Set<String> present = <String>{'/ok/a.mp3', '/ok/b.mp3'};
-      final Set<String> uids = await SrtBookMissingAudio.probeMissingUids(
-        <SrtBook>[
-          book(uid: 'broken')
-            ..audioPaths = <String>['/gone/a.mp3', '/ok/a.mp3'],
-          book(uid: 'fine')..audioPaths = <String>['/ok/a.mp3', '/ok/b.mp3'],
-          book(uid: 'subtitle_only')..audioPaths = null,
-        ],
-        exists: (String path) async {
-          probed.add(path);
-          return present.contains(path);
-        },
-      );
-      expect(uids, <String>{'broken'});
-      expect(probed.where((String p) => p == '/ok/a.mp3').length, 1);
-      expect(probed, isNot(contains('/gone/b.mp3')));
-    });
-
     test('showsWarning 用调用方给的结论，不现场探盘', () {
       final SrtBookMissingAudio noProbe = SrtBookMissingAudio(
         repository: repo,
@@ -180,31 +157,99 @@ void main() {
       expect(noProbe.showsWarning(b, hasMissing: false), isFalse);
     });
 
-    test('provider 随书单重算：书单变了断链集合跟着变', () async {
-      final Directory dir = await Directory.systemTemp.createTemp('srt_miss_');
-      addTearDown(() => dir.deleteSync(recursive: true));
-      final File real = File('${dir.path}/a.mp3')..writeAsStringSync('A');
-      List<SrtBook> shelf = <SrtBook>[
-        book(uid: 'u1')..audioPaths = <String>['${dir.path}/gone.mp3'],
-      ];
-      final ProviderContainer container = ProviderContainer(
-        overrides: <Override>[
-          srtBooksProvider.overrideWith((ref) async => shelf),
-        ],
+    test('probeMissingAudioUids: only files-mode books with a missing file, '
+        'each path probed once in the background', () async {
+      const String fine = '/ok/a.mp3';
+      await repo.save(
+        book(uid: 'srtbook_broken', bookKey: 'K_broken')
+          ..srtPath = '/x/broken.srt'
+          ..audioPaths = <String>[fine, '/gone/x.mp3'],
       );
-      addTearDown(container.dispose);
-      expect(
-        await container.read(srtBookMissingAudioUidsProvider.future),
-        <String>{'u1'},
+      await repo.save(
+        book(uid: 'srtbook_fine', bookKey: 'K_fine')
+          ..srtPath = '/x/fine.srt'
+          ..audioPaths = <String>[fine],
       );
-      shelf = <SrtBook>[
-        book(uid: 'u1')..audioPaths = <String>[real.path],
-      ];
-      container.invalidate(srtBooksProvider);
-      expect(
-        await container.read(srtBookMissingAudioUidsProvider.future),
-        isEmpty,
+      await repo.save(
+        book(uid: 'srtbook_subtitle_only', bookKey: 'K_sub')
+          ..srtPath = '/x/sub.srt'
+          ..audioPaths = null,
       );
+
+      final Set<String> uids = await repo.probeMissingAudioUids(
+        exists: (String path) => path == fine,
+      );
+      expect(uids, <String>{'srtbook_broken'});
+    });
+
+    test('BUG-5705: listAll issues no write statement', () async {
+      final _WriteRecorder writes = _WriteRecorder();
+      final FushiDatabase recorded = FushiDatabase.forTesting(
+        NativeDatabase.memory().interceptWith(writes),
+      );
+      addTearDown(recorded.close);
+      final SrtBookRepository recordedRepo = SrtBookRepository(recorded);
+      await recordedRepo.save(book(uid: 'srtbook_1'));
+
+      writes.statements.clear();
+      final List<SrtBook> books = await recordedRepo.listAll();
+
+      expect(books.single.audioPaths, brokenPaths);
+      expect(writes.statements, isEmpty, reason: '列书是纯读，断链判定不写库');
     });
   });
+}
+
+/// 记下经过执行器的每一条写语句（插入 / 更新 / 删除 / 批量 / 自定义语句）。
+class _WriteRecorder extends QueryInterceptor {
+  final List<String> statements = <String>[];
+
+  @override
+  Future<int> runInsert(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    statements.add(statement);
+    return super.runInsert(executor, statement, args);
+  }
+
+  @override
+  Future<int> runUpdate(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    statements.add(statement);
+    return super.runUpdate(executor, statement, args);
+  }
+
+  @override
+  Future<int> runDelete(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    statements.add(statement);
+    return super.runDelete(executor, statement, args);
+  }
+
+  @override
+  Future<void> runCustom(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    statements.add(statement);
+    return super.runCustom(executor, statement, args);
+  }
+
+  @override
+  Future<void> runBatched(
+    QueryExecutor executor,
+    BatchedStatements statements,
+  ) {
+    this.statements.addAll(statements.statements);
+    return super.runBatched(executor, statements);
+  }
 }

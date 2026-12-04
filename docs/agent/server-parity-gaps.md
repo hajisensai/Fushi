@@ -21,7 +21,7 @@ assembler has to say "provided", "not applicable" (with the reason) or "not yet 
 what tracks it), so a new hook breaks both builds until each side decides. A slot that isn't
 provided turns its endpoints into 404/501 and clears its `/api/capabilities` bit.
 
-The four tables below are **generated** from the real assemblies. Don't edit them by hand.
+The tables below are **generated** from the real assemblies. Don't edit them by hand.
 Slots that are not listed are provided.
 
 - Server: `packages/fushi_server/test/host_assembly_parity_doc_test.dart` boots a headless host
@@ -42,7 +42,6 @@ Interconnect host (`FushiHostAssembly`; `library.*` rows are `LibraryHostModules
 <!-- BEGIN GENERATED: server-interconnect-host-slots -->
 | 槽位 | 状态 | 说明 |
 |---|---|---|
-| `library.pdfBooks` | 不适用 | 服务端没有 PDF 引擎（量页数 / 渲染封面要 pdfrx），收不下推来的 PDF 书 |
 | `library.deps.bookDiskCleanup` | 不适用 | 服务端的有声书按引用入库、没有 override 封面与 MediaSource 缓存：删书只删 DB 行 |
 | `library.deps.onlineMangaReader` | 不适用 | 服务端没有在线漫画源运行时：只供已下载的章 |
 | `library.deps.onlineLibraryParticipant` | 不适用 | 服务端自己没有在线书架：只当信箱，替各设备转存清单 |
@@ -69,9 +68,32 @@ ffmpeg / ffprobe rows read "not applicable" only while `fushi_server.yaml` doesn
 | `ffmpegPathOverride` | 不适用 | 配置里没写 ffmpeg 路径：按 FUSHI_FFMPEG 与 PATH 解析 |
 | `ffprobePathOverride` | 不适用 | 配置里没写 ffprobe 路径：按 FUSHI_FFMPEG 与 PATH 解析 |
 | `ffmpegRemoteInputRoute` | 不适用 | 服务端没有在线视频源的本机中继：远端输入直连 |
-| `pdfTextSections` | 不适用 | 服务端没有 PDFium：PDF 有声书的字幕照常落库，只是没有正文定位 |
 | `platformSystemProxyReader` | 不适用 | 服务端只跑在桌面三平台，引擎自己有原生的系统代理读取 |
 <!-- END GENERATED: server-engine-host-bindings -->
+
+Download runtime (`DownloadRuntimeAssembly`, the dependencies `ServerDownloadHost` hands to the
+engine's `DownloadRuntime`; the app's assembly in `AppModel` provides every slot). The pipeline's
+host capabilities are `VideoDownloadPipelineHooks` (also `@hostAssembly`, required by the pipeline
+constructor), so a new pipeline hook breaks both assemblies and every test until it is spelled
+out. Both hosts build the download pipeline and subscriptions only through `DownloadRuntime.start`
+(`download_runtime_assembly_guard_test.dart`), and the backend choice (one placement rule,
+`resolveTorrentBackendForPlacement`: an explicitly chosen backend that is unavailable is
+unavailable, only `auto` falls back to qBittorrent) and construction come from
+`torrent_backend_selection.dart` on both sides. Tracker subscription (auto-add trackers from a
+public list) is on by default on both sides; the server switch is `torrent.tracker_subscription`
+/ `torrent.tracker_subscription_url` (yaml, admin API, WebUI). Preference switches the runtime reads
+itself from the shared `preferences` table (skip extras, subscription auto-disable) are not
+slots: they work the same on the server.
+
+<!-- BEGIN GENERATED: server-download-runtime-slots -->
+| 槽位 | 状态 | 说明 |
+|---|---|---|
+| `downloadOnlyCompleted` | 未接 | 有声书「只下载」完成后的转录后入库队列：服务端没有转录队列（server-parity-gaps.md「Download runtime」） |
+| `updateFeed` | 不适用 | 更新提醒是 app 的通知 / 首页卡片；服务端没有界面可投递 |
+| `discArtwork` | 未接 | 原盘盘面图写入走 app 的 MediaCoverService（server-parity-gaps.md「Download runtime」）；合集照常入库，回落刮削图 |
+| `releaseAudio` | 未接 | 服务端没有音乐库（server-parity-gaps.md「Music libraries: deliberately deferred」） |
+| `releaseCompanionsRelocated` | 未接 | 服务端没有音乐库（server-parity-gaps.md「Music libraries: deliberately deferred」） |
+<!-- END GENERATED: server-download-runtime-slots -->
 
 ### App
 
@@ -112,7 +134,7 @@ transfer, live positions), each holding its own dependencies; a module whose dep
 missing is not constructed, and `LibraryHostModules` lists which ones exist. Nothing throws
 `UnsupportedError` at request time (`local_library_host_assembly_guard_test.dart`).
 
-Every class marked `@hostAssembly` (`FushiSyncServer`, `FushiHostInternals`,
+Every class marked `@hostAssembly` (`FushiSyncServer`, `FushiHostInternals`, `DownloadRuntimeAssembly`, `VideoDownloadPipelineHooks`,
 `FushiHostAssembly`, `LibraryHostModules`, `LibraryHostDependencies`, `EngineHostBindings`,
 `AppHostServices`, `AppLibraryHost`, `InterconnectHostRuntime`, the library modules) is checked
 by shape by the fushi_lints rule `fushi_host_assembly_shape` (AST and resolved elements, so
@@ -318,14 +340,11 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   browsing (`media-server plex`). It cannot register a media server as a library source.
 - **Scraping for books, manga and music**: none. Only video scraping runs on the server
   (`video_scrape_host.dart`).
-- **Manga PDF**: not imported. Rasterizing needs the app's pdfium/pdfrx. Downloads with a
-  PDF are blocked with `unsupportedOnThisHost`, and manga roots skip `.pdf`.
-- **PDF books over interconnect (receiving)**: the server declares
-  `pdfBookImporter` not applicable (PDF import needs pdfrx for the page count and cover), so it
-  advertises `liveLibrary.pdfBooks=false` and clients keep their PDF books local instead of
-  pushing them; the client's sync report says so once per round ("the peer does not
-  support this", not "update"). The server still lists and serves any PDF already in its library
-  (`hasPdfContent`, BUG-4381).
+- **PDF**: the PDF engine lives in `packages/fushi_engine/lib/pdf/` (pdfrx_engine); the
+  server provides the `pdfium` engine binding (`initServerPdfium` pins the bundled
+  `lib/<pdfium>`), so PDF books from downloads / `import auto`, PDF books pushed over
+  interconnect (`liveLibrary.pdfBooks`) and PDF audiobook text sections work the same as in the
+  app. Manga library roots still skip `.pdf` (the source scanner's own rule).
 - **Subtitles (what is still app-only)**: downloads source subtitles and
   `POST /api/library/videos/<id>/subtitle/backfill` works on the server (one provider
   assembly in `packages/fushi_server/lib/src/server_subtitle_providers.dart`; the backfill

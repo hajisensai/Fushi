@@ -189,11 +189,12 @@ abstract final class AudiobookStorage {
   /// distinct files instead of both entries pointing at the last writer.
   static String _freeDestIn(Directory persistDir, String baseName) {
     if (baseName.contains('..')) {
-      throw ArgumentError('Invalid filename: $baseName');
+      // 文件名来自导入的文件 / 远端条目（不可信输入）：拒收是运行期的文件系统失败，不是编程错误。
+      throw FileSystemException('Invalid filename', baseName);
     }
     String dest = p.join(persistDir.path, baseName);
     if (!p.isWithin(p.canonicalize(persistDir.path), p.canonicalize(dest))) {
-      throw ArgumentError('Path traversal detected: $dest');
+      throw FileSystemException('Path traversal detected', dest);
     }
     if (File(dest).existsSync()) {
       final String ext = p.extension(baseName);
@@ -337,8 +338,10 @@ abstract final class AudiobookStorage {
     final int destLen = await File(dest).length();
     if (destLen != totalBytes) {
       File(dest).deleteSync();
-      throw StateError(
+      // 落盘后的长度对不上：文件系统层面的运行期失败（盘满 / 被并发改写），不是编程错误。
+      throw FileSystemException(
         'Copy verification failed: expected $totalBytes bytes, got $destLen',
+        dest,
       );
     }
 

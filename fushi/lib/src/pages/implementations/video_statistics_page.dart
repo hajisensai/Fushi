@@ -5,6 +5,7 @@ import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/pages/implementations/home_video_page.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/pages/implementations/stat_delete_confirm_dialog.dart';
 import 'package:fushi/src/media/media_cover_source.dart';
@@ -200,7 +201,9 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
       _videoFacts = stats;
       _byDay = sumStatDaysByKey(stats);
       _sessions = facts.sessions.where((StudySession s) => s.isVideo).toList();
-      final List<VideoBookRow> books = await VideoBookRepository(db).listAll();
+      final List<VideoBookRow> books = await VideoLibraryProjection.of(
+        db,
+      ).rows();
       _coverPathByUid = <String, String>{
         for (final VideoBookRow b in books)
           if (rootRegistry.tryResolveNullable(b.coverPath)

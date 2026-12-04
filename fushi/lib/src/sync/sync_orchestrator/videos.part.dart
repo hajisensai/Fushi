@@ -164,6 +164,7 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
         if (!_videoPlaybackNeedsSync(
           _readVideoPlaybackState(playbackRows[uid], progressByUid[uid]),
           host,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
         )) {
           continue;
         }
@@ -173,7 +174,11 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
         );
 
         // 本地→host：只带本地严格较新的字段（at 置 0 的字段 host 端 merge 忽略）。
-        final VideoPlaybackSyncState push = _videoPlaybackPush(local, host);
+        final VideoPlaybackSyncState push = _videoPlaybackPush(
+          local,
+          host,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        );
         if (!push.isEmpty) {
           try {
             await backend.putRemoteVideoPlayback(uid, push);
@@ -189,6 +194,7 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
         final VideoPlaybackSyncState merged = VideoPlaybackSyncState.merge(
           local,
           host,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
         );
         if (merged.delayAt != local.delayAt) {
           await playbackStore.stampDelay(
@@ -249,40 +255,51 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
   );
 
   /// 本地→host 要推的字段：只带本地严格较新的（at 置 0 的字段 host 端 merge 忽略）。
+  ///
+  /// 「严格较新」与 host 端 [VideoPlaybackSyncState.merge] 同一判据（[compareSyncStamps]
+  /// 的全序：两侧毒戳按 0，BUG-3367）——host 存着毒戳、本机是真实的较新值时照样推，让
+  /// host 自愈；推出去的戳截到 [capFutureSyncStamp]，本机的毒戳不外传。
   VideoPlaybackSyncState _videoPlaybackPush(
     VideoPlaybackSyncState local,
-    VideoPlaybackSyncState host,
-  ) => VideoPlaybackSyncState(
-    delayMs: local.delayMs,
-    delayAt: local.delayAt > host.delayAt ? local.delayAt : 0,
-    audioTrackId: local.audioTrackId,
-    audioTrackAt: local.audioTrackAt > host.audioTrackAt
-        ? local.audioTrackAt
-        : 0,
-    secondarySubtitleSource: local.secondarySubtitleSource,
-    secondarySubtitleAt: local.secondarySubtitleAt > host.secondarySubtitleAt
-        ? local.secondarySubtitleAt
-        : 0,
-    secondaryDelayMs: local.secondaryDelayMs,
-    secondaryDelayAt: local.secondaryDelayAt > host.secondaryDelayAt
-        ? local.secondaryDelayAt
-        : 0,
-    completedAt: local.completedAt,
-    completedMarkedAt: local.completedMarkedAt > host.completedMarkedAt
-        ? local.completedMarkedAt
-        : 0,
-  );
+    VideoPlaybackSyncState host, {
+    required int nowMs,
+  }) {
+    int pushed(int localAt, int hostAt) =>
+        compareSyncStamps(localAt, hostAt, nowMs: nowMs) > 0
+        ? capFutureSyncStamp(localAt, nowMs: nowMs)
+        : 0;
+    return VideoPlaybackSyncState(
+      delayMs: local.delayMs,
+      delayAt: pushed(local.delayAt, host.delayAt),
+      audioTrackId: local.audioTrackId,
+      audioTrackAt: pushed(local.audioTrackAt, host.audioTrackAt),
+      secondarySubtitleSource: local.secondarySubtitleSource,
+      secondarySubtitleAt: pushed(
+        local.secondarySubtitleAt,
+        host.secondarySubtitleAt,
+      ),
+      secondaryDelayMs: local.secondaryDelayMs,
+      secondaryDelayAt: pushed(local.secondaryDelayAt, host.secondaryDelayAt),
+      completedAt: local.completedAt,
+      completedMarkedAt: pushed(
+        local.completedMarkedAt,
+        host.completedMarkedAt,
+      ),
+    );
+  }
 
   /// 这一视频的播放偏好这一轮是否有事可做：有本地较新字段要推，或有 host 较新
   /// 字段要写回（与下方落地分支的判据逐条对应）。
   bool _videoPlaybackNeedsSync(
     VideoPlaybackSyncState local,
-    VideoPlaybackSyncState host,
-  ) {
-    if (!_videoPlaybackPush(local, host).isEmpty) return true;
+    VideoPlaybackSyncState host, {
+    required int nowMs,
+  }) {
+    if (!_videoPlaybackPush(local, host, nowMs: nowMs).isEmpty) return true;
     final VideoPlaybackSyncState merged = VideoPlaybackSyncState.merge(
       local,
       host,
+      nowMs: nowMs,
     );
     return merged.delayAt != local.delayAt ||
         merged.audioTrackAt != local.audioTrackAt ||
@@ -303,7 +320,8 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
   /// [putRemoteAudiobook] 同为裸 octet-stream），故 host 清单 [RemoteVideoInfo.sizeBytes]
   /// == 本地明文尺寸，可直接按尺寸判幂等（不必像云后端那样绕物理尺寸走清单）。
   ///
-  /// 仅当 client syncVideoFiles 开且 isInterconnect 时由 [run] 调用。进度走
+  /// 由 [SyncStageId.videoFilesLive] 阶段调用：只有互联通道的计划里有它，且受
+  /// [SyncToggle.videoFiles] 开关放行（见种类登记表）。进度走
   /// [SyncPhase.videos]，逐项错误进 report.errors 不中断，[report.videosExported] 计上传数。
   ///
   /// 返回本轮取到的 host 清单（带年龄），**仅当这一轮没有任何东西要推**（视频、

@@ -122,7 +122,13 @@ void main() {
     probeResult = null;
     session = _FakeDiscSession();
     opened = <(DiscRef, int?)>[];
-    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    // 只读门在存储写入层：库向只读判据登记（生产是 AppModel 的那一个）。
+    db = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+      access: StorageWriteAccess.gated(
+        StorageReadonlyAuthority(() => readonly),
+      ),
+    );
     dir = await Directory.systemTemp.createTemp('fushi_disc_ctl_');
     final String disc1 = makeBluray('Disc 1', <String>[
       '00001.mpls',
@@ -155,8 +161,10 @@ void main() {
     );
     routes = buildDiscCtlRoutesFor(
       database: () => db,
-      videoEnabled: () => enabled,
-      isReadonly: () => readonly,
+      gates: OpGates.fake(
+        moduleOn: (ModuleId _) => enabled,
+        readonly: () => readonly,
+      ),
       probe: (DiscRef disc) async => probeResult,
       open: (DiscRef disc, int? collection) async =>
           opened.add((disc, collection)),
@@ -179,7 +187,7 @@ void main() {
     final CtlRoute route = routes.singleWhere(
       (CtlRoute r) => r.method == method && r.pattern == pattern,
     );
-    return route.handler(
+    return route.invoke(
       CtlCall(method: method, path: pattern, body: body, query: query),
     );
   }
@@ -299,7 +307,11 @@ void main() {
           '$kDiscCtlRoot/open',
           body: const <String, Object?>{'uid': 'disc2-a'},
         ),
-        _status(422),
+        throwsA(
+          isA<CtlFailure>()
+              .having((CtlFailure f) => f.status, 'status', 422)
+              .having((CtlFailure f) => f.code, 'code', 'rejected'),
+        ),
       );
     });
   });
@@ -403,7 +415,7 @@ void main() {
     for (final FushiOp op in catalog.ops) {
       expect(op.risk, OpRisk.read, reason: op.id);
       expect(op.undo, isNull, reason: op.id);
-      expect(op.availability, isNotNull, reason: op.id);
+      expect(op.route.availability, isNotNull, reason: op.id);
       expect(op.id, startsWith('disc.'));
     }
   });

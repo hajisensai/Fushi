@@ -56,7 +56,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     // 与 SrsDbStore 的后继查询同一句 WHERE：读出前身链接，且计划走部分索引（不全表扫描）。
     final List<QueryRow> rows = await migrated
         .customSelect(

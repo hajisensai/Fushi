@@ -51,6 +51,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import '../bluray_fixture.dart';
+import '../../../../../packages/fushi_engine/test/support/pipeline_test_hooks.dart';
 
 const String _torrentHash = '0123456789abcdef0123456789abcdef01234567';
 
@@ -590,6 +591,54 @@ void main() {
       expect(backend.listTorrentsCalls, 1);
     },
   );
+
+  test('同一轮 drain 先观察 A、再投递 B：B 不被投递前的旧快照判为缺失', () async {
+    const String hashB = 'fedcba9876543210fedcba9876543210fedcba98';
+    final List<TorrentSnapshot> live = <TorrentSnapshot>[
+      _downloadingSnapshot(progress: 0.4),
+    ];
+    final _FakeTorrentBackend backend = _FakeTorrentBackend(snapshots: live);
+    final _PipelineEnvironment environment = await _PipelineEnvironment.create(
+      backend: backend,
+    );
+    addTearDown(environment.close);
+    backend.beforeAdd = () async {
+      live.add(
+        const TorrentSnapshot(
+          hash: hashB,
+          name: 'Show B',
+          progress: 0.3,
+          phase: TorrentPhase.downloading,
+          savePath: '/downloads',
+          contentPath: '/downloads/ShowB',
+          amountLeft: 100,
+        ),
+      );
+    };
+    await environment.insertJob(
+      jobId: 'observed-first',
+      stage: VideoDownloadJobStage.download,
+    );
+    await environment.insertJob(
+      jobId: 'added-second',
+      stage: VideoDownloadJobStage.enqueue,
+      torrentHash: hashB,
+    );
+
+    environment.service.wake();
+    final VideoDownloadJobRow job = await _waitForJob(
+      environment.database,
+      'added-second',
+      (VideoDownloadJobRow row) =>
+          row.lastError != null || row.stageProgress == 0.3,
+    );
+
+    expect(backend.addCalls, 1);
+    expect(job.stage, VideoDownloadJobStage.download);
+    expect(job.lastError, isNull);
+    expect(job.attemptCount, 0);
+    expect(job.stageProgress, 0.3);
+  });
 
   test(
     'legacy job imports original files and copies staged subtitle without moving either',
@@ -3678,7 +3727,8 @@ void main() {
           hash: _torrentHash,
           name: 'Show',
           progress: 1,
-          state: 'uploading',
+          phase: TorrentPhase.seeding,
+          rawState: 'uploading',
           savePath: environment.root.path,
           contentPath: p.join(environment.root.path, 'Show'),
           amountLeft: 0,
@@ -3718,9 +3768,54 @@ void main() {
           .loadJobDetails(jobId);
 
       expect(details.liveDataAbsence, VideoDownloadLiveDataAbsence.none);
-      expect(details.backend, same(backend));
+      // 交出的是任务自己那台后端（经快照总线包了一层：详情页的写操作同样作废
+      // 观测），调用落到同一个实例上。
+      final int listFilesBefore = backend.listFilesCalls;
+      await details.backend!.listFiles(_torrentHash);
+      expect(backend.listFilesCalls, listFilesBefore + 1);
       expect(details.snapshot.upRateBps, 32 * 1024);
     });
+  });
+
+  // 复审回归：详情交出的后端经快照总线包过一层，详情页凭能力判断「是不是本机
+  // 内置引擎会话」（BUG-2950 网络诊断横幅），包装层必须原样转发这个判据。
+  test('job details backend keeps the local-session capability through the '
+      'snapshot-hub wrapper', () async {
+    final _LocalSessionFakeTorrentBackend backend =
+        _LocalSessionFakeTorrentBackend(
+          snapshots: const <TorrentSnapshot>[
+            TorrentSnapshot(
+              hash: _torrentHash,
+              name: 'Show',
+              progress: 0.5,
+              phase: TorrentPhase.downloading,
+              savePath: '',
+              contentPath: '',
+              amountLeft: 1,
+            ),
+          ],
+        );
+    final _PipelineEnvironment environment = await _PipelineEnvironment.create(
+      backend: backend,
+    );
+    addTearDown(environment.close);
+    const String jobId = 'local-session-details';
+    await environment.insertJob(
+      jobId: jobId,
+      stage: VideoDownloadJobStage.download,
+    );
+
+    final VideoDownloadJobDetails details = await environment.service
+        .loadJobDetails(jobId);
+
+    expect(details.backend, isNotNull);
+    expect(identical(details.backend, backend), isFalse, reason: '前提：经过包装');
+    expect(
+      details.backend!.capabilities.has(
+        TorrentEngineFeature.localSessionDiagnostics,
+      ),
+      isTrue,
+    );
   });
 
   test(
@@ -4074,7 +4169,8 @@ void main() {
               hash: hash,
               name: 'Show',
               progress: 1,
-              state: 'uploading',
+              phase: TorrentPhase.seeding,
+              rawState: 'uploading',
               savePath: '/downloads',
               contentPath: '/downloads/Show',
               amountLeft: 0,
@@ -4130,7 +4226,8 @@ void main() {
               hash: hash,
               name: 'Show',
               progress: 0.4,
-              state: 'stoppedDL',
+              phase: TorrentPhase.paused,
+              rawState: 'stoppedDL',
               savePath: '/downloads',
               contentPath: '/downloads/Show',
               amountLeft: 100,
@@ -4345,6 +4442,7 @@ void main() {
           await _PipelineEnvironment.create(backend: _FakeTorrentBackend());
       addTearDown(environment.close);
       final VideoDownloadPipelineService service = VideoDownloadPipelineService(
+        hooks: testPipelineHooks(),
         database: environment.database,
         resourceRegistry: environment.resourceRegistry,
         backendResolver: (_) async => VideoDownloadBackendBinding(
@@ -4417,6 +4515,7 @@ void main() {
       );
 
       final VideoDownloadPipelineService service = VideoDownloadPipelineService(
+        hooks: testPipelineHooks(),
         database: environment.database,
         resourceRegistry: environment.resourceRegistry,
         backendResolver: (_) async => VideoDownloadBackendBinding(
@@ -4478,6 +4577,7 @@ void main() {
           await _PipelineEnvironment.create(backend: backend);
       addTearDown(environment.close);
       final VideoDownloadPipelineService service = VideoDownloadPipelineService(
+        hooks: testPipelineHooks(),
         database: environment.database,
         resourceRegistry: environment.resourceRegistry,
         backendResolver: (_) async => VideoDownloadBackendBinding(
@@ -4714,6 +4814,7 @@ void main() {
       addTearDown(environment.close);
       final FushiDatabase database = environment.database;
       final VideoDownloadPipelineService service = VideoDownloadPipelineService(
+        hooks: testPipelineHooks(),
         database: database,
         resourceRegistry: environment.resourceRegistry,
         backendResolver: (_) async => VideoDownloadBackendBinding(
@@ -5908,7 +6009,8 @@ void main() {
               hash: stuckHash,
               name: 'Show',
               progress: 1,
-              state: 'uploading',
+              phase: TorrentPhase.seeding,
+              rawState: 'uploading',
               savePath: '/old',
               contentPath: '/old/Show',
               amountLeft: 0,
@@ -6334,7 +6436,7 @@ TorrentSnapshot _downloadingSnapshot({required double progress}) =>
       hash: _torrentHash,
       name: 'Show',
       progress: progress,
-      state: 'downloading',
+      phase: TorrentPhase.downloading,
       savePath: '/downloads',
       contentPath: '/downloads/Show',
       amountLeft: 100,
@@ -6344,7 +6446,8 @@ TorrentSnapshot _completeSnapshot() => const TorrentSnapshot(
   hash: _torrentHash,
   name: 'Show',
   progress: 1,
-  state: 'uploading',
+  phase: TorrentPhase.seeding,
+  rawState: 'uploading',
   savePath: '/downloads',
   contentPath: '/downloads/Show',
   amountLeft: 0,
@@ -6455,11 +6558,13 @@ class _PipelineEnvironment {
             identity: _expectedIdentity,
           ),
       scrapeCoordinator: scrapeCoordinator,
-      onBackendTaskAdded: onBackendTaskAdded,
+      hooks: testPipelineHooks(
+        embeddedCheckpoint: onBackendTaskAdded,
+        updateFeed: updateFeed,
+      ),
       workerId: 'pipeline-test-worker',
       pollInterval: pollInterval,
       leaseDuration: leaseDuration,
-      updateFeed: updateFeed,
       coverExtractor: coverExtractor,
       videoCoversDirectory: Directory(p.join(root.path, 'covers')),
       skipDownloadExtras: skipDownloadExtras,
@@ -6837,7 +6942,19 @@ class _GatewayTimeoutMalProvider implements VideoMetadataProvider {
   void close() {}
 }
 
-class _FakeTorrentBackend implements TorrentPauseBackend {
+/// 宣告「本机内置引擎会话」的假后端（详情页网络诊断的判据）。
+class _LocalSessionFakeTorrentBackend extends _FakeTorrentBackend {
+  _LocalSessionFakeTorrentBackend({super.snapshots});
+
+  @override
+  TorrentBackendCapabilities get capabilities => super.capabilities.including(
+    TorrentEngineFeature.localSessionDiagnostics,
+  );
+}
+
+class _FakeTorrentBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   _FakeTorrentBackend({
     this.snapshots = const <TorrentSnapshot>[],
     this.files = const <TorrentFileEntry>[],
@@ -6870,7 +6987,10 @@ class _FakeTorrentBackend implements TorrentPauseBackend {
   final List<int> listTorrentsCallsAtResume = <int>[];
 
   @override
-  bool get pauseControlAvailable => true;
+  TorrentBackendCapabilities get capabilities =>
+      const TorrentBackendCapabilities(<TorrentEngineFeature>{
+        TorrentEngineFeature.pause,
+      });
 
   @override
   Future<bool> pauseTorrent(String torrentId) async {
@@ -6917,7 +7037,10 @@ class _FakeTorrentBackend implements TorrentPauseBackend {
   }
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async {
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async {
     listTorrentsCalls += 1;
     return snapshots;
   }
@@ -6940,7 +7063,8 @@ class _FakeTorrentBackend implements TorrentPauseBackend {
   }
 
   @override
-  Future<String?> probeConnection() async => 'fake';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('fake');
 
   @override
   Future<TorrentStorageResult> renameFile(
@@ -6994,7 +7118,10 @@ class _DirectoryCategoryTorrentBackend extends _FakeTorrentBackend {
   void seed(TorrentSnapshot snapshot) => _seeded.add(snapshot);
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async {
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async {
     listTorrentsCalls += 1;
     return <TorrentSnapshot>[
       for (final TorrentSnapshot snapshot in _seeded)
@@ -7006,8 +7133,7 @@ class _DirectoryCategoryTorrentBackend extends _FakeTorrentBackend {
 }
 
 /// 带文件优先级能力的 fake：记录每次写入的优先级与被改名的文件序号。
-class _FakeDetailTorrentBackend extends _FakeTorrentBackend
-    implements TorrentDetailBackend, TorrentRemovalBackend {
+class _FakeDetailTorrentBackend extends _FakeTorrentBackend {
   _FakeDetailTorrentBackend({
     required List<TorrentSnapshot> snapshots,
     required List<TorrentFileEntry> files,
@@ -7030,7 +7156,12 @@ class _FakeDetailTorrentBackend extends _FakeTorrentBackend
   }
 
   @override
-  bool get detailAvailable => true;
+  TorrentBackendCapabilities get capabilities =>
+      const TorrentBackendCapabilities(<TorrentEngineFeature>{
+        TorrentEngineFeature.pause,
+        TorrentEngineFeature.detail,
+        TorrentEngineFeature.removal,
+      });
 
   @override
   Future<List<TorrentPeerDetail>?> listPeers(String torrentId) async => null;
@@ -7073,13 +7204,22 @@ class _FakeDetailTorrentBackend extends _FakeTorrentBackend
 
 /// 能以暂停态添加 .torrent 的 fake：单文件选择（CoreAudio/TMW）走这条路。
 /// 后端当前持有哪些种子随 add/remove 变化，文件优先级按写入回读。
-class _FakePausedMetainfoBackend extends _FakeDetailTorrentBackend
-    implements TorrentPausedMetainfoBackend, TorrentMetainfoBackend {
+class _FakePausedMetainfoBackend extends _FakeDetailTorrentBackend {
   _FakePausedMetainfoBackend({required this.fileCount})
     : super(
         snapshots: const <TorrentSnapshot>[],
         files: const <TorrentFileEntry>[],
       );
+
+  @override
+  TorrentBackendCapabilities get capabilities =>
+      const TorrentBackendCapabilities(<TorrentEngineFeature>{
+        TorrentEngineFeature.pause,
+        TorrentEngineFeature.detail,
+        TorrentEngineFeature.removal,
+        TorrentEngineFeature.metainfo,
+        TorrentEngineFeature.pausedMetainfo,
+      });
 
   final int fileCount;
   final Set<String> held = <String>{};
@@ -7115,19 +7255,21 @@ class _FakePausedMetainfoBackend extends _FakeDetailTorrentBackend
   }
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      <TorrentSnapshot>[
-        for (final String hash in held)
-          TorrentSnapshot(
-            hash: hash,
-            name: 'pack',
-            progress: 0.1,
-            state: 'downloading',
-            savePath: '/downloads',
-            contentPath: '/downloads/pack',
-            amountLeft: 100,
-          ),
-      ];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => <TorrentSnapshot>[
+    for (final String hash in held)
+      TorrentSnapshot(
+        hash: hash,
+        name: 'pack',
+        progress: 0.1,
+        phase: TorrentPhase.downloading,
+        savePath: '/downloads',
+        contentPath: '/downloads/pack',
+        amountLeft: 100,
+      ),
+  ];
 
   @override
   Future<List<TorrentFilePriority>?> filePriorities(String torrentId) async =>
@@ -7188,12 +7330,18 @@ class _RecordingUpdateFeed implements UpdateFeedPublisher {
 }
 
 /// 带移除能力的假后端（BUG-2776）：[failingIds] 里的种子摘除返回 false。
-class _RemovingTorrentBackend extends _FakeTorrentBackend
-    implements TorrentRemovalBackend {
+class _RemovingTorrentBackend extends _FakeTorrentBackend {
   _RemovingTorrentBackend({
     super.snapshots,
     this.failingIds = const <String>{},
   });
+
+  @override
+  TorrentBackendCapabilities get capabilities =>
+      const TorrentBackendCapabilities(<TorrentEngineFeature>{
+        TorrentEngineFeature.pause,
+        TorrentEngineFeature.removal,
+      });
 
   final Set<String> failingIds;
   final List<(String, bool)> removals = <(String, bool)>[];

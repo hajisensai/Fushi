@@ -59,7 +59,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final List<AiAgentSessionSummary> all = await migrated
         .listAiAgentSessionSummaries();
     expect(

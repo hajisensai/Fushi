@@ -9,6 +9,8 @@ library;
 
 import 'dart:typed_data';
 
+import 'package:fushi_failures/fushi_failures.dart';
+
 import 'algorithm.dart';
 
 /// FSRS 记忆状态。[stabilityFast] 是 FSRS-7 的快速分量，FSRS-6 恒等于 [stability]。
@@ -270,7 +272,7 @@ List<double> srsRetrievabilityBatch(
   required List<double> elapsedDays,
 }) {
   if (memories.length != elapsedDays.length) {
-    throw ArgumentError('memories and elapsedDays differ in length');
+    throw ContractError('memories and elapsedDays differ in length');
   }
   if (engine is FsrsBatchEngine) {
     return engine.retrievabilityBatch(

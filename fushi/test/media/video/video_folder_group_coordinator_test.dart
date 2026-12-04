@@ -48,9 +48,10 @@ void main() {
     String? coverPath,
     String? subtitlePath,
   }) async {
-    await repository.saveVideoBook(
+    await repository.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: Value<String>(uid),
+        sourceId: Value<int?>(sourceId),
         title: Value<String>(path.split('/').last.split('.').first),
         videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
         coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(coverPath)),
@@ -58,7 +59,6 @@ void main() {
           storedSubtitleSourceOrNull(subtitlePath),
         ),
       ),
-      sourceId: sourceId,
     );
     await seedVideoProgress(db, uid, positionMs: position);
   }

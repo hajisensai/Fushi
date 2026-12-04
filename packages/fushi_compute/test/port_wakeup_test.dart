@@ -3,6 +3,7 @@ import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_ffi_view/native_call.dart' show PostCObjectNative;
 import 'package:test/test.dart';
 
 /// `dart_port.rs` 的 `PortWakeup`（media_kit 补丁里的 `PortWakeupData`）：`{ post, port, value }`。

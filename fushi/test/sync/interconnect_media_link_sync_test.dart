@@ -53,7 +53,7 @@ void main() {
     );
   }
 
-  /// 一轮 client ↔ host 同步（与 SyncOrchestrator._syncMediaLinksLive 同形）。
+  /// 一轮 client ↔ host 同步（与 清单内核 manifest_sync.part.dart 同形）。
   Future<void> syncPair(FushiDatabase client, FushiDatabase host) async {
     final MediaLinkManifest remote = await loadLocalMediaLinkManifest(host);
     await applyMediaLinkManifest(client, remote);

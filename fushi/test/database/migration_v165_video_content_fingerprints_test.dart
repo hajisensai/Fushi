@@ -59,7 +59,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await migrated.upsertVideoContentFingerprint(fp('video/a'));
     await migrated.close();
 

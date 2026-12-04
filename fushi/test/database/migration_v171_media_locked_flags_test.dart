@@ -45,7 +45,6 @@ void main() {
         path,
         isMainProcess: false,
       );
-      expect(migrated.schemaVersion, kFushiDbSchemaVersion);
       await migrated.setMediaLocked(TagHostKind.video, 'v1', true, at: 10);
       await migrated.setMediaLockCredential('digest', at: 10);
       await migrated.close();

@@ -12,7 +12,8 @@ library;
 
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
+import 'package:fushi_core/fushi_core.dart'
+    show scratchRootDirectory, InvariantError, ContractError;
 import 'package:fushi_engine/foundation/storage_area.dart';
 
 export 'package:fushi_engine/foundation/engine_host_bindings.dart'
@@ -25,7 +26,7 @@ export 'package:fushi_engine/foundation/engine_host_bindings.dart'
 /// 名字运行时才定的一次性工作目录不登记，用 `createScratchTemp(prefix)`。
 String appScratchPath(StorageArea purpose) {
   if (purpose.root != StorageRootId.scratch) {
-    throw ArgumentError(
+    throw ContractError(
       'storage area ${purpose.id} lives under ${purpose.root.name}, not the '
       'scratch root: resolve it through EnginePaths / AppPaths.areaDirectory',
     );
@@ -79,7 +80,7 @@ abstract class EnginePaths {
 
   /// 宿主专属根。默认没有：向不具备该根的宿主要它是编程错误。
   Future<Directory> hostRootDirectory(StorageRootId root) async =>
-      throw StateError('storage root ${root.name} is not available here');
+      throw InvariantError('storage root ${root.name} is not available here');
 
   /// 视频封面目录 `<documents>/video_covers`。
   Future<Directory> videoCoversDirectory() =>

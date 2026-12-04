@@ -185,8 +185,9 @@ Future<_SrsRestoreUnits?> _prepareSrsRestoreUnits({
       // 只读出老形态的 SRS 表。包内库一律按包里记录的**源设备**根开（设计 §2.3）：
       // 合并路径传进来的 [backupDbPath] 已由调用方按同一份根迁过（restore.part.dart
       // `mergeRestoreBackup`），再开是空操作；没迁过的包内库在这里迁时根也对得上。
-      final FushiDatabase src = FushiDatabase.atFile(
+      final FushiDatabase src = FushiDatabase.openFile(
         mainPath,
+        access: _backupAccess,
         hostContext: _backupBlobContext(
           meta?.sourceRoots ?? StorageRootTable.none,
         ),
@@ -328,8 +329,9 @@ Future<void> _finishSrsRestoreInMainDb(
   String dbDirectory,
   List<Map<String, String>> pending,
 ) async {
-  final FushiDatabase db = FushiDatabase(
+  final FushiDatabase db = FushiDatabase.open(
     dbDirectory,
+    access: _backupAccess,
     hostContext: AppDatabaseHostContexts.live,
   );
   try {

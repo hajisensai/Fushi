@@ -237,7 +237,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final Set<String> left = <String>{
       for (final MediaLinkRow r in await migrated.allMediaLinks())
         '${r.toKind}:${r.toKey}',

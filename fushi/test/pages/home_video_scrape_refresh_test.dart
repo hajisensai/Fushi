@@ -20,6 +20,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/shell_layout.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
 /// 拍板 design-nmv-video16-scrape-refresh（选 b）：
@@ -58,13 +59,11 @@ void main() {
   late FakeAnkiRepository ankiRepository;
   late AppModel appModel;
   late Directory storeDir;
-  late HomeTab tabBefore;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     LocaleSettings.setLocale(AppLocale.zhCn);
-    tabBefore = homeShellTabNotifier.value;
-    homeShellTabNotifier.value = HomeTab.video;
+    showShellTabForTest(HomeTab.video);
     db = _CountingDatabase();
     prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
@@ -79,7 +78,6 @@ void main() {
   });
 
   tearDown(() async {
-    homeShellTabNotifier.value = tabBefore;
     await db.close();
     if (storeDir.existsSync()) {
       storeDir.deleteSync(recursive: true);
@@ -120,9 +118,20 @@ void main() {
     ),
   );
 
-  /// 一次刮削写入：书架行改标题（刮削写 episode 标题），再写一行刮削运行记录——
-  /// 后者触发展示层信号，本身与库页无关。
+  /// 一次刮削写入：照真实刮削写下作品资料（`video_scrape_meta`，展示层日志按视频
+  /// uid 记下这一行——库页据此只重读这一个视频的刮削展示）、书架行改标题（刮削写
+  /// episode 标题；H5 起书库行经读缓存按 uid 增量带到，不进展示层增量），再写一行
+  /// 刮削运行记录（触发展示层信号，本身与库页无关）。
   Future<void> scrapeWrite(String title) async {
+    await db.upsertVideoScrapeMeta(
+      VideoScrapeMetaCompanion.insert(
+        bookUid: 'video/loose',
+        source: 'tmdb',
+        subjectId: '1',
+        title: title,
+        scrapedAt: DateTime(2026, 1, 1),
+      ),
+    );
     await db.updateVideoBookTitle('video/loose', title);
     await db.insertVideoSourceScrapeRun(
       VideoSourceScrapeRunsCompanion.insert(
@@ -201,7 +210,7 @@ void main() {
   });
 }
 
-class _CountingDatabase extends FushiDatabase {
+final class _CountingDatabase extends FushiDatabase {
   _CountingDatabase() : super.forTesting(NativeDatabase.memory());
 
   /// 整表映射轮次数（[getAllMediaCollections] 只被库页的整套映射加载读取）。

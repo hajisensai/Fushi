@@ -33,7 +33,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final MusicTrackRow row = (await migrated.getMusicTrack('t1'))!;
     expect(row.hiddenAt, isNull);
     expect(row.deletedAt, isNull);

@@ -33,7 +33,8 @@ import 'package:fushi/src/onnx/onnx_inference_ort.dart'
     show OrtRuntimeSelection, selectOrtRuntime;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
-import 'package:fushi_audio/fushi_audio.dart' show ReaderPositionRepository;
+import 'package:fushi_audio/fushi_audio.dart'
+    show LocalProgressWrite, ReaderCharAnchor, ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -184,9 +185,14 @@ void main() {
             'enhancedScaling': _enhanced,
             'aiUpscale': _aiUpscale,
           });
-      await ReaderPositionRepository(
-        appModel.database,
-      ).save(bookUid: book.uid, sectionIndex: _probePage, normCharOffset: 0);
+      await ReaderProgressStore(appModel.database).commit(
+        LocalProgressWrite(
+          bookUid: book.uid,
+          sectionIndex: _probePage,
+          normCharOffset: 0,
+          charAnchor: ReaderCharAnchor.unmeasured,
+        ),
+      );
 
       final String spreadBefore = appModel.mangaSpreadPreference;
       final bool floatingBefore = appModel.mangaChromeFloating;

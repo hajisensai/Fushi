@@ -11,7 +11,7 @@
 /// 下载范式照 `manga_ocr_model_downloader.dart`（Range 续传 / 416 / 非 206 处理），
 /// 但 CBZ 无预知长度：完整性校验放宽为「zip 中央目录可解析」，不做 expectedBytes
 /// 强校验。解包范式照 `backup_service.dart` 的 `_backupExtractWorker`（
-/// `Isolate.spawn` + `InputFileStream` + 4MB 分块 + SendPort 回报进度）。
+/// `runIsolateJobWithRoots` + `InputFileStream` + 4MB 分块 + 进度消息回报）。
 ///
 /// 多卷排队由 UI 层顺序 await，本类只管一卷；[cancel] 置标志、循环内检查，
 /// 中止时保留 `.part` 以便续传；用户真正取消任务时由下载服务再调
@@ -20,7 +20,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
@@ -34,6 +33,7 @@ import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 
 /// 两次字节进度事件之间至少累积的字节数（避免大 CBZ 每 chunk 一事件淹没 UI）。
@@ -527,69 +527,36 @@ class MokuroMoeVolumeDownloader {
     };
   }
 
-  /// 后台 isolate 解包（照 backup_service `_extractEntriesStreaming` 范式）。
+  /// 后台 isolate 解包（[runIsolateJobWithRoots]：带根，进度、原错误对象经共享回信信封；与 backup_service
+  /// `_extractEntriesStreaming` 同一份）。
   Future<void> _extractInIsolate({
     required String zipPath,
     required String destDirPath,
     required void Function(int chunkBytes) onBytes,
-  }) async {
-    final ReceivePort port = ReceivePort();
-    final Completer<void> completer = Completer<void>();
-    port.listen((dynamic message) {
-      if (message is int) {
-        onBytes(message);
-      } else if (message == _extractDoneToken) {
-        if (!completer.isCompleted) completer.complete();
-        port.close();
-      } else {
-        // Worker 失败（'errorText'）或未捕获 isolate 错误（[error, stack]）。
-        if (!completer.isCompleted) {
-          completer.completeError(
-            StateError('mokuro.moe CBZ extraction failed: $message'),
-          );
-        }
-        port.close();
-      }
-    });
-    final Isolate isolate = await spawnJobScopedIsolate(
-      _extractCbzWorker,
-      _ExtractRequest(zipPath, destDirPath, port.sendPort),
-      onError: port.sendPort,
-    );
-    try {
-      await completer.future;
-    } finally {
-      isolate.kill(priority: Isolate.immediate);
-    }
-  }
+  }) => runIsolateJobWithRoots<(String, String), void>(
+    _extractCbzWorker,
+    (zipPath, destDirPath),
+    onProgress: (Object? bytes) => onBytes(bytes! as int),
+    debugName: 'mokuro-moe-extract',
+  );
 }
 
-const String _extractDoneToken = 'mokuro-moe-extract-done';
-
-/// 可跨 isolate 传递的解包请求。
-class _ExtractRequest {
-  const _ExtractRequest(this.zipPath, this.destDirPath, this.sendPort);
-  final String zipPath;
-  final String destDirPath;
-  final SendPort sendPort;
-}
-
-/// 后台 isolate 入口：重开 zip、逐 entry 校验路径（防穿越）后流式落盘。
-void _extractCbzWorker(_ExtractRequest request) {
-  final SendPort port = request.sendPort;
+/// 后台 isolate 入口：重开 zip、逐 entry 校验路径（防穿越）后流式落盘，逐块回报字节。
+void _extractCbzWorker(
+  (String, String) request,
+  void Function(Object? progress) emit,
+) {
+  final (String zipPath, String destDirPath) = request;
   InputFileStream? input;
   try {
-    input = InputFileStream(request.zipPath);
+    input = InputFileStream(zipPath);
     final Archive archive = ZipDecoder().decodeBuffer(input);
     for (final ArchiveFile file in archive.files) {
       if (!file.isFile) continue;
       final List<String> segments = _safeEntrySegments(file.name);
-      final String dest = p.joinAll(<String>[request.destDirPath, ...segments]);
-      _streamArchiveFileToDisk(file, dest, port);
+      final String dest = p.joinAll(<String>[destDirPath, ...segments]);
+      extractZipEntryToFile(file, dest, onBytes: emit);
     }
-    port.send(_extractDoneToken);
-  } catch (error, stack) {
-    port.send('$error\n$stack');
   } finally {
     input?.closeSync();
   }
@@ -598,27 +565,15 @@ void _extractCbzWorker(_ExtractRequest request) {
 /// zip entry 名 → 安全相对路径段。含 `..` / 绝对路径 / 盘符的 entry 一律拒绝
 /// （zip 路径穿越红线）。
 List<String> _safeEntrySegments(String entryName) {
-  if (entryName.startsWith('/') ||
-      entryName.startsWith('\\') ||
-      RegExp(r'^[a-zA-Z]:').hasMatch(entryName)) {
+  if (isRootedPath(entryName)) {
     throw StateError('zip entry uses absolute path: $entryName');
   }
   final List<String> segments = entryName
       .split(RegExp(r'[\\/]+'))
       .where((String s) => s.isNotEmpty && s != '.')
       .toList();
-  if (segments.isEmpty || segments.any((String s) => s == '..')) {
+  if (segments.isEmpty || hasParentSegment(entryName)) {
     throw StateError('zip entry escapes destination: $entryName');
   }
   return segments;
-}
-
-/// 单 entry 流式落盘：STORE 分块拷贝、DEFLATE 原生 zlib 分块解压（与备份导入
-/// 共用 [extractZipEntryToFile]），逐块回报字节。
-void _streamArchiveFileToDisk(
-  ArchiveFile file,
-  String destPath,
-  SendPort port,
-) {
-  extractZipEntryToFile(file, destPath, onBytes: port.send);
 }

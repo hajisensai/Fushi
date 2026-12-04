@@ -21,6 +21,7 @@ import 'package:fushi/src/media/video/media_server/media_server_library.dart'
 import 'package:fushi/src/media/media_cover_source.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/privacy/media_nsfw.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
 import 'package:fushi/src/media/video/video_library_overview.dart'
@@ -135,7 +136,7 @@ import 'package:fushi_engine/media/collections/shelf_sort.dart'
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
 import 'package:fushi_engine/stats/stat_facts.dart'
-    show StatFacts, StatFactsScope, loadStatFacts;
+    show StatRecency, loadStatRecency;
 import 'package:material_ui/material_ui.dart';
 import 'package:transparent_image/transparent_image.dart';
 import 'package:fushi/src/media/media_source.dart';
@@ -628,7 +629,7 @@ Future<NavPeekFeed> _loadVideos({
   );
   final VideoContinueLibrary library = await loadVideoContinueLibrary(
     appModel.database,
-    listBooks: repo.listForShelf,
+    listBooks: VideoLibraryProjection.of(appModel.database).rows,
   );
   final VideoContinueInputs inputs = library.inputs();
   // 上锁（未解锁）的视频与上锁合集里的视频不进速览（与视频页同口径）。
@@ -1318,7 +1319,9 @@ Future<AdaptiveNavPeekData> _loadHome({
   final Future<Set<String>> completedF = ref.read(
     completedEpubBookKeysProvider.future,
   );
-  final Future<List<VideoBookRow>> videosF = videoRepo.listForShelf();
+  final Future<List<VideoBookRow>> videosF = VideoLibraryProjection.of(
+    db,
+  ).rows();
   final Future<List<MediaCollectionRow>> collectionsF = db
       .getAllMediaCollections();
   final Future<Map<String, ({int collectionId, int sortIndex})>> membershipF =
@@ -1328,12 +1331,10 @@ Future<AdaptiveNavPeekData> _loadHome({
       : appModel.galgameRepo.load();
   // 视频的最近观看时刻（与首页同一份观看域事实；视频模块关着时视频卡本就出局）。
   final Future<Map<String, int>> watchAtF = videoOn
-      ? loadStatFacts(
+      ? loadStatRecency(
           db,
-          scope: const StatFactsScope.domain(kActivityMediaVideo),
-        ).then(
-          (StatFacts facts) => homeContinueVideoWatchAtByUid(facts.dailyVideos),
-        )
+          kActivityMediaVideo,
+        ).then((StatRecency recency) => recency.byKey)
       : Future<Map<String, int>>.value(const <String, int>{});
   final NavPeekNsfwJudge nsfw = await NavPeekNsfwJudge.load(appModel);
 
@@ -1832,7 +1833,7 @@ Future<AdaptiveNavPeekData> _loadDictionary({
     recent: <AdaptiveNavPeekEntry>[
       for (final Dictionary d
           in appModel.dictRepo.termDictionaries
-              .where((Dictionary d) => !d.isHidden(JapaneseLanguage.instance))
+              .where((Dictionary d) => !d.isTermHidden)
               .take(_kPeekListCount))
         AdaptiveNavPeekEntry.noCover(
           title: names[d.name] ?? d.name,

@@ -1,7 +1,10 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/product_source_roots.dart';
 import '../helpers/scratch_root_reach.dart';
 import '../helpers/source_guard.dart';
 
@@ -19,14 +22,13 @@ void main() {
 
   /// 全部产品代码（app 与各个包的 lib；生成文件除外）。
   final List<File> sources = <File>[
-    for (final String root in <String>['lib', '../packages'])
+    for (final String root in productSourceRoots())
       for (final FileSystemEntity e in Directory(
         root,
       ).listSync(recursive: true))
         if (e is File &&
             e.path.endsWith('.dart') &&
-            !e.path.endsWith('.g.dart') &&
-            (root == 'lib' || normalized(e).contains('/lib/')))
+            !e.path.endsWith('.g.dart'))
           e,
   ];
   final Map<String, String> code = <String, String>{
@@ -188,7 +190,7 @@ void main() {
       consumers,
       containsAll(<String>[
         'lib/src/settings/settings_schema_storage.dart',
-        'lib/src/ops/ctl_settings_body_storage.dart',
+        'lib/src/ops/settings_flow_ops_storage.dart',
         'lib/src/ops/ctl_data_routes.dart',
       ]),
     );

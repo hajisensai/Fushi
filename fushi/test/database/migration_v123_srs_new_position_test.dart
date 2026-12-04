@@ -50,7 +50,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await migrated.getAllTags();
     await migrated.close();
 

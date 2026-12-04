@@ -1,5 +1,9 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -7,6 +11,7 @@ import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart' show nodesOf;
 import '../helpers/source_mask.dart';
 import '../helpers/test_storage_roots.dart';
 
@@ -111,49 +116,72 @@ void main() {
   });
 
   test('导出 / 恢复 / 合并不收调用方传的内容根', () {
+    // 签名与调用点都按语法树取：注释不是 AST 节点，注释掉的旧参数 / 旧调用不算。
+    CompilationUnit unitOf(String path) => parseString(
+      content: File(path).readAsStringSync(),
+      throwIfDiagnostics: false,
+    ).unit;
     final RegExp contentRoot = RegExp(
-      r'\b(dictionaryResource|books|audiobooks|fonts|videos|gameCovers)'
-      r'(Root)?Directory\b',
+      r'^(dictionaryResource|books|audiobooks|fonts|videos|gameCovers)'
+      r'(Root)?Directory$',
     );
-    final String service = maskComments(
-      File('lib/src/sync/backup_service.dart').readAsStringSync(),
-    );
-    final String restore = maskComments(
-      File('lib/src/sync/backup_service/restore.part.dart').readAsStringSync(),
-    );
-    String signature(String code, String start) {
-      final int i = code.indexOf(start);
-      expect(i, greaterThan(-1), reason: '找不到 $start');
-      return code.substring(i, code.indexOf('})', i));
-    }
+    List<String> contentRootParameters(FormalParameterList? params) => <String>[
+      for (final FormalParameter f
+          in params?.parameters ?? const <FormalParameter>[])
+        if (f.name?.lexeme case final String name
+            when contentRoot.hasMatch(name))
+          name,
+    ];
 
-    for (final (String code, String start) in <(String, String)>[
-      (service, 'BackupService({'),
-      (restore, 'static Future<void> restoreBackup({'),
-      (restore, 'mergeRestoreBackup({'),
-    ]) {
+    final CompilationUnit service = unitOf('lib/src/sync/backup_service.dart');
+    final CompilationUnit restore = unitOf(
+      'lib/src/sync/backup_service/restore.part.dart',
+    );
+    final List<(String, FormalParameterList?)> signatures =
+        <(String, FormalParameterList?)>[
+          for (final ConstructorDeclaration c
+              in nodesOf<ConstructorDeclaration>(service))
+            if (c.name == null &&
+                c
+                        .thisOrAncestorOfType<ClassDeclaration>()
+                        ?.namePart
+                        .typeName
+                        .lexeme ==
+                    'BackupService')
+              ('BackupService()', c.parameters),
+          for (final MethodDeclaration m in nodesOf<MethodDeclaration>(restore))
+            if (m.name.lexeme == 'restoreBackup' ||
+                m.name.lexeme == 'mergeRestoreBackup')
+              ('${m.name.lexeme}()', m.parameters),
+        ];
+    expect(
+      signatures.map(((String, FormalParameterList?) s) => s.$1).toSet(),
+      <String>{'BackupService()', 'restoreBackup()', 'mergeRestoreBackup()'},
+      reason: '找不到导出 / 恢复 / 合并的入口签名',
+    );
+    for (final (String where, FormalParameterList? params) in signatures) {
       expect(
-        contentRoot
-            .allMatches(signature(code, start))
-            .map((RegExpMatch m) => m.group(0))
-            .toList(),
+        contentRootParameters(params),
         isEmpty,
-        reason: '$start：内容根从 BackupArchiveTree 派生，不收调用方传的目录',
+        reason: '$where：内容根从 BackupArchiveTree 派生，不收调用方传的目录',
       );
     }
-    final RegExp passed = RegExp(
-      r'\b(books|audiobooks|videos|gameCovers)RootDirectory:',
-    );
+
+    const Set<String> passed = <String>{
+      'booksRootDirectory',
+      'audiobooksRootDirectory',
+      'videosRootDirectory',
+      'gameCoversRootDirectory',
+    };
     final List<String> problems = <String>[
       for (final File f
           in Directory('lib')
               .listSync(recursive: true, followLinks: false)
               .whereType<File>()
               .where((File f) => f.path.endsWith('.dart')))
-        for (final RegExpMatch m in passed.allMatches(
-          maskComments(f.readAsStringSync()),
-        ))
-          '${f.path}: ${m.group(0)}',
+        for (final NamedArgument arg in nodesOf<NamedArgument>(unitOf(f.path)))
+          if (passed.contains(arg.name.lexeme))
+            '${f.path}: ${arg.name.lexeme}:',
     ];
     expect(problems, isEmpty, reason: problems.join('\n'));
   });

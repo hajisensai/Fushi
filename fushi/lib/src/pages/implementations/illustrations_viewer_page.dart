@@ -3,20 +3,20 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart'
-    show ReaderPosition, ReaderPositionRepository;
-import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, computeWithRoots;
+    show ReaderPosition, ReaderProgressStore;
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/epub/epub_book.dart' show EpubBook, EpubImageRef;
+import 'package:fushi_engine/epub/epub_extract_root.dart';
+import 'package:fushi_engine/epub/opened_epub_book.dart'
+    show OpenedEpubBook, tocAnchorKey;
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart'
     show TtuTocEntry;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show ReaderFushiSource;
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show computeTocAnchorCharOffsets, tocAnchorKey;
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart';
 import 'package:fushi/src/reader/image_actions_sheet.dart';
 import 'package:fushi/src/reader/reader_collection_volumes.dart'
-    show epubImageFileFor, parseVolumeBookForPeekOffUi;
+    show epubImageFileFor, openImportedEpubForPeek;
 import 'package:fushi/src/reader/reader_gallery_page.dart';
 import 'package:fushi/src/reader/ttu_toc_flatten.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
@@ -33,7 +33,9 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 /// 装载与接线，画廊本体只有一份。
 ///
 /// 与阅读器内打开的差别只在数据来源：
-/// - 结构在 isolate 里解析（[parseVolumeBookForPeekOffUi]，与看兄弟卷同一入口）；
+/// - 书经 [openImportedEpubForPeek] 打开（与阅读器开书、看兄弟卷同一个
+///   [OpenedEpubBook.open]：后台 isolate 解析，同一套回退），插图表经
+///   [OpenedEpubBook.images] 在后台取；
 /// - 阅读位置读 Drift `reader_positions`；没有位置行 = 这本一次都没打开过，
 ///   传 `currentChapter: null`——不按进度遮罩、不出「当前阅读位置」标记；
 /// - 揭开 / 恢复遮罩直接落 `revealed_images`（与阅读器共享真相源，BUG-898）；
@@ -104,19 +106,23 @@ class _IllustrationsViewerPageState extends State<IllustrationsViewerPage> {
       return;
     }
     try {
-      // 结构解析（isolate）与两次 Drift 读互不依赖，并行起跑。
-      final Future<EpubBook> bookFuture = parseVolumeBookForPeekOffUi(
-        widget.extractDir,
+      // 开书（isolate）与两次 Drift 读互不依赖，并行起跑。
+      final Future<OpenedEpubBook> openedFuture = openImportedEpubForPeek(
+        widget.database,
+        uid: widget.bookUid,
+        extractDir: widget.extractDir,
+        title: widget.bookTitle,
       );
       final Future<ReaderPosition?> positionFuture = widget.bookUid.isEmpty
           ? Future<ReaderPosition?>.value(null)
-          : ReaderPositionRepository(
-              widget.database,
-            ).findByBookUid(widget.bookUid);
+          : ReaderProgressStore(widget.database).findByBookUid(widget.bookUid);
       final Future<Set<String>> revealedFuture = widget.bookUid.isEmpty
           ? Future<Set<String>>.value(<String>{})
           : widget.database.getRevealedImageKeys(widget.bookUid);
-      final EpubBook book = await bookFuture;
+      final OpenedEpubBook opened = await openedFuture;
+      // 画廊同步读 [EpubBook.images]：先在后台把插图表取好回填。
+      await opened.images();
+      final EpubBook book = opened.book;
       // 目录锚点的章内偏移：一个 xhtml 装好几话的书，插图靠它分到各话、节头
       // 才叫得对（缺了就全按章首算，整文件的插图都挂在第一话名下）。与阅读器
       // 同一个计算入口，同样放 isolate——一章可能几万字。
@@ -124,10 +130,7 @@ class _IllustrationsViewerPageState extends State<IllustrationsViewerPage> {
       // 按章分），与阅读器那条后台计算同一处理。
       Map<String, int> anchorOffsets;
       try {
-        anchorOffsets = await computeWithRoots(
-          computeTocAnchorCharOffsets,
-          book,
-        );
+        anchorOffsets = await OpenedEpubBook.tocAnchorCharOffsets(book);
       } catch (e, stack) {
         ErrorLogService.instance.log(
           'IllustrationsViewer.tocAnchorOffsets',
@@ -187,7 +190,15 @@ class _IllustrationsViewerPageState extends State<IllustrationsViewerPage> {
     }
   }
 
-  File? _fileFor(EpubImageRef ref) => epubImageFileFor(widget.extractDir, ref);
+  /// 本书解压根（插图文件的越界解析，[EpubExtractRoot.resolve]）。
+  late final EpubExtractRoot? _root = widget.extractDir.isEmpty
+      ? null
+      : EpubExtractRoot(widget.extractDir);
+
+  File? _fileFor(EpubImageRef ref) {
+    final EpubExtractRoot? root = _root;
+    return root == null ? null : epubImageFileFor(root, ref);
+  }
 
   /// 与阅读器正文 / 阅读器插图册同一条缩放路径；Windows 右键保存 / 复制、移动端
   /// 长按弹图片动作面板（TODO-093 / BUG-177 的两个入口）。

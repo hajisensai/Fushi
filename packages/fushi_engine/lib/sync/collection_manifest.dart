@@ -1,5 +1,6 @@
 import 'package:fushi_core/fushi_core.dart' show MediaRef;
 
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 
 /// 合集同步清单（多端库联合视图 §2.3 任务3）。
@@ -52,6 +53,7 @@ class CollectionManifest implements CanonicalJsonManifest {
   /// 解码。[json] 是 `jsonDecode` 的产物（Map）。结构非法抛 [FormatException]
   /// （编排器捕获后计入 report.errors，不让一份坏清单毁掉整轮同步）。严格门
   /// （object/version/list 校验 + 版本过新拒绝）走共享 sync_manifest_codec。
+  @remoteJsonParser
   factory CollectionManifest.fromJson(Object? json) {
     const String label = 'collection manifest';
     final Map<String, dynamic> map = requireManifestObject(json, label);
@@ -139,6 +141,7 @@ class CollectionManifestEntry {
     this.organizeKey,
     this.organizeAliases = const <String>[],
     this.organizeMerged = false,
+    this.createdEmptyAt,
   });
 
   /// 自然键：合集名（跨端身份，同 backup 合并的 (name, collection_type) 对齐）。
@@ -190,6 +193,51 @@ class CollectionManifestEntry {
   /// 死条目：这次删除是整理器把它并进了别的合集（不是用户删的）。两端说法不一时
   /// 以「用户删的」为准（取与）。活条目恒 false。
   final bool organizeMerged;
+
+  /// 「用户建的空合集」标记（BUG-5715，wire 只增字段）：活条目、没有成员、[origin] 是
+  /// `user`，且这个合集在某一端**真有一行**（本机清单里 = 合集行的 `created_at`）。
+  /// 整理器 / 目录合集（ai / rule / folder）的空行不是谁的意图，永不带标记。null = 没这层意思——
+  /// 无成员的活条目就是「移空的壳」（成员全被移出、合集行已按移空自删解散，只剩移出
+  /// 墓碑），引擎照旧剪掉 / 解散。
+  ///
+  /// 两种「空」靠它区分：标记比条目里最新的成员移出戳严格新（`compareSyncStamps`，毒戳按 0）才算
+  /// 「移空之后又建了一个空的」，合并结果保留、对端建出空合集；不新于移出戳就是旧的
+  /// 空合集被移空过，标记作废。有成员的条目不带它（再被移空时照常解散）。旧对端不认
+  /// 这个字段：照旧把无成员活条目当壳剪掉，不受影响（旧版本来就同步不了空合集）。
+  final int? createdEmptyAt;
+
+  /// 只改给出的字段、其余原样的副本。引擎里「换成员 / 盖发布戳 / 重排」都经它，新加的
+  /// wire 字段不会在某条重建路径上被悄悄丢掉。可空字段用 [_keep] 区分「不改」与「改成
+  /// null」。
+  CollectionManifestEntry copyWith({
+    int? orderUpdatedAt,
+    Object? deletedPublishedAt = _keep,
+    List<CollectionManifestMember>? members,
+    List<CollectionMemberTombstone>? memberTombstones,
+    bool? episodeOrdered,
+    Object? createdEmptyAt = _keep,
+  }) => CollectionManifestEntry(
+    name: name,
+    collectionType: collectionType,
+    orderUpdatedAt: orderUpdatedAt ?? this.orderUpdatedAt,
+    deletedAt: deletedAt,
+    deletedPublishedAt: identical(deletedPublishedAt, _keep)
+        ? this.deletedPublishedAt
+        : deletedPublishedAt as int?,
+    members: members ?? this.members,
+    memberTombstones: memberTombstones ?? this.memberTombstones,
+    tagNames: tagNames,
+    episodeOrdered: episodeOrdered ?? this.episodeOrdered,
+    origin: origin,
+    organizeKey: organizeKey,
+    organizeAliases: organizeAliases,
+    organizeMerged: organizeMerged,
+    createdEmptyAt: identical(createdEmptyAt, _keep)
+        ? this.createdEmptyAt
+        : createdEmptyAt as int?,
+  );
+
+  static const Object _keep = Object();
 
   factory CollectionManifestEntry.fromJson(Object? json) {
     if (json is! Map<String, dynamic>) {
@@ -254,6 +302,11 @@ class CollectionManifestEntry {
             ])
           : const <String>[],
       organizeMerged: json['organizeMerged'] == true,
+      // BUG-5715 additive 字段：缺 / 非法（非整数、负数）一律 null——当成没有这层意思。
+      createdEmptyAt: switch (json['createdEmptyAt']) {
+        final int at when at >= 0 => at,
+        _ => null,
+      },
     );
   }
 
@@ -316,6 +369,8 @@ class CollectionManifestEntry {
             if (a.isNotEmpty) a,
         }.toList()..sort()),
       if (organizeMerged) 'organizeMerged': true,
+      // BUG-5715：缺省不写 key，非空合集的 JSON 与加字段前逐字节相同。
+      if (createdEmptyAt != null) 'createdEmptyAt': createdEmptyAt,
     };
   }
 }

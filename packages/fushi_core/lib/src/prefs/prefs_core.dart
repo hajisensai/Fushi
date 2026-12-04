@@ -32,14 +32,27 @@ import 'dart:async';
 import 'package:fushi_core/src/database/pref_codec.dart';
 import 'package:fushi_core/src/prefs/load_state.dart';
 import 'package:fushi_core/src/prefs/pref_key.dart';
+import 'package:fushi_core/src/prefs/raw_pref_access.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 
 /// [PrefsCore] 的持久层：`preferences` 表的整表读与按键写。
 abstract interface class PrefsBacking {
   /// 整表（键 → 原始编码值）。
+  @rawPrefAccess
   Future<Map<String, String>> readAllPrefs();
 
-  /// 单行现读（跨进程水位用）。
+  /// 单行现读（按行重读别的进程会写的键）。
+  @rawPrefAccess
   Future<String?> readPref(String key);
+
+  /// 跨进程水位行的键；null = 这个持久层没有水位。水位是持久层的事实（哪一行、由谁在
+  /// 写事务里推进都是它定的），[PrefsCore] 只从这里取，不另收一份。
+  String? get versionKey;
+
+  /// [versionKey] 那一行的现读。不收键参数：读哪一行由持久层自己定，所以不是原语读取面
+  /// ——[PrefsCore.reloadIfVersionChanged] 只问「别的进程改过没有」，不按调用方的键读偏好。
+  /// 只在 [versionKey] 非 null 时被调用。
+  Future<String?> readVersionRow();
 
   /// 写一组键（一个逻辑设置的多个键必须同事务落盘）。[ticket] 是这次乐观写的在途凭据：
   /// 会发提交报告（[PrefsCore.commitBaseWrites]）的持久层把它原样带进报告并先
@@ -219,14 +232,14 @@ final class PrefMirrorRegistration {
 
 /// 见库文档。
 final class PrefsCore {
-  /// 建在 [backing] 上的实例。[versionKey] 是跨进程水位行的键（[reloadIfVersionChanged]）。
+  /// 建在 [backing] 上的实例。跨进程水位（[reloadIfVersionChanged]）由持久层声明
+  /// （[PrefsBacking.versionKey]）。
   ///
   /// [liveValue]：已提交 / 在途的原始值（库里的形态）→ 读者拿到的原始值。路径类偏好键
   /// （第 3 批 D2，`PrefKey.pathShape`）在库里存逻辑路径文本，读出时在这里换回本机路径；
   /// 缓存里始终是库里的形态，跟提交报告、跨进程重读对得上。
   PrefsCore(
     PrefsBacking backing, {
-    this.versionKey,
     String Function(String key, String raw)? liveValue,
   }) : _backing = backing,
        _liveValue = liveValue;
@@ -241,7 +254,6 @@ final class PrefsCore {
     Map<String, String> values, {
     required String Function(String key, String raw)? liveValue,
   }) : _backing = null,
-       versionKey = null,
        _liveValue = liveValue {
     _base.addAll(values);
     _loaded = true;
@@ -264,8 +276,9 @@ final class PrefsCore {
     return raw == null || live == null ? raw : live(key, raw);
   }
 
-  /// 跨进程水位行的键；null = 没有水位（固定快照、测试持久层）。
-  final String? versionKey;
+  /// 跨进程水位行的键（取自持久层，[PrefsBacking.versionKey]）；null = 没有水位（固定快照、
+  /// 不带水位的持久层）。
+  String? get versionKey => _backing?.versionKey;
 
   /// 是否固定快照上的只读实例。
   bool get isReadOnly => _backing == null;
@@ -537,7 +550,7 @@ final class PrefsCore {
 
   void _ensureWritable(String operation) {
     if (isReadOnly) {
-      throw UnsupportedError('PrefsCore.$operation on a read-only snapshot');
+      throw InvariantError('PrefsCore.$operation on a read-only snapshot');
     }
   }
 
@@ -622,7 +635,7 @@ final class PrefsCore {
   /// 的缓存只由装载与提交报告推进，在它上面调直接抛。
   void mergeIntoFixed(Map<String, String> rows) {
     if (!isReadOnly) {
-      throw StateError(
+      throw InvariantError(
         'PrefsCore.mergeIntoFixed on a live cache: a live cache only advances '
         'through load() and commit reports',
       );
@@ -794,7 +807,7 @@ final class PrefsCore {
   Future<bool> reloadIfVersionChanged() async {
     final String? key = versionKey;
     if (key == null || isReadOnly) return false;
-    final int persisted = _decodeVersion(await _backing!.readPref(key));
+    final int persisted = _decodeVersion(await _backing!.readVersionRow());
     if (persisted == _reconciledVersion) return false;
     await reload(PrefsSnapshotCause.crossProcess);
     // 对齐到刚读到的值：读与重载之间又有人写的话，下一次仍能看出来。
@@ -820,6 +833,7 @@ final class PrefsCore {
       raw == null ? 0 : PrefCodec.decode<int>(raw, 0);
 
   /// 从持久层按行重读 [keys]（别的进程会写、本进程又要读的少数键），返回生效值变了的键。
+  @rawPrefOpaqueAccess
   Future<Set<String>> reloadKeys(Iterable<String> keys) async {
     _ensureWritable('reloadKeys');
     final Set<String> changed = <String>{};
@@ -840,6 +854,7 @@ final class PrefsCore {
   /// 读是异步的：读在路上时这条连接又提交过这个键（提交报告先到）、或整表被重新装载过，
   /// 手里这个值可能是那之前的——不落，重读一遍（提交报告只在提交之后发，所以之后发起的读
   /// 至少看得到那次提交）。与 [commitBaseWrites] 的序号守卫是同一条规则：已提交层只往新走。
+  @rawPrefAccess
   Future<String?> _rereadBaseRow(String key) async {
     while (true) {
       final int order = _committedOrder[key] ?? 0;

@@ -119,7 +119,7 @@ void main() {
       );
     });
 
-    test('零行不是「最近看过」：getLatestStudyEndAtByMedia 排除', () async {
+    test('零行不是「最近看过」：loadStatRecency 排除', () async {
       final FushiDatabase db = await _openDb();
       await db.upsertStudySegment(
         _seg(
@@ -146,7 +146,7 @@ void main() {
         mediaKey: 'v1',
         dateKeys: <String>{'2026-09-02'},
       );
-      expect((await db.getLatestStudyEndAtByMedia('video'))['v1'], 100);
+      expect((await loadStatRecency(db, 'video')).byKey['v1'], 100);
     });
 
     test(
@@ -231,13 +231,10 @@ void main() {
         ),
       );
       final int sid = await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: 0,
-          endMs: 60000,
-          durationSeconds: 60,
-          dateKey: '2026-09-08',
-        ),
+        gameId: 'g1',
+        startMs: 0,
+        endMs: 60000,
+        durationSeconds: 60,
       );
       await db.upsertStudySegment(
         _seg('h', kind: kActivityMediaGame, key: 'g1', chars: 300, ms: 0),
@@ -544,7 +541,7 @@ void main() {
     });
   });
 
-  test('getLatestStudyEndAtByMedia 每身份取最大 end_at', () async {
+  test('loadStatRecency 每身份取最大 end_at、只看本域', () async {
     final FushiDatabase db = await _openDb();
     await db.upsertStudySegment(
       _seg('a', kind: kActivityMediaVideo, key: 'v1', endAt: 5000),
@@ -557,7 +554,7 @@ void main() {
     );
     await db.upsertStudySegment(_seg('d', kind: kActivityMediaBook, endAt: 99));
     expect(
-      await db.getLatestStudyEndAtByMedia(kActivityMediaVideo),
+      (await loadStatRecency(db, kActivityMediaVideo)).byKey,
       <String, int>{'v1': 9000, 'v2': 7000},
     );
   });
@@ -594,14 +591,14 @@ void main() {
       (2, 300, '2026-08-29'),
       (3, 120, '2026-08-30'),
     ]) {
+      // 日键由 DB 按 endMs 派生（统计日）：会话放在 [day] 当天正午附近。
+      final int startMs =
+          DateTime.parse('${day}T12:00:00').millisecondsSinceEpoch + start;
       await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: start,
-          endMs: start + secs * 1000,
-          durationSeconds: secs,
-          dateKey: day,
-        ),
+        gameId: 'g1',
+        startMs: startMs,
+        endMs: startMs + secs * 1000,
+        durationSeconds: secs,
       );
     }
     final List<(String, String, int)> rows = await db
@@ -637,13 +634,10 @@ void main() {
         ),
       );
       return db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: id,
-          startMs: start,
-          endMs: start + 3600000,
-          durationSeconds: 3600,
-          dateKey: '2026-08-29',
-        ),
+        gameId: id,
+        startMs: start,
+        endMs: start + 3600000,
+        durationSeconds: 3600,
       );
     }
 
@@ -762,7 +756,6 @@ void main() {
         gameSessionId: gid,
         gameStartMs: 90000,
         gameEndMs: 94000,
-        gameDateKey: '2026-09-01',
       );
 
       final Map<String, StudySegmentRow> rows = <String, StudySegmentRow>{
@@ -782,7 +775,11 @@ void main() {
           .firstWhere((g) => g.id == gid);
       expect(game.startMs, 90000);
       expect(game.endMs, 94000);
-      expect(game.dateKey, '2026-09-01');
+      expect(
+        game.dateKey,
+        FushiDatabase.statDateKeyOf(DateTime.fromMillisecondsSinceEpoch(94000)),
+        reason: '骨架行日键由 DB 按新的结束时刻派生（BUG-5700）',
+      );
     });
   });
 }

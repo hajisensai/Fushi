@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
@@ -14,6 +15,7 @@ import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// TODO-058: the SECOND (nested) dictionary popup must not flash white. The
 /// first lookup reuses the pre-warmed WebView (warm slot) so it shows instantly
@@ -69,14 +71,12 @@ class NestedFlashAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    return DictionarySearchResult(searchTerm: searchTerm, entries: results);
+    return DictionarySearchResult(searchTerm: query.rawTerm, entries: results);
   }
 }
 
@@ -90,6 +90,14 @@ class NestedFlashHostPage extends BaseSourcePage {
 
 class NestedFlashHostPageState
     extends BaseSourcePageState<NestedFlashHostPage> {
+  // 测试宿主不属于任何功能模块：停靠与制卡后行为都听查词那一行。
+  @override
+  ModuleId? get lookupHostModule => null;
+
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   Future<void> topSearch(String term) {
     // Top-level lookup mirrors the reader: prune to the warm slot first.
     prunePopupStack(0);

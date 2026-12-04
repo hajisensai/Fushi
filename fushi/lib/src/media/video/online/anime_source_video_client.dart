@@ -1,12 +1,10 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
-import 'dart:typed_data';
-
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
-
 import 'package:fushi_engine/media/torrent/magnet_utils.dart' show isMagnetUri;
 import 'package:fushi_engine/media/video/jimaku_client.dart'
     show detectSubtitleLanguage;
@@ -144,7 +142,7 @@ class AnimeSourceVideoClient
     );
   }
 
-  AnimeMihonRuntime get _runtime => manager.animeRuntime;
+  AnimeMihonHostRuntime get _runtime => manager.animeRuntime;
 
   @override
   String get remoteLibrarySourceId =>

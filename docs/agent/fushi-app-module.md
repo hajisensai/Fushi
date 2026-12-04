@@ -19,7 +19,6 @@ Hibiki 的 Flutter 多平台主应用：日语 EPUB 阅读器，集成划词查�
   6. `appModel.initialise()` 完成后 `isInitialised=true`，从 `LoadingPage` 跳转到 `HomePage`
   7. 后台预热 WebView 引擎（仅移动端非低内存模式）
 - **弹窗词典入口**：`lib/popup_main.dart` -- `@pragma('vm:entry-point') popupMain()`
-- **悬浮词典入口**：`lib/floating_dict_main.dart`
 
 ## 对外接口
 
@@ -124,7 +123,7 @@ Hibiki 的 Flutter 多平台主应用：日语 EPUB 阅读器，集成划词查�
 ### 10. 互联/同步 (`lib/src/sync/`)
 
 - `interconnect_*.dart` -- 局域网互联（设备配对、远程书库/视频、远程查词）。
-- `aggregate_sync_service.dart` / `backup_merge_engine.dart` -- 聚合同步与备份合并引擎。
+- `aggregate_sync_service.dart` / `backup_merge/backup_merge_engine.dart` -- 聚合同步与备份合并引擎。
 - `cloud_remote_book_client.dart` -- 云端远程书籍客户端；另有 Google Drive / WebDAV / Dropbox / FTP 等 backend。
 - DB 侧配对设备表 `FushiPairedPeers`（定义在 `fushi_core`）。
 
@@ -213,7 +212,6 @@ Hibiki 的 Flutter 多平台主应用：日语 EPUB 阅读器，集成划词查�
 
 - `lib/main.dart` -- 主入口
 - `lib/popup_main.dart` -- 弹窗词典入口
-- `lib/floating_dict_main.dart` -- 悬浮词典入口
 - `lib/creator.dart` / `lib/media.dart` / `lib/models.dart` / `lib/pages.dart` / `lib/utils.dart` -- 旧 barrel，禁止 import（见上「对外接口」）
 - `lib/src/epub/` -- EPUB 处理（9 文件）
 - `lib/src/reader/` -- 阅读器 JS/CSS 注入封装（17 文件）

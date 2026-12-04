@@ -1,7 +1,7 @@
-import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -566,7 +566,6 @@ Future<T?> showMediaItemActions<T>({
         barrierLabel: MaterialLocalizations.of(
           context,
         ).modalBarrierDismissLabel,
-        reduceMotion: !fushiMotionEnabled(context),
         builder: (BuildContext menuContext) =>
             host(MediaItemActionsLayout.contextMenu, builder(menuContext)),
       ),
@@ -1700,13 +1699,11 @@ class _MediaItemContextMenuRoute<T> extends PopupRoute<T> {
     required this.builder,
     required this.themes,
     required this.barrierLabel,
-    required this.reduceMotion,
   });
 
   final Offset anchor;
   final WidgetBuilder builder;
   final CapturedThemes themes;
-  final bool reduceMotion;
 
   @override
   final String barrierLabel;
@@ -1719,11 +1716,11 @@ class _MediaItemContextMenuRoute<T> extends PopupRoute<T> {
 
   @override
   Duration get transitionDuration =>
-      reduceMotion ? Duration.zero : FushiMotion.short;
+      fushiRouteMotionDuration(this, FushiMotion.short);
 
   @override
   Duration get reverseTransitionDuration =>
-      reduceMotion ? Duration.zero : FushiMotion.micro;
+      fushiRouteMotionDuration(this, FushiMotion.micro);
 
   @override
   Widget buildPage(

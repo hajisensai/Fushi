@@ -1,6 +1,6 @@
-import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'dart:io';
 
+import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +15,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/net/app_native_proxy.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:fushi_core/fushi_core.dart';
+
 import '../support/app_host_test_assembly.dart';
 
 const List<int> _coverBytes = <int>[0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4];
@@ -257,6 +258,7 @@ class _FakeLibraryService
     videoPlayback[id] = VideoPlaybackSyncState.merge(
       videoPlayback[id] ?? const VideoPlaybackSyncState(),
       incoming,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
     );
   }
 

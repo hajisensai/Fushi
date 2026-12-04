@@ -52,7 +52,6 @@ void main() {
         path,
         isMainProcess: false,
       );
-      expect(migrated.schemaVersion, kFushiDbSchemaVersion);
 
       // 存量行保留，新列为 null（= 尚未取到播出日）。
       final AnidbFileIdentityRow? hit = await migrated.anidbFileIdentityByHash(

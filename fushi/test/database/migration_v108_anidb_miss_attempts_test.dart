@@ -50,7 +50,6 @@ void main() {
         path,
         isMainProcess: false,
       );
-      expect(migrated.schemaVersion, kFushiDbSchemaVersion);
 
       // 存量行保留，新列默认 0。
       final AnidbFileIdentityRow? hit = await migrated.anidbFileIdentityByHash(

@@ -73,24 +73,27 @@ void main() {
     });
 
     test('后端工厂在真要用时才懒建（且仅内置后端路径）', () {
-      // BUG-3577：工厂同步交出代理，代理里再等懒建出的工作 isolate。
-      final String body = methodBody(
+      // BUG-3577：工厂同步交出代理，代理里再等懒建出的工作 isolate。N4 起「造哪个
+      // 后端」收进引擎 TorrentBackendFactory（torrent_backend_selection.dart），app
+      // 只交来源：内置来源的 ensure 必须是懒建入口，不能是已开好的 session。
+      final String factory = _expressionBodyMember(
         appModel,
-        'TorrentBackend _torrentBackendFor(',
+        'TorrentBackendFactory get _torrentBackends',
       );
       expect(
-        body.contains('_embeddedTorrentBackendProxy(config)'),
+        maskCommentsAndStrings(
+          factory,
+        ).contains('ensure: _ensureEmbeddedTorrentHost,'),
         isTrue,
         reason: 'BUG-1053：内置后端路径必须走懒建入口',
       );
-      final String proxy = methodBody(
-        appModel,
-        'TorrentBackend? _embeddedTorrentBackendProxy(',
+      final String selection = _read(
+        '../packages/fushi_engine/lib/media/torrent/torrent_backend_selection.dart',
       );
       expect(
-        proxy.contains('_ensureEmbeddedTorrentHost()'),
+        maskCommentsAndStrings(selection).contains('host: embedded.ensure(),'),
         isTrue,
-        reason: 'BUG-1053：内置后端路径必须走懒建入口',
+        reason: 'BUG-1053：工厂只在真造内置后端时才调懒建入口',
       );
       expect(
         appModel.contains(
@@ -107,21 +110,56 @@ void main() {
         appModel,
         'bool get isEmbeddedTorrentReady',
       );
+      // 就绪判定只有一个来源：后端工厂的能力快照（落点 / 就绪 / 可借出共用），快照读
+      // _embeddedTorrentHostCapabilities，后者走运行库探测、不要求 session。
       expect(
-        ready.contains('isEmbeddedTorrentRuntimeAvailable'),
+        ready.contains('_torrentBackends.availability'),
+        isTrue,
+        reason: '就绪判定不再手搭能力快照，与落点规则读同一份',
+      );
+      // 以下全部在去掉注释与字符串字面量的代码上判：注释里写一句调用名不能让断言变绿。
+      final String capabilities = maskCommentsAndStrings(
+        methodBody(
+          appModel,
+          'EmbeddedTorrentHostCapabilities? _embeddedTorrentHostCapabilities()',
+        ),
+      );
+      expect(
+        capabilities.contains('probeEmbeddedTorrentCapabilities()'),
         isTrue,
         reason: 'BUG-1053：就绪判定若仍要求 session 存在，启动就又得开 session',
       );
-      final String runtime = _expressionBodyMember(
-        appModel,
-        'bool get isEmbeddedTorrentRuntimeAvailable',
+      // 运行库判据与能力快照同出一处探测（可覆写的那一个）：测试替换探测时两者不会
+      // 一真一假。
+      final String runtime = maskCommentsAndStrings(
+        _expressionBodyMember(
+          appModel,
+          'bool get isEmbeddedTorrentRuntimeAvailable',
+        ),
       );
-      expect(runtime.contains('probeEmbeddedTorrentRuntime()'), isTrue);
-      final String probe = _expressionBodyMember(
-        appModel,
-        'bool probeEmbeddedTorrentRuntime()',
+      expect(runtime.contains('probeEmbeddedTorrentCapabilities()'), isTrue);
+      final String probe = maskCommentsAndStrings(
+        _expressionBodyMember(
+          appModel,
+          'EmbeddedTorrentHostCapabilities? probeEmbeddedTorrentCapabilities()',
+        ),
       );
-      expect(probe.contains('EmbeddedTorrentHost.probeAvailable()'), isTrue);
+      // 带不带参数、中间有没有空白、调用还是 tear-off（`final f = ...; f()`）都算
+      // 直接问静态宿主：只要成员体里出现这个静态成员名就判红。正反两向用同一判据。
+      final RegExp staticProbe = RegExp(
+        r'EmbeddedTorrentHost\s*\.\s*probeCapabilities\b',
+      );
+      expect(staticProbe.hasMatch(probe), isTrue);
+      for (final MapEntry<String, String> body in <String, String>{
+        '_embeddedTorrentHostCapabilities': capabilities,
+        'isEmbeddedTorrentRuntimeAvailable': runtime,
+      }.entries) {
+        expect(
+          staticProbe.hasMatch(body.value),
+          isFalse,
+          reason: '${body.key} 不得绕过可覆写的探测直接问静态宿主',
+        );
+      }
     });
 
     test('运行库判据只看 DLL，不掺下载服务是否已备好路径', () {

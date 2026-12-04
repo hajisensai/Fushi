@@ -15,6 +15,7 @@
 // 「服务端先升级，客户端还是旧版本」在 packages/fushi_server/test/server_srs_generation_e2e_test.dart（真 HeadlessHost）。
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,6 +46,7 @@ import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 import 'package:path/path.dart' as p;
 
 import 'srs_test_support.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 /// 协议 3 的读者版本：位置 meta 的 `minReader` 大于它就停下。
 const int kProtocol3Reader = 3;
@@ -217,10 +219,16 @@ void main() {
   /// 的明确失败，而不是「连不上」或「主机可能收到了」；开着「连不上时暂存」时卡进待发队列，不丢。
   Future<void> expectMiningRefusedWithoutLosingTheCard(String word) async {
     final RemoteMiningAnkiRepository remote = RemoteMiningAnkiRepository(
+      license: MiningChainLicense.forTesting,
       local: _NoLocalAnki(),
       client: FushiRemoteMiningClient(repo: repo),
       fileByteLoader: (String path) async => null,
-      dictMediaLoader: (String dict, String path) => null,
+      dictMediaLoader:
+          (
+            List<({String dictionary, String path})> requests,
+          ) async => <Uint8List?>[
+            for (final ({String dictionary, String path}) _ in requests) null,
+          ],
     );
     String payload(String w) =>
         jsonEncode(<String, String>{'expression': w, 'reading': ''});
@@ -250,10 +258,17 @@ void main() {
     PendingMiningAnkiRepository.debugReset();
     final MineOutcome queued =
         await PendingMiningAnkiRepository(
+          license: MiningChainLicense.forTesting,
           inner: _QueueUndelivered(remote),
           store: queue,
           payloadBuilder: ForwardedMinePayloadBuilder(
-            dictMediaLoader: (String dict, String path) => null,
+            dictMediaLoader:
+                (
+                  List<({String dictionary, String path})> requests,
+                ) async => <Uint8List?>[
+                  for (final ({String dictionary, String path}) _ in requests)
+                    null,
+                ],
           ),
         ).mineEntry(
           rawPayloadJson: payload(word),

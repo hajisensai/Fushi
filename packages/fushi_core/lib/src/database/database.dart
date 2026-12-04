@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:convert';
 import 'dart:math' show Random;
 
@@ -7,16 +8,20 @@ import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:drift/isolate.dart' show DriftIsolate, ComputeWithDriftIsolate;
 // drift/remote.dart 标了 experimental，但 DriftRemoteException 是后台 isolate 连接
-// 抛错的唯一载体，开库时要靠它还原类型化异常（见 _TypedOpenErrorInterceptor）。
+// 抛错的唯一载体，迁移钩子里抛的开库拒绝要靠它还原类型（见 _TypedOpenErrorInterceptor）。
 // ignore: experimental_member_use
 import 'package:drift/remote.dart' show DriftRemoteException;
-import 'package:meta/meta.dart' show visibleForTesting;
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
+import 'package:meta/meta.dart' show nonVirtual, visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/common.dart' show CommonDatabase;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 
 import '../utils/fushi_debug_print.dart';
+import '../utils/owned_isolate.dart';
 import '../utils/media_title_clean.dart';
+import '../prefs/raw_pref_access.dart';
 import 'activity_event_types.dart';
 import 'batch3_tables.dart';
 import 'book_format.dart';
@@ -28,6 +33,7 @@ import 'database_background_work.dart';
 import 'database_host_context.dart';
 import 'db_disk_space.dart';
 import 'drift_remote_cause.dart';
+import 'storage_write_gate.dart';
 import 'db_schema_version.dart';
 import 'epub_book_meta.dart';
 import 'media_kind.dart';
@@ -61,6 +67,7 @@ import 'sql_functions.dart';
 import 'sqlite_busy_timeout.dart';
 import 'source_library_kind.dart';
 import 'state_sync.dart';
+import 'sync_stamp.dart';
 import 'sync_tombstone_kind.dart';
 import 'tables.dart';
 import 'tag_host_kind.dart';
@@ -99,8 +106,9 @@ part 'database_state_tables.part.dart';
 
 /// 开库被**按类型拒绝**的异常（降级、低于最低版本、主库坏了、v183 升级被拒……）的共同
 /// 标记。app 层按具体类型分派各自的专屏 / 提示，所以这类异常必须以原类型到达调用方：
-/// 生产开库走 drift 后台连接，迁移钩子里抛的异常回到调用方时被包成（可能多层）
-/// `DriftRemoteException`，[_TypedOpenErrorInterceptor] 按本标记统一剥回原类型。
+/// 开库 isolate 里定好类型的拒绝在 open future 里原样抛出；迁移钩子里抛的经 drift
+/// 请求通道回到调用方时被包成（可能多层）`DriftRemoteException`，
+/// [_TypedOpenErrorInterceptor] 按本标记统一剥回原类型。
 ///
 /// 新增开库拒绝类型时实现本接口即可自动还原，不在拦截器里逐个补名单。
 abstract interface class FushiDatabaseOpenRefusal {}
@@ -241,8 +249,8 @@ enum FushiDatabaseFailureKind {
   insufficientSpace,
 }
 
-/// BUG-5076：开库终态失败的**唯一**分类判据（Layer 0 探测、恢复阶梯各层、drift 后台
-/// 连接的开库拦截都只调这一处）。顺序有意义：
+/// BUG-5076：开库终态失败的**唯一**分类判据（开库 isolate 里恢复阶梯的各层都只调这一处）。
+/// 顺序有意义：
 ///  1. 空间不足优先——`SQLITE_FULL`(13)、带 ENOSPC 的文件系统异常（如侧车快照复制
 ///     失败），或库目录所在卷探测写不进去（[dbVolumeIsOutOfSpace]）。卷写满时 sqlite
 ///     报的 IOERR / CORRUPT 都不可信，不能据此判「损坏」；
@@ -393,42 +401,136 @@ bool _mainDbHeaderIsValid(String path) {
   }
 }
 
-/// Opens [dbFile] robustly. Layer 0 is the normal fast path; only a
-/// sidecar-class open error (stale/locked/corrupt `-wal`/`-shm` after a hard
-/// kill) drops into the recovery ladder. [allowSidecarDelete] gates the physical
-/// sidecar rebuild (Layer 2): only the MAIN process may delete `-wal`/`-shm`; the
-/// separate `:popup` process passes false and backs off (throws) so two
-/// processes never race to delete the same sidecar (TODO-905 D3).
+/// 开库（F8 单次打开）：在**一个**后台 isolate 里一次做完头部校验、侧车恢复阶梯、
+/// PRAGMA、版本门槛与失败分类，打开的那条 sqlite 连接原地交给同一 isolate 里的 drift
+/// 服务端。调用方 isolate 上没有任何同步 sqlite 调用（BUG-772 那类 UI isolate 上的同步
+/// 开库阻塞没有了出现的位置）。
 ///
-/// Throws [FushiDatabaseUnrecoverableException] when the main DB file itself is
-/// corrupt (recovery exhausted) so the app layer can stop the Retry loop.
-Future<QueryExecutor> _openWithRecovery(
+/// 结果是有类型的：成功时返回连上该服务端的 [DatabaseConnection]（`connectionData` 是
+/// 那个 isolate 的 [DriftIsolate]，[FushiDatabase.backgroundConnection] 直接交出它）；
+/// 失败时在 open future 完成之前原样抛出开库 isolate 里定好类型的异常——
+/// [FushiDatabaseUnrecoverableException]（kind 由 [classifyFushiDatabaseOpenFailure] 定）、
+/// [FushiDatabaseDowngradeException]、[UnsupportedLegacySchemaException]，或恢复阶梯无事
+/// 可做的原始错误。不会推迟到第一条查询，也不经 drift 请求通道被包成远端异常。
+///
+/// 取代此前的「调用方 isolate 同步探测一次 + drift 后台连接再开一次」：两次开库之间
+/// 侧车状态会变（BUG-4954：探测过了、后台连接撞上 IOERR_DELETE），于是每发现一种失败
+/// 形态就再包一层恢复执行器 / 类型还原拦截器（BUG-4509）。现在同一个文件只开一次，
+/// 恢复阶梯在任何连接建立之前于同一 isolate 里串行跑完，这一类失败没有了出现的位置。
+///
+/// [allowSidecarDelete] 只给主进程：`:popup` 进程撞上侧车错误时退避（终态异常），不与
+/// 主进程抢删同一个侧车（TODO-905 D3）。
+Future<DatabaseConnection> _openFushiDatabase(
   File dbFile, {
   required bool allowSidecarDelete,
 }) async {
-  final String path = dbFile.path;
-
-  // ── Layer 0 — normal path. Probe-open with a raw sqlite3 connection applying
-  //    the exact same PRAGMAs drift would. This surfaces the open error eagerly
-  //    (createInBackground would otherwise defer it to the first query). On
-  //    success we close the probe and hand drift a fresh background connection.
-  //    BUG-4954：探测连接过了**不等于**真正的 drift 后台连接也能过——后台连接是第二次
-  //    开库、再跑一遍同样的 PRAGMA，期间侧车状态可能已变（用户日志：macOS 上探测成功、
-  //    后台连接的 `journal_mode=WAL` 报 SqliteException(2570) IOERR_DELETE）。所以后台
-  //    连接也包进 [_RecoveringOpenExecutor]，它撞上侧车类错误时走同一条恢复阶梯。
-  try {
-    final sqlite3.Database probe = sqlite3.sqlite3.open(path);
-    try {
-      _applyOpenPragmas(probe);
-    } finally {
-      probe.close();
+  final ReceivePort port = ReceivePort('fushi-db-open');
+  // 回信走共享信封（package:fushi_isolate_reply）：开库成功回 drift 服务端的连接端口，失败回
+  // 开库 isolate 里定好类型的原异常对象与栈；isolate 自己崩了 / 没回信就退出（`onError` /
+  // `onExit` 挂在同一端口）以 [isolateDeath] 结束。
+  final PendingIsolateReplies<SendPort> pending =
+      PendingIsolateReplies<SendPort>();
+  final ({IsolateRequestId id, Future<SendPort> result}) opened = pending
+      .open();
+  port.listen((Object? message) {
+    if (message is IsolateReply) {
+      pending.deliver(message);
+    } else {
+      pending.failAll(isolateDeath(message, 'fushi.db open isolate'));
     }
-    debugAfterOpenProbeForTesting?.call(path);
-    return _RecoveringOpenExecutor(
-      initial: _createBackgroundExecutor(dbFile),
-      dbFile: dbFile,
-      allowSidecarDelete: allowSidecarDelete,
+  });
+  try {
+    // 开库 isolate 之后就是这条连接的 drift 服务端，与库同寿（不是按任务起、自己退出的），
+    // 所以绑到起它的 isolate 上：所有者退出（`dart test` 每个测试文件一个 isolate、跑完
+    // kill）时服务端随之退出，不留下整个 isolate 组（helper_isolate_lifetime_guard_test）。
+    // 正常收尾仍是 [FushiDatabase.close] 断开最后一个客户端 → `shutdownAfterLastDisconnect`。
+    await spawnOwnedIsolate<_FushiDbOpenRequest>(
+      _fushiDbIsolateMain,
+      _FushiDbOpenRequest(
+        path: dbFile.absolute.path,
+        allowSidecarDelete: allowSidecarDelete,
+        reply: port.sendPort,
+        replyId: opened.id,
+        sidecarSnapshotCopy: debugSidecarSnapshotCopyForTesting,
+        volumeOutOfSpace: debugDbVolumeOutOfSpaceForTesting,
+      ),
+      debugName: 'fushi-db ${p.basename(dbFile.path)}',
+      onError: port.sendPort,
+      onExit: port.sendPort,
     );
+    final SendPort connectPort = await opened.result;
+    return await DriftIsolate.fromConnectPort(
+      connectPort,
+      serialize: false,
+    ).connect(singleClientMode: true);
+  } finally {
+    port.close();
+  }
+}
+
+/// 送进开库 isolate 的全部输入。isolate 看不到调用方 isolate 的全局变量，测试钩子
+/// （[debugSidecarSnapshotCopyForTesting] / `debugDbVolumeOutOfSpaceForTesting`）随请求
+/// 带过去，在那边原样装上。
+final class _FushiDbOpenRequest {
+  const _FushiDbOpenRequest({
+    required this.path,
+    required this.allowSidecarDelete,
+    required this.reply,
+    required this.replyId,
+    required this.sidecarSnapshotCopy,
+    required this.volumeOutOfSpace,
+  });
+
+  final String path;
+  final bool allowSidecarDelete;
+  final SendPort reply;
+
+  /// 回信编号（[PendingIsolateReplies.open] 发的）。
+  final IsolateRequestId replyId;
+  final Future<void> Function(File src, String destPath)? sidecarSnapshotCopy;
+  final bool Function(String directory)? volumeOutOfSpace;
+}
+
+/// 开库 isolate 的入口：跑恢复阶梯拿到配置好的连接，就地起 drift 服务端交出端口（成功回信的值
+/// 是服务端的连接端口）。
+/// 服务端在最后一个客户端断开后关闭、isolate 随之结束（与 `createInBackground` 同一
+/// 生命周期）；开库失败时只回一条失败，isolate 没有活的端口，自然退出。
+Future<void> _fushiDbIsolateMain(_FushiDbOpenRequest request) async {
+  debugSidecarSnapshotCopyForTesting = request.sidecarSnapshotCopy;
+  debugDbVolumeOutOfSpaceForTesting = request.volumeOutOfSpace;
+  final sqlite3.Database db;
+  try {
+    db = await _openSqliteWithRecovery(
+      request.path,
+      allowSidecarDelete: request.allowSidecarDelete,
+    );
+  } catch (e, stack) {
+    // 原异常对象过边界；带着发不过去的成员时信封退成保留类型名与原文的 RemoteError。
+    IsolateReply.sendError(request.reply, request.replyId, e, stack);
+    return;
+  }
+  final DriftIsolate server = DriftIsolate.inCurrent(
+    () => DatabaseConnection(NativeDatabase.opened(db)),
+    shutdownAfterLastDisconnect: true,
+    killIsolateWhenDone: true,
+  );
+  IsolateReply.sendValue(request.reply, request.replyId, server.connectPort);
+}
+
+/// 恢复阶梯（只在开库 isolate 里跑，见 [_openFushiDatabase]）。Layer 0 是正常路径；只有
+/// 侧车类开库错误（硬杀后残留 / 被锁 / 损坏的 `-wal`/`-shm`）才往下走，每一层都用
+/// [_throwUnlessRecoverableSidecarError] 同一套判据分流。阶梯在任何连接建立之前串行跑完：
+/// 删侧车（Layer 2）时本进程没有别的连接开着这个库。
+///
+/// Throws [FushiDatabaseUnrecoverableException] when the main DB file itself is
+/// corrupt (recovery exhausted) so the app layer can stop the Retry loop.
+Future<sqlite3.Database> _openSqliteWithRecovery(
+  String path, {
+  required bool allowSidecarDelete,
+}) async {
+  // ── Layer 0 — normal path.
+  try {
+    return _openConfiguredSqlite(path);
   } catch (e, stack) {
     _throwUnlessRecoverableSidecarError(e, stack, path);
     fushiDebugPrint(
@@ -436,43 +538,111 @@ Future<QueryExecutor> _openWithRecovery(
       '(main db healthy → recovering): $e\n$stack',
     );
   }
-  return _recoverSidecarAndReopen(
-    dbFile,
-    allowSidecarDelete: allowSidecarDelete,
-  );
+
+  // ── Layer 1 — checkpoint the WAL back into the main DB, then leave WAL mode.
+  //    A raw connection that does NOT pre-set WAL can usually still open even
+  //    when a stale -shm is poisoned; wal_checkpoint(TRUNCATE) flushes every
+  //    already-committed WAL frame into fushi.db (NO DATA LOSS), then
+  //    journal_mode=DELETE drops the -wal/-shm cleanly. MUST run before any
+  //    physical sidecar delete (Layer 2) so committed-but-uncheckpointed
+  //    transactions are preserved.
+  try {
+    final sqlite3.Database recover = sqlite3.sqlite3.open(path);
+    try {
+      recover.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+      recover.execute('PRAGMA journal_mode=DELETE');
+    } finally {
+      recover.close();
+    }
+    fushiDebugPrint(
+      '[fushi-db] Layer 1 recovery OK (checkpoint+DELETE) for "$path"',
+    );
+    return _openConfiguredSqlite(path);
+  } catch (e, stack) {
+    if (_isTerminalOpenError(e)) throw _terminalOpenFailure(e, path);
+    if (!_isSidecarOpenError(e)) rethrow;
+    fushiDebugPrint('[fushi-db] Layer 1 still failing on "$path": $e\n$stack');
+  }
+
+  // ── Layer 2 — physical sidecar rebuild. Layer 1 could not get a healthy
+  //    connection (sidecar too poisoned). Only the MAIN process is allowed to
+  //    delete; the :popup process backs off so the two never race.
+  if (!allowSidecarDelete) {
+    throw _terminalOpenFailure(
+      'sidecar open error in a non-main (:popup) process; backing off '
+      'so the main process performs sidecar recovery first',
+      path,
+    );
+  }
+  await _rebuildSidecar(File(path));
+  try {
+    return _openConfiguredSqlite(path);
+  } catch (e, stack) {
+    if (_isTerminalOpenError(e)) throw _terminalOpenFailure(e, path);
+    if (!_isSidecarOpenError(e)) rethrow;
+    // ── Layer 3 — sidecar gone yet still failing ⇒ the main fushi.db is
+    //    corrupt after all. Terminal: hand the app a recognisable type so it can
+    //    stop the Retry loop and offer restore/clear instead of looping.
+    fushiDebugPrint(
+      '[fushi-db] Layer 2 rebuild failed, DB unrecoverable: $e\n$stack',
+    );
+    throw _terminalOpenFailure(e, path);
+  }
 }
 
-/// 每条连接（Layer 0 探测连接、drift 后台连接的 `setup`）开库后都跑同一组 PRAGMA。
-/// 顶层函数：它作为 `setup` 被送进 drift 后台 isolate。
+/// 开一条配置好、可交给 drift 的连接：PRAGMA 齐（[_applyOpenPragmas]）、版本在本 app
+/// 能接的范围内、schema 页读得通。任何一步失败都先关掉这条连接再抛，阶梯的下一层不会
+/// 撞上本进程自己留着的句柄。
+sqlite3.Database _openConfiguredSqlite(String path) {
+  final sqlite3.Database db = sqlite3.sqlite3.open(path);
+  try {
+    _applyOpenPragmas(db);
+    _checkOpenedSchemaVersion(db, path);
+    // 读一遍 sqlite_master：主库 schema 页坏了（SQLITE_CORRUPT，BUG-4509）在开库这一步
+    // 就按类型报出来，而不是等迁移 / 第一条查询撞上。
+    db.select('SELECT count(*) FROM sqlite_master');
+    return db;
+  } catch (_) {
+    db.close();
+    rethrow;
+  }
+}
+
+/// 版本门槛：库比本 app 新（降级）或比最低可升级版本老，都在开库这一步按类型拒绝，
+/// 库文件不做任何迁移（迁移钩子里的同样判断保留为兜底）。
+void _checkOpenedSchemaVersion(CommonDatabase db, String path) {
+  final int version = db.userVersion;
+  if (version > kFushiDbSchemaVersion) {
+    throw FushiDatabaseDowngradeException(
+      dbVersion: version,
+      appSchemaVersion: kFushiDbSchemaVersion,
+    );
+  }
+  checkSupportedSchemaVersion(version, dbPath: path);
+}
+
+/// 开库 isolate 里每次打开连接（[_openConfiguredSqlite]）都跑同一组 PRAGMA。
 void _applyOpenPragmas(CommonDatabase db) {
   // BUG-772：busy 超时前置，让下面的 journal_mode=WAL 切换本身也受 5s busy 超时
-  // 约束——视频硬崩留脏 -wal/-shm 时，probe-open 的 WAL 切换可能因锁争用长阻塞 UI
-  // isolate（与主 raster 根因并存的独立同步冻结隐患）。
+  // 约束——视频硬崩留脏 -wal/-shm 时，WAL 切换可能因锁争用长阻塞（开库已整体移到
+  // 后台 isolate，不再阻塞 UI，但开库 future 仍不能无限等）。
   // BUG-4241：不用 SQLite 内置的 busy_timeout pragma——它按调用次数算超时，Linux 上 VM
   // profiler 的 SIGPROF 打断每次睡眠，5s 实际只剩几十毫秒；改装按墙钟计时的 handler。
   installWallClockBusyTimeout(db);
   db.execute('PRAGMA journal_mode=WAL');
   db.execute('PRAGMA foreign_keys = ON');
-  // 「检查数据库」修乱码行用的自定义函数（见 sql_functions.dart）。setup 跑在
-  // drift 后台 isolate，函数体也在那里执行。
+  // 「检查数据库」修乱码行用的自定义函数（见 sql_functions.dart）。连接开在开库
+  // isolate 里、drift 服务端也在那里，函数体在那个 isolate 执行。
   registerFushiSqlFunctions(db);
 }
 
-QueryExecutor _createBackgroundExecutor(File dbFile) =>
-    NativeDatabase.createInBackground(dbFile, setup: _applyOpenPragmas);
-
-/// 仅供测试：Layer 0 探测连接成功关闭之后、drift 后台连接真正开库之前调用（主
-/// isolate）。用来在两次开库之间改动侧车，确定性地复现 BUG-4954「探测过了、后台
-/// 连接撞上侧车错误」。生产代码从不设置它。
-void Function(String dbPath)? debugAfterOpenProbeForTesting;
-
 /// 仅供测试：替换 Layer 2 快照的文件复制（BUG-5076）。测试里无法真把卷写满，用它让
 /// 快照复制像 ENOSPC 那样写了半截后失败，验证「快照失败 → 清半截快照、不删侧车」。
-/// 生产代码从不设置它。
+/// 生产代码从不设置它。开库在后台 isolate 里跑：调用方设的值随开库请求带过去。
 Future<void> Function(File src, String destPath)?
 debugSidecarSnapshotCopyForTesting;
 
-/// 开库错误分流（Layer 0 与 drift 后台连接共用一套判据）：
+/// 开库错误分流（恢复阶梯各层共用一套判据）：
 ///  - 主库自身损坏（CORRUPT）→ 终态，不进恢复阶梯、不碰任何文件（见
 ///    [_isMainDbCorruptError]）；
 ///  - 不是侧车类错误 → 恢复阶梯无事可做，原样抛出；
@@ -497,165 +667,6 @@ void _throwUnlessRecoverableSidecarError(
   if (!_mainDbHeaderIsValid(path) || dbVolumeIsOutOfSpace(p.dirname(path))) {
     throw _terminalOpenFailure(e, path);
   }
-}
-
-/// 恢复阶梯 Layer 1–3。前置条件：调用方已用 [_throwUnlessRecoverableSidecarError]
-/// 确认是侧车类错误且主库头完好，且本进程已没有连接开着这个库。返回一条新的 drift
-/// 后台连接。
-Future<QueryExecutor> _recoverSidecarAndReopen(
-  File dbFile, {
-  required bool allowSidecarDelete,
-}) async {
-  final String path = dbFile.path;
-
-  // ── Layer 1 — checkpoint the WAL back into the main DB, then leave WAL mode.
-  //    A raw connection that does NOT pre-set WAL can usually still open even
-  //    when a stale -shm is poisoned; wal_checkpoint(TRUNCATE) flushes every
-  //    already-committed WAL frame into fushi.db (NO DATA LOSS), then
-  //    journal_mode=DELETE drops the -wal/-shm cleanly. MUST run before any
-  //    physical sidecar delete (Layer 2) so committed-but-uncheckpointed
-  //    transactions are preserved.
-  try {
-    final sqlite3.Database recover = sqlite3.sqlite3.open(path);
-    try {
-      recover.execute('PRAGMA wal_checkpoint(TRUNCATE)');
-      recover.execute('PRAGMA journal_mode=DELETE');
-    } finally {
-      recover.close();
-    }
-    fushiDebugPrint(
-      '[fushi-db] Layer 1 recovery OK (checkpoint+DELETE) for "$path"',
-    );
-    return _createBackgroundExecutor(dbFile);
-  } catch (e, stack) {
-    if (_isTerminalOpenError(e)) throw _terminalOpenFailure(e, path);
-    if (!_isSidecarOpenError(e)) rethrow;
-    fushiDebugPrint('[fushi-db] Layer 1 still failing on "$path": $e\n$stack');
-  }
-
-  // ── Layer 2 — physical sidecar rebuild. Layer 1 could not even open a raw
-  //    connection (sidecar too poisoned). Only the MAIN process is allowed to
-  //    delete; the :popup process backs off so the two never race.
-  if (!allowSidecarDelete) {
-    throw _terminalOpenFailure(
-      'sidecar open error in a non-main (:popup) process; backing off '
-      'so the main process performs sidecar recovery first',
-      path,
-    );
-  }
-  await _rebuildSidecar(dbFile);
-  try {
-    return _createBackgroundExecutor(dbFile);
-  } catch (e, stack) {
-    if (!_isSidecarOpenError(e)) rethrow;
-    // ── Layer 3 — sidecar gone yet still failing ⇒ the main fushi.db is
-    //    corrupt after all. Terminal: hand the app a recognisable type so it can
-    //    stop the Retry loop and offer restore/clear instead of looping.
-    fushiDebugPrint(
-      '[fushi-db] Layer 2 rebuild failed, DB unrecoverable: $e\n$stack',
-    );
-    throw _terminalOpenFailure(e, path);
-  }
-}
-
-/// BUG-4954：drift 后台连接的开库也走恢复阶梯。
-///
-/// 此前恢复阶梯只包住 Layer 0 的探测连接；探测关掉之后，`createInBackground` 的后台
-/// 连接在首个查询时**第二次**开库、`setup` 再跑一遍 `PRAGMA journal_mode=WAL`。这一次
-/// 撞上的侧车类错误（IOERR / CANTOPEN / NOTADB）没有任何恢复，经 drift 请求通道原样
-/// 抛到 app 层成为通用初始化错误；而 drift 的远端客户端会**缓存**失败的 open future，
-/// 这条连接此后每条查询都报同一个错。
-///
-/// 这里在后台连接开库失败、且是侧车类错误时：同一套判据分流
-/// （[_throwUnlessRecoverableSidecarError]），关掉失败的连接（drift 在 `setup` 抛错时
-/// 已关掉它的 sqlite 句柄），跑一遍与 Layer 0 相同的阶梯（[_recoverSidecarAndReopen]），
-/// 换上新的后台连接再开一次。阶梯只跑一遍：新连接仍失败就原样抛出（CORRUPT 由
-/// [_TypedOpenErrorInterceptor] 翻译成终态）。
-class _RecoveringOpenExecutor extends QueryExecutor {
-  _RecoveringOpenExecutor({
-    required QueryExecutor initial,
-    required this.dbFile,
-    required this.allowSidecarDelete,
-  }) : _initial = initial,
-       _inner = initial;
-
-  final File dbFile;
-  final bool allowSidecarDelete;
-
-  /// Layer 0 交出来的第一条后台连接；只有它的开库失败才进阶梯。
-  final QueryExecutor _initial;
-
-  /// 当前在用的连接：阶梯跑过之后换成恢复后新开的那条。
-  QueryExecutor _inner;
-
-  /// 进行中 / 已完成的那一次恢复；并发的 ensureOpen 共用它，阶梯不会跑两遍。
-  Future<void>? _recovery;
-
-  @override
-  Future<bool> ensureOpen(QueryExecutorUser user) async {
-    final QueryExecutor attempted = _inner;
-    try {
-      return await attempted.ensureOpen(user);
-    } on DriftRemoteException catch (e, stack) {
-      if (!identical(attempted, _initial)) rethrow;
-      final (Object cause, StackTrace causeStack) = unwrapDriftRemote(e, stack);
-      if (!_isSidecarOpenError(cause)) rethrow;
-      await (_recovery ??= _recover(cause, causeStack));
-      return _inner.ensureOpen(user);
-    }
-  }
-
-  Future<void> _recover(Object cause, StackTrace causeStack) async {
-    final String path = dbFile.path;
-    _throwUnlessRecoverableSidecarError(cause, causeStack, path);
-    fushiDebugPrint(
-      '[fushi-db] background connection open error on "$path" '
-      '(main db healthy → recovering): $cause\n$causeStack',
-    );
-    await _initial.close();
-    _inner = await _recoverSidecarAndReopen(
-      dbFile,
-      allowSidecarDelete: allowSidecarDelete,
-    );
-  }
-
-  @override
-  SqlDialect get dialect => _inner.dialect;
-
-  @override
-  Future<List<Map<String, Object?>>> runSelect(
-    String statement,
-    List<Object?> args,
-  ) => _inner.runSelect(statement, args);
-
-  @override
-  Future<int> runInsert(String statement, List<Object?> args) =>
-      _inner.runInsert(statement, args);
-
-  @override
-  Future<int> runUpdate(String statement, List<Object?> args) =>
-      _inner.runUpdate(statement, args);
-
-  @override
-  Future<int> runDelete(String statement, List<Object?> args) =>
-      _inner.runDelete(statement, args);
-
-  @override
-  Future<void> runCustom(String statement, [List<Object?>? args]) =>
-      _inner.runCustom(statement, args);
-
-  @override
-  Future<void> runBatched(BatchedStatements statements) =>
-      _inner.runBatched(statements);
-
-  @override
-  TransactionExecutor beginTransaction() => _inner.beginTransaction();
-
-  @override
-  QueryExecutor beginExclusive() => _inner.beginExclusive();
-
-  @override
-  Future<void> close() => _inner.close();
 }
 
 /// Layer 2 helper: snapshot then physically remove the stale `-wal` / `-shm`
@@ -962,7 +973,7 @@ Future<DatabaseSnapshotDeletionResult> deleteDatabaseSnapshotFiles(
 /// 改名前的 Hibiki 安装只有 `hibiki.db`：它的 schema 必然低于
 /// [kMinSupportedSchemaVersion]（改名迁移与库内改写阶梯都已从本版本删除），所以
 /// 不再改名，而是在**打开任何连接之前**拒绝：`fushi.db` 不存在且 `hibiki.db`
-/// 存在时抛 [UnsupportedLegacySchemaException]。绝不能放行到 [_openWithRecovery]——
+/// 存在时抛 [UnsupportedLegacySchemaException]。绝不能放行到 [_openFushiDatabase]——
 /// 那会在旁边建一个空 `fushi.db`，用户看到的是「数据全没了」，下一次启动连这条
 /// 判据都不再命中（`fushi.db` 已存在）。
 Future<void> _rejectPreRenameDatabase(String dbDirectory) async {
@@ -972,23 +983,16 @@ Future<void> _rejectPreRenameDatabase(String dbDirectory) async {
   throw UnsupportedLegacySchemaException(dbVersion: null, dbPath: oldDb.path);
 }
 
-/// 开库拒绝类异常（[FushiDatabaseOpenRefusal]：[FushiDatabaseDowngradeException] /
-/// [UnsupportedLegacySchemaException] / v183 的 `V183UpgradeRefusal` 等）是 app 层
-/// **按类型分派**的契约：各自对应一块专屏 / 一句提示。但生产开库走后台 isolate 的 drift 连接，迁移钩子在调用方 isolate
-/// 里抛出的异常要经 drift 的请求通道绕一圈回来，到调用方手里已被包成（可能多层）
-/// [DriftRemoteException]——`on FushiDatabaseDowngradeException` 永远接不住，用户
-/// 只看到通用错误屏和一个无效的「重试」。这里在开库这一步把它们原样还原。
+/// 迁移钩子里抛的开库拒绝（[FushiDatabaseOpenRefusal]，如 v183 的 `V183UpgradeRefusal`）
+/// 是 app 层**按类型分派**的契约：各自对应一块专屏 / 一句提示。
 ///
-/// BUG-4509：后台 isolate 里 drift 自己开库（`setup` 再跑一遍 PRAGMA）时报的
-/// `SQLITE_CORRUPT` 同样经这条通道回来——Layer 0 的探测连接开过、后台连接才撞上坏页
-/// 时就是这样。它在这里被翻译成与 [_openWithRecovery] 同一个终态类型，app 层只认一种
-/// 「主库坏了」，不会因为错误从哪条路回来而落进通用错误屏的重试循环。
+/// 开库 isolate 里定好类型的失败（降级、低于最低版本、主库坏了）在 open future 完成之前
+/// 就原样抛出（[_openFushiDatabase]），不经这里。但迁移钩子在**调用方** isolate 里跑：
+/// drift 服务端在开库 isolate 里调 `beforeOpen` / 迁移时经请求通道回调调用方，钩子抛的
+/// 异常绕一圈回来，到调用方手里已被包成（可能多层）[DriftRemoteException]——
+/// `on V183SnapshotNoSpaceException` 永远接不住，用户只看到通用错误屏和一个无效的
+/// 「重试」。这里在开库这一步把开库拒绝原样还原；别的远端异常不动。
 class _TypedOpenErrorInterceptor extends QueryInterceptor {
-  _TypedOpenErrorInterceptor(this.dbPath);
-
-  /// 被打开的主库路径，翻译成 [FushiDatabaseUnrecoverableException] 时带上。
-  final String dbPath;
-
   @override
   Future<bool> ensureOpen(
     QueryExecutor executor,
@@ -1001,12 +1005,6 @@ class _TypedOpenErrorInterceptor extends QueryInterceptor {
       if (cause is FushiDatabaseOpenRefusal) {
         Error.throwWithStackTrace(cause, causeStack);
       }
-      if (_isTerminalOpenError(cause)) {
-        Error.throwWithStackTrace(
-          _terminalOpenFailure(cause, dbPath),
-          causeStack,
-        );
-      }
       rethrow;
     }
   }
@@ -1015,47 +1013,72 @@ class _TypedOpenErrorInterceptor extends QueryInterceptor {
 LazyDatabase _openDb(
   String dbDirectory, {
   bool isMainProcess = true,
-  _OpenedExecutorRef? ref,
+  _OpenedConnectionRef? ref,
 }) {
   return LazyDatabase(() async {
     await _rejectPreRenameDatabase(dbDirectory);
-    final file = File(p.join(dbDirectory, fushiDatabaseFileName));
-    final QueryExecutor executor = await _openWithRecovery(
-      file,
+    final DatabaseConnection connection = await _openFushiDatabase(
+      File(p.join(dbDirectory, fushiDatabaseFileName)),
       allowSidecarDelete: isMainProcess,
     );
-    ref?.executor = executor;
-    return executor.interceptWith(_TypedOpenErrorInterceptor(file.path));
+    ref?.connection = connection;
+    return connection.interceptWith(_TypedOpenErrorInterceptor());
   });
 }
 
-/// [_openDb] 开好的连接（拦截器之前那一层），供 [FushiDatabase.backgroundConnection]
-/// 取出 drift 后台 isolate 的 [DriftIsolate]。开库是惰性的：首个查询之前为 null。
-final class _OpenedExecutorRef {
-  QueryExecutor? executor;
+/// 能发给别的 isolate 的库连接（[FushiDatabase.backgroundConnection] 产出，可跨
+/// isolate 发送）：drift 的连接端口 + 原连接的只读门归属 + 原库的开库上下文与受管根表。别的 isolate 上接同一个库
+/// 只有 [open] 这一条路——新连接的只读门继承原连接，不由接的一方另说。
+final class FushiSharedConnection {
+  const FushiSharedConnection._(
+    this._isolate,
+    this._readonly,
+    this._hostContext,
+    this._storageRoots,
+  );
+
+  final DriftIsolate _isolate;
+  final StorageReadonlyLink _readonly;
+
+  /// 原库的开库上下文（对端开库时原样带上）。
+  final DatabaseHostContext _hostContext;
+
+  /// 原 isolate 登记的受管根表（没登记时 null）。
+  final StorageRootTable? _storageRoots;
+
+  /// 在当前 isolate 上接上这个库（用完 `close()`）。带着受管根表时先登记进本 isolate 的
+  /// `rootRegistry`，开库后绑定库里定义的根（来源根、下载根偏好）——与开库进程同一套
+  /// 装配，本 isolate 里读写路径列不会因没登记而抛 [StateError]。绑定随这条连接关闭解除。
+  Future<FushiDatabase> open() async {
+    final StorageRootTable? roots = _storageRoots;
+    if (roots != null) rootRegistry.registerRoots(roots);
+    final FushiDatabase db = FushiDatabase._sharedWith(
+      await _isolate.connect(),
+      _hostContext,
+      DatabaseBackgroundWork(),
+      StorageWriteGate.linked(_readonly),
+    );
+    if (roots != null) db._rootsBinding = await bindDatabaseDefinedRoots(db);
+    return db;
+  }
 }
 
-/// [executor] 背后那条 drift 后台连接（`createInBackground` 交出的
-/// [DatabaseConnection]）；不是后台连接（测试的内存库等）返回 null。恢复阶梯换过
-/// 连接时取换上的那条。
-DatabaseConnection? _backgroundConnectionOf(QueryExecutor? executor) {
-  final QueryExecutor? current = executor is _RecoveringOpenExecutor
-      ? executor._inner
-      : executor;
-  return current is DatabaseConnection ? current : null;
+/// [_openDb] 连上的开库 isolate 连接，供 [FushiDatabase.backgroundConnection] 取出该
+/// isolate 的 [DriftIsolate]。开库是惰性的：首个查询之前为 null。
+final class _OpenedConnectionRef {
+  DatabaseConnection? connection;
 }
 
 /// Opens an arbitrary `.db` FILE (not a directory). Used by the backup MERGE
 /// import (TODO-888) to migrate an extracted backup DB up to the current schema
-/// before ATTACHing it to the live DB. Same robust open as [_openDb].
+/// before ATTACHing it to the live DB. Same single background open as [_openDb].
 LazyDatabase _openDbFile(String dbFilePath, {bool isMainProcess = true}) {
   return LazyDatabase(() async {
-    final file = File(dbFilePath);
-    final QueryExecutor executor = await _openWithRecovery(
-      file,
+    final DatabaseConnection connection = await _openFushiDatabase(
+      File(dbFilePath),
       allowSidecarDelete: isMainProcess,
     );
-    return executor.interceptWith(_TypedOpenErrorInterceptor(file.path));
+    return connection.interceptWith(_TypedOpenErrorInterceptor());
   });
 }
 
@@ -1067,39 +1090,44 @@ class _MergedTagState {
   final Map<String, int> tombstones;
 }
 
-int _maxInt(int a, int b) => a > b ? a : b;
-
-/// LWW-element-set 逐名裁决：并集两端 add 时钟与墓碑时钟，某标签名 max(addedAt) 严格
-/// 大于 max(deletedAt) ⇒ present（否则 removed，含相等——remove-wins on tie，确定性）。
-/// present 名清其墓碑（add 戳已持久，未来第三端旧移除仍会被 add 戳压过），removed 名保
-/// 留墓碑防复活。
+/// LWW-element-set 逐名裁决：并集两端 add 时钟与墓碑时钟（各自按 [newerSyncStamp] 取新），
+/// 某标签名 add 严格新于移除（[compareSyncStamps]）⇒ present，否则 removed（含相等——
+/// remove-wins on tie，确定性）。present 名清其墓碑（add 戳已持久，未来第三端旧移除仍会
+/// 被 add 戳压过），removed 名保留墓碑防复活。
+///
+/// 毒戳纪律（BUG-3367）由这里持有：超出未来余量的戳按 0 比、落成 0（成对时钟的落地
+/// 口径，理由见 [mergeSyncClockStamps]）。对端带来的未来戳墓碑压不住本机真实的加入，
+/// 本机已存的毒戳也会被下一次正常的加入 / 移除盖掉；在线同步与备份合并都经这里落地。
 _MergedTagState _mergeTagClocks(
   Map<String, int> localAdded,
   Map<String, int> remoteAdded,
   Map<String, int> localTomb,
-  Map<String, int> remoteTomb,
-) {
-  final Map<String, int> add = <String, int>{...localAdded};
-  for (final MapEntry<String, int> e in remoteAdded.entries) {
-    add[e.key] = add.containsKey(e.key)
-        ? _maxInt(add[e.key]!, e.value)
-        : e.value;
-  }
-  final Map<String, int> tomb = <String, int>{...localTomb};
-  for (final MapEntry<String, int> e in remoteTomb.entries) {
-    tomb[e.key] = tomb.containsKey(e.key)
-        ? _maxInt(tomb[e.key]!, e.value)
-        : e.value;
-  }
+  Map<String, int> remoteTomb, {
+  required int nowMs,
+}) {
   final Map<String, int> present = <String, int>{};
   final Map<String, int> tombstones = <String, int>{};
-  for (final String name in <String>{...add.keys, ...tomb.keys}) {
-    final int? a = add[name];
-    final int? r = tomb[name];
-    if (a != null && (r == null || a > r)) {
-      present[name] = a;
+  for (final String name in <String>{
+    ...localAdded.keys,
+    ...remoteAdded.keys,
+    ...localTomb.keys,
+    ...remoteTomb.keys,
+  }) {
+    // 先按原始戳裁决（毒戳要以 0 参与比较），胜者落地时毒戳落成 0。
+    final int? a = newerSyncStamp(
+      localAdded[name],
+      remoteAdded[name],
+      nowMs: nowMs,
+    );
+    final int? r = newerSyncStamp(
+      localTomb[name],
+      remoteTomb[name],
+      nowMs: nowMs,
+    );
+    if (a != null && (r == null || compareSyncStamps(a, r, nowMs: nowMs) > 0)) {
+      present[name] = trustedStoredSyncStamp(a, nowMs: nowMs);
     } else if (r != null) {
-      tombstones[name] = r;
+      tombstones[name] = trustedStoredSyncStamp(r, nowMs: nowMs);
     }
   }
   return _MergedTagState(present, tombstones);
@@ -1120,10 +1148,16 @@ void _requireOneVideoMetadataOwner({
     characterKey,
   ].where((Object? value) => value != null).length;
   if (count != 1) {
-    throw ArgumentError('exactly one video metadata owner is required');
+    throw ContractError('exactly one video metadata owner is required');
   }
 }
 
+/// 主库。
+///
+/// `base`：库外只能继承（测试替身靠覆写领域方法注入故障 / 计数），不能 `implements` 出一份
+/// 不经本类构造的「数据库」；子类自己也得是 `base` / `final` / `sealed`。事务入口
+/// [transaction] 是 `@nonVirtual`：交给它的 action（进度仓的落库闭包等）只由 drift 的事务
+/// 实现跑，子类覆写它把 action 截留下来是分析错误（BUG-5655 复审）。
 @DriftDatabase(
   tables: [
     MediaOpenHistory,
@@ -1298,7 +1332,7 @@ void _requireOneVideoMetadataOwner({
   // 的进度投影，见 video_book_entries_view.dart）。
   include: {'video_book_entries.drift'},
 )
-class FushiDatabase extends _$FushiDatabase
+base class FushiDatabase extends _$FushiDatabase
     with
         _FushiDbInfra,
         _FushiDbSrs,
@@ -1327,6 +1361,8 @@ class FushiDatabase extends _$FushiDatabase
         _FushiDbItemScrape,
         _FushiDbFavoriteSentences,
         _FushiDbStateTables {
+  /// 按目录开主库（生产）。[access]：这个连接归不归只读门（必填，见 [StorageWriteAccess]）。
+  ///
   /// [isMainProcess] gates the TODO-905 sidecar rebuild: the main app passes
   /// the default `true` (it may physically delete a poisoned `-wal`/`-shm`),
   /// while the separate `:popup` process passes `false` so it backs off on an
@@ -1334,25 +1370,28 @@ class FushiDatabase extends _$FushiDatabase
   ///
   /// [hostContext] 是开库宿主给的根表与偏好登记表（v183 迁移与 F5 写入口用，见
   /// [DatabaseHostContext]）。每个生产构造器都必填，漏传编译不过。
-  FushiDatabase(
+  FushiDatabase.open(
     String dbDirectory, {
+    required StorageWriteAccess access,
     required DatabaseHostContext hostContext,
     bool isMainProcess = true,
   }) : this._opened(
          dbDirectory,
          isMainProcess,
          hostContext,
-         _OpenedExecutorRef(),
+         _OpenedConnectionRef(),
          DatabaseBackgroundWork(),
+         StorageWriteGate(access),
          bindsDefinedRootsOnOpen: false,
        );
 
-  /// 测试按目录开库：[hostContext] 缺省为 [DatabaseHostContext.forTests]。生产代码用
-  /// [FushiDatabase.new]（上下文必填）。
+  /// 测试专用：按目录开库，不归只读门；[hostContext] 缺省为
+  /// [DatabaseHostContext.forTests]。产品代码一律用 [FushiDatabase.open] 并写明归属与
+  /// 上下文（`fushi_storage_write_access` 规则：产品代码里调本构造直接红）。
   ///
   /// 测试开库按生产宿主的装配**默认**绑定库里定义的根（见 [_bindsDefinedRootsOnOpen]）。
   @visibleForTesting
-  FushiDatabase.forTestingDirectory(
+  FushiDatabase(
     String dbDirectory, {
     DatabaseHostContext? hostContext,
     bool isMainProcess = true,
@@ -1363,8 +1402,9 @@ class FushiDatabase extends _$FushiDatabase
          // 测试开放。
          // ignore: invalid_use_of_visible_for_testing_member
          _testOpenContext(hostContext),
-         _OpenedExecutorRef(),
+         _OpenedConnectionRef(),
          DatabaseBackgroundWork(),
+         StorageWriteGate(const StorageWriteAccess.exempt('测试库')),
          bindsDefinedRootsOnOpen: true,
        );
 
@@ -1374,29 +1414,28 @@ class FushiDatabase extends _$FushiDatabase
     String dbDirectory,
     bool isMainProcess,
     this.hostContext,
-    _OpenedExecutorRef ref,
-    this.backgroundWork, {
+    _OpenedConnectionRef ref,
+    this.backgroundWork,
+    this.writeGate, {
     required bool bindsDefinedRootsOnOpen,
-  }) : _isMainProcess = isMainProcess,
-       _bindsDefinedRootsOnOpen = bindsDefinedRootsOnOpen,
+  }) : _bindsDefinedRootsOnOpen = bindsDefinedRootsOnOpen,
        _openedRef = ref,
        _dbFilePath = p.join(dbDirectory, fushiDatabaseFileName),
        super(
-         _openDb(
-           dbDirectory,
-           isMainProcess: isMainProcess,
-           ref: ref,
-         ).interceptWith(DatabaseWorkInterceptor(backgroundWork)),
+         _openDb(dbDirectory, isMainProcess: isMainProcess, ref: ref)
+             .interceptWith(DatabaseWorkInterceptor(backgroundWork))
+             .interceptWith(StorageWriteGateInterceptor(writeGate)),
        );
 
   /// Opens a specific `.db` FILE (not a directory). Backup MERGE import
   /// (TODO-888) uses this to migrate an extracted backup DB to the current
-  /// schema before merging it into the live DB.
+  /// schema before merging it into the live DB. [access] 同 [FushiDatabase.open]。
   ///
   /// 备份恢复 / 合并打开包内库时 [hostContext] 用 [DatabaseHostContext.forBackupBlob]
   /// （包里记录的源设备根）。
-  FushiDatabase.atFile(
+  FushiDatabase.openFile(
     String dbFilePath, {
+    required StorageWriteAccess access,
     required DatabaseHostContext hostContext,
     bool isMainProcess = true,
   }) : this._intercepted(
@@ -1405,87 +1444,110 @@ class FushiDatabase extends _$FushiDatabase
          hostContext,
          dbFilePath,
          DatabaseBackgroundWork(),
+         StorageWriteGate(access),
          bindsDefinedRootsOnOpen: false,
        );
 
-  /// 测试按文件开库：[hostContext] 缺省为 [DatabaseHostContext.forTests]。默认绑定库里定义
-  /// 的根（同 [FushiDatabase.forTestingDirectory]）。
+  /// 测试专用：[FushiDatabase.openFile] 的不归只读门版（产品代码里调它直接红）。
+  /// [hostContext] 缺省为 [DatabaseHostContext.forTests]；默认绑定库里定义的根（同
+  /// [FushiDatabase.new]）。
   @visibleForTesting
-  FushiDatabase.forTestingFile(
+  FushiDatabase.atFile(
     String dbFilePath, {
     DatabaseHostContext? hostContext,
     bool isMainProcess = true,
   }) : this._intercepted(
          _openDbFile(dbFilePath, isMainProcess: isMainProcess),
          isMainProcess,
-         // 只从本身标了 @visibleForTesting 的测试构造器里取默认测试上下文，链条仍只对
-         // 测试开放。
+         // 同上：默认测试上下文只经本测试构造器取得。
          // ignore: invalid_use_of_visible_for_testing_member
          _testOpenContext(hostContext),
          dbFilePath,
          DatabaseBackgroundWork(),
+         StorageWriteGate(const StorageWriteAccess.exempt('测试库')),
          bindsDefinedRootsOnOpen: true,
        );
 
-  /// 测试用任意执行器开库（内存库等）：[hostContext] 缺省为
-  /// [DatabaseHostContext.forTests]。没有库文件，不做升级前快照。默认绑定库里定义的根
-  /// （同 [FushiDatabase.forTestingDirectory]）。
+  /// 在给定执行器上开库（内存库等）。[access] / [hostContext] 同 [FushiDatabase.open]。
+  /// 没有库文件，不做升级前快照。
+  FushiDatabase.openExecutor(
+    QueryExecutor executor, {
+    required StorageWriteAccess access,
+    required DatabaseHostContext hostContext,
+  }) : this._intercepted(
+         executor,
+         true,
+         hostContext,
+         null,
+         DatabaseBackgroundWork(),
+         StorageWriteGate(access),
+         bindsDefinedRootsOnOpen: false,
+       );
+
+  /// 测试专用：任意执行器开库（内存库等），归属默认不归只读门（测只读门的用例传
+  /// [access]）；[hostContext] 缺省为 [DatabaseHostContext.forTests]。没有库文件，不做
+  /// 升级前快照。默认绑定库里定义的根（同 [FushiDatabase.new]）。产品代码里调它直接红。
   @visibleForTesting
-  FushiDatabase.forTesting(QueryExecutor e, {DatabaseHostContext? hostContext})
-    : this._intercepted(
-        e,
-        true,
-        // 同上：默认测试上下文只经本测试构造器取得。
-        // ignore: invalid_use_of_visible_for_testing_member
-        _testOpenContext(hostContext),
-        null,
-        DatabaseBackgroundWork(),
-        bindsDefinedRootsOnOpen: true,
-      );
+  FushiDatabase.forTesting(
+    QueryExecutor e, {
+    DatabaseHostContext? hostContext,
+    StorageWriteAccess access = const StorageWriteAccess.exempt('测试库'),
+  }) : this._intercepted(
+         e,
+         true,
+         // 同上：默认测试上下文只经本测试构造器取得。
+         // ignore: invalid_use_of_visible_for_testing_member
+         _testOpenContext(hostContext),
+         null,
+         DatabaseBackgroundWork(),
+         StorageWriteGate(access),
+         bindsDefinedRootsOnOpen: true,
+       );
 
   FushiDatabase._intercepted(
     QueryExecutor executor,
     bool isMainProcess,
     this.hostContext,
     this._dbFilePath,
-    this.backgroundWork, {
+    this.backgroundWork,
+    this.writeGate, {
     required bool bindsDefinedRootsOnOpen,
-  }) : _isMainProcess = isMainProcess,
-       _bindsDefinedRootsOnOpen = bindsDefinedRootsOnOpen,
+  }) : _bindsDefinedRootsOnOpen = bindsDefinedRootsOnOpen,
        _openedRef = null,
-       super(executor.interceptWith(DatabaseWorkInterceptor(backgroundWork)));
+       super(
+         executor
+             .interceptWith(DatabaseWorkInterceptor(backgroundWork))
+             .interceptWith(StorageWriteGateInterceptor(writeGate)),
+       );
 
-  /// 在**另一个 isolate** 里接上同一个库：[connection] 来自
-  /// [backgroundConnection]（`DriftIsolate.connect()`）。语句与事务都经同一个 drift
-  /// 服务端串行（与本库原连接同一把 sqlite 连接，不另开库），写入的表更新会通知回
-  /// 其它连接上的 stream 查询。库早已由原连接开好、迁移跑完，这里不会再跑迁移。
-  ///
-  /// 一般经 [FushiDatabaseLink.connect] 调用（上下文随连接一起交过来）。
-  FushiDatabase.shared(
-    DatabaseConnection connection, {
-    required DatabaseHostContext hostContext,
-  }) : this._sharedWith(connection, hostContext, DatabaseBackgroundWork());
-
+  /// 在**另一个 isolate** 里接上同一个库（[FushiSharedConnection.open]）。语句与事务
+  /// 都经同一个 drift 服务端串行（与本库原连接同一把 sqlite 连接，不另开库），写入的
+  /// 表更新会通知回其它连接上的 stream 查询。库早已由原连接开好、迁移跑完，这里不会
+  /// 再跑迁移。只读门继承原连接的归属（[StorageWriteGate.linked]），开库上下文随连接
+  /// 一起交过来。
   FushiDatabase._sharedWith(
     DatabaseConnection connection,
     this.hostContext,
     this.backgroundWork,
-  ) : _isMainProcess = false,
-      _bindsDefinedRootsOnOpen = false,
+    this.writeGate,
+  ) : _bindsDefinedRootsOnOpen = false,
       _openedRef = null,
       _dbFilePath = null,
-      super(connection.interceptWith(DatabaseWorkInterceptor(backgroundWork)));
-
-  final bool _isMainProcess;
+      super(
+        connection
+            .interceptWith(DatabaseWorkInterceptor(backgroundWork))
+            .interceptWith(StorageWriteGateInterceptor(writeGate)),
+      );
 
   /// 开库后（`beforeOpen` 末尾）由本库自己把库里定义的根绑定进根注册表、关库时解除并清掉。
   ///
-  /// 只有测试构造器（`forTesting*`）为 true：生产上这一步由开库宿主做（app
-  /// `AppModel`、服务端 `server_runtime.dart`、后台 isolate [FushiDatabaseLink.connect]），
+  /// 只有测试构造器（[FushiDatabase.new]、`atFile`、`forTesting`）为 true：生产上这一步由
+  /// 开库宿主做（app `AppModel`、服务端 `server_runtime.dart`、后台 isolate
+  /// [FushiSharedConnection.open]），
   /// 测试里没有宿主，库替它做，测试库与生产装配同一张根表——`insertMediaSource` 把已有
   /// 路径收编成 `fushi-src://` 后，写口与查找口（[rootRegistry.toStored]）也认得这个来源。
-  /// 不再由用例逐个调绑定 helper（漏调就测到生产不会出现的形态）。生产构造器（[FushiDatabase.new]、
-  /// [FushiDatabase.atFile]）为 false：包内库 / 临时副本不绑定，绑定权在宿主。
+  /// 不再由用例逐个调绑定 helper（漏调就测到生产不会出现的形态）。生产构造器（[FushiDatabase.open]、
+  /// [FushiDatabase.openFile]、[FushiDatabase.openExecutor]）为 false：包内库 / 临时副本不绑定，绑定权在宿主。
   final bool _bindsDefinedRootsOnOpen;
 
   /// 开库宿主给的上下文（见 [DatabaseHostContext]）。
@@ -1508,6 +1570,11 @@ class FushiDatabase extends _$FushiDatabase
   /// 后台写手一律经 [runBackgroundWork] 跑；[close] 先封口（此后发给本库的 SQL 不论
   /// 谁发一律拦下），再取消并等登记的工作全部退出，最后关连接。
   final DatabaseBackgroundWork backgroundWork;
+
+  /// 本库实例的只读门（存储写入层的唯一判据与执行点，见 [StorageWriteGate]）：宿主
+  /// 开库后绑判据，此后发给本库的写语句（本机偏好表除外）在只读时一律抛
+  /// [StorageReadonlyException]。
+  final StorageWriteGate writeGate;
 
   /// 见 [DatabaseBackgroundWork.run]。
   Future<T> runBackgroundWork<T>(
@@ -1537,17 +1604,21 @@ class FushiDatabase extends _$FushiDatabase
     _prefsCore?.dispose();
     backgroundWork.seal();
     await quiesceBackgroundWork();
-    await super.close();
+    try {
+      await super.close();
+    } finally {
+      writeGate.close();
+    }
   }
 
-  /// 见 [_OpenedExecutorRef]；只有按目录开的主库有。
-  final _OpenedExecutorRef? _openedRef;
+  /// 见 [_OpenedConnectionRef]；只有按目录开的主库有。
+  final _OpenedConnectionRef? _openedRef;
 
-  /// [FushiDatabaseLink.connect] 在后台 isolate 里绑定的库定义根（随本连接关闭解除）。
+  /// [FushiSharedConnection.open] 在后台 isolate 里绑定的库定义根（随本连接关闭解除）。
   DatabaseRootsBinding? _rootsBinding;
 
-  /// 能发给别的 isolate 的本库连接（在那边 `await c.connect()` 后交给
-  /// [FushiDatabase.shared]）。
+  /// 能发给别的 isolate 的本库连接（在那边 `await c.open()` 拿到库）。只读门的归属与
+  /// 开库上下文随它一起过去（[FushiSharedConnection]）。
   ///
   /// 按目录开的库直接给 drift 后台 isolate 的端口：对端的语句不经本 isolate 中转，
   /// 查询结果也不在本 isolate 解码——整份读取 / 写入的工作量都不落在调用方
@@ -1557,32 +1628,31 @@ class FushiDatabase extends _$FushiDatabase
   ///
   /// 不要在 drift 事务里调用（转发服务端会排在事务后面等）。
   ///
-  /// 返回的 [FushiDatabaseLink] 连同本库的 [hostContext] 一起交出，对端经
-  /// [FushiDatabaseLink.connect] 开库，上下文不会漏。
-  ///
-  /// 本 isolate 登记过根注册表时，受管根表也随连接交过去：对端 [FushiDatabaseLink.connect]
-  /// 时登记进它自己的 `rootRegistry` 并绑定库里定义的根（每个 isolate 一份注册表，后台
-  /// isolate 读写路径列同样要换算）。
-  Future<FushiDatabaseLink> backgroundConnection() async => FushiDatabaseLink._(
-    await _backgroundIsolate(),
-    hostContext,
-    rootRegistry.isRegistered ? rootRegistry.hostRoots : null,
-  );
-
-  Future<DriftIsolate> _backgroundIsolate() async {
+  /// 本 isolate 登记过根注册表时，受管根表也随连接交过去：对端
+  /// [FushiSharedConnection.open] 时登记进它自己的 `rootRegistry` 并绑定库里定义的根（每个
+  /// isolate 一份注册表，后台 isolate 读写路径列同样要换算）。
+  Future<FushiSharedConnection> backgroundConnection() async {
     // 开库是惰性的：先让原连接把库开好（迁移跑完），再交出端口。
     await customSelect('SELECT 1').get();
-    final DatabaseConnection? background = _backgroundConnectionOf(
-      _openedRef?.executor,
-    );
+    final DatabaseConnection? background = _openedRef?.connection;
     if (background != null) {
       final Object? data = await background.connectionData;
       if (data is DriftIsolate) {
         _forwardBackgroundTableUpdates(background);
-        return data;
+        return FushiSharedConnection._(
+          data,
+          writeGate.link,
+          hostContext,
+          rootRegistry.isRegistered ? rootRegistry.hostRoots : null,
+        );
       }
     }
-    return await serializableConnection();
+    return FushiSharedConnection._(
+      await serializableConnection(),
+      writeGate.link,
+      hostContext,
+      rootRegistry.isRegistered ? rootRegistry.hostRoots : null,
+    );
   }
 
   /// 已在转发表更新的那条后台连接（见 [_forwardBackgroundTableUpdates]）。
@@ -1591,12 +1661,11 @@ class FushiDatabase extends _$FushiDatabase
   /// 把别的 isolate 经 [backgroundConnection] 写入时、drift 服务端广播回本 isolate
   /// 的表更新转进**本库**的 stream 查询（`tableUpdates` / `.watch()`）。
   ///
-  /// 本库的执行器是「惰性库 → 拦截器 → 恢复阶梯 → 后台连接」，`GeneratedDatabase`
+  /// 本库的执行器是「惰性库 → 拦截器 → 开库 isolate 连接」，`GeneratedDatabase`
   /// 因此另建了自己的 stream 存储；服务端广播的更新只进后台连接自己那个存储，没人
   /// 听。不转的话，后台所有者写回的统计 / 收藏 / 浏览历史不会让首页、小组件、伴屏
-  /// 这些监听者刷新（[FushiDatabase.shared] 文档承诺的「通知回其它连接」也不成立）。
-  /// 本库自己的写入不经后台连接的存储，转发不会回环、不会重复。恢复阶梯换过连接时
-  /// 跟着换；库关闭时后台连接的存储关闭，订阅随之结束。
+  /// 这些监听者刷新（[FushiSharedConnection] 文档承诺的「通知回其它连接」也不成立）。
+  /// 本库自己的写入不经后台连接的存储，转发不会回环、不会重复。库关闭时后台连接的存储关闭，订阅随之结束。
   void _forwardBackgroundTableUpdates(DatabaseConnection background) {
     if (identical(_tableUpdatesForwardedFrom, background)) return;
     _tableUpdatesForwardedFrom = background;
@@ -1706,22 +1775,6 @@ class FushiDatabase extends _$FushiDatabase
       "WHERE typeof(updated_at) = 'text' AND typeof(created_at) = 'integer' "
       'AND $uidIsDigits',
     );
-  }
-
-  /// BUG-2335: version 97 also exists in a parallel migration history without
-  /// the v96 expansion column. Reuse the additive migration on open so a
-  /// matching user_version cannot skip the column required by the mapper.
-  Future<void> _ensureDictionaryExpandedLanguagesColumn(Migrator m) async {
-    if (await _tableExists('dictionary_metadata') &&
-        !await _columnExists(
-          'dictionary_metadata',
-          'expanded_languages_json',
-        )) {
-      await m.addColumn(
-        dictionaryMetadata,
-        dictionaryMetadata.expandedLanguagesJson,
-      );
-    }
   }
 
   /// v97：把 v52 / v57 / v87 / v88 四级台阶里「加列 / 改列名」的幂等语句重放一次，
@@ -1959,7 +2012,7 @@ class FushiDatabase extends _$FushiDatabase
         if (!await _tableExists('video_sidecar_artifacts')) {
           await m.createTable(videoSidecarArtifacts);
         }
-        await _ensureIndexes();
+        await _createDeclaredIndexes();
       }
       if (from < 78) {
         // v78：通用视频下载/订阅持久层（PR #794 增量，收拢为一步迁移；
@@ -1981,7 +2034,7 @@ class FushiDatabase extends _$FushiDatabase
         if (!await _tableExists('video_download_subscription_items')) {
           await m.createTable(videoDownloadSubscriptionItems);
         }
-        await _ensureIndexes();
+        await _createDeclaredIndexes();
       }
       if (from < 79) {
         // v79（五张标签映射表合一，2026-08 数据层重构·用户拍板）：
@@ -2077,10 +2130,9 @@ class FushiDatabase extends _$FushiDatabase
           );
           await customStatement('DROP TABLE galgame_tag_mappings');
         }
-        // 升级路径也要拿到 idx_tag_assignments_tag_id（_ensureIndexes 平时
-        // 只在 onCreate 与 v14 步跑，老库升级会漏；幂等，from<48 步先例。
-        // review5-5）。
-        await _ensureIndexes();
+        // 升级路径也要拿到 idx_tag_assignments_tag_id（review5-5）：建当前形状上
+        // 能建的已声明索引（`@TableIndex`，幂等）。
+        await _createDeclaredIndexes();
         if (!hasBookTags) {
           for (final String legacy in <String>[
             'book_tag_mappings',
@@ -2152,9 +2204,9 @@ class FushiDatabase extends _$FushiDatabase
         // v81（P3 Stage 1：书身份地基）：epub_books 加本机稳定 uid 列。
         // 存量回填 `book_<rowid>_<epoch>`——rowid 保批内唯一，与导入路径
         // 的 [generateEpubBookUid]（时刻+计数器）同一命名空间不同后缀形，
-        // 不可能撞。回填后建独立唯一索引（ADD COLUMN 不能带 UNIQUE；这条
-        // 索引也刻意**不进 _ensureIndexes** ——那个清单会被更早的迁移步
-        // 调用，彼时列还不存在会当场崩，见 onCreate 侧的成对内联）。
+        // 不可能撞。回填后建独立唯一索引（ADD COLUMN 不能带 UNIQUE；索引
+        // 声明在 EpubBooks 上，[_createDeclaredIndexes] 按列存在性建，早期台阶
+        // 上列还不在就跳过）。
         if (await _tableExists('epub_books')) {
           if (!await _columnExists('epub_books', 'uid')) {
             await customStatement(
@@ -2166,10 +2218,7 @@ class FushiDatabase extends _$FushiDatabase
               "strftime('%s','now') WHERE uid = ''",
             );
           }
-          await customStatement(
-            'CREATE UNIQUE INDEX IF NOT EXISTS idx_epub_books_uid '
-            "ON epub_books (uid) WHERE uid != ''",
-          );
+          await _createDeclaredIndexes();
         }
       }
       if (from < 82) {
@@ -2290,15 +2339,11 @@ class FushiDatabase extends _$FushiDatabase
             'ALTER TABLE revealed_images_v82 RENAME TO revealed_images',
           );
         }
-        // 书签索引换列成对重建（旧 idx 已随 DROP TABLE 消亡；本索引与
-        // idx_epub_books_uid 同理不进 _ensureIndexes——那个清单会被更早
-        // 的迁移步调用，彼时新列还不存在）。
+        // 书签索引换列重建（旧 idx 已随 DROP TABLE 消亡；新索引声明在
+        // Bookmarks 上，按列存在性建）。
         if (await _tableExists('bookmarks') &&
             await _columnExists('bookmarks', 'book_uid')) {
-          await customStatement(
-            'CREATE INDEX IF NOT EXISTS idx_bookmarks_book_uid_created '
-            'ON bookmarks (book_uid, created_at DESC)',
-          );
+          await _createDeclaredIndexes();
         }
       }
       if (from < 83 && await _tableExists('epub_books')) {
@@ -2599,14 +2644,14 @@ class FushiDatabase extends _$FushiDatabase
         // 合成都得丢一维或双计（Never break userspace = 老数字一个字节不动）。
         //
         // 幂等：fresh DB 由 onCreate 的 createAll 建好；重复升级被 _tableExists
-        // 短路 no-op；索引走 _ensureIndexes（IF NOT EXISTS）。
+        // 短路 no-op；索引按声明幂等补建（[_createDeclaredIndexes]）。
         if (!await _tableExists('study_segments')) {
           await m.createTable(studySegments);
         }
         if (!await _tableExists('study_segment_tombstones')) {
           await m.createTable(studySegmentTombstones);
         }
-        await _ensureIndexes();
+        await _createDeclaredIndexes();
       }
       if (from < 93) {
         // v93（网页播放器自动制卡队列）：新表 web_mine_queue，设备本地、无 FK、
@@ -2660,7 +2705,16 @@ class FushiDatabase extends _$FushiDatabase
         // = 逐字节保持 v96 前的折叠行为（Never break userspace）。
         // 幂等：fresh DB 由 onCreate 的 createAll 建好；重复升级被
         // _columnExists 短路。
-        await _ensureDictionaryExpandedLanguagesColumn(m);
+        if (await _tableExists('dictionary_metadata') &&
+            !await _columnExists(
+              'dictionary_metadata',
+              'expanded_languages_json',
+            )) {
+          await m.addColumn(
+            dictionaryMetadata,
+            dictionaryMetadata.expandedLanguagesJson,
+          );
+        }
       }
       if (from < 97) {
         // v97（schema 漂移修补，BUG-2162）：真实用户库 user_version 已是 95，却缺
@@ -2726,12 +2780,8 @@ class FushiDatabase extends _$FushiDatabase
         if (!await _tableExists('language_profiles')) {
           await m.createTable(languageProfiles);
         }
-        // 索引与建表同步内联：`_ensureIndexes` 只在 onCreate 与个别迁移步里跑，
-        // 升级路径不会自动补上（与 v9 同款处理）。
-        await customStatement(
-          'CREATE INDEX IF NOT EXISTS idx_language_profiles_profile '
-          'ON language_profiles (profile_id)',
-        );
+        // 索引声明在表类上（`@TableIndex`），建表后按声明补建。
+        await _createDeclaredIndexes();
       }
       if (from < 101) {
         // v101（词典改名）：dictionary_metadata 加 display_name——用户给词典
@@ -2759,16 +2809,9 @@ class FushiDatabase extends _$FushiDatabase
         if (!await _tableExists('update_feed_entries')) {
           await m.createTable(updateFeedEntries);
         }
-        // 索引与建表同步内联（`_ensureIndexes` 不覆盖升级路径，见 v100 步）。
-        // 未读计数与按域分组是仅有的两种读法，一条复合索引兜住。
-        await customStatement(
-          'CREATE INDEX IF NOT EXISTS idx_update_feed_kind_seen '
-          'ON update_feed_entries (kind, seen_at)',
-        );
-        await customStatement(
-          'CREATE INDEX IF NOT EXISTS idx_update_feed_discovered '
-          'ON update_feed_entries (discovered_at)',
-        );
+        // 未读计数与按域分组是仅有的两种读法，一条复合索引兜住；索引声明在
+        // UpdateFeedEntries 上，建表后按声明补建。
+        await _createDeclaredIndexes();
       }
       if (from < 103) {
         // v103（漫画先下载再读）：新表 manga_download_jobs——在线章节 /
@@ -2780,16 +2823,8 @@ class FushiDatabase extends _$FushiDatabase
         if (!await _tableExists('manga_download_jobs')) {
           await m.createTable(mangaDownloadJobs);
         }
-        // 索引与建表同步内联（升级路径不会自动补上）；fresh 库由
-        // `_ensureIndexes` 建同名索引，两处 SQL 必须逐字一致。
-        await customStatement(
-          'CREATE UNIQUE INDEX IF NOT EXISTS idx_manga_download_jobs_identity '
-          'ON manga_download_jobs (kind, book_key, chapter_key)',
-        );
-        await customStatement(
-          'CREATE INDEX IF NOT EXISTS idx_manga_download_jobs_status_created '
-          'ON manga_download_jobs (status, created_at)',
-        );
+        // 索引声明在表类上（`@TableIndex`），建表后按声明补建。
+        await _createDeclaredIndexes();
       }
       if (from < 104) {
         if (!await _tableExists('collection_book_aliases')) {
@@ -2844,20 +2879,9 @@ class FushiDatabase extends _$FushiDatabase
             'RENAME TO study_segment_tombstones',
           );
         }
-        // 分区索引与加列同步内联（升级路径不跑 _ensureIndexes）。表存在性
-        // 守卫与 _ensureIndexes 同理：部分迁移的老库可能缺这两张表。
-        if (await _tableExists('study_segments')) {
-          await customStatement(
-            'CREATE INDEX IF NOT EXISTS idx_study_segments_profile_date '
-            'ON study_segments (profile_id, date_key)',
-          );
-        }
-        if (await _tableExists('galgame_sessions')) {
-          await customStatement(
-            'CREATE INDEX IF NOT EXISTS idx_galgame_sessions_profile_date '
-            'ON galgame_sessions (profile_id, date_key)',
-          );
-        }
+        // 分区索引（声明在 StudySegments / GalgameSessions 上）随加列补建；
+        // 部分迁移的老库可能缺这两张表，按表与列存在性跳过。
+        await _createDeclaredIndexes();
         if (owner > 0 && await _tableExists('preferences')) {
           await customStatement(
             'INSERT OR REPLACE INTO preferences ("key", "value", updated_at) '
@@ -2878,16 +2902,8 @@ class FushiDatabase extends _$FushiDatabase
         if (!await _tableExists('anidb_file_identities')) {
           await m.createTable(anidbFileIdentities);
         }
-        // 索引与建表同步内联（升级路径不会自动补上）；fresh 库由
-        // `_ensureIndexes` 建同名索引，两处 SQL 必须逐字一致。
-        await customStatement(
-          'CREATE INDEX IF NOT EXISTS idx_anidb_file_identities_path '
-          'ON anidb_file_identities (file_path, file_size)',
-        );
-        await customStatement(
-          'CREATE INDEX IF NOT EXISTS idx_anidb_file_identities_anime '
-          'ON anidb_file_identities (anidb_anime_id)',
-        );
+        // 索引声明在表类上（`@TableIndex`），建表后按声明补建。
+        await _createDeclaredIndexes();
       }
       if (from < 107) {
         // v107（视频在线源扩展）：Mihon 扩展三张表加 media_kind 列，把
@@ -3031,7 +3047,7 @@ class FushiDatabase extends _$FushiDatabase
             }
           }
         }
-        await _ensureIndexes();
+        await _createDeclaredIndexes();
       }
       if (from < 111) {
         // v111：① anidb_file_identities.anime_type——FILE amask 取回的 AniDB
@@ -3181,7 +3197,7 @@ class FushiDatabase extends _$FushiDatabase
             await m.addColumn(profiles, profiles.uid);
           }
           await _backfillProfileUids();
-          await _ensureProfileUidIndex();
+          await _createDeclaredIndexes();
         }
         // srs_* 表从 2026-10-23 起归 Rust 独占的 srs.db（docs/specs/2026-10-23-srs-rust-store.md），
         // 不再在 Drift 里声明；老库仍按当年的形状建出来（旧版本的一次性搬迁搬走后删除；新代不搬，
@@ -3384,7 +3400,7 @@ class FushiDatabase extends _$FushiDatabase
             await m.createTable(table);
           }
         }
-        await _ensureMusicIndexes();
+        await _createDeclaredIndexes();
       }
       if (from < 132) {
         // v131（作品图谱 L2，docs/specs/2026-10-24-cross-media-links.md §2）：
@@ -3471,7 +3487,7 @@ class FushiDatabase extends _$FushiDatabase
             await m.createTable(table);
           }
         }
-        await _ensureAiAgentIndexes();
+        await _createDeclaredIndexes();
       }
       if (from < 137) {
         // v137：字幕书与远端（流式）音频的绑定表。纯新增、无回填；幂等守卫，
@@ -3550,7 +3566,7 @@ class FushiDatabase extends _$FushiDatabase
             await m.addColumn(aiAgentSessions, aiAgentSessions.profileUid);
           }
           await _backfillAiAgentSessionProfiles();
-          await _ensureAiAgentSessionProfileIndex();
+          await _createDeclaredIndexes();
         }
       }
       if (from < 142) {
@@ -3592,7 +3608,7 @@ class FushiDatabase extends _$FushiDatabase
           await m.addColumn(aiAgentSessions, aiAgentSessions.originPeerId);
         }
         if (await _tableExists('ai_agent_sessions')) {
-          await _ensureAiAgentSessionOriginIndex();
+          await _createDeclaredIndexes();
         }
       }
       if (from < 145) {
@@ -3621,7 +3637,7 @@ class FushiDatabase extends _$FushiDatabase
           if (!await _columnExists('music_tracks', musicTracks.pathKey.name)) {
             await m.addColumn(musicTracks, musicTracks.pathKey);
           }
-          await _ensureMusicPathKeyIndex();
+          await _createDeclaredIndexes();
           await backfillMusicTrackPathKeys();
           await mergeDuplicateMusicTracks();
         }
@@ -3761,14 +3777,7 @@ class FushiDatabase extends _$FushiDatabase
               'manga_download_jobs',
             )).contains("'paused'")) {
           await m.alterTable(TableMigration(mangaDownloadJobs));
-          await customStatement(
-            'CREATE UNIQUE INDEX IF NOT EXISTS idx_manga_download_jobs_identity '
-            'ON manga_download_jobs (kind, book_key, chapter_key)',
-          );
-          await customStatement(
-            'CREATE INDEX IF NOT EXISTS idx_manga_download_jobs_status_created '
-            'ON manga_download_jobs (status, created_at)',
-          );
+          await _createDeclaredIndexes();
         }
       }
       if (from < 156) {
@@ -3922,9 +3931,9 @@ class FushiDatabase extends _$FushiDatabase
       }
       // v168：表结构不变，只加单媒体统计读路径的四条索引（HBK-AUDIT-042：统计侧栏
       // 只看一本书时，段 / 计数 / 视频 legacy 行 / 书表的等值条件没有可用索引，
-      // 扫本 Profile 全部段与整张计数表）。索引由下面的 _ensureStatIndexes 建——它在
-      // 阶梯末尾每次升 schema 都跑、按列存在性守卫、全幂等；升这一档就是为了让已在
-      // v167 的存量库也走一次 onUpgrade 补上。
+      // 扫本 Profile 全部段与整张计数表）。索引以 `@TableIndex` 声明在表类上，
+      // 存量库由阶梯收尾的 [_createDeclaredIndexes] 补上（F8；原先靠阶梯末尾的
+      // `_ensureStatIndexes`，升这一档是为了让已在 v167 的存量库走一次 onUpgrade）。
       if (from < 169) {
         // v169：video_collection_section_overrides——用户 / AI 钉死的「文件 → 合集
         // 分栏」（拍板台 iR6ccUys9H：短篇被文件名集号推进正片栏、指定第 0 季后分栏
@@ -4104,35 +4113,20 @@ class FushiDatabase extends _$FushiDatabase
       if (from < kBatch3SchemaVersion) {
         // v183（第 3 批，一级迁移）：段账本 + 每段一个事务，见
         // migrations/v183/runner.dart。只假设输入是 182 的形状，不写存在性守卫。快照已在
-        // onUpgrade 开头做完（prepareV183Upgrade）。
+        // onUpgrade 开头做完（prepareV183Upgrade）。本批新索引也是 `@TableIndex` 声明，
+        // `s01/ddl` 按生成的定义建（与下面的收尾同一来源）。
         await runV183Upgrade(db: this, migrator: m, host: hostContext);
       }
-      // 阶梯之后（列已齐）补统计分区索引：v105 后新装的库 onCreate 曾漏建
-      // （video-36i），每次升 schema 都幂等补一次。
-      await _ensureStatIndexes();
+      // 阶梯收尾（F8）：已声明索引按当前形状建齐、旧定义按声明重建。索引的唯一来源
+      // 是表类上的 `@TableIndex`，台阶不再各写各的 CREATE INDEX；从任何起点升上来的
+      // 库都在这一步与新装同一组索引，开库对账（[_reconcileSchemaShape]）只剩同版本
+      // 漂移库会动到索引。
+      await _createDeclaredIndexes(replaceDiffering: true);
     },
-    onCreate: (m) async {
+    // 新装库：表与索引只靠 createAll（索引一律以 `@TableIndex` 声明在表类上，F8，不再手串
+    // 任何 CREATE INDEX）；触发器不是 drift 能声明的实体，与升级路径共用同一份建法。
+    onCreate: (Migrator m) async {
       await m.createAll();
-      // 与 v81 步成对：uid 唯一索引不进 _ensureIndexes（会被早期迁移步在
-      // 列不存在时调用），fresh 库在此内联补上。
-      await customStatement(
-        'CREATE UNIQUE INDEX IF NOT EXISTS idx_epub_books_uid '
-        "ON epub_books (uid) WHERE uid != ''",
-      );
-      // 与 v82 步成对：书签索引换 book_uid 列，同理不进 _ensureIndexes。
-      await customStatement(
-        'CREATE INDEX IF NOT EXISTS idx_bookmarks_book_uid_created '
-        'ON bookmarks (book_uid, created_at DESC)',
-      );
-      await _ensureIndexes();
-      await _ensureProfileUidIndex();
-      await _ensureSrsIndexes();
-      await _ensureMusicIndexes();
-      await _ensureMusicPathKeyIndex();
-      await _ensureAiAgentIndexes();
-      await _ensureAiAgentSessionProfileIndex();
-      await _ensureAiAgentSessionOriginIndex();
-      await _ensureStatIndexes();
       // v183：受管文件触发器 + 全部 v183 段记为完成（新库没有存量可搬）。
       await completeV183OnCreate(this, m);
       // v183 H1：本地视频行插入即带 `(book_uid, 0)` 进度行。插入触发器只是写口便利，
@@ -4160,41 +4154,20 @@ class FushiDatabase extends _$FushiDatabase
         throw UnsupportedLegacySchemaException(dbVersion: before);
       }
 
-      // This one known same-version collision cannot reach onUpgrade.
-      // Keep it after downgrade refusal and before any generated query;
-      // do not rewrite user_version or replay unrelated migration steps.
-      await _ensureDictionaryExpandedLanguagesColumn(createMigrator());
+      // 形状对账（F8）：版本号与真实形状对不上的库（并行迁移史撞号，如 BUG-2335 的
+      // 同版本 v97 缺 dictionary_metadata.expanded_languages_json；BUG-2162 一类
+      // 版本号先被写高的漂移库）走不到 onUpgrade。每次开库按生成的 schema 补齐缺表 /
+      // 缺列 / 缺或走样的已声明索引，补了什么记日志；正常库只读两条元数据查询、零写入。
+      // 必须在降级拒绝之后、任何生成的查询之前。
+      await _reconcileSchemaShape(createMigrator());
 
       // 覆盖恢复曾按位置复制 profiles，把 uid / created_at / updated_at 写错了位
       // （推荐包导入后每次启动 `Invalid radix-10 number`）。必须在任何生成的
       // ProfileRow 读取之前把已写坏的行还原。
       await _repairProfilesColumnShift();
 
-      // A hard process exit cannot run HomePage.dispose, so a scrape run
-      // left in `running` would otherwise remain active forever. Reconcile
-      // it before any app query can observe the database or start a new
-      // batch. An actually running task cannot survive the process boundary
-      // that opened this handle, while terminal rows remain untouched.
-      if (_isMainProcess && await _tableExists('video_source_scrape_runs')) {
-        final int interruptedAt = DateTime.now().millisecondsSinceEpoch;
-        await (update(videoSourceScrapeRuns)..where(
-              ($VideoSourceScrapeRunsTable t) => t.status.equals('running'),
-            ))
-            .write(
-              VideoSourceScrapeRunsCompanion(
-                status: const Value<String>('interrupted'),
-                phase: const Value<String?>('interrupted'),
-                lastError: const Value<String?>(
-                  'Application ended before the scrape completed',
-                ),
-                updatedAt: Value<int>(interruptedAt),
-                finishedAt: Value<int?>(interruptedAt),
-              ),
-            );
-      }
-
       // 测试库替宿主绑定库里定义的根（见 [_bindsDefinedRootsOnOpen]）。放在最后：此时表已
-      // 迁到当前版本，来源表与下载根偏好可读。
+      // 迁到当前版本、形状已对账，来源表与下载根偏好可读。
       if (_bindsDefinedRootsOnOpen && _rootsBinding == null) {
         _rootsBinding = await bindDatabaseDefinedRoots(this);
       }
@@ -4285,7 +4258,7 @@ String generateEpubBookUid() =>
     'book_${DateTime.now().microsecondsSinceEpoch}_'
     '${_epubBookUidCounter++}';
 
-/// 测试开库（`FushiDatabase.forTesting*`）的上下文：缺省 [DatabaseHostContext.forTests]。
+/// 测试开库（[FushiDatabase.new] / `atFile` / `forTesting`）的上下文：缺省 [DatabaseHostContext.forTests]。
 ///
 /// 本 isolate 还没登记受管根时先登记一张空根表——与生产宿主「开库前 `registerRoots`」
 /// 同一套装配，测试库读写路径列不会因没登记而抛 [StateError]。空根表下本机路径存成外部
@@ -4297,34 +4270,4 @@ DatabaseHostContext _testOpenContext(DatabaseHostContext? hostContext) {
   // 本函数只被标了 @visibleForTesting 的测试构造器调用。
   // ignore: invalid_use_of_visible_for_testing_member
   return hostContext ?? DatabaseHostContext.forTests();
-}
-
-/// 交给别的 isolate 的本库连接：drift 后台连接的端口 + 本库的开库上下文（见
-/// [FushiDatabase.backgroundConnection]）。两者都可跨 isolate 发送。
-final class FushiDatabaseLink {
-  FushiDatabaseLink._(this.isolate, this.hostContext, this.storageRoots);
-
-  /// drift 后台连接的端口。
-  final DriftIsolate isolate;
-
-  /// 原库的开库上下文（对端开库时原样带上）。
-  final DatabaseHostContext hostContext;
-
-  /// 原 isolate 登记的受管根表（没登记时 null）。
-  final StorageRootTable? storageRoots;
-
-  /// 在当前 isolate 接上同一个库（见 [FushiDatabase.shared]）。带着受管根表时先登记进本
-  /// isolate 的 `rootRegistry`，开库后绑定库里定义的根（来源根、下载根偏好）——与开库
-  /// 进程同一套装配，本 isolate 里读写路径列不会因没登记而抛 [StateError]。绑定随这条
-  /// 连接关闭解除。
-  Future<FushiDatabase> connect() async {
-    final StorageRootTable? roots = storageRoots;
-    if (roots != null) rootRegistry.registerRoots(roots);
-    final FushiDatabase db = FushiDatabase.shared(
-      await isolate.connect(),
-      hostContext: hostContext,
-    );
-    if (roots != null) db._rootsBinding = await bindDatabaseDefinedRoots(db);
-    return db;
-  }
 }

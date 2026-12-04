@@ -27,6 +27,8 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 
 import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
     show videoFileSpecsByLocalPath;
@@ -103,9 +105,7 @@ int? _median(List<int> values) {
   return sorted[sorted.length ~/ 2];
 }
 
-String _slot(int season, int episode) =>
-    'S${season.toString().padLeft(2, '0')}'
-    'E${episode.toString().padLeft(2, '0')}';
+String _slot(int season, int episode) => videoEpisodeToken(season, episode);
 
 /// 让宿主把 [paths] 的规格探出来并落进 `video_file_specs`（app：
 /// `VideoSpecsService.resolve`，ffprobe 并发有闸门）。探不出的不抛。

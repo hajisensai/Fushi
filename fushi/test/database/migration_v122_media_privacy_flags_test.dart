@@ -43,7 +43,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await migrated.setMediaPrivate(TagHostKind.epub, 'book-a', true, at: 10);
     await migrated.close();
 
@@ -149,10 +148,14 @@ void main() {
         mergePrivacyClocks(
           (privateAt: 1, clearedAt: 9),
           (privateAt: 5, clearedAt: null),
+          nowMs: 1000,
         ),
         (privateAt: 5, clearedAt: 9),
       );
-      expect(isPrivateByClock((privateAt: null, clearedAt: null)), isFalse);
+      expect(
+        isPrivateByClock((privateAt: null, clearedAt: null), nowMs: 0),
+        isFalse,
+      );
     });
   });
 }

@@ -29,6 +29,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/privacy/media_lock.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 系统安全存储的最小接口（测试注入内存实现）。只放本机状态（输错冷却）。
 abstract interface class MediaLockSecretStore {
@@ -351,9 +352,7 @@ abstract interface class DeviceOwnerAuth {
 final class ChannelDeviceOwnerAuth implements DeviceOwnerAuth {
   const ChannelDeviceOwnerAuth();
 
-  static const MethodChannel _channel = MethodChannel(
-    'app.fushi.reader/device_owner_auth',
-  );
+  static const MethodChannel _channel = FushiChannels.deviceOwnerAuth;
 
   /// 通道缺失 = 本平台没接；通道报错（取不到 KeyguardManager / LAContext 之类）=
   /// 此刻用不了，两种都按「不可用」处理，由调用方改走口令。

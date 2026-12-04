@@ -7,16 +7,16 @@ import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart'
     show InterconnectSyncBackend;
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/interconnect_p2p.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:meta/meta.dart';
 
 /// app 侧 P2P 隧道运行时的装配点（docs/specs/2026-09-28-interconnect-remote-reach.md §5）。
 ///
 /// 一个进程一个 iroh 端点：host 控制器用它接受入站隧道，client 选路用它开本地
 /// 转发口。原生库（fushi_p2p）是硬依赖：端点第一次启动时加载，加载不了抛
-/// `FushiP2pUnavailableError`（带库名与试过的路径），不存在「P2P 不可用」这种运行状态。
+/// `NativeLibraryUnavailableError`（带库名与试过的路径），不存在「P2P 不可用」这种运行状态。
 InterconnectP2pRuntime? _runtime;
 
 /// 已建的运行时（没建过 → null，不触发创建）。
@@ -61,7 +61,7 @@ void bindInterconnectP2pClient(InterconnectP2pRuntime runtime) {
     })?
     p2p = parseInterconnectP2pUrl(candidate.url);
     if (p2p == null) return null;
-    // 原生库加载不了（`FushiP2pUnavailableError`）从这里原样抛给选路的调用方：
+    // 原生库加载不了（`NativeLibraryUnavailableError`）从这里原样抛给选路的调用方：
     // 硬依赖缺失不是「这条候选不通」。
     final InterconnectP2pNode? node = await runtime.ensure();
     if (node == null) return null;

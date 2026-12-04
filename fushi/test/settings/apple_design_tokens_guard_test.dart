@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/src/**
 // Apple（Cupertino，iOS 27 / macOS 27）设计系统的令牌守卫：与 M3E 令牌守卫
 // （m3e_design_system_static_test.dart）对称。M3E 守卫跳过 Apple 专属文件，本
 // 守卫只扫它们（判据共用 test/helpers/apple_design_sources.dart），审四件事：

@@ -118,6 +118,8 @@ List<TorrentSnapshot> parseQbTorrentInfos(String body) {
       if (e is! Map) continue;
       final dynamic hash = e['hash'];
       if (hash is! String || hash.isEmpty) continue;
+      final String state = e['state'] is String ? e['state'] as String : '';
+      final TorrentStateWord word = torrentStateFromWord(state);
       out.add(
         TorrentSnapshot(
           hash: hash,
@@ -125,7 +127,9 @@ List<TorrentSnapshot> parseQbTorrentInfos(String body) {
           progress: e['progress'] is num
               ? (e['progress'] as num).toDouble()
               : 0,
-          state: e['state'] is String ? e['state'] as String : '',
+          phase: word.phase,
+          downloadDone: word.downloadDone,
+          rawState: state,
           savePath: e['save_path'] is String ? e['save_path'] as String : '',
           contentPath: e['content_path'] is String
               ? e['content_path'] as String
@@ -565,16 +569,25 @@ class QBittorrentClient {
         (isQbActionSuccess(res.statusCode) || res.statusCode == 409);
   }
 
-  /// 列种子：`GET /api/v2/torrents/info`，[category] 非空时只列该分类。
+  /// 列种子：`GET /api/v2/torrents/info`，[category] 非空时只列该分类，
+  /// [hashes] 非 null 时走 qB 的 `hashes=a|b` 过滤（空集合直接回空，不发请求）。
   ///
   /// 列不出来（连不上 / 认证失败 / 非 200）抛 [TorrentBackendUnreachable]，原因取
   /// [lastFailure]（见 [TorrentBackend.listTorrents] 的契约）。
-  Future<List<TorrentSnapshot>> fetchTorrents({String? category}) async {
+  Future<List<TorrentSnapshot>> fetchTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async {
     const String path = '/api/v2/torrents/info';
+    if (hashes != null && hashes.isEmpty) return const <TorrentSnapshot>[];
+    final Map<String, String> query = <String, String>{
+      if (category != null) 'category': category,
+      if (hashes != null) 'hashes': (hashes.toList()..sort()).join('|'),
+    };
     final http.Response? res = await _request(
       'GET',
       path,
-      query: category == null ? null : <String, String>{'category': category},
+      query: query.isEmpty ? null : query,
     );
     if (res == null) {
       throw TorrentBackendUnreachable(

@@ -410,15 +410,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     );
     _delayMs = playbackRow?.delayMs ?? 0;
     _secondaryDelayMs = playbackRow?.secondaryDelayMs;
-    _playbackSpeed = await _readPersistedSpeed();
-    _playbackVolume = await _readPersistedVolume();
-    _subtitleStyle = VideoSubtitleStyle.decode(appModel.videoSubtitleStyle);
-    _asbConfig = VideoAsbplayerConfig.decode(appModel.videoAsbplayerConfig);
-    _controlLayoutNotifier.value = appModel.videoControlLayout;
-    _immersiveControlLayoutJson.value =
-        appModel.videoImmersiveControlLayoutJson;
-    _customActionBindingsNotifier.value = appModel.videoCustomActionBindings;
-    _videoFitMode = appModel.videoFitMode;
+    await _restorePagePlaybackPreferences();
     // 浏览器共享的站点设置（广告拦截 / 网页深色 / 网站设置）：与 app 内浏览器同一个服务、同一份
     // 偏好，见 `web_video_browser_settings.dart`。与浏览器标签页同法：建 WebView 前先等缓存
     // 引擎进内存（本地反序列化，不等网络），否则首页子资源请求与 documentStart 取的
@@ -1233,9 +1225,7 @@ extension _VideoWebSource on _VideoFushiPageState {
               title: meta.displayTitleFor(e.id),
               displayTitle: e.title.isEmpty ? null : e.title,
               // 剧集面板按标题解析季 / 集号（collectionGroupKeyForFilename）：给它标准形状。
-              path:
-                  'S${e.seasonSeq.toString().padLeft(2, '0')}'
-                  'E${e.seq.toString().padLeft(2, '0')}',
+              path: videoEpisodeToken(e.seasonSeq, e.seq),
               coverUrl: e.stillUrl.isEmpty ? null : e.stillUrl,
               coverCacheKey: e.stillUrl.isEmpty ? null : 'netflix:${e.id}',
             ),
@@ -1723,10 +1713,11 @@ extension _VideoWebSource on _VideoFushiPageState {
     final VideoBookRow? row = await appModel.database.getVideoBookByBookUid(
       bookUid,
     );
-    final String? source = localSubtitleFileOf(row?.subtitleSource);
-    if (source == null ||
-        !isExternalSubtitleFilePathForMenu(source) ||
-        !await File(source).exists()) {
+    final String source;
+    if (localSubtitleFileOf(row?.subtitleSource) case final String path
+        when await File(path).exists()) {
+      source = path;
+    } else {
       return;
     }
     final List<AudioCue> cues = await _loadExternalSubtitleCues(
@@ -1792,7 +1783,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     final ShortcutAction? action = resolveDictionaryPopupInputToken(
       registry: appModel.shortcutRegistry,
       token: token,
-      scope: ShortcutScope.video,
+      surface: ShortcutSurface.video,
     );
     if (action == null) return;
     // 网页档里 Esc 归站点自己（关站内弹窗 / 菜单），不当成「退一级」。

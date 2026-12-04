@@ -46,7 +46,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await migrated.setMediaNsfw(TagHostKind.epub, 'book-a', true, at: 10);
     await migrated.close();
 

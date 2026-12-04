@@ -18,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/aggregate_peer_snapshot_cache.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart'
     show aggregateSnapshotDeviceOf;
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
@@ -175,12 +176,7 @@ class _Device {
       audioDatabaseRoot: work,
       tempDir: work,
       deviceId: id,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
       onProgress: events.add,
       remoteManifestMirror: DirectoryAggregatePeerSnapshotCache(
         () async => Directory('${work.path}/mirror_$id'),
@@ -203,7 +199,7 @@ class _Device {
   Future<void> pinDeviceId() => db.setPref('sync_device_id', id);
 
   Future<BookChangeState> state() =>
-      BookChangeState.load(db, progressBaselineDimensionOf(backend));
+      BookChangeState.load(db, kFileBoxProgressDimension);
 }
 
 void main() {
@@ -401,7 +397,7 @@ void main() {
           DateTime.now().millisecondsSinceEpoch -
           kBookChangeFullSweepInterval.inMilliseconds -
           1;
-      await s.save(a.db, progressBaselineDimensionOf(a.backend));
+      await s.save(a.db, kFileBoxProgressDimension);
 
       final r = await a.run();
       expect(r.listings, 3);
@@ -434,6 +430,14 @@ void main() {
       final ra = await a.run();
       expect(ra.listings, 3);
       expect(ra.report.bookChangeMode, contains('own manifest'));
+      // 本机那份读不出同样如实记一条（该维度本轮 partial），不当自愈信号静默吞掉。
+      expect(
+        ra.report.errors.where(
+          (String e) =>
+              e.contains('own book manifest') && e.contains('books-devA.json'),
+        ),
+        isNotEmpty,
+      );
       final Object? republished = await store.getJsonAsset(
         '$kSyncBookManifestNamespace/${bookManifestNameFor('devA')}',
       );

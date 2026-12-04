@@ -2,10 +2,12 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show downloadVideoCoverToPath, videoCoverFileName;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show youtubeThumbnailUrl, youtubeVideoIdOrNull;
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:path/path.dart' as p;
 
 /// 互联「流媒体书」元数据同步（拍板台 Z2OhxAjKVv：Mac 与 Android 的 YouTube
@@ -75,6 +77,7 @@ class RemoteStreamVideoEntry {
   };
 
   /// 形状不对返回 null（旧 / 坏数据不让整份清单解析失败）。
+  @remoteJsonParser
   static RemoteStreamVideoEntry? tryParse(Object? raw) {
     if (raw is! Map) return null;
     final Object? url = raw['url'];
@@ -154,23 +157,30 @@ enum StreamVideoPushResult {
   vetoed,
 }
 
-/// 一本同步来的流媒体书的建行内容（host 收注册 / client 收清单共用）。
+/// 一本同步来的流媒体书的入库请求（host 收注册 / client 收清单共用）：身份就是对端
+/// 的 uid，已在库原样复用。
 ///
 /// 标题为空时退回 uid；`importedAt` 缺失取 [nowMs]。`localAddedAt` 不填，由
 /// `upsertVideoBook` 记成本机此刻（本机开始拥有的时刻，删除墓碑仲裁依据它）。
-VideoBooksCompanion streamVideoRowCompanion({
+RemoteVideoReferenceAdmission streamVideoAdmission({
   required String bookUid,
   required String title,
   required String url,
   required String? streamSpecJson,
   required int? importedAt,
   required int nowMs,
-}) => VideoBooksCompanion(
-  bookUid: Value<String>(bookUid),
-  title: Value<String>(title.isEmpty ? bookUid : title),
-  videoPath: Value<StoredPath?>(rootRegistry.toStored(url)),
-  streamSpecJson: Value<String?>(streamSpecJson),
-  importedAt: Value<int?>(importedAt ?? nowMs),
+}) => RemoteVideoReferenceAdmission(
+  path: url,
+  identity: VideoUidIdentity(bookUid),
+  prepare: videoRowDraft(
+    VideoRowDraft(
+      title: title.isEmpty ? bookUid : title,
+      fields: VideoBooksCompanion(
+        streamSpecJson: Value<String?>(streamSpecJson),
+        importedAt: Value<int?>(importedAt ?? nowMs),
+      ),
+    ),
+  ),
 );
 
 /// 给同步来的 YouTube 流媒体书补一张缩略图封面（尽力而为，失败返回 null）。

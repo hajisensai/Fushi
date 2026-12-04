@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'package:fushi/src/media/media_source.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/media/media_source.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
@@ -46,6 +46,7 @@ import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/real_until.dart';
 
 /// 暴露内存库的测试 [AppModel]：漫画页 post-frame 的 `_loadBook` 无需真实后端即可
 /// 查询。弹窗布局 getter 照 base_source_page 系测试惯例覆写（热槽 seed 会读）。
@@ -150,7 +151,8 @@ class _AutoOcrAppModel extends _MangaTestAppModel {
   String get mangaOcrEnginePreference => engine;
 }
 
-/// 系统 OCR / Lens 两个整卷 runner 的 fake：记下每次整卷请求，事件由测试推。
+/// 系统 OCR / Lens 的「识别一页」fake：整卷编排是真的 `MangaOcrVolume`，这里记下
+/// 每次逐页识别请求（页名），结果由测试逐页给（[completeNext] / [failNext]）。
 class _FakeVolumeRunner
     implements SystemOcrMangaRunner, GoogleLensMangaOcrRunner {
   @override
@@ -160,29 +162,44 @@ class _FakeVolumeRunner
     required String language,
   }) => throw UnimplementedError();
 
-  final List<(String, int)> requests = <(String, int)>[];
-  final StreamController<MangaOcrVolumeEvent> events =
-      StreamController<MangaOcrVolumeEvent>.broadcast();
-
-  @override
-  Stream<MangaOcrVolumeEvent> ocrFolder({
-    required String imageDirPath,
-    String? volumeTitle,
-    int startPage = 0,
-    bool onlyMissing = true,
-    required String language,
-    MangaOcrPageFocus? focus,
-  }) {
-    requests.add((imageDirPath, startPage));
-    return events.stream;
-  }
+  /// 逐页识别请求的页名（按发出顺序）。
+  final List<String> requests = <String>[];
+  final List<Completer<MokuroImage>> _pending = <Completer<MokuroImage>>[];
 
   @override
   Future<MokuroImage> recognizePageBytes(
     Uint8List bytes, {
     required String relativeUrl,
     required String language,
-  }) => throw UnimplementedError();
+  }) {
+    requests.add(relativeUrl);
+    final Completer<MokuroImage> pending = Completer<MokuroImage>();
+    _pending.add(pending);
+    return pending.future;
+  }
+
+  /// 最早一个还没结果的请求识别成一页空页。
+  void completeNext() {
+    final Completer<MokuroImage> pending = _pending.removeAt(0);
+    pending.complete(
+      MokuroImage(
+        url: requests[requests.length - _pending.length - 1],
+        size: const MokuroSize(10, 10),
+        blocks: const <MokuroBlock>[],
+      ),
+    );
+  }
+
+  /// 最早一个还没结果的请求以 [error] 失败。
+  void failNext(Object error) => _pending.removeAt(0).completeError(error);
+
+  /// 收尾：还挂着的请求一律失败，让整卷循环退出。
+  void close() {
+    for (final Completer<MokuroImage> pending in _pending) {
+      pending.completeError(StateError('closed'));
+    }
+    _pending.clear();
+  }
 
   @override
   Future<bool> isAvailable() async => true;
@@ -190,9 +207,6 @@ class _FakeVolumeRunner
   @override
   Future<SystemOcrModelStatus> modelStatus({required String language}) async =>
       SystemOcrModelStatus.ready;
-
-  @override
-  Future<void> clearCache(String imageDirPath) async {}
 }
 
 /// 系统 OCR 引导弹窗的平台口：Play 服务没装（BUG-4705）。
@@ -258,6 +272,20 @@ class _FakeMangaOcrService implements MangaOcrService {
     return const Stream<MangaOcrVolumeEvent>.empty();
   }
 }
+
+/// 在 `tester.runAsync` 区里等阅读器内容区就绪（书行 + manga.json 的 IO / isolate /
+/// DB 加载链跑完、`manga_content_ready` 标记上屏）。只看这个状态，不按轮数封顶。
+Future<void> _untilContentReady(WidgetTester tester) => untilRealAsync(
+  () async {
+    await tester.pump();
+    return find
+        .byKey(const ValueKey<String>('manga_content_ready'))
+        .evaluate()
+        .isNotEmpty;
+  },
+  what: 'manga_content_ready shown (book row + manga.json loaded)',
+  interval: const Duration(milliseconds: 50),
+);
 
 Widget _harness(
   AppModel appModel,
@@ -436,16 +464,7 @@ void main() {
 
       await tester.pumpWidget(_harness(appModel, _item(bookKey), bookKey));
       // post-frame 触发 _loadBook；轮询等待加载链（IO + isolate + DB）完成。
-      for (int i = 0; i < 50; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-        if (find
-            .byKey(const ValueKey<String>('manga_content_ready'))
-            .evaluate()
-            .isNotEmpty) {
-          break;
-        }
-      }
+      await _untilContentReady(tester);
     });
     await tester.pump();
 
@@ -518,7 +537,8 @@ void main() {
           ),
         );
         final String uid = (await db.resolveEpubBookUid(bookKey))!;
-        final ReaderPositionRepository positions = ReaderPositionRepository(db);
+        // 书级视图（单章作品 = 那一章状态的投影）经进度仓读。
+        final ReaderProgressStore positions = ReaderProgressStore(db);
         await MangaProgressStore(db).save(
           bookUid: uid,
           chapterKey: kLocalVolumeChapterKey,
@@ -539,16 +559,7 @@ void main() {
             ),
           ),
         );
-        for (int attempt = 0; attempt < 50; attempt++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          await tester.pump();
-          if (find
-              .byKey(const ValueKey<String>('manga_content_ready'))
-              .evaluate()
-              .isNotEmpty) {
-            break;
-          }
-        }
+        await _untilContentReady(tester);
         // 底部滑块胶囊的读数：当前页 2 / 总页数 2（来源回看直接打开第 2 页）。
         expect(
           tester
@@ -631,16 +642,7 @@ void main() {
           ],
         ),
       );
-      for (int i = 0; i < 50; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-        if (find
-            .byKey(const ValueKey<String>('manga_content_ready'))
-            .evaluate()
-            .isNotEmpty) {
-          break;
-        }
-      }
+      await _untilContentReady(tester);
     });
     await tester.pump();
 
@@ -782,16 +784,7 @@ void main() {
           ],
         ),
       );
-      for (int i = 0; i < 50; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-        if (find
-            .byKey(const ValueKey<String>('manga_content_ready'))
-            .evaluate()
-            .isNotEmpty) {
-          break;
-        }
-      }
+      await _untilContentReady(tester);
     });
     await tester.pump();
     expect(ocrService.folderRequests, 0, reason: '已识别的卷不自动重排');
@@ -840,7 +833,7 @@ void main() {
       engine: 'system_ocr',
     );
     final _FakeVolumeRunner runner = _FakeVolumeRunner();
-    addTearDown(runner.events.close);
+    addTearDown(runner.close);
     final MangaOcrJobRegistry registry = MangaOcrJobRegistry();
 
     final Directory bookDir = Directory.systemTemp.createTempSync(
@@ -885,13 +878,15 @@ void main() {
           ),
         ),
       );
-      for (int i = 0; i < 60 && runner.requests.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-      }
-      runner.events.add(
-        const MangaOcrVolumeEvent.page(pagesDone: 1, pagesTotal: 2),
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          return runner.requests.isNotEmpty;
+        },
+        what: 'runner.requests.isNotEmpty',
+        interval: const Duration(milliseconds: 50),
       );
+      runner.completeNext();
       for (int i = 0; i < 10; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
         await tester.pump();
@@ -899,9 +894,12 @@ void main() {
     });
     await tester.pump();
 
-    expect(runner.requests, hasLength(1), reason: '进入阅读器必须自动排且只排一次整卷任务');
-    expect(p.equals(runner.requests.single.$1, bookDir.path), isTrue);
-    expect(runner.requests.single.$2, 0, reason: '从当前页（首页）开始识别');
+    expect(
+      runner.requests.where((String page) => page == 'images/p001.jpg'),
+      hasLength(1),
+      reason: '进入阅读器必须自动排且只排一次整卷任务',
+    );
+    expect(runner.requests.first, 'images/p001.jpg', reason: '从当前页（首页）开始识别');
     expect(registry.running(bookKey), isNotNull);
     expect(find.text('OCR 1/2'), findsOneWidget, reason: '右上角浮标显示整卷进度');
     // 浮标不挂在顶栏里：悬浮顶栏收起 / 隐藏界面时进度仍看得见。
@@ -921,7 +919,7 @@ void main() {
     // 事件流让它收尾（真 runner 会继续出事件或结束）。
     await tester.runAsync(() async {
       final Future<void> cancelling = registry.cancel(bookKey);
-      await runner.events.close();
+      runner.close();
       await cancelling;
     });
   });
@@ -940,7 +938,7 @@ void main() {
       engine: 'system_ocr',
     );
     final _FakeVolumeRunner runner = _FakeVolumeRunner();
-    addTearDown(runner.events.close);
+    addTearDown(runner.close);
     final MangaOcrJobRegistry registry = MangaOcrJobRegistry();
     final _NoPlayServicesSetup setup = _NoPlayServicesSetup();
 
@@ -986,11 +984,15 @@ void main() {
           systemOcrSetup: setup,
         ),
       );
-      for (int i = 0; i < 60 && runner.requests.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-      }
-      runner.events.addError(
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          return runner.requests.isNotEmpty;
+        },
+        what: 'runner.requests.isNotEmpty',
+        interval: const Duration(milliseconds: 50),
+      );
+      runner.failNext(
         const SystemOcrUnavailableException(kSystemOcrModelUnavailableReason),
       );
       for (int i = 0; i < 20; i++) {
@@ -1026,7 +1028,7 @@ void main() {
     await db.prefsCore.load();
     addTearDown(db.close);
     final _FakeVolumeRunner runner = _FakeVolumeRunner();
-    addTearDown(runner.events.close);
+    addTearDown(runner.close);
     final MangaOcrJobRegistry registry = MangaOcrJobRegistry();
     int gateCalls = 0;
 
@@ -1155,16 +1157,7 @@ void main() {
     Future<void> pumpReady(AppModel appModel) async {
       await tester.runAsync(() async {
         await tester.pumpWidget(_harness(appModel, _item(bookKey), bookKey));
-        for (int i = 0; i < 50; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          await tester.pump();
-          if (find
-              .byKey(const ValueKey<String>('manga_content_ready'))
-              .evaluate()
-              .isNotEmpty) {
-            break;
-          }
-        }
+        await _untilContentReady(tester);
       });
       await tester.pump();
       expect(
@@ -1313,16 +1306,7 @@ void main() {
           ],
         ),
       );
-      for (int i = 0; i < 50; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-        if (find
-            .byKey(const ValueKey<String>('manga_content_ready'))
-            .evaluate()
-            .isNotEmpty) {
-          break;
-        }
-      }
+      await _untilContentReady(tester);
       await Future<void>.delayed(const Duration(milliseconds: 50));
       await tester.pump();
     });
@@ -1422,16 +1406,7 @@ void main() {
           ],
         ),
       );
-      for (int i = 0; i < 50; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-        if (find
-            .byKey(const ValueKey<String>('manga_content_ready'))
-            .evaluate()
-            .isNotEmpty) {
-          break;
-        }
-      }
+      await _untilContentReady(tester);
       await Future<void>.delayed(const Duration(milliseconds: 50));
       await tester.pump();
     });
@@ -1532,16 +1507,7 @@ void main() {
           ],
         ),
       );
-      for (int i = 0; i < 50; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-        if (find
-            .byKey(const ValueKey<String>('manga_content_ready'))
-            .evaluate()
-            .isNotEmpty) {
-          break;
-        }
-      }
+      await _untilContentReady(tester);
       await Future<void>.delayed(const Duration(milliseconds: 50));
       await tester.pump();
     });

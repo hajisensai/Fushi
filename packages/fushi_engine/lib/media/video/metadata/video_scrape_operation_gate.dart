@@ -26,6 +26,12 @@ abstract final class VideoScrapeOperationGate {
   /// `EnrichmentOutcome.blocked` 的作业）据此重新认领，不靠定时重试。
   static Stream<void> get maintenanceEnded => _maintenanceEnded.stream;
 
+  /// maintenance 结束（门重新放行普通动作）时完成；此刻没有 maintenance 就立即完成。
+  /// 与 [maintenanceEnded] 是同一个信号的 Future 形态（给只等一次的调用方用）。
+  static Future<void> whenMaintenanceIdle() => _maintenanceActive
+      ? _maintenanceEnded.stream.first
+      : Future<void>.value();
+
   static VideoScrapeOperationLease? tryEnterOperation() {
     if (_maintenanceActive) return null;
     _activeOperations++;

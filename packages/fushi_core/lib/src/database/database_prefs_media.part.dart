@@ -35,7 +35,6 @@ mixin _FushiDbPrefsMedia
   /// 连接）不建缓存，登记只是往事务帧里追加一条记录。
   PrefsCore get prefsCore => _prefsCore ??= PrefsCore(
     _DatabasePrefsBacking(this),
-    versionKey: FushiDatabase.prefsVersionKey,
     liveValue: _livePathPref,
   );
 
@@ -108,7 +107,12 @@ mixin _FushiDbPrefsMedia
   ///
   /// 序号在事务体里取而不是在调用时取：有事务开着时，后发起的事务内写会先于早发起、还在
   /// 等锁的事务外写执行，缓存必须跟库里的执行顺序走。
+  ///
+  /// `@nonVirtual`：action 只由这里（转交 drift）跑，库外子类不能覆写本方法截留 action——
+  /// 进度仓把私有落库闭包交给它（BUG-5655 复审），进度仓那边另有「action 只能跑一次、
+  /// 事务返回后作废」的运行期兜底。
   @override
+  @nonVirtual
   Future<T> transaction<T>(
     Future<T> Function() action, {
     bool requireNew = false,
@@ -315,6 +319,7 @@ mixin _FushiDbPrefsMedia
   /// 低层读口只给不读路径类键的代码、根定义的读取（`readDatabaseDefinedRoots`）与搬运整表的
   /// 同步 / 备份（逻辑路径正是要搬的形态）。写入口（[setPref] 系）两种形态都收：本机路径
   /// 换成逻辑路径，已是逻辑路径的原样——所以把这里读到的值原样写回是无损的。
+  @rawPrefAccess
   Future<String?> getPref(String key) async {
     final q = select(preferences)..where((t) => t.key.equals(key));
     final row = await q.getSingleOrNull();
@@ -329,6 +334,7 @@ mixin _FushiDbPrefsMedia
   /// 这里重读 [key] 那一行、与上次读到的值比较，没变就不发（别的偏好写入不惊动订阅方）。
   /// 订阅时先读一次当基线；基线还没读完时到来的写入照发（宁可多刷一次）。读失败
   /// （库已关闭等）作为错误事件交给订阅方。
+  @rawPrefAccess
   Stream<void> watchPrefChanged(String key) {
     late final StreamController<void> controller;
     StreamSubscription<String?>? updatesSub;
@@ -451,7 +457,8 @@ mixin _FushiDbPrefsMedia
   ///
   /// 「每本一个键」的偏好族（有声书健康度覆盖等）在列表页要为每本各查一次
   /// [getPref]，库越大 N+1 越重；这里一条 `LIKE 'prefix%'` 取完。[prefix] 里的
-  /// `%` / `_` 按字面转义，不当通配符。
+  /// `%` / `_` 按字面转义，不当通配符。空串 = 整表。
+  @rawPrefPrefixAccess
   Future<Map<String, String>> getPrefsByPrefix(String prefix) async {
     return <String, String>{
       for (final PreferenceRow row in await getPrefRowsByPrefix(prefix))
@@ -461,6 +468,7 @@ mixin _FushiDbPrefsMedia
 
   /// [getPrefsByPrefix] 的整行版（带 LWW 时间戳）。只返回键**区分大小写**地以
   /// [prefix] 开头的行（SQLite 的 `LIKE` 对 ASCII 不分大小写，这里再精确筛一遍）。
+  @rawPrefPrefixAccess
   Future<List<PreferenceRow>> getPrefRowsByPrefix(String prefix) async {
     final String escaped = prefix
         .replaceAll(r'\', r'\\')
@@ -576,6 +584,7 @@ mixin _FushiDbPrefsMedia
   /// This is the DB-level primitive for migrations that start from a cached
   /// preference snapshot. An unconditional [setPref] would let an old process
   /// overwrite a newer cross-process choice after its snapshot went stale.
+  @rawPrefAccess
   Future<bool> compareAndSetPref(
     String key, {
     required String expectedValue,
@@ -620,6 +629,7 @@ mixin _FushiDbPrefsMedia
   /// looking at anything, and the existence check is the primary-key conflict
   /// itself. The prefs-version bump rides the same transaction only when a row
   /// actually landed, so other processes reload exactly when something changed.
+  @rawPrefAccess
   Future<bool> insertPrefIfAbsent(String key, String rawValue) async {
     final String value = _storedPathPref(key, rawValue);
     return transaction(() async {
@@ -684,6 +694,11 @@ mixin _FushiDbPrefsMedia
   ///  - **Absent row always adopts** (`NOT EXISTS` beats any comparison), so a
   ///    book this device has never renamed still picks up the peer's name even
   ///    when the peer sends stamp 0.
+  ///  - **Poisoned stamps never pin a row** ([syncStampNewer], BUG-3367): a
+  ///    stamp beyond `now + kSyncFutureStampToleranceMs` compares as 0 on both
+  ///    sides, and the landed stamp is capped ([capFutureSyncStamp]), so a peer
+  ///    whose clock ran fast can neither block later real edits nor spread its
+  ///    future stamp here. [nowMs] defaults to the wall clock (tests pin it).
   ///
   /// Bumps the cross-process prefs version when it writes a key whose class
   /// asks for it, so a popup / second process re-reads instead of serving a
@@ -693,22 +708,28 @@ mixin _FushiDbPrefsMedia
   /// `loadLocalPortableSettings`); path-shaped keys go through the same write
   /// boundary as [setPref] ([_storedPathPref]) so a peer's absolute path never
   /// lands in a logical-path key unconverted.
+  @rawPrefAccess
   Future<bool> setPrefIfNewer(
     String key,
     String rawValue, {
     required int updatedAt,
+    int? nowMs,
   }) async {
     final String value = _storedPathPref(key, rawValue);
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() async {
       final PreferenceRow? existing = await (select(
         preferences,
       )..where((t) => t.key.equals(key))).getSingleOrNull();
-      if (existing != null && existing.updatedAt >= updatedAt) return false;
+      if (existing != null &&
+          !syncStampNewer(updatedAt, existing.updatedAt, nowMs: now)) {
+        return false;
+      }
       await into(preferences).insertOnConflictUpdate(
         PreferencesCompanion.insert(
           key: key,
           value: value,
-          updatedAt: Value<int>(updatedAt),
+          updatedAt: Value<int>(capFutureSyncStamp(updatedAt, nowMs: now)),
         ),
       );
       if (_signalsOtherProcesses(<String>[key])) await _bumpPrefsVersion();
@@ -720,6 +741,7 @@ mixin _FushiDbPrefsMedia
   /// The LWW stamp of one preference row (BUG-1502); null when the row is
   /// absent. 0 means "written before v84 / by a device that had no clock" —
   /// see [Preferences.updatedAt].
+  @rawPrefAccess
   Future<int?> getPrefUpdatedAt(String key) async {
     final PreferenceRow? row = await (select(
       preferences,
@@ -727,6 +749,7 @@ mixin _FushiDbPrefsMedia
     return row?.updatedAt;
   }
 
+  @rawPrefAccess
   Future<T> getPrefTyped<T>(String key, T defaultValue) async {
     final raw = await getPref(key);
     if (raw == null) return defaultValue;
@@ -746,6 +769,7 @@ mixin _FushiDbPrefsMedia
       });
 
   /// 全部偏好行的库内原值（形态见 [getPref]）。
+  @rawPrefAccess
   Future<Map<String, String>> getAllPrefs() async {
     final rows = await select(preferences).get();
     return Map.fromEntries(rows.map((r) => MapEntry(r.key, r.value)));
@@ -754,6 +778,7 @@ mixin _FushiDbPrefsMedia
   /// Every preference row WITH its LWW stamp (BUG-1502) — the [getAllPrefs]
   /// sibling for callers that must ship the stamp across the wire (interconnect
   /// host book manifest) rather than just display the value.
+  @rawPrefAccess
   Future<List<PreferenceRow>> getAllPrefRows() => select(preferences).get();
 
   // ── media open history（v78：取代 media_items）─────────────────────
@@ -1078,6 +1103,14 @@ final class _DatabasePrefsBacking implements PrefsBacking {
 
   @override
   Future<String?> readPref(String key) => _db.getPref(key);
+
+  /// 写入口在每个偏好写事务里推进的那一行（[FushiDatabase.prefsVersionKey]）。
+  @override
+  String get versionKey => FushiDatabase.prefsVersionKey;
+
+  @override
+  Future<String?> readVersionRow() =>
+      _db.getPref(FushiDatabase.prefsVersionKey);
 
   @override
   Future<void> writePrefs(

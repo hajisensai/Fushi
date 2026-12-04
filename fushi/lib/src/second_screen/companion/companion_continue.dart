@@ -2,9 +2,9 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
-import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/media_item.dart';
@@ -84,7 +84,7 @@ Future<List<CompanionContinueCandidate>> collectCompanionContinueCandidates(
 /// `onSourceExit`), several awaits after the top context already went back to
 /// "none" and the summary was collected, so the summary showed the progress
 /// from before the reading session. Collections are triggered by the
-/// database's own change stream (`watchDashboardDataChanges`), so the data
+/// database's own change stream (`watchHomeDataChanges`), so the data
 /// they read must come from the same place.
 Future<List<CompanionContinueCandidate>> _bookCandidates(
   AppModel appModel,
@@ -152,7 +152,7 @@ Future<List<CompanionContinueCandidate>> _videoCandidates(
 ) async {
   final MediaVisibility lockVisibility = await MediaVisibility.load(db);
   final List<VideoBookRow> videos = <VideoBookRow>[
-    for (final VideoBookRow v in await VideoBookRepository(db).listForShelf())
+    for (final VideoBookRow v in await VideoLibraryProjection.of(db).rows())
       if (!lockVisibility.hidesVideo(v.bookUid)) v,
   ];
   final List<VideoBookRow> watching = <VideoBookRow>[

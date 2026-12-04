@@ -1,8 +1,8 @@
-import 'package:fushi/src/utils/components/fushi_compact_landscape.dart';
-import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
+import 'package:fushi/src/utils/components/fushi_compact_landscape.dart';
+import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -78,7 +78,7 @@ export 'package:fushi/src/utils/components/settings_section_anchor.dart'
 // - [SettingsKitStyle.apple]：「玻璃」设计系统（iOS / macOS 26「设置」）。系统色
 //   着色的图标字形（不垫底）、液态玻璃胶囊搜索框、大标题收成行内标题。
 //
-// 墨水屏与系统「减弱动态效果」下所有装饰性动效归零（[fushiExpressiveMotionEnabled]
+// 墨水屏与系统「减弱动态效果」下所有装饰性动效归零（[fushiMotionEnabled]
 // / [fushiMotionDuration]），状态变化仍然发生、只是瞬间到位。
 //
 // API 一览（快捷键页等新页面直接复用）：
@@ -215,10 +215,7 @@ class _SettingsSpringValueState extends State<SettingsSpringValue>
   void didUpdateWidget(SettingsSpringValue oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.value != widget.value) {
-      _spring.animateTo(
-        widget.value,
-        animate: fushiExpressiveMotionEnabled(context),
-      );
+      _spring.animateTo(widget.value, animate: fushiMotionEnabled(context));
     }
   }
 
@@ -833,7 +830,7 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader> {
     final ThemeData theme = Theme.of(context);
     final double p = fushiMastheadProgressOf(
       compact: fushiMastheadCompact(context),
-      motionEnabled: fushiExpressiveMotionEnabled(context),
+      motionEnabled: fushiMotionEnabled(context),
       offset: _mastheadOffset,
     );
     final String? subtitle = widget.subtitle;
@@ -1593,6 +1590,63 @@ class SettingsKitScaffold extends StatefulWidget {
     this.subtitle,
   });
 
+  /// 静态行列表页（字体推荐、自由软件声明、选项选择页…）：正文是一列
+  /// [children]，滚到叠放的页头底下；[bottom] 钉在列表下方、不随内容滚动
+  /// （多选态的批量操作栏）。原 `AdaptiveSettingsScaffold` 并入这里——设置子页
+  /// 只有这一套整页壳（架构重构 O3）。
+  SettingsKitScaffold.list({
+    required this.title,
+    required List<Widget> children,
+    super.key,
+    this.actions = const <Widget>[],
+    this.subtitle,
+    this.floatingActionButton,
+    EdgeInsetsGeometry? padding,
+    Widget? bottom,
+  }) : leadingIcon = null,
+       leadingTone = SettingsIconTone.blue,
+       showBack = true,
+       sections = const <(String, String)>[],
+       bodyConsumesTopPadding = true,
+       bodyBuilder =
+           ((
+             BuildContext context,
+             ScrollController controller,
+             SettingsSectionSpy _,
+           ) => _listBody(context, controller, children, padding, bottom));
+
+  static Widget _listBody(
+    BuildContext context,
+    ScrollController controller,
+    List<Widget> children,
+    EdgeInsetsGeometry? padding,
+    Widget? bottom,
+  ) {
+    final EdgeInsetsGeometry listPadding =
+        padding ??
+        EdgeInsets.fromLTRB(
+          16,
+          8,
+          16,
+          8 + MediaQuery.paddingOf(context).bottom,
+        );
+    final Widget list = ListView(
+      controller: controller,
+      // 列表滚到叠放的页头底下：顶部内边距加上壳的页头让位。
+      padding: listPadding.add(
+        EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+      ),
+      children: children,
+    );
+    if (bottom == null) return list;
+    return Column(
+      children: <Widget>[
+        Expanded(child: list),
+        bottom,
+      ],
+    );
+  }
+
   final String title;
 
   /// 页名下常驻的一行（见 [SettingsFloatingHeader.pinnedSubtitle]）。
@@ -2160,9 +2214,7 @@ class _SettingsKitScaffoldState extends State<SettingsKitScaffold> {
                           ? 0
                           : fushiMastheadProgressOf(
                               compact: fushiMastheadCompact(context),
-                              motionEnabled: fushiExpressiveMotionEnabled(
-                                context,
-                              ),
+                              motionEnabled: fushiMotionEnabled(context),
                               offset: _controller.positions.first.pixels,
                             ),
                     ),

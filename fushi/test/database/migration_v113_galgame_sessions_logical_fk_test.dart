@@ -46,22 +46,16 @@ void main() {
         ),
       );
       final int keptId = await original.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: 1000,
-          endMs: 61000,
-          durationSeconds: 60,
-          dateKey: '2026-09-01',
-        ),
+        gameId: 'g1',
+        startMs: 1000,
+        endMs: 61000,
+        durationSeconds: 60,
       );
       await original.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g2',
-          startMs: 2000,
-          endMs: 122000,
-          durationSeconds: 120,
-          dateKey: '2026-09-02',
-        ),
+        gameId: 'g2',
+        startMs: 2000,
+        endMs: 122000,
+        durationSeconds: 120,
       );
       await original.close();
 
@@ -119,7 +113,6 @@ void main() {
         isMainProcess: false,
       );
       addTearDown(migrated.close);
-      expect(migrated.schemaVersion, kFushiDbSchemaVersion);
 
       expect(
         await migrated

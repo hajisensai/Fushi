@@ -43,7 +43,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await migrated.putMusicVideoPrint(
       rootRegistry.toStored('/bd/00001.m2ts'),
       fileSizeBytes: 10,

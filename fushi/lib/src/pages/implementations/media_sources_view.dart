@@ -1159,9 +1159,9 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     if (row.transport == 'local') {
       return row.rootPath;
     }
-    final Map<String, Object?> config = decodeSourceConfig(row.configJson);
-    final String host = (config['host'] as String?) ?? '';
-    final String user = (config['username'] as String?) ?? '';
+    final SourceConfig config = decodeSourceConfig(row.configJson);
+    final String host = config.string('host') ?? '';
+    final String user = config.string('username') ?? '';
     final String prefix = row.transport.toUpperCase();
     final String authority = user.isEmpty
         ? host
@@ -1863,8 +1863,8 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     // （BUG-2368）：说明原因 + 重扫已有行，而不是播一条裸路径 toast 就 return。
     for (final SourceLibraryRow row in existing) {
       if (row.transport != result.transport || row.rootPath != norm) continue;
-      final Map<String, Object?> cfg = decodeSourceConfig(row.configJson);
-      if ((cfg['host'] as String?) != result.host) continue;
+      final SourceConfig cfg = decodeSourceConfig(row.configJson);
+      if (cfg.string('host') != result.host) continue;
       FushiToast.show(
         msg: t.media_source_root_already_added(path: norm),
         severity: ToastSeverity.warning,

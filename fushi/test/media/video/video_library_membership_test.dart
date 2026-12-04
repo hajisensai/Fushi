@@ -34,13 +34,12 @@ void main() {
   );
 
   Future<void> addVideo(String uid, String path, int sourceId) =>
-      repository.saveVideoBook(
+      repository.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: Value<String>(uid),
           title: Value<String>(uid),
           videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
-        ),
-        sourceId: sourceId,
+        ).copyWith(sourceId: Value<int?>(sourceId)),
       );
 
   Future<({Map<String, int> primary, Map<String, int> sortIndex})>

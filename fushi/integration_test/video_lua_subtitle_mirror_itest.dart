@@ -206,7 +206,7 @@ void main() {
 
       final String bookUid = singleVideoBookUid(videoPath);
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: Value(bookUid),
           title: const Value('Lua Mirror Test'),

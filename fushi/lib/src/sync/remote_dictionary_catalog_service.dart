@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/profile/remote_dictionary_profile_meta.dart';
 import 'package:fushi/src/sync/host_keyed_scope.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/remote_dictionary_reachability.dart';
 import 'package:fushi/src/sync/sync_backend.dart' show SyncAuthError;
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -69,7 +69,7 @@ class RemoteDictionaryCatalogDiff {
 class RemoteDictionaryCatalogService {
   RemoteDictionaryCatalogService({
     required SyncRepository syncRepository,
-    required InterconnectPostTransport transport,
+    required InterconnectHostFanout transport,
     DictionaryRepository? dictionaries,
     RemoteDictionaryReachability? reachability,
     DateTime Function() now = DateTime.now,
@@ -91,7 +91,7 @@ class RemoteDictionaryCatalogService {
 
   /// 目录行按 host 记账：对账一律经 [SyncRepository.updateHostKeyedState]，不另持库句柄。
   final SyncRepository _syncRepository;
-  final InterconnectPostTransport _transport;
+  final InterconnectHostFanout _transport;
   final DictionaryRepository? _dictionaries;
   final DateTime Function() _now;
   final Duration _timeout;
@@ -298,7 +298,7 @@ class RemoteDictionaryCatalogService {
   }
 
   /// 本机 `dictionary_metadata.hiddenLanguagesJson` 是否含 `ja`（= 本机这本词典已关掉，
-  /// 与 `Dictionary.isHidden(JapaneseLanguage.instance)` 同一判据）。坏 JSON 当没关。
+  /// 与 `Dictionary.isTermHidden` 同一判据）。坏 JSON 当没关。
   static bool _hiddenLanguagesContainJa(String raw) {
     try {
       final Object? decoded = jsonDecode(raw);

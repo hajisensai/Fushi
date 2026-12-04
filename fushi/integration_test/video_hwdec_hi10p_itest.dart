@@ -56,7 +56,7 @@ void main() {
       );
       final AppModel appModel = container.read(appProvider);
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value(_kBookUid),
           title: const Value('hwdec hi10p probe'),

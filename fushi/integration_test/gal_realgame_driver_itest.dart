@@ -842,7 +842,7 @@ void main() {
                 final List<TorrentSnapshot> list = await sBackend
                     .listTorrents();
                 out(
-                  '#$seq tstat n=${list.length}\n    ${list.map((TorrentSnapshot t) => '${t.state} ${(t.progress * 100).toStringAsFixed(1)}% '
+                  '#$seq tstat n=${list.length}\n    ${list.map((TorrentSnapshot t) => '${t.phase.name} ${(t.progress * 100).toStringAsFixed(1)}% '
                       'down=${t.downRateBps} left=${t.amountLeft} '
                       'path=${t.contentPath} name=${t.name}').join('\n    ')}',
                 );

@@ -37,6 +37,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_tts_package_routes.dart'
     show kTtsMangaPackageCtlRoot;
 import 'package:fushi/src/ops/ctl_tts_routes.dart';
@@ -46,6 +47,7 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_tts.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/real_until.dart';
 
 /// 只覆盖漫画有声路由用到的 AppModel 面：库、数据目录、模块门、只读态。
 class _TtsTestModel extends AppModel {
@@ -60,9 +62,6 @@ class _TtsTestModel extends AppModel {
 
   @override
   Directory get databaseDirectory => _dir;
-
-  @override
-  bool get isMigrationReadonly => false;
 
   @override
   bool moduleEnabled(ModuleId module) => !disabled.contains(module);
@@ -241,6 +240,11 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     tmp = await Directory.systemTemp.createTemp('ctl_tts_');
     model = _TtsTestModel(db, Directory(p.join(tmp.path, 'db')));
+    // 路由的模块门读 `moduleVisibility`（开关 ∧ 平台 + 用户排序），排序是偏好：
+    // 像初始化完成那样先装载偏好仓库，不另给门换判据。
+    final PreferencesRepository prefs = PreferencesRepository(db);
+    await prefs.loadFromDb();
+    model.wirePreferencesForTesting(prefs);
     final Directory volDir = Directory(p.join(tmp.path, 'vol'))
       ..createSync(recursive: true);
     File(p.join(volDir.path, 'manga.json')).writeAsStringSync(
@@ -417,7 +421,7 @@ void main() {
     Map<String, Object?> body = const <String, Object?>{},
   }) => routes
       .singleWhere((CtlRoute r) => r.method == method && r.pattern == pattern)
-      .handler(
+      .invoke(
         CtlCall(method: method, path: pattern, params: params, body: body),
       );
 
@@ -440,7 +444,7 @@ void main() {
     final OpUndo undo = op.undo!;
     final Map<String, Object?> before =
         await undo.capture?.call(c) ?? const <String, Object?>{};
-    final Object? result = await op.route.handler(c);
+    final Object? result = await op.route.invoke(c);
     final OpUndoRecord record = undo.record(c, before, result);
     final Map<String, Object?> payload =
         jsonDecode(jsonEncode(record.payload)) as Map<String, Object?>;
@@ -449,10 +453,7 @@ void main() {
 
   /// 等到 [condition] 成立（任务 / 队列落盘是真 IO，不能只转微任务）。
   Future<void> until(bool Function() condition) async {
-    for (int i = 0; i < 400 && !condition(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    expect(condition(), isTrue, reason: '等待超时');
+    await untilReal(condition, what: '等待超时');
   }
 
   Matcher failure(int status) => throwsA(

@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/settings/settings_cli_tasks.dart';
 import 'package:fushi/src/updates/app_update_cli.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -33,10 +35,17 @@ class _AppModel extends AppModel {
 }
 
 class _FakeUpdater extends PlatformUpdater {
-  _FakeUpdater({this.installable = true});
+  _FakeUpdater({this.installable = true, this.restarts = true});
 
   final bool installable;
+  final bool restarts;
   final List<String> applied = <String>[];
+
+  @override
+  bool get restartsAfterInstall => restarts;
+
+  @override
+  AppStorageArea get updateDownloadsArea => AppStorageArea.updateDownloadsCache;
 
   @override
   bool get supportsUpdateCheck => true;
@@ -59,6 +68,12 @@ class _FakeUpdater extends PlatformUpdater {
 class _FakeManagedUpdater extends PackageManagedUpdater {
   final List<String> staged = <String>[];
   final List<String> restartedInto = <String>[];
+
+  @override
+  bool get restartsAfterInstall => true;
+
+  @override
+  AppStorageArea get updateDownloadsArea => AppStorageArea.updateDownloadsCache;
 
   @override
   bool get supportsUpdateCheck => true;
@@ -231,10 +246,28 @@ void main() {
     );
     expect(install.toJson()['cancellable'], isFalse);
     expect(install.detail['version'], '1.1.0');
+    expect(install.detail['restartRequired'], isTrue);
     expect(updater.applied, isEmpty, reason: '应答送出之前不交给安装器');
     await install.whenDone;
     expect(install.status, SettingsCliTaskStatus.done);
     expect(updater.applied.single, endsWith('fushi-setup.exe@1.1.0'));
+  });
+
+  test('安装后要不要重启问安装器本身，不按平台猜', () async {
+    debugSetAppUpdateCliBackend(
+      backend(updater: _FakeUpdater(restarts: false)),
+    );
+    final SettingsCliTask download = startAppUpdateDownloadForCli(
+      app,
+      registry: registry,
+    );
+    await download.whenDone;
+    final SettingsCliTask install = installAppUpdateForCli(
+      app,
+      registry: registry,
+    );
+    expect(install.detail['restartRequired'], isFalse);
+    await install.whenDone;
   });
 
   test('cancel：触发下载令牌，任务以 cancelled 结束、不留可安装的包', () async {

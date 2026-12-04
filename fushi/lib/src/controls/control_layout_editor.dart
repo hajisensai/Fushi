@@ -55,7 +55,6 @@ TextStyle? controlLayoutEditorHintStyle(BuildContext context) {
 class ControlEditorStyle {
   const ControlEditorStyle._({
     required this.apple,
-    required this.motion,
     required this.panel,
     required this.panelRadius,
     required this.bar,
@@ -78,14 +77,11 @@ class ControlEditorStyle {
   factory ControlEditorStyle.of(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
-    final bool motion =
-        !eink && !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
     if (isGlassDesign(context)) {
       final FushiAppleColors a = appleColorsOf(context);
       final bool dark = cs.brightness == Brightness.dark;
       return ControlEditorStyle._(
         apple: true,
-        motion: motion,
         panel: a.secondaryGroupedBackground,
         panelRadius: const BorderRadius.all(Radius.circular(12)),
         bar: a.tertiaryGroupedBackground,
@@ -111,7 +107,6 @@ class ControlEditorStyle {
     final FushiSurfaceColors s = FushiDesignTokens.of(context).surfaces;
     return ControlEditorStyle._(
       apple: false,
-      motion: motion,
       panel: s.group,
       panelRadius: const BorderRadius.all(Radius.circular(16)),
       bar: s.card,
@@ -135,8 +130,6 @@ class ControlEditorStyle {
 
   final bool apple;
 
-  /// 是否做弹簧 / 浮起动效（墨水屏与系统「减少动画」下关）。
-  final bool motion;
   final Color panel;
   final BorderRadius panelRadius;
   final Color bar;
@@ -154,9 +147,6 @@ class ControlEditorStyle {
   final Color lifted;
   final double iconSize;
   final double buttonExtent;
-
-  Duration duration(int milliseconds) =>
-      motion ? Duration(milliseconds: milliseconds) : Duration.zero;
 }
 
 /// 舞台面板：阅读器 / 播放器的缩略画面（MD3 surfaceContainerLow 圆角 16；
@@ -581,7 +571,10 @@ class _ControlLayoutEditorState<
                         child: Align(
                           alignment: Alignment.center,
                           child: AnimatedSwitcher(
-                            duration: style.duration(160),
+                            duration: fushiMotionDuration(
+                              context,
+                              FushiMotion.short,
+                            ),
                             child: overlay
                                 ? _buildMessagePill(message, style)
                                 : const SizedBox.shrink(),
@@ -961,7 +954,7 @@ class _ControlLayoutEditorState<
               radius: BorderRadius.all(Radius.circular(r)),
               alwaysDashed: entries.isEmpty,
               child: AnimatedSize(
-                duration: style.duration(220),
+                duration: fushiMotionDuration(context, Durations.short4),
                 curve: FushiSpringCurve.spatial,
                 alignment: switch (alignment) {
                   WrapAlignment.center => Alignment.center,
@@ -1019,13 +1012,13 @@ class _ControlLayoutEditorState<
               strokeWidth: width,
             ),
       child: AnimatedContainer(
-        duration: style.duration(140),
+        duration: fushiMotionDuration(context, Durations.short3),
         decoration: BoxDecoration(color: fill, borderRadius: radius),
         child: child,
       ),
     );
     return AnimatedOpacity(
-      duration: style.duration(140),
+      duration: fushiMotionDuration(context, Durations.short3),
       opacity: state == _DropState.dimmed ? 0.38 : 1,
       child: box,
     );
@@ -1068,7 +1061,6 @@ class _ControlLayoutEditorState<
         placed != null &&
         placed.slot == sourceSlot &&
         placed.index == sourceIndex;
-    final ControlEditorStyle style = ControlEditorStyle.of(context);
     return DragTarget<ControlDragData<S, I>>(
       onWillAcceptWithDetails:
           (DragTargetDetails<ControlDragData<S, I>> details) =>
@@ -1085,7 +1077,7 @@ class _ControlLayoutEditorState<
             // 落位弹簧：新落下的那颗从 0.6 弹到 1（只在挂载时跑一次）。
             return TweenAnimationBuilder<double>(
               tween: Tween<double>(begin: justPlaced ? 0.6 : 1, end: 1),
-              duration: style.duration(420),
+              duration: fushiMotionDuration(context, Durations.medium4),
               curve: FushiSpringCurve.spatialFast,
               builder: (BuildContext context, double scale, Widget? child) =>
                   Transform.scale(scale: scale, child: child),
@@ -1287,10 +1279,10 @@ class _ControlLayoutEditorState<
         : Colors.transparent;
     return AnimatedScale(
       scale: lifted ? 1.08 : 1,
-      duration: style.duration(260),
+      duration: fushiMotionDuration(context, Durations.medium1),
       curve: FushiSpringCurve.spatialFast,
       child: AnimatedContainer(
-        duration: style.duration(120),
+        duration: fushiMotionDuration(context, FushiMotion.micro),
         width: extent,
         height: extent,
         alignment: Alignment.center,
@@ -1373,7 +1365,7 @@ class _ControlLayoutEditorState<
       ),
     );
     final Widget stateLayer = AnimatedContainer(
-      duration: style.duration(120),
+      duration: fushiMotionDuration(context, FushiMotion.micro),
       decoration: BoxDecoration(
         color: hovered ? style.hoverFill : Colors.transparent,
         borderRadius: radius,
@@ -1397,11 +1389,11 @@ class _ControlLayoutEditorState<
             child: stateLayer,
           );
     return AnimatedOpacity(
-      duration: style.duration(160),
+      duration: fushiMotionDuration(context, FushiMotion.short),
       opacity: used && !lifted ? 0.62 : 1,
       child: AnimatedScale(
         scale: lifted ? 1.05 : 1,
-        duration: style.duration(260),
+        duration: fushiMotionDuration(context, Durations.medium1),
         curve: FushiSpringCurve.spatialFast,
         child: pill,
       ),

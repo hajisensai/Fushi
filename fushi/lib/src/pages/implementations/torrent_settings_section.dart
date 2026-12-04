@@ -15,7 +15,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/download_save_root.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
-import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -31,7 +30,6 @@ import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi/src/storage/download_root_migrator.dart';
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
-import 'package:fushi/src/sync/interconnect_torrent_engine_backend.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -57,29 +55,17 @@ Future<void> updateTorrentConfig(
   QbConnectionConfig Function(QbConnectionConfig c) mutate,
 ) => appModel.setQbConnectionConfig(mutate(currentTorrentConfig(appModel)));
 
-/// 「测试连接」的结果：成功带 WebUI 版本，失败带后端给的具体原因（可能为空）。
-typedef TorrentConnectionProbe = ({String? version, String? failure});
-
 /// 按 [config] 解析后端并探测连通性（qb = WebUI 版本号）。设置页与控制通道共用。
-Future<TorrentConnectionProbe> probeTorrentConnection(
+Future<TorrentProbeOutcome> probeTorrentConnection(
   AppModel appModel,
   QbConnectionConfig config,
 ) async {
   final TorrentBackend backend = appModel.createTorrentBackend(config);
-  String? version;
-  String? failure;
   try {
-    version = await backend.probeConnection();
+    return await backend.probeConnection();
   } finally {
-    if (version == null && backend is QbTorrentBackend) {
-      failure = backend.lastProbeFailure;
-    }
-    if (version == null && backend is RemoteFushiTorrentBackend) {
-      failure = backend.lastProbeFailure;
-    }
     backend.close();
   }
-  return (version: version, failure: failure);
 }
 
 /// 把 tracker 订阅地址写进配置，再立即拉取一次（强制刷新）。设置页与控制通道共用。
@@ -297,7 +283,7 @@ class _TorrentSettingsSectionState
   Future<void> _probeConnection() async {
     if (_probing) return;
     setState(() => _probing = true);
-    final TorrentConnectionProbe probe = await probeTorrentConnection(
+    final TorrentProbeOutcome probe = await probeTorrentConnection(
       ref.read(appProvider),
       _config,
     );

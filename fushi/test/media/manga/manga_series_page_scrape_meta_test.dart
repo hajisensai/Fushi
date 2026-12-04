@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,6 +22,7 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/memory_prefs.dart';
+import '../../helpers/real_until.dart';
 
 /// 本地漫画作品页显示刮削资料（2026-11-16 所有者「详情页元数据呢，有元数据的都
 /// 要有详情页」）：单本刮削资料（或所属合集的作品资料）→ 海报 hero 换横版背景、
@@ -70,10 +72,36 @@ class _FakeOcrService implements MangaOcrService {
 const String _bookKey = 'kimetsu vol 1';
 const String _bookUid = 'kimetsu-uid-1';
 
+/// 记下刮削资料读取链走完了几次。作品页读资料是「单本资料 → 所属合集」两步，单本
+/// 资料为空时以「按本书查所属合集」收尾；读到空资料页面上什么也不变，没有可看的信号，
+/// 断言「没有资料时页面不变」之前要等这一步真的答完，否则断言跑在读之前、永远是绿的。
+class _ScrapeFallbackReads extends QueryInterceptor {
+  int collectionLookups = 0;
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) async {
+    final List<Map<String, Object?>> rows = await super.runSelect(
+      executor,
+      statement,
+      args,
+    );
+    if (statement.contains('media_collection_items') &&
+        args.contains(_bookUid)) {
+      collectionLookups++;
+    }
+    return rows;
+  }
+}
+
 class _Fixture {
-  _Fixture(this.db, this.appModel, this.root);
+  _Fixture(this.db, this.appModel, this.root, this.reads);
 
   final FushiDatabase db;
+  final _ScrapeFallbackReads reads;
   final _TestAppModel appModel;
   final Directory root;
 
@@ -84,7 +112,10 @@ Future<_Fixture> _setUp(WidgetTester tester) async {
   tester.view.physicalSize = const Size(1200, 1600);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
-  final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+  final _ScrapeFallbackReads reads = _ScrapeFallbackReads();
+  final FushiDatabase db = FushiDatabase.forTesting(
+    NativeDatabase.memory().interceptWith(reads),
+  );
   await db.prefsCore.load();
   addTearDown(db.close);
   final Directory root = Directory.systemTemp.createTempSync(
@@ -124,7 +155,7 @@ Future<_Fixture> _setUp(WidgetTester tester) async {
       ),
     );
   });
-  return _Fixture(db, _TestAppModel(db, root), root);
+  return _Fixture(db, _TestAppModel(db, root), root, reads);
 }
 
 Future<void> _scrapeItem(WidgetTester tester, _Fixture f) =>
@@ -185,10 +216,14 @@ Widget _harness(_Fixture f, {List<Uri>? opened}) {
 
 Future<void> _settle(WidgetTester tester, bool Function() until) async {
   await tester.runAsync(() async {
-    for (int i = 0; i < 60 && !until(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      await tester.pump();
-    }
+    await untilRealAsync(
+      () async {
+        await tester.pump();
+        return until();
+      },
+      what: 'until()',
+      interval: const Duration(milliseconds: 50),
+    );
   });
   await tester.pump(const Duration(seconds: 1));
 }
@@ -301,8 +336,8 @@ void main() {
     final _Fixture f = await _setUp(tester);
     await tester.pumpWidget(_harness(f));
     await _settle(tester, () => _present('manga_series_open_local'));
-    // 让刮削资料的异步读也走完（读空）。
-    await _settle(tester, () => false);
+    // 让刮削资料的异步读也走完（读空）：等它的收尾那一步答完。
+    await _settle(tester, () => f.reads.collectionLookups >= 1);
 
     final MediaPosterDetailHero hero = _hero(tester);
     expect(hero.backdrop, isNull);

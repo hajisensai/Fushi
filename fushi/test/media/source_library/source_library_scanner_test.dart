@@ -5,7 +5,7 @@
 //      rows with sourceId + parses sidecar cues + writes updateMediaSourceScanResult.
 //  (3) SourceLibraryScanner.scan over a real temp dir (book kind): imports EPUB via
 //      the real isolate, epub_books.sourceId backfilled.
-//  (4) sourceId backfill is opt-in: saveVideoBook/EpubImporter without sourceId
+//  (4) sourceId backfill is opt-in: video rows / EpubImporter without sourceId
 //      leave the column NULL (backward compatible).
 
 import 'dart:convert';
@@ -586,12 +586,12 @@ void main() {
   });
 
   group('sourceId backfill is opt-in (backward compatible)', () {
-    test('saveVideoBook without sourceId leaves the column NULL', () async {
+    test('upsertVideoBook without sourceId leaves the column NULL', () async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
       final VideoBookRepository repo = VideoBookRepository(db);
 
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value('video/manual'),
           title: const Value('Manual'),
@@ -605,7 +605,7 @@ void main() {
       expect(row!.sourceId, isNull);
     });
 
-    test('saveVideoBook with sourceId backfills the column', () async {
+    test('upsertVideoBook with sourceId backfills the column', () async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
       final VideoBookRepository repo = VideoBookRepository(db);
@@ -619,14 +619,13 @@ void main() {
         ),
       );
 
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value('video/scanned'),
           title: const Value('Scanned'),
           videoPath: Value(rootRegistry.toStored('/srv/vids/scanned.mp4')),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
-        ),
-        sourceId: sid,
+        ).copyWith(sourceId: Value<int?>(sid)),
       );
 
       final VideoBookRow? row = await repo.getByBookUid('video/scanned');
@@ -1375,7 +1374,7 @@ void main() {
   // A .m3u8 manifest sitting in a scanned video source folder must import as a
   // PLAYLIST VideoBook (playlistJson carrying the parsed episodes), NOT be
   // ignored (the reported bug) and NOT be mis-imported as a single video.
-  // Reuses parseM3u8 + saveVideoBook, the same persistence as the manual
+  // Reuses parseM3u8 + VideoLibraryIntake, the same persistence as the manual
   // "playlist" button and the drag-drop importNewPlaylist path.
   group('SourceLibraryScanner.scan video playlist (TODO-1237)', () {
     late Directory tmp;
@@ -1487,7 +1486,7 @@ ep2.mp4
           (await db.getAllMediaCollections()).single;
 
       // 用户删除合集后清单文件仍留在扫描根：重扫必须尊重删除墓碑，不得由
-      // importSplitPlaylist 的 createMediaCollection 把删除静默撤销。
+      // admitSplitPlaylist 的 createMediaCollection 把删除静默撤销。
       await db.deleteMediaCollection(playlist.id);
       await SourceLibraryScanner(db, transcribeAudiobook: null).scan(source);
       expect(
@@ -1789,22 +1788,25 @@ sub_b/ep2.mp4
       isTrue,
       reason: '_importBooks must catch+skip the duplicate-cancel signal',
     );
-    // TODO-1237 ②: _importVideos keeps the physical-path re-scan dedup
-    // (existingPaths.add short-circuit) so a future edit can't silently
-    // reintroduce X (2) single-video folder-scan duplicates.
-    // BUG-2979 把 `normalizeVideoPath(item.videoPath)` 提成局部 `normalizedPath`
-    // （搬家重链也要用同一个键），锚点随之拆成「键的来源 + 短路跳过」两段。
+    // TODO-1237 ②: the physical-path re-scan dedup (no X (2) single-video
+    // folder-scan duplicates) now lives in the single video intake's path
+    // identity (behaviour pinned by packages/fushi_engine/test/media/video/
+    // video_library_intake_test.dart). Guard the wiring: the scan admits through
+    // the intake with the default path identity, never a Fresh identity.
     expect(
-      src.contains(
-        'final String normalizedPath = normalizeVideoPath(item.videoPath)',
-      ),
+      src.contains('intake.admitLocalFiles('),
       isTrue,
-      reason: 'single-video scan must key dedup on the normalized path',
+      reason: 'single-video scan must admit local files through the intake',
     );
     expect(
-      src.contains('if (!existingPaths.add(normalizedPath))'),
+      src.contains('intake.admitRemoteReferences('),
       isTrue,
-      reason: 'single-video scan must skip already-imported physical paths',
+      reason: 'network sources admit stream-in-place references via the intake',
+    );
+    expect(
+      src.contains('FreshVideoIdentity'),
+      isFalse,
+      reason: 'a re-scan must reuse already-imported paths, not add new rows',
     );
     // TODO-1237 ② / 统一合集 Phase 2 / BUG-830: _importPlaylists keys on the
     // STABLE playlist COLLECTION name (m3u8 basename). First import splits into
@@ -1826,7 +1828,7 @@ sub_b/ep2.mp4
           'current manifest (BUG-830), not silently skip',
     );
     expect(
-      src.contains('importSplitPlaylist('),
+      src.contains('admitSplitPlaylist('),
       isTrue,
       reason: 'playlist scan must split into per-episode rows + a collection',
     );

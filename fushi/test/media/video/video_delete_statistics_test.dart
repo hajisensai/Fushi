@@ -20,7 +20,7 @@ Future<void> _seedVideoWithStats(
   required String bookUid,
   required String title,
 }) async {
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: Value(title),

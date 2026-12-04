@@ -6,9 +6,9 @@
 // 等待一律按信号：[_settle] 推进到内核往返（读命令 / 写命令）都落地为止，不数固定轮数。
 //
 // 内存库 + 确定性假排程内核；数据库读写一律放 tester.runAsync。
-import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'dart:async';
 
+import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';

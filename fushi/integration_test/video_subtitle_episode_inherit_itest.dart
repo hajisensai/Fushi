@@ -179,7 +179,7 @@ Future<String> _seedEpisode(
     throw StateError('ffmpeg 生成 $episode 失败: ${r.failureSummary}');
   }
   final String bookUid = singleVideoBookUid(videoPath);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: Value('Series - $episode'),

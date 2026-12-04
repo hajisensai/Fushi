@@ -10,6 +10,11 @@ import 'package:test/test.dart';
 /// 缓存跟库里的**执行顺序**与**提交结论**走（事务交错 / 嵌套 / 跨连接 / 回滚都与库一致）；
 /// 没装载就读直接抛；「快照替换」只有一条管线，登记的镜像按序重放。
 final class _Backing implements PrefsBacking {
+  _Backing({this.versionKey});
+
+  @override
+  final String? versionKey;
+
   final Map<String, String> rows = <String, String>{};
   int fullReads = 0;
   int rowReads = 0;
@@ -37,6 +42,9 @@ final class _Backing implements PrefsBacking {
     }
     return seen;
   }
+
+  @override
+  Future<String?> readVersionRow() => readPref(versionKey!);
 
   /// 非 null 时写入停在这里等放行（模拟落库还在路上）。
   Completer<void>? holdWrites;
@@ -133,10 +141,10 @@ void main() {
   late PrefsCore core;
 
   setUp(() async {
-    backing = _Backing()
+    backing = _Backing(versionKey: 'prefs_version')
       ..rows['font_size'] = _enc(18)
       ..rows['theme'] = _enc('light');
-    core = PrefsCore(backing, versionKey: 'prefs_version');
+    core = PrefsCore(backing);
     await core.load();
   });
 
@@ -640,8 +648,8 @@ void main() {
     }, liveValue: null);
     expect(fixed.get(_size), 12);
     expect(fixed.isReadOnly, isTrue);
-    expect(() => fixed.set(_size, 1), throwsUnsupportedError);
-    expect(() => fixed.load(), throwsUnsupportedError);
+    expect(() => fixed.set(_size, 1), throwsA(isA<InvariantError>()));
+    expect(() => fixed.load(), throwsA(isA<InvariantError>()));
   });
 
   test('只读快照与活动实例同一读出换算（liveValue）', () {

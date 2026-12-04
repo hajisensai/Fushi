@@ -55,7 +55,7 @@ void main() {
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
       final String uid =
           'video/itest-disc-session-${DateTime.now().microsecondsSinceEpoch}';
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: const Value('BD session integration fixture'),

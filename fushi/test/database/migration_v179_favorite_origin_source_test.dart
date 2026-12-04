@@ -55,7 +55,6 @@ void main() {
       isMainProcess: false,
     );
     addTearDown(db.close);
-    expect(db.schemaVersion, kFushiDbSchemaVersion);
     final FavoriteSentenceRepository repo = FavoriteSentenceRepository(db);
     final FavoriteSentence legacy = (await repo.getAll()).single;
     expect(legacy.bookKey, '1234');

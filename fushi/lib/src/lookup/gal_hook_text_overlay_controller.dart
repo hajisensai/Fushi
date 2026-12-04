@@ -1,14 +1,14 @@
-import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' show Rect;
 
+import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/fushi_core.dart' show rawPrefAccess;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart'
     show BuildContext, Color, ColorScheme, Theme, ThemeData;
 import 'package:fushi_anki/fushi_anki.dart';
-
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/anki/mined_state_signal.dart';
 import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
@@ -315,8 +315,14 @@ class GalHookTextOverlayController extends ChangeNotifier {
     _attachedText =
         attachedText ??
         GalAttachedTextController(
-          preferenceReader: _readAttachedProfile,
-          preferenceWriter: _writeAttachedProfile,
+          profileReader: (String exePath) => _readAttachedProfile(
+            GalLookupSurfaceProfileV1.storeKeyForExePath(exePath),
+          ),
+          profileWriter: (String exePath, Object? value) =>
+              _writeAttachedProfile(
+                GalLookupSurfaceProfileV1.storeKeyForExePath(exePath),
+                value,
+              ),
           onBeforeAttachedActivation: _beforeAttachedActivation,
           onLookup: _onAttachedLookupText,
         );
@@ -735,6 +741,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     }
   }
 
+  @rawPrefAccess
   Object? _readPreference(String key, Object? fallback) {
     final GalHookPreferenceReader? reader = _preferenceReader;
     if (reader != null) return reader(key, defaultValue: fallback);
@@ -783,6 +790,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     );
   }
 
+  @rawPrefAccess
   double _readDouble(
     String key, {
     required double fallback,
@@ -794,6 +802,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     return value.clamp(min, max);
   }
 
+  @rawPrefAccess
   int _readColor(String key, int fallback) {
     final Object? stored = _readPreference(key, fallback);
     return ((stored is num ? stored.toInt() : fallback) & 0xFFFFFFFF).toInt();
@@ -2647,9 +2656,10 @@ class GalHookTextOverlayController extends ChangeNotifier {
       );
       return;
     }
-    final String term = JapaneseLanguage.instance
-        .wordFromIndex(text: entry.text, index: index)
-        .trim();
+    final String term = (await JapaneseLanguage.instance.wordFromIndex(
+      text: entry.text,
+      index: index,
+    )).trim();
     if (term.isEmpty) return;
     await GlobalLookupController.instance.lookupText(
       term,

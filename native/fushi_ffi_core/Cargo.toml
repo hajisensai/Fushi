@@ -1,0 +1,21 @@
+[package]
+name = "fushi_ffi_core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+# 被 GPL-3.0 app 本体的各原生 crate 链入；零外部依赖。
+license = "GPL-3.0-only"
+
+# 本仓 Rust crate 共用的 C ABI 约定（状态码、panic 隔离、报错通道、缓冲区所有权、ABI 握手导出、
+# Dart 原生端口），不是一个独立的原生库：不出产物，只作为各 crate 的 path 依赖（rlib）链进它们的
+# cdylib / staticlib 与 iOS 伞形库。tool/native_crates.py 从各 crate 的 Cargo.toml 派生这条依赖：
+# 它的源码算进依赖它的每个 crate 的源码键，改它就重编那些库。
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+
+[features]
+# 给依赖方的单元测试用：假的 `Dart_PostCObject` 与收件箱（dart_port::testing）。只在
+# `[dev-dependencies]` 里打开，不进产物。
+testing = []

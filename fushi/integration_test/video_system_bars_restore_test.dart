@@ -60,7 +60,7 @@ void main() {
     );
     final VideoBookRepository repo = VideoBookRepository(model.database);
     const String bookUid = 'video/itest-system-bars';
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value(bookUid),
         title: const Value('system bars probe'),
@@ -93,7 +93,7 @@ void main() {
     // 通知栏 / 前后台交互产生的 resumed 不得让旧视频页再把状态栏隐藏。
     for (final String state in <String>['inactive', 'resumed']) {
       tester.binding.channelBuffers.push(
-        'flutter/lifecycle',
+        SystemChannels.lifecycle.name,
         const StringCodec().encodeMessage('AppLifecycleState.$state'),
         (ByteData? _) {},
       );

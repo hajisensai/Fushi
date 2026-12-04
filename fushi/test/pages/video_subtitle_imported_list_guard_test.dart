@@ -16,6 +16,16 @@ import 'video_fushi_page_source_corpus.dart';
 /// `.importedSubtitleSources` 装本会话落盘的档案，渲染时由
 /// [mergeImportedSubtitleSourcesForMenu] 合并。下面一半是纯函数行为测试，一半是调用点
 /// 静态守卫（media_kit 跑不了 headless，字幕轨行渲染进不了 widget 测试）。
+
+/// 「持久化值能否按路径直接重放」（原 `isImportedExternalSubtitlePath`）：
+/// [SubtitleTrackFile] 且扩展名可解析。
+bool replayableSubtitleFile(String? persisted) =>
+    switch (SubtitleTrackRef.parse(persisted)) {
+      SubtitleTrackFile(:final bool hasParseableExtension) =>
+        hasParseableExtension,
+      _ => false,
+    };
+
 void main() {
   group('mergeImportedSubtitleSourcesForMenu', () {
     SubtitleSource ext(String path) =>
@@ -99,7 +109,7 @@ void main() {
     });
   });
 
-  group('isExternalSubtitleFilePathForMenu', () {
+  group('登记判据：SubtitleTrackFile（不看扩展名）', () {
     test('普通档案路径收下——含 provider 可能给出的非白名单扩展名', () {
       // BUG-1861：Jimaku / OpenSubtitles 的 fileName 只经 safeSubtitleFileName 防路径
       // 逃逸，不做扩展名白名单。拿扩展名当登记门 = 这些档下完之后在列表里彻底消失。
@@ -112,22 +122,29 @@ void main() {
         '/docs/video_subtitles/A.SRT',
         '/docs/video_subtitles/no-extension-at-all',
       ]) {
-        expect(isExternalSubtitleFilePathForMenu(path), isTrue, reason: path);
+        expect(
+          (SubtitleTrackRef.parse(path) is SubtitleTrackFile),
+          isTrue,
+          reason: path,
+        );
       }
     });
 
     test('源指针 / 哨兵 / 空串不收', () {
-      expect(isExternalSubtitleFilePathForMenu('embedded:2'), isFalse);
-      expect(isExternalSubtitleFilePathForMenu('off:'), isFalse);
-      expect(isExternalSubtitleFilePathForMenu(''), isFalse);
-      expect(isExternalSubtitleFilePathForMenu('   '), isFalse);
+      expect(
+        (SubtitleTrackRef.parse('embedded:2') is SubtitleTrackFile),
+        isFalse,
+      );
+      expect((SubtitleTrackRef.parse('off:') is SubtitleTrackFile), isFalse);
+      expect((SubtitleTrackRef.parse('') is SubtitleTrackFile), isFalse);
+      expect((SubtitleTrackRef.parse('   ') is SubtitleTrackFile), isFalse);
     });
 
-    test('与 isImportedExternalSubtitlePath 是两件事，不得互相取代', () {
+    test('与「可按路径重放」（hasParseableExtension）是两件事，不得互相取代', () {
       // 后者判的是「一条**持久化值**能不能按路径直接重放」，扩展名是它的必要条件；
       // 它在换集恢复链路上还有消费方，这条测试钉住两者的行为差异不被合并掉。
-      expect(isImportedExternalSubtitlePath('/d/a.sup'), isFalse);
-      expect(isExternalSubtitleFilePathForMenu('/d/a.sup'), isTrue);
+      expect(replayableSubtitleFile('/d/a.sup'), isFalse);
+      expect((SubtitleTrackRef.parse('/d/a.sup') is SubtitleTrackFile), isTrue);
     });
   });
 
@@ -193,14 +210,14 @@ void main() {
       // `.sup` / `.smi` / `.ttml` 一样落进 video_subtitles/，被扩展名门吃掉就等于
       // 「下完之后列表里连名字都看不到」，与两个调用点「坏档也该列出来」的约定矛盾。
       expect(
-        gates.contains('isImportedExternalSubtitlePath'),
+        gates.contains('hasParseableExtension'),
         isFalse,
         reason:
             '登记不按扩展名门控（BUG-1861）；那条判据是给「持久化值能否按路径'
             '重放」用的，两者不得互相取代',
       );
       expect(
-        gates.contains('isExternalSubtitleFilePathForMenu(path)'),
+        gates.contains('SubtitleTrackRef.parse(path) is! SubtitleTrackFile'),
         isTrue,
         reason: '登记只滤掉源指针 / 哨兵 / 空串（BUG-1861）',
       );

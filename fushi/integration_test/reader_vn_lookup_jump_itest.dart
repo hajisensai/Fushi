@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,6 +26,7 @@ import 'helpers/observe_capture.dart';
 import 'support/itest_startup_guard.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+import '../test/helpers/best_known_position.dart';
 
 /// BUG-2632：真 VN 正文 → 键盘查词 → 弹窗「从此句播放」回归。
 /// 同文重复句排除文本搜索碰巧命中的假通过；混排让学习单位与音频 UTF-16 偏移不同。
@@ -289,7 +291,7 @@ Future<void> _verifyJump(
   debugPrint(
     '[vn-lookup] $writingMode selected=${jsonEncode(selected)} '
     'landed=${jsonEncode(landed)} cue=${controller.currentCue?.sentenceIndex} '
-    'positionMs=${controller.position.inMilliseconds} screenshot=${shot.path}',
+    'positionMs=${bestKnownMs(controller.currentFilePosition)!} screenshot=${shot.path}',
   );
   expect(
     controller.currentCue?.sentenceIndex,
@@ -297,7 +299,7 @@ Future<void> _verifyJump(
     reason: '重复句必须按章内音频坐标跳到被查词的那一句',
   );
   expect(
-    controller.position.inMilliseconds,
+    bestKnownMs(controller.currentFilePosition)!,
     inInclusiveRange(
       expectedCue * _cueDurationMs,
       expectedCue * _cueDurationMs + 3000,
@@ -324,13 +326,13 @@ void main() {
           await enableFocusNavigation(tester);
           expect(await seedDictionary(tester), isTrue);
           final ReaderFushiSource source = ReaderFushiSource.instance;
-          final String oldViewMode = source.readerViewMode;
+          final ReaderViewMode oldViewMode = source.readerViewMode;
           final String oldWritingMode = source.readerWritingMode;
           final String oldScreenMode = source.readerVisualNovelScreenMode;
           final int oldRevealSpeed = source.readerVisualNovelRevealSpeed;
           final bool oldLyricsMode = source.lyricsMode;
           try {
-            await source.setReaderViewMode('vn');
+            await source.setReaderViewMode(ReaderViewMode.vn);
             await source.setReaderVisualNovelScreenMode('block');
             await source.setReaderVisualNovelRevealSpeed(0);
             await source.setLyricsMode(false);

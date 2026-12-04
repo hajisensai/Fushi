@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -22,15 +23,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/series_scrape_seed.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/video_header_more.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 块2/3/4 视频库批量合集操作 widget 测试（真写穿内存 DB）：
 ///  - 多选态合集整选（封面卡整卡勾选 → 合集入选中集；成员卡收进详情页不在库页）；
 ///  - 组合三档（新建 / 并入 / 合并默认名）；
 ///  - 删除区分（解散不删媒体行 / 混选计数文案）。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -156,15 +161,15 @@ void main() {
   /// 30s 上界内没关 = 删除真的卡死，照样失败。
   Future<void> finishBatchDelete(WidgetTester tester) async {
     final Finder progress = find.text(t.video_library_delete_progress_title);
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 30));
     await tester.pump();
-    while (progress.evaluate().isNotEmpty &&
-        DateTime.now().isBefore(deadline)) {
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      });
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      () => progress.evaluate().isEmpty,
+      what: '批量删除进度对话框关掉',
+      timeout: const Duration(seconds: 30),
+      realStep: const Duration(milliseconds: 20),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     await tester.pumpAndSettle();
     expect(progress, findsNothing, reason: '删除结束后进度对话框必须关掉');
   }

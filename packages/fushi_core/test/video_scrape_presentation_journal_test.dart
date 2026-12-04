@@ -255,26 +255,48 @@ void main() {
     expect(delta.bookUids, contains('b1'));
   });
 
-  test('书架行只记标题 / 封面改动，其余列不记', () async {
+  test('书库行：任何写入路径的增删改都按 uid 记下，且不进刮削展示增量', () async {
     await _insertVideo(db, 'b1');
-    VideoScrapeJournalCursor cursor = await db
+    await _insertVideo(db, 'b2');
+    final VideoScrapeJournalCursor cursor = await db
         .videoScrapePresentationJournalCursor();
 
+    // 裸 SQL 改任一列（不经 DAO）也记。
     await db.customStatement(
       "UPDATE video_books SET video_path = 'fushi-ext:D:/moved.mkv' WHERE book_uid = 'b1'",
     );
-    VideoScrapePresentationDelta delta = await _delta(db, cursor);
+    await db.updateVideoBookEpisode('b2', 1);
+    await _insertVideo(db, 'b3');
+    await db.customStatement("DELETE FROM video_books WHERE book_uid = 'b2'");
+    // 改 uid：新旧两个都记（旧的要从缓存里删、新的要加）。
+    await db.customStatement(
+      "UPDATE video_books SET book_uid = 'b4' WHERE book_uid = 'b3'",
+    );
+
+    final VideoBookRowChanges changes = (await db.readVideoBookRowChanges(
+      cursor,
+    ))!;
+    expect(changes.bookUids, <String>{'b1', 'b2', 'b3', 'b4'});
+
+    final VideoScrapePresentationDelta delta = await _delta(db, cursor);
     expect(delta.isEmpty, isTrue);
 
-    cursor = delta.cursor;
-    await db.updateVideoBookTitle('b1', 'Episode title');
-    await db.updateVideoBookCover(
-      'b1',
-      StoredPath.external('D:/covers/b1.jpg'),
+    final VideoBookRowChanges none = (await db.readVideoBookRowChanges(
+      changes.cursor,
+    ))!;
+    expect(none.bookUids, isEmpty);
+    expect(none.cursor, changes.cursor);
+  });
+
+  test('书库行增量：别的日志（epoch 不符）的游标读到 null', () async {
+    final VideoScrapeJournalCursor cursor = await db
+        .videoScrapePresentationJournalCursor();
+    expect(
+      await db.readVideoBookRowChanges(
+        VideoScrapeJournalCursor(epoch: cursor.epoch + 1, seq: cursor.seq),
+      ),
+      isNull,
     );
-    delta = await _delta(db, cursor);
-    expect(delta.shelfBookUids, <String>{'b1'});
-    expect(delta.bookUids, isEmpty);
   });
 
   test('别的日志（epoch 不符）的游标读到 null：消费方必须整表重读', () async {

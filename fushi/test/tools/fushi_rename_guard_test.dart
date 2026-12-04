@@ -1,3 +1,27 @@
+// tests-for-changes: .github/workflows/**
+// tests-for-changes: docs/agent/**
+// tests-for-changes: docs/readme/**
+// tests-for-changes: fushi/android/app/src/**
+// tests-for-changes: fushi/ios/Runner.xcodeproj/**
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: fushi/linux/**
+// tests-for-changes: fushi/macos/Runner/Configs/**
+// tests-for-changes: fushi/test/**
+// tests-for-changes: fushi/tool/**
+// tests-for-changes: fushi/windows/**
+// tests-for-changes: native/fushi_torrent/**
+// tests-for-changes: native/fushidicts/**
+// tests-for-changes: packages/fushi_anki/lib/**
+// tests-for-changes: packages/fushi_audio/lib/**
+// tests-for-changes: packages/fushi_core/lib/**
+// tests-for-changes: packages/fushi_dictionary/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_platform/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+// tests-for-changes: packages/fushi_torrent/**
+// tests-for-changes: tool/**
+// tests-for-changes: tools/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

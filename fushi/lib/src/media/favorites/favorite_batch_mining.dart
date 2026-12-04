@@ -25,6 +25,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 收藏夹「一键制卡」入口是否该出现：制卡模块（[ModuleId.cardCreation]）被用户关掉时
 /// 整个入口不渲染——与阅读器 / 视频页弹窗的制卡按钮同一个总闸。
@@ -157,9 +158,8 @@ class _FavoriteBatchMiningPageState
   ) async {
     final DictionarySearchResult result;
     try {
-      result = await appModel.searchDictionary(
-        searchTerm: item.expression,
-        searchWithWildcards: false,
+      result = await appModel.lookup(
+        LookupQuery(rawTerm: item.expression, maxTerms: appModel.maximumTerms),
       );
     } catch (e, stack) {
       ErrorLogService.instance.log('FavoriteBatchMining.search', e, stack);

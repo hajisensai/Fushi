@@ -41,10 +41,7 @@ void main() {
     Future<void> Function(FushiDatabase db) prepare,
   ) async {
     final String path = '${dir.path}/test.db';
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     // drift 惰性开库：先跑一句把库真正建出来（[prepare] 可能什么都不写）。
     await db.customSelect('SELECT 1').get();
     await prepare(db);
@@ -76,11 +73,7 @@ void main() {
         await db.setPref(kActiveProfileIdPrefKey, '$b');
       });
 
-      FushiDatabase migrated = FushiDatabase.forTestingFile(
-        path,
-        isMainProcess: false,
-      );
-      expect(migrated.schemaVersion, kFushiDbSchemaVersion);
+      FushiDatabase migrated = FushiDatabase.atFile(path, isMainProcess: false);
       List<AiAgentSessionSummary> all = await migrated
           .listAiAgentSessionSummaries();
       expect(
@@ -107,7 +100,7 @@ void main() {
       raw.execute('PRAGMA user_version = 139');
       raw.dispose();
 
-      migrated = FushiDatabase.forTestingFile(path, isMainProcess: false);
+      migrated = FushiDatabase.atFile(path, isMainProcess: false);
       all = await migrated.listAiAgentSessionSummaries();
       expect(
         <String, String>{
@@ -131,7 +124,7 @@ void main() {
         await addProfile(db, 'A', 'uid-a');
         await db.setPref(kActiveProfileIdPrefKey, '999');
       });
-      final FushiDatabase migrated = FushiDatabase.forTestingFile(
+      final FushiDatabase migrated = FushiDatabase.atFile(
         path,
         isMainProcess: false,
       );
@@ -148,7 +141,7 @@ void main() {
       final Directory dir = Directory.systemTemp.createTempSync('ai140none');
       addTearDown(() => dir.deleteSync(recursive: true));
       final String path = await v139Db(dir, (FushiDatabase db) async {});
-      final FushiDatabase migrated = FushiDatabase.forTestingFile(
+      final FushiDatabase migrated = FushiDatabase.atFile(
         path,
         isMainProcess: false,
       );

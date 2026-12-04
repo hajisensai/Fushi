@@ -45,9 +45,6 @@ class _TestAppModel extends AppModel {
   FushiDatabase get database => _db;
 
   @override
-  bool get isMigrationReadonly => false;
-
-  @override
   VideoSubtitleBackfillService? get videoSubtitleBackfillService => backfill;
 
   @override
@@ -303,7 +300,7 @@ void main() {
     );
     String path = pattern;
     params.forEach((String k, String v) => path = path.replaceAll(':$k', v));
-    return op.route.handler(
+    return op.route.invoke(
       CtlCall(method: method, path: path, params: params, body: body),
     );
   }

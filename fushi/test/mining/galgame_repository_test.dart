@@ -161,7 +161,7 @@ void main() {
     late GalgameRepository repo;
 
     setUp(() {
-      // 生产开库在 `_openWithRecovery` 里 `PRAGMA foreign_keys = ON`；内存测试库
+      // 生产开库在 `_openSqliteWithRecovery` 里 `PRAGMA foreign_keys = ON`；内存测试库
       // 必须自己打开，否则 cascade 断言测的是一个 app 里不存在的行为。
       db = FushiDatabase.forTesting(
         NativeDatabase.memory(
@@ -319,28 +319,25 @@ void main() {
 
     test('会话聚合：总时长 / 次数 / 最后游玩 + 删单条', () async {
       await repo.addAll(<GalgameEntry>[newEntry('g1')]);
+      // 日键由 DB 按 endMs 派生（统计日）：两局分别结束在 7/1 与 7/2。
+      final int firstEnd = DateTime(2026, 7, 1, 21).millisecondsSinceEpoch;
+      final int secondEnd = DateTime(2026, 7, 2, 21).millisecondsSinceEpoch;
       await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: 1000,
-          endMs: 61000,
-          durationSeconds: 60,
-          dateKey: '2026-07-01',
-        ),
+        gameId: 'g1',
+        startMs: firstEnd - 60000,
+        endMs: firstEnd,
+        durationSeconds: 60,
       );
       final int second = await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: 100000,
-          endMs: 400000,
-          durationSeconds: 300,
-          dateKey: '2026-07-02',
-        ),
+        gameId: 'g1',
+        startMs: secondEnd - 300000,
+        endMs: secondEnd,
+        durationSeconds: 300,
       );
       await repo.load();
       expect(repo.byId('g1')!.totalPlaySeconds, 360);
       expect(repo.byId('g1')!.sessionCount, 2);
-      expect(repo.byId('g1')!.lastPlayedMs, 400000);
+      expect(repo.byId('g1')!.lastPlayedMs, secondEnd);
 
       final Map<String, int> daily = await repo.dailySeconds(
         'g1',
@@ -410,13 +407,10 @@ void main() {
         primarySource: GalgameMetadataSource.vndb.key,
       );
       await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: 1,
-          endMs: 2,
-          durationSeconds: 1,
-          dateKey: '2026-07-01',
-        ),
+        gameId: 'g1',
+        startMs: 1,
+        endMs: 2,
+        durationSeconds: 1,
       );
       final String displayName = repo.byId('g1')!.displayName;
       await repo.remove('g1');

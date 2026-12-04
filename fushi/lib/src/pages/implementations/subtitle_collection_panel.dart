@@ -682,7 +682,7 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
           }
         });
       }
-    } on Object catch (error) {
+    } on Exception catch (error) {
       ErrorLogService.instance.logDiagnostic(
         'SubtitleCollectionPanel.loadCanonicalIdentity',
         error,
@@ -1280,7 +1280,7 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
           error: true,
         );
       }
-    } on Object catch (error) {
+    } on Exception catch (error) {
       if (!mounted || requestGeneration != _generation) return;
       setState(() => _searched = true);
       _setNotice(

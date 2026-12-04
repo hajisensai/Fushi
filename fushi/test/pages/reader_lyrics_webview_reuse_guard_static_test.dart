@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/reader_fushi/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -134,17 +136,17 @@ void main() {
       reason: '_loadLyricsPage 经 _lyricsController（停放时为 null）早返回',
     );
     // _loadLyricsPage 只是错误收口包装（调用点全是放飞），装载逻辑在
-    // _loadLyricsPageUnguarded 里。
+    // _loadLyricsPageBody 里。
     final String guarded = methodBody(
       lyrics,
       '  Future<void> _loadLyricsPage()',
     );
-    expect(guarded, contains('await _loadLyricsPageUnguarded();'));
+    expect(guarded, contains('await _loadLyricsPageBody();'));
     expect(guarded, contains('} on Exception catch (e, stack) {'));
     expect(guarded, contains("'ReaderFushi.loadLyricsPage'"));
     final String load = methodBody(
       lyrics,
-      '  Future<void> _loadLyricsPageUnguarded()',
+      '  Future<void> _loadLyricsPageBody()',
     );
     expect(
       load,

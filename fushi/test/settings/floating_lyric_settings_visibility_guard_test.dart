@@ -1,6 +1,12 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        Expression,
+        FunctionExpression,
+        ExpressionFunctionBody,
+        SimpleIdentifier;
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// Guards the settings-panel visibility of the desktop floating-subtitle
 /// controls (TODO-038). The bug: the three floating-lyric items were gated to
@@ -10,29 +16,48 @@ import 'package:test/test.dart';
 /// The `app_icon` picker likewise now allows Windows (runtime window/taskbar
 /// icon switching — preset + custom image), so its gate widened from
 /// Android-only too.
+///
+/// Everything is read off the parsed AST (`test/helpers/dart_decl_ast.dart`):
+/// the `visible:` gate is the named argument of the one call carrying the
+/// item's `id:`, and a named predicate is resolved to its declaration node.
+/// A commented-out decoy declaration or a commented-out gate is not an AST
+/// node, so neither can satisfy the guard.
 void main() {
-  late String schema;
+  late List<DartSource> schema;
+  late DartSource appIconApply;
 
   setUpAll(() {
     // TODO-586　floating_lyric 四项搬到 listening 领域文件，app_icon 在 appearance
-    // 领域文件；itemBlock 只按 id 切片，把两份源拼接即可保持各 item 块独立可断言。
-    final String listeningSrc = File(
-      'lib/src/settings/settings_schema_listening.dart',
-    ).readAsStringSync();
-    final String appearanceSrc = File(
-      'lib/src/settings/settings_schema_appearance.dart',
-    ).readAsStringSync();
-    schema = '$listeningSrc\n$appearanceSrc';
+    // 领域文件；两份都解析，按 id 找各自的 item。
+    schema = <DartSource>[
+      DartSource.file('lib/src/settings/settings_schema_listening.dart'),
+      DartSource.file('lib/src/settings/settings_schema_appearance.dart'),
+    ];
+    appIconApply = DartSource.file('lib/src/utils/misc/app_icon_apply.dart');
   });
 
-  /// Returns the slice of the schema for the settings item with [id], up to the
-  /// next item id, so a `visible:` assertion is scoped to that one item.
-  String itemBlock(String id) {
-    final int start = schema.indexOf("id: '$id',");
-    expect(start, isNot(-1), reason: 'Item $id must exist in the schema.');
-    final int next = schema.indexOf("id: '", start + 5);
-    return next == -1 ? schema.substring(start) : schema.substring(start, next);
+  /// The named arguments of the settings item with [id] (exactly one item).
+  Map<String, Expression> itemArgs(String id) {
+    final List<DartSource> owners = <DartSource>[
+      for (final DartSource src in schema)
+        if (countExpressions(src.unit, "'$id'") > 0) src,
+    ];
+    expect(owners, hasLength(1), reason: 'Item $id must exist in the schema.');
+    return owners.single.namedArgumentsOfCallWith(
+      owners.single.unit,
+      'id',
+      "'$id'",
+    );
   }
+
+  /// The item's `visible:` gate, normalized (whitespace / trailing commas off).
+  String visibleOf(String id) {
+    final Expression? visible = itemArgs(id)['visible'];
+    expect(visible, isNotNull, reason: '$id must declare a visible gate.');
+    return normalizeCode(visible!.toSource());
+  }
+
+  final String androidOnly = normalizeCode('(_) => Platform.isAndroid');
 
   group('floating-lyric settings visibility', () {
     const List<String> floatingIds = <String>[
@@ -52,22 +77,22 @@ void main() {
 
     for (final String id in floatingIds) {
       test('$id is visible on Windows desktop, not Android-only', () {
-        final String block = itemBlock(id);
+        final String visible = visibleOf(id);
         // 总开关内联写判据；其余参数项统一走 _floatingLyricOn（下面单独钉它
         // 的定义同时放行两端并跟随开关）。
         expect(
-          block.contains('visible: (_) => FloatingLyricChannel.supported,') ||
-              block.contains('visible: _floatingLyricOn,'),
-          isTrue,
+          <String>[
+            normalizeCode('(_) => FloatingLyricChannel.supported'),
+            '_floatingLyricOn',
+          ],
+          contains(visible),
           reason:
               '$id must be visible on every platform with a native back-end '
               '(Android / Windows / macOS, FloatingLyricChannel.supported).',
         );
         expect(
-          RegExp(
-            r'visible:\s*\(_\)\s*=>\s*Platform\.isAndroid,',
-          ).hasMatch(block),
-          isFalse,
+          visible,
+          isNot(androidOnly),
           reason: '$id must not be gated to Android only.',
         );
       });
@@ -76,51 +101,59 @@ void main() {
     test(
       'the enable switch stays reachable while styling follows enabled state',
       () {
-        final String switchBlock = itemBlock('listening.floating_lyric');
-        final String switchVisibility = switchBlock.substring(
-          switchBlock.indexOf('visible:'),
-          switchBlock.indexOf('value:'),
-        );
         expect(
-          switchVisibility,
+          visibleOf('listening.floating_lyric'),
           isNot(contains('showFloatingLyric')),
           reason:
               'The switch must remain reachable after disabling the feature.',
         );
         for (final String id in floatingIds.skip(1)) {
           expect(
-            itemBlock(id).contains('visible: _floatingLyricOn,'),
-            isTrue,
+            visibleOf(id),
+            '_floatingLyricOn',
             reason:
                 '$id is a feature parameter; evaluate enabled state at render time.',
           );
         }
-        final int gate = schema.indexOf(
-          'bool _floatingLyricOn(SettingsContext c)',
+        expect(
+          normalizeCode(
+            schema.first.arrowExpression('_floatingLyricOn').toSource(),
+          ),
+          normalizeCode(
+            'FloatingLyricChannel.supported && c.appModel.showFloatingLyric',
+          ),
         );
-        expect(gate, greaterThan(0));
-        final String gateBody = schema.substring(
-          gate,
-          schema.indexOf(';', gate),
-        );
-        expect(gateBody, contains('FloatingLyricChannel.supported'));
-        expect(gateBody, contains('c.appModel.showFloatingLyric'));
       },
     );
 
     test('app_icon picker is visible on Android and Windows', () {
-      final String block = itemBlock('appearance.app_icon');
+      final Expression? visible = itemArgs('appearance.app_icon')['visible'];
+      // The item's `visible:` gate is either the platform expression itself or
+      // a single named predicate (O3: the schema and the CLI escape hatch share
+      // `appIconSwitchSupported`). Resolve the named form to its declaration so
+      // the guard pins the same platform set whichever way it is spelled.
       expect(
-        block.contains('hostPlatform.isAndroid || hostPlatform.isWindows'),
-        isTrue,
+        visible,
+        isA<FunctionExpression>(),
+        reason: 'app_icon must declare a `(_) => <gate>` visible gate.',
+      );
+      final Object gateBody = (visible! as FunctionExpression).body;
+      expect(gateBody, isA<ExpressionFunctionBody>());
+      Expression gate = (gateBody as ExpressionFunctionBody).expression;
+      if (gate is SimpleIdentifier) {
+        gate = appIconApply.arrowExpression(gate.name);
+      }
+      expect(
+        normalizeCode(gate.toSource()),
+        normalizeCode('hostPlatform.isAndroid || hostPlatform.isWindows'),
         reason:
             'app_icon picker now supports Windows runtime icon switching '
             '(preset + custom image), so its gate widened from Android-only.',
       );
       // Must not be regated to Android-only.
       expect(
-        RegExp(r'visible:\s*\(_\)\s*=>\s*Platform\.isAndroid,').hasMatch(block),
-        isFalse,
+        normalizeCode(visible.toSource()),
+        isNot(androidOnly),
         reason: 'app_icon must not be gated to Android only.',
       );
     });

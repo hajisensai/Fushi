@@ -110,7 +110,7 @@ void main() {
     });
   });
 
-  group('HomeVideoPage uid stream refresh', () {
+  group('HomeVideoPage uid-set refresh', () {
     late String src;
     setUpAll(() => src = page.readAsStringSync());
 
@@ -121,19 +121,22 @@ void main() {
       return src.substring(start, next < 0 ? src.length : next);
     }
 
-    test('_onVideoUidsChanged is throttled instead of refreshing per row', () {
-      final String body = bodyOf('void _onVideoUidsChanged(List<String> uids)');
-      expect(body.contains('_videoUidsRefreshInterval'), isTrue);
-      expect(
-        body.contains('_refresh()'),
-        isFalse,
-        reason: 'BUG-2577：文件夹扫描逐条落库，每条都整页刷新会让导入期间持续卡顿',
-      );
-      expect(body.contains('_refreshAfterVideoUidsChanged()'), isTrue);
-    });
+    test(
+      '_onLibraryUidSetChanged is throttled instead of refreshing per row',
+      () {
+        final String body = bodyOf('void _onLibraryUidSetChanged()');
+        expect(body.contains('_libraryUidSetRefreshInterval'), isTrue);
+        expect(
+          body.contains('_refresh()'),
+          isFalse,
+          reason: 'BUG-2577：文件夹扫描逐条落库，每条都整页刷新会让导入期间持续卡顿',
+        );
+        expect(body.contains('_refreshAfterLibraryUidSetChanged()'), isTrue);
+      },
+    );
 
     test('the trailing refresh timer is cancelled in dispose', () {
-      expect(src.contains('_videoUidsRefreshTimer?.cancel()'), isTrue);
+      expect(src.contains('_libraryUidSetRefreshTimer?.cancel()'), isTrue);
     });
   });
 }

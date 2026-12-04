@@ -1,8 +1,11 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// 查词弹窗打开期间给宿主正文 WebView 开静态硬件层（Android Hybrid Composition，
 /// `PopupBodyStaticLayerGate`）——钉住唯一收口点与每个宿主的接线。
@@ -15,10 +18,12 @@ import '../helpers/source_guard.dart';
 ///
 /// 下面按「弹窗宿主」目录枚举：新增一个宿主必须在 [_wired] 或 [_exempt] 里表态。
 void main() {
-  String read(String path) {
+  String read(String path, {List<String> engine = const <String>[]}) {
     final File f = File(path);
     expect(f.existsSync(), isTrue, reason: '$path missing');
-    return maskComments(f.readAsStringSync());
+    return maskComments(
+      readReaderSources(dart: <String>[path], engine: engine),
+    );
   }
 
   test('DictionaryPopupController 是唯一收口：监听自身变化并在 dispose 关层', () {

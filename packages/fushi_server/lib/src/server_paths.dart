@@ -14,7 +14,11 @@ library;
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart'
-    show ManagedAreaTable, StorageRootTable, scratchRootDirectory;
+    show
+        ContractError,
+        ManagedAreaTable,
+        StorageRootTable,
+        scratchRootDirectory;
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:path/path.dart' as p;
@@ -177,7 +181,7 @@ class ServerPaths extends EnginePaths {
     StorageRootId.downloads => downloads,
     StorageRootId.platformSupport ||
     StorageRootId.userExports ||
-    StorageRootId.androidAltDocuments => throw StateError(
+    StorageRootId.androidAltDocuments => throw ContractError(
       'storage root ${root.name} is not available on the headless server',
     ),
   };

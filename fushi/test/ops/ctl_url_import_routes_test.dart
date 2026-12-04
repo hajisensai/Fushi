@@ -5,8 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
 
+import 'package:fushi/src/media/video/url_stream_video.dart'
+    show streamVideoBookUid;
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart'
     show StreamVideoUrlImporter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -33,12 +37,10 @@ void main() {
   late List<CtlRoute> routes;
   late List<String> captionLangs;
   bool enabled = true;
-  bool readonly = false;
   bool failVariants = false;
 
   setUp(() {
     enabled = true;
-    readonly = false;
     failVariants = false;
     captionLangs = <String>[];
     db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -46,8 +48,7 @@ void main() {
       for (final FushiOp op in buildUrlImportOpsFor(
         kit: OpDescribeKit(OpContext(ref: _UnusedRef())),
         importer: () => StreamVideoUrlImporter(VideoBookRepository(db)),
-        videoEnabled: () => enabled,
-        isReadonly: () => readonly,
+        gates: OpGates.fake(moduleOn: (ModuleId _) => enabled),
         youtube: UrlImportYoutubeProbe(
           metadata: (String url) async => const YoutubeMetadata(
             title: 'Never Gonna Give You Up',
@@ -105,7 +106,7 @@ void main() {
     Map<String, Object?> body = const <String, Object?>{},
   }) => routes
       .singleWhere((CtlRoute r) => r.method == method && r.pattern == pattern)
-      .handler(CtlCall(method: method, path: pattern, body: body));
+      .invoke(CtlCall(method: method, path: pattern, body: body));
 
   Map<String, Object?> asMap(Object? v) => (v! as Map).cast<String, Object?>();
 
@@ -166,7 +167,7 @@ void main() {
     expect(captionLangs, isEmpty);
   });
 
-  test('导入直链：与对话框同一门面落库（字幕 / header 进 streamSpecJson），重复导入加后缀', () async {
+  test('导入直链：与对话框同一门面落库（字幕 / header 进 streamSpecJson），同一地址再导入复用', () async {
     const String url = 'https://cdn.example.com/a/movie.mp4';
     final Map<String, Object?> imported = asMap(
       await call(
@@ -183,6 +184,7 @@ void main() {
     expect(imported['key'], 'video:$uid');
     expect(imported['title'], 'movie');
     expect(imported['kind'], 'stream');
+    expect(imported['created'], isTrue);
     final VideoBookRow row = (await VideoBookRepository(db).getByBookUid(uid))!;
     expect(rootRegistry.resolveNullable(row.videoPath), url);
     final Map<String, Object?> spec =
@@ -197,8 +199,82 @@ void main() {
         body: <String, Object?>{'url': url},
       ),
     );
-    expect(again['bookUid'], isNot(uid));
-    expect(await VideoBookRepository(db).listAll(), hasLength(2));
+    // 按地址认身份：复用已有条目，不建 `(2)`，已有的字幕 / header 不被这次空参数覆盖。
+    expect(again['bookUid'], uid);
+    expect(again['created'], isFalse);
+    expect(again['title'], 'movie');
+    final List<VideoBookRow> rows = await VideoBookRepository(db).listAll();
+    expect(rows, hasLength(1));
+    expect(rows.single.streamSpecJson, row.streamSpecJson);
+    expect(again['specUpdated'], isFalse);
+  });
+
+  test('复用已有条目时这次填的 Referer / UA 并进原行（没填的字幕保留），不建新行', () async {
+    // 典型场景：第一次没填 Referer、播放 403，补上 Referer 再导入一次。
+    const String url = 'https://cdn.example.com/a/guarded.mp4';
+    final Map<String, Object?> first = asMap(
+      await call(
+        'POST',
+        UrlImportOps.root,
+        body: <String, Object?>{
+          'url': url,
+          'subtitleUrl': 'https://cdn.example.com/a/guarded.vtt',
+        },
+      ),
+    );
+    final String uid = first['bookUid']! as String;
+    final String? before = (await VideoBookRepository(
+      db,
+    ).getByBookUid(uid))!.streamSpecJson;
+
+    final Map<String, Object?> again = asMap(
+      await call(
+        'POST',
+        UrlImportOps.root,
+        body: <String, Object?>{
+          'url': url,
+          'referer': 'https://example.com/',
+          'userAgent': 'FushiTest/1',
+        },
+      ),
+    );
+    expect(again['bookUid'], uid);
+    expect(again['created'], isFalse);
+    expect(again['specUpdated'], isTrue);
+    expect(again['specBefore'], before);
+    final List<VideoBookRow> rows = await VideoBookRepository(db).listAll();
+    expect(rows, hasLength(1));
+    expect(again['specAfter'], rows.single.streamSpecJson);
+    final Map<String, Object?> spec =
+        jsonDecode(rows.single.streamSpecJson!) as Map<String, Object?>;
+    expect(spec['referer'], 'https://example.com/');
+    expect(spec['userAgent'], 'FushiTest/1');
+    expect(spec['subtitleUrl'], 'https://cdn.example.com/a/guarded.vtt');
+  });
+
+  test('YouTube 换一种地址写法再导入：按 videoId 复用同一条，不建 `(2)`', () async {
+    // 先按 watch 地址落一条（直接走入库入口，导入 YouTube 会联网取标题）。
+    final String uid = streamVideoBookUid(_yt);
+    await VideoLibraryIntake(
+      db,
+    ).admitRemoteReferences(<RemoteVideoReferenceAdmission>[
+      RemoteVideoReferenceAdmission(
+        path: _yt,
+        identity: VideoUidIdentity(uid),
+        prepare: videoRowDraft(const VideoRowDraft(title: 'Rick')),
+      ),
+    ]);
+    final Map<String, Object?> again = asMap(
+      await call(
+        'POST',
+        UrlImportOps.root,
+        body: <String, Object?>{'url': 'https://youtu.be/dQw4w9WgXcQ?si=abc'},
+      ),
+    );
+    expect(again['bookUid'], uid);
+    expect(again['created'], isFalse);
+    expect(again['title'], 'Rick');
+    expect(await VideoBookRepository(db).listAll(), hasLength(1));
   });
 
   test('参数与门：非 http(s) 400、坏字幕地址 400、模块关闭 / 只读 422', () async {
@@ -222,15 +298,6 @@ void main() {
       _status(400),
     );
     expect(() => call('GET', '${UrlImportOps.root}/probe'), _status(400));
-    readonly = true;
-    expect(
-      () => call(
-        'POST',
-        UrlImportOps.root,
-        body: <String, Object?>{'url': 'https://cdn.example.com/a.mp4'},
-      ),
-      _status(422),
-    );
     enabled = false;
     expect(
       () => call(
@@ -244,7 +311,7 @@ void main() {
   });
 
   test('HTTP 直连：参数在进实现之前校验完——400 文案都带参数名、未知参数 400、'
-      '参数错误先于模块门 / 只读门', () async {
+      '参数错误先于模块门', () async {
     Matcher bad(String message) => throwsA(
       isA<CtlFailure>()
           .having((CtlFailure f) => f.status, 'status', 400)
@@ -296,8 +363,7 @@ void main() {
       ),
       bad('未知参数：quality'),
     );
-    // 顺序：参数错误（400）先于只读门 / 模块门（422）；参数没问题才轮到门。
-    readonly = true;
+    // 参数错误（400）在进实现之前就报。
     expect(
       () => call(
         'POST',
@@ -307,14 +373,8 @@ void main() {
       bad('url 只认 http(s) 地址：file:///a.mp4'),
     );
     expect(() => call('POST', UrlImportOps.root), bad('url 缺失'));
-    expect(
-      () => call(
-        'POST',
-        UrlImportOps.root,
-        body: <String, Object?>{'url': 'https://cdn.example.com/a.mp4'},
-      ),
-      _status(422),
-    );
+    // 模块门声明在路由上、由路由入口执行；HTTP 直连面参数错误（400）在先，与迁移前
+    // 处理器里「先解析参数、再判模块」的顺序一致。
     enabled = false;
     expect(() => call('GET', '${UrlImportOps.root}/probe'), bad('url 缺失'));
     expect(

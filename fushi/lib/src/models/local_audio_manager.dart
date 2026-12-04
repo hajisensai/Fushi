@@ -119,16 +119,16 @@ class LocalAudioManager {
   );
 
   List<LocalAudioDbEntry> get entries {
-    final String raw = _prefsRepo.getPref('local_audio_dbs', defaultValue: '');
+    final String raw = _prefsRepo.prefOf<String>('local_audio_dbs', '');
     if (raw.isEmpty) {
-      final String oldPath = _prefsRepo.getPref(
+      final String oldPath = _prefsRepo.prefOf<String>(
         'local_audio_db_path',
-        defaultValue: '',
+        '',
       );
       if (oldPath.isNotEmpty) {
-        final String oldName = _prefsRepo.getPref(
+        final String oldName = _prefsRepo.prefOf<String>(
           'local_audio_db_display_name',
-          defaultValue: '',
+          '',
         );
         return [LocalAudioDbEntry(path: oldPath, displayName: oldName)];
       }
@@ -220,7 +220,7 @@ class LocalAudioManager {
           displayName: entry.displayName,
         );
         replacements[entry.path] = copied.path;
-      } catch (error, stack) {
+      } on Exception catch (error, stack) {
         ErrorLogService.instance.log(
           'LocalAudioManager.migrateTemporaryReferences',
           error,

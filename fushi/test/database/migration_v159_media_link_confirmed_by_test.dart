@@ -64,7 +64,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final Map<String, String?> byRelation = <String, String?>{
       for (final MediaLinkRow r in await migrated.allMediaLinks())
         r.relation: r.confirmedBy,

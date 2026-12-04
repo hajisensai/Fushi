@@ -348,7 +348,7 @@ class M3uChannel {
   /// 分组（`group-title`）；`#EXTGRP:` 行同样落到这里（`#EXTINF` 自带的优先）。
   final String? groupTitle;
 
-  /// 转成既有入库形状（`VideoBookRepository.importSplitPlaylist` 吃的
+  /// 转成既有入库形状（`VideoLibraryIntake.admitSplitPlaylist` 吃的
   /// [PlaylistEntry]）——频道列表不另造存储。
   PlaylistEntry toPlaylistEntry() => PlaylistEntry(title: title, path: url);
 }

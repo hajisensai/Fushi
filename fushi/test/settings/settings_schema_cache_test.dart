@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/src/settings/*
+// tests-for-changes: fushi/lib/src/sync/*
+// tests-for-changes: fushi/lib/src/sync/*/*
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNotNull;

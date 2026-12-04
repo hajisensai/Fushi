@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/src/**
 // M3E 设计体系静态守卫（原 md3_design_system_static_test；用户 2026-10-06：
 // 「md3 静态检查其实现在是 m3e」）。本仓 Material 一律按 Material 3 Expressive
 // 做：形状走 FushiM3eShape / SettingsKitRadii / FushiDesignTokens.radii，字号走
@@ -5,9 +6,12 @@
 // Apple 分支），组件走共享 Fushi* 原语。判据细节见文件末 [_m3eChromeHits]。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show AstNode, Expression, VariableDeclarationList;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/apple_design_sources.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_history_source_corpus.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
@@ -206,11 +210,6 @@ void main() {
     ],
     'lib/src/pages/implementations/dictionary_popup_layer.dart': <String>[
       'FushiPopupSurface',
-    ],
-    'lib/src/pages/implementations/floating_dict_page.dart': <String>[
-      'FushiPopupSurface',
-      'FushiCompactSearchRow',
-      'FushiOverlayScaffold',
     ],
     'lib/src/pages/implementations/book_css_editor_page.dart': <String>[
       'FushiToolScaffold',
@@ -522,13 +521,6 @@ void main() {
         'BoxDecoration(',
         'BorderRadius.circular(8)',
         'padding: const EdgeInsets.all(8)',
-      ],
-      'lib/src/pages/implementations/floating_dict_page.dart': <String>[
-        'Scaffold(',
-        'DecoratedBox(',
-        'TextField(',
-        'BorderRadius.circular(',
-        'fontSize:',
       ],
       'lib/src/pages/implementations/book_css_editor_page.dart': <String>[
         'adaptiveAppBar',
@@ -2174,18 +2166,21 @@ class AnotherPopupPart {
     ).readAsStringSync();
     final String code = maskComments(panel);
 
-    final RegExp declaration = RegExp(
-      r'const double kPopupHeadwordFontSize = ([0-9.]+);',
-    );
-    final RegExpMatch? declared = declaration.firstMatch(code);
+    // 按语法树取初值（注释掉的诱饵声明不算）；没有这条声明 initializer 直接 fail。
+    final Expression declared = DartSource(
+      panel,
+    ).initializer('kPopupHeadwordFontSize');
+    final AstNode? declList = declared.parent?.parent;
     expect(
-      declared,
-      isNotNull,
+      declList is VariableDeclarationList &&
+          declList.isConst &&
+          declList.type?.toSource() == 'double',
+      isTrue,
       reason:
           'the strip must name its headword size as a documented '
           'cross-boundary constant, not an inline literal',
     );
-    final double dartSize = double.parse(declared!.group(1)!);
+    final double dartSize = double.parse(declared.toSource());
 
     // popup.css 的 `.expression` 就是弹窗 headword 那一行。
     final String popupCss = File('assets/popup/popup.css').readAsStringSync();
@@ -3393,8 +3388,8 @@ class AnotherPopupPart {
       // 状态动画时长 / 曲线必须来自共享动效 token：MD3 时代的
       // fushiMd3StateDuration / fushiMd3StateCurve，或 M3E 弹簧推导的
       // FushiMotion.short（effects default）/ FushiMotion.standard（2026-10 M3E
-      // 列表与卡片共享层把 FushiListItem 迁到了后者）。经 einkSafeDuration 包装
-      // （eink 下归零）也算合规——守卫的意图是「用共享 token」，不是「禁止 eink
+      // 列表与卡片共享层把 FushiListItem 迁到了后者）。经 fushiMotionDuration 包装
+      // （墨水屏 / 减弱动态效果下归零）也算合规——守卫的意图是「用共享 token」，不是「禁止 eink
       // 例外」；禁止的是页面 / 组件自写 Duration 字面量。
       const List<String> durationTokens = <String>[
         'fushiMd3StateDuration',
@@ -3404,13 +3399,15 @@ class AnotherPopupPart {
         durationTokens.any(
           (String token) =>
               section.contains('duration: $token') ||
-              section.contains('duration: einkSafeDuration(context, $token)'),
+              section.contains(
+                'duration: fushiMotionDuration(context, $token)',
+              ),
         ),
         isTrue,
         reason:
             '$start section must animate with a shared state-motion token '
             '(fushiMd3StateDuration or M3E FushiMotion.short, optionally '
-            'eink-gated via einkSafeDuration)',
+            'motion-gated via fushiMotionDuration)',
       );
       expect(
         section.contains('curve: fushiMd3StateCurve') ||
@@ -3567,25 +3564,6 @@ class AnotherPopupPart {
     );
     expect(mineButton, isNot(contains("Text('+")));
     expect(mineButton, isNot(contains('FushiFocusable(')));
-
-    final String floatingSource = File(
-      'lib/src/pages/implementations/floating_dict_page.dart',
-    ).readAsStringSync();
-    final String floatingTitle = _functionSource(
-      floatingSource,
-      'Widget _buildTitleBar()',
-      'Widget _buildSearchBar()',
-    );
-    final String floatingSearch = _functionSource(
-      floatingSource,
-      'Widget _buildSearchBar()',
-      'Widget _buildResults()',
-    );
-    for (final String section in <String>[floatingTitle, floatingSearch]) {
-      expect(section, contains('FushiDesignTokens.of(context)'));
-      expect(section, contains('tokens.spacing'));
-      expect(section, isNot(contains('const EdgeInsets.symmetric(')));
-    }
   });
 
   test('media search shell no longer depends on legacy floating search', () {

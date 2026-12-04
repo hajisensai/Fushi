@@ -15,6 +15,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/torrent/download_relocate_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -23,7 +24,9 @@ import 'package:path/path.dart' as p;
 import '../../helpers/test_storage_roots.dart';
 
 /// 只实现改名 / 移动 / 列文件三条路径的后端：恒成功。
-class _OkBackend implements TorrentBackend {
+class _OkBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   _OkBackend(this.files);
 
   final List<TorrentFileEntry> files;
@@ -116,8 +119,9 @@ void main() {
 
     DownloadRelocateService serviceFor(List<TorrentFileEntry> files) =>
         DownloadRelocateService(
-          backendFactory: () => _OkBackend(files),
-          pathMappings: () async => const <VideoDownloadPathMapping>[],
+          backendFactory: () =>
+              RoutedTorrentBackend.single('embedded', _OkBackend(files)),
+          pathMappings: (String _) async => const <VideoDownloadPathMapping>[],
           applyRelocation: VideoBookRepository(db).applyDownloadRelocation,
         );
 

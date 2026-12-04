@@ -16,7 +16,8 @@ import 'package:fushi_compute/fushi_compute.dart' show FfcImageFormat;
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/image_mosaic.dart';
 import 'package:image/image.dart' as img;
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_core/fushi_core.dart'
+    show NativeLibraryUnavailableError, runIsolateWithRoots;
 
 /// 裁出的卡图编码。
 enum MangaCropEncoding {
@@ -57,8 +58,8 @@ class MangaPageCropResult {
         probeImageNative(bytes);
     if (info == null) return null;
     return (width: info.width, height: info.height);
-  } catch (_) {
-    // 嗅探解码器本身就可能对损坏字节抛（GIF 头越界等），与解码失败同一处理。
+  } on Exception {
+    // 原生调用失败与解码失败同一处理；原生库加载失败（硬依赖，是 Error）原样上抛（BUG-5813）。
     return null;
   }
 }
@@ -164,6 +165,8 @@ MangaPageCropResult? cropMangaPage(
       width: out.width,
       height: out.height,
     );
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } catch (_) {
     return null;
   }

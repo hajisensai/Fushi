@@ -64,7 +64,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final VideoMetadataCharacterRow? character = await migrated
         .getVideoMetadataCharacter('character:mal:7');
     expect(character?.name, 'Hirasawa, Yui');

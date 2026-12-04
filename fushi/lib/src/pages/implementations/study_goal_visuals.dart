@@ -450,7 +450,6 @@ class StudyGoalDayStrip extends StatelessWidget {
       if (!d.active) continue;
       peak = math.max(peak, math.max(d.value, d.share).toDouble());
     }
-    final Duration duration = fushiMotionDuration(context, FushiMotion.medium);
     const double tickHeight = 2;
     return Semantics(
       container: true,
@@ -468,7 +467,7 @@ class StudyGoalDayStrip extends StatelessWidget {
                 child: FushiTooltip(
                   message: i < labels.length ? labels[i] : '',
                   excludeFromSemantics: true,
-                  child: _day(days[i], peak, duration, tickHeight),
+                  child: _day(context, days[i], peak, tickHeight),
                 ),
               ),
             ],
@@ -479,9 +478,9 @@ class StudyGoalDayStrip extends StatelessWidget {
   }
 
   Widget _day(
+    BuildContext context,
     StudyGoalDay d,
     double peak,
-    Duration duration,
     double tickHeight,
   ) {
     if (!d.active) {
@@ -511,7 +510,7 @@ class StudyGoalDayStrip extends StatelessWidget {
                 begin: 0,
                 end: peak <= 0 ? 0 : d.value / peak,
               ),
-              duration: duration,
+              duration: fushiMotionDuration(context, FushiMotion.medium),
               curve: FushiMotion.standard,
               builder: (BuildContext _, double f, Widget? _) => Container(
                 height: math.max(3, room * f),

@@ -1,7 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        Argument,
+        Expression,
+        MethodInvocation,
+        NamedArgument,
+        SimpleStringLiteral;
+import 'package:drift/drift.dart' hide Expression;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
@@ -9,8 +16,10 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_js_event_source.dart';
 
 /// BUG-1280 守卫：从书架打开书后自动切进「双页漫画」（spread）展开，就再也唤不出
 /// 底栏、退不出这本书。
@@ -38,6 +47,7 @@ void main() {
     const String leftUrl = 'fushi.local/OEBPS/img/left.png';
     const String rightUrl = 'fushi.local/OEBPS/img/right.png';
     final String html = buildSpreadPageHtml(
+      documentId: 1,
       navigationGeneration: 1,
       leftUrl: leftUrl,
       rightUrl: rightUrl,
@@ -49,7 +59,7 @@ void main() {
     test('图片以外的点击有专桥回传 Dart', () {
       expect(
         html,
-        contains("callHandler('$kEmptyTapBridge')"),
+        contains("fushiBridge.emit('$kEmptyTapBridge')"),
         reason: 'spread 页没有这条桥就没有任何唤出底栏的手势 → 退不出书',
       );
       expect(
@@ -60,7 +70,9 @@ void main() {
     });
 
     test('点在图片上仍走图片查看器，不误报成空白点（位置断言）', () {
-      final int bridgeIdx = html.indexOf("callHandler('$kEmptyTapBridge')");
+      final int bridgeIdx = html.indexOf(
+        "fushiBridge.emit('$kEmptyTapBridge')",
+      );
       final int guardIdx = html.indexOf("tagName === 'IMG'");
       expect(guardIdx, greaterThan(0), reason: '缺少 IMG 短路');
       expect(
@@ -70,7 +82,7 @@ void main() {
       );
       expect(
         html,
-        contains("callHandler('onImageTap'"),
+        contains("fushiBridge.emit('onImageTap'"),
         reason: '点图片查看原图是既有行为，不得被本次修复吃掉',
       );
     });
@@ -108,9 +120,9 @@ void main() {
     });
 
     test('空白桥与 spreadReady 就绪门控互不干扰 (TODO-1229 不回退)', () {
-      expect(html, contains("callHandler('spreadReady', 1)"));
+      expect(html, contains("fushiBridge.emit('spreadReady', 1)"));
       expect(html, contains('function signalReady'));
-      expect("callHandler('spreadReady', 1)".allMatches(html).length, 1);
+      expect("fushiBridge.emit('spreadReady', 1)".allMatches(html).length, 1);
     });
   });
 
@@ -118,12 +130,8 @@ void main() {
     final String source = readReaderPageSource();
 
     test('注册了 $kEmptyTapBridge 处理器，且无条件翻转底栏 + 夺回焦点', () {
-      final int idx = source.indexOf("handlerName: '$kEmptyTapBridge'");
-      expect(idx, greaterThan(0), reason: 'JS 发了桥而 Dart 不接 = 桥是死的');
-      // 切到下一个 handler 注册为止，只看本处理器函数体。
-      final int end = source.indexOf('addJavaScriptHandler', idx + 1);
-      expect(end, greaterThan(idx));
-      final String body = source.substring(idx, end);
+      // JS 发了桥而 Dart 不接 = 桥是死的；只看正文 router 里该事件的落地处。
+      final String body = readerJsEventCaseBody(source, 'ReaderSpreadTapEmpty');
 
       expect(
         body,
@@ -144,11 +152,7 @@ void main() {
     });
 
     test('点图片路径夺回阅读焦点，ESC 仍能退出', () {
-      final int idx = source.indexOf("handlerName: 'onImageTap'");
-      expect(idx, greaterThan(0));
-      final int end = source.indexOf('addJavaScriptHandler', idx + 1);
-      expect(end, greaterThan(idx));
-      final String body = source.substring(idx, end);
+      final String body = readerJsEventCaseBody(source, 'ReaderImageTap');
 
       expect(
         body,
@@ -177,7 +181,7 @@ void main() {
       );
 
       final int guardIdx = body.indexOf('if (_spreadDocumentLoaded)');
-      final int injectIdx = body.indexOf('readerEngineSource(');
+      final int injectIdx = body.indexOf('ReaderEngineBundle.source(');
       expect(guardIdx, greaterThan(0), reason: '守卫必须是真分支，不是提一嘴的注释');
       expect(injectIdx, greaterThan(0), reason: '正文引擎注入点没了，本守卫需要跟着重写');
       expect(guardIdx, lessThan(injectIdx), reason: '守卫必须在注入之前，放在后面等于没有');
@@ -219,10 +223,10 @@ void main() {
       // 本标记的写点；要守的是「从双页切歌词，歌词就绪不被 spread 守卫挡死」——
       // 歌词文档必须装进歌词自己的 WebView，就绪走自己的 finalize，绝不经
       // _onChapterLoadComplete 的 spread 守卫。
-      // _loadLyricsPage 是错误收口包装，装载逻辑在 _loadLyricsPageUnguarded。
+      // _loadLyricsPage 是错误收口包装，装载逻辑在 _loadLyricsPageBody。
       final String lyricsBody = methodBody(
         source,
-        'Future<void> _loadLyricsPageUnguarded()',
+        'Future<void> _loadLyricsPageBody()',
       );
       expect(
         lyricsBody,
@@ -294,15 +298,39 @@ void main() {
       const String kSettingsFile = 'lib/src/reader/reader_settings.dart';
       const String kSourceFile =
           'lib/src/media/sources/reader_fushi_source.dart';
-      final String settingsSrc = File(kSettingsFile).readAsStringSync();
-      final String sourceSrc = File(kSourceFile).readAsStringSync();
-
-      final RegExpMatch? settingsHit = RegExp(
-        r"_get<String>\(\s*'spread_mode'\s*,\s*'([a-z]+)'\s*\)",
-      ).firstMatch(settingsSrc);
-      final RegExpMatch? sourceHit = RegExp(
-        r"key:\s*'spread_mode'\s*,\s*defaultValue:\s*'([a-z]+)'",
-      ).firstMatch(sourceSrc);
+      // 按语法树取两处兜底默认（注释掉的诱饵调用不算）：
+      // `_get<String>('spread_mode', '<默认>')` 的第二个位置实参、
+      // `getPreference(key: 'spread_mode', defaultValue: ...)` 的 `defaultValue:`。
+      String? settingsHit;
+      for (final Expression call in callsNamed(
+        DartSource.file(kSettingsFile).unit,
+        '_get',
+      )) {
+        final List<Expression> args = <Expression>[
+          for (final Argument a
+              in (call as MethodInvocation).argumentList.arguments)
+            if (a is! NamedArgument) a.argumentExpression,
+        ];
+        if (args.length == 2 &&
+            args.first is SimpleStringLiteral &&
+            (args.first as SimpleStringLiteral).value == 'spread_mode') {
+          settingsHit = stringValue(args[1]);
+        }
+      }
+      String? sourceHit;
+      for (final Expression call in callsNamed(
+        DartSource.file(kSourceFile).unit,
+        'getPreference',
+      )) {
+        final Map<String, Expression> named = namedArgumentsOf(call);
+        final Expression? key = named['key'];
+        final Expression? fallback = named['defaultValue'];
+        if (key is SimpleStringLiteral &&
+            key.value == 'spread_mode' &&
+            fallback != null) {
+          sourceHit = stringValue(fallback);
+        }
+      }
 
       // `isNotNull` 在本文件里与 drift 的同名符号撞车（两边都被 import），
       // 故用显式 `!= null`，语义相同。
@@ -317,8 +345,8 @@ void main() {
         reason: '$kSourceFile 里找不到 spread_mode 的兜底默认，守卫已失效',
       );
 
-      final String settingsDefault = settingsHit!.group(1)!;
-      final String sourceDefault = sourceHit!.group(1)!;
+      final String settingsDefault = settingsHit!;
+      final String sourceDefault = sourceHit!;
       expect(
         sourceDefault,
         settingsDefault,

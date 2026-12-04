@@ -1,3 +1,7 @@
+// tests-for-changes: *
+// (_expandGlob lists the step's directory for a CI command's glob; a step
+// without `working-directory` runs at the repository root, so that listing is
+// the root's own files -- files only, subdirectories do not change it.)
 // The ledger between CI and tool/pre_push_check.dart: every job that runs on
 // each push to a pull request, and for each of its `run:` steps whether a
 // local run reproduces it (and as which pre-push step) or why it cannot.
@@ -17,6 +21,7 @@
 import 'dart:io';
 
 import 'ci_workflows.dart';
+import 'git_bash.dart';
 
 /// The steps of pre_push_check that reproduce a CI step, in the order a run
 /// executes them inside their lane (pre_push_gate_plan.dart).
@@ -26,6 +31,9 @@ enum LocalGate {
 
   /// history-guard.yml: no script that would truncate a full clone.
   shallowFetchGuard,
+
+  /// history-guard.yml: no baked-in secret tracked (tool/git_hooks/secret_guard.sh).
+  trackedSecretsGuard,
 
   /// `bash tool/rust_format.sh check`.
   rustFormat,
@@ -39,11 +47,16 @@ enum LocalGate {
   /// tool/check_release_policy.ps1.
   releasePolicy,
 
-  /// The `python3 tool/..._test.py` unit tests of ci-config-gate.
+  /// The `python3 …_test.py` unit tests of ci-config-gate (`tool/` and
+  /// `.github/scripts/`).
   toolPythonTests,
 
   /// services/leaderboard `npm test`.
   leaderboardWorkerTests,
+
+  /// `node tools/browser-extension/scripts/sync-mirrors.mjs --check`: the
+  /// extension source and its bundled asset mirror are byte-identical.
+  extensionMirror,
 
   /// The affected app tests (enumeration guards, path-literal guards, direct
   /// importers, changed test files): pre_push_check's own selection.
@@ -78,6 +91,12 @@ enum LocalGate {
 
   /// packages/fushi_lints/tool/ci_gate.sh against the merge base.
   fushiLintsGate,
+
+  /// `bash tool/analyze_standalone.sh`: `dart analyze --fatal-infos` of the
+  /// packages outside the root pub workspace (tool/pub_get_standalone.sh
+  /// lists them), which neither `flutter analyze` nor the fushi_lints mounts
+  /// see.
+  standaloneAnalyze,
 }
 
 /// What a local run does about one CI `run:` step.
@@ -160,6 +179,12 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
       LocalGate.toolPythonTests,
     ),
     'Symbol index unit tests': GateCoverage.local(LocalGate.toolPythonTests),
+    'Server path filter unit tests': GateCoverage.local(
+      LocalGate.toolPythonTests,
+    ),
+    // The same script as main.yml's step: run once when both are due.
+    'Analyze the standalone packages (not workspace members)':
+        GateCoverage.local(LocalGate.standaloneAnalyze, coveredBy: 'main.yml'),
     'Flutter pub get': _setup,
     'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Run workflow / release-script guard tests': GateCoverage.local(
@@ -181,6 +206,11 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
   'history-guard.yml/no-shallow-fetch': <String, GateCoverage>{
     'Reject scripts that would truncate a full clone': GateCoverage.local(
       LocalGate.shallowFetchGuard,
+    ),
+  },
+  'history-guard.yml/no-tracked-secrets': <String, GateCoverage>{
+    'Reject tracked baked-in secrets': GateCoverage.local(
+      LocalGate.trackedSecretsGuard,
     ),
   },
   'leaderboard-worker.yml/test': <String, GateCoverage>{
@@ -228,11 +258,10 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Analyze packages that mount fushi_lints': GateCoverage.local(
       LocalGate.packageAnalyze,
     ),
+    'Analyze the standalone packages (not workspace members)':
+        GateCoverage.local(LocalGate.standaloneAnalyze),
     'Run JS behavior tests (jsdom)': GateCoverage.local(
       LocalGate.jsBehaviorTests,
-    ),
-    'Run browser-extension JS behavior tests': GateCoverage.local(
-      LocalGate.extensionJsTests,
     ),
     'Decide whether the Android release verify build is needed': _setup,
     'Android JVM unit tests (:app:testDebugUnitTest)': GateCoverage.ciOnly(
@@ -250,8 +279,17 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
       'informational (`flutter pub outdated || true`): it cannot fail the job',
     ),
   },
+  'main.yml/browser-extension': <String, GateCoverage>{
+    'Check browser-extension asset mirror is in sync': GateCoverage.local(
+      LocalGate.extensionMirror,
+    ),
+    'Run browser-extension JS behavior tests': GateCoverage.local(
+      LocalGate.extensionJsTests,
+    ),
+  },
   'main.yml/affected-tests': <String, GateCoverage>{
     'Flutter pub get': _setup,
+    'Resolve the standalone packages': _setup,
     'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Run affected tests (guards + direct importers of the changed files)':
         GateCoverage.local(LocalGate.appTests),
@@ -505,23 +543,6 @@ RegExp? ciConfigGuardPattern(Map<String, CiWorkflow> workflows) {
   return null;
 }
 
-/// Git Bash on Windows (a bare `bash` there is System32's WSL launcher),
-/// `bash` elsewhere.
-String resolveBash() {
-  if (!Platform.isWindows) return 'bash';
-  final ProcessResult where = Process.runSync('where', <String>['git']);
-  for (final String line in '${where.stdout}'.split(RegExp(r'\r?\n'))) {
-    if (line.trim().isEmpty) continue;
-    Directory dir = File(line.trim()).parent;
-    for (int i = 0; i < 3; i++) {
-      final File bash = File('${dir.path}/bin/bash.exe');
-      if (bash.existsSync()) return bash.path;
-      dir = dir.parent;
-    }
-  }
-  return 'bash';
-}
-
 /// The shells a local run can stand in for: the script is command lines,
 /// which [localArgvOfCiCommand] starts directly.
 const Set<String> kReproducibleShells = <String>{'bash', 'sh', 'pwsh'};
@@ -536,16 +557,21 @@ Set<String> ciComputedEnvOf(CiStep step) => <String>{
 /// Why a local run cannot reproduce [step] by running its command lines;
 /// null when it can. [provided] names the CI-computed variables the gate
 /// supplies itself (the merge base for the pull request's base SHA).
-/// [conditionIsLocalSelection]: the step's `if:` only reads CI's plan and the
-/// local run decides the same thing by its own selection
-/// ([GateCoverage.provisionsPackageTests]).
+/// [conditionIsLocalSelection]: the step's `if:` ([CiStep.selection]) only
+/// reads CI's plan and the local run decides the same thing by its own
+/// selection ([GateCoverage.provisionsPackageTests]).
 String? ciStepNotReproducible(
   CiStep step, {
   Set<String> provided = const <String>{},
   bool conditionIsLocalSelection = false,
 }) {
-  if (step.condition != null && !conditionIsLocalSelection) {
-    return 'it runs under `if: ${step.condition}`, which only CI evaluates';
+  // Only the selecting part of the `if:` matters: `!cancelled()` /
+  // `steps.<id>.outcome == 'success'` order the step within its CI job
+  // (tool/test_flow/ci_step_independence.dart), which a local run of its
+  // command does not have.
+  final String? selection = step.selection;
+  if (selection != null && !conditionIsLocalSelection) {
+    return 'it runs under `if: $selection`, which only CI evaluates';
   }
   if (step.shell != null && !kReproducibleShells.contains(step.shell)) {
     return 'its shell is `${step.shell}`';

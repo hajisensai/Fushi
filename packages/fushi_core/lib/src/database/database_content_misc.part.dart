@@ -413,8 +413,7 @@ mixin _FushiDbContentMisc
         .toList(growable: false);
   }
 
-  /// 监听 EPUB 书 bookKey 集合，供书架在任意导入路径落库后自动刷新（同
-  /// [watchVideoBookUids]，BUG-793）。消费方按集合 `.distinct` 去重，改作者/封面等
+  /// 监听 EPUB 书 bookKey 集合，供书架在任意导入路径落库后自动刷新（BUG-793）。消费方按集合 `.distinct` 去重，改作者/封面等
   /// 纯列更新（集合不变）不触发重算。
   ///
   /// 只投影 bookKey 列：这条流在 `epub_books` 每次写入时都重跑，之前是全列
@@ -646,20 +645,39 @@ mixin _FushiDbContentMisc
       );
 
   /// 写入 / 抬高一条按身份墓碑：同键只在 [deletedAt] 严格更大时覆盖（碑戳只增
-  /// 不减，BUG-2220）。本机删除与同步 / 备份落地都经这里。
+  /// 不减，BUG-2220）。本机删除与同步 / 备份落地都经这里。比较按 [syncStampNewer]、
+  /// 落地戳截到 [capFutureSyncStamp]（BUG-3367 毒戳纪律）；返回写完之后这块碑**实际存着**
+  /// 的删除戳（对端的毒戳碑没压过已存碑时就是已存值），调用方拿它判哪些段被压
+  /// （[applyStudySegmentTombstone]）。
   ///
   /// v105：碑按 [profileId]（null = 当前激活 Profile）分区。
-  Future<void> upsertStudySegmentTombstone({
+  Future<int> upsertStudySegmentTombstone({
     required String mediaKind,
     required String mediaKey,
     required int deletedAt,
     int? profileId,
+    int? nowMs,
   }) async {
     final int scope = profileId ?? await resolveActiveProfileId();
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     await into(studySegmentTombstones).insert(
-      _studySegmentTombstoneRow(scope, mediaKind, mediaKey, deletedAt),
-      onConflict: _studySegmentTombstoneRaise(deletedAt),
+      _studySegmentTombstoneRow(
+        scope,
+        mediaKind,
+        mediaKey,
+        capFutureSyncStamp(deletedAt, nowMs: now),
+      ),
+      onConflict: _studySegmentTombstoneRaise(deletedAt, nowMs: now),
     );
+    final StudySegmentTombstoneRow stored =
+        await (select(studySegmentTombstones)..where(
+              (t) =>
+                  t.profileId.equals(scope) &
+                  t.mediaKind.equals(mediaKind) &
+                  t.mediaKey.equals(mediaKey),
+            ))
+            .getSingle();
+    return stored.deletedAt;
   }
 
   StudySegmentTombstonesCompanion _studySegmentTombstoneRow(
@@ -674,16 +692,20 @@ mixin _FushiDbContentMisc
     deletedAt: deletedAt,
   );
 
-  /// 同键碑只在 [deletedAt] 严格更大时覆盖（碑戳只增不减，BUG-2220）。
+  /// 同键碑只在 [deletedAt] 严格更大时覆盖（碑戳只增不减，BUG-2220）；「更大」按
+  /// [storedSyncStampOlderThan]，写下的是 [capFutureSyncStamp] 截过的戳。
   DoUpdate<$StudySegmentTombstonesTable, StudySegmentTombstoneRow>
-  _studySegmentTombstoneRaise(int deletedAt) => DoUpdate(
-    (old) => StudySegmentTombstonesCompanion(deletedAt: Value(deletedAt)),
+  _studySegmentTombstoneRaise(int deletedAt, {required int nowMs}) => DoUpdate(
+    (old) => StudySegmentTombstonesCompanion(
+      deletedAt: Value(capFutureSyncStamp(deletedAt, nowMs: nowMs)),
+    ),
     target: [
       studySegmentTombstones.profileId,
       studySegmentTombstones.mediaKind,
       studySegmentTombstones.mediaKey,
     ],
-    where: (old) => old.deletedAt.isSmallerThanValue(deletedAt),
+    where: (old) =>
+        storedSyncStampOlderThan(old.deletedAt, deletedAt, nowMs: nowMs),
   );
 
   /// v92：删某媒体的 `study_segments` 事实 + 立按身份的墓碑（同一事务）。墓碑
@@ -734,7 +756,10 @@ mixin _FushiDbContentMisc
           b.insert(
             studySegmentTombstones,
             _studySegmentTombstoneRow(scope, mediaKind, key, deletedAt),
-            onConflict: _studySegmentTombstoneRaise(deletedAt),
+            onConflict: _studySegmentTombstoneRaise(
+              deletedAt,
+              nowMs: deletedAt,
+            ),
           );
         }
       });
@@ -875,7 +900,6 @@ mixin _FushiDbContentMisc
     int? gameSessionId,
     int? gameStartMs,
     int? gameEndMs,
-    String? gameDateKey,
   }) => transaction(() async {
     for (final StudySegmentsCompanion row in segments) {
       await (update(
@@ -887,17 +911,15 @@ mixin _FushiDbContentMisc
         studySegments,
       ).insertOnConflictUpdate(await _stampStudySegmentProfile(row));
     }
-    if (gameSessionId != null &&
-        gameStartMs != null &&
-        gameEndMs != null &&
-        gameDateKey != null) {
+    if (gameSessionId != null && gameStartMs != null && gameEndMs != null) {
       await (update(
         galgameSessions,
       )..where((t) => t.id.equals(gameSessionId))).write(
         GalgameSessionsCompanion(
           startMs: Value(gameStartMs),
           endMs: Value(gameEndMs),
-          dateKey: Value(gameDateKey),
+          // 日键随结束时刻重派生，与落库同一实现（BUG-5700）。
+          dateKey: Value(_FushiDbStatistics.galgameSessionDateKeyOf(gameEndMs)),
         ),
       );
     }
@@ -1560,7 +1582,7 @@ mixin _FushiDbContentMisc
   }
 
   /// 全部书的章状态：书 uid → (chapterKey → 行)。书架列书一次取完（同
-  /// `ReaderPositionRepository.findAllByBookUid` 的理由：逐本查是 N 次串行往返）。
+  /// `ReaderProgressStore.findAllByBookUid` 的理由：逐本查是 N 次串行往返）。
   /// 在线漫画的书架进度按章 `readAt` 算（BUG-4356），所以书架需要它。
   Future<Map<String, Map<String, MangaChapterStateRow>>>
   getAllMangaChapterStatesByBook() async {

@@ -1269,7 +1269,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
     cues: widget.controller.cues,
     currentCueIndex: widget.controller.currentCueIndex,
     // 音画延迟校正后的位置：与 controller 求 cue 命中同一根时间轴。
-    positionMs: widget.controller.effectiveSubtitleClockMs,
+    positionMs: widget.controller.effectiveSubtitleClockMs?.sinkMs,
     follow: _autoScroll,
   );
 
@@ -3534,7 +3534,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
           if (motion)
             TweenAnimationBuilder<double>(
               tween: Tween<double>(begin: 0.45, end: 1),
-              duration: const Duration(milliseconds: 900),
+              duration: fushiMotionDuration(context, Durations.extralong3),
               curve: FushiMotion.standard,
               builder: (BuildContext _, double v, Widget? child) =>
                   Opacity(opacity: v, child: child),

@@ -32,6 +32,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart' show AssetEntry;
 import 'package:path/path.dart' as p;
@@ -211,6 +213,10 @@ void main() {
         'video:b',
         'manga:a',
       ]);
+      // 种类载荷以 JSON 对象文本越过形状边界，wire 上仍是对象。
+      expect(m.items.first.payloadJson, '{"videoPath":"x"}');
+      expect(m.items.last.payloadJson, '{}');
+      expect(m.canonicalJson(), contains('"payload":{"videoPath":"x"}'));
       final OnlineLibraryManifest back = OnlineLibraryManifest.fromJson(
         jsonDecode(m.canonicalJson()),
       );
@@ -273,13 +279,14 @@ void main() {
         'music:m1',
         'novel:${onlineNovelItemKey('demo.novel', '/novel/9')}',
       });
+      final Map<String, Object?> payload =
+          jsonDecode(byKey['manga:${manga.bookKey}']!.payloadJson)
+              as Map<String, Object?>;
       final Map<String, Object?> entry =
-          (byKey['manga:${manga.bookKey}']!.payload['entry']!
-                  as Map<String, Object?>)
-              .cast<String, Object?>();
+          (payload['entry']! as Map<String, Object?>).cast<String, Object?>();
       expect(entry['chapters'], isEmpty, reason: '章表不进清单，收到的设备打开时刷新');
       expect(entry['subscribed'], isTrue);
-      expect(byKey['manga:${manga.bookKey}']!.payload['uid'], manga.uid);
+      expect(payload['uid'], manga.uid);
     });
 
     test('对端新加的建；本机删掉的不建回；对端重新加了照常建；本机墓碑挡住', () async {
@@ -503,16 +510,14 @@ void main() {
         audioDatabaseRoot: work,
         tempDir: work,
         deviceId: id,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
       );
 
       final SyncRunReport empty = SyncRunReport();
-      await orch(a, 'devA').syncOnlineLibraryCloudForTest(empty);
+      await orch(
+        a,
+        'devA',
+      ).runKinds(empty, const <SyncKindId>{SyncKindId.onlineLibrary});
       expect(
         (await store.listChildren(
           kSyncCollectionsNamespace,
@@ -524,11 +529,20 @@ void main() {
       final EpubBookRow manga = await _addManga(a, work, _manga('/m/1', 'M1'));
       await _addAnimeEpisode(b);
       final SyncRunReport ra = SyncRunReport();
-      await orch(a, 'devA').syncOnlineLibraryCloudForTest(ra);
+      await orch(
+        a,
+        'devA',
+      ).runKinds(ra, const <SyncKindId>{SyncKindId.onlineLibrary});
       final SyncRunReport rb = SyncRunReport();
-      await orch(b, 'devB').syncOnlineLibraryCloudForTest(rb);
+      await orch(
+        b,
+        'devB',
+      ).runKinds(rb, const <SyncKindId>{SyncKindId.onlineLibrary});
       final SyncRunReport ra2 = SyncRunReport();
-      await orch(a, 'devA').syncOnlineLibraryCloudForTest(ra2);
+      await orch(
+        a,
+        'devA',
+      ).runKinds(ra2, const <SyncKindId>{SyncKindId.onlineLibrary});
       expect(<String>[...ra.errors, ...rb.errors, ...ra2.errors], isEmpty);
 
       expect(rb.onlineLibraryItemsApplied, 1);
@@ -539,11 +553,14 @@ void main() {
       expect(
         (await store.listChildren(kSyncCollectionsNamespace))
             .map((AssetEntry e) => e.name)
-            .where(isOnlineLibraryManifestName)
+            .where(kOnlineLibraryManifestKind.isFileName)
             .toSet(),
         <String>{'online-library-devA.json', 'online-library-devB.json'},
       );
-      expect(isCollectionsManifestName('online-library-devA.json'), isFalse);
+      expect(
+        kCollectionsManifestKind.isFileName('online-library-devA.json'),
+        isFalse,
+      );
     });
   });
 
@@ -577,13 +594,7 @@ void main() {
       audioDatabaseRoot: work,
       tempDir: work,
       deviceId: id,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncVideoFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
 
     Future<(FushiSyncServer, String)> startServer(
@@ -633,7 +644,7 @@ void main() {
         clientDb,
         backend,
         'client-a',
-      ).syncOnlineLibraryLiveForTest(report, backend);
+      ).runKinds(report, const <SyncKindId>{SyncKindId.onlineLibrary});
       expect(report.errors, isEmpty);
       expect(report.peerGaps, isEmpty);
       expect(report.onlineLibraryItemsApplied, 1);
@@ -646,7 +657,7 @@ void main() {
         clientDb,
         backend,
         'client-a',
-      ).syncOnlineLibraryLiveForTest(again, backend);
+      ).runKinds(again, const <SyncKindId>{SyncKindId.onlineLibrary});
       expect(again.errors, isEmpty);
       expect(again.onlineLibraryItemsApplied, 0);
     });
@@ -668,13 +679,13 @@ void main() {
         a,
         backendA,
         'dev-a',
-      ).syncOnlineLibraryLiveForTest(ra, backendA);
+      ).runKinds(ra, const <SyncKindId>{SyncKindId.onlineLibrary});
       final SyncRunReport rb = SyncRunReport();
       await orch(
         b,
         backendB,
         'dev-b',
-      ).syncOnlineLibraryLiveForTest(rb, backendB);
+      ).runKinds(rb, const <SyncKindId>{SyncKindId.onlineLibrary});
       expect(<String>[...ra.errors, ...rb.errors], isEmpty);
       expect(rb.onlineLibraryItemsApplied, 1);
       expect(await b.getEpubBook(manga.bookKey), isNotNull);

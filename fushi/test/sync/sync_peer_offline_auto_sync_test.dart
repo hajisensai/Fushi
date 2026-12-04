@@ -45,13 +45,11 @@ class _ThrowingBackend implements SyncBackend {
 SyncChannel _interconnectOffline() => SyncChannel(
   _ThrowingBackend(SyncPeerUnreachableError()),
   type: SyncBackendType.fushiServer,
-  isInterconnect: true,
 );
 
 SyncChannel _cloudRefused() => SyncChannel(
   _ThrowingBackend(const SocketException('Connection refused')),
   type: SyncBackendType.webDav,
-  isInterconnect: false,
 );
 
 List<String> _allTaskErrors() => <String>[

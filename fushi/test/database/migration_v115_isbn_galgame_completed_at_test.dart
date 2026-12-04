@@ -33,14 +33,11 @@ void main() {
     );
     Future<void> session(String gameId, int endMs, int profileId) =>
         original.insertGalgameSession(
-          GalgameSessionsCompanion.insert(
-            gameId: gameId,
-            startMs: endMs - 1000,
-            endMs: endMs,
-            durationSeconds: 1,
-            dateKey: '2026-09-01',
-            profileId: Value<int>(profileId),
-          ),
+          gameId: gameId,
+          startMs: endMs - 1000,
+          endMs: endMs,
+          durationSeconds: 1,
+          profileId: profileId,
         );
     await game('played', 2);
     await game('played_no_sessions', 2);
@@ -74,7 +71,6 @@ void main() {
       isMainProcess: false,
     );
     addTearDown(migrated.close);
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final QueryRow version = await migrated
         .customSelect('PRAGMA user_version')
         .getSingle();
@@ -114,7 +110,6 @@ void main() {
   test('fresh v115 schema has both columns', () async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
-    expect(db.schemaVersion, kFushiDbSchemaVersion);
     final Set<String> epubCols = <String>{
       for (final QueryRow row
           in await db.customSelect("PRAGMA table_info('epub_books')").get())

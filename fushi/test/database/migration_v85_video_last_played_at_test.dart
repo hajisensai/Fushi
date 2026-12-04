@@ -103,7 +103,6 @@ void main() {
         .customSelect('PRAGMA user_version')
         .getSingle();
     expect(version.read<int>('user_version'), kFushiDbSchemaVersion);
-    expect(db.schemaVersion, kFushiDbSchemaVersion);
 
     final List<VideoBookRow> rows = await db.allVideoBooks();
     expect(rows, hasLength(4), reason: '迁移丢一行就是丢一部视频的观看记录');

@@ -266,9 +266,9 @@ void main() {
         reason: '歌词分支不返回 = 被盖住的正文又开始替歌词翻页记账',
       );
       expect(
-        containsIdentifierCall(lyricsBranch, 'consumeExplicitNavigationReveal'),
-        isTrue,
-        reason: '一次性 reveal 登记在歌词模式消费掉，不留到退出后迟到拽正文',
+        body.indexOf('controller.revealDecision'),
+        allOf(greaterThan(0), lessThan(lyrics)),
+        reason: '这次通知的 reveal 在歌词分支之前读：一次性 reveal 只随这一次通知，不留到退出后',
       );
       // 正文跟随路径（翻页 / 高亮）在歌词分支之后，歌词模式到不了。
       expect(body.indexOf('AudiobookBridge.highlight('), greaterThan(lyrics));
@@ -308,7 +308,7 @@ void main() {
         isTrue,
         reason: '音频 matchable 坐标必须先换成学习单位（BUG-2333）',
       );
-      expect(containsIdentifierCall(unit, 'studyRangeForUniqueText'), isTrue);
+      expect(containsIdentifierCall(unit, 'studySpanOfUniqueText'), isTrue);
       expect(
         containsIdentifier(unit, '_chapterIndexForText'),
         isFalse,
@@ -424,7 +424,7 @@ void main() {
       final String note = methodBody(src, '  void _noteLyricsUserActivity()');
       expect(containsCodeLine(note, '_studyClock?.touch();'), isTrue);
       expect(
-        'if (browsing) _noteLyricsUserActivity();'.allMatches(src),
+        'if (event.browsing) _noteLyricsUserActivity();'.allMatches(src),
         hasLength(1),
       );
     });
@@ -456,13 +456,7 @@ void main() {
         isFalse,
         reason: '正文 WebView 的挂载与视口不随进出歌词变化（卸载重建会漏显存）',
       );
-      final String webCreated = src.substring(
-        src.indexOf('  Widget _buildWebView() {'),
-        src.indexOf(
-          "handlerName: 'onTextSelected'",
-          src.indexOf('  Widget _buildWebView() {'),
-        ),
-      );
+      final String webCreated = methodBody(src, '  Widget _buildWebView()');
       expect(
         containsIdentifierCall(webCreated, '_loadLyricsPage'),
         isFalse,

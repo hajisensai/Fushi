@@ -5,6 +5,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discMemberBackingFilePath, discRootForMemberPath;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
@@ -41,19 +42,29 @@ registerDownloadedRemoteDisc({
       continue;
     }
     final RemoteVideoInfo? info = remoteById[title.id];
-    await repo.saveVideoBook(
-      VideoBooksCompanion(
-        bookUid: Value(title.id),
-        title: Value(
-          info?.title ?? p.basenameWithoutExtension(title.path.split('/').last),
+    // 身份是 host 的标题 id：本机这张盘就是它的落点，同 id 重下覆盖同一行。
+    (await VideoLibraryIntake(repo.database).admitDiscTitles(
+      <DiscTitleAdmission>[
+        DiscTitleAdmission(
+          path: memberPath,
+          identity: VideoUidIdentity(title.id),
+          prepare: videoRowDraft(
+            VideoRowDraft(
+              title:
+                  info?.title ??
+                  p.basenameWithoutExtension(title.path.split('/').last),
+              fields: VideoBooksCompanion(
+                // 与本机原盘导入同一口径（`admitSplitPlaylist`）：盘内 PGS 由盘自己管。
+                embeddedSubtitleTrack: const Value<int?>(0),
+                importedAt: Value(info?.importedAt ?? importedAt),
+              ),
+            ),
+          ),
         ),
-        videoPath: Value(rootRegistry.toStored(memberPath)),
-        // 与本机原盘导入同一口径（`importSplitPlaylist`）：盘内 PGS 由盘自己管。
-        embeddedSubtitleTrack: const Value<int?>(0),
-        importedAt: Value(info?.importedAt ?? importedAt),
-      ),
-    );
+      ],
+    )).single.admittedOrThrow;
     if (info != null) {
+      // 看完标记在视频进度单一仓里（不在行上）：沿用 host 的完成时间与标记时间。
       await repo.progress.adoptRemoteCompleted(
         title.id,
         completedAt: info.completedAt,

@@ -1,8 +1,10 @@
 import 'dart:collection';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/field_declaration_scan.dart';
 import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
@@ -17,7 +19,7 @@ void main() {
 
     setUpAll(() {
       // TODO-589 batch8: _interceptRequest / _cachedChapterHtml /
-      // _putChapterHtml / _buildSanitizedChapterHtmlBytes /
+      // _putChapterHtml / _buildSanitizedChapterHtml /
       // _prefetchAdjacentChapter / _onChapterLoadComplete 已搬到
       // reader_fushi/webview.part.dart，故改读「主壳 + 全部 part」合并语料。
       // TODO-2527: 语料先掩码 + 窗口改花括号配对。旧写法七个窗口全是「本方法名 →
@@ -29,12 +31,17 @@ void main() {
     });
 
     test('HTML 缓存是有界 LRU（LinkedHashMap + 容量上限）', () {
+      // 按语法树取字段 `_sanitizedHtmlCache` 的声明类型：字段名与类型都是节点，
+      // dart format 折行不影响，别处同名的类型串（局部变量、注释）不能顶替。
       expect(
-        containsCodeLine(
-          src,
-          'LinkedHashMap<String, Uint8List> _sanitizedHtmlCache',
-        ),
-        isTrue,
+        <String?>[
+          for (final String file in readerFushiPageFiles())
+            ...declaredFieldTypes(
+              File(file).readAsStringSync(),
+              '_sanitizedHtmlCache',
+            ),
+        ],
+        <String>['LinkedHashMap<EpubResolvedPath, SanitizedChapterHtml>'],
         reason: '跨章 HTML 缓存必须用 LinkedHashMap 维护 LRU 顺序',
       );
       expect(
@@ -52,7 +59,7 @@ void main() {
       expect(
         containsCodeLine(
           payloadBody,
-          '_buildAndCacheChapterHtml(filePath, data)',
+          '_buildAndCacheChapterHtml(resolved, data)',
         ),
         isTrue,
         reason:
@@ -63,9 +70,9 @@ void main() {
       // novel-17d：缓存命中不读盘。两份按路径键控的缓存（章节 HTML LRU、样式表净化
       // 缓存）必须在 `readAsBytes` **之前**查；旧实现先整章读盘再查缓存，命中时字节白读。
       final int htmlLookup = payloadBody.indexOf(
-        '_cachedChapterHtml(filePath)',
+        '_cachedChapterHtml(resolved)',
       );
-      final int cssLookup = payloadBody.indexOf('_sanitizedCssCache[filePath]');
+      final int cssLookup = payloadBody.indexOf('_sanitizedCssCache[resolved]');
       final int read = payloadBody.indexOf('await file.readAsBytes()');
       expect(htmlLookup, greaterThanOrEqualTo(0), reason: 'HTML 缓存查找缺失');
       expect(cssLookup, greaterThanOrEqualTo(0), reason: 'CSS 缓存查找缺失');
@@ -101,7 +108,10 @@ void main() {
     });
 
     test('_cachedChapterHtml 命中即把条目顶到 MRU', () {
-      final String body = methodBody(src, 'Uint8List? _cachedChapterHtml(');
+      final String body = methodBody(
+        src,
+        'SanitizedChapterHtml? _cachedChapterHtml(',
+      );
       expect(
         containsCodeLine(body, '_sanitizedHtmlCache.remove(filePath)'),
         isTrue,
@@ -124,10 +134,13 @@ void main() {
         isTrue,
         reason: '超限时淘汰 keys.first（最旧/最久未用）',
       );
-      // 旧写法拿 `_buildSanitizedChapterHtmlBytes` 当右边界，顺带证明了它存在。
+      // 旧写法拿 `_buildSanitizedChapterHtml` 当右边界，顺带证明了它存在。
       // 换成花括号配对后不再需要它定边界，存在性单独锁住。
       expect(
-        containsCodeLine(src, 'Uint8List _buildSanitizedChapterHtmlBytes('),
+        containsCodeLine(
+          src,
+          'SanitizedChapterHtml _buildSanitizedChapterHtml(',
+        ),
         isTrue,
         reason: 'sanitize+inject 构建入口必须还在',
       );

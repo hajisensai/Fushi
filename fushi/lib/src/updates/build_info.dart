@@ -12,8 +12,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 本构建的标识信息。[id] 是 Android applicationId（其他平台为 null）。
 class BuildInfo {

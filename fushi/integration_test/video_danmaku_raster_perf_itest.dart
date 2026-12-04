@@ -171,7 +171,7 @@ Future<String> _seedVideo(VideoBookRepository repo) async {
     '${dir.path}${Platform.pathSeparator}danmaku-perf.danmaku.xml',
   ).writeAsString(_danmakuXml());
   final String bookUid = singleVideoBookUid(videoPath);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: const Value('danmaku-perf'),

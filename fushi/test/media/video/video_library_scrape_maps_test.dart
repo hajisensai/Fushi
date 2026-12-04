@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_home_layout.dart';
 import 'package:fushi/src/media/video/video_library_scrape_maps.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:sqlite3/common.dart' show CommonDatabase;
 
 /// 拍板 design-nmv-video16-scrape-refresh ②：库页刮削展示映射改增量刷新。
@@ -264,28 +263,6 @@ void main() {
     (maps, cursor) = await step(maps, cursor, '全量清理');
     expect(maps.metadataWorkByCollection, isEmpty);
     expect(maps.airYearByUid, isEmpty);
-  });
-
-  test('书架行合并：只换点名的行，不存在的删掉，顺序不动', () async {
-    for (final String uid in <String>['a', 'b', 'c']) {
-      await video(uid);
-    }
-    final List<VideoBookRow> base = await VideoBookRepository(db).listForShelf()
-      ..sort(
-        (VideoBookRow x, VideoBookRow y) => x.bookUid.compareTo(y.bookUid),
-      );
-    await db.updateVideoBookTitle('b', 'B2');
-    await db.customStatement("DELETE FROM video_books WHERE book_uid = 'c'");
-    final List<VideoBookRow> fresh = await VideoBookRepository(
-      db,
-    ).listForShelfByUids(<String>{'b', 'c'});
-    final List<VideoBookRow> merged = mergeVideoShelfRows(base, fresh, <String>{
-      'b',
-      'c',
-    });
-    expect(merged.map((VideoBookRow r) => r.bookUid), <String>['a', 'b']);
-    expect(merged[1].title, 'B2');
-    expect(identical(merged[0], base[0]), isTrue);
   });
 }
 

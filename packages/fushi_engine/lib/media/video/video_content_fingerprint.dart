@@ -29,6 +29,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart'
     show computeOpenSubtitlesMovieHash;
+import 'package:fushi_engine/media/video/intake/video_storage_presence.dart'
+    show videoStorageVolumeOnline, videoStorageVolumeRoot;
 import 'package:fushi_engine/media/video/video_source_fingerprint.dart';
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
@@ -222,7 +224,8 @@ bool isVideoContentFingerprintCandidate(VideoBookRow row) {
 /// - 已有指纹的行只在 [recheckUids] 里才 stat 比对，大小或修改时刻变了（文件原地被
 ///   换掉）就重算。默认不复查：书架后台补算只管缺的，来源扫描只复查本轮扫到的文件，
 ///   不为全库每个文件每次都 stat 一遍网络盘。
-/// - 盘根不在线（移动硬盘没插、网络盘没挂）的行整根跳过，每个根只探一次。
+/// - 所在存储卷不在线（移动硬盘没插、网络盘没挂、SD 卡没装上；卷根判据
+///   [videoStorageVolumeRoot]）的行整卷跳过，每个卷只探一次。
 /// - 最后清掉已经没有对应视频行的指纹。
 ///
 /// [known] 给了就复用（调用方刚取过整表），否则这里取一次。[fingerprintOf] 供测试替换。
@@ -239,7 +242,7 @@ Future<int> backfillVideoContentFingerprints(
       rows ?? await (db.select(db.videoBookEntries)).get();
   final Map<String, VideoContentFingerprintRow> existing =
       known ?? await db.allVideoContentFingerprints();
-  final Map<String, bool> rootOnline = <String, bool>{};
+  final Map<String, bool> volumeOnline = <String, bool>{};
   int written = 0;
   for (final VideoBookRow row in all) {
     if (isCancelled?.call() ?? false) break;
@@ -248,8 +251,11 @@ Future<int> backfillVideoContentFingerprints(
     final bool recheck = recheckUids.contains(row.bookUid);
     if (have != null && !recheck) continue;
     final String path = rootRegistry.localPathOrEmpty(row.videoPath);
-    final String root = p.rootPrefix(path);
-    final bool online = rootOnline[root] ??= await _directoryExists(root);
+    final String? volume = videoStorageVolumeRoot(path);
+    if (volume == null) continue;
+    final bool online = volumeOnline[volume] ??= await videoStorageVolumeOnline(
+      volume,
+    );
     if (!online) continue;
     final FileStat stat;
     try {
@@ -272,20 +278,11 @@ Future<int> backfillVideoContentFingerprints(
   return written;
 }
 
-Future<bool> _directoryExists(String path) async {
-  if (path.isEmpty) return false;
-  try {
-    return await Directory(path).exists();
-  } on FileSystemException {
-    return false;
-  }
-}
-
 /// 把库里的采样指纹（`osh:`）逐个升级成整文件 SHA-256，返回写入的行数。
 ///
 /// - 只处理还有视频行、能记指纹（[isVideoContentFingerprintCandidate]）的行；
-/// - 盘根不在线的整根跳过（每个根只探一次），文件不在 / 读不了 / 算的期间在变的跳过，
-///   下一轮再试；
+/// - 所在存储卷不在线的整卷跳过（卷根判据 [videoStorageVolumeRoot]，每个卷只探一次），
+///   文件不在 / 读不了 / 算的期间在变的跳过，下一轮再试；
 /// - 一次只算一个文件，每个文件前后查 [isCancelled]（原生整文件哈希本身不可打断，最多
 ///   等当前这一个）；
 /// - 文件原地换过（大小 / 修改时刻与旧指纹不同）照样算：记下的是它现在的内容。
@@ -307,15 +304,18 @@ Future<int> upgradeVideoContentFingerprintsToFullHash(
   final List<VideoBookRow> rows = await (db.select(
     db.videoBookEntries,
   )..where((VideoBookEntries t) => t.bookUid.isIn(pending))).get();
-  final Map<String, bool> rootOnline = <String, bool>{};
+  final Map<String, bool> volumeOnline = <String, bool>{};
   int written = 0;
   for (final VideoBookRow row in rows) {
     if (isCancelled?.call() ?? false) break;
     if (!isVideoContentFingerprintCandidate(row)) continue;
-    final String root = p.rootPrefix(
+    final String? volume = videoStorageVolumeRoot(
       rootRegistry.localPathOrEmpty(row.videoPath),
     );
-    final bool online = rootOnline[root] ??= await _directoryExists(root);
+    if (volume == null) continue;
+    final bool online = volumeOnline[volume] ??= await videoStorageVolumeOnline(
+      volume,
+    );
     if (!online) continue;
     final VideoContentFingerprint? full = await fullHashOf(
       rootRegistry.localPathOrEmpty(row.videoPath),

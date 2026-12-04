@@ -9,6 +9,7 @@ import 'package:fushi/src/media/tracking/plugin/tracking_plugin_models.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/tracking/tracking_rate_gate.dart';
+import '../../../helpers/pump_real_until.dart';
 
 /// Pieces of the tracking plugin settings UI tests: an in-memory engine
 /// (no FFI: the real engine runs its work in isolates, which `testWidgets`'
@@ -225,13 +226,14 @@ final Finder _progress = find.byWidgetPredicate(
 /// least [minRounds] rounds and until no progress indicator is left, then
 /// settles the animations.
 Future<void> settle(WidgetTester tester, {int minRounds = 12}) async {
-  for (int round = 0; round < 200; round++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 5)),
-    );
-    await tester.pump(const Duration(milliseconds: 16));
-    if (round >= minRounds && _progress.evaluate().isEmpty) break;
-  }
+  await pumpRealUntil(
+    tester,
+    () => _progress.evaluate().isEmpty,
+    what: 'tracking plugin progress indicators gone',
+    realStep: const Duration(milliseconds: 5),
+    pumpStep: const Duration(milliseconds: 16),
+    minRounds: minRounds + 1,
+  );
   await tester.pumpAndSettle();
 }
 
@@ -251,12 +253,13 @@ Future<void> drive(WidgetTester tester, Future<void> future) async {
       },
     ),
   );
-  for (int round = 0; round < 200 && !done; round++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 5)),
-    );
-    await tester.pump(const Duration(milliseconds: 16));
-  }
+  await pumpRealUntil(
+    tester,
+    () => done,
+    what: 'done',
+    realStep: const Duration(milliseconds: 5),
+    pumpStep: const Duration(milliseconds: 16),
+  );
   expect(done, isTrue, reason: 'the future did not complete');
   if (failure case (final Object error, final StackTrace stack)) {
     Error.throwWithStackTrace(error, stack);

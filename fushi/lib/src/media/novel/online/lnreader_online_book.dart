@@ -19,7 +19,7 @@ import 'package:fushi/src/media/novel/online/lnreader_epub_assembler.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_missing_images.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
-import 'package:fushi/src/media/novel/online/novel_online_sources_gate.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/novel/online/online_novel_chapter_loader.dart';
 import 'package:fushi/src/media/novel/online/online_novel_missing_images.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -609,7 +609,9 @@ LnReaderOnlineChapterLoader? lnReaderOnlineChapterLoaderFor({
   required LnReaderManager Function() manager,
   bool? onlineSourcesAvailable,
 }) {
-  if (!(onlineSourcesAvailable ?? isNovelOnlineSourcesAvailable)) return null;
+  if (!(onlineSourcesAvailable ?? OnlineSourceKind.novel.isAvailable)) {
+    return null;
+  }
   final LnReaderOnlineBookDescriptor? descriptor =
       LnReaderOnlineBookDescriptor.tryParse(row?.sourceMetadata);
   if (row == null || descriptor == null) return null;
@@ -880,7 +882,7 @@ class LnReaderOnlineChapterLoader extends SerialOnlineNovelChapterLoader
       extractDir,
       index,
     );
-    // 读改写放进事务：阅读器后台整本重算的写回（`persistRecomputedChapterCharCounts`）
+    // 读改写放进事务：阅读器后台整本重算的写回（`OpenedEpubBook.persistChapterCharCounts`）
     // 也是对同一行 chaptersJson 的读改写。不串行的话，一方读到旧行、另一方中途
     // 写入、前者再整列写回，就把后者的值盖掉（正文字数被写回成占位页字数，或口径
     // 标记被冲掉）。数字在事务外算好，事务里只有两条 SQL。

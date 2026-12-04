@@ -789,14 +789,6 @@ HeavyJob? joinHeavyJob(int? capMb, {void Function(String line)? log}) {
 HeavyJob? get joinedHeavyJob => _joinedJob;
 HeavyJob? _joinedJob;
 
-const int _kProcessTerminate = 0x0001;
-const int _kProcessSetQuota = 0x0100;
-
-final int Function(int, int, int) _openProcess = _kernel32
-    .lookupFunction<
-      IntPtr Function(Uint32, Int32, Uint32),
-      int Function(int, int, int)
-    >('OpenProcess');
 final int Function(int) _closeHandle = _kernel32
     .lookupFunction<Int32 Function(IntPtr), int Function(int)>('CloseHandle');
 final int Function(int, int) _terminateJob = _kernel32
@@ -819,10 +811,11 @@ class HeavyStepJob {
 
   int _handle;
 
-  /// The step's memory ceiling in MB.
-  final int capMb;
+  /// The step's memory ceiling in MB; null for [openUncapped].
+  final int? capMb;
 
-  /// A job with a [capMb] ceiling and kill-on-close, empty until [adopt].
+  /// A job with a [capMb] ceiling and kill-on-close, empty until a process
+  /// is created in it ([handle]).
   /// Null wherever [joinHeavyJob] gives none (non-Windows, CI,
   /// FUSHI_HEAVY=off) or the OS refuses: the step then runs in the tool's
   /// job alone.
@@ -830,12 +823,26 @@ class HeavyStepJob {
     if (!Platform.isWindows || sizeOf<IntPtr>() != 8) return null;
     final String? skip = heavyLeaseSkipReason(Platform.environment);
     if (skip == 'CI' || skip == 'FUSHI_HEAVY=off') return null;
+    return _create(capMb);
+  }
+
+  /// A kill-on-close job without a ceiling: no throttling, only the end of
+  /// what the step leaves behind, so also under CI / FUSHI_HEAVY=off
+  /// (test_flow/step_processes.dart). Null off Windows x64 or when the OS
+  /// refuses.
+  static HeavyStepJob? openUncapped() {
+    if (!Platform.isWindows || sizeOf<IntPtr>() != 8) return null;
+    return _create(null);
+  }
+
+  static HeavyStepJob? _create(int? capMb) {
     final int job = _createJob(nullptr, nullptr);
     if (job == 0) return null;
     final Pointer<Uint8> info = calloc<Uint8>(_kExtendedLimitSize);
     try {
-      info.cast<Uint32>()[16 ~/ 4] = _kLimitKillOnJobClose | _kLimitJobMemory;
-      info.cast<Uint64>()[120 ~/ 8] = capMb * 1024 * 1024;
+      info.cast<Uint32>()[16 ~/ 4] =
+          _kLimitKillOnJobClose | (capMb != null ? _kLimitJobMemory : 0);
+      if (capMb != null) info.cast<Uint64>()[120 ~/ 8] = capMb * 1024 * 1024;
       if (_setJob(
             job,
             _kExtendedLimitInformation,
@@ -852,32 +859,11 @@ class HeavyStepJob {
     return HeavyStepJob._(job, capMb);
   }
 
-  /// Puts the process [pid] -- and everything it starts from now on -- into
-  /// this job. False when the OS refused (the process already ended, or the
-  /// job is closed): it then stays in the tool's job.
-  ///
-  /// The caller starts the process first and adopts it next, so a child the
-  /// process starts in between (cmd.exe starting the real command when the
-  /// caller runs it through a shell) is in the tool's job only: outside this
-  /// step's ceiling and not ended by [close]. The window is the few
-  /// milliseconds between the two calls (test/tools/heavy_step_job_test.dart
-  /// measures the usual case: the shell's child lands in the step's job).
-  /// What slips through is still inside the tool's job ([joinHeavyJob]): its
-  /// memory counts against the tool-wide ceiling and it dies with the tool.
-  bool adopt(int pid) {
-    if (_handle == 0) return false;
-    final int process = _openProcess(
-      _kProcessSetQuota | _kProcessTerminate,
-      0,
-      pid,
-    );
-    if (process == 0) return false;
-    try {
-      return _assignJob(_handle, process) != 0;
-    } finally {
-      _closeHandle(process);
-    }
-  }
+  /// The job's handle (0 once closed): what test_flow/
+  /// step_processes_windows.dart creates a step's process inside, so that
+  /// the process is in the job from its first instruction on and everything
+  /// it starts is too.
+  int get handle => _handle;
 
   /// CPU time (user + kernel) the step's tree has used so far, the
   /// processes that already ended included; null when the OS does not say.
@@ -917,6 +903,12 @@ class HeavyStepJob {
     } finally {
       calloc.free(info);
     }
+  }
+
+  /// Ends every process still in the job; the job stays open.
+  void terminate() {
+    if (_handle == 0) return;
+    _terminateJob(_handle, 1);
   }
 
   /// Ends every process still in the job and closes it; safe to call twice.

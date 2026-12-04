@@ -80,7 +80,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final String conflicts = await planOf(
       migrated,
       'SELECT entity_kind, entity_id, field_key FROM srs_field_edits '

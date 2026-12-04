@@ -71,7 +71,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final MusicPlayEventRow old = await migrated
         .select(migrated.musicPlayEvents)
         .getSingle();

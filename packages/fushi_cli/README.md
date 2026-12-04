@@ -52,8 +52,11 @@ app 侧路由在 `fushi/lib/src/ops/ctl_*.dart`，CLI 侧命令在 `lib/src/comm
 `--no-launch`。
 
 退出码与 `fushi_server ctl` 同一套 sysexits 约定：0 成功 / 1 app 拒绝或请求失败 /
-64 用法错误 / 69 app 未运行、找不到或起不来 / 75 等待就绪超时（稍后重试）/
-77 鉴权失败 / 78 控制通道目录解析不出。
+64 用法错误 / 69 app 未运行、找不到或起不来 / 75 等待就绪超时（稍后重试；`ai ask`
+的那句话没送进对话也是它）/ 76 app 的回复不合约定（缺字段、形状不对）/ 77 鉴权失败 /
+78 控制通道目录解析不出。退出码只取 `lib/src/cli_output.dart` 的那张表。`--json` 时失败
+（含用法错误）在 stdout 给 `{"ok":false,"exitCode":…,"error":…}`，原因同时写 stderr；
+参数本身解析不出来时认不出 `--json`，只写 stderr。
 
 ## 控制通道
 

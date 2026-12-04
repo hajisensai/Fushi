@@ -1,3 +1,7 @@
+import 'dart:async' show StreamSubscription, Timer, unawaited;
+import 'dart:convert' show jsonEncode;
+import 'dart:io';
+
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -11,10 +15,6 @@ import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
 import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'dart:async' show StreamSubscription, Timer, unawaited;
-import 'dart:convert' show jsonEncode;
-import 'dart:io';
-
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'
@@ -103,8 +103,7 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
         FushiFloatingChromeOverlay,
         FushiSpringReveal;
 import 'package:fushi_core/fushi_core.dart';
-// BUG-813：构造 ReaderPositionsCompanion 回填下载书的阅读进度需要 drift 的 Value（
-// fushi_core 未再导出它）。
+// 远程书架下载回写书行（EpubBooksCompanion）需要 drift 的 Value（fushi_core 未再导出它）。
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -181,6 +180,7 @@ import 'package:fushi/src/sync/remote_book_source_host.dart';
 import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/sync/hidden_remote_book.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi/src/sync/manual_sync_ui.dart';
 import 'package:fushi/src/sync/remote_audiobook_revision.dart';
@@ -2231,6 +2231,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     List<MediaItem> books, [
     AsyncSnapshot<_RemoteBookState?>? remoteSnapshot,
   ]) {
+    if (!_mangaOnly) {
+      // 书单出一份就体检一次（自愈被旧数据根遗弃的路径 + 断链集合）：由书单本身触发，
+      // 与哪张字幕书卡被 build 脱钩——卡还没滚到、收在合集里、被筛选掉时照样自愈。
+      ref.watch(srtBookPathHealthProvider);
+    }
     final List<SrtBook> srtBooks = _mangaOnly
         ? const <SrtBook>[]
         : ref.watch(srtBooksProvider).valueOrNull ?? const <SrtBook>[];
@@ -3953,7 +3958,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
             thumbnailsDirectory: appModel.thumbnailsDirectory,
             servicesEnabled: () =>
                 appModel.moduleVisibility.isEnabled(ModuleId.services),
-            migrationReadonly: () => appModel.isMigrationReadonly,
           ),
           // 系列关联（一个关联计入每一卷）在系列卡的「追踪」区管理。
           trackingSection: isMediaTrackingEnabled(appModel.moduleVisibility)

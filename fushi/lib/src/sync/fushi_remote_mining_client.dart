@@ -1,11 +1,12 @@
 import 'dart:convert';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:fushi_engine/sync/remote_source_note.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
@@ -33,21 +34,42 @@ enum RemoteDuplicateCheck {
 /// 「制卡到服务端」发送器的窄接口（供 [RemoteMiningAnkiRepository] 依赖，便于单测注入假实现，
 /// 不必拉起真实 HTTP + SyncRepository）。生产实现是 [FushiRemoteMiningClient]。
 abstract class RemoteSourceNoteSender {
-  String? sourcePeerUrl(String sourceId);
-  String? sourcePeerIdentity(String sourceId);
   Future<void> bindSourcePeer(
     String sourceId,
     String peerUrl, {
     required String pairingIdentity,
   });
   Future<AnkiSourceNote?> readSourceNote(String sourceId);
+
+  /// 在 [original] 读到的那台设备上渲染（见 [PairedDeviceSourceNoteLocation]）。
   Future<Map<String, String>> prepareForwardedSourceNote(
-    ForwardedMinePayload payload,
-  );
+    ForwardedMinePayload payload, {
+    required AnkiSourceNote original,
+  });
+
+  /// 写到 [original] 读到的那台设备。
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
   });
+}
+
+/// 出处笔记读自哪台已配对设备（[AnkiSourceNote.location]）。只在进程内随句柄走：[peer]
+/// 带生效凭据，不上 wire、不进草稿；草稿只存 [peerUrl]（安全的展示地址）与 [peerIdentity]。
+class PairedDeviceSourceNoteLocation extends AnkiSourceNoteLocation {
+  PairedDeviceSourceNoteLocation(this.peer, {required this.identity});
+
+  /// 读到这条笔记的配对条目（含本次生效的凭据）。
+  final FushiClientUrl peer;
+
+  /// 读到时按完整配对列表判出的 host 身份（[HostIdentity.of]）；null = 认不出。
+  final HostIdentity? identity;
+
+  @override
+  String get peerUrl => peer.url;
+
+  @override
+  String get peerIdentity => sourcePeerPairingIdentity(peer, identity);
 }
 
 /// Non-secret identity of an authenticated pairing. A reused network address
@@ -180,7 +202,7 @@ abstract class RemoteMineSender {
   Future<AnkiMediaDedupReport?> runMediaDedup({required bool dryRun});
 }
 
-/// 互联「制卡到服务端」的客户端发送器。传输走共享的 [InterconnectPostTransport]
+/// 互联「制卡到服务端」的客户端发送器。传输走共享的 [InterconnectHostFanout]
 /// （enabled 候选按序 fallback / `Basic base64(hibiki:token)` / https 带指纹走钉扎 client /
 /// 每候选独立回收），本类只管端点 `/api/mine/forward` 与 `/api/duplicate`，以及更长的
 /// 默认超时（制卡请求体带媒体字节，LAN 上可能几 MB）。
@@ -202,7 +224,7 @@ class FushiRemoteMiningClient
        _activeProfileUid = activeProfileUid,
        _chosenTarget = chosenTarget,
        _onTargetUnavailable = onTargetUnavailable,
-       _transport = InterconnectPostTransport(
+       _transport = InterconnectHostFanout(
          repo: repo,
          httpClient: httpClient,
          pinnedClientFactory: pinnedClientFactory,
@@ -213,7 +235,7 @@ class FushiRemoteMiningClient
        _mediaDedupTimeout = mediaDedupTimeout;
 
   final SyncRepository _repo;
-  final InterconnectPostTransport _transport;
+  final InterconnectHostFanout _transport;
 
   /// 本机当前 profile 的 uid：「主机默认」也带上它，主机服务同一份 profile 时卡落进那份（§4.1）。
   final Future<String?> Function()? _activeProfileUid;
@@ -228,20 +250,11 @@ class FushiRemoteMiningClient
   final Duration _mineTimeout;
   final Duration _duplicateTimeout;
 
-  /// 每条来源编辑绑定的对端与它的 host 身份（绑定时按完整配对列表判出）。
+  /// 每条出处只向哪台设备读（[bindSourcePeer] 续草稿时绑定，或上一次成功读到它的设备），
+  /// 连同绑定时按完整配对列表判出的 host 身份：同一出处的后续读取不改投到别的主机。写入 /
+  /// 渲染不查这张表，跟着句柄上的位置走（[PairedDeviceSourceNoteLocation]）；只有从 wire
+  /// 解出、不带位置的句柄才按这里的绑定定位置，没有绑定就拒绝，绝不重新挑一台主机。
   final Map<String, _SourcePeer> _sourcePeers = <String, _SourcePeer>{};
-
-  /// Public display identity only; credentials stay in the transport snapshot.
-  @override
-  String? sourcePeerUrl(String sourceId) => _sourcePeers[sourceId]?.peer.url;
-
-  @override
-  String? sourcePeerIdentity(String sourceId) {
-    final _SourcePeer? bound = _sourcePeers[sourceId];
-    return bound == null
-        ? null
-        : sourcePeerPairingIdentity(bound.peer, bound.identity);
-  }
 
   @override
   Future<void> bindSourcePeer(
@@ -250,7 +263,7 @@ class FushiRemoteMiningClient
     required String pairingIdentity,
   }) async {
     CardSourceLink.validateSourceId(sourceId);
-    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(pairingIdentity)) {
+    if (!isSha256Hex(pairingIdentity)) {
       throw const FormatException('Missing or invalid saved pairing identity');
     }
     final Uri? saved = Uri.tryParse(peerUrl);
@@ -304,6 +317,7 @@ class FushiRemoteMiningClient
       path: '/api/anki/source/read',
       body: <String, dynamic>{'sourceId': sourceId},
       timeout: _noteTypeTimeout,
+      idempotent: true,
       authErrorMessage:
           'The Fushi Interconnect server rejected source editing.',
       onlyCandidate: _sourcePeers[sourceId]?.peer,
@@ -317,8 +331,11 @@ class FushiRemoteMiningClient
     if (note.sourceId != sourceId || outcome.candidate == null) {
       throw const FormatException('Source note identity mismatch');
     }
-    _sourcePeers[sourceId] = await _stableSourcePeer(outcome.candidate!);
-    return note;
+    final _SourcePeer bound = await _stableSourcePeer(outcome.candidate!);
+    _sourcePeers[sourceId] = bound;
+    return note.locatedAt(
+      PairedDeviceSourceNoteLocation(bound.peer, identity: bound.identity),
+    );
   }
 
   /// 草稿记下的对端要稳定：属于一台带 hostId 的 host（[HostIdentity.of]）时取该 host
@@ -341,12 +358,14 @@ class FushiRemoteMiningClient
 
   @override
   Future<Map<String, String>> prepareForwardedSourceNote(
-    ForwardedMinePayload payload,
-  ) async {
-    final String? sourceId = payload.sourceLink?.sourceId;
-    if (sourceId == null) throw StateError('Missing source identity');
+    ForwardedMinePayload payload, {
+    required AnkiSourceNote original,
+  }) async {
+    if (payload.sourceLink?.sourceId != original.sourceId) {
+      throw StateError('Missing source identity');
+    }
     final Map<String, dynamic> json = await _postBoundSource(
-      sourceId: sourceId,
+      peer: _peerOf(original),
       path: '/api/anki/source/prepare',
       body: payload.toJson(),
     );
@@ -360,7 +379,7 @@ class FushiRemoteMiningClient
   }) async {
     if (fields.isEmpty) return;
     await _postBoundSource(
-      sourceId: original.sourceId,
+      peer: _peerOf(original),
       path: '/api/anki/source/patch',
       body: <String, dynamic>{
         'original': encodeRemoteSourceNote(original),
@@ -369,20 +388,33 @@ class FushiRemoteMiningClient
     );
   }
 
-  Future<Map<String, dynamic>> _postBoundSource({
-    required String sourceId,
-    required String path,
-    required Map<String, dynamic> body,
-  }) async {
-    final FushiClientUrl? peer = _sourcePeers[sourceId]?.peer;
+  /// [original] 读到的那台设备：句柄带位置就用它；从 wire 解出、不带位置的按本客户端对这条
+  /// 出处的读取绑定（[_sourcePeers]）；都没有就拒绝。读在本机 / 复习里的句柄不经对端写。
+  FushiClientUrl _peerOf(AnkiSourceNote original) {
+    final AnkiSourceNoteLocation? location = original.location;
+    if (location is PairedDeviceSourceNoteLocation) return location.peer;
+    if (location != null) {
+      throw StateError('The source note was not read on a paired device.');
+    }
+    final FushiClientUrl? peer = _sourcePeers[original.sourceId]?.peer;
     if (peer == null) {
       throw StateError('Read the source note before editing it.');
     }
+    return peer;
+  }
+
+  Future<Map<String, dynamic>> _postBoundSource({
+    required FushiClientUrl peer,
+    required String path,
+    required Map<String, dynamic> body,
+  }) async {
     return _requireSourceResponse(
       await _transport.post(
         path: path,
         body: body,
         timeout: _mineTimeout,
+        // prepare 会在主机上备好媒体、patch 改写已有卡：都不重发。
+        idempotent: false,
         authErrorMessage:
             'The Fushi Interconnect server rejected source editing.',
         onlyCandidate: peer,
@@ -437,6 +469,8 @@ class FushiRemoteMiningClient
       path: '/api/mine/forward',
       body: body,
       timeout: _mineTimeout,
+      // 重发 = 重复卡。
+      idempotent: false,
       authErrorMessage: 'Fushi server rejected remote mining token',
       bodyFor: await _targetedBody(body),
       onRejectedResponse: (int status, Map<String, dynamic>? _) {
@@ -493,6 +527,7 @@ class FushiRemoteMiningClient
         path: '/api/duplicate',
         body: body,
         timeout: _duplicateTimeout,
+        idempotent: true,
         authErrorMessage: 'Fushi server rejected remote mining token',
         bodyFor: await _targetedBody(body),
       )).json;
@@ -552,6 +587,7 @@ class FushiRemoteMiningClient
       path: '/api/mine/targets',
       body: const <String, dynamic>{},
       timeout: _noteTypeTimeout,
+      idempotent: true,
       authErrorMessage: 'Fushi server rejected remote mining token',
       onlyCandidate: only,
     );
@@ -575,6 +611,7 @@ class FushiRemoteMiningClient
   ) async {
     final Map<String, dynamic>? json = await _postNoteType(
       path: '/api/anki/note-type/read',
+      idempotent: true,
       body: <String, dynamic>{'modelName': modelName},
     );
     final Object? noteType = json?['noteType'];
@@ -586,6 +623,7 @@ class FushiRemoteMiningClient
   Future<bool> updateNoteTypeStyling(String modelName, String css) async {
     final Map<String, dynamic>? json = await _postNoteType(
       path: '/api/anki/note-type/styling',
+      idempotent: true,
       body: <String, dynamic>{'modelName': modelName, 'css': css},
     );
     return json?['ok'] == true;
@@ -598,6 +636,7 @@ class FushiRemoteMiningClient
   ) async {
     final Map<String, dynamic>? json = await _postNoteType(
       path: '/api/anki/note-type/templates',
+      idempotent: true,
       body: <String, dynamic>{
         'modelName': modelName,
         'templates': templates.map((AnkiCardTemplate t) => t.toJson()).toList(),
@@ -610,6 +649,7 @@ class FushiRemoteMiningClient
   Future<bool> probeMediaMaintenance() async {
     final Map<String, dynamic>? json = await _postNoteType(
       path: '/api/anki/media/dedup/probe',
+      idempotent: true,
       body: const <String, dynamic>{},
     );
     return json?['available'] == true;
@@ -620,6 +660,8 @@ class FushiRemoteMiningClient
     final Map<String, dynamic>? json = await _postNoteType(
       path: '/api/anki/media/dedup/run',
       body: <String, dynamic>{'dryRun': dryRun},
+      // 试运行只读；真跑会删媒体，分钟级，不重发。
+      idempotent: dryRun,
       // 去重要扫全库媒体 + 逐字节比对，几万个文件时分钟级；套用模板读写的
       // 15 秒会把一次正常运行截成「主机不可达」。
       timeout: _mediaDedupTimeout,
@@ -634,6 +676,7 @@ class FushiRemoteMiningClient
   Future<Map<String, dynamic>?> _postNoteType({
     required String path,
     required Map<String, dynamic> body,
+    required bool idempotent,
     Duration? timeout,
   }) async {
     final InterconnectPostOutcome outcome = await _transport.post(
@@ -641,6 +684,7 @@ class FushiRemoteMiningClient
       body: body,
       timeout: timeout ?? _noteTypeTimeout,
       authErrorMessage: 'Fushi server rejected remote mining token',
+      idempotent: idempotent,
     );
     if (outcome.json == null && outcome.allUnreachable) {
       throw StateError(

@@ -16,9 +16,10 @@ import 'package:fushi_engine/media/video/video_filename_parser.dart'
     show VideoNameInfo, parseVideoPath;
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_video_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 
 /// 视频库整理的控制通道（所有者 2026-11-20：「AI 能干的事太少了」——合集里的
 /// 「第 0 季」不是第 0 季、甚至是电影，AI 应该能自己处理，包括给媒体改名）。
@@ -57,11 +58,7 @@ List<CtlRoute> buildVideoOrganizeCtlRoutes(OpContext context) =>
         for (final String path in paths)
           context.appModel.videoSpecsService.resolve(path),
       ]),
-      requireVideo: () {
-        if (!context.appModel.moduleVisibility.isEnabled(ModuleId.video)) {
-          throw const CtlFailure.rejected('「视频」模块已关闭（设置 › 功能模块）');
-        }
-      },
+      gates: context.gates,
     );
 
 const String kVideoOrganizeCtlRoot = '/api/admin/video';
@@ -70,26 +67,66 @@ const String kVideoOrganizeCtlRoot = '/api/admin/video';
 List<CtlRoute> buildVideoOrganizeCtlRoutesFor({
   required FushiDatabase Function() database,
   required VideoFilenameOrganizeService Function() organizer,
-  void Function()? requireVideo,
+  required OpGates gates,
   VideoDurationProber? probeDurations,
 }) {
   final _VideoOrganizeCtl ctl = _VideoOrganizeCtl(
     database,
     organizer,
-    requireVideo ?? () {},
     probeDurations,
   );
+  final OpGate video = gates.video;
   return <CtlRoute>[
-    CtlRoute.get('$kVideoOrganizeCtlRoot/works/:id/detail', ctl.workDetail),
-    CtlRoute.post('$kVideoOrganizeCtlRoot/files/:uid/episode', ctl.pinEpisode),
-    CtlRoute.get('$kVideoOrganizeCtlRoot/organize', ctl.planOrganize),
-    CtlRoute.post('$kVideoOrganizeCtlRoot/organize', ctl.applyOrganize),
-    CtlRoute.post('$kVideoOrganizeCtlRoot/files/:uid/move', ctl.moveFile),
-    CtlRoute.get('$kVideoOrganizeCtlRoot/audit', ctl.audit),
-    CtlRoute.get('$kVideoOrganizeCtlRoot/files', ctl.libraryFiles),
-    CtlRoute.post('$kVideoOrganizeCtlRoot/regroup', ctl.regroup),
-    CtlRoute.get('$kVideoOrganizeCtlRoot/works/:id/sections', ctl.sections),
-    CtlRoute.post('$kVideoOrganizeCtlRoot/sections', ctl.setSections),
+    CtlRoute.get(
+      '$kVideoOrganizeCtlRoot/works/:id/detail',
+      ctl.workDetail,
+      availability: video,
+    ),
+    CtlRoute.post(
+      '$kVideoOrganizeCtlRoot/files/:uid/episode',
+      ctl.pinEpisode,
+      availability: video,
+    ),
+    CtlRoute.get(
+      '$kVideoOrganizeCtlRoot/organize',
+      ctl.planOrganize,
+      availability: video,
+    ),
+    CtlRoute.post(
+      '$kVideoOrganizeCtlRoot/organize',
+      ctl.applyOrganize,
+      availability: video,
+    ),
+    CtlRoute.post(
+      '$kVideoOrganizeCtlRoot/files/:uid/move',
+      ctl.moveFile,
+      availability: video,
+    ),
+    CtlRoute.get(
+      '$kVideoOrganizeCtlRoot/audit',
+      ctl.audit,
+      availability: video,
+    ),
+    CtlRoute.get(
+      '$kVideoOrganizeCtlRoot/files',
+      ctl.libraryFiles,
+      availability: video,
+    ),
+    CtlRoute.post(
+      '$kVideoOrganizeCtlRoot/regroup',
+      ctl.regroup,
+      availability: video,
+    ),
+    CtlRoute.get(
+      '$kVideoOrganizeCtlRoot/works/:id/sections',
+      ctl.sections,
+      availability: video,
+    ),
+    CtlRoute.post(
+      '$kVideoOrganizeCtlRoot/sections',
+      ctl.setSections,
+      availability: video,
+    ),
   ];
 }
 
@@ -348,16 +385,10 @@ const int kVideoLibraryFilesDefaultLimit = 300;
 const int kVideoLibraryFilesMaxLimit = 1000;
 
 class _VideoOrganizeCtl {
-  _VideoOrganizeCtl(
-    this._database,
-    this._organizer,
-    this._requireVideo,
-    this._probeDurations,
-  );
+  _VideoOrganizeCtl(this._database, this._organizer, this._probeDurations);
 
   final FushiDatabase Function() _database;
   final VideoFilenameOrganizeService Function() _organizer;
-  final void Function() _requireVideo;
   final VideoDurationProber? _probeDurations;
 
   FushiDatabase get _db => _database();
@@ -416,7 +447,6 @@ class _VideoOrganizeCtl {
   /// `video detail <workId>`：作品的类型 / 身份、各季各集与本机文件的对应。默认只列
   /// 绑了本机文件的集（一部长寿番的特别篇能有上百条）；`all=true` 列全部。
   Future<Object?> workDetail(CtlCall call) async {
-    _requireVideo();
     final CtlVideoWorkId id = CtlVideoWorkId.parse(call.params['id']!);
     final bool all = call.optBool('all') == true;
     final List<VideoBookRow> members = await _membersOf(id);
@@ -503,15 +533,13 @@ class _VideoOrganizeCtl {
   }
 
   static String _slot(int season, int episode) =>
-      'S${season.toString().padLeft(2, '0')}'
-      'E${episode.toString().padLeft(2, '0')}';
+      videoEpisodeToken(season, episode);
 
   // ── 合集分栏 ────────────────────────────────────────────────────────────
 
   /// `video sections <workId>`：合集详情页上每个文件在哪一栏（与界面同一个
   /// [loadCollectionSections]），分栏从哪来、绑到哪一集，以及值得核对的可疑点。只读。
   Future<Object?> sections(CtlCall call) async {
-    _requireVideo();
     final CtlVideoWorkId id = CtlVideoWorkId.parse(call.params['id']!);
     final List<VideoBookRow> members = await _membersOf(id);
     final VideoMetadataWorkRow? work = switch (id) {
@@ -664,7 +692,6 @@ class _VideoOrganizeCtl {
   /// 某一季 / PV·特典栏，或清掉手动分栏（回到手动季集指定 → 文件名）。与集卡菜单
   /// 「移到分栏…」同一张表。
   Future<Object?> setSections(CtlCall call) async {
-    _requireVideo();
     final List<String> uids = call.stringList('items').toSet().toList();
     if (uids.isEmpty) {
       throw const CtlFailure.badRequest('需要 items（视频文件 uid 列表）');
@@ -767,7 +794,6 @@ class _VideoOrganizeCtl {
   /// 季集…」。指定后立刻改绑到那一集，之后的刮削不再改它；清除只去掉指定，当前绑定
   /// 留到下次刮削重新自动链接（与界面同一语义）。
   Future<Object?> pinEpisode(CtlCall call) async {
-    _requireVideo();
     final String bookUid = call.params['uid']!;
     if (await _db.getVideoBookByBookUid(bookUid) == null) {
       throw CtlFailure.notFound('没有这个视频：$bookUid');
@@ -880,7 +906,6 @@ class _VideoOrganizeCtl {
 
   /// `video audit`：全库里挂在特别篇（第 0 季）下的电影长度文件。只读。
   Future<Object?> audit(CtlCall call) async {
-    _requireVideo();
     final VideoPlacementAudit audit = await auditVideoPlacement(
       _db,
       // probe=false：只用已有的时长缓存（库管家预估 / 预览不该触发全库探测）。
@@ -945,7 +970,6 @@ class _VideoOrganizeCtl {
   /// `video files`：全库「文件 → 作品 → 季集 → 时长 → 目录」联表，一次看全。列式
   /// 输出（一行一个文件，省掉每行重复的键名）；筛选都是「与」。
   Future<Object?> libraryFiles(CtlCall call) async {
-    _requireVideo();
     final int limit = (call.optInt('limit') ?? kVideoLibraryFilesDefaultLimit)
         .clamp(1, kVideoLibraryFilesMaxLimit);
     final int offset = call.optInt('offset') ?? 0;
@@ -1014,12 +1038,10 @@ class _VideoOrganizeCtl {
   }
 
   static String _slotLabel(int season, int episode) =>
-      'S${season.toString().padLeft(2, '0')}'
-      'E${episode.toString().padLeft(2, '0')}';
+      videoEpisodeToken(season, episode);
 
   /// `video regroup <bookUid...> --to standalone | new --name <名> | collection:<id>`。
   Future<Object?> regroup(CtlCall call) async {
-    _requireVideo();
     final String to = call.requireString('to');
     final VideoRegroupTarget target;
     if (to == 'standalone') {
@@ -1120,7 +1142,6 @@ class _VideoOrganizeCtl {
 
   /// `video organize --plan`：只读预览（库页整理对话框的清单）。
   Future<Object?> planOrganize(CtlCall call) async {
-    _requireVideo();
     final VideoFilenameOrganizePlan plan = await _organizer().plan(
       await _organizeTargets(call),
       layout: _layout(call),
@@ -1131,7 +1152,6 @@ class _VideoOrganizeCtl {
   /// `video organize`：执行。说不清文件是否在做种时要 `allowUnverifiedTorrents`
   /// （界面上那句「仍然改名」）。
   Future<Object?> applyOrganize(CtlCall call) async {
-    _requireVideo();
     final VideoFilenameOrganizeService service = _organizer();
     final VideoFilenameOrganizePlan plan = await service.plan(
       await _organizeTargets(call),
@@ -1142,7 +1162,6 @@ class _VideoOrganizeCtl {
 
   /// `video move <bookUid> --dir <相对目录> --name <文件名>`：点名落点。
   Future<Object?> moveFile(CtlCall call) async {
-    _requireVideo();
     final String bookUid = call.params['uid']!;
     if (await _db.getVideoBookByBookUid(bookUid) == null) {
       throw CtlFailure.notFound('没有这个视频：$bookUid');

@@ -73,13 +73,14 @@ void main() {
     );
   }
 
-  Future<void> insertVideo(String uid, String path) => repo.saveVideoBook(
-    VideoBooksCompanion.insert(
-      bookUid: uid,
-      title: uid,
-      videoPath: rootRegistry.toStored(path),
-    ),
-  );
+  Future<void> insertVideo(String uid, String path) =>
+      repo.database.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: uid,
+          title: uid,
+          videoPath: rootRegistry.toStored(path),
+        ),
+      );
 
   group('reconcileVideoDownloadJobsAfterLocalDelete', () {
     test('部分集被删 → 命中的文件行 skipped、任务保留', () async {

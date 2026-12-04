@@ -18,6 +18,7 @@ import 'package:fushi_engine/media/video/subtitle/srt_writer.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/managed_file_keeper.dart'
     show discardIntoManagedReclaim;
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:meta/meta.dart';
 
 /// 非 UI 进度回调（替代对话框的 reportProgress）。[fraction] 0..1，[message]
@@ -257,7 +258,7 @@ Future<({List<AudioCue> cues, MatchResult result})> finalizeAlignedCues({
         subtitlePath,
         computeAudiobookTextCoverage(sections: sections, result: result),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       engineLog.log('AudiobookAlignmentService.writeAlignedSrt', e, stack);
     }
   }
@@ -533,7 +534,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   try {
     // 按书的 format 取正文（EPUB 章 / PDF 页），见 [loadBookTextSections]。
     sections = await loadBookTextSections(db, bookKey);
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     engineLog.log('AudiobookAlignmentService.parseEpub', e, stack);
     fushiDebugPrint('[fushi-import] parseFromExtracted failed: $e');
   }
@@ -590,7 +591,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
         sections: sections,
         result: matchResult,
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // 覆盖率只是展示用的读数，算不出来不能挡住落库。
       engineLog.log('AudiobookAlignmentService.coverage', e, stack);
     }
@@ -739,7 +740,7 @@ Future<void> discardPersistedSubtitleCopy({
 }) async {
   if (oldPath.isEmpty || p.equals(oldPath, keepPath)) return;
   try {
-    if (!p.isWithin(p.canonicalize(persistDir.path), p.canonicalize(oldPath))) {
+    if (!PathContainment.local(persistDir.path).contains(oldPath)) {
       return;
     }
     final File old = File(oldPath);

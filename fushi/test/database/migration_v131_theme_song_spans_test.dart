@@ -52,7 +52,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await migrated.upsertThemeSongSpan(row(start: 1000, end: 91000));
     await migrated.close();
 

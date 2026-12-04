@@ -34,7 +34,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_anki/fushi_anki.dart';
-import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
+import 'package:fushi_dictionary/fushi_dictionary.dart'
+    show FushiRubySpan, TokenizationService;
 import 'package:fushi/src/media/nsfw/nsfw_card_image.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show immersionMiningAudioExtension;
@@ -121,6 +122,7 @@ import 'package:fushi/src/pages/implementations/music/music_lyrics_mv_backdrop.d
 import 'package:fushi/src/pages/implementations/music/music_lyrics_companion.dart';
 import 'package:fushi/src/pages/implementations/music/music_queue_panel.dart';
 import 'package:fushi/src/pages/implementations/music/music_shortcuts.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/pages/implementations/music/music_audio_effects_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_signal_path_panel.dart';
 import 'package:fushi/src/pages/implementations/music/music_quality_sheet.dart';
@@ -164,7 +166,6 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show FushiAppleMenuDivider, FushiAppleMenuSectionHeader, FushiMenuAnchor;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiSlider;
-import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
@@ -591,10 +592,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   /// lyrics view, adapter in `music_lyrics_controller_lookup.part.dart`.
   final KaraokeLyricsCursor _lookupCursor = KaraokeLyricsCursor();
   late final _MusicControllerLookupTarget _controllerLookupTarget =
-      _MusicControllerLookupTarget(
-        this,
-        readPref: (String key) => appModelNoUpdate.prefsRepo.getPref(key),
-      );
+      _MusicControllerLookupTarget(this, prefs: appModelNoUpdate.prefsRepo);
 
   /// 把本页路由登记成「播放页」：底下的浏览页据此让网页别跟着播（BUG-4084）。
   final PlaybackRouteMark _playbackRouteMark = PlaybackRouteMark();
@@ -2058,7 +2056,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       child: page,
     );
     // 播放控制键（空格 / K / N / P / Shift+←→ / 媒体键）与曲库页同一份执行体，另加播放页
-    // 独有的裸 ←/→ ±5 秒（MusicShortcutSurface.player）；autofocus 让打开歌词页即能收键
+    // 独有的裸 ←/→ ±5 秒（ShortcutSurface.musicPlayer）；autofocus 让打开歌词页即能收键
     // （页内没有别的控件持焦时主焦点落在这里）。
     page = Focus(
       autofocus: true,
@@ -2066,7 +2064,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         event,
         registry: appModel.shortcutRegistry,
         engine: _engine,
-        surface: MusicShortcutSurface.player,
+        surface: ShortcutSurface.musicPlayer,
       ),
       child: page,
     );
@@ -3686,7 +3684,7 @@ class _SpinningDiscState extends State<_SpinningDisc>
   /// 一圈 12 秒（与设计稿一致；慢到不抢歌词的注意力）。
   late final AnimationController _turn = AnimationController(
     vsync: this,
-    duration: const Duration(seconds: 12),
+    duration: _kDiscTurnPeriod,
   );
 
   @override
@@ -3702,7 +3700,7 @@ class _SpinningDiscState extends State<_SpinningDisc>
   }
 
   void _sync() {
-    final bool motion = fushiExpressiveMotionEnabled(context);
+    final bool motion = fushiMotionEnabled(context);
     if (widget.spinning && motion) {
       if (!_turn.isAnimating) unawaited(_turn.repeat());
     } else {
@@ -4026,3 +4024,7 @@ String musicLyricsCandidateSubtitle(
     if (script != null) musicLyricsScriptLabel(script),
   ].join(' · ');
 }
+
+/// 唱片转一圈 12 秒（与设计稿一致；慢到不抢歌词的注意力）。repeat 只在
+/// [fushiMotionEnabled] 时启动。
+const Duration _kDiscTurnPeriod = Duration(seconds: 12);

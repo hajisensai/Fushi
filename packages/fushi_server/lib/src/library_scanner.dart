@@ -34,7 +34,7 @@ import 'package:fushi_engine/media/library_scan/source_library_scanner.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_server/src/config/server_config.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:path/path.dart' as p;
 
 class ScanSummary {

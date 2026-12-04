@@ -45,22 +45,68 @@ List<CtlRoute> buildTtsCtlRoutes(OpContext context) =>
 /// 路由表：依赖按 [deps] 注入，测试不必起真的任务表 / 队列 / 合成。
 List<CtlRoute> buildTtsCtlRoutesFor(TtsCtlDeps deps) {
   final _TtsHandlers h = _TtsHandlers(deps);
+  final OpGates gates = deps.gates;
+  final OpGate manga = ttsMangaGate(deps);
   const String item = '$kTtsMangaCtlRoot/:key';
   return <CtlRoute>[
-    CtlRoute.get(kTtsVoicesCtlPath, h.voices),
-    CtlRoute.get(item, h.summary),
-    CtlRoute.get('$item/pages/:page', h.page),
-    CtlRoute.get('$item/status', h.status),
-    CtlRoute.post('$item/annotate', h.annotate),
-    CtlRoute.post('$item/annotate/cancel', h.cancelAnnotate),
-    CtlRoute.put('$item/lines/:line', h.editLine),
-    CtlRoute.post('$item/lines/:line/regenerate', h.regenerate),
-    CtlRoute.post('$item/lines/replace', h.replaceLines),
-    CtlRoute.put('$item/characters/:name', h.editCharacter),
-    CtlRoute.post('$item/characters/:name/regenerate', h.regenerateCharacter),
-    CtlRoute.post('$item/render', h.render),
-    CtlRoute.post('$item/render/cancel', h.cancelRender),
-    CtlRoute.post('$item/import', h.importManifest),
+    CtlRoute.get(kTtsVoicesCtlPath, h.voices, availability: manga),
+    CtlRoute.get(item, h.summary, availability: manga),
+    CtlRoute.get('$item/pages/:page', h.page, availability: manga),
+    CtlRoute.get('$item/status', h.status, availability: manga),
+    CtlRoute.post(
+      '$item/annotate',
+      h.annotate,
+      availability: manga,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.post(
+      '$item/annotate/cancel',
+      h.cancelAnnotate,
+      availability: manga,
+    ),
+    CtlRoute.put(
+      '$item/lines/:line',
+      h.editLine,
+      availability: manga,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.post(
+      '$item/lines/:line/regenerate',
+      h.regenerate,
+      availability: manga,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.post(
+      '$item/lines/replace',
+      h.replaceLines,
+      availability: manga,
+      availabilityFor: gates.writesUnless(isDryRunCall),
+    ),
+    CtlRoute.put(
+      '$item/characters/:name',
+      h.editCharacter,
+      availability: manga,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.post(
+      '$item/characters/:name/regenerate',
+      h.regenerateCharacter,
+      availability: manga,
+      availabilityFor: gates.writesUnless(isDryRunCall),
+    ),
+    CtlRoute.post(
+      '$item/render',
+      h.render,
+      availability: manga,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.post('$item/render/cancel', h.cancelRender, availability: manga),
+    CtlRoute.post(
+      '$item/import',
+      h.importManifest,
+      availability: manga,
+      availabilityFor: gates.writes,
+    ),
     ...buildTtsPackageCtlRoutes(deps),
   ];
 }
@@ -71,7 +117,6 @@ class _TtsHandlers {
   final TtsCtlDeps _deps;
 
   Future<String> _bookKey(CtlCall call) {
-    requireTtsMangaModule(_deps);
     return ttsMangaBookKey(_deps, call.params['key'] ?? '');
   }
 
@@ -79,14 +124,12 @@ class _TtsHandlers {
   /// 标注 / 生成 / 改演出稿 / 换成品一律 409）。
   Future<String> _writableBookKey(CtlCall call) async {
     final String bookKey = await _bookKey(call);
-    requireTtsWritable(_deps);
     requireNotImportingPackage(_deps, bookKey);
     return bookKey;
   }
 
   /// 可选的声音（声音预设 + 声音包参考音频组）与整卷生成的默认声音。
   Future<Object?> voices(CtlCall call) async {
-    requireTtsMangaModule(_deps);
     return <String, Object?>{
       'voices': <Map<String, Object?>>[
         for (final TtsVoicePreset v in _deps.voices())

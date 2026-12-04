@@ -190,7 +190,9 @@ final class LocalBookLibraryHost extends _LibraryHostModule
           (probe.hasMangaChapterDirs ||
               _servesOnlineMangaChapters(_onlineMangaReader, r)),
       mangaReadingMode: r.mangaReadingMode,
-      mangaReaderOverrides: _readerOverrideMap(readerOverridesByUid[r.uid]),
+      mangaReaderOverridesJson: _readerOverridesJson(
+        readerOverridesByUid[r.uid],
+      ),
       mangaReaderOverrideUpdatedAt: readerOverridesByUid[r.uid]?.updatedAt ?? 0,
       mangaReaderOverrideDeleted: readerOverridesByUid[r.uid]?.deleted ?? false,
       hasEmbeddedCover: coverPath != null,
@@ -229,19 +231,13 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     );
   }
 
-  Map<String, Object?> _readerOverrideMap(MangaReaderOverrideRow? row) {
-    if (row == null || row.deleted || row.overridesJson.isEmpty) {
-      return const <String, Object?>{};
-    }
+  /// 库行覆写文本 → 书目下发的规范化 JSON 对象文本（墓碑 / 空 / 坏文本 = `'{}'`）。
+  String _readerOverridesJson(MangaReaderOverrideRow? row) {
+    if (row == null || row.deleted || row.overridesJson.isEmpty) return '{}';
     try {
-      final Object? decoded = jsonDecode(row.overridesJson);
-      if (decoded is! Map) return const <String, Object?>{};
-      return <String, Object?>{
-        for (final MapEntry<Object?, Object?> e in decoded.entries)
-          e.key.toString(): e.value,
-      };
-    } catch (_) {
-      return const <String, Object?>{};
+      return canonicalMangaReaderOverridesJson(jsonDecode(row.overridesJson));
+    } on FormatException {
+      return '{}';
     }
   }
 
@@ -485,6 +481,15 @@ final class LocalBookLibraryHost extends _LibraryHostModule
           updatedAtMs: p.updatedAt,
         );
 
+  /// 进度仓的落库位置 → wire 面貌（无精确锚为 -1，与 [getBookProgress] 读行同口径）。
+  static RemoteBookProgress _remoteBookProgressOf(ReaderPosition p) =>
+      RemoteBookProgress(
+        sectionIndex: p.sectionIndex,
+        normCharOffset: p.normCharOffset,
+        charOffset: p.charOffset ?? -1,
+        updatedAtMs: p.updatedAt,
+      );
+
   /// 全库书籍进度一次读齐（[BookProgressBatchHost]，反馈 kM-Gb_Xnu-）。
   ///
   /// 与 [getBookProgress] 同口径：wire 键 bookKey 经 epub_books 换算成本地 uid，
@@ -513,7 +518,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   }
 
   /// 带回执与可选前置条件的书进度写入（BUG-4431，[LivePositionWriteHost]）。判定口径
-  /// 只在 [resolveLiveBookProgressWrite] 一处。
+  /// 只在 [resolveRegisterWrite] 一处。
   Future<LiveBookProgressWriteOutcome> putBookProgressChecked(
     String bookKey,
     RemoteBookProgress progress, {
@@ -540,7 +545,8 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     // 锁内，两个对端并发上报不会互相用旧值盖掉对方。
     //
     // 锁只串住对端之间；本机出站同步（云导入 / 互联 client 落地）与本机阅读器不拿
-    // 这把锁，前者改用 `putBookPositionIfUnchanged` 在事务里比较后写入
+    // 这把锁，前者经进度仓（文字书：`ReaderProgressStore` 的 `DecidedAgainst`；单卷漫画：
+    // `putBookPositionIfUnchanged`）在事务里比较后写入
     // （BUG-3537）。这里的读-比较-写也放进同一个 DB 事务，两边才互不插队：否则
     // 出站落地正好写在本端「读 current」与「写 winner」之间时，会被这里按旧的
     // current 算出的 winner 盖掉。前置条件也在同一事务里比较，才是原子的。
@@ -551,28 +557,81 @@ final class LocalBookLibraryHost extends _LibraryHostModule
         // 未来时间戳防护在判定函数里：上报戳截到 host 当前时刻 + 余量，已存的
         // 超限毒戳按 0 比较。
         final ({LiveWriteResult result, RemoteBookProgress next}) decision =
-            resolveLiveBookProgressWrite(
+            resolveRegisterWrite(
+              kBookProgressRegister,
               current: current,
               incoming: progress,
               expected: expected,
               nowMs: DateTime.now().millisecondsSinceEpoch,
             );
-        if (decision.result == LiveWriteResult.applied) {
-          final RemoteBookProgress next = decision.next;
-          await _db.putBookPosition(
-            BookPosition(
-              bookUid: hostBook.uid,
-              sectionIndex: next.sectionIndex,
-              normCharOffset: next.normCharOffset,
-              charOffset: next.charOffset,
-              updatedAt: next.updatedAtMs,
-            ),
+        if (decision.result != LiveWriteResult.applied) {
+          outcome = LiveBookProgressWriteOutcome(
+            result: decision.result,
+            current: decision.next,
           );
+          return;
         }
-        outcome = LiveBookProgressWriteOutcome(
-          result: decision.result,
-          current: decision.next,
-        );
+        final RemoteBookProgress next = decision.next;
+        switch (hostBook.progressShape) {
+          case TextBookProgress():
+            // 裁决（寄存器语义）对着同一事务里刚读到的 current 做出，落地经进度仓的
+            // 比较后写入，写入与广播走同一个写口。回给对端的是进度仓的结论：写进去了就回
+            // 落库后的那一行；被挡下（本端在判定后变了）就回前置条件不符与现行行，绝不在
+            // 没落库时告诉对端「已落地」。
+            final ReaderProgressOutcome landed = await ReaderProgressStore(_db)
+                .commit(
+                  AdoptedProgressWrite(
+                    bookUid: hostBook.uid,
+                    sectionIndex: next.sectionIndex,
+                    normCharOffset: next.normCharOffset,
+                    charAnchor: next.charOffset >= 0
+                        ? ReaderCharAnchor.exact(next.charOffset)
+                        : ReaderCharAnchor.none,
+                    sourceStamp: next.updatedAtMs,
+                    guard: DecidedAgainst(current.updatedAtMs),
+                  ),
+                );
+            outcome = switch (landed) {
+              ReaderProgressWritten(:final ReaderPosition position) =>
+                LiveBookProgressWriteOutcome(
+                  result: LiveWriteResult.applied,
+                  current: _remoteBookProgressOf(position),
+                ),
+              ReaderProgressKept(current: final ReaderPosition? now) =>
+                LiveBookProgressWriteOutcome(
+                  result: LiveWriteResult.preconditionFailed,
+                  current: now == null
+                      ? RemoteBookProgress.empty
+                      : _remoteBookProgressOf(now),
+                ),
+              // 只有会话写入会判「已在位」，外来写入不会。
+              ReaderProgressAligned() => throw StateError(
+                'adopted progress write reported aligned',
+              ),
+            };
+          case MangaVolumeProgress():
+            // 单卷漫画的书级进度是它唯一那一章的章状态（设计 §3.9）：比较后写入那一章，
+            // 判定与写入同一事务、同一个 current。
+            final bool written = await _db.putBookPositionIfUnchanged(
+              BookPosition(
+                bookUid: hostBook.uid,
+                sectionIndex: next.sectionIndex,
+                normCharOffset: next.normCharOffset,
+                charOffset: next.charOffset,
+                updatedAt: next.updatedAtMs,
+              ),
+              expectedUpdatedAt: current.updatedAtMs,
+            );
+            outcome = LiveBookProgressWriteOutcome(
+              result: written
+                  ? LiveWriteResult.applied
+                  : LiveWriteResult.preconditionFailed,
+              current: written ? next : await getBookProgress(bookKey),
+            );
+          case MangaChapteredProgress():
+            // 上面已按 hasBookLevel 挡掉。
+            throw StateError('chaptered manga has no book-level progress');
+        }
       }),
     );
     return outcome;

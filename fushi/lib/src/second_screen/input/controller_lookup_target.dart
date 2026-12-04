@@ -1,4 +1,5 @@
 import 'package:fushi/src/media/playback/starts_playback.dart';
+import 'package:fushi_engine/foundation/pref_store.dart';
 
 /// How controller lookup mode is switched on (preference
 /// [kControllerLookupStylePrefKey], device-local).
@@ -44,10 +45,13 @@ const String kControllerLookupStylePrefKey = 'controller_lookup_style';
 /// `dispose`); a later attach replaces an earlier one, `detach` only clears its
 /// own.
 abstract class ControllerLookupTarget {
-  ControllerLookupTarget({required this.readPref});
+  ControllerLookupTarget({required this.prefs});
 
-  /// Preference access (`appModel.prefsRepo.getPref`).
-  final Object? Function(String key) readPref;
+  /// The page engine's preference store (`appModel.prefsRepo`). The mode reads
+  /// its own fixed keys through it ([kControllerLookupStylePrefKey]); a store
+  /// rather than a "read any key" closure keeps every read a fixed-key read the
+  /// raw-preference lint can see.
+  final PrefStore prefs;
 
   /// False while the page cannot take controller lookups right now (its route
   /// is covered by another page or a dialog, no media loaded): the mode then

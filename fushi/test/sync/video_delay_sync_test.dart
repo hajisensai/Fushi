@@ -9,6 +9,9 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 /// - 值与戳 F5b 起存 `video_playback_settings`（同一行、同一条语句），不再是
 ///   `video_remote_delay_*` 偏好键对；表侧读写钉在 fushi_engine 的
 ///   `video_playback_settings_store_test.dart`。
+/// 跨设备时间戳纪律的「现在」：远大于用例里的小戳，用例戳都不是毒戳。
+const int _nowMs = 1700000000000;
+
 void main() {
   group('resolveDelayLww', () {
     test('严格较新时间戳者胜（双向），负值保真', () {
@@ -82,6 +85,7 @@ void main() {
       final VideoPlaybackSyncState merged = VideoPlaybackSyncState.merge(
         held,
         incoming,
+        nowMs: _nowMs,
       );
       expect(merged.delayMs, -1500, reason: '旧戳不覆盖');
       expect(merged.audioTrackId, '5', reason: '严格较新覆盖');
@@ -92,6 +96,7 @@ void main() {
       final VideoPlaybackSyncState tie = VideoPlaybackSyncState.merge(
         held,
         const VideoPlaybackSyncState(audioTrackId: '9', audioTrackAt: 300),
+        nowMs: _nowMs,
       );
       expect(tie.audioTrackId, '2', reason: '平局不覆盖（严格较新者才胜）');
     });

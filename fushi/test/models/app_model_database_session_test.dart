@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
@@ -13,7 +14,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
 
-class _CountingDatabase extends FushiDatabase {
+final class _CountingDatabase extends FushiDatabase {
   _CountingDatabase(QueryExecutor executor) : super.forTesting(executor);
 
   int closeCalls = 0;
@@ -119,8 +120,12 @@ void main() {
     test('${boundary.key}：关库前等登记的写手，等的时候「已初始化」与「库可用」都已经是 false、'
         '连接还开着', () async {
       final _CountingDatabase db = _CountingDatabase(NativeDatabase.memory());
+      // 「初始化完成 ⇒ 偏好已装载」：与生产一样先交出已装载的偏好再标初始化完成。
+      final PreferencesRepository prefs = PreferencesRepository(db);
+      await prefs.loadFromDb();
       final _GenerationAppModel model = _GenerationAppModel()
         ..wireDatabaseForTesting(db)
+        ..wirePreferencesForTesting(prefs)
         ..markInitialisedForTesting();
       final List<String> seen = <String>[];
       Future<void> quiesce() async {

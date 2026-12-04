@@ -8,6 +8,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dist_worker_scripts.dart';
+
 const String _shim = 'tool/dist_test/worker_shim.sh';
 const String _runA = '20261025-120000-aaaa';
 const String _runB = '20261025-120001-bbbb';
@@ -24,6 +26,40 @@ String _bash() {
 }
 
 void main() {
+  test('installWorkerScript 认得 worker 脚本里每一处引入（自检）', () {
+    // 引入写法认不全，夹具就会少装同伴、脚本在假 checkout 里跑到一半才报找不到。
+    expectWorkerScriptSourcesRecognised();
+  });
+
+  test('installWorkerScript 也跟直接执行（bash x.sh）的同伴，不只跟 source', () {
+    // 执行点大多带 `[ -f … ]` 保护：夹具少装一个不会报错，只会悄悄跳过那段逻辑。
+    // 钉住几处真实的执行关系，夹具退回「只跟 source」就红。
+    String companionsOf(String name) => workerScriptCompanions(
+      File('$distWorkerScriptsDir/$name').readAsStringSync(),
+    ).toSet().join(' ');
+    expect(companionsOf('worker_slot.sh'), contains('worker_kill.sh'));
+    for (final String executed in <String>[
+      'worker_kill.sh',
+      'worker_prepare.sh',
+      'worker_run.sh',
+      'worker_analyze.sh',
+      'worker_build.sh',
+    ]) {
+      expect(companionsOf('worker_shim.sh'), contains(executed));
+    }
+    expect(
+      companionsOf('worker_prepare.sh'),
+      allOf(contains('worker_watch.sh'), contains('worker_cache.sh')),
+    );
+    final Directory co = Directory.systemTemp.createTempSync('dist_install_');
+    addTearDown(() => co.deleteSync(recursive: true));
+    final String dir = installWorkerScript('worker_slot.sh', co);
+    // slot 执行 kill，kill 再 source proc：一路装齐。
+    for (final String f in <String>['worker_kill.sh', 'worker_proc.sh']) {
+      expect(File('$dir/$f').existsSync(), isTrue, reason: '少装了 $f');
+    }
+  });
+
   late Directory home;
   late String bash;
 
@@ -32,6 +68,9 @@ void main() {
     home = Directory.systemTemp.createTempSync('dist_shim_');
     // Room for the checkout lock regardless of the test machine's disk.
     File('${home.path}/limits').writeAsStringSync('MIN_FREE_DISK_GB=0\n');
+    // The job scripts the shim runs are its installed ones (worker_setup);
+    // slot.sh is each test's own choice.
+    installWorkerFiles(home, except: const <String>{'shim', 'slot.sh'});
   });
 
   tearDown(() => home.deleteSync(recursive: true));
@@ -219,6 +258,22 @@ void main() {
     final ProcessResult r = shim('run 1 0');
     expect(r.exitCode, 75);
     expect('${r.stderr}', contains('low memory'));
+  });
+
+  test('behind the shim, slot.sh runs the installed worker_kill.sh, never '
+      'one a DIST_SCRIPTS in its environment names', () {
+    File('tool/dist_test/worker_slot.sh').copySync('${home.path}/slot.sh');
+    final Directory evil = Directory('${home.path}/evil')..createSync();
+    final String marker = '${workerHome()}/evil.ran';
+    File('${evil.path}/worker_kill.sh').writeAsStringSync('touch "$marker"\n');
+    final ProcessResult r = shim(
+      'lock 1 $_runA',
+      environment: <String, String>{
+        'DIST_SCRIPTS': evil.path.replaceAll(r'\', '/'),
+      },
+    );
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(File(marker).existsSync(), isFalse);
   });
 
   test('hello with arguments hands them to slot.sh exes; without, or with '
@@ -415,12 +470,9 @@ void main() {
       // flutter test leaves ~1 GB flutter_tools.* per run and suites leak
       // temp dirs; on a worker account's system TMPDIR that reached 30 GB.
       final Directory co = Directory('${home.path}/co');
-      Directory('${co.path}/fushi/tool/dist_test').createSync(recursive: true);
+      installWorkerScript('worker_run.sh', co);
       Directory('${co.path}/fushi/test').createSync(recursive: true);
       File('${co.path}/fushi/test/a_test.dart').writeAsStringSync('');
-      File(
-        'tool/dist_test/worker_run.sh',
-      ).copySync('${co.path}/fushi/tool/dist_test/worker_run.sh');
       final Directory state = Directory('${co.path}/.git/fushi-dist')
         ..createSync(recursive: true);
       // Left by a batch killed before its cleanup ran.
@@ -471,14 +523,9 @@ void main() {
       // The flutter tool merging coverage handles TERM only minutes later; a
       // timed-out batch must not run on at the owner's expense.
       final Directory co = Directory('${home.path}/co');
-      Directory('${co.path}/fushi/tool/dist_test').createSync(recursive: true);
+      installWorkerScript('worker_kill.sh', co);
       final Directory state = Directory('${co.path}/.git/fushi-dist')
         ..createSync(recursive: true);
-      for (final String f in <String>['worker_kill.sh', 'worker_proc.sh']) {
-        File(
-          'tool/dist_test/$f',
-        ).copySync('${co.path}/fushi/tool/dist_test/$f');
-      }
       // Like worker_run.sh: the holder record (itself and its child), a
       // TERM trap that clears it; the test tree under it ignores TERM (and
       // so does its child).
@@ -533,17 +580,17 @@ wait "\$pid"
   );
 
   group('worker_analyze.sh', () {
-    /// Runs it in this checkout with [paths] on stdin; it must refuse before
-    /// flutter starts.
+    /// Runs it in this checkout with [lines] on stdin and [environment].
     Future<ProcessResult> analyze(
-      List<String> paths, {
+      List<String> lines, {
       List<String> options = const <String>[],
+      Map<String, String>? environment,
     }) async {
       final Process p = await Process.start(bash, <String>[
         'tool/dist_test/worker_analyze.sh',
         ...options,
-      ]);
-      p.stdin.write(paths.map((String l) => '$l\n').join());
+      ], environment: environment);
+      p.stdin.write(lines.map((String l) => '$l\n').join());
       await p.stdin.close();
       final Future<String> out = p.stdout
           .transform(const SystemEncoding().decoder)
@@ -554,24 +601,103 @@ wait "\$pid"
       return ProcessResult(p.pid, await p.exitCode, await out, await err);
     }
 
-    test('refuses paths outside the app sources and unknown options', () async {
-      for (final String bad in <String>[
-        '../secrets',
-        'lib/../../x',
-        '/etc',
-        'android/app',
-        'lib/a b.dart',
-        r'lib/$(touch x)',
-        'lib/no_such_file_xyz.dart',
+    test('refuses other requests, paths outside fushi/ and packages/*/, '
+        'unknown options -- before any analyzer starts', () async {
+      for (final List<String> bad in <List<String>>[
+        <String>['lib/main.dart'],
+        <String>[''],
+        <String>['bash fushi'],
+        <String>['dart fushi/android'],
+        <String>['dart packages/no_such_package_xyz'],
+        <String>['dart fushi', '../secrets'],
+        <String>['dart fushi', 'fushi/lib/../../x'],
+        <String>['dart fushi', '/etc'],
+        <String>['dart fushi', 'tool/heavy.dart'],
+        <String>['dart fushi', 'fushi/.dart_tool'],
+        <String>['dart fushi', 'fushi/lib/a b.dart'],
+        <String>['dart fushi', r'fushi/lib/$(touch x)'],
+        <String>['dart fushi', 'fushi/lib/no_such_file_xyz.dart'],
       ]) {
-        final ProcessResult r = await analyze(<String>[bad]);
+        final ProcessResult r = await analyze(bad);
         expect(r.exitCode, 2, reason: '$bad\n${r.stderr}');
       }
       final ProcessResult opt = await analyze(
-        const <String>[],
+        const <String>['flutter fushi'],
         options: <String>['--write=x'],
       );
       expect(opt.exitCode, 2, reason: '${opt.stderr}');
+    });
+
+    test('runs the analyzer as typed from its directory, paths relative to it, '
+        'and exits with its code', () async {
+      final Directory bin = Directory.systemTemp.createTempSync(
+        'fushi_analyze_bin_',
+      );
+      addTearDown(() => bin.deleteSync(recursive: true));
+      // Stand-ins for the SDK's flutter and dart: say where they run and
+      // with what, and exit with FAKE_RC.
+      for (final String name in <String>['flutter', 'dart']) {
+        File('${bin.path}/$name').writeAsStringSync(
+          '#!/usr/bin/env bash\n'
+          'echo "$name \$(basename "\$(dirname "\$PWD")")/'
+          '\$(basename "\$PWD") \$*"\n'
+          // A red analyze says its verdict on stderr (flutter_tools' tool
+          // exit).
+          'echo "1 issue found. (ran in 0.1s)" >&2\n'
+          'exit "\${FAKE_RC:-0}"\n',
+        );
+      }
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', <String>['+x', '${bin.path}/flutter']);
+        Process.runSync('chmod', <String>['+x', '${bin.path}/dart']);
+      }
+      final String pathKey = Platform.environment.keys.firstWhere(
+        (String k) => k.toUpperCase() == 'PATH',
+        orElse: () => 'PATH',
+      );
+      final String pathNow = Platform.environment[pathKey] ?? '';
+      Future<ProcessResult> fake(List<String> lines, int rc) => analyze(
+        lines,
+        options: <String>['--fatal-infos'],
+        environment: <String, String>{
+          pathKey: Platform.isWindows
+              ? '${bin.path};$pathNow'
+              : '${bin.path}:$pathNow',
+          'FAKE_RC': '$rc',
+        },
+      );
+
+      final ProcessResult d = await fake(<String>[
+        'dart packages/fushi_engine',
+        'packages/fushi_core/lib',
+        'packages/fushi_engine/lib',
+        'packages/fushi_engine',
+      ], 3);
+      expect(d.exitCode, 3, reason: '${d.stderr}');
+      final List<String> dOut = (d.stdout as String).trim().split('\n');
+      expect(
+        dOut[dOut.length - 2],
+        'dart packages/fushi_engine analyze --fatal-infos ../../packages/fushi_core/lib '
+        'lib .',
+      );
+      expect(
+        dOut.last,
+        '1 issue found. (ran in 0.1s)',
+        reason:
+            'the analyzer\'s stderr is part of the work\'s output, in order: '
+            'the asking machine hears stdout only',
+      );
+
+      final ProcessResult f = await fake(<String>[
+        'flutter packages/fushi_engine',
+      ], 1);
+      expect(f.exitCode, 1, reason: '${f.stderr}');
+      final List<String> fOut = (f.stdout as String).trim().split('\n');
+      expect(
+        fOut[fOut.length - 2],
+        'flutter packages/fushi_engine analyze --no-pub --fatal-infos',
+      );
+      expect(fOut.last, '1 issue found. (ran in 0.1s)');
     });
   });
 }

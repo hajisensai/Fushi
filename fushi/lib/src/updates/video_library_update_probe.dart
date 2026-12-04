@@ -80,15 +80,11 @@ Future<int> _refreshAnimeSourceWorks(
   for (final AnimeSourceBookSpec spec in works) {
     AnimeSourceVideoClient? client;
     try {
-      MangaOnlineSourceRow? sourceRow;
-      for (final MangaOnlineSourceRow candidate in manager.sources) {
-        if (candidate.extensionPackage == spec.extensionPackage &&
-            candidate.sourceId == spec.sourceId &&
-            candidate.enabled) {
-          sourceRow = candidate;
-          break;
-        }
-      }
+      final MangaOnlineSourceRow? sourceRow = findEnabledMihonSource(
+        manager,
+        extensionPackage: spec.extensionPackage,
+        sourceId: spec.sourceId,
+      );
       // 扩展卸载 / 停用：这一部查不了，跳过（重开时播放页会给明确提示）。
       if (sourceRow == null) continue;
       final MihonSourceContext context = await manager.contextForSource(

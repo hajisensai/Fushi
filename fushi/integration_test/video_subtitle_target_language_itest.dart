@@ -196,7 +196,7 @@ Future<({String uid, String dir, String videoPath})> _seedVideo(
   ).absolute.path;
   await File(source).copy(videoPath);
   final String uid = singleVideoBookUid(videoPath);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: Value(_stemOf(dirName)),

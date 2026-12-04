@@ -6,10 +6,9 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show kSyncFutureStampToleranceMs;
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart';
 import 'package:test/test.dart';
 import '../support/host_test_assembly.dart';
 
@@ -32,10 +31,11 @@ RemoteMangaChapterState _s({
 );
 
 void main() {
-  group('mangaChapterStateReplaces', () {
+  group('MangaChapterRegister（registerLwwReplaces）', () {
     test('本端没有这一章 → 收下', () {
       expect(
-        mangaChapterStateReplaces(
+        registerLwwReplaces(
+          kMangaChapterRegister,
           current: null,
           incoming: _s(page: 3, at: 1),
           nowMs: _now,
@@ -48,18 +48,29 @@ void main() {
       final RemoteMangaChapterState older = _s(page: 9, at: _now - 2000);
       final RemoteMangaChapterState newer = _s(page: 2, at: _now - 1000);
       expect(
-        mangaChapterStateReplaces(current: older, incoming: newer, nowMs: _now),
+        registerLwwReplaces(
+          kMangaChapterRegister,
+          current: older,
+          incoming: newer,
+          nowMs: _now,
+        ),
         isTrue,
       );
       expect(
-        mangaChapterStateReplaces(current: newer, incoming: older, nowMs: _now),
+        registerLwwReplaces(
+          kMangaChapterRegister,
+          current: newer,
+          incoming: older,
+          nowMs: _now,
+        ),
         isFalse,
       );
     });
 
     test('标为未读（readAt 置空、戳更新）盖掉旧的已读', () {
       expect(
-        mangaChapterStateReplaces(
+        registerLwwReplaces(
+          kMangaChapterRegister,
           current: _s(
             page: 20,
             pages: 21,
@@ -76,12 +87,14 @@ void main() {
     test('同戳不同内容：两个方向结论互斥（不会来回推），完全相同则都不写', () {
       final RemoteMangaChapterState a = _s(page: 4, at: _now - 100);
       final RemoteMangaChapterState b = _s(page: 4, readAt: 1, at: _now - 100);
-      final bool ab = mangaChapterStateReplaces(
+      final bool ab = registerLwwReplaces(
+        kMangaChapterRegister,
         current: a,
         incoming: b,
         nowMs: _now,
       );
-      final bool ba = mangaChapterStateReplaces(
+      final bool ba = registerLwwReplaces(
+        kMangaChapterRegister,
         current: b,
         incoming: a,
         nowMs: _now,
@@ -89,7 +102,12 @@ void main() {
       expect(ab, isNot(ba));
       expect(ab, isTrue, reason: '同戳时已读者胜');
       expect(
-        mangaChapterStateReplaces(current: a, incoming: a, nowMs: _now),
+        registerLwwReplaces(
+          kMangaChapterRegister,
+          current: a,
+          incoming: a,
+          nowMs: _now,
+        ),
         isFalse,
       );
     });
@@ -101,7 +119,8 @@ void main() {
       );
       final RemoteMangaChapterState sane = _s(page: 5, at: _now - 1000);
       expect(
-        mangaChapterStateReplaces(
+        registerLwwReplaces(
+          kMangaChapterRegister,
           current: sane,
           incoming: poisoned,
           nowMs: _now,
@@ -109,7 +128,8 @@ void main() {
         isFalse,
       );
       expect(
-        mangaChapterStateReplaces(
+        registerLwwReplaces(
+          kMangaChapterRegister,
           current: poisoned,
           incoming: sane,
           nowMs: _now,
@@ -117,7 +137,11 @@ void main() {
         isTrue,
       );
       expect(
-        cappedMangaChapterState(poisoned, nowMs: _now).updatedAtMs,
+        registerWithCappedStamp(
+          kMangaChapterRegister,
+          poisoned,
+          nowMs: _now,
+        ).updatedAtMs,
         _now + kSyncFutureStampToleranceMs,
       );
       // 阅读时刻同样截：毒戳不能把书永远钉在最近阅读最前面。
@@ -131,8 +155,9 @@ void main() {
     });
   });
 
-  test('planMangaChapterStateSync：逐章分到 pull / push，相同的两边都不出现', () {
-    final MangaChapterSyncPlan plan = planMangaChapterStateSync(
+  test('planRegisterMapLww（章级）：逐章分到 pull / push，相同的两边都不出现', () {
+    final RegisterMapLwwPlan<RemoteMangaChapterState> plan = planRegisterMapLww(
+      kMangaChapterRegister,
       local: <String, RemoteMangaChapterState>{
         'c1': _s(page: 1, at: 100),
         'c2': _s(page: 7, at: 300),

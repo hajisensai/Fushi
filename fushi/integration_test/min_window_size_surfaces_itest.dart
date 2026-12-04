@@ -22,7 +22,6 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/dictionary_dialog_page.dart';
 import 'package:fushi/src/pages/implementations/media_sources_dialog.dart';
@@ -32,6 +31,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/library_fixture.dart';
 import 'helpers/observe_capture.dart';
 import 'support/itest_startup_guard.dart';

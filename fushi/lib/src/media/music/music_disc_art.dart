@@ -27,6 +27,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
 import 'package:flutter/foundation.dart'
     show SynchronousFuture, ValueNotifier, immutable, visibleForTesting;
 import 'package:path/path.dart' as p;
@@ -273,13 +274,7 @@ List<String> musicAlbumDiscArtRoots(Iterable<String> trackPaths) {
 String musicAlbumTitleKey(String title) {
   final StringBuffer out = StringBuffer();
   for (final int rune in title.runes) {
-    if (rune >= 0xFF01 && rune <= 0xFF5E) {
-      out.writeCharCode(rune - 0xFEE0);
-    } else if (rune == 0x3000) {
-      out.write(' ');
-    } else {
-      out.writeCharCode(rune);
-    }
+    out.writeCharCode(foldWidthCodePoint(rune));
   }
   return out.toString().toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
 }

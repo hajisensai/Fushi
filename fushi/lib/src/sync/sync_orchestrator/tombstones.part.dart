@@ -171,66 +171,61 @@ extension _SyncOrchestratorTombstones on SyncOrchestrator {
     SyncRunReport report,
     InterconnectSyncBackend backend,
   ) async {
-    try {
-      final int nextBaseline = DateTime.now().millisecondsSinceEpoch;
-      // 先推后拉：本机的删除意图先发出去，再看对端有什么要删的。两步共用同一个
-      // nextBaseline（预取，防 IO 期间时钟漂移造成窗口空洞）。推送整段自带 try，
-      // 失败不挡消费。
-      await _pushDeletionTombstonesLive(report, backend, nextBaseline);
+    final int nextBaseline = DateTime.now().millisecondsSinceEpoch;
+    // 先推后拉：本机的删除意图先发出去，再看对端有什么要删的。两步共用同一个
+    // nextBaseline（预取，防 IO 期间时钟漂移造成窗口空洞）。推送整段自带 try，
+    // 失败不挡消费。
+    await _pushDeletionTombstonesLive(report, backend, nextBaseline);
 
-      final List<({String mediaType, String itemKey, int deletedAt})>? remote =
-          await backend.getRemoteDeletionTombstones();
-      if (remote == null) {
-        // 老 host 无 /api/tombstones 端点：跳过消费，但记一条「对端版本过旧」——
-        // host 上的删除传不过来，用户要看得见（拍板 other-sync-peer-version-errors）。
-        await _notePeerGapLive(
-          report,
-          backend,
-          SyncPeerGapDimension.deletionTombstones,
-        );
-        return;
-      }
-
-      final DeletionTombstoneEntries remoteTombstones =
-          <String, Map<String, int>>{};
-      for (final r in remote) {
-        final Map<String, int> byKey = remoteTombstones.putIfAbsent(
-          r.mediaType,
-          () => <String, int>{},
-        );
-        final int? prev = byKey[r.itemKey];
-        if (prev == null || r.deletedAt > prev) {
-          byKey[r.itemKey] = r.deletedAt;
-        }
-      }
-
-      final SyncRepository repo = SyncRepository(_db);
-      final DeletionPresentEntries present =
-          await _collectPresentDeletionKeys();
-      // 同一本书两端键不同（互联收下的在线漫画 / 落地键不同的下载书），对端墓碑先换算。
-      aliasPeerBookTombstones(
-        remoteTombstones,
-        present,
-        peerToLocalBookKey: await _db.getPeerToLocalBookKeys(),
+    final List<({String mediaType, String itemKey, int deletedAt})>? remote =
+        await backend.getRemoteDeletionTombstones();
+    if (remote == null) {
+      // 老 host 无 /api/tombstones 端点：跳过消费，但记一条「对端版本过旧」——
+      // host 上的删除传不过来，用户要看得见（拍板 other-sync-peer-version-errors）。
+      await _notePeerGapLive(
+        report,
+        backend,
+        SyncPeerGapDimension.deletionTombstones,
       );
-      int baseline = await repo.getDeletionTombstonesBaselineMs(_scope);
-      if (baseline > nextBaseline) baseline = nextBaseline;
+      return;
+    }
 
-      final List<DeletionPropagationCandidate> raw = computeDeletionPropagation(
-        localTombstones: const <String, Map<String, int>>{},
-        remoteTombstones: remoteTombstones,
-        localPresent: present,
-        remotePresent: const <String, Map<String, int?>>{},
+    final DeletionTombstoneEntries remoteTombstones =
+        <String, Map<String, int>>{};
+    for (final r in remote) {
+      final Map<String, int> byKey = remoteTombstones.putIfAbsent(
+        r.mediaType,
+        () => <String, int>{},
       );
-      for (final DeletionPropagationCandidate c in raw) {
-        if (c.direction != DeletionPropagationDirection.deleteLocal) continue;
-        final int? at = remoteTombstones[c.mediaType]?[c.itemKey];
-        if (at == null || at <= baseline) continue;
-        report.deletionCandidates.add(c);
-        report.noteDeletionHighWater(_scope, at);
+      final int? prev = byKey[r.itemKey];
+      if (prev == null || r.deletedAt > prev) {
+        byKey[r.itemKey] = r.deletedAt;
       }
-    } catch (e) {
-      _noteDimensionError(report, 'deletion tombstones live sync', e);
+    }
+
+    final SyncRepository repo = SyncRepository(_db);
+    final DeletionPresentEntries present = await _collectPresentDeletionKeys();
+    // 同一本书两端键不同（互联收下的在线漫画 / 落地键不同的下载书），对端墓碑先换算。
+    aliasPeerBookTombstones(
+      remoteTombstones,
+      present,
+      peerToLocalBookKey: await _db.getPeerToLocalBookKeys(),
+    );
+    int baseline = await repo.getDeletionTombstonesBaselineMs(_scope);
+    if (baseline > nextBaseline) baseline = nextBaseline;
+
+    final List<DeletionPropagationCandidate> raw = computeDeletionPropagation(
+      localTombstones: const <String, Map<String, int>>{},
+      remoteTombstones: remoteTombstones,
+      localPresent: present,
+      remotePresent: const <String, Map<String, int?>>{},
+    );
+    for (final DeletionPropagationCandidate c in raw) {
+      if (c.direction != DeletionPropagationDirection.deleteLocal) continue;
+      final int? at = remoteTombstones[c.mediaType]?[c.itemKey];
+      if (at == null || at <= baseline) continue;
+      report.deletionCandidates.add(c);
+      report.noteDeletionHighWater(_scope, at);
     }
   }
 
@@ -257,53 +252,47 @@ extension _SyncOrchestratorTombstones on SyncOrchestrator {
     InterconnectSyncBackend backend,
     int nextBaseline,
   ) async {
-    try {
-      final SyncRepository repo = SyncRepository(_db);
-      int baseline = await repo.getDeletionTombstonesPushBaselineMs();
-      // 时钟回拨钳制：基线晚于本轮取的 now 时按 now 算，否则一次回拨会把窗口永久关死。
-      if (baseline > nextBaseline) baseline = nextBaseline;
+    final SyncRepository repo = SyncRepository(_db);
+    int baseline = await repo.getDeletionTombstonesPushBaselineMs();
+    // 时钟回拨钳制：基线晚于本轮取的 now 时按 now 算，否则一次回拨会把窗口永久关死。
+    if (baseline > nextBaseline) baseline = nextBaseline;
 
-      final List<SyncDeletionTombstoneRow> rows = await _db
-          .getSyncDeletionTombstones();
-      bool retryable = false;
-      for (final SyncDeletionTombstoneRow row in rows) {
-        // 窗口两端都要卡：晚于 nextBaseline 的（本地时钟超前写出的未来戳）留到下轮，
-        // 否则推进基线会把它一并盖掉、这条删除就此蒸发。
-        if (row.deletedAt <= baseline || row.deletedAt > nextBaseline) continue;
-        final SyncTombstoneKind? kind = SyncTombstoneKind.tryParse(
-          row.mediaType,
+    final List<SyncDeletionTombstoneRow> rows = await _db
+        .getSyncDeletionTombstones();
+    bool retryable = false;
+    for (final SyncDeletionTombstoneRow row in rows) {
+      // 窗口两端都要卡：晚于 nextBaseline 的（本地时钟超前写出的未来戳）留到下轮，
+      // 否则推进基线会把它一并盖掉、这条删除就此蒸发。
+      if (row.deletedAt <= baseline || row.deletedAt > nextBaseline) continue;
+      final SyncTombstoneKind? kind = SyncTombstoneKind.tryParse(row.mediaType);
+      // 未知 kind = 比本端新的版本写的墓碑，本端不认识就别猜着删（前向兼容）。
+      if (kind == null) continue;
+      if (!_hasInterconnectDeletionChannel(kind)) continue;
+      try {
+        final bool supported = await _pushOneDeletionLive(
+          backend,
+          kind,
+          row.itemKey,
         );
-        // 未知 kind = 比本端新的版本写的墓碑，本端不认识就别猜着删（前向兼容）。
-        if (kind == null) continue;
-        if (!_hasInterconnectDeletionChannel(kind)) continue;
-        try {
-          final bool supported = await _pushOneDeletionLive(
-            backend,
-            kind,
-            row.itemKey,
-          );
-          // 只有视频会报「不支持」（[_pushOneDeletionLive]）。
-          if (!supported) {
-            await _notePeerGapLive(
-              report,
-              backend,
-              SyncPeerGapDimension.videoDeletion,
-            );
-          }
-        } catch (e) {
-          retryable = true;
-          _noteDimensionError(
+        // 只有视频会报「不支持」（[_pushOneDeletionLive]）。
+        if (!supported) {
+          await _notePeerGapLive(
             report,
-            'deletion push ${row.mediaType}/${row.itemKey}',
-            e,
+            backend,
+            SyncPeerGapDimension.videoDeletion,
           );
         }
+      } catch (e) {
+        retryable = true;
+        _noteDimensionError(
+          report,
+          'deletion push ${row.mediaType}/${row.itemKey}',
+          e,
+        );
       }
-      if (!retryable) {
-        await repo.setDeletionTombstonesPushBaselineMs(nextBaseline);
-      }
-    } catch (e) {
-      _noteDimensionError(report, 'deletion tombstones live push', e);
+    }
+    if (!retryable) {
+      await repo.setDeletionTombstonesPushBaselineMs(nextBaseline);
     }
   }
 

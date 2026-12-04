@@ -13,8 +13,10 @@
 /// 文件一次 stat + 一次小 JSON 读。
 ///
 /// 清单由调用方显式传入（`MangaOcrLocalModel.manifest`）：本文件被
-/// `manga_ocr_local_model.dart` 引用，反向引用模型枚举会造成循环 import，所以
-/// 「按已选模型解析」的入口 `resolveInstalledLocalMangaOcrEngineSignature` 住在那边。
+/// `manga_ocr_local_model.dart` 引用，反向引用模型枚举会造成循环 import。「按已选
+/// 模型解析」只有一个入口：服务自己的 `MangaOcrEngineSignatureSource.resolveEngineSignature`
+/// （`MangaOcrServiceImpl`，含读法开关与自定义模型），宿主经
+/// `resolveMangaOcrEngineSignature(service)` 取，不另按模型枚举重算。
 library;
 
 import 'dart:convert';

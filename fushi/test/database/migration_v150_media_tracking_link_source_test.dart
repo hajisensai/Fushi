@@ -65,7 +65,6 @@ void main() {
         path,
         isMainProcess: false,
       );
-      expect(migrated.schemaVersion, kFushiDbSchemaVersion);
       final MediaTrackingMappingRow row = await migrated
           .select(migrated.mediaTrackingMappings)
           .getSingle();

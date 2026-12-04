@@ -169,7 +169,7 @@ void main() {
     expect(home, contains('_videoLibraryRefreshSignal.dispose()'));
   });
 
-  test('HomeVideoPage 监听、换绑并释放刷新信号，UID stream 仍保留', () {
+  test('HomeVideoPage 监听、换绑并释放刷新信号，书库行仍走读缓存', () {
     final String video = File(
       'lib/src/pages/implementations/home_video_page.dart',
     ).readAsStringSync();
@@ -178,6 +178,6 @@ void main() {
     expect(video, contains('void didUpdateWidget(covariant HomeVideoPage'));
     expect(video, contains('void _onLibraryRefreshRequested()'));
     expect(video, contains('if (mounted) _refresh();'));
-    expect(video, contains('watchVideoBookUids()'));
+    expect(video, contains('VideoLibraryProjection.of('));
   });
 }

@@ -27,17 +27,16 @@
 //   「较新时间戳者胜」合并，语义是 last-write-wins；[putRemoteVideoPosition]
 //   的 updatedAtMs 只在本端语境有意义，不上传。
 
-import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:collection/collection.dart' show mergeSort;
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:http/http.dart' as http;
-
 import 'package:fushi_engine/media/metadata/credential_redaction.dart'
     show redactCredentialsInText;
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
@@ -63,6 +62,8 @@ import 'package:fushi_engine/media/video/media_server/media_server_route_failove
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 
 /// 1 毫秒 = 10000 个 Jellyfin tick（100ns）。
 const int kTicksPerMs = 10000;
@@ -697,8 +698,7 @@ class JellyfinItem {
       return name;
     }
     final String code = (seasonNumber != null && episodeNumber != null)
-        ? ' S${seasonNumber.toString().padLeft(2, '0')}'
-              'E${episodeNumber.toString().padLeft(2, '0')}'
+        ? ' ${videoEpisodeToken(seasonNumber!, episodeNumber!)}'
         : '';
     return '$seriesName$code $name';
   }

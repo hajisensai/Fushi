@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/source_guard.dart';
@@ -24,7 +25,7 @@ Future<ReaderSettings> _vnSettings(String writingMode) async {
   addTearDown(db.close);
   final ReaderSettings settings = ReaderSettings(db);
   await settings.refreshFromDb();
-  await settings.setViewMode('vn');
+  await settings.setViewMode(ReaderViewMode.vn);
   await settings.setWritingMode(writingMode);
   return settings;
 }

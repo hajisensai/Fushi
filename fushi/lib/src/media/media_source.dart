@@ -132,7 +132,7 @@ abstract class MediaSource {
   static PrefsCore get _prefs {
     final FushiDatabase? db = _sharedDb;
     if (db == null) {
-      throw StateError(
+      throw InvariantError(
         'MediaSource 偏好在接数据库之前被读写：先 MediaSource.setDatabase(db)',
       );
     }

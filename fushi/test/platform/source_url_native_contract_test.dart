@@ -96,7 +96,7 @@ void main() {
         'macos/Runner/AppDelegate.swift',
       ).readAsStringSync();
       expect(delegate, contains('open urls: [URL]'));
-      expect(delegate, contains('app.fushi.reader/source_urls/stream'));
+      expect(delegate, contains('FushiChannelName.sourceUrls'));
       expect(delegate, contains('sourceUrlChannel.setStreamHandler(self)'));
       // open urls 把认得的 host 交给 deliverUrl；deliverUrl 在 Dart 订阅前排队。
       expect(delegate, contains('deliverUrl(url.absoluteString)'));
@@ -169,7 +169,7 @@ void main() {
       final String scene = File(
         'ios/Runner/SceneDelegate.swift',
       ).readAsStringSync();
-      expect(delegate, contains('app.fushi.reader/url_events/stream'));
+      expect(delegate, contains('FushiChannelName.urlEventsStream'));
       expect(delegate, contains('func deliverUrl(_ url: String)'));
       expect(scene, contains('connectionOptions.urlContexts'));
       expect(

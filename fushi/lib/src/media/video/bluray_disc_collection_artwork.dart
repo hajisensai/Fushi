@@ -4,17 +4,23 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi/i18n/strings.g.dart' show LocaleSettings;
-import 'package:fushi/src/media/media_cover_service.dart';
 import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart'
     show PortraitCoverImage;
+import 'package:fushi_engine/media/collections/collection_cover.dart'
+    show yieldGeneratedCollectionCoverToDiscCover;
 import 'package:fushi_engine/media/cover_file_writer.dart'
-    show CoverImageInvalidException;
+    show CoverImageInvalidException, copyCoverFileAtomically;
 import 'package:fushi_engine/media/video/bluray/bluray_disc_artwork.dart';
+import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
+import 'package:fushi_engine/media/video/video_cover_extractor.dart'
+    show videoCoverFileName;
+import 'package:fushi_engine/media/video/video_storage.dart';
+import 'package:path/path.dart' as p;
 
 /// 盘合集用盘内自带的盘面图（`BDMV/META/DL`，见 [readBlurayDiscArtwork]）：
 /// 同一部作品的几张盘刮削出来是同一张海报，盘面图才分得开。来源扫描（扫描引擎经
 /// `LibraryScanHost.applyDiscArtwork` 接进来）与下载流水线入库原盘（BUG-4245：
-/// `VideoDownloadPipelineService.onDiscCollectionImported`）共用；新建与重扫的老合集
+/// `VideoDownloadPipelineHooks.discArtwork`）共用；新建与重扫的老合集
 /// 都走这里，老库重扫一次就补上。
 ///
 /// 按图头里的像素尺寸分流（阈值与卡片判横竖同一个
@@ -27,8 +33,7 @@ import 'package:fushi_engine/media/video/bluray/bluray_disc_artwork.dart';
 ///
 /// 已登记且文件还在的槽位不重写；两个槽位都在时连盘都不读（重扫不重复读图）。
 /// 选哪份语言的元数据跟界面语言（[blurayLanguageCodes]），没有就按盘上的顺序。
-/// 写入走 [MediaCoverService.applyCollectionDiscImage]（刮削清理期租约 + 封面写
-/// 互斥）；拿不到租约、图解不开都只跳过，不让整次扫描失败。
+/// 写入走 [applyCollectionDiscImage]（刮削清理期租约 + 封面写互斥）；拿不到租约、图解不开都只跳过，不让整次扫描失败。
 Future<void> applyBlurayDiscCollectionArtwork(
   FushiDatabase db,
   int collectionId,
@@ -76,7 +81,7 @@ Future<void> applyBlurayDiscCollectionArtwork(
           (MediaImageKind.discArt, artFilled, largest(false)),
         ]) {
       if (done || art == null) continue;
-      await MediaCoverService.applyCollectionDiscImage(
+      await applyCollectionDiscImage(
         database: db,
         collectionId: collectionId,
         kind: kind,
@@ -95,3 +100,57 @@ Future<void> applyBlurayDiscCollectionArtwork(
 
 Future<bool> _existingFile(String? path) async =>
     path != null && path.isNotEmpty && await File(path).exists();
+
+/// 原盘盘面图（`media_images` 的 [MediaImageKind.discArt] 横图 /
+/// [MediaImageKind.discCover] 竖图）：复制进
+/// `video_covers/collections/<id>_disc.jpg` / `<id>_disc_cover.jpg` 再登记，门与
+/// `MediaCoverService.applyCollectionCover` 相同（[VideoScrapeOperationGate] 清理期禁写 +
+/// [VideoCoverMutationGate] 封面写互斥），字节经引擎封面 writer
+/// [copyCoverFileAtomically] 落盘（校验图片 + 原子替换 + 驱逐解码缓存在同一函数里）。
+/// **不碰** [MediaCollections.coverPath]（那是合集自有封面，见 `collection_cover.dart`）；
+/// 登记竖图后让 `coverPath` 里未改动的刮削生成图退出自有层
+/// （[yieldGeneratedCollectionCoverToDiscCover]），先刮削后扫描与先扫描后刮削收敛到同一
+/// 终态。文件在合集封面目录里，删合集时随附加图组一起回收（`collection_asset_reclaim.dart`）。
+///
+/// 只有扫描 / 下载入库这一条盘面图路径用它，所以放在这里而不是 `MediaCoverService`：
+/// 后者是用户选图的收口（书的 override 要 `AppModel`、视频走导入弹窗），经它写会把
+/// 扫描这一侧拖进 AppModel 的大 import 环（`import_cycle_guard_test.dart`）。
+/// [collectionCoversDirectory] 是测试接缝。
+Future<String> applyCollectionDiscImage({
+  required FushiDatabase database,
+  required int collectionId,
+  required MediaImageKind kind,
+  required String sourcePath,
+  Directory? collectionCoversDirectory,
+}) async {
+  final String suffix = switch (kind) {
+    MediaImageKind.discArt => 'disc',
+    MediaImageKind.discCover => 'disc_cover',
+    _ => throw ArgumentError.value(kind, 'kind', 'not a disc image kind'),
+  };
+  final VideoScrapeOperationLease? lease =
+      VideoScrapeOperationGate.tryEnterOperation();
+  if (lease == null) throw VideoScrapeMaintenanceActiveError();
+  try {
+    return await VideoCoverMutationGate.runExclusive(() async {
+      final Directory covers =
+          collectionCoversDirectory ?? await VideoStorage.collectionCoversDir();
+      await covers.create(recursive: true);
+      final String destPath = p.join(
+        covers.path,
+        videoCoverFileName('${collectionId}_$suffix'),
+      );
+      await copyCoverFileAtomically(
+        source: File(sourcePath),
+        destPath: destPath,
+      );
+      await database.setCollectionDiscImage(collectionId, kind, destPath);
+      if (kind == MediaImageKind.discCover) {
+        await yieldGeneratedCollectionCoverToDiscCover(database, collectionId);
+      }
+      return destPath;
+    });
+  } finally {
+    lease.release();
+  }
+}

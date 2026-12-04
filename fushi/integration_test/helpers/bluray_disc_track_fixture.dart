@@ -114,7 +114,8 @@ Future<void> selectFushiSubtitleOffByFocus({
   await _waitForTracks(tester, hooks, () {
     final VideoFushiTestHooks? current = hooks();
     return current?.debugDiscTrackOwner == VideoDiscTrackOwner.fushi &&
-        current?.debugCurrentSubtitleSource == SubtitleSource.offSentinel &&
+        current?.debugCurrentSubtitleSource ==
+            const SubtitleTrackOff().persisted &&
         current?.debugActiveSubtitleTrackId == 'no';
   }, 'Fushi subtitle Off override');
   expect(

@@ -46,7 +46,7 @@ const page = '<!doctype html><html><head><meta charset="utf-8">' +
   '<style>' + scripts.css + '</style>' +
   '<script>window.__fushiShells={};' +
   'window.flutter_inappwebview={callHandler:function(){return Promise.resolve(null);}};' +
-  scripts.units + '</script>' + scripts.shell +
+  scripts.units + '</script><script>' + scripts.shell + '</script>' +
   '<script>' + scripts.selection +
   ';window.__fushiShells.vn(' + JSON.stringify(config) + ');</script>' +
   '</head><body>' + body + '</body></html>';

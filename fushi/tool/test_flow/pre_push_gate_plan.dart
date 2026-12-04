@@ -41,12 +41,14 @@ enum GateRun {
 GateLane laneOf(LocalGate gate) => switch (gate) {
   LocalGate.oldHistoryGuard ||
   LocalGate.shallowFetchGuard ||
+  LocalGate.trackedSecretsGuard ||
   LocalGate.rustFormat ||
   LocalGate.dartFormat ||
   LocalGate.claudeHookTests ||
   LocalGate.releasePolicy ||
   LocalGate.toolPythonTests ||
-  LocalGate.leaderboardWorkerTests => GateLane.cheap,
+  LocalGate.leaderboardWorkerTests ||
+  LocalGate.extensionMirror => GateLane.cheap,
   LocalGate.appTests ||
   LocalGate.ciConfigGuardTests ||
   LocalGate.packageTests ||
@@ -56,23 +58,27 @@ GateLane laneOf(LocalGate gate) => switch (gate) {
   LocalGate.extensionJsTests => GateLane.test,
   LocalGate.flutterAnalyze ||
   LocalGate.packageAnalyze ||
-  LocalGate.fushiLintsGate => GateLane.analyze,
+  LocalGate.fushiLintsGate ||
+  LocalGate.standaloneAnalyze => GateLane.analyze,
 };
 
 /// How [gate] runs.
 GateRun runOf(LocalGate gate) => switch (gate) {
   LocalGate.oldHistoryGuard ||
   LocalGate.shallowFetchGuard ||
+  LocalGate.trackedSecretsGuard ||
   LocalGate.rustFormat ||
   LocalGate.dartFormat ||
   LocalGate.claudeHookTests ||
   LocalGate.releasePolicy ||
   LocalGate.toolPythonTests ||
   LocalGate.leaderboardWorkerTests ||
+  LocalGate.extensionMirror ||
   LocalGate.nativeQuickRustTests ||
   LocalGate.jsBehaviorTests ||
   LocalGate.extensionJsTests ||
-  LocalGate.fushiLintsGate => GateRun.ciCommands,
+  LocalGate.fushiLintsGate ||
+  LocalGate.standaloneAnalyze => GateRun.ciCommands,
   LocalGate.goldenTests || LocalGate.flutterAnalyze => GateRun.ciFlutterCommand,
   LocalGate.appTests ||
   LocalGate.packageTests ||
@@ -91,18 +97,21 @@ bool loadsHostNativeLibs(LocalGate gate) => switch (gate) {
   LocalGate.goldenTests => true,
   LocalGate.oldHistoryGuard ||
   LocalGate.shallowFetchGuard ||
+  LocalGate.trackedSecretsGuard ||
   LocalGate.rustFormat ||
   LocalGate.dartFormat ||
   LocalGate.claudeHookTests ||
   LocalGate.releasePolicy ||
   LocalGate.toolPythonTests ||
   LocalGate.leaderboardWorkerTests ||
+  LocalGate.extensionMirror ||
   LocalGate.nativeQuickRustTests ||
   LocalGate.jsBehaviorTests ||
   LocalGate.extensionJsTests ||
   LocalGate.flutterAnalyze ||
   LocalGate.packageAnalyze ||
-  LocalGate.fushiLintsGate => false,
+  LocalGate.fushiLintsGate ||
+  LocalGate.standaloneAnalyze => false,
 };
 
 /// The CI-computed environment variables a [GateRun.ciCommands] gate
@@ -110,6 +119,9 @@ bool loadsHostNativeLibs(LocalGate gate) => switch (gate) {
 Set<String> providedEnvOf(LocalGate gate) => switch (gate) {
   // The pull request's base commit: locally the merge base.
   LocalGate.fushiLintsGate => const <String>{'BASE_SHA'},
+  // secret_guard.sh ci "$BASE_SHA": every commit since the merge base, so a
+  // value committed and deleted again on the branch is caught before the push.
+  LocalGate.trackedSecretsGuard => const <String>{'BASE_SHA'},
   _ => const <String>{},
 };
 
@@ -119,6 +131,8 @@ Set<String> providedEnvOf(LocalGate gate) => switch (gate) {
 HeavyKind? leaseKindOf(LocalGate gate) => switch (gate) {
   // It starts an analysis server per mounted package.
   LocalGate.fushiLintsGate => HeavyKind.analyze,
+  // It runs `dart analyze` once per standalone package.
+  LocalGate.standaloneAnalyze => HeavyKind.analyze,
   _ => null,
 };
 
@@ -159,12 +173,14 @@ Set<LocalGate> scheduledGates(
     if (switch (gate) {
       LocalGate.oldHistoryGuard ||
       LocalGate.shallowFetchGuard ||
+      LocalGate.trackedSecretsGuard ||
       LocalGate.rustFormat ||
       LocalGate.dartFormat ||
       LocalGate.claudeHookTests ||
       LocalGate.releasePolicy ||
       LocalGate.toolPythonTests ||
       LocalGate.leaderboardWorkerTests ||
+      LocalGate.extensionMirror ||
       LocalGate.goldenTests ||
       LocalGate.nativeQuickRustTests => due.contains(gate),
       LocalGate.appTests => own.appTests,
@@ -174,7 +190,8 @@ Set<LocalGate> scheduledGates(
       LocalGate.jsBehaviorTests || LocalGate.extensionJsTests => own.jsSuites,
       LocalGate.flutterAnalyze => own.analyze,
       LocalGate.packageAnalyze => own.analyze && own.packageAnalyze,
-      LocalGate.fushiLintsGate => own.analyze && due.contains(gate),
+      LocalGate.fushiLintsGate ||
+      LocalGate.standaloneAnalyze => own.analyze && due.contains(gate),
     })
       gate,
 };

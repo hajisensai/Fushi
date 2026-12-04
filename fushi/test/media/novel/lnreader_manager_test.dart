@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,11 +7,13 @@ import 'package:fushi/src/media/novel/online/lnreader_legacy_state.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
+import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/ops/ctl_online_routes.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
+import 'package:fushi_engine/utils/net/extension_store_url.dart';
 
 import 'fake_lnreader_runtime.dart';
 import 'lnreader_test_store.dart';
@@ -24,6 +27,11 @@ void main() {
 
   late FushiDatabase db;
   late LnReaderStateStore store;
+
+  /// 非 null 时，请求 [gatedPath] 的响应等它完成再发（制造「进行中」窗口）。
+  Completer<void>? gate;
+  String? gatedPath;
+  late List<String> requested;
 
   setUp(() async {
     root = await Directory.systemTemp.createTemp('lnreader_manager_test');
@@ -43,8 +51,13 @@ void main() {
       <String, Object?>{'id': 'broken'}, // 缺字段的坏条目要被跳过
     ];
     scripts['/Syosetu.js'] = 'exports.default = {};';
+    gate = null;
+    gatedPath = null;
+    requested = <String>[];
     server.listen((HttpRequest request) async {
       final HttpResponse response = request.response;
+      requested.add(request.uri.path);
+      if (request.uri.path == gatedPath) await gate?.future;
       if (request.uri.path == '/builtin.json') {
         response.write('[]');
       } else if (request.uri.path == '/plugins.min.json') {
@@ -60,6 +73,20 @@ void main() {
               'lang': '日本語',
               'version': '9.9.9',
               'url': '$base/Evil.js',
+              'iconUrl': '',
+            },
+          ]),
+        );
+      } else if (request.uri.path == '/second.json') {
+        response.write(
+          jsonEncode(<Map<String, Object?>>[
+            <String, Object?>{
+              'id': 'second.plugin',
+              'name': 'Second',
+              'site': 'https://second.example/',
+              'lang': 'English',
+              'version': '1.0.0',
+              'url': '$base/Second.js',
               'iconUrl': '',
             },
           ]),
@@ -96,7 +123,7 @@ void main() {
   Future<LnReaderManager> ready({FakeLnReaderRuntime? runtime}) async {
     final LnReaderManager m = manager(runtime ?? FakeLnReaderRuntime());
     await m.initialise();
-    await m.addStore('$base/plugins.min.json');
+    await m.addStore('$base/plugins.min.json', allowInsecure: true);
     return m;
   }
 
@@ -111,7 +138,7 @@ void main() {
 
   test('刷新仓库：坏条目跳过，失败仓库只记在自己身上', () async {
     final LnReaderManager m = await ready();
-    await m.addStore('$base/not-a-repo');
+    await m.addStore('$base/not-a-repo', allowInsecure: true);
     expect(
       m.available.map((LnReaderRepoPlugin p) => p.id),
       contains('yomou.syosetu'),
@@ -134,23 +161,31 @@ void main() {
 
   test('仓库：登记顺序入库，改地址不挪位置，删除即删行，重复地址不重复登记', () async {
     final LnReaderManager m = await ready();
-    await m.addStore('$base/not-a-repo');
-    await m.addStore('$base/plugins.min.json');
+    await m.addStore('$base/not-a-repo', allowInsecure: true);
+    await m.addStore('$base/plugins.min.json', allowInsecure: true);
     expect(m.stores.map((LnReaderStore s) => s.indexUrl), <String>[
       '$base/plugins.min.json',
       '$base/not-a-repo',
     ]);
-    await m.editStore(m.stores.first, '$base/evil.json');
+    await m.editStore(
+      m.stores.first.indexUrl,
+      '$base/evil.json',
+      allowInsecure: true,
+    );
     expect(m.stores.map((LnReaderStore s) => s.indexUrl), <String>[
       '$base/evil.json',
       '$base/not-a-repo',
     ]);
     // 改成另一条已有的地址：同地址只留一条。
-    await m.editStore(m.stores.first, '$base/not-a-repo');
+    await m.editStore(
+      m.stores.first.indexUrl,
+      '$base/not-a-repo',
+      allowInsecure: true,
+    );
     expect(m.stores.map((LnReaderStore s) => s.indexUrl), <String>[
       '$base/not-a-repo',
     ]);
-    await m.removeStore(m.stores.single);
+    await m.removeStore(m.stores.single.indexUrl);
     expect(m.stores, isEmpty);
     expect(await store.readStores(), isEmpty);
   });
@@ -167,7 +202,7 @@ void main() {
     expect(m.pluginFile(plugin.id).existsSync(), isTrue);
     expect(m.hasUpdate(plugin), isFalse);
 
-    await m.setEnabled(m.installed.single, false);
+    await m.setExtensionEnabled(m.installed.single, false);
     await m.setPinned(m.installed.single, true);
     await m.setMergeLineBreaks(m.installed.single, true);
 
@@ -196,7 +231,7 @@ void main() {
     );
 
     await m.persistStorage('yomou.syosetu', <String, Object?>{'k': 1});
-    await m.uninstall(m.installed.single);
+    await m.uninstallExtension(m.installed.single);
     expect(m.installed, isEmpty);
     expect(await store.plugin('yomou.syosetu'), isNull);
     expect(m.pluginFile(plugin.id).existsSync(), isFalse);
@@ -218,7 +253,7 @@ void main() {
         'a': <int>[1, 2],
       },
     });
-    await m.uninstall(m.installed.single);
+    await m.uninstallExtension(m.installed.single);
 
     await m.install(plugin);
     await m.load(m.installed.single);
@@ -230,7 +265,7 @@ void main() {
       },
     }, reason: '重装后装载时把卸载前的登录态接回运行时');
 
-    await m.uninstall(m.installed.single, clearData: true);
+    await m.uninstallExtension(m.installed.single, clearData: true);
     expect(m.installed, isEmpty);
     expect(await store.readStorage(plugin.id), isEmpty);
   });
@@ -259,7 +294,7 @@ void main() {
     expect(m.pluginFile('../../evil').path, isNot(contains('..')));
   });
 
-  test('排序：上下移动 / 拖拽入库，置顶的永远在前', () async {
+  test('排序：重排入库，置顶的永远在前', () async {
     final LnReaderManager m = await ready();
     index.add(<String, Object?>{
       'id': 'kakuyomu',
@@ -279,7 +314,7 @@ void main() {
       'yomou.syosetu',
       'kakuyomu',
     ]);
-    await m.move(m.installed.last, -1);
+    await m.reorder(<String>['kakuyomu', 'yomou.syosetu']);
     expect(m.installed.first.id, 'kakuyomu');
     await m.setPinned(m.installed.last, true);
     expect(m.installed.first.id, 'yomou.syosetu');
@@ -354,7 +389,7 @@ void main() {
       );
 
       await expectLater(
-        m.addStore('$base/plugins.min.json'),
+        m.addStore('$base/plugins.min.json', allowInsecure: true),
         unavailableBecause(isA<FileSystemException>()),
       );
       await expectLater(
@@ -391,7 +426,7 @@ void main() {
       await m.initialise();
       expect(m.loadError, isNull);
       expect(m.state, isA<LnReaderReady>());
-      await m.addStore('$base/plugins.min.json');
+      await m.addStore('$base/plugins.min.json', allowInsecure: true);
       expect(m.stores, hasLength(1));
       expect(attempts, greaterThanOrEqualTo(2));
     });
@@ -536,7 +571,7 @@ void main() {
       ensureImported: importVia(runner),
     );
     await m.initialise();
-    await m.addStore('$base/plugins.min.json');
+    await m.addStore('$base/plugins.min.json', allowInsecure: true);
     await m.install(
       m.available.firstWhere((LnReaderRepoPlugin p) => p.id == 'weird/id'),
     );
@@ -635,9 +670,9 @@ void main() {
       expect(await store.readStorage('kakuyomu'), isNotEmpty);
     });
 
-    test('uninstall(clearData: true) 同样删副本；不清数据的卸载不碰留底', () async {
+    test('uninstallExtension(clearData: true) 同样删副本；不清数据的卸载不碰留底', () async {
       final LnReaderManager m = await imported();
-      await m.uninstall(m.installed.single);
+      await m.uninstallExtension(m.installed.single);
       expect(
         left('storage$kLnReaderImportedSuffix'),
         <String>[
@@ -654,7 +689,7 @@ void main() {
           (LnReaderRepoPlugin p) => p.id == 'yomou.syosetu',
         ),
       );
-      await m.uninstall(m.installed.single, clearData: true);
+      await m.uninstallExtension(m.installed.single, clearData: true);
       expect(await store.readStorage('yomou.syosetu'), isEmpty);
       expect(left('storage$kLnReaderImportedSuffix'), others);
       expect(left('storage'), isEmpty);
@@ -675,10 +710,27 @@ void main() {
     expect(compareLnReaderVersions('2.0.0', '10.0.0'), lessThan(0));
   });
 
-  test('仓库地址校验与显示名', () {
-    expect(LnReaderManager.normaliseStoreUrl('ftp://x/y'), isNull);
+  test('仓库地址走共用判据：归一化全角句点、明文 http 要显式同意；显示名', () async {
+    final LnReaderManager m = await ready();
+    await expectLater(
+      m.addStore('ftp://x/y'),
+      throwsA(isA<ExtensionStoreUrlException>()),
+    );
+    await expectLater(
+      m.addStore('$base/plugins.min.json'),
+      throwsA(
+        isA<ExtensionStoreUrlException>().having(
+          (ExtensionStoreUrlException e) => e.problem,
+          'problem',
+          ExtensionStoreUrlProblem.insecure,
+        ),
+      ),
+    );
     expect(
-      LnReaderManager.normaliseStoreUrl('  https://a.b/c.json '),
+      checkExtensionStoreUrl(
+        '  https://a。b/c.json ',
+        allowInsecure: false,
+      ).uri.toString(),
       'https://a.b/c.json',
     );
     expect(
@@ -695,7 +747,7 @@ void main() {
       (LnReaderRepoPlugin p) => p.id == 'yomou.syosetu',
     );
     await m.install(official);
-    await m.addStore('$base/evil.json');
+    await m.addStore('$base/evil.json', allowInsecure: true);
 
     final LnReaderRepoPlugin listed = m.available.firstWhere(
       (LnReaderRepoPlugin p) => p.id == 'yomou.syosetu',
@@ -715,6 +767,138 @@ void main() {
         }, storeUrl: '$base/evil.json')!,
       ),
       isFalse,
+    );
+  });
+
+  // 复审 medium：进行中的刷新以前遍历开始那一刻的仓库表、结束时整份覆盖回去；
+  // 共享在途 future 后，addStore 末尾的 await 还会直接拿到这轮旧结果。
+  test('刷新进行中加仓库：新仓库不被冲掉，等待者拿到的目录里有它的插件', () async {
+    final LnReaderManager m = await ready();
+    gate = Completer<void>();
+    gatedPath = '/plugins.min.json';
+    requested.clear();
+    final Future<void> inFlight = m.refreshStores();
+    // 等旧那一轮真的卡在请求上。
+    while (!requested.contains('/plugins.min.json')) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    final Future<void> added = m.addStore(
+      '$base/second.json',
+      allowInsecure: true,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    gate!.complete();
+    await Future.wait(<Future<void>>[inFlight, added]);
+
+    expect(
+      m.stores.map((LnReaderStore s) => s.indexUrl),
+      containsAll(<String>['$base/plugins.min.json', '$base/second.json']),
+    );
+    expect(
+      m.available.map((LnReaderRepoPlugin p) => p.id),
+      containsAll(<String>['yomou.syosetu', 'second.plugin']),
+    );
+    // 表里同样有它（另起一个 manager 读到）。
+    final LnReaderManager reopened = manager(FakeLnReaderRuntime());
+    await reopened.initialise();
+    expect(
+      reopened.stores.map((LnReaderStore s) => s.indexUrl),
+      contains('$base/second.json'),
+    );
+  });
+
+  // 复审 medium：明文同意只继承自来源仓库；https 仓库里列的 http 插件地址不能经
+  // 明文下载（插件 JS 没有签名，下载即执行）。
+  test('https 仓库里的 http 插件地址被拒，一个字节都不下', () async {
+    final LnReaderManager m = await ready();
+    final LnReaderRepoPlugin smuggled =
+        LnReaderRepoPlugin.tryParse(<String, Object?>{
+          'id': 'smuggled',
+          'name': 'Smuggled',
+          'site': 'https://smuggled.example/',
+          'lang': 'English',
+          'version': '1.0.0',
+          'url': '$base/Syosetu.js',
+          'iconUrl': '',
+        }, storeUrl: 'https://repo.example/plugins.min.json')!;
+    requested.clear();
+    await expectLater(
+      m.install(smuggled),
+      throwsA(
+        isA<ExtensionStoreUrlException>().having(
+          (ExtensionStoreUrlException e) => e.problem,
+          'problem',
+          ExtensionStoreUrlProblem.insecure,
+        ),
+      ),
+    );
+    expect(requested, isEmpty);
+    expect(m.installedById('smuggled'), isNull);
+    expect(await store.plugin('smuggled'), isNull);
+    expect(m.isExtensionBusy('smuggled'), isFalse);
+  });
+
+  test('安装 / 卸载原子地占住插件：被占时抛 ExtensionBusyException', () async {
+    final LnReaderManager m = await ready();
+    final LnReaderRepoPlugin plugin = m.available.firstWhere(
+      (LnReaderRepoPlugin p) => p.id == 'yomou.syosetu',
+    );
+    gate = Completer<void>();
+    gatedPath = '/Syosetu.js';
+    final Future<void> first = m.install(plugin);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(m.isExtensionBusy(plugin.id), isTrue);
+    await expectLater(
+      m.install(plugin),
+      throwsA(isA<ExtensionBusyException>()),
+    );
+    gate!.complete();
+    await first;
+    expect(m.isExtensionBusy(plugin.id), isFalse);
+
+    // 卸载同样占用：进行中的卸载期间再卸被拒。
+    final LnReaderInstalledPlugin installed = m.installed.single;
+    final Future<void> removing = m.uninstallExtension(installed);
+    await expectLater(
+      m.uninstallExtension(installed),
+      throwsA(isA<ExtensionBusyException>()),
+    );
+    await removing;
+    expect(m.installed, isEmpty);
+    expect(m.isExtensionBusy(plugin.id), isFalse);
+  });
+
+  // 与 Mihon 落库后收尾同一类（第 6 轮复审）：登记删掉后删插件代码文件抛了，
+  // 不能让调用方收到卸载失败，也不能拖住用户要的「清除数据」。
+  test('卸载时插件代码文件删不掉：仍按 clearData 删存储，不报卸载失败', () async {
+    final LnReaderManager m = await ready();
+    final LnReaderRepoPlugin plugin = m.available.firstWhere(
+      (LnReaderRepoPlugin p) => p.id == 'yomou.syosetu',
+    );
+    await m.install(plugin);
+    await m.persistStorage(plugin.id, <String, Object?>{'token': 'x'});
+    expect(await store.readStorage(plugin.id), isNotEmpty);
+    final int loggedBefore = ErrorLogService.instance.entries.length;
+
+    await IOOverrides.runZoned<Future<void>>(
+      () => m.uninstallExtension(m.installed.single, clearData: true),
+      createFile: (String path) {
+        final File real = Zone.root.run<File>(() => File(path));
+        return path.endsWith('.js') ? _UndeletableFile(real) : real;
+      },
+    );
+
+    expect(m.installed, isEmpty);
+    expect(
+      await store.readStorage(plugin.id),
+      isEmpty,
+      reason: '清除数据不能被代码文件拖住',
+    );
+    expect(
+      ErrorLogService.instance.entries
+          .skip(loggedBefore)
+          .map((ErrorLogEntry e) => e.source),
+      contains(contains('LnReaderManager.pluginCode')),
     );
   });
 
@@ -758,4 +942,29 @@ final class _UnreadableUntilFixed extends FileHostStep {
 
   @override
   Future<void> finish() => _inner.finish();
+}
+
+/// 删不掉的文件（被杀软 / 索引器占着）：只有删除失败，其余照常。
+class _UndeletableFile implements File {
+  _UndeletableFile(this._real);
+
+  final File _real;
+
+  @override
+  String get path => _real.path;
+
+  @override
+  Directory get parent => _real.parent;
+
+  @override
+  Future<bool> exists() => _real.exists();
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) async =>
+      throw FileSystemException('The process cannot access the file', path);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError(
+    'undeletable file: ${invocation.memberName} must not be called',
+  );
 }

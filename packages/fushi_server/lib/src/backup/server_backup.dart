@@ -56,7 +56,7 @@ import 'package:fushi_server/src/server_database_host_context.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
 import 'package:path/path.dart' as p;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:yaml/yaml.dart';
 
 /// manifest 里的格式标记。
@@ -593,8 +593,10 @@ Future<void> _prepareStagedDatabase({
   final bool needsMigration =
       manifest.formatVersion < kServerBackupStoredPathFormatVersion;
   if (!needsMigration && _samePath(sourceDataDir, dataDir)) return;
-  final FushiDatabase db = FushiDatabase(
+  // 还原只在离线时做（拿着数据目录锁），暂存库不归存储只读门（`fushi_storage_write_access` 账本登记）。
+  final FushiDatabase db = FushiDatabase.open(
     stagedSupport,
+    access: const StorageWriteAccess.exempt('服务端离线还原的暂存库'),
     hostContext: hostContext,
   );
   try {
