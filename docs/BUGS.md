@@ -37,10 +37,13 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5060 条。点号进各自文件。
+> 共 5063 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5856](bugs/BUG-5856-dist-worker-prepare-python-missing.md) | 🚧 | 🚧 | dist-worker-prepare-python-missing |
+| [BUG-5855](bugs/BUG-5855-test-wait-wrong-condition-inventory.md) | 🚧 | 🚧 | test-wait-wrong-condition-inventory |
+| [BUG-5854](bugs/BUG-5854-download-ops-guard-backend-unavailable.md) | 🚧 | 🚧 | download-ops-guard-backend-unavailable |
 | [BUG-5852](bugs/BUG-5852-reader-test-harness-hand-listed-engine-modules.md) | 🚧 | ✅ | 阅读器 JS 测试夹具各自手写引擎模块装配表，与 install.js 脱节（selection.js 委托判据后整批红） |
 | [BUG-5838](bugs/BUG-5838-develop-reader-guard-reds.md) | ✅ | ✅ | develop-reader-guard-reds |
 | [BUG-5836](bugs/BUG-5836-sched-old-slot-no-take-lock.md) | 🚧 | 🚧 | 过渡期：代数 ≤30 的调度器发旧版 worker_slot.sh，不认接管者锁 take.lock |
