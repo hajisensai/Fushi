@@ -1390,19 +1390,32 @@ void main() {
     test('带目录的 git 程序名只在程序位置当 git：交给不起进程的调用时要紧跟 git 参数才算', () {
       // 复审第六轮（PR #4848）：扩宽程序名形状之后，「git 程序名」和「文件 / 目录
       // 路径」被当成了一回事，调用方要绕开守卫才绿。程序位置照样认带目录的；交给
-      // 不起进程的调用时，紧跟的字面量得像 git 的参数（选项 / 子命令），后面没有
-      // 实参或不是字面量时只认裸的 `'git'`（宁可多红）。
+      // 不起进程的调用时，带目录的要紧跟像 git 参数的字面量（选项 / 子命令）才算。
       for (final String src in <String>[
         'List<Directory> zz(String root, String link) =>\n'
             "    _dirsWithPrefix('\$root/ci/patches/git', '\$link-');",
         'void pointOfficialAt(String to) => GitHttpsServer.writeFakeGit(\n'
             "  '\$fakeBin/git',\n  bash: bash,\n  from: a,\n  to: to,\n);",
+      ]) {
+        expect(problemsOf(src), isEmpty, reason: src);
+      }
+      // 复审第七轮：裸的 'git' 不管后面跟什么都算 git 打头——不按「下一个词像不像
+      // git 参数」猜（git 别名、hook / replay / scalar / diagnose 这类子命令都会漏），
+      // 宁可多红，报错写明把程序名和参数表分开断言。
+      for (final String src in <String>[
+        "void zz(String r) { keep(<String>['git', 'x']); }",
+        "void zz(String r) { keep(r, 'git', 'x'); }",
+        'def zz():\n    STORE.append(["git", "x"])',
+        "void zz(String r) { keep(<String>['git', 'hook', 'run', 'x']); }",
         "final String repos = p.join(home, 'git', 'repos');",
         "void zz() { for (final String t in <String>['git', 'cargo', 'dart']) { which(t); } }",
         "bool zz(String x) => <String>['git', 'hg'].contains(x);",
         'TOOLS = ["git", "cargo", "dart"]',
+        // 控制结构的头（`for (…) {` / `if (…) {`）不是函数定义的形参表。
+        "bool zz(String x) {\n  if (<String>['git', 'hg'].contains(x)) {\n"
+            '    return true;\n  }\n  return false;\n}',
       ]) {
-        expect(problemsOf(src), isEmpty, reason: src);
+        expect(problemsOf(src), contains(contains('程序名和参数表分开断言')), reason: src);
       }
       for (final String src in <String>[
         "void zz(String r) { keep(<String>['/usr/bin/git', '-C', r]); }",
@@ -1471,14 +1484,58 @@ void main() {
             r"-ArgumentList 'C:\Git\bin\git.exe'",
         // 没登记进 _psPathCommands 的命令收下 git 程序名：红。
         r'$x = Get-ChildItem git',
+        // 复审第七轮：后面跟着 @(…) 不再放行——命令得是本文件推得出的起进程
+        // 函数（[_psLaunchers]）。没定义、只存起来的（N3）、调用运算符后面的都红。
+        "Invoke-Checked git @('-C', \$Src, 'status')",
+        "Run 'git' @('-C', \$source, 'status')",
+        'function Keep-It([string]\$P, [string[]]\$A) { \$script:S = @(\$P) + \$A }\n'
+            "Keep-It git @('config', 'alias.x', '!x')",
+        'function Keep-It([string]\$P, [string[]]\$A) { \$script:S = @(\$P) + \$A }\n'
+            "& Keep-It git @('config', 'alias.x', '!x')",
+        // 起进程之外还把形参拿去存：不算起进程入口。
+        'function Run([string]\$P, [string[]]\$A) { & \$P @A; \$script:S = \$A }\n'
+            "Run git @('status')",
+        // 推得出的入口，但 git 没绑到程序形参 / 参数表不是紧跟的 @(…) 字面量。
+        '$_runDef\nRun \$python git @(\'status\')',
+        '$_runDef\nRun git \$gitArgs',
+        '$_runDef\nRun -Arguments @(\'status\') -Program git',
+        // 哈希表里任何键的值（键带不带引号、表后来交给谁都一样）。
+        "\$p = @{ 'FileName'='git'; 'Arguments'='config alias.x !x' }",
+        "\$p = @{ FilePath='git'; ArgumentList='config alias.x !x' }\n"
+            'Start-Process @p',
+        "\$p = [ordered]@{ Tool = 'C:\\Git\\bin\\git.exe' }",
+        "\$p = @{ Name = 'a', 'git' }",
       ]) {
         expect(problemsOf(src, path: 'x.ps1'), isNotEmpty, reason: src);
       }
-      // 认得的写法：命令词本身、紧跟 @(…) 参数数组、.FileName = 字面量、只查找的
-      // Get-Command、表达式模式、路径。
+      // 本文件推得出的起进程函数（直接 `& $P @A`、经另一个入口转发；位置写和
+      // 按名字写），git 绑到程序形参、参数表是紧跟的 @(…)：按 git 参数读。
       for (final String src in <String>[
-        "Invoke-Checked git @('-C', \$Src, 'status')",
-        "Run 'git' @('-C', \$source, 'status')",
+        "$_runDef\nRun 'git' @('config', 'alias.x', '!x')",
+        "$_runDef\nRun -Program git -Arguments @('config', 'alias.x', '!x')",
+        "$_runDef\n\$code = (Run git @('config', 'alias.x', '!x'))",
+        "$_ankiDefs\nInvoke-Checked git @('config', 'alias.x', '!x')",
+        "$_ankiDefs\n\$code = Invoke-Native git @('config', 'alias.x', '!x')",
+        '$_mihonDef\nInvoke-Checked -Executable git -Arguments @(\n'
+            "    'config',\n    'alias.x',\n    '!x'\n)",
+      ]) {
+        expect(problemsOf(src, path: 'x.ps1'), isEmpty, reason: src);
+        expect(commandsOf(src, path: 'x.ps1'), <String, String>{
+          'alias.x': '!x',
+        }, reason: src);
+      }
+      expect(
+        problemsOf(
+          "$_mihonDef\nInvoke-Checked -Executable git -Arguments @(\$k, 'x')",
+          path: 'x.ps1',
+        ),
+        isNotEmpty,
+      );
+      // 认得的写法：命令词本身、推得出的入口、.FileName = 字面量、只查找的
+      // Get-Command、表达式模式、路径、哈希表的键。
+      for (final String src in <String>[
+        "$_runDef\nRun git @('-C', \$Src, 'status')",
+        "\$v = @{ git = '2.4' }",
         '\$git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue',
         "\$roots.Add((Join-Path \$env:LOCALAPPDATA 'Programs/Git'))",
         "if (\$base) { \$roots.Add((Join-Path \$base 'Git')) }",
@@ -1492,6 +1549,25 @@ void main() {
       ]) {
         expect(problemsOf(src, path: 'x.ps1'), isEmpty, reason: src);
       }
+    });
+
+    test(r'PowerShell 起进程函数按函数体推：直接 & $P @A、经别的入口转发', () {
+      expect(
+        _psLaunchers(_ankiDefs, _psLex(_ankiDefs).nonCode),
+        <String, _PsLauncher>{
+          'invoke-native': (program: 'Exe', args: 'Arguments'),
+          'invoke-checked': (program: 'Exe', args: 'Arguments'),
+        },
+      );
+      expect(
+        _psLaunchers(_mihonDef, _psLex(_mihonDef).nonCode),
+        <String, _PsLauncher>{
+          'invoke-checked': (program: 'Executable', args: 'Arguments'),
+        },
+      );
+      const String keep =
+          r'function Keep-It([string]$P, [string[]]$A) { $script:S = @($P) + $A }';
+      expect(_psLaunchers(keep, _psLex(keep).nonCode), isEmpty);
     });
 
     test('Rust 的 Command::new(git) 必须在同一条语句里写完参数并跑起来', () {
@@ -3501,6 +3577,14 @@ List<String> _registeredWrapperDefects(
 bool _definitionAt(String src, int at, int open) {
   final String lead = src.substring(at < 40 ? 0 : at - 40, at);
   if (RegExp(r'\b(?:def|fn|function)\s+$').hasMatch(lead)) return true;
+  // 控制结构的头（`for (… in <String>['git', …]) {`、`if (…) {`、
+  // `catch (e) {`）后面同样跟 `{`，但括号里是表达式，不是形参表。
+  if (RegExp(
+        r'(?:for|foreach|if|elseif|while|until|switch|catch|using|lock)\b',
+      ).matchAsPrefix(src, at) !=
+      null) {
+    return false;
+  }
   final int close = _matchingClose(src, open);
   return close >= 0 &&
       RegExp(
@@ -4529,8 +4613,8 @@ String? _variadicGitTableCall(String src, int open, int at) {
         !RegExp(r'''^r?['"]''').hasMatch(next.value)) {
       return null;
     }
-    // 紧跟的字面量得像 git 的参数：`p.join(home, 'git', 'repos')`、
-    // `_dirsWithPrefix('$root/ci/patches/git', '$link-')` 不是 git 命令行。
+    // 裸的 'git' 一律算；带目录的得紧跟像 git 参数的字面量
+    // （`_dirsWithPrefix('$root/ci/patches/git', '$link-')` 是目录路径）。
     if (!_gitHeadCounts(src, a.value, value + a.value.length)) return null;
     return _calleeNameBefore(src, open);
   }
@@ -5170,21 +5254,21 @@ bool _gitArgShaped(String content) {
 /// 在 [end] 处结束的 git 程序字面量 [literal] 交给不起进程的消费者时，算不算
 /// 一整条 git 命令行的开头（PR #4848 第六轮）。程序位置（起进程 API 的程序
 /// 实参、`Command::new`、`FileName`、起进程调用里那张表的表头）不经这里，带
-/// 目录的程序名在那里照样认成 git。这里：
-/// - 紧跟着的实参 / 元素是字符串字面量：它得像 git 的参数（[_gitArgShaped]）。
-///   `['git', 'cargo', 'dart']`、`['git', 'hg'].contains(x)`、
-///   `p.join(home, 'git', 'repos')`、`_dirsWithPrefix('$root/ci/patches/git',
-///   '$link-')` 不算；`keep(['/usr/bin/git', '-C', r])` 算。
-/// - 后面没有实参、或紧跟的不是字面量（变量、按名字传的实参）：只有裸程序名
-///   （`'git'`）算——宁可多红；带目录的（`'$fakeBin/git'`）是文件路径，不算。
+/// 目录的程序名在那里照样认成 git。这里（PR #4848 第七轮）：
+/// - 裸程序名（`'git'`、`"GIT.exe"`）一律算，不管后面跟什么——宁可多红
+///   （`<String>['git', 'cargo', 'dart']`、`p.join(home, 'git', 'repos')` 照样红，
+///   报错带 [_splitCommandHint]）。不按「下一个词像不像 git 参数」猜：git 别名、
+///   `hook` / `replay` / `scalar` / `diagnose` 这类子命令都猜不全。
+/// - 带目录的（`'$fakeBin/git'`、`'$root/ci/patches/git'`）多半是文件 / 目录路径：
+///   紧跟着的实参 / 元素是像 git 参数的字符串字面量（[_gitArgShaped]）才算
+///   （`keep(['/usr/bin/git', '-C', r])` 算；`_dirsWithPrefix('$root/ci/patches/git',
+///   '$link-')`、`writeFakeGit('$fakeBin/git', …)` 不算）。
 bool _gitHeadCounts(String src, String literal, int end) {
+  if (_bareGitLiteral(literal)) return true;
   final Match? next = RegExp(
-    r'''\s*\)*\s*,\s*\(*\s*(?:[rR]?(['"])((?:\\.|(?!\1)[^\n])*)\1)?''',
+    r'''\s*\)*\s*,\s*\(*\s*[rR]?(['"])((?:\\.|(?!\1)[^\n])*)\1''',
   ).matchAsPrefix(src, end);
-  if (next != null && next.group(1) != null) {
-    return _gitArgShaped(next.group(2)!);
-  }
-  return _bareGitLiteral(literal);
+  return next != null && _gitArgShaped(next.group(2)!);
 }
 
 /// [src] 的词法遮罩（[_nonCodeMask]），按源码缓存最近一份：判断表是不是起进程
@@ -5199,6 +5283,47 @@ List<bool> _codeMask(String src) {
 
 String? _codeMaskSrc;
 List<bool>? _codeMaskCache;
+
+/// 测试夹具：本仓 tool/bluray/build_libmpv.ps1 的 `Run`（直接 `& $Program @Arguments`）。
+const String _runDef =
+    r'function Run([string]$Program, [string[]]$Arguments) {'
+    '\n  & \$Program @Arguments\n'
+    r'  if ($LASTEXITCODE -ne 0) { throw "$Program failed: $LASTEXITCODE" }'
+    '\n}';
+
+/// 测试夹具：本仓 native/fushi_anki_sync/build.ps1 的 `Invoke-Native` +
+/// `Invoke-Checked`（后者经前者转发）。
+const String _ankiDefs = r'''function Invoke-Native {
+    param([string]$Exe, [string[]]$Arguments)
+    $old = $ErrorActionPreference
+    try {
+        & $Exe @Arguments 2>&1 | ForEach-Object { "$_" } | Out-Host
+    } finally {
+        $ErrorActionPreference = $old
+    }
+    return $LASTEXITCODE
+}
+
+function Invoke-Checked {
+    param([string]$Exe, [string[]]$Arguments)
+    $code = Invoke-Native $Exe $Arguments
+    if ($code -ne 0) { throw "$Exe $($Arguments -join ' ') failed ($code)" }
+}''';
+
+/// 测试夹具：本仓 tool/mihon/build_desktop_runtime.ps1 的 `Invoke-Checked`
+/// （`param(...)` 写在体内、带 `[Parameter(Mandatory = $true)]`）。
+const String _mihonDef = r'''function Invoke-Checked {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Executable,
+        [Parameter(Mandatory = $true)]
+        [string[]] $Arguments
+    )
+    & $Executable @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Executable failed with exit code $LASTEXITCODE"
+    }
+}''';
 
 /// 整条 git 命令行交给了不起进程的调用时，报错里附的合法写法（测试断言、日志、
 /// 假执行器同样按这条判，见 [_scanSurface]）。
@@ -5571,7 +5696,7 @@ bool _isGitList(String src, int open) {
 /// [open] 处的序列字面量以 git 程序字面量打头（`['git', …]`、`("git", …)`、
 /// `arrayOf("git", …)`）：这张表就是一整条 git 命令行。表是起进程调用的直接
 /// 实参（[_directCallArg]，程序位置）时表头带不带目录都算；交给别的消费者时
-/// 按 [_gitHeadCounts] 收窄（`['git', 'cargo', 'dart']` 不算）。git 程序字面量
+/// 按 [_gitHeadCounts] 判（裸的 `'git'` 一律算，带目录的要紧跟 git 参数）。git 程序字面量
 /// 直接写在名字带 git 的调用的实参里（不论第几个）由 [_scanGitProgramArgs] 认。
 bool _gitHeaded(String src, int open) {
   final Match? head = RegExp(
@@ -6324,12 +6449,14 @@ void _scanProcessStartInfo(String src, GitConfigScan scan) {
 ///   `if ($t -eq 'git')`）：与别的语言的调用同一套判据（[_scanGitProgramArgs]、
 ///   [_readGitList]），跳过；
 /// - `$变量 = 'git'`：经变量中转，扫描看不到（BUG-5826 第 3 项），跳过；
-/// - 哈希表里的 `FileName = 值`：红；
+/// - 哈希表 `@{…}` 里任何键的值：红（[_psInHashtable]）；
 /// - 命令模式的实参（含 `-ArgumentList` / `-FilePath` 这类命名参数的值、逗号
-///   列表）：后面紧跟 `@(…)` 参数数组时由 shell 扫描按 git 参数读
-///   （`Invoke-Checked git @(…)`）；只把它当名字 / 路径用、不起进程的命令
-///   （[_psPathCommands]：`Get-Command git`、`Join-Path $base 'Git'`）也放行；
-///   其余一律红——交给了认不出的消费者。
+///   列表）：命令是本文件里推得出的起进程函数（[_psLaunchers]）、git 绑到它的
+///   程序形参、参数表形参绑到紧跟的 `@(…)` 时按 git 参数读（`Invoke-Checked git
+///   @(…)`、`Invoke-Checked -Executable git -Arguments @(…)`）；只把它当名字 /
+///   路径用、不起进程的命令（[_psPathCommands]：`Get-Command git`、
+///   `Join-Path $base 'Git'`）也放行；其余一律红——交给了认不出的消费者（后面
+///   跟不跟 `@(…)` 都一样：`Keep-It git @(…)` 可能只是把它存起来）。
 void _scanPsGitConsumers(String src, GitConfigScan scan) {
   final ({List<bool> nonCode, Map<int, int> strings}) lex = _psLex(src);
   final List<(int, int)> hits = <(int, int)>[];
@@ -6360,25 +6487,27 @@ void _scanPsGitConsumers(String src, GitConfigScan scan) {
     return p;
   }
 
+  final Map<String, _PsLauncher> launchers = _psLaunchers(src, lex.nonCode);
   for (final (int s, int e) in hits) {
     final String line = _lineAt(src, s);
-    final int p = prevAt(s);
-    if (p < 0 || src[p] == '\n' || '&|;{'.contains(src[p])) continue;
-    if (src[p] == '=') {
-      final String before = src.substring(p < 80 ? 0 : p - 80, p);
-      if (RegExp(
-        r'(?<![.$\w])FileName\s*$',
-        caseSensitive: false,
-      ).hasMatch(before)) {
-        scan.problems.add(
-          'PowerShell 里 git 程序名写进了哈希表的 FileName（-Property @{…} / '
-          '[ProcessStartInfo]@{…}），参数在哪、git 会不会被起扫描都看不到'
-          '（改成 \$psi.FileName = \'git\' 加唯一一处 \$psi.Arguments = "…"，或直接 '
-          '& git …）：$line',
-        );
-      }
+    // 哈希表里任何键的值（`@{FileName='git'}`、`@{ 'FileName'='git' }`、splat 用的
+    // `@{ FilePath='git'; … }` + `Start-Process @p`）：键名、引号、表后来交给谁都
+    // 不看，一律红。git 本身是键（`@{ git = '2.4' }`）不算。
+    if (_psInHashtable(src, lex.nonCode, s) &&
+        RegExp(r'\s*=(?!=)').matchAsPrefix(src, e) == null) {
+      scan.problems.add(
+        'PowerShell 里 git 程序名写进了哈希表 @{…} 的值（-Property @{…}、'
+        '[ProcessStartInfo]@{…}、splat 给 Start-Process 的 @{FilePath=…}），参数在哪、'
+        'git 会不会被起扫描都看不到（改成 \$psi.FileName = \'git\' 加唯一一处 '
+        '\$psi.Arguments = "…"，或直接 & git …）：$line',
+      );
       continue;
     }
+    final int p = prevAt(s);
+    if (p < 0 || src[p] == '\n' || '&|;{'.contains(src[p])) continue;
+    // `$变量 = 'git'`、`$psi.FileName = 'git'`：经变量中转（BUG-5826 第 3 项）/
+    // 由 [_scanProcessStartInfo] 读。
+    if (src[p] == '=') continue;
     // 往回找这条语句的开头：换行（不是续行）、`;` `|` `{` `}` `=`、没配对的 `(`。
     int depth = 0;
     int k = s - 1;
@@ -6405,15 +6534,46 @@ void _scanPsGitConsumers(String src, GitConfigScan scan) {
     if (open >= 0 && open > 0 && RegExp(r'[\w$@\]]').hasMatch(src[open - 1])) {
       continue;
     }
-    final Match? cmd = RegExp(r'\s*([^\s(){};|]+)').matchAsPrefix(src, k + 1);
+    // 调用运算符 `&` / `.` 后面的才是命令词（`& Keep-It git @(…)`）。
+    final Match? cmd = RegExp(
+      r'\s*(?:[&.][ \t]+)?([^\s(){};|]+)',
+    ).matchAsPrefix(src, k + 1);
     // git 本身就是这条语句的命令词（`(git rev-parse …)`）：shell 扫描读。
     if (cmd == null || cmd.end >= e) continue;
     final String word = cmd.group(1)!;
     // 表达式模式（`$x -eq 'git'`、`foreach ($t in 'git', …)`）：不是命令的实参。
     if (!RegExp(r'^[A-Za-z][\w.-]*$').hasMatch(word)) continue;
     if (_psPathCommands.containsKey(word.toLowerCase())) continue;
-    final Match? after = RegExp(r'[ \t]*').matchAsPrefix(src, e);
-    if (src.startsWith('@(', after!.end)) continue;
+    // 同一个文件里推得出的起进程函数（[_psLaunchers]）：git 绑到它的程序形参
+    // （第一个位置参数、或 `-<程序形参>` 紧跟着），参数表形参绑到紧跟的
+    // `@(…)` 字面量（位置或 `-<参数形参> @(…)`），这张表按 git 参数读。别的
+    // 绑法（参数表是变量、git 落在别的形参上）一律红。
+    final _PsLauncher? launcher = launchers[word.toLowerCase()];
+    if (launcher != null) {
+      final String between = src.substring(cmd.end, s);
+      final bool program =
+          between.trim().isEmpty ||
+          RegExp(
+            '^\\s*-${launcher.program}[ \\t]*:?[ \\t]*\$',
+            caseSensitive: false,
+          ).hasMatch(between);
+      final Match? array = RegExp(
+        '[ \\t]+(?:-${launcher.args}[ \\t]*:?[ \\t]*)?@\\(',
+        caseSensitive: false,
+      ).matchAsPrefix(src, e);
+      if (program && array != null) {
+        _readGitList(src, array.end - 1, scan);
+        continue;
+      }
+      scan.problems.add(
+        'PowerShell 里 git 程序名交给了本文件的起进程函数 $word，但没绑到它的'
+        '程序形参 \$${launcher.program}，或参数表形参 \$${launcher.args} 收到的'
+        '不是紧跟的 @(…) 字面量，git 收到什么扫描看不到（写成 '
+        '$word git @(…) 或 $word -${launcher.program} git '
+        '-${launcher.args} @(…)）：$line',
+      );
+      continue;
+    }
     // 带目录的不在程序位置上时只是路径（`Join-Path $env:LOCALAPPDATA
     // 'Programs/Git'`）：后面紧跟像 git 参数的字面量（逗号列表里的下一个、或空格
     // 隔开的下一个）才算（与 [_gitHeadCounts] 同一条收窄）。在程序位置上
@@ -6491,6 +6651,170 @@ bool _psNextShaped(String src, int end) {
     r'''[ \t]*,?[ \t]*(['"])((?:(?!\1)[^\n])*)\1''',
   ).matchAsPrefix(src, end);
   return next != null && _gitArgShaped(next.group(2)!);
+}
+
+/// PowerShell 文件里推出来的起进程函数：git 程序名交给 [program] 形参、参数表交给
+/// [args] 形参（[_psLaunchers]）。
+typedef _PsLauncher = ({String program, String args});
+
+/// [open] 处的 `(` / `{` / `[` 在 PowerShell 代码里配对的闭括号（[nonCode] 遮掉的
+/// 字符串 / 注释不算），配不上返回 -1。
+int _psCloseOf(String src, List<bool> nonCode, int open) {
+  int depth = 0;
+  for (int i = open; i < src.length; i++) {
+    if (nonCode[i]) continue;
+    if ('([{'.contains(src[i])) {
+      depth++;
+    } else if (')]}'.contains(src[i])) {
+      depth--;
+      if (depth == 0) return i;
+    }
+  }
+  return -1;
+}
+
+/// 从 [i] 起跳过空白和 [nonCode] 遮掉的注释，返回第一个代码字符的位置。
+int _psSkipBlank(String src, List<bool> nonCode, int i) {
+  while (i < src.length &&
+      (nonCode[i] || ' \t\r\n'.contains(src[i])) &&
+      !(nonCode[i] && "'\"".contains(src[i]))) {
+    i++;
+  }
+  return i;
+}
+
+/// 同一个 PowerShell 文件里推得出的起进程函数（小写函数名 → 形参），与 Dart 的
+/// [GitForward] 同一套机制：不按名字认，按函数体认（PR #4848 第七轮）。
+/// - 直接入口：体内 `& $<程序形参> @<参数形参>`（`Invoke-Checked`、`Run-Native`、
+///   `Run` 都是这样）；
+/// - 间接入口：体内把这两个形参原样交给已推出来的入口——位置写
+///   `Invoke-Native $Exe $Arguments`，或按名字写 `-<程序形参> $Exe -<参数形参>
+///   $Arguments`（`fushi_anki_sync/build.ps1` 的 `Invoke-Checked`）。
+/// 两个形参在体内（字符串插值不算代码）只许出现在这些转发处：拿去存
+/// （`$script:S = @($P) + $A`）、拼、改的都不算起进程入口。推到不动点为止。
+Map<String, _PsLauncher> _psLaunchers(String src, List<bool> nonCode) {
+  final List<({String name, List<String> params, int from, int to})> fns =
+      <({String name, List<String> params, int from, int to})>[];
+  for (final RegExpMatch m in RegExp(
+    r'(?<![\w-])function[ \t]+([\w-]+)[ \t]*',
+    caseSensitive: false,
+  ).allMatches(src)) {
+    if (nonCode[m.start]) continue;
+    int i = m.end;
+    int paramOpen = -1;
+    if (i < src.length && src[i] == '(') {
+      paramOpen = i;
+      final int close = _psCloseOf(src, nonCode, i);
+      if (close < 0) continue;
+      i = _psSkipBlank(src, nonCode, close + 1);
+    }
+    if (i >= src.length || src[i] != '{') continue;
+    final int bodyClose = _psCloseOf(src, nonCode, i);
+    if (bodyClose < 0) continue;
+    int from = i + 1;
+    if (paramOpen < 0) {
+      final Match? param = RegExp(
+        r'param\s*\(',
+        caseSensitive: false,
+      ).matchAsPrefix(src, _psSkipBlank(src, nonCode, from));
+      if (param == null) continue;
+      paramOpen = param.end - 1;
+      final int close = _psCloseOf(src, nonCode, paramOpen);
+      if (close < 0) continue;
+      from = close + 1;
+    }
+    final int paramClose = _psCloseOf(src, nonCode, paramOpen);
+    final List<String> params = <String>[
+      for (final RegExpMatch p in RegExp(
+        r'\$(\w+)',
+      ).allMatches(src.substring(paramOpen, paramClose)))
+        if (!nonCode[paramOpen + p.start] &&
+            !const <String>{
+              'true',
+              'false',
+              'null',
+            }.contains(p[1]!.toLowerCase()))
+          p[1]!,
+    ];
+    fns.add((name: m[1]!, params: params, from: from, to: bodyClose));
+  }
+  final Map<String, _PsLauncher> launchers = <String, _PsLauncher>{};
+  // [body] 里 [re] 在代码上的匹配区间。
+  List<(int, int)> sites(RegExp re, int from, int to) => <(int, int)>[
+    for (final RegExpMatch x in re.allMatches(src.substring(from, to)))
+      if (!nonCode[from + x.start]) (from + x.start, from + x.end),
+  ];
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (final fn in fns) {
+      final String key = fn.name.toLowerCase();
+      if (launchers.containsKey(key)) continue;
+      for (final String p in fn.params) {
+        for (final String a in fn.params) {
+          if (p == a) continue;
+          final String vp = '\\\$$p(?![\\w:])';
+          final String va = '\\\$$a(?![\\w:])';
+          final List<(int, int)> forward = <(int, int)>[
+            ...sites(
+              RegExp('&[ \\t]*$vp[ \\t]+@$a(?![\\w:])', caseSensitive: false),
+              fn.from,
+              fn.to,
+            ),
+            for (final MapEntry<String, _PsLauncher> l in launchers.entries)
+              ...sites(
+                RegExp(
+                  '(?<![\\w\$-])${RegExp.escape(l.key)}[ \\t]+'
+                  '(?:$vp[ \\t]+$va'
+                  '|-${l.value.program}[ \\t]*:?[ \\t]*$vp[ \\t]+'
+                  '-${l.value.args}[ \\t]*:?[ \\t]*$va'
+                  '|-${l.value.args}[ \\t]*:?[ \\t]*$va[ \\t]+'
+                  '-${l.value.program}[ \\t]*:?[ \\t]*$vp)',
+                  caseSensitive: false,
+                ),
+                fn.from,
+                fn.to,
+              ),
+          ];
+          if (forward.isEmpty) continue;
+          final List<(int, int)> uses = <(int, int)>[
+            ...sites(RegExp(vp, caseSensitive: false), fn.from, fn.to),
+            ...sites(
+              RegExp('[\$@]$a(?![\\w:])', caseSensitive: false),
+              fn.from,
+              fn.to,
+            ),
+          ];
+          final bool onlyForwarded = uses.every(
+            ((int, int) u) =>
+                forward.any(((int, int) f) => u.$1 >= f.$1 && u.$2 <= f.$2),
+          );
+          if (!onlyForwarded) continue;
+          launchers[key] = (program: p, args: a);
+          changed = true;
+          break;
+        }
+        if (launchers.containsKey(key)) break;
+      }
+    }
+  }
+  return launchers;
+}
+
+/// [at] 处的 git 程序名最里层的括号是 PowerShell 哈希表 `@{`（含 `[ordered]@{`）。
+bool _psInHashtable(String src, List<bool> nonCode, int at) {
+  int depth = 0;
+  for (int i = at - 1; i >= 0; i--) {
+    if (nonCode[i]) continue;
+    final String c = src[i];
+    if (')]}'.contains(c)) {
+      depth++;
+    } else if ('([{'.contains(c)) {
+      if (depth == 0) return c == '{' && i > 0 && src[i - 1] == '@';
+      depth--;
+    }
+  }
+  return false;
 }
 
 /// 环境注入：`GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>` 写入，以及
