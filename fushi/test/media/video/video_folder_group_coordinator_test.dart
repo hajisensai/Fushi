@@ -175,11 +175,10 @@ void main() {
     );
     final int collectionId = first.createdCollectionIds.single;
     expect((await db.getMediaCollectionById(collectionId))!.name, 'Easy');
+    // 合集身份是目录键的逻辑路径：按 StoredPath 比，不解析成本机文本再比。
     expect(
-      rootRegistry.resolveNullable(
-        (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
-      ),
-      'd:/lessons/easy',
+      (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
+      rootRegistry.toStored('d:/lessons/easy'),
     );
     await db.removeFromCollection(collectionId, MediaKind.video, 'one');
     final VideoFolderGroupSummary second = await coordinator.groupPaths(
@@ -278,7 +277,7 @@ void main() {
     final VideoBookRow second = (await repository.getByBookUid('show-02'))!;
     expect(first.sourceId, sourceId);
     expect(first.lastPositionMs, 111);
-    expect(rootRegistry.resolveNullable(first.coverPath), '/covers/e01.jpg');
+    expect(first.coverPath, rootRegistry.toStored('/covers/e01.jpg'));
     expect(
       localSubtitleSourceText(first.subtitleSource),
       '/library/Show S01E01.srt',
@@ -659,7 +658,7 @@ void main() {
       for (final MediaCollectionRow c in await db.getAllMediaCollections()) {
         if (c.name == '聖域') {
           expect(c.collectionType, 'collection');
-          expect(rootRegistry.resolveNullable(c.sourceFolderPath), albumB);
+          expect(c.sourceFolderPath, rootRegistry.toStored(albumB));
         }
       }
       final VideoFolderGroupSummary rescan = await coordinator.groupPaths(

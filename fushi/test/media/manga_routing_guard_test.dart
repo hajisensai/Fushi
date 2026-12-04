@@ -101,15 +101,17 @@ void main() {
 
   // ── 进度：章状态单表（设计 §3.9 L1） ─────────────────────────────────
 
-  test('页码进度每本书一条写路径：单章作品经书级进度仓会话、章节式经 MangaProgressStore', () {
+  test('页码进度每本书一条写路径：单章作品经书级进度仓会话、章节式经章状态仓的章会话', () {
     final String src = read('lib/src/media/manga/reader/manga_fushi_page.dart');
     // 单章作品（本地卷、互联单卷）的书级进度归书级进度仓：会话裁决写入、跟随外部落地
     // （BUG-5655）。
     expect(src.contains('ReaderProgressStore(db).openSession('), isTrue);
     expect(src.contains('onExternalLanding: _onExternalLanding'), isTrue);
     expect(src.contains('session.commit('), isTrue);
-    // 章节式作品各章进度归 MangaProgressStore。
-    expect(src.contains('MangaProgressStore(db).save('), isTrue);
+    // 章节式作品各章进度归 MangaProgressStore 的章会话：同一条裁决、跟随外部落地。
+    expect(src.contains('store.openChapterSession('), isTrue);
+    expect(src.contains('onExternalLanding: _onChapterLanding'), isTrue);
+    expect(src.contains('chapterSession.commit('), isTrue);
     expect(
       src.contains('ReaderPositionRepository('),
       isFalse,

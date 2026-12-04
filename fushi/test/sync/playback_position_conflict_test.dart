@@ -65,6 +65,7 @@ class _FakePositionBackend extends InterconnectSyncBackend
       localUpdatedAtMs: storedAt,
       remotePositionMs: positionMs,
       remoteUpdatedAtMs: capFutureSyncStamp(updatedAtMs, nowMs: now),
+      nowMs: now,
     );
     if (winner.positionMs == current.positionMs &&
         winner.updatedAtMs == storedAt) {

@@ -176,6 +176,7 @@ void main() {
         localUpdatedAtMs: now - 1000,
         remotePositionMs: 25000,
         remoteUpdatedAtMs: now - 60000,
+        nowMs: now,
       ).positionMs,
       40000,
     );
@@ -227,6 +228,7 @@ void main() {
         localUpdatedAtMs: now - 5000,
         remotePositionMs: 30000,
         remoteUpdatedAtMs: (await host.getVideoPosition(_videoUid)).updatedAtMs,
+        nowMs: now,
       ).positionMs,
       10000,
     );

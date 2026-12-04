@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/kavita/kavita_manga_sync.dart';
@@ -149,8 +150,24 @@ void main() {
   late FushiDatabase db;
   late InMemoryKavitaMangaSyncStampStore stamps;
   late KavitaReachability reachability;
-  setUp(() {
+  setUp(() async {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    // 生产里 Kavita 漫画恒是书架上带 Kavita 描述符的一行（章节式）：章状态的写路径
+    // （`MangaProgressStore`）按书的形态分派，不在库里的 uid 不收章状态。
+    await db.insertEpubBook(
+      EpubBooksCompanion.insert(
+        bookKey: 'kavita-series-42',
+        uid: const Value<String>(_uid),
+        title: 'Series',
+        epubPath: '',
+        extractDir: null,
+        chapterCount: 1,
+        chaptersJson: '[]',
+        importedAt: 1,
+        format: const Value<String>('manga'),
+        sourceMetadata: Value<String?>(_entry().encode()),
+      ),
+    );
     stamps = InMemoryKavitaMangaSyncStampStore();
     // 每个用例一份：进程级的那份会把上一个离线用例的「不可达」带到下一个用例。
     reachability = KavitaReachability();

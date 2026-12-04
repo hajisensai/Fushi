@@ -58,7 +58,11 @@ Future<int> resolveRemoteVideoResumeMs({
         uid,
         episodeIndex: episodeIndex,
       );
-      host = newestVideoPosition(listed, live);
+      host = newestVideoPosition(
+        listed,
+        live,
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      );
     } catch (e) {
       debugPrint('[remoteVideoResume] host position read failed: $e');
     }
@@ -138,14 +142,16 @@ RemoteVideoInfo _withLocalPosition(
     positionMs: info.positionMs,
     updatedAtMs: info.positionUpdatedAtMs,
   );
+  final int nowMs = DateTime.now().millisecondsSinceEpoch;
   final PlaybackPosition winner = threeWay != null && !episode.isPlaylistEpisode
       ? InterconnectPlaybackPositionSync.displayPosition(
           key: info.id,
           local: local,
           remote: listed,
           snapshot: threeWay,
+          nowMs: nowMs,
         )
-      : newestVideoPosition(local, listed);
+      : newestVideoPosition(local, listed, nowMs: nowMs);
   if (winner == listed) return info;
   return info.withPosition(
     positionMs: winner.positionMs,

@@ -104,7 +104,7 @@ final class InterconnectPlaybackPositionSync
   /// （BUG-4436）。与开播（[InterconnectRemotePlaybackSession.startPositionFor]）同
   /// 一份三方判定：host 单边前进 → host 值；本端单边前进 → 本端值；冲突（待弹窗裁决）
   /// → 本端值，因为开播也从本端起；两端位置相同 → 时间戳较新的那份（位置一样，戳只
-  /// 影响「最近观看」排序）。
+  /// 影响「最近观看」排序；两侧都按可信戳比，[nowMs] 是判定毒戳的此刻）。
   ///
   /// 只读：不提升 pending、不写基线。[remote] 是清单带回的 host 值（可能是几分钟前
   /// 的快照）；开播时现读 host，host 在这期间变了两者才会不同。
@@ -113,6 +113,7 @@ final class InterconnectPlaybackPositionSync
     required PlaybackPosition local,
     required PlaybackPosition remote,
     required RegisterBaselineSnapshot snapshot,
+    required int nowMs,
   }) {
     final RegisterSyncAction action = decideRegisterThreeWay(
       kPlaybackPositionRegister,
@@ -135,6 +136,7 @@ final class InterconnectPlaybackPositionSync
         localUpdatedAtMs: local.updatedAtMs,
         remotePositionMs: remote.positionMs,
         remoteUpdatedAtMs: remote.updatedAtMs,
+        nowMs: nowMs,
       ),
     };
   }

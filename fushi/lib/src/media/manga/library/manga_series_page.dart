@@ -44,6 +44,7 @@ import 'package:fushi/src/media/online/online_shelf_removal.dart';
 import 'package:fushi/src/media/online/online_work_detail.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail_view.dart';
+import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart'
     show ItemScrapeKey;
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
@@ -1868,17 +1869,11 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     final List<String> keys = <String>[
       for (final OnlineMangaChapter c in chapters) c.key,
     ];
-    if (read) {
-      await _appModel.database.markMangaChaptersRead(
-        bookUid: bookUid,
-        chapterKeys: keys,
-      );
-    } else {
-      await _appModel.database.clearMangaChaptersRead(
-        bookUid: bookUid,
-        chapterKeys: keys,
-      );
-    }
+    // 每种书一条写路径：章节式作品写章状态，单章作品（互联单卷）那一章是书级进度，
+    // 由章状态仓按形态转交书级进度仓（开着的阅读器都收得到落地）。
+    await MangaProgressStore(
+      _appModel.database,
+    ).markChaptersRead(bookUid: bookUid, chapterKeys: keys, read: read);
     await _reloadChapterStates();
     _reportTracking();
   }
@@ -2051,9 +2046,10 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       _reportTracking();
       return;
     }
-    await _appModel.database.markMangaChaptersRead(
+    await MangaProgressStore(_appModel.database).markChaptersRead(
       bookUid: bookUid,
       chapterKeys: <String>[for (final c in targets) c.key],
+      read: true,
     );
     await _reloadChapterStates();
     _reportTracking();

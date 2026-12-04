@@ -195,6 +195,7 @@ void main() {
         localUpdatedAtMs: 5,
         remotePositionMs: 300,
         remoteUpdatedAtMs: 5,
+        nowMs: 1700000000000,
       ),
       (positionMs: 300, updatedAtMs: 5),
     );

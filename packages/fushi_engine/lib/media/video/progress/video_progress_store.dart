@@ -251,7 +251,11 @@ class VideoProgressStore {
   Future<VideoPositionStamp> resumePoint(
     VideoProgressKey key, {
     VideoPositionStamp? remoteSnapshot,
-  }) async => newestVideoPosition((await read(key)).position, remoteSnapshot);
+  }) async => newestVideoPosition(
+    (await read(key)).position,
+    remoteSnapshot,
+    nowMs: _clock(),
+  );
 
   /// 进度变了就 emit（不带数据）。[videoUids] 给了就只看这几条视频。首次只登记基线。
   Stream<void> watch([Set<String>? videoUids]) {
@@ -461,14 +465,19 @@ class VideoProgressStore {
   Future<void> mergeFrom(VideoProgressKey key, VideoProgress source) =>
       _db.transaction(() async {
         final VideoProgress held = await read(key);
+        final int now = _clock();
         final VideoPositionStamp winner = newestVideoPosition(
           held.position,
           source.position,
+          nowMs: now,
         );
+        // 胜者带的是可信戳：本方已存毒戳时胜者与已存行只差戳（落成 0），照样写下去自愈。
         if (winner == held.position) return;
-        // 胜者的戳不是本方的 = [source] 严格较新（平局时胜者保留本方的戳，只换位置）。
-        // 由唯一规则的结果推出，不在这里另比一次戳。
-        final bool sourceNewer = winner.updatedAtMs != held.positionAt;
+        // 胜者的戳不是本方的可信戳 = [source] 严格较新（平局时胜者保留本方的戳，只换
+        // 位置）。由唯一规则的结果推出，不在这里另比一次戳。
+        final bool sourceNewer =
+            winner.updatedAtMs !=
+            trustedStoredSyncStamp(held.positionAt, nowMs: now);
         await _upsert(
           key,
           VideoProgressRecordsCompanion(
@@ -481,38 +490,41 @@ class VideoProgressStore {
         );
       });
 
-  /// 对端的断点按 LWW 落到本机（严格较新者胜，平局取较大位置——与
-  /// `resolvePositionLww` 同口径）。返回落地后的值。
+  /// 对端的断点按 LWW 落到本机：胜者由位置 LWW 的唯一定义 [newestVideoPosition] 定（两侧
+  /// 毒戳按 0、严格较新者胜、平局取较大位置，BUG-3367）。返回落地后的值。
   ///
-  /// 对端断点是外来戳：判定与落地戳经 [syncStampToLand]（两侧毒戳按 0、落地戳截到未来
-  /// 余量内，BUG-3367）；「平局」按可信戳比。
+  /// 对端严格较新：连同播放时刻按它的戳落（[putPosition]；胜者的戳是可信戳，已在未来
+  /// 余量内）。平局换成较远的位置、或本机已存毒戳被换成可信戳：只改断点与戳，不动播放
+  /// 时刻——那不是一次新的观看。
   Future<VideoPositionStamp> mergePosition(
     VideoProgressKey key,
     VideoPositionStamp incoming,
   ) => _db.transaction(() async {
     final VideoProgress held = await read(key);
     final int now = _clock();
-    final int? landed = syncStampToLand(
-      incoming.updatedAtMs,
-      held.positionAt,
+    final VideoPositionStamp winner = newestVideoPosition(
+      held.position,
+      incoming,
       nowMs: now,
     );
-    if (landed != null) {
-      await putPosition(key, positionMs: incoming.positionMs, at: landed);
-      return (positionMs: incoming.positionMs, updatedAtMs: landed);
-    }
-    final bool tie =
-        trustedStoredSyncStamp(incoming.updatedAtMs, nowMs: now) ==
-        trustedStoredSyncStamp(held.positionAt, nowMs: now);
-    if (tie && incoming.positionMs > held.position.positionMs) {
+    if (winner == held.position) return held.position;
+    if (winner.updatedAtMs !=
+        trustedStoredSyncStamp(held.positionAt, nowMs: now)) {
       await putPosition(
         key,
-        positionMs: incoming.positionMs,
-        at: held.positionAt,
+        positionMs: winner.positionMs,
+        at: winner.updatedAtMs,
       );
-      return (positionMs: incoming.positionMs, updatedAtMs: held.positionAt);
+    } else {
+      await _upsert(
+        key,
+        VideoProgressRecordsCompanion(
+          positionMs: Value<int>(winner.positionMs < 0 ? 0 : winner.positionMs),
+          positionAt: Value<int>(winner.updatedAtMs),
+        ),
+      );
     }
-    return held.position;
+    return winner;
   });
 
   /// 对端的看完标记按戳落地：[stampAt] 严格较新才写（含显式取消：[completedAt] 为
@@ -665,19 +677,22 @@ class VideoProgressStore {
       );
 }
 
-/// 两份带戳断点取较新：[a] 是本方（平局保留它的戳），[b] 为 null 时就是 [a]。规则不在
-/// 这里写——委托位置 LWW 的唯一定义 [resolvePositionLww]（严格较新者胜，平局取较大
-/// 位置），续播、清单卡片、落地与合并因此永远给出同一个胜者。
+/// 两份带戳断点取较新：[a] 是本方（平局保留它的位置），[b] 为 null 时就是 [a]。规则不在
+/// 这里写——委托位置 LWW 的唯一定义 [resolvePositionLww]（两侧按可信戳比较、毒戳按 0；
+/// 严格较新者胜，平局取较大位置；胜者带可信戳），续播、清单卡片、落地与合并因此永远给出
+/// 同一个胜者。[nowMs] 是判定毒戳的此刻。
 VideoPositionStamp newestVideoPosition(
   VideoPositionStamp a,
-  VideoPositionStamp? b,
-) => b == null
+  VideoPositionStamp? b, {
+  required int nowMs,
+}) => b == null
     ? a
     : resolvePositionLww(
         localPositionMs: a.positionMs,
         localUpdatedAtMs: a.updatedAtMs,
         remotePositionMs: b.positionMs,
         remoteUpdatedAtMs: b.updatedAtMs,
+        nowMs: nowMs,
       );
 
 final class _PendingWrite {

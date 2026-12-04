@@ -21,6 +21,7 @@ library;
 import 'dart:convert';
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 import 'package:fushi_engine/sync/interconnect_module.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart';
 import 'package:fushi_engine/sync/remote_json.dart';
@@ -279,6 +280,10 @@ RemoteMangaChapterState cappedMangaChapterState(
 
 /// 把 [incoming] 按章 LWW 合并进 [db] 里书 [bookUid] 的章状态（一个事务内读-比较-写，与本机阅读器
 /// 的写入互不插队）。返回真正写下的章 key。host 合并 PUT 与 client 落地共用。
+///
+/// 经章状态仓落地（[MangaProgressStore.landWhere]）：写下的每一章都广播给开着的章会话，阅读器
+/// 在那一章上没翻过就跟过去，关书 flush 不把它盖回去（BUG-5655 的章级等价物）。单章作品那一章
+/// 是书级进度，不经这条通道写（返回空）。
 Future<List<String>> landMangaChapterStates(
   FushiDatabase db, {
   required String bookUid,
@@ -288,7 +293,7 @@ Future<List<String>> landMangaChapterStates(
   if (bookUid.isEmpty || incoming.isEmpty) {
     return Future<List<String>>.value(const <String>[]);
   }
-  return db.upsertMangaChapterStatesWhere(
+  return MangaProgressStore(db).landWhere(
     bookUid: bookUid,
     rows: <MangaChapterStateRow>[
       for (final MapEntry<String, RemoteMangaChapterState> e

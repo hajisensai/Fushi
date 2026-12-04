@@ -1444,6 +1444,16 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// （[_onExternalLanding]）。章节式作品为 null：各章进度经 [MangaProgressStore]。
   ReaderProgressSession? _progressSession;
 
+  /// 章节式作品开着的那一章在章状态仓里的写口（BUG-5655 的章级等价物）：每次开章
+  /// （[_openShelfChapter]）按那一章现行状态重开。当前章的进度只经它落库；别的写者（互联
+  /// 按章 LWW、Kavita、作品页标记）落到这一章时按同一条裁决决定要不要跟过去
+  /// （[_onChapterLanding]）。单章作品为 null（它的进度归 [_progressSession]）。
+  MangaChapterSession? _chapterSession;
+
+  /// [_chapterSession] 那一章的载荷已经呈现：之前到达的外部落地不跳页（会话基线不动，
+  /// 没翻过的位置在下一次提交时照样让位给外部落地）。
+  bool _chapterSessionReady = false;
+
   /// [_progressSession] 那本单章作品唯一那一章的 key（本地卷 [kLocalVolumeChapterKey]、
   /// 互联单卷是对端 bookKey）：位置落库时篇幅 / 读完标记随同一事务写这一章。与会话
   /// 同生同灭。
@@ -2218,6 +2228,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   void dispose() {
     unawaited(_progressSession?.close());
+    unawaited(_chapterSession?.close());
     _pageFitter.dispose();
     _upscale?.dispose();
     _upscale = null;
@@ -3034,6 +3045,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       entry,
       chapter,
     );
+    // 章会话先于起始页的读取开：基线是开章此刻库里那一行，之后落进来的更新都按裁决
+    // 处理（先读起始页再开会话，夹在中间的落地会被当成本机翻过页）。
+    await _openChapterSession(row, chapter.key);
+    if (!mounted) return;
     int initialPage = landOnLastPage ? kMangaLandOnLastPage : 0;
     if (explicitInitialPage != null) {
       // 调用方点名的页（首次装载）：不再按章级进度挑页。
@@ -3074,6 +3089,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         chapterDir: chapterDir,
         initialPage: initialPage,
       )) {
+        _chapterSessionReady = mounted && _payload != null;
         return;
       }
       if (!mounted) return;
@@ -3105,6 +3121,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       initialPage: initialPage,
       preparsed: downloadedPayload,
     );
+    _chapterSessionReady = mounted && _payload != null;
   }
 
   /// 在线直读 [chapter]：解析页表 → 开 [OnlineMangaReaderSession] → 先取落点页量
@@ -3383,8 +3400,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           recovery.recoveredPageIndices.isEmpty ||
           current == null ||
           current.images.length != recovery.payload.images.length ||
-          rootRegistry.tryResolveNullable(_bookRow?.extractDir) !=
-              managedDirectory) {
+          _bookRow?.extractDir !=
+              rootRegistry.toStoredNullable(managedDirectory)) {
         return;
       }
       final List<MokuroImage> merged = List<MokuroImage>.of(current.images);
@@ -7002,6 +7019,65 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     unawaited(_jumpToPage(landed.sectionIndex + 1, fraction: fraction));
   }
 
+  /// 开章：章节式作品给 [chapterKey] 开章会话（基线 = 库里现行那一行），单章作品不开
+  /// （它的进度归书级会话 [_progressSession]）。换章先关上一章的会话。
+  Future<void> _openChapterSession(EpubBookRow row, String chapterKey) async {
+    unawaited(_chapterSession?.close());
+    _chapterSession = null;
+    _chapterSessionReady = false;
+    if (row.uid.isEmpty || row.progressShape is! MangaChapteredProgress) return;
+    final MangaProgressStore store = MangaProgressStore(appModel.database);
+    MangaChapterProgress? opened;
+    try {
+      opened = await store.chapter(bookUid: row.uid, chapterKey: chapterKey);
+    } catch (e, stack) {
+      ErrorLogService.instance.log('MangaFushiPage.openChapter', e, stack);
+    }
+    if (!mounted) return;
+    _chapterSession = store.openChapterSession(
+      bookUid: row.uid,
+      chapterKey: chapterKey,
+      opened: opened,
+      fractionOf: (int stored) =>
+          _chapterFraction(MangaFushiPage.charOffsetToWebtoonFraction(stored)),
+      onExternalLanding: _onChapterLanding,
+    );
+  }
+
+  /// 章状态的偏移列在当前模式下的值：webtoon / 连续模式是页内滚动千分比，翻页恒 0。落库
+  /// 与外部落地的裁决用同一个函数（库里的行经会话按它换到这里）。
+  int _chapterFraction(double fraction) => _mode.isContinuous
+      ? MangaFushiPage.webtoonFractionToCharOffset(fraction)
+      : 0;
+
+  /// 别的写者落到当前章的状态：按章状态仓的同一条裁决，没翻过（还停在会话最后看见的
+  /// 那一页）就跟过去；翻过就保持，下一次落库按同一规则胜出。载荷还没呈现、来源回看态
+  /// 不跳（基线不动，没翻过的位置照样让位给外部落地）。
+  void _onChapterLanding(MangaChapterProgress landed) {
+    final MangaChapterSession? session = _chapterSession;
+    if (session == null ||
+        !mounted ||
+        !_chapterSessionReady ||
+        _sourceReviewActive) {
+      return;
+    }
+    final ReaderSessionVerdict verdict = session.reconcile(
+      landed,
+      page: _currentPage,
+      fraction: _chapterFraction(_currentFraction),
+    );
+    if (verdict != ReaderSessionVerdict.keepCurrent) return;
+    final int pageCount = _payload?.images.length ?? 0;
+    if (landed.page < 0 || landed.page >= pageCount) return;
+    final double fraction = _mode.isContinuous
+        ? MangaFushiPage.charOffsetToWebtoonFraction(landed.fraction)
+        : 0;
+    session.follow(landed);
+    _lastSavedPage = landed.page;
+    _lastSavedFraction = fraction;
+    unawaited(_jumpToPage(landed.page + 1, fraction: fraction));
+  }
+
   /// 这一页上的精确锚：webtoon / 连续模式是页内滚动千分比（同一张长图里滚动只体现在
   /// 这里，分数坐标恒 0），翻页模式恒 0。落库与外部落地的裁决用同一个完整位置；库里的
   /// 行经会话的 anchorOf 按同一个函数换到这里（无锚行 = 页首 = 千分比 0），与恢复时
@@ -7016,7 +7092,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   ///
   /// - 单章作品：经书级进度仓的会话（裁决 + 落地广播，BUG-5655），篇幅 / 读完标记作为
   ///   附带写入随同一事务落那一章；被裁决挡下（外部落地更新、本页没翻过）时一并不写。
-  /// - 章节式作品：当前章经 [MangaProgressStore]（章下标越界时不写）。
+  /// - 章节式作品：当前章经章状态仓的章会话（[_chapterSession]，裁决 + 落地广播）；被
+  ///   裁决挡下（外部落地更新、本章没翻过）时不写。没有当前章的会话（章下标越界）不写。
   ///
   /// 进度口径：页码 0 起；webtoon 记页内滚动千分比（0..1000），恢复时换算回 fraction；
   /// 翻页记 0（页首）。-1 只由「重置阅读状态」写（书架据此认「未读」，
@@ -7045,19 +7122,21 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       );
       return outcome.inPlace;
     }
-    final String? chapterKey = _shelfChapterKey;
-    if (chapterKey == null) return false;
-    await MangaProgressStore(db).save(
-      bookUid: bookUid,
-      chapterKey: chapterKey,
+    final MangaChapterSession? chapterSession = _chapterSession;
+    // 会话那一章的载荷还没呈现：屏上的页码还属于上一章，不是这一章的位置。
+    if (chapterSession == null ||
+        !_chapterSessionReady ||
+        chapterSession.bookUid != bookUid ||
+        chapterSession.chapterKey != _shelfChapterKey) {
+      return false;
+    }
+    final MangaChapterCommitOutcome outcome = await chapterSession.commit(
       page: page,
-      fraction: _mode.isContinuous
-          ? MangaFushiPage.webtoonFractionToCharOffset(fraction)
-          : 0,
+      fraction: _chapterFraction(fraction),
       pageCount: pageCount,
       readAt: readAt,
     );
-    return true;
+    return outcome.inPlace;
   }
 
   Future<void> _persistPosition(int page, double fraction) async {

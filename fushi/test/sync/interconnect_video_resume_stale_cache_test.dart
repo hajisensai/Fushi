@@ -247,6 +247,7 @@ void main() {
         localUpdatedAtMs: _t1,
         remotePositionMs: listed.positionMs,
         remoteUpdatedAtMs: listed.updatedAtMs,
+        nowMs: DateTime.now().millisecondsSinceEpoch,
       ).positionMs,
       20000,
     );

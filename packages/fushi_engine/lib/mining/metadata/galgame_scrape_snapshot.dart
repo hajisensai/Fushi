@@ -294,9 +294,13 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
   for (final GalgameSourceRow row in await db.getGalgameSources(game.id)) {
     if (row.source == snapshot.source) current = row;
   }
+  // 封面认身份一律在逻辑路径上比：执行后记下的是本机路径文本，换算回逻辑路径再与列值 /
+  // 执行前的逻辑路径比（列值解析成本机文本再比，本机解析不了的逻辑路径会读成「没有」，
+  // 文本形态也随宿主而变）。
+  final StoredPath? afterCover = rootRegistry.toStoredNullable(after.coverPath);
   if (game.primarySource != after.primarySource ||
       game.releaseDate != after.releaseDate ||
-      rootRegistry.tryResolveNullable(game.coverPath) != after.coverPath ||
+      game.coverPath != afterCover ||
       galgameCoverStamp(rootRegistry.tryResolveNullable(game.coverPath)) !=
           after.coverStamp ||
       current == null ||
@@ -307,8 +311,7 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
     );
   }
   final bool coverChanged =
-      after.coverPath != snapshot.coverPath ||
-      after.coverStamp != snapshot.coverStamp;
+      afterCover != snapshot.cover || after.coverStamp != snapshot.coverStamp;
   final String? backup = snapshot.coverBackup;
   final String? beforePath = snapshot.coverPath;
   if (coverChanged &&
@@ -324,9 +327,11 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
   String? staged;
   bool restoredCopy = false;
   final String? afterPath = after.coverPath;
+  // 执行后的封面与执行前是不是同一处（逻辑路径上比）。
+  final bool sameCover = afterCover == snapshot.cover;
   if (coverChanged && snapshot.coverStamp != null) {
     try {
-      if (afterPath == beforePath && File(beforePath!).existsSync()) {
+      if (sameCover && File(beforePath!).existsSync()) {
         staged = '$beforePath.undo_${DateTime.now().microsecondsSinceEpoch}';
         await File(beforePath).rename(staged);
       }
@@ -378,7 +383,7 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
       if (staged != null) {
         await File(staged).copy(beforePath);
         await File(staged).delete();
-      } else if (beforePath != afterPath && File(beforePath).existsSync()) {
+      } else if (!sameCover && File(beforePath).existsSync()) {
         await File(beforePath).delete();
       }
     }
@@ -402,7 +407,7 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
   // 新图与原路径不同，或执行前根本没有封面文件（同路径时那张就是新下载的）。
   if (coverChanged &&
       afterPath != null &&
-      (afterPath != beforePath || snapshot.coverStamp == null)) {
+      (!sameCover || snapshot.coverStamp == null)) {
     await quietDelete(afterPath);
   }
   await quietDelete(staged);

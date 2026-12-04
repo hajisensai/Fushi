@@ -623,29 +623,12 @@ final class ReaderProgressActionReplayed extends Error {
       'ReaderProgressActionReplayed: 进度仓的落库 action 只能在它那次事务里运行一次';
 }
 
-/// 会话写入 / 外部落地的裁决结果。
-enum ReaderSessionVerdict {
-  /// 会话的位置是更新的用户事实：写入（或保持会话，不跟外部）。
-  keepSession,
-
-  /// 外部落地是更新的事实：会话的写入作废（或会话跟到外部位置）。
-  keepCurrent,
-
-  /// 两边已经是同一个位置（只是时间戳不同）：会话把基线挪到现行行，不写也不跳。
-  aligned,
-}
-
-/// 会话写入的裁决（与 [reconcileSessionLanding] 同一条规则）。
+/// 会话写入的裁决（与 [reconcileSessionLanding] 同一条规则）：规则本身只在 fushi_core 的
+/// [decideSessionWrite]（章节式漫画的章会话用同一个），这里只定义书级进度的「位置」怎么比。
 ///
 /// 位置一律按完整位置（分数坐标 + 精确锚，[ReaderCharAnchor.sameAs]）比较，且都在会话
 /// 阅读器此刻的坐标里：[base] 与库里现行行 [current] 都在这一次比较里经同一个
 /// [anchorOf] 换过来（基线不带建标记时的旧坐标）。
-/// - 库里的行仍是会话最后看见的那一行（[base]）：没有别人写过，写。
-/// - 别人写过，库里已经是会话的位置（只差时间戳）：已在位，不写，基线挪到现行行。
-/// - 别人写过，而会话要写的位置还是它最后看见的位置——会话里用户没动过（例如关书
-///   flush 一个打开后没翻过的位置）：外部落地是更新的事实，不写。
-/// - 别人写过、会话的位置也动过：用户在本机的移动是最新的动作，写（时间戳严格新于
-///   现行行，按时间戳的同步随之把它推出去）。
 ReaderSessionVerdict arbitrateSessionWrite({
   required ReaderProgressMark base,
   required ReaderPosition? current,
@@ -653,28 +636,19 @@ ReaderSessionVerdict arbitrateSessionWrite({
   required int normCharOffset,
   required ReaderCharAnchor charAnchor,
   required ReaderAnchorOf anchorOf,
-}) {
-  if ((current?.updatedAt ?? 0) == base.updatedAt) {
-    return ReaderSessionVerdict.keepSession;
-  }
-  if (current != null &&
-      ReaderProgressMark.of(current).samePlace(
-        sectionIndex,
-        normCharOffset,
-        charAnchor,
-        anchorOf: anchorOf,
-      )) {
-    return ReaderSessionVerdict.aligned;
-  }
-  return base.samePlace(
-        sectionIndex,
-        normCharOffset,
-        charAnchor,
-        anchorOf: anchorOf,
-      )
-      ? ReaderSessionVerdict.keepCurrent
-      : ReaderSessionVerdict.keepSession;
-}
+}) => decideSessionWrite(
+  baseStamp: base.updatedAt,
+  currentStamp: current?.updatedAt,
+  currentAtSession: () => ReaderProgressMark.of(
+    current,
+  ).samePlace(sectionIndex, normCharOffset, charAnchor, anchorOf: anchorOf),
+  baseAtSession: () => base.samePlace(
+    sectionIndex,
+    normCharOffset,
+    charAnchor,
+    anchorOf: anchorOf,
+  ),
+);
 
 /// 外部落地到达开着的会话时的裁决：会话现在停在 ([sectionIndex], [normCharOffset],
 /// [charAnchor])。

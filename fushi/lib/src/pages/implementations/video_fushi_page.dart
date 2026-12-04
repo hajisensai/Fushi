@@ -6318,6 +6318,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       aUpdatedAtMs: info.delayUpdatedAtMs,
       bDelayMs: local?.delayMs ?? 0,
       bUpdatedAtMs: local?.delayAt ?? 0,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
     );
     return winner.delayMs.clamp(
       -kVideoSubtitleDelayLimitMs,

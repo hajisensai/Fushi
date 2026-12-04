@@ -480,6 +480,7 @@ void main() {
           local: (positionMs: 45000, updatedAtMs: _t0),
           remote: host,
           snapshot: snapshot,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
         ),
         (positionMs: 45000, updatedAtMs: _t0),
       );
@@ -489,6 +490,7 @@ void main() {
           local: (positionMs: 30000, updatedAtMs: _t0),
           remote: host,
           snapshot: snapshot,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
         ),
         host,
       );

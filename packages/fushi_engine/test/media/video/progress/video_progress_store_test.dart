@@ -173,6 +173,24 @@ void main() {
       ));
     });
 
+    test('断点：两侧毒戳按 0——对端毒戳不落，本机已存毒戳被可信值换掉（BUG-3367）', () async {
+      final int poison = now + kSyncFutureStampToleranceMs + 1;
+      await store.putPosition(key, positionMs: 3000, at: 100);
+      expect(
+        await store.mergePosition(key, (positionMs: 9000, updatedAtMs: poison)),
+        (positionMs: 3000, updatedAtMs: 100),
+      );
+      await store.putPosition(key, positionMs: 3000, at: poison);
+      expect(
+        await store.mergePosition(key, (positionMs: 10, updatedAtMs: 50)),
+        (positionMs: 10, updatedAtMs: 50),
+      );
+      expect((await store.read(key)).position, (
+        positionMs: 10,
+        updatedAtMs: 50,
+      ));
+    });
+
     test('带前置条件的落地：戳变了就不写', () async {
       await store.putPosition(key, positionMs: 3000, at: 100);
       expect(
@@ -333,6 +351,18 @@ void main() {
           remoteSnapshot: (positionMs: 7, updatedAtMs: 1),
         ),
         (positionMs: 7, updatedAtMs: 1),
+      );
+    });
+
+    test('resumePoint：对端快照的毒戳按 0，压不过本机真实的较新断点（BUG-3367）', () async {
+      await store.putPosition(key, positionMs: 1000, at: 10);
+      final int poison = now + kSyncFutureStampToleranceMs + 1;
+      expect(
+        await store.resumePoint(
+          key,
+          remoteSnapshot: (positionMs: 9000, updatedAtMs: poison),
+        ),
+        (positionMs: 1000, updatedAtMs: 10),
       );
     });
 

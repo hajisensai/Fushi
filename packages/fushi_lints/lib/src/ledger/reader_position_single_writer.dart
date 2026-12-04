@@ -133,6 +133,12 @@ abstract final class ReaderPositionWriters {
       'Kavita 开书对账采用服务器进度',
     ),
     Allowance(
+      'packages/fushi_engine/lib/media/manga/manga_progress_store.dart',
+      commitKind,
+      1,
+      '作品页给单章漫画标已读 / 未读：章状态仓按形态转交书级进度仓（读完标记随同一事务）',
+    ),
+    Allowance(
       'fushi/lib/src/media/library_progress_reset.dart',
       commitKind,
       1,

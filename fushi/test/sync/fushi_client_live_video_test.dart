@@ -294,6 +294,7 @@ class _FakeLibraryService
       localUpdatedAtMs: current.updatedAtMs,
       remotePositionMs: positionMs < 0 ? 0 : positionMs,
       remoteUpdatedAtMs: updatedAtMs,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
     );
   }
 }

@@ -30,6 +30,7 @@ import 'dart:convert';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/kavita/kavita_api.dart';
 import 'package:fushi_engine/media/kavita/kavita_models.dart';
+import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 import 'package:fushi_engine/media/metadata/credential_redaction.dart'
     show redactCredentialsInText;
 
@@ -300,26 +301,22 @@ Future<_KavitaSyncApplied> _applyKavitaSync({
   switch (action) {
     case KavitaSyncAction.adoptServer:
       final int page = _kavitaAdoptPage(remote, pages);
-      await db.saveMangaChapterState(
+      final bool finished = isKavitaChapterFinished(
+        page: page,
+        totalPages: pages,
+      );
+      await MangaProgressStore(db).adoptChapter(
         bookUid: bookUid,
         chapterKey: chapterKey,
         lastPage: page,
         pageCount: pages > 0 ? pages : null,
         // 服务器读到末页 = 那边读完了：本地也记已读（已读标记只增不减）。
-        readAt: isKavitaChapterFinished(page: page, totalPages: pages)
-            ? now()
-            : null,
+        readAt: finished ? now() : null,
+        // 服务器上这章不是「读完」（含被网页端标未读回到第 0 页）：本地的已读标记
+        // 也要撤掉，否则作品页仍显示已读。只在用户已确认采用服务器（冲突弹窗 /
+        // 本机没动过）时走到这里，所以不会静默丢本机进度。
+        clearRead: local?.readAt != null && !finished,
       );
-      // 服务器上这章不是「读完」（含被网页端标未读回到第 0 页）：本地的已读标记
-      // 也要撤掉，否则作品页仍显示已读。只在用户已确认采用服务器（冲突弹窗 /
-      // 本机没动过）时走到这里，所以不会静默丢本机进度。
-      if (local?.readAt != null &&
-          !isKavitaChapterFinished(page: page, totalPages: pages)) {
-        await db.clearMangaChapterRead(
-          bookUid: bookUid,
-          chapterKey: chapterKey,
-        );
-      }
       return (
         adoptedPage: page,
         lastPushedPage: page,
@@ -733,7 +730,9 @@ Future<int> reconcileKavitaChapterStates({
     }
     // 一个事务、同一时间戳（gap-mangamisc-2）：逐章写时最后写的最旧那章 updatedAt
     // 最大，「继续阅读」会落到它上面。
-    await db.saveMangaChapterStates(bookUid: bookUid, writes: writes);
+    await MangaProgressStore(
+      db,
+    ).adoptChapters(bookUid: bookUid, writes: writes);
     written = writes.length;
   } on Object catch (e, stack) {
     // 对账失败不影响作品页展示；下次刷新再来。
@@ -829,7 +828,9 @@ Future<void> alignKavitaMangaChapterMarks({
         clearRead: !read,
       ));
     }
-    await db.saveMangaChapterStates(bookUid: bookUid, writes: writes);
+    await MangaProgressStore(
+      db,
+    ).adoptChapters(bookUid: bookUid, writes: writes);
     if (serverConfirmed) {
       await stamps.recordAll(bookUid, <KavitaMangaSyncRecord>[
         for (final MangaChapterStateWrite w in writes)

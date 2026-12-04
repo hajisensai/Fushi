@@ -1686,7 +1686,7 @@ mixin _FushiDbContentMisc
         // 让它退回 NULL。
         pageCount: Value<int?>(pageCount ?? existing?.pageCount),
         readAt: Value<int?>(readAt ?? existing?.readAt),
-        updatedAt: now,
+        updatedAt: localSyncStampAfter(existing?.updatedAt ?? 0, nowMs: now),
         viewedAt: Value<int?>(viewed ? now : existing?.viewedAt),
       ),
     );
@@ -1715,6 +1715,9 @@ mixin _FushiDbContentMisc
     await transaction(() async {
       final Map<String, MangaChapterStateRow> existing =
           await getMangaChapterStates(bookUid);
+      final int stamp = _mangaChapterLocalStamp(existing, <String>[
+        for (final MangaChapterStateWrite write in writes) write.chapterKey,
+      ], nowMs: now);
       for (final MangaChapterStateWrite write in writes) {
         if (write.chapterKey.isEmpty) continue;
         final MangaChapterStateRow? row = existing[write.chapterKey];
@@ -1728,7 +1731,7 @@ mixin _FushiDbContentMisc
             readAt: Value<int?>(
               write.clearRead ? null : (write.readAt ?? row?.readAt),
             ),
-            updatedAt: now,
+            updatedAt: stamp,
             viewedAt: Value<int?>(row?.viewedAt),
           ),
         );
@@ -2059,6 +2062,11 @@ mixin _FushiDbContentMisc
     final int now = DateTime.now().millisecondsSinceEpoch;
     const int chunk = 500;
     await transaction(() async {
+      final int stamp = _mangaChapterLocalStamp(
+        await getMangaChapterStates(bookUid),
+        keys,
+        nowMs: now,
+      );
       for (int start = 0; start < keys.length; start += chunk) {
         final List<String> part = keys.sublist(
           start,
@@ -2070,7 +2078,7 @@ mixin _FushiDbContentMisc
             .write(
               MangaChapterStatesCompanion(
                 readAt: const Value<int?>(null),
-                updatedAt: Value<int>(now),
+                updatedAt: Value<int>(stamp),
               ),
             );
       }
@@ -2084,28 +2092,54 @@ mixin _FushiDbContentMisc
   }) async {
     if (bookUid.isEmpty || chapterKeys.isEmpty) return;
     final int now = DateTime.now().millisecondsSinceEpoch;
-    await batch((Batch batch) {
-      for (final String chapterKey in chapterKeys) {
-        if (chapterKey.isEmpty) continue;
-        batch.insert(
-          mangaChapterStates,
-          MangaChapterStatesCompanion.insert(
-            bookUid: bookUid,
-            chapterKey: chapterKey,
-            // 新行没有位置：页首（列缺省的 -1 是重置标记，不能落到这里）。
-            lastFraction: const Value<int>(0),
-            readAt: Value<int?>(now),
-            updatedAt: now,
-          ),
-          onConflict: DoUpdate(
-            (_) => MangaChapterStatesCompanion(
+    await transaction(() async {
+      final int stamp = _mangaChapterLocalStamp(
+        await getMangaChapterStates(bookUid),
+        chapterKeys,
+        nowMs: now,
+      );
+      await batch((Batch batch) {
+        for (final String chapterKey in chapterKeys) {
+          if (chapterKey.isEmpty) continue;
+          batch.insert(
+            mangaChapterStates,
+            MangaChapterStatesCompanion.insert(
+              bookUid: bookUid,
+              chapterKey: chapterKey,
+              // 新行没有位置：页首（列缺省的 -1 是重置标记，不能落到这里）。
+              lastFraction: const Value<int>(0),
               readAt: Value<int?>(now),
-              updatedAt: Value<int>(now),
+              updatedAt: stamp,
             ),
-          ),
-        );
-      }
+            onConflict: DoUpdate(
+              (_) => MangaChapterStatesCompanion(
+                readAt: Value<int?>(now),
+                updatedAt: Value<int>(stamp),
+              ),
+            ),
+          );
+        }
+      });
     });
+  }
+
+  /// 本机一次写多章（同一个戳）要盖的戳：对每一章都是 [localSyncStampAfter]——严格新于
+  /// 那一章已存的可信戳（时钟略快的对端落下的戳也压得过，毒戳按 0 不续），取其中最大的。
+  /// 章状态按章 LWW 同步，本机动作的戳不严格新于已存戳就推不出去。
+  static int _mangaChapterLocalStamp(
+    Map<String, MangaChapterStateRow> existing,
+    Iterable<String> chapterKeys, {
+    required int nowMs,
+  }) {
+    int stamp = nowMs;
+    for (final String key in chapterKeys) {
+      final int after = localSyncStampAfter(
+        existing[key]?.updatedAt ?? 0,
+        nowMs: nowMs,
+      );
+      if (after > stamp) stamp = after;
+    }
+    return stamp;
   }
 
   /// Rewrites a book's on-disk content paths (full-data backup restore rebases

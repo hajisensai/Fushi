@@ -1652,13 +1652,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
       // 「当前季」= 正在播的这一集在面板分季里的季，与合集详情页季 tab 同口径；
       // 不用 [_jimakuSeasonNumber]：它只认文件名里的显式季号，`Season 2/01.mkv`
       // 这类父目录写季号的集会被当成「不知道」。
-      final String? playingPath = _currentVideoPath;
+      // 正在播的文件按逻辑路径认（列值解析成本机文本再比，本机解析不了的读成「没有」）。
+      final StoredPath? playingPath = rootRegistry.toStoredNullable(
+        _currentVideoPath,
+      );
       VideoBookRow? playing;
       for (final VideoBookRow row in members) {
         if (row.bookUid == _activeBookUid ||
-            (playingPath != null &&
-                rootRegistry.tryResolveNullable(row.videoPath) ==
-                    playingPath)) {
+            (playingPath != null && row.videoPath == playingPath)) {
           playing = row;
           break;
         }

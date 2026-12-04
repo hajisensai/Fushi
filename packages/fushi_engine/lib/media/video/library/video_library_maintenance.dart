@@ -193,8 +193,11 @@ final class VideoLibraryMaintenance {
         final String candidate;
         if (snapshot != null) {
           candidate = p.join(snapshot.dir.path, p.basename(cover));
+          // 「封面已经就在封面目录里」按逻辑路径认（解析出的文本与 [p.join] 拼的文本
+          // 分隔符 / 形态可能不同）。
           final bool candidateExists =
-              candidate != cover && snapshot.names.contains(p.basename(cover));
+              rootRegistry.toStored(candidate) != stored &&
+              snapshot.names.contains(p.basename(cover));
           if (!candidateExists) {
             // 目录内的封面不在集合里：文件没了，也没有可自愈的同名文件。
             if (snapshot.contains(cover) == false) lost.add(row.bookUid);

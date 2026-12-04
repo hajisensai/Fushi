@@ -30,7 +30,11 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 // 位置 LWW 的唯一定义在 position_lww.dart；host 端点与各调用方照旧经本库取用。
-export 'package:fushi_engine/sync/position_lww.dart' show resolvePositionLww;
+export 'package:fushi_engine/sync/position_lww.dart'
+    show
+        PlaybackPositionRegister,
+        kPlaybackPositionRegister,
+        resolvePositionLww;
 
 // ── 术语约定（命名统一轮审计词表）────────────────────────────────────────────
 //
@@ -2194,30 +2198,25 @@ class VideoPlaybackSyncState {
 /// 数据）保守取 [aDelayMs] 侧——调用方把「平局时应保留的一侧」放 a：host 收 PUT 时
 /// a=已存值（仅严格更新才覆盖）；client 起播决议时 a=host 下发值（两侧都无戳 =
 /// 本机从未调过，跟随 host，保留 BUG-996 行为）。
+///
+/// 时间戳纪律（BUG-3367）：「严格较新」经 [syncStampNewer] 判（两侧超出未来余量的毒戳都按
+/// 0）；返回胜者的可信戳（[trustedStoredSyncStamp]），host 带毒戳的调轴压不过本机真实的
+/// 较新值，也不会被原样带进胜者。[nowMs] 是判定毒戳的此刻。
 ({int delayMs, int updatedAtMs}) resolveDelayLww({
   required int aDelayMs,
   required int aUpdatedAtMs,
   required int bDelayMs,
   required int bUpdatedAtMs,
-}) => bUpdatedAtMs > aUpdatedAtMs
-    ? (delayMs: bDelayMs, updatedAtMs: bUpdatedAtMs)
-    : (delayMs: aDelayMs, updatedAtMs: aUpdatedAtMs);
-
-/// 旧名兼容：视频进度 LWW 已并入 [resolvePositionLww]。
-@Deprecated(
-  '已并入 resolvePositionLww（与 resolveAudiobookPositionSync 逐字节相同），请改用新名',
-)
-({int positionMs, int updatedAtMs}) resolveVideoPositionSync({
-  required int localPositionMs,
-  required int localUpdatedAtMs,
-  required int remotePositionMs,
-  required int remoteUpdatedAtMs,
-}) => resolvePositionLww(
-  localPositionMs: localPositionMs,
-  localUpdatedAtMs: localUpdatedAtMs,
-  remotePositionMs: remotePositionMs,
-  remoteUpdatedAtMs: remoteUpdatedAtMs,
-);
+  required int nowMs,
+}) => syncStampNewer(bUpdatedAtMs, aUpdatedAtMs, nowMs: nowMs)
+    ? (
+        delayMs: bDelayMs,
+        updatedAtMs: trustedStoredSyncStamp(bUpdatedAtMs, nowMs: nowMs),
+      )
+    : (
+        delayMs: aDelayMs,
+        updatedAtMs: trustedStoredSyncStamp(aUpdatedAtMs, nowMs: nowMs),
+      );
 
 /// 互联 live 写入（书进度 / 视频位置 / 有声书位置 `PUT`）的结果（BUG-4431）。
 /// wire 值即枚举名。
@@ -2450,82 +2449,7 @@ List<BookProgressBaseline>? parseLiveExpectedBookProgress(Object? raw) {
   return (result: LiveWriteResult.applied, next: inV);
 }
 
-/// 视频 / 有声书播放位置的寄存器语义（BUG-3367）：位置是单维毫秒，基线就是位置
-/// （`sync_baselines` 一行，负值夹到 0）。无时间戳的旧数据仍带位置：两端都无戳时取较远者。
-/// 同戳时看 / 听得更远者胜。
-final class PlaybackPositionRegister
-    extends RegisterSemantics<({int positionMs, int updatedAtMs}), int> {
-  const PlaybackPositionRegister();
-
-  @override
-  int stampOf(({int positionMs, int updatedAtMs}) v) => v.updatedAtMs;
-
-  @override
-  ({int positionMs, int updatedAtMs}) withStamp(
-    ({int positionMs, int updatedAtMs}) v,
-    int stamp,
-  ) => (positionMs: v.positionMs, updatedAtMs: stamp);
-
-  @override
-  bool get stamplessCarriesValue => true;
-
-  @override
-  bool samePosition(
-    ({int positionMs, int updatedAtMs}) a,
-    ({int positionMs, int updatedAtMs}) b,
-  ) => a.positionMs == b.positionMs;
-
-  @override
-  bool sameValue(
-    ({int positionMs, int updatedAtMs}) a,
-    ({int positionMs, int updatedAtMs}) b,
-  ) => a.positionMs == b.positionMs;
-
-  @override
-  int compareContent(
-    ({int positionMs, int updatedAtMs}) a,
-    ({int positionMs, int updatedAtMs}) b,
-  ) => a.positionMs.compareTo(b.positionMs);
-
-  @override
-  int baselineOf(({int positionMs, int updatedAtMs}) v) =>
-      v.positionMs < 0 ? 0 : v.positionMs;
-
-  @override
-  bool atBaseline(int base, ({int positionMs, int updatedAtMs}) v) =>
-      v.positionMs == base;
-
-  @override
-  int encodeBaseline(int base) => base;
-
-  @override
-  int decodeBaseline(int raw) => raw;
-
-  @override
-  ({int positionMs, int updatedAtMs}) normalized(
-    ({int positionMs, int updatedAtMs}) v,
-  ) => v.positionMs < 0 ? (positionMs: 0, updatedAtMs: v.updatedAtMs) : v;
-}
-
-/// [PlaybackPositionRegister] 的唯一实例。
-const PlaybackPositionRegister kPlaybackPositionRegister =
-    PlaybackPositionRegister();
-
 // ── 有声书进度（BUG-471）──────────────────────────────────────────────────────
-
-/// 旧名兼容：有声书进度 LWW（BUG-471）已并入 [resolvePositionLww]。
-@Deprecated('已并入 resolvePositionLww（与 resolveVideoPositionSync 逐字节相同），请改用新名')
-({int positionMs, int updatedAtMs}) resolveAudiobookPositionSync({
-  required int localPositionMs,
-  required int localUpdatedAtMs,
-  required int remotePositionMs,
-  required int remoteUpdatedAtMs,
-}) => resolvePositionLww(
-  localPositionMs: localPositionMs,
-  localUpdatedAtMs: localUpdatedAtMs,
-  remotePositionMs: remotePositionMs,
-  remoteUpdatedAtMs: remoteUpdatedAtMs,
-);
 
 /// host 视频容器内封字幕轨的清单条目（[RemoteVideoInfo.embeddedSubtitleTracks]
 /// 的元素）：[streamIndex]/[codec] 定位轨道，[isText] 区分文本轨与图形轨，

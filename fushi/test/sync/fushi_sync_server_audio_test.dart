@@ -246,6 +246,7 @@ class _FakeLibraryService
       aUpdatedAtMs: current.updatedAtMs,
       bDelayMs: delayMs,
       bUpdatedAtMs: updatedAtMs,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
     );
   }
 
