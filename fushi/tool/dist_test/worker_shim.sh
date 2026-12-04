@@ -15,9 +15,13 @@
 #                                      toolchains for compile checks; with
 #                                      arguments also `exes=` (slot.sh `exes`:
 #                                      the host executables this machine has)
-#   lock <slot> <runId> [wait]         take checkout <slot> now or turn the
+#   lock <slot> <runId> [wait] [handover]
+#                                      take checkout <slot> now or turn the
 #                                      request down busy (slot.sh `take`;
-#                                      [wait] is accepted and ignored)
+#                                      [wait] is accepted and ignored;
+#                                      handover: the lock may go to another
+#                                      run while nobody works on it, and the
+#                                      caller sends its steps as `as`)
 #   git-receive-pack '<work|work-N>'   receive the run's snapshot commit
 #   prepare <slot> <sha>               check it out, pub get, native libraries
 #   run <slot> <concurrency> [args]    one batch; test files on stdin
@@ -25,6 +29,9 @@
 #                                      then paths on stdin (worker_analyze.sh)
 #   build <slot> flutter|gradle ...    compile check (worker_build.sh); only
 #                                      its log comes back, never what it built
+#   as <runId> prepare|run|analyze|build ...
+#                                      that step, refused unless <runId>
+#                                      still holds the slot's lock
 #   kill <slot>                        stop that slot's batch / analyze / build
 #   finish <slot> <runId>              drop the run's ref and lock
 #   update                             only with the owner's AUTO_UPDATE=1:
@@ -179,9 +186,20 @@ check_run_id() {
 }
 
 # The lock this run took in `lock`; every later step needs it.
+# The checkout is locked -- by $as_run when the step came as `as <runId>
+# <verb>`: a lock taken with `handover` may have gone to another run while
+# nobody worked on it (slot.sh), and a step of the run that had it must not
+# run on the other's checkout. A step of its owner refreshes the heartbeat.
+as_run=
 check_owner() {
-  [ "$(cat "$1/.git/fushi-dist/lock/owner" 2>/dev/null)" != "" ] ||
-    die "slot is not locked; call lock first"
+  local owner
+  owner=$(cat "$1/.git/fushi-dist/lock/owner" 2>/dev/null)
+  [ -n "$owner" ] || die "slot is not locked; call lock first"
+  if [ -n "$as_run" ]; then
+    [ "$owner" = "$as_run" ] ||
+      die "slot is not locked by $as_run (it is $owner's now); call lock first"
+    touch -c "$1/.git/fushi-dist/lock"
+  fi
 }
 
 # flutter test options the requester may pass: --name or --name=value with a
@@ -301,6 +319,8 @@ cmd_hello() {
   echo "paused=$(paused && echo yes || echo no)"
   echo "analyze=yes"
   echo "queue=$([ -f "$W/slot.sh" ] && echo yes || echo no)"
+  # `lock ... handover` and `as <runId> <verb>` (BUG-5831).
+  echo "handover=yes"
   # With the owner's prepare.env, which a build runs under too.
   echo "build=$(
     load_prepare_env
@@ -332,11 +352,12 @@ cmd_hello() {
 }
 
 cmd_lock() {
-  [ $# -eq 2 ] || [ $# -eq 3 ] || die "usage: lock <slot> <runId> [wait]"
+  [ $# -ge 2 ] && [ $# -le 4 ] || die "usage: lock <slot> <runId> [wait] [handover]"
   check_slot "$1"
   check_run_id "$2"
-  local wait=${3:-0}
+  local wait=${3:-0} handover=${4:-}
   case "$wait" in ''|*[!0-9]*) die "bad wait '$wait'" ;; esac
+  case "$handover" in ''|handover) ;; *) die "bad lock mode '$handover'" ;; esac
   paused && busy "paused by the owner"
   updating && busy "updating its worker scripts"
   local disk need
@@ -379,7 +400,7 @@ cmd_lock() {
   # (FUSHI_DIST_UPDATE_LOCK: the lock is given back, busy).
   if [ -f "$W/slot.sh" ]; then
     export FUSHI_DIST_UPDATE_LOCK="$W/update/lock"
-    exec bash "$W/slot.sh" take "$dir" "$2" "$wait"
+    exec bash "$W/slot.sh" take "$dir" "$2" "$wait" $handover
   fi
   if ! mkdir .git/fushi-dist/lock 2>/dev/null; then
     if [ -n "$(find .git/fushi-dist/lock -maxdepth 0 -mmin +$STALE_MIN)" ]; then
@@ -1007,6 +1028,20 @@ case "$verb" in
   kill) cmd_kill ${args[@]+"${args[@]}"} ;;
   finish) cmd_finish ${args[@]+"${args[@]}"} ;;
   update) cmd_update ${args[@]+"${args[@]}"} ;;
+  as)
+    # A step of the run that holds the lock: refused unless it still does.
+    [ ${#args[@]} -ge 2 ] || die "usage: as <runId> <verb> ..."
+    check_run_id "${args[0]}"
+    as_run=${args[0]}
+    rest=("${args[@]:2}")
+    case "${args[1]}" in
+      prepare) cmd_prepare ${rest[@]+"${rest[@]}"} ;;
+      run) cmd_run ${rest[@]+"${rest[@]}"} ;;
+      analyze) cmd_analyze ${rest[@]+"${rest[@]}"} ;;
+      build) cmd_build ${rest[@]+"${rest[@]}"} ;;
+      *) die "not allowed as a step: ${args[1]}" ;;
+    esac
+    ;;
   *) die "not allowed: $verb" ;;
 esac
 # Nothing below: `update` may have replaced this file while it ran.

@@ -1359,6 +1359,83 @@ void main() {
       await _until(() => d.debugWorld().nodes.last.healthy);
     });
 
+    // BUG-5831: a batch whose slot went to another machine between batches,
+    // or whose leftovers could not be ended, never got there: no fault of
+    // its units. Counted as one, a unit whose only node it is would come
+    // back unplaceable.
+    for (final ({String what, void Function(_FakeRemote r) arm}) c
+        in <({String what, void Function(_FakeRemote r) arm})>[
+          (
+            what: 'its lock went to another run between batches',
+            arm: (_FakeRemote r) => r.notStartedOnce =
+                'the lock of r1#1 went to another run between batches',
+          ),
+          (
+            what: 'its leftovers could not be ended',
+            arm: (_FakeRemote r) => r.readyScript.add(
+              const SchedRemoteFailure(
+                SchedRemoteFailureKind.leftovers,
+                'take on r1#1: what is left there was not ended',
+              ),
+            ),
+          ),
+        ]) {
+      test('a batch that never started because ${c.what} rests the slot and '
+          'is no fault of its units', () async {
+        final _FakeRemote r1 = _FakeRemote('r1', slots: 1)..memTotalMb = 16384;
+        final SchedDaemon d = await startDaemon(
+          remotes: <SchedRemote>[r1],
+          busyBackoff: const Duration(milliseconds: 400),
+        );
+        final SchedClient c0 = await connect();
+        await _until(() => d.debugWorld().nodes.last.healthy);
+        c.arm(r1);
+        final List<SchedJobEvent> ev = collect(
+          c0.submit(jobReq(1, localAllowed: false)),
+        );
+        await _until(() => d.debugWorld().nodes.last.busySlots.contains(0));
+        await _until(() => r1.running.containsKey(0));
+        r1.finish(0, exitCode: 0);
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        expect(ev.whereType<SchedJobEnded>(), isEmpty);
+        expect(
+          ev.whereType<SchedRemoteDone>().map(
+            (SchedRemoteDone e) => e.exitCode,
+          ),
+          <int>[0],
+        );
+      });
+    }
+
+    // Review of #4869: a daemon without develop's worker files probed a
+    // trusted node anyway (installing none, asking its old scripts what they
+    // lack) and wrote that into the machine's record.
+    test('a daemon that cannot use a node itself neither probes it nor '
+        'writes its record', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
+        ..memTotalMb = 16384
+        ..ownWhy = 'develop\'s worker scripts not read yet (offline)';
+      final SchedDaemon d = await startDaemon(remotes: <SchedRemote>[r1]);
+      await connect();
+      d.debugProbeAll();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(r1.probes, 0);
+      final SchedRemoteNodeStore store = SchedRemoteNodeStore(
+        Directory('${tmp.path}/remote-nodes'),
+        node: 'r1',
+        address: 'fake:r1',
+      );
+      expect(store.read().seq, 0, reason: 'nothing written for the machine');
+      expect(store.tryProbe(), isTrue, reason: 'the probe lock never taken');
+      store.probeDone();
+      expect(d.debugWorld().nodes.last.healthy, isFalse);
+
+      r1.ownWhy = null;
+      d.debugProbeAll();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      expect(r1.probes, 1);
+    });
+
     test('placeable names the other machines that could run each work at '
         'all, by what the machine measured: a scope ended past a node\'s '
         'budget is not placeable there, one never measured is', () async {
@@ -2635,6 +2712,10 @@ class _FakeRemote implements SchedRemote {
   /// null for a verdict.
   String? Function()? runFault;
 
+  /// Set: the next run never starts -- its lock went to another run
+  /// between batches (SchedRemoteResult.infraKind busy).
+  String? notStartedOnce;
+
   /// run() comes back at once with exit 0 instead of waiting for finish().
   bool autoFinish = false;
 
@@ -2777,6 +2858,18 @@ class _FakeRemote implements SchedRemote {
           ran: Duration.zero,
           infra: 'short of memory',
           memShort: short,
+        ),
+      );
+    }
+    final String? notStarted = notStartedOnce;
+    if (notStarted != null) {
+      notStartedOnce = null;
+      return Future<SchedRemoteResult>.value(
+        SchedRemoteResult(
+          exitCode: 1,
+          ran: Duration.zero,
+          infra: notStarted,
+          infraKind: SchedRemoteFailureKind.busy,
         ),
       );
     }

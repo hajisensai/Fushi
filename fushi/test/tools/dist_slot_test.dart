@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 const String _slot = 'tool/dist_test/worker_slot.sh';
+final String _absSlot = File(_slot).absolute.path.replaceAll(r'\', '/');
 const String _shim = 'tool/dist_test/worker_shim.sh';
 const String _runA = '20261115-120000-aaaa';
 const String _runB = '20261115-120001-bbbb';
@@ -28,6 +29,17 @@ void main() {
   late String bash;
   late String checkout;
 
+  /// The installed worker scripts slot.sh ends leftovers with
+  /// (DIST_SCRIPTS): a worker_kill.sh that only notes each call in
+  /// [killedLog], so no test ends anything real.
+  late String scripts;
+  late String killedLog;
+  int kills() => File(killedLog).existsSync()
+      ? File(
+          killedLog,
+        ).readAsLinesSync().where((String l) => l.isNotEmpty).length
+      : 0;
+
   setUp(() {
     bash = _bash();
     home = Directory.systemTemp.createTempSync('dist_slot_');
@@ -39,12 +51,48 @@ void main() {
       checkout,
     ]);
     expect(init.exitCode, 0, reason: '${init.stderr}');
+    scripts = '${home.path.replaceAll(r'\', '/')}/scripts';
+    killedLog = '${home.path.replaceAll(r'\', '/')}/killed';
+    Directory(scripts).createSync();
+    File(
+      '$scripts/worker_kill.sh',
+    ).writeAsStringSync('echo "\$DIST_CHECKOUT" >> "$killedLog"\n');
   });
 
   tearDown(() => home.deleteSync(recursive: true));
 
+  Map<String, String> slotEnv([Map<String, String> more = const {}]) =>
+      <String, String>{'DIST_SCRIPTS': scripts, ...more};
+
   ProcessResult slot(String verb, String run, [String? wait]) =>
-      Process.runSync(bash, <String>[_slot, verb, checkout, run, ?wait]);
+      Process.runSync(bash, <String>[
+        _slot,
+        verb,
+        checkout,
+        run,
+        ?wait,
+      ], environment: slotEnv());
+
+  /// A take with modes (reclaim, handover).
+  ProcessResult take(
+    String run, [
+    List<String> modes = const <String>[],
+    Map<String, String> env = const <String, String>{},
+  ]) => Process.runSync(bash, <String>[
+    _slot,
+    'take',
+    checkout,
+    run,
+    '0',
+    ...modes,
+  ], environment: slotEnv(env));
+
+  /// Sets the lock's heartbeat [seconds] back.
+  void idle(int seconds) => Process.runSync(bash, <String>[
+    '-c',
+    'touch -d "@\$(( \$(date +%s) - $seconds ))" '
+        '"$checkout/.git/fushi-dist/lock"',
+  ]);
 
   Directory queue() => Directory('$checkout/.git/fushi-dist/queue');
   void age(String path) =>
@@ -106,64 +154,43 @@ void main() {
   // the lock, so the next batch ran next to what was left.
   test('reclaim: its own lock asked again ends the leftovers first; a plain '
       'refresh does not', () {
-    final Directory scripts = Directory('${home.path}/scripts')..createSync();
-    final String marker = '${home.path.replaceAll(r'\', '/')}/killed';
-    File(
-      '${scripts.path}/worker_kill.sh',
-    ).writeAsStringSync('echo "\$DIST_CHECKOUT" >> "$marker"\n');
-    ProcessResult take(String run, [String? mode]) => Process.runSync(
-      bash,
-      <String>[_slot, 'take', checkout, run, '0', ?mode],
-      environment: <String, String>{
-        'DIST_SCRIPTS': scripts.path.replaceAll(r'\', '/'),
-      },
-    );
-    int kills() => File(marker).existsSync()
-        ? File(
-            marker,
-          ).readAsLinesSync().where((String l) => l.isNotEmpty).length
-        : 0;
-
     expect(take(_runA).exitCode, 0);
     expect(kills(), 1, reason: 'a lock newly taken ends what is left');
     expect(take(_runA).exitCode, 0);
     expect(kills(), 1, reason: 'a refresh touches nothing');
-    final ProcessResult r = take(_runA, 'reclaim');
+    final ProcessResult r = take(_runA, <String>['reclaim']);
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect(owner(), _runA);
     expect(kills(), 2, reason: 'a reclaim of its own lock ends the leftovers');
     // Another run's lock is never reclaimed: busy, nothing ended.
-    final ProcessResult b = take(_runB, 'reclaim');
+    final ProcessResult b = take(_runB, <String>['reclaim']);
     expect(b.exitCode, 75);
     expect(kills(), 2);
-    expect(take(_runA, 'steal').exitCode, 2);
+    expect(take(_runA, <String>['steal']).exitCode, 2);
   });
 
-  // Review of #4869: a reclaim with no worker_kill.sh, or one that failed,
-  // still answered "locked", and the next batch ran next to what was left.
+  // Review of #4869: a take with no worker_kill.sh, or one that failed,
+  // still answered "locked", and the next batch ran next to what was left
+  // (a new lock with none to run was let through until #4869's follow-up).
   test('leftovers not ended: a reclaim is refused and keeps its lock, a new '
       'take is refused and lets it go', () {
-    final Directory scripts = Directory('${home.path}/scripts')..createSync();
-    ProcessResult take(String run, [String? mode]) => Process.runSync(
-      bash,
-      <String>[_slot, 'take', checkout, run, '0', ?mode],
-      environment: <String, String>{
-        'DIST_SCRIPTS': scripts.path.replaceAll(r'\', '/'),
-      },
-    );
-    expect(
-      take(_runA).exitCode,
-      0,
-      reason: 'no worker_kill.sh: nothing to end',
-    );
-    final ProcessResult none = take(_runA, 'reclaim');
+    final File kill = File('$scripts/worker_kill.sh');
+    kill.deleteSync();
+    final ProcessResult none = take(_runA);
     expect(none.exitCode, 2);
     expect('${none.stderr}', contains('no worker_kill.sh'));
+    expect(locked(), isFalse, reason: 'no run has a record of that lock');
+
+    kill.writeAsStringSync('exit 0\n');
+    expect(take(_runA).exitCode, 0);
+    kill.deleteSync();
+    final ProcessResult gone = take(_runA, <String>['reclaim']);
+    expect(gone.exitCode, 2);
+    expect('${gone.stderr}', contains('no worker_kill.sh'));
     expect(owner(), _runA, reason: 'its own lock: the next take reclaims');
 
-    final File kill = File('${scripts.path}/worker_kill.sh')
-      ..writeAsStringSync('exit 3\n');
-    final ProcessResult failed = take(_runA, 'reclaim');
+    kill.writeAsStringSync('exit 3\n');
+    final ProcessResult failed = take(_runA, <String>['reclaim']);
     expect(failed.exitCode, 2);
     expect('${failed.stderr}', contains('worker_kill.sh failed (exit 3)'));
     expect(owner(), _runA);
@@ -171,12 +198,77 @@ void main() {
     expect(slot('drop', _runA).exitCode, 0);
     final ProcessResult fresh = take(_runB);
     expect(fresh.exitCode, 2);
-    expect(locked(), isFalse, reason: 'no run has a record of that lock');
+    expect('${fresh.stderr}', contains('what is left there was not ended'));
+    expect(locked(), isFalse);
 
     kill.writeAsStringSync('exit 0\n');
     expect(take(_runB).exitCode, 0);
-    expect(take(_runB, 'reclaim').exitCode, 0);
+    expect(take(_runB, <String>['reclaim']).exitCode, 0);
     expect(owner(), _runB);
+  });
+
+  // BUG-5831: a lock kept between batches to stay warm turned another
+  // machine's scheduler away busy until its owner's 10-minute idle release
+  // (or 15 minutes without a heartbeat).
+  test(
+    'a lock taken with handover goes to another run once nobody worked '
+    'on it for HOLDER_GRACE seconds; never before, never without consent',
+    () {
+      const Map<String, String> grace = <String, String>{
+        'DIST_HOLDER_GRACE': '60',
+      };
+      expect(take(_runA, <String>['handover'], grace).exitCode, 0);
+      expect(
+        File('$checkout/.git/fushi-dist/lock/handover').existsSync(),
+        isTrue,
+      );
+      final ProcessResult early = take(_runB, const <String>[], grace);
+      expect(early.exitCode, 75, reason: 'worked on a moment ago');
+      expect('${early.stderr}', contains('in use by dist_test run $_runA'));
+
+      idle(90);
+      final int before = kills();
+      final ProcessResult b = take(_runB, <String>['handover'], grace);
+      expect(b.exitCode, 0, reason: '${b.stderr}');
+      expect(
+        '${b.stdout}',
+        contains('took the lock over from dist_test run $_runA'),
+      );
+      expect(owner(), _runB);
+      expect(kills(), before + 1, reason: 'whatever was left there is ended');
+
+      // Without consent the lock is the owner's until it is stale.
+      expect(slot('drop', _runB).exitCode, 0);
+      expect(take(_runA, const <String>[], grace).exitCode, 0);
+      idle(600);
+      expect(take(_runB, const <String>[], grace).exitCode, 75);
+      // A refresh without handover takes the consent back.
+      expect(take(_runA, <String>['handover'], grace).exitCode, 0);
+      expect(take(_runA, const <String>[], grace).exitCode, 0);
+      expect(
+        File('$checkout/.git/fushi-dist/lock/handover').existsSync(),
+        isFalse,
+      );
+      idle(600);
+      expect(take(_runB, const <String>[], grace).exitCode, 75);
+      expect(owner(), _runA);
+    },
+  );
+
+  test('a lock taken with handover is never taken from a step that is at '
+      'work (its holder alive), however long since the last heartbeat', () {
+    expect(take(_runA, <String>['handover']).exitCode, 0);
+    // The holder: this bash, alive while it asks for B's take.
+    final ProcessResult r = Process.runSync(bash, <String>[
+      '-c',
+      '. tool/dist_test/worker_proc.sh; '
+          'cd "$checkout" && wp_holder .git/fushi-dist run && '
+          'touch -d "@\$(( \$(date +%s) - 600 ))" .git/fushi-dist/lock && '
+          'bash "$_absSlot" take "$checkout" $_runB 0; echo "rc=\$?"',
+    ], environment: slotEnv());
+    expect('${r.stdout}', contains('rc=75'), reason: '${r.stderr}');
+    expect('${r.stderr}', contains('in use by dist_test run $_runA'));
+    expect(owner(), _runA);
   });
 
   test('another run is turned down busy at once, whatever wait it asks', () {
@@ -288,6 +380,7 @@ void main() {
 
     test('with slot.sh installed: lock held across asks, finish', () {
       File(_slot).copySync('${home.path}/slot.sh');
+      File('${home.path}/worker_kill.sh').writeAsStringSync('exit 0\n');
       final String hello = '${shim('hello').stdout}';
       expect(hello, contains('queue=yes'));
       expect(hello, contains('min_free_disk_gb=0'));
@@ -319,9 +412,38 @@ void main() {
       expect(locked(), isFalse);
     });
 
+    // BUG-5831: a step of a run whose lock went to another run between
+    // batches must not run on the other run's checkout.
+    test('handover: lock says so, and a step sent as a run is refused '
+        'unless that run holds the lock', () {
+      File(_slot).copySync('${home.path}/slot.sh');
+      File('${home.path}/worker_kill.sh').writeAsStringSync('exit 0\n');
+      expect('${shim('hello').stdout}', contains('handover=yes'));
+      final ProcessResult a = shim('lock 1 $_runA 0 handover');
+      expect(a.exitCode, 0, reason: '${a.stderr}');
+      expect(
+        File('$checkout/.git/fushi-dist/lock/handover').existsSync(),
+        isTrue,
+      );
+      final ProcessResult other = shim('as $_runB run 1 1');
+      expect(other.exitCode, 2);
+      expect(
+        '${other.stderr}',
+        contains('slot is not locked by $_runB (it is $_runA'),
+      );
+      // Its owner gets past the owner check (and on to what the step
+      // needs: no installed worker_run.sh here).
+      final ProcessResult own = shim('as $_runA run 1 1');
+      expect('${own.stderr}', isNot(contains('slot is not locked')));
+      expect(shim('as $_runA kill 1').exitCode, 2);
+      expect(shim('as nobody run 1 1').exitCode, 2);
+      expect(shim('lock 1 $_runA 0 steal').exitCode, 2);
+    });
+
     test('lock takes plain words only; yield is no verb any more', () {
       expect(shim('lock 1 $_runA soon').exitCode, 2);
       expect(shim('lock 1 $_runA 1 2').exitCode, 2);
+      expect(shim('lock 1 $_runA 1 handover x').exitCode, 2);
       final ProcessResult y = shim('yield 1 $_runA');
       expect(y.exitCode, 2);
       expect('${y.stderr}', contains('not allowed: yield'));

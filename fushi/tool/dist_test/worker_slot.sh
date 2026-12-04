@@ -5,21 +5,30 @@
 # callers. The schedulers of one machine share a checkout's lock under one
 # tenure (the machine's record, sched_remote_claims.dart): it is taken once
 # and kept across batches, jobs and schedulers until one of them lets it
-# go, so there is no queue and no handing over between batches here (the
-# ticket queue and `yield` of 2026-11-15 are gone). Another machine's
-# scheduler is another owner, turned away busy.
+# go, so there is no queue here (the ticket queue and `yield` of 2026-11-15
+# are gone). Another machine's scheduler is another owner: turned away busy
+# while the lock's owner works on the checkout, but given the lock once
+# nothing has worked on it for HOLDER_GRACE seconds -- when the owner
+# consented to that (`handover`, below).
 #
-#   take <checkout> <runId> [waitSeconds] [reclaim]
+#   take <checkout> <runId> [waitSeconds] [reclaim] [handover]
 #       Takes the checkout's lock at once, or exit 75 `busy: in use by
 #       dist_test run <id> (<who works on it>)`. Asked again by the run that
 #       has it: still its lock, and the heartbeat is refreshed -- and with
 #       `reclaim` (the scheduler no longer trusts what ran under it: a step
 #       stalled and only its local end was killed, a scheduler died using
 #       it), what still works on the checkout is ended first, as for a lock
-#       newly taken. A stale lock is taken over (below). [waitSeconds] is
-#       accepted and ignored (older coordinators and shims pass it). Before
-#       the lock is judged, worker scripts on the checkout that no ssh
-#       session is behind any more are ended (sweep_orphans).
+#       newly taken. Leftovers are ended with the installed worker_kill.sh;
+#       without one, or when it fails, the take is refused (exit 2) -- a
+#       reclaim keeping its lock, a new lock let go again. A stale lock is
+#       taken over (below). `handover`: the caller checks it still owns the
+#       lock at every step it sends (trusted: the owner check of each
+#       command; shim: `as <runId> <verb>`), so the lock may go to another
+#       run while nobody works on the checkout (lock/handover). Without it
+#       a refresh takes that consent back. [waitSeconds] is accepted and
+#       ignored (older coordinators and shims pass it). Before the lock is
+#       judged, worker scripts on the checkout that no ssh session is behind
+#       any more are ended (sweep_orphans).
 #   drop <checkout> <runId>
 #       The run is over here: its ref and its lock (if it has it) go.
 #   exes <capability>=<program>,... ...
@@ -27,6 +36,14 @@
 #       below, before any checkout is looked at).
 #
 # State, all under <checkout>/.git/fushi-dist/:
+#   lock/handover    present: the owner consented to hand the lock over
+#                    between steps (take ... handover). An owner that holds
+#                    a checkout between batches only to keep it warm holds
+#                    up no other machine for longer than HOLDER_GRACE
+#                    seconds of nobody working on it (BUG-5831, 2026-12-04:
+#                    another machine's scheduler waited out the owner's
+#                    10-minute idle release, then 15 minutes for a stale
+#                    lock, turned away busy all along).
 #   lock/owner       the run that has the checkout; the directory's mtime is
 #                    the heartbeat, given only by the script that works on
 #                    the checkout while it lives and makes progress
@@ -452,15 +469,33 @@ occupant() {
   fi
 }
 
+# Takes the lock over from $1 (its owner) for this run, saying so.
+take_over() {
+  local was=$1 why=$2
+  rm -rf "$state/lock" && mkdir "$state/lock" 2>/dev/null || return 1
+  echo "took the lock over from dist_test run ${was:-unknown}: $why"
+  return 0
+}
+
 try_lock() {
   mkdir "$state/lock" 2>/dev/null && return 0
   [ "$(owner)" = "$run" ] && return 0
+  local was idle
+  was=$(owner)
+  idle=$(( $(now) - $(mtime "$state/lock") ))
   if [ -n "$(find "$state/lock" -maxdepth 0 -mmin +$LOCK_STALE_MIN 2>/dev/null)" ]; then
-    rm -rf "$state/lock" && mkdir "$state/lock" 2>/dev/null && return 0
+    take_over "$was" "no heartbeat for ${LOCK_STALE_MIN} minutes" && return 0
   fi
   if holder && [ "$h_what" = prepare ] && [ -z "$h_alive" ] &&
-     [ $(( $(now) - $(mtime "$state/lock") )) -gt "$HOLDER_GRACE" ]; then
-    rm -rf "$state/lock" && mkdir "$state/lock" 2>/dev/null && return 0
+     [ "$idle" -gt "$HOLDER_GRACE" ]; then
+    take_over "$was" "its prepare died ${idle}s ago" && return 0
+  fi
+  # Consented to (lock/handover) and nobody works on it: no holder alive,
+  # no step for HOLDER_GRACE seconds (each step refreshes the heartbeat,
+  # so a batch between two of its steps is not taken from).
+  if [ -f "$state/lock/handover" ] && [ "$idle" -gt "$HOLDER_GRACE" ] &&
+     ! { holder && [ -n "$h_alive" ]; }; then
+    take_over "$was" "nobody worked on it for ${idle}s" && return 0
   fi
   return 1
 }
@@ -469,13 +504,10 @@ try_lock() {
 # (beside this file behind the shim; DIST_SCRIPTS, the scheduler's install,
 # on a trusted machine that gets this on stdin), never a snapshot's. Only
 # once the lock is the caller's: before that it may be another live run's.
-# Fails (status 1, why on stderr) when worker_kill.sh fails, or -- with
-# `required`, for a reclaim, whose whole point it is -- when there is none
-# to run (a take with no installed scripts, which no scheduler sends, ends
-# nothing).
+# Fails (status 1, why on stderr) when there is no worker_kill.sh to run
+# or it fails: a lock is never handed out over what may still run there.
 end_leftovers() {
   if [ ! -f "$SCRIPTS/worker_kill.sh" ]; then
-    [ "${1:-}" = required ] || return 0
     echo "no worker_kill.sh in $SCRIPTS to end what is left" >&2
     return 1
   fi
@@ -483,10 +515,26 @@ end_leftovers() {
     { echo "worker_kill.sh failed (exit $?)" >&2; return 1; }
 }
 
+# Records whether the owner consents to hand the lock over ($handover).
+consent() {
+  if [ -n "$handover" ]; then
+    : > "$state/lock/handover"
+  else
+    rm -f "$state/lock/handover"
+  fi
+}
+
 cmd_take() {
-  local wait=${1:-0} mode=${2:-}
+  local wait=${1:-0} mode reclaim= handover=
   case "$wait" in ''|*[!0-9]*) die "bad wait '$wait'" ;; esac
-  case "$mode" in ''|reclaim) ;; *) die "bad take mode '$mode'" ;; esac
+  shift
+  for mode in "$@"; do
+    case "$mode" in
+      reclaim) reclaim=1 ;;
+      handover) handover=1 ;;
+      *) die "bad take mode '$mode'" ;;
+    esac
+  done
   sweep_orphans
   if [ "$(owner)" = "$run" ] && [ -d "$state/lock" ]; then
     # Its own lock asked for again: a refresh (or a lost answer), or a
@@ -494,9 +542,10 @@ cmd_take() {
     touch -c "$state/lock"
     # Not ended: refused, the lock still its own, so the caller's next
     # take reclaims again (never "locked" over what still runs there).
-    if [ "$mode" = reclaim ] && ! end_leftovers required; then
+    if [ -n "$reclaim" ] && ! end_leftovers; then
       die "reclaim of $dir: what is left there was not ended"
     fi
+    consent
     echo "locked $dir"
     exit 0
   fi
@@ -519,6 +568,7 @@ cmd_take() {
       rm -rf "$state/lock"
       die "take of $dir: what is left there was not ended"
     fi
+    consent
     echo "locked $dir"
     exit 0
   fi
@@ -539,7 +589,7 @@ cmd_drop() {
 }
 
 case "$verb" in
-  take) cmd_take "${4:-0}" "${5:-}" ;;
+  take) cmd_take "${4:-0}" "${@:5}" ;;
   drop) cmd_drop ;;
-  *) die "usage: worker_slot.sh take|drop <checkout> <runId> [waitSeconds] [reclaim]" ;;
+  *) die "usage: worker_slot.sh take|drop <checkout> <runId> [waitSeconds] [reclaim] [handover]" ;;
 esac

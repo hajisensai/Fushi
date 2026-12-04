@@ -15,8 +15,8 @@
 // through the grant and slot files in the heavy directory; the remote
 // slots were not.
 //
-// Now the slot's state lives here, under <heavyDir>/remote-slots/, and
-// nowhere else:
+// Now the slot's state lives here, under <heavyDir>/<kSchedRemoteSlotsDir>/,
+// and nowhere else:
 //   <key>.{a,b}.json
 //               the record ([SchedRemoteSlotRecord], two copies:
 //               sched_machine_record.dart, so a crash mid-write never loses
@@ -46,12 +46,23 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'sched_launch.dart' show schedLockKey, schedProcessLocks, schedTryLock;
 import 'sched_machine_record.dart';
 
+/// The directory of the records under the heavy directory. Generation 30
+/// moved it from `remote-slots`: its schedulers take a lock with consent
+/// to hand it over between batches (worker_slot.sh `handover`) and send
+/// every shim step as `as <tenure> <verb>`, so a step never runs on a
+/// checkout another machine took over meanwhile. A generation-29 scheduler
+/// of this machine sharing the tenure would send plain steps, which a shim
+/// accepts on any owner's lock: the two generations keep separate records
+/// (and so separate tenures) and meet each other as busy until the older
+/// ones are gone. (BUG-5831, 2026-12-04.)
+const String kSchedRemoteSlotsDir = 'remote-slots-2';
+
 /// The machine's remote slot records, for one scheduler ([owner]).
 class SchedRemoteClaims {
   SchedRemoteClaims(this.dir, {required this.owner, Random? random})
     : token = _token(random ?? Random.secure());
 
-  /// <heavyDir>/remote-slots.
+  /// <heavyDir>/[kSchedRemoteSlotsDir].
   final Directory dir;
 
   /// Who this scheduler is, for the record (`scheduler pid 1234
@@ -103,6 +114,7 @@ class SchedRemoteSlotRecord {
     this.user,
     this.userToken,
     this.inUse = false,
+    this.handover = false,
   });
 
   /// The run id this machine's lock on the slot goes under (kept when the
@@ -140,6 +152,10 @@ class SchedRemoteSlotRecord {
   /// does is the OS lock's to say, never this flag's.
   final bool inUse;
 
+  /// The lock was taken with consent to hand it over between batches
+  /// (worker_slot.sh `handover`): a shim gets every step as `as <tenure>`.
+  final bool handover;
+
   static const SchedRemoteSlotRecord empty = SchedRemoteSlotRecord();
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -153,6 +169,7 @@ class SchedRemoteSlotRecord {
     'user': user,
     'userToken': userToken,
     'inUse': inUse,
+    'handover': handover,
   };
 
   /// [empty] for anything unreadable: a slot nobody knows anything about
@@ -176,6 +193,7 @@ class SchedRemoteSlotRecord {
       user: str('user'),
       userToken: str('userToken'),
       inUse: data['inUse'] == true,
+      handover: data['handover'] == true,
     );
   }
 }
