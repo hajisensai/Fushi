@@ -18,9 +18,12 @@
 ///   没引用的行置待删、核对磁盘（置 `missing` / 全部重新量 `bytes`，兜底 Fushi 之外的改动）、
 ///   扫「只放账本文件」的目录（[ManagedSweep]）把没登记的孤儿 / 残留墓碑交给回收器（取代
 ///   旧的 `gcOrphanCovers` / 附加图目录扫描）。
-/// - **测量**：账本字节由写入侧失效（属主行一写，库触发器清掉它引用的条目的字节，
-///   `managed_file_triggers.dart`），存储页打开时 [requestMeasure] 只补量待测的条目
-///   （BUG-5818 复审）。测量不占回收 / 排空的串行锁：结果按测量令牌写回
+/// - **测量**：账本字节由改动方失效，三条路：属主行一写，库触发器清掉它引用的条目的字节
+///   （`managed_file_triggers.dart`）；往受管目录里写 / 删的原语落盘结束时经
+///   [ManagedContentSink] 按落点失效（不靠调用方「先落盘、再写属主行」的顺序）；回收器删掉
+///   目录里的东西时在同一个事务里让罩着它的目录失效（[ManagedFileLedger.forgetReclaimed]）。
+///   存储页打开时 [requestMeasure] 只补量待测的条目（BUG-5818 复审）。量不出来（判类型之后
+///   被删、读不了）给 null、保留原值，不记成 0。测量不占回收 / 排空的串行锁：结果按测量令牌写回
 ///   （[ManagedMeasureTicket]），量的过程中内容又变了、条目被释放 / 改名，写回自动作废。
 ///   一批条目在同一个后台 isolate 里量（分块，停机时最多等一块）。
 ///
@@ -579,7 +582,9 @@ final class ManagedFileKeeper {
               unsized.add(ticket);
           }
         }
-        final List<int> bytes = await measureTreesBytes(<String>[
+        // null = 这次没量出来（判类型之后被删 / 挪走、树里有读不了的项）：原样交给
+        // recordMeasured，保留原值，不记成 0 字节。
+        final List<int?> bytes = await measureTreesBytes(<String>[
           for (final (ManagedMeasureTicket _, String path) in sized) path,
         ]);
         if (_stopped) return (wrote: wrote, missing: missing, stopped: true);

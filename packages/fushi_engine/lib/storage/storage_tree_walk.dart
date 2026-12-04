@@ -85,31 +85,49 @@ int walkStorageTreeSync(
   return walk(root, 0);
 }
 
-/// [path] 的整树字节数：目录按整棵树，文件按它自己，不存在按 0。
-int treeBytesSync(final String path) {
+/// [path] 的整树字节数：目录按整棵树，文件按它自己，不存在 / 量不出来按 0（占用展示的
+/// 口径：读不了的部分不计）。要分清「量不出来」和「真是 0 字节」的用 [exactTreeBytesSync]。
+int treeBytesSync(final String path) => _treeBytesSync(path, exact: false) ?? 0;
+
+/// [path] 的整树字节数，量不出来给 null：根路径不在（量的时候刚被删 / 挪走），或树里有
+/// 读不了的项（被并发删除、无权限，[walkStorageTreeSync] 的 `onUnreadable`）。受管文件账本
+/// 的测量用它：null 原样交给 `ManagedFileLedger.recordMeasured`（保留原值、下一轮再量），
+/// 不把「这次没量出来」记成 0 字节（BUG-5818 第三轮复审）。
+int? exactTreeBytesSync(final String path) => _treeBytesSync(path, exact: true);
+
+int? _treeBytesSync(final String path, {required bool exact}) {
   final Directory dir = Directory(path);
-  if (dir.existsSync()) return walkStorageTreeSync(dir);
+  if (dir.existsSync()) {
+    bool unreadable = false;
+    final int bytes = walkStorageTreeSync(
+      dir,
+      onUnreadable: () => unreadable = true,
+    );
+    return exact && unreadable ? null : bytes;
+  }
   final File file = File(path);
   try {
-    return file.existsSync() ? file.lengthSync() : 0;
+    if (file.existsSync()) return file.lengthSync();
   } on FileSystemException {
-    return 0;
+    return exact ? null : 0;
   }
+  return exact ? null : 0;
 }
 
 /// [path] 的整树字节数，在后台 isolate 里量（[treeBytesSync] 的异步入口）。
 Future<int> measureTreeBytes(final String path) =>
     runIsolateWithRoots(() => treeBytesSync(path), debugName: 'tree-bytes');
 
-/// 逐条量 [paths] 的整树字节数（[treeBytesSync] 的口径），结果与 [paths] 一一对应。
-List<int> treesBytesSync(final List<String> paths) => <int>[
-  for (final String path in paths) treeBytesSync(path),
+/// 逐条量 [paths] 的整树字节数（[exactTreeBytesSync] 的口径：量不出来的给 null），结果与
+/// [paths] 一一对应。
+List<int?> treesBytesSync(final List<String> paths) => <int?>[
+  for (final String path in paths) exactTreeBytesSync(path),
 ];
 
 /// [treesBytesSync] 的异步入口：一批路径在**同一个**后台 isolate 里量完（受管文件账本的
 /// 一轮测量，不是每条路径起一个 isolate）。
-Future<List<int>> measureTreesBytes(final List<String> paths) => paths.isEmpty
-    ? Future<List<int>>.value(const <int>[])
+Future<List<int?>> measureTreesBytes(final List<String> paths) => paths.isEmpty
+    ? Future<List<int?>>.value(const <int?>[])
     : runIsolateWithRoots(
         () => treesBytesSync(paths),
         debugName: 'trees-bytes',

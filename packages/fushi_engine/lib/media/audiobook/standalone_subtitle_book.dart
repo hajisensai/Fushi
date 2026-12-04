@@ -144,8 +144,13 @@ Future<SrtBook> importStandaloneSubtitleBook({
     final String persistedSrt = subtitlePath == null
         ? ''
         : adoptSubtitleFile
-        ? await AudiobookStorage.adoptFile(File(subtitlePath), persistDir)
+        ? await AudiobookStorage.adoptFile(
+            contentSink: ManagedLedgerContentSink(db),
+            File(subtitlePath),
+            persistDir,
+          )
         : await AudiobookStorage.persistFileWithProgress(
+            contentSink: ManagedLedgerContentSink(db),
             File(subtitlePath),
             persistDir,
             onProgress: (int copied, int total) => report(
@@ -158,6 +163,7 @@ Future<SrtBook> importStandaloneSubtitleBook({
     // 持久目录音频的唯一写入原语（同步成恰好这一组，幂等、不会先删掉自己的源）。
     final List<String> persistedAudioPaths =
         await AudiobookStorage.syncAudioFiles(
+          contentSink: ManagedLedgerContentSink(db),
           persistDir,
           audioPaths,
           copy: copyAudio,

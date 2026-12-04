@@ -39,6 +39,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 
 import '../storage/managed_area.dart';
+import '../storage/root_registry.dart';
 import '../storage/storage_root_id.dart';
 import '../storage/stored_path.dart';
 import '../storage/stored_path_shape.dart';
@@ -186,9 +187,11 @@ final class ManagedUsageEntry {
 /// 一条要核对 / 测量的在册条目（[ManagedFileLedger.checkoutForMeasure]）。
 ///
 /// [token] 是**测量令牌**：取条目时 `managed_files.last_verified_at` 的值（从没核对过的
-/// 先盖上本轮的取号时刻）。属主行写入时库触发器把字节连同 `last_verified_at` 一起清空
-/// （`managed_file_triggers.dart`「字节失效」），所以量完写回时令牌对不上 = 量的过程中
-/// 内容又变了，这次结果作废、条目留在待测里（[ManagedFileLedger.recordMeasured]）。
+/// 先盖上本轮的取号时刻）。内容一变，字节就连同 `last_verified_at` 一起清空：属主行写入时
+/// 由库触发器（`managed_file_triggers.dart`「字节失效」），写入原语落盘结束时经
+/// [ManagedContentSink]，回收器删掉目录里的东西时经 [ManagedFileLedger.forgetReclaimed] /
+/// [ManagedFileLedger.recordReclaimFailure]。所以量完写回时令牌对不上 = 量的过程中内容又
+/// 变了，这次结果作废、条目留在待测里（[ManagedFileLedger.recordMeasured]）。
 final class ManagedMeasureTicket {
   /// 见字段。
   const ManagedMeasureTicket({
@@ -946,8 +949,13 @@ final class ManagedFileLedger {
     updateKind: UpdateKind.update,
   );
 
-  /// 回收完成：删掉 [key] 的账本行（仍是待删、仍无引用才删）。
-  Future<void> forgetReclaimed(ManagedFileKey key) => _forgetPending(key);
+  /// 回收完成：删掉 [key] 的账本行（仍是待删、仍无引用才删），并在同一个事务里让罩着它的
+  /// 在册目录型条目的字节失效（[_invalidateBytes]）：回收器删的是目录里面的东西（交回的
+  /// 换下字幕副本、目录里的墓碑）时，目录的整树字节就变了，之后不会再有属主写入替它失效。
+  Future<void> forgetReclaimed(ManagedFileKey key) => _db.transaction(() async {
+    await _forgetPending(key);
+    await _invalidateBytes(key, self: false);
+  });
 
   Future<void> _forgetPending(ManagedFileKey key) => _db.customUpdate(
     'DELETE FROM managed_files WHERE root_id = ? AND rel_path = ? '
@@ -961,19 +969,73 @@ final class ManagedFileLedger {
     updateKind: UpdateKind.delete,
   );
 
-  /// 回收失败（被占用 / 权限）：保持待删，`attempts + 1`、记原因，不原地重试。
+  /// 回收失败（被占用 / 权限）：保持待删，`attempts + 1`、记原因，不原地重试。递归删可能
+  /// 删到一半才失败，罩着它的目录型条目的字节同样失效（见 [forgetReclaimed]）。
   Future<void> recordReclaimFailure(ManagedFileKey key, String error) =>
-      _db.customUpdate(
-        'UPDATE managed_files SET attempts = attempts + 1, last_error = ? '
-        'WHERE root_id = ? AND rel_path = ?',
-        variables: <Variable<Object>>[
-          Variable<String>(error),
-          Variable<String>(key.root.name),
-          Variable<String>(key.rel),
+      _db.transaction(() async {
+        await _db.customUpdate(
+          'UPDATE managed_files SET attempts = attempts + 1, last_error = ? '
+          'WHERE root_id = ? AND rel_path = ?',
+          variables: <Variable<Object>>[
+            Variable<String>(error),
+            Variable<String>(key.root.name),
+            Variable<String>(key.rel),
+          ],
+          updates: <TableInfo<Table, Object?>>{_db.managedFiles},
+          updateKind: UpdateKind.update,
+        );
+        await _invalidateBytes(key, self: false);
+      });
+
+  /// 受管区域里 [path] 的内容刚变过（写入原语落盘 / 删除收尾，经 [ManagedContentSink]）：
+  /// 让它自己、罩着它的在册目录型条目、它里面的在册条目的字节失效——字节与测量令牌一起
+  /// 清空，同属主行写入时的库触发器。量到一半的结果按令牌作废，存储页把它们算作待测、
+  /// 唤醒补量。不是 `fushi-root://` 的路径（不归账本）什么都不做。
+  Future<void> invalidateBytesAt(StoredPath path) async {
+    if (path is! RootedPath) return;
+    await _invalidateBytes(
+      ManagedFileKey(path.root, path.rel),
+      self: true,
+      descendants: true,
+    );
+  }
+
+  /// 清掉 [key] 的祖先目录型在册条目（[self] 时连同 [key] 自己，[descendants] 时连同它
+  /// 里面的在册条目）的字节与测量令牌。已经待测的不改；改了才通知存储页重读。
+  Future<void> _invalidateBytes(
+    ManagedFileKey key, {
+    required bool self,
+    bool descendants = false,
+  }) async {
+    final String rel = key.rel;
+    final List<String> ancestors = <String>[
+      for (int i = rel.indexOf('/'); i >= 0; i = rel.indexOf('/', i + 1))
+        rel.substring(0, i),
+    ];
+    final List<String> conditions = <String>[
+      if (ancestors.isNotEmpty)
+        '(is_dir = 1 AND rel_path IN (${_marks(ancestors.length)}))',
+      if (self) 'rel_path = ?',
+      if (descendants) 'substr(rel_path, 1, ?) = ?',
+    ];
+    if (conditions.isEmpty) return;
+    final int n = await _db.customUpdate(
+      'UPDATE managed_files SET bytes = NULL, last_verified_at = NULL '
+      "WHERE root_id = ? AND state != 'pending_delete' AND "
+      '(bytes IS NOT NULL OR last_verified_at IS NOT NULL) AND '
+      '(${conditions.join(' OR ')})',
+      variables: <Variable<Object>>[
+        Variable<String>(key.root.name),
+        for (final String ancestor in ancestors) Variable<String>(ancestor),
+        if (self) Variable<String>(rel),
+        if (descendants) ...<Variable<Object>>[
+          Variable<int>(rel.length + 1),
+          Variable<String>('$rel/'),
         ],
-        updates: <TableInfo<Table, Object?>>{_db.managedFiles},
-        updateKind: UpdateKind.update,
-      );
+      ],
+    );
+    if (n > 0) _notifyLedgerChanged();
+  }
 
   /// 待删文件在释放之后又被写过（同名覆盖、重新导入到同一目录）：盘上已不是被释放的那份
   /// 内容，这条待删作废——删掉账本行（仍是待删、仍无引用才删），**不删文件**。
@@ -1299,3 +1361,34 @@ Future<int> managedFilesPendingDeleteCount(FushiDatabase db) async =>
             )
             .getSingle())
         .read<int>('n');
+
+/// 受管区域里内容变动的上报口：往账本覆盖的目录里写 / 删东西的原语（有声书持久目录的
+/// `AudiobookStorage.syncAudioFiles` / `persistFileWithProgress` / `adoptFile`）落盘结束时
+/// （成功或撤回）按落点上报一次，账本让罩着它的条目字节失效
+/// （[ManagedFileLedger.invalidateBytesAt]）。
+///
+/// 起因（BUG-5818 第三轮复审）：账本字节原先只靠属主行写入的库触发器失效，前提是调用方
+/// 「先落盘、再写属主行」。换音频的被换下旧音频、换字幕的旧副本都是写库**之后**才删的，
+/// 撤回也不会再写属主行：这期间量出的整树字节按令牌照样写得回去，之后再没人让它失效。
+/// 失效改由写入原语自己按落点做，不依赖调用方的写入顺序；原语的签名要求这个口子（守卫
+/// `fushi/test/storage/managed_area_single_deleter_guard_test.dart`），回收器删目录里的
+/// 东西时由 [ManagedFileLedger.forgetReclaimed] / [ManagedFileLedger.recordReclaimFailure]
+/// 在同一个事务里失效。
+abstract interface class ManagedContentSink {
+  /// [path]（本机绝对路径）的内容刚变过。
+  Future<void> contentChanged(String path);
+}
+
+/// 宿主的 [ManagedContentSink]：按本 isolate 的根注册表把路径换成逻辑路径，交账本失效。
+final class ManagedLedgerContentSink implements ManagedContentSink {
+  /// [db] 是宿主当前这一代库。
+  const ManagedLedgerContentSink(this._db);
+
+  final FushiDatabase _db;
+
+  @override
+  Future<void> contentChanged(String path) => ManagedFileLedger(
+    _db,
+    rootRegistry.hostRoots.managedAreas,
+  ).invalidateBytesAt(rootRegistry.toStored(path));
+}

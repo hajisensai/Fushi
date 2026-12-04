@@ -1039,6 +1039,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     await AudiobookStorage.ensurePersistDir(job.bookKey);
     // 同步语义：持久目录里不在这组里的音频（这本书之前的有声书）一并清掉。
     final List<String> persistedAudio = await AudiobookStorage.syncAudioFiles(
+      contentSink: ManagedLedgerContentSink(db),
       persistDir,
       <String>[
         for (final TtsRenderChapter c in chapters)

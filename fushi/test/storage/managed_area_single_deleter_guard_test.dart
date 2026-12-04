@@ -57,7 +57,8 @@ void main() {
 
   test('旧的受管区域直接删除口全仓不再出现', () {
     final RegExp retired = RegExp(
-      r'\b(?:deletePersistDir|deleteBookAudioPersistDirs|persistDirContains)\b'
+      r'\b(?:deletePersistDir|deleteBookAudioPersistDirs|persistDirContains'
+      r'|deletePersistedSubtitleCopy)\b'
       r'|MangaStorage\.deleteBookDir\b',
     );
     final List<String> hits = <String>[
@@ -113,6 +114,43 @@ void main() {
           if (!(found[e.key]?.contains(r) ?? false)) '${e.key}  $r',
     ];
     expect(stale, isEmpty, reason: '白名单只许减：命中消失的条目删掉');
+  });
+
+  // BUG-5818 第三轮复审：账本里持久目录的整树字节只在内容变动之后失效。以前只靠属主行
+  // 写入的触发器，成立的前提是调用方「先落盘、再写属主行」，而换音频删旧音频、换字幕删旧
+  // 副本都排在写库之后。失效改由往持久目录里写 / 删的原语自己做：AudiobookStorage 里凡是
+  // 接一个目录去写的公开原语，签名都要带 ManagedContentSink（落盘结束时按落点上报）。
+  test('AudiobookStorage 往目录里写的公开原语都带 ManagedContentSink', () {
+    final Map<String, String> params = _staticParams(
+      codeOf(
+        File(
+          '../packages/fushi_audio/lib/src/audiobook/audiobook_storage.dart',
+        ),
+      ),
+    );
+    expect(
+      params.keys,
+      containsAll(<String>[
+        'adoptFile',
+        'persistFileWithProgress',
+        'syncAudioFiles',
+      ]),
+      reason: '扫描器自检：已知的写入原语要能认出来',
+    );
+    final List<String> missing = <String>[
+      for (final MapEntry<String, String> e in params.entries)
+        if (!e.key.startsWith('_') &&
+            RegExp(r'\bDirectory\b').hasMatch(e.value) &&
+            !e.value.contains('ManagedContentSink'))
+          e.key,
+    ];
+    expect(
+      missing,
+      isEmpty,
+      reason:
+          '往持久目录里写 / 删的原语要在落盘结束时经 ManagedContentSink 上报，'
+          '账本字节失效不能依赖调用方的写库顺序',
+    );
   });
 
   test('扫描器自检：按落点认，接收者怎么写都算；会话临时目录与不派生区域路径的文件不报', () {
@@ -236,6 +274,23 @@ String _key(String posix) {
   if (pkg >= 0) return posix.substring(pkg + 'packages/'.length);
   final int lib = posix.indexOf('lib/');
   return 'fushi/${posix.substring(lib)}';
+}
+
+/// [code]（注释已遮掉）里的 `static` 方法名 → 它的形参表原文。
+Map<String, String> _staticParams(String code) {
+  final Map<String, String> out = <String, String>{};
+  final RegExp head = RegExp(r'static\s+(?:Future<.*?>|[\w<>?]+)\s+(\w+)\s*\(');
+  for (final RegExpMatch m in head.allMatches(code)) {
+    int depth = 1;
+    int i = m.end;
+    while (i < code.length && depth > 0) {
+      if (code[i] == '(') depth++;
+      if (code[i] == ')') depth--;
+      i++;
+    }
+    out[m.group(1)!] = code.substring(m.end, i - 1);
+  }
+  return out;
 }
 
 /// 认受管区域落点的记号：账本区域目录名的字面量（从宿主登记表派生，新账本区域自动覆盖），

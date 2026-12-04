@@ -70,6 +70,7 @@ void main() {
 
     await expectLater(
       AudiobookStorage.syncAudioFiles(
+        contentSink: ManagedLedgerContentSink(repo.database),
         persistDir,
         <String>[newSource.path],
         commit: (List<String> landed) => commitAudiobookImportRow(

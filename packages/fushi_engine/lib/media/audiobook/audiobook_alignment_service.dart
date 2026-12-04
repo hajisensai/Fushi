@@ -16,6 +16,8 @@ import 'package:fushi_engine/media/audiobook/subtitle_rematch_policy.dart';
 import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
 import 'package:fushi_engine/media/video/subtitle/srt_writer.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart'
+    show discardIntoManagedReclaim;
 import 'package:meta/meta.dart';
 
 /// 非 UI 进度回调（替代对话框的 reportProgress）。[fraction] 0..1，[message]
@@ -618,6 +620,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   final String previousSrt = existing?.alignmentPath ?? '';
   final Directory persistDir = await AudiobookStorage.ensurePersistDir(bookKey);
   final String persistedSrt = await AudiobookStorage.persistFileWithProgress(
+    contentSink: ManagedLedgerContentSink(db),
     File(subtitlePath),
     persistDir,
     onProgress: (int copied, int total) {
@@ -631,6 +634,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   final List<String> persistedAudioPaths;
   try {
     persistedAudioPaths = await AudiobookStorage.syncAudioFiles(
+      contentSink: ManagedLedgerContentSink(db),
       persistDir,
       audioPaths,
       copy: copyAudio,
@@ -689,7 +693,8 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
     // 没提交成：这次新落的字幕副本没有行指着它，收走（源文件本来就在持久目录里
     // 时 `persistFileWithProgress` 返回的就是它自己，不是副本，不能删）。
     if (!p.equals(persistedSrt, subtitlePath)) {
-      await deletePersistedSubtitleCopy(
+      await discardPersistedSubtitleCopy(
+        db: db,
         persistDir: persistDir,
         oldPath: persistedSrt,
         keepPath: previousSrt,
@@ -700,7 +705,8 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   // 换了字幕：旧的持久副本已没有行指着它，删掉。不删的话 `persistFileWithProgress`
   // 撞同名退让成 `<stem> _1.<ext>`，每换一次持久目录里就多一份。排在写库之后：
   // 新副本落库前旧的仍是库里唯一指着的那份。只删持久目录里的（引用的原件不碰）。
-  await deletePersistedSubtitleCopy(
+  await discardPersistedSubtitleCopy(
+    db: db,
     persistDir: persistDir,
     oldPath: previousSrt,
     keepPath: persistedSrt,
@@ -716,10 +722,17 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   );
 }
 
-/// 删掉持久目录 [persistDir] 里被换下的字幕副本 [oldPath]（与 [keepPath] 相同、为空、
-/// 或不在持久目录内时什么都不做——引用导入下字幕路径可能是用户原件，绝不能删）。
-/// 删不掉只记日志：留一个孤儿文件不该让已经落库的换字幕失败。
-Future<void> deletePersistedSubtitleCopy({
+/// 把持久目录 [persistDir] 里被换下的字幕副本 [oldPath] 交给回收器删（与 [keepPath]
+/// 相同、为空、或不在持久目录内时什么都不做——引用导入下字幕路径可能是用户原件，绝不能
+/// 删）。交出去失败只记日志：留一个孤儿文件不该让已经落库的换字幕失败。
+///
+/// 不自己删（BUG-5818 第三轮复审）：持久目录是账本里的目录型受管文件，它的整树字节只在
+/// 内容变动之后失效；旧副本在写库**之后**才删，写库时的触发器管不到它。回收器删完在同一个
+/// 事务里让罩着它的目录失效（`ManagedFileLedger.forgetReclaimed`），受管区域也只有它
+/// 一个删除者（BUG-5825）。宿主没把有声书持久目录登记成受管区域（[discardIntoManagedReclaim]
+/// 返回 false）时它不归账本，就地删。
+Future<void> discardPersistedSubtitleCopy({
+  required FushiDatabase db,
   required Directory persistDir,
   required String oldPath,
   required String keepPath,
@@ -730,9 +743,11 @@ Future<void> deletePersistedSubtitleCopy({
       return;
     }
     final File old = File(oldPath);
-    if (old.existsSync()) await old.delete();
+    if (!old.existsSync()) return;
+    if (await discardIntoManagedReclaim(db, oldPath, isDir: false)) return;
+    await old.delete();
   } catch (e, stack) {
-    engineLog.log('AudiobookAlignmentService.deleteOldSubtitle', e, stack);
+    engineLog.log('AudiobookAlignmentService.discardOldSubtitle', e, stack);
   }
 }
 
@@ -786,6 +801,7 @@ Future<List<String>> replaceAudiobookAudio({
   final Directory persistDir = await AudiobookStorage.ensurePersistDir(bookKey);
   // 写库是同步原语的 commit：两行一次提交，抛错则磁盘原样撤回（BUG-4810）。
   return AudiobookStorage.syncAudioFiles(
+    contentSink: ManagedLedgerContentSink(db),
     persistDir,
     audioPaths,
     copy: copyAudio,

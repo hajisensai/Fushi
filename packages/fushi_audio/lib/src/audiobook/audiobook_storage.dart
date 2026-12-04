@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart'
     show
+        ManagedContentSink,
         WriteResidueKind,
         audiobookPersistDirName,
         deleteWriteResidue,
@@ -242,22 +243,68 @@ abstract final class AudiobookStorage {
   /// 的分支：暂存目录与持久目录同在 documents 根下，rename 失败（文件被占用等）
   /// 照常抛，由调用方的导入回滚收尾（`importStandaloneSubtitleBook` 会撤掉已落的
   /// 正文 EPUB 与持久目录）。
-  static Future<String> adoptFile(File src, Directory persistDir) async {
+  ///
+  /// [contentSink]：落盘结束时（成功或失败）上报 [persistDir] 变过（见
+  /// [ManagedContentSink]），账本里这个目录的字节随之失效，不依赖调用方随后写不写属主行。
+  static Future<String> adoptFile(
+    File src,
+    Directory persistDir, {
+    required ManagedContentSink contentSink,
+  }) async {
     if (p.isWithin(p.canonicalize(persistDir.path), p.canonicalize(src.path))) {
       return src.path;
     }
-    final String dest = _freeDestIn(persistDir, p.basename(src.path));
-    return (await src.rename(dest)).path;
+    return _changing(contentSink, persistDir.path, () async {
+      final String dest = _freeDestIn(persistDir, p.basename(src.path));
+      return (await src.rename(dest)).path;
+    });
   }
 
+  /// 把 [src] 复制（AIFF 转码成 FLAC）进 [persistDir]，返回落点；[src] 已在目录里时原样
+  /// 返回。[contentSink] 同 [adoptFile]。
   static Future<String> persistFileWithProgress(
     File src,
     Directory persistDir, {
+    required ManagedContentSink contentSink,
     void Function(int copied, int total)? onProgress,
   }) async {
     if (p.isWithin(p.canonicalize(persistDir.path), p.canonicalize(src.path))) {
       return src.path;
     }
+    return _changing(
+      contentSink,
+      persistDir.path,
+      () => _copyInto(src, persistDir, onProgress),
+    );
+  }
+
+  /// 跑一次往受管目录里写 / 删的落盘 [body]，结束时（成功或失败）向 [sink] 上报 [path]
+  /// 变过。失败时上报再出错只记日志，抛给调用方的仍是 [body] 的错误。
+  static Future<T> _changing<T>(
+    ManagedContentSink sink,
+    String path,
+    Future<T> Function() body,
+  ) async {
+    final T result;
+    try {
+      result = await body();
+    } catch (_) {
+      try {
+        await sink.contentChanged(path);
+      } catch (e) {
+        fushiDebugPrint('[fushi-import] ledger invalidate $path failed: $e');
+      }
+      rethrow;
+    }
+    await sink.contentChanged(path);
+    return result;
+  }
+
+  static Future<String> _copyInto(
+    File src,
+    Directory persistDir,
+    void Function(int copied, int total)? onProgress,
+  ) async {
     final bool transcode = flacTranscodedExtensions.contains(
       p.extension(src.path).toLowerCase(),
     );
@@ -477,13 +524,38 @@ abstract final class AudiobookStorage {
   /// [copy] 为 false 时是引用导入（仅桌面）：不拷贝，直接返回原始绝对路径，持久
   /// 目录里的旧副本照样走 2 / 4 / 5（写库之后才删）。
   /// [onProgress] 报的是**整批**字节进度；[onFile] 在每个文件开始复制时报 basename。
+  ///
+  /// [contentSink]：整个同步结束时（成功、撤回、开头的收拾之后失败都算）上报一次
+  /// [persistDir] 变过（[ManagedContentSink]）。第 5 步删旧音频排在写库之后、撤回也不会
+  /// 再写库，账本里这个目录的字节不能指望属主行写入的触发器来失效（BUG-5818 第三轮复审）。
   static Future<List<String>> syncAudioFiles(
     Directory persistDir,
     List<String> sources, {
+    required ManagedContentSink contentSink,
     bool copy = true,
     void Function(int copiedBytes, int totalBytes)? onProgress,
     void Function(String name)? onFile,
     Future<void> Function(List<String> persisted)? commit,
+  }) => _changing(
+    contentSink,
+    persistDir.path,
+    () => _syncAudioFiles(
+      persistDir,
+      sources,
+      copy: copy,
+      onProgress: onProgress,
+      onFile: onFile,
+      commit: commit,
+    ),
+  );
+
+  static Future<List<String>> _syncAudioFiles(
+    Directory persistDir,
+    List<String> sources, {
+    required bool copy,
+    required void Function(int copiedBytes, int totalBytes)? onProgress,
+    required void Function(String name)? onFile,
+    required Future<void> Function(List<String> persisted)? commit,
   }) async {
     final Directory incoming = Directory(
       p.join(persistDir.path, incomingDirName),
@@ -528,10 +600,11 @@ abstract final class AudiobookStorage {
             await incoming.create(recursive: true);
             final File src = File(path);
             final int base = copiedBytes;
-            staged[i] = await persistFileWithProgress(
+            // 整个同步结束时统一上报（见 [syncAudioFiles]），这里不逐个上报。
+            staged[i] = await _copyInto(
               src,
               incoming,
-              onProgress: (int copied, int total) =>
+              (int copied, int total) =>
                   onProgress?.call(base + copied, totalBytes),
             );
             copiedBytes += await src.length();
