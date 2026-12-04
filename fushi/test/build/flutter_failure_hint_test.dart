@@ -80,7 +80,7 @@ void main() {
       output:
           'Waiting for another flutter command to release the startup lock...',
     );
-    expect(text, contains('启动锁'));
+    expect(text, contains('启动锁被占'));
     expect(text, contains('lockfile'));
     expect(text, isNot(contains('代理')));
   });
@@ -94,7 +94,9 @@ void main() {
       'Deleting lockfile failed: access denied',
     ]) {
       final String text = hint(sdk: sdk.path, output: output);
-      expect(text, isNot(contains('启动锁')), reason: output);
+      // 判的是「归没归到启动锁」这个结论（启动锁一支的开头「启动锁被占」）；兜底文案自己
+      // 会说「输出里没有启动锁」，只查「启动锁」三个字会把否定句当成误判。
+      expect(text, isNot(contains('启动锁被占')), reason: output);
       expect(text, contains('原因见上方 flutter 输出'), reason: output);
     }
   });
