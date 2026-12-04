@@ -499,7 +499,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     appModel.currentLookupLanguage = resolved;
     if (resolved == _contentLanguage) return;
     _contentLanguage = resolved;
-    _invalidateStyleCache();
+    _chapterContent.invalidateStyle();
   }
 
   /// 把 reader 主题样式 + reader 弹窗查词装进 session（attach 期悬浮窗用 reader 主题）。
@@ -609,7 +609,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
   /// 某章的坐标映射表。调用方保证 [section] 在范围内。
   ///
-  /// 已下发给 WebView 的章直接取 [_sanitizedHtmlCache] 里随 HTML 一起建的那份（与运行时
+  /// 已下发给 WebView 的章直接取 [_chapterContent] 里随 HTML 一起建的那份（与运行时
   /// DOM 同源）；还没下发的章（有声书跨章、开书前按 cue 定起点）经
   /// [ReaderResourceSanitizer.chapterTextMap] 走同一条清洗链建，按章 LRU 缓存 3 章——当前章
   /// 与相邻章就够，长有声书一路播下去不该攒下整本书的逐字表。
@@ -617,7 +617,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final EpubResolvedPath? filePath = _chapterFilePath(section);
     final SanitizedChapterHtml? served = filePath == null
         ? null
-        : _sanitizedHtmlCache[filePath];
+        : _chapterContent.servedHtml(filePath);
     if (served != null) return served.textMap;
     final String html = _book!.chapters[section].html;
     final ({String html, ChapterTextMap? map})? cached = _chapterTextMaps

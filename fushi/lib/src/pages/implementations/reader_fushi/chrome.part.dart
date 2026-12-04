@@ -3348,8 +3348,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   Future<void> _reloadWithCurrentSettings() async {
     if (_controller == null) return;
-    _sanitizedCssCache.clear();
-    _invalidateStyleCache();
+    _chapterContent.invalidateAll();
     // TODO-1128: structural layout changes routed through onLayoutReloadLive
     // (spread mode/direction, merge-image toggle) may change the virtual-page
     // map, so rebuild it from the current settings before reloading. Cheap and
@@ -4147,7 +4146,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   void _onAppThemeMaybeChanged() {
     if (!mounted || _settings == null) return;
     if (_readerThemeSignature() == _cssThemeSignature) return;
-    _invalidateStyleCache();
+    _chapterContent.invalidateStyle();
     unawaited(_onThemeChanged());
     unawaited(_applyStylesLive());
   }

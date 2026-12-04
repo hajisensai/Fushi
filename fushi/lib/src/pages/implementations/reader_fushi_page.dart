@@ -167,11 +167,11 @@ import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_controller_word_step_scripts.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_chapter_content_cache.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_study_clock_controller.dart';
 import 'package:fushi_compute/fushi_compute.dart'
     show ChapterTextMap, MatchableOffset, StudyOffset, StudySpan;
 import 'package:fushi/src/reader/reader_audio_cue_offset_index.dart';
-import 'package:fushi/src/reader/reader_chapter_path_index.dart';
 import 'package:fushi/src/reader/reader_chapter_perf_trace.dart';
 import 'package:fushi/src/reader/reader_chapter_install.dart';
 import 'package:fushi/src/reader/reading_position_driver.dart';
@@ -2097,31 +2097,13 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   set _chapterCumulativeChars(List<int> v) =>
       _progress.chapterCumulativeChars = v;
 
-  /// 书自带 CSS 的净化结果缓存（拦截器热路径，键 = 文件绝对路径）。与
-  /// [_sanitizedHtmlCache] 对称封顶：HTML 侧早有 LRU 上限，这侧此前无上限，
-  /// 超多 CSS 的书翻遍全书后按路径无限累积。CSS 不随主题/字号变
-  /// （_reloadWithCurrentSettings 整体清），逐出后重算无正确性影响。
-  static const int _kSanitizedCssCacheLimit = 24;
-  final Map<EpubResolvedPath, Uint8List> _sanitizedCssCache =
-      <EpubResolvedPath, Uint8List>{};
-
-  // BUG-270 (TODO-296 B): cross-chapter LRU cache of fully sanitized + style-
-  // injected chapter HTML, keyed by absolute file path. The styleTag is baked
-  // into each cached entry, so the cache MUST be dropped on every style
-  // invalidation (see _invalidateStyleCache). Forward/back paging and prefetch
-  // both hit this cache, turning a repeat chapter visit into an in-memory map
-  // lookup instead of disk read + utf8 decode + sanitize + regex inject.
-  static const int _kChapterHtmlCacheLimit = 6;
-  final LinkedHashMap<EpubResolvedPath, SanitizedChapterHtml>
-  _sanitizedHtmlCache = LinkedHashMap<EpubResolvedPath, SanitizedChapterHtml>();
-
-  /// 章节文档路径 → 章号反查表（novel-17e），由 `_chapterIndexForFilePath` 按需建、
-  /// 书的章节表或解包目录变了自动重建。
-  ReaderChapterPathIndex? _chapterPathIndex;
+  /// 下发给正文 WebView 的章节内容缓存子域（G6）：章节 HTML LRU、书自带 CSS 净化
+  /// 缓存、正文 `<style>` 标签与样式代际、章节路径反查表、在飞预取去重。
+  final ReaderChapterContentCache _chapterContent = ReaderChapterContentCache();
 
   /// TODO-perf（跨章·图片）预热配额（PR#469 审查）：`_prefetchAdjacentChapterImages`
   /// 把整解码后的位图塞进 WebView 图片缓存，整页插图书（1600×2400 PNG × N）在移动端
-  /// 是实打实的内存压力。对齐 [_kChapterHtmlCacheLimit] 那侧的上限思路，这里按张数 +
+  /// 是实打实的内存压力。对齐 [ReaderChapterContentCache.htmlLimit] 那侧的上限思路，这里按张数 +
   /// 磁盘字节双封顶；预热是尽力而为，超配额停下只是少省一点，不影响正确性。
   static const int _kImagePrefetchMaxCount = 4;
   static const int _kImagePrefetchMaxBytes = 8 * 1024 * 1024;
@@ -2131,10 +2113,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 按目标章与当前章的相对位置更新；同章重恢复（换字号/重排版）不改方向。
   int _chapterAdvanceDirection = 1;
 
-  // BUG-270: in-flight prefetch dedup — the file path currently being warmed in
-  // the background, so a navigation that lands on it does not race a second read.
-  EpubResolvedPath? _prefetchingHtmlPath;
-
   /// 本书的内容语言（BCP-47）。来自 EpubBooks.language：导入时由 OPF 的
   /// dc:language 回填，或用户在书籍设置里手动指定。null = 未知，正文字体退回
   /// 浏览器默认（不猜，见 content_font_chain.dart）。
@@ -2143,13 +2121,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 本书自带的正文语言（EPUB `dc:language` / SRT 书卡上手动指定），全局默认内容语言
   /// 改变时用它重新解析 [_contentLanguage]（BUG-2471：改默认语言实时生效）。
   String? _explicitContentLanguage;
-
-  String? _cachedStyleTag;
-
-  /// 样式代际：[_invalidateStyleCache] 每次自增。真异步预取（读盘/净化期间样式
-  /// 可能变更）据此丢弃过期结果——styleTag 烤进缓存条目，旧代际结果入缓存=脏数据
-  /// （用户刚换的字号/主题被预取章悄悄换回旧样式）。
-  int _styleEpoch = 0;
 
   /// 进程退出 flush 回调引用（TODO-086/BUG-191）：initState 登记到
   /// [ExitFlushRegistry]，dispose 注销。退出路径统一 await，保证未到 debounce
@@ -4149,7 +4120,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     if (motionEnabled != _readerMotionEnabled) {
       _readerMotionEnabled = motionEnabled;
       if (_settings != null) {
-        _invalidateStyleCache();
+        _chapterContent.invalidateStyle();
         unawaited(_applyStylesLive());
       }
     }
@@ -4656,10 +4627,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     );
   }
 
-  String _buildStyleTag() {
-    return _cachedStyleTag ??= _computeStyleTag();
-  }
-
   /// _computeStyleTag / _currentStyleJson 共享的正文 CSS 生成（此前两处以相同参数各调
   /// 一次 [ReaderContentStyles.css]，任一参数改动要双处同步，否则 <style> 标签与
   /// beginStyleReanchor 下发的 CSS 漂移）。两个包装分别包 <style> 标签 / jsonEncode。
@@ -4723,14 +4690,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     return '<style id="fushi-reader-style">\n${_currentReaderCss()}\n</style>';
   }
 
-  void _invalidateStyleCache() {
-    _cachedStyleTag = null;
-    _styleEpoch++;
-    // BUG-270: cached chapter HTML bakes in the styleTag, so any style change
-    // must drop it — the next served chapter then rebuilds with the fresh tag.
-    _sanitizedHtmlCache.clear();
-  }
-
   /// TODO-756b：把“鼠标悬停即自动查词”开关（[ReaderFushiSource.hoverAutoLookup]）
   /// live 下发给 WebView 的全局 `window.__hoverAutoLookup`。setup 脚本注入初值，此处
   /// 在配置变化时改同一全局，无需整章重注入。半销毁 WebView 抛 PlatformException 时
@@ -4772,7 +4731,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   Future<void> _applyStylesLive() async {
     if (_controller == null || _settings == null) return;
-    _invalidateStyleCache();
+    _chapterContent.invalidateStyle();
     // _settings 即 ReaderFushiSource.readerSettings 本体，setReaderPref* 已在触发本
     // 回调前写穿同一对象，无需再 _syncSettingsFromHive 自拷贝（旧 TTU 死桥）。
     if (!mounted || _controller == null) return;
@@ -4792,7 +4751,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     if (contentLanguage != _contentLanguage) {
       _contentLanguage = contentLanguage;
       appModel.currentLookupLanguage = contentLanguage;
-      _invalidateStyleCache();
+      _chapterContent.invalidateStyle();
     }
     // BUG-2471：先把引擎里已物化的 per-nav 值热更新（边距像素变量、滑动阈值、滚轮静默
     // 窗、扫描非日文），再换 CSS——否则新样式表里 `var(--reader-margin-*, Xvh)` 的回退值
@@ -5002,7 +4961,7 @@ $liveConfigJs
   AudioCue? _lookupRestartCue;
 
   /// 还没下发过的章节的坐标映射表（按章 LRU，见 [_chapterTextMapFor]）。已下发的章直接用
-  /// [_sanitizedHtmlCache] 里随 HTML 一起建的那份。
+  /// [_chapterContent] 里随 HTML 一起建的那份。
   final LinkedHashMap<int, ({String html, ChapterTextMap? map})>
   _chapterTextMaps = LinkedHashMap<int, ({String html, ChapterTextMap? map})>();
   ({int offset, int length, String text})? _cachedSelectionRange;
