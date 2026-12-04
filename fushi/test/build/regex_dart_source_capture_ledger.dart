@@ -213,10 +213,15 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/tools/epub_chapter_parse_entry_guard_test.dart': 1,
   'test/tools/ffmpeg_unified_mobile_guard_test.dart': 1,
   'test/tools/file_picker_discipline_guard_test.dart': 2,
+  // develop 新代码（#4830 合 develop 时带进）：读 ci/patches 下的 .patch 取 `+++ b/` 路径，
+  // 扩展名只在 where 过滤里，判据看不出不是 Dart
+  'test/tools/flutter_sdk_launcher_git_env_test.dart': 1,
+  'test/tools/flutter_sdk_patch_apply_test.dart': 1,
   'test/tools/fushi_rename_guard_test.dart': 2,
   // develop 新代码（#4830 合 develop 时带进）：多语言 git 入口扫描器扫 `git ls-files` 的全部
-  // 受跟踪文件（含 .dart），判据追到了 .dart 路径；develop 的旧判据追不进 ls-files 输出
-  'test/tools/git_entry_env_test.dart': 23,
+  // 受跟踪文件（含 .dart），判据追到了 .dart 路径（40 处已证明、1 处判不了）；develop 的旧
+  // 判据追不进 ls-files 输出。#4848 按语言分流后值捕获清零，非值捕获按合并后实测
+  'test/tools/git_entry_env_test.dart': 41,
   'test/tools/local_media_cover_perf_guard_test.dart': 1,
   'test/tools/media_kind_persistence_guard_test.dart': 2,
   'test/tools/pre_push_ci_gate_parity_guard_test.dart': 2,
