@@ -776,11 +776,11 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // 滚动回传（不经滚动采样 `_runScrollSample`），听一小时只计到空闲门 10 分钟；
     // 非歌词模式的跟随也顺带经过（无害，与滚动回传的 touch 幂等）。暂停态的被动
     // 高亮（重开 / 手动跳句）不算播放，不喂。
-    if (controller.isPlaying) _studyClock?.touch();
+    if (controller.isPlaying) _studyClock.touch();
     // BUG-2558：播放态翻转（媒体中心暂停键 / 耳机键 / 播完 / 拔耳机）要立刻把时钟运行
     // 态对齐回判据——后台听书时它是唯一能豁免生命周期停表的输入，而暂停之后没有新的
     // cue 会再来叫醒这里。
-    _noteAudiobookPlayingForStudyClock(controller.isPlaying);
+    _studyClock.noteAudiobookPlaying(controller.isPlaying);
 
     // 这一次通知要不要把当前句滚进视口：状态机随通知给出唯一答案。显式跳句落定的
     // 那一次（反馈 yk2XDOGh-H，暂停中也 reveal）与强制对齐只随它发出的那一次通知生效，
@@ -2317,7 +2317,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final AudiobookRepository repo = AudiobookRepository(appModel.database);
 
     // BUG-2208：导入对话框压着正文期间停表。
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => showAppDialog<void>(
         context: context,
         builder: (ctx) => AudiobookImportDialog(
@@ -2349,7 +2349,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final SrtBook? book = await repo.findByUid(_srtBookUid!);
     if (book == null || !mounted) return;
 
-    final SrtBookReimportOutcome? outcome = await _withStudyClockPaused(
+    final SrtBookReimportOutcome? outcome = await _studyClock.whilePaused(
       () => showAppDialog<SrtBookReimportOutcome>(
         context: context,
         builder: (_) => SrtBookReimportDialog(

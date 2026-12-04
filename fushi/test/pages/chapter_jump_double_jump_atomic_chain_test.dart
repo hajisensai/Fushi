@@ -278,7 +278,7 @@ void main() {
 
     final String charJump = slice(
       'Future<void> _jumpToGlobalCharOffset(',
-      'Future<void> _flushReadingStats()',
+      'final class _ReaderPositionHost',
     );
     expect(
       charJump,

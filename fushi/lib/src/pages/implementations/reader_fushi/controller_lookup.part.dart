@@ -67,9 +67,7 @@ class _ReaderControllerLookupTarget extends ControllerLookupTarget {
       return false;
     }
     if (s._lyricsMode && !s._lyricsPageReady) return false;
-    if (s._sideSheetOpen ||
-        s._appearanceSheetOpen ||
-        s._studyClockModalDepth > 0) {
+    if (s._sideSheetOpen || s._appearanceSheetOpen || s._studyClock.modalHeld) {
       return false;
     }
     final ModalRoute<Object?>? route = ModalRoute.of(s.context);

@@ -1286,7 +1286,7 @@ void main() {
         final String build = _slice(
           src,
           '  Widget _buildStatusFooter() {',
-          '  StudySessionTotals _readingSessionTotals()',
+          '  // ── Top Progress Bar',
         );
         expect(build.contains('RepaintBoundary('), isTrue);
         expect(build.contains('ReaderStatusFooter('), isTrue);
@@ -1332,16 +1332,12 @@ void main() {
     );
 
     test('session totals are read from StudyClock, no page-side copy', () {
-      final String totals = _slice(
-        src,
-        '  StudySessionTotals _readingSessionTotals() =>',
-        '  // ── Top Progress Bar',
-      );
       expect(
-        totals.contains('_studyClock?.sessionTotals()'),
+        src.contains('sessionTotals: _studyClock.sessionTotals,'),
         isTrue,
         reason: 'v92 纪律：账只在 StudyClock 一本，页面只读',
       );
+      expect(src.contains('_readingSessionTotals'), isFalse);
     });
 
     test('settings: obsolete top-progress placement controls removed', () {
