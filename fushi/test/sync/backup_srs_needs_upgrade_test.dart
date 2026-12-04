@@ -49,7 +49,7 @@ void main() {
         ('migrating', const SrsStoreMigrating('x')),
       ]) {
     test('复习库打不开（$name）：预览把复习记成需先升级，其余照常', () async {
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
+      final FushiDatabase db = FushiDatabase(dir.path);
       addTearDown(db.close);
       await db.upsertGalgame(
         GalgamesCompanion.insert(
@@ -77,7 +77,7 @@ void main() {
   }
 
   test('不勾复习：照常导出，不碰复习库', () async {
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
+    final FushiDatabase db = FushiDatabase(dir.path);
     addTearDown(db.close);
     final List<int> calls = <int>[];
     final BackupService service = serviceWith(
@@ -95,7 +95,7 @@ void main() {
   });
 
   test('勾了复习：明确失败，不做出不带卡片的备份', () async {
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
+    final FushiDatabase db = FushiDatabase(dir.path);
     addTearDown(db.close);
     final BackupService service = serviceWith(
       db,

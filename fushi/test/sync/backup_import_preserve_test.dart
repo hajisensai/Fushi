@@ -23,7 +23,7 @@ void main() {
       // ── This device: a configured WebDAV account + behavior flag + cache ──
       final currentDir = await _tempDir('fushi_cur_');
       addTearDown(() => cleanupTempDir(currentDir));
-      final curDb = FushiDatabase.forTestingDirectory(currentDir.path);
+      final curDb = FushiDatabase(currentDir.path);
       final curRepo = SyncRepository(curDb);
       await curRepo.setBackendType(SyncBackendType.webDav);
       await curRepo.setWebDavUrl('https://local.example/dav');
@@ -38,7 +38,7 @@ void main() {
       // ── A backup from ANOTHER device with different config + a book ──
       final srcDir = await _tempDir('fushi_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final srcDb = FushiDatabase.forTestingDirectory(srcDir.path);
+      final srcDb = FushiDatabase(srcDir.path);
       final srcRepo = SyncRepository(srcDb);
       await srcRepo.setBackendType(SyncBackendType.ftp);
       await srcRepo.setWebDavUrl('https://backup.example/dav');
@@ -75,7 +75,7 @@ void main() {
         zipPath: zipPath,
       );
 
-      final afterDb = FushiDatabase.forTestingDirectory(currentDir.path);
+      final afterDb = FushiDatabase(currentDir.path);
       addTearDown(afterDb.close);
       final afterRepo = SyncRepository(afterDb);
 
@@ -112,7 +112,7 @@ void main() {
       addTearDown(() => cleanupTempDir(dir));
 
       // Simulate a DB whose sync config was wiped by a crashed import.
-      final db = FushiDatabase.forTestingDirectory(dir.path);
+      final db = FushiDatabase(dir.path);
       await SyncRepository(db).setRootFolderId(
         SyncChannelScope.forBackendType(SyncBackendType.webDav),
         'stale-root',
@@ -129,7 +129,7 @@ void main() {
 
       await BackupRestoreService.recoverPendingRestore(dir.path);
 
-      final db2 = FushiDatabase.forTestingDirectory(dir.path);
+      final db2 = FushiDatabase(dir.path);
       addTearDown(db2.close);
       final repo = SyncRepository(db2);
       expect(await repo.getBackendType(), SyncBackendType.dropbox);
@@ -156,7 +156,7 @@ void main() {
     final dictResDir = Directory('${dictResDirDocs.path}/dictionaryResources')
       ..createSync();
 
-    final curDb = FushiDatabase.forTestingDirectory(currentDir.path);
+    final curDb = FushiDatabase(currentDir.path);
     await curDb.upsertDictionaryMeta(
       DictionaryMetadataCompanion.insert(
         name: '大辞泉',
@@ -181,7 +181,7 @@ void main() {
     final srcDictResDirDocs = await _tempDir('fushi_src_dictres_');
     addTearDown(() => cleanupTempDir(srcDictResDirDocs));
     Directory('${srcDictResDirDocs.path}/dictionaryResources').createSync();
-    final srcDb = FushiDatabase.forTestingDirectory(srcDir.path);
+    final srcDb = FushiDatabase(srcDir.path);
     // Source HAS a dictionary, but we export with categories that EXCLUDE it,
     // so the export strips its rows + packs no resource files.
     await srcDb.upsertDictionaryMeta(
@@ -226,7 +226,7 @@ void main() {
       zipPath: zipPath,
     );
 
-    final afterDb = FushiDatabase.forTestingDirectory(currentDir.path);
+    final afterDb = FushiDatabase(currentDir.path);
     addTearDown(afterDb.close);
 
     // Dictionary metadata + history PRESERVED (this device's, not the backup's
@@ -259,7 +259,7 @@ void main() {
       ..createSync();
 
     // This device has a local-only dictionary.
-    final curDb = FushiDatabase.forTestingDirectory(currentDir.path);
+    final curDb = FushiDatabase(currentDir.path);
     await curDb.upsertDictionaryMeta(
       DictionaryMetadataCompanion.insert(
         name: 'local-only',
@@ -278,7 +278,7 @@ void main() {
     final srcDictResDir = Directory(
       '${srcDictResDirDocs.path}/dictionaryResources',
     )..createSync();
-    final srcDb = FushiDatabase.forTestingDirectory(srcDir.path);
+    final srcDb = FushiDatabase(srcDir.path);
     await srcDb.upsertDictionaryMeta(
       DictionaryMetadataCompanion.insert(
         name: 'backup-dict',
@@ -293,7 +293,7 @@ void main() {
     File(
       '${srcDictResDir.path}/backup-dict/index.json',
     ).writeAsStringSync('{"backup":true}');
-    final srcDb2 = FushiDatabase.forTestingDirectory(srcDir.path);
+    final srcDb2 = FushiDatabase(srcDir.path);
     final zipDir = await _tempDir('fushi_zip_withdict_');
     addTearDown(() => cleanupTempDir(zipDir));
     final zipPath = '${zipDir.path}/backup.zip';
@@ -317,7 +317,7 @@ void main() {
       zipPath: zipPath,
     );
 
-    final afterDb = FushiDatabase.forTestingDirectory(currentDir.path);
+    final afterDb = FushiDatabase(currentDir.path);
     addTearDown(afterDb.close);
     final List<DictionaryMetaRow> dicts = await afterDb
         .getAllDictionaryMetadata();

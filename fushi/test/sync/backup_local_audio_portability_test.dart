@@ -118,7 +118,7 @@ void main() {
         isFalse,
       );
 
-      final FushiDatabase restored = FushiDatabase.forTestingDirectory(
+      final FushiDatabase restored = FushiDatabase(
         dstDbDir,
         hostContext: appPrefsTestHostContext(),
       );
@@ -206,9 +206,7 @@ void main() {
         zipPath: zip,
       );
 
-      final FushiDatabase restored = FushiDatabase.forTestingDirectory(
-        dstDbDir,
-      );
+      final FushiDatabase restored = FushiDatabase(dstDbDir);
       try {
         final Map<String, String> prefs = await restored.getAllPrefs();
         expect(

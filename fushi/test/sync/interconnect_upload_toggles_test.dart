@@ -25,7 +25,7 @@ void main() {
     tmp = await Directory.systemTemp.createTemp('ic_upload_toggles_');
     final String dbDir = p.join(tmp.path, 'db');
     Directory(dbDir).createSync(recursive: true);
-    db = FushiDatabase.forTestingDirectory(dbDir);
+    db = FushiDatabase(dbDir);
     repo = SyncRepository(db);
   });
 

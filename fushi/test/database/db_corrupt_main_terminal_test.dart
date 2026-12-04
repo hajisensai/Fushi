@@ -38,7 +38,7 @@ void main() {
 
   /// 用真实开库路径建一个健康库（跑完迁移、落一行用户数据），关库让 WAL 检查点回主库。
   Future<void> seedHealthyDb() async {
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(tempDir.path);
+    final FushiDatabase db = FushiDatabase(tempDir.path);
     await db.setPref('bug4509_marker', 'kept');
     await db.close();
   }
@@ -80,7 +80,7 @@ void main() {
     await seedHealthyDb();
     corruptPageOneBody();
 
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(tempDir.path);
+    final FushiDatabase db = FushiDatabase(tempDir.path);
     addTearDown(() async {
       try {
         await db.close();
@@ -111,7 +111,7 @@ void main() {
     corruptPageOneBody();
     final Uint8List before = File(dbPath).readAsBytesSync();
 
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(tempDir.path);
+    final FushiDatabase db = FushiDatabase(tempDir.path);
     addTearDown(() async {
       try {
         await db.close();

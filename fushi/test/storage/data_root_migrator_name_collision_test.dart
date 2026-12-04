@@ -73,7 +73,7 @@ void main() {
 
   Future<void> openDb() async {
     // 迁移改写库内路径时要有主库；空库即可。
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
+    final FushiDatabase db = FushiDatabase(support.path);
     await db.getAllEpubBooks();
     await db.close();
   }
@@ -234,7 +234,7 @@ void main() {
     File(p.join(oldDocs.path, 'dictionaryResources', 'D', 'index.json'))
       ..createSync(recursive: true)
       ..writeAsStringSync('{}');
-    final FushiDatabase seed = FushiDatabase.forTestingDirectory(support.path);
+    final FushiDatabase seed = FushiDatabase(support.path);
     await seed.setPref('seed', '1');
     await seed.close();
     final List<int> dbBefore = File(

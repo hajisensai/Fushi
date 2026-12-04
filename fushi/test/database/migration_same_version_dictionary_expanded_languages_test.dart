@@ -22,7 +22,7 @@ void main() {
   tearDown(() => tempDir.deleteSync(recursive: true));
 
   Future<int> seed({required bool missingColumn}) async {
-    final FushiDatabase fresh = FushiDatabase.forTestingFile(
+    final FushiDatabase fresh = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
     );
@@ -82,7 +82,7 @@ void main() {
       final Map<String, Object?> before = snapshot();
       expect(before['version'], version);
       expect(before['columns'], isNot(contains('expanded_languages_json')));
-      final FushiDatabase reopened = FushiDatabase.forTestingFile(
+      final FushiDatabase reopened = FushiDatabase.atFile(
         dbPath,
         isMainProcess: false,
       );
@@ -123,7 +123,7 @@ void main() {
       await seed(missingColumn: false);
       final Map<String, Object?> before = snapshot();
       for (int attempt = 0; attempt < 2; attempt++) {
-        final FushiDatabase reopened = FushiDatabase.forTestingFile(
+        final FushiDatabase reopened = FushiDatabase.atFile(
           dbPath,
           isMainProcess: false,
         );

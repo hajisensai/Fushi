@@ -184,7 +184,7 @@ void main() {
   test('FavoriteSentenceRepository.setColor 落库颜色与时钟，getAll 读回', () async {
     final Directory dir = await Directory.systemTemp.createTemp('fs_recolor_');
     addTearDown(() => cleanupTempDir(dir));
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
+    final FushiDatabase db = FushiDatabase(dir.path);
     addTearDown(db.close);
     final FavoriteSentenceRepository repo = FavoriteSentenceRepository(db);
     await repo.add(_fav(id: 'hl_a', color: 'yellow'));
@@ -206,7 +206,7 @@ void main() {
 
       final Directory curDir = await Directory.systemTemp.createTemp('fs_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final FushiDatabase cur = FushiDatabase(curDir.path);
       final FavoriteSentenceRepository curRepo = FavoriteSentenceRepository(
         cur,
       );
@@ -216,7 +216,7 @@ void main() {
 
       final Directory srcDir = await Directory.systemTemp.createTemp('fs_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final FushiDatabase src = FushiDatabase(srcDir.path);
       final FavoriteSentenceRepository srcRepo = FavoriteSentenceRepository(
         src,
       );
@@ -237,9 +237,7 @@ void main() {
         zipPath: zip,
       );
 
-      final FushiDatabase after = FushiDatabase.forTestingDirectory(
-        curDir.path,
-      );
+      final FushiDatabase after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final FavoriteSentence merged = (await FavoriteSentenceRepository(
         after,

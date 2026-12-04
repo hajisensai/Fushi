@@ -315,7 +315,7 @@ void main() {
             },
           );
           expect(blobSources, <String>[h.dataDir], reason: '包内配置记的源 data_dir');
-          final FushiDatabase restored = FushiDatabase.forTestingDirectory(
+          final FushiDatabase restored = FushiDatabase(
             p.join(target, 'support'),
           );
           final Map<int, String> roots = <int, String>{

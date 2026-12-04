@@ -36,7 +36,7 @@ void main() {
     final String missingDir = p.join(tempDir.path, 'support');
     expect(Directory(missingDir).existsSync(), isFalse);
 
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(missingDir);
+    final FushiDatabase db = FushiDatabase(missingDir);
     addTearDown(() async {
       try {
         await db.close();
@@ -76,7 +76,7 @@ void main() {
       List<int>.generate(4096, (int i) => (i * 31 + 7) & 0xFF),
     );
 
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(tempDir.path);
+    final FushiDatabase db = FushiDatabase(tempDir.path);
     addTearDown(() async {
       try {
         await db.close();

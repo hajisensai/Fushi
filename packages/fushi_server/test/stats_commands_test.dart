@@ -63,9 +63,7 @@ void main() {
     await ServerConfig.defaults(dataDir: dataDir).save(configFile);
     final ServerPaths paths = ServerPaths(dataDir);
     await paths.ensureLayout();
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
-      paths.support.path,
-    );
+    final FushiDatabase db = FushiDatabase(paths.support.path);
     for (final StudySegmentsCompanion s in <StudySegmentsCompanion>[
       // 今天：读书 30 分钟 1200 字 + 看视频 20 分钟。
       _segment(
@@ -225,9 +223,7 @@ void main() {
   test('统计日界跟偏好 stats_day_reset_hour：重置时刻前仍属「昨日」', () async {
     // 日界 = 16 点、现在 15:30 → 统计上的今日是 10-03；10-04 写下的段落在今日之后不入窗。
     final ServerPaths paths = ServerPaths(p.join(tmp.path, 'data'));
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
-      paths.support.path,
-    );
+    final FushiDatabase db = FushiDatabase(paths.support.path);
     await db.setPref(kStatDayResetHourPrefKey, PrefCodec.encode(16));
     await db.close();
     expect(

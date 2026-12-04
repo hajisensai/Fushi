@@ -25,10 +25,7 @@ void main() {
   /// 建当前 schema 的库并写入三类存量行，再退回 v117 形态（三张表去掉新列）。
   Future<String> createV117Db(Directory directory) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     await db.insertEpubBook(
       EpubBooksCompanion.insert(
         bookKey: 'Book',
@@ -83,7 +80,7 @@ void main() {
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = await createV117Db(directory);
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -122,7 +119,7 @@ void main() {
     probe.execute('PRAGMA user_version = 117');
     probe.dispose();
 
-    final FushiDatabase reopened = FushiDatabase.forTestingFile(
+    final FushiDatabase reopened = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );

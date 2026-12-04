@@ -44,7 +44,7 @@ void main() {
     book.parent.createSync(recursive: true);
     await book.writeAsString('EPUB-BYTES');
 
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
+    final FushiDatabase db = FushiDatabase(dbDir);
     final BackupService service = BackupService(
       db: db,
       dbDirectory: dbDir,

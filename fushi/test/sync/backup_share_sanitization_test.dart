@@ -46,7 +46,7 @@ void main() {
     File(
       p.join(dir.path, 'fushi.db'),
     ).writeAsBytesSync(dbFile.content as List<int>);
-    return FushiDatabase.forTestingDirectory(dir.path);
+    return FushiDatabase(dir.path);
   }
 
   Future<int> tableCount(FushiDatabase db, String table) async =>
@@ -381,7 +381,7 @@ void main() {
     }) async {
       final String curDbDir = p.join(work.path, 'cur${seq++}', 'support');
       Directory(curDbDir).createSync(recursive: true);
-      final FushiDatabase cur0 = FushiDatabase.forTestingDirectory(curDbDir);
+      final FushiDatabase cur0 = FushiDatabase(curDbDir);
       await cur0.upsertPairedPeer(
         FushiPairedPeersCompanion.insert(
           peerId: 'mydev',
@@ -398,7 +398,7 @@ void main() {
         importSettings: true,
         categories: importCats,
       );
-      return FushiDatabase.forTestingDirectory(curDbDir);
+      return FushiDatabase(curDbDir);
     }
 
     test('device pairing (token) survives an overwrite import of a normal '

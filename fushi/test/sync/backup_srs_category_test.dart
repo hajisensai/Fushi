@@ -138,7 +138,7 @@ void main() {
   seedSource({bool legacy = false}) async {
     final String dbDir = p.join(src.path, 'support');
     Directory(dbDir).createSync(recursive: true);
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
+    final FushiDatabase db = FushiDatabase(dbDir);
     final int pid = await insertProfile(db, '日语');
     final String uid = await db.profileUidOf(pid);
     final String libDir = legacy ? p.join(src.path, 'scratch_lib') : dbDir;
@@ -211,7 +211,7 @@ void main() {
   Future<String> seedTarget({bool withLocalNote = false}) async {
     final String dbDir = p.join(dst.path, 'support');
     Directory(dbDir).createSync(recursive: true);
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
+    final FushiDatabase db = FushiDatabase(dbDir);
     try {
       final int pid = await insertProfile(db, '日语');
       final String uid = await db.profileUidOf(pid);
@@ -242,7 +242,7 @@ void main() {
     String dbDir,
     Future<T> Function(FushiDatabase db, SrsStorage srs) body,
   ) async {
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
+    final FushiDatabase db = FushiDatabase(dbDir);
     try {
       final SrsStorage srs = await SrsStorage.open(directory: dbDir);
       try {
@@ -523,7 +523,7 @@ void main() {
     final String p3 = await _protocol3LibraryFrom(src, e);
     final String dbDir = p.join(dst.path, 'support');
     Directory(dbDir).createSync(recursive: true);
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
+    final FushiDatabase db = FushiDatabase(dbDir);
     await insertProfile(db, '日语');
     await db.close();
     File(p3).copySync(SrsStorage.legacyPathIn(dbDir));
@@ -552,7 +552,7 @@ void main() {
     );
     final String dbDir = p.join(dst.path, 'support');
     Directory(dbDir).createSync(recursive: true);
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
+    final FushiDatabase db = FushiDatabase(dbDir);
     await insertProfile(db, '日语');
     await db.close();
     File(p3).copySync(SrsStorage.legacyPathIn(dbDir));

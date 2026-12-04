@@ -16,10 +16,7 @@ void main() {
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('fushi_v179_');
     path = p.join(tmp.path, 'fushi.db');
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     await db.getAllTags(); // 触发建库
     await db.close();
   });
@@ -50,10 +47,7 @@ void main() {
 
   test('v178 → v179 加列：存量行原样、来源 NULL，之后新收藏能记来源', () async {
     downgradeTo178();
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     addTearDown(db.close);
     final FavoriteSentenceRepository repo = FavoriteSentenceRepository(db);
     final FavoriteSentence legacy = (await repo.getAll()).single;
@@ -78,10 +72,7 @@ void main() {
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('PRAGMA user_version = 178');
     raw.dispose();
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     addTearDown(db.close);
     expect(await db.getAllFavoriteSentenceRows(), isEmpty);
     final sqlite.Database probe = sqlite.sqlite3.open(path);

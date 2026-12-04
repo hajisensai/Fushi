@@ -428,9 +428,7 @@ void main() {
       final Directory outDir = await Directory.systemTemp.createTemp(
         't4_dict_out_',
       );
-      final FushiDatabase onDiskDb = FushiDatabase.forTestingDirectory(
-        dbDir.path,
-      );
+      final FushiDatabase onDiskDb = FushiDatabase(dbDir.path);
       try {
         await Directory('${dictDir.path}/JMdict').create(recursive: true);
         await File(

@@ -60,14 +60,14 @@ void main() {
   test('union: device keeps its books, backup adds the missing ones', () async {
     final curDir = await _tempDir('mg_cur_');
     addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final cur = FushiDatabase(curDir.path);
     await cur.insertEpubBook(_book('local-only'));
     await cur.insertEpubBook(_book('shared'));
     await cur.close();
 
     final srcDir = await _tempDir('mg_src_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final src = FushiDatabase(srcDir.path);
     await src.insertEpubBook(_book('shared'));
     await src.insertEpubBook(_book('backup-only'));
     final zipDir = await _tempDir('mg_zip_');
@@ -81,7 +81,7 @@ void main() {
       zipPath: zip,
     );
 
-    final after = FushiDatabase.forTestingDirectory(curDir.path);
+    final after = FushiDatabase(curDir.path);
     addTearDown(after.close);
     final keys = (await after.getAllEpubBooks()).map((b) => b.bookKey).toSet();
     expect(keys, <String>{'local-only', 'shared', 'backup-only'});
@@ -103,7 +103,7 @@ void main() {
     () async {
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       await cur.setReadingStatistic(
         ReadingStatisticsCompanion.insert(
           title: 'A',
@@ -117,7 +117,7 @@ void main() {
 
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       await src.setReadingStatistic(
         ReadingStatisticsCompanion.insert(
           title: 'A',
@@ -143,7 +143,7 @@ void main() {
         zipPath: zip,
       );
 
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final rows = await after.getAllReadingStatistics();
       expect(rows, hasLength(1));
@@ -157,7 +157,7 @@ void main() {
     () async {
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       // v92 起累加 DAO 已删（legacy 小时表只剩同步落地的 OVERWRITE 版 set*），
       // 造数改绝对值；MAX-union 语义原样。
       await cur.setReadingHourlyLog(
@@ -181,7 +181,7 @@ void main() {
 
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       await src.setReadingHourlyLog(
         dateKey: '2026-01-01',
         hour: 9,
@@ -215,7 +215,7 @@ void main() {
         zipPath: zip,
       );
 
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final rows = await after.getAllReadingHourlyLogs();
       expect(rows, hasLength(3));
@@ -249,7 +249,7 @@ void main() {
     () async {
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       await cur.setReadingStatistic(
         ReadingStatisticsCompanion.insert(
           title: 'BookA',
@@ -263,7 +263,7 @@ void main() {
 
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       // Two DIFFERENT titles, SAME dateKey.
       await src.setReadingStatistic(
         ReadingStatisticsCompanion.insert(
@@ -294,7 +294,7 @@ void main() {
         zipPath: zip,
       );
 
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final rows = await after.getAllReadingStatistics();
       // Two distinct (title, dateKey) rows — NOT folded into one.
@@ -310,7 +310,7 @@ void main() {
     () async {
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       await cur.setMiningCount(
         sourceType: 'book',
         dateKey: '2026-03-03',
@@ -320,7 +320,7 @@ void main() {
 
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       await src.setMiningCount(
         sourceType: 'book',
         dateKey: '2026-03-03',
@@ -341,7 +341,7 @@ void main() {
         zipPath: zip,
       );
 
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final rows = await after.getMiningStatisticsBySource('book');
       expect(rows, hasLength(1));
@@ -354,7 +354,7 @@ void main() {
     () async {
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       // Device: lookup 10, mine 2 on Book A; a no-book lookup bucket (title='').
       await cur.setLookupCount(
         bookKey: 'keyA',
@@ -380,7 +380,7 @@ void main() {
 
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       // Backup: lookup 4 (lower), mine 9 (higher) on the same Book A bucket, and a
       // brand-new Book B bucket the device lacks.
       await src.setLookupCount(
@@ -420,7 +420,7 @@ void main() {
         zipPath: zip,
       );
 
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final rows = await after.getLookupMiningCountersBySource('book');
       final byTitle = {for (final r in rows) r.title: r};
@@ -442,7 +442,7 @@ void main() {
     () async {
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       // 同名双视频各自的身份桶（v76 唯一键世界）。
       await cur.addLookupCount(
         bookKey: 'uid-1',
@@ -462,7 +462,7 @@ void main() {
 
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       // 备份侧：同 title 的无身份桶（迁移歧义遗留 / 旧端产物）。用身份感知的
       // add* 写入器构造（set* 是 sync 的 title 粒度落地器，单行时按 title 抬、
       // 忽略身份，造不出「'' 桶 + 身份桶并存」的 fixture）。
@@ -497,7 +497,7 @@ void main() {
         zipPath: zip,
       );
 
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final rows = (await after.getLookupMiningCountersBySource(
         'video',
@@ -517,7 +517,7 @@ void main() {
     () async {
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       // B 机：同一部游戏，本机局域 id 不同，但刮削到同一个 bgm 条目。
       await cur.upsertGalgame(
         GalgamesCompanion.insert(
@@ -551,7 +551,7 @@ void main() {
 
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       // A 机：不同的本机 id + 同 bgm 条目 + 标签；另一部无刮削的游戏带标签
       // （跨机无身份可匹配 → games 类别默认勾选，游戏行随备份插入，标签落在
       // 它自己头上）。
@@ -601,7 +601,7 @@ void main() {
         zipPath: zip,
       );
 
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final tagged = (await after.getTagAssignmentsForKind(TagHostKind.game));
       expect(
@@ -628,7 +628,7 @@ void main() {
   test('favorite words dedupe-union keeps earlier createdAt', () async {
     final curDir = await _tempDir('mg_cur_');
     addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final cur = FushiDatabase(curDir.path);
     await cur.addFavoriteWord(
       expression: '表現',
       reading: 'ひょうげん',
@@ -640,7 +640,7 @@ void main() {
 
     final srcDir = await _tempDir('mg_src_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final src = FushiDatabase(srcDir.path);
     await src.addFavoriteWord(
       expression: '表現',
       reading: 'ひょうげん',
@@ -666,7 +666,7 @@ void main() {
       zipPath: zip,
     );
 
-    final after = FushiDatabase.forTestingDirectory(curDir.path);
+    final after = FushiDatabase(curDir.path);
     addTearDown(after.close);
     final all = await after.getAllFavoriteWords();
     expect(all, hasLength(2)); // dup dropped, 'new' added
@@ -679,7 +679,7 @@ void main() {
     () async {
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       // Device already has SOME tags so its autoincrement ids differ from src.
       await cur.createTag('existing-a', 0xFF111111);
       await cur.createTag('existing-b', 0xFF222222);
@@ -688,7 +688,7 @@ void main() {
 
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       final int srcTagId = await src.createTag('shared-tag', 0xFF333333);
       await src.insertEpubBook(_book('book1'));
       await src.addTagToBook('book1', srcTagId);
@@ -703,7 +703,7 @@ void main() {
         zipPath: zip,
       );
 
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       // The new tag landed with a FRESH id (not the src id).
       final tagRows = await after
@@ -736,7 +736,7 @@ void main() {
     () async {
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       // Device already has a profile so its ids diverge from src.
       await cur.insertProfile(
         ProfilesCompanion.insert(name: 'Default', createdAt: 1, updatedAt: 1),
@@ -746,7 +746,7 @@ void main() {
 
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       final int srcProfileId = await src.insertProfile(
         ProfilesCompanion.insert(name: 'Reading', createdAt: 2, updatedAt: 2),
       );
@@ -771,7 +771,7 @@ void main() {
         zipPath: zip,
       );
 
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final pr = await after
           .customSelect("SELECT id FROM profiles WHERE name = 'Reading'")
@@ -819,7 +819,7 @@ void main() {
     () async {
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       await cur.addMinedSentence(
         source: 'book',
         dateKey: '2026-01-01',
@@ -833,7 +833,7 @@ void main() {
 
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       // Same fingerprint (duplicate) — must be dropped.
       await src
           .into(src.minedSentences)
@@ -864,7 +864,7 @@ void main() {
         zipPath: zip,
       );
 
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final rows = await after.getAllMinedSentences();
       expect(rows, hasLength(2)); // dup dropped, distinct one added
@@ -876,7 +876,7 @@ void main() {
       'and never derives projection rows', () async {
     final curDir = await _tempDir('mg_cur_');
     addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final cur = FushiDatabase(curDir.path);
     await cur.addActivityEvent(
       eventType: 'read',
       mediaType: 'book',
@@ -899,7 +899,7 @@ void main() {
 
     final srcDir = await _tempDir('mg_src_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final src = FushiDatabase(srcDir.path);
     await src.addActivityEvent(
       eventType: 'watch',
       mediaType: 'video',
@@ -940,7 +940,7 @@ void main() {
       zipPath: zip,
     );
 
-    final after = FushiDatabase.forTestingDirectory(curDir.path);
+    final after = FushiDatabase(curDir.path);
     addTearDown(after.close);
     final rows = await after.getRecentActivityEvents(limit: 100);
     expect(rows, hasLength(4), reason: '并集去重：共享事件只留一条，重导同一备份幂等');
@@ -967,7 +967,7 @@ void main() {
       'inserted and its session follows; local rows untouched', () async {
     final curDir = await _tempDir('mg_cur_');
     addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final cur = FushiDatabase(curDir.path);
     // 本机自己的游戏 + 会话必须原样保留。
     await cur.upsertGalgame(
       GalgamesCompanion.insert(
@@ -988,7 +988,7 @@ void main() {
 
     final srcDir = await _tempDir('mg_src_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final src = FushiDatabase(srcDir.path);
     await src.upsertGalgame(
       GalgamesCompanion.insert(
         id: '111000000',
@@ -1015,7 +1015,7 @@ void main() {
       zipPath: zip,
     );
 
-    final after = FushiDatabase.forTestingDirectory(curDir.path);
+    final after = FushiDatabase(curDir.path);
     addTearDown(after.close);
     expect(
       (await after.getAllGalgames()).map((GalgameRow g) => g.id).toSet(),
@@ -1037,7 +1037,7 @@ void main() {
     () async {
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       await cur.insertEpubBook(_book('lwwbook'));
       // v82：两库各自 insertEpubBook 自动生成互异 uid，位置行挂各自 uid——
       // 「同 book_key、uid 不同仍命中」的双侧 JOIN 换键正是被测行为。
@@ -1053,7 +1053,7 @@ void main() {
 
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       await src.insertEpubBook(_book('lwwbook'));
       await src.upsertReaderPosition(
         ReaderPositionsCompanion.insert(
@@ -1074,7 +1074,7 @@ void main() {
         zipPath: zip,
       );
 
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       // 本库位置行仍挂本库 uid（合并只换值不换键）。
       final String afterUid = (await after.resolveEpubBookUid('lwwbook'))!;
@@ -1085,7 +1085,7 @@ void main() {
       // Now re-merge a backup whose updatedAt is OLDER — must not clobber.
       final src2Dir = await _tempDir('mg_src2_');
       addTearDown(() => cleanupTempDir(src2Dir));
-      final src2 = FushiDatabase.forTestingDirectory(src2Dir.path);
+      final src2 = FushiDatabase(src2Dir.path);
       await src2.insertEpubBook(_book('lwwbook'));
       await src2.upsertReaderPosition(
         ReaderPositionsCompanion.insert(
@@ -1143,14 +1143,14 @@ void main() {
 
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       await cur.insertEpubBook(manga('mvol'));
       await put(cur, kLocalVolumeChapterKey, 2, 100, viewedAt: 150);
       await cur.close();
 
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       await src.insertEpubBook(manga('mvol'));
       // 备份那一份更新（状态维护刷新了戳），但阅读时刻比本机旧。
       await put(src, kLocalVolumeChapterKey, 9, 200, viewedAt: 120);
@@ -1165,7 +1165,7 @@ void main() {
         dbDirectory: curDir.path,
         zipPath: zip,
       );
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final String uid = (await after.resolveEpubBookUid('mvol'))!;
       expect((await after.getBookPosition(uid))!.sectionIndex, 9);
@@ -1195,7 +1195,7 @@ void main() {
 
       final src2Dir = await _tempDir('mg_src2_');
       addTearDown(() => cleanupTempDir(src2Dir));
-      final src2 = FushiDatabase.forTestingDirectory(src2Dir.path);
+      final src2 = FushiDatabase(src2Dir.path);
       await src2.insertEpubBook(manga('mvol'));
       await put(src2, kLocalVolumeChapterKey, 0, 60);
       final zip2 = p.join(zipDir.path, 'm2.zip');
@@ -1215,7 +1215,7 @@ void main() {
       addTearDown(restoreEmptyTestStorageRoots);
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       await cur.close();
 
       // This device's books tree (<documents>/fushi_books, derived from the
@@ -1230,7 +1230,7 @@ void main() {
       // Backup carries the SAME relative file (different content) + a NEW file.
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       final srcDocs = await _tempDir('mg_srcbooks_');
       addTearDown(() => cleanupTempDir(srcDocs));
       final srcBooks = Directory(p.join(srcDocs.path, 'fushi_books'))
@@ -1269,13 +1269,13 @@ void main() {
     () async {
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       await cur.insertEpubBook(_book('owned'));
       await cur.close();
 
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       // Bookmark whose owning book is NOT in the backup (and not on device).
       await src.insertEpubBook(_book('owned'));
       await src.customStatement(
@@ -1303,7 +1303,7 @@ void main() {
         zipPath: zip,
       );
 
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final labels =
           (await after.customSelect('SELECT label FROM bookmarks').get())
@@ -1328,7 +1328,7 @@ void main() {
     () async {
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       await cur.insertEpubBook(_book('survivor'));
       await cur.close();
 
@@ -1353,7 +1353,7 @@ void main() {
       );
 
       // Live DB still has exactly the original content.
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final keys = (await after.getAllEpubBooks())
           .map((b) => b.bookKey)
@@ -1365,7 +1365,7 @@ void main() {
   test('engine-level transaction rolls back a partial merge on failure', () async {
     final tDir = await _tempDir('mg_eng_');
     addTearDown(() => cleanupTempDir(tDir));
-    final target = FushiDatabase.forTestingDirectory(tDir.path);
+    final target = FushiDatabase(tDir.path);
     addTearDown(target.close);
     await target.insertEpubBook(_book('orig'));
 
@@ -1373,7 +1373,7 @@ void main() {
     // a book that succeeds, then force a failure, and assert nothing committed.
     final sDir = await _tempDir('mg_engsrc_');
     addTearDown(() => cleanupTempDir(sDir));
-    final srcDb = FushiDatabase.forTestingDirectory(sDir.path);
+    final srcDb = FushiDatabase(sDir.path);
     await srcDb.insertEpubBook(_book('from-src'));
     await srcDb.close();
 
@@ -1405,13 +1405,13 @@ void main() {
     () async {
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       await cur.insertEpubBook(_book('device-book'));
       await cur.close();
 
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       await src.insertEpubBook(_book('backup-book'));
       final zipDir = await _tempDir('mg_zip_');
       addTearDown(() => cleanupTempDir(zipDir));
@@ -1424,7 +1424,7 @@ void main() {
         zipPath: zip,
       );
 
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       // OVERWRITE: only the backup's book survives (device book gone).
       final keys = (await after.getAllEpubBooks())
@@ -1440,7 +1440,7 @@ void main() {
     () async {
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       await cur.insertEpubBook(_book('deleted-book'));
       await cur.insertEpubBook(_book('kept-book'));
       // User deletes one book → a tombstone is recorded.
@@ -1451,7 +1451,7 @@ void main() {
       // An OLDER backup still carries the deleted book plus a brand-new one.
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       await src.insertEpubBook(_book('deleted-book'));
       await src.insertEpubBook(_book('new-book'));
       final zipDir = await _tempDir('mg_zip_');
@@ -1465,7 +1465,7 @@ void main() {
         zipPath: zip,
       );
 
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final keys = (await after.getAllEpubBooks())
           .map((b) => b.bookKey)
@@ -1481,14 +1481,14 @@ void main() {
     () async {
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       await cur.insertEpubBook(_book('deleted-book'));
       await cur.deleteEpubBook('deleted-book', tombstone: true);
       await cur.close();
 
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       await src.insertEpubBook(_book('deleted-book'));
       await src.insertEpubBook(_book('new-book'));
       // 字幕书的进度行以 srt uid 为键，挂在它的 book_key 上。
@@ -1520,7 +1520,7 @@ void main() {
         zipPath: zip,
       );
 
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       expect(
         await AudiobookStateStore(after).allPositions(),
@@ -1534,7 +1534,7 @@ void main() {
   test('re-adding a deleted book clears its tombstone', () async {
     final curDir = await _tempDir('mg_cur_');
     addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final cur = FushiDatabase(curDir.path);
     addTearDown(cur.close);
     await cur.insertEpubBook(_book('b'));
     await cur.deleteEpubBook('b', tombstone: true);
@@ -1547,7 +1547,7 @@ void main() {
   test('previewMergeRestore counts new books and updated positions', () async {
     final curDir = await _tempDir('mg_cur_');
     addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final cur = FushiDatabase(curDir.path);
     addTearDown(cur.close);
     await cur.insertEpubBook(_book('shared'));
     // v82：两库 uid 互异，preview 的双侧 JOIN 换键按 book_key 对上同一本书。
@@ -1562,7 +1562,7 @@ void main() {
 
     final srcDir = await _tempDir('mg_src_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final src = FushiDatabase(srcDir.path);
     await src.insertEpubBook(_book('shared'));
     await src.insertEpubBook(_book('new1'));
     await src.insertEpubBook(_book('new2'));
@@ -1603,14 +1603,14 @@ void main() {
     () async {
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       addTearDown(cur.close);
       // The device deleted 'gone' earlier (tombstoned) and never had 'fresh'.
       await cur.insertBookTombstone('gone');
 
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       await src.insertEpubBook(_book('gone'));
       await src.insertEpubBook(_book('fresh'));
       final zipDir = await _tempDir('mg_zip_');
@@ -1633,7 +1633,7 @@ void main() {
       '(TODO-1204 后续)', () async {
     final curDir = await _tempDir('mg_cur_');
     addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final cur = FushiDatabase(curDir.path);
     // Device once had "A" stats then the user deleted them -> tombstone, and a
     // surviving "Keep" book.（v92 起累加 DAO 已删，legacy 行用 OVERWRITE 版 set*
     // 造数，值与原用例相同。）
@@ -1667,7 +1667,7 @@ void main() {
     // An old backup still carries A's stats + counters.
     final srcDir = await _tempDir('mg_src_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final src = FushiDatabase(srcDir.path);
     await src.setReadingStatistic(
       ReadingStatisticsCompanion.insert(
         title: 'A',
@@ -1694,7 +1694,7 @@ void main() {
       zipPath: zip,
     );
 
-    final after = FushiDatabase.forTestingDirectory(curDir.path);
+    final after = FushiDatabase(curDir.path);
     addTearDown(after.close);
     final Set<String> titles = (await after.getAllReadingStatistics())
         .map((ReadingStatisticRow r) => r.title)
@@ -1720,7 +1720,7 @@ void main() {
       // 真正检验 remap（不是靠 id 数字巧合相等蒙混）。Dupe(playlist) 含成员 keep-target。
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final cur = FushiDatabase(curDir.path);
       await cur.createMediaCollection('Filler');
       final int tDupe = await cur.createMediaCollection(
         'Dupe',
@@ -1733,7 +1733,7 @@ void main() {
       // NewOne(collection)（src id 2）含 b1。
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final src = FushiDatabase(srcDir.path);
       final int sDupe = await src.createMediaCollection(
         'Dupe',
         collectionType: 'playlist',
@@ -1759,7 +1759,7 @@ void main() {
         zipPath: zip,
       );
 
-      final after = FushiDatabase.forTestingDirectory(curDir.path);
+      final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final List<MediaCollectionRow> cols = await after
           .getAllMediaCollections();
@@ -1794,12 +1794,12 @@ void main() {
   test('media collections merge: 重复导入同一备份幂等（成员不翻倍）', () async {
     final curDir = await _tempDir('mg_cur_');
     addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final cur = FushiDatabase(curDir.path);
     await cur.close();
 
     final srcDir = await _tempDir('mg_src_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final src = FushiDatabase(srcDir.path);
     final int sCol = await src.createMediaCollection(
       'Show',
       collectionType: 'playlist',
@@ -1822,7 +1822,7 @@ void main() {
       zipPath: zip,
     );
 
-    final after = FushiDatabase.forTestingDirectory(curDir.path);
+    final after = FushiDatabase(curDir.path);
     addTearDown(after.close);
     final List<MediaCollectionRow> cols = await after.getAllMediaCollections();
     expect(cols, hasLength(1), reason: '同名同类型合集第二次导入必须复用，不新建');
@@ -1847,7 +1847,7 @@ void main() {
     final Directory srcBook = Directory(p.join(srcBooks, 'sub', 'novel'))
       ..createSync(recursive: true);
     File(p.join(srcBook.path, 'index.html')).writeAsStringSync('NOVEL');
-    final src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final src = FushiDatabase(srcDir.path);
     final StoredPath stored = rootRegistry.toStored(srcBook.path);
     expect(stored.encode(), 'fushi-root://documents/fushi_books/sub/novel');
     await src.insertEpubBook(
@@ -1877,7 +1877,7 @@ void main() {
     final curDir = await _tempDir('mg_cur_');
     addTearDown(() => cleanupTempDir(curDir));
     registerTestStorageRoots(documents: dstDocs.path, support: curDir.path);
-    final cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final cur = FushiDatabase(curDir.path);
     await cur.close();
     final String dstBooks = p.join(dstDocs.path, 'fushi_books');
 
@@ -1886,7 +1886,7 @@ void main() {
       zipPath: zip,
     );
 
-    final after = FushiDatabase.forTestingDirectory(curDir.path);
+    final after = FushiDatabase(curDir.path);
     addTearDown(after.close);
     final EpubBookRow row = (await after.getAllEpubBooks()).single;
     expect(row.extractDir, stored, reason: '逻辑路径原样合并，不改写');
@@ -1904,7 +1904,7 @@ void main() {
   test('adoptSourcePreferences：补齐老包设置，但绝不盖掉本库自己的状态标记', () async {
     final curDir = await _tempDir('mg_cur_');
     addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final cur = FushiDatabase(curDir.path);
     // 新包自己的状态标记（描述「本库处于什么状态」，被老包值盖掉会毁库）。
     await cur.customStatement(
       'INSERT OR REPLACE INTO preferences ("key", "value") VALUES (?, ?)',
@@ -1914,7 +1914,7 @@ void main() {
 
     final srcDir = await _tempDir('mg_src_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final src = FushiDatabase(srcDir.path);
     await src.customStatement(
       'INSERT OR REPLACE INTO preferences ("key", "value") VALUES (?, ?)',
       <Object?>['prefs_version', 'OLD'],
@@ -1935,7 +1935,7 @@ void main() {
       adoptSourcePreferences: true,
     );
 
-    final after = FushiDatabase.forTestingDirectory(curDir.path);
+    final after = FushiDatabase(curDir.path);
     addTearDown(after.close);
     final Map<String, String> prefs = await after.getAllPrefs();
     expect(
@@ -1956,12 +1956,12 @@ void main() {
 
     final curDir = await _tempDir('mg_cur_');
     addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final cur = FushiDatabase(curDir.path);
     await cur.close();
 
     final srcDir = await _tempDir('mg_src_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final src = FushiDatabase(srcDir.path);
     await src.customStatement(
       'INSERT OR REPLACE INTO preferences ("key", "value") VALUES (?, ?)',
       <Object?>[kProfileFallbackIdPrefKey, '7'],
@@ -1982,7 +1982,7 @@ void main() {
       adoptSourcePreferences: true,
     );
 
-    final after = FushiDatabase.forTestingDirectory(curDir.path);
+    final after = FushiDatabase(curDir.path);
     addTearDown(after.close);
     final Map<String, String> prefs = await after.getAllPrefs();
     expect(
@@ -2000,12 +2000,12 @@ void main() {
   test('默认不接管源库设置（共享备份 merge 不动本机设置）', () async {
     final curDir = await _tempDir('mg_cur_');
     addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final cur = FushiDatabase(curDir.path);
     await cur.close();
 
     final srcDir = await _tempDir('mg_src_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final src = FushiDatabase(srcDir.path);
     await src.customStatement(
       'INSERT OR REPLACE INTO preferences ("key", "value") VALUES (?, ?)',
       <Object?>['src:reader_fushi:font_size', '22'],
@@ -2021,7 +2021,7 @@ void main() {
       zipPath: zip,
     );
 
-    final after = FushiDatabase.forTestingDirectory(curDir.path);
+    final after = FushiDatabase(curDir.path);
     addTearDown(after.close);
     final Map<String, String> prefs = await after.getAllPrefs();
     expect(
@@ -2034,7 +2034,7 @@ void main() {
   test('mergePortableSettings（AWp-0BtDDv）：可移植设置按修改时刻并入，不可移植项不动', () async {
     final curDir = await _tempDir('mg_cur_');
     addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final cur = FushiDatabase(curDir.path);
     // 本机：一项比备份旧、一项比备份新、一项本机路径。
     await cur.setPrefIfNewer('custom_themes', 's:local-old', updatedAt: 100);
     await cur.setPrefIfNewer(
@@ -2047,7 +2047,7 @@ void main() {
 
     final srcDir = await _tempDir('mg_src_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final src = FushiDatabase(srcDir.path);
     await src.setPrefIfNewer('custom_themes', 's:backup', updatedAt: 500);
     await src.setPrefIfNewer(
       'hover_lookup_modifier',
@@ -2072,7 +2072,7 @@ void main() {
       mergePortableSettings: true,
     );
 
-    final after = FushiDatabase.forTestingDirectory(curDir.path);
+    final after = FushiDatabase(curDir.path);
     addTearDown(after.close);
     final Map<String, String> prefs = await after.getAllPrefs();
     expect(prefs['custom_themes'], 's:backup', reason: '备份那份更新 → 采纳');

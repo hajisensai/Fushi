@@ -135,7 +135,7 @@ void main() {
         documents: documentsRoot.path,
         support: support.path,
       );
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
+      final FushiDatabase db = FushiDatabase(support.path);
       try {
         await db.insertEpubBook(
           EpubBooksCompanion.insert(
@@ -159,7 +159,7 @@ void main() {
     }
 
     Future<String> extractDirInDb() async {
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
+      final FushiDatabase db = FushiDatabase(support.path);
       try {
         return rootRegistry.localPathOrEmpty(
           (await db.getAllEpubBooks()).single.extractDir,

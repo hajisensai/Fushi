@@ -26,10 +26,7 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = '${directory.path}/test.db';
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     await db.getAllTags(); // 触发建库
     await db.close();
 
@@ -39,7 +36,7 @@ void main() {
     raw.execute('PRAGMA user_version = 121');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -69,7 +66,7 @@ void main() {
     probe.execute('PRAGMA user_version = 121');
     probe.dispose();
 
-    final FushiDatabase reopened = FushiDatabase.forTestingFile(
+    final FushiDatabase reopened = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );

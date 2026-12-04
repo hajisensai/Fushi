@@ -17,10 +17,7 @@ void main() {
     final Directory dir = Directory.systemTemp.createTempSync('tomb_pub_v126');
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = '${dir.path}/test.db';
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     final int c = await db.createMediaCollection('S');
     await db.addToCollection(c, MediaKind.video, 'v1');
     await db.addToCollection(c, MediaKind.video, 'v2');
@@ -41,7 +38,7 @@ void main() {
     raw.execute('PRAGMA user_version = 124');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -67,7 +64,7 @@ void main() {
     // 重跑：版本号写回 124 再开，列已存在的守卫让这一步 no-op。
     probe.execute('PRAGMA user_version = 124');
     probe.dispose();
-    final FushiDatabase reopened = FushiDatabase.forTestingFile(
+    final FushiDatabase reopened = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );

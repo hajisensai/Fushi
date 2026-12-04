@@ -42,7 +42,7 @@ void main() {
   });
 
   Future<void> seedHealthyDb() async {
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(tempDir.path);
+    final FushiDatabase db = FushiDatabase(tempDir.path);
     await db.setPref('bug5076_marker', 'kept');
     await db.close();
   }
@@ -64,7 +64,7 @@ void main() {
   }
 
   Future<Object?> openAndCapture() async {
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(tempDir.path);
+    final FushiDatabase db = FushiDatabase(tempDir.path);
     addTearDown(() async {
       try {
         await db.close();

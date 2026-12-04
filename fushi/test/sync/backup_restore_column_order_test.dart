@@ -83,7 +83,7 @@ void main() {
     // 推荐包（备份）：旧库形态，uid 在表尾。
     final String srcDir = p.join(tmp.path, 'src');
     Directory(srcDir).createSync(recursive: true);
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir);
+    final FushiDatabase src = FushiDatabase(srcDir);
     await src.getAllProfiles();
     await moveProfilesUidToTail(src);
     final String zip = p.join(tmp.path, 'pack.zip');
@@ -105,7 +105,7 @@ void main() {
     const String localUid = '01a199bf-1234-7abc-8def-0123456789ab';
     const int createdAt = 1762044853000;
     const int updatedAt = 1762044999000;
-    final FushiDatabase local = FushiDatabase.forTestingDirectory(dstDir);
+    final FushiDatabase local = FushiDatabase(dstDir);
     await local.insertProfile(
       ProfilesCompanion.insert(
         name: 'local-profile',
@@ -143,7 +143,7 @@ void main() {
       raw.close();
     }
 
-    final FushiDatabase after = FushiDatabase.forTestingDirectory(dstDir);
+    final FushiDatabase after = FushiDatabase(dstDir);
     addTearDown(after.close);
     final List<ProfileRow> profiles = await after.getAllProfiles();
     final ProfileRow mine = profiles.singleWhere(
@@ -156,7 +156,7 @@ void main() {
   test('开库时还原已被按位置复制写坏的 profiles 行（两种错位方向）', () async {
     final String dir = p.join(tmp.path, 'broken');
     Directory(dir).createSync(recursive: true);
-    final FushiDatabase seed = FushiDatabase.forTestingDirectory(dir);
+    final FushiDatabase seed = FushiDatabase(dir);
     await seed.getAllProfiles();
     await moveProfilesUidToTail(seed);
     await seed.close();
@@ -187,7 +187,7 @@ void main() {
       raw.close();
     }
 
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dir);
+    final FushiDatabase db = FushiDatabase(dir);
     addTearDown(db.close);
     final Map<String, ProfileRow> byName = <String, ProfileRow>{
       for (final ProfileRow r in await db.getAllProfiles()) r.name: r,

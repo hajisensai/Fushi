@@ -112,7 +112,7 @@ Future<Map<String, int>> _migrateCopyAndCountProgress(
   scratch.createSync(recursive: true);
   final String copy = p.join(scratch.path, fushiDatabaseFileName);
   File(dbPath).copySync(copy);
-  final FushiDatabase migrate = FushiDatabase.forTestingDirectory(scratch.path);
+  final FushiDatabase migrate = FushiDatabase(scratch.path);
   await migrate.customSelect('SELECT 1').get();
   await migrate.close();
   final sqlite.Database db = sqlite.sqlite3.open(copy);
@@ -141,7 +141,7 @@ Future<Map<String, int>> _importAndCount(
     zipPath: zipPath,
     categories: cats,
   );
-  final FushiDatabase cur = FushiDatabase.forTestingDirectory(dbDir.path);
+  final FushiDatabase cur = FushiDatabase(dbDir.path);
   try {
     return <String, int>{
       for (final String t in tables)

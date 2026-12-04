@@ -15,10 +15,7 @@ void main() {
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('fushi_v167_');
     path = p.join(tmp.path, 'fushi.db');
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     await db.getAllTags(); // 触发建库
     await db.close();
   });
@@ -52,10 +49,7 @@ void main() {
 
   test('v166 → v167 加列：存量行原样、颜色时钟 NULL，之后能改色', () async {
     downgradeTo166();
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     addTearDown(db.close);
     final FavoriteSentenceRepository repo = FavoriteSentenceRepository(db);
     final FavoriteSentence before = (await repo.getAll()).single;
@@ -74,10 +68,7 @@ void main() {
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('PRAGMA user_version = 166');
     raw.dispose();
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     addTearDown(db.close);
     expect(await db.getAllFavoriteSentenceRows(), isEmpty);
     final sqlite.Database probe = sqlite.sqlite3.open(path);

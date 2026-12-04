@@ -78,7 +78,7 @@ void main() {
   ) async {
     final Directory srcDir = await Directory.systemTemp.createTemp('rk_src_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final FushiDatabase src = FushiDatabase(srcDir.path);
     await seed(src);
     await src.close();
     return p.join(srcDir.path, 'fushi.db');

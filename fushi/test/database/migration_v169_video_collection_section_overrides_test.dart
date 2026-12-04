@@ -34,10 +34,7 @@ void main() {
 
   test('v168 → v169 建表；重跑不报错不清数据；挂 video_books 外键', () async {
     final String path = p.join(tmp.path, 'fushi.db');
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     await db.getAllTags(); // 触发建库
     await db.close();
 
@@ -46,7 +43,7 @@ void main() {
     raw.execute('PRAGMA user_version = 168');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -72,7 +69,7 @@ void main() {
     probe.execute('PRAGMA user_version = 168');
     probe.dispose();
 
-    final FushiDatabase reopened = FushiDatabase.forTestingFile(
+    final FushiDatabase reopened = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -84,7 +81,7 @@ void main() {
   });
 
   test('批量覆盖 / 清除；删视频随外键清掉', () async {
-    final FushiDatabase db = FushiDatabase.forTestingFile(
+    final FushiDatabase db = FushiDatabase.atFile(
       p.join(tmp.path, 'fushi.db'),
       isMainProcess: false,
     );

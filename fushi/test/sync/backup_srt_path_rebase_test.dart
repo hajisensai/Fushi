@@ -54,7 +54,7 @@ void main() {
     await writeFile(p.join(srcAudio, 'u1', 'sub.srt'), 'SRT');
     await writeFile(p.join(srcAudio, 'u1', 'cover.jpg'), 'COVER');
 
-    final FushiDatabase srcDb = FushiDatabase.forTestingDirectory(srcDbDir);
+    final FushiDatabase srcDb = FushiDatabase(srcDbDir);
     await srcDb.upsertSrtBook(
       SrtBooksCompanion.insert(
         uid: 'srtbook_1',
@@ -111,7 +111,7 @@ void main() {
         zipPath: zipPath,
       );
 
-      final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(dstDbDir);
+      final FushiDatabase dstDb = FushiDatabase(dstDbDir);
       try {
         final SrtBookRow? row = await dstDb.getSrtBookByUid('srtbook_1');
         expect(row, isNotNull);
@@ -161,7 +161,7 @@ void main() {
       zipPath: zipPath,
     );
 
-    final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(dstDbDir);
+    final FushiDatabase dstDb = FushiDatabase(dstDbDir);
     try {
       final SrtBookRow? row = await dstDb.getSrtBookByUid('srtbook_1');
       expect(
@@ -202,7 +202,7 @@ void main() {
       zipPath: zipPath,
     );
 
-    final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(dstDbDir);
+    final FushiDatabase dstDb = FushiDatabase(dstDbDir);
     try {
       final SrtBookRow? row = await dstDb.getSrtBookByUid('srtbook_1');
       expect(row, isNotNull, reason: '坏 JSON 不得让整次导入失败');

@@ -12,7 +12,7 @@ import 'package:test/test.dart';
 void main() {
   Future<String> createDbAt(Directory directory) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.forTestingFile(
+    final FushiDatabase original = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -56,7 +56,7 @@ void main() {
     expect(hasTable(raw, 'item_scrape_meta'), isFalse);
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -82,7 +82,7 @@ void main() {
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = await createDbAt(directory);
 
-    final FushiDatabase seeded = FushiDatabase.forTestingFile(
+    final FushiDatabase seeded = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -95,7 +95,7 @@ void main() {
     raw.execute('PRAGMA user_version = 160');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );

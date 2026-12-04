@@ -43,7 +43,7 @@ void main() {
       Directory(dstDbDir).createSync(recursive: true);
       registerTestStorageRoots(documents: dst.path, support: dstDbDir);
 
-      final FushiDatabase curDb = FushiDatabase.forTestingDirectory(
+      final FushiDatabase curDb = FushiDatabase(
         dstDbDir,
         hostContext: appPrefsTestHostContext(),
       );
@@ -77,7 +77,7 @@ void main() {
       )..parent.createSync(recursive: true)).writeAsString('FORVO-DB-BYTES');
       registerTestStorageRoots(documents: src.path, support: srcDbDir);
 
-      final FushiDatabase srcDb = FushiDatabase.forTestingDirectory(
+      final FushiDatabase srcDb = FushiDatabase(
         srcDbDir,
         hostContext: appPrefsTestHostContext(),
       );
@@ -129,7 +129,7 @@ void main() {
         importSettings: false,
       );
 
-      final FushiDatabase after = FushiDatabase.forTestingDirectory(
+      final FushiDatabase after = FushiDatabase(
         dstDbDir,
         hostContext: appPrefsTestHostContext(),
       );

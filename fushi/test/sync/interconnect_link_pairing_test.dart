@@ -214,7 +214,7 @@ void main() {
     });
 
     test('端到端：链接 → 跳过死地址 → 零审批配对；明文地址不记为 learned', () async {
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
+      final FushiDatabase db = FushiDatabase(dir.path);
       addTearDown(db.close);
       final SyncRepository repo = SyncRepository(db);
       final String live = 'http://127.0.0.1:${server.port}';
@@ -277,7 +277,7 @@ void main() {
     });
 
     test('恶意链接冒用已配对 host 的 hostId 但指纹不符 → 不并入那一组', () async {
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
+      final FushiDatabase db = FushiDatabase(dir.path);
       addTearDown(db.close);
       final SyncRepository repo = SyncRepository(db);
       // 已配对的真 host：同一个 hostId，带证书指纹。
@@ -335,7 +335,7 @@ void main() {
     });
 
     test('链接里的 host 身份与实际应答不符 → unreachable（不向冒名者配对）', () async {
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
+      final FushiDatabase db = FushiDatabase(dir.path);
       addTearDown(db.close);
       final InterconnectLinkPairingResult result =
           await pairWithInterconnectLink(

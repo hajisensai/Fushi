@@ -143,7 +143,7 @@ void main() {
   /// 新装一个 183 库，再把第 3 批的东西全部拆掉、`user_version` 置 182——得到「182 形状」
   /// 的库（真实 v182 发版 fixture 由 PR-T 提供）。
   Future<void> writeV182ShapedDb() async {
-    final FushiDatabase fresh = FushiDatabase.forTestingDirectory(tmp.path);
+    final FushiDatabase fresh = FushiDatabase(tmp.path);
     await fresh.customSelect('SELECT 1').get();
     await fresh.customStatement('PRAGMA foreign_keys = OFF');
     for (final QueryRow row
@@ -262,7 +262,7 @@ void main() {
     const List<String> pending = <String>['zz/pending_probe (TEST)'];
     await writeV182ShapedDb();
     final List<int> before = File(dbPath()).readAsBytesSync();
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+    final FushiDatabase db = FushiDatabase(
       tmp.path,
       hostContext: DatabaseHostContext.forTests(
         allowPendingV183Segments: false,
@@ -293,7 +293,7 @@ void main() {
     await fresh.close();
 
     await writeV182ShapedDb();
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+    final FushiDatabase db = FushiDatabase(
       tmp.path,
       hostContext: DatabaseHostContext.forTests(snapshotBeforeV183: true),
     );
@@ -314,7 +314,7 @@ void main() {
     expect(snapshotUserVersion(), 182);
     expect(snapshotHasTable('schema_migration_segments'), isFalse);
 
-    final FushiDatabase again = FushiDatabase.forTestingDirectory(tmp.path);
+    final FushiDatabase again = FushiDatabase(tmp.path);
     expect(await userVersion(again), 183);
     expect(await batch3Shape(again), freshShape);
     await again.close();
@@ -324,7 +324,7 @@ void main() {
     '快照写不下（VACUUM INTO 报 SQLITE_FULL）：抛 V183SnapshotNoSpaceException，库原样',
     () async {
       await writeV182ShapedDb();
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      final FushiDatabase db = FushiDatabase(
         tmp.path,
         hostContext: DatabaseHostContext.forTests(
           snapshotBeforeV183: true,
@@ -356,7 +356,7 @@ void main() {
 
   test('快照写失败但不是空间不足：原样上抛，不冒充空间不足', () async {
     await writeV182ShapedDb();
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+    final FushiDatabase db = FushiDatabase(
       tmp.path,
       hostContext: DatabaseHostContext.forTests(
         snapshotBeforeV183: true,
@@ -387,7 +387,7 @@ void main() {
     final V183SnapshotLock held = V183SnapshotLock.tryAcquire(dbPath())!;
     // 同一把锁拿第二次（另一条连接 / 另一进程的视角）拿不到。
     expect(V183SnapshotLock.tryAcquire(dbPath()), isNull);
-    final FushiDatabase blocked = FushiDatabase.forTestingDirectory(
+    final FushiDatabase blocked = FushiDatabase(
       tmp.path,
       hostContext: DatabaseHostContext.forTests(snapshotBeforeV183: true),
     );
@@ -401,7 +401,7 @@ void main() {
 
     // 上次崩溃留下的别家暂存件：持锁后清掉，不留与库一样大的残骸。
     File('${dbPath()}$kV183SnapshotSuffix.999999.tmp').writeAsStringSync('x');
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+    final FushiDatabase db = FushiDatabase(
       tmp.path,
       hostContext: DatabaseHostContext.forTests(snapshotBeforeV183: true),
     );
@@ -414,7 +414,7 @@ void main() {
 
   test('段提交前崩溃：整段回滚、user_version 不前移；重开从该段接着跑', () async {
     await writeV182ShapedDb();
-    final FushiDatabase crashing = FushiDatabase.forTestingDirectory(
+    final FushiDatabase crashing = FushiDatabase(
       tmp.path,
       hostContext: DatabaseHostContext.forTests(
         faults: _CrashAt(MigrationFaultPoint.beforeSegmentCommit, 's01/ddl'),
@@ -426,7 +426,7 @@ void main() {
     );
     await crashing.close();
 
-    final FushiDatabase reopened = FushiDatabase.forTestingDirectory(tmp.path);
+    final FushiDatabase reopened = FushiDatabase(tmp.path);
     expect(await userVersion(reopened), 183);
     final List<String> ids = await ledgerIds(reopened);
     expect(ids, contains('s01/ddl'));
@@ -436,7 +436,7 @@ void main() {
 
   test('段提交后崩溃：已提交的段不重做（账本行在），其余段照跑', () async {
     await writeV182ShapedDb();
-    final FushiDatabase crashing = FushiDatabase.forTestingDirectory(
+    final FushiDatabase crashing = FushiDatabase(
       tmp.path,
       hostContext: DatabaseHostContext.forTests(
         faults: _CrashAt(MigrationFaultPoint.afterSegmentCommit, 's01/ddl'),
@@ -448,7 +448,7 @@ void main() {
     );
     await crashing.close();
 
-    final FushiDatabase reopened = FushiDatabase.forTestingDirectory(tmp.path);
+    final FushiDatabase reopened = FushiDatabase(tmp.path);
     expect(await userVersion(reopened), 183);
     expect(await ledgerIds(reopened), contains('z99/verify'));
     await reopened.close();
@@ -458,7 +458,7 @@ void main() {
     // 测试库默认空登记表；z99 仍跑 kV183RetiredPrefKeyFamilies 的断言（P0 时为空，
     // 照样前移）。族由各项 PR 追加后，这条升级自然覆盖它们。
     await writeV182ShapedDb();
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(tmp.path);
+    final FushiDatabase db = FushiDatabase(tmp.path);
     expect(await userVersion(db), 183);
     await db.close();
   });

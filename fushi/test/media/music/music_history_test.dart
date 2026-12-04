@@ -18,7 +18,7 @@ void main() {
 
   setUp(() {
     directory = Directory.systemTemp.createTempSync('music_history');
-    db = FushiDatabase.forTestingFile(
+    db = FushiDatabase.atFile(
       '${directory.path}/test.db',
       isMainProcess: false,
     );

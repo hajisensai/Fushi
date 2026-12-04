@@ -25,9 +25,7 @@ Future<Directory> _tempDir(String prefix) async {
 }
 
 Future<FushiDatabase> _freshDb(String prefix) async {
-  final FushiDatabase db = FushiDatabase.forTestingDirectory(
-    (await _tempDir(prefix)).path,
-  );
+  final FushiDatabase db = FushiDatabase((await _tempDir(prefix)).path);
   addTearDown(db.close);
   return db;
 }

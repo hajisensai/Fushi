@@ -64,7 +64,7 @@ void main() {
     File(
       p.join(dir.path, 'fushi.db'),
     ).writeAsBytesSync(dbFile.content as List<int>);
-    return FushiDatabase.forTestingDirectory(dir.path);
+    return FushiDatabase(dir.path);
   }
 
   /// Seeds one game (`G1`, scrape identity bgm:100, cover on disk) with a
@@ -82,7 +82,7 @@ void main() {
     File(p.join(covers, '$gameId.png'))
       ..createSync(recursive: true)
       ..writeAsStringSync('PNG');
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
+    final FushiDatabase db = FushiDatabase(dbDir);
     await db.upsertGalgame(
       GalgamesCompanion.insert(
         id: gameId,
@@ -473,7 +473,7 @@ void main() {
       dbDirectory: curDbDir,
       zipPath: zip,
     );
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
+    final FushiDatabase cur = FushiDatabase(curDbDir);
     try {
       final List<GalgameRow> games = await cur.getAllGalgames();
       expect(games, hasLength(1));
@@ -503,7 +503,7 @@ void main() {
       zipPath: zip,
       categories: allExcept(BackupCategory.games),
     );
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
+    final FushiDatabase cur = FushiDatabase(curDbDir);
     try {
       expect(await countRows(cur, 'galgames'), 0);
       expect(await countRows(cur, 'galgame_sessions'), 0);
@@ -543,7 +543,7 @@ void main() {
         dbDirectory: curDbDir,
         zipPath: legacyZip,
       );
-      final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
+      final FushiDatabase cur = FushiDatabase(curDbDir);
       try {
         expect(
           await countRows(cur, 'galgames'),
@@ -585,7 +585,7 @@ void main() {
     File(p.join(curCovers, 'T1.jpg'))
       ..createSync(recursive: true)
       ..writeAsStringSync('JPG');
-    final FushiDatabase seed = FushiDatabase.forTestingDirectory(curDbDir);
+    final FushiDatabase seed = FushiDatabase(curDbDir);
     await seed.upsertGalgame(
       GalgamesCompanion.insert(
         id: 'T1',
@@ -620,7 +620,7 @@ void main() {
       zipPath: zip,
     );
 
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
+    final FushiDatabase cur = FushiDatabase(curDbDir);
     try {
       final List<GalgameRow> games = await cur.getAllGalgames();
       expect(games.map((GalgameRow g) => g.id).toSet(), <String>{
@@ -733,7 +733,7 @@ void main() {
       dbDirectory: curDbDir,
       zipPath: zip,
     );
-    final FushiDatabase again = FushiDatabase.forTestingDirectory(curDbDir);
+    final FushiDatabase again = FushiDatabase(curDbDir);
     try {
       expect(await countRows(again, 'galgames'), 2);
       expect(await countRows(again, 'galgame_sessions'), 2);
@@ -900,7 +900,7 @@ void main() {
       zipPath: zip,
       categories: allExcept(BackupCategory.games),
     );
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
+    final FushiDatabase cur = FushiDatabase(curDbDir);
     try {
       expect(await countRows(cur, 'galgames'), 0);
       expect(await countRows(cur, 'galgame_sessions'), 0);

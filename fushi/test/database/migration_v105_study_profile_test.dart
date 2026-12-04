@@ -20,7 +20,7 @@ void main() {
     bool withProfiles = true,
   }) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.forTestingFile(
+    final FushiDatabase original = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -96,7 +96,7 @@ void main() {
     final ({String path, int activeId, int otherId}) seed =
         await seedV104Database(directory);
 
-    final FushiDatabase upgraded = FushiDatabase.forTestingFile(
+    final FushiDatabase upgraded = FushiDatabase.atFile(
       seed.path,
       isMainProcess: false,
     );
@@ -167,7 +167,7 @@ void main() {
     final ({String path, int activeId, int otherId}) seed =
         await seedV104Database(directory);
 
-    final FushiDatabase upgraded = FushiDatabase.forTestingFile(
+    final FushiDatabase upgraded = FushiDatabase.atFile(
       seed.path,
       isMainProcess: false,
     );
@@ -205,7 +205,7 @@ void main() {
     final ({String path, int activeId, int otherId}) seed =
         await seedV104Database(directory, withProfiles: false);
 
-    final FushiDatabase upgraded = FushiDatabase.forTestingFile(
+    final FushiDatabase upgraded = FushiDatabase.atFile(
       seed.path,
       isMainProcess: false,
     );
@@ -236,7 +236,7 @@ void main() {
     final ({String path, int activeId, int otherId}) seed =
         await seedV104Database(directory);
 
-    final FushiDatabase upgraded = FushiDatabase.forTestingFile(
+    final FushiDatabase upgraded = FushiDatabase.atFile(
       seed.path,
       isMainProcess: false,
     );

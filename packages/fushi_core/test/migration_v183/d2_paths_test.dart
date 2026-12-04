@@ -656,7 +656,7 @@ void main() {
       }(raw);
       raw.close();
       final DatabaseHostContext base = _hostFor(FixtureDevice.android);
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      final FushiDatabase db = FushiDatabase(
         dir.path,
         hostContext: DatabaseHostContext.forTests(
           resolveRoots: base.resolveRoots,
@@ -851,7 +851,7 @@ Future<void> _openWith(
   FixtureDevice device, {
   MigrationFaultInjector? faults,
 }) async {
-  final FushiDatabase db = FushiDatabase.forTestingDirectory(
+  final FushiDatabase db = FushiDatabase(
     dir.path,
     hostContext: _hostFor(device, faults: faults),
   );

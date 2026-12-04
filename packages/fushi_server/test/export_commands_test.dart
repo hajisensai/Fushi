@@ -35,9 +35,7 @@ void main() {
     await ServerConfig.defaults(dataDir: dataDir).save(configFile);
     paths = ServerPaths(dataDir);
     await paths.ensureLayout();
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
-      paths.support.path,
-    );
+    final FushiDatabase db = FushiDatabase(paths.support.path);
     await db.upsertDictionaryMeta(
       DictionaryMetadataCompanion.insert(
         name: 'JMdict',
@@ -105,7 +103,7 @@ void main() {
     expect(r['bytes'], greaterThan(0));
 
     final Directory other = await Directory(p.join(tmp.path, 'other')).create();
-    final FushiDatabase otherDb = FushiDatabase.forTestingDirectory(other.path);
+    final FushiDatabase otherDb = FushiDatabase(other.path);
     final Directory otherRoot = Directory(p.join(other.path, 'dicts'));
     await SyncAssetPackageService(db: otherDb).importDictionaryPackage(
       packageFile: File(target),
@@ -145,7 +143,7 @@ void main() {
     late FushiDatabase db;
     late _RecordingPackages packages;
     setUp(() async {
-      db = FushiDatabase.forTestingDirectory(paths.support.path);
+      db = FushiDatabase(paths.support.path);
       packages = _RecordingPackages(db);
       // BUG-4197：独立字幕书由 cue 生成了正文 EPUB，book_key 指向那本正文，wire 身份是 uid。
       await db.upsertSrtBook(

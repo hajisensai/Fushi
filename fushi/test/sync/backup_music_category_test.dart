@@ -108,7 +108,7 @@ Future<String> _backupWithMusic(
 }) async {
   final String dbDir = p.join(root.path, 'support');
   Directory(dbDir).createSync(recursive: true);
-  final FushiDatabase src = FushiDatabase.forTestingDirectory(dbDir);
+  final FushiDatabase src = FushiDatabase(dbDir);
   await _seedUserData(
     src,
     playlistName: 'Backup list',
@@ -184,7 +184,7 @@ void main() {
     addTearDown(() => cleanupTempDir(curRoot));
     final String curDir = p.join(curRoot.path, 'support');
     Directory(curDir).createSync(recursive: true);
-    final FushiDatabase seed = FushiDatabase.forTestingDirectory(curDir);
+    final FushiDatabase seed = FushiDatabase(curDir);
     // 本机：歌单旧（100 < 200，备份胜出）、歌词新（90 > 50，本机胜出）、一条同刻播放。
     await _seedUserData(
       seed,
@@ -209,7 +209,7 @@ void main() {
       zipPath: zip,
     );
 
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir);
+    final FushiDatabase cur = FushiDatabase(curDir);
     addTearDown(cur.close);
     final List<MusicPlaylistRow> lists = await cur.listMusicPlaylists();
     expect(lists.single.name, 'Backup list');
@@ -282,7 +282,7 @@ void main() {
     addTearDown(() => cleanupTempDir(curRoot));
     final String curDir = p.join(curRoot.path, 'support');
     Directory(curDir).createSync(recursive: true);
-    final FushiDatabase seed = FushiDatabase.forTestingDirectory(curDir);
+    final FushiDatabase seed = FushiDatabase(curDir);
     // 本机曾把重复曲目 t2 并进 win、t1 并进 win1。
     await seed.customStatement(
       'INSERT INTO music_track_uid_aliases (alias_uid, track_uid, created_at) '
@@ -295,7 +295,7 @@ void main() {
       zipPath: zip,
     );
 
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir);
+    final FushiDatabase cur = FushiDatabase(curDir);
     addTearDown(cur.close);
     final List<QueryRow> entries = await cur
         .customSelect(

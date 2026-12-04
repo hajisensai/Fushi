@@ -30,7 +30,7 @@ void main() {
 
   /// 建一个真实漂移形状的 v95 库：当前 schema 建满，摘掉四级台阶的产物并把版本写回 95。
   Future<void> seedDriftedV95() async {
-    final FushiDatabase fresh = FushiDatabase.forTestingFile(
+    final FushiDatabase fresh = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
     );
@@ -99,7 +99,7 @@ void main() {
   test('v95 -> v97：七列补齐、墓碑列改名、存量行无损、导入书能落库', () async {
     await seedDriftedV95();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
     );
@@ -163,7 +163,7 @@ void main() {
   });
 
   test('正常 v95 库（列齐全）升到 v97 全部短路 no-op、不报列已存在', () async {
-    final FushiDatabase fresh = FushiDatabase.forTestingFile(
+    final FushiDatabase fresh = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
     );
@@ -176,7 +176,7 @@ void main() {
     } finally {
       raw.dispose();
     }
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
     );

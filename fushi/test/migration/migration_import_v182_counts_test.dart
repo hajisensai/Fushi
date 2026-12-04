@@ -152,7 +152,7 @@ void main() {
     // 新装机器上的活库：当前 schema、空库。
     final Directory dbDir = Directory(p.join(tmp.path, 'support'))
       ..createSync();
-    final FushiDatabase live = FushiDatabase.forTestingDirectory(dbDir.path);
+    final FushiDatabase live = FushiDatabase(dbDir.path);
     await live.customSelect('SELECT 1').get();
     await live.close();
 

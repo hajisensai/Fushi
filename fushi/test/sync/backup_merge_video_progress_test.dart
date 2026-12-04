@@ -28,7 +28,7 @@ void main() {
   ) async {
     final Directory dir = await Directory.systemTemp.createTemp('vp_src_');
     addTearDown(() => cleanupTempDir(dir));
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(dir.path);
+    final FushiDatabase src = FushiDatabase(dir.path);
     await seed(src);
     await src.close();
     return p.join(dir.path, 'fushi.db');
@@ -38,7 +38,7 @@ void main() {
     Future<void> Function(FushiDatabase target) seed,
   ) async {
     final Directory dir = await Directory.systemTemp.createTemp('vp_tgt_');
-    final FushiDatabase target = FushiDatabase.forTestingDirectory(dir.path);
+    final FushiDatabase target = FushiDatabase(dir.path);
     addTearDown(() async {
       await target.close();
       await cleanupTempDir(dir);

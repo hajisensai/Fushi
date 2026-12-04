@@ -20,7 +20,7 @@ import 'temp_dir_cleanup.dart';
 Future<FushiDatabase> _freshDb(String prefix) async {
   final Directory dir = await Directory.systemTemp.createTemp(prefix);
   addTearDown(() => cleanupTempDir(dir));
-  return FushiDatabase.forTestingDirectory(dir.path);
+  return FushiDatabase(dir.path);
 }
 
 void main() {

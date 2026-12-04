@@ -59,7 +59,7 @@ void main() {
 
   setUp(() {
     directory = Directory.systemTemp.createTempSync('music_hist_cred');
-    db = FushiDatabase.forTestingFile(
+    db = FushiDatabase.atFile(
       '${directory.path}/test.db',
       isMainProcess: false,
     );
@@ -377,7 +377,7 @@ void main() {
     final MusicPlayItem ssItem = musicServerPlayItem(ss, track);
     final String ssToken = Uri.parse(ssItem.path).queryParameters['t']!;
     final String path = '${directory.path}/legacy.db';
-    final FushiDatabase fresh = FushiDatabase.forTestingFile(
+    final FushiDatabase fresh = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -437,7 +437,7 @@ void main() {
     raw.execute('PRAGMA user_version = 173');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );

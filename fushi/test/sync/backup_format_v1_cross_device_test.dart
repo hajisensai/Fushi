@@ -109,7 +109,7 @@ void main() {
 
   /// 本机的活库（当前 schema）。[sources] 依次登记成本地来源（id 从 1 起）。
   Future<void> createLiveDb(List<(String, String)> sources) async {
-    final FushiDatabase live = FushiDatabase.forTestingDirectory(dstSupport);
+    final FushiDatabase live = FushiDatabase(dstSupport);
     try {
       // 首条语句建库（开库是惰性的）。
       await live.customSelect('SELECT 1').get();
@@ -237,7 +237,7 @@ void main() {
     final String zip = buildFormat1Pack();
     await createLiveDb(<(String, String)>[('video', r'E:\MyVideos')]);
     // 设备本地表（覆盖导入从 bak 回灌）：本机来源 1 下的一份探测缓存。
-    final FushiDatabase live = FushiDatabase.forTestingDirectory(dstSupport);
+    final FushiDatabase live = FushiDatabase(dstSupport);
     try {
       await live.customStatement(
         'INSERT INTO video_file_specs (file_path, file_size_bytes, '
@@ -316,7 +316,7 @@ void main() {
       ..createSync(recursive: true)
       ..writeAsStringSync('1\n00:00:00,000 --> 00:00:01,000\nhi\n');
     await createLiveDb(<(String, String)>[('video', localLib)]);
-    final FushiDatabase live = FushiDatabase.forTestingDirectory(dstSupport);
+    final FushiDatabase live = FushiDatabase(dstSupport);
     try {
       // 设置层的路径类偏好（`video_remote_subtitle`：远端视频手选字幕），库内形态。
       await live.customStatement(
@@ -352,7 +352,7 @@ void main() {
       isNot(startsWith('fushi-src://1/')),
       reason: r'换进来的库的来源 1 是 D:\Media\Anime，不是本机的 LocalLib',
     );
-    final FushiDatabase after = FushiDatabase.forTestingDirectory(dstSupport);
+    final FushiDatabase after = FushiDatabase(dstSupport);
     try {
       final StoredPathMapper mapper = buildStoredPathMapper(
         rootRegistry.hostRoots,
@@ -412,7 +412,7 @@ void main() {
 
   test('格式 2 清单里越界的包内路径：动任何文件之前整包拒绝', () async {
     final Directory srcDir = Directory(p.join(tmp.path, 'src2'))..createSync();
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final FushiDatabase src = FushiDatabase(srcDir.path);
     await src.customSelect('SELECT 1').get();
     await src.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
     await src.close();
@@ -486,7 +486,7 @@ void main() {
     }
     enc.close();
 
-    final FushiDatabase live = FushiDatabase.forTestingDirectory(dstSupport);
+    final FushiDatabase live = FushiDatabase(dstSupport);
     try {
       expect(
         await BackupRestoreService.previewMergeRestore(

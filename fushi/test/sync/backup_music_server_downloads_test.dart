@@ -35,7 +35,7 @@ MusicRemoteTracksCompanion _remote(
 
 /// 本机：两首服务器曲目在库、都有离线副本（文件真在磁盘上）。返回 uid → 文件。
 Future<Map<String, File>> _seedDevice(String dbDir, Directory files) async {
-  final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
+  final FushiDatabase db = FushiDatabase(dbDir);
   final Map<String, File> out = <String, File>{};
   for (final String uid in <String>['srva', 'srvb']) {
     final Directory album = Directory(
@@ -67,7 +67,7 @@ Future<String> _backup(
 ) async {
   final String dbDir = p.join(root.path, 'support');
   Directory(dbDir).createSync(recursive: true);
-  final FushiDatabase src = FushiDatabase.forTestingDirectory(dbDir);
+  final FushiDatabase src = FushiDatabase(dbDir);
   for (final MusicRemoteTracksCompanion r in remote) {
     await src.into(src.musicRemoteTracks).insert(r);
   }
@@ -98,7 +98,7 @@ void main() {
     Map<String, File> seeded, {
     required Map<String, String> titles,
   }) async {
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(curDir);
+    final FushiDatabase db = FushiDatabase(curDir);
     addTearDown(db.close);
     final Map<String, MusicServerDownloadRow> rows = await db
         .listMusicServerDownloadsOf(seeded.keys);
@@ -165,7 +165,7 @@ void main() {
       titles: <String, String>{'srva': 'Merged srva', 'srvb': 'Merged srvb'},
     );
     // 放回曲库是本机的设备本地修正：不抬 updated_at（不当成新编辑传给别的设备）。
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(curDir);
+    final FushiDatabase db = FushiDatabase(curDir);
     addTearDown(db.close);
     expect((await db.getMusicRemoteTrack('srva'))!.updatedAt, 900);
   });

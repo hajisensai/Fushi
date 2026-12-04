@@ -58,8 +58,7 @@ class CommandHarness {
           .cast<String, Object?>();
 
   /// 重新打开命令写过的那份库（命令结束时已关闭）。
-  FushiDatabase openDb() =>
-      FushiDatabase.forTestingDirectory(p.join(dataDir, 'support'));
+  FushiDatabase openDb() => FushiDatabase(p.join(dataDir, 'support'));
 
   Future<void> dispose() async {
     enginePaths = const UninstalledEnginePaths();
