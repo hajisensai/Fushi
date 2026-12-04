@@ -248,6 +248,42 @@ void main() {
       expect(j['runningBefore'], isTrue, reason: '$j');
       expect(j['leftAfterStop'], 0, reason: '$j');
     }, timeout: const Timeout(Duration(minutes: 3)));
+
+    test('a real task shaped like the installed ones (cmd running node, '
+        'output appended to a file): it ends within the time limit with '
+        'result 0 and its output is in the file', () async {
+      final String? node = _whichOnPath('node.exe');
+      if (node == null) {
+        markTestSkipped('no node.exe on PATH');
+        return;
+      }
+      final Directory dir = Directory.systemTemp.createTempSync('fushi task ');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final ProcessResult r =
+          await _helperScript(_kNodeTaskScenario, <String, String>{
+            'FUSHI_TASK_NAME': 'FushiNoConsoleWindowNodeTest-$pid',
+            'FUSHI_TASK_NODE': node,
+            'FUSHI_TASK_DIR': dir.path,
+          });
+      final String out = '${r.stdout}'.trim();
+      if (out.contains('UNAVAILABLE')) {
+        markTestSkipped('no Task Scheduler for this user here: $out');
+        return;
+      }
+      expect(r.exitCode, 0, reason: '$out\n${r.stderr}');
+      final Map<String, Object?> j =
+          jsonDecode(out.split('\n').last) as Map<String, Object?>;
+      expect(j['done'], isTrue, reason: 'still running after 30 s: $j');
+      expect(j['result'], 0, reason: '$j');
+      expect(
+        File('${dir.path}${Platform.pathSeparator}up load.log')
+            .readAsStringSync()
+            .split(RegExp(r'\r?\n'))
+            .where((String l) => l.isNotEmpty)
+            .toList(),
+        <String>['out --days 3', 'err --days 3'],
+      );
+    }, timeout: const Timeout(Duration(minutes: 2)));
   }, skip: Platform.isWindows ? false : 'Windows Task Scheduler');
 }
 
@@ -359,6 +395,53 @@ try {
   $left = Get-Left
   for ($i = 0; $i -lt 40 -and $left -gt 0; $i++) { Start-Sleep -Milliseconds 250; $left = Get-Left }
   @{ result = $result; runningBefore = $running; leftAfterStop = $left } | ConvertTo-Json -Compress
+} finally {
+  Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue
+}
+''';
+
+/// The first [exe] on PATH, or null.
+String? _whichOnPath(String exe) {
+  for (final String d in (Platform.environment['PATH'] ?? '').split(';')) {
+    if (d.isEmpty) continue;
+    final File f = File('$d${Platform.pathSeparator}$exe');
+    if (f.existsSync()) return f.path;
+  }
+  return null;
+}
+
+/// The command line of tool/install_claude_usage_upload.ps1 (cmd /c "node
+/// script args >> log 2>&1", paths with spaces) with a script that writes a
+/// line to stdout and one to stderr: the task must end by itself (within
+/// 30 s) with result 0 and both lines in the file.
+const String _kNodeTaskScenario = r'''
+$ErrorActionPreference = 'Stop'
+. $env:FUSHI_TASK_HELPER
+$n = $env:FUSHI_TASK_NAME
+$script = Join-Path $env:FUSHI_TASK_DIR 'up load.mjs'
+$log = Join-Path $env:FUSHI_TASK_DIR 'up load.log'
+Set-Content -LiteralPath $script -Encoding ascii -Value @'
+const a = process.argv.slice(2).join(' ');
+console.log('out ' + a);
+console.error('err ' + a);
+'@
+$arg = "/c `"`"$env:FUSHI_TASK_NODE`" `"$script`" --days 3 >> `"$log`" 2>&1`""
+try {
+  try {
+    Register-HiddenConsoleTask -TaskName $n -Execute 'cmd.exe' -Argument $arg | Out-Null
+  } catch {
+    "UNAVAILABLE $($_.Exception.Message)"
+    exit 0
+  }
+  Start-ScheduledTask -TaskName $n
+  $done = $false
+  for ($i = 0; $i -lt 120 -and -not $done; $i++) {
+    Start-Sleep -Milliseconds 250
+    $info = Get-ScheduledTaskInfo -TaskName $n
+    $done = (Get-ScheduledTask -TaskName $n).State -ne 'Running' -and $info.LastTaskResult -ne 267011 -and $info.LastTaskResult -ne 267009
+  }
+  if (-not $done) { Stop-ScheduledTask -TaskName $n }
+  @{ done = $done; result = (Get-ScheduledTaskInfo -TaskName $n).LastTaskResult } | ConvertTo-Json -Compress
 } finally {
   Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue
 }
