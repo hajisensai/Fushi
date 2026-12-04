@@ -103,17 +103,6 @@ const Map<String, Set<String>> kNonCoverRawWriters = <String, Set<String>>{
         '_restoreSidecars',
         '_displaceSidecarsFor',
       },
-  // 下载管线（#1427 起派生 coversDir 做新集提醒配图的来源准入）：三处裸写分别是
-  // torrent metainfo 与两条字幕 sidecar 的落地，都不是封面。
-  '../packages/fushi_engine/lib/media/video/download/video_download_pipeline_service.dart':
-      <String>{
-        // 手动入队时把 .torrent 的 metainfo 字节落到任务目录。
-        'enqueueManual',
-        // 旧版暂存字幕搬到片子旁边（copy + rename）。
-        '_installLegacyStagedSubtitles',
-        // 新字幕 sidecar 的原子安装（临时文件 writeAsBytes + rename）。
-        '_installSidecarAtTargetAtomically',
-      },
   // 路径派生的定义处（videoCoversDirectory / gameCoversDirectory 在这里）。4w_veZGiQ7
   // 起多了一处裸写：启动期把旧版落在平台 Documents 根的诊断文件（error_log.txt、
   // 崩溃面包屑、activity_*.breadcrumb，按确切文件名白名单筛）rename / copy 进
@@ -280,13 +269,14 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
             '由 extractVideoCover 写。文件里的裸写是 _moveFileInto 搬上传的视频本体与'
             '字幕，与封面无关（逐函数名单见 kNonCoverRawWriters）。',
       ),
-  '../packages/fushi_engine/lib/media/video/download/video_download_pipeline_service.dart':
+  // 下载管线的入库处理器（batch4 N5 从管线本体拆出）。管线本体与各形态处理器里的
+  // 裸写（torrent metainfo、字幕 sidecar）不派生封面目的地，不在本表。
+  '../packages/fushi_engine/lib/media/video/download/video_download_pipeline/organized_video_import.part.dart':
       (
-        CoverDeriverRole.rawWritesNonCoverAssets,
+        CoverDeriverRole.derivesPathOnly,
         '订阅新集提醒的配图：派生 coversDir 只为 CoverMetaStore 判「这本书的封面是不是'
             '自动抽帧来的、能不能覆盖」，真正的封面字节由 extractVideoCover 写（它自己'
-            '按 writesViaService 登记）。文件里的裸写是 torrent metainfo 与字幕 sidecar，'
-            '与封面无关（逐函数名单见 kNonCoverRawWriters）。',
+            '按 writesViaService 登记），本文件自己不写字节。',
       ),
 };
 

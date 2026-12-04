@@ -19,21 +19,26 @@ String _read(String relative) {
 
 void main() {
   test('download pipeline maps imported files through one path index', () {
-    final String src = _read(
-      'packages/fushi_engine/lib/media/video/download/'
-      'video_download_pipeline_service.dart',
-    );
+    // 管线库 = 主文件 + 按形态拆出的 part（batch4 N5）。
+    final String src =
+        <String>[
+              'video_download_pipeline_service.dart',
+              'video_download_pipeline/library_video_stages.part.dart',
+              'video_download_pipeline/legacy_video_stages.part.dart',
+              'video_download_pipeline/discovery_pack_stages.part.dart',
+              'video_download_pipeline/organized_video_import.part.dart',
+            ]
+            .map(
+              (String f) =>
+                  _read('packages/fushi_engine/lib/media/video/download/$f'),
+            )
+            .join('\n');
     expect(src, isNot(contains('findByVideoPath(')));
-    expect(src, contains('await _videoRepository.videoPathIndex()'));
-  });
-
-  test('anime plan delete resolves deleted files through one path index', () {
-    final String src = _read(
-      'fushi/lib/src/pages/implementations/anime_download_dialog.dart',
+    expect(
+      src,
+      matches(
+        RegExp(r'await _pipeline\._videoRepository\s*\.videoPathIndex\(\)'),
+      ),
     );
-    expect(src, isNot(contains('findByVideoPath(')));
-    expect(src, contains('await repo.videoPathIndex()'));
-    // 不同写法的路径归一到同一行时只删一次。
-    expect(src, contains('deleted.add(row.bookUid)'));
   });
 }

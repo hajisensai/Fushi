@@ -10,8 +10,8 @@
 ///   `sourceFolderPath` / 下载任务保存位置共用的锚点，这些锚点由 IO 层
 ///   （`VideoFilenameOrganizeService`）逐一核对、迁移或拒绝。
 ///
-/// 规范名与下载整理器（`VideoDownloadOrganizer`）同一形态、同一套非法字符替身
-/// （全角，[fullwidthSafeFileName]）：
+/// 规范名与下载整理器（`VideoDownloadOrganizer`）同一份命名规则
+/// （`video_library_naming.dart`，全角替身）：
 /// - 电影：`标题 (年份)/标题 (年份).ext`
 /// - 剧集：`标题 (年份)/Season 01/标题 (年份) - S01E02.ext`（一个文件绑多集：
 ///   `S01E01-E02`）
@@ -21,6 +21,7 @@ import 'package:fushi_core/fushi_core.dart' show platformPathKey;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/media_extensions.dart' show kVideoExtensions;
+import 'package:fushi_engine/media/video/video_library_naming.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show sidecarSubtitlesForDeletedVideo;
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
@@ -69,16 +70,15 @@ class VideoFilenameIdentity {
   bool get isEpisode => seasonNumber != null && episodeNumbers.isNotEmpty;
 }
 
-/// 作品目录名（`标题 (年份)`）；标题安全化后为空返回 null。
+/// 作品目录名（`标题 (年份)`，[videoLibraryWorkDirectoryName]）；标题安全化后为空
+/// 返回 null。
 String? canonicalVideoWorkDirectoryName(VideoFilenameIdentity identity) {
-  final String title = fullwidthSafeFileName(identity.title);
-  if (title.isEmpty) return null;
-  return identity.year == null ? title : '$title (${identity.year})';
+  try {
+    return videoLibraryWorkDirectoryName(identity.title, identity.year);
+  } on FormatException {
+    return null;
+  }
 }
-
-/// 季目录名（`Season 01`，特典季 `Season 00`，与下载整理器同一形态）。
-String canonicalVideoSeasonDirectoryName(int seasonNumber) =>
-    'Season ${seasonNumber.toString().padLeft(2, '0')}';
 
 /// 规范目录相对来源库根的段：电影 `[标题 (年份)]`，剧集
 /// `[标题 (年份), Season 01]`（横跨多季的只到作品层）。标题为空返回 null。
@@ -90,7 +90,7 @@ List<String>? canonicalVideoDirectorySegments(VideoFilenameIdentity identity) {
   }
   return <String>[
     work,
-    canonicalVideoSeasonDirectoryName(identity.seasonNumber!),
+    videoLibrarySeasonDirectoryName(identity.seasonNumber!),
   ];
 }
 
@@ -99,13 +99,13 @@ String? canonicalVideoFileStem(VideoFilenameIdentity identity) {
   final String? root = canonicalVideoWorkDirectoryName(identity);
   if (root == null) return null;
   if (!identity.isEpisode) return root;
-  final String season = identity.seasonNumber!.toString().padLeft(2, '0');
   final List<int> episodes = <int>{...identity.episodeNumbers}.toList()..sort();
-  final String first = episodes.first.toString().padLeft(2, '0');
-  final String range = episodes.length == 1
-      ? 'E$first'
-      : 'E$first-E${episodes.last.toString().padLeft(2, '0')}';
-  return '$root - S$season$range';
+  return videoLibraryEpisodeFileStem(
+    root,
+    identity.seasonNumber!,
+    episodes.first,
+    episodes.last,
+  );
 }
 
 /// 调用方点名的落点（AI 助手 / CLI 的「把这个文件搬到这里、改成这个名」）：不按

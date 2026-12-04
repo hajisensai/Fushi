@@ -24,7 +24,8 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_task_display.dart';
 import 'package:fushi/src/media/video/download/video_download_error_presentation.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show downloadOnlyKindOfOrganizationPolicy, videoDownloadJobCanRelocate;
+    show videoDownloadJobCanRelocate;
+import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -350,8 +351,8 @@ DiscoveryMediaKind? videoDownloadJobDiscoveryKind(VideoDownloadJobRow job) =>
 /// 面板据此给一个直达导入对话框的补救入口（音频预填，用户只需再给一个字幕）。
 bool videoDownloadJobNeedsAudiobookPairing(VideoDownloadJobRow job) =>
     job.lifecycle == VideoDownloadJobLifecycle.completed &&
-    downloadOnlyKindOfOrganizationPolicy(job.organizationPolicy) ==
-        DiscoveryMediaKind.audiobook;
+    job.organization ==
+        const DownloadOnlyOrganization(DiscoveryMediaKind.audiobook);
 
 /// 类型筛选（纯函数）。
 List<VideoDownloadJobRow> filterVideoDownloadJobsByKind(

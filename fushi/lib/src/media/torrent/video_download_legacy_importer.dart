@@ -45,7 +45,10 @@ import 'package:fushi_engine/foundation/host_steps.dart';
 import 'package:fushi_engine/media/metadata/credential_redaction.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_engine/media/discovery/discovery_models.dart'
+    show DiscoveryMediaKind;
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart'
     show
         VideoDownloadSubscriptionConfigIssue,
@@ -392,7 +395,7 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
         <VideoDownloadSubscriptionRow>[
           for (final VideoDownloadSubscriptionRow row
               in await db.getVideoDownloadSubscriptions())
-            if (row.organizationPolicy == 'legacy') row,
+            if (row.organization is LegacyVideoOrganization) row,
         ];
     if (prepared.files.isEmpty && legacyRows.isEmpty) {
       // 没有旧数据（新装、或旧版从没用过番剧下载）：不落安装身份、不解析来源。
@@ -736,10 +739,10 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
     // Legacy JSON stores a content kind, but no discovery source identity.
     // `auto` is ambiguous (mixed books/videos and some manga sources used it),
     // so only explicit non-video kinds can be routed to discovery import.
-    final String? discoveryKind = switch (plan.contentKind) {
-      LegacyDownloadPlan.kindBook => 'novel',
-      LegacyDownloadPlan.kindAudiobook => 'audiobook',
-      LegacyDownloadPlan.kindGame => 'game',
+    final DiscoveryMediaKind? discoveryKind = switch (plan.contentKind) {
+      LegacyDownloadPlan.kindBook => DiscoveryMediaKind.novel,
+      LegacyDownloadPlan.kindAudiobook => DiscoveryMediaKind.audiobook,
+      LegacyDownloadPlan.kindGame => DiscoveryMediaKind.game,
       _ => null,
     };
     final _LegacyTorrentBinding? binding = backend.bindsPlansDirectly
@@ -828,7 +831,7 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
         externalId: plan.anilistId == null
             ? const Value<String?>.absent()
             : Value<String?>('${plan.anilistId}'),
-        mediaKind: discoveryKind ?? 'tv',
+        mediaKind: discoveryKind?.name ?? 'tv',
         discoveryCategory: Value<String?>(
           discoveryKind == null ? 'anime' : null,
         ),
@@ -845,7 +848,10 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
         category: Value<String?>(_nonEmpty(plan.qbCategory)),
         collectionId: Value<int?>(collectionId),
         organizationPolicy: Value<String>(
-          discoveryKind == null ? 'legacy' : 'discovery-$discoveryKind',
+          (discoveryKind == null
+                  ? const LegacyVideoOrganization()
+                  : DiscoveryImportOrganization(discoveryKind))
+              .stored,
         ),
         // legacy 整理策略的字幕阶段只安装导入的暂存行（管线 `_installLegacyStagedSubtitles`），
         // 不再去搜：`pending`（钉了条目、还没下）的计划没有暂存行，钉选按
@@ -945,7 +951,9 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
             _stableFingerprint('subscription|${subscription.id}'),
         category: Value<String?>(backend.subscriptionCategory),
         targetSourceId: Value<int?>(targetSourceId),
-        organizationPolicy: const Value<String>('library'),
+        organizationPolicy: Value<String>(
+          const LibraryVideoOrganization().stored,
+        ),
         subtitlePolicy: Value<String>(rules.subtitlePolicy),
         enabled: const Value<bool>(false),
         lastCheckedAt: Value<int?>(subscription.lastCheckedAtMs),
@@ -1008,7 +1016,9 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
         ),
         category: Value<String?>(backend.subscriptionCategory),
         targetSourceId: Value<int?>(targetSourceId),
-        organizationPolicy: const Value<String>('library'),
+        organizationPolicy: Value<String>(
+          const LibraryVideoOrganization().stored,
+        ),
         subtitlePolicy: Value<String>(rules.subtitlePolicy),
         claimedBy: const Value<String?>(null),
         claimExpiresAt: const Value<int?>(null),
@@ -1071,7 +1081,9 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
         title: file.fileName,
         backendKind: 'legacy',
         fingerprint: 'legacy-import-report:$digest',
-        organizationPolicy: const Value<String>('legacy'),
+        organizationPolicy: Value<String>(
+          const LegacyVideoOrganization().stored,
+        ),
         lifecycle: const Value<String>(
           VideoDownloadJobLifecycle.needsAttention,
         ),
