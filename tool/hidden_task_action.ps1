@@ -1,32 +1,131 @@
-﻿# 计划任务动作的唯一写法：控制台程序（cmd / powershell / node / dart / python ...）从创建起就没有窗口。
+﻿# 计划任务的唯一注册入口：控制台程序（cmd / powershell / node / dart / python ...）从创建起就没有窗口，
+# 退出码原样成为任务的 LastTaskResult。
 #
 # 交互登录的计划任务直接 -Execute 控制台程序时，任务计划程序给它一个新控制台；默认终端是 Windows Terminal
 # 时那就是一个抢焦点、跑完还可能留着的 WT 窗口。`powershell -WindowStyle Hidden` 是进程起来之后才藏，
-# WT 接管的窗口不受它管。`conhost.exe --headless <命令行>` 起一个没有窗口的控制台再在里面跑命令：实测
-# （2026-12-04，WT 1.25 为默认终端）同一任务换成它后不再出现任何新的可见顶层窗口，对照组（直接 cmd.exe）
-# 出现一个 WT 窗口。S4U 登录类型（不上交互桌面）需要管理员才能注册，不用。
+# WT 接管的窗口不受它管。S4U 登录类型（不上交互桌面）非管理员注册报 Access denied，不用。
 #
-# conhost --headless 把命令行拆成参数再自己拼回去，带嵌套引号的参数（`cmd /c ""C:\Program Files\..." >> "..."`）
-# 拼回去就变了样（实测：重定向目标在空格处被截断）。所以真正的命令放进 powershell -EncodedCommand：
-# conhost 拿到的每个参数都不含空格和引号，原样到达；里面 Start-Process -NoNewWindow 把 -Argument 原样
-# 当作命令行交给 CreateProcess，跑在同一个无窗口控制台里，退出码原样带回。
+# 三层（2026-12-04 实测，WT 1.25 为默认终端）：
+#   1. wscript.exe //E:jscript //B launcher.js <base64>：GUI 程序，没有控制台；JScript 的
+#      WScript.Shell.Run(cmd, 0, true) 以 SW_HIDE 起下一层并等它，WScript.Quit 把它的退出码交给任务。
+#      （conhost --headless 也不出窗口，但它不把子进程的退出码传出来：LastTaskResult 恒为 0。）
+#      Windows 弃用的是 VBScript，不是 JScript。
+#   2. powershell.exe -EncodedCommand <base64>：从创建起隐藏的控制台（SW_HIDE 的控制台不交给 WT）。命令放进
+#      无空格无引号的 base64，wscript 的参数解析与 Run 的命令行拼接都碰不到它的引号。
+#   3. 真正的命令：ProcessStartInfo（UseShellExecute = false）把 -Argument 原样当作命令行，共用第 2 层的
+#      隐藏控制台；等它结束，exit 它的退出码。（不用 Start-Process -PassThru：5.1 下 ExitCode 常为空。）
+#   任务超时（ExecutionTimeLimit）或被结束时，任务计划程序只结束第 1 层（实测 Stop-ScheduledTask 后
+#   powershell 与 cmd 都还在）。所以第 2 层先把自己放进一个 kill-on-close 的 Job（第 3 层及其子孙随之
+#   在里面），再同时等第 3 层和第 1 层：第 1 层先没了就退出，Job 随它的句柄关闭把整棵树结束。
 #
 # 用法：. (Join-Path $PSScriptRoot 'hidden_task_action.ps1')，再
-#   $action = New-HiddenConsoleTaskAction -Execute 'cmd.exe' -Argument '/c ...'
-# 重跑安装脚本（Register-ScheduledTask -Force）即把已装的同名任务升级成这种动作。
-# 守卫：fushi/test/tools/no_console_window_test.dart（计划任务的动作只许经这个函数构造）。
+#   Register-HiddenConsoleTask -TaskName X -Execute 'cmd.exe' -Argument '/c ...' -Trigger $t -Settings $s
+# 同名任务被覆盖（-Force），重跑安装脚本即升级已装的任务。
+# 守卫：fushi/test/tools/no_console_window_test.dart（计划任务只许经这里注册）。
+
+$script:HiddenTaskLauncherJs = @'
+// Written by tool/hidden_task_action.ps1. Runs powershell -EncodedCommand <arg 0> with its window
+// hidden from creation (SW_HIDE), waits, and exits with its exit code.
+var shell = new ActiveXObject('WScript.Shell');
+WScript.Quit(shell.Run(
+    'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' +
+    WScript.Arguments(0),
+    0,
+    true));
+'@
+
+# The launcher's path: outside every checkout (a worktree can be deleted), rewritten on each
+# registration.
+function Get-HiddenTaskLauncherPath {
+    return Join-Path $env:LOCALAPPDATA 'fushi\hidden_task_launcher.js'
+}
+
+# Layer 2's script: {0} the executable, {1} the arguments (both quoted for a single-quoted string).
+$script:HiddenTaskPayload = @'
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class FushiTaskJob {
+    [StructLayout(LayoutKind.Sequential)] struct Basic {
+        public long UserTime; public long JobTime; public uint LimitFlags;
+        public UIntPtr MinWs; public UIntPtr MaxWs; public uint ActiveProcesses;
+        public UIntPtr Affinity; public uint PriorityClass; public uint SchedulingClass;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct Io {
+        public ulong A; public ulong B; public ulong C; public ulong D; public ulong E; public ulong F;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct Extended {
+        public Basic Basic; public Io Io;
+        public UIntPtr ProcessMemory; public UIntPtr JobMemory; public UIntPtr PeakProcess; public UIntPtr PeakJob;
+    }
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateJobObjectW(IntPtr a, IntPtr n);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr j, int c, ref Extended i, int l);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr j, IntPtr p);
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    // This process and all it starts from now on end when its last handle to the job closes.
+    public static void JoinKillOnClose() {
+        IntPtr job = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero);
+        if (job == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+        Extended info = new Extended();
+        info.Basic.LimitFlags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if (!SetInformationJobObject(job, 9, ref info, Marshal.SizeOf(typeof(Extended))))
+            throw new System.ComponentModel.Win32Exception();
+        if (!AssignProcessToJobObject(job, GetCurrentProcess()))
+            throw new System.ComponentModel.Win32Exception();
+    }
+}
+"@
+$ErrorActionPreference = 'Stop'
+$launcher = Get-Process -Id (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
+[FushiTaskJob]::JoinKillOnClose()
+$i = New-Object System.Diagnostics.ProcessStartInfo
+$i.FileName = '{0}'
+$i.Arguments = '{1}'
+$i.UseShellExecute = $false
+$p = [System.Diagnostics.Process]::Start($i)
+function Get-ExitHandle([System.Diagnostics.Process]$proc) {
+    $h = New-Object System.Threading.ManualResetEvent $false
+    $h.SafeWaitHandle = New-Object Microsoft.Win32.SafeHandles.SafeWaitHandle($proc.Handle, $false)
+    return $h
+}
+$done = [System.Threading.WaitHandle]::WaitAny(@((Get-ExitHandle $p), (Get-ExitHandle $launcher)))
+if ($done -ne 0) { exit 1 }
+$p.WaitForExit()
+exit $p.ExitCode
+'@
 
 function New-HiddenConsoleTaskAction {
     param(
         [Parameter(Mandatory = $true)][string]$Execute,
         [string]$Argument = ''
     )
-    $exe = $Execute.Replace("'", "''")
-    $start = "Start-Process -FilePath '$exe' -NoNewWindow -Wait -PassThru"
-    if ($Argument) { $start += " -ArgumentList '$($Argument.Replace("'", "''"))'" }
-    $payload = "`$p = $start; exit `$p.ExitCode"
+    $payload = $script:HiddenTaskPayload.Replace('{0}', $Execute.Replace("'", "''")).Replace(
+        '{1}', $Argument.Replace("'", "''"))
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($payload))
-    return New-ScheduledTaskAction -Execute 'conhost.exe' -Argument (
-        '--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass ' +
-        "-EncodedCommand $encoded")
+    $launcher = Get-HiddenTaskLauncherPath
+    New-Item -ItemType Directory -Force (Split-Path -Parent $launcher) | Out-Null
+    [IO.File]::WriteAllText($launcher, $script:HiddenTaskLauncherJs, (New-Object Text.UTF8Encoding $false))
+    return New-ScheduledTaskAction -Execute 'wscript.exe' -Argument (
+        "//E:jscript //B //Nologo `"$launcher`" $encoded")
+}
+
+# Registers (or replaces) the task [TaskName] running `[Execute] [Argument]` hidden, for the current
+# user on the interactive desktop. [Trigger] / [Settings]: New-ScheduledTaskTrigger /
+# New-ScheduledTaskSettingsSet, optional.
+function Register-HiddenConsoleTask {
+    param(
+        [Parameter(Mandatory = $true)][string]$TaskName,
+        [Parameter(Mandatory = $true)][string]$Execute,
+        [string]$Argument = '',
+        $Trigger = $null,
+        $Settings = $null
+    )
+    $params = @{
+        TaskName = $TaskName
+        Action   = (New-HiddenConsoleTaskAction -Execute $Execute -Argument $Argument)
+        Force    = $true
+    }
+    if ($null -ne $Trigger) { $params.Trigger = $Trigger }
+    if ($null -ne $Settings) { $params.Settings = $Settings }
+    return Register-ScheduledTask @params
 }

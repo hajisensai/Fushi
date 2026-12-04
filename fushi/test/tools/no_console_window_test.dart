@@ -15,7 +15,7 @@
 //   （交互 shell、agent 的无窗口控制台）照旧共享输出；
 // * 交互登录的计划任务直接 -Execute 控制台程序（cmd / powershell / node ...）：
 //   每次触发一个 WT 窗口，`-WindowStyle Hidden` 是起来之后才藏、WT 接管的窗口
-//   不受它管。动作统一经 tool/hidden_task_action.ps1（conhost --headless）。
+//   不受它管。计划任务统一经 tool/hidden_task_action.ps1 的 Register-HiddenConsoleTask 注册（wscript JScript Run(...,0,true) 外层：从创建起隐藏、退出码原样带回）。
 @TestOn('vm')
 library;
 
@@ -143,94 +143,190 @@ void main() {
     });
   });
 
-  group('scheduled tasks start console programs without a window', () {
+  group('scheduled tasks: registered only through hidden_task_action.ps1', () {
     test('tool/ and fushi/tool/', () {
       final List<String> bad = <String>[];
-      int actions = 0;
+      bool home = false;
       for (final (String rel, String text) in _scriptSources()) {
-        actions += RegExp(r'New-ScheduledTaskAction').allMatches(text).length;
+        if (rel == _kTaskHome) home = true;
         bad.addAll(<String>[
-          for (final (int line, String why) in _visibleTaskActions(text))
+          for (final (int line, String why) in _taskViolations(rel, text))
             '$rel:$line: $why',
         ]);
       }
-      expect(actions, greaterThan(0), reason: 'the helper moved?');
+      expect(home, isTrue, reason: '$_kTaskHome moved?');
       expect(
         bad,
         isEmpty,
         reason:
-            'an interactive task that runs a console program directly gets '
-            'a visible (Windows Terminal) window; build the action with '
-            'New-HiddenConsoleTaskAction (tool/hidden_task_action.ps1)',
+            'an interactive task that runs a console program gets a visible '
+            '(Windows Terminal) window; register it with '
+            'Register-HiddenConsoleTask ($_kTaskHome)',
       );
     });
 
     test('the rule itself', () {
-      // The forms the two installers had (red).
+      List<(int, String)> v(String text, [String rel = 'tool/x.ps1']) =>
+          _taskViolations(rel, text);
+      // The forms the two installers had.
       expect(
-        _visibleTaskActions(
-          r"$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $arg",
+        v(
+          "\$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument \$a\n"
+          'Register-ScheduledTask -TaskName n -Action \$action -Force',
+        ),
+        hasLength(2),
+      );
+      // Registering an action made by the helper, outside the helper: red
+      // too (the registration is the one entry).
+      expect(
+        v(
+          r'$a = New-HiddenConsoleTaskAction -Execute cmd.exe'
+          '\n'
+          r'Register-ScheduledTask -TaskName n -Action $a',
         ),
         hasLength(1),
       );
       expect(
-        _visibleTaskActions(
-          "New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "
-          '"-NoProfile -WindowStyle Hidden -File x.ps1"',
-        ),
-        hasLength(1),
-      );
-      for (final String exe in <String>[
-        'pwsh',
-        'node.exe',
-        'dart',
-        'python.exe',
-        r'C:\Program Files\nodejs\node.exe',
-      ]) {
-        expect(
-          _visibleTaskActions(
-            "New-ScheduledTaskAction -Execute '$exe' -Argument 'x'",
-          ),
-          hasLength(1),
-          reason: exe,
-        );
-      }
-      // An executable not known by name is red too: it may be a console one.
-      expect(
-        _visibleTaskActions(r'New-ScheduledTaskAction -Execute $exe'),
-        hasLength(1),
-      );
-      // conhost without --headless shows its window.
-      expect(
-        _visibleTaskActions(
-          "New-ScheduledTaskAction -Execute 'conhost.exe' -Argument 'cmd /c x'",
-        ),
-        hasLength(1),
-      );
-      // What tool/hidden_task_action.ps1 builds.
-      expect(
-        _visibleTaskActions(
-          "New-ScheduledTaskAction -Execute 'conhost.exe' -Argument (\n"
-          "  '--headless powershell.exe ' +\n"
-          r'  "-EncodedCommand $e")',
-        ),
+        v("Register-HiddenConsoleTask -TaskName n -Execute 'cmd.exe'"),
         isEmpty,
       );
-      // Not on the interactive desktop: no window to show.
+      // Every other way to register: -Xml, COM, schtasks in any form.
+      expect(v(r'Register-ScheduledTask -TaskName n -Xml $xml'), hasLength(1));
+      expect(v(r"$s = New-Object -ComObject 'Schedule.Service'"), hasLength(1));
+      expect(v("schtasks /create /tn x /tr 'cmd /c y'"), hasLength(1));
       expect(
-        _visibleTaskActions(
-          "New-ScheduledTaskAction -Execute 'cmd.exe' -Argument 'x'\n"
-          r'$p = New-ScheduledTaskPrincipal -UserId $u -LogonType S4U',
+        v("Process.run('schtasks', ['/create', '/tn', 'x'])", 'tool/x.dart'),
+        hasLength(1),
+      );
+      expect(
+        v("subprocess.run(['SCHTASKS.EXE', '/Create'])", 'tool/x.py'),
+        hasLength(1),
+      );
+      // Off the interactive desktop (no window to show), judged per call.
+      const String s4u =
+          r'$p = New-ScheduledTaskPrincipal -UserId $u -LogonType S4U'
+          '\n'
+          r'Register-ScheduledTask -TaskName a -Action $x -Principal $p';
+      expect(v(s4u), isEmpty);
+      expect(
+        v(
+          '$s4u\n'
+          r'Register-ScheduledTask -TaskName b -Action $x',
         ),
+        <(int, String)>[(3, 'Register-ScheduledTask')],
+      );
+      expect(
+        v(r"Register-ScheduledTask -TaskName a -Action $x -User 'SYSTEM'"),
         isEmpty,
       );
       expect(
-        _visibleTaskActions("schtasks /create /tn x /tr 'cmd /c y' /sc daily"),
+        v(
+          r'$p = New-ScheduledTaskPrincipal -UserId $u -LogonType Interactive'
+          '\n'
+          r'Register-ScheduledTask -TaskName a -Action $x -Principal $p',
+        ),
+        hasLength(1),
+      );
+      // ... but -Xml stays red even then.
+      expect(
+        v(r"Register-ScheduledTask -TaskName a -Xml $x -User 'SYSTEM'"),
         hasLength(1),
       );
     });
-  });
+
+    test('the home hides from creation and hands the exit code back', () {
+      final String home = File('../$_kTaskHome').readAsStringSync();
+      expect(_taskViolations(_kTaskHome, home), isEmpty);
+      // Run(cmd, 0 = SW_HIDE from creation, true = wait) and its code.
+      expect(
+        home,
+        matches(RegExp(r'WScript\.Quit\(shell\.Run\([\s\S]*?,\s*0,\s*true\)')),
+      );
+      expect(home, contains("-Execute 'wscript.exe'"));
+      expect(home, contains('//B'));
+    });
+
+    test('a real task: the exit code of its command is its LastTaskResult, '
+        'and ending it ends the command', () async {
+      final String helper = File(
+        '../$_kTaskHome',
+      ).absolute.path.replaceAll('/', r'\');
+      final String name = 'FushiNoConsoleWindowTest-$pid';
+      // A unique marker in the command line of what the task runs.
+      final String marker = '127.0.0.${3 + pid % 250}';
+      final ProcessResult r = await Process.run(
+        'powershell.exe',
+        <String>[
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-Command',
+          _kTaskScenario,
+        ],
+        environment: <String, String>{
+          'FUSHI_TASK_HELPER': helper,
+          'FUSHI_TASK_NAME': name,
+          'FUSHI_TASK_MARKER': marker,
+        },
+      );
+      final String out = '${r.stdout}'.trim();
+      if (out.contains('UNAVAILABLE')) {
+        markTestSkipped('no Task Scheduler for this user here: $out');
+        return;
+      }
+      expect(r.exitCode, 0, reason: '$out\n${r.stderr}');
+      final Map<String, Object?> j =
+          jsonDecode(out.split('\n').last) as Map<String, Object?>;
+      expect(j['result'], 7, reason: '$j');
+      expect(j['runningBefore'], isTrue, reason: '$j');
+      expect(j['leftAfterStop'], 0, reason: '$j');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+  }, skip: Platform.isWindows ? false : 'Windows Task Scheduler');
 }
+
+const String _kTaskHome = 'tool/hidden_task_action.ps1';
+
+/// Registers a temporary task (exit 7), runs it to its end, reads its
+/// LastTaskResult; then one that waits, ends it the way a time limit does
+/// (Stop-ScheduledTask) and counts what of its command is left. Always
+/// unregisters. Prints `UNAVAILABLE ...` when it cannot register at all.
+const String _kTaskScenario = r'''
+$ErrorActionPreference = 'Stop'
+. $env:FUSHI_TASK_HELPER
+$n = $env:FUSHI_TASK_NAME
+$m = $env:FUSHI_TASK_MARKER
+function Wait-TaskDone {
+  for ($i = 0; $i -lt 240; $i++) {
+    $t = Get-ScheduledTask -TaskName $n
+    $info = Get-ScheduledTaskInfo -TaskName $n
+    if ($t.State -ne 'Running' -and $info.LastTaskResult -ne 267011 -and $info.LastTaskResult -ne 267009) { return $info.LastTaskResult }
+    Start-Sleep -Milliseconds 250
+  }
+  throw 'the task did not finish'
+}
+function Get-Left { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*-n 600 $m*" }).Count }
+try {
+  try {
+    Register-HiddenConsoleTask -TaskName $n -Execute 'cmd.exe' -Argument '/c exit 7' | Out-Null
+  } catch {
+    "UNAVAILABLE $($_.Exception.Message)"
+    exit 0
+  }
+  Start-ScheduledTask -TaskName $n
+  $result = Wait-TaskDone
+  Register-HiddenConsoleTask -TaskName $n -Execute 'cmd.exe' -Argument "/c ping -n 600 $m >nul" | Out-Null
+  Start-ScheduledTask -TaskName $n
+  $running = $false
+  for ($i = 0; $i -lt 120 -and -not $running; $i++) { Start-Sleep -Milliseconds 250; $running = (Get-Left) -gt 0 }
+  Stop-ScheduledTask -TaskName $n
+  $left = Get-Left
+  for ($i = 0; $i -lt 40 -and $left -gt 0; $i++) { Start-Sleep -Milliseconds 250; $left = Get-Left }
+  @{ result = $result; runningBefore = $running; leftAfterStop = $left } | ConvertTo-Json -Compress
+} finally {
+  Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue
+}
+''';
 
 /// The scripts and tools under the repo's tool/ and fushi/tool/ (run from
 /// fushi/): (path from the repo root, text).
@@ -295,59 +391,78 @@ List<int> _wmiUnhidden(String text) {
   return out;
 }
 
-/// The scheduled-task actions in [text] that would show a console window,
-/// as (line, what): a New-ScheduledTaskAction whose -Execute is not
-/// `conhost.exe --headless`, or a `schtasks /create` -- unless the file's
-/// task runs off the interactive desktop (an S4U / service-account /
-/// SYSTEM principal).
-List<(int, String)> _visibleTaskActions(String text) {
-  if (RegExp(
-    r'-LogonType\s+(S4U|ServiceAccount|Password)\b|'
-    r'''-UserId\s+['"]?(SYSTEM|NT AUTHORITY)''',
-    caseSensitive: false,
-  ).hasMatch(text)) {
-    return const <(int, String)>[];
+/// The statement of the call starting at [from] in [text]: to the end of its
+/// line, past an open parenthesis.
+String _statementAt(String text, int from) {
+  int depth = 0;
+  int end = from;
+  for (; end < text.length; end++) {
+    final String c = text[end];
+    if (c == '(') depth++;
+    if (c == ')') depth--;
+    if (c == '\n' && depth <= 0) break;
   }
+  return text.substring(from, end);
+}
+
+/// Why the scheduled-task code in [text] (the file [rel]) could show a
+/// console window, as (line, what). Tasks are registered only by
+/// Register-HiddenConsoleTask in [_kTaskHome]: elsewhere New-ScheduledTaskAction
+/// and Register-ScheduledTask are red -- except a Register-ScheduledTask whose
+/// own principal is off the interactive desktop (`-User SYSTEM`, or
+/// `-Principal $p` with `$p = New-ScheduledTaskPrincipal ... -LogonType
+/// S4U|ServiceAccount|Password` or `-UserId SYSTEM` before it). Everywhere:
+/// `-Xml`, the COM Schedule.Service and schtasks in any form.
+List<(int, String)> _taskViolations(String rel, String text) {
   final List<(int, String)> out = <(int, String)>[];
-  for (final RegExpMatch m in RegExp(
-    r'New-ScheduledTaskAction\b',
-  ).allMatches(text)) {
-    // The statement: to the end of its line, past an open parenthesis.
-    int depth = 0;
-    int end = m.end;
-    for (; end < text.length; end++) {
-      final String c = text[end];
-      if (c == '(') depth++;
-      if (c == ')') depth--;
-      if (c == '\n' && depth <= 0) break;
-    }
-    final String statement = text.substring(m.end, end);
-    final RegExpMatch? exe = RegExp(
-      r'''-Execute\s+(?:'([^']*)'|"([^"]*)"|(\S+))''',
-    ).firstMatch(statement);
-    final String target = exe == null
-        ? ''
-        : (exe.group(1) ?? exe.group(2) ?? exe.group(3))!;
-    final String base = target
-        .replaceAll(r'\', '/')
-        .split('/')
-        .last
-        .toLowerCase();
-    final bool headless =
-        (base == 'conhost.exe' || base == 'conhost') &&
-        statement.contains('--headless');
-    if (!headless) {
-      out.add((
-        _lineOf(text, m.start),
-        'New-ScheduledTaskAction -Execute ${target.isEmpty ? '?' : target}',
-      ));
+  final bool home = rel == _kTaskHome;
+  if (!home) {
+    for (final RegExpMatch m in RegExp(
+      r'New-ScheduledTaskAction\b',
+    ).allMatches(text)) {
+      out.add((_lineOf(text, m.start), 'New-ScheduledTaskAction'));
     }
   }
+  int previous = 0;
   for (final RegExpMatch m in RegExp(
-    r'schtasks(\.exe)?\s+/create\b',
-    caseSensitive: false,
+    r'Register-ScheduledTask\b',
   ).allMatches(text)) {
-    out.add((_lineOf(text, m.start), 'schtasks /create'));
+    final String call = _statementAt(text, m.end);
+    final String before = text.substring(previous, m.start);
+    previous = m.end;
+    if (RegExp(r'-Xml\b', caseSensitive: false).hasMatch(call)) {
+      out.add((_lineOf(text, m.start), 'Register-ScheduledTask -Xml'));
+      continue;
+    }
+    if (home) continue;
+    final RegExpMatch? principal = RegExp(
+      r'-Principal\s+\$(\w+)',
+    ).firstMatch(call);
+    final bool offDesktop =
+        RegExp(
+          r'''-User(Id)?\s+['"]?(SYSTEM|NT AUTHORITY)''',
+          caseSensitive: false,
+        ).hasMatch(call) ||
+        (principal != null &&
+            RegExp(
+              '\\\$${principal.group(1)}\\s*=\\s*New-ScheduledTaskPrincipal'
+              r'''[^\n]*(-LogonType\s+(S4U|ServiceAccount|Password)\b|-UserId\s+['"]?(SYSTEM|NT AUTHORITY))''',
+              caseSensitive: false,
+            ).hasMatch(before));
+    if (!offDesktop) {
+      out.add((_lineOf(text, m.start), 'Register-ScheduledTask'));
+    }
+  }
+  for (final (String pattern, String what) in <(String, String)>[
+    (r'Schedule\.Service', 'COM Schedule.Service'),
+    (r'\bschtasks\b', 'schtasks'),
+  ]) {
+    for (final RegExpMatch m in RegExp(
+      pattern,
+      caseSensitive: false,
+    ).allMatches(text)) {
+      out.add((_lineOf(text, m.start), what));
+    }
   }
   return out;
 }
