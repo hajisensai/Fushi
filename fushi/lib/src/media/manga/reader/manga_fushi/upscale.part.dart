@@ -121,7 +121,7 @@ extension _MangaUpscaleGlue on _MangaFushiPageState {
     final List<MokuroImage>? images = _payload?.images;
     final String? tag = _upscaleTagIfCached(page);
     if (images == null || page >= images.length || tag == null) return;
-    final String url = MangaFushiPage.mangaImageUrl(
+    final String url = mangaImageUrl(
       images[page].url,
       useCustomScheme: webViewUsesCustomSchemeTransport,
       version: _pageSessionGeneration,

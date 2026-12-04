@@ -1,4 +1,3 @@
-import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'dart:async';
 import 'package:fushi/src/media/media_source.dart';
 import 'dart:convert';
@@ -10,6 +9,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'package:fushi/src/media/manga/reader/manga_control_layout.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/i18n/strings.g.dart';

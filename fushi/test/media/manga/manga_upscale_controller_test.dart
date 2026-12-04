@@ -3,11 +3,11 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
-import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
 import 'package:fushi/src/media/manga/reader/manga_upscale_controller.dart';
 import 'package:fushi_asr_core/asr_core.dart' show DownloadableModelFile;
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 
 /// 低清页 AI 超分的 Dart 侧纯逻辑：偏好、值不值得做的阈值、缓存键 / 标签、模型清单、页图 URL。
 void main() {
@@ -87,13 +87,13 @@ void main() {
   });
 
   test('page image URL carries the upscale tag only when given', () {
-    final String plain = MangaFushiPage.mangaImageUrl(
+    final String plain = mangaImageUrl(
       'images/001.jpg',
       version: 3,
       scope: 'abcd',
     );
     expect(plain, isNot(contains('$kMangaUpscaleQueryParam=')));
-    final String sr = MangaFushiPage.mangaImageUrl(
+    final String sr = mangaImageUrl(
       'images/001.jpg',
       version: 3,
       scope: 'abcd',

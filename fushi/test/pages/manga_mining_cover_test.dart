@@ -1,11 +1,12 @@
-import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'package:fushi/src/media/manga/manga_spread_model.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 
 /// ERRATA C2：制卡卡图从**当前 spread 首页**经 firstPageOfSpread →
 /// resolveMangaResource 解析（`_updateCurrentPageImagePath` 的组合），必须解析出
@@ -47,10 +48,7 @@ void main() {
         spreadOffset: 0,
       );
       final int page = mangaFirstPageOfSpread(spreads, currentSpread);
-      return MangaFushiPage.resolveMangaResource(
-        imagesDir.path,
-        payload().images[page].url,
-      );
+      return resolveMangaResource(imagesDir.path, payload().images[page].url);
     }
 
     test('当前 spread 解析到真实卡图路径（非 null）', () {

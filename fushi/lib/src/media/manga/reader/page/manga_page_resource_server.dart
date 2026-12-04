@@ -4,9 +4,8 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart';
-import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart'
-    show MangaFushiPage;
 import 'package:fushi/src/media/manga/reader/manga_page_fit.dart';
+import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 import 'package:fushi/src/media/manga/reader/manga_upscale_controller.dart'
     show kMangaUpscaleQueryParam;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -91,10 +90,10 @@ final class MangaPageResourceServer {
 
   /// `shouldInterceptRequest`：只接 `manga.local` 主机，其余交还 WebView。
   Future<WebResourceResponse?> interceptRequest(WebUri url) async {
-    if (url.host != MangaFushiPage.kMangaHost) return null;
+    if (url.host != kMangaHost) return null;
     final String path = url.path;
     if (!path.startsWith('/img/')) return _notFound('unknown path: $path');
-    final String? decodedRelative = MangaFushiPage.decodeMangaImagePath(
+    final String? decodedRelative = decodeMangaImagePath(
       path.substring('/img/'.length),
     );
     if (decodedRelative == null) return _notFound('bad encoding: $path');
@@ -171,10 +170,7 @@ final class MangaPageResourceServer {
     if (imagesDir == null) {
       return _notFound('imagesDir not ready: ${url.path}');
     }
-    final String? filePath = MangaFushiPage.resolveMangaResource(
-      imagesDir,
-      decodedRelative,
-    );
+    final String? filePath = resolveMangaResource(imagesDir, decodedRelative);
     if (filePath == null) {
       // 区分穿越（403）与缺文件（404）：规范化 join 后越界即穿越企图。
       final String canonicalRoot = p.canonicalize(imagesDir);
@@ -209,7 +205,7 @@ final class MangaPageResourceServer {
   Future<CustomSchemeResponse?> loadCustomScheme(
     WebResourceRequest request,
   ) async {
-    if (request.url.scheme != MangaFushiPage.kMangaResourceScheme) {
+    if (request.url.scheme != kMangaResourceScheme) {
       return null;
     }
     final WebResourceResponse? response = await interceptRequest(request.url);

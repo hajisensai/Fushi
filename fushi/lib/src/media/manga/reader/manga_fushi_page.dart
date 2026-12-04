@@ -1,4 +1,3 @@
-import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
@@ -31,10 +30,10 @@ import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/manga/manga_module.dart';
+import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'package:fushi/src/media/nsfw/nsfw_card_image.dart';
 import 'package:fushi/src/models/fushi_reader_palette.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/manga/manga_ocr_settings_section.dart';
@@ -53,10 +52,9 @@ import 'package:fushi/src/media/manga/manga_reading_stats.dart';
 import 'package:fushi/src/media/manga/manga_swipe_thresholds.dart';
 import 'package:fushi/src/media/manga/manga_view_prefs.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
-import 'package:fushi/src/media/manga/manga_panel_detector.dart';
 import 'package:fushi/src/media/manga/manga_mining_crop.dart';
 import 'package:fushi/src/media/manga/manga_panel_model_service.dart'
-    show downloadMangaPanelModel, mangaPanelModelRevision;
+    show downloadMangaPanelModel;
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi/src/mining/mining_playback_volume_gain.dart'
     show audiobookMiningClipGainDb, audiobookPlaybackVolumeCurve;
@@ -228,7 +226,6 @@ import 'package:fushi/src/utils/misc/image_file_saver.dart'
     show defaultTargetPlatformForImageSave;
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/stats/read_unit_ledger.dart';
-import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi/src/stats/study_clock_run_gate.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -263,6 +260,7 @@ import 'package:fushi/src/pages/implementations/kavita/kavita_progress_conflict_
 import 'package:fushi_engine/media/kavita/kavita_models.dart'
     show KavitaProgress;
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 
 part 'manga_jump_history.part.dart';
 part 'manga_fushi/companion.part.dart';
@@ -764,13 +762,6 @@ class MangaFushiPage extends BaseSourcePage {
   /// Immutable card locator. Its position is applied only on the initial load.
   final CardSourceLink? sourceReview;
 
-  /// 漫画拦截器专属虚拟域。必须与阅读器的 `fushi.local` 互异。
-  static const String kMangaHost = 'manga.local';
-
-  /// WKWebView 不支持用 `shouldInterceptRequest` 接管 http(s) 子资源；Apple
-  /// 平台必须通过 WKURLSchemeHandler 注册一个非标准 scheme。
-  static const String kMangaResourceScheme = 'fushi-manga';
-
   static String horizontalKeyTurn({
     required String direction,
     required bool rightKey,
@@ -1061,84 +1052,6 @@ class MangaFushiPage extends BaseSourcePage {
     return buttons;
   }
 
-  /// 纯路径解析 + 穿越守卫。[relative] 在 [imagesRoot] 内解析到存在的文件时返回
-  /// 规范绝对路径（**保留磁盘上的真实大小写**），否则 null（越界/缺文件都不 serve）。
-  /// 从 WebView 路径抽出，安全边界无需 WebView 后端即可单测。
-  ///
-  /// BUG-1221：**越界校验**与**真实读写路径**必须用同一条路径的两种不同形式——
-  /// - 校验用 `p.canonicalize`（在 Windows 上整体小写化，见 `path` 包
-  ///   `style/windows.dart:181`，正好让 `../` 逃逸判定不被大小写差异绕过）；
-  /// - 返回值用 `p.absolute` + `p.normalize`（同样绝对化并折叠 `.`/`..` 段，但
-  ///   **保留大小写**）。
-  ///
-  /// 此前返回的是 canonicalize 的结果：漫画包里 `Vol1/P001.JPG` 这类混合大小写的
-  /// 条目被记成 `vol1/p001.jpg`。Windows 文件系统不区分大小写所以侥幸能读，但这个
-  /// 返回值会流出本次读取——`_updateCurrentPageImagePath` 把它存进
-  /// `_currentPageImagePath`，制卡时经 `ensureMangaCoverPng` 直接当作 Anki 封面
-  /// 源路径，媒体名因此被小写化；在大小写敏感平台上更是 `existsSync` 直接为 false
-  /// （页图 404、制卡无封面）。与 `EpubParser._resolveWithinExtract`（BUG-1218）
-  /// 及 `_safeArchivePath`（TODO-739）同款做法。
-  ///
-  /// 注意比 EPUB 侧多一个 `p.absolute`：本函数的契约是返回**绝对**路径，而
-  /// `p.normalize` 与 `canonicalize` 不同、**不会**绝对化。
-  static String? resolveMangaResource(String imagesRoot, String relative) =>
-      MangaStorage.resolvePageFilePath(imagesRoot, relative);
-
-  /// `manga.local/img/` 之后的 percent-encoded 段 → 裸相对路径；非法编码 → null。
-  ///
-  /// 解码只在这里（URL 边界）做一次，与 [mangaImageUrl] 的逐段 `encodeComponent`
-  /// 对称；[resolveMangaResource] 只吃裸路径（BUG-2500）。外来 URL 编码非法是输入
-  /// 校验失败，按「解析不到」处理，不让异常掀翻拦截器。
-  ///
-  /// **两类异常都要接**（实测）：`100%.jpg` / `%.jpg` / `%2` / `%GG` 这类 percent
-  /// 语法本身非法的抛 `ArgumentError`；`%FF` / `%C3%28` 这类语法合法、解出来却不是
-  /// 合法 UTF-8 的抛 `FormatException`。WebView 可以请求任意 `manga.local` URL，
-  /// 后者同样可达。不能合并写成 `on Exception`——`ArgumentError` 继承 `Error`
-  /// 而不是 `Exception`，那样反而会把前一半漏掉。
-  static String? decodeMangaImagePath(String encodedRelative) {
-    try {
-      return Uri.decodeComponent(encodedRelative);
-    } on ArgumentError {
-      return null;
-    } on FormatException {
-      return null;
-    }
-  }
-
-  /// 纯函数：`manga.local` 图片 URL → 树内文件路径；host 不对/越界/缺文件 → null。
-  static String? resolveImageUrlToFile(String imagesRoot, String imgUrl) {
-    final Uri? uri = Uri.tryParse(imgUrl);
-    if (uri == null || uri.host != kMangaHost) return null;
-    if (!uri.path.startsWith('/img/')) return null;
-    final String? relative = decodeMangaImagePath(
-      uri.path.substring('/img/'.length),
-    );
-    if (relative == null) return null;
-    return resolveMangaResource(imagesRoot, relative);
-  }
-
-  /// 将 manga.json 中相对漫画根目录的 `images/foo.jpg` 转为相对
-  /// [_imagesDir]（其本身已经是 `<book>/images`）的 `foo.jpg`。旧版
-  /// `.mokuro` 直接保存 `foo.jpg`，因此两种格式都要兼容。
-  static String mangaImageRelativePath(String storedUrl) =>
-      MangaStorage.pageRelativePath(storedUrl);
-
-  /// Resolve the exact image for a 0-based manga [pageIndex].
-  ///
-  /// Keeping this separate from spread navigation prevents mining a selection
-  /// on the second page of a two-page spread with the spread's first image.
-  static String? resolveMangaPageImage(
-    MokuroPayload payload,
-    String imagesRoot,
-    int pageIndex,
-  ) {
-    if (pageIndex < 0 || pageIndex >= payload.images.length) return null;
-    return resolveMangaResource(
-      imagesRoot,
-      mangaImageRelativePath(payload.images[pageIndex].url),
-    );
-  }
-
   /// 长按 / 右键 JS payload（overlay 的 `_ocrHitPayload`）里的落点页号：整卷
   /// 0-based，与 `data-page` 同一口径。没落在页上（页外空白 / 加载失败页，JS 报
   /// `page: null`）或越界返回 null——作用于「那一页」的动作此时没有目标，不得回落
@@ -1149,80 +1062,6 @@ class MangaFushiPage extends BaseSourcePage {
     final int page = raw.toInt();
     if (page < 0 || page >= pageCount) return null;
     return page;
-  }
-
-  /// 在线直读章第 [index] 页（0-based）在 payload 里的占位 url。带章目录名一段：
-  /// 各章页名同形，URL 不能在章与章之间撞（WebView 缓存）。不带扩展名、也不对应
-  /// 盘上文件——页字节由会话按页序给（见 [cachedMangaPageImage]）。
-  static String streamingPageUrl(String chapterDirName, int index) =>
-      '${MangaStorage.kImagesDirName}/$chapterDirName/'
-      'page-${(index + 1).toString().padLeft(6, '0')}';
-
-  /// 第 [pageIndex] 页此刻已在盘上的页图路径（同步，不发请求）。
-  ///
-  /// 在线直读章（[session] 是 [OnlineMangaReaderSession]）的 payload url 只是
-  /// 不带扩展名的占位名（`images/<章目录>/page-000001`），真文件是会话缓存目录里
-  /// 带扩展名的 `page-000001.jpg`，按 url 拼路径永远落空——只认会话已落盘的那份，
-  /// 没取到 → null。其余（本地卷 / 已下载章）按 manga.json 解析。
-  static String? cachedMangaPageImage(
-    MokuroPayload payload,
-    String imagesRoot,
-    MangaReaderSession? session,
-    int pageIndex,
-  ) {
-    if (pageIndex < 0 || pageIndex >= payload.images.length) return null;
-    if (session is OnlineMangaReaderSession) {
-      return session.cachedFilePath(pageIndex);
-    }
-    return resolveMangaPageImage(payload, imagesRoot, pageIndex);
-  }
-
-  /// 纯函数：manga.json 的相对 url → WebView 可加载的拦截器 URL。逐段
-  /// percent-encode（保留 `/` 结构），与拦截器侧 `Uri.decodeComponent` 对称
-  /// （镜像 epubUrl 的 HBK-AUDIT-127 编解码对称纪律）。
-  ///
-  /// [version]：页会话代次，作查询串挂在 URL 上（拦截器只认 path，不受影响）。
-  /// 已下载章的页名各章同形（`images/page-000001.*`），不带代次时换章后的新文档
-  /// 与旧章同名页 URL 完全相同，响应又带 `max-age`，WebView 会直接复用旧章页图。
-  ///
-  /// [scope]：页图所属卷的身份（[mangaPageScope]），同样只进查询串。不同卷的页名
-  /// 也常同形（`page_000000.jpg`、`001.jpg`），没有它时先开卷 2 再开卷 1，卷 1 的
-  /// 首页 URL 与卷 2 一字不差，WebView 把卷 2 的缓存页图端给卷 1。
-  static String mangaImageUrl(
-    String relativeUrl, {
-    bool useCustomScheme = false,
-    int? version,
-    String? scope,
-    String? upscaleTag,
-  }) {
-    final String normalized = mangaImageRelativePath(relativeUrl);
-    final String encoded = normalized
-        .split('/')
-        .map(Uri.encodeComponent)
-        .join('/');
-    final String scheme = useCustomScheme ? kMangaResourceScheme : 'https';
-    final List<String> params = <String>[
-      if (scope != null) 's=${Uri.encodeQueryComponent(scope)}',
-      if (version != null) 'v=$version',
-      // 低清页 AI 超分结果的标签（manga_upscale_controller.dart 的 mangaUpscaleTag）：拦截器按它
-      // 从超分缓存取图；气泡放大层读 `data-src`，跟着拿到同一张。
-      if (upscaleTag != null)
-        '$kMangaUpscaleQueryParam=${Uri.encodeQueryComponent(upscaleTag)}',
-    ];
-    final String query = params.isEmpty ? '' : '?${params.join('&')}';
-    return '$scheme://$kMangaHost/img/$encoded$query';
-  }
-
-  /// 纯函数：页图目录 → 稳定的短作用域串（FNV-1a 32 位，十六进制）。同一目录恒
-  /// 得同一个值（保住同卷内的缓存复用），不同目录的同名页 URL 因此不同。
-  static String mangaPageScope(String imagesDir) {
-    final String normalized = p.normalize(imagesDir).replaceAll(r'\', '/');
-    int hash = 0x811c9dc5;
-    for (final int byte in utf8.encode(normalized)) {
-      hash ^= byte;
-      hash = (hash * 0x01000193) & 0xffffffff;
-    }
-    return hash.toRadixString(16).padLeft(8, '0');
   }
 
   /// 纯函数：围绕 [current]、半径 [radius] 的连续 spread 窗口，clamp 到
@@ -1622,12 +1461,12 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   int _windowLoadWaiters = 0;
 
   /// 每装一次页会话（开书 / 换章）取一个新代次，编进页图 URL
-  /// （[MangaFushiPage.mangaImageUrl]）。代次取自进程级计数器而不是每个阅读器各数
+  /// （[mangaImageUrl]）。代次取自进程级计数器而不是每个阅读器各数
   /// 各的：后者每次新开阅读器都从 1 起，退出再开另一卷时代次与上一卷相同。
   int _pageSessionGeneration = 0;
   static int _pageSessionGenerationCounter = 0;
 
-  /// 当前页会话的卷作用域（[MangaFushiPage.mangaPageScope]），随 [_imagesDir] 定。
+  /// 当前页会话的卷作用域（[mangaPageScope]），随 [_imagesDir] 定。
   String? _pageScope;
 
   /// 低清页 AI 超分（偏好 `aiUpscale` 开着、本地章才有）。状态在 Rust 引擎里，这里只是命令入口。
@@ -2631,10 +2470,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     );
     final List<MangaSpreadEntry> spreads = _buildSpreadsFor(payload, mode);
     final List<String> relativePagePaths = payload.images
-        .map(
-          (MokuroImage image) =>
-              MangaFushiPage.mangaImageRelativePath(image.url),
-        )
+        .map((MokuroImage image) => mangaImageRelativePath(image.url))
         .toList(growable: false);
     final MangaReaderSession localPageSession = await openSession(
       relativePagePaths,
@@ -2704,7 +2540,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _volumeOcrNoEngine = false;
     _pageSession = localPageSession;
     _pageSessionGeneration = ++_pageSessionGenerationCounter;
-    _pageScope = MangaFushiPage.mangaPageScope(imagesDir);
+    _pageScope = mangaPageScope(imagesDir);
     _syncUpscale(force: true);
     _resources.bindLocalPages(relativePagePaths);
     if (previousLocalPageSession != null &&
@@ -3042,10 +2878,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         images: <MokuroImage>[
           for (int index = 0; index < pages.length; index++)
             MokuroImage(
-              url: MangaFushiPage.streamingPageUrl(
-                p.basename(chapterDir.path),
-                index,
-              ),
+              url: streamingPageUrl(p.basename(chapterDir.path), index),
               size: placeholder,
               blocks: const <MokuroBlock>[],
             ),
@@ -3449,7 +3282,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       final MokuroImage image = payload.images[page];
       pages.add(image);
       imgSrcs.add(
-        MangaFushiPage.mangaImageUrl(
+        mangaImageUrl(
           image.url,
           useCustomScheme: webViewUsesCustomSchemeTransport,
           version: _pageSessionGeneration,
@@ -3650,7 +3483,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       _resetBubbleStateForNewDocument(navigation.bubbleFocusResume);
       await _controller!.loadData(
         data: doc,
-        baseUrl: WebUri('https://${MangaFushiPage.kMangaHost}/'),
+        baseUrl: WebUri('https://${kMangaHost}/'),
         mimeType: 'text/html',
         encoding: 'utf-8',
       );
@@ -4848,7 +4681,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       return;
     }
     // 在线直读章还没取到的页 → null，制卡时再经 [_currentMangaPageFile] 现取。
-    _currentPageImagePath = MangaFushiPage.cachedMangaPageImage(
+    _currentPageImagePath = cachedMangaPageImage(
       payload,
       imagesDir,
       _pageSession,
@@ -5528,11 +5361,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       return;
     }
 
-    final String? local = MangaFushiPage.resolveMangaPageImage(
-      payload,
-      imagesDir,
-      pageIndex,
-    );
+    final String? local = resolveMangaPageImage(payload, imagesDir, pageIndex);
     if (local != null) {
       _miningPageImagePath = local;
       return;
@@ -6943,7 +6772,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final MokuroPayload? payload = _payload;
     final String? imagesDir = _imagesDir;
     if (payload == null || imagesDir == null) return null;
-    final String? path = MangaFushiPage.cachedMangaPageImage(
+    final String? path = cachedMangaPageImage(
       payload,
       imagesDir,
       _pageSession,
@@ -7094,11 +6923,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       return null;
     }
     final int page = pageIndex.clamp(0, payload.images.length - 1);
-    final String? path = MangaFushiPage.resolveMangaPageImage(
-      payload,
-      imagesDir,
-      page,
-    );
+    final String? path = resolveMangaPageImage(payload, imagesDir, page);
     if (path != null) return File(path);
     final MangaReaderSession? session = _pageSession;
     if (session == null || page >= session.pageCount) return null;
@@ -9131,9 +8956,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         databaseEnabled: false,
         domStorageEnabled: false,
         useShouldInterceptRequest: true,
-        resourceCustomSchemes: const <String>[
-          MangaFushiPage.kMangaResourceScheme,
-        ],
+        resourceCustomSchemes: const <String>[kMangaResourceScheme],
         transparentBackground: true,
         // BUG-3356 同款：WKWebView 的 `allowsBackForwardNavigationGestures` 在
         // inappwebview 里默认 true，屏幕边缘横滑是 WebView 自己的历史前进 / 后退。
@@ -9381,8 +9204,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
             if (!(request.isForMainFrame ?? false)) return;
             // Windows WebView2 对未解析虚拟域的主帧导航报错，即使 shouldInterceptRequest
             // 已提供文档。视作加载完成（镜像 reader_fushi 的同款处理）。
-            if (Platform.isWindows &&
-                request.url.host == MangaFushiPage.kMangaHost) {
+            if (Platform.isWindows && request.url.host == kMangaHost) {
               unawaited(_markWindowReady(controller));
             }
           },

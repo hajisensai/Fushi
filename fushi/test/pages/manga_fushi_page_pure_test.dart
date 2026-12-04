@@ -1,10 +1,11 @@
-import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/manga_spread_model.dart';
 import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 
 void main() {
   test(
@@ -289,39 +290,33 @@ void main() {
 
   group('mangaImageUrl', () {
     test('逐段 percent-encode，保留 / 结构（与拦截器 decodeComponent 对称）', () {
+      expect(mangaImageUrl('p001.jpg'), 'https://manga.local/img/p001.jpg');
       expect(
-        MangaFushiPage.mangaImageUrl('p001.jpg'),
-        'https://manga.local/img/p001.jpg',
-      );
-      expect(
-        MangaFushiPage.mangaImageUrl('vol 1/p 01.jpg'),
+        mangaImageUrl('vol 1/p 01.jpg'),
         'https://manga.local/img/vol%201/p%2001.jpg',
       );
       expect(
-        MangaFushiPage.mangaImageUrl('images/p001.jpg'),
+        mangaImageUrl('images/p001.jpg'),
         'https://manga.local/img/p001.jpg',
       );
       expect(
-        MangaFushiPage.mangaImageUrl(r'.\images\p001.jpg'),
+        mangaImageUrl(r'.\images\p001.jpg'),
         'https://manga.local/img/p001.jpg',
       );
       // 子目录结构保留（不被整体 encode 成 %2F）。
+      expect(mangaImageUrl('a/b/c.png').contains('%2F'), isFalse);
       expect(
-        MangaFushiPage.mangaImageUrl('a/b/c.png').contains('%2F'),
-        isFalse,
-      );
-      expect(
-        MangaFushiPage.mangaImageUrl('vol 1/p 01.jpg', useCustomScheme: true),
+        mangaImageUrl('vol 1/p 01.jpg', useCustomScheme: true),
         'fushi-manga://manga.local/img/vol%201/p%2001.jpg',
       );
     });
 
     test('页会话代次进查询串：换章后同名页 URL 不同，拦截器解析不受影响', () {
-      final String chapter1 = MangaFushiPage.mangaImageUrl(
+      final String chapter1 = mangaImageUrl(
         'images/page-000001.png',
         version: 1,
       );
-      final String chapter2 = MangaFushiPage.mangaImageUrl(
+      final String chapter2 = mangaImageUrl(
         'images/page-000001.png',
         version: 2,
       );
@@ -329,7 +324,7 @@ void main() {
       expect(chapter2, isNot(chapter1));
       expect(Uri.parse(chapter2).path, '/img/page-000001.png');
       expect(
-        MangaFushiPage.decodeMangaImagePath(
+        decodeMangaImagePath(
           Uri.parse(chapter2).path.substring('/img/'.length),
         ),
         'page-000001.png',
@@ -337,24 +332,24 @@ void main() {
     });
 
     test('卷作用域进查询串：两卷同名页、同代次的 URL 也不同', () {
-      final String volume1Scope = MangaFushiPage.mangaPageScope(
+      final String volume1Scope = mangaPageScope(
         '/data/fushi_books/志乃と恋/images',
       );
-      final String volume2Scope = MangaFushiPage.mangaPageScope(
+      final String volume2Scope = mangaPageScope(
         '/data/fushi_books/志乃と恋 2/images',
       );
       expect(volume1Scope, isNot(volume2Scope));
       expect(
-        MangaFushiPage.mangaPageScope('/data/fushi_books/志乃と恋/images'),
+        mangaPageScope('/data/fushi_books/志乃と恋/images'),
         volume1Scope,
         reason: '同一卷恒得同一作用域，保住同卷内缓存复用',
       );
-      final String volume1 = MangaFushiPage.mangaImageUrl(
+      final String volume1 = mangaImageUrl(
         'images/page_000000.jpg',
         version: 1,
         scope: volume1Scope,
       );
-      final String volume2 = MangaFushiPage.mangaImageUrl(
+      final String volume2 = mangaImageUrl(
         'images/page_000000.jpg',
         version: 1,
         scope: volume2Scope,
