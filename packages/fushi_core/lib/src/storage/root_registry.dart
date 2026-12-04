@@ -20,6 +20,8 @@ import 'dart:async';
 import 'dart:isolate';
 
 import 'package:drift/drift.dart' show ResultSetImplementation;
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart'
+    show runIsolateJob;
 import 'package:meta/meta.dart' show visibleForTesting;
 
 import '../database/database.dart';
@@ -231,6 +233,33 @@ Future<R> computeWithRoots<M, R>(
     roots.adopt();
     return callback(message);
   }, debugName: debugName);
+}
+
+/// 共享回信信封版的按任务 worker（`fushi_isolate_reply` 的 `runIsolateJob`：进度消息、可中止、
+/// 失败以原异常对象过边界）的带根入口，签名与 `runIsolateJob` 相同。
+///
+/// `runIsolateJob` 在零依赖包里、不认识根登记，裸调起的 isolate 一碰路径列换算就抛（同
+/// [runIsolateWithRoots] 的说明），所以能走到 fushi_core 的代码一律经这里（lint
+/// `fushi_isolate_with_roots` 把裸 `runIsolateJob` 列为禁用入口）。[job] 须是顶层 / 静态函数，
+/// 包装闭包建在本函数里，只捕获 [job] 与根快照。
+Future<R> runIsolateJobWithRoots<A, R>(
+  FutureOr<R> Function(A argument, void Function(Object? progress) emit) job,
+  A argument, {
+  void Function(Object? progress)? onProgress,
+  Future<Object>? abort,
+  String debugName = 'isolate-job',
+}) {
+  final IsolateRootsSnapshot roots = IsolateRootsSnapshot.capture();
+  return runIsolateJob<A, R>(
+    (A arg, void Function(Object? progress) emit) {
+      roots.adopt();
+      return job(arg, emit);
+    },
+    argument,
+    onProgress: onProgress,
+    abort: abort,
+    debugName: debugName,
+  );
 }
 
 /// 只用来**起名字**（标题、专辑名从文件名 / 目录名推断）的路径文本：本机解析得了用本机

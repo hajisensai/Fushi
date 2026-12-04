@@ -28,7 +28,12 @@ abstract final class IsolateWithRoots {
   /// Flutter foundation 的 `compute`。
   static const String compute = 'compute';
 
-  /// `Isolate.run` / `compute` 的入口（`runIsolateWithRoots` / `computeWithRoots`）。
+  /// 零依赖包 `fushi_isolate_reply` 的 `runIsolateJob`（按任务 worker + 共享回信信封）：它自己
+  /// 不认识根登记，起的 isolate 同样是裸的；带根入口是 fushi_core 的 `runIsolateJobWithRoots`。
+  static const String runIsolateJob = 'runIsolateJob';
+
+  /// `Isolate.run` / `compute` / `runIsolateJob` 的入口（`runIsolateWithRoots` /
+  /// `computeWithRoots` / `runIsolateJobWithRoots`）。
   static const String runEntry =
       'packages/fushi_core/lib/src/storage/root_registry.dart';
 
@@ -47,7 +52,13 @@ abstract final class IsolateWithRoots {
       for (final String package in ScratchRootReach.packages)
         'packages/$package/',
     ],
-    kinds: <String>{isolateRun, isolateSpawn, isolateSpawnUri, compute},
+    kinds: <String>{
+      isolateRun,
+      isolateSpawn,
+      isolateSpawnUri,
+      compute,
+      runIsolateJob,
+    },
     allowances: <Allowance>[
       // ALLOWANCES-BEGIN
       // ALLOWANCES-END
@@ -55,6 +66,7 @@ abstract final class IsolateWithRoots {
     uncounted: <String, List<String>>{
       isolateRun: <String>[runEntry, prePubBootstrap],
       isolateSpawn: <String>[spawnEntry],
+      runIsolateJob: <String>[runEntry],
     },
   );
 }

@@ -64,6 +64,23 @@ Future<int> f() => compute(square, 3);
           t.lintAt(src, 'compute'),
         ]);
       },
+      'runIsolateJob_call_reported': (IsolateWithRootsAppTest t) async {
+        const String src = '''
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
+
+int job(int x, void Function(Object?) emit) => x;
+Future<int> f() => runIsolateJob(job, 1);
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'runIsolateJob'),
+        ]);
+      },
+      'localRunIsolateJob_clean': (IsolateWithRootsAppTest t) async {
+        await t.assertNoDiagnostics('''
+int runIsolateJob(int x) => x;
+int f() => runIsolateJob(1);
+''');
+      },
       'localCompute_and_otherRun_clean': (IsolateWithRootsAppTest t) async {
         await t.assertNoDiagnostics('''
 class Runner {
@@ -128,6 +145,18 @@ Future<Object> f() => Isolate.spawn(entry, null);
 import 'dart:isolate';
 
 Future<int> f() => Isolate.run(() => 1);
+''',
+        );
+        await t.assertNoDiagnosticsInFile(path);
+      },
+      'runEntry_runIsolateJob_uncounted': (IsolateWithRootsCoreTest t) async {
+        final String path = t.writePackageFile(
+          'lib/src/storage/root_registry.dart',
+          '''
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
+
+int job(int x, void Function(Object?) emit) => x;
+Future<int> f() => runIsolateJob(job, 1);
 ''',
         );
         await t.assertNoDiagnosticsInFile(path);
@@ -200,6 +229,17 @@ Future<R> compute<M, R>(ComputeCallback<M, R> callback, M message,
     callback(message);
 ''';
 
+const String _isolateReply = '''
+import 'dart:async';
+
+Future<R> runIsolateJob<A, R>(
+  FutureOr<R> Function(A argument, void Function(Object? progress) emit) job,
+  A argument, {
+  String debugName = 'isolate-job',
+}) async =>
+    job(argument, (Object? _) {});
+''';
+
 /// 测试用的 mock SDK 里 `Isolate` 只有 `spawnUri`：`run` / `spawn` 解析不出元素，分析器另报
 /// 一条「没有这个静态成员」（这里忽略它），规则靠限定它的 `Isolate` 认出来（真实 SDK 上两条
 /// 路都通，`spawnUri` 用例走元素那条）。
@@ -213,6 +253,8 @@ abstract class _IsolateTest extends FushiRuleTest {
         'lib/foundation.dart',
         "export 'src/foundation/isolates.dart';",
       );
+    newPackage('fushi_isolate_reply')
+        .addFile('lib/fushi_isolate_reply.dart', _isolateReply);
     super.setUp();
   }
 

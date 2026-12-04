@@ -256,7 +256,7 @@ class BackupRestoreService {
         peekFailed: needPeek && peek == null,
       );
     } on NativeLibraryUnavailableError {
-      // 解包跑在 [runIsolateJob] 里，原生 zlib 加载失败以原 Error 带回，属于硬依赖缺失，原样上抛，
+      // 解包跑在 [runIsolateJobWithRoots] 里，原生 zlib 加载失败以原 Error 带回，属于硬依赖缺失，原样上抛，
       // 不洗成「空清单」（BUG-5813 复审）。其余兜底待收窄成 `on Exception`（BUG-5816）。
       rethrow;
     } catch (e, st) {
@@ -3433,7 +3433,7 @@ class BackupRestoreService {
   // `toUint8List()`), so we stream the raw file-backed window directly instead.
 
   /// Streams the entries in [entries] (archive entry name → absolute dest path)
-  /// out of the zip at [zipPath] on a background isolate ([runIsolateJob]: the
+  /// out of the zip at [zipPath] on a background isolate ([runIsolateJobWithRoots]: the
   /// shared reply envelope). [onBytes] is invoked on THIS isolate with each
   /// chunk's byte count as it lands, so callers accumulate determinate progress.
   /// A worker failure is rethrown here as the worker's original error object
@@ -3445,7 +3445,10 @@ class BackupRestoreService {
     void Function(int deltaBytes)? onBytes,
   }) async {
     if (entries.isEmpty) return;
-    await runIsolateJob<(String, List<MapEntry<String, String>>), void>(
+    await runIsolateJobWithRoots<
+      (String, List<MapEntry<String, String>>),
+      void
+    >(
       _backupExtractWorker,
       (zipPath, entries),
       onProgress: (Object? bytes) => onBytes?.call(bytes! as int),

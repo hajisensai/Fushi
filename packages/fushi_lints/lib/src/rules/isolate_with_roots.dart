@@ -8,8 +8,9 @@ import '../ledger/isolate_with_roots.dart';
 import '../ratchet.dart';
 
 /// 能走到 fushi_core 的代码起 isolate 一律带根：不直接用 `Isolate.run` / `Isolate.spawn` /
-/// `Isolate.spawnUri` / Flutter `compute`，改用 fushi_core 的 `runIsolateWithRoots` /
-/// `computeWithRoots` / `spawnOwnedIsolate` / `spawnJobScopedIsolate`（BUG-5814）。
+/// `Isolate.spawnUri` / Flutter `compute` / `fushi_isolate_reply` 的 `runIsolateJob`，改用
+/// fushi_core 的 `runIsolateWithRoots` / `computeWithRoots` / `runIsolateJobWithRoots` /
+/// `spawnOwnedIsolate` / `spawnJobScopedIsolate`（BUG-5814）。
 ///
 /// 根注册表 `rootRegistry` 是每个 isolate 一份的静态单例。裸起的 isolate 里它没登记：
 /// 子 isolate 里的代码（含它**传递调用**到的任何函数，例如引擎的路径换算、各仓库的读出换算）
@@ -33,8 +34,9 @@ class IsolateWithRootsRule extends RatchetedRule {
     ruleName,
     "Don't start an isolate with {0} directly: {1}",
     correctionMessage:
-        'Use runIsolateWithRoots / computeWithRoots / spawnOwnedIsolate / '
-        'spawnJobScopedIsolate from fushi_core: they register the storage '
+        'Use runIsolateWithRoots / computeWithRoots / runIsolateJobWithRoots / '
+        'spawnOwnedIsolate / spawnJobScopedIsolate from fushi_core: they '
+        'register the storage '
         'roots in the new isolate before running your code.',
     severity: DiagnosticSeverity.WARNING,
   );
@@ -94,9 +96,16 @@ class _Collector extends CodeVisitor {
     'spawnUri': IsolateWithRoots.isolateSpawnUri,
   };
 
-  /// [node] 指的是不是要管的四个入口之一；是就返回 kind。
+  /// [node] 指的是不是要管的入口之一；是就返回 kind。
   static String? _kindOf(SimpleIdentifier node) {
     final Element? element = node.element;
+    if (node.name == 'runIsolateJob') {
+      return element is TopLevelFunctionElement &&
+              element.library.uri.isScheme('package') &&
+              element.library.uri.path.startsWith('fushi_isolate_reply/')
+          ? IsolateWithRoots.runIsolateJob
+          : null;
+    }
     if (node.name == 'compute') {
       return element is TopLevelFunctionElement &&
               element.library.uri.isScheme('package') &&

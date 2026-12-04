@@ -25,8 +25,6 @@ const Set<String> _jobScoped = <String>{
   'packages/fushi_engine/lib/media/audio_cd/audio_cd_ripper.dart',
   'packages/fushi_engine/lib/media/video/metadata/anidb_ed2k.dart',
   'packages/fushi_music/lib/src/music_scanner.dart',
-  // runIsolateJob：一次任务一个 isolate，finally 里 kill。
-  'packages/fushi_isolate_reply/lib/fushi_isolate_reply.dart',
   'fushi/lib/src/dictionary/dict_resource_materializer.dart',
 };
 
