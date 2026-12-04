@@ -6,3 +6,4 @@
 - **[ ] ① 未修复** — 先按上面两个疑点沿真实代码路径定位，再判断是规划 / 成员判定的平台路径口径问题，还是用例夹具问题。
 - **[ ] ② 未加自动化测试** — 现有两条用例就是复现；修好后它们在 Windows 上转绿，即为回归测试。
 - **备注**：PR #4867 没有改这两条用例覆盖的生产代码，也没有改这两段用例；PR 分支上的结果与基线相同（这两条红，其余 75 条绿）。
+- **备注（2026-12-04 复审轮）**：PR #4867 复审修正后（`b449f2154b`）再跑，`video_library_prune_test` 那条在 **wight-mac（macOS）上也红**、本机 Windows 复跑同样红（dist 判 `redOnBoth`），同一断言（期望 1 条 `missing`、实际 2 条）；`video_filename_organize_test` 那条仍只在 Windows 红（wight-mac 复跑绿）。所以 prune 这条不是 Windows 专属：self-mac 绿、wight-mac 红，疑点转向临时目录 / 嵌套来源前缀判定对机器路径形态（符号链接、大小写）的依赖。复审这一轮只把 `playlistEntryPaths` 的元素类型换成 `StoredPathElement`（语义不变：读不出 / 解析不了都是空串），未改成员判定。
