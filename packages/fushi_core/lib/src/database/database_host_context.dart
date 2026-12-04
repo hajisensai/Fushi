@@ -18,6 +18,7 @@
 /// 才去解析平台目录，普通开库不碰 `path_provider`；上下文本身可跨 isolate 发送。
 library;
 
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 
@@ -47,7 +48,7 @@ final class V182TopLevelRelocation {
     required this.directory,
   }) {
     if (directory.isEmpty || directory.startsWith('/')) {
-      throw ArgumentError.value(directory, 'directory', 'relative path');
+      throw ContractError.value(directory, 'directory', 'relative path');
     }
   }
 
@@ -99,7 +100,7 @@ final class StorageRootTable {
        managedAreas = managedAreas ?? ManagedAreaTable.none {
     for (final MapEntry<StorageRootId, String> e in _roots.entries) {
       if (e.value.isEmpty) {
-        throw ArgumentError.value(roots, 'roots', '${e.key.name} is empty');
+        throw ContractError.value(roots, 'roots', '${e.key.name} is empty');
       }
     }
   }
@@ -186,7 +187,7 @@ final class LegacyRootHints {
   const LegacyRootHints({
     this.aliases = const <LegacyRootAlias>[],
     this.matchIosContainers = false,
-    this.ledgerPrefKeys = const <String, StorageRootId>{},
+    this.readsSandboxLedger = false,
   });
 
   /// 没有任何提示。
@@ -198,22 +199,23 @@ final class LegacyRootHints {
   /// 是否按 iOS 应用容器模式（不论 UUID）把旧容器路径映射到对应根。
   final bool matchIosContainers;
 
-  /// **库里**记着旧根的偏好键 → 它记的是哪个根（app 的沙盒重定位台账：上次启动时的
-  /// documents / support 根）。台账跟库同生共死（恢复到别的设备、容器被系统挪走后它仍是
-  /// 写库那台的根），v183 开库时从被迁移的库里现读，与当前根不同、也不互相嵌套时作为
-  /// [LegacyRootAlias] 加进旧根提示（[withDatabaseLedger]）。
-  final Map<String, StorageRootId> ledgerPrefKeys;
+  /// 被迁移的库里可能记着 v182 的沙盒重定位台账（app：上次启动时的 documents / support
+  /// 根；键是 v183 迁移自己登记的常量）。台账跟库同生共死（恢复到别的设备、容器被系统挪走
+  /// 后它仍是写库那台的根），v183 开库时从被迁移的库里现读，与当前根不同、也不互相嵌套时
+  /// 作为 [LegacyRootAlias] 加进旧根提示（[withDatabaseLedger]）。没有这份台账的宿主（服务端）
+  /// 为 false。
+  final bool readsSandboxLedger;
 
-  /// 本提示加上 [ledger]（偏好键 → 库里记的值）里与 [current] 不同的旧根。值为空、不是绝对
+  /// 本提示加上 [ledger]（根 → 库里台账记的旧位置）里与 [current] 不同的旧根。值为空、不是绝对
   /// 路径、与当前根相同或与当前根互相嵌套（数据根迁移把数据收进旧根内部 / 搬到旧根外层：
   /// 那条路径当时已整库改写，台账停在旧根，按它认会把根外的东西误认成根内）时不加。
   LegacyRootHints withDatabaseLedger(
-    Map<String, String?> ledger,
+    Map<StorageRootId, String?> ledger,
     StorageRootTable current,
   ) {
     final List<LegacyRootAlias> extra = <LegacyRootAlias>[
-      for (final MapEntry<String, StorageRootId> e in ledgerPrefKeys.entries)
-        if (_ledgerAlias(e.value, ledger[e.key], current.pathOf(e.value))
+      for (final MapEntry<StorageRootId, String?> e in ledger.entries)
+        if (_ledgerAlias(e.key, e.value, current.pathOf(e.key))
             case final LegacyRootAlias alias)
           alias,
     ];
@@ -221,7 +223,7 @@ final class LegacyRootHints {
     return LegacyRootHints(
       aliases: <LegacyRootAlias>[...aliases, ...extra],
       matchIosContainers: matchIosContainers,
-      ledgerPrefKeys: ledgerPrefKeys,
+      readsSandboxLedger: readsSandboxLedger,
     );
   }
 
@@ -291,7 +293,8 @@ final class DatabaseHostContext {
   }) : faults = null,
        snapshotBeforeV183 = true,
        allowPendingV183Segments = false,
-       pendingV183StepsOverride = null;
+       pendingV183StepsOverride = null,
+       migrateToVersion = null;
 
   /// 备份恢复 / 合并时打开包内库：[roots] 是包里记录的**源设备**根（设计 §4.1）。
   ///
@@ -303,7 +306,8 @@ final class DatabaseHostContext {
   }) : faults = null,
        snapshotBeforeV183 = false,
        allowPendingV183Segments = false,
-       pendingV183StepsOverride = null;
+       pendingV183StepsOverride = null,
+       migrateToVersion = null;
 
   /// 测试开库。默认不做快照、**允许未实现的 v183 段**（按空操作跳过、不记账本）——
   /// 集成分支上段实现陆续落地期间，既有的旧版本迁移测试照样能把夹具迁到当前版本。
@@ -321,6 +325,7 @@ final class DatabaseHostContext {
     this.snapshotBeforeV183 = false,
     this.allowPendingV183Segments = true,
     this.pendingV183StepsOverride,
+    this.migrateToVersion,
   }) : resolveRoots = resolveRoots ?? _noRoots,
        prefRegistry = prefRegistry ?? PrefKeyRegistry(const <PrefKeyDef>[]);
 
@@ -346,4 +351,16 @@ final class DatabaseHostContext {
   /// 仅测试：升级门（`checkV183Implemented`）用这份未实现清单（`<id> (<负责 PR>)`）
   /// 代替登记表算出的 `pendingV183Segments()`。null（生产构造器恒为 null）＝ 按登记表。
   final List<String>? pendingV183StepsOverride;
+
+  /// 仅测试：把升级阶梯只跑到这一版（含）就停，库的 `user_version` 停在这一版
+  /// （drift 的 `schemaVersion` 取它）。null（生产构造器恒为 null）＝ 升到当前版
+  /// [kFushiDbSchemaVersion]。
+  ///
+  /// 旧版本阶梯测试（`migration_vNN_*_test.dart`）用它只验自己守的那一步：夹具是 vN-1 的
+  /// 形状（手写局部 schema、或当前库退回去的近似形状），整条阶梯走到当前版时会撞上只认
+  /// 真实 v182 形状的 v183 段（BUG-5790）。停在目标版时开库收尾里「按当前 schema
+  /// 对账形状 / 建已声明索引 / 修 profiles 错位 / 绑库里定义的根」都不做——那些只对
+  /// 当前版形状成立；断言按目标版的形状用原始 SQL 读。取值范围由库的 `schemaVersion`
+  /// 校验（`[kMinSupportedSchemaVersion, kFushiDbSchemaVersion]`，越界抛 [ContractError]）。
+  final int? migrateToVersion;
 }

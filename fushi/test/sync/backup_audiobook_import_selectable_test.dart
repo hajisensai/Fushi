@@ -138,7 +138,7 @@ void main() {
     () async {
       final String oldDbDir = p.join(src.path, 'olddb');
       Directory(oldDbDir).createSync(recursive: true);
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(oldDbDir);
+      final FushiDatabase db = FushiDatabase(oldDbDir);
       await seedTwoAudiobooks(db);
       await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
       await db.close();
@@ -207,7 +207,7 @@ void main() {
             ..remove(BackupCategory.audiobooks),
         );
 
-        final FushiDatabase after = FushiDatabase.forTestingDirectory(dstDbDir);
+        final FushiDatabase after = FushiDatabase(dstDbDir);
         addTearDown(after.close);
         expect(await countRows(after, 'audiobooks'), 0);
       },
@@ -223,7 +223,7 @@ void main() {
         zipPath: zip, // null categories = restore everything (incl. audiobooks)
       );
 
-      final FushiDatabase after = FushiDatabase.forTestingDirectory(dstDbDir);
+      final FushiDatabase after = FushiDatabase(dstDbDir);
       addTearDown(after.close);
       expect(await countRows(after, 'audiobooks'), 2);
     });

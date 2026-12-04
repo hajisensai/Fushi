@@ -1,11 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show focusedEditableText;
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// BUG-1450：Windows 上中文输入法激活时全表面快捷键失效的根治开关。
 ///
@@ -25,18 +25,14 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
 /// 关联**，按键根本不进输入法，走正常 KeyEvent 管线；文本框一拿到焦点立刻恢复，
 /// 中日文输入照常。native 侧见 `windows/runner/ime_association_guard.h`。
 ///
-/// 只作用于 Windows。其它平台不存在这条平台缺陷，`install` 直接空转。
+/// 只在通道清单登记了 `setImeEnabled` 的平台（Windows）生效。其它平台不存在这条平台
+/// 缺陷，`install` 直接空转。
 abstract final class WindowsImeGuard {
-  static const MethodChannel _channel = MethodChannel(
-    'app.fushi/windows_ime_guard',
-  );
+  static const FushiContractChannel<FushiWindowsImeGuardMethod> _channel =
+      FushiChannels.windowsImeGuard;
 
   static bool _installed = false;
   static bool? _lastSent;
-
-  /// 仅供测试覆盖平台判定与通道，避免真机 channel 依赖。
-  @visibleForTesting
-  static bool debugForceEnabled = false;
 
   /// 仅供测试观察最近一次真正发出的请求（null = 还没发过）。
   @visibleForTesting
@@ -50,8 +46,7 @@ abstract final class WindowsImeGuard {
   }
 
   static bool get _active =>
-      debugForceEnabled ||
-      (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows);
+      FushiWindowsImeGuardMethods.setImeEnabled.isSupported;
 
   /// 挂上焦点监听。幂等；非 Windows 平台空转。
   ///
@@ -80,9 +75,10 @@ abstract final class WindowsImeGuard {
 
   static Future<void> _send(bool enable) async {
     try {
-      await _channel.invokeMethod<void>('setImeEnabled', enable);
-    } on MissingPluginException {
-      // 旧 runner（未含 BUG-1450 的 native 侧）：保持现状，不让缺通道把 app 打挂。
+      await _channel.invoke<void>(
+        FushiWindowsImeGuardMethods.setImeEnabled,
+        enable,
+      );
     } on PlatformException {
       // 关联失败不致命——最坏是回到修复前的行为。下次焦点翻转会重试，因为失败的
       // 状态没有在 native 侧落账（见 ImeAssociationGuard::SetEnabled）。

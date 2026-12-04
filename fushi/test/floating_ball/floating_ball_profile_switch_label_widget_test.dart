@@ -22,6 +22,8 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import '../helpers/pump_real_until.dart';
+import '../helpers/real_until.dart';
 
 class _GatedSnapshotRepository extends ProfileRepository {
   _GatedSnapshotRepository(super.db, super.anki, {super.isDictionaryInstalled});
@@ -144,11 +146,14 @@ void main() {
     addTearDown(container.dispose);
     await tester.runAsync(() async {
       container.read(profileViewModelProvider);
-      for (int i = 0; i < 100; i++) {
-        final ProfileUiState st = container.read(profileViewModelProvider);
-        if (!st.isLoading && st.profiles.isNotEmpty) break;
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilReal(
+        () {
+          final ProfileUiState st = container.read(profileViewModelProvider);
+          return !st.isLoading && st.profiles.isNotEmpty;
+        },
+        what: 'profileViewModelProvider loaded with profiles',
+        interval: const Duration(milliseconds: 20),
+      );
     });
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -171,11 +176,16 @@ void main() {
     }
 
     await real(100);
-    for (int i = 0; i < 40; i++) {
-      final ProfileUiState st = container.read(profileViewModelProvider);
-      if (!st.isLoading && st.profiles.isNotEmpty) break;
-      await real(50);
-    }
+    await pumpRealUntil(
+      tester,
+      () {
+        final ProfileUiState st = container.read(profileViewModelProvider);
+        return !st.isLoading && st.profiles.isNotEmpty;
+      },
+      what: 'profileViewModelProvider loaded with profiles',
+      realStep: const Duration(milliseconds: 50),
+      pumpStep: const Duration(milliseconds: 50),
+    );
     await real(100);
     await tester.tap(
       find.byKey(const ValueKey<String>('fushi_reader_floating_ball_icon')),
@@ -233,10 +243,13 @@ void main() {
     // ankiRepositoryProvider 已失效、视图模型已重建）。
     snapGate.complete();
     // 等切换确实走到闸门（偏好重读是真实 IO，不靠固定时长猜它跑完没有）。
-    for (int i = 0; i < 200 && !prefs.reachedApplyGate; i++) {
-      await real(25);
-    }
-    expect(prefs.reachedApplyGate, isTrue, reason: '切换没有走到应用阶段');
+    await pumpRealUntil(
+      tester,
+      () => prefs.reachedApplyGate,
+      what: '切换没有走到应用阶段',
+      realStep: const Duration(milliseconds: 25),
+      pumpStep: const Duration(milliseconds: 50),
+    );
     await real(500);
     expect(labelOf('Target'), findsOneWidget, reason: '应用 / 重建阶段仍显示目标');
     expect(labelOf('Default'), findsNothing);

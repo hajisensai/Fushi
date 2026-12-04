@@ -25,7 +25,6 @@ import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart'
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
-import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -39,6 +38,7 @@ import 'package:fushi/src/reader/dictionary_font_css.dart';
 import 'package:fushi/src/reader/dictionary_language_css.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/mining/mining_destination.dart';
 
 /// Call-site-specific knobs for [buildPopupSettingsJs]. Everything that must be
 /// IDENTICAL between the in-app popup and the app-outside global-lookup window
@@ -714,7 +714,9 @@ String buildPopupSettingsJs({
     theme: theme,
     options: options,
   );
-  return '${staticJs.head}${buildPopupEntriesJs(result)}${staticJs.tail}';
+  return '${staticJs.head}'
+      '${buildPopupEntriesJs(result, selection: appModel.lookupSelection)}'
+      '${staticJs.tail}';
 }
 
 /// 每次查词都会变化的动态负载：词条与汉字卡结果。与静态段分开注入后，热路径
@@ -729,12 +731,19 @@ String buildPopupSettingsJs({
 /// 也不一定在查）：popup.js 只画空占位盒，**绝不**画「No results」。换词时隐藏层先收到
 /// 这个占位（pending=false，因为层还没翻可见），旧实现把它画成「未找到」留在 DOM 里，
 /// 结果渲染一慢、兜底强制翻可见时用户就看到假空态（BUG-3274）。
+///
+/// [selection] = 当前生效的词典选择（`AppModel.lookupSelection`）。
+/// **词典可见性在这里执行，popup.js 不过滤**（`DictionarySearchResult.popupJsonFor`：
+/// 关掉的词典的释义 / 频率 / 音高、汉字部分关掉的词典的汉字条目）：本机新查询在引擎
+/// 里就排除了，这一步对它们是原样透传；查词历史回放、对端 / 串流结果（不是按本机现在
+/// 的选择查出来的）在这里摘掉。必填——没有「不说按哪份选择」就把词条交给 JS 的入口。
 String buildPopupEntriesJs(
   DictionarySearchResult result, {
+  required DictionarySelection selection,
   bool pending = false,
   bool idle = false,
 }) {
-  final String entriesJson = popupEntriesJsonOf(result);
+  final String entriesJson = result.popupJsonFor(selection);
   // BUG-3274：词条 JSON 以字符串字面量交给 JSON.parse，而不是当 JS 对象字面量 eval。
   // 结果多时这一段有 MB 级（38 本词典查 トランクルーム 是 2 MB）；V8 解析 JSON 文本比
   // 解析同等体量的对象字面量快（4 倍降速实测 347 → 236 ms），且每次查词的源码都不同，
@@ -747,12 +756,6 @@ String buildPopupEntriesJs(
   return '''    try { window.lookupEntries = JSON.parse($entriesJsonLiteral); } catch(e) { console.warn('[popup] lookupEntries JSON.parse failed', e); window.lookupEntries = []; }
 ${_popupEntriesMetaJs(result, pending: pending, idle: idle)}''';
 }
-
-/// 词条段的 JSON 文本（`window.lookupEntries` 的唯一来源）：引擎随结果带回的
-/// [DictionarySearchResult.popupJson]，缺省时现场序列化。
-String popupEntriesJsonOf(DictionarySearchResult result) =>
-    result.popupJson ??
-    DictionaryPopupWebViewState.buildLookupEntriesJson(result);
 
 /// 词条段里除词条本体以外的三项：汉字卡、`lookupPending`、`lookupIdle`。两种投递
 /// 方式共用，保证「同一份结果两条路渲染出同一个页面」。
@@ -989,7 +992,6 @@ class _PopupStaticSettingsMemo {
     required this.expandedNames,
     required this.kanjiCollapsedNames,
     required this.kanjiExpandedNames,
-    required this.hiddenNames,
     required this.dictionaryDisplayNames,
     required this.stylesJson,
     required this.globalDictCSS,
@@ -1026,7 +1028,6 @@ class _PopupStaticSettingsMemo {
   final String expandedNames;
   final String kanjiCollapsedNames;
   final String kanjiExpandedNames;
-  final String hiddenNames;
   final String dictionaryDisplayNames;
   final String stylesJson;
   final String globalDictCSS;
@@ -1138,10 +1139,6 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       DictionaryCollapseState.expanded,
     ),
   );
-  // 与 popupJson 生成期共用同一个真相源，别再抄第二份表达式。
-  final String hiddenNames = jsonEncode(
-    appModel.hiddenDictionaryNames.toList(),
-  );
   // 词典改名：真名 -> 显示名的**旁路映射表**。popupJson 里的 `dictionary` 字段
   // 恒为真名（它同时是 CSS 作用域 key、媒体 URL 参数、隐藏/折叠/排序 key 和
   // Anki `{single-glossary-<名>}` token 的 key，替换它会静默打断上述全部），
@@ -1170,12 +1167,13 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
   // 「复习」功能模块（[ModuleId.srs]，默认关）。关着时 popup.js 不渲染复习词状态标记、
   // 也不发 srsTermStatus 桥（零开销）；与制卡模块互不牵连（只想看复习状态也行）。
   final bool srsEnabled = appModel.moduleVisibility.isEnabled(ModuleId.srs);
-  // 制卡此刻发往 Fushi 复习（与 `srsMiningToReviewProvider` 同一判据）：这时词条头上
+  // 制卡此刻落进本机 Fushi 复习（[AppModel.miningDestination]，与装饰链同一来源）：这时词条头上
   // 「在 Anki 中打开」↗ 经 SrsMiningAnkiRepository.openWordInAnki 打开的正是复习状态
   // 标记（「新卡」/「复习中」）打开的同一张笔记编辑页——两颗按钮去同一个地方，popup.js
   // 据此只留状态标记一颗。
-  final bool srsMiningToReview =
-      srsEnabled && appModel.prefsRepo.srsMiningTarget == SrsMiningTarget.srs;
+  final bool srsMiningToReview = popupOpensReviewNote(
+    appModel.miningDestination,
+  );
 
   final String slotKey =
       '${options.globalLookup}|${options.mobileExternal}'
@@ -1221,7 +1219,6 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       cached.expandedNames == expandedNames &&
       cached.kanjiCollapsedNames == kanjiCollapsedNames &&
       cached.kanjiExpandedNames == kanjiExpandedNames &&
-      cached.hiddenNames == hiddenNames &&
       cached.dictionaryDisplayNames == dictionaryDisplayNames &&
       identical(cached.stylesJson, stylesJson) &&
       cached.globalDictCSS == globalDictCSS &&
@@ -1398,7 +1395,6 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     window.kanjiCollapsedDictionaryNames = $kanjiCollapsedNames;
     window.kanjiExpandedDictionaryNames = $kanjiExpandedNames;
     window.i18nKanjiSection = ${jsonEncode(t.dict_category_kanji)};
-    window.hiddenDictionaryNames = $hiddenNames;
     window.dictionaryDisplayNames = $dictionaryDisplayNames;
 ''';
   final String tail =
@@ -1442,7 +1438,6 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     expandedNames: expandedNames,
     kanjiCollapsedNames: kanjiCollapsedNames,
     kanjiExpandedNames: kanjiExpandedNames,
-    hiddenNames: hiddenNames,
     dictionaryDisplayNames: dictionaryDisplayNames,
     stylesJson: stylesJson,
     globalDictCSS: globalDictCSS,
@@ -1481,3 +1476,9 @@ List<String> popupExpandedDictionaryNames(AppModel appModel) => appModel
     .where((d) => d.isExplicitlyExpanded(JapaneseLanguage.instance))
     .map((d) => d.name)
     .toList();
+
+/// 弹窗词条头的「在 Anki 中打开」↗ 是不是打开复习笔记（只留复习状态标记一颗）：只看卡是否真落进
+/// **本机**复习（[MiningDestination.landsInLocalReview]）。转发给已配对设备时卡在主机，↗ 仍是
+/// Anki 的那颗（经转发仓库委派本地 Anki），即便本机挖词目标是复习。
+bool popupOpensReviewNote(MiningDestination destination) =>
+    destination.landsInLocalReview;

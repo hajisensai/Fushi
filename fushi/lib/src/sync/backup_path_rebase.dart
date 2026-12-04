@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/storage/path_containment.dart';
+
 // 路径改写原语（纯函数）。备份导入不再用它们改写库里的路径（第 3 批 D2-backup：库里是
 // 逻辑路径，换设备不改写，见 `backup_service/blob_paths.part.dart`）；剩下的用户是数据目录
 // 迁移（`DataRootMigrator`，D2-app 收走）、Profile 快照的字体路径换算与偏好值的
@@ -40,7 +42,7 @@ String rebasePath(String oldPath, String oldRoot, String newRoot) {
   // Require a separator boundary so "/a/books_extra" is not treated as under
   // "/a/books". replaceAll preserves length, so nrOld.length indexes the
   // original oldPath correctly.
-  if (!npOld.startsWith('$nrOld/')) return oldPath;
+  if (slashPathUnder(nrOld, npOld) == null) return oldPath;
   final String target = stripTrailing(newRoot);
   final bool posixTarget = !target.contains('\\');
   final String suffix = (posixTarget ? npOld : oldPath).substring(

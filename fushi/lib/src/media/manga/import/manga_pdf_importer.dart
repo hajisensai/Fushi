@@ -2,7 +2,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi/src/media/manga/book_format_convert.dart';
 import 'package:fushi/src/media/manga/book_format_rebuild.dart';
-import 'package:fushi/src/pdf/pdf_importer.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 「一份 PDF 直接进漫画库」的落地路径。
@@ -42,7 +42,7 @@ Future<String> importMangaFromPdf({
   try {
     final EpubBookRow? row = await db.getEpubBook(bookKey);
     if (row == null) {
-      throw StateError('PDF 行导入后立刻查不到：$bookKey');
+      throw InvariantError('PDF 行导入后立刻查不到：$bookKey');
     }
     await BookFormatRebuild.convert(
       db: db,

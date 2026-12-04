@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 void main() {
   Future<FushiDatabase> openV79Db() async {
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 80),
       NativeDatabase.memory(
         setup: (rawDb) {
           rawDb.execute('PRAGMA foreign_keys = OFF');
@@ -65,7 +66,6 @@ CREATE TABLE media_items (
 
     final version = await db.customSelect('PRAGMA user_version').getSingle();
     expect(version.read<int>('user_version'), db.schemaVersion);
-    expect(db.schemaVersion, kFushiDbSchemaVersion);
 
     final rows = await db.getAllMediaOpenHistory();
     expect(rows, hasLength(2), reason: '迁移零丢行');

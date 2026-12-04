@@ -1,5 +1,6 @@
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/video_path_migration.dart';
@@ -21,13 +22,18 @@ import 'package:fushi_engine/media/video/video_path_migration.dart';
 /// （[effectiveVideoDownloadPathMappings]：显式映射优先，没配映射只在后端保存
 /// 位置真实存在于本机时按同机处理）。映射不到就在动引擎**之前**拒绝——既不把
 /// 本机路径发给远端，也不拿远端路径去改本机库。
+///
+/// **种子在哪台后端**：`auto` 的新任务落点会在内置引擎与外接 qB 之间翻转，旧任务仍在
+/// 原来那台。后端经 [RoutedTorrentBackend] 取，操作分派到种子所在的那台，路径映射也按
+/// **那台**的配置档取（[pathMappings] 收具体后端名），不按当前落点取。
 class DownloadRelocateService {
   /// [releaseBackend] 在每次操作结束时交还 [backendFactory] 给的后端：默认关掉
   /// （现开现关的连接）；借用别人持有的后端（下载管线按任务绑定、带缓存的那一个）
   /// 时传一个不关的。
   const DownloadRelocateService({
-    required TorrentBackend Function() backendFactory,
-    required Future<List<VideoDownloadPathMapping>> Function() pathMappings,
+    required RoutedTorrentBackend Function() backendFactory,
+    required Future<List<VideoDownloadPathMapping>> Function(String backend)
+    pathMappings,
     required Future<int> Function(DownloadRelocation relocation)
     applyRelocation,
     void Function(TorrentBackend backend) releaseBackend = _closeBackend,
@@ -38,9 +44,10 @@ class DownloadRelocateService {
 
   static void _closeBackend(TorrentBackend backend) => backend.close();
 
-  final TorrentBackend Function() _backendFactory;
+  final RoutedTorrentBackend Function() _backendFactory;
   final void Function(TorrentBackend backend) _releaseBackend;
-  final Future<List<VideoDownloadPathMapping>> Function() _pathMappings;
+  final Future<List<VideoDownloadPathMapping>> Function(String backend)
+  _pathMappings;
   final Future<int> Function(DownloadRelocation relocation) _applyRelocation;
 
   /// 改名：把种子内下标 [fileIndex] 的文件改成 [newRelativePath]
@@ -81,24 +88,30 @@ class DownloadRelocateService {
         'current file path is outside the torrent',
       );
     }
-    final _LocalSaveRoot? root = await _localSaveRoot(backendSaveRoot);
-    if (root == null) return _unmappedSaveRoot;
-    final DownloadRelocation relocation = DownloadRelocation(
-      infoHash: infoHash,
-      movedFiles: MovedMediaFiles(<String, String>{
-        p.joinAll(<String>[root.localPath, ...currentSegments]): p.joinAll(
-          <String>[root.localPath, ...segments],
-        ),
-      }),
-      renamedFileIndex: fileIndex,
-      renamedRelativePath: normalized,
-    );
-    return _run(
-      op: (TorrentBackend backend) =>
-          backend.renameFile(infoHash, fileIndex, normalized),
-      describe: () => relocation,
-      fallbackNewPath: normalized,
-    );
+    return _withBackend(infoHash, (
+      RoutedTorrentBackend backend,
+      String owner,
+    ) async {
+      final _LocalSaveRoot? root = await _localSaveRoot(backendSaveRoot, owner);
+      if (root == null) return _unmappedSaveRoot;
+      final DownloadRelocation relocation = DownloadRelocation(
+        infoHash: infoHash,
+        movedFiles: MovedMediaFiles(<String, String>{
+          p.joinAll(<String>[root.localPath, ...currentSegments]): p.joinAll(
+            <String>[root.localPath, ...segments],
+          ),
+        }),
+        renamedFileIndex: fileIndex,
+        renamedRelativePath: normalized,
+      );
+      return _run(
+        backend,
+        op: (TorrentBackend backend) =>
+            backend.renameFile(infoHash, fileIndex, normalized),
+        describe: () => relocation,
+        fallbackNewPath: normalized,
+      );
+    });
   }
 
   /// 移动：把整个种子的内容搬到本机目录 [newLocalSaveRoot]（用户在本机挑的
@@ -116,7 +129,27 @@ class DownloadRelocateService {
     if (trimmed.isEmpty) {
       return const RelocateOutcome.engineFailed('destination is empty');
     }
-    final _LocalSaveRoot? root = await _localSaveRoot(backendSaveRoot);
+    return _withBackend(
+      infoHash,
+      (RoutedTorrentBackend backend, String owner) => _moveTorrent(
+        backend,
+        owner,
+        infoHash: infoHash,
+        backendSaveRoot: backendSaveRoot,
+        destinationInput: trimmed,
+      ),
+    );
+  }
+
+  Future<RelocateOutcome> _moveTorrent(
+    RoutedTorrentBackend backend,
+    String owner, {
+    required String infoHash,
+    required String backendSaveRoot,
+    required String destinationInput,
+  }) async {
+    final String trimmed = destinationInput;
+    final _LocalSaveRoot? root = await _localSaveRoot(backendSaveRoot, owner);
     if (root == null) return _unmappedSaveRoot;
     final String destination = p.normalize(p.absolute(trimmed));
     if (p.equals(destination, root.localPath)) {
@@ -140,6 +173,7 @@ class DownloadRelocateService {
     }
     List<TorrentFileEntry> files = const <TorrentFileEntry>[];
     return _run(
+      backend,
       prepare: (TorrentBackend backend) async {
         files = await backend.listFiles(infoHash);
       },
@@ -169,13 +203,40 @@ class DownloadRelocateService {
     'configure a download path mapping for this backend',
   );
 
-  /// 后端坐标的 save_path → 本机路径（经有效映射）；映射不到返回 null。
-  Future<_LocalSaveRoot?> _localSaveRoot(String backendSaveRoot) async {
+  /// 开一份后端视图、定出种子所在的那台（[RoutedTorrentBackend.backendOf]；问遍了确实
+  /// 哪台都没有时按落点那一台算，它按自己的契约答「没有这颗」），再在同一份视图上做
+  /// [body]。问到的都没有、又有持有者连不上（在哪台说不清）时不动引擎、不按落点那一台
+  /// 的映射去解释路径，如实报引擎失败。
+  Future<RelocateOutcome> _withBackend(
+    String infoHash,
+    Future<RelocateOutcome> Function(RoutedTorrentBackend backend, String owner)
+    body,
+  ) async {
+    final RoutedTorrentBackend backend = _backendFactory();
+    try {
+      final String owner;
+      try {
+        owner = await backend.backendOf(infoHash) ?? backend.primaryBackend;
+      } on TorrentBackendUnreachable catch (e) {
+        return RelocateOutcome.engineFailed(e.reason);
+      }
+      return await body(backend, owner);
+    } finally {
+      _releaseBackend(backend);
+    }
+  }
+
+  /// 后端坐标的 save_path → 本机路径（经 [owner] 那台后端的有效映射）；映射不到返回
+  /// null。
+  Future<_LocalSaveRoot?> _localSaveRoot(
+    String backendSaveRoot,
+    String owner,
+  ) async {
     final String remote = backendSaveRoot.trim();
     if (remote.isEmpty) return null;
     final List<VideoDownloadPathMapping> configured;
     try {
-      configured = await _pathMappings();
+      configured = await _pathMappings(owner);
     } catch (_) {
       return null;
     }
@@ -193,15 +254,15 @@ class DownloadRelocateService {
     );
   }
 
-  /// 共用骨架：引擎先动，成了再迁库。后端每次操作取一次、用完交还
-  /// （[_releaseBackend]）。
-  Future<RelocateOutcome> _run({
+  /// 共用骨架：引擎先动，成了再迁库。后端每次操作取一次、用完交还（[_withBackend]
+  /// 里的 [_releaseBackend]）。
+  Future<RelocateOutcome> _run(
+    TorrentBackend backend, {
     Future<void> Function(TorrentBackend)? prepare,
     required Future<TorrentStorageResult> Function(TorrentBackend) op,
     required DownloadRelocation Function() describe,
     required String fallbackNewPath,
   }) async {
-    final TorrentBackend backend = _backendFactory();
     TorrentStorageResult result;
     try {
       // 动引擎之前现取要登记的东西（如移动前的文件列表）；取不到就不动引擎。
@@ -215,8 +276,6 @@ class DownloadRelocateService {
       }
     } catch (e) {
       return RelocateOutcome.engineFailed('$e');
-    } finally {
-      _releaseBackend(backend);
     }
     try {
       final int rows = await _applyRelocation(describe());

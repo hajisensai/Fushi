@@ -50,8 +50,6 @@ import 'package:fushi/src/media/video/web_video_subtitle_media.dart'
         kWebVideoGeneratedTrackLang,
         webVideoGeneratedSubtitleLanguage,
         webVideoGeneratedTrackKey;
-import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show isExternalSubtitleFilePathForMenu;
 import 'package:fushi/src/web_adblock/web_adblock_service.dart'
     show WebAdblockService, webAdblockServiceProvider;
 import 'package:fushi/src/media/video/web_video_shaders.dart';
@@ -116,6 +114,7 @@ import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
     show WindowFullscreenHost;
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
@@ -631,7 +630,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   ModuleId? get lookupHostModule => ModuleId.video;
 
   @override
-  ShortcutScope? get dictionaryPopupInputScope => ShortcutScope.video;
+  ShortcutSurface? get dictionaryPopupInputSurface => ShortcutSurface.video;
 
   @override
   Set<ShortcutAction> get dictionaryPopupForwardedActions => <ShortcutAction>{
@@ -644,7 +643,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final ShortcutAction? action = resolveDictionaryPopupInputToken(
       registry: _appModel.shortcutRegistry,
       token: token,
-      scope: ShortcutScope.video,
+      surface: ShortcutSurface.video,
     );
     if (action == null) return false;
     _popNestedPopupAt(_popup.lastVisibleIndex);
@@ -1030,7 +1029,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final ShortcutAction? action = resolveDictionaryPopupInputToken(
       registry: _appModel.shortcutRegistry,
       token: token,
-      scope: ShortcutScope.video,
+      surface: ShortcutSurface.video,
     );
     if (action == null) return;
     if (_popup.hasVisiblePopup) {
@@ -1063,7 +1062,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     } else {
       _controller.notifyExternalSeek(ms);
     }
-    final int id = _seekLedger.begin(ms);
+    final int id = _seekLedger.begin();
     final Object? result = await _js('window.__fushiWebVideo.seek($ms, $id)');
     if (result != 'bridge' && result != 'direct') _seekLedger.notSent(id);
   }
@@ -1076,7 +1075,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   final WebVideoSeekDoneLog _seekDoneLog = WebVideoSeekDoneLog();
 
   int _relativeSeekBaseMs() =>
-      _controller.resumePositionMs ?? _state?.positionMs ?? 0;
+      _controller.resumePositionMs?.sinkMs ?? _state?.positionMs ?? 0;
 
   void _onSeekDone(WebVideoSeekDone? done) {
     if (done == null) return;
@@ -2583,10 +2582,11 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 重进时读回这本书登记的生成字幕（`subtitleSource`，由管线落点写）：文件还在就作为生成
   /// 字幕轨装上（站点视频 key 还没到时，到了再挂）。
   Future<void> _restoreGeneratedSubtitle(VideoBookRow row) async {
-    final String? source = localSubtitleFileOf(row.subtitleSource);
-    if (source == null ||
-        !isExternalSubtitleFilePathForMenu(source) ||
-        !await File(source).exists()) {
+    final String source;
+    if (localSubtitleFileOf(row.subtitleSource) case final String path
+        when await File(path).exists()) {
+      source = path;
+    } else {
       return;
     }
     final List<AudioCue> cues = await loadVideoRemoteSubtitleFile(

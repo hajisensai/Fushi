@@ -74,14 +74,12 @@ Future<void> applyScrapedCollectionCover(
   if (own != null && !await generated.isUnmodifiedGeneratedArtifact(own)) {
     return;
   }
-  final String? next = await collectionHasDiscCover(db, collectionId)
+  // 认身份在逻辑路径上比（列值解析成本机文本再比，文本形态随宿主而变）。
+  final StoredPath? next = await collectionHasDiscCover(db, collectionId)
       ? null
-      : scrapedCoverPath;
-  if (next != own) {
-    await db.updateMediaCollectionCoverPath(
-      collectionId,
-      rootRegistry.toStoredNullable(next),
-    );
+      : rootRegistry.toStoredNullable(scrapedCoverPath);
+  if (next != current.coverPath) {
+    await db.updateMediaCollectionCoverPath(collectionId, next);
   }
 }
 

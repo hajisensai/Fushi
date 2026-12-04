@@ -8,6 +8,7 @@ import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../../helpers/source_guard.dart' show methodBody;
 import '../../pages/video_fushi_page_source_corpus.dart';
 
 /// TODO-1246 guard：单视频重开时「尊重字幕自带样式」开关（respectAssStyle）失效的根因是
@@ -75,7 +76,7 @@ void main() {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value('video/rehy'),
           title: const Value('Rehy'),
@@ -142,12 +143,12 @@ void main() {
     final int helperEnd = src.indexOf('\n  }', helperAt);
     final String helper = src.substring(helperAt, helperEnd);
     expect(
-      flat(helper).contains(flat('subtitleFormatForPath(source) == null')),
+      flat(helper).contains(flat('hasParseableExtension: true')),
       isTrue,
       reason: 'must reject embedded:<n> / non-text sources',
     );
     expect(
-      flat(helper).contains(flat('await File(source).exists()')),
+      flat(helper).contains(flat('await File(path).exists()')),
       isTrue,
       reason:
           'must reject vanished files (nothing to re-parse); async '
@@ -156,13 +157,9 @@ void main() {
 
     // _loadSingle 用助手驱动重解析分支，走 _loadExternalSubtitleCues（文本档案廉价重解析，
     // 不触发内嵌轨 ffmpeg 重抽取）。
-    final int start = src.indexOf('Future<void> _loadSingle(');
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = src.indexOf(
-      '_relocateSingleMediaPaths(VideoBookRow row)',
-      start,
-    );
-    final String body = src.substring(start, end);
+    // 按花括号配对取 _loadSingle 的方法体（注释已掩掉），不靠「下一个方法」当终点锚：
+    // 后继方法被搬走 / 改名时锚点失配会让切片越界或静默变宽。
+    final String body = methodBody(src, 'Future<void> _loadSingle(');
     expect(
       flat(
         body,
@@ -177,27 +174,41 @@ void main() {
     );
   });
 
-  test('SubtitleSource.isEmbeddedPersisted only matches embedded:<n> sentinels '
+  test('SubtitleTrackRef.parse is SubtitleTrackEmbedded only for embedded:<n> '
       '(TODO-1246 embedded rehydration discriminator)', () {
-    expect(SubtitleSource.isEmbeddedPersisted('embedded:0'), isTrue);
-    expect(SubtitleSource.isEmbeddedPersisted('embedded:3'), isTrue);
-    // 外挂绝对路径 / 关闭哨兵 / 空 / null 都不是内嵌轨。
-    expect(SubtitleSource.isEmbeddedPersisted('/movies/S01E01.ass'), isFalse);
-    expect(SubtitleSource.isEmbeddedPersisted('C:/movies/S01E01.ass'), isFalse);
     expect(
-      SubtitleSource.isEmbeddedPersisted(SubtitleSource.offSentinel),
+      (SubtitleTrackRef.parse('embedded:0') is SubtitleTrackEmbedded),
+      isTrue,
+    );
+    expect(
+      (SubtitleTrackRef.parse('embedded:3') is SubtitleTrackEmbedded),
+      isTrue,
+    );
+    // 外挂绝对路径 / 关闭哨兵 / 空 / null 都不是内嵌轨。
+    expect(
+      (SubtitleTrackRef.parse('/movies/S01E01.ass') is SubtitleTrackEmbedded),
       isFalse,
     );
-    expect(SubtitleSource.isEmbeddedPersisted(''), isFalse);
-    expect(SubtitleSource.isEmbeddedPersisted(null), isFalse);
-    // 与实际持久化值往返一致：内嵌源 toPersistedValue → isEmbeddedPersisted 真。
+    expect(
+      (SubtitleTrackRef.parse('C:/movies/S01E01.ass') is SubtitleTrackEmbedded),
+      isFalse,
+    );
+    expect(
+      (SubtitleTrackRef.parse(const SubtitleTrackOff().persisted)
+          is SubtitleTrackEmbedded),
+      isFalse,
+    );
+    expect((SubtitleTrackRef.parse('') is SubtitleTrackEmbedded), isFalse);
+    expect((SubtitleTrackRef.parse(null) is SubtitleTrackEmbedded), isFalse);
+    // 与实际持久化值往返一致：内嵌源 toPersistedValue → 解码回 SubtitleTrackEmbedded。
     const SubtitleSource embedded = SubtitleSource.embedded(
       streamIndex: 2,
       label: 'JP',
       codec: 'ass',
     );
     expect(
-      SubtitleSource.isEmbeddedPersisted(embedded.toPersistedValue()),
+      (SubtitleTrackRef.parse(embedded.toPersistedValue())
+          is SubtitleTrackEmbedded),
       isTrue,
     );
   });
@@ -209,18 +220,16 @@ void main() {
     // _loadSingle 在持久化源是 embedded:<n> 且 DB 有文本 cue 时经 _restorePersistedSubtitle
     // 重解析已抽取的缓存档案恢复 markup（与播放列表换集同路径，命中缓存不触发 ffmpeg 重抽取）。
     final String src = readVideoFushiSource();
-    final int start = src.indexOf('Future<void> _loadSingle(');
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = src.indexOf(
-      '_relocateSingleMediaPaths(VideoBookRow row)',
-      start,
-    );
-    final String body = src.substring(start, end);
+    // 按花括号配对取 _loadSingle 的方法体（注释已掩掉），不靠「下一个方法」当终点锚：
+    // 后继方法被搬走 / 改名时锚点失配会让切片越界或静默变宽。
+    final String body = methodBody(src, 'Future<void> _loadSingle(');
 
     // 门控判据：仅内嵌轨 + DB 有文本 cue（cues 非空）+ 非外挂档案分支时才重解析，避免
     // 抢图形轨（cues 为空 → 落 cues.isEmpty 分支经 libmpv 渲染，BUG-122 不倒退）。
     expect(
-      body.contains('SubtitleSource.isEmbeddedPersisted(externalSub)'),
+      body.contains(
+        'SubtitleTrackRef.parse(externalSub) is SubtitleTrackEmbedded',
+      ),
       isTrue,
       reason: 'embedded rehydration must gate on embedded:<n> persisted',
     );

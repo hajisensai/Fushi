@@ -413,8 +413,7 @@ mixin _FushiDbContentMisc
         .toList(growable: false);
   }
 
-  /// 监听 EPUB 书 bookKey 集合，供书架在任意导入路径落库后自动刷新（同
-  /// [watchVideoBookUids]，BUG-793）。消费方按集合 `.distinct` 去重，改作者/封面等
+  /// 监听 EPUB 书 bookKey 集合，供书架在任意导入路径落库后自动刷新（BUG-793）。消费方按集合 `.distinct` 去重，改作者/封面等
   /// 纯列更新（集合不变）不触发重算。
   ///
   /// 只投影 bookKey 列：这条流在 `epub_books` 每次写入时都重跑，之前是全列
@@ -646,20 +645,39 @@ mixin _FushiDbContentMisc
       );
 
   /// 写入 / 抬高一条按身份墓碑：同键只在 [deletedAt] 严格更大时覆盖（碑戳只增
-  /// 不减，BUG-2220）。本机删除与同步 / 备份落地都经这里。
+  /// 不减，BUG-2220）。本机删除与同步 / 备份落地都经这里。比较按 [syncStampNewer]、
+  /// 落地戳截到 [capFutureSyncStamp]（BUG-3367 毒戳纪律）；返回写完之后这块碑**实际存着**
+  /// 的删除戳（对端的毒戳碑没压过已存碑时就是已存值），调用方拿它判哪些段被压
+  /// （[applyStudySegmentTombstone]）。
   ///
   /// v105：碑按 [profileId]（null = 当前激活 Profile）分区。
-  Future<void> upsertStudySegmentTombstone({
+  Future<int> upsertStudySegmentTombstone({
     required String mediaKind,
     required String mediaKey,
     required int deletedAt,
     int? profileId,
+    int? nowMs,
   }) async {
     final int scope = profileId ?? await resolveActiveProfileId();
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     await into(studySegmentTombstones).insert(
-      _studySegmentTombstoneRow(scope, mediaKind, mediaKey, deletedAt),
-      onConflict: _studySegmentTombstoneRaise(deletedAt),
+      _studySegmentTombstoneRow(
+        scope,
+        mediaKind,
+        mediaKey,
+        capFutureSyncStamp(deletedAt, nowMs: now),
+      ),
+      onConflict: _studySegmentTombstoneRaise(deletedAt, nowMs: now),
     );
+    final StudySegmentTombstoneRow stored =
+        await (select(studySegmentTombstones)..where(
+              (t) =>
+                  t.profileId.equals(scope) &
+                  t.mediaKind.equals(mediaKind) &
+                  t.mediaKey.equals(mediaKey),
+            ))
+            .getSingle();
+    return stored.deletedAt;
   }
 
   StudySegmentTombstonesCompanion _studySegmentTombstoneRow(
@@ -674,16 +692,20 @@ mixin _FushiDbContentMisc
     deletedAt: deletedAt,
   );
 
-  /// 同键碑只在 [deletedAt] 严格更大时覆盖（碑戳只增不减，BUG-2220）。
+  /// 同键碑只在 [deletedAt] 严格更大时覆盖（碑戳只增不减，BUG-2220）；「更大」按
+  /// [storedSyncStampOlderThan]，写下的是 [capFutureSyncStamp] 截过的戳。
   DoUpdate<$StudySegmentTombstonesTable, StudySegmentTombstoneRow>
-  _studySegmentTombstoneRaise(int deletedAt) => DoUpdate(
-    (old) => StudySegmentTombstonesCompanion(deletedAt: Value(deletedAt)),
+  _studySegmentTombstoneRaise(int deletedAt, {required int nowMs}) => DoUpdate(
+    (old) => StudySegmentTombstonesCompanion(
+      deletedAt: Value(capFutureSyncStamp(deletedAt, nowMs: nowMs)),
+    ),
     target: [
       studySegmentTombstones.profileId,
       studySegmentTombstones.mediaKind,
       studySegmentTombstones.mediaKey,
     ],
-    where: (old) => old.deletedAt.isSmallerThanValue(deletedAt),
+    where: (old) =>
+        storedSyncStampOlderThan(old.deletedAt, deletedAt, nowMs: nowMs),
   );
 
   /// v92：删某媒体的 `study_segments` 事实 + 立按身份的墓碑（同一事务）。墓碑
@@ -734,7 +756,10 @@ mixin _FushiDbContentMisc
           b.insert(
             studySegmentTombstones,
             _studySegmentTombstoneRow(scope, mediaKind, key, deletedAt),
-            onConflict: _studySegmentTombstoneRaise(deletedAt),
+            onConflict: _studySegmentTombstoneRaise(
+              deletedAt,
+              nowMs: deletedAt,
+            ),
           );
         }
       });
@@ -875,7 +900,6 @@ mixin _FushiDbContentMisc
     int? gameSessionId,
     int? gameStartMs,
     int? gameEndMs,
-    String? gameDateKey,
   }) => transaction(() async {
     for (final StudySegmentsCompanion row in segments) {
       await (update(
@@ -887,17 +911,15 @@ mixin _FushiDbContentMisc
         studySegments,
       ).insertOnConflictUpdate(await _stampStudySegmentProfile(row));
     }
-    if (gameSessionId != null &&
-        gameStartMs != null &&
-        gameEndMs != null &&
-        gameDateKey != null) {
+    if (gameSessionId != null && gameStartMs != null && gameEndMs != null) {
       await (update(
         galgameSessions,
       )..where((t) => t.id.equals(gameSessionId))).write(
         GalgameSessionsCompanion(
           startMs: Value(gameStartMs),
           endMs: Value(gameEndMs),
-          dateKey: Value(gameDateKey),
+          // 日键随结束时刻重派生，与落库同一实现（BUG-5700）。
+          dateKey: Value(_FushiDbStatistics.galgameSessionDateKeyOf(gameEndMs)),
         ),
       );
     }
@@ -1560,7 +1582,7 @@ mixin _FushiDbContentMisc
   }
 
   /// 全部书的章状态：书 uid → (chapterKey → 行)。书架列书一次取完（同
-  /// `ReaderPositionRepository.findAllByBookUid` 的理由：逐本查是 N 次串行往返）。
+  /// `ReaderProgressStore.findAllByBookUid` 的理由：逐本查是 N 次串行往返）。
   /// 在线漫画的书架进度按章 `readAt` 算（BUG-4356），所以书架需要它。
   Future<Map<String, Map<String, MangaChapterStateRow>>>
   getAllMangaChapterStatesByBook() async {
@@ -1633,7 +1655,8 @@ mixin _FushiDbContentMisc
   /// [clearMangaChapterRead]，让两种意图在调用点就分开。
   ///
   /// [lastFraction] 的口径见 `MangaChapterStates.lastFraction`：缺省 0（页首）；-1 是
-  /// 「重置 / 回到开头」标记，只有重置写口（`putBookPosition` 写重置位置）传它。
+  /// 「重置 / 回到开头」标记，只由书级进度仓写重置位置时落下（[putBookPosition]），
+  /// 这里不传。
   ///
   /// [viewed] 为真 = 这次写来自阅读器（在看这一章）：`viewedAt` 记此刻，书的最近阅读跟着
   /// 走；缺省 false = 状态维护（Kavita 对账等），`viewedAt` 沿用旧值
@@ -1663,7 +1686,7 @@ mixin _FushiDbContentMisc
         // 让它退回 NULL。
         pageCount: Value<int?>(pageCount ?? existing?.pageCount),
         readAt: Value<int?>(readAt ?? existing?.readAt),
-        updatedAt: now,
+        updatedAt: localSyncStampAfter(existing?.updatedAt ?? 0, nowMs: now),
         viewedAt: Value<int?>(viewed ? now : existing?.viewedAt),
       ),
     );
@@ -1692,6 +1715,9 @@ mixin _FushiDbContentMisc
     await transaction(() async {
       final Map<String, MangaChapterStateRow> existing =
           await getMangaChapterStates(bookUid);
+      final int stamp = _mangaChapterLocalStamp(existing, <String>[
+        for (final MangaChapterStateWrite write in writes) write.chapterKey,
+      ], nowMs: now);
       for (final MangaChapterStateWrite write in writes) {
         if (write.chapterKey.isEmpty) continue;
         final MangaChapterStateRow? row = existing[write.chapterKey];
@@ -1705,7 +1731,7 @@ mixin _FushiDbContentMisc
             readAt: Value<int?>(
               write.clearRead ? null : (write.readAt ?? row?.readAt),
             ),
-            updatedAt: now,
+            updatedAt: stamp,
             viewedAt: Value<int?>(row?.viewedAt),
           ),
         );
@@ -1756,9 +1782,10 @@ mixin _FushiDbContentMisc
 
   // ── 书级进度（设计 §3.9 L1）──────────────────────────────────────
   //
-  // 书级进度的唯一读写口：文字书落 `reader_positions`，单章漫画落那一章的
+  // 书级进度的读口与落库原语：文字书落 `reader_positions`，单章漫画落那一章的
   // `manga_chapter_states`（无损投影），章节式漫画没有书级进度。形态判据只有
-  // [BookProgressShape.of] 一处。书架、继续阅读、互联 / 云同步、host 端点都经这里，
+  // [BookProgressShape.of] 一处。读：书架、继续阅读、互联 / 云同步、host 端点都经这里；
+  // 写：一律经书级进度仓 `ReaderProgressStore`（它是 [putBookPosition] 唯一的调用方），
   // 不直接碰 `reader_positions`（它的写入口拒收漫画书）。
 
   /// [bookUid] 的书级进度形态；不在 `epub_books` 里的 uid（字幕书等非 epub 域）按文字书。
@@ -1812,33 +1839,48 @@ mixin _FushiDbContentMisc
     return out;
   }
 
-  /// 写书级进度（[position] 的 `updatedAt` 原样落库）。文字书 upsert `reader_positions`；
-  /// 单章漫画写那一章的状态（页数 / 已读标记沿用既有值）；章节式漫画没有书级进度，
-  /// 抛 [ArgumentError]——调用方先按 [BookProgressShape.hasBookLevel] 过滤。
-  Future<void> putBookPosition(BookPosition position) => transaction(() async {
-    await _putBookPosition(
-      position,
-      await bookProgressShapeOf(position.bookUid),
-    );
-  });
+  /// 书级进度的**落库原语**：按形态写 [position]（`updatedAt` 原样落库）。文字书 upsert
+  /// `reader_positions`；单章漫画写那一章的状态（页数 / 已读标记沿用既有值，阅读时刻 =
+  /// 这份进度的时刻）；章节式漫画没有书级进度，抛 [ArgumentError]。
+  ///
+  /// **只有**书级进度仓 `ReaderProgressStore`（`fushi_audio`）在它的事务里、裁决之后调它
+  /// （BUG-5655）：比较后写入、来源时刻、未来戳截断、会话基线、向开着的阅读器广播落地都在
+  /// 进度仓，别处直接调就绕开了这一切。analyzer 规则 `fushi_reader_position_single_writer`
+  /// 把它与 [upsertReaderPosition] 一样当数据库写入 API 守着。读形态与写入的原子性由
+  /// 进度仓的事务提供（它的读当前行、裁决、落库同在一个事务里）。
+  Future<void> putBookPosition(BookPosition position) async =>
+      _putBookPosition(position, await bookProgressShapeOf(position.bookUid));
 
-  /// 「比较后写入」（BUG-3537）：仅当本地书级进度的时刻仍是 [expectedUpdatedAt]（无记录按
-  /// 0）时才写 [position]，返回是否写入。读-比较-写在同一个事务里：drift 把事务外的语句
-  /// 排到事务之后，本机阅读器的进度写入不会插进中间。章节式漫画同 [putBookPosition] 抛
-  /// [ArgumentError]。
-  Future<bool> putBookPositionIfUnchanged(
-    BookPosition position, {
-    required int expectedUpdatedAt,
-  }) => transaction(() async {
-    final BookProgressShape shape = await bookProgressShapeOf(position.bookUid);
-    final BookPosition? current = await _bookPositionFor(
-      position.bookUid,
-      shape,
-    );
-    if ((current?.updatedAt ?? 0) != expectedUpdatedAt) return false;
-    await _putBookPosition(position, shape);
-    return true;
-  });
+  /// 只改一章的篇幅与读完标记（不动位置列与 `updatedAt` / `viewedAt`）：书级进度仓给单章
+  /// 漫画落位置时、与位置同一事务的附带写入（阅读器记页数与读完、重置撤掉读完）。
+  /// [pageCount] / [readAt] 为 null 沿用既有值；[unread] 为真撤掉读完标记（与 [readAt]
+  /// 互斥）。没有这一章的行时不写（位置先落，行才存在）。
+  Future<void> updateMangaChapterExtent({
+    required String bookUid,
+    required String chapterKey,
+    int? pageCount,
+    int? readAt,
+    bool unread = false,
+  }) async {
+    assert(!unread || readAt == null, 'unread and readAt are exclusive');
+    if (bookUid.isEmpty || chapterKey.isEmpty) return;
+    if (pageCount == null && readAt == null && !unread) return;
+    await (update(mangaChapterStates)..where(
+          (t) => t.bookUid.equals(bookUid) & t.chapterKey.equals(chapterKey),
+        ))
+        .write(
+          MangaChapterStatesCompanion(
+            pageCount: pageCount == null
+                ? const Value<int?>.absent()
+                : Value<int?>(pageCount),
+            readAt: unread
+                ? const Value<int?>(null)
+                : readAt == null
+                ? const Value<int?>.absent()
+                : Value<int?>(readAt),
+          ),
+        );
+  }
 
   /// 每本书最近一次阅读的时刻（书 uid → 毫秒），按形态取：
   ///
@@ -2020,6 +2062,11 @@ mixin _FushiDbContentMisc
     final int now = DateTime.now().millisecondsSinceEpoch;
     const int chunk = 500;
     await transaction(() async {
+      final int stamp = _mangaChapterLocalStamp(
+        await getMangaChapterStates(bookUid),
+        keys,
+        nowMs: now,
+      );
       for (int start = 0; start < keys.length; start += chunk) {
         final List<String> part = keys.sublist(
           start,
@@ -2031,7 +2078,7 @@ mixin _FushiDbContentMisc
             .write(
               MangaChapterStatesCompanion(
                 readAt: const Value<int?>(null),
-                updatedAt: Value<int>(now),
+                updatedAt: Value<int>(stamp),
               ),
             );
       }
@@ -2045,28 +2092,54 @@ mixin _FushiDbContentMisc
   }) async {
     if (bookUid.isEmpty || chapterKeys.isEmpty) return;
     final int now = DateTime.now().millisecondsSinceEpoch;
-    await batch((Batch batch) {
-      for (final String chapterKey in chapterKeys) {
-        if (chapterKey.isEmpty) continue;
-        batch.insert(
-          mangaChapterStates,
-          MangaChapterStatesCompanion.insert(
-            bookUid: bookUid,
-            chapterKey: chapterKey,
-            // 新行没有位置：页首（列缺省的 -1 是重置标记，不能落到这里）。
-            lastFraction: const Value<int>(0),
-            readAt: Value<int?>(now),
-            updatedAt: now,
-          ),
-          onConflict: DoUpdate(
-            (_) => MangaChapterStatesCompanion(
+    await transaction(() async {
+      final int stamp = _mangaChapterLocalStamp(
+        await getMangaChapterStates(bookUid),
+        chapterKeys,
+        nowMs: now,
+      );
+      await batch((Batch batch) {
+        for (final String chapterKey in chapterKeys) {
+          if (chapterKey.isEmpty) continue;
+          batch.insert(
+            mangaChapterStates,
+            MangaChapterStatesCompanion.insert(
+              bookUid: bookUid,
+              chapterKey: chapterKey,
+              // 新行没有位置：页首（列缺省的 -1 是重置标记，不能落到这里）。
+              lastFraction: const Value<int>(0),
               readAt: Value<int?>(now),
-              updatedAt: Value<int>(now),
+              updatedAt: stamp,
             ),
-          ),
-        );
-      }
+            onConflict: DoUpdate(
+              (_) => MangaChapterStatesCompanion(
+                readAt: Value<int?>(now),
+                updatedAt: Value<int>(stamp),
+              ),
+            ),
+          );
+        }
+      });
     });
+  }
+
+  /// 本机一次写多章（同一个戳）要盖的戳：对每一章都是 [localSyncStampAfter]——严格新于
+  /// 那一章已存的可信戳（时钟略快的对端落下的戳也压得过，毒戳按 0 不续），取其中最大的。
+  /// 章状态按章 LWW 同步，本机动作的戳不严格新于已存戳就推不出去。
+  static int _mangaChapterLocalStamp(
+    Map<String, MangaChapterStateRow> existing,
+    Iterable<String> chapterKeys, {
+    required int nowMs,
+  }) {
+    int stamp = nowMs;
+    for (final String key in chapterKeys) {
+      final int after = localSyncStampAfter(
+        existing[key]?.updatedAt ?? 0,
+        nowMs: nowMs,
+      );
+      if (after > stamp) stamp = after;
+    }
+    return stamp;
   }
 
   /// Rewrites a book's on-disk content paths (full-data backup restore rebases

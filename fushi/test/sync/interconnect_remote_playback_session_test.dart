@@ -154,7 +154,7 @@ void main() {
     await setTestVideoPositionAt(clientDb, uid, at);
   }
 
-  Future<PlaybackPosition> local(String uid) => videoSync().localPosition(uid);
+  Future<PlaybackPosition> local(String uid) => videoSync().localValue(uid);
 
   Future<int> hostPos(String uid) async =>
       (await host.getVideoPosition(uid)).positionMs;
@@ -176,6 +176,7 @@ void main() {
         localUpdatedAtMs: now - 1000,
         remotePositionMs: 25000,
         remoteUpdatedAtMs: now - 60000,
+        nowMs: now,
       ).positionMs,
       40000,
     );
@@ -227,6 +228,7 @@ void main() {
         localUpdatedAtMs: now - 5000,
         remotePositionMs: 30000,
         remoteUpdatedAtMs: (await host.getVideoPosition(_videoUid)).updatedAtMs,
+        nowMs: now,
       ).positionMs,
       10000,
     );
@@ -322,7 +324,7 @@ void main() {
       50000,
     );
     expect(hookDb.casCalls, 1);
-    expect((await hookSync.localPosition(_videoUid)).positionMs, 50000);
+    expect((await hookSync.localValue(_videoUid)).positionMs, 50000);
     expect(await hookSync.baseline(_videoUid), 10000, reason: '没落地就不记基线');
   });
 
@@ -446,29 +448,25 @@ void main() {
 
 /// 在「比较后写入」之前插一段写入的数据库（模拟本机播放器恰在落地前写断点）。
 ///
-/// 第 3 批 H1 起视频的比较后写入是 `VideoProgressStore.putPositionIfStampUnchanged`：
-/// 一个事务里重读戳、比较、写入。判定（读本机 / host / 基线）不开事务，所以判定之后
-/// 第一次开的事务就是这次比较后写入；钩子插在这个事务里、比较之前执行。
-class _CasHookDb extends FushiDatabase {
+/// 第 3 批 H1 起视频的比较后写入是 `VideoProgressStore.putPositionIfStampUnchanged`
+/// （一个事务里重读戳、比较、写入）。`FushiDatabase.transaction` 是 `@nonVirtual`，
+/// 不能覆写来截事务；钩子挂在判定读「待确认」基线（[getSyncBaseline] 读 `_pending`
+/// 维度）上：`RegisterSyncKernel.syncOne` 先读本端、再读基线与待确认基线、最后才比较后
+/// 写入，所以钩子恰落在「判定已读本端」与「比较后写入」之间。
+final class _CasHookDb extends FushiDatabase {
   _CasHookDb() : super.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
   Future<void> Function()? beforeCas;
   int casCalls = 0;
 
   @override
-  Future<T> transaction<T>(
-    Future<T> Function() action, {
-    bool requireNew = false,
-  }) {
+  Future<int?> getSyncBaseline(String assetKey, String dimension) async {
     final Future<void> Function()? hook = beforeCas;
-    if (hook == null) {
-      return super.transaction<T>(action, requireNew: requireNew);
-    }
-    beforeCas = null;
-    casCalls++;
-    return super.transaction<T>(() async {
+    if (hook != null && dimension.contains('_pending')) {
+      beforeCas = null;
+      casCalls++;
       await hook();
-      return action();
-    }, requireNew: requireNew);
+    }
+    return super.getSyncBaseline(assetKey, dimension);
   }
 }

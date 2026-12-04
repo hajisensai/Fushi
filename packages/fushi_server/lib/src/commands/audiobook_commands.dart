@@ -19,8 +19,7 @@ import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart'
     show kDiscoverySubtitleExtensions;
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart' show naturalCompare;
 import 'package:fushi_server/src/commands/cli_module.dart';
-import 'package:fushi_server/src/commands/command_io.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
 
@@ -67,9 +66,7 @@ bool _isSubtitle(String path) =>
 }
 
 class AudiobookCommands extends CliModule {
-  const AudiobookCommands({CommandIo io = const CommandIo()}) : _io = io;
-
-  final CommandIo _io;
+  const AudiobookCommands();
 
   @override
   List<String> get commands => const <String>['audiobook'];
@@ -97,13 +94,14 @@ class AudiobookCommands extends CliModule {
   String get usage => kAudiobookUsage;
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
+    final CommandIo io = ctx.io;
     final ArgResults? leaf = command.command;
     if (leaf == null) {
-      return _io.usage(tr('缺少子命令', 'Missing subcommand'), _kAlignUsageLine);
+      return io.usage(tr('缺少子命令', 'Missing subcommand'), _kAlignUsageLine);
     }
     if (leaf.rest.length != 1) {
-      return _io.usage(
+      return io.usage(
         tr('要且只要一个 bookKey', 'Exactly one bookKey is required'),
         _kAlignUsageLine,
       );
@@ -114,7 +112,7 @@ class AudiobookCommands extends CliModule {
         p.normalize(p.absolute(raw)),
     ];
     if (audioInputs.isEmpty) {
-      return _io.usage(tr('缺少 --audio', 'Missing --audio'), _kAlignUsageLine);
+      return io.usage(tr('缺少 --audio', 'Missing --audio'), _kAlignUsageLine);
     }
     final String? srtArg = leaf['srt'] as String?;
     final String? srt = srtArg == null ? null : p.normalize(p.absolute(srtArg));
@@ -124,21 +122,23 @@ class AudiobookCommands extends CliModule {
           path,
     ];
     if (missing.isNotEmpty) {
-      for (final String path in missing) {
-        _io.err.writeln(tr('找不到: $path', 'Not found: $path'));
-      }
-      return kExitNoInput;
+      return io.fail(
+        kExitNoInput,
+        missing
+            .map((String path) => tr('找不到: $path', 'Not found: $path'))
+            .join('\n'),
+      );
     }
     for (final String input in audioInputs) {
       if (!FileSystemEntity.isDirectorySync(input) && !_isAudio(input)) {
-        return _io.usage(
+        return io.usage(
           tr('不是音频文件: $input', 'Not an audio file: $input'),
           _kAlignUsageLine,
         );
       }
     }
     if (srt != null && !_isSubtitle(srt)) {
-      return _io.usage(
+      return io.usage(
         tr(
           '不是字幕文件: $srt（支持 ${kDiscoverySubtitleExtensions.join(' / ')}）',
           'Not a subtitle file: $srt (supported: ${kDiscoverySubtitleExtensions.join(' / ')})',
@@ -149,13 +149,13 @@ class AudiobookCommands extends CliModule {
     final ({List<String> audio, List<String> subtitles}) inputs =
         collectAudiobookInputs(audioInputs);
     if (inputs.audio.isEmpty) {
-      _io.err.writeln(
+      return io.fail(
+        kExitNoInput,
         tr(
           '--audio 里没有音频文件（${AudiobookStorage.audioExtensions.join(' / ')}）',
           'No audio files in --audio (${AudiobookStorage.audioExtensions.join(' / ')})',
         ),
       );
-      return kExitNoInput;
     }
     final String subtitle;
     if (srt != null) {
@@ -163,15 +163,15 @@ class AudiobookCommands extends CliModule {
     } else if (inputs.subtitles.length == 1) {
       subtitle = inputs.subtitles.single;
     } else if (inputs.subtitles.isEmpty) {
-      _io.err.writeln(
+      return io.fail(
+        kExitNoInput,
         tr(
           '--audio 目录里没有字幕：用 --srt 指定（没有字幕可先跑 fushi_server transcribe 生成）',
           'No subtitles in the --audio directory: specify one with --srt (without subtitles, run fushi_server transcribe first to generate them)',
         ),
       );
-      return kExitNoInput;
     } else {
-      return _io.usage(
+      return io.usage(
         tr(
           '--audio 目录里有 ${inputs.subtitles.length} 份字幕，用 --srt 指定用哪一份',
           'The --audio directory has ${inputs.subtitles.length} subtitles; use --srt to pick one',
@@ -179,23 +179,22 @@ class AudiobookCommands extends CliModule {
         _kAlignUsageLine,
       );
     }
-    final bool json = wantsJson(leaf);
     return ctx.withRuntime((ServerRuntime rt) async {
       final EpubBookRow? row = await rt.db.getEpubBook(bookKey);
       if (row == null) {
-        _io.err.writeln(
+        return io.fail(
+          kExitNoInput,
           tr('库里没有这本书: $bookKey', 'No such book in the library: $bookKey'),
         );
-        return kExitNoInput;
       }
       if (BookFormat.parseOrEpub(row.format) != BookFormat.epub) {
-        _io.err.writeln(
+        return io.fail(
+          kExitFailure,
           tr(
             '$bookKey 不是 EPUB 文字书（format=${row.format}），不能配有声书',
             '$bookKey is not an EPUB text book (format=${row.format}), so it cannot take an audiobook',
           ),
         );
-        return kExitFailure;
       }
       final AudiobookAlignmentResult result;
       try {
@@ -206,25 +205,25 @@ class AudiobookCommands extends CliModule {
           title: row.title,
           subtitlePath: subtitle,
           audioPaths: inputs.audio,
-          onProgress: (double fraction, String message) => _io.err.writeln(
+          onProgress: (double fraction, String message) => io.err.writeln(
             '${(fraction * 100).round()}% $message'.trimRight(),
           ),
         );
       } on AudiobookOnGeneratedBodyException catch (e) {
         // 独立字幕书由字幕生成的正文（BUG-4197）不是能另配有声书的正文书：再挂一份就给
         // 同一个书架条目造出第二个身份，字幕书在阅读器里被遮住。
-        _io.err.writeln(
+        return io.fail(
+          kExitFailure,
           tr(
             '$bookKey 是纯字幕书 ${e.srtBook.uid} 由字幕生成的正文，不能另配有声书',
             '$bookKey is the text generated from the subtitle-only book '
                 '${e.srtBook.uid}, so it cannot take its own audiobook',
           ),
         );
-        return kExitFailure;
       }
       final AudiobookHealth health = result.health;
-      if (json) {
-        _io.json(<String, Object?>{
+      if (io.json) {
+        io.writeJson(<String, Object?>{
           'bookKey': bookKey,
           'subtitle': subtitle,
           'audio': result.persistedAudioPaths,
@@ -234,7 +233,7 @@ class AudiobookCommands extends CliModule {
           if (health.reason != null) 'reason': health.reason,
         });
       } else {
-        _io.out.writeln(
+        io.out.writeln(
           tr(
             '对齐完成: $bookKey  ${result.cueCount} 条 cue，${result.persistedAudioPaths.length} 个音频，'
                 '健康度 ${health.kind.name}${health.ratePct == null ? '' : ' ${health.ratePct}%'}'

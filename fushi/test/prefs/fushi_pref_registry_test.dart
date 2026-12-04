@@ -321,7 +321,7 @@ void main() {
           ]).select(PrefTrait.outsideSettingsBackup),
           matching: true,
         ),
-        throwsStateError,
+        throwsA(isA<ContractError>()),
       );
       // 带形状兜底的性质（凭据）枚举不完。
       expect(
@@ -329,7 +329,7 @@ void main() {
           build(<PrefKeyDef>[]).select(PrefTrait.redacted),
           matching: true,
         ),
-        throwsStateError,
+        throwsA(isA<ContractError>()),
       );
     });
 

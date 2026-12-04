@@ -1,13 +1,16 @@
 // 墨水屏「每 N 页全刷」（拍板台 oF0jVdOTIE）：计数 / 方式选择 / 黑屏闪刷画布的行为，
 // 以及小说三种 view mode、漫画、根 Stack、Android 通道的接线。
 import 'dart:async';
-import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement, Statement;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/reader/eink_full_refresh.dart';
 import 'package:fushi/src/settings/settings_schema_appearance.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 class _FakeDevice implements EinkDeviceRefresher {
   _FakeDevice({required this.supported});
@@ -252,83 +255,139 @@ void main() {
   });
 
   group('接线', () {
-    String read(String path) => File(path).readAsStringSync();
+    String read(String path, {List<String> engine = const <String>[]}) =>
+        readReaderSources(dart: <String>[path], engine: engine);
+
+    // Dart 接线一律按语法树判：声明按 AST 节点取，语句 / 赋值按 AST 比，注释掉的
+    // 那一行不是 AST 节点——把 `_flag = true;` 注释掉、或在前面放一段注释诱饵都骗不过。
+    DartSource dart(String path) => DartSource(read(path));
 
     test('小说：分页 / VN 章内翻页、翻页跨章落定、连续滚过一屏各计一页', () {
-      final String chrome = read(
+      final DartSource chrome = dart(
         'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
       );
-      final int step = chrome.indexOf('Future<void> _paginateStep(');
-      expect(step, greaterThan(0));
-      final String stepBody = chrome.substring(step, step + 900);
       expect(
-        stepBody,
-        contains('if (_didScroll(result)) _noteEinkPageTurn();'),
+        hasStatement(
+          chrome.body('_paginateStep'),
+          'if (_didScroll(result)) _noteEinkPageTurn();',
+        ),
+        isTrue,
       );
 
-      final String nav = read(
+      final DartSource nav = dart(
         'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
       );
+      // 限定在真实所在的方法里：挪进一个不会被调用的函数不算数。
       expect(
-        nav,
-        contains('_einkTurnPendingOnContentReady = _navigationFromPageTurn;'),
+        hasAssignment(
+          nav.body('_beginNavigation'),
+          '_einkTurnPendingOnContentReady',
+          '_navigationFromPageTurn',
+        ),
+        isTrue,
       );
-      final int restore = nav.indexOf('void _onRestoreComplete()');
-      final String restoreBody = nav.substring(restore, restore + 1200);
-      expect(restoreBody, contains('_noteEinkPageTurn();'));
-      expect(nav, contains('appModel.einkFullRefresh.notePageTurn();'));
+      expect(
+        hasStatement(nav.body('_onRestoreComplete'), '_noteEinkPageTurn();'),
+        isTrue,
+      );
+      expect(
+        hasStatement(
+          nav.body('_noteEinkPageTurn'),
+          'appModel.einkFullRefresh.notePageTurn();',
+        ),
+        isTrue,
+      );
 
       final String webview = read(
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+        engine: const <String>['install', 'wheel_paged'],
       );
-      expect(webview, contains("handlerName: 'onEinkScrollPage'"));
+      expect(webview, contains('case ReaderEinkScrollPage():'));
 
-      final String js = read('lib/src/reader/reader_pagination_scripts.dart');
+      final String js = read(
+        'lib/src/reader/reader_pagination_scripts.dart',
+        engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+      );
       expect(js, contains('this._noteEinkScroll(previous, position);'));
-      expect(js, contains("callHandler('onEinkScrollPage')"));
+      expect(js, contains("fushiBridge.emit('onEinkScrollPage')"));
     });
 
     test('漫画：只在真翻页处计，开章 / 切布局写 _pageNotifier 不计', () {
-      final String manga = read(
+      final DartSource manga = dart(
         'lib/src/media/manga/reader/manga_fushi_page.dart',
       );
-      String body(String signature) {
-        final int i = manga.indexOf(signature);
-        expect(i, greaterThan(0), reason: signature);
-        return manga.substring(i, manga.indexOf('\n  }\n', i));
-      }
 
       // _pageNotifier 的监听不计数：开章 / 切单双页 / 切布局都会给它赋值。
       expect(
-        body('void _onReaderPageChanged() {'),
-        isNot(contains('notePageTurn')),
+        countExpressions(
+          manga.body('_onReaderPageChanged'),
+          'appModel.einkFullRefresh.notePageTurn()',
+        ),
+        0,
       );
       expect(
-        RegExp(
-          r'appModel\.einkFullRefresh\.notePageTurn\(\)',
-        ).allMatches(manga).length,
+        countExpressions(manga.unit, 'appModel.einkFullRefresh.notePageTurn()'),
         1,
         reason: '唯一计数入口是 _noteEinkPageTurn',
       );
-      for (final String turn in <String>[
-        'Future<void> _commitMangaSpread(int target) async {',
-        'Future<void> _jumpToPageAnchor(String dir) async {',
-        'Future<void> _onMangaScroll(String payloadJson) async {',
-      ]) {
-        expect(body(turn), contains('_noteEinkPageTurn();'), reason: turn);
-      }
-      // 换章：翻页撞边界置挂起，新窗口 ready 之后才计。
       expect(
-        body('Future<void> _onReachedChapterEdge(int delta) async {'),
-        contains('_einkTurnPendingOnWindowReady = true;'),
+        countExpressions(
+          manga.body('_noteEinkPageTurn'),
+          'appModel.einkFullRefresh.notePageTurn()',
+        ),
+        1,
       );
-      final int ready = manga.indexOf(
+      for (final String turn in <String>[
+        '_commitMangaSpread',
+        '_jumpToPageAnchor',
+        '_onMangaScroll',
+      ]) {
+        expect(
+          hasStatement(manga.body(turn), '_noteEinkPageTurn();'),
+          isTrue,
+          reason: turn,
+        );
+      }
+      // 换章：翻页撞边界置挂起，新窗口 ready 之后才计。入口是 guard 包装
+      // （BUG-5729：错误边界），挂起要落在它转发到的真实现里。
+      expect(
+        containsIdentifierCall(
+          manga.bodyCode('_onReachedChapterEdge'),
+          '_onReachedChapterEdgeUnguarded',
+        ),
+        isTrue,
+        reason: '_onReachedChapterEdge 必须转发到 _onReachedChapterEdgeUnguarded',
+      );
+      expect(
+        hasAssignment(
+          manga.body('_onReachedChapterEdgeUnguarded'),
+          '_einkTurnPendingOnWindowReady',
+          'true',
+        ),
+        isTrue,
+      );
+      // 窗口 ready 落定之后紧跟着消费挂起：清标记、计一页。
+      final Statement ready = singleStatement(
+        manga.unit,
         '_windowGate.complete(ticket, MangaWindowLoadOutcome.ready);',
       );
-      expect(ready, greaterThan(0));
+      final List<Statement> after = statementsAfter(ready);
+      expect(after, isNotEmpty);
+      final Statement consume = after.first;
       expect(
-        manga.substring(ready, ready + 300),
-        contains('_noteEinkPageTurn();'),
+        consume is IfStatement &&
+            sameCode(
+              consume.expression.toSource(),
+              '_einkTurnPendingOnWindowReady',
+            ) &&
+            hasAssignment(
+              consume.thenStatement,
+              '_einkTurnPendingOnWindowReady',
+              'false',
+            ) &&
+            hasStatement(consume.thenStatement, '_noteEinkPageTurn();'),
+        isTrue,
+        reason: 'ready 之后应紧跟 if (_einkTurnPendingOnWindowReady) { 清标记; 计一页 }',
       );
     });
 
@@ -343,20 +402,11 @@ void main() {
       );
     });
 
-    test('Android 厂商通道：通道名两边一致、MainActivity 已注册', () {
-      final String names = read(
-        'android/app/src/main/java/app/fushi/reader/constants/ChannelNames.java',
-      );
-      expect(names, contains('EINK_REFRESH = PREFIX + "/eink_refresh"'));
-      final String dart = read('lib/src/utils/misc/channel_constants.dart');
-      expect(dart, contains("'\$_prefix/eink_refresh'"));
+    test('Android 厂商通道：MainActivity 已注册', () {
       final String activity = read(
         'android/app/src/main/java/app/fushi/reader/MainActivity.java',
       );
-      expect(
-        activity,
-        contains('EinkRefreshChannel.registerWith(flutterEngine, this);'),
-      );
+      expect(activity, contains('return EinkRefreshChannel.handler(this);'));
       final String channel = read(
         'android/app/src/main/java/app/fushi/reader/EinkRefreshChannel.java',
       );

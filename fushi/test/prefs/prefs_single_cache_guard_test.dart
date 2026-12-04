@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -19,6 +23,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_preferences.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -389,10 +394,12 @@ void main() {
       await repo.refreshFromDb(PrefsSnapshotCause.profileSwitch);
 
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.keyG,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.video,
+        registry.resolve(
+          ShortcutSurface.video,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.keyG,
+            modifiers: const <ModifierKey>{},
+          ),
         ),
         ShortcutAction.videoTogglePlayPause,
         reason: '切配置后快捷键注册表按新配置重载',
@@ -697,7 +704,6 @@ Map<String, int> _scan(RegExp pattern) {
 /// `base_page.dart` 那一处是 `BasePageState.appModel`——继承它的页面全部迁完才能改成 read，
 /// 放在最后。清空后本表删除，换成「禁止不带 select 的 watch」的 lint。
 const Map<String, int> _kWholeAppModelWatches = <String, int>{
-  'lib/floating_dict_main.dart': 1,
   'lib/popup_main.dart': 1,
   'lib/src/anki/anki_view_model.dart': 1,
   'lib/src/floating_ball/app_floating_ball_host.dart': 1,

@@ -19,6 +19,7 @@ import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart'
     show discOrdinalEpisodeOverrides;
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart'
     show parsedEpisodeNumbersOf;
 import 'package:path/path.dart' as p;
@@ -26,8 +27,6 @@ import 'package:test/test.dart';
 
 import '../bluray/bluray_episode_fixture.dart';
 import '../bluray/bluray_fixture.dart';
-
-import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 void main() {
   late FushiDatabase db;

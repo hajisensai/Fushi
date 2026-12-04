@@ -497,7 +497,7 @@ Future<void> _sceneVideo(_Ctx c) async {
   File(_demoPath('video/demo.srt')).copySync(p.join(dir.path, 'clip.srt'));
   final VideoBookRepository repo = VideoBookRepository(c.appModel.database);
   final String uid = singleVideoBookUid(video.path);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: Value(title),

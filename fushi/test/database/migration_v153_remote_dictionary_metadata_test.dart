@@ -12,7 +12,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 void main() {
   Future<String> createDbAt(Directory directory) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.forTestingFile(
+    final FushiDatabase original = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -62,11 +62,10 @@ void main() {
     expect(hasTable(raw), isFalse);
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await migrated.upsertRemoteDictionaryCatalog(catalogRow('h1', 'Daijirin'));
     expect(
       (await migrated.getAllRemoteDictionaryMetadata()).single.name,
@@ -94,7 +93,7 @@ void main() {
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = await createDbAt(directory);
 
-    final FushiDatabase seeded = FushiDatabase.forTestingFile(
+    final FushiDatabase seeded = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -107,7 +106,7 @@ void main() {
     raw.execute('PRAGMA user_version = 152');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );

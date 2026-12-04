@@ -41,6 +41,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_r
 import 'package:fushi_engine/media/video/video_cover_extractor.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
 import 'package:fushi_engine/sync/fushi_screen_ocr_host.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
@@ -103,7 +104,7 @@ import 'package:fushi_server/src/server_subtitle_backfill.dart';
 import 'package:fushi_server/src/server_subtitle_providers.dart';
 import 'package:fushi_server/src/video_scrape_host.dart';
 import 'package:path/path.dart' as p;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 /// 一条待输入的配对 PIN（无头进程的「审批弹窗」：CLI 日志 + WebUI 状态）。按会话持有，
 /// 并发的配对请求各占一条，互不覆盖。
@@ -249,7 +250,7 @@ class HeadlessHost {
   late final _ServerP2pHostPort _p2pPort = _ServerP2pHostPort(
     InterconnectP2pRuntime(
       loadSecret: () async =>
-          prefs.getPref(kInterconnectP2pSecretPref) as String?,
+          prefs.prefOrNull<String>(kInterconnectP2pSecretPref),
       saveSecret: (String secret) =>
           prefs.setPref(kInterconnectP2pSecretPref, secret),
       // 实时读：换中继时运行时关掉旧端点，下一次 ensure 按新值重建。
@@ -264,7 +265,7 @@ class HeadlessHost {
 
   /// 进程内调 admin API 的入口（`serve` 建好 admin API 后接上）。远端 AI 助手会话的
   /// 工具集就是服务端描述的 admin 操作，没接上时能力位报 `not_ready`。
-  AdminDispatch? adminDispatch;
+  AdminInvoke? adminInvoke;
   LanAdvertiser? _advertiser;
   MangaOcrServiceImpl? _ocrService;
   Map<String, MangaOcrServiceImpl> _ocrModelServices =
@@ -355,7 +356,7 @@ class HeadlessHost {
   ServerAnkiConnect? get ankiConnect => _ankiConnect;
 
   /// 词典引擎（互联查词 / 词典媒体）。[start] 之后非空：原生库加载不了时 [start] 直接抛
-  /// （[ServerDictionaryEngineLoadError]），没有「起来了但查不了词」的状态。
+  /// （`NativeLibraryUnavailableError`），没有「起来了但查不了词」的状态。
   ServerDictionaryHost? get dictionaries => _dictionaries;
 
   /// 吊销一台已配对设备（连同「我的设备」标记与设备钥匙指纹），返回是否真的删了。删后服务器
@@ -526,7 +527,7 @@ class HeadlessHost {
     await agentHistoryPruner.start();
 
     // 词典引擎：原生库随包（bin/../lib/libfushidicts_ffi.so）或 FUSHI_DICTS_LIB 指定。它是硬依赖：
-    // 加载不了 [ServerDictionaryHost.start] 抛 ServerDictionaryEngineLoadError，服务端启动失败
+    // 加载不了 [ServerDictionaryHost.start] 抛 NativeLibraryUnavailableError，服务端启动失败
     // （先收掉上面已经起来的定时任务，再把错误原样抛给调用方）。
     final ServerDictionaryHost dictionaries =
         _injectedDictionaryHost ??
@@ -629,8 +630,11 @@ class HeadlessHost {
           kHostAssistantFeatureAgent: createServerAgentAssistantHost(
             config: () => config,
             db: db,
-            dispatch: () => adminDispatch,
+            invoke: () => adminInvoke,
+            downloads: () => downloads,
+            jobs: () => _jobs,
             srs: () => _srs,
+            subscriptions: () => subscriptions,
           ),
         }),
       ),
@@ -926,7 +930,7 @@ class HeadlessHost {
     _videoScrape = null;
     // 引擎持有词典文件映射：停机释放（与 app 切数据根同一个出口）。启动半途失败
     // 也走这里——词典引擎在绑端口之前就装好了。
-    if (_dictionaries != null) FushiDicts.disposeInstance();
+    if (_dictionaries != null) await FushiDicts.disposeInstance();
     _dictionaries = null;
   }
 
@@ -1117,11 +1121,13 @@ class HeadlessHost {
     videoCoverExtractor:
         ({required String videoPath, required String bookUid}) =>
             extractVideoCover(videoPath: videoPath, bookUid: bookUid),
-    hostDependencies: const LibraryHostDependencies(
-      pdfBookImporter: HostNotApplicable<LibraryPdfBookImporter>(
-        '服务端没有 PDF 引擎（量页数 / 渲染封面要 pdfrx），收不下推来的 PDF 书',
+    hostDependencies: LibraryHostDependencies(
+      // 推来的 PDF 原件：与 app 同一份引擎导入（PDFium 经 `pdfium` 钩子由 initServerPdfium 加载）。
+      pdfBookImporter: HostProvided<LibraryPdfBookImporter>(
+        (File pdfFile, String title) =>
+            PdfImporter.importPushed(db, pdfFile, title),
       ),
-      bookDiskCleanup: HostNotApplicable<LibraryBookDiskCleanup>(
+      bookDiskCleanup: const HostNotApplicable<LibraryBookDiskCleanup>(
         '服务端的有声书按引用入库、没有 override 封面与 MediaSource 缓存：删书只删 DB 行',
       ),
       onlineMangaReader: HostNotApplicable<OnlineMangaHostReader>(

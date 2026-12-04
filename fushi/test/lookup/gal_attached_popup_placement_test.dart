@@ -6,7 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
@@ -34,14 +36,12 @@ class _LookupAppModel extends AppModel {
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    return DictionarySearchResult(searchTerm: searchTerm);
+    return DictionarySearchResult(searchTerm: query.rawTerm);
   }
 
   @override
@@ -65,6 +65,9 @@ class _LookupAppModelTheme extends Fake implements ThemeNotifier {
 /// [_LookupAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
 class _LookupAppModelPrefs extends PreferencesRepository {
   _LookupAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  int get maximumTerms => 10;
 
   // 偏好仓库是一份空的内存库（setUpAll 里接），controller.start 读到的显示类偏好在这里
   // 钉值；应用外快捷键总开关取生产默认（开），保持热键注册路径与真实启动一致。
@@ -174,9 +177,13 @@ void main() {
   // GlobalLookupController is a singleton whose start() binds the FIRST app
   // model only; every case must share it or later renders lose their context.
   final _LookupAppModel appModel = _LookupAppModel();
-  // 初始化完成的进程形态：AppModel 偏好已装载、来源偏好接了库。
+  // 初始化完成的进程形态：库会话开着、偏好与词典仓库已装载（卡片投影读词典选择，没装载就抛，
+  // BUG-5637），来源偏好接了库（每条用例各自一份，见 declareMemoryMediaSourceDb）。
   setUpAll(() async {
-    await wireMemoryPrefs(appModel);
+    final FushiDatabase db = await openLoadedMemoryDb();
+    appModel.wireDatabaseForTesting(db);
+    await wireMemoryPrefs(appModel, db: db);
+    await appModel.dictRepo.loadFromDb();
     wireTempAppDirectory(appModel);
   });
   declareMemoryMediaSourceDb();

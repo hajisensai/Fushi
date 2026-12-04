@@ -71,7 +71,7 @@ void main() {
     expect(src, contains('cachedEntryForChannel('), reason: '手动检查先读缓存');
     expect(
       src,
-      contains('updateTagIsNewerThanCurrent('),
+      contains('isUpdateVersionNewer('),
       reason: '据缓存 tag 判断给「发现新版」/「已是最新」乐观反馈（公开通道感知判定）',
     );
     expect(src, contains('t.update_cached_newer('));

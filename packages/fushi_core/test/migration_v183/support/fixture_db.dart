@@ -122,7 +122,7 @@ Future<void> openWithCurrentCode(
   Directory dir, {
   bool isMainProcess = true,
 }) async {
-  final FushiDatabase db = FushiDatabase.forTestingDirectory(
+  final FushiDatabase db = FushiDatabase(
     dir.path,
     isMainProcess: isMainProcess,
   );

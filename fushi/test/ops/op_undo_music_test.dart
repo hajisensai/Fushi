@@ -75,7 +75,7 @@ void main() {
     player = FakeMusicPlayer();
     routes = buildMusicCtlRoutesFor(
       database: () => db,
-      musicEnabled: () => true,
+      gates: OpGates.fake(),
       player: () => player,
       scraper: () => FakeMusicScraper(db).port,
       removeSource: (FushiDatabase d, int id) async {

@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
@@ -61,42 +63,8 @@ class LoadMoreTestAppModel extends AppModel {
 
   int lastOverrideMaximumTerms = 0;
 
-  /// 每次带来源 ruby 的查询收到的区间（[searchDictionaryWithRuby]）。
+  /// 每次带来源 ruby 的查询收到的区间（[LookupQuery.rubySpans]）。
   final List<List<FushiRubySpan>> rubyQueries = <List<FushiRubySpan>>[];
-
-  @override
-  Future<DictionarySearchResult> searchDictionaryWithRuby({
-    required String searchTerm,
-    required List<FushiRubySpan> rubySpans,
-    bool searchWithWildcards = false,
-    int? overrideMaximumTerms,
-  }) async {
-    if (rubySpans.isEmpty) {
-      return searchDictionary(
-        searchTerm: searchTerm,
-        searchWithWildcards: searchWithWildcards,
-        overrideMaximumTerms: overrideMaximumTerms,
-      );
-    }
-    rubyQueries.add(rubySpans);
-    final DictionarySearchResult plain = await searchDictionary(
-      searchTerm: searchTerm,
-      searchWithWildcards: searchWithWildcards,
-      overrideMaximumTerms: overrideMaximumTerms,
-    );
-    // 模拟引擎的读音排序：读音吻合来源 ruby 的那条提到最前。
-    final String wanted = rubySpans.first.reading;
-    final List<DictionaryEntry> ranked = <DictionaryEntry>[
-      ...plain.entries.where((DictionaryEntry e) => e.reading == wanted),
-      ...plain.entries.where((DictionaryEntry e) => e.reading != wanted),
-    ];
-    return DictionarySearchResult(
-      searchTerm: searchTerm,
-      entries: ranked,
-      headwordCount: plain.headwordCount,
-      truncated: plain.truncated,
-    );
-  }
 
   @override
   int get maximumTerms => 10;
@@ -115,23 +83,31 @@ class LoadMoreTestAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    final int cap = overrideMaximumTerms ?? maximumTerms;
+    final int cap = query.maxTerms;
     lastOverrideMaximumTerms = cap;
     final int n = cap < totalAvailable ? cap : totalAvailable;
     // BUG-1478：假件必须自己声明「截断了没有 / 有几个词头」。
     // 以前消费方靠 `entries.length < cap` 反推，那个反推在预算单位=词头之后
     // 彻底错位（一个词头能带 N 条 entries），所以真值改由构造方显式给出。
     // 本假件里一条 entry 就是一个词头，故 headwordCount == n。
+    List<DictionaryEntry> entries = _buildEntries(n);
+    if (query.rubySpans.isNotEmpty) {
+      rubyQueries.add(query.rubySpans);
+      // 模拟引擎的读音排序：读音吻合来源 ruby 的那条提到最前。
+      final String wanted = query.rubySpans.first.reading;
+      entries = <DictionaryEntry>[
+        ...entries.where((DictionaryEntry e) => e.reading == wanted),
+        ...entries.where((DictionaryEntry e) => e.reading != wanted),
+      ];
+    }
     return DictionarySearchResult(
-      searchTerm: searchTerm,
-      entries: _buildEntries(n),
+      searchTerm: query.rawTerm,
+      entries: entries,
       headwordCount: n,
       truncated: n < totalAvailable,
     );
@@ -181,6 +157,14 @@ class LoadMoreHostPage extends BaseSourcePage {
 }
 
 class LoadMoreHostPageState extends BaseSourcePageState<LoadMoreHostPage> {
+  // 测试宿主不属于任何功能模块：停靠与制卡后行为都听查词那一行。
+  @override
+  ModuleId? get lookupHostModule => null;
+
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   Future<void> search(
     String term, {
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],

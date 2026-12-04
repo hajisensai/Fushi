@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
+
 /// 批 3 B5：按 host 记账的状态只有一张登记表（`kHostKeyedStates`，
 /// `fushi/lib/src/sync/host_keyed_state.dart`）。
 ///
@@ -228,7 +232,7 @@ _users = <String, ({Set<String> states, String why})>{
     states: <String>{'remoteDictionaryCatalog', 'profileRemoteDictionaryMeta'},
     why: '解除配对时问要不要忘掉这台 host 的词典设置',
   ),
-  'fushi/lib/src/sync/backup_merge_engine.dart': (
+  'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart': (
     states: <String>{},
     why: '`identity` 是合集身份（organize key），不是 host 键',
   ),

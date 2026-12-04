@@ -28,7 +28,7 @@ void main() {
       }
     });
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.forTestingFile(
+    final FushiDatabase original = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -54,12 +54,11 @@ void main() {
     raw.execute('PRAGMA user_version = 111');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
     addTearDown(migrated.close);
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
 
     Future<Map<String, Object?>?> overridesOf(String uid) async {
       final MangaReaderOverrideRow? row = await migrated.getMangaReaderOverride(

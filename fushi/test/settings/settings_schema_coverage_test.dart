@@ -366,9 +366,14 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'system/Notify about video extension updates':
       'test/updates/update_feed_service_test.dart（关掉的域整批丢弃） + '
       'test/updates/mihon_extension_update_probe_test.dart（视频扩展域投递落 animeExtension）',
+  // 小说插件扩展域：同一条机制（开关经 enabledPrefKey 落 prefsRepo）；投递归属由
+  // mihon_extension_update_probe_test「小说插件域：投递落 novelExtension」咬住。
+  'system/Notify about novel plugin updates':
+      'test/updates/update_feed_service_test.dart（关掉的域整批丢弃） + '
+      'test/updates/mihon_extension_update_probe_test.dart（小说插件域投递落 novelExtension）',
   // 扩展后台自动更新（mihon_extension_auto_update）：写 prefsRepo（changed=true），
   // 生效点是启动期的扩展更新探针——AppModel 按开关决定给不给
-  // MihonExtensionAutoUpdater、以及 dueOnStart 是否含两个扩展域。harness 里没有
+  // ExtensionAutoUpdater、以及 dueOnStart 是否含各扩展域。harness 里没有
   // Mihon sidecar 与扩展仓库索引，观测不到。行为由探针层用例咬住：「关着（autoUpdate
   // = null）不装只投递」「开着且空闲装同签名的」「不空闲一个都不装」「dueOnStart
   // 启动轮照查」。
@@ -1862,11 +1867,11 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'syncBackup/Storage backend':
       'test/sync/sync_channel_scope_test.dart + '
       'test/sync/interconnect_backup_backend_test.dart',
-  // 首选下载源：本 PR 的根因修复本体——所选来源钉住首项且不被探针竞速顶掉、不适用时
-  // 降级可观测，正负对照都在这两个文件里。
+  // 首选下载源：所选来源在分片计划里是最优偏好档、不被测速顶掉，不适用时降级可观测，
+  // 正负对照都在这两个文件里。
   'system/Preferred download source':
       'test/utils/misc/update_checker_mirror_fallback_test.dart + '
-      'test/utils/misc/update_checker_race_test.dart',
+      'test/utils/misc/update_download_sources_test.dart',
 
   // ── 下面这批 changed=false，因为值不写 `preferences` 表 ──
   // Profile 选择器写的确实是 preferences 的 active_profile_id，但 harness 里只有一个

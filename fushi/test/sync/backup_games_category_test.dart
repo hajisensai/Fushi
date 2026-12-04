@@ -64,7 +64,7 @@ void main() {
     File(
       p.join(dir.path, 'fushi.db'),
     ).writeAsBytesSync(dbFile.content as List<int>);
-    return FushiDatabase.forTestingDirectory(dir.path);
+    return FushiDatabase(dir.path);
   }
 
   /// Seeds one game (`G1`, scrape identity bgm:100, cover on disk) with a
@@ -82,7 +82,7 @@ void main() {
     File(p.join(covers, '$gameId.png'))
       ..createSync(recursive: true)
       ..writeAsStringSync('PNG');
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
+    final FushiDatabase db = FushiDatabase(dbDir);
     await db.upsertGalgame(
       GalgamesCompanion.insert(
         id: gameId,
@@ -105,13 +105,10 @@ void main() {
       ),
     );
     await db.insertGalgameSession(
-      GalgameSessionsCompanion.insert(
-        gameId: gameId,
-        startMs: 1000,
-        endMs: 61000,
-        durationSeconds: 60,
-        dateKey: '2026-01-01',
-      ),
+      gameId: gameId,
+      startMs: 1000,
+      endMs: 61000,
+      durationSeconds: 60,
     );
     await db.upsertStudySegment(
       StudySegmentsCompanion.insert(
@@ -142,7 +139,6 @@ void main() {
       mediaType: kActivityMediaGame,
       title: 'Game One',
       mediaKey: gameId,
-      dateKey: '2026-01-01',
       timestampMs: 3000,
       charsDelta: 5,
     );
@@ -477,7 +473,7 @@ void main() {
       dbDirectory: curDbDir,
       zipPath: zip,
     );
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
+    final FushiDatabase cur = FushiDatabase(curDbDir);
     try {
       final List<GalgameRow> games = await cur.getAllGalgames();
       expect(games, hasLength(1));
@@ -507,7 +503,7 @@ void main() {
       zipPath: zip,
       categories: allExcept(BackupCategory.games),
     );
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
+    final FushiDatabase cur = FushiDatabase(curDbDir);
     try {
       expect(await countRows(cur, 'galgames'), 0);
       expect(await countRows(cur, 'galgame_sessions'), 0);
@@ -547,7 +543,7 @@ void main() {
         dbDirectory: curDbDir,
         zipPath: legacyZip,
       );
-      final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
+      final FushiDatabase cur = FushiDatabase(curDbDir);
       try {
         expect(
           await countRows(cur, 'galgames'),
@@ -589,7 +585,7 @@ void main() {
     File(p.join(curCovers, 'T1.jpg'))
       ..createSync(recursive: true)
       ..writeAsStringSync('JPG');
-    final FushiDatabase seed = FushiDatabase.forTestingDirectory(curDbDir);
+    final FushiDatabase seed = FushiDatabase(curDbDir);
     await seed.upsertGalgame(
       GalgamesCompanion.insert(
         id: 'T1',
@@ -612,13 +608,10 @@ void main() {
       ),
     );
     await seed.insertGalgameSession(
-      GalgameSessionsCompanion.insert(
-        gameId: 'T1',
-        startMs: 9000,
-        endMs: 9900,
-        durationSeconds: 1,
-        dateKey: '2026-01-02',
-      ),
+      gameId: 'T1',
+      startMs: 9000,
+      endMs: 9900,
+      durationSeconds: 1,
     );
     await seed.close();
 
@@ -627,7 +620,7 @@ void main() {
       zipPath: zip,
     );
 
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
+    final FushiDatabase cur = FushiDatabase(curDbDir);
     try {
       final List<GalgameRow> games = await cur.getAllGalgames();
       expect(games.map((GalgameRow g) => g.id).toSet(), <String>{
@@ -740,7 +733,7 @@ void main() {
       dbDirectory: curDbDir,
       zipPath: zip,
     );
-    final FushiDatabase again = FushiDatabase.forTestingDirectory(curDbDir);
+    final FushiDatabase again = FushiDatabase(curDbDir);
     try {
       expect(await countRows(again, 'galgames'), 2);
       expect(await countRows(again, 'galgame_sessions'), 2);
@@ -754,6 +747,140 @@ void main() {
       );
     } finally {
       await again.close();
+    }
+  });
+
+  /// 本机目标库：[games] 里每款游戏（id、名、exe、bgm 条目）各带一条 bgm 刮削快照。
+  Future<String> seedTarget(
+    List<({String id, String name, String exe, String bgm})> games,
+  ) async {
+    final String curDbDir = p.join(dst.path, 'support');
+    Directory(curDbDir).createSync(recursive: true);
+    final FushiDatabase seed = FushiDatabase(curDbDir);
+    for (final g in games) {
+      await seed.upsertGalgame(
+        GalgamesCompanion.insert(
+          id: g.id,
+          name: g.name,
+          exePath: rootRegistry.toStored(g.exe),
+          workdir: rootRegistry.toStored(p.dirname(g.exe)),
+          addedAt: 9,
+        ),
+      );
+      await seed.upsertGalgameSource(
+        GalgameSourcesCompanion.insert(
+          gameId: g.id,
+          source: 'bgm',
+          externalId: Value<String?>(g.bgm),
+          dataJson: '{"local":true}',
+          fetchedAt: 9,
+        ),
+      );
+    }
+    await seed.close();
+    return curDbDir;
+  }
+
+  test('合并导入：同 id 即同一款——备份后本机重新刮削成别的条目，不撞主键、并进同一行', () async {
+    // src：G1（bgm:100，D:\games\g1\g1.exe）。本机：同 id、同 exe 的 G1，备份后
+    // 重新刮削成了 bgm:200（刮削 id 与备份不相交）。
+    final s = await seedSource(src);
+    final String zip = p.join(src.path, 'merge.zip');
+    await serviceFor(s).createBackup(zip);
+    await s.db.close();
+    final String curDbDir = await seedTarget(
+      <({String id, String name, String exe, String bgm})>[
+        (id: 'G1', name: 'Game One', exe: r'D:\games\g1\g1.exe', bgm: '200'),
+      ],
+    );
+
+    await BackupRestoreService.mergeRestoreBackup(
+      dbDirectory: curDbDir,
+      zipPath: zip,
+    );
+
+    final FushiDatabase cur = FushiDatabase(curDbDir);
+    try {
+      expect(
+        (await cur.getAllGalgames()).map((GalgameRow g) => g.id).toList(),
+        <String>['G1'],
+        reason: '同 id 的行就是同一款，不新插',
+      );
+      final List<GalgameSourceRow> sources = await cur.getGalgameSources('G1');
+      expect(
+        sources.map((GalgameSourceRow r) => r.externalId).toList(),
+        <String?>['200'],
+        reason: '刮削快照以本机为准（同一刮削源本机已有就不覆盖）',
+      );
+      expect(
+        await countRows(cur, 'galgame_sessions', "WHERE game_id = 'G1'"),
+        1,
+        reason: '备份里的会话并进同一行',
+      );
+      expect(
+        await countRows(
+          cur,
+          'tag_assignments',
+          "WHERE media_kind = 'game' AND entry_key = 'G1'",
+        ),
+        1,
+      );
+    } finally {
+      await cur.close();
+    }
+  });
+
+  test('合并导入：本机重复入库造成歧义时不猜、不插第三份，游戏子行不悬空', () async {
+    // 本机两款都是 bgm:100（同一部作品入库了两次），备份里的 G1 也是 bgm:100：
+    // 对不上唯一一款，也不能当成「本机没有」再插一份。
+    final s = await seedSource(src);
+    final String zip = p.join(src.path, 'merge.zip');
+    await serviceFor(s).createBackup(zip);
+    await s.db.close();
+    final String curDbDir =
+        await seedTarget(<({String id, String name, String exe, String bgm})>[
+          (id: 'T1', name: 'Copy A', exe: r'E:\a\a.exe', bgm: '100'),
+          (id: 'T2', name: 'Copy B', exe: r'E:\b\b.exe', bgm: '100'),
+        ]);
+
+    await BackupRestoreService.mergeRestoreBackup(
+      dbDirectory: curDbDir,
+      zipPath: zip,
+    );
+
+    final FushiDatabase cur = FushiDatabase(curDbDir);
+    try {
+      expect(
+        (await cur.getAllGalgames()).map((GalgameRow g) => g.id).toSet(),
+        <String>{'T1', 'T2'},
+        reason: '歧义不新插重复游戏',
+      );
+      for (final String table in <String>[
+        'galgame_sessions',
+        'galgame_sources',
+      ]) {
+        expect(
+          await countRows(cur, table, "WHERE game_id = 'G1'"),
+          0,
+          reason: '$table 不得留下指向未落地游戏的行',
+        );
+      }
+      expect(await countRows(cur, 'galgame_sessions'), 0, reason: '不猜是哪一份');
+      expect(
+        await countRows(cur, 'study_segments', "WHERE media_key = 'G1'"),
+        0,
+      );
+      expect(
+        await countRows(cur, 'tag_assignments', "WHERE media_kind = 'game'"),
+        0,
+      );
+      expect(
+        await countRows(cur, 'study_segments', "WHERE media_kind = 'read'"),
+        1,
+        reason: '非游戏数据照常合并',
+      );
+    } finally {
+      await cur.close();
     }
   });
 
@@ -771,7 +898,7 @@ void main() {
       zipPath: zip,
       categories: allExcept(BackupCategory.games),
     );
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
+    final FushiDatabase cur = FushiDatabase(curDbDir);
     try {
       expect(await countRows(cur, 'galgames'), 0);
       expect(await countRows(cur, 'galgame_sessions'), 0);

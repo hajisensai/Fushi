@@ -21,7 +21,10 @@
 // ⑥ 宿主打不开 → open 返回 null；关闭后命令以 Closed 失败、代理按不可用作答；
 // ⑦ 工作 isolate 意外退出（未捕获异步错误 / 结果不可发送）前先关 session，主
 //    isolate 的客户端报 closed，槽位摘下失效客户端、下次 ensure 重建；
-// ⑧ 投递式命令（post）失败只进 engineLog，不产生 zone 未处理异步错误。
+// ⑧ 投递式命令（post）失败只进 engineLog，不产生 zone 未处理异步错误；
+// ⑨ 回信走共享信封（BUG-5643）：命令里抛的错误以**同一个对象**回到主 isolate
+//    （不是文本），结果发不过去时这条请求以 RemoteError 结束、worker 不死；视图
+//    命令按「业务失败（Exception）回 fallback、Error 原样抛」分流。
 
 import 'dart:async';
 import 'dart:convert';
@@ -206,12 +209,29 @@ Object? _crashWithUncaughtAsyncError(EmbeddedTorrentWorkerState state) {
   return null;
 }
 
-/// 结果不可发送：回应答时 `SendPort.send` 同步抛出，落在命令 try/catch 之外。
+/// 结果不可发送（引用了 ReceivePort）。
 Object? _unsendableResult(EmbeddedTorrentWorkerState state) =>
     ReceivePort()..close();
 
 Object? _throwingCommand(EmbeddedTorrentWorkerState state) =>
     throw StateError('command failed');
+
+/// 模拟原生库加载失败（`Error` 一族，带字段）。
+final class _TorrentLoadFailure extends Error {
+  _TorrentLoadFailure(this.library);
+  final String library;
+}
+
+int _businessFailure(EmbeddedTorrentWorkerState state) =>
+    throw const FormatException('bad resume blob');
+
+int _loadFailure(EmbeddedTorrentWorkerState state) =>
+    throw _TorrentLoadFailure('fushi_torrent');
+
+EmbeddedTorrentCommand<int> _businessFailureView(int viewId) =>
+    _businessFailure;
+
+EmbeddedTorrentCommand<int> _loadFailureView(int viewId) => _loadFailure;
 
 int _destroyMarks(Directory dir) {
   final File marker = File('${dir.path}/resume/session_destroyed');
@@ -332,15 +352,15 @@ void main() {
     addTearDown(client.dispose);
 
     final EmbeddedTorrentBackendProxy backend = client.backendView();
-    expect(backend.pauseControlAvailable, isTrue);
-    expect(backend.detailAvailable, isFalse);
+    expect(backend.capabilities.has(TorrentEngineFeature.pause), isTrue);
+    expect(backend.capabilities.has(TorrentEngineFeature.detail), isFalse);
 
     final List<TorrentSnapshot> before = await backend.listTorrents();
     expect(before.map((TorrentSnapshot t) => t.hash), <String>[_torrentId]);
-    expect(before.single.state, 'downloading');
+    expect(before.single.phase, TorrentPhase.downloading);
 
     expect(await backend.pauseTorrent(_torrentId), isTrue);
-    expect((await backend.listTorrents()).single.state, 'pausedDL');
+    expect((await backend.listTorrents()).single.phase, TorrentPhase.paused);
 
     backend.close();
     // 列种子不把「列不出来」折叠成空列表（TorrentBackend.listTorrents 契约）。
@@ -414,7 +434,7 @@ void main() {
         ))!;
     addTearDown(client.dispose);
 
-    await client.flushResumeForExit(<String>{_torrentId});
+    await client.flushResumeForExit();
     final List<String> calls = await client.runForTesting(_readCalls);
     expect(
       calls,
@@ -443,7 +463,7 @@ void main() {
     final EmbeddedTorrentBackendProxy backend = client.backendView();
     expect(await backend.listTorrents(), hasLength(1));
 
-    await client.dispose(keepIds: <String>{_torrentId});
+    await client.dispose();
     await client.dispose(); // 幂等
     expect(client.isClosed, isTrue);
     await expectLater(
@@ -456,7 +476,7 @@ void main() {
     );
     expect(await backend.pauseTorrent(_torrentId), isFalse);
     // 关闭后再刷退出 flush 是 no-op（关闭与退出竞发）。
-    await client.flushResumeForExit(null);
+    await client.flushResumeForExit();
   });
 
   test('对 config 的上传策略下发经工作 isolate 落到 C ABI', () async {
@@ -522,7 +542,7 @@ void main() {
       );
     });
 
-    test('结果不可发送（命令 try 之外的错误）：同样先关 session 再退出', () async {
+    test('结果不可发送：这条请求以 RemoteError 结束，worker 不死、接着服务', () async {
       final EmbeddedTorrentHostClient client =
           (await EmbeddedTorrentHostClient.open(
             _args(dir),
@@ -532,11 +552,12 @@ void main() {
 
       await expectLater(
         client.runForTesting(_unsendableResult),
-        throwsA(isA<EmbeddedTorrentWorkerClosed>()),
+        throwsA(isA<RemoteError>()),
       );
-      await client.closed.timeout(const Duration(seconds: 10));
-      expect(client.exitedUnexpectedly, isTrue);
-      expect(_destroyMarks(dir), 1);
+      expect(client.isClosed, isFalse);
+      expect(client.exitedUnexpectedly, isFalse);
+      expect(await client.runForTesting(_readCalls), isA<List<String>>());
+      expect(_destroyMarks(dir), 0);
     });
 
     test('正常 dispose 只关一次 session，且不算意外退出', () async {
@@ -545,7 +566,7 @@ void main() {
             _args(dir),
             factory: _markedHostFactory,
           ))!;
-      await client.dispose(keepIds: <String>{_torrentId});
+      await client.dispose();
       // 关闭应答排在 session 真正关掉之后。
       expect(_destroyMarks(dir), 1);
       await client.closed.timeout(const Duration(seconds: 10));
@@ -662,6 +683,72 @@ void main() {
       );
       expect(slot.isOpening, isFalse);
       expect(slot.current, isNull);
+    });
+
+    test('命令失败以同一个错误对象回到主 isolate（业务异常 / 加载失败都不变成文本）', () async {
+      final EmbeddedTorrentHostClient client =
+          (await EmbeddedTorrentHostClient.open(
+            _args(dir),
+            factory: _plainHostFactory,
+          ))!;
+      addTearDown(client.dispose);
+
+      await expectLater(
+        client.runForTesting(_businessFailure),
+        throwsA(
+          isA<FormatException>().having(
+            (FormatException e) => e.message,
+            'message',
+            'bad resume blob',
+          ),
+        ),
+      );
+      await expectLater(
+        client.runForTesting(_loadFailure),
+        throwsA(
+          isA<_TorrentLoadFailure>().having(
+            (_TorrentLoadFailure e) => e.library,
+            'library',
+            'fushi_torrent',
+          ),
+        ),
+      );
+      expect(client.isClosed, isFalse, reason: '命令失败不是 worker 死亡');
+    });
+
+    test('视图命令分流：业务失败记日志回 fallback，Error 原样抛', () async {
+      final EmbeddedTorrentHostClient client =
+          (await EmbeddedTorrentHostClient.open(
+            _args(dir),
+            factory: _plainHostFactory,
+          ))!;
+      addTearDown(client.dispose);
+      final EmbeddedTorrentBackendProxy backend = client.backendView();
+      addTearDown(backend.close);
+
+      expect(
+        await backend.onViewForTesting<int>('probe', -1, _businessFailureView),
+        -1,
+      );
+      expect(
+        logs.errors.where(
+          (String e) =>
+              e.startsWith('EmbeddedTorrentBackendProxy.probe:') &&
+              e.contains('bad resume blob'),
+        ),
+        hasLength(1),
+      );
+      await expectLater(
+        backend.onViewForTesting<int>('load', -1, _loadFailureView),
+        throwsA(isA<_TorrentLoadFailure>()),
+      );
+      expect(
+        logs.errors.where(
+          (String e) => e.startsWith('EmbeddedTorrentBackendProxy.load:'),
+        ),
+        isEmpty,
+        reason: 'Error 不当成「这次不可用」吞掉',
+      );
     });
 
     test('post：命令失败与已关都只进 engineLog，不产生未处理异步错误', () async {

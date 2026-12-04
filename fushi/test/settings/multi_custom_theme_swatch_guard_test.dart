@@ -277,7 +277,7 @@ void main() {
       // The share code is still hibiki-theme:<seed>:<mode>[:fc..]; no id/name
       // field was added (M3), so the encoder still starts with that prefix.
       expect(
-        page.contains("var code = 'hibiki-theme:"),
+        page.contains(r"'hibiki-theme:${hex(entry.seed)}:$mode'"),
         isTrue,
         reason: 'share-code wire format changed unexpectedly',
       );

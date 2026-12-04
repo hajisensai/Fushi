@@ -7,10 +7,10 @@ import 'package:fushi/src/media/collections/collection_detail_layout.dart';
 import 'package:fushi/src/media/collections/collection_episode_slot.dart';
 import 'package:fushi/src/pages/implementations/media_collection_detail_page.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
 import '../helpers/memory_prefs.dart';
 import '../helpers/shortcut_scope.dart';
-
-import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import '../helpers/video_progress_fields.dart';
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后

@@ -18,7 +18,9 @@ import 'package:fushi_engine/sync/local_audio_library_store.dart'
         kLocalAudioDbsPrefKey;
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/prefs/pref_path_shapes.dart';
-import 'package:fushi/src/sync/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge_target.dart';
+import 'package:fushi/src/sync/backup_srs_merge.dart';
 import 'package:fushi/src/sync/backup_srs_tables.dart';
 import 'package:fushi/src/sync/pref_redaction_policy.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart' show SrsMediaStore;
@@ -40,6 +42,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi/src/storage/app_database_host_context.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi/src/storage/v182_local_audio_copies.dart';
@@ -49,6 +52,13 @@ part 'backup_service/fs_retry.part.dart';
 part 'backup_service/restore.part.dart';
 part 'backup_service/srs_restore.part.dart';
 part 'backup_service/table_rules.part.dart';
+
+/// 备份 / 恢复流程开的库不归存储只读门（`fushi_storage_write_access` 账本逐文件登记）：
+/// 它们开的是备份暂存副本、待合并的备份库，或恢复流程里主连接已关之后的库目录——都是
+/// 用户显式发起的备份 / 恢复，只读态（「数据已迁移到新版」）下仍要能导出与恢复。
+const StorageWriteAccess _backupAccess = StorageWriteAccess.exempt(
+  '备份暂存副本 / 待合并的备份库 / 恢复流程独占的库目录',
+);
 
 /// Optional file-tree categories a backup export can include. The database
 /// (`fushi.db`) is NOT a category - it carries every table's metadata
@@ -411,7 +421,7 @@ class BackupMeta {
   /// 随包视频文件个数（导入对话框的「视频」计数回退）。
   int get packedVideoFileCount => formatVersion >= 2
       ? externalFiles.values
-            .where((String v) => v.startsWith('$_videosPrefix/'))
+            .where((String v) => slashPathUnder(_videosPrefix, v) != null)
             .length
       : videoFiles.length;
 
@@ -433,21 +443,14 @@ class BackupMeta {
         fontsRoot,
         gameCoversRoot,
       ])
-        if (child != null && child.isNotEmpty) _parentOf(child),
+        if (child != null && child.isNotEmpty)
+          foreignPathContext(child).dirname(child),
     };
     return StorageRootTable(<StorageRootId, String>{
       if (documents.length == 1) StorageRootId.documents: documents.single,
       if (localAudioRoot case final String support when support.isNotEmpty)
         StorageRootId.support: support,
     });
-  }
-
-  /// [path] 的父目录，按它自己的形态（Windows 盘符 / UNC 或 POSIX）切，不跟本机平台走：
-  /// 包可能来自任何平台。
-  static String _parentOf(String path) {
-    final bool windows =
-        RegExp(r'^[A-Za-z]:[\\/]').hasMatch(path) || path.startsWith(r'\\');
-    return (windows ? p.windows : p.posix).dirname(path);
   }
 
   /// Enum names ([BackupCategory.name]) of the categories the user UNTICKED for
@@ -972,22 +975,24 @@ final String settingsPrefPredicate = _buildSettingsPrefPredicate();
 /// `pref_path_shapes.dart`），v183 `d2/preferences` 与偏好读写边界按它换算。本地音频库
 /// 清单 `local_audio_dbs` 的声明在引擎（[kLocalAudioDbsPrefKey]：无头服务端存同一个键，
 /// 两个宿主的登记表引用同一份声明）。
+///
+/// 列表顺序就是备份 SQL 排除条件里的键序（`settingsPrefPredicate`），与迁移前的文本逐字一致。
 final List<PrefKeyDef> backupContentPrefKeyDefs = <PrefKeyDef>[
-  for (final (String key, PathValueShape? shape) in <(String, PathValueShape?)>[
-    (_favoriteSentencesPrefKey, null),
-    (_audioSourceConfigsPrefKey, kAudioSourceConfigsPathShape),
-    (_fontCatalogPrefKey, kFontCatalogPathShape),
-    for (final String legacy in _legacyFontPrefKeys)
-      (legacy, kFontListPathShape),
-  ])
+  _contentPrefKey(_favoriteSentencesPrefKey, null),
+  kLocalAudioDbsPrefKey,
+  _contentPrefKey(_audioSourceConfigsPrefKey, kAudioSourceConfigsPathShape),
+  _contentPrefKey(_fontCatalogPrefKey, kFontCatalogPathShape),
+  for (final String legacy in _legacyFontPrefKeys)
+    _contentPrefKey(legacy, kFontListPathShape),
+];
+
+PrefKeyDef _contentPrefKey(String key, PathValueShape? shape) =>
     PrefKey.untyped(
       key,
       policy: PrefPolicy.profileContent,
       kind: PrefKind.setting,
       pathShape: shape,
-    ),
-  kLocalAudioDbsPrefKey,
-];
+    );
 
 /// 由登记表拼出「不归 `settings` 类别管」的 SQL 排除条件：备份归进度 / 内容
 /// （[PrefTrait.outsideSettingsBackup]）的固定键与键族，一视同仁。
@@ -1004,10 +1009,10 @@ String _buildSettingsPrefPredicate() => prefSelectionSql(
 /// LIKE 里是单字符通配、ASCII 不分大小写，只会比逐键判定多匹配、不会少），子串族出
 /// `instr(...)`；被另一个入选键族整个包住的键族不重复出子句。SQL 表达不了的形状——带后缀
 /// 的族、既有前缀又有子串的族、前缀里带 `%`、带形状兜底或包含未登记键的选择——直接抛
-/// [StateError]，绝不静默漏掉。
+/// [ContractError]（调用方传了登记表外形状的选择，是编程错误），绝不静默漏掉。
 String prefSelectionSql(PrefKeySelection selection, {required bool matching}) {
   if (!selection.isEnumerable) {
-    throw StateError(
+    throw ContractError(
       'prefSelectionSql: ${selection.trait.name} cannot be enumerated '
       '(shape rules / unregistered keys)',
     );
@@ -1017,7 +1022,7 @@ String prefSelectionSql(PrefKeySelection selection, {required bool matching}) {
   final List<String> markerClauses = <String>[];
   for (final PrefKeyFamily<Object?> f in selection.families) {
     if (f.suffix.isNotEmpty || (f.prefix.isNotEmpty && f.marker.isNotEmpty)) {
-      throw StateError('prefSelectionSql: unsupported family ${f.pattern}');
+      throw ContractError('prefSelectionSql: unsupported family ${f.pattern}');
     }
     if (selection.families.any(
       (PrefKeyFamily<Object?> o) => !identical(o, f) && o.encloses(f),
@@ -1033,7 +1038,7 @@ String prefSelectionSql(PrefKeySelection selection, {required bool matching}) {
       continue;
     }
     if (f.prefix.contains('%')) {
-      throw StateError('prefSelectionSql: "%" in prefix of ${f.pattern}');
+      throw ContractError('prefSelectionSql: "%" in prefix of ${f.pattern}');
     }
     prefixClauses.add(
       matching
@@ -1086,8 +1091,9 @@ Future<void> _stripExcludedDataCategories(
   bool? dropLegacySrs,
   Set<String>? keepSrsProfileUids,
 }) async {
-  final FushiDatabase db = FushiDatabase(
+  final FushiDatabase db = FushiDatabase.open(
     dbDirectory,
+    access: _backupAccess,
     hostContext: AppDatabaseHostContexts.live,
   );
   try {
@@ -1161,8 +1167,9 @@ Future<void> _stripExcludedDataCategories(
 /// Filtering the rows here makes the "book content" switch / per-book
 /// selection consistent: a book that isn't packed never appears after import.
 Future<void> _retainBooks(String dbDirectory, Set<String> keep) async {
-  final FushiDatabase db = FushiDatabase(
+  final FushiDatabase db = FushiDatabase.open(
     dbDirectory,
+    access: _backupAccess,
     hostContext: AppDatabaseHostContexts.live,
   );
   try {
@@ -1192,8 +1199,9 @@ Future<void> _retainBooks(String dbDirectory, Set<String> keep) async {
 /// 第 3 批 H1：断点在 `video_progress`（删视频行不连带删进度——同 uid 重新导入要
 /// 接上），所以被剪掉的视频的进度行在这里一并剪，否则包里留下没有视频的进度。
 Future<void> _retainVideos(String dbDirectory, Set<String> keep) async {
-  final FushiDatabase db = FushiDatabase(
+  final FushiDatabase db = FushiDatabase.open(
     dbDirectory,
+    access: _backupAccess,
     hostContext: AppDatabaseHostContexts.live,
   );
   try {
@@ -1225,8 +1233,9 @@ Future<void> _retainVideos(String dbDirectory, Set<String> keep) async {
 /// counted in the audiobooks category (which is `getAllAudiobooks()` = the
 /// epub-attached `Audiobooks` table).
 Future<void> _retainAudiobooks(String dbDirectory, Set<String> keep) async {
-  final FushiDatabase db = FushiDatabase(
+  final FushiDatabase db = FushiDatabase.open(
     dbDirectory,
+    access: _backupAccess,
     hostContext: AppDatabaseHostContexts.live,
   );
   try {
@@ -1252,8 +1261,9 @@ Future<void> _retainAudiobooks(String dbDirectory, Set<String> keep) async {
 /// empty strips every game (the games category was unticked). Shared by the
 /// export strip and the overwrite-import strip so the two never diverge.
 Future<void> _retainGames(String dbDirectory, Set<String> keep) async {
-  final FushiDatabase db = FushiDatabase(
+  final FushiDatabase db = FushiDatabase.open(
     dbDirectory,
+    access: _backupAccess,
     hostContext: AppDatabaseHostContexts.live,
   );
   try {
@@ -1444,7 +1454,7 @@ class BackupService {
     final row = await _db
         .customSelect('SELECT COUNT(*) AS c FROM $table')
         .getSingle();
-    return row.data['c'] as int;
+    return row.read<int>('c');
   }
 
   /// Progress rows on the live DB — counted over **exactly** what the
@@ -2200,8 +2210,9 @@ class BackupService {
   ///
   /// VACUUM + checkpoint so values are not recoverable from freelist/WAL pages.
   static Future<void> _stripCredentials(String dbDirectory) async {
-    final db = FushiDatabase(
+    final db = FushiDatabase.open(
       dbDirectory,
+      access: _backupAccess,
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
@@ -2280,8 +2291,9 @@ class BackupService {
   /// disabled. Keeping DB metadata without matching `dictionaryResources/`
   /// files would restore ghost dictionaries that cannot be queried.
   static Future<void> _stripDictionaryState(String dbDirectory) async {
-    final db = FushiDatabase(
+    final db = FushiDatabase.open(
       dbDirectory,
+      access: _backupAccess,
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
@@ -2350,8 +2362,9 @@ class BackupService {
     required bool includeVideos,
     required bool includeStatistics,
   }) async {
-    final FushiDatabase db = FushiDatabase(
+    final FushiDatabase db = FushiDatabase.open(
       dbDirectory,
+      access: _backupAccess,
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
@@ -2373,7 +2386,7 @@ class BackupService {
           )
           .get();
       final List<int> hadMembers = hadMembersRows
-          .map((r) => r.data['id'] as int)
+          .map((r) => r.read<int>('id'))
           .toList();
 
       // (2) Category-gated content rows. Each unticked content category drops
@@ -2607,8 +2620,9 @@ class BackupService {
     required bool stripLocalAudio,
   }) async {
     if (!stripFonts && !stripLocalAudio) return;
-    final FushiDatabase db = FushiDatabase(
+    final FushiDatabase db = FushiDatabase.open(
       dbDirectory,
+      access: _backupAccess,
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
@@ -2817,7 +2831,7 @@ class BackupService {
   /// not treated as under `/a/books`.
   static bool _isUnderRoot(String path, String rootNorm) {
     final String pNorm = path.replaceAll(r'\', '/');
-    return pNorm == rootNorm || pNorm.startsWith('$rootNorm/');
+    return pNorm == rootNorm || slashPathUnder(rootNorm, pNorm) != null;
   }
 
   /// Maps [filePath] to its `hoshi_books/<relative-to-root>` archive key and
@@ -3108,8 +3122,9 @@ class BackupService {
     List<String> names,
   ) async {
     if (names.isEmpty) return;
-    final db = FushiDatabase(
+    final db = FushiDatabase.open(
       dbDirectory,
+      access: _backupAccess,
       hostContext: AppDatabaseHostContexts.live,
     );
     try {

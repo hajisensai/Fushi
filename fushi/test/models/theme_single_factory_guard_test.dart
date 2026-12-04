@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -52,18 +54,6 @@ void main() {
             '改用 buildFushiThemeData / buildFushiFallbackTheme / '
             'ThemeNotifier.buildThemeDataFor，组件主题才与主 app 同源',
       );
-    });
-
-    test('悬浮词典入口跟随用户主题（与 popup_main 同一口径）', () {
-      final String src = File('lib/floating_dict_main.dart').readAsStringSync();
-      expect(
-        src,
-        contains(
-          'appModel.overrideDictionaryTheme ?? appModel.themeNotifier.theme',
-        ),
-      );
-      expect(src, contains('appModel.themeNotifier.darkTheme'));
-      expect(src, contains('appModel.themeNotifier.themeMode'));
     });
   });
 

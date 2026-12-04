@@ -77,7 +77,7 @@ void main() {
       dbDirectory: dstDbDir,
       zipPath: zip,
     );
-    final FushiDatabase restored = FushiDatabase.forTestingDirectory(dstDbDir);
+    final FushiDatabase restored = FushiDatabase(dstDbDir);
     addTearDown(restored.close);
     return restored;
   }

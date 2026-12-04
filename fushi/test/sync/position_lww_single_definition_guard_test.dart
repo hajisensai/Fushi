@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
+
 /// 播放位置 LWW 只有一处定义（第 3 批 H1 复审）。
 ///
 /// 起因：`VideoProgressStore` 曾另写一份与 `resolvePositionLww` 逐行相同的
@@ -5,8 +9,10 @@
 /// 改了其中一份的平局规则，续播、清单卡片与落地就会给出不同的胜者（BUG-4430 一类）。
 ///
 /// 这里钉住三件事：
-/// 1. 生产 Dart 代码里「拿两个戳比大小」只出现在 `position_lww.dart`，以及下面登记过
-///    理由的其他 LWW。戳按字段名认：`updatedAtMs`（含 `localUpdatedAtMs` 这类前缀）、
+/// 1. 位置的比较器只有一个：`position_lww.dart` 的 `resolvePositionLww` 先把两侧戳换成
+///    可信值（毒戳按 0），再委托寄存器内核的 `compareRegisterLww(kPlaybackPositionRegister,
+///    …)`——互联三方判定与 host 写入判定用的同一个；生产 Dart 代码里「拿两个戳比大小」
+///    只出现在下面登记过理由的其他 LWW。戳按字段名认：`updatedAtMs`（含 `localUpdatedAtMs` 这类前缀）、
 ///    `positionAt`、带戳值类型的 `.at`——只认 `updatedAtMs` 会漏掉换了字段名的断点戳
 ///    比较（`VideoProgressStore.mergeFrom` 曾用 `positionAt` 另比一次，第 4 轮复审）。
 ///    「比大小」认全等价写法（第 5 轮复审）：中缀 `<` / `>` / `<=` / `>=`、
@@ -29,17 +35,6 @@ import '../helpers/source_mask.dart';
 /// 允许出现戳比较的其他 LWW：相对路径（以 `fushi/` 为 cwd）→ 次数与理由。
 const Map<String, ({int count, String why})>
 _allowed = <String, ({int count, String why})>{
-  '../packages/fushi_engine/lib/sync/fushi_library_host_service.dart': (
-    count: 4,
-    why:
-        '书籍进度 resolveBookProgressSync（双维位置，胜者是整条进度）2 处 + '
-        '书籍进度写入判定 resolveLiveBookProgressWrite 的「同位置且上报戳不新」1 处 + '
-        '字幕调轴 resolveDelayLww（平局规则不同：调轴可负）1 处',
-  ),
-  'lib/src/sync/interconnect_book_progress_sync.dart': (
-    count: 1,
-    why: '书籍进度三方判定（双维位置）',
-  ),
   'lib/src/media/kavita/kavita_manga_sync.dart': (
     count: 1,
     why: 'Kavita 同步记账超上限时按记账时刻淘汰最旧的条目（排序），不是断点的合并',
@@ -66,10 +61,6 @@ _allowed = <String, ({int count, String why})>{
     count: 1,
     why: '「继续观看」在多条远端条目里挑最近一条，不是两份断点的合并',
   ),
-  '../packages/fushi_core/lib/src/database/state_sync.dart': (
-    count: 1,
-    why: '状态字段（播放设置等）多端折叠，平局按值编码字典序，与位置无关',
-  ),
   '../packages/fushi_core/lib/src/database/migrations/v183/f5b_state.dart': (
     count: 1,
     why: 'F5b 迁移一次性折叠逐条播放设置的多份快照，不是断点',
@@ -86,7 +77,7 @@ _allowed = <String, ({int count, String why})>{
 /// 允许出现「进度表 `position_at` 列比较」的 SQL：相对路径 → 次数与理由。
 const Map<String, ({int count, String why})> _allowedSql =
     <String, ({int count, String why})>{
-      'lib/src/sync/backup_merge_engine.dart': (
+      'lib/src/sync/backup_merge/backup_merge_engine.dart': (
         count: 2,
         why:
             '备份合并把 resolvePositionLww 的两条规则（严格较新者胜 / 平局取较大位置）'
@@ -151,10 +142,22 @@ Map<String, int> _counts(
 };
 
 void main() {
-  test('位置 LWW 的戳比较只在 position_lww.dart（其余登记过理由）', () {
+  test('位置 LWW 不另比戳：唯一定义委托寄存器比较器（其余登记过理由）', () {
+    final String canonical = maskComments(File(_canonical).readAsStringSync());
+    expect(
+      canonical,
+      matches(RegExp(r'compareRegisterLww\(\s*kPlaybackPositionRegister,')),
+      reason:
+          'resolvePositionLww 只能经寄存器内核的比较器（与互联三方判定 / host 写入'
+          '判定同一个）比较，不另写戳比较与平局规则',
+    );
+    expect(
+      canonical,
+      contains('trustedStoredSyncStamp('),
+      reason: '两侧的戳先按可信值看（毒戳按 0，BUG-3367）再比较',
+    );
     final Map<String, int> found = _countIn(_stampCompare);
-    expect(found.keys, contains(_canonical), reason: '唯一定义必须在 $_canonical');
-    found.remove(_canonical);
+    expect(found.keys, isNot(contains(_canonical)));
     expect(
       found,
       _counts(_allowed),

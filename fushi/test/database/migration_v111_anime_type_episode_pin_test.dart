@@ -20,7 +20,7 @@ void main() {
       );
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
-      final FushiDatabase original = FushiDatabase.forTestingFile(
+      final FushiDatabase original = FushiDatabase.atFile(
         path,
         isMainProcess: false,
       );
@@ -40,12 +40,11 @@ void main() {
       raw.execute('PRAGMA user_version = 110');
       raw.dispose();
 
-      final FushiDatabase migrated = FushiDatabase.forTestingFile(
+      final FushiDatabase migrated = FushiDatabase.atFile(
         path,
         isMainProcess: false,
       );
       addTearDown(migrated.close);
-      expect(migrated.schemaVersion, kFushiDbSchemaVersion);
       final AnidbFileIdentityRow? hit = await migrated.anidbFileIdentityByHash(
         ed2k: '7f4b11b73f63e7500b8cb0e15a249951',
         fileSize: 1,

@@ -87,8 +87,7 @@ void main() {
       context,
       GameHookCodeCtlDeps(
         store: () async => store,
-        available: () => windows,
-        gamesEnabled: () => true,
+        gates: OpGates.fake(windows: () => windows),
       ),
     );
     routes = buildGameHookCodeCtlRoutes(context);
@@ -108,7 +107,7 @@ void main() {
     final CtlRoute route = routes.singleWhere(
       (CtlRoute r) => r.method == method && r.pattern == pattern,
     );
-    return route.handler(
+    return route.invoke(
       CtlCall(method: method, path: pattern, params: const {}, body: body),
     );
   }
@@ -153,7 +152,7 @@ void main() {
     );
   });
 
-  test('导入坏文件 422、配置不变；非 Windows 501', () async {
+  test('导入坏文件 422、配置不变；非 Windows 501（平台门）', () async {
     final String bad = p.join(tmp.path, 'bad.tsv');
     File(bad).writeAsStringSync('x\ty\n');
     final String before = store.file.readAsStringSync();
@@ -166,6 +165,7 @@ void main() {
       _status(422),
     );
     expect(store.file.readAsStringSync(), before);
+    // 平台门声明在路由上、由路由入口执行；HTTP 直连面按短码回既有的 501 unsupported。
     windows = false;
     expect(() => call('GET', kGameHookCodeCtlRoot), _status(501));
   });

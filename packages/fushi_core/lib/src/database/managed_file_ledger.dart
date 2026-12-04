@@ -528,9 +528,6 @@ final class ManagedFileLedger {
       } on FormatException {
         report.unparsable++;
         continue;
-      } on ArgumentError {
-        report.unparsable++;
-        continue;
       }
       if (stored is! RootedPath || !kManagedFileRoots.contains(stored.root)) {
         continue;
@@ -1338,8 +1335,6 @@ Future<Set<ManagedFileKey>> managedKeysAwaitingReclaim(FushiDatabase db) async {
             out.add(ManagedFileKey(stored.root, stored.rel));
           }
         } on FormatException {
-          continue;
-        } on ArgumentError {
           continue;
         }
       }

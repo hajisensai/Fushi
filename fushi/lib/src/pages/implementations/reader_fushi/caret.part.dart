@@ -119,17 +119,9 @@ extension _ReaderCaret on _ReaderFushiPageState {
       final Set<ModifierKey> repeatModifiers = _activeModifiers();
       final PhysicalKeyboardKey? repeatImePhysicalKey =
           focusedEditableText() == null ? event.physicalKey : null;
-      final ShortcutAction? repeatDirectReaderAction = appModel.shortcutRegistry
-          .resolveKeyboard(
-            event.logicalKey,
-            modifiers: repeatModifiers,
-            scope: ShortcutScope.reader,
-            physicalKey: repeatImePhysicalKey,
-          );
       final ShortcutAction? repeatAction = _resolveReaderKeyboardShortcut(
         event,
         modifiers: repeatModifiers,
-        directReaderAction: repeatDirectReaderAction,
         imeFallbackPhysicalKey: repeatImePhysicalKey,
       );
       if (repeatAction != null &&
@@ -189,13 +181,15 @@ extension _ReaderCaret on _ReaderFushiPageState {
     // 回退，避免 IME 打字误触快捷键。
     final PhysicalKeyboardKey? imeFallbackPhysicalKey =
         focusedEditableText() == null ? event.physicalKey : null;
-    final ShortcutAction? directReaderAction = appModel.shortcutRegistry
-        .resolveKeyboard(
-          event.logicalKey,
-          modifiers: modifiers,
-          scope: ShortcutScope.reader,
-          physicalKey: imeFallbackPhysicalKey,
-        );
+    // reader 是阅读器分派计划的最高层，取「命中层是 reader」即 reader scope 自身的绑定。
+    final ShortcutAction? directReaderAction = _readerScopeHit(
+      KeyboardShortcutInput(
+        event.logicalKey,
+        modifiers: modifiers,
+        physicalKey: imeFallbackPhysicalKey,
+      ),
+      const <ShortcutScope>{ShortcutScope.reader},
+    );
 
     // Char-level reading cursor (book has focus; chrome already returned above).
     // While active, the cursor owns Tab / arrows / A(Enter) / B(Esc) before the
@@ -230,7 +224,6 @@ extension _ReaderCaret on _ReaderFushiPageState {
     final ShortcutAction? action = _resolveReaderKeyboardShortcut(
       event,
       modifiers: modifiers,
-      directReaderAction: directReaderAction,
       imeFallbackPhysicalKey: imeFallbackPhysicalKey,
     );
     if (action == null) return KeyEventResult.ignored;
@@ -241,7 +234,8 @@ extension _ReaderCaret on _ReaderFushiPageState {
   /// Space 覆写、RTL/reverse 方向键翻页覆写，以及 reader→audiobook 作用域回退。由
   /// 按下沿（[KeyDownEvent]）与长按（[KeyRepeatEvent]，TODO-1370）两条路径共用，
   /// 保证长按解析出的动作与按下沿完全一致。键未绑定任何 reader/audiobook 动作时返回
-  /// null。[directReaderAction] 由调用方预解析（reader scope）后传入，避免重复解析。
+  /// null。解析走阅读器分派计划（[ShortcutSurface.reader]：reader → audiobook →
+  /// universal，universal 兜底「返回上一级」，书内手柄 B 仍是上一句——TODO-700）。
   ///
   /// 有声书激活时无修饰 Space 改作播放/暂停（媒体播放器惯例），先于 reader scope 的
   /// 「翻页」解析（否则 Space 被抢成翻页）；BUG-099/TODO-992 裸左右键按阅读方向翻页
@@ -250,7 +244,6 @@ extension _ReaderCaret on _ReaderFushiPageState {
   ShortcutAction? _resolveReaderKeyboardShortcut(
     KeyEvent event, {
     required Set<ModifierKey> modifiers,
-    required ShortcutAction? directReaderAction,
     required PhysicalKeyboardKey? imeFallbackPhysicalKey,
   }) {
     final ShortcutAction? spaceOverride = resolveReaderSpaceOverride(
@@ -258,49 +251,43 @@ extension _ReaderCaret on _ReaderFushiPageState {
       modifiers: modifiers,
       hasActiveAudiobook: _hasActiveAudiobook,
     );
-    final ShortcutAction? bareArrowBinding =
-        appModel.shortcutRegistry.resolveKeyboard(
-          event.logicalKey,
-          modifiers: modifiers,
-          scope: ShortcutScope.reader,
-          physicalKey: imeFallbackPhysicalKey,
-        ) ??
-        appModel.shortcutRegistry.resolveKeyboard(
-          event.logicalKey,
-          modifiers: modifiers,
-          scope: ShortcutScope.audiobook,
-          physicalKey: imeFallbackPhysicalKey,
-        );
+    final ShortcutAction? bound = appModel.shortcutRegistry.resolve(
+      ShortcutSurface.reader,
+      KeyboardShortcutInput(
+        event.logicalKey,
+        modifiers: modifiers,
+        physicalKey: imeFallbackPhysicalKey,
+      ),
+    );
     final ShortcutAction? arrowOverride = _resolveReaderArrowKey(
       event.logicalKey,
       modifiers: modifiers,
-      boundAction: bareArrowBinding,
+      boundAction: _pageScopeOnly(bound),
     );
-    return spaceOverride ??
-        arrowOverride ??
-        directReaderAction ??
-        appModel.shortcutRegistry.resolveKeyboard(
-          event.logicalKey,
-          modifiers: modifiers,
-          scope: ShortcutScope.reader,
-          physicalKey: imeFallbackPhysicalKey,
-        ) ??
-        appModel.shortcutRegistry.resolveKeyboard(
-          event.logicalKey,
-          modifiers: modifiers,
-          scope: ShortcutScope.audiobook,
-          physicalKey: imeFallbackPhysicalKey,
-        ) ??
-        // 最后兜底：universal 的「返回上一级」（默认 Esc / Alt+← / 手柄 B）。
-        // 必须排在 reader+audiobook **之后**：页面专属键永远优先，故书内手柄 B
-        // 仍是 audiobookPrevSentence（上一句），不被返回夺舍（TODO-700 约束2/4）。
-        appModel.shortcutRegistry.resolveKeyboard(
-          event.logicalKey,
-          modifiers: modifiers,
-          scope: ShortcutScope.universal,
-          physicalKey: imeFallbackPhysicalKey,
-        );
+    return spaceOverride ?? arrowOverride ?? bound;
   }
+
+  /// 阅读器分派计划上的命中，只在命中层属于 [scopes] 时返回（[scopes] 必须是计划
+  /// 的**最高若干层**，这样「只看这几层」与「整条计划解析后看命中层」等价）。
+  ShortcutAction? _readerScopeHit(
+    ShortcutInput input,
+    Set<ShortcutScope> scopes,
+  ) {
+    final ShortcutAction? hit = appModel.shortcutRegistry.resolve(
+      ShortcutSurface.reader,
+      input,
+    );
+    return hit != null && scopes.contains(hit.scope) ? hit : null;
+  }
+
+  /// [bound] 属于阅读器页面专属层（reader / audiobook）时原样返回，「返回上一级」等
+  /// 兜底层的命中返回 null（方向键翻页校正只看页面专属绑定）。
+  static ShortcutAction? _pageScopeOnly(ShortcutAction? bound) =>
+      bound != null &&
+          (bound.scope == ShortcutScope.reader ||
+              bound.scope == ShortcutScope.audiobook)
+      ? bound
+      : null;
 
   /// 裸 ← / → 的阅读器语义，键盘焦点路径与 spread 文档键桥、查词弹窗回传共用一份：
   ///
@@ -310,7 +297,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
   ///     上一句」（[resolveAudioArrowTakeover]，反馈 uz_2m0E_Eu ①，与漫画同一判据）。
   ///     PageUp / PageDown / ↑ / ↓ 不受影响，照旧翻页。
   ///
-  /// [boundAction] = 该键在 reader → audiobook co-active 组里解析出的真实绑定。
+  /// [boundAction] = 该键在阅读器页面专属层（reader → audiobook）里解析出的真实绑定。
   /// 非裸 ← / → 一律返回 null。
   ShortcutAction? _resolveReaderArrowKey(
     LogicalKeyboardKey key, {
@@ -351,10 +338,12 @@ extension _ReaderCaret on _ReaderFushiPageState {
       hasActiveAudiobook: _hasActiveAudiobook,
     );
     if (override != null) return override;
-    return appModel.shortcutRegistry.resolveKeyboard(
-      LogicalKeyboardKey.space,
-      modifiers: const <ModifierKey>{},
-      scope: ShortcutScope.reader,
+    return _readerScopeHit(
+      const KeyboardShortcutInput(
+        LogicalKeyboardKey.space,
+        modifiers: <ModifierKey>{},
+      ),
+      const <ShortcutScope>{ShortcutScope.reader},
     );
   }
 
@@ -513,29 +502,24 @@ extension _ReaderCaret on _ReaderFushiPageState {
     }
     // 手柄不再有「进光标」入口（2026-11-22 手柄查词统一：手柄查词只走查词模式，
     // 光标只在查词模式按「进入结果」后落在弹窗上时由上面的分支驱动）；键盘进光标不变。
-    // 手柄重设计 P2：排在 caret 路由**之后**、reader/audiobook 解析**之前**。
-    // caret 保留 dpad 四向（方向键移动字级光标去选词，是查词的操作方式本身，不能
-    // 让给词条翻页）；但 X / Y 在 reader+audiobook scope 都有绑定
-    // （audiobookNextSentence / readerToggleChrome），不在这里拦一次，P2 的制卡 /
-    // 发音两个默认绑定在阅读器里永远不可达——GamepadService 的弹窗兜底排在页面
-    // Actions 之后，页面已经消费掉了就永远轮不到。弹窗不可见时
-    // DictionaryPopupGamepadRegistry.current 为 null，直接返回 false，对非查词
-    // 场景零影响。
-    if (tryDictionaryPopupGamepadButton(appModel.shortcutRegistry, button)) {
-      return true;
-    }
+    // caret 保留 dpad 四向（方向键移动字级光标去选词，是查词的操作方式本身）。
     // TODO-700 T8: the bottom bar is excluded from focus traversal, so D-pad
     // Down no longer routes focus into the chrome. It falls through to normal
     // gamepad shortcut resolution below; the bar is operated by touch/mouse.
-    final ShortcutAction? bound =
-        appModel.shortcutRegistry.resolveGamepad(
+    // 阅读器分派计划（ShortcutSurface.reader）：查词弹窗可见时弹窗覆盖层排最前
+    // （X 制卡 / Y 发音压过有声书下一句 / 开关界面，命中就在弹窗上执行完）；然后
+    // reader → audiobook → universal：书内 B 先命中 audiobookPrevSentence（上一句），
+    // 不退书；只有用户把 B 从上一句上解绑、或把返回改绑到别的键时，universal 的
+    // 「返回上一级」才会接管（TODO-700）。
+    final ({ShortcutAction action, bool ranOnPopup})? hit =
+        resolveSurfaceGamepadButton(
+          appModel.shortcutRegistry,
+          ShortcutSurface.reader,
           button,
-          scope: ShortcutScope.reader,
-        ) ??
-        appModel.shortcutRegistry.resolveGamepad(
-          button,
-          scope: ShortcutScope.audiobook,
         );
+    if (hit != null && hit.ranOnPopup) return true;
+    final ShortcutAction? resolved = hit?.action;
+    final ShortcutAction? bound = _pageScopeOnly(resolved);
     // D-pad 左 / 右跟随阅读方向（竖排 vertical-rl 下一页在左），与键盘方向键、漫画
     // D-pad 同一原语；只接管出厂绑定（反馈 uz_2m0E_Eu）。
     final ShortcutAction? action =
@@ -544,14 +528,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
           rtl: _isRtlReading,
           boundAction: bound,
         ) ??
-        bound ??
-        // 兜底「返回上一级」（universal，默认手柄 B）。排在 reader+audiobook 之后
-        // ⇒ 书内 B 仍先命中 audiobookPrevSentence（上一句），不退书；只有用户把
-        // B 从上一句上解绑、或把返回改绑到别的键时，这条才会真的接管。
-        appModel.shortcutRegistry.resolveGamepad(
-          button,
-          scope: ShortcutScope.universal,
-        );
+        resolved;
     if (action == null) return false;
     return _executeShortcutAction(action, gamepadTriggerButton: button) ==
         KeyEventResult.handled;
@@ -620,7 +597,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
     final ShortcutAction? action = resolveMouseBindingActionForButton(
       registry: registry,
       button: button,
-      ladder: kReaderMouseLadder,
+      surface: ShortcutSurface.reader,
     );
     if (action == null) return;
     // 执行体返回 ignored（例如无弹窗时的 readerDismissDict）说明本页没消费，等价于
@@ -650,7 +627,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
     final ShortcutAction? action = resolveMouseBindingActionForButton(
       registry: registry,
       button: button,
-      ladder: kReaderMouseLadder,
+      surface: ShortcutSurface.reader,
     );
     if (action == null || !mouseBindingRepeatsWhileHeld(action)) return false;
     return _executeShortcutAction(action) == KeyEventResult.handled;
@@ -779,7 +756,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
         // 一键停 / 续阅读统计计时（默认 P），与状态行 / 播放条内联读数里那颗
         // [ReaderStudyClockButton] 同一入口。纯状态切换、不动任何界面，故不像开面板
         // 的动作那样先关词典弹窗——查着词也能停表。
-        _toggleStudyClockManualPause();
+        _studyClock.toggleManualPause();
         return KeyEventResult.handled;
       case ShortcutAction.readerToggleFurigana:
         // 振假名 toggle 态的整页揭示 / 收回（CSS `body.show-all-rt`）：键盘 / 手柄
@@ -1234,14 +1211,8 @@ extension _ReaderCaret on _ReaderFushiPageState {
     final String edge = direction == ReaderNavigationDirection.forward
         ? 'forward'
         : 'backward';
-    // 翻页动画：新位置在 View Transition 的 update 回调里才写进 DOM（旧页快照之后），
-    // 光标必须落在新页上——经 whenPageTurnApplied 排到落位之后（无在途翻页时立即执行）。
-    final String reanchor = ReaderCaretScripts.reanchorInvocation(edge);
     await _controller!.evaluateJavascript(
-      source:
-          '(window.fushiReader && typeof window.fushiReader.whenPageTurnApplied '
-          '=== "function") ? window.fushiReader.whenPageTurnApplied(function() '
-          '{ $reanchor; }) : ($reanchor);',
+      source: readerCaretReanchorScript(edge),
     );
   }
 

@@ -18,13 +18,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'test_helpers.dart';
 
@@ -58,7 +57,7 @@ void main() {
 
         // Seed a video book pointing at the device-side fixture.
         final File fixture = File(_kVideoFixture);
-        await repo.saveVideoBook(
+        await repo.database.upsertVideoBook(
           VideoBooksCompanion(
             bookUid: const Value(_kVideoBookUid),
             title: const Value('itest sample'),

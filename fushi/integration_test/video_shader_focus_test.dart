@@ -22,8 +22,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:media_kit_video/media_kit_video.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/media/video/video_shader_downloader.dart';
 import 'package:fushi/src/media/video/video_shader_manager.dart';
@@ -32,6 +30,7 @@ import 'package:fushi/src/pages/implementations/video_shader_dialog.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
 
 /// 本机测试视频（video agent 预置）。
@@ -70,7 +69,7 @@ void main() {
           reason: '测试视频 $_kVideoFixture 应存在',
         );
 
-        await repo.saveVideoBook(
+        await repo.database.upsertVideoBook(
           VideoBooksCompanion(
             bookUid: const Value(_kVideoBookUid),
             title: const Value('shader itest'),

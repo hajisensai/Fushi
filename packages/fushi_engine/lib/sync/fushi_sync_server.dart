@@ -44,12 +44,9 @@ import 'package:fushi_engine/media/video/video_sidecar.dart'
         sidecarSubtitleLanguageTag;
 import 'package:fushi_engine/utils/net/bounded_read.dart'
     show readBoundedRequestBody;
-import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/repr_digest.dart';
-import 'package:fushi_engine/sync/media_link_sync.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
-import 'package:fushi_engine/sync/tag_sync.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataWork;
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
@@ -58,6 +55,9 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_wire.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/host_manifest_bodies.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart'
+    show CanonicalJsonManifest;
 import 'package:fushi_engine/sync/http_etag.dart';
 import 'package:fushi_engine/sync/host_request_observer.dart';
 import 'package:fushi_engine/sync/pdf_sync_package.dart'
@@ -72,6 +72,8 @@ import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
 import 'package:fushi_engine/sync/interconnect_module.dart';
+import 'package:fushi_engine/sync/kinds/host_capability.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/library_host_modules.dart';
 import 'package:fushi_engine/sync/library_media_relay.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
@@ -85,7 +87,7 @@ import 'package:fushi_engine/sync/assistant/host_assistant_routes.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 import 'package:fushi_engine/sync/downloads/host_download_routes.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
-import 'package:fushi_engine/sync/subscriptions/host_subscription_routes.dart';
+import 'package:fushi_engine/sync/subscriptions/host_subscription_module.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_manager.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_routes.dart';
 import 'package:fushi_engine/sync/interconnect_dav_tree_listing.dart';
@@ -763,6 +765,9 @@ class FushiSyncServer {
   /// Injected rather than depending on the FushiDicts singleton directly, so
   /// the server has no compile-time coupling to the dictionary engine and
   /// stays unit-testable. Returns null -> the media endpoint answers 404.
+  ///
+  /// 可以异步：宿主的词典引擎在它自己的 isolate 里，媒体字节是一条命令的回信，
+  /// HTTP isolate 上不做词典 FFI。
   HostDictionaryMediaProvider? get _dictionaryMediaProvider =>
       host.dictionaryMediaProvider.valueOrNull;
 

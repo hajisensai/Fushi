@@ -93,6 +93,7 @@ class _AppModel extends AppModel {
     wireDatabaseForTesting(db);
     wireMusicPluginManagerForTesting(
       MusicPluginManager(
+        ensureWritable: (String _) {},
         rootDir: Directory('${dir.path}/no-plugins'),
         httpClientFactory: HttpClient.new,
         log: (_, _, _) {},

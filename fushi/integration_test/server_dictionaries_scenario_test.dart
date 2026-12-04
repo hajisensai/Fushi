@@ -66,6 +66,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart'
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show RemoteLookupDictionaryConfig;
 import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
+import 'package:fushi_engine/sync/lookup_query.dart' show LookupQuery;
 import 'package:fushi_engine/sync/interconnect_device_name.dart'
     show resolveInterconnectDeviceName;
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
@@ -513,7 +514,7 @@ class _Lookup {
 
   bool get hasFreqJa =>
       result.entries.any((DictionaryEntry e) => e.extra.contains(_kFreq)) ||
-      (result.popupJson ?? '').contains(_kFreq);
+      result.document.toPopupJson().contains(_kFreq);
 
   int count(String meaningPart) =>
       meanings.where((String m) => m.contains(meaningPart)).length;
@@ -528,9 +529,8 @@ Future<_Lookup> _lookup(
   final Stopwatch sw = Stopwatch()..start();
   final DictionarySearchResult r = await _awaitPumping(
     tester,
-    appModel.searchDictionary(
-      searchTerm: term,
-      searchWithWildcards: false,
+    appModel.lookup(
+      LookupQuery(rawTerm: term, maxTerms: appModel.maximumTerms),
       useCache: false,
     ),
     timeout: const Duration(seconds: 60),

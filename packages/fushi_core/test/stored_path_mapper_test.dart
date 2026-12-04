@@ -282,22 +282,18 @@ void main() {
   });
 
   group('LegacyRootHints.withDatabaseLedger', () {
-    const LegacyRootHints hints = LegacyRootHints(
-      ledgerPrefKeys: <String, StorageRootId>{
-        'docs': StorageRootId.documents,
-        'support': StorageRootId.support,
-      },
-    );
+    const LegacyRootHints hints = LegacyRootHints(readsSandboxLedger: true);
     final StorageRootTable current = StorageRootTable(<StorageRootId, String>{
       StorageRootId.documents: '/new/Documents',
       StorageRootId.support: '/new/Support',
     });
 
     test('台账里与当前根不同的旧根成为别名，旧根下的值落到对应根', () {
-      final LegacyRootHints withLedger = hints.withDatabaseLedger(
-        <String, String?>{'docs': '/old/Documents', 'support': '/new/Support'},
-        current,
-      );
+      final LegacyRootHints withLedger = hints
+          .withDatabaseLedger(<StorageRootId, String?>{
+            StorageRootId.documents: '/old/Documents',
+            StorageRootId.support: '/new/Support',
+          }, current);
       expect(withLedger.aliases, hasLength(1));
       final StoredPathMapper mapper = StoredPathMapper(
         roots: current,
@@ -323,8 +319,8 @@ void main() {
         '/new',
       ]) {
         expect(
-          hints.withDatabaseLedger(<String, String?>{
-            'docs': recorded,
+          hints.withDatabaseLedger(<StorageRootId, String?>{
+            StorageRootId.documents: recorded,
           }, current).aliases,
           isEmpty,
           reason: '$recorded',
@@ -371,6 +367,24 @@ void main() {
         sources: <int, String>{5: '/d/src'},
       );
       for (final String abs in <String>['/d/a/b.txt', '/d/src/c.mkv', '/x/y']) {
+        expect(m.resolve(m.classify(abs)), abs);
+      }
+    });
+
+    test('classify ∘ resolve 往返：正斜杠 / 反斜杠写的 Windows 根各按自己的分隔符拼回', () {
+      final StoredPathMapper m = StoredPathMapper(
+        roots: StorageRootTable(<StorageRootId, String>{
+          StorageRootId.documents: 'D:/Fushi',
+          StorageRootId.support: r'C:\Fushi\support',
+        }),
+        sources: <int, String>{6: 'E:/', 7: r'F:\'},
+      );
+      for (final String abs in <String>[
+        'D:/Fushi/a/b.txt',
+        r'C:\Fushi\support\c\d.db',
+        'E:/Anime/x.mkv',
+        r'F:\Movies\y.mkv',
+      ]) {
         expect(m.resolve(m.classify(abs)), abs);
       }
     });

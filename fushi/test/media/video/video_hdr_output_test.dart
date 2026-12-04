@@ -179,30 +179,36 @@ void main() {
   });
 
   // BUG-2691：远端播放（Emby / Jellyfin / 互联）的 _initRemote 提前返回，此前漏读
-  // HDR 输出与画面 fit，用户设的「关闭」「始终」对远端片源全不生效。
+  // HDR 输出与画面 fit，用户设的「关闭」「始终」对远端片源全不生效。BUG-5755 起四个
+  // 起播入口都经唯一的 `_restorePagePlaybackPreferences()` 读页面偏好（每个入口都
+  // 先调它再起播，由 video_volume_persist_static_test 按 AST 钉住），这里钉住它读了
+  // 这两项、且远端入口调了它。
   test('播放页远端初始化读取 HDR 输出与画面 fit 设置', () {
     final String src = File(
       'lib/src/pages/implementations/video_fushi_page.dart',
     ).readAsStringSync();
-    final int start = src.indexOf(
-      'Future<void> _initRemote(RemoteVideoPlaybackBackend remote) async {',
+    final String restore = methodBody(
+      src,
+      'Future<void> _restorePagePlaybackPreferences() async',
     );
-    expect(start, greaterThan(0));
-    final RegExpMatch? methodEnd = RegExp(
-      r'\r?\n  }\r?\n',
-    ).firstMatch(src.substring(start));
     expect(
-      methodEnd,
-      isNotNull,
-      reason: '_initRemote closing brace must exist',
-    );
-    final int end = start + methodEnd!.start;
-    final String body = src.substring(start, end);
-    expect(
-      body,
+      restore,
       contains('_videoHdrOutputMode = appModel.prefsRepo.videoHdrOutputMode'),
     );
-    expect(body, contains('_videoFitMode = appModel.prefsRepo.videoFitMode'));
+    expect(
+      restore,
+      contains('_videoFitMode = appModel.prefsRepo.videoFitMode'),
+    );
+    expect(
+      containsIdentifierCall(
+        methodBody(
+          src,
+          'Future<void> _initRemote(RemoteVideoPlaybackBackend remote)',
+        ),
+        '_restorePagePlaybackPreferences',
+      ),
+      isTrue,
+    );
   });
 
   group('requiresDolbyVisionReshape', () {

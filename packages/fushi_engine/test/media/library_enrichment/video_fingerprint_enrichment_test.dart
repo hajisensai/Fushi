@@ -6,6 +6,7 @@ import 'package:drift/drift.dart' show QueryRow;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -69,6 +70,8 @@ void main() {
 
   tearDown(() async {
     await worker.stop();
+    // 封面 / 指纹对账订阅书库行读缓存：随库撤掉。
+    VideoLibraryProjection.release(db);
     await db.close();
     tmp.deleteSync(recursive: true);
   });

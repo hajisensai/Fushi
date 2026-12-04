@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/android/app/src/main/res/**
+// tests-for-changes: fushi/ios/Runner/Assets.xcassets/AppIcon.appiconset/**
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';

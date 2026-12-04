@@ -18,6 +18,9 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_engine_sources.dart';
+
+import '../helpers/pref_defaults.dart';
 
 void main() {
   const List<String> popupCopies = <String>[
@@ -140,9 +143,10 @@ void main() {
     });
 
     test('caret 注入带守卫：未定义的 fushiCaret 不得中止整条注入串', () {
-      final String src = File(
-        'lib/src/reader/reader_caret_scripts.dart',
-      ).readAsStringSync();
+      final String src = readReaderSources(
+        dart: const <String>['lib/src/reader/reader_caret_scripts.dart'],
+        engine: const <String>['caret'],
+      );
       expect(
         src,
         contains(
@@ -182,8 +186,8 @@ void main() {
         contains("id: 'lookup.compact_glossaries',"),
       );
       expect(
-        File('lib/src/models/preferences_repository.dart').readAsStringSync(),
-        contains("getPref('popup_compact_glossaries', defaultValue: false)"),
+        emptyPrefsView().compactGlossaries,
+        isFalse,
         reason: '默认 false = 保持存量用户观感不变（Android 那边默认 true）',
       );
       expect(

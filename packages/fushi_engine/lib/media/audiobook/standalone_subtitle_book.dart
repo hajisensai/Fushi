@@ -358,7 +358,7 @@ Future<bool> rebuildGeneratedSubtitleBody({
       'chapters=${parsed.chapterCount} cues=${cues.length}',
     );
     return true;
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     engineLog.log('rebuildGeneratedSubtitleBody', e, stack);
     return false;
   } finally {

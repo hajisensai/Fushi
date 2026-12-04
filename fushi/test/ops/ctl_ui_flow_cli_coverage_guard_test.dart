@@ -1,3 +1,6 @@
+// tests-for-changes: docs/bugs/**
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -85,8 +88,12 @@ const Map<String, String> _notRouted = <String, String>{
       'internal: 音乐导入端口给视频侧的纯音频入口（用户入口 importMusicFiles 另行登记）',
   'lib/src/media/music/music_audio_intake.dart#importAudioFiles':
       'internal: 音乐导入端口的底层实现（用户入口 importMusicFiles 另行登记）',
-  'importDiscoveryPdf':
-      'internal: 发现页下载队列自动入库 / 书架一包书解包后的 PDF 导入端口（用户直接导 PDF 走 fushi_cli library import <pdf>）',
+  'importBook':
+      'internal: 来源扫描引擎（fushi_engine）的 PdfImportPort 在 app 上的实现（source_library_scanner 的 _AppPdfImport），扫描 / 重扫时由引擎调用；用户入口是 fushi_cli library import <pdf> 与 library.source.add（登记来源即扫描）',
+  'importManga':
+      'internal: 来源扫描引擎（fushi_engine）的 PdfImportPort 在 app 上的实现（source_library_scanner 的 _AppPdfImport），扫描 / 重扫时由引擎调用；用户入口是 fushi_cli library import --kind manga <pdf> 与 library.source.add（登记来源即扫描）',
+  'importLegacy':
+      'internal: v183 宿主步骤 m2/lnreader_import 把旧 LNReader 状态文件一次性导入专用表（LnreaderStateStore），是迁移内部一步，不是用户动作',
   'exportBatch': 'ui-only: 旧版只读后的一次性迁移向导（migration_page），不是日常操作',
   'importPastedTextBook':
       'ui-only: 输入是剪贴板粘贴的文本；CLI 等价做法是存成 .txt 后 fushi_cli library import',

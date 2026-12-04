@@ -13,13 +13,12 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/managed_file_keeper.dart';
 import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart';
 import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
-import 'package:fushi_server/src/commands/command_io.dart' show kExitConflict;
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/host_bindings.dart';
-import 'package:fushi_server/src/self_update/server_self_updater.dart'
-    show kExitSelfUpdated;
 import 'package:fushi_server/src/self_update/server_update_recovery.dart';
 import 'package:fushi_server/src/server_data_lock.dart';
 import 'package:fushi_server/src/server_database_host_context.dart';
@@ -29,7 +28,12 @@ import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_prefs.dart';
 import 'package:path/path.dart' as p;
-import 'package:fushi_server/src/server_language.dart';
+
+/// 无头服务端的库不归存储只读门（`fushi_storage_write_access` 账本登记）：「数据已迁移到
+/// 新版、旧版只读」只存在于老包的 app 里，服务端没有这种状态。
+const StorageWriteAccess _serverAccess = StorageWriteAccess.exempt(
+  '无头服务端没有迁移只读态',
+);
 
 class ServerRuntime {
   ServerRuntime({
@@ -73,6 +77,8 @@ class ServerRuntime {
     try {
       await enrichment.stop();
       await managedFiles.stop();
+      // 书库行读缓存（互联 host 清单在用）随库连接撤掉：停表级监听、关流。
+      VideoLibraryProjection.release(db);
       await db.close();
       await log.close();
     } finally {
@@ -87,41 +93,44 @@ class ServerRuntime {
 /// 配置解析失败 → 65；数据目录被另一个 fushi_server 进程占着（serve 或别的离线命令）
 /// → 75；缺 admin_token 时补一个写回配置。
 ///
+/// 前置失败经 [io] 的统一出口（`--json` 时 stdout 也有 `{"ok":false,…}`）。
+///
 /// [serve] 标明调用方是 `serve`（锁文件里记成 serve，被拒的离线命令据此提示改用
 /// `ctl`）；[command] 是写进锁文件的命令摘要。
 ///
 /// 拿到锁后、碰数据库之前先做远程更新的启动收尾（[recoverSelfUpdate]，见
 /// `server_update_recovery.dart`）：换包中断、正在跑的是没换完的新版时以
 /// [kExitSelfUpdated] 退出，不让它把库迁移到旧版打不开的 schema。
-Future<int> withServerRuntime(
+Future<ExitCode> withServerRuntime(
   File configFile,
   bool verbose,
-  Future<int> Function(ServerRuntime rt) body, {
+  Future<ExitCode> Function(ServerRuntime rt) body, {
+  required CommandIo io,
   bool serve = false,
   String? command,
   Future<ServerUpdateRecovery> Function(EngineLogSink log) recoverSelfUpdate =
       _recoverRunningBundle,
 }) async {
   if (!await configFile.exists()) {
-    stderr.writeln(
+    return io.fail(
+      kExitNoInput,
       tr(
         '找不到配置文件 ${configFile.path}；先跑 fushi_server init',
         'Config file not found: ${configFile.path}; run fushi_server init first',
       ),
     );
-    return 66;
   }
   ServerConfig config;
   try {
     config = await ServerConfig.load(configFile);
   } on FormatException catch (e) {
-    stderr.writeln(
+    return io.fail(
+      kExitDataError,
       tr(
         '配置文件解析失败: ${e.message}',
         'Failed to parse the config file: ${e.message}',
       ),
     );
-    return 65;
   }
   // 先拿数据目录锁再碰任何东西（配置回写、迁移、偏好补写都是写）：两个进程同开
   // 一份库没有任何协调，迁移撞上 serve 的写事务就是损坏 / SQLITE_BUSY。
@@ -133,7 +142,8 @@ Future<int> withServerRuntime(
       command: command,
     );
   } on ServerDataLockedException catch (e) {
-    stderr.writeln(
+    return io.fail(
+      kExitConflict,
       serve
           ? tr(
               'serve 拒绝启动：${e.describe()}',
@@ -141,7 +151,6 @@ Future<int> withServerRuntime(
             )
           : e.describe(),
     );
-    return kExitConflict;
   }
   ServerLog? log;
   try {
@@ -191,13 +200,13 @@ Future<int> withServerRuntime(
 Future<ServerUpdateRecovery> _recoverRunningBundle(EngineLogSink log) =>
     recoverServerSelfUpdate(log: log);
 
-Future<int> _withLockedRuntime(
+Future<ExitCode> _withLockedRuntime(
   File configFile,
   ServerConfig config,
   ServerDataLock dataLock,
   ServerPaths paths,
   ServerLog log,
-  Future<int> Function(ServerRuntime rt) body,
+  Future<ExitCode> Function(ServerRuntime rt) body,
 ) async {
   if (config.adminToken == null) {
     config = config.copyWith(adminToken: FushiSyncServer.generateToken());
@@ -224,13 +233,13 @@ Future<int> _withLockedRuntime(
   }
 }
 
-Future<int> _withInstalledRuntime(
+Future<ExitCode> _withInstalledRuntime(
   File configFile,
   ServerConfig config,
   ServerDataLock dataLock,
   ServerPaths paths,
   ServerLog log,
-  Future<int> Function(ServerRuntime rt) body,
+  Future<ExitCode> Function(ServerRuntime rt) body,
 ) async {
   // 与 app 侧 `AppModel.initialise()` 对偶：`createAppHttpClient()` 的 auto 模式
   // 要读这份缓存，不 prime 的话服务端只认 HTTP(S)_PROXY 环境变量，系统代理设置
@@ -242,12 +251,16 @@ Future<int> _withInstalledRuntime(
   if (ffmpegProblem != null) log.info(ffmpegProblem);
   // 第 3 批 D2：库里的路径列存逻辑路径，运行期经引擎根注册表解析（与 v183 迁移同一张根表）。
   rootRegistry.registerRoots(serverStorageRoots(paths));
-  final FushiDatabase db = FushiDatabase(
+  final FushiDatabase db = FushiDatabase.open(
     paths.support.path,
+    access: _serverAccess,
     hostContext: serverDatabaseHostContext(paths),
   );
   // v183 宿主文件步骤：开库（升级）之后、任何服务读写文件之前（设计 §2.5）。
   await runServerHostSteps(db, paths);
+  // 上一个进程硬退出留下的 `running` 刮削 run 收成中断，先于本进程任何刮削批次
+  // （与 app 主进程 initialise 对偶；F8：不再挂在开库的 beforeOpen 里）。
+  await db.interruptStaleVideoSourceScrapeRuns();
   // `fushi-src://<来源>/<rel>` 按来源表解析，跟着来源表变化（第 3 批 D2）。
   final DatabaseRootsBinding sourceRoots = await bindDatabaseDefinedRoots(db);
   final ServerPrefs prefs = await ServerPrefs.open(db);

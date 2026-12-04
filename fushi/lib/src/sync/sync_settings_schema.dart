@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:clipboard/clipboard.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:fushi/src/models/app_model.dart';
@@ -34,7 +35,7 @@ import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
 import 'package:fushi/src/storage/macos_data_root_access.dart';
-import 'package:fushi/src/sync/backup_merge_engine.dart'
+import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart'
     show BackupMergePreview;
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_engine/srs/srs_backup_merge.dart'

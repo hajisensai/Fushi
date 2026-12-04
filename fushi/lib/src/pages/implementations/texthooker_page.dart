@@ -624,11 +624,15 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     );
   }
 
-  /// 分词结果缓存：行文本按 id 不可变，缓存 textToWords 避免每次 rebuild 重复分词
-  /// （每来一行整页 setState）。行对象随音频/制卡/收藏态 copyWith 换新但 id/text 不变，
-  /// 按 id 缓存恒安全。上限略高于行 buffer 上限，越界淘汰最旧插入项。
-  final TexthookerWordCache _wordCache = TexthookerWordCache(
-    tokenize: JapaneseLanguage.instance.textToWords,
+  /// 分词结果缓存（按行 id + 文本）：分词在词典引擎 isolate 里，新来的一行先显示
+  /// 未分词文本，分词到了重建一次补上；之后每次 rebuild 都是同一份（每来一行整页
+  /// setState，不重复分词、不再闪）。上限略高于行 buffer 上限，越界淘汰最旧插入项。
+  /// 分词失败时缓存记下错误（[TexthookerWordCache.failure]），列表上方显示错误条与
+  /// 「重试」。
+  late final TexthookerWordCache _wordCache = TexthookerWordCache(
+    onChanged: () {
+      if (mounted) setState(() {});
+    },
   );
 
   /// 缓存的 [AppModel] 引用（`appProvider` 为单例，实例不变）。在 [initState] 一次性
@@ -852,6 +856,10 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
 
   @override
   ModuleId? get lookupHostModule => ModuleId.games;
+
+  /// 台词页查词不按住任何播放（游戏语音由游戏自己出声），没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
 
   /// 「高级制卡」对话框打开时为当前台词冻结的那一帧（对话框里预览 / 打码的就是它）。
   /// 确认制卡且打了码时作为出卡源图交给协调器——预览与出卡同源。下一次开对话框时
@@ -2889,6 +2897,22 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
             ),
           ),
           const FushiDividerControl(height: 1),
+          if (_wordCache.failure case final Object failure)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+              child: FushiInlineNotice(
+                key: const ValueKey<String>('texthooker-tokenize-failed'),
+                severity: FushiNoticeSeverity.error,
+                message: t.texthooker_tokenize_failed(error: '$failure'),
+                actions: <Widget>[
+                  FushiTextButton(
+                    key: const ValueKey<String>('texthooker-tokenize-retry'),
+                    onPressed: _wordCache.retry,
+                    child: Text(t.retry),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             child: lines.isEmpty
                 ? _buildLinesEmptyState(context, readiness, textThreads)
@@ -3307,7 +3331,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
       displayText: visible.text,
       sourceOffset: visible.sourceOffset,
       presentation: presentation,
-      // 分词结果按行 id 缓存，避免每次 rebuild 重复 textToWords。异常长/批量文本
+      // 分词结果按行 id + 文本缓存（没分好时是未分词的一整段）。异常长/批量文本
       // 不进入分词与逐字 widget 路径（BUG-1597）。
       words: presentation == TexthookerLinePresentation.interactive
           ? _wordCache.wordsFor(line.id, visible.text)
@@ -5380,9 +5404,9 @@ class _StatusPill extends StatelessWidget {
   }
 }
 
-/// 一行文本：日语分词成可点 span（引擎未初始化时按字符降级，widget 测试不崩）。
-/// [words] 由页级 [TexthookerWordCache] 按行 id + 文本预分词后注入（本 widget 不再自行
-/// textToWords），避免每来一行整页 rebuild 时重复分词。
+/// 一行文本：日语分词成可点 span。
+/// [words] 由页级 [TexthookerWordCache] 按行 id + 文本分词后注入（分好之前 / 分词失败时
+/// 是未分词的一整段），本 widget 不自行分词，避免每来一行整页 rebuild 时重复分词。
 class _TexthookerLine extends ConsumerWidget {
   const _TexthookerLine({
     required this.line,
@@ -5862,8 +5886,8 @@ class _LineAudioChip extends StatelessWidget {
 
 /// 给分词结果补上每个词首字在整行里的 UTF-16 偏移。
 ///
-/// 依赖一条既有不变式：[JapaneseLanguage.textToWords] 是**切分**不是改写，
-/// 各片段按序拼回即原文（引擎未就绪时的逐字回退同样满足）。所以偏移就是前缀长度和，
+/// 依赖一条既有不变式：[TokenizationService.words] 是**切分**不是改写，
+/// 各片段按序拼回即原文（还没分好时的整行一段同样满足）。所以偏移就是前缀长度和，
 /// 不需要在原文里搜索——搜索会在重复词上给出错误位置。
 List<List<(int, String)>> _indexedWordRows(List<String> words) {
   final List<List<(int, String)>> rows = <List<(int, String)>>[

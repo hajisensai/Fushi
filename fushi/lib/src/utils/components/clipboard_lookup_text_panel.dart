@@ -56,7 +56,7 @@ class SourceLookupHighlight {
 /// 三个坐标系必须对齐，少一个都会画歪：
 ///   1. [tappedGraphemeIndex] 是**本条渲染的字素簇**下标（用户点的那个字）；
 ///   2. [matchedUnits]（`lookupHighlightCharCount` / `bestLength`）是 **UTF-16 code
-///      unit** 数，且以 `normalizeSearchTerm` **剥掉句首标点之后**的串为坐标系；
+///      unit** 数，且以 `normalizeLookupTerm` **剥掉句首标点之后**的串为坐标系；
 ///   3. [leadingStripUnits]（`AppModel.lookupLeadingStripUnits`）就是那段被剥掉的
 ///      句首长度——不右移它，高亮会左吞进句首括号、右缺词尾（BUG-773 同一个坑）。
 ///

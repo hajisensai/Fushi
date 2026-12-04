@@ -77,12 +77,13 @@ class EpubSpreadAnalyzer {
 
   static String? _resolveImagePath(EpubBook book, int index) {
     final String? imgSrc = book.chapterImageSrc(index);
-    if (imgSrc == null || book.rootDirectory == null) return null;
-    final String chapterHref = book.chapters[index].href;
-    final String chapterDir = p.dirname(chapterHref);
-    final String resolved = p.normalize(p.join(chapterDir, imgSrc));
-    final String absPath = p.join(book.rootDirectory!, resolved);
-    return File(absPath).existsSync() ? absPath : null;
+    if (imgSrc == null) return null;
+    final String chapterDir = p.dirname(book.chapters[index].href);
+    // 书里的 src 是不可信数据：与资源服务同一个越界解析器，`../` 逃出解压根的不读。
+    final File? file = book.extractRoot
+        ?.resolve(p.join(chapterDir, imgSrc))
+        ?.file;
+    return file != null && file.existsSync() ? file.path : null;
   }
 }
 

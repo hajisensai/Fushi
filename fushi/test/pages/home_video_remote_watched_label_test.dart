@@ -25,6 +25,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
 import '../helpers/video_progress_fields.dart';
@@ -69,7 +70,6 @@ void main() {
   late FakeAnkiRepository ankiRepository;
   late AppModel appModel;
   late Directory storeDir;
-  late HomeTab previousTab;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
@@ -84,12 +84,10 @@ void main() {
       ..wireDatabaseForTesting(db)
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: storeDir);
     // 本页「在前台」= 路由在栈顶且视频 tab 是当前 tab。
-    previousTab = homeShellTabNotifier.value;
-    homeShellTabNotifier.value = HomeTab.video;
+    showShellTabForTest(HomeTab.video);
   });
 
   tearDown(() async {
-    homeShellTabNotifier.value = previousTab;
     await db.close();
     if (storeDir.existsSync()) storeDir.deleteSync(recursive: true);
   });

@@ -88,7 +88,12 @@ void main() {
 
   test('列表在网页档 / 内置网页播放器 / 内核播放分流之前建', () {
     final int load = src.indexOf('await _loadStreamBookEpisodes();');
-    final int split = src.indexOf('shouldOpenInWebVideoPlayer(');
+    // 第 3 批起 videoPath 是 StoredPath，分流判据吃的是它在本机的路径文本。
+    final int split = src.indexOf(
+      RegExp(
+        r'shouldOpenInWebVideoPlayer\(\s*rootRegistry\.localPathOrEmpty\(row\.videoPath\),?\s*\)',
+      ),
+    );
     expect(load, greaterThan(-1));
     expect(split, greaterThan(load));
   });

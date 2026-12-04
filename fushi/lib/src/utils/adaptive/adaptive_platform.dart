@@ -183,12 +183,6 @@ bool isGlassDesignTheme(ThemeData theme) {
 /// 已排除墨水屏），M3E 不显示。
 bool glassQualitySettingVisible(BuildContext context) => isGlassDesign(context);
 
-/// eink 下把动画时长归零（墨水屏连续重绘=残影），否则原样返回。
-/// 共享组件与页面级 Animated* 统一走这里，别再手写三元。
-Duration einkSafeDuration(BuildContext context, Duration duration) {
-  return isEinkTheme(context) ? Duration.zero : duration;
-}
-
 /// eink 下把不定态进度（`value == null`）钉成 0：不定态是一条永不停歇的往复
 /// 动画，墨水屏上等于整条进度带持续局部刷新（残影 + 闪烁）；旁边的文案已经在
 /// 说「正在下载 / 同步中」，静止的空轨道足够表达。非 eink 原样返回。

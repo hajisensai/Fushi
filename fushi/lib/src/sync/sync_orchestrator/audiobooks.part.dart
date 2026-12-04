@@ -53,7 +53,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
     await _syncPositionsLive(
       report,
       sync: sync,
-      // 与 [InterconnectPlaybackPositionSync.localPosition] 同口径，读上面已取来
+      // 与 [InterconnectPlaybackPositionSync.localValue] 同口径，读上面已取来
       // 的进度快照，零查询。
       localFromSnapshot: (String identity) =>
           localPositions[identity] ?? (positionMs: 0, updatedAtMs: 0),
@@ -93,12 +93,16 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
         final AudiobookDelay local = await state.delay(identity);
         final int localDelay = local.delayMs;
         final int localAt = local.updatedAtMs;
-        if (localAt > info.delayUpdatedAtMs) {
+        // 推 / 拉判定与落地原语同一判据（[syncStampNewer]：两侧毒戳按 0，BUG-3367 /
+        // BUG-5716）：本机存着毒戳时不再每轮推它，远端是毒戳时不再每轮白进拉取分支；
+        // 推上去的戳截到未来余量内。
+        final int now = DateTime.now().millisecondsSinceEpoch;
+        if (syncStampNewer(localAt, info.delayUpdatedAtMs, nowMs: now)) {
           try {
             await backend.putRemoteAudiobookDelay(
               identity,
               localDelay,
-              localAt,
+              capFutureSyncStamp(localAt, nowMs: now),
             );
           } catch (e) {
             _rethrowIfAbortsRound(e);
@@ -106,7 +110,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
               '[SyncOrchestrator] audiobook delay push "$identity" failed: $e',
             );
           }
-        } else if (info.delayUpdatedAtMs > localAt) {
+        } else if (syncStampNewer(info.delayUpdatedAtMs, localAt, nowMs: now)) {
           // 比较与写入同一事务（BUG-5610）：本轮清单是拉取前的快照，期间本机调轴
           // 写下的更新值不能被它盖掉；值与戳同一行一次写下。
           await state.applyDelayIfNewer(
@@ -135,7 +139,8 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
   /// （书架远端书卡 / 同步对比对话框）补音频。拉取时用本地 EPUB 的 bookKey 作
   /// `bookKeyOverride`，保证写入行与本地 EPUB 字节相等可配对（徽章亮）。
   ///
-  /// 仅当 client syncAudioBookFiles 开且 isInterconnect 时由 [run] 调用。
+  /// 由 [SyncStageId.audiobookFilesLive] 阶段调用：只有互联通道的计划里有它，且受
+  /// [SyncToggle.audiobookFiles] 开关放行（见种类登记表）。
   /// 进度走 [SyncPhase.audiobooks]，临时文件 finally 清理，逐项错误进 report.errors 不中断。
   Future<void> _syncAudiobooksLive(
     SyncRunReport report,

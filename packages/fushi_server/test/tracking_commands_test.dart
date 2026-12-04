@@ -6,16 +6,16 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:args/args.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/tracking/bangumi_api_client.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
-import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/tracking_commands.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import 'command_harness.dart';
 
 class _FakeBangumi implements BangumiTrackingApi {
   _FakeBangumi(this.token, this.calls);
@@ -68,17 +68,15 @@ void main() {
     Map<String, String> env = const <String, String>{},
   }) {
     final TrackingModule module = TrackingModule(
-      out: out,
-      err: err,
       env: env,
       apiFactory: (String token) => _FakeBangumi(token, calls),
     );
-    final ArgParser parser = ArgParser();
-    module.register(parser);
-    return module.run(
-      'tracking',
-      parser.parse(<String>['tracking', ...args]).command!,
-      CliContext(configFile: configFile, verbose: false),
+    return runCliModule(
+      module,
+      <String>['tracking', ...args],
+      configFile: configFile,
+      out: out,
+      err: err,
     );
   }
 
@@ -98,9 +96,7 @@ void main() {
       'pending': 0,
       'unauthorized': false,
     });
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
-      paths.support.path,
-    );
+    final FushiDatabase db = FushiDatabase(paths.support.path);
     expect(
       PrefCodec.decodeUntyped((await db.getPref(kBangumiAccessTokenPref))!),
       'good',
@@ -128,9 +124,7 @@ void main() {
       ),
       69,
     );
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
-      paths.support.path,
-    );
+    final FushiDatabase db = FushiDatabase(paths.support.path);
     expect(await db.getPref(kBangumiAccessTokenPref), isNull);
     await db.close();
   });

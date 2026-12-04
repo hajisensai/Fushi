@@ -37,11 +37,28 @@ class VideoOrganizationRequest {
   final String sourceRoot;
   final VideoDownloadPathMapping pathMapping;
 
-  /// 用旧的 `_` 替身（[videoLibraryPathSegment]）而不是全角替身命名。只给「旧规则
+  /// 用旧的 `_` 替身（[videoLibrarySafeSegment] 的 legacy 规则）而不是全角替身命名。只给「旧规则
   /// 已经落过盘 / 落过整理意图」的任务用，判据见
   /// [videoOrganizationKeepsLegacyNames]。
   final bool legacyUnderscoreNames;
 }
+
+/// 整理目标的作品目录名（`标题 (年份)`），与 [VideoDownloadOrganizer.plan] 同一
+/// 口径；标题安全化后为空抛 [FormatException]。
+///
+/// 非法字符替身默认是全角（`Re:` → `Re：`，[videoLibrarySafeSegment]），与视频库
+/// 「整理文件名」同一套——下载落盘的名字和库里刮削后的名字读起来一致。
+/// [legacy] = 旧规则（逐个换成 `_`），只为旧任务的崩溃重放与已有作品目录保留。
+///
+/// 名字本身由 [videoWorkDirectoryName]（video_library_naming.dart）算，这里只把
+/// 「空名」翻译成整理器的失败口径。
+String videoOrganizationDisplayRoot(
+  String title,
+  int? year, {
+  bool legacy = false,
+}) =>
+    videoWorkDirectoryName(title, year, legacy: legacy) ??
+    (throw const FormatException('empty media title'));
 
 /// 这条任务的整理要不要沿用旧的 `_` 替身（纯函数，IO 由调用方做）。
 ///
@@ -67,8 +84,8 @@ bool videoOrganizationKeepsLegacyNames({
   final String legacyRoot;
   final String currentRoot;
   try {
-    legacyRoot = videoLibraryWorkDirectoryName(title, year, legacy: true);
-    currentRoot = videoLibraryWorkDirectoryName(title, year);
+    legacyRoot = videoOrganizationDisplayRoot(title, year, legacy: true);
+    currentRoot = videoOrganizationDisplayRoot(title, year);
   } on FormatException {
     return false;
   }
@@ -207,7 +224,7 @@ class VideoDownloadOrganizer {
     if (files.isEmpty) {
       throw const FormatException('torrent has no files');
     }
-    final String displayRoot = videoLibraryWorkDirectoryName(
+    final String displayRoot = videoOrganizationDisplayRoot(
       request.title,
       request.year,
       legacy: request.legacyUnderscoreNames,
@@ -452,7 +469,7 @@ class VideoDownloadOrganizer {
   }
 
   /// 原盘整盘平移（BUG-4245）：盘根落到 `<作品目录>/<盘根相对路径（剥共享发布根）>`，
-  /// 盘根以上的目录段过 [videoLibraryPathSegment]（与 Extras 镜像同口径），盘根以下（`BDMV/…`
+  /// 盘根以上的目录段过 [_safeSegment]（与 Extras 镜像同口径），盘根以下（`BDMV/…`
   /// `VIDEO_TS/…`）一字不改——盘内文件按相对位置互相引用，改一个名字整张盘就坏了。
   /// 镜像是单个文件，按 Extras 同样的规则安全化文件名、扩展名转小写。
   ///
@@ -495,15 +512,15 @@ class VideoDownloadOrganizer {
             0,
             rootSegments.length - 1,
           ))
-            videoLibraryPathSegment(segment, legacy: legacy),
-          '${videoLibraryPathSegment(p.basenameWithoutExtension(last), legacy: legacy)}'
+            _safeSegment(segment, legacy: legacy),
+          '${_safeSegment(p.basenameWithoutExtension(last), legacy: legacy)}'
               '${p.extension(last).toLowerCase()}',
         ];
       } else {
         targetRoot = <String>[
           displayRoot,
           for (final String segment in rootSegments)
-            videoLibraryPathSegment(segment, legacy: legacy),
+            _safeSegment(segment, legacy: legacy),
         ];
       }
       final VideoOrganizationDiscPlan disc = discs[root] ??=
@@ -634,13 +651,12 @@ class VideoDownloadOrganizer {
         final int season,
         final int episode,
       )) {
-        // 认出集号时季号一定已定（上面同一分支里赋值）。
+        // 认出集号时季号一定已定（见上方取证），两者一起解构，不靠 `!`。
         recognizedEpisodes += 1;
         relative = _portableJoin(<String>[
           displayRoot,
-          videoLibrarySeasonDirectoryName(season),
-          '${videoLibraryEpisodeFileStem(displayRoot, season, episode)}'
-              '$extension',
+          videoSeasonDirectoryName(season),
+          '${videoEpisodeFileStem(displayRoot, season, episode)}$extension',
         ]);
       } else if (identical(file, mainMovie)) {
         relative = _portableJoin(<String>[
@@ -973,6 +989,14 @@ class VideoDownloadOrganizer {
     '.wmv',
   }.contains(p.extension(value).toLowerCase());
 
+  /// 一个目标路径段的安全化（规则在 [videoLibrarySafeSegment]，与视频库
+  /// 「整理文件名」同一套）；[legacy] = 旧规则（`_` 替身），只为旧任务保留。
+  static String _safeSegment(String value, {required bool legacy}) {
+    final String safe = videoLibrarySafeSegment(value, legacy: legacy);
+    if (safe.isEmpty) throw const FormatException('empty media title');
+    return safe;
+  }
+
   static String _portableJoin(List<String> segments) => segments.join('/');
 
   static String _normalizeRelative(String value) =>
@@ -1136,7 +1160,7 @@ class VideoDownloadOrganizer {
       value.toLowerCase().replaceAll(_segmentNoise, '');
 
   /// Extras 目标段：镜像种子内目录结构（剥共享根），路径天然唯一，不同子目录
-  /// 里的同名特典不会互相顶掉。每段过 [videoLibraryPathSegment]，末段扩展名统一小写。
+  /// 里的同名特典不会互相顶掉。每段过 [_safeSegment]，末段扩展名统一小写。
   static List<String> _extraSegments(
     String name, {
     required bool legacy,
@@ -1147,13 +1171,13 @@ class VideoDownloadOrganizer {
         ? segments.sublist(1)
         : segments;
     final String extension = p.extension(inner.last).toLowerCase();
-    final String stem = videoLibraryPathSegment(
+    final String stem = _safeSegment(
       p.basenameWithoutExtension(inner.last),
       legacy: legacy,
     );
     return <String>[
       for (final String segment in inner.sublist(0, inner.length - 1))
-        videoLibraryPathSegment(segment, legacy: legacy),
+        _safeSegment(segment, legacy: legacy),
       '$stem$extension',
     ];
   }
@@ -1706,7 +1730,7 @@ String? _companionTargetName({
     middle = tag.isEmpty ? '' : '.$tag';
   }
   try {
-    final String stem = videoLibraryPathSegment(
+    final String stem = VideoDownloadOrganizer._safeSegment(
       '$targetStem$middle',
       legacy: legacy,
     );

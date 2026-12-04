@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo, RemoteVideoStreamUrls;
 import 'package:fushi/src/sync/cloud_video_stream_relay.dart';
@@ -78,9 +78,11 @@ class CloudRemoteVideoClient implements RemoteVideoSource {
       kSyncVideosManifestName,
     );
     if (asset == null) return const <RemoteVideoManifestEntry>[];
-    final Object? json = await backend.getJsonAsset(asset.id);
-    if (json == null) return const <RemoteVideoManifestEntry>[];
-    return RemoteVideoManifest.fromJson(json).videos;
+    return await backend.readJsonAsset(
+          asset.id,
+          (Object? json) => RemoteVideoManifest.fromJson(json).videos,
+        ) ??
+        const <RemoteVideoManifestEntry>[];
   }
 
   /// [RemoteVideoSource] 视图：把云清单条目适配成库页主网格消费的 [RemoteVideoInfo]。

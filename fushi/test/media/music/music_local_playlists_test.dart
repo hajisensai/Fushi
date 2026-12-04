@@ -428,6 +428,17 @@ void main() {
           ),
         ),
       ];
+      // 扫描收尾按来源对齐成员表（`SourceEntryStore.syncMembers` 推进来源行的
+      // `last_scan_id`）：与生产一样，扫描只发生在已登记的来源上。
+      await db.insertMediaSource(
+        MediaSourcesCompanion.insert(
+          id: const Value<int>(1),
+          label: 'Music',
+          mediaKind: 'music',
+          rootPath: '/m',
+          createdAt: 1,
+        ),
+      );
       final MusicScanSummary s1 = await MusicLibraryScanner(
         db,
         scanner: _scripted(records),

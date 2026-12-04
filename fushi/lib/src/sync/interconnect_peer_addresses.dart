@@ -828,7 +828,7 @@ String interconnectPersistedUrl(String url) {
 ///
 /// 这里不兜底：「这条候选换不出转发口」由解析器自己折成 null（见
 /// `bindInterconnectP2pClient`），从它里面抛出来的只剩原生库 fushi_p2p 加载不了
-/// （`FushiP2pUnavailableError`）。那是部署缺陷，原样抛给发起这次选路的操作，走它自己的
+/// （`NativeLibraryUnavailableError`）。那是部署缺陷，原样抛给发起这次选路的操作，走它自己的
 /// 报错——不能当成「没有 p2p 候选」悄悄丢掉。
 Future<FushiClientUrl?> _resolveTransport(FushiClientUrl candidate) async {
   if (!_isP2pUrl(candidate.url)) return candidate;

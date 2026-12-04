@@ -52,7 +52,7 @@ void main() {
     DateTime? completedAt,
     String? subtitleSource,
   }) async {
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: Value<String>(uid),
         title: Value<String>(p.basenameWithoutExtension(path)),
@@ -429,7 +429,7 @@ void main() {
 
     await video('v/1', a1);
     await video('v/2', a2);
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value<String>('v/3'),
         title: const Value<String>('drama3'),

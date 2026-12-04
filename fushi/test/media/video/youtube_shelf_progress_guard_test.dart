@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../../helpers/source_guard.dart' show compactCode;
+import '../../helpers/source_guard.dart' show compactCode, methodBody;
 
 /// 书架流媒体书（YouTube/直链，TODO-1157）进度写穿源码守卫。
 ///
@@ -24,21 +24,10 @@ void main() {
     'lib/src/pages/implementations/video_fushi_page.dart',
   ).readAsStringSync().replaceAll(String.fromCharCode(13), '');
 
-  // [_recordAndReportRemoteProgress] 函数体切片（到下一个方法 doc 注释为止的窄窗口，避免同形
-  // token 在别处抢匹配）。
-  String persistRemoteSlice() {
-    final int start = pageSrc.indexOf(
-      'Future<void> _recordAndReportRemoteProgress(',
-    );
-    expect(
-      start,
-      greaterThan(0),
-      reason: '_recordAndReportRemoteProgress 必须存在',
-    );
-    final int end = pageSrc.indexOf('Future<void> _loadSingle', start);
-    expect(end, greaterThan(start));
-    return pageSrc.substring(start, end);
-  }
+  // [_recordAndReportRemoteProgress] 函数体：按花括号配对取（H2 起参数是那一程的
+  // EpisodeIdentity，签名尾巴不再是固定文本，只锚方法名）。
+  String persistRemoteSlice() =>
+      methodBody(pageSrc, 'Future<void> _recordAndReportRemoteProgress(');
 
   test('① 书架流媒体书的断点与书架读同一条进度：_recordAndReportRemoteProgress 经唯一写入口记 '
       '(keyUid, 集号)', () {

@@ -1,9 +1,9 @@
 import 'dart:convert';
-import 'package:fushi_engine/sync/host_identity.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_lan_relocation.dart';
 import 'package:fushi/src/sync/interconnect_p2p_app.dart';
@@ -205,21 +205,22 @@ void main() {
 
     void installBrokenLibrary() {
       setInterconnectP2pResolver(
-        (FushiClientUrl c) async => throw FushiP2pUnavailableError(
+        (FushiClientUrl c) async => throw NativeLibraryUnavailableError(
+          'fushi_p2p',
           'cannot load fushi_p2p',
-          const <String>['fushi_p2p.dll: not found'],
+          attempts: const <String>['fushi_p2p.dll: not found'],
         ),
       );
     }
 
-    test('直连全死、要建隧道时：抛 FushiP2pUnavailableError', () async {
+    test('直连全死、要建隧道时：抛 NativeLibraryUnavailableError', () async {
       installBrokenLibrary();
       await expectLater(
         rankInterconnectCandidates(<FushiClientUrl>[
           url('http://lan:1', host: 'H'),
           url(p2pUrl, host: 'H', learned: true),
         ], probe: (FushiClientUrl c, String? hostId) async => false),
-        throwsA(isA<FushiP2pUnavailableError>()),
+        throwsA(isA<NativeLibraryUnavailableError>()),
       );
     });
 
@@ -229,7 +230,7 @@ void main() {
         rankInterconnectCandidates(<FushiClientUrl>[
           url(p2pUrl, host: 'H', learned: true),
         ], probe: (FushiClientUrl c, String? hostId) async => true),
-        throwsA(isA<FushiP2pUnavailableError>()),
+        throwsA(isA<NativeLibraryUnavailableError>()),
       );
     });
   });
@@ -982,7 +983,7 @@ void main() {
         ],
       );
       await server.start();
-      db = FushiDatabase.forTestingDirectory(dir.path);
+      db = FushiDatabase(dir.path);
       repo = SyncRepository(db);
       InterconnectAddressLearner.resetForTest();
     }

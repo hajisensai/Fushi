@@ -40,7 +40,7 @@ void main() {
     File(p.join(books, 'B1', 'text', 'ch0.html'))
       ..createSync(recursive: true)
       ..writeAsStringSync('<html>hi</html>');
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(dbDir);
+    final FushiDatabase src = FushiDatabase(dbDir);
     await src.insertEpubBook(
       EpubBooksCompanion.insert(
         bookKey: 'B1',
@@ -103,7 +103,7 @@ void main() {
       importSettings: true,
       categories: cats,
     );
-    return FushiDatabase.forTestingDirectory(curDbDir);
+    return FushiDatabase(curDbDir);
   }
 
   test('untick books → no book rows or content on overwrite', () async {

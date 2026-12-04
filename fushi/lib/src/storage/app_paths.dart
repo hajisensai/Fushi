@@ -8,7 +8,9 @@ import 'package:fushi_core/fushi_core.dart'
         scratchRootDirectory,
         scratchSessionDirectory,
         systemTempRootDirectory,
-        runIsolateWithRoots;
+        runIsolateWithRoots,
+        ContractError,
+        InvariantError;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1799,7 +1801,9 @@ class AppPaths {
   /// 需要「这个目录里的东西全是我们的」时（存储页统计 / 清理）用它。
   static Future<Directory> appCacheRootDirectory() => _resolveAppCacheRoot();
 
-  /// [root] 的绝对路径。
+  /// [root] 的绝对路径。本进程没有的根（`hostData`；没判出落选书库根时的
+  /// `androidAltDocuments`；由库定义、只经 `rootRegistry` 解析的 `downloads`）是调用方违约，
+  /// 抛 [ContractError] / [InvariantError]。
   static Future<Directory> rootDirectory(StorageRootId root) => switch (root) {
     StorageRootId.documents => _resolveDocumentsRoot(),
     StorageRootId.support => _resolveSupportRoot(),
@@ -1809,18 +1813,18 @@ class AppPaths {
     StorageRootId.scratch => Future<Directory>.value(scratchRootDirectory()),
     StorageRootId.appCache => _resolveAppCacheRoot(),
     StorageRootId.userExports => userExportsBaseDirectory(),
-    StorageRootId.hostData => throw StateError(
+    StorageRootId.hostData => throw InvariantError(
       'the app has no ${root.name} root (headless server only)',
     ),
     StorageRootId.androidAltDocuments => Future<Directory>.value(
       androidStrayLibraryRoot ??
-          (throw StateError(
+          (throw ContractError(
             'no ${root.name} root: this process has no stray Android library '
             'root',
           )),
     ),
     // 由库里的下载根偏好定义（fushi_core `buildStoredPathMapper`），只经根注册表解析。
-    StorageRootId.downloads => throw StateError(
+    StorageRootId.downloads => throw ContractError(
       'the ${root.name} root is defined by the database; resolve it through '
       'rootRegistry',
     ),

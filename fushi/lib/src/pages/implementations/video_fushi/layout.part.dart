@@ -319,14 +319,16 @@ extension _VideoLayout on _VideoFushiPageState {
         if (event is! KeyDownEvent) return KeyEventResult.ignored;
         final PhysicalKeyboardKey? imeFallbackPhysicalKey =
             focusedEditableText() == null ? event.physicalKey : null;
-        final ShortcutAction? action = appModel.shortcutRegistry
-            .resolveKeyboard(
-              event.logicalKey,
-              modifiers: activeModifierKeys(),
-              scope: ShortcutScope.universal,
-              physicalKey: imeFallbackPhysicalKey,
-            );
-        if (action != ShortcutAction.globalBack) return KeyEventResult.ignored;
+        if (!appModel.shortcutRegistry.triggers(
+          ShortcutAction.globalBack,
+          KeyboardShortcutInput(
+            event.logicalKey,
+            modifiers: activeModifierKeys(),
+            physicalKey: imeFallbackPhysicalKey,
+          ),
+        )) {
+          return KeyEventResult.ignored;
+        }
         return _dismissTopForegroundLayer()
             ? KeyEventResult.handled
             : KeyEventResult.ignored;
@@ -491,7 +493,7 @@ extension _VideoLayout on _VideoFushiPageState {
                 child: ContextMenuTrigger(
                   // 右键菜单改由绑定表决定唤出键（默认仍是右键）；右键被别的动作占用时自动让位。
                   onInvoke: (Offset position) => _handleSecondaryTap(position),
-                  ladder: _VideoFushiPageState.kVideoMouseLadder,
+                  surface: ShortcutSurface.video,
                   // 3sDHeyPQ-I：长按临时倍速的会话绑到发起它的指针上，抬起 / 取消 /
                   // 识别器重置 / 卸载都恰好收尾一次（识别器在长按被接受后遇到取消
                   // 不回调任何东西，只接 onLongPressEnd 会让徽章与倍速卡住）。
@@ -652,7 +654,8 @@ extension _VideoLayout on _VideoFushiPageState {
                               enabled: appModel.prefsRepo.videoDanmakuEnabled,
                               maxActive:
                                   appModel.prefsRepo.videoDanmakuMaxActive,
-                              positionMs: () => controller.subtitleClockMs ?? 0,
+                              positionMs: () =>
+                                  controller.subtitleClockMs?.sinkMs ?? 0,
                               // 播放器时钟 ~200ms 才更新，overlay 内按帧插值需知道是否在播放
                               // 与当前速率，才能平滑外推且暂停时冻结、倍速时同步。
                               isPlaying: () => controller.isPlaying,

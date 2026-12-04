@@ -50,6 +50,7 @@ void main() {
         localUpdatedAtMs: 10,
         remotePositionMs: 5000,
         remoteUpdatedAtMs: 20,
+        nowMs: 1700000000000,
       );
       expect(w.positionMs, 5000);
       expect(w.updatedAtMs, 20);
@@ -61,6 +62,7 @@ void main() {
         localUpdatedAtMs: 99,
         remotePositionMs: 1,
         remoteUpdatedAtMs: 1,
+        nowMs: 1700000000000,
       );
       expect(w.positionMs, 9000);
       expect(w.updatedAtMs, 99);
@@ -72,6 +74,7 @@ void main() {
         localUpdatedAtMs: 7,
         remotePositionMs: 800,
         remoteUpdatedAtMs: 7,
+        nowMs: 1700000000000,
       );
       expect(w.positionMs, 800);
       expect(w.updatedAtMs, 7);
@@ -83,6 +86,7 @@ void main() {
         localUpdatedAtMs: 0,
         remotePositionMs: 0,
         remoteUpdatedAtMs: 0,
+        nowMs: 1700000000000,
       );
       expect(w.positionMs, 300);
       expect(w.updatedAtMs, 0);

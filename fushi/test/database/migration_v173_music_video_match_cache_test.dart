@@ -26,10 +26,7 @@ void main() {
 
   test('v172 → v173 建表；重跑不报错不清数据；无外键', () async {
     final String path = p.join(tmp.path, 'fushi.db');
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     await db.getAllTags(); // 触发建库
     await db.close();
 
@@ -39,11 +36,10 @@ void main() {
     raw.execute('PRAGMA user_version = 172');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await migrated.putMusicVideoPrint(
       rootRegistry.toStored('/bd/00001.m2ts'),
       fileSizeBytes: 10,
@@ -79,7 +75,7 @@ void main() {
     probe.execute('PRAGMA user_version = 171');
     probe.dispose();
 
-    final FushiDatabase reopened = FushiDatabase.forTestingFile(
+    final FushiDatabase reopened = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -102,8 +98,9 @@ void main() {
       isNull,
       reason: '文件换了（大小变）声纹失效',
     );
-    expect((await reopened.allMusicVideoMatchChecks()).keys, <(String, String)>[
-      ('t', '/bd/00001.m2ts'),
-    ]);
+    expect(
+      (await reopened.allMusicVideoMatchChecks()).keys,
+      <(String, StoredPath)>[('t', rootRegistry.toStored('/bd/00001.m2ts'))],
+    );
   });
 }

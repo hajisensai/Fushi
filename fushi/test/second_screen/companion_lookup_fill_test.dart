@@ -13,6 +13,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
@@ -42,13 +43,11 @@ class _LookupAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
-  }) async => DictionarySearchResult(searchTerm: searchTerm);
+  }) async => DictionarySearchResult(searchTerm: query.rawTerm);
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>

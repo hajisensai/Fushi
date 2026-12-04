@@ -6,6 +6,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -22,6 +23,8 @@ import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
+import '../../../helpers/managed_file_reclaim.dart';
 
 /// 浏览阶段 2b：在线作品「加入媒体库 / 移出 / 下载后入库 / 从库重开」。
 void main() {
@@ -386,6 +389,13 @@ void main() {
   test('covers: one shared file per work (short name), fetched once, kept '
       'while any episode row references it and reclaimed with the last '
       'one', () async {
+    // 第 3 批 D3：删行只经库触发器释放账本引用，文件由唯一回收器删。登记 documents 根
+    // （路径列落成根内逻辑路径、能被账本分类），删完显式跑一轮回收再断言文件去留。
+    final ManagedFileKeeper keeper = installManagedFileReclaim(
+      database,
+      documents: p.join(root.path, 'documents'),
+      support: p.join(root.path, 'support'),
+    );
     runtime.cover = _jpeg();
     final AnimeSourceVideoClient twoEpisodes = await client(
       list: episodes.sublist(0, 2),
@@ -421,9 +431,11 @@ void main() {
 
     // 删一集：别的集还引用着，共用封面留着。
     await repository.deleteVideoBooksAndReclaimAssets(<String>[ids.first]);
+    await keeper.runPass();
     expect(await File(cover).exists(), isTrue);
     // 移出剩下的在线行：最后一个引用没了，文件随之回收。
     expect(await library.removeFromLibrary(c), 2);
+    await keeper.runPass();
     expect(await File(cover).exists(), isFalse);
   });
 

@@ -190,7 +190,7 @@ class LibraryFilterChip extends StatelessWidget
           ],
         );
         return AnimatedContainer(
-          duration: FushiMotion.short,
+          duration: fushiMotionDuration(context, FushiMotion.short),
           curve: FushiSpringCurve.effects,
           height: height,
           padding: EdgeInsetsDirectional.only(start: active ? 8 : 12, end: 8),

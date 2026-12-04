@@ -5,10 +5,10 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/common.dart' show CommonDatabase;
-import 'package:sqlite3/sqlite3.dart' as sqlite3;
+import 'support/real_schema_seed.dart';
 
-/// v77 一步建出的全部表（与 database.dart 里 `from < 77` 那一步逐项相同），按 FK 父子
-/// 关系倒序，便于删表造 v76 形状的库。
+/// v77 一步建出的全部表（与 database.dart 里 `from < 77` 那一步逐项相同）：从真实 v75 库
+/// 升上来后逐张在场。
 const List<String> _v77Tables = <String>[
   'video_sidecar_artifacts',
   'video_source_scrape_runs',
@@ -472,8 +472,11 @@ void main() {
     );
   });
 
+  // F8：开库层不再替业务表收尾（beforeOpen 只管 schema）。硬退出留下的 `running` run
+  // 由宿主进程在发起刮削之前调 interruptStaleVideoSourceScrapeRuns 收掉；开库本身（含主进程侧
+  // 临时开的库）一行都不动。
   test(
-    'opening the database interrupts a scrape left running by a hard exit',
+    'opening the database leaves runs alone; the host interrupts stale ones',
     () async {
       final Directory temp = await Directory.systemTemp.createTemp(
         'fushi-video-scrape-recovery-',
@@ -482,7 +485,7 @@ void main() {
       final String databasePath =
           '${temp.path}${Platform.pathSeparator}fushi.db';
 
-      final FushiDatabase first = FushiDatabase.forTestingFile(databasePath);
+      final FushiDatabase first = FushiDatabase.atFile(databasePath);
       final int sourceId = await _insertVideoSource(first);
       final int runId = await first.insertVideoSourceScrapeRun(
         VideoSourceScrapeRunsCompanion.insert(
@@ -493,114 +496,110 @@ void main() {
           updatedAt: 100,
         ),
       );
+      final int finishedId = await first.insertVideoSourceScrapeRun(
+        VideoSourceScrapeRunsCompanion.insert(
+          sourceId: Value<int?>(sourceId),
+          scope: 'source',
+          status: 'completed',
+          startedAt: 50,
+          updatedAt: 60,
+        ),
+      );
       await first.close();
 
-      final FushiDatabase secondary = FushiDatabase.forTestingFile(
-        databasePath,
-        isMainProcess: false,
-      );
-      expect(
-        (await secondary.getVideoSourceScrapeRun(runId))!.status,
-        'running',
-        reason: 'a popup/secondary process must not interrupt the main task',
-      );
-      await secondary.close();
-
-      final FushiDatabase reopened = FushiDatabase.forTestingFile(databasePath);
+      final FushiDatabase reopened = FushiDatabase.atFile(databasePath);
       addTearDown(reopened.close);
+      expect(
+        (await reopened.getVideoSourceScrapeRun(runId))!.status,
+        'running',
+        reason: 'opening the database must not touch business rows',
+      );
+
+      expect(await reopened.interruptStaleVideoSourceScrapeRuns(), 1);
       final VideoSourceScrapeRunRow recovered = (await reopened
           .getVideoSourceScrapeRun(runId))!;
-
       expect(recovered.status, 'interrupted');
       expect(recovered.phase, 'interrupted');
       expect(recovered.finishedAt, isNotNull);
       expect(recovered.updatedAt, recovered.finishedAt);
+      expect(
+        (await reopened.getVideoSourceScrapeRun(finishedId))!.status,
+        'completed',
+        reason: 'terminal runs stay untouched',
+      );
     },
   );
 
-  test(
-    'v76 -> v77 creates all metadata tables without touching old rows',
-    () async {
-      // v183 起迁移阶梯只接受真实旧库的形状（v183 段不写存在性守卫），所以夹具不再
-      // 手写几张局部表，而是建好全表后把 v77 的产物删掉、版本号写回 76（与
-      // migration_v103_manga_download_jobs_test 同一种造法）。
-      final Directory temp = await Directory.systemTemp.createTemp(
-        'fushi-video-metadata-v76-',
-      );
-      addTearDown(() => temp.delete(recursive: true));
-      final String databasePath =
-          '${temp.path}${Platform.pathSeparator}fushi.db';
-
-      final FushiDatabase seed = FushiDatabase.forTestingFile(databasePath);
-      await seed.customStatement(
-        'INSERT INTO media_sources (id, label, media_kind, root_path, '
-        "created_at) VALUES (4, 'Existing source', 'video', 'D:/Videos', 1)",
-      );
-      await seed.customStatement(
-        'INSERT INTO media_collections (id, name, created_at) '
-        "VALUES (9, 'Existing collection', 1)",
-      );
-      await seed.close();
-
-      final sqlite3.Database raw = sqlite3.sqlite3.open(databasePath);
-      raw.execute('PRAGMA foreign_keys = OFF');
-      for (final String table in _v77Tables) {
-        raw.execute('DROP TABLE "$table"');
-      }
-      raw.execute('PRAGMA user_version = 76');
-      raw.close();
-
-      final FushiDatabase db = FushiDatabase.forTestingFile(databasePath);
-      addTearDown(db.close);
-
-      final int version =
-          (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
-            'user_version',
+  test('v75 真实库升到当前版本：v77 的作品元数据表建出来、旧行不动', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(
+      NativeDatabase.memory(
+        setup: (CommonDatabase raw) {
+          raw.execute('PRAGMA foreign_keys = OFF');
+          // 真实 v75 形状（不手搭局部表）；v77 之前的台阶照常走一遍。
+          seedRealV75Schema(raw);
+          raw.execute(
+            "INSERT INTO media_sources "
+            "(id, label, media_kind, root_path, created_at) "
+            "VALUES (4, 'Existing source', 'video', 'D:/Videos', 1)",
           );
-      expect(version, db.schemaVersion);
-      expect(db.schemaVersion, greaterThanOrEqualTo(77));
-      for (final String table in _v77Tables) {
-        expect(
-          await db
-              .customSelect(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-                variables: <Variable<Object>>[Variable<String>(table)],
-              )
-              .get(),
-          hasLength(1),
-          reason: '$table is recreated by the v77 step',
+          raw.execute(
+            "INSERT INTO media_collections (id, name, created_at) "
+            "VALUES (9, 'Existing collection', 1)",
+          );
+          raw.execute('PRAGMA user_version = 75');
+          raw.execute('PRAGMA foreign_keys = ON');
+        },
+      ),
+    );
+    addTearDown(db.close);
+
+    final int version =
+        (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
+          'user_version',
         );
-      }
-
-      final int workId = await db.upsertVideoMetadataWork(
-        VideoMetadataWorksCompanion.insert(
-          collectionId: const Value<int?>(9),
-          mediaType: 'tv',
-          title: 'Existing collection',
-          updatedAt: 40,
-        ),
+    expect(version, db.schemaVersion);
+    expect(db.schemaVersion, greaterThanOrEqualTo(77));
+    for (final String table in _v77Tables) {
+      expect(
+        await db
+            .customSelect(
+              "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+              variables: <Variable<Object>>[Variable<String>(table)],
+            )
+            .get(),
+        hasLength(1),
+        reason: '$table is created by the v77 step',
       );
-      expect(workId, greaterThan(0));
-      await db.upsertVideoSourceScrapeSettings(
-        VideoSourceScrapeSettingsCompanion.insert(
-          sourceId: const Value<int>(4),
-          updatedAt: 40,
-        ),
-      );
-      expect(await db.getVideoSourceScrapeSettings(4), isNotNull);
+    }
 
-      final List<Map<String, Object?>> rows = await db
-          .customSelect('SELECT name FROM media_collections WHERE id = 9')
-          .get()
-          .then(
-            (List<QueryRow> result) => <Map<String, Object?>>[
-              for (final QueryRow row in result) row.data,
-            ],
-          );
-      expect(rows.single['name'], 'Existing collection');
-      expect(await db.customSelect('PRAGMA foreign_key_check').get(), isEmpty);
-    },
-  );
+    final int workId = await db.upsertVideoMetadataWork(
+      VideoMetadataWorksCompanion.insert(
+        collectionId: const Value<int?>(9),
+        mediaType: 'tv',
+        title: 'Existing collection',
+        updatedAt: 40,
+      ),
+    );
+    expect(workId, greaterThan(0));
+    await db.upsertVideoSourceScrapeSettings(
+      VideoSourceScrapeSettingsCompanion.insert(
+        sourceId: const Value<int>(4),
+        updatedAt: 40,
+      ),
+    );
+    expect(await db.getVideoSourceScrapeSettings(4), isNotNull);
+
+    final List<Map<String, Object?>> rows = await db
+        .customSelect('SELECT name FROM media_collections WHERE id = 9')
+        .get()
+        .then(
+          (List<QueryRow> result) => <Map<String, Object?>>[
+            for (final QueryRow row in result) row.data,
+          ],
+        );
+    expect(rows.single['name'], 'Existing collection');
+    expect(await db.customSelect('PRAGMA foreign_key_check').get(), isEmpty);
+  });
 
   test('v77 keeps local extras while online extras are reconciled', () async {
     final FushiDatabase db = _freshDatabase();

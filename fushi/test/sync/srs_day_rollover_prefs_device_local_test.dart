@@ -43,7 +43,7 @@ void main() {
   /// 来源设备：带着待写标记、已见记录与一条普通设置，经真实导出得到一个备份包。
   Future<String> exportFromDevice() async {
     final Directory src = await dir('src');
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(src.path);
+    final FushiDatabase db = FushiDatabase(src.path);
     await db.setPrefTyped<int>(_pending, 6);
     await db.setPrefTyped<String>(_seen, 'edit-from-src');
     await db.setPrefTyped<int>('reader_font_size', 19);
@@ -67,9 +67,7 @@ void main() {
     File(
       p.join(unpacked.path, fushiDatabaseFileName),
     ).writeAsBytesSync(entry.content as List<int>);
-    final FushiDatabase packed = FushiDatabase.forTestingDirectory(
-      unpacked.path,
-    );
+    final FushiDatabase packed = FushiDatabase(unpacked.path);
     addTearDown(packed.close);
     expect(await packed.getPref(_pending), isNull);
     expect(await packed.getPref(_seen), isNull);
@@ -79,16 +77,14 @@ void main() {
   test('带着待写标记做备份 → 恢复到一份全新偏好后标记不存在', () async {
     final String zipPath = await exportFromDevice();
     final Directory fresh = await dir('fresh');
-    await FushiDatabase.forTestingDirectory(fresh.path).close();
+    await FushiDatabase(fresh.path).close();
 
     await BackupRestoreService.restoreBackup(
       dbDirectory: fresh.path,
       zipPath: zipPath,
     );
 
-    final FushiDatabase restored = FushiDatabase.forTestingDirectory(
-      fresh.path,
-    );
+    final FushiDatabase restored = FushiDatabase(fresh.path);
     addTearDown(restored.close);
     expect(await restored.getPref(_pending), isNull);
     expect(await restored.getPref(_seen), isNull);
@@ -102,7 +98,7 @@ void main() {
   test('恢复时保留本机自己的标记（与其它设备本地键同一对称规则）', () async {
     final String zipPath = await exportFromDevice();
     final Directory device = await dir('device');
-    final FushiDatabase local = FushiDatabase.forTestingDirectory(device.path);
+    final FushiDatabase local = FushiDatabase(device.path);
     await local.setPrefTyped<int>(_pending, 2);
     await local.close();
 
@@ -111,9 +107,7 @@ void main() {
       zipPath: zipPath,
     );
 
-    final FushiDatabase restored = FushiDatabase.forTestingDirectory(
-      device.path,
-    );
+    final FushiDatabase restored = FushiDatabase(device.path);
     addTearDown(restored.close);
     expect(await restored.getPrefTyped<int>(_pending, -1), 2);
     expect(await restored.getPref(_seen), isNull);

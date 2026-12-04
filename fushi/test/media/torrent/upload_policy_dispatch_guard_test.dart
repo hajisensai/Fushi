@@ -482,13 +482,13 @@ void main() {
       expect(host.pauseTorrentByUser('eee'), isFalse);
       expect(host.isTorrentPausedForDisplay('eee'), isFalse);
       expect(
-        host.backendView().pauseControlAvailable,
+        host.backendView().capabilities.has(TorrentEngineFeature.pause),
         isFalse,
         reason: '能力位经 backendView 透传，UI 据此隐藏按钮',
       );
     });
 
-    test('backendView 快照：已知暂停的种子 state 覆写为 pausedDL/pausedUP', () async {
+    test('backendView 快照：已知暂停的种子 phase 为 paused，原词保留在 rawState', () async {
       final EmbeddedTorrentHost host = _host(withUploadControl: true);
       _torrentsJson =
           '['
@@ -497,28 +497,28 @@ void main() {
           ']';
       expect(host.pauseTorrentByUser('dl1'), isTrue);
       expect(host.pauseTorrentByUser('up1'), isTrue);
-      final Map<String, String> stateByHash = <String, String>{
+      final Map<String, TorrentPhase> stateByHash = <String, TorrentPhase>{
         for (final TorrentSnapshot s in await host.backendView().listTorrents())
-          s.hash: s.state,
+          s.hash: s.phase,
       };
       expect(
         stateByHash['dl1'],
-        'pausedDL',
+        TorrentPhase.paused,
         reason: 'native state_label 不导出 paused，覆写发生在快照层',
       );
       expect(
         stateByHash['up1'],
-        'pausedUP',
-        reason: 'pausedUP 属做种类，isComplete 判定不受暂停影响',
+        TorrentPhase.paused,
+        reason: 'native state_label 不导出 paused，暂停态由快照层按用户暂停给出',
       );
 
       // 恢复后回落 native 原词。
       expect(host.resumeTorrentByUser('dl1'), isTrue);
-      final Map<String, String> after = <String, String>{
+      final Map<String, TorrentPhase> after = <String, TorrentPhase>{
         for (final TorrentSnapshot s in await host.backendView().listTorrents())
-          s.hash: s.state,
+          s.hash: s.phase,
       };
-      expect(after['dl1'], 'downloading');
+      expect(after['dl1'], TorrentPhase.downloading);
     });
   });
 }

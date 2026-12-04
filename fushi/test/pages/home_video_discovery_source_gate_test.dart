@@ -28,11 +28,13 @@ import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import '../helpers/noop_search_history.dart';
+import '../../../packages/fushi_engine/test/support/pipeline_test_hooks.dart';
 
 /// BUG-1872 的**行为**守卫：视频发现的两条流程在「下载后端就绪、只是一个受管视频
 /// 来源都没有」时，必须先弹补来源引导、**不打开**资源搜索页 / 订阅页。
@@ -111,6 +113,7 @@ class _DiscoveryGateAppModel extends AppModel {
     _testRegistry = registry;
     _testScrapeCoordinator = coordinator;
     _testPipeline = VideoDownloadPipelineService(
+      hooks: testPipelineHooks(),
       database: db,
       resourceRegistry: registry,
       backendResolver: (VideoDownloadJobRow job) async => null,
@@ -170,13 +173,11 @@ class _DiscoveryGateAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
-  }) async => DictionarySearchResult(searchTerm: searchTerm);
+  }) async => DictionarySearchResult(searchTerm: query.rawTerm);
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>

@@ -13,19 +13,18 @@ import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/media/video/video_library_section.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/pages/implementations/home_page.dart'
-    show HomeTab, homeShellTabNotifier;
+import 'package:fushi/src/pages/implementations/home_page.dart' show HomeTab;
 import 'package:fushi/src/pages/implementations/home_video_page.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
-
 import '../helpers/video_progress_seed.dart';
-import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 /// BUG-3610：从合集详情页播放 → 退回详情页 → 再退回视频媒体库，库页卡片上的
 /// 观看进度停在旧值（看到第 7 集仍显示第 6 集），要下拉同步或杀进程才刷新。
@@ -72,7 +71,7 @@ void main() {
 
   setUp(() async {
     // 本页只在「视频 tab 是当前 tab 且路由在栈顶」时立即重读进度。
-    homeShellTabNotifier.value = HomeTab.video;
+    showShellTabForTest(HomeTab.video);
     SharedPreferences.setMockInitialValues(<String, Object>{});
     LocaleSettings.setLocale(AppLocale.zhCn);
     db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -89,7 +88,6 @@ void main() {
   });
 
   tearDown(() async {
-    homeShellTabNotifier.value = HomeTab.home;
     await db.close();
     if (storeDir.existsSync()) {
       storeDir.deleteSync(recursive: true);

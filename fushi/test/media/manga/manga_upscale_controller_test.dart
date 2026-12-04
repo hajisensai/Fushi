@@ -4,8 +4,10 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/reader/manga_upscale_controller.dart';
-import 'package:fushi_asr_core/asr_core.dart' show DownloadableModelFile;
+import 'package:fushi_asr_core/asr_core.dart'
+    show DownloadableModelFile, ModelDownloadEvent;
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 
@@ -131,9 +133,12 @@ void main() {
         expectedBytes: body.length,
         sha256: ffcSha256Bytes(body),
       );
-      await downloadMangaUpscaleModels(dir, <MangaUpscaleModelFile>[
-        file,
-      ], urlCandidates: local).timeout(const Duration(seconds: 30));
+      await ModelAssetManager()
+          .ensure(
+            MangaUpscaleModelAsset(dir: dir, file: file, urlCandidates: local),
+          )
+          .drain<void>()
+          .timeout(const Duration(seconds: 30));
       expect(File(p.join(dir.path, 'm.onnx')).lengthSync(), body.length);
     });
 
@@ -144,9 +149,16 @@ void main() {
         sha256: '0' * 64,
       );
       await expectLater(
-        downloadMangaUpscaleModels(dir, <MangaUpscaleModelFile>[
-          file,
-        ], urlCandidates: local).timeout(const Duration(seconds: 30)),
+        ModelAssetManager()
+            .ensure(
+              MangaUpscaleModelAsset(
+                dir: dir,
+                file: file,
+                urlCandidates: local,
+              ),
+            )
+            .drain<void>()
+            .timeout(const Duration(seconds: 30)),
         throwsStateError,
       );
       expect(File(p.join(dir.path, 'm.onnx')).existsSync(), isFalse);
@@ -164,7 +176,8 @@ void main() {
         onReady: (int _) {},
         onNotice: notices.add,
         service: MangaUpscaleService.forTesting(
-          download: (Directory _, List<MangaUpscaleModelFile> _) async {},
+          download: (Directory _, List<MangaUpscaleModelFile> _) =>
+              const Stream<ModelDownloadEvent>.empty(),
         ),
       );
       controller.debugActivate(
@@ -204,7 +217,8 @@ void main() {
       int downloads = 0;
       int notices = 0;
       final MangaUpscaleService service = MangaUpscaleService.forTesting(
-        download: (Directory d, List<MangaUpscaleModelFile> files) async {
+        assets: ModelAssetManager(),
+        download: (Directory d, List<MangaUpscaleModelFile> files) async* {
           downloads++;
           await Future<void>.delayed(const Duration(milliseconds: 20));
           File(

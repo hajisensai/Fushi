@@ -25,6 +25,7 @@ import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 import '../../../helpers/test_platform_services.dart';
+import '../../../helpers/pump_real_until.dart';
 
 import '../../../helpers/video_progress_seed.dart';
 
@@ -108,12 +109,7 @@ void main() {
     int maxRounds = 100,
   }) async {
     await settle(tester);
-    for (int i = 0; i < maxRounds && !done(); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(tester, done, what: 'done()');
   }
 
   testWidgets('browse grid of an anime manager opens the anime detail page', (

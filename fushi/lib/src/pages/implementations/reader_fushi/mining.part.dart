@@ -57,7 +57,7 @@ extension _ReaderMining on _ReaderFushiPageState {
         ? appModel.currentMediaSource?.currentCueSentence.text ?? ''
         : sentence;
     final int? snapshotSentenceOffset = _cachedSentenceOffset;
-    // 同一条快照纪律：制卡位置读的是 _cachedSentenceRange / _lastProgressCharOffset，
+    // 同一条快照纪律：制卡位置读的是 _cachedSentenceRange / 位置机的可信位置，
     // 两个都会被 await 悬挂期间的第二次查词（或一次翻页）改写，必须在这里定格。
     final int? snapshotCharPosition = _miningCharPosition();
     // 来源回看锚点走学习单位口径（与回看的 charAnchor / 落点句标记 / 校验同一把尺子），
@@ -71,7 +71,8 @@ extension _ReaderMining on _ReaderFushiPageState {
       endDeltaMs: overrides?.audioEndDeltaMs ?? 0,
     );
     final String? sourceUid = _bookUid;
-    final int sourceOffset = sourceRange?.offset ?? _lastProgressCharOffset;
+    final int sourceOffset =
+        sourceRange?.offset ?? _position.state.committed?.charOffset ?? -1;
     final CardSourceLink? sourceLink = sourceUid == null || sourceOffset < 0
         ? null
         : CardSourceLink(
@@ -312,7 +313,7 @@ extension _ReaderMining on _ReaderFushiPageState {
   /// 同一个句内偏移），所以卡片上的数字和「制卡历史」里那条能跳到同一处：
   /// ① 句锚（[_cachedSentenceRange]，无句级 span 时退到 [_cachedSelectionRange]）——
   ///    制卡的那句话在本章的偏移，精确到句；
-  /// ② 视口锚（[_lastProgressCharOffset]，当前页首字符）——纯图片页 / caret 探测失败
+  /// ② 视口锚（位置机的可信位置 [ReadingPositionState.committed]，当前页首字符）——纯图片页 / caret 探测失败
   ///    时句锚为空，退到「读到这一页」的粒度。
   ///
   /// 两级都不可用（JS 拿不到 caret、章字数还没算完、章号越界）→ [absoluteCharOffsetOf]
@@ -325,7 +326,8 @@ extension _ReaderMining on _ReaderFushiPageState {
       chapterCumulativeChars: _chapterCumulativeChars,
       chapterCharCounts: _chapterCharCounts,
       chapter: _favoriteSectionIndex,
-      charOffset: sentenceRange?.offset ?? _lastProgressCharOffset,
+      charOffset:
+          sentenceRange?.offset ?? _position.state.committed?.charOffset ?? -1,
     );
     return absolute < 0 ? null : absolute;
   }
@@ -646,7 +648,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     // 性能（首帧路径）：全书 cue 在 _resolveAudioSlot → _primeAudioCuesForCurrentBook
     // 已查过并缓存进 _cachedAllCues；本方法此前每次章节加载都先清缓存再重查一遍
     // 全书 cue（纯重复 DB 往返，串行挡在引擎注入之前），且清缓存后若加载失败会让
-    // _injectAudiobookBridge 静默拿到 null 跳过 cue 装载。缓存生命周期 = 音频槽绑定
+    // _prepareAudiobookBridge 静默拿到 null 跳过 cue 装载。缓存生命周期 = 音频槽绑定
     // （_resolveAudioSlot 的 detach 块清、prime 重灌），这里直接复用，仅缓存缺失时
     // 兜底加载。
     List<AudioCue>? allCues = _cachedAllCues;
@@ -715,55 +717,75 @@ extension _ReaderMining on _ReaderFushiPageState {
     return null;
   }
 
-  Future<void> _injectAudiobookBridge() async {
-    if (_controller == null || _audiobookController == null) return;
-
-    await AudiobookBridge.inject(
-      _controller!,
-      primaryColor: _themeSentenceAudioHighlightColor(),
+  /// 装章时有声书桥的两半：要注入的脚本（样式 + 桥函数，本章无 cue 时再加 annotate），
+  /// 与注入之后 Dart 侧的 cue 装载。脚本由 `_onChapterLoadComplete` 并进引擎注入的同一次
+  /// `evaluateJavascript`；[commit] 在那次注入落地、代次核对通过之后调用。
+  ///
+  /// 要查库的部分（按章 cue）在这里先查完，注入与提交之间不再有异步空档。
+  Future<({String script, void Function() commit})?>
+  _prepareAudiobookBridge() async {
+    final AudiobookPlayerController? controller = _audiobookController;
+    if (_controller == null || controller == null) return null;
+    final String bridgeScript = AudiobookBridge.buildInjectScript(
+      _themeSentenceAudioHighlightColor(),
     );
 
     final List<AudioCue>? allCues = _cachedAllCues;
-    if (allCues == null) return;
+    if (allCues == null) {
+      return (script: bridgeScript, commit: () {});
+    }
 
     if (_srtBookUid != null) {
-      _audiobookController!.setChapterCues(allCues);
-      _audiobookController!.setAllBookCues(allCues);
-      if (_srtCueChapterMap == null) {
-        final (Map<int, int> m, List<(int, int)> r) = _buildSrtChapterMap(
-          allCues,
-        );
-        _srtCueChapterMap = m;
-        _srtChapterRanges = r;
-      }
-    } else if (_audiobookBookKey != null) {
-      if (_cachedSentenceAudio ||
-          audiobookCuesUseWholeBookForChapter(allCues)) {
-        _audiobookController!.setChapterCues(allCues);
-        _audiobookController!.setAllBookCues(allCues);
-      } else {
-        final String chapterHref = _book!.chapters[_currentChapter].href;
-        final AudiobookRepository repo = AudiobookRepository(appModel.database);
-        final List<AudioCue> cues = await repo.cuesForChapter(
-          bookKey: _audiobookBookKey!,
-          chapterHref: chapterHref,
-        );
+      return (
+        script: bridgeScript,
+        commit: () {
+          controller.setChapterCues(allCues);
+          controller.setAllBookCues(allCues);
+          if (_srtCueChapterMap == null) {
+            final (Map<int, int> m, List<(int, int)> r) = _buildSrtChapterMap(
+              allCues,
+            );
+            _srtCueChapterMap = m;
+            _srtChapterRanges = r;
+          }
+          _onCueChanged();
+        },
+      );
+    }
+    if (_audiobookBookKey == null) {
+      return (script: bridgeScript, commit: _onCueChanged);
+    }
+    if (_cachedSentenceAudio || audiobookCuesUseWholeBookForChapter(allCues)) {
+      return (
+        script: bridgeScript,
+        commit: () {
+          controller.setChapterCues(allCues);
+          controller.setAllBookCues(allCues);
+          _onCueChanged();
+        },
+      );
+    }
+    final String chapterHref = _book!.chapters[_currentChapter].href;
+    final AudiobookRepository repo = AudiobookRepository(appModel.database);
+    final List<AudioCue> cues = await repo.cuesForChapter(
+      bookKey: _audiobookBookKey!,
+      chapterHref: chapterHref,
+    );
+    return (
+      script: cues.isEmpty
+          ? '$bridgeScript\n${AudiobookBridge.annotateInvocation(chapterHref)}'
+          : bridgeScript,
+      commit: () {
         // 歌词模式下正文停着（它重排 / 重载时也会走到这里）：控制器的章 cue 保持
         // 整书 cue，不被正文这一章的顶掉。
-        _audiobookController!.setChapterCues(_lyricsMode ? allCues : cues);
-        _audiobookController!.setAllBookCues(allCues);
-        if (cues.isEmpty) {
-          await AudiobookBridge.annotate(
-            _controller!,
-            chapterHref: chapterHref,
-          );
-        }
-      }
-    }
-    // 歌词模式：_onCueChanged 里的 _syncLyricsOverlayCue 按 cue 数据源决定歌词层
-    // 怎么跟——整书窗口仍是当前整书 cue 的同一段就只换高亮 / 滑窗口，元素换了才重载；
-    // 无整书 cue 的书按章 cue 列表身份重载。这里不另行整页重载歌词文档（BUG-4202，
-    // 反馈 NSP86pcPHI）。歌词模式下正文不跟随音频，走到这里只会是正文自己重排。
-    _onCueChanged();
+        controller.setChapterCues(_lyricsMode ? allCues : cues);
+        controller.setAllBookCues(allCues);
+        // 歌词模式：_onCueChanged 里的 _syncLyricsOverlayCue 按 cue 数据源决定歌词层
+        // 怎么跟——整书窗口仍是当前整书 cue 的同一段就只换高亮 / 滑窗口，元素换了才重载；
+        // 无整书 cue 的书按章 cue 列表身份重载。这里不另行整页重载歌词文档（BUG-4202，
+        // 反馈 NSP86pcPHI）。歌词模式下正文不跟随音频，走到这里只会是正文自己重排。
+        _onCueChanged();
+      },
+    );
   }
 }

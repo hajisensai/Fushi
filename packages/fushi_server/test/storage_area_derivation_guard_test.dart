@@ -49,7 +49,7 @@ void main() {
           '从根的路径后面又手拼了一段。先登记成区域（两个宿主都有的放引擎的 '
           'EngineStorageArea，服务端独有的放 server_paths.dart 的 '
           'ServerStorageArea），再经 ServerPaths.area 取。'
-          '_knownRootDerivations 按（文件，段文本，处数）记，只许减，不是可以往里加的'
+          '_knownRootDerivations 按（文件，所在声明 + 段形态，处数）记，只许减，不是可以往里加的'
           '基线：\n'
           '${describeRootDerivations(sources, diff.added)}',
     );
@@ -109,8 +109,9 @@ void main() {
   });
 }
 
-/// 服务端存量的「根 + 段」派生点，按（文件，段文本，处数）记（只许减：同一个文件里再写
-/// 一处段文本相同的也算新增）。
+/// 服务端存量的「根 + 段」派生点，按（文件，键，处数）记；键是 [derivationSiteKey]（所在
+/// 声明 + 段形态），不是段原文，改写法不过期（只许减：同一个声明里再写一处同形态的也算
+/// 新增）。
 ///
 /// - `server_paths.dart`：根自己的布局——`data_dir` 下的 `documents` / `support` / `tmp` /
 ///   `cache` 四个根就是在这里定义的，不是根下面的区域。
@@ -119,23 +120,16 @@ void main() {
 ///   的旧项）是恢复时把暂存目录里的顶层项逐个换进 `data_dir`（搬的是备份包里已有的
 ///   条目，不是派生新落点）；`...source.split(relative)` 是还原到另一个 `data_dir` 时把
 ///   落在源数据目录里的来源根（库里已有的根定义）按相对位置接到本机数据目录上。
-/// - `commands/ocr_commands.dart`：`cacheDir` 是 OCR 服务解析出来的页缓存目录（跟着图片
-///   目录走，不在任何根下），名字像根而已。
 const DerivationCounts _knownRootDerivations = <String, Map<String, int>>{
   'lib/src/server_paths.dart': <String, int>{
-    'documents': 1,
-    'support': 1,
-    'tmp': 1,
-    'cache': 1,
+    'ServerPaths.documents（固定名 documents）': 1,
+    'ServerPaths.support（固定名 support）': 1,
+    'ServerPaths.temp（固定名 tmp）': 1,
+    'ServerPaths.appCache（固定名 cache）': 1,
   },
   'lib/src/backup/server_backup.dart': <String, int>{
-    r"'backup-${DateTime.now().microsecondsSinceEpoch}.db'": 1,
-    'p.basename(e.path)': 1,
-    'name': 2,
-    '...source.split(relative)': 1,
-  },
-  'lib/src/commands/ocr_commands.dart': <String, int>{
-    'ocrPageCacheFileName(name)': 1,
-    'ocrPageCacheFileName(page.relativeUrl)': 1,
+    'createServerBackup（拼名 backup-…）': 1,
+    'restoreServerBackup（表达式）': 3,
+    '_rebaseIntoDataDir（表达式）': 1,
   },
 };

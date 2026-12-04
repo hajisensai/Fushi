@@ -17,6 +17,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
@@ -563,18 +564,14 @@ void main() {
     );
     await tester.tap(find.text(t.interconnect_download_cancel));
     // 取消里有真实文件 IO（删 part / 清单）：交替让出真实时间与冲刷 fake zone。
-    for (
-      int i = 0;
-      i < 200 &&
-          (manager.taskFor('video/e3') != null ||
-              File('${dest.path}.part').existsSync());
-      i++
-    ) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 5)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () =>
+          !(manager.taskFor('video/e3') != null ||
+              File('${dest.path}.part').existsSync()),
+      what:
+          r"!(manager.taskFor('video/e3') != null || File('${dest.path}.part').existsSync())",
+    );
     await tester.pumpAndSettle();
     expect(manager.taskFor('video/e3'), isNull, reason: '取消后任务移出');
     expect(

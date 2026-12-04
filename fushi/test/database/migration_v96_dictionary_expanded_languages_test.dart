@@ -36,7 +36,7 @@ void main() {
   /// 建一个真实的 v95 形状库：当前 schema 建满、塞一本存量词典（显式折叠了 ja），
   /// 再把新列 DROP 掉、版本写回 95。
   Future<void> seedV95() async {
-    final FushiDatabase fresh = FushiDatabase.forTestingFile(
+    final FushiDatabase fresh = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
     );
@@ -87,7 +87,7 @@ void main() {
   test('v95 -> v96：加列、存量词典无损、新列默认 [] = 全部继承', () async {
     await seedV95();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
     );
@@ -132,7 +132,7 @@ void main() {
   test('迁移后新列可正常读写', () async {
     await seedV95();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
     );

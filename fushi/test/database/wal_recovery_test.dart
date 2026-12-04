@@ -44,7 +44,7 @@ void main() {
   /// we write a row into a table the schema owns (epub_books via raw SQL is
   /// brittle across migrations — instead drive it through FushiDatabase once).
   Future<void> seedHealthyDb() async {
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(tempDir.path);
+    final FushiDatabase db = FushiDatabase(tempDir.path);
     await db.setPref('todo905_marker', 'survived');
     await db.close();
   }
@@ -80,7 +80,7 @@ void main() {
     );
 
     // The robust open must recover and return all seeded data intact.
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(tempDir.path);
+    final FushiDatabase db = FushiDatabase(tempDir.path);
     addTearDown(() async {
       try {
         await db.close();
@@ -103,7 +103,7 @@ void main() {
       final int mainSizeBefore = File(dbPath).lengthSync();
       poisonWalSidecar();
 
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(tempDir.path);
+      final FushiDatabase db = FushiDatabase(tempDir.path);
       addTearDown(() async {
         try {
           await db.close();
@@ -147,7 +147,7 @@ void main() {
         List<int>.generate(4096, (int i) => (i * 31 + 7) & 0xFF),
       );
 
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(tempDir.path);
+      final FushiDatabase db = FushiDatabase(tempDir.path);
       addTearDown(() async {
         try {
           await db.close();
@@ -173,7 +173,7 @@ void main() {
     // terminal exception so the main process owns recovery. (A directory -wal
     // cannot be checkpointed away by Layer 1, so Layer 2 is reached, where the
     // non-main process refuses.)
-    final FushiDatabase popupDb = FushiDatabase.forTestingDirectory(
+    final FushiDatabase popupDb = FushiDatabase(
       tempDir.path,
       isMainProcess: false,
     );

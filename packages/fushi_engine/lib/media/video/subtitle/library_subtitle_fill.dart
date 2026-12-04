@@ -49,8 +49,7 @@ import 'package:fushi_engine/media/video/video_local_files.dart'
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show listSidecarSubtitles, sidecarSubtitleLanguageTag;
-import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show SubtitleSource;
+import 'package:fushi_cli/subtitle_track_ref.dart';
 
 // ---------------------------------------------------------------------------
 // 判缺
@@ -521,7 +520,9 @@ class LibrarySubtitleFill {
           outcome = await _one(item, options, identities, cancel);
         } on SubtitlePipelineCancelled {
           outcome = _outcome(item, SubtitleFillAction.cancelled);
-        } on Object catch (error) {
+        } on NativeLibraryUnavailableError {
+          rethrow;
+        } catch (error) {
           outcome = _outcome(
             item,
             SubtitleFillAction.failed,
@@ -570,7 +571,7 @@ class LibrarySubtitleFill {
     final String? registeredFile = localSubtitleFileOf(source);
     final bool registeredExists =
         registeredFile != null &&
-        !SubtitleSource.isHostSidecarPersisted(registeredFile) &&
+        SubtitleTrackRef.parse(registeredFile) is SubtitleTrackFile &&
         await File(registeredFile).exists();
     final SubtitleCoverage coverage = judgeSubtitleCoverage(
       wanted: wanted,
@@ -613,8 +614,9 @@ class LibrarySubtitleFill {
     );
 
     if (coverage.kind == SubtitleCoverageKind.embeddedText) {
-      final String selection =
-          '${SubtitleSource.embeddedPrefix}${coverage.trackIndex}';
+      final String selection = SubtitleTrackEmbedded(
+        coverage.trackIndex!,
+      ).persisted;
       return _finish(
         item,
         book,

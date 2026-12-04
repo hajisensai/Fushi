@@ -224,7 +224,9 @@ class _AudiobookBookClock implements FushiPlaybackClock {
   final AudiobookPlayerController controller;
 
   @override
-  Duration get position => controller.globalPosition;
+  Duration get position =>
+      // 汇点：圆环波浪进度显示。
+      Duration(milliseconds: controller.globalPosition.sinkMs);
 
   @override
   Duration get duration => controller.totalDuration;

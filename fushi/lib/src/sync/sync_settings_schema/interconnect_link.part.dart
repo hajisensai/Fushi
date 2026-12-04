@@ -36,9 +36,7 @@ bool get interconnectPairNfcWriteSupported => !kIsWeb && Platform.isAndroid;
 
 /// 与 `ChannelNames.NFC_TAG_WRITER`（`NfcTagWriterChannelHandler.java`）同名，
 /// 方法名 / 参数名是跨语言契约。
-const MethodChannel _interconnectNfcChannel = MethodChannel(
-  'app.fushi.reader/nfc_tag_writer',
-);
+const MethodChannel _interconnectNfcChannel = FushiChannels.nfcTagWriter;
 
 /// 按链接配对的完整交互：确认身份（链接可能来自任何网页，**必须**用户确认）→
 /// 配对 → 提示结果。返回是否配对成功。

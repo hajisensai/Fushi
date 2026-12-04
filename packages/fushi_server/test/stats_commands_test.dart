@@ -6,15 +6,15 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:args/args.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/stats_commands.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import 'command_harness.dart';
 
 /// 固定「现在」= 2026-10-04 15:30 本地时间（日界 0 点）。
 final DateTime _now = DateTime(2026, 10, 4, 15, 30);
@@ -63,9 +63,7 @@ void main() {
     await ServerConfig.defaults(dataDir: dataDir).save(configFile);
     final ServerPaths paths = ServerPaths(dataDir);
     await paths.ensureLayout();
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
-      paths.support.path,
-    );
+    final FushiDatabase db = FushiDatabase(paths.support.path);
     for (final StudySegmentsCompanion s in <StudySegmentsCompanion>[
       // 今天：读书 30 分钟 1200 字 + 看视频 20 分钟。
       _segment(
@@ -131,18 +129,13 @@ void main() {
   });
 
   Future<int> stats(List<String> args, {File? config}) {
-    final StatsModule module = StatsModule(
+    final StatsModule module = StatsModule(clock: () => _now);
+    return runCliModule(
+      module,
+      <String>['stats', ...args],
+      configFile: config ?? configFile,
       out: out,
       err: err,
-      clock: () => _now,
-    );
-    final ArgParser parser = ArgParser();
-    module.register(parser);
-    final ArgResults results = parser.parse(<String>['stats', ...args]);
-    return module.run(
-      'stats',
-      results.command!,
-      CliContext(configFile: config ?? configFile, verbose: false),
     );
   }
 
@@ -230,9 +223,7 @@ void main() {
   test('统计日界跟偏好 stats_day_reset_hour：重置时刻前仍属「昨日」', () async {
     // 日界 = 16 点、现在 15:30 → 统计上的今日是 10-03；10-04 写下的段落在今日之后不入窗。
     final ServerPaths paths = ServerPaths(p.join(tmp.path, 'data'));
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
-      paths.support.path,
-    );
+    final FushiDatabase db = FushiDatabase(paths.support.path);
     await db.setPref(kStatDayResetHourPrefKey, PrefCodec.encode(16));
     await db.close();
     expect(

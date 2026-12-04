@@ -58,6 +58,9 @@ const Set<BackupCategory> _bookOrVideo = <BackupCategory>{
   BackupCategory.videos,
 };
 
+/// 收藏句表名：分类表登记它，「保留本机内容」回灌面也列它（整表换回本机的），名字只写这一处。
+const String _favoriteSentencesTable = 'favorite_sentences';
+
 /// **每张表**在备份导出里的去向——唯一真相源。
 ///
 /// 以前只有被某段剥离逻辑点名的表才受类别勾选约束，没人点名的表（剪贴板历史、
@@ -324,7 +327,7 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
     BackupCategory.statistics,
   }),
   // v166：收藏句（原偏好 `favorite_sentences`，BUG-816 起归「书籍」类别）。
-  'favorite_sentences': BackupTableRule.follows(<BackupCategory>{
+  _favoriteSentencesTable: BackupTableRule.follows(<BackupCategory>{
     BackupCategory.books,
   }),
   'activity_events': BackupTableRule.follows(<BackupCategory>{
@@ -565,7 +568,7 @@ Set<String> get backupLocalReapplySurfaceForTesting => <String>{
   ...backupTablesFollowing(BackupCategory.settings),
   ...BackupRestoreService._settingsLayerTables,
   ...BackupRestoreService._dictionaryLayerTables,
-  'favorite_sentences',
+  _favoriteSentencesTable,
 };
 
 /// 回灌时按语义身份改指外键的表（`BackupRestoreService._snapshotRebinders`）。
@@ -588,12 +591,15 @@ Map<String, List<String>> get backupNamedTableListsForTesting =>
 /// 表。跑在各段专门剥离之后，作为统一的兜底：专门逻辑已清过的表在这里是空操作。
 /// 外键保持开启、按 [backupTableRules] 的子表在前顺序删，cascade / setNull 照常生效。
 /// 最后 VACUUM + checkpoint，删掉的原文不留在空闲页 / WAL。
+///
+/// 表名逐个取自 [backupTableRules]，其中有同步内核的表，所以带内核写标注。
 Future<void> _stripTablesOfExcludedCategories(
   String dbDirectory,
   Set<BackupCategory> included,
 ) async {
-  final FushiDatabase db = FushiDatabase(
+  final FushiDatabase db = FushiDatabase.open(
     dbDirectory,
+    access: _backupAccess,
     hostContext: AppDatabaseHostContexts.live,
   );
   try {

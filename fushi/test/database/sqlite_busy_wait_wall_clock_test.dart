@@ -23,7 +23,7 @@ void main() {
       'busy_wall_clock_',
     );
     addTearDown(() => cleanupTempDir(dir));
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
+    final FushiDatabase db = FushiDatabase(dir.path);
     addTearDown(db.close);
     // 先开库（建表 / PRAGMA），让下面的等待只落在写锁上。
     expect(await db.getPref('k'), isNull);

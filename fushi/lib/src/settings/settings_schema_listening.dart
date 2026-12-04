@@ -27,6 +27,7 @@ import 'package:fushi/src/settings/settings_schema_reading.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/platform/host_platform.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 /// 「听书」一级分类：有声书播放、朗读声音、素材与转录、悬浮字幕。
 ///
@@ -147,7 +148,7 @@ SettingsDestination buildListeningDestination() {
             icon: FushiIcons.lastPage,
             controlBelow: true,
             visible: (SettingsContext c) =>
-                c.readerSource.readerViewMode == 'paginated',
+                c.readerSource.readerViewMode == ReaderViewMode.paginated,
             reader: const ReaderPlacement(
               group: ReaderGroup.audiobook,
               order: 2,
@@ -179,7 +180,7 @@ SettingsDestination buildListeningDestination() {
             icon: FushiIcons.alignTop,
             controlBelow: true,
             visible: (SettingsContext c) =>
-                c.readerSource.readerViewMode == 'continuous',
+                c.readerSource.readerViewMode == ReaderViewMode.continuous,
             reader: const ReaderPlacement(
               group: ReaderGroup.audiobook,
               order: 3,

@@ -1,17 +1,20 @@
-/// 下载任务（下载管线）的操作声明。实现在 app
+/// 只在 app 本机下载管线上的任务操作声明（改名 / 移动，[relocate]）。实现在 app
 /// `fushi/lib/src/ops/ctl_download_job_routes.dart`（`bind`），CLI 命令在
 /// `commands/data_commands.dart` 的 `dl` 组，都引用这里的同一个对象。
 ///
-/// 存量的 `dl ls / get / retry / rm …` 仍是手写 `CtlRoute`（`ctl_data_routes.dart`），
-/// 只减不增；新的任务操作一律在这里声明。
+/// 三个宿主共有的下载任务操作（列 / 查 / 新建 / 取消 / 删除…）声明在
+/// `download_ops.dart`（[AppDownloadOps] 等）；本操作背后是本机管线的
+/// `relocateJob`，服务端与互联面没有，所以不进那张按挂载面分的表，但 op id 与路由根
+/// 跟它们同一套（`downloads.job.*`、`/api/admin/downloads`）。
 library;
 
-import '../fushi_op.dart';
-import '../op_spec.dart';
+import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
+import 'package:fushi_cli/src/ops/specs/download_ops.dart';
 
 abstract final class DownloadJobOps {
-  /// 路由根（与存量 `dl` 路由同根）。
-  static const String root = '/api/admin/downloads';
+  /// 路由根（与 [AppDownloadOps] 同根）。
+  static const String root = DownloadOps.adminRoot;
 
   static const OpParam id = OpParam.string(
     'id',
@@ -44,7 +47,7 @@ abstract final class DownloadJobOps {
   /// 库与任务表的路径同一事务跟过去。动的是用户磁盘上的文件，没有一键撤销（要改回
   /// 就再改 / 移一次），所以先确认。
   static const OpSpec relocate = OpSpec(
-    id: 'download.job.relocate',
+    id: 'downloads.job.relocate',
     method: 'POST',
     pattern: '$root/:id/relocate',
     summary:

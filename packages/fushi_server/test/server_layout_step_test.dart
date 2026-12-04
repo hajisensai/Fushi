@@ -56,14 +56,13 @@ void main() {
   bool exists(String rel) =>
       FileSystemEntity.typeSync(data(rel)) != FileSystemEntityType.notFound;
 
-  FushiDatabase open({MigrationFaultInjector? faults}) =>
-      FushiDatabase.forTestingDirectory(
-        paths.support.path,
-        hostContext: DatabaseHostContext.forTests(
-          prefRegistry: kFushiServerPrefRegistry,
-          faults: faults,
-        ),
-      );
+  FushiDatabase open({MigrationFaultInjector? faults}) => FushiDatabase(
+    paths.support.path,
+    hostContext: DatabaseHostContext.forTests(
+      prefRegistry: kFushiServerPrefRegistry,
+      faults: faults,
+    ),
+  );
 
   void writeBytes(String rel, Uint8List bytes) {
     File(data(rel))

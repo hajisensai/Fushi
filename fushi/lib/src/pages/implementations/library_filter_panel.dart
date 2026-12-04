@@ -232,7 +232,7 @@ Future<void> _showLibraryFilterPopover({
       // 下拉面板不压暗页面（M3 菜单 / 下拉同口径），点外部即关。
       barrierColor: Colors.transparent,
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      transitionDuration: motion ? FushiMotion.medium : Duration.zero,
+      transitionDuration: fushiMotionDuration(context, FushiMotion.medium),
       traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
       pageBuilder:
           (

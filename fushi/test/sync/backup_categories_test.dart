@@ -149,7 +149,7 @@ void main() {
     File(
       p.join(dir.path, 'fushi.db'),
     ).writeAsBytesSync(dbFile.content as List<int>);
-    return FushiDatabase.forTestingDirectory(dir.path);
+    return FushiDatabase(dir.path);
   }
 
   Future<int> countRows(FushiDatabase db, String table) async {
@@ -215,7 +215,6 @@ void main() {
       mediaType: 'book',
       title: 'Bk',
       mediaKey: 'Bk',
-      dateKey: '2026-01-01',
       timestampMs: 1000,
       durationMs: 1000,
       charsDelta: 10,
@@ -230,13 +229,10 @@ void main() {
       ),
     );
     await db.insertGalgameSession(
-      GalgameSessionsCompanion.insert(
-        gameId: '111000000',
-        startMs: 1000,
-        endMs: 61000,
-        durationSeconds: 60,
-        dateKey: '2026-01-01',
-      ),
+      gameId: '111000000',
+      startMs: 1000,
+      endMs: 61000,
+      durationSeconds: 60,
     );
     await db.setPref('theme_mode', 'dark');
     await db.customStatement(
@@ -378,9 +374,7 @@ void main() {
         zipPath: zip,
       );
 
-      final FushiDatabase restored = FushiDatabase.forTestingDirectory(
-        dstDbDir,
-      );
+      final FushiDatabase restored = FushiDatabase(dstDbDir);
       try {
         final VideoBookRow? row = await restored.getVideoBookByBookUid(
           'video/film',
@@ -626,7 +620,7 @@ void main() {
     );
     expect(File(p.join(dstDbDir, 'local_audio_111.db')).existsSync(), isFalse);
 
-    final FushiDatabase restored = FushiDatabase.forTestingDirectory(
+    final FushiDatabase restored = FushiDatabase(
       dstDbDir,
       hostContext: appPrefsTestHostContext(),
     );
@@ -732,7 +726,7 @@ void main() {
       dbDirectory: dstDbDir,
       zipPath: zip,
     );
-    final FushiDatabase restored = FushiDatabase.forTestingDirectory(dstDbDir);
+    final FushiDatabase restored = FushiDatabase(dstDbDir);
     try {
       expect(
         await restored.getAllEpubBooks(),
@@ -990,7 +984,7 @@ void main() {
 
       final String dstDbDir = p.join(dst.path, 'db');
       Directory(dstDbDir).createSync(recursive: true);
-      final FushiDatabase local = FushiDatabase.forTestingDirectory(dstDbDir);
+      final FushiDatabase local = FushiDatabase(dstDbDir);
       await local.setPref('theme_mode', 'local_dark');
       await local.insertProfile(
         ProfilesCompanion.insert(
@@ -1006,9 +1000,7 @@ void main() {
         zipPath: zip,
       );
 
-      final FushiDatabase restored = FushiDatabase.forTestingDirectory(
-        dstDbDir,
-      );
+      final FushiDatabase restored = FushiDatabase(dstDbDir);
       try {
         expect(
           (await restored.getAllEpubBooks()).map((b) => b.bookKey).toSet(),
@@ -1040,7 +1032,7 @@ void main() {
 
     final String dstDbDir = p.join(dst.path, 'db');
     Directory(dstDbDir).createSync(recursive: true);
-    final FushiDatabase local = FushiDatabase.forTestingDirectory(dstDbDir);
+    final FushiDatabase local = FushiDatabase(dstDbDir);
     await local.setPref('theme_mode', 'local_dark');
     await local.close();
 
@@ -1049,7 +1041,7 @@ void main() {
       zipPath: zip,
     );
 
-    final FushiDatabase restored = FushiDatabase.forTestingDirectory(dstDbDir);
+    final FushiDatabase restored = FushiDatabase(dstDbDir);
     try {
       final Map<String, String> prefs = await restored.getAllPrefs();
       expect(

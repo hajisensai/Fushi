@@ -134,10 +134,7 @@ class FushiPlaceholderMessage extends StatelessWidget {
         if (action != null) ...<Widget>[const SizedBox(height: 20), action!],
       ],
     );
-    final Duration duration = fushiMotionDuration(
-      context,
-      const Duration(milliseconds: 500),
-    );
+    final Duration duration = fushiMotionDuration(context, Durations.long2);
     return Center(
       child: SingleChildScrollView(
         padding: EdgeInsets.all(tokens.spacing.page),

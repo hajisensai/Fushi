@@ -86,10 +86,42 @@ class SrtBookRepository {
 
   final FushiDatabase _db;
 
-  /// 书架 / 媒体源列出用的全量读取。
+  /// 书架 / 媒体源列出用的全量读取：只读库，不碰文件系统。
+  ///
+  /// 「音频文件丢失」判定是 [probeMissingAudioUids]，由书架在后台跑（审计
+  /// srt-listall-sync-stat-every-path：列书不得在调用方 isolate 上对每个路径同步 stat）。
   Future<List<SrtBook>> listAll() async {
     final rows = await _db.getAllSrtBooks();
     return rows.map(rowToModel).toList();
+  }
+
+  /// 书架字幕书卡「音频文件丢失」的断链 uid 集合（gap-novelmisc-2）。
+  ///
+  /// 只看 files 模式（`audio_paths_json`），与 [SrtBook.audioPaths] /
+  /// `SrtBookMissingAudio.hasMissingAudio` 同一口径：库里的路径元素先在本 isolate 按根
+  /// 解析成本机路径（读不出 / 本机解析不了的元素是空串，按断链算），探盘整批交给后台
+  /// isolate，每本书遇到第一个断链文件就停——书架 build 只查这份集合，不逐卡同步探盘。
+  ///
+  /// 路径是「根 + 相对路径」（v183），换数据根不再遗弃库里的路径，所以这里只判定、
+  /// 不改写行；以前读时倒推旧数据根的自愈（relocator）已随逻辑路径删除。
+  /// [exists] 只给测试替身用，会被拷进后台 isolate（不能捕获不可发送的对象）。
+  Future<Set<String>> probeMissingAudioUids({
+    bool Function(String path)? exists,
+  }) async {
+    final List<SrtBookRow> rows = await _db.getAllSrtBooks();
+    final List<({String uid, List<String> paths})> books =
+        <({String uid, List<String> paths})>[
+          for (final SrtBookRow r in rows)
+            if (r.audioPathsJson case final List<StoredPathElement> paths
+                when paths.isNotEmpty)
+              (uid: r.uid, paths: rootRegistry.localPathsOrEmpty(paths)),
+        ];
+    if (books.isEmpty) return const <String>{};
+    final bool Function(String path) probe = exists ?? _fileExists;
+    return runIsolateWithRoots(
+      () => _probeMissingAudio(books, probe),
+      debugName: 'audiobook-path-probe',
+    );
   }
 
   Future<SrtBook?> findByUid(String uid) async {
@@ -679,4 +711,25 @@ class SrtBookRepository {
     book.detachedAudioPaths = r.detachedAudioPathsJson;
     return book;
   }
+}
+
+bool _fileExists(String path) => File(path).existsSync();
+
+/// 后台 isolate：每本书按序探文件，遇到第一个断链就记下 uid、不再探这本的其余文件；
+/// 同一路径在多本书里只探一次。空串（本机解析不了的路径元素）直接算断链。
+Set<String> _probeMissingAudio(
+  List<({String uid, List<String> paths})> books,
+  bool Function(String path) exists,
+) {
+  final Map<String, bool> seen = <String, bool>{};
+  final Set<String> missing = <String>{};
+  for (final ({String uid, List<String> paths}) book in books) {
+    for (final String path in book.paths) {
+      if (!(seen[path] ??= path.isNotEmpty && exists(path))) {
+        missing.add(book.uid);
+        break;
+      }
+    }
+  }
+  return missing;
 }

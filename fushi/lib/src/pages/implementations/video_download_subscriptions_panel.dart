@@ -21,10 +21,11 @@ import 'package:fushi_core/fushi_core.dart'
         VideoDownloadSubscriptionItemRow,
         VideoDownloadSubscriptionItemStatus,
         VideoDownloadSubscriptionRow;
-import 'package:fushi_engine/sync/subscriptions/host_subscription_routes.dart'
-    show HostSubscriptionRejected;
-import 'package:fushi_engine/sync/subscriptions/pipeline_subscription_host.dart'
-    show PipelineSubscriptionHost, VideoDownloadSubscriptionRuleEdit;
+import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart'
+    show
+        HostSubscriptionHost,
+        HostSubscriptionRejected,
+        VideoDownloadSubscriptionRuleEdit;
 
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
@@ -255,7 +256,7 @@ class _VideoDownloadSubscriptionsPanelState
     await _guard(() => _host.delete(subscription.subscriptionId));
   }
 
-  /// 编辑订阅（窄合并，见 [PipelineSubscriptionHost.update]）：只写白名单列（搜索词 /
+  /// 编辑订阅（窄合并，见 [HostSubscriptionHost.update]）：只写白名单列（搜索词 /
   /// 起始集 / 字幕策略 / 目标来源 / 版本规则），items 历史与其余调度状态一概不动——
   /// 「改规则不清历史」。
   Future<void> _edit(VideoDownloadSubscriptionRow subscription) async {

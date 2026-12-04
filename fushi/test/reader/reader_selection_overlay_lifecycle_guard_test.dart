@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_engine_sources.dart';
+import '../helpers/reader_js_event_source.dart';
 
 // BUG-3049: route/bridge wiring guard. Actual DOM geometry and Android platform
 // composition still require the device matrix; a source guard is not a UI test.
@@ -10,9 +12,12 @@ void main() {
   final String chrome = File(
     'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
   ).readAsStringSync();
-  final String webview = File(
-    'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-  ).readAsStringSync();
+  final String webview = readReaderSources(
+    dart: const <String>[
+      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    ],
+    engine: const <String>['install', 'wheel_paged'],
+  );
 
   for (final (String, String) route in <(String, String)>[
     ('Future<void> _presentSideSheet(', 'showReaderSettingsSideDialog'),
@@ -40,7 +45,7 @@ void main() {
     expect(
       compactCode(body),
       contains(
-        'if(_sideSheetOpen||_appearanceSheetOpen||_studyClockModalDepth>0||'
+        'if(_sideSheetOpen||_appearanceSheetOpen||_studyClock.modalHeld||'
         '(owner!=null&&!owner.isCurrent)){',
       ),
     );
@@ -58,11 +63,10 @@ void main() {
     'JS clear notification removes host controls without a JS clear loop',
     () {
       final String source = maskComments(webview);
-      final int start = source.indexOf("handlerName: 'onSelectionCleared'");
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = source.indexOf('controller.addJavaScriptHandler(', start);
-      expect(end, greaterThan(start));
-      final String handler = source.substring(start, end);
+      final String handler = readerJsEventCaseBody(
+        source,
+        'ReaderSelectionCleared',
+      );
       expect(handler, contains('_removeSelectionActionBar()'));
       expect(handler, isNot(contains('_clearReaderAppSelection')));
       expect(handler, isNot(contains('evaluateJavascript')));
@@ -80,8 +84,12 @@ void main() {
     expect(body, contains('_selectionActionSectionIndex = null'));
   });
   test('all audio modal routes await the shared selection boundary', () {
-    final String navigation = File(
-      'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
+    final String clock = File(
+      'lib/src/pages/implementations/reader_fushi/controllers/'
+      'reader_study_clock_controller.dart',
+    ).readAsStringSync();
+    final String shell = File(
+      'lib/src/pages/implementations/reader_fushi_page.dart',
     ).readAsStringSync();
     final String audiobook = File(
       'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
@@ -90,20 +98,25 @@ void main() {
       'lib/src/pages/implementations/reader_fushi/tts.part.dart',
     ).readAsStringSync();
     final String boundary = maskComments(
-      methodBody(navigation, 'Future<T?> _withStudyClockPaused<T>('),
+      methodBody(clock, 'Future<T?> whilePaused<T>('),
     );
-    final int lock = boundary.indexOf('_studyClockModalDepth++');
-    final int clear = boundary.indexOf('await _clearReaderAppSelection();');
+    // 选区边界由主壳装配进阅读计时 controller（G6）。
+    expect(
+      maskComments(shell),
+      contains('beforeCover: _clearReaderAppSelection,'),
+    );
+    final int lock = boundary.indexOf('_modalDepth++');
+    final int clear = boundary.indexOf('await _beforeCover();');
     final int show = boundary.indexOf('return await body();');
     expect(lock, greaterThanOrEqualTo(0));
     expect(clear, greaterThan(lock));
     expect(show, greaterThan(clear));
     expect(
       boundary.substring(clear, show),
-      contains('if (!mounted) return null;'),
+      contains('if (!_isMounted()) return null;'),
     );
     expect(boundary, contains('finally'));
-    expect(boundary, contains('_studyClockModalDepth--;'));
+    expect(boundary, contains('_modalDepth--;'));
     for (final (String, String) route in <(String, String)>[
       (audiobook, 'Future<void> _openAudioImportDialog('),
       (audiobook, 'Future<void> _openSrtBookReimport('),
@@ -116,7 +129,7 @@ void main() {
     ]) {
       expect(
         maskComments(methodBody(route.$1, route.$2)),
-        contains('_withStudyClockPaused('),
+        contains('_studyClock.whilePaused('),
         reason: route.$2,
       );
     }
@@ -151,11 +164,10 @@ void main() {
     'grip movement removes only the host bar, not the moving DOM target',
     () {
       final String source = maskComments(webview);
-      final int start = source.indexOf("handlerName: 'onSelectionDragStarted'");
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = source.indexOf('controller.addJavaScriptHandler(', start);
-      expect(end, greaterThan(start));
-      final String handler = source.substring(start, end);
+      final String handler = readerJsEventCaseBody(
+        source,
+        'ReaderSelectionDragStarted',
+      );
       expect(handler, contains('_removeSelectionActionBar()'));
       expect(handler, isNot(contains('_clearReaderAppSelection')));
       expect(handler, isNot(contains('evaluateJavascript')));
@@ -192,9 +204,10 @@ void main() {
   // 新字段的发送端要有守卫咬住：删掉这一行时，行为 harness（37 场景）仍然全绿 —— 所以
   // 「harness 绿」不能证明 emit→parse→map 这条新链路被锁住（HBK-AUDIT-200 同批发现）。
   test('selection menu payload carries per-grip boxes', () {
-    final String scripts = File(
-      'lib/src/reader/reader_selection_scripts.dart',
-    ).readAsStringSync();
+    final String scripts = readReaderSources(
+      dart: const <String>['lib/src/reader/reader_selection_scripts.dart'],
+      engine: const <String>['selection', 'long_press_drag'],
+    );
     final int send = scripts.indexOf(
       'payload.handlesBoxes = this.selectionHandlesBoxes();',
     );

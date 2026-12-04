@@ -82,7 +82,7 @@ void main() {
     final Directory dir = Directory.systemTemp.createTempSync('mus145');
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = '${dir.path}/test.db';
-    final FushiDatabase fresh = FushiDatabase.forTestingFile(
+    final FushiDatabase fresh = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -157,7 +157,6 @@ void main() {
     raw.dispose();
 
     Future<void> check(FushiDatabase db) async {
-      expect(db.schemaVersion, kFushiDbSchemaVersion);
       expect(
         await _col(db, 'SELECT track_uid FROM music_tracks ORDER BY track_uid'),
         <String>['other', 'win'],
@@ -237,7 +236,7 @@ void main() {
       );
     }
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );

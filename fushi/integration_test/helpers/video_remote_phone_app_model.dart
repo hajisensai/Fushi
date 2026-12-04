@@ -1,5 +1,6 @@
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../../test/helpers/test_platform_services.dart';
 import '../../test/helpers/memory_prefs.dart';
@@ -36,15 +37,13 @@ class VideoRemotePhoneAppModel extends AppModel {
       NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
     localSearches++;
-    return DictionarySearchResult(searchTerm: searchTerm);
+    return DictionarySearchResult(searchTerm: query.rawTerm);
   }
 
   @override

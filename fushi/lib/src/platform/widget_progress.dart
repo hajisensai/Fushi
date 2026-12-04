@@ -1,6 +1,6 @@
 import 'package:fushi_core/fushi_core.dart' show VideoDownloadJobLifecycle;
-import 'package:fushi_engine/media/torrent/torrent_task_display.dart'
-    show TorrentDisplayStatus, torrentDisplayStatusFor;
+import 'package:fushi_engine/media/torrent/torrent_backend.dart'
+    show TorrentPhase;
 
 import 'package:fushi/src/platform/widget_links.dart';
 
@@ -196,11 +196,11 @@ bool _isRunning(WidgetDownloadTaskInput t) =>
 /// the widget should list (finished, or only seeding).
 ///
 /// `cancelled` is the frozen DB value for "paused by the user" (see
-/// `VideoDownloadPipelineService.cancelJob`). [backendState] is the torrent
-/// backend state string when a live snapshot exists.
+/// `VideoDownloadPipelineService.cancelJob`). [backendPhase] is the torrent
+/// phase when a live snapshot exists.
 WidgetDownloadState? widgetDownloadStateForJob({
   required String lifecycle,
-  String? backendState,
+  TorrentPhase? backendPhase,
 }) {
   switch (lifecycle) {
     case VideoDownloadJobLifecycle.completed:
@@ -211,12 +211,12 @@ WidgetDownloadState? widgetDownloadStateForJob({
     case VideoDownloadJobLifecycle.needsAttention:
       return WidgetDownloadState.failed;
   }
-  if (backendState == null) return WidgetDownloadState.active;
-  return switch (torrentDisplayStatusFor(backendState)) {
-    TorrentDisplayStatus.paused => WidgetDownloadState.paused,
-    TorrentDisplayStatus.queued => WidgetDownloadState.queued,
-    TorrentDisplayStatus.error => WidgetDownloadState.failed,
-    TorrentDisplayStatus.seeding || TorrentDisplayStatus.completed => null,
+  if (backendPhase == null) return WidgetDownloadState.active;
+  return switch (backendPhase) {
+    TorrentPhase.paused => WidgetDownloadState.paused,
+    TorrentPhase.queued => WidgetDownloadState.queued,
+    TorrentPhase.error => WidgetDownloadState.failed,
+    TorrentPhase.seeding || TorrentPhase.finished => null,
     _ => WidgetDownloadState.active,
   };
 }

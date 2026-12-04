@@ -1163,10 +1163,7 @@ class _Swatch extends StatelessWidget {
           customBorder: const CircleBorder(),
           onTap: onTap,
           child: AnimatedContainer(
-            duration: fushiMotionDuration(
-              context,
-              const Duration(milliseconds: 180),
-            ),
+            duration: fushiMotionDuration(context, FushiMotion.short),
             width: 48,
             height: 48,
             padding: const EdgeInsets.all(4),

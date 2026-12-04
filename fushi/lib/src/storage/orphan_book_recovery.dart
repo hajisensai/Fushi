@@ -285,7 +285,7 @@ class OrphanBookRecovery {
                   await EpubImporter.readExtractedTitle(dir.path),
                 ) ==
                 name;
-          } catch (e) {
+          } on Exception catch (e) {
             await reject(OrphanBookIssue.unreadable, detail: '$e');
             continue;
           }

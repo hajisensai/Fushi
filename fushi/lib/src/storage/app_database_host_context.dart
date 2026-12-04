@@ -122,20 +122,13 @@ abstract final class AppDatabaseHostContexts {
   /// [backupBlobLegacyHints]。
   ///
   /// v182 的沙盒重定位台账（上次启动时的 documents / support 根，存在库里）由 v183 从被
-  /// 迁移的库里现读、与当前根不同时当旧根认（[LegacyRootHints.ledgerPrefKeys]）：开库时根
+  /// 迁移的库里现读、与当前根不同时当旧根认（[LegacyRootHints.readsSandboxLedger]）：开库时根
   /// 已漂移的安装，旧根下的值照样落到对应的根，不落成 `fushi-ext:`。台账用完由
   /// `d2/legacy_root_ledger` 段删掉（库里存逻辑路径后不再有重基，也就不再记台账）。
   static final LegacyRootHints legacyHints = LegacyRootHints(
     matchIosContainers: Platform.isIOS,
-    ledgerPrefKeys: sandboxLedgerRoots,
+    readsSandboxLedger: true,
   );
-
-  /// v182 沙盒重定位台账的偏好键 → 它记的根。
-  static const Map<String, StorageRootId> sandboxLedgerRoots =
-      <String, StorageRootId>{
-        kV182SandboxLedgerDocumentsRootPrefKey: StorageRootId.documents,
-        kV182SandboxLedgerSupportRootPrefKey: StorageRootId.support,
-      };
 
   /// Android `applicationId`（`android/app/build.gradle`）：内部存储路径
   /// `/data/user/0/<它>` 与 `/data/data/<它>` 互为别名。

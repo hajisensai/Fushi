@@ -6,7 +6,8 @@ import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi_core/fushi_core.dart' show AiAgentSessionSummary;
+import 'package:fushi_core/fushi_core.dart'
+    show AiAgentSessionSummary, parseUntrusted;
 import 'package:fushi_engine/ai/agent/agent_session_archive.dart'
     show kAiAgentRemoteScene;
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart'
@@ -89,19 +90,22 @@ class HostAssistantEnvelope {
     required this.view,
   });
 
-  factory HostAssistantEnvelope.fromJson(Map<String, dynamic> json) {
-    final Object? view = json['view'];
-    return HostAssistantEnvelope(
-      id: '${json['id'] ?? ''}',
-      revision: (json['revision'] as num?)?.toInt() ?? 0,
-      view: view is Map
-          ? view.map(
-              (Object? key, Object? value) =>
-                  MapEntry<String, Object?>('$key', value),
-            )
-          : const <String, Object?>{},
-    );
-  }
+  /// host 的会话信封（`HostAssistant._envelope`：`id` / `revision` / `view` 三个字段恒在）。
+  /// 过网络的回包是不可信数据：整份经 [parseUntrusted] 解，缺字段或形状不符抛
+  /// [FormatException]，不拿 0 / 空视图冒充。
+  factory HostAssistantEnvelope.fromJson(Map<String, dynamic> json) =>
+      parseUntrusted(
+        'assistant envelope',
+        json,
+        (json) => HostAssistantEnvelope(
+          id: json['id']! as String,
+          revision: (json['revision']! as num).toInt(),
+          view: (json['view']! as Map<Object?, Object?>).map(
+            (Object? key, Object? value) =>
+                MapEntry<String, Object?>(key! as String, value),
+          ),
+        ),
+      );
 
   final String id;
   final int revision;
@@ -151,11 +155,9 @@ class InterconnectAssistantClient {
 
   final SyncRepository _repo;
 
-  /// 借用的明文 client（测试缝 / 调用方共享）：本 client 不关它。
+  /// 测试缝：换掉通道的明文 client（本 client 不关它）。null（生产）→ 通道租用进程级
+  /// 共享的明文 client，本 client 不自带。
   final http.Client? _borrowedPlain;
-
-  /// 没借到时自建、各通道共用，[close] 时关。
-  http.Client? _ownedPlain;
   final http.Client Function(String expectedFingerprint)? _pinnedClientFactory;
   final Duration _probeTimeout;
   final Duration _requestTimeout;
@@ -177,7 +179,7 @@ class InterconnectAssistantClient {
       () => InterconnectHostChannel(
         repo: _repo,
         host: host,
-        plainClient: _borrowedPlain ?? (_ownedPlain ??= http.Client()),
+        plainClientFactory: interconnectTestPlainClientFactory(_borrowedPlain),
         pinnedClientFactory: _pinnedClientFactory,
       ),
     );
@@ -193,8 +195,6 @@ class InterconnectAssistantClient {
       c.close();
     }
     _channels.clear();
-    _ownedPlain?.close();
-    _ownedPlain = null;
   }
 
   /// 只探这一台（「下载执行设备」点名的那台）。不在配对清单里 / 连不上 → null；

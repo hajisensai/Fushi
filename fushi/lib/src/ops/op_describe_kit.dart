@@ -2,8 +2,6 @@ import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
 
-import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// 各域操作共用的工具：在撤销 / 组合闭包里调别的操作（安装的撤销 = 卸载），以及几种
@@ -100,7 +98,7 @@ class OpDescribeKit {
           return Uri.encodeComponent(value);
         })
         .join('/');
-    return target.handler(
+    return target.invoke(
       CtlCall(method: method, path: path, params: params, body: body),
     );
   }
@@ -253,30 +251,6 @@ class OpDescribeKit {
       }
     },
   );
-
-  /// 模块开着（[ModuleId.availableOn] 与合规门由模块自己算）。
-  OpAvailability Function() whenModule(ModuleId module) =>
-      () => context.appModel.prefsRepo.moduleEnabled(module)
-      ? const OpAvailability.available()
-      : OpAvailability.unavailable('module_disabled', module.name);
-
-  /// 过 iOS 上架合规门（判据只认 [StoreRestrictedCapability]，spec D6）。
-  OpAvailability Function() whenStoreAllows(
-    StoreRestrictedCapability capability,
-  ) =>
-      () => capability.isAvailable
-      ? const OpAvailability.available()
-      : OpAvailability.unavailable('store_restricted', capability.name);
-
-  /// 几个谓词都要过。
-  OpAvailability Function() all(List<OpAvailability Function()> predicates) =>
-      () {
-        for (final OpAvailability Function() p in predicates) {
-          final OpAvailability result = p();
-          if (!result.isAvailable) return result;
-        }
-        return const OpAvailability.available();
-      };
 
   static bool sameJson(Object? a, Object? b) =>
       jsonEncode(a) == jsonEncode(b) || '$a' == '$b';

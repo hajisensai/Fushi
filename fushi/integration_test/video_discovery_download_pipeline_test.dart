@@ -24,6 +24,7 @@ import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
+import '../../packages/fushi_engine/test/support/pipeline_test_hooks.dart';
 
 const String _torrentHash = '0123456789abcdef0123456789abcdef01234567';
 const VideoDownloadBackendTarget _backendTarget = VideoDownloadBackendTarget(
@@ -99,6 +100,7 @@ void registerVideoDiscoveryDownloadPipelineTests() {
         libraryRoot: library,
       );
       pipeline = VideoDownloadPipelineService(
+        hooks: testPipelineHooks(),
         database: database,
         resourceRegistry: resourceRegistry,
         subtitleRegistry: subtitleRegistry,
@@ -290,7 +292,7 @@ Future<VideoDownloadJobRow> _waitForJob(
   );
 }
 
-class _TrackingDatabase extends FushiDatabase {
+final class _TrackingDatabase extends FushiDatabase {
   _TrackingDatabase(super.executor) : super.forTesting();
 
   int videoLibraryRefreshCalls = 0;
@@ -410,7 +412,9 @@ class _SubtitleProvider implements VideoSubtitleProvider {
   void close() {}
 }
 
-class _MovingTorrentBackend implements TorrentBackend {
+class _MovingTorrentBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   _MovingTorrentBackend({
     required this.incomingRoot,
     required this.libraryRoot,
@@ -431,7 +435,8 @@ class _MovingTorrentBackend implements TorrentBackend {
   int moveCalls = 0;
 
   @override
-  Future<String?> probeConnection() async => 'integration';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('integration');
 
   @override
   Future<bool> prepareCategory(String category) async => true;
@@ -449,18 +454,21 @@ class _MovingTorrentBackend implements TorrentBackend {
   }
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      const <TorrentSnapshot>[
-        TorrentSnapshot(
-          hash: _torrentHash,
-          name: 'Show',
-          progress: 1,
-          state: 'uploading',
-          savePath: '/downloads',
-          contentPath: '/downloads/Show.S01E01.mkv',
-          amountLeft: 0,
-        ),
-      ];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[
+    TorrentSnapshot(
+      hash: _torrentHash,
+      name: 'Show',
+      progress: 1,
+      phase: TorrentPhase.seeding,
+      rawState: 'uploading',
+      savePath: '/downloads',
+      contentPath: '/downloads/Show.S01E01.mkv',
+      amountLeft: 0,
+    ),
+  ];
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>

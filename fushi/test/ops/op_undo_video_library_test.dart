@@ -12,7 +12,6 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -21,11 +20,10 @@ import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
-
-import '../helpers/test_platform_services.dart';
-
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+
+import '../helpers/test_platform_services.dart';
 
 /// 视频与书库域可撤销操作的往返测试（spec §11）：每种撤销形态「执行 → 撤销 →
 /// 状态与执行前一致」，以及「执行后手动改过 → 撤销报 superseded、不覆盖」。
@@ -43,9 +41,6 @@ class _TestAppModel extends AppModel {
 
   @override
   FushiDatabase get database => _db;
-
-  @override
-  bool get isMigrationReadonly => false;
 
   @override
   VideoSubtitleBackfillService? get videoSubtitleBackfillService => backfill;
@@ -303,7 +298,7 @@ void main() {
     );
     String path = pattern;
     params.forEach((String k, String v) => path = path.replaceAll(':$k', v));
-    return op.route.handler(
+    return op.route.invoke(
       CtlCall(method: method, path: path, params: params, body: body),
     );
   }

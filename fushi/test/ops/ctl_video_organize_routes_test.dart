@@ -10,6 +10,7 @@ import 'package:drift/drift.dart'
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ops/ctl_video_organize_routes.dart';
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/organize/video_filename_organize_service.dart';
@@ -102,7 +103,7 @@ void main() {
     Map<String, Object?> body = const <String, Object?>{},
   }) => routes
       .singleWhere((CtlRoute r) => r.method == method && r.pattern == pattern)
-      .handler(
+      .invoke(
         CtlCall(
           method: method,
           path: pattern,
@@ -151,6 +152,7 @@ void main() {
     );
     service = VideoFilenameOrganizeService(database: db);
     routes = buildVideoOrganizeCtlRoutesFor(
+      gates: OpGates.fake(),
       database: () => db,
       organizer: () => service,
     );
@@ -1119,6 +1121,7 @@ void main() {
 
       final List<List<String>> probed = <List<String>>[];
       routes = buildVideoOrganizeCtlRoutesFor(
+        gates: OpGates.fake(),
         database: () => db,
         organizer: () => service,
         probeDurations: (List<String> paths) async {

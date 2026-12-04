@@ -19,8 +19,10 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 import '../support/app_host_test_assembly.dart';
 
 import '../helpers/video_progress_fields.dart';
@@ -182,10 +184,10 @@ void main() {
     await sync.recordBaseline(_videoUid, 10000);
     await setLocal(20000, now - 5000);
     // 判定时读到的 host（旧快照）。
-    final PlaybackPosition staleRemote = await sync.remotePosition(_videoUid);
+    final PlaybackPosition staleRemote = await sync.remoteValue(_videoUid);
 
     expect(
-      await sync.reportLive(_videoUid, _pos(30000, now)),
+      (await sync.reportLive(_videoUid, _pos(30000, now))).result,
       LiveReportResult.confirmed,
     );
     expect(await hostPos(), 30000);
@@ -195,7 +197,7 @@ void main() {
           _videoUid,
           local: _pos(20000, now - 5000),
           remote: staleRemote,
-          expectedRemotePositions: <int>[staleRemote.positionMs],
+          expected: <int>[staleRemote.positionMs],
         );
 
     expect(pushed.status, LivePushStatus.superseded);
@@ -215,28 +217,20 @@ void main() {
       dictionaryResourceRoot: work,
       audioDatabaseRoot: work,
       tempDir: work,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
     // 先让 client 学到 host 能力（新 host 直接 PUT，不先 GET），PUT 计数只看写。
-    await sync.remotePosition(_videoUid);
+    await sync.remoteValue(_videoUid);
     host
       ..puts = 0
       ..gate = Completer<void>();
 
     final SyncRunReport report = SyncRunReport();
-    final Future<void> sweep = orch.syncVideoProgressLiveForTest(
-      report,
-      backend,
-    );
-    final Future<LiveReportResult> live = sync.reportLive(
-      _videoUid,
-      _pos(25000, now),
-    );
+    final Future<void> sweep = orch.runKinds(report, const <SyncKindId>{
+      SyncKindId.videoProgress,
+    });
+    final Future<({LiveReportResult result, int? baseline})> live = sync
+        .reportLive(_videoUid, _pos(25000, now));
     await _until(() => host.puts >= 1);
     // 给第二个写者足够时间：没有条目锁时它此刻已经到达 host。
     await Future<void>.delayed(const Duration(milliseconds: 400));
@@ -254,7 +248,7 @@ void main() {
     await host.putVideoPosition(_videoUid, 10000, now - 10000);
     final InterconnectPlaybackPositionSync sync = videoSync();
     await sync.recordBaseline(_videoUid, 10000);
-    await sync.remotePosition(_videoUid);
+    await sync.remoteValue(_videoUid);
     host
       ..puts = 0
       ..gate = Completer<void>();

@@ -215,6 +215,18 @@ EmbeddedTorrentHost? _fakeHostFactory(EmbeddedTorrentHostOpenArgs args) {
 
 // ── 主 isolate 侧 ───────────────────────────────────────────────────────
 
+/// 钉住「内置引擎可用」的能力位（本机有没有 fushi_torrent_ffi 都走同一条路径）。
+const EmbeddedTorrentHostCapabilities _kEmbeddedCaps =
+    EmbeddedTorrentHostCapabilities(
+      libtorrentVersion: 'test',
+      supportsLocalPeerRateLimit: true,
+      supportsPauseControl: true,
+      supportsDetailInfo: true,
+      supportsProxy: true,
+      supportsProxyMode: true,
+      supportsAddDhtNodes: true,
+    );
+
 void main() {
   late Directory tmp;
   late FushiDatabase db;
@@ -267,7 +279,7 @@ void main() {
       subtitleRegistryFactory: () =>
           VideoSubtitleRegistry(const <VideoSubtitleProvider>[]),
       torrentSession: () => session,
-      embeddedEngineProbe: () => true,
+      embeddedEngineProbe: () => _kEmbeddedCaps,
       embeddedHostFactory: _fakeHostFactory,
     );
     await built.start();

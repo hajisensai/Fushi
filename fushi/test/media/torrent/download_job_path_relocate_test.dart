@@ -15,6 +15,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/torrent/download_relocate_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -23,7 +24,9 @@ import 'package:path/path.dart' as p;
 import '../../helpers/test_storage_roots.dart';
 
 /// 只实现改名 / 移动 / 列文件三条路径的后端：恒成功。
-class _OkBackend implements TorrentBackend {
+class _OkBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   _OkBackend(this.files);
 
   final List<TorrentFileEntry> files;
@@ -116,8 +119,9 @@ void main() {
 
     DownloadRelocateService serviceFor(List<TorrentFileEntry> files) =>
         DownloadRelocateService(
-          backendFactory: () => _OkBackend(files),
-          pathMappings: () async => const <VideoDownloadPathMapping>[],
+          backendFactory: () =>
+              RoutedTorrentBackend.single('embedded', _OkBackend(files)),
+          pathMappings: (String _) async => const <VideoDownloadPathMapping>[],
           applyRelocation: VideoBookRepository(db).applyDownloadRelocation,
         );
 
@@ -321,9 +325,7 @@ void main() {
     }) async {
       const String remote = '/srv/qbittorrent/downloads';
       final String external = p.join(tmp.path, 'external', 'downloads');
-      final FushiDatabase seed = FushiDatabase.forTestingDirectory(
-        oldSupport.path,
-      );
+      final FushiDatabase seed = FushiDatabase(oldSupport.path);
       try {
         await _seedJobFile(
           seed,
@@ -353,9 +355,7 @@ void main() {
       }
       // 迁移只搬文件；重启后宿主按新根登记。
       registerTestStorageRoots(documents: newDocs, support: oldSupport.path);
-      final FushiDatabase post = FushiDatabase.forTestingDirectory(
-        oldSupport.path,
-      );
+      final FushiDatabase post = FushiDatabase(oldSupport.path);
       try {
         return <String, String?>{
           for (final String id in <String>[
@@ -404,9 +404,7 @@ void main() {
       final String outside = p.join(tmp.path, 'external', 'Show', 'ep02.mkv');
       final String outsideSub = p.setExtension(outside, '.ja.srt');
 
-      final FushiDatabase seed = FushiDatabase.forTestingDirectory(
-        oldSupport.path,
-      );
+      final FushiDatabase seed = FushiDatabase(oldSupport.path);
       try {
         await _seedJobWithSubtitle(seed, 'job-in', inside, insideSub);
         await _seedJobWithSubtitle(seed, 'job-out', outside, outsideSub);
@@ -417,9 +415,7 @@ void main() {
       final String newDocs = p.join(tmp.path, 'newroot', 'Documents');
       registerTestStorageRoots(documents: newDocs, support: oldSupport.path);
 
-      final FushiDatabase post = FushiDatabase.forTestingDirectory(
-        oldSupport.path,
-      );
+      final FushiDatabase post = FushiDatabase(oldSupport.path);
       try {
         final String rebased = p.join(
           newDocs,

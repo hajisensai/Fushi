@@ -51,6 +51,7 @@ import 'package:fushi_engine/sync/interconnect_device_name.dart'
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import 'helpers/focus_driver.dart';
 import 'helpers/observe_capture.dart';
@@ -1252,9 +1253,8 @@ void main() {
           await _pumpFor(tester, const Duration(seconds: 1));
 
           // ── 6. 远端优先查词 ──────────────────────────────────────────────
-          final DictionarySearchResult result = await appModel.searchDictionary(
-            searchTerm: '猫舌',
-            searchWithWildcards: false,
+          final DictionarySearchResult result = await appModel.lookup(
+            LookupQuery(rawTerm: '猫舌', maxTerms: appModel.maximumTerms),
             useCache: false,
           );
           final List<String> dictNames = <String>[
@@ -1283,9 +1283,8 @@ void main() {
           if (cur.hidden != before.hidden) {
             await appModel.setRemoteDictionaryHidden(cur, before.hidden);
           }
-          final DictionarySearchResult neko = await appModel.searchDictionary(
-            searchTerm: '猫',
-            searchWithWildcards: false,
+          final DictionarySearchResult neko = await appModel.lookup(
+            LookupQuery(rawTerm: '猫', maxTerms: appModel.maximumTerms),
             useCache: false,
           );
           final List<String> nekoDicts = <String>[];

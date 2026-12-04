@@ -5,6 +5,7 @@ import 'package:fushi/src/utils/popup_theme_css.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/pref_defaults.dart';
 
 /// 词典样式统一（M3E，app 内默认关；宿主未注入 / 扩展连不上 app 时也关）：导入词典的 styles.css / 结构化内容 inline style 自带的
 /// 颜色按语义换成当前 ColorScheme 令牌；开关关掉退回词典原样式。
@@ -244,15 +245,7 @@ void main() {
     // 用户 10-09：默认改为关（统一着色会盖掉词典自带配色）；存量用户写过的值不动——
     // 偏好只改「没写过时」的默认，不迁移、不覆盖已存值。
     test('preference defaults to off and is a known key', () {
-      final String repo = File(
-        'lib/src/models/preferences_repository.dart',
-      ).readAsStringSync();
-      expect(
-        repo,
-        contains(
-          "getPref('popup_dictionary_unified_style', defaultValue: false)",
-        ),
-      );
+      expect(emptyPrefsView().dictionaryUnifiedStyle, isFalse);
       final String keys = File(
         'lib/src/models/preference_keys.dart',
       ).readAsStringSync();

@@ -5,7 +5,9 @@ library;
 
 import 'dart:io';
 
-import 'package:drift/drift.dart' show DatabaseConnectionUser, QueryRow;
+import 'package:drift/drift.dart'
+    show DatabaseConnectionUser, QueryRow, Variable;
+import 'package:fushi_core/fushi_core.dart' show kLegacySrsTableDdl;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
@@ -99,6 +101,12 @@ class SrsStorage {
 /// 主库里还留着协议 1 的 SRS 表（`srs_entities`），而库目录里既没有协议 3 的 `srs.db` 也没有新代库：这份数据从没
 /// 搬进过 SRS 库。旧版本搬迁成功后会删掉主库里的表；搬过、只是删表没成功的，目录里一定有 `srs.db`（搬迁标记与数据
 /// 同一个事务提交进去）。
+///
+/// 只有旧表里**真有用户数据**（笔记 / 卡片 / 复习记录）才算待搬。主库迁移阶梯在 `from < 117` 时给每个老库都建出
+/// 这些表（fushi_core `kLegacySrsV117Tables`），从没用过复习的用户表是空的，至多有引擎按 profile uid 派生的内置行
+/// （profile / 牌组 / 笔记类型，不算用户数据，与备份的 `srsUserNoteCount` 同一判据）；旧版搬迁入口删掉之后，这类
+/// 用户会被永远挡在复习外面（BUG-5834，反馈 6Hgyqg-wwm）。没有用户数据时这里直接删掉旧表（旧版搬迁对这种库做的也是
+/// 「标记无数据 + 删表」），返回 false 让新代照常建库。
 Future<bool> srsLegacyMainDatabasePending({
   required DatabaseConnectionUser db,
   required String directory,
@@ -112,5 +120,38 @@ Future<bool> srsLegacyMainDatabasePending({
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'srs_entities'",
       )
       .get();
+  if (rows.isEmpty) return false;
+  if (await _legacyMainHoldsUserData(db)) return true;
+  await _dropLegacyMainTables(db);
+  return false;
+}
+
+/// 协议 1 旧表里有没有用户数据：`note` / `card` 实体或任何一条复习记录。
+Future<bool> _legacyMainHoldsUserData(DatabaseConnectionUser db) async {
+  final bool hasLogs = await _tableExists(db, 'srs_review_logs');
+  final List<QueryRow> rows = await db
+      .customSelect(
+        "SELECT 1 FROM srs_entities WHERE kind IN ('note', 'card') "
+        '${hasLogs ? 'UNION ALL SELECT 1 FROM srs_review_logs ' : ''}'
+        'LIMIT 1',
+      )
+      .get();
   return rows.isNotEmpty;
 }
+
+Future<bool> _tableExists(DatabaseConnectionUser db, String name) async =>
+    (await db
+            .customSelect(
+              "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+              variables: <Variable<Object>>[Variable<String>(name)],
+            )
+            .get())
+        .isNotEmpty;
+
+/// 删掉主库里协议 1 的全部 SRS 表（[kLegacySrsTableDdl] 登记的那 9 张，连同索引），一个事务。
+Future<void> _dropLegacyMainTables(DatabaseConnectionUser db) =>
+    db.transaction(() async {
+      for (final String table in kLegacySrsTableDdl.keys) {
+        await db.customStatement('DROP TABLE IF EXISTS $table');
+      }
+    });

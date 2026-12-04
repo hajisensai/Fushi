@@ -25,6 +25,13 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_core/fushi_core.dart'
+    show BestKnownPositionMs, LivePositionMs, SeekTargetMs;
+
+// 本库 API 上的三种位置类型随本库一起给出：消费者不必另去 import fushi_core。
+export 'package:fushi_core/fushi_core.dart'
+    show BestKnownPositionMs, LivePositionMs, SeekTargetMs;
+
 /// 这次 seek 是哪一类（决定在途期间位置怎么调和）。
 enum SeekKind {
   /// 普通跳转（±秒、章节、进度条、收藏句）：在途期间字幕按目标位置算。
@@ -61,8 +68,11 @@ class SeekRequest {
   final int id;
   final SeekKind kind;
 
-  /// 目标位置（毫秒，原始播放轴）。
-  final int targetMs;
+  /// 目标位置（原始播放轴）。只用来在途期间报位置（经 [SeekTracker.reconcile] /
+  /// [SeekTracker.peek] / [SeekTracker.bestKnownPosition] 报成
+  /// [BestKnownPositionMs]），不和位置比：它是 [SeekTargetMs]，不是 `int`（诊断文本可以
+  /// 直接打印它）。
+  final SeekTargetMs targetMs;
 
   /// 发出时播放器的位置；没有位置时为 null。
   final int? fromMs;
@@ -134,23 +144,36 @@ abstract interface class SeekEventSource {
   void tagNextSeek(Object tag);
 }
 
+/// 位置按类型分开（fushi_core `seek_target.dart`，拍板台 review-pr4733-bestknown (a)）：
+/// 实时位置从播放器适配边界以 [LivePositionMs] 进来（构造时绑定的 `livePositionMs`、
+/// [reconcile] 的位置流），对外只报 [BestKnownPositionMs]（[reconcile] / [peek] /
+/// [bestKnownPosition]：在途时是目标，否则是实时位置或刚落地的落点）。两者之间没有
+/// 比较、没有相减，「位置 vs 目标 ± 容差」在编译期写不出来；要不要等落地读 [inFlight] /
+/// [isInFlight]、订阅 [settled]。
+///
+/// 绑成常量的实时来源（`livePositionMs: () => const LivePositionMs(-1)`）、喂常量的
+/// [reconcile] 不再是缺口：报出来的仍是 [BestKnownPositionMs]，要变回 `int` 只能经
+/// [BestKnownPositionMs.sinkMs]——那一处读由 `fushi_seek_target_unwrap` 按文件登记。
 class SeekTracker {
+  SeekTracker({required LivePositionMs? Function() livePositionMs})
+    : _livePositionMs = livePositionMs;
+
+  /// 播放器此刻报的位置（落地前是跳转前的旧值）。
+  final LivePositionMs? Function() _livePositionMs;
+
   int _nextId = 1;
   SeekRequest? _inFlight;
 
   /// 刚落地的那次 seek 的落点与落地那一刻播放器还吐着的旧位置：轮询位置还没跟上
   /// 之前，[reconcile] 用落点顶着（见 [reconcile]）。
-  int? _landedPositionMs;
-  int? _staleRawMs;
+  BestKnownPositionMs? _landedPosition;
+  LivePositionMs? _staleRaw;
 
   final StreamController<SeekSettlement> _settled =
       StreamController<SeekSettlement>.broadcast(sync: true);
 
   /// 在途（已发出、后端还没说落地或失败）的 seek；没有则为 null。
   SeekRequest? get inFlight => _inFlight;
-
-  /// 在途 seek 的目标；没有在途 seek 为 null。
-  int? get inFlightTargetMs => _inFlight?.targetMs;
 
   /// [kind] 类的 seek 正在途。
   bool isInFlight(SeekKind kind) => _inFlight?.kind == kind;
@@ -160,23 +183,31 @@ class SeekTracker {
 
   /// 登记一次即将发出的 seek。必须在把命令交给后端**之前**调（[fromMs] 此刻还是
   /// 跳转前的位置）。上一条在途记录被顶替。
+  ///
+  /// [fileIndex] 是多文件媒体（有声书）的目标文件下标，单文件媒体为 0。
   SeekRequest begin({
     required SeekKind kind,
     required int targetMs,
     required int? fromMs,
+    int fileIndex = 0,
   }) {
     _settle(SeekOutcome.superseded);
-    _landedPositionMs = null;
-    _staleRawMs = null;
-    return _inFlight = SeekRequest._(_nextId++, kind, targetMs, fromMs);
+    _landedPosition = null;
+    _staleRaw = null;
+    return _inFlight = SeekRequest._(
+      _nextId++,
+      kind,
+      SeekTargetMs(targetMs, fileIndex: fileIndex),
+      fromMs,
+    );
   }
 
-  /// 后端的一项回报。[rawPositionMs] 是此刻播放器还吐着的位置（落地那一刻可能仍是
-  /// 跳转前的旧值）。
+  /// 后端的一项回报。落地那一刻播放器还吐着的位置（可能仍是跳转前的旧值）从绑定的
+  /// 实时来源读，[reconcile] / [peek] 在它更新之前用落点顶着。
   ///
   /// 只有 [SeekBackendEvent.tag] 就是在途记录本身时才收场：更早一次 seek 的迟到回报
   /// （已被顶替）、没人认领的命令、目标恰好相同的别的请求，一律忽略。
-  void onBackendEvent(SeekBackendEvent event, {int? rawPositionMs}) {
+  void onBackendEvent(SeekBackendEvent event) {
     final SeekRequest? request = _inFlight;
     if (request == null || !identical(request, event.tag)) return;
     if (!event.landed) {
@@ -186,8 +217,10 @@ class SeekTracker {
       return;
     }
     final int? positionMs = event.positionMs;
-    _landedPositionMs = positionMs;
-    _staleRawMs = positionMs == null ? null : rawPositionMs;
+    _landedPosition = positionMs == null
+        ? null
+        : BestKnownPositionMs.landed(request.targetMs, positionMs: positionMs);
+    _staleRaw = positionMs == null ? null : _livePositionMs();
     _settle(SeekOutcome.landed, positionMs: positionMs);
   }
 
@@ -213,8 +246,8 @@ class SeekTracker {
       rethrow;
     }
     if (!identical(_inFlight, request)) return false;
-    _landedPositionMs = null;
-    _staleRawMs = null;
+    _landedPosition = null;
+    _staleRaw = null;
     _settle(SeekOutcome.landed);
     return true;
   }
@@ -228,37 +261,56 @@ class SeekTracker {
   /// 换片 / 销毁：在途记录作废。
   void clear() {
     _settle(SeekOutcome.superseded);
-    _landedPositionMs = null;
-    _staleRawMs = null;
+    _landedPosition = null;
+    _staleRaw = null;
   }
 
-  /// 把播放器吐的位置 [rawMs] 调和成可信位置：
+  /// 把位置流送来的实时位置 [raw] 调和成最佳已知位置：
   ///
-  /// - [SeekKind.plain] / [SeekKind.restore] 在途：返回目标（播放器还吐着旧值）；
-  /// - [SeekKind.cue] 在途：原样返回（高亮由跳句快照钉住）；
-  /// - 刚落地、播放器的位置流还没更新（仍等于落地那一刻的旧值）：返回后端报的落点；
-  /// - 其余：原样返回。
-  int reconcile(int rawMs) {
+  /// - [SeekKind.plain] / [SeekKind.restore] 在途：报目标（播放器还吐着旧值）；
+  /// - [SeekKind.cue] 在途：原样报（高亮由跳句快照钉住）；
+  /// - 刚落地、播放器的位置流还没更新（仍等于落地那一刻的旧值）：报后端给的落点；
+  /// - 其余：原样报。
+  BestKnownPositionMs reconcile(LivePositionMs raw) {
     final SeekRequest? request = _inFlight;
     if (request != null) {
-      return request.kind == SeekKind.cue ? rawMs : request.targetMs;
+      return request.kind == SeekKind.cue
+          ? BestKnownPositionMs.live(raw)
+          : BestKnownPositionMs.target(request.targetMs);
     }
-    final int? landed = _landedPositionMs;
-    if (landed == null) return rawMs;
-    if (rawMs == _staleRawMs) return landed;
-    _landedPositionMs = null;
-    _staleRawMs = null;
-    return rawMs;
+    final BestKnownPositionMs? landed = _landedPosition;
+    if (landed == null) return BestKnownPositionMs.live(raw);
+    if (raw == _staleRaw) return landed;
+    _landedPosition = null;
+    _staleRaw = null;
+    return BestKnownPositionMs.live(raw);
   }
 
-  /// [reconcile] 的无副作用版本（每帧读的时钟用）。
-  int peek(int rawMs) {
+  /// [reconcile] 的无副作用版本（每帧读的时钟用），位置取绑定的实时来源。在途的跳句
+  /// 与没有 seek 在途时，实时来源还没有位置（未载入）就报 null。
+  BestKnownPositionMs? peek() {
+    final LivePositionMs? raw = _livePositionMs();
     final SeekRequest? request = _inFlight;
-    if (request != null) {
-      return request.kind == SeekKind.cue ? rawMs : request.targetMs;
+    if (request != null && request.kind != SeekKind.cue) {
+      return BestKnownPositionMs.target(request.targetMs);
     }
-    final int? landed = _landedPositionMs;
-    return landed != null && rawMs == _staleRawMs ? landed : rawMs;
+    if (raw == null) return null;
+    final BestKnownPositionMs? landed = request == null
+        ? _landedPosition
+        : null;
+    return landed != null && raw == _staleRaw
+        ? landed
+        : BestKnownPositionMs.live(raw);
+  }
+
+  /// 最佳已知位置：有 seek 在途（不分种类）时取它的目标，否则取绑定的实时位置——
+  /// 「按当前位置重开流」、相对 seek 的基准、播放条显示用（与 [reconcile] 不同：跳句
+  /// 在途也报目标，不管落地后的旧值顶替）。实时来源还没有位置时为 null。
+  BestKnownPositionMs? bestKnownPosition() {
+    final SeekRequest? request = _inFlight;
+    if (request != null) return BestKnownPositionMs.target(request.targetMs);
+    final LivePositionMs? raw = _livePositionMs();
+    return raw == null ? null : BestKnownPositionMs.live(raw);
   }
 
   void _settle(SeekOutcome outcome, {int? positionMs}) {

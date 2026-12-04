@@ -26,6 +26,7 @@ import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/fushi_toolbar.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/inert_profile_repository.dart';
@@ -90,13 +91,12 @@ class _AutoLookupAppModel extends AppModel {
   final List<String> searches = <String>[];
 
   @override
-  Future<DictionarySearchResult> searchDictionaryWithRuby({
-    required String searchTerm,
-    required List<FushiRubySpan> rubySpans,
-    bool searchWithWildcards = false,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
+    bool useCache = true,
+    bool allowRemoteLookup = true,
   }) {
-    searches.add(searchTerm);
+    searches.add(query.rawTerm);
     // 永不完成：浮层停在「查询中」，不往下渲染要连 Anki / 数据库的结果卡——本组
     // 只验证「新句到达时发起了哪次查词」。
     return Completer<DictionarySearchResult>().future;

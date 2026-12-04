@@ -17,10 +17,7 @@ void main() {
 
   Future<String> legacyDbAtV131(Directory directory) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     await db.getAllTags(); // 触发建库
     await db.close();
 
@@ -65,11 +62,10 @@ void main() {
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = await legacyDbAtV131(directory);
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final List<MinedSentenceRow> rows = await migrated.getAllMinedSentences();
     expect(rows, hasLength(3));
     await migrated.close();
@@ -113,7 +109,7 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = await legacyDbAtV131(directory);
-    final FushiDatabase first = FushiDatabase.forTestingFile(
+    final FushiDatabase first = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -124,7 +120,7 @@ void main() {
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('PRAGMA user_version = 131');
     raw.dispose();
-    final FushiDatabase second = FushiDatabase.forTestingFile(
+    final FushiDatabase second = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );

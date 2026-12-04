@@ -7,7 +7,6 @@ import 'package:path/path.dart' as p;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:fushi/src/media/audiobook/srt_book_missing_audio.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/media/sources/book_cover_file_resolver.dart';
@@ -61,6 +60,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart' as pref_keys;
 import 'package:fushi/src/media/sources/book_media_identifier.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 export 'package:fushi_engine/media/media_pref_keys.dart'
     show kReaderSourcePersistedKey;
 
@@ -125,13 +125,18 @@ final srtBooksProvider = FutureProvider<List<SrtBook>>((ref) {
   return SrtBookRepository(db).listAll();
 });
 
-/// 书架字幕书卡「音频文件丢失」的断链 uid 集合：随 [srtBooksProvider] 每出一份
-/// 新列表异步探一次，卡片 build 只查集合，不再逐卡同步探盘（gap-novelmisc-2）。
+/// 书架字幕书卡「音频文件丢失」的断链 uid 集合（gap-novelmisc-2）：[srtBooksProvider]
+/// 每出一份新书单就经 [SrtBookRepository.probeMissingAudioUids] 在后台 isolate 探一次
+/// 盘，卡片 build 只查集合，不逐卡同步探盘。路径是「根 + 相对路径」（v183），换数据根
+/// 不再遗弃库里的路径，这里只判定、不改写行（读时自愈已随逻辑路径删除），所以只需由
+/// 显示断链态的字幕书卡订阅。
 final srtBookMissingAudioUidsProvider = FutureProvider<Set<String>>((
   ref,
 ) async {
-  final List<SrtBook> books = await ref.watch(srtBooksProvider.future);
-  return SrtBookMissingAudio.probeMissingUids(books);
+  // 只要库句柄：重算由书单（[srtBooksProvider]）触发，不订阅整个 AppModel。
+  final FushiDatabase db = ref.read(appProvider).database;
+  await ref.watch(srtBooksProvider.future);
+  return SrtBookRepository(db).probeMissingAudioUids();
 });
 
 /// 每本书的「最后阅读时间」（毫秒，key=书稳定身份：
@@ -666,8 +671,9 @@ class ReaderFushiSource extends ReaderMediaSource {
     // 阅读位置一次整表取完（书 uid → 位置）。之前每本各查一次
     // `findByBookUid`：Drift 在单连接上串行执行，`Future.wait` 只能重叠 await、
     // 重叠不了 SQL，书架延迟仍随库大小线性增长（N 次往返 + N 次语句准备）。
-    final Map<String, ReaderPosition> positions =
-        await ReaderPositionRepository(db).findAllByBookUid();
+    final Map<String, ReaderPosition> positions = await ReaderProgressStore(
+      db,
+    ).findAllByBookUid();
     // 在线漫画的章状态同样一次整表取完（书 uid → 章 key → 行），进度按章
     // readAt 算（BUG-4356，[onlineMangaShelfProgress]）。
     final Map<String, Map<String, MangaChapterStateRow>> chapterStates =
@@ -705,7 +711,7 @@ class ReaderFushiSource extends ReaderMediaSource {
     // v82：位置键 = 行 uid（空 uid 视同无阅读记录）。
     final ReaderPosition? pos = book.uid.isEmpty
         ? null
-        : await ReaderPositionRepository(db).findByBookUid(book.uid);
+        : await ReaderProgressStore(db).findByBookUid(book.uid);
     return _bookToMediaItem(
       book,
       pos,
@@ -1130,6 +1136,9 @@ class ReaderFushiSource extends ReaderMediaSource {
                 layout: await DownloadRoot.current(),
               );
           await writeOnlineMangaShelfSidecar(relocated);
+        } on StorageReadonlyException {
+          // 只读不是「删除失败」：原样交给调用面按只读提示 / 回包。
+          rethrow;
         } on Object catch (e, stack) {
           ErrorLogService.instance.log(
             'ReaderFushiSource.deleteBook.keepDownloads',
@@ -1204,10 +1213,14 @@ class ReaderFushiSource extends ReaderMediaSource {
         // 不在这里删：它们是删掉的那些行的受管文件（`epub_books.extract_dir` 带账本声明，
         // 持久目录按书键派生登记，第 3 批 D3 / BUG-5825），删行的触发器已释放引用，由
         // 唯一回收器 `ManagedFileKeeper` 删（目录被占用时记失败、下轮再试，不翻转删除
-        // 结果）。这里只删按解压路径命名、落在 support 根的派生插图表缓存。
+        // 结果）。这里只删按解压路径命名、落在 support 根的派生插图表缓存，以及在线漫画
+        // 落在下载根（不是受管根，账本不回收）里的书目录。
         if (bookRow != null && !keepFiles) {
           await deleteEpubImageIndexCache(
             rootRegistry.localPathOrEmpty(bookRow.extractDir),
+          );
+          await OnlineMangaLibraryService.deleteDownloadedBookDirectory(
+            bookRow,
           );
         }
         // v155：条目附加图（横版背景 / logo）行已随 deleteEpubBook 同事务删，删行的
@@ -1276,6 +1289,8 @@ class ReaderFushiSource extends ReaderMediaSource {
       );
       debugPrint('[ReaderFushiSource] deleteBook: $reason');
       return DeleteBookResult.failure(reason);
+    } on StorageReadonlyException {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushiSource.deleteBook', e, stack);
       debugPrint('[ReaderFushiSource] deleteBook failed: $e');
@@ -1419,6 +1434,8 @@ class ReaderFushiSource extends ReaderMediaSource {
         return DeleteBookResult.failure(reason);
       }
       return DeleteBookResult.success(localFiles: removed.localFiles);
+    } on StorageReadonlyException {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiSource.deleteSrtShelfBook',
@@ -1460,8 +1477,8 @@ class ReaderFushiSource extends ReaderMediaSource {
   ///
   /// **不要直接读 [readerSettings]。** 它在整个进程里只有一个赋值点
   /// （`AppModel._initialiseOnce()`），而 `AppModel.initialiseForDictionaryPopup()`
-  /// 从不给它赋值。于是在 Android 独立 `:popup` 进程与悬浮查词窗
-  /// （`popup_main.dart` / `floating_dict_main.dart`）里它**恒为 null**：任何直接
+  /// 从不给它赋值。于是在 Android 独立 `:popup` 进程
+  /// （`popup_main.dart`）里它**恒为 null**：任何直接
   /// 读它的判据在 app 外查词时都会静默退化成「用户什么都没配」。
   ///
   /// 没有活着的阅读器时退到偏好缓存背书的实例：[ReaderSettings] 不存偏好副本，是
@@ -2635,12 +2652,19 @@ class ReaderFushiSource extends ReaderMediaSource {
     onSettingsChangedLive?.call();
   }
 
-  String get readerViewMode =>
+  ReaderViewMode get readerViewMode =>
       readerSettings?.viewMode ??
-      getPreference<String>(key: 'view_mode', defaultValue: 'paginated');
-  Future<void> setReaderViewMode(String v) async {
+      ReaderViewMode.readPreference(
+        (String key, String defaultValue) =>
+            getPreference<String>(key: key, defaultValue: defaultValue),
+      );
+  Future<void> setReaderViewMode(ReaderViewMode v) async {
     await (readerSettings?.setViewMode(v) ??
-        setPreference<String>(key: 'view_mode', value: v));
+        ReaderViewMode.writePreference(
+          v,
+          (String key, String value) =>
+              setPreference<String>(key: key, value: value),
+        ));
     onSettingsChangedLive?.call();
   }
 

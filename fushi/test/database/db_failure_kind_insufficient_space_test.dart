@@ -42,7 +42,7 @@ void main() {
   });
 
   Future<void> seedHealthyDb() async {
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(tempDir.path);
+    final FushiDatabase db = FushiDatabase(tempDir.path);
     await db.setPref('bug5076_marker', 'kept');
     await db.close();
   }
@@ -64,7 +64,7 @@ void main() {
   }
 
   Future<Object?> openAndCapture() async {
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(tempDir.path);
+    final FushiDatabase db = FushiDatabase(tempDir.path);
     addTearDown(() async {
       try {
         await db.close();
@@ -155,9 +155,13 @@ void main() {
       Directory('$dbPath-wal').createSync();
       final Uint8List before = File(dbPath).readAsBytesSync();
       debugDbVolumeOutOfSpaceForTesting = (String _) => false;
-      final List<String> attempted = <String>[];
+      // 开库在后台 isolate 里跑（F8），钩子随开库请求带过去、在那边执行：调用方的
+      // 局部变量看不到它的副作用，「走到了快照」用库目录里的标记文件作证。
+      final File attempted = File(p.join(tempDir.path, 'snapshot-attempted'));
       debugSidecarSnapshotCopyForTesting = (File src, String destPath) async {
-        attempted.add(destPath);
+        File(
+          p.join(p.dirname(destPath), 'snapshot-attempted'),
+        ).writeAsStringSync(destPath);
         File(destPath).writeAsBytesSync(Uint8List(16));
         throw FileSystemException(
           'Cannot copy file',
@@ -167,7 +171,7 @@ void main() {
       };
 
       final Object? caught = await openAndCapture();
-      expect(attempted, isNotEmpty, reason: '必须真的走到 Layer 2 快照');
+      expect(attempted.existsSync(), isTrue, reason: '必须真的走到 Layer 2 快照');
       expect(
         caught,
         isA<FushiDatabaseUnrecoverableException>().having(

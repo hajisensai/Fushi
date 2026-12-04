@@ -31,7 +31,7 @@ void main() {
         (point: MigrationFaultPoint.afterSegmentCommit, label: null),
       ],
       upgrade: (Directory dbDir, _I2Fault? crashAt) async {
-        final FushiDatabase db = FushiDatabase.forTestingDirectory(
+        final FushiDatabase db = FushiDatabase(
           dbDir.path,
           hostContext: DatabaseHostContext.forTests(
             faults: crashAt == null ? null : _CrashInI2(crashAt),

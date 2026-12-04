@@ -37,7 +37,6 @@ import 'package:fushi/src/utils/misc/dashboard_remote_merge.dart'
 import 'package:fushi/src/utils/misc/dashboard_server_continue.dart'
     show ServerContinueCandidate, mergeServerContinue;
 import 'package:fushi_core/fushi_core.dart' show MediaKind, VideoBookRow;
-import 'package:fushi_engine/stats/stat_facts.dart' show StatFact;
 
 /// 首页「继续」最多几张卡。
 const int kHomeContinueLimit = 10;
@@ -239,7 +238,7 @@ class HomeContinueInputs {
   /// 视频行 + 合集归属索引（视频行已去掉上锁的）。
   final HomeDashboardVideoIndex videoIndex;
 
-  /// 每个视频的最近观看时刻（[homeContinueVideoWatchAtByUid]）。
+  /// 每个视频的最近观看时刻（事实面的 `statRecencyOf(...).byKey`）。
   final Map<String, int> videoWatchAtByUid;
 
   /// 已入库到本机的媒体服务器视频行 → `mediaServerItemKey`；不是媒体服务器行为
@@ -485,15 +484,3 @@ splitPrimaryCollectionMembership(
       e.key: e.value.sortIndex,
   },
 );
-
-/// 每个视频的最近观看时刻：观看域日面事实按 bookUid 取 lastActiveMs 最大值
-/// （legacy 无身份行 mediaKey '' 跳过）。
-Map<String, int> homeContinueVideoWatchAtByUid(Iterable<StatFact> watch) {
-  final Map<String, int> watchAt = <String, int>{};
-  for (final StatFact w in watch) {
-    final String uid = w.mediaKey;
-    if (uid.isEmpty) continue;
-    if (w.lastActiveMs > (watchAt[uid] ?? 0)) watchAt[uid] = w.lastActiveMs;
-  }
-  return watchAt;
-}

@@ -592,9 +592,14 @@ void main() {
         .split('Future<AppVideoSubtitleTarget?> webVideoSubtitleTarget(')[1]
         .split('VideoSubtitleEpisodeResult? webVideoSubtitleJobEpisode(')[0];
     expect(target, contains('.resolveStream('));
+    // 第 3 批起字幕来源列是类型化的 StoredSubtitleSource：本机路径经
+    // storedSubtitleSourceOf 换成库内形态再写。按去空白比，不怕 dart format 折行。
     expect(
-      target,
-      contains('remember: (String subtitlePath) => repo.updateSubtitleSource('),
+      target.replaceAll(RegExp(r'\s+'), ''),
+      contains(
+        'remember:(StringsubtitlePath)=>repo.updateSubtitleSource('
+        'bookUid,storedSubtitleSourceOf(subtitlePath),)',
+      ),
     );
     expect(target, contains('videoStreamSubtitleFrameSource('));
     expect(

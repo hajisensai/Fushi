@@ -14,14 +14,14 @@ Future<FushiDatabase> _openDb() async {
   return db;
 }
 
-/// 真实文件库：`FushiDatabase.forTestingDirectory(dir)` 才会走 `PRAGMA foreign_keys = ON`，
+/// 真实文件库：`FushiDatabase(dir)` 才会走 `PRAGMA foreign_keys = ON`，
 /// cascade 断言必须用这个（内存 forTesting 不开外键）。
 Future<FushiDatabase> _openRealDb() async {
   final Directory dir = await Directory.systemTemp.createTemp(
     'fushi_galgame_tags_test_',
   );
   addTearDown(() async => dir.delete(recursive: true));
-  final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
+  final FushiDatabase db = FushiDatabase(dir.path);
   addTearDown(db.close);
   return db;
 }

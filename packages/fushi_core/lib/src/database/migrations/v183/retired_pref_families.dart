@@ -1,8 +1,9 @@
 /// 第 3 批搬出偏好表的键族（F5 第二步，设计 §3.5、§10.1 第 3 条）。
 ///
-/// 每个搬键族的 PR（H1 / I1 / I2 / E3 / F5b）在**这里**加一条
-/// `PrefKeyFamily.retired(prefix: …, movedTo: '<表>')`，并删掉该族在 app 登记表里原来的
-/// 声明（同模式重复登记会让 `PrefKeyRegistry` 构造期就抛）。退役判定**只认本列表**
+/// 每个搬键族的 PR（H1 / I1 / I2 / E3 / F5b）在**这里**声明一条 [RetiredPrefFamily] 并收进
+/// [kV183RetiredPrefFamilies]，删掉该族在 app 登记表里原来的声明（同模式重复登记会让
+/// `PrefKeyRegistry` 构造期就抛）。v183 段读删退役键只经 [RetiredPrefSlice]（见
+/// [RetiredPrefFamily]）。退役判定**只认本列表**
 /// （[v183RetiredPrefFamilyOf]），不经任何宿主的登记表，所以测试库的空登记表也不会让它
 /// 变空。消费者：
 /// - 库的偏好写入口（`FushiDatabase` 的 `_recordPrefWrite`，每个写入口都经它）：写退役键
@@ -41,7 +42,7 @@ const String kV182VideoDurationPrefix = 'video_duration_ms_';
 const String kV183VideoProgressTable = 'video_progress';
 
 /// v182 的沙盒重定位台账：上次启动时的 documents 根（app 的
-/// `LegacyRootHints.ledgerPrefKeys` 按它认旧根，见 `d2/legacy_root_ledger` 段）。
+/// `LegacyRootHints.readsSandboxLedger` 的宿主按它认旧根，见 `d2/legacy_root_ledger` 段）。
 const String kV182SandboxLedgerDocumentsRootPrefKey =
     'sandbox_last_documents_root';
 
@@ -54,80 +55,233 @@ const List<String> kV182SandboxLedgerPrefKeys = <String>[
   kV182SandboxLedgerSupportRootPrefKey,
 ];
 
-/// 已退役的偏好键族（见库文档）。P0 落地时为空，各项 PR 追加。
+/// 一个已退役的偏好键族：v183 段把它的值搬进专用表，此后不读不写。
 ///
-/// F5b 的族从 `f5b/state` 段的登记 [kF5bStateFamilies] 派生（搬了就退役）。
-final List<PrefKeyFamily<Object?>> kV183RetiredPrefKeyFamilies =
-    List<PrefKeyFamily<Object?>>.unmodifiable(<PrefKeyFamily<Object?>>[
+/// 构造函数是私有的，实例只在本文件声明并全部收进 [kV183RetiredPrefFamilies]，所以拿到
+/// 一个 [RetiredPrefFamily] 就等于拿到一条已登记的退役族（[declaration] 由 app / 服务端
+/// 登记表经 [kV183RetiredPrefKeyFamilies] 展开）。v183 段读删退役键只经库的类型化入口
+/// `FushiDatabase.getRetiredPrefRows` / `deleteRetiredPrefRows`，实参是本族上切出的
+/// [RetiredPrefSlice]（整族 [all]、一个成员 [key]、一片 [under]），不再手拼键名交给
+/// 按字符串收键的偏好原语——那样的键名守卫解析不出（`preference_keys_guard_test`）。
+final class RetiredPrefFamily {
+  RetiredPrefFamily._({required this.prefix, required String movedTo})
+    : declaration = PrefKeyFamily.retired(prefix: prefix, movedTo: movedTo);
+
+  /// 键前缀（退役族都是前缀族）。
+  final String prefix;
+
+  /// 登记表里的声明（[PrefKeyFamily.retired]）。
+  final PrefKeyFamily<Object?> declaration;
+
+  /// 值搬去的地方。
+  String get movedTo => declaration.retiredMovedTo!;
+
+  /// 整族。
+  RetiredPrefSlice get all => RetiredPrefSlice._(this, '', exact: false);
+
+  /// 成员 `<prefix><segment>` 这一个键。
+  RetiredPrefSlice key(String segment) =>
+      RetiredPrefSlice._(this, segment, exact: true);
+
+  /// 以 `<prefix><head>` 开头的全部键（一个成员派生的一组键，如扫描日志 `<快照键>~…`）。
+  RetiredPrefSlice under(String head) =>
+      RetiredPrefSlice._(this, head, exact: false);
+
+  @override
+  String toString() => 'RetiredPrefFamily($prefix -> $movedTo)';
+}
+
+/// 退役族 [family] 上切出的一片键：[exact] 时恰是 `<prefix><head>` 这一个键，否则是以它
+/// 开头的全部键。只能经 [RetiredPrefFamily] 的 `all` / `key` / `under` 得到，所以片里的
+/// 键一定落在一条已登记的退役族里。
+final class RetiredPrefSlice {
+  const RetiredPrefSlice._(this.family, this.head, {required this.exact});
+
+  /// 所在的退役族。
+  final RetiredPrefFamily family;
+
+  /// 族前缀之后写死的那一段。
+  final String head;
+
+  /// 是不是只有一个键。
+  final bool exact;
+
+  /// 片的键（[exact]）或键前缀。
+  String get keyOrPrefix => '${family.prefix}$head';
+
+  /// [key] 在不在这片里。
+  bool matches(String key) =>
+      exact ? key == keyOrPrefix : key.startsWith(keyOrPrefix);
+
+  /// 片里的键 [key] 去掉 [keyOrPrefix] 之后的部分（[exact] 时为空串）。
+  String restOf(String key) {
+    if (!matches(key)) {
+      throw ArgumentError.value(key, 'key', 'not in $this');
+    }
+    return key.substring(keyOrPrefix.length);
+  }
+
+  @override
+  String toString() =>
+      'RetiredPrefSlice(${exact ? keyOrPrefix : '$keyOrPrefix*'})';
+}
+
+/// 退役族里的一种键形：`<族前缀><infix><身份>`（有声书状态键的戳孪生
+/// `audiobook_pos_at_<k>` 是 `audiobook_pos_` 族里 infix 为 `at_` 的那一种）。
+final class RetiredPrefKeyShape {
+  const RetiredPrefKeyShape(this.family, [this.infix = '']);
+
+  /// 所在的退役族。
+  final RetiredPrefFamily family;
+
+  /// 族前缀与身份之间写死的一段。
+  final String infix;
+
+  /// 身份 [id] 的那一个键。
+  RetiredPrefSlice of(String id) => family.key('$infix$id');
+}
+
+/// I1：`srt_book_audio_missing_dismissed_<uid>`。
+final RetiredPrefFamily kRetiredSrtBookAudioMissingDismissed =
+    RetiredPrefFamily._(
+      prefix: kSrtBookAudioMissingDismissedPrefix,
+      movedTo: 'srt_books.audio_missing_dismissed_paths_json',
+    );
+
+/// I1：`srt_book_detached_audio_paths_<uid>`。
+final RetiredPrefFamily kRetiredSrtBookDetachedAudioPaths = RetiredPrefFamily._(
+  prefix: kSrtBookDetachedAudioPathsPrefix,
+  movedTo: 'srt_books.detached_audio_paths_json',
+);
+
+/// H1：视频断点（含 `_at_` 戳键与 `#ep<n>` 按集键）。
+final RetiredPrefFamily kRetiredVideoPosition = RetiredPrefFamily._(
+  prefix: kV182VideoPositionPrefix,
+  movedTo: kV183VideoProgressTable,
+);
+
+/// H1：视频看完标记（含 `_at_` 戳键）。
+final RetiredPrefFamily kRetiredVideoCompleted = RetiredPrefFamily._(
+  prefix: kV182VideoCompletedPrefix,
+  movedTo: kV183VideoProgressTable,
+);
+
+/// H1：视频片长。
+final RetiredPrefFamily kRetiredVideoDuration = RetiredPrefFamily._(
+  prefix: kV182VideoDurationPrefix,
+  movedTo: kV183VideoProgressTable,
+);
+
+/// I2：有声书位置（含戳键 `audiobook_pos_at_`）。
+final RetiredPrefFamily kRetiredAudiobookPosition = RetiredPrefFamily._(
+  prefix: 'audiobook_pos_',
+  movedTo: 'audiobook_progress',
+);
+
+/// I2：有声书调轴（含戳键 `audiobook_delay_at_`）。
+final RetiredPrefFamily kRetiredAudiobookDelay = RetiredPrefFamily._(
+  prefix: 'audiobook_delay_',
+  movedTo: 'audiobook_playback_settings',
+);
+
+/// I2：有声书倍速。
+final RetiredPrefFamily kRetiredAudiobookSpeed = RetiredPrefFamily._(
+  prefix: 'audiobook_speed_',
+  movedTo: 'audiobook_playback_settings',
+);
+
+/// I2：有声书音量。
+final RetiredPrefFamily kRetiredAudiobookVolume = RetiredPrefFamily._(
+  prefix: 'audiobook_volume_',
+  movedTo: 'audiobook_playback_settings',
+);
+
+/// I2：有声书跟随。
+final RetiredPrefFamily kRetiredAudiobookFollow = RetiredPrefFamily._(
+  prefix: 'audiobook_follow_',
+  movedTo: 'audiobook_playback_settings',
+);
+
+/// I2：有声书插图暂停。
+final RetiredPrefFamily kRetiredAudiobookImagePause = RetiredPrefFamily._(
+  prefix: 'audiobook_image_pause_',
+  movedTo: 'audiobook_playback_settings',
+);
+
+/// I2：有声书健康度覆盖。
+final RetiredPrefFamily kRetiredAudiobookHealthOverlay = RetiredPrefFamily._(
+  prefix: 'audiobook_health_overlay_',
+  movedTo: 'audiobooks',
+);
+
+/// E3：来源扫描索引（快照 `<prefix><来源 id>` + 逐条日志 `<快照键>~<rel>`）。
+final RetiredPrefFamily kRetiredSourceScanIndex = RetiredPrefFamily._(
+  prefix: kV182SourceScanIndexPrefix,
+  movedTo: 'source_entries',
+);
+
+/// F5b：[kF5bStateFamilies] 每一族的退役族（搬了就退役）。
+final Map<F5bStateFamily, RetiredPrefFamily> kRetiredF5bStateFamilies =
+    Map<F5bStateFamily, RetiredPrefFamily>.unmodifiable(
+      <F5bStateFamily, RetiredPrefFamily>{
+        for (final F5bStateFamily family in kF5bStateFamilies)
+          family: RetiredPrefFamily._(
+            prefix: family.prefix,
+            movedTo: family.table,
+          ),
+      },
+    );
+
+/// D2-app：沙盒重定位台账的 documents 根键。
+final RetiredPrefFamily kRetiredSandboxLedgerDocumentsRoot =
+    RetiredPrefFamily._(
+      prefix: kV182SandboxLedgerDocumentsRootPrefKey,
+      movedTo: _kSandboxLedgerDropped,
+    );
+
+/// D2-app：沙盒重定位台账的 support 根键。
+final RetiredPrefFamily kRetiredSandboxLedgerSupportRoot = RetiredPrefFamily._(
+  prefix: kV182SandboxLedgerSupportRootPrefKey,
+  movedTo: _kSandboxLedgerDropped,
+);
+
+const String _kSandboxLedgerDropped = '(dropped: d2/legacy_root_ledger)';
+
+/// 全部退役族（唯一来源，见库文档）。各项 PR 追加：在上面声明一条 [RetiredPrefFamily]，
+/// 收进这里，并删掉该族在 app 登记表里原来的声明。
+final List<RetiredPrefFamily> kV183RetiredPrefFamilies =
+    List<RetiredPrefFamily>.unmodifiable(<RetiredPrefFamily>[
       // I1：srt_book_* 两族进 srt_books 两列（设计 §3.7）。
-      PrefKeyFamily.retired(
-        prefix: kSrtBookAudioMissingDismissedPrefix,
-        movedTo: 'srt_books.audio_missing_dismissed_paths_json',
-      ),
-      PrefKeyFamily.retired(
-        prefix: kSrtBookDetachedAudioPathsPrefix,
-        movedTo: 'srt_books.detached_audio_paths_json',
-      ),
-      // H1（§3.6）：视频断点 / 看完标记 / 片长 → `video_progress`。前缀含各自的
-      // `_at_` 戳键（`video_remote_position_at_` / `video_remote_completed_at_`）与
-      // 按集键（`#ep<n>`）。
-      PrefKeyFamily.retired(
-        prefix: kV182VideoPositionPrefix,
-        movedTo: kV183VideoProgressTable,
-      ),
-      PrefKeyFamily.retired(
-        prefix: kV182VideoCompletedPrefix,
-        movedTo: kV183VideoProgressTable,
-      ),
-      PrefKeyFamily.retired(
-        prefix: kV182VideoDurationPrefix,
-        movedTo: kV183VideoProgressTable,
-      ),
+      kRetiredSrtBookAudioMissingDismissed,
+      kRetiredSrtBookDetachedAudioPaths,
+      // H1（§3.6）：视频断点 / 看完标记 / 片长 → `video_progress`。
+      kRetiredVideoPosition,
+      kRetiredVideoCompleted,
+      kRetiredVideoDuration,
       // I2（设计 §3.8，段 `i2/state`）：有声书位置进 `audiobook_progress`，逐本播放设置
       // 进 `audiobook_playback_settings`，健康度覆盖并回 `audiobooks` 的 health 列。
-      // `audiobook_pos_` 也覆盖它的戳键 `audiobook_pos_at_`（同理 `audiobook_delay_`）。
-      PrefKeyFamily.retired(
-        prefix: 'audiobook_pos_',
-        movedTo: 'audiobook_progress',
-      ),
-      PrefKeyFamily.retired(
-        prefix: 'audiobook_delay_',
-        movedTo: 'audiobook_playback_settings',
-      ),
-      PrefKeyFamily.retired(
-        prefix: 'audiobook_speed_',
-        movedTo: 'audiobook_playback_settings',
-      ),
-      PrefKeyFamily.retired(
-        prefix: 'audiobook_volume_',
-        movedTo: 'audiobook_playback_settings',
-      ),
-      PrefKeyFamily.retired(
-        prefix: 'audiobook_follow_',
-        movedTo: 'audiobook_playback_settings',
-      ),
-      PrefKeyFamily.retired(
-        prefix: 'audiobook_image_pause_',
-        movedTo: 'audiobook_playback_settings',
-      ),
-      PrefKeyFamily.retired(
-        prefix: 'audiobook_health_overlay_',
-        movedTo: 'audiobooks',
-      ),
-      // E3：来源扫描索引（快照 + 逐条日志 `<快照键>~<rel>`）→ `source_entries`。
-      PrefKeyFamily.retired(
-        prefix: kV182SourceScanIndexPrefix,
-        movedTo: 'source_entries',
-      ),
-      for (final F5bStateFamily family in kF5bStateFamilies)
-        PrefKeyFamily.retired(prefix: family.prefix, movedTo: family.table),
+      kRetiredAudiobookPosition,
+      kRetiredAudiobookDelay,
+      kRetiredAudiobookSpeed,
+      kRetiredAudiobookVolume,
+      kRetiredAudiobookFollow,
+      kRetiredAudiobookImagePause,
+      kRetiredAudiobookHealthOverlay,
+      // E3：来源扫描索引 → `source_entries`。
+      kRetiredSourceScanIndex,
+      ...kRetiredF5bStateFamilies.values,
       // D2-app：沙盒重定位台账。库里存逻辑路径后根漂移只需重新登记根，台账不再有消费者；
       // v183 认完旧根就删（`d2/legacy_root_ledger`），不搬去任何地方。
-      for (final String key in kV182SandboxLedgerPrefKeys)
-        PrefKeyFamily.retired(
-          prefix: key,
-          movedTo: '(dropped: d2/legacy_root_ledger)',
-        ),
+      kRetiredSandboxLedgerDocumentsRoot,
+      kRetiredSandboxLedgerSupportRoot,
+    ]);
+
+/// 已退役的偏好键族的登记表声明（[kV183RetiredPrefFamilies] 逐条的
+/// [RetiredPrefFamily.declaration]，app 与服务端登记表都展开它）。
+final List<PrefKeyFamily<Object?>> kV183RetiredPrefKeyFamilies =
+    List<PrefKeyFamily<Object?>>.unmodifiable(<PrefKeyFamily<Object?>>[
+      for (final RetiredPrefFamily family in kV183RetiredPrefFamilies)
+        family.declaration,
     ]);
 
 /// [key] 属于哪个退役键族；不属于任何一族时 null。[families] 只给测试注入，默认

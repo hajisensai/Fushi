@@ -9,6 +9,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/iptv_playlist_import.dart';
@@ -543,13 +544,14 @@ void main() {
       );
       addTearDown(db.close);
       final VideoBookRepository repo = VideoBookRepository(db);
-      final SplitPlaylistImportResult local = await repo.importSplitPlaylist(
-        collectionName: 'TV',
-        entries: const <PlaylistEntry>[
-          PlaylistEntry(title: 'ep1', path: '/videos/ep1.mkv'),
-          PlaylistEntry(title: 'ep2', path: '/videos/ep2.mkv'),
-        ],
-      );
+      final SplitPlaylistImportResult local =
+          await VideoLibraryIntake(repo.database).admitSplitPlaylist(
+            collectionName: 'TV',
+            entries: const <PlaylistEntry>[
+              PlaylistEntry(title: 'ep1', path: '/videos/ep1.mkv'),
+              PlaylistEntry(title: 'ep2', path: '/videos/ep2.mkv'),
+            ],
+          );
       final IptvPlaylistSource source = _remote(
         'https://iptv.example/lists/tv.m3u',
         listName: 'TV',

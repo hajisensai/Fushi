@@ -950,6 +950,135 @@ bool e(AppModel app) {
             t.lint(src.indexOf('flagPref', src.indexOf('bool e(')), 8),
           ]);
         },
+    'readyCheck_failureOutlet_countedPerTerminalCaller':
+        (PreferencesViaPrefsCoreTest t) async {
+          // 复审 prefs-core should-fix 1 与 followup should-fix 1：初始化总出口不用
+          // `on PrefsNotLoadedError { rethrow; }` 绕开计数（重抛在最外层没人接，停在启动画面）。
+          // catch 体只有一句对 `@failureOutlet` 成员的调用、`try` 又是终态（返回 void /
+          // Future<void> 的具名函数体的最后一条语句）时，这个 try 按调用方计一处（报在对出口的
+          // 调用上），出口的声明不计——同库里任何新调用方（不是三个入口）也要占额度。
+          // 不是终态的（catch 之后 `return v` 把默认值带出去、函数有返回值）、体里多一句、
+          // 交给没标记的函数，照样按访问计；标在字段上不吃额度。
+          t.writePackageFile('lib/src/models/app_model.dart', _appModel);
+          const String src = '''
+import 'package:fushi_core/src/prefs/load_state.dart';
+import 'package:test/src/models/app_model.dart';
+
+class Host {
+  String? error;
+
+  @failureOutlet
+  void fail(Object e) {
+    error = '\$e';
+  }
+
+  @failureOutlet
+  Future<void> failAsync(Object e) async {
+    error = '\$e';
+  }
+
+  @failureOutlet
+  final int notAnOutlet = 0;
+
+  void plain(Object e) {
+    error = '\$e';
+  }
+
+  Future<void> init(AppModel app) async {
+    try {
+      app.flagPref;
+      app.flagPref;
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  Future<void> initAwait(AppModel app) async {
+    try {
+      app.flagPref;
+    } catch (e) {
+      await failAsync(e);
+    }
+  }
+
+  void otherCaller(AppModel app) {
+    try {
+      app.flagPref;
+    } catch (e, s) {
+      fail(s);
+    }
+  }
+
+  bool defaults(AppModel app) {
+    try {
+      return app.flagPref;
+    } catch (e) {
+      fail(e);
+      return false;
+    }
+  }
+
+  bool returnsAfter(AppModel app) {
+    bool v = false;
+    try {
+      v = app.flagPref;
+    } catch (e) {
+      fail(e);
+    }
+    return v;
+  }
+
+  bool returnsAfterTyped(AppModel app) {
+    bool v = false;
+    try {
+      v = app.flagPref;
+    } on PrefsNotLoadedError catch (e) {
+      fail(e);
+    }
+    return v;
+  }
+
+  void notLast(AppModel app) {
+    try {
+      app.flagPref;
+    } catch (e) {
+      fail(e);
+    }
+    error = null;
+  }
+
+  dynamic valued(AppModel app) {
+    try {
+      app.flagPref;
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  void unmarked(AppModel app) {
+    try {
+      app.flagPref;
+    } catch (e) {
+      plain(e);
+    }
+  }
+}
+''';
+          int flagIn(String fn) => src.indexOf('flagPref', src.indexOf(fn));
+          await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            t.lintAt(src, '@failureOutlet', occurrence: 2),
+            // init 两次访问、一个 try：按调用方计一处，报在对出口的调用上。
+            t.lintAt(src, 'fail(e);', occurrence: 0),
+            t.lintAt(src, 'await failAsync(e);'),
+            t.lintAt(src, 'fail(s);'),
+            t.lint(flagIn('bool defaults('), 8),
+            t.lint(flagIn('bool returnsAfter('), 8),
+            t.lint(flagIn('bool returnsAfterTyped('), 8),
+            t.lint(flagIn('void notLast('), 8),
+            t.lint(flagIn('dynamic valued('), 8),
+            t.lint(flagIn('void unmarked('), 8),
+          ]);
+        },
     'readyCheck_redundantMarker_reported':
         (PreferencesViaPrefsCoreTest t) async {
           // 复审 wave1i nit：`@throwsUntilLoaded` 只留在派生看不见的地方——抽象 / external
@@ -1169,6 +1298,24 @@ Object reads(N n) {
 ''';
           await t.assertNoDiagnostics(src);
         },
+    'sql_backupMergeFacade_counts': (PreferencesViaPrefsCoreTest t) async {
+      // 备份合并门面（app 的 BackupMergeTarget.write / select）把 SQL 原样转交 drift，
+      // 门面在别的库、值流追不进去：门面本身按执行原语认，交给它的 SQL 照样算。门面上
+      // 别的 String 形参（目标表的说明之类）不是 SQL。
+      const String src = '''
+import 'package:fushi/src/sync/backup_merge_target.dart';
+
+Future<void> f(BackupMergeTarget t) async {
+  await t.write(Target.prefs, 'INSERT INTO preferences (key) VALUES (1)');
+  t.select('SELECT value FROM preferences');
+  t.note('FROM preferences');
+}
+''';
+      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+        t.lintAt(src, "'INSERT INTO preferences (key) VALUES (1)'"),
+        t.lintAt(src, "'SELECT value FROM preferences'"),
+      ]);
+    },
     'sql_onlyTextReachingAnExecutor_counts':
         (PreferencesViaPrefsCoreTest t) async {
           // 不变式：只有交给执行原语（drift / sqlite3 收 SQL 文本的方法）的字符串才按 SQL
@@ -1683,6 +1830,12 @@ final class ThrowsUntilLoaded {
 
 const ThrowsUntilLoaded throwsUntilLoaded = ThrowsUntilLoaded();
 
+final class FailureOutlet {
+  const FailureOutlet();
+}
+
+const FailureOutlet failureOutlet = FailureOutlet();
+
 // 测试用的 SDK 替身没有 StateError：在这里补一个（真库里是 dart:core 的那个）。
 class StateError extends Error {
   StateError(this.message);
@@ -1773,6 +1926,15 @@ class PreferencesViaPrefsCoreTest extends FushiRuleTest {
     newPackage('flutter').addFile('lib/widgets.dart', _flutterWidgets);
     newPackage('drift').addFile('lib/drift.dart', _drift);
     newPackage('sqlite3').addFile('lib/sqlite3.dart', _sqlite3);
+    newPackage('fushi').addFile('lib/src/sync/backup_merge_target.dart', '''
+enum Target { prefs }
+
+final class BackupMergeTarget {
+  Future<void> write(Target target, String sql) async {}
+  Object select(String sql) => sql;
+  void note(String text) {}
+}
+''');
     super.setUp();
   }
 }

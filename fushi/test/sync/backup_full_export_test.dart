@@ -56,7 +56,7 @@ void main() {
       await writeFile(p.join(srcAudio, 'h', 'a.mp3'), 'MP3');
       await writeFile(p.join(srcAudio, 'h', 'align.srt'), 'SRT');
 
-      final srcDb = FushiDatabase.forTestingDirectory(srcDbDir);
+      final srcDb = FushiDatabase(srcDbDir);
       await srcDb.insertEpubBook(
         EpubBooksCompanion.insert(
           bookKey: 'Bk',
@@ -130,7 +130,7 @@ void main() {
       expect(File(p.join(dstAudio, 'h', 'align.srt')).existsSync(), isTrue);
 
       // DB paths resolve onto the destination roots AND exist on disk.
-      final dstDb = FushiDatabase.forTestingDirectory(dstDbDir);
+      final dstDb = FushiDatabase(dstDbDir);
       try {
         final book = await dstDb.getEpubBook('Bk');
         final String? extractDir = rootRegistry.resolveNullable(
@@ -169,7 +169,7 @@ void main() {
     final String srcDbDir = p.join(src.path, 'db');
     Directory(srcDbDir).createSync(recursive: true);
     registerTestStorageRoots(documents: src.path, support: srcDbDir);
-    final srcDb = FushiDatabase.forTestingDirectory(srcDbDir);
+    final srcDb = FushiDatabase(srcDbDir);
     final zipPath = p.join(src.path, 'dbonly.zip');
     await BackupService(
       db: srcDb,
@@ -204,7 +204,7 @@ void main() {
     Directory(srcDbDir).createSync(recursive: true);
     registerTestStorageRoots(documents: src.path, support: srcDbDir);
     await writeFile(p.join(srcBooks, 'Bk', 'original.epub'), 'EPUB');
-    final srcDb = FushiDatabase.forTestingDirectory(srcDbDir);
+    final srcDb = FushiDatabase(srcDbDir);
     await srcDb.insertEpubBook(
       EpubBooksCompanion.insert(
         bookKey: 'Bk',

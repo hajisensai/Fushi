@@ -16,7 +16,7 @@
 // (also driven from popup_lookup_perf_bug3274_test.dart inside `flutter test`).
 
 const assert = require('assert');
-const { loadPopup } = require('./_popup_dom_host.js');
+const { loadPopup, makeElement, makeTextNode, dispatch } = require('./_popup_dom_host.js');
 
 function withContainer(sandbox) {
   const container = sandbox.document.createElement('div');
@@ -82,7 +82,7 @@ function makeMasonryBody(sandbox, skipped) {
   sandbox.__body = skipped.body;
   sandbox.layoutMasonry([skipped.body]);
   assert.strictEqual(skipped.reads(), 0, '被跳过渲染的词条被读了几何：会强制排版整棵屏外子树');
-  assert.strictEqual(skipped.body.style.position, undefined, '被跳过渲染的词条不应被 masonry 改写');
+  assert.strictEqual(skipped.body.style.position, '', '被跳过渲染的词条不应被 masonry 改写');
 
   sandbox.__entry = skipped.entry;
   sandbox.__fushiOnLazyEntryVisibility({ currentTarget: skipped.entry, skipped: false });
@@ -96,9 +96,9 @@ function makeMasonryBody(sandbox, skipped) {
 // 3. 列数读内联值，不触发 getComputedStyle。
 {
   let computedCalls = 0;
-  const sandbox = loadPopup((sb) => {
+  const sandbox = loadPopup({ beforeRun: (sb) => {
     sb.getComputedStyle = () => { computedCalls++; return { getPropertyValue() { return '1'; } }; };
-  });
+  } });
   sandbox.document.documentElement.style.getPropertyValue = (k) => (k === '--dict-columns' ? '3' : '');
   sandbox.window.innerWidth = 1200;
   computedCalls = 0;
@@ -108,78 +108,24 @@ function makeMasonryBody(sandbox, skipped) {
 }
 
 // ---------- 4. 长释义切块 ----------
-// 带父子关系与节点移动的微型 DOM（_popup_dom_host 的假元素不支持 insertBefore / replaceWith）。
-function miniNode(type, tag, text) {
-  const node = {
-    nodeType: type, tagName: tag, _text: text || '', parentNode: null, childNodes: [],
-    style: {}, listeners: {},
-    classList: {
-      _s: new Set(),
-      add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, contains(c) { return this._s.has(c); },
-    },
-    get className() { return [...this.classList._s].join(' '); },
-    set className(v) { this.classList._s = new Set(String(v).split(/\s+/).filter(Boolean)); },
-    get children() { return this.childNodes.filter((n) => n.nodeType === 1); },
-    get textContent() { return type === 3 ? this._text : this.childNodes.map((n) => n.textContent).join(''); },
-    appendChild(c) {
-      if (c.parentNode) {
-        c.parentNode._remove(c);
-      }
-      c.parentNode = this;
-      this.childNodes.push(c);
-      return c;
-    },
-    insertBefore(c, ref) {
-      if (c.parentNode) {
-        c.parentNode._remove(c);
-      }
-      c.parentNode = this;
-      this.childNodes.splice(this.childNodes.indexOf(ref), 0, c);
-      return c;
-    },
-    _remove(c) { this.childNodes = this.childNodes.filter((n) => n !== c); c.parentNode = null; },
-    replaceWith(...nodes) {
-      const parent = this.parentNode;
-      let at = parent.childNodes.indexOf(this);
-      parent._remove(this);
-      nodes.forEach((n) => {
-        if (n.parentNode) {
-          n.parentNode._remove(n);
-        }
-        n.parentNode = parent;
-        parent.childNodes.splice(at++, 0, n);
-      });
-    },
-    addEventListener(t, fn) { this.listeners[t] = fn; },
-    removeEventListener(t) { delete this.listeners[t]; },
-    querySelectorAll(sel) {
-      const cls = sel.replace(/^\./, '');
-      const out = [];
-      const walk = (n) => n.children.forEach((c) => { if (c.classList.contains(cls)) out.push(c); walk(c); });
-      walk(this);
-      return out;
-    },
-  };
-  return node;
-}
-const T = (s) => miniNode(3, undefined, s);
-const E = (tag, ...kids) => { const n = miniNode(1, tag); kids.forEach((k) => n.appendChild(k)); return n; };
+// 共享宿主的假节点（真 DOM 的父子关系、节点移动、replaceWith 都有）。
+const T = (s) => makeTextNode(s);
+const E = (tag, ...kids) => { const n = makeElement(tag); kids.forEach((k) => n.appendChild(k)); return n; };
 const txt = (n) => 'あ'.repeat(n);
 
 const BLINK_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 Edg/141.0.0.0';
 const WEBKIT_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)';
 
 function chunkSandbox(dictStyles, userAgent) {
-  const sandbox = loadPopup((sb) => {
+  const sandbox = loadPopup({ beforeRun: (sb) => {
     sb.window.oncontentvisibilityautostatechange = null;
     sb.CSS = { supports: () => true };
     sb.navigator = { userAgent: userAgent || BLINK_UA };
-  });
-  sandbox.document.createElement = (tag) => miniNode(1, String(tag).toUpperCase());
+  } });
   sandbox.document.documentElement.style.getPropertyValue = (k) => (k === '--dict-columns' ? '2' : '');
   sandbox.window.innerWidth = 900;
   sandbox.window.dictionaryStyles = dictStyles || {};
-  const probe = miniNode(1, 'DIV');
+  const probe = E('DIV');
   sandbox.__fushiMarkLazyEntry(probe);
   assert.ok(probe.classList.contains('fushi-lazy-entry'), '沙盒应模拟支持 content-visibility 的引擎');
   return sandbox;
@@ -212,7 +158,7 @@ function chunkSandbox(dictStyles, userAgent) {
   sandbox.__root = root;
   sandbox.__fushiChunkLongGlossary(sandbox.__root, '明鏡');
   assert.strictEqual(root.querySelectorAll('.fushi-lazy-chunk').length, 0, 'WebKit 上不得切块');
-  const entryProbe = miniNode(1, 'DIV');
+  const entryProbe = E('DIV');
   sandbox.__fushiMarkLazyEntry(entryProbe);
   assert.ok(entryProbe.classList.contains('fushi-lazy-entry'), '词条级按需渲染在 WebKit 上照常生效');
 }
@@ -254,10 +200,10 @@ function chunkSandbox(dictStyles, userAgent) {
   sandbox.__fushiChunkLongGlossary(sandbox.__root2, '明鏡');
   assert.strictEqual(root.querySelectorAll('.fushi-lazy-chunk').length, 4);
   // 浏览器判定第 0 段进入预渲染区：立刻回到普通渲染，用户看到的永远是原样排版。
-  blocks[0].listeners.contentvisibilityautostatechange({ currentTarget: blocks[0], skipped: false });
+  dispatch(blocks[0], 'contentvisibilityautostatechange', { skipped: false });
   assert.ok(!blocks[0].classList.contains('fushi-lazy-chunk'), '进入预渲染区的段要立刻摘掉 containment');
   assert.strictEqual(blocks[0].style.containIntrinsicSize, '');
-  assert.strictEqual(blocks[0].listeners.contentvisibilityautostatechange, undefined, '监听要卸掉');
+  assert.strictEqual((blocks[0].listeners.contentvisibilityautostatechange || []).length, 0, '监听要卸掉');
 
   // 空闲预热释放其余的段。
   const container = E('DIV', root);
@@ -276,7 +222,7 @@ function chunkSandbox(dictStyles, userAgent) {
 {
   let clock = 1000;
   const listeners = {};
-  const sandbox = loadPopup((sb) => {
+  const sandbox = loadPopup({ beforeRun: (sb) => {
     sb.window.oncontentvisibilityautostatechange = null;
     sb.CSS = { supports: () => true };
     sb.performance = { now: () => clock };
@@ -285,8 +231,7 @@ function chunkSandbox(dictStyles, userAgent) {
       if (!listeners[type]) listeners[type] = [];
       listeners[type].push(fn);
     };
-  });
-  sandbox.document.createElement = (tag) => miniNode(1, String(tag).toUpperCase());
+  } });
   sandbox.document.documentElement.style.getPropertyValue = (k) => (k === '--dict-columns' ? '2' : '');
   sandbox.window.innerWidth = 900;
   sandbox.window.dictionaryStyles = {};

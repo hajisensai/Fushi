@@ -44,7 +44,7 @@ void main() {
       support: srcDbDir,
     );
 
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(
+    final FushiDatabase src = FushiDatabase(
       srcDbDir,
       hostContext: appPrefsTestHostContext(),
     );
@@ -81,7 +81,7 @@ void main() {
       documents: p.join(curRoot.path, 'documents'),
       support: curDbDir,
     );
-    final FushiDatabase seed = FushiDatabase.forTestingDirectory(
+    final FushiDatabase seed = FushiDatabase(
       curDbDir,
       hostContext: appPrefsTestHostContext(),
     );
@@ -100,7 +100,7 @@ void main() {
       zipPath: zip,
     );
 
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(
+    final FushiDatabase cur = FushiDatabase(
       curDbDir,
       hostContext: appPrefsTestHostContext(),
     );
@@ -140,7 +140,7 @@ void main() {
     addTearDown(() => cleanupTempDir(srcRoot));
     final String srcDbDir = p.join(srcRoot.path, 'support');
     Directory(srcDbDir).createSync(recursive: true);
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDbDir);
+    final FushiDatabase src = FushiDatabase(srcDbDir);
     await src.setPref(
       'audio_source_configs',
       'j:[{"kind":"localAudio","label":"FROM_BACKUP"}]',
@@ -163,7 +163,7 @@ void main() {
     addTearDown(() => cleanupTempDir(curRoot));
     final String curDbDir = p.join(curRoot.path, 'support');
     Directory(curDbDir).createSync(recursive: true);
-    final FushiDatabase seed = FushiDatabase.forTestingDirectory(curDbDir);
+    final FushiDatabase seed = FushiDatabase(curDbDir);
     await seed.setPref(
       'audio_source_configs',
       'j:[{"kind":"localAudio","label":"DEVICE_OWN"}]',
@@ -181,7 +181,7 @@ void main() {
       zipPath: zip,
     );
 
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
+    final FushiDatabase cur = FushiDatabase(curDbDir);
     addTearDown(cur.close);
     final String? audioCfg = await cur.getPref('audio_source_configs');
     expect(audioCfg, contains('DEVICE_OWN'));

@@ -1,15 +1,15 @@
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show ReaderFushiSource;
 import 'package:fushi/src/models/app_model.dart' show AppModel;
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show ReaderFushiPage;
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/library_fixture.dart' show readyAppModel, seedReaderBook;
 import 'support/itest_startup_guard.dart';
@@ -125,7 +125,9 @@ void main() {
           await _waitFor(tester, _contentReady, 'hoshi content');
 
           await ReaderFushiSource.instance.setReaderWritingMode('vertical-rl');
-          await ReaderFushiSource.instance.setReaderViewMode('continuous');
+          await ReaderFushiSource.instance.setReaderViewMode(
+            ReaderViewMode.continuous,
+          );
           ReaderFushiSource.onLayoutReloadLive?.call();
           for (int i = 0; i < 16; i++) {
             await tester.pump(const Duration(milliseconds: 250));
@@ -243,7 +245,7 @@ Future<int> _pickDeepCharOffset(
   const String js = r'''
 (function () {
   var self = window.fushiReader;
-  if (!self || !self.createWalker) return -1;
+  if (!self) return -1;
   var walker = self.createWalker();
   var total = 0;
   var node;

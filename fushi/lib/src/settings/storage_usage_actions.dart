@@ -35,7 +35,7 @@ import 'package:fushi/i18n/strings.g.dart';
 export 'package:fushi/src/settings/storage_owners.dart';
 
 /// 设置 →「存储」页的取数与删除原语接线：页面（`StorageUsageView`）与控制通道
-/// （`ctl_settings_body_storage.dart`）共用同一份。各域既有的删除链（书
+/// （`ops/settings_flow_ops_storage.dart`）共用同一份。各域既有的删除链（书
 /// `ReaderFushiSource.deleteBook`、纯字幕书 `SrtBookRepository.delete`、词典
 /// `AppModel.deleteDictionary`、主库快照 `deleteDatabaseSnapshotFiles`…）在这里接成
 /// 所有者（[owners]，见 `storage_owners.dart`）：扫描器向它们要条目，页面与控制通道

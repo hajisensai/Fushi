@@ -743,7 +743,9 @@ void main() {
       );
       expect(find.byTooltip('Scrape this source'), findsNothing);
       expect(find.byTooltip('Source scrape settings'), findsNothing);
-      await db.close();
+      // 关库要真异步：第 3 批起测试库关库先解除库定义根的绑定（取消表更新订阅），
+      // 在 testWidgets 的假时钟区里直接 await 不会完成。
+      await tester.runAsync(db.close);
     }
   });
 

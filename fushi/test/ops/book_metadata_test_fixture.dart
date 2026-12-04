@@ -54,9 +54,6 @@ class BookMetaTestModel extends AppModel {
   Directory get thumbnailsDirectory => _thumbs;
 
   @override
-  bool get isMigrationReadonly => false;
-
-  @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
       super.wirePreferencesForTesting(
         prefsRepo is _BookMetaTestModelPrefs

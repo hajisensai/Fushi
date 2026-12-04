@@ -37,6 +37,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
+import '../helpers/real_until.dart';
 
 class _Settings implements AiSettingsSource {
   _Settings(this.aiProviders);
@@ -676,9 +677,7 @@ void main() {
     // 长任务结束后的续轮（第 3 次模型请求）卡着。
     llm.gates[3] = Completer<void>();
     finished = true;
-    for (int i = 0; i < 400 && llm.requests < 3; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(() => !(llm.requests < 3), what: '!(llm.requests < 3)');
     expect(llm.requests, 3);
 
     // 排在续轮后面：电脑接下了，但还没进对话——手机这句话还没有下场。
@@ -806,9 +805,7 @@ void main() {
       // 长任务结束后的续轮（第 3 次模型请求）卡着：这时说的话在电脑上排队。
       llm.gates[3] = Completer<void>();
       finished = true;
-      for (int i = 0; i < 400 && llm.requests < 3; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await untilReal(() => !(llm.requests < 3), what: '!(llm.requests < 3)');
       expect(llm.requests, 3);
       final Future<AiAgentSendResult> queued = session.send('排队的话');
       await c.lastAct;

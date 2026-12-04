@@ -71,7 +71,7 @@ void main() {
     final String srcLadbJson = srcLadb.replaceAll(r'\', r'\\');
 
     useDevice('pack_src');
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(
+    final FushiDatabase src = FushiDatabase(
       srcDbDir,
       hostContext: appPrefsTestHostContext(),
     );
@@ -135,7 +135,7 @@ void main() {
       ..writeAsStringSync('OWN_AUDIO');
     final String ownLadbJson = ownLadb.replaceAll(r'\', r'\\');
     useDevice('device');
-    final FushiDatabase seed = FushiDatabase.forTestingDirectory(
+    final FushiDatabase seed = FushiDatabase(
       curDbDir,
       hostContext: appPrefsTestHostContext(),
     );
@@ -181,7 +181,7 @@ void main() {
       categories: backupImportPresetCategories(packDefault, summary),
     );
 
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(
+    final FushiDatabase cur = FushiDatabase(
       curDbDir,
       hostContext: appPrefsTestHostContext(),
     );
@@ -250,7 +250,7 @@ void main() {
       zipPath: zip,
       categories: backupImportPresetCategories(packDefault, summary),
     );
-    final FushiDatabase again = FushiDatabase.forTestingDirectory(
+    final FushiDatabase again = FushiDatabase(
       curDbDir,
       hostContext: appPrefsTestHostContext(),
     );

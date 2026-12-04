@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:drift/drift.dart' show Value;
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
 import 'package:fushi_engine/media/video/host_episode_index.dart';
@@ -27,11 +28,20 @@ import 'package:fushi_engine/media/video/subtitle/video_subtitle_language_resolv
     show VideoSubtitleLanguageEvidence;
 import 'package:fushi_audio/fushi_audio_core.dart'
     show
+        AdoptedProgressWrite,
         AudioCue,
         AudiobookIdentity,
         AudiobookIdentityRows,
         AudiobookRepository,
         BookTextBinding,
+        DecidedAgainst,
+        ReaderCharAnchor,
+        ReaderPosition,
+        ReaderProgressAligned,
+        ReaderProgressKept,
+        ReaderProgressOutcome,
+        ReaderProgressStore,
+        ReaderProgressWritten,
         StandaloneSrtTextBinding,
         loadAllAudiobookIdentityRows,
         loadAudiobookIdentityRowsByWireIdentity,
@@ -49,7 +59,14 @@ import 'package:fushi_engine/media/video/strm_file.dart'
 import 'package:fushi_engine/media/video/dandanplay_file_key.dart'
     show DandanplayFileKey, dandanplayFileKeyOf;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show isImportedExternalSubtitlePath;
+    show
+        SubtitleTrackEmbedded,
+        SubtitleTrackFile,
+        SubtitleTrackFileFormat,
+        SubtitleTrackHostSidecar,
+        SubtitleTrackOff,
+        SubtitleTrackRef,
+        SubtitleTrackUnrecognized;
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart'
     show VideoPendingScrapeWork, planScrapeWorksForCollection;
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart';
@@ -74,6 +91,7 @@ import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/video_metadata_work_target.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/media/video/stream_video_sync.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
@@ -94,6 +112,9 @@ import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/host_background_io.dart';
 import 'package:fushi_engine/sync/host_manifest_bodies.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart'
+    show CanonicalJsonManifest;
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
@@ -133,6 +154,7 @@ import 'package:fushi_engine/media/manga/manga_chapter_storage.dart'
         readMangaChapterSourcePages,
         MangaChapterSourcePage;
 import 'package:fushi_engine/media/manga/manga_storage.dart' show MangaStorage;
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart'
     show MokuroImage, MokuroPayload;
 
@@ -156,7 +178,7 @@ void _assertSafeName(String name) {
   if (name.isEmpty ||
       name.contains('/') ||
       name.contains('\\') ||
-      name.contains('..')) {
+      hasParentSegment(name)) {
     throw ArgumentError.value(name, 'name', 'unsafe dictionary name');
   }
 }
@@ -458,7 +480,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
   /// 书（EPUB）、阅读进度。
   late final LocalBookLibraryHost books;
 
-  /// 收下对端推来的 PDF 书；没接 PDF 导入器（无头服务端没有 PDF 引擎）就没有这个模块。
+  /// 收下对端推来的 PDF 书；宿主装配没接 PDF 导入器就没有这个模块。
   late final HostSlot<PdfBookImportHost> pdfBooks;
 
   /// 漫画书架与章级进度。
@@ -783,8 +805,8 @@ final class LocalLivePositionWriteHost implements LivePositionWriteHost {
   }) => _books.putBookProgressChecked(bookKey, progress, expected: expected);
 }
 
-/// 收下对端推来的 PDF 书（反馈 Jq1_ujHa4t）。只有接了 PDF 导入器的宿主才构造得出这个模块（app 有
-/// pdfrx，无头服务端没有 PDF 引擎）。
+/// 收下对端推来的 PDF 书（反馈 Jq1_ujHa4t）。只有接了 PDF 导入器的宿主才构造得出这个模块（app 与
+/// 无头服务端都接引擎的 `PdfImporter.importPushed`）。
 @hostAssembly
 final class LocalPdfBookImportHost implements PdfBookImportHost {
   LocalPdfBookImportHost({

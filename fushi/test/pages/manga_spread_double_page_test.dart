@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'package:fushi/src/media/media_source.dart';
 import 'dart:io';
 
+import 'package:fushi/src/media/media_source.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,7 +16,7 @@ import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/manga/manga_progress_store.dart';
+import 'package:fushi_audio/fushi_audio.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
@@ -24,6 +24,7 @@ import 'package:path/path.dart' as p;
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import '../helpers/real_until.dart';
 
 /// 与 manga_fushi_page_test 同款测试 AppModel（内存库 + 弹窗布局 getter）。
 class _MangaTestAppModel extends AppModel {
@@ -206,24 +207,27 @@ Future<void> _pumpBook(
     );
     if (savedPage > 0) {
       // 进度落本地卷那一章的状态（设计 §3.9）。
-      await MangaProgressStore(db).save(
-        bookUid: (await db.resolveEpubBookUid(bookKey))!,
-        chapterKey: kLocalVolumeChapterKey,
-        page: savedPage,
-        fraction: 0,
+      await ReaderProgressStore(db).commit(
+        LocalProgressWrite(
+          bookUid: (await db.resolveEpubBookUid(bookKey))!,
+          sectionIndex: savedPage,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(0),
+        ),
       );
     }
     await tester.pumpWidget(_harness(appModel, bookKey));
-    for (int i = 0; i < 50; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      await tester.pump();
-      if (find
-          .byKey(const ValueKey<String>('manga_content_ready'))
-          .evaluate()
-          .isNotEmpty) {
-        break;
-      }
-    }
+    await untilRealAsync(
+      () async {
+        await tester.pump();
+        return find
+            .byKey(const ValueKey<String>('manga_content_ready'))
+            .evaluate()
+            .isNotEmpty;
+      },
+      what: 'manga_content_ready shown (book row + manga.json loaded)',
+      interval: const Duration(milliseconds: 50),
+    );
   });
   await tester.pump();
 }

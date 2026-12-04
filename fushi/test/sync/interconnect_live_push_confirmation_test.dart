@@ -20,8 +20,8 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 
-import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
 
 import '../helpers/video_progress_fields.dart';
@@ -123,10 +123,10 @@ void main() {
       await sync.recordBaseline(_videoUid, 5000);
       await _setLocalVideo(clientDb, 8000, now);
 
-      final LiveReportResult result = await sync.reportLive(_videoUid, (
+      final LiveReportResult result = (await sync.reportLive(_videoUid, (
         positionMs: 8000,
         updatedAtMs: now,
-      ));
+      ))).result;
 
       expect(result, LiveReportResult.confirmed);
       expect((await host.getVideoPosition(_videoUid)).positionMs, 8000);
@@ -143,17 +143,17 @@ void main() {
       await host.putVideoPosition(_videoUid, 12000, now + 60000);
       await _setLocalVideo(clientDb, 9000, now + 1);
 
-      final LiveReportResult result = await sync.reportLive(_videoUid, (
+      final LiveReportResult result = (await sync.reportLive(_videoUid, (
         positionMs: 9000,
         updatedAtMs: now + 1,
-      ));
+      ))).result;
 
       expect(result, LiveReportResult.held);
       expect(await sync.baseline(_videoUid), 8000);
       expect(
         await clientDb.getSyncBaseline(
           _videoUid,
-          credentialScopedDimension(sync.pendingDimension, token),
+          await sync.pendingStorageDimensionForTest(),
         ),
         isNull,
       );
@@ -224,7 +224,7 @@ void main() {
       kInterconnectBookProgressDimension,
       base.encode(),
     );
-    final RemoteBookProgress staleRemote = await sync.remoteProgress(book);
+    final RemoteBookProgress staleRemote = await sync.remoteValue(book);
     // 判定之后第三台设备把 host 推到 section 2。
     await host.putBookProgress(
       _bookKey,

@@ -47,14 +47,8 @@ class _FakeTorrent {
 }
 
 class _FakeBackend
-    implements
-        TorrentRemovalBackend,
-        TorrentPauseBackend,
-        TorrentDetailBackend,
-        TorrentMetainfoBackend,
-        TorrentPausedMetainfoBackend,
-        TorrentBulkFilePriorityBackend,
-        TorrentTrackerMutationBackend {
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   final Map<String, _FakeTorrent> torrents = <String, _FakeTorrent>{};
   int addCalls = 0;
   int closeCalls = 0;
@@ -66,12 +60,11 @@ class _FakeBackend
   TorrentBackendUnreachable? addFailure;
 
   @override
-  bool get pauseControlAvailable => true;
-  @override
-  bool get detailAvailable => true;
+  TorrentBackendCapabilities get capabilities => TorrentBackendCapabilities.all;
 
   @override
-  Future<String?> probeConnection() async => 'libtorrent 2.0-test';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('libtorrent 2.0-test');
   @override
   Future<bool> prepareCategory(String category) async => true;
 
@@ -125,8 +118,10 @@ class _FakeBackend
   }
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      listFailure != null
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => listFailure != null
       ? throw listFailure!
       : <TorrentSnapshot>[
           for (final _FakeTorrent t in torrents.values)
@@ -134,7 +129,7 @@ class _FakeBackend
               hash: t.hash,
               name: 'name-${t.hash.substring(0, 4)}',
               progress: 0.5,
-              state: t.paused ? 'pausedDL' : 'downloading',
+              phase: t.paused ? TorrentPhase.paused : TorrentPhase.downloading,
               savePath: t.savePath,
               contentPath: '${t.savePath}/x',
               amountLeft: 10,
@@ -259,9 +254,7 @@ class _FakeEngine implements HostTorrentEngine {
   Future<TorrentEngineCapability> capability() async => TorrentEngineCapability(
     supported: true,
     backend: 'embedded',
-    features: torrentEngineFeaturesOf(backend),
-    pauseControlAvailable: true,
-    detailAvailable: true,
+    capabilities: backend.capabilities,
     allowedRoots: _paths.roots,
   );
 
@@ -369,10 +362,18 @@ void main() {
 
   test('probe 拿到对端引擎版本，能力位进缓存', () async {
     final RemoteFushiTorrentBackend b = await client();
-    expect(await b.probeConnection(), 'Fushi embedded libtorrent 2.0-test');
+    expect(
+      (await b.probeConnection()).version,
+      'Fushi embedded libtorrent 2.0-test',
+    );
     expect(b.capability?.allowedRoots, <String>[p.normalize(allowedRoot)]);
-    expect(b.capability?.has(TorrentEngineFeature.bulkPriority), isTrue);
-    expect(b.pauseControlAvailable, isTrue);
+    expect(
+      b.capability?.effectiveCapabilities.has(
+        TorrentEngineFeature.bulkPriority,
+      ),
+      isTrue,
+    );
+    expect(b.capabilities.has(TorrentEngineFeature.pause), isTrue);
   });
 
   test('加种子落进白名单根 → 登记租约；列表只含远程任务', () async {
@@ -639,7 +640,10 @@ void main() {
             built++;
             return backend;
           },
-          traits: () => (backend: 'embedded', pause: true, detail: true),
+          traits: () => (
+            backend: 'embedded',
+            capabilities: TorrentBackendCapabilities.all,
+          ),
         ),
       );
       final RemoteFushiTorrentBackend b = await client();
@@ -666,17 +670,18 @@ void main() {
           leases: () => leases,
           roots: () async => <String>[allowedRoot],
           backend: () => backend,
-          // 内置引擎没起 session 时详情能力未知：如实报 null。
-          traits: () => (backend: 'embedded', pause: true, detail: null),
+          // 内置引擎没起 session 时能力未知：如实报 null。
+          traits: () => (backend: 'embedded', capabilities: null),
         ),
       );
       final RemoteFushiTorrentBackend b = await client();
       final TorrentEngineCapability? cap = await b.refreshCapability();
       expect(cap?.supported, isTrue);
       expect(cap?.backend, 'embedded');
-      expect(cap?.features, kAllTorrentEngineFeatures);
-      expect(cap?.detailAvailable, isNull);
-      expect(b.detailAvailable, isTrue); // 未知按乐观处理
+      expect(cap?.capabilities, isNull);
+      expect(cap?.effectiveCapabilities, TorrentBackendCapabilities.all);
+      // 未知按乐观处理
+      expect(b.capabilities.has(TorrentEngineFeature.detail), isTrue);
       expect(cap?.allowedRoots, <String>[p.normalize(allowedRoot)]);
 
       final String save = p.join(allowedRoot, 'Show');

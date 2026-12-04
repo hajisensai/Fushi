@@ -2,12 +2,14 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi/src/sync/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/backup_merge_source.dart';
 import 'temp_dir_cleanup.dart';
 import '../support/app_host_test_assembly.dart';
 
@@ -51,7 +53,7 @@ void main() {
   Future<FushiDatabase> openDb(String prefix) async {
     final Directory dir = await Directory.systemTemp.createTemp(prefix);
     addTearDown(() => cleanupTempDir(dir));
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
+    final FushiDatabase db = FushiDatabase(dir.path);
     addTearDown(db.close);
     return db;
   }
@@ -161,7 +163,7 @@ void main() {
       'bug1488_src_',
     );
     addTearDown(() => cleanupTempDir(srcDir));
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final FushiDatabase src = FushiDatabase(srcDir.path);
     await src.insertEpubBook(book('书甲', '书甲'));
     await src.insertEpubBook(book('书乙', '书乙'));
     await src.setPref(overridePrefKey('书甲'), PrefCodec.encode('母设备起的名'));
@@ -178,7 +180,10 @@ void main() {
         .join(srcDir.path, 'fushi.db')
         .replaceAll(r'\', '/');
     await target.customStatement("ATTACH DATABASE '$srcDbPath' AS mergesrc");
-    await BackupMergeEngine(target).merge();
+    await BackupMergeEngine(
+      BackupMergeTarget(target),
+      source: await mergeSourceOf(target),
+    ).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
 
     final Map<String, String> prefs = await target.getAllPrefs();

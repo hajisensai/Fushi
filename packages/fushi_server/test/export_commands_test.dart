@@ -7,19 +7,19 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
-import 'package:args/args.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
-import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/export_commands.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_prefs.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import 'command_harness.dart';
 
 void main() {
   late Directory tmp;
@@ -35,9 +35,7 @@ void main() {
     await ServerConfig.defaults(dataDir: dataDir).save(configFile);
     paths = ServerPaths(dataDir);
     await paths.ensureLayout();
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
-      paths.support.path,
-    );
+    final FushiDatabase db = FushiDatabase(paths.support.path);
     await db.upsertDictionaryMeta(
       DictionaryMetadataCompanion.insert(
         name: 'JMdict',
@@ -81,13 +79,13 @@ void main() {
   });
 
   Future<int> export(List<String> args) {
-    final ExportModule module = ExportModule(out: out, err: err);
-    final ArgParser parser = ArgParser();
-    module.register(parser);
-    return module.run(
-      'export',
-      parser.parse(<String>['export', ...args]).command!,
-      CliContext(configFile: configFile, verbose: false),
+    final ExportModule module = ExportModule();
+    return runCliModule(
+      module,
+      <String>['export', ...args],
+      configFile: configFile,
+      out: out,
+      err: err,
     );
   }
 
@@ -105,7 +103,7 @@ void main() {
     expect(r['bytes'], greaterThan(0));
 
     final Directory other = await Directory(p.join(tmp.path, 'other')).create();
-    final FushiDatabase otherDb = FushiDatabase.forTestingDirectory(other.path);
+    final FushiDatabase otherDb = FushiDatabase(other.path);
     final Directory otherRoot = Directory(p.join(other.path, 'dicts'));
     await SyncAssetPackageService(db: otherDb).importDictionaryPackage(
       packageFile: File(target),
@@ -145,7 +143,7 @@ void main() {
     late FushiDatabase db;
     late _RecordingPackages packages;
     setUp(() async {
-      db = FushiDatabase.forTestingDirectory(paths.support.path);
+      db = FushiDatabase(paths.support.path);
       packages = _RecordingPackages(db);
       // BUG-4197：独立字幕书由 cue 生成了正文 EPUB，book_key 指向那本正文，wire 身份是 uid。
       await db.upsertSrtBook(

@@ -10,6 +10,7 @@ import 'package:fushi/src/sync/sync_repository.dart' show FushiClientUrl;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/download_save_root.dart';
+import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:path/path.dart' as p;
 
 /// 下载设置（`TorrentSettingsSection` 的 common / connection / trackers /
@@ -576,7 +577,7 @@ Future<Object?> _testConnection(
   SettingsContext c,
   Map<String, String> args,
 ) async {
-  final TorrentConnectionProbe probe = await probeTorrentConnection(
+  final TorrentProbeOutcome probe = await probeTorrentConnection(
     _app(c),
     _cfg(c),
   );

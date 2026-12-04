@@ -12,7 +12,15 @@ import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/anki/mining_chain.dart';
+import 'package:fushi/src/srs/srs_mining.dart';
+import 'package:fushi_engine/srs/srs_miner.dart' show SrsMiner;
+import 'package:fushi_srs/fushi_srs.dart' show SrsIds;
+import 'package:fushi_engine/mining/mining_destination.dart';
+import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
+
 import '../helpers/glass_unwrap.dart';
+import '../helpers/pump_real_until.dart';
 
 const String _sourceId = '00112233-4455-4677-8899-aabbccddeeff';
 final CardSourceLink _link = CardSourceLink(
@@ -31,6 +39,153 @@ class _UncalledSourceSender
     calls++;
     throw StateError('Legacy remote draft must not contact a peer');
   }
+}
+
+/// 读自某台已配对设备的句柄位置。
+class _PeerLocation extends AnkiSourceNoteLocation {
+  const _PeerLocation(this.peerUrl, this.peerIdentity);
+
+  @override
+  final String peerUrl;
+
+  @override
+  final String peerIdentity;
+}
+
+/// 已配对设备上读得到出处笔记，但任何写入都不该发生。
+class _ServingSourceSender implements RemoteMineSender, RemoteSourceNoteSender {
+  static const int noteId = 17;
+  static const Map<String, String> fields = <String, String>{'Sentence': 'old'};
+
+  int prepares = 0;
+  int patches = 0;
+  bool served = false;
+
+  @override
+  Future<AnkiSourceNote?> readSourceNote(String sourceId) async {
+    served = true;
+    return AnkiSourceNote(
+      sourceId: sourceId,
+      noteId: noteId,
+      fields: fields,
+      location: const _PeerLocation('https://desktop:8765', 'pairing'),
+    );
+  }
+
+  @override
+  Future<Map<String, String>> prepareForwardedSourceNote(
+    ForwardedMinePayload payload, {
+    required AnkiSourceNote original,
+  }) async {
+    prepares++;
+    return const <String, String>{'Sentence': 'prepared on desktop'};
+  }
+
+  @override
+  Future<void> patchSourceNote({
+    required AnkiSourceNote original,
+    required Map<String, String> fields,
+  }) async => patches++;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+const String _peer = 'https://desktop:8765';
+final String _peerIdentity = 'a' * 64;
+
+/// 已配对设备：续它的草稿时会话先绑过来；任何读取 / 渲染 / 写入都记数。
+class _BindingSourceSender implements RemoteMineSender, RemoteSourceNoteSender {
+  bool bound = false;
+  int reads = 0;
+  int prepares = 0;
+  int patches = 0;
+
+  @override
+  Future<void> bindSourcePeer(
+    String sourceId,
+    String peerUrl, {
+    required String pairingIdentity,
+  }) async => bound = true;
+
+  @override
+  Future<AnkiSourceNote?> readSourceNote(String sourceId) async {
+    reads++;
+    return AnkiSourceNote(
+      sourceId: sourceId,
+      noteId: 17,
+      fields: const <String, String>{'Sentence': 'on desktop'},
+      location: _PeerLocation(_peer, _peerIdentity),
+    );
+  }
+
+  @override
+  Future<Map<String, String>> prepareForwardedSourceNote(
+    ForwardedMinePayload payload, {
+    required AnkiSourceNote original,
+  }) async {
+    prepares++;
+    return const <String, String>{'Sentence': 'prepared on desktop'};
+  }
+
+  @override
+  Future<void> patchSourceNote({
+    required AnkiSourceNote original,
+    required Map<String, String> fields,
+  }) async => patches++;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// 本机 Anki 后端读不了出处笔记（AnkiMobile）：来源回看的底座是转发。
+class _ForwardOnlyBackend implements BaseAnkiRepository {
+  @override
+  bool get supportsSourceNotes => false;
+
+  @override
+  bool get forwardsToPairedDevice => false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// 复习库里恰有一条带这个出处的笔记；渲染与写入都记数（这些用例里都不该发生）。
+class _HitReview implements SrsMiner {
+  static const String noteId = 'review-note';
+  final Map<String, String> fields = <String, String>{
+    'Sentence': 'in review',
+    'Source': _link.toHtml(),
+  };
+  int prepares = 0;
+
+  @override
+  Future<List<String>> sourceNoteCandidates(String sourceId) async =>
+      const <String>[noteId];
+
+  @override
+  Future<Map<String, String>?> fieldsByName(String id) async =>
+      Map<String, String>.of(fields);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    if (invocation.memberName == #prepareFieldsFor) prepares++;
+    return super.noSuchMethod(invocation);
+  }
+}
+
+class _CountingWriter implements SrsNoteWriter {
+  int writes = 0;
+
+  @override
+  Future<void> writeFieldsByName(
+    SrsMiner miner,
+    String noteId,
+    Map<String, String> fields,
+  ) async => writes++;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _DraftStore extends SourceReviewDraftStore {
@@ -64,8 +219,12 @@ class _Repository implements BaseAnkiRepository {
   AnkiSourceNote? patchedOriginal;
   Map<String, String>? patchedFields;
 
-  AnkiSourceNote get snapshot =>
-      AnkiSourceNote(sourceId: _sourceId, noteId: 17, fields: current);
+  AnkiSourceNote get snapshot => AnkiSourceNote(
+    sourceId: _sourceId,
+    noteId: 17,
+    fields: current,
+    location: const LocalAnkiSourceNoteLocation(),
+  );
 
   @override
   Future<AnkiSourceNote?> readSourceNote(String sourceId) async {
@@ -77,6 +236,7 @@ class _Repository implements BaseAnkiRepository {
 
   @override
   Future<Map<String, String>> prepareSourceNoteFields({
+    required AnkiSourceNote original,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
@@ -111,13 +271,13 @@ class _Repository implements BaseAnkiRepository {
 }
 
 Future<void> _until(WidgetTester tester, bool Function() complete) async {
-  for (int i = 0; i < 150 && !complete(); i++) {
-    // Allow real filesystem completions while bounding the widget wait.
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 5)),
-    );
-    await tester.pump(const Duration(milliseconds: 20));
-  }
+  await pumpRealUntil(
+    tester,
+    complete,
+    what: 'complete()',
+    realStep: const Duration(milliseconds: 5),
+    pumpStep: const Duration(milliseconds: 20),
+  );
   expect(
     complete(),
     isTrue,
@@ -203,6 +363,7 @@ void main() {
       session = SourceReviewSession(
         link: _link,
         repository: RemoteMiningAnkiRepository(
+          license: MiningChainLicense.forTesting,
           local: repository,
           client: sender,
         ),
@@ -216,6 +377,147 @@ void main() {
       );
     },
   );
+
+  testWidgets('local draft is never written through a chain that read the note '
+      'on a paired device', (WidgetTester tester) async {
+    // 对端读回的原卡与草稿原卡同号同字段：拦住写入的只能是设备校验，不是换卡 / 冲突校验。
+    final AnkiSourceNote original = AnkiSourceNote(
+      sourceId: _sourceId,
+      noteId: _ServingSourceSender.noteId,
+      fields: Map<String, String>.of(_ServingSourceSender.fields),
+    );
+    await tester.runAsync(
+      () => store.savePatch(
+        original: original,
+        fields: <String, String>{'Sentence': 'saved draft'},
+      ),
+    );
+    final _ServingSourceSender sender = _ServingSourceSender();
+    session.dispose();
+    session = SourceReviewSession(
+      link: _link,
+      repository: RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
+        local: repository,
+        client: sender,
+      ),
+      draftStore: store,
+    );
+    await mount(tester);
+    final Future<void> pending = session.resumeDraft();
+    await _until(tester, () => !session.busy);
+    await pending;
+    expect(sender.served, isTrue);
+    expect(
+      find.byKey(const ValueKey<String>('anki-source-change-Sentence')),
+      findsNothing,
+    );
+    expect(sender.prepares, 0);
+    expect(sender.patches, 0);
+    expect(session.hasDraft, isTrue);
+    final SourceReviewDraft draft = (await tester.runAsync<SourceReviewDraft?>(
+      () => store.read(_sourceId),
+    ))!;
+    expect(draft.patch!.fields['Sentence'], 'saved draft');
+    expect(draft.patch!.original.noteId, _ServingSourceSender.noteId);
+    expect(draft.peerUrl, isNull);
+    expect(draft.peerIdentity, isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  group('paired-device draft resumed through the review + forward chain', () {
+    late _BindingSourceSender sender;
+    late _HitReview review;
+    late _CountingWriter writer;
+
+    setUp(() {
+      sender = _BindingSourceSender();
+      review = _HitReview();
+      writer = _CountingWriter();
+      session.dispose();
+      session = SourceReviewSession(
+        link: _link,
+        repository: buildMiningChain(
+          destination: const ReviewDestination(),
+          role: MiningChainRole.sourceReview,
+          localBackend: _ForwardOnlyBackend(),
+          deps: MiningLayerDeps(
+            review: ReviewLayerDeps(
+              miner: () async => review,
+              openNote: (String _) async => false,
+              writer: writer,
+            ),
+            pairedHost: PairedHostBaseDeps(client: () => sender),
+          ),
+        ),
+        draftStore: store,
+      );
+    });
+
+    /// 续草稿时出处在复习里命中（本机）：草稿属于已配对设备，必须原样保留、不弹预览、
+    /// 不渲染、不写入任何一边。
+    Future<SourceReviewDraft> resumeExpectingRefusal(
+      WidgetTester tester,
+    ) async {
+      await mount(tester);
+      final Future<void> pending = session.resumeDraft();
+      await _until(tester, () => !session.busy);
+      await pending;
+      expect(sender.bound, isTrue);
+      expect(
+        find.byKey(const ValueKey<String>('anki-source-change-Sentence')),
+        findsNothing,
+      );
+      expect(review.prepares, 0);
+      expect(sender.prepares, 0);
+      expect(writer.writes, 0);
+      expect(sender.patches, 0);
+      expect(review.fields['Sentence'], 'in review');
+      expect(session.hasDraft, isTrue);
+      final SourceReviewDraft draft = (await tester
+          .runAsync<SourceReviewDraft?>(() => store.read(_sourceId)))!;
+      expect(draft.peerUrl, _peer);
+      expect(draft.peerIdentity, _peerIdentity);
+      await tester.pumpWidget(const SizedBox());
+      return draft;
+    }
+
+    testWidgets('patch draft is kept when the note is found in review', (
+      WidgetTester tester,
+    ) async {
+      // 原卡的数字句柄与复习笔记相同：拦住它的只能是设备校验，不是换卡校验。
+      await tester.runAsync(
+        () => store.savePatch(
+          original: AnkiSourceNote(
+            sourceId: _sourceId,
+            noteId: SrsIds.ankiNumericId(_HitReview.noteId),
+            fields: Map<String, String>.of(review.fields),
+          ),
+          fields: <String, String>{'Sentence': 'saved draft'},
+          peerUrl: _peer,
+          peerIdentity: _peerIdentity,
+        ),
+      );
+      final SourceReviewDraft draft = await resumeExpectingRefusal(tester);
+      expect(draft.patch!.fields['Sentence'], 'saved draft');
+    });
+
+    testWidgets('mining draft keeps its device when the note is found in '
+        'review', (WidgetTester tester) async {
+      await tester.runAsync(
+        () => store.saveMining(
+          link: _link,
+          rawPayloadJson: '{"expression":"saved"}',
+          context: const AnkiMiningContext(sentence: 'saved sentence'),
+          peerUrl: _peer,
+          peerIdentity: _peerIdentity,
+        ),
+      );
+      final SourceReviewDraft draft = await resumeExpectingRefusal(tester);
+      expect(draft.mining!.rawPayloadJson, '{"expression":"saved"}');
+      expect(draft.patch, isNull);
+    });
+  });
 
   testWidgets('banner keyboard controls precede the reader host key handler', (
     WidgetTester tester,

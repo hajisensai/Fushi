@@ -19,9 +19,10 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/models/store_compliance.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart' show updateFeedEnabledPref;
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
-    show openFeedbackCenter;
+    show openFeedbackCenter, openFeedbackWithLogs;
 import 'package:fushi/src/pages/implementations/leaderboard/leaderboard_tab.dart'
     show LeaderboardPage;
 import 'package:fushi/src/pages/implementations/updates_center_open.dart'
@@ -42,6 +43,8 @@ import 'package:fushi/src/updates/app_update_cli.dart'
     show checkAppUpdateForCli;
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi/src/updates/usage_heartbeat.dart';
+import 'package:fushi_engine/updates/release_model.dart'
+    show canonicalReleaseVersion, releaseVersionBase;
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
 import 'package:fushi/src/utils/misc/crash_dump_locator.dart';
@@ -319,8 +322,10 @@ SettingsDestination buildSystemDestination() {
       ),
       // v101 统一更新提醒。四个域各一个开关 + 系统通知总开关。
       //
-      // 四个域开关**不经 `AppModel.updateFeedService`**，直接读写 pref 键：
-      // service 本身也只是这些键的读写者，走它等于给纯偏好项挂上整条 DB 依赖。
+      // 各域开关**不经 `AppModel.updateFeedService`**，直接读写类型化键
+      // [updateFeedEnabledPref]（登记在 `kUpdateFeedEnabledPrefs`）：读写这些键
+      // 只有这一个入口，service 也只按同一把键读，不另开读写方法；走 service
+      // 等于给纯偏好项挂上整条 DB 依赖。
       // **例外是「系统通知」总开关**：它的显示值要合并系统权限状态、打开时要
       // 申请权限，这两件事只有 service 知道（BUG-2498）。所以渲染系统页的
       // widget 测试必须 `wireDatabaseForTesting`——`updateFeedService` 首次访问
@@ -329,63 +334,32 @@ SettingsDestination buildSystemDestination() {
         id: 'system.section.update_notifications',
         title: t.updates_notify_section,
         items: <SettingsItem>[
-          for (final (
-                UpdateFeedKind kind,
-                String title,
-                String hint,
-                IconData icon,
-              )
-              in <(UpdateFeedKind, String, String, IconData)>[
-                (
-                  UpdateFeedKind.videoEpisode,
-                  t.updates_notify_video_episode,
-                  t.updates_notify_video_episode_hint,
-                  FushiIcons.video,
-                ),
-                (
-                  UpdateFeedKind.mangaChapter,
-                  t.updates_notify_manga_chapter,
-                  t.updates_notify_manga_chapter_hint,
-                  FushiIcons.manga,
-                ),
-                (
-                  UpdateFeedKind.mangaExtension,
-                  t.updates_notify_manga_extension,
-                  t.updates_notify_manga_extension_hint,
-                  FushiIcons.browserExtension,
-                ),
-                (
-                  UpdateFeedKind.animeExtension,
-                  t.updates_notify_anime_extension,
-                  t.updates_notify_anime_extension_hint,
-                  FushiIcons.browserExtension,
-                ),
-                (
-                  UpdateFeedKind.appRelease,
-                  t.updates_notify_app_release,
-                  t.updates_notify_app_release_hint,
-                  Icons.system_update_outlined,
-                ),
-              ])
-            SettingsSwitchItem(
-              id: 'system.updates.${kind.dbValue}',
-              title: title,
-              subtitle: hint,
-              icon: icon,
-              value: (SettingsContext settingsContext) =>
-                  settingsContext.appModel.prefsRepo.getPref(
-                        kind.enabledPrefKey,
-                        defaultValue: true,
-                      )
-                      as bool,
-              onChanged: (SettingsContext settingsContext, bool value) async {
-                await settingsContext.appModel.prefsRepo.setPref(
-                  kind.enabledPrefKey,
-                  value,
-                );
-                settingsContext.refresh();
-              },
-            ),
+          // 按枚举穷举派生：新增更新域漏了开关会编译失败，不会静默少一行。
+          // 展示顺序显式给（[_updateNotifyOrder]），不随枚举的追加顺序漂：
+          // 枚举只能往末尾追加（分组通知 id 用 index），「应用新版」要排最后。
+          for (final UpdateFeedKind kind in _updateNotifyKindsInDisplayOrder)
+            if (_updateNotifyToggle(kind) case (
+              final String title,
+              final String hint,
+              final IconData icon,
+            ))
+              SettingsSwitchItem(
+                id: 'system.updates.${kind.dbValue}',
+                title: title,
+                subtitle: hint,
+                icon: icon,
+                value: (SettingsContext settingsContext) => settingsContext
+                    .appModel
+                    .prefsRepo
+                    .get(updateFeedEnabledPref(kind)),
+                onChanged: (SettingsContext settingsContext, bool value) async {
+                  await settingsContext.appModel.prefsRepo.set(
+                    updateFeedEnabledPref(kind),
+                    value,
+                  );
+                  settingsContext.refresh();
+                },
+              ),
           // 显示值 = 偏好开 && 系统已授权；打开 = 唯一会弹系统权限框的地方
           // （BUG-2498：启动期不再申请，申请只跟着用户这一下）。
           SettingsSwitchItem(
@@ -488,9 +462,8 @@ SettingsDestination buildSystemDestination() {
             icon: FushiIcons.sync,
             defaultValue: false,
             visible: (_) =>
-                MihonRuntimeFactory.isSupported &&
-                (StoreRestrictedCapability.onlineMangaSource.isAvailable ||
-                    StoreRestrictedCapability.onlineVideoSource.isAvailable),
+                OnlineSourceKind.manga.isAvailable ||
+                OnlineSourceKind.anime.isAvailable,
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.mihonExtensionAutoUpdate,
             onChanged: (SettingsContext settingsContext, bool value) async {
@@ -727,7 +700,8 @@ SettingsDestination buildSystemDestination() {
             titleBuilder: (_) =>
                 t.error_log_label(n: ErrorLogService.instance.entries.length),
             icon: Icons.report_problem_outlined,
-            builder: (_) => const ErrorLogPage(),
+            builder: (_) =>
+                const ErrorLogPage(sendWithFeedback: openFeedbackWithLogs),
           ),
           // TODO-607 P0-3：崩溃转储（native minidump）。仅 Windows 显示——native
           // 端只在 Windows runner 经 SetUnhandledExceptionFilter 写 .dmp，移动端无此
@@ -764,7 +738,8 @@ SettingsDestination buildSystemDestination() {
             visible: (_) =>
                 DebugLogService.instance.enabled ||
                 DebugLogService.instance.entries.isNotEmpty,
-            builder: (_) => const DebugLogPage(),
+            builder: (_) =>
+                const DebugLogPage(sendWithFeedback: openFeedbackWithLogs),
           ),
           SettingsSwitchItem(
             id: 'diagnostics.debug_log_enabled',
@@ -1326,16 +1301,61 @@ String formatAppVersionDisplay(
 /// 坏了」告警。真出这种跨通道半更新态时，更新检查侧（[resolveCurrentAppVersion] 吃
 /// 代码版本）仍会照常提示新版本，用户不会被困住。
 bool _isSameBuildVersion(String codeVersion, String executableVersion) {
-  final String code = _normalizedVersion(codeVersion);
-  final String executable = _normalizedVersion(executableVersion);
+  final String code = canonicalReleaseVersion(codeVersion);
+  final String executable = canonicalReleaseVersion(executableVersion);
   if (code == executable) return true;
-  return executable == _withoutPrerelease(code);
+  // 原生版本字段只收数字段的平台上，版本资源里落地的是基版本段。
+  return executable == releaseVersionBase(code);
 }
 
-String _normalizedVersion(String version) =>
-    version.trim().replaceFirst(RegExp('^[vV]'), '').split('+').first;
+/// 更新提醒开关的展示顺序（[UpdateFeedKind] 穷举）：内容域在前，扩展域其次，
+/// 「应用新版」最后。
+int _updateNotifyOrder(UpdateFeedKind kind) => switch (kind) {
+  UpdateFeedKind.videoEpisode => 0,
+  UpdateFeedKind.mangaChapter => 1,
+  UpdateFeedKind.mangaExtension => 2,
+  UpdateFeedKind.animeExtension => 3,
+  UpdateFeedKind.novelExtension => 4,
+  UpdateFeedKind.appRelease => 5,
+};
 
-/// 剥掉 semver 预发布段（`2.2.1-beta.30` → `2.2.1`）——原生版本字段只收数字段的
-/// 平台上，版本资源里落地的就是这个值。
-String _withoutPrerelease(String normalizedVersion) =>
-    normalizedVersion.split('-').first;
+final List<UpdateFeedKind> _updateNotifyKindsInDisplayOrder =
+    List<UpdateFeedKind>.of(UpdateFeedKind.values)..sort(
+      (UpdateFeedKind a, UpdateFeedKind b) =>
+          _updateNotifyOrder(a).compareTo(_updateNotifyOrder(b)),
+    );
+
+/// 更新提醒开关一行的文案与图标（[UpdateFeedKind] 穷举）。
+(String, String, IconData) _updateNotifyToggle(UpdateFeedKind kind) =>
+    switch (kind) {
+      UpdateFeedKind.videoEpisode => (
+        t.updates_notify_video_episode,
+        t.updates_notify_video_episode_hint,
+        FushiIcons.video,
+      ),
+      UpdateFeedKind.mangaChapter => (
+        t.updates_notify_manga_chapter,
+        t.updates_notify_manga_chapter_hint,
+        FushiIcons.manga,
+      ),
+      UpdateFeedKind.mangaExtension => (
+        t.updates_notify_manga_extension,
+        t.updates_notify_manga_extension_hint,
+        FushiIcons.browserExtension,
+      ),
+      UpdateFeedKind.animeExtension => (
+        t.updates_notify_anime_extension,
+        t.updates_notify_anime_extension_hint,
+        FushiIcons.browserExtension,
+      ),
+      UpdateFeedKind.novelExtension => (
+        t.updates_notify_novel_extension,
+        t.updates_notify_novel_extension_hint,
+        FushiIcons.browserExtension,
+      ),
+      UpdateFeedKind.appRelease => (
+        t.updates_notify_app_release,
+        t.updates_notify_app_release_hint,
+        Icons.system_update_outlined,
+      ),
+    };

@@ -463,7 +463,7 @@ extension _VideoMiniWindow on _VideoFushiPageState {
               final double lineHeight = 3 * _videoUiScale;
               final Widget bar = VideoSlimProgressBar(
                 // 有未落地的 seek 时读它的目标（细线自己不猜落地，见其 positionMs 注释）。
-                positionMs: () => controller.resumePositionMs,
+                positionMs: () => controller.resumePositionMs?.sinkMs,
                 durationMs: () => controller.durationMs,
                 // 播放器 chrome 的「主题色」口径：裸压固定深色 scrim 的前景必须取亮 tone
                 // primary，直接用 cs.primary 在浅色 / eink 主题下是深色、黑压黑不可见。

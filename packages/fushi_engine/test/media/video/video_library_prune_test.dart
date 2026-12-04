@@ -65,7 +65,7 @@ void main() {
 
   Future<String> addVideo(String path, {int? sourceId}) async {
     final String uid = 'video/${p.basename(path)}';
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(p.basenameWithoutExtension(path)),
@@ -496,8 +496,8 @@ void main() {
       final String here = p.join(root.path, 'here.mkv');
       File(here).writeAsStringSync('x');
       await addVideo(here, sourceId: sid);
-      // 根内那集已删；根外那集（m3u 引用的外部路径）还在；嵌套来源下那集登记在内层来源
-      // （`fushi-src://<inner>/…`，本来源的成员表里没有它）。
+      // 根内那集已删；根外那集（m3u 引用的外部路径）还在；嵌套来源下那集库内按最长根写成
+      // 内层来源（`fushi-src://<inner>/…`），这一行归本来源，所以它也是本来源的成员。
       final String ep1 = p.join(root.path, 'S', 'ep1.mkv');
       final String ep2 = p.join(outside.path, 'ep2.mkv');
       File(ep2).writeAsStringSync('x');
@@ -508,12 +508,18 @@ void main() {
       final LibraryPruneReport report = await prune(root, sid, force: true);
       expect(report.deleted, 0);
       expect(await db.getVideoBookByBookUid(uid), isNotNull);
-      // 本来源登记的成员确实全缺失（候选成立），挡住回收的是库行上根外 / 内层的那几集。
+      // 本来源登记的成员确实全缺失（候选成立），挡住回收的是库行上根外的那一集。
       expect(
-        (await SourceEntryStore(db).entriesOf(sid))
-            .where((SourceEntryRow e) => e.mediaUid == uid)
-            .map((SourceEntryRow e) => e.state),
-        <String>[SourceEntryState.missing.dbValue],
+        <String, String>{
+          for (final SourceEntryRow e in await SourceEntryStore(
+            db,
+          ).entriesOf(sid))
+            if (e.mediaUid == uid) e.relPath: e.state,
+        },
+        <String, String>{
+          'S/ep1.mkv': SourceEntryState.missing.dbValue,
+          'Nested/ep3.mkv': SourceEntryState.missing.dbValue,
+        },
       );
 
       // 根外那集也删了：它在不在不归本来源判，整行仍保留。

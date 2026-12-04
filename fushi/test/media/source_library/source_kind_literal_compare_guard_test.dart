@@ -1,8 +1,14 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+
+import '../../helpers/source_guard.dart';
 
 /// 来源种类只有一份登记（[SourceLibraryKind]，架构重构 E2）：代码里判「这个来源是什么种类
 /// / 能做什么」走登记（`SourceLibraryKind.tryParse` / `.dbValue`）或 app 能力表
@@ -43,12 +49,11 @@ void main() {
         if (f is! File || !f.path.endsWith('.dart')) continue;
         if (f.path.endsWith('.g.dart')) continue;
         final List<String> lines = f.readAsLinesSync();
+        // 注释掩成等长空白（字符串里的 `//` 不当注释），按行与原文对齐。
+        final List<String> code = maskComments(lines.join('\n')).split('\n');
         for (int i = 0; i < lines.length; i++) {
-          final String line = lines[i];
-          final int comment = line.indexOf('//');
-          final String code = comment < 0 ? line : line.substring(0, comment);
-          if (forward.hasMatch(code) || backward.hasMatch(code)) {
-            hits.add('${f.path}:${i + 1}: ${line.trim()}');
+          if (forward.hasMatch(code[i]) || backward.hasMatch(code[i])) {
+            hits.add('${f.path}:${i + 1}: ${lines[i].trim()}');
           }
         }
       }

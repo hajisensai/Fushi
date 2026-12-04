@@ -10,10 +10,10 @@ import 'package:test/test.dart';
 void main() {
   tearDown(rootRegistry.reset);
 
-  test('没登记根就解析是编程错误：直接抛 StateError', () {
+  test('没登记根就解析是编程错误：直接抛 InvariantError', () {
     expect(
       () => rootRegistry.resolve(StoredPath.external('/x')),
-      throwsStateError,
+      throwsA(isA<InvariantError>()),
     );
   });
 
@@ -53,6 +53,82 @@ void main() {
       StoredPath.external('/mnt/anime/s1/e1.mkv'),
       reason: '测试库关掉后它定义的根不漏到后面的用例',
     );
+  });
+
+  test('表变化驱动的重读跑在写库方的 Zone：与构造库、开库（绑定）的 Zone 无关', () async {
+    // widget 测试的形态：库在一个 Zone 构造、在另一个 Zone 开（beforeOpen 里绑根），之后由
+    // 用例自己的 Zone 写库；构造 / 开库的 Zone 事后不再推进（用例的 FakeAsync 结束、或
+    // `runAsync` 外的真事件循环在假时钟里轮不到）。重读若钉在其中任何一个，表变化永远跟不上、
+    // 关库永远等不完。
+    bool openerStalled = false;
+    Zone stallable(bool Function() stalled) => Zone.current.fork(
+      specification: ZoneSpecification(
+        scheduleMicrotask:
+            (Zone self, ZoneDelegate parent, Zone zone, void Function() f) {
+              if (!stalled()) parent.scheduleMicrotask(zone, f);
+            },
+      ),
+    );
+    final Zone constructor = stallable(() => true);
+    final Zone opener = stallable(() => openerStalled);
+    rootRegistry.registerRoots(
+      StorageRootTable(<StorageRootId, String>{StorageRootId.documents: '/d'}),
+    );
+    final FushiDatabase db = constructor.run(
+      () => FushiDatabase.forTesting(NativeDatabase.memory()),
+    );
+    final StoredPath inSource = StoredPath.inSource(1, 'ep1.mkv');
+    expect(await opener.run(() => db.select(db.mediaSources).get()), isEmpty);
+    openerStalled = true;
+    expect(rootRegistry.tryResolve(inSource), isNull);
+
+    // 经 drift 直接对表写（不走会同步刷新的写入口），只有绑定的表更新订阅能跟上。
+    await db
+        .into(db.mediaSources)
+        .insert(
+          MediaSourcesCompanion.insert(
+            id: const Value<int>(1),
+            label: 'src1',
+            mediaKind: 'video',
+            transport: const Value<String>('local'),
+            rootPath: '/mnt/anime',
+            createdAt: 1,
+          ),
+        );
+    await expectLater(
+      Stream<String?>.periodic(
+        const Duration(milliseconds: 10),
+        (_) => rootRegistry.tryResolve(inSource),
+      ).firstWhere((String? v) => v != null),
+      completion('/mnt/anime/ep1.mkv'),
+    );
+    await db.close().timeout(const Duration(seconds: 10));
+    expect(rootRegistry.tryResolve(inSource), isNull, reason: '测试库关掉后它定义的根清掉');
+  });
+
+  test('本连接事务里绕过写入口直接增来源：事务返回时注册表已是新的（写库方自己重读，不另起脱钩的重读）', () async {
+    rootRegistry.registerRoots(
+      StorageRootTable(<StorageRootId, String>{StorageRootId.documents: '/d'}),
+    );
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    expect(await db.select(db.mediaSources).get(), isEmpty);
+    final StoredPath inSource = StoredPath.inSource(1, 'ep1.mkv');
+    await db.transaction(
+      () => db
+          .into(db.mediaSources)
+          .insert(
+            MediaSourcesCompanion.insert(
+              id: const Value<int>(1),
+              label: 'src1',
+              mediaKind: 'video',
+              transport: const Value<String>('local'),
+              rootPath: '/mnt/anime',
+              createdAt: 1,
+            ),
+          ),
+    );
+    expect(rootRegistry.tryResolve(inSource), '/mnt/anime/ep1.mkv');
   });
 
   test('来源根跟着 media_sources 变化（直接对表写的兜底：tableUpdates 流）', () async {

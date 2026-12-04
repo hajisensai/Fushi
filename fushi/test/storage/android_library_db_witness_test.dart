@@ -250,7 +250,7 @@ void main() {
     }
 
     Future<void> seed(Map<String, Directory> books) async {
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
+      final FushiDatabase db = FushiDatabase(support.path);
       try {
         for (final MapEntry<String, Directory> e in books.entries) {
           final String dir = p.join(e.value.path, 'fushi_books', e.key);
@@ -272,7 +272,7 @@ void main() {
     }
 
     Future<Map<String, String>> extractDirs() async {
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
+      final FushiDatabase db = FushiDatabase(support.path);
       try {
         return <String, String>{
           for (final EpubBookRow r in await db.getAllEpubBooks())
@@ -356,7 +356,7 @@ void main() {
       );
       await seed(<String, Directory>{'A': externalRoot, 'New': internalRoot});
 
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
+      final FushiDatabase db = FushiDatabase(support.path);
       final AndroidStrayMergeOutcome outcome;
       try {
         outcome = await AndroidStrayLibraryMerge.run(
@@ -388,9 +388,7 @@ void main() {
       expect(dirs['A'], p.join(externalRoot.path, 'fushi_books', 'A'));
       expect(Directory(dirs['New']!).existsSync(), isTrue);
       // 改的是根，不是路径：散书行从落选根换到书库根，rel 原样。
-      final FushiDatabase check = FushiDatabase.forTestingDirectory(
-        support.path,
-      );
+      final FushiDatabase check = FushiDatabase(support.path);
       try {
         final EpubBookRow row = (await check.getAllEpubBooks()).firstWhere(
           (EpubBookRow r) => r.bookKey == 'New',
@@ -410,7 +408,7 @@ void main() {
       writeBook(internalRoot, 'New', body: 'stray');
       await seed(<String, Directory>{'A': externalRoot, 'New': internalRoot});
 
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
+      final FushiDatabase db = FushiDatabase(support.path);
       final AndroidStrayMergeOutcome outcome;
       try {
         outcome = await AndroidStrayLibraryMerge.run(
@@ -440,7 +438,7 @@ void main() {
       writeBook(internalRoot, 'New', body: 'stray');
       await seed(<String, Directory>{'A': externalRoot, 'New': internalRoot});
 
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
+      final FushiDatabase db = FushiDatabase(support.path);
       final AndroidStrayMergeOutcome outcome;
       try {
         outcome = await AndroidStrayLibraryMerge.run(
@@ -474,7 +472,7 @@ void main() {
         p.join(externalRoot.path, 'fushi_books', 'New2', 'a.html.fushi-part'),
       ).createSync(recursive: true);
 
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
+      final FushiDatabase db = FushiDatabase(support.path);
       final AndroidStrayMergeOutcome outcome;
       try {
         outcome = await AndroidStrayLibraryMerge.run(
@@ -525,7 +523,7 @@ void main() {
       expect(before!.favorsOther, isFalse);
 
       // 模拟合并做到一半崩溃：库内路径已改写，文件还没搬。
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
+      final FushiDatabase db = FushiDatabase(support.path);
       try {
         await db.updateEpubBookContentPaths(
           'New',
@@ -552,9 +550,7 @@ void main() {
       const int oldBooks = 1100;
       const int strayBooks = 1000;
       // 先让 FushiDatabase 建好表（schema 以它为准），再用裸连接批量灌行。
-      final FushiDatabase created = FushiDatabase.forTestingDirectory(
-        support.path,
-      );
+      final FushiDatabase created = FushiDatabase(support.path);
       try {
         await created.getAllEpubBooks();
       } finally {

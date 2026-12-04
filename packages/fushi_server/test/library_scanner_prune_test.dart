@@ -100,22 +100,27 @@ void main() {
     expect(await VideoBookRepository(db).listAll(), hasLength(1));
   });
 
-  test('整库改名 / 搬家：扫描认出搬家，旧行改指新路径（进度与刮削身份保留），不删不重导', () async {
-    // 与 app 共用引擎扫描器（E1）：内容指纹认出「同一个文件换了路径」，旧行原地改指，
-    // 不会出现「旧行全失效 + 新行等量入库」——那正是对账护栏要防的形态。
+  test('整库改名 / 搬家：扫描认出搬家，旧行改指新路径（进度与刮削身份保留），不删不重导（BUG-5653）', () async {
+    // 与 app 共用引擎扫描器（E1），扫描的视频落库经入库单一入口（E4）：内容指纹认出
+    // 「同一个文件换了路径」，旧行原地改指（bookUid 不变），不会出现「旧行全失效 + 新行
+    // 等量入库」——那正是对账护栏要防的形态。
     final Directory a = Directory(p.join(libraryRoot.path, 'A'))..createSync();
     for (int i = 0; i < 20; i++) {
       File(p.join(a.path, 'ep$i.mkv')).writeAsStringSync('episode $i');
     }
     final ScanSummary first = await scan();
     expect(first.videosAdded, 20);
+    final VideoBookRepository repo = VideoBookRepository(db);
+    final String uid0 = (await repo.findByVideoPath(
+      p.join(a.path, 'ep0.mkv'),
+    ))!.bookUid;
     a.renameSync(p.join(libraryRoot.path, 'B'));
 
     final ScanSummary second = await scan();
 
     expect(second.videosAdded, 0);
     expect(second.videosPruned, 0);
-    final List<VideoBookRow> rows = await VideoBookRepository(db).listAll();
+    final List<VideoBookRow> rows = await repo.listAll();
     expect(rows, hasLength(20));
     for (final VideoBookRow row in rows) {
       expect(
@@ -124,6 +129,35 @@ void main() {
         reason: rootRegistry.resolveNullable(row.videoPath),
       );
     }
+    expect(
+      (await repo.findByVideoPath(
+        p.join(libraryRoot.path, 'B', 'ep0.mkv'),
+      ))?.bookUid,
+      uid0,
+    );
+  });
+
+  test('旧文件整批失效、同轮又进来一批新文件：新行不稀释护栏，旧行保留', () async {
+    final Directory a = Directory(p.join(libraryRoot.path, 'A'))..createSync();
+    for (int i = 0; i < 20; i++) {
+      File(p.join(a.path, 'old$i.mkv')).writeAsStringSync('old $i');
+    }
+    await scan();
+    a.deleteSync(recursive: true);
+    final Directory b = Directory(p.join(libraryRoot.path, 'B'))..createSync();
+    for (int i = 0; i < 20; i++) {
+      File(p.join(b.path, 'new$i.mkv')).writeAsStringSync('new $i');
+    }
+
+    final ScanSummary second = await scan();
+
+    // 旧 20 行全失效、新 20 行入库：若把新行算进分母，20/40 刚好不越过 0.5，
+    // 旧行会被整批删掉。只按导入前的基线算，20/20 被护栏拦下。
+    expect(second.videosAdded, 20);
+    expect(second.videosPruned, 0);
+    expect(second.pruneSkipped, 1);
+    expect(second.pruneNotes.single, contains('exceeds threshold'));
+    expect(await VideoBookRepository(db).listAll(), hasLength(40));
   });
 
   test('库根下的视频全删光（空挂载点形态）→ 不清理并留 note', () async {

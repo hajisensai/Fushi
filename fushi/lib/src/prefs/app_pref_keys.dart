@@ -19,6 +19,10 @@ import 'package:fushi_engine/profile/profile_document.dart'
     show kObsoleteGalgameUpscalingModePrefKey;
 import 'package:fushi_engine/sync/online_library_sync.dart'
     show OnlineLibraryMailbox;
+import 'package:fushi_engine/updates/update_feed_kind.dart'
+    show UpdateFeedKind, kUpdateSystemNotificationsPref;
+import 'package:fushi/src/dictionary/dict_style_rules.dart'
+    show dictStyleRulesPrefKey;
 import 'package:fushi/src/media/video/video_online_services_preferences.dart';
 import 'package:fushi/src/media/video/video_screenshot_destination.dart'
     show kVideoScreenshotDirectoryPref;
@@ -34,6 +38,10 @@ import 'package:fushi/src/models/preference_keys.dart'
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/prefs/pref_path_shapes.dart';
+import 'package:fushi/src/models/theme_notifier.dart'
+    show kCustomThemeDefaultSeed;
+import 'package:fushi/src/utils/misc/update_check_cache.dart'
+    show updateCheckCachePrefKey;
 
 /// Windows 上点关闭按钮 / Alt+F4 时把主窗口收进托盘而不是退出（`desktop_tray.dart`）。
 /// 根组件按键订阅它（`prefProvider`）来同步托盘菜单，不靠全局广播。随 Profile、进备份、
@@ -42,6 +50,37 @@ const PrefKey<bool> kDesktopCloseToTrayPref = PrefKey<bool>(
   'desktop_close_to_tray',
   defaultValue: false,
   policy: PrefPolicy.profileUnsynced,
+  kind: PrefKind.setting,
+);
+
+/// 统一更新提醒（v101）每个域一个「要不要提醒」开关，键名冻结在
+/// [UpdateFeedKind.enabledPrefKey]。按 [UpdateFeedKind.values] 穷举派生：新增一个域
+/// 自动带上类型化登记，不再往 `kKnownPreferenceKeys` 手加名字（PR #4716 给小说插件域
+/// 手加一个名字，把那份只减不增的名单顶破了上限）。默认全开（装了订阅功能就是想被告知）；
+/// [PrefPolicy.profile]——与登记前按名字兜底的生效策略相同（名字不命中任何形状规则）。
+final Map<UpdateFeedKind, PrefKey<bool>> kUpdateFeedEnabledPrefs =
+    Map<UpdateFeedKind, PrefKey<bool>>.unmodifiable(
+      <UpdateFeedKind, PrefKey<bool>>{
+        for (final UpdateFeedKind feed in UpdateFeedKind.values)
+          feed: PrefKey<bool>(
+            feed.enabledPrefKey,
+            defaultValue: true,
+            policy: PrefPolicy.profile,
+            kind: PrefKind.setting,
+          ),
+      },
+    );
+
+/// [feed] 域的提醒开关（[kUpdateFeedEnabledPrefs]，穷举派生、恒有值）。
+PrefKey<bool> updateFeedEnabledPref(UpdateFeedKind feed) =>
+    kUpdateFeedEnabledPrefs[feed]!;
+
+/// 更新提醒的系统通知总开关（键名冻结在 [kUpdateSystemNotificationsPref]）：关掉后仍照常
+/// 投递、照常出红点，只是不弹系统通知。默认开；策略同 [kUpdateFeedEnabledPrefs]。
+const PrefKey<bool> kUpdateSystemNotificationsEnabledPref = PrefKey<bool>(
+  kUpdateSystemNotificationsPref,
+  defaultValue: true,
+  policy: PrefPolicy.profile,
   kind: PrefKind.setting,
 );
 
@@ -54,6 +93,25 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   // 下载根两键在 SyncRepository.prefKeyDefs、字体 / 发音库 / 音频来源配置在
   // backupContentPrefKeyDefs 登记。
   ..._pathPrefKeyDefs,
+  ...kUpdateFeedEnabledPrefs.values,
+  kUpdateSystemNotificationsEnabledPref,
+  // 可视化样式规则表（JSON，键名冻结在 [dictStyleRulesPrefKey]）与 app 自更新检查结果缓存
+  // （JSON，键名冻结在 [updateCheckCachePrefKey]）。两者原先经不带 k 前缀的常量读写，登记
+  // 守卫的旧解析器看不见，一直没登记（PR #4818 键名解析收成一套后扫出）。策略都取登记前
+  // 按名字兜底的生效策略，行为不变：样式规则不命中任何形状规则 → [PrefPolicy.profile]；
+  // 更新缓存命中 `update_` 前缀（不跨设备同步）→ [PrefPolicy.profileUnsynced]。
+  PrefKey<String>(
+    dictStyleRulesPrefKey,
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    updateCheckCachePrefKey,
+    defaultValue: '',
+    policy: PrefPolicy.profileUnsynced,
+    kind: PrefKind.state,
+  ),
   // ── 固定键：不随 Profile 的本安装状态、凭据 ──────────────────────────────
   // qBittorrent WebUI 连接配置：{host, port, username, password} JSON，密码明文。
   PrefKey<String>(
@@ -539,6 +597,76 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     suffix: kTrackingSeriesMergeDeclinedPrefSuffix,
     policy: PrefPolicy.local,
     kind: PrefKind.state,
+  ),
+  // ── 旧的单份自定义主题（TODO-930 前的 11 个平铺键）─────────────────────────
+  // 现在只读：首次读时迁成 `custom_themes` 列表里的一条，之后不再写（theme_notifier.dart
+  // 「Custom theme prefs」）。随 Profile、可同步，与登记前按缺省策略生效的一致。颜色键
+  // 0 = 没设（`_colorPref`）。
+  PrefKey<int>(
+    'custom_theme_seed',
+    defaultValue: kCustomThemeDefaultSeed,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<bool>(
+    'custom_theme_dark',
+    defaultValue: false,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_font_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_bg_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_selection_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_primary_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_secondary_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_tertiary_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_container_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_sentence_audio_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<int>(
+    'custom_theme_link_color',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
   ),
 ];
 

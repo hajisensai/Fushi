@@ -69,7 +69,7 @@ void main() {
       ..createSync(recursive: true)
       ..writeAsBytesSync(<int>[10, 11, 12]);
 
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+    final FushiDatabase db = FushiDatabase(
       oldSupportPath,
       hostContext: appPrefsTestHostContext(),
     );
@@ -233,7 +233,7 @@ void main() {
           documents: newDocs.path,
           support: newSupport.path,
         );
-        final FushiDatabase db = FushiDatabase.forTestingDirectory(
+        final FushiDatabase db = FushiDatabase(
           newSupport.path,
           hostContext: appPrefsTestHostContext(),
         );
@@ -402,7 +402,7 @@ void main() {
       );
       expect(File(p.join(oldSupportPath, 'fushi.db')).existsSync(), isTrue);
 
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      final FushiDatabase db = FushiDatabase(
         oldSupportPath,
         hostContext: appPrefsTestHostContext(),
       );
@@ -603,7 +603,7 @@ void main() {
           documents: newDocs.path,
           support: newSupport.path,
         );
-        final FushiDatabase db = FushiDatabase.forTestingDirectory(
+        final FushiDatabase db = FushiDatabase(
           newSupport.path,
           hostContext: appPrefsTestHostContext(),
         );
@@ -858,7 +858,7 @@ void main() {
         documents: newDocs.path,
         support: newSupport.path,
       );
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      final FushiDatabase db = FushiDatabase(
         newSupport.path,
         hostContext: appPrefsTestHostContext(),
       );
@@ -936,7 +936,7 @@ void main() {
         documents: newDocs.path,
         support: newSupport.path,
       );
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      final FushiDatabase db = FushiDatabase(
         newSupport.path,
         hostContext: appPrefsTestHostContext(),
       );
@@ -1330,7 +1330,7 @@ void main() {
       expect(Directory(p.join(newDataRoot, 'documents')).existsSync(), isFalse);
       expect(Directory(p.join(newDataRoot, 'support')).existsSync(), isFalse);
       // 旧根 DB 从未被改写（原始 DB 仍指向旧路径）——数据可直接继续使用。
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      final FushiDatabase db = FushiDatabase(
         oldSupportPath,
         hostContext: appPrefsTestHostContext(),
       );
@@ -1441,7 +1441,7 @@ void main() {
           documents: newDocs.path,
           support: newSupport.path,
         );
-        final FushiDatabase db = FushiDatabase.forTestingDirectory(
+        final FushiDatabase db = FushiDatabase(
           newSupport.path,
           hostContext: appPrefsTestHostContext(),
         );

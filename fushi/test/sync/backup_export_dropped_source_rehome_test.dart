@@ -52,7 +52,7 @@ void main() {
       documents: p.join(tmp.path, 'src', 'documents'),
       support: srcSupport,
     );
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(srcSupport);
+    final FushiDatabase db = FushiDatabase(srcSupport);
     try {
       await db.customStatement(
         'INSERT INTO media_sources '
@@ -87,7 +87,7 @@ void main() {
   /// 本机：来源 1 是**另一个**视频文件夹（同号 id 指别处）。
   Future<void> createLiveDb() async {
     registerTestStorageRoots(documents: dstDocuments, support: dstSupport);
-    final FushiDatabase live = FushiDatabase.forTestingDirectory(dstSupport);
+    final FushiDatabase live = FushiDatabase(dstSupport);
     try {
       await live.customStatement(
         'INSERT INTO media_sources '

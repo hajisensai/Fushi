@@ -61,10 +61,7 @@ void main() {
     );
 
     // 运行期重建：排空升级期间入队的值、全表 syncAll，账本一行不变。
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
-      dir.path,
-      hostContext: _host(),
-    );
+    final FushiDatabase db = FushiDatabase(dir.path, hostContext: _host());
     try {
       final ManagedFileLedger ledger = ManagedFileLedger(db, _areas);
       await ledger.drainIntake();
@@ -134,7 +131,7 @@ DatabaseHostContext _host({MigrationFaultInjector? faults}) {
 }
 
 Future<void> _openWith(Directory dir, {MigrationFaultInjector? faults}) async {
-  final FushiDatabase db = FushiDatabase.forTestingDirectory(
+  final FushiDatabase db = FushiDatabase(
     dir.path,
     hostContext: _host(faults: faults),
   );

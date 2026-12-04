@@ -16,9 +16,6 @@ use crate::{guard, status};
 /// `SyncObfuscator.magicHeader` 同值，**永远不能改**。
 pub const MAGIC_HEADER: [u8; 8] = [0x48, 0x42, 0x4B, 0x4F, 0x42, 0x46, 0x01, 0x00];
 
-/// 文件读写失败（打不开 / 读写出错）。
-pub const SYNC_IO_ERROR: i32 = -30;
-
 const FILE_CHUNK: usize = 1 << 20;
 
 fn keystream() -> &'static [u8; 32] {
@@ -123,7 +120,10 @@ unsafe fn file_op(
         };
         match op(&src, &dst) {
             Ok(()) => status::OK,
-            Err(_) => SYNC_IO_ERROR,
+            Err(e) => {
+                fushi_ffi_core::FfiError::io(&format!("{} -> {}", src.display(), dst.display()), e)
+                    .report()
+            }
         }
     })
 }

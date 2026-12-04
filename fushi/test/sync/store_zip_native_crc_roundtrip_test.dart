@@ -74,7 +74,7 @@ void main() {
       ..writeAsBytesSync(big);
     File(p.join(srcAudio, 'h', 'align.srt')).writeAsBytesSync(srt);
 
-    final FushiDatabase srcDb = FushiDatabase.forTestingDirectory(srcDbDir);
+    final FushiDatabase srcDb = FushiDatabase(srcDbDir);
     final String zipPath = p.join(temp.path, 'backup.zip');
     try {
       await BackupService(

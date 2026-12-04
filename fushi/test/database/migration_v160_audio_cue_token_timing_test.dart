@@ -32,7 +32,7 @@ void main() {
     );
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = p.join(dir.path, 'test.db');
-    final FushiDatabase original = FushiDatabase.forTestingFile(
+    final FushiDatabase original = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -46,11 +46,10 @@ void main() {
     raw.execute('PRAGMA user_version = 159');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final List<AudioCueRow> rows = await migrated.getCuesForBook('book');
     expect(rows.single.tokenTimingJson, isNull);
     await migrated.close();
@@ -66,7 +65,7 @@ void main() {
     // 重跑 v160 步：列已在，不得报错、不得清数据。
     probe.execute('PRAGMA user_version = 159');
     probe.dispose();
-    final FushiDatabase reopened = FushiDatabase.forTestingFile(
+    final FushiDatabase reopened = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );

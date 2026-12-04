@@ -1,4 +1,5 @@
-/// 互联 host 的同步清单端点（合集 / 标签 / 作品图谱）在**后台 isolate** 里现算、
+/// 互联 host 的同步清单端点（并集形状的清单类种类：合集 / 标签 / 作品图谱，
+/// [HostedManifestKind]）在**后台 isolate** 里现算、
 /// 编解码，host 所在 isolate 只搬字节（BUG-5606）。
 ///
 /// app 当 host 时 HTTP 服务与 UI 同一个 isolate：用户规模（3k 合集 / 85k 成员）的
@@ -28,20 +29,8 @@ import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_engine/sync/http_etag.dart' show weakContentEtag;
-import 'package:fushi_engine/sync/media_link_sync.dart';
-import 'package:fushi_engine/sync/tag_sync.dart';
-
-/// 走后台现算的三种清单端点。
-enum HostManifestKind {
-  /// `/api/library/collections`
-  collections,
-
-  /// `/api/library/tags`
-  tags,
-
-  /// `/api/library/media-links`
-  mediaLinks,
-}
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 
 /// 编码好的清单报文体（UTF-8 JSON）+ 它的弱 ETag（`weakContentEtag`，可直接放进
 /// 响应头）。
@@ -77,12 +66,14 @@ final class HostManifestRejected extends HostManifestMergeResult {
 /// 读 [LibraryHostModules] 的槽位——装了就走字节进字节出，没实现退回对象接口在调用方 isolate 编码。
 abstract interface class HostManifestBodyHost {
   /// [kind] 清单的当前报文体与 ETag。纯读。
-  Future<HostManifestBody> getManifestBody(HostManifestKind kind);
+  Future<HostManifestBody> getManifestBody(
+    HostedManifestKind<CanonicalJsonManifest> kind,
+  );
 
   /// 把 client 上报的清单报文体 [body]（[encodingName] = 请求声明的 charset，缺省
   /// UTF-8）并入 host，返回并入后的清单报文体。
   Future<HostManifestMergeResult> mergeManifestBody(
-    HostManifestKind kind,
+    HostedManifestKind<CanonicalJsonManifest> kind,
     Uint8List body, {
     String? encodingName,
   });
@@ -93,25 +84,16 @@ abstract interface class HostManifestBodyHost {
 final class _DecodedIncoming {
   const _DecodedIncoming(this.manifest);
 
-  final Object manifest;
+  final CanonicalJsonManifest manifest;
 }
 
 /// 在后台所有者里读 [kind] 清单并编码，交回报文体与 ETag。
 AggregateOwnerCommand<(TransferableTypedData, String)>
-encodeLocalManifestCommand(HostManifestKind kind) =>
+encodeLocalManifestCommand(HostedManifestKind<CanonicalJsonManifest> kind) =>
     (AggregateOwnerContext context) async {
-      final String json = switch (kind) {
-        HostManifestKind.collections => (await loadLocalCollectionManifest(
-          context.db,
-        )).canonicalJson(),
-        HostManifestKind.tags => (await loadLocalTagManifest(
-          context.db,
-        )).canonicalJson(),
-        HostManifestKind.mediaLinks => (await loadLocalMediaLinkManifest(
-          context.db,
-        )).canonicalJson(),
-      };
-      final Uint8List bytes = utf8.encode(json);
+      final Uint8List bytes = utf8.encode(
+        (await kind.loadLocal(context.db)).canonicalJson(),
+      );
       return (
         TransferableTypedData.fromList(<TypedData>[bytes]),
         weakContentEtag(bytes),
@@ -121,7 +103,7 @@ encodeLocalManifestCommand(HostManifestKind kind) =>
 /// 在后台所有者里解码 client 上报的 [kind] 清单，暂存进 session；不合法返回 400
 /// 响应体，合法返回 null。
 AggregateOwnerCommand<String?> decodeIncomingManifestCommand(
-  HostManifestKind kind,
+  HostedManifestKind<CanonicalJsonManifest> kind,
   TransferableTypedData body,
   String? encodingName,
 ) => (AggregateOwnerContext context) {
@@ -142,11 +124,7 @@ AggregateOwnerCommand<String?> decodeIncomingManifestCommand(
       ? decoded
       : Map<String, dynamic>.from(decoded);
   try {
-    context.session = _DecodedIncoming(switch (kind) {
-      HostManifestKind.collections => CollectionManifest.fromJson(json),
-      HostManifestKind.tags => TagManifest.fromJson(json),
-      HostManifestKind.mediaLinks => MediaLinkManifest.fromJson(json),
-    });
+    context.session = _DecodedIncoming(kind.decode(json));
   } on FormatException catch (e) {
     return 'Invalid manifest: $e';
   }
@@ -194,25 +172,15 @@ AggregateOwnerCommand<bool> collectionsNeedConvergenceCommand() =>
       return plan.merges.isNotEmpty || plan.proposals.isNotEmpty;
     };
 
-/// 标签 / 作品图谱 POST 的锁内步骤（后台所有者里）：按 LWW 落库后重读并编码。
-/// 这两种只写 DB 行，不碰文件，可以整段在后台做。
+/// LWW 清单（标签 / 作品图谱）POST 的锁内步骤（后台所有者里）：并入后重读并编码。
+/// LWW 清单只写 DB 行，不碰文件，可以整段在后台做。
 AggregateOwnerCommand<TransferableTypedData> applyIncomingLwwManifestCommand(
-  HostManifestKind kind,
+  LwwManifestKind<CanonicalJsonManifest> kind,
 ) => (AggregateOwnerContext context) async {
   final Object? session = context.session;
   context.session = null;
-  final Object incoming = (session! as _DecodedIncoming).manifest;
-  final String json;
-  switch (kind) {
-    case HostManifestKind.tags:
-      await applyTagManifest(context.db, incoming as TagManifest);
-      json = (await loadLocalTagManifest(context.db)).canonicalJson();
-    case HostManifestKind.mediaLinks:
-      await applyMediaLinkManifest(context.db, incoming as MediaLinkManifest);
-      json = (await loadLocalMediaLinkManifest(context.db)).canonicalJson();
-    case HostManifestKind.collections:
-      throw ArgumentError.value(kind, 'kind', 'collections merge in two steps');
-  }
+  await kind.apply(context.db, (session! as _DecodedIncoming).manifest);
+  final String json = (await kind.loadLocal(context.db)).canonicalJson();
   return TransferableTypedData.fromList(<TypedData>[utf8.encode(json)]);
 };
 

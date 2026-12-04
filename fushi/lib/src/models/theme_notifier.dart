@@ -10,6 +10,7 @@ import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoRouteTransitionMixin;
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, visibleForTesting;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -27,7 +28,6 @@ import 'package:fushi/src/utils/components/mascot_glow.dart'
     show mascotGlowEnabled;
 import 'package:fushi/src/utils/misc/app_icon_preferences.dart'
     show AppIconSelection, currentAppIconSelection;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/icon_seed_color.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -1068,7 +1068,7 @@ class ThemeNotifier extends ChangeNotifier {
     return extractIconSeedArgb(bytes);
   }
 
-  bool get tintAppLogo => _get(tintAppLogoPrefKey, defaultValue: false) as bool;
+  bool get tintAppLogo => _prefOf<bool>(tintAppLogoPrefKey, false);
 
   Future<void> setTintAppLogo(bool value) async {
     await _set(tintAppLogoPrefKey, value);
@@ -1076,7 +1076,7 @@ class ThemeNotifier extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool get mascotGlow => _get(mascotGlowPrefKey, defaultValue: false) as bool;
+  bool get mascotGlow => _prefOf<bool>(mascotGlowPrefKey, false);
 
   Future<void> setMascotGlow(bool value) async {
     await _set(mascotGlowPrefKey, value);
@@ -1084,8 +1084,7 @@ class ThemeNotifier extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool get followAppIconAccent =>
-      _get(followAppIconPrefKey, defaultValue: false) as bool;
+  bool get followAppIconAccent => _prefOf<bool>(followAppIconPrefKey, false);
 
   Future<void> setFollowAppIconAccent(bool value) async {
     await _set(followAppIconPrefKey, value);
@@ -1236,7 +1235,7 @@ class ThemeNotifier extends ChangeNotifier {
       PageBackdropStrength.fromWire(_get(kPageBackdropStrengthPrefKey));
 
   bool get pageBackdropMotion =>
-      _get(kPageBackdropMotionPrefKey, defaultValue: false) as bool;
+      _prefOf<bool>(kPageBackdropMotionPrefKey, false);
 
   PageBackdropBlur get pageBackdropBlur =>
       PageBackdropBlur.fromWire(_get(kPageBackdropImageBlurPrefKey));
@@ -1246,7 +1245,7 @@ class ThemeNotifier extends ChangeNotifier {
 
   /// 「从图片取色」：默认开（选了自己的图，配色跟着图走是预期行为）。
   bool get followPageBackdropAccent =>
-      _get(kPageBackdropFollowImageAccentPrefKey, defaultValue: true) as bool;
+      _prefOf<bool>(kPageBackdropFollowImageAccentPrefKey, true);
 
   /// 用户在候选种子色里选的第几个（越界时夹到最后一个）。
   int get pageBackdropAccentIndex {
@@ -1817,7 +1816,7 @@ class ThemeNotifier extends ChangeNotifier {
     String? activeUid;
     try {
       activeUid = await _db.resolveActiveProfileUid();
-    } on StateError {
+    } on ProfileNotFoundException {
       // 激活配置行不在（只在纯 DB 测试里出现）：所有停放值都算引用，宁可多留。
       activeUid = null;
     }
@@ -2151,8 +2150,7 @@ class ThemeNotifier extends ChangeNotifier {
     final bool existingInstall =
         _core.baseRawOf('first_time_setup') != null ||
         _core.baseRawOf('onboarding_completed') != null;
-    final String layoutRaw =
-        _get('shell_content_layout', defaultValue: '') as String;
+    final String layoutRaw = _prefOf<String>('shell_content_layout', '');
     final ShellLayoutInstallDefault settled = ShellLayoutInstallDefault.settle(
       existingInstall: existingInstall,
       layoutChosen: layoutRaw.isNotEmpty,
@@ -2211,11 +2209,22 @@ class ThemeNotifier extends ChangeNotifier {
   // DB write (_set) from the getter, a side effect on every first build
   // (HBK-AUDIT-022). Defaults are returned without persisting; writes happen
   // only at explicit setter or load/refresh migration boundaries, never here.
-  dynamic _get(String key, {dynamic defaultValue}) {
-    final raw = _raw(key);
+  Object? _get(String key, {Object? defaultValue}) {
+    final String? raw = _raw(key);
     if (raw == null) return defaultValue;
-    return PrefCodec.decode(raw, defaultValue);
+    return PrefCodec.decode<Object?>(raw, defaultValue);
   }
+
+  /// [key] 按 [T] 读（见 `PrefCodec.typed`：形状不符给 [defaultValue]）。
+  T _prefOf<T extends Object>(String key, T defaultValue) =>
+      PrefCodec.typed<T>(_get(key, defaultValue: defaultValue), defaultValue);
+
+  /// [key] 按 [T] 读，可空（见 `PrefCodec.typedOrNull`）。
+  T? _prefOrNull<T extends Object>(String key, {T? defaultValue}) =>
+      PrefCodec.typedOrNull<T>(
+        _get(key, defaultValue: defaultValue),
+        defaultValue: defaultValue,
+      );
 
   /// 作品会话接管的键由 [PrefsCore] 改道写进作品配置自己的快照（内存同步改），全局偏好
   /// 不动；其余写全局。缓存在调用那一刻就是新值。
@@ -2402,7 +2411,7 @@ class ThemeNotifier extends ChangeNotifier {
   /// 旧预设 id**。只给阅读器纸色（按存量 id 生效）与只读兜底用；其余一律读
   /// [appThemeKey]。
   String get storedAppThemeKey {
-    final String key = _get('app_theme_key', defaultValue: '');
+    final String key = _prefOf<String>('app_theme_key', '');
     if (key.isEmpty ||
         (!themePresets.containsKey(key) &&
             !legacyThemePresets.containsKey(key) &&
@@ -2422,13 +2431,10 @@ class ThemeNotifier extends ChangeNotifier {
 
   /// 「纯黑深色背景」：深色下页面底为真黑（OLED）。与预设 / 明暗正交的独立开关；
   /// 从没写过时，存量选了旧「纯黑」预设的用户默认开（保持原观感，不改写偏好）。
-  bool get pureBlackDark =>
-      _get(
-            'pure_black_dark',
-            defaultValue:
-                legacyThemePresets[storedAppThemeKey]?.pureBlack ?? false,
-          )
-          as bool;
+  bool get pureBlackDark => _prefOf<bool>(
+    'pure_black_dark',
+    legacyThemePresets[storedAppThemeKey]?.pureBlack ?? false,
+  );
 
   Future<void> setPureBlackDark(bool value) async {
     await _set('pure_black_dark', value);
@@ -2526,7 +2532,7 @@ class ThemeNotifier extends ChangeNotifier {
   /// user's chosen theme key / brightness mode are left untouched, so turning
   /// the switch off restores the previous colors exactly. Default OFF; getPref
   /// returns the default only when the key was never written.
-  bool get einkMode => _get('eink_mode', defaultValue: false) as bool;
+  bool get einkMode => _prefOf<bool>('eink_mode', false);
 
   Future<void> setEinkMode(bool value) async {
     await _set('eink_mode', value);
@@ -2554,8 +2560,10 @@ class ThemeNotifier extends ChangeNotifier {
   /// 实时模糊掉帧）；2026-11 改为由用户在「玻璃画质」四档里自己权衡，「实色」档
   /// 即原先的观感。旧键 `glass_material`（frosted / liquid）冻结，不读不改写。
   FushiGlassMaterial get glassMaterialTier => FushiGlassMaterial.fromPrefValue(
-    _get('glass_quality', defaultValue: FushiGlassMaterial.defaultTier.name)
-        as String?,
+    _prefOrNull<String>(
+      'glass_quality',
+      defaultValue: FushiGlassMaterial.defaultTier.name,
+    ),
   );
 
   Future<void> setGlassMaterial(FushiGlassMaterial value) async {
@@ -2572,9 +2580,8 @@ class ThemeNotifier extends ChangeNotifier {
     smoothCorners: shellSmoothCorners,
   );
 
-  ShellRailStyle get shellRailStyle => ShellRailStyle.fromPref(
-    _get('shell_rail_style', defaultValue: '') as String,
-  );
+  ShellRailStyle get shellRailStyle =>
+      ShellRailStyle.fromPref(_prefOf<String>('shell_rail_style', ''));
 
   Future<void> setShellRailStyle(ShellRailStyle value) async {
     await _set('shell_rail_style', value.prefValue);
@@ -2601,7 +2608,7 @@ class ThemeNotifier extends ChangeNotifier {
       : shellLayoutInstallDefault.layout;
 
   ShellContentLayout get shellContentLayout => ShellContentLayout.fromPref(
-    _get('shell_content_layout', defaultValue: '') as String,
+    _prefOf<String>('shell_content_layout', ''),
     fallback: shellContentLayoutDefault,
   );
 
@@ -2642,8 +2649,7 @@ class ThemeNotifier extends ChangeNotifier {
 
   /// 落库的色块摆放；没选过为 null（跟着布局走）。
   ShellBlockArrangement? get _shellBlockArrangementPref {
-    final String value =
-        _get('shell_block_arrangement', defaultValue: '') as String;
+    final String value = _prefOf<String>('shell_block_arrangement', '');
     for (final ShellBlockArrangement arrangement
         in ShellBlockArrangement.values) {
       if (arrangement.prefValue == value) return arrangement;
@@ -2668,8 +2674,7 @@ class ThemeNotifier extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool get shellSmoothCorners =>
-      _get('shell_smooth_corners', defaultValue: true) as bool;
+  bool get shellSmoothCorners => _prefOf<bool>('shell_smooth_corners', true);
 
   Future<void> setShellSmoothCorners(bool value) async {
     await _set('shell_smooth_corners', value);
@@ -2677,7 +2682,7 @@ class ThemeNotifier extends ChangeNotifier {
   }
 
   String get brightnessMode {
-    final String mode = _get('brightness_mode', defaultValue: '');
+    final String mode = _prefOf<String>('brightness_mode', '');
     if (mode.isNotEmpty) return mode;
     final key = appThemeKey;
     if (key == 'system-theme') return 'system';
@@ -2696,8 +2701,10 @@ class ThemeNotifier extends ChangeNotifier {
   /// 改变外观的取值，经 [FushiGlassTheme.glassDesign] 进主题（[isGlassDesign]）。
   /// 其余旧值（早年的 cupertino / macos 等）一律归一成 auto，读写两头都走这里。
   static String normalizeDesignSystemPreference(Object? value) {
-    if (value == 'material' || value == 'glass') return value! as String;
-    return 'auto';
+    return switch (value) {
+      final String v when v == 'material' || v == 'glass' => v,
+      _ => 'auto',
+    };
   }
 
   /// 全局 `design_system` 行是早年的隐藏取值时，要把它改写成归一值的那次「比较后写」的
@@ -2755,12 +2762,9 @@ class ThemeNotifier extends ChangeNotifier {
 
   /// 当前持久化的界面大小（首启种子完成后此即唯一权威值）。
   double get customAppUiScale {
-    final Object value = _get(
-      'app_ui_scale',
-      defaultValue: FushiAppUiScale.defaultScale,
+    return FushiAppUiScale.normalize(
+      _prefOf<num>('app_ui_scale', FushiAppUiScale.defaultScale).toDouble(),
     );
-    if (value is num) return FushiAppUiScale.normalize(value.toDouble());
-    return FushiAppUiScale.defaultScale;
   }
 
   /// 最近一次按视口算出的「合适」自动值，仅用作首启种子与种子前的临时显示，不再是
@@ -3093,10 +3097,7 @@ class ThemeNotifier extends ChangeNotifier {
   // ── Custom theme prefs ─────────────────────────────────────────────
 
   Color get customThemeSeed {
-    final int v = _get(
-      'custom_theme_seed',
-      defaultValue: kCustomThemeDefaultSeed,
-    );
+    final int v = _prefOf<int>('custom_theme_seed', kCustomThemeDefaultSeed);
     return Color(v);
   }
 
@@ -3104,8 +3105,7 @@ class ThemeNotifier extends ChangeNotifier {
     await _set('custom_theme_seed', color.toARGB32());
   }
 
-  bool get customThemeDark =>
-      _get('custom_theme_dark', defaultValue: false) as bool;
+  bool get customThemeDark => _prefOf<bool>('custom_theme_dark', false);
 
   Future<void> setCustomThemeDark(bool dark) async {
     await _set('custom_theme_dark', dark);
@@ -3168,7 +3168,7 @@ class ThemeNotifier extends ChangeNotifier {
       _setColorPref(audioHighlightColorPrefKey, c);
 
   Color? _colorPref(String key) {
-    final int v = _get(key, defaultValue: 0);
+    final int v = _prefOf<int>(key, 0);
     if (v == 0) return null;
     return Color(v);
   }
@@ -3194,12 +3194,7 @@ class ThemeNotifier extends ChangeNotifier {
   bool _legacyCustomThemeMigrated = false;
 
   List<String> _rawCustomThemes() {
-    final Object value = _get(
-      customThemesPrefKey,
-      defaultValue: const <String>[],
-    );
-    if (value is List) return value.map((dynamic e) => e.toString()).toList();
-    return const <String>[];
+    return _prefOf<List<String>>(customThemesPrefKey, const <String>[]);
   }
 
   List<CustomThemeEntry> _decodeCustomThemes(List<String> raw) {
@@ -3240,8 +3235,7 @@ class ThemeNotifier extends ChangeNotifier {
 
   String? get selectedCustomThemeId {
     _ensureLegacyCustomThemeMigrated();
-    final String v =
-        _get(selectedCustomThemeIdPrefKey, defaultValue: '') as String;
+    final String v = _prefOf<String>(selectedCustomThemeIdPrefKey, '');
     return v.isEmpty ? null : v;
   }
 
@@ -3298,24 +3292,19 @@ class ThemeNotifier extends ChangeNotifier {
     _legacyCustomThemeMigrated = true;
     final LegacyCustomThemeMigration result = migrateLegacyCustomTheme(
       existing: _rawCustomThemes(),
-      legacySeed:
-          _get('custom_theme_seed', defaultValue: kCustomThemeDefaultSeed)
-              as int,
-      legacyFontColor: _get('custom_theme_font_color', defaultValue: 0) as int,
-      legacyBgColor: _get('custom_theme_bg_color', defaultValue: 0) as int,
-      legacySelectionColor:
-          _get('custom_theme_selection_color', defaultValue: 0) as int,
-      legacyPrimaryColor:
-          _get('custom_theme_primary_color', defaultValue: 0) as int,
-      legacySecondaryColor:
-          _get('custom_theme_secondary_color', defaultValue: 0) as int,
-      legacyTertiaryColor:
-          _get('custom_theme_tertiary_color', defaultValue: 0) as int,
-      legacyContainerColor:
-          _get('custom_theme_container_color', defaultValue: 0) as int,
-      legacySentenceAudioHighlightColor:
-          _get('custom_theme_sentence_audio_color', defaultValue: 0) as int,
-      legacyLinkColor: _get('custom_theme_link_color', defaultValue: 0) as int,
+      legacySeed: _prefOf<int>('custom_theme_seed', kCustomThemeDefaultSeed),
+      legacyFontColor: _prefOf<int>('custom_theme_font_color', 0),
+      legacyBgColor: _prefOf<int>('custom_theme_bg_color', 0),
+      legacySelectionColor: _prefOf<int>('custom_theme_selection_color', 0),
+      legacyPrimaryColor: _prefOf<int>('custom_theme_primary_color', 0),
+      legacySecondaryColor: _prefOf<int>('custom_theme_secondary_color', 0),
+      legacyTertiaryColor: _prefOf<int>('custom_theme_tertiary_color', 0),
+      legacyContainerColor: _prefOf<int>('custom_theme_container_color', 0),
+      legacySentenceAudioHighlightColor: _prefOf<int>(
+        'custom_theme_sentence_audio_color',
+        0,
+      ),
+      legacyLinkColor: _prefOf<int>('custom_theme_link_color', 0),
       idGenerator: _customThemeIdGenerator,
     );
     if (!result.shouldWrite) return;
@@ -3363,7 +3352,7 @@ class ThemeNotifier extends ChangeNotifier {
     Map<String, String> extraWrites = const <String, String>{},
   }) async {
     final Map<String, String> writes = <String, String>{...extraWrites};
-    if (_get('brightness_mode', defaultValue: '').isEmpty) {
+    if (_prefOf<String>('brightness_mode', '').isEmpty) {
       writes['brightness_mode'] = PrefCodec.encode(brightnessMode);
     }
     if (_raw('pure_black_dark') == null) {

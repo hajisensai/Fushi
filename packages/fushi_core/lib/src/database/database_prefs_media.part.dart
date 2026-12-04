@@ -35,7 +35,6 @@ mixin _FushiDbPrefsMedia
   /// 连接）不建缓存，登记只是往事务帧里追加一条记录。
   PrefsCore get prefsCore => _prefsCore ??= PrefsCore(
     _DatabasePrefsBacking(this),
-    versionKey: FushiDatabase.prefsVersionKey,
     liveValue: _livePathPref,
   );
 
@@ -108,7 +107,12 @@ mixin _FushiDbPrefsMedia
   ///
   /// 序号在事务体里取而不是在调用时取：有事务开着时，后发起的事务内写会先于早发起、还在
   /// 等锁的事务外写执行，缓存必须跟库里的执行顺序走。
+  ///
+  /// `@nonVirtual`：action 只由这里（转交 drift）跑，库外子类不能覆写本方法截留 action——
+  /// 进度仓把私有落库闭包交给它（BUG-5655 复审），进度仓那边另有「action 只能跑一次、
+  /// 事务返回后作废」的运行期兜底。
   @override
+  @nonVirtual
   Future<T> transaction<T>(
     Future<T> Function() action, {
     bool requireNew = false,
@@ -315,6 +319,7 @@ mixin _FushiDbPrefsMedia
   /// 低层读口只给不读路径类键的代码、根定义的读取（`readDatabaseDefinedRoots`）与搬运整表的
   /// 同步 / 备份（逻辑路径正是要搬的形态）。写入口（[setPref] 系）两种形态都收：本机路径
   /// 换成逻辑路径，已是逻辑路径的原样——所以把这里读到的值原样写回是无损的。
+  @rawPrefAccess
   Future<String?> getPref(String key) async {
     final q = select(preferences)..where((t) => t.key.equals(key));
     final row = await q.getSingleOrNull();
@@ -329,6 +334,7 @@ mixin _FushiDbPrefsMedia
   /// 这里重读 [key] 那一行、与上次读到的值比较，没变就不发（别的偏好写入不惊动订阅方）。
   /// 订阅时先读一次当基线；基线还没读完时到来的写入照发（宁可多刷一次）。读失败
   /// （库已关闭等）作为错误事件交给订阅方。
+  @rawPrefAccess
   Stream<void> watchPrefChanged(String key) {
     late final StreamController<void> controller;
     StreamSubscription<String?>? updatesSub;
@@ -389,6 +395,50 @@ mixin _FushiDbPrefsMedia
       ...others,
     ]),
   ).map((Set<TableUpdate> _) {});
+
+  /// 库里定义的根（来源表、下载根偏好）可能变了、而**写库方没有在自己的写入里刷新根注册表**
+  /// 的信号（不带数据；`bindDatabaseDefinedRoots` 的兜底订阅用）。
+  ///
+  /// 根只由来源行的 `id` / `transport` / `root_path` 与下载根偏好定义，而 `transport` /
+  /// `root_path` 只在建行时写（[insertMediaSource]），来源表上的**改行**（UpdateKind.update：
+  /// 名称、扫描结果、轮次……）不会改根，不发。剩下的按写库方分：
+  ///
+  /// - 在本连接的 [transaction] 里：偏好写一律经 [_recordPrefWrite]，下载根变了自动记在
+  ///   事务帧上；来源表的增删即便绕过写入口直接写，也在这里记到帧上。最外层事务结束后由
+  ///   写入口自己重读（写库方 await 得到，见 [transaction]），这里不发——不另起一份与写库方
+  ///   脱钩的重读。
+  /// - 不在本连接事务里（别的 isolate 经共享连接写来的、直接对表增删来源 / 写偏好的）：发。
+  ///
+  /// 判断在派发表更新的那一刻、派发方的 Zone 里做（drift 的表更新流是同步广播，事务的更新
+  /// 在提交时、仍在事务帧里派发）：订阅方必须让回调留在派发方的 Zone 里跑，且不能暂停订阅
+  /// （暂停后积压的更新改由恢复方的 Zone 投递，看到的就不是写库方的事务帧了）。
+  Stream<void> watchDefinedRootsChangedUnhandled() =>
+      tableUpdates(
+            TableUpdateQuery.onAllTables(
+              <ResultSetImplementation<dynamic, dynamic>>[
+                preferences,
+                mediaSources,
+              ],
+            ),
+          )
+          .where((Set<TableUpdate> updates) {
+            // kind 为 null（自定义语句没声明种类）按「可能增删」算。
+            final bool sourcesAddedOrRemoved = updates.any(
+              (TableUpdate u) =>
+                  u.table == mediaSources.actualTableName &&
+                  u.kind != UpdateKind.update,
+            );
+            final _PrefTxFrame? frame = _openPrefTxFrame();
+            if (frame != null) {
+              if (sourcesAddedOrRemoved) frame.definedRootsChanged = true;
+              return false;
+            }
+            return sourcesAddedOrRemoved ||
+                updates.any(
+                  (TableUpdate u) => u.table == preferences.actualTableName,
+                );
+          })
+          .map((Set<TableUpdate> _) {});
 
   /// 以 [prefix] 开头的这一族偏好（键集或值）变了就发一次（不带数据）。
   ///
@@ -451,7 +501,8 @@ mixin _FushiDbPrefsMedia
   ///
   /// 「每本一个键」的偏好族（有声书健康度覆盖等）在列表页要为每本各查一次
   /// [getPref]，库越大 N+1 越重；这里一条 `LIKE 'prefix%'` 取完。[prefix] 里的
-  /// `%` / `_` 按字面转义，不当通配符。
+  /// `%` / `_` 按字面转义，不当通配符。空串 = 整表。
+  @rawPrefPrefixAccess
   Future<Map<String, String>> getPrefsByPrefix(String prefix) async {
     return <String, String>{
       for (final PreferenceRow row in await getPrefRowsByPrefix(prefix))
@@ -461,19 +512,61 @@ mixin _FushiDbPrefsMedia
 
   /// [getPrefsByPrefix] 的整行版（带 LWW 时间戳）。只返回键**区分大小写**地以
   /// [prefix] 开头的行（SQLite 的 `LIKE` 对 ASCII 不分大小写，这里再精确筛一遍）。
+  @rawPrefPrefixAccess
   Future<List<PreferenceRow>> getPrefRowsByPrefix(String prefix) async {
-    final String escaped = prefix
-        .replaceAll(r'\', r'\\')
-        .replaceAll('%', r'\%')
-        .replaceAll('_', r'\_');
     final SimpleSelectStatement<$PreferencesTable, PreferenceRow> q = select(
       preferences,
-    )..where((t) => t.key.like('$escaped%', escapeChar: r'\'));
+    )..where((t) => _keyStartsWith(t, prefix));
     return <PreferenceRow>[
       for (final PreferenceRow row in await q.get())
         if (row.key.startsWith(prefix)) row,
     ];
   }
+
+  /// 退役键族上的一片键（[RetiredPrefSlice]）在 `preferences` 里的整行（带 LWW 戳）。
+  ///
+  /// 只给 v183 段：退役族（`kV183RetiredPrefFamilies`）的值由段搬进专用表，此后不读不写，
+  /// 搬表的段在这里读最后一次。键由类型化的键片决定（只能从一条已登记的退役族上切出），
+  /// 不收字符串键——手拼的键名偏好键守卫解析不出、也核对不了它落在哪一族。
+  @rawPrefPrefixAccess
+  Future<List<PreferenceRow>> getRetiredPrefRows(RetiredPrefSlice slice) async {
+    final String head = slice.keyOrPrefix;
+    final SimpleSelectStatement<$PreferencesTable, PreferenceRow> q = select(
+      preferences,
+    );
+    if (slice.exact) {
+      q.where((t) => t.key.equals(head));
+    } else {
+      q.where((t) => _keyStartsWith(t, head));
+    }
+    return <PreferenceRow>[
+      for (final PreferenceRow row in await q.get())
+        if (slice.matches(row.key)) row,
+    ];
+  }
+
+  /// 键以 [prefix] 开头的粗筛条件（`LIKE 'prefix%'`，[prefix] 里的 `%` / `_` / `\` 按字面
+  /// 转义）。SQLite 的 `LIKE` 对 ASCII 不分大小写，调用方再按 `startsWith` 精确筛一遍。
+  Expression<bool> _keyStartsWith($PreferencesTable t, String prefix) {
+    final String escaped = prefix
+        .replaceAll(r'\', r'\\')
+        .replaceAll('%', r'\%')
+        .replaceAll('_', r'\_');
+    return t.key.like('$escaped%', escapeChar: r'\');
+  }
+
+  /// 删掉退役键片 [slice] 在 `preferences` 里的全部行（经 [deletePrefs]：进提交报告、按键
+  /// 类别抬 `prefs_version`），返回删掉的行数。只给 v183 段，见 [getRetiredPrefRows]。
+  /// `profile_settings` 里的快照行由各段按自己的口径删。
+  Future<int> deleteRetiredPrefRows(RetiredPrefSlice slice) =>
+      transaction(() async {
+        final List<String> keys = <String>[
+          for (final PreferenceRow row in await getRetiredPrefRows(slice))
+            row.key,
+        ];
+        await deletePrefs(keys);
+        return keys.length;
+      });
 
   /// `ON CONFLICT DO UPDATE` for every local preference write: the value is
   /// replaced, but `updated_at` only advances when the value **actually
@@ -576,6 +669,7 @@ mixin _FushiDbPrefsMedia
   /// This is the DB-level primitive for migrations that start from a cached
   /// preference snapshot. An unconditional [setPref] would let an old process
   /// overwrite a newer cross-process choice after its snapshot went stale.
+  @rawPrefAccess
   Future<bool> compareAndSetPref(
     String key, {
     required String expectedValue,
@@ -620,6 +714,7 @@ mixin _FushiDbPrefsMedia
   /// looking at anything, and the existence check is the primary-key conflict
   /// itself. The prefs-version bump rides the same transaction only when a row
   /// actually landed, so other processes reload exactly when something changed.
+  @rawPrefAccess
   Future<bool> insertPrefIfAbsent(String key, String rawValue) async {
     final String value = _storedPathPref(key, rawValue);
     return transaction(() async {
@@ -684,6 +779,11 @@ mixin _FushiDbPrefsMedia
   ///  - **Absent row always adopts** (`NOT EXISTS` beats any comparison), so a
   ///    book this device has never renamed still picks up the peer's name even
   ///    when the peer sends stamp 0.
+  ///  - **Poisoned stamps never pin a row** ([syncStampNewer], BUG-3367): a
+  ///    stamp beyond `now + kSyncFutureStampToleranceMs` compares as 0 on both
+  ///    sides, and the landed stamp is capped ([capFutureSyncStamp]), so a peer
+  ///    whose clock ran fast can neither block later real edits nor spread its
+  ///    future stamp here. [nowMs] defaults to the wall clock (tests pin it).
   ///
   /// Bumps the cross-process prefs version when it writes a key whose class
   /// asks for it, so a popup / second process re-reads instead of serving a
@@ -693,22 +793,28 @@ mixin _FushiDbPrefsMedia
   /// `loadLocalPortableSettings`); path-shaped keys go through the same write
   /// boundary as [setPref] ([_storedPathPref]) so a peer's absolute path never
   /// lands in a logical-path key unconverted.
+  @rawPrefAccess
   Future<bool> setPrefIfNewer(
     String key,
     String rawValue, {
     required int updatedAt,
+    int? nowMs,
   }) async {
     final String value = _storedPathPref(key, rawValue);
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() async {
       final PreferenceRow? existing = await (select(
         preferences,
       )..where((t) => t.key.equals(key))).getSingleOrNull();
-      if (existing != null && existing.updatedAt >= updatedAt) return false;
+      if (existing != null &&
+          !syncStampNewer(updatedAt, existing.updatedAt, nowMs: now)) {
+        return false;
+      }
       await into(preferences).insertOnConflictUpdate(
         PreferencesCompanion.insert(
           key: key,
           value: value,
-          updatedAt: Value<int>(updatedAt),
+          updatedAt: Value<int>(capFutureSyncStamp(updatedAt, nowMs: now)),
         ),
       );
       if (_signalsOtherProcesses(<String>[key])) await _bumpPrefsVersion();
@@ -720,6 +826,7 @@ mixin _FushiDbPrefsMedia
   /// The LWW stamp of one preference row (BUG-1502); null when the row is
   /// absent. 0 means "written before v84 / by a device that had no clock" —
   /// see [Preferences.updatedAt].
+  @rawPrefAccess
   Future<int?> getPrefUpdatedAt(String key) async {
     final PreferenceRow? row = await (select(
       preferences,
@@ -727,6 +834,7 @@ mixin _FushiDbPrefsMedia
     return row?.updatedAt;
   }
 
+  @rawPrefAccess
   Future<T> getPrefTyped<T>(String key, T defaultValue) async {
     final raw = await getPref(key);
     if (raw == null) return defaultValue;
@@ -746,6 +854,7 @@ mixin _FushiDbPrefsMedia
       });
 
   /// 全部偏好行的库内原值（形态见 [getPref]）。
+  @rawPrefAccess
   Future<Map<String, String>> getAllPrefs() async {
     final rows = await select(preferences).get();
     return Map.fromEntries(rows.map((r) => MapEntry(r.key, r.value)));
@@ -754,6 +863,7 @@ mixin _FushiDbPrefsMedia
   /// Every preference row WITH its LWW stamp (BUG-1502) — the [getAllPrefs]
   /// sibling for callers that must ship the stamp across the wire (interconnect
   /// host book manifest) rather than just display the value.
+  @rawPrefAccess
   Future<List<PreferenceRow>> getAllPrefRows() => select(preferences).get();
 
   // ── media open history（v78：取代 media_items）─────────────────────
@@ -1078,6 +1188,14 @@ final class _DatabasePrefsBacking implements PrefsBacking {
 
   @override
   Future<String?> readPref(String key) => _db.getPref(key);
+
+  /// 写入口在每个偏好写事务里推进的那一行（[FushiDatabase.prefsVersionKey]）。
+  @override
+  String get versionKey => FushiDatabase.prefsVersionKey;
+
+  @override
+  Future<String?> readVersionRow() =>
+      _db.getPref(FushiDatabase.prefsVersionKey);
 
   @override
   Future<void> writePrefs(

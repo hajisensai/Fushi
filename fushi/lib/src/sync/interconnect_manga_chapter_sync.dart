@@ -3,6 +3,7 @@ import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart';
 
 /// 一本章节式互联漫画一次按章同步的结果（[InterconnectMangaChapterSync.syncOne]）。
 ///
@@ -14,8 +15,9 @@ typedef MangaChapterSyncStep = ({bool supported, int pulled, int pushed});
 ///
 /// 只管**章节式**互联漫画（host 端是 Mihon / Aidoku 等分章条目）：它们没有书级进度、不参与书进度
 /// 同步（[InterconnectBookProgressSync.hostBookKeyOf]，BUG-5352），进度只在 `manga_chapter_states`。
-/// 两端章 key 逐字相同，所以按章取 `updatedAt` 较新的一方（判定在引擎
-/// [planMangaChapterStateSync] / [mangaChapterStateReplaces]，与 host 合并 PUT 同一个函数）：
+/// 两端章 key 逐字相同，所以按章取 `updatedAt` 较新的一方：每章是一个不记三方基线的寄存器，次序在
+/// 引擎 [MangaChapterRegister]，计划走寄存器内核的 [planRegisterMapLww]，与 host 合并 PUT 同一个
+/// 次序（拍板：两台设备同时读同一章时后写者胜，不弹冲突）：
 ///
 /// 1. `GET` host 这本书的章状态（404 = 老 host / host 上没这本 → 静默跳过）；
 /// 2. host 较新的章按章比较后写入本端（事务内读-比较-写，与本机阅读器互不插队，`updatedAt` 逐字
@@ -80,7 +82,8 @@ class InterconnectMangaChapterSync {
         .getLiveMangaChapterProgress(hostKey, pin: pin);
     if (remote == null) return (supported: false, pulled: 0, pushed: 0);
     final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    final MangaChapterSyncPlan plan = planMangaChapterStateSync(
+    final RegisterMapLwwPlan<RemoteMangaChapterState> plan = planRegisterMapLww(
+      kMangaChapterRegister,
       local: await readMangaChapterStates(_db, book.uid),
       remote: remote,
       nowMs: now,
@@ -102,7 +105,10 @@ class InterconnectMangaChapterSync {
       for (final MapEntry<String, RemoteMangaChapterState> e
           in plan.push.entries) {
         final RemoteMangaChapterState? landed = merged[e.key];
-        if (landed != null && _sameReading(landed, e.value)) pushed++;
+        if (landed != null &&
+            kMangaChapterRegister.sameValue(landed, e.value)) {
+          pushed++;
+        }
       }
       // host 合并后的那份按同一规则再落一遍：PUT 期间 host 上被改得更新的章在这里收下；本端推上去的
       // 章 host 停在同一份上，比较后不写。
@@ -115,14 +121,4 @@ class InterconnectMangaChapterSync {
     }
     return (supported: true, pulled: pulled, pushed: pushed);
   }
-
-  /// 两份章状态除时间戳外相同（host 落地时会把超限的未来戳截短，戳不一定逐字相同）。
-  static bool _sameReading(
-    RemoteMangaChapterState a,
-    RemoteMangaChapterState b,
-  ) =>
-      a.lastPage == b.lastPage &&
-      a.lastFraction == b.lastFraction &&
-      a.pageCount == b.pageCount &&
-      a.readAt == b.readAt;
 }

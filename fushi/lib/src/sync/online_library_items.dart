@@ -37,6 +37,7 @@ import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/stream_video_sync.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show downloadVideoCoverToPath, videoCoverFileName;
 import 'package:fushi_engine/media/video/video_storage.dart';
@@ -104,10 +105,10 @@ Future<OnlineLibraryManifest> buildLocalOnlineLibraryManifest(
         key: row.bookUid,
         title: row.title,
         addedAt: row.importedAt ?? 0,
-        payload: <String, Object?>{
+        payloadJson: jsonEncode(<String, Object?>{
           'videoPath': rootRegistry.localPathOrEmpty(row.videoPath).trim(),
           if (row.streamSpecJson != null) 'spec': row.streamSpecJson,
-        },
+        }),
       ),
     );
   }
@@ -126,7 +127,7 @@ Future<OnlineLibraryManifest> buildLocalOnlineLibraryManifest(
         title: row.title,
         addedAt: row.libraryAddedAt ?? 0,
         updatedAt: row.updatedAt,
-        payload: row.toJson(),
+        payloadJson: jsonEncode(row.toJson()),
       ),
     );
   }
@@ -173,6 +174,8 @@ class OnlineLibraryApplier {
     Iterable<OnlineLibraryManifest> manifests, {
     required String ownDeviceId,
   }) async {
+    // 跨设备时间戳纪律（BUG-3367）的「现在」，整次应用同一口径。
+    final int nowMs = DateTime.now().millisecondsSinceEpoch;
     final Map<String, int> ledger = await _loadLedger();
     final _LocalPresence local = await _LocalPresence.load(_db);
     // 本机现有的条目都算见过（含本机自己加的、已下载成本地视频的在线集）。
@@ -184,16 +187,28 @@ class OnlineLibraryApplier {
       _remember(ledger, item.ledgerKey, item.addedAt);
     }
 
-    // 同一条出现在多份清单里：书 / 视频取 addedAt 最大的，音乐取 updatedAt 最大的。
+    // 同一条出现在多份清单里：书 / 视频取 addedAt 最新的，音乐取 updatedAt 最新的。「新」
+    // 按 [compareSyncStamps]（毒戳按 0，BUG-3367）：时钟走快的设备那份不永远胜出。
     final Map<String, OnlineLibraryItem> incoming =
         <String, OnlineLibraryItem>{};
     for (final OnlineLibraryManifest m in manifests) {
       if (ownDeviceId.isNotEmpty && m.deviceId == ownDeviceId) continue;
       for (final OnlineLibraryItem item in m.items) {
         final OnlineLibraryItem? prev = incoming[item.ledgerKey];
-        final bool newer = item.kind == OnlineLibraryItemKind.music
-            ? prev == null || item.updatedAt > prev.updatedAt
-            : prev == null || item.addedAt > prev.addedAt;
+        final bool newer =
+            prev == null ||
+            (item.kind == OnlineLibraryItemKind.music
+                    ? compareSyncStamps(
+                        item.updatedAt,
+                        prev.updatedAt,
+                        nowMs: nowMs,
+                      )
+                    : compareSyncStamps(
+                        item.addedAt,
+                        prev.addedAt,
+                        nowMs: nowMs,
+                      )) >
+                0;
         if (newer) incoming[item.ledgerKey] = item;
       }
     }
@@ -215,7 +230,7 @@ class OnlineLibraryApplier {
     for (final OnlineLibraryItem item in ordered) {
       try {
         if (item.kind == OnlineLibraryItemKind.music) {
-          if (await _applyMusic(item)) {
+          if (await _applyMusic(item, nowMs)) {
             changed++;
             musicChanged = true;
           }
@@ -233,17 +248,18 @@ class OnlineLibraryApplier {
           _ => null,
         };
         if (deletedAt != null && deletedAt >= item.addedAt) continue;
+        // 走到这里条目一定在库了：要么本次真新建（计入 changed），要么快照之后已被别的
+        // 写手建出、入口原样复用（与上面 `local.contains` 同口径：只记账、不计变更）。
         final bool created = switch (item.kind) {
           OnlineLibraryItemKind.manga => await _createManga(item),
           OnlineLibraryItemKind.novel => await _createNovel(item),
           OnlineLibraryItemKind.video => await _createVideo(item, followUps),
-          OnlineLibraryItemKind.music => false,
+          OnlineLibraryItemKind.music => throw InvariantError('handled above'),
         };
-        if (!created) continue;
         local.add(item);
         _remember(ledger, item.ledgerKey, item.addedAt);
-        changed++;
-      } catch (e) {
+        if (created) changed++;
+      } on Exception catch (e) {
         errors.add('"${item.title}" (${item.kind.wire}): $e');
       }
     }
@@ -297,8 +313,19 @@ class OnlineLibraryApplier {
     ),
   );
 
+  /// 条目的种类专属载荷（[OnlineLibraryItem.payloadJson]）解成键值表，由各种类的
+  /// 应用处按键校验着读。不是 JSON 对象 = 坏条目（[FormatException]，只丢这一条）。
+  static Map<String, Object?> _payloadOf(OnlineLibraryItem item) {
+    final Object? decoded = jsonDecode(item.payloadJson);
+    if (decoded is! Map<String, Object?>) {
+      throw const FormatException('bad online library payload');
+    }
+    return decoded;
+  }
+
   Future<bool> _createManga(OnlineLibraryItem item) async {
-    final Object? rawEntry = item.payload['entry'];
+    final Map<String, Object?> payload = _payloadOf(item);
+    final Object? rawEntry = payload['entry'];
     final OnlineMangaLibraryEntry? entry = rawEntry is Map
         ? OnlineMangaLibraryEntry.tryParse(jsonEncode(rawEntry))
         : null;
@@ -320,12 +347,12 @@ class OnlineLibraryApplier {
     }
     // uid 跟着条目走，合集 / 标签 / 进度的跨端身份才对得上；本机已被别的书占用
     // （不该发生）时退回新生成。
-    final Object? uid = item.payload['uid'];
+    final Object? uid = payload['uid'];
     final bool uidFree =
         uid is String &&
         uid.isNotEmpty &&
         await _db.getEpubBookByUid(uid) == null;
-    final Object? author = item.payload['author'];
+    final Object? author = payload['author'];
     await insertOnlineMangaShelfRow(
       _db,
       entry: entry,
@@ -341,7 +368,8 @@ class OnlineLibraryApplier {
   }
 
   Future<bool> _createNovel(OnlineLibraryItem item) async {
-    final Object? rawDescriptor = item.payload['descriptor'];
+    final Map<String, Object?> payload = _payloadOf(item);
+    final Object? rawDescriptor = payload['descriptor'];
     final LnReaderOnlineBookDescriptor? descriptor = rawDescriptor is Map
         ? LnReaderOnlineBookDescriptor.tryParse(jsonEncode(rawDescriptor))
         : null;
@@ -351,7 +379,7 @@ class OnlineLibraryApplier {
             item.key) {
       throw const FormatException('bad online novel descriptor');
     }
-    final Object? language = item.payload['language'];
+    final Object? language = payload['language'];
     final String title = item.title.trim().isEmpty
         ? descriptor.chapters.first.name
         : item.title.trim();
@@ -393,29 +421,43 @@ class OnlineLibraryApplier {
     return true;
   }
 
+  /// 返回本次是否真新建了视频行：入口按外部 uid 认身份，已在库的行原样复用（不覆盖
+  /// 标题 / 路径 / spec），复用时不算变更、也不补封面。
   Future<bool> _createVideo(
     OnlineLibraryItem item,
     List<Future<void> Function()> followUps,
   ) async {
-    final Object? path = item.payload['videoPath'];
-    final Object? spec = item.payload['spec'];
+    final Map<String, Object?> payload = _payloadOf(item);
+    final Object? path = payload['videoPath'];
+    final Object? spec = payload['spec'];
     if (path is! String ||
         !isSyncableOnlineVideo(bookUid: item.key, videoPath: path) ||
         (spec != null &&
             (spec is! String || spec.length > kStreamVideoSpecMaxChars * 4))) {
       throw const FormatException('bad online video entry');
     }
-    await _db.upsertVideoBook(
-      VideoBooksCompanion(
-        bookUid: Value<String>(item.key),
-        title: Value<String>(item.title.isEmpty ? item.key : item.title),
-        videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
-        streamSpecJson: Value<String?>(spec as String?),
-        importedAt: Value<int?>(item.addedAt),
-      ),
-    );
-    final String uid = item.key;
-    followUps.add(() => _backfillVideoCover(uid, path, spec));
+    final String? streamSpec = spec is String ? spec : null;
+    final VideoAdmitted admitted =
+        (await VideoLibraryIntake(_db).admitRemoteReferences(
+          <RemoteVideoReferenceAdmission>[
+            RemoteVideoReferenceAdmission(
+              path: path,
+              identity: VideoUidIdentity(item.key),
+              prepare: videoRowDraft(
+                VideoRowDraft(
+                  title: item.title.isEmpty ? item.key : item.title,
+                  fields: VideoBooksCompanion(
+                    streamSpecJson: Value<String?>(streamSpec),
+                    importedAt: Value<int?>(item.addedAt),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        )).single.admittedOrThrow;
+    if (!admitted.isNew) return false;
+    final String uid = admitted.bookUid;
+    followUps.add(() => _backfillVideoCover(uid, path, streamSpec));
     return true;
   }
 
@@ -460,9 +502,9 @@ class OnlineLibraryApplier {
   }
 
   /// 音乐曲目整行 LWW。本机没有、对端也不在曲库里的行（只被对端歌单引用过）不建。
-  Future<bool> _applyMusic(OnlineLibraryItem item) async {
+  Future<bool> _applyMusic(OnlineLibraryItem item, int nowMs) async {
     final MusicRemoteTrackRow remote = MusicRemoteTrackRow.fromJson(
-      item.payload,
+      _payloadOf(item),
     );
     if (remote.trackUid != item.key) {
       throw const FormatException('bad music track entry');
@@ -470,16 +512,30 @@ class OnlineLibraryApplier {
     final MusicRemoteTrackRow? local = await _db.getMusicRemoteTrack(item.key);
     if (local == null) {
       if (remote.libraryAddedAt == null) return false;
-      await _db.into(_db.musicRemoteTracks).insert(remote);
+      await _db
+          .into(_db.musicRemoteTracks)
+          .insert(
+            remote.copyWith(
+              updatedAt: capFutureSyncStamp(remote.updatedAt, nowMs: nowMs),
+            ),
+          );
       return true;
     }
-    if (remote.updatedAt <= local.updatedAt) return false;
+    // 对端严格新于本机才落地，两侧毒戳按 0、落地戳截到未来余量内（BUG-3367）。
+    if (!syncStampNewer(remote.updatedAt, local.updatedAt, nowMs: nowMs)) {
+      return false;
+    }
     await _db
         .into(_db.musicRemoteTracks)
         // toCompanion(false)：显式写 null（移出音乐库 = libraryAddedAt 置空），
         // 数据类直插会把 null 当「不改」。
         .insertOnConflictUpdate(
-          remote.copyWith(createdAt: local.createdAt).toCompanion(false),
+          remote
+              .copyWith(
+                createdAt: local.createdAt,
+                updatedAt: capFutureSyncStamp(remote.updatedAt, nowMs: nowMs),
+              )
+              .toCompanion(false),
         );
     return true;
   }
@@ -571,7 +627,7 @@ OnlineLibraryItem? _mangaItemOf(EpubBookRow row) {
     key: onlineMangaBookKeyOf(entry),
     title: row.title,
     addedAt: row.importedAt,
-    payload: <String, Object?>{
+    payloadJson: jsonEncode(<String, Object?>{
       'entry': entry
           .copyWith(
             chapters: const <OnlineMangaChapter>[],
@@ -580,7 +636,7 @@ OnlineLibraryItem? _mangaItemOf(EpubBookRow row) {
           .toJson(),
       if (row.uid.isNotEmpty) 'uid': row.uid,
       if (row.author != null) 'author': row.author,
-    },
+    }),
   );
 }
 
@@ -594,10 +650,10 @@ OnlineLibraryItem? _novelItemOf(EpubBookRow row) {
     key: onlineNovelItemKey(descriptor.pluginId, descriptor.novelPath),
     title: row.title,
     addedAt: row.importedAt,
-    payload: <String, Object?>{
+    payloadJson: jsonEncode(<String, Object?>{
       'descriptor': jsonDecode(descriptor.encode()),
       if (row.language != null) 'language': row.language,
-    },
+    }),
   );
 }
 

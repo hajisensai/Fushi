@@ -569,9 +569,11 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     String hex(int argb) => argb.toRadixString(16).padLeft(8, '0');
     final CustomThemeEntry entry = _buildEntry();
     final String mode = appModelNoUpdate.themeNotifier.brightnessMode;
-    var code = 'hibiki-theme:${hex(entry.seed)}:$mode';
+    final StringBuffer code = StringBuffer(
+      'hibiki-theme:${hex(entry.seed)}:$mode',
+    );
     void segment(String tag, int? argb) {
-      if (argb != null) code += ':$tag${hex(argb)}';
+      if (argb != null) code.write(':$tag${hex(argb)}');
     }
 
     segment('fc', entry.fontColor);
@@ -585,9 +587,9 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     segment('sk', entry.sentenceAudioHighlightColor);
     segment('lk', entry.linkColor);
     segment('sf', entry.surfaceColor);
-    if (entry.followSystemAccent) code += ':sa1';
-    if (entry.neutralDerived) code += ':nd1';
-    return code;
+    if (entry.followSystemAccent) code.write(':sa1');
+    if (entry.neutralDerived) code.write(':nd1');
+    return code.toString();
   }
 
   /// 解析分享码成条目（id/name 用当前编辑中的）。格式不合法返回 null。

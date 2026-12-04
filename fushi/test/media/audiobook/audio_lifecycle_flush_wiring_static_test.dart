@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../pages/reader_fushi_page_source_corpus.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// 源码守卫（BUG-032）：退到后台时必须**连同音频播放位置一起 flush**。
 ///
@@ -12,18 +13,14 @@ import '../../pages/reader_fushi_page_source_corpus.dart';
 /// 控制器初始化路径的 `onPositionWrite` 仍把写库 Future 交回去（用 `=>` 转发，
 /// 不是 `{ ... }` 吞掉返回值），否则 flushPosition 的 await 等不到真正落库。
 void main() {
-  final String src = readReaderPageSource();
-
   test(
     'background sync-flush also flushes the audiobook playback position',
     () {
-      final RegExpMatch? body = RegExp(
-        r'Future<void> _syncAndFlushPosition\(\) async \{(.*?)\n  \}',
-        dotAll: true,
-      ).firstMatch(src);
-      expect(body, isNotNull, reason: '找不到 _syncAndFlushPosition 方法体');
+      final String body = DartSource.files(
+        readerFushiPageFiles(),
+      ).bodyCode('_syncAndFlushPosition');
       expect(
-        body!.group(1),
+        body,
         contains('_audiobookController?.flushPosition()'),
         reason: '后台 flush 必须把音频位置一并写穿（BUG-032）',
       );

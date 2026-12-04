@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,11 +14,11 @@ import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
 import 'package:fushi/src/utils/components/clipboard_lookup_text_panel.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:drift/native.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart' show FavoriteWordRow, FushiDatabase;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
@@ -76,29 +77,27 @@ class _SourceLineAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    searched.add(searchTerm);
-    final String? word = wordHits[searchTerm];
+    searched.add(query.rawTerm);
+    final String? word = wordHits[query.rawTerm];
     if (word != null) {
       return DictionarySearchResult(
-        searchTerm: searchTerm,
+        searchTerm: query.rawTerm,
         entries: <DictionaryEntry>[
           DictionaryEntry(word: word, reading: '', meaning: 'm'),
         ],
       );
     }
-    if (kanjiHits.contains(searchTerm)) {
+    if (kanjiHits.contains(query.rawTerm)) {
       return DictionarySearchResult(
-        searchTerm: searchTerm,
+        searchTerm: query.rawTerm,
         kanjiResults: <FushiKanjiResult>[
           FushiKanjiResult(
-            character: searchTerm,
+            character: query.rawTerm,
             onyomi: '',
             kunyomi: '',
             radical: '',
@@ -109,7 +108,7 @@ class _SourceLineAppModel extends AppModel {
         ],
       );
     }
-    return DictionarySearchResult(searchTerm: searchTerm);
+    return DictionarySearchResult(searchTerm: query.rawTerm);
   }
 
   @override

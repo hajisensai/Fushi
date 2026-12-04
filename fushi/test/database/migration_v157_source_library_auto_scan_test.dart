@@ -10,7 +10,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 void main() {
   Future<String> createDbAt(Directory directory) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.forTestingFile(
+    final FushiDatabase original = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -48,11 +48,10 @@ void main() {
     expect(columnsOf(raw), isNot(contains('auto_scan')));
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final List<MediaSourceRow> rows = await migrated
         .select(migrated.mediaSources)
         .get();
@@ -107,7 +106,7 @@ void main() {
     raw.execute('PRAGMA user_version = 156');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );

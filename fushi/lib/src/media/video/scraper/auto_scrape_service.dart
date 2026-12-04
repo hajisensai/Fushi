@@ -6,7 +6,7 @@
 /// 打开），逐个挂钩子既漏又重复。本服务只认**一条判据**——「库里有哪些本地视频还
 /// 可检查 sidecar」——由调用方在两个时机喂进来：
 /// * 视频页 initState（只补刮 `sourceId == null` 的兼容导入）
-/// * 视频库 uid 集合变化（`watchVideoBookUids` 的既有消费点）
+/// * 视频库 uid 集合变化（书库行读缓存 `VideoLibraryProjection` 的快照）
 ///
 /// 已登记来源的条目由 `VideoSourceScrapeCoordinator` 按来源设置处理；本调度器
 /// 只保留兼容导入的本地封面整理能力。

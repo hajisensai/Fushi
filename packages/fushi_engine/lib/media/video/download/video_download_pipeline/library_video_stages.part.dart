@@ -44,7 +44,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
         _extrasSkipAppliedJobIds.contains(job.jobId)) {
       return;
     }
-    if (backend is! TorrentDetailBackend || !backend.detailAvailable) return;
+    if (!backend.capabilities.has(TorrentEngineFeature.detail)) return;
     _pipeline._ensureLeaseHeld();
     final List<VideoDownloadJobFileRow> existing = await _pipeline.database
         .getVideoDownloadJobFiles(job.jobId);
@@ -66,7 +66,6 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
       return;
     }
     if (!await _pipeline._setFilePriorities(
-      backend,
       backend,
       hash,
       extras.toList()..sort(),
@@ -115,7 +114,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
   /// 的任务（用户手动选择的任务）不归这里管，判一次就记为已决定。
   Future<void> _reapplyExtrasSkip(
     VideoDownloadJobRow job,
-    TorrentDetailBackend backend,
+    TorrentBackend backend,
     String hash,
     List<VideoDownloadJobFileRow> rows,
   ) async {
@@ -133,7 +132,6 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     _pipeline._ensureLeaseHeld();
     if (files.isEmpty) return;
     if (!await _pipeline._setFilePriorities(
-      backend,
       backend,
       hash,
       skipped,
@@ -626,7 +624,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
         return await Directory(
           p.join(
             sourceRoot,
-            videoLibraryWorkDirectoryName(job.title, job.year, legacy: legacy),
+            videoOrganizationDisplayRoot(job.title, job.year, legacy: legacy),
           ),
         ).exists();
       } on FormatException {
@@ -1090,7 +1088,9 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
         anyInstalled = true;
       } on VideoDownloadPipelineActionRequired {
         rethrow;
-      } on Object catch (error) {
+      } on NativeLibraryUnavailableError {
+        rethrow;
+      } catch (error) {
         await _recordUnavailableSubtitle(
           job,
           file,
@@ -1521,7 +1521,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
         return 0;
       }
       final VideoDownloadBackendBinding? binding = await _pipeline
-          .backendResolver(job);
+          ._resolveBackend(job);
       VideoDownloadPipelineService._validateBackendBinding(job, binding);
       return await _relocateStrandedCompanions(
         job,

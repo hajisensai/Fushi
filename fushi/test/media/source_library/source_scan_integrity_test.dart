@@ -17,6 +17,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/intake/video_move_identity.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -966,7 +967,7 @@ void main() {
       final String oldFile = p.join(tmp.path, 'manual', 'Inbox', '01.mkv');
       _video(oldFile, fill: 5);
       final VideoBookRepository repo = VideoBookRepository(db);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value<String>('video/01'),
           title: const Value<String>('01'),

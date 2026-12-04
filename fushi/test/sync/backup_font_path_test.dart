@@ -121,7 +121,7 @@ void main() {
       await File(bodyFontPath).writeAsString('FAKE-BODY-FONT');
       await File(uiFontPath).writeAsString('FAKE-UI-FONT');
 
-      final FushiDatabase srcDb = FushiDatabase.forTestingDirectory(
+      final FushiDatabase srcDb = FushiDatabase(
         srcDir.path,
         hostContext: appPrefsTestHostContext(),
       );
@@ -254,7 +254,7 @@ void main() {
         'FAKE-BODY-FONT',
       );
 
-      final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(
+      final FushiDatabase dstDb = FushiDatabase(
         dstDir.path,
         hostContext: appPrefsTestHostContext(),
       );
@@ -369,9 +369,7 @@ void main() {
       addTearDown(() async {
         if (srcDir.existsSync()) await cleanupTempDir(srcDir);
       });
-      final FushiDatabase onDisk = FushiDatabase.forTestingDirectory(
-        srcDir.path,
-      );
+      final FushiDatabase onDisk = FushiDatabase(srcDir.path);
       final BackupService realLegacy = BackupService(
         db: onDisk,
         dbDirectory: srcDir.path,

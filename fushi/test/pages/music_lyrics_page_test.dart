@@ -42,6 +42,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/popup_mining_target_overrides.dart';
@@ -255,15 +256,13 @@ class _LyricsAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    searches.add(searchTerm);
-    return DictionarySearchResult(searchTerm: searchTerm);
+    searches.add(query.rawTerm);
+    return DictionarySearchResult(searchTerm: query.rawTerm);
   }
 
   @override

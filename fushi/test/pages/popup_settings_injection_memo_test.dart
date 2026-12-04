@@ -105,8 +105,10 @@ void main() {
     // 实现怎么改都恒真。改成断言可观察行为：整帧路径里三段负载的**顺序**
     // （用注入串里的独立标记定位）、词条真的进了整帧、同输入整帧稳定、改输入
     // 整帧必变（host 以 settingsJs 变更为重渲判据，memo 不得把变更吞掉）。
-    test('整帧 buildPopupSettingsJs：词条负载夹在静态 head/tail 之间且随输入变化', () {
+    test('整帧 buildPopupSettingsJs：词条负载夹在静态 head/tail 之间且随输入变化', () async {
       final MemoAppModel appModel = MemoAppModel();
+      // 整帧带查词选择（[AppModel.lookupSelection]）：生产只在初始化完成、词典仓库装载后构建。
+      await ensureMemoryDictionaries(appModel);
       final DictionarySearchResult result = DictionarySearchResult(
         searchTerm: '語',
         entries: <DictionaryEntry>[
@@ -176,7 +178,7 @@ void main() {
       'global host cold payload carries static; hot payload is dynamic-only',
       (WidgetTester tester) async {
         final MemoAppModel appModel = MemoAppModel();
-        await ensureMemoryPrefs(appModel, tester: tester);
+        await ensureMemoryDictionaries(appModel, tester: tester);
         final DictionarySearchResult result = DictionarySearchResult(
           searchTerm: '語',
           entries: <DictionaryEntry>[
@@ -273,7 +275,7 @@ void main() {
       'global host without entries interception renders large results inline',
       (WidgetTester tester) async {
         final MemoAppModel appModel = MemoAppModel();
-        await ensureMemoryPrefs(appModel, tester: tester);
+        await ensureMemoryDictionaries(appModel, tester: tester);
         final String gloss = 'g' * (kPopupEntriesFetchMinChars + 1024);
         DictionarySearchResult bigResult() => DictionarySearchResult(
           searchTerm: '語',
@@ -480,10 +482,28 @@ void main() {
       expect(light.head, contains("setAttribute('data-theme', 'light')"));
     });
 
-    test('换词典集：hidden/collapsed name lists rebuild the payload', () {
+    test('换词典集：折叠名单变化重建载荷；隐藏名单不进页面', () {
       final MemoAppModel appModel = MemoAppModel();
       final PopupStaticSettingsJs before = build(appModel);
 
+      appModel.dictionariesValue = <Dictionary>[
+        Dictionary(
+          name: 'CollapsedDict',
+          formatKey: 'yomichan',
+          order: 0,
+          collapsedLanguages: <String>[JapaneseLanguage.instance.languageCode],
+        ),
+      ];
+      final PopupStaticSettingsJs after = build(appModel);
+      expect(
+        after.revision,
+        isNot(before.revision),
+        reason: '词典集（折叠名单）变化必须失效重建',
+      );
+      expect(after.head, contains('CollapsedDict'));
+
+      // 词典可见性只在 Dart 一处执行（LookupDocument.withoutDictionaries）：被关掉的
+      // 词典的释义根本不进 JS，页面不需要、也拿不到那份名单。
       appModel.dictionariesValue = <Dictionary>[
         Dictionary(
           name: 'HiddenDict',
@@ -492,13 +512,12 @@ void main() {
           hiddenLanguages: <String>[JapaneseLanguage.instance.languageCode],
         ),
       ];
-      final PopupStaticSettingsJs after = build(appModel);
+      final PopupStaticSettingsJs hidden = build(appModel);
+      expect('${hidden.head}${hidden.tail}', isNot(contains('HiddenDict')));
       expect(
-        after.revision,
-        isNot(before.revision),
-        reason: '词典集（隐藏/折叠名单）变化必须失效重建',
+        '${hidden.head}${hidden.tail}',
+        isNot(contains('hiddenDictionaryNames')),
       );
-      expect(after.head, contains('HiddenDict'));
     });
 
     test('自定义 CSS：customDictCSS / globalDictCSS changes rebuild', () {
@@ -806,36 +825,39 @@ void main() {
       );
     });
 
-    test('_stylesCache 只允许整体重赋值，禁止就地 mutate', () {
-      final String src = File(
+    test('样式表只随引擎快照整体换新，宿主不就地改', () {
+      // 样式表在引擎 isolate 里随装载生成，跟着 EngineSnapshot 过 isolate 边界到宿主：
+      // 每次装载到手的都是一份新 Map（身份变 == 内容变）。宿主这边只许原样读。
+      final String facade = File(
         '../packages/fushi_dictionary/lib/src/engine/fushidicts.dart',
       ).readAsStringSync();
+      final String isolate = File(
+        '../packages/fushi_dictionary/lib/src/engine/engine_isolate.dart',
+      ).readAsStringSync();
+      expect(
+        facade,
+        contains(
+          'static Map<String, String> get dictionaryStyles => snapshot.styles;',
+        ),
+        reason: '不得每次返回防御性副本，也不得在宿主另存一份',
+      );
+      expect(isolate, contains('final Map<String, String> styles;'));
 
       // 所有就地修改形态（下标写 / add* / remove* / clear / update* / putIfAbsent）一律禁止。
       final RegExp mutation = RegExp(
-        r'_stylesCache\s*(?:\[|\.\s*(?:add|addAll|addEntries|remove|removeWhere|'
-        r'clear|update|updateAll|putIfAbsent))',
+        r'\b(?:[sS]napshot\s*\.\s*styles|dictionaryStyles)\s*'
+        r'(?:\[[^\]]*\]\s*=[^=]|\.\s*(?:add|addAll|'
+        r'addEntries|remove|removeWhere|clear|update|updateAll|putIfAbsent)\()',
       );
-      expect(
-        mutation.hasMatch(src),
-        isFalse,
-        reason:
-            '就地修改不换 map 身份 → dictionaryStylesJson() 不重编码 → '
-            'popup 静态段 memo 恒命中 → 导入/删除词典后弹窗永远用旧样式',
-      );
-
-      // 重建路径的两个分支都必须赋一个**新** map 字面量。
-      final int rebuildAt = src.indexOf('static void _rebuildStylesCache()');
-      expect(rebuildAt, greaterThanOrEqualTo(0));
-      final String rebuild = src.substring(
-        rebuildAt,
-        src.indexOf('\n  }', rebuildAt),
-      );
-      expect(
-        RegExp(r'_stylesCache\s*=\s*\{').allMatches(rebuild).length,
-        2,
-        reason: '空分支与重建分支都要整体赋新 map（身份变 = 内容变）',
-      );
+      for (final String src in <String>[facade, isolate]) {
+        expect(
+          mutation.hasMatch(src),
+          isFalse,
+          reason:
+              '就地修改不换 map 身份 → dictionaryStylesJson() 不重编码 → '
+              'popup 静态段 memo 恒命中 → 导入/删除词典后弹窗永远用旧样式',
+        );
+      }
     });
 
     test('注入侧的 identical 判据与编码缓存键没被改成内容比较', () {

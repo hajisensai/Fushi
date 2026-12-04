@@ -245,12 +245,14 @@ AjattEntryInfo? parseAjattEntryInfoJson(String raw) {
     return parsed == null || parsed <= 0 ? null : parsed;
   }
 
+  String text(Object? value) => value is String ? value : '';
+
   return AjattEntryInfo(
     entryId: positiveInt(decoded['entry_id']),
-    name: decoded['name'] as String? ?? '',
-    entryType: decoded['entry_type'] as String? ?? '',
-    englishName: decoded['english_name'] as String? ?? '',
-    japaneseName: decoded['japanese_name'] as String? ?? '',
+    name: text(decoded['name']),
+    entryType: text(decoded['entry_type']),
+    englishName: text(decoded['english_name']),
+    japaneseName: text(decoded['japanese_name']),
     anilistId: positiveInt(decoded['anilist_id']),
   );
 }

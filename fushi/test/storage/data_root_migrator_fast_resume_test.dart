@@ -141,9 +141,7 @@ void main() {
         p.join(resume.path, 'bbbb.resume'),
       ).writeAsBytesSync(resumeBytes(externalRoot));
       File(p.join(resume.path, 'user_paused.json')).writeAsStringSync('[]');
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(
-        oldSupport.path,
-      );
+      final FushiDatabase db = FushiDatabase(oldSupport.path);
       await db.setPref('seed', '1');
       await db.close();
     });

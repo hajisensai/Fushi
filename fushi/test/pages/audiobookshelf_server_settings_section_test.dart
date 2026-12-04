@@ -142,8 +142,7 @@ void main() {
     expect(saved.single.serverUrl.toString(), 'https://abs.example.com');
     expect(saved.single.isSignedIn, isFalse);
     expect(
-      prefs.getPref('discovery_audiobookshelf_servers', defaultValue: '')
-          as String,
+      prefs.prefOf<String>('discovery_audiobookshelf_servers', ''),
       isNot(contains('secret')),
       reason: '密码只用来换令牌，永不落盘',
     );

@@ -30,6 +30,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 合集批量面板（前身 `JimakuBatchDialog`，现走 registry）的状态门：
 /// 搜索失败 → 提示 + 下载禁用；搜索中禁用、非空后开放；快速切系列时迟到的旧响应
@@ -597,12 +598,11 @@ void main() {
       ),
     );
     // 落盘与解析 cue 是真文件 IO，在 runAsync 里让它们跑完。
-    for (int i = 0; i < 100 && stopButton.evaluate().isNotEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => stopButton.evaluate().isEmpty,
+      what: 'stopButton.evaluate().isEmpty',
+    );
     await tester.pumpAndSettle();
 
     expect(downloaded, <String>['Show - 01.ja.srt'], reason: '第 2 集不再下载');
@@ -1785,16 +1785,11 @@ void main() {
         );
         // 落盘与解析 cue 是真文件 IO，在 runAsync 里让它们跑完（FakeAsync 下
         // 单独 pumpAndSettle 等不到盘 IO 回话且旋转指示器会一直调度帧）。
-        for (
-          int i = 0;
-          i < 50 && find.text(doneBanner).evaluate().isEmpty;
-          i++
-        ) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 20)),
-          );
-          await tester.pump();
-        }
+        await pumpRealUntil(
+          tester,
+          () => find.text(doneBanner).evaluate().isNotEmpty,
+          what: 'find.text(doneBanner).evaluate().isNotEmpty',
+        );
         await tester.pumpAndSettle();
         expect(find.text(doneBanner), findsOneWidget);
       }
@@ -2017,12 +2012,11 @@ void main() {
       );
       await tester.tap(downloadButton());
       final String doneBanner = t.video_jimaku_batch_done(done: 2, total: 2);
-      for (int i = 0; i < 50 && find.text(doneBanner).evaluate().isEmpty; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump();
-      }
+      await pumpRealUntil(
+        tester,
+        () => find.text(doneBanner).evaluate().isNotEmpty,
+        what: 'find.text(doneBanner).evaluate().isNotEmpty',
+      );
       await tester.pumpAndSettle();
       expect(find.text(doneBanner), findsOneWidget);
       expect(jimakuDownloads.toSet(), <String>{
@@ -2437,16 +2431,11 @@ void main() {
 
         await tester.tap(downloadButton());
         final String doneBanner = t.video_jimaku_batch_done(done: 2, total: 2);
-        for (
-          int i = 0;
-          i < 50 && find.text(doneBanner).evaluate().isEmpty;
-          i++
-        ) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 20)),
-          );
-          await tester.pump();
-        }
+        await pumpRealUntil(
+          tester,
+          () => find.text(doneBanner).evaluate().isNotEmpty,
+          what: 'find.text(doneBanner).evaluate().isNotEmpty',
+        );
         await tester.pumpAndSettle();
         expect(find.text(doneBanner), findsOneWidget);
         expect(downloadedFiles, <String>[

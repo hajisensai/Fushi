@@ -45,7 +45,7 @@ void main() {
   });
 
   Future<({String video, String cover, String? pref})> seedAndReadRaw() async {
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+    final FushiDatabase db = FushiDatabase(
       support,
       hostContext: appPrefsTestHostContext(),
     );

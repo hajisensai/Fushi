@@ -76,13 +76,13 @@ Future<void> runI1Identity(V183SegmentContext ctx) async {
 
   await _moveSrtBookPathFamily(
     ctx,
-    prefix: kSrtBookAudioMissingDismissedPrefix,
+    family: kRetiredSrtBookAudioMissingDismissed,
     column: 'audio_missing_dismissed_paths_json',
     detailKey: 'dismissed',
   );
   await _moveSrtBookPathFamily(
     ctx,
-    prefix: kSrtBookDetachedAudioPathsPrefix,
+    family: kRetiredSrtBookDetachedAudioPaths,
     column: 'detached_audio_paths_json',
     detailKey: 'detached',
   );
@@ -90,7 +90,7 @@ Future<void> runI1Identity(V183SegmentContext ctx) async {
 
 Future<void> _moveSrtBookPathFamily(
   V183SegmentContext ctx, {
-  required String prefix,
+  required RetiredPrefFamily family,
   required String column,
   required String detailKey,
 }) async {
@@ -102,13 +102,14 @@ Future<void> _moveSrtBookPathFamily(
       .customSelect(
         'SELECT key, value FROM profile_settings '
         'WHERE substr(key, 1, length(?1)) = ?1 ORDER BY id',
-        variables: <Variable<Object>>[Variable<String>(prefix)],
+        variables: <Variable<Object>>[Variable<String>(family.prefix)],
       )
       .get();
   // preferences 只经库的偏好入口读写（不绕过偏好缓存与提交报告）。
-  final Map<String, String> liveRows = await db.getPrefsByPrefix(prefix);
+  final RetiredPrefSlice slice = family.all;
+  final List<PreferenceRow> liveRows = await db.getRetiredPrefRows(slice);
   void take(String key, String value, {required bool live}) {
-    final String uid = key.substring(prefix.length);
+    final String uid = slice.restOf(key);
     final List<String>? paths = decodeV182PathListPref(value);
     if (paths == null) {
       dropped++;
@@ -121,7 +122,9 @@ Future<void> _moveSrtBookPathFamily(
   for (final QueryRow row in snapshotRows) {
     take(row.read<String>('key'), row.read<String>('value'), live: false);
   }
-  liveRows.forEach((String key, String value) => take(key, value, live: true));
+  for (final PreferenceRow row in liveRows) {
+    take(row.key, row.value, live: true);
+  }
   int moved = 0;
   for (final MapEntry<String, String> entry in byUid.entries) {
     moved += await db.customUpdate(
@@ -133,10 +136,10 @@ Future<void> _moveSrtBookPathFamily(
       updates: <TableInfo<Table, Object?>>{db.srtBooks},
     );
   }
-  await db.deletePrefs(liveRows.keys);
+  await db.deleteRetiredPrefRows(slice);
   await db.customUpdate(
     'DELETE FROM profile_settings WHERE substr(key, 1, length(?1)) = ?1',
-    variables: <Variable<Object>>[Variable<String>(prefix)],
+    variables: <Variable<Object>>[Variable<String>(family.prefix)],
     updates: <TableInfo<Table, Object?>>{db.profileSettings},
     updateKind: UpdateKind.delete,
   );
@@ -174,19 +177,21 @@ List<String>? decodeV182PathListPref(String raw) {
   return paths;
 }
 
-/// v182 有声书播放状态偏好键族（键名冻结，按身份的 progress key 结尾）。i1 只做「键从
+/// v182 有声书播放状态偏好键的各种键形（键名冻结，按身份的 progress key 结尾；戳孪生
+/// `audiobook_pos_at_<k>` / `audiobook_delay_at_<k>` 落在同前缀的退役族里）。i1 只做「键从
 /// 配对行 uid 换到正文 bookKey」这一件事，随后的 `i2/state` 再把它们搬进表。
-const List<String> kV182AudiobookStatePrefPrefixes = <String>[
-  'audiobook_pos_at_',
-  'audiobook_pos_',
-  'audiobook_delay_at_',
-  'audiobook_delay_',
-  'audiobook_speed_',
-  'audiobook_volume_',
-  'audiobook_follow_',
-  'audiobook_image_pause_',
-  'audiobook_health_overlay_',
-];
+final List<RetiredPrefKeyShape> kV182AudiobookStateKeyShapes =
+    List<RetiredPrefKeyShape>.unmodifiable(<RetiredPrefKeyShape>[
+      RetiredPrefKeyShape(kRetiredAudiobookPosition, 'at_'),
+      RetiredPrefKeyShape(kRetiredAudiobookPosition),
+      RetiredPrefKeyShape(kRetiredAudiobookDelay, 'at_'),
+      RetiredPrefKeyShape(kRetiredAudiobookDelay),
+      RetiredPrefKeyShape(kRetiredAudiobookSpeed),
+      RetiredPrefKeyShape(kRetiredAudiobookVolume),
+      RetiredPrefKeyShape(kRetiredAudiobookFollow),
+      RetiredPrefKeyShape(kRetiredAudiobookImagePause),
+      RetiredPrefKeyShape(kRetiredAudiobookHealthOverlay),
+    ]);
 
 /// 第 3 步（见库文档）：每个 `bk:<K>` 身份的配对行 uid 命名空间收进 `K`。
 ///
@@ -296,8 +301,8 @@ Future<void> _adoptNamespace(
     );
   }
   await db.renamePrefRows(<String, String>{
-    for (final String prefix in kV182AudiobookStatePrefPrefixes)
-      '$prefix$from': '$prefix$to',
+    for (final RetiredPrefKeyShape shape in kV182AudiobookStateKeyShapes)
+      shape.of(from).keyOrPrefix: shape.of(to).keyOrPrefix,
   });
 }
 
@@ -312,14 +317,10 @@ Future<int> _dropNamespace(FushiDatabase db, String uid) async {
     'DELETE FROM audio_cues WHERE book_key = ?1',
     <Object?>[uid],
   );
-  final List<String> stateKeys = <String>[];
-  for (final String prefix in kV182AudiobookStatePrefPrefixes) {
-    if (await db.getPref('$prefix$uid') != null) {
-      stateKeys.add('$prefix$uid');
-    }
+  for (final RetiredPrefKeyShape shape in kV182AudiobookStateKeyShapes) {
+    removed += await db.deleteRetiredPrefRows(shape.of(uid));
   }
-  await db.deletePrefs(stateKeys);
-  return removed + stateKeys.length;
+  return removed;
 }
 
 Future<int> _scalarWith(FushiDatabase db, String sql, String arg) async {

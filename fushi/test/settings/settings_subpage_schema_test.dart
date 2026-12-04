@@ -139,7 +139,7 @@ void main() {
         (SettingsSearchEntry e) => e.item.id == 'c.x',
       );
       expect(identical(cx.destination, parent), isTrue);
-      expect(cx.subPagePath, <SettingsNavigationItem>[nav]);
+      expect(cx.subPagePath, <SettingsItem>[nav]);
       expect(cx.sectionTitle, '子页 › 分区');
       expect(settingsSearchLocation(cx), '子页 › 分区');
       final SettingsSearchEntry status = entries.firstWhere(

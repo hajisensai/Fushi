@@ -1,10 +1,17 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show
+        AdoptedProgressWrite,
+        DecidedAgainst,
+        ReaderCharAnchor,
+        ReaderProgressStore;
 import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
+import 'package:fushi/src/sync/interconnect_register_remote.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
-import 'package:fushi/src/sync/sync_baseline_scope.dart';
+import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 /// 互联书籍进度位置基线在 `sync_baselines` 表里的 dimension（BUG-2506）。
@@ -15,23 +22,9 @@ import 'package:fushi_core/fushi_core.dart';
 const String kInterconnectBookProgressDimension = 'progress_live';
 
 /// 「已发出、尚未确认」的推送位置（BUG-3528）。值形态同基线（[BookProgressBaseline]
-/// 编码）；推送成功并记下基线后删除。见 [InterconnectBookProgressSync.decide]。
+/// 编码）；推送成功并记下基线后删除。见 [RegisterSyncKernel.decide]。
 const String kInterconnectBookProgressPendingDimension =
     'progress_live_pending';
-
-/// 一本书一次 live 同步的结果（[InterconnectBookProgressSync.syncOne]）。
-///
-/// [action] 为 null = 两端已收敛、本轮什么都没做（sweep 快照判定跳过）。
-/// [localChanged] = 本端书级进度被改写（调用方据此刷新书架）。
-/// [pushed] = 本端进度推给了 host 且 host 确认采纳（BUG-4431；只计确认的推送）。
-/// 冲突时 [localUpdatedAtMs] / [remoteUpdatedAtMs] 是判定所依据的两端时间戳。
-typedef BookProgressSyncStep = ({
-  BookProgressSyncAction? action,
-  bool localChanged,
-  bool pushed,
-  int localUpdatedAtMs,
-  int remoteUpdatedAtMs,
-});
 
 /// host 端某本书进度的一次读取结果：成功给 [progress]，失败给 [error]（逐本错误
 /// 交给轮到这本书时的调用方处理，不在预取里吞掉）。
@@ -47,79 +40,45 @@ typedef RemoteBookProgressRead = ({
 /// 基线按 bookKey（值是 [BookProgressBaseline.encode]）。
 typedef BookProgressSweepSnapshot = ({
   Map<String, BookPosition> positions,
-  Map<String, int> baselines,
-  Map<String, int> pending,
+  RegisterBaselineSnapshot registers,
 });
 
-/// 互联书籍进度的三方同步落地层（BUG-2506）：sweep（[SyncOrchestrator]）与
-/// 冲突对比弹窗（`SyncCompareDialog`）共用同一份读 / 写 / 记基线，两处口径不会
-/// 漂移。判定本身是纯函数 [resolveBookProgressThreeWay]，这里只做 IO。
+/// 互联书籍进度的三方同步（BUG-2506）：[RegisterSyncKernel] 在书阅读位置上的适配。
+/// sweep（[SyncOrchestrator]）、退出书的单本同步与冲突对比弹窗（`SyncCompareDialog`）
+/// 共用同一份判定 / 推送 / 落地 / 记基线，几处口径不会漂移；这里只写书特有的 IO：
+/// 本端是书级进度（文字书是 `reader_positions`，单章漫画是那唯一一章的章状态，
+/// [BookProgressShape]），远端是 host 的书进度 live 端点，wire 键见 [hostBookKeyOf]。
 ///
-/// 时间戳纪律：host 端 `putBookProgress` 仍是防御性的「取较新时间戳」——推本端
-/// 进度时若 host 的时间戳更新（host 只是重开过书），照原样 PUT 会被 host 静默丢弃，
-/// 于是每一轮都推、每一轮都被丢。所以 [pushLocal] 把时间戳抬到 `max(本端, host+1)`
-/// 并同步写回本端行，让两端在这一刻真正对齐；抬的是「决定时刻」，位置一字不改。
-///
-/// 基线按 host 分槽（BUG-4434）：一个实例一生只绑一台 host（[bind]），基线读写都落
-/// 那台 host 的存储维度，host 读写都钉住它；会话中途换了 host 时 live 读写抛
-/// [InterconnectHostChangedException]。sweep 每轮、弹窗每次加载各建新实例。
-class InterconnectBookProgressSync {
+/// 基线按 host 分槽（BUG-4434）：一个实例一生只绑一台 host（[bind]）；sweep 每轮、
+/// 弹窗每次加载各建新实例。
+final class InterconnectBookProgressSync
+    extends
+        RegisterSyncKernel<
+          EpubBookRow,
+          RemoteBookProgress,
+          BookProgressBaseline
+        > {
   InterconnectBookProgressSync({
     required FushiDatabase db,
     required InterconnectSyncBackend backend,
-  }) : _db = db,
-       _backend = backend;
+  }) : this._(db, _BookProgressRemote(db: db, backend: backend));
+
+  InterconnectBookProgressSync._(FushiDatabase db, _BookProgressRemote remote)
+    : _db = db,
+      _remote = remote,
+      super(
+        db: db,
+        semantics: kBookProgressRegister,
+        local: _BookProgressLocal(db),
+        remote: remote,
+        lock: const _BookProgressLock(),
+      );
 
   final FushiDatabase _db;
-  final InterconnectSyncBackend _backend;
-
-  Future<void>? _binding;
-  InterconnectHostPin? _pin;
-  String? _storageDimension;
-  String? _storagePendingDimension;
+  final _BookProgressRemote _remote;
 
   /// 绑定的 host（[bind] 之前为 null）。
-  InterconnectHostPin? get pin => _pin;
-
-  /// 绑到会话此刻所连的 host（BUG-4434）：取作用域、领养升级前的无后缀旧行、记下
-  /// 存储维度。同一实例只绑一次（并发调用 await 同一个）；失败下次重试。不发请求。
-  Future<void> bind() => _binding ??= _bind().then(
-    (_) {},
-    onError: (Object e, StackTrace st) {
-      _binding = null;
-      Error.throwWithStackTrace(e, st);
-    },
-  );
-
-  Future<void> _bind() async {
-    final InterconnectHostScope scope = await _backend.liveHostScope();
-    final String? tag = scope.pin.tag;
-    await ensureBaselinesAdopted(
-      _db,
-      logicalDimensions: const <String>[
-        kInterconnectBookProgressDimension,
-        kInterconnectBookProgressPendingDimension,
-      ],
-      tag: tag,
-      adoption: scope.adoption,
-    );
-    _storageDimension = baselineStorageDimension(
-      kInterconnectBookProgressDimension,
-      tag,
-    );
-    _storagePendingDimension = baselineStorageDimension(
-      kInterconnectBookProgressPendingDimension,
-      tag,
-    );
-    _pin = scope.pin;
-  }
-
-  /// 测试入口：绑定后的基线存储维度。
-  @visibleForTesting
-  Future<String> storageDimensionForTest() async {
-    await bind();
-    return _storageDimension!;
-  }
+  InterconnectHostPin? get pin => _remote.pin;
 
   /// 这本书在 host 上的 wire 键；null = 这本书没有书级进度（章节式漫画，
   /// [BookProgressShape]），sweep / 退出书同步 / 对比弹窗一律跳过（BUG-5352）。
@@ -146,64 +105,18 @@ class InterconnectBookProgressSync {
     return key;
   }
 
-  String get _baseDim => _storageDimension!;
-  String get _pendingDim => _storagePendingDimension!;
-
-  /// 本端书级进度 → 与 host 同形的进度（无记录 = [RemoteBookProgress.empty]）。
-  Future<RemoteBookProgress> localProgress(EpubBookRow book) async {
-    // v82：wire 键仍是 bookKey（REST 路径冻结），本地子表键是书 uid。
-    return remoteBookProgressOf(await _db.getBookPosition(book.uid));
-  }
-
   /// 一次读齐 sweep 判定要用的本端状态：全部书级进度（按书 uid）、
-  /// 全部位置基线与「待确认」基线（按 bookKey），共三条查询，免逐本 N+1。
-  Future<BookProgressSweepSnapshot> loadSweepSnapshot() async {
-    await bind();
-    return (
-      positions: await _db.getAllBookPositions(),
-      baselines: await _db.getSyncBaselinesForDimension(_baseDim),
-      pending: await _db.getSyncBaselinesForDimension(_pendingDim),
-    );
-  }
+  /// 全部位置基线与「待确认」基线（按 bookKey），免逐本 N+1。
+  Future<BookProgressSweepSnapshot> loadSweepSnapshot() async => (
+    positions: await _db.getAllBookPositions(),
+    registers: await loadBaselineSnapshot(),
+  );
 
-  /// 从快照取本端进度（与 [localProgress] 同口径，零查询）。
+  /// 从快照取本端进度（与本端读同口径，零查询）。
   static RemoteBookProgress localProgressFromSnapshot(
     EpubBookRow book,
     BookProgressSweepSnapshot snapshot,
-  ) {
-    return remoteBookProgressOf(snapshot.positions[book.uid]);
-  }
-
-  /// 两端已完全收敛、这一轮无事可做（sweep 据此跳过，不再逐本读写基线）。
-  ///
-  /// 对应原路径 [decide] → synced → [alignSynced] 的净零情形：
-  /// - 两端都无记录：[alignSynced] 本来就直接返回；
-  /// - 两端位置、charOffset、时间戳全同，基线已等于该位置，且没有「待确认」
-  ///   推送：不 PUT、不落本端，只是把同一个基线重写一遍、删一条不存在的行。
-  /// 任何一项不成立都不算收敛，调用方回到原路径逐本重读、判定、落地，语义不变。
-  static bool isSettled({
-    required EpubBookRow book,
-    required RemoteBookProgress local,
-    required RemoteBookProgress remote,
-    required BookProgressSweepSnapshot snapshot,
-  }) {
-    if (local.updatedAtMs <= 0 && remote.updatedAtMs <= 0) return true;
-    if (snapshot.pending.containsKey(book.bookKey)) return false;
-    if (local.updatedAtMs != remote.updatedAtMs ||
-        local.charOffset != remote.charOffset ||
-        !sameBookPosition(local, remote)) {
-      return false;
-    }
-    return snapshot.baselines[book.bookKey] ==
-        BookProgressBaseline.of(local).encode();
-  }
-
-  /// 绑定的 host 端该书进度（host 无记录 → empty）；会话已换 host 时抛
-  /// [InterconnectHostChangedException]。
-  Future<RemoteBookProgress> remoteProgress(EpubBookRow book) async {
-    await bind();
-    return _backend.getLiveBookProgress(_hostKey(book), pin: _pin);
-  }
+  ) => remoteBookProgressOf(snapshot.positions[book.uid]);
 
   /// 老 host（无 [kBookProgressBatchPath]）逐本预取的并发上限。只是把同样多的
   /// GET 叠起来发，请求数不变；与云通道逐本列举预取（`SyncManager`）取同一个值。
@@ -223,8 +136,8 @@ class InterconnectBookProgressSync {
     List<EpubBookRow> books,
   ) async {
     await bind();
-    final Map<String, RemoteBookProgress>? all = await _backend
-        .getLiveBookProgressSnapshot(pin: _pin);
+    final Map<String, RemoteBookProgress>? all = await _remote.backend
+        .getLiveBookProgressSnapshot(pin: pin);
     if (all != null) {
       return <Future<RemoteBookProgressRead>>[
         for (final EpubBookRow book in books)
@@ -246,7 +159,7 @@ class InterconnectBookProgressSync {
         final int i = next++;
         try {
           slots[i].complete((
-            progress: await remoteProgress(books[i]),
+            progress: await remoteValue(books[i]),
             error: null,
             stackTrace: null,
           ));
@@ -263,314 +176,120 @@ class InterconnectBookProgressSync {
       for (final Completer<RemoteBookProgressRead> c in slots) c.future,
     ];
   }
+}
 
-  /// 对一本书跑一次完整的 live 三方同步：判定 → 推送 / 落地 / 对齐 / 报冲突。
-  ///
-  /// sweep（[snapshot] 非 null，两端已收敛的书在内存判定后跳过）与退出书的单本
-  /// 同步（[snapshot] 为 null，直接判定）共用这一份，两条路径的判定与落地口径不会
-  /// 漂移。冲突不落任何一端，由调用方按返回的时间戳上报。
-  Future<BookProgressSyncStep> syncOne(
-    EpubBookRow book, {
-    required RemoteBookProgress remote,
-    BookProgressSweepSnapshot? snapshot,
-  }) async {
-    if (snapshot != null &&
-        isSettled(
-          book: book,
-          local: localProgressFromSnapshot(book, snapshot),
-          remote: remote,
-          snapshot: snapshot,
-        )) {
-      return (
-        action: null,
-        localChanged: false,
-        pushed: false,
-        localUpdatedAtMs: remote.updatedAtMs,
-        remoteUpdatedAtMs: remote.updatedAtMs,
+/// 书进度的条目锁：[syncBookResource]（BUG-4432）。
+final class _BookProgressLock implements RegisterEntryLock<EpubBookRow> {
+  const _BookProgressLock();
+
+  @override
+  Future<T> withEntryLock<T>(EpubBookRow book, Future<T> Function() body) =>
+      syncResourceLocks.withResources(<String>{
+        syncBookResource(book.bookKey),
+      }, body);
+}
+
+/// 书进度的远端：host 的书进度 live 端点（钉住绑定的 host）。
+final class _BookProgressRemote
+    extends
+        InterconnectRegisterRemote<
+          EpubBookRow,
+          RemoteBookProgress,
+          BookProgressBaseline
+        > {
+  _BookProgressRemote({required super.db, required super.backend})
+    : super(
+        logicalDimension: kInterconnectBookProgressDimension,
+        logicalPendingDimension: kInterconnectBookProgressPendingDimension,
       );
-    }
-    final RemoteBookProgress local = await localProgress(book);
-    final BookProgressSyncAction action = await decide(
-      book,
-      local: local,
-      remote: remote,
-    );
-    bool localChanged = false;
-    bool pushed = false;
-    // 前置条件 = 本次判定读到的 host 进度（BUG-4432）。
-    final List<BookProgressBaseline> expected = <BookProgressBaseline>[
-      BookProgressBaseline.of(remote),
-    ];
-    switch (action) {
-      case BookProgressSyncAction.synced:
-        // BUG-686: a host-newer progress pull lands in the local book position but
-        // writes no book content, so it must still flag the shelf for a
-        // refresh — the cached fushiBooksProvider otherwise keeps showing
-        // the pre-sync progress bar and the sync looks like it did nothing.
-        localChanged = await alignSynced(
-          book,
-          local: local,
-          remote: remote,
-          expected: expected,
-        );
-      case BookProgressSyncAction.pushLocal:
-        pushed =
-            (await pushLocal(
-              book,
-              local: local,
-              remote: remote,
-              expected: expected,
-            )).status ==
-            LivePushStatus.confirmed;
-      case BookProgressSyncAction.applyRemote:
-        // BUG-3537：判定后本地被改写则不落地（比较后写入），不计「已拉取」。
-        localChanged = await applyRemote(book, remote, local: local);
-      case BookProgressSyncAction.conflict:
-        break;
-    }
-    return (
-      action: action,
-      localChanged: localChanged,
-      pushed: pushed,
-      localUpdatedAtMs: local.updatedAtMs,
-      remoteUpdatedAtMs: remote.updatedAtMs,
-    );
-  }
 
-  /// 与绑定的 host 上次达成一致的位置基线（没有 → null）。
-  Future<BookProgressBaseline?> baseline(EpubBookRow book) async {
-    await bind();
-    return BookProgressBaseline.decode(
-      await _db.getSyncBaseline(book.bookKey, _baseDim),
-    );
-  }
-
-  /// 三方判定的唯一入口：sweep 与冲突弹窗都走这里，不各自读基线。
-  ///
-  /// 「写入落地、确认丢失」（BUG-3528）：host 慢时 PUT 在 host 端已经提交，客户端
-  /// 却等到超时，[pushLocal] 在记基线之前就抛了，基线停在更早的位置。之后本机
-  /// 接着读，下一轮两端都偏离旧基线——host 那份其实是本机自己的写入——被判成
-  /// 冲突。所以推送前先记一条「待确认」位置；这里发现 host 正停在它上面，说明
-  /// 那次写入确实到了，把它提升为基线再判定。
-  Future<BookProgressSyncAction> decide(
-    EpubBookRow book, {
-    required RemoteBookProgress local,
-    required RemoteBookProgress remote,
-  }) async {
-    BookProgressBaseline? base = await baseline(book);
-    final BookProgressBaseline? pending = BookProgressBaseline.decode(
-      await _db.getSyncBaseline(book.bookKey, _pendingDim),
-    );
-    if (pending != null &&
-        remote.updatedAtMs > 0 &&
-        pending.matches(remote) &&
-        (base == null || !base.matches(remote))) {
-      await recordBaseline(book, remote);
-      base = pending;
-    }
-    return resolveBookProgressThreeWay(
-      local: local,
-      remote: remote,
-      base: base,
-    );
-  }
-
-  /// 记下两端此刻达成一致的位置；同时作废「待确认」推送（两端已对齐，它不再
-  /// 携带信息）。
-  Future<void> recordBaseline(
-    EpubBookRow book,
-    RemoteBookProgress agreed,
-  ) async {
-    await bind();
-    await _db.setSyncBaseline(
-      book.bookKey,
-      _baseDim,
-      BookProgressBaseline.of(agreed).encode(),
-    );
-    await _db.deleteSyncBaseline(book.bookKey, _pendingDim);
-  }
-
-  /// 本端胜出：推给 host（时间戳抬到严格新于 host，见类头），**host 确认**后本端行
-  /// 同步对齐、记基线（BUG-4431）。返回推送结局与推送的进度。
-  ///
-  /// 推送带前置条件「host 仍停在判定时读到的 [remote] 位置」：确认 → 对齐 + 记基线；
-  /// rejected / superseded（host 没采纳 / 判定后被第三台设备改写）→ 删「待确认」行，
-  /// 不动本端、不记基线；抛异常 → 「待确认」行保留（BUG-3528）。
-  ///
-  /// [expected] 是前置条件：写者「判定时看到的 host 进度」。省略 = `[remote]`；对比
-  /// 弹窗传加载时展示给用户的 host 进度（BUG-4432）。调用方须持有这本书的书锁。
-  Future<({LivePushStatus status, RemoteBookProgress agreed})> pushLocal(
-    EpubBookRow book, {
-    required RemoteBookProgress local,
-    required RemoteBookProgress remote,
-    List<BookProgressBaseline>? expected,
-    int? nowMs,
-  }) async {
-    await bind();
-    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    // 未来时间戳防护（与播放位置版同纪律）：host 已存的超限毒戳按 0 比较，抬出来
-    // 的戳至少是 [now]，最后截到 [capFutureSyncStamp]——否则 `毒戳 + 1` 会被推给
-    // host、写进本端书级进度的时刻，扩散到各端。
-    final int remoteTs = trustedStoredSyncStamp(remote.updatedAtMs, nowMs: now);
-    int ts = local.updatedAtMs;
-    if (ts <= remoteTs) {
-      ts = remoteTs + 1;
-      if (now > ts) ts = now;
-    }
-    ts = capFutureSyncStamp(ts, nowMs: now);
-    final RemoteBookProgress agreed = RemoteBookProgress(
-      sectionIndex: local.sectionIndex,
-      normCharOffset: local.normCharOffset,
-      charOffset: local.charOffset,
-      updatedAtMs: ts,
-    );
-    // 先记「待确认」再发：PUT 超时而 host 已提交时，下一轮 [decide] 靠它认出
-    // host 上那份是本机自己的写入（BUG-3528）。先核对会话仍连着绑定的 host：换了
-    // host 就不在这台 host 的作用域里留一条注定不会发出的「待确认」行（BUG-4434）。
-    _backend.checkHostPin(_pin!);
-    await _db.setSyncBaseline(
-      book.bookKey,
-      _pendingDim,
-      BookProgressBaseline.of(agreed).encode(),
-    );
-    final LiveBookProgressPush pushed = await _backend.putLiveBookProgress(
-      _hostKey(book),
-      agreed,
-      expected:
-          expected ?? <BookProgressBaseline>[BookProgressBaseline.of(remote)],
-      pin: _pin,
-    );
-    if (pushed.status != LivePushStatus.confirmed) {
-      await _dropPending(book);
-      return (status: pushed.status, agreed: agreed);
-    }
-    // host 可能把戳再抬过（前置条件命中时取 max(上报戳, 已存戳 + 1)），本端对齐到
-    // host 写后的戳，下一轮两端戳相同、不再重复对齐。
-    final int hostTs = capFutureSyncStamp(
-      pushed.hostNow?.updatedAtMs ?? ts,
-      nowMs: now,
-    );
-    final RemoteBookProgress landed = RemoteBookProgress(
-      sectionIndex: agreed.sectionIndex,
-      normCharOffset: agreed.normCharOffset,
-      charOffset: agreed.charOffset,
-      updatedAtMs: hostTs,
-    );
-    if (hostTs != local.updatedAtMs) {
-      // 比较后写入（BUG-3537）：PUT 期间本地若已被改写（本机阅读器 / 本机作为
-      // host 收到的对端 PUT），抬戳对齐作废——本地留着更新的那份，下一轮它偏离
-      // 基线、照常再推。host 已确认停在 [agreed]，基线照记。
-      await _upsertLocalIfUnchanged(book, landed, expected: local);
-    }
-    await recordBaseline(book, agreed);
-    return (status: LivePushStatus.confirmed, agreed: landed);
-  }
-
-  /// 删「待确认」行：这次推送 host 明确没采纳（BUG-4431），它不再携带信息。
-  Future<void> _dropPending(EpubBookRow book) =>
-      _db.deleteSyncBaseline(book.bookKey, _pendingDim);
-
-  /// host 胜出：落回本端书级进度，记基线。返回是否真的落地。
-  ///
-  /// [local] 是判定时读到的本端进度。落地是「比较后写入」（BUG-3537）：判定与
-  /// 这里之间（sweep 里隔着 DB 往返，冲突弹窗里隔着用户思考），本地可能已被本机
-  /// 阅读器或本机作为互联 host 收到的对端 PUT 写进更新的进度；时间戳一变，这次
-  /// 判定作废——不落地、不记基线，交给下一轮按新的本地事实重新判定（届时两端都
-  /// 偏离基线就是真分叉，走冲突弹窗），绝不用 host 的旧值盖掉它。
-  ///
-  /// 落到本端的时间戳截到 [capFutureSyncStamp]：host 上的超限毒戳不进本端
-  /// 书级进度的时刻；之后两端戳不同，下一轮 [alignSynced] 把本端
-  /// 可信戳推回 host，毒戳就此自愈。
-  Future<bool> applyRemote(
-    EpubBookRow book,
-    RemoteBookProgress remote, {
-    required RemoteBookProgress local,
-  }) async {
-    await bind();
-    final int now = DateTime.now().millisecondsSinceEpoch;
-    final bool landed = await _upsertLocalIfUnchanged(
-      book,
-      withCappedStamp(remote, nowMs: now),
-      expected: local,
-    );
-    if (landed) await recordBaseline(book, remote);
-    return landed;
-  }
-
-  /// 两端位置一致、只是时间戳不同：把较新的时间戳对齐到另一端（沿用此前 LWW
-  /// 路径的对齐写法），记基线。位置相同时「较新」只决定 charOffset 精确锚与时刻。
-  /// 返回本端行是否被改写（调用方据此计入「已拉取」让书架刷新）。
-  ///
-  /// 比较用 host 的可信戳视图（[withTrustedStoredStamp]）：host 上的超限毒戳按 0，
-  /// 本端胜出、把本端戳推给 host，本端不会被对齐成毒戳。
-  ///
-  /// [expected] 同 [pushLocal]（省略 = `[remote]`）。
-  Future<bool> alignSynced(
-    EpubBookRow book, {
-    required RemoteBookProgress local,
-    required RemoteBookProgress remote,
-    List<BookProgressBaseline>? expected,
-  }) async {
-    if (local.updatedAtMs <= 0 && remote.updatedAtMs <= 0) return false;
-    await bind();
-    final RemoteBookProgress trustedRemote = withTrustedStoredStamp(
-      remote,
-      nowMs: DateTime.now().millisecondsSinceEpoch,
-    );
-    final RemoteBookProgress winner = resolveBookProgressSync(
-      local: local,
-      remote: trustedRemote,
-    );
-    if (winner.updatedAtMs > trustedRemote.updatedAtMs ||
-        (winner.updatedAtMs == trustedRemote.updatedAtMs &&
-            winner.charOffset != trustedRemote.charOffset)) {
-      // 位置相同、只推本端较新的戳 / 精确锚；host 判定后被改写（superseded）则
-      // 这次判定作废，不对齐、不记基线。
-      final LiveBookProgressPush pushed = await _backend.putLiveBookProgress(
-        _hostKey(book),
-        winner,
-        expected:
-            expected ?? <BookProgressBaseline>[BookProgressBaseline.of(remote)],
-        pin: _pin,
+  @override
+  Future<RemoteBookProgress> read(EpubBookRow key) =>
+      backend.getLiveBookProgress(
+        InterconnectBookProgressSync._hostKey(key),
+        pin: pin,
       );
-      if (pushed.status == LivePushStatus.superseded) {
-        await _dropPending(book);
-        return false;
-      }
-    }
-    bool localChanged =
-        winner.updatedAtMs != local.updatedAtMs ||
-        winner.charOffset != local.charOffset;
-    if (localChanged) {
-      // 比较后写入（BUG-3537）：本地在判定后被改写就不对齐，下一轮再说。位置
-      // 一致这件事在判定时成立、host 也停在这个位置，基线照记。
-      localChanged = await _upsertLocalIfUnchanged(
-        book,
-        winner,
-        expected: local,
-      );
-    }
-    await recordBaseline(book, winner);
-    return localChanged;
-  }
+
+  @override
+  Future<({LivePushStatus status, RemoteBookProgress? hostNow})> write(
+    EpubBookRow key,
+    RemoteBookProgress value, {
+    required List<BookProgressBaseline> expected,
+  }) => backend.putLiveBookProgress(
+    InterconnectBookProgressSync._hostKey(key),
+    value,
+    expected: expected,
+    pin: pin,
+  );
+}
+
+/// 书进度的本端：书级进度（v82 起子表键是书 uid；wire / 基线键仍是 bookKey）。
+///
+/// 读经 [FushiDatabase.getBookPosition]（形态判据只在 [BookProgressShape]）；落地一律经书级
+/// 进度仓 [ReaderProgressStore]（裁决、外来戳截断、向开着的阅读器会话广播落地都在那里，
+/// BUG-5655），文字书的 `reader_positions` 行与单章漫画那一章的章状态由数据层按形态分派
+/// （L1：`reader_positions` 里没有漫画行）。
+final class _BookProgressLocal
+    implements RegisterLocalStore<EpubBookRow, RemoteBookProgress> {
+  const _BookProgressLocal(this._db);
+
+  final FushiDatabase _db;
+
+  @override
+  String assetKeyOf(EpubBookRow key) => key.bookKey;
+
+  @override
+  Future<RemoteBookProgress> read(EpubBookRow key) async =>
+      remoteBookProgressOf(await _db.getBookPosition(key.uid));
+
+  @override
+  Future<bool> landIfUnchanged(
+    EpubBookRow key,
+    RemoteBookProgress value, {
+    required RemoteBookProgress expected,
+  }) => _upsertLocalIfUnchanged(key, value, expected: expected);
+
+  /// 书的「只抬戳」也是整行比较后写入：位置与本端相同，只有时间戳是 host 写后的那个。
+  @override
+  Future<void> restampIfUnchanged(
+    EpubBookRow key,
+    RemoteBookProgress landed, {
+    required RemoteBookProgress expected,
+  }) => _upsertLocalIfUnchanged(key, landed, expected: expected);
 
   /// 本端落地的唯一写口：仅当本地书级进度的时间戳仍是判定时读到的 [expected] 才写
-  /// （[FushiDatabase.putBookPositionIfUnchanged]，BUG-3537）。单卷互联漫画落的是它唯一
-  /// 那一章的章状态（书级进度是它的投影，设计 §3.9），阅读器开章就从这一页起。
+  /// （BUG-3537），读-比较-写在同一个事务里，本机阅读器的进度写入插不进中间。
+  ///
+  /// 进度仓 [ReaderProgressStore] 的 [DecidedAgainst]：文字书落 `reader_positions`；单卷漫画
+  /// 落它唯一那一章的章状态（书级进度是它的投影，设计 §3.9），书架开章、阅读器恢复都从
+  /// 这一页起（BUG-5352），开着这本书的阅读器会话收到落地广播。章节式漫画没有书级进度，
+  /// [InterconnectBookProgressSync.hostBookKeyOf] 已把它挡在同步之外，走到这里是调用方漏了
+  /// 过滤。
   Future<bool> _upsertLocalIfUnchanged(
     EpubBookRow book,
     RemoteBookProgress p, {
     required RemoteBookProgress expected,
-  }) => _db.putBookPositionIfUnchanged(
-    BookPosition(
-      bookUid: book.uid,
-      sectionIndex: p.sectionIndex,
-      normCharOffset: p.normCharOffset,
-      charOffset: p.charOffset,
-      updatedAt: p.updatedAtMs,
-    ),
-    expectedUpdatedAt: expected.updatedAtMs,
-  );
+  }) async {
+    if (!book.progressShape.hasBookLevel) {
+      throw ArgumentError.value(
+        book.bookKey,
+        'book',
+        'has no book-level progress to sync with the interconnect host',
+      );
+    }
+    return (await ReaderProgressStore(_db).commit(
+      AdoptedProgressWrite(
+        bookUid: book.uid,
+        sectionIndex: p.sectionIndex,
+        normCharOffset: p.normCharOffset,
+        charAnchor: p.charOffset >= 0
+            ? ReaderCharAnchor.exact(p.charOffset)
+            : ReaderCharAnchor.none,
+        sourceStamp: p.updatedAtMs,
+        guard: DecidedAgainst(expected.updatedAtMs),
+      ),
+    )).written;
+  }
 }
 
 /// 本端书级进度 → 与互联 wire 同形的进度（无记录 = [RemoteBookProgress.empty]）。

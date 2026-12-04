@@ -98,8 +98,8 @@ final class _OrganizedVideoImport {
             ),
           )
           .toList();
-      final SplitPlaylistImportResult result = await _pipeline._videoRepository
-          .importSplitPlaylist(
+      final SplitPlaylistImportResult result =
+          await VideoLibraryIntake(_pipeline.database).admitSplitPlaylist(
             collectionName: videoDownloadCollectionName(
               title: job.title,
               year: job.year,
@@ -148,59 +148,39 @@ final class _OrganizedVideoImport {
         mainFileId: movieMain?.id,
         mainTitle: job.title,
       );
-      final List<VideoBookRow> existing = await _pipeline.database
-          .allVideoBooks();
-      final Set<String> taken = existing
-          .map((VideoBookRow row) => row.bookUid)
-          .toSet();
-      String? firstCreatedUid;
-      for (final VideoDownloadJobFileRow file in files) {
-        VideoBookRow? book;
-        final String normalized = normalizeVideoPath(
-          rootRegistry.localPathOrEmpty(file.finalAbsolutePath!),
-        );
-        for (final VideoBookRow row in existing) {
-          if (normalizeVideoPath(
-                rootRegistry.localPathOrEmpty(row.videoPath),
-              ) ==
-              normalized) {
-            book = row;
-            break;
-          }
-        }
-        if (book == null) {
-          final String uid = coreUniqueVideoBookUid(
-            coreSingleVideoBookUid(
-              rootRegistry.localPathOrEmpty(file.finalAbsolutePath!),
-            ),
-            taken,
-          );
-          taken.add(uid);
-          await _pipeline._videoRepository.saveVideoBook(
-            VideoBooksCompanion(
-              bookUid: Value<String>(uid),
-              title: Value<String>(
-                file.id == movieMain?.id
-                    ? job.title
-                    : siblingTitles[file.id] ?? job.title,
-              ),
-              videoPath: Value<StoredPath?>(file.finalAbsolutePath),
-              embeddedSubtitleTrack: const Value<int?>(0),
-              importedAt: Value<int?>(_pipeline._now().millisecondsSinceEpoch),
-            ),
+      // 身份（同路径复用 / 搬家 / 新建）由入库单一入口定；旧版（legacy，不归任何
+      // 来源）任务不认领已在库的无归属行。
+      final List<VideoDownloadJobFileRow> admittedFiles = files.toList();
+      final List<VideoAdmissionOutcome> outcomes =
+          await VideoLibraryIntake(_pipeline.database).admitLocalFiles(
+            <LocalVideoFileAdmission>[
+              for (final VideoDownloadJobFileRow file in admittedFiles)
+                LocalVideoFileAdmission(
+                  path: rootRegistry.localPathOrEmpty(file.finalAbsolutePath!),
+                  prepare: videoRowDraft(
+                    VideoRowDraft(
+                      title: file.id == movieMain?.id
+                          ? job.title
+                          : siblingTitles[file.id] ?? job.title,
+                      fields: const VideoBooksCompanion(
+                        embeddedSubtitleTrack: Value<int?>(0),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
             sourceId: source?.id,
+            claim: source == null
+                ? VideoSourceClaim.newRowsOnly
+                : VideoSourceClaim.unownedRows,
+            atomicity: VideoAdmissionAtomicity.allOrNothing,
           );
-          _pipeline._ensureLeaseHeld();
-          book = await _pipeline.database.getVideoBookByBookUid(uid);
-          firstCreatedUid ??= book?.bookUid;
-        } else if (source != null && book.sourceId == null) {
-          await _pipeline._videoRepository.assignSourceIfNull(
-            book.bookUid,
-            source.id,
-          );
-        }
-        if (book == null) throw StateError('video import did not create a row');
-        bookUidByFileId[file.id] = book.bookUid;
+      _pipeline._ensureLeaseHeld();
+      String? firstCreatedUid;
+      for (int i = 0; i < admittedFiles.length; i++) {
+        final VideoAdmitted admitted = outcomes[i].admittedOrThrow;
+        if (admitted.isNew) firstCreatedUid ??= admitted.bookUid;
+        bookUidByFileId[admittedFiles[i].id] = admitted.bookUid;
       }
       if (firstCreatedUid != null) {
         await _pipeline._videoRepository.recordVideoImportActivity(
@@ -301,7 +281,7 @@ final class _OrganizedVideoImport {
       ],
       sourceId: source?.id,
       restoreDissolvedGroups: true,
-      onCollectionReady: _pipeline.onDiscCollectionImported,
+      onCollectionReady: _pipeline.hooks.discArtwork.valueOrNull,
     );
     _pipeline._ensureLeaseHeld();
     final DiscLibraryImportReport dvd = await importer.importDvdDiscs(
@@ -350,7 +330,7 @@ final class _OrganizedVideoImport {
                 p.basename(storedPathNamingText(b.finalAbsolutePath!)),
               ),
         );
-      await _pipeline._videoRepository.importSplitPlaylist(
+      await VideoLibraryIntake(_pipeline.database).admitSplitPlaylist(
         collectionName: p.basename(group.key),
         entries: <PlaylistEntry>[
           for (final VideoDownloadJobFileRow row in rows)
@@ -367,7 +347,7 @@ final class _OrganizedVideoImport {
     }
   }
 
-  /// 把一条任务随发布的纯音频交给音乐库（[onReleaseAudioImported]）。没有钩子 / 没有
+  /// 把一条任务随发布的纯音频交给音乐库（[VideoDownloadPipelineHooks.releaseAudio]）。没有钩子 / 没有
   /// 纯音频时什么也不做；钩子抛错只记日志。
   Future<void> _handOffReleaseAudio(
     MediaSourceRow source,
@@ -375,7 +355,7 @@ final class _OrganizedVideoImport {
     String jobId,
   ) async {
     final Future<void> Function(MediaSourceRow, List<String>)? hook =
-        _pipeline.onReleaseAudioImported;
+        _pipeline.hooks.releaseAudio.valueOrNull;
     if (hook == null) return;
     final List<String> audio = videoDownloadJobReleaseAudioPaths(
       sourceRoot: source.rootPath,
@@ -430,7 +410,7 @@ final class _OrganizedVideoImport {
   ///
   /// 三个刻意的判据：
   /// * 挂在 **`createdEpisodeUids`** 上而不是「下载完成」——那份判据由
-  ///   `importSplitPlaylist` 在事务内按归一路径算出，调用方自己重扫会把崩溃重放
+  ///   `admitSplitPlaylist` 在事务内按归一路径算出，调用方自己重扫会把崩溃重放
   ///   误判成新增（BUG-1417 的形状）；
   /// * 只提醒**订阅**拉起来的任务，手动下载不提醒（用户自己刚点的）；
   /// * 挂在**入库之后**，所以提醒出现时那一集已经能点开就播。
@@ -444,7 +424,7 @@ final class _OrganizedVideoImport {
     required List<VideoDownloadJobFileRow> files,
     required SplitPlaylistImportResult result,
   }) async {
-    final UpdateFeedPublisher? feed = _pipeline.updateFeed;
+    final UpdateFeedPublisher? feed = _pipeline.hooks.updateFeed.valueOrNull;
     if (feed == null) return;
     final VideoDownloadSubscriptionItemRow? item = await _pipeline.database
         .videoDownloadSubscriptionItemForJob(job.jobId);
@@ -559,5 +539,5 @@ final class _OrganizedVideoImport {
   /// 不带作品名的集标签（`S01E03`）。更新提醒的副标题用它——那里作品名已经在
   /// 主标题上了，再拼一遍只会把通知栏的一行挤没。
   static String _episodeLabel(VideoDownloadJobFileRow file) =>
-      videoLibraryEpisodeToken(file.season ?? 1, file.episode ?? 0);
+      videoEpisodeToken(file.season ?? 1, file.episode ?? 0);
 }

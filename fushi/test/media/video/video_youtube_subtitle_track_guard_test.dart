@@ -108,7 +108,7 @@ void main() {
     test('「关闭」高亮判据保持 isOff 或 remote-null（trackKey 非空 → 关闭不被误选）', () {
       expect(
         subtitleSrc.contains(
-              'SubtitleSource.isOff(_currentSubtitleSource) ||',
+              'SubtitleTrackRef.parse(_currentSubtitleSource)',
             ) &&
             subtitleSrc.contains(
               '(_backend.remote != null && _currentSubtitleSource == null)',
@@ -327,10 +327,18 @@ void main() {
       expect(translated.cueDownloadUrl.contains('tlang=zh'), isTrue);
     });
 
-    test('合成 trackKey 不被 SubtitleSource.isOff 误判为「关闭」', () {
-      expect(SubtitleSource.isOff('youtube:captions:ja:human'), isFalse);
-      expect(SubtitleSource.isOff(SubtitleSource.offSentinel), isTrue);
-      expect(SubtitleSource.isOff(null), isFalse);
+    test('合成 trackKey 不被解码成 SubtitleTrackOff（误判为「关闭」）', () {
+      expect(
+        (SubtitleTrackRef.parse('youtube:captions:ja:human')
+            is SubtitleTrackOff),
+        isFalse,
+      );
+      expect(
+        (SubtitleTrackRef.parse(const SubtitleTrackOff().persisted)
+            is SubtitleTrackOff),
+        isTrue,
+      );
+      expect((SubtitleTrackRef.parse(null) is SubtitleTrackOff), isFalse);
     });
   });
 }

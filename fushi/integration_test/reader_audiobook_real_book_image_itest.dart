@@ -365,7 +365,7 @@ function __itestGeom() {
   var r = window.fushiReader;
   if (!r) return null;
   var cont = typeof r.scrollToChapterEnd === 'function';
-  var vertical = !!(r.isVertical && r.isVertical());
+  var vertical = !!r.isVertical();
   var pos, ps, useTop;
   if (!cont && typeof r.getScrollContext === 'function') {
     var c = r.getScrollContext();

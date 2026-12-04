@@ -531,6 +531,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
     final Completer<void> done = Completer<void>();
     _saveDone = done;
     setState(() => _saving = true);
+    bool saved = false;
     try {
       final Map<String, String> nameToId = _nameToId;
       // 模板 / CSS / 字段说明一次写入（一个事务、一次缓存刷新），见 saveTemplateEdits。
@@ -552,11 +553,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
           _pendingDescriptions = const <String, String>{};
         }
       });
-      _refreshPreview();
-      FushiToast.show(
-        msg: t.srs_note_types_saved,
-        severity: ToastSeverity.success,
-      );
+      saved = true;
     } catch (e, stack) {
       ErrorLogService.instance.log('SrsTemplateEditor.save', e, stack);
       FushiToast.show(
@@ -568,6 +565,13 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
       if (mounted) setState(() => _saving = false);
       done.complete();
     }
+    // 预览刷新在 catch-all 之外：它读偏好（卡面外观），不让「偏好没装载」被当成保存失败吞掉。
+    if (!saved || !mounted) return;
+    _refreshPreview();
+    FushiToast.show(
+      msg: t.srs_note_types_saved,
+      severity: ToastSeverity.success,
+    );
   }
 
   /// 返回被 [PopScope] 拦下时：保存在途就先等它写完；之后没有未保存的修改直接退出，有（保存失败 / 途中又改）

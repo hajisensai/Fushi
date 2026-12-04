@@ -32,6 +32,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/pump_real_until.dart';
 
 import '../helpers/video_progress_seed.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
@@ -179,12 +180,13 @@ void main() {
     );
     final VideoFushiTestHooks hooks =
         tester.state(find.byType(VideoFushiPage)) as VideoFushiTestHooks;
-    for (int round = 0; round < 40 && !hooks.debugLoadFailed; round++) {
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      () => hooks.debugLoadFailed,
+      what: 'hooks.debugLoadFailed',
+      realStep: const Duration(milliseconds: 50),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     final ({String? source, int cueCount})? loaded =
         hooks.debugLastLoadSubtitle;
     expect(loaded, isNotNull, reason: '载入应已越过字幕判定（_applyLoad 入口）');
@@ -225,12 +227,12 @@ void main() {
   testWidgets('兄弟集关了字幕：本集关着起播，不退 sidecar 探测', (WidgetTester tester) async {
     final int id = await seedSeries(
       tester,
-      ep1Subtitle: SubtitleSource.offSentinel,
+      ep1Subtitle: const SubtitleTrackOff().persisted,
       ep1PlayedAt: 1000,
       files: <String, String>{sidecar('ep2', '.ja.srt'): _srt},
     );
     final ({String? source, int cueCount}) loaded = await openEp2(tester, id);
-    expect(loaded.source, SubtitleSource.offSentinel);
+    expect(loaded.source, const SubtitleTrackOff().persisted);
     expect(loaded.cueCount, 0);
     expect(await ep2RowSubtitle(tester), isNull);
   });
@@ -273,10 +275,10 @@ void main() {
   testWidgets('兄弟集的选择没有播放时刻：不沿用（无从判断新旧）', (WidgetTester tester) async {
     final int id = await seedSeries(
       tester,
-      ep1Subtitle: SubtitleSource.offSentinel,
+      ep1Subtitle: const SubtitleTrackOff().persisted,
       files: <String, String>{sidecar('ep2', '.ja.srt'): _srt},
     );
     final ({String? source, int cueCount}) loaded = await openEp2(tester, id);
-    expect(loaded.source, isNot(SubtitleSource.offSentinel));
+    expect(loaded.source, isNot(const SubtitleTrackOff().persisted));
   });
 }

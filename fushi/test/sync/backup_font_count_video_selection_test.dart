@@ -57,7 +57,7 @@ void main() {
     File(
       p.join(dir.path, 'fushi.db'),
     ).writeAsBytesSync(dbFile.content as List<int>);
-    return FushiDatabase.forTestingDirectory(dir.path);
+    return FushiDatabase(dir.path);
   }
 
   Future<int> countRows(FushiDatabase db, String table) async {

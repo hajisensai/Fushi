@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
 // srs.db 的打开不许跑在 UI isolate（3.1.0 安卓启动白屏）：
 //
 // `ffsrs_store_open` 会把库升级到当前格式（native/fushi_fsrs/src/store/schema.rs `migrate`：v17 ID 编码、

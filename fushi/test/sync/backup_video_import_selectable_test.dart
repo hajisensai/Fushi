@@ -141,7 +141,7 @@ void main() {
       // videoBookCount.
       final String oldDbDir = p.join(src.path, 'olddb');
       Directory(oldDbDir).createSync(recursive: true);
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(oldDbDir);
+      final FushiDatabase db = FushiDatabase(oldDbDir);
       for (final String k in <String>['1', '2']) {
         await db.upsertVideoBook(
           VideoBooksCompanion.insert(
@@ -229,7 +229,7 @@ void main() {
           ..remove(BackupCategory.videos),
       );
 
-      final FushiDatabase after = FushiDatabase.forTestingDirectory(dstDbDir);
+      final FushiDatabase after = FushiDatabase(dstDbDir);
       addTearDown(after.close);
       expect(await countRows(after, 'video_books'), 0);
     });
@@ -244,7 +244,7 @@ void main() {
         zipPath: zip, // null categories = restore everything (incl. videos)
       );
 
-      final FushiDatabase after = FushiDatabase.forTestingDirectory(dstDbDir);
+      final FushiDatabase after = FushiDatabase(dstDbDir);
       addTearDown(after.close);
       expect(await countRows(after, 'video_books'), 2);
     });

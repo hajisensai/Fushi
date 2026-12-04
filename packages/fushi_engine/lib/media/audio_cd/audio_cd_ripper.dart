@@ -15,11 +15,13 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show ManagedFileWrites;
 import 'package:fushi_engine/media/audio/flac_encoder.dart';
 import 'package:fushi_engine/media/audio_cd/audio_cd_disc.dart';
 import 'package:fushi_engine/media/audio_cd/windows_audio_cd_drive.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_core/fushi_core.dart'
     show runIsolateWithRoots, spawnJobScopedIsolate;
@@ -79,6 +81,8 @@ Future<AudioCdRipResult?> ripAudioCd({
   void Function(AudioCdRipProgress progress)? onProgress,
   AudioCdRipCancellation? cancellation,
 }) async {
+  // 抓轨输出落在数据目录里、随后入库：与库同一道存储只读门，动光驱之前就拒。
+  ManagedFileWrites.ensureWritable('audio cd rip $discPath');
   final _Disc disc = switch (layout) {
     AudioCdLayout.windowsCda => await runIsolateWithRoots(
       () => _readWindowsDisc(discPath),
@@ -267,7 +271,8 @@ Future<int?> _ripTrack({
     onExit: port.sendPort,
     errorsAreFatal: true,
   );
-  ({int bad, bool cancelled, String? error})? outcome;
+  IsolateSoleReply? reply;
+  RemoteError? death;
   try {
     await for (final Object? msg in port) {
       if (msg is SendPort) {
@@ -275,25 +280,36 @@ Future<int?> _ripTrack({
         if (cancellation?.isCancelled ?? false) msg.send(null);
       } else if (msg is int) {
         onSectors(msg);
-      } else if (msg is ({int bad, bool cancelled, String? error})) {
-        outcome = msg;
+      } else if (msg is IsolateSoleReply) {
+        reply = msg;
       } else {
-        break; // onExit（null）：worker 已退出
+        // onExit（null）：worker 已退出；之前没收到回信就是没回信就没了。
+        if (reply == null) death = isolateDeath(msg, 'CD reader');
+        break;
       }
     }
   } finally {
     port.close();
     cancellation?._onCancel = null;
   }
-  final ({int bad, bool cancelled, String? error}) result =
-      outcome ??
-      (bad: 0, cancelled: false, error: 'CD reader exited unexpectedly');
-  if (result.error != null || result.cancelled) {
+  final ({int bad, bool cancelled})? result = reply != null && reply.ok
+      ? reply.payload! as ({int bad, bool cancelled})
+      : null;
+  if (result == null || result.cancelled) {
     final File part = File(partPath);
     if (part.existsSync()) part.deleteSync();
-    if (result.cancelled) return null;
-    throw AudioCdException(result.error!);
   }
+  if (death != null) throw death;
+  if (result == null) {
+    // 共享回信信封：worker 里的原错误对象。业务失败（`Exception`：读盘 / 写文件）折成
+    // [AudioCdException] 给界面；`Error`（程序错误）原样抛出。
+    final (Object error, StackTrace stack) = reply!.failure;
+    if (error is AudioCdException || error is! Exception) {
+      Error.throwWithStackTrace(error, stack);
+    }
+    Error.throwWithStackTrace(AudioCdException('$error'), stack);
+  }
+  if (result.cancelled) return null;
   final File done = File(wavPath);
   if (done.existsSync()) done.deleteSync();
   File(partPath).renameSync(wavPath);
@@ -315,7 +331,6 @@ Future<void> _ripTrackWorker(_TrackJob job) async {
   WindowsAudioCdDrive? drive;
   RandomAccessFile? out;
   int bad = 0;
-  String? error;
   try {
     drive = WindowsAudioCdDrive.open(job.drivePath);
     out = File(job.path).openSync(mode: FileMode.write);
@@ -340,18 +355,15 @@ Future<void> _ripTrackWorker(_TrackJob job) async {
       lba += n;
       job.reply.send(n);
     }
-  } on Object catch (e) {
-    error = e is AudioCdException ? e.message : '$e';
+    // 一个 worker 只抓一轨：回信端口就是这条请求，唯一一条回信不带编号。
+    IsolateSoleReply.sendValue(job.reply, (bad: bad, cancelled: cancelled));
+  } catch (error, stack) {
+    IsolateSoleReply.sendError(job.reply, error, stack);
   } finally {
     out?.closeSync();
     drive?.close();
     control.close();
   }
-  job.reply.send((
-    bad: bad,
-    cancelled: cancelled && error == null,
-    error: error,
-  ));
 }
 
 /// 读 [count] 个扇区；整块失败时逐扇区重读，仍读不出的扇区以静音填充并计数。

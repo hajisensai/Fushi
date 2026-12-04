@@ -3,7 +3,8 @@ import 'dart:typed_data';
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_compute/fushi_compute.dart' show FfcImageFormat;
 import 'package:image/image.dart' as img;
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_core/fushi_core.dart'
+    show NativeLibraryUnavailableError, runIsolateWithRoots;
 
 /// TODO-646 近无损压缩：制卡截图降采样。
 ///
@@ -74,9 +75,9 @@ Uint8List downsampleCardScreenshot(
 }) {
   if (bytes.isEmpty) return bytes;
   try {
-    // `img.decodeImage` 对损坏字节可能返回 null，也可能在嗅探解码器时抛
-    // （如 GIF 头探测越界 RangeError）。两种都视作「不是可处理的截图」，
-    // 保守原样返回，绝不让降采样把一张有效封面变成空/异常而破坏制卡。
+    // 原生解码对损坏字节返回 null，原生调用 / 编码失败抛 [Exception]：都视作「不是可处理
+    // 的截图」，保守原样返回，绝不让降采样把一张有效封面变成空/异常而破坏制卡。原生库
+    // 加载失败（硬依赖，是 [Error]）原样上抛（BUG-5813）。
     // 原生解码（已转正）。
     final img.Image? decoded = decodeImageNative(bytes);
     if (decoded == null) return bytes;
@@ -98,6 +99,8 @@ Uint8List downsampleCardScreenshot(
       CardScreenshotEncoding.jpeg => img.encodeJpg(out, quality: quality),
       CardScreenshotEncoding.png => img.encodePng(out),
     };
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } catch (_) {
     return bytes;
   }
@@ -109,16 +112,16 @@ Uint8List downsampleCardScreenshot(
 /// 用途是**落盘前复核真实格式**：降采样在解码失败时会原样返回入参，此时产出格式与用户
 /// 所选无关，扩展名必须跟着真实字节走。
 CardScreenshotEncoding? cardScreenshotEncodingOf(Uint8List bytes) {
-  // `findFormatForData` 会挨个问解码器 `isValidFile`，其中 GIF 那个对**过短/损坏**的字节
-  // 直接抛 RangeError（`InputBuffer.readString` 越界）——不是返回 false。嗅探失败等价于
-  // 「不是我们认得的静图」，与 [downsampleCardScreenshot] 的保守回退同一条纪律。
+  // 原生只读头：认不出的字节回 null。原生调用失败（[Exception]）等价于「不是我们认得的
+  // 静图」，与 [downsampleCardScreenshot] 的保守回退同一条纪律；原生库加载失败（硬依赖，
+  // 是 [Error]）原样上抛，不被说成「认不出」（BUG-5813）。
   try {
     return switch (probeImageNative(bytes)?.format) {
       FfcImageFormat.jpeg => CardScreenshotEncoding.jpeg,
       FfcImageFormat.png => CardScreenshotEncoding.png,
       _ => null,
     };
-  } catch (_) {
+  } on Exception {
     return null;
   }
 }
@@ -149,7 +152,7 @@ Uint8List transcodeCardScreenshot(
       CardScreenshotEncoding.jpeg => img.encodeJpg(decoded, quality: quality),
       CardScreenshotEncoding.png => img.encodePng(decoded),
     };
-  } catch (_) {
+  } on Exception {
     return bytes;
   }
 }

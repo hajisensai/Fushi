@@ -30,7 +30,7 @@ void main() {
 
   /// 建一个真实的 v100 形状库：当前 schema 建满，摘掉 display_name，版本写回 100。
   Future<void> seedV100() async {
-    final FushiDatabase fresh = FushiDatabase.forTestingFile(
+    final FushiDatabase fresh = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
     );
@@ -79,7 +79,7 @@ void main() {
   test('v100 -> v101：补列、默认 NULL、存量词典行无损', () async {
     await seedV100();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
     );
@@ -123,7 +123,7 @@ void main() {
   test('迁移后能真的写进改名，且真名仍是那把键', () async {
     await seedV100();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
     );
@@ -146,12 +146,12 @@ void main() {
   test('重复打开幂等：第二次开库不因列已存在而报错', () async {
     await seedV100();
 
-    final FushiDatabase first = FushiDatabase.forTestingFile(
+    final FushiDatabase first = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
     );
     await first.close();
-    final FushiDatabase second = FushiDatabase.forTestingFile(
+    final FushiDatabase second = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
     );

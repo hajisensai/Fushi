@@ -200,7 +200,7 @@ void main() {
       () {
         sample(0, 600, 1000);
         ledger.leave(); // _beginNavigation
-        ledger.discard(); // _failNavigation
+        ledger.discard(); // _unwindNavigation
         expect(credited, 400, reason: '旧实现在此 discard 掉的正是用户真读过的这页');
         sample(1, 0, 400);
         sample(1, 400, 800);
@@ -328,21 +328,21 @@ void main() {
     ///  3. `_onCueChanged` 的分叉点是 `controller.shouldRevealCurrentCue`
     ///     （audiobook_controller.dart:1430 = `followAudio && _hasPlayedOnce &&
     ///     _player.playing && _stopAtPositionMs == null`）：
-    ///     * **reveal=true**（播放中 + 跟随音频开）：先打点 `_reanchorClearedAt`
-    ///       （:680）武装 B-3 窗，再 `AudiobookBridge.highlight(reveal: true)`（:682）
-    ///       把视口滚到目标 cue，最后 `_scheduleReanchorSettleProgressRefresh()`（:689）排一个
-    ///       `kReaderReanchorSettleMs`=250ms 的 Timer 补刷 `_refreshProgress`。
-    ///       这 250ms 内跟随滚动的 scroll 回传被 `readerScrollWithinReanchorSettle`
-    ///       （reader_fushi_page.dart:884）在 `_handleReaderScroll` 里直接丢掉，
+    ///     * **reveal=true**（播放中 + 跟随音频开）：先告诉阅读位置机「程序化滚动发起」
+    ///       （`ProgrammaticScrollIssued`）开 B-3 窗，再 `AudiobookBridge.highlight(reveal: true)`
+    ///       把视口滚到目标 cue，最后 `_scheduleReanchorSettleProgressRefresh()` 排一个
+    ///       `ReadingPositionMachine.settleWindow`=250ms 的 Timer 补刷 `_refreshProgress`。
+    ///       这 250ms 内跟随滚动的 scroll 回传被位置机（`ScrollReported` →
+    ///       `ScrollSampleDeferredPastSettle`）在 `_handleReaderScroll` 里直接丢掉，
     ///       **不会 arrive**。
     ///     * **reveal=false**（暂停态 / 跟随音频关 / 还没按过播放）：只加高亮 class、
     ///       不动视口、不打点、不排补刷 → 可见区间没变，本来就不该 arrive。
     ///  4. 关书 `onSourcePagePop`（reader_fushi_page.dart）：
-    ///     `await _syncAndFlushPosition()` → `_flushReadingStats()`，**不碰账本**
+    ///     `await _syncAndFlushPosition()` → `_studyClock.flush()`，**不碰账本**
     ///     （BUG-2264：关书不是翻走，站着的那页下次打开翻走时才计）。退出探针
     ///     `_syncPositionFromWebViewProgress`（navigation.part.dart）**只写 `_lastProgress*`
     ///     / 恢复锚，不碰账本**——全语料唯一的 `arrive` 点是 `_refreshProgress`。
-    ///     `dispose()` 随后 `_studyClock?.detach()` 只停表，并 cancel
+    ///     `dispose()` 随后 `_studyClock.dispose()`（时钟 detach）只停表，并 cancel
     ///     `_revealProgressRefreshTimer`，未到期的补刷永不执行。
     ///
     /// 结论：**关书时站着的那页一律不计**；250ms 内关书连拖前那页都还站着（拖后那页

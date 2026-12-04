@@ -8,7 +8,7 @@ import 'package:fushi/src/models/font_face_weight.dart';
 import 'package:fushi/src/reader/reader_settings.dart' show ReaderCustomFontCss;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_compute/fushi_compute.dart'
-    show FushiComputeUnavailableError, FushiFont;
+    show NativeLibraryUnavailableError, FushiFont;
 import 'package:path/path.dart' as p;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
@@ -73,17 +73,23 @@ class AppFontLoader {
         .where((String path) => path.isNotEmpty)
         .map(p.canonicalize)
         .toSet();
+    // 字体清单来自偏好里存的 JSON（可能是旧版本写的）：按型取，形状不符的项跳过。
     for (final Map<String, dynamic> font in fonts) {
-      if (!(font['enabled'] as bool? ?? true)) continue;
-      final String? rawName = font['name'] as String?;
+      if (font['enabled'] == false) continue;
+      final String? rawName = switch (font['name']) {
+        final String name => name,
+        _ => null,
+      };
       if (rawName == null) continue;
       final String family = ReaderCustomFontCss.normalizedFontFamilyName(
         rawName,
       );
       if (family.isEmpty) continue;
 
-      final String? rawPath = font['path'] as String?;
-      if (rawPath == null) return (family: family, path: null);
+      final Object? pathValue = font['path'];
+      if (pathValue == null) return (family: family, path: null);
+      if (pathValue is! String) continue;
+      final String rawPath = pathValue;
       if (!nativeOverlayCanUse(rawPath)) continue;
       final String? safePath = ReaderCustomFontCss.safeFontPath(
         rawPath,
@@ -251,7 +257,7 @@ class AppFontLoader {
         bytes,
         aliases: <String>[family],
       );
-    } on FushiComputeUnavailableError {
+    } on NativeLibraryUnavailableError {
       // fushi_compute 是硬依赖：加载不了是部署缺陷，不并进「这份字体装不上 → null」。
       rethrow;
     } catch (e, stack) {

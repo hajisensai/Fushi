@@ -10,8 +10,8 @@
 ///   `sourceFolderPath` / 下载任务保存位置共用的锚点，这些锚点由 IO 层
 ///   （`VideoFilenameOrganizeService`）逐一核对、迁移或拒绝。
 ///
-/// 规范名与下载整理器（`VideoDownloadOrganizer`）同一份命名规则
-/// （`video_library_naming.dart`，全角替身）：
+/// 规范名与下载整理器（`VideoDownloadOrganizer`）出自同一个命名模块
+/// （video_library_naming.dart，非法字符替身同为全角）：
 /// - 电影：`标题 (年份)/标题 (年份).ext`
 /// - 剧集：`标题 (年份)/Season 01/标题 (年份) - S01E02.ext`（一个文件绑多集：
 ///   `S01E01-E02`）
@@ -70,15 +70,9 @@ class VideoFilenameIdentity {
   bool get isEpisode => seasonNumber != null && episodeNumbers.isNotEmpty;
 }
 
-/// 作品目录名（`标题 (年份)`，[videoLibraryWorkDirectoryName]）；标题安全化后为空
-/// 返回 null。
-String? canonicalVideoWorkDirectoryName(VideoFilenameIdentity identity) {
-  try {
-    return videoLibraryWorkDirectoryName(identity.title, identity.year);
-  } on FormatException {
-    return null;
-  }
-}
+/// 作品目录名（`标题 (年份)`）；标题安全化后为空返回 null。
+String? canonicalVideoWorkDirectoryName(VideoFilenameIdentity identity) =>
+    videoWorkDirectoryName(identity.title, identity.year);
 
 /// 规范目录相对来源库根的段：电影 `[标题 (年份)]`，剧集
 /// `[标题 (年份), Season 01]`（横跨多季的只到作品层）。标题为空返回 null。
@@ -88,10 +82,7 @@ List<String>? canonicalVideoDirectorySegments(VideoFilenameIdentity identity) {
   if (!identity.isEpisode || identity.spansMultipleSeasons) {
     return <String>[work];
   }
-  return <String>[
-    work,
-    videoLibrarySeasonDirectoryName(identity.seasonNumber!),
-  ];
+  return <String>[work, videoSeasonDirectoryName(identity.seasonNumber!)];
 }
 
 /// 规范文件名主干（不含扩展名）；标题安全化后为空返回 null（不改名）。
@@ -100,11 +91,11 @@ String? canonicalVideoFileStem(VideoFilenameIdentity identity) {
   if (root == null) return null;
   if (!identity.isEpisode) return root;
   final List<int> episodes = <int>{...identity.episodeNumbers}.toList()..sort();
-  return videoLibraryEpisodeFileStem(
+  return videoEpisodeFileStem(
     root,
     identity.seasonNumber!,
     episodes.first,
-    episodes.last,
+    lastEpisode: episodes.last,
   );
 }
 

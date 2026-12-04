@@ -169,14 +169,8 @@ class _NavDialBarState extends State<NavDialBar> with TickerProviderStateMixin {
     setState(() => _isOpen = true);
     _portal.show();
     if (fushiMotionEnabled(context)) {
-      _open.duration = fushiMotionDuration(
-        context,
-        const Duration(milliseconds: 520),
-      );
-      _open.reverseDuration = fushiMotionDuration(
-        context,
-        const Duration(milliseconds: 220),
-      );
+      _open.duration = fushiMotionDuration(context, Durations.long3);
+      _open.reverseDuration = fushiMotionDuration(context, Durations.short4);
       _open.forward();
     } else {
       _open.value = 1;
@@ -220,10 +214,7 @@ class _NavDialBarState extends State<NavDialBar> with TickerProviderStateMixin {
     }
     _snapFrom = _rotation.value;
     _snapTarget = target;
-    _snap.duration = fushiMotionDuration(
-      context,
-      const Duration(milliseconds: 380),
-    );
+    _snap.duration = fushiMotionDuration(context, Durations.medium4);
     _snap.forward(from: 0);
   }
 
@@ -427,10 +418,7 @@ class _NavDialBarState extends State<NavDialBar> with TickerProviderStateMixin {
                     duration:
                         (_knobDragging || _dialPanning || _snap.isAnimating)
                         ? Duration.zero
-                        : fushiMotionDuration(
-                            context,
-                            const Duration(milliseconds: 480),
-                          ),
+                        : fushiMotionDuration(context, Durations.long2),
                     curve: FushiSpringCurve.spatial,
                     child: _KnobFace(
                       palette: palette,
@@ -945,7 +933,7 @@ class _DialLabel extends StatelessWidget {
         );
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: 1),
-      duration: fushiMotionDuration(context, const Duration(milliseconds: 200)),
+      duration: fushiMotionDuration(context, Durations.short4),
       curve: FushiMotion.enter,
       builder: (BuildContext context, double t, Widget? child) => Opacity(
         opacity: fushiMotionEnabled(context) ? t : 1,

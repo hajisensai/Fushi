@@ -9,6 +9,7 @@ import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 import 'package:fushi/src/media/manga/reader/manga_upscale_controller.dart'
     show kMangaUpscaleQueryParam;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:path/path.dart' as p;
 
@@ -172,12 +173,8 @@ final class MangaPageResourceServer {
     }
     final String? filePath = resolveMangaResource(imagesDir, decodedRelative);
     if (filePath == null) {
-      // 区分穿越（403）与缺文件（404）：规范化 join 后越界即穿越企图。
-      final String canonicalRoot = p.canonicalize(imagesDir);
-      final String candidate = p.canonicalize(
-        p.join(canonicalRoot, decodedRelative),
-      );
-      if (!p.isWithin(canonicalRoot, candidate)) {
+      // 区分穿越（403）与缺文件（404）：与上面同一条穿越守卫，越界即穿越企图。
+      if (MangaStorage.pageFileCandidate(imagesDir, decodedRelative) == null) {
         return _forbidden('path traversal blocked: $decodedRelative');
       }
       return _notFound('resource not found: $decodedRelative');

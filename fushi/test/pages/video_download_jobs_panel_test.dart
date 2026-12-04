@@ -5,13 +5,14 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi/src/media/video/download/video_download_error_presentation.dart';
 import 'package:fushi/src/pages/implementations/video_download_jobs_panel.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show FushiOutlinedButton;
+
+import '../helpers/fake_task_snapshot_source.dart';
 import '../helpers/glass_unwrap.dart';
 
 final class _MemoryJobsStore implements VideoDownloadJobsPanelStore {
@@ -550,27 +551,29 @@ void main() {
       size: const Size(1400, 800),
       panel: VideoDownloadJobsPanel(
         store: store,
-        metricsLoader: (Iterable<VideoDownloadJobRow> jobs) async =>
-            <String, TorrentSnapshot>{
-              'metrics': const TorrentSnapshot(
-                hash: 'hash',
-                name: 'Metrics release',
-                progress: 0.5,
-                state: 'downloading',
-                savePath: r'D:\Downloads',
-                contentPath: r'D:\Downloads\Metrics release',
-                amountLeft: 10485760,
-                totalSizeBytes: 2147483648,
-                downRateBps: 1048576,
-                upRateBps: 524288,
-                downloadedBytes: 1073741824,
-                uploadedBytes: 536870912,
-                numSeeds: 3,
-                swarmSeeds: 20,
-                numLeechs: 7,
-                swarmLeechs: 42,
-              ),
-            },
+        snapshotSource: FakeTaskSnapshotSource(
+          (Iterable<VideoDownloadJobRow> jobs) async =>
+              <String, TorrentSnapshot>{
+                'metrics': const TorrentSnapshot(
+                  hash: 'hash',
+                  name: 'Metrics release',
+                  progress: 0.5,
+                  phase: TorrentPhase.downloading,
+                  savePath: r'D:\Downloads',
+                  contentPath: r'D:\Downloads\Metrics release',
+                  amountLeft: 10485760,
+                  totalSizeBytes: 2147483648,
+                  downRateBps: 1048576,
+                  upRateBps: 524288,
+                  downloadedBytes: 1073741824,
+                  uploadedBytes: 536870912,
+                  numSeeds: 3,
+                  swarmSeeds: 20,
+                  numLeechs: 7,
+                  swarmLeechs: 42,
+                ),
+              },
+        ),
       ),
     );
     store.emit(<VideoDownloadJobRow>[

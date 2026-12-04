@@ -35,6 +35,11 @@ import 'package:path/path.dart' as p;
 
 import 'recommended_pack_database.dart';
 
+/// 导出推荐包开的是库的拷贝（`fushi_storage_write_access` 账本登记）。
+const StorageWriteAccess _packExportAccess = StorageWriteAccess.exempt(
+  '开发工具：在库的拷贝上导出推荐包',
+);
+
 const String _kDbCopyDirEnv = 'FUSHI_PACK_DB_COPY_DIR';
 const String _kDbDirectoryEnv = 'FUSHI_PACK_DB_DIRECTORY';
 const String _kDictDirEnv = 'FUSHI_PACK_DICT_DIR';
@@ -71,8 +76,9 @@ void main() {
         throw StateError('推荐包导出必须使用数据库副本，不能净化用户活库');
       }
       // 开的是活库的副本：根是本设备的，副本不做升级前快照。
-      final FushiDatabase db = FushiDatabase(
+      final FushiDatabase db = FushiDatabase.open(
         dbCopyDir,
+        access: _packExportAccess,
         hostContext: AppDatabaseHostContexts.localCopy,
       );
       addTearDown(db.close);

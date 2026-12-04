@@ -13,22 +13,17 @@ dependencies:
   # `src/ocr/ocr_inference.dart` 复用同一套 ONNX 抽象，所以 fushi_asr_core 不只服务 ASR。
   #
   # 钉 sha 而不是分支：转录产物的字节级一致要能复现，跟着分支飘会让「同一版
-  # Fushi 转出来的字幕不一样」这种事无从追查。
-  fushi_asr_core:
-    git:
-      url: https://github.com/hajisensai/fushi-subtitles.git
-      path: packages/asr_core
-      ref: 5284dbf0f607a0b4a7b8f4f7733072795d2233fb
-  # 字幕重定时（拿 ASR 转录当参照修好已有字幕的时间轴）。与 fushi_asr_core 同仓同 sha。
+  # Fushi 转出来的字幕不一样」这种事无从追查。sha 只在一处：根 pubspec.yaml 的
+  # dependency_overrides 指向 ci/patches/git/fushi-subtitles-<sha>/ 建出的副本，
+  # 成员只写 `any`（workspace 只解析一次，override 对全体成员生效）。升级只跑
+  # `dart fushi/tool/bump_git_dep.dart fushi-subtitles <sha>`。
+  fushi_asr_core: any
+  # 字幕重定时（拿 ASR 转录当参照修好已有字幕的时间轴）。与 fushi_asr_core 同仓，版本同由根 override 决定。
   #
   # 只依赖 fushi_asr_core，**不含** ONNX 后端：算法那半边住在 fushi_asr 包里的话会
   # 拖上 fushi_asr_onnx_ffi（archive ^4），而本仓钉 archive ^3.6.1，引进来等于强制一次
   # archive 4 迁移。上游 PR #7 因此把它拆成了这个零重依赖的包。
-  fushi_asr_subtitles:
-    git:
-      url: https://github.com/hajisensai/fushi-subtitles.git
-      path: packages/asr_subtitles
-      ref: 5284dbf0f607a0b4a7b8f4f7733072795d2233fb
+  fushi_asr_subtitles: any
   archive: ^3.6.1
   async_zip: ^0.1.0
   audio_service: ^0.18.9
@@ -93,6 +88,9 @@ dependencies:
     path: ../packages/fushi_cli
   fushi_engine:
     path: ../packages/fushi_engine
+  # 跨 isolate 请求 / 回信的错误信封（唯一实现：原错误对象回到宿主、worker 死亡让在等的请求失败）。
+  fushi_isolate_reply:
+    path: ../packages/fushi_isolate_reply
   fushi_anki:
     path: ../packages/fushi_anki
   fushi_srs:
@@ -239,8 +237,17 @@ dependencies:
   # Pointer.asTypedList 的唯一入口（绕开 Dart JIT 去优化物化视图的崩溃，见包内注释）。
   fushi_ffi_view:
     path: ../packages/fushi_ffi_view
+  # 失败分类的声明类型（原生库加载失败基类型、InvariantError / ContractError，BUG-5657）。
+  fushi_failures:
+    path: ../packages/fushi_failures
 
 dev_dependencies:
+  # native_library_spec_registry_guard_test 逐项比对各绑定包的原生库 spec 与登记表；这两个包的 spec
+  # 只经 fushi_engine 间接可达，测试直接 import 要显式声明。
+  fushi_p2p:
+    path: ../packages/fushi_p2p
+  fushi_rwkv:
+    path: ../packages/fushi_rwkv
   # BUG-3003: native hot-restart regression waits for worker IsolateExit events.
   vm_service: ^15.1.0
   build_runner: ^2.3.3
@@ -263,6 +270,10 @@ dev_dependencies:
   # 的补丁真的打上了（file 路径不得百分号编码）。flutter_local_notifications
   # 的传递依赖，声明只为测试 import。
   flutter_local_notifications_windows: ^2.0.1
+  # 动画时长门控守卫（test/helpers/motion_gate_scan.dart）用未解析 AST 按词法
+  # 作用域解析标识符（parseString）；版本跟随 workspace 里代码生成器解出的那一版，
+  # 升大版本时一起改 AST 访问（ClassNamePart / FormalParameterDefaultClause 等）。
+  analyzer: ^13.3.0
   dependency_validator: ^3.0.0
   flutter_lints: ^2.0.1
   flutter_native_splash: ^2.2.8
@@ -308,6 +319,7 @@ flutter:
     - assets/lnreader/
     - assets/meta/
     - assets/popup/
+    - assets/reader_engine/
     - assets/transforms/
     - assets/transforms/i18n/
     # 内置追踪插件（Bangumi）打好的包；源码在仓库根 plugins/tracking/bangumi/，

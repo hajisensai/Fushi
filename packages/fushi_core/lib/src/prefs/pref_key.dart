@@ -13,6 +13,7 @@ library;
 
 import 'package:fushi_core/src/database/pref_codec.dart';
 import 'package:fushi_core/src/storage/stored_path_shape.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 
 /// 键的类别：用户选的设置，还是 app 自己写的状态（进度、标记、缓存、基线、迁移结论）。
 ///
@@ -733,16 +734,20 @@ final class PrefKeyRegistry {
       switch (def) {
         case PrefKey<Object?>():
           if (def.name.isEmpty) {
-            throw StateError('PrefKeyRegistry: empty key name');
+            throw InvariantError('PrefKeyRegistry: empty key name');
           }
           if (_keys.containsKey(def.name)) {
-            throw StateError('PrefKeyRegistry: duplicate key "${def.name}"');
+            throw InvariantError(
+              'PrefKeyRegistry: duplicate key "${def.name}"',
+            );
           }
           _keys[def.name] = def;
         case PrefKeyFamily<Object?>():
           final String pattern = def.pattern;
           if (_familyPatterns.contains(pattern)) {
-            throw StateError('PrefKeyRegistry: duplicate family "$pattern"');
+            throw InvariantError(
+              'PrefKeyRegistry: duplicate family "$pattern"',
+            );
           }
           _familyPatterns.add(pattern);
           _families.add(def);
@@ -758,7 +763,7 @@ final class PrefKeyRegistry {
     for (final PrefKey<Object?> key in _keys.values) {
       final PrefPolicy effective = _withShapesOf(key.name, policyOf(key.name));
       if (effective != key.policy) {
-        throw StateError(
+        throw InvariantError(
           'PrefKeyRegistry: "${key.name}" is declared wider than its '
           'effective policy.\n  declared:  ${key.policy}\n'
           '  effective: $effective\n'
@@ -769,7 +774,7 @@ final class PrefKeyRegistry {
     for (final PrefKeyFamily<Object?> family in _families) {
       final PrefPolicy named = _withShapesOf(family.staticName, family.policy);
       if (named != family.policy) {
-        throw StateError(
+        throw InvariantError(
           'PrefKeyRegistry: family "${family.pattern}" is declared wider '
           'than its own name allows.\n  declared:  ${family.policy}\n'
           '  required: $named\n'
@@ -780,7 +785,7 @@ final class PrefKeyRegistry {
         if (identical(outer, family) || !outer.encloses(family)) continue;
         final PrefPolicy effective = family.policy.merge(outer.policy);
         if (effective != family.policy) {
-          throw StateError(
+          throw InvariantError(
             'PrefKeyRegistry: family "${family.pattern}" is declared wider '
             'than the enclosing family "${outer.pattern}".\n'
             '  declared:  ${family.policy}\n  effective: $effective',

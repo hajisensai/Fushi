@@ -387,7 +387,10 @@ void main() {
     );
     await db.addToCollection(collectionId, MediaKind.video, 'e1');
     await db.addToCollection(collectionId, MediaKind.video, 'e2');
-    Set<String> onDisk = <String>{'D:/A/Show/Show S01E02.mkv'};
+    // 判在不在盘上的是成员逻辑路径在本机解析出的路径（与生产 `File(...).exists()` 同一入参）。
+    String onHost(String path) =>
+        rootRegistry.localPathOrEmpty(rootRegistry.toStored(path));
+    Set<String> onDisk = <String>{onHost('D:/A/Show/Show S01E02.mkv')};
     VideoLibraryScrapeSweep service() => VideoLibraryScrapeSweep(
       database: db,
       controller: controller,
@@ -1569,7 +1572,9 @@ void main() {
 
       expect(await service.pendingWorks(), hasLength(12));
 
-      expect(counter.countFrom('video_books'), 1);
+      // 第 3 批 H1：视频库的读模型是视图 `video_book_entries`（`video_books` 左连进度投影）。
+      expect(counter.countFrom('video_book_entries'), 1);
+      expect(counter.countFrom('video_books'), 0);
       expect(counter.countFrom('media_collection_items'), 1);
       expect(counter.countFrom('media_collections'), 1);
       expect(counter.countFrom('video_metadata_works'), 1);

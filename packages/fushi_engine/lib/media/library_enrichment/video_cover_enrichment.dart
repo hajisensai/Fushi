@@ -6,8 +6,8 @@
 ///
 /// - 对账 [plan]：「封面不可用」的本地可抽帧（[isLocalFrameExtractableVideoSource]）行、
 ///   还没有作业的入列；单元已删的作业删掉。封面不可用 = 指针为空（每次对账都查，
-///   `video_books` 一有写入就再对账），或指针非空而文件不在（起动后第一次对账查整库，
-///   之后查书架报来的行，[VideoShelfCoverSignals]）。
+///   书库行新增 / 删除 / 换封面指针或视频路径就再对账），或指针非空而文件不在（起动后
+///   第一次对账查整库，之后查封面指针维护报来的行，[VideoShelfCoverSignals]）。
 /// - 签名 [signatureOf] = 视频文件的「字节数:修改时刻」（不在 = `missing`）+ 封面来源：
 ///   抽不出帧（无视频流、torrent 还没下完的空洞文件、外接盘没插）或封面来源受保护（用户
 ///   手选 / 刮削）记成 `failed` 连同签名，文件或来源变了才再试——不再每轮白烧 ffmpeg，
@@ -23,6 +23,9 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/media/video/library/auto_frame_cover_write.dart'
+    show commitAutoFrameCoverWrite;
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart'
@@ -120,8 +123,8 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
   /// 逐个问文件系统。起动后第一次对账查整库，之后只查书架报来的行——每次 `video_books`
   /// 写入（播放进度也算）都 stat 整库太贵。
   ///
-  /// 封面目录里有同名文件的行不算缺：那是指针过期，书架列出时自愈
-  /// （`VideoBookRepository.listForShelf`）。准入（来源受保护的不抽）不在这里判，在作业里
+  /// 封面目录里有同名文件的行不算缺：那是指针过期，由书库封面指针维护自愈
+  /// （`VideoLibraryMaintenance.repairMovedCoverPaths`）。准入（来源受保护的不抽）不在这里判，在作业里
   /// 判并记成终态 `failed`，签名里带着来源，来源变了才再试。
   Future<void> _auditUnusableCovers(LibraryEnrichmentQueue queue) async {
     final bool full = _fullCoverAuditPending;
@@ -200,7 +203,9 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
     }
   }
 
-  /// `video_books` 一有写入就对账；书架报来不可用封面时也对账（只查那几行）。
+  /// 书库行新增 / 删除、或封面指针 / 视频路径变了就对账（书库行读缓存
+  /// [VideoLibraryProjection] 的变化；播放每秒一次的断点写入不对账）；封面指针维护报来
+  /// 不可用封面时也对账（只查那几行）。
   @override
   Stream<void> planTriggers() {
     final List<StreamSubscription<void>> subscriptions =
@@ -210,8 +215,12 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
       onListen: () {
         subscriptions
           ..add(
-            _db
-                .tableUpdates(TableUpdateQuery.onTable(_db.videoBooks))
+            VideoLibraryProjection.of(_db)
+                .changes()
+                .where(
+                  (VideoLibrarySnapshot snapshot) =>
+                      snapshot.changedWhere(_coverInputsDiffer),
+                )
                 .listen((_) => merged.add(null)),
           )
           ..add(
@@ -232,6 +241,13 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
     );
     return merged.stream;
   }
+
+  /// 对账的输入变了：行新增 / 删除，或封面指针、视频路径换了。
+  static bool _coverInputsDiffer(VideoBookRow? before, VideoBookRow? after) =>
+      before == null ||
+      after == null ||
+      before.coverPath != after.coverPath ||
+      before.videoPath != after.videoPath;
 
   @override
   Stream<void> unblocked() => VideoScrapeOperationGate.maintenanceEnded;
@@ -339,7 +355,7 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
         );
       }
       await _repo.updateCover(bookUid, rootRegistry.toStored(extracted));
-      if (!await _commitAutoFrame(coverMetaStore, bookUid)) {
+      if (!await commitAutoFrameCoverWrite(coverMetaStore, bookUid)) {
         return EnrichmentOutcome.failed(
           'provenance-commit-failed',
           signature: signature,
@@ -352,24 +368,6 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
   static Future<bool> _hasUsableCover(StoredPath? cover) async =>
       cover != null &&
       await File(rootRegistry.localPathOrEmpty(cover)).exists();
-
-  Future<bool> _commitAutoFrame(CoverMetaStore store, String bookUid) async {
-    try {
-      final bool committed = await store.markAutoFrameAfterWrite(bookUid);
-      if (!committed) {
-        engineLog.logDiagnostic(
-          'VideoCoverEnrichment',
-          'cover provenance changed during automatic write: $bookUid',
-        );
-      }
-      return committed;
-    } on Exception catch (error, stack) {
-      // 旧 autoScraped / cleanupPending 标记保持不变，下一次全量清理仍会把这张自动生成物
-      // 当作可重建资产收走；不能把元数据提交失败伪装成受保护成功。
-      engineLog.log('VideoCoverEnrichment.commit', error, stack);
-      return false;
-    }
-  }
 }
 
 /// 视频文件的签名「字节数:修改时刻毫秒」；文件不在返回 [kVideoFileMissingSignature]。

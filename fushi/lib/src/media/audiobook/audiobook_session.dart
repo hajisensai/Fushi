@@ -423,7 +423,7 @@ class AudiobookSession extends ChangeNotifier {
   /// 退出 reader：把 WebView 侧回调清成「无 reader」安全默认，但不 dispose 控制器。
   ///
   /// - [getCurrentReaderSection] 返回 -1 → [AudiobookPlayerController]
-  ///   `shouldCrossChapterForTesting` 的 `currentSec < 0` 分支命中，跨章守卫天然不动作
+  ///   `shouldFollowAudioAcrossChapter` 的 `currentSec < 0` 分支命中，跨章守卫天然不动作
   ///   （没有 WebView 可跳）。
   /// - [onCrossChapter] / [onBoundarySkip] 置 null（边界跳句退化为不跨章）。
   /// 只清这个 reader（避免新 reader attach 后旧 reader 的 detach 误清）。
@@ -819,7 +819,8 @@ class AudiobookSession extends ChangeNotifier {
     final bool full = _showMediaNotification();
     handler.updatePlaybackState(
       playing: controller.isPlaying,
-      position: controller.position,
+      // 汇点：媒体通知的进度显示（文件内位置，与 duration 同一时基）。
+      position: Duration(milliseconds: controller.currentFilePosition.sinkMs),
       speed: controller.speed,
       duration: controller.duration,
       minimal: !full,

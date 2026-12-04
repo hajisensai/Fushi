@@ -12,6 +12,8 @@ import 'package:drift/drift.dart' show Value;
 import 'package:http/http.dart' as http;
 import 'package:fushi_engine/media/collections/collection_cover.dart'
     show applyScrapedCollectionCover;
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart'
     show blurayPlaylistLooksEpisodic, kBlurayMaxPlaylistBytes;
 import 'package:fushi_engine/media/video/bluray/bluray_playlist.dart'
@@ -1288,6 +1290,8 @@ class VideoSourceScrapeCoordinator
             }
           }
         } on VideoSourceScrapeCancelled {
+          rethrow;
+        } on NativeLibraryUnavailableError {
           rethrow;
         } catch (error) {
           failed++;
@@ -4189,7 +4193,7 @@ class VideoSourceScrapeCoordinator
             path: rootRegistry.tryResolveNullable(member.videoPath),
             message:
                 'AniDB 集 ${identity.episodeNumber}（eid ${identity.episodeId}）已对上 TMDB '
-                'S${tmdb.seasonNumber}E${tmdb.episodeNumber}（${_ratingLabel(link.rating)}），'
+                '${videoEpisodeToken(tmdb.seasonNumber, tmdb.episodeNumber)}（${_ratingLabel(link.rating)}），'
                 '但本卡片没有对应季（映射表无该季切片），保留文件名解析的季集。',
           ),
         );

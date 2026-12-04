@@ -661,13 +661,11 @@ void main() {
         ),
       );
       await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: id,
-          startMs: 0,
-          endMs: 60000,
-          durationSeconds: 60,
-          dateKey: '2026-07-05',
-        ),
+        gameId: id,
+        // 日键由 DB 按 endMs 派生：会话放在 2026-07-05 当天。
+        startMs: DateTime(2026, 7, 5, 12).millisecondsSinceEpoch,
+        endMs: DateTime(2026, 7, 5, 12, 1).millisecondsSinceEpoch,
+        durationSeconds: 60,
       );
       await _seedSegment(
         db,
@@ -733,7 +731,7 @@ void main() {
   });
 
   group('v113：从库移除游戏默认保留游玩会话（所有者 2026-09-27「保留会话」）', () {
-    // 与生产开库（`_openWithRecovery`）一样打开外键：不开的话 v112 的 cascade
+    // 与生产开库（`_openSqliteWithRecovery`）一样打开外键：不开的话 v112 的 cascade
     // 本来就不生效，「会话保留」断言测的是一个 app 里不存在的行为。
     Future<FushiDatabase> openFkDb() async {
       final FushiDatabase db = FushiDatabase.forTesting(
@@ -758,14 +756,12 @@ void main() {
       );
       for (final int profileId in <int>[0, 7]) {
         await db.insertGalgameSession(
-          GalgameSessionsCompanion.insert(
-            gameId: id,
-            startMs: 0,
-            endMs: 60000,
-            durationSeconds: 60,
-            dateKey: '2026-07-05',
-            profileId: Value(profileId),
-          ),
+          gameId: id,
+          // 日键由 DB 按 endMs 派生：会话放在 2026-07-05 当天。
+          startMs: DateTime(2026, 7, 5, 12).millisecondsSinceEpoch,
+          endMs: DateTime(2026, 7, 5, 12, 1).millisecondsSinceEpoch,
+          durationSeconds: 60,
+          profileId: profileId,
         );
       }
       await _seedSegment(
@@ -803,9 +799,9 @@ void main() {
         hasLength(1),
         reason: 'hook 字数段同样是统计，不勾就不动',
       );
-      expect(await db.getAllGalgameDailyTotals(), <String, (int, int)>{
-        '2026-07-05': (60, 1),
-      }, reason: '孤儿会话仍计入统计页的游戏时长');
+      expect(await db.getGalgameDailySecondsByGame(), <(String, String, int)>[
+        ('g1', '2026-07-05', 60),
+      ], reason: '孤儿会话仍计入统计页的游戏时长');
     });
 
     test('调用方没给显示名时快照回落 galgames.name', () async {

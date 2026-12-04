@@ -10,6 +10,7 @@ import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 
 import '../helpers/memory_prefs.dart';
+import '../helpers/real_until.dart';
 
 /// BUG-1315 的**另一个方向**：放开无线程身份的行时不能连带放开「已选线程」这一支。
 ///
@@ -119,9 +120,7 @@ void main() {
   });
 
   Future<void> waitUntil(bool Function() done) async {
-    for (int i = 0; i < 100 && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(done, what: 'done()');
   }
 
   test('已选定引擎线程后，WebSocket 无身份行不得混进浮窗与正式消费面', () async {
@@ -140,26 +139,42 @@ void main() {
     await waitUntil(() => controller.displayedLineId == hooked.id);
     expect(controller.displayedLineId, hooked.id, reason: '前提：选中线程的行已上屏');
 
+    // 浮窗显示过的每一行都记下来：无身份行哪怕只闪一帧也算混进来了。
+    final List<String?> displayed = <String?>[];
+    void recordDisplayed() => displayed.add(controller.displayedLineId);
+    controller.addListener(recordDisplayed);
+    addTearDown(() => controller.removeListener(recordDisplayed));
+
     // 同一时刻另有一个 WebSocket / Textractor 端点在喂无身份行。
     final TexthookerLineEntry anonymous = textService.appendLine(
       'Textractor 平行文本',
       source: TexthookerLineSource.websocket,
     )!;
-    await waitUntil(() => controller.displayedLineId == anonymous.id);
+    // 「无身份行没上屏」是个否定结论，没有状态可等。等的是它**之后**追加的一行选中线程
+    // 的台词上屏：行按追加顺序消费，屏障行上屏时无身份行一定已经处理完（放行或让位）。
+    // （b906b2a46b 把这里的轮数封顶循环换成只看状态的等待时，条件照抄成了
+    // 「等无身份行上屏」——那正是本守卫要钉死不发生的事，用例因此恒等到超时。）
+    final TexthookerLineEntry barrier = textService.appendLine(
+      '引擎线程下一句',
+      source: TexthookerLineSource.engineHook,
+      textThreadKey: 'luna:first',
+      nativeTextThreadId: 11,
+    )!;
+    await waitUntil(() => controller.displayedLineId == barrier.id);
 
     expect(
       session.selectedSessionLines.map((TexthookerLineEntry e) => e.id),
-      <String>[hooked.id],
+      <String>[hooked.id, barrier.id],
       reason: '已选线程时无身份行必须让位，否则逐句配对退回时间戳兜底窗（BUG-1159 失败链）',
     );
     expect(
-      controller.displayedLineId,
-      hooked.id,
+      displayed,
+      isNot(contains(anonymous.id)),
       reason: '浮窗的 latest 不得在两个来源之间跳',
     );
     expect(
       session.workbenchLines.map((TexthookerLineEntry e) => e.id),
-      <String>[hooked.id],
+      <String>[hooked.id, barrier.id],
       reason: '工作台与浮窗必须同一份可发布集合',
     );
   });

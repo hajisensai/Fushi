@@ -7,6 +7,8 @@ import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart';
+import 'package:fushi_engine/media/video/library/video_library_maintenance.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart'
@@ -110,6 +112,8 @@ void main() {
 
   tearDown(() async {
     await worker.stop();
+    // 封面 / 指纹对账订阅书库行读缓存：随库撤掉。
+    VideoLibraryProjection.release(db);
     await db.close();
     CoverMetaStore.debugResetForTesting();
     enginePaths = const UninstalledEnginePaths();
@@ -285,7 +289,7 @@ void main() {
       legacyEp.path,
       cover: p.join(tmp.path, 'old_root', 'video_covers', 'legacy.jpg'),
     );
-    // 指针过期但封面目录里有同名文件：书架自愈，不重抽。
+    // 指针过期但封面目录里有同名文件：封面指针维护自愈，不重抽。
     await insertVideo(
       'heal',
       healEp.path,
@@ -306,7 +310,7 @@ void main() {
     expect(await jobs(), isEmpty);
   });
 
-  test('起动之后封面文件被删：书架列出时只发信号，worker 对账入列重抽', () async {
+  test('起动之后封面文件被删：书库封面指针维护只发信号，worker 对账入列重抽', () async {
     final File ep = videoFile('gone_cover.mkv');
     final File cover = File(p.join(coversDir.path, 'gone_cover.jpg'))
       ..writeAsBytesSync(<int>[1]);
@@ -317,14 +321,16 @@ void main() {
 
     cover.deleteSync();
     final Future<EnrichmentCompletion> done = worker.completions.first;
-    await VideoBookRepository(db).listForShelf();
-    expect(await jobs(), isEmpty, reason: '书架读路径不写作业表');
+    await VideoLibraryMaintenance.of(
+      db,
+    ).repairMovedCoverPaths(await db.allVideoBooks());
+    expect(await jobs(), isEmpty, reason: '封面指针维护不写作业表');
     await done.timeout(const Duration(seconds: 20));
     expect(extractor.calls, <(String, bool)>[(ep.path, true)]);
     expect(cover.existsSync(), isTrue);
   });
 
-  test('封面来源受保护：记成终态 failed（签名带来源），再列书架不重复入列；来源变了再试', () async {
+  test('封面来源受保护：记成终态 failed（签名带来源），再报不可用不重复入列；来源变了再试', () async {
     final File ep = videoFile('manual.mkv');
     final String manualCover = p.join(coversDir.path, 'manual.jpg');
     await insertVideo('manual', ep.path, cover: manualCover);
@@ -339,7 +345,9 @@ void main() {
     expect(failed['input_signature'], endsWith('|manual'));
 
     final List<Map<String, Object?>> before = await jobRows();
-    await VideoBookRepository(db).listForShelf();
+    await VideoLibraryMaintenance.of(
+      db,
+    ).repairMovedCoverPaths(await db.allVideoBooks());
     await worker.drain();
     expect(extractor.calls, isEmpty);
     expect(await jobRows(), before, reason: '终态 failed 挡住重复入列，作业行一个字节没动');

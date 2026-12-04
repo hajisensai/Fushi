@@ -143,6 +143,7 @@ void main() {
     // 逐集值（调轴 0、音轨 / 副字幕调轴 NULL）。v182 host 的 getVideoPlayback =
     // merge(「系列 ?? 行」无戳基底, 带戳偏好)。v183 f5b/state 迁移对这种成员取偏好值。
     const int t = 1764000600000;
+    final int nowMs = DateTime.now().millisecondsSinceEpoch;
     final int cid = await db.createMediaCollection('S');
     await db.updateMediaCollectionSubtitleDelayMs(cid, 500);
     await db.updateMediaCollectionAudioTrackId(cid, 'jpn');
@@ -166,6 +167,7 @@ void main() {
         secondaryDelayMs: -120,
         secondaryDelayAt: t,
       ),
+      nowMs: nowMs,
     );
 
     // 迁移出的表行：取偏好里的镜像值，戳 T。
@@ -174,6 +176,7 @@ void main() {
     await store.stampSecondaryDelay('ep', -120, atMs: t);
     final VideoPlaybackSyncState v183 = VideoPlaybackSettingsStore.resolve(
       await store.row('ep'),
+      nowMs: nowMs,
       series: series,
     );
     expect(v183.delayMs, v182.delayMs);
@@ -188,6 +191,7 @@ void main() {
     expect(
       VideoPlaybackSettingsStore.resolve(
         await store.row('wrong'),
+        nowMs: nowMs,
         series: series,
       ).delayMs,
       isNot(v182.delayMs),

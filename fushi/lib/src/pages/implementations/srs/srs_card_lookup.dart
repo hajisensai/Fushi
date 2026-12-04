@@ -30,6 +30,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart'
     show FavoriteLookupContext;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/lookup/sentence_extraction.dart';
 import 'package:fushi/src/lookup/source_lookup_sentence.dart'
     show withFallbackMiningSentence;
@@ -115,7 +116,7 @@ abstract interface class SrsCardLookupSurface {
   });
 }
 
-/// 查词结果的数据源（测试注入；生产走 [AppModel.searchDictionary]）。
+/// 查词结果的数据源（测试注入；生产走 [AppModel.lookup]）。
 typedef SrsCardLookupSearch =
     Future<DictionarySearchResult> Function(String term, int maximumTerms);
 
@@ -346,6 +347,14 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
 
   @override
   AppModel get mixinAppModel => _appModel;
+
+  /// SRS 卡片查词不属于任何功能模块：停靠与制卡后行为都听查词那一行。
+  @override
+  ModuleId? get lookupHostModule => null;
+
+  /// 卡片查词不按住卡片音频（只是叠在复习页上的弹窗），没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
 
   @override
   ThemeData get mixinTheme => Theme.of(context);

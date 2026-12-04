@@ -1,10 +1,10 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-
-import 'managed_content_sink_fake.dart';
 import 'package:fushi_audio/src/audiobook/audiobook_storage.dart';
 import 'package:path/path.dart' as p;
+
+import 'managed_content_sink_fake.dart';
 
 /// Regression test for HBK-AUDIT-004: persistFileWithProgress must not let two
 /// source files with the same basename (e.g. disc1/01.m4a vs disc2/01.m4a)

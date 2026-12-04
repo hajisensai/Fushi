@@ -23,14 +23,14 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
 import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
-
 import '../helpers/video_progress_seed.dart';
-import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import '../helpers/video_progress_fields.dart';
 
 /// 记下 client DB 上执行的每条语句（`S|I|U|D|C|B <sql>`）。
@@ -219,12 +219,7 @@ void main() {
       dictionaryResourceRoot: tmp,
       audioDatabaseRoot: tmp,
       tempDir: tmp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
   });
 
@@ -286,7 +281,7 @@ void main() {
     final SyncRunReport report = SyncRunReport();
     counter.reset();
     counter.recording = true;
-    await orch.syncVideoProgressLiveForTest(report, backend);
+    await orch.runKinds(report, const <SyncKindId>{SyncKindId.videoProgress});
     counter.recording = false;
     expect(report.errors, isEmpty, reason: '${report.errors}');
     return report;
@@ -417,7 +412,9 @@ void main() {
       final SyncRunReport report = SyncRunReport();
       counter.reset();
       counter.recording = true;
-      await orch.syncAudiobookProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookProgress,
+      });
       counter.recording = false;
       expect(report.errors, isEmpty, reason: '${report.errors}');
       return report;
@@ -502,7 +499,7 @@ void main() {
       final SyncRunReport report = SyncRunReport();
       counter.reset();
       counter.recording = true;
-      await orch.syncBookProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookProgress});
       counter.recording = false;
       expect(report.errors, isEmpty, reason: '${report.errors}');
       return report;

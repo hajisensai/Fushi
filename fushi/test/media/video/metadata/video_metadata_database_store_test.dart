@@ -89,13 +89,13 @@ void main() {
 
     final List<VideoMetadataImageRow> images = await database
         .getVideoMetadataImages(workId: second.workId);
+    // 比逻辑路径（StoredPath）：解析成本机路径的拼接分隔符随根的写法与宿主而变，
+    // 库里存的身份才是「同一个文件」的判据。
     expect(
-      rootRegistry.resolveNullable(
-        images
-            .singleWhere((VideoMetadataImageRow row) => row.kind == 'cover')
-            .localPath,
-      ),
-      'D:/Movies/Example Movie (2025)-poster.jpg',
+      images
+          .singleWhere((VideoMetadataImageRow row) => row.kind == 'cover')
+          .localPath,
+      rootRegistry.toStored('D:/Movies/Example Movie (2025)-poster.jpg'),
     );
     expect(
       images

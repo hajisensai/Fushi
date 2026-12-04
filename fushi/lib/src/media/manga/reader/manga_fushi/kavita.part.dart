@@ -32,12 +32,10 @@ extension _MangaKavitaSyncExtension on _MangaFushiPageState {
             servers: appModel.prefsRepo.kavitaServers,
             apiFor: KavitaApiRegistry.instance.apiFor,
             stamps: PrefKavitaMangaSyncStampStore(
-              read: () =>
-                  appModel.prefsRepo.getPref(
-                        kKavitaMangaSyncStatePref,
-                        defaultValue: '',
-                      )
-                      as String,
+              read: () => appModel.prefsRepo.prefOf<String>(
+                kKavitaMangaSyncStatePref,
+                '',
+              ),
               write: (String value) =>
                   appModel.prefsRepo.setPref(kKavitaMangaSyncStatePref, value),
             ),

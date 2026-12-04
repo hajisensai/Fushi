@@ -15,6 +15,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_option_selection_page.dart';
+import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/srs/srs_navigation.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_gesture_diagram.dart';
@@ -99,8 +100,8 @@ class SrsReviewGesturesPage extends ConsumerWidget {
     );
 
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    return AdaptiveSettingsScaffold(
-      title: Text(t.srs_review_gestures_title),
+    return SettingsKitScaffold.list(
+      title: t.srs_review_gestures_title,
       actions: <Widget>[
         FushiIconButton(
           key: const ValueKey<String>('srs-gestures-reset'),

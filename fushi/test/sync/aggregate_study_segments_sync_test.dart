@@ -29,7 +29,7 @@ import 'temp_dir_cleanup.dart';
 Future<FushiDatabase> _freshDb(String prefix) async {
   final Directory dir = await Directory.systemTemp.createTemp(prefix);
   addTearDown(() => cleanupTempDir(dir));
-  final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
+  final FushiDatabase db = FushiDatabase(dir.path);
   addTearDown(db.close);
   return db;
 }
@@ -182,14 +182,18 @@ void main() {
         _rec('u3', updatedAt: 5, ms: 3000),
       ];
       final Map<String, StudySegmentRecord> ab =
-          AggregateMergeService.mergeStudySegments(a, b);
+          AggregateMergeService.mergeStudySegments(a, b, nowMs: 1000000);
       final Map<String, StudySegmentRecord> ba =
-          AggregateMergeService.mergeStudySegments(b, a);
+          AggregateMergeService.mergeStudySegments(b, a, nowMs: 1000000);
       expect(ab.keys.toSet(), <String>{'u1', 'u2', 'u3'});
       expect(ab['u2']!.durationMs, 2500, reason: 'LWW 取新');
       expect(ba['u2']!.durationMs, 2500, reason: '交换律');
       final Map<String, StudySegmentRecord> again =
-          AggregateMergeService.mergeStudySegments(ab.values, b);
+          AggregateMergeService.mergeStudySegments(
+            ab.values,
+            b,
+            nowMs: 1000000,
+          );
       expect(again['u2']!.durationMs, 2500, reason: '幂等');
       expect(again.length, 3);
       // 与 legacy 的形状对照：两台设备各写各的 uid，绝不相加、绝不塌缩。
@@ -221,6 +225,7 @@ void main() {
                 deletedAt: 150,
               ),
             ],
+            nowMs: 1000000,
           );
       expect(tombs['|video|v1']!.deletedAt, 150, reason: '同键取 max');
       tombs['|game|g1'] = const StudyTombstoneRecord(
@@ -561,7 +566,7 @@ void main() {
         'segbk_cur_',
       );
       addTearDown(() => cleanupTempDir(curDir));
-      final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final FushiDatabase cur = FushiDatabase(curDir.path);
       await cur.upsertStudySegment(_seg('shared', updatedAt: 10, ms: 100));
       await cur.upsertStudySegment(_seg('local', key: 'v2', updatedAt: 10));
       await cur.upsertStudySegment(_seg('doomed', key: 'v3', updatedAt: 10));
@@ -571,7 +576,7 @@ void main() {
         'segbk_src_',
       );
       addTearDown(() => cleanupTempDir(srcDir));
-      final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final FushiDatabase src = FushiDatabase(srcDir.path);
       await src.upsertStudySegment(_seg('shared', updatedAt: 20, ms: 900));
       await src.upsertStudySegment(_seg('backup', key: 'v4', updatedAt: 10));
       await src.upsertStudySegment(
@@ -609,9 +614,7 @@ void main() {
         zipPath: zip,
       );
 
-      final FushiDatabase merged = FushiDatabase.forTestingDirectory(
-        curDir.path,
-      );
+      final FushiDatabase merged = FushiDatabase(curDir.path);
       addTearDown(merged.close);
       final Map<String, StudySegmentRow> byUid = <String, StudySegmentRow>{
         for (final StudySegmentRow r in await merged.getStudySegments())
@@ -637,7 +640,7 @@ void main() {
         'segbk2_cur_',
       );
       addTearDown(() => cleanupTempDir(curDir));
-      final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final FushiDatabase cur = FushiDatabase(curDir.path);
       // 本机：v1 删除前的开放段（updatedAt 已越过碑戳）+ 删除后的新段。
       await cur.upsertStudySegment(
         _seg('open', key: 'v1', startAt: 100, updatedAt: 9000),
@@ -651,7 +654,7 @@ void main() {
         'segbk2_src_',
       );
       addTearDown(() => cleanupTempDir(srcDir));
-      final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final FushiDatabase src = FushiDatabase(srcDir.path);
       await src.upsertStudySegmentTombstone(
         mediaKind: kActivityMediaVideo,
         mediaKey: 'v1',
@@ -673,9 +676,7 @@ void main() {
         dbDirectory: curDir.path,
         zipPath: zip,
       );
-      final FushiDatabase merged = FushiDatabase.forTestingDirectory(
-        curDir.path,
-      );
+      final FushiDatabase merged = FushiDatabase(curDir.path);
       addTearDown(merged.close);
       expect(
         (await merged.getStudySegments()).map((r) => r.uid).toList(),

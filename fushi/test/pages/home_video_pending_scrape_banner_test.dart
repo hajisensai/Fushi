@@ -25,6 +25,7 @@ import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
 /// BUG-2201：作品刮不出规范身份时**没有任何可见症状**——封面照样有（抽帧兜底那
@@ -84,14 +85,11 @@ void main() {
   late AppModel appModel;
   late VideoSourceScrapeTaskController controller;
 
-  late HomeTab tabBefore;
-
   setUp(() async {
     LocaleSettings.setLocale(AppLocale.en);
     // 视频页在视频 tab 上才算「在用户眼前」：刮削写入只在眼前时跟着刷新
     // （拍板 design-nmv-video16-scrape-refresh ①），本文件测的正是在眼前的页面。
-    tabBefore = homeShellTabNotifier.value;
-    homeShellTabNotifier.value = HomeTab.video;
+    showShellTabForTest(HomeTab.video);
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
@@ -107,7 +105,6 @@ void main() {
   });
 
   tearDown(() async {
-    homeShellTabNotifier.value = tabBefore;
     controller.dispose();
     await db.close();
   });

@@ -16,7 +16,7 @@ import 'package:fushi/src/media/manga/discovery/manga_source_catalog_section.dar
 import 'package:fushi/src/media/manga/manga_global_search_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_enabled_sources.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_catalog_view.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_source_row.dart';
@@ -85,7 +85,7 @@ part 'apple/apple_manga_discovery.part.dart';
 /// 点开即可读。
 ///
 /// 注意 `AppModel.mihonManager` 在不支持的平台上会抛 [UnsupportedError]，所以任何
-/// 读它的路径都必须先过 [MihonRuntimeFactory.isSupported] 这道门。
+/// 读它的路径都必须先过 [OnlineSourceKind.manga] 的 [OnlineSourceKind.isAvailable] 这道门。
 ///
 /// 首次切到本视图才发请求（库页壳惰性构建），结果保活在各行 State 里（壳
 /// Offstage 保活），切走切回不重抓；显式刷新走页头按钮。
@@ -171,7 +171,7 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage> {
     super.didChangeDependencies();
     // 监听 manager：来源装载/启停后热门行与来源清单跟着变。
     if (_injected) return;
-    if (!MihonRuntimeFactory.isSupported) return;
+    if (!OnlineSourceKind.manga.isAvailable) return;
     final MihonManager manager = ref.read(appProvider).mihonManager;
     if (identical(manager, _mihonManager)) return;
     _mihonManager?.removeListener(_managerChanged);
@@ -773,7 +773,7 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage> {
             key: const ValueKey<String>('manga_discovery_empty'),
             icon: FushiIcons.travelExplore,
             message: t.manga_discovery_empty_title,
-            detail: MihonRuntimeFactory.isSupported
+            detail: OnlineSourceKind.manga.isAvailable
                 ? t.mihon_source_empty
                 : null,
             action: openSources == null

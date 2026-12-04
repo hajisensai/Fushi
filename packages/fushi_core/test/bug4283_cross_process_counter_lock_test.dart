@@ -23,7 +23,7 @@ void main() {
   setUp(() async {
     tmp = await Directory.systemTemp.createTemp('fushi_bug4283_');
     path = p.join(tmp.path, 'fushi.db');
-    db = FushiDatabase.forTestingFile(path);
+    db = FushiDatabase.atFile(path);
   });
   tearDown(() async {
     await db.close();

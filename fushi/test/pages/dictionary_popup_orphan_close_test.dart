@@ -15,6 +15,7 @@ import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
@@ -52,15 +53,13 @@ class _OrphanCloseAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async => DictionarySearchResult(
-    searchTerm: searchTerm,
-    entries: searchTerm == 'main'
+    searchTerm: query.rawTerm,
+    entries: query.rawTerm == 'main'
         ? <DictionaryEntry>[DictionaryEntry(word: 'main')]
         : <DictionaryEntry>[],
   );

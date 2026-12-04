@@ -7,7 +7,7 @@
 //        │ onGalLookupHit(整行台词, 字符下标, 字形矩形, 视口尺寸)
 //        ▼
 //   本控制器 ── 走 app 既有查词链（GlobalLookupController.lookupText →
-//        │       AppModel.searchDictionary → 离屏 WebView2 popup.html）
+//        │       AppModel.lookup → 离屏 WebView2 popup.html）
 //        │ galLookupPresent(seq, anchor, card/view size)
 //        ▼
 //   runner → 透明 WebView2 composition HWND 贴住游戏客户区
@@ -1571,7 +1571,7 @@ class GalIngameLookupController {
           } else {
             _providerAdmission = false;
             if (requireNativeAck) {
-              throw StateError(
+              throw GalLookupDismissUnacknowledged(
                 'native lookup dismiss was not acknowledged: '
                 '${result.error ?? "malformed_reply"}',
               );
@@ -1595,7 +1595,9 @@ class GalIngameLookupController {
           'gal-ingame: defer dismiss seq=${dismiss.seq} until capture release',
         );
         if (requireNativeAck) {
-          throw StateError('native lookup dismiss is deferred for capture');
+          throw const GalLookupDismissUnacknowledged(
+            'native lookup dismiss is deferred for capture',
+          );
         }
       }
     } finally {
@@ -1766,3 +1768,14 @@ class _GalIngameCaptureLease implements GalHookCaptureLease {
 /// 卡片与被点字形之间的间距（primaryLayer px）。与覆盖窗 `computeFrameRect` 的
 /// `popupPadding` 同量级，仅用于「hook 没报视口」的退化分支。
 const int _kCardGap = 4;
+
+/// 严格退役（`requireNativeAck`）时原生浮窗没确认这次 dismiss：回包不是 ok，或截图静默窗内
+/// dismiss 被推迟。运行期状态（原生一侧此刻不收），不是编程错误：调用方按失败处理、下次边沿重试。
+final class GalLookupDismissUnacknowledged implements Exception {
+  const GalLookupDismissUnacknowledged(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'GalLookupDismissUnacknowledged: $message';
+}

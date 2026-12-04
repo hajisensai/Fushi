@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/source_guard.dart' show methodBody;
 import 'reader_history_source_corpus.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -74,21 +76,21 @@ void main() {
       'SubtitleSource? _firstMatching(',
     );
     expect(
-      body.contains('isImportedExternalSubtitlePath('),
+      body.contains('hasParseableExtension: true'),
       isTrue,
       reason:
           'app 文档目录里的导入字幕不在剧集目录、listAllSubtitleSources 扫不到，'
           '必须按持久化的绝对路径直接加载（BUG-132）',
     );
     expect(
-      body.contains('await File(persisted).exists()'),
+      body.contains('await File(path).exists()'),
       isTrue,
       reason:
           '按路径加载前要确认文件仍在磁盘上（async：BUG-3756 网络盘上同步 stat '
           '冻结 UI isolate）',
     );
     // 该捷径必须排在同目录枚举之前。
-    final int shortcut = body.indexOf('isImportedExternalSubtitlePath(');
+    final int shortcut = body.indexOf('hasParseableExtension: true');
     final int enumerate = body.indexOf('listAllSubtitleSources(');
     expect(
       shortcut,
@@ -111,7 +113,7 @@ void main() {
     );
     expect(restore.contains('_firstMatching(sources, persisted)'), isTrue);
     // 捷径条件仍要确认文件在磁盘上（async，BUG-3756）。
-    expect(restore.contains('await File(persisted).exists()'), isTrue);
+    expect(restore.contains('await File(path).exists()'), isTrue);
     final String inherit = region(
       '  _restoreInheritedSubtitle({',
       '_loadChosenSubtitleForLoad(SubtitleSource chosen',
@@ -122,8 +124,7 @@ void main() {
       reason: '沿用兄弟集选择必须按描述落到本集的源上',
     );
     expect(
-      inherit.contains('isImportedExternalSubtitlePath(') ||
-          inherit.contains('File('),
+      inherit.contains('hasParseableExtension') || inherit.contains('File('),
       isFalse,
       reason:
           '兄弟集下载 / 导入的字幕档只属于那一集，沿用路径不得按路径直接加载它'
@@ -335,10 +336,7 @@ void main() {
   });
 
   test('TODO-446: 自动文本内封字幕抽取失败必须走 OSD 提示', () {
-    final String applyLoad = region(
-      'Future<void> _applyLoad({',
-      '/// 本地片源的位置持久化（controller 每秒至多一次回调 / flush / dispose）。',
-    );
+    final String applyLoad = methodBody(src, '  Future<void> _applyLoad({');
     expect(
       applyLoad.contains('onEmbeddedSubtitleAutoLoad:'),
       isTrue,
@@ -350,9 +348,9 @@ void main() {
       reason: '自动抽取结果应统一交给页面处理成功/失败提示',
     );
 
-    final String handler = region(
-      'void _handleEmbeddedSubtitleAutoLoad(',
-      '/// 本地片源的位置持久化（controller 每秒至多一次回调 / flush / dispose）。',
+    final String handler = methodBody(
+      src,
+      '  void _handleEmbeddedSubtitleAutoLoad(',
     );
     expect(
       handler.contains('DefaultEmbeddedSubtitleLoadStatus.loaded'),

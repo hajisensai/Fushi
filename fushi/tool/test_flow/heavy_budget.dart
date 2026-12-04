@@ -16,7 +16,7 @@
 //
 // Instead (2026-10-19, owner's call) runs are booked against a fixed budget:
 // the memory ceilings ([HeavyNeed.capMb]) of the runs holding slots plus the
-// next one's may not exceed [defaultHeavyBudgetMb] (5/8 of the RAM). Three
+// next one's may not exceed [defaultHeavyBudgetMb] (3/4 of the RAM). Three
 // slots with 12-16 GB ceilings used to promise up to 48 GB on a 64 GB
 // desktop already running a dozen agent sessions, and the commit limit ran
 // out under everyone. The booking reads only the holders' declared ceilings,
@@ -112,6 +112,32 @@ int testBookMb({
   return booked < _test.capMb ? booked : _test.capMb;
 }
 
+/// The shape a test run's memory is classed by, on this machine (its
+/// history scope, heavy_history.dart) and on every node (its scheduler
+/// memory key `test:<shape>`, sched_model.dart schedMemKey) alike -- the
+/// same inputs as [testBookMb]: `dart` for a `dart test` (one VM, any
+/// size), else its import-closure bucket (`small` up to
+/// [kSmallTestClosureFiles] files, `large`, `dir` for whole directories /
+/// an unread closure) and, when they are fixed, its test processes
+/// (`:j<n>`; null: each node's own concurrency, which its measurements
+/// there already are of). Batches of different shapes are never one
+/// class: before 2026-12-02 every remote test batch was the key `test`,
+/// so one fat batch's peak set what the smallest ones booked (review of
+/// #4794).
+String testMemScope({
+  required int? closureFiles,
+  required int? testers,
+  bool flutter = true,
+}) {
+  if (!flutter) return 'dart';
+  final String bucket = closureFiles == null
+      ? 'dir'
+      : closureFiles <= kSmallTestClosureFiles
+      ? 'small'
+      : 'large';
+  return testers == null ? bucket : '$bucket:j${testers.clamp(1, 64)}';
+}
+
 /// The `--concurrency` / `-j` a test argv sets, or null.
 int? testConcurrencyOf(List<String> argv) {
   for (int i = 0; i < argv.length; i++) {
@@ -140,10 +166,13 @@ int? testConcurrencyOf(List<String> argv) {
 // higher --cap-mb went up to 8.7 GB (p50 7.4). The ceiling is now 16 GB
 // (owner's call, "32 GB machine, give it at least 16 GB") and it books 8 GB,
 // ~p90: booking 4.5 GB had let the budget promise memory analyze then used.
+// 2026-12-02 the fixed 8 GB went: whole-app runs peaked at 11-17 GB, and the
+// parts of a split analyze booked it while taking 7-16 GB. An analyze books
+// what runs of its scope measured, else the enclosing scope's measurement,
+// else this ceiling (heavy_history.dart heavyLocalBook).
 const HeavyNeed _analyze = HeavyNeed(
   kind: HeavyKind.analyze,
   capMb: 16384,
-  bookMb: 8192,
   worktreeExclusive: false,
   light: true,
 );
@@ -300,16 +329,43 @@ List<String> withDefaultTestConcurrency(List<String> argv) {
 int defaultHeavySlots(int totalPhysMb) =>
     (totalPhysMb ~/ (20 * 1024)).clamp(1, 4);
 
-/// The memory the heavy runs' ceilings may book together: 5/8 of the RAM in
-/// whole GB (64 GB -> 40 GB, 32 GB -> 20 GB).
+/// A share of a machine's RAM: [num]/[den].
+typedef HeavyBudgetShare = ({int num, int den});
+
+/// The share of its RAM a machine's heavy runs may book unless its worker
+/// config says otherwise (workers.local.json `memBudgetShare`,
+/// sched_worker_config.dart): three quarters, a quarter left to the system
+/// and the desktop.
+const HeavyBudgetShare kHeavyBudgetShare = (num: 3, den: 4);
+
+/// [share] of [totalPhysMb], rounded down to 256 MB: the one place a node's
+/// budget is derived, this machine's and every dist worker's
+/// (sched_daemon.dart _RemoteNode.memBudgetMb).
+int heavyBudgetShareMb(int totalPhysMb, HeavyBudgetShare share) =>
+    totalPhysMb * share.num ~/ share.den ~/ 256 * 256;
+
+/// The memory the heavy runs' ceilings may book together, on this machine
+/// and on every dist worker alike (sched_daemon.dart SchedNode.memBudgetMb):
+/// [share] of the RAM, by default [kHeavyBudgetShare] (64 GB -> about 48 GB,
+/// 16 GB -> about 12 GB); a worker whose config gives a `memBudgetShare`
+/// books that share of its RAM instead (held to its RAM less what it keeps
+/// free, sched_model.dart schedRemoteLimitMb). It is also the most one
+/// batch may take on a remote node (sched_model.dart schedRemoteCapMb) and
+/// the line past which a job is not placed on a node at all
+/// (sched_policy.dart, "cannot run there"); the node's own admission by its
+/// available memory (worker_proc.sh wp_mem_admit) keeps 3/4 from pressing a
+/// busy machine.
 ///
-/// It was half the RAM from 2026-10-19 to 2026-11-20. Replaying the 1973 runs
-/// of 11-15..20 through the same admission rules gave 146 h of queueing at
-/// 32 GB, 97 h at 36, 86 h at 40 and 79 h at 44: the budget, not the slots,
-/// was what the queue waited for, and past 40 GB the gain flattens. The owner
-/// picked 40 GB on 2026-11-20.
-int defaultHeavyBudgetMb(int totalPhysMb) =>
-    ((totalPhysMb / 1024).round() * 5 ~/ 8) * 1024;
+/// It was half the RAM from 2026-10-19 to 2026-11-20 and 5/8 from then to
+/// 2026-12-02. Replaying the 1973 runs of 11-15..20 through the same
+/// admission rules gave 146 h of queueing at 32 GB, 97 h at 36, 86 h at 40
+/// and 79 h at 44. 2026-12-02 the owner raised it to 3/4: at 5/8 the 16 GB
+/// workers (10 GB) could never take a full analyze (14 GB measured on
+/// self-linux), which still queued for them, and the queue waited 72 min.
+int defaultHeavyBudgetMb(
+  int totalPhysMb, {
+  HeavyBudgetShare share = kHeavyBudgetShare,
+}) => heavyBudgetShareMb(totalPhysMb, share);
 
 /// What a slot holder that recorded no ceiling (an older checkout's tool,
 /// sched_daemon's transition layer) is booked at: the largest ceiling of any

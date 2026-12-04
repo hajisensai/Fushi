@@ -10,7 +10,6 @@ import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
-import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
@@ -285,9 +284,6 @@ class EpubImporter {
           mediaType: kActivityMediaBook,
           title: storedTitle,
           mediaKey: bookKey,
-          dateKey: FushiTimeFormat.dayKey(
-            DateTime.fromMillisecondsSinceEpoch(importedAtMs),
-          ),
           timestampMs: importedAtMs,
         );
       } catch (e) {
@@ -525,7 +521,7 @@ class EpubImporter {
               'characters': characterCounts[entry.key],
               // TODO-1192: 标记该 characters 计数的口径版本，供开书判定是否需
               // 要按新口径（`countStudyChars`）后台重算并回写（见
-              // [kChapterCharCountCaliber] / charCountsFromChaptersJson）。
+              // [kChapterCharCountCaliber] / storedChapterCharCounts）。
               'charCaliber': kChapterCharCountCaliber,
             },
           )

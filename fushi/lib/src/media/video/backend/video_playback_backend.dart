@@ -39,6 +39,8 @@ import 'package:fushi/src/media/video/web_video_session.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_cover_fetcher.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
+import 'package:fushi/src/sync/sync_remote_channel.dart'
+    show interconnectHostOf;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 互联 host 上一条远端视频的定位：`(后端, 视频 id, host 集序号)`。
@@ -272,9 +274,9 @@ final class RemoteVideoPlaybackBackend extends VideoPlaybackBackend {
   /// 互联 host 上当前远端视频在 [episode] 这一集的定位；非互联远端（媒体服务器 / 在线源 /
   /// 直链）为 null——那些后端没有「host 本地裁音频」「收字幕」「算指纹」的端点。
   InterconnectHostVideoTarget? hostTarget(HostEpisodeIndex episode) {
-    final RemoteVideoClient c = client;
-    if (c is! InterconnectSyncBackend) return null;
-    return (c, info.id, episode);
+    final InterconnectSyncBackend? host = interconnectHostOf(client);
+    if (host == null) return null;
+    return (host, info.id, episode);
   }
 
   @override

@@ -23,6 +23,7 @@ import 'package:fushi/src/media/media_cover_source.dart'
     show mediaCoverFallbackIcon;
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnitChoice;
@@ -77,13 +78,15 @@ import 'package:flutter/rendering.dart'
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
-import '../helpers/fake_anki_repository.dart';
-import '../helpers/test_platform_services.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/sync/sync_activity.dart' show SyncActivityKind;
 import 'package:fushi/src/sync/sync_task_board.dart'
     show SyncTaskHandle, beginSyncTask, resetSyncTasksForTest;
+import '../helpers/pump_real_until.dart';
+import '../helpers/real_until.dart';
+
+import '../helpers/fake_anki_repository.dart';
+import '../helpers/test_platform_services.dart';
 
 import '../helpers/video_progress_seed.dart';
 
@@ -278,13 +281,13 @@ void main() {
       return false;
     }
 
-    for (int i = 0; i < 200 && await fileImagePending(); i++) {
+    await untilRealAsync(() async {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
       await tester.pump();
-    }
-    expect(await fileImagePending(), isFalse, reason: '封面读取没有收尾');
+      return !await fileImagePending();
+    }, what: '封面读取没有收尾');
   }
 
   /// v92 起阅读只写 `study_segments`，`reading_statistics` 冻结为 legacy 只读投影
@@ -318,7 +321,6 @@ void main() {
       eventType: kActivityRead,
       mediaType: kActivityMediaBook,
       title: '活动书名',
-      dateKey: todayKey,
       timestampMs: now.millisecondsSinceEpoch,
       durationMs: 600000,
       charsDelta: 800,
@@ -996,12 +998,11 @@ void main() {
       matching: find.byType(FushiLogoTitle),
     );
     // 元数据是画到时后台单查（DB + 文件存在性），给真实事件循环几跳。
-    for (int i = 0; i < 20 && logoTitle.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => logoTitle.evaluate().isNotEmpty,
+      what: 'logoTitle.evaluate().isNotEmpty',
+    );
     await settleCoverProbes(tester);
     expect(tester.takeException(), isNull);
     expect(logoTitle, findsOneWidget);
@@ -1075,12 +1076,11 @@ void main() {
       matching: find.byType(FushiLogoTitle),
     );
     // 元数据是画到时后台单查（DB + 文件存在性），给真实事件循环几跳。
-    for (int i = 0; i < 20 && logoTitle.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => logoTitle.evaluate().isNotEmpty,
+      what: 'logoTitle.evaluate().isNotEmpty',
+    );
     await settleCoverProbes(tester);
     expect(tester.takeException(), isNull);
     final double height = tester.getSize(block).height;
@@ -2530,13 +2530,10 @@ void main() {
     );
     if (playedAt != null) {
       await db.insertGalgameSession(
-        GalgameSessionsCompanion(
-          gameId: Value(id),
-          startMs: Value(playedAt.millisecondsSinceEpoch - 60000),
-          endMs: Value(playedAt.millisecondsSinceEpoch),
-          durationSeconds: const Value(60),
-          dateKey: Value(FushiTimeFormat.dayKey(playedAt)),
-        ),
+        gameId: id,
+        startMs: playedAt.millisecondsSinceEpoch - 60000,
+        endMs: playedAt.millisecondsSinceEpoch,
+        durationSeconds: 60,
       );
     }
   }
@@ -3952,19 +3949,45 @@ void main() {
 
   test('复习目标隐藏原因：复习模块关着优先，其次卡发往 Anki', () {
     expect(
-      studyGoalReviewsHiddenFor(srsModuleEnabled: false, miningToAnki: false),
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: false,
+        destination: const ReviewDestination(),
+      ),
       StudyGoalReviewsHidden.srsModuleOff,
     );
     expect(
-      studyGoalReviewsHiddenFor(srsModuleEnabled: false, miningToAnki: true),
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: false,
+        destination: const AnkiDestination(),
+      ),
       StudyGoalReviewsHidden.srsModuleOff,
     );
     expect(
-      studyGoalReviewsHiddenFor(srsModuleEnabled: true, miningToAnki: true),
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: true,
+        destination: const AnkiDestination(),
+      ),
       StudyGoalReviewsHidden.cardsGoToAnki,
     );
     expect(
-      studyGoalReviewsHiddenFor(srsModuleEnabled: true, miningToAnki: false),
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: true,
+        destination: const ReviewDestination(),
+      ),
+      isNull,
+    );
+    expect(
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: true,
+        destination: const PairedHostDestination(reviewsInFushi: false),
+      ),
+      StudyGoalReviewsHidden.cardsGoToAnki,
+    );
+    expect(
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: true,
+        destination: const PairedHostDestination(reviewsInFushi: true),
+      ),
       isNull,
     );
   });
@@ -3988,12 +4011,13 @@ void main() {
     await pumpSheet(tester);
     // 统计页经 DB isolate 载入：真实事件循环里等到「分析」折叠头出现。
     final Finder fold = find.text(t.stat_analysis);
-    for (int i = 0; i < 30 && fold.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-    }
+    await pumpRealUntil(
+      tester,
+      () => fold.evaluate().isNotEmpty,
+      what: 'fold.evaluate().isNotEmpty',
+      realStep: const Duration(milliseconds: 100),
+      pumpStep: const Duration(milliseconds: 100),
+    );
     // 「今天」面板在「分析」折叠区里，先展开。
     await tester.ensureVisible(fold);
     await tester.pump();
@@ -4056,12 +4080,13 @@ void main() {
     );
     await pumpSheet(tester);
     final Finder fold = find.text(t.stat_analysis);
-    for (int i = 0; i < 30 && fold.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-    }
+    await pumpRealUntil(
+      tester,
+      () => fold.evaluate().isNotEmpty,
+      what: 'fold.evaluate().isNotEmpty',
+      realStep: const Duration(milliseconds: 100),
+      pumpStep: const Duration(milliseconds: 100),
+    );
     await tester.ensureVisible(fold);
     await tester.pump();
     await tester.tap(fold);

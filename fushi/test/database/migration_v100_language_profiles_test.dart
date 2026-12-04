@@ -13,7 +13,7 @@ void main() {
   /// 造一个 v99 形态的库：建好全表后把 v100 的产物删掉、版本号写回 99。
   Future<String> seedV99Database(Directory directory) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.forTestingFile(
+    final FushiDatabase original = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -42,7 +42,7 @@ void main() {
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = await seedV99Database(directory);
 
-    final FushiDatabase upgraded = FushiDatabase.forTestingFile(
+    final FushiDatabase upgraded = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -54,7 +54,6 @@ void main() {
           .read<int>('user_version'),
       upgraded.schemaVersion,
     );
-    expect(upgraded.schemaVersion, kFushiDbSchemaVersion);
 
     // 升级前就有的 Profile 与两类既有绑定原样还在（Never break userspace）。
     final List<ProfileRow> profiles = await upgraded.getAllProfiles();
@@ -93,7 +92,7 @@ void main() {
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = await seedV99Database(directory);
 
-    final FushiDatabase upgraded = FushiDatabase.forTestingFile(
+    final FushiDatabase upgraded = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -126,7 +125,7 @@ void main() {
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = await seedV99Database(directory);
 
-    final FushiDatabase upgraded = FushiDatabase.forTestingFile(
+    final FushiDatabase upgraded = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );

@@ -1,6 +1,11 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 import '../helpers/scratch_root_reach.dart';
 import '../helpers/source_guard.dart';
@@ -22,9 +27,6 @@ const Set<String> _jobScoped = <String>{
   'packages/fushi_engine/lib/media/video/metadata/anidb_ed2k.dart',
   'packages/fushi_music/lib/src/music_scanner.dart',
   'fushi/lib/src/dictionary/dict_resource_materializer.dart',
-  'fushi/lib/src/media/manga/audio/manga_audio_package_io.dart',
-  'fushi/lib/src/media/manga/online/mokuro_moe_volume_downloader.dart',
-  'fushi/lib/src/sync/backup_service/restore.part.dart',
 };
 
 /// 两个入口的定义处（它定义而不是调用 `spawnJobScopedIsolate`）。
@@ -35,14 +37,19 @@ bool _spawns(String text) => containsIdentifier(text, 'spawnJobScopedIsolate');
 
 void main() {
   test('lib 里 spawnJobScopedIsolate 只出现在登记的按任务起的文件里', () {
+    // 只有依赖闭包里有 fushi_core 的包调得到 spawnJobScopedIsolate；名单与
+    // fushi_isolate_with_roots 的作用域同源（scratch_root_reach.dart）。其余包（如
+    // fushi_lints 规则自己的提示文案）提到这个名字不是调用。根从 `packages/` 的目录
+    // 枚举出来再按名单筛（扫描面 `packages/*/lib/**` 追得到根，选测才选得中本守卫）。
+    final Set<String> reach = scratchRootReachPackages();
     final List<Directory> roots = <Directory>[
       Directory('lib'),
-      // 只有依赖闭包里有 fushi_core 的包调得到 spawnJobScopedIsolate；名单与
-      // fushi_isolate_with_roots 的作用域同源（scratch_root_reach.dart）。其余包（如
-      // fushi_lints 规则自己的提示文案）提到这个名字不是调用。
-      for (final String package in scratchRootReachPackages())
-        if (Directory('../packages/$package/lib').existsSync())
-          Directory('../packages/$package/lib'),
+      for (final Directory pkg in Directory(
+        '../packages',
+      ).listSync().whereType<Directory>())
+        if (reach.contains(p.basename(pkg.path)) &&
+            Directory(p.join(pkg.path, 'lib')).existsSync())
+          Directory(p.join(pkg.path, 'lib')),
     ];
     final Set<String> seen = <String>{};
     int owned = 0;

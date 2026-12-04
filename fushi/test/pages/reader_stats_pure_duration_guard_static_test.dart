@@ -7,11 +7,11 @@ import 'reader_fushi_page_source_corpus.dart';
 
 /// BUG-1107 源码扫描守卫：阅读统计「速度爆表」三段根因的形态锁定。
 ///
-/// 断点 A（时长丢失）：EPUB 的 `_flushReadingStats` 旧守卫
+/// 断点 A（时长丢失）：EPUB 的阅读计时 flush 旧守卫
 /// `_sessionCharsRead <= 0 || _book == null` 拒写纯时长行——dispose 时最后一段
 /// 无新字数 / 歌词·听书全程不计字 ⇒ 时长蒸发。v92 起时长与字数进**同一段**
 /// （`StudyClock`，同 uid 一行），页面侧不再持有 `_sessionCharsRead` 之类的会话累计
-/// 器，也不存在任何「拒写」路径：`_flushReadingStats` 只结算时钟。守卫锁定这个
+/// 器，也不存在任何「拒写」路径：`ReaderStudyClockController.flush` 只结算时钟。守卫锁定这个
 /// 形态：函数体只含 `_studyClock?.flushNow()`、没有按字数早退；三个阅读器都不再
 /// 出现 `_sessionCharsRead`。
 ///
@@ -23,14 +23,15 @@ import 'reader_fushi_page_source_corpus.dart';
 void main() {
   final String corpus = readReaderPageSource();
 
-  group('断点 A：_flushReadingStats 不按字数拒写（时长与字数同段）', () {
+  group('断点 A：阅读计时 flush 不按字数拒写（时长与字数同段）', () {
     String flush() => _functionSource(
       maskComments(
         File(
-          'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
+          'lib/src/pages/implementations/reader_fushi/controllers/'
+          'reader_study_clock_controller.dart',
         ).readAsStringSync().replaceAll('\r\n', '\n'),
       ),
-      '  Future<void> _flushReadingStats() async {',
+      '  Future<void> flush() async {',
       '\n  }\n',
     );
 
@@ -54,7 +55,7 @@ void main() {
     test('新形态：函数体只委托 StudyClock.flushNow', () {
       expect(
         flush(),
-        contains('await _studyClock?.flushNow();'),
+        contains('await _clock?.flushNow();'),
         reason: '时长与字数记在同一段，flush = 结算时钟当前窗口并绝对值落库',
       );
     });
@@ -115,7 +116,7 @@ void main() {
     test('_onRestoreComplete 不播种任何水位', () {
       final String body = _functionSource(
         masked,
-        '  void _onRestoreComplete() {',
+        '  void _onRestoreComplete({required bool revealed}) {',
         '\n  }\n',
       );
       for (final String stale in <String>[
@@ -175,8 +176,8 @@ void main() {
         '\n  /// 播放指定 cue 单句后暂停',
       );
       final int jumpIdx = skipToCue.indexOf('onExplicitCueJump?.call(cue);');
-      // BUG-3798：物理 seek 收敛到 _seekTo（经 SeekTracker 登记在途窗口）。
-      final int seekIdx = skipToCue.indexOf('_seekTo(\n      SeekKind.cue,');
+      // BUG-3798：物理 seek 收敛到 _seekTo（经 SeekTracker 登记在途，架构重构 H4）。
+      final int seekIdx = skipToCue.indexOf('await _seekTo(');
       expect(
         jumpIdx,
         isNonNegative,

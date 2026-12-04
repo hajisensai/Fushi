@@ -114,7 +114,7 @@ const List<HostKeyedState> kHostKeyedStates = <HostKeyedState>[
     'srsSyncDirectory',
     note:
         'BUG-5720：复习库同步目录键 `interconnect:<HostIdentity.key>` 在 Rust SRS '
-        'store（sync2_locations）里的位置 / 绑定，不在配对列表所在的库事务内；根本方案是'
+        'store（内核的位置表）里的位置 / 绑定，不在配对列表所在的库事务内；根本方案是'
         '给内核加「目录键改名」命令，由归并事务提交后调用（要重编五端原生库）。同一位置'
         '身份在 app 库里的设备本地偏好（关掉的位置、加密密钥）是 srsLocationPrefs，已归并。',
   ),

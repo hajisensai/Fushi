@@ -24,6 +24,7 @@
 /// 纯 Dart、不碰文件系统（只做字符串换算），app 与无头服务端共用。
 library;
 
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 import 'package:path/path.dart' as p;
 
 import '../database/database_host_context.dart';
@@ -88,6 +89,16 @@ final class _Canon {
 }
 
 final RegExp _windowsDrive = RegExp(r'^[A-Za-z]:[\\/]');
+
+/// 路径 [path] 是不是 Windows 形（盘符或 UNC），按它自己的写法判，不看本机平台。
+bool _isWindowsShaped(String path) =>
+    _windowsDrive.hasMatch(path) || path.startsWith(r'\\');
+
+/// 别的设备上的路径 [path] 该用哪个 path 上下文：Windows 形（盘符或 UNC）用 [p.windows]，
+/// 其余用 [p.posix]。按路径自己的形态判、不跟本机平台走——备份包里记的源设备根、旧库里
+/// 的绝对路径可能来自任何平台。换算器拼接与判根、备份包按源设备根拼根表共用这一个判据。
+p.Context foreignPathContext(String path) =>
+    _isWindowsShaped(path) ? p.windows : p.posix;
 final RegExp _iosContainer = RegExp(
   r'^/var/mobile/Containers/Data/Application/([0-9A-Fa-f-]+)(/.*)?$',
 );
@@ -181,7 +192,7 @@ final class StoredPathMapper {
   /// [StoredPath]。[value] 不得为空（空串在库里表示「没有」，由调用方先判）。
   StoredPath classify(String value) {
     if (value.isEmpty) {
-      throw ArgumentError.value(value, 'value', 'must not be empty');
+      throw ContractError.value(value, 'value', 'must not be empty');
     }
     if (StoredPath.isFushiForm(value)) return StoredPath.parse(value);
     if (StoredPath.looksLikeUri(value)) return UriPath(value);
@@ -230,10 +241,16 @@ final class StoredPathMapper {
     }
   }
 
+  /// 根 [base] 拼上逻辑相对路径 [rel]，沿用根自己的分隔符写法：反斜杠根（`C:\x`）按
+  /// [p.windows] 拼；正斜杠写的 Windows 根（`D:/x`）与 POSIX 根一律用 `/` 拼。
+  /// 不能对正斜杠 Windows 根套 [p.windows]——会拼出 `D:/x\rel` 这种分隔符混写，
+  /// `resolve(classify(x)) != x`，下游在 POSIX 宿主上按 `/` 切目录就切错。
   static String _join(String base, String rel) {
     if (rel.isEmpty) return base;
-    final p.Context ctx = _isWindowsShaped(base) ? p.windows : p.posix;
-    return ctx.joinAll(<String>[base, ...rel.split('/')]);
+    if (_isWindowsShaped(base) && base.contains(r'\')) {
+      return p.windows.joinAll(<String>[base, ...rel.split('/')]);
+    }
+    return base.endsWith('/') ? '$base$rel' : '$base/$rel';
   }
 
   StoredPath? _matchAnchors(List<_Anchor> anchors, _Canon canon) {
@@ -251,15 +268,13 @@ final class StoredPathMapper {
       }
       // 作用域外（不随这个根搬的顶层项）：交给更短的锚点，都不归就落外部路径。
       if (!anchor.covers(rel)) continue;
-      try {
-        final int? sourceId = anchor.sourceId;
-        return sourceId != null
-            ? SourcePath(sourceId, rel)
-            : RootedPath(anchor.root!, rel);
-      } on ArgumentError {
-        // rel 不合规（例如 POSIX 文件名里有反斜杠）：表达不了，留给外部路径。
-        return null;
-      }
+      // rel 不合规（例如 POSIX 文件名里有反斜杠）：表达不了，留给外部路径。构造前判，
+      // 构造器的违规是调用方的编程错误（ContractError），不拿它当校验。
+      if (!StoredPath.isValidRel(rel)) return null;
+      final int? sourceId = anchor.sourceId;
+      return sourceId != null
+          ? SourcePath(sourceId, rel)
+          : RootedPath(anchor.root!, rel);
     }
     return null;
   }
@@ -285,11 +300,7 @@ final class StoredPathMapper {
         final String rel = inContainer == subdir
             ? ''
             : inContainer.substring(subdir.length + 1);
-        try {
-          return RootedPath(root, rel);
-        } on ArgumentError {
-          return null;
-        }
+        return StoredPath.isValidRel(rel) ? RootedPath(root, rel) : null;
       }
     }
     return null;
@@ -313,7 +324,7 @@ final class StoredPathMapper {
 
   _Canon _canon(String path) =>
       _tryCanon(path) ??
-      (throw ArgumentError.value(path, 'path', 'not an absolute path'));
+      (throw ContractError.value(path, 'path', 'not an absolute path'));
 
   /// 规范形；不是绝对路径（相对路径、裸文件名）时 null。
   _Canon? _tryCanon(String raw) {
@@ -338,7 +349,4 @@ final class StoredPathMapper {
     }
     return _Canon(text, windows: false);
   }
-
-  static bool _isWindowsShaped(String path) =>
-      _windowsDrive.hasMatch(path) || path.startsWith(r'\\');
 }

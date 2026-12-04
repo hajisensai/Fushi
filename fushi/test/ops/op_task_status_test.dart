@@ -63,11 +63,16 @@ class _World {
 
   static Never _missing(String what) => throw CtlFailure.notFound(what);
 
+  /// 下载任务的读数走已迁到 OpSpec 的 `downloads.job.get`（kit.invoke 按声明对象找），
+  /// 替身同样按声明绑。
+  FushiOp downloadGet() => AppDownloadOps.getOne.bind(
+    handler: (OpArgs args) async =>
+        downloads[args.requiredText(DownloadOps.id)] ?? _missing('download'),
+  );
+
   Map<String, _Handler> handlers() => <String, _Handler>{
     'GET /api/admin/video/jobs/:id': (CtlCall c) async =>
         ctlVideoJobJson(videoJobs[c.params['id']!] ?? _missing('job')),
-    'GET /api/admin/downloads/:id': (CtlCall c) async =>
-        downloads[c.params['id']] ?? _missing('download'),
     'GET /api/admin/library/audiobook/tasks/:id': (CtlCall c) async =>
         (libraryTasks.byId(c.params['id']!) ?? _missing('task')).toJson(),
     'GET /api/admin/library/audiobook/jobs/:id': (CtlCall c) async =>
@@ -98,6 +103,8 @@ void main() {
       for (final CtlRoute route in buildDomainOpRoutes(context))
         if (fakes['${route.method} ${route.pattern}'] case final _Handler fake)
           CtlRoute(route.method, route.pattern, fake)
+        else if (identical(route.op?.decl, AppDownloadOps.getOne))
+          world.downloadGet().route
         else
           route,
     ];
@@ -164,7 +171,7 @@ void main() {
     }
   });
 
-  group('下载中心任务（GET /api/admin/downloads/:id）', () {
+  group('下载中心任务（downloads.job.get）', () {
     const String id = 'video.discovery.acquire';
 
     test('入队结果顶层 jobId；active → 非终态，completed → 成功', () async {

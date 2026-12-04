@@ -1,5 +1,6 @@
-import 'package:test/test.dart';
+import 'package:fushi_core/fushi_core.dart' show kSyncFutureStampToleranceMs;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:test/test.dart';
 
 /// BUG-1620：互联远端视频字幕调轴跨设备同步的纯逻辑守卫。
 ///
@@ -9,6 +10,9 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 /// - 值与戳 F5b 起存 `video_playback_settings`（同一行、同一条语句），不再是
 ///   `video_remote_delay_*` 偏好键对；表侧读写钉在 fushi_engine 的
 ///   `video_playback_settings_store_test.dart`。
+/// 跨设备时间戳纪律的「现在」：远大于用例里的小戳，用例戳都不是毒戳。
+const int _nowMs = 1700000000000;
+
 void main() {
   group('resolveDelayLww', () {
     test('严格较新时间戳者胜（双向），负值保真', () {
@@ -18,6 +22,7 @@ void main() {
           aUpdatedAtMs: 100,
           bDelayMs: 2000,
           bUpdatedAtMs: 200,
+          nowMs: _nowMs,
         ),
         (delayMs: 2000, updatedAtMs: 200),
       );
@@ -27,6 +32,7 @@ void main() {
           aUpdatedAtMs: 300,
           bDelayMs: 2000,
           bUpdatedAtMs: 200,
+          nowMs: _nowMs,
         ),
         (delayMs: -1500, updatedAtMs: 300),
       );
@@ -40,6 +46,7 @@ void main() {
           aUpdatedAtMs: 0,
           bDelayMs: 0,
           bUpdatedAtMs: 0,
+          nowMs: _nowMs,
         ),
         (delayMs: -700, updatedAtMs: 0),
       );
@@ -50,10 +57,36 @@ void main() {
           aUpdatedAtMs: 500,
           bDelayMs: 999,
           bUpdatedAtMs: 500,
+          nowMs: _nowMs,
         ),
         (delayMs: 111, updatedAtMs: 500),
       );
     });
+  });
+
+  test('毒戳（BUG-3367）：两侧都按可信戳比，host 的毒戳压不过本机真实的较新调轴', () {
+    const int poison = _nowMs + kSyncFutureStampToleranceMs + 1;
+    expect(
+      resolveDelayLww(
+        aDelayMs: 900,
+        aUpdatedAtMs: poison,
+        bDelayMs: -300,
+        bUpdatedAtMs: _nowMs - 1000,
+        nowMs: _nowMs,
+      ),
+      (delayMs: -300, updatedAtMs: _nowMs - 1000),
+    );
+    // 毒戳一侧只在平局保守取 a 时留下，戳落成 0（不把毒戳带进胜者）。
+    expect(
+      resolveDelayLww(
+        aDelayMs: 900,
+        aUpdatedAtMs: poison,
+        bDelayMs: -300,
+        bUpdatedAtMs: 0,
+        nowMs: _nowMs,
+      ),
+      (delayMs: 900, updatedAtMs: 0),
+    );
   });
 
   test('clamp 界冻结（页面滑条 / host PUT 共用）', () {
@@ -82,6 +115,7 @@ void main() {
       final VideoPlaybackSyncState merged = VideoPlaybackSyncState.merge(
         held,
         incoming,
+        nowMs: _nowMs,
       );
       expect(merged.delayMs, -1500, reason: '旧戳不覆盖');
       expect(merged.audioTrackId, '5', reason: '严格较新覆盖');
@@ -92,6 +126,7 @@ void main() {
       final VideoPlaybackSyncState tie = VideoPlaybackSyncState.merge(
         held,
         const VideoPlaybackSyncState(audioTrackId: '9', audioTrackAt: 300),
+        nowMs: _nowMs,
       );
       expect(tie.audioTrackId, '2', reason: '平局不覆盖（严格较新者才胜）');
     });

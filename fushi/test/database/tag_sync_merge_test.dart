@@ -86,8 +86,14 @@ void main() {
       final int tagId = await db.getOrCreateTagByName('听力');
       await db.addTagToBook('BookA', tagId);
       await db.removeTagFromBook('BookA', tagId);
-      // 远端更晚的 add 戳 → add-wins 恢复。
-      final int laterAdd = DateTime.now().millisecondsSinceEpoch + 1000000;
+      // 远端更晚的 add 戳 → add-wins 恢复。戳要晚于本地墓碑、又在同步戳的未来余量
+      // （kSyncFutureStampToleranceMs）之内：超出余量的是毒戳（BUG-3367），合并内核按 0
+      // 比，压不过任何墓碑——那条不变量在 test/sync/manifest_primitive_poison_stamp_test.dart。
+      final int tomb = (await db.tagTombstonesByName(
+        'BookA',
+        MediaKind.epub,
+      ))['听力']!;
+      final int laterAdd = tomb + 1000;
       await db.mergeRemoteBookTags(
         'BookA',
         remoteAddedAt: <String, int>{'听力': laterAdd},

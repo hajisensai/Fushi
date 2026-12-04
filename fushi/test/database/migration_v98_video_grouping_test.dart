@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 void main() {
   test(
     'v97 upgrade preserves sources and manual collections with series default',
@@ -14,7 +16,7 @@ void main() {
       );
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
-      final FushiDatabase original = FushiDatabase.forTestingFile(
+      final FushiDatabase original = FushiDatabase.atFile(
         path,
         isMainProcess: false,
       );
@@ -46,8 +48,7 @@ void main() {
             ),
           );
       await original.close();
-      final sqlite3.Database raw = sqlite3.sqlite3.open(path);
-      try {
+      forgeLegacyVersion(path, 97, (sqlite3.Database raw) {
         raw.execute('ALTER TABLE video_books DROP COLUMN video_grouping_mode');
         raw.execute(
           'ALTER TABLE media_sources DROP COLUMN video_grouping_mode',
@@ -55,21 +56,19 @@ void main() {
         raw.execute(
           'ALTER TABLE media_collections DROP COLUMN source_folder_path',
         );
-        raw.execute('PRAGMA user_version = 97');
-      } finally {
-        raw.dispose();
-      }
-      final FushiDatabase upgraded = FushiDatabase.forTestingFile(
+      });
+      final FushiDatabase upgraded = FushiDatabase.atFile(
         path,
         isMainProcess: false,
+        hostContext: ladderTo(98),
       );
       addTearDown(upgraded.close);
       expect(
-        (await upgraded.select(upgraded.videoBookEntries).getSingle()).title,
+        (await upgraded.select(upgraded.videoBooks).getSingle()).title,
         'Lesson',
       );
       expect(
-        (await upgraded.select(upgraded.videoBookEntries).getSingle())
+        (await upgraded.select(upgraded.videoBooks).getSingle())
             .videoGroupingMode,
         isNull,
       );
@@ -77,7 +76,7 @@ void main() {
           .update(upgraded.videoBooks)
           .write(const VideoBooksCompanion(videoGroupingMode: Value('folder')));
       expect(
-        (await upgraded.select(upgraded.videoBookEntries).getSingle())
+        (await upgraded.select(upgraded.videoBooks).getSingle())
             .videoGroupingMode,
         'folder',
       );
@@ -124,11 +123,9 @@ void main() {
       );
       expect(updated.configJson, isNull);
       expect(
-        rootRegistry.resolveNullable(
-          (await upgraded.select(upgraded.mediaCollections).getSingle())
-              .sourceFolderPath,
-        ),
-        'D:/lessons/easy',
+        (await upgraded.select(upgraded.mediaCollections).getSingle())
+            .sourceFolderPath,
+        rootRegistry.toStored('D:/lessons/easy'),
       );
     },
   );

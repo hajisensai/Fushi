@@ -1,5 +1,6 @@
-import '../audiobook/audiobook_model.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+
+import '../audiobook/audiobook_model.dart';
 
 /// 字幕解析器（SRT / ASS / VTT）共用的 isolate 派发脚手架。
 ///

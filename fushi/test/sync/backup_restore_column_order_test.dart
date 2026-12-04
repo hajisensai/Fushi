@@ -1,6 +1,8 @@
+// tests-for-changes: fushi/lib/src/sync/backup_service/**
+
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show QueryRow, Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -29,8 +31,21 @@ void main() {
     }
   });
 
-  /// 把 [db] 的 profiles 表重建成「v117 addColumn」形态：uid 在表尾。
+  /// 把 [db] 的 profiles 表重建成「v117 addColumn」形态：uid 在表尾。只改列序，
+  /// 别的照旧：按 SQLite 重建表的标准做法，`DROP TABLE` 连带删掉的显式索引（v117
+  /// 台阶建的 `idx_profiles_uid` 等）在改名后按原 DDL 重建——否则得到的是迁移台阶
+  /// 从不产出的形状，开库形状对账会把它当台阶缺陷拒开。
   Future<void> moveProfilesUidToTail(FushiDatabase db) async {
+    final List<String> indexDdl = <String>[
+      for (final QueryRow row
+          in await db
+              .customSelect(
+                "SELECT sql FROM sqlite_master WHERE type = 'index' "
+                "AND tbl_name = 'profiles' AND sql IS NOT NULL",
+              )
+              .get())
+        row.read<String>('sql'),
+    ];
     await db.customStatement('PRAGMA foreign_keys = OFF');
     await db.customStatement(
       'CREATE TABLE profiles_tail ('
@@ -46,6 +61,9 @@ void main() {
     );
     await db.customStatement('DROP TABLE profiles');
     await db.customStatement('ALTER TABLE profiles_tail RENAME TO profiles');
+    for (final String ddl in indexDdl) {
+      await db.customStatement(ddl);
+    }
     await db.customStatement('PRAGMA foreign_keys = ON');
   }
 
@@ -65,7 +83,7 @@ void main() {
     // 推荐包（备份）：旧库形态，uid 在表尾。
     final String srcDir = p.join(tmp.path, 'src');
     Directory(srcDir).createSync(recursive: true);
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir);
+    final FushiDatabase src = FushiDatabase(srcDir);
     await src.getAllProfiles();
     await moveProfilesUidToTail(src);
     final String zip = p.join(tmp.path, 'pack.zip');
@@ -87,7 +105,7 @@ void main() {
     const String localUid = '01a199bf-1234-7abc-8def-0123456789ab';
     const int createdAt = 1762044853000;
     const int updatedAt = 1762044999000;
-    final FushiDatabase local = FushiDatabase.forTestingDirectory(dstDir);
+    final FushiDatabase local = FushiDatabase(dstDir);
     await local.insertProfile(
       ProfilesCompanion.insert(
         name: 'local-profile',
@@ -125,7 +143,7 @@ void main() {
       raw.close();
     }
 
-    final FushiDatabase after = FushiDatabase.forTestingDirectory(dstDir);
+    final FushiDatabase after = FushiDatabase(dstDir);
     addTearDown(after.close);
     final List<ProfileRow> profiles = await after.getAllProfiles();
     final ProfileRow mine = profiles.singleWhere(
@@ -138,7 +156,7 @@ void main() {
   test('开库时还原已被按位置复制写坏的 profiles 行（两种错位方向）', () async {
     final String dir = p.join(tmp.path, 'broken');
     Directory(dir).createSync(recursive: true);
-    final FushiDatabase seed = FushiDatabase.forTestingDirectory(dir);
+    final FushiDatabase seed = FushiDatabase(dir);
     await seed.getAllProfiles();
     await moveProfilesUidToTail(seed);
     await seed.close();
@@ -169,7 +187,7 @@ void main() {
       raw.close();
     }
 
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(dir);
+    final FushiDatabase db = FushiDatabase(dir);
     addTearDown(db.close);
     final Map<String, ProfileRow> byName = <String, ProfileRow>{
       for (final ProfileRow r in await db.getAllProfiles()) r.name: r,

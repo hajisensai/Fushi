@@ -70,6 +70,17 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
           ]))
           .get();
 
+  /// 全部来源 id 的变更流（来源增删时发一次）。内置引擎保留登记要它派生「来源已删的
+  /// 完成种子」（BUG-2776，`watchEmbeddedTorrentResumeIds`）。
+  Stream<Set<int>> watchMediaSourceIds() =>
+      (selectOnly(
+        mediaSources,
+      )..addColumns(<Expression<Object>>[mediaSources.id])).watch().map(
+        (List<TypedResult> rows) => <int>{
+          for (final TypedResult row in rows) row.read(mediaSources.id)!,
+        },
+      );
+
   /// 按媒体种类（'video' | 'book'）过滤，仍按 sortOrder、id 升序。
   Future<List<MediaSourceRow>> getMediaSourcesByKind(String mediaKind) =>
       (select(mediaSources)
@@ -982,11 +993,15 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   ///
   /// [origin] / [organizeKey]：整理器（规则归组、AI 整理）建合集时标明来源与分组键
   /// （schema v124）；复用已有同名合集时**不**改它们（已有合集的来源归它自己）。
+  ///
+  /// [createdAt]：建行时刻（毫秒）；null = 现在。同步落地「用户建的空合集」时传清单里的
+  /// 建行时刻（BUG-5715），各端同一个值。
   Future<int> createMediaCollection(
     String name, {
     String collectionType = 'collection',
     CollectionOrigin origin = CollectionOrigin.user,
     String? organizeKey,
+    int? createdAt,
   }) => transaction(() async {
     // 先按自然键查重：已存在同 (name, collectionType) 行则复用其 id，绝不再造重复
     // 自然键行（否则同名两行让合集同步引擎每轮判不一致永不收敛，BUG 修复）。
@@ -1002,7 +1017,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
         name: name,
         collectionType: Value(collectionType),
         sortOrder: Value(nextOrder),
-        createdAt: DateTime.now().millisecondsSinceEpoch,
+        createdAt: createdAt ?? DateTime.now().millisecondsSinceEpoch,
         origin: Value(origin.dbValue),
         organizeKey: Value(organizeKey),
       ),
@@ -3265,7 +3280,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   )..orderBy([(t) => OrderingTerm.desc(t.importedAt)])).get();
 
   /// 监听有声书（SrtBooks）uid 集合，供书架有声书列表在任意导入路径落库后自动
-  /// 刷新（同 [watchVideoBookUids]，把书籍从「每个导入点各自记得 invalidate」的
+  /// 刷新（把书籍从「每个导入点各自记得 invalidate」的
   /// 脆弱模式解放出来，BUG-793）。消费方按集合 `.distinct` 去重，纯列更新不触发。
   Stream<List<String>> watchSrtBookUids() =>
       select(srtBooks).map((SrtBookRow row) => row.uid).watch();
@@ -3366,6 +3381,28 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   Future<List<ReaderPositionRow>> getAllReaderPositions() =>
       select(readerPositions).get();
 
+  /// [bookUids] 这些书的阅读位置，按 bookUid 建表（无行的书不在结果里）。按 500 个
+  /// 一批查（SQLite 绑定变量上限）。
+  Future<Map<String, ReaderPositionRow>> getReaderPositionsFor(
+    Iterable<String> bookUids,
+  ) async {
+    final List<String> uids = bookUids.toSet().toList();
+    final Map<String, ReaderPositionRow> out = <String, ReaderPositionRow>{};
+    const int chunkSize = 500;
+    for (int i = 0; i < uids.length; i += chunkSize) {
+      final List<String> chunk = uids.sublist(
+        i,
+        i + chunkSize > uids.length ? uids.length : i + chunkSize,
+      );
+      for (final ReaderPositionRow row in await (select(
+        readerPositions,
+      )..where((t) => t.bookUid.isIn(chunk))).get()) {
+        out[row.bookUid] = row;
+      }
+    }
+    return out;
+  }
+
   /// 书级进度任一写入的数据层信号（不带内容，消费方自己重读）：`reader_positions` 与
   /// `manga_chapter_states` 两张表——漫画的书级进度是章状态的投影（设计 §3.9）。
   ///
@@ -3380,9 +3417,13 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   ).map((_) {});
 
   /// 写一行 `reader_positions`。**只收非漫画书**（设计 §3.9）：漫画的进度唯一真相源是
-  /// `manga_chapter_states`（`BookProgressShape`），书级读写走
-  /// [_FushiDbContentMisc.putBookPosition] / `MangaProgressStore`；漫画书的 uid 写到这里
-  /// 是调用方走错了口，抛 [ArgumentError]，不静默留一份第二真相。
+  /// `manga_chapter_states`（`BookProgressShape`）；漫画书的 uid 写到这里是调用方走错了口，
+  /// 抛 [ArgumentError]，不静默留一份第二真相。
+  ///
+  /// 整行 upsert。它是书级落库原语 [_FushiDbContentMisc.putBookPosition] 文字书分支的
+  /// 后端；产品代码里只有书级进度仓 `ReaderProgressStore`（`fushi_audio`）经那个原语落库
+  /// （BUG-5655）：裁决（比较后写入、来源时刻、会话基线）都在那里，别处直接调就绕开了
+  /// 裁决——analyzer 规则 `fushi_reader_position_single_writer` 守着两个入口。
   Future<void> upsertReaderPosition(ReaderPositionsCompanion pos) async {
     await _requireNonMangaPositionOwner(pos.bookUid.value);
     await into(readerPositions).insert(
@@ -3409,29 +3450,4 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       );
     }
   }
-
-  /// 「比较后写入」（BUG-3537）：仅当 `bookUid` 的本地行时间戳仍等于
-  /// [expectedUpdatedAt] 时才 upsert [pos]，返回是否写入。无行按 0 比较（与
-  /// 同步层把「无记录」读成 0 时间戳的口径一致）。
-  ///
-  /// 出站同步（云导入 / 互联 client 落地）在「读本地 → 等网络 → 写本地」之间会被
-  /// 别的写者插队：本机作为互联 host 时对端的进度 PUT（只持同步状态窄锁，不再排在
-  /// 整轮同步锁后）、本机阅读器自己存进度。决策时读到的时间戳若已被改写，说明
-  /// 本地有了更新的事实，旧决策作废——放弃这次落地，交给下一轮重新判定，绝不能
-  /// 用决策时的旧值盖掉。重读与写入在同一个事务里：drift 在事务进行中把事务外
-  /// 的语句排到其后，中间不会再有写者插进来。
-  Future<bool> upsertReaderPositionIfUnchanged(
-    ReaderPositionsCompanion pos, {
-    required int expectedUpdatedAt,
-  }) => transaction(() async {
-    final ReaderPositionRow? current = await getReaderPosition(
-      pos.bookUid.value,
-    );
-    if ((current?.updatedAt ?? 0) != expectedUpdatedAt) return false;
-    await upsertReaderPosition(pos);
-    return true;
-  });
-
-  Future<int> deleteReaderPosition(String bookUid) =>
-      (delete(readerPositions)..where((t) => t.bookUid.equals(bookUid))).go();
 }

@@ -91,79 +91,78 @@ class _DownloadRelocateDialogState extends State<_DownloadRelocateDialog> {
       // M3E：图标徽标（形状库饼干底），Apple 下退成单色图标。
       icon: const FushiIcon(FushiIcons.moveFile),
       title: Text(t.download_task_relocate),
+      // 装不下就滚由 FushiAlertDialog 自带的内容区滚动负责，这里只定宽。
       content: SizedBox(
         width: 520,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              // 为什么必须在 app 里改名，而不是去资源管理器 —— 说清楚，否则用户
-              // 改完再来问「怎么做种断了」。
-              Text(
-                t.download_task_relocate_hint,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.outline,
-                ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            // 为什么必须在 app 里改名，而不是去资源管理器 —— 说清楚，否则用户
+            // 改完再来问「怎么做种断了」。
+            Text(
+              t.download_task_relocate_hint,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.outline,
               ),
-              const SizedBox(height: 16),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              t.download_task_relocate_move_title,
+              style: theme.textTheme.titleSmall,
+            ),
+            const SizedBox(height: 6),
+            Text(widget.savePath, style: theme.textTheme.bodySmall),
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FushiFilledButton.tonalIcon(
+                key: const ValueKey<String>('download-relocate-pick-folder'),
+                onPressed: _pickDestination,
+                icon: const FushiIcon(FushiIcons.folderOpen, size: 18),
+                label: Text(t.download_task_relocate_pick_folder),
+              ),
+            ),
+            if (widget.files.isNotEmpty) ...<Widget>[
+              const FushiDividerControl(height: 28),
               Text(
-                t.download_task_relocate_move_title,
+                t.download_task_relocate_rename_title,
                 style: theme.textTheme.titleSmall,
               ),
               const SizedBox(height: 6),
-              Text(widget.savePath, style: theme.textTheme.bodySmall),
-              const SizedBox(height: 6),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: FushiFilledButton.tonalIcon(
-                  key: const ValueKey<String>('download-relocate-pick-folder'),
-                  onPressed: _pickDestination,
-                  icon: const FushiIcon(FushiIcons.folderOpen, size: 18),
-                  label: Text(t.download_task_relocate_pick_folder),
-                ),
-              ),
-              if (widget.files.isNotEmpty) ...<Widget>[
-                const FushiDividerControl(height: 28),
-                Text(
-                  t.download_task_relocate_rename_title,
-                  style: theme.textTheme.titleSmall,
-                ),
-                const SizedBox(height: 6),
-                for (final TorrentFileEntry file in widget.files)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: FushiTextFieldControl(
-                            key: ValueKey<String>(
-                              'download-relocate-name-${file.index}',
-                            ),
-                            controller: _controllers[file.index],
-                            decoration: const InputDecoration(
-                              isDense: true,
-                              border: FushiOutlinedFieldBorder(),
-                            ),
-                            onSubmitted: (_) => _submitRename(file),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        FushiIconButton(
+              for (final TorrentFileEntry file in widget.files)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: FushiTextFieldControl(
                           key: ValueKey<String>(
-                            'download-relocate-rename-${file.index}',
+                            'download-relocate-name-${file.index}',
                           ),
-                          tooltip: t.download_task_relocate_rename_title,
-                          icon: FushiIcons.rename,
-                          size: 20,
-                          onTap: () => _submitRename(file),
+                          controller: _controllers[file.index],
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            border: FushiOutlinedFieldBorder(),
+                          ),
+                          onSubmitted: (_) => _submitRename(file),
                         ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: 8),
+                      FushiIconButton(
+                        key: ValueKey<String>(
+                          'download-relocate-rename-${file.index}',
+                        ),
+                        tooltip: t.download_task_relocate_rename_title,
+                        icon: FushiIcons.rename,
+                        size: 20,
+                        onTap: () => _submitRename(file),
+                      ),
+                    ],
                   ),
-              ],
+                ),
             ],
-          ),
+          ],
         ),
       ),
       actions: <Widget>[

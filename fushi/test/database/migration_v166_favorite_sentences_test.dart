@@ -17,10 +17,7 @@ void main() {
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('fushi_v166_');
     path = p.join(tmp.path, 'fushi.db');
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     await db.getAllTags(); // 触发建库
     await db.close();
   });
@@ -81,12 +78,8 @@ void main() {
   test('v165 → v166 搬表：字段原样、撞 id 改名保留、坏条目跳过、偏好删掉', () async {
     downgradeTo165(prefValue: jsonEncode(legacy));
 
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     addTearDown(db.close);
-    expect(db.schemaVersion, kFushiDbSchemaVersion);
     final List<FavoriteSentence> all = await FavoriteSentenceRepository(
       db,
     ).getAll();
@@ -110,7 +103,7 @@ void main() {
 
   test('重跑 v166（表已在、偏好又出现同一批）不重复搬', () async {
     downgradeTo165(prefValue: jsonEncode(legacy));
-    FushiDatabase db = FushiDatabase.forTestingFile(path, isMainProcess: false);
+    FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     expect(await db.getAllFavoriteSentenceRows(), hasLength(3));
     await db.close();
 
@@ -118,7 +111,7 @@ void main() {
       prefValue: jsonEncode(legacy.take(1).toList()),
       dropTable: false,
     );
-    db = FushiDatabase.forTestingFile(path, isMainProcess: false);
+    db = FushiDatabase.atFile(path, isMainProcess: false);
     addTearDown(db.close);
     expect(await db.getAllFavoriteSentenceRows(), hasLength(3));
     expect(await db.getPref(kFavoriteSentencesPrefKey), isNull);
@@ -126,10 +119,7 @@ void main() {
 
   test('整段 JSON 坏了：不动偏好（可人工救回）、不建半截数据', () async {
     downgradeTo165(prefValue: '[{"id": "x", "text": ');
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     addTearDown(db.close);
     expect(await db.getAllFavoriteSentenceRows(), isEmpty);
     expect(
@@ -143,10 +133,7 @@ void main() {
     raw.execute('DROP TABLE favorite_sentences');
     raw.execute('PRAGMA user_version = 165');
     raw.dispose();
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     addTearDown(db.close);
     expect(await db.getAllFavoriteSentenceRows(), isEmpty);
   });

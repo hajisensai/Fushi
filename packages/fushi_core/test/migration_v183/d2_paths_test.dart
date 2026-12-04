@@ -656,16 +656,12 @@ void main() {
       }(raw);
       raw.close();
       final DatabaseHostContext base = _hostFor(FixtureDevice.android);
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      final FushiDatabase db = FushiDatabase(
         dir.path,
         hostContext: DatabaseHostContext.forTests(
           resolveRoots: base.resolveRoots,
           prefRegistry: _pathPrefRegistry,
-          legacyHints: const LegacyRootHints(
-            ledgerPrefKeys: <String, StorageRootId>{
-              'sandbox_last_documents_root': StorageRootId.documents,
-            },
-          ),
+          legacyHints: const LegacyRootHints(readsSandboxLedger: true),
         ),
       );
       try {
@@ -851,7 +847,7 @@ Future<void> _openWith(
   FixtureDevice device, {
   MigrationFaultInjector? faults,
 }) async {
-  final FushiDatabase db = FushiDatabase.forTestingDirectory(
+  final FushiDatabase db = FushiDatabase(
     dir.path,
     hostContext: _hostFor(device, faults: faults),
   );

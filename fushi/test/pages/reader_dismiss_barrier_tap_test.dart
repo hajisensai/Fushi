@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
@@ -35,14 +37,12 @@ class _BarrierTapAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    return DictionarySearchResult(searchTerm: searchTerm);
+    return DictionarySearchResult(searchTerm: query.rawTerm);
   }
 
   @override
@@ -89,6 +89,14 @@ class _RecordingHostPage extends BaseSourcePage {
 }
 
 class _RecordingHostPageState extends BaseSourcePageState<_RecordingHostPage> {
+  // 测试宿主不属于任何功能模块：停靠与制卡后行为都听查词那一行。
+  @override
+  ModuleId? get lookupHostModule => null;
+
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   final List<Offset> barrierTaps = <Offset>[];
 
   @override
@@ -125,6 +133,14 @@ class _DefaultHostPage extends BaseSourcePage {
 }
 
 class _DefaultHostPageState extends BaseSourcePageState<_DefaultHostPage> {
+  // 测试宿主不属于任何功能模块：停靠与制卡后行为都听查词那一行。
+  @override
+  ModuleId? get lookupHostModule => null;
+
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   Future<void> topSearch(String term) {
     prunePopupStack(0);
     return searchDictionaryResult(
@@ -363,18 +379,18 @@ void main() {
     });
 
     test('reader onTapEmpty clears the stack when a popup is visible', () {
-      // 正文 WebView 与歌词覆盖层 WebView 各注册一个 onTapEmpty：两个都必须在有
-      // 可见弹窗时关栈。歌词那个经 lyricsTapEmptyConsumed() 收口。
+      // 正文 WebView 与歌词覆盖层 WebView 各落地一个 onTapEmpty（各自 router 的 switch）：
+      // 两个都必须在有可见弹窗时关栈。歌词那个经 _lyricsTapEmptyConsumed() 收口。
       final List<int> handlers = <int>[];
       for (
-        int i = corpus.indexOf("handlerName: 'onTapEmpty'");
+        int i = corpus.indexOf('case ReaderTapEmpty()');
         i >= 0;
-        i = corpus.indexOf("handlerName: 'onTapEmpty'", i + 1)
+        i = corpus.indexOf('case ReaderTapEmpty()', i + 1)
       ) {
         handlers.add(i);
       }
       expect(handlers, isNotEmpty);
-      final int helperIdx = corpus.indexOf('bool lyricsTapEmptyConsumed() {');
+      final int helperIdx = corpus.indexOf('bool _lyricsTapEmptyConsumed() {');
       final String helper = helperIdx < 0
           ? ''
           : corpus.substring(helperIdx, helperIdx + 400);

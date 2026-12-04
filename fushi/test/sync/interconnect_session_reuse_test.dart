@@ -496,9 +496,10 @@ void main() {
       await expectUnreachable();
       expect(backend.resolveBackoffRemaining, isNotNull);
 
-      // 别的 host 的应答不算。
+      // 别的 host 的应答不算（另一台 host 有它自己签发的凭据；同一份凭据的老地址是
+      // 同一台 host，[HostIdentity.of]）。
       reportInterconnectCandidateReached(
-        const FushiClientUrl(url: 'http://10.9.9.9:8384'),
+        const FushiClientUrl(url: 'http://10.9.9.9:8384', token: 'other-tok'),
       );
       expect(backend.resolveBackoffRemaining, isNotNull);
 

@@ -28,7 +28,7 @@ void main() {
   /// 建一个真实的 v93 形状库：当前 schema 建满，摘掉两张表的 identity_json，
   /// 版本写回 93。
   Future<void> seedV93() async {
-    final FushiDatabase fresh = FushiDatabase.forTestingFile(
+    final FushiDatabase fresh = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
     );
@@ -87,7 +87,7 @@ void main() {
   test('v93 -> v94：两表补列、默认 NULL、存量行无损', () async {
     await seedV93();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
     );
@@ -135,12 +135,12 @@ void main() {
   test('重复打开幂等：第二次开库不因列已存在而报错', () async {
     await seedV93();
 
-    final FushiDatabase first = FushiDatabase.forTestingFile(
+    final FushiDatabase first = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
     );
     await first.close();
-    final FushiDatabase second = FushiDatabase.forTestingFile(
+    final FushiDatabase second = FushiDatabase.atFile(
       dbPath,
       isMainProcess: false,
     );

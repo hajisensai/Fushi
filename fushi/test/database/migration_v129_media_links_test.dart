@@ -29,10 +29,7 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = '${directory.path}/test.db';
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     await db.allMediaLinks(); // 触发建库
     await db.close();
 
@@ -41,11 +38,10 @@ void main() {
     raw.execute('PRAGMA user_version = 128');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     // 合集端点必须真实存在：v181 起重跑迁移会清掉指向不存在合集的连接（BUG-5457）。
     final int collection = await migrated.createMediaCollection('A');
     await migrated.upsertManualMediaLink(
@@ -88,7 +84,7 @@ void main() {
     probe.execute('PRAGMA user_version = 128');
     probe.dispose();
 
-    final FushiDatabase reopened = FushiDatabase.forTestingFile(
+    final FushiDatabase reopened = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );

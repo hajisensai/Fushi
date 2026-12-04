@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:drift/native.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -266,7 +267,7 @@ void main() {
 
     test('翻页 / 滚动 / VN 三种模式的 html,body 底色都是上报给顶栏的那个色', () async {
       final ReaderSettings s = await settings();
-      for (final String mode in <String>['paginated', 'continuous', 'vn']) {
+      for (final ReaderViewMode mode in ReaderViewMode.values) {
         await s.setViewMode(mode);
         final String css = ReaderContentStyles.css(
           settings: s,
@@ -286,7 +287,7 @@ void main() {
     test('墨水屏：Dart 侧纸色与 CSS 墨水屏分支同值（不随预设纸色）', () async {
       final ReaderSettings s = await settings();
       for (final bool dark in <bool>[false, true]) {
-        for (final String mode in <String>['paginated', 'continuous', 'vn']) {
+        for (final ReaderViewMode mode in ReaderViewMode.values) {
           await s.setViewMode(mode);
           final String css = ReaderContentStyles.css(
             settings: s,
@@ -297,7 +298,11 @@ void main() {
           final Color dartBg = einkReaderThemeColors(_anyThemed, dark: dark).bg;
           final String cssBg = dark ? '#000' : '#fff';
           expect(css, contains('background: $cssBg !important'));
-          expect(hex(dartBg), dark ? '#000000' : '#ffffff', reason: mode);
+          expect(
+            hex(dartBg),
+            dark ? '#000000' : '#ffffff',
+            reason: mode.storedName,
+          );
         }
       }
     });

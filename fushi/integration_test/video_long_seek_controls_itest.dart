@@ -75,7 +75,7 @@ void main() {
     }
     final VideoBookRepository repo = VideoBookRepository(appModel.database);
     expect(File(_kVideoFixture).existsSync(), isTrue);
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value(_kVideoBookUid),
         title: const Value('long seek itest'),

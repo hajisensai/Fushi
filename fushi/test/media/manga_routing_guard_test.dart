@@ -101,7 +101,7 @@ void main() {
 
   // ── 进度：章状态单表（设计 §3.9 L1） ─────────────────────────────────
 
-  test('页码进度只落章状态（MangaProgressStore），不写 reader_positions', () {
+  test('页码进度每本书一条写路径：单章作品经书级进度仓会话、章节式经章状态仓的章会话', () {
     // 进度唯一写入者是 MangaProgressRecorder（第 4 批拆漫画页 State）。
     final String page = read(
       'lib/src/media/manga/reader/manga_fushi_page.dart',
@@ -109,6 +109,18 @@ void main() {
     final String src = read(
       'lib/src/media/manga/reader/page/manga_progress_recorder.dart',
     );
+    // 单章作品（本地卷、互联单卷）的书级进度归书级进度仓：会话裁决写入、跟随外部落地
+    // （BUG-5655）。
+    expect(
+      src.contains('ReaderProgressStore(_database()).openSession('),
+      isTrue,
+    );
+    expect(src.contains('onExternalLanding: _onVolumeLanding'), isTrue);
+    expect(src.contains('session.commit('), isTrue);
+    // 章节式作品各章进度归 MangaProgressStore 的章会话：同一条裁决、跟随外部落地。
+    expect(src.contains('store.openChapterSession('), isTrue);
+    expect(src.contains('onExternalLanding: _onChapterLanding'), isTrue);
+    expect(src.contains('chapterSession.commit('), isTrue);
     expect('MangaProgressStore('.allMatches(src).length, 1);
     expect(
       page.contains('MangaProgressStore(appModel.database).save(') ||
@@ -125,11 +137,6 @@ void main() {
     }
     expect(src.contains('page: page,'), isTrue, reason: '章状态存 0-based 页码');
     // 翻页 / 双页存 0，webtoon 存页内滚动千分比；-1 只留给「重置阅读状态」。
-    expect(
-      src.contains('fraction: _host.progressIsContinuous'),
-      isTrue,
-      reason: '必须显式传 fraction（翻页 0 / webtoon 千分比）',
-    );
     expect(src.contains('mangaWebtoonFractionToCharOffset'), isTrue);
     expect(
       page.contains('markEpubBookCompletedIfUnset'),

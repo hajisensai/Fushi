@@ -22,8 +22,6 @@ import 'package:fushi_engine/media/video/download/video_download_organization.da
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
-import 'package:fushi_engine/sync/subscriptions/host_subscription_routes.dart'
-    show HostSubscriptionRejected;
 
 class PipelineSubscriptionHost implements HostSubscriptionHost {
   PipelineSubscriptionHost({
@@ -34,7 +32,8 @@ class PipelineSubscriptionHost implements HostSubscriptionHost {
     required this.backendName,
     this.service,
     this.releaseSeedsOutsideTarget,
-  });
+    FutureOr<bool> Function(int sourceId)? isTargetSource,
+  }) : _isTargetSource = isTargetSource;
 
   final FushiDatabase db;
   final VideoResourceRegistry registry;
@@ -57,7 +56,87 @@ class PipelineSubscriptionHost implements HostSubscriptionHost {
   /// `releaseSubscriptionSeedsOutsideTarget`，BUG-2776）；null = 没有管线，跳过。
   final Future<int> Function(String subscriptionId)? releaseSeedsOutsideTarget;
 
+  /// 编辑时 `source` 的判据；null = 只认 host 当下的落地源（[targetSourceId]）。
+  final FutureOr<bool> Function(int sourceId)? _isTargetSource;
+
   bool get _supported => service != null;
+
+  /// 当前 registry 里实际注册的用户 BT 站 id（启用且对至少一个视频域生效的站点）。
+  List<String> get activeBtSiteIds => <String>[
+    for (final VideoResourceProvider provider in registry.providers)
+      if (isBtSiteProviderId(provider.id) && provider.id.contains(':'))
+        provider.id.substring(provider.id.indexOf(':') + 1),
+  ];
+
+  /// 下拉值里 BT 站的前缀（下拉不带接口格式，值是 `bt-site:<siteId>`）。
+  static const String btSiteOptionPrefix = 'bt-site:';
+
+  /// 来源下拉与显示名全部取自 [registry]——实际注册着、订阅检查真会用到的那一份：
+  /// 用户 BT 站的名字由站点 provider 自报（[LabeledVideoResourceProvider]），Torznab
+  /// 索引器的名字在它的 [TorznabClient.indexers] 上。不另读偏好，下拉里就不会出现
+  /// 注册表里没有、订阅了也查不到的站。
+  @override
+  SubscriptionProviderCatalog providerCatalog() {
+    final Map<String, LabeledVideoResourceProvider> sites =
+        <String, LabeledVideoResourceProvider>{
+          for (final VideoResourceProvider p in registry.providers)
+            if (p is LabeledVideoResourceProvider &&
+                isBtSiteProviderId(p.id) &&
+                p.id.contains(':'))
+              p.id.substring(p.id.indexOf(':') + 1): p,
+        };
+    final Map<String, String> torznabNames = <String, String>{
+      for (final VideoResourceProvider p in registry.providers)
+        if (p is TorznabClient)
+          for (final TorznabIndexerConfig c in p.indexers) c.id: c.name,
+    };
+    String torznabLabel(String id) => 'Torznab · ${torznabNames[id] ?? id}';
+    return SubscriptionProviderCatalog(
+      options: <Map<String, String>>[
+        for (final MapEntry<String, LabeledVideoResourceProvider> e
+            in sites.entries)
+          <String, String>{
+            'value': '$btSiteOptionPrefix${e.key}',
+            'label': e.value.displayName,
+          },
+        for (final String id in availableProviderIds)
+          if (id.startsWith('torznab:'))
+            <String, String>{
+              'value': id,
+              'label': torznabLabel(id.substring('torznab:'.length)),
+            },
+      ],
+      labelOf: (String persisted) {
+        if (isBtSiteProviderId(persisted)) {
+          // 旧内置源 id 与已删站点按同一规则解析到当前站点（与订阅调度同一处判据）。
+          final VideoResourceProvider? resolved = registry.resolveProvider(
+            persisted,
+          );
+          return resolved is LabeledVideoResourceProvider
+              ? resolved.displayName
+              : null;
+        }
+        if (persisted.startsWith('torznab:')) {
+          return torznabLabel(persisted.substring('torznab:'.length));
+        }
+        return persisted;
+      },
+      resolve: (String value) {
+        if (!value.startsWith(btSiteOptionPrefix)) return value;
+        final String siteId = value.substring(btSiteOptionPrefix.length);
+        final LabeledVideoResourceProvider? site = sites[siteId];
+        if (site == null) throw const FormatException('unknown BT site');
+        return site.id;
+      },
+    );
+  }
+
+  @override
+  Future<bool> acceptsTargetSource(int sourceId) async {
+    final FutureOr<bool> Function(int sourceId)? check = _isTargetSource;
+    if (check != null) return check(sourceId);
+    return sourceId == await targetSourceId();
+  }
 
   /// 已注册的 provider id。用户 BT 站报**格式名**（`nyaa` / `apibay` / `knaben`）：
   /// 客户端搜到的资源记的是它自己那台设备上的站点 id（`nyaa:<客户端 siteId>`），
@@ -247,7 +326,8 @@ class PipelineSubscriptionHost implements HostSubscriptionHost {
     await svc.checkNow();
   }
 
-  /// 一条订阅的逐集历史（季 / 集 / 发现时刻序）。本机管理面用，不在互联 wire 上。
+  /// 一条订阅的逐集历史（季 / 集 / 发现时刻序）。
+  @override
   Future<List<VideoDownloadSubscriptionItemRow>> items(
     String subscriptionId,
   ) async {
@@ -260,8 +340,9 @@ class PipelineSubscriptionHost implements HostSubscriptionHost {
   /// 改了目标来源时，已派出、还没进整理的任务一起改过去（BUG-2755），旧来源里
   /// 已完成集的种子一并摘掉（BUG-2776）。
   ///
-  /// 只给本机主人用（订阅页「编辑」与桌面控制通道）：互联 wire 上目标来源由 host
-  /// 自己决定，见库注释，所以它不在 [HostSubscriptionHost] 接口上。
+  /// 只给 host 主人用（订阅页「编辑」、控制通道、服务端 admin）：互联面上目标来源由
+  /// host 自己决定（见库注释），那一面不挂编辑。
+  @override
   Future<VideoDownloadSubscriptionRow> update(
     String subscriptionId,
     VideoDownloadSubscriptionRuleEdit edit,
@@ -316,56 +397,3 @@ class PipelineSubscriptionHost implements HostSubscriptionHost {
     }
   }
 }
-
-/// 编辑订阅的白名单列（[PipelineSubscriptionHost.update]）。每列 `absent` = 不动；
-/// 构造时校验取值，非法直接抛 [FormatException]。
-class VideoDownloadSubscriptionRuleEdit {
-  VideoDownloadSubscriptionRuleEdit({
-    this.searchQuery = const Value<String>.absent(),
-    this.startAfterEpisode = const Value<int?>.absent(),
-    this.subtitlePolicy = const Value<String>.absent(),
-    this.targetSourceId = const Value<int?>.absent(),
-    this.filterJson = const Value<String>.absent(),
-  }) {
-    if (searchQuery.present && searchQuery.value.trim().isEmpty) {
-      throw const FormatException('searchQuery must not be empty');
-    }
-    final int? start = startAfterEpisode.present
-        ? startAfterEpisode.value
-        : null;
-    if (start != null && start < 0) {
-      throw const FormatException('startAfterEpisode must be >= 0');
-    }
-    if (subtitlePolicy.present &&
-        !kVideoDownloadSubscriptionSubtitlePolicies.contains(
-          subtitlePolicy.value,
-        )) {
-      throw const FormatException(
-        'subtitlePolicy must be none / bestEffort / required',
-      );
-    }
-    if (filterJson.present && jsonDecode(filterJson.value) is! Map) {
-      throw const FormatException('filterJson must be a JSON object');
-    }
-  }
-
-  final Value<String> searchQuery;
-  final Value<int?> startAfterEpisode;
-  final Value<String> subtitlePolicy;
-  final Value<int?> targetSourceId;
-  final Value<String> filterJson;
-
-  bool get isEmpty =>
-      !searchQuery.present &&
-      !startAfterEpisode.present &&
-      !subtitlePolicy.present &&
-      !targetSourceId.present &&
-      !filterJson.present;
-}
-
-/// 订阅字幕策略的合法取值（与表列 / 创建请求同一组）。
-const Set<String> kVideoDownloadSubscriptionSubtitlePolicies = <String>{
-  'none',
-  'bestEffort',
-  'required',
-};

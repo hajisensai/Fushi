@@ -205,7 +205,7 @@ const String kWorkGraphIsolateDebugName = 'fushi-work-graph';
 /// 交回（不逐对象拷贝）；从前整段在 UI isolate 上，首次打开媒体页时掉帧。
 Future<WorkGraphSnapshot> loadWorkGraphSnapshotOffUi(FushiDatabase db) async {
   if (debugWorkGraphInline) return loadWorkGraphSnapshot(db);
-  final FushiDatabaseLink connection = await db.backgroundConnection();
+  final FushiSharedConnection connection = await db.backgroundConnection();
   return runIsolateWithRoots<WorkGraphSnapshot>(
     () => _loadWorkGraphSnapshotOnConnection(connection),
     debugName: kWorkGraphIsolateDebugName,
@@ -213,9 +213,9 @@ Future<WorkGraphSnapshot> loadWorkGraphSnapshotOffUi(FushiDatabase db) async {
 }
 
 Future<WorkGraphSnapshot> _loadWorkGraphSnapshotOnConnection(
-  FushiDatabaseLink connection,
+  FushiSharedConnection connection,
 ) async {
-  final FushiDatabase db = await connection.connect();
+  final FushiDatabase db = await connection.open();
   try {
     return await loadWorkGraphSnapshot(db);
   } finally {

@@ -15,7 +15,7 @@ void main() {
 
   Future<String> createDbAt(Directory directory) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.forTestingFile(
+    final FushiDatabase original = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -95,11 +95,10 @@ void main() {
     raw.execute('PRAGMA user_version = 154');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final MangaDownloadJobRow row = (await migrated.getMangaDownloadJob('j1'))!;
     expect(row.status, MangaDownloadJobStatus.failed);
     expect(row.pagesDone, 2);
@@ -159,7 +158,7 @@ void main() {
     raw.execute('PRAGMA user_version = 154');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );

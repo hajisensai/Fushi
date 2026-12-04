@@ -27,8 +27,9 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 
-import 'package:fushi_engine/media/video/video_library_naming.dart';
 import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
     show videoFileSpecsByLocalPath;
 
@@ -352,7 +353,7 @@ Future<VideoPlacementAudit> auditVideoPlacement(
               bookUid: uid,
               title: books[uid]!.title,
               videoPath: rootRegistry.localPathOrEmpty(books[uid]!.videoPath),
-              slot: videoLibraryEpisodeToken(0, w.specials[uid]!.episodeNumber),
+              slot: videoEpisodeToken(0, w.specials[uid]!.episodeNumber),
               minutes: minutesOf(uid),
               episodeTitle: w.specials[uid]!.title,
               episodeMinutes: w.specials[uid]!.runtimeMinutes,
@@ -393,7 +394,7 @@ Future<VideoPlacementAudit> auditVideoPlacement(
           workTitle: w.work.title,
           bookUid: uid,
           fileTitle: books[uid]!.title,
-          slot: videoLibraryEpisodeToken(0, w.specials[uid]!.episodeNumber),
+          slot: videoEpisodeToken(0, w.specials[uid]!.episodeNumber),
           durationMinutes: minutesOf(uid)!,
           baselineMinutes: baseline,
         ),

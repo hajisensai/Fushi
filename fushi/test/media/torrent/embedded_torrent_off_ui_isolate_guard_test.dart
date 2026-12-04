@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
 // BUG-3577 守卫：生产代码只能经工作 isolate 的客户端使用内置 libtorrent。
 //
 // libtorrent 的 session 查询（`get_torrents` / `status` / 逐种子 `find_torrent`）
@@ -23,6 +25,9 @@ const Set<String> _allowedHostStatics = <String>{
   'probeAvailable',
   'probeCapabilities',
   'lastProbeFailure',
+  // 编译期常量（维护时钟周期的单一来源），读它不碰 DLL / session；服务端的下载宿主拿它
+  // 当默认值，交给工作 isolate 打拍。
+  'maintenanceInterval',
 };
 
 final RegExp _forbiddenTypes = RegExp(

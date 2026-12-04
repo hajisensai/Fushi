@@ -13,16 +13,18 @@ import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoNumberToken;
 
 /// 逻辑集的稳定键，`S01E05` 形态（季 / 集各至少两位补零）。
 ///
 /// 订阅条目的 `logicalItemKey`、下载任务文件的集号判重都用这一个形态。
 ///
-/// 这是**冻结的持久键**，刻意不取 `video_library_naming.dart` 的磁盘命名规则：
-/// 改磁盘命名不能让已落库的键失配。
+/// **格式冻结**：这是持久键（已落库的订阅条目 / 任务文件靠它判重），与磁盘命名
+/// 规则（video_library_naming.dart 的 `videoEpisodeToken`）各自独立，命名规则改了
+/// 它也不跟着变；只共用补零 helper [videoNumberToken]。
 String videoEpisodeKey(int season, int episode) =>
-    'S${season.toString().padLeft(2, '0')}'
-    'E${episode.toString().padLeft(2, '0')}';
+    'S${videoNumberToken(season)}E${videoNumberToken(episode)}';
 
 final RegExp _episodeKeyEpisodePattern = RegExp(r'E(\d+)$');
 
@@ -60,7 +62,7 @@ class VideoLibraryPresence {
 
   /// 第 [season] 季里最大的集号；这一季一集都没有则为 null。
   int? highestEpisodeOf(int season) {
-    final String prefix = 'S${season.toString().padLeft(2, '0')}E';
+    final String prefix = 'S${videoNumberToken(season)}E';
     return _highest(
       managedEpisodeKeys.where((String k) => k.startsWith(prefix)),
     );

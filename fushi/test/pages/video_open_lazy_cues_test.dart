@@ -30,6 +30,7 @@ import 'package:path/path.dart' as p;
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import '../helpers/pump_real_until.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel(PlatformServices platformServices, this._db)
@@ -119,12 +120,13 @@ void main() {
   );
 
   Future<void> drive(WidgetTester tester, bool Function() done) async {
-    for (int round = 0; round < 30 && !done(); round++) {
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      done,
+      what: 'done()',
+      realStep: const Duration(milliseconds: 50),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     await tester.pump(const Duration(milliseconds: 20));
   }
 
@@ -180,7 +182,7 @@ void main() {
   testWidgets('字幕显式关闭：不读 DB 缓存 cue', (WidgetTester tester) async {
     final _CountingRepository repo = await openWith(
       tester,
-      subtitleSource: SubtitleSource.offSentinel,
+      subtitleSource: const SubtitleTrackOff().persisted,
     );
     expect(repo.loadCuesCalls, 0);
     await tester.pumpWidget(const SizedBox.shrink());

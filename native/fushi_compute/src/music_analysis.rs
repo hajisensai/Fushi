@@ -62,10 +62,6 @@ pub const SUBMIT_DELETE_INPUT: u32 = 2;
 /// 提交标志：只跑 DSP（不用模型）。
 pub const SUBMIT_DSP_ONLY: u32 = 4;
 
-/// 原生返回码（本域）：ORT 接不上（模型被禁用，只剩 DSP）。
-pub const STATUS_RUNTIME_UNAVAILABLE: i32 = -20;
-/// 引擎没启动。
-pub const STATUS_NOT_STARTED: i32 = -21;
 /// 取消：令牌不在队列里也不在跑。
 pub const STATUS_UNKNOWN_TOKEN: i32 = 1;
 
@@ -304,7 +300,7 @@ pub extern "C" fn ffc_mana_start(post: Option<PostCObjectFn>, port: i64) -> i32 
 }
 
 /// 配置模型（之后出队的任务生效）。两个模型都为空时不碰 ORT；否则先接上 ORT（`ort_path` 为空 = 从本进程
-/// 符号找，Apple 静态链接），接不上返回 [STATUS_RUNTIME_UNAVAILABLE] 并清空模型（只剩 DSP）。
+/// 符号找，Apple 静态链接），接不上返回 [status::MANA_RUNTIME_UNAVAILABLE] 并清空模型（只剩 DSP）。
 ///
 /// `backend` 与超分同一套代码（`ffc_upscale_backend_available`：0 CPU / 1 DirectML / 2 CoreML / 3 XNNPACK）：
 /// 这份 ORT 里没有就静默用 CPU；有但建会话或跑模型失败就退回 CPU，发一次 [EVENT_BACKEND_FALLBACK]。
@@ -333,7 +329,7 @@ pub unsafe extern "C" fn ffc_mana_configure(
                 let mut st = lock();
                 st.models = ModelPaths::default();
                 st.last_error = e;
-                return STATUS_RUNTIME_UNAVAILABLE;
+                return status::MANA_RUNTIME_UNAVAILABLE;
             }
         }
         lock().models = models;
@@ -359,7 +355,7 @@ pub unsafe extern "C" fn ffc_mana_submit(
         };
         let mut st = lock();
         let (true, Some(owner)) = (st.worker, st.sink) else {
-            return STATUS_NOT_STARTED;
+            return status::MANA_NOT_STARTED;
         };
         let job = Job {
             token,

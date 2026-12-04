@@ -3,13 +3,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:fushi/src/models/app_model.dart';
 
 import 'support/test_app_launcher.dart';
-
 import 'helpers/focus_driver.dart';
 import 'test_helpers.dart';
 import '../test/helpers/glass_unwrap.dart';
-import 'package:fushi/src/models/app_model.dart';
 
 /// M2: Settings Validation tests.
 ///

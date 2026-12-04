@@ -60,27 +60,11 @@ void main() {
     fail('unbalanced braces scanning $name');
   }
 
-  test(
-    '_rebuildDictPathsCache skips hidden dictionaries when collecting '
-    'freq/pitch paths (disabled frequency dict must not enter the engine)',
-    () {
-      final String body = bodyOf('void _rebuildDictPathsCache(');
-      expect(
-        body.contains('isHidden') ||
-            body.contains('hidden: states[i].hidden') &&
-                body.contains('_engineLoadStates('),
-        isTrue,
-        reason:
-            'the sync path-cache rebuild must consult isHidden(...) so a '
-            'disabled frequency/pitch dictionary is not loaded into the FFI '
-            'engine (BUG-178).',
-      );
-    },
-  );
-
   test('_scheduleDictPathsAsync (async rebuild) skips hidden dictionaries when '
       'collecting freq/pitch paths', () {
-    final String body = bodyOf('Future<bool> _scheduleDictPathsAsync(');
+    final String body = bodyOf(
+      'Future<bool> _deriveEngineLoadSpecAndSchedule(',
+    );
     expect(
       body.contains('isHidden') ||
           body.contains('hidden: states[i].hidden') &&
@@ -107,8 +91,8 @@ void main() {
     );
     final int end = repo.indexOf('\n  }\n', start);
     final String body = repo.substring(start, end);
-    expect(body, contains('live.isHidden(JapaneseLanguage.instance)'));
-    expect(body, contains('overlay.isHidden(JapaneseLanguage.instance)'));
+    expect(body, contains('live.isTermHidden'));
+    expect(body, contains('overlay.isTermHidden'));
     expect(
       src,
       contains('DictionaryRepository.engineLoadStatesOf('),

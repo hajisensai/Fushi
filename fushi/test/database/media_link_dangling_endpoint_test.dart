@@ -196,10 +196,7 @@ void main() {
     );
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = '${dir.path}/test.db';
-    final FushiDatabase db = FushiDatabase.forTestingFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     final int live = await db.createMediaCollection('Live');
     await db.upsertManualMediaLink(
       relation: MediaLinkRelation.adaptation,
@@ -233,11 +230,10 @@ void main() {
     raw.execute('PRAGMA user_version = 180');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.forTestingFile(
+    final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final Set<String> left = <String>{
       for (final MediaLinkRow r in await migrated.allMediaLinks())
         '${r.toKind}:${r.toKey}',

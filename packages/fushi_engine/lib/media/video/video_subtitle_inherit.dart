@@ -57,7 +57,7 @@ sealed class InheritedSubtitleIntent {
   const InheritedSubtitleIntent();
 }
 
-/// 兄弟集显式关了字幕（[SubtitleSource.offSentinel]）：新集同样关着起播。
+/// 兄弟集显式关了字幕（[SubtitleTrackOff]）：新集同样关着起播。
 final class InheritSubtitleOff extends InheritedSubtitleIntent {
   const InheritSubtitleOff();
 }
@@ -103,7 +103,7 @@ InheritedSubtitleIntent? inheritedSubtitleIntent(SiblingSubtitleChoice choice) {
     case StoredSubtitleFile(:final StoredPathElement path):
       final String? subtitlePath = rootRegistry.tryResolveElement(path);
       if (subtitlePath == null ||
-          SubtitleSource.isHostSidecarPersisted(subtitlePath)) {
+          SubtitleTrackRef.parse(subtitlePath) is! SubtitleTrackFile) {
         return null;
       }
       final String? suffix = sidecarSubtitleSuffix(

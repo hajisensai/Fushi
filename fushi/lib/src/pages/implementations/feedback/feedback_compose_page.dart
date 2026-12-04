@@ -82,6 +82,10 @@ class FeedbackReopenSeed {
 /// [_FeedbackComposePageState._onDisk]：磁盘上没有草稿。
 const Object _kNoDraftOnDisk = Object();
 
+/// 提交页输入停下多久后落一次草稿（进后台 / 离开页面不等它，立刻落盘）。测试断言
+/// 「不会落盘」时按它把假时钟推过防抖窗口，到点没排上写才算真没写。
+const Duration kFeedbackDraftDebounce = Duration(milliseconds: 800);
+
 /// 各分类的附件默认值（反馈 SDN2yTecu9 / LmIRnau_Fa）：只有「问题」默认附带
 /// 日志与打开反馈那一刻的自动截图——它们是复现现场；建议 / 其他一般用不到，
 /// 自动截图也多半不是要配的那张，默认不带（自动截图仍可一键附上）。用户手动
@@ -220,8 +224,6 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage> {
 
   /// initState 里取一次：dispose 时还要用它落盘，那时已不能再碰 ref。
   late final FeedbackService _service;
-
-  static const Duration _kDraftDebounce = Duration(milliseconds: 800);
 
   @override
   void initState() {
@@ -416,7 +418,7 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage> {
   void _scheduleDraftSave() {
     if (!_draftLoaded || _submitted) return;
     _draftTimer?.cancel();
-    _draftTimer = Timer(_kDraftDebounce, _flushDraft);
+    _draftTimer = Timer(kFeedbackDraftDebounce, _flushDraft);
   }
 
   /// 立刻按当前表单写草稿（表单空了就删掉草稿）。不等结果：离开页面时也要能调。
@@ -1184,13 +1186,13 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage> {
     ];
   }
 
-  /// 已选样本文件合计超过每天的样本文件上传额度（[FeedbackLimits.fileBytesPerDay]）。
+  /// 已选样本文件合计超过每天的样本文件上传额度（[FeedbackLimits.fileBytesPerIpDay]）。
   bool get _filesOverDailyQuota =>
       _files.fold<int>(
         0,
         (int sum, ({File file, int bytes}) f) => sum + f.bytes,
       ) >
-      FeedbackLimits.fileBytesPerDay;
+      FeedbackLimits.fileBytesPerIpDay;
 
   /// 样本文件区：说明 + 已选文件（文件名 · 大小 · ×）+ 「添加文件」（名额满了不显示）。
   /// 正文发出之后（上传附件时）锁住。
@@ -1212,7 +1214,7 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage> {
         key: const ValueKey<String>('feedback-files-over-quota'),
         severity: FushiNoticeSeverity.warning,
         message: t.feedback_compose_files_over_quota(
-          max: FushiByteFormat.bytes(FeedbackLimits.fileBytesPerDay),
+          max: FushiByteFormat.bytes(FeedbackLimits.fileBytesPerIpDay),
         ),
       ),
     ],

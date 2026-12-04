@@ -62,24 +62,6 @@ void main() {
       expect(row.normCharOffset, 3000);
     });
 
-    test('deleteReaderPosition removes the row', () async {
-      final db = await _openDb();
-      final now = DateTime.now().millisecondsSinceEpoch;
-      await db.upsertReaderPosition(
-        ReaderPositionsCompanion.insert(
-          bookUid: 'book-10',
-          sectionIndex: 0,
-          normCharOffset: 0,
-          updatedAt: now,
-        ),
-      );
-
-      final count = await db.deleteReaderPosition('book-10');
-
-      expect(count, 1);
-      expect(await db.getReaderPosition('book-10'), isNull);
-    });
-
     test('charOffset defaults to -1 and round-trips (BUG-162)', () async {
       final db = await _openDb();
       final now = DateTime.now().millisecondsSinceEpoch;

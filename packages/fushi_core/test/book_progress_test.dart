@@ -188,30 +188,49 @@ void main() {
       expect(row?.updatedAt, 999);
     });
 
-    test('比较后写入：时刻已变则不写', () async {
-      expect(
-        await db.putBookPositionIfUnchanged(
-          pos('u-vol', 1, 10),
-          expectedUpdatedAt: 0,
-        ),
-        isTrue,
+    // 比较后写入的裁决在书级进度仓（`ReaderProgressStore` 的 DecidedAgainst，app 的
+    // reader_progress_store_test / outbound_progress_landing_cas_test 接住）；数据层只有
+    // 落库原语与位置之外的附带写入。
+    test('附带写入只改章的篇幅与读完标记，不动位置与时刻', () async {
+      await db.putBookPosition(pos('u-vol', 4, 700, charOffset: 250));
+      await db.updateMangaChapterExtent(
+        bookUid: 'u-vol',
+        chapterKey: kLocalVolumeChapterKey,
+        pageCount: 30,
+        readAt: 777,
+      );
+      MangaChapterStateRow? row = await db.getMangaChapterState(
+        bookUid: 'u-vol',
+        chapterKey: kLocalVolumeChapterKey,
+      );
+      expect(row?.pageCount, 30);
+      expect(row?.readAt, 777);
+      expect(row?.lastPage, 4);
+      expect(row?.lastFraction, 250);
+      expect(row?.updatedAt, 700);
+      expect(row?.viewedAt, 700);
+      await db.updateMangaChapterExtent(
+        bookUid: 'u-vol',
+        chapterKey: kLocalVolumeChapterKey,
+        unread: true,
+      );
+      row = await db.getMangaChapterState(
+        bookUid: 'u-vol',
+        chapterKey: kLocalVolumeChapterKey,
+      );
+      expect(row?.readAt, isNull);
+      expect(row?.pageCount, 30, reason: '没传的篇幅沿用');
+      expect(row?.updatedAt, 700);
+      // 没有这一章的行时不凭空造一行。
+      await db.updateMangaChapterExtent(
+        bookUid: 'u-ic',
+        chapterKey: 'p-1',
+        pageCount: 5,
       );
       expect(
-        await db.putBookPositionIfUnchanged(
-          pos('u-vol', 5, 20),
-          expectedUpdatedAt: 0,
-        ),
-        isFalse,
+        await db.getMangaChapterState(bookUid: 'u-ic', chapterKey: 'p-1'),
+        isNull,
       );
-      expect((await db.getBookPosition('u-vol'))?.sectionIndex, 1);
-      expect(
-        await db.putBookPositionIfUnchanged(
-          pos('u-epub', 4, 30),
-          expectedUpdatedAt: 0,
-        ),
-        isTrue,
-      );
-      expect((await db.getReaderPosition('u-epub'))?.sectionIndex, 4);
     });
 
     test('章节式漫画没有书级进度：读 null，写抛 ArgumentError', () async {

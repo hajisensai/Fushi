@@ -5,6 +5,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/media/collections/book_series_grouper.dart';
 import 'package:fushi_engine/media/collections/book_series_key.dart';
+import 'package:fushi_engine/sync/collection_manifest.dart';
+import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_engine/sync/override_title_db.dart';
 
 /// 书架 / 漫画库分卷按系列自动收进合集（用户漫画库「志乃と恋」1–4 卷散成四张卡；
@@ -1230,6 +1232,48 @@ void main() {
       await db.deleteMediaCollection(id);
       final after = await grouper.groupAll();
       expect(after.createdCollectionIds, isEmpty, reason: '合集级删除墓碑挡住重建');
+    });
+
+    // BUG-5715 复审：归组器以前先建行、再把每一卷都当作已移出跳过，留下一行空的
+    // 规则合集；它的 created_at 新于全部移出墓碑，清单带上「用户建的空合集」标记，
+    // 对端照着建出空 playlist，host 每次出书单还会重建它。
+    test('用户把系列合集移空后再归组：不建空行，清单不带空合集标记，对端不建', () async {
+      final String v1 = await addBook('志乃と恋 1');
+      final String v2 = await addBook('志乃と恋 2');
+      final int id = (await grouper.groupAll()).createdCollectionIds.single;
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+      await db.removeFromCollection(id, MediaKind.epub, v1);
+      await db.removeFromCollection(id, MediaKind.epub, v2);
+      expect(await db.getAllMediaCollections(), isEmpty, reason: '移空自删');
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+
+      final again = await grouper.groupAll();
+      expect(again.createdCollectionIds, isEmpty);
+      expect(await db.getAllMediaCollections(), isEmpty, reason: '不建空的规则合集行');
+
+      final CollectionManifest local = await loadLocalCollectionManifest(db);
+      final CollectionManifestEntry entry = local.collections.single;
+      expect(entry.members, isEmpty);
+      expect(entry.memberTombstones, hasLength(2));
+      expect(entry.createdEmptyAt, isNull);
+
+      final FushiDatabase peer = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(peer.close);
+      final CollectionSyncOutcome outcome = CollectionSyncEngine.merge(
+        local: await loadLocalCollectionManifest(peer),
+        remote: local,
+        lastSyncedAtMs: 0,
+      );
+      expect(
+        outcome.merged.collections.where(
+          (CollectionManifestEntry e) => e.createdEmptyAt != null,
+        ),
+        isEmpty,
+      );
+      await applyCollectionLocalChanges(peer, outcome.changes);
+      expect(await peer.getAllMediaCollections(), isEmpty, reason: '对端不建出空合集');
     });
   });
 

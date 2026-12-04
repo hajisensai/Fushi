@@ -47,13 +47,14 @@ void main() {
         await loadLocalPortableSettings(db);
     expect(out[key]!.value, filesJson('$docs/video_subtitles/a.srt'));
 
+    final int now = DateTime.now().millisecondsSinceEpoch;
     final int changed =
         await applyAdoptedSettings(db, <String, PortableSettingValue>{
           key: PortableSettingValue(
             filesJson('$docs/video_subtitles/b.srt'),
-            DateTime.now().millisecondsSinceEpoch + 60000,
+            now + 60000,
           ),
-        });
+        }, nowMs: now);
     expect(changed, 1);
     expect(
       await db.getPref(key),

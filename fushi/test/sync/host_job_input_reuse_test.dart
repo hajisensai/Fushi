@@ -1,6 +1,6 @@
 // 有声书转录交给互联 host 时「host 已有内容相同的文件就不上传」（反馈 j-LhVnQ6hL）。
 //
-// 端到端：真 InterconnectJobClient ←MockClient.streaming→ 真 handleHostJobRequest +
+// 端到端：真 InterconnectJobClient ←MockClient.streaming→ 真 HostJobsInterconnectModule.dispatch +
 // HostJobManager + HostInputMatcher + FileContentHashCache（原生 SHA-256）。判定只认
 // 内容哈希：host 上的文件名、目录都与本机不同；同名同大小但内容不同的文件不得命中。
 import 'dart:async';
@@ -26,6 +26,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
+import '../helpers/real_until.dart';
 
 const String _host = 'http://host-a.invalid:8080';
 
@@ -192,17 +193,15 @@ class _HostWire {
         return chunk;
       });
     }
-    final shelf.Response response = await handleHostJobRequest(
-      jobs,
-      shelf.Request(
-        request.method,
-        request.url,
-        body: counted,
-        headers: request.headers,
-      ),
-      request.method,
-      path,
-    );
+    final shelf.Response response = await HostJobsInterconnectModule(jobs)
+        .dispatch(
+          shelf.Request(
+            request.method,
+            request.url,
+            body: counted,
+            headers: request.headers,
+          ),
+        );
     if (path.endsWith('/inputs/match')) {
       final String text = await response.readAsString();
       final Object? decoded = jsonDecode(text);
@@ -967,13 +966,10 @@ void main() {
       );
       await jobs.start(next.id);
       release.complete();
-      for (
-        int i = 0;
-        i < 500 && jobs.get(next.id).state == HostJobState.running;
-        i++
-      ) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await untilReal(
+        () => jobs.get(next.id).state != HostJobState.running,
+        what: 'jobs.get(next.id).state != HostJobState.running',
+      );
       expect(jobs.get(next.id).state, HostJobState.done);
       await jobs.whenIdle();
 

@@ -245,7 +245,7 @@ class AniDbTitleCatalog {
           parsed: parsed,
           nextRefreshAt: modifiedAt.add(cacheTtl),
         );
-      } on Object {
+      } on Exception {
         // A fresh but corrupt cache is not useful. Download a fully validated
         // replacement before changing the live file.
       }
@@ -270,9 +270,11 @@ class AniDbTitleCatalog {
             parsed: await _readCache(cacheFile),
             nextRefreshAt: lastAttempt!.add(cacheTtl),
           );
-        } on Object {
-          // The persisted daily attempt still gates another download. Report
-          // unavailable below instead of hammering AniDB after every restart.
+        } on Exception {
+          // A corrupt / unreadable snapshot: the persisted daily attempt still
+          // gates another download, so report unavailable below instead of
+          // hammering AniDB after every restart. Native-library load failures
+          // (Error) are not "catalog unavailable" and propagate.
         }
       }
       throw const AniDbTitleCatalogException(
@@ -291,7 +293,7 @@ class AniDbTitleCatalog {
         parsed: downloaded.parsed,
         nextRefreshAt: now.add(cacheTtl),
       );
-    } catch (error) {
+    } on Exception catch (error) {
       downloadError = error;
     }
 
@@ -303,8 +305,10 @@ class AniDbTitleCatalog {
           parsed: await _readCache(cacheFile),
           nextRefreshAt: now.add(cacheTtl),
         );
-      } on Object {
-        // Report the refresh failure below; it is the actionable cause.
+      } on Exception {
+        // A corrupt / unreadable snapshot: report the refresh failure below; it
+        // is the actionable cause. Native-library load failures (Error)
+        // propagate instead of turning into "catalog unavailable".
       }
     }
     if (downloadError is AniDbTitleCatalogException) throw downloadError;
@@ -530,17 +534,23 @@ Future<_ParsedPayload> _parseTitleCatalogSource(
     } on AniDbCatalogNativeError catch (error) {
       throw _catalogException(error);
     }
+    // 记录表交到 [_ParsedPayload] 手里之前出任何错，都得把原生表放掉；只有业务失败（解码出的
+    // 记录不合法）换成标题库异常，原生库加载失败等 Error 原样抛出。
+    bool handedOver = false;
     try {
-      return _ParsedPayload(
+      final _ParsedPayload payload = _ParsedPayload(
         address,
         AniDbCatalogNative.borrow(address, _materializeRecords),
       );
-    } catch (error) {
-      AniDbCatalogNative.adopt(address).dispose();
+      handedOver = true;
+      return payload;
+    } on Exception catch (error) {
       throw AniDbTitleCatalogException(
         'Unable to parse the AniDB title catalog',
         error.toString(),
       );
+    } finally {
+      if (!handedOver) AniDbCatalogNative.adopt(address).dispose();
     }
   } finally {
     builder.dispose();

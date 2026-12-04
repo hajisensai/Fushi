@@ -16,6 +16,7 @@ library;
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 
@@ -98,13 +99,15 @@ final class VideoFingerprintEnrichment implements EnrichmentHandler {
 
   bool _upgradeRequestedOnPlan = false;
 
-  /// 只看新行落库：改指 / 搬家的行由扫描当场记指纹，播放进度等行内更新与指纹无关。
+  /// 只看新行落库（书库行读缓存 [VideoLibraryProjection] 的变化里有新增行；整表重读也算）：
+  /// 改指 / 搬家的行由入库当场记指纹，播放进度等行内更新与指纹无关。
   @override
-  Stream<void> planTriggers() => _db
-      .tableUpdates(
-        TableUpdateQuery.onTable(
-          _db.videoBooks,
-          limitUpdateKind: UpdateKind.insert,
+  Stream<void> planTriggers() => VideoLibraryProjection.of(_db)
+      .changes()
+      .where(
+        (VideoLibrarySnapshot snapshot) => snapshot.changedWhere(
+          (VideoBookRow? before, VideoBookRow? after) =>
+              before == null && after != null,
         ),
       )
       .map((_) {});

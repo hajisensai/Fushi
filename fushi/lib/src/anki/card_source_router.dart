@@ -1,16 +1,14 @@
 import 'dart:async';
-import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
-import 'package:fushi/src/anki/ankimobile_repository.dart';
 import 'package:fushi/src/anki/card_source_open_feedback.dart';
-import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi/src/anki/source_review_navigation.dart';
 import 'package:fushi/src/anki/source_review_session.dart';
 import 'package:fushi/src/anki/source_review_draft_store.dart';
@@ -337,7 +335,7 @@ Future<void> _openCardSource({
 }) async {
   final AppModel app = ref.read(appProvider);
   final NavigatorState? navigator = app.navigatorKey.currentState;
-  if (navigator == null || app.isMigrationReadonly) return;
+  if (navigator == null || app.database.writeGate.isReadonly) return;
   // 游戏 / 音乐出处没有「回看并改原卡」的审阅形态（游戏台词不在可重放的正文里，
   // 音乐只是一段原曲）：直接落到出处本身，不建 [SourceReviewSession]。
   switch (link.kind) {
@@ -443,17 +441,10 @@ Future<void> _openCardSource({
   await app.audiobookSession.stop();
   if (!navigator.mounted) return;
 
-  final BaseAnkiRepository configured = ref.read(ankiRepositoryProvider);
-  // provider 恒返回装饰器链（待发队列 / 自动重排），`configured is
-  // AnkiMobileRepository` 永远不成立——必须拆装饰器判「卡落在哪」。
-  final BaseAnkiRepository repository =
-      Platform.isIOS && minesOnLocalAnkiMobile(configured)
-      ? RemoteMiningAnkiRepository(
-          local: configured,
-          client: app.createRemoteMiningClient(),
-          targetResetNotice: () => t.anki_mine_to_server_target_reset,
-        )
-      : configured;
+  // 出处笔记住在哪（本机复习 / 本机 Anki / 已配对设备）由制卡目标决定（`miningChainBase`）。
+  final BaseAnkiRepository repository = ref.read(
+    sourceReviewAnkiRepositoryProvider,
+  );
   final SourceReviewSession session = SourceReviewSession(
     link: link,
     repository: repository,

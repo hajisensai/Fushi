@@ -5,7 +5,9 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/settings_sync.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
+import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
@@ -28,14 +30,12 @@ void main() {
     audioDatabaseRoot: work,
     tempDir: work,
     deviceId: id,
-    syncStats: false,
-    syncSettings: true,
-    syncAudioBookPosition: false,
-    syncContent: false,
-    syncMangaContent: false,
-    syncAudioBookFiles: false,
-    syncDictionary: false,
+    enabled: const <SyncToggle>{SyncToggle.settings},
   );
+
+  /// 只跑「设置」这一种（与 `portable_settings_sync_test` 同一入口）。
+  Future<void> syncSettings(FushiDatabase db, String id, SyncRunReport r) =>
+      orch(db, id).runKinds(r, const <SyncKindId>{SyncKindId.settings});
 
   Future<Map<String, StateSyncEntry>> stateOf(
     FushiDatabase db,
@@ -48,6 +48,8 @@ void main() {
     store = FakeAssetStore();
     dbA = _memDb();
     dbB = _memDb();
+    await SyncRepository(dbA).setSettingsSyncEnabled(true);
+    await SyncRepository(dbB).setSettingsSyncEnabled(true);
     addTearDown(() async {
       await dbA.close();
       await dbB.close();
@@ -105,11 +107,11 @@ void main() {
     await dbB.setMediaPlayCoverage(kMediaPlayCoverageVideo, 'v1', '[[0,30]]');
 
     final SyncRunReport ra = SyncRunReport();
-    await orch(dbA, 'devA').syncPortableSettingsForTest(ra);
+    await syncSettings(dbA, 'devA', ra);
     final SyncRunReport rb = SyncRunReport();
-    await orch(dbB, 'devB').syncPortableSettingsForTest(rb);
+    await syncSettings(dbB, 'devB', rb);
     final SyncRunReport ra2 = SyncRunReport();
-    await orch(dbA, 'devA').syncPortableSettingsForTest(ra2);
+    await syncSettings(dbA, 'devA', ra2);
     expect(<Object>[...ra.errors, ...rb.errors, ...ra2.errors], isEmpty);
 
     // B 收到了 A 的音量与 TTS 断点；A 收到了 B 的系列倍速、方向、覆盖与更新的调轴。
@@ -134,9 +136,9 @@ void main() {
 
     // 收敛之后再跑一轮：两边都没有可收的，也没有新发出的。
     final SyncRunReport rb2 = SyncRunReport();
-    await orch(dbB, 'devB').syncPortableSettingsForTest(rb2);
+    await syncSettings(dbB, 'devB', rb2);
     final SyncRunReport ra3 = SyncRunReport();
-    await orch(dbA, 'devA').syncPortableSettingsForTest(ra3);
+    await syncSettings(dbA, 'devA', ra3);
     expect(rb2.settingsImported, 0);
     expect(ra3.settingsImported, 0);
     expect(ra3.settingsExported, 0);
@@ -168,7 +170,7 @@ void main() {
     );
 
     final SyncRunReport ra = SyncRunReport();
-    await orch(dbA, 'devA').syncPortableSettingsForTest(ra);
+    await syncSettings(dbA, 'devA', ra);
     expect(ra.errors, isEmpty);
     expect(await dbA.getPref('custom_themes'), 's:old');
 

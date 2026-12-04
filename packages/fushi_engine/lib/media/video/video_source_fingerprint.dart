@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/media/video/video_fingerprint_store.dart';
 import 'package:meta/meta.dart';
@@ -262,7 +263,7 @@ class VideoSourceFingerprint {
     String expected, {
     VideoFingerprintCancellation? cancel,
   }) async =>
-      RegExp(r'^[a-f0-9]{64}$').hasMatch(expected) &&
+      isSha256Hex(expected) &&
       await fingerprint(path, cancel: cancel) == expected;
 
   /// 默认计算：后台 isolate 里原生整文件 SHA-256，取消经原生取消标志打断读盘循环
@@ -304,7 +305,7 @@ class VideoSourceFingerprint {
         absolutePath,
         cancel: FfcCancelFlag.attach(cancelAddress),
       );
-    } on FfcCancelledException {
+    } on NativeCallCancelled {
       return null;
     }
     if (!_sameFileState(stat, await File(absolutePath).stat())) {

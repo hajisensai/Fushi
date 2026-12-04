@@ -9,7 +9,7 @@ import 'package:fushi/src/media/novel/online/lnreader_missing_images.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_online_book.dart'
     show LnReaderOnlinePluginMissing, lnReaderOnlineChapterFile;
-import 'package:fushi/src/media/novel/online/novel_online_sources_gate.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/novel/online/online_novel_chapter_loader.dart';
 import 'package:fushi/src/media/novel/online/online_novel_missing_images.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -153,7 +153,9 @@ LnReaderDownloadedBookImages? lnReaderDownloadedBookImagesFor({
   required LnReaderManager Function() manager,
   bool? onlineSourcesAvailable,
 }) {
-  if (!(onlineSourcesAvailable ?? isNovelOnlineSourcesAvailable)) return null;
+  if (!(onlineSourcesAvailable ?? OnlineSourceKind.novel.isAvailable)) {
+    return null;
+  }
   if (row == null) return null;
   return LnReaderDownloadedBookImages(
     extractDir: extractDir,

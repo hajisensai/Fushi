@@ -248,9 +248,7 @@ INSERT INTO profile_settings (id, profile_id, category, "key", value) VALUES
   });
 
   test('升级后的库经 AudiobookStateStore 读回同样的值', () async {
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
-      p.dirname(dbPath),
-    );
+    final FushiDatabase db = FushiDatabase(p.dirname(dbPath));
     addTearDown(db.close);
     final AudiobookStateStore store = AudiobookStateStore(db);
     expect(await store.position('b-audio-epub'), (

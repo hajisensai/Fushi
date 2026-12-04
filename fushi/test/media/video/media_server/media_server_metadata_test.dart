@@ -20,10 +20,9 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 import '../../../pages/media_server/fake_media_server_browser.dart';
-
-import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 /// 剧集带剧名合集归属；图片 URL 像 Jellyfin 一样带令牌，取图返回固定字节。
 class _ArtBrowser extends FakeMediaServerBrowser {

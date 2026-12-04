@@ -1,0 +1,12 @@
+## BUG-5844 · develop-source-guards-drifted-stale-anchors
+- **报告**：2026-12-05（第 3 批收口全量测试中发现，非用户报告；develop 基线 0dde208e44 上同样红）
+- **真实性**：✅ 真（develop 已有，非第 3 批引入）。一类问题：源码文本守卫的锚点 / 登记跟不上 develop 上的改动，守卫护的不变式本身仍成立。
+  - `fushi/test/build/flutter_failure_hint_test.dart`：兜底提示原文含「启动锁」（`tool/flutter_failure_hint.ps1:82`「输出里没有启动锁」），用例断言不含「启动锁」。
+  - `fushi/test/build/release_workflow_path_filter_guard_test.dart`：`.github/workflows/release.yml:2396` 调用 `tool/analyze_standalone.sh`，push paths 没覆盖它。
+  - `fushi/test/dictionary/kanji_ffi_binding_guard_test.dart`：`kanjiPaths` 已移到 `EngineLoadSpec`，守卫仍找 `List<String> kanjiPaths`。
+  - `fushi/test/ops/ctl_ui_flow_cli_coverage_guard_test.dart`：`importDiscoveryPdf` 已搬进 fushi_engine，登记过期。
+  - `fushi/test/tools/dist_host_exe_guard_test.dart`：`step_processes_test.dart` 里按名启动的 `echo` 没登记。
+  - `fushi/test/pages/reader_fushi_vertical_test.dart`：BUG-5655（209d7efa9a）把会话提交改成 `charAnchor: _charAnchorOf(saveArgs.charOffset)`，守卫仍找 `final int? exact = saveArgs.charOffset;`。
+- **[ ] ① 未修复** — 逐条把守卫指到新位置 / 补登记；机制上应让这类守卫用 AST / `methodBody` 定位而非字面行（参照 `fushi/test/helpers/source_guard.dart`）。
+- **[ ] ② 未加自动化测试** — 守卫本身即测试。
+- **备注**：develop 已有。

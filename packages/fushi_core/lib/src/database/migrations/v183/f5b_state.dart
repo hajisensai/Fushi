@@ -31,6 +31,8 @@ import 'package:drift/drift.dart';
 import '../../database.dart';
 import '../../media_kind.dart';
 import '../../pref_codec.dart';
+import 'retired_pref_families.dart'
+    show RetiredPrefFamily, kRetiredF5bStateFamilies;
 import 'segment.dart';
 
 /// F5b 搬走的键族搬表后的跨设备去向。
@@ -229,8 +231,8 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
   // 事务的提交报告，不另开一条绕过入口的 SQL。
   final int? activeProfile = await _activeProfileId(db);
   final _Source live = _Source(null);
-  for (final F5bStateFamily f in kF5bStateFamilies) {
-    for (final PreferenceRow row in await db.getPrefRowsByPrefix(f.prefix)) {
+  for (final RetiredPrefFamily family in kRetiredF5bStateFamilies.values) {
+    for (final PreferenceRow row in await db.getRetiredPrefRows(family.all)) {
       live.values[row.key] = row.value;
       live.stamps[row.key] = row.updatedAt < 0 ? 0 : row.updatedAt;
     }
@@ -554,11 +556,8 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
   ctx.checkpoint('video-books-merged');
 
   ctx.checkpoint('before-delete-keys');
-  final List<String> liveKeys = live.values.keys.toList(growable: false);
-  for (int i = 0; i < liveKeys.length; i += _kDeleteChunk) {
-    await db.deletePrefs(
-      liveKeys.sublist(i, (i + _kDeleteChunk).clamp(0, liveKeys.length)),
-    );
+  for (final RetiredPrefFamily family in kRetiredF5bStateFamilies.values) {
+    await db.deleteRetiredPrefRows(family.all);
   }
   await db.customStatement(
     "DELETE FROM profile_settings WHERE category = 'pref' AND ($keyFilter)",
@@ -737,9 +736,6 @@ Future<int> _mergeVideoBookColumns(FushiDatabase db) async {
   }
   return updated + inserted;
 }
-
-/// 一次删多少个键：`deletePrefs` 按键 `IN (...)`，分块让绑定参数数与库大小无关。
-const int _kDeleteChunk = 500;
 
 Future<int?> _activeProfileId(FushiDatabase db) async {
   final String? raw = await db.getPref('active_profile_id');

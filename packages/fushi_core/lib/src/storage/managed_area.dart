@@ -8,6 +8,8 @@
 /// .managedAreas`），迁移段与运行期账本用的是同一份。
 library;
 
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
+
 import 'storage_root_id.dart';
 
 /// 账本只记这几个根下的文件（设计 §3.2「回填」：`documents` / `support` /
@@ -63,7 +65,7 @@ final class ManagedAreaTable {
     final Set<String> ids = <String>{};
     for (final ManagedArea area in this.areas) {
       if (!ids.add(area.id)) {
-        throw ArgumentError.value(area.id, 'areas', 'duplicate area id');
+        throw ContractError.value(area.id, 'areas', 'duplicate area id');
       }
     }
   }

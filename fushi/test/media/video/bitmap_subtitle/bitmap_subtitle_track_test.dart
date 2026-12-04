@@ -442,6 +442,9 @@ void main() {
   group('随包统一 FFmpeg（ffmpeg / ffprobe） × 真编码器样本', () {
     final UnifiedFfmpegForTests? unified =
         resolveBundledUnifiedFfmpegForTests();
+    // 随包统一 FFmpeg 只有 Windows / macOS 有：各用例写 testOn 派发层才把文件排到这两处
+    // （dist_platform_gate_guard_test；flutter_test 的 group 没有 testOn）；skip 只管
+    // 本机没解出来的情形。
     final Object skip = unified != null
         ? false
         : '找不到随包统一 FFmpeg（ffmpeg + ffprobe）';
@@ -464,58 +467,84 @@ void main() {
       return readGraphicSubtitleTrackInBackground(out, complete: true);
     }
 
-    test('dvdsub 编码器产出的 VobSub mkv：探测 → TS 抽轨 → SPU 解码', () async {
-      final List<BitmapSubtitleCue> cues = await extract('dvdsub_one_cue.mkv');
-      expect(cues, hasLength(1));
-      final BitmapSubtitleCue cue = cues.single;
-      expect(cue, isA<DvdSubtitleCue>());
-      expect(cue.startMs, 2000);
-      expect(cue.endMs, inInclusiveRange(3980, 4010));
-      expect((cue.canvasWidth, cue.canvasHeight), (1920, 1080));
-      // 完整版 ffmpeg 解码器叠黑底的非黑像素框：(112, 906)–(157, 923) 含端点。
-      expect(_visibleBox(cue), const Rect.fromLTRB(112, 906, 158, 924));
-    }, skip: skip);
+    test(
+      'dvdsub 编码器产出的 VobSub mkv：探测 → TS 抽轨 → SPU 解码',
+      () async {
+        final List<BitmapSubtitleCue> cues = await extract(
+          'dvdsub_one_cue.mkv',
+        );
+        expect(cues, hasLength(1));
+        final BitmapSubtitleCue cue = cues.single;
+        expect(cue, isA<DvdSubtitleCue>());
+        expect(cue.startMs, 2000);
+        expect(cue.endMs, inInclusiveRange(3980, 4010));
+        expect((cue.canvasWidth, cue.canvasHeight), (1920, 1080));
+        // 完整版 ffmpeg 解码器叠黑底的非黑像素框：(112, 906)–(157, 923) 含端点。
+        expect(_visibleBox(cue), const Rect.fromLTRB(112, 906, 158, 924));
+      },
+      testOn: 'windows || mac-os',
+      skip: skip,
+    );
 
-    test('dvbsub 编码器产出的 DVB mkv：两句、清屏集收尾、DDS 画布', () async {
-      final List<BitmapSubtitleCue> cues = await extract('dvbsub_two_cues.mkv');
-      expect(
-        cues.map((BitmapSubtitleCue c) => (c.startMs, c.endMs)),
-        <(int, int)>[(1000, 3002), (5000, 6001)],
-      );
-      expect((cues.first.canvasWidth, cues.first.canvasHeight), (720, 480));
-      expect(_visibleBox(cues[0]), const Rect.fromLTRB(102, 401, 138, 409));
-      expect(_visibleBox(cues[1]), const Rect.fromLTRB(202, 411, 228, 417));
-    }, skip: skip);
+    test(
+      'dvbsub 编码器产出的 DVB mkv：两句、清屏集收尾、DDS 画布',
+      () async {
+        final List<BitmapSubtitleCue> cues = await extract(
+          'dvbsub_two_cues.mkv',
+        );
+        expect(
+          cues.map((BitmapSubtitleCue c) => (c.startMs, c.endMs)),
+          <(int, int)>[(1000, 3002), (5000, 6001)],
+        );
+        expect((cues.first.canvasWidth, cues.first.canvasHeight), (720, 480));
+        expect(_visibleBox(cues[0]), const Rect.fromLTRB(102, 401, 138, 409));
+        expect(_visibleBox(cues[1]), const Rect.fromLTRB(202, 411, 228, 417));
+      },
+      testOn: 'windows || mac-os',
+      skip: skip,
+    );
 
-    test('DVB 广播式 TS 源：时间轴归零到容器起点，两句间隔不变', () async {
-      final List<BitmapSubtitleCue> cues = await extract('dvbsub_two_cues.ts');
-      expect(cues, hasLength(2));
-      expect(cues[1].startMs - cues[0].startMs, 4000);
-      expect(cues[0].endMs - cues[0].startMs, inInclusiveRange(1990, 2010));
-      expect(_visibleBox(cues[0]), const Rect.fromLTRB(102, 401, 138, 409));
-    }, skip: skip);
+    test(
+      'DVB 广播式 TS 源：时间轴归零到容器起点，两句间隔不变',
+      () async {
+        final List<BitmapSubtitleCue> cues = await extract(
+          'dvbsub_two_cues.ts',
+        );
+        expect(cues, hasLength(2));
+        expect(cues[1].startMs - cues[0].startMs, 4000);
+        expect(cues[0].endMs - cues[0].startMs, inInclusiveRange(1990, 2010));
+        expect(_visibleBox(cues[0]), const Rect.fromLTRB(102, 401, 138, 409));
+      },
+      testOn: 'windows || mac-os',
+      skip: skip,
+    );
 
-    test('位图时间表加载器对 VobSub 跑通（模糊遮蔽 / 制卡时间表同一来源）', () async {
-      final FfmpegGraphicSubtitleRegionLoader loader =
-          FfmpegGraphicSubtitleRegionLoader(
-            cacheDir: Directory(p.join(dir.path, 'cache')),
-            backend: _BinaryBackend(unified!.ffmpeg, unified.ffprobe),
-          );
-      final GraphicSubtitleRegionTrack? track = await loader.load(
-        graphicSubtitleRegionRequestFor(
-          videoPath: 'test/fixtures/video/dvdsub_one_cue.mkv',
-          track: (streamIndex: 0, codec: 'dvd_subtitle'),
-        )!,
-        fallbackCanvas: const Size(640, 360),
-      );
-      expect(track, isNotNull);
-      expect(track!.canvas, const Size(1920, 1080));
-      expect(track.regions, hasLength(1));
-      expect(track.regions.single.startMs, 2000);
-      expect(
-        track.regions.single.rect.contains(const Offset(130, 915)),
-        isTrue,
-      );
-    }, skip: skip);
+    test(
+      '位图时间表加载器对 VobSub 跑通（模糊遮蔽 / 制卡时间表同一来源）',
+      () async {
+        final FfmpegGraphicSubtitleRegionLoader loader =
+            FfmpegGraphicSubtitleRegionLoader(
+              cacheDir: Directory(p.join(dir.path, 'cache')),
+              backend: _BinaryBackend(unified!.ffmpeg, unified.ffprobe),
+            );
+        final GraphicSubtitleRegionTrack? track = await loader.load(
+          graphicSubtitleRegionRequestFor(
+            videoPath: 'test/fixtures/video/dvdsub_one_cue.mkv',
+            track: (streamIndex: 0, codec: 'dvd_subtitle'),
+          )!,
+          fallbackCanvas: const Size(640, 360),
+        );
+        expect(track, isNotNull);
+        expect(track!.canvas, const Size(1920, 1080));
+        expect(track.regions, hasLength(1));
+        expect(track.regions.single.startMs, 2000);
+        expect(
+          track.regions.single.rect.contains(const Offset(130, 915)),
+          isTrue,
+        );
+      },
+      testOn: 'windows || mac-os',
+      skip: skip,
+    );
   });
 }

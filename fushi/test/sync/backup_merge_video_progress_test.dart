@@ -2,11 +2,13 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Variable;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/sync/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/backup_merge_source.dart';
 import 'temp_dir_cleanup.dart';
 
 /// 第 3 批 H1：视频进度搬进 `video_progress` 后，备份合并导入要按
@@ -28,7 +30,7 @@ void main() {
   ) async {
     final Directory dir = await Directory.systemTemp.createTemp('vp_src_');
     addTearDown(() => cleanupTempDir(dir));
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(dir.path);
+    final FushiDatabase src = FushiDatabase(dir.path);
     await seed(src);
     await src.close();
     return p.join(dir.path, 'fushi.db');
@@ -38,7 +40,7 @@ void main() {
     Future<void> Function(FushiDatabase target) seed,
   ) async {
     final Directory dir = await Directory.systemTemp.createTemp('vp_tgt_');
-    final FushiDatabase target = FushiDatabase.forTestingDirectory(dir.path);
+    final FushiDatabase target = FushiDatabase(dir.path);
     addTearDown(() async {
       await target.close();
       await cleanupTempDir(dir);
@@ -54,7 +56,11 @@ void main() {
   }) async {
     final String safe = srcDbPath.replaceAll(r'\', '/').replaceAll("'", "''");
     await target.customStatement("ATTACH DATABASE '$safe' AS mergesrc");
-    await BackupMergeEngine(target, fillMissingOnly: fillMissingOnly).merge();
+    await BackupMergeEngine(
+      BackupMergeTarget(target),
+      source: await mergeSourceOf(target),
+      fillMissingOnly: fillMissingOnly,
+    ).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
   }
 

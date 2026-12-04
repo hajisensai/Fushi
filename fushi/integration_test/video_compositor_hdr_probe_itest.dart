@@ -13,6 +13,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -51,7 +52,7 @@ final double _kFakeHdrDisplayPeakNits =
 void _fakeHdrDisplay(IntegrationTestWidgetsFlutterBinding binding) {
   const StandardMethodCodec codec = StandardMethodCodec();
   final TestDefaultBinaryMessenger messenger = binding.defaultBinaryMessenger;
-  messenger.setMockMessageHandler(HdrOutputChannel.channelName, (
+  messenger.setMockMessageHandler(FushiChannels.hdrOutput.name, (
     ByteData? message,
   ) async {
     final MethodCall call = codec.decodeMethodCall(message);
@@ -63,7 +64,7 @@ void _fakeHdrDisplay(IntegrationTestWidgetsFlutterBinding binding) {
         'sdrWhiteNits': kScRgbWhiteNits,
       });
     }
-    return messenger.delegate.send(HdrOutputChannel.channelName, message);
+    return messenger.delegate.send(FushiChannels.hdrOutput.name, message);
   });
 }
 
@@ -87,7 +88,7 @@ void main() {
       final AppModel appModel = container.read(appProvider);
       await appModel.prefsRepo.setVideoHdrOutputMode(VideoHdrOutputMode.always);
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value(_kBookUid),
           title: const Value('compositor hdr probe'),

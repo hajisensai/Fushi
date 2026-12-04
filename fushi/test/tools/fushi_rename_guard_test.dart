@@ -1,3 +1,27 @@
+// tests-for-changes: .github/workflows/**
+// tests-for-changes: docs/agent/**
+// tests-for-changes: docs/readme/**
+// tests-for-changes: fushi/android/app/src/**
+// tests-for-changes: fushi/ios/Runner.xcodeproj/**
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: fushi/linux/**
+// tests-for-changes: fushi/macos/Runner/Configs/**
+// tests-for-changes: fushi/test/**
+// tests-for-changes: fushi/tool/**
+// tests-for-changes: fushi/windows/**
+// tests-for-changes: native/fushi_torrent/**
+// tests-for-changes: native/fushidicts/**
+// tests-for-changes: packages/fushi_anki/lib/**
+// tests-for-changes: packages/fushi_audio/lib/**
+// tests-for-changes: packages/fushi_core/lib/**
+// tests-for-changes: packages/fushi_dictionary/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_platform/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+// tests-for-changes: packages/fushi_torrent/**
+// tests-for-changes: tool/**
+// tests-for-changes: tools/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -226,10 +250,8 @@ final List<_ForbiddenPattern> _forbidden = <_ForbiddenPattern>[
     allowed: <String, String>{
       'packages/fushi_engine/lib/foundation/storage_area.dart':
           'kLegacyBooksDirectoryName：书库区域的存量旧名（启动就地改名的输入；'
-          '改名失败留在旧名时数据根搬迁 / 存储页 / 证据探测仍须认它）。',
-      'lib/src/sync/backup_service.dart':
-          '_legacyBooksPrefix：旧 Hibiki 归档书树前缀的读侧回退'
-          '（archiveBooksPrefix），跨版本归档契约。',
+          '改名失败留在旧名时数据根搬迁 / 存储页 / 证据探测仍须认它；备份恢复读'
+          '旧 Hibiki 归档书树前缀的回退也从这里派生——BackupArchiveTree.books.legacyPrefixes）。',
     },
   ),
   _ForbiddenPattern(

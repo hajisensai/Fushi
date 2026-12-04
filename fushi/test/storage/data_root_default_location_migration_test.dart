@@ -87,7 +87,7 @@ void main() {
       documents: documentsRoot.path,
       support: supportRoot.path,
     );
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+    final FushiDatabase db = FushiDatabase(
       supportRoot.path,
       hostContext: appPrefsTestHostContext(),
     );
@@ -136,7 +136,7 @@ void main() {
   }
 
   Future<Map<String, String?>> dbSnapshot(String supportDir) async {
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+    final FushiDatabase db = FushiDatabase(
       supportDir,
       hostContext: appPrefsTestHostContext(),
     );

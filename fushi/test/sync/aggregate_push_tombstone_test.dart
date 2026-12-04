@@ -22,7 +22,7 @@ import 'temp_dir_cleanup.dart';
 Future<FushiDatabase> _freshDb(String prefix) async {
   final Directory dir = await Directory.systemTemp.createTemp(prefix);
   addTearDown(() => cleanupTempDir(dir));
-  return FushiDatabase.forTestingDirectory(dir.path);
+  return FushiDatabase(dir.path);
 }
 
 /// 一份「对端」快照：两本书的统计、一个收藏词、一条收藏句。本机随后对其中
@@ -198,8 +198,9 @@ void main() {
 
     Object? pushedJson;
     await AggregateSyncService(db).syncOverClient(
-      fetchRemote: () async =>
-          encodeAggregateWireJson(_peerSnapshot(sentence).toJson()),
+      fetchRemote: () async => AggregateRemoteSnapshot(
+        encodeAggregateWireJson(_peerSnapshot(sentence).toJson()),
+      ),
       pushMerged: (Uint8List body) async =>
           pushedJson = decodeAggregateWireJson(body),
     );
@@ -237,10 +238,12 @@ void main() {
 
     Object? pushedJson;
     await AggregateSyncService(db).syncOverClient(
-      fetchRemote: () async => encodeAggregateWireJson(
-        AggregateSnapshot(
-          favoriteSentences: <FavoriteSentence>[sentence],
-        ).toJson(),
+      fetchRemote: () async => AggregateRemoteSnapshot(
+        encodeAggregateWireJson(
+          AggregateSnapshot(
+            favoriteSentences: <FavoriteSentence>[sentence],
+          ).toJson(),
+        ),
       ),
       pushMerged: (Uint8List body) async {
         pushedJson = decodeAggregateWireJson(body);

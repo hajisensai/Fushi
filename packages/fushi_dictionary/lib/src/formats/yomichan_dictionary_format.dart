@@ -5,13 +5,13 @@ import 'package:archive/archive.dart' as archive;
 import 'package:archive/archive_io.dart' as archive_io;
 import 'package:async_zip/async_zip.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:material_ui/material_ui.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:path/path.dart' as path;
 import 'package:recase/recase.dart';
 import '../models/dictionary_operations_params.dart';
 import 'dictionary_format.dart';
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// A dictionary format for archives following the latest Yomichan bank schema.
 /// Example dictionaries for this format may be downloaded from the Yomichan

@@ -221,7 +221,8 @@ final class _Descriptor {
     }
     final Object? runtime = decoded['runtime'];
     final Object? series = decoded['series'];
-    if (!_kOnlineMangaRuntimes.contains(runtime) ||
+    if (runtime is! String ||
+        !_kOnlineMangaRuntimes.contains(runtime) ||
         series is! Map<String, Object?>) {
       return null;
     }
@@ -230,7 +231,7 @@ final class _Descriptor {
     if (seriesKey.isEmpty) return null;
     final Object? raw = series['raw'];
     return _Descriptor(
-      runtime: runtime as String,
+      runtime: runtime,
       seriesKey: seriesKey,
       chaptered: raw is Map<String, Object?> && raw[_kChapteredFlag] == true,
     );

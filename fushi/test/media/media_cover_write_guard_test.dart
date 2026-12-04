@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
 // 封面落盘收口守卫（审计 §1-A / BUG-1118 根因固化）。
 //
 // 「同路径覆盖写封面后必须双键驱逐解码缓存」这条不变量此前靠每个落盘点自觉补
@@ -162,16 +164,27 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
         'VideoStorage.coversDir 只为读 CoverMetaStore 判「手动封面排在剧照前」，'
         '不落盘、不把路径交给任何写手。',
   ),
+  '../packages/fushi_engine/lib/media/video/library/auto_frame_cover_write.dart':
+      (
+        CoverDeriverRole.derivesPathOnly,
+        '自动封面（抽帧 / 互联 host 下发）写入前后的来源准入：派生 VideoStorage.coversDir 只为'
+            '构造 CoverMetaStore 读 / 提交来源标记，不落盘；封面字节由调用方（VideoCoverEnrichment、'
+            '库页重新抽封面、互联下载落库）经收口写。',
+      ),
   'lib/src/media/video/cover_ui/video_scrape_actions.dart': (
     CoverDeriverRole.derivesPathOnly,
     '运行时依赖组装层只派生 coversDir，并把封面目录注入 CoverMetaStore 与 '
         'CoverScraperService；实际 sidecar 图片由服务经 '
         'MediaCoverService.applyCoverFile 落盘。',
   ),
-  '../packages/fushi_engine/lib/media/video/video_book_repository.dart': (
-    CoverDeriverRole.derivesPathOnly,
-    '仓储层只解析封面路径供读取/展示，不落盘。',
-  ),
+  '../packages/fushi_engine/lib/media/video/library/video_library_maintenance.dart':
+      (
+        CoverDeriverRole.derivesPathOnly,
+        '库连接级后台维护（H5，从库页与书架读路径搬出）：派生 coversDir 做两件事——'
+            '封面路径自愈只把 DB 指针改回当前根下的同名文件；缺封面回填用 '
+            'CoverMetaStore 做自动抽帧准入，帧字节由 extractVideoCover 写（它自己按 '
+            'writesViaService 登记）。本文件一个字节都不写。',
+      ),
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart':
       (
         CoverDeriverRole.writesViaService,
@@ -195,6 +208,13 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
     '书库在线源条目跨设备同步（mY5VWg1nD-）：对端建来的在线视频条目补封面，派生 '
         'videoCoverFileName 目的地后交给 downloadVideoCoverToPath（video_cover_extractor）'
         '或 backfillStreamVideoThumbnailCover 落盘，本文件自己不写。',
+  ),
+  'lib/src/media/video/bluray_disc_collection_artwork.dart': (
+    CoverDeriverRole.writesViaService,
+    '原盘盘面图（扫描 / 下载入库）：派生 <collection_covers>/<id>_disc[_cover].jpg 目的地'
+        '（VideoStorage.collectionCoversDir + videoCoverFileName），字节经引擎 '
+        'copyCoverFileAtomically 收口写盘（与 MediaCoverService.applyCoverFile 同一个 '
+        'writer），本文件不裸写。从 MediaCoverService 挪出是为了不经它连到 AppModel。',
   ),
   'lib/src/media/video/video_import_dialog.dart': (
     CoverDeriverRole.writesViaService,
@@ -254,13 +274,6 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
     '「清理全部刮削记录」删封面：隔离/删除由本文件自己按 ledger SHA 校验后执行，'
         '删成功后的解码缓存驱逐走 MediaCoverService.applyCoverRemoval——删同样是'
         '「这条路径上的图变了」，不驱逐就会在清理后继续画一张已不存在的封面。',
-  ),
-  'lib/src/pages/implementations/home_video_page.dart': (
-    CoverDeriverRole.writesViaService,
-    '库页手选/重取封面时派生 coversDir 做来源准入与指针更新，抽帧那条仍由服务侧'
-        '落盘；BUG-2463 起多一条「把 host 下发的封面镜像到 remote_videos/」，'
-        'bookUid 稳定 ⇒ 重下即同路径覆盖，故字节经 '
-        'MediaCoverService.applyCoverBytes 收口（写盘 + 驱逐同一函数）。',
   ),
   '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart':
       (

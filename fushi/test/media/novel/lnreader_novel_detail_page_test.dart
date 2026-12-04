@@ -31,6 +31,7 @@ import 'package:path/path.dart' as p;
 import '../../helpers/test_platform_services.dart';
 import 'fake_lnreader_runtime.dart';
 import 'lnreader_test_store.dart';
+import '../../helpers/real_until.dart';
 
 /// 小说作品页的主操作区（2026-09-27「浏览」阶段 2）：「加入书架」只建在线书、
 /// 不开阅读器，建好后同一位置变成「移出书架」；「下载」与加入书架分开，弹章节
@@ -454,10 +455,11 @@ void main() {
         expect(await storedDetails(), LnReaderNovelDetails.empty);
         gated.gate.complete();
         await pumpUntil(tester, find.text('Author A'));
-        for (int i = 0; i < 200; i++) {
-          if ((await storedDetails()).author != null) break;
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-        }
+        await untilRealAsync(
+          () async => (await storedDetails()).author != null,
+          what: 'refreshed novel details (author) stored',
+          interval: const Duration(milliseconds: 50),
+        );
         final LnReaderNovelDetails details = await storedDetails();
         expect(details.author, 'Author A');
         expect(details.summary, 'Summary A');

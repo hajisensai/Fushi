@@ -36,6 +36,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/pump_real_until.dart';
 
 class _App extends AppModel {
   _App() : super(testPlatformServices()) {
@@ -1402,14 +1403,12 @@ void main() {
     // 只能「让出真实时间 + pump」交替推进。以前固定 20 轮 × 50 ms：整批并发跑、机器忙时
     // 1 秒内走不完这几步，垫底层还没撤就断言，成了看机器负载的伪红。改成按真实时间截止
     // （与断言无关，只放宽等真实 IO 的预算），解出来就立即停。
-    final Stopwatch waited = Stopwatch()..start();
-    while (images.evaluate().length > 1 &&
-        waited.elapsed < const Duration(seconds: 15)) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => images.evaluate().length <= 1,
+      what: '垫底层撤掉、只剩新图',
+      realStep: const Duration(milliseconds: 20),
+    );
     expect(images, findsOneWidget);
     expect(identical(tester.state(images), fresh), isTrue);
   });

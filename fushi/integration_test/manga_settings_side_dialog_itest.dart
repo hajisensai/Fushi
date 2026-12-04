@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show FlutterExceptionHandler;
 import 'package:flutter/services.dart';
@@ -91,12 +92,10 @@ void main() {
     });
     final bool floatingBefore = appModel.prefsRepo.mangaChromeFloating;
     final String directionBefore = appModel.prefsRepo.mangaReadingDirection;
-    final String sideBefore =
-        appModel.prefsRepo.getPref(
-              kReaderSettingsPanelSidePref,
-              defaultValue: 'right',
-            )
-            as String;
+    final String sideBefore = appModel.prefsRepo.prefOf<String>(
+      kReaderSettingsPanelSidePref,
+      'right',
+    );
     final NavigatorState navigator = appModel.navigatorKey.currentState!;
     bool readerOpen = false;
 

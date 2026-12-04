@@ -271,9 +271,11 @@ void main() {
         (VideoMetadataImageRow row) => row.kind == 'cover',
       );
       expect(cover.remoteUrl, 'https://image.example/old-poster.jpg');
+      // 比逻辑路径（StoredPath）：解析成本机路径的拼接分隔符随根的写法与宿主而变，
+      // 库里存的身份才是「同一个文件」的判据。
       expect(
-        rootRegistry.resolveNullable(cover.localPath),
-        'D:/Movies/old-poster.jpg',
+        cover.localPath,
+        rootRegistry.toStored('D:/Movies/old-poster.jpg'),
         reason: '已下载的本地封面不能被重刮清掉',
       );
       expect(

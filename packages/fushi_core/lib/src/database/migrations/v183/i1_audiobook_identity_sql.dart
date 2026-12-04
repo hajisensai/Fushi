@@ -56,12 +56,13 @@ enum AudiobookTextBindingKind {
   /// 落库值（冻结）。
   final String sqlValue;
 
-  /// 由落库值解析；未知值抛 [StateError]（库里只可能出现本枚举写进去的值）。
+  /// 由落库值解析；未知值抛 [FormatException]。列没有 CHECK 约束，库可能来自备份恢复 /
+  /// 合并导入（别的版本写的），读到的值按持久化数据解码，不当本进程的不变式。
   static AudiobookTextBindingKind parse(String raw) {
     for (final AudiobookTextBindingKind kind in values) {
       if (kind.sqlValue == raw) return kind;
     }
-    throw StateError('unknown audiobook text_binding: $raw');
+    throw FormatException('unknown audiobook text_binding', raw);
   }
 }
 

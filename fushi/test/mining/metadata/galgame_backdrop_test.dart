@@ -9,7 +9,11 @@ import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/mining/metadata/adapters/vndb_adapter.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_draft.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart';
+import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
+
+import '../../helpers/managed_file_reclaim.dart';
 
 /// v155：游戏的横版背景——VNDB 不出截图背景、draft 往返与
 /// 合并、仓储落图（显式换 / 自动补）与删游戏后的文件回收。
@@ -59,15 +63,24 @@ void main() {
     late FushiDatabase db;
     late Directory dir;
     late GalgameRepository repo;
+    late ManagedFileKeeper reclaim;
     int downloads = 0;
 
     setUp(() async {
       db = FushiDatabase.forTesting(NativeDatabase.memory());
       dir = Directory.systemTemp.createTempSync('gal_backdrop_');
       downloads = 0;
+      // 附加图落在生产位置（documents 下的 video_covers/items），文件由受管文件账本回收。
+      reclaim = installManagedFileReclaim(db, documents: dir.path);
       repo = GalgameRepository(
         db,
-        itemImagesDirectory: Directory(p.join(dir.path, 'items')),
+        itemImagesDirectory: Directory(
+          p.join(
+            dir.path,
+            VideoStorage.coversDirName,
+            VideoStorage.itemImagesDirName,
+          ),
+        ),
         itemImageDownload: (String url) async {
           downloads++;
           return File(p.join(dir.path, 'dl_$downloads.gif'))
@@ -126,9 +139,13 @@ void main() {
       );
       expect(downloads, 1, reason: '自动补齐不覆盖已有背景');
 
+      final File backdrop = File(rootRegistry.resolve(row.path));
       await repo.remove('g1');
       expect(await db.getAllItemImages(), isEmpty);
-      expect(File(rootRegistry.resolve(row.path)).existsSync(), isFalse);
+      // 删游戏路径不删文件：删行触发器释放账本引用，唯一回收器 ManagedFileKeeper 删。
+      expect(backdrop.existsSync(), isTrue, reason: '删除路径不是删除者');
+      await reclaim.runPass();
+      expect(backdrop.existsSync(), isFalse, reason: '没人引用的背景图被回收');
     });
 
     test('游戏不在库：不下载', () async {

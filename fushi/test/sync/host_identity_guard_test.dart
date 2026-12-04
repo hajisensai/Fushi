@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
+
 /// 批 3 B5：互联 host 身份只有一个口径（`HostIdentity`，
 /// `packages/fushi_engine/lib/sync/host_identity.dart`）。
 ///

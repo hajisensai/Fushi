@@ -26,6 +26,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsFieldDef, SrsNoteTypeView;
 import 'package:fushi_engine/srs/srs_miner.dart';
+import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi/src/anki/anki_backup_word_reader.dart';
 import 'package:fushi/src/anki/anki_deck_reposition_dialogs.dart';
@@ -266,7 +267,13 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
     // 字段映射；否则它只剩一行目标（或「开启 Fushi 复习」入口）。Anki 专属项全在
     // schema 的「Anki」折叠分组里，不在正文。
     final bool srsEnabled = ref.watch(srsModuleEnabledProvider);
-    final bool toReview = ref.watch(srsMiningToReviewProvider);
+    // 分段行选中哪一档读挖词目标的有效值（[MiningDestination.reviewsInFushi]）；「Fushi 复习」
+    // 分组只在卡真落进本机复习时展开（[MiningDestination.landsInLocalReview]；开着「制卡到
+    // 已配对设备」时落点由主机决定，本机牌组 / 笔记类型不生效）。
+    final AnkiSettingsReviewLayout layout = ankiSettingsReviewLayoutFor(
+      ref.watch(miningDestinationProvider),
+    );
+    final bool toReview = layout.targetRowSelectsReview;
 
     // 首屏各分组错峰进场（M3E spring；墨水屏 / 减弱动态效果下瞬间到位）。
     int entrance = 0;
@@ -297,7 +304,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
               ],
             ),
           ),
-          if (toReview)
+          if (layout.showsReviewSection)
             enter(
               'card_section_srs',
               AdaptiveSettingsSection(
@@ -2892,3 +2899,22 @@ class _AnkiHandlebarPickerDialogState extends State<AnkiHandlebarPickerDialog> {
     );
   }
 }
+
+/// 制卡设置正文里「挖词目标」分段行与「Fushi 复习」分组的形态（由制卡目标投影）。
+typedef AnkiSettingsReviewLayout = ({
+  /// 分段行选中「Fushi 复习」：读挖词目标的有效值（[MiningDestination.reviewsInFushi]），
+  /// 转发给已配对设备时同样反映本机挖词目标。
+  bool targetRowSelectsReview,
+
+  /// 展开「Fushi 复习」分组（牌组 / 笔记类型 / 字段映射）：只在卡真落进本机复习时
+  /// （[MiningDestination.landsInLocalReview]）——转发给已配对设备时落点由主机决定，本机
+  /// 牌组 / 笔记类型不生效。
+  bool showsReviewSection,
+});
+
+AnkiSettingsReviewLayout ankiSettingsReviewLayoutFor(
+  MiningDestination destination,
+) => (
+  targetRowSelectsReview: destination.reviewsInFushi,
+  showsReviewSection: destination.landsInLocalReview,
+);

@@ -4,8 +4,8 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show Uint8List, debugPrint;
-import 'package:flutter/services.dart'
-    show MethodChannel, MissingPluginException, PlatformException;
+import 'package:flutter/services.dart' show PlatformException;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:image/image.dart' as img;
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
@@ -147,7 +147,8 @@ Future<String?> ensureShortcutIcoFile(Uint8List sourceBytes) async {
   return dest.path;
 }
 
-const MethodChannel _windowChannel = MethodChannel('app.fushi/window');
+const FushiContractChannel<FushiWindowMethod> _windowChannel =
+    FushiChannels.window;
 
 /// 换图标后同步桌面 / 开始菜单快捷方式图标（仅 Windows，其它平台 no-op）。
 ///
@@ -157,7 +158,7 @@ const MethodChannel _windowChannel = MethodChannel('app.fushi/window');
 ///
 /// 任一步失败只 debugPrint 降级，不抛错（与现有「换图标」体感一致，不弹错误 toast）。
 Future<void> syncWindowsShortcutIcons(Uint8List sourceBytes) async {
-  if (!Platform.isWindows) {
+  if (!FushiWindowMethods.setShortcutIcon.isSupported) {
     return;
   }
   try {
@@ -167,14 +168,12 @@ Future<void> syncWindowsShortcutIcons(Uint8List sourceBytes) async {
       return;
     }
     // 注意：入参 key 是 'iconPath'（与 setWindowIcon 的 'path' 不同，别混）。
-    await _windowChannel.invokeMethod<dynamic>(
-      'setShortcutIcon',
+    await _windowChannel.invoke<bool>(
+      FushiWindowMethods.setShortcutIcon,
       <String, String>{'iconPath': icoPath},
     );
   } on PlatformException catch (e) {
     debugPrint('syncWindowsShortcutIcons: 原生改 .lnk 失败：$e');
-  } on MissingPluginException catch (e) {
-    debugPrint('syncWindowsShortcutIcons: setShortcutIcon 未实现：$e');
   } catch (e) {
     debugPrint('syncWindowsShortcutIcons: 同步快捷方式图标异常：$e');
   }

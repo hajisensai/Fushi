@@ -9,11 +9,11 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi_core/fushi_core.dart';
-
-import 'test_platform_services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/media_history_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+
+import 'test_platform_services.dart';
 
 /// 测试显式注入的内存偏好（生产代码没有「偏好没装载就读默认值」「来源没接库就落到进程
 /// 内存」的回退：`AppModel` 的偏好 getter 装载前抛，`MediaSource` 没接库就读写也抛）。

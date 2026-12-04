@@ -62,7 +62,7 @@ Future<String> _seedEpisode(
     '${dir.path}${Platform.pathSeparator}$title.srt',
   ).writeAsString(srt);
   final String bookUid = singleVideoBookUid(videoFile.path);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: Value(title),

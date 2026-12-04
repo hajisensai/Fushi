@@ -319,10 +319,7 @@ void main() {
       find.byKey(const ValueKey<String>('dict-detail-enabled-三省堂国語辞典 第七版')),
     );
     await _settle(tester);
-    expect(
-      model.dictRepo.dictionaries.first.isHidden(JapaneseLanguage.instance),
-      isTrue,
-    );
+    expect(model.dictRepo.dictionaries.first.isTermHidden, isTrue);
     expect(tester.takeException(), isNull);
   });
 
@@ -570,7 +567,7 @@ void main() {
     await _settle(tester);
     final Map<String, bool> hidden = <String, bool>{
       for (final Dictionary d in model.dictRepo.termDictionaries)
-        d.name: d.isHidden(JapaneseLanguage.instance),
+        d.name: d.isTermHidden,
     };
     expect(hidden, <String, bool>{
       'JMdict': true,
@@ -585,9 +582,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('dict-batch-enable')));
     await _settle(tester);
     expect(
-      model.dictRepo.termDictionaries.where(
-        (Dictionary d) => d.isHidden(JapaneseLanguage.instance),
-      ),
+      model.dictRepo.termDictionaries.where((Dictionary d) => d.isTermHidden),
       isEmpty,
     );
 

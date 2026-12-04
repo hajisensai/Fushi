@@ -32,7 +32,7 @@ void main() {
     () async {
       final Directory curDir = await _tempDir('fs_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final FushiDatabase cur = FushiDatabase(curDir.path);
       final FavoriteSentenceRepository curRepo = FavoriteSentenceRepository(
         cur,
       );
@@ -64,7 +64,7 @@ void main() {
 
       final Directory srcDir = await _tempDir('fs_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final FushiDatabase src = FushiDatabase(srcDir.path);
       final FavoriteSentenceRepository srcRepo = FavoriteSentenceRepository(
         src,
       );
@@ -108,9 +108,7 @@ void main() {
         zipPath: zip,
       );
 
-      final FushiDatabase after = FushiDatabase.forTestingDirectory(
-        curDir.path,
-      );
+      final FushiDatabase after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final List<FavoriteSentence> all = await FavoriteSentenceRepository(
         after,
@@ -144,7 +142,7 @@ void main() {
     () async {
       final Directory curDir = await _tempDir('fs_cur2_');
       addTearDown(() => cleanupTempDir(curDir));
-      final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final FushiDatabase cur = FushiDatabase(curDir.path);
       await FavoriteSentenceRepository(cur).add(
         FavoriteSentence(
           id: 'hl_keep',
@@ -160,9 +158,7 @@ void main() {
 
       final Directory srcDir = await _tempDir('fs_src2_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final FushiDatabase src = FushiDatabase.forTestingDirectory(
-        srcDir.path,
-      ); // no fav sentences
+      final FushiDatabase src = FushiDatabase(srcDir.path); // no fav sentences
       final Directory zipDir = await _tempDir('fs_zip2_');
       addTearDown(() => cleanupTempDir(zipDir));
       final String zip = p.join(zipDir.path, 'b.zip');
@@ -174,9 +170,7 @@ void main() {
         zipPath: zip,
       );
 
-      final FushiDatabase after = FushiDatabase.forTestingDirectory(
-        curDir.path,
-      );
+      final FushiDatabase after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final List<FavoriteSentence> all = await FavoriteSentenceRepository(
         after,

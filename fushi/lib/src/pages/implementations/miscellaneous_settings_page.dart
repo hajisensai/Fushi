@@ -1,94 +1,45 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
-import 'package:fushi/src/settings/settings_detail_page.dart';
-import 'package:fushi/src/settings/settings_schema_widgets.dart';
 import 'package:fushi/src/pages/implementations/crop_image_dialog_page.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/app_icon_apply.dart';
 import 'package:fushi/src/utils/misc/app_icon_preferences.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
-import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
-/// 应用图标（app icon）设置子页。薄壳：把 [MiscellaneousSettingsBody] 投影进与
-/// 统一设置详情面板完全一致的页壳（见 [buildSettingsDetailShell]），不再使用自带
-/// 的 [AdaptiveSettingsScaffold]——从「外观」设置点进来不会再有脚手架/卡片风格跳变
-/// （TODO-317）。正文是 Android/Windows 的图标网格，故走 `SettingsDestination.body`
-/// 逃生口而非 schema items。
-class MiscellaneousSettingsPage extends BasePage {
-  const MiscellaneousSettingsPage({super.key});
+/// 「外观 › 应用图标」子页里的图标网格：schema 行 `appearance.app_icon.cli.icon`
+/// （[buildAppIconSettingsDestination]）的自绘正文。预设切换与自定义图标走
+/// `app_icon_apply.dart`，与该行的控制通道入口同一份业务。只在
+/// [appIconSwitchSupported]（Android / Windows）的平台出现。
+class AppIconPresetGrid extends BasePage {
+  const AppIconPresetGrid({super.key});
 
   @override
-  BasePageState<MiscellaneousSettingsPage> createState() =>
-      _MiscellaneousSettingsPageState();
+  BasePageState<AppIconPresetGrid> createState() => _AppIconPresetGridState();
 }
 
-class _MiscellaneousSettingsPageState
-    extends BasePageState<MiscellaneousSettingsPage> {
-  @override
-  Widget build(BuildContext context) {
-    final SettingsContext settingsContext = SettingsContext(
-      context: context,
-      appModel: appModel,
-      ref: ref,
-      readerSource: ReaderFushiSource.instance,
-      refresh: () {
-        if (mounted) setState(() {});
-      },
-    );
-
-    final SettingsDestination destination = SettingsDestination(
-      id: SettingsDestinationId.appIcon,
-      title: t.app_icon_label,
-      icon: FushiIcons.widgets,
-      sections: const <SettingsSection>[],
-      body: (_) => const MiscellaneousSettingsBody(),
-    );
-
-    return buildSettingsDetailShell(
-      context: context,
-      settingsContext: settingsContext,
-      destination: destination,
-    );
-  }
-}
-
-/// 应用图标设置正文（无脚手架）。返回一个 [Column]，自身不带 `Scaffold` / 独立
-/// 滚动——外层（统一设置详情壳或脚手架）已提供滚动与内边距，与 [AnkiSettingsBody]
-/// / [ProfileManagementBody] 同范式。
-class MiscellaneousSettingsBody extends BasePage {
-  const MiscellaneousSettingsBody({super.key});
-
-  @override
-  BasePageState<MiscellaneousSettingsBody> createState() =>
-      _MiscellaneousSettingsBodyState();
-}
-
-class _MiscellaneousSettingsBodyState
-    extends BasePageState<MiscellaneousSettingsBody> {
+class _AppIconPresetGridState extends BasePageState<AppIconPresetGrid> {
   /// 当前生效的预设 key。**不留本地副本**：唯一真值是
   /// [currentAppIconSelection]（rail 与窗口图标读的也是它）。此前这里存了一份
   /// `_currentIcon`，与那个 notifier 各写各的——正是本 PR 要消灭的形状。
   String get _currentIcon => currentAppIconSelection.value.presetKey;
   bool _switching = false;
-  bool _customSupported = false;
 
   @override
   void initState() {
@@ -97,27 +48,18 @@ class _MiscellaneousSettingsBodyState
   }
 
   Future<void> _loadCurrentIcon() async {
+    // 「能否自定义」是全局判据（app_icon_apply.dart），网格与分组脚注都读它。
+    unawaited(loadAppIconCustomSupport());
     if (Platform.isAndroid) {
-      final results = await Future.wait([
-        FushiChannels.iconSwitch.invokeMethod<String>('getCurrentIcon'),
-        FushiChannels.iconSwitch.invokeMethod<bool>(
-          'isCustomShortcutSupported',
-        ),
-      ]);
+      final String? current = await FushiChannels.iconSwitch
+          .invokeMethod<String>('getCurrentIcon');
       await publishAppIconSelection(
-        AppIconSelection(presetKey: (results[0] as String?) ?? 'default'),
+        AppIconSelection(presetKey: current ?? 'default'),
       );
-      if (!mounted) return;
-      setState(() {
-        _customSupported = (results[1] as bool?) ?? false;
-      });
     } else if (Platform.isWindows) {
       await loadAppIconSelection();
-      if (!mounted) return;
-      setState(() {
-        _customSupported = true; // Windows 支持任意图片
-      });
     }
+    if (mounted) setState(() {});
   }
 
   Future<void> _switchPreset(String key) async {
@@ -248,40 +190,21 @@ class _MiscellaneousSettingsBodyState
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    if (!Platform.isAndroid && !Platform.isWindows) {
-      // 本平台不支持换图标：占位说明，不渲染空设置卡。
-      return FushiPlaceholderMessage(
-        icon: FushiIcons.widgets,
-        message: t.icon_shortcut_unsupported,
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // section 标题用「预设」语义；页头已经是「应用图标」，行级不再第三次
-        // 重复同一文案（图标网格直接作为卡片内容，不套多余的行标题）。
-        AdaptiveSettingsSection(
-          title: t.app_icon_presets,
-          children: [
-            Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: tokens.spacing.rowHorizontal,
-                vertical: tokens.spacing.rowVertical,
-              ),
-              child: _buildIconGrid(),
-            ),
-          ],
-        ),
-        if (_customSupported)
-          // 静态提示不伪装成设置行（行标题会被 titleMaxLines 截断、还带行高 /
-          // 分隔线语义），用 schema section footer 同款的分组脚注（样式按设计
-          // 系统由 SettingsSectionFooter 自己取）。
-          SettingsSectionFooter(t.icon_custom_hint),
-      ],
+    // 分组标题「预设」与脚注由 schema 分组画；这里只画网格本身。
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: tokens.spacing.rowHorizontal,
+        vertical: tokens.spacing.rowVertical,
+      ),
+      child: ValueListenableBuilder<bool>(
+        valueListenable: appIconCustomSupported,
+        builder: (BuildContext context, bool customSupported, Widget? _) =>
+            _buildIconGrid(customSupported: customSupported),
+      ),
     );
   }
 
-  Widget _buildIconGrid() {
+  Widget _buildIconGrid({required bool customSupported}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final presets = [
       _IconOption(
@@ -296,7 +219,7 @@ class _MiscellaneousSettingsBodyState
       runSpacing: tokens.spacing.gap,
       children: [
         for (final preset in presets) _buildPresetTile(preset),
-        if (_customSupported) _buildCustomTile(),
+        if (customSupported) _buildCustomTile(),
       ],
     );
   }
@@ -411,4 +334,51 @@ class _IconOption {
   final String key;
   final String label;
   final String asset;
+}
+
+/// 「外观 › 应用图标」子页：图标网格是 schema 行（值的读写、自定义图标的控制
+/// 通道入口都声明在这一行上，设置页、搜索、`fushi_cli config` 同源）。
+SettingsDestination buildAppIconSettingsDestination() => SettingsDestination(
+  id: SettingsDestinationId.appIcon,
+  title: t.app_icon_label,
+  icon: FushiIcons.widgets,
+  sections: <SettingsSection>[
+    SettingsSection(
+      id: 'appearance.app_icon.presets',
+      title: t.app_icon_presets,
+      // 「…或在下方选择自定义图片」只在网格里真有自定义格时说。
+      footerBuilder: (SettingsContext _) =>
+          appIconCustomSupported.value ? t.icon_custom_hint : null,
+      liveListenable: (SettingsContext _) => appIconCustomSupported,
+      items: <SettingsItem>[
+        SettingsCustomItem(
+          id: '${kAppIconIdPrefix}icon',
+          visible: (SettingsContext _) => appIconSwitchSupported,
+          searchTitle: t.app_icon_presets,
+          builder: (SettingsContext _) => const AppIconPresetGrid(),
+          cliValue: SettingsCliValue(
+            read: (SettingsContext _) =>
+                currentAppIconSelection.value.presetKey,
+            write: _writePresetIcon,
+            help:
+                '预设图标 key（${presetIconAssets.keys.join(' / ')}）；'
+                '自定义图片用 `config run ${kAppIconIdPrefix}set_custom`',
+            options: (SettingsContext _) => presetIconAssets.keys.toList(),
+          ),
+        ),
+      ],
+    ),
+  ],
+);
+
+/// 应用图标行的 id 前缀（控制通道 wire id，原样保留）：
+/// `appearance.app_icon.cli.icon` / `appearance.app_icon.cli.set_custom`。
+const String kAppIconIdPrefix = 'appearance.app_icon.cli.';
+
+Future<void> _writePresetIcon(SettingsContext _, String raw) async {
+  final String key = raw.trim();
+  final bool ok = await applyPresetAppIcon(key);
+  if (!ok) {
+    throw StateError('系统拒绝切换应用图标（原生图标接口返回失败）');
+  }
 }

@@ -1026,12 +1026,10 @@ SettingsDestination buildVideoDestination() {
             ],
             selected: (SettingsContext settingsContext) =>
                 (parseSelectableVideoMetadataProvider(
-                          settingsContext.appModel.prefsRepo.getPref(
-                                kVideoMetadataPrimaryProviderPref,
-                                defaultValue:
-                                    kDefaultVideoMetadataPrimaryProvider.name,
-                              )
-                              as String,
+                          settingsContext.appModel.prefsRepo.prefOf<String>(
+                            kVideoMetadataPrimaryProviderPref,
+                            kDefaultVideoMetadataPrimaryProvider.name,
+                          ),
                         ) ??
                         kDefaultVideoMetadataPrimaryProvider)
                     .name,
@@ -1062,12 +1060,10 @@ SettingsDestination buildVideoDestination() {
             icon: Icons.language_outlined,
             placeholder: t.video_source_scrape_locale_follow_original,
             value: (SettingsContext settingsContext) =>
-                (settingsContext.appModel.prefsRepo.getPref(
-                          kVideoMetadataLocalePref,
-                          defaultValue: '',
-                        )
-                        as String)
-                    .trim(),
+                (settingsContext.appModel.prefsRepo.prefOf<String>(
+                  kVideoMetadataLocalePref,
+                  '',
+                )).trim(),
             resetValue: (SettingsContext settingsContext) => '',
             onChanged: (SettingsContext settingsContext, String value) async {
               await commitVideoMetadataRuntimePreference(
@@ -1132,12 +1128,10 @@ SettingsDestination buildVideoDestination() {
             title: t.video_metadata_download_staff_images,
             subtitle: t.video_metadata_download_staff_images_hint,
             icon: Icons.people_outline,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.getPref(
-                      kVideoMetadataStaffImagesPref,
-                      defaultValue: false,
-                    )
-                    as bool,
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .prefOf<bool>(kVideoMetadataStaffImagesPref, false),
             onChanged: (SettingsContext settingsContext, bool value) async {
               await settingsContext.appModel.prefsRepo.setPref(
                 kVideoMetadataStaffImagesPref,
@@ -3380,11 +3374,10 @@ String _videoDragSeekSensitivityLabel(VideoSeekSensitivity value) {
 /// 识别词行的副标题：规则条数 + 非法行条数。非法行不静默吞，用户必须看得见。
 String videoScrapeIdentifierWordsSubtitle(SettingsContext settingsContext) {
   final ScrapeIdentifierWordParseResult parsed = ScrapeIdentifierWords.parse(
-    settingsContext.appModel.prefsRepo.getPref(
-          kVideoMetadataIdentifierWordsPref,
-          defaultValue: '',
-        )
-        as String,
+    settingsContext.appModel.prefsRepo.prefOf<String>(
+      kVideoMetadataIdentifierWordsPref,
+      '',
+    ),
   );
   if (parsed.words.isEmpty && parsed.errors.isEmpty) {
     return t.video_metadata_identifier_words_empty;
@@ -3436,12 +3429,10 @@ Future<void> showVideoScrapeIdentifierWordsDialog(
   final String? saved = await showAppDialog<String>(
     context: settingsContext.context,
     builder: (BuildContext dialogContext) => _IdentifierWordsDialog(
-      initialText:
-          settingsContext.appModel.prefsRepo.getPref(
-                kVideoMetadataIdentifierWordsPref,
-                defaultValue: '',
-              )
-              as String,
+      initialText: settingsContext.appModel.prefsRepo.prefOf<String>(
+        kVideoMetadataIdentifierWordsPref,
+        '',
+      ),
     ),
   );
   if (saved == null) return;

@@ -260,7 +260,7 @@ class _FakeOcrService implements MangaOcrService {
 }
 
 /// 记下每次进度写库的库（manga-4 节流断言用）。
-class _CountingDb extends FushiDatabase {
+final class _CountingDb extends FushiDatabase {
   _CountingDb() : super.forTesting(NativeDatabase.memory());
 
   final List<int> progressWrites = <int>[];
@@ -283,7 +283,7 @@ class _CountingDb extends FushiDatabase {
 }
 
 /// 进度写库在 [failOn] 页数上抛错的库（停下时补写进度失败不能顶掉停下原因）。
-class _FailingProgressDb extends FushiDatabase {
+final class _FailingProgressDb extends FushiDatabase {
   _FailingProgressDb({required this.failOn})
     : super.forTesting(NativeDatabase.memory());
 

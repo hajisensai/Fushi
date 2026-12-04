@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
@@ -138,7 +139,8 @@ DataRootMigrationTarget resolveDataRootMigrationTarget({
   final String canonDefaultDocs = p.canonicalize(defaultDocumentsRoot);
   // 伞目录 = 默认 documents 根的父目录。`defaultDocumentsChildSegments` 恒有 ≥2 段
   // （`Fushi/data`），故伞目录绝不会等于共享的平台 `Documents` 本身——否则「挑 Documents
-  // 根」会被误判成默认位置。该不变量由 `data_root_default_location_test.dart` 守卫。
+  // 根」会被误判成默认位置。该不变量由 `data_root_default_location_migration_test.dart`
+  // （「挑共享 Documents 根本身不是默认位置」）守卫。
   final String canonUmbrella = p.canonicalize(p.dirname(defaultDocumentsRoot));
   if (canonPicked == canonDefaultDocs || canonPicked == canonUmbrella) {
     return DataRootMigrationTarget.defaultLocation(
@@ -494,9 +496,9 @@ class DataRootMigrator {
         );
     if (canonNew == p.canonicalize(req.oldDocumentsRoot.path) ||
         canonNew == p.canonicalize(req.oldSupportRoot.path) ||
-        (p.isWithin(p.canonicalize(req.oldDocumentsRoot.path), canonNew) &&
+        (PathContainment.local(req.oldDocumentsRoot.path).contains(canonNew) &&
             !nestedInSharedDocuments) ||
-        p.isWithin(p.canonicalize(req.oldSupportRoot.path), canonNew)) {
+        PathContainment.local(req.oldSupportRoot.path).contains(canonNew)) {
       throw const DataRootMigrationException('新数据根不能位于旧数据目录内部');
     }
     // TODO-1182：拒绝把含正在运行 exe 的目录（安装目录）或其祖先目录当数据根。否则搬大库
@@ -504,7 +506,7 @@ class DataRootMigrator {
     final String? exe = req.resolvedExecutablePath;
     if (exe != null && exe.trim().isNotEmpty) {
       final String canonExe = p.canonicalize(exe);
-      if (p.isWithin(canonNew, canonExe)) {
+      if (PathContainment.local(canonNew).contains(canonExe)) {
         throw const DataRootMigrationException(
           '新数据根不能是应用安装目录（含正在运行的程序），请另选一个空目录',
         );
@@ -1251,14 +1253,11 @@ class DocumentsPathRebaser {
     final String root = _stripTrailingSeparator(oldRoot.replaceAll('\\', '/'));
     final String normalized = path.replaceAll('\\', '/');
     if (normalized == root) return true;
-    if (!normalized.startsWith('$root/')) return false;
+    final String? rest = slashPathUnder(root, normalized);
+    if (rest == null) return false;
     final Set<String>? scope = scopeTopLevelNames;
     if (scope == null) return true;
-    final String first = normalized
-        .substring(root.length + 1)
-        .split('/')
-        .first
-        .toLowerCase();
+    final String first = rest.split('/').first.toLowerCase();
     return scope.any((String owned) => owned.toLowerCase() == first);
   }
 

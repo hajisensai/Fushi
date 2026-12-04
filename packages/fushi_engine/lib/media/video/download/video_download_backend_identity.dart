@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 
 /// 一个下载后端**实例**的身份。
@@ -68,22 +69,18 @@ const String videoDownloadEmbeddedBackendUnavailableMessage =
     'The built-in download engine runtime could not be loaded. Reinstall the '
     'complete package, or switch to external qBittorrent in download settings.';
 
-/// 当前配置对应的后端**实例身份**（不含分类）。
+/// 当前配置对应的后端**实例身份**（不含分类）。[resolvedBackend] 是已经按落点规则定下的
+/// 具体后端（内置引擎此刻可不可用由调用方的 `TorrentBackendFactory.placement` 判过；没有
+/// 落点时用 [throwNoVideoDownloadPlacement] 报原因）。
 VideoDownloadBackendIdentity buildVideoDownloadBackendIdentity({
   required QbConnectionConfig config,
   required String resolvedBackend,
   required String embeddedInstallationId,
-  bool embeddedAvailable = true,
 }) {
   if (resolvedBackend == QbConnectionConfig.backendEmbedded) {
-    if (!embeddedAvailable) {
-      throw const VideoDownloadBackendUnavailable(
-        videoDownloadEmbeddedBackendUnavailableMessage,
-      );
-    }
     final String installationId = embeddedInstallationId.trim();
     if (installationId.isEmpty) {
-      throw ArgumentError('embedded installation id must not be empty');
+      throw ContractError('embedded installation id must not be empty');
     }
     return VideoDownloadBackendIdentity(
       kind: QbConnectionConfig.backendEmbedded,
@@ -98,7 +95,10 @@ VideoDownloadBackendIdentity buildVideoDownloadBackendIdentity({
         : 'url:${config.remoteHostUrl.trim()}';
     if (config.remoteHostUrl.trim().isEmpty &&
         config.remoteHostId.trim().isEmpty) {
-      throw ArgumentError('download device must be chosen');
+      // 设置里还没选下载设备：用户配置的运行期状态，不是调用方违约。
+      throw const VideoDownloadBackendUnavailable(
+        'download device must be chosen',
+      );
     }
     final String identity = _sha256('fushi_host|$hostKey');
     return VideoDownloadBackendIdentity(
@@ -109,7 +109,10 @@ VideoDownloadBackendIdentity buildVideoDownloadBackendIdentity({
   }
   final String address = normalizeQbBackendAddress(config.baseUrl);
   if (address.isEmpty) {
-    throw ArgumentError('qBittorrent address must not be empty');
+    // 设置里还没填 qBittorrent 地址：用户配置的运行期状态，不是调用方违约。
+    throw const VideoDownloadBackendUnavailable(
+      'Set the qBittorrent address in download settings.',
+    );
   }
   final String identity = _sha256(
     'qbittorrent|$address|${config.username.trim()}',
@@ -121,18 +124,42 @@ VideoDownloadBackendIdentity buildVideoDownloadBackendIdentity({
   );
 }
 
+/// 本机没有落点后端（`TorrentBackendFactory.placement` 为 null）时如实抛出原因：配置
+/// 解析到内置引擎 → [VideoDownloadBackendUnavailable]（运行库缺失 / 下载服务还没备好
+/// 路径，`auto` 也没有配好的 qB 可退）；解析到互联设备 → 没选定设备；解析到 qB → 地址
+/// 不合法。调用方据此区分「需要用户处理的不可用」与「没配置」。
+Never throwNoVideoDownloadPlacement(
+  QbConnectionConfig config, {
+  required bool embeddedSupported,
+}) {
+  switch (config.resolveBackend(embeddedSupported: embeddedSupported)) {
+    case QbConnectionConfig.backendEmbedded:
+      throw const VideoDownloadBackendUnavailable(
+        videoDownloadEmbeddedBackendUnavailableMessage,
+      );
+    // 没选下载设备 / qB 地址不合法：用户配置的运行期状态（与 [buildVideoDownloadBackendIdentity]
+    // 同一口径），不是调用方违约。
+    case QbConnectionConfig.backendFushiHost:
+      throw const VideoDownloadBackendUnavailable(
+        'download device must be chosen',
+      );
+    default:
+      throw const VideoDownloadBackendUnavailable(
+        'Set the qBittorrent address in download settings.',
+      );
+  }
+}
+
 /// 当前配置对应的新任务落点（实例身份 + 当前投放分类）。
 VideoDownloadBackendTarget buildVideoDownloadBackendTarget({
   required QbConnectionConfig config,
   required String resolvedBackend,
   required String embeddedInstallationId,
-  bool embeddedAvailable = true,
 }) => VideoDownloadBackendTarget(
   identity: buildVideoDownloadBackendIdentity(
     config: config,
     resolvedBackend: resolvedBackend,
     embeddedInstallationId: embeddedInstallationId,
-    embeddedAvailable: embeddedAvailable,
   ),
   category: config.category,
 );

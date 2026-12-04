@@ -1,6 +1,7 @@
 import 'package:test/test.dart';
 
 import '../../pages/reader_fushi_page_source_corpus.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// TODO-702 源码守卫：有声书「退出即停（默认）/ 后台续播（可选）」。
 ///
@@ -15,20 +16,17 @@ import '../../pages/reader_fushi_page_source_corpus.dart';
 /// dispose 路径需要完整 WebView reader 栈，host 测试环境跑不起来，故落在源码守卫层
 /// （最强可落地层），与 `audio_lifecycle_flush_wiring_static_test.dart` 同范式。
 void main() {
-  final String src = readReaderPageSource();
+  final DartSource readerDart = DartSource.files(readerFushiPageFiles());
 
-  RegExpMatch? disposeBody() => RegExp(
-    r'  @override\n  void dispose\(\) \{(.*?)\n    super\.dispose\(\);\n  \}',
-    dotAll: true,
-  ).firstMatch(src);
+  String disposeBody() =>
+      readerDart.bodyCode('dispose', owner: '_ReaderFushiPageState');
 
   test(
     'reader dispose still detaches the audiobook reader (no controller dispose)',
     () {
-      final RegExpMatch? body = disposeBody();
-      expect(body, isNotNull, reason: '找不到阅读器 dispose 方法体');
+      final String body = disposeBody();
       expect(
-        body!.group(1),
+        body,
         contains('appModel.audiobookSession.detachReader(this);'),
         reason: '退书必须先 detachReader（卸 WebView 侧回调，不 dispose 控制器）',
       );
@@ -36,9 +34,7 @@ void main() {
   );
 
   test('default (background-play OFF) stops the session on exit (TODO-702)', () {
-    final RegExpMatch? body = disposeBody();
-    expect(body, isNotNull);
-    final String dispose = body!.group(1)!;
+    final String dispose = disposeBody();
     // 默认退出即停：按 !audiobookBackgroundPlay 分流，追加 unawaited(stop())。
     expect(
       RegExp(
@@ -58,9 +54,7 @@ void main() {
   test(
     'exit-stop is guarded by the pref, not unconditional (keeps TODO-291)',
     () {
-      final RegExpMatch? body = disposeBody();
-      expect(body, isNotNull);
-      final String dispose = body!.group(1)!;
+      final String dispose = disposeBody();
       // stop 必须落在偏好门控内：不得有无条件（顶层、非 if 内）的 stop 调用，
       // 否则后台续播开关失效（破坏 TODO-291 阶段2 的后台续播）。
       final int stopIdx = dispose.indexOf('audiobookSession.stop()');
@@ -87,12 +81,7 @@ void main() {
   // 还有 _popInProgress 单飞门 → 播放中返回被静默吞掉，直到音频真停下来才 pop）。
   // 行为层证据见 `reader_back_not_blocked_by_stop_test.dart`。
   test('onSourcePagePop fires the guarded stop without awaiting (BUG-1273)', () {
-    final RegExpMatch? body = RegExp(
-      r'Future<void> onSourcePagePop\(\) async \{(.*?)\n  \}',
-      dotAll: true,
-    ).firstMatch(src);
-    expect(body, isNotNull, reason: '找不到 onSourcePagePop 方法体');
-    final String pop = body!.group(1)!;
+    final String pop = readerDart.bodyCode('onSourcePagePop');
     expect(
       RegExp(
         r'if\s*\([^{]*!appModel\.prefsRepo\.audiobookBackgroundPlay[^{]*\)\s*\{[\s\S]*?'
@@ -120,12 +109,7 @@ void main() {
   test(
     'onSourcePagePop stop() is guarded by catchError + ErrorLogService (W1)',
     () {
-      final RegExpMatch? body = RegExp(
-        r'Future<void> onSourcePagePop\(\) async \{(.*?)\n  \}',
-        dotAll: true,
-      ).firstMatch(src);
-      expect(body, isNotNull, reason: '找不到 onSourcePagePop 方法体');
-      final String pop = body!.group(1)!;
+      final String pop = readerDart.bodyCode('onSourcePagePop');
       expect(
         RegExp(
           r'unawaited\(\s*[\s\S]*?appModel\.audiobookSession\.stop\(\)'

@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/video_fushi/**
+
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';

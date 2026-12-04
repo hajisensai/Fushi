@@ -91,25 +91,24 @@ class BackupRestoreService {
         audioDirs.add(audioSeg);
         continue;
       }
-      if (name.startsWith('$_fontsPrefix/')) {
-        if (name.length > _fontsPrefix.length + 1) fontFiles++;
+      if (slashPathUnder(_fontsPrefix, name) case final String rest) {
+        if (rest.isNotEmpty) fontFiles++;
         continue;
       }
-      if (name.startsWith('$_videosPrefix/')) {
-        if (name.length > _videosPrefix.length + 1) videoFiles++;
+      if (slashPathUnder(_videosPrefix, name) case final String rest) {
+        if (rest.isNotEmpty) videoFiles++;
         continue;
       }
-      if (name.startsWith('$_localAudioPrefix/')) {
-        final String base = name.substring(_localAudioPrefix.length + 1);
+      if (slashPathUnder(_localAudioPrefix, name) case final String base) {
         if (kLocalAudioCopyDbName.hasMatch(base)) localAudioDbs++;
         continue;
       }
-      if (name.startsWith('$_gameCoversPrefix/')) {
-        if (name.length > _gameCoversPrefix.length + 1) gameCoverFiles++;
+      if (slashPathUnder(_gameCoversPrefix, name) case final String rest) {
+        if (rest.isNotEmpty) gameCoverFiles++;
         continue;
       }
-      if (name.startsWith('$_srsMediaPrefix/')) {
-        if (name.length > _srsMediaPrefix.length + 1) srsMediaFiles++;
+      if (slashPathUnder(_srsMediaPrefix, name) case final String rest) {
+        if (rest.isNotEmpty) srsMediaFiles++;
       }
     }
     // Video presence is decided by DB rows, NOT packed files: videos live in the
@@ -194,12 +193,9 @@ class BackupRestoreService {
   /// First path segment directly under `<prefix>/` in [posixName], or null when
   /// [posixName] is not under [prefix].
   static String? _firstSegmentUnder(String posixName, String prefix) {
-    final String withSlash = '$prefix/';
-    if (!posixName.startsWith(withSlash)) return null;
-    final String rest = posixName.substring(withSlash.length);
-    if (rest.isEmpty) return null;
-    final int slash = rest.indexOf('/');
-    return slash < 0 ? rest : rest.substring(0, slash);
+    final String? rest = slashPathUnder(prefix, posixName);
+    if (rest == null || rest.isEmpty) return null;
+    return rest.split('/').first;
   }
 
   /// Reads a backup ZIP's central directory (never its file bodies) and returns
@@ -259,6 +255,10 @@ class BackupRestoreService {
         // device's own rows (see summarizeBackupEntries doc).
         peekFailed: needPeek && peek == null,
       );
+    } on NativeLibraryUnavailableError {
+      // 解包跑在 [runIsolateJobWithRoots] 里，原生 zlib 加载失败以原 Error 带回，属于硬依赖缺失，原样上抛，
+      // 不洗成「空清单」（BUG-5813 复审）。其余兜底待收窄成 `on Exception`（BUG-5816）。
+      rethrow;
     } catch (e, st) {
       debugPrint(
         'BackupRestoreService.summarizeBackupFile failed for $zipPath: $e\n$st',
@@ -301,8 +301,9 @@ class BackupRestoreService {
         ],
       );
       // 迁到当前 schema（已是当前版本时开库即关，无改写）。
-      final FushiDatabase migrate = FushiDatabase.atFile(
+      final FushiDatabase migrate = FushiDatabase.openFile(
         dbTmp,
+        access: _backupAccess,
         hostContext: hostContext,
       );
       try {
@@ -352,6 +353,10 @@ class BackupRestoreService {
       } finally {
         db.dispose();
       }
+    } on NativeLibraryUnavailableError {
+      // 原生 zlib（[_extractEntriesStreaming] 的 isolate 解包）加载失败原样上抛，不当成「peek 失败」
+      // （BUG-5813 复审）。其余兜底待收窄成 `on Exception`（BUG-5816）。
+      rethrow;
     } catch (e, st) {
       debugPrint('BackupRestoreService._peekContentRowCounts failed: $e\n$st');
       return null;
@@ -366,8 +371,9 @@ class BackupRestoreService {
 
   /// 从 [dbDirectory] 的库里删掉「音乐」类别的用户数据表（子表在前）。
   static Future<void> _stripMusicUserData(String dbDirectory) async {
-    final FushiDatabase db = FushiDatabase(
+    final FushiDatabase db = FushiDatabase.open(
       dbDirectory,
+      access: _backupAccess,
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
@@ -404,8 +410,9 @@ class BackupRestoreService {
   static Future<void> _scrubRestoredMusicCredentials(String dbDirectory) async {
     final String dbPath = AppStorageArea.mainDatabase.pathUnder(dbDirectory);
     if (!File(dbPath).existsSync() || !await _hasSqliteHeader(dbPath)) return;
-    final FushiDatabase db = FushiDatabase(
+    final FushiDatabase db = FushiDatabase.open(
       dbDirectory,
+      access: _backupAccess,
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
@@ -457,8 +464,9 @@ class BackupRestoreService {
     }
     FushiDatabase? db;
     try {
-      db = FushiDatabase(
+      db = FushiDatabase.open(
         dbDirectory,
+        access: _backupAccess,
         hostContext: AppDatabaseHostContexts.live,
       );
       final String safeBak = localLayerPath
@@ -845,8 +853,9 @@ class BackupRestoreService {
     }
     FushiDatabase? db;
     try {
-      db = FushiDatabase(
+      db = FushiDatabase.open(
         dbDirectory,
+        access: _backupAccess,
         hostContext: AppDatabaseHostContexts.live,
       );
       final String safeBak = localLayerPath
@@ -1161,9 +1170,11 @@ class BackupRestoreService {
         final bool backupHasDictionaries = archive.files.any(
           (ArchiveFile f) =>
               f.isFile &&
-              f.name
-                  .replaceAll(r'\', '/')
-                  .startsWith('$_dictionaryResourcesPrefix/'),
+              slashPathUnder(
+                    _dictionaryResourcesPrefix,
+                    f.name.replaceAll(r'\', '/'),
+                  ) !=
+                  null,
         );
 
         // TODO-1358: honour a per-category IMPORT selection (overwrite path only;
@@ -1825,8 +1836,9 @@ class BackupRestoreService {
     await _safeDelete('$srcPath-wal');
     await _safeDelete('$srcPath-shm');
     await snapshot.copy(srcPath);
-    final FushiDatabase src = FushiDatabase.atFile(
+    final FushiDatabase src = FushiDatabase.openFile(
       srcPath,
+      access: _backupAccess,
       hostContext: AppDatabaseHostContexts.localCopy,
     );
     try {
@@ -1966,8 +1978,9 @@ class BackupRestoreService {
     // 顺带取出还能播放的本地视频与书文件已不在盘上的书。
     final Set<StoredPath> reachableVideos = <StoredPath>{};
     final Set<String> booksWithoutFiles = <String>{};
-    final FushiDatabase srcMigrate = FushiDatabase.atFile(
+    final FushiDatabase srcMigrate = FushiDatabase.openFile(
       mergeSrcPath,
+      access: _backupAccess,
       hostContext: AppDatabaseHostContexts.localCopy,
     );
     try {
@@ -1994,43 +2007,52 @@ class BackupRestoreService {
       for (int i = 0; i < books.length; i++) {
         if (!reachable.bookFiles[i]) booksWithoutFiles.add(books[i].bookKey);
       }
+    } on Object {
+      await srcMigrate.close();
+      rethrow;
+    }
+
+    // 迁好的备份库连接一直开到合并结束，包成只读视图交给引擎（[BackupMergeSource]）。
+    try {
+      final File currentDb = File(dbPath);
+      if (currentDb.existsSync()) await currentDb.copy(bakPath);
+      await sidecar.writeAsString(
+        jsonEncode(<String, dynamic>{
+          'mode': 'merge',
+          'mergeSrc': mergeSrcPath,
+        }),
+      );
+
+      final FushiDatabase db = FushiDatabase.open(
+        dbDirectory,
+        access: _backupAccess,
+        hostContext: AppDatabaseHostContexts.live,
+      );
+      try {
+        final String safeSrc = mergeSrcPath
+            .replaceAll(r'\', '/')
+            .replaceAll("'", "''");
+        await db.customStatement("ATTACH DATABASE '$safeSrc' AS mergesrc");
+        try {
+          await BackupMergeEngine(
+            BackupMergeTarget(db),
+            source: BackupMergeSource(srcMigrate),
+            carriedVideoSourcePaths: reachableVideos,
+            enabledCategoryNames: overwriteSnapshotCategories
+                .map((BackupCategory c) => c.name)
+                .toSet(),
+            fillMissingOnly: true,
+            excludedBookKeys: booksWithoutFiles,
+          ).merge();
+        } finally {
+          await db.customStatement('DETACH DATABASE mergesrc');
+        }
+        await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
+      } finally {
+        await db.close();
+      }
     } finally {
       await srcMigrate.close();
-    }
-    await _safeDelete('$mergeSrcPath-wal');
-    await _safeDelete('$mergeSrcPath-shm');
-
-    final File currentDb = File(dbPath);
-    if (currentDb.existsSync()) await currentDb.copy(bakPath);
-    await sidecar.writeAsString(
-      jsonEncode(<String, dynamic>{'mode': 'merge', 'mergeSrc': mergeSrcPath}),
-    );
-
-    final FushiDatabase db = FushiDatabase(
-      dbDirectory,
-      hostContext: AppDatabaseHostContexts.live,
-    );
-    try {
-      final String safeSrc = mergeSrcPath
-          .replaceAll(r'\', '/')
-          .replaceAll("'", "''");
-      await db.customStatement("ATTACH DATABASE '$safeSrc' AS mergesrc");
-      try {
-        await BackupMergeEngine(
-          db,
-          carriedVideoSourcePaths: reachableVideos,
-          enabledCategoryNames: overwriteSnapshotCategories
-              .map((BackupCategory c) => c.name)
-              .toSet(),
-          fillMissingOnly: true,
-          excludedBookKeys: booksWithoutFiles,
-        ).merge();
-      } finally {
-        await db.customStatement('DETACH DATABASE mergesrc');
-      }
-      await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
-    } finally {
-      await db.close();
     }
 
     await _safeDelete(mergeSrcPath);
@@ -2181,8 +2203,15 @@ class BackupRestoreService {
         await _deleteDbFileSet(mergeSrcPath);
         rethrow;
       }
-      await _safeDelete('$mergeSrcPath-wal');
-      await _safeDelete('$mergeSrcPath-shm');
+      // 迁好的包内库开着一直到主库合并结束，包成只读视图交给引擎（[BackupMergeSource]）。
+      // 包内库一律按包里记录的源设备根开（上面已迁过，再开是空操作）。
+      final FushiDatabase srcMigrate = FushiDatabase.openFile(
+        mergeSrcPath,
+        access: _backupAccess,
+        hostContext: _backupBlobContext(
+          meta?.sourceRoots ?? StorageRootTable.none,
+        ),
+      );
 
       // 2b) 复习：解出备份里的复习数据（新形态清单 / 协议 3 `srs.db` / 主库老表里有数据的 profile；都没有 = null，
       //     不打开本机复习库），有才要求本机复习库能接受合并（[_checkSrsLibraryRestorable]）。都在快照 / 改主库之前：
@@ -2209,6 +2238,7 @@ class BackupRestoreService {
           }
         }
       } on Object {
+        await srcMigrate.close();
         await _safeDelete(mergeSrcPath);
         await _safeDelete('$mergeSrcPath-wal');
         await _safeDelete('$mergeSrcPath-shm');
@@ -2217,55 +2247,62 @@ class BackupRestoreService {
 
       List<SrsBackupMergeResult> srsResults = const <SrsBackupMergeResult>[];
       try {
-        // 3) Snapshot the live DB for manual recovery + drop the crash-cleanup
-        //    sidecar BEFORE mutating the live DB.
-        final File currentDb = File(dbPath);
-        if (currentDb.existsSync()) {
-          await currentDb.copy(bakPath);
-        }
-        await sidecar.writeAsString(
-          jsonEncode(<String, dynamic>{
-            'mode': 'merge',
-            'mergeSrc': mergeSrcPath,
-          }),
-        );
-
-        // 4) Open the live DB, ATTACH the backup, run the whole row merge in one
-        //    transaction (rolled back on any failure -> DB unchanged).
-        final FushiDatabase db = FushiDatabase(
-          dbDirectory,
-          hostContext: AppDatabaseHostContexts.live,
-        );
         try {
-          final String safeSrc = mergeSrcPath
-              .replaceAll(r'\', '/')
-              .replaceAll("'", "''");
-          await db.customStatement("ATTACH DATABASE '$safeSrc' AS mergesrc");
-          try {
-            // TODO-1261: only import video rows whose file travelled (or streaming
-            // URLs) so a backup never lands a dead "empty video" shell. The carried
-            // set is the exact video files packed by export.
-            await BackupMergeEngine(
-              db,
-              carriedVideoSourcePaths: blobPaths.packedVideos,
-              enabledCategoryNames: enabledCategoryNames,
-              adoptSourcePreferences: adoptSourcePreferences,
-              mergePortableSettings: mergePortableSettings,
-            ).merge();
-          } finally {
-            await db.customStatement('DETACH DATABASE mergesrc');
+          // 3) Snapshot the live DB for manual recovery + drop the crash-cleanup
+          //    sidecar BEFORE mutating the live DB.
+          final File currentDb = File(dbPath);
+          if (currentDb.existsSync()) {
+            await currentDb.copy(bakPath);
           }
-          await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
+          await sidecar.writeAsString(
+            jsonEncode(<String, dynamic>{
+              'mode': 'merge',
+              'mergeSrc': mergeSrcPath,
+            }),
+          );
+
+          // 4) Open the live DB, ATTACH the backup, run the whole row merge in one
+          //    transaction (rolled back on any failure -> DB unchanged).
+          final FushiDatabase db = FushiDatabase.open(
+            dbDirectory,
+            access: _backupAccess,
+            hostContext: AppDatabaseHostContexts.live,
+          );
+          try {
+            final String safeSrc = mergeSrcPath
+                .replaceAll(r'\', '/')
+                .replaceAll("'", "''");
+            await db.customStatement("ATTACH DATABASE '$safeSrc' AS mergesrc");
+            try {
+              // TODO-1261: only import video rows whose file travelled (or streaming
+              // URLs) so a backup never lands a dead "empty video" shell. The carried
+              // set is the exact video files packed by export.
+              await BackupMergeEngine(
+                BackupMergeTarget(db),
+                source: BackupMergeSource(srcMigrate),
+                carriedVideoSourcePaths: blobPaths.packedVideos,
+                enabledCategoryNames: enabledCategoryNames,
+                adoptSourcePreferences: adoptSourcePreferences,
+                mergePortableSettings: mergePortableSettings,
+              ).merge();
+            } finally {
+              await db.customStatement('DETACH DATABASE mergesrc');
+            }
+            await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
+          } finally {
+            await db.close();
+          }
         } finally {
-          await db.close();
+          await srcMigrate.close();
         }
 
         // 4b) 复习：主库提交之后逐份落进本机新代库（内核命令，各自一个写事务；幂等，中途失败重跑即收敛）。备份不带
         //     复习数据时不打开本机复习库（复习从没用过的设备不凭空建库）。
         if (srsUnits != null) {
           final SrsCore core = await SrsCore.openInBackground(dbDirectory);
-          final FushiDatabase sdb = FushiDatabase(
+          final FushiDatabase sdb = FushiDatabase.open(
             dbDirectory,
+            access: _backupAccess,
             hostContext: AppDatabaseHostContexts.live,
           );
           try {
@@ -2402,8 +2439,9 @@ class BackupRestoreService {
   static Future<List<SrsLocalProfile>> _currentProfiles(
     String dbDirectory,
   ) async {
-    final FushiDatabase db = FushiDatabase(
+    final FushiDatabase db = FushiDatabase.open(
       dbDirectory,
+      access: _backupAccess,
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
@@ -2482,14 +2520,19 @@ class BackupRestoreService {
       final String safeSrc = tmpSrc.replaceAll(r'\', '/').replaceAll("'", "''");
       await liveDb.customStatement("ATTACH DATABASE '$safeSrc' AS previewsrc");
       try {
-        return await BackupMergeEngine(
-          liveDb,
+        // 预览只拿本库的只读面：不落库由类型保证（[BackupMergePreviewer]）。
+        return await BackupMergePreviewer(
+          BackupMergeReader(liveDb),
           srcAlias: 'previewsrc',
           carriedVideoSourcePaths: carriedVideoSourcePaths,
         ).preview();
       } finally {
         await liveDb.customStatement('DETACH DATABASE previewsrc');
       }
+    } on NativeLibraryUnavailableError {
+      // 原生 zlib 加载失败原样上抛，不退回通用确认框（BUG-5813 复审）。其余兜底待收窄成
+      // `on Exception`（BUG-5816）。
+      rethrow;
     } catch (e, st) {
       // Never block the import on a preview failure — fall back to a generic
       // confirm dialog.
@@ -2514,7 +2557,7 @@ class BackupRestoreService {
     void Function(int deltaBytes)? onBytes,
   }) async {
     if (!archive.files.any(
-      (ArchiveFile f) => f.name.startsWith('$_downloadMangaPrefix/'),
+      (ArchiveFile f) => slashPathUnder(_downloadMangaPrefix, f.name) != null,
     )) {
       return null;
     }
@@ -2763,8 +2806,9 @@ class BackupRestoreService {
       );
       return;
     }
-    final db = FushiDatabase(
+    final db = FushiDatabase.open(
       dbDirectory,
+      access: _backupAccess,
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
@@ -2841,8 +2885,9 @@ class BackupRestoreService {
       );
       return;
     }
-    final FushiDatabase db = FushiDatabase(
+    final FushiDatabase db = FushiDatabase.open(
       dbDirectory,
+      access: _backupAccess,
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
@@ -2919,8 +2964,9 @@ class BackupRestoreService {
       );
       return;
     }
-    final FushiDatabase db = FushiDatabase(
+    final FushiDatabase db = FushiDatabase.open(
       dbDirectory,
+      access: _backupAccess,
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
@@ -2955,13 +3001,19 @@ class BackupRestoreService {
   /// exactly how the two sides would drift: every key the strip removed but the
   /// list did not name would be deleted from the imported DB and never restored,
   /// silently wiping this device's own SFTP passwords / API keys on import.
+  ///
+  /// Reads the whole table and keeps what the predicate matches: [dbDirectory]
+  /// picks the database, not a key, so the call site cannot see which keys
+  /// come back ([rawPrefOpaqueAccess]).
+  @rawPrefOpaqueAccess
   static Future<Map<String, String>> _readDeviceLocalPrefs(
     String localLayerPath,
   ) async {
     FushiDatabase? db;
     try {
-      db = FushiDatabase.atFile(
+      db = FushiDatabase.openFile(
         localLayerPath,
+        access: _backupAccess,
         hostContext: AppDatabaseHostContexts.localCopy,
       );
       final all = await db.getAllPrefs();
@@ -2993,8 +3045,9 @@ class BackupRestoreService {
     String dbDirectory,
     Map<String, String> prefs,
   ) async {
-    final db = FushiDatabase(
+    final db = FushiDatabase.open(
       dbDirectory,
+      access: _backupAccess,
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
@@ -3023,8 +3076,9 @@ class BackupRestoreService {
   static Future<void> _clearInstallScopedPrefs(String dbDirectory) async {
     FushiDatabase? db;
     try {
-      db = FushiDatabase(
+      db = FushiDatabase.open(
         dbDirectory,
+        access: _backupAccess,
         hostContext: AppDatabaseHostContexts.live,
       );
       // 逐键按生效策略判（与导出剔除 [_stripCredentials] 同一写法）：安装级的键族和固定键
@@ -3054,9 +3108,11 @@ class BackupRestoreService {
   static List<ArchiveFile> _dictionaryResourceFiles(Archive archive) {
     return archive.files.where((ArchiveFile file) {
       if (!file.isFile) return false;
-      return file.name
-          .replaceAll(r'\', '/')
-          .startsWith('$_dictionaryResourcesPrefix/');
+      return slashPathUnder(
+            _dictionaryResourcesPrefix,
+            file.name.replaceAll(r'\', '/'),
+          ) !=
+          null;
     }).toList();
   }
 
@@ -3064,29 +3120,19 @@ class BackupRestoreService {
     required Archive archive,
     required String dictionaryResourceDirectory,
   }) {
-    final Directory targetRoot = Directory(dictionaryResourceDirectory);
-    final String canonicalRoot = p.canonicalize(targetRoot.path);
     final List<MapEntry<ArchiveFile, String>> reapplyPlan =
         <MapEntry<ArchiveFile, String>>[];
+    final PathContainment target = PathContainment.local(
+      dictionaryResourceDirectory,
+    );
     for (final ArchiveFile file in _dictionaryResourceFiles(archive)) {
-      final String rawName = file.name.replaceAll(r'\', '/');
-      final String relativePath = rawName.substring(
-        _dictionaryResourcesPrefix.length + 1,
+      final String? targetPath = target.untrustedTarget(
+        slashPathUnder(
+          _dictionaryResourcesPrefix,
+          file.name.replaceAll(r'\', '/'),
+        )!,
       );
-      final String normalizedRelative = p.posix.normalize(relativePath);
-      if (relativePath.isEmpty ||
-          p.posix.isAbsolute(relativePath) ||
-          normalizedRelative == '..' ||
-          normalizedRelative.startsWith('../')) {
-        throw FormatException('Invalid dictionary resource path: ${file.name}');
-      }
-
-      final String targetPath = p.normalize(
-        p.join(targetRoot.path, normalizedRelative),
-      );
-      final String canonicalTarget = p.canonicalize(targetPath);
-      if (canonicalTarget != canonicalRoot &&
-          !p.isWithin(canonicalRoot, canonicalTarget)) {
+      if (targetPath == null) {
         throw FormatException('Invalid dictionary resource path: ${file.name}');
       }
       reapplyPlan.add(MapEntry<ArchiveFile, String>(file, targetPath));
@@ -3152,9 +3198,11 @@ class BackupRestoreService {
     final List<MapEntry<String, String>> plan = <MapEntry<String, String>>[];
     for (final ArchiveFile file in archive.files) {
       if (!file.isFile) continue;
-      final String rawName = file.name.replaceAll(r'\', '/');
-      if (!rawName.startsWith('$_localAudioPrefix/')) continue;
-      final String name = rawName.substring(_localAudioPrefix.length + 1);
+      final String? name = slashPathUnder(
+        _localAudioPrefix,
+        file.name.replaceAll(r'\', '/'),
+      );
+      if (name == null) continue;
       // Reject nested paths / traversal / non-local-audio names: these files
       // must land flat in the library directory and never escape it.
       if (name.isEmpty ||
@@ -3183,28 +3231,18 @@ class BackupRestoreService {
     required String prefix,
     required String targetRootPath,
   }) {
-    final Directory targetRoot = Directory(targetRootPath);
-    final String canonicalRoot = p.canonicalize(targetRoot.path);
     final List<MapEntry<ArchiveFile, String>> plan =
         <MapEntry<ArchiveFile, String>>[];
+    final PathContainment target = PathContainment.local(targetRootPath);
     for (final ArchiveFile file in archive.files) {
       if (!file.isFile) continue;
-      final String rawName = file.name.replaceAll(r'\', '/');
-      if (!rawName.startsWith('$prefix/')) continue;
-      final String relativePath = rawName.substring(prefix.length + 1);
-      final String normalizedRelative = p.posix.normalize(relativePath);
-      if (relativePath.isEmpty ||
-          p.posix.isAbsolute(relativePath) ||
-          normalizedRelative == '..' ||
-          normalizedRelative.startsWith('../')) {
-        throw FormatException('Invalid backup content path: ${file.name}');
-      }
-      final String targetPath = p.normalize(
-        p.join(targetRoot.path, normalizedRelative),
+      final String? relativePath = slashPathUnder(
+        prefix,
+        file.name.replaceAll(r'\', '/'),
       );
-      final String canonicalTarget = p.canonicalize(targetPath);
-      if (canonicalTarget != canonicalRoot &&
-          !p.isWithin(canonicalRoot, canonicalTarget)) {
+      if (relativePath == null) continue;
+      final String? targetPath = target.untrustedTarget(relativePath);
+      if (targetPath == null) {
         throw FormatException('Invalid backup content path: ${file.name}');
       }
       plan.add(MapEntry<ArchiveFile, String>(file, targetPath));
@@ -3248,7 +3286,7 @@ class BackupRestoreService {
   @visibleForTesting
   static String archiveBooksPrefix(Archive archive) {
     for (final ArchiveFile file in archive) {
-      if (file.name.startsWith('$_booksPrefix/')) return _booksPrefix;
+      if (slashPathUnder(_booksPrefix, file.name) != null) return _booksPrefix;
     }
     return _legacyBooksPrefix;
   }
@@ -3394,75 +3432,53 @@ class BackupRestoreService {
   // file it still fully materializes (`_content is FileContent` → `.content` →
   // `toUint8List()`), so we stream the raw file-backed window directly instead.
 
-  /// Sent by the extract worker once every planned entry has been written.
-  static const String _extractDoneToken = '__fushi_backup_extract_done__';
-
   /// Streams the entries in [entries] (archive entry name → absolute dest path)
-  /// out of the zip at [zipPath] on a background isolate. [onBytes] is invoked on
-  /// THIS isolate with each chunk's byte count as it lands, so callers accumulate
-  /// determinate progress. Throws (on this isolate) if the worker reports an
-  /// error, preserving the caller's existing try/catch crash-safety.
+  /// out of the zip at [zipPath] on a background isolate ([runIsolateJobWithRoots]: the
+  /// shared reply envelope). [onBytes] is invoked on THIS isolate with each
+  /// chunk's byte count as it lands, so callers accumulate determinate progress.
+  /// A worker failure is rethrown here as the worker's original error object
+  /// (a native zlib load failure stays an `Error`), preserving the caller's
+  /// existing try/catch crash-safety.
   static Future<void> _extractEntriesStreaming({
     required String zipPath,
     required List<MapEntry<String, String>> entries,
     void Function(int deltaBytes)? onBytes,
   }) async {
     if (entries.isEmpty) return;
-    final ReceivePort port = ReceivePort();
-    final Completer<void> completer = Completer<void>();
-    Isolate? isolate;
-    port.listen((dynamic message) {
-      if (message is int) {
-        onBytes?.call(message);
-      } else if (message == _extractDoneToken) {
-        if (!completer.isCompleted) completer.complete();
-        port.close();
-      } else {
-        // Worker failure ('errorText') or an uncaught isolate error
-        // ([error, stack]): fail the future so the caller's rollback runs.
-        if (!completer.isCompleted) {
-          completer.completeError(
-            StateError('Backup extraction failed: $message'),
-          );
-        }
-        port.close();
-      }
-    });
-    isolate = await spawnJobScopedIsolate(
+    await runIsolateJobWithRoots<
+      (String, List<MapEntry<String, String>>),
+      void
+    >(
       _backupExtractWorker,
-      _BackupExtractRequest(zipPath, entries, port.sendPort),
-      onError: port.sendPort,
+      (zipPath, entries),
+      onProgress: (Object? bytes) => onBytes?.call(bytes! as int),
+      debugName: 'backup-extract',
     );
-    try {
-      await completer.future;
-    } finally {
-      isolate.kill(priority: Isolate.immediate);
-    }
   }
 
-  /// Background-isolate entry point for [_extractEntriesStreaming]. Re-opens the
-  /// zip by path (the decoded [Archive] from the caller's isolate cannot cross
-  /// the boundary), then streams each requested entry to disk, reporting progress
-  /// and terminal status through the [SendPort].
-  static void _backupExtractWorker(_BackupExtractRequest request) {
-    final SendPort port = request.sendPort;
+  /// Background-isolate job for [_extractEntriesStreaming]. Re-opens the zip by
+  /// path (the decoded [Archive] from the caller's isolate cannot cross the
+  /// boundary), then streams each requested entry to disk, reporting progress
+  /// through [emit].
+  static void _backupExtractWorker(
+    (String, List<MapEntry<String, String>>) request,
+    void Function(Object? progress) emit,
+  ) {
+    final (String zipPath, List<MapEntry<String, String>> entries) = request;
     InputFileStream? input;
     try {
-      input = InputFileStream(request.zipPath);
+      input = InputFileStream(zipPath);
       final Archive archive = ZipDecoder().decodeBuffer(input);
       final Map<String, ArchiveFile> byName = <String, ArchiveFile>{
         for (final ArchiveFile file in archive.files) file.name: file,
       };
-      for (final MapEntry<String, String> entry in request.entries) {
+      for (final MapEntry<String, String> entry in entries) {
         final ArchiveFile? file = byName[entry.key];
         if (file == null) {
           throw StateError('Backup archive missing entry: ${entry.key}');
         }
-        _streamArchiveFileToDisk(file, entry.value, port);
+        _streamArchiveFileToDisk(file, entry.value, emit);
       }
-      port.send(_extractDoneToken);
-    } catch (error, stack) {
-      port.send('$error\n$stack');
     } finally {
       input?.closeSync();
     }
@@ -3471,7 +3487,7 @@ class BackupRestoreService {
   /// Streams one [file]'s uncompressed bytes to [destPath] without buffering the
   /// whole entry: STORE is copied and DEFLATE is inflated by the native zlib,
   /// both in bounded 4 MB chunks ([extractZipEntryToFile]), each written chunk's
-  /// uncompressed size reported via [port] so the progress bar keeps moving.
+  /// uncompressed size reported via [onBytes] so the progress bar keeps moving.
   ///
   /// Do NOT go back to archive 3.6.1's `Inflate.stream(raw, OutputFileStream)`:
   /// it resolves every LZ77 back-reference through `OutputFileStream.subset`
@@ -3480,20 +3496,10 @@ class BackupRestoreService {
   static void _streamArchiveFileToDisk(
     ArchiveFile file,
     String destPath,
-    SendPort port,
+    void Function(int bytes) onBytes,
   ) {
-    extractZipEntryToFile(file, destPath, onBytes: port.send);
+    extractZipEntryToFile(file, destPath, onBytes: onBytes);
   }
-}
-
-/// Sendable request for the background extract worker (records with a `List` and
-/// a `SendPort` cross the isolate boundary fine). Kept a top-level class rather
-/// than an anonymous record for a clearer worker signature.
-class _BackupExtractRequest {
-  const _BackupExtractRequest(this.zipPath, this.entries, this.sendPort);
-  final String zipPath;
-  final List<MapEntry<String, String>> entries;
-  final SendPort sendPort;
 }
 
 /// 覆盖导入的待恢复标记（`restorePendingMarker` sidecar）解析后的形态

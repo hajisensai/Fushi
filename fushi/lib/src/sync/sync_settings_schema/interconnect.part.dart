@@ -2421,10 +2421,13 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
           // us instead of us timing out first.
           .timeout(const Duration(seconds: 65));
       if (resp.statusCode == 200) {
-        final dynamic body = jsonDecode(resp.body);
-        final String? token = body is Map<String, dynamic>
-            ? body['token'] as String?
-            : null;
+        // host 的配对回包过网络（不可信数据）：形状不符经 parseUntrusted 抛 FormatException，
+        // 由下面的 on Exception 按配对失败处理。
+        final String? token = parseUntrusted(
+          'pair reply',
+          jsonDecode(resp.body),
+          (Object? body) => (body! as Map<String, Object?>)['token'] as String?,
+        );
         if (token != null && token.isNotEmpty) {
           // BUG-1550：v1 老路径同样把凭据落在这条地址上（理由见 _onPairSuccess）。
           await repo.setFushiClientTokenForUrl(

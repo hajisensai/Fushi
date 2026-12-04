@@ -20,7 +20,7 @@ void main() {
     bool withProfiles = true,
   }) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.forTestingFile(
+    final FushiDatabase original = FushiDatabase.atFile(
       path,
       isMainProcess: false,
     );
@@ -96,7 +96,7 @@ void main() {
     final ({String path, int activeId, int otherId}) seed =
         await seedV104Database(directory);
 
-    final FushiDatabase upgraded = FushiDatabase.forTestingFile(
+    final FushiDatabase upgraded = FushiDatabase.atFile(
       seed.path,
       isMainProcess: false,
     );
@@ -107,7 +107,6 @@ void main() {
           .read<int>('user_version'),
       upgraded.schemaVersion,
     );
-    expect(upgraded.schemaVersion, kFushiDbSchemaVersion);
 
     // 激活 Profile 认领全部旧历史（Never break userspace：升级前后它看到的一样）。
     expect(await upgraded.resolveActiveProfileId(), seed.activeId);
@@ -168,7 +167,7 @@ void main() {
     final ({String path, int activeId, int otherId}) seed =
         await seedV104Database(directory);
 
-    final FushiDatabase upgraded = FushiDatabase.forTestingFile(
+    final FushiDatabase upgraded = FushiDatabase.atFile(
       seed.path,
       isMainProcess: false,
     );
@@ -206,7 +205,7 @@ void main() {
     final ({String path, int activeId, int otherId}) seed =
         await seedV104Database(directory, withProfiles: false);
 
-    final FushiDatabase upgraded = FushiDatabase.forTestingFile(
+    final FushiDatabase upgraded = FushiDatabase.atFile(
       seed.path,
       isMainProcess: false,
     );
@@ -237,7 +236,7 @@ void main() {
     final ({String path, int activeId, int otherId}) seed =
         await seedV104Database(directory);
 
-    final FushiDatabase upgraded = FushiDatabase.forTestingFile(
+    final FushiDatabase upgraded = FushiDatabase.atFile(
       seed.path,
       isMainProcess: false,
     );

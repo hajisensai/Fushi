@@ -8,6 +8,7 @@ import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart';
 import 'package:fushi_engine/media/audiobook/text_to_epub.dart';
 import 'package:fushi_engine/media/library_scan/audiobook_source_scan.dart';
 import 'package:fushi_engine/media/source_library/source_entry_store.dart';
@@ -17,6 +18,7 @@ import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/host_bindings.dart';
 import 'package:fushi_server/src/library_scanner.dart';
+import 'package:fushi_server/src/server_database_host_context.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
@@ -47,6 +49,7 @@ void main() {
   late ServerPaths paths;
   late FushiDatabase db;
   late LibraryScanner scanner;
+  late ManagedFileKeeper keeper;
 
   setUp(() async {
     tmp = await Directory.systemTemp.createTemp('fushi_server_audiobook_');
@@ -61,12 +64,24 @@ void main() {
       log: ServerLog(file: File(p.join(tmp.path, 'server.log'))),
     );
     EpubStorage.debugBaseDirectoryOverride = null;
+    // 按服务端生产装配（`server_runtime.dart` 开库前 `registerRoots(serverStorageRoots)`、
+    // `ServerRuntime.managedFiles`）：有声书持久目录落在受管区 `audiobooks`，由唯一回收器
+    // `ManagedFileKeeper` 删（BUG-5825 / BUG-5833）。账本时刻晚于测试写下的文件。
+    rootRegistry.registerRoots(serverStorageRoots(paths));
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     scanner = LibraryScanner(db: db, subtitleLanguage: 'ja');
+    final int clock = DateTime.now().millisecondsSinceEpoch + 60000;
+    keeper = ManagedFileKeeper(
+      db,
+      areas: kServerStorageAreas.managedAreas,
+      now: () => clock,
+    );
   });
 
   tearDown(() async {
+    await keeper.stop();
     await db.close();
+    rootRegistry.reset();
     engineLog = const StderrEngineLogSink();
     enginePaths = const UninstalledEnginePaths();
     AudiobookStorage.documentsRootResolver = null;
@@ -76,13 +91,21 @@ void main() {
     } catch (_) {}
   });
 
-  Future<ScanSummary> scan() => scanner.scanAll(<LibraryRootConfig>[
-    LibraryRootConfig(
-      id: 'ab',
-      path: root.path,
-      kind: SourceLibraryKind.audiobook,
-    ),
-  ]);
+  // 每轮扫描后跑一遍回收器：生产里表更新唤醒账本跟随者（登记新写的副本 / 持久目录、释放
+  // 换掉或删行的那些），引用归零的由它删——它是受管区域唯一的删除者（BUG-5825）。
+  Future<ScanSummary> scanWith(LibraryScanner s) async {
+    final ScanSummary summary = await s.scanAll(<LibraryRootConfig>[
+      LibraryRootConfig(
+        id: 'ab',
+        path: root.path,
+        kind: SourceLibraryKind.audiobook,
+      ),
+    ]);
+    await keeper.runPass();
+    return summary;
+  }
+
+  Future<ScanSummary> scan() => scanWith(scanner);
 
   String rel(String path) =>
       p.relative(path, from: root.path).replaceAll(r'\', '/');
@@ -228,24 +251,16 @@ void main() {
 
     Directory(p.join(root.path, 'Drop')).deleteSync(recursive: true);
     // 两本删一本 = 50%，越过默认比例护栏：按「显式放行」跑。
-    final ScanSummary summary =
-        await LibraryScanner(
-          db: db,
-          subtitleLanguage: 'ja',
-          pruneForce: true,
-        ).scanAll(<LibraryRootConfig>[
-          LibraryRootConfig(
-            id: 'ab',
-            path: root.path,
-            kind: SourceLibraryKind.audiobook,
-          ),
-        ]);
+    final ScanSummary summary = await scanWith(
+      LibraryScanner(db: db, subtitleLanguage: 'ja', pruneForce: true),
+    );
 
     expect(summary.errors, isEmpty);
     expect(summary.audiobooksPruned, 1);
     final List<EpubBookRow> books = await db.getAllEpubBooks();
     expect(books.map((EpubBookRow b) => b.title), <String>['Keep']);
     expect(await db.getSrtBookByUid(dropSrt.uid), isNull);
+    // 对账只删行；删行触发器释放派生持久目录的引用，回收器（[scanWith] 收尾那一遍）删目录。
     expect(Directory(persistRoot).listSync(), hasLength(persistDirsBefore - 1));
     expect(File(p.join(root.path, 'Keep', '01.mp3')).existsSync(), isTrue);
   });

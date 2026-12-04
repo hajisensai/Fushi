@@ -13,6 +13,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_optimizer.dart';
@@ -36,7 +37,6 @@ import 'apkg/srs_apkg_import_test.dart'
         legacyDecks,
         legacyModels,
         ms;
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// [notes] 条 Basic (and reversed) 笔记，每张卡 [revs] 条 revlog（第一条学习、之后复习）。
 Uint8List _apkg(int notes, int revs) {

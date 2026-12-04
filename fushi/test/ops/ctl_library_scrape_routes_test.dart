@@ -63,7 +63,7 @@ void main() {
               .singleWhere(
                 (CtlRoute r) => r.method == method && r.pattern == pattern,
               )
-              .handler(
+              .invoke(
                 CtlCall(
                   method: method,
                   path: pattern,

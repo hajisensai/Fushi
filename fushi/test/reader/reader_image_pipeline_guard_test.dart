@@ -2,23 +2,26 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import '../helpers/source_guard.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// 章节 HTML 流水线里与插图有关的两件事：
 ///   1. 生成章节 HTML 时去掉 `<img>` 的 `loading` 属性（分页几何要计入每张插图的真实
 ///      尺寸，懒图在远列永不加载会把章节算短、提前跨章，BUG-3533）。清洗链整条在原生侧
 ///      一次 FFI（`native/fushi_compute/src/parse/sanitize.rs`），生产入口
-///      `buildChapterHtmlBytes` 必须**无条件**带上这一步——不得按章节类型挑着跳过。
+///      `buildChapterHtml` 必须**无条件**带上这一步——不得按章节类型挑着跳过。
 ///   2. 预热下一章插图（承担不懒加载后的首开读图开销）有配额、跟随阅读方向。
 void main() {
-  final File webviewFile = File(
-    'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+  String webviewSrc() => readReaderSources(
+    dart: const <String>[
+      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    ],
+    engine: const <String>['install', 'wheel_paged'],
   );
-  String webviewSrc() => webviewFile.readAsStringSync();
 
   test('章节 HTML 流水线无条件去掉 <img> 的 loading 属性', () {
     final String facade = methodBody(
       File('lib/src/reader/reader_resource_sanitizer.dart').readAsStringSync(),
-      'static Uint8List buildChapterHtmlBytes(',
+      'static SanitizedChapterHtml buildChapterHtml(',
     );
     expect(
       RegExp(
@@ -31,12 +34,9 @@ void main() {
 
     final String body = methodBody(
       webviewSrc(),
-      'Uint8List _buildSanitizedChapterHtmlBytes(',
+      'SanitizedChapterHtml _buildSanitizedChapterHtml(',
     );
-    expect(
-      body.contains('ReaderResourceSanitizer.buildChapterHtmlBytes('),
-      isTrue,
-    );
+    expect(body.contains('ReaderResourceSanitizer.buildChapterHtml('), isTrue);
     expect(
       webviewSrc().contains('loading="eager"'),
       isFalse,
@@ -84,7 +84,7 @@ void main() {
       );
       expect(
         src.contains(
-          '_chapterAdvanceDirection = chapter > _currentChapter ? 1 : -1;',
+          '_chapterAdvanceDirection = chapter > previousChapter ? 1 : -1;',
         ),
         isTrue,
         reason: '方向必须在唯一的导航采样点 _beginNavigation 更新',

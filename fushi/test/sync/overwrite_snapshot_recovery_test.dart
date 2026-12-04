@@ -87,7 +87,7 @@ void main() {
   }
 
   Future<String> emptyPack() async {
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final FushiDatabase src = FushiDatabase(srcDir.path);
     final String zipPath = p.join(zipDir.path, 'empty.zip');
     await BackupService(
       db: src,
@@ -101,7 +101,7 @@ void main() {
   test('overwrite import retains the pre-overwrite snapshot; snapshot restore '
       'only fills what is missing', () async {
     // 本机：书 A（文件在盘上）、书 B、书 C（文件已不在盘上），各有进度与统计。
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase cur = FushiDatabase(curDir.path);
     final String uidA = await insertBook(cur, 'A', extractDir: bookDirA);
     final String uidB = await insertBook(
       cur,
@@ -126,7 +126,7 @@ void main() {
     await cur.close();
 
     // 推荐包一类的「别人的库」：只有书 B（进度更旧、统计更少）。
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final FushiDatabase src = FushiDatabase(srcDir.path);
     final String srcUidB = await insertBook(
       src,
       'B',
@@ -165,7 +165,7 @@ void main() {
     );
 
     // 预览：A、C 缺失；C 的书文件不在盘上。
-    final FushiDatabase live = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase live = FushiDatabase(curDir.path);
     expect((await live.getEpubBookMetas()).map((b) => b.bookKey), <String>[
       'B',
     ]);
@@ -189,7 +189,7 @@ void main() {
       dbDirectory: curDir.path,
     );
 
-    final FushiDatabase after = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase after = FushiDatabase(curDir.path);
     addTearDown(after.close);
     // 缺的补回来：bookKey 不变，进度与统计随之回来。
     final EpubBookRow a = (await after.getEpubBook('A'))!;
@@ -237,7 +237,7 @@ void main() {
     expect(File(dvdTitle).existsSync(), isFalse);
     final String goneVideo = p.join(curDir.path, 'videos', 'gone.mp4');
 
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase cur = FushiDatabase(curDir.path);
     await cur.upsertVideoBook(
       VideoBooksCompanion.insert(
         bookUid: 'video/dvd',
@@ -254,7 +254,7 @@ void main() {
     );
     await cur.close();
 
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final FushiDatabase src = FushiDatabase(srcDir.path);
     final String zipPath = p.join(zipDir.path, 'empty.zip');
     await BackupService(
       db: src,
@@ -267,7 +267,7 @@ void main() {
       zipPath: zipPath,
     );
 
-    final FushiDatabase live = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase live = FushiDatabase(curDir.path);
     final OverwriteSnapshotPreview preview =
         (await BackupRestoreService.previewOverwriteSnapshot(
           dbDirectory: curDir.path,
@@ -279,7 +279,7 @@ void main() {
     await BackupRestoreService.mergeFromOverwriteSnapshot(
       dbDirectory: curDir.path,
     );
-    final FushiDatabase after = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase after = FushiDatabase(curDir.path);
     addTearDown(after.close);
     expect(
       (await after.allVideoBooks()).map(
@@ -295,7 +295,7 @@ void main() {
     File(videoPath)
       ..createSync(recursive: true)
       ..writeAsStringSync('mp4');
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase cur = FushiDatabase(curDir.path);
     await insertBook(cur, 'A', extractDir: bookDirA);
     await cur.upsertVideoBook(
       VideoBooksCompanion.insert(
@@ -316,7 +316,7 @@ void main() {
       bookDirA,
       videoPath,
     });
-    final FushiDatabase live = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase live = FushiDatabase(curDir.path);
     final OverwriteSnapshotPreview preview =
         (await IOOverrides.runWithIOOverrides(
           () => BackupRestoreService.previewOverwriteSnapshot(
@@ -336,7 +336,7 @@ void main() {
       guard,
     );
     expect(guard.probed, isEmpty);
-    final FushiDatabase after = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase after = FushiDatabase(curDir.path);
     addTearDown(after.close);
     expect(await after.getEpubBook('A'), isNotNull);
     expect(
@@ -372,7 +372,7 @@ void main() {
       Directory(p.join(folderZ, 'BookX')).createSync(recursive: true);
       Directory(folderX).createSync(recursive: true);
 
-      final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
+      final FushiDatabase cur = FushiDatabase(curDir.path);
       expect(await cur.insertMediaSource(source(folderX)), 1);
       expect(await cur.insertMediaSource(source(folderY)), 2);
       await cur.upsertVideoBook(
@@ -400,7 +400,7 @@ void main() {
       }
       await cur.close();
 
-      final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
+      final FushiDatabase src = FushiDatabase(srcDir.path);
       expect(await src.insertMediaSource(source(folderZ)), 1);
       expect(await src.insertMediaSource(source(folderX)), 2);
       final String zipPath = p.join(zipDir.path, 'sources.zip');
@@ -415,7 +415,7 @@ void main() {
         zipPath: zipPath,
       );
 
-      final FushiDatabase live = FushiDatabase.forTestingDirectory(curDir.path);
+      final FushiDatabase live = FushiDatabase(curDir.path);
       // 按这次操作的根表判（[backupTreeRoots]：support = 库目录）；本测试的库不在进程登记的
       // support 下，快照里落在库目录下的值（Y 不再是来源）判成 `fushi-root://support/…`。
       final StoredPathMapper liveMapper = buildStoredPathMapper(
@@ -445,9 +445,7 @@ void main() {
       await BackupRestoreService.mergeFromOverwriteSnapshot(
         dbDirectory: curDir.path,
       );
-      final FushiDatabase after = FushiDatabase.forTestingDirectory(
-        curDir.path,
-      );
+      final FushiDatabase after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       // 预览说补回什么就补回什么，且补回的行指向快照里原来的那份文件。
       expect((await after.getEpubBookMetas()).map((b) => b.bookKey), <String>[
@@ -467,10 +465,10 @@ void main() {
   );
 
   test('a later overwrite import replaces the retained snapshot', () async {
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase cur = FushiDatabase(curDir.path);
     await insertBook(cur, 'A', extractDir: bookDirA);
     await cur.close();
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
+    final FushiDatabase src = FushiDatabase(srcDir.path);
     final String zipPath = p.join(zipDir.path, 'empty.zip');
     await BackupService(
       db: src,
@@ -489,7 +487,7 @@ void main() {
     );
 
     // 只留最近一份：第二次覆盖前的库（已是空库）。
-    final FushiDatabase live = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase live = FushiDatabase(curDir.path);
     addTearDown(live.close);
     final OverwriteSnapshotPreview preview =
         (await BackupRestoreService.previewOverwriteSnapshot(
@@ -514,7 +512,7 @@ void main() {
 
   test('the retention period starts at the overwrite, not at the snapshot '
       "file's modification time", () async {
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase cur = FushiDatabase(curDir.path);
     await insertBook(cur, 'A', extractDir: bookDirA);
     await cur.close();
     final String zipPath = await emptyPack();
@@ -560,7 +558,7 @@ void main() {
       isTrue,
     );
     expect(snapshot.existsSync(), isFalse);
-    final FushiDatabase live = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase live = FushiDatabase(curDir.path);
     addTearDown(live.close);
     expect(
       await BackupRestoreService.takeOverwriteSnapshotNotice(
@@ -580,7 +578,7 @@ void main() {
 
   test('a snapshot without a retention record starts counting at the next '
       'startup instead of being pruned by its stale file time', () async {
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase cur = FushiDatabase(curDir.path);
     await insertBook(cur, 'A', extractDir: bookDirA);
     await cur.close();
     await BackupRestoreService.restoreBackup(
@@ -619,7 +617,7 @@ void main() {
 
   test('failing to write the retention record keeps the snapshot and still '
       'leaves the post-import notice', () async {
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase cur = FushiDatabase(curDir.path);
     await insertBook(cur, 'A', extractDir: bookDirA);
     await cur.close();
     // 起点记录路径被一个目录占住：写记录必然 FileSystemException。
@@ -638,7 +636,7 @@ void main() {
       File(p.join(curDir.path, 'fushi.db.pre-restore.bak')).existsSync(),
       isFalse,
     );
-    final FushiDatabase live = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase live = FushiDatabase(curDir.path);
     addTearDown(live.close);
     final OverwriteSnapshotPreview? notice =
         await BackupRestoreService.takeOverwriteSnapshotNotice(
@@ -650,7 +648,7 @@ void main() {
 
   test('the post-import notice is shown once, and only when the snapshot has '
       'something the current library lacks', () async {
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase cur = FushiDatabase(curDir.path);
     await insertBook(cur, 'A', extractDir: bookDirA);
     await cur.close();
     final String zipPath = await emptyPack();
@@ -659,7 +657,7 @@ void main() {
       zipPath: zipPath,
     );
 
-    final FushiDatabase live = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase live = FushiDatabase(curDir.path);
     addTearDown(live.close);
     final OverwriteSnapshotPreview notice =
         (await BackupRestoreService.takeOverwriteSnapshotNotice(
@@ -693,7 +691,7 @@ void main() {
 
   test('no notice when the overwritten library had nothing to recover '
       '(fresh install importing a pack)', () async {
-    final FushiDatabase fresh = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase fresh = FushiDatabase(curDir.path);
     expect(await fresh.getEpubBookMetas(), isEmpty);
     await fresh.close();
     final String zipPath = await emptyPack();
@@ -701,7 +699,7 @@ void main() {
       dbDirectory: curDir.path,
       zipPath: zipPath,
     );
-    final FushiDatabase live = FushiDatabase.forTestingDirectory(curDir.path);
+    final FushiDatabase live = FushiDatabase(curDir.path);
     addTearDown(live.close);
     expect(
       await BackupRestoreService.takeOverwriteSnapshotNotice(

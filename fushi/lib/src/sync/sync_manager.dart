@@ -12,24 +12,27 @@ import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/sync/book_change_gate.dart';
 import 'package:fushi/src/sync/cloud_book_content_names.dart';
 import 'package:fushi/src/sync/position_converter.dart';
-import 'package:fushi/src/sync/interconnect_sync_backend.dart'
-    show
-        InterconnectHostChangedException,
-        InterconnectHostPin,
-        InterconnectSyncBackend;
-import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
+import 'package:fushi/src/sync/sync_round_abort.dart';
 import 'package:fushi/src/sync/sync_baseline_scope.dart'
     show SyncRemoteIdentityUnavailableError, progressBaselineStorageFor;
 import 'package:fushi/src/sync/sync_remote_listing.dart';
 import 'package:fushi/src/sync/paged_book_sync_position.dart';
 import 'package:fushi/src/sync/sync_progress_resolver.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart'
+    show RegisterSyncAction;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show
+        AdoptedProgressWrite,
+        DecidedAgainst,
+        ReaderCharAnchor,
+        ReaderProgressStore;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/sync/epub_repackage.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -55,12 +58,7 @@ export 'package:fushi_engine/sync/epub_repackage.dart'
 /// 的返回值读写 `sync_baselines`。与互联 host
 /// DB 进度的**位置**基线（`kInterconnectBookProgressDimension`）仍是不同的行：
 /// 那条描述的是本机 ↔ host DB，这条描述的是本机 ↔ host 上的文件箱。
-String progressBaselineDimensionOf(SyncBackend backend) {
-  final SyncChannelScope scope = syncChannelScopeOf(backend);
-  return scope == SyncChannelScope.forBackendType(SyncBackendType.fushiServer)
-      ? scope.key('progress')
-      : 'progress';
-}
+const String kFileBoxProgressDimension = 'progress';
 
 /// 云盘书文件夹里承载「书标签名列表」的 sidecar 资产名（TODO-1165）。
 ///
@@ -238,13 +236,11 @@ class SyncManager {
 
   /// 本通道文件箱进度基线落在 `sync_baselines` 里的存储维度与互联钉住的 host
   /// （BUG-4434，见 [progressBaselineStorageFor]）：逻辑维度
-  /// [progressBaselineDimensionOf] 挂到**当前远端**名下。惰性取一次，本 manager
+  /// [kFileBoxProgressDimension] 挂到**当前远端**名下。惰性取一次，本 manager
   /// 一生只对一个远端判定；冲突上报的 `conflictDimension` 仍用逻辑名。
-  Future<({String storageDimension, InterconnectHostPin? hostPin})>?
-  _progressStorage;
+  Future<String>? _progressStorage;
 
-  Future<({String storageDimension, InterconnectHostPin? hostPin})>
-  _progressBaseline() =>
+  Future<String> _progressBaseline() =>
       _progressStorage ??= progressBaselineStorageFor(_db, _backend).catchError(
         (Object e, StackTrace st) {
           _progressStorage = null;
@@ -260,8 +256,7 @@ class SyncManager {
   /// 而不是抛出（评审 compat-2）：挑不出基线槽只影响「需要共同祖先」的那部分
   /// 判定（两端都有戳且不同）与基线写入；单边变化、两端一致的书照常同步，书内容 /
   /// 统计 / 有声书断点跟着方向照常传，不因一次取邮箱失败整段跳过。
-  Future<({String storageDimension, InterconnectHostPin? hostPin})?>
-  _progressBaselineIfKnown() async {
+  Future<String?> _progressBaselineIfKnown() async {
     try {
       return await _progressBaseline();
     } on SyncRemoteIdentityUnavailableError catch (e) {
@@ -269,22 +264,6 @@ class SyncManager {
       return null;
     }
   }
-
-  /// 互联文件箱钉住的 host 仍是会话当前的 host（[InterconnectSyncBackend
-  /// .checkHostPin]，同步、零往返）；换了就抛 [InterconnectHostChangedException]，
-  /// 这本书不落地、不写基线。云通道 [pin] 为 null，无操作。
-  void _checkHostPin(InterconnectHostPin? pin) {
-    if (pin == null) return;
-    final SyncBackend inner = _backend is ObfuscatingSyncBackend
-        ? _backend.inner
-        : _backend;
-    if (inner is InterconnectSyncBackend) inner.checkHostPin(pin);
-  }
-
-  /// 文件箱里的进度是否只有本 client 在写（互联 host 从不读回文件箱，见
-  /// [SyncCompareEntry.liveAction]）。云盘文件箱是多设备共写的，不算。
-  bool get _fileBoxIsClientOwned =>
-      _scope == SyncChannelScope.forBackendType(SyncBackendType.fushiServer);
 
   /// Reports content-file (EPUB/audio) transfer progress as a fraction 0..1,
   /// plus the bytes done when the transport counts them.
@@ -354,6 +333,9 @@ class SyncManager {
       await _persistDriveCache();
       return result;
     } on SyncBackendError catch (e, stack) {
+      // [SyncPeerUnreachableError] 也是 SyncBackendError：对端整个探不到，重试与逐本
+      // 记失败都没有意义。
+      if (syncErrorAbortsRound(e)) rethrow;
       if (e.isRetryable) {
         // 仅丢内存态让重试重新解析；不清磁盘 folder 缓存。否则一次瞬时错误
         // （网络超时等）会逼着重试及之后每个会话对每本书全量重做文件夹查找，
@@ -380,23 +362,26 @@ class SyncManager {
           await _persistDriveCache();
           return result;
         } on SyncBackendError catch (retryError, retryStack) {
+          if (syncErrorAbortsRound(retryError)) rethrow;
           return failure(retryError.message, retryStack);
         } on SyncAuthError {
           rethrow;
-        } on InterconnectHostChangedException {
+        } on NativeLibraryUnavailableError {
           rethrow;
         } catch (retryError, retryStack) {
+          if (syncErrorAbortsRound(retryError)) rethrow;
           return failure(retryError.toString(), retryStack);
         }
       }
       return failure(e.message, stack);
     } on SyncAuthError {
       rethrow;
-    } on InterconnectHostChangedException {
-      // BUG-4434：会话中途换了 host，本 manager 钉住的作用域整体作废——不是这一本
-      // 书的失败，交给调用方结束本阶段。
+    } on NativeLibraryUnavailableError {
       rethrow;
     } catch (e, stack) {
+      // 取消 / 对端整个探不到不是这一本书的失败：记成逐本失败会让后面每本书各撞一遍，
+      // 取消也形同虚设。判据与编排器的阶段错误边界是同一个（BUG-5614）。
+      if (syncErrorAbortsRound(e)) rethrow;
       return failure(e.toString(), stack);
     }
   }
@@ -531,29 +516,21 @@ class SyncManager {
 
       // 这本书的判定 + 落地与别的路径（互联通道上的退出书同步、对比弹窗应用）互斥：
       // 那些路径不再等整轮 sweep 结束（BUG-1569③），只排这本书的锁。
-      final SyncBookResult result;
-      try {
-        result = await syncResourceLocks.withResources(
-          <String>{syncBookResource(book.bookKey)},
-          () => syncBook(
-            book: book,
-            syncStats: syncStats,
-            statsSyncMode: statsSyncMode,
-            syncAudioBook: syncAudioBook,
-            syncContent: syncContent,
-            syncMangaContent: syncMangaContent,
-            importOnly: importOnly,
-            listing: listing,
-            observations: observations,
-            prefetchedSyncFiles: prefetched,
-          ),
-        );
-      } on InterconnectHostChangedException {
-        // BUG-4434：本轮钉住的 host 已不是会话的 host，后面每本书都会同样作废：
-        // 结束本阶段、报一条错（编排器记进 report.errors），已落地的书不受影响。
-        await _persistDriveCache();
-        rethrow;
-      }
+      final SyncBookResult result = await syncResourceLocks.withResources(
+        <String>{syncBookResource(book.bookKey)},
+        () => syncBook(
+          book: book,
+          syncStats: syncStats,
+          statsSyncMode: statsSyncMode,
+          syncAudioBook: syncAudioBook,
+          syncContent: syncContent,
+          syncMangaContent: syncMangaContent,
+          importOnly: importOnly,
+          listing: listing,
+          observations: observations,
+          prefetchedSyncFiles: prefetched,
+        ),
+      );
       results.add(result);
       if (changeGate == null || plan == null) continue;
       if (result.direction != SyncResult.synced ||
@@ -589,7 +566,6 @@ class SyncManager {
     required bool importOnly,
   }) =>
       !importOnly &&
-      !_fileBoxIsClientOwned &&
       isBookContentSyncEnabled(
         book,
         syncContent: syncContent,
@@ -838,9 +814,7 @@ class SyncManager {
     // 阅读进度与书文件是独立维度：未读 / 同进度 / 进度冲突都不能证明远端
     // 已有 EPUB。只补缺失的文件，不改进度、不覆盖已有 sidecar；仅导入模式禁止上传。
     // 放在进度落地之后，文件上传失败也不会阻断已确定的进度与基线更新。
-    // 互联文件箱只有本 client 写、host 从不读回：书内容走 live 端点，这里一律不传
-    // （单本同步路径 —— 退出书 / 对比弹窗 —— 也传 syncContent，门必须在这里）。
-    if (syncContent && !importOnly && !_fileBoxIsClientOwned) {
+    if (syncContent && !importOnly) {
       onStage(SyncBookStage.content);
       await _exportContentIfMissing(
         book: book,
@@ -902,12 +876,10 @@ class SyncManager {
     // BUG-4434：基线挂在当前远端名下；互联读完远端文件箱、判定之前核对 host 没换。
     // 手动路径（对比弹窗）落地后必写基线，认不出远端就整本失败；自动路径认不出
     // 远端时 storage 为 null：只判不需要共同祖先的情形，不读不写基线（评审 compat-2）。
-    final ({String storageDimension, InterconnectHostPin? hostPin})? storage =
-        direction != null
+    final String? storage = direction != null
         ? await _progressBaseline()
         : await _progressBaselineIfKnown();
-    final String? progressDimension = storage?.storageDimension;
-    if (storage != null) _checkHostPin(storage.hostPin);
+    final String? progressDimension = storage;
 
     final SyncDirection syncDir;
     // 自动路径读到的共同祖先；手动路径不读（null），落基线时照旧无条件写。
@@ -924,16 +896,21 @@ class SyncManager {
       // silently last-write-wins clobbering one side.
       final int? base = progressDimension == null
           ? null
-          : await _db.getSyncBaseline(assetKey, progressDimension);
+          : await fileBoxProgressBaselines(
+              _db,
+              progressDimension,
+            ).read(assetKey);
       autoBase = base;
-      ProgressResolution res = resolveProgressSync(
+      final RegisterSyncAction res = decideFileBoxProgress(
         local: localPosition?.updatedAt,
         remote: remoteTimestamp,
         base: base,
       );
       final SyncRemoteIdentityUnavailableError? unidentified =
           _identityUnavailable;
-      if (res.isConflict && progressDimension == null && unidentified != null) {
+      if (res == RegisterSyncAction.conflict &&
+          progressDimension == null &&
+          unidentified != null) {
         // 两端都有戳且不同，判不了谁动过（不知道该读哪个远端的共同祖先）：这本书
         // 本轮跳过，不报冲突（基线槽找到后可能根本不是冲突），不落地。
         return SyncBookResult(
@@ -942,22 +919,12 @@ class SyncManager {
           error: unidentified.message,
         );
       }
-      if (res.isConflict && base == null && _fileBoxIsClientOwned) {
-        // 互联通道的文件箱 `progress_*.json` 只有 client 自己写、host 从不读回
-        // （[SyncCompareEntry.liveAction]）：这里的「远端」永远是本 client 上一次
-        // 的导出，无基线而两边不等只可能是本机之后又读了——按导出处理并落下第一
-        // 条基线。判成冲突的后果是**永久幻象**：冲突弹窗对互联行只看 live 判定、
-        // 根本不显示文件箱冲突，而本函数遇冲突早退不写基线，于是升级前只有旧维度
-        // 行（`'progress'`）、新维度行为空的存量用户每轮 sweep 都报同一本书、每次
-        // 「立即同步」后都弹一个空弹窗，且没有任何路径能自愈。
-        res = ProgressResolution.auto(SyncDirection.exportToTtu);
-      }
-      if (res.isConflict) {
+      if (res == RegisterSyncAction.conflict) {
         return SyncBookResult(
           direction: SyncResult.conflict,
           title: book.title,
           conflictAssetKey: assetKey,
-          conflictDimension: progressBaselineDimensionOf(_backend),
+          conflictDimension: kFileBoxProgressDimension,
           conflictLocalVersion: localPosition?.updatedAt,
           conflictRemoteVersion: remoteTimestamp,
         );
@@ -967,7 +934,7 @@ class SyncManager {
       // when both timestamps are equal it returns `synced`, so fall back to
       // the content-aware tie-break for the genuine same-ms collision.
       syncDir =
-          res.direction == SyncDirection.synced &&
+          res == RegisterSyncAction.synced &&
               localPosition?.updatedAt != null &&
               remoteTimestamp != null
           ? _determineSyncDirection(
@@ -976,7 +943,7 @@ class SyncManager {
               remoteProgressFile: syncFiles.progress,
               chapters: chapters,
             )
-          : res.direction;
+          : fileBoxDirectionOf(res);
     }
 
     if (syncDir == SyncDirection.synced) {
@@ -991,8 +958,7 @@ class SyncManager {
       if (agreed != null &&
           storage != null &&
           (direction != null || autoBase != agreed)) {
-        _checkHostPin(storage.hostPin);
-        await _db.setSyncBaseline(assetKey, storage.storageDimension, agreed);
+        await fileBoxProgressBaselines(_db, storage).record(assetKey, agreed);
       }
       return SyncBookResult(direction: SyncResult.synced, title: book.title);
     }
@@ -1134,13 +1100,9 @@ class SyncManager {
           : const <TtuStatistics>[];
     }
 
-    if (toLand.isNotEmpty) {
-      // BUG-4434：落库前核对互联 host 没换（读到的可能是另一台 host 的文件箱）。
-      final ({String storageDimension, InterconnectHostPin? hostPin})? storage =
-          await _progressBaselineIfKnown();
-      if (storage != null) _checkHostPin(storage.hostPin);
-      await _writeStatisticsToDb(toLand);
-    }
+    // 互联不是文件箱后端（统计走互联 live 同步），这里只有云 / WebDAV 文件箱，没有
+    // 「会话中途换 host」要核对。
+    if (toLand.isNotEmpty) await _writeStatisticsToDb(toLand);
     if (toUpload.isNotEmpty) {
       await _backend.updateStatsFile(
         folderId: folderId,
@@ -1328,10 +1290,7 @@ class SyncManager {
       return SyncBookResult(direction: SyncResult.skipped, title: book.title);
     }
     // 认不出远端（评审 compat-2）时为 null：照常落地，不写基线（云通道没有 pin）。
-    final ({String storageDimension, InterconnectHostPin? hostPin})? storage =
-        await _progressBaselineIfKnown();
-    // BUG-4434：导入落地之前核对 host 没换（读到的可能是另一台 host 的文件箱）。
-    if (storage != null) _checkHostPin(storage.hostPin);
+    final String? storage = await _progressBaselineIfKnown();
 
     // Import progress → (sectionIndex, normCharOffset)。BUG-162: 不再缓存精确
     // exploredCharCount（ttuCharOffset 列已删）；下次导出由 normCharOffset 重算。
@@ -1355,27 +1314,37 @@ class SyncManager {
     // 进度。本地时间戳一变，这次导入的决策就作废：放弃落地、不记基线，下一轮按
     // 新的本地事实重新判定——绝不能用远端旧值盖掉它。
     //
-    // 远端只带 (章, 章内比例)，没有章内精确锚：文字书 `charOffset` 记 -1，恢复回退比例——
-    // 留着本地旧锚会让阅读器恢复到旧位置（锚比比例陈旧，TODO-1292 同一不变量）。页式书
-    // 记 0（页首）：-1 在页式书上是「重置阅读状态」的标记（`isPageBasedResetPosition`）。
-    final bool landed = await _db.putBookPositionIfUnchanged(
-      BookPosition(
-        bookUid: book.uid,
-        sectionIndex: pos.sectionIndex,
-        normCharOffset: pos.normCharOffset,
-        charOffset: isPagedSyncBook(book) ? 0 : -1,
-        updatedAt: remoteProgress.lastBookmarkModified,
-      ),
-      expectedUpdatedAt: expectedLocalUpdatedAt,
-    );
+    // 远端只带 (章, 章内比例)，没有章内精确锚：文字书不留本地旧锚（恢复回退比例，否则重开书
+    // 按旧锚恢复，TODO-1292 同一不变量）；页式书（PDF）锚记 0（页首）：-1 在页式书上是
+    // 「重置阅读状态」的标记（`isPageBasedResetPosition`）。落地一律经书级进度仓
+    // [ReaderProgressStore]（BUG-5655；文字书的 `reader_positions` 行与单卷漫画那一章的章状态
+    // 由数据层按形态分派）。BUG-3367：远端文件名里的戳原样交出，进度仓截到未来余量内再落
+    // 本端，毒戳不进本端；下面的基线照记远端原值。章节式漫画没有书级进度，不经文件箱进度
+    // 文件同步。
+    final bool landed =
+        book.progressShape.hasBookLevel &&
+        (await ReaderProgressStore(_db).commit(
+          AdoptedProgressWrite(
+            bookUid: book.uid,
+            sectionIndex: pos.sectionIndex,
+            normCharOffset: pos.normCharOffset,
+            charAnchor: isPagedSyncBook(book)
+                ? const ReaderCharAnchor.exact(0)
+                : ReaderCharAnchor.none,
+            sourceStamp: remoteProgress.lastBookmarkModified,
+            guard: DecidedAgainst(expectedLocalUpdatedAt),
+          ),
+        )).written;
     if (!landed) {
       return SyncBookResult(direction: SyncResult.skipped, title: book.title);
     }
 
     // BUG-201: the authoritative progress transfer is the upsert above — after
-    // it, local.updatedAt == remoteProgress.lastBookmarkModified == the remote
-    // progress filename timestamp, so both sides agree on that value and it is
-    // the new common ancestor. Record the baseline NOW, before the (network)
+    // it both sides agree on the remote progress filename timestamp, so that
+    // value is the new common ancestor. (BUG-3367: when the remote stamp was a
+    // poisoned future stamp the local copy is capped; the baseline still
+    // records the remote value so the next round pushes the capped stamp back
+    // and heals the remote — see [decideFileBoxProgress]'s file header.) Record the baseline NOW, before the (network)
     // stats/audio imports below, so a process kill in those trailing transfers
     // can never leave a stale baseline that a later sweep reads as a fork
     // (false "本地远端冲突" on app re-open). Two consecutive local Drift writes
@@ -1384,11 +1353,10 @@ class SyncManager {
     // the auto path and the manual (compare useRemote→import) path so a
     // user-resolved conflict's new ancestor is also persisted here.
     if (storage != null) {
-      await _db.setSyncBaseline(
-        assetKey,
-        storage.storageDimension,
-        remoteProgress.lastBookmarkModified,
-      );
+      await fileBoxProgressBaselines(
+        _db,
+        storage,
+      ).record(assetKey, remoteProgress.lastBookmarkModified);
     }
 
     // Import statistics
@@ -1490,16 +1458,12 @@ class SyncManager {
       // not the whole tail of remote calls. Written on both the auto path and
       // the manual (compare useLocal→export) path so a user-resolved conflict's
       // new ancestor is also recorded.
-      // BUG-4434：上传之后、写基线之前核对 host 没换——换了就不记这条共同祖先。
-      final ({String storageDimension, InterconnectHostPin? hostPin})? storage =
-          await _progressBaselineIfKnown();
+      final String? storage = await _progressBaselineIfKnown();
       if (storage != null) {
-        _checkHostPin(storage.hostPin);
-        await _db.setSyncBaseline(
-          assetKey,
-          storage.storageDimension,
-          timestampMs,
-        );
+        await fileBoxProgressBaselines(
+          _db,
+          storage,
+        ).record(assetKey, timestampMs);
       }
 
       // Export statistics
@@ -1546,8 +1510,8 @@ class SyncManager {
     }
 
     // 权威 sidecar 只随导出覆盖写入；补传路径只补缺失的（见 [_exportContentIfMissing]），
-    // 不能覆盖冲突 / 导入方向的元数据。互联文件箱无人读，不写。
-    if (syncContent && !_fileBoxIsClientOwned) {
+    // 不能覆盖冲突 / 导入方向的元数据。
+    if (syncContent) {
       await _exportBookMetadata(book: book, folderId: folderId);
     }
 

@@ -133,7 +133,7 @@ final class _DownloadOnlyStages extends _DiscoveryPackStages {
     String hash,
   ) async {
     final TorrentBackend backend = binding.backend;
-    if (backend is! TorrentRemovalBackend ||
+    if (!backend.capabilities.has(TorrentEngineFeature.removal) ||
         !await backend.removeTorrent(hash, deleteFiles: false)) {
       throw const VideoDownloadPipelineActionRequired(
         'The completed pack could not be detached from the download backend',
@@ -167,7 +167,7 @@ final class _DownloadOnlyStages extends _DiscoveryPackStages {
 
   Future<void> _notifyDownloadOnlyCompleted(VideoDownloadJobRow job) async {
     final Future<void> Function(DiscoveryMediaKind, List<String>)? hook =
-        _pipeline.onDownloadOnlyCompleted;
+        _pipeline.hooks.downloadOnlyCompleted.valueOrNull;
     if (hook == null) return;
     final List<VideoDownloadJobFileRow> rows = await _pipeline.database
         .getVideoDownloadJobFiles(job.jobId);

@@ -43,14 +43,9 @@ void main() {
   });
 
   test('视频首次 load 完成后主动把焦点交给 Video', () {
-    final int applyLoad = src.indexOf('Future<void> _applyLoad({');
-    final int persist = src.indexOf(
-      'Future<void> _persistPosition(',
-      applyLoad,
-    );
-    expect(applyLoad, greaterThanOrEqualTo(0));
-    expect(persist, greaterThan(applyLoad));
-    final String body = src.substring(applyLoad, persist);
+    // 按方法体切（括号配对），不靠「下一个方法叫什么」当尾界：第 3 批把
+    // _persistPosition 换成进度表写入口后，旧尾界一消失切片就失效。
+    final String body = methodBody(src, '  Future<void> _applyLoad({');
 
     expect(
       body,

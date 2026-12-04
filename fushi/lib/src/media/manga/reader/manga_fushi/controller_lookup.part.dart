@@ -36,7 +36,7 @@ part of '../manga_fushi_page.dart';
 /// intercepts controller buttons before page dispatch, so no gamepad channel
 /// is opened here and no focus is requested.
 class _MangaControllerLookupTarget extends ControllerLookupTarget {
-  _MangaControllerLookupTarget(this._s, {required super.readPref});
+  _MangaControllerLookupTarget(this._s, {required super.prefs});
 
   final _MangaFushiPageState _s;
 
@@ -120,7 +120,15 @@ class _MangaControllerLookupTarget extends ControllerLookupTarget {
     if (!_sync()) return;
     final String text = mangaControllerBlockText(_blocks[_block]);
     if (word) {
-      final int? next = controllerLookupWordStep(text, _char, dir);
+      // 先等这一块的分词（词典引擎的一条命令）：步进用的就是这份切分。
+      final List<String> words = await TokenizationService.words(text);
+      if (!_sync() || mangaControllerBlockText(_blocks[_block]) != text) return;
+      final int? next = controllerLookupWordStep(
+        text,
+        _char,
+        dir,
+        words: words,
+      );
       if (next == null) return; // first / last word of the block
       _char = next;
     } else {
@@ -259,7 +267,7 @@ extension _MangaControllerLookup on _MangaFushiPageState {
   void _attachControllerLookup() {
     final _MangaControllerLookupTarget target = _MangaControllerLookupTarget(
       this,
-      readPref: (String key) => appModelNoUpdate.prefsRepo.getPref(key),
+      prefs: appModelNoUpdate.prefsRepo,
     );
     _controllerLookupTarget = target;
     ControllerLookupMode.instance.attach(target);

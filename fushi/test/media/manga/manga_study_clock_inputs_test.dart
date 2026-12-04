@@ -10,6 +10,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/stats/read_unit_ledger.dart';
 import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
@@ -286,7 +287,7 @@ void main() {
       }
     });
 
-    test('manga co-active 组内没有别的动作默认占 I / P，注册表解析到本动作', () {
+    test('manga 界面内没有别的动作默认占 I / P，注册表解析到本动作', () {
       final Map<ShortcutAction, ShortcutBindingSet> defaults =
           ShortcutDefaults.forPlatform(TargetPlatform.windows);
       final FushiShortcutRegistry registry = FushiShortcutRegistry()
@@ -294,7 +295,8 @@ void main() {
       for (final MapEntry<ShortcutAction, LogicalKeyboardKey> e
           in expected.entries) {
         final String token = InputBinding(key: e.value).serialize();
-        for (final ShortcutScope scope in ShortcutScope.manga.coactiveScopes) {
+        for (final ShortcutScope scope
+            in ShortcutSurface.manga.resolvedScopes) {
           for (final ShortcutAction action in ShortcutAction.actionsForScope(
             scope,
           )) {
@@ -309,10 +311,9 @@ void main() {
           }
         }
         expect(
-          registry.resolveKeyboard(
-            e.value,
-            modifiers: const <ModifierKey>{},
-            scope: ShortcutScope.manga,
+          registry.resolve(
+            ShortcutSurface.manga,
+            KeyboardShortcutInput(e.value, modifiers: const <ModifierKey>{}),
           ),
           e.key,
         );
