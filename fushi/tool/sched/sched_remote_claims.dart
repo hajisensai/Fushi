@@ -17,7 +17,10 @@
 //
 // Now the slot's state lives here, under <heavyDir>/remote-slots/, and
 // nowhere else:
-//   <key>.json  the record ([SchedRemoteSlotRecord]): the tenure the
+//   <key>.{a,b}.json
+//               the record ([SchedRemoteSlotRecord], two copies:
+//               sched_machine_record.dart, so a crash mid-write never loses
+//               the tenure): the tenure the
 //               machine's lock on the slot goes under, whether it is held,
 //               what was pushed and prepared there, when it was last
 //               used, and who uses it now / used it last.
@@ -32,9 +35,7 @@
 // Only the claim holder writes the record, and it reads it only after
 // claiming, so what it goes by is never written under it. Anyone else
 // reads it for advice only (who uses the slot, whether it is locked, for
-// the idle release, which claims before it acts): written in place, a read
-// that meets a write half done is an empty record, which is harmless there
-// (a rename over it could fail on Windows while such a reader has it open).
+// the idle release, which claims before it acts).
 
 import 'dart:convert';
 import 'dart:io';
@@ -43,6 +44,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart' show sha256;
 
 import 'sched_launch.dart' show schedLockKey, schedProcessLocks, schedTryLock;
+import 'sched_machine_record.dart';
 
 /// The machine's remote slot records, for one scheduler ([owner]).
 class SchedRemoteClaims {
@@ -186,9 +188,14 @@ class SchedRemoteSlotClaim {
   final String key;
 
   File get _lock => File('${claims.dir.path}/$key.lock');
-  File get _json => File('${claims.dir.path}/$key.json');
+  late final SchedMachineRecord _record = SchedMachineRecord(
+    '${claims.dir.path}/$key',
+  );
 
   RandomAccessFile? _held;
+
+  /// The claim's lock file (tests: another process holding it).
+  String get lockPath => _lock.path;
 
   /// This scheduler holds the claim now.
   bool get claimed => _held != null;
@@ -234,23 +241,14 @@ class SchedRemoteSlotClaim {
   }
 
   /// The record ([SchedRemoteSlotRecord.empty] when there is none).
-  SchedRemoteSlotRecord read() {
-    try {
-      return SchedRemoteSlotRecord.fromJson(
-        jsonDecode(_json.readAsStringSync()),
-      );
-    } on FileSystemException {
-      return SchedRemoteSlotRecord.empty;
-    } on FormatException {
-      return SchedRemoteSlotRecord.empty;
-    }
-  }
+  SchedRemoteSlotRecord read() =>
+      SchedRemoteSlotRecord.fromJson(_record.read()?.data);
 
   /// Replaces the record; only while [claimed].
   void write(SchedRemoteSlotRecord record) {
     if (_held == null) {
       throw StateError('remote slot record $key written without its claim');
     }
-    _json.writeAsStringSync(jsonEncode(record.toJson()), flush: true);
+    _record.write(record.toJson());
   }
 }

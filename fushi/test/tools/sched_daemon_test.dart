@@ -1216,6 +1216,49 @@ void main() {
       );
     });
 
+    // Review of #4869: every daemon here probed every node on its own and
+    // kept its own failure marks; N daemons asked a friend's machine N times
+    // a minute and learnt each failure again by sending it work.
+    test('a remote node is probed by one scheduler of the machine, the others '
+        'read its result; what one learns of it the others know', () async {
+      final _FakeRemote a = _FakeRemote('r1', slots: 1)
+        ..memTotalMb = 16384
+        ..probeGate = Completer<void>();
+      final _FakeRemote b = _FakeRemote('r1', slots: 1)..memTotalMb = 16384;
+      final SchedDaemon shared = await startDaemon(remotes: <SchedRemote>[a]);
+      final SchedClient c = await connect();
+      await _until(() => a.probes == 1);
+      final SchedDaemon private = await startDaemon(
+        remotes: <SchedRemote>[b],
+        stateName: 'sched-dev/abc',
+      );
+      private.debugUseConfig(configPath());
+      private.debugProbeAll();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(b.probes, 0, reason: 'the shared daemon probes it right now');
+      expect(private.debugWorld().nodes.last.healthy, isFalse);
+
+      a.probeGate!.complete();
+      a.probeGate = null;
+      await _until(() => private.debugWorld().nodes.last.healthy);
+      expect(b.probes, 0, reason: 'it read the shared daemon\'s probe');
+      expect(shared.debugWorld().nodes.last.healthy, isTrue);
+
+      // A prepare key the shared daemon failed on r1 is avoided there by
+      // the private one too, without sending it work first.
+      a.readyScript.add(
+        const SchedRemoteFailure(SchedRemoteFailureKind.prepare, 'pub get'),
+      );
+      collect(c.submit(jobReq(1, localAllowed: false, prepareKey: 'pk1')));
+      await _until(
+        () => shared.debugWorld().nodes.last.cannotPrepare.contains('pk1'),
+      );
+      await _until(
+        () => private.debugWorld().nodes.last.cannotPrepare.contains('pk1'),
+      );
+      expect(b.probes, 0);
+    });
+
     test('placeable names the other machines that could run each work at '
         'all, by what the machine measured: a scope ended past a node\'s '
         'budget is not placeable there, one never measured is', () async {
@@ -2462,6 +2505,8 @@ class _FakeRemote implements SchedRemote {
 
   @override
   final String name;
+  @override
+  String get address => 'fake:$name';
   @override
   final DistPlatform platform;
   @override

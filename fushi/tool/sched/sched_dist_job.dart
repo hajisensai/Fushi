@@ -996,7 +996,7 @@ class _TestJob {
         );
         _remote[e.task] = t;
         log.say(
-          '[${e.node}#${e.slot}] batch ${t.batch}: ${e.units.length} suite(s)',
+          '[${schedSlotLabel(e.node, e.slot)}] batch ${t.batch}: ${e.units.length} suite(s)',
         );
       case SchedRemoteLine():
         _remote[e.task]?.lines.add(e.line);

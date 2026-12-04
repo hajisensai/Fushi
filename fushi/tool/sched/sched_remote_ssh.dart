@@ -62,6 +62,7 @@ import '../test_flow/dist_plan.dart'
         kDistToolchainMissing;
 import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
 import '../test_flow/step_processes.dart' show StepProcesses;
+import 'sched_model.dart' show schedSlotLabel;
 import 'sched_exes.dart';
 import 'sched_proc.dart' show collectDistProcess;
 import 'sched_remote.dart';
@@ -383,6 +384,9 @@ class _Slot {
   String? lastUser;
   String? lastUserToken;
 
+  /// Not trusted any more (the lock found gone, a step that stalled and
+  /// was killed here only, a record its user left in use): cold and not
+  /// held; the tenure stays, and the next take under it is a reclaim.
   void lost() {
     held = false;
     confirmed = null;
@@ -397,6 +401,11 @@ class _Slot {
     scripts = null;
   }
 
+  /// [r] as this scheduler's state. A record still marked in use was left
+  /// by a scheduler that died while it used the slot: whatever it had
+  /// running there may still run, so nothing of it is trusted -- the slot
+  /// is cold and not held, and the take that follows reclaims it
+  /// ([SshSchedRemote._take]).
   void load(SchedRemoteSlotRecord r) {
     tenure = r.tenure;
     held = r.held;
@@ -413,6 +422,7 @@ class _Slot {
         : DateTime.fromMillisecondsSinceEpoch(r.usedAtMs!);
     lastUser = r.inUse ? null : r.user;
     lastUserToken = r.userToken;
+    if (r.inUse) lost();
   }
 
   SchedRemoteSlotRecord record({required bool inUse}) => SchedRemoteSlotRecord(
@@ -486,6 +496,9 @@ class SshSchedRemote implements SchedRemote {
   String get name => config.name;
 
   @override
+  String get address => config.host ?? '';
+
+  @override
   DistPlatform get platform => config.platform;
 
   /// The configured ones only: host executables come from [probe]
@@ -551,7 +564,7 @@ class SshSchedRemote implements SchedRemote {
 
   SchedRemoteFailure _closedFailure(_Slot s) => SchedRemoteFailure(
     SchedRemoteFailureKind.other,
-    '$name#${s.index + 1}: node closed',
+    '${_label(s)}: node closed',
   );
 
   bool get _shim => config.kind == DistWorkerKind.sshShim;
@@ -611,8 +624,11 @@ class SshSchedRemote implements SchedRemote {
     }
   }
 
+  /// [s] as every message names it (sched_model.dart schedSlotLabel).
+  String _label(_Slot s) => schedSlotLabel(name, s.index);
+
   String _inUseWhy(_Slot s) =>
-      '$name#${s.index + 1}: in use by '
+      '${_label(s)}: in use by '
       '${s.claim.usedElsewhere() ?? 'another scheduler on this machine'} '
       '(the claim on record in sched_remote_claims.dart)';
 
@@ -831,12 +847,12 @@ class SshSchedRemote implements SchedRemote {
         await _readyOnce(s, snapshot, log);
         return;
       } on _LockLost catch (e) {
-        log('$name#${s.index + 1}: lock lost (${e.message}); taking it again');
+        log('${_label(s)}: lock lost (${e.message}); taking it again');
         s.lost();
         if (attempt >= 1) {
           throw SchedRemoteFailure(
             SchedRemoteFailureKind.other,
-            '$name#${s.index + 1}: lock lost again right after taking it: '
+            '${_label(s)}: lock lost again right after taking it: '
             '${e.message}',
           );
         }
@@ -921,10 +937,23 @@ class SshSchedRemote implements SchedRemote {
 
   /// Takes (or, by its own tenure, refreshes) the slot's lock, never
   /// waiting.
+  ///
+  /// Two kinds of take. A renewal: the lock is held and trusted, only not
+  /// confirmed for a while (kSchedLockRefresh). A reclaim: the slot has
+  /// this machine's tenure but is not trusted ([_Slot.lost]: a step of it
+  /// stalled and only its local end was killed, the lock was found gone, a
+  /// scheduler died using it) -- what ran there under that tenure may still
+  /// run, and the far end, finding its own owner, would only refresh the
+  /// lock. So a reclaim, once the lock is confirmed its own, ends what is
+  /// left on the checkout before anything else runs there: worker_slot.sh
+  /// `take ... reclaim` runs worker_kill.sh even for its own owner, a shim
+  /// gets `kill <slot>`. (2026-12-04, review of #4869: the next batch under
+  /// the same tenure started next to the old one's processes.)
   Future<void> _take(_Slot s, void Function(String line) log) async {
     // A trusted worker gets develop's worker files first: slot.sh ends a
     // dead holder's leftovers with the installed worker_kill.sh.
     final String? scripts = _shim ? null : await _ensureScripts(log);
+    final bool reclaim = s.tenure != null && !s.held;
     final String tenure = s.tenure ?? schedTenureId();
     final String step = _shim ? 'lock' : 'take';
     final Stopwatch watch = Stopwatch()..start();
@@ -960,7 +989,7 @@ class SshSchedRemote implements SchedRemote {
           // runs `git gc --auto` itself.
           'git config receive.autogc false && '
           '${scripts == null ? '' : 'DIST_SCRIPTS=${schedTrustedScriptsDir(scripts)} '}'
-          'bash -s -- take "\$HOME"/$workdir $tenure 0'
+          'bash -s -- take "\$HOME"/$workdir $tenure 0${reclaim ? ' reclaim' : ''}'
           '${scripts == null ? '' : ' && ${schedTrustedPinCommand(scripts)}'}',
           input: _slotScript,
           ceiling: kDistTakeGrace,
@@ -971,7 +1000,7 @@ class SshSchedRemote implements SchedRemote {
     } on Object catch (e) {
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.other,
-        '$step on $name#${s.index + 1}: $e',
+        '$step on ${_label(s)}: $e',
       );
     }
     final ProcessResult r = done.result;
@@ -982,11 +1011,13 @@ class SshSchedRemote implements SchedRemote {
     if (done.overran) {
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.unreachable,
-        '$step on $name#${s.index + 1} did not answer within '
+        '$step on ${_label(s)} did not answer within '
         '${kDistTakeGrace.inSeconds}s',
       );
     }
     if (r.exitCode == 0) {
+      // Trusted: the reclaim's kill ran in the take.
+      if (reclaim && _shim) await _endLeftovers(s, log);
       s
         ..tenure = tenure
         ..held = true
@@ -1001,6 +1032,7 @@ class SshSchedRemote implements SchedRemote {
       // its own owner away; a lock this machine lost track of, e.g. after
       // a stalled step): still ours.
       if (tail.contains('dist_test run $tenure')) {
+        if (reclaim) await _endLeftovers(s, log);
         s
           ..tenure = tenure
           ..held = true
@@ -1010,9 +1042,9 @@ class SshSchedRemote implements SchedRemote {
       s.lost();
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.busy,
-        '$name#${s.index + 1}: $tail (a run no scheduler of this machine '
-        'holds: one on another machine, or a scheduler here older than '
-        'generation 29)',
+        '${_label(s)}: $tail (not the tenure on record here for it, '
+        '${s.tenure ?? 'none'}: a scheduler on another machine holds it, or '
+        'one here older than generation 29, which keeps no record)',
       );
     }
     s.lost();
@@ -1024,8 +1056,42 @@ class SshSchedRemote implements SchedRemote {
     }
     throw SchedRemoteFailure(
       SchedRemoteFailureKind.other,
-      '$step on $name#${s.index + 1} failed (exit ${r.exitCode}): $tail',
+      '$step on ${_label(s)} failed (exit ${r.exitCode}): $tail',
     );
+  }
+
+  /// A shim slot just reclaimed ([_take]): ends what is left on its
+  /// checkout (shim `kill <slot>`, worker_kill.sh) before anything runs
+  /// there. Not ended -> the take fails and the slot stays untrusted, so
+  /// the next take reclaims again.
+  Future<void> _endLeftovers(_Slot s, void Function(String line) log) async {
+    final ({ProcessResult result, bool stalled, bool overran}) done;
+    try {
+      done = await _ssh(
+        shimRequest('kill', <String>['${s.index + 1}']),
+        ceiling: kSchedControlCeiling,
+      );
+    } on Object catch (e) {
+      throw SchedRemoteFailure(
+        SchedRemoteFailureKind.other,
+        'reclaiming ${_label(s)}: kill: $e',
+      );
+    }
+    final ProcessResult r = done.result;
+    log(
+      '== kill ${s.index + 1} (reclaim, exit ${r.exitCode})\n'
+      '${r.stdout}${r.stderr}',
+    );
+    if (done.overran || r.exitCode != 0) {
+      throw SchedRemoteFailure(
+        r.exitCode == kSshConnectionFailure
+            ? SchedRemoteFailureKind.unreachable
+            : SchedRemoteFailureKind.other,
+        'reclaiming ${_label(s)}: kill '
+        '${done.overran ? 'did not answer' : 'failed (exit ${r.exitCode})'}: '
+        '${_tail('${r.stderr}')}',
+      );
+    }
   }
 
   /// Pushes [snapshot] to the slot's tenure ref (forced) and the base ref.
@@ -1060,7 +1126,7 @@ class SshSchedRemote implements SchedRemote {
     } on Object catch (e) {
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.other,
-        'git push to $name#${s.index + 1}: $e',
+        'git push to ${_label(s)}: $e',
       );
     }
     final ProcessResult r = done.result;
@@ -1072,7 +1138,7 @@ class SshSchedRemote implements SchedRemote {
     if (done.stalled || done.overran) {
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.unreachable,
-        'git push to $name#${s.index + 1} stalled and was killed '
+        'git push to ${_label(s)} stalled and was killed '
         '(${distLastProgressLine('${r.stderr}')})',
       );
     }
@@ -1092,7 +1158,7 @@ class SshSchedRemote implements SchedRemote {
     }
     throw SchedRemoteFailure(
       SchedRemoteFailureKind.other,
-      'git push to $name#${s.index + 1} failed: ${_tail(err)}',
+      'git push to ${_label(s)} failed: ${_tail(err)}',
     );
   }
 
@@ -1169,7 +1235,7 @@ class SshSchedRemote implements SchedRemote {
     } on Object catch (e) {
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.other,
-        '$step on $name#${s.index + 1}: $e',
+        '$step on ${_label(s)}: $e',
       );
     }
     final ProcessResult r = done.result;
@@ -1177,7 +1243,7 @@ class SshSchedRemote implements SchedRemote {
       '== $step ${s.index + 1} (exit ${r.exitCode}, '
       '${watch.elapsed.inSeconds}s)\n${r.stdout}${r.stderr}',
     );
-    final String where = '$step on $name#${s.index + 1}';
+    final String where = '$step on ${_label(s)}';
     if (done.stalled || done.overran) {
       // Whatever the far end did with the lock, it is not to be trusted.
       s.lost();
@@ -1273,9 +1339,9 @@ class SshSchedRemote implements SchedRemote {
         return;
       } on _LockLost catch (e) {
         s.lost();
-        log('prefetch to $name#${s.index + 1}: lock lost (${e.message})');
+        log('prefetch to ${_label(s)}: lock lost (${e.message})');
       } on SchedRemoteFailure catch (e) {
-        log('prefetch to $name#${s.index + 1} failed: $e');
+        log('prefetch to ${_label(s)} failed: $e');
         return;
       }
     }
@@ -1322,7 +1388,9 @@ class SshSchedRemote implements SchedRemote {
         SchedRemoteResult(exitCode: 1, ran: watch.elapsed, infra: why);
     final String? tenure = s.held && s.inUse ? s.tenure : null;
     if (tenure == null) {
-      return infra('$name#${slot + 1} is not held; ready() it first');
+      return infra(
+        '${schedSlotLabel(name, slot)} is not held; ready() it first',
+      );
     }
     final ({String remote, String input}) request;
     try {

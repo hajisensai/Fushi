@@ -244,6 +244,12 @@ class SchedRemoteMemory {
 
 abstract class SchedRemote {
   String get name;
+
+  /// Where the node is (its ssh host): with [name], the key of the
+  /// machine's record of it (sched_remote_nodes.dart), so two configs
+  /// naming one machine differently share it and one name reused for
+  /// another machine does not.
+  String get address;
   DistPlatform get platform;
   Set<String> get capabilities;
 
