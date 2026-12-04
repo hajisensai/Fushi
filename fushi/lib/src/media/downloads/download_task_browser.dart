@@ -1236,10 +1236,7 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
         final double page = tokens.spacing.page;
         // Apple 没有 FAB：「添加」挪进工具行首位（iOS / macOS 的添加动作在栏内，
         // 见 [_buildTools]）。
-        final bool showFab =
-            widget.onAddTask != null &&
-            !_selectionMode &&
-            !isGlassDesign(context);
+        final bool showFab = widget.onAddTask != null && !_selectionMode;
 
         Widget rowAt(BuildContext context, int index) {
           final Object row = rows[index];
@@ -1632,9 +1629,7 @@ class _HeroChip extends StatelessWidget {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool glass = isGlassDesign(context);
     final Color background = glass ? appleColorsOf(context).fill : cs.surface;
-    final Color foreground = glass
-        ? appleColorsOf(context).label
-        : cs.onSurface;
+    final Color foreground = FushiRoleColors.of(context).label;
     const BorderRadius radius = FushiM3eShape.smallRadius;
     Widget chip = Material(
       color: background,

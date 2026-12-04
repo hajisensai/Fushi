@@ -65,6 +65,7 @@ import 'package:fushi/src/pages/shared/library_section_tabs.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/utils/components/library_section_tab.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 enum _CollectionType { sentence, mined, word }
 
@@ -2166,9 +2167,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
                     FushiIcon(
                       FushiIcons.chevronRight,
                       size: isGlassDesign(context) ? 16 : null,
-                      color: isGlassDesign(context)
-                          ? appleColorsOf(context).tertiaryLabel
-                          : Theme.of(context).colorScheme.onSurfaceVariant,
+                      color: FushiRoleColors.of(context).tertiaryLabel,
                     ),
                 ],
               ),

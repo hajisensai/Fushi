@@ -2537,12 +2537,8 @@ class _MemberListRow extends StatelessWidget {
                               wavy: false,
                               color:
                                   info?.readStatus == ShelfReadStatus.finished
-                                  ? (apple
-                                        ? appleColorsOf(context).success
-                                        : scheme.tertiary)
-                                  : (apple
-                                        ? appleColorsOf(context).accent
-                                        : scheme.primary),
+                                  ? (FushiRoleColors.of(context).success)
+                                  : (FushiRoleColors.of(context).accent),
                               backgroundColor: apple
                                   ? appleColorsOf(context).tertiaryFill
                                   : scheme.secondaryContainer,

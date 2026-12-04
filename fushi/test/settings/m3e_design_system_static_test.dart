@@ -2089,6 +2089,30 @@ class AnotherPopupPart {
     );
   });
 
+  // O2 复审：色调容器的「已处理 Apple 分支」只认结构性分派，语义色入口不算。
+  test('semantic color entries are not evidence of an Apple branch', () {
+    const List<String> forbidden = <String>['surfaceContainerHigh'];
+    const String tonal = 'final Color bg = cs.surfaceContainerHigh;';
+    for (final String semanticOnly in <String>[
+      'final Color fg = FushiRoleColors.of(context).secondaryLabel;',
+      'final tint = fushiTintedColors(context, FushiTone.primary);',
+    ]) {
+      expect(_m3eChromeHits('$tonal\n$semanticOnly', forbidden), <String>[
+        'surfaceContainerHigh',
+      ], reason: semanticOnly);
+    }
+    for (final String structural in <String>[
+      'return FushiSkinSwitch(material: m, apple: a);',
+      'return fushiPresentBySkin(context, material: m, apple: a);',
+    ]) {
+      expect(
+        _m3eChromeHits('$tonal\n$structural', forbidden),
+        isEmpty,
+        reason: structural,
+      );
+    }
+  });
+
   // BUG-1425：上面四个文件的豁免理由写得比实际命中宽——理由只谈行字号 / 状态胶囊 /
   // 勾选行 / 内容行，却顺带把行骨架和设置开关一起放了行。整份文件免检时，「理由没
   // 覆盖到的那部分」是静默通过的，光看 allowlist 根本看不出来。裸 chrome 已收口到
@@ -4438,16 +4462,17 @@ String _withoutTransparentInkHosts(String source) {
 /// - **色调容器**：`surfaceContainerLow … Highest` 是 M3E tonal 色彩角色本身，
 ///   M3E 组件直接读它们是规范用法。但 Apple 设计系统不认这套色调——读它们的文件
 ///   必须同时处理 Apple 分支（`isGlassDesign(` / `appleColorsOf(` /
-///   `FushiAppleColors`，或经组件层分派：`FushiSkinSwitch(` / `fushiPresentBySkin(`
-///   / `FushiRoleColors` / `fushiTintedColors(`），否则 Apple 下会漏出 Material
-///   色调，这类仍判违规。
+///   `FushiAppleColors`，或经组件层的结构性分派：`FushiSkinSwitch(` /
+///   `fushiPresentBySkin(`），否则 Apple 下会漏出 Material 色调，这类仍判违规。
+///   语义色入口 `FushiRoleColors` / `fushiTintedColors(` 不算证据：文件里取一次
+///   次要文字色，说明不了同文件别处的 `surfaceContainer*` 直读也分了 Apple 外观。
 ///
 /// 其余 token（`fontSize:`、`VisualDensity.compact`、裸 `Card(` / `ListTile(` …）
 /// 判据不变：M3E 字阶走 `context.fushiType`，组件走共享 Fushi* 原语。
 List<String> _m3eChromeHits(String source, List<String> forbidden) {
   final bool appleAware = RegExp(
     r'isGlassDesign\(|appleColorsOf\(|FushiAppleColors|FushiSkinSwitch\('
-    r'|fushiPresentBySkin\(|FushiRoleColors|fushiTintedColors\(',
+    r'|fushiPresentBySkin\(',
   ).hasMatch(source);
   return _forbiddenChromeHits(source, forbidden)
       .where((String token) {

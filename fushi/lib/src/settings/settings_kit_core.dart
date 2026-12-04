@@ -51,6 +51,7 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
         fushiMastheadPaletteOf,
         fushiMastheadProgressOf,
         kFushiMastheadTrackedOffset;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_page_title_metrics.dart'
     show FushiPageTitleTier;
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
@@ -1423,9 +1424,8 @@ class SettingsModifiedRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool apple = SettingsKitStyle.of(context) == SettingsKitStyle.apple;
-    final Color dot = apple ? appleColorsOf(context).accent : scheme.primary;
+    final Color dot = FushiRoleColors.of(context).accent;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final double horizontalInset = apple
         ? FushiAppleMetrics.of(context).rowHorizontal
@@ -1542,11 +1542,8 @@ class SettingsDangerRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool apple = SettingsKitStyle.of(context) == SettingsKitStyle.apple;
-    final Color danger = apple
-        ? appleColorsOf(context).destructive
-        : scheme.error;
+    final Color danger = FushiRoleColors.of(context).destructive;
     return FushiPressScale(
       child: FushiListItem(
         leading: icon == null

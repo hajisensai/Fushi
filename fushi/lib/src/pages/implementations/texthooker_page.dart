@@ -3668,7 +3668,6 @@ class _SessionOverviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
     final bool glass = isGlassDesign(context);
     final bool hasStart = onLaunch != null || onAttach != null;
     final _SessionSummary summary = _SessionSummary.of(
@@ -3697,7 +3696,7 @@ class _SessionOverviewCard extends StatelessWidget {
       heroTone,
     )?.onContainer;
     final Color foreground =
-        heroForeground ?? (glass ? appleColorsOf(context).label : cs.onSurface);
+        heroForeground ?? (FushiRoleColors.of(context).label);
     final FushiTypography type = context.fushiType;
     final TextStyle hintStyle = type.bodySmall.copyWith(
       color: foreground.withValues(alpha: 0.8),

@@ -1536,9 +1536,7 @@ class _ActionTileState extends State<_ActionTile> {
           : (active ? scheme.onSecondaryContainer : scheme.onSurfaceVariant);
       radius = action.selected || active ? extent / 2 : 18;
     }
-    final Color labelColor = apple
-        ? appleColorsOf(context).label
-        : scheme.onSurface;
+    final Color labelColor = FushiRoleColors.of(context).label;
     final TextStyle labelStyle =
         (Theme.of(context).textTheme.labelMedium ?? const TextStyle()).copyWith(
           color: labelColor,
@@ -1546,7 +1544,7 @@ class _ActionTileState extends State<_ActionTile> {
           height: 1.25,
         );
     final Duration morph = fushiMotionDuration(context, FushiMotion.medium);
-    final Color ring = apple ? appleColorsOf(context).accent : scheme.primary;
+    final Color ring = FushiRoleColors.of(context).accent;
     return FocusableActionDetector(
       mouseCursor: SystemMouseCursors.click,
       actions: <Type, Action<Intent>>{
@@ -1839,9 +1837,7 @@ class _MenuDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color color = isGlassDesign(context)
-        ? appleColorsOf(context).separator
-        : Theme.of(context).colorScheme.outlineVariant;
+    final Color color = FushiRoleColors.of(context).separator;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 10),
       child: SizedBox(

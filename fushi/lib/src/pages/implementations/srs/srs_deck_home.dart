@@ -665,7 +665,7 @@ class _SrsTodayPlan extends StatelessWidget {
       review: data.todayReview,
       learn: data.todayLearn,
       fresh: data.todayNew,
-      doneColor: apple ? appleColorsOf(context).accent : scheme.primary,
+      doneColor: FushiRoleColors.of(context).accent,
       track: onCard.withValues(alpha: 0.14),
       colors: colors,
     );
@@ -1123,7 +1123,7 @@ class _SrsDeckProgress extends StatelessWidget {
   Widget build(BuildContext context) {
     final bool apple = isGlassDesign(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final Color fill = apple ? appleColorsOf(context).accent : scheme.primary;
+    final Color fill = FushiRoleColors.of(context).accent;
     final Color track = apple
         ? appleColorsOf(context).tertiaryFill
         : scheme.surfaceContainerHighest;

@@ -2203,9 +2203,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
   Widget _tabCountButton(BuildContext context) {
     final int count = _tabs.length;
     final ThemeData theme = Theme.of(context);
-    final Color fg = isGlassDesign(context)
-        ? appleColorsOf(context).label
-        : theme.colorScheme.onSurface;
+    final Color fg = FushiRoleColors.of(context).label;
     return FushiTooltip(
       message: t.web_browser_tab_count(count: count),
       child: Semantics(
@@ -2313,9 +2311,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
         onVerticalDragEnd: (DragEndDetails _) => expand(),
         child: Container(
           height: kWebBrowserMiniBarHeight,
-          color: isGlassDesign(context)
-              ? appleColorsOf(context).groupedBackground
-              : theme.colorScheme.surface,
+          color: FushiRoleColors.of(context).pageBackground,
           alignment: Alignment.center,
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -2358,12 +2354,9 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
 
   Widget _buildStartView(BuildContext context, WebBrowserTab tab) {
     final List<WebBrowserSite> sites = _loadWebBrowserSites(_appModel);
-    final ThemeData theme = Theme.of(context);
     return ColoredBox(
       key: ValueKey<String>('web-browser-start-${tab.id}'),
-      color: isGlassDesign(context)
-          ? appleColorsOf(context).groupedBackground
-          : theme.colorScheme.surface,
+      color: FushiRoleColors.of(context).pageBackground,
       child: FushiEntranceScope(
         child: GridView.builder(
           padding: const EdgeInsets.all(16),

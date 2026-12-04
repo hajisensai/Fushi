@@ -82,7 +82,7 @@ class CollectionDetailHeroCard extends StatelessWidget {
     final Widget cover = _StackedCovers(covers: covers, width: coverWidth);
     final Color accent = eink
         ? scheme.onSurface
-        : (apple ? appleColorsOf(context).accent : scheme.primary);
+        : (FushiRoleColors.of(context).accent);
     final String? nextName = continueLabel;
 
     final TextStyle? titleStyle =

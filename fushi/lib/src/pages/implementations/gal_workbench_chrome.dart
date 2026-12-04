@@ -573,14 +573,11 @@ class GalWorkbenchCapabilityFace extends StatelessWidget
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
-    final Color muted = glass
-        ? appleColorsOf(context).secondaryLabel
-        : cs.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final Color accent = warning
-        ? (glass ? appleColorsOf(context).warning : cs.tertiary)
-        : (glass ? appleColorsOf(context).accent : cs.primary);
+        ? (FushiRoleColors.of(context).warning)
+        : (FushiRoleColors.of(context).accent);
     final Widget content = Opacity(
       opacity: enabled ? 1 : 0.5,
       child: Padding(

@@ -24,6 +24,7 @@ import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 // =============================================================================
 // 字体库（设置 › 外观与交互 › 排版 › 字体库）的样张卡、详情面板与样例工具条。
@@ -151,15 +152,12 @@ TextStyle _specimenStyle(
   double height = 1.35,
   FontWeight? weight,
 }) {
-  final ColorScheme scheme = Theme.of(context).colorScheme;
   return TextStyle(
     fontFamily: family,
     fontSize: fontSize,
     height: height,
     fontWeight: weight,
-    color: isGlassDesign(context)
-        ? appleColorsOf(context).label
-        : scheme.onSurface,
+    color: FushiRoleColors.of(context).label,
   );
 }
 
@@ -332,12 +330,8 @@ class FontUsageBadges extends StatelessWidget {
       return pill(
         text: t.font_library_usage_none,
         background: Colors.transparent,
-        foreground: apple
-            ? appleColorsOf(context).secondaryLabel
-            : scheme.onSurfaceVariant,
-        border: apple
-            ? appleColorsOf(context).separator
-            : scheme.outlineVariant,
+        foreground: FushiRoleColors.of(context).secondaryLabel,
+        border: FushiRoleColors.of(context).separator,
       );
     }
     final Color background = apple
@@ -422,9 +416,7 @@ class _FontSpecimenCardState extends State<FontSpecimenCard> {
       fontWeight: FontWeight.w700,
     );
     final TextStyle? metaStyle = theme.textTheme.bodySmall?.copyWith(
-      color: apple
-          ? appleColorsOf(context).secondaryLabel
-          : scheme.onSurfaceVariant,
+      color: FushiRoleColors.of(context).secondaryLabel,
     );
 
     final Widget moreButton = FushiIconButton(

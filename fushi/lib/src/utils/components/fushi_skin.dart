@@ -62,6 +62,10 @@ class FushiRoleColors {
     required this.success,
     required this.inlineAction,
     required this.pageBackground,
+    required this.tertiaryLabel,
+    required this.onAccent,
+    required this.separator,
+    required this.groupedSurface,
   });
 
   /// 主文字：Apple label / MD3 onSurface。
@@ -89,6 +93,19 @@ class FushiRoleColors {
   /// 页面底：Apple groupedBackground / MD3 surface。
   final Color pageBackground;
 
+  /// 第三级文字（行尾箭头、占位）：Apple tertiaryLabel / MD3 onSurfaceVariant。
+  final Color tertiaryLabel;
+
+  /// 强调色上的前景：Apple onAccent / MD3 onPrimary。
+  final Color onAccent;
+
+  /// 分隔线：Apple separator / MD3 outlineVariant。
+  final Color separator;
+
+  /// 页面底之上的成组面（工具栏、浮层、卡片底）：Apple secondaryGroupedBackground
+  /// / MD3 surfaceContainer。
+  final Color groupedSurface;
+
   static FushiRoleColors of(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     if (isGlassDesign(context)) {
@@ -102,6 +119,10 @@ class FushiRoleColors {
         success: apple.success,
         inlineAction: apple.accent,
         pageBackground: apple.groupedBackground,
+        tertiaryLabel: apple.tertiaryLabel,
+        onAccent: apple.onAccent,
+        separator: apple.separator,
+        groupedSurface: apple.secondaryGroupedBackground,
       );
     }
     return FushiRoleColors(
@@ -113,6 +134,10 @@ class FushiRoleColors {
       success: scheme.tertiary,
       inlineAction: scheme.onSurfaceVariant,
       pageBackground: scheme.surface,
+      tertiaryLabel: scheme.onSurfaceVariant,
+      onAccent: scheme.onPrimary,
+      separator: scheme.outlineVariant,
+      groupedSurface: scheme.surfaceContainer,
     );
   }
 }

@@ -61,9 +61,8 @@ class WebBrowserTabCallbacks {
 /// [WebBrowserTabCallbacks.onReorder] 的 `ReorderableList` 口径（移除前插入点）。
 int _reorderToListIndex(int from, int to) => to > from ? to + 1 : to;
 
-Color _chromeColor(BuildContext context) => isGlassDesign(context)
-    ? appleColorsOf(context).secondaryGroupedBackground
-    : Theme.of(context).colorScheme.surfaceContainer;
+Color _chromeColor(BuildContext context) =>
+    FushiRoleColors.of(context).groupedSurface;
 
 Color _selectedColor(BuildContext context) => isGlassDesign(context)
     ? appleColorsOf(context).accent.withValues(alpha: 0.16)
@@ -769,10 +768,7 @@ class WebBrowserTabGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final Color bg = glass
-        ? appleColorsOf(context).groupedBackground
-        : theme.colorScheme.surface;
+    final Color bg = FushiRoleColors.of(context).pageBackground;
     return Material(
       key: const ValueKey<String>('web-browser-tab-grid'),
       color: bg,
@@ -887,9 +883,7 @@ class _GridCard extends StatelessWidget {
                   ? appleColorsOf(context).secondaryGroupedBackground
                   : theme.colorScheme.surfaceContainerHigh);
         final Color fg = dark ? Colors.white : theme.colorScheme.onSurface;
-        final Color accent = isGlassDesign(context)
-            ? appleColorsOf(context).accent
-            : theme.colorScheme.primary;
+        final Color accent = FushiRoleColors.of(context).accent;
         final Uint8List? shot = thumbnail;
         return _tabGestures(
           tab: tab,

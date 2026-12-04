@@ -62,6 +62,7 @@ import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/sync/synced_book_import.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 enum SyncChoice { skip, useLocal, useRemote }
 
@@ -2258,9 +2259,8 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
   }) {
     final ColorScheme cs = theme.colorScheme;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
     final Color accent = isConflict
-        ? (apple ? appleColorsOf(context).destructive : cs.error)
+        ? (FushiRoleColors.of(context).destructive)
         : cs.primary;
     return SliverPersistentHeader(
       pinned: true,

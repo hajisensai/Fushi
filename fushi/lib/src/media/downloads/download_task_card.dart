@@ -315,11 +315,8 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
     DownloadTaskTone tone,
     double? progress,
   ) {
-    final ThemeData theme = Theme.of(context);
     final TextStyle base = context.fushiType.labelMedium.tabular.copyWith(
-      color: isGlassDesign(context)
-          ? appleColorsOf(context).secondaryLabel
-          : theme.colorScheme.onSurfaceVariant,
+      color: FushiRoleColors.of(context).secondaryLabel,
     );
     final Color toneColor = downloadTaskToneColor(context, tone);
     const String dot = '  ·  ';

@@ -37,8 +37,6 @@ import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_
     show AppleDiscoveryShelfHeader, AppleShelfHoverArrows;
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_widgets.dart'
     show appleDiscoveryPageInset;
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart'
-    show appleColorsOf;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show fushiAppleUsesMacMetrics;
 
@@ -435,9 +433,7 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
     Widget? action,
   }) {
     final ThemeData theme = Theme.of(context);
-    final Color foreground = isGlassDesign(context)
-        ? appleColorsOf(context).secondaryLabel
-        : theme.colorScheme.onSurfaceVariant;
+    final Color foreground = FushiRoleColors.of(context).secondaryLabel;
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
       child: DecoratedBox(
