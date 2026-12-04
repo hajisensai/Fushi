@@ -70,7 +70,7 @@ void main() {
     writeImage('Vol1/P001.JPG');
     final String? resolved = resolveImageUrlToFile(
       root.path,
-      'https://${kMangaHost}/img/Vol1/P001.JPG',
+      'https://$kMangaHost/img/Vol1/P001.JPG',
     );
     expect(resolved, isNotNull);
     expect(onDiskEntries(), contains(relOf(resolved!)));

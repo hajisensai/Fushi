@@ -47,7 +47,6 @@ import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/manga_page_identity.dart';
 import 'package:fushi_engine/media/manga/manga_progress_store.dart';
-import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi/src/media/manga/manga_reading_stats.dart';
 import 'package:fushi/src/media/manga/manga_swipe_thresholds.dart';
 import 'package:fushi/src/media/manga/manga_view_prefs.dart';
@@ -3483,7 +3482,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       _resetBubbleStateForNewDocument(navigation.bubbleFocusResume);
       await _controller!.loadData(
         data: doc,
-        baseUrl: WebUri('https://${kMangaHost}/'),
+        baseUrl: WebUri('https://$kMangaHost/'),
         mimeType: 'text/html',
         encoding: 'utf-8',
       );
