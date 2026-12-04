@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
@@ -1963,7 +1962,7 @@ Future<List<DecodedDictionaryHistoryResult>> decodeDictionaryHistoryResults(
 ) async {
   // 没有历史（新装 / 清空过）不值得起 isolate。
   if (jsons.isEmpty) return const <DecodedDictionaryHistoryResult>[];
-  return Isolate.run(() {
+  return runIsolateWithRoots(() {
     final List<DecodedDictionaryHistoryResult> out =
         <DecodedDictionaryHistoryResult>[];
     for (final String json in jsons) {
@@ -2000,7 +1999,7 @@ typedef DictionaryPopupCacheEntry = ({String popupJson, int bestLength});
 /// 连接）拖过 isolate 边界。结果经 `Isolate.exit` 回传，不再拷贝。
 Future<List<String>> encodeDictionaryHistoryResults(
   List<DictionarySearchResult> results,
-) => Isolate.run(
+) => runIsolateWithRoots(
   () => <String>[for (final DictionarySearchResult r in results) r.toJson()],
   debugName: 'fushi-dict-history-json',
 );

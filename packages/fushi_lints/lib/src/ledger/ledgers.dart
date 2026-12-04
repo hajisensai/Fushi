@@ -1,5 +1,6 @@
 import 'episode_session_threading.dart';
 import 'host_assembly_shape.dart';
+import 'isolate_with_roots.dart';
 import 'ledger.dart';
 import 'no_legacy_design_import.dart';
 import 'no_raw_design_controls.dart';
@@ -30,4 +31,5 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   StoredPathExpectMismatches.ledger,
   StoredPathUntypedLeaks.ledger,
   TreeBytesWalks.ledger,
+  IsolateWithRoots.ledger,
 ];

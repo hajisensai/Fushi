@@ -1,6 +1,5 @@
-import 'dart:isolate';
-
 import '../audiobook/audiobook_model.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 字幕解析器（SRT / ASS / VTT）共用的 isolate 派发脚手架。
 ///
@@ -46,7 +45,7 @@ class CueParseDispatch {
     required List<AudioCue> Function() parse,
   }) {
     if (shouldParseInIsolate(content)) {
-      return Isolate.run(parse);
+      return runIsolateWithRoots(parse);
     }
     return Future<List<AudioCue>>.value(parse());
   }

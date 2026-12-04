@@ -8,7 +8,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show fushiDebugPrint, spawnOwnedIsolate;
+    show fushiDebugPrint, spawnOwnedIsolate, runIsolateWithRoots;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:meta/meta.dart';
 
@@ -905,7 +905,7 @@ class FushiDicts {
         break;
       }
       results[dir] = await _backgroundBorrows.track(
-        Isolate.run(
+        runIsolateWithRoots(
           () => _ensureRedirectFlagIn(libraryPath, dir),
           debugName: kRedirectFlagIsolateName,
         ),
@@ -994,7 +994,7 @@ class FushiDicts {
         break;
       }
       final int code = await _backgroundBorrows.track(
-        Isolate.run(
+        runIsolateWithRoots(
           () => entry(libraryPath, dir),
           debugName: kDictUpgradeIsolateName,
         ),
@@ -1051,7 +1051,7 @@ class FushiDicts {
     // 宿主指定的原生库绝对路径是 isolate 局部的静态量，新 isolate 里要重新带上，
     // 否则后台导入按裸名 dlopen（无头服务端的 bundle/lib 不在系统搜索路径上）。
     final String? libraryPath = FushidictsFfiBindings.libraryPathOverride;
-    return Isolate.run(() {
+    return runIsolateWithRoots(() {
       FushidictsFfiBindings.libraryPathOverride = libraryPath;
       _bindings ??= FushidictsFfiBindings();
       final zp = zipPath.toNativeUtf8(allocator: calloc);
@@ -1508,7 +1508,7 @@ class FushiDicts {
       List<({List<int> lengths, List<String> readings})?> results,
       String isolateName,
     })
-    out = await Isolate.run(
+    out = await runIsolateWithRoots(
       () => _tokenizeBorrowedBatch(address, libraryPath, scanLength, texts),
       debugName: kBackgroundTokenizeIsolateName,
     );

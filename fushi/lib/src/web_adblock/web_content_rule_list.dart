@@ -1,8 +1,7 @@
-import 'dart:isolate';
-
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// contentBlockers 平台（iOS / macOS）的 WebKit 内容拦截规则表：**进程级、按内容寻址、
 /// 只编译一次**（BUG-4013）。
@@ -69,7 +68,7 @@ class MethodChannelContentRuleListInstaller
 /// [json]（WebKit 内容拦截规则 JSON）的稳定 identifier；规则表为空（`[]`）时 null。
 /// SHA-256 在后台 isolate 算，不占 UI 线程。
 Future<String?> contentRuleListIdentifierFor(Uint8List json) =>
-    Isolate.run<String?>(() => contentRuleListIdentifierOf(json));
+    runIsolateWithRoots<String?>(() => contentRuleListIdentifierOf(json));
 
 /// [contentRuleListIdentifierFor] 的同步本体（给测试与后台 isolate 用）。
 String? contentRuleListIdentifierOf(Uint8List json) {

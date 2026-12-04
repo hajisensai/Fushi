@@ -8,12 +8,11 @@
 /// 一律经内核按绑定反查（[srsHostProfilesOfDir]，命令 `profile_of_dir`，G10-4）。
 library;
 
-import 'dart:isolate';
-
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart'
     show kSrsSync2Namespace;
 import 'package:fushi_engine/sync/sync_root_folder.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore, SrsKernelOp;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// host 的同步数据根（`<sync-data>`）下、复习同步命名空间里的路径：
 /// `fushi-data/fushi-srs/...`（`FushiSyncServer.onClientWrite` 给的相对路径）。
@@ -51,7 +50,7 @@ String? srsHostPathDir(String relativePath) {
 Future<List<String>> srsHostProfilesOfDir(SrsCore core, String dir) {
   final int address = core.address;
   final String? libraryPath = core.libraryPath;
-  return Isolate.run<List<String>>(() {
+  return runIsolateWithRoots<List<String>>(() {
     final Map<String, Object?> m = SrsCore.fromAddress(
       address,
       libraryPath: libraryPath,

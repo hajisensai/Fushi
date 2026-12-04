@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart'
@@ -8,7 +7,8 @@ import 'package:fushi_core/fushi_core.dart'
         legacyHibikiDatabaseFileName,
         scratchRootDirectory,
         scratchSessionDirectory,
-        systemTempRootDirectory;
+        systemTempRootDirectory,
+        runIsolateWithRoots;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -812,7 +812,7 @@ class AppPaths {
   androidMigrationTargetBlockerInBackground({
     required String target,
     required String source,
-  }) => Isolate.run<AndroidMigrationTargetBlocker?>(
+  }) => runIsolateWithRoots<AndroidMigrationTargetBlocker?>(
     () => androidMigrationTargetBlocker(
       target: Directory(target),
       source: Directory(source),

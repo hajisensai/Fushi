@@ -1,8 +1,7 @@
-import 'dart:isolate';
-
 import '../audiobook/audiobook_model.dart';
 import 'anchor_gap_filler.dart';
 import 'epub_srt_matcher.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 export 'epub_srt_matcher.dart'
     show EpubSection, CueMatch, MatchResult, ProbeResult;
@@ -38,7 +37,7 @@ class EpubCueMatcher {
       maxConsecutiveMisses: maxConsecutiveMisses,
       gapFiller: gapFiller,
     );
-    return Isolate.run(() => _matchAndFillEntrypoint(req));
+    return runIsolateWithRoots(() => _matchAndFillEntrypoint(req));
   }
 
   /// 同步匹配 + 回填，**只给测试 / 小数据场景**：第一遍匹配对全书是 O(cue 数 ×
@@ -86,7 +85,7 @@ class EpubCueMatcher {
       maxConsecutiveMisses: maxConsecutiveMisses,
       gapFiller: gapFiller,
     );
-    return Isolate.run(() => _probeAndFillEntrypoint(req));
+    return runIsolateWithRoots(() => _probeAndFillEntrypoint(req));
   }
 }
 

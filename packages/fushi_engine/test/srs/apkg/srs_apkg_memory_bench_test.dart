@@ -37,6 +37,7 @@ import 'srs_apkg_import_test.dart'
         legacyDecks,
         legacyModels,
         ms;
+import 'package:fushi_core/fushi_core.dart' show spawnJobScopedIsolate;
 
 /// 每个媒体文件的大小（随机字节，不可压缩）。
 const int _mediaBytes = 512 * 1024;
@@ -122,7 +123,7 @@ class _RssSampler {
 
   static Future<_RssSampler> start() async {
     final ReceivePort rp = ReceivePort();
-    final Isolate iso = await Isolate.spawn(_run, rp.sendPort);
+    final Isolate iso = await spawnJobScopedIsolate(_run, rp.sendPort);
     final StreamIterator<Object?> it = StreamIterator<Object?>(rp);
     await it.moveNext();
     return _RssSampler._(iso, it.current! as SendPort, it);

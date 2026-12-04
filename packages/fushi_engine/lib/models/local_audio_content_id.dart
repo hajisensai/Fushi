@@ -29,12 +29,12 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart' show FfcSha256Hasher;
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:sqlite3/sqlite3.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 指纹格式前缀；算法变了就换前缀（旧前缀的身份与新前缀互不相等，退回按名匹配
 /// 之前先各自重算）。`la1-`（不读音频 BLOB）已作废：不再被认作身份。
@@ -220,7 +220,7 @@ Future<String?> computeLocalAudioContentIdInBackground(String dbPath) async {
       hit.modifiedMs == st.modifiedMs) {
     return hit.id;
   }
-  final String? id = await Isolate.run(
+  final String? id = await runIsolateWithRoots(
     () => computeLocalAudioContentId(dbPath),
   );
   // 读不出（不是音频库 / 一时打不开）不进缓存：下次再试，不把一次失败钉成

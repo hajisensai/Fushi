@@ -11,9 +11,13 @@
 /// * 归对象所有、靠 close 收尾的 isolate（torrent 宿主、RWKV、OCR 页会话……）：对象活不过起它的 isolate，
 ///   所有者没调 close 就退出时同样漏。close 照旧负责正常收尾，绑所有者是兜底。
 ///
-/// 常驻的、归对象关闭的辅助 isolate 一律用 [spawnOwnedIsolate] 起（守卫
-/// fushi/test/build/helper_isolate_lifetime_guard_test.dart）；只有按任务起、任务结束自己退出的才直接
-/// `Isolate.spawn`。
+/// 常驻的、归对象关闭的辅助 isolate 一律用 [spawnOwnedIsolate] 起；只有按任务起、任务结束自己退出的才用
+/// [spawnJobScopedIsolate]（登记在守卫 fushi/test/build/helper_isolate_lifetime_guard_test.dart 里）。
+///
+/// 两个入口都把起它的 isolate 的根登记（fushi_core `rootRegistry`）带进启动消息，在用户入口之前登记好
+/// （[IsolateRootsSnapshot]）：裸 `Isolate.spawn` 起的 isolate 里根注册表是空的，入口（含它传递调用到的
+/// 任何函数）一碰路径列换算就抛 StateError（BUG-5814）。仓库里能走到 fushi_core 的代码不直接调
+/// `Isolate.spawn`（lint `fushi_isolate_with_roots`，packages/fushi_lints）。
 ///
 /// 竞态：所有者在辅助 isolate 入口第一行（登记退出监听）之前就退出时，辅助 isolate 收不到通知。这个窗口用
 /// 公开 API 消不掉，原因：
@@ -33,8 +37,10 @@ library;
 import 'dart:async';
 import 'dart:isolate';
 
+import '../storage/root_registry.dart' show IsolateRootsSnapshot;
+
 /// 与 [Isolate.spawn] 同参同义，另外：所有者（调用本函数的 isolate）退出时，被起的 isolate 立即
-/// [Isolate.exit]，不论它还开着多少端口。
+/// [Isolate.exit]，不论它还开着多少端口；被起的 isolate 先登记起它的 isolate 的根再进 [entryPoint]。
 ///
 /// 监听端口不拖住被起的 isolate：它自己没事可做时照常退出。退出发生在消息之间，进行中的同步代码 / 原生调用
 /// 会先返回；但跨 `await` 的异步流程会在任意一个 `await` 处被截断，不跑 finally。所以一个要么全做要么不做的
@@ -43,16 +49,17 @@ import 'dart:isolate';
 /// `serve` / `_releaseExecutor`），之后同一个库的所有写入都会排在那个事务后面永远等下去。
 /// [entryPoint] 与 [message] 的可发送性要求与 [Isolate.spawn] 相同。
 Future<Isolate> spawnOwnedIsolate<T>(
-  void Function(T message) entryPoint,
+  FutureOr<void> Function(T message) entryPoint,
   T message, {
   bool paused = false,
   bool errorsAreFatal = true,
   SendPort? onExit,
   SendPort? onError,
   String? debugName,
-}) => Isolate.spawn<_OwnedBoot<T>>(
-  _ownedIsolateMain<T>,
-  _OwnedBoot<T>(entryPoint, message, Isolate.current),
+}) => _spawn<T>(
+  entryPoint,
+  message,
+  owner: Isolate.current,
   paused: paused,
   errorsAreFatal: errorsAreFatal,
   onExit: onExit,
@@ -60,21 +67,68 @@ Future<Isolate> spawnOwnedIsolate<T>(
   debugName: debugName,
 );
 
-final class _OwnedBoot<T> {
-  const _OwnedBoot(this.entryPoint, this.message, this.owner);
+/// 按任务起的 isolate：与 [Isolate.spawn] 同参同义（不绑所有者，任务结束自己退出或由调用方在 finally 里
+/// kill），另外先登记起它的 isolate 的根再进 [entryPoint]。常驻的、归对象关闭的用 [spawnOwnedIsolate]。
+Future<Isolate> spawnJobScopedIsolate<T>(
+  FutureOr<void> Function(T message) entryPoint,
+  T message, {
+  bool paused = false,
+  bool errorsAreFatal = true,
+  SendPort? onExit,
+  SendPort? onError,
+  String? debugName,
+}) => _spawn<T>(
+  entryPoint,
+  message,
+  owner: null,
+  paused: paused,
+  errorsAreFatal: errorsAreFatal,
+  onExit: onExit,
+  onError: onError,
+  debugName: debugName,
+);
 
-  final void Function(T message) entryPoint;
+Future<Isolate> _spawn<T>(
+  FutureOr<void> Function(T message) entryPoint,
+  T message, {
+  required Isolate? owner,
+  required bool paused,
+  required bool errorsAreFatal,
+  required SendPort? onExit,
+  required SendPort? onError,
+  required String? debugName,
+}) => Isolate.spawn<_IsolateBoot<T>>(
+  _isolateBootMain<T>,
+  _IsolateBoot<T>(entryPoint, message, owner, IsolateRootsSnapshot.capture()),
+  paused: paused,
+  errorsAreFatal: errorsAreFatal,
+  onExit: onExit,
+  onError: onError,
+  debugName: debugName,
+);
+
+final class _IsolateBoot<T> {
+  const _IsolateBoot(this.entryPoint, this.message, this.owner, this.roots);
+
+  final FutureOr<void> Function(T message) entryPoint;
   final T message;
-  final Isolate owner;
+
+  /// 所有者；null 表示按任务起、不绑所有者。
+  final Isolate? owner;
+  final IsolateRootsSnapshot roots;
 }
 
-/// 跳板：先登记所有者的退出监听，再进用户入口。
-void _ownedIsolateMain<T>(_OwnedBoot<T> boot) {
-  final RawReceivePort gone = RawReceivePort(
-    (Object? _) => Isolate.exit(),
-    'owner-exited',
-  );
-  gone.keepIsolateAlive = false;
-  boot.owner.addOnExitListener(gone.sendPort);
-  boot.entryPoint(boot.message);
+/// 跳板：有所有者时先登记所有者的退出监听，再登记根，最后进用户入口。
+FutureOr<void> _isolateBootMain<T>(_IsolateBoot<T> boot) {
+  final Isolate? owner = boot.owner;
+  if (owner != null) {
+    final RawReceivePort gone = RawReceivePort(
+      (Object? _) => Isolate.exit(),
+      'owner-exited',
+    );
+    gone.keepIsolateAlive = false;
+    owner.addOnExitListener(gone.sendPort);
+  }
+  boot.roots.adopt();
+  return boot.entryPoint(boot.message);
 }

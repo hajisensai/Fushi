@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_core/fushi_core.dart'
     show
@@ -8,7 +7,8 @@ import 'package:fushi_core/fushi_core.dart'
         StorageRootId,
         StoredPath,
         filesHaveSameContent,
-        rewriteAllStoredPaths;
+        rewriteAllStoredPaths,
+        runIsolateWithRoots;
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
     show FastResumeRebase;
 import 'package:path/path.dart' as p;
@@ -234,7 +234,7 @@ class AndroidStrayLibraryMerge {
   static Future<AndroidStrayMergePlan> _planInBackground(
     String libraryRoot,
     String strayRoot,
-  ) => Isolate.run<AndroidStrayMergePlan>(
+  ) => runIsolateWithRoots<AndroidStrayMergePlan>(
     () => plan(
       libraryRoot: Directory(libraryRoot),
       strayRoot: Directory(strayRoot),

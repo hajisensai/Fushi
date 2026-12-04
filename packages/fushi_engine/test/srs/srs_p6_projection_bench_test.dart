@@ -10,7 +10,6 @@
 // - 统计页：`loadSrsStats` 一次。
 // 设计与口径见 docs/specs/2026-10-23-srs-rust-store.md §7。
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart';
@@ -37,6 +36,7 @@ import 'apkg/srs_apkg_import_test.dart'
         legacyDecks,
         legacyModels,
         ms;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// [notes] 条 Basic (and reversed) 笔记，每张卡 [revs] 条 revlog（第一条学习、之后复习）。
 Uint8List _apkg(int notes, int revs) {
@@ -87,7 +87,7 @@ Uint8List _apkg(int notes, int revs) {
 
 /// 把训练集送进后台 isolate 数一遍（闭包只捕获输入本身）。
 Future<int> _itemsInIsolate(SrsOptimizationInput input) =>
-    Isolate.run<int>(() => input.items.length);
+    runIsolateWithRoots<int>(() => input.items.length);
 
 /// 只收行、不跑模型的后端。
 class _CountingBackend implements SrsRwkvBackend {

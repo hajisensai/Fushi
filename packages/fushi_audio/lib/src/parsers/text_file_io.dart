@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart' show LegacyTextDecoder;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 文本字节流的 Unicode 家族编码。由 BOM 或（无 BOM 时）字节分布启发式判定。
 ///
@@ -257,7 +257,7 @@ Future<String?> decodeLegacyText(Uint8List bytes) {
   if (bytes.length <= kLegacyDecodeInlineMaxBytes) {
     return Future<String?>.value(_decodeLegacyTextSync(bytes));
   }
-  return Isolate.run(() => _decodeLegacyTextSync(bytes));
+  return runIsolateWithRoots(() => _decodeLegacyTextSync(bytes));
 }
 
 /// 解码文本字节，自动识别编码。**永远返回字符串，不会因编码问题抛异常**。

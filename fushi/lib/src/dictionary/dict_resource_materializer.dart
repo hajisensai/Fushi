@@ -31,6 +31,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'package:fushi_core/fushi_core.dart' show spawnJobScopedIsolate;
 
 /// 生产默认的整批物化预算。
 ///
@@ -126,7 +127,7 @@ Future<DictResourceMaterializeResult> materializeDictResources(
   });
 
   try {
-    await Isolate.spawn<_MaterializeRequest>(
+    await spawnJobScopedIsolate<_MaterializeRequest>(
       _materializeWorker,
       _MaterializeRequest(
         List<String>.unmodifiable(dictDirs),

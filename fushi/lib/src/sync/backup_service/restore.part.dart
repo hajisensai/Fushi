@@ -3428,7 +3428,7 @@ class BackupRestoreService {
         port.close();
       }
     });
-    isolate = await Isolate.spawn(
+    isolate = await spawnJobScopedIsolate(
       _backupExtractWorker,
       _BackupExtractRequest(zipPath, entries, port.sendPort),
       onError: port.sendPort,

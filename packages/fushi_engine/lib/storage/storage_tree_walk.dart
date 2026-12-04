@@ -18,9 +18,9 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 根目录下的一个直接子项（列举的原始结果）。
 class StorageChild {
@@ -99,7 +99,7 @@ int treeBytesSync(final String path) {
 
 /// [path] 的整树字节数，在后台 isolate 里量（[treeBytesSync] 的异步入口）。
 Future<int> measureTreeBytes(final String path) =>
-    Isolate.run(() => treeBytesSync(path), debugName: 'tree-bytes');
+    runIsolateWithRoots(() => treeBytesSync(path), debugName: 'tree-bytes');
 
 /// 多路径求和（每条路径独立容错）。
 int pathsBytesSync(final Iterable<String> paths) {
@@ -153,7 +153,7 @@ List<StorageFileEntry> treeFilesSync(final String root) {
 
 /// [treeFilesSync] 的后台入口（在后台 isolate 里走树）。
 Future<List<StorageFileEntry>> measureTreeFiles(final String root) =>
-    Isolate.run(() => treeFilesSync(root), debugName: 'tree-files');
+    runIsolateWithRoots(() => treeFilesSync(root), debugName: 'tree-files');
 
 /// 列出 [root] 的**直接子项**并逐个求整树大小。label 带根目录名前缀
 /// （`videos/Foo.mkv`、`mpv_shaders/Anime4K_Clamp.glsl`），跨根重名不会混淆。

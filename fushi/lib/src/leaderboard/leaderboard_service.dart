@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -866,13 +865,15 @@ Future<Uint8List?> leaderboardCoverThumb(LocalShelfEntry entry) async {
 
 /// 缩略图的 dHash（封面投票按它归并相近的图），解码在后台 isolate。
 Future<String?> leaderboardCoverHash(Uint8List thumb) =>
-    Isolate.run<String?>(() => coverDHash(thumb));
+    runIsolateWithRoots<String?>(() => coverDHash(thumb));
 
 /// 读图 → 居中裁成 [kLeaderboardAvatarSize] 正方形 → JPEG，解码 / 编码在后台
 /// isolate。不是可解码图片抛 [FormatException]。
 Future<Uint8List> encodeLeaderboardAvatar(String path) async {
   final Uint8List bytes = await File(path).readAsBytes();
-  return Isolate.run<Uint8List>(() => encodeLeaderboardAvatarBytes(bytes));
+  return runIsolateWithRoots<Uint8List>(
+    () => encodeLeaderboardAvatarBytes(bytes),
+  );
 }
 
 /// [encodeLeaderboardAvatar] 的同步内核（纯函数，可单测）。

@@ -3,6 +3,7 @@ import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// HBK-AUDIT-009：后台借用原生词典句柄的 Dart 侧次序（[borrowNativeHandle] /
 /// [BackgroundBorrowLedger]）。
@@ -224,7 +225,7 @@ void main() {
 }
 
 /// 后台 isolate：把自己的屏障端口交回，收到放行信号后结束。
-Future<String> _runParked(SendPort ready) => Isolate.run(() async {
+Future<String> _runParked(SendPort ready) => runIsolateWithRoots(() async {
   final ReceivePort gate = ReceivePort();
   ready.send(gate.sendPort);
   await gate.first;

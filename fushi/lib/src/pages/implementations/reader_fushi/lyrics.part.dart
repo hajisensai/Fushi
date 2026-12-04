@@ -1470,10 +1470,14 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       extractDir: extractDir,
       coverPath: book.coverHref,
     );
-    final Map<String, LyricsIllustrationFileProbe> probes = await compute(
-      probeLyricsIllustrationFiles,
-      <String>{...pathByKey.values, if (coverPath != null) coverPath}.toList(),
-    );
+    final Map<String, LyricsIllustrationFileProbe> probes =
+        await computeWithRoots(
+          probeLyricsIllustrationFiles,
+          <String>{
+            ...pathByKey.values,
+            if (coverPath != null) coverPath,
+          }.toList(),
+        );
     if (!mounted ||
         !_lyricsMode ||
         generation != _lyricsIllustrationGeneration) {
