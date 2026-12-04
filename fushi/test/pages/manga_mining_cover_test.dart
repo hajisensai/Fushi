@@ -1,3 +1,4 @@
+import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -45,7 +46,7 @@ void main() {
         layout: MangaPageLayout.single,
         spreadOffset: 0,
       );
-      final int page = MangaFushiPage.firstPageOfSpread(spreads, currentSpread);
+      final int page = mangaFirstPageOfSpread(spreads, currentSpread);
       return MangaFushiPage.resolveMangaResource(
         imagesDir.path,
         payload().images[page].url,
