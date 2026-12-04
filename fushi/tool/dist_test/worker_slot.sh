@@ -469,10 +469,18 @@ try_lock() {
 # (beside this file behind the shim; DIST_SCRIPTS, the scheduler's install,
 # on a trusted machine that gets this on stdin), never a snapshot's. Only
 # once the lock is the caller's: before that it may be another live run's.
+# Fails (status 1, why on stderr) when worker_kill.sh fails, or -- with
+# `required`, for a reclaim, whose whole point it is -- when there is none
+# to run (a take with no installed scripts, which no scheduler sends, ends
+# nothing).
 end_leftovers() {
-  if [ -f "$SCRIPTS/worker_kill.sh" ]; then
-    DIST_CHECKOUT="$(pwd)" bash "$SCRIPTS/worker_kill.sh"
+  if [ ! -f "$SCRIPTS/worker_kill.sh" ]; then
+    [ "${1:-}" = required ] || return 0
+    echo "no worker_kill.sh in $SCRIPTS to end what is left" >&2
+    return 1
   fi
+  DIST_CHECKOUT="$(pwd)" bash "$SCRIPTS/worker_kill.sh" ||
+    { echo "worker_kill.sh failed (exit $?)" >&2; return 1; }
 }
 
 cmd_take() {
@@ -484,7 +492,11 @@ cmd_take() {
     # Its own lock asked for again: a refresh (or a lost answer), or a
     # reclaim, whose leftovers go before the lock is handed back.
     touch -c "$state/lock"
-    if [ "$mode" = reclaim ]; then end_leftovers; fi
+    # Not ended: refused, the lock still its own, so the caller's next
+    # take reclaims again (never "locked" over what still runs there).
+    if [ "$mode" = reclaim ] && ! end_leftovers required; then
+      die "reclaim of $dir: what is left there was not ended"
+    fi
     echo "locked $dir"
     exit 0
   fi
@@ -500,8 +512,13 @@ cmd_take() {
       exit "$EX_BUSY"
     fi
     echo "$run" > "$state/lock/owner"
-    # Leftover batch processes are only killed once the lock is ours.
-    end_leftovers
+    # Leftover batch processes are only killed once the lock is ours. Not
+    # ended: the lock goes again (this run has no record of it) and the
+    # take is refused.
+    if ! end_leftovers; then
+      rm -rf "$state/lock"
+      die "take of $dir: what is left there was not ended"
+    fi
     echo "locked $dir"
     exit 0
   fi

@@ -139,6 +139,46 @@ void main() {
     expect(take(_runA, 'steal').exitCode, 2);
   });
 
+  // Review of #4869: a reclaim with no worker_kill.sh, or one that failed,
+  // still answered "locked", and the next batch ran next to what was left.
+  test('leftovers not ended: a reclaim is refused and keeps its lock, a new '
+      'take is refused and lets it go', () {
+    final Directory scripts = Directory('${home.path}/scripts')..createSync();
+    ProcessResult take(String run, [String? mode]) => Process.runSync(
+      bash,
+      <String>[_slot, 'take', checkout, run, '0', ?mode],
+      environment: <String, String>{
+        'DIST_SCRIPTS': scripts.path.replaceAll(r'\', '/'),
+      },
+    );
+    expect(
+      take(_runA).exitCode,
+      0,
+      reason: 'no worker_kill.sh: nothing to end',
+    );
+    final ProcessResult none = take(_runA, 'reclaim');
+    expect(none.exitCode, 2);
+    expect('${none.stderr}', contains('no worker_kill.sh'));
+    expect(owner(), _runA, reason: 'its own lock: the next take reclaims');
+
+    final File kill = File('${scripts.path}/worker_kill.sh')
+      ..writeAsStringSync('exit 3\n');
+    final ProcessResult failed = take(_runA, 'reclaim');
+    expect(failed.exitCode, 2);
+    expect('${failed.stderr}', contains('worker_kill.sh failed (exit 3)'));
+    expect(owner(), _runA);
+
+    expect(slot('drop', _runA).exitCode, 0);
+    final ProcessResult fresh = take(_runB);
+    expect(fresh.exitCode, 2);
+    expect(locked(), isFalse, reason: 'no run has a record of that lock');
+
+    kill.writeAsStringSync('exit 0\n');
+    expect(take(_runB).exitCode, 0);
+    expect(take(_runB, 'reclaim').exitCode, 0);
+    expect(owner(), _runB);
+  });
+
   test('another run is turned down busy at once, whatever wait it asks', () {
     expect(slot('take', _runA, '0').exitCode, 0);
     final Stopwatch sw = Stopwatch()..start();

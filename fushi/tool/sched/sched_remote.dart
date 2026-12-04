@@ -44,7 +44,6 @@ class SchedProbe {
     this.executables,
     this.scripts,
     this.prepareMissing,
-    this.workerScriptsWhy,
     this.localWhy,
   });
 
@@ -86,10 +85,6 @@ class SchedProbe {
   /// binaries" and was handed one after another).
   final String? prepareMissing;
 
-  /// Non-null: a trusted worker the daemon cannot give develop's worker
-  /// scripts yet (it has not read them); says why.
-  final String? workerScriptsWhy;
-
   /// Non-null: this machine could not start the node's local end (ssh, git
   /// push) -- the probe never reached the node, which says nothing about
   /// it: no perl here ([schedNoStepsLine]), no ssh here.
@@ -112,7 +107,6 @@ class SchedProbe {
     if (missing != null) {
       return 'missing $missing, which its worker_prepare.sh needs';
     }
-    if (workerScriptsWhy != null) return workerScriptsWhy;
     return null;
   }
 }
@@ -250,6 +244,15 @@ abstract class SchedRemote {
   /// naming one machine differently share it and one name reused for
   /// another machine does not.
   String get address;
+
+  /// Why this scheduler itself cannot use the node right now, whatever
+  /// the machine knows of it (null: it can): a trusted node it has no
+  /// develop worker files to give yet. Read live, never from a probe: the
+  /// probe of a node is shared by every scheduler of the machine
+  /// (sched_remote_nodes.dart) and this is no fact of the node. (Review of
+  /// #4869: kept from this daemon's own probes, it was never learnt while
+  /// another daemon probed, and never cleared once it had.)
+  String? get ownWhy;
   DistPlatform get platform;
   Set<String> get capabilities;
 

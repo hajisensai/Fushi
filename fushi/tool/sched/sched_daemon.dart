@@ -438,14 +438,12 @@ class _RemoteNode {
   /// This daemon probes the node now (it holds the probe lock).
   bool probing = false;
 
-  /// Why this daemon itself cannot use the node, whatever the machine's
-  /// record says (it has not read develop's worker files for a trusted
-  /// node yet: SchedProbe.workerScriptsWhy). Not shared: another daemon
-  /// may have them.
-  String? ownWhy;
-
   bool get healthy => unhealthyWhy == null;
-  String? get unhealthyWhy => _state.unhealthyWhy ?? ownWhy;
+
+  /// The machine's verdict, else this daemon's own reason
+  /// ([SchedRemote.ownWhy], read live: it is no fact of the machine, and
+  /// is not known to whichever daemon probes the node).
+  String? get unhealthyWhy => _state.unhealthyWhy ?? remote.ownWhy;
   String? get flutterVersion => _state.flutterVersion;
 
   /// A probe result has come back, here or from another scheduler.
@@ -3113,76 +3111,83 @@ class SchedDaemon {
       }
       if (!n.store.tryProbe()) continue;
       n.probing = true;
-      final bool exes = n.exesDue;
-      n.update((SchedRemoteNodeState s) => s.lastProbeUs = now);
-      n.remote
-          .probe(executables: exes)
-          .then(
-            (SchedProbe p) {
-              final int at = _nowUs;
-              String? exesLine;
-              final String? was = n.unhealthyWhy;
-              // Its own: another daemon may have develop's worker files.
-              n.ownWhy = p.workerScriptsWhy;
-              final String? why =
-                  p.workerScriptsWhy != null &&
-                      p.unhealthyWhy == p.workerScriptsWhy
-                  ? n.machineWhyAt(at)
-                  : p.unhealthyWhy ?? n.machineWhyAt(at);
-              n.update((SchedRemoteNodeState s) {
-                s
-                  ..probedUs = at
-                  ..unhealthyWhy = why
-                  ..flutterVersion = p.flutterVersion
-                  ..memTotalMb = p.memTotalMb;
-                if (exes && p.reachable && p.why == null) {
-                  final Set<String>? found = p.executables;
-                  s
-                    ..exes = found ?? <String>{}
-                    ..exesWhy = found == null
-                        ? 'not reported (its worker_setup predates the exes '
-                              'probe)'
-                        : null
-                    ..exesProbedUs = at;
-                  exesLine = found == null
-                      ? s.exesWhy
-                      : found.isEmpty
-                      ? 'none'
-                      : (found.toList()..sort()).join(',');
-                }
-                if (p.reachable) s.scripts = p.scripts;
-              });
-              n.store.probeDone();
-              n.probing = false;
-              if (exesLine != null) {
-                _log('${n.name}: host executables $exesLine');
-              }
-              if (n.unhealthyWhy != was) {
-                _log(
-                  '${n.name}: ${n.unhealthyWhy ?? 'healthy (Flutter ${p.flutterVersion})'}',
-                );
-              }
-              if (p.reachable) {
-                _checkOfficialScripts();
-                _maybeUpdateScripts(n);
-              }
-              _kick();
-              _answerPlaceable();
-            },
-            onError: (Object e, StackTrace st) {
-              n.update((SchedRemoteNodeState s) {
-                s
-                  ..probedUs = _nowUs
-                  ..unhealthyWhy = 'probe failed: $e';
-              });
-              n.store.probeDone();
-              n.probing = false;
-              _log('${n.name} probe failed: $e\n$st');
-              _kick();
-              _answerPlaceable();
-            },
-          );
+      unawaited(_probeOne(n, now));
     }
+  }
+
+  /// Probes [n] (this daemon holds its probe lock) and records what it
+  /// found in the machine's record. Whatever happens -- the probe or the
+  /// record write failing -- the probe lock is let go at the end, so the
+  /// node is probed again (by this daemon or another).
+  Future<void> _probeOne(_RemoteNode n, int startedUs) async {
+    final String? was = n.unhealthyWhy;
+    String? exesLine;
+    bool reachable = false;
+    try {
+      n.update((SchedRemoteNodeState s) => s.lastProbeUs = startedUs);
+      final bool exes = n.exesDue;
+      SchedProbe? p;
+      Object? error;
+      try {
+        p = await n.remote.probe(executables: exes);
+      } on Object catch (e, st) {
+        error = e;
+        _log('${n.name} probe failed: $e\n$st');
+      }
+      final int at = _nowUs;
+      final SchedProbe? probe = p;
+      n.update((SchedRemoteNodeState s) {
+        s.probedUs = at;
+        if (probe == null) {
+          s.unhealthyWhy = 'probe failed: $error';
+          return;
+        }
+        // A machine failure stands until it ends, whoever recorded it:
+        // read here, under the write lock, not from what this daemon
+        // last read.
+        s
+          ..unhealthyWhy =
+              probe.unhealthyWhy ??
+              (at < s.machineUntilUs ? s.machineWhy : null)
+          ..flutterVersion = probe.flutterVersion
+          ..memTotalMb = probe.memTotalMb;
+        if (exes && probe.reachable && probe.why == null) {
+          final Set<String>? found = probe.executables;
+          s
+            ..exes = found ?? <String>{}
+            ..exesWhy = found == null
+                ? 'not reported (its worker_setup predates the exes probe)'
+                : null
+            ..exesProbedUs = at;
+          exesLine = found == null
+              ? s.exesWhy
+              : found.isEmpty
+              ? 'none'
+              : (found.toList()..sort()).join(',');
+        }
+        if (probe.reachable) s.scripts = probe.scripts;
+      });
+      reachable = probe?.reachable ?? false;
+      if (exesLine != null) _log('${n.name}: host executables $exesLine');
+      if (n.unhealthyWhy != was) {
+        _log(
+          '${n.name}: ${n.unhealthyWhy ?? 'healthy (Flutter ${n.flutterVersion})'}',
+        );
+      }
+    } on Object catch (e, st) {
+      // The machine's record could not be written: the result is lost,
+      // the next probe asks again.
+      _log('${n.name}: recording its probe failed: $e\n$st');
+    } finally {
+      n.store.probeDone();
+      n.probing = false;
+    }
+    if (reachable) {
+      _checkOfficialScripts();
+      _maybeUpdateScripts(n);
+    }
+    _kick();
+    _answerPlaceable();
   }
 
   /// Reads every remote node's machine record (another scheduler here
@@ -3244,6 +3249,11 @@ class SchedDaemon {
           for (final _RemoteNode n in _remotes.values) {
             _maybeUpdateScripts(n);
           }
+          // A trusted node this daemon had no worker files for is usable
+          // now (SchedRemote.ownWhy): placed at once, not at its next
+          // probe.
+          _kick();
+          _answerPlaceable();
         });
   }
 

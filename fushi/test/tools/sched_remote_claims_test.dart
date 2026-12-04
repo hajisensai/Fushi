@@ -9,6 +9,7 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_machine_record.dart';
 import '../../tool/sched/sched_remote_claims.dart';
+import '../../tool/sched/sched_remote_nodes.dart';
 
 /// The SDK's dart next to the running flutter (FLUTTER_ROOT is set by the
 /// flutter tool).
@@ -35,6 +36,38 @@ void main(List<String> args) {
     f.closeSync();
     exit(0);
   });
+}
+''';
+
+/// The package config of this package's workspace (the nearest
+/// .dart_tool/package_config.json up from here).
+String _packageConfig() {
+  Directory d = Directory.current.absolute;
+  while (true) {
+    final File f = File('${d.path}/.dart_tool/package_config.json');
+    if (f.existsSync()) return f.path;
+    if (d.parent.path == d.path) fail('no .dart_tool/package_config.json');
+    d = d.parent;
+  }
+}
+
+/// A child process adding [args][2] memory refusals to the node record in
+/// [args][1] one update at a time: another scheduler of the machine.
+String _countScript(String nodesLib) =>
+    '''
+import 'dart:io';
+
+import '${Uri.file(nodesLib)}';
+
+void main(List<String> args) {
+  final SchedRemoteNodeStore store = SchedRemoteNodeStore(
+    Directory(args[0]),
+    node: 'r1',
+    address: 'me@r1',
+  );
+  for (int i = 0; i < int.parse(args[1]); i++) {
+    store.update((SchedRemoteNodeState s) => s.memShortStreak += 1);
+  }
 }
 ''';
 
@@ -139,6 +172,36 @@ void main() {
     expect(r.write(<String, Object?>{'tenure': 'T3'}), 1);
     expect(r.write(<String, Object?>{'tenure': 'T4'}), 2);
     expect(r.read()!.data, <String, Object?>{'tenure': 'T4'});
+  });
+
+  // Review of #4869: two schedulers changing one node's record at once
+  // must not lose either's change (the write lock around the
+  // read-modify-write).
+  test('two processes updating one node record lose no update', () async {
+    final String lib = File('tool/sched/sched_remote_nodes.dart').absolute.path;
+    final File script = File('${tmp.path}/count.dart')
+      ..writeAsStringSync(_countScript(lib));
+    final String dir = '${tmp.path}/remote-nodes';
+    const int each = 150;
+    final List<ProcessResult> runs = await Future.wait(<Future<ProcessResult>>[
+      for (int i = 0; i < 2; i++)
+        Process.run(_dart(), <String>[
+          '--packages=${_packageConfig()}',
+          script.path,
+          dir,
+          '$each',
+        ]),
+    ]);
+    for (final ProcessResult r in runs) {
+      expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+    }
+    final SchedRemoteNodeStore store = SchedRemoteNodeStore(
+      Directory(dir),
+      node: 'r1',
+      address: 'me@r1',
+    );
+    expect(store.read().state.memShortStreak, 2 * each);
+    expect(store.read().seq, 2 * each);
   });
 
   test('the slot record round-trips through the two copies', () {

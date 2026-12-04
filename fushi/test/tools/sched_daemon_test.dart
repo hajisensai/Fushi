@@ -13,6 +13,7 @@ import '../../tool/sched/sched_peaks.dart' show kSchedPeaksFile;
 import '../../tool/sched/sched_policy.dart';
 import '../../tool/sched/sched_protocol.dart';
 import '../../tool/sched/sched_remote.dart';
+import '../../tool/sched/sched_remote_nodes.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/sched/sched_worker_scripts.dart';
 import '../../tool/sched/sched_worker_config.dart' show DistMemShort;
@@ -1257,6 +1258,105 @@ void main() {
         () => private.debugWorld().nodes.last.cannotPrepare.contains('pk1'),
       );
       expect(b.probes, 0);
+    });
+
+    // Review of #4869: the daemon's own reason (no develop worker files
+    // for a trusted node) was kept from its own probes; with another
+    // daemon probing the node it was never learnt, and once learnt never
+    // cleared.
+    test('a reason of this daemon\'s own counts whoever probes the node, '
+        'and goes the moment it does', () async {
+      final _FakeRemote a = _FakeRemote('r1', slots: 1)..memTotalMb = 16384;
+      final _FakeRemote b = _FakeRemote('r1', slots: 1)
+        ..memTotalMb = 16384
+        ..ownWhy = 'develop\'s worker scripts not read yet (offline)';
+      final SchedDaemon shared = await startDaemon(remotes: <SchedRemote>[a]);
+      await connect(); // probes run while there are clients
+      await _until(() => shared.debugWorld().nodes.last.healthy);
+      final SchedDaemon private = await startDaemon(
+        remotes: <SchedRemote>[b],
+        stateName: 'sched-dev/abc',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(b.probes, 0, reason: 'the shared daemon probed it just now');
+      final SchedNode seen = private.debugWorld().nodes.last;
+      expect(seen.healthy, isFalse);
+      expect(seen.unhealthyWhy, contains('worker scripts not read yet'));
+      expect(
+        shared.debugWorld().nodes.last.healthy,
+        isTrue,
+        reason: 'no fact of the machine',
+      );
+
+      b.ownWhy = null;
+      expect(private.debugWorld().nodes.last.healthy, isTrue);
+      expect(b.probes, 0);
+    });
+
+    // Review of #4869: the verdict was worked out from what the probing
+    // daemon had last read, so a machine failure another daemon recorded
+    // meanwhile was written back as healthy.
+    test('a probe result keeps a machine failure another scheduler recorded '
+        'while it ran', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
+        ..memTotalMb = 16384
+        ..probeGate = Completer<void>();
+      final SchedDaemon d = await startDaemon(remotes: <SchedRemote>[r1]);
+      await connect();
+      await _until(() => r1.probes == 1);
+      SchedRemoteNodeStore(
+        Directory('${tmp.path}/remote-nodes'),
+        node: 'r1',
+        address: 'fake:r1',
+      ).update(
+        (SchedRemoteNodeState s) => s
+          ..machineWhy = 'errno = 448 untrusted mount point'
+          ..machineUntilUs = DateTime.now()
+              .add(const Duration(hours: 6))
+              .microsecondsSinceEpoch,
+      );
+      r1.probeGate!.complete();
+      r1.probeGate = null;
+      await _until(
+        () => d.debugWorld().nodes.last.unhealthyWhy != 'not probed yet',
+      );
+      expect(d.debugWorld().nodes.last.healthy, isFalse);
+      expect(d.debugWorld().nodes.last.unhealthyWhy, contains('errno = 448'));
+    });
+
+    // Review of #4869: a probe whose result could not be recorded never
+    // let the probe lock go, and no scheduler of the machine probed the
+    // node again.
+    test('a probe result that cannot be recorded still lets the probe lock '
+        'go', () async {
+      final SchedRemoteNodeStore store = SchedRemoteNodeStore(
+        Directory('${tmp.path}/remote-nodes'),
+        node: 'r1',
+        address: 'fake:r1',
+      );
+      // Both copies are directories: every write of the record fails.
+      final List<Directory> blocks = <Directory>[
+        for (final String c in <String>['a', 'b'])
+          Directory('${store.dir.path}/${store.key}.$c.json')
+            ..createSync(recursive: true),
+      ];
+      final List<String> logs = <String>[];
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)..memTotalMb = 16384;
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[r1],
+        onLog: logs.add,
+      );
+      await connect();
+      await _until(
+        () => logs.any((String l) => l.contains('recording its probe failed')),
+      );
+      await _until(() => store.tryProbe());
+      store.probeDone();
+      for (final Directory b in blocks) {
+        b.deleteSync();
+      }
+      d.debugProbeAll();
+      await _until(() => d.debugWorld().nodes.last.healthy);
     });
 
     test('placeable names the other machines that could run each work at '
@@ -2507,6 +2607,10 @@ class _FakeRemote implements SchedRemote {
   final String name;
   @override
   String get address => 'fake:$name';
+
+  /// SchedRemote.ownWhy: this daemon's own reason not to use it.
+  @override
+  String? ownWhy;
   @override
   final DistPlatform platform;
   @override

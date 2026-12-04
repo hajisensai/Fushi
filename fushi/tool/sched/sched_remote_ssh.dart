@@ -499,6 +499,15 @@ class SshSchedRemote implements SchedRemote {
   String get address => config.host ?? '';
 
   @override
+  String? get ownWhy {
+    if (_shim) return null;
+    final ({SchedWorkerFiles? files, String? why}) have = _workerFiles();
+    if (have.files != null) return null;
+    return 'develop\'s worker scripts not read yet '
+        '(${have.why ?? 'not checked yet'})';
+  }
+
+  @override
   DistPlatform get platform => config.platform;
 
   /// The configured ones only: host executables come from [probe]
@@ -786,24 +795,7 @@ class SshSchedRemote implements SchedRemote {
       parseDistHello('${r.stdout}'),
       shim: _shim,
     );
-    if (_shim || p.workerScriptsWhy != null) return p;
-    final ({SchedWorkerFiles? files, String? why}) have = _workerFiles();
-    if (have.files != null) return p;
-    return SchedProbe(
-      reachable: p.reachable,
-      flutterVersion: p.flutterVersion,
-      paused: p.paused,
-      freeDiskGb: p.freeDiskGb,
-      minFreeDiskGb: p.minFreeDiskGb,
-      memTotalMb: p.memTotalMb,
-      setupWhy: p.setupWhy,
-      why: p.why,
-      executables: p.executables,
-      prepareMissing: p.prepareMissing,
-      localWhy: p.localWhy,
-      workerScriptsWhy:
-          'develop\'s worker scripts not read yet (${have.why ?? 'not checked'})',
-    );
+    return p;
   }
 
   // ---------------------------------------------------------------- ready
@@ -896,8 +888,7 @@ class SshSchedRemote implements SchedRemote {
     if (files == null) {
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.other,
-        '$name: develop\'s worker scripts not read yet '
-        '(${have.why ?? 'not checked yet'}); a snapshot\'s own are never run',
+        '$name: $ownWhy; a snapshot\'s own are never run',
       );
     }
     if (_scriptsVersion == files.version) return files.version;

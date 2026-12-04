@@ -1412,10 +1412,11 @@ void main() {
         killTree: (Process p) async => p.kill(),
       );
       t.reply = (_Call c) => _ok('flutter=3.50.0\nfree_disk_gb=300\n');
-      expect(
-        (await bare.probe()).unhealthyWhy,
-        contains('develop unreachable'),
-      );
+      // Its own reason, not the machine's: the probe (shared by every
+      // scheduler of the machine) does not carry it, ownWhy says it live.
+      expect((await bare.probe()).unhealthyWhy, isNull);
+      expect(bare.ownWhy, contains('develop unreachable'));
+      expect(node.ownWhy, isNull);
       t.calls.clear();
       t.reply = trusted;
       await expectLater(
