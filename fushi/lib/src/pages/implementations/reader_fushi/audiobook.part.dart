@@ -59,9 +59,10 @@ bool audiobookTextImagePauseEnabled({
 
 /// TODO-807　SRT 被动跨章导航目标决策（纯函数）。
 ///
-/// `_srtCueChapterMap` 的 value 是 [CuesToEpub.splitChapters] 的人工切章序号，
-/// 与 EPUB `_book!.chapters` 的真实 spine index **零映射**。把序号直接当 index
-/// 导航会滑到错误章——常是目录/nav 页（日文 EPUB spine 首项常是目录）。本函数
+/// `_srtCueChapterMap` 曾是 [CuesToEpub.splitChapters] 按 cue 重算的人工切章序号，
+/// 与 EPUB `_book!.chapters` 的真实 spine index **零映射**（现在从正文读回，见
+/// [GeneratedBodyCueChapters]；跨章目标仍按 cue 反查真实章，下面的决策不变）。
+/// 把序号直接当 index 导航会滑到错误章——常是目录/nav 页（日文 EPUB spine 首项常是目录）。本函数
 /// 收口决策：
 ///   * [resolvedChapter] < 0（按 chapterHref / 正文都反查不到真实章）→ 返回 -1
 ///     「保位不跳」，**绝不**回退到 index 0。
@@ -344,6 +345,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     _srtBookUid = null;
     _srtCueChapterMap = null;
     _srtChapterRanges = null;
+    _srtChapterMapLoad = null;
     _ttsCues = null;
     // 缓存生命周期 = 音频槽绑定：detach 即失效，重接后由
     // _primeAudioCuesForCurrentBook 重灌（_prepareSasayakiCuesJson 复用它，
@@ -535,9 +537,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       _cachedSentenceAudio = cues.any(
         (c) => SubtitleRematchCodec.tryDecode(c.textFragmentId) != null,
       );
-      final (Map<int, int> m, List<(int, int)> r) = _buildSrtChapterMap(cues);
-      _srtCueChapterMap = m;
-      _srtChapterRanges = r;
+      await _loadSrtChapterMap();
       return;
     }
 
@@ -574,21 +574,31 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     controller.setChapterCues(chapterCues);
   }
 
-  (Map<int, int>, List<(int, int)>) _buildSrtChapterMap(List<AudioCue> cues) {
-    if (cues.isEmpty) return (<int, int>{}, <(int, int)>[]);
-    final Map<int, int> map = <int, int>{};
-    final List<List<AudioCue>> chapters = CuesToEpub.splitChapters(cues);
-    final List<(int, int)> ranges = <(int, int)>[];
-    for (int ch = 0; ch < chapters.length; ch++) {
-      ranges.add((
-        chapters[ch].first.sentenceIndex,
-        chapters[ch].last.sentenceIndex,
-      ));
-      for (final AudioCue cue in chapters[ch]) {
-        map[cue.sentenceIndex] = ch;
-      }
-    }
-    return (map, ranges);
+  /// 独立字幕书的 cue → 章映射（[_srtCueChapterMap] / [_srtChapterRanges]）：从
+  /// **正文本身**读回每章带的 `data-cue-id`（[GeneratedBodyCueChapters]），不按切章
+  /// 规则从 cue 重算。正文是「这本书按哪套章节生成」的唯一记录：旧书按 500 cue /
+  /// 10 分钟生成、新书按内嵌章节标记 / 音频文件边界生成（[planCueChapters]），重算
+  /// 只会与其中一种对得上。章节文件在后台 isolate 读；同一次音频槽绑定只读一次
+  /// （书还没开好时不记，下次再读）。
+  Future<void> _loadSrtChapterMap() {
+    final EpubBook? book = _book;
+    final String? uid = _srtBookUid;
+    if (book == null || uid == null) return Future<void>.value();
+    return _srtChapterMapLoad ??= _readSrtChapterMap(book, uid);
+  }
+
+  Future<void> _readSrtChapterMap(EpubBook book, String uid) async {
+    final List<String?> paths = <String?>[
+      for (int i = 0; i < book.chapters.length; i++) _chapterFilePath(i)?.path,
+    ];
+    final GeneratedBodyCueChapters body = await compute(
+      GeneratedBodyCueChapters.readChapterFiles,
+      paths,
+    );
+    // 读盘期间换了书 / 解绑了音频槽：结果属于旧绑定，丢弃。
+    if (!mounted || !identical(book, _book) || uid != _srtBookUid) return;
+    _srtCueChapterMap = body.chapterOfCue;
+    _srtChapterRanges = body.ranges;
   }
 
   /// 有声书 fragment（可匹配坐标）在正文里的学习单位区间：只经本章 [ChapterTextMap]
@@ -682,11 +692,16 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
     if (_srtCueChapterMap != null && _srtChapterRanges != null) {
       final int? srtChapter = _srtCueChapterMap![cue.sentenceIndex];
+      final (int, int)? srtRange =
+          srtChapter != null &&
+              srtChapter >= 0 &&
+              srtChapter < _srtChapterRanges!.length
+          ? _srtChapterRanges![srtChapter]
+          : null;
       if (srtChapter != null &&
-          srtChapter >= 0 &&
-          srtChapter < _srtChapterRanges!.length &&
+          srtRange != null &&
           srtChapter < _book!.chapters.length) {
-        final (int first, int last) = _srtChapterRanges![srtChapter];
+        final (int first, int last) = srtRange;
         // TODO-746: reuse the shared in-chapter progress helper (DRY). On
         // initial open a null (single-cue chapter) falls back to 0.0 =
         // chapter start, preserving the original restore behaviour.
@@ -757,12 +772,18 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
   /// TODO-807：把一条 SRT cue 反查回 `_book!.chapters` 的**真实** index。
   ///
-  /// `_srtCueChapterMap` 的 value 是 [CuesToEpub.splitChapters] 的人工切章
-  /// 序号，与 EPUB spine 无映射；直接当 chapters index 用会滑到错误章（常是
-  /// 目录/nav 页）。这里先按 cue 的 `chapterHref` 精确匹配章节 href，匹配不到
-  /// 再按 cue 正文文本在各章正文里查（短文本不可靠则放弃）。两者皆失败返回
-  /// -1，调用方据此**保位不跳**，绝不回退到 index 0。
+  /// `_srtCueChapterMap` 从正文读回（[_loadSrtChapterMap]），value 就是真实章号：
+  /// 命中直接用（cue 生成的正文里这句就在那一章）。没命中（正文不是 cue 生成的、
+  /// 正文读不到）再按 cue 的 `chapterHref` 精确匹配章节 href，最后按 cue 正文文本
+  /// 在各章正文里查（短文本不可靠则放弃）。都失败返回 -1，调用方据此**保位不跳**，
+  /// 绝不回退到 index 0。
   int _resolveSrtCueChapter(AudioCue cue) {
+    final int? inBody = _srtCueChapterMap?[cue.sentenceIndex];
+    if (inBody != null &&
+        inBody >= 0 &&
+        inBody < (_book?.chapters.length ?? 0)) {
+      return inBody;
+    }
     final int byHref = _chapterIndexForCue(cue);
     if (byHref >= 0) return byHref;
     return _chapterIndexForText(cue.text);
@@ -821,13 +842,13 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       }
       if (frag == null && _srtCueChapterMap != null) {
         final int? cueChapter = _srtCueChapterMap![cue.sentenceIndex];
-        // TODO-807 根因：_srtCueChapterMap 的 value 是 CuesToEpub.splitChapters
-        // 的「人工切章序号」（≤500cue/≤10min 切），与 _book!.chapters 的真实
+        // TODO-807 根因：_srtCueChapterMap 曾是 CuesToEpub.splitChapters 按 cue
+        // 重算的「人工切章序号」（≤500cue/≤10min 切），与 _book!.chapters 的真实
         // spine index 零映射。以前把 cueChapter 直接当 chapters index 喂给
         // _navigateToChapter → 跨章时滑到 chapters[cueChapter]，常命中目录/nav
-        // 页（日文 EPUB spine 首项常是目录）。必须先把 cue 反查回真实章节
-        // index（按 chapterHref，失败再按正文文本）；反查失败一律保位只高亮、
-        // 绝不导航、绝不回退到 index 0。
+        // 页（日文 EPUB spine 首项常是目录）。导航目标一律经反查
+        // （_resolveSrtCueChapter：正文读回的章号，再 chapterHref，再正文文本）；
+        // 反查失败一律保位只高亮、绝不导航、绝不回退到 index 0。
         final int realChapter = _resolveSrtCueChapter(cue);
         final int navTarget = audiobookSrtCrossChapterTarget(
           resolvedChapter: realChapter,
@@ -842,12 +863,14 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
             // map hit, so the chapter has structure; a null progress (single-cue
             // chapter) falls back to that chapter's start, which is its real
             // position, not a zero sentinel.
-            final List<(int, int)>? ranges = _srtChapterRanges;
+            final List<(int, int)?>? ranges = _srtChapterRanges;
+            final (int, int)? range =
+                ranges != null && cueChapter >= 0 && cueChapter < ranges.length
+                ? ranges[cueChapter]
+                : null;
             double? progress;
-            if (ranges != null &&
-                cueChapter >= 0 &&
-                cueChapter < ranges.length) {
-              final (int first, int last) = ranges[cueChapter];
+            if (range != null) {
+              final (int first, int last) = range;
               progress = audiobookSrtCrossChapterProgress(
                 sentenceIndex: cue.sentenceIndex,
                 first: first,
@@ -866,7 +889,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
           }
           return;
         }
-        // splitChapters 分桶变了但反查不到真实章（chapterHref 不匹配、文本
+        // 分桶变了但反查不到真实章（chapterHref 不匹配、文本
         // 太短、或该 cue 属于一个不作为导航目标的页）→ 不跨章，落到下方统一
         // highlight 收尾（保位只高亮、不归零）。
       }
@@ -1349,10 +1372,14 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final int chapter = _currentChapter;
     int startIdx = 0;
     int endIdx = allCues.length;
-    if (_srtChapterRanges != null &&
-        chapter >= 0 &&
-        chapter < _srtChapterRanges!.length) {
-      final (int first, int last) = _srtChapterRanges![chapter];
+    final (int, int)? range =
+        _srtChapterRanges != null &&
+            chapter >= 0 &&
+            chapter < _srtChapterRanges!.length
+        ? _srtChapterRanges![chapter]
+        : null;
+    if (range != null) {
+      final (int first, int last) = range;
       startIdx = first;
       endIdx = last + 1;
     }
@@ -1379,10 +1406,14 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final List<AudioCue>? allCues = _cachedAllCues;
     if (_srtBookUid != null && allCues != null && allCues.isNotEmpty) {
       final int chapter = _currentChapter;
-      if (_srtChapterRanges != null &&
-          chapter >= 0 &&
-          chapter < _srtChapterRanges!.length) {
-        final (int first, int last) = _srtChapterRanges![chapter];
+      final (int, int)? range =
+          _srtChapterRanges != null &&
+              chapter >= 0 &&
+              chapter < _srtChapterRanges!.length
+          ? _srtChapterRanges![chapter]
+          : null;
+      if (range != null) {
+        final (int first, int last) = range;
         final int safeFirst = first.clamp(0, allCues.length);
         final int safeLast = (last + 1).clamp(safeFirst, allCues.length);
         return allCues.sublist(safeFirst, safeLast);

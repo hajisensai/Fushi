@@ -828,9 +828,12 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     final AudioCue? byFragment = ctrl.sectionFirstCue(index);
     if (byFragment != null) return byFragment;
     final List<AudioCue> cues = ctrl.allBookCuesSnapshot;
-    final List<(int, int)>? ranges = _srtChapterRanges;
-    if (ranges != null && index < ranges.length) {
-      final int firstSentence = ranges[index].$1;
+    final List<(int, int)?>? ranges = _srtChapterRanges;
+    final (int, int)? range = ranges != null && index < ranges.length
+        ? ranges[index]
+        : null;
+    if (range != null) {
+      final int firstSentence = range.$1;
       for (final AudioCue cue in cues) {
         if (cue.sentenceIndex == firstSentence) return cue;
       }
@@ -1678,10 +1681,12 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     }
     if (_srtCueChapterMap != null && _srtChapterRanges != null) {
       final int? chapter = _srtCueChapterMap![cue.sentenceIndex];
-      if (chapter != null &&
-          chapter >= 0 &&
-          chapter < _srtChapterRanges!.length) {
-        final (int first, int last) = _srtChapterRanges![chapter];
+      final (int, int)? range =
+          chapter != null && chapter >= 0 && chapter < _srtChapterRanges!.length
+          ? _srtChapterRanges![chapter]
+          : null;
+      if (chapter != null && range != null) {
+        final (int first, int last) = range;
         final int span = last - first;
         return (
           section: chapter,

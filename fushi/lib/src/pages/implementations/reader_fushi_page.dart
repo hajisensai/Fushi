@@ -2352,8 +2352,16 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 当前挂着的是 TTS 朗读会话时，它的全书 cue（只在会话内存里，不在库里）。
   List<AudioCue>? _ttsCues;
   String? _srtBookUid;
+
+  /// 独立字幕书：cue `sentenceIndex` → 正文章号，与 [_srtChapterRanges] 一起从正文
+  /// 读回（[_loadSrtChapterMap]）。
   Map<int, int>? _srtCueChapterMap;
-  List<(int firstIdx, int lastIdx)>? _srtChapterRanges;
+
+  /// 独立字幕书：每章（下标 = 正文章号）带的首末 `sentenceIndex`；该章没有 cue 为 null。
+  List<(int firstIdx, int lastIdx)?>? _srtChapterRanges;
+
+  /// 进行中的 [_loadSrtChapterMap]（同一次音频槽绑定只读一次正文）。
+  Future<void>? _srtChapterMapLoad;
 
   bool _audioSlotResolved = false;
   // TODO-945：有声书片段导出进行中标志（防重入），管线在 audiobook.part.dart。

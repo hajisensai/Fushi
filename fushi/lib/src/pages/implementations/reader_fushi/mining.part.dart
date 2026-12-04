@@ -740,14 +740,17 @@ extension _ReaderMining on _ReaderFushiPageState {
         commit: () {
           controller.setChapterCues(allCues);
           controller.setAllBookCues(allCues);
-          if (_srtCueChapterMap == null) {
-            final (Map<int, int> m, List<(int, int)> r) = _buildSrtChapterMap(
-              allCues,
-            );
-            _srtCueChapterMap = m;
-            _srtChapterRanges = r;
+          if (_srtCueChapterMap != null) {
+            _onCueChanged();
+            return;
           }
-          _onCueChanged();
+          // cue → 章映射从正文读回（后台 isolate），读完再跟一次当前句；只调一次
+          // [_onCueChanged]，跳句 reveal 的一次性决策不被重复消费。
+          unawaited(
+            _loadSrtChapterMap().then((_) {
+              if (mounted) _onCueChanged();
+            }),
+          );
         },
       );
     }
