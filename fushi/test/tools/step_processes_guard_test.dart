@@ -15,7 +15,12 @@
 //
 // Structural exceptions:
 //   * a start with `mode: ProcessStartMode.detached` (or detachedWithStdio):
-//     meant to outlive this tool (the scheduler daemon), so not a step;
+//     meant to outlive this tool (the scheduler daemon), so not a step --
+//     but only of a program itself, never of a shell or batch file
+//     (cmd / powershell / pwsh / bash / sh, .bat / .cmd, runInShell): a
+//     detached process has no console on Windows, and every console program
+//     a shell then starts gets a visible window of its own (2026-12-04,
+//     no_console_window_test.dart);
 //   * the [_allowed] table of short probes, each with why. Every entry must
 //     still match exactly one site (a stale one is red), so the table only
 //     shrinks. It holds no "not converted yet" debt: the last two (the ssh
@@ -159,6 +164,36 @@ List<_Use> _uses(String source, List<String> names) {
   return out;
 }
 
+/// The shell or batch file a detached start's [call] (its argument list)
+/// runs, or null when it starts a program itself: the first argument as a
+/// string literal naming cmd / powershell / pwsh / bash / sh or a .bat /
+/// .cmd, or `runInShell: true`.
+String? _detachedShell(String call) {
+  if (RegExp(r'runInShell\s*:\s*true').hasMatch(call)) return 'a shell';
+  final RegExpMatch? first = RegExp(
+    r'''^\(\s*r?(['"])([^'"]*)\1\s*,''',
+  ).firstMatch(call);
+  if (first == null) return null;
+  final String exe = first.group(2)!;
+  final String base = exe
+      .replaceAll(r'\', '/')
+      .split('/')
+      .last
+      .toLowerCase()
+      .replaceFirst(RegExp(r'\.exe$'), '');
+  const Set<String> shells = <String>{
+    'cmd',
+    'powershell',
+    'pwsh',
+    'bash',
+    'sh',
+  };
+  if (shells.contains(base) || base.endsWith('.bat') || base.endsWith('.cmd')) {
+    return exe;
+  }
+  return null;
+}
+
 /// Why each use in [source] (the file [rel]) breaks the rule, as
 /// `rel:line: ...`; [matched] collects the [_allowed] entries used.
 List<String> _violations(
@@ -183,6 +218,14 @@ List<String> _violations(
     if (homes.contains(rel)) continue;
     for (final _Use u in _uses(source, pattern)) {
       if (name == _start && u.call.contains('ProcessStartMode.detached')) {
+        if (_detachedShell(u.call) case final String shell) {
+          out.add(
+            '$rel:${u.line}: a detached start of $shell -- a detached '
+            'process has no console on Windows and the console programs a '
+            'shell starts each get a visible window; start the program '
+            'itself detached (sched_launch.dart schedSpawnDetached)',
+          );
+        }
         continue;
       }
       final List<_Allowed> hits = <_Allowed>[
@@ -344,6 +387,41 @@ Future<void> f() async {
         ),
         hasLength(1),
       );
+    });
+
+    test('a detached start of a shell or batch file is red, of a program '
+        'is not', () {
+      String detached(String target, [String extra = '']) =>
+          '''
+Future<void> f() async {
+  await Process.start(
+    $target,
+    args,
+    mode: ProcessStartMode.detached,$extra
+  );
+}
+''';
+      for (final String shell in <String>[
+        "'cmd.exe'",
+        "'cmd'",
+        "'powershell.exe'",
+        "'pwsh'",
+        r"r'C:\tools\run.bat'",
+        "'D:/sdk/bin/flutter.cmd'",
+        '"bash"',
+      ]) {
+        expect(
+          _violations('tool/x.dart', detached(shell)),
+          hasLength(1),
+          reason: shell,
+        );
+      }
+      expect(
+        _violations('tool/x.dart', detached('exe', '\n    runInShell: true,')),
+        hasLength(1),
+      );
+      expect(_violations('tool/x.dart', detached('dart')), isEmpty);
+      expect(_violations('tool/x.dart', detached("'dart.exe'")), isEmpty);
     });
 
     test('an exception covers its own site only', () {
