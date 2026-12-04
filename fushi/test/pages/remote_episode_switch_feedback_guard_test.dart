@@ -24,7 +24,7 @@ void main() {
     );
     // 每集一本流媒体书的列表（拍板台 zGXhhMAglH）换页、不进远端分支。
     final int remoteBranch = src.indexOf(
-      'if (_isRemote && !_streamBookEpisodes) {',
+      'if (remote != null && !_streamBookEpisodes) {',
     );
     final int pause = src.indexOf('await _controller?.pause();', remoteBranch);
     final int load = src.indexOf(
@@ -108,7 +108,7 @@ void main() {
     );
     expect(
       RegExp(
-        r'_activeRemoteMember =\s*_remoteMembers\[_currentEpisode\.clamp\(',
+        r'if \(seq\.isCurrent && _currentEpisode >= 0\) \{\s*remote\.activateMember\(_currentEpisode\);',
       ).hasMatch(page),
       true,
       reason: '失败时应把当前成员指针拨回旧集',

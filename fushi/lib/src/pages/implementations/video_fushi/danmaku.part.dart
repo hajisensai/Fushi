@@ -26,11 +26,12 @@ extension _VideoDanmaku on _VideoFushiPageState {
   ({String id, HostEpisodeIndex episodeIndex})? _remoteDanmakuTargetOf(
     VideoEpisodeSession session,
   ) {
-    final RemoteVideoInfo? info = _effectiveRemoteInfo;
-    if (info == null || _effectiveRemoteClient is! RemoteVideoDanmakuKeyFetch) {
+    final RemoteVideoInfo? info = _backend.remote?.info;
+    if (info == null ||
+        _backend.remote?.client is! RemoteVideoDanmakuKeyFetch) {
       return null;
     }
-    // host 集序号只有一处来源：这一程的身份（[_remoteEpisodeIdentity]，与取流同一份）。
+    // host 集序号只有一处来源：这一程的身份（[RemoteVideoPlaybackBackend.episodeIdentity]，与取流同一份）。
     return (id: info.id, episodeIndex: _hostEpisodeIndexOf(session));
   }
 
@@ -66,7 +67,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
       // （BUG-3614）；之后的在线匹配与本地文件同一条链路。
       final ({String id, HostEpisodeIndex episodeIndex})? remote =
           _remoteDanmakuTarget;
-      final RemoteVideoClient? remoteClient = _effectiveRemoteClient;
+      final RemoteVideoClient? remoteClient = _backend.remote?.client;
       if (remote == null || remoteClient is! RemoteVideoDanmakuKeyFetch) return;
       if (!appModel.videoDanmakuOnlineEnabled) return;
       final RemoteVideoDanmakuKeyFetch keyFetch =
@@ -324,7 +325,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
   String _danmakuManualMatchKeyword() {
     final String? path = _currentVideoPath;
     if (path != null) return p.basenameWithoutExtension(path);
-    final RemoteVideoInfo? info = _effectiveRemoteInfo;
+    final RemoteVideoInfo? info = _backend.remote?.info;
     if (info == null) return '';
     final String? fileName = info.fileName;
     return fileName != null && fileName.isNotEmpty

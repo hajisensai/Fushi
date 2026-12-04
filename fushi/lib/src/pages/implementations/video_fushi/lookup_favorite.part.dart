@@ -24,13 +24,13 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
   /// 远端页（媒体服务器浏览页直接串流 / 互联对端 / 在线源……）= 播放客户端的
   /// `remoteLibrarySourceId`，此时 bookKey 只是该来源内的条目 id；本机库条目 = null。
   String? get _favoriteOriginSourceId =>
-      widget.remoteClient?.remoteLibrarySourceId;
+      _backend.remote?.handedOverClient?.remoteLibrarySourceId;
 
   /// 本页收藏 [bookKey] 那一集时记下的重开规格（[FavoriteSentence.originLocator]，
   /// v180）：只有来源身份 + 条目 id 找不回条目的来源（在线视频源，
   /// [RemoteVideoReopenSpec]）才有，其余 null。
   String? _favoriteOriginLocatorFor(String bookKey) {
-    final Object? client = widget.remoteClient;
+    final Object? client = _backend.remote?.handedOverClient;
     return client is RemoteVideoReopenSpec
         ? client.reopenSpecFor(bookKey)
         : null;

@@ -75,7 +75,9 @@ void main() {
     // 黑边由页面里的 <video> 自己垫（web_video_glue.js 的 video-only 样式）。
     expect(
       source,
-      contains('fill: _webMode ? Colors.transparent : Colors.black,'),
+      contains(
+        'fill: _backend.rendersInWebPage ? Colors.transparent : Colors.black,',
+      ),
     );
     expect(
       source,

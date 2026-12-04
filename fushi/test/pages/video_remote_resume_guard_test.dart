@@ -112,7 +112,7 @@ void main() {
       '_initRemote restores from persisted/synced position, not hardcoded 0',
       () {
         final String initRemote = region(
-          'Future<void> _initRemote() async {',
+          'Future<void> _initRemote(RemoteVideoPlaybackBackend remote) async {',
           // 终点钉代码（倍速读取方法）而不是它上面的注释：BUG-5030 把注释改成
           // 「写入 key」后，钉注释的锚点就失配了。
           'Future<double> _readPersistedSpeed() async',
@@ -122,7 +122,7 @@ void main() {
         // 显式起点，不预先算一份——预先算会在三方判定之外多读一次 host（评审 perf-1）。
         // 仍绝不硬编码 0（TODO-559 回归守卫保留）。
         final String initRemoteBody = region(
-          'Future<void> _initRemote() async {',
+          'Future<void> _initRemote(RemoteVideoPlaybackBackend remote) async {',
           'Future<void> _loadRemoteStream(',
         );
         expect(
@@ -193,39 +193,36 @@ void main() {
           // BUG-5012：远端写入经 _remoteTeardown 登记（客户端等它用完再关）。
           _flat(
             // 写进 controller 装载时那一程的身份（[loadSeq]），不读 await 后的当前一程。
-            '_isRemote ? (String _, int posMs) => _remoteTeardown.track( '
-            '() => _recordAndReportRemoteProgress(loadSeq.identity, posMs), ) '
-            ': _recordLocalProgress',
+            'RemoteVideoPlaybackBackend() => (String _, int posMs) => _remoteTeardown.track( '
+            '() => _recordAndReportRemoteProgress(loadSeq.identity, posMs), ), '
+            'LocalVideoPlaybackBackend() || WebVideoPlaybackBackend() => _recordLocalProgress,',
           ),
         ),
         isTrue,
         reason: 'remote save must go through _recordAndReportRemoteProgress',
       );
       expect(
-        region2.contains('_isRemote ? null'),
+        _flat(region2).contains(_flat('RemoteVideoPlaybackBackend() => null')),
         isFalse,
         reason: 'remote save must NOT be disabled (the regression)',
       );
     });
 
     test('remote position helpers use the stable bookUid + episode key', () {
-      // TODO-885 / BUG-1011：键经单一真相源 _remoteEpisodeIdentity 派生（一程的身份）——
-      // 单视频 / host-playlist 是 (_activeBookUid, index)，合集连播是 (成员 id, 0)。
-      // 仍从稳定 id 派生、绝不硬编码/随机，与 host service / 测试共用同一按集 key 公式。
-      expect(
-        src.contains('EpisodeIdentity _remoteEpisodeIdentity(int index)'),
-        isTrue,
-        reason:
-            'key must derive via single-truth helper _remoteEpisodeIdentity',
-      );
-      // 非合集分支回落稳定 bookUid + 传入集下标（单视频/host-playlist 零行为变化）。
+      // TODO-885 / BUG-1011：键经单一真相源 RemoteVideoPlaybackBackend.episodeIdentity
+      // 派生（一程的身份）——单视频 / host-playlist 是 (_activeBookUid, index)，合集连播是
+      // (成员 id, 0)；三种模式的行为测试见 video_playback_backend_test.dart。页面按稳定的
+      // _activeBookUid 调它，绝不硬编码 / 随机。
       expect(
         _flat(src),
         contains(
-          _flat('progressKey: EpisodeProgressKey(_activeBookUid, index),'),
+          _flat(
+            'remote.episodeIdentity( index, bookUid: _activeBookUid, '
+            'streamBookEpisodes: _streamBookEpisodes, );',
+          ),
         ),
         reason:
-            'non-collection branch must key off the stable bookUid + episode',
+            'key must derive via the backend single-truth helper, off the stable bookUid',
       );
       expect(
         _flat(src),
@@ -242,7 +239,7 @@ void main() {
         _flat(src),
         contains(
           _flat(
-            'return resolveRemoteVideoResumeMs( db: appModel.database, client: _effectiveRemoteClient!, uid: identity.progressKey.uid,',
+            'return resolveRemoteVideoResumeMs( db: appModel.database, client: _backend.remote!.client, uid: identity.progressKey.uid,',
           ),
         ),
         reason: 'read-side key must derive from the episode identity',

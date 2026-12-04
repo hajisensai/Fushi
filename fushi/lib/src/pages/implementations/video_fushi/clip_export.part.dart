@@ -38,7 +38,8 @@ extension _VideoClipExport on _VideoFushiPageState {
     if (!_clipExportMarking) {
       // 标起点前先问 host 认不认这个端点：老 host 要在用户标完一整段之前就说清楚，
       // 而不是等按下导出才失败。能力位按 host 基址缓存，只有第一次真发请求。
-      if (_isRemote && !await _remoteHostSupportsClipExport()) return;
+      if (_backend.remote != null && !await _remoteHostSupportsClipExport())
+        return;
       if (!mounted || _clipExportSourceKey() != sourceKey) return;
       final int? positionMs = controller.positionMs;
       if (positionMs == null) {
@@ -93,8 +94,8 @@ extension _VideoClipExport on _VideoFushiPageState {
     // mounted / generation（用户可能中途换源）。取消对话框视为放弃本次导出。
     final String defaultName = _clipExportFileName(
       // 远端没有本机路径：用作品标题当文件名主干（扩展名随后恒换成 .mp4）。
-      inputPath: _isRemote
-          ? '${_effectiveRemoteInfo?.title ?? 'video'}.mp4'
+      inputPath: _backend.remote != null
+          ? '${_backend.remote?.info.title ?? 'video'}.mp4'
           : startPath,
       startMs: startMs,
       endMs: endMs,
@@ -124,7 +125,7 @@ extension _VideoClipExport on _VideoFushiPageState {
     _rebuild(() => _clipExporting = true);
     _showOsd(t.video_clip_exporting, severity: ToastSeverity.info);
 
-    final VideoClipExportResult result = _isRemote
+    final VideoClipExportResult result = _backend.remote != null
         ? await _exportRemoteClipFile(
             controller: controller,
             startMs: startMs,
@@ -377,9 +378,8 @@ extension _VideoClipExport on _VideoFushiPageState {
   /// `host 视频 id + host 集下标`（[_remoteHostVideoTarget]）；其它远端（媒体服务器 /
   /// 在线源 / 直链，没有 host 端裁切）与无源 → null，入口据此要求先下载到本机。
   String? _clipExportSourceKey() {
-    if (!_isRemote) return _currentVideoPath;
-    final (InterconnectSyncBackend, String, HostEpisodeIndex)? target =
-        _remoteHostVideoTarget();
+    if (_backend.remote == null) return _currentVideoPath;
+    final InterconnectHostVideoTarget? target = _remoteHostVideoTarget();
     if (target == null) return null;
     final (_, String id, HostEpisodeIndex episode) = target;
     return 'interconnect:$id#${episode.value}';
@@ -387,8 +387,7 @@ extension _VideoClipExport on _VideoFushiPageState {
 
   /// 互联 host 是否支持片段原料端点；不支持 / 探测失败时当场给出原因并返回 false。
   Future<bool> _remoteHostSupportsClipExport() async {
-    final (InterconnectSyncBackend, String, HostEpisodeIndex)? target =
-        _remoteHostVideoTarget();
+    final InterconnectHostVideoTarget? target = _remoteHostVideoTarget();
     if (target == null) return false;
     try {
       if (await target.$1.hostSupportsVideoClipExport()) return true;
@@ -429,8 +428,7 @@ extension _VideoClipExport on _VideoFushiPageState {
     required int? audioStreamIndex,
     required int? audioStreamCount,
   }) async {
-    final (InterconnectSyncBackend, String, HostEpisodeIndex)? target =
-        _remoteHostVideoTarget();
+    final InterconnectHostVideoTarget? target = _remoteHostVideoTarget();
     if (target == null) {
       return const VideoClipExportResult.failure(
         VideoClipExportFailure.inputMissing,
@@ -847,7 +845,8 @@ extension _VideoClipExport on _VideoFushiPageState {
   /// 截图文件名的来源：本地片源取文件路径（取文件名主干）；网页档的「路径」是观看页 URL
   /// （`watch?v=…` 当文件名没有意义），取视频标题（BUG-5417）。
   String _screenshotSourcePathOrTitle() {
-    final String rawTitle = (_title ?? widget.remoteInfo?.title ?? '').trim();
+    final String rawTitle =
+        (_title ?? _backend.remote?.handedOverInfo?.title ?? '').trim();
     final String? title = rawTitle.isEmpty ? null : rawTitle;
     if (title != null && (_controller?.isWebBackend ?? false)) return title;
     final String? currentVideoPath = _currentVideoPath;

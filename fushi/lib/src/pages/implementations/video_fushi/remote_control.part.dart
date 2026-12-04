@@ -315,7 +315,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
         seed: seed,
         episode: _jimakuEpisodeNumber(),
         season: _jimakuSeasonNumber(),
-        videoPath: _isRemote ? null : _currentVideoPath,
+        videoPath: _backend.remote != null ? null : _currentVideoPath,
       ),
       query: query,
       episode: episode,
@@ -338,7 +338,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
     final String identity = _videoRemoteIdentity(controller);
     final String path = await _remoteOnlineSubtitles.download(
       id,
-      videoPath: _isRemote ? null : _currentVideoPath,
+      videoPath: _backend.remote != null ? null : _currentVideoPath,
     );
     return () async {
       if (!mounted) throw const VideoRemoteException(409, 'no_video');
@@ -380,7 +380,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
   /// 网页档手机选主字幕（null = 关闭）：与设置面板网页档轨行同一入口
   /// （[_selectWebTrack] / [_requestWebSiteTrack]）。
   Future<void> _selectRemoteWebSubtitleOption(String? id) async {
-    if (!mounted || !_webMode) {
+    if (!mounted || !_backend.rendersInWebPage) {
       throw const VideoRemoteException(409, 'no_video');
     }
     if (id == null) {
@@ -441,12 +441,12 @@ extension _VideoRemoteControl on _VideoFushiPageState {
     VideoRemoteMineSelection selection,
   ) async {
     final VideoBookRow? row = _bookRow;
-    if (!mounted || !_webMode || row == null) {
+    if (!mounted || !_backend.rendersInWebPage || row == null) {
       throw const VideoRemoteException(409, 'no_video');
     }
     final VideoRemoteMineRequest parsed = parseVideoRemoteMineRequest(request);
     final String sentence = videoRemoteMineSentence(selection, parsed.sentence);
-    final WebVideoPlaybackState? state = _webSession?.lastState;
+    final WebVideoPlaybackState? state = _backend.webSession?.lastState;
     final String href = state != null && state.href.isNotEmpty
         ? state.href
         : rootRegistry.localPathOrEmpty(row.videoPath);
@@ -636,8 +636,9 @@ extension _VideoRemoteControl on _VideoFushiPageState {
         FavoriteVideoOriginFailure.noLink,
       );
     }
+    final RemoteVideoPlaybackBackend? remote = _backend.remote;
     if (uid == _activeBookUid &&
-        _isRemote &&
+        remote != null &&
         (favorite.sectionIndex ?? 0) != (_favoriteSectionIndex ?? 0)) {
       final int episode = favorite.sectionIndex ?? 0;
       if (episode < 0 || episode >= _episodes.length) {
@@ -649,6 +650,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
       await _controller?.pause();
       if (!mounted) throw const VideoRemoteException(409, 'no_video');
       await _openRemoteEpisode(
+        remote,
         episode,
         startIntent: EpisodeStartIntent.explicitCue,
         exit: _remoteEpisodeExit(),

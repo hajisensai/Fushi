@@ -102,7 +102,7 @@ class _VideoPagePlaybackRemote
   }
 
   void _requireLocalVideo(String what) {
-    if (_state._isRemote || _state._currentVideoPath == null) {
+    if (_state._backend.remote != null || _state._currentVideoPath == null) {
       throw VideoRemoteFailure('unsupported', '$what只支持本机视频文件');
     }
   }
@@ -190,7 +190,7 @@ class _VideoPagePlaybackRemote
   @override
   Future<VideoRemoteSubtitleState> subtitleState() async {
     final VideoPlayerController controller = _requireController();
-    final bool remote = _state._isRemote;
+    final bool remote = _state._backend.remote != null;
     final VideoEpisodeSession session = _state._episodeSlot.current;
     if (!remote) {
       // 打开设置面板「字幕」分类时的同一条枚举（按视频路径缓存，只跑一次）。
@@ -380,7 +380,7 @@ class _VideoPagePlaybackRemote
     if (_state._subtitleLoadingShown) {
       throw const VideoRemoteFailure('busy', '字幕正在加载，稍后再试');
     }
-    if (_state._isRemote) {
+    if (_state._backend.remote != null) {
       await _selectRemoteSubtitle(
         controller,
         source,
@@ -450,12 +450,12 @@ class _VideoPagePlaybackRemote
       throw const VideoRemoteFailure('unsupported', '光盘菜单阶段不能切字幕');
     }
     if (secondary) {
-      await (_state._isRemote
+      await (_state._backend.remote != null
           ? _state._clearRemoteSecondarySubtitle(controller)
           : _state._selectSecondarySubtitleOff(controller));
     } else {
       // 字幕面板「关闭」行同一入口（远端只清内存，本地持久化关闭哨兵）。
-      await (_state._isRemote
+      await (_state._backend.remote != null
           ? _state._clearRemoteSubtitle(controller)
           : _state._selectSubtitleOff(controller));
     }
@@ -470,7 +470,7 @@ class _VideoPagePlaybackRemote
     if (subtitleFormatForPath(path) == null) {
       throw VideoRemoteFailure('unsupported', '不支持的字幕格式：${p.extension(path)}');
     }
-    if (_state._webMode) {
+    if (_state._backend.rendersInWebPage) {
       // 网页档：登记成站点视频的一条轨（主 / 副字幕都可），与面板「导入字幕文件」同一条链路。
       final List<_VideoOsdMessage> osd = <_VideoOsdMessage>[];
       final String? done = await _collectingOsd(
@@ -482,7 +482,7 @@ class _VideoPagePlaybackRemote
       }
       return done;
     }
-    final bool remote = _state._isRemote;
+    final bool remote = _state._backend.remote != null;
     if (!remote && _state._currentVideoPath == null) {
       throw const VideoRemoteFailure('unsupported', '当前视频没有可挂字幕的本机文件');
     }
@@ -593,7 +593,7 @@ class _VideoPagePlaybackRemote
     // 本地：枚举出的图形轨；远端：可整轨取数的远端图形轨（host 整轨 / 流地址抽取）。
     final Future<void> Function(_GraphicOcrConsentGates consent) run;
     final String label;
-    if (_state._isRemote) {
+    if (_state._backend.remote != null) {
       final _RemoteSubtitleRow row = _remoteRow(controller, source);
       final RemoteVideoEmbeddedSubtitleTrack? track = row.remoteTrack;
       label = row.track.label;

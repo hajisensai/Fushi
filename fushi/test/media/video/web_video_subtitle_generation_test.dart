@@ -53,7 +53,9 @@ void main() {
       expect(subtitle, contains('_canRunWebSubtitlePipeline;'));
       expect(
         subtitle,
-        contains('if (_webMode) return _webSubtitleStudioPanel(controller);'),
+        contains(
+          'if (_backend.rendersInWebPage) return _webSubtitleStudioPanel(controller);',
+        ),
       );
       expect(subtitle, contains('await _openWebSubtitlePipeline(controller);'));
     });

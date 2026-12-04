@@ -180,7 +180,7 @@ void main() {
       expect(call, greaterThanOrEqualTo(0));
       final String guard = src.substring(src.lastIndexOf('if (', call), call);
       expect(guard, contains('videoMiningInputUsesPlaybackRelay('));
-      expect(guard, contains('remoteClient: _effectiveRemoteClient'));
+      expect(guard, contains('remoteClient: _backend.remote?.client'));
       expect(
         src.substring(call, src.indexOf(';', call)),
         contains('controller.isHlsStream()'),

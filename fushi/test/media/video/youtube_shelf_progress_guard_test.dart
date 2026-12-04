@@ -77,7 +77,7 @@ void main() {
     );
   });
 
-  test('② 观看统计采集器不按 _bookRow / !_isRemote 门控（BUG-2587：远端也采集）', () {
+  test('② 观看统计采集器不按 _bookRow / _backend.remote == null 门控（BUG-2587：远端也采集）', () {
     // BUG-2587：媒体服务器 / 互联远端播放无 VideoBooks 行，旧门 `_bookRow != null`
     // 让它们一秒不进学习统计。现在采集器按本页身份 [_watchStatsIdentity] 建，
     // 书架流媒体书（有行、走远端路径）身份仍是 widget.bookUid，看完标记只对有行的书。
@@ -87,9 +87,9 @@ void main() {
       reason: '不得再用 _bookRow 门控统计采集器（会把媒体服务器 / 互联远端一并关掉）',
     );
     expect(
-      pageSrc.contains('if (!_isRemote && _watchTracker == null)'),
+      pageSrc.contains('if (_backend.remote == null && _watchTracker == null)'),
       isFalse,
-      reason: '不得再用 !_isRemote 门控统计采集器（会把书架流媒体书一并关掉）',
+      reason: '不得再用 _backend.remote == null 门控统计采集器（会把书架流媒体书一并关掉）',
     );
     expect(
       pageSrc.contains(

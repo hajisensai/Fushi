@@ -109,7 +109,7 @@ void main() {
               'SubtitleSource.isOff(_currentSubtitleSource) ||',
             ) &&
             subtitleSrc.contains(
-              '(_isRemote && _currentSubtitleSource == null)',
+              '(_backend.remote != null && _currentSubtitleSource == null)',
             ),
         isTrue,
         reason:
@@ -132,7 +132,10 @@ void main() {
         'List<Widget> _buildSecondarySubtitleRows(',
       );
       expect(start, greaterThanOrEqualTo(0));
-      final int remote = subtitleSrc.indexOf('if (_isRemote) {', start);
+      final int remote = subtitleSrc.indexOf(
+        'if (_backend.remote != null) {',
+        start,
+      );
       final int local = subtitleSrc.indexOf(
         'if (_subtitleMenuLoading)',
         remote,

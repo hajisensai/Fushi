@@ -206,9 +206,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     final EpisodeProgressKey(
       uid: String currentUid,
       episodeIndex: int currentEpisode,
-    ) = _isRemote
-        ? _currentProgressKey
-        : EpisodeProgressKey(_activeBookUid, 0);
+    ) = _contentEpisodeKey;
     if (restored?.startMs != null &&
         restored?.endMs != null &&
         restored?.uid == currentUid &&
@@ -315,7 +313,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
   }) async {
     // 网页档：画面归站点（硬件 DRM 截不到）、没有本地媒体源——只入队，由内置档重放落卡
     // （见 web_source.part.dart）。
-    if (_webMode) return _onWebMineEntry(fields);
+    if (_backend.rendersInWebPage) return _onWebMineEntry(fields);
     final VideoPlayerController? controller = _controller;
     if (controller == null || !_discExtractionAllowed(controller)) {
       return const MinePopupResult();
@@ -416,7 +414,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     Map<String, String> fields,
   ) async {
     // 网页档覆盖最新那张卡：没有可裁的媒体，只覆盖字段（mixin 路径）。
-    if (_webMode) return _updateFieldsOnly(noteId, fields);
+    if (_backend.rendersInWebPage) return _updateFieldsOnly(noteId, fields);
     final VideoPlayerController? controller = _controller;
     if (controller == null || !_discExtractionAllowed(controller)) {
       return const MinePopupResult();
@@ -707,7 +705,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     Future<void>? mediaSourceRouteReady;
     if (mediaSource != null &&
         videoMiningInputUsesPlaybackRelay(
-          remoteClient: _effectiveRemoteClient,
+          remoteClient: _backend.remote?.client,
           mediaSource: mediaSource,
         )) {
       final ({String url, Future<void> ready}) relayed = relayFfmpegRemoteInput(
@@ -748,9 +746,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     final EpisodeProgressKey(
       uid: String sourceUid,
       episodeIndex: int sourceEpisode,
-    ) = _isRemote
-        ? _currentProgressKey
-        : EpisodeProgressKey(_activeBookUid, 0);
+    ) = _contentEpisodeKey;
     // 向 host 取指纹带的集序号：这一程身份里那一份（与取流同源），不拿断点键的集号顶。
     final HostEpisodeIndex sourceHostEpisode = _currentHostEpisodeIndex;
     final String sourceId =
@@ -760,18 +756,17 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // 字节可比指纹，但库身份就是内容本身（见 isContentAddressedVideoUid），卡片照样
     // 带来源链接，回看时直接在线播放。
     final bool contentAddressedStream =
-        _resolvedStreamInfo != null &&
+        _backend.remote?.handedOver == false &&
         CardSourceLink.isContentAddressedVideoUid(sourceUid);
     // 拍板台 IFCPPprIpT：远程播放互联 host 的视频，字节在 host 上——由 host 对同一个
     // 文件算指纹（与本地卡同口径），uid 是 host 的 bookUid。回跳时本机有同一份字节就
     // 本地播，没有就经互联在线播（card_source_router）。Jellyfin / Emby / Plex 没有
     // 原文件可算，仍不带链接。
-    final RemoteVideoFingerprintSource? hostFingerprints = switch (_isRemote
-        ? _effectiveRemoteClient
-        : null) {
-      final RemoteVideoFingerprintSource source => source,
-      _ => null,
-    };
+    final RemoteVideoFingerprintSource? hostFingerprints =
+        switch (_backend.remote?.client) {
+          final RemoteVideoFingerprintSource source => source,
+          _ => null,
+        };
     // A still-only card has no subtitle range, but its source is the frame
     // being viewed now; it must not accidentally link to the start of the film.
     final int sourceStartMs = clipEndMs > clipStartMs
@@ -999,7 +994,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // 已 TOFU 钉扎的证书指纹带给引擎，使 ffmpeg（自编 ffmpeg-kit `--enable-gnutls` + pin
     // 补丁）按指纹接受自签流抽音频/帧，绕过「Protocol not found」。非 Fushi host（本地 /
     // YouTube / 直链）为 null，不钉扎。
-    final RemoteVideoClient? remoteClient = _effectiveRemoteClient;
+    final RemoteVideoClient? remoteClient = _backend.remote?.client;
     final String? mediaSourceTlsPin = remoteClient is InterconnectSyncBackend
         ? remoteClient.activeFingerprintSha256
         : null;
@@ -1009,7 +1004,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // 的残余缺口：移动端指纹缺失/URL 编码/网络脆弱仍 I/O error）。老 host 无 clipaudio 端点
     // → 404 → 裁切器返 null → 引擎回退现有 ffmpeg-over-URL 抽取。非 Fushi host（本地/
     // YouTube/直链）不注入。
-    final RemoteVideoInfo? remoteInfo = _effectiveRemoteInfo;
+    final RemoteVideoInfo? remoteInfo = _backend.remote?.info;
     Future<String?> Function({
       required int startMs,
       required int endMs,

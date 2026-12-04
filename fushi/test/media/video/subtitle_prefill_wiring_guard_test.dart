@@ -33,13 +33,13 @@ void main() {
       );
       expect(
         body,
-        contains('collectionName: _effectiveRemoteInfo?.collection'),
+        contains('collectionName: _backend.remote?.info.collection'),
         reason: '番名取**当前**条目的合集名。用 widget.remoteInfo 会在换集后拿到陈旧值。',
       );
       expect(
         body,
         contains(
-          'collectionIsWork: _effectiveRemoteClient is RemoteVideoCollectionIsWork',
+          'collectionIsWork: _backend.remote?.client is RemoteVideoCollectionIsWork',
         ),
         reason:
             '合集名只在来源声明「合集 = 作品」时参与——互联 host 的合集是用户库里'

@@ -45,7 +45,9 @@ void main() {
         'String? _clipExportSourceKey()',
       );
       expect(
-        keyBody.contains('if (!_isRemote) return _currentVideoPath;'),
+        keyBody.contains(
+          'if (_backend.remote == null) return _currentVideoPath;',
+        ),
         isTrue,
         reason: '本地视频的源键就是本机路径',
       );

@@ -1,0 +1,243 @@
+/// 视频播放页「这一页在放什么来源」是一个对象（架构重构 H7）。
+///
+/// 原先播放页用几组彼此独立的字段拼出后端：`_effectiveRemoteInfo != null` 就是远端
+/// （`_activeRemoteMember ?? widget.remoteInfo ?? _resolvedStreamInfo` 三处来源）、
+/// `_webSession != null` 就是网页档、`widget.remoteDisc != null` 就是流式原盘，远端客户端
+/// 归谁关又是另外两个字段（`_resolvedStreamClient` / `widget.ownsRemoteClient`）。每个功能
+/// 自己拿这些字段判断「现在是哪种后端」，同一个判断散在几十处。
+///
+/// 现在：页面只持有一个 [VideoPlaybackBackend]，它在一页的生命周期里只在「解析出来」的那
+/// 一刻换一次（书架流媒体书 / 媒体服务器入库条目 / 在线源入库集解析出远端客户端、网页档
+/// 接上站点页面），之前是 [LocalVideoPlaybackBackend]。
+///
+/// - 后端特有的句柄只在它自己的类型上：远端的条目 / 客户端 / 合集成员 / 当前成员在
+///   [RemoteVideoPlaybackBackend]，网页档的站点会话在 [WebVideoPlaybackBackend]，流式原盘
+///   在 [RemoteDiscVideoPlaybackBackend]。拿句柄就是拿到了那种后端，不会出现「判了是远端
+///   却拿到空客户端」。
+/// - 按后端不同的决策写在后端里一次（[progressKeyOf]、[subtitleAppliesInMemory]、
+///   [rendersInWebPage]、[RemoteVideoPlaybackBackend.episodeIdentity]、
+///   [RemoteVideoPlaybackBackend.hostTarget]……），sealed 保证新加一种后端时每一项都要
+///   回答。
+/// - 后端持有的资源由后端收尾（[release]）：本页现建的远端客户端等退出收尾用完再关
+///   （BUG-5012），换上新的后端时旧的那只同样收尾。
+///
+/// 守卫：`test/media/video/backend/video_playback_backend_test.dart`。
+library;
+
+import 'dart:async';
+
+import 'package:fushi_engine/media/video/host_episode_index.dart';
+import 'package:fushi_engine/sync/fushi_library_host_service.dart'
+    show RemoteVideoInfo;
+
+import 'package:fushi/src/media/video/disc/remote_disc_menu_source.dart';
+import 'package:fushi/src/media/video/remote_client_teardown.dart';
+import 'package:fushi/src/media/video/session/video_episode_session.dart';
+import 'package:fushi/src/media/video/web_video_session.dart';
+import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/remote_video_client.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
+
+/// 互联 host 上一条远端视频的定位：`(后端, 视频 id, host 集序号)`。
+typedef InterconnectHostVideoTarget = (
+  InterconnectSyncBackend,
+  String,
+  HostEpisodeIndex,
+);
+
+/// 播放页的来源后端。见库注释。
+sealed class VideoPlaybackBackend {
+  const VideoPlaybackBackend();
+
+  /// 远端流后端（互联 host / 媒体服务器 / 流媒体书 / 在线视频源）；其余后端为 null。
+  RemoteVideoPlaybackBackend? get remote => null;
+
+  /// 网页档的站点会话；其余后端为 null。
+  WebVideoSession? get webSession => null;
+
+  /// 流式原盘会话的盘（盘在已配对 host 上）；其余后端为 null。
+  RemoteDiscMenuSource? get remoteDisc => null;
+
+  /// 视频画面是站点页面本身（网页档）：视频区透明、外面再包站点视图、全屏是窗口全屏、
+  /// 没有本机小窗。
+  bool get rendersInWebPage => false;
+
+  /// 生成 / 转录 / 重定时 / 导入得到的字幕只在内存里应用、不落本机库：本机没有这一集
+  /// 的库行（远端流、流式原盘会话）。
+  bool get subtitleAppliesInMemory => false;
+
+  /// 断点 / 字幕 / 调轴偏好键：远端按这一程的身份（合集成员 id、host 集下标），其余后端
+  /// 按书（[bookKey]，本地每集是独立的库行）。
+  EpisodeProgressKey progressKeyOf(
+    EpisodeIdentity identity, {
+    required EpisodeProgressKey bookKey,
+  }) => bookKey;
+
+  /// 退页（或被新的后端取代）时收尾本后端持有的资源；用到资源的退出收尾都登记在
+  /// [teardown] 上，等它们结束再关。
+  void release(RemoteClientTeardown teardown) {}
+}
+
+/// 本机库里的视频（本地文件、本机原盘、torrent 等经播放器直接打开的路径）。
+///
+/// 书架流媒体书 / 媒体服务器入库条目 / 在线源入库集在解析出客户端之前也是它（那时还
+/// 只有库行），解析完成即换成 [RemoteVideoPlaybackBackend]。
+final class LocalVideoPlaybackBackend extends VideoPlaybackBackend {
+  const LocalVideoPlaybackBackend();
+}
+
+/// 网页档：站点页面在 WebView 里放，播放器状态来自页面快照。
+final class WebVideoPlaybackBackend extends VideoPlaybackBackend {
+  const WebVideoPlaybackBackend(this.session);
+
+  final WebVideoSession session;
+
+  @override
+  WebVideoSession get webSession => session;
+
+  @override
+  bool get rendersInWebPage => true;
+}
+
+/// 流式原盘会话：盘在已配对 host 上，libmpv 经 HTTP 读它；本机没有这张盘的库行，会话
+/// 里的标题不绑定库行、不写进度。
+final class RemoteDiscVideoPlaybackBackend extends VideoPlaybackBackend {
+  const RemoteDiscVideoPlaybackBackend(this.disc);
+
+  final RemoteDiscMenuSource disc;
+
+  @override
+  RemoteDiscMenuSource get remoteDisc => disc;
+
+  @override
+  bool get subtitleAppliesInMemory => true;
+}
+
+/// 远端流：互联 host、媒体服务器、书架流媒体书（粘贴 URL / 来源库网络视频）、在线视频
+/// 源。字节在来源上，本机没有文件；断点 / 字幕 / 调轴落本机偏好并经 [client] 上报。
+final class RemoteVideoPlaybackBackend extends VideoPlaybackBackend {
+  /// [launchInfo] 是本页打开的那一条（合集连播是起播成员）；[members] 是客户端合集连播
+  /// 的有序成员（含自己，>1 才成合集）；[launchStartIndex] 是解析阶段已经定位好的起播
+  /// 成员（在线源入库集重开时按来源链接定位），null = 由页面按入口参数定。
+  ///
+  /// [ownsClient]：客户端是不是本页现建的（流媒体书 / 媒体服务器 / 在线源解析，或调用方
+  /// 现建后交给本页的，BUG-5402）。真 = 退页时经 [release] 等收尾用完再关；假 = 归调用方。
+  /// [handedOver]：客户端是不是由调用方随路由交进来的（互联 host、媒体服务器浏览器、
+  /// 收藏跳转），而不是本页按库行解析出来的。
+  RemoteVideoPlaybackBackend({
+    required RemoteVideoInfo launchInfo,
+    required this.client,
+    required this.ownsClient,
+    required this.handedOver,
+    List<RemoteVideoInfo>? members,
+    this.launchStartIndex,
+  }) : _launchInfo = launchInfo,
+       members = members ?? const <RemoteVideoInfo>[];
+
+  final RemoteVideoInfo _launchInfo;
+  final RemoteVideoClient client;
+  final bool ownsClient;
+  final bool handedOver;
+  final List<RemoteVideoInfo> members;
+  final int? launchStartIndex;
+
+  /// 合集连播模式下的当前成员；非合集或还没起播时为 null（回落到 [_launchInfo]）。
+  RemoteVideoInfo? _activeMember;
+
+  @override
+  RemoteVideoPlaybackBackend get remote => this;
+
+  @override
+  bool get subtitleAppliesInMemory => true;
+
+  /// 客户端合集连播模式（成员各是独立视频 id，换集换成员）。
+  bool get isCollection => members.length > 1;
+
+  /// 此刻这一页对应的远端条目：合集连播是当前成员（换成员即跟随，断点键 / 字幕键 /
+  /// host 上报都跟着走），否则是打开的那一条。
+  RemoteVideoInfo get info => _activeMember ?? _launchInfo;
+
+  /// 本页打开的那一条（合集连播是起播成员），不随换集变。
+  RemoteVideoInfo get launchInfo => _launchInfo;
+
+  /// 调用方随路由交进来的条目 / 客户端（[handedOver]）；本页按库行解析出来的为 null。
+  RemoteVideoInfo? get handedOverInfo => handedOver ? _launchInfo : null;
+  RemoteVideoClient? get handedOverClient => handedOver ? client : null;
+
+  /// 重新起播（首开 / 重试）前回到打开时的条目。
+  void resetActiveMember() => _activeMember = null;
+
+  /// 合集连播把当前成员切到第 [index] 个（越界钳到两端）；非合集什么都不做。
+  void activateMember(int index) {
+    if (!isCollection) return;
+    _activeMember = members[index.clamp(0, members.length - 1)];
+  }
+
+  /// [identity] 那一集在来源上的条目：合集连播是那个成员，其余是本页的远端条目。
+  RemoteVideoInfo infoFor(EpisodeIdentity identity) => isCollection
+      ? members[identity.listIndex.clamp(0, members.length - 1)]
+      : info;
+
+  /// 选集列表第 [index] 集这一程的身份。三种「第几集」只在这里互相换算：
+  /// - 每集一本流媒体书的列表（[streamBookEpisodes]）：本页只播它自己那本书（换集是
+  ///   换页），键恒为 `(bookUid, 0)`，与这本书单独打开时逐字相同；
+  /// - 合集连播：键 = `(成员 id, 0)`，成员天然隔离，host 集序号恒 single；
+  /// - host 播放列表 / 单视频：`(bookUid, index)`，host 集序号 = 列表位置（index==0 时兼容
+  ///   旧单视频偏好）。
+  EpisodeIdentity episodeIdentity(
+    int index, {
+    required String bookUid,
+    required bool streamBookEpisodes,
+  }) {
+    if (streamBookEpisodes) {
+      return EpisodeIdentity(
+        listIndex: index,
+        progressKey: EpisodeProgressKey(bookUid, 0),
+        hostEpisodeIndex: HostEpisodeIndex.single,
+      );
+    }
+    if (isCollection) {
+      final int i = index.clamp(0, members.length - 1);
+      return EpisodeIdentity(
+        listIndex: i,
+        progressKey: EpisodeProgressKey(members[i].id, 0),
+        hostEpisodeIndex: HostEpisodeIndex.single,
+      );
+    }
+    return EpisodeIdentity(
+      listIndex: index,
+      progressKey: EpisodeProgressKey(bookUid, index),
+      hostEpisodeIndex: HostEpisodeIndex(index),
+    );
+  }
+
+  /// 互联 host 上当前远端视频在 [episode] 这一集的定位；非互联远端（媒体服务器 / 在线源 /
+  /// 直链）为 null——那些后端没有「host 本地裁音频」「收字幕」「算指纹」的端点。
+  InterconnectHostVideoTarget? hostTarget(HostEpisodeIndex episode) {
+    final RemoteVideoClient c = client;
+    if (c is! InterconnectSyncBackend) return null;
+    return (c, info.id, episode);
+  }
+
+  @override
+  EpisodeProgressKey progressKeyOf(
+    EpisodeIdentity identity, {
+    required EpisodeProgressKey bookKey,
+  }) => identity.progressKey;
+
+  @override
+  void release(RemoteClientTeardown teardown) {
+    if (!ownsClient) return;
+    unawaited(
+      teardown
+          .closeAfterInFlight(() => closeOwnedRemoteVideoClient(client))
+          .catchError((Object error, StackTrace stack) {
+            ErrorLogService.instance.log(
+              'VideoFushi.closeStreamClient',
+              error,
+              stack,
+            );
+          }),
+    );
+  }
+}

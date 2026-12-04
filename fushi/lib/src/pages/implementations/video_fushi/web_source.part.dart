@@ -97,7 +97,7 @@ List<settings_dest.VideoGroup> videoWebBackendSettingsGroups(
 /// ≤1080p，可超分 / 截图）。控制条、字幕叠层、查词、收藏、快捷键全是本页原有的那套，播放动作
 /// 经 [WebVideoPlatformPlayer] 变成页面 JS。
 ///
-/// 字段（[_webSession] 等）留在主壳——extension 不能带字段。
+/// 网页档会话在 [WebVideoPlaybackBackend] 上，其余字段留在主壳——extension 不能带字段。
 /// 网页档字幕面板里一条已有 cue 的轨（站点整轨 / live 轨 / 本机导入或下载的 / 这一集生成的）。
 typedef VideoWebSubtitleTrackRow = ({String key, String label});
 
@@ -358,7 +358,7 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 网页档截不到帧时给用户的说明：「画质优先」档（站点自己画、加密站截不到）指明要切到
   /// 「制卡优先」；其余情况（画面还没出来）用调用方给的 [fallback]。
   String _webFrameCaptureUnavailableMessage(String fallback) =>
-      _webMode && _webHosting == WebVideoHosting.windowed
+      _backend.rendersInWebPage && _webHosting == WebVideoHosting.windowed
       ? t.web_video_mode_capture_needed
       : fallback;
 
@@ -367,7 +367,7 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 生效（关 = 收下空链；其余档 = 收下且着色器文件读到了）；「画质优先」档不经捕获、着色器
   /// 无从生效，什么都不做、回 false。
   Future<bool> _applyWebShaderTier() async {
-    final Object? viewId = _webSession?.platformViewId;
+    final Object? viewId = _backend.webSession?.platformViewId;
     if (_webHosting != WebVideoHosting.builtin || viewId == null) return false;
     final VideoShaderTier tier = _webShaderTier;
     try {
@@ -506,7 +506,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     _titleNotifier.value = row.title;
     session.mainFrameUrl.addListener(_onWebNav);
     _rebuild(() {
-      _webSession = session;
+      _installBackend(WebVideoPlaybackBackend(session));
       _webPlatform = platform;
       _controller = controller;
       _pendingController = null;
@@ -571,7 +571,7 @@ extension _VideoWebSource on _VideoFushiPageState {
 
   /// 页面快照 → 播放器状态；换集 / 有无视频的切换驱动选轨、输入归属与布局。
   void _onWebState(WebVideoPlaybackState state) {
-    final WebVideoSession? session = _webSession;
+    final WebVideoSession? session = _backend.webSession;
     if (!mounted || session == null) return;
     if (state.ad != _webAdShowing) _rebuild(() => _webAdShowing = state.ad);
     // 广告的位置 / 时长 / 16 倍速 / 静音不是正片的：不进播放器状态（也就不会写进度）。
@@ -677,7 +677,7 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// （与原盘选片 `_bindDiscPlaylist` 同一套换身份）。
   Future<void> _bindWebEpisode(WebVideoPlaybackState state) async {
     final VideoPlayerController? controller = _controller;
-    final WebVideoSession? session = _webSession;
+    final WebVideoSession? session = _backend.webSession;
     final String? url = webVideoEpisodeUrl(state.href);
     if (controller == null || session == null || url == null) return;
     // 站内点进了 YouTube 播放列表里的视频：选集面板跟上那份列表（拍板台 zGXhhMAglH）。
@@ -720,7 +720,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     if (!mounted ||
         row == null ||
         !identical(_controller, controller) ||
-        !identical(_webSession, session) ||
+        !identical(_backend.webSession, session) ||
         latest == null ||
         webVideoEpisodeUrl(latest.href) != url) {
       return;
@@ -949,7 +949,7 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 截下整轨；按需加载的占位轨（YouTube 等，[WebVideoSiteTrack.isLazy]）让站点桥去取。整轨到了由
   /// [_reselectWebTrack] 选中并钉住（[_webTrackSel.pendingKey]）。
   void _requestWebSiteTrack(WebVideoSiteTrack track, {bool byUser = false}) {
-    final WebVideoSession? session = _webSession;
+    final WebVideoSession? session = _backend.webSession;
     if (session == null) return;
     if (byUser) _webSubtitleUserChosen = true;
     _webTrackSel.subtitlesOff = false;
@@ -1036,7 +1036,7 @@ extension _VideoWebSource on _VideoFushiPageState {
   void _setWebSiteImageTrackShown(bool shown) {
     if (_webSiteImageTrackShown == shown) return;
     _webSiteImageTrackShown = shown;
-    unawaited(_webSession?.setNativeSubtitlesHidden(!shown));
+    unawaited(_backend.webSession?.setNativeSubtitlesHidden(!shown));
   }
 
   /// 每集首次（P1-5）：按首选字幕语言替用户选一条站点字幕轨——即使站点已默认开着别的语言
@@ -1161,7 +1161,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     }
     _webNetflixMetaInFlight.add(watchId);
     unawaited(
-      _webSession?.evaluate(
+      _backend.webSession?.evaluate(
         'window.__fushiWebVideo.fetchNetflixMetadata(${jsonEncode(watchId)})',
       ),
     );
@@ -1173,7 +1173,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     if (!_webNetflixMetaInFlight.remove(movieId)) return;
     if (!mounted) return;
     void failed() => _webNetflixMetaFailedAt[movieId] =
-        _webSession?.lastState?.videoKey ?? '';
+        _backend.webSession?.lastState?.videoKey ?? '';
     if (text == null) {
       failed();
       return;
@@ -1201,7 +1201,7 @@ extension _VideoWebSource on _VideoFushiPageState {
       _webNetflixMetaRequested.add(e.id);
     }
     unawaited(_linkWebSeries(meta));
-    final WebVideoPlaybackState? state = _webSession?.lastState;
+    final WebVideoPlaybackState? state = _backend.webSession?.lastState;
     final String? watchId = state == null
         ? null
         : _webNetflixWatchId(state.href);
@@ -1262,7 +1262,7 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 剧集面板 / 上下一集 / 自动连播选了第 [index] 集：同一个 WebView 导航过去（站点播放页），
   /// 之后的落书 / 进度 / 字幕由 [_onWebState] 按新地址接上。
   void _switchWebEpisode(int index) {
-    final WebVideoSession? session = _webSession;
+    final WebVideoSession? session = _backend.webSession;
     if (session == null || index < 0 || index >= _webEpisodeUrls.length) {
       return;
     }
@@ -1393,7 +1393,7 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 把一条按需加载的站点轨取来作副字幕：先选上（采到时由 [_reselectWebTrack] 灌进副层），
   /// 不动主字幕的请求 / 钉住状态。早已采到就直接显示。
   void _requestWebSecondarySiteTrack(WebVideoSiteTrack track) {
-    final WebVideoSession? session = _webSession;
+    final WebVideoSession? session = _backend.webSession;
     if (session == null || !track.isLazy || track.imageBased) return;
     final String key = track.storeKey(_webTrackSel.videoKey);
     _webFailedTrackKeys.remove(key);
@@ -1502,17 +1502,19 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 网页档这一集能不能跑字幕生成管线（[webVideoSubtitlePipelineAvailable]）。EME 加密流
   /// （Netflix）客观拉不出音频，入口不出现；媒体地址拿不拿得到开拉时问页面。
   bool get _canRunWebSubtitlePipeline => webVideoSubtitlePipelineAvailable(
-    webMode: _webMode,
+    webMode: _backend.rendersInWebPage,
     playerMode: _webPlayerMode,
     episodeBound: _webSubtitleEpisodeUrl != null,
-    encrypted: _webSession?.lastState?.encrypted ?? false,
+    encrypted: _backend.webSession?.lastState?.encrypted ?? false,
     asrSupported: isAsrSupported,
   );
 
   /// 已落成书的这一集的规范地址；站点入口还没播起任何一集时为 null。
   String? get _webSubtitleEpisodeUrl {
     final String? url = _webBoundEpisodeUrl;
-    if (!_webMode || url == null || isWebVideoSiteBookUid(_activeBookUid)) {
+    if (!_backend.rendersInWebPage ||
+        url == null ||
+        isWebVideoSiteBookUid(_activeBookUid)) {
       return null;
     }
     return url;
@@ -1527,7 +1529,7 @@ extension _VideoWebSource on _VideoFushiPageState {
       episodeUrl: url,
       title: _bookRow?.title ?? _title ?? url,
       bookUid: _activeBookUid,
-      audioTrack: _webSession?.lastState?.siteAudioTrackCurrent ?? '',
+      audioTrack: _backend.webSession?.lastState?.siteAudioTrackCurrent ?? '',
     );
   }
 
@@ -1550,7 +1552,7 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 开拉这一集的整集音频（同一集已在拉就接上那一次）；不在可生成的这一集时 null。
   VideoStreamSubtitleAudioStaging? _startWebWholeAudio() {
     final VideoPlayerController? controller = _controller;
-    final WebVideoSession? session = _webSession;
+    final WebVideoSession? session = _backend.webSession;
     final WebVideoSubtitleEpisode? id = _webWholeAudioIdentity();
     if (controller == null || session == null || id == null) return null;
     return startWebVideoSubtitleAudio(
@@ -1564,7 +1566,7 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 这一集的管线目标（[webVideoSubtitleTarget]）：产物登记成这一集的书的字幕（页面关了也
   /// 生效，重进时读回，见 [_restoreWebGeneratedSubtitle]）。副本已被清掉时 null。
   Future<AppVideoSubtitleTarget?> _webSubtitleTarget(File audio) async {
-    final WebVideoSession? session = _webSession;
+    final WebVideoSession? session = _backend.webSession;
     final WebVideoSubtitleEpisode? id = _webWholeAudioIdentity();
     if (session == null || id == null) return null;
     return webVideoSubtitleTarget(
@@ -1847,7 +1849,7 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 上面是原生 [Video]（透明底）+ 控制条，没视频 / 站点弹层打断时只在顶部留一条细返回条
   /// （[_buildWebReturnBar]，淡入淡出）、站点页面让在它下面。
   Widget _wrapWebVideoSurface(Widget video) {
-    final WebVideoSession? session = _webSession;
+    final WebVideoSession? session = _backend.webSession;
     if (session == null) return video;
     final bool hasVideo = _webPlayerMode;
     // 「制卡优先」档的 WebView 是 Flutter 树里的纹理：播放器档里它不接命中测试（点击 / 滚轮 /
@@ -1916,7 +1918,7 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 播放器层露出站点页面时的细返回条（[WebVideoReturnBar]）：返回（关掉本层，与返回键同一条
   /// [_handleBackOrExit]）、标题、「在浏览器中打开」（[_exitWebToBrowser]）。
   Widget _buildWebReturnBar() {
-    final WebVideoSession? session = _webSession;
+    final WebVideoSession? session = _backend.webSession;
     return WebVideoReturnBar(
       title: _titleNotifier,
       onBack: () => unawaited(_handleBackOrExit()),
@@ -1933,7 +1935,7 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 主框架地址变了（[WebVideoSession.mainFrameUrl] 的监听者）：离开观看页就回浏览器
   /// （[webVideoLeavesPlayer]）。
   void _onWebNav() {
-    final WebVideoSession? session = _webSession;
+    final WebVideoSession? session = _backend.webSession;
     if (session == null) return;
     final String url = session.mainFrameUrl.value;
     if (webVideoLeavesPlayer(url)) _exitWebToBrowser(url);
@@ -1991,7 +1993,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     final AudioCue? cue = _lastLookupCue ?? _controller?.currentCue;
     final VideoBookRow? row = _bookRow;
     if (cue == null || row == null) return _mineFieldsOnly(fields);
-    final WebVideoPlaybackState? state = _webSession?.lastState;
+    final WebVideoPlaybackState? state = _backend.webSession?.lastState;
     final String fieldSentence = (fields['sentence'] ?? '').trim();
     final String href = state != null && state.href.isNotEmpty
         ? state.href
@@ -2091,7 +2093,8 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 页签看说明。小窗 / 沉浸锁下不画（→ null）。Apple 把它作为普通条目放进右上玻璃胶囊最前面
   /// （[_appleTopTrailingGroup]，不另画实心底）；M3E 见 [_webHostingTopBarButton]。
   Widget? _webHostingButton({required bool desktop}) {
-    if (!_webMode || _inMiniWindow || _immersiveLocked.value) return null;
+    if (!_backend.rendersInWebPage || _inMiniWindow || _immersiveLocked.value)
+      return null;
     final WebVideoHosting current = _webHosting;
     final WebVideoHosting other = otherWebVideoMode(current);
     final bool canSwitch = _webHostingAvailable(other);
@@ -2140,7 +2143,7 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 站点入口还没播起任何一集时没有可带的状态，新页从站点入口重开。
   Future<void> _switchWebHosting(WebVideoHosting target) async {
     if (target == _webHosting || !_webHostingAvailable(target)) return;
-    final WebVideoSession? session = _webSession;
+    final WebVideoSession? session = _backend.webSession;
     final WebVideoPlaybackState? state = session?.lastState;
     final Uri? site = Uri.tryParse(
       session?.pageUrl ??
@@ -2187,7 +2190,7 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 逐句重放落卡（[WebVideoFushiPage.autoRunMineQueue]）。[idle] = 空闲自动制卡的交接：
   /// 那边静音跑、有输入即让位，跑完换回本页（[WebVideoFushiPage.returnHostingAfterMining]）。
   Future<void> _runWebMineQueue({bool idle = false}) async {
-    final WebVideoPlaybackState? state = _webSession?.lastState;
+    final WebVideoPlaybackState? state = _backend.webSession?.lastState;
     await _controller?.flushPosition();
     if (!context.mounted) return;
     await Navigator.of(context).pushReplacement(
@@ -2225,7 +2228,7 @@ extension _VideoWebSource on _VideoFushiPageState {
   void _applyWebPendingRestore(WebVideoPlaybackState state) {
     final WebMineRestoreTracker? tracker = _webPendingRestore;
     if (tracker == null) return;
-    final WebVideoSession? session = _webSession;
+    final WebVideoSession? session = _backend.webSession;
     if (session == null) return;
     final WebMineRestorePlan? plan = tracker.step(state, DateTime.now());
     if (plan == null) {
@@ -2277,11 +2280,11 @@ extension _VideoWebSource on _VideoFushiPageState {
     final WebMineIdleScheduler scheduler = WebMineIdleScheduler(
       canStart: () =>
           mounted &&
-          _webMode &&
+          _backend.rendersInWebPage &&
           _webPlayerMode &&
           !WebMineIdleScheduler.silentCaptureUnavailable &&
           _stagedMineCount.value > 0 &&
-          !(_webSession?.lastState?.isPlaying ?? true),
+          !(_backend.webSession?.lastState?.isPlaying ?? true),
       onIdle: () => unawaited(_runWebMineQueue(idle: true)),
       // 交接后本页即被替换；让位由内置档那一页负责。
       onUserActive: () {},
@@ -2299,7 +2302,7 @@ extension _VideoWebSource on _VideoFushiPageState {
       _webWindowFullscreen = false;
       unawaited(WindowCaptionChannel.setFullscreen(false));
     }
-    final WebVideoSession? session = _webSession;
+    final WebVideoSession? session = _backend.webSession;
     if (session != null && !session.underlay) {
       // 「制卡优先」档住在可捕获档的独立 cookie 罐：这里登录的站点会话抄回共享罐（app 内浏览器，
       // BUG-3801；与内置网页播放器页关页同一条）。「画质优先」档本来就住在共享罐里，不抄

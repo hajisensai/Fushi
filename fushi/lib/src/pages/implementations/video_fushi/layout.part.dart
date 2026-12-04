@@ -169,7 +169,9 @@ extension _VideoLayout on _VideoFushiPageState {
               // 视频解码前 / 极端比例残留边缘仍按播放器惯例用黑底，不跟随主题 surface。
               // 网页档透明：站点画面在下面的 WebView2 子窗口里（底层合成），页面自己铺黑边
               // （glue 的 video-only 样式给 <video> 垫黑底）。
-              fill: _webMode ? Colors.transparent : Colors.black,
+              fill: _backend.rendersInWebPage
+                  ? Colors.transparent
+                  : Colors.black,
               // 字幕 overlay + 拖拽挂载都包进 controls builder：media_kit 全屏推独立 root
               // 路由并复用同一 controls，故 overlay 随全屏一起进路由，全屏时字幕仍显示且
               // 可点查词、拖字幕也能挂载（见 [_buildVideoControls]）。
@@ -1332,7 +1334,7 @@ extension _VideoLayout on _VideoFushiPageState {
                 _liveChatVisible.value,
                 // 网页档：站点 WebView 垫在画面槽最底层（随字幕列表挤窄），
                 // 见 web_source.part.dart。
-                _webMode ? _wrapWebVideoSurface(video) : video,
+                _backend.rendersInWebPage ? _wrapWebVideoSurface(video) : video,
               ),
             ),
             // BUG-1501：选集横轨打开时，底部面板之外的视频区域就是点外关闭面。

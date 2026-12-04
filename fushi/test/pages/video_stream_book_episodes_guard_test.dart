@@ -23,26 +23,20 @@ void main() {
     return src.substring(start, end);
   }
 
-  test('远端键：每集一本书的列表恒用本书自己的 (bookUid, 0)', () {
-    final String body = bodyOf(
-      'EpisodeIdentity _remoteEpisodeIdentity(int index) {',
-    );
-    final int streamBook = body.indexOf('if (_streamBookEpisodes) {');
-    expect(
-      body.indexOf('progressKey: EpisodeProgressKey(_activeBookUid, 0),'),
-      greaterThan(streamBook),
-    );
-    expect(streamBook, greaterThan(-1));
-    expect(
-      streamBook,
-      lessThan(body.indexOf('if (_isRemoteCollection)')),
-      reason: '先于合集 / host 播放列表分支判定',
-    );
+  test('远端键：每集一本书的列表交给后端按本书自己的 (bookUid, 0) 定', () {
+    // 三种「第几集」的换算在 RemoteVideoPlaybackBackend.episodeIdentity（行为测试见
+    // test/media/video/backend/video_playback_backend_test.dart）；页面只负责把「是不是
+    // 每集一本书的列表」交进去。
+    final String body = bodyOf('Future<void> _openRemoteEpisode(');
+    expect(body.contains('streamBookEpisodes: _streamBookEpisodes,'), isTrue);
   });
 
   test('换集：每集一本书的列表不走远端原地换流，按本地合集换页', () {
     final String body = bodyOf('Future<void> _switchEpisode(');
-    expect(body.contains('if (_isRemote && !_streamBookEpisodes) {'), isTrue);
+    expect(
+      body.contains('if (remote != null && !_streamBookEpisodes) {'),
+      isTrue,
+    );
     expect(
       body.contains('await _episodeTargetBookUid(index)'),
       isTrue,

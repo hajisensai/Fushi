@@ -470,7 +470,10 @@ void main() {
     final String page = File(
       'lib/src/pages/implementations/video_fushi_page.dart',
     ).readAsStringSync();
-    expect(page, contains('_isRemote ? null : widget.sourceReview'));
+    expect(
+      page,
+      contains('_backend.remote != null ? null : widget.sourceReview'),
+    );
   });
 }
 

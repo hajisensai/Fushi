@@ -73,7 +73,7 @@ extension _VideoQuality on _VideoFushiPageState {
   /// 当前是否为 YouTube 流（据 [UrlStreamVideoClient.youtubeCaptionsUrl] 存的 watch URL）。
   /// 非空即可懒解析画质档。
   String? get _currentYoutubeWatchUrl {
-    final RemoteVideoClient? client = _effectiveRemoteClient;
+    final RemoteVideoClient? client = _backend.remote?.client;
     if (client is UrlStreamVideoClient) {
       final String? captions = client.youtubeCaptionsUrl;
       if (captions != null && isYoutubeUrl(captions)) return captions;
@@ -89,7 +89,7 @@ extension _VideoQuality on _VideoFushiPageState {
   RemoteVideoQualityLimit? get _mediaServerQuality {
     // 能力接口不是 RemoteVideoClient 的子类型，`is` 不能在 RemoteVideoClient 上提升，
     // 先退成 Object（与 _reportRemotePlaybackStopped 同款写法）。
-    final Object? client = _effectiveRemoteClient;
+    final Object? client = _backend.remote?.client;
     if (client is! RemoteVideoQualityLimit) return null;
     // 实现了接口不等于此刻有档可选：互联 client 恒实现它，但对端跑不了 ffmpeg
     // （移动端 host）或用户关了转码开关时档位表是空的。空表还显菜单，用户点进去
@@ -100,7 +100,7 @@ extension _VideoQuality on _VideoFushiPageState {
   /// 视频源扩展的「线路」能力：同一集多条候选（hoster × 画质），起播由 client 按
   /// 扩展的 `preferred` / 排序默认选，用户在画质菜单里换。非扩展来源为 null。
   RemoteVideoStreamVariants? get _streamVariantsClient {
-    final Object? client = _effectiveRemoteClient;
+    final Object? client = _backend.remote?.client;
     return client is RemoteVideoStreamVariants ? client : null;
   }
 
@@ -183,7 +183,7 @@ extension _VideoQuality on _VideoFushiPageState {
   /// 的解析结果会覆盖 B 集状态，B 的画质菜单显 A 的档、切档播 A 的流（换集状态泄漏）。
   Future<void> _ensureYoutubeVariantsLoaded() async {
     final VideoEpisodeSession seq = _episodeSlot.current;
-    final RemoteVideoClient? client = _effectiveRemoteClient;
+    final RemoteVideoClient? client = _backend.remote?.client;
     if (client is! UrlStreamVideoClient || _currentYoutubeWatchUrl == null) {
       return;
     }
@@ -365,7 +365,7 @@ extension _VideoQuality on _VideoFushiPageState {
 
   /// 当前远端 client 是不是支持自适应的互联 host（有档可选才谈得上自适应）。
   InterconnectSyncBackend? get _adaptiveQualityClient {
-    final Object? client = _effectiveRemoteClient;
+    final Object? client = _backend.remote?.client;
     if (client is! InterconnectSyncBackend) return null;
     return client.qualityPresets.isEmpty ? null : client;
   }
@@ -580,7 +580,7 @@ extension _VideoQuality on _VideoFushiPageState {
 
   /// 「原画」行的副标题：源文件码率（知道时）。
   String? get _originalQualitySubtitle {
-    final Object? client = _effectiveRemoteClient;
+    final Object? client = _backend.remote?.client;
     if (client is! InterconnectSyncBackend) return null;
     return formatBitrate(client.sourceBitrate);
   }
