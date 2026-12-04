@@ -159,7 +159,9 @@ abstract final class AudiobookStorage {
     return out;
   }
 
-  static Future<Directory> ensurePersistDir(String bookUid) async {
+  /// [bookUid] 的 persist 目录，**不创建**（只读已入库成品的调用方用，如 TTS 渲染开头
+  /// 找可沿用的章节）。旧版按 `String.hashCode` 命名的目录在这里改名到位。
+  static Future<Directory> persistDirOf(String bookUid) async {
     final Directory docs = await _documentsRoot();
     final Directory oldDir = Directory(
       p.join(_persistRootUnder(docs.path), bookUid.hashCode.toRadixString(16)),
@@ -168,6 +170,15 @@ abstract final class AudiobookStorage {
     if (!dir.existsSync() && oldDir.existsSync()) {
       oldDir.renameSync(dir.path);
     }
+    return dir;
+  }
+
+  /// [bookUid] 的 persist 目录，不在就建。**只在马上要往里写的那一步调**：有声书区域的
+  /// 直接子项全由账本认领（BUG-5825），属主行（`audiobooks` / `srt_books`）落库之前
+  /// 这个目录是未登记的，空着放过孤儿最小年龄（1 小时）就会被对账当孤儿收走。所以长任务
+  /// （TTS 渲染、语音识别）在开头只用 [persistDirOf] 取路径，写入成品时才建。
+  static Future<Directory> ensurePersistDir(String bookUid) async {
+    final Directory dir = await persistDirOf(bookUid);
     if (!dir.existsSync()) {
       dir.createSync(recursive: true);
     }

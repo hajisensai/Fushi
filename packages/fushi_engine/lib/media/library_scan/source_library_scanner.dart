@@ -3107,9 +3107,8 @@ class SourceLibraryScanner {
     if (!alignmentMissing && !audioMissing.contains(true)) return;
 
     final String label = p.basename(item.bookPath);
-    final Directory persistDir = await AudiobookStorage.ensurePersistDir(
-      bookKey,
-    );
+    // 只取路径判「在不在持久目录里」，不建：真正重建时写入原语自己建（BUG-5825 复审）。
+    final Directory persistDir = await AudiobookStorage.persistDirOf(bookKey);
     final String persistRoot = p.canonicalize(persistDir.path);
     bool managed(String path) => p.isWithin(persistRoot, p.canonicalize(path));
     if ((alignmentMissing && !managed(alignment)) ||

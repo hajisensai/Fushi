@@ -260,7 +260,7 @@ Future<String?> _importAudiobookFolder(
           uid: book.uid,
           bookKey: '',
           savedBook: true,
-          persistDir: await AudiobookStorage.ensurePersistDir(book.uid),
+          persistDir: await AudiobookStorage.persistDirOf(book.uid),
         );
         throw FormatException(
           'subtitle has no cues, not imported: ${plan.subtitlePath}',

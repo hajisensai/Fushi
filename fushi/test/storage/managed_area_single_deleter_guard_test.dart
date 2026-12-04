@@ -253,7 +253,8 @@ class ManagedTokens {
     return ManagedTokens._(
       RegExp(
         "['\"/](?:${literals.join('|')})['\"/]"
-        r'|\b(?:ensurePersistDir|persistDirPathUnder|persistDir|extractDir|'
+        r'|\b(?:ensurePersistDir|persistDirOf|persistDirPathUnder|persistDir|'
+        r'extractDir|'
         r'extract_dir|booksRoot|audiobooksRootDir|bookDirectory|coversDir|'
         r'subtitlesDir)\b'
         r'|\b(?:EngineStorageArea\.(?:epubBooks|audiobooks|videoCovers|'
