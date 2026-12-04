@@ -2093,8 +2093,9 @@ extension _VideoWebSource on _VideoFushiPageState {
   /// 页签看说明。小窗 / 沉浸锁下不画（→ null）。Apple 把它作为普通条目放进右上玻璃胶囊最前面
   /// （[_appleTopTrailingGroup]，不另画实心底）；M3E 见 [_webHostingTopBarButton]。
   Widget? _webHostingButton({required bool desktop}) {
-    if (!_backend.rendersInWebPage || _inMiniWindow || _immersiveLocked.value)
+    if (!_backend.rendersInWebPage || _inMiniWindow || _immersiveLocked.value) {
       return null;
+    }
     final WebVideoHosting current = _webHosting;
     final WebVideoHosting other = otherWebVideoMode(current);
     final bool canSwitch = _webHostingAvailable(other);

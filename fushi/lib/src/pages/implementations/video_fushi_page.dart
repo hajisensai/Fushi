@@ -4320,7 +4320,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 路由参数直接给出的后端：流式原盘、调用方交进来的远端条目，其余先是本机库书。
   VideoPlaybackBackend _launchBackend() {
-    final RemoteDiscMenuSource? disc = _backend.remoteDisc;
+    final RemoteDiscMenuSource? disc = widget.remoteDisc;
     if (disc != null) return RemoteDiscVideoPlaybackBackend(disc);
     final RemoteVideoInfo? info = widget.remoteInfo;
     final RemoteVideoClient? client = widget.remoteClient;

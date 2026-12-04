@@ -140,9 +140,10 @@ void main() {
         isNot(contains('card_source_review_local_required')),
       );
       expect(
-        streamBranch,
+        streamBranch.replaceAll(RegExp(r'\s+'), ''),
         contains(
-          'if (!_sourceReviewActive && shouldOpenInWebVideoPlayer(row.videoPath))',
+          'if(!_sourceReviewActive&&shouldOpenInWebVideoPlayer('
+          'rootRegistry.localPathOrEmpty(row.videoPath),)',
         ),
       );
     },

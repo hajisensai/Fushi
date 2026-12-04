@@ -38,8 +38,9 @@ extension _VideoClipExport on _VideoFushiPageState {
     if (!_clipExportMarking) {
       // 标起点前先问 host 认不认这个端点：老 host 要在用户标完一整段之前就说清楚，
       // 而不是等按下导出才失败。能力位按 host 基址缓存，只有第一次真发请求。
-      if (_backend.remote != null && !await _remoteHostSupportsClipExport())
+      if (_backend.remote != null && !await _remoteHostSupportsClipExport()) {
         return;
+      }
       if (!mounted || _clipExportSourceKey() != sourceKey) return;
       final int? positionMs = controller.positionMs;
       if (positionMs == null) {

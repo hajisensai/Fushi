@@ -284,7 +284,7 @@ void main() {
 
     final String locate = source
         .split('RemoteDiscHostTitle? _remoteDiscHostTitle() {')[1]
-        .split('bool get _backend.subtitleAppliesInMemory')[0];
+        .split('Future<void> _uploadRemoteSubtitleToHost(')[0];
     expect(locate, contains('controller.isRemoteDiscSession'));
     expect(locate, contains('_discLearningBlocked'));
     // 多角度 title 按正在播的角度交给 host（角度成员路径）。
@@ -302,7 +302,8 @@ void main() {
       router.indexOf('discTitle != null'),
       lessThan(
         router.indexOf(
-          '_backend.remote != null && _remoteHostVideoTargetOf(session) == null',
+          '_backend.remote != null &&\n'
+          '        _remoteHostVideoTargetOf(session) == null',
         ),
       ),
     );
@@ -400,7 +401,8 @@ void main() {
     expect(
       router,
       contains(
-        '_backend.remote != null && _remoteHostVideoTargetOf(session) == null',
+        '_backend.remote != null &&\n'
+        '        _remoteHostVideoTargetOf(session) == null',
       ),
     );
     expect(
@@ -585,7 +587,7 @@ void main() {
     expect(target, contains('.resolveStream('));
     expect(
       target,
-      contains('repo.updateSubtitleSource(bookUid, subtitlePath)'),
+      contains('remember: (String subtitlePath) => repo.updateSubtitleSource('),
     );
     expect(target, contains('videoStreamSubtitleFrameSource('));
     expect(

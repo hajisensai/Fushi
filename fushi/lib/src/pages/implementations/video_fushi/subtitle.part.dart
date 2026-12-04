@@ -1493,7 +1493,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
       // 换集后已陈旧。
       return remoteSubtitleSeriesQuery(
         collectionName: _backend.remote?.info.collection?.collectionName,
-        collectionIsWork: _backend.remote?.client is RemoteVideoCollectionIsWork,
+        collectionIsWork:
+            _backend.remote?.client is RemoteVideoCollectionIsWork,
         title: _title ?? _backend.remote?.info.title,
         parseFallbackSeries: (String title) => parseVideoFilename(title).series,
       );
@@ -1556,7 +1557,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   Future<SubtitleSearchSeed> _buildJimakuSeed(String fallbackTitle) async {
     // BUG-3199：媒体服务器的条目自带原名与外部 ID，显示名是服务器的译名。远端视频
     // 没有本地 DB 作品行，身份向服务器要。
-    final Object? remoteClient = _backend.remote != null ? _backend.remote?.client : null;
+    final Object? remoteClient = _backend.remote?.client;
     final String? remoteId = _backend.remote?.info.id;
     if (remoteClient is RemoteVideoTitleIdentityFetch && remoteId != null) {
       try {
@@ -2081,8 +2082,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 集看到的默认字幕。
   Future<void> _uploadRemoteSubtitleToHost(String path) async {
     if (!appModel.videoSubtitleAutoUploadToHost) return;
-    final InterconnectHostVideoTarget? target =
-        _remoteHostVideoTarget();
+    final InterconnectHostVideoTarget? target = _remoteHostVideoTarget();
     if (target == null) return;
     final (
       InterconnectSyncBackend backend,
@@ -3536,7 +3536,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final bool web = _canRunWebSubtitlePipeline;
     final WebVideoSession? webSession = _backend.webSession;
     if (!_canRunSubtitlePipeline) return null;
-    if (!stream && !web && (videoPath == null || _backend.remote != null)) return null;
+    if (!stream && !web && (videoPath == null || _backend.remote != null)) {
+      return null;
+    }
     final PrefsRepoVideoSubtitleGeneratePrefs prefs =
         PrefsRepoVideoSubtitleGeneratePrefs(appModel.prefsRepo);
     final AppVideoSubtitleService service = appVideoSubtitleService(appModel);
@@ -3635,8 +3637,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       );
     }
     if (_backend.remote != null) {
-      final InterconnectHostVideoTarget? host =
-          _remoteHostVideoTarget();
+      final InterconnectHostVideoTarget? host = _remoteHostVideoTarget();
       if (host == null) return _streamSubtitleStudioPanel(controller, inApp);
       final (
         InterconnectSyncBackend _,
@@ -3817,7 +3818,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
         _activeBookUid == bookUid;
     // 远端片名直接拼进档名：「Re:Zero」这类带 `:` / `/` 的标题在 Windows 上写不出
     // 文件（或被当成子目录），先按全仓唯一的文件名安全化规则清洗。
-    final String rawBaseName = _backend.remote != null || _backend.rendersInWebPage
+    final String rawBaseName =
+        _backend.remote != null || _backend.rendersInWebPage
         ? (_title ?? _backend.remote?.info.title ?? '')
         : p.basenameWithoutExtension(videoPath ?? '');
     final String safeBaseName = safeWindowsFileName(rawBaseName).trim();
@@ -3907,7 +3909,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
         discTitle,
         onTranscribeInApp: inApp,
       );
-    } else if (_backend.remote != null && _remoteHostVideoTargetOf(session) == null) {
+    } else if (_backend.remote != null &&
+        _remoteHostVideoTargetOf(session) == null) {
       await _openStreamSubtitlePipeline(controller, onTranscribeInApp: inApp);
     } else if (_backend.remote != null) {
       await _openRemoteJapaneseSubtitlePipeline(
@@ -4039,8 +4042,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoPlayerController controller, {
     VideoSubtitleInAppTranscribe? onTranscribeInApp,
   }) async {
-    final InterconnectHostVideoTarget? host =
-        _remoteHostVideoTarget();
+    final InterconnectHostVideoTarget? host = _remoteHostVideoTarget();
     if (host == null) return;
     final (
       InterconnectSyncBackend _,
@@ -4218,8 +4220,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
     }
     // 换集（同一播放列表的另一集同 videoId）后不能把这一集的字幕挂到别的集上：
     // loadSeq 仍是当前一程（上面已查），再核这一程在 host 上的定位就是发起时那一集。
-    final InterconnectHostVideoTarget? current =
-        _remoteHostVideoTargetOf(loadSeq);
+    final InterconnectHostVideoTarget? current = _remoteHostVideoTargetOf(
+      loadSeq,
+    );
     if (current == null ||
         current.$2 != videoId ||
         current.$3 != episodeIndex) {
@@ -5833,8 +5836,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
         audioStreamCount: null,
       );
     }
-    final InterconnectHostVideoTarget? target =
-        _remoteHostVideoTargetOf(session);
+    final InterconnectHostVideoTarget? target = _remoteHostVideoTargetOf(
+      session,
+    );
     final int durationMs = controller.durationMs ?? 0;
     if (target == null || durationMs <= 0) return null;
     final (

@@ -337,7 +337,7 @@ void main() {
   test('TODO-446: 自动文本内封字幕抽取失败必须走 OSD 提示', () {
     final String applyLoad = region(
       'Future<void> _applyLoad({',
-      '/// 位置持久化（controller 每秒至多一次回调）。',
+      '/// 本地片源的位置持久化（controller 每秒至多一次回调 / flush / dispose）。',
     );
     expect(
       applyLoad.contains('onEmbeddedSubtitleAutoLoad:'),
@@ -352,7 +352,7 @@ void main() {
 
     final String handler = region(
       'void _handleEmbeddedSubtitleAutoLoad(',
-      '/// 位置持久化（controller 每秒至多一次回调）。',
+      '/// 本地片源的位置持久化（controller 每秒至多一次回调 / flush / dispose）。',
     );
     expect(
       handler.contains('DefaultEmbeddedSubtitleLoadStatus.loaded'),

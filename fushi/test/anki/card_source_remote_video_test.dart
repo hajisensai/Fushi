@@ -471,7 +471,7 @@ void main() {
       'lib/src/pages/implementations/video_fushi_page.dart',
     ).readAsStringSync();
     expect(
-      page,
+      page.replaceAll(RegExp(r'\s+'), ' '),
       contains('_backend.remote != null ? null : widget.sourceReview'),
     );
   });

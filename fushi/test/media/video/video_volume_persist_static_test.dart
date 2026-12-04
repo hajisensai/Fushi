@@ -146,7 +146,7 @@ void main() {
       // VideoBooks 行），故只需保证持久化音量在 _loadSingle 前读到。
       expect(
         localInit.indexOf('_playbackVolume = await _readPersistedVolume()'),
-        lessThan(localInit.indexOf('_loadSingle(row)')),
+        lessThan(localInit.indexOf('_loadSingle(row,')),
         reason: 'single-video / playlist-episode load must see volume first',
       );
 

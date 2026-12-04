@@ -37,7 +37,7 @@ void main() {
         reason: '番名取**当前**条目的合集名。用 widget.remoteInfo 会在换集后拿到陈旧值。',
       );
       expect(
-        body,
+        body.replaceAll(RegExp(r'\s+'), ' '),
         contains(
           'collectionIsWork: _backend.remote?.client is RemoteVideoCollectionIsWork',
         ),

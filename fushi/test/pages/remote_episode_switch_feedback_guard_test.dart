@@ -28,7 +28,7 @@ void main() {
     );
     final int pause = src.indexOf('await _controller?.pause();', remoteBranch);
     final int load = src.indexOf(
-      'await _openRemoteEpisode(index, startIntent: intent, exit: exit);',
+      'await _openRemoteEpisode(remote, index, startIntent: intent, exit: exit);',
       remoteBranch,
     );
     expect(remoteBranch, greaterThanOrEqualTo(0));
