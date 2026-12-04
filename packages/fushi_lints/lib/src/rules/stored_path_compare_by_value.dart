@@ -1,9 +1,9 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../ledger/stored_path_compare_by_value.dart';
 import '../ratchet.dart';
 
@@ -108,7 +108,7 @@ class StoredPathCompareByValue extends RatchetedRule {
       uri.pathSegments.first == 'drift';
 }
 
-class _Collector extends RecursiveAstVisitor<void> {
+class _Collector extends CodeVisitor {
   final List<RuleSite> sites = <RuleSite>[];
 
   @override

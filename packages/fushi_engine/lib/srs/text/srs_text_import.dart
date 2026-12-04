@@ -15,7 +15,6 @@
 /// 不支持 Anki 的「笔记类型列」（每行各自的笔记类型）：一次导入一个笔记类型，文件头的 `#notetype:` 只用来预选。
 library;
 
-import 'dart:isolate';
 import 'dart:math' show min;
 
 import 'package:fushi_srs/fushi_srs.dart';
@@ -23,6 +22,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_note_card_gate.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 文本导入能选的文件扩展名（文件选择器用）。
 const Set<String> kSrsTextImportExtensions = <String>{'csv', 'tsv', 'txt'};
@@ -174,7 +174,7 @@ Future<SrsTextFile> parseSrsTextFile(
   int? limit,
 }) async {
   final String? libraryPath = FushiFsrs.instance.libraryPath;
-  final Map<String, Object?> raw = await Isolate.run(() {
+  final Map<String, Object?> raw = await runIsolateWithRoots(() {
     final FfiFsrsEngine engine = FfiFsrsEngine.create(libraryPath: libraryPath);
     return engine.textImportParse(
       path,

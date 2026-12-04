@@ -6,7 +6,7 @@ import 'package:test/test.dart';
 /// 根因是几段十万级数据的解析、建索引与打分全跑在 UI isolate 上。修复后这些
 /// 不变式必须钉住，否则回归者会把同样的冻结再带回来：
 ///
-/// 1. AniDB 标题包只能在后台 isolate 里**流式**解析（`Isolate.run` + 逐块喂给原生
+/// 1. AniDB 标题包只能在后台 isolate 里**流式**解析（`runIsolateWithRoots` + 逐块喂给原生
 ///    构建器 `AniDbCatalogBuilderNative`），不得再对几十 MB 明文 `XmlDocument.parse`。
 /// 2. Fribb 身份映射（十几 MB JSON）同样必须在后台 isolate 解码。
 /// 3. 标题归一化 / 打分在 Rust 计算内核里：`TitleNormalizer` 只是 FFI 外壳（不得在
@@ -34,7 +34,7 @@ void main() {
 
     test('parses in a background isolate', () {
       expect(
-        src.contains('Isolate.run('),
+        src.contains('runIsolateWithRoots('),
         isTrue,
         reason: 'BUG-2577：标题包解压/解析/建索引必须离开 UI isolate',
       );
@@ -70,7 +70,7 @@ void main() {
 
   test('anime identity mapping decodes JSON in a background isolate', () {
     final String src = mapping.readAsStringSync();
-    expect(src.contains('Isolate.run('), isTrue);
+    expect(src.contains('runIsolateWithRoots('), isTrue);
     expect(
       src.contains('response.decodeJson('),
       isFalse,

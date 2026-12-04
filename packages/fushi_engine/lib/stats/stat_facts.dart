@@ -485,7 +485,7 @@ final class _StatLoad {
 Future<StatFacts> _loadStatFactsInBackground(
   FushiDatabaseLink connection,
   _StatLoad request,
-) => Isolate.run<StatFacts>(
+) => runIsolateWithRoots<StatFacts>(
   () => _loadStatFactsOnConnection(connection, request),
   debugName: kStatFactsIsolateDebugName,
 );

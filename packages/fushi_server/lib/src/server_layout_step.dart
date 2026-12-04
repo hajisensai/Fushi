@@ -34,11 +34,22 @@
 /// 与 app 数据根迁移同一个 [rebaseFastResumeDirectory] 把落在旧落点里的 `save_path` 改到新
 /// 落点（已改过的不在旧落点里，原样跳过，可重入）。
 ///
-/// 外接 qBittorrent 的服务端：qBittorrent 自己记着每个种子的绝对保存路径，本步骤够不着（也
-/// 不在服务启动前联网改它）。服务端解析到的后端是 qBittorrent、而旧下载落盘根里还有文件时，
-/// [prepare] 拒绝搬（[ServerLayoutExternalTorrentClientException]），由管理员先在 qBittorrent
-/// 里把这些种子「设置保存位置」到新落点（连文件一起移），再重启——不静默把正在做种的目录
-/// 从 qBittorrent 脚下搬走。
+/// 外接 qBittorrent 的种子：qBittorrent 自己记着每个种子的绝对保存路径，本步骤够不着（也
+/// 不在服务启动前联网改它）。判「旧下载落盘根里有没有归 qBittorrent 的种子」看的是 **v182
+/// 留下的记录**，不是本次启动解析出的后端（`torrent.engine: auto` 下 v182 缺内置库时用的是
+/// qBittorrent、新版带上内置库就解析成内置引擎，按本次解析会把 qBittorrent 的种子搬走）：
+///
+/// - 下载任务行 `backend_kind = qbittorrent`、已交给后端（有 infohash）：有文件行时，种子
+///   载荷（保存根 + 种子内原始相对路径）还有任何一个在旧根里就算；还没有文件行（下载中）时，
+///   保存根在旧根里（或没观察到，v182 的 qBittorrent 任务一律投到旧根）就算。
+/// - 远程引擎租约（v182 `<support>/torrent/peer_leases.json`）里没有对应内置引擎 resume
+///   （`<support>/torrent/resume/<infohash>.resume`）的种子：v182 当时是经 qBittorrent 加的，
+///   落盘位置服务端没记，旧根里还有文件就算。
+///
+/// 有这样的种子、而旧下载落盘根里还有文件时，[prepare] 拒绝搬
+/// （[ServerLayoutExternalTorrentClientException]），由管理员先在 qBittorrent 里把这些种子
+/// 「设置保存位置」到新落点（连文件一起移），再重启——不静默把正在做种的目录从
+/// qBittorrent 脚下搬走。
 ///
 /// 崩溃纪律（`host_steps.dart`）：[prepare] 只做冲突检查（目标里已有同名的不同东西就在改库
 /// 之前拒绝，宿主中止启动、管理员处理后重启）；[apply] 在账本事务里改值；[finish] 按磁盘
@@ -47,10 +58,13 @@
 /// 状态。数据目录里的东西搬到一半时任何服务都还没起（宿主步骤在服务之前跑）。
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
+import 'package:fushi_engine/media/torrent/anime_download_config.dart'
+    show QbConnectionConfig;
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart'
     show
@@ -58,7 +72,8 @@ import 'package:fushi_engine/sync/local_audio_library_store.dart'
         kLocalAudioCopyFileName,
         kLocalAudioDbsPathShape,
         relocateV182LocalAudioCopy;
-import 'package:fushi_server/src/config/server_config.dart';
+import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart'
+    show PeerTorrentLease, decodePeerTorrentLeases, kPeerTorrentLeaseFileName;
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 
@@ -80,8 +95,8 @@ final class ServerLayoutConflictException implements Exception {
       'restart fushi_server (layout step ${V183HostStepId.d2LayoutServer.id}).';
 }
 
-/// 旧下载落盘根里还有文件、而本机的下载后端是外接 qBittorrent：qBittorrent 记着这些种子的
-/// 绝对保存路径，搬了它就找不到文件。交给管理员在 qBittorrent 里移走后重启。
+/// 旧下载落盘根里还有文件、而 v182 的记录表明其中有归外接 qBittorrent 的种子：qBittorrent
+/// 记着这些种子的绝对保存路径，搬了它就找不到文件。交给管理员在 qBittorrent 里移走后重启。
 final class ServerLayoutExternalTorrentClientException implements Exception {
   /// 见字段。
   const ServerLayoutExternalTorrentClientException(this.source, this.target);
@@ -95,10 +110,11 @@ final class ServerLayoutExternalTorrentClientException implements Exception {
   @override
   String toString() =>
       'ServerLayoutExternalTorrentClientException: $source still holds '
-      'downloads, and this server uses an external qBittorrent that keeps '
-      'absolute save paths for them. In qBittorrent, use "Set location" to '
-      'move those torrents (with their files) from $source to $target, then '
-      'restart fushi_server (layout step '
+      'downloads, and the records of this server show torrents there that were '
+      'added to an external qBittorrent, which keeps absolute save paths for '
+      'them. In qBittorrent, use "Set location" to move those torrents (with '
+      'their files) from $source to $target (or move the files out if '
+      'qBittorrent no longer has them), then restart fushi_server (layout step '
       '${V183HostStepId.d2LayoutServer.id}).';
 }
 
@@ -115,16 +131,16 @@ final class _Move {
 
 /// `d2/layout_server` 的实现（见库文档）。
 final class ServerLayoutStep extends FileHostStep {
-  /// [paths] 是当前（新布局）的数据目录；[torrentEngine] 现解析本机的下载后端
-  /// （`resolveServerTorrentEngine`，只在旧下载落盘根里还有文件时才调）。
-  ServerLayoutStep(this.paths, {required String? Function() torrentEngine})
-    : _torrentEngine = torrentEngine,
+  /// [paths] 是当前（新布局）的数据目录；[db] 是刚升到 v183 的库（[prepare] 只读其中 v182
+  /// 留下的下载任务记录，判旧下载落盘根里的种子归哪个后端）。
+  ServerLayoutStep(this.paths, FushiDatabase db)
+    : _db = db,
       super(V183HostStepId.d2LayoutServer);
 
   /// 数据目录。
   final ServerPaths paths;
 
-  final String? Function() _torrentEngine;
+  final FushiDatabase _db;
 
   /// [area] 的新落点目录 / 文件（[ServerV182Area.interconnect] 搬进 support 根本身，
   /// [ServerV182Area.torrent] 搬进下载数据根）。
@@ -177,25 +193,76 @@ final class ServerLayoutStep extends FileHostStep {
 
   @override
   Future<void> prepare() async {
-    _checkExternalTorrentClient();
+    await _checkExternalTorrentClient();
     for (final _Move move in _allMoves()) {
       _checkConflicts(move);
     }
   }
 
-  /// 见 [ServerLayoutExternalTorrentClientException]。旧下载落盘根里只剩空目录（管理员已在
-  /// qBittorrent 里移走了文件）时放行。
-  void _checkExternalTorrentClient() {
+  /// 见 [ServerLayoutExternalTorrentClientException] 与库文档。旧下载落盘根里只剩空目录（管理员
+  /// 已在 qBittorrent 里移走了文件）时放行。
+  Future<void> _checkExternalTorrentClient() async {
     final Directory source = paths.area(ServerV182Area.downloads);
     if (!source.existsSync()) return;
     final bool holdsFiles = source
         .listSync(recursive: true, followLinks: false)
         .any((FileSystemEntity e) => e is! Directory);
     if (!holdsFiles) return;
-    if (_torrentEngine() != ServerConfig.torrentEngineQbittorrent) return;
+    if (!await _qbittorrentHoldsV182Downloads(source.path)) return;
     throw ServerLayoutExternalTorrentClientException(
       source.path,
       paths.downloads.path,
+    );
+  }
+
+  /// v182 的记录里有没有归外接 qBittorrent、载荷落在旧下载落盘根 [oldRoot]（已知其中还有文件）
+  /// 里的种子（判据见库文档）。逻辑路径按 **v182 布局**的根表与库里（还没被 [apply] 改写的）
+  /// 来源根解析成 v182 时的绝对路径。
+  Future<bool> _qbittorrentHoldsV182Downloads(String oldRoot) async {
+    final StoredPathMapper v182 = buildStoredPathMapper(
+      serverV182MigrationRoots(paths.dataDir),
+      await readDatabaseDefinedRoots(_db),
+    );
+    bool inOldRoot(String path) =>
+        p.equals(oldRoot, path) || p.isWithin(oldRoot, path);
+    for (final VideoDownloadJobRow job in await _db.getVideoDownloadJobs()) {
+      if (job.backendKind != QbConnectionConfig.backendQbittorrent) continue;
+      if (job.torrentHash == null) continue;
+      final StoredPath? observed = job.observedSavePath;
+      final String saveRoot =
+          (observed == null ? null : v182.tryResolve(observed)) ?? oldRoot;
+      final List<VideoDownloadJobFileRow> files = await _db
+          .getVideoDownloadJobFiles(job.jobId);
+      if (files.isEmpty) {
+        if (inOldRoot(saveRoot)) return true;
+        continue;
+      }
+      for (final VideoDownloadJobFileRow file in files) {
+        final String payload = p.joinAll(<String>[
+          saveRoot,
+          ...file.originalRelativePath.split(RegExp(r'[\\/]')),
+        ]);
+        if (inOldRoot(payload) &&
+            FileSystemEntity.typeSync(payload, followLinks: false) !=
+                FileSystemEntityType.notFound) {
+          return true;
+        }
+      }
+    }
+    final String v182Torrent = paths.area(ServerV182Area.torrent).path;
+    final File leases = File(p.join(v182Torrent, kPeerTorrentLeaseFileName));
+    if (!leases.existsSync()) return false;
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(leases.readAsStringSync());
+    } on FormatException {
+      // v182 读到坏租约文件时同样当作没有租约（挪开留证、从空集开始）。
+      return false;
+    }
+    final String resumeDir = p.join(v182Torrent, 'resume');
+    return decodePeerTorrentLeases(decoded).any(
+      (PeerTorrentLease lease) =>
+          !File(p.join(resumeDir, '${lease.hash}.resume')).existsSync(),
     );
   }
 
@@ -242,7 +309,8 @@ final class ServerLayoutStep extends FileHostStep {
 
   @override
   Future<Map<String, Object?>> apply(FushiDatabase db) async {
-    final int localAudio = await _rewriteLocalAudioEntries(db);
+    final ({int rewritten, int undecodable}) localAudio =
+        await _rewriteLocalAudioEntries(db);
     final List<Map<String, Object?>> sources = await _rewriteSourceRoots(db);
     return <String, Object?>{
       'moves': <Map<String, String>>[
@@ -253,7 +321,9 @@ final class ServerLayoutStep extends FileHostStep {
           'to': paths.localAudioLibraries.path,
         },
       ],
-      'localAudioEntriesRewritten': localAudio,
+      'localAudioEntriesRewritten': localAudio.rewritten,
+      // 解不开的登记行原样留着，只留计数（设计 §2.2）。
+      'localAudioEntriesUndecodable': localAudio.undecodable,
       'sourceRootsRewritten': sources,
     };
   }
@@ -261,8 +331,10 @@ final class ServerLayoutStep extends FileHostStep {
   /// `local_audio_dbs` 里 v182 的内部副本 → 新库目录下的逻辑路径（v182 → v183 唯一一份规则
   /// [relocateV182LocalAudioCopy]，与 app 的布局步骤同一份）：support 顶层的副本直接指库
   /// 目录；别处记的同名副本——v182 服务端不论记的绝对前缀是什么都按文件名在库目录里找它，
-  /// 所以 [hasCopy] 恒真。两张偏好表都改。返回改了几行。
-  Future<int> _rewriteLocalAudioEntries(FushiDatabase db) async {
+  /// 所以 [hasCopy] 恒真。两张偏好表都改。返回改了几行、几行解不开（[rewritePathPrefTables]）。
+  Future<({int rewritten, int undecodable})> _rewriteLocalAudioEntries(
+    FushiDatabase db,
+  ) async {
     final PathElementMapper elements = MappingStoredPathElements(
       (StoredPath stored) => relocateV182LocalAudioCopy(
         stored,
@@ -270,19 +342,14 @@ final class ServerLayoutStep extends FileHostStep {
         existsInPlace: (StoredPath _) => false,
       ),
     );
-    int rewritten = 0;
-    for (final PathPrefTable table in PathPrefTable.values) {
-      rewritten += (await rewritePathPrefRows(
-        db,
-        table,
-        const <String, PathValueShape>{
-          LocalAudioLibraryStore.entriesPrefKey: kLocalAudioDbsPathShape,
-        },
-        elementsFor: (PathValueShape _) => elements,
-        live: true,
-      )).rewritten;
-    }
-    return rewritten;
+    return rewritePathPrefTables(
+      db,
+      const <String, PathValueShape>{
+        LocalAudioLibraryStore.entriesPrefKey: kLocalAudioDbsPathShape,
+      },
+      elementsFor: (PathValueShape _) => elements,
+      live: true,
+    );
   }
 
   /// 落在被搬目录里的本地来源根改到新位置。返回改了哪些（id、旧、新）。

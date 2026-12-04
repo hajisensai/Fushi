@@ -9,8 +9,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:path/path.dart' as p;
 
-import '../../helpers/test_storage_roots.dart';
-
 /// 端到端：真原生扫描（Rust 认出 .m3u/.m3u8、解析、拼路径）→ 曲目落库 → 播放列表导入。
 /// 样本音频取 native/fushi_music/tests/fixtures/library（原生库是硬依赖，找不到判红）。
 String _fixtures() {
@@ -81,9 +79,6 @@ void main() {
     // 4) 一条都对不上：不建歌单。
     File(p.join(lists, 'empty.m3u8')).writeAsStringSync('/nowhere/x.mp3\n');
 
-    // 按生产装配：扫描的是登记过的音乐来源（E3：成员表按 `media_sources` 行记扫描代次），
-    // 库里定义的根绑定进根注册表。
-    await bindTestDatabaseRoots(db);
     sourceId = await db.insertMediaSource(
       MediaSourcesCompanion.insert(
         label: 'Music',

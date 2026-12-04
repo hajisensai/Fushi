@@ -31,7 +31,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:args/args.dart';
@@ -188,12 +187,14 @@ Future<Uint8List?> serverLeaderboardCoverThumb(LocalShelfEntry entry) async {
   final File file = File(path);
   if (!await file.exists()) return null;
   final Uint8List bytes = await file.readAsBytes();
-  return Isolate.run<Uint8List?>(() => encodeLeaderboardCoverThumb(bytes));
+  return runIsolateWithRoots<Uint8List?>(
+    () => encodeLeaderboardCoverThumb(bytes),
+  );
 }
 
 /// 缩略图的 dHash（封面投票按它归并相近的图），解码在后台 isolate。
 Future<String?> serverLeaderboardCoverHash(Uint8List thumb) =>
-    Isolate.run<String?>(() => coverDHash(thumb));
+    runIsolateWithRoots<String?>(() => coverDHash(thumb));
 
 /// 纯函数：任意图片字节 → 长边 ≤300 的 JPEG（quality 80）；解不开返回 null。
 Uint8List? encodeLeaderboardCoverThumb(Uint8List bytes) {

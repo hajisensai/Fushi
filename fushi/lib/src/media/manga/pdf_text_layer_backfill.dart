@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:ui' show Rect, Size;
 
 import 'package:flutter/foundation.dart';
@@ -13,6 +12,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/media/manga/manga_pdf_text_layer.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 读 [pdfPath] 每一页的文字层，按 [pageSizes]（对应页图的像素尺寸）换算成页图坐标。
 ///
@@ -72,12 +72,14 @@ abstract final class MangaPdfTextLayer {
   // 整份 manga.json 解析与几百页的切行分块都可能远超 1 ms：下放 isolate。必须是
   // 静态方法——闭包只捕获参数，不会把调用方作用域里的东西带过 isolate 边界。
   static Future<MokuroPayload> _parseOffUi(String source) =>
-      Isolate.run<MokuroPayload>(() => parseMangaJson(source));
+      runIsolateWithRoots<MokuroPayload>(() => parseMangaJson(source));
 
   static Future<MokuroPayload> _applyOffUi(
     MokuroPayload payload,
     List<List<PdfTextLayerGlyph>> pages,
-  ) => Isolate.run<MokuroPayload>(() => applyPdfTextLayer(payload, pages));
+  ) => runIsolateWithRoots<MokuroPayload>(
+    () => applyPdfTextLayer(payload, pages),
+  );
 
   static Future<List<List<PdfTextLayerGlyph>>> _loadGlyphsWithPdfium(
     String pdfPath,

@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 「我库里的例句」的词元来源（[FushiDicts.corpusTermsBorrowed]）在真原生库上的端到端：
 /// 主 isolate 借句柄（[FushiDicts.borrowForBackground]）、后台 isolate 带库路径重建绑定、
@@ -118,7 +118,7 @@ void main() {
       expect(FushiDicts.instance.termDictionaryPaths, hasLength(1));
       final Uint8List? bytes = await FushiDicts.instance
           .borrowForBackground<Uint8List>(
-            (int address, String? libraryPath) => Isolate.run(
+            (int address, String? libraryPath) => runIsolateWithRoots(
               () => FushiDicts.corpusTermsBorrowed(
                 address,
                 libraryPath,

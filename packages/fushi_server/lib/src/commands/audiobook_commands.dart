@@ -197,17 +197,31 @@ class AudiobookCommands extends CliModule {
         );
         return kExitFailure;
       }
-      final AudiobookAlignmentResult result = await alignAndPersistAudiobook(
-        db: rt.db,
-        audiobookRepo: AudiobookRepository(rt.db),
-        bookKey: bookKey,
-        title: row.title,
-        subtitlePath: subtitle,
-        audioPaths: inputs.audio,
-        onProgress: (double fraction, String message) => _io.err.writeln(
-          '${(fraction * 100).round()}% $message'.trimRight(),
-        ),
-      );
+      final AudiobookAlignmentResult result;
+      try {
+        result = await alignAndPersistAudiobook(
+          db: rt.db,
+          audiobookRepo: AudiobookRepository(rt.db),
+          bookKey: bookKey,
+          title: row.title,
+          subtitlePath: subtitle,
+          audioPaths: inputs.audio,
+          onProgress: (double fraction, String message) => _io.err.writeln(
+            '${(fraction * 100).round()}% $message'.trimRight(),
+          ),
+        );
+      } on AudiobookOnGeneratedBodyException catch (e) {
+        // 独立字幕书由字幕生成的正文（BUG-4197）不是能另配有声书的正文书：再挂一份就给
+        // 同一个书架条目造出第二个身份，字幕书在阅读器里被遮住。
+        _io.err.writeln(
+          tr(
+            '$bookKey 是纯字幕书 ${e.srtBook.uid} 由字幕生成的正文，不能另配有声书',
+            '$bookKey is the text generated from the subtitle-only book '
+                '${e.srtBook.uid}, so it cannot take its own audiobook',
+          ),
+        );
+        return kExitFailure;
+      }
       final AudiobookHealth health = result.health;
       if (json) {
         _io.json(<String, Object?>{

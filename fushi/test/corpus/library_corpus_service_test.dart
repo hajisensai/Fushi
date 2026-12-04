@@ -3,7 +3,6 @@
 // 词典形），这样调度 / 增量 / 清理能在没有词典原生库的环境里跑。原生 fushi_corpus / fushi_compute 是硬依赖：找不到库直接红。
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
@@ -45,7 +44,7 @@ class FakeNormalizer implements CorpusNormalizer {
   @override
   Future<T?> runInBackground<T>(T Function(CorpusTermsFn terms) job) {
     backgroundRuns++;
-    return Isolate.run(() => job(fakeTerms));
+    return runIsolateWithRoots(() => job(fakeTerms));
   }
 }
 

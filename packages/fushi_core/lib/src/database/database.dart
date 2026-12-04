@@ -1344,22 +1344,28 @@ class FushiDatabase extends _$FushiDatabase
          hostContext,
          _OpenedExecutorRef(),
          DatabaseBackgroundWork(),
+         bindsDefinedRootsOnOpen: false,
        );
 
   /// 测试按目录开库：[hostContext] 缺省为 [DatabaseHostContext.forTests]。生产代码用
   /// [FushiDatabase.new]（上下文必填）。
+  ///
+  /// 测试开库按生产宿主的装配**默认**绑定库里定义的根（见 [_bindsDefinedRootsOnOpen]）。
   @visibleForTesting
   FushiDatabase.forTestingDirectory(
     String dbDirectory, {
     DatabaseHostContext? hostContext,
     bool isMainProcess = true,
-  }) : this(
+  }) : this._opened(
          dbDirectory,
+         isMainProcess,
          // 只从本身标了 @visibleForTesting 的测试构造器里取默认测试上下文，链条仍只对
          // 测试开放。
          // ignore: invalid_use_of_visible_for_testing_member
-         hostContext: _testOpenContext(hostContext),
-         isMainProcess: isMainProcess,
+         _testOpenContext(hostContext),
+         _OpenedExecutorRef(),
+         DatabaseBackgroundWork(),
+         bindsDefinedRootsOnOpen: true,
        );
 
   // 每个库实例自带一份 [DatabaseBackgroundWork]，拦截器绑在它上面：库封口（[close]）后
@@ -1369,17 +1375,19 @@ class FushiDatabase extends _$FushiDatabase
     bool isMainProcess,
     this.hostContext,
     _OpenedExecutorRef ref,
-    this.backgroundWork,
-  ) : _isMainProcess = isMainProcess,
-      _openedRef = ref,
-      _dbFilePath = p.join(dbDirectory, fushiDatabaseFileName),
-      super(
-        _openDb(
-          dbDirectory,
-          isMainProcess: isMainProcess,
-          ref: ref,
-        ).interceptWith(DatabaseWorkInterceptor(backgroundWork)),
-      );
+    this.backgroundWork, {
+    required bool bindsDefinedRootsOnOpen,
+  }) : _isMainProcess = isMainProcess,
+       _bindsDefinedRootsOnOpen = bindsDefinedRootsOnOpen,
+       _openedRef = ref,
+       _dbFilePath = p.join(dbDirectory, fushiDatabaseFileName),
+       super(
+         _openDb(
+           dbDirectory,
+           isMainProcess: isMainProcess,
+           ref: ref,
+         ).interceptWith(DatabaseWorkInterceptor(backgroundWork)),
+       );
 
   /// Opens a specific `.db` FILE (not a directory). Backup MERGE import
   /// (TODO-888) uses this to migrate an extracted backup DB to the current
@@ -1397,25 +1405,31 @@ class FushiDatabase extends _$FushiDatabase
          hostContext,
          dbFilePath,
          DatabaseBackgroundWork(),
+         bindsDefinedRootsOnOpen: false,
        );
 
-  /// 测试按文件开库：[hostContext] 缺省为 [DatabaseHostContext.forTests]。
+  /// 测试按文件开库：[hostContext] 缺省为 [DatabaseHostContext.forTests]。默认绑定库里定义
+  /// 的根（同 [FushiDatabase.forTestingDirectory]）。
   @visibleForTesting
   FushiDatabase.forTestingFile(
     String dbFilePath, {
     DatabaseHostContext? hostContext,
     bool isMainProcess = true,
-  }) : this.atFile(
-         dbFilePath,
+  }) : this._intercepted(
+         _openDbFile(dbFilePath, isMainProcess: isMainProcess),
+         isMainProcess,
          // 只从本身标了 @visibleForTesting 的测试构造器里取默认测试上下文，链条仍只对
          // 测试开放。
          // ignore: invalid_use_of_visible_for_testing_member
-         hostContext: _testOpenContext(hostContext),
-         isMainProcess: isMainProcess,
+         _testOpenContext(hostContext),
+         dbFilePath,
+         DatabaseBackgroundWork(),
+         bindsDefinedRootsOnOpen: true,
        );
 
   /// 测试用任意执行器开库（内存库等）：[hostContext] 缺省为
-  /// [DatabaseHostContext.forTests]。没有库文件，不做升级前快照。
+  /// [DatabaseHostContext.forTests]。没有库文件，不做升级前快照。默认绑定库里定义的根
+  /// （同 [FushiDatabase.forTestingDirectory]）。
   @visibleForTesting
   FushiDatabase.forTesting(QueryExecutor e, {DatabaseHostContext? hostContext})
     : this._intercepted(
@@ -1426,6 +1440,7 @@ class FushiDatabase extends _$FushiDatabase
         _testOpenContext(hostContext),
         null,
         DatabaseBackgroundWork(),
+        bindsDefinedRootsOnOpen: true,
       );
 
   FushiDatabase._intercepted(
@@ -1433,10 +1448,12 @@ class FushiDatabase extends _$FushiDatabase
     bool isMainProcess,
     this.hostContext,
     this._dbFilePath,
-    this.backgroundWork,
-  ) : _isMainProcess = isMainProcess,
-      _openedRef = null,
-      super(executor.interceptWith(DatabaseWorkInterceptor(backgroundWork)));
+    this.backgroundWork, {
+    required bool bindsDefinedRootsOnOpen,
+  }) : _isMainProcess = isMainProcess,
+       _bindsDefinedRootsOnOpen = bindsDefinedRootsOnOpen,
+       _openedRef = null,
+       super(executor.interceptWith(DatabaseWorkInterceptor(backgroundWork)));
 
   /// 在**另一个 isolate** 里接上同一个库：[connection] 来自
   /// [backgroundConnection]（`DriftIsolate.connect()`）。语句与事务都经同一个 drift
@@ -1454,11 +1471,22 @@ class FushiDatabase extends _$FushiDatabase
     this.hostContext,
     this.backgroundWork,
   ) : _isMainProcess = false,
+      _bindsDefinedRootsOnOpen = false,
       _openedRef = null,
       _dbFilePath = null,
       super(connection.interceptWith(DatabaseWorkInterceptor(backgroundWork)));
 
   final bool _isMainProcess;
+
+  /// 开库后（`beforeOpen` 末尾）由本库自己把库里定义的根绑定进根注册表、关库时解除并清掉。
+  ///
+  /// 只有测试构造器（`forTesting*`）为 true：生产上这一步由开库宿主做（app
+  /// `AppModel`、服务端 `server_runtime.dart`、后台 isolate [FushiDatabaseLink.connect]），
+  /// 测试里没有宿主，库替它做，测试库与生产装配同一张根表——`insertMediaSource` 把已有
+  /// 路径收编成 `fushi-src://` 后，写口与查找口（[rootRegistry.toStored]）也认得这个来源。
+  /// 不再由用例逐个调绑定 helper（漏调就测到生产不会出现的形态）。生产构造器（[FushiDatabase.new]、
+  /// [FushiDatabase.atFile]）为 false：包内库 / 临时副本不绑定，绑定权在宿主。
+  final bool _bindsDefinedRootsOnOpen;
 
   /// 开库宿主给的上下文（见 [DatabaseHostContext]）。
   final DatabaseHostContext hostContext;
@@ -1503,7 +1531,9 @@ class FushiDatabase extends _$FushiDatabase
   /// 网络请求同时被中断），最后关连接。
   @override
   Future<void> close() async {
-    await _rootsBinding?.cancel();
+    // 测试库自己绑的根随库一起清掉（[_bindsDefinedRootsOnOpen]），不漏到后面的用例；生产
+    // 上解除绑定后保留最后读到的根。
+    await _rootsBinding?.cancel(forgetRoots: _bindsDefinedRootsOnOpen);
     _prefsCore?.dispose();
     backgroundWork.seal();
     await quiesceBackgroundWork();
@@ -4161,6 +4191,12 @@ class FushiDatabase extends _$FushiDatabase
                 finishedAt: Value<int?>(interruptedAt),
               ),
             );
+      }
+
+      // 测试库替宿主绑定库里定义的根（见 [_bindsDefinedRootsOnOpen]）。放在最后：此时表已
+      // 迁到当前版本，来源表与下载根偏好可读。
+      if (_bindsDefinedRootsOnOpen && _rootsBinding == null) {
+        _rootsBinding = await bindDatabaseDefinedRoots(this);
       }
     },
   );

@@ -1,5 +1,3 @@
-import 'dart:isolate';
-
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -35,7 +33,8 @@ import 'package:fushi_core/fushi_core.dart'
         VideoMetadataExtraRow,
         VideoMetadataWorkRow,
         VideoWatchStatisticRow,
-        kActivityMediaVideo;
+        kActivityMediaVideo,
+        runIsolateWithRoots;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 
@@ -389,7 +388,7 @@ Future<VideoLibraryMembership> loadVideoLibraryMembership(
 Future<VideoLibraryMembership> _loadVideoLibraryMembershipInBackground(
   FushiDatabaseLink connection,
   List<VideoBookRow> books,
-) => Isolate.run<VideoLibraryMembership>(() async {
+) => runIsolateWithRoots<VideoLibraryMembership>(() async {
   final FushiDatabase db = await connection.connect();
   try {
     return await _loadVideoLibraryMembershipHere(db, books);

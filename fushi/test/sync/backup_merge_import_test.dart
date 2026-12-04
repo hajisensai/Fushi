@@ -1138,8 +1138,9 @@ void main() {
         FushiDatabase db,
         String chapterKey,
         int page,
-        int at,
-      ) async => db
+        int at, {
+        int? viewedAt,
+      }) async => db
           .into(db.mangaChapterStates)
           .insertOnConflictUpdate(
             MangaChapterStatesCompanion.insert(
@@ -1147,6 +1148,7 @@ void main() {
               chapterKey: chapterKey,
               lastPage: Value<int>(page),
               updatedAt: at,
+              viewedAt: Value<int?>(viewedAt),
             ),
           );
 
@@ -1154,15 +1156,16 @@ void main() {
       addTearDown(() => cleanupTempDir(curDir));
       final cur = FushiDatabase.forTestingDirectory(curDir.path);
       await cur.insertEpubBook(manga('mvol'));
-      await put(cur, kLocalVolumeChapterKey, 2, 100);
+      await put(cur, kLocalVolumeChapterKey, 2, 100, viewedAt: 150);
       await cur.close();
 
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
       final src = FushiDatabase.forTestingDirectory(srcDir.path);
       await src.insertEpubBook(manga('mvol'));
-      await put(src, kLocalVolumeChapterKey, 9, 200);
-      await put(src, 'extra', 4, 50);
+      // 备份那一份更新（状态维护刷新了戳），但阅读时刻比本机旧。
+      await put(src, kLocalVolumeChapterKey, 9, 200, viewedAt: 120);
+      await put(src, 'extra', 4, 50, viewedAt: 40);
       final zipDir = await _tempDir('mg_zip_');
       addTearDown(() => cleanupTempDir(zipDir));
       final zip = p.join(zipDir.path, 'm.zip');
@@ -1183,6 +1186,21 @@ void main() {
           chapterKey: 'extra',
         ))?.lastPage,
         4,
+      );
+      // 阅读时刻取两边较大的：本机看过的不被备份里较旧的那份抹掉；新落的章照搬。
+      expect(
+        (await after.getMangaChapterState(
+          bookUid: uid,
+          chapterKey: kLocalVolumeChapterKey,
+        ))?.viewedAt,
+        150,
+      );
+      expect(
+        (await after.getMangaChapterState(
+          bookUid: uid,
+          chapterKey: 'extra',
+        ))?.viewedAt,
+        40,
       );
       expect(await after.getReaderPosition(uid), isNull);
 

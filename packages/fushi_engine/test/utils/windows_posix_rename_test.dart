@@ -6,11 +6,11 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_engine/platform/windows_posix_rename.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 void main() {
   late Directory temporary;
@@ -57,7 +57,7 @@ void main() {
     final String targetPath = p.join(temporary.path, 'page.json');
     final String stopPath = p.join(temporary.path, 'stop');
     File(targetPath).writeAsStringSync('x' * 50000);
-    final Future<int> prober = Isolate.run<int>(() {
+    final Future<int> prober = runIsolateWithRoots<int>(() {
       int probes = 0;
       while (!File(stopPath).existsSync()) {
         File(targetPath).existsSync();

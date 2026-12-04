@@ -15,8 +15,10 @@
 ///    试更短的锚点。
 ///    同一处的别名写法（Android `/data/data/<pkg>` = `/data/user/0/<pkg>`）先按根表的
 ///    [StorageRootTable.pathAliases] 归一——它是宿主事实，迁移与运行期都认。
-/// 4. 没匹配上时按 [LegacyRootHints] 认旧容器：iOS 应用容器不论 UUID（升级本身就会换
-///    UUID）、显式登记的旧根。
+/// 4. 第 3 步没匹配上时才按 [LegacyRootHints] 认旧根：先找显式登记的旧根
+///    （[LegacyRootHints.aliases]，最长前缀；与某个当前宿主根同一处的别名不算），再按 iOS
+///    应用容器模式不论 UUID（升级本身就会换 UUID）。旧根不与当前根同轮排序：当前根与来源
+///    永远先认。
 /// 5. 仍不匹配 → [ExternalPath]（`fushi-ext:<原值>`，无损）。
 ///
 /// 纯 Dart、不碰文件系统（只做字符串换算），app 与无头服务端共用。
@@ -111,6 +113,8 @@ final class StoredPathMapper {
   }) : _roots = roots,
        _sources = Map<int, String>.unmodifiable(sources),
        _legacyHints = legacyHints {
+    // 第 3 步的锚点：只有**当前**的宿主根与来源根。旧根别名是第 4 步，单独一轮（见
+    // [_legacyAnchors]），不与它们一起排序——比来源根更长的旧根别名不能抢在来源根前面。
     final List<_Anchor> anchors = <_Anchor>[
       for (final MapEntry<StorageRootId, String> e in roots.roots.entries)
         _Anchor.root(e.key, _canon(e.value), roots.scopeOf(e.key)),
@@ -120,31 +124,51 @@ final class StoredPathMapper {
         if (e.key > 0)
           if (_tryCanon(e.value) case final _Canon canon)
             _Anchor.source(e.key, canon),
+    ];
+    _anchors = List<_Anchor>.unmodifiable(anchors..sort(_byLongestPrefix));
+    // 第 4 步的显式旧根。与某个当前宿主根同一处的别名不算旧根：那个位置现在就由那个根
+    // 定义（含它的作用域），第 3 步没认的值（作用域外）再按别名认，会把留在原处的文件
+    // 判进别的根（Android 台账里的旧 documents 根恰好是现在的落选书库根）。
+    final Set<String> hostRootKeys = <String>{
+      for (final _Anchor anchor in anchors)
+        if (anchor.root != null) anchor.canonical.key,
+    };
+    final List<_Anchor> legacy = <_Anchor>[
       for (final LegacyRootAlias alias in legacyHints.aliases)
         if (_tryCanon(alias.path) case final _Canon canon)
-          _Anchor.root(alias.root, canon, roots.scopeOf(alias.root)),
+          if (!hostRootKeys.contains(canon.key))
+            _Anchor.root(alias.root, canon, roots.scopeOf(alias.root)),
     ];
-    // 最长前缀优先；等长时受管根先于来源根、来源按 id（确定性）。
-    anchors.sort((_Anchor a, _Anchor b) {
-      final int byLength = b.canonical.key.length.compareTo(
-        a.canonical.key.length,
-      );
-      if (byLength != 0) return byLength;
-      final int byKind = (a.root == null ? 1 : 0).compareTo(
-        b.root == null ? 1 : 0,
-      );
-      if (byKind != 0) return byKind;
-      // 同一文件夹可以登记成多条来源（video / book 各一条）：取 id 小的那条。
-      return (a.sourceId ?? 0).compareTo(b.sourceId ?? 0);
-    });
-    _anchors = List<_Anchor>.unmodifiable(anchors);
+    _legacyAnchors = List<_Anchor>.unmodifiable(legacy..sort(_byLongestPrefix));
     _currentIosContainer = _findCurrentIosContainer(roots);
+  }
+
+  /// 最长前缀优先；等长时受管根先于来源根，受管根按 [StorageRootId] 声明序、来源按 id——
+  /// 全序，不依赖 `List.sort` 是否稳定（Dart 不保证）。
+  static int _byLongestPrefix(_Anchor a, _Anchor b) {
+    final int byLength = b.canonical.key.length.compareTo(
+      a.canonical.key.length,
+    );
+    if (byLength != 0) return byLength;
+    final int byKind = (a.root == null ? 1 : 0).compareTo(
+      b.root == null ? 1 : 0,
+    );
+    if (byKind != 0) return byKind;
+    final int byRoot = (a.root?.index ?? 0).compareTo(b.root?.index ?? 0);
+    if (byRoot != 0) return byRoot;
+    // 同一文件夹可以登记成多条来源（video / book 各一条）：取 id 小的那条。
+    return (a.sourceId ?? 0).compareTo(b.sourceId ?? 0);
   }
 
   final StorageRootTable _roots;
   final Map<int, String> _sources;
   final LegacyRootHints _legacyHints;
+
+  /// 第 3 步：当前宿主根与来源根（[_byLongestPrefix] 序）。
   late final List<_Anchor> _anchors;
+
+  /// 第 4 步：显式登记的旧根（[LegacyRootHints.aliases]，[_byLongestPrefix] 序）。
+  late final List<_Anchor> _legacyAnchors;
   late final String? _currentIosContainer;
 
   /// 受管根表。
@@ -163,8 +187,12 @@ final class StoredPathMapper {
     if (StoredPath.looksLikeUri(value)) return UriPath(value);
     final _Canon? canon = _tryCanon(value);
     if (canon == null) return ExternalPath(value);
-    final StoredPath? direct = _matchAnchors(canon);
+    // 第 3 步：当前根表与来源，最长前缀。
+    final StoredPath? direct = _matchAnchors(_anchors, canon);
     if (direct != null) return direct;
+    // 第 4 步（第 3 步没认上才走）：显式登记的旧根，再按 iOS 容器模式认旧容器。
+    final StoredPath? aliased = _matchAnchors(_legacyAnchors, canon);
+    if (aliased != null) return aliased;
     final StoredPath? legacy = _matchIosContainer(canon);
     if (legacy != null) return legacy;
     return ExternalPath(value);
@@ -212,8 +240,8 @@ final class StoredPathMapper {
     return ctx.joinAll(<String>[base, ...rel.split('/')]);
   }
 
-  StoredPath? _matchAnchors(_Canon canon) {
-    for (final _Anchor anchor in _anchors) {
+  StoredPath? _matchAnchors(List<_Anchor> anchors, _Canon canon) {
+    for (final _Anchor anchor in anchors) {
       if (anchor.canonical.windows != canon.windows) continue;
       final String rootKey = anchor.canonical.key;
       final String prefix = rootKey.endsWith('/') ? rootKey : '$rootKey/';
@@ -252,7 +280,7 @@ final class StoredPathMapper {
         '/var/mobile/Containers/Data/Application/$current$tail',
         windows: false,
       );
-      return _matchAnchors(moved);
+      return _matchAnchors(_anchors, moved);
     }
     // 宿主不在 iOS 容器里（例如在别的平台上展开 iOS 设备的备份）：按容器子目录兜底。
     final String inContainer = tail.isEmpty ? '' : tail.substring(1);

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -45,13 +44,13 @@ void _unzipInto(Uint8List bytes, String dir) {
 /// 顶层函数：交给 `Isolate.run` 的闭包只捕获参数，不把测试组里的数据库 /
 /// HTTP 服务器带过 isolate 边界。
 Future<void> _unzipInBackground(Uint8List bytes, String dir) =>
-    Isolate.run(() => _unzipInto(bytes, dir));
+    runIsolateWithRoots(() => _unzipInto(bytes, dir));
 
 Future<RebuiltEpubTree> _rebuildInBackground(
   String epubFilePath,
   String extractDir,
   int chapterCount,
-) => Isolate.run(() {
+) => runIsolateWithRoots(() {
   Directory(extractDir).deleteSync(recursive: true);
   _unzipInto(File(epubFilePath).readAsBytesSync(), extractDir);
   return (

@@ -45,7 +45,6 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -110,7 +109,7 @@ typedef ServerSrsSnapshot = Future<void> Function(String path);
 
 /// 没有在跑的复习库连接时（离线 `backup create`）：临时打开库目录 [supportDir] 的新代库快照完就关。
 Future<void> _snapshotSrsOffline(String supportDir, String path) =>
-    Isolate.run<void>(() async {
+    runIsolateWithRoots<void>(() async {
       final SrsCore core = SrsCore.open(supportDir);
       try {
         core.snapshotInto(path, stripDeviceLocal: false);
@@ -330,7 +329,7 @@ Future<void> _writeZip({
   required String outputPath,
   required String manifestJson,
   required Map<String, String> entries,
-}) => Isolate.run(() {
+}) => runIsolateWithRoots(() {
   final ZipFileEncoder encoder = ZipFileEncoder()..create(outputPath);
   try {
     encoder.addArchiveFile(
@@ -684,7 +683,7 @@ class _ExtractedBackup {
 Future<_ExtractedBackup> _extractInIsolate(
   String backupPath,
   String stagingPath,
-) => Isolate.run(() => _extractBackup(backupPath, stagingPath));
+) => runIsolateWithRoots(() => _extractBackup(backupPath, stagingPath));
 
 /// 把包里 `data/` 下的条目解到 [stagingPath]。越界条目（zip-slip）直接判坏包。
 ///

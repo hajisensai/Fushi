@@ -1180,6 +1180,7 @@
   "audiobook_studio_failure_book_missing": "File buku tidak dapat dibuka",
   "audiobook_studio_failure_cache_busy": "Beberapa kalimat sedang diputar dan tidak dapat dibuat ulang",
   "audiobook_studio_failure_encode_failed": "Pengodean audio gagal",
+  "audiobook_studio_failure_generated_body": "This book's text was generated from a subtitle-only book, so it can't get its own audiobook",
   "audiobook_studio_failure_internal": "Galat tak terduga",
   "audiobook_studio_failure_rate_limited_paused": "Dijeda: layanan online sedang membatasi laju. Coba lagi nanti untuk melanjutkan dari titik berhentinya.",
   "audiobook_studio_failure_verify_failed": "Pengenalan suara gagal",

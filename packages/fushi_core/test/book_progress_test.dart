@@ -252,9 +252,10 @@ void main() {
       expect(await db.getReaderPosition('srt-1'), isNotNull);
     });
 
-    test('最近阅读时刻：位置行与章状态（updatedAt / readAt）取大', () async {
+    test('最近阅读时刻：位置行，与漫画章的阅读时刻 viewedAt / readAt 取大', () async {
       await db.putBookPosition(pos('u-epub', 1, 50));
       await db.putBookPosition(pos('u-vol', 1, 70));
+      // 作品页「标记已读」：只算读完时刻，不是一次阅读。
       await db.saveMangaChapterStates(
         bookUid: 'u-ch',
         writes: <MangaChapterStateWrite>[
@@ -267,10 +268,95 @@ void main() {
           ),
         ],
       );
-      final Map<String, int> at = await db.getBookLastReadAt();
+      // 从没看过、也没标记读完的章（只被对账写过状态）不算读过。
+      await db.saveMangaChapterState(
+        bookUid: 'u-kv',
+        chapterKey: 'c1',
+        lastPage: 3,
+      );
+      Map<String, int> at = await db.getBookLastReadAt();
       expect(at['u-epub'], 50);
       expect(at['u-vol'], 70);
-      expect(at['u-ch'], greaterThan(1));
+      expect(at['u-ch'], 1);
+      expect(at.containsKey('u-kv'), isFalse);
+
+      // 阅读器看了一章：阅读时刻跟上。
+      await db.saveMangaChapterState(
+        bookUid: 'u-ch',
+        chapterKey: 'c2',
+        lastPage: 4,
+        viewed: true,
+      );
+      at = await db.getBookLastReadAt();
+      final int viewedAt = at['u-ch']!;
+      expect(viewedAt, greaterThan(1));
+
+      // 标为未读、Kavita 对账这类状态维护刷新 updatedAt，但不刷新最近阅读
+      // （review-b3-l1-manga-recency）。
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await db.saveMangaChapterStates(
+        bookUid: 'u-ch',
+        writes: <MangaChapterStateWrite>[
+          (
+            chapterKey: 'c2',
+            lastPage: 0,
+            pageCount: null,
+            readAt: null,
+            clearRead: true,
+          ),
+        ],
+      );
+      await db.saveMangaChapterState(
+        bookUid: 'u-ch',
+        chapterKey: 'c2',
+        lastPage: 6,
+      );
+      final MangaChapterStateRow? c2 = await db.getMangaChapterState(
+        bookUid: 'u-ch',
+        chapterKey: 'c2',
+      );
+      expect(c2!.updatedAt, greaterThan(viewedAt));
+      expect(c2.viewedAt, viewedAt);
+      expect((await db.getBookLastReadAt())['u-ch'], viewedAt);
+    });
+
+    test('对端章状态落地：阅读时刻与本机取大，对端不带时不抹掉本机的', () async {
+      await db.saveMangaChapterState(
+        bookUid: 'u-ch',
+        chapterKey: 'c1',
+        lastPage: 1,
+        viewed: true,
+      );
+      final MangaChapterStateRow local = (await db.getMangaChapterState(
+        bookUid: 'u-ch',
+        chapterKey: 'c1',
+      ))!;
+      final int localViewed = local.viewedAt!;
+      int landed = 0;
+      Future<MangaChapterStateRow> land(int? viewedAt) async {
+        landed++;
+        await db.upsertMangaChapterStatesWhere(
+          bookUid: 'u-ch',
+          rows: <MangaChapterStateRow>[
+            // 每次都是更新的一份（LWW 胜出），只看阅读时刻怎么落。
+            local.copyWith(
+              lastPage: local.lastPage + landed,
+              updatedAt: local.updatedAt + landed,
+              viewedAt: Value<int?>(viewedAt),
+            ),
+          ],
+          replaces: (MangaChapterStateRow? cur, MangaChapterStateRow row) =>
+              cur == null || row.updatedAt > cur.updatedAt,
+        );
+        return (await db.getMangaChapterState(
+          bookUid: 'u-ch',
+          chapterKey: 'c1',
+        ))!;
+      }
+
+      expect((await land(null)).viewedAt, localViewed);
+      expect((await land(localViewed - 10)).viewedAt, localViewed);
+      expect((await land(localViewed + 10)).viewedAt, localViewed + 10);
     });
 
     test('换格式：书级进度跟着换存放处（PDF ↔ 漫画页码一一对应）', () async {

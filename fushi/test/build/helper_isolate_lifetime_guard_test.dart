@@ -2,16 +2,19 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/scratch_root_reach.dart';
 import '../helpers/source_guard.dart';
 
-/// lib 里的辅助 isolate 默认用 `spawnOwnedIsolate` 起（随所有者退出），裸 `Isolate.spawn` 只留给按任务起的。
+/// lib 里的辅助 isolate 默认用 `spawnOwnedIsolate` 起（随所有者退出），`spawnJobScopedIsolate`（不绑所有者）只留给
+/// 按任务起的。裸 `Isolate.spawn` 一处都不许有（两个入口都把根登记带进子 isolate，lint
+/// `fushi_isolate_with_roots`，BUG-5814），这里只管「绑不绑所有者」。
 ///
 /// `Isolate.spawn` 出来的 isolate 不随起它的 isolate 退出。常驻池（按 isolate 一份的静态单例）与归对象所有、
 /// 靠 close 收尾的 isolate，在所有者寿命短于进程、又没调 close 时都会漏：`dart test` 每个测试文件一个
 /// isolate、跑完 kill，SRS 内核 worker 每个文件留下一整个 isolate 组，fushi_engine 全包从约 1 GB 涨到
 /// 12 GB 封顶崩溃（2026-11-30，packages/fushi_core/lib/src/utils/owned_isolate.dart）。
 ///
-/// 规则：lib 里出现裸 `Isolate.spawn` 的文件必须登记在 [_jobScoped]：按任务起，任务结束 isolate 自己退出
+/// 规则：lib 里调 `spawnJobScopedIsolate` 的文件必须登记在 [_jobScoped]：按任务起，任务结束 isolate 自己退出
 /// （或调用方在 finally 里 kill），不常驻、不归任何对象。其余一律 `spawnOwnedIsolate`，close 照旧负责正常
 /// 收尾，所有者退出是兜底。
 const Set<String> _jobScoped = <String>{
@@ -24,20 +27,22 @@ const Set<String> _jobScoped = <String>{
   'fushi/lib/src/sync/backup_service/restore.part.dart',
 };
 
-/// `spawnOwnedIsolate` 自己的实现（它内部调 `Isolate.spawn`）。
+/// 两个入口的定义处（它定义而不是调用 `spawnJobScopedIsolate`）。
 const String _helper = 'packages/fushi_core/lib/src/utils/owned_isolate.dart';
 
-/// [text] 的代码（注释不算）里是否调了裸 `Isolate.spawn`（不含 `spawnUri`）。
-bool _spawns(String text) =>
-    RegExp(r'Isolate\.spawn\b').hasMatch(maskComments(text));
+/// [text] 的代码（注释不算）里是否用了 `spawnJobScopedIsolate`（带嵌套泛型的调用 `identifierCall` 认不出，按标识符判）。
+bool _spawns(String text) => containsIdentifier(text, 'spawnJobScopedIsolate');
 
 void main() {
-  test('lib 里裸 Isolate.spawn 只出现在登记的按任务起的文件里', () {
+  test('lib 里 spawnJobScopedIsolate 只出现在登记的按任务起的文件里', () {
     final List<Directory> roots = <Directory>[
       Directory('lib'),
-      for (final FileSystemEntity e in Directory('../packages').listSync())
-        if (e is Directory && Directory('${e.path}/lib').existsSync())
-          Directory('${e.path}/lib'),
+      // 只有依赖闭包里有 fushi_core 的包调得到 spawnJobScopedIsolate；名单与
+      // fushi_isolate_with_roots 的作用域同源（scratch_root_reach.dart）。其余包（如
+      // fushi_lints 规则自己的提示文案）提到这个名字不是调用。
+      for (final String package in scratchRootReachPackages())
+        if (Directory('../packages/$package/lib').existsSync())
+          Directory('../packages/$package/lib'),
     ];
     final Set<String> seen = <String>{};
     int owned = 0;
@@ -46,28 +51,28 @@ void main() {
         if (f is! File || !f.path.endsWith('.dart')) continue;
         final String text = f.readAsStringSync();
         if (containsIdentifierCall(text, 'spawnOwnedIsolate')) owned++;
-        if (!_spawns(text)) continue;
         String rel = f.path.replaceAll(r'\', '/');
         rel = rel.startsWith('../') ? rel.substring(3) : 'fushi/$rel';
+        if (rel == _helper || !_spawns(text)) continue;
         seen.add(rel);
       }
     }
     expect(
-      seen.difference(<String>{..._jobScoped, _helper}).toList()..sort(),
+      seen.difference(_jobScoped).toList()..sort(),
       isEmpty,
       reason:
-          '这些文件用裸 Isolate.spawn 起了辅助 isolate。常驻的、归对象 close 的改用 spawnOwnedIsolate'
+          '这些文件用 spawnJobScopedIsolate 起了不绑所有者的辅助 isolate。常驻的、归对象 close 的改用 spawnOwnedIsolate'
           '（随所有者退出）；确实按任务起、任务结束自己退出的登记进 _jobScoped。',
     );
     expect(
       _jobScoped.difference(seen).toList()..sort(),
       isEmpty,
-      reason: '登记的文件已不再调裸 Isolate.spawn（或改了路径）：删掉或改正登记',
+      reason: '登记的文件已不再调 spawnJobScopedIsolate（或改了路径）：删掉或改正登记',
     );
     expect(
-      seen,
-      contains(_helper),
-      reason: 'spawnOwnedIsolate 的实现挪走了：改正 _helper',
+      File('../$_helper').existsSync(),
+      isTrue,
+      reason: '两个入口的实现挪走了：改正 _helper',
     );
     // 扫描规模哨兵：常驻池与归对象关闭的 isolate 现有 11 个文件走 spawnOwnedIsolate，扫不到就是扫描面塌了。
     expect(owned, greaterThanOrEqualTo(11));

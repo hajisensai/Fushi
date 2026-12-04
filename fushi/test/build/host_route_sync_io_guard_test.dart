@@ -78,7 +78,7 @@ void main() {
       isEmpty,
       reason:
           'host 路由在 app 里跑在 UI isolate 上，同步文件 IO 会冻结界面。改用异步 '
-          'API，或把整批探测放进 host_background_io.dart 的 Isolate.run 入口。',
+          'API，或把整批探测放进 host_background_io.dart 的 runIsolateWithRoots 入口。',
     );
   });
 

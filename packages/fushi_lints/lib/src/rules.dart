@@ -1,6 +1,7 @@
 import 'ratchet.dart';
 import 'rules/episode_session_threading.dart';
 import 'rules/host_assembly_shape.dart';
+import 'rules/isolate_with_roots.dart';
 import 'rules/no_legacy_design_import.dart';
 import 'rules/no_raw_design_controls.dart';
 import 'rules/platform_dirs_via_app_paths.dart';
@@ -30,4 +31,5 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   StoredPathExpectMismatch(),
   StoredPathUntypedLeak(),
   TreeBytesViaStorageWalk(),
+  IsolateWithRootsRule(),
 ];

@@ -64,9 +64,24 @@ Future<void> runS01Ddl(V183SegmentContext ctx) async {
   await m.addColumn(db.srtBooks, db.srtBooks.audiobookId);
   await m.addColumn(db.srtBooks, db.srtBooks.audioMissingDismissedPathsJson);
   await m.addColumn(db.srtBooks, db.srtBooks.detachedAudioPathsJson);
+  // `manga_chapter_states` 是旧阶梯 v89 用**当前** drift 定义 `createTable` 建的：从 v89 以前
+  // 一路升上来的库建表时就带上了这一列，只有 v89～v182 建的表缺它（其余加列的表都早于
+  // 旧阶梯里任何 `createTable`，没有这种分叉）。
+  if (!await _hasColumn(db, 'manga_chapter_states', 'viewed_at')) {
+    await m.addColumn(db.mangaChapterStates, db.mangaChapterStates.viewedAt);
+  }
   for (final Index index in batch3NewIndexes(db)) {
     await m.createIndex(index);
   }
   await createManagedFileTriggers(db, m);
   await createAudiobookIdentityTriggers(m);
 }
+
+Future<bool> _hasColumn(FushiDatabase db, String table, String column) async =>
+    (await db
+            .customSelect(
+              "SELECT 1 FROM pragma_table_info('$table') WHERE name = ?1",
+              variables: <Variable<Object>>[Variable<String>(column)],
+            )
+            .get())
+        .isNotEmpty;

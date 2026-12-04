@@ -499,6 +499,9 @@ Future<List<AudioCue>> parseCuesForFormat(
 /// [isCancelled]：在读章节 / 解析字幕 / 跑 matcher 这几步之间检查，为真时抛
 /// [AudiobookAlignmentCancelled]；matcher 本身在 isolate 里跑、不可中断，所以取消
 /// 在当前步骤结束后生效。开始持久化（0.8）之后不再检查——那之后是提交阶段。
+///
+/// [bookKey] 是独立字幕书由 cue 生成的正文时动手前就抛
+/// [AudiobookOnGeneratedBodyException]（[AudiobookRepository.requireBodyBook]）。
 Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   required FushiDatabase db,
   required AudiobookRepository audiobookRepo,
@@ -520,6 +523,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
   void step(AudiobookAlignmentStep s, {String? detail}) =>
       onStep?.call(s, detail: detail);
 
+  await audiobookRepo.requireBodyBook(bookKey);
   throwIfAlignmentCancelled(isCancelled);
   step(AudiobookAlignmentStep.readingText);
   report(0.35, messages.readingIdb);
@@ -744,7 +748,8 @@ Future<void> deletePersistedSubtitleCopy({
 /// [alignAndPersistAudiobook]（字幕就是持久目录里那份，不会被再复制一次）。
 ///
 /// 不碰字幕文件与 `importedAt`：不该让这本书在对端书架上「变成刚导入的」。播放进度按
-/// [AudiobookRepository.replaceAudio] 的判据保留或归零。返回落地后的音频路径。
+/// [AudiobookRepository.replaceAudio] 的判据保留或归零。返回落地后的音频路径。[bookKey] 是
+/// 独立字幕书的生成正文时复制音频之前就抛 [AudiobookOnGeneratedBodyException]。
 Future<List<String>> replaceAudiobookAudio({
   required FushiDatabase db,
   required String bookKey,
@@ -753,6 +758,7 @@ Future<List<String>> replaceAudiobookAudio({
   void Function(int copiedBytes, int totalBytes)? onProgress,
 }) async {
   final AudiobookRepository audiobookRepo = AudiobookRepository(db);
+  await audiobookRepo.requireBodyBook(bookKey);
   final Audiobook? existing = await audiobookRepo.registrationForBook(bookKey);
   final int previousCount = (await resolveAudiobookPlaybackFiles(
     audioPaths: existing?.audioPaths,

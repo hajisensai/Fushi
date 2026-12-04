@@ -9,7 +9,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
@@ -31,6 +30,7 @@ import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_page_tiling.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 单页识别超时。系统识别器正常是几百毫秒级，30 秒只用来兜住「彻底卡住」。
 const Duration kSystemOcrPageTimeout = Duration(seconds: 30);
@@ -341,11 +341,13 @@ class SystemOcrMangaService implements SystemOcrMangaRunner {
 Future<Uint8List> systemOcrDecodableBytes(Uint8List bytes) async {
   final FfcImageFormat? format = probeImageNative(bytes)?.format;
   if (format == FfcImageFormat.tiff) {
-    final Uint8List? png = await Isolate.run(() => encodeImageAsPng(bytes));
+    final Uint8List? png = await runIsolateWithRoots(
+      () => encodeImageAsPng(bytes),
+    );
     return png ?? bytes;
   }
   if (format != FfcImageFormat.avif) return bytes;
-  final Uint8List? jpeg = await Isolate.run(
+  final Uint8List? jpeg = await runIsolateWithRoots(
     () => encodeImageAsJpeg(bytes, quality: 95),
   );
   return jpeg ?? bytes;

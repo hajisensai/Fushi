@@ -6,12 +6,12 @@
 library;
 
 import 'dart:convert';
-import 'dart:isolate';
 import 'dart:math';
 
 import '../engine/fushidicts_models.dart' show FushiKanjiResult;
 import '../models/dictionary_entry.dart';
 import '../models/dictionary_search_result.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 把本机结果 [local] 与服务器结果 [remote] 合并成一份。
 ///
@@ -316,7 +316,7 @@ typedef _MergeArgs = ({
 // 闭包只捕获 [args]：Isolate.run 拷贝的是闭包的整个上下文，放在独立函数里才不会
 // 把调用方的局部变量（样式表等）一起拷过去。
 Future<DictionarySearchResult?> _mergeInIsolate(_MergeArgs args) =>
-    Isolate.run<DictionarySearchResult?>(
+    runIsolateWithRoots<DictionarySearchResult?>(
       () => mergeDictionarySearchResults(
         local: args.local,
         remote: args.remote,
@@ -328,7 +328,7 @@ Future<DictionarySearchResult?> _mergeInIsolate(_MergeArgs args) =>
     );
 
 Future<DictionarySearchResult> _markInIsolate(DictionarySearchResult remote) =>
-    Isolate.run<DictionarySearchResult>(
+    runIsolateWithRoots<DictionarySearchResult>(
       () => markRemoteDictionarySearchResult(remote),
       debugName: 'markRemoteDictionarySearchResult',
     );

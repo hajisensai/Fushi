@@ -13,10 +13,10 @@ library;
 
 import 'dart:ffi';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 一个字幕包：90 kHz 的显示时间戳 + 原始 payload。
 class BitmapSubtitlePacket {
@@ -88,7 +88,7 @@ class MpegTsSubtitleDemuxSession implements Finalizable {
     if (_closed) throw StateError('demux session closed');
     if (completed) return const <BitmapSubtitlePacket>[];
     final int address = handle;
-    final List<BitmapSubtitlePacket> fresh = await Isolate.run(
+    final List<BitmapSubtitlePacket> fresh = await runIsolateWithRoots(
       () => _readAndFeed(address, path, complete),
     );
     packets.addAll(fresh);

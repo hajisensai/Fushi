@@ -20,12 +20,16 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:fushi_core/fushi_core.dart'
-    show createScratchTemp, FushiDatabase, TagHostKind, kStatSourceMusic;
+    show
+        createScratchTemp,
+        FushiDatabase,
+        TagHostKind,
+        kStatSourceMusic,
+        runIsolateWithRoots;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -216,7 +220,7 @@ Future<String?> musicCdgCompanionInBackground(MusicPlayItem item) async {
   if (item.startMs != null || !File(item.path).isAbsolute) return null;
   final String path = item.path;
   try {
-    return await Isolate.run(() => _cdgCompanionOfPath(path));
+    return await runIsolateWithRoots(() => _cdgCompanionOfPath(path));
   } on Object {
     return null;
   }

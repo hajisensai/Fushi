@@ -9,6 +9,7 @@ import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import 'fushi_music_library.dart';
 import 'scan_wire.dart';
+import 'package:fushi_core/fushi_core.dart' show spawnJobScopedIsolate;
 
 typedef _OpenC =
     Int32 Function(Pointer<Uint8>, Size, Uint8, Pointer<Pointer<Void>>);
@@ -252,7 +253,7 @@ Stream<MusicScanBatch> scanMusicRoot(
       rp.close();
       errors.close();
     });
-    isolate = await Isolate.spawn<_ScanRequest>(
+    isolate = await spawnJobScopedIsolate<_ScanRequest>(
       _scanIsolateMain,
       _ScanRequest(rp.sendPort, root, recursive, known, maxRecords),
       onError: errors.sendPort,
@@ -559,7 +560,7 @@ Stream<MusicScanBatch> scanMusicListing({
       controller.addError(StateError('music remote scan isolate crashed: $e'));
       finish();
     });
-    isolate = await Isolate.spawn<_RemoteScanRequest>(
+    isolate = await spawnJobScopedIsolate<_RemoteScanRequest>(
       _remoteScanIsolateMain,
       _RemoteScanRequest(
         rp.sendPort,

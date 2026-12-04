@@ -373,8 +373,9 @@ class DataRootMigrator {
 
     // ③ 新根里内置引擎 fast-resume 文件的绝对 save_path 改写到新根（BUG-3541；改写失败时
     //    已写的文件逐个写回原字节）。库不改写：库里的路径是逻辑路径，重启后按新根解析。
+    final FastResumeRebase resumeRebase;
     try {
-      await rebaseEmbeddedTorrentFastResume(
+      resumeRebase = await rebaseEmbeddedTorrentFastResume(
         documentsRoot: newDocs.path,
         docs: DocumentsPathRebaser(
           oldRoot: req.oldDocumentsRoot.path,
@@ -396,30 +397,13 @@ class DataRootMigrator {
     try {
       await req.commitLocation(req.target);
     } catch (e) {
-      // BUG-3269：先把文件搬回旧根，再在 fast-resume **此刻所在**的根上把路径反向改写
-      // （跨盘复制时旧根从未改写，反向改写是空操作；同盘 rename 时文件已随目录回到旧根）。
+      // 按做的倒序撤：先按第 ③ 步的记录把改写过的 resume 文件写回原字节（它们此刻还在新根
+      // 里），再把文件搬回旧根（BUG-3269）。不再对搬回去的文件跑一遍「新根 → 旧根」的反向
+      // 规则：正向改写会规范化路径写法（分隔符等），反向规则还原不出原字节；正向改写前就
+      // 指在新根位置的值也会被反向规则误改。跨盘复制时旧根从未改写，写回的是随后被清掉的
+      // 新根副本，同样无害。
+      await resumeRebase.revert();
       await _rollbackMoves(done);
-      final String resumeHome =
-          Directory(
-            embeddedTorrentFastResumeDirectory(req.oldDocumentsRoot.path),
-          ).existsSync()
-          ? req.oldDocumentsRoot.path
-          : newDocs.path;
-      try {
-        await rebaseEmbeddedTorrentFastResume(
-          documentsRoot: resumeHome,
-          docs: DocumentsPathRebaser(
-            oldRoot: newDocs.path,
-            newRoot: req.oldDocumentsRoot.path,
-            scopeTopLevelNames: req.documentsTopLevelIncludeNames,
-          ),
-        );
-      } catch (rollbackError) {
-        debugPrint(
-          'DataRootMigrator: 写入 pref 失败后的 fast-resume 回滚失败: '
-          '$rollbackError',
-        );
-      }
       await _cleanupCreatedSubtrees(createdSubtrees);
       throw DataRootMigrationException('写入新数据根设置失败，已回滚到旧根', cause: e);
     }

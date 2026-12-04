@@ -162,6 +162,12 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       job.bookKey,
     );
     if (loaded == null) throw const TtsRenderFailure('book_missing');
+    // 独立字幕书由字幕生成的正文不能另配有声书：合成前就拒，不白跑整本再在落库时被拒。
+    try {
+      await AudiobookRepository(appModel.database).requireBodyBook(job.bookKey);
+    } on AudiobookOnGeneratedBodyException {
+      throw const TtsRenderFailure('generated_body');
+    }
     // 选角表 + 系列档案先读：系列用词替换表要改写这次实际念的文字与 cue 文本（文字
     // 变了缓存键 / 章清单键跟着变，受影响的章自然重做）。
     final TtsCastBundle bundle = await loadTtsCastBundle(appModel, job.bookKey);

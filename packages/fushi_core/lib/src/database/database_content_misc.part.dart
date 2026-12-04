@@ -1634,6 +1634,10 @@ mixin _FushiDbContentMisc
   ///
   /// [lastFraction] 的口径见 `MangaChapterStates.lastFraction`：缺省 0（页首）；-1 是
   /// 「重置 / 回到开头」标记，只有重置写口（`putBookPosition` 写重置位置）传它。
+  ///
+  /// [viewed] 为真 = 这次写来自阅读器（在看这一章）：`viewedAt` 记此刻，书的最近阅读跟着
+  /// 走；缺省 false = 状态维护（Kavita 对账等），`viewedAt` 沿用旧值
+  /// （`MangaChapterStates.viewedAt`）。
   Future<void> saveMangaChapterState({
     required String bookUid,
     required String chapterKey,
@@ -1641,6 +1645,7 @@ mixin _FushiDbContentMisc
     int lastFraction = 0,
     int? pageCount,
     int? readAt,
+    bool viewed = false,
   }) async {
     if (bookUid.isEmpty || chapterKey.isEmpty) return;
     final int now = DateTime.now().millisecondsSinceEpoch;
@@ -1659,6 +1664,7 @@ mixin _FushiDbContentMisc
         pageCount: Value<int?>(pageCount ?? existing?.pageCount),
         readAt: Value<int?>(readAt ?? existing?.readAt),
         updatedAt: now,
+        viewedAt: Value<int?>(viewed ? now : existing?.viewedAt),
       ),
     );
   }
@@ -1676,6 +1682,7 @@ mixin _FushiDbContentMisc
   ///
   /// 批量写来自服务器 / 标记，不带页内偏移：`lastFraction` 写 0（页首）；`clearRead`
   /// 的项是「标未读 = 回到开头」，写回到开头的标记 -1（`MangaChapterStates.lastFraction`）。
+  /// 都不是阅读：`viewedAt` 沿用旧值，书的最近阅读不动。
   Future<void> saveMangaChapterStates({
     required String bookUid,
     required List<MangaChapterStateWrite> writes,
@@ -1699,6 +1706,7 @@ mixin _FushiDbContentMisc
               write.clearRead ? null : (write.readAt ?? row?.readAt),
             ),
             updatedAt: now,
+            viewedAt: Value<int?>(row?.viewedAt),
           ),
         );
       }
@@ -1710,7 +1718,9 @@ mixin _FushiDbContentMisc
   /// `updatedAt`——它是「继续阅读」选章的依据，换成本机此刻会让刚同步来的旧章被当成最近读的）。
   /// 返回写下的章 key。读-比较-写在同一事务里，与本机阅读器的进度写入互不插队。
   ///
-  /// [rows] 的 `bookUid` 一律以参数 [bookUid] 为准。
+  /// [rows] 的 `bookUid` 一律以参数 [bookUid] 为准。写下的行 `viewedAt` 取既有与待写的较大者
+  /// （`MangaChapterStates.viewedAt`：本机看过就是看过，对端那份不知道本机的阅读；对端是旧版、
+  /// 不带这一项时也不抹掉本机的）。
   Future<List<String>> upsertMangaChapterStatesWhere({
     required String bookUid,
     required List<MangaChapterStateRow> rows,
@@ -1727,9 +1737,16 @@ mixin _FushiDbContentMisc
       final List<String> written = <String>[];
       for (final MangaChapterStateRow row in rows) {
         if (row.chapterKey.isEmpty) continue;
-        if (!replaces(existing[row.chapterKey], row)) continue;
+        final MangaChapterStateRow? current = existing[row.chapterKey];
+        if (!replaces(current, row)) continue;
+        final int? viewedAt = switch ((current?.viewedAt, row.viewedAt)) {
+          (final int a, final int b) => a > b ? a : b,
+          (final int? a, final int? b) => a ?? b,
+        };
         await into(mangaChapterStates).insertOnConflictUpdate(
-          row.copyWith(bookUid: bookUid).toCompanion(false),
+          row
+              .copyWith(bookUid: bookUid, viewedAt: Value<int?>(viewedAt))
+              .toCompanion(false),
         );
         written.add(row.chapterKey);
       }
@@ -1826,26 +1843,24 @@ mixin _FushiDbContentMisc
   /// 每本书最近一次阅读的时刻（书 uid → 毫秒），按形态取：
   ///
   /// - 文字书：`reader_positions.updatedAt`（漫画书在那张表里没有行）；
-  /// - 单章漫画：那一章的 `updatedAt`，就是它书级进度的时刻（v182 书级行的时刻，`l1/manga`
-  ///   原值搬来）；
-  /// - 章节式漫画：各章 `updatedAt` 取大。v182 的阅读器每翻一页都在 `reader_positions` 写一份
-  ///   「上一章读到哪」的派生副本，它的时刻就是章节式漫画的最近阅读；v183 删掉了这份副本，
-  ///   读到一半的章只在章状态上留时刻，不认章 `updatedAt` 的话在读的在线漫画会掉出「继续
-  ///   阅读」。代价是作品页「标为未读」、Kavita 后台对账这类写章状态的动作也会刷新它（v182
-  ///   不会）——行为差异已写进 PR #4801 的待拍板；要分开得给「阅读时刻」单独一列，那是
-  ///   schema 改动，不在本批 L1 的范围；
+  /// - 漫画（单章与章节式一样）：各章「阅读时刻」`viewedAt` 取大。它只由阅读器与对端阅读器
+  ///   写（`MangaChapterStates.viewedAt`）：v182 的阅读器每翻一页都在 `reader_positions` 写一份
+  ///   书级行，那份时刻就是漫画的最近阅读；v183 去掉了这份行，阅读时刻落在章上。不认章
+  ///   `updatedAt`：作品页「标为未读」、Kavita 后台对账也刷新它，v182 不会把书因此顶到最近
+  ///   阅读前面（拍板 review-b3-l1-manga-recency）；
   /// - 所有漫画章另取 `readAt`：在线漫画只在作品页「标记已读」（或 Kavita 对齐）过的章也算
   ///   读过（BUG-5332）。
   ///
-  /// 三种形态在一条 UNION 里一起算：单章漫画只有那一章（章 key 见 [BookProgressShape]），
-  /// 所以「各章取大」对它就是那一章。
+  /// 两种来源在一条 UNION 里一起算；单章漫画只有那一章（章 key 见 [BookProgressShape]），
+  /// 所以「各章取大」对它就是那一章。没在阅读器里看过、也没标记读完的章不算。
   Future<Map<String, int>> getBookLastReadAt() async {
     final List<QueryRow> rows = await customSelect(
       'SELECT book_uid AS uid, MAX(at) AS at FROM ('
       ' SELECT book_uid, updated_at AS at FROM reader_positions'
       ' UNION ALL'
-      ' SELECT book_uid, MAX(updated_at, COALESCE(read_at, 0)) AS at'
+      ' SELECT book_uid, MAX(COALESCE(viewed_at, 0), COALESCE(read_at, 0)) AS at'
       ' FROM manga_chapter_states'
+      ' WHERE viewed_at IS NOT NULL OR read_at IS NOT NULL'
       ') GROUP BY book_uid',
       readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
         readerPositions,
@@ -1906,6 +1921,9 @@ mixin _FushiDbContentMisc
             pageCount: Value<int?>(existing?.pageCount),
             readAt: Value<int?>(existing?.readAt),
             updatedAt: position.updatedAt,
+            // 单章作品的书级进度只来自阅读器（本机 / 互联与云同步带来的对端阅读器）与重置，
+            // 都按 v182 书级行的口径算一次阅读：阅读时刻 = 这份进度的时刻。
+            viewedAt: Value<int?>(position.updatedAt),
           ),
         );
       case MangaChapteredProgress():

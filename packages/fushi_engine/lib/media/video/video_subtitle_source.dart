@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
@@ -400,7 +399,7 @@ Future<List<AudioCue>> parseSubtitleContentAsync(
     includeDrawings: includeDrawings,
   );
   if (SrtParser.shouldParseInIsolate(content)) {
-    return Isolate.run(parse, debugName: 'parseSubtitleContent');
+    return runIsolateWithRoots(parse, debugName: 'parseSubtitleContent');
   }
   return parse();
 }

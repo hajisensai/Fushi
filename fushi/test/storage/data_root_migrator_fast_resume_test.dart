@@ -206,5 +206,35 @@ void main() {
       );
       expect(savePathOf(File(p.join(resumeDir, 'bbbb.resume'))), externalRoot);
     });
+
+    test('提交位置失败 → resume 按第 ③ 步的记录逐字节还原，不靠反向规则（正向改写会规范化写法）', () async {
+      // 同一个目录的另一种写法（分隔符不同）：正向改写认得它、改到新根时按新根的写法拼；
+      // 再跑一遍「新根 → 旧根」的反向规则只能得到规范写法，还原不出原字节。
+      final String sameDirOtherSpelling = Platform.isWindows
+          ? p
+                .join(oldDocs.path, 'anime_downloads', 'content')
+                .replaceAll(r'\', '/')
+          : p
+                .join(oldDocs.path, 'anime_downloads', 'content')
+                .replaceAll('/', r'\');
+      final File spelled = File(
+        p.join(
+          DataRootMigrator.embeddedTorrentFastResumeDirectory(oldDocs.path),
+          'cccc.resume',
+        ),
+      )..writeAsBytesSync(resumeBytes(sameDirOtherSpelling));
+      final List<int> before = spelled.readAsBytesSync();
+      await expectLater(
+        const DataRootMigrator().migrate(
+          request(
+            commit: (DataRootMigrationTarget _) async =>
+                throw StateError('pref write failed'),
+          ),
+        ),
+        throwsA(isA<DataRootMigrationException>()),
+      );
+      expect(spelled.readAsBytesSync(), before);
+      expect(savePathOf(spelled), sameDirOtherSpelling);
+    });
   });
 }

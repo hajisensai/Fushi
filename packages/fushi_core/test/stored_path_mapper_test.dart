@@ -221,6 +221,64 @@ void main() {
         StoredPath.inRoot(StorageRootId.documents, 'a/b.txt'),
       );
     });
+
+    test('设计 §3.1：当前根与来源先认（第 3 步），旧根别名再认（第 4 步），比来源根长也不抢', () {
+      final StoredPathMapper mapper = StoredPathMapper(
+        roots: StorageRootTable(<StorageRootId, String>{
+          StorageRootId.documents: '/new/docs',
+        }),
+        sources: <int, String>{3: '/mnt/library'},
+        legacyHints: const LegacyRootHints(
+          aliases: <LegacyRootAlias>[
+            // 旧 documents 根恰好在现在的来源根里面（比来源根长）。
+            LegacyRootAlias(StorageRootId.documents, '/mnt/library/old_docs'),
+          ],
+        ),
+      );
+      expect(
+        mapper.classify('/mnt/library/old_docs/a.epub'),
+        StoredPath.inSource(3, 'old_docs/a.epub'),
+        reason: '文件现在就在来源里，第 3 步已认上，不再按旧根改判',
+      );
+      expect(
+        mapper.classify('/mnt/library/b.epub'),
+        StoredPath.inSource(3, 'b.epub'),
+      );
+    });
+
+    test('与当前宿主根同一处的旧根别名不算旧根：作用域外的值落外部路径，不被别名判进别的根', () {
+      // Android：台账里的旧 documents 根恰好是现在的落选书库根（只覆盖并回的顶层项）。
+      final StoredPathMapper mapper = StoredPathMapper(
+        roots: StorageRootTable(
+          <StorageRootId, String>{
+            StorageRootId.documents: '/sdcard/Android/data/pkg/files',
+            StorageRootId.androidAltDocuments: '/data/user/0/pkg/app_flutter',
+          },
+          scopes: <StorageRootId, Set<String>>{
+            StorageRootId.androidAltDocuments: <String>{'books'},
+          },
+        ),
+        legacyHints: const LegacyRootHints(
+          aliases: <LegacyRootAlias>[
+            LegacyRootAlias(
+              StorageRootId.documents,
+              '/data/user/0/pkg/app_flutter',
+            ),
+          ],
+        ),
+      );
+      expect(
+        mapper.classify('/data/user/0/pkg/app_flutter/books/a.epub'),
+        StoredPath.inRoot(StorageRootId.androidAltDocuments, 'books/a.epub'),
+      );
+      expect(
+        mapper.classify('/data/user/0/pkg/app_flutter/flutter_assets/x.bin'),
+        StoredPath.external(
+          '/data/user/0/pkg/app_flutter/flutter_assets/x.bin',
+        ),
+        reason: '文件留在落选根里（不随散书合并走），按别名判成 documents 就指向不存在的位置',
+      );
+    });
   });
 
   group('LegacyRootHints.withDatabaseLedger', () {

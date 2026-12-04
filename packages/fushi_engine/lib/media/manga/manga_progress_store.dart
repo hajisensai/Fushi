@@ -50,7 +50,7 @@ final class MangaProgressStore {
 
   /// 阅读器存一章的进度。[fraction] 同 [MangaChapterProgress.fraction]；[readAt] 只在
   /// **读完**该章时传（null = 不改已读状态，不是「标记未读」）；[pageCount] 为 null 时
-  /// 沿用既有值。时刻取本机此刻。
+  /// 沿用既有值。时刻取本机此刻，同时记成这一章的阅读时刻（书的最近阅读跟着走）。
   Future<void> save({
     required String bookUid,
     required String chapterKey,
@@ -65,6 +65,7 @@ final class MangaProgressStore {
     lastFraction: fraction,
     pageCount: pageCount,
     readAt: readAt,
+    viewed: true,
   );
 
   static MangaChapterProgress _progressOf(MangaChapterStateRow row) => (

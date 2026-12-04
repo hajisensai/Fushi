@@ -15,12 +15,12 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/utils/archive/archive_passwords.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 export 'package:fushi_engine/utils/archive/archive_passwords.dart';
 
@@ -678,7 +678,7 @@ String? sanitizeArchiveEntryPath(String entryName) {
 }
 
 Future<FfcArchiveInfo> _probeInBackground(String archivePath) =>
-    Isolate.run(() => ffcArchiveProbeSync(archivePath));
+    runIsolateWithRoots(() => ffcArchiveProbeSync(archivePath));
 
 Future<FfcArchiveExtractStats> _extractInBackground(
   String archivePath,
@@ -687,7 +687,7 @@ Future<FfcArchiveExtractStats> _extractInBackground(
   Set<String> includeExtensions = const <String>{},
   int maxTotalBytes = 0,
   int maxEntries = 0,
-}) => Isolate.run(
+}) => runIsolateWithRoots(
   () => ffcArchiveExtractSync(
     archivePath,
     destDir,

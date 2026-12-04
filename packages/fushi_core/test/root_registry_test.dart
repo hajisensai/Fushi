@@ -28,6 +28,33 @@ void main() {
     expect(rootRegistry.resolveNullable(null), isNull);
   });
 
+  test('测试开库默认按生产宿主绑定库里定义的根，用例不另调绑定；关库时清掉', () async {
+    rootRegistry.registerRoots(
+      StorageRootTable(<StorageRootId, String>{StorageRootId.documents: '/d'}),
+    );
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    final int id = await db.insertMediaSource(
+      MediaSourcesCompanion.insert(
+        label: 'anime',
+        mediaKind: 'video',
+        transport: const Value<String>('local'),
+        rootPath: '/mnt/anime',
+        createdAt: 1,
+      ),
+    );
+    // 写口与 insertMediaSource 收编已有路径用同一张根表（生产上宿主开库后绑定）。
+    expect(
+      rootRegistry.toStored('/mnt/anime/s1/e1.mkv'),
+      StoredPath.inSource(id, 's1/e1.mkv'),
+    );
+    await db.close();
+    expect(
+      rootRegistry.toStored('/mnt/anime/s1/e1.mkv'),
+      StoredPath.external('/mnt/anime/s1/e1.mkv'),
+      reason: '测试库关掉后它定义的根不漏到后面的用例',
+    );
+  });
+
   test('来源根跟着 media_sources 变化（直接对表写的兜底：tableUpdates 流）', () async {
     rootRegistry.registerRoots(
       StorageRootTable(<StorageRootId, String>{StorageRootId.documents: '/d'}),

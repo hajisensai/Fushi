@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -10,7 +9,8 @@ import 'package:fushi_core/fushi_core.dart'
         createScratchTemp,
         SyncTombstoneKind,
         fushiDebugPrint,
-        mimeTypeForFilePath;
+        mimeTypeForFilePath,
+        runIsolateWithRoots;
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_relay.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
@@ -166,7 +166,7 @@ const int _kGzipOffloadMinBytes = 256 * 1024;
 /// 在一次性 isolate 里 gzip [plain]。必须是顶层函数：闭包只捕获 [plain]，不把
 /// 中间件作用域里的请求 / 响应（含不可发送的流）带进 `Isolate.run`。
 Future<List<int>> _gzipInIsolate(Uint8List plain) =>
-    Isolate.run(() => gzip.encode(plain), debugName: 'gzip-response');
+    runIsolateWithRoots(() => gzip.encode(plain), debugName: 'gzip-response');
 
 /// 请求上下文里标记信任区的键：P2P 隧道监听口进来的请求为 `'p2p'`。
 const String kFushiRequestZone = 'fushi.zone';

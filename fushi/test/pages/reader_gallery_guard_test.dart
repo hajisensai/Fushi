@@ -238,7 +238,7 @@ void main() {
       isFalse,
     );
     expect(
-      gallery.contains('compute(') &&
+      gallery.contains('computeWithRoots(') &&
           gallery.contains('probeIllustrationSizes'),
       isTrue,
       reason: '尺寸在 isolate 里批量读文件头，不在 UI 线程解码',

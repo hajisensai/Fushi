@@ -1536,14 +1536,26 @@ class BackupMergeEngine {
   /// 漫画章状态按章 LWW（与 [_mergeReaderPositions] 同纪律）：本机没有这一章、或备份里
   /// 那一章的 `updated_at` 严格更新时才落。漫画的进度只在章状态上（v183，设计 §3.9：
   /// 本地卷是单章作品），它随「进度」类别走。book_uid 经 [_srcBookUidRekey] 换键。
+  /// 阅读时刻 `viewed_at`（`MangaChapterStates.viewedAt`）与互联落地同一口径：落行时取两边
+  /// 较大的（截过的）那个，本机看过的不被备份里较旧的那份抹掉。
   Future<void> _mergeMangaChapterStates() async {
     final List<String> cols = await _columnsExceptId('manga_chapter_states');
     final String colList = cols.join(', ');
     String srcValue(String c) => switch (c) {
       '"book_uid"' => _srcBookUidRekey,
-      '"updated_at"' => _landedStamp('s.$c'),
+      '"updated_at"' || '"viewed_at"' => _landedStamp('s.$c'),
       _ => 's.$c',
     };
+    String setValue(String c) {
+      final String fromSrc =
+          '(SELECT ${srcValue(c)} FROM $_srcAlias.manga_chapter_states AS s '
+          'WHERE $_srcBookUidRekey = manga_chapter_states.book_uid '
+          'AND s.chapter_key = manga_chapter_states.chapter_key)';
+      if (c != '"viewed_at"') return fromSrc;
+      return 'NULLIF(MAX(COALESCE(manga_chapter_states.viewed_at, 0), '
+          'COALESCE($fromSrc, 0)), 0)';
+    }
+
     final String selList = cols.map(srcValue).join(', ');
     await _db.customStatement(
       'INSERT INTO manga_chapter_states ($colList) '
@@ -1556,13 +1568,7 @@ class BackupMergeEngine {
     if (_fillMissingOnly) return;
     final String setClause = cols
         .where((String c) => c != '"book_uid"' && c != '"chapter_key"')
-        .map(
-          (String c) =>
-              '$c = ('
-              'SELECT ${srcValue(c)} FROM $_srcAlias.manga_chapter_states AS s '
-              'WHERE $_srcBookUidRekey = manga_chapter_states.book_uid '
-              'AND s.chapter_key = manga_chapter_states.chapter_key)',
-        )
+        .map((String c) => '$c = ${setValue(c)}')
         .join(', ');
     await _db.customStatement(
       'UPDATE manga_chapter_states SET $setClause '

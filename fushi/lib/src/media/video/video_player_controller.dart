@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:ui' show Rect, Size;
 
 import 'package:flutter/foundation.dart';
@@ -75,6 +74,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 // VideoChapter 搬到了叶子文件 video_chapter.dart；这里再导出，原有 import 不用改。
 export 'package:fushi/src/media/video/video_chapter.dart';
@@ -1823,7 +1823,7 @@ class VideoPlayerController extends ChangeNotifier
         includeLibassSubtitles: true,
       );
       if (png == null) return null;
-      return Isolate.run(() => decodeOcrRgbaImageNative(png));
+      return runIsolateWithRoots(() => decodeOcrRgbaImageNative(png));
     }
     // 不占 Player 的串行锁（BUG-3645）：持锁期间 play() / pause() 都得排队。补丁里
     // 持锁截帧本来也只锁取原始帧、编码在锁外（BUG-5027），这里连取帧也不排队，暂停

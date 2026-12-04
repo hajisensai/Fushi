@@ -3777,7 +3777,19 @@ class MangaChapterStates extends Table {
   /// 读完时刻（毫秒）。NULL = 未读完（可能读了一部分，看 [lastPage]）。
   IntColumn get readAt => integer().nullable()();
 
+  /// 最后一次改动这一行的时刻（毫秒）：章状态 LWW（互联 / 备份合并）与「继续阅读」选章的
+  /// 依据。阅读器之外的状态维护（作品页标为已读 / 未读、Kavita 对账）也刷新它。
   IntColumn get updatedAt => integer()();
+
+  /// 最后一次在阅读器里看这一章的时刻（毫秒，v183）；NULL = 没在阅读器里看过。
+  ///
+  /// 书的「最近阅读」（`getBookLastReadAt`）只认它与 [readAt]，不认 [updatedAt]：v182 的
+  /// 漫画最近阅读来自阅读器每翻一页写一次的书级 `reader_positions` 行，标为未读、Kavita
+  /// 对账不会把书顶到最近阅读前面；v183 去掉那份行后，阅读时刻落在这一列上（拍板
+  /// review-b3-l1-manga-recency）。只由阅读器（`MangaProgressStore.saveChapter`、单章作品
+  /// 的书级进度写口）写此刻；互联 / 备份把对端的这一列与本机的取大落地（本机看过就是看过）；
+  /// 其余写口沿用旧值。
+  IntColumn get viewedAt => integer().nullable()();
 
   @override
   Set<Column> get primaryKey => {bookUid, chapterKey};
