@@ -37,10 +37,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5096 条。点号进各自文件。
+> 共 5098 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5841](bugs/BUG-5841-backup-merge-manga-chapter-states-no-landing-broadcast.md) | 🚧 | 🚧 | backup-merge-manga-chapter-states-no-landing-broadcast |
+| [BUG-5840](bugs/BUG-5840-subtitle-selection-two-typed-codecs.md) | 🚧 | 🚧 | subtitle-selection-two-typed-codecs |
 | [BUG-5837](bugs/BUG-5837-server-audiobook-prune-test-persist-dir.md) | ✅ | ✅ | 服务端有声书对账用例仍按「对账直接删持久目录」断言（managed-ledger 合入后红） |
 | [BUG-5834](bugs/BUG-5834-srs-empty-legacy-main-tables-block-open.md) | ✅ | ✅ | srs-empty-legacy-main-tables-block-open |
 | [BUG-5832](bugs/BUG-5832-engine-video-tests-red-on-windows.md) | ✅ | ✅ | fushi_engine 两条视频用例只在 Windows 上红（integration/batch3 基线即红） |
@@ -122,7 +124,7 @@
 | [BUG-5755](bugs/BUG-5755-remote-disc-playback-prefs.md) | ✅ | ✅ | 远端光盘起播不读按条目记的音量 / 倍速；各起播入口各抄一段页面偏好读取、各漏一块 |
 | [BUG-5754](bugs/BUG-5754-app-icon-custom-support-notifies-during-build.md) | 🚧 | 🚧 | app-icon-custom-support-notifies-during-build |
 | [BUG-5753](bugs/BUG-5753-popup-host-state-key-kind-guard.md) | 🚧 | 🚧 | popup-host-state-key-kind-guard |
-| [BUG-5752](bugs/BUG-5752-update-feed-indexes-missing-on-fresh-install.md) | 🚧 | 🚧 | 新装库没有 `update_feed_entries` 的两条索引，只有从 v102 之前升级上来的库才有 |
+| [BUG-5752](bugs/BUG-5752-update-feed-indexes-missing-on-fresh-install.md) | ✅ | ✅ | 新装库没有 `update_feed_entries` 的两条索引，只有从 v102 之前升级上来的库才有 |
 | [BUG-5751](bugs/BUG-5751-heavy-analyze-junction-stale-lint-plugin.md) | 🚧 | 🚧 | 本机 analyze 用的 lint 插件 AOT 不随 `packages/fushi_lints` 源码内容重编（经槽位 junction 时还会用到别的 checkout 编的） |
 | [BUG-5750](bugs/BUG-5750-reader-body-walkers-bypass-non-body-rule.md) | ✅ | ✅ | 阅读器正文里还有几条文本遍历绕开「哪些文本算正文」的唯一判据：有声书句子标注把 <style> 包进 span、VN 屏内搜索高亮拼进注音 |
 | [BUG-5749](bugs/BUG-5749-git-hook-flutter-launcher-corrupts-sdk.md) | ✅ | ✅ | worktree 里 checkout / merge 触发的 git 钩子经 Flutter 启动脚本起 Dart，把共用 SDK 的版本缓存写坏 |
