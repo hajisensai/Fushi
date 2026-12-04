@@ -69,6 +69,7 @@ import 'sched_model.dart';
 import 'sched_policy.dart';
 import 'sched_protocol.dart';
 import 'sched_remote.dart';
+import 'sched_remote_claims.dart' show SchedRemoteClaims;
 import 'sched_remote_ssh.dart' show createSchedRemotes;
 import 'sched_worker_config.dart' show DistMemShort, kSchedMachineFailureFor;
 import 'sched_stats.dart'
@@ -464,6 +465,12 @@ class _RemoteNode {
   /// Last time a held slot ([SchedRemote.heldSlots]) ran or was first seen
   /// held: the idle release counts from here.
   final Map<int, int> lastUsedUs = <int, int>{};
+
+  /// The slots another scheduler on this machine uses now (slot -> who;
+  /// SchedRemote.inUseElsewhere), read with the foreign local holders
+  /// ([SchedDaemon._scanForeign]): placed around like this scheduler's own
+  /// running tasks, no backoff.
+  Map<int, String> elsewhere = const <int, String>{};
 }
 
 /// Transition layer: one held slot as slot-N.json records it, in the format
@@ -592,14 +599,26 @@ class SchedDaemon {
   final SchedEtaFn eta;
 
   /// Where [remotes] comes from, decided (and refused) at construction:
-  /// injected, or the real nodes over [_workerFiles].
-  final SchedRemotesFn Function(SchedWorkerFilesBox files) _remotesOf;
+  /// injected, or the real nodes over [_workerFiles] and [remoteClaims].
+  final SchedRemotesFn Function(
+    SchedWorkerFilesBox files,
+    SchedRemoteClaims claims,
+  )
+  _remotesOf;
+
+  /// This machine's record of which scheduler uses which remote slot
+  /// (sched_remote_claims.dart), under the heavy directory every scheduler
+  /// here shares, like the grant and slot files.
+  late final SchedRemoteClaims remoteClaims = SchedRemoteClaims(
+    Directory('${heavyDir.path}/remote-slots'),
+    owner: 'scheduler pid $pid (${stateDir.path.replaceAll(r'\', '/')})',
+  );
 
   /// The remote nodes of a workers config: injected, or the real ones with
   /// the loaded resources and [_workerFiles]. Late only because
   /// [_workerFiles] is made in the same initializer list; whether there is
   /// a source at all was settled by the constructor ([_remotesSource]).
-  late final SchedRemotesFn remotes = _remotesOf(_workerFiles);
+  late final SchedRemotesFn remotes = _remotesOf(_workerFiles, remoteClaims);
 
   /// Probes this machine's host executables once, at [start].
   final SchedLocalExesFn localExecutables;
@@ -631,22 +650,26 @@ class SchedDaemon {
   /// The injected [remotes], or the real remote nodes
   /// ([createSchedRemotes]) with the daemon's loaded [resources]; having neither
   /// is refused here, when the daemon is made, not at its first remote use.
-  static SchedRemotesFn Function(SchedWorkerFilesBox files) _remotesSource(
-    SchedRemotesFn? remotes,
-    SchedResources? resources,
-  ) {
-    if (remotes != null) return (SchedWorkerFilesBox _) => remotes;
+  static SchedRemotesFn Function(
+    SchedWorkerFilesBox files,
+    SchedRemoteClaims claims,
+  )
+  _remotesSource(SchedRemotesFn? remotes, SchedResources? resources) {
+    if (remotes != null) {
+      return (SchedWorkerFilesBox _, SchedRemoteClaims _) => remotes;
+    }
     if (resources == null) {
       throw ArgumentError(
         'SchedDaemon needs resources (SchedResources.load) unless remotes '
         'are injected',
       );
     }
-    return (SchedWorkerFilesBox box) =>
+    return (SchedWorkerFilesBox box, SchedRemoteClaims claims) =>
         (String path) => createSchedRemotes(
           path,
           slotScript: resources.slotScript,
           workerFiles: () => box.read(),
+          claims: claims,
         );
   }
 
@@ -1591,7 +1614,17 @@ class SchedDaemon {
         }
       }
     } else {
-      _remotes[t.node]?.lastUsedUs[t.slot] = _nowUs;
+      final _RemoteNode? n = _remotes[t.node];
+      if (n != null) {
+        n.lastUsedUs[t.slot] = _nowUs;
+        // Every remote task's end, whatever came of it: the slot is free
+        // for this machine's other schedulers again (its lock stays).
+        unawaited(
+          n.remote
+              .yieldSlot(t.slot)
+              .catchError((Object e) => _log('${n.name}#${t.slot} yield: $e')),
+        );
+      }
     }
     final _Job? j = _jobs[t.job];
     if (j != null) {
@@ -1793,7 +1826,10 @@ class SchedDaemon {
           flutterVersion: n.flutterVersion,
           cannotPrepare: n.cannotPrepareUntilUs.keys.toSet(),
           busySlots: <int>{
-            for (final int s in n.busyUntilUs.keys)
+            for (final int s in <int>{
+              ...n.busyUntilUs.keys,
+              ...n.elsewhere.keys,
+            })
               if (!_tasks.values.any(
                 (_Task t) => t.node == n.name && t.slot == s,
               ))
@@ -2265,6 +2301,31 @@ class SchedDaemon {
   void _scanForeign() {
     if (_stopped) return;
     _setForeign(_underAdmission(_readForeign));
+    _scanRemoteClaims();
+  }
+
+  /// Which remote slots this machine's other schedulers use now
+  /// ([_RemoteNode.elsewhere]); logged and re-planned when that changes.
+  void _scanRemoteClaims() {
+    if (_stopped) return;
+    bool changed = false;
+    for (final _RemoteNode n in _remotes.values) {
+      final Map<int, String> now = n.remote.inUseElsewhere;
+      String sig(Map<int, String> m) =>
+          (m.entries
+                  .map((MapEntry<int, String> e) => '${e.key}=${e.value}')
+                  .toList()
+                ..sort())
+              .join(',');
+      if (sig(now) == sig(n.elsewhere)) continue;
+      n.elsewhere = now;
+      changed = true;
+      _log(
+        '${n.name}: slots in use by another scheduler here: '
+        '${now.isEmpty ? 'none' : now.entries.map((MapEntry<int, String> e) => '#${e.key} ${e.value}').join('; ')}',
+      );
+    }
+    if (changed) _kick();
   }
 
   void _setForeign(List<_Foreign> found) {
@@ -2764,6 +2825,7 @@ class SchedDaemon {
       overCapMb: overCapMb,
       busy:
           kind == SchedRemoteFailureKind.busy ||
+          kind == SchedRemoteFailureKind.taken ||
           kind == SchedRemoteFailureKind.memory,
     );
     _sendRemoteLost(t, '${kind.name}: $message');
@@ -2779,6 +2841,10 @@ class SchedDaemon {
             (n.busyStreak[t.slot] ?? 0) + 1;
         n.busyUntilUs[t.slot] =
             now + busyBackoff.inMicroseconds * schedBusyBackoffFactor(streak);
+      case SchedRemoteFailureKind.taken:
+        // Another scheduler here claimed it after this round looked: a
+        // fact read again from the machine's record, not a wait to guess.
+        _scanRemoteClaims();
       case SchedRemoteFailureKind.memory:
         n
           ..memShortStreak += 1
@@ -2825,6 +2891,7 @@ class SchedDaemon {
     // one that keeps being killed there stops going there.
     final bool noFault =
         kind == SchedRemoteFailureKind.busy ||
+        kind == SchedRemoteFailureKind.taken ||
         (kind == SchedRemoteFailureKind.memory && memShort != null);
     if (!noFault) {
       for (final int id in t.units) {
@@ -2858,7 +2925,8 @@ class SchedDaemon {
         j.pendingSinceUs[u.id] = now;
       }
     }
-    if (kind != SchedRemoteFailureKind.busy) {
+    if (kind != SchedRemoteFailureKind.busy &&
+        kind != SchedRemoteFailureKind.taken) {
       // Memory included: the client hears why its batch did not start.
       _send(j, 'note', <String, Object?>{
         'text':
@@ -3124,19 +3192,22 @@ class SchedDaemon {
       final Set<int> held = n.remote.heldSlots;
       n.lastUsedUs.removeWhere((int slot, int _) => !held.contains(slot));
       for (final int slot in held) {
-        if (_tasks.values.any(
-          (_Task t) => t.node == n.name && t.slot == slot,
-        )) {
+        if (n.elsewhere.containsKey(slot) ||
+            _tasks.values.any(
+              (_Task t) => t.node == n.name && t.slot == slot,
+            )) {
           continue;
         }
-        // Held without ever running (a prefetch took it): idle from now.
+        // Held without ever running here (a prefetch took it, another
+        // scheduler here used it): idle from now; release() leaves it to
+        // whoever here used it within remoteIdleRelease.
         final int last = n.lastUsedUs.putIfAbsent(slot, () => now);
         if (now - last < remoteIdleRelease.inMicroseconds) continue;
         n.lastUsedUs.remove(slot);
         _log('${n.name}#$slot idle: releasing');
         unawaited(
           n.remote
-              .release(slot)
+              .release(slot, idleFor: remoteIdleRelease)
               .catchError((Object e) => _log('${n.name}#$slot release: $e')),
         );
       }
@@ -3326,6 +3397,7 @@ class SchedDaemon {
         '${n.exesWhy == null ? '' : ' (host executables ${n.exesWhy})'}'
         '${warm.isEmpty ? '' : ', warm ${warm.join(' ')}'}'
         '${n.busyUntilUs.isEmpty ? '' : ', busy ${n.busyUntilUs.keys.map((int s) => '#$s').join(' ')}'}'
+        '${n.elsewhere.isEmpty ? '' : ', in use here by ${n.elsewhere.entries.map((MapEntry<int, String> e) => '#${e.key} ${e.value}').join('; ')}'}'
         '${n.memShortWhy == null ? '' : ', short of memory (${n.memShortWhy})'}'
         '${scripts.isEmpty ? '' : ', $scripts'}',
       );

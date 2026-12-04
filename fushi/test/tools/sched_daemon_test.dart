@@ -776,6 +776,66 @@ void main() {
       expect(busy, 1);
     });
 
+    // 2026-12-04: this machine's private daemons held the remote slots
+    // between their batches and the shared daemon met them busy 471 times,
+    // backing off as if another machine's run held them (self-mac ran 2 %
+    // of the time). A slot another scheduler here uses is a fact read from
+    // the machine's record: placed around, never backed off from.
+    test('a slot another scheduler here uses is placed around without a '
+        'backoff, and every remote task ends by yielding its slot', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 2)
+        ..elsewhere[0] = 'scheduler pid 1 (sched-dev/x)';
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[r1],
+        place: schedPlace,
+        compat: false,
+        // Any backoff would outlast the test.
+        busyBackoff: const Duration(hours: 1),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      await _until(() => d.debugWorld().nodes.last.busySlots.contains(0));
+
+      final SchedJobHandle h = c.submit(jobReq(1, localAllowed: false));
+      final List<SchedJobEvent> ev = collect(h);
+      await _until(() => r1.running.isNotEmpty);
+      expect(r1.running.keys, <int>[1], reason: 'slot 0 is in use here');
+      r1.finish(1, exitCode: 0);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      await _until(() => r1.yields.contains(1));
+
+      // The other scheduler is done with slot 0; this one claims it in a
+      // race it loses once (`taken`): no backoff, the units come back and
+      // the slot is used as soon as the record says it is free.
+      r1.elsewhere.clear();
+      await _until(() => d.debugWorld().nodes.last.busySlots.isEmpty);
+      r1.readyScript.add(
+        const SchedRemoteFailure(
+          SchedRemoteFailureKind.taken,
+          'r1#1: in use by scheduler pid 2 (sched-dev/y)',
+        ),
+      );
+      final SchedJobHandle h2 = c.submit(jobReq(2, localAllowed: false));
+      final List<SchedJobEvent> ev2 = collect(h2);
+      await _until(() {
+        for (final int slot in r1.running.keys.toList()) {
+          r1.finish(slot, exitCode: 0);
+        }
+        return ev2.whereType<SchedJobDone>().isNotEmpty;
+      });
+      expect(r1.readyScript, isEmpty, reason: 'the taken answer was met');
+      expect(d.debugWorld().nodes.last.busySlots, isEmpty);
+      expect(
+        ev2.whereType<SchedNote>().where(
+          (SchedNote n) => n.text.contains('go elsewhere'),
+        ),
+        isEmpty,
+        reason: 'taken is no failure the client hears of',
+      );
+      // Every batch that ran and the one that was taken yielded its slot.
+      await _until(() => r1.yields.length == r1.runCount + 1);
+    });
+
     test('the busy backoff doubles for each busy answer in a row, capped', () {
       expect(
         <int>[
@@ -2602,9 +2662,25 @@ class _FakeRemote implements SchedRemote {
         );
   }
 
+  /// What inUseElsewhere reports: slots another scheduler here uses.
+  final Map<int, String> elsewhere = <int, String>{};
+
   @override
-  Future<void> release(int slot) async {
+  Map<int, String> get inUseElsewhere => <int, String>{...elsewhere};
+
+  /// Slots yieldSlot() was called for, in order.
+  final List<int> yields = <int>[];
+
+  @override
+  Future<void> yieldSlot(int slot) async => yields.add(slot);
+
+  /// The idleFor of every release().
+  final List<Duration?> releaseIdleFor = <Duration?>[];
+
+  @override
+  Future<void> release(int slot, {Duration? idleFor}) async {
     releases.add(slot);
+    releaseIdleFor.add(idleFor);
     held.remove(slot);
   }
 
