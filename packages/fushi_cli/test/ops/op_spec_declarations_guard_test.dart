@@ -80,6 +80,13 @@ const Map<String, OpSpec> _declared = <String, OpSpec>{
   'InterconnectSubscriptionOps.setEnabled':
       InterconnectSubscriptionOps.setEnabled,
   'InterconnectSubscriptionOps.delete': InterconnectSubscriptionOps.delete,
+  'TtsStudioOps.voices': TtsStudioOps.voices,
+  'TtsStudioOps.overview': TtsStudioOps.overview,
+  'TtsStudioOps.status': TtsStudioOps.status,
+  'TtsStudioOps.unvoiced': TtsStudioOps.unvoiced,
+  'TtsStudioOps.render': TtsStudioOps.render,
+  'TtsStudioOps.cancel': TtsStudioOps.cancel,
+  'TtsStudioOps.retry': TtsStudioOps.retry,
   'UrlImportOps.probe': UrlImportOps.probe,
   'UrlImportOps.importVideo': UrlImportOps.importVideo,
   'WebSearchOps.search': WebSearchOps.search,

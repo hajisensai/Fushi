@@ -38,6 +38,7 @@ export 'src/ops/specs/leaderboard_ops.dart';
 export 'src/ops/specs/server_storage_ops.dart';
 export 'src/ops/specs/server_task_ops.dart';
 export 'src/ops/specs/subscription_ops.dart';
+export 'src/ops/specs/tts_studio_ops.dart';
 export 'src/ops/specs/url_import_ops.dart';
 export 'src/ops/specs/web_search_ops.dart';
 export 'src/ops/op_undo_kit.dart';
