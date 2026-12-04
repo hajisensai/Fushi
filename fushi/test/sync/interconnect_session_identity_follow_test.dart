@@ -14,14 +14,13 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/real_until.dart';
+
 const String _url = 'http://127.0.0.1:9';
 
-/// 等 [read] 变成 [want]（写入广播触发的重读是异步的）；最多约 2 秒。
-Future<void> _until(String? Function() read, String want) async {
-  for (int i = 0; i < 200 && read() != want; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-}
+/// 等 [read] 变成 [want]（写入广播触发的重读是异步的）：只看状态，不按轮数封顶。
+Future<void> _until(String? Function() read, String want) =>
+    untilReal(() => read() == want, what: 'resolvedHostIdentity == $want');
 
 void main() {
   setUp(resetInterconnectRaceCache);

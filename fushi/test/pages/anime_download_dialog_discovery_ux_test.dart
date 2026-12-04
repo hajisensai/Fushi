@@ -30,6 +30,7 @@ import '../helpers/test_platform_services.dart';
 import '../torrent/nyaa_html_fixture.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/pump_real_until.dart';
 import '../helpers/real_until.dart';
 
 /// 番剧下载「发现」流 UX 回归：
@@ -853,16 +854,13 @@ void main() {
       await pumpDialog(tester, appModel, torrent: _kTorrent);
       expect(subscribeButton(tester).onPressed, isNotNull);
 
-      await tester.runAsync(() async {
-        await tester.tap(
-          find.text(t.download_subscription_download_and_create),
-        );
-        for (int i = 0; i < 200; i++) {
-          await tester.pump();
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-          if (find.byType(SnackBar).evaluate().isNotEmpty) break;
-        }
-      });
+      await tester.tap(find.text(t.download_subscription_download_and_create));
+      await pumpRealUntil(
+        tester,
+        () => find.byType(SnackBar).evaluate().isNotEmpty,
+        what: '建订阅失败的 SnackBar 出现',
+        realStep: const Duration(milliseconds: 10),
+      );
       await tester.pump();
 
       expect(appModel.pipeline.enqueued, hasLength(1), reason: '任务照常入队');
