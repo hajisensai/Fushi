@@ -281,7 +281,9 @@ void main() {
     final int eventsBefore = client.events.length;
 
     client.completeFailover(true);
-    await driveUntil(tester, () => client.events.length > eventsBefore);
+    // 等的是「这一问已处理完」（标记落下与取代判定同一个同步段），不是「出了新事件」：
+    // 正确实现恰恰不出新事件，等它只会挂到超时。
+    await driveUntil(tester, () => !hooks.debugStreamRouteFailoverInFlight);
     expect(client.events.sublist(eventsBefore), isEmpty);
     expect(client.streamRequests('ep-a'), 1);
     expect(client.events, isNot(contains('stop:ep-a@$interruptedAtMs')));
