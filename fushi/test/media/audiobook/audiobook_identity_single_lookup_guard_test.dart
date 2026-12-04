@@ -7,6 +7,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// 源码守卫（v183 I1 / BUG-5782）：「按正文 bookKey 找有声书 / 字幕书」只有一个入口，
 /// 即 `packages/fushi_audio/lib/src/audiobook/audiobook_identity.dart` 的身份换算
 /// （`loadAudiobookIdentityRowsForBody` / `AudiobookRepository.resolveReaderBook`）。
@@ -164,10 +166,8 @@ void main() {
           '删书前快照 audiobooks 行登记的原件路径、判有没有原件（两表的行逐一看）',
     };
     final RegExp field = RegExp(r'\baudiobooksRow\b');
-    bool usesField(File f) => f
-        .readAsLinesSync()
-        .where((String l) => !l.trimLeft().startsWith('//'))
-        .any(field.hasMatch);
+    bool usesField(File f) =>
+        field.hasMatch(maskComments(f.readAsStringSync()));
     final List<String> offenders = <String>[
       for (final File f in libDartFiles())
         if (!rowLevel.containsKey(rel(f)) && usesField(f)) rel(f),
