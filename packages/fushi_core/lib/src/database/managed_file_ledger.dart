@@ -215,13 +215,51 @@ final class _CollectPathElements implements PathElementMapper {
 /// SQLite 一条语句的变量上限之内的分批大小。
 const int _kChunk = 400;
 
-/// `managed_files f` 上的「最外层在册条目」：不是待删，且不落在另一条不是待删的目录型
-/// 条目里面（目录的字节已含它，存储页不重复计）。
-const String _kTopLevelLiveSql =
-    "f.state != 'pending_delete' AND NOT EXISTS (SELECT 1 FROM managed_files d "
-    "WHERE d.is_dir = 1 AND d.state != 'pending_delete' AND d.root_id = "
-    "f.root_id AND substr(f.rel_path, 1, length(d.rel_path) + 1) = "
-    "d.rel_path || '/')";
+/// 一条在册（不是待删）的账本行，[ManagedFileLedger._inRegister] 读出来的形态。
+final class _RegisterRow {
+  const _RegisterRow(this.key, this.areaId, this.isDir, this.state, this.bytes);
+
+  final ManagedFileKey key;
+  final String areaId;
+  final bool isDir;
+  final String state;
+  final int? bytes;
+}
+
+/// 在册的行与它们之间的「目录罩着」关系（[ManagedFileLedger.usageByArea] /
+/// [ManagedFileLedger.usageEntries] 的同一个「最外层」口径）。
+///
+/// 「最外层」= 不落在另一条在册的目录型条目里面（目录的字节已含它，不重复计）。判定按每行
+/// 的祖先前缀在目录键集合里等值查：O(行数 × 路径深度)，不在 SQL 里做前缀自连接（那用不上
+/// 索引，是 O(n²)）。
+final class _Register {
+  _Register(this.rows)
+    : _dirs = <ManagedFileKey>{
+        for (final _RegisterRow r in rows)
+          if (r.isDir) r.key,
+      };
+
+  final List<_RegisterRow> rows;
+  final Set<ManagedFileKey> _dirs;
+
+  /// 罩着 [key] 的最外层在册目录（不含 [key] 自己）；没有返回 null。从最短的前缀查起，
+  /// 第一个命中的就是最外层。
+  ManagedFileKey? outermostDirAbove(ManagedFileKey key) {
+    final String rel = key.rel;
+    for (int i = rel.indexOf('/'); i >= 0; i = rel.indexOf('/', i + 1)) {
+      final ManagedFileKey candidate = ManagedFileKey(
+        key.root,
+        rel.substring(0, i),
+      );
+      if (_dirs.contains(candidate)) return candidate;
+    }
+    return null;
+  }
+
+  /// 最外层的在册行。
+  Iterable<_RegisterRow> get topLevel =>
+      rows.where((_RegisterRow r) => outermostDirAbove(r.key) == null);
+}
 
 /// 账本会登记的全部区域（`StorageArea.id`）：路径清单上账本列声明的区域，加上属主派生
 /// 目录（[ManagedDerivedDir]）落在的区域。宿主据此知道哪些区域的占用由账本给出（存储页，
@@ -313,13 +351,16 @@ final class ManagedFileLedger {
     if (add.isEmpty && release.isEmpty) return report;
     await _db.batch((Batch b) {
       for (final (String ownerId, _Wanted w) in add) {
-        // 先保证文件行在、且不是待删（被重新引用的待删文件复活），再登记引用。
+        // 先保证文件行在、且不是待删（被重新引用的待删文件复活），再登记引用。复活的行
+        // 清掉字节与核对时刻：释放之后盘上可能已是别的内容，由下一轮测量补（存储页这时
+        // 显示「测量中」）。
         b.customStatement(
           'INSERT INTO managed_files (root_id, rel_path, area_id, is_dir, state, '
           "state_since, attempts, created_at) VALUES (?, ?, ?, ?, 'live', ?, 0, ?) "
           'ON CONFLICT (root_id, rel_path) DO UPDATE SET '
           "state = 'live', state_since = excluded.state_since, attempts = 0, "
-          "last_error = NULL WHERE managed_files.state = 'pending_delete'",
+          'last_error = NULL, bytes = NULL, last_verified_at = NULL '
+          "WHERE managed_files.state = 'pending_delete'",
           <Object>[
             w.key.root.name,
             w.key.rel,
@@ -800,14 +841,16 @@ final class ManagedFileLedger {
     }
   }
 
-  /// [keys] 复活为 `live`（回收前核对发现仍被引用）。引用由队列排空 / 对账补登记。
+  /// [keys] 复活为 `live`（回收前核对发现仍被引用）。引用由队列排空 / 对账补登记；字节与
+  /// 核对时刻清掉，由下一轮测量补（释放之后盘上可能已是别的内容）。
   Future<void> revive(Iterable<ManagedFileKey> keys) async {
     final int now = _now();
     await _db.batch((Batch b) {
       for (final ManagedFileKey key in keys) {
         b.customStatement(
           "UPDATE managed_files SET state = 'live', state_since = ?, "
-          'attempts = 0, last_error = NULL WHERE root_id = ? AND rel_path = ? '
+          'attempts = 0, last_error = NULL, bytes = NULL, last_verified_at = NULL '
+          'WHERE root_id = ? AND rel_path = ? '
           "AND state = 'pending_delete'",
           <Object>[now, key.root.name, key.rel],
         );
@@ -915,11 +958,16 @@ final class ManagedFileLedger {
           ))
           .get();
 
-  /// 对账结果：[present] 时置 `live`、写 [bytes]（null = 不改）与核对时刻；否则置 `missing`。
+  /// 对账 / 测量结果：[present] 时置 `live`、写这一次测到的 [bytes] 与核对时刻（[bytes] 为
+  /// null = 这次没量出来（被占用 / 权限），保留上次的值）；不在盘上置 `missing` 并清掉字节
+  /// （不占空间，重新出现时重测）。
+  ///
+  /// 字节是「核对时刻的整树大小」：登记之后目录内容还会变（重新制作 TTS、换音频 / 字幕），
+  /// 所以每次测量都覆盖写，不是只补空值（引擎 `ManagedFileKeeper` 的测量一轮把每条都重新量）。
   Future<void> recordVerified(
     ManagedFileKey key, {
     required bool present,
-    int? bytes,
+    required int? bytes,
   }) {
     final int now = _now();
     final ManagedFileState state = present
@@ -928,12 +976,14 @@ final class ManagedFileLedger {
     return _db.customUpdate(
       'UPDATE managed_files SET state = ?, '
       'state_since = CASE WHEN state = ? THEN state_since ELSE ? END, '
-      'bytes = COALESCE(?, bytes), last_verified_at = ? '
+      'bytes = CASE WHEN ? THEN COALESCE(?, bytes) ELSE NULL END, '
+      'last_verified_at = ? '
       "WHERE root_id = ? AND rel_path = ? AND state != 'pending_delete'",
       variables: <Variable<Object>>[
         Variable<String>(state.sqlValue),
         Variable<String>(state.sqlValue),
         Variable<int>(now),
+        Variable<bool>(present),
         Variable<int>(bytes),
         Variable<int>(now),
         Variable<String>(key.root.name),
@@ -1005,74 +1055,94 @@ final class ManagedFileLedger {
   }
 
   /// 各区域在账本里的用量（存储页受管区域的总量，BUG-5818）：只算「最外层」的条目——落在
-  /// 另一条目录型条目里面的文件（有声书持久目录里登记过的音频）已经算在目录的字节里，
-  /// 不重复计。`unmeasured` = 还在盘上、还没对账测过大小的条数（`missing` 的不在盘上，
-  /// 不算待测）。
+  /// 另一条在册目录型条目里面的文件（有声书持久目录里登记过的音频）已经算在目录的字节里，
+  /// 不重复计。`files` 数最外层的在册条目（含 `missing`）；`measuredBytes` 只加在盘上
+  /// （`live`）且测过的；`unmeasured` = 在盘上、还没测过大小的条数（`missing` 的不在盘上，
+  /// 不算待测）。与 [usageEntries] 同一份读取、同一个「最外层」口径。
   Future<Map<String, ManagedAreaUsage>> usageByArea() async {
-    final List<QueryRow> rows = await _db
-        .customSelect(
-          'SELECT area_id, COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS b, '
-          "SUM(CASE WHEN bytes IS NULL AND state = 'live' THEN 1 ELSE 0 END) "
-          'AS u FROM managed_files f WHERE $_kTopLevelLiveSql GROUP BY area_id',
-          readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
-            _db.managedFiles,
-          },
-        )
-        .get();
-    return <String, ManagedAreaUsage>{
-      for (final QueryRow row in rows)
-        row.read<String>('area_id'): (
-          files: row.read<int>('n'),
-          measuredBytes: row.read<int>('b'),
-          unmeasured: row.read<int>('u'),
-        ),
-    };
+    final Map<String, ManagedAreaUsage> out = <String, ManagedAreaUsage>{};
+    for (final _RegisterRow row in (await _inRegister()).topLevel) {
+      final ManagedAreaUsage before =
+          out[row.areaId] ?? (files: 0, measuredBytes: 0, unmeasured: 0);
+      final bool onDisk = row.state == ManagedFileState.live.sqlValue;
+      out[row.areaId] = (
+        files: before.files + 1,
+        measuredBytes: before.measuredBytes + (onDisk ? row.bytes ?? 0 : 0),
+        unmeasured: before.unmeasured + (onDisk && row.bytes == null ? 1 : 0),
+      );
+    }
+    return out;
   }
 
   /// 最外层的在盘条目与它们的属主（存储页受管区域的明细与总量，BUG-5818）。与
   /// [usageByArea] 同一个「最外层」口径，只取 `live`（`missing` 不在盘上，不占空间）；
-  /// 落在目录型条目里的文件的引用并到那个目录上。
+  /// 落在目录型条目里的文件的引用并到罩着它的最外层目录上。
+  ///
+  /// 两张表各顺序读一遍，归并在内存里做（见 [_Register]）：存储页每次扫描都读它，对账
+  /// 也在同一条连接上，查询不能随条目数平方增长。
   Future<List<ManagedUsageEntry>> usageEntries() async {
-    final List<QueryRow> rows = await _db
+    final _Register register = await _inRegister();
+    final Map<ManagedFileKey, ManagedUsageEntry> out =
+        <ManagedFileKey, ManagedUsageEntry>{
+          for (final _RegisterRow row in register.topLevel)
+            if (row.state == ManagedFileState.live.sqlValue)
+              row.key: ManagedUsageEntry(
+                key: row.key,
+                areaId: row.areaId,
+                isDir: row.isDir,
+                bytes: row.bytes,
+                owners: <ManagedFileOwner>{},
+              ),
+        };
+    if (out.isEmpty) return const <ManagedUsageEntry>[];
+    final List<QueryRow> refs = await _db
         .customSelect(
-          'SELECT f.root_id, f.rel_path, f.area_id, f.is_dir, f.bytes, '
-          'r.owner_kind, r.owner_id FROM managed_files f '
-          'LEFT JOIN managed_file_refs r ON r.root_id = f.root_id AND '
-          '(r.rel_path = f.rel_path OR (f.is_dir = 1 AND '
-          "substr(r.rel_path, 1, length(f.rel_path) + 1) = f.rel_path || '/')) "
-          "WHERE f.state = 'live' AND $_kTopLevelLiveSql "
-          'ORDER BY f.root_id, f.rel_path',
+          'SELECT root_id, rel_path, owner_kind, owner_id FROM managed_file_refs',
           readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
-            _db.managedFiles,
             _db.managedFileRefs,
           },
         )
         .get();
-    final Map<ManagedFileKey, ManagedUsageEntry> out =
-        <ManagedFileKey, ManagedUsageEntry>{};
-    for (final QueryRow row in rows) {
-      final StorageRootId? root = _rootOf(row.read<String>('root_id'));
-      if (root == null) continue;
+    for (final QueryRow ref in refs) {
+      final StorageRootId? root = _rootOf(ref.read<String>('root_id'));
+      final ManagedFileOwnerKind? kind = ManagedFileOwnerKind.fromSql(
+        ref.read<String>('owner_kind'),
+      );
+      if (root == null || kind == null) continue;
       final ManagedFileKey key = ManagedFileKey(
         root,
-        row.read<String>('rel_path'),
+        ref.read<String>('rel_path'),
       );
-      final ManagedUsageEntry entry = out[key] ??= ManagedUsageEntry(
-        key: key,
-        areaId: row.read<String>('area_id'),
-        isDir: row.read<int>('is_dir') == 1,
-        bytes: row.readNullable<int>('bytes'),
-        owners: <ManagedFileOwner>{},
-      );
-      final String? kindName = row.readNullable<String>('owner_kind');
-      final ManagedFileOwnerKind? kind = kindName == null
-          ? null
-          : ManagedFileOwnerKind.fromSql(kindName);
-      if (kind != null) {
-        entry.owners.add((kind: kind, id: row.read<String>('owner_id')));
-      }
+      final ManagedUsageEntry? entry =
+          out[register.outermostDirAbove(key) ?? key];
+      entry?.owners.add((kind: kind, id: ref.read<String>('owner_id')));
     }
-    return out.values.toList();
+    return out.values.toList(growable: false);
+  }
+
+  /// 在册（不是待删）的全部行，按键排好（输出顺序稳定）。
+  Future<_Register> _inRegister() async {
+    final List<QueryRow> rows = await _db
+        .customSelect(
+          'SELECT root_id, rel_path, area_id, is_dir, state, bytes FROM '
+          "managed_files WHERE state != 'pending_delete' "
+          'ORDER BY root_id, rel_path',
+          readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+            _db.managedFiles,
+          },
+        )
+        .get();
+    return _Register(<_RegisterRow>[
+      for (final QueryRow row in rows)
+        if (_rootOf(row.read<String>('root_id')) case final StorageRootId root)
+          _RegisterRow(
+            ManagedFileKey(root, row.read<String>('rel_path')),
+            row.read<String>('area_id'),
+            row.read<int>('is_dir') == 1,
+            row.read<String>('state'),
+            row.readNullable<int>('bytes'),
+          ),
+    ]);
   }
 
   void _notifyLedgerChanged() => _db.notifyUpdates(<TableUpdate>{
