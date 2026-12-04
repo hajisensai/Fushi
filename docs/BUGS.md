@@ -37,10 +37,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5058 条。点号进各自文件。
+> 共 5060 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5838](bugs/BUG-5838-tts-backfill-sections-from-last-job.md) | ✅ | ✅ | 补回未配音句按队列里最近一个任务的章重做，不按补回句所在的章 |
+| [BUG-5837](bugs/BUG-5837-tts-studio-reuse-positional.md) | ✅ | ✅ | 有声书制作台沿用已入库的章按任务内位置找，换了选章就一章也沿用不上 |
 | [BUG-5836](bugs/BUG-5836-sched-old-slot-no-take-lock.md) | 🚧 | 🚧 | 过渡期：代数 ≤30 的调度器发旧版 worker_slot.sh，不认接管者锁 take.lock |
 | [BUG-5835](bugs/BUG-5835-regex-ledger-evidence-full-source.md) | 🚧 | 🚧 | 正则账本证据核验只核一条来源，能被同行拼接 / 同名调用绕过 |
 | [BUG-5834](bugs/BUG-5834-srs-empty-legacy-main-tables-block-open.md) | ✅ | ✅ | srs-empty-legacy-main-tables-block-open |
