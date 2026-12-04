@@ -234,6 +234,10 @@ void main() {
   test('解不开的本地发音库登记行原样留着，计数进账本 detail', () async {
     await seedV182Layout();
     await db.customStatement(
+      'INSERT OR IGNORE INTO profiles (id, name, uid, created_at, updated_at) '
+      "VALUES (77, 'Layout', '0193a000-0000-7000-8000-0000000000aa', 0, 0)",
+    );
+    await db.customStatement(
       'INSERT INTO profile_settings (profile_id, category, key, value) '
       "VALUES (77, 'pref', 'local_audio_dbs', 'j:[not json')",
     );
