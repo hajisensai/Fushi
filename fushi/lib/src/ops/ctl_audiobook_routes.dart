@@ -8,8 +8,11 @@ import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show
         AudiobookAlignmentMessages,
         AudiobookAlignmentResult,
+        AudiobookAudioReplacement,
         alignAndPersistAudiobook,
         replaceAudiobookAudio;
+import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart'
+    show CueFileSplitFailed;
 import 'package:fushi_engine/media/audiobook/audiobook_subtitle_formats.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_engine_importers.dart'
@@ -295,6 +298,7 @@ class _AudiobookHandlers {
             'subtitleReplaced': outcome.subtitleReplaced,
             'bodyRebuilt': outcome.bodyRebuilt,
             if (outcome.subtitleReplaced) 'cues': outcome.cueCount,
+            ..._cuesNotSplitFields(outcome.cuesNotSplit),
           };
         },
       );
@@ -325,18 +329,20 @@ class _AudiobookHandlers {
             ..report(phase: 'copying');
           await stopPlayback();
           // 与服务端有声书库根重扫补音频同一个引擎入口：连配对 SrtBook 的音频一起换。
-          final List<String> persisted = await replaceAudiobookAudio(
-            db: _db,
-            bookKey: bookKey,
-            audioPaths: audio,
-            onProgress: (int copied, int total) =>
-                task.report(progress: total > 0 ? copied / total : null),
-          );
+          final AudiobookAudioReplacement replaced =
+              await replaceAudiobookAudio(
+                db: _db,
+                bookKey: bookKey,
+                audioPaths: audio,
+                onProgress: (int copied, int total) =>
+                    task.report(progress: total > 0 ? copied / total : null),
+              );
           _refreshShelf();
           return <String, Object?>{
             'key': key.wire,
             'mode': 'audio_replace',
-            'audioFiles': persisted.length,
+            'audioFiles': replaced.persistedAudioPaths.length,
+            ..._cuesNotSplitFields(replaced.cuesNotSplit),
           };
         },
       );
@@ -392,10 +398,22 @@ class _AudiobookHandlers {
           'health': result.health.kind.name,
           if (result.health.reason != null)
             'healthReason': result.health.reason,
+          ..._cuesNotSplitFields(result.cuesNotSplit),
         };
       },
     );
   }
+
+  /// BUG-5829：cue 没能分到各音频文件（有文件探不出时长）时，任务结果里带上探不出
+  /// 的文件名，调用方（CLI / AI 助手）据此告诉用户第 2 个文件起的句子对不上。
+  static Map<String, Object?> _cuesNotSplitFields(
+    CueFileSplitFailed? failure,
+  ) => failure == null
+      ? const <String, Object?>{}
+      : <String, Object?>{
+          'cuesNotSplitFiles': failure.unprobedFileNames,
+          'cuesNotSplitReason': failure.reason,
+        };
 
   // ── 重新匹配 ─────────────────────────────────────────────────────────
 
@@ -458,6 +476,7 @@ class _AudiobookHandlers {
           'rate': (outcome.result.matchRate * 10000).round() / 100,
           'window': outcome.searchWindow,
           'threshold': outcome.similarityThreshold,
+          ..._cuesNotSplitFields(outcome.cuesNotSplit),
         };
       },
     );

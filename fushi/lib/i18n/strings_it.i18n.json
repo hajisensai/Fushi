@@ -1072,6 +1072,7 @@
   "audiobook_auto_transcribe_without_text_hint": "Quando un download non ha un EPUB o un file di testo, aggiunge la trascrizione come libro di sottotitoli. Senza il testo del libro i sottotitoli sono meno accurati.",
   "audiobook_background_play": "Continua dopo l'uscita",
   "audiobook_background_play_hint": "Se disattivato, l'audiolibro si ferma quando esci dal lettore. Attivalo per continuare in background.",
+  "audiobook_cue_split_failed": "Subtitle timing stays on the first audio file: couldn't read the length of $files",
   "audiobook_delete": "Elimina audiolibro",
   "audiobook_delete_confirm": "Eliminare l'audiolibro allegato? I suoi file audio vengono rimossi da questo dispositivo.",
   "audiobook_export_clip": "Esporta clip video",

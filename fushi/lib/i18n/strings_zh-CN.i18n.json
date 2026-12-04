@@ -1072,6 +1072,7 @@
   "audiobook_auto_transcribe_without_text_hint": "下载里没有 EPUB 或文本正文时，把转录结果作为独立字幕书入库。没有正文对照，字幕准确度较差。",
   "audiobook_background_play": "退出后继续播放",
   "audiobook_background_play_hint": "关闭时，退出阅读页即停止有声书播放；开启后退出仍在后台继续播放。",
+  "audiobook_cue_split_failed": "字幕时间轴没能分到各音频文件：读不出 $files 的时长",
   "audiobook_delete": "删除有声书",
   "audiobook_delete_confirm": "删除已附加的有声书？它的音频文件会从本机删除。",
   "audiobook_export_clip": "导出片段视频",

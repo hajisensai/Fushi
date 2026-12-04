@@ -277,6 +277,11 @@ void main() {
 
   test('独立字幕书目录补分段 → 重扫按自然序就地加进清单，进度与身份不变；删断点之后的分段'
       '跟着删、进度保留，删掉断点所在的分段进度归零', () async {
+    // 测试里的 mp3 是假字节，ffprobe 探不出时长（会被报成 cue 没分到各文件，
+    // BUG-5829）。这条测的是文件清单的就地更新：给每段一个比全部字幕都长的时长，
+    // cue 全落在第 1 段、时间不变。
+    AudiobookStorage.audioDurationProbeMs = (String path) async => 3600000;
+    addTearDown(() => AudiobookStorage.audioDurationProbeMs = null);
     final String book = p.join(root.path, 'Neko');
     _write(p.join(book, 'Part 1.mp3'));
     _write(p.join(book, 'Part 10.mp3'));
@@ -356,6 +361,11 @@ void main() {
   });
 
   test('EPUB 有声书目录补分段、再换字幕 → 有声书行与配对字幕书一起更新，旧字幕副本回收', () async {
+    // 测试里的 mp3 是假字节，ffprobe 探不出时长（会被报成 cue 没分到各文件，
+    // BUG-5829）。这条测的是文件清单的就地更新：给每段一个比全部字幕都长的时长，
+    // cue 全落在第 1 段、时间不变。
+    AudiobookStorage.audioDurationProbeMs = (String path) async => 3600000;
+    addTearDown(() => AudiobookStorage.audioDurationProbeMs = null);
     final File txt = File(p.join(tmp.path, 'neko.txt'))
       ..writeAsStringSync('吾輩は猫である。\n\n名前はまだ無い。\n\nどこで生れたかとんと見当がつかぬ。\n');
     final Uint8List epub = await TextToEpub.convert(file: txt, title: 'Neko');
@@ -563,7 +573,9 @@ void main() {
     expect(await persistedSubtitles(bookKey), hasLength(1));
   });
 
-  test('探不出时长（未装配 / 坏文件）时 cue 留在第 0 个文件，不猜', () async {
+  // BUG-5829：探不出时长时不猜、cue 留在第 0 个文件，但这本书不能报成导入成功不提：
+  // 扫描结果按部分失败报出来（书照常入库），EPUB 有声书的健康度降成 partial。
+  test('独立字幕书：探不出时长时 cue 留在第 0 个文件，扫描结果报出来', () async {
     fakeDurations(<String, int>{'01.mp3': 2000});
     addTearDown(() => AudiobookStorage.audioDurationProbeMs = null);
     final String book = p.join(root.path, 'Neko');
@@ -571,12 +583,44 @@ void main() {
     _write(p.join(book, '02.mp3'));
     _writeText(p.join(book, 'neko.srt'), srtV2);
 
-    expect((await scan()).audiobooksAdded, 1);
+    final ScanSummary summary = await scan();
+    expect(summary.audiobooksAdded, 1, reason: '不挡导入');
+    expect(summary.errors, hasLength(1));
+    expect(summary.errors.single, contains('stay on the first audio file'));
+    expect(summary.errors.single, contains('no duration for 02.mp3'));
     final SrtBook imported = await standalone('Neko');
     expect(
       placement(await SrtBookRepository(db).cuesFor(imported.uid)),
       <(int, int)>[(0, 0), (0, 2000), (0, 4000)],
     );
+  });
+
+  test('EPUB 有声书：探不出时长时健康度降成 partial、reason 写明，扫描结果报出来', () async {
+    fakeDurations(<String, int>{'01.mp3': 2000});
+    addTearDown(() => AudiobookStorage.audioDurationProbeMs = null);
+    final File txt = File(p.join(tmp.path, 'neko.txt'))
+      ..writeAsStringSync('吾輩は猫である。\n\n名前はまだ無い。\n\nどこで生れたかとんと見当がつかぬ。\n');
+    final Uint8List epub = await TextToEpub.convert(file: txt, title: 'Neko');
+    final String book = p.join(root.path, 'Neko');
+    _write(p.join(book, 'Neko.epub'), epub);
+    _writeText(p.join(book, 'neko.srt'), srtV2);
+    _write(p.join(book, '01.mp3'));
+    _write(p.join(book, '02.mp3'));
+
+    final ScanSummary summary = await scan();
+    expect(summary.audiobooksAdded, 1);
+    expect(summary.errors.single, contains('no duration for 02.mp3'));
+    final String bookKey = (await db.getAllAudiobooks()).single.bookKey;
+    expect(
+      placement(await AudiobookRepository(db).cuesForBook(bookKey)),
+      <(int, int)>[(0, 0), (0, 2000), (0, 4000)],
+    );
+    final AudiobookRepository repo = AudiobookRepository(db);
+    final AudiobookHealth health = await repo.resolveHealth(
+      (await repo.findByBookKey(bookKey))!,
+    );
+    expect(health.kind, isNot(HealthKind.ok));
+    expect(health.reason, contains('no duration for 02.mp3'));
   });
 
   // ── 互联清单的内容版本（contentRevision）────────────────────────────────

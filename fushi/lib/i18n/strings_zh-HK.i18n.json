@@ -1072,6 +1072,7 @@
   "audiobook_auto_transcribe_without_text_hint": "下載內容裡沒有 EPUB 或文字正文時，把轉錄結果作為獨立字幕書入庫。沒有正文對照，字幕準確度較差。",
   "audiobook_background_play": "離開後繼續播放",
   "audiobook_background_play_hint": "關閉時，離開閱讀頁即停止有聲書播放；開啟後離開仍在背景繼續播放。",
+  "audiobook_cue_split_failed": "Subtitle timing stays on the first audio file: couldn't read the length of $files",
   "audiobook_delete": "刪除有聲書",
   "audiobook_delete_confirm": "刪除已附加的有聲書？它的音頻檔案會從本機刪除。",
   "audiobook_export_clip": "導出片段影片",

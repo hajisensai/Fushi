@@ -963,12 +963,6 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
         },
       );
 
-      if (parsed != null) {
-        await widget.repo.writeHealth(
-          bookKey: widget.bookKey,
-          health: parsed.health,
-        );
-      }
       // TODO-1288：EPUB-backed 有声书导入必须补写一条配对 srt_books 行，否则互联
       // host 的 hasAudiobook 判据（local_library_host_service
       // ._srtBackedAudiobookKeys 要求 audiobooks + srt_books 两表齐备）认不出这本
@@ -995,34 +989,60 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
           );
         }
       }
+      AudiobookHealth? health;
+      CueFileSplitFailed? cuesNotSplit;
       if (parsed != null) {
         // TODO-811 / BUG-4279: single-timeline subtitles (srt/vtt/ass/ssa/lrc) put
         // every cue on file 0; with several audio files the shared engine helper
         // (same one the server, discovery and book imports use) probes the file
         // durations and rebinds each cue to its real file + local time.
+        // BUG-5829: when a file's duration can't be read the cues stay on file 0;
+        // the health is downgraded and the toast says so instead of "success".
+        List<AudioCue> cues = parsed.cues;
+        health = parsed.health;
         if (persistedAlignment != null) {
-          await splitSingleTimelineCuesAcrossAudioFiles(
-            cues: parsed.cues,
-            subtitlePath: persistedAlignment,
-            audioPaths: persistedPaths,
-          );
+          final CueFileSplitOutcome split =
+              await splitSingleTimelineCuesAcrossAudioFiles(
+                cues: cues,
+                subtitlePath: persistedAlignment,
+                audioPaths: persistedPaths,
+              );
+          switch (split) {
+            case CueFileSplitNotNeeded(cues: final List<AudioCue> kept):
+              cues = kept;
+            case CueFileSplitDone(cues: final List<AudioCue> placed):
+              cues = placed;
+            case CueFileSplitFailed(cues: final List<AudioCue> kept):
+              cues = kept;
+              cuesNotSplit = split;
+          }
+          health = healthWithCueFileSplit(health, split);
         }
-        await widget.repo.saveCues(bookKey: widget.bookKey, cues: parsed.cues);
+        await widget.repo.writeHealth(bookKey: widget.bookKey, health: health);
+        await widget.repo.saveCues(bookKey: widget.bookKey, cues: cues);
         await widget.repo.updateHealthOverlay(
           bookKey: widget.bookKey,
-          health: parsed.health,
+          health: health,
         );
       }
       reportProgress(1, t.import_step_done);
 
       if (mounted) {
-        final String? tail = parsed != null
-            ? summarizeAudiobookHealth(parsed.health)
+        final String? tail = health != null
+            ? summarizeAudiobookHealth(health)
             : null;
         final String msg = tail == null
             ? t.audiobook_import_success
             : '${t.audiobook_import_success} · $tail';
-        FushiToast.show(msg: msg, severity: ToastSeverity.success);
+        if (cuesNotSplit != null) {
+          FushiToast.show(
+            msg: '$msg\n${summarizeCuesNotSplit(cuesNotSplit)}',
+            toastLength: Toast.LENGTH_LONG,
+            severity: ToastSeverity.warning,
+          );
+        } else {
+          FushiToast.show(msg: msg, severity: ToastSeverity.success);
+        }
         closeOwnRoute(context, true); // true = reload player
       }
     } on FileSystemException catch (e, stack) {

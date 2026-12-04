@@ -89,7 +89,9 @@ Future<SrtBook> importAudiobookshelfSubtitleBook({
   final List<AudioTrackSpan> spans = <AudioTrackSpan>[
     for (final RemoteAudioTrack t in tracks) t.span,
   ];
-  final SrtBook book = await importStandaloneSubtitleBook(
+  // cue 由 [cueTransform] 按服务器音轨的偏移切（不探本机文件时长），所以
+  // `cuesNotSplit` 恒为 null，这里只取书。
+  final SrtBook book = (await importStandaloneSubtitleBook(
     db: db,
     repo: repo,
     title: title,
@@ -101,7 +103,7 @@ Future<SrtBook> importAudiobookshelfSubtitleBook({
     persistCover: persistCover,
     onProgress: onProgress,
     cueTransform: (List<AudioCue> cues) => splitCuesAcrossTracks(cues, spans),
-  );
+  )).book;
   final int now = DateTime.now().millisecondsSinceEpoch;
   try {
     await bindings.save(

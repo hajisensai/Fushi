@@ -7,6 +7,8 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart'
+    show CueFileSplitFailed;
 import 'package:fushi_engine/media/audiobook/audiobook_subtitle_formats.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
@@ -15,6 +17,7 @@ import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_subti
 import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/src/utils/own_route_exit.dart';
+import 'package:fushi/src/media/import/audiobook_health_summary.dart';
 import 'package:fushi/src/media/import/import_progress_card.dart';
 import 'package:fushi/src/pages/implementations/audiobookshelf/audiobookshelf_subtitle_dialog.dart'
     show chooseAudiobookshelfServerSubtitleFile, orderedServerSubtitles;
@@ -419,10 +422,22 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
           ),
         );
         if (mounted) {
-          FushiToast.show(
-            msg: t.audiobook_import_success,
-            severity: ToastSeverity.success,
-          );
+          // BUG-5829：cue 没能分到各音频文件时书照常更新，但提示不能只说成功。
+          final CueFileSplitFailed? cuesNotSplit = outcome.cuesNotSplit;
+          if (cuesNotSplit != null) {
+            FushiToast.show(
+              msg:
+                  '${t.audiobook_import_success}\n'
+                  '${summarizeCuesNotSplit(cuesNotSplit)}',
+              toastLength: Toast.LENGTH_LONG,
+              severity: ToastSeverity.warning,
+            );
+          } else {
+            FushiToast.show(
+              msg: t.audiobook_import_success,
+              severity: ToastSeverity.success,
+            );
+          }
           closeOwnRoute(context, outcome);
         }
       },

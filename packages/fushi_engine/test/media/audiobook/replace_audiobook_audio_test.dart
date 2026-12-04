@@ -51,12 +51,12 @@ void main() {
     final int importedAt = (await srtRepo.findByBookKey('Book'))!.importedAt;
     await abRepo.updatePositionMs(bookKey: 'Book', positionMs: 900);
 
-    final List<String> out = await replaceAudiobookAudio(
+    final List<String> out = (await replaceAudiobookAudio(
       db: db,
       bookKey: 'Book',
       audioPaths: <String>[a, b],
       copyAudio: false,
-    );
+    )).persistedAudioPaths;
 
     expect(out, <String>[a, b]);
     expect((await abRepo.findByBookKey('Book'))!.audioPaths, <String>[a, b]);
@@ -148,11 +148,11 @@ void main() {
   test('replaceAudiobookAudio: a copy that fails midway keeps both rows and '
       'the old audio', () async {
     final AudiobookRepository abRepo = AudiobookRepository(db);
-    final List<String> first = await replaceAudiobookAudio(
+    final List<String> first = (await replaceAudiobookAudio(
       db: db,
       bookKey: 'Book',
       audioPaths: <String>[writeFile('old.mp3', 'OLD').path],
-    );
+    )).persistedAudioPaths;
     final Directory persist = await AudiobookStorage.ensurePersistDir('Book');
     final Map<String, String> before = snapshot(persist);
     failTranscode();
@@ -269,5 +269,67 @@ void main() {
       '01.mp3': 'NEW',
     });
     expect(after.audioPaths!.map(p.basename), <String>['01.mp3']);
+  });
+
+  group('BUG-5829: cues that cannot be split across the audio files', () {
+    setUp(() {
+      AudiobookStorage.audioDurationProbeMs = (String path) async =>
+          p.basename(path) == 'bad.mp3' ? 0 : 5000;
+    });
+    tearDown(() => AudiobookStorage.audioDurationProbeMs = null);
+
+    test('alignAndPersistAudiobook reports cuesNotSplit and persists a '
+        'downgraded health with the reason', () async {
+      final AudiobookAlignmentResult result = await align(
+        subtitle: writeFile('book.srt', srt('句')).path,
+        audio: <String>[
+          writeFile('01.mp3', 'A').path,
+          writeFile('bad.mp3', 'B').path,
+        ],
+      );
+      expect(result.cuesNotSplit!.unprobedFileNames, <String>['bad.mp3']);
+      expect(result.health.kind, isNot(HealthKind.ok));
+      expect(result.health.reason, contains('no duration for bad.mp3'));
+      final AudiobookRepository repo = AudiobookRepository(db);
+      final AudiobookHealth stored = await repo.resolveHealth(
+        (await repo.findByBookKey('Book'))!,
+      );
+      expect(stored.reason, contains('no duration for bad.mp3'));
+      expect(
+        AudiobookHealth.fromAudiobook(
+          (await repo.findByBookKey('Book'))!,
+        ).reason,
+        contains('no duration for bad.mp3'),
+        reason: 'the health columns carry it too, not only the overlay',
+      );
+    });
+
+    test('replaceAudiobookAudio reports cuesNotSplit when the realignment '
+        'cannot split; null when it can', () async {
+      await align(
+        subtitle: writeFile('book.srt', srt('句')).path,
+        audio: <String>[writeFile('01.mp3', 'A').path],
+      );
+      final AudiobookAudioReplacement bad = await replaceAudiobookAudio(
+        db: db,
+        bookKey: 'Book',
+        audioPaths: <String>[
+          writeFile('01.mp3', 'A').path,
+          writeFile('bad.mp3', 'B').path,
+        ],
+      );
+      expect(bad.cuesNotSplit!.unprobedFileNames, <String>['bad.mp3']);
+
+      final AudiobookAudioReplacement good = await replaceAudiobookAudio(
+        db: db,
+        bookKey: 'Book',
+        audioPaths: <String>[
+          writeFile('01.mp3', 'A').path,
+          writeFile('02.mp3', 'C').path,
+        ],
+      );
+      expect(good.cuesNotSplit, isNull);
+      expect(good.persistedAudioPaths, hasLength(2));
+    });
   });
 }

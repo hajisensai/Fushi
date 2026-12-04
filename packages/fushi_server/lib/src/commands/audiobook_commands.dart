@@ -15,6 +15,8 @@ import 'package:args/args.dart';
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart';
+import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart'
+    show CueFileSplitFailed;
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart'
     show kDiscoverySubtitleExtensions;
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart' show naturalCompare;
@@ -216,6 +218,9 @@ class AudiobookCommands extends CliModule {
           'health': health.kind.name,
           'matchRatePct': health.ratePct,
           if (health.reason != null) 'reason': health.reason,
+          // BUG-5829：cue 没能分到各音频文件（健康度已降成 partial，reason 里有说明）。
+          if (result.cuesNotSplit case final CueFileSplitFailed notSplit)
+            'cuesNotSplitFiles': notSplit.unprobedFileNames,
         });
       } else {
         io.out.writeln(

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/audiobook/audiobook_import_dialog.dart'
     show AudiobookImportDialog;
@@ -6,6 +8,9 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show throwIfAlignmentCancelled;
+import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart';
+import 'package:fushi/src/media/import/audiobook_health_summary.dart'
+    show summarizeCuesNotSplit;
 import 'package:fushi_engine/media/audiobook/book_text_sections.dart'
     show loadBookTextSections;
 import 'package:fushi/i18n/strings.g.dart';
@@ -267,10 +272,20 @@ class SubtitleRematch {
         similarityThreshold: similarityThreshold,
       );
       final String pctStr = (outcome.result.matchRate * 100).toStringAsFixed(2);
-      FushiToast.show(
-        msg: t.audiobook_rematch_result(pct: pctStr, window: searchWindow),
-        severity: ToastSeverity.success,
+      final String msg = t.audiobook_rematch_result(
+        pct: pctStr,
+        window: searchWindow,
       );
+      final CueFileSplitFailed? cuesNotSplit = outcome.cuesNotSplit;
+      if (cuesNotSplit != null) {
+        FushiToast.show(
+          msg: '$msg\n${summarizeCuesNotSplit(cuesNotSplit)}',
+          toastLength: Toast.LENGTH_LONG,
+          severity: ToastSeverity.warning,
+        );
+      } else {
+        FushiToast.show(msg: msg, severity: ToastSeverity.success);
+      }
     } on SubtitleRematchException catch (e) {
       FushiToast.show(
         msg: switch (e.reason) {
@@ -319,12 +334,19 @@ class SubtitleRematchOutcome {
     required this.searchWindow,
     required this.similarityThreshold,
     required this.health,
+    required this.cuesNotSplit,
   });
 
   final MatchResult result;
   final int searchWindow;
   final double similarityThreshold;
+
+  /// 匹配率分档后的健康度；cue 仍没能分到各音频文件时已降级（BUG-5829）。
   final AudiobookHealth health;
+
+  /// 单时间轴字幕 + 多个音频文件、cue 仍在第 0 个文件且这次也探不出时长；null =
+  /// cue 已正确归文件或不需要归。
+  final CueFileSplitFailed? cuesNotSplit;
 }
 
 /// Sasayaki 重匹配本体（无 UI）：用库里已存的 cue 对正文重跑 matcher、落 cue 与
@@ -386,13 +408,43 @@ Future<SubtitleRematchOutcome> rematchStoredAudiobookCues({
   throwIfAlignmentCancelled(isCancelled);
   onPhase?.call('saving');
   SubtitleRematchCodec.applyToCues(cues: cues, result: result);
-  await repo.saveCues(bookKey: bookKey, cues: cues);
+  // BUG-5829：重新匹配重写健康度，不能把「cue 没能分到各音频文件」洗成健康。库里的
+  // cue 还全在第 0 个文件时，按这本书的音频与字幕再走一次共享的归文件入口：这次探得
+  // 出时长就顺手切好（已分过文件的 cue 原样返回），仍探不出就降级健康度并报出来。
+  final Audiobook? ab = await repo.findByBookKey(bookKey);
+  final CueFileSplitOutcome split =
+      await splitSingleTimelineCuesAcrossAudioFiles(
+        cues: cues,
+        subtitlePath: ab?.alignmentPath ?? '',
+        audioPaths: <String>[
+          for (final File f in await resolveAudiobookPlaybackFiles(
+            audioPaths: ab?.audioPaths,
+            audioRoot: ab?.audioRoot,
+          ))
+            f.path,
+        ],
+      );
+  final List<AudioCue> placed;
+  CueFileSplitFailed? cuesNotSplit;
+  switch (split) {
+    case CueFileSplitNotNeeded(cues: final List<AudioCue> kept):
+      placed = kept;
+    case CueFileSplitDone(cues: final List<AudioCue> reindexed):
+      placed = reindexed;
+    case CueFileSplitFailed(cues: final List<AudioCue> kept):
+      placed = kept;
+      cuesNotSplit = split;
+  }
+  await repo.saveCues(bookKey: bookKey, cues: placed);
   final int pct = (result.matchRate * 100).round();
-  final AudiobookHealth health = AudiobookHealth.fromRatePct(
-    ratePct: pct,
-    reason:
-        '${result.matchedCues}/${result.totalCues} cues matched '
-        '(window=$window threshold=$similarityThreshold)',
+  final AudiobookHealth health = healthWithCueFileSplit(
+    AudiobookHealth.fromRatePct(
+      ratePct: pct,
+      reason:
+          '${result.matchedCues}/${result.totalCues} cues matched '
+          '(window=$window threshold=$similarityThreshold)',
+    ),
+    split,
   );
   await repo.updateHealthOverlay(bookKey: bookKey, health: health);
   return SubtitleRematchOutcome(
@@ -400,6 +452,7 @@ Future<SubtitleRematchOutcome> rematchStoredAudiobookCues({
     searchWindow: window,
     similarityThreshold: similarityThreshold,
     health: health,
+    cuesNotSplit: cuesNotSplit,
   );
 }
 

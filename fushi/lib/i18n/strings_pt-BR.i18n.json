@@ -1072,6 +1072,7 @@
   "audiobook_auto_transcribe_without_text_hint": "Quando um download não tem EPUB nem arquivo de texto, adiciona a transcrição como livro de legendas. Sem o texto do livro, as legendas ficam menos precisas.",
   "audiobook_background_play": "Continuar após sair",
   "audiobook_background_play_hint": "Quando desativado, o audiolivro para ao sair do leitor. Ative para continuar em segundo plano.",
+  "audiobook_cue_split_failed": "Subtitle timing stays on the first audio file: couldn't read the length of $files",
   "audiobook_delete": "Excluir audiobook",
   "audiobook_delete_confirm": "Excluir o audiobook anexado? Seus arquivos de áudio são removidos deste dispositivo.",
   "audiobook_export_clip": "Exportar clipe em vídeo",
