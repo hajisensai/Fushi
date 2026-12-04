@@ -47,7 +47,7 @@ void main() {
         reason: '必须提供后台 isolate 版编码函数',
       );
       final RegExp isolateWrap = RegExp(
-        r'Isolate\.run<Uint8List\?>\(\s*\(\)\s*=>\s*encodeClipTextFrameAsJpg\(',
+        r'runIsolateWithRoots<Uint8List\?>\(\s*\(\)\s*=>\s*encodeClipTextFrameAsJpg\(',
       );
       expect(
         isolateWrap.hasMatch(code),

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/scratch_root_reach.dart';
 import '../helpers/source_guard.dart';
 
 /// lib 里的辅助 isolate 默认用 `spawnOwnedIsolate` 起（随所有者退出），`spawnJobScopedIsolate`（不绑所有者）只留给
@@ -36,9 +37,12 @@ void main() {
   test('lib 里 spawnJobScopedIsolate 只出现在登记的按任务起的文件里', () {
     final List<Directory> roots = <Directory>[
       Directory('lib'),
-      for (final FileSystemEntity e in Directory('../packages').listSync())
-        if (e is Directory && Directory('${e.path}/lib').existsSync())
-          Directory('${e.path}/lib'),
+      // 只有依赖闭包里有 fushi_core 的包调得到 spawnJobScopedIsolate；名单与
+      // fushi_isolate_with_roots 的作用域同源（scratch_root_reach.dart）。其余包（如
+      // fushi_lints 规则自己的提示文案）提到这个名字不是调用。
+      for (final String package in scratchRootReachPackages())
+        if (Directory('../packages/$package/lib').existsSync())
+          Directory('../packages/$package/lib'),
     ];
     final Set<String> seen = <String>{};
     int owned = 0;
