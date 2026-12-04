@@ -22,6 +22,8 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/fushi_icon_fonts.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
 
 /// 设计稿 11-20 #18：手机端各模块页顶部大标题统一成书架的规格
 /// （[FushiPageTitleMetrics]）。
@@ -42,7 +44,9 @@ import '../helpers/test_platform_services.dart';
 /// 中文界面：测试默认字体 Ahem 的 CJK 度量接近真实字体、西文宽度失真，「放得下、
 /// 不缩字号」只有中文可信。
 class _ShellAppModel extends AppModel {
-  _ShellAppModel(this._dir) : super(testPlatformServices());
+  _ShellAppModel(this._dir) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final Directory _dir;
 
@@ -66,6 +70,51 @@ class _ShellAppModel extends AppModel {
   @override
   bool get isDatabaseOpen => true;
 
+  // iPhone 上的游戏模块是纯串流接收端（无 texthooker 页签），不随跑测试的
+  // 机器（Windows = 本机 galgame 库 / Mac 桌面 = 带 texthooker）变。
+  @override
+  GamesModuleForm get gamesModuleForm => GamesModuleForm.streamClient;
+
+  @override
+  bool get gamesOffersExternalTexthooker => false;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _ShellAppModelPrefs
+            ? prefsRepo
+            : _ShellAppModelPrefs(prefsRepo),
+      );
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _ShellAppModelDict _unwiredDict = _ShellAppModelDict(
+    unwiredTestDatabase(),
+  );
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _ShellAppModelDict(
+          db,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+}
+
+/// [_ShellAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _ShellAppModelPrefs extends PreferencesRepository {
+  _ShellAppModelPrefs(super.base) : super.sharing();
+
   @override
   bool get isFirstTimeSetup => false;
 
@@ -74,14 +123,11 @@ class _ShellAppModel extends AppModel {
 
   @override
   bool moduleEnabled(ModuleId module) => true;
+}
 
-  // iPhone 上的游戏模块是纯串流接收端（无 texthooker 页签），不随跑测试的
-  // 机器（Windows = 本机 galgame 库 / Mac 桌面 = 带 texthooker）变。
-  @override
-  GamesModuleForm get gamesModuleForm => GamesModuleForm.streamClient;
-
-  @override
-  bool get gamesOffersExternalTexthooker => false;
+/// [_ShellAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _ShellAppModelDict extends DictionaryRepository {
+  _ShellAppModelDict(super.db, {super.onHistoryLoaded, super.isLowMemory});
 
   // 查词页的历史区读词典库；本测试不量查词正文，给空历史。
   @override

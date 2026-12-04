@@ -59,23 +59,30 @@ class MangaOcrSettingsPage extends ConsumerWidget {
             ),
             child: MangaOcrSettingsSection(
               service: ref.watch(mangaOcrServiceProvider),
-              enginePreferenceGetter: () => appModel.mangaOcrEnginePreference,
-              enginePreferenceSetter: appModel.setMangaOcrEnginePreference,
-              parallelTasksGetter: () => appModel.mangaOcrParallelTasks,
-              parallelTasksSetter: appModel.setMangaOcrParallelTasks,
-              ignoreFuriganaGetter: () => appModel.mangaOcrIgnoreFurigana,
-              ignoreFuriganaSetter: appModel.setMangaOcrIgnoreFurigana,
-              localModelGetter: () => appModel.mangaOcrLocalModel,
-              localModelSetter: appModel.setMangaOcrLocalModel,
-              lensLanguageGetter: () => appModel.mangaOcrLensLanguage,
-              lensLanguageSetter: appModel.setMangaOcrLensLanguage,
-              pairedHostModelGetter: () => appModel.mangaOcrPairedHostModel,
-              pairedHostModelSetter: appModel.setMangaOcrPairedHostModel,
+              enginePreferenceGetter: () =>
+                  appModel.prefsRepo.mangaOcrEnginePreference,
+              enginePreferenceSetter:
+                  appModel.prefsRepo.setMangaOcrEnginePreference,
+              parallelTasksGetter: () =>
+                  appModel.prefsRepo.mangaOcrParallelTasks,
+              parallelTasksSetter: appModel.prefsRepo.setMangaOcrParallelTasks,
+              ignoreFuriganaGetter: () =>
+                  appModel.prefsRepo.mangaOcrIgnoreFurigana,
+              ignoreFuriganaSetter:
+                  appModel.prefsRepo.setMangaOcrIgnoreFurigana,
+              localModelGetter: () => appModel.prefsRepo.mangaOcrLocalModel,
+              localModelSetter: appModel.prefsRepo.setMangaOcrLocalModel,
+              lensLanguageGetter: () => appModel.prefsRepo.mangaOcrLensLanguage,
+              lensLanguageSetter: appModel.prefsRepo.setMangaOcrLensLanguage,
+              pairedHostModelGetter: () =>
+                  appModel.prefsRepo.mangaOcrPairedHostModel,
+              pairedHostModelSetter:
+                  appModel.prefsRepo.setMangaOcrPairedHostModel,
               // AI 档位面板按 aiModeGetter 是否为 null 自我门控：AI 模块关掉时不传。
               aiModeGetter: isAiModuleEnabled(appModel.moduleVisibility)
-                  ? () => appModel.mangaOcrAiMode
+                  ? () => appModel.prefsRepo.mangaOcrAiMode
                   : null,
-              aiModeSetter: appModel.setMangaOcrAiMode,
+              aiModeSetter: appModel.prefsRepo.setMangaOcrAiMode,
               aiProviderReady: () => mangaAiOcrProviderReady(appModel),
               openAiSettings: pushAiSettingsPage,
               remoteRunner: createInterconnectMangaOcrRunner(

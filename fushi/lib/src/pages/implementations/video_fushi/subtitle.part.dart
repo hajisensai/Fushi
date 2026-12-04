@@ -778,7 +778,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (_isRemote) {
       final EpisodeProgressKey(uid: String uid, episodeIndex: int ep) =
           _progressKeyOf(session);
-      unawaited(appModel.setRemoteSubtitleSource(uid, ep, null));
+      unawaited(appModel.prefsRepo.setRemoteSubtitleSource(uid, ep, null));
     } else if (_episodes.isEmpty) {
       await widget.repo.saveSubtitleSelection(
         bookUid: _activeBookUid,
@@ -1453,7 +1453,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 播放（fire-and-forget）。
   Future<void> _maybeLoadEmbeddedSubtitleFonts(String videoPath) async {
     if (_isRemote) return;
-    if (!appModel.videoRespectAssStyle) return;
+    if (!appModel.prefsRepo.videoRespectAssStyle) return;
     final Set<String> families = await _embeddedFontLoader.loadForVideo(
       videoPath,
     );
@@ -2089,7 +2089,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 时直接返回：不发请求、不提示，字幕只在本机生效——上传会改掉所有 peer 在这一
   /// 集看到的默认字幕。
   Future<void> _uploadRemoteSubtitleToHost(String path) async {
-    if (!appModel.videoSubtitleAutoUploadToHost) return;
+    if (!appModel.prefsRepo.videoSubtitleAutoUploadToHost) return;
     final (InterconnectSyncBackend, String, HostEpisodeIndex)? target =
         _remoteHostVideoTarget();
     if (target == null) return;
@@ -3063,7 +3063,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
           phase: GraphicSubtitleOcrJobPhase.extracting,
           engineLabel: graphicSubtitleOcrEngineLabel(
             engine.engine,
-            localModelKey: appModel.mangaOcrLocalModel,
+            localModelKey: appModel.prefsRepo.mangaOcrLocalModel,
           ),
           aiLabel: engine.aiProvider,
         ),
@@ -3418,9 +3418,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
             final ThemeData theme = Theme.of(ctx);
             final String engine = graphicSubtitleOcrPreferenceLabel(
               MangaOcrEnginePreferenceKey.fromKey(
-                appModel.mangaOcrEnginePreference,
+                appModel.prefsRepo.mangaOcrEnginePreference,
               ),
-              localModelKey: appModel.mangaOcrLocalModel,
+              localModelKey: appModel.prefsRepo.mangaOcrLocalModel,
             );
             final MangaAiOcrRefiner? ai = createMangaAiOcrRefiner(appModel);
             final String model = ai?.provider.model.trim() ?? '';
@@ -4491,8 +4491,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
         ),
         workTitle: remoteVideoWorkTitle(info),
         contentLanguage: controller.currentAudioLanguage,
-        remember: (String subtitlePath) =>
-            model.setRemoteSubtitleSource(subUid, subEp, subtitlePath),
+        remember: (String subtitlePath) => model.prefsRepo
+            .setRemoteSubtitleSource(subUid, subEp, subtitlePath),
         frameSource: frameVideo == null
             ? null
             : videoStreamSubtitleFrameSource(
@@ -5498,7 +5498,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       minPanelWidth,
       720.0,
     );
-    final double storedWidth = appModel.videoSubtitleListWidth;
+    final double storedWidth = appModel.prefsRepo.videoSubtitleListWidth;
     final double panelWidth =
         (_subtitleListWidthDrag ?? (storedWidth > 0 ? storedWidth : autoWidth))
             .clamp(minPanelWidth, maxPanelWidth);
@@ -5622,28 +5622,29 @@ extension _VideoSubtitle on _VideoFushiPageState {
       // 与画面上的字幕同一套，不再各用各的。
       fontFamily: appModel.subtitleFontFamily,
       // TODO-613：自动滚动开关初值从 Drift preferences 读，切换时落盘。
-      initialAutoScroll: appModel.videoSubtitleListAutoScroll,
+      initialAutoScroll: appModel.prefsRepo.videoSubtitleListAutoScroll,
       onAutoScrollChanged: (bool value) =>
-          unawaited(appModel.setVideoSubtitleListAutoScroll(value)),
+          unawaited(appModel.prefsRepo.setVideoSubtitleListAutoScroll(value)),
       // 「点字幕查词」开关：关掉后列表只做跳转，不再误触查词。
-      initialTapLookup: appModel.videoSubtitleListTapLookup,
+      initialTapLookup: appModel.prefsRepo.videoSubtitleListTapLookup,
       onTapLookupChanged: (bool value) =>
-          unawaited(appModel.setVideoSubtitleListTapLookup(value)),
+          unawaited(appModel.prefsRepo.setVideoSubtitleListTapLookup(value)),
       // H7r4mf_z2n：「显示特效字幕」开关跨开关 / 跨重启记住。
-      initialShowEffects: appModel.videoSubtitleListShowEffects,
+      initialShowEffects: appModel.prefsRepo.videoSubtitleListShowEffects,
       onShowEffectsChanged: (bool value) =>
-          unawaited(appModel.setVideoSubtitleListShowEffects(value)),
+          unawaited(appModel.prefsRepo.setVideoSubtitleListShowEffects(value)),
       // xlzGuK5YmD：记住上次打开的页签（全部 / 收藏），下次恢复。
       initialFilter: videoSubtitleListFilterFromName(
-        appModel.videoSubtitleListFilter,
+        appModel.prefsRepo.videoSubtitleListFilter,
       ),
       onFilterChanged: (VideoSubtitleListFilter value) =>
-          unawaited(appModel.setVideoSubtitleListFilter(value.name)),
+          unawaited(appModel.prefsRepo.setVideoSubtitleListFilter(value.name)),
       // BUG-878：行字号档位初值从 Drift preferences 读，A+/A- 或
       // Ctrl+滚轮调节时落盘，跨开关 / 跨重启记住。
-      initialFontScaleIndex: appModel.videoSubtitleListFontScaleIndex,
-      onFontScaleIndexChanged: (int value) =>
-          unawaited(appModel.setVideoSubtitleListFontScaleIndex(value)),
+      initialFontScaleIndex: appModel.prefsRepo.videoSubtitleListFontScaleIndex,
+      onFontScaleIndexChanged: (int value) => unawaited(
+        appModel.prefsRepo.setVideoSubtitleListFontScaleIndex(value),
+      ),
       // BUG-879：列表行文本 Shift-悬停查词门控，与画面字幕同源。
       hoverAutoLookupEnabled: ReaderFushiSource.instance.hoverAutoLookup,
       hoverLookupModifier: ReaderFushiSource.instance.hoverLookupModifier,
@@ -5700,12 +5701,12 @@ extension _VideoSubtitle on _VideoFushiPageState {
         onHorizontalDragEnd: (DragEndDetails details) {
           final double? dragged = _subtitleListWidthDrag;
           if (dragged != null) {
-            unawaited(appModel.setVideoSubtitleListWidth(dragged));
+            unawaited(appModel.prefsRepo.setVideoSubtitleListWidth(dragged));
           }
           _rebuild(() => _subtitleListWidthDrag = null);
         },
         onDoubleTap: () {
-          unawaited(appModel.setVideoSubtitleListWidth(0));
+          unawaited(appModel.prefsRepo.setVideoSubtitleListWidth(0));
           _rebuild(() => _subtitleListWidthDrag = null);
         },
         child: SizedBox(

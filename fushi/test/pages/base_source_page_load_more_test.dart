@@ -10,6 +10,8 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 /// TODO-962: the reader / audiobook (base_source_page) dictionary popup used to
 /// hard-code `allLoaded: true` and never wired `onScrolledToBottom`, so the
@@ -46,7 +48,10 @@ List<DictionaryEntry> _buildEntries(int count) {
 
 class LoadMoreTestAppModel extends AppModel {
   LoadMoreTestAppModel({required this.totalAvailable})
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _LoadMoreTestAppModelTheme();
+  }
 
   /// Total headwords the (fake) dictionary can return for the query. A request
   /// with `overrideMaximumTerms < totalAvailable` is truncated (allLoaded
@@ -97,20 +102,6 @@ class LoadMoreTestAppModel extends AppModel {
   int get maximumTerms => 10;
 
   @override
-  double get popupMaxWidth => 360;
-
-  @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get popupMaxHeight => 360;
-
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-
-  @override
   List<String> get enabledAudioSources => const <String>[];
 
   // autoReadOnLookup defaults true; with non-empty results the lookup auto-reads
@@ -119,9 +110,6 @@ class LoadMoreTestAppModel extends AppModel {
   // audio instead of NPE-ing on prefsRepo — load-more behaviour is unaffected.
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
-
-  @override
-  bool get lowMemoryMode => false;
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
@@ -148,6 +136,40 @@ class LoadMoreTestAppModel extends AppModel {
       truncated: n < totalAvailable,
     );
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _LoadMoreTestAppModelPrefs
+            ? prefsRepo
+            : _LoadMoreTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [LoadMoreTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _LoadMoreTestAppModelPrefs extends PreferencesRepository {
+  _LoadMoreTestAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+}
+
+/// [LoadMoreTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _LoadMoreTestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 class LoadMoreHostPage extends BaseSourcePage {

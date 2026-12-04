@@ -23,17 +23,27 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 class _MotionAppModel extends AppModel {
-  _MotionAppModel() : super(testPlatformServices());
+  _MotionAppModel() : super(testPlatformServices()) {
+    themeNotifier = _MotionAppModelTheme(this);
+  }
 
   bool eink = false;
 
   @override
   bool get isInitialised => true;
+}
+
+/// [_MotionAppModel] 覆写的 [ThemeNotifier] 成员。
+class _MotionAppModelTheme extends Fake implements ThemeNotifier {
+  _MotionAppModelTheme(this._app);
+
+  final _MotionAppModel _app;
 
   @override
-  bool get einkMode => eink;
+  bool get einkMode => _app.eink;
 }
 
 void main() {

@@ -13,35 +13,23 @@ import '../helpers/test_platform_services.dart';
 import 'reader_fushi_page_source_corpus.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 class _BarrierTapAppModel extends AppModel {
-  _BarrierTapAppModel() : super(testPlatformServices());
+  _BarrierTapAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _BarrierTapAppModelTheme();
+  }
 
   @override
   int get maximumTerms => 10;
-
-  @override
-  double get popupMaxWidth => 360;
-
-  @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get popupMaxHeight => 360;
-
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
 
   @override
   List<String> get enabledAudioSources => const <String>[];
 
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
-
-  @override
-  bool get lowMemoryMode => false;
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
@@ -56,6 +44,40 @@ class _BarrierTapAppModel extends AppModel {
   }) async {
     return DictionarySearchResult(searchTerm: searchTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _BarrierTapAppModelPrefs
+            ? prefsRepo
+            : _BarrierTapAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_BarrierTapAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _BarrierTapAppModelPrefs extends PreferencesRepository {
+  _BarrierTapAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+}
+
+/// [_BarrierTapAppModel] 覆写的 [ThemeNotifier] 成员。
+class _BarrierTapAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 class _RecordingHostPage extends BaseSourcePage {

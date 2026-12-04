@@ -49,7 +49,7 @@ enum TorrentSettingsScope { all, common, connection, trackers, advanced }
 
 /// 当前生效的下载配置（未配置 = 默认值）。设置页与控制通道共用。
 QbConnectionConfig currentTorrentConfig(AppModel appModel) =>
-    effectiveTorrentConfig(appModel.qbConnectionConfig);
+    effectiveTorrentConfig(appModel.prefsRepo.qbConnectionConfig);
 
 /// 改一处下载配置并写穿（即时生效到内置引擎）。设置页与控制通道共用。
 Future<void> updateTorrentConfig(

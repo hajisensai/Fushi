@@ -535,8 +535,8 @@ extension _VideoRemoteControl on _VideoFushiPageState {
       cues: anchor.track == 'secondary'
           ? controller.secondaryCues
           : controller.cues,
-      headPadMs: appModel.miningAudioHeadPadMs,
-      tailPadMs: appModel.miningAudioTailPadMs,
+      headPadMs: appModel.prefsRepo.miningAudioHeadPadMs,
+      tailPadMs: appModel.prefsRepo.miningAudioTailPadMs,
     );
     return (
       clipStartMs: miningClipTimeMs(padded.startMs, anchor.delayMs),

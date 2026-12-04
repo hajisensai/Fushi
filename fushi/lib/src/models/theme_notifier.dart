@@ -882,6 +882,16 @@ class ThemeNotifier extends ChangeNotifier {
     currentAppIconSelection.addListener(_onAppIconSelectionChanged);
   }
 
+  /// 测试替身用：与 [base] 同库、同文本主题与自定义主题 id 生成器的另一份主题（调用方
+  /// 随后照常 `onPreferencesLoaded()`），子类只覆写个别成员。
+  @visibleForTesting
+  ThemeNotifier.sharing(ThemeNotifier base)
+    : this(
+        base._db,
+        base._textThemeBuilder,
+        customThemeIdGenerator: base._customThemeIdGenerator,
+      );
+
   /// 反馈 biLEesNqWb：某个**非激活配置**的只读主题视图（浏览器扩展所选配置的查词弹窗
   /// 配色用）。[prefs] 是该配置合成后的整份偏好（`ProfileSettingsView.prefsMap`）。
   ///

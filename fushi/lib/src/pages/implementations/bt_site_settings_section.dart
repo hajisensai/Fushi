@@ -73,7 +73,7 @@ class AppBtSiteSettingsStore implements BtSiteSettingsStore {
   final AppModel appModel;
 
   @override
-  List<BtSiteConfig> load() => appModel.btSites;
+  List<BtSiteConfig> load() => appModel.prefsRepo.btSites;
 
   @override
   Future<void> save(List<BtSiteConfig> sites) => appModel.setBtSites(sites);

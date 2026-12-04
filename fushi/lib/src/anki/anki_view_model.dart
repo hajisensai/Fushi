@@ -844,7 +844,9 @@ BaseAnkiRepository _withSrsMining(
   return SrsMiningAnkiRepository(
     inner: repo,
     miner: () => _readSrsMiner(ref, followWorkSession: followWorkSession),
-    backgroundMining: background ? () => appModel.srsMiningBackground : null,
+    backgroundMining: background
+        ? () => appModel.prefsRepo.srsMiningBackground
+        : null,
     onBackgroundOutcome: background ? showSrsBackgroundMineOutcome : null,
     // 只读打开复习库的辅助进程（Android `:popup` 查词窗 / 第二块屏面板）里，写入转交主进程执行（BUG-5542）。
     writer: appModel.srsNoteWriter,
@@ -958,7 +960,7 @@ Future<SrsMiner?> _readSrsMiner(
           .minerFor(
             profileUid: await app.database.profileUidOf(miningProfileId),
             destination: app.srsMiningDestination,
-            fallbackRolloverHour: () => app.statDayResetHour,
+            fallbackRolloverHour: () => app.prefsRepo.statDayResetHour,
           );
     }
     final SrsDbStore? store = await ref.read(srsStoreProvider.future);

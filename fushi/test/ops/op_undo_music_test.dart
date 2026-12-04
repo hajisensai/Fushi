@@ -18,13 +18,30 @@ import 'package:fushi/src/ops/op_descriptions_music.dart';
 
 import '../helpers/music_ctl_fakes.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 /// 音乐域可撤销操作的往返测试（spec §11）：播放遥控（换队列 / 续播 / 暂停 / 上一首 /
 /// 下一首 / 跳转）与加扫描根，各一条「执行 → 撤销 → 状态一致」，再加「执行后手动改过
 /// → superseded、不覆盖」。以模型身份经 [OpInvoker] 调用，撤销载荷先过一遍 JSON。
 
 class _TestAppModel extends AppModel {
-  _TestAppModel() : super(testPlatformServices());
+  _TestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool moduleEnabled(ModuleId module) => true;

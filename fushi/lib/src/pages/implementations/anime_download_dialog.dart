@@ -361,8 +361,10 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   void initState() {
     super.initState();
     final AppModel appModel = ref.read(appProvider);
-    _jimakuKeyCtrl = TextEditingController(text: appModel.jimakuApiKey);
-    _showJimakuKeyField = appModel.jimakuApiKey.trim().isEmpty;
+    _jimakuKeyCtrl = TextEditingController(
+      text: appModel.prefsRepo.jimakuApiKey,
+    );
+    _showJimakuKeyField = appModel.prefsRepo.jimakuApiKey.trim().isEmpty;
     // 语言预选沿用设置页的默认字幕语言（此前恒为「全部」，与字幕对话框的语言记忆
     // 各行其是）。用户在本对话框里改选仍只影响本次。
     _jimakuPreferredLanguage = appModel.jimakuDefaultLanguageOrNull;
@@ -731,7 +733,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     final AniListMedia? media = _selectedMedia;
     if (media == null) return;
     final int guardId = media.id;
-    final String apiKey = ref.read(appProvider).jimakuApiKey.trim();
+    final String apiKey = ref.read(appProvider).prefsRepo.jimakuApiKey.trim();
     setState(() {
       _jimakuLoading = true;
       _jimakuLoaded = false;
@@ -893,7 +895,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   Future<void> _loadJimakuFilesFor(JimakuEntry entry) async {
     final AniListMedia? media = _selectedMedia;
     if (media == null) return;
-    final String apiKey = ref.read(appProvider).jimakuApiKey.trim();
+    final String apiKey = ref.read(appProvider).prefsRepo.jimakuApiKey.trim();
     if (apiKey.isEmpty) return;
     setState(() {
       _selectedJimakuEntry = entry;
@@ -986,6 +988,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   /// 服务 `animeSiteProvider` 同一选法）。Fushi 不内置任何 BT 站。
   BtSiteConfig? get _animeSite => ref
       .read(appProvider)
+      .prefsRepo
       .btSites
       .where(
         (BtSiteConfig site) =>

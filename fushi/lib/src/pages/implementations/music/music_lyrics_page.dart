@@ -1009,7 +1009,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   /// 且正在播才暂停并欠一次续播，查词全部关掉时据此续播。重复调用无副作用。
   void _pauseForLookup(PlaybackHoldReason reason) {
     if (!mounted) return;
-    _lookupHolds.acquire(reason, pause: appModel.musicLyricsLookupPause);
+    _lookupHolds.acquire(
+      reason,
+      pause: appModel.prefsRepo.musicLyricsLookupPause,
+    );
   }
 
   @override
@@ -1202,7 +1205,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         },
         preview: _previewMiningAudio,
         stopPreview: _rangePreview.stop,
-        nudgeStepMs: appModel.advancedMiningAudioNudgeStepMs,
+        nudgeStepMs: appModel.prefsRepo.advancedMiningAudioNudgeStepMs,
         onNudgeStepChanged: appModel.setAdvancedMiningAudioNudgeStepMs,
       ),
       onClosed: _closeAdvancedMiningSession,
@@ -1338,9 +1341,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         );
         final MiningMediaCompression compression =
             MiningMediaCompression.resolve(
-              imageTier: appModel.miningImageQuality,
-              audioTier: appModel.miningAudioQuality,
-              format: appModel.videoMiningAnimatedFormat,
+              imageTier: appModel.prefsRepo.miningImageQuality,
+              audioTier: appModel.prefsRepo.miningAudioQuality,
+              format: appModel.prefsRepo.videoMiningAnimatedFormat,
             );
         tempDir = await createScratchTemp('fushi_music_mine_audio_');
         // googlevideo 流先整段物化到本地再裁（远端 -ss 会被限速卡到超时）；下载失败带原因报失败。
@@ -1362,7 +1365,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         // 句子音频跟随播放音量（d7mXlstcv9）：与播放同一份 ReplayGain + 当前音量滑块；
         // 开关关 → null，参数与原始电平裁剪逐字节相同。
         final double? gainDb = musicMiningClipGainDb(
-          followPlayback: appModel.miningAudioFollowPlaybackVolume,
+          followPlayback: appModel.prefsRepo.miningAudioFollowPlaybackVolume,
           item: item,
           settings: _engine.currentSettings,
         );
@@ -1419,7 +1422,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         // 音乐卡单独打 `music` 分类标签（所有者 2026-10-24），与收藏夹批量制卡
         // 的 ankiMiningSourceOf 同口径。
         source: AnkiMiningSource.music,
-        bookTitleTag: appModel.autoAddBookNameToTags
+        bookTitleTag: appModel.prefsRepo.autoAddBookNameToTags
             ? BaseAnkiRepository.sanitizeTitleTag(item?.title)
             : null,
         clipStartMs: window?.startMs,
@@ -1939,7 +1942,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   Future<void> _toggleDesktopLyrics() async {
-    await appModel.setMusicDesktopLyrics(!appModel.musicDesktopLyrics);
+    await appModel.setMusicDesktopLyrics(
+      !appModel.prefsRepo.musicDesktopLyrics,
+    );
     if (mounted) setState(() {});
   }
 
@@ -2498,10 +2503,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
               key: const ValueKey<String>('music_lyrics_desktop'),
               icon: glyph(
                 FushiIcons.pictureInPicture,
-                appModel.musicDesktopLyrics,
+                appModel.prefsRepo.musicDesktopLyrics,
               ),
               label: t.music_desktop_lyrics_title,
-              selected: appModel.musicDesktopLyrics,
+              selected: appModel.prefsRepo.musicDesktopLyrics,
               onPressed: () => unawaited(_toggleDesktopLyrics()),
             ),
           // 歌词显示：翻译（双语 / 单语）、罗马音、注音三个副行开关。
@@ -3441,16 +3446,16 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       appearance: isGlassDesign(context)
           ? musicAppleLyricsAppearance(
               appleColorsOf(context),
-              blur: appModel.musicLyricsBlurInactive,
-              showTranslation: appModel.musicLyricsShowTranslation,
-              showRomanization: appModel.musicLyricsShowRomanization,
-              showRuby: appModel.musicLyricsShowRuby,
+              blur: appModel.prefsRepo.musicLyricsBlurInactive,
+              showTranslation: appModel.prefsRepo.musicLyricsShowTranslation,
+              showRomanization: appModel.prefsRepo.musicLyricsShowRomanization,
+              showRuby: appModel.prefsRepo.musicLyricsShowRuby,
             )
           : KaraokeLyricsAppearance(
-              blurInactive: appModel.musicLyricsBlurInactive,
-              showTranslation: appModel.musicLyricsShowTranslation,
-              showRomanization: appModel.musicLyricsShowRomanization,
-              showRuby: appModel.musicLyricsShowRuby,
+              blurInactive: appModel.prefsRepo.musicLyricsBlurInactive,
+              showTranslation: appModel.prefsRepo.musicLyricsShowTranslation,
+              showRomanization: appModel.prefsRepo.musicLyricsShowRomanization,
+              showRuby: appModel.prefsRepo.musicLyricsShowRuby,
             ),
     );
     // 字幕组特效 ASS：结构化会丢特效，提示去卡拉 OK 字幕页原样渲染（§6.3）。

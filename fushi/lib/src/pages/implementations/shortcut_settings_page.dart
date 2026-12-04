@@ -604,9 +604,9 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
           subtitle: t.shortcut_global_external_enabled_hint,
           icon: FushiIcons.keyboard,
           showIcon: true,
-          value: appModel.appExternalHotkeysEnabled,
+          value: appModel.prefsRepo.appExternalHotkeysEnabled,
           onChanged: (bool value) async {
-            await appModel.setAppExternalHotkeysEnabled(value);
+            await appModel.prefsRepo.setAppExternalHotkeysEnabled(value);
             await GlobalLookupController.instance
                 .applyAppExternalTriggersEnabled();
             if (mounted) setState(() {});
@@ -629,9 +629,9 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
           subtitle: t.shortcut_lookup_page_escape_minimize_hint,
           icon: Icons.minimize_outlined,
           showIcon: true,
-          value: appModel.lookupPageEscapeMinimizesWindow,
+          value: appModel.prefsRepo.lookupPageEscapeMinimizesWindow,
           onChanged: (bool value) async {
-            await appModel.setLookupPageEscapeMinimizesWindow(value);
+            await appModel.prefsRepo.setLookupPageEscapeMinimizesWindow(value);
             if (mounted) setState(() {});
           },
         ),

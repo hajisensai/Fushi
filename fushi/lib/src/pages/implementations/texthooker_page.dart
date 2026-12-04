@@ -729,7 +729,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   /// 据 lowMemory 早退不保留）。与 home_dictionary_page 的 `_seedWarmPopup` 同范式。
   void _seedWarmPopup() {
     if (!mounted) return;
-    _popup.lowMemory = _appModel.lowMemoryMode;
+    _popup.lowMemory = _appModel.prefsRepo.lowMemoryMode;
     setState(() => _popup.seedWarmSlot());
   }
 
@@ -988,8 +988,8 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
           fields: effectiveFields,
           sentenceOverride: sentence,
           compression: MiningMediaCompression.resolve(
-            imageTier: mixinAppModel.miningImageQuality,
-            audioTier: mixinAppModel.miningAudioQuality,
+            imageTier: mixinAppModel.prefsRepo.miningImageQuality,
+            audioTier: mixinAppModel.prefsRepo.miningAudioQuality,
             // 顶格档的动图参数随格式变，必须一并传入解析（见 MiningAnimatedFormat）。
             // gal 窗口动图当前不吃清晰度档（`captureWindowGifBytes` 用自己的
             // fps/maxWidth），所以这里传不传都一样——传是为了让两个 gal 入口与视频侧
@@ -998,7 +998,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
           ),
           repo: repo,
           updateNoteId: updateNoteId,
-          addTitleTag: mixinAppModel.autoAddBookNameToTags,
+          addTitleTag: mixinAppModel.prefsRepo.autoAddBookNameToTags,
           imageMode: mining.imageMode,
           animatedFormat: mining.animatedFormat,
           stillFormat: mining.stillFormat,

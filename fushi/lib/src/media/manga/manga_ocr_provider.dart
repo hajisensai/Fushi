@@ -26,12 +26,13 @@ export 'package:fushi/src/media/manga/manga_ocr_service_factory.dart'
 final Provider<MangaOcrService> mangaOcrServiceProvider =
     Provider<MangaOcrService>((Ref ref) {
       final String key = ref.watch(
-        appProvider.select((AppModel app) => app.mangaOcrLocalModel),
+        appProvider.select((AppModel app) => app.prefsRepo.mangaOcrLocalModel),
       );
       return createMangaOcrService(
         localModel: MangaOcrLocalModel.forPlatform(key),
         // 开关现读：设置里改了不必重建服务，下一次识别就按新值组装识别器与缓存签名。
-        ignoreFurigana: () => ref.read(appProvider).mangaOcrIgnoreFurigana,
+        ignoreFurigana: () =>
+            ref.read(appProvider).prefsRepo.mangaOcrIgnoreFurigana,
       );
     });
 
@@ -50,9 +51,9 @@ final Provider<MangaOcrJobRegistry> mangaOcrJobRegistryProvider =
           final AppModel appModel = ref.read(appProvider);
           return resolveMangaOcrJobConcurrency(
             isMobile: isMobilePlatform,
-            lowMemoryMode: appModel.lowMemoryMode,
+            lowMemoryMode: appModel.prefsRepo.lowMemoryMode,
             processors: Platform.numberOfProcessors,
-            requestedTasks: appModel.mangaOcrParallelTasks,
+            requestedTasks: appModel.prefsRepo.mangaOcrParallelTasks,
             maxTasks: hostMangaOcrMaxParallelTasks(),
           );
         },

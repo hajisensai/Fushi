@@ -21,6 +21,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 class _GatedSnapshotRepository extends ProfileRepository {
   _GatedSnapshotRepository(super.db, super.anki, {super.isDictionaryInstalled});
@@ -35,7 +36,9 @@ class _GatedSnapshotRepository extends ProfileRepository {
 }
 
 class _SlowApplyAppModel extends AppModel {
-  _SlowApplyAppModel() : super(testPlatformServices());
+  _SlowApplyAppModel() : super(testPlatformServices()) {
+    themeNotifier = _SlowApplyAppModelTheme();
+  }
 
   Completer<void>? applyGate;
 
@@ -46,9 +49,6 @@ class _SlowApplyAppModel extends AppModel {
 
   @override
   bool get isInitialised => true;
-
-  @override
-  bool get einkMode => false;
 
   @override
   bool isDictionaryInstalledOnDisk(String name) => true;
@@ -64,6 +64,12 @@ class _SlowApplyAppModel extends AppModel {
     final Completer<void>? gate = applyGate;
     if (gate != null) await gate.future;
   }
+}
+
+/// [_SlowApplyAppModel] 覆写的 [ThemeNotifier] 成员。
+class _SlowApplyAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  bool get einkMode => false;
 }
 
 class _FakePlatformServices implements PlatformServices {

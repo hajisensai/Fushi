@@ -318,7 +318,7 @@ _DictionaryFontInputs _resolveDictionaryFontInputs(
   // （BUG-5637），不退化成「没有词典」的兜底链。
   final List<Dictionary> dictionaries = view != null
       ? view.dictionaries
-      : appModel.dictionaries;
+      : appModel.dictRepo.dictionaries;
   final List<DictionaryLanguageEntry> dictionaryLanguages =
       <DictionaryLanguageEntry>[
         for (final Dictionary d in dictionaries)
@@ -1187,13 +1187,13 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       cached.fontCacheKey == fontStyle.cacheKey &&
       identical(cached.fontArtifactToken, fontStyle.cacheToken) &&
       cached.popupUiScale == appModel.popupUiScale &&
-      cached.dictionaryFontSize == appModel.dictionaryFontSize &&
-      cached.popupWheelSpeed == appModel.popupWheelSpeed &&
-      cached.popupInstantScroll == appModel.popupInstantScroll &&
+      cached.dictionaryFontSize == appModel.prefsRepo.dictionaryFontSize &&
+      cached.popupWheelSpeed == appModel.prefsRepo.popupWheelSpeed &&
+      cached.popupInstantScroll == appModel.prefsRepo.popupInstantScroll &&
       cached.popupInstantScrollWheelStep ==
-          appModel.popupInstantScrollWheelStep &&
+          appModel.prefsRepo.popupInstantScrollWheelStep &&
       cached.popupInstantScrollTouchStep ==
-          appModel.popupInstantScrollTouchStep &&
+          appModel.prefsRepo.popupInstantScrollTouchStep &&
       cached.wheelBindingsJson == wheelBindingsJson &&
       cached.popupKeyBindings == popupKeyBindings &&
       cached.mineShortcutHint == mineShortcutHint &&
@@ -1203,12 +1203,14 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       cached.miningEnabled == miningEnabled &&
       cached.srsEnabled == srsEnabled &&
       cached.srsMiningToReview == srsMiningToReview &&
-      cached.deduplicatePitchAccents == appModel.deduplicatePitchAccents &&
-      cached.harmonicFrequency == appModel.harmonicFrequency &&
-      cached.showExpressionTags == appModel.showExpressionTags &&
-      cached.collapseDictionaries == appModel.collapseDictionaries &&
-      cached.compactGlossaries == appModel.compactGlossaries &&
-      cached.dictionaryUnifiedStyle == appModel.dictionaryUnifiedStyle &&
+      cached.deduplicatePitchAccents ==
+          appModel.prefsRepo.deduplicatePitchAccents &&
+      cached.harmonicFrequency == appModel.prefsRepo.harmonicFrequency &&
+      cached.showExpressionTags == appModel.prefsRepo.showExpressionTags &&
+      cached.collapseDictionaries == appModel.prefsRepo.collapseDictionaries &&
+      cached.compactGlossaries == appModel.prefsRepo.compactGlossaries &&
+      cached.dictionaryUnifiedStyle ==
+          appModel.prefsRepo.dictionaryUnifiedStyle &&
       cached.autoExpandRows == appModel.popupAutoExpandDictionaries &&
       cached.collapsedNames == collapsedNames &&
       // BUG-2158 补修：命中判据必须是产物**全部输入**的廉价投影（本类文档写死的
@@ -1232,7 +1234,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
   // AppModel.popupUiScale；盒子尺寸仍按界面大小。
   final double zoom = DictionaryPopupWebViewState.popupContentZoom(
     appUiScale: appModel.popupUiScale,
-    dictionaryFontSize: appModel.dictionaryFontSize,
+    dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
   );
 
   final String iconFontJs = options.globalLookup ? _globalLookupIconFontJs : '';
@@ -1274,21 +1276,21 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     // 最新真值）。滚轮监听器（dictionary_popup_webview 的 _zoomWheelJs，onLoadStop 装一次）
     // 读这两个全局算新字号 → 立即 documentElement.style.zoom，再回调 Dart 持久化。
     window.__fushiPopupUiScale = ${appModel.popupUiScale};
-    window.__fushiPopupFontSize = ${appModel.dictionaryFontSize};
+    window.__fushiPopupFontSize = ${appModel.prefsRepo.dictionaryFontSize};
     // BUG-1026: 查词弹窗滚轮速度倍率。popup.js 的 wheel 监听器把 factor 乘以它
     // （缺省 1.0）。三种 in-app 弹窗都经此 head 注入；浏览器扩展走 theme 通道另发。
-    window.__fushiPopupWheelSpeed = ${appModel.popupWheelSpeed};
+    window.__fushiPopupWheelSpeed = ${appModel.prefsRepo.popupWheelSpeed};
     // BUG-2284：墨水屏「瞬时滚动」。popup.js 的 wheel 监听读它决定滚轮是按 delta 比例
     // 连续滚（false，默认）还是每次手势跳固定距离（true）。此前该偏好只经
     // ReaderCaretScripts.setInstantScroll 走 fushiCaret 的 behavior 参数，而 caret 路径
     // 的两个分支（'instant' / 'auto'）在无 scroll-behavior:smooth 的弹窗里完全等价，
     // 滚轮路径又根本不读它——开关两端行为一致 = 用户看到的「不生效」。
-    window.__fushiPopupInstantScroll = ${appModel.popupInstantScroll};
+    window.__fushiPopupInstantScroll = ${appModel.prefsRepo.popupInstantScroll};
     // 瞬时滚动步长（占被滚表面视口高度的比例，clamp 0.1–1.0）：滚轮一格跳多少 /
     // 手指滑满多少跳一步。popup.js 的两条瞬时分支读它们替代原先写死的
     // POPUP_EINK_{WHEEL,TOUCH}_VIEWPORT_FRACTION（那两个常量退为缺省/非法时的回退）。
-    window.__fushiPopupInstantScrollWheelStep = ${appModel.popupInstantScrollWheelStep};
-    window.__fushiPopupInstantScrollTouchStep = ${appModel.popupInstantScrollTouchStep};
+    window.__fushiPopupInstantScrollWheelStep = ${appModel.prefsRepo.popupInstantScrollWheelStep};
+    window.__fushiPopupInstantScrollTouchStep = ${appModel.prefsRepo.popupInstantScrollTouchStep};
     // 查词弹窗「上/下一个词条」的滚轮绑定（ShortcutAction.popupNextEntry /
     // popupPrevEntry，默认 Alt+滚轮下/上）。popup.js 的 wheel 监听读它，命中即调
     // fushiFocusDictionaryEntryMove 并吃掉该事件（不滚动内容）。三种 in-app 弹窗
@@ -1370,24 +1372,24 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     window._noResultsMessage = ${jsonEncode(t.no_search_results)};
     window._noResultsHint = ${jsonEncode(dictionaryLookupFileNotice(DictionaryFileHealthMonitor.instance.value) ?? t.settings_search_empty_hint)};
     window.embedMedia = true;
-    window.deduplicatePitchAccents = ${appModel.deduplicatePitchAccents};
+    window.deduplicatePitchAccents = ${appModel.prefsRepo.deduplicatePitchAccents};
     window.i18nPitchSourceCount = ${jsonEncode(t.dictionary_pitch_source_count(count: '{count}'))};
     // 界面文案节点（popup.js uiText）挂的 lang：界面串按界面语言选字体，不吃词典内容的
     // 兜底链（反馈 9GSrEkVLai：日文链下「音调」的「调」掉字形）。
     window.__fushiUiLanguage = ${jsonEncode(localeTag)};
-    window.harmonicFrequency = ${appModel.harmonicFrequency};
-    window.showExpressionTags = ${appModel.showExpressionTags};
-    window.collapseDictionaries = ${appModel.collapseDictionaries};
+    window.harmonicFrequency = ${appModel.prefsRepo.harmonicFrequency};
+    window.showExpressionTags = ${appModel.prefsRepo.showExpressionTags};
+    window.collapseDictionaries = ${appModel.prefsRepo.collapseDictionaries};
     // 对齐 Hoshi Reader Android 的 "Compact Glossaries"：popup.js 的
     // createDictionaryBlock 早就按这个全局产出「释义列表 inline + ` | ` 分隔」的
     // 紧凑 CSS（assets/popup/popup.js 的 compactCss），但此前全 app 无人给它赋值，
     // 恒 undefined = 恒关。这里补上唯一的写入点。
-    window.compactGlossaries = ${appModel.compactGlossaries};
+    window.compactGlossaries = ${appModel.prefsRepo.compactGlossaries};
     // 词典样式统一（默认开）：popup.js 把导入词典自带的颜色按语义换成当前
     // ColorScheme 令牌（__fushiUnifyDictStyles）。值变了才就地重排已渲染的词条，
     // 每次查词都重注入的宿主不会白白把旧 DOM 再分类一遍。
-    if (window.__fushiDictUnifiedStyle !== ${appModel.dictionaryUnifiedStyle}) {
-      window.__fushiDictUnifiedStyle = ${appModel.dictionaryUnifiedStyle};
+    if (window.__fushiDictUnifiedStyle !== ${appModel.prefsRepo.dictionaryUnifiedStyle}) {
+      window.__fushiDictUnifiedStyle = ${appModel.prefsRepo.dictionaryUnifiedStyle};
       window.__fushiApplyDictUnifiedStyle?.();
     }
     window.autoExpandRows = ${appModel.popupAutoExpandDictionaries};
@@ -1415,11 +1417,11 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     fontCacheKey: fontStyle.cacheKey,
     fontArtifactToken: fontStyle.cacheToken,
     popupUiScale: appModel.popupUiScale,
-    dictionaryFontSize: appModel.dictionaryFontSize,
-    popupWheelSpeed: appModel.popupWheelSpeed,
-    popupInstantScroll: appModel.popupInstantScroll,
-    popupInstantScrollWheelStep: appModel.popupInstantScrollWheelStep,
-    popupInstantScrollTouchStep: appModel.popupInstantScrollTouchStep,
+    dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
+    popupWheelSpeed: appModel.prefsRepo.popupWheelSpeed,
+    popupInstantScroll: appModel.prefsRepo.popupInstantScroll,
+    popupInstantScrollWheelStep: appModel.prefsRepo.popupInstantScrollWheelStep,
+    popupInstantScrollTouchStep: appModel.prefsRepo.popupInstantScrollTouchStep,
     wheelBindingsJson: wheelBindingsJson,
     popupKeyBindings: popupKeyBindings,
     mineShortcutHint: mineShortcutHint,
@@ -1429,12 +1431,12 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     miningEnabled: miningEnabled,
     srsEnabled: srsEnabled,
     srsMiningToReview: srsMiningToReview,
-    deduplicatePitchAccents: appModel.deduplicatePitchAccents,
-    harmonicFrequency: appModel.harmonicFrequency,
-    showExpressionTags: appModel.showExpressionTags,
-    collapseDictionaries: appModel.collapseDictionaries,
-    compactGlossaries: appModel.compactGlossaries,
-    dictionaryUnifiedStyle: appModel.dictionaryUnifiedStyle,
+    deduplicatePitchAccents: appModel.prefsRepo.deduplicatePitchAccents,
+    harmonicFrequency: appModel.prefsRepo.harmonicFrequency,
+    showExpressionTags: appModel.prefsRepo.showExpressionTags,
+    collapseDictionaries: appModel.prefsRepo.collapseDictionaries,
+    compactGlossaries: appModel.prefsRepo.compactGlossaries,
+    dictionaryUnifiedStyle: appModel.prefsRepo.dictionaryUnifiedStyle,
     autoExpandRows: appModel.popupAutoExpandDictionaries,
     collapsedNames: collapsedNames,
     expandedNames: expandedNames,

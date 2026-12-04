@@ -172,7 +172,7 @@ class _DownloadLocationSectionState
     DownloadLayout layout,
   ) {
     final QbConnectionConfig config = effectiveTorrentConfig(
-      app.qbConnectionConfig,
+      app.prefsRepo.qbConnectionConfig,
     );
     final bool embedded =
         config.resolveBackend(embeddedSupported: app.supportsEmbeddedTorrent) ==

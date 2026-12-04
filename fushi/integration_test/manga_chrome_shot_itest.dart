@@ -74,10 +74,10 @@ void main() {
       ),
     );
 
-    final bool floatingBefore = appModel.mangaChromeFloating;
+    final bool floatingBefore = appModel.prefsRepo.mangaChromeFloating;
     try {
       for (final bool floating in <bool>[false, true]) {
-        await appModel.setMangaChromeFloating(floating);
+        await appModel.prefsRepo.setMangaChromeFloating(floating);
         final NavigatorState nav = appModel.navigatorKey.currentState!;
         final BuildContext navContext = nav.context;
         if (!navContext.mounted) fail('navigator context unmounted');
@@ -125,7 +125,7 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
       }
     } finally {
-      await appModel.setMangaChromeFloating(floatingBefore);
+      await appModel.prefsRepo.setMangaChromeFloating(floatingBefore);
       if (bookDir.existsSync()) bookDir.deleteSync(recursive: true);
     }
   });

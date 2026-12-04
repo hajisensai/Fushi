@@ -62,34 +62,34 @@ void main() {
 
   test('关 → 开且 key 为空：播种一枚非空 key', () async {
     final AppModel appModel = await _prefsBackedAppModel();
-    expect(appModel.fushiApiServerEnabled, isFalse);
-    expect(appModel.fushiApiKey, isEmpty);
+    expect(appModel.prefsRepo.fushiApiServerEnabled, isFalse);
+    expect(appModel.prefsRepo.fushiApiKey, isEmpty);
 
     await appModel.setFushiApiServerEnabledByUser(true);
 
-    expect(appModel.fushiApiServerEnabled, isTrue);
-    expect(appModel.fushiApiKey, isNotEmpty);
+    expect(appModel.prefsRepo.fushiApiServerEnabled, isTrue);
+    expect(appModel.prefsRepo.fushiApiKey, isNotEmpty);
   });
 
   test('关 → 开但 key 非空：原样保留，绝不覆盖', () async {
     final AppModel appModel = await _prefsBackedAppModel();
-    await appModel.setFushiApiKey('user-existing-key');
+    await appModel.prefsRepo.setFushiApiKey('user-existing-key');
 
     await appModel.setFushiApiServerEnabledByUser(true);
 
-    expect(appModel.fushiApiServerEnabled, isTrue);
-    expect(appModel.fushiApiKey, 'user-existing-key');
+    expect(appModel.prefsRepo.fushiApiServerEnabled, isTrue);
+    expect(appModel.prefsRepo.fushiApiKey, 'user-existing-key');
   });
 
   test('已开着 + 空 key 的存量用户：不播种', () async {
     final AppModel appModel = await _prefsBackedAppModel();
-    await appModel.setFushiApiServerEnabled(true);
+    await appModel.prefsRepo.setFushiApiServerEnabled(true);
 
     await appModel.setFushiApiServerEnabledByUser(true);
 
-    expect(appModel.fushiApiServerEnabled, isTrue);
+    expect(appModel.prefsRepo.fushiApiServerEnabled, isTrue);
     expect(
-      appModel.fushiApiKey,
+      appModel.prefsRepo.fushiApiKey,
       isEmpty,
       reason: '已开着的空 key 用户不动，否则其不带 key 的本机客户端会突然 401',
     );
@@ -97,23 +97,23 @@ void main() {
 
   test('关闭不播种', () async {
     final AppModel appModel = await _prefsBackedAppModel();
-    await appModel.setFushiApiServerEnabled(true);
+    await appModel.prefsRepo.setFushiApiServerEnabled(true);
 
     await appModel.setFushiApiServerEnabledByUser(false);
 
-    expect(appModel.fushiApiServerEnabled, isFalse);
-    expect(appModel.fushiApiKey, isEmpty);
+    expect(appModel.prefsRepo.fushiApiServerEnabled, isFalse);
+    expect(appModel.prefsRepo.fushiApiKey, isEmpty);
   });
 
   test('seedFushiApiKeyIfEmpty：空才播种，非空返回 false 且不改', () async {
     final AppModel appModel = await _prefsBackedAppModel();
 
     expect(await appModel.seedFushiApiKeyIfEmpty(), isTrue);
-    final String seeded = appModel.fushiApiKey;
+    final String seeded = appModel.prefsRepo.fushiApiKey;
     expect(seeded, isNotEmpty);
 
     expect(await appModel.seedFushiApiKeyIfEmpty(), isFalse);
-    expect(appModel.fushiApiKey, seeded);
+    expect(appModel.prefsRepo.fushiApiKey, seeded);
   });
 
   test('生产接线：设置开关走 ByUser 入口，生成密钥按钮只在空 key 时出现', () {
@@ -150,7 +150,9 @@ void main() {
     expect(appModel.fushiApiAccessMode, FushiApiAccessMode.lan);
 
     await appModel.setFushiApiAccessMode(FushiApiAccessMode.allowList);
-    await appModel.setFushiApiAllowedNetworks('192.168.1.0/24\nbogus');
+    await appModel.prefsRepo.setFushiApiAllowedNetworks(
+      '192.168.1.0/24\nbogus',
+    );
     final FushiApiAccessPolicy policy = appModel.fushiApiAccessPolicy;
     expect(policy.mode, FushiApiAccessMode.allowList);
     expect(policy.allowedNetworks.map((FushiIpNetwork n) => n.source), <String>[
@@ -173,13 +175,13 @@ void main() {
     addTearDown(blocker.close);
     addTearDown(appModel.stopFushiApiServer);
 
-    await appModel.setFushiApiPort(oldPort);
-    await appModel.setFushiApiServerEnabled(true);
+    await appModel.prefsRepo.setFushiApiPort(oldPort);
+    await appModel.prefsRepo.setFushiApiServerEnabled(true);
     await appModel.startFushiApiServer();
 
     expect(await appModel.changeFushiApiPort(blocker.port), isFalse);
-    expect(appModel.fushiApiPort, oldPort);
-    expect(appModel.fushiApiServerEnabled, isTrue);
+    expect(appModel.prefsRepo.fushiApiPort, oldPort);
+    expect(appModel.prefsRepo.fushiApiServerEnabled, isTrue);
     final Socket s = await Socket.connect(
       InternetAddress.loopbackIPv4,
       oldPort,

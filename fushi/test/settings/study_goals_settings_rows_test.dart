@@ -80,7 +80,7 @@ void main() {
     appModel = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: storeDir);
-    await appModel.setStudyGoals(seed);
+    await appModel.prefsRepo.setStudyGoals(seed);
   });
 
   tearDown(() async {

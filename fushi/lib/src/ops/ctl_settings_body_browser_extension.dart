@@ -110,9 +110,9 @@ Future<Object?> browserExtensionStatusForCli(
   final String? bundled = app.browserExtensionBuild;
   final String? reported = app.browserExtensionReportedBuild.value;
   return <String, Object?>{
-    'serverEnabled': app.fushiApiServerEnabled,
-    'port': app.fushiApiPort,
-    'hasToken': app.fushiApiKey.isNotEmpty,
+    'serverEnabled': app.prefsRepo.fushiApiServerEnabled,
+    'port': app.prefsRepo.fushiApiPort,
+    'hasToken': app.prefsRepo.fushiApiKey.isNotEmpty,
     'connected': isBrowserExtensionRecentlySeen(seen),
     'lastSeenAt': seen?.toIso8601String(),
     'bundledBuild': bundled,
@@ -160,7 +160,7 @@ Future<Object?> _verify(SettingsContext c, Map<String, String> args) async {
 
 Future<Object?> _openTestPage(SettingsContext c, Map<String, String> _) async {
   final AppModel app = c.appModel;
-  if (!app.fushiApiServerEnabled) {
+  if (!app.prefsRepo.fushiApiServerEnabled) {
     throw StateError(t.browser_extension_test_page_server_off);
   }
   final String url = app.browserExtensionTestPageUrl;

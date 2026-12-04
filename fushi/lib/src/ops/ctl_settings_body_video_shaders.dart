@@ -39,7 +39,7 @@ List<CtlBodyPage> buildCtlVideoShaderBodyPages() => <CtlBodyPage>[
         searchTitle: t.video_shader_pick_mpv_dir,
         cliValue: SettingsCliValue(
           offPageWritable: true,
-          read: (SettingsContext c) => c.appModel.videoMpvShaderDir,
+          read: (SettingsContext c) => c.appModel.prefsRepo.videoMpvShaderDir,
           write: setVideoMpvShaderDirForCli,
           help: '本机 mpv 配置 / 着色器目录（绝对路径；空串 = 自动找）',
         ),

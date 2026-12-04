@@ -954,7 +954,8 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     // 总览版式列出全部目标（主目标 / 左右滑范围只管聚焦版式）。
     final bool overview =
         !classic &&
-        ref.read(appProvider).homeTodayLayout == StudyGoalTodayLayout.overview;
+        ref.read(appProvider).prefsRepo.homeTodayLayout ==
+            StudyGoalTodayLayout.overview;
     final List<StudyGoalProgress> goals = !_initialLoadDone || classic
         ? const <StudyGoalProgress>[]
         : overview
@@ -1123,8 +1124,8 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           // 滑动只记「停在哪页」，不改主目标：页集合（含周 / 月主目标）不随手势变。
           onPageChanged: (int i) {
             final String id = goals[i].goal.id;
-            if (id != appModel.homeTodayPageGoal) {
-              unawaited(appModel.setHomeTodayPageGoal(id));
+            if (id != appModel.prefsRepo.homeTodayPageGoal) {
+              unawaited(appModel.prefsRepo.setHomeTodayPageGoal(id));
             }
           },
           pageBuilder: (BuildContext context, int i) => _todayGoalPage(

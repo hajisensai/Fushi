@@ -249,7 +249,7 @@ void main() {
       final AppModel appModel = AppModel(testPlatformServices())
         ..wireDatabaseForTesting(db)
         ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: store);
-      expect(appModel.videoDiscOpenMenuByDefault, isFalse);
+      expect(appModel.prefsRepo.videoDiscOpenMenuByDefault, isFalse);
       await addMember('d1', mpls('Disc 1'), playedAt: 100);
       await addMember('d2', mpls('Disc 2'), playedAt: 500);
       await tester.pumpWidget(

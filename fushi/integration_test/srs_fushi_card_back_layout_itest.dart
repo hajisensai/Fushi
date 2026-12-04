@@ -155,7 +155,7 @@ void main() {
     await shotDefs('03-back-defs-rows1');
 
     // 自动展开 2 行：主词典一行 + 其他词典一整行（按列数）展开。重开复习页让卡面重建。
-    await appModel.setPopupAutoExpandDictionaries(2);
+    await appModel.prefsRepo.setPopupAutoExpandDictionaries(2);
     appModel.navigatorKey.currentState!.pop();
     await _pumpFor(tester, const Duration(seconds: 1));
     unawaited(

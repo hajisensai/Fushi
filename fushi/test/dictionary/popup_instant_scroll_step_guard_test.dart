@@ -113,14 +113,14 @@ void main() {
         dart,
         contains(
           r'window.__fushiPopupInstantScrollWheelStep = '
-          r'${appModel.popupInstantScrollWheelStep};',
+          r'${appModel.prefsRepo.popupInstantScrollWheelStep};',
         ),
       );
       expect(
         dart,
         contains(
           r'window.__fushiPopupInstantScrollTouchStep = '
-          r'${appModel.popupInstantScrollTouchStep};',
+          r'${appModel.prefsRepo.popupInstantScrollTouchStep};',
         ),
       );
       // BUG-717 ③：静态段有 memo，改设置必须让缓存失效，否则拖完滑杆弹窗不跟。
@@ -128,14 +128,14 @@ void main() {
         dart,
         contains(
           'cached.popupInstantScrollWheelStep ==\n'
-          '          appModel.popupInstantScrollWheelStep &&',
+          '          appModel.prefsRepo.popupInstantScrollWheelStep &&',
         ),
       );
       expect(
         dart,
         contains(
           'cached.popupInstantScrollTouchStep ==\n'
-          '          appModel.popupInstantScrollTouchStep &&',
+          '          appModel.prefsRepo.popupInstantScrollTouchStep &&',
         ),
       );
     });
@@ -161,7 +161,9 @@ void main() {
       // 两路都必须接到同一项偏好上。
       expect(
         appModel,
-        contains('instantScrollWheelStep: popupInstantScrollWheelStep,'),
+        contains(
+          'instantScrollWheelStep: prefsRepo.popupInstantScrollWheelStep,',
+        ),
       );
       expect(
         appModel,
@@ -238,7 +240,7 @@ void main() {
           body,
           contains(
             'visible: (SettingsContext settingsContext) =>\n'
-            '                settingsContext.appModel.popupInstantScroll,',
+            '                settingsContext.appModel.prefsRepo.popupInstantScroll,',
           ),
           reason: '开关关着时步长无意义，不展示',
         );
@@ -251,8 +253,15 @@ void main() {
           contains('max: PreferencesRepository.kPopupInstantScrollStepMax'),
         );
       }
-      expect(wheelBody, contains('setPopupInstantScrollWheelStep(value)'));
-      expect(touchBody, contains('setPopupInstantScrollTouchStep(value)'));
+      // 容忍 dart format 把实参折到下一行（`(\n  value,\n)`）。
+      expect(
+        wheelBody,
+        matches(RegExp(r'setPopupInstantScrollWheelStep\(\s*value\s*,?\s*\)')),
+      );
+      expect(
+        touchBody,
+        matches(RegExp(r'setPopupInstantScrollTouchStep\(\s*value\s*,?\s*\)')),
+      );
     });
   });
 }

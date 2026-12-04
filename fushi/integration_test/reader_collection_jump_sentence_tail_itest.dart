@@ -109,7 +109,7 @@ void main() {
 
           // 焦点驱动需要 FushiFocusRoot（默认 OFF；开关后 main.dart 重建装上壳）。
           final AppModel appModel = await readyAppModel(tester);
-          await appModel.setExperimentalFocusNavigationEnabled(true);
+          await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
           for (int i = 0; i < 8; i++) {
             await tester.pump(const Duration(milliseconds: 250));
           }

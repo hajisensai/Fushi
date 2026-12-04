@@ -11,6 +11,8 @@ import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi/src/pages/implementations/video_download_subscription_edit_dialog.dart'
     show editVideoSubscriptionFilterJson, videoSubscriptionFilterValues;
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 /// 在线源 / 下载域撤销往返（spec §11）：真实描述 + 真实目录装配，路由 handler 换成
 /// 内存替身（同 METHOD + pattern），验证「执行 → 撤销 → 回到执行前」与
@@ -18,11 +20,19 @@ import 'package:fushi/src/pages/implementations/video_download_subscription_edit
 
 class _FakeApp implements AppModel {
   @override
-  bool moduleEnabled(ModuleId module) => true;
-
-  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('撤销测试不应访问 AppModel.${invocation.memberName}');
+
+  @override
+  late final PreferencesRepository prefsRepo = _FakeAppPrefs(fixedTestPrefs());
+}
+
+/// [_FakeApp] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeAppPrefs extends PreferencesRepository {
+  _FakeAppPrefs(super.base) : super.sharing();
+
+  @override
+  bool moduleEnabled(ModuleId module) => true;
 }
 
 class _FakeRef implements WidgetRef {

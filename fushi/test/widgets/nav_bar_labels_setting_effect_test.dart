@@ -22,7 +22,7 @@ import '../helpers/test_platform_services.dart';
 /// kCoveredElsewhere 指到这里）。
 ///
 /// 走设置页那一行真正的 onChanged 写偏好，再把 AppModel 读出的值按首页外壳的
-/// 同一接线（`showLabels: appModel.navBarLabelsVisible`，下方源码守卫钉住）喂给
+/// 同一接线（`showLabels: appModel.prefsRepo.navBarLabelsVisible`，下方源码守卫钉住）喂给
 /// 生产底栏 [adaptiveBottomBar]，断言屏幕上看得见的结果：开时每个入口下方画出
 /// 标签文字，关时标签不再画出、只留 tooltip 补全名，底栏也随之变矮。
 void main() {
@@ -88,7 +88,7 @@ void main() {
                             label: label,
                           ),
                       ],
-                      showLabels: appModel.navBarLabelsVisible,
+                      showLabels: appModel.prefsRepo.navBarLabelsVisible,
                     ),
                   ),
                 );
@@ -151,7 +151,7 @@ void main() {
 
     // 打开：设置行写偏好 → 每个入口都画出标签。
     await toggle(tester, true);
-    expect(appModel.navBarLabelsVisible, isTrue);
+    expect(appModel.prefsRepo.navBarLabelsVisible, isTrue);
     await pumpShell(tester);
     expect(paintedLabels(), labels.length);
     final double onNavTop = tester.getTopLeft(tooltipOf(labels.first).first).dy;
@@ -159,7 +159,7 @@ void main() {
 
     // 再关掉：标签消失。
     await toggle(tester, false);
-    expect(appModel.navBarLabelsVisible, isFalse);
+    expect(appModel.prefsRepo.navBarLabelsVisible, isFalse);
     await pumpShell(tester);
     expect(paintedLabels(), 0);
   });
@@ -170,7 +170,7 @@ void main() {
     ).readAsStringSync();
     expect(
       compactCode(methodBody(home, 'Widget _buildMobileLayout(')),
-      contains('showLabels:appModel.navBarLabelsVisible'),
+      contains('showLabels:appModel.prefsRepo.navBarLabelsVisible'),
     );
   });
 }

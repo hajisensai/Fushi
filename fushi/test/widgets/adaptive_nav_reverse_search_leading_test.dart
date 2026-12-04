@@ -423,7 +423,9 @@ void main() {
     final String body = source.substring(start, end);
     expect(
       body,
-      contains('final bool reversed = appModel.reverseNavigationBar;'),
+      contains(
+        'final bool reversed = appModel.prefsRepo.reverseNavigationBar;',
+      ),
     );
     expect(body, contains('searchLeading: reversed,'));
   });

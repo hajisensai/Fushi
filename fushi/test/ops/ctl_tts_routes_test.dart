@@ -46,10 +46,14 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_tts.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 /// 只覆盖漫画有声路由用到的 AppModel 面：库、数据目录、模块门、只读态。
 class _TtsTestModel extends AppModel {
-  _TtsTestModel(this._db, this._dir) : super(testPlatformServices());
+  _TtsTestModel(this._db, this._dir) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final FushiDatabase _db;
   final Directory _dir;
@@ -65,7 +69,22 @@ class _TtsTestModel extends AppModel {
   bool get isMigrationReadonly => false;
 
   @override
-  bool moduleEnabled(ModuleId module) => !disabled.contains(module);
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TtsTestModelPrefs
+            ? prefsRepo
+            : _TtsTestModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_TtsTestModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TtsTestModelPrefs extends PreferencesRepository {
+  _TtsTestModelPrefs(super.base, this._app) : super.sharing();
+
+  final _TtsTestModel _app;
+
+  @override
+  bool moduleEnabled(ModuleId module) => !_app.disabled.contains(module);
 }
 
 class _Ref implements WidgetRef {

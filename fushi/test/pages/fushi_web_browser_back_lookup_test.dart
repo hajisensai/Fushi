@@ -28,27 +28,20 @@ import 'package:fushi/src/web_browser/tabs/web_browser_tab.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 /// 弹窗几何 / 历史读偏好的那几项钉成常量（与 srs_card_lookup_test 同法）。
 class _BrowserApp extends AppModel {
-  _BrowserApp() : super(testPlatformServices());
+  _BrowserApp() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _BrowserAppTheme();
+  }
 
   @override
   int get maximumTerms => 10;
   @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  double get dictionaryFontSize => 16;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
   List<String> get enabledAudioSources => const <String>[];
-  @override
-  bool get lowMemoryMode => false;
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
@@ -58,6 +51,38 @@ class _BrowserApp extends AppModel {
     required String historyKey,
     required String searchTerm,
   }) {}
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _BrowserAppPrefs ? prefsRepo : _BrowserAppPrefs(prefsRepo),
+      );
+}
+
+/// [_BrowserApp] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _BrowserAppPrefs extends PreferencesRepository {
+  _BrowserAppPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+}
+
+/// [_BrowserApp] 覆写的 [ThemeNotifier] 成员。
+class _BrowserAppTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 Future<DictionarySearchResult> _fakeSearch(String term, int max) async =>

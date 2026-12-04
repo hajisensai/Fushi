@@ -329,7 +329,7 @@ void main() {
       if (!homeShown) throw StateError('主页 90s 内未出现');
       await tester.pump(const Duration(seconds: 2));
       final AppModel appModel = await readyAppModel(tester);
-      await appModel.setVideoAutoPlayNext(true);
+      await appModel.prefsRepo.setVideoAutoPlayNext(true);
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
       final Directory dir = _kTestRoot.isEmpty
           ? await Directory.systemTemp.createTemp('fushi_subinherit_')

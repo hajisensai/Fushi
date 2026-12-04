@@ -715,9 +715,11 @@ void main() {
       ).readAsStringSync();
       expect(
         runtime,
-        contains(
-          'isAutoBackfillEnabled: () => '
-          'appModel.videoLibraryAutoBackfillScrape',
+        matches(
+          RegExp(
+            r'isAutoBackfillEnabled:\s*\(\)\s*=>\s*'
+            r'appModel\.prefsRepo\.videoLibraryAutoBackfillScrape\b',
+          ),
         ),
         reason: 'sweep 必须挂在自己的总闸上',
       );

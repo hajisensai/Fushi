@@ -1470,8 +1470,8 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       sentenceNormCharOffset: normOffset,
       sentenceNormCharLength: normLength,
       delayMs: audioController?.delayMs.value ?? 0,
-      headPadMs: appModel.miningAudioHeadPadMs,
-      tailPadMs: appModel.miningAudioTailPadMs,
+      headPadMs: appModel.prefsRepo.miningAudioHeadPadMs,
+      tailPadMs: appModel.prefsRepo.miningAudioTailPadMs,
     );
     if (clip == null ||
         clip.audioFileIndex < 0 ||

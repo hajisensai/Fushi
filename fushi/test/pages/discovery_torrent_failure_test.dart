@@ -136,7 +136,7 @@ void main() {
       );
       final BuildContext context = await pumpHost(tester, appModel);
       // 用例讲的是解析 / 入队失败的阶段，P2P 说明按「已勾过不再提示」跳过。
-      await tester.runAsync(appModel.setP2pDownloadNoticeDismissed);
+      await tester.runAsync(appModel.prefsRepo.setP2pDownloadNoticeDismissed);
       final int before = ErrorLogService.instance.entries.length;
 
       final DownloadStartResult result = await startDiscoveryItemDownload(
@@ -177,7 +177,7 @@ void main() {
       await wireMemoryPrefs(appModel, tester: tester);
       final BuildContext context = await pumpHost(tester, appModel);
       // 用例讲的是解析 / 入队失败的阶段，P2P 说明按「已勾过不再提示」跳过。
-      await tester.runAsync(appModel.setP2pDownloadNoticeDismissed);
+      await tester.runAsync(appModel.prefsRepo.setP2pDownloadNoticeDismissed);
       final int before = ErrorLogService.instance.entries.length;
 
       final DownloadStartResult result = await startDiscoveryItemDownload(

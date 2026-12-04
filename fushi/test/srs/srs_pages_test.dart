@@ -78,6 +78,7 @@ import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'srs_test_support.dart'
     show
         SrsTestAppModel,
+        SrsTestAppModelPrefs,
         openSrsTestStorage,
         srsSettle,
         srsTestDonationOverrides,
@@ -140,12 +141,30 @@ class _HideHardEasyApp extends SrsTestAppModel {
   bool hidden = false;
 
   @override
-  bool get srsReviewHideHardEasy => hidden;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _HideHardEasyAppPrefs
+            ? prefsRepo
+            : _HideHardEasyAppPrefs(prefsRepo, this),
+      );
+
+  /// 覆写版服务改了状态：像生产里的变更转发那样通知本模型的监听者。
+  void fakeChanged() => notifyListeners();
+}
+
+/// [_HideHardEasyApp] 在 [SrsTestAppModelPrefs] 之上再覆写的成员。
+class _HideHardEasyAppPrefs extends SrsTestAppModelPrefs {
+  _HideHardEasyAppPrefs(super.base, this._app);
+
+  final _HideHardEasyApp _app;
+
+  @override
+  bool get srsReviewHideHardEasy => _app.hidden;
 
   @override
   Future<void> setSrsReviewHideHardEasy(bool value) async {
-    hidden = value;
-    notifyListeners();
+    _app.hidden = value;
+    _app.fakeChanged();
   }
 }
 
@@ -159,38 +178,11 @@ class _LayoutApp extends SrsTestAppModel {
   double volume = 1.0;
 
   @override
-  double get srsReviewVolume => volume;
-
-  @override
-  Future<void> setSrsReviewVolume(double value) async {
-    volume = value;
-    notifyListeners();
-  }
-
-  @override
-  bool get srsReviewShowCounts => counts;
-
-  @override
-  Future<void> setSrsReviewShowCounts(bool value) async {
-    counts = value;
-    notifyListeners();
-  }
-
-  @override
   SrsReviewReplayButton get srsReviewReplayButton => replay;
 
   @override
   Future<void> setSrsReviewReplayButton(SrsReviewReplayButton value) async {
     replay = value;
-    notifyListeners();
-  }
-
-  @override
-  bool get srsReviewShowIntervals => intervals;
-
-  @override
-  Future<void> setSrsReviewShowIntervals(bool value) async {
-    intervals = value;
     notifyListeners();
   }
 
@@ -204,28 +196,63 @@ class _LayoutApp extends SrsTestAppModel {
     imageSize = value;
     notifyListeners();
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _LayoutAppPrefs
+            ? prefsRepo
+            : _LayoutAppPrefs(prefsRepo, this),
+      );
+
+  /// 覆写版服务改了状态：像生产里的变更转发那样通知本模型的监听者。
+  void fakeChanged() => notifyListeners();
+}
+
+/// [_LayoutApp] 在 [SrsTestAppModelPrefs] 之上再覆写的成员。
+class _LayoutAppPrefs extends SrsTestAppModelPrefs {
+  _LayoutAppPrefs(super.base, this._app);
+
+  final _LayoutApp _app;
+
+  @override
+  double get srsReviewVolume => _app.volume;
+
+  @override
+  Future<void> setSrsReviewVolume(double value) async {
+    _app.volume = value;
+    _app.fakeChanged();
+  }
+
+  @override
+  bool get srsReviewShowCounts => _app.counts;
+
+  @override
+  Future<void> setSrsReviewShowCounts(bool value) async {
+    _app.counts = value;
+    _app.fakeChanged();
+  }
+
+  @override
+  bool get srsReviewShowIntervals => _app.intervals;
+
+  @override
+  Future<void> setSrsReviewShowIntervals(bool value) async {
+    _app.intervals = value;
+    _app.fakeChanged();
+  }
 }
 
 /// 卡面查词：弹窗几何 / 历史读偏好的那几项钉成常量（测试里偏好层没初始化）。
 class _LookupApp extends SrsTestAppModel {
-  _LookupApp();
+  _LookupApp() {
+    themeNotifier = _LookupAppTheme();
+  }
 
   @override
   int get maximumTerms => 10;
   @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  double get dictionaryFontSize => 16;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
   List<String> get enabledAudioSources => const <String>[];
-  @override
-  bool get lowMemoryMode => false;
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
@@ -235,6 +262,32 @@ class _LookupApp extends SrsTestAppModel {
     required String historyKey,
     required String searchTerm,
   }) {}
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _LookupAppPrefs ? prefsRepo : _LookupAppPrefs(prefsRepo),
+      );
+}
+
+/// [_LookupApp] 在 [SrsTestAppModelPrefs] 之上再覆写的成员。
+class _LookupAppPrefs extends SrsTestAppModelPrefs {
+  _LookupAppPrefs(super.base);
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
 }
 
 const String _kProfile = '01928c3e-0000-7000-8000-0000000000aa';
@@ -4780,4 +4833,10 @@ void _appleHomeTests() {
       expect(i, inInclusiveRange(0, 7));
     });
   });
+}
+
+/// [_LookupApp] 覆写的 [ThemeNotifier] 成员。
+class _LookupAppTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }

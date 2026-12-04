@@ -2326,7 +2326,7 @@ JSON.stringify((function(){
 
   Future<void> _pushInstantScrollPreference() async {
     if (_controller == null || !mounted) return;
-    final bool enabled = ref.read(appProvider).popupInstantScroll;
+    final bool enabled = ref.read(appProvider).prefsRepo.popupInstantScroll;
     await _controller!.evaluateJavascript(
       source: ReaderCaretScripts.instantScrollInvocation(enabled),
     );
@@ -2458,7 +2458,7 @@ JSON.stringify((function(){
     // 主题变量段随静态段一起（或已经）在 WebView 里生效；记下它供
     // didChangeDependencies 的主题热切换去重，不再另拼一份删减版拷贝。
     _lastThemeVarsJs = staticSettings.themeVarsJs;
-    final bool popupInstantScroll = appModel.popupInstantScroll;
+    final bool popupInstantScroll = appModel.prefsRepo.popupInstantScroll;
 
     final bool needsScrollCheck = widget.onScrolledToBottom != null;
     // 原地跳转回到历史页：渲染管线在内容够高 / 尾批完成时把滚动位恢复到该页离开时
@@ -3210,6 +3210,7 @@ JSON.stringify((function(){
                 if (fs == null) return null;
                 ref
                     .read(appProvider)
+                    .prefsRepo
                     .setDictionaryFontSize(clampPopupZoomFontSize(fs));
                 return null;
               },

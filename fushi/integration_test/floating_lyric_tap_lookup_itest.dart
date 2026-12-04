@@ -226,7 +226,7 @@ void main() {
           await tester.pump(const Duration(seconds: 2));
 
           final AppModel appModel = await readyAppModel(tester);
-          await appModel.setExperimentalFocusNavigationEnabled(true);
+          await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
           for (int i = 0; i < 8; i++) {
             await tester.pump(const Duration(milliseconds: 250));
           }
@@ -234,7 +234,7 @@ void main() {
           // Enable the floating-lyric intent preference FIRST: session start
           // then shows the native strip (the user path: switch on, open book,
           // strip appears automatically).
-          await appModel.setShowFloatingLyric(true);
+          await appModel.prefsRepo.setShowFloatingLyric(true);
 
           final String bookKey = await seedAudiobook(
             tester,
@@ -496,7 +496,7 @@ void main() {
           await appModel.audiobookSession.toggleFloatingLyric(
             currentlyOn: true,
           );
-          await appModel.setShowFloatingLyric(false);
+          await appModel.prefsRepo.setShowFloatingLyric(false);
           await tester.pump(const Duration(milliseconds: 500));
         },
       );

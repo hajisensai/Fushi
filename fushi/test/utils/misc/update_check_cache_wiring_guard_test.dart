@@ -60,7 +60,7 @@ void main() {
     final String src = read('lib/src/pages/implementations/home_page.dart');
     expect(
       src,
-      contains('cacheWriter: appModel.setUpdateCheckCache,'),
+      contains('cacheWriter: appModel.prefsRepo.setUpdateCheckCache,'),
       reason: '启动期后台检查跑完写回缓存',
     );
   });
@@ -78,7 +78,10 @@ void main() {
     expect(src, contains('t.update_cached_up_to_date('));
     // 无缓存才退回原「正在检查…」。
     expect(src, contains('t.update_checking_now'));
-    expect(src, contains('cacheWriter: appModel.setUpdateCheckCache,'));
+    expect(
+      src,
+      contains('cacheWriter: appModel.prefsRepo.setUpdateCheckCache,'),
+    );
   });
 
   test('cache lives in the preferences table (no schema bump)', () {
@@ -89,9 +92,5 @@ void main() {
     // 通过 getPref/setPref（key-value preferences 表），不新建表。
     expect(repo, contains('getPref(updateCheckCachePrefKey'));
     expect(repo, contains('setPref(updateCheckCachePrefKey'));
-
-    final String model = read('lib/src/models/app_model.dart');
-    expect(model, contains('UpdateCheckCacheEntry? get updateCheckCache'));
-    expect(model, contains('Future<void> setUpdateCheckCache('));
   });
 }

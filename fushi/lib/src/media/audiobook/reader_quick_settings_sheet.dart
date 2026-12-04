@@ -1675,7 +1675,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   }
 
   Future<void> _syncThemeSelection() async {
-    await _updateSetting('theme', widget.appModel.readerThemeKey);
+    await _updateSetting('theme', widget.appModel.themeNotifier.readerThemeKey);
     await widget.onThemeChanged?.call();
   }
 
@@ -3063,7 +3063,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     final int stored = _src.audioHighlightTextColor;
     final bool custom = stored != 0;
     final Color seedFallback =
-        widget.appModel.audioHighlightColor ??
+        widget.appModel.themeNotifier.audioHighlightColor ??
         Theme.of(context).colorScheme.primary;
     final Color current = custom ? Color(stored) : seedFallback;
     return AdaptiveSettingsSwitchActionRow(

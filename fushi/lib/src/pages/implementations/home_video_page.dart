@@ -4096,10 +4096,12 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final List<String> present = await listShaderFiles();
     final List<String> enabled = orderedEnabledForTier(tier, present.toSet());
     final VideoMpvConfig cfg = VideoMpvConfig.decode(
-      appModel.videoMpvConfig,
+      appModel.prefsRepo.videoMpvConfig,
     ).copyWith(highQuality: true);
-    await appModel.setVideoMpvConfig(VideoMpvConfig.encode(cfg));
-    await appModel.setVideoShadersEnabled(encodeEnabledShaders(enabled));
+    await appModel.prefsRepo.setVideoMpvConfig(VideoMpvConfig.encode(cfg));
+    await appModel.prefsRepo.setVideoShadersEnabled(
+      encodeEnabledShaders(enabled),
+    );
     if (!mounted) return;
     messenger.showSnackBar(
       FushiSnackBar(
@@ -5873,7 +5875,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           repository: widget.repo,
           serviceFactory: _scraperService,
           // 每轮进场读一次总闸：设置里关掉后下一轮立刻停，无需重建服务。
-          isEnabled: () => ref.read(appProvider).videoAutoScrape,
+          isEnabled: () => ref.read(appProvider).prefsRepo.videoAutoScrape,
         );
     if (service.isRunning) return;
     final List<VideoBookRow> books = await widget.repo.listAll();

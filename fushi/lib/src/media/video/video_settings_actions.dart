@@ -159,7 +159,9 @@ void _showVideoSettingsSnackBar(SettingsContext settingsContext, String text) {
 // ── videoAsbplayerConfig（手势/播放行为 JSON pref）────────────────────────────
 
 VideoAsbplayerConfig currentVideoAsbConfig(SettingsContext context) {
-  return VideoAsbplayerConfig.decode(context.appModel.videoAsbplayerConfig);
+  return VideoAsbplayerConfig.decode(
+    context.appModel.prefsRepo.videoAsbplayerConfig,
+  );
 }
 
 /// 读改写 videoAsbplayerConfig：host 在场走页面回调（持久化 + 即时应用手势配置），
@@ -173,7 +175,7 @@ Future<void> commitVideoAsbConfig(
   if (host != null) {
     await host.onAsbConfigChanged(next);
   } else {
-    await context.appModel.setVideoAsbplayerConfig(
+    await context.appModel.prefsRepo.setVideoAsbplayerConfig(
       VideoAsbplayerConfig.encode(next),
     );
   }
@@ -183,7 +185,7 @@ Future<void> commitVideoAsbConfig(
 // ── videoMpvConfig ────────────────────────────────────────────────────────────
 
 VideoMpvConfig currentVideoMpvConfig(SettingsContext context) {
-  return VideoMpvConfig.decode(context.appModel.videoMpvConfig);
+  return VideoMpvConfig.decode(context.appModel.prefsRepo.videoMpvConfig);
 }
 
 /// 读改写 videoMpvConfig：host 在场走页面回调（持久化 + applyMpvConfig 实时应用，
@@ -197,7 +199,9 @@ Future<void> commitVideoMpvConfig(
   if (host != null) {
     await host.onMpvConfigChanged(next);
   } else {
-    await context.appModel.setVideoMpvConfig(VideoMpvConfig.encode(next));
+    await context.appModel.prefsRepo.setVideoMpvConfig(
+      VideoMpvConfig.encode(next),
+    );
   }
   context.refresh();
 }
@@ -208,14 +212,16 @@ Future<void> commitVideoMpvConfig(
 VideoSubtitleStyle currentVideoSubtitleStyle(SettingsContext context) {
   final VideoQuickSettingsHost? host = videoQuickSettingsHostOf(context);
   if (host != null) return host.subtitleStyle();
-  return VideoSubtitleStyle.decode(context.appModel.videoSubtitleStyle);
+  return VideoSubtitleStyle.decode(
+    context.appModel.prefsRepo.videoSubtitleStyle,
+  );
 }
 
 /// 字幕字重/阴影 resolve 用的 UI scale：视频路由把 [FushiAppUiScale] 中和为 1.0，
 /// 播放中必须用 host 显式带入的实际 scale；全局设置页用 appModel 值。
 double videoSubtitleUiScale(SettingsContext context) {
   final VideoQuickSettingsHost? host = videoQuickSettingsHostOf(context);
-  return host?.uiScale ?? context.appModel.appUiScale;
+  return host?.uiScale ?? context.appModel.themeNotifier.appUiScale;
 }
 
 /// 拖动中的实时预览（不落盘）：播放中发给页面 overlay；同时写进
@@ -250,7 +256,7 @@ Future<void> commitVideoSubtitleStyle(
     host.onSubtitleStylePreview(next);
     await host.onSubtitleStyleCommit(next);
   } else {
-    await context.appModel.setVideoSubtitleStyle(
+    await context.appModel.prefsRepo.setVideoSubtitleStyle(
       VideoSubtitleStyle.encode(next),
     );
   }
@@ -263,7 +269,7 @@ Future<void> commitVideoSubtitleStyle(
 
 VideoDanmakuStyle currentVideoDanmakuStyle(SettingsContext context) {
   final VideoQuickSettingsHost? host = videoQuickSettingsHostOf(context);
-  return host?.danmakuStyle() ?? context.appModel.videoDanmakuStyle;
+  return host?.danmakuStyle() ?? context.appModel.prefsRepo.videoDanmakuStyle;
 }
 
 void previewVideoDanmakuStyle(
@@ -287,7 +293,7 @@ Future<void> commitVideoDanmakuStyle(
   if (host?.onDanmakuStyleCommit != null) {
     await host!.onDanmakuStyleCommit!(next);
   } else {
-    await context.appModel.setVideoDanmakuStyle(next);
+    await context.appModel.prefsRepo.setVideoDanmakuStyle(next);
   }
   context.refresh();
 }
@@ -299,13 +305,13 @@ Future<void> setVideoDanmakuEnabledDual(
   final VideoQuickSettingsHost? host = videoQuickSettingsHostOf(context);
   // host 在场时**也要把 pref 写穿**：`video.danmaku.online` 与
   // `video.danmaku.max_active` 的 `visible` 门读的是 pref
-  // （`appModel.videoDanmakuEnabled`），只通知 host 的话，用户在播放页里打开弹幕后
+  // （`appModel.prefsRepo.videoDanmakuEnabled`），只通知 host 的话，用户在播放页里打开弹幕后
   // 那两项永远不出现——门控读的值从来没被写过。host 回调只负责让当前播放页即时
   // 生效（重载/清空弹幕层），与持久化不是二选一。
   if (host?.onDanmakuEnabledChanged != null) {
     await host!.onDanmakuEnabledChanged!(value);
   }
-  await context.appModel.setVideoDanmakuEnabled(value);
+  await context.appModel.prefsRepo.setVideoDanmakuEnabled(value);
   // 门控依赖的值变了，得让 schema 重算 visible。
   context.refresh();
 }
@@ -318,7 +324,7 @@ Future<void> setVideoDanmakuOnlineEnabledDual(
   if (host?.onDanmakuOnlineEnabledChanged != null) {
     await host!.onDanmakuOnlineEnabledChanged!(value);
   } else {
-    await context.appModel.setVideoDanmakuOnlineEnabled(value);
+    await context.appModel.prefsRepo.setVideoDanmakuOnlineEnabled(value);
   }
 }
 
@@ -331,7 +337,7 @@ Future<void> setVideoDanmakuMaxActiveDual(
   if (host?.onDanmakuMaxActiveChanged != null) {
     await host!.onDanmakuMaxActiveChanged!(next);
   } else {
-    await context.appModel.setVideoDanmakuMaxActive(next);
+    await context.appModel.prefsRepo.setVideoDanmakuMaxActive(next);
   }
 }
 
@@ -350,7 +356,7 @@ Future<void> setVideoSubtitleObscureModeDual(
   if (host != null) {
     await host.onSetSubtitleObscureMode(mode);
   } else {
-    await context.appModel.setVideoSubtitleObscureMode(mode);
+    await context.appModel.prefsRepo.setVideoSubtitleObscureMode(mode);
     context.appModel.notifyPreferencesChanged();
   }
 }
@@ -364,7 +370,7 @@ Future<void> setVideoSecondarySubtitleObscureModeDual(
   if (host != null) {
     await host.onSetSecondarySubtitleObscureMode(mode);
   } else {
-    await context.appModel.setVideoSecondarySubtitleObscureMode(mode);
+    await context.appModel.prefsRepo.setVideoSecondarySubtitleObscureMode(mode);
     context.appModel.notifyPreferencesChanged();
   }
 }
@@ -380,7 +386,7 @@ Future<void> setVideoSubtitleObscureRevealDual(
   if (host?.onSubtitleObscureRevealChanged != null) {
     await host!.onSubtitleObscureRevealChanged!(value);
   } else {
-    await context.appModel.setVideoSubtitleObscureReveal(value);
+    await context.appModel.prefsRepo.setVideoSubtitleObscureReveal(value);
   }
 }
 
@@ -393,7 +399,9 @@ Future<void> setVideoSecondarySubtitleObscureRevealDual(
   if (host?.onSecondarySubtitleObscureRevealChanged != null) {
     await host!.onSecondarySubtitleObscureRevealChanged!(value);
   } else {
-    await context.appModel.setVideoSecondarySubtitleObscureReveal(value);
+    await context.appModel.prefsRepo.setVideoSecondarySubtitleObscureReveal(
+      value,
+    );
   }
 }
 
@@ -405,7 +413,7 @@ Future<void> setVideoRespectAssStyleDual(
   if (host?.onRespectAssStyleChanged != null) {
     await host!.onRespectAssStyleChanged!(value);
   } else {
-    await context.appModel.setVideoRespectAssStyle(value);
+    await context.appModel.prefsRepo.setVideoRespectAssStyle(value);
   }
 }
 
@@ -417,7 +425,7 @@ Future<void> setYoutubeQualityTargetHeightDual(
   if (host?.onYoutubeQualityChanged != null) {
     await host!.onYoutubeQualityChanged!(height);
   } else {
-    await context.appModel.setYoutubeQualityTargetHeight(height);
+    await context.appModel.prefsRepo.setYoutubeQualityTargetHeight(height);
   }
 }
 
@@ -429,7 +437,7 @@ Future<void> setVideoFitModeDual(
   if (host != null) {
     await host.onVideoFitModeChanged(mode);
   } else {
-    await context.appModel.setVideoFitMode(mode);
+    await context.appModel.prefsRepo.setVideoFitMode(mode);
   }
 }
 
@@ -441,7 +449,7 @@ Future<void> setVideoHdrOutputModeDual(
   if (host?.onHdrOutputModeChanged != null) {
     await host!.onHdrOutputModeChanged!(mode);
   } else {
-    await context.appModel.setVideoHdrOutputMode(mode);
+    await context.appModel.prefsRepo.setVideoHdrOutputMode(mode);
   }
 }
 
@@ -453,7 +461,7 @@ Future<void> setVideoLockWindowAspectRatioDual(
   if (host != null) {
     await host.onLockWindowAspectRatioChanged(value);
   } else {
-    await context.appModel.setVideoLockWindowAspectRatio(value);
+    await context.appModel.prefsRepo.setVideoLockWindowAspectRatio(value);
   }
 }
 
@@ -465,7 +473,7 @@ Future<void> setVideoImmersiveModeDual(
   if (host != null) {
     await host.onImmersiveModeChanged(mode);
   } else {
-    await context.appModel.setVideoImmersiveMode(mode);
+    await context.appModel.prefsRepo.setVideoImmersiveMode(mode);
   }
 }
 
@@ -474,7 +482,7 @@ Future<void> resetVideoControlLayoutDual(SettingsContext context) async {
   if (host?.onControlLayoutChanged != null) {
     await host!.onControlLayoutChanged!(VideoControlLayout.currentChrome);
   } else {
-    await context.appModel.setVideoControlLayout(
+    await context.appModel.prefsRepo.setVideoControlLayout(
       VideoControlLayout.currentChrome,
     );
   }
@@ -805,7 +813,9 @@ Widget buildVideoSubtitleBgColorRow(SettingsContext context) {
 Widget buildVideoShaderManager(SettingsContext context) {
   final VideoQuickSettingsHost host = videoQuickSettingsHostOf(context)!;
   return VideoShaderManagerView(
-    initialEnabled: decodeEnabledShaders(context.appModel.videoShadersEnabled),
+    initialEnabled: decodeEnabledShaders(
+      context.appModel.prefsRepo.videoShadersEnabled,
+    ),
     qualityEnhancementEnabled: currentVideoMpvConfig(context).highQuality,
     onQualityEnhancementChanged: (bool value) => unawaited(
       commitVideoMpvConfig(
@@ -826,7 +836,7 @@ Widget buildVideoShaderManager(SettingsContext context) {
           await host.onSelectShaderTier(tier, highQuality, enabledNames);
           context.refresh();
         },
-    initialMpvDir: context.appModel.videoMpvShaderDir,
+    initialMpvDir: context.appModel.prefsRepo.videoMpvShaderDir,
     onMpvDirChanged: (String dir) async {
       await host.onMpvShaderDirChanged?.call(dir);
       context.refresh();
@@ -1062,7 +1072,7 @@ Future<void> commitVideoDanmakuBlockRules(
   if (host?.onDanmakuBlockRulesChanged != null) {
     await host!.onDanmakuBlockRulesChanged!(value);
   } else {
-    await context.appModel.setVideoDanmakuBlockRulesText(value);
+    await context.appModel.prefsRepo.setVideoDanmakuBlockRulesText(value);
   }
 }
 
@@ -1084,7 +1094,7 @@ class _VideoDanmakuBlockRulesField extends StatefulWidget {
 class _VideoDanmakuBlockRulesFieldState
     extends State<_VideoDanmakuBlockRulesField> {
   late final TextEditingController _controller = TextEditingController(
-    text: widget.settingsContext.appModel.videoDanmakuBlockRulesText,
+    text: widget.settingsContext.appModel.prefsRepo.videoDanmakuBlockRulesText,
   );
 
   @override

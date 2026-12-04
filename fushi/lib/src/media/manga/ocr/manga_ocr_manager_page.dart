@@ -138,7 +138,7 @@ class _MangaOcrManagerPageState extends ConsumerState<MangaOcrManagerPage> {
     if (override != null) return override(engine);
     return graphicSubtitleOcrEngineLabel(
       engine,
-      localModelKey: ref.read(appProvider).mangaOcrLocalModel,
+      localModelKey: ref.read(appProvider).prefsRepo.mangaOcrLocalModel,
     );
   }
 

@@ -185,7 +185,12 @@ void main() {
     );
     expect(
       source,
-      contains('appModel.setDictionaryKanjiPartHidden(dictionary, !enabled)'),
+      matches(
+        RegExp(
+          r'appModel\.dictRepo\.setDictionaryKanjiPartHidden\(\s*'
+          r'dictionary,\s*!enabled,?\s*\)',
+        ),
+      ),
     );
     expect(
       source,

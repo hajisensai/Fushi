@@ -204,7 +204,7 @@ class _BrowserExtensionPageState extends ConsumerState<BrowserExtensionPage> {
     final bool ready = await appModel.ensureFushiApiServerForBrowserExtension();
     if (!mounted) return;
     setState(() => _enablingServer = false);
-    if (!ready) _snack(_portInUseMessage(appModel.fushiApiPort));
+    if (!ready) _snack(_portInUseMessage(appModel.prefsRepo.fushiApiPort));
   }
 
   /// 验证插件已正常启用：加载/重新加载扩展后，其 SW 会主动打本机 server，刷新 last-seen。
@@ -294,7 +294,7 @@ class _BrowserExtensionPageState extends ConsumerState<BrowserExtensionPage> {
     AppModel appModel, {
     bool masthead = false,
   }) {
-    final bool serverOn = appModel.fushiApiServerEnabled;
+    final bool serverOn = appModel.prefsRepo.fushiApiServerEnabled;
     final bool connected = _isRecentlySeen(appModel);
     final String? build = appModel.browserExtensionBuild;
     final bool guideExpanded = _guideExpanded ?? !connected;
@@ -315,7 +315,7 @@ class _BrowserExtensionPageState extends ConsumerState<BrowserExtensionPage> {
         return _StatusBlock(
           link: link,
           serverOn: serverOn,
-          port: appModel.fushiApiPort,
+          port: appModel.prefsRepo.fushiApiPort,
           detectedBrowser: _detectedBrowser,
           verifying: _verifying,
           verifyResult: _verifyConnected,

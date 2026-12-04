@@ -569,7 +569,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/media/manga/manga_tap_zones_test.dart（四种布局几何 + RTL 镜像）'
       ' + test/media/manga/manga_overlay_background_tap_zone_test.dart（注入表）',
   // 顶栏悬浮/固定：写 prefsRepo（changed=true），生效点是阅读器打开书时读一次
-  // appModel.mangaChromeFloating 决定栏形态与正文让位——harness 里没有阅读器。
+  // appModel.prefsRepo.mangaChromeFloating 决定栏形态与正文让位——harness 里没有阅读器。
   // 由 manga_reader_chrome_test 咬住让位/绘制两条纯函数，manga_fushi_page_test
   // 「悬浮顶栏」用例咬住偏好 → 页面形态的接线。
   'manga/Floating toolbar':
@@ -1096,14 +1096,14 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/pages/base_source_page_ai_pick_test.dart: 自动判断开着：查词后 AI 回来即换到最前 / 没指派提供商：自动开着也不发请求',
   // 持久化/焦点/写穿由 settings_flatten_anki_profile_test 覆盖；真正加标签的消费点在
   // 制卡路径 reader_fushi/mining.part.dart 与 video_fushi/lookup_mining.part.dart 的
-  // bookTitleTag（读 appModel.autoAddBookNameToTags）。原 tags_field_auto_add_book_test
+  // bookTitleTag（读 appModel.prefsRepo.autoAddBookNameToTags）。原 tags_field_auto_add_book_test
   // 测的是已删死契约 TagsField.onCreatorOpenAction，已随该契约删除。
   'cardCreation/Auto-add work title to tags':
       'test/settings/settings_flatten_anki_profile_test.dart + live consume in '
       'reader_fushi/mining.part.dart & video_fushi/lookup_mining.part.dart (bookTitleTag)',
   // 制卡位置写进 MiscInfo（反馈 MhQHXQI-sB，原「chars_12345 标签」）。写 prefsRepo
   // （changed=true），真正的消费点在制卡路径 reader_fushi/mining.part.dart 的
-  // charPositionText（读 appModel.autoAddCharPositionToTags），harness 里没有阅读器、
+  // charPositionText（读 appModel.prefsRepo.autoAddCharPositionToTags），harness 里没有阅读器、
   // 也没有 Anki，探不到「卡上 MiscInfo 真写了位置」。两端各有专项测试咬住：注入点由源码
   // 守卫钉死（开关门控 + 走 absoluteCharOffsetOf + 负数哨兵不退化成 0），落字段由
   // fushi_anki 的 charPositionTargetField / buildMinedFields 用例钉死。

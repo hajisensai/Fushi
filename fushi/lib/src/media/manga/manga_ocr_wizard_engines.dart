@@ -24,7 +24,7 @@ MangaOcrRemoteRunner createInterconnectMangaOcrRunner(
   FushiDatabase db,
 ) => InterconnectMangaOcrClient(
   repo: SyncRepository(db),
-  preferredModel: () => appModel.mangaOcrPairedHostModel,
+  preferredModel: () => appModel.prefsRepo.mangaOcrPairedHostModel,
   // 上传前给页图算内容哈希发清单，host 已识别过的页不再上传。
   hashCache: appModel.contentHashCache,
 );
@@ -36,7 +36,7 @@ MangaOcrRemoteRunner createInterconnectMangaOcrRunner(
 /// 改了档位不必重开阅读器。
 MangaAiOcrRefiner? createMangaAiOcrRefiner(AppModel appModel) {
   final MangaAiOcrMode mode = MangaAiOcrMode.fromStorageKey(
-    appModel.mangaOcrAiMode,
+    appModel.prefsRepo.mangaOcrAiMode,
   );
   if (mode == MangaAiOcrMode.off) return null;
   final AiProviderConfig? provider = appModel.prefsRepo.aiFeatureAssignments
@@ -102,7 +102,7 @@ class MangaOcrWizardEngines {
     );
     final AppModel appModel = container.read(appProvider);
     final bool desktop = desktopOverride ?? isDesktopPlatform;
-    final String configured = appModel.mangaExternalMokuroPath.trim();
+    final String configured = appModel.prefsRepo.mangaExternalMokuroPath.trim();
     return MangaOcrWizardEngines(
       service: container.read(mangaOcrServiceProvider),
       externalRunner: desktop
@@ -115,11 +115,13 @@ class MangaOcrWizardEngines {
           createInterconnectMangaOcrRunner(appModel, db),
       lensRunner: GoogleLensMangaOcrService(),
       systemOcrRunner: SystemOcrMangaService(),
-      initialEnginePreference: appModel.mangaOcrEnginePreference,
-      initialLensLanguage: appModel.mangaOcrLensLanguage,
-      lensLanguageSetter: appModel.setMangaOcrLensLanguage,
-      localModel: MangaOcrLocalModel.forPlatform(appModel.mangaOcrLocalModel),
-      localModelSetter: appModel.setMangaOcrLocalModel,
+      initialEnginePreference: appModel.prefsRepo.mangaOcrEnginePreference,
+      initialLensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
+      lensLanguageSetter: appModel.prefsRepo.setMangaOcrLensLanguage,
+      localModel: MangaOcrLocalModel.forPlatform(
+        appModel.prefsRepo.mangaOcrLocalModel,
+      ),
+      localModelSetter: appModel.prefsRepo.setMangaOcrLocalModel,
       modelServiceFor: (MangaOcrLocalModel model) =>
           createMangaOcrService(localModel: model),
       aiRefinerFactory: () => createMangaAiOcrRefiner(appModel),

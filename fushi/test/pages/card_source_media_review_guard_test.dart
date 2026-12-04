@@ -360,7 +360,7 @@ void main() {
       // 远端主字幕只经 _rememberRemoteSubtitleSource；直调 AppModel 的只剩清理。
       expect(
         RegExp(
-          r'appModel\.setRemoteSubtitleSource\(',
+          r'appModel\.prefsRepo\.setRemoteSubtitleSource\(',
         ).allMatches(subtitle).length,
         1,
       );
@@ -397,7 +397,9 @@ void main() {
     );
     expect(
       body,
-      contains('unawaited(appModel.setRemoteSubtitleSource(uid, ep, null));'),
+      contains(
+        'unawaited(appModel.prefsRepo.setRemoteSubtitleSource(uid, ep, null));',
+      ),
     );
     expect(body, contains('await widget.repo.saveSubtitleSelection('));
   });

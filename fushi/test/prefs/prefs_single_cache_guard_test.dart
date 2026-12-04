@@ -253,7 +253,10 @@ void main() {
         () => app.workProfileScopeSettled,
         throwsA(isA<PrefsNotLoadedError>()),
       );
-      expect(() => app.statDayResetHour, throwsA(isA<PrefsNotLoadedError>()));
+      expect(
+        () => app.prefsRepo.statDayResetHour,
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
       expect(
         () => app.mineToServerEnabled,
         throwsA(isA<PrefsNotLoadedError>()),
@@ -261,17 +264,26 @@ void main() {
       // 以前「装载前给默认值」的那批也一样抛（复审盘点删掉的分支：模块门控、下载、发现源、
       // 查词样式、音乐音效……拿默认值冒充用户设置是 BUG-207 一类）。
       expect(
-        () => app.moduleEnabled(ModuleId.video),
+        () => app.prefsRepo.moduleEnabled(ModuleId.video),
         throwsA(isA<PrefsNotLoadedError>()),
       );
-      expect(() => app.moduleOrder, throwsA(isA<PrefsNotLoadedError>()));
-      expect(() => app.moduleSettingsSlot, throwsA(isA<PrefsNotLoadedError>()));
       expect(
-        () => app.popupBottomDockedIn(ModuleId.video),
+        () => app.prefsRepo.moduleOrder,
         throwsA(isA<PrefsNotLoadedError>()),
       );
-      expect(() => app.qbConnectionConfig, throwsA(isA<PrefsNotLoadedError>()));
-      expect(() => app.btSites, throwsA(isA<PrefsNotLoadedError>()));
+      expect(
+        () => app.prefsRepo.moduleSettingsSlot,
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(
+        () => app.prefsRepo.popupBottomDockedIn(ModuleId.video),
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(
+        () => app.prefsRepo.qbConnectionConfig,
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(() => app.prefsRepo.btSites, throwsA(isA<PrefsNotLoadedError>()));
       expect(() => app.dictStyleRules, throwsA(isA<PrefsNotLoadedError>()));
       expect(
         () => app.effectiveLookupImeLanguage,
@@ -321,7 +333,7 @@ void main() {
         <LogicalKeyboardKey>[LogicalKeyboardKey.keyG],
       );
       expect(app.mineNoticeFilter(MineToastStatus.added), isTrue);
-      expect(app.statDayResetHour, 0);
+      expect(app.prefsRepo.statDayResetHour, 0);
     });
 
     test('AppModel 承载的镜像：登记表里每一份都按自己的来源重放，派生状态跟着换', () async {

@@ -1356,10 +1356,10 @@ void main() {
               await appModel.setRemoteDictionaryHidden(now.first, t0.hidden);
             }
           }
-          await appModel.setExperimentalFocusNavigationEnabled(false);
+          await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(false);
           debugPrint(
             '$_kTag restored: remoteLookup=${appModel.remoteLookupEnabled} '
-            'focusNav=${appModel.experimentalFocusNavigationEnabled}',
+            'focusNav=${appModel.prefsRepo.experimentalFocusNavigationEnabled}',
           );
         }
       },

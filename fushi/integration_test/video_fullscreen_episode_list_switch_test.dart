@@ -214,7 +214,7 @@ void main() {
 
       final AppModel appModel = await readyAppModel(tester);
       // 关掉连播：本用例只走「列表选集」这一条换集入口。
-      await appModel.setVideoAutoPlayNext(false);
+      await appModel.prefsRepo.setVideoAutoPlayNext(false);
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
       final Directory dir = await _fixturesDir();
       final String ep1 = await _seedEpisode(

@@ -48,13 +48,19 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/inert_profile_repository.dart';
 import '../helpers/test_platform_services.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 class _ReadyAppModel extends AppModel {
-  _ReadyAppModel() : super(testPlatformServices());
+  _ReadyAppModel() : super(testPlatformServices()) {
+    themeNotifier = _ReadyAppModelTheme();
+  }
 
   @override
   bool get isInitialised => true;
+}
 
+/// [_ReadyAppModel] 覆写的 [ThemeNotifier] 成员。
+class _ReadyAppModelTheme extends Fake implements ThemeNotifier {
   // 桩没有主题子系统；宿主读它决定球要不要动画。
   @override
   bool get einkMode => false;

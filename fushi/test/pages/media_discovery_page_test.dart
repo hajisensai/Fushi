@@ -114,6 +114,7 @@ class _FakeSource extends MediaDiscoverySource {
 
 class _FakeAppModel extends AppModel {
   _FakeAppModel(this._service) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     wireMemoryHost(this, _testHost);
   }
 
@@ -134,22 +135,37 @@ class _FakeAppModel extends AppModel {
 
   bool gameNoticeDismissed = false;
 
-  @override
-  bool get gameResourceNoticeDismissed => gameNoticeDismissed;
-
-  @override
-  Future<void> setGameResourceNoticeDismissed() async =>
-      gameNoticeDismissed = true;
-
-  @override
-  bool get p2pDownloadNoticeDismissed => true;
-
   late final DiscoveryDownloadQueue _queue = DiscoveryDownloadQueue(
     resolvePayload: (DiscoveryResourceItem item) async =>
         throw UnimplementedError(),
     importer: (DiscoveryDownloadTask task, File file) async =>
         const DiscoveryImportOutcome(),
   );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _FakeAppModelPrefs
+            ? prefsRepo
+            : _FakeAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeAppModelPrefs extends PreferencesRepository {
+  _FakeAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _FakeAppModel _app;
+
+  @override
+  bool get gameResourceNoticeDismissed => _app.gameNoticeDismissed;
+
+  @override
+  Future<void> setGameResourceNoticeDismissed() async =>
+      _app.gameNoticeDismissed = true;
+
+  @override
+  bool get p2pDownloadNoticeDismissed => true;
 }
 
 /// Nyaa 小说域一页结果：做种数 / 内容形态 / 行 class 交错，专供排序与过滤用例。

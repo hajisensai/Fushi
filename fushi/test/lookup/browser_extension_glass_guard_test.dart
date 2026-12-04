@@ -20,7 +20,7 @@ void main() {
     final String body = src.substring(start, src.indexOf('\n  }\n', start));
     expect(
       src,
-      contains('einkMode: einkMode,'),
+      contains('einkMode: themeNotifier.einkMode,'),
       reason: 'App 当前设置那一路的墨水屏输入必须是 einkMode',
     );
     expect(

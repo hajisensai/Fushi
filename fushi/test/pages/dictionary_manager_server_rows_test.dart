@@ -26,6 +26,9 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart' show ToastSeverity;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 /// 词典管理页的服务器托管词典行（设计稿 1）：与本机词典同一条混排列表，
 /// 每行一个来源标签，列表上方来源筛选，服务器行的开关写配置的 hidden，服务器上
@@ -33,7 +36,9 @@ import '../helpers/test_platform_services.dart';
 class _FakeAppModel extends AppModel {
   _FakeAppModel(this.store, this.remote, {List<RemoteDictionary>? catalog})
     : catalogRows = catalog,
-      super(testPlatformServices());
+      super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final List<Dictionary> store;
   List<RemoteDictionary> remote;
@@ -58,24 +63,6 @@ class _FakeAppModel extends AppModel {
 
   List<Dictionary> _ofType(DictionaryType type) =>
       _sorted().where((Dictionary d) => d.type == type).toList();
-
-  @override
-  List<Dictionary> get dictionaries => _sorted();
-  @override
-  List<Dictionary> get termDictionaries => _ofType(DictionaryType.term);
-  @override
-  List<Dictionary> get kanjiDictionaries => _ofType(DictionaryType.kanji);
-  @override
-  List<Dictionary> get kanjiSectionDictionaries =>
-      kanjiSectionDictionariesOf(_sorted());
-  @override
-  List<Dictionary> get freqDictionaries => _ofType(DictionaryType.frequency);
-  @override
-  List<Dictionary> get pitchDictionaries => _ofType(DictionaryType.pitch);
-
-  @override
-  List<RemoteDictionary> get remoteDictionaries =>
-      List<RemoteDictionary>.of(remote)..sort(RemoteDictionary.compareByOrder);
 
   @override
   Future<Map<String, String>> remoteDictionaryHostNames() async =>
@@ -128,31 +115,6 @@ class _FakeAppModel extends AppModel {
   Future<void> showProfilesMenu() async => profilesOpened++;
 
   @override
-  Future<void> setRemoteDictionaryLocalDisplayName(
-    RemoteDictionary dictionary,
-    String? displayName,
-  ) async {
-    localNameWrites.add((dictionary.name, displayName));
-    remote = <RemoteDictionary>[
-      for (final RemoteDictionary r in remote)
-        r.key == dictionary.key
-            ? RemoteDictionary(
-                hostId: r.hostId,
-                name: r.name,
-                type: r.type,
-                order: r.order,
-                lastSeenAt: r.lastSeenAt,
-                hidden: r.hidden,
-                revision: r.revision,
-                sourceLanguage: r.sourceLanguage,
-                missingSince: r.missingSince,
-                localDisplayName: displayName,
-              )
-            : r,
-    ];
-  }
-
-  @override
   Map<String, bool> get remoteDictionaryConfigAppliedByHost =>
       const <String, bool>{'h1': false};
 
@@ -172,20 +134,6 @@ class _FakeAppModel extends AppModel {
   final List<(String, bool)> catalogHiddenWrites = <(String, bool)>[];
 
   @override
-  Future<void> setCatalogRowsHiddenNamed(String name, bool hidden) async {
-    catalogHiddenWrites.add((name, hidden));
-    List<RemoteDictionary> apply(List<RemoteDictionary> rows) =>
-        <RemoteDictionary>[
-          for (final RemoteDictionary r in rows)
-            r.name == name ? r.copyWith(hidden: hidden) : r,
-        ];
-    remote = apply(remote);
-    if (catalogRows case final List<RemoteDictionary> rows) {
-      catalogRows = apply(rows);
-    }
-  }
-
-  @override
   Future<void> setDictionaryHidden(Dictionary dictionary, bool hidden) async {
     store
         .firstWhere((Dictionary d) => d.name == dictionary.name)
@@ -193,15 +141,6 @@ class _FakeAppModel extends AppModel {
         ? <String>['ja']
         : <String>[];
     dictionary.hiddenLanguages = hidden ? <String>['ja'] : <String>[];
-  }
-
-  @override
-  Future<void> forgetRemoteDictionary(String hostId, String name) async {
-    forgotten.add((hostId, name));
-    remote = <RemoteDictionary>[
-      for (final RemoteDictionary r in remote)
-        if (!(r.hostId == hostId && r.name == name)) r,
-    ];
   }
 
   @override
@@ -248,10 +187,108 @@ class _FakeAppModel extends AppModel {
       <String, DictionaryFormat>{'yomichan': YomichanFormat.instance};
 
   @override
-  bool get autoUpdateDictionaries => false;
-  @override
   DictionaryUpdateInterval get dictionaryUpdateInterval =>
       DictionaryUpdateInterval.weekly;
+
+  @override
+  late final DictionaryRepository dictRepo = _FakeAppModelDict(this);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _FakeAppModelPrefs
+            ? prefsRepo
+            : _FakeAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_FakeAppModel] 覆写的 [DictionaryRepository] 成员。
+class _FakeAppModelDict extends Fake implements DictionaryRepository {
+  _FakeAppModelDict(this._app);
+
+  final _FakeAppModel _app;
+
+  @override
+  List<Dictionary> get dictionaries => _app._sorted();
+
+  @override
+  List<Dictionary> get termDictionaries => _app._ofType(DictionaryType.term);
+
+  @override
+  List<Dictionary> get kanjiDictionaries => _app._ofType(DictionaryType.kanji);
+
+  @override
+  List<Dictionary> get kanjiSectionDictionaries =>
+      kanjiSectionDictionariesOf(_app._sorted());
+
+  @override
+  List<Dictionary> get freqDictionaries =>
+      _app._ofType(DictionaryType.frequency);
+
+  @override
+  List<Dictionary> get pitchDictionaries => _app._ofType(DictionaryType.pitch);
+
+  @override
+  List<RemoteDictionary> get remoteDictionaries =>
+      List<RemoteDictionary>.of(_app.remote)
+        ..sort(RemoteDictionary.compareByOrder);
+
+  @override
+  Future<void> setRemoteDictionaryLocalDisplayName(
+    RemoteDictionary dictionary,
+    String? displayName,
+  ) async {
+    _app.localNameWrites.add((dictionary.name, displayName));
+    _app.remote = <RemoteDictionary>[
+      for (final RemoteDictionary r in _app.remote)
+        r.key == dictionary.key
+            ? RemoteDictionary(
+                hostId: r.hostId,
+                name: r.name,
+                type: r.type,
+                order: r.order,
+                lastSeenAt: r.lastSeenAt,
+                hidden: r.hidden,
+                revision: r.revision,
+                sourceLanguage: r.sourceLanguage,
+                missingSince: r.missingSince,
+                localDisplayName: displayName,
+              )
+            : r,
+    ];
+  }
+
+  @override
+  Future<void> setCatalogRowsHiddenNamed(String name, bool hidden) async {
+    _app.catalogHiddenWrites.add((name, hidden));
+    List<RemoteDictionary> apply(List<RemoteDictionary> rows) =>
+        <RemoteDictionary>[
+          for (final RemoteDictionary r in rows)
+            r.name == name ? r.copyWith(hidden: hidden) : r,
+        ];
+    _app.remote = apply(_app.remote);
+    if (_app.catalogRows case final List<RemoteDictionary> rows) {
+      _app.catalogRows = apply(rows);
+    }
+  }
+
+  @override
+  Future<void> forgetRemoteDictionary(String hostId, String name) async {
+    _app.forgotten.add((hostId, name));
+    _app.remote = <RemoteDictionary>[
+      for (final RemoteDictionary r in _app.remote)
+        if (!(r.hostId == hostId && r.name == name)) r,
+    ];
+  }
+}
+
+/// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeAppModelPrefs extends PreferencesRepository {
+  _FakeAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  bool get autoUpdateDictionaries => false;
+
   @override
   DateTime? get lastDictionaryUpdateAt => null;
 }

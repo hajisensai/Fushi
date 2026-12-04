@@ -256,7 +256,7 @@ class OpDescribeKit {
 
   /// 模块开着（[ModuleId.availableOn] 与合规门由模块自己算）。
   OpAvailability Function() whenModule(ModuleId module) =>
-      () => context.appModel.moduleEnabled(module)
+      () => context.appModel.prefsRepo.moduleEnabled(module)
       ? const OpAvailability.available()
       : OpAvailability.unavailable('module_disabled', module.name);
 

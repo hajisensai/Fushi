@@ -90,7 +90,7 @@ VideoAcquisitionService createAppVideoAcquisitionService({
           VideoAcquisitionPreference.subtitleLanguage =>
             prefs.setAiVideoDownloadSubtitleLanguage(value),
         },
-    setSeriesSubtitleLanguage: appModel.setJimakuPreferredLanguage,
+    setSeriesSubtitleLanguage: appModel.prefsRepo.setJimakuPreferredLanguage,
     checkSubscriptionsNow: () async =>
         appModel.videoDownloadSubscriptionService?.checkNow(),
   );

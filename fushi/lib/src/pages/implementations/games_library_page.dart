@@ -216,7 +216,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
 
   /// 搜索 / 排序 / 筛选视图状态（除搜索词外持久化）。
   late GalgameLibraryView _view = GalgameLibraryView.decode(
-    _appModel.galgameLibraryView,
+    _appModel.prefsRepo.galgameLibraryView,
   );
 
   final TextEditingController _searchController = TextEditingController();
@@ -580,7 +580,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 改视图状态并持久化（搜索词不落库，见 [GalgameLibraryView]）。
   void _setView(GalgameLibraryView next) {
     setState(() => _view = next);
-    unawaited(_appModel.setGalgameLibraryView(next.encode()));
+    unawaited(_appModel.prefsRepo.setGalgameLibraryView(next.encode()));
   }
 
   /// 当前要渲染的列表（筛选 + 搜索 + 排序，纯函数）。上锁（未解锁）的游戏先拿掉

@@ -133,7 +133,7 @@ void main() {
           prefsRepo: prefs,
           databaseDirectory: storeDir,
         );
-      await appModel.setStudyGoals(goals);
+      await appModel.prefsRepo.setStudyGoals(goals);
     });
 
     tearDown(() async {

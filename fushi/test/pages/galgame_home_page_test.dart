@@ -318,7 +318,7 @@ void main() {
     // 成人向条目是最近玩的：不隐藏时它会成为首块。
     await addSession(appModel, 'adult', Duration.zero);
     await addSession(appModel, 'safe', const Duration(hours: 2));
-    await appModel.setGalgameLibraryView(
+    await appModel.prefsRepo.setGalgameLibraryView(
       const GalgameLibraryView(hideNsfw: true).encode(),
     );
 

@@ -18,18 +18,17 @@ import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import 'companion_panel_harness.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 /// An AppModel that answers lookups with nothing (no dictionaries / I/O).
 class _LookupAppModel extends AppModel {
   _LookupAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     wireMemoryHost(this, _testHost);
   }
 
   @override
   int get maximumTerms => 10;
-
-  @override
-  double get popupMaxWidth => 400;
 
   @override
   List<String> get enabledAudioSources => const <String>[];
@@ -51,6 +50,22 @@ class _LookupAppModel extends AppModel {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async => DictionarySearchResult(searchTerm: searchTerm);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _LookupAppModelPrefs
+            ? prefsRepo
+            : _LookupAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_LookupAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _LookupAppModelPrefs extends PreferencesRepository {
+  _LookupAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 400;
 }
 
 /// The real popup page in its embedded (companion) form, as

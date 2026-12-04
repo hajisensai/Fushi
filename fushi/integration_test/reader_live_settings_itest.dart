@@ -213,7 +213,7 @@ void main() {
           final double baseMarginTop = source.readerMarginTop;
           final double baseSwipe = source.swipePageTurnSensitivity;
           final int baseWheel = source.wheelPageTurnInterval;
-          final bool baseScan = appModel.scanNonJapaneseText;
+          final bool baseScan = appModel.prefsRepo.scanNonJapaneseText;
           try {
             await source.setReaderWritingMode('vertical-rl');
             await source.setReaderViewMode('paginated');
@@ -307,7 +307,7 @@ void main() {
             // 其余热更新键。
             await source.setSwipePageTurnSensitivity(baseSwipe * 2);
             await source.setWheelPageTurnInterval(baseWheel + 100);
-            await appModel.setScanNonJapaneseText(!baseScan);
+            await appModel.prefsRepo.setScanNonJapaneseText(!baseScan);
             ReaderFushiSource.onSettingsChangedLive?.call();
             await _pumpForPref(tester);
             final _Probe gestures = await _settled(tester, runJs, 'gestures');
@@ -338,7 +338,7 @@ void main() {
             await source.setReaderMarginTop(baseMarginTop);
             await source.setSwipePageTurnSensitivity(baseSwipe);
             await source.setWheelPageTurnInterval(baseWheel);
-            await appModel.setScanNonJapaneseText(baseScan);
+            await appModel.prefsRepo.setScanNonJapaneseText(baseScan);
             await _pumpForPref(tester);
             if (!_readerPageGone()) {
               final NavigatorState nav = Navigator.of(

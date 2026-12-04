@@ -635,9 +635,9 @@ void main() {
     );
     expect(resolve, greaterThan(0));
     expect(
-      video
-          .substring(resolve, resolve + 2500)
-          .contains('VideoSubtitleStyle.decode(appModel.videoSubtitleStyle)'),
+      RegExp(
+        r'VideoSubtitleStyle\.decode\(\s*appModel\.prefsRepo\.videoSubtitleStyle,?\s*\)',
+      ).hasMatch(video.substring(resolve, resolve + 2500)),
       isTrue,
     );
   });

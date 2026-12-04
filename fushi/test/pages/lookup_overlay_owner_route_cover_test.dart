@@ -15,6 +15,8 @@ import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 /// BUG-3685（反馈 5yWS2o6U6q）：视频页查词浮层压在之后推入的整页之上。
 ///
@@ -33,25 +35,13 @@ import '../helpers/memory_prefs.dart';
 /// （不跟随路由时页面确实点不动、点击被 barrier 吃掉），第二条钉死修复后的行为；最后一组
 /// 源码守卫钉视频页的三处接线（这些在 widget 层跑不到：需要真 media_kit 播放器）。
 class _CoverTestAppModel extends AppModel {
-  _CoverTestAppModel() : super(testPlatformServices());
+  _CoverTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _CoverTestAppModelTheme();
+  }
 
   @override
   int get maximumTerms => 10;
-
-  @override
-  double get popupMaxWidth => 360;
-
-  @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get popupMaxHeight => 360;
-
-  @override
-  bool get popupBottomDocked => false;
-
-  @override
-  double get appUiScale => 1.0;
 
   @override
   List<String> get enabledAudioSources => const <String>[];
@@ -80,6 +70,37 @@ class _CoverTestAppModel extends AppModel {
       ],
     );
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _CoverTestAppModelPrefs
+            ? prefsRepo
+            : _CoverTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_CoverTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _CoverTestAppModelPrefs extends PreferencesRepository {
+  _CoverTestAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+}
+
+/// [_CoverTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _CoverTestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 const Key _kBarrierKey = ValueKey<String>('cover_test_barrier');

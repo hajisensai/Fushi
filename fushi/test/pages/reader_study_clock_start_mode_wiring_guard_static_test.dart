@@ -23,7 +23,7 @@ void main() {
       body('  void initState() {'),
       contains(
         '_studyClockStartGate = ReaderStudyClockStartGate(\n'
-        '      appModelNoUpdate.readerStudyClockStartMode,',
+        '      appModelNoUpdate.prefsRepo.readerStudyClockStartMode,',
       ),
     );
     expect(

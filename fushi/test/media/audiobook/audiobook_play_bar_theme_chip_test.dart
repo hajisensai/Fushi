@@ -175,7 +175,10 @@ void main() {
               .selected,
           choice.$1,
         );
-        expect(ReaderFushiSource.instance.readerTheme, model.appThemeKey);
+        expect(
+          ReaderFushiSource.instance.readerTheme,
+          model.themeNotifier.appThemeKey,
+        );
         expect(liveChanges, greaterThan(liveBefore));
         expect(styleChanges, styleBefore + 1);
         expect(themeChanges, themeBefore + 1);

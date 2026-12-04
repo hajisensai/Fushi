@@ -63,7 +63,7 @@ Future<void> checkAppUpdateNow(
     buildNumber: currentBuildNumber,
   );
   final UpdateCheckCacheEntry? cached = cachedEntryForChannel(
-    appModel.updateCheckCache,
+    appModel.prefsRepo.updateCheckCache,
     effectiveChannel,
   );
   if (cached != null) {
@@ -91,9 +91,9 @@ Future<void> checkAppUpdateNow(
       autoInstall: false,
       betaChannel: effectiveChannel == UpdateChannel.beta,
       debugChannel: effectiveChannel == UpdateChannel.debug,
-      customProxy: appModel.updateCustomProxy,
+      customProxy: appModel.prefsRepo.updateCustomProxy,
       // 网络刷新跑完写回缓存，下次手动检查直接乐观显示（恒快）。
-      cacheWriter: appModel.setUpdateCheckCache,
+      cacheWriter: appModel.prefsRepo.setUpdateCheckCache,
       onUpToDate: () => FushiToast.show(
         msg: t.update_already_latest,
         severity: ToastSeverity.info,
@@ -127,7 +127,7 @@ bool revealDownloadForManualCheck({UpdateChannel? explicitChannel}) =>
 UpdateChannel appUpdateChannelOf(AppModel appModel) {
   final UpdateChannel? installed = updaterForCurrentPlatform().installedChannel;
   if (installed != null) return installed;
-  if (appModel.updateDebugChannel) return UpdateChannel.debug;
-  if (appModel.updateBetaChannel) return UpdateChannel.beta;
+  if (appModel.prefsRepo.updateDebugChannel) return UpdateChannel.debug;
+  if (appModel.prefsRepo.updateBetaChannel) return UpdateChannel.beta;
   return UpdateChannel.stable;
 }

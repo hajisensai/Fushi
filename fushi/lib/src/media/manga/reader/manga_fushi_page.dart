@@ -1857,7 +1857,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   bool get _lensAutoOcrDeclined =>
       _lensAutoOcrDeclinedFor != null &&
-      _lensAutoOcrDeclinedFor == appModel.mangaOcrEnginePreference;
+      _lensAutoOcrDeclinedFor == appModel.prefsRepo.mangaOcrEnginePreference;
 
   /// 本卷是否已经被整卷流程识别过（mokuro 导入 / 整卷 OCR / 下载自动 OCR）。
   ///
@@ -2091,7 +2091,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _pageNotifier.addListener(_onReaderPageChanged);
     _panelNavigationPrefs = appModelNoUpdate.prefsRepo
       ..addListener(_onPanelNavigationPrefChanged);
-    _panelNavigationWasOn = appModelNoUpdate.mangaPanelNavigation;
+    _panelNavigationWasOn = appModelNoUpdate.prefsRepo.mangaPanelNavigation;
     _attachControllerLookup();
     _volumeKeyPagingController = MangaVolumeKeyPagingController(
       onPrevious: () => _executeReaderInputAction(
@@ -2105,7 +2105,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     );
     _chrome.addListener(_onChromeChanged);
     _studyClockStartGate = ReaderStudyClockStartGate(
-      appModelNoUpdate.readerStudyClockStartMode,
+      appModelNoUpdate.prefsRepo.readerStudyClockStartMode,
     );
     _studyClockGate.setManualPause(_studyClockStartGate.manualPause);
     WidgetsBinding.instance.addObserver(this);
@@ -2538,7 +2538,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   Future<void> _setSpreadPreference(MangaSpreadPreference preference) async {
     if (preference == _spreadPreference) return;
     setState(() => _spreadPreference = preference);
-    unawaited(appModel.setMangaSpreadPreference(preference.key));
+    unawaited(appModel.prefsRepo.setMangaSpreadPreference(preference.key));
     final MokuroPayload? payload = _payload;
     if (payload == null || _mode != MangaReadingMode.spread) return;
     if (_resolveLayout(_mode) != _pageLayout) {
@@ -2663,22 +2663,25 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   }) async {
     final FushiDatabase db = appModel.database;
     _spreadPreference = MangaSpreadPreferenceKey.fromKey(
-      appModel.mangaSpreadPreference,
+      appModel.prefsRepo.mangaSpreadPreference,
     );
-    _spreadDirection = appModel.mangaReadingDirection == 'ltr' ? 'ltr' : 'rtl';
-    _zoomPercent = appModel.mangaZoomPercent.clamp(
+    _spreadDirection = appModel.prefsRepo.mangaReadingDirection == 'ltr'
+        ? 'ltr'
+        : 'rtl';
+    _zoomPercent = appModel.prefsRepo.mangaZoomPercent.clamp(
       kMangaZoomMinPercent,
       kMangaZoomMaxPercent,
     );
-    _zoomSensitivity = appModel.mangaZoomSensitivity.clamp(
+    _zoomSensitivity = appModel.prefsRepo.mangaZoomSensitivity.clamp(
       kMangaZoomSensitivityMin,
       kMangaZoomSensitivityMax,
     );
     _readPageTurnPreferences();
-    _widePageSolo = appModel.mangaWidePageSolo;
-    _chromeFloating = appModel.mangaChromeFloating;
-    _applyVolumeKeyPaging(appModel.mangaVolumeKeyPaging);
-    MangaReaderPreferences readerPreferences = appModel.mangaReaderPreferences;
+    _widePageSolo = appModel.prefsRepo.mangaWidePageSolo;
+    _chromeFloating = appModel.prefsRepo.mangaChromeFloating;
+    _applyVolumeKeyPaging(appModel.prefsRepo.mangaVolumeKeyPaging);
+    MangaReaderPreferences readerPreferences =
+        appModel.prefsRepo.mangaReaderPreferences;
     // 这本书的覆盖里是否**显式**定过阅读模式（含「自动」）：定过就压过旧列。
     bool readerOverrideHasMode = false;
     bool hasFullscreenOverride = false;
@@ -2921,7 +2924,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         entry,
         await appModel.database.getMangaChapterStates(row.uid),
         requested: keyedIndex >= 0 ? keyedIndex : widget.initialChapterIndex,
-        target: MangaResumeTargetKey.fromKey(appModel.mangaResumeTarget),
+        target: MangaResumeTargetKey.fromKey(
+          appModel.prefsRepo.mangaResumeTarget,
+        ),
       );
       if (!_sourceLocatorApplied &&
           widget.sourceReview != null &&
@@ -3047,7 +3052,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       // 末尾才从头。
       initialPage = resolveMangaChapterResumePoint(
         state,
-        target: MangaResumeTargetKey.fromKey(appModel.mangaResumeTarget),
+        target: MangaResumeTargetKey.fromKey(
+          appModel.prefsRepo.mangaResumeTarget,
+        ),
       );
     }
     _kavitaLandingPage = initialPage == kMangaLandOnLastPage
@@ -4102,7 +4109,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   }
 
   Future<bool> _tryPanelTurn(bool forward) async {
-    if (!appModel.mangaPanelNavigation || _mode.isWebtoon) {
+    if (!appModel.prefsRepo.mangaPanelNavigation || _mode.isWebtoon) {
       return false;
     }
     final int generation = _panelGeneration;
@@ -4141,7 +4148,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// 分镜导航从关到开：当场预热当前跨页，不等下一次翻页再懒检测。值没变的偏好
   /// 通知（别的键）不动；关掉时不用清，[_panelPrewarmTarget] 自己会拒绝。
   void _onPanelNavigationPrefChanged() {
-    final bool on = appModelNoUpdate.mangaPanelNavigation;
+    final bool on = appModelNoUpdate.prefsRepo.mangaPanelNavigation;
     final bool turnedOn = on && !_panelNavigationWasOn;
     _panelNavigationWasOn = on;
     if (turnedOn && mounted) _prewarmPanels();
@@ -4149,7 +4156,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   /// 预热目标：当前代际下的当前跨页；开关关着 / 条漫 / 页面已卸载时不预热。
   ({int generation, int spread})? _panelPrewarmTarget() {
-    if (!mounted || !appModel.mangaPanelNavigation || _mode.isWebtoon) {
+    if (!mounted ||
+        !appModel.prefsRepo.mangaPanelNavigation ||
+        _mode.isWebtoon) {
       return null;
     }
     return (generation: _panelGeneration, spread: _currentSpread);
@@ -5114,7 +5123,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           modifiers: modifiers,
           rtl: _spreadDirection == 'rtl',
           boundAction: bound,
-          reverse: appModel.mangaReverseArrowPageTurn,
+          reverse: appModel.prefsRepo.mangaReverseArrowPageTurn,
         ) ??
         bound;
     // 有声在场：裸空格 / 左右键默认改作播放暂停 / 上下句（与有声书同一惯例）。
@@ -5501,7 +5510,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         return;
       }
     }
-    final String enginePreference = appModel.mangaOcrEnginePreference;
+    final String enginePreference = appModel.prefsRepo.mangaOcrEnginePreference;
     if (_lensAutoOcrDeclinedFor != null &&
         _lensAutoOcrDeclinedFor != enginePreference) {
       _lensAutoOcrDeclinedFor = null;
@@ -5528,7 +5537,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
                 ),
             registry: _ocrRegistry,
             preference: MangaOcrEnginePreferenceKey.fromKey(enginePreference),
-            lensLanguage: appModel.mangaOcrLensLanguage,
+            lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
             requiredEngine: relayout ? MangaOcrEngineId.localOnnx : null,
             confirmLensUpload: () async {
               if (!userInitiated && _lensAutoOcrDeclined) return false;
@@ -5660,7 +5669,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         (!userInitiated && _readerPreferences.ocrTrigger == 'manual')) {
       return;
     }
-    final String enginePreference = appModel.mangaOcrEnginePreference;
+    final String enginePreference = appModel.prefsRepo.mangaOcrEnginePreference;
     if (_lensAutoOcrDeclinedFor != null &&
         _lensAutoOcrDeclinedFor != enginePreference) {
       _lensAutoOcrDeclinedFor = null;
@@ -5677,7 +5686,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
               db: appModel.database,
             ),
         preference: MangaOcrEnginePreferenceKey.fromKey(enginePreference),
-        lensLanguage: appModel.mangaOcrLensLanguage,
+        lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
         confirmLensUpload: () async {
           if ((!userInitiated && _lensAutoOcrDeclined) || !mounted) {
             return false;
@@ -5818,7 +5827,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     unawaited(
       showSystemOcrSetupDialog(
         context,
-        language: appModel.mangaOcrLensLanguage,
+        language: appModel.prefsRepo.mangaOcrLensLanguage,
         setup: widget.systemOcrSetupOverride ?? const MethodChannelSystemOcr(),
       ),
     );
@@ -6242,16 +6251,17 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         payload: payload,
         pageIndex: pageIndex,
         blocks: blocks,
-        headPadMs: appModel.miningAudioHeadPadMs,
-        tailPadMs: appModel.miningAudioTailPadMs,
+        headPadMs: appModel.prefsRepo.miningAudioHeadPadMs,
+        tailPadMs: appModel.prefsRepo.miningAudioTailPadMs,
       );
       if (clip == null || !await File(clip.inputPath).exists()) return null;
       dir = await createScratchTemp('fushi_manga_sentence_audio_');
       final MiningMediaCompression compression = MiningMediaCompression.resolve(
-        imageTier: appModel.miningImageQuality,
-        audioTier: appModel.miningAudioQuality,
+        imageTier: appModel.prefsRepo.miningImageQuality,
+        audioTier: appModel.prefsRepo.miningAudioQuality,
       );
-      final bool followVolume = appModel.miningAudioFollowPlaybackVolume;
+      final bool followVolume =
+          appModel.prefsRepo.miningAudioFollowPlaybackVolume;
       final double? gainDb = audiobookMiningClipGainDb(
         followPlayback: followVolume,
         volume: followVolume
@@ -6411,8 +6421,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     try {
       final Uint8List bytes = await File(pageImage).readAsBytes();
       final MiningMediaCompression compression = MiningMediaCompression.resolve(
-        imageTier: appModel.miningImageQuality,
-        audioTier: appModel.miningAudioQuality,
+        imageTier: appModel.prefsRepo.miningImageQuality,
+        audioTier: appModel.prefsRepo.miningAudioQuality,
       );
       final MangaPageCropResult? cropped = await cropMangaPageAsync(
         bytes,
@@ -6499,7 +6509,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final MangaCardImagePlan imagePlan = resolveMangaCardImagePlan(
       overrides: overrides,
       miningPageIndex: miningPageIndex,
-      cropToPanelByDefault: appModel.mangaMiningCropToPanel,
+      cropToPanelByDefault: appModel.prefsRepo.mangaMiningCropToPanel,
       stripPage: miningPageIndex != null && _isStripPage(miningPageIndex),
     );
     final String? planDiagnostic = imagePlan.diagnostic;
@@ -6609,7 +6619,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         sentenceOffset: sentenceOffset,
         sourceLink: sourceLink,
         source: AnkiMiningSource.manga,
-        bookTitleTag: appModel.autoAddBookNameToTags
+        bookTitleTag: appModel.prefsRepo.autoAddBookNameToTags
             ? BaseAnkiRepository.sanitizeTitleTag(title)
             : null,
       );
@@ -7122,12 +7132,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   /// 从全局偏好读翻页动画三项（效果 / 速度 / 跟手）。
   void _readPageTurnPreferences() {
-    _pageAnimation = mangaPageAnimationFromKey(appModel.mangaPageAnimation);
-    _pageAnimationSpeed = PageTurnAnimationSpeed.fromKey(
-      appModel.mangaPageAnimationSpeed,
+    _pageAnimation = mangaPageAnimationFromKey(
+      appModel.prefsRepo.mangaPageAnimation,
     );
-    _pageTurnFollowDrag = appModel.mangaPageTurnFollowDrag;
-    _swipeSensitivity = appModel.mangaSwipePageTurnSensitivity;
+    _pageAnimationSpeed = PageTurnAnimationSpeed.fromKey(
+      appModel.prefsRepo.mangaPageAnimationSpeed,
+    );
+    _pageTurnFollowDrag = appModel.prefsRepo.mangaPageTurnFollowDrag;
+    _swipeSensitivity = appModel.prefsRepo.mangaSwipePageTurnSensitivity;
   }
 
   /// 把当前生效的翻页动画与滑动翻页阈值推给已加载的文档（不重建 WebView 文档）。
@@ -7157,10 +7169,12 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   /// 阅读器面板改了翻页设置（动画三项 + 滑动灵敏度）：写全局偏好，立即推给当前文档。
   Future<void> _setPageTurnSettings(MangaPageTurnSettings value) async {
-    await appModel.setMangaPageAnimation(value.animation.key);
-    await appModel.setMangaPageAnimationSpeed(value.speed.key);
-    await appModel.setMangaPageTurnFollowDrag(value.followDrag);
-    await appModel.setMangaSwipePageTurnSensitivity(value.swipeSensitivity);
+    await appModel.prefsRepo.setMangaPageAnimation(value.animation.key);
+    await appModel.prefsRepo.setMangaPageAnimationSpeed(value.speed.key);
+    await appModel.prefsRepo.setMangaPageTurnFollowDrag(value.followDrag);
+    await appModel.prefsRepo.setMangaSwipePageTurnSensitivity(
+      value.swipeSensitivity,
+    );
     if (!mounted) return;
     setState(() {
       _pageAnimation = value.animation;
@@ -7229,9 +7243,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         states: states,
         currentChapterKey: _shelfChapterKey,
         downloadedChapterKeys: downloaded,
-        initialNewestFirst: appModel.mangaChapterListNewestFirst,
+        initialNewestFirst: appModel.prefsRepo.mangaChapterListNewestFirst,
         onNewestFirstChanged: (bool value) =>
-            unawaited(appModel.setMangaChapterListNewestFirst(value)),
+            unawaited(appModel.prefsRepo.setMangaChapterListNewestFirst(value)),
         onClose: () => Navigator.of(sheetContext).pop(),
         onChapterTap: (OnlineMangaChapter chapter) => Navigator.of(
           sheetContext,
@@ -7339,7 +7353,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         ),
         onPageTurnChanged: _setPageTurnSettings,
         onEditToolbarLayout: () => unawaited(_showControlLayoutEditor()),
-        globalDefaults: appModel.mangaReaderPreferences
+        globalDefaults: appModel.prefsRepo.mangaReaderPreferences
             .copyWithJson(<String, Object?>{
               if (desktopWindowFullscreenSupported)
                 'fullscreen': _isWindowFullscreen,
@@ -7374,8 +7388,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
             );
           }
           if (split.mangaPatch.isNotEmpty) {
-            await appModel.setMangaReaderPreferences(
-              appModel.mangaReaderPreferences.copyWithJson(split.mangaPatch),
+            await appModel.prefsRepo.setMangaReaderPreferences(
+              appModel.prefsRepo.mangaReaderPreferences.copyWithJson(
+                split.mangaPatch,
+              ),
             );
           }
           try {
@@ -7393,26 +7409,34 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
               MangaOcrSettingsSection(
                 presentation: MangaOcrSettingsPresentation.readerPanel,
                 service: ocrRef.watch(mangaOcrServiceProvider),
-                enginePreferenceGetter: () => appModel.mangaOcrEnginePreference,
+                enginePreferenceGetter: () =>
+                    appModel.prefsRepo.mangaOcrEnginePreference,
                 enginePreferenceSetter: (String value) async {
-                  await appModel.setMangaOcrEnginePreference(value);
+                  await appModel.prefsRepo.setMangaOcrEnginePreference(value);
                   unawaited(_maybeStartVolumeOcr());
                 },
-                parallelTasksGetter: () => appModel.mangaOcrParallelTasks,
-                parallelTasksSetter: appModel.setMangaOcrParallelTasks,
-                ignoreFuriganaGetter: () => appModel.mangaOcrIgnoreFurigana,
-                ignoreFuriganaSetter: appModel.setMangaOcrIgnoreFurigana,
-                localModelGetter: () => appModel.mangaOcrLocalModel,
-                localModelSetter: appModel.setMangaOcrLocalModel,
-                lensLanguageGetter: () => appModel.mangaOcrLensLanguage,
-                lensLanguageSetter: appModel.setMangaOcrLensLanguage,
-                pairedHostModelGetter: () => appModel.mangaOcrPairedHostModel,
-                pairedHostModelSetter: appModel.setMangaOcrPairedHostModel,
+                parallelTasksGetter: () =>
+                    appModel.prefsRepo.mangaOcrParallelTasks,
+                parallelTasksSetter:
+                    appModel.prefsRepo.setMangaOcrParallelTasks,
+                ignoreFuriganaGetter: () =>
+                    appModel.prefsRepo.mangaOcrIgnoreFurigana,
+                ignoreFuriganaSetter:
+                    appModel.prefsRepo.setMangaOcrIgnoreFurigana,
+                localModelGetter: () => appModel.prefsRepo.mangaOcrLocalModel,
+                localModelSetter: appModel.prefsRepo.setMangaOcrLocalModel,
+                lensLanguageGetter: () =>
+                    appModel.prefsRepo.mangaOcrLensLanguage,
+                lensLanguageSetter: appModel.prefsRepo.setMangaOcrLensLanguage,
+                pairedHostModelGetter: () =>
+                    appModel.prefsRepo.mangaOcrPairedHostModel,
+                pairedHostModelSetter:
+                    appModel.prefsRepo.setMangaOcrPairedHostModel,
                 // AI 档位面板按 aiModeGetter 是否为 null 自我门控：AI 模块关掉时不传。
                 aiModeGetter: isAiModuleEnabled(appModel.moduleVisibility)
-                    ? () => appModel.mangaOcrAiMode
+                    ? () => appModel.prefsRepo.mangaOcrAiMode
                     : null,
-                aiModeSetter: appModel.setMangaOcrAiMode,
+                aiModeSetter: appModel.prefsRepo.setMangaOcrAiMode,
                 aiProviderReady: () => mangaAiOcrProviderReady(appModel),
                 openAiSettings: pushAiSettingsPage,
                 remoteRunner: createInterconnectMangaOcrRunner(
@@ -7445,7 +7469,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final EpubBookRow? row = _bookRow;
     final MokuroPayload? payload = _payload;
     if (row == null || payload == null || !mounted) return;
-    MangaReaderPreferences prefs = appModel.mangaReaderPreferences;
+    MangaReaderPreferences prefs = appModel.prefsRepo.mangaReaderPreferences;
     bool hasModeOverride = false;
     bool hasFullscreenOverride = false;
     bool hasKeepScreenOnOverride = false;
@@ -8044,7 +8068,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // **真实视口**尺寸（比 overlay.size 大 scale 倍），当作 RelativeRect 的 right/bottom
     // 会让贴边翻转判断一起失准。
     //
-    // 修法与同族一致：不读 scale 数值逆算（自动模式下生效 scale ≠ appModel.appUiScale），
+    // 修法与同族一致：不读 scale 数值逆算（自动模式下生效 scale ≠ appModel.themeNotifier.appUiScale），
     // 而用 Overlay 的 RenderBox 沿真实渲染变换链把锚点映射到 Overlay 本地坐标——中间的
     // FittedBox 缩放被 render transform 自动吸收，对任意 scale 自洽；scale=1 时变换为
     // 单位阵，逐像素等价（向后兼容）。边界同步改用 overlay.size。
@@ -8899,7 +8923,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final List<Widget> chips = <Widget>[];
     // 与 _ensurePanelDetector / _tryPanelTurn 同一判据：pagedVertical 也走分页
     // 几何、分镜导航对它照常工作，chip 只认 spread 会让那个模式下有导航没状态。
-    if (appModel.mangaPanelNavigation && _mode.isPaged) {
+    if (appModel.prefsRepo.mangaPanelNavigation && _mode.isPaged) {
       final PanelDetectionStatus? status = _panelStatus;
       if (status != null) {
         final String label = switch (status) {

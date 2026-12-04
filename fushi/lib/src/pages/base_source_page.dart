@@ -164,7 +164,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   void _seedWarmPopup() {
     if (!mounted) return;
     // 此刻 AppModel 已初始化（源页开页在 init 之后）→ 安全设真实 lowMemory。
-    _popup.lowMemory = appModel.lowMemoryMode;
+    _popup.lowMemory = appModel.prefsRepo.lowMemoryMode;
     _popup.onLookupStarted = _recordLookupCounter;
     _popup.seedWarmSlot(seedResult: kPopupSearchingPlaceholderResult);
   }
@@ -894,11 +894,11 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   // Phase B（尺寸拖拽）：拖动把手期间用预览态 [_popupResizePreview]（基准逻辑像素）临时
   // 覆盖偏好真值，让盒子实时跟手放大/缩小；松手 [_onPopupResizeEnd] 才落偏好并清预览。
   double get popupMaxWidth =>
-      (_popupResizePreview?.width ?? appModel.popupMaxWidth) *
-      appModel.appUiScale;
+      (_popupResizePreview?.width ?? appModel.prefsRepo.popupMaxWidth) *
+      appModel.themeNotifier.appUiScale;
   double get popupMaxHeight =>
-      (_popupResizePreview?.height ?? appModel.popupMaxHeight) *
-      appModel.appUiScale;
+      (_popupResizePreview?.height ?? appModel.prefsRepo.popupMaxHeight) *
+      appModel.themeNotifier.appUiScale;
   double get popupPadding => 6;
   double get popupBottomReserve => 0;
   double get popupTopReserve => 0;
@@ -932,8 +932,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   void _onPopupResizeStart() {
     setState(() {
       _popupResizePreview = LookupSize(
-        appModel.popupMaxWidth,
-        appModel.popupMaxHeight,
+        appModel.prefsRepo.popupMaxWidth,
+        appModel.prefsRepo.popupMaxHeight,
       );
       _popupResizeAnchorTopLeft = _topPopupAnchoredRect?.topLeft;
       _popupResizeAnchorSelection = _topPopupSelectionRect;
@@ -945,14 +945,17 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   void _onPopupResizeUpdate(Offset deltaPx) {
     final LookupSize base =
         _popupResizePreview ??
-        LookupSize(appModel.popupMaxWidth, appModel.popupMaxHeight);
+        LookupSize(
+          appModel.prefsRepo.popupMaxWidth,
+          appModel.prefsRepo.popupMaxHeight,
+        );
     setState(() {
       _popupResizePreview = resolveDraggedLookupSize(
         currentBaseWidth: base.width,
         currentBaseHeight: base.height,
         deltaWidthPx: deltaPx.dx,
         deltaHeightPx: deltaPx.dy,
-        uiScale: appModel.appUiScale,
+        uiScale: appModel.themeNotifier.appUiScale,
       );
     });
   }
@@ -963,8 +966,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     final LookupSize? committed = _popupResizePreview;
     setState(() => _popupResizePreview = null);
     if (committed != null) {
-      appModel.setPopupMaxWidth(committed.width);
-      appModel.setPopupMaxHeight(committed.height);
+      appModel.prefsRepo.setPopupMaxWidth(committed.width);
+      appModel.prefsRepo.setPopupMaxHeight(committed.height);
     }
   }
 
@@ -1114,7 +1117,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   }) {
     final item = stack[index];
     // 真实空结果收成「未找到」空态的高度，否则按内容测量（见 layoutAutoFitHeight）。
-    final double emptyHeight = kLookupPopupEmptyHeight * appModel.appUiScale;
+    final double emptyHeight =
+        kLookupPopupEmptyHeight * appModel.themeNotifier.appUiScale;
     final double? fitHeight = item.layoutAutoFitHeight(
       emptyHeight: emptyHeight,
     );
@@ -1241,7 +1245,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
             currentPopupHeight: fullPopupHeight,
             contentHeight: contentHeight,
             viewportHeight: viewportHeight,
-            minHeight: kLookupPopupMinHeight * appModel.appUiScale,
+            minHeight:
+                kLookupPopupMinHeight * appModel.themeNotifier.appUiScale,
             maxHeight: popupMaxHeight,
           );
           if ((nextHeight - (item.autoFitHeight ?? pos.height)).abs() < 1) {
@@ -1270,7 +1275,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         headerWidget: index == 0 ? buildPopupAudioControls() : null,
         topBarScale: dictionaryPopupTopBarScale(
           appUiScale: appModel.popupUiScale,
-          dictionaryFontSize: appModel.dictionaryFontSize,
+          dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
         ),
         overlayWidget: isTop ? buildDictionaryLoading() : null,
         onTextSelected: (text, localRect, rubySpans, _) async {
@@ -1492,8 +1497,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
           expression: expression.isEmpty ? null : expression,
           deck: deck,
           fields: fields,
-          layout: appModel.advancedMiningLayout,
-          setLayout: appModel.setAdvancedMiningLayout,
+          layout: appModel.prefsRepo.advancedMiningLayout,
+          setLayout: appModel.prefsRepo.setAdvancedMiningLayout,
           // 单词音频：与弹窗 ♪「选择音频源」同一份候选（读音空时与 ♪ 一样退回原形）。
           wordAudio: expression.isEmpty
               ? null
@@ -1562,7 +1567,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       parent.webViewKey.webViewState?.clearSelection();
     }
     if (index == 0) {
-      _popup.lowMemory = appModel.lowMemoryMode;
+      _popup.lowMemory = appModel.prefsRepo.lowMemoryMode;
       // 关栈前清掉热槽 WebView 选区（仅保留热槽的分支需要）。
       if (_popup.entries.isNotEmpty && _popup.entries.first.isWarmSlot) {
         _popup.entries.first.webViewKey.webViewState?.clearSelection();
@@ -1791,8 +1796,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       topReserve: popupTopReserve,
       verticalWriting: verticalWriting,
       // 与弹窗外壳的实际下限同口径（自适应收高 / 拖拽把手都按界面大小缩放它）。
-      minPopupWidth: kLookupPopupMinWidth * appModel.appUiScale,
-      minPopupHeight: kLookupPopupMinHeight * appModel.appUiScale,
+      minPopupWidth: kLookupPopupMinWidth * appModel.themeNotifier.appUiScale,
+      minPopupHeight: kLookupPopupMinHeight * appModel.themeNotifier.appUiScale,
     );
   }
 
@@ -2140,8 +2145,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     // the upcoming lookup reuses it warm (BUG-092) — only drop nested children
     // and hide the slot. Low-memory mode keeps no warm slot, so it clears.
     if (_popup.entries.isEmpty) return;
-    _popup.lowMemory = appModel.lowMemoryMode;
-    if (_popup.entries.first.isWarmSlot && !appModel.lowMemoryMode) {
+    _popup.lowMemory = appModel.prefsRepo.lowMemoryMode;
+    if (_popup.entries.first.isWarmSlot && !appModel.prefsRepo.lowMemoryMode) {
       _popup.entries.first.webViewKey.webViewState?.clearSelection();
     }
     _clearVisibleRenderPending();

@@ -196,8 +196,11 @@ void main() {
     );
     final int end = start + methodEnd!.start;
     final String body = src.substring(start, end);
-    expect(body, contains('_videoHdrOutputMode = appModel.videoHdrOutputMode'));
-    expect(body, contains('_videoFitMode = appModel.videoFitMode'));
+    expect(
+      body,
+      contains('_videoHdrOutputMode = appModel.prefsRepo.videoHdrOutputMode'),
+    );
+    expect(body, contains('_videoFitMode = appModel.prefsRepo.videoFitMode'));
   });
 
   group('requiresDolbyVisionReshape', () {

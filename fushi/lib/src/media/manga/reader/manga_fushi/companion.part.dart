@@ -228,9 +228,9 @@ extension _MangaCompanion on _MangaFushiPageState {
                     ))
                 .withoutAiRefinement(),
         preference: MangaOcrEnginePreferenceKey.fromKey(
-          appModel.mangaOcrEnginePreference,
+          appModel.prefsRepo.mangaOcrEnginePreference,
         ),
-        lensLanguage: appModel.mangaOcrLensLanguage,
+        lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
         confirmLensUpload: () async {
           if (!mounted) return false;
           return (widget.lensDisclosureOverride ?? ensureGoogleLensDisclosure)(

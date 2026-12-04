@@ -203,7 +203,9 @@ Future<int> enqueueMangaOcrTargets({
       enginesOverride ??
       MangaOcrWizardEngines.resolve(context: context, db: appModel.database);
   final MangaOcrEnginePreference preference =
-      MangaOcrEnginePreferenceKey.fromKey(appModel.mangaOcrEnginePreference);
+      MangaOcrEnginePreferenceKey.fromKey(
+        appModel.prefsRepo.mangaOcrEnginePreference,
+      );
   // 本次点名的引擎 / 显式偏好只探那一个；auto 要完整能力表，全探。
   final MangaOcrEngineAvailability availability = await probeMangaOcrEngines(
     engines,
@@ -238,7 +240,7 @@ Future<int> enqueueMangaOcrTargets({
       engine: engine,
       engines: engines,
       imageDirPath: target.directory,
-      lensLanguage: appModel.mangaOcrLensLanguage,
+      lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
       onlyMissing: target.onlyMissing,
       volumeTitle: target.title,
       remoteTarget: availability.remoteTarget,

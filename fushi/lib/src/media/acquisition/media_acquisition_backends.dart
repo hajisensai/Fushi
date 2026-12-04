@@ -290,7 +290,7 @@ class MihonMangaAcquisitionBackend implements MediaAcquisitionBackend {
       await appModel.mangaDownloadService.enqueueChapters(
         entry: entry,
         chapters: pending,
-        autoOcr: appModel.mangaDownloadAutoOcr,
+        autoOcr: appModel.prefsRepo.mangaDownloadAutoOcr,
       );
       return DownloadStartResult.started(<DownloadStartNotice>[
         ...notices,

@@ -104,7 +104,7 @@ void main() {
           schema.indexOf(';', gate),
         );
         expect(gateBody, contains('FloatingLyricChannel.supported'));
-        expect(gateBody, contains('c.appModel.showFloatingLyric'));
+        expect(gateBody, contains('c.appModel.prefsRepo.showFloatingLyric'));
       },
     );
 

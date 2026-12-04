@@ -209,11 +209,11 @@ void main() {
     test('偏好未装载的 AppModel 读模块开关就抛（不 fail-open 露出复习，也不读成默认值）', () {
       final AppModel app = AppModel(testPlatformServices());
       expect(
-        () => app.moduleEnabled(ModuleId.srs),
+        () => app.prefsRepo.moduleEnabled(ModuleId.srs),
         throwsA(isA<PrefsNotLoadedError>()),
       );
       expect(
-        () => app.moduleEnabled(ModuleId.books),
+        () => app.prefsRepo.moduleEnabled(ModuleId.books),
         throwsA(isA<PrefsNotLoadedError>()),
       );
     });

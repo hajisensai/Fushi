@@ -54,7 +54,9 @@ void main() {
       '',
     );
     expect(
-      'appModel.mangaPanelNavigation||_mode.isWebtoon'.allMatches(flat).length,
+      'appModel.prefsRepo.mangaPanelNavigation||_mode.isWebtoon'
+          .allMatches(flat)
+          .length,
       2,
       reason: '_tryPanelTurn 与翻页预热 _prewarmPanels 都按导航开关与 isWebtoon 收口',
     );
@@ -69,7 +71,7 @@ void main() {
       reason: '制卡取分镜不能再按阅读模式关掉：webtoon 模式下读普通漫画也有分镜格',
     );
     expect(
-      flat.contains('appModel.mangaPanelNavigation&&_mode.isPaged'),
+      flat.contains('appModel.prefsRepo.mangaPanelNavigation&&_mode.isPaged'),
       isTrue,
     );
     expect(
@@ -124,7 +126,7 @@ void main() {
     expect(
       body,
       contains(
-        'if(!mounted||!appModel.mangaPanelNavigation||'
+        'if(!mounted||!appModel.prefsRepo.mangaPanelNavigation||'
         '_mode.isWebtoon){returnnull;}',
       ),
     );

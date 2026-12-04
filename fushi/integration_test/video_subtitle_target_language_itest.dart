@@ -339,14 +339,14 @@ void main() {
       if (!homeShown) throw StateError('主页 90s 内未出现');
       await tester.pump(const Duration(seconds: 2));
       final AppModel appModel = await readyAppModel(tester);
-      if (appModel.jimakuDefaultLanguage.trim().isNotEmpty) {
+      if (appModel.prefsRepo.jimakuDefaultLanguage.trim().isNotEmpty) {
         await appModel.setJimakuDefaultLanguage('');
       }
       await _note(
-        'prefs jimakuDefaultLanguage="${appModel.jimakuDefaultLanguage}" '
+        'prefs jimakuDefaultLanguage="${appModel.prefsRepo.jimakuDefaultLanguage}" '
         'defaultContentLanguage="${appModel.defaultContentLanguage}" '
         'videoSubtitlePreferredLanguages='
-        '"${appModel.videoSubtitlePreferredLanguages}"',
+        '"${appModel.prefsRepo.videoSubtitlePreferredLanguages}"',
       );
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
       final Directory root = _kTestRoot.isEmpty

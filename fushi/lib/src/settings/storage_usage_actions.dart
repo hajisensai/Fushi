@@ -79,7 +79,7 @@ class StorageUsageActions {
         ),
         booksProvider: () => loadStorageBookRefs(appModel.database),
         dictionaryNamesProvider: () async => <String>[
-          for (final Dictionary d in appModel.dictionaries) d.name,
+          for (final Dictionary d in appModel.dictRepo.dictionaries) d.name,
         ],
         // 只翻译明细行的 label；真名列表照旧驱动目录扫描与删除路由。
         dictionaryDisplayNamesProvider: () async =>
@@ -137,10 +137,10 @@ class StorageUsageActions {
           // AppModel.deleteDictionary 内部 catch-all 不上抛，「无异常」不等于成功——
           // 以「删除后该名是否仍在词典表」为准回报（审查 M1）。找不到该名 = 目标
           // 状态已达成，按成功处理。
-          for (final Dictionary d in appModel.dictionaries) {
+          for (final Dictionary d in appModel.dictRepo.dictionaries) {
             if (d.name == name) {
               await appModel.deleteDictionary(d);
-              final bool stillPresent = appModel.dictionaries.any(
+              final bool stillPresent = appModel.dictRepo.dictionaries.any(
                 (Dictionary x) => x.name == name,
               );
               return stillPresent

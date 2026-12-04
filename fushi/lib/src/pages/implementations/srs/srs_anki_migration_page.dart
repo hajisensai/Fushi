@@ -354,7 +354,7 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
     // 迁移完成后切卡片去向：任务可能在本页关掉之后才结束，偏好写入口在入队时就绑好。
     final SrsCardTargetSwitch cardTargetSwitch = SrsCardTargetSwitch(
       setMiningTarget: app.setSrsMiningTarget,
-      setMineToServer: app.setMineToServer,
+      setMineToServer: app.prefsRepo.setMineToServer,
     );
     final SrsImportTask task = ref
         .read(srsImportControllerProvider)

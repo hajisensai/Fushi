@@ -35,27 +35,19 @@ import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 /// 弹窗几何 / 历史读偏好的那几项钉成常量（测试里偏好层没初始化）。
 class _LookupApp extends AppModel {
-  _LookupApp() : super(testPlatformServices());
+  _LookupApp() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _LookupAppTheme();
+  }
 
   @override
   int get maximumTerms => 10;
   @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  double get dictionaryFontSize => 16;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
   List<String> get enabledAudioSources => const <String>[];
-  @override
-  bool get lowMemoryMode => false;
   @override
   SrsCardAppearance get srsCardAppearance => const SrsCardAppearance();
   @override
@@ -67,6 +59,38 @@ class _LookupApp extends AppModel {
     required String historyKey,
     required String searchTerm,
   }) {}
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _LookupAppPrefs ? prefsRepo : _LookupAppPrefs(prefsRepo),
+      );
+}
+
+/// [_LookupApp] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _LookupAppPrefs extends PreferencesRepository {
+  _LookupAppPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+}
+
+/// [_LookupApp] 覆写的 [ThemeNotifier] 成员。
+class _LookupAppTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 Future<DictionarySearchResult> _fakeSearch(String term, int max) async =>

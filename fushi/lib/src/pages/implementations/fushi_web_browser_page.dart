@@ -2498,7 +2498,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
             ? Duration.zero
             : fushiMotionDuration(context, FushiMotion.medium);
         final double maxPanelWidth = box.maxWidth * 0.6;
-        final double storedWidth = _appModel.videoSubtitleListWidth;
+        final double storedWidth = _appModel.prefsRepo.videoSubtitleListWidth;
         final double panelWidth = wide
             ? (_sidePanelWidthDrag ??
                       (storedWidth > 0
@@ -2607,13 +2607,13 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
         onHorizontalDragEnd: (DragEndDetails _) {
           final double? dragged = _sidePanelWidthDrag;
           if (dragged != null) {
-            unawaited(_appModel.setVideoSubtitleListWidth(dragged));
+            unawaited(_appModel.prefsRepo.setVideoSubtitleListWidth(dragged));
           }
           setState(() => _sidePanelWidthDrag = null);
         },
         onDoubleTap: () {
           unawaited(
-            _appModel
+            _appModel.prefsRepo
                 .setVideoSubtitleListWidth(0)
                 .then((_) => mounted ? setState(() {}) : null),
           );

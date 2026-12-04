@@ -33,7 +33,7 @@ class PopFromStashEnhancement extends Enhancement {
     required CreatorModel creatorModel,
     required EnhancementTriggerCause cause,
   }) async {
-    List<String> stashContents = appModel.getStash();
+    List<String> stashContents = appModel.mediaHistoryRepo.getStash();
     if (stashContents.isEmpty) {
       FushiToast.show(
         msg: t.stash_nothing_to_pop,

@@ -527,7 +527,7 @@ void main() {
         reason: 'app-outside must not compute zoom inline (drift source)',
       );
       expect(
-        inject.contains('appModel.appUiScale * ('),
+        inject.contains('appModel.themeNotifier.appUiScale * ('),
         isFalse,
         reason: 'the shared builder must defer zoom to popupContentZoom',
       );

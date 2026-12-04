@@ -102,7 +102,7 @@ SettingsDestination buildStudyGoalsDestination() {
             ],
             selected: (SettingsContext c) => c.appModel.readingGoalTextUnit,
             onChanged: (SettingsContext c, StudyGoalUnitChoice v) async {
-              await c.appModel.setReadingGoalTextUnit(v);
+              await c.appModel.prefsRepo.setReadingGoalTextUnit(v);
               c.refresh();
             },
           ),
@@ -500,9 +500,9 @@ SettingsSegmentedItem<int> _weekStartItem() {
         label: t.settings_study_goals_week_saturday,
       ),
     ],
-    selected: (SettingsContext c) => c.appModel.statWeekStart,
+    selected: (SettingsContext c) => c.appModel.prefsRepo.statWeekStart,
     onChanged: (SettingsContext c, int day) async {
-      await c.appModel.setStatWeekStart(day);
+      await c.appModel.prefsRepo.setStatWeekStart(day);
       c.refresh();
     },
   );
@@ -526,9 +526,9 @@ SettingsSegmentedItem<StudyGoalTodayLayout> _todayLayoutItem() {
         label: t.settings_study_goals_today_layout_overview,
       ),
     ],
-    selected: (SettingsContext c) => c.appModel.homeTodayLayout,
+    selected: (SettingsContext c) => c.appModel.prefsRepo.homeTodayLayout,
     onChanged: (SettingsContext c, StudyGoalTodayLayout v) async {
-      await c.appModel.setHomeTodayLayout(v);
+      await c.appModel.prefsRepo.setHomeTodayLayout(v);
       c.refresh();
     },
   );
@@ -536,7 +536,7 @@ SettingsSegmentedItem<StudyGoalTodayLayout> _todayLayoutItem() {
 
 /// 主目标与左右滑只对聚焦版式有意义（总览列出全部目标）。
 bool _todayFocusLayout(SettingsContext c) =>
-    c.appModel.homeTodayLayout == StudyGoalTodayLayout.focus;
+    c.appModel.prefsRepo.homeTodayLayout == StudyGoalTodayLayout.focus;
 
 /// 「今日」格的主目标：从记录里选（存记录 id；'' = 第一个目标）。
 SettingsSegmentedItem<String> _mainGoalItem() {
@@ -568,11 +568,11 @@ SettingsSegmentedItem<String> _mainGoalItem() {
       ];
     },
     selected: (SettingsContext c) {
-      final String id = c.appModel.homeTodayMainGoal;
+      final String id = c.appModel.prefsRepo.homeTodayMainGoal;
       return c.appModel.studyGoals.any((StudyGoal g) => g.id == id) ? id : '';
     },
     onChanged: (SettingsContext c, String id) async {
-      await c.appModel.setHomeTodayMainGoal(id);
+      await c.appModel.prefsRepo.setHomeTodayMainGoal(id);
       c.refresh();
     },
   );
@@ -597,9 +597,9 @@ SettingsSegmentedItem<StudyGoalSwipeScope> _swipeItem() {
         label: t.settings_study_goals_swipe_all,
       ),
     ],
-    selected: (SettingsContext c) => c.appModel.homeTodaySwipeGoals,
+    selected: (SettingsContext c) => c.appModel.prefsRepo.homeTodaySwipeGoals,
     onChanged: (SettingsContext c, StudyGoalSwipeScope v) async {
-      await c.appModel.setHomeTodaySwipeGoals(v);
+      await c.appModel.prefsRepo.setHomeTodaySwipeGoals(v);
       c.refresh();
     },
   );

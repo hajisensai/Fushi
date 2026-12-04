@@ -353,7 +353,7 @@ void main() {
     );
 
     // ④「自动添加书名」开关仍真生效（写穿 prefs）——必须保留的用户目标。
-    final bool before = appModel.autoAddBookNameToTags;
+    final bool before = appModel.prefsRepo.autoAddBookNameToTags;
     // 开关在 Anki 正文底部，初始在视口外——先滚动到它再点，否则 tap 落空。
     final Finder autoAddSwitch = find.descendant(
       of: autoAddRow,
@@ -369,7 +369,7 @@ void main() {
     await tester.tap(autoAddSwitch);
     await tester.pump();
     expect(
-      appModel.autoAddBookNameToTags,
+      appModel.prefsRepo.autoAddBookNameToTags,
       isNot(before),
       reason: '点开关应翻转 autoAddBookNameToTags 并写穿 prefs',
     );
@@ -526,7 +526,7 @@ void main() {
               ord: 1,
             ).toValue(),
           });
-      await appModel.setSrsMiningNoteTypeId('nt-vocab');
+      await appModel.prefsRepo.setSrsMiningNoteTypeId('nt-vocab');
       await appModel.setSrsMiningFieldMapping('nt-vocab', 'fw', '{expression}');
     });
 

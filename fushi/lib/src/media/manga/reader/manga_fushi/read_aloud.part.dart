@@ -470,8 +470,8 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
         registration: await loadMangaAudio(_s.appModel.database, bookKey),
         lineIndex: lineIndex,
         lineId: lineId,
-        headPadMs: _s.appModel.miningAudioHeadPadMs,
-        tailPadMs: _s.appModel.miningAudioTailPadMs,
+        headPadMs: _s.appModel.prefsRepo.miningAudioHeadPadMs,
+        tailPadMs: _s.appModel.prefsRepo.miningAudioTailPadMs,
       );
       if (clip == null || !await File(clip.inputPath).exists()) {
         ErrorLogService.instance.log(
@@ -807,7 +807,10 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   void stopAudioUnlessBackground(String logTag) {
     _leaving = true;
     final MangaAudioPlaybackDriver? driver = audio;
-    if (driver == null || _s.appModelNoUpdate.audiobookBackgroundPlay) return;
+    if (driver == null ||
+        _s.appModelNoUpdate.prefsRepo.audiobookBackgroundPlay) {
+      return;
+    }
     if (!identical(_session.companion, driver)) return;
     _detachAudio();
     unawaited(

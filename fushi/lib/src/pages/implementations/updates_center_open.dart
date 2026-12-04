@@ -107,7 +107,7 @@ Widget? _debugPulsePanelFor(BuildContext context) {
     service: DebugPulseService.instance,
     installedSeq: seq,
     platform: DebugPulsePlatform.fromOperatingSystem(Platform.operatingSystem),
-    customProxy: appModel.updateCustomProxy,
+    customProxy: appModel.prefsRepo.updateCustomProxy,
     onUpdate: updateChannel == null
         ? null
         : () => unawaited(

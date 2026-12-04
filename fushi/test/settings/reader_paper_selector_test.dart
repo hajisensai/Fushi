@@ -11,25 +11,38 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 
 import '../helpers/test_platform_services.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 class _PaperAppModel extends AppModel {
-  _PaperAppModel() : super(testPlatformServices());
+  _PaperAppModel() : super(testPlatformServices()) {
+    themeNotifier = _PaperAppModelTheme(this);
+  }
 
   final Map<bool, String?> papers = <bool, String?>{false: null, true: null};
   final List<(bool, String?)> writes = <(bool, String?)>[];
 
-  @override
-  String? readerPaperFor({required bool dark}) => papers[dark];
-
-  @override
-  Future<void> setReaderPaper({required bool dark, String? key}) async {
-    writes.add((dark, key));
-    papers[dark] = key;
-    notifyListeners();
-  }
+  /// 主题替身写了纸张：像生产里主题变更转发那样通知本模型的监听者。
+  void paperChanged() => notifyListeners();
 
   @override
   String get readerFollowThemeKey => 'm3-teal';
+}
+
+/// [_PaperAppModel] 覆写的 [ThemeNotifier] 成员。
+class _PaperAppModelTheme extends Fake implements ThemeNotifier {
+  _PaperAppModelTheme(this._app);
+
+  final _PaperAppModel _app;
+
+  @override
+  String? readerPaperFor({required bool dark}) => _app.papers[dark];
+
+  @override
+  Future<void> setReaderPaper({required bool dark, String? key}) async {
+    _app.writes.add((dark, key));
+    _app.papers[dark] = key;
+    _app.paperChanged();
+  }
 
   @override
   ColorScheme buildColorScheme(Brightness brightness) => ColorScheme.fromSeed(
@@ -39,12 +52,16 @@ class _PaperAppModel extends AppModel {
 
   @override
   Color? get activeCustomThemeBackgroundColor => null;
+
   @override
   Color? get activeCustomThemeFontColor => null;
+
   @override
   Color? get activeCustomThemeSelectionColor => null;
+
   @override
   Color? get activeCustomThemeSelectionTextColor => null;
+
   @override
   Color? get activeCustomThemeLinkColor => null;
 

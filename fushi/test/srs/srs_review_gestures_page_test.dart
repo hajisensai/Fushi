@@ -23,10 +23,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 /// 手势映射与「只留重来 / 良好」放内存里（不碰数据库）。
 class _GesturesApp extends AppModel {
-  _GesturesApp({this.hideHardEasy = false}) : super(testPlatformServices());
+  _GesturesApp({this.hideHardEasy = false}) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   SrsReviewGestureMap map = SrsReviewGestureMap.defaults;
   final bool hideHardEasy;
@@ -41,7 +44,22 @@ class _GesturesApp extends AppModel {
   }
 
   @override
-  bool get srsReviewHideHardEasy => hideHardEasy;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _GesturesAppPrefs
+            ? prefsRepo
+            : _GesturesAppPrefs(prefsRepo, this),
+      );
+}
+
+/// [_GesturesApp] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _GesturesAppPrefs extends PreferencesRepository {
+  _GesturesAppPrefs(super.base, this._app) : super.sharing();
+
+  final _GesturesApp _app;
+
+  @override
+  bool get srsReviewHideHardEasy => _app.hideHardEasy;
 }
 
 Future<void> _pump(

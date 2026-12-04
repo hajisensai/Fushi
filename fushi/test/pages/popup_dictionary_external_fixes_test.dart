@@ -14,6 +14,8 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 /// TODO-951 — app 外查词弹窗（独立 PopupDictionaryPage 表面）四症状修复守卫。
 /// 症状 A（点父弹窗关一层）/ C（关后代 helper）的精确路由由 source guard
@@ -23,20 +25,19 @@ import '../helpers/memory_prefs.dart';
 ///    keepWebViewWarm 全程预热。
 class _PopupTestAppModel extends AppModel {
   _PopupTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     wireMemoryHost(this, _testHost);
   }
 
   @override
+  void wireThemeForTesting(ThemeNotifier theme) => super.wireThemeForTesting(
+    theme is _PopupTestAppModelTheme
+        ? theme
+        : (_PopupTestAppModelTheme(theme)..onPreferencesLoaded()),
+  );
+
+  @override
   int get maximumTerms => 10;
-
-  @override
-  double get popupMaxWidth => 400;
-
-  @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get appUiScale => 1.0;
 
   @override
   List<String> get enabledAudioSources => const <String>[];
@@ -60,6 +61,33 @@ class _PopupTestAppModel extends AppModel {
   }) async {
     return DictionarySearchResult(searchTerm: searchTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _PopupTestAppModelPrefs
+            ? prefsRepo
+            : _PopupTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_PopupTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _PopupTestAppModelPrefs extends PreferencesRepository {
+  _PopupTestAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 400;
+
+  @override
+  double get dictionaryFontSize => 16;
+}
+
+/// [_PopupTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _PopupTestAppModelTheme extends ThemeNotifier {
+  _PopupTestAppModelTheme(super.base) : super.sharing();
+
+  @override
+  double get appUiScale => 1.0;
 }
 
 Widget _wrap(AppModel appModel, Widget home) {

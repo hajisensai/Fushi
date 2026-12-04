@@ -308,6 +308,16 @@ class PreferencesRepository extends ChangeNotifier
     : _readOnly = true,
       _core = _db.fixedPrefsCore(prefs);
 
+  /// 与 [base] 同一份偏好（同一个库、同一个 [PrefsCore]、同样的可写性）的另一个仓库对象：
+  /// 测试替身继承它、只覆写个别 getter，其余读写落到 [base] 背后那份偏好上。
+  @visibleForTesting
+  PreferencesRepository.sharing(PreferencesRepository base)
+    : _db = base._db,
+      _readOnly = base._readOnly,
+      _core = base._core {
+    _core.addSnapshotListener(_onSnapshotReplaced);
+  }
+
   /// true = [PreferencesRepository.readOnlySnapshot] 建的只读视图。
   final bool _readOnly;
 

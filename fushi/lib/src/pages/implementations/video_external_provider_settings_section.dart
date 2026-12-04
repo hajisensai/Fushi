@@ -145,7 +145,7 @@ class AppVideoExternalSettingsStore implements VideoExternalSettingsStore {
         ? storedTarget
         : null;
     final QbConnectionConfig torrentConfig = effectiveTorrentConfig(
-      appModel.qbConnectionConfig,
+      appModel.prefsRepo.qbConnectionConfig,
     );
     String suggestedBackendProfileId = '';
     try {
@@ -164,15 +164,15 @@ class AppVideoExternalSettingsStore implements VideoExternalSettingsStore {
     return VideoExternalSettingsSnapshot(
       torznabConfigs: appModel.prefsRepo.videoResourceTorznabConfigs,
       openSubtitlesConfig: appModel.prefsRepo.videoSubtitleOpenSubtitlesConfig,
-      jimakuApiKey: appModel.jimakuApiKey,
-      jimakuEnabled: appModel.jimakuEnabled,
-      subdlApiKey: appModel.videoSubtitleSubdlApiKey,
-      subdlEnabled: appModel.videoSubtitleSubdlEnabled,
-      ajattEnabled: appModel.videoSubtitleAjattEnabled,
+      jimakuApiKey: appModel.prefsRepo.jimakuApiKey,
+      jimakuEnabled: appModel.prefsRepo.jimakuEnabled,
+      subdlApiKey: appModel.prefsRepo.videoSubtitleSubdlApiKey,
+      subdlEnabled: appModel.prefsRepo.videoSubtitleSubdlEnabled,
+      ajattEnabled: appModel.prefsRepo.videoSubtitleAjattEnabled,
       pathMappings: appModel.prefsRepo.videoDownloadBackendPathMappings,
       managedVideoSources: sources,
       targetSourceId: target,
-      preferredSubtitleLanguage: appModel.jimakuDefaultLanguage,
+      preferredSubtitleLanguage: appModel.prefsRepo.jimakuDefaultLanguage,
       suggestedBackendProfileId: suggestedBackendProfileId,
     );
   }

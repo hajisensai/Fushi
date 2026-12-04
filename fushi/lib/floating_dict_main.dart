@@ -124,14 +124,14 @@ class _FloatingDictAppState extends ConsumerState<FloatingDictApp> {
       // 种子色现造一份裸 ThemeData，悬浮词典因此无视用户的主题设置。
       // 透明浮窗不垫页面背景层（底色 + 形状），见 [withoutFushiPageBackdrop]。
       theme: withoutFushiPageBackdrop(
-        appModel.overrideDictionaryTheme ?? appModel.theme,
+        appModel.overrideDictionaryTheme ?? appModel.themeNotifier.theme,
       ),
       darkTheme: appModel.overrideDictionaryTheme != null
           ? null
-          : withoutFushiPageBackdrop(appModel.darkTheme),
+          : withoutFushiPageBackdrop(appModel.themeNotifier.darkTheme),
       themeMode: appModel.overrideDictionaryTheme != null
           ? ThemeMode.light
-          : appModel.themeMode,
+          : appModel.themeNotifier.themeMode,
       // 独立 entry point 不经主 app 的根作用域：玻璃设计系统的组件配色 / 渲染
       // 档位在这里自己挂（结构恒定，MD3 下也挂，见 [FushiGlassScope]）。
       builder: (BuildContext context, Widget? child) =>

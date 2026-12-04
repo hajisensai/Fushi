@@ -10,6 +10,7 @@
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
@@ -37,22 +38,14 @@ import '../helpers/memory_prefs.dart';
 /// 复习页 + 查词弹窗要读的 app 设置（与 srs_card_lookup_test 的 `_LookupApp` 同口径），快捷键按
 /// Windows 默认表装载（[SrsTestAppModel]）。
 class _App extends SrsTestAppModel {
+  _App() {
+    themeNotifier = _AppTheme();
+  }
+
   @override
   int get maximumTerms => 10;
   @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  double get dictionaryFontSize => 16;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
   List<String> get enabledAudioSources => const <String>[];
-  @override
-  bool get lowMemoryMode => false;
   @override
   SrsCardAppearance get srsCardAppearance => const SrsCardAppearance();
   @override
@@ -64,6 +57,32 @@ class _App extends SrsTestAppModel {
     required String historyKey,
     required String searchTerm,
   }) {}
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _AppPrefs ? prefsRepo : _AppPrefs(prefsRepo),
+      );
+}
+
+/// [_App] 在 [SrsTestAppModelPrefs] 之上再覆写的成员。
+class _AppPrefs extends SrsTestAppModelPrefs {
+  _AppPrefs(super.base);
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
 }
 
 Future<DictionarySearchResult> _fakeSearch(String term, int max) async =>
@@ -248,4 +267,10 @@ void main() {
     expect(r.lookup().isOpen, isFalse, reason: '「关闭词典」键应关一层');
     expect(_reviewPage, findsOneWidget);
   });
+}
+
+/// [_App] 覆写的 [ThemeNotifier] 成员。
+class _AppTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }

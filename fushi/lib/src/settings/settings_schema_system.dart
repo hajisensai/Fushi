@@ -135,7 +135,7 @@ List<SettingsSegmentOption<String>> _startupModuleOptions(
 /// 当前生效的启动页 token：所选模块此刻不可见时显示默认，与启动时的实际落点
 /// （`homeInitialTab` 回退到第一个可见页）一致。
 String _startupModuleToken(AppModel appModel) {
-  final ModuleId? module = appModel.startupModule;
+  final ModuleId? module = appModel.prefsRepo.startupModule;
   if (module == null ||
       homeTabOfModule(module) == null ||
       !appModel.moduleVisibility.isEnabled(module)) {
@@ -247,10 +247,11 @@ SettingsDestination buildSystemDestination() {
             options: _updateDownloadSourceOptions(kGitHubMirrorPrefixes),
             optionsBuilder: (_) =>
                 _updateDownloadSourceOptions(updateCheckProxyPrefixes),
-            selected: (SettingsContext c) =>
-                _effectiveUpdateDownloadSource(c.appModel.updateDownloadSource),
+            selected: (SettingsContext c) => _effectiveUpdateDownloadSource(
+              c.appModel.prefsRepo.updateDownloadSource,
+            ),
             onChanged: (SettingsContext c, String value) async {
-              await c.appModel.setUpdateDownloadSource(value);
+              await c.appModel.prefsRepo.setUpdateDownloadSource(value);
               c.refresh();
             },
           ),
@@ -279,7 +280,8 @@ SettingsDestination buildSystemDestination() {
               await pushSettingsPage(
                 settingsContext,
                 (_) => ChangelogPage(
-                  customProxy: settingsContext.appModel.updateCustomProxy,
+                  customProxy:
+                      settingsContext.appModel.prefsRepo.updateCustomProxy,
                 ),
               );
             },
@@ -290,9 +292,11 @@ SettingsDestination buildSystemDestination() {
             subtitle: t.settings_system_update_never_remind_hint,
             icon: Icons.notifications_off_outlined,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.updateNeverRemind,
+                settingsContext.appModel.prefsRepo.updateNeverRemind,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setUpdateNeverRemind(value);
+              await settingsContext.appModel.prefsRepo.setUpdateNeverRemind(
+                value,
+              );
               settingsContext.refresh();
             },
           ),
@@ -303,9 +307,11 @@ SettingsDestination buildSystemDestination() {
             icon: Icons.download_done_outlined,
             visible: (_) => platformSupportsInAppInstall(),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.updateAutoInstall,
+                settingsContext.appModel.prefsRepo.updateAutoInstall,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setUpdateAutoInstall(value);
+              await settingsContext.appModel.prefsRepo.setUpdateAutoInstall(
+                value,
+              );
               settingsContext.refresh();
             },
           ),
@@ -527,7 +533,8 @@ SettingsDestination buildSystemDestination() {
                 tooltip: t.network_proxy_mode_manual_hint,
               ),
             ],
-            selected: (SettingsContext c) => c.appModel.networkProxyMode,
+            selected: (SettingsContext c) =>
+                c.appModel.prefsRepo.networkProxyMode,
             onChanged: (SettingsContext c, String value) async {
               await c.appModel.setNetworkProxyMode(value);
               resetSyncHttpClient();
@@ -542,9 +549,9 @@ SettingsDestination buildSystemDestination() {
             placeholder: t.network_proxy_hint,
             keyboardType: TextInputType.url,
             visible: (SettingsContext c) =>
-                c.appModel.networkProxyMode == kProxyModeManual,
+                c.appModel.prefsRepo.networkProxyMode == kProxyModeManual,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.updateCustomProxy,
+                settingsContext.appModel.prefsRepo.updateCustomProxy,
             onChanged: (SettingsContext settingsContext, String value) async {
               final String trimmed = value.trim();
               await settingsContext.appModel.setUpdateCustomProxy(trimmed);
@@ -574,8 +581,9 @@ SettingsDestination buildSystemDestination() {
             subtitle: t.network_proxy_credentials_scope_hint,
             icon: FushiIcons.person,
             visible: (SettingsContext c) =>
-                c.appModel.networkProxyMode == kProxyModeManual,
-            value: (SettingsContext c) => c.appModel.networkProxyUsername,
+                c.appModel.prefsRepo.networkProxyMode == kProxyModeManual,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.networkProxyUsername,
             onChanged: (SettingsContext c, String value) async {
               await c.appModel.setNetworkProxyUsername(value.trim());
               resetSyncHttpClient();
@@ -587,8 +595,9 @@ SettingsDestination buildSystemDestination() {
             icon: Icons.password_outlined,
             secret: true,
             visible: (SettingsContext c) =>
-                c.appModel.networkProxyMode == kProxyModeManual,
-            value: (SettingsContext c) => c.appModel.networkProxyPassword,
+                c.appModel.prefsRepo.networkProxyMode == kProxyModeManual,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.networkProxyPassword,
             onChanged: (SettingsContext c, String value) async {
               await c.appModel.setNetworkProxyPassword(value);
               resetSyncHttpClient();
@@ -604,9 +613,10 @@ SettingsDestination buildSystemDestination() {
             subtitle: t.network_github_mirrors_hint,
             icon: FushiIcons.cloudDownload,
             defaultValue: true,
-            value: (SettingsContext c) => c.appModel.gitHubMirrorsEnabled,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.gitHubMirrorsEnabled,
             onChanged: (SettingsContext c, bool value) async {
-              await c.appModel.setGitHubMirrorsEnabled(value);
+              await c.appModel.prefsRepo.setGitHubMirrorsEnabled(value);
               c.refresh();
             },
           ),
@@ -640,7 +650,7 @@ SettingsDestination buildSystemDestination() {
               ),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.p2pProxyMode,
+                settingsContext.appModel.prefsRepo.p2pProxyMode,
             onChanged: (SettingsContext settingsContext, String value) async {
               await settingsContext.appModel.setP2pProxyMode(value);
               settingsContext.refresh();
@@ -662,9 +672,11 @@ SettingsDestination buildSystemDestination() {
             icon: Icons.query_stats_outlined,
             visible: _usageStatsVisible,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.usageStatsEnabled,
+                settingsContext.appModel.prefsRepo.usageStatsEnabled,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setUsageStatsEnabled(value);
+              await settingsContext.appModel.prefsRepo.setUsageStatsEnabled(
+                value,
+              );
               settingsContext.refresh();
             },
           ),
@@ -1009,11 +1021,10 @@ SettingsItem buildFocusNavigationItem() {
     subtitle: t.focus_navigation_enabled_hint,
     icon: Icons.gamepad_outlined,
     value: (SettingsContext settingsContext) =>
-        settingsContext.appModel.experimentalFocusNavigationEnabled,
+        settingsContext.appModel.prefsRepo.experimentalFocusNavigationEnabled,
     onChanged: (SettingsContext settingsContext, bool value) async {
-      await settingsContext.appModel.setExperimentalFocusNavigationEnabled(
-        value,
-      );
+      await settingsContext.appModel.prefsRepo
+          .setExperimentalFocusNavigationEnabled(value);
       settingsContext.refresh();
     },
   );
@@ -1027,7 +1038,7 @@ SettingsItem buildLowMemoryModeItem() {
     subtitle: t.low_memory_mode_hint,
     icon: Icons.memory_outlined,
     value: (SettingsContext settingsContext) =>
-        settingsContext.appModel.lowMemoryMode,
+        settingsContext.appModel.prefsRepo.lowMemoryMode,
     onChanged: (SettingsContext settingsContext, bool value) async {
       await settingsContext.appModel.setLowMemoryMode(value);
       settingsContext.refresh();
@@ -1093,7 +1104,7 @@ SettingsItem buildStartupPageItem() {
     selected: (SettingsContext settingsContext) =>
         _startupModuleToken(settingsContext.appModel),
     onChanged: (SettingsContext settingsContext, String token) async {
-      await settingsContext.appModel.setStartupModule(
+      await settingsContext.appModel.prefsRepo.setStartupModule(
         _startupModuleOfToken(token),
       );
       settingsContext.refresh();
@@ -1121,14 +1132,14 @@ Future<Object?> _writeDiagExport(Map<String, String> args, String log) async {
 Future<String> _buildStudyDiagLog(AppModel appModel) => buildStudyDiagExport(
   appModel.database,
   appVersion: resolveCurrentAppVersion(appModel.packageInfo.version),
-  readingIdleTimeoutMinutes: appModel.readingIdleTimeoutMinutes,
-  statDayResetHour: appModel.statDayResetHour,
+  readingIdleTimeoutMinutes: appModel.prefsRepo.readingIdleTimeoutMinutes,
+  statDayResetHour: appModel.prefsRepo.statDayResetHour,
 );
 
 Future<String> _buildVideoDiagLog(AppModel appModel) =>
     buildVideoDiagExportFromDisk(
       appVersion: resolveCurrentAppVersion(appModel.packageInfo.version),
-      lowMemoryMode: appModel.lowMemoryMode,
+      lowMemoryMode: appModel.prefsRepo.lowMemoryMode,
     );
 
 /// 设置 › 诊断 › 导出统计诊断日志（正文见 [buildStudyDiagExport]）。
@@ -1162,8 +1173,8 @@ Future<void> _checkUpdateNow(SettingsContext settingsContext) =>
     checkAppUpdateNow(settingsContext.context, settingsContext.appModel);
 
 String _selectedUpdateChannel(SettingsContext settingsContext) {
-  if (settingsContext.appModel.updateDebugChannel) return 'debug';
-  if (settingsContext.appModel.updateBetaChannel) return 'beta';
+  if (settingsContext.appModel.prefsRepo.updateDebugChannel) return 'debug';
+  if (settingsContext.appModel.prefsRepo.updateBetaChannel) return 'beta';
   return 'stable';
 }
 

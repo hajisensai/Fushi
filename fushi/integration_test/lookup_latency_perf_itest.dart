@@ -64,7 +64,7 @@ void main() {
       }
       debugPrint(
         '[perf-e2e] dictionaries: '
-        '${appModel.dictionaries.map((d) => d.name).join(" | ")} '
+        '${appModel.dictRepo.dictionaries.map((d) => d.name).join(" | ")} '
         '(real=$realDicts)',
       );
 
@@ -235,9 +235,9 @@ Future<bool> _importPerfDictionaries(
   WidgetTester tester,
 ) async {
   const String testRoot = String.fromEnvironment('FUSHI_TEST_ROOT');
-  if (testRoot.isEmpty) return appModel.dictionaries.length > 1;
+  if (testRoot.isEmpty) return appModel.dictRepo.dictionaries.length > 1;
   final Directory dir = Directory('$testRoot/fixtures/perf-dicts');
-  if (!dir.existsSync()) return appModel.dictionaries.length > 1;
+  if (!dir.existsSync()) return appModel.dictRepo.dictionaries.length > 1;
 
   final List<File> zips =
       dir
@@ -246,10 +246,10 @@ Future<bool> _importPerfDictionaries(
           .where((f) => f.path.toLowerCase().endsWith('.zip'))
           .toList()
         ..sort((a, b) => a.path.compareTo(b.path));
-  if (zips.isEmpty) return appModel.dictionaries.length > 1;
+  if (zips.isEmpty) return appModel.dictRepo.dictionaries.length > 1;
 
   // 复跑复用：任何一部真实词典已在库即认为整组装过（导入是本测试最贵的一步）。
-  if (appModel.dictionaries.length >= zips.length) {
+  if (appModel.dictRepo.dictionaries.length >= zips.length) {
     debugPrint('[perf-e2e] perf-dicts already imported, reusing');
     return true;
   }
@@ -276,7 +276,7 @@ Future<bool> _importPerfDictionaries(
     );
     await tester.pump(const Duration(milliseconds: 300));
   }
-  return appModel.dictionaries.isNotEmpty;
+  return appModel.dictRepo.dictionaries.isNotEmpty;
 }
 
 /// 找一个可见的 "猫"（生成 EPUB 正文重复出现）返回视口坐标。

@@ -2124,7 +2124,7 @@ void main() {
             await _closeManager(tester);
 
             await _unpair(appModel, hostId);
-            await appModel.forgetRemoteDictionaryHost(hostId);
+            await appModel.dictRepo.forgetRemoteDictionaryHost(hostId);
             await _pumpFor(tester, const Duration(seconds: 1));
             final List<RemoteDictionaryMetaRow> left = (await _dbRows(appModel))
                 .where((RemoteDictionaryMetaRow r) => r.hostId == hostId)
@@ -2302,7 +2302,7 @@ void main() {
           } catch (e) {
             _log('restore: admin list failed: $e');
           }
-          await appModel.setExperimentalFocusNavigationEnabled(false);
+          await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(false);
         }
 
         _log('════ RESULT ════');

@@ -50,7 +50,7 @@ class DownloadBackendSetupDialog extends StatefulWidget {
 class _DownloadBackendSetupDialogState
     extends State<DownloadBackendSetupDialog> {
   late final QbConnectionConfig _initial = effectiveTorrentConfig(
-    widget.appModel.qbConnectionConfig,
+    widget.appModel.prefsRepo.qbConnectionConfig,
   );
 
   late final bool _embeddedSupported =

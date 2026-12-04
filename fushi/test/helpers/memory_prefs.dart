@@ -124,7 +124,7 @@ void wireMemoryHost(AppModel app, MemoryHost host) {
     app.wireDatabaseForTesting(host.db);
   }
   if (!_prefsWired(app)) app.wirePreferencesForTesting(host.prefs);
-  app.themeNotifier = host.theme;
+  app.wireThemeForTesting(host.theme);
   app.mediaHistoryRepo = host.history;
   app.wireAppDirectoryForTesting(host.appDirectory);
 }
@@ -192,8 +192,8 @@ Future<Widget> downloadNoticeDismissedScope(
 ) async {
   final AppModel app = await memoryPrefsAppModel(tester: tester);
   await tester.runAsync(() async {
-    await app.setP2pDownloadNoticeDismissed();
-    await app.setGameResourceNoticeDismissed();
+    await app.prefsRepo.setP2pDownloadNoticeDismissed();
+    await app.prefsRepo.setGameResourceNoticeDismissed();
   });
   return ProviderScope(
     overrides: <Override>[
@@ -219,12 +219,32 @@ Directory wireTempAppDirectory(AppModel app) {
 /// 测试夹具在这里按「读一下抛不抛」判，不在 AppModel 上留测试用的判据。
 bool _prefsWired(AppModel app) {
   try {
-    app.prefsRepo;
-    return true;
+    // 替身在构造里先接的只读出厂值视图（[fixedTestPrefs]）不算接好：用例要的是真偏好。
+    return !app.prefsRepo.isReadOnlySnapshot;
   } on StateError {
     return false;
   }
 }
+
+/// 没接库的只读出厂值偏好，同步可得。覆写个别偏好 getter 的 [AppModel] 测试替身在构造里
+/// 先接它上面的覆写版（`PreferencesRepository.sharing`），用例之后再接真偏好时，替身覆写的
+/// `wirePreferencesForTesting` 把真偏好也包成同一个覆写版：覆写的 getter 始终生效，其余读写
+/// 落到当下接着的那份偏好上。只读视图上的写入抛 [UnsupportedError]。
+PreferencesRepository fixedTestPrefs() =>
+    PreferencesRepository.readOnlySnapshot(
+      _unopenedTestDb,
+      const <String, String>{},
+    );
+
+/// 永不打开的底库：给没接库会话的用例里那些只覆写个别成员、不查库的域服务替身当构造实参
+/// （例如 `DictionaryRepository` 的覆写版）。读写真库的用例要自己接 [openMemoryHost] 或
+/// 内存库。
+FushiDatabase unwiredTestDatabase() => _unopenedTestDb;
+
+/// [fixedTestPrefs] 的底库：只读视图不查库（路径类键的换算也不碰连接），永不打开。
+final FushiDatabase _unopenedTestDb = FushiDatabase.forTesting(
+  NativeDatabase.memory(),
+);
 
 /// 在当前 group 声明：每条用例前给来源偏好接一份新的、装载好的内存库，用例结束撤掉并关库。
 ///

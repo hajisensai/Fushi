@@ -9,7 +9,7 @@ import '../../pages/reader_fushi_page_source_corpus.dart';
 /// 清会话）+ `audiobook_dispose_stop_test.dart`（stopPlayback 真释放 native 解码器）
 /// 钉死。本守卫钉死阅读器 dispose 把「按偏好分流」接对：
 ///  - 两条分支都先 [detachReader]（卸回调、不 dispose 控制器）；
-///  - 默认（`!appModel.audiobookBackgroundPlay`）追加 `unawaited(stop())` 真止声；
+///  - 默认（`!appModel.prefsRepo.audiobookBackgroundPlay`）追加 `unawaited(stop())` 真止声；
 ///  - 不得无条件 stop（那会破坏 TODO-291 阶段2 的后台续播）。
 ///
 /// dispose 路径需要完整 WebView reader 栈，host 测试环境跑不起来，故落在源码守卫层
@@ -35,28 +35,25 @@ void main() {
     },
   );
 
-  test(
-    'default (background-play OFF) stops the session on exit (TODO-702)',
-    () {
-      final RegExpMatch? body = disposeBody();
-      expect(body, isNotNull);
-      final String dispose = body!.group(1)!;
-      // 默认退出即停：按 !audiobookBackgroundPlay 分流，追加 unawaited(stop())。
-      expect(
-        RegExp(
-          // `{` 与 unawaited 之间允许注释；stop() 后允许 .catchError 收口（与本文件
-          // 其它 unawaited future 惯例对齐），故不强求紧跟 `);`。
-          // 卡片来源回看会话（BUG-2503）无论开关一律止声：条件多了一个
-          // `_sourceReviewSession != null ||` 前缀，只钉「!audiobookBackgroundPlay
-          // 在同一个 if 条件里」。
-          r'if\s*\([^{]*!appModel\.audiobookBackgroundPlay[^{]*\)\s*\{[\s\S]*?'
-          r'unawaited\(\s*appModel\.audiobookSession\.stop\(\)',
-        ).hasMatch(dispose),
-        isTrue,
-        reason: '默认（后台续播关）退出阅读页必须 stop 会话真正止声（TODO-702）',
-      );
-    },
-  );
+  test('default (background-play OFF) stops the session on exit (TODO-702)', () {
+    final RegExpMatch? body = disposeBody();
+    expect(body, isNotNull);
+    final String dispose = body!.group(1)!;
+    // 默认退出即停：按 !audiobookBackgroundPlay 分流，追加 unawaited(stop())。
+    expect(
+      RegExp(
+        // `{` 与 unawaited 之间允许注释；stop() 后允许 .catchError 收口（与本文件
+        // 其它 unawaited future 惯例对齐），故不强求紧跟 `);`。
+        // 卡片来源回看会话（BUG-2503）无论开关一律止声：条件多了一个
+        // `_sourceReviewSession != null ||` 前缀，只钉「!audiobookBackgroundPlay
+        // 在同一个 if 条件里」。
+        r'if\s*\([^{]*!appModel\.prefsRepo\.audiobookBackgroundPlay[^{]*\)\s*\{[\s\S]*?'
+        r'unawaited\(\s*appModel\.audiobookSession\.stop\(\)',
+      ).hasMatch(dispose),
+      isTrue,
+      reason: '默认（后台续播关）退出阅读页必须 stop 会话真正止声（TODO-702）',
+    );
+  });
 
   test(
     'exit-stop is guarded by the pref, not unconditional (keeps TODO-291)',
@@ -70,7 +67,7 @@ void main() {
       expect(stopIdx, greaterThanOrEqualTo(0));
       final String beforeStop = dispose.substring(0, stopIdx);
       expect(
-        beforeStop.contains('!appModel.audiobookBackgroundPlay'),
+        beforeStop.contains('!appModel.prefsRepo.audiobookBackgroundPlay'),
         isTrue,
         reason:
             'stop 必须在 !audiobookBackgroundPlay 门控内，'
@@ -89,35 +86,32 @@ void main() {
   // 销毁解码器」这段**只有播放态才真正干活**的不可控耗时挂进用户的返回路径（外层
   // 还有 _popInProgress 单飞门 → 播放中返回被静默吞掉，直到音频真停下来才 pop）。
   // 行为层证据见 `reader_back_not_blocked_by_stop_test.dart`。
-  test(
-    'onSourcePagePop fires the guarded stop without awaiting (BUG-1273)',
-    () {
-      final RegExpMatch? body = RegExp(
-        r'Future<void> onSourcePagePop\(\) async \{(.*?)\n  \}',
-        dotAll: true,
-      ).firstMatch(src);
-      expect(body, isNotNull, reason: '找不到 onSourcePagePop 方法体');
-      final String pop = body!.group(1)!;
-      expect(
-        RegExp(
-          r'if\s*\([^{]*!appModel\.audiobookBackgroundPlay[^{]*\)\s*\{[\s\S]*?'
-          r'unawaited\(\s*appModel\.audiobookSession\.stop\(\)',
-        ).hasMatch(pop),
-        isTrue,
-        reason:
-            '退出即停必须在 onSourcePagePop 里按 !audiobookBackgroundPlay '
-            '门控调 stop（pop 前止声 + 清会话，消除迷你条闪播放条）',
-      );
-      // 负向：绝不能退回 await——那正是 BUG-1273 的根因（播放中返回被吞到音频停下）。
-      expect(
-        RegExp(r'await\s+appModel\.audiobookSession\.stop\(\)').hasMatch(pop),
-        isFalse,
-        reason:
-            'BUG-1273：退出路径不得 await stop（native 释放耗时不可控且只在播放态'
-            '发生，会把用户的返回挂到音频真停下来那一刻）',
-      );
-    },
-  );
+  test('onSourcePagePop fires the guarded stop without awaiting (BUG-1273)', () {
+    final RegExpMatch? body = RegExp(
+      r'Future<void> onSourcePagePop\(\) async \{(.*?)\n  \}',
+      dotAll: true,
+    ).firstMatch(src);
+    expect(body, isNotNull, reason: '找不到 onSourcePagePop 方法体');
+    final String pop = body!.group(1)!;
+    expect(
+      RegExp(
+        r'if\s*\([^{]*!appModel\.prefsRepo\.audiobookBackgroundPlay[^{]*\)\s*\{[\s\S]*?'
+        r'unawaited\(\s*appModel\.audiobookSession\.stop\(\)',
+      ).hasMatch(pop),
+      isTrue,
+      reason:
+          '退出即停必须在 onSourcePagePop 里按 !audiobookBackgroundPlay '
+          '门控调 stop（pop 前止声 + 清会话，消除迷你条闪播放条）',
+    );
+    // 负向：绝不能退回 await——那正是 BUG-1273 的根因（播放中返回被吞到音频停下）。
+    expect(
+      RegExp(r'await\s+appModel\.audiobookSession\.stop\(\)').hasMatch(pop),
+      isFalse,
+      reason:
+          'BUG-1273：退出路径不得 await stop（native 释放耗时不可控且只在播放态'
+          '发生，会把用户的返回挂到音频真停下来那一刻）',
+    );
+  });
 
   // W1（TODO-831 复核 → BUG-1273 收口）：stop 在释放 native 解码器时可能抛平台异常。
   // 旧实现 await + try/catch 防它逃逸阻断 nav.pop()；改 fire-and-forget 后，异常不再

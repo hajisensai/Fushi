@@ -487,7 +487,7 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
   }
 
   void _present(SrsCardLookupRequest request) {
-    _popup.lowMemory = _appModel.lowMemoryMode;
+    _popup.lowMemory = _appModel.prefsRepo.lowMemoryMode;
     _popup.seedWarmSlot();
     _sentence = request.sentence;
     _topAnchor = request.anchor;

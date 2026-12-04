@@ -47,7 +47,7 @@ void main() {
         await launchFushiTestApp();
         expect(await waitForHome(tester), isTrue, reason: '主页应在 90s 内出现');
         final AppModel appModel = await enableFocusNavigation(tester);
-        await appModel.setVideoAutoScrape(false);
+        await appModel.prefsRepo.setVideoAutoScrape(false);
         final FocusDriver driver = FocusDriver(tester);
 
         expect(HomePage.debugSelectTab, isNotNull);

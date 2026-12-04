@@ -218,7 +218,7 @@ void main() {
         init,
         contains(
           '_studyClockStartGate = ReaderStudyClockStartGate(\n'
-          '      appModelNoUpdate.readerStudyClockStartMode,\n'
+          '      appModelNoUpdate.prefsRepo.readerStudyClockStartMode,\n'
           '    );',
         ),
       );

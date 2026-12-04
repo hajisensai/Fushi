@@ -26,18 +26,24 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel(PlatformServices platformServices, this._db)
-    : super(platformServices);
+    : super(platformServices) {
+    themeNotifier = _TestAppModelTheme();
+  }
 
   final FushiDatabase _db;
 
   @override
-  double get appUiScale => 1.0;
-
-  @override
   FushiDatabase get database => _db;
+}
+
+/// [_TestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _TestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 void main() {
@@ -163,7 +169,9 @@ void main() {
     expect(rebuilds, 0);
     expect(hooks.debugSubtitleStyle.bottomPadding, next.bottomPadding);
     expect(
-      VideoSubtitleStyle.decode(appModel.videoSubtitleStyle).bottomPadding,
+      VideoSubtitleStyle.decode(
+        appModel.prefsRepo.videoSubtitleStyle,
+      ).bottomPadding,
       next.bottomPadding,
     );
     await tester.pumpWidget(const SizedBox.shrink());

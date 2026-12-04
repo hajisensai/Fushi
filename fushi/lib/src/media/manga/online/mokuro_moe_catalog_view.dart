@@ -186,11 +186,11 @@ class MokuroMoeCatalogViewState extends ConsumerState<MokuroMoeCatalogView> {
         widget.enabledOverride ??
         (widget.clientOverride != null && widget.downloadsOverride != null
             ? true
-            : ref.read(appProvider).mangaOnlineCatalogEnabled);
+            : ref.read(appProvider).prefsRepo.mangaOnlineCatalogEnabled);
     _client =
         widget.clientOverride ??
         MokuroMoeClient(
-          baseUrl: ref.read(appProvider).mangaOnlineCatalogBaseUrl,
+          baseUrl: ref.read(appProvider).prefsRepo.mangaOnlineCatalogBaseUrl,
         );
     _downloads =
         widget.downloadsOverride ?? ref.read(appProvider).mangaDownloadService;

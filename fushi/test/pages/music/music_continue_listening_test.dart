@@ -21,6 +21,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../helpers/popup_mining_target_overrides.dart';
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/shortcut_scope.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 /// 记下每次整队打开（[openPair]）的假后端：重建队列 = 多一次 openPair。
 class _Backend implements MusicOutputBackend {
@@ -87,6 +88,7 @@ class _AppModel extends AppModel {
     required Directory dir,
     required this.backend,
   }) : super(testPlatformServices()) {
+    themeNotifier = _AppModelTheme();
     wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir);
     wireDatabaseForTesting(db);
     wireMusicPluginManagerForTesting(
@@ -112,7 +114,10 @@ class _AppModel extends AppModel {
 
   @override
   MusicSession get musicSession => _session;
+}
 
+/// [_AppModel] 覆写的 [ThemeNotifier] 成员。
+class _AppModelTheme extends Fake implements ThemeNotifier {
   // 播放页（BaseSourcePage）的查词层读界面缩放；测试替身没跑 initialise、没有主题。
   @override
   double get appUiScale => 1.0;

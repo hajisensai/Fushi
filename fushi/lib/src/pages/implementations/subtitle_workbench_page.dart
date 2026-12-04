@@ -214,7 +214,7 @@ class AppSubtitleWorkbenchHost implements SubtitleWorkbenchHost {
       appModel.subtitleSearchRegistry();
 
   @override
-  String get jimakuApiKey => appModel.jimakuApiKey;
+  String get jimakuApiKey => appModel.prefsRepo.jimakuApiKey;
 
   @override
   Future<void> setJimakuApiKey(String key) => appModel.setJimakuApiKey(key);
@@ -225,12 +225,12 @@ class AppSubtitleWorkbenchHost implements SubtitleWorkbenchHost {
   /// 该系列没有记忆时兜底设置页的默认字幕语言（`''` = 跟随视频语言 → null）。
   @override
   String? preferredLanguageFor(String seriesKey) =>
-      appModel.jimakuPreferredLanguages[seriesKey] ??
+      appModel.prefsRepo.jimakuPreferredLanguages[seriesKey] ??
       appModel.jimakuDefaultLanguageOrNull;
 
   @override
   Future<void> setPreferredLanguage(String seriesKey, String langCode) =>
-      appModel.setJimakuPreferredLanguage(seriesKey, langCode);
+      appModel.prefsRepo.setJimakuPreferredLanguage(seriesKey, langCode);
 
   @override
   String? get defaultContentLanguage {
@@ -244,7 +244,7 @@ class AppSubtitleWorkbenchHost implements SubtitleWorkbenchHost {
   /// 远端/流媒体集：episodeIndex 0 = 该 stream book 自身。
   @override
   Future<void> persistRemoteSubtitle(String bookUid, String path) =>
-      appModel.setRemoteSubtitleSource(bookUid, 0, path);
+      appModel.prefsRepo.setRemoteSubtitleSource(bookUid, 0, path);
 
   /// 开关在 [AppModel.alignDownloadedSubtitle] 里每次现读。
   @override

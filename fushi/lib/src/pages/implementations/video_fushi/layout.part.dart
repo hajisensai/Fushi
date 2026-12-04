@@ -505,7 +505,7 @@ extension _VideoLayout on _VideoFushiPageState {
                         Positioned.fill(
                           child: ValueListenableBuilder<VideoSubtitleMaskConfig>(
                             valueListenable:
-                                appModel.videoSubtitleMaskListenable,
+                                appModel.prefsRepo.videoSubtitleMaskListenable,
                             builder:
                                 (
                                   BuildContext context,
@@ -647,8 +647,9 @@ extension _VideoLayout on _VideoFushiPageState {
                             VideoDanmakuOverlay(
                               // TODO-1376：送屏蔽过滤后的可见弹幕 + 当前样式（字号/透明度/速度/区域）。
                               items: _danmakuVisibleItems,
-                              enabled: appModel.videoDanmakuEnabled,
-                              maxActive: appModel.videoDanmakuMaxActive,
+                              enabled: appModel.prefsRepo.videoDanmakuEnabled,
+                              maxActive:
+                                  appModel.prefsRepo.videoDanmakuMaxActive,
                               positionMs: () => controller.subtitleClockMs ?? 0,
                               // 播放器时钟 ~200ms 才更新，overlay 内按帧插值需知道是否在播放
                               // 与当前速率，才能平滑外推且暂停时冻结、倍速时同步。
@@ -719,25 +720,33 @@ extension _VideoLayout on _VideoFushiPageState {
                                       // 正交标志——模糊态走 blurEnabled、隐藏态走 subtitleHidden
                                       // （互斥，至多一个为 true）。不遮蔽时两者皆 false（历史外观）。
                                       blurEnabled:
-                                          appModel.videoSubtitleObscureMode ==
+                                          appModel
+                                              .prefsRepo
+                                              .videoSubtitleObscureMode ==
                                           VideoSubtitleObscureMode.blur,
                                       subtitleHidden:
-                                          appModel.videoSubtitleObscureMode ==
+                                          appModel
+                                              .prefsRepo
+                                              .videoSubtitleObscureMode ==
                                           VideoSubtitleObscureMode.hide,
                                       // TODO-1382：副字幕遮蔽三态同样映射成两正交标志（独立于主字幕）。
                                       secondaryBlurEnabled:
                                           appModel
+                                              .prefsRepo
                                               .videoSecondarySubtitleObscureMode ==
                                           VideoSubtitleObscureMode.blur,
                                       secondaryHidden:
                                           appModel
+                                              .prefsRepo
                                               .videoSecondarySubtitleObscureMode ==
                                           VideoSubtitleObscureMode.hide,
                                       // 遮蔽态「悬停 / 点击显形」总闸（默认开）：关掉后模糊 /
                                       // 隐藏不再被悬停或点击临时揭开。主 / 副字幕分开配置。
-                                      obscureRevealOnInteraction:
-                                          appModel.videoSubtitleObscureReveal,
+                                      obscureRevealOnInteraction: appModel
+                                          .prefsRepo
+                                          .videoSubtitleObscureReveal,
                                       secondaryObscureRevealOnInteraction: appModel
+                                          .prefsRepo
                                           .videoSecondarySubtitleObscureReveal,
                                       // BUG-2235：查词浮层还开着就算「用户在看」，遮蔽让位到
                                       // 关栈为止——否则浮层顶栏「重播本句」一起播，刚让位的
@@ -816,8 +825,9 @@ extension _VideoLayout on _VideoFushiPageState {
                                       fontFamily: appModel.subtitleFontFamily,
                                       // TODO-1105：尊重 .ass 自带样式（字体/主色/描边/阴影）。开关默认开；
                                       // 关时 overlay 全走上面的统一样式，外观与历史像素级一致。
-                                      respectAssStyle:
-                                          appModel.videoRespectAssStyle,
+                                      respectAssStyle: appModel
+                                          .prefsRepo
+                                          .videoRespectAssStyle,
                                     ),
                               ),
                             ),
@@ -829,17 +839,18 @@ extension _VideoLayout on _VideoFushiPageState {
                           child: VideoGraphicSubtitleObscureLayer(
                             controller: controller,
                             fit: videoFitModeToBoxFit(_videoFitMode),
-                            obscure:
-                                switch (appModel.videoSubtitleObscureMode) {
-                                  VideoSubtitleObscureMode.none =>
-                                    GraphicSubtitleObscure.none,
-                                  VideoSubtitleObscureMode.blur =>
-                                    GraphicSubtitleObscure.blur,
-                                  VideoSubtitleObscureMode.hide =>
-                                    GraphicSubtitleObscure.hide,
-                                },
+                            obscure: switch (appModel
+                                .prefsRepo
+                                .videoSubtitleObscureMode) {
+                              VideoSubtitleObscureMode.none =>
+                                GraphicSubtitleObscure.none,
+                              VideoSubtitleObscureMode.blur =>
+                                GraphicSubtitleObscure.blur,
+                              VideoSubtitleObscureMode.hide =>
+                                GraphicSubtitleObscure.hide,
+                            },
                             revealOnInteraction:
-                                appModel.videoSubtitleObscureReveal,
+                                appModel.prefsRepo.videoSubtitleObscureReveal,
                             lookupPopupVisible: _hasVisiblePopup,
                             // aJqIVUPxnd：与文本字幕同一条门（仅移动端控制条）。
                             touchControlsVisible: _isDesktopVideoControls
@@ -1474,7 +1485,7 @@ extension _VideoLayout on _VideoFushiPageState {
   /// 打开编辑框。开关是关的也照样显示遮布，方便先摆好再开。
   void _enterSubtitleMaskEdit() {
     _hideVideoSidePanel();
-    _subtitleMaskDraft.value = appModel.videoSubtitleMask.rect;
+    _subtitleMaskDraft.value = appModel.prefsRepo.videoSubtitleMask.rect;
     _rebuild(() => _subtitleMaskEditing = true);
   }
 
@@ -1485,8 +1496,8 @@ extension _VideoLayout on _VideoFushiPageState {
 
   void _commitSubtitleMaskRect(Rect rect) {
     unawaited(
-      appModel.setVideoSubtitleMask(
-        appModel.videoSubtitleMask.copyWith(rect: rect),
+      appModel.prefsRepo.setVideoSubtitleMask(
+        appModel.prefsRepo.videoSubtitleMask.copyWith(rect: rect),
       ),
     );
   }
@@ -1505,7 +1516,7 @@ extension _VideoLayout on _VideoFushiPageState {
         child: Theme(
           data: Theme.of(context).copyWith(colorScheme: cs),
           child: ValueListenableBuilder<VideoSubtitleMaskConfig>(
-            valueListenable: appModel.videoSubtitleMaskListenable,
+            valueListenable: appModel.prefsRepo.videoSubtitleMaskListenable,
             builder:
                 (
                   BuildContext context,
@@ -1549,7 +1560,7 @@ extension _VideoLayout on _VideoFushiPageState {
                       const SizedBox(width: 8),
                       Flexible(
                         child: Text(
-                          appModel.videoSubtitleMask.mode ==
+                          appModel.prefsRepo.videoSubtitleMask.mode ==
                                   VideoSubtitleMaskMode.smart
                               ? t.video_subtitle_mask_smart_edit_hint
                               : t.video_subtitle_mask_edit_hint,

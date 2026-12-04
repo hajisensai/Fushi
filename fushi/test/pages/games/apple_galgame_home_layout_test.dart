@@ -339,7 +339,7 @@ void main() {
     ]);
     await addSession(appModel, 'adult', Duration.zero);
     await addSession(appModel, 'safe', const Duration(hours: 2));
-    await appModel.setGalgameLibraryView(
+    await appModel.prefsRepo.setGalgameLibraryView(
       const GalgameLibraryView(hideNsfw: true).encode(),
     );
 

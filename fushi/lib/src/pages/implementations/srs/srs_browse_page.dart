@@ -218,7 +218,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     super.initState();
     _savedViews = decodeSrsBrowseSavedViews(_readSavedViewsPref());
     _columns = decodeSrsBrowseColumns(
-      ref.read(appProvider).srsBrowseTableColumns,
+      ref.read(appProvider).prefsRepo.srsBrowseTableColumns,
     );
     // 组字结束时常常只有 composing 区间变、文本不变（日文输入法回车确认），TextField 的 onChanged 不报；
     // 草稿的提交值只能跟着控制器的整份 value 走。
@@ -758,6 +758,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     );
     await ref
         .read(appProvider)
+        .prefsRepo
         .setSrsBrowseTableColumns(encodeSrsBrowseColumns(_columns));
   }
 
@@ -843,12 +844,14 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     ];
   }
 
-  String _readSavedViewsPref() => ref.read(appProvider).srsBrowseSavedViews;
+  String _readSavedViewsPref() =>
+      ref.read(appProvider).prefsRepo.srsBrowseSavedViews;
 
   Future<void> _writeSavedViews(List<SrsBrowseSavedView> views) async {
     setState(() => _savedViews = views);
     await ref
         .read(appProvider)
+        .prefsRepo
         .setSrsBrowseSavedViews(encodeSrsBrowseSavedViews(views));
     if (_session != null) unawaited(_refreshMeta(_session!, first: false));
   }

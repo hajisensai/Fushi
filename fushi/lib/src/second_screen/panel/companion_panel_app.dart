@@ -176,9 +176,9 @@ class _CompanionPanelAppState extends ConsumerState<CompanionPanelApp> {
     }
     return _app(
       locale: appModel.appLocale,
-      theme: appModel.theme,
-      darkTheme: appModel.darkTheme,
-      themeMode: appModel.themeMode,
+      theme: appModel.themeNotifier.theme,
+      darkTheme: appModel.themeNotifier.darkTheme,
+      themeMode: appModel.themeNotifier.themeMode,
       supportedLocales: appModel.locales.values,
     );
   }

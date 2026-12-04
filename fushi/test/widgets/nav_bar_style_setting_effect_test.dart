@@ -25,7 +25,7 @@ import '../helpers/test_platform_services.dart';
 /// kCoveredElsewhere 指到这里）。
 ///
 /// 走设置页那一行真正的 onChanged 写偏好，再把 AppModel 读出的值按首页外壳的
-/// 同一接线（`barStyle: appModel.navBarStyle`，下方源码守卫钉住）喂给生产底栏
+/// 同一接线（`barStyle: appModel.prefsRepo.navBarStyle`，下方源码守卫钉住）喂给生产底栏
 /// [adaptiveBottomBar]，断言屏幕上看得见的结果：
 /// - 相机模式条（出厂默认，2026-10-23 用户拍板）：栏上画的是模式条（纯图标，
 ///   没有文字标签），没有「更多」；分页滑动 / 圆柱滚筒两项 2026-10-25 删除，
@@ -93,7 +93,7 @@ void main() {
                             label: label,
                           ),
                       ],
-                      barStyle: appModel.navBarStyle,
+                      barStyle: appModel.prefsRepo.navBarStyle,
                     ),
                   ),
                 );
@@ -124,7 +124,7 @@ void main() {
     }
     expect(done.isCompleted, isTrue, reason: '设置行的写偏好链必须走完');
     written = null;
-    expect(appModel.navBarStyle, value);
+    expect(appModel.prefsRepo.navBarStyle, value);
     await pumpShell(tester);
   }
 
@@ -202,6 +202,6 @@ void main() {
     final String body = compactCode(
       methodBody(home, 'Widget _buildMobileLayout('),
     );
-    expect(body, contains('barStyle:appModel.navBarStyle'));
+    expect(body, contains('barStyle:appModel.prefsRepo.navBarStyle'));
   });
 }

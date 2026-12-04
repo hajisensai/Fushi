@@ -115,6 +115,6 @@ UpdateCheckCacheEntry? cachedEntryForChannel(
 }
 
 /// 把一次成功网络检查的结果写回缓存。由调用方（持有 `preferences` 的 [AppModel]）注入，
-/// [UpdateChecker] 不直接持有 DB。乐观「读缓存」由调用方直接读 `appModel.updateCheckCache`。
+/// [UpdateChecker] 不直接持有 DB。乐观「读缓存」由调用方直接读 `appModel.prefsRepo.updateCheckCache`。
 typedef UpdateCheckCacheWriter =
     Future<void> Function(UpdateCheckCacheEntry entry);

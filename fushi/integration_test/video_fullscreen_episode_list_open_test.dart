@@ -259,9 +259,9 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
 
       final AppModel appModel = await readyAppModel(tester);
-      await appModel.setVideoAutoPlayNext(false);
+      await appModel.prefsRepo.setVideoAutoPlayNext(false);
       // 焦点导航开着时 app 根的兜底节点才可聚焦（Esc 走 Navigator.maybePop 的那条路）。
-      await appModel.setExperimentalFocusNavigationEnabled(true);
+      await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
       final Directory dir = await _fixturesDir();
       final List<String> uids = <String>[];

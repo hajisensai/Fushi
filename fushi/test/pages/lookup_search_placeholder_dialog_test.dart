@@ -14,6 +14,8 @@ import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 /// BUG-1364（BUG-797 / BUG-1040 / BUG-1327 同族遗留）：查词浮层子树里「搜索中」的
 /// 加载占位卡此前没接 `_popupHidingDialogDepth`。
@@ -33,26 +35,15 @@ import '../helpers/memory_prefs.dart';
 /// 后复原；并覆盖嵌套对话框（计数）不被内层 `finally` 提前复位。
 class _PlaceholderTestAppModel extends AppModel {
   _PlaceholderTestAppModel({this.results = const <DictionaryEntry>[]})
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _PlaceholderTestAppModelTheme();
+  }
 
   final List<DictionaryEntry> results;
 
   @override
   int get maximumTerms => 10;
-
-  @override
-  double get popupMaxWidth => 360;
-
-  @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get popupMaxHeight => 360;
-
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
 
   @override
   List<String> get enabledAudioSources => const <String>[];
@@ -76,6 +67,37 @@ class _PlaceholderTestAppModel extends AppModel {
   }) async {
     return DictionarySearchResult(searchTerm: searchTerm, entries: results);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _PlaceholderTestAppModelPrefs
+            ? prefsRepo
+            : _PlaceholderTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_PlaceholderTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _PlaceholderTestAppModelPrefs extends PreferencesRepository {
+  _PlaceholderTestAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+}
+
+/// [_PlaceholderTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _PlaceholderTestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 /// 复刻三个根 Overlay 宿主的浮层 Stack 构成（占位卡 + 弹窗层），不牵扯 media_kit /

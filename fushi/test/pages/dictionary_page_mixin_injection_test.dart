@@ -14,27 +14,22 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 /// [DictionaryPageMixin] 的数据源 / 发音 / 词典资源注入点：手机字幕遥控器靠它们把
 /// 同一个弹框接到电脑的词典上。三条查词路径（首查 / 加载更多 / 原地跳转）都必须只
 /// 走 [DictionaryPageMixin.searchPopupDictionary]，一条漏了就会悄悄查回手机本机。
 class _LocalSearchForbiddenAppModel extends AppModel {
-  _LocalSearchForbiddenAppModel() : super(testPlatformServices());
+  _LocalSearchForbiddenAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _LocalSearchForbiddenAppModelTheme();
+  }
 
   int localSearches = 0;
 
   @override
   int get maximumTerms => 10;
-  @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  double get dictionaryFontSize => 16;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
   @override
   List<String> get enabledAudioSources => const <String>[];
   @override
@@ -56,6 +51,37 @@ class _LocalSearchForbiddenAppModel extends AppModel {
     localSearches++;
     return DictionarySearchResult(searchTerm: searchTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _LocalSearchForbiddenAppModelPrefs
+            ? prefsRepo
+            : _LocalSearchForbiddenAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_LocalSearchForbiddenAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _LocalSearchForbiddenAppModelPrefs extends PreferencesRepository {
+  _LocalSearchForbiddenAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  bool get popupBottomDocked => false;
+}
+
+/// [_LocalSearchForbiddenAppModel] 覆写的 [ThemeNotifier] 成员。
+class _LocalSearchForbiddenAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 class _StubResources implements DictionaryPopupResourceSource {

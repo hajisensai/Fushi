@@ -393,7 +393,8 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   @override
   void initState() {
     super.initState();
-    _newestFirst = _appModelOrNull?.mangaChapterListNewestFirst ?? true;
+    _newestFirst =
+        _appModelOrNull?.prefsRepo.mangaChapterListNewestFirst ?? true;
     unawaited(_load());
   }
 
@@ -631,7 +632,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       await appModel.mangaDownloadService.enqueueChapter(
         entry: entry,
         chapter: chapter,
-        autoOcr: appModel.mangaDownloadAutoOcr,
+        autoOcr: appModel.prefsRepo.mangaDownloadAutoOcr,
       );
       if (mounted) FushiToast.show(msg: t.manga_chapter_download_queued);
     } on Exception catch (error, stack) {
@@ -865,7 +866,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       await appModel.mangaDownloadService.enqueueChapters(
         entry: entry,
         chapters: pending,
-        autoOcr: appModel.mangaDownloadAutoOcr,
+        autoOcr: appModel.prefsRepo.mangaDownloadAutoOcr,
       );
       if (mounted) {
         FushiToast.show(
@@ -1073,7 +1074,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   Future<void> _setAutoOcr(bool value) async {
     final AppModel? appModel = _appModelOrNull;
     if (appModel == null) return;
-    await appModel.setMangaDownloadAutoOcr(value);
+    await appModel.prefsRepo.setMangaDownloadAutoOcr(value);
     if (mounted) setState(() {});
   }
 
@@ -1581,7 +1582,8 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       entry,
       _states,
       target: MangaResumeTargetKey.fromKey(
-        _appModelOrNull?.mangaResumeTarget ?? kMangaResumeTargetDefault,
+        _appModelOrNull?.prefsRepo.mangaResumeTarget ??
+            kMangaResumeTargetDefault,
       ),
     );
   }
@@ -2428,7 +2430,9 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     setState(() => _newestFirst = !_newestFirst);
     final AppModel? appModel = _appModelOrNull;
     if (appModel != null) {
-      unawaited(appModel.setMangaChapterListNewestFirst(_newestFirst));
+      unawaited(
+        appModel.prefsRepo.setMangaChapterListNewestFirst(_newestFirst),
+      );
     }
   }
 
@@ -3092,7 +3096,8 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     final OnlineMangaLibraryEntry? entry = _entry;
     final Object? adapter = _adapter;
     final bool inLibrary = _row != null;
-    final bool autoOcr = _appModelOrNull?.mangaDownloadAutoOcr ?? false;
+    final bool autoOcr =
+        _appModelOrNull?.prefsRepo.mangaDownloadAutoOcr ?? false;
     return <MediaDetailMenuItem>[
       // 源站网页入口：只有在线源（Mihon）有网页可去，本地卷 / 互联对端没有。
       if (entry != null && adapter is OnlineMangaWebUrlCapable)
@@ -3311,9 +3316,9 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
           ),
       registry: ref.read(mangaOcrJobRegistryProvider),
       preference: MangaOcrEnginePreferenceKey.fromKey(
-        appModel.mangaOcrEnginePreference,
+        appModel.prefsRepo.mangaOcrEnginePreference,
       ),
-      lensLanguage: appModel.mangaOcrLensLanguage,
+      lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
       confirmLensUpload: () async {
         if (!mounted) return false;
         return (widget.lensDisclosureOverride ?? ensureGoogleLensDisclosure)(

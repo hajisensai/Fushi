@@ -218,7 +218,8 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
 
   // 弹窗词典页只在宿主初始化完成（偏好已装载）后出现：直接读用户的字号。
   double get _dictionaryHeadwordScale =>
-      appModel.dictionaryFontSize / appModel.defaultDictionaryFontSize;
+      appModel.prefsRepo.dictionaryFontSize /
+      appModel.prefsRepo.defaultDictionaryFontSize;
 
   @override
   void initState() {
@@ -393,7 +394,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   /// 内部早退。与 home_dictionary_page._seedWarmPopup 同范式。
   void _seedWarmPopup() {
     if (!mounted) return;
-    _popup.lowMemory = appModel.lowMemoryMode;
+    _popup.lowMemory = appModel.prefsRepo.lowMemoryMode;
     setState(() => _popup.seedWarmSlot());
   }
 
@@ -757,7 +758,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   /// [FushiAppUiScaleNeutralizer] 下（净缩放 = 1），基准常量 / 设置值必须由宿主自己乘，
   /// 与 base_source_page、global_lookup_controller 同一约定；弹窗缩放系数只放大内容与
   /// 顶栏（[AppModel.popupUiScale]），不进盒子尺寸。
-  double get _popupBoxScale => appModel.appUiScale;
+  double get _popupBoxScale => appModel.themeNotifier.appUiScale;
 
   /// 驱动卡片高度的层：栈里最上面一个可见层（嵌套层与基础层一样满卡渲染、盖住下层，
   /// 用户看到的就是它）。其按内容测得的外壳高度（或「未找到」空态高度）决定卡片收到
@@ -1216,7 +1217,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       isDark: isDark,
       topBarScale: dictionaryPopupTopBarScale(
         appUiScale: appModel.popupUiScale,
-        dictionaryFontSize: appModel.dictionaryFontSize,
+        dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
       ),
       showBorder: false,
       swipeDismissible: !isBase,

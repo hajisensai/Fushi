@@ -460,7 +460,14 @@ void main() {
         .split('Future<void> _openStreamSubtitlePipeline(')[0];
     expect(target, contains('.resolveStream('));
     expect(target, contains('workTitle: remoteVideoWorkTitle(info)'));
-    expect(target, contains('model.setRemoteSubtitleSource(subUid, subEp'));
+    expect(
+      target,
+      matches(
+        RegExp(
+          r'model\s*\.\s*prefsRepo\s*\.\s*setRemoteSubtitleSource\(\s*subUid,\s*subEp',
+        ),
+      ),
+    );
     expect(target, contains('videoStreamSubtitleFrameSource('));
 
     final String done = source

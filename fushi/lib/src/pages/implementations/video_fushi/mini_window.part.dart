@@ -426,7 +426,7 @@ extension _VideoMiniWindow on _VideoFushiPageState {
   /// 「控制条已经回来了、细线还挂着」的重影。
   Widget _buildVideoSlimProgressBar(VideoPlayerController controller) {
     final VideoControlsDensitySpec density = _controlsDensity;
-    final bool enabled = appModel.videoSlimProgressBar;
+    final bool enabled = appModel.prefsRepo.videoSlimProgressBar;
     final ColorScheme cs = _videoChromeColorScheme(context);
     return Positioned(
       left: 0,

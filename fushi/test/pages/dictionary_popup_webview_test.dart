@@ -220,16 +220,18 @@ void main() {
       expect(
         source,
         contains(
-          'final bool enabled = ref.read(appProvider).popupInstantScroll',
+          'final bool enabled = ref.read(appProvider).prefsRepo.popupInstantScroll',
         ),
         reason:
             'Theme/dependency changes must re-push the current preference '
             'into the already-loaded popup WebView.',
       );
-      expect(source, contains('appModel.popupInstantScroll'));
+      expect(source, contains('appModel.prefsRepo.popupInstantScroll'));
       expect(
         source,
-        contains('final bool popupInstantScroll = appModel.popupInstantScroll'),
+        contains(
+          'final bool popupInstantScroll = appModel.prefsRepo.popupInstantScroll',
+        ),
       );
       expect(
         source,

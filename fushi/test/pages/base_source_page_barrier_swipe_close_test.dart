@@ -15,6 +15,8 @@ import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 /// TODO-716: desktop aligns with mobile swipe-to-close. On mobile only the popup
 /// top bar is swipeable (SwipeDismissWrapper); desktop defaults swipe OFF so a
@@ -38,33 +40,19 @@ import '../helpers/memory_prefs.dart';
 /// needed) so nested layers become visible in the unit harness and the barrier
 /// renders (hasVisiblePopup).
 class BarrierSwipeAppModel extends AppModel {
-  BarrierSwipeAppModel() : super(testPlatformServices());
+  BarrierSwipeAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _BarrierSwipeAppModelTheme();
+  }
 
   @override
   int get maximumTerms => 10;
-
-  @override
-  double get popupMaxWidth => 360;
-
-  @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get popupMaxHeight => 360;
-
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
 
   @override
   List<String> get enabledAudioSources => const <String>[];
 
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
-
-  @override
-  bool get lowMemoryMode => false;
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
@@ -79,6 +67,40 @@ class BarrierSwipeAppModel extends AppModel {
   }) async {
     return DictionarySearchResult(searchTerm: searchTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _BarrierSwipeAppModelPrefs
+            ? prefsRepo
+            : _BarrierSwipeAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [BarrierSwipeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _BarrierSwipeAppModelPrefs extends PreferencesRepository {
+  _BarrierSwipeAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+}
+
+/// [BarrierSwipeAppModel] 覆写的 [ThemeNotifier] 成员。
+class _BarrierSwipeAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 class BarrierSwipeHostPage extends BaseSourcePage {

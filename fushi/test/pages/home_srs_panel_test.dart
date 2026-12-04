@@ -736,7 +736,7 @@ void main() {
                 }
               }
               await useSrs(target: SrsMiningTarget.srs);
-              await appModel.setReadingGoalDailyChars(30000);
+              await appModel.prefsRepo.setReadingGoalDailyChars(30000);
               await db.setReadingStatistic(
                 ReadingStatisticsCompanion.insert(
                   title: '陰の実力者になりたくて！',

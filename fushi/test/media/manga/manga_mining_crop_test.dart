@@ -321,7 +321,9 @@ void main() {
       expect(read, lessThan(firstAwait));
       expect(plan, lessThan(firstAwait));
       expect(
-        body.contains('cropToPanelByDefault:appModel.mangaMiningCropToPanel'),
+        body.contains(
+          'cropToPanelByDefault:appModel.prefsRepo.mangaMiningCropToPanel',
+        ),
         isTrue,
       );
     });

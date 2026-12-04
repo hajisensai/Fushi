@@ -1995,8 +1995,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
             _initialLoadDone &&
                 !_editingWidgets &&
                 homeOnboardingCardVisible(
-                  dismissed: appModel.onboardingHomeCardDismissed,
-                  onboardingFinished: appModel.onboardingFinished,
+                  dismissed: appModel.prefsRepo.onboardingHomeCardDismissed,
+                  onboardingFinished: appModel.prefsRepo.onboardingFinished,
                   libraryEmpty:
                       books.isEmpty &&
                       _videos.isEmpty &&
@@ -3102,7 +3102,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           fromSeq: status.fromSeq,
           toVersion: status.toVersion,
           toSeq: status.toSeq,
-          customProxy: appModel.updateCustomProxy,
+          customProxy: appModel.prefsRepo.updateCustomProxy,
         ),
       ),
     );
@@ -3391,7 +3391,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           icon: FushiIcons.close,
           tooltip: t.home_onboarding_card_dismiss,
           onTap: () async {
-            await appModel.setOnboardingHomeCardDismissed(value: true);
+            await appModel.prefsRepo.setOnboardingHomeCardDismissed(
+              value: true,
+            );
             if (mounted) setState(() {});
           },
         ),
@@ -4810,8 +4812,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     return studyGoalTodayPageIndex<StudyGoalProgress>(
       goals,
       goalOf: (StudyGoalProgress g) => g.goal,
-      mainGoalId: appModel.homeTodayMainGoal,
-      pageGoalId: appModel.homeTodayPageGoal,
+      mainGoalId: appModel.prefsRepo.homeTodayMainGoal,
+      pageGoalId: appModel.prefsRepo.homeTodayPageGoal,
     );
   }
 
@@ -4822,8 +4824,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     return studyGoalTodayPages<StudyGoalProgress>(
       _studyGoalProgress(input),
       goalOf: (StudyGoalProgress g) => g.goal,
-      mainGoalId: appModel.homeTodayMainGoal,
-      scope: appModel.homeTodaySwipeGoals,
+      mainGoalId: appModel.prefsRepo.homeTodayMainGoal,
+      scope: appModel.prefsRepo.homeTodaySwipeGoals,
     );
   }
 

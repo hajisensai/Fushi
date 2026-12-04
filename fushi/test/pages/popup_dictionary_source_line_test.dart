@@ -22,6 +22,8 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 /// BUG-2899 / BUG-2900：截屏识字 / 悬浮字幕点字把「被点字所在的整行 + 被点字下标」
 /// 交给 app 外查词窗。查词窗必须：
@@ -30,7 +32,10 @@ import '../helpers/memory_prefs.dart';
 ///   - 制卡时用整行补 `{sentence}`（此前句子恒空）。
 /// 真页面 + 假词典 + 假 Anki 仓库跑，查词与制卡两段真实代码都在测试路径上。
 class _SourceLineAppModel extends AppModel {
-  _SourceLineAppModel() : super(testPlatformServices());
+  _SourceLineAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _SourceLineAppModelTheme();
+  }
 
   final List<String> searched = <String>[];
 
@@ -55,33 +60,12 @@ class _SourceLineAppModel extends AppModel {
   Future<bool> refreshForWarmDictionaryPopup() async => false;
 
   @override
-  ThemeData get theme => ThemeData.light();
-
-  @override
-  ThemeData get darkTheme => ThemeData.dark();
-
-  @override
-  ThemeMode get themeMode => ThemeMode.light;
-
-  @override
-  bool get lowMemoryMode => false;
-
-  @override
   int get maximumTerms => 10;
-
-  @override
-  double get popupMaxWidth => 400;
 
   // 外部查词卡宽高读「app 外覆盖窗有效最大宽高」（K9YPrjtZE1），本桩没有 prefsRepo。
   @override
   LookupSize get overlayLookupEffectiveSize =>
-      LookupSize(popupMaxWidth, kLookupPopupDefaultHeight);
-
-  @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get appUiScale => 1.0;
+      LookupSize(prefsRepo.popupMaxWidth, kLookupPopupDefaultHeight);
 
   @override
   List<String> get enabledAudioSources => const <String>[];
@@ -131,6 +115,43 @@ class _SourceLineAppModel extends AppModel {
     }
     return DictionarySearchResult(searchTerm: searchTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _SourceLineAppModelPrefs
+            ? prefsRepo
+            : _SourceLineAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_SourceLineAppModel] 覆写的 [ThemeNotifier] 成员。
+class _SourceLineAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  ThemeData get theme => ThemeData.light();
+
+  @override
+  ThemeData get darkTheme => ThemeData.dark();
+
+  @override
+  ThemeMode get themeMode => ThemeMode.light;
+
+  @override
+  double get appUiScale => 1.0;
+}
+
+/// [_SourceLineAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _SourceLineAppModelPrefs extends PreferencesRepository {
+  _SourceLineAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  bool get lowMemoryMode => false;
+
+  @override
+  double get popupMaxWidth => 400;
+
+  @override
+  double get dictionaryFontSize => 16;
 }
 
 /// 带内存主库的桩：收藏真写 FavoriteWords 表（反馈 z26A3IZcKZ）。

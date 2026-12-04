@@ -349,14 +349,14 @@ void main() {
             fields: <String, String>{'Sentence': entry.text},
             sentenceOverride: entry.text,
             compression: MiningMediaCompression.resolve(
-              imageTier: appModel.miningImageQuality,
-              audioTier: appModel.miningAudioQuality,
-              format: appModel.galMiningAnimatedFormat,
+              imageTier: appModel.prefsRepo.miningImageQuality,
+              audioTier: appModel.prefsRepo.miningAudioQuality,
+              format: appModel.prefsRepo.galMiningAnimatedFormat,
             ),
             repo: repo,
-            imageMode: appModel.galMiningImageMode,
-            animatedFormat: appModel.galMiningAnimatedFormat,
-            stillFormat: appModel.galMiningStillFormat,
+            imageMode: appModel.prefsRepo.galMiningImageMode,
+            animatedFormat: appModel.prefsRepo.galMiningAnimatedFormat,
+            stillFormat: appModel.prefsRepo.galMiningStillFormat,
           );
       return (entry, result);
     }
@@ -822,8 +822,8 @@ void main() {
                 out('#$seq dlt unsupported payload ${tPayload.runtimeType}');
                 break;
               }
-              if (!tModel.torrentUploadIntroShown) {
-                await tModel.setTorrentUploadIntroShown();
+              if (!tModel.prefsRepo.torrentUploadIntroShown) {
+                await tModel.prefsRepo.setTorrentUploadIntroShown();
               }
               final GenericPushOutcome tOutcome = await pushGenericMagnet(
                 context: tester.element(find.byType(Navigator).first),
@@ -836,7 +836,7 @@ void main() {
             case 'tstat':
               final AppModel sModel = readAppModel();
               final TorrentBackend sBackend = sModel.createTorrentBackend(
-                effectiveTorrentConfig(sModel.qbConnectionConfig),
+                effectiveTorrentConfig(sModel.prefsRepo.qbConnectionConfig),
               );
               try {
                 final List<TorrentSnapshot> list = await sBackend

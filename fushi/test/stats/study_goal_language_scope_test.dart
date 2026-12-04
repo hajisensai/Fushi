@@ -41,7 +41,7 @@ void main() {
       ..wireDatabaseForTesting(db)
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: storeDir);
     // 从空记录表开始（不走旧偏好迁移）。
-    await appModel.setStudyGoals(const <StudyGoal>[]);
+    await appModel.prefsRepo.setStudyGoals(const <StudyGoal>[]);
   });
 
   tearDown(() async {
@@ -155,7 +155,7 @@ void main() {
       target: 5000,
       language: 'ja',
     );
-    await appModel.setStudyGoals(<StudyGoal>[a, b]);
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[a, b]);
     await open(tester, goal: b);
     expect(targetText(tester), '5000');
     await tapKey(tester, 'study-goal-period-weekly');
@@ -184,7 +184,7 @@ void main() {
       period: StudyGoalPeriod.daily,
       target: 100,
     );
-    await appModel.setStudyGoals(<StudyGoal>[a, b]);
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[a, b]);
     await open(tester, goal: a);
     await tapKey(tester, 'study-goal-delete');
     expect(lastResult, StudyGoalSheetResult.deleted);
@@ -222,7 +222,7 @@ void main() {
   testWidgets('a fixed unit overrides the language default', (
     WidgetTester tester,
   ) async {
-    await appModel.setReadingGoalTextUnit(StudyGoalUnitChoice.chars);
+    await appModel.prefsRepo.setReadingGoalTextUnit(StudyGoalUnitChoice.chars);
     await open(tester, language: 'en');
     expect(presetValues(tester), <int>[3000, 5000, 10000, 20000]);
   });

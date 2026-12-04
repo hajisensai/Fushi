@@ -25,8 +25,6 @@ import 'package:fushi/src/models/app_pref_mirrors.dart';
 import 'package:fushi/src/models/asset_licenses.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
-import 'package:fushi/src/utils/adaptive/nav_bar_style.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi/src/utils/derived_value_listenable.dart';
 import 'package:fushi/src/updates/host_self_update_service.dart';
 import 'package:fushi/src/updates/local_update_notifier.dart';
@@ -144,11 +142,6 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/sources/reader_pdf_source.dart';
 import 'package:fushi/src/media/types/dictionary_media_type.dart';
 import 'package:fushi/src/media/types/reader_media_type.dart';
-import 'package:fushi/src/media/video/video_immersive_mode.dart';
-import 'package:fushi/src/media/video/video_playlist_order.dart';
-import 'package:fushi/src/media/video/video_hdr_output.dart'
-    show VideoHdrOutputMode;
-import 'package:fushi/src/media/video/video_screenshot_destination.dart';
 import 'package:fushi/src/pages/implementations/dictionary_dialog_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_import_action.dart';
 import 'package:fushi/src/pages/implementations/example_sentences_dialog_page.dart';
@@ -156,7 +149,6 @@ import 'package:fushi/src/pages/implementations/open_stash_dialog_page.dart';
 import 'package:fushi/src/pages/implementations/profile_management_page.dart';
 import 'package:fushi/src/pages/implementations/text_segmentation_dialog_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -168,12 +160,10 @@ import 'package:fushi/src/utils/components/section_tab_order.dart'
         sectionTabOrderAppFallback;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
-import 'package:fushi/src/utils/misc/update_check_cache.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi/src/utils/misc/word_audio_resolver.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
@@ -251,8 +241,6 @@ import 'package:fushi/src/models/app_ui_font_chain.dart';
 import 'package:fushi/src/sync/browser_extension_font_catalog.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
-import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
-import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi/src/pdf/pdf_importer.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
@@ -299,7 +287,6 @@ import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
 import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
-import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_online_manga_host_reader.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart'
@@ -391,8 +378,6 @@ import 'package:fushi/src/media/discovery/sources/nyaa_discovery_source.dart';
 import 'package:fushi/src/media/discovery/sources/opds_discovery_source.dart';
 import 'package:fushi/src/media/discovery/sources/shinnku_discovery_source.dart';
 import 'package:fushi/src/media/video/browser_video_study_bridge.dart';
-import 'package:fushi/src/media/video/dandanplay_client.dart';
-import 'package:fushi/src/media/video/video_lua_capability.dart';
 import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart';
 import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart'
@@ -421,12 +406,7 @@ import 'package:fushi_engine/media/video/organize/video_filename_organize_servic
     show
         VideoFilenameOrganizeService,
         videoFilenameOrganizeShouldConsultBackend;
-import 'package:fushi/src/media/video/video_danmaku_model.dart';
-import 'package:fushi/src/media/video/video_control_customization.dart';
-import 'package:fushi/src/media/video/video_custom_action_bindings.dart';
 import 'package:fushi/src/media/video/video_immersive_control_layout.dart';
-import 'package:fushi/src/media/video/video_subtitle_mask_config.dart';
-import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/tracking_provider.dart'
     show TrackingProvider;
@@ -503,11 +483,7 @@ import 'package:fushi/src/sync/video_remote_host.dart';
 import 'package:fushi/src/sync/video_remote_library_port.dart';
 import 'package:fushi/src/models/theme_notifier.dart' as theme_notifier;
 import 'package:fushi/src/models/theme_notifier.dart'
-    show
-        ThemeNotifier,
-        CustomThemeEntry,
-        ThemePreset,
-        ThemeAccentOverrideSource;
+    show ThemeNotifier, CustomThemeEntry, ThemePreset;
 // TODO-930: re-export the multi-theme value type so `fushi/models.dart`
 // consumers (theme swatch row, CustomThemePage) can name it.
 export 'package:fushi/src/models/theme_notifier.dart'
@@ -651,14 +627,9 @@ import 'package:fushi/src/mining/galgame_add_flow.dart'
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
-import 'package:fushi/src/mining/advanced_mining/advanced_mining_layout.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
 import 'package:fushi/src/mining/mining_image_mode_target.dart';
-import 'package:fushi/src/mining/video_online_mining_mode.dart';
-import 'package:fushi_engine/mining/sentence_audio_source.dart'
-    show SentenceAudioSourcePick;
-import 'package:fushi/src/media/video/video_pause_ocr_scope.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi/src/mining/immersion_capture_channel.dart';
 import 'package:fushi/src/mining/youtube_clip_miner.dart';
@@ -692,16 +663,9 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/platform/android/android_notification_channels.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
-import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi/src/stats/study_goal_host.dart';
-import 'package:fushi/src/stats/study_goal_period.dart';
 import 'package:fushi/src/stats/study_goal_record.dart'
-    show
-        StudyGoal,
-        StudyGoalReviewsHidden,
-        StudyGoalSwipeScope,
-        StudyGoalTodayLayout,
-        studyGoalReviewsHiddenFor;
+    show StudyGoal, StudyGoalReviewsHidden, studyGoalReviewsHiddenFor;
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnitChoice;
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
@@ -1132,7 +1096,9 @@ class AppModel
     required PreferencesRepository prefsRepo,
     required Directory databaseDirectory,
   }) {
-    _adoptLoadedPrefs(prefsRepo);
+    // 经可覆写的 [wirePreferencesForTesting]：覆写了个别偏好 getter 的测试替身在那里把仓库
+    // 包成自己的覆写版。
+    wirePreferencesForTesting(prefsRepo);
     _databaseDirectory = databaseDirectory;
     // 初始化 late [_thumbnailsDirectory]：书架 / 视频卡渲染经 MediaSource
     // getOverrideThumbnailFilename 读它，未初始化会抛 LateInitializationError。测试里
@@ -1180,6 +1146,13 @@ class AppModel
   @visibleForTesting
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
       _adoptLoadedPrefs(prefsRepo);
+
+  /// Test seam：注入已载入偏好的主题（[themeNotifier]；生产由初始化路径建）。测试替身
+  /// 覆写它，把要改的个别主题成员包进同库的 [ThemeNotifier] 子类。
+  @visibleForTesting
+  void wireThemeForTesting(ThemeNotifier theme) {
+    themeNotifier = theme;
+  }
 
   /// Test seam：书库根目录（[appDirectory]；生产由 [initialise] 定）。
   @visibleForTesting
@@ -1292,7 +1265,7 @@ class AppModel
       // manga_ocr_provider（唯一引用 MangaOcrServiceImpl 的文件）；不支持内置 OCR 的
       // 平台（移动端）也接线——capability 会如实报 supported=false，client 据此隐藏。
       mangaOcrServiceFactory: HostProvided<MangaOcrService Function()>(
-        () => createSelectedMangaOcrService(() => mangaOcrLocalModel),
+        () => createSelectedMangaOcrService(() => prefsRepo.mangaOcrLocalModel),
       ),
       // 对端（手机）可在引擎下拉里点名本机的某个模型跑，不必跟着本机当前选择走。
       mangaOcrModelServicesFactory:
@@ -1429,7 +1402,7 @@ class AppModel
       // 已配对设备一轮复习同步跑完问本机加入了没有（BUG-4320）：与本机目录那一轮的闸门同一个判据
       // （srs_app_runtime.dart `firstSyncConfirmed`）。
       srsSync2Joined: HostProvided<bool Function()>(
-        () => srsSync2MergeConfirmed,
+        () => prefsRepo.srsSync2MergeConfirmed,
       ),
       leaderboardLinkHost:
           HostProvided<InterconnectLeaderboardLinkHost Function()>(
@@ -1619,7 +1592,8 @@ class AppModel
             },
             // 每个视频挑 sidecar 的目标语言由 host 按视频逐个解析（合集系列字幕语言 >
             // 字幕工作台默认语言 > 视频语言 > 刮削原语言 > 默认内容语言），不再全库固定日语。
-            videoSubtitleExplicitLanguage: () => jimakuDefaultLanguage,
+            videoSubtitleExplicitLanguage: () =>
+                prefsRepo.jimakuDefaultLanguage,
             videoDefaultContentLanguage: () => defaultContentLanguage,
             // client→host 视频上传（syncVideoFiles 开关驱动）：落 <documents>/remote_videos
             // （与 client 下载远端视频落点一致，AppPaths.remoteVideosDirectory 同目录）。
@@ -2419,7 +2393,7 @@ class AppModel
     return reader().minerFor(
       profileUid: profileUid,
       destination: destination,
-      fallbackRolloverHour: () => statDayResetHour,
+      fallbackRolloverHour: () => prefsRepo.statDayResetHour,
     );
   }
 
@@ -3109,12 +3083,12 @@ class AppModel
   late final AudiobookSession audiobookSession =
       AudiobookSession(
           audioHandler: () => audioCtrl.audioHandler,
-          showFloatingLyric: () => showFloatingLyric,
-          showMediaNotification: () => showMediaNotification,
+          showFloatingLyric: () => prefsRepo.showFloatingLyric,
+          showMediaNotification: () => prefsRepo.showMediaNotification,
           floatingLyricStyle: _appLevelFloatingLyricStyle,
-          floatingLyricVisibleLines: () => floatingLyricVisibleLines,
-          audioJumpThresholdSec: () => audiobookJumpThresholdSec,
-          floatingLyricClickLookup: () => floatingLyricClickLookup,
+          floatingLyricVisibleLines: () => prefsRepo.floatingLyricVisibleLines,
+          audioJumpThresholdSec: () => prefsRepo.audiobookJumpThresholdSec,
+          floatingLyricClickLookup: () => prefsRepo.floatingLyricClickLookup,
           onFloatingLyricLookup: (String text, int index, Rect? wordRect) {
             // app 级（无 reader attach）桌面悬浮窗点词：Windows 优先弹 867 app 外全局
             // 查词覆盖窗（TODO-872，主窗最小化/被遮挡也看得见）；覆盖窗不可用才回落
@@ -3170,7 +3144,8 @@ class AppModel
         )
         ..skipActionSeconds = (() =>
             ReaderFushiSource.instance.skipActionSeconds)
-        ..onFloatingLyricClosePersist = (() => setShowFloatingLyric(false))
+        ..onFloatingLyricClosePersist = (() =>
+            prefsRepo.setShowFloatingLyric(false))
         ..floatingLyricWindowRect = _floatingLyricWindowRect
         ..onFloatingLyricBoundsPersist = _persistFloatingLyricWindowRect
         ..onToggleFloatingLyricFromNotification =
@@ -3245,7 +3220,7 @@ class AppModel
       hasSystemMediaSession: platformServices.hasSystemMediaSession,
       audiobook: audiobookSession,
       database: () => isDatabaseReady ? database : null,
-      showMediaNotification: () => showMediaNotification,
+      showMediaNotification: () => prefsRepo.showMediaNotification,
       // NSFW 专辑的封面不进系统媒体控件 / 锁屏。
       // 从 AppModel 自身派生：它转发当前偏好仓库的每次变化（换档案换仓库也跟得上），
       // 开关值真的变了才通知会话重发媒体卡（HBK-AUDIT-217）。
@@ -3302,7 +3277,7 @@ class AppModel
       service: musicLyrics,
       desktop: FloatingLyricMusicSurface(
         style: _appLevelFloatingLyricStyle,
-        clickLookup: () => floatingLyricClickLookup,
+        clickLookup: () => prefsRepo.floatingLyricClickLookup,
         windowRect: _floatingLyricWindowRect,
         onBoundsChanged: (FloatingLyricWindowRect rect) =>
             unawaited(_persistFloatingLyricWindowRect(rect)),
@@ -3348,7 +3323,7 @@ class AppModel
           audioCtrl.sessionOwner.value == MediaSessionOwner.music,
       // 音乐让出窗口时，有声书若还挂着悬浮字幕就把它的窗口还回去。
       onDesktopReleased: () {
-        if (audiobookSession.isActive && showFloatingLyric) {
+        if (audiobookSession.isActive && prefsRepo.showFloatingLyric) {
           unawaited(
             audiobookSession.showFloatingLyricOverlay().then(
               (_) => audiobookSession.resyncFloatingLyricText(),
@@ -3442,13 +3417,11 @@ class AppModel
     return _musicStudy!;
   }
 
-  bool get musicDesktopLyrics => prefsRepo.musicDesktopLyrics;
   Future<void> setMusicDesktopLyrics(bool value) async {
     await prefsRepo.setMusicDesktopLyrics(value);
     musicLyricsLive.onSettingsChanged();
   }
 
-  bool get musicLyricsMediaSession => prefsRepo.musicLyricsMediaSession;
   Future<void> setMusicLyricsMediaSession(bool value) async {
     await prefsRepo.setMusicLyricsMediaSession(value);
     musicLyricsLive.onSettingsChanged();
@@ -3460,26 +3433,21 @@ class AppModel
   Future<void> setMusicKaraokeAssRender(MusicAssRenderPreference value) =>
       prefsRepo.setMusicKaraokeAssRender(value.prefValue);
 
-  bool get musicListeningCountsAsStudy => prefsRepo.musicListeningCountsAsStudy;
   Future<void> setMusicListeningCountsAsStudy(bool value) async {
     await prefsRepo.setMusicListeningCountsAsStudy(value);
     musicStudy.onSettingChanged();
   }
 
-  bool get musicGapless => prefsRepo.musicGapless;
   Future<void> setMusicGapless(bool value) async {
     await prefsRepo.setMusicGapless(value);
     await musicSession.engine.reapplySettings();
   }
 
-  /// 逐曲断点续播模式（music_resume.dart）：只影响之后的打开，不打断当前曲。
-  MusicResumeMode get musicResumeMode => prefsRepo.musicResumeMode;
   Future<void> setMusicResumeMode(MusicResumeMode value) async {
     await prefsRepo.setMusicResumeMode(value);
     notifyListeners();
   }
 
-  bool get musicReplayGain => prefsRepo.musicReplayGain;
   Future<void> setMusicReplayGain(bool value) async {
     await prefsRepo.setMusicReplayGain(value);
     await musicSession.engine.reapplySettings();
@@ -3640,10 +3608,6 @@ class AppModel
     return manager;
   }
 
-  bool get musicLyricsOnline => prefsRepo.musicLyricsOnline;
-  Future<void> setMusicLyricsOnline(bool value) =>
-      prefsRepo.setMusicLyricsOnline(value);
-
   /// 音乐刮削（设计 §8）：MusicBrainz 主源 + AcoustID（有应用 key 才用）+ CAA + VGMdb（开关）。
   late final MusicScrapeService musicScrape = MusicScrapeService(
     database: () => isDatabaseReady ? database : null,
@@ -3651,34 +3615,6 @@ class AppModel
         resolveMusicAcoustidApiKey(prefsRepo.musicAcoustidApiKey),
     vgmdbEnabled: () => prefsRepo.musicVgmdbEnabled,
   );
-
-  String get musicAcoustidApiKey => prefsRepo.musicAcoustidApiKey;
-  Future<void> setMusicAcoustidApiKey(String value) =>
-      prefsRepo.setMusicAcoustidApiKey(value);
-
-  bool get musicVgmdbEnabled => prefsRepo.musicVgmdbEnabled;
-  Future<void> setMusicVgmdbEnabled(bool value) =>
-      prefsRepo.setMusicVgmdbEnabled(value);
-
-  bool get musicLyricsLookupPause => prefsRepo.musicLyricsLookupPause;
-  Future<void> setMusicLyricsLookupPause(bool value) =>
-      prefsRepo.setMusicLyricsLookupPause(value);
-
-  bool get musicLyricsBlurInactive => prefsRepo.musicLyricsBlurInactive;
-  Future<void> setMusicLyricsBlurInactive(bool value) =>
-      prefsRepo.setMusicLyricsBlurInactive(value);
-
-  bool get musicLyricsShowTranslation => prefsRepo.musicLyricsShowTranslation;
-  Future<void> setMusicLyricsShowTranslation(bool value) =>
-      prefsRepo.setMusicLyricsShowTranslation(value);
-
-  bool get musicLyricsShowRomanization => prefsRepo.musicLyricsShowRomanization;
-  Future<void> setMusicLyricsShowRomanization(bool value) =>
-      prefsRepo.setMusicLyricsShowRomanization(value);
-
-  bool get musicLyricsShowRuby => prefsRepo.musicLyricsShowRuby;
-  Future<void> setMusicLyricsShowRuby(bool value) =>
-      prefsRepo.setMusicLyricsShowRuby(value);
 
   /// 本地 MV 后台自动匹配（音乐来源扫完后跑；「有 MV 时背景放 MV」关着不跑）。
   late final MusicVideoAutoMatcher musicVideoAutoMatch = MusicVideoAutoMatcher(
@@ -3692,7 +3628,6 @@ class AppModel
     enabled: () => prefsRepo.musicLoudnessScan,
   );
 
-  bool get musicLoudnessScan => prefsRepo.musicLoudnessScan;
   Future<void> setMusicLoudnessScan(bool value) async {
     await prefsRepo.setMusicLoudnessScan(value);
     if (value) unawaited(musicLoudness.schedule());
@@ -3796,49 +3731,41 @@ class AppModel
     );
   }
 
-  double get musicReplayGainPreampDb => prefsRepo.musicReplayGainPreampDb;
   Future<void> setMusicReplayGainPreampDb(double value) async {
     await prefsRepo.setMusicReplayGainPreampDb(value);
     await musicSession.engine.reapplySettings();
   }
 
-  bool get musicExclusiveOutput => prefsRepo.musicExclusiveOutput;
   Future<void> setMusicExclusiveOutput(bool value) async {
     await prefsRepo.setMusicExclusiveOutput(value);
     await musicSession.engine.reapplySettings();
   }
 
-  String get musicAudioDevice => prefsRepo.musicAudioDevice;
   Future<void> setMusicAudioDevice(String value) async {
     await prefsRepo.setMusicAudioDevice(value);
     await musicSession.engine.reapplySettings();
   }
 
-  double get musicVolume => prefsRepo.musicVolume;
   Future<void> setMusicVolume(double value) async {
     await prefsRepo.setMusicVolume(value);
     await musicSession.engine.reapplySettings();
   }
 
-  double get musicSpeed => prefsRepo.musicSpeed;
   Future<void> setMusicSpeed(double value) async {
     await prefsRepo.setMusicSpeed(value);
     await musicSession.engine.reapplySettings();
   }
 
-  int get musicDsdPcmRate => prefsRepo.musicDsdPcmRate;
   Future<void> setMusicDsdPcmRate(int value) async {
     await prefsRepo.setMusicDsdPcmRate(value);
     await musicSession.engine.reapplySettings();
   }
 
-  int get musicCrossfadeMs => prefsRepo.musicCrossfadeMs;
   Future<void> setMusicCrossfadeMs(int value) async {
     await prefsRepo.setMusicCrossfadeMs(value);
     await musicSession.engine.reapplySettings();
   }
 
-  bool get musicCrossfadeContinuous => prefsRepo.musicCrossfadeContinuous;
   Future<void> setMusicCrossfadeContinuous(bool value) async {
     await prefsRepo.setMusicCrossfadeContinuous(value);
     await musicSession.engine.reapplySettings();
@@ -3938,7 +3865,7 @@ class AppModel
     // TODO-1113 P3: lets the pointer route keep the ring lit on a mouse DOWN that
     // carries focus to a target while focus navigation is enabled (hover/move
     // still hide it). Live-read so toggling the preference takes effect at once.
-    focusNavigationEnabled: () => experimentalFocusNavigationEnabled,
+    focusNavigationEnabled: () => prefsRepo.experimentalFocusNavigationEnabled,
   );
 
   /// Resets the focus highlight to touch mode on every route push/pop so a ring
@@ -3950,8 +3877,6 @@ class AppModel
       HighlightResetNavigatorObserver(
         gamepadService.resetHighlightForScreenSwitch,
       );
-
-  Color? get systemPrimaryColor => themeNotifier.systemPrimaryColor;
 
   Future<void> refreshSystemPalette() {
     if (!_themeListenerAdded) {
@@ -4399,29 +4324,6 @@ class AppModel
     }
   }
 
-  /// 中文查词是否简体 ↔ 繁體双向互查（见 [PreferencesRepository.lookupChineseScriptVariants]）。
-  bool get lookupChineseScriptVariants => prefsRepo.lookupChineseScriptVariants;
-  Future<void> setLookupChineseScriptVariants(bool value) =>
-      prefsRepo.setLookupChineseScriptVariants(value);
-
-  /// 查词结果顶部下拉是否清空查询（见 [PreferencesRepository.lookupPagePullToClear]）。
-  bool get lookupPagePullToClear => prefsRepo.lookupPagePullToClear;
-  Future<void> setLookupPagePullToClear(bool value) =>
-      prefsRepo.setLookupPagePullToClear(value);
-
-  /// 进入查词页 / 清空查询时是否自动弹软键盘（见
-  /// [PreferencesRepository.lookupPageAutoShowKeyboard]）。
-  bool get lookupPageAutoShowKeyboard => prefsRepo.lookupPageAutoShowKeyboard;
-  Future<void> setLookupPageAutoShowKeyboard(bool value) =>
-      prefsRepo.setLookupPageAutoShowKeyboard(value);
-
-  /// 查词页按「返回上一级」（默认 Esc）是否最小化主窗（桌面；见
-  /// [PreferencesRepository.lookupPageEscapeMinimizesWindow]）。
-  bool get lookupPageEscapeMinimizesWindow =>
-      prefsRepo.lookupPageEscapeMinimizesWindow;
-  Future<void> setLookupPageEscapeMinimizesWindow(bool value) =>
-      prefsRepo.setLookupPageEscapeMinimizesWindow(value);
-
   /// TODO-935 E0：应用数据根的唯一入口快照（启动期 [AppPaths.resolve] 解析一次）。
   /// [temporaryDirectory] / [appDirectory] / [databaseDirectory] 都从它派生，
   /// 后续 E1/E2/E3 换根只动 [AppPaths]，不必再碰这三个 getter 各自的调用点。
@@ -4544,36 +4446,27 @@ class AppModel
   /// Maximum number of quick actions.
   final int maximumQuickActions = 6;
 
-  int get maximumSearchHistoryItems =>
-      mediaHistoryRepo.maximumSearchHistoryItems;
-
-  int get maximumMediaHistoryItems => mediaHistoryRepo.maximumMediaHistoryItems;
-
   /// Maximum number of dictionary history items.
-  int get maximumDictionaryHistoryItems => lowMemoryMode ? 5 : 10;
+  int get maximumDictionaryHistoryItems => prefsRepo.lowMemoryMode ? 5 : 10;
 
   /// Maximum number of headwords in a returned dictionary result for
   /// performance purposes.
   final int defaultMaximumDictionaryTermsInResult = 10;
 
-  String get stashKey => mediaHistoryRepo.stashKey;
-
   // ── dictionary delegates (DictionaryRepository) ────────────────────
-
-  List<Dictionary> get dictionaries => dictRepo.dictionaries;
 
   /// 已装词典声明的词头语言（[Dictionary.effectiveSourceLanguage]，未声明为
   /// null）。系统语音兜底定语言用（`resolveSystemTtsLanguageTag` 第 3 级，
   /// BUG-3669）；词典仓库没装载就抛（不当成「没装词典」）。
   List<String?> get installedDictionarySourceLanguages => <String?>[
-    for (final Dictionary d in dictionaries) d.effectiveSourceLanguage,
+    for (final Dictionary d in dictRepo.dictionaries) d.effectiveSourceLanguage,
   ];
 
   /// 名为 [dictionaryName] 的已装词典声明的词头语言；名字为空、没装这本或它没
   /// 声明时为 null。
   String? dictionarySourceLanguageOf(String? dictionaryName) {
     if (dictionaryName == null || dictionaryName.isEmpty) return null;
-    for (final Dictionary d in dictionaries) {
+    for (final Dictionary d in dictRepo.dictionaries) {
       if (d.name == dictionaryName) return d.effectiveSourceLanguage;
     }
     return null;
@@ -4586,15 +4479,7 @@ class AppModel
   /// （测试替身靠它喂词典列表），绕过去就会在 `dictRepo` 这个 late 字段上炸
   /// LateInitializationError——实测过。
   Map<String, String> get dictionaryDisplayNameOverrides =>
-      dictionaryDisplayNameOverridesOf(dictionaries);
-  List<Dictionary> get termDictionaries => dictRepo.termDictionaries;
-  List<Dictionary> get freqDictionaries => dictRepo.freqDictionaries;
-  List<Dictionary> get pitchDictionaries => dictRepo.pitchDictionaries;
-  List<Dictionary> get kanjiDictionaries => dictRepo.kanjiDictionaries;
-
-  /// 词典管理「汉字」分区：纯 kanji 词典 + 混合词典的汉字部分，按分区顺序。
-  List<Dictionary> get kanjiSectionDictionaries =>
-      dictRepo.kanjiSectionDictionaries;
+      dictionaryDisplayNameOverridesOf(dictRepo.dictionaries);
 
   /// 被用户在词典管理里关掉的词典名集合，查词结果生成与弹窗注入共用这一个真相源。
   ///
@@ -4608,7 +4493,7 @@ class AppModel
   Set<String> get hiddenDictionaryNames {
     final ProfileSettingsView? workView = WorkProfileScope.instance.lookupView;
     if (workView != null) return workView.lookupFilters.hiddenDictionaryNames;
-    return dictionaries
+    return dictRepo.dictionaries
         .where((Dictionary d) => d.isHidden(JapaneseLanguage.instance))
         .map((Dictionary d) => d.name)
         .toSet();
@@ -4619,7 +4504,8 @@ class AppModel
   ///
   /// 词典仓库没装载就抛（BUG-5637），不给空表冒充「没装词典」。
   List<Dictionary> get lookupViewDictionaries =>
-      WorkProfileScope.instance.lookupView?.dictionaries ?? dictionaries;
+      WorkProfileScope.instance.lookupView?.dictionaries ??
+      dictRepo.dictionaries;
 
   bool _dictSourceBackfillStarted = false;
 
@@ -5454,21 +5340,7 @@ class AppModel
     }
   }
 
-  List<DictionarySearchResult> get dictionaryHistory =>
-      dictRepo.dictionaryHistory;
-
-  /// 冷启动后查词历史还在后台装载：[dictionaryHistory] 暂时为空，不等于「没查过词」。
-  bool get dictionaryHistoryLoading => dictRepo.dictionaryHistoryLoading;
-
-  /// 查词历史装载落定（没有在途装载时立即完成）。
-  Future<void> get dictionaryHistoryLoaded => dictRepo.dictionaryHistoryLoaded;
-
   // ── audio & media streams (delegated to AudioController) ────────────
-
-  Stream<void> get currentMediaPauseStream => audioCtrl.currentMediaPauseStream;
-
-  Stream<void> get playPauseHeadsetActionStream =>
-      audioCtrl.playPauseHeadsetActionStream;
 
   /// Used to check whether or not the app is currently using a media source.
   bool get isMediaOpen => _currentMediaSource != null;
@@ -5671,19 +5543,13 @@ class AppModel
   /// is what renders.
   TextTheme get textTheme => FushiTypeScale.buildTextTheme(textStyle);
 
-  ThemeMode get themeMode => themeNotifier.themeMode;
-  ThemeData get theme => themeNotifier.theme;
-  ThemeData get darkTheme => themeNotifier.darkTheme;
-
-  ColorScheme buildColorScheme(Brightness brightness) =>
-      themeNotifier.buildColorScheme(brightness);
-
   /// Get the sentence to be used by the [SentenceField] upon card creation.
   FushiTextSelection getCurrentSentence() {
     if (isMediaOpen) {
       return _currentMediaSource!.currentSentence;
     } else {
-      MediaType mediaType = mediaTypes.values.toList()[currentHomeTabIndex];
+      MediaType mediaType = mediaTypes.values
+          .toList()[prefsRepo.currentHomeTabIndex];
       if (mediaType is DictionaryMediaType) {
         return FushiTextSelection(text: '');
       } else {
@@ -5698,7 +5564,8 @@ class AppModel
     if (isMediaOpen) {
       return _currentMediaSource!.currentCueSentence;
     } else {
-      MediaType mediaType = mediaTypes.values.toList()[currentHomeTabIndex];
+      MediaType mediaType = mediaTypes.values
+          .toList()[prefsRepo.currentHomeTabIndex];
       if (mediaType is DictionaryMediaType) {
         return FushiTextSelection(text: '');
       } else {
@@ -5772,9 +5639,6 @@ class AppModel
     dictionarySearchAgainNotifier.notifyListeners();
   }
 
-  /// 参与查词的服务器托管词典（见 [DictionaryRepository.remoteDictionaries]）。
-  List<RemoteDictionary> get remoteDictionaries => dictRepo.remoteDictionaries;
-
   /// 词典管理页一次混排重编号：本机词典与服务器词典同一数轴，两张表同一事务落库
   /// （[DictionaryRepository.updateDictionaryOrder] 的 `remoteDictionaries`）。
   Future<void> updateMixedDictionaryOrder(
@@ -5796,20 +5660,6 @@ class AppModel
     await dictRepo.setRemoteDictionaryHidden(dictionary, hidden);
     dictionarySearchAgainNotifier.notifyListeners();
   }
-
-  /// 把开关写到**各 host**（含没开「用于查词」的）上名为 [name] 的目录行——「两者」
-  /// 行的开关镜像（[DictionaryRepository.setCatalogRowsHiddenNamed]）。这些行被本机
-  /// 同名词典遮住、不参与查词，不用重查。
-  Future<void> setCatalogRowsHiddenNamed(String name, bool hidden) =>
-      dictRepo.setCatalogRowsHiddenNamed(name, hidden);
-
-  /// 忘掉一条服务器上已没有的词典的目录行与设置。
-  Future<void> forgetRemoteDictionary(String hostId, String name) =>
-      dictRepo.forgetRemoteDictionary(hostId, name);
-
-  /// 忘掉一台 host 的全部服务器词典设置（解除配对时可选）。
-  Future<void> forgetRemoteDictionaryHost(String hostId) =>
-      dictRepo.forgetRemoteDictionaryHost(hostId);
 
   /// 配对列表里每台 host（[HostIdentity.key]）的展示名：配对记下的
   /// 设备名，没有时用地址。词典管理页的来源标签与 host 提示用它。
@@ -5931,13 +5781,6 @@ class AppModel
     'dictionaryTransferService',
     (DictionaryTransferService _) {},
   );
-
-  /// 本机给一本服务器词典起显示名（设备本地，见
-  /// [DictionaryRepository.setRemoteDictionaryLocalDisplayName]）。
-  Future<void> setRemoteDictionaryLocalDisplayName(
-    RemoteDictionary dictionary,
-    String? displayName,
-  ) => dictRepo.setRemoteDictionaryLocalDisplayName(dictionary, displayName);
 
   /// 「汉字」分区的重排（混合词典只动汉字部分的位置），其余同 [updateDictionaryOrder]。
   Future<void> updateKanjiSectionOrder(List<Dictionary> newDictionaries) async {
@@ -6699,7 +6542,7 @@ class AppModel
       // 经模块可见性判：正式版构建里复习整体缺席，不该替用户改统计日界。
       if (moduleVisibility.isEnabled(ModuleId.srs) &&
           loadedPrefs.getPref(kStatDayResetHourPrefKey) == null) {
-        await setStatDayResetHour(SrsDayContext.defaultRolloverHour);
+        await prefsRepo.setStatDayResetHour(SrsDayContext.defaultRolloverHour);
       }
       // TexthookerService 是没有 ref 的进程级单例：接上现读偏好的读取器，不推副本。
       // 推副本要在启动 / 改开关 / 切 Profile 各补一次，漏了切 Profile 那次开关就停在
@@ -7071,7 +6914,7 @@ class AppModel
       // 能力（端口 19633），开关落在恒在的「设置 → 查词」分类里，且移动端同样可用
       // （browserExtension 模块仅桌面存在）。挂 browserExtension 门会一次犯两个错：
       // 移动端直接失去该服务，桌面端则开关显示「开」而服务不跑。
-      if (fushiApiServerEnabled) {
+      if (prefsRepo.fushiApiServerEnabled) {
         // fail-open：自启动失败绝不阻塞 init、不改开关语义，但必须留痕（BUG-911），
         // 与邻居 startSyncServer / refreshBrowserExtensionCopy 一致记日志，避免静默吞异常。
         unawaited(
@@ -7111,8 +6954,8 @@ class AppModel
       // 文本拿去查词」的查词能力（不只 galgame），开关同样落在恒在的「设置 → 查词」
       // 分类里，且那个开关自己就直接 start/stop 本管理器——只在启动侧加门会让
       // 「开关是开的但重启后不连」，两处判据当场漂开。
-      if (texthookerEnabled) {
-        TexthookerWsClientManager.instance.start(texthookerUrls);
+      if (prefsRepo.texthookerEnabled) {
+        TexthookerWsClientManager.instance.start(prefsRepo.texthookerUrls);
       }
       // TODO-861③：启动 check-due 词典自动更新（前台、静默、不弹错）。fire-and-forget，
       // 失败自吞 + 记日志，绝不阻塞 / 中断 app init（守卫见 maybeAutoUpdateDictionaries）。
@@ -7295,7 +7138,7 @@ class AppModel
       LocaleSettings.setLocaleRaw(appLocale.toLanguageTag());
       // The popup process always runs this full branch (separate :popup
       // process, _isInitialised starts false). PopupDictApp.build() reads
-      // appModel.theme/darkTheme/themeMode which delegate to themeNotifier,
+      // appModel.themeNotifier.theme/darkTheme/themeMode which delegate to themeNotifier,
       // so it MUST be constructed here exactly as in initialise() — otherwise
       // the late final throws LateInitializationError (HBK-AUDIT-003).
       final Directory pageBackdropDir =
@@ -7458,7 +7301,7 @@ class AppModel
       (_) => _prepareLocalAudioForPlayback(),
     AppPrefMirror.appFontChains => (_) async {
       await refreshAppFont();
-      if (audiobookSession.isActive && showFloatingLyric) {
+      if (audiobookSession.isActive && prefsRepo.showFloatingLyric) {
         await audiobookSession.applyFloatingLyricStyle();
       }
     },
@@ -7543,72 +7386,8 @@ class AppModel
 
   static String themeLabel(String key) => ThemeNotifier.themeLabel(key);
 
-  String get appThemeKey => themeNotifier.appThemeKey;
-
-  /// 只换主题键、不碰取色覆盖：给「不是用户在选主题」的写入（删掉当前自定义主题后
-  /// 指回剩余主题）。用户选主题一律走 [pickAppThemeKey]。
-  Future<void> setAppThemeKey(String key) => themeNotifier.setAppThemeKey(key);
-
-  /// 用户选主题的唯一入口（设置页色卡、自定义主题编辑页「应用」、`config set
-  /// appearance.theme`、控制通道 `select=true`）：先关掉正在生效的背景图 / 图标取色
-  /// 覆盖，再切主题键，同一批落库，见 [ThemeNotifier.pickAppThemeKey]。
-  Future<void> pickAppThemeKey(String key) =>
-      themeNotifier.pickAppThemeKey(key);
-
-  /// 正在覆盖所选主题配色的取色来源（没有覆盖为 null），主题选择处据此提示。
-  ThemeAccentOverrideSource? get activeAccentOverrideSource =>
-      themeNotifier.activeAccentOverrideSource;
-
-  /// 阅读器纸色用的主题键：当前明暗下显式选的纸色优先，否则跟随 app 主题偏好
-  /// 原值（见 [ThemeNotifier.readerThemeKey]）。
-  String get readerThemeKey => themeNotifier.readerThemeKey;
-
   /// 「跟随主题」时阅读器纸色所跟的主题键（偏好原值，可能是旧纸色 id）。
   String get readerFollowThemeKey => themeNotifier.storedAppThemeKey;
-
-  /// 阅读器纸色（拍板台 vJSj4RsKFt）：浅色 / 深色各一份，null = 跟随 app 主题。
-  String? readerPaperFor({required bool dark}) =>
-      themeNotifier.readerPaperFor(dark: dark);
-  Future<void> setReaderPaper({required bool dark, String? key}) =>
-      themeNotifier.setReaderPaper(dark: dark, key: key);
-
-  /// 「纯黑深色背景」开关（原「纯黑」预设的语义）。
-  bool get pureBlackDark => themeNotifier.pureBlackDark;
-  Future<void> setPureBlackDark(bool value) =>
-      themeNotifier.setPureBlackDark(value);
-
-  /// 外壳样式（侧栏样式 / 库页布局 / 平滑圆角 / 封面取色）。
-  ShellRailStyle get shellRailStyle => themeNotifier.shellRailStyle;
-  Future<void> setShellRailStyle(ShellRailStyle value) =>
-      themeNotifier.setShellRailStyle(value);
-  ShellContentLayout get shellContentLayout => themeNotifier.shellContentLayout;
-  Future<void> setShellContentLayout(ShellContentLayout value) =>
-      themeNotifier.setShellContentLayout(value);
-  ShellBlockArrangement get shellBlockArrangement =>
-      themeNotifier.shellBlockArrangement;
-  Future<void> setShellBlockArrangement(ShellBlockArrangement value) =>
-      themeNotifier.setShellBlockArrangement(value);
-  Future<void> resetShellBlockArrangement() =>
-      themeNotifier.resetShellBlockArrangement();
-  bool get shellSmoothCorners => themeNotifier.shellSmoothCorners;
-  Future<void> setShellSmoothCorners(bool value) =>
-      themeNotifier.setShellSmoothCorners(value);
-
-  // TODO-930: multi custom theme list delegation. The UI (theme swatch row +
-  // CustomThemePage) talks to AppModel, so mirror ThemeNotifier's list API here
-  // exactly like the legacy flat custom_theme_* getters above.
-  List<CustomThemeEntry> get customThemes => themeNotifier.customThemes;
-  CustomThemeEntry? customThemeById(String id) =>
-      themeNotifier.customThemeById(id);
-  String? get selectedCustomThemeId => themeNotifier.selectedCustomThemeId;
-  CustomThemeEntry? get activeCustomThemeEntry =>
-      themeNotifier.activeCustomThemeEntry;
-  Future<void> upsertCustomTheme(CustomThemeEntry entry) =>
-      themeNotifier.upsertCustomTheme(entry);
-  Future<void> deleteCustomTheme(String id) =>
-      themeNotifier.deleteCustomTheme(id);
-  Future<void> selectCustomTheme(String id) =>
-      themeNotifier.selectCustomTheme(id);
 
   /// 自定义条目在当前系统取色 / 纯黑 / 墨水屏下的配色（编辑页预览与设置色卡）。
   /// 走 [theme_notifier.buildCustomThemeEntryColorScheme] 同一条解析链，
@@ -7620,43 +7399,21 @@ class AppModel
   ) => theme_notifier.buildCustomThemeEntryColorScheme(
     entry,
     brightness,
-    einkMode: einkMode,
-    pureBlack: pureBlackDark,
-    systemPrimaryColor: systemPrimaryColor,
+    einkMode: themeNotifier.einkMode,
+    pureBlack: themeNotifier.pureBlackDark,
+    systemPrimaryColor: themeNotifier.systemPrimaryColor,
   );
-
-  String get brightnessMode => themeNotifier.brightnessMode;
-  Future<void> setBrightnessMode(String mode) =>
-      themeNotifier.setBrightnessMode(mode);
-
-  /// 墨水屏模式（E-ink）：全局纯黑白主题 + 关动画 + 阅读器/弹窗高对比。
-  bool get einkMode => themeNotifier.einkMode;
-  Future<void> setEinkMode(bool value) => themeNotifier.setEinkMode(value);
-
-  /// 墨水屏「每 N 页全刷」间隔（0 = 关）。
-  int get einkFullRefreshInterval => prefsRepo.einkFullRefreshInterval;
-  Future<void> setEinkFullRefreshInterval(int value) =>
-      prefsRepo.setEinkFullRefreshInterval(value);
-
-  /// 墨水屏全刷方式（自动 = 设备厂商全刷优先，否则黑屏闪刷）。
-  EinkFullRefreshMethod get einkFullRefreshMethod =>
-      prefsRepo.einkFullRefreshMethod;
-  Future<void> setEinkFullRefreshMethod(EinkFullRefreshMethod method) =>
-      prefsRepo.setEinkFullRefreshMethod(method);
 
   /// 全 app 唯一的全刷计数器：小说 / 漫画阅读器翻页时调 `notePageTurn`，根
   /// Stack 顶层的 [EinkFullRefreshHost] 画黑屏闪刷。设置每次翻页现读。
   late final EinkFullRefreshController einkFullRefresh =
       EinkFullRefreshController(
-        settings: () =>
-            (interval: einkFullRefreshInterval, method: einkFullRefreshMethod),
+        settings: () => (
+          interval: prefsRepo.einkFullRefreshInterval,
+          method: prefsRepo.einkFullRefreshMethod,
+        ),
         device: AndroidEinkRefresh.instance,
       );
-
-  /// 功能层表面材质（导航 / 底部弹层 / 对话框的毛玻璃），与颜色主题正交。
-  FushiGlassMaterial get glassMaterial => themeNotifier.glassMaterial;
-  Future<void> setGlassMaterial(FushiGlassMaterial value) =>
-      themeNotifier.setGlassMaterial(value);
 
   /// BUG-1718：查词弹窗「CSS 尾段」供给器——词典包自带 CSS（`FushiDicts.dictionaryStyles`，
   /// mdx 导入落成的词典目录 `styles.css`）+ 用户全局/单典自定义 CSS，随查词响应按 revision
@@ -7772,24 +7529,24 @@ class AppModel
       _browserExtensionThemeColorsFrom(colorScheme, (
         theme: themeNotifier,
         dictionaryColumns: popupDictionaryColumns,
-        dictionaryFontSize: dictionaryFontSize,
+        dictionaryFontSize: prefsRepo.dictionaryFontSize,
         popupSize: extensionPopupEffectiveSize,
         swipeToClose: ReaderFushiSource.instance.enableSwipeToClose,
-        wheelSpeed: popupWheelSpeed,
-        instantScroll: popupInstantScroll,
-        instantScrollWheelStep: popupInstantScrollWheelStep,
+        wheelSpeed: prefsRepo.popupWheelSpeed,
+        instantScroll: prefsRepo.popupInstantScroll,
+        instantScrollWheelStep: prefsRepo.popupInstantScrollWheelStep,
         displayPrefs: _activePopupDisplayPrefs,
-        einkMode: einkMode,
+        einkMode: themeNotifier.einkMode,
       ));
 
   /// App 当前生效的查词弹窗显示偏好（与 popup_settings_injection 注入 in-app 弹窗的同一批
   /// 值同源），随 theme 下发给浏览器扩展（BUG-4935）。
   PopupDisplayPrefs get _activePopupDisplayPrefs => (
-    dedupPitch: deduplicatePitchAccents,
-    harmonicFrequency: harmonicFrequency,
-    showExpressionTags: showExpressionTags,
-    collapseDictionaries: collapseDictionaries,
-    compactGlossaries: compactGlossaries,
+    dedupPitch: prefsRepo.deduplicatePitchAccents,
+    harmonicFrequency: prefsRepo.harmonicFrequency,
+    showExpressionTags: prefsRepo.showExpressionTags,
+    collapseDictionaries: prefsRepo.collapseDictionaries,
+    compactGlossaries: prefsRepo.compactGlossaries,
     autoExpandRows: popupAutoExpandDictionaries,
     collapsedDictionaryNames: _popupCollapsedNamesOf(lookupViewDictionaries),
     expandedDictionaryNames: _popupExpandedNamesOf(lookupViewDictionaries),
@@ -8003,10 +7760,6 @@ class AppModel
     };
   }
 
-  double get customAppUiScale => themeNotifier.customAppUiScale;
-  double get autoAppUiScale => themeNotifier.autoAppUiScale;
-  double get appUiScale => themeNotifier.appUiScale;
-
   /// 查词弹窗独立缩放系数（偏好 `popup_ui_scale`，反馈 2jGkpD-iD6）。弹窗宿主在
   /// `isInitialised` 之后才读它（见 popup_main.dart）。
   double get popupUiScaleFactor => prefsRepo.popupUiScale;
@@ -8017,11 +7770,9 @@ class AppModel
   /// 宿主（内容 zoom 注入、顶栏按钮、`:popup` 进程）只从这里取，不各自乘一份。弹窗盒子
   /// 尺寸仍按 [appUiScale] 算（见 `lookup/popup_ui_scale.dart`）。
   double get popupUiScale => resolvePopupUiScale(
-    appUiScale: appUiScale,
+    appUiScale: themeNotifier.appUiScale,
     popupScaleFactor: popupUiScaleFactor,
   );
-  Future<void> setAppUiScale(double value) =>
-      themeNotifier.setAppUiScale(value);
   double resolveAppUiScaleForViewport({
     required Size viewport,
     required TargetPlatform platform,
@@ -8029,80 +7780,6 @@ class AppModel
     viewport: viewport,
     platform: platform,
   );
-
-  bool get isDarkMode => themeNotifier.isDarkMode;
-
-  Color get customThemeSeed => themeNotifier.customThemeSeed;
-  Future<void> setCustomThemeSeed(Color c) =>
-      themeNotifier.setCustomThemeSeed(c);
-
-  bool get customThemeDark => themeNotifier.customThemeDark;
-  Future<void> setCustomThemeDark(bool v) =>
-      themeNotifier.setCustomThemeDark(v);
-
-  // BUG-2187：阅读器等 ColorScheme 之外的消费者读「当前生效自定义主题」的角色色
-  // 必须走这几个 getter（条目优先、扁平偏好兜底、非自定义 key 恒 null），
-  // 不得再直接读下面的 legacy 扁平 getter。
-  Color? get activeCustomThemeFontColor =>
-      themeNotifier.activeCustomThemeFontColor;
-  Color? get activeCustomThemeBackgroundColor =>
-      themeNotifier.activeCustomThemeBackgroundColor;
-  Color? get activeCustomThemeSelectionColor =>
-      themeNotifier.activeCustomThemeSelectionColor;
-  Color? get activeCustomThemeSelectionTextColor =>
-      themeNotifier.activeCustomThemeSelectionTextColor;
-  Color? get activeCustomThemeLinkColor =>
-      themeNotifier.activeCustomThemeLinkColor;
-  Color? get activeCustomThemeSurfaceColor =>
-      themeNotifier.activeCustomThemeSurfaceColor;
-  bool get activeCustomThemeNeutralDerived =>
-      themeNotifier.activeCustomThemeNeutralDerived;
-
-  Color? get customThemeFontColor => themeNotifier.customThemeFontColor;
-  Future<void> setCustomThemeFontColor(Color? c) =>
-      themeNotifier.setCustomThemeFontColor(c);
-
-  Color? get customThemeBackgroundColor =>
-      themeNotifier.customThemeBackgroundColor;
-  Future<void> setCustomThemeBackgroundColor(Color? c) =>
-      themeNotifier.setCustomThemeBackgroundColor(c);
-
-  Color? get customThemeSelectionColor =>
-      themeNotifier.customThemeSelectionColor;
-  Future<void> setCustomThemeSelectionColor(Color? c) =>
-      themeNotifier.setCustomThemeSelectionColor(c);
-
-  Color? get customThemePrimaryColor => themeNotifier.customThemePrimaryColor;
-  Future<void> setCustomThemePrimaryColor(Color? c) =>
-      themeNotifier.setCustomThemePrimaryColor(c);
-
-  Color? get customThemeSecondaryColor =>
-      themeNotifier.customThemeSecondaryColor;
-  Future<void> setCustomThemeSecondaryColor(Color? c) =>
-      themeNotifier.setCustomThemeSecondaryColor(c);
-
-  Color? get customThemeTertiaryColor => themeNotifier.customThemeTertiaryColor;
-  Future<void> setCustomThemeTertiaryColor(Color? c) =>
-      themeNotifier.setCustomThemeTertiaryColor(c);
-
-  Color? get customThemeContainerColor =>
-      themeNotifier.customThemeContainerColor;
-  Future<void> setCustomThemeContainerColor(Color? c) =>
-      themeNotifier.setCustomThemeContainerColor(c);
-
-  Color? get customThemeSentenceAudioHighlightColor =>
-      themeNotifier.customThemeSentenceAudioHighlightColor;
-  Future<void> setCustomThemeSentenceAudioHighlightColor(Color? c) =>
-      themeNotifier.setCustomThemeSentenceAudioHighlightColor(c);
-
-  /// TODO-977: 全局音频高亮颜色（与阅读器主题解耦），委托 ThemeNotifier。
-  Color? get audioHighlightColor => themeNotifier.audioHighlightColor;
-  Future<void> setAudioHighlightColor(Color? c) =>
-      themeNotifier.setAudioHighlightColor(c);
-
-  Color? get customThemeLinkColor => themeNotifier.customThemeLinkColor;
-  Future<void> setCustomThemeLinkColor(Color? c) =>
-      themeNotifier.setCustomThemeLinkColor(c);
 
   // TODO-928: 委托层同步删 `brightnessMode` 参数（不再透传）。
   Future<void> applyCustomTheme({
@@ -8135,8 +7812,6 @@ class AppModel
   // 字体/字幕语言码/helloWorld 预热等）现直接引用 JapaneseLanguage.instance。
   // 注意：查词流水线语言无关（18 语言变换表全量加载是有意设计），从不经过
   // 这个概念。守卫：test/models/target_language_removed_guard_test.dart。
-
-  String get lastSelectedDeckName => prefsRepo.lastSelectedDeckName;
 
   /// Get the last selected dictionary format from persisted preferences.
   DictionaryFormat get lastSelectedDictionaryFormat {
@@ -8172,8 +7847,6 @@ class AppModel
 
     return locales.values.first;
   }
-
-  String? get lastSelectedModel => prefsRepo.lastSelectedModel;
 
   /// Persist a new app locale in preferences and switch the UI language.
   ///
@@ -8223,92 +7896,6 @@ class AppModel
     await _setPref('last_selected_dictionary_format', lastDictionaryFormatName);
   }
 
-  Future<void> setLastSelectedModelName(String modelName) =>
-      prefsRepo.setLastSelectedModelName(modelName);
-
-  Future<void> setLastSelectedDeck(String deckName) =>
-      prefsRepo.setLastSelectedDeck(deckName);
-
-  int get currentHomeTabIndex => prefsRepo.currentHomeTabIndex;
-
-  Future<void> setCurrentHomeTabIndex(int index) =>
-      prefsRepo.setCurrentHomeTabIndex(index);
-
-  /// 启动页模块（`null` = 默认，底栏第一个可见页），见
-  /// [PreferencesRepository.startupModule]。
-  ModuleId? get startupModule => prefsRepo.startupModule;
-
-  Future<void> setStartupModule(ModuleId? module) =>
-      prefsRepo.setStartupModule(module);
-
-  /// 启用的 mpv 着色器（JSON 字符串数组；见 video_shader_manager.dart）。
-  String get videoShadersEnabled => prefsRepo.videoShadersEnabled;
-
-  Future<void> setVideoShadersEnabled(String json) =>
-      prefsRepo.setVideoShadersEnabled(json);
-
-  /// BUG-2032：随包 libmpv 是否编入 Lua（视频页探测后缓存；设置页据此说明）。
-  MpvLuaCapability get videoMpvLuaCapability => prefsRepo.videoMpvLuaCapability;
-
-  Future<void> setVideoMpvLuaCapability(MpvLuaCapability value) =>
-      prefsRepo.setVideoMpvLuaCapability(value);
-
-  /// 用户手动指定的本机 mpv 配置/着色器目录（空=自动）。
-  String get videoMpvShaderDir => prefsRepo.videoMpvShaderDir;
-
-  Future<void> setVideoMpvShaderDir(String dir) =>
-      prefsRepo.setVideoMpvShaderDir(dir);
-
-  /// 视频字幕模糊（听力沉浸）开关；默认关闭。TODO-840 Part B 起这是遮蔽模式三态的
-  /// 历史 bool 投影（blur/hide 都为 true），精确三态读 [videoSubtitleObscureMode]。
-  bool get videoSubtitleBlur => prefsRepo.videoSubtitleBlur;
-
-  Future<void> setVideoSubtitleBlur(bool value) =>
-      prefsRepo.setVideoSubtitleBlur(value);
-
-  /// 视频字幕遮蔽模式三态（TODO-840 Part B）：不遮蔽 / 模糊 / 隐藏。委托 prefsRepo 的
-  /// lazy 投影持久化（见 [PreferencesRepository.videoSubtitleObscureMode]）。
-  VideoSubtitleObscureMode get videoSubtitleObscureMode =>
-      prefsRepo.videoSubtitleObscureMode;
-
-  Future<void> setVideoSubtitleObscureMode(VideoSubtitleObscureMode mode) =>
-      prefsRepo.setVideoSubtitleObscureMode(mode);
-
-  /// 视频**副字幕**遮蔽模式三态（TODO-1382，独立于主字幕）：不遮蔽 / 模糊 / 隐藏。
-  /// 委托 prefsRepo 的 lazy 投影持久化（见
-  /// [PreferencesRepository.videoSecondarySubtitleObscureMode]）。
-  VideoSubtitleObscureMode get videoSecondarySubtitleObscureMode =>
-      prefsRepo.videoSecondarySubtitleObscureMode;
-
-  Future<void> setVideoSecondarySubtitleObscureMode(
-    VideoSubtitleObscureMode mode,
-  ) => prefsRepo.setVideoSecondarySubtitleObscureMode(mode);
-
-  /// 遮蔽态「悬停 / 点击临时显形」总闸（默认开）：关掉后模糊 / 隐藏不再被悬停或点击
-  /// 临时揭开。见 [PreferencesRepository.videoSubtitleObscureReveal]。
-  bool get videoSubtitleObscureReveal => prefsRepo.videoSubtitleObscureReveal;
-
-  Future<void> setVideoSubtitleObscureReveal(bool value) =>
-      prefsRepo.setVideoSubtitleObscureReveal(value);
-
-  /// 字幕遮布。见 [PreferencesRepository.videoSubtitleMask]。
-  VideoSubtitleMaskConfig get videoSubtitleMask => prefsRepo.videoSubtitleMask;
-
-  /// 字幕遮布配置的精确订阅。见 [PreferencesRepository.videoSubtitleMaskListenable]。
-  ValueListenable<VideoSubtitleMaskConfig> get videoSubtitleMaskListenable =>
-      prefsRepo.videoSubtitleMaskListenable;
-
-  Future<void> setVideoSubtitleMask(VideoSubtitleMaskConfig value) =>
-      prefsRepo.setVideoSubtitleMask(value);
-
-  /// 副字幕的「临时显形」开关。见
-  /// [PreferencesRepository.videoSecondarySubtitleObscureReveal]。
-  bool get videoSecondarySubtitleObscureReveal =>
-      prefsRepo.videoSecondarySubtitleObscureReveal;
-
-  Future<void> setVideoSecondarySubtitleObscureReveal(bool value) =>
-      prefsRepo.setVideoSecondarySubtitleObscureReveal(value);
-
   /// 显式全局广播（= 本 model 的 `notifyListeners`，对外可调用）。
   ///
   /// 给「写入方**刻意**不广播、但某个调用点确实需要全局刷新」的路径用：遮蔽模式两个
@@ -8318,124 +7905,10 @@ class AppModel
   /// 万能锤——每次调用都会重建所有 watch [appProvider] 的 widget。
   void notifyPreferencesChanged() => notifyListeners();
 
-  /// 视频字幕列表自动滚动开关（TODO-613，落 Drift preferences，默认开）。
-  bool get videoSubtitleListAutoScroll => prefsRepo.videoSubtitleListAutoScroll;
-
-  Future<void> setVideoSubtitleListAutoScroll(bool value) =>
-      prefsRepo.setVideoSubtitleListAutoScroll(value);
-
-  /// 视频字幕列表「点字幕查词」开关（落 Drift preferences，默认开）。
-  bool get videoSubtitleListTapLookup => prefsRepo.videoSubtitleListTapLookup;
-
-  Future<void> setVideoSubtitleListTapLookup(bool value) =>
-      prefsRepo.setVideoSubtitleListTapLookup(value);
-
-  /// 视频字幕列表是否列出特效字幕（H7r4mf_z2n，默认 true）。
-  bool get videoSubtitleListShowEffects =>
-      prefsRepo.videoSubtitleListShowEffects;
-
-  Future<void> setVideoSubtitleListShowEffects(bool value) =>
-      prefsRepo.setVideoSubtitleListShowEffects(value);
-
-  /// 视频字幕列表上次打开的页签名（xlzGuK5YmD，`VideoSubtitleListFilter.name`）。
-  String get videoSubtitleListFilter => prefsRepo.videoSubtitleListFilter;
-
-  Future<void> setVideoSubtitleListFilter(String value) =>
-      prefsRepo.setVideoSubtitleListFilter(value);
-
-  /// 视频字幕列表行字号档位（BUG-878，落 Drift preferences，默认 1=1.0x）。
-  int get videoSubtitleListFontScaleIndex =>
-      prefsRepo.videoSubtitleListFontScaleIndex;
-
-  Future<void> setVideoSubtitleListFontScaleIndex(int value) =>
-      prefsRepo.setVideoSubtitleListFontScaleIndex(value);
-
-  /// 视频字幕列表面板宽度（逻辑像素，BUG-877，落 Drift preferences，0=跟随自适应）。
-  double get videoSubtitleListWidth => prefsRepo.videoSubtitleListWidth;
-
-  Future<void> setVideoSubtitleListWidth(double value) =>
-      prefsRepo.setVideoSubtitleListWidth(value);
-
-  /// 播放列表自动连播开关（TODO-639，落 Drift preferences，默认开）。
-  bool get videoAutoPlayNext => prefsRepo.videoAutoPlayNext;
-
-  Future<void> setVideoAutoPlayNext(bool value) =>
-      prefsRepo.setVideoAutoPlayNext(value);
-
-  /// 视频断点续播模式（video_resume.dart）：只影响之后的打开，不打断当前播放。
-  VideoResumeMode get videoResumeMode => prefsRepo.videoResumeMode;
-
   Future<void> setVideoResumeMode(VideoResumeMode value) async {
     await prefsRepo.setVideoResumeMode(value);
     notifyListeners();
   }
-
-  /// 合集自动连播的选集顺序（拍板台 QHbRRctQdW，落 Drift preferences，默认顺序）。
-  VideoPlaylistOrder get videoPlaylistOrder => prefsRepo.videoPlaylistOrder;
-
-  Future<void> setVideoPlaylistOrder(VideoPlaylistOrder order) =>
-      prefsRepo.setVideoPlaylistOrder(order);
-
-  /// 原盘会话三项（落 Drift preferences，默认都开）：桌面自动全屏 / 启动动画 /
-  /// 详情页主按钮默认进菜单。
-  bool get videoDiscAutoFullscreen => prefsRepo.videoDiscAutoFullscreen;
-
-  Future<void> setVideoDiscAutoFullscreen(bool value) =>
-      prefsRepo.setVideoDiscAutoFullscreen(value);
-
-  bool get videoDiscLaunchAnimation => prefsRepo.videoDiscLaunchAnimation;
-
-  /// 作品图谱 L2：OP / ED 自动跳过（落 Drift preferences）。
-  bool get videoThemeSongAutoSkip => prefsRepo.videoThemeSongAutoSkip;
-
-  Future<void> setVideoThemeSongAutoSkip(bool value) =>
-      prefsRepo.setVideoThemeSongAutoSkip(value);
-
-  Future<void> setVideoDiscLaunchAnimation(bool value) =>
-      prefsRepo.setVideoDiscLaunchAnimation(value);
-
-  bool get videoDiscOpenMenuByDefault => prefsRepo.videoDiscOpenMenuByDefault;
-
-  Future<void> setVideoDiscOpenMenuByDefault(bool value) =>
-      prefsRepo.setVideoDiscOpenMenuByDefault(value);
-
-  /// 底部细进度条开关（落 Drift preferences，默认关）：控制条淡出后在视频最下方
-  /// 留一条主题色细线。小窗档恒显、不受它管，见 `videoSlimProgressBarVisible`。
-  bool get videoSlimProgressBar => prefsRepo.videoSlimProgressBar;
-
-  Future<void> setVideoSlimProgressBar(bool value) =>
-      prefsRepo.setVideoSlimProgressBar(value);
-
-  /// 「跳转记录」顶栏图标自动隐藏秒数（0 = 不自动隐藏，默认）。
-  int get jumpHistoryAutoHideSeconds => prefsRepo.jumpHistoryAutoHideSeconds;
-
-  Future<void> setJumpHistoryAutoHideSeconds(int value) =>
-      prefsRepo.setJumpHistoryAutoHideSeconds(value);
-
-  /// 「跳转记录」顶栏返回 / 前进图标开关（默认开；关掉照样记录）。
-  bool get jumpHistoryToolbar => prefsRepo.jumpHistoryToolbar;
-
-  Future<void> setJumpHistoryToolbar(bool value) =>
-      prefsRepo.setJumpHistoryToolbar(value);
-
-  /// 「跳转记录」进度条刻度开关（默认开）。
-  bool get jumpHistoryProgressMarks => prefsRepo.jumpHistoryProgressMarks;
-
-  Future<void> setJumpHistoryProgressMarks(bool value) =>
-      prefsRepo.setJumpHistoryProgressMarks(value);
-
-  /// 播放器底栏时间显示剩余时长（默认关，点按底栏时间切换）。
-  bool get videoTimeDisplayRemaining => prefsRepo.videoTimeDisplayRemaining;
-
-  Future<void> setVideoTimeDisplayRemaining(bool value) =>
-      prefsRepo.setVideoTimeDisplayRemaining(value);
-
-  /// 自动下载的外挂字幕按视频内嵌字幕轨对时间轴（默认开）。
-  bool get subtitleReferenceSyncEnabled =>
-      prefsRepo.subtitleReferenceSyncEnabled;
-
-  Future<void> setSubtitleReferenceSyncEnabled(bool value) =>
-      prefsRepo.setSubtitleReferenceSyncEnabled(value);
 
   /// 各自动下载路径共用的对齐钩子（开关每次调用现读，见
   /// [gatedAutomaticSubtitleAligner]）。
@@ -8444,238 +7917,28 @@ class AppModel
         () => prefsRepo.subtitleReferenceSyncEnabled,
       );
 
-  /// 视频条目自动刮削开关（落 Drift preferences，默认开）。
-  bool get videoAutoScrape => prefsRepo.videoAutoScrape;
-
-  Future<void> setVideoAutoScrape(bool value) =>
-      prefsRepo.setVideoAutoScrape(value);
-
-  /// 库内自动补刮总闸（落 Drift preferences，默认开）。为什么它不能和
-  /// [videoAutoScrape] 合成一个键，见 PreferencesRepository 里的说明。
-  bool get videoLibraryAutoBackfillScrape =>
-      prefsRepo.videoLibraryAutoBackfillScrape;
-
-  Future<void> setVideoLibraryAutoBackfillScrape(bool value) =>
-      prefsRepo.setVideoLibraryAutoBackfillScrape(value);
-
-  bool get videoDanmakuEnabled => prefsRepo.videoDanmakuEnabled;
-
-  Future<void> setVideoDanmakuEnabled(bool value) =>
-      prefsRepo.setVideoDanmakuEnabled(value);
-
-  bool get videoDanmakuOnlineEnabled => prefsRepo.videoDanmakuOnlineEnabled;
-
-  Future<void> setVideoDanmakuOnlineEnabled(bool value) =>
-      prefsRepo.setVideoDanmakuOnlineEnabled(value);
-
-  int get videoDanmakuMaxActive => prefsRepo.videoDanmakuMaxActive;
-
-  Future<void> setVideoDanmakuMaxActive(int value) =>
-      prefsRepo.setVideoDanmakuMaxActive(value);
-
-  /// Dandanplay 弹幕来源配置（自建服务器地址 + 可选 API 凭据）。
-  DandanplayConfig get videoDanmakuConfig => prefsRepo.videoDanmakuConfig;
-
-  Future<void> setVideoDanmakuConfig(DandanplayConfig config) =>
-      prefsRepo.setVideoDanmakuConfig(config);
-
-  /// 弹幕样式（字号/不透明度/速度/显示区域，TODO-1376）。
-  VideoDanmakuStyle get videoDanmakuStyle => prefsRepo.videoDanmakuStyle;
-
-  Future<void> setVideoDanmakuStyle(VideoDanmakuStyle style) =>
-      prefsRepo.setVideoDanmakuStyle(style);
-
-  /// 弹幕屏蔽规则原始多行文本（每行一条，`/pattern/` 为正则，TODO-1376）。
-  String get videoDanmakuBlockRulesText => prefsRepo.videoDanmakuBlockRulesText;
-
-  Future<void> setVideoDanmakuBlockRulesText(String value) =>
-      prefsRepo.setVideoDanmakuBlockRulesText(value);
-
-  /// 桌面视频页按视频原始比例锁定原生窗口；默认开启。
-  bool get videoLockWindowAspectRatio => prefsRepo.videoLockWindowAspectRatio;
-
-  Future<void> setVideoLockWindowAspectRatio(bool value) =>
-      prefsRepo.setVideoLockWindowAspectRatio(value);
-
-  /// 手机 / 平板进入视频时的方向（拍板台 P9AS-fvjJh，`VideoEntryOrientation` 落库值）。
-  String get videoEntryOrientation => prefsRepo.videoEntryOrientation;
-
-  Future<void> setVideoEntryOrientation(String value) =>
-      prefsRepo.setVideoEntryOrientation(value);
-
-  /// 手机竖屏看横版视频时用学习版式（视频在上、当前句 + 字幕列表在下），默认开。
-  bool get videoPortraitSubtitleList => prefsRepo.videoPortraitSubtitleList;
-
-  Future<void> setVideoPortraitSubtitleList(bool value) =>
-      prefsRepo.setVideoPortraitSubtitleList(value);
-
-  /// YouTube 直播回放带聊天回放时开始播放就打开聊天栏，默认关（拍板台 zTedU_pOQF）。
-  bool get videoLiveChatAutoOpen => prefsRepo.videoLiveChatAutoOpen;
-
-  Future<void> setVideoLiveChatAutoOpen(bool value) =>
-      prefsRepo.setVideoLiveChatAutoOpen(value);
-
-  /// 聊天栏显示发送者，默认开（拍板台 zTedU_pOQF）。
-  bool get videoLiveChatShowAuthor => prefsRepo.videoLiveChatShowAuthor;
-
-  Future<void> setVideoLiveChatShowAuthor(bool value) =>
-      prefsRepo.setVideoLiveChatShowAuthor(value);
-
-  /// 手机 / 平板切出 app 或锁屏后视频声音继续播，默认关（拍板台 42UUu_kcwD）。
-  bool get videoBackgroundPlay => prefsRepo.videoBackgroundPlay;
-
-  Future<void> setVideoBackgroundPlay(bool value) =>
-      prefsRepo.setVideoBackgroundPlay(value);
-
-  /// 记住每部作品上次手动转到的方向，默认关。
-  bool get videoRememberOrientation => prefsRepo.videoRememberOrientation;
-
-  Future<void> setVideoRememberOrientation(bool value) =>
-      prefsRepo.setVideoRememberOrientation(value);
-
-  /// YouTube 显式画质目标高度（0=自动；非 0 起播即选 ≤目标 的最高档，可达 1440p/4K）。
-  int get youtubeQualityTargetHeight => prefsRepo.youtubeQualityTargetHeight;
-
-  Future<void> setYoutubeQualityTargetHeight(int height) =>
-      prefsRepo.setYoutubeQualityTargetHeight(height);
-
   /// [youtubeQualityTargetHeight] 的解析器形参形态（0 → null=默认策略）。
   int? get youtubeQualityTargetHeightOrNull {
-    final int h = youtubeQualityTargetHeight;
+    final int h = prefsRepo.youtubeQualityTargetHeight;
     return h > 0 ? h : null;
   }
 
-  /// 视频画面缩放/比例模式（窗口+全屏 Video fit；默认 cover=保持比例占满无黑边）。
-  VideoFitMode get videoFitMode => prefsRepo.videoFitMode;
-
-  Future<void> setVideoFitMode(VideoFitMode mode) =>
-      prefsRepo.setVideoFitMode(mode);
-
-  /// Windows HDR 直通 / 10-bit 输出模式（见 `video_hdr_output.dart`）。
-  VideoHdrOutputMode get videoHdrOutputMode => prefsRepo.videoHdrOutputMode;
-
-  Future<void> setVideoHdrOutputMode(VideoHdrOutputMode mode) =>
-      prefsRepo.setVideoHdrOutputMode(mode);
-
-  String get videoAsbplayerConfig => prefsRepo.videoAsbplayerConfig;
-
-  Future<void> setVideoAsbplayerConfig(String json) =>
-      prefsRepo.setVideoAsbplayerConfig(json);
-
-  /// 视频控制按钮 9-槽位布局（TODO-274/312 phase 2，持久化键沿用旧三档时期键名，v1 自动迁移）。
-  VideoControlLayout get videoControlLayout => prefsRepo.videoControlLayout;
-
-  Future<void> setVideoControlLayout(VideoControlLayout layout) =>
-      prefsRepo.setVideoControlLayout(layout);
-
-  /// 阅读器顶栏 / 底栏按钮布局（ReaderControlLayout，2026-09-13）。
-  ReaderControlLayout get readerControlLayout => prefsRepo.readerControlLayout;
-
-  Future<void> setReaderControlLayout(ReaderControlLayout layout) =>
-      prefsRepo.setReaderControlLayout(layout);
-
-  /// 窄窗（手机竖屏）按钮布局；没存过时沿用存量宽窗自定义（见 prefsRepo）。
-  ReaderControlLayout get readerCompactControlLayout =>
-      prefsRepo.readerCompactControlLayout;
-
-  Future<void> setReaderCompactControlLayout(ReaderControlLayout layout) =>
-      prefsRepo.setReaderCompactControlLayout(layout);
-
   /// 按窗口宽度取当前生效的按钮布局（< [kReaderControlCompactWidth] 用窄窗那份）。
-  ReaderControlLayout readerControlLayoutFor({required bool compact}) =>
-      compact ? readerCompactControlLayout : readerControlLayout;
-
-  /// 阅读器工具栏样式：`floating`（默认）/ `docked`。
-  String get readerToolbarStyle => prefsRepo.readerToolbarStyle;
-
-  Future<void> setReaderToolbarStyle(String style) =>
-      prefsRepo.setReaderToolbarStyle(style);
-
-  /// 视频「快捷键 1..4」自定义动作按钮的绑定（槽位 → 视频动作）。
-  VideoCustomActionBindings get videoCustomActionBindings =>
-      prefsRepo.videoCustomActionBindings;
-
-  Future<void> setVideoCustomActionBindings(
-    VideoCustomActionBindings bindings,
-  ) => prefsRepo.setVideoCustomActionBindings(bindings);
-
-  /// 视频字幕外观（JSON；见 VideoSubtitleStyle）。
-  String get videoSubtitleStyle => prefsRepo.videoSubtitleStyle;
-
-  Future<void> setVideoSubtitleStyle(String json) =>
-      prefsRepo.setVideoSubtitleStyle(json);
-
-  /// 是否尊重 .ass 字幕自带样式（TODO-1105；默认 true）。
-  bool get videoRespectAssStyle => prefsRepo.videoRespectAssStyle;
-
-  /// 主 / 副字幕轨默认语言偏好原文（反馈 Fz9HXThdSW）。
-  String get videoSubtitlePreferredLanguages =>
-      prefsRepo.videoSubtitlePreferredLanguages;
-  Future<void> setVideoSubtitlePreferredLanguages(String value) =>
-      prefsRepo.setVideoSubtitlePreferredLanguages(value);
-  String get videoSecondarySubtitlePreferredLanguages =>
-      prefsRepo.videoSecondarySubtitlePreferredLanguages;
-  Future<void> setVideoSecondarySubtitlePreferredLanguages(String value) =>
-      prefsRepo.setVideoSecondarySubtitlePreferredLanguages(value);
-
-  Future<void> setVideoRespectAssStyle(bool value) =>
-      prefsRepo.setVideoRespectAssStyle(value);
-
-  /// 视频 mpv 配置（JSON；见 VideoMpvConfig）。
-  String get videoMpvConfig => prefsRepo.videoMpvConfig;
-
-  Future<void> setVideoMpvConfig(String json) =>
-      prefsRepo.setVideoMpvConfig(json);
-
-  VideoImmersiveMode get videoImmersiveMode => prefsRepo.videoImmersiveMode;
-
-  Future<void> setVideoImmersiveMode(VideoImmersiveMode mode) =>
-      prefsRepo.setVideoImmersiveMode(mode);
-
-  /// 沉浸锁定 + 字幕遮蔽中点画面显示当前句（默认开）。
-  bool get videoImmersiveTapReveal => prefsRepo.videoImmersiveTapReveal;
-
-  Future<void> setVideoImmersiveTapReveal(bool value) =>
-      prefsRepo.setVideoImmersiveTapReveal(value);
-
-  /// 沉浸布局存值（JSON，空串 = 没改过）。播放页存原值、按自己的当前普通布局派生。
-  String get videoImmersiveControlLayoutJson =>
-      prefsRepo.videoImmersiveControlLayoutJson;
+  ReaderControlLayout readerControlLayoutFor({required bool compact}) => compact
+      ? prefsRepo.readerCompactControlLayout
+      : prefsRepo.readerControlLayout;
 
   /// 沉浸布局：没改过时按当前普通布局派生（锁按钮跟着普通布局走）。
   VideoImmersiveControlLayout get videoImmersiveControlLayout =>
       VideoImmersiveControlLayout.decode(
         prefsRepo.videoImmersiveControlLayoutJson,
-        base: videoControlLayout,
+        base: prefsRepo.videoControlLayout,
       );
 
   /// 落盘沉浸布局；null = 恢复默认（清空存值，回到派生）。
   Future<void> setVideoImmersiveControlLayout(
     VideoImmersiveControlLayout? layout,
   ) => prefsRepo.setVideoImmersiveControlLayoutJson(layout?.encode() ?? '');
-
-  /// 截图去向（对话框 / 剪贴板 / 指定目录）与目录路径。
-  VideoScreenshotDestination get videoScreenshotDestination =>
-      prefsRepo.videoScreenshotDestination;
-
-  Future<void> setVideoScreenshotDestination(
-    VideoScreenshotDestination destination,
-  ) => prefsRepo.setVideoScreenshotDestination(destination);
-
-  String get videoScreenshotDirectory => prefsRepo.videoScreenshotDirectory;
-
-  Future<void> setVideoScreenshotDirectory(String path) =>
-      prefsRepo.setVideoScreenshotDirectory(path);
-
-  /// 片段导出的视频目标码率（kbps）；0 = 跟随源（不为改码率而重编码）。
-  int get videoClipExportVideoBitrateKbps =>
-      prefsRepo.videoClipExportVideoBitrateKbps;
-
-  Future<void> setVideoClipExportVideoBitrateKbps(int kbps) =>
-      prefsRepo.setVideoClipExportVideoBitrateKbps(kbps);
-
-  /// Jimaku API key（自动获取日语字幕）。
-  String get jimakuApiKey => prefsRepo.jimakuApiKey;
 
   /// 值没变直接返回：字幕搜索 / 合集面板在「输入框与面板打开时的 key 不同」时每次
   /// 搜索都会调到这里（面板的初始 key 不随保存刷新），按原值重建一遍下载管线运行时
@@ -8686,25 +7949,17 @@ class AppModel
     await reloadVideoDownloadPipelineRuntime();
   }
 
-  /// Jimaku 是否参与字幕搜索。默认启用（见
-  /// [PreferencesRepository.jimakuEnabled]），与 key 组成双门控。
-  bool get jimakuEnabled => prefsRepo.jimakuEnabled;
-
   Future<void> setJimakuEnabled(bool value) async {
     await prefsRepo.setJimakuEnabled(value);
     await reloadVideoDownloadPipelineRuntime();
   }
-
-  /// Jimaku 默认字幕语言（`''` = 不限）。见
-  /// [PreferencesRepository.jimakuDefaultLanguage]。
-  String get jimakuDefaultLanguage => prefsRepo.jimakuDefaultLanguage;
 
   /// 首选字幕语言标签（`ja` / `zh-Hant` …；`''` = 未知，不猜）：字幕工作台默认语言 >
   /// 默认内容语言（[resolveSubtitleLanguageTarget]，与播放器挑字幕同一条链，只是没有单个
   /// 视频的证据）。来源扫描与「导入视频」对话框自动挂同名字幕都按它排序。
   String get preferredSubtitleLanguageTag =>
       resolveSubtitleLanguageTarget(
-        explicitSubtitlePreference: jimakuDefaultLanguage,
+        explicitSubtitlePreference: prefsRepo.jimakuDefaultLanguage,
         globalDefaultContentLanguage: defaultContentLanguage,
       )?.tag ??
       '';
@@ -8718,28 +7973,15 @@ class AppModel
     await reloadVideoDownloadPipelineRuntime();
   }
 
-  /// 刮削后自动为缺字幕的视频补字幕（默认开）。见
-  /// [PreferencesRepository.videoSubtitleBackfillAfterScrape]。
-  bool get videoSubtitleBackfillAfterScrape =>
-      prefsRepo.videoSubtitleBackfillAfterScrape;
-
   Future<void> setVideoSubtitleBackfillAfterScrape(bool enabled) async {
     await prefsRepo.setVideoSubtitleBackfillAfterScrape(enabled);
     notifyListeners();
   }
 
-  /// 远端视频导入 / 重定时的字幕自动上传 host 并设为默认（默认开）。见
-  /// [PreferencesRepository.videoSubtitleAutoUploadToHost]。
-  bool get videoSubtitleAutoUploadToHost =>
-      prefsRepo.videoSubtitleAutoUploadToHost;
-
   Future<void> setVideoSubtitleAutoUploadToHost(bool enabled) async {
     await prefsRepo.setVideoSubtitleAutoUploadToHost(enabled);
     notifyListeners();
   }
-
-  /// AJATT 字幕库开关，见 [PreferencesRepository.videoSubtitleAjattEnabled]。
-  bool get videoSubtitleAjattEnabled => prefsRepo.videoSubtitleAjattEnabled;
 
   /// 与 [setJimakuEnabled] 同范式：落 pref 后重建下载流水线运行时（字幕 registry
   /// 按开关注册 provider），不重启即生效。
@@ -8755,17 +7997,11 @@ class AppModel
         accessKey: prefsRepo.bookScrapeRakutenAccessKey,
       );
 
-  /// SubDL API key，见 [PreferencesRepository.videoSubtitleSubdlApiKey]。
-  String get videoSubtitleSubdlApiKey => prefsRepo.videoSubtitleSubdlApiKey;
-
   /// 与 [setJimakuApiKey] 同范式：落 pref 后重建下载流水线运行时。
   Future<void> setVideoSubtitleSubdlApiKey(String key) async {
     await prefsRepo.setVideoSubtitleSubdlApiKey(key);
     await reloadVideoDownloadPipelineRuntime();
   }
-
-  /// SubDL 开关，见 [PreferencesRepository.videoSubtitleSubdlEnabled]。
-  bool get videoSubtitleSubdlEnabled => prefsRepo.videoSubtitleSubdlEnabled;
 
   Future<void> setVideoSubtitleSubdlEnabled(bool enabled) async {
     await prefsRepo.setVideoSubtitleSubdlEnabled(enabled);
@@ -8776,13 +8012,9 @@ class AppModel
   /// 三个 Jimaku 界面（字幕对话框 / 番剧下载 / 批量匹配）共用同一兜底。
   ///
   String? get jimakuDefaultLanguageOrNull {
-    final String code = jimakuDefaultLanguage.trim();
+    final String code = prefsRepo.jimakuDefaultLanguage.trim();
     return code.isEmpty ? null : code;
   }
-
-  /// qBittorrent WebUI 连接配置（番剧下载）；null = 未配置未启用。没装载就读抛：下载弹窗
-  /// 只在初始化完成后的界面里出现，那时偏好已装载（「还没读到偏好」不是「未配置」）。
-  QbConnectionConfig? get qbConnectionConfig => prefsRepo.qbConnectionConfig;
 
   Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
     await prefsRepo.setQbConnectionConfig(config);
@@ -8843,7 +8075,9 @@ class AppModel
           serviceFor: onlineMangaLibraryService,
           onChapterDownloaded: _autoOcrDownloadedMangaChapter,
           mokuroDownloader: () => MokuroMoeVolumeDownloader(
-            client: MokuroMoeClient(baseUrl: mangaOnlineCatalogBaseUrl),
+            client: MokuroMoeClient(
+              baseUrl: prefsRepo.mangaOnlineCatalogBaseUrl,
+            ),
           ),
         ),
       );
@@ -8897,9 +8131,9 @@ class AppModel
         engines: engines,
         registry: container.read(mangaOcrJobRegistryProvider),
         preference: MangaOcrEnginePreferenceKey.fromKey(
-          mangaOcrEnginePreference,
+          prefsRepo.mangaOcrEnginePreference,
         ),
-        lensLanguage: mangaOcrLensLanguage,
+        lensLanguage: prefsRepo.mangaOcrLensLanguage,
       ).then<void>(
         (_) {},
         onError: (Object error, StackTrace stack) {
@@ -8989,7 +8223,7 @@ class AppModel
     database: database,
     animeManager: () => animeMihonManager,
     subtitleLanguage: () => resolveSubtitleDownloadLanguage(
-      explicitSubtitlePreference: jimakuDefaultLanguage,
+      explicitSubtitlePreference: prefsRepo.jimakuDefaultLanguage,
       globalDefaultContentLanguage: defaultContentLanguage,
     ),
     cache: cache,
@@ -9257,7 +8491,7 @@ class AppModel
   ) => mangaDownloadService.enqueueChapters(
     entry: entry,
     chapters: chapters,
-    autoOcr: mangaDownloadAutoOcr,
+    autoOcr: prefsRepo.mangaDownloadAutoOcr,
   );
 
   /// 网页漫画书架条目的旧落盘根（只为 [OnlineMangaLibraryService] 的构造参数；
@@ -9397,7 +8631,8 @@ class AppModel
     FushiDatabase database,
     VideoSubtitleBackfillService service,
   ) async {
-    if (_downloadSubtitleRetryRunning || !videoSubtitleBackfillAfterScrape) {
+    if (_downloadSubtitleRetryRunning ||
+        !prefsRepo.videoSubtitleBackfillAfterScrape) {
       return;
     }
     if (service.registry.providers.isEmpty) return;
@@ -10246,7 +9481,7 @@ class AppModel
   /// ArgumentError → 调用方当「未配置」再弹一次配置引导，用户出不去。
   String? get readyVideoDownloadBackend {
     final QbConnectionConfig config = effectiveTorrentConfig(
-      qbConnectionConfig,
+      prefsRepo.qbConnectionConfig,
     );
     if (config.backend == QbConnectionConfig.backendFushiHost) {
       // 选了互联设备就只认它：没选定设备 = 没配好，不悄悄退回本机引擎。
@@ -10659,7 +9894,7 @@ class AppModel
   Future<void> _backfillSubtitlesForScrapedWork(
     VideoScrapedWorkNotice notice,
   ) async {
-    if (!videoSubtitleBackfillAfterScrape) return;
+    if (!prefsRepo.videoSubtitleBackfillAfterScrape) return;
     final VideoSubtitleBackfillService? service = _videoSubtitleBackfillService;
     // provider 一个都没配时 registry 是空的，搜了也只会得到空结果——别为此
     // 探一堆视频时长。
@@ -11331,9 +10566,6 @@ class AppModel
     }
   }
 
-  /// 用户添加的 BT 站。
-  List<BtSiteConfig> get btSites => prefsRepo.btSites;
-
   /// 增删改 / 启停 / 重新检测 BT 站后的统一写回口：落偏好 → 重建下载流水线
   /// 运行时（资源 provider 是构造期快照）→ 重建发现源注册表 → 唤醒因「没有
   /// 可用 BT 站」暂停的订阅（新站点下一次检查立刻接上，不等节流间隔）。
@@ -11698,42 +10930,14 @@ class AppModel
   bool _supportsEmbeddedTorrent() =>
       hostPlatform.isDesktop || hostPlatform.isAndroid;
 
-  /// 每系列记住的 Jimaku 字幕语言偏好（TODO-674）。
-  Map<String, String> get jimakuPreferredLanguages =>
-      prefsRepo.jimakuPreferredLanguages;
-
-  Future<void> setJimakuPreferredLanguage(String seriesKey, String langCode) =>
-      prefsRepo.setJimakuPreferredLanguage(seriesKey, langCode);
-
   /// 远端/流媒体视频用户手选的字幕来源持久化（退出重进恢复；根因见
   /// [PreferencesRepository.remoteSubtitleSources]）。
   String? remoteSubtitleSource(String bookUid, {int episodeIndex = 0}) =>
       prefsRepo.remoteSubtitleSource(bookUid, episodeIndex: episodeIndex);
 
-  Future<void> setRemoteSubtitleSource(
-    String bookUid,
-    int episodeIndex,
-    String? source,
-  ) => prefsRepo.setRemoteSubtitleSource(bookUid, episodeIndex, source);
-
   // 注：远端视频播放偏好（调轴/音轨/副字幕源/副字幕调轴）不再走本层门面——统一
   // 落 `video_remote_*_` prefs 键对（播放偏好同步泛化批，键定义在
   // fushi_library_host_service.dart，页面直用 prefsRepo.getPref/setPref）。
-
-  bool get reverseNavigationBar => prefsRepo.reverseNavigationBar;
-
-  /// MD3 悬浮底栏图标下是否显示标签（设置 · 外观，默认显示）。
-  bool get navBarLabelsVisible => prefsRepo.navBarLabelsVisible;
-  Future<void> setNavBarLabelsVisible(bool value) =>
-      prefsRepo.setNavBarLabelsVisible(value);
-  AdaptiveNavBarStyle get navBarStyle => prefsRepo.navBarStyle;
-  Future<void> setNavBarStyle(AdaptiveNavBarStyle value) =>
-      prefsRepo.setNavBarStyle(value);
-  void toggleReverseNavigationBar() => prefsRepo.toggleReverseNavigationBar();
-
-  bool get reverseReaderBottomBar => prefsRepo.reverseReaderBottomBar;
-  void toggleReverseReaderBottomBar() =>
-      prefsRepo.toggleReverseReaderBottomBar();
 
   /// Show the dictionary menu. This should be callable from many parts of the
   /// app, so it is appropriately handled by the model.
@@ -11799,7 +11003,7 @@ class AppModel
     countNotifier: countNotifier,
     totalNotifier: totalNotifier,
     onImportSuccess: onImportSuccess,
-    lowMemoryMode: lowMemoryMode,
+    lowMemoryMode: prefsRepo.lowMemoryMode,
     onMemoryError: onMemoryError,
   );
 
@@ -11823,7 +11027,7 @@ class AppModel
         file: file,
         progressNotifier: progressNotifier,
         onImportSuccess: onImportSuccess,
-        lowMemoryMode: lowMemoryMode,
+        lowMemoryMode: prefsRepo.lowMemoryMode,
         cssFiles: cssFiles,
         fontDirs: fontDirs,
         onMemoryError: onMemoryError,
@@ -11842,16 +11046,10 @@ class AppModel
 
   // ── dictionary auto-update (TODO-861③, ported from Hoshi 94d0c41) ────
 
-  bool get autoUpdateDictionaries => prefsRepo.autoUpdateDictionaries;
-  Future<void> setAutoUpdateDictionaries(bool value) =>
-      prefsRepo.setAutoUpdateDictionaries(value);
-
   DictionaryUpdateInterval get dictionaryUpdateInterval =>
       DictionaryUpdateInterval.fromName(prefsRepo.dictionaryUpdateIntervalName);
   Future<void> setDictionaryUpdateInterval(DictionaryUpdateInterval interval) =>
       prefsRepo.setDictionaryUpdateIntervalName(interval.name);
-
-  DateTime? get lastDictionaryUpdateAt => prefsRepo.lastDictionaryUpdateAt;
 
   /// TODO-861③：启动时 check-due 自动更新词典（前台、静默、不弹错）。先用纯函数
   /// [shouldAutoUpdateDictionaries] 守门（未开 / 未到期 / 无可更新 / 正忙 → 直接
@@ -11869,13 +11067,13 @@ class AppModel
   /// 落地」。收进同一把锁后，谁先谁独占，另一条直接跳过（自动更新本就是 check-due，
   /// 跳过一轮下次启动重来，零损失）。
   Future<void> maybeAutoUpdateDictionaries() async {
-    if (!autoUpdateDictionaries) return;
-    final List<Dictionary> updatable = dictionaries
+    if (!prefsRepo.autoUpdateDictionaries) return;
+    final List<Dictionary> updatable = dictRepo.dictionaries
         .where((Dictionary d) => d.isUpdatable)
         .toList();
     if (!shouldAutoUpdateDictionaries(
       now: DateTime.now(),
-      lastUpdate: lastDictionaryUpdateAt,
+      lastUpdate: prefsRepo.lastDictionaryUpdateAt,
       interval: dictionaryUpdateInterval,
       hasUpdatable: updatable.isNotEmpty,
       isBusy: dictionaryDownloadController.isBusy,
@@ -12013,7 +11211,7 @@ class AppModel
       resolve: (DictionaryDownloadHandoff handoff) =>
           resumableDictionaryImportFor(
             handoff: handoff,
-            installed: dictionaries,
+            installed: dictRepo.dictionaries,
             importer:
                 ({
                   required File file,
@@ -12049,17 +11247,6 @@ class AppModel
     return resumed.future;
   }
 
-  /// 用户手动指定词典内容语言（BCP-47），null = 恢复自动（读 index.json 声明）。
-  Future<void> setDictionaryLanguageOverride(
-    Dictionary dictionary,
-    String? language,
-  ) => dictRepo.setDictionaryLanguageOverride(dictionary, language);
-
-  Future<void> setDictionaryDisplayName(
-    Dictionary dictionary,
-    String? displayName,
-  ) => dictRepo.setDictionaryDisplayName(dictionary, displayName);
-
   /// BUG-2158：折叠三态循环（继承 → 显式展开 → 显式折叠 → 继承）。
   /// 旧的 `toggleDictionaryCollapsed` 双态入口已删除，不与本方法并存。
   Future<void> cycleDictionaryCollapseState(Dictionary dictionary) =>
@@ -12083,12 +11270,6 @@ class AppModel
         JapaneseLanguage.instance.languageCode,
         hidden,
       );
-
-  /// 开关混合词典的汉字部分（「汉字」分区里的开关），术语部分不受影响。
-  Future<void> setDictionaryKanjiPartHidden(
-    Dictionary dictionary,
-    bool hidden,
-  ) => dictRepo.setDictionaryKanjiPartHidden(dictionary, hidden);
 
   /// 汉字卡的折叠三态（拍板台 6uasoIUvSR，「汉字」分区里的折叠控件）：混合词典写它
   /// 汉字部分自己的键，纯 kanji 词典就是它自己的三态（它没有术语部分）。
@@ -12214,8 +11395,6 @@ class AppModel
       dictionarySearchAgainNotifier.notifyListeners();
     }
   }
-
-  void clearDictionaryResultsCache() => dictRepo.clearDictionaryResultsCache();
 
   /// Gets the raw unprocessed entries straight from a dictionary database
   /// given a search term. This will be processed later for user viewing.
@@ -12766,7 +11945,7 @@ class AppModel
     if (await platformServices.permission.hasExternalStoragePermission()) {
       return;
     }
-    if (isFirstTimeSetup) {
+    if (prefsRepo.isFirstTimeSetup) {
       FushiToast.show(
         msg: t.storage_permissions,
         toastLength: Toast.LENGTH_SHORT,
@@ -12880,7 +12059,7 @@ class AppModel
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
 
     if (recordHistory && item != null && mediaSource.implementsHistory) {
-      addMediaItem(item);
+      mediaHistoryRepo.addMediaItem(item);
     }
 
     final ctx = _ctx;
@@ -13067,12 +12246,6 @@ class AppModel
     searchTerm: searchTerm,
   );
 
-  void clearSearchHistory({required String historyKey}) =>
-      mediaHistoryRepo.clearSearchHistory(historyKey: historyKey);
-
-  List<String> getSearchHistory({required String historyKey}) =>
-      mediaHistoryRepo.getSearchHistory(historyKey: historyKey);
-
   bool isTermInSearchHistory({
     required String historyKey,
     required String searchTerm,
@@ -13114,11 +12287,6 @@ class AppModel
     );
   }
 
-  void clearStash() => mediaHistoryRepo.clearStash();
-  List<String> getStash() => mediaHistoryRepo.getStash();
-  bool isTermInStash(String searchTerm) =>
-      mediaHistoryRepo.isTermInStash(searchTerm);
-
   /// Shown when a query fails to be made to an online service. For example,
   /// when there is no internet connection.
   void showFailedToCommunicateMessage() {
@@ -13150,14 +12318,6 @@ class AppModel
   }
 
   // ── media item CRUD (delegated to MediaHistoryRepository) ───────────
-
-  void addMediaItem(MediaItem item) => mediaHistoryRepo.addMediaItem(item);
-
-  void updateMediaItem(MediaItem item) =>
-      mediaHistoryRepo.updateMediaItem(item);
-
-  void removeFromReadingList(String mediaIdentifier) =>
-      mediaHistoryRepo.removeFromReadingList(mediaIdentifier);
 
   Future<void> deleteMediaItem(MediaItem item) async {
     MediaSource mediaSource = item.getMediaSource(appModel: this);
@@ -13262,33 +12422,6 @@ class AppModel
 
   // ── player preferences (delegated to PreferencesRepository) ─────────
 
-  bool get playerHardwareAcceleration => prefsRepo.playerHardwareAcceleration;
-  void setPlayerHardwareAcceleration({required bool value}) =>
-      prefsRepo.setPlayerHardwareAcceleration(value: value);
-
-  // TODO-702：有声书退出即停（默认）/ 后台续播（可选）。转发偏好仓库。
-  bool get audiobookBackgroundPlay => prefsRepo.audiobookBackgroundPlay;
-  Future<void> setAudiobookBackgroundPlay({required bool value}) =>
-      prefsRepo.setAudiobookBackgroundPlay(value: value);
-
-  int get audiobookJumpThresholdSec => prefsRepo.audiobookJumpThresholdSec;
-  Future<void> setAudiobookJumpThresholdSec(int value) =>
-      prefsRepo.setAudiobookJumpThresholdSec(value);
-
-  bool get audiobookAutoTranscribe => prefsRepo.audiobookAutoTranscribe;
-  Future<void> setAudiobookAutoTranscribe({required bool value}) =>
-      prefsRepo.setAudiobookAutoTranscribe(value: value);
-
-  bool get audiobookAutoTranscribeWithoutText =>
-      prefsRepo.audiobookAutoTranscribeWithoutText;
-  Future<void> setAudiobookAutoTranscribeWithoutText({required bool value}) =>
-      prefsRepo.setAudiobookAutoTranscribeWithoutText(value: value);
-
-  bool get audiobookFolderImportTranscribe =>
-      prefsRepo.audiobookFolderImportTranscribe;
-  Future<void> setAudiobookFolderImportTranscribe({required bool value}) =>
-      prefsRepo.setAudiobookFolderImportTranscribe(value: value);
-
   /// 书架文件夹导入 / 本地书籍来源扫描的转录端口：书配上了有声书音频但没有字幕时，
   /// 把音频排进转录队列、转完对齐到这本书。本机没有 ASR、总开关或子开关任一关着时
   /// 为 null（[folderImportTranscribeEnabled]；扫描器把这类书计入「缺字幕」）。
@@ -13315,17 +12448,6 @@ class AppModel
   }
 
   // ── player streams & audio handler (delegated to AudioController) ───
-
-  Stream<MediaPlayIntent> get playIntentStream => audioCtrl.playIntentStream;
-  Stream<Duration> get seekStream => audioCtrl.seekStream;
-  Stream<void> get rewindStream => audioCtrl.rewindStream;
-  Stream<void> get fastForwardStream => audioCtrl.fastForwardStream;
-  Stream<void> get skipNextStream => audioCtrl.skipNextStream;
-  Stream<void> get skipPreviousStream => audioCtrl.skipPreviousStream;
-  Stream<void> get toggleFloatingLyricStream =>
-      audioCtrl.toggleFloatingLyricStream;
-
-  FushiAudioHandler? get audioHandler => audioCtrl.audioHandler;
 
   Future<void> initialiseAudioHandler() => audioCtrl.initialiseHandler();
 
@@ -13392,7 +12514,9 @@ class AppModel
   /// attach 时会用 reader 明暗的同一套构造覆盖（`_readerFloatingLyricStyle`）。
   FloatingLyricStyle _appLevelFloatingLyricStyle() {
     return buildFloatingLyricStyle(
-      theme: themeMode == ThemeMode.dark ? darkTheme : theme,
+      theme: themeNotifier.themeMode == ThemeMode.dark
+          ? themeNotifier.darkTheme
+          : themeNotifier.theme,
       settings: floatingLyricStyleSettings(),
     );
   }
@@ -13446,12 +12570,12 @@ class AppModel
   /// 通知栏「悬浮字幕」custom action / 设置开关翻转悬浮窗（含偏好读写）。返回 false
   /// 表示开启失败（如缺 overlay 权限）。
   Future<bool> toggleFloatingLyricFromControls() async {
-    final bool currentlyOn = showFloatingLyric;
+    final bool currentlyOn = prefsRepo.showFloatingLyric;
     final bool ok = await audiobookSession.toggleFloatingLyric(
       currentlyOn: currentlyOn,
     );
     if (!ok) return false;
-    await setShowFloatingLyric(!currentlyOn);
+    await prefsRepo.setShowFloatingLyric(!currentlyOn);
     notifyListeners();
     return true;
   }
@@ -13468,8 +12592,8 @@ class AppModel
       return BackgroundListenResult.noAudio;
     }
     // 开启悬浮窗偏好，让 session.start 的 _startBackgroundSurfaces 自动拉起悬浮窗。
-    if (!showFloatingLyric) {
-      await setShowFloatingLyric(true);
+    if (!prefsRepo.showFloatingLyric) {
+      await prefsRepo.setShowFloatingLyric(true);
     }
     try {
       final controller = await audiobookSession.start(
@@ -13503,8 +12627,8 @@ class AppModel
   /// 停止后台听书会话（迷你条 / 悬浮窗关闭 → 完全停止）。
   Future<void> stopBackgroundListening() async {
     await audiobookSession.stop();
-    if (showFloatingLyric) {
-      await setShowFloatingLyric(false);
+    if (prefsRepo.showFloatingLyric) {
+      await prefsRepo.setShowFloatingLyric(false);
     }
     notifyListeners();
   }
@@ -13529,95 +12653,35 @@ class AppModel
 
   // ── search & dictionary display (delegated to PreferencesRepository) ─
 
-  bool get autoSearchEnabled => prefsRepo.autoSearchEnabled;
-  void toggleAutoSearchEnabled() => prefsRepo.toggleAutoSearchEnabled();
-
-  // TODO-861②：是否扫描非日文文本（选区/查词）。默认 true，向后兼容。
-  bool get scanNonJapaneseText => prefsRepo.scanNonJapaneseText;
-  Future<void> setScanNonJapaneseText(bool value) =>
-      prefsRepo.setScanNonJapaneseText(value);
-
-  int get defaultSearchDebounceDelay => prefsRepo.defaultSearchDebounceDelay;
-  int get searchDebounceDelay => prefsRepo.searchDebounceDelay;
-  void setSearchDebounceDelay(int debounceDelay) =>
-      prefsRepo.setSearchDebounceDelay(debounceDelay);
-
-  double get defaultDictionaryFontSize => prefsRepo.defaultDictionaryFontSize;
-  double get dictionaryFontSize => prefsRepo.dictionaryFontSize;
-  void setDictionaryFontSize(double fontSize) =>
-      prefsRepo.setDictionaryFontSize(fontSize);
-
-  double get defaultPopupMaxWidth => prefsRepo.defaultPopupMaxWidth;
-  double get popupMaxWidth => prefsRepo.popupMaxWidth;
-  void setPopupMaxWidth(double width) => prefsRepo.setPopupMaxWidth(width);
-
-  double get defaultPopupMaxHeight => prefsRepo.defaultPopupMaxHeight;
-  double get popupMaxHeight => prefsRepo.popupMaxHeight;
-  void setPopupMaxHeight(double height) => prefsRepo.setPopupMaxHeight(height);
-
-  // 查词弹窗尺寸精细化（2026-07-13）：app 外覆盖窗 / 浏览器扩展的独立尺寸键。
-  bool get overlayLookupIndependentSize =>
-      prefsRepo.overlayLookupIndependentSize;
-  Future<void> setOverlayLookupIndependentSize(bool value) =>
-      prefsRepo.setOverlayLookupIndependentSize(value);
-  double get overlayLookupMaxWidth => prefsRepo.overlayLookupMaxWidth;
-  void setOverlayLookupMaxWidth(double width) =>
-      prefsRepo.setOverlayLookupMaxWidth(width);
-  double get overlayLookupMaxHeight => prefsRepo.overlayLookupMaxHeight;
-  void setOverlayLookupMaxHeight(double height) =>
-      prefsRepo.setOverlayLookupMaxHeight(height);
-
-  bool get extensionPopupIndependentSize =>
-      prefsRepo.extensionPopupIndependentSize;
-  Future<void> setExtensionPopupIndependentSize(bool value) =>
-      prefsRepo.setExtensionPopupIndependentSize(value);
-  double get extensionPopupMaxWidth => prefsRepo.extensionPopupMaxWidth;
-  void setExtensionPopupMaxWidth(double width) =>
-      prefsRepo.setExtensionPopupMaxWidth(width);
-  double get extensionPopupMaxHeight => prefsRepo.extensionPopupMaxHeight;
-  void setExtensionPopupMaxHeight(double height) =>
-      prefsRepo.setExtensionPopupMaxHeight(height);
-
-  bool get galCardLookupIndependentSize =>
-      prefsRepo.galCardLookupIndependentSize;
-  Future<void> setGalCardLookupIndependentSize(bool value) =>
-      prefsRepo.setGalCardLookupIndependentSize(value);
-  double get galCardLookupMaxWidth => prefsRepo.galCardLookupMaxWidth;
-  void setGalCardLookupMaxWidth(double width) =>
-      prefsRepo.setGalCardLookupMaxWidth(width);
-  double get galCardLookupMaxHeight => prefsRepo.galCardLookupMaxHeight;
-  void setGalCardLookupMaxHeight(double height) =>
-      prefsRepo.setGalCardLookupMaxHeight(height);
-
   /// 游戏内查词卡的「有效最大宽高」（跟随 app 内 / 解锁后独立）。
   /// 与 [overlayLookupEffectiveSize] 分开：卡片贴在游戏客户区里，合适尺寸与浮在整块
   /// 桌面上的覆盖窗本就不同，共用一个值必然一大一小。
   LookupSize get galCardLookupEffectiveSize => effectiveLookupSize(
-    independent: galCardLookupIndependentSize,
-    sceneWidth: galCardLookupMaxWidth,
-    sceneHeight: galCardLookupMaxHeight,
-    sharedWidth: popupMaxWidth,
-    sharedHeight: popupMaxHeight,
+    independent: prefsRepo.galCardLookupIndependentSize,
+    sceneWidth: prefsRepo.galCardLookupMaxWidth,
+    sceneHeight: prefsRepo.galCardLookupMaxHeight,
+    sharedWidth: prefsRepo.popupMaxWidth,
+    sharedHeight: prefsRepo.popupMaxHeight,
   );
 
   /// app 外覆盖查词卡的「有效最大宽高」（跟随 app 内 / 解锁后独立）。
   /// controller 的窗口尺寸测算读它，而不是直接读 [popupMaxWidth]/[popupMaxHeight]。
   LookupSize get overlayLookupEffectiveSize => effectiveLookupSize(
-    independent: overlayLookupIndependentSize,
-    sceneWidth: overlayLookupMaxWidth,
-    sceneHeight: overlayLookupMaxHeight,
-    sharedWidth: popupMaxWidth,
-    sharedHeight: popupMaxHeight,
+    independent: prefsRepo.overlayLookupIndependentSize,
+    sceneWidth: prefsRepo.overlayLookupMaxWidth,
+    sceneHeight: prefsRepo.overlayLookupMaxHeight,
+    sharedWidth: prefsRepo.popupMaxWidth,
+    sharedHeight: prefsRepo.popupMaxHeight,
   );
 
   /// 浏览器扩展弹窗的「有效最大宽高」（跟随 app 内 / 解锁后独立）。
   /// [browserExtensionThemeColors] 下发的 `--fushi-popup-max-*` 读它。
   LookupSize get extensionPopupEffectiveSize => effectiveLookupSize(
-    independent: extensionPopupIndependentSize,
-    sceneWidth: extensionPopupMaxWidth,
-    sceneHeight: extensionPopupMaxHeight,
-    sharedWidth: popupMaxWidth,
-    sharedHeight: popupMaxHeight,
+    independent: prefsRepo.extensionPopupIndependentSize,
+    sceneWidth: prefsRepo.extensionPopupMaxWidth,
+    sceneHeight: prefsRepo.extensionPopupMaxHeight,
+    sharedWidth: prefsRepo.popupMaxWidth,
+    sharedHeight: prefsRepo.popupMaxHeight,
   );
 
   /// [extensionPopupEffectiveSize] 按给定偏好算（同 [popupDictionaryColumnsIn]）。
@@ -13644,68 +12708,17 @@ class AppModel
       maxWidth: maxWidth,
       maxHeight: maxHeight,
     );
-    unawaited(setExtensionPopupIndependentSize(true));
-    setExtensionPopupMaxWidth(size.width);
-    setExtensionPopupMaxHeight(size.height);
+    unawaited(prefsRepo.setExtensionPopupIndependentSize(true));
+    prefsRepo.setExtensionPopupMaxWidth(size.width);
+    prefsRepo.setExtensionPopupMaxHeight(size.height);
   }
-
-  bool get popupInstantScroll => prefsRepo.popupInstantScroll;
-  Future<void> setPopupInstantScroll(bool value) =>
-      prefsRepo.setPopupInstantScroll(value);
-
-  // 瞬时滚动步长（占视口比例，clamp 0.1–1.0）：滚轮一格 / 手指滑满一步各一个旋钮。
-  double get popupInstantScrollWheelStep =>
-      prefsRepo.popupInstantScrollWheelStep;
-  Future<void> setPopupInstantScrollWheelStep(double value) =>
-      prefsRepo.setPopupInstantScrollWheelStep(value);
-  double get popupInstantScrollTouchStep =>
-      prefsRepo.popupInstantScrollTouchStep;
-  Future<void> setPopupInstantScrollTouchStep(double value) =>
-      prefsRepo.setPopupInstantScrollTouchStep(value);
-
-  // BUG-1026：查词弹窗滚轮速度倍率（默认 1.0，clamp 0.5–5.0）。
-  double get popupWheelSpeed => prefsRepo.popupWheelSpeed;
-  Future<void> setPopupWheelSpeed(double value) =>
-      prefsRepo.setPopupWheelSpeed(value);
-
-  bool get popupBottomDocked => prefsRepo.popupBottomDocked;
-  Future<void> setPopupBottomDocked(bool value) =>
-      prefsRepo.setPopupBottomDocked(value);
-
-  /// 底部停靠在 [module] 的媒体页里是否启用：每个模块一个独立开关，不受
-  /// [popupBottomDocked] 门控（BUG-4713）。
-  bool popupBottomDockedIn(ModuleId module) =>
-      prefsRepo.popupBottomDockedIn(module);
-  Future<void> setPopupBottomDockedIn(ModuleId module, bool value) =>
-      prefsRepo.setPopupBottomDockedIn(module, value);
 
   /// 查词弹窗宿主实际是否走底部停靠：宿主所属模块自己的开关。[module] 为 `null`
   /// （查词页 / 外部弹窗 / 悬浮歌词等不属于四个媒体模块的宿主）时听
   /// [popupBottomDocked]。弹窗宿主一律经它判定，不再直读 [popupBottomDocked]。
-  bool popupBottomDockedFor(ModuleId? module) =>
-      module == null ? popupBottomDocked : popupBottomDockedIn(module);
-
-  bool get isFirstTimeSetup => prefsRepo.isFirstTimeSetup;
-  void setFirstTimeSetupFlag() => prefsRepo.setFirstTimeSetupFlag();
-
-  bool get onboardingCompleted => prefsRepo.onboardingCompleted;
-  Future<void> setOnboardingCompleted({required bool value}) =>
-      prefsRepo.setOnboardingCompleted(value: value);
-
-  bool get onboardingFinished => prefsRepo.onboardingFinished;
-  Future<void> setOnboardingFinished({required bool value}) =>
-      prefsRepo.setOnboardingFinished(value: value);
-
-  bool get onboardingHomeCardDismissed => prefsRepo.onboardingHomeCardDismissed;
-  Future<void> setOnboardingHomeCardDismissed({required bool value}) =>
-      prefsRepo.setOnboardingHomeCardDismissed(value: value);
-
-  /// 「功能模块」用户意愿的读写。**平台判据不在这里**——见 [moduleVisibility]。
-  ///
-  /// 没装载就读抛：模块门控的消费方（导航、设置 schema 的 `visible` 谓词与搜索索引、
-  /// 各页入口）都在初始化完成后的界面里（主进程与弹窗进程的根组件在 `isInitialised`
-  /// 之前只画加载态）。以前装载前按出厂默认 fail-open，那是拿默认值冒充用户意愿。
-  bool moduleEnabled(ModuleId module) => prefsRepo.moduleEnabled(module);
+  bool popupBottomDockedFor(ModuleId? module) => module == null
+      ? prefsRepo.popupBottomDocked
+      : prefsRepo.popupBottomDockedIn(module);
 
   Future<void> setModuleEnabled(ModuleId module, bool value) async {
     await prefsRepo.setModuleEnabled(module, value);
@@ -13715,7 +12728,7 @@ class AppModel
     if (module == ModuleId.srs &&
         value &&
         prefsRepo.getPref(kStatDayResetHourPrefKey) == null) {
-      await setStatDayResetHour(SrsDayContext.defaultRolloverHour);
+      await prefsRepo.setStatDayResetHour(SrsDayContext.defaultRolloverHour);
     }
     // 设置 schema 树按 locale 记忆化，两张投影表（阅读器/视频快捷面板）也惰性缓存。
     // 模块可见性会改变这些树的过滤结果，故翻转开关必须丢弃快照，否则快捷面板会
@@ -13757,13 +12770,6 @@ class AppModel
     }
   }
 
-  /// 「功能模块」的用户排序（底栏 / 侧栏 tab 顺序，见 [ModuleVisibility.order]）。
-  /// 没装载就读抛，理由同 [moduleEnabled]。
-  List<ModuleId> get moduleOrder => prefsRepo.moduleOrder;
-
-  /// 「设置」tab 在用户排序里的位置；null = 最后（见 [ModuleVisibility.settingsSlot]）。
-  int? get moduleSettingsSlot => prefsRepo.moduleSettingsSlot;
-
   Future<void> setModuleOrder(
     List<ModuleId> order, {
     required int? settingsSlot,
@@ -13782,9 +12788,9 @@ class AppModel
   /// （galgame）在 Linux CI 上被静默滤掉而本机全绿。
   @override
   ModuleVisibility get moduleVisibility => ModuleVisibility.resolve(
-    prefOf: moduleEnabled,
-    order: moduleOrder,
-    settingsSlot: moduleSettingsSlot,
+    prefOf: prefsRepo.moduleEnabled,
+    order: prefsRepo.moduleOrder,
+    settingsSlot: prefsRepo.moduleSettingsSlot,
     isWindows: platformServices.isWindows,
     isDesktop: platformServices.isDesktop,
     isIOS: platformServices.isIOS,
@@ -13804,38 +12810,11 @@ class AppModel
   bool get gamesOffersExternalTexthooker => gamesModuleForm
       .offersExternalTexthooker(isDesktop: platformServices.isDesktop);
 
-  /// 是否已展示过「上传/做种」首用提示（下载对话框首次推送时弹一次性提醒）。
-  bool get torrentUploadIntroShown => prefsRepo.torrentUploadIntroShown;
-  Future<void> setTorrentUploadIntroShown() =>
-      prefsRepo.setTorrentUploadIntroShown();
-
-  /// BT / 磁力下载前的 P2P 说明是否已勾「不再提示」（见 `p2p_download_notice.dart`）。
-  bool get p2pDownloadNoticeDismissed => prefsRepo.p2pDownloadNoticeDismissed;
-  Future<void> setP2pDownloadNoticeDismissed() =>
-      prefsRepo.setP2pDownloadNoticeDismissed();
-
-  /// 第三方游戏资源站下载前的风险说明是否已勾「不再提示」。
-  bool get gameResourceNoticeDismissed => prefsRepo.gameResourceNoticeDismissed;
-  Future<void> setGameResourceNoticeDismissed() =>
-      prefsRepo.setGameResourceNoticeDismissed();
-
-  /// 「下载」改名「浏览」的一次性搬迁提示是否已处理（见 `browse_moved_notice.dart`）。
-  bool get browseMovedNoticeHandled => prefsRepo.browseMovedNoticeHandled;
-  Future<void> setBrowseMovedNoticeHandled() =>
-      prefsRepo.setBrowseMovedNoticeHandled();
-
   @override
   int get maximumTerms => prefsRepo.maximumTerms;
-  void setMaximumTerms(int value) => prefsRepo.setMaximumTerms(value);
-
-  /// 词典扫描窗口长度（码点，反馈 ezCjUoU2QM）；引擎经 [FushiDicts.scanLengthReader]
-  /// 直接读同一个偏好，这里只给设置页用。
-  int get lookupScanLength => prefsRepo.lookupScanLength;
-  Future<void> setLookupScanLength(int value) =>
-      prefsRepo.setLookupScanLength(value);
-
   void addToDictionaryHistory({required DictionarySearchResult result}) {
-    MediaType mediaType = mediaTypes.values.toList()[currentHomeTabIndex];
+    MediaType mediaType = mediaTypes.values
+        .toList()[prefsRepo.currentHomeTabIndex];
     if (mediaType != DictionaryMediaType.instance) {
       ScrollController scrollController =
           DictionaryMediaType.instance.scrollController;
@@ -14012,32 +12991,8 @@ class AppModel
 
   // ── tags, card export, CSS (delegated) ──────────────────────────────
 
-  String get savedTags => prefsRepo.savedTags;
-  void setSavedTags(String value) => prefsRepo.setSavedTags(value);
-
-  bool get autoAddBookNameToTags => prefsRepo.autoAddBookNameToTags;
-  void toggleAutoAddBookNameToTags() => prefsRepo.toggleAutoAddBookNameToTags();
-
-  bool get autoAddCharPositionToTags => prefsRepo.autoAddCharPositionToTags;
-  void toggleAutoAddCharPositionToTags() =>
-      prefsRepo.toggleAutoAddCharPositionToTags();
-
-  // TODO-1650 制卡图片/GIF 清晰度档 + 音频质量档（透传 prefsRepo）。默认档 = 旧压缩档
-  // （现状零破坏）。制卡消费点用 [MiningMediaCompression.resolve] 据这两个档组装媒体档。
-  int get miningImageQuality => prefsRepo.miningImageQuality;
-  void setMiningImageQuality(int tier) => prefsRepo.setMiningImageQuality(tier);
-  int get miningAudioQuality => prefsRepo.miningAudioQuality;
-  void setMiningAudioQuality(int tier) => prefsRepo.setMiningAudioQuality(tier);
-
   // 互联「制卡到服务端」开关（透传 prefsRepo）。默认 false=本地制卡。没装载就读抛。
   bool get mineToServerEnabled => prefsRepo.mineToServer;
-  Future<void> setMineToServer(bool value) => prefsRepo.setMineToServer(value);
-
-  /// 「制卡到已配对设备」每台主机的「保存到」（hostId → 目标；没有条目 = 主机默认，§4.8）。
-  Map<String, RemoteMiningTarget> get mineToServerTargets =>
-      prefsRepo.mineToServerTargets;
-  Map<String, String> get mineToServerTargetLabels =>
-      prefsRepo.mineToServerTargetLabels;
   Future<void> setMineToServerTarget(
     String hostId,
     RemoteMiningTarget? target, {
@@ -14068,8 +13023,6 @@ class AppModel
     );
   }
 
-  // 挖词目标 = Fushi 复习时的「后台制卡」（透传 prefsRepo）：装饰链每次制卡现读它。
-  bool get srsMiningBackground => prefsRepo.srsMiningBackground;
   Future<void> setSrsMiningBackground(bool value) =>
       prefsRepo.setSrsMiningBackground(value: value);
 
@@ -14084,16 +13037,6 @@ class AppModel
   Future<void> setHomeWidgetLayout(HomeWidgetLayout layout) =>
       prefsRepo.setHomeWidgetLayout(encodeHomeWidgetLayout(layout));
 
-  // 复习卡片浏览器的保存视图（JSON，透传 prefsRepo）。
-  String get srsBrowseSavedViews => prefsRepo.srsBrowseSavedViews;
-  Future<void> setSrsBrowseSavedViews(String json) =>
-      prefsRepo.setSrsBrowseSavedViews(json);
-
-  // 复习卡片浏览器表格选的列（透传 prefsRepo）。
-  String get srsBrowseTableColumns => prefsRepo.srsBrowseTableColumns;
-  Future<void> setSrsBrowseTableColumns(String columns) =>
-      prefsRepo.setSrsBrowseTableColumns(columns);
-
   // 复习卡面外观（透传 prefsRepo）。
   // 词频聚合不是卡面自己的设置，跟随查词的「词频聚合」叠上去（见
   // SrsCardAppearance.aggregateFrequency）。
@@ -14103,15 +13046,6 @@ class AppModel
   Future<void> setSrsCardAppearance(SrsCardAppearance appearance) =>
       prefsRepo.setSrsCardAppearance(appearance.encode());
 
-  // 复习页顶栏悬浮（透传 prefsRepo）。
-  bool get srsReviewChromeFloating => prefsRepo.srsReviewChromeFloating;
-  Future<void> setSrsReviewChromeFloating(bool value) =>
-      prefsRepo.setSrsReviewChromeFloating(value);
-
-  // 复习页评分栏只留「重来 / 良好」（透传 prefsRepo）。
-  bool get srsReviewHideHardEasy => prefsRepo.srsReviewHideHardEasy;
-  Future<void> setSrsReviewHideHardEasy(bool value) =>
-      prefsRepo.setSrsReviewHideHardEasy(value);
   // 复习页布局（透传 prefsRepo）。
   SrsReviewReplayButton get srsReviewReplayButton =>
       SrsReviewReplayButton.fromWire(prefsRepo.srsReviewReplayButton);
@@ -14127,54 +13061,6 @@ class AppModel
       SrsReviewImageSize.fromWire(prefsRepo.srsReviewImageSize);
   Future<void> setSrsReviewImageSize(SrsReviewImageSize value) =>
       prefsRepo.setSrsReviewImageSize(value.wire);
-  bool get srsReviewShowIntervals => prefsRepo.srsReviewShowIntervals;
-  Future<void> setSrsReviewShowIntervals(bool value) =>
-      prefsRepo.setSrsReviewShowIntervals(value);
-  bool get srsReviewShowCounts => prefsRepo.srsReviewShowCounts;
-  Future<void> setSrsReviewShowCounts(bool value) =>
-      prefsRepo.setSrsReviewShowCounts(value);
-  bool get srsReviewInlineEdit => prefsRepo.srsReviewInlineEdit;
-  Future<void> setSrsReviewInlineEdit(bool value) =>
-      prefsRepo.setSrsReviewInlineEdit(value);
-  double get srsReviewVolume => prefsRepo.srsReviewVolume;
-  Future<void> setSrsReviewVolume(double value) =>
-      prefsRepo.setSrsReviewVolume(value);
-  double get srsReviewZoom => prefsRepo.srsReviewZoom;
-
-  /// 复习同步 v2 的文件夹存储位置（设备本地；透传 prefsRepo）。
-  List<SrsFolderLocation> get srsFolderLocations =>
-      prefsRepo.srsFolderLocations;
-  Future<void> setSrsFolderLocations(List<SrsFolderLocation> value) =>
-      prefsRepo.setSrsFolderLocations(value);
-
-  /// 移除文件夹位置 [id]：配置里去掉、同一个事务里记进「内核待忘」清单（透传 prefsRepo，见
-  /// [PreferencesRepository.removeSrsFolderLocation]）。
-  Future<void> removeSrsFolderLocation(String id) =>
-      prefsRepo.removeSrsFolderLocation(id);
-
-  /// 移除了、复习内核还没忘掉的位置身份（同步调度器逐个 `location_forget`）。
-  Set<String> get srsPendingLocationForgets =>
-      prefsRepo.srsPendingLocationForgets;
-  Future<void> markSrsLocationForgotten(String locationId) =>
-      prefsRepo.markSrsLocationForgotten(locationId);
-
-  /// 复习同步 v2 里这台设备关掉的通道位置（设备本地；透传 prefsRepo）。
-  Set<String> get srsDisabledLocations => prefsRepo.srsDisabledLocations;
-  Future<void> setSrsLocationEnabled(String locationId, bool enabled) =>
-      prefsRepo.setSrsLocationEnabled(locationId, enabled);
-
-  /// 复习同步 v2 各存储位置的加密密钥（设备本地凭据；透传 prefsRepo）。
-  Map<String, SrsLocationKey> get srsLocationKeys => prefsRepo.srsLocationKeys;
-  Future<void> setSrsLocationKey(String locationId, SrsLocationKey? key) =>
-      prefsRepo.setSrsLocationKey(locationId, key);
-
-  /// 首次同步 v2 是否已确认（设备本地）。
-  bool get srsSync2MergeConfirmed => prefsRepo.srsSync2MergeConfirmed;
-  Future<void> setSrsSync2MergeConfirmed(bool value) =>
-      prefsRepo.setSrsSync2MergeConfirmed(value);
-  Future<void> setSrsReviewZoom(double value) =>
-      prefsRepo.setSrsReviewZoom(value);
-
   // 挖词目标 = Fushi 复习时的落地位置（牌组 / 笔记类型 / 非内置类型的字段映射）。
   SrsMiningDestination get srsMiningDestination =>
       srsMiningDestinationIn(prefsRepo);
@@ -14184,11 +13070,6 @@ class AppModel
     final PreferencesRepository prefs = prefsRepo;
     return prefs.withoutWorkScope(() => srsMiningDestinationIn(prefs));
   }
-
-  Future<void> setSrsMiningDeckId(String id) =>
-      prefsRepo.setSrsMiningDeckId(id);
-  Future<void> setSrsMiningNoteTypeId(String id) =>
-      prefsRepo.setSrsMiningNoteTypeId(id);
 
   /// 写一个非 Lapis 笔记类型某字段的映射（[template] 为空串 = 明确不填）。
   Future<void> setSrsMiningFieldMapping(
@@ -14205,108 +13086,15 @@ class AppModel
     return prefsRepo.setSrsMiningFieldMappings(all);
   }
 
-  // 视频制卡封面图片模式（片段 / GIF / 制卡时当前帧 / 字幕开头帧，透传 prefsRepo）。默认：全新安装 videoClip、存量升级 gif。
-  VideoMiningImageMode get videoMiningImageMode =>
-      prefsRepo.videoMiningImageMode;
-  void setVideoMiningImageMode(VideoMiningImageMode mode) =>
-      prefsRepo.setVideoMiningImageMode(mode);
-
-  // 视频制卡句子音频来源（当前播放音轨 / 指定音轨 / 中置声道，透传 prefsRepo）。默认当前播放音轨。
-  SentenceAudioSourcePick get videoMiningAudioSource =>
-      prefsRepo.videoMiningAudioSource;
-  Future<void> setVideoMiningAudioSource(SentenceAudioSourcePick pick) =>
-      prefsRepo.setVideoMiningAudioSource(pick);
-
-  // 在线视频制卡弹窗等不等（后台 / 看完再制卡 / 等待完成，透传 prefsRepo）。默认后台。
-  VideoOnlineMiningMode get videoOnlineMiningMode =>
-      prefsRepo.videoOnlineMiningMode;
-  Future<void> setVideoOnlineMiningMode(VideoOnlineMiningMode mode) =>
-      prefsRepo.setVideoOnlineMiningMode(mode);
-
-  // 暂停时识别画面文字的范围（透传 prefsRepo）。默认所有视频。
-  VideoPauseOcrScope get videoPauseOcrScope => prefsRepo.videoPauseOcrScope;
-  Future<void> setVideoPauseOcrScope(VideoPauseOcrScope scope) =>
-      prefsRepo.setVideoPauseOcrScope(scope);
-
-  VideoMiningImageMode get galMiningImageMode => prefsRepo.galMiningImageMode;
-  void setGalMiningImageMode(VideoMiningImageMode mode) =>
-      prefsRepo.setGalMiningImageMode(mode);
-
-  // 动图编码格式（AVIF / WebP / GIF，透传 prefsRepo）。默认 avif。与上面的「封面模式」
-  // 正交：模式选用不用动图，格式选动图怎么编码。
-  MiningAnimatedFormat get videoMiningAnimatedFormat =>
-      prefsRepo.videoMiningAnimatedFormat;
-  void setVideoMiningAnimatedFormat(MiningAnimatedFormat format) =>
-      prefsRepo.setVideoMiningAnimatedFormat(format);
-
-  MiningAnimatedFormat get galMiningAnimatedFormat =>
-      prefsRepo.galMiningAnimatedFormat;
-
-  /// 「高级制卡」卡片字段分区里显示的字段名（反馈 -K86qlwBg6）；null = 从没选过。
-  List<String>? get advancedMiningVisibleFields =>
-      prefsRepo.advancedMiningVisibleFields;
-  Future<void> setAdvancedMiningVisibleFields(List<String> names) =>
-      prefsRepo.setAdvancedMiningVisibleFields(names);
-
-  /// 「高级制卡」对话框的分区布局（反馈 aZ99bm9R6K）。
-  AdvancedMiningLayout get advancedMiningLayout =>
-      prefsRepo.advancedMiningLayout;
-  Future<void> setAdvancedMiningLayout(AdvancedMiningLayout layout) =>
-      prefsRepo.setAdvancedMiningLayout(layout);
-
-  /// 制卡动图只播放一次（反馈 ZxyIMK-C5V）。
-  bool get miningAnimatedPlayOnce => prefsRepo.miningAnimatedPlayOnce;
-  Future<void> setMiningAnimatedPlayOnce(bool value) =>
-      prefsRepo.setMiningAnimatedPlayOnce(value);
-  void setGalMiningAnimatedFormat(MiningAnimatedFormat format) =>
-      prefsRepo.setGalMiningAnimatedFormat(format);
-
-  // 静图（截图）编码格式（JPG / PNG，透传 prefsRepo）。默认 jpg=现状。与上面两轴正交：
-  // 模式选用不用动图与取哪帧，本项只管那帧怎么编码。
-  MiningStillFormat get videoMiningStillFormat =>
-      prefsRepo.videoMiningStillFormat;
-  void setVideoMiningStillFormat(MiningStillFormat format) =>
-      prefsRepo.setVideoMiningStillFormat(format);
-
-  MiningStillFormat get galMiningStillFormat => prefsRepo.galMiningStillFormat;
-  void setGalMiningStillFormat(MiningStillFormat format) =>
-      prefsRepo.setGalMiningStillFormat(format);
-
-  // 音画同步片段格式（WebM VP9 / WebM AV1 / MP4，透传 prefsRepo）。默认由偏好层推导
-  // （老 MP4 片段用户保持 MP4，其余平台默认）。仅封面模式为 videoClip 时生效。
-  MiningClipFormat get videoMiningClipFormat => prefsRepo.videoMiningClipFormat;
-  void setVideoMiningClipFormat(MiningClipFormat format) =>
-      prefsRepo.setVideoMiningClipFormat(format);
-
-  MiningClipFormat get galMiningClipFormat => prefsRepo.galMiningClipFormat;
-  void setGalMiningClipFormat(MiningClipFormat format) =>
-      prefsRepo.setGalMiningClipFormat(format);
-
-  // galgame 制卡句子音频长度策略（反馈 II3jOBIhT5，透传 prefsRepo）。
-  GalMiningAudioMode get galMiningAudioMode => prefsRepo.galMiningAudioMode;
-  Future<void> setGalMiningAudioMode(GalMiningAudioMode mode) =>
-      prefsRepo.setGalMiningAudioMode(mode);
-  int get galMiningAudioSeconds => prefsRepo.galMiningAudioSeconds;
-  Future<void> setGalMiningAudioSeconds(int seconds) =>
-      prefsRepo.setGalMiningAudioSeconds(seconds);
-
-  /// 单游戏 gal 制卡设置覆盖层（反馈 3dRZdakRdJ，透传 prefsRepo）。
-  GalGameMiningOverrides galMiningOverrides(String gameId) =>
-      prefsRepo.galMiningOverrides(gameId);
-  Future<void> setGalMiningOverrides(
-    String gameId,
-    GalGameMiningOverrides overrides,
-  ) => prefsRepo.setGalMiningOverrides(gameId, overrides);
-
   /// 全局 gal 制卡设置（设置页那一组）。
   GalMiningSettings get galMiningGlobalSettings => GalMiningSettings(
-    imageMode: galMiningImageMode,
-    animatedFormat: galMiningAnimatedFormat,
-    stillFormat: galMiningStillFormat,
-    clipFormat: galMiningClipFormat,
+    imageMode: prefsRepo.galMiningImageMode,
+    animatedFormat: prefsRepo.galMiningAnimatedFormat,
+    stillFormat: prefsRepo.galMiningStillFormat,
+    clipFormat: prefsRepo.galMiningClipFormat,
     audioLimit: GalMiningAudioLimit(
-      mode: galMiningAudioMode,
-      seconds: galMiningAudioSeconds,
+      mode: prefsRepo.galMiningAudioMode,
+      seconds: prefsRepo.galMiningAudioSeconds,
     ),
   );
 
@@ -14321,68 +13109,18 @@ class AppModel
     if (gameId == null || gameId.isEmpty) return global;
     return GalMiningSettings.resolve(
       global: global,
-      overrides: galMiningOverrides(gameId),
+      overrides: prefsRepo.galMiningOverrides(gameId),
     );
   }
 
-  /// 高级制卡句子音频起止微调步长（毫秒，反馈 3_VB7kAeHj），各宿主共用。
-  int get advancedMiningAudioNudgeStepMs =>
-      prefsRepo.advancedMiningAudioNudgeStepMs;
   void setAdvancedMiningAudioNudgeStepMs(int ms) =>
       unawaited(prefsRepo.setAdvancedMiningAudioNudgeStepMs(ms));
-
-  /// 制卡句子音频头/尾 padding（毫秒），视频字幕与有声书两条制卡链共用。
-  int get miningAudioHeadPadMs => prefsRepo.miningAudioHeadPadMs;
-  void setMiningAudioHeadPadMs(int ms) => prefsRepo.setMiningAudioHeadPadMs(ms);
-  int get miningAudioTailPadMs => prefsRepo.miningAudioTailPadMs;
-  void setMiningAudioTailPadMs(int ms) => prefsRepo.setMiningAudioTailPadMs(ms);
-
-  /// 有声书倍速制卡：句子音频跟随播放倍速（默认开）。
-  bool get miningAudioFollowPlaybackSpeed =>
-      prefsRepo.miningAudioFollowPlaybackSpeed;
-  void toggleMiningAudioFollowPlaybackSpeed() =>
-      prefsRepo.toggleMiningAudioFollowPlaybackSpeed();
-
-  /// 制卡句子音频跟随播放音量（默认开，d7mXlstcv9）。
-  bool get miningAudioFollowPlaybackVolume =>
-      prefsRepo.miningAudioFollowPlaybackVolume;
-  void toggleMiningAudioFollowPlaybackVolume() =>
-      prefsRepo.toggleMiningAudioFollowPlaybackVolume();
-
-  bool get deduplicatePitchAccents => prefsRepo.deduplicatePitchAccents;
-  void toggleDeduplicatePitchAccents() =>
-      prefsRepo.toggleDeduplicatePitchAccents();
-
-  bool get harmonicFrequency => prefsRepo.harmonicFrequency;
-  void toggleHarmonicFrequency() => prefsRepo.toggleHarmonicFrequency();
-
-  bool get showExpressionTags => prefsRepo.showExpressionTags;
-  void toggleShowExpressionTags() => prefsRepo.toggleShowExpressionTags();
-
-  bool get collapseDictionaries => prefsRepo.collapseDictionaries;
-  void toggleCollapseDictionaries() => prefsRepo.toggleCollapseDictionaries();
-  bool get compactGlossaries => prefsRepo.compactGlossaries;
-
-  /// 制卡提示开关（设置 → 制卡 → 制卡提示，反馈 zNuGKLIhmT / aK5wv0CnWf）。
-  bool get mineNoticeSuccess => prefsRepo.mineNoticeSuccess;
-  Future<void> setMineNoticeSuccess(bool value) =>
-      prefsRepo.setMineNoticeSuccess(value);
-  bool get mineNoticeDuplicate => prefsRepo.mineNoticeDuplicate;
-  Future<void> setMineNoticeDuplicate(bool value) =>
-      prefsRepo.setMineNoticeDuplicate(value);
-
-  /// 「制卡提示」开关：[status] 这一类结果要不要提示。没装载就读抛。
-  bool mineNoticeShown(MineToastStatus status) =>
-      prefsRepo.mineNoticeShown(status);
 
   /// [FushiToast.mineNoticeFilter] 的唯一接线（主进程与弹窗进程都装它）。entry point 在
   /// 偏好装载前就装上过滤，但制卡结果提示只在初始化完成后出现（AnkiMobile 回跳的确认
   /// 送达在初始化完成前只入队，见 main.dart），所以直接读开关，没装载就读抛。
-  bool mineNoticeFilter(MineToastStatus status) => mineNoticeShown(status);
-  void toggleCompactGlossaries() => prefsRepo.toggleCompactGlossaries();
-  bool get dictionaryUnifiedStyle => prefsRepo.dictionaryUnifiedStyle;
-  void toggleDictionaryUnifiedStyle() =>
-      prefsRepo.toggleDictionaryUnifiedStyle();
+  bool mineNoticeFilter(MineToastStatus status) =>
+      prefsRepo.mineNoticeShown(status);
 
   /// TODO-1357: 查词弹窗「列数 / 自动展开词典数」的平台三态默认解析（纯函数，供守卫）。
   /// - 用户显式设过（[hasExplicit]）→ 一律遵从其存储值 [stored]（尊重用户）。
@@ -14414,8 +13152,6 @@ class AppModel
         desktopDefault: 3,
         mobileDefault: 3,
       );
-  Future<void> setPopupDictionaryColumns(int columns) =>
-      prefsRepo.setPopupDictionaryColumns(columns);
 
   /// 自动展开默认「第一行铺满即展开」（用户拍板 2026-07-14）：未显式设过时默认 1 **行**，
   /// popup.js 再乘当前有效列数（`autoExpandCount` = rows × cols），所以展开本数天然
@@ -14433,39 +13169,19 @@ class AppModel
       prefsRepo.hasExplicitPopupAutoExpandDictionaries
       ? prefsRepo.popupAutoExpandDictionaries
       : 1;
-  Future<void> setPopupAutoExpandDictionaries(int count) =>
-      prefsRepo.setPopupAutoExpandDictionaries(count);
-
-  // TODO-1046: daily/weekly reading goals (characters). 0 = unset/off; the
-  // statistics page hides the goal card. Delegated to prefsRepo.
-  int get readingGoalDailyChars => prefsRepo.readingGoalDailyChars;
-  Future<void> setReadingGoalDailyChars(int value) =>
-      prefsRepo.setReadingGoalDailyChars(value);
-  int get readingGoalWeeklyChars => prefsRepo.readingGoalWeeklyChars;
-  Future<void> setReadingGoalWeeklyChars(int value) =>
-      prefsRepo.setReadingGoalWeeklyChars(value);
-
-  /// 字数目标周期（日 / 周二选一，反馈 CjIr9RGSCe）。
-  StudyGoalPeriod get readingGoalPeriod => prefsRepo.readingGoalPeriod;
-  Future<void> setReadingGoalPeriod(StudyGoalPeriod value) =>
-      prefsRepo.setReadingGoalPeriod(value);
 
   /// 文字目标单位（全局）。
   @override
   StudyGoalUnitChoice get readingGoalTextUnit => prefsRepo.readingGoalTextUnit;
-  Future<void> setReadingGoalTextUnit(StudyGoalUnitChoice value) =>
-      prefsRepo.setReadingGoalTextUnit(value);
 
   /// 学习目标记录（没编辑过时由旧偏好现算，见 [PreferencesRepository.studyGoals]）。
   @override
   List<StudyGoal> get studyGoals => prefsRepo.studyGoals;
-  Future<void> setStudyGoals(List<StudyGoal> goals) =>
-      prefsRepo.setStudyGoals(goals);
 
   /// 追加一条目标（列表末尾）。
   @override
   Future<void> addStudyGoal(StudyGoal goal) =>
-      setStudyGoals(<StudyGoal>[...studyGoals, goal]);
+      prefsRepo.setStudyGoals(<StudyGoal>[...studyGoals, goal]);
 
   /// 按 id 整条替换；id 不在列表里时什么都不做。
   @override
@@ -14473,15 +13189,16 @@ class AppModel
     final List<StudyGoal> goals = studyGoals;
     final int index = goals.indexWhere((StudyGoal g) => g.id == goal.id);
     if (index < 0) return;
-    await setStudyGoals(<StudyGoal>[...goals]..[index] = goal);
+    await prefsRepo.setStudyGoals(<StudyGoal>[...goals]..[index] = goal);
   }
 
   /// 按 id 删除。
   @override
-  Future<void> removeStudyGoal(String id) => setStudyGoals(<StudyGoal>[
-    for (final StudyGoal g in studyGoals)
-      if (g.id != id) g,
-  ]);
+  Future<void> removeStudyGoal(String id) =>
+      prefsRepo.setStudyGoals(<StudyGoal>[
+        for (final StudyGoal g in studyGoals)
+          if (g.id != id) g,
+      ]);
 
   /// 把 [goal] 放回第 [index] 位（删除后「撤销」：回到原来的位置）。id 已在列表里时
   /// 什么都不做；[index] 超出范围时夹到末尾。
@@ -14489,7 +13206,7 @@ class AppModel
   Future<void> insertStudyGoal(StudyGoal goal, int index) async {
     final List<StudyGoal> goals = studyGoals;
     if (goals.any((StudyGoal g) => g.id == goal.id)) return;
-    await setStudyGoals(
+    await prefsRepo.setStudyGoals(
       <StudyGoal>[...goals]..insert(index.clamp(0, goals.length), goal),
     );
   }
@@ -14516,7 +13233,7 @@ class AppModel
       }
     }
     if (same) return;
-    await setStudyGoals(next);
+    await prefsRepo.setStudyGoals(next);
   }
 
   /// 复习目标为什么在首页上不出现（与 `srsMiningToReviewProvider` 同一判据：复习模块
@@ -14528,74 +13245,8 @@ class AppModel
         miningToAnki: srsMiningTarget != SrsMiningTarget.srs,
       );
 
-  /// 首页「今日」格主目标（记录 id）与左右滑范围。
-  String get homeTodayMainGoal => prefsRepo.homeTodayMainGoal;
-  Future<void> setHomeTodayMainGoal(String goalId) =>
-      prefsRepo.setHomeTodayMainGoal(goalId);
-  String get homeTodayPageGoal => prefsRepo.homeTodayPageGoal;
-  Future<void> setHomeTodayPageGoal(String goalId) =>
-      prefsRepo.setHomeTodayPageGoal(goalId);
-  StudyGoalSwipeScope get homeTodaySwipeGoals => prefsRepo.homeTodaySwipeGoals;
-  Future<void> setHomeTodaySwipeGoals(StudyGoalSwipeScope value) =>
-      prefsRepo.setHomeTodaySwipeGoals(value);
-  StudyGoalTodayLayout get homeTodayLayout => prefsRepo.homeTodayLayout;
-  Future<void> setHomeTodayLayout(StudyGoalTodayLayout value) =>
-      prefsRepo.setHomeTodayLayout(value);
-
-  /// 当前周期下生效的字数目标（0 = 未设）。
-  int get readingGoalActiveChars => prefsRepo.readingGoalActiveChars;
-
-  // 桌面小组件「目标」卡的其余每日目标（0 = 关，随 Profile）。
-  int get studyGoalDailyMinutes => prefsRepo.studyGoalDailyMinutes;
-  Future<void> setStudyGoalDailyMinutes(int value) =>
-      prefsRepo.setStudyGoalDailyMinutes(value);
-  int get studyGoalDailyReadingMinutes =>
-      prefsRepo.studyGoalDailyReadingMinutes;
-  Future<void> setStudyGoalDailyReadingMinutes(int value) =>
-      prefsRepo.setStudyGoalDailyReadingMinutes(value);
-  int get studyGoalDailyListeningMinutes =>
-      prefsRepo.studyGoalDailyListeningMinutes;
-  Future<void> setStudyGoalDailyListeningMinutes(int value) =>
-      prefsRepo.setStudyGoalDailyListeningMinutes(value);
-  int get studyGoalDailyVideoMinutes => prefsRepo.studyGoalDailyVideoMinutes;
-  Future<void> setStudyGoalDailyVideoMinutes(int value) =>
-      prefsRepo.setStudyGoalDailyVideoMinutes(value);
-  int get srsGoalDailyReviews => prefsRepo.srsGoalDailyReviews;
-  Future<void> setSrsGoalDailyReviews(int value) =>
-      prefsRepo.setSrsGoalDailyReviews(value);
-  int get miningGoalDailyCards => prefsRepo.miningGoalDailyCards;
-  Future<void> setMiningGoalDailyCards(int value) =>
-      prefsRepo.setMiningGoalDailyCards(value);
-
-  // Android 桌面小组件的默认隐私（设备本地）。
-  bool get widgetPrivacyHideTitles => prefsRepo.widgetPrivacyHideTitles;
-  Future<void> setWidgetPrivacyHideTitles(bool value) =>
-      prefsRepo.setWidgetPrivacyHideTitles(value);
-  bool get widgetPrivacyHideDefinitions =>
-      prefsRepo.widgetPrivacyHideDefinitions;
-  Future<void> setWidgetPrivacyHideDefinitions(bool value) =>
-      prefsRepo.setWidgetPrivacyHideDefinitions(value);
-  bool get widgetPrivacyHideProfile => prefsRepo.widgetPrivacyHideProfile;
-  Future<void> setWidgetPrivacyHideProfile(bool value) =>
-      prefsRepo.setWidgetPrivacyHideProfile(value);
-
-  /// v92 阅读空闲门（分钟 / Duration 两种形态；阅读器建 StudyClock 时取后者）。
-  int get readingIdleTimeoutMinutes => prefsRepo.readingIdleTimeoutMinutes;
   Duration get readingIdleTimeout =>
-      Duration(minutes: readingIdleTimeoutMinutes);
-  Future<void> setReadingIdleTimeoutMinutes(int value) =>
-      prefsRepo.setReadingIdleTimeoutMinutes(value);
-
-  /// 小说阅读器阅读计时的开始方式。
-  ReaderStudyClockStartMode get readerStudyClockStartMode =>
-      prefsRepo.readerStudyClockStartMode;
-  Future<void> setReaderStudyClockStartMode(ReaderStudyClockStartMode mode) =>
-      prefsRepo.setReaderStudyClockStartMode(mode);
-
-  /// 统计「今日」重置时刻（整点）。
-  int get statDayResetHour => prefsRepo.statDayResetHour;
-  Future<void> setStatDayResetHour(int value) =>
-      prefsRepo.setStatDayResetHour(value);
+      Duration(minutes: prefsRepo.readingIdleTimeoutMinutes);
 
   /// 用户在设置里改日界：本机统计日界 + 当前配置复习的翻日时刻（profile 字段，随同步 v2 传到别的设备，
   /// 多设备的「今天」一致，见 `SrsDbStore.dayContext`）。
@@ -14609,8 +13260,8 @@ class AppModel
       _serialDayRollover(() => _setStatDayResetHourByUser(value));
 
   Future<void> _setStatDayResetHourByUser(int value) async {
-    await setStatDayResetHour(value);
-    final int hour = statDayResetHour;
+    await prefsRepo.setStatDayResetHour(value);
+    final int hour = prefsRepo.statDayResetHour;
     final String uid = await database.resolveActiveProfileUid();
     if (uid.isEmpty) return;
     final SrsProfileStores Function()? reader = srsProfileStoresReader;
@@ -14675,8 +13326,8 @@ class AppModel
     final String seenKey = _srsDayRolloverSeenKey(profileUid);
     if (prefsRepo.getPref(seenKey) == synced.editId) return;
     await prefsRepo.setPref(seenKey, synced.editId);
-    if (synced.hour != statDayResetHour) {
-      await setStatDayResetHour(synced.hour);
+    if (synced.hour != prefsRepo.statDayResetHour) {
+      await prefsRepo.setStatDayResetHour(synced.hour);
     }
   }
 
@@ -14708,10 +13359,6 @@ class AppModel
 
   static String _srsDayRolloverSeenKey(String profileUid) =>
       '$kSrsDayRolloverSeenPrefKeyPrefix$profileUid';
-
-  /// 一周从星期几开始（[DateTime.weekday]，缺省周一）。
-  int get statWeekStart => prefsRepo.statWeekStart;
-  Future<void> setStatWeekStart(int day) => prefsRepo.setStatWeekStart(day);
 
   /// 远端词典查词的总闸：**派生值**，至少一台已配对 host 开着「用这台服务器查词典」
   /// （[DictionaryRepository.remoteLookupHostIds]，即 [remoteDictionaryLookupHostIdsOf]
@@ -14746,30 +13393,18 @@ class AppModel
   void _onPairedFushiClientUrlsChanged() =>
       unawaited(refreshPairedFushiClientUrls());
 
-  bool get fushiApiServerEnabled => prefsRepo.fushiApiServerEnabled;
-  Future<void> setFushiApiServerEnabled(bool value) =>
-      prefsRepo.setFushiApiServerEnabled(value);
-
-  int get fushiApiPort => prefsRepo.fushiApiPort;
-  Future<void> setFushiApiPort(int value) => prefsRepo.setFushiApiPort(value);
-
-  String get fushiApiKey => prefsRepo.fushiApiKey;
-  Future<void> setFushiApiKey(String value) => prefsRepo.setFushiApiKey(value);
-
   FushiApiAccessMode get fushiApiAccessMode =>
       FushiApiAccessMode.fromWireName(prefsRepo.fushiApiAccessMode);
   Future<void> setFushiApiAccessMode(FushiApiAccessMode value) =>
       prefsRepo.setFushiApiAccessMode(value.wireName);
 
-  String get fushiApiAllowedNetworks => prefsRepo.fushiApiAllowedNetworks;
-  Future<void> setFushiApiAllowedNetworks(String value) =>
-      prefsRepo.setFushiApiAllowedNetworks(value);
-
   /// 由偏好拼出的网络层访问策略。白名单写入前已在设置里校验过，这里遇到非法条目
   /// （手改偏好 / 旧数据）只丢弃该条——丢弃只会收紧放行范围，不会放宽。
   FushiApiAccessPolicy get fushiApiAccessPolicy => FushiApiAccessPolicy(
     mode: fushiApiAccessMode,
-    allowedNetworks: parseFushiIpNetworks(fushiApiAllowedNetworks).networks,
+    allowedNetworks: parseFushiIpNetworks(
+      prefsRepo.fushiApiAllowedNetworks,
+    ).networks,
   );
 
   /// 端口 / 密钥 / 访问范围变更后的统一收尾：服务开着就按新配置重启，并把新的
@@ -14779,7 +13414,7 @@ class AppModel
   /// 端口被占时抛 [SyncServerPortInUseException]（此时开关已被复位为 false）。
   Future<void> applyFushiApiServerConfigChange() async {
     try {
-      if (fushiApiServerEnabled) {
+      if (prefsRepo.fushiApiServerEnabled) {
         await stopFushiApiServer();
         await startFushiApiServer();
       }
@@ -14791,16 +13426,16 @@ class AppModel
   /// 改端口：新端口被占时**回滚到旧端口**并在旧端口上重新拉起服务，返回 false；
   /// 成功返回 true。服务关着时只落偏好。
   Future<bool> changeFushiApiPort(int port) async {
-    final int previous = fushiApiPort;
+    final int previous = prefsRepo.fushiApiPort;
     if (port == previous) return true;
-    final bool wasEnabled = fushiApiServerEnabled;
-    await setFushiApiPort(port);
+    final bool wasEnabled = prefsRepo.fushiApiServerEnabled;
+    await prefsRepo.setFushiApiPort(port);
     try {
       await applyFushiApiServerConfigChange();
       return true;
     } on SyncServerPortInUseException {
-      await setFushiApiPort(previous);
-      if (wasEnabled) await setFushiApiServerEnabled(true);
+      await prefsRepo.setFushiApiPort(previous);
+      if (wasEnabled) await prefsRepo.setFushiApiServerEnabled(true);
       try {
         await applyFushiApiServerConfigChange();
       } on SyncServerPortInUseException catch (e) {
@@ -14819,8 +13454,8 @@ class AppModel
     await rewriteBrowserExtensionServerConfig(
       BrowserExtensionServerConfig(
         host: '127.0.0.1',
-        port: fushiApiPort,
-        token: fushiApiKey,
+        port: prefsRepo.fushiApiPort,
+        token: prefsRepo.fushiApiKey,
       ),
     );
   }
@@ -14829,8 +13464,8 @@ class AppModel
   /// 返回是否真的播种了。**绝不覆盖**非空值：主 Fushi API 一旦有 key，本机回环请求
   /// 也必须带 key，覆盖会让已配好的客户端（Yomitan / 浏览器扩展 / 另一台设备）401。
   Future<bool> seedFushiApiKeyIfEmpty() async {
-    if (fushiApiKey.isNotEmpty) return false;
-    await setFushiApiKey(FushiSyncServer.generateToken());
+    if (prefsRepo.fushiApiKey.isNotEmpty) return false;
+    await prefsRepo.setFushiApiKey(FushiSyncServer.generateToken());
     return true;
   }
 
@@ -14839,26 +13474,11 @@ class AppModel
   /// key 时只收回环请求，别的设备连它必须带 key）。已开着 + 空 key 的存量用户不走
   /// 这里（启动只读偏好），他们不带 key 的本机客户端不会突然 401。
   Future<void> setFushiApiServerEnabledByUser(bool value) async {
-    if (value && !fushiApiServerEnabled) {
+    if (value && !prefsRepo.fushiApiServerEnabled) {
       await seedFushiApiKeyIfEmpty();
     }
-    await setFushiApiServerEnabled(value);
+    await prefsRepo.setFushiApiServerEnabled(value);
   }
-
-  /// 实验性：整套键盘/手柄焦点导航是否启用（默认 false）。关闭时 main.dart 不安装
-  /// FushiFocusRoot/Ring，App 回退到 Flutter 原生焦点遍历。
-  bool get experimentalFocusNavigationEnabled =>
-      prefsRepo.experimentalFocusNavigationEnabled;
-  Future<void> setExperimentalFocusNavigationEnabled(bool value) =>
-      prefsRepo.setExperimentalFocusNavigationEnabled(value);
-
-  bool get texthookerEnabled => prefsRepo.texthookerEnabled;
-  Future<void> setTexthookerEnabled(bool value) =>
-      prefsRepo.setTexthookerEnabled(value);
-
-  List<String> get texthookerUrls => prefsRepo.texthookerUrls;
-  Future<void> setTexthookerUrls(List<String> urls) =>
-      prefsRepo.setTexthookerUrls(urls);
 
   /// galgame 游戏库仓储（v55 起真相源是 Drift 表 `galgames`，不再是偏好 JSON）。
   ///
@@ -14893,35 +13513,6 @@ class AppModel
 
   /// 从 DB 重载游戏库缓存。
   Future<List<GalgameEntry>> reloadGalgames() => galgameRepo.load();
-
-  /// 游戏库页的排序/筛选视图偏好（JSON 串，空 = 默认视图）。
-  String get galgameLibraryView => prefsRepo.galgameLibraryView;
-  Future<void> setGalgameLibraryView(String encoded) =>
-      prefsRepo.setGalgameLibraryView(encoded);
-
-  // TODO-1030 M0 — 全局查词是否抓取选中文本上下文（隐私敏感，默认关）。
-  bool get globalContextCaptureEnabled => prefsRepo.globalContextCaptureEnabled;
-  Future<void> setGlobalContextCaptureEnabled(bool v) =>
-      prefsRepo.setGlobalContextCaptureEnabled(v);
-
-  /// 防截屏（桌面查词浮窗，Windows）。存储键沿用历史名 `clipboard_panel_block_capture`。
-  bool get lookupBlockCapture => prefsRepo.lookupBlockCapture;
-  Future<void> setLookupBlockCapture(bool v) =>
-      prefsRepo.setLookupBlockCapture(v);
-
-  /// 应用外快捷键总开关（见 [PreferencesRepository.appExternalHotkeysEnabled]）。
-  bool get appExternalHotkeysEnabled => prefsRepo.appExternalHotkeysEnabled;
-  Future<void> setAppExternalHotkeysEnabled(bool v) =>
-      prefsRepo.setAppExternalHotkeysEnabled(v);
-
-  Map<String, String> get customDictCSS => prefsRepo.customDictCSS;
-  String getCustomCSSForDict(String dictName) =>
-      prefsRepo.getCustomCSSForDict(dictName);
-  Future<void> setCustomCSSForDict(String dictName, String css) =>
-      prefsRepo.setCustomCSSForDict(dictName, css);
-
-  String get globalDictCSS => prefsRepo.globalDictCSS;
-  Future<void> setGlobalDictCSS(String css) => prefsRepo.setGlobalDictCSS(css);
 
   // ── 可视化样式规则 ───────────────────────────────────────────────────
   //
@@ -14961,7 +13552,7 @@ class AppModel
   /// prefsRepo 会把覆写全部绕过去（且在偏好未就绪时空指针）。
   String get effectiveGlobalDictCSS {
     final List<DictStyleRule> rules = dictStyleRules;
-    final String authored = globalDictCSS;
+    final String authored = prefsRepo.globalDictCSS;
     // P2-E：规则表实例（上面按原文 memo，内容不变 ⇒ 同一实例）+ 手写原文都没变就
     // 不重编译。
     final ({List<DictStyleRule> rules, String authored, String css})? cached =
@@ -14992,7 +13583,7 @@ class AppModel
   Map<String, String> get effectiveCustomDictCSS {
     final List<DictStyleRule> rules = dictStyleRules;
     // 同 [effectiveGlobalDictCSS]：走可覆写的公开 getter，别穿透 prefsRepo。
-    final Map<String, String> authored = customDictCSS;
+    final Map<String, String> authored = prefsRepo.customDictCSS;
     final ({
       List<DictStyleRule> rules,
       Map<String, String> authored,
@@ -15048,8 +13639,6 @@ class AppModel
   static const String ankiLocalAudioUrl =
       PreferencesRepository.ankiLocalAudioUrl;
 
-  List<String> get audioSources => prefsRepo.audioSources;
-
   List<AudioSourceConfig> get audioSourceConfigs =>
       audioSourceConfigsFrom(prefsRepo.audioSourceConfigs);
 
@@ -15096,8 +13685,10 @@ class AppModel
       .where((AudioSourceConfig source) => source.enabled)
       .toList(growable: false);
 
-  List<String> get enabledAudioSources =>
-      enabledAudioSourcesFrom(enabledAudioSourceConfigs, audioSources);
+  List<String> get enabledAudioSources => enabledAudioSourcesFrom(
+    enabledAudioSourceConfigs,
+    prefsRepo.audioSources,
+  );
 
   /// [enabledAudioSources] 的推导：[configs] 是已启用的音频源配置，[legacySources] 是
   /// 旧版纯 URL 列表（typed 配置为空时的回退）。
@@ -15129,9 +13720,6 @@ class AppModel
 
     return <String>[WordAudioResolver.localAudioUrl, ...sources];
   }
-
-  void setAudioSources(List<String> sources) =>
-      prefsRepo.setAudioSources(sources);
 
   /// [sourcesByPath] 为指定 path 的**新增** local-audio 库预置子来源偏好，让
   /// 注册同步库时一次写穿（避免随后再调 setLocalAudioDbSources 二次落盘 + 二次推
@@ -15283,18 +13871,18 @@ class AppModel
     return FushiGameStreamMiningAdapter(
       repository: () => hostMiningAnkiRepository,
       compression: () => MiningMediaCompression.resolve(
-        imageTier: miningImageQuality,
-        audioTier: miningAudioQuality,
-        format: galMiningAnimatedFormat,
+        imageTier: prefsRepo.miningImageQuality,
+        audioTier: prefsRepo.miningAudioQuality,
+        format: prefsRepo.galMiningAnimatedFormat,
       ),
-      imageMode: galMiningImageMode,
-      animatedFormat: galMiningAnimatedFormat,
-      stillFormat: galMiningStillFormat,
+      imageMode: prefsRepo.galMiningImageMode,
+      animatedFormat: prefsRepo.galMiningAnimatedFormat,
+      stillFormat: prefsRepo.galMiningStillFormat,
       // 每张卡现读：全局改了 / 换了游戏，下一张串流卡就跟着走（含本游戏覆盖）。
       miningSettings: () => galMiningSettingsForGame(
         GalHookSessionController.instance.activityGameKey,
       ),
-      addTitleTag: () => autoAddBookNameToTags,
+      addTitleTag: () => prefsRepo.autoAddBookNameToTags,
     );
   }
 
@@ -15337,9 +13925,9 @@ class AppModel
       httpClient: _remoteLookupClient,
       activeProfileUid: () async =>
           _database.profileUidOf(await _database.resolveActiveProfileId()),
-      chosenTarget: (String hostId) => mineToServerTargets[hostId],
+      chosenTarget: (String hostId) => prefsRepo.mineToServerTargets[hostId],
       onTargetUnavailable: (String hostId, RemoteMiningTarget? landed) {
-        if (mineToServerTargets[hostId] == null) return;
+        if (prefsRepo.mineToServerTargets[hostId] == null) return;
         unawaited(setMineToServerTarget(hostId, null));
         onTargetUnavailable?.call(landed);
       },
@@ -15351,13 +13939,13 @@ class AppModel
   /// 默认不给扩展权限，证明不了任何事），由本机 yomitan-api server 提供，所以 app 在跑
   /// 就一定打得开。
   String get browserExtensionTestPageUrl =>
-      'http://127.0.0.1:$fushiApiPort$kBrowserExtensionTestPagePath';
+      'http://127.0.0.1:${prefsRepo.fushiApiPort}$kBrowserExtensionTestPagePath';
 
   /// 试用页 HTML：请求到达时才生成——例句按用户**已装词典**的词头语言挑（与引导内查词
   /// 教程同一真相源 [onboardingSampleLanguage]），文案随当前 app 语言。
   String buildBrowserExtensionTestPageHtml() {
     final String language = onboardingSampleLanguage(
-      dictionarySourceLanguages: dictionaries.map(
+      dictionarySourceLanguages: dictRepo.dictionaries.map(
         (Dictionary dictionary) => dictionary.effectiveSourceLanguage,
       ),
       // 这里读的是**已装词典**（引导早已走完），不是引导里的推荐包勾选状态。
@@ -15462,16 +14050,16 @@ class AppModel
         (ExtensionImageOcrService service) => service.close(),
       );
 
-  ExtensionImageOcrService _ensureExtensionImageOcr() =>
-      _extensionImageOcrSlot.obtain(
-        _processLifetime,
-        () => ExtensionImageOcrService(
-          prepare: _prepareExtensionImageOcr,
-          configKey: () =>
-              '$mangaOcrEnginePreference|$mangaOcrLocalModel|'
-              '$mangaOcrLensLanguage|$mangaOcrIgnoreFurigana',
-        ),
-      );
+  ExtensionImageOcrService
+  _ensureExtensionImageOcr() => _extensionImageOcrSlot.obtain(
+    _processLifetime,
+    () => ExtensionImageOcrService(
+      prepare: _prepareExtensionImageOcr,
+      configKey: () =>
+          '${prefsRepo.mangaOcrEnginePreference}|${prefsRepo.mangaOcrLocalModel}|'
+          '${prefsRepo.mangaOcrLensLanguage}|${prefsRepo.mangaOcrIgnoreFurigana}',
+    ),
+  );
 
   /// 抓图取词的引擎解析：与漫画在线直读同一口径（引擎偏好 / 本机模型），但用户此刻
   /// 在浏览器里、不在 app 里——不弹任何框：Lens 只在本机已同意过上传漫画页面时才用
@@ -15490,8 +14078,10 @@ class AppModel
         context: context,
         db: database,
       ).withoutAiRefinement(),
-      preference: MangaOcrEnginePreferenceKey.fromKey(mangaOcrEnginePreference),
-      lensLanguage: mangaOcrLensLanguage,
+      preference: MangaOcrEnginePreferenceKey.fromKey(
+        prefsRepo.mangaOcrEnginePreference,
+      ),
+      lensLanguage: prefsRepo.mangaOcrLensLanguage,
       confirmLensUpload: () =>
           hasGoogleLensDisclosure(scene: GoogleLensDisclosureScene.mangaPages),
     );
@@ -15517,7 +14107,7 @@ class AppModel
           ReaderFushiSource.instance.autoReadOnLookup,
       // 「统一词典样式」：与 app 内弹窗 / 桌面查词窗同一个偏好（popup_settings_injection
       // 注入的 window.__fushiDictUnifiedStyle），扩展弹窗据此决定是否统一词典配色。
-      dictionaryUnifiedStyleProvider: () => dictionaryUnifiedStyle,
+      dictionaryUnifiedStyleProvider: () => prefsRepo.dictionaryUnifiedStyle,
       // BUG-726：内置扩展内容指纹随查词响应下发（`extensionBuild`），扩展 background
       // 与自身 FUSHI_DEFAULTS.build 比对，不一致即 chrome.runtime.reload() 从磁盘拉新。
       // 指纹由 refreshBrowserExtensionCopy 在启动时算好缓存；算好前返回 null（字段省略）。
@@ -15731,7 +14321,7 @@ class AppModel
         return await reader().minerFor(
           profileUid: profileUid,
           destination: hostSrsMiningDestination,
-          fallbackRolloverHour: () => statDayResetHour,
+          fallbackRolloverHour: () => prefsRepo.statDayResetHour,
         );
       }
       final ProfileSettingsView? view = await _hostProfileViewForUid(
@@ -15876,8 +14466,8 @@ class AppModel
     await refreshBundledBrowserExtensionIfStale(
       serverConfig: BrowserExtensionServerConfig(
         host: '127.0.0.1',
-        port: fushiApiPort,
-        token: fushiApiKey,
+        port: prefsRepo.fushiApiPort,
+        token: prefsRepo.fushiApiKey,
       ),
     );
   }
@@ -15885,14 +14475,14 @@ class AppModel
   Future<void> startFushiApiServer() async {
     try {
       await _ensureYomitanManager().start(
-        port: fushiApiPort,
-        apiKey: fushiApiKey,
+        port: prefsRepo.fushiApiPort,
+        apiKey: prefsRepo.fushiApiKey,
         accessPolicy: fushiApiAccessPolicy,
       );
       // 用户在提醒弹出前已从别处把服务器开起来：过时的冲突不再弹。
       fushiApiStartupPortConflict.value = null;
     } on SyncServerPortInUseException {
-      await setFushiApiServerEnabled(false);
+      await prefsRepo.setFushiApiServerEnabled(false);
       rethrow;
     }
   }
@@ -15918,14 +14508,14 @@ class AppModel
   /// 调用方据此提示用户端口冲突）。
   Future<bool> ensureFushiApiServerForBrowserExtension() async {
     // token 就绪：空才播种，非空保留（不覆盖）。用与 sync server 同款的密码学安全随机源。
-    if (fushiApiKey.isEmpty) {
-      await setFushiApiKey(FushiSyncServer.generateToken());
+    if (prefsRepo.fushiApiKey.isEmpty) {
+      await prefsRepo.setFushiApiKey(FushiSyncServer.generateToken());
     }
     // 已启用：按「跳过不重启」要求直接返回；token 已就绪且与注入值一致。
-    if (fushiApiServerEnabled) {
+    if (prefsRepo.fushiApiServerEnabled) {
       return true;
     }
-    await setFushiApiServerEnabled(true);
+    await prefsRepo.setFushiApiServerEnabled(true);
     try {
       await startFushiApiServer();
     } on SyncServerPortInUseException {
@@ -16157,23 +14747,6 @@ class AppModel
 
   // ── UI visibility (delegated) ────────────────────────────────────────
 
-  bool get showMediaNotification => prefsRepo.showMediaNotification;
-  void toggleShowMediaNotification() => prefsRepo.toggleShowMediaNotification();
-  Future<void> setShowMediaNotification(bool value) =>
-      prefsRepo.setShowMediaNotification(value);
-
-  bool get listeningReminderEnabled => prefsRepo.listeningReminderEnabled;
-  Future<void> setListeningReminderEnabled({required bool value}) =>
-      prefsRepo.setListeningReminderEnabled(value: value);
-
-  int get listeningReminderMinutes => prefsRepo.listeningReminderMinutes;
-  Future<void> setListeningReminderMinutes(int value) =>
-      prefsRepo.setListeningReminderMinutes(value);
-
-  bool get showFloatingLyric => prefsRepo.showFloatingLyric;
-  Future<void> setShowFloatingLyric(bool value) =>
-      prefsRepo.setShowFloatingLyric(value);
-
   /// TODO-1069/1070：悬浮字幕「用户意图」开关的唯一语义入口（设置页开关委托此处）。
   ///
   /// 历史 bug：设置页开关只裸写 [setShowFloatingLyric] 旁路，不真正拉起/隐藏原生
@@ -16187,14 +14760,14 @@ class AppModel
   ///
   /// 返回 false 表示开启失败（缺 overlay 权限等），pref 维持原值。
   Future<bool> setFloatingLyricEnabled(bool value) async {
-    if (value == showFloatingLyric && !audiobookSession.isActive) {
+    if (value == prefsRepo.showFloatingLyric && !audiobookSession.isActive) {
       // 无会话且意图未变：幂等 no-op。
       return true;
     }
     if (audiobookSession.isActive) {
       // 有活动会话：拉/隐窗要与 pref 原子同步。toggleFloatingLyric 按「当前显隐」
       // 翻转，这里以意图 pref 当作「当前显隐」的真值（二者已同步），把翻转转成置位。
-      final bool currentlyShown = showFloatingLyric;
+      final bool currentlyShown = prefsRepo.showFloatingLyric;
       if (value != currentlyShown) {
         final bool ok = await audiobookSession.toggleFloatingLyric(
           currentlyOn: currentlyShown,
@@ -16202,133 +14775,11 @@ class AppModel
         if (!ok) return false;
       }
     }
-    await setShowFloatingLyric(value);
+    await prefsRepo.setShowFloatingLyric(value);
     notifyListeners();
     return true;
   }
 
-  double get floatingLyricFontSize => prefsRepo.floatingLyricFontSize;
-  Future<void> setFloatingLyricFontSize(double value) =>
-      prefsRepo.setFloatingLyricFontSize(value);
-
-  bool get floatingLyricClickLookup => prefsRepo.floatingLyricClickLookup;
-  Future<void> setFloatingLyricClickLookup(bool value) =>
-      prefsRepo.setFloatingLyricClickLookup(value);
-
-  // BUG-1095: galgame Hook 台词浮窗字号（逻辑 px），与窗高解耦后的唯一真值。
-  double get galHookTextFontSize => prefsRepo.galHookTextFontSize;
-  Future<void> setGalHookTextFontSize(double value) =>
-      prefsRepo.setGalHookTextFontSize(value);
-
-  double get galHookTextLetterSpacing => prefsRepo.galHookTextLetterSpacing;
-  Future<void> setGalHookTextLetterSpacing(double value) =>
-      prefsRepo.setGalHookTextLetterSpacing(value);
-
-  double get galHookTextLineHeight => prefsRepo.galHookTextLineHeight;
-  Future<void> setGalHookTextLineHeight(double value) =>
-      prefsRepo.setGalHookTextLineHeight(value);
-
-  bool get galHookTextBold => prefsRepo.galHookTextBold;
-  Future<void> setGalHookTextBold(bool value) =>
-      prefsRepo.setGalHookTextBold(value);
-
-  String get galHookTextAlignment => prefsRepo.galHookTextAlignment;
-  Future<void> setGalHookTextAlignment(String value) =>
-      prefsRepo.setGalHookTextAlignment(value);
-
-  String get galHookTextVerticalAlignment =>
-      prefsRepo.galHookTextVerticalAlignment;
-  Future<void> setGalHookTextVerticalAlignment(String value) =>
-      prefsRepo.setGalHookTextVerticalAlignment(value);
-
-  int get galHookTextColor => prefsRepo.galHookTextColor;
-  Future<void> setGalHookTextColor(int value) =>
-      prefsRepo.setGalHookTextColor(value);
-
-  int get galHookTextBackgroundColor => prefsRepo.galHookTextBackgroundColor;
-  Future<void> setGalHookTextBackgroundColor(int value) =>
-      prefsRepo.setGalHookTextBackgroundColor(value);
-
-  double get galHookTextBackgroundOpacity =>
-      prefsRepo.galHookTextBackgroundOpacity;
-  Future<void> setGalHookTextBackgroundOpacity(double value) =>
-      prefsRepo.setGalHookTextBackgroundOpacity(value);
-
-  int get galHookTextOutlineColor => prefsRepo.galHookTextOutlineColor;
-  Future<void> setGalHookTextOutlineColor(int value) =>
-      prefsRepo.setGalHookTextOutlineColor(value);
-
-  double get galHookTextOutlineWidth => prefsRepo.galHookTextOutlineWidth;
-  Future<void> setGalHookTextOutlineWidth(double value) =>
-      prefsRepo.setGalHookTextOutlineWidth(value);
-
-  double get galHookTextPadding => prefsRepo.galHookTextPadding;
-  Future<void> setGalHookTextPadding(double value) =>
-      prefsRepo.setGalHookTextPadding(value);
-
-  double get galHookTextCornerRadius => prefsRepo.galHookTextCornerRadius;
-  Future<void> setGalHookTextCornerRadius(double value) =>
-      prefsRepo.setGalHookTextCornerRadius(value);
-
-  // KiriKiri 游戏内查词总开关（仅 Windows）：开着时命中的字会在**游戏渲染树内部**
-  // 弹出与 app 内逐像素一致的词典卡片。
-  bool get galIngameLookupEnabled => prefsRepo.galIngameLookupEnabled;
-  Future<void> setGalIngameLookupEnabled(bool value) =>
-      prefsRepo.setGalIngameLookupEnabled(value);
-
-  // hook 台词浮窗的交互偏好四件套（仅 Windows 生效）。
-  bool get galHookClickLookup => prefsRepo.galHookClickLookup;
-  Future<void> setGalHookClickLookup(bool value) =>
-      prefsRepo.setGalHookClickLookup(value);
-
-  int get galHookLookupTrigger => prefsRepo.galHookLookupTrigger;
-  Future<void> setGalHookLookupTrigger(int value) =>
-      prefsRepo.setGalHookLookupTrigger(value);
-
-  bool get galHookToolbarAutoHide => prefsRepo.galHookToolbarAutoHide;
-  Future<void> setGalHookToolbarAutoHide(bool value) =>
-      prefsRepo.setGalHookToolbarAutoHide(value);
-
-  bool get galHookToolbarLabels => prefsRepo.galHookToolbarLabels;
-  Future<void> setGalHookToolbarLabels(bool value) =>
-      prefsRepo.setGalHookToolbarLabels(value);
-
-  bool get galHookPassThroughBlocksMouse =>
-      prefsRepo.galHookPassThroughBlocksMouse;
-  Future<void> setGalHookPassThroughBlocksMouse(bool value) =>
-      prefsRepo.setGalHookPassThroughBlocksMouse(value);
-  // 折叠「同一句台词的多次快照」。TexthookerService 经 [bindTexthookerPreferenceReaders]
-  // 现读同一个偏好，这里写完即生效，不另推副本。
-  bool get galHookFoldProgressiveLines => prefsRepo.galHookFoldProgressiveLines;
-  Future<void> setGalHookFoldProgressiveLines(bool value) =>
-      prefsRepo.setGalHookFoldProgressiveLines(value);
-
-  // TODO-370: 悬浮字幕透明度（按钮底色 / 文字），0..100 百分比，100=保持现观感。
-  int get floatingLyricButtonBgOpacity =>
-      prefsRepo.floatingLyricButtonBgOpacity;
-  Future<void> setFloatingLyricButtonBgOpacity(int value) =>
-      prefsRepo.setFloatingLyricButtonBgOpacity(value);
-
-  int get floatingLyricTextOpacity => prefsRepo.floatingLyricTextOpacity;
-  Future<void> setFloatingLyricTextOpacity(int value) =>
-      prefsRepo.setFloatingLyricTextOpacity(value);
-
-  // TODO-576: 悬浮字幕/歌词条背景透明度（0..100 百分比），默认 70=更不挡视野。
-  int get floatingLyricBgOpacity => prefsRepo.floatingLyricBgOpacity;
-  Future<void> setFloatingLyricBgOpacity(int value) =>
-      prefsRepo.setFloatingLyricBgOpacity(value);
-
-  // TODO-708 P2: 悬浮字幕圆角半径（dp，0=平台原生观感）+ 宽度（dp，0=平台默认宽）。
-  int get floatingLyricCornerRadius => prefsRepo.floatingLyricCornerRadius;
-  Future<void> setFloatingLyricCornerRadius(int value) =>
-      prefsRepo.setFloatingLyricCornerRadius(value);
-
-  int get floatingLyricWidth => prefsRepo.floatingLyricWidth;
-  Future<void> setFloatingLyricWidth(int value) =>
-      prefsRepo.setFloatingLyricWidth(value);
-
-  // 悬浮字幕同时显示句数（1..15；0 = 按窗口高度自动）。
-  int get floatingLyricVisibleLines => prefsRepo.floatingLyricVisibleLines;
   Future<void> setFloatingLyricVisibleLines(int value) async {
     await prefsRepo.setFloatingLyricVisibleLines(value);
     // 音乐桌面歌词共用这个设置：改完立即按新行数重推（有声书由设置页 resync）。
@@ -16389,34 +14840,11 @@ class AppModel
 
   // ── update preferences (delegated) ───────────────────────────────────
 
-  bool get updateNeverRemind => prefsRepo.updateNeverRemind;
-  Future<void> setUpdateNeverRemind(bool value) =>
-      prefsRepo.setUpdateNeverRemind(value);
-
-  bool get updateAutoInstall => prefsRepo.updateAutoInstall;
-  Future<void> setUpdateAutoInstall(bool value) =>
-      prefsRepo.setUpdateAutoInstall(value);
-
-  /// 安装统计心跳开关（[UsageHeartbeat]），设备本地。
-  bool get usageStatsEnabled => prefsRepo.usageStatsEnabled;
-  Future<void> setUsageStatsEnabled(bool value) =>
-      prefsRepo.setUsageStatsEnabled(value);
-
-  bool get updateBetaChannel => prefsRepo.updateBetaChannel;
-  Future<void> setUpdateBetaChannel(bool value) =>
-      prefsRepo.setUpdateBetaChannel(value);
-
-  bool get updateDebugChannel => prefsRepo.updateDebugChannel;
-
   /// 「本版新内容」（首页卡片 / 顶栏入口 / 新内容页）的状态。要知道本机跑的版本
   /// 才能判，所以在主进程 [initialise] 读完 [packageInfo] 后才建；之前（以及没走
   /// 初始化的测试夹具）是 null——不知道版本就不提示。
   WhatsNewController? get whatsNew => _whatsNew;
   WhatsNewController? _whatsNew;
-  Future<void> setUpdateDebugChannel(bool value) =>
-      prefsRepo.setUpdateDebugChannel(value);
-
-  String get updateCustomProxy => prefsRepo.updateCustomProxy;
   Future<void> setUpdateCustomProxy(String value) async {
     await prefsRepo.setUpdateCustomProxy(value);
     // HttpClient 侧的 findProxy 请求时现读，不用通知；libtorrent 是把值
@@ -16424,34 +14852,19 @@ class AppModel
     _applyEmbeddedTorrentProxy();
   }
 
-  String get networkProxyMode => prefsRepo.networkProxyMode;
   Future<void> setNetworkProxyMode(String value) async {
     await prefsRepo.setNetworkProxyMode(value);
     _applyEmbeddedTorrentProxy();
   }
 
-  /// 是否允许 GitHub 下载走第三方加速镜像（[kGitHubMirrorPrefixes]）。读取端
-  /// [gitHubMirrorsEnabledReader] 是请求时现读的闭包，改了不用另行下发。
-  bool get gitHubMirrorsEnabled => prefsRepo.gitHubMirrorsEnabled;
-  Future<void> setGitHubMirrorsEnabled(bool value) =>
-      prefsRepo.setGitHubMirrorsEnabled(value);
-
-  String get networkProxyUsername => prefsRepo.networkProxyUsername;
   Future<void> setNetworkProxyUsername(String value) async {
     await prefsRepo.setNetworkProxyUsername(value);
   }
 
-  String get networkProxyPassword => prefsRepo.networkProxyPassword;
   Future<void> setNetworkProxyPassword(String value) async {
     await prefsRepo.setNetworkProxyPassword(value);
   }
 
-  String get updateDownloadSource => prefsRepo.updateDownloadSource;
-  Future<void> setUpdateDownloadSource(String value) =>
-      prefsRepo.setUpdateDownloadSource(value);
-
-  /// P2P（torrent）传输的代理档位：direct（默认）/ proxy / mixed。
-  String get p2pProxyMode => prefsRepo.p2pProxyMode;
   Future<void> setP2pProxyMode(String mode) async {
     await prefsRepo.setP2pProxyMode(mode);
     _applyEmbeddedTorrentProxy();
@@ -16472,46 +14885,6 @@ class AppModel
     );
   }
 
-  /// 外部 mokuro CLI 可执行路径（漫画 OCR 后备；空串=未设，退回 env/PATH 探测）。
-  String get mangaExternalMokuroPath => prefsRepo.mangaExternalMokuroPath;
-  Future<void> setMangaExternalMokuroPath(String value) =>
-      prefsRepo.setMangaExternalMokuroPath(value);
-
-  int get mangaOcrParallelTasks => prefsRepo.mangaOcrParallelTasks;
-  Future<void> setMangaOcrParallelTasks(int value) =>
-      prefsRepo.setMangaOcrParallelTasks(value);
-
-  bool get mangaOcrIgnoreFurigana => prefsRepo.mangaOcrIgnoreFurigana;
-  Future<void> setMangaOcrIgnoreFurigana(bool value) =>
-      prefsRepo.setMangaOcrIgnoreFurigana(value);
-
-  String get mangaOcrAiMode => prefsRepo.mangaOcrAiMode;
-  Future<void> setMangaOcrAiMode(String value) =>
-      prefsRepo.setMangaOcrAiMode(value);
-  String get mangaOcrLocalModel => prefsRepo.mangaOcrLocalModel;
-  Future<void> setMangaOcrLocalModel(String value) =>
-      prefsRepo.setMangaOcrLocalModel(value);
-
-  String get mangaOcrPairedHostModel => prefsRepo.mangaOcrPairedHostModel;
-  Future<void> setMangaOcrPairedHostModel(String value) =>
-      prefsRepo.setMangaOcrPairedHostModel(value);
-
-  String get mangaOcrEnginePreference => prefsRepo.mangaOcrEnginePreference;
-  Future<void> setMangaOcrEnginePreference(String value) =>
-      prefsRepo.setMangaOcrEnginePreference(value);
-
-  String get mangaOcrLensLanguage => prefsRepo.mangaOcrLensLanguage;
-  Future<void> setMangaOcrLensLanguage(String value) =>
-      prefsRepo.setMangaOcrLensLanguage(value);
-
-  String get asrTranscribeLanguage => prefsRepo.asrTranscribeLanguage;
-  Future<void> setAsrTranscribeLanguage(String value) =>
-      prefsRepo.setAsrTranscribeLanguage(value);
-
-  String get lookupImeLanguage => prefsRepo.lookupImeLanguage;
-  Future<void> setLookupImeLanguage(String value) =>
-      prefsRepo.setLookupImeLanguage(value);
-
   /// 当前真正生效的查词输入法语言；未设置时为 null。没装载就读抛：弹窗词典与悬浮词典
   /// 的根组件在 `isInitialised` 之前只画加载态，查词页在偏好装载后才建。
   String? get effectiveLookupImeLanguage {
@@ -16523,21 +14896,6 @@ class AppModel
   List<Locale>? get lookupImeHintLocales =>
       lookupImeHintLocalesOf(effectiveLookupImeLanguage);
 
-  String get mangaSpreadPreference => prefsRepo.mangaSpreadPreference;
-  Future<void> setMangaSpreadPreference(String value) =>
-      prefsRepo.setMangaSpreadPreference(value);
-
-  String get mangaReadingDirection => prefsRepo.mangaReadingDirection;
-  Future<void> setMangaReadingDirection(String value) =>
-      prefsRepo.setMangaReadingDirection(value);
-
-  int get mangaZoomPercent => prefsRepo.mangaZoomPercent;
-  Future<void> setMangaZoomPercent(int value) =>
-      prefsRepo.setMangaZoomPercent(value);
-
-  /// 在线漫画封面磁盘缓存保留天数（BUG-2450）。manager 已建时同步改到缓存实例，
-  /// 不必重启；未建时下次懒建从偏好读。
-  int get mangaCoverCacheMaxAgeDays => prefsRepo.mangaCoverCacheMaxAgeDays;
   Future<void> setMangaCoverCacheMaxAgeDays(int value) async {
     await prefsRepo.setMangaCoverCacheMaxAgeDays(value);
     _mihonManager?.coverCache.maxAge = Duration(
@@ -16547,37 +14905,6 @@ class AppModel
       days: prefsRepo.mangaCoverCacheMaxAgeDays,
     );
   }
-
-  int get mangaZoomSensitivity => prefsRepo.mangaZoomSensitivity;
-  Future<void> setMangaZoomSensitivity(int value) =>
-      prefsRepo.setMangaZoomSensitivity(value);
-
-  String get mangaPageAnimation => prefsRepo.mangaPageAnimation;
-  Future<void> setMangaPageAnimation(String value) =>
-      prefsRepo.setMangaPageAnimation(value);
-
-  String get mangaPageAnimationSpeed => prefsRepo.mangaPageAnimationSpeed;
-  Future<void> setMangaPageAnimationSpeed(String value) =>
-      prefsRepo.setMangaPageAnimationSpeed(value);
-
-  bool get mangaPageTurnFollowDrag => prefsRepo.mangaPageTurnFollowDrag;
-  Future<void> setMangaPageTurnFollowDrag(bool value) =>
-      prefsRepo.setMangaPageTurnFollowDrag(value);
-
-  double get mangaSwipePageTurnSensitivity =>
-      prefsRepo.mangaSwipePageTurnSensitivity;
-  Future<void> setMangaSwipePageTurnSensitivity(double value) =>
-      prefsRepo.setMangaSwipePageTurnSensitivity(value);
-
-  bool get mangaReverseArrowPageTurn => prefsRepo.mangaReverseArrowPageTurn;
-  Future<void> setMangaReverseArrowPageTurn(bool value) =>
-      prefsRepo.setMangaReverseArrowPageTurn(value);
-
-  bool get mangaVolumeKeyPaging => prefsRepo.mangaVolumeKeyPaging;
-  Future<void> setMangaVolumeKeyPaging(bool value) =>
-      prefsRepo.setMangaVolumeKeyPaging(value);
-
-  bool get mangaChromeFloating => prefsRepo.mangaChromeFloating;
 
   /// 漫画阅读器工具栏按钮布局：按窗口宽度取生效的那份（< [kMangaControlCompactWidth]
   /// 用窄窗布局）。
@@ -16591,78 +14918,12 @@ class AppModel
   }) => compact
       ? prefsRepo.setMangaCompactControlLayout(layout)
       : prefsRepo.setMangaControlLayout(layout);
-  Future<void> setMangaChromeFloating(bool value) =>
-      prefsRepo.setMangaChromeFloating(value);
+  bool get mangaPanelNavigationEnabled => prefsRepo.mangaPanelNavigation;
 
-  bool get mangaTapZonePaging => prefsRepo.mangaTapZonePaging;
-  Future<void> setMangaTapZonePaging(bool value) =>
-      prefsRepo.setMangaTapZonePaging(value);
-
-  bool get mangaPanelNavigation => prefsRepo.mangaPanelNavigation;
-  Future<void> setMangaPanelNavigation(bool value) =>
+  Future<void> setMangaPanelNavigationEnabled(bool value) =>
       prefsRepo.setMangaPanelNavigation(value);
 
-  bool get mangaPanelNavigationEnabled => mangaPanelNavigation;
-
-  /// 一键制卡默认裁到所在分镜。
-  bool get mangaMiningCropToPanel => prefsRepo.mangaMiningCropToPanel;
-  Future<void> setMangaMiningCropToPanel(bool value) =>
-      prefsRepo.setMangaMiningCropToPanel(value);
-  Future<void> setMangaPanelNavigationEnabled(bool value) =>
-      setMangaPanelNavigation(value);
-
-  String get mangaTapZoneLayout => prefsRepo.mangaTapZoneLayout;
-  Future<void> setMangaTapZoneLayout(String value) =>
-      prefsRepo.setMangaTapZoneLayout(value);
-
-  String get mangaBackground => prefsRepo.mangaBackground;
-  Future<void> setMangaBackground(String value) =>
-      prefsRepo.setMangaBackground(value);
-
-  int get mangaSpreadOffset => prefsRepo.mangaSpreadOffset;
-  Future<void> setMangaSpreadOffset(int value) =>
-      prefsRepo.setMangaSpreadOffset(value);
-
-  bool get mangaWidePageSolo => prefsRepo.mangaWidePageSolo;
-  Future<void> setMangaWidePageSolo(bool value) =>
-      prefsRepo.setMangaWidePageSolo(value);
-
-  String get mangaResumeTarget => prefsRepo.mangaResumeTarget;
-  Future<void> setMangaResumeTarget(String value) =>
-      prefsRepo.setMangaResumeTarget(value);
-
-  bool get mangaChapterListNewestFirst => prefsRepo.mangaChapterListNewestFirst;
-  Future<void> setMangaChapterListNewestFirst(bool value) =>
-      prefsRepo.setMangaChapterListNewestFirst(value);
-
-  MangaReaderPreferences get mangaReaderPreferences =>
-      prefsRepo.mangaReaderPreferences;
-
-  Future<void> setMangaReaderPreferences(MangaReaderPreferences value) =>
-      prefsRepo.setMangaReaderPreferences(value);
-
-  /// 漫画「在线目录」站点根 URL（O1 mokuro.moe 目录源；空值由 client 归一回默认）。
-  String get mangaOnlineCatalogBaseUrl => prefsRepo.mangaOnlineCatalogBaseUrl;
-  Future<void> setMangaOnlineCatalogBaseUrl(String value) =>
-      prefsRepo.setMangaOnlineCatalogBaseUrl(value);
-
-  bool get mangaOnlineCatalogEnabled => prefsRepo.mangaOnlineCatalogEnabled;
-  Future<void> setMangaOnlineCatalogEnabled(bool value) =>
-      prefsRepo.setMangaOnlineCatalogEnabled(value);
-
-  /// 作品页「完成后自动识别」chip 的持久值；单章 / 整部入队都读它作 `auto_ocr`。
-  bool get mangaDownloadAutoOcr => prefsRepo.mangaDownloadAutoOcr;
-  Future<void> setMangaDownloadAutoOcr(bool value) =>
-      prefsRepo.setMangaDownloadAutoOcr(value);
-
-  // TODO-1024 / BUG-479：更新检查结果缓存（缓存优先 + 后台静默刷新）。
-  UpdateCheckCacheEntry? get updateCheckCache => prefsRepo.updateCheckCache;
-  Future<void> setUpdateCheckCache(UpdateCheckCacheEntry entry) =>
-      prefsRepo.setUpdateCheckCache(entry);
-
   // ── low memory mode (side effect stays here) ─────────────────────────
-
-  bool get lowMemoryMode => prefsRepo.lowMemoryMode;
 
   Future<void> setLowMemoryMode(bool v) async {
     await prefsRepo.setPref('low_memory_mode', v);
@@ -16672,7 +14933,7 @@ class AppModel
 
   void _applyMemoryPolicy() {
     final imageCache = PaintingBinding.instance.imageCache;
-    if (lowMemoryMode) {
+    if (prefsRepo.lowMemoryMode) {
       imageCache.maximumSize = 50;
       imageCache.maximumSizeBytes = 20 << 20; // 20 MB
     } else {
@@ -16683,11 +14944,11 @@ class AppModel
     // 上。把它当前的**实际**预算记进时间轴，排查时不必再反推用户开了什么——三级词典
     // 缓存的预算由 [DictionaryRepository] 按同一个 isLowMemory 闭包决定，热槽与停驻
     // realm 则由 [DictionaryPopupController] 按同一个标志决定。
-    final String slots = lowMemoryMode ? 'disabled' : 'enabled';
+    final String slots = prefsRepo.lowMemoryMode ? 'disabled' : 'enabled';
     videoDiag(
       VideoDiagCategory.memory,
       VideoDiagLevel.info,
-      'policy low-memory=$lowMemoryMode '
+      'policy low-memory=${prefsRepo.lowMemoryMode} '
       'imageCache=${imageCache.maximumSize}/'
       '${imageCache.maximumSizeBytes >> 20}MB '
       'warm-slot=$slots parked-realms=$slots',
@@ -16833,17 +15094,20 @@ class _AppModelRemoteLookupService
   // 制卡媒体偏好：有视图读视图，否则走 AppModel 的公开 getter（测试替身覆写的面）。
   MiningAnimatedFormat get _videoMiningAnimatedFormat =>
       _view?.prefs.videoMiningAnimatedFormat ??
-      _appModel.videoMiningAnimatedFormat;
+      _appModel.prefsRepo.videoMiningAnimatedFormat;
   int get _miningImageQuality =>
-      _view?.prefs.miningImageQuality ?? _appModel.miningImageQuality;
+      _view?.prefs.miningImageQuality ?? _appModel.prefsRepo.miningImageQuality;
   int get _miningAudioQuality =>
-      _view?.prefs.miningAudioQuality ?? _appModel.miningAudioQuality;
+      _view?.prefs.miningAudioQuality ?? _appModel.prefsRepo.miningAudioQuality;
   VideoMiningImageMode get _videoMiningImageMode =>
-      _view?.prefs.videoMiningImageMode ?? _appModel.videoMiningImageMode;
+      _view?.prefs.videoMiningImageMode ??
+      _appModel.prefsRepo.videoMiningImageMode;
   MiningStillFormat get _videoMiningStillFormat =>
-      _view?.prefs.videoMiningStillFormat ?? _appModel.videoMiningStillFormat;
+      _view?.prefs.videoMiningStillFormat ??
+      _appModel.prefsRepo.videoMiningStillFormat;
   MiningClipFormat get _videoMiningClipFormat =>
-      _view?.prefs.videoMiningClipFormat ?? _appModel.videoMiningClipFormat;
+      _view?.prefs.videoMiningClipFormat ??
+      _appModel.prefsRepo.videoMiningClipFormat;
 
   @override
   Future<RemoteMineResult> mineEntry({

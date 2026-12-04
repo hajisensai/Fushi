@@ -91,35 +91,36 @@ final Map<String, SettingsIndexVirtual> settingsIndexVirtuals =
       ),
       // buildBrightnessSelector（settings_actions.dart）。
       'appearance.brightness': SettingsIndexVirtual(
-        read: (AppModel appModel) => appModel.brightnessMode,
+        read: (AppModel appModel) => appModel.themeNotifier.brightnessMode,
         options: (AppModel _) => <(String, String)>[
           ('light', t.dark_mode_light),
           ('system', t.dark_mode_system),
           ('dark', t.dark_mode_dark),
         ],
         write: (SettingsContext context, String value) async {
-          await context.appModel.setBrightnessMode(value);
+          await context.appModel.themeNotifier.setBrightnessMode(value);
           notifyReaderSettingsChanged(context);
         },
       ),
       // buildThemeSelector：系统色 / 预设 / 自定义主题 swatch。
       'appearance.theme': SettingsIndexVirtual(
-        read: (AppModel appModel) => appModel.appThemeKey,
+        read: (AppModel appModel) => appModel.themeNotifier.appThemeKey,
         options: (AppModel appModel) => <(String, String)>[
           ('system-theme', AppModel.themeLabel('system-theme')),
           for (final String key in AppModel.themePresets.keys)
             (key, AppModel.themeLabel(key)),
           for (final (int i, CustomThemeEntry entry)
-              in appModel.customThemes.indexed)
+              in appModel.themeNotifier.customThemes.indexed)
             ('custom-theme:${entry.id}', _customThemeLabel(entry, i)),
         ],
         // 裸 `custom-theme` 指当前活跃的自定义主题；旧预设键由 themeLabel 映射到
         // 替代预设的名字。
         valueLabel: (AppModel appModel, String value) {
           if (value == 'custom-theme') {
-            final CustomThemeEntry? active = appModel.activeCustomThemeEntry;
+            final CustomThemeEntry? active =
+                appModel.themeNotifier.activeCustomThemeEntry;
             if (active == null) return null;
-            final int i = appModel.customThemes.indexOf(active);
+            final int i = appModel.themeNotifier.customThemes.indexOf(active);
             return _customThemeLabel(active, i < 0 ? 0 : i);
           }
           if (value.startsWith('custom-theme:')) return null;
@@ -127,7 +128,7 @@ final Map<String, SettingsIndexVirtual> settingsIndexVirtuals =
         },
         // 与设置页点色卡同一入口：用户选主题会关掉正在生效的背景图 / 图标取色。
         write: (SettingsContext context, String value) async {
-          await context.appModel.pickAppThemeKey(value);
+          await context.appModel.themeNotifier.pickAppThemeKey(value);
           notifyReaderSettingsChanged(context);
         },
         linkedKeys: const <String>[

@@ -39,7 +39,8 @@ void main() {
     FlutterError.onError = testErrorHandler;
     expect(homeReady, isTrue);
     final AppModel appModel = await readyAppModel(tester);
-    final bool focusBefore = appModel.experimentalFocusNavigationEnabled;
+    final bool focusBefore =
+        appModel.prefsRepo.experimentalFocusNavigationEnabled;
     await enableFocusNavigation(tester);
     final FocusDriver driver = FocusDriver(tester);
     final Directory bookDir = Directory.systemTemp.createTempSync(
@@ -88,8 +89,8 @@ void main() {
       'autoMode': false,
       'invertColors': false,
     });
-    final bool floatingBefore = appModel.mangaChromeFloating;
-    final String directionBefore = appModel.mangaReadingDirection;
+    final bool floatingBefore = appModel.prefsRepo.mangaChromeFloating;
+    final String directionBefore = appModel.prefsRepo.mangaReadingDirection;
     final String sideBefore =
         appModel.prefsRepo.getPref(
               kReaderSettingsPanelSidePref,
@@ -212,7 +213,7 @@ void main() {
     }
 
     try {
-      await appModel.setMangaChromeFloating(false);
+      await appModel.prefsRepo.setMangaChromeFloating(false);
       // 小说阅读器把共用的换边偏好设成了左侧：漫画设置面板不认它，固定右侧。
       await appModel.prefsRepo.setPref(kReaderSettingsPanelSidePref, 'left');
       final BuildContext navContext = navigator.context;
@@ -313,7 +314,7 @@ void main() {
       await activateKey('manga_reader_direction_button');
       expect((await savedOverrides())['direction'], 'ltr');
       expect((await domSnapshot())['direction'], 'ltr');
-      expect(appModel.mangaReadingDirection, directionBefore);
+      expect(appModel.prefsRepo.mangaReadingDirection, directionBefore);
       await expectStartIcon(Icons.first_page);
 
       await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
@@ -341,12 +342,14 @@ void main() {
         navigator.popUntil((Route<dynamic> route) => route.isFirst);
         await tester.pump(const Duration(seconds: 1));
       }
-      await appModel.setMangaChromeFloating(floatingBefore);
+      await appModel.prefsRepo.setMangaChromeFloating(floatingBefore);
       await appModel.prefsRepo.setPref(
         kReaderSettingsPanelSidePref,
         sideBefore,
       );
-      await appModel.setExperimentalFocusNavigationEnabled(focusBefore);
+      await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(
+        focusBefore,
+      );
       if (bookDir.existsSync()) bookDir.deleteSync(recursive: true);
     }
   });

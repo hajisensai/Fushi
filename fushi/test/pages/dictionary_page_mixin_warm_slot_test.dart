@@ -11,6 +11,8 @@ import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 /// BUG-094: the video player seeds one persistent hidden warm popup slot and
 /// reuses it for every lookup (via [DictionaryPageMixin.pushNestedPopup] with
@@ -19,28 +21,15 @@ import '../helpers/memory_prefs.dart';
 /// VideoFushiPage needs media_kit, which is unavailable in the test harness).
 class MixinTestAppModel extends AppModel {
   MixinTestAppModel({this.results = const <DictionaryEntry>[]})
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _MixinTestAppModelTheme();
+  }
 
   final List<DictionaryEntry> results;
 
   @override
   int get maximumTerms => 10;
-
-  @override
-  double get popupMaxWidth => 360;
-
-  @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get popupMaxHeight => 360;
-
-  // TODO-108: popupBottomDocked 读 prefsRepo（本 fake 未 wire），与现有
-  // popupMaxWidth/Height 同属弹窗布局路径，照例覆写避免 prefsRepo 空指针。
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
 
   @override
   List<String> get enabledAudioSources => const <String>[];
@@ -64,6 +53,39 @@ class MixinTestAppModel extends AppModel {
   }) async {
     return DictionarySearchResult(searchTerm: searchTerm, entries: results);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _MixinTestAppModelPrefs
+            ? prefsRepo
+            : _MixinTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [MixinTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _MixinTestAppModelPrefs extends PreferencesRepository {
+  _MixinTestAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  // TODO-108: popupBottomDocked 读 prefsRepo（本 fake 未 wire），与现有
+  // popupMaxWidth/Height 同属弹窗布局路径，照例覆写避免 prefsRepo 空指针。
+  @override
+  bool get popupBottomDocked => false;
+}
+
+/// [MixinTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _MixinTestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 class MixinHostPage extends ConsumerStatefulWidget {

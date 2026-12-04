@@ -83,7 +83,7 @@ final SettingsCliValue videoMpvRawConfCli = SettingsCliValue(
 final SettingsCliValue videoDanmakuBlockRulesCli = SettingsCliValue(
   help: '多行文本，每行一条；/pattern/ 为正则，其余为子串',
   offPageWritable: true,
-  read: (SettingsContext c) => c.appModel.videoDanmakuBlockRulesText,
+  read: (SettingsContext c) => c.appModel.prefsRepo.videoDanmakuBlockRulesText,
   write: (SettingsContext c, String raw) async {
     validateVideoDanmakuBlockRules(raw);
     await commitVideoDanmakuBlockRules(c, raw);
@@ -118,10 +118,10 @@ final SettingsCliValue videoControlLayoutCli = SettingsCliValue(
   read: (SettingsContext c) {
     final VideoQuickSettingsHost? host = videoQuickSettingsHostOf(c);
     final VideoControlLayout layout =
-        host?.controlLayout() ?? c.appModel.videoControlLayout;
+        host?.controlLayout() ?? c.appModel.prefsRepo.videoControlLayout;
     final VideoCustomActionBindings bindings =
         host?.customActionBindings?.call() ??
-        c.appModel.videoCustomActionBindings;
+        c.appModel.prefsRepo.videoCustomActionBindings;
     return jsonEncode(<String, Object?>{
       'layout': jsonDecode(layout.encode()),
       'customActions': bindings.encode(),
@@ -136,7 +136,7 @@ final SettingsCliValue videoControlLayoutCli = SettingsCliValue(
       if (host?.onControlLayoutChanged != null) {
         await host!.onControlLayoutChanged!(layout);
       } else {
-        await c.appModel.setVideoControlLayout(layout);
+        await c.appModel.prefsRepo.setVideoControlLayout(layout);
       }
     }
     final VideoCustomActionBindings? bindings = parsed.bindings;
@@ -144,7 +144,7 @@ final SettingsCliValue videoControlLayoutCli = SettingsCliValue(
       if (host?.onCustomActionBindingsChanged != null) {
         await host!.onCustomActionBindingsChanged!(bindings);
       } else {
-        await c.appModel.setVideoCustomActionBindings(bindings);
+        await c.appModel.prefsRepo.setVideoCustomActionBindings(bindings);
       }
     }
     c.refresh();
@@ -177,7 +177,7 @@ final SettingsCliValue videoImmersiveControlLayoutCli = SettingsCliValue(
       }
       layout = VideoImmersiveControlLayout.decode(
         raw,
-        base: c.appModel.videoControlLayout,
+        base: c.appModel.prefsRepo.videoControlLayout,
       );
     }
     final VideoQuickSettingsHost? host = videoQuickSettingsHostOf(c);
@@ -246,7 +246,9 @@ Future<void> _applyEnabledShaders(SettingsContext c, List<String> names) async {
   if (host != null) {
     await host.onApplyShaders(names);
   } else {
-    await c.appModel.setVideoShadersEnabled(encodeEnabledShaders(names));
+    await c.appModel.prefsRepo.setVideoShadersEnabled(
+      encodeEnabledShaders(names),
+    );
   }
 }
 
@@ -269,7 +271,7 @@ final SettingsCliList videoShadersCliList = SettingsCliList(
   ],
   list: (SettingsContext c) async {
     final List<String> enabled = decodeEnabledShaders(
-      c.appModel.videoShadersEnabled,
+      c.appModel.prefsRepo.videoShadersEnabled,
     );
     return <Map<String, Object?>>[
       for (final String name in await listShaderFiles())
@@ -290,7 +292,7 @@ final SettingsCliList videoShadersCliList = SettingsCliList(
     final String name = await importShaderFile(path);
     final bool enable = _parseBool(fields['enabled'] ?? 'true');
     final List<String> enabled = List<String>.of(
-      decodeEnabledShaders(c.appModel.videoShadersEnabled),
+      decodeEnabledShaders(c.appModel.prefsRepo.videoShadersEnabled),
     )..remove(name);
     if (enable) enabled.add(name);
     await _applyEnabledShaders(c, enabled);
@@ -301,7 +303,7 @@ final SettingsCliList videoShadersCliList = SettingsCliList(
     if (raw == null) throw ArgumentError('只能改 enabled');
     final bool enable = _parseBool(raw);
     final List<String> enabled = List<String>.of(
-      decodeEnabledShaders(c.appModel.videoShadersEnabled),
+      decodeEnabledShaders(c.appModel.prefsRepo.videoShadersEnabled),
     )..remove(id);
     if (enable) enabled.add(id);
     await _applyEnabledShaders(c, enabled);
@@ -314,7 +316,7 @@ final SettingsCliList videoShadersCliList = SettingsCliList(
       throw ArgumentError('着色器目录里没有 $id');
     }
     final List<String> enabled = decodeEnabledShaders(
-      c.appModel.videoShadersEnabled,
+      c.appModel.prefsRepo.videoShadersEnabled,
     );
     if (enabled.contains(id)) {
       await _applyEnabledShaders(c, <String>[

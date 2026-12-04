@@ -58,10 +58,12 @@ void main() {
       final String src = File('lib/floating_dict_main.dart').readAsStringSync();
       expect(
         src,
-        contains('appModel.overrideDictionaryTheme ?? appModel.theme'),
+        contains(
+          'appModel.overrideDictionaryTheme ?? appModel.themeNotifier.theme',
+        ),
       );
-      expect(src, contains('appModel.darkTheme'));
-      expect(src, contains('appModel.themeMode'));
+      expect(src, contains('appModel.themeNotifier.darkTheme'));
+      expect(src, contains('appModel.themeNotifier.themeMode'));
     });
   });
 

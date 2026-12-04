@@ -738,7 +738,7 @@ class _VideoPagePlaybackRemote
         final AppAudiobookTranscriber transcriber = AppAudiobookTranscriber(
           serviceFactory: createAsrTranscriptionService,
           preferredLanguageTag: () =>
-              language ?? _state.appModel.asrTranscribeLanguage,
+              language ?? _state.appModel.prefsRepo.asrTranscribeLanguage,
         );
         final int now = DateTime.now().millisecondsSinceEpoch;
         try {

@@ -287,10 +287,12 @@ void main() {
       final NavigatorState nav = appModel.navigatorKey.currentState!;
 
       await _seedFacts(appModel);
-      await appModel.setStudyGoals(_seedGoals());
-      await appModel.setHomeTodaySwipeGoals(StudyGoalSwipeScope.all);
+      await appModel.prefsRepo.setStudyGoals(_seedGoals());
+      await appModel.prefsRepo.setHomeTodaySwipeGoals(StudyGoalSwipeScope.all);
       await appModel.setHomeWidgetLayout(_layout());
-      await appModel.setShellContentLayout(ShellContentLayout.grid);
+      await appModel.themeNotifier.setShellContentLayout(
+        ShellContentLayout.grid,
+      );
       HomePage.debugSelectTab?.call(HomeTab.settings);
       await _settle(tester);
       HomePage.debugSelectTab?.call(HomeTab.home);
@@ -343,7 +345,9 @@ void main() {
 
       // 2. 色块外观。
       await _step('home-poster', () async {
-        await appModel.setShellContentLayout(ShellContentLayout.collage);
+        await appModel.themeNotifier.setShellContentLayout(
+          ShellContentLayout.collage,
+        );
         await _settle(tester, 20);
         await _shot(tester, '03-home-poster');
         dumpToday('poster');
@@ -351,7 +355,9 @@ void main() {
         await _shot(tester, '03b-home-poster-page2');
         dumpToday('poster page2');
         await swipeTo(0);
-        await appModel.setShellContentLayout(ShellContentLayout.grid);
+        await appModel.themeNotifier.setShellContentLayout(
+          ShellContentLayout.grid,
+        );
         await _settle(tester, 20);
       });
 
@@ -513,8 +519,10 @@ void main() {
 
       // 9. 换主目标 / 滑动范围后回首页。
       await _step('main-goal-scope', () async {
-        await appModel.setHomeTodayMainGoal('g-zh-watch');
-        await appModel.setHomeTodaySwipeGoals(StudyGoalSwipeScope.daily);
+        await appModel.prefsRepo.setHomeTodayMainGoal('g-zh-watch');
+        await appModel.prefsRepo.setHomeTodaySwipeGoals(
+          StudyGoalSwipeScope.daily,
+        );
         await _settle(tester, 20);
         await _shot(tester, '11-home-main-goal-zh-watch');
         dumpToday('main-goal');
