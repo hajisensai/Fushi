@@ -7,10 +7,10 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
+import 'package:fushi_core/fushi_core.dart' show spawnJobScopedIsolate;
 
 import 'fushi_music_library.dart';
 import 'scan_wire.dart';
-import 'package:fushi_core/fushi_core.dart' show spawnJobScopedIsolate;
 
 typedef _OpenC =
     Int32 Function(Pointer<Uint8>, Size, Uint8, Pointer<Pointer<Void>>);

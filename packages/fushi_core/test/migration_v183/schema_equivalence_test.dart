@@ -130,17 +130,5 @@ final LadderResidue _legacySrsTables = LadderResidue(
 final Map<ReleaseFixture, List<LadderResidue>> kKnownLadderResidue =
     <ReleaseFixture, List<LadderResidue>>{
       ReleaseFixture.v104: <LadderResidue>[_legacySrsTables],
-      ReleaseFixture.v94: <LadderResidue>[
-        _legacySrsTables,
-        // v102 步只在升级路径上建这两条索引，新装库没有。
-        const LadderResidue(
-          bug: 'BUG-5752',
-          extraIndexes: <String, Set<String>>{
-            'update_feed_entries': <String>{
-              'idx_update_feed_discovered',
-              'idx_update_feed_kind_seen',
-            },
-          },
-        ),
-      ],
+      ReleaseFixture.v94: <LadderResidue>[_legacySrsTables],
     };

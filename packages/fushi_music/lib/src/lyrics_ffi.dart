@@ -4,10 +4,10 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 import 'fushi_music_library.dart';
 import 'lyric_timeline.dart';
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 typedef _VersionC = Uint32 Function();
 typedef _VersionDart = int Function();

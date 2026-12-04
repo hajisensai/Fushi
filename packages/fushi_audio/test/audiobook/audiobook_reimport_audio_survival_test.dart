@@ -2,8 +2,6 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
-
-import 'managed_content_sink_fake.dart';
 import 'package:fushi_audio/src/audiobook/audiobook_health.dart';
 import 'package:fushi_audio/src/audiobook/audiobook_model.dart';
 import 'package:fushi_audio/src/audiobook/audiobook_position_rebase.dart';
@@ -13,6 +11,8 @@ import 'package:fushi_audio/src/audiobook/srt_book_model.dart';
 import 'package:fushi_audio/src/audiobook/srt_book_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+
+import 'managed_content_sink_fake.dart';
 
 /// BUG-1678 / BUG-1679：「只重新导入音频和字幕」之后音频不响、偶尔能响就乱跳页。
 ///

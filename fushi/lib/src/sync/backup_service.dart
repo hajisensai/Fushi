@@ -975,22 +975,24 @@ final String settingsPrefPredicate = _buildSettingsPrefPredicate();
 /// `pref_path_shapes.dart`），v183 `d2/preferences` 与偏好读写边界按它换算。本地音频库
 /// 清单 `local_audio_dbs` 的声明在引擎（[kLocalAudioDbsPrefKey]：无头服务端存同一个键，
 /// 两个宿主的登记表引用同一份声明）。
+///
+/// 列表顺序就是备份 SQL 排除条件里的键序（`settingsPrefPredicate`），与迁移前的文本逐字一致。
 final List<PrefKeyDef> backupContentPrefKeyDefs = <PrefKeyDef>[
-  for (final (String key, PathValueShape? shape) in <(String, PathValueShape?)>[
-    (_favoriteSentencesPrefKey, null),
-    (_audioSourceConfigsPrefKey, kAudioSourceConfigsPathShape),
-    (_fontCatalogPrefKey, kFontCatalogPathShape),
-    for (final String legacy in _legacyFontPrefKeys)
-      (legacy, kFontListPathShape),
-  ])
+  _contentPrefKey(_favoriteSentencesPrefKey, null),
+  kLocalAudioDbsPrefKey,
+  _contentPrefKey(_audioSourceConfigsPrefKey, kAudioSourceConfigsPathShape),
+  _contentPrefKey(_fontCatalogPrefKey, kFontCatalogPathShape),
+  for (final String legacy in _legacyFontPrefKeys)
+    _contentPrefKey(legacy, kFontListPathShape),
+];
+
+PrefKeyDef _contentPrefKey(String key, PathValueShape? shape) =>
     PrefKey.untyped(
       key,
       policy: PrefPolicy.profileContent,
       kind: PrefKind.setting,
       pathShape: shape,
-    ),
-  kLocalAudioDbsPrefKey,
-];
+    );
 
 /// 由登记表拼出「不归 `settings` 类别管」的 SQL 排除条件：备份归进度 / 内容
 /// （[PrefTrait.outsideSettingsBackup]）的固定键与键族，一视同仁。

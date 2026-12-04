@@ -53,9 +53,9 @@ void main() {
       );
       // 流式 + 后台 isolate 基础设施必须在**恢复侧**在场。
       expect(restoreSrc.contains('_extractEntriesStreaming'), isTrue);
-      // 后台 isolate 走共享包的一次性任务（进度消息 + 失败带回原错误对象，BUG-5640）。
+      // 后台 isolate 走共享包一次性任务的带根入口（进度消息 + 失败带回原错误对象，BUG-5640；带根见 BUG-5814）。
       expect(
-        restoreSrc.contains('runIsolateJob<'),
+        restoreSrc.contains('runIsolateJobWithRoots<'),
         isTrue,
         reason: '重解压/落盘必须在后台 isolate，避免冻结 UI isolate（进度卡死）',
       );

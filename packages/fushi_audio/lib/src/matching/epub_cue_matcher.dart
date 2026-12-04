@@ -1,7 +1,8 @@
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+
 import '../audiobook/audiobook_model.dart';
 import 'anchor_gap_filler.dart';
 import 'epub_srt_matcher.dart';
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 export 'epub_srt_matcher.dart'
     show EpubSection, CueMatch, MatchResult, ProbeResult;

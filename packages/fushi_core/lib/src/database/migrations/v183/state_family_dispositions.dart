@@ -54,36 +54,6 @@ String statePrefFamilyDescriptor({
 /// 守卫，并从本表删掉；拍成「留」的把理由回写设计 §3.5。第 3 批合入后再补就是第二次迁移。
 const Map<String, StatePrefFamilyDisposition> kV183StatePrefFamilyDispositions =
     <String, StatePrefFamilyDisposition>{
-      // ── 第 3 批其它项搬 ──
-      'video_remote_position_': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.movedByOtherStream,
-        'H1：视频进度进 video_progress（设计 §3.3）。',
-      ),
-      'video_remote_position_at_': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.movedByOtherStream,
-        'H1：video_remote_position_ 的 LWW 戳孪生键。',
-      ),
-      'video_remote_completed_': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.movedByOtherStream,
-        'H1：看完标记进 video_progress。',
-      ),
-      'video_remote_completed_at_': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.movedByOtherStream,
-        'H1：看完标记的 LWW 戳孪生键。',
-      ),
-      'video_duration_ms_': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.movedByOtherStream,
-        'H1：每集片长进 video_progress。',
-      ),
-      'srt_book_audio_missing_dismissed_': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.movedByOtherStream,
-        'I1：并进 srt_books.audio_missing_dismissed_paths_json。',
-      ),
-      'srt_book_detached_audio_paths_': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.movedByOtherStream,
-        'I1：并进 srt_books.detached_audio_paths_json。',
-      ),
-
       // ── 留在偏好表 ──
       '*/last_picked_file': StatePrefFamilyDisposition(
         StatePrefFamilyFate.keptInPreferences,
