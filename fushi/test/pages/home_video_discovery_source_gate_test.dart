@@ -28,9 +28,9 @@ import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/test_platform_services.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 import '../../../packages/fushi_engine/test/support/pipeline_test_hooks.dart';
 
 /// BUG-1872 的**行为**守卫：视频发现的两条流程在「下载后端就绪、只是一个受管视频

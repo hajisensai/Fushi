@@ -1,3 +1,7 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/video/video_player_controller.dart';
+import 'package:fushi_audio/fushi_audio.dart';
+
 // 视频逐句学习工具（副屏 S6）：重播本句后暂停、每句播完自动暂停、循环当前句 N 次、
 // A-B 循环。
 //
@@ -5,9 +9,6 @@
 // 路径，同一句不停两次）；循环开着时自动暂停让位，有限次数用完的最后一遍照常往下（自动
 // 暂停开着就停在句尾）；A-B 只在自然播放越过 B 时回绕 A，显式 seek 撤武装，换片作废。
 import '../../helpers/best_known_position.dart';
-import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/video/video_player_controller.dart';
-import 'package:fushi_audio/fushi_audio.dart';
 import '../../helpers/fake_seek_backend.dart';
 
 AudioCue _cue(int i, int s, int e) => AudioCue()

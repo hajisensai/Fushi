@@ -7,11 +7,11 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 
 class HotPopupTestAppModel extends AppModel {
   HotPopupTestAppModel({this.lowMemory = false})

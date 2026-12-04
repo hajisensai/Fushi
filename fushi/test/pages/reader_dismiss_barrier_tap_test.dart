@@ -8,13 +8,13 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import 'reader_fushi_page_source_corpus.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 
 class _BarrierTapAppModel extends AppModel {
   _BarrierTapAppModel() : super(testPlatformServices());

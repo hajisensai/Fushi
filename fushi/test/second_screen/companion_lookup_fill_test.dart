@@ -13,12 +13,12 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import 'companion_panel_harness.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// An AppModel that answers lookups with nothing (no dictionaries / I/O).
 class _LookupAppModel extends AppModel {

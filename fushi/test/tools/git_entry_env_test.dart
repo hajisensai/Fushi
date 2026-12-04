@@ -4534,6 +4534,7 @@ void _settleCommandLineReleases(
 void _scanGitProgramArgs(String src, GitConfigScan scan) {
   final List<bool> nonCode = scan._maskOf(src);
   for (final RegExpMatch m in RegExp(_gitProgram).allMatches(src)) {
+    final String line = _lineAt(src, m.start);
     if (_inLineComment(src, m.start) || _insideQuotes(src, m.start)) {
       continue;
     }

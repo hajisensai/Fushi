@@ -128,8 +128,9 @@ String? discSwitchViolation(FunctionBody body) {
     renew,
     within: body,
   );
-  if (!_sameDeps(cancelDeps, renewDeps))
+  if (!_sameDeps(cancelDeps, renewDeps)) {
     return '取消与开程的控制依赖不同：$cancelDeps vs $renewDeps';
+  }
   return null;
 }
 

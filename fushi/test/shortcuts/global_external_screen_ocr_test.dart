@@ -7,7 +7,6 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
-import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 反馈 vTpcneuvAm：「截屏识字」的全局快捷键
 /// （[ShortcutAction.globalExternalScreenOcr]）。执行体与桌面应用外悬浮球的「截屏

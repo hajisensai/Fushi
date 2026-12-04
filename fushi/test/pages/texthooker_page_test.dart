@@ -25,12 +25,12 @@ import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/fushi_toolbar.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/inert_profile_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 健康卡 Anki 行接真实配置状态（BUG-1007）后，页面 watch AnkiViewModel →
 /// ankiRepositoryProvider → platformServicesProvider，测试需注入 fake 平台服务。

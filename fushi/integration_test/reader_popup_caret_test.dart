@@ -16,12 +16,12 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/generate_test_epub.dart' show EpubGenerator;
 import 'test_helpers.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// Dictionary-popup char caret — real-WebView verification of the integration
 /// that the Dart unit tests cannot reach: that the SAME char caret

@@ -770,14 +770,14 @@ void main() {
     test('不是列目录的 list(…) 不算', () {
       expect(
         _roots(<String, String>{
-          _t: "class M { List<int> list({int? section}) => <int>[]; } void main() { M().list(section: 1); M().list(); }",
+          _t: 'class M { List<int> list({int? section}) => <int>[]; } void main() { M().list(section: 1); M().list(); }',
         }),
         isEmpty,
       );
       // 直接 await 的 list() 返回 Future，接收者不是目录（Directory.list 返回 Stream）。
       expect(
         _roots(<String, String>{
-          _t: "Future<void> main(dynamic h) async { await h.subscriptions.list(); }",
+          _t: 'Future<void> main(dynamic h) async { await h.subscriptions.list(); }',
         }),
         isEmpty,
       );

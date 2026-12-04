@@ -10,9 +10,9 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/test_platform_services.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 用户拍板（2026-11-09）：本机与服务器查词结果**合并**，不再远端优先独占。
 /// 走真实的 `AppModel.lookup`：本机那份经查词结果缓存命中，服务器那份由

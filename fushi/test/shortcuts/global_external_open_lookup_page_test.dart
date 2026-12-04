@@ -7,7 +7,6 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
-import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 用户请求：一个键把 Fushi 主窗置顶并直接显示查词页
 /// （[ShortcutAction.globalExternalOpenLookupPage]）。

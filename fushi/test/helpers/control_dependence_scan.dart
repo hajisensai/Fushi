@@ -427,8 +427,9 @@ class _ExitFinder extends RecursiveAstVisitor<void> {
 
   @override
   void visitBreakStatement(BreakStatement node) {
-    if (!_targetsInside(node, node.label?.name.lexeme, breakable: true))
+    if (!_targetsInside(node, node.label?.name.lexeme, breakable: true)) {
       exits = true;
+    }
   }
 
   @override

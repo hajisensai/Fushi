@@ -1224,7 +1224,6 @@ List<String> _cacheViolations(
 final RegExp _needResultNotEqual = RegExp(
   r'needs\.([A-Za-z0-9_-]+)\.result\s*!=',
 );
-final RegExp _inputOrVar = RegExp(r'\b(inputs|vars)\.');
 
 /// Rule 7 for [job]: when it runs after upstream failures, each job it
 /// needs is proven to stop it on failure.

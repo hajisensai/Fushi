@@ -51,13 +51,13 @@ import 'package:fushi_engine/sync/interconnect_device_name.dart'
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import 'helpers/focus_driver.dart';
 import 'helpers/observe_capture.dart';
 import 'support/itest_startup_guard.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 
 const String _kTag = '[server-dict-probe]';
 
