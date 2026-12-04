@@ -34,6 +34,9 @@ library;
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:test/test.dart';
 
 import '../helpers/source_mask.dart';
@@ -84,10 +87,11 @@ const List<_Allowed> _allowed = <_Allowed>[
   ),
 ];
 
-/// One use of a forbidden call: [line] 1-based, [call] the text of the call
-/// (its argument list; empty for a tear-off), [site] its statement (from the
-/// previous `;`: a member's signature, the comment above it).
-typedef _Use = ({int line, String call, String site});
+/// One use of a forbidden call: [line] 1-based, [invocation] the call as a
+/// syntax-tree node (null for a tear-off or a name in a string), [site] its
+/// statement's text (from the previous `;`: a member's signature, the comment
+/// above it).
+typedef _Use = ({int line, MethodInvocation? invocation, String site});
 
 /// The forbidden calls by name, matched as whole identifiers ([_named]):
 /// Dart's start, and Win32's (through dart:ffi).
@@ -124,11 +128,17 @@ List<(int, int)> _named(String source, List<String> names) {
 /// The uses of [names] in [source] outside comments: line, trailing and
 /// block comments alike, through the shared lexical mask
 /// (helpers/source_mask.dart; same length, so an index into the masked
-/// [code] is the same place in [source]). The use's text ([_Use.call],
-/// [_Use.site]) is taken from [source]: an allowed site's anchor may be the
-/// comment above it.
+/// [code] is the same place in [source]). [_Use.site] is taken from
+/// [source]: an allowed site's anchor may be the comment above it. The call
+/// itself ([_Use.invocation]) is the parsed node whose method name ends where
+/// the use does: its arguments are read from the syntax tree, never from the
+/// text (a commented-out `// mode: ProcessStartMode.detached,` inside the
+/// call is no argument).
 List<_Use> _uses(String source, List<String> names) {
   final String code = maskComments(source);
+  final Map<int, MethodInvocation> byNameEnd = <int, MethodInvocation>{
+    for (final MethodInvocation m in _invocations(source)) m.methodName.end: m,
+  };
   final List<_Use> out = <_Use>[];
   for (final (int mStart, int mEnd) in _named(code, names)) {
     final int lineStart = code.lastIndexOf('\n', mStart) + 1;
@@ -143,38 +153,73 @@ List<_Use> _uses(String source, List<String> names) {
     }
     final String before = code.substring(lineStart, mStart);
     if (RegExp(r'\b(?:void|int)\s+$').hasMatch(before)) continue;
-    int end = mEnd;
-    if (end < code.length && code[end] == '(') {
-      int depth = 0;
-      for (; end < code.length; end++) {
-        final String c = code[end];
-        if (c == '(') depth++;
-        if (c == ')' && --depth == 0) {
-          end++;
-          break;
-        }
-      }
-    }
+    final MethodInvocation? invocation = byNameEnd[mEnd];
+    final int end = invocation?.end ?? mEnd;
     out.add((
       line: '\n'.allMatches(source.substring(0, mStart)).length + 1,
-      call: source.substring(mEnd, end),
+      invocation: invocation,
       site: source.substring(source.lastIndexOf(';', mStart) + 1, end),
     ));
   }
   return out;
 }
 
-/// The shell or batch file a detached start's [call] (its argument list)
-/// runs, or null when it starts a program itself: the first argument as a
-/// string literal naming cmd / powershell / pwsh / bash / sh or a .bat /
-/// .cmd, or `runInShell: true`.
-String? _detachedShell(String call) {
-  if (RegExp(r'runInShell\s*:\s*true').hasMatch(call)) return 'a shell';
-  final RegExpMatch? first = RegExp(
-    r'''^\(\s*r?(['"])([^'"]*)\1\s*,''',
-  ).firstMatch(call);
-  if (first == null) return null;
-  final String exe = first.group(2)!;
+/// Every method / function call in [source], parsed (offsets into [source]).
+List<MethodInvocation> _invocations(String source) {
+  final _Invocations v = _Invocations();
+  parseString(content: source, throwIfDiagnostics: false).unit.accept(v);
+  return v.found;
+}
+
+class _Invocations extends RecursiveAstVisitor<void> {
+  final List<MethodInvocation> found = <MethodInvocation>[];
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    found.add(node);
+    super.visitMethodInvocation(node);
+  }
+}
+
+/// The named argument [label] of [call], or null.
+Expression? _namedArgument(MethodInvocation call, String label) {
+  for (final Argument a in call.argumentList.arguments) {
+    if (a is NamedArgument && a.name.lexeme == label) {
+      return a.argumentExpression;
+    }
+  }
+  return null;
+}
+
+/// Whether [call] starts its process detached: its `mode:` argument names
+/// ProcessStartMode.detached (or detachedWithStdio).
+bool _isDetached(MethodInvocation? call) =>
+    call != null &&
+    (_namedArgument(
+          call,
+          'mode',
+        )?.toSource().contains('ProcessStartMode.detached') ??
+        false);
+
+/// The shell or batch file a detached start [call] runs, or null when it
+/// starts a program itself: its first positional argument as a string
+/// literal naming cmd / powershell / pwsh / bash / sh or a .bat / .cmd, or
+/// `runInShell: true`. Read from the syntax tree: the argument's value,
+/// wherever the named arguments stand and whatever comments are in between.
+String? _detachedShell(MethodInvocation call) {
+  if (_namedArgument(call, 'runInShell') case BooleanLiteral(value: true)) {
+    return 'a shell';
+  }
+  final Expression? first = call.argumentList.arguments
+      .where((Argument a) => a is! NamedArgument)
+      .firstOrNull
+      ?.argumentExpression;
+  final String? exe = switch (first) {
+    SimpleStringLiteral(:final String value) => value,
+    AdjacentStrings(:final String? stringValue) => stringValue,
+    _ => null,
+  };
+  if (exe == null) return null;
   final String base = exe
       .replaceAll(r'\', '/')
       .split('/')
@@ -217,8 +262,8 @@ List<String> _violations(
       ]) {
     if (homes.contains(rel)) continue;
     for (final _Use u in _uses(source, pattern)) {
-      if (name == _start && u.call.contains('ProcessStartMode.detached')) {
-        if (_detachedShell(u.call) case final String shell) {
+      if (name == _start && _isDetached(u.invocation)) {
+        if (_detachedShell(u.invocation!) case final String shell) {
           out.add(
             '$rel:${u.line}: a detached start of $shell -- a detached '
             'process has no console on Windows and the console programs a '
@@ -422,6 +467,44 @@ Future<void> f() async {
       );
       expect(_violations('tool/x.dart', detached('dart')), isEmpty);
       expect(_violations('tool/x.dart', detached("'dart.exe'")), isEmpty);
+      // Read from the syntax tree, not the text: the target after a named
+      // argument, a comment inside `runInShell:`, adjacent strings.
+      expect(
+        _violations('tool/x.dart', '''
+Future<void> f() async {
+  await Process.start(mode: ProcessStartMode.detached, 'cmd.exe', args);
+}
+'''),
+        hasLength(1),
+      );
+      expect(
+        _violations(
+          'tool/x.dart',
+          detached('exe', '\n    runInShell: /* on */ true,'),
+        ),
+        hasLength(1),
+      );
+      expect(
+        _violations('tool/x.dart', detached("'power' 'shell.exe'")),
+        hasLength(1),
+      );
+    });
+
+    test('a commented-out detached mode does not make a start detached', () {
+      // The text of the call contains `ProcessStartMode.detached`, the call
+      // has no such argument: a plain start, red.
+      expect(
+        _violations('tool/x.dart', '''
+Future<void> f() async {
+  await Process.start(
+    'flutter',
+    args,
+    // mode: ProcessStartMode.detached,
+  );
+}
+'''),
+        hasLength(1),
+      );
     });
 
     test('an exception covers its own site only', () {
@@ -472,7 +555,7 @@ Future<void> f() async {
         _uses(
           File('tool/sched/sched_launch.dart').readAsStringSync(),
           _startCall,
-        ).where((_Use u) => u.call.contains('ProcessStartMode.detached')),
+        ).where((_Use u) => _isDetached(u.invocation)),
         isNotEmpty,
         reason: 'the scheduler daemon is the detached start this rule keeps',
       );
