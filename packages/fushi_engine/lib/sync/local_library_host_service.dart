@@ -29,8 +29,10 @@ import 'package:fushi_audio/fushi_audio_core.dart'
     show
         AdoptedProgressWrite,
         AudioCue,
-        AudiobookStorage,
         DecidedAgainst,
+        audiobookRowStoragePaths,
+        reclaimDeletedAudiobookStorage,
+        srtBookRowStoragePaths,
         ReaderCharAnchor,
         ReaderPosition,
         ReaderProgressAligned,
@@ -995,12 +997,21 @@ mixin _LocalLibraryHostShared on _LibraryHostModule {
   /// 书标 `subtitleBookBody`：那本字幕书走有声书清单（按 uid），正文由收端按 cue
   /// 再生成，不是一本单独可下的书。
   Future<Set<String>> _standaloneSubtitleBodyKeys() async {
+    final List<AudiobookRow> audiobooks = await _db.getAllAudiobooks();
     final Set<String> audiobookKeys = <String>{
-      for (final AudiobookRow r in await _db.getAllAudiobooks()) r.bookKey,
+      for (final AudiobookRow r in audiobooks) r.bookKey,
+    };
+    final Set<String> ownerKeys = <String>{
+      for (final AudiobookRow r in audiobooks)
+        if (r.ownsPairedSrtBooks) r.bookKey,
     };
     return <String>{
       for (final SrtBookRow s in await _db.getAllSrtBooks())
-        if (srtBookHasGeneratedBody(uid: s.uid, bookKey: s.bookKey) &&
+        if (srtBookHasGeneratedBody(
+              uid: s.uid,
+              bookKey: s.bookKey,
+              ownedByAudiobookRow: ownerKeys.contains(s.bookKey),
+            ) &&
             isStandaloneSubtitleBook(
               uid: s.uid,
               bookKey: s.bookKey,

@@ -324,6 +324,73 @@ void main() {
     expect(row.chapterCount, 1);
   });
 
+  // BUG-5830：互联下载的有声书落在本机 bookKey 下，配对行沿用对端 uid
+  // `srtbook_epub_<对端 bookKey>`。两边 key 不同（本机同名书被加了后缀）时，旧判据
+  // `uid != epubBackedSrtBookUid(bookKey)` 把它当成正文由 cue 生成的字幕书，换字幕
+  // 就用 cue 把用户的 EPUB 整本重写。两种可达形态各锁一条：
+  // - 旧版「删除有声书」漏下的配对行（没有 audiobooks 行，书架上是能播的字幕书卡，
+  //   「重新导入」走的正是这条路）；
+  // - 带对齐 audiobooks 行拥有这个 bookKey（判据的第一条）。
+  for (final ({String label, String uid, bool withAudiobookRow}) c
+      in <({String label, String uid, bool withAudiobookRow})>[
+        (
+          label: 'peer-uid pair without an audiobooks row',
+          uid: epubBackedSrtBookUid('Host Novel'),
+          withAudiobookRow: false,
+        ),
+        (
+          label: 'srt row owned by an aligned audiobooks row',
+          uid: 'srtbook_1700000000000',
+          withAudiobookRow: true,
+        ),
+      ]) {
+    test('BUG-5830 下载配对行换字幕：不重建用户的正文（${c.label}）', () async {
+      const String bookKey = 'Host Novel (2)';
+      const String chaptersJson = '[{"id":"c1","href":"c1.xhtml"}]';
+      await db.insertEpubBook(
+        EpubBooksCompanion.insert(
+          bookKey: bookKey,
+          title: 'Host Novel',
+          epubPath: 'user.epub',
+          extractDir: p.join(workDir.path, 'dl-extract'),
+          chapterCount: 1,
+          chaptersJson: chaptersJson,
+          importedAt: 1,
+        ),
+      );
+      final File oldSrt = writeSubtitle(
+        'dl-old.srt',
+        <(String, String, String)>[('00:00:01,000', '00:00:02,000', '旧句一')],
+      );
+      if (c.withAudiobookRow) {
+        await db.upsertAudiobook(
+          AudiobooksCompanion.insert(
+            bookKey: bookKey,
+            alignmentFormat: 'srt',
+            alignmentPath: oldSrt.path,
+          ),
+        );
+      }
+      await seedBook(uid: c.uid, bookKey: bookKey, srtPath: oldSrt.path);
+      final File newSrt = writeSubtitle(
+        'dl-new.srt',
+        <(String, String, String)>[('00:00:03,000', '00:00:04,000', '新句一')],
+      );
+
+      final SrtBookReimportOutcome outcome = await reimportSrtBook(
+        db: db,
+        repo: repo,
+        uid: c.uid,
+        subtitlePath: newSrt.path,
+      );
+
+      expect(outcome.subtitleReplaced, isTrue);
+      expect(outcome.bodyRebuilt, isFalse);
+      expect(rebuildCalls, isEmpty);
+      expect((await db.getEpubBook(bookKey))!.chaptersJson, chaptersJson);
+    });
+  }
+
   test('普通字幕书换字幕：正文必须跟着用新 cue 重建', () async {
     const String bookKey = 'generated-body-book';
     await db.insertEpubBook(

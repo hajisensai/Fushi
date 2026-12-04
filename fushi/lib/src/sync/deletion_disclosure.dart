@@ -146,8 +146,9 @@ DeletionDisclosure buildDeletionDisclosure({
       // 真实删除集合见 ReaderFushiSource.deleteBook：
       //   1) FushiDatabase.deleteEpubBook 事务删阅读进度/书签/字幕 cue/有声书行/
       //      书架行/标签映射；
-      //   2) AudiobookStorage.deletePersistDir(bookKey) 与 (srt.uid) 递归删
-      //      `<documents>/audiobooks/<hash>`；
+      //   2) reclaimDeletedAudiobookStorage 递归删 `<documents>/audiobooks/<hash>`
+      //      （bookKey 与 srt.uid）及被删行登记的持久根内目录（互联下载的明文目录，
+      //      BUG-5831）；持久根外的原件不碰；
       //   3) EpubStorage.deleteBookDir(extractDir) 递归删 `<documents>/fushi_books/<key>`。
       // 不删：epub_books.epubPath 只存文件名，删除路径从不据它删用户原始文件；
       //       reading_statistics / reading_hourly_logs 默认留着；勾了「同时删除
@@ -179,7 +180,8 @@ DeletionDisclosure buildDeletionDisclosure({
       // 真实删除集合见 AudiobookRepository.deleteAudiobook：
       //   1) deleteAudiobookAndPairedSrtBooks 删 audio_cues / shelf_entries /
       //      audiobooks 行，连同同 bookKey 的配对 srt_books 行（BUG-5828）；
-      //   2) AudiobookStorage.deletePersistDir 递归删整个持久化目录。
+      //   2) reclaimDeletedAudiobookStorage 递归删整个持久化目录与被删行登记的持久根
+      //      内目录（互联下载的明文目录，BUG-5831）。
       // 书本身、解压目录、阅读进度都不动。
       return DeletionDisclosure(
         willDelete: <String>[t.delete_disclosure_audiobook_files],

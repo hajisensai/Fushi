@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:drift/native.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:test/test.dart';
 import 'package:fushi/src/media/import/srt_book_attach_epub.dart';
 import 'package:fushi_audio/fushi_audio_core.dart';
@@ -42,21 +44,69 @@ void main() {
   });
 
   group('srtBookCanAttachEpub', () {
-    test('cue-generated body book can attach an EPUB', () {
+    late FushiDatabase db;
+    late SrtBookRepository repo;
+
+    setUp(() {
+      db = FushiDatabase.forTesting(NativeDatabase.memory());
+      repo = SrtBookRepository(db);
+    });
+
+    tearDown(() async {
+      await db.close();
+    });
+
+    test('cue-generated body book can attach an EPUB', () async {
       expect(
-        srtBookCanAttachEpub(_book(uid: 'srtbook_1', bookKey: 'k1')),
+        await srtBookCanAttachEpub(
+          repo,
+          _book(uid: 'srtbook_1', bookKey: 'k1'),
+        ),
         isTrue,
       );
     });
 
-    test('orphan subtitle book without body can attach an EPUB', () {
-      expect(srtBookCanAttachEpub(_book(uid: 'srtbook_2')), isTrue);
+    test('orphan subtitle book without body can attach an EPUB', () async {
+      expect(await srtBookCanAttachEpub(repo, _book(uid: 'srtbook_2')), isTrue);
     });
 
-    test('EPUB-backed audiobook pair row cannot attach another EPUB', () {
+    test('EPUB-backed audiobook pair row cannot attach another EPUB', () async {
       expect(
-        srtBookCanAttachEpub(
+        await srtBookCanAttachEpub(
+          repo,
           _book(uid: epubBackedSrtBookUid('k3'), bookKey: 'k3'),
+        ),
+        isFalse,
+      );
+    });
+
+    test(
+      'BUG-5830: a downloaded pair (peer uid under the local bookKey) cannot '
+      'attach another EPUB',
+      () async {
+        expect(
+          await srtBookCanAttachEpub(
+            repo,
+            _book(uid: epubBackedSrtBookUid('Host k4'), bookKey: 'k4'),
+          ),
+          isFalse,
+        );
+      },
+    );
+
+    test('BUG-5830: an srt row owned by an aligned audiobook row cannot '
+        'attach another EPUB', () async {
+      await db.upsertAudiobook(
+        AudiobooksCompanion.insert(
+          bookKey: 'k5',
+          alignmentFormat: 'srt',
+          alignmentPath: '/a/k5.srt',
+        ),
+      );
+      expect(
+        await srtBookCanAttachEpub(
+          repo,
+          _book(uid: 'srtbook_5', bookKey: 'k5'),
         ),
         isFalse,
       );
@@ -115,6 +165,7 @@ void main() {
     expect(body, contains('BookImportDialog('));
     expect(body, contains('requireBook: true'));
     expect(body, contains('initialSubtitlePath: prefill.subtitlePath'));
-    expect(history, contains('srtBookCanAttachEpub(book)'));
+    expect(history, contains('srtBookCanAttachEpub('));
+    expect(history, contains('canAttachEpub'));
   });
 }

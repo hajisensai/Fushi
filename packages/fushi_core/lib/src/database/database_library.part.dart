@@ -3204,6 +3204,15 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     srtBooks,
   )..where((t) => t.bookKey.equals(bookKey))).getSingleOrNull();
 
+  /// 同 bookKey 的全部 `srt_books` 行（按 id 升序）。一本书的有声书半边可能不止一行
+  /// （沿用对端 uid 的下载配对行与本机行并存的历史库），要「这本书的全部 srt 行」的
+  /// 调用方（删除回收、删除级联）用这里，不用会对多行抛错的 [getSrtBookByBookKey]。
+  Future<List<SrtBookRow>> getSrtBooksByBookKey(String bookKey) =>
+      (select(srtBooks)
+            ..where((t) => t.bookKey.equals(bookKey))
+            ..orderBy([(t) => OrderingTerm.asc(t.id)]))
+          .get();
+
   /// 冲突解析与 `insertOnConflictUpdate` 相同（按主键 `id`），只多一条 v118 规则：
   /// `localAddedAt`（本机开始拥有的时刻）插入时未携带 → now，冲突转更新时**永不
   /// 改写**——整行 save 是编辑，不是重新拥有（语义见 [FushiDatabase.insertEpubBook]）。

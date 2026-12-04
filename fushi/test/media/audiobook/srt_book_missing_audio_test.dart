@@ -89,7 +89,7 @@ void main() {
     () async {
       final SrtBook b = book(uid: 'srtbook_3', bookKey: 'K3');
       await repo.save(b);
-      expect(missing.canConvertToSubtitleOnly(b), isTrue);
+      expect(await missing.canConvertToSubtitleOnly(b), isTrue);
 
       expect(await missing.convertToSubtitleOnly(b), isTrue);
       final SrtBook converted = await reload('srtbook_3');
@@ -120,17 +120,24 @@ void main() {
     expect(missing.detachedAudioPaths(converted), isNull);
   });
 
-  test('EPUB audiobook pairing rows can only be dismissed, not converted', () {
-    final SrtBook paired = book(uid: 'srtbook_epub_BK');
-    expect(missing.hasMissingAudio(paired), isTrue);
-    expect(missing.canConvertToSubtitleOnly(paired), isFalse);
-  });
+  test(
+    'EPUB audiobook pairing rows can only be dismissed, not converted',
+    () async {
+      final SrtBook paired = book(uid: epubBackedSrtBookUid('BK'));
+      expect(missing.hasMissingAudio(paired), isTrue);
+      expect(await missing.canConvertToSubtitleOnly(paired), isFalse);
+      // BUG-5830：互联下载的配对行沿用对端 uid，落在本机 bookKey 下。
+      final SrtBook downloaded = book(uid: epubBackedSrtBookUid('Host BK'));
+      expect(await missing.canConvertToSubtitleOnly(downloaded), isFalse);
+      expect(await missing.convertToSubtitleOnly(downloaded), isFalse);
+    },
+  );
 
   test('healthy audio offers nothing', () async {
     existing.addAll(brokenPaths);
     final SrtBook b = book(uid: 'srtbook_5');
     expect(missing.showsWarning(b), isFalse);
-    expect(missing.canConvertToSubtitleOnly(b), isFalse);
+    expect(await missing.canConvertToSubtitleOnly(b), isFalse);
     expect(await missing.convertToSubtitleOnly(b), isFalse);
   });
 

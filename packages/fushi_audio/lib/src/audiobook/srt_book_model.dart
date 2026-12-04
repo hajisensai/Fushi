@@ -1,12 +1,47 @@
 import 'audiobook_model.dart' show AudioCue;
 
+/// EPUB 有声书配对 srt_books 行的 uid 前缀；配对行一族的 uid 都以它开头。
+const String _kEpubBackedSrtBookUidPrefix = 'srtbook_epub_';
+
 /// EPUB 有声书配对 srt_books 行的稳定派生 uid `srtbook_epub_<bookKey>`（TODO-894）。
 ///
 /// 同 bookKey 恒定 → 写入路径（`writeEpubBackedSrtBook`）经 upsert-on-uid 幂等；
-/// 独立字幕书的 uid 是 `srtbook_<timestamp_ms>`，两者不相交。「这行是不是本机写下的
-/// EPUB 配对行」的判据（重建正文的负向闸门、添加书籍文件、转纯字幕书、孤儿配对行
-/// 修复）都从这里派生，不另抄前缀。
-String epubBackedSrtBookUid(String bookKey) => 'srtbook_epub_$bookKey';
+/// 独立字幕书的 uid 是 `srtbook_<timestamp_ms>`，两者不相交。
+///
+/// 只用来**铸**新配对行的 uid。「这行是不是配对行」不能拿 `uid ==
+/// epubBackedSrtBookUid(bookKey)` 判：从互联对端下载的有声书沿用对端的 uid
+/// `srtbook_epub_<对端 bookKey>`，落在本机 bookKey 下（BUG-5830），两边 key 不同时
+/// 那个等式不成立。判据一律走 [srtBookIsEpubPairedHalf]。
+String epubBackedSrtBookUid(String bookKey) =>
+    '$_kEpubBackedSrtBookUidPrefix$bookKey';
+
+/// [uid] 是不是配对行一族（由 [epubBackedSrtBookUid] 铸出，**任何** bookKey 的）。
+///
+/// 前缀是这行的出身：只有 `writeEpubBackedSrtBook` 铸这种 uid，互联下载原样沿用
+/// 对端铸的那个。独立字幕书的 uid（`srtbook_<ms>`）永远不在这一族里。
+bool isEpubBackedSrtBookUid(String uid) =>
+    uid.startsWith(_kEpubBackedSrtBookUidPrefix);
+
+/// 「这条 srt_books 行是一本真书（用户自己的 EPUB）的有声书半边，而不是独立字幕书」
+/// 的**唯一**判据（BUG-5830）。重建正文的负向闸门、「添加书籍文件」、「转成纯字幕书」、
+/// 互联清单的独立字幕书判定、孤儿配对行修复都从这里派生，不另写 uid 比较。
+///
+/// 配对按 bookKey，不按 uid 形态（与删除级联 `deleteAudiobookAndPairedSrtBooks`
+/// 同一条规则）：
+/// - [ownedByAudiobookRow]：同 bookKey 有一行带对齐字幕的 `audiobooks`
+///   （`AudiobookRowPairing.ownsPairedSrtBooks`）——它拥有这个 bookKey 下的全部
+///   srt 行，那本书的正文就是它对齐的那本 EPUB。
+/// - 没有这样的 `audiobooks` 行时（脏行愈合后的合法状态、删有声书漏下的孤儿），
+///   退回这行自己的出身：uid 在配对行一族里（[isEpubBackedSrtBookUid]，不论铸它时的
+///   bookKey 是本机的还是对端的）。
+///
+/// bookKey 为空的行没有正文，恒为 false。
+bool srtBookIsEpubPairedHalf({
+  required String uid,
+  required String bookKey,
+  required bool ownedByAudiobookRow,
+}) =>
+    bookKey.isNotEmpty && (ownedByAudiobookRow || isEpubBackedSrtBookUid(uid));
 
 /// 独立 SRT 有声书元数据。
 ///

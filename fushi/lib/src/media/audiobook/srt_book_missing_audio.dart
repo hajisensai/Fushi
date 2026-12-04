@@ -67,10 +67,12 @@ class SrtBookMissingAudio {
 
   /// 「转成纯字幕书」能不能给：音频断链，且不是 EPUB 有声书的配对行。
   ///
-  /// 配对行（uid = `srtbook_epub_<bookKey>`）的同一批音频路径还登记在 `audiobooks`
-  /// 行上，会话启动器优先读那一行；只清 srt 行等于半转换，所以配对行只给「不再提示」。
-  bool canConvertToSubtitleOnly(SrtBook book) =>
-      hasMissingAudio(book) && srtBookCanAttachEpub(book);
+  /// 配对行的同一批音频路径还登记在 `audiobooks` 行上，会话启动器优先读那一行；只清
+  /// srt 行等于半转换，所以配对行只给「不再提示」。是不是配对行与「添加书籍文件」
+  /// 同一个判据（[srtBookCanAttachEpub] → `SrtBookRepository.isEpubPairedHalf`，
+  /// 含沿用对端 uid 的互联下载配对行，BUG-5830）。
+  Future<bool> canConvertToSubtitleOnly(SrtBook book) async =>
+      hasMissingAudio(book) && await srtBookCanAttachEpub(_repository, book);
 
   /// 转成纯字幕书时暂存的原路径；没有暂存、或行上又有了音频（重新导入 / 重新定位）
   /// 时返回 null——此时「恢复音频」没有意义，不给。
@@ -101,7 +103,7 @@ class SrtBookMissingAudio {
   /// 转成纯字幕书：先暂存原路径、再清行上的音频列（反过来一旦清完写暂存失败，
   /// 原路径就再也找不回）。成功后 [book] 的内存副本同步清空，返回是否真写了行。
   Future<bool> convertToSubtitleOnly(SrtBook book) async {
-    if (!canConvertToSubtitleOnly(book)) return false;
+    if (!await canConvertToSubtitleOnly(book)) return false;
     final List<String> paths = List<String>.of(book.audioPaths!);
     await _prefs.setPref(detachedPathsPrefKey(book.uid), jsonEncode(paths));
     final bool written = await _repository.clearAudioPaths(book.uid);

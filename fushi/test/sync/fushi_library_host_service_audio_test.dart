@@ -486,9 +486,45 @@ void main() {
         srtBookHasGeneratedBody(
           uid: epubBackedSrtBookUid(bookKey),
           bookKey: bookKey,
+          ownedByAudiobookRow: false,
         ),
         isFalse,
       );
+    });
+
+    test('BUG-5830 沿用对端 uid 的下载配对行缺了 Audiobooks 行也不当独立字幕书，'
+        '用户的书不标成字幕书正文', () async {
+      const String bookKey = 'UserNovel (2)';
+      final String peerUid = epubBackedSrtBookUid('UserNovel');
+      await db.insertEpubBook(
+        EpubBooksCompanion.insert(
+          bookKey: bookKey,
+          title: 'UserNovel',
+          epubPath: 'user.epub',
+          extractDir: p.join(temp.path, 'user'),
+          chapterCount: 1,
+          chaptersJson: '[]',
+          importedAt: 1,
+        ),
+      );
+      await db.upsertSrtBook(
+        SrtBooksCompanion.insert(
+          uid: peerUid,
+          title: 'UserNovel',
+          srtPath: p.join(temp.path, 'x.srt'),
+          importedAt: 1,
+          bookKey: const Value(bookKey),
+        ),
+      );
+      final LocalLibraryHostService svc = _buildSvc(db: db);
+      expect(
+        (await svc.listAudiobooks()).map((RemoteAudiobookInfo a) => a.uid),
+        isNot(contains(peerUid)),
+      );
+      final RemoteBookInfo body = (await svc.listBooks()).singleWhere(
+        (RemoteBookInfo b) => b.bookKey == bookKey,
+      );
+      expect(body.isSubtitleBookBody, isFalse);
     });
 
     test('BUG-4197 收端按包里的 cue 再生成正文；重新下载沿用同一本正文不另生', () async {

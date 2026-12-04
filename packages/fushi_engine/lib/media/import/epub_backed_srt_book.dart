@@ -32,7 +32,6 @@ Future<void> writeEpubBackedSrtBook({
   required String srtPath,
   required List<String> audioPaths,
 }) async {
-  final String uid = epubBackedSrtBookUid(bookKey);
   final SrtBookRepository repo = SrtBookRepository(db);
   // Re-import of the same bookKey must update the existing paired row in place
   // (idempotent), not collide on UNIQUE(uid).
@@ -45,6 +44,11 @@ Future<void> writeEpubBackedSrtBook({
   // `importedAt` 是原始入库时刻（跨设备保留、导入时间排序用），只在建行时写：换字幕 /
   // 换音频重新对齐不是新导入，不能让这本书在本机和对端书架上跳到「刚导入」。
   await db.transaction(() async {
+    // 这本书已有配对行就原位更新**那一行**：按 bookKey 找，不按本机 bookKey 现算
+    // uid——互联下载的配对行沿用对端 uid（BUG-5830），现算的 uid 查不到它，这里就会
+    // 在同一 bookKey 下另落第二行（`getSrtBookByBookKey` 随即对这本书抛错）。
+    final String uid =
+        await repo.pairedHalfUidFor(bookKey) ?? epubBackedSrtBookUid(bookKey);
     final bool patched = await repo.patchByUid(
       uid,
       title: title,

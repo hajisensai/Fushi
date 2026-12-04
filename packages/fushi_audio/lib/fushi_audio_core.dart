@@ -23,6 +23,7 @@ export 'src/audiobook/audiobook_model.dart';
 export 'src/audiobook/audiobook_health.dart';
 export 'src/audiobook/audiobook_repository.dart';
 export 'src/audiobook/audiobook_storage.dart';
+export 'src/audiobook/audiobook_storage_reclaim.dart';
 export 'src/audiobook/audiobook_local_files.dart';
 export 'src/audiobook/audiobook_playback_files.dart';
 export 'src/audiobook/audiobook_path_relocator.dart';

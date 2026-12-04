@@ -1114,6 +1114,11 @@ class ReaderFushiSource extends ReaderMediaSource {
       final EpubBookRow? bookRow = await db.getEpubBook(bookKey);
       final SrtBookRepository srtRepo = SrtBookRepository(db);
       final SrtBook? srt = await srtRepo.findByBookKey(bookKey);
+      // 这本书的有声书 / 配对字幕书登记的存储（删行后回收，BUG-5831）：行一删就查不到。
+      final AudiobookRow? audiobookRow = await db.getAudiobookByBookKey(
+        bookKey,
+      );
+      final List<SrtBookRow> srtRows = await db.getSrtBooksByBookKey(bookKey);
 
       // BUG-439：bookKey 指向的行不存在（孤儿壳行 bookKey==''、key 不匹配、或重复
       // 删除）时，以前 deleteEpubBook 删 0 行后仍无条件 return true 谎报成功，调用方
@@ -1219,10 +1224,20 @@ class ReaderFushiSource extends ReaderMediaSource {
       try {
         // On-disk cleanups (not covered by the DB transaction). The audiobook
         // persist dir is keyed by the book's own key now (no legacy uid).
-        await AudiobookStorage.deletePersistDir(bookKey);
-        if (srt != null) {
-          await AudiobookStorage.deletePersistDir(srt.uid);
-        }
+        // 与删有声书 / 字幕书同一步回收：哈希持久目录 + 被删行登记的 app 内目录
+        // （互联下载落的明文目录，BUG-5831）；引用导入的外部原件不碰。
+        await reclaimDeletedAudiobookStorage(
+          db,
+          persistKeys: <String>[
+            bookKey,
+            for (final SrtBookRow row in srtRows) row.uid,
+          ],
+          recordedPaths: <String>[
+            if (audiobookRow != null) ...audiobookRowStoragePaths(audiobookRow),
+            for (final SrtBookRow row in srtRows)
+              ...srtBookRowStoragePaths(row),
+          ],
+        );
         // Locate the extracted dir by the stored extract_dir column (the on-disk
         // folder name may still be the legacy int id; the column is the truth).
         if (bookRow != null && !keepFiles) {

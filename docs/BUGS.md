@@ -37,10 +37,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5053 条。点号进各自文件。
+> 共 5055 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5831](bugs/BUG-5831-audiobook-delete-leaves-downloaded-audio.md) | ✅ | ✅ | 删掉从互联下载的有声书，音频留在磁盘上 |
+| [BUG-5830](bugs/BUG-5830-audiobook-downloaded-pair-treated-as-subtitle-book.md) | ✅ | ✅ | 互联下载的有声书被当成独立字幕书（换字幕会用 cue 重写用户的 EPUB） |
 | [BUG-5828](bugs/BUG-5828-audiobook-delete-leaves-paired-srt-row.md) | ✅ | ✅ | 删掉有声书后，书架上那本书一直停在有声书卡（配对 srt_books 行没删） |
 | [BUG-5823](bugs/BUG-5823-ci-linux-server-smoke-dict-ls-indented-json.md) | 🚧 | 🚧 | ci-linux-server-smoke-dict-ls-indented-json |
 | [BUG-5822](bugs/BUG-5822-native-always-rule4-instance-member-blind-spot.md) | 🚧 | ✅ | native-always-rule4-instance-member-blind-spot |

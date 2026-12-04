@@ -383,6 +383,51 @@ abstract final class AudiobookStorage {
     return !p.isWithin(canonicalRoot, canonicalFile);
   }
 
+  /// [paths] 里落在持久根 [audiobooksRoot] **之下**的那些路径各自所在的顶层目录
+  /// `<root>/<第一段>`（去重、按出现顺序）。持久根本身、持久根之外的路径（引用导入
+  /// 的原件）与暂存目录 [stagingDirName] 都不在结果里。纯函数，删除回收
+  /// （`reclaimDeletedAudiobookStorage`，BUG-5831）用它圈出可回收的候选目录。
+  static List<String> appOwnedBookDirsOf(
+    Iterable<String> paths, {
+    required String audiobooksRoot,
+  }) {
+    if (audiobooksRoot.isEmpty) return const <String>[];
+    final String root = _absoluteNormalized(audiobooksRoot);
+    final List<String> out = <String>[];
+    for (final String path in paths) {
+      if (path.isEmpty) continue;
+      final String canonical = _absoluteNormalized(path);
+      if (!p.isWithin(root, canonical)) continue;
+      final String first = p.split(p.relative(canonical, from: root)).first;
+      if (first == stagingDirName) continue;
+      final String dir = p.join(root, first);
+      if (!out.any((String d) => p.equals(d, dir))) out.add(dir);
+    }
+    return out;
+  }
+
+  /// [others] 里是否有路径落在 [dir] 里、就是 [dir]，或是 [dir] 的上级目录（目录模式
+  /// 的 `audioRoot` 会枚举它下面的一切）。纯函数，判断一个候选目录是否还有人认领。
+  static bool anyPathTouches(String dir, Iterable<String> others) {
+    final String target = _absoluteNormalized(dir);
+    for (final String other in others) {
+      if (other.isEmpty) continue;
+      final String canonical = _absoluteNormalized(other);
+      if (p.equals(canonical, target) ||
+          p.isWithin(target, canonical) ||
+          p.isWithin(canonical, target)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// 绝对化 + 规范化，保留大小写（`p.canonicalize` 在 Windows 上会转小写，删除用的
+  /// 路径不该变形）；比较交给 `p.equals` / `p.isWithin`，它们在 Windows 上本就不分
+  /// 大小写。
+  static String _absoluteNormalized(String path) =>
+      p.normalize(p.absolute(path));
+
   /// `<appDoc>/audiobooks` 的绝对路径（复制导入的统一持久根）。
   static Future<String> audiobooksRootDir() async {
     final Directory docs = await _documentsRoot();

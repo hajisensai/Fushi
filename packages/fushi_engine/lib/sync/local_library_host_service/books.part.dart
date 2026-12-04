@@ -432,6 +432,15 @@ final class LocalBookLibraryHost extends _LibraryHostModule
       final String? pairedSrtUid = (await _db.getSrtBookByBookKey(
         row.bookKey,
       ))?.uid;
+      // 这本书的有声书 / 配对字幕书登记的存储，删行前取（BUG-5831）：删行后由
+      // [reclaimDeletedAudiobookStorage] 回收，含互联收包落的明文目录——它不在 app
+      // 的清理钩子认得的哈希目录里，无头服务端连钩子都没有。
+      final AudiobookRow? audiobook = await _db.getAudiobookByBookKey(
+        row.bookKey,
+      );
+      final List<SrtBookRow> srtRows = await _db.getSrtBooksByBookKey(
+        row.bookKey,
+      );
 
       // DB 事务：删除 EpubBooks 行及其所有关联行（readerPositions / bookmarks /
       // srtBooks / audioCues / audiobooks）。见 HBK-AUDIT-041。
@@ -456,6 +465,24 @@ final class LocalBookLibraryHost extends _LibraryHostModule
       if (row.extractDir.isNotEmpty) {
         final Directory dir = Directory(row.extractDir);
         if (await dir.exists()) await dir.delete(recursive: true);
+      }
+
+      // 有声书 / 配对字幕书的存储（这本书有这些行时）：墓碑与正文目录之后回收，尾活
+      // 失败不吞掉墓碑。app 注入的清理钩子另删一遍哈希目录（幂等）；无头服务端没有
+      // 钩子，收包落的明文目录也只有这里删得到（BUG-5831）。
+      if (deleted > 0 && (audiobook != null || srtRows.isNotEmpty)) {
+        await reclaimDeletedAudiobookStorage(
+          _db,
+          persistKeys: <String>[
+            row.bookKey,
+            for (final SrtBookRow srt in srtRows) srt.uid,
+          ],
+          recordedPaths: <String>[
+            if (audiobook != null) ...audiobookRowStoragePaths(audiobook),
+            for (final SrtBookRow srt in srtRows)
+              ...srtBookRowStoragePaths(srt),
+          ],
+        );
       }
     });
   }

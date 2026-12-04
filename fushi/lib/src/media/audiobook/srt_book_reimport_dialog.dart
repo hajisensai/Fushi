@@ -25,6 +25,8 @@ import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/media/import/import_flow_mixin.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi_engine/media/audiobook/srt_book_reimport.dart';
+import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart'
+    show generatedSubtitleBodyRow;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -93,11 +95,26 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
   @visibleForTesting
   Future<void> get serverBindingLoaded => _serverBindingLoaded;
 
+  /// 这本书的正文是不是由 cue 生成的（换字幕会连带重建正文，需要提示用户）。
+  /// 与 [reimportSrtBook] 内部的负向闸门是同一次判定（[generatedSubtitleBodyRow]，
+  /// 唯一定义见 `srtBookIsEpubPairedHalf`）：EPUB 有声书的配对行——含沿用对端 uid 的
+  /// 互联下载配对行（BUG-5830）——正文是用户自己的 EPUB，绝不重建，也不提示。
+  /// 查询完成前按 false（不提示）。
+  bool _bodyIsGenerated = false;
+
+  late final Future<void> _bodyKindLoaded;
+
+  /// initState 里异步判定正文来源的那次查询；测试用它等到确定的完成点。
+  @visibleForTesting
+  Future<void> get bodyKindLoaded => _bodyKindLoaded;
+
   @override
   void initState() {
     super.initState();
     _serverBindingLoaded = _loadServerBinding();
     unawaited(_serverBindingLoaded);
+    _bodyKindLoaded = _loadBodyKind();
+    unawaited(_bodyKindLoaded);
   }
 
   @override
@@ -127,13 +144,14 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
   bool get _hasChanges =>
       (_audioPaths != null && _audioPaths!.isNotEmpty) || _subtitlePath != null;
 
-  /// 这本书的正文是不是由 cue 生成的（换字幕会连带重建正文，需要提示用户）。
-  /// 判据与 [reimportSrtBook] 内部的负向闸门同源：EPUB 有声书的配对行
-  /// （`srtbook_epub_<bookKey>`）正文是用户自己的 EPUB，绝不重建。
-  bool get _bodyIsGenerated {
-    final String bookKey = widget.book.bookKey;
-    if (bookKey.isEmpty) return false;
-    return widget.book.uid != epubBackedSrtBookUid(bookKey);
+  Future<void> _loadBodyKind() async {
+    final EpubBookRow? body = await generatedSubtitleBodyRow(
+      widget.db,
+      uid: widget.book.uid,
+      bookKey: widget.book.bookKey,
+    );
+    if (!mounted || body == null) return;
+    setState(() => _bodyIsGenerated = true);
   }
 
   String get _currentAudioLabel {

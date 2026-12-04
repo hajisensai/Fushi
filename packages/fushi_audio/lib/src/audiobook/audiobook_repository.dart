@@ -7,6 +7,7 @@ import 'audiobook_model.dart';
 import 'audiobook_local_files.dart';
 import 'audiobook_position_rebase.dart';
 import 'audiobook_storage.dart';
+import 'audiobook_storage_reclaim.dart';
 
 class AudiobookRepository {
   const AudiobookRepository(this._db);
@@ -289,8 +290,12 @@ class AudiobookRepository {
     final String syncTombstoneKey = propagateDeletion
         ? await _db.syncDeletionBookKeyOf(bookKey)
         : bookKey;
-    final ({int audiobookRows, List<String> pairedSrtUids}) removed = await _db
-        .deleteAudiobookAndPairedSrtBooks(bookKey);
+    final ({
+      int audiobookRows,
+      AudiobookRow? audiobook,
+      List<SrtBookRow> pairedSrtBooks,
+    })
+    removed = await _db.deleteAudiobookAndPairedSrtBooks(bookKey);
     if (propagateDeletion) {
       try {
         await _db.writeSyncDeletionTombstone(
@@ -302,12 +307,22 @@ class AudiobookRepository {
         // best-effort：记账失败不影响有声书已删。
       }
     }
-    await AudiobookStorage.deletePersistDir(bookKey);
-    // 配对行按 uid 也可能有自己的持久目录（在配对行上重新定位 / 换过音频），行删了
-    // 目录就成了没人认领的孤儿（与 SrtBookRepository.delete 同一回收口径）。
-    for (final String uid in removed.pairedSrtUids) {
-      await AudiobookStorage.deletePersistDir(uid);
-    }
+    // 回收这本书的存储：哈希持久目录（bookKey；配对行按 uid 也可能有自己的，在配对
+    // 行上重新定位 / 换过音频）与被删行登记的 app 内目录（互联下载落的明文目录，
+    // BUG-5831）。与字幕书删除、互联 host 删除同一步。
+    await reclaimDeletedAudiobookStorage(
+      _db,
+      persistKeys: <String>[
+        bookKey,
+        for (final SrtBookRow srt in removed.pairedSrtBooks) srt.uid,
+      ],
+      recordedPaths: <String>[
+        if (removed.audiobook case final AudiobookRow ab)
+          ...audiobookRowStoragePaths(ab),
+        for (final SrtBookRow srt in removed.pairedSrtBooks)
+          ...srtBookRowStoragePaths(srt),
+      ],
+    );
     if (before == null) return const LocalFileDeleteReport();
     return deleteAudiobookLocalFiles(before.audioPaths);
   }

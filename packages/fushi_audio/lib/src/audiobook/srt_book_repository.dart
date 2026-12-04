@@ -11,6 +11,7 @@ import 'audiobook_repository.dart';
 import 'audiobook_local_files.dart';
 import 'srt_book_model.dart';
 import 'audiobook_storage.dart';
+import 'audiobook_storage_reclaim.dart';
 import 'remote_audio_binding.dart';
 import '../parsers/srt_parser.dart';
 
@@ -236,6 +237,56 @@ class SrtBookRepository {
     final row = await _db.getSrtBookByUid(uid);
     if (row == null) return null;
     return _rowToModel(row);
+  }
+
+  /// [srtBookIsEpubPairedHalf] 的取库版本：查同 bookKey 的 `audiobooks` 行是否拥有
+  /// 这条 srt 行（[AudiobookRowPairing.ownsPairedSrtBooks]）。单条判定（菜单、对话框、
+  /// 重建正文闸门）走这里；批量判定的调用方自己一次取齐 `audiobooks` 行再调纯函数。
+  Future<bool> isEpubPairedHalf({
+    required String uid,
+    required String bookKey,
+  }) async {
+    if (bookKey.isEmpty) return false;
+    final AudiobookRow? owner = await _db.getAudiobookByBookKey(bookKey);
+    return srtBookIsEpubPairedHalf(
+      uid: uid,
+      bookKey: bookKey,
+      ownedByAudiobookRow: owner?.ownsPairedSrtBooks ?? false,
+    );
+  }
+
+  /// [bookKey] 这本书现有的有声书半边（配对 srt 行）的 uid；没有时返回 null。
+  ///
+  /// 写配对行 / 换配对行音频的调用方按 bookKey 找它，**不**按
+  /// [epubBackedSrtBookUid] 现算：互联下载的配对行沿用对端 uid（BUG-5830），现算的
+  /// uid 查不到它，写入会另落第二行、换音频会漏掉它。先取出身在配对行一族里的行；
+  /// 没有时，同 bookKey 被 `audiobooks` 行拥有的行也是它的半边（互联收包按 bookKey
+  /// 找到本机既有行时沿用那行的 uid）。同类多行（历史撞号）取最早的一行，与互联
+  /// 收包 `_existingSrtBookFor` 同口径。
+  Future<String?> pairedHalfUidFor(String bookKey) async {
+    if (bookKey.isEmpty) return null;
+    final AudiobookRow? owner = await _db.getAudiobookByBookKey(bookKey);
+    final bool owned = owner?.ownsPairedSrtBooks ?? false;
+    final List<SrtBookRow> rows = await _db.getSrtBooksByBookKey(bookKey);
+    for (final SrtBookRow row in rows) {
+      if (srtBookIsEpubPairedHalf(
+        uid: row.uid,
+        bookKey: row.bookKey,
+        ownedByAudiobookRow: false,
+      )) {
+        return row.uid;
+      }
+    }
+    for (final SrtBookRow row in rows) {
+      if (srtBookIsEpubPairedHalf(
+        uid: row.uid,
+        bookKey: row.bookKey,
+        ownedByAudiobookRow: owned,
+      )) {
+        return row.uid;
+      }
+    }
+    return null;
   }
 
   Future<SrtBook?> findByBookKey(String bookKey) async {
@@ -629,8 +680,9 @@ class SrtBookRepository {
   /// 什么都没删就不写表，书架不重读。
   ///
   /// 一行要**同时**满足才算孤儿：
-  /// 1. uid 是本机配对行形态（[epubBackedSrtBookUid] 派生）——独立字幕书永不命中；
-  /// 2. 没有同 bookKey 的 `audiobooks` 行；
+  /// 1. 没有同 bookKey 的 `audiobooks` 行；
+  /// 2. 是配对行（[srtBookIsEpubPairedHalf]，此时只剩出身一条：uid 在配对行一族里，
+  ///    含沿用对端 uid 的下载配对行）——独立字幕书永不命中；
   /// 3. 登记过音频，且每一条（`audioPaths` 与 `audioRoot`）都在
   ///    `persistDir(bookKey)` 里、都已不存在——那个目录只有删有声书会整个删掉。
   ///
@@ -644,10 +696,14 @@ class SrtBookRepository {
     };
     int removed = 0;
     for (final SrtBookRow row in await _db.getAllSrtBooks()) {
-      if (row.bookKey.isEmpty || row.uid != epubBackedSrtBookUid(row.bookKey)) {
+      if (audiobookKeys.contains(row.bookKey)) continue;
+      if (!srtBookIsEpubPairedHalf(
+        uid: row.uid,
+        bookKey: row.bookKey,
+        ownedByAudiobookRow: false,
+      )) {
         continue;
       }
-      if (audiobookKeys.contains(row.bookKey)) continue;
       if (!await _audioOnlyInDeletedPersistDir(row)) continue;
       // 探盘在事务外；删之前在事务里重读一次：期间若导入了这本书的有声书（建了
       // audiobooks 行 / 改了配对行的音频），这行就不再是孤儿。
@@ -734,7 +790,15 @@ class SrtBookRepository {
         // best-effort：记账失败不影响字幕书已删。
       }
     }
-    await AudiobookStorage.deletePersistDir(uid);
+    // 回收存储：哈希持久目录与这行登记的 app 内目录（互联下载的独立字幕书落在明文
+    // 目录 `<root>/<uid 安全名>`，BUG-5831）。与删有声书同一步。
+    await reclaimDeletedAudiobookStorage(
+      _db,
+      persistKeys: <String>[uid],
+      recordedPaths: before == null
+          ? const <String>[]
+          : srtBookRowStoragePaths(before),
+    );
     if (!deleteLocalFiles || before == null) {
       return SrtBookDeleteResult(deleted: deleted);
     }

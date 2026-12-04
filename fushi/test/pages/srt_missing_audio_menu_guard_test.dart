@@ -34,7 +34,7 @@ void main() {
       '  Future<void> _addSrtToCollection(',
     );
     final RegExp spread = RegExp(
-      r'\n      \.\.\._srtMissingAudioActions\(dialogContext, book\),',
+      r'\n      \.\.\._srtMissingAudioActions\(\s*dialogContext,\s*book,',
     );
     expect(
       spread.hasMatch(menu),

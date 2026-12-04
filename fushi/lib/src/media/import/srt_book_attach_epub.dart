@@ -28,13 +28,14 @@ class SrtBookEpubAttachPrefill {
   final String? subtitlePath;
 }
 
-/// 这本字幕书能否「添加书籍文件」：正文**不是**用户自己的 EPUB 时才能。
+/// 这本字幕书能否「添加书籍文件」：它不是一本真书（用户的 EPUB）的有声书半边时
+/// 才能——配对行已经有用户的 EPUB 正文，再「添加」就是重复导入。bookKey 为空的
+/// 孤儿字幕书（首次导入没生成正文）同样可以补 EPUB。
 ///
-/// 判据与 `reimportSrtBook` 的负向闸门同源（uid 形态）：`srtbook_epub_<bookKey>`
-/// 是 EPUB 有声书的配对行，它已经有用户的 EPUB 正文，再「添加」就是重复导入。
-/// bookKey 为空的孤儿字幕书（首次导入没生成正文）同样可以补 EPUB。
-bool srtBookCanAttachEpub(SrtBook book) =>
-    book.uid != epubBackedSrtBookUid(book.bookKey);
+/// 判据是唯一定义 [SrtBookRepository.isEpubPairedHalf]（按 bookKey 的 `audiobooks`
+/// 行与行的出身判，含沿用对端 uid 的互联下载配对行，BUG-5830），不另比 uid。
+Future<bool> srtBookCanAttachEpub(SrtBookRepository repo, SrtBook book) async =>
+    !await repo.isEpubPairedHalf(uid: book.uid, bookKey: book.bookKey);
 
 /// 解析 [book] 现有音频与字幕的真实路径，供书籍导入对话框预填。
 ///

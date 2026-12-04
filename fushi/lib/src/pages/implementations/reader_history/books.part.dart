@@ -327,9 +327,14 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     );
   }
 
+  /// [canAttachEpub] / [canConvertToSubtitleOnly]：打开菜单前查库判好的两项
+  /// （[srtBookCanAttachEpub] / [SrtBookMissingAudio.canConvertToSubtitleOnly]，判据
+  /// 都是唯一定义 `SrtBookRepository.isEpubPairedHalf`，BUG-5830）。
   List<DialogAction> _srtExtraActions(
     BuildContext dialogContext,
     SrtBook book, {
+    required bool canAttachEpub,
+    required bool canConvertToSubtitleOnly,
     VoidCallback? removeFromCollection,
   }) {
     final String bookKey = book.bookKey;
@@ -365,7 +370,11 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       // 反馈 IHgBrvHizT：断链书卡此前只有「重新定位」一条出路（且随听书模块门控），
       // 错误态副行关不掉。下面几项都在书架卡菜单里就能处理、不用进书，也不通往别的
       // 模块，所以不按模块过滤；每一项都有对应的撤销项。
-      ..._srtMissingAudioActions(dialogContext, book),
+      ..._srtMissingAudioActions(
+        dialogContext,
+        book,
+        canConvertToSubtitleOnly: canConvertToSubtitleOnly,
+      ),
       // 纯字幕（standalone）有声书的「从互联对端重新拉取」：host 上重新转录 / 换了
       // 字幕之后把新字幕（或整本）拉回来。与 EPUB 书卡的同名两项同一语义、同一套
       // 拉取与导入（只更新字幕不动音频，本机进度 / 断点 / 调轴保留）。判据是「对端
@@ -490,7 +499,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       // 「添加书籍文件」：下载 + 自动转录出来的有声书正文是 cue 生成的，拿到对应
       // EPUB 后此前无处可配（反馈 Q0kWQNkF2f / Ulw9gIyZGk）。EPUB 有声书的配对行
       // 已有用户的正文，不给。
-      if (modules.isEnabled(ModuleId.listening) && srtBookCanAttachEpub(book))
+      if (modules.isEnabled(ModuleId.listening) && canAttachEpub)
         DialogQuickAction(
           label: t.srt_book_attach_epub,
           icon: FushiIcons.books,
@@ -596,6 +605,13 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     SrtBook book, {
     VoidCallback? removeFromCollection,
   }) async {
+    final bool canAttachEpub = await srtBookCanAttachEpub(
+      SrtBookRepository(appModel.database),
+      book,
+    );
+    final bool canConvertToSubtitleOnly = await _srtMissingAudio
+        .canConvertToSubtitleOnly(book);
+    if (!mounted) return;
     await showMediaItemActions(
       context: context,
       builder: (ctx) => MediaItemDialogPage(
@@ -611,6 +627,8 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         extraActions: (_) => _srtExtraActions(
           ctx,
           book,
+          canAttachEpub: canAttachEpub,
+          canConvertToSubtitleOnly: canConvertToSubtitleOnly,
           removeFromCollection: removeFromCollection,
         ),
       ),
@@ -637,8 +655,9 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   ///   已转、行上没有音频且有暂存 → 「恢复音频」。
   List<DialogAction> _srtMissingAudioActions(
     BuildContext dialogContext,
-    SrtBook book,
-  ) {
+    SrtBook book, {
+    required bool canConvertToSubtitleOnly,
+  }) {
     final SrtBookMissingAudio missing = _srtMissingAudio;
     final bool hasMissing = missing.hasMissingAudio(book);
     final bool dismissed = hasMissing && missing.isDismissed(book);
@@ -663,7 +682,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
             return true;
           }, null),
         ),
-      if (missing.canConvertToSubtitleOnly(book))
+      if (canConvertToSubtitleOnly)
         DialogListAction(
           label: t.audiobook_missing_audio_convert_action,
           icon: FushiIcons.subtitles,

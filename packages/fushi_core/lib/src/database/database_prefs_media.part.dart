@@ -897,24 +897,31 @@ mixin _FushiDbPrefsMedia
   /// 配对行的跨设备身份是 bookKey，由调用方写的 `audiobook` 墓碑覆盖，这里不写也
   /// 不要求 `srtbook` 墓碑。
   ///
-  /// 返回删掉的 `audiobooks` 行数与被一并删掉的 srt uid（调用方据此回收它们的持久
-  /// 目录）。
-  Future<({int audiobookRows, List<String> pairedSrtUids})>
+  /// 返回删掉的 `audiobooks` 行数，以及删之前的 `audiobooks` 行与被一并删掉的 srt
+  /// 行（调用方据此回收它们登记的存储，`reclaimDeletedAudiobookStorage`，BUG-5831；
+  /// 行一删就查不到了）。
+  Future<
+    ({
+      int audiobookRows,
+      AudiobookRow? audiobook,
+      List<SrtBookRow> pairedSrtBooks,
+    })
+  >
   deleteAudiobookAndPairedSrtBooks(String bookKey) => transaction(() async {
     final AudiobookRow? row = await getAudiobookByBookKey(bookKey);
-    final List<String> pairedSrtUids =
+    final List<SrtBookRow> pairedSrtBooks =
         bookKey.isNotEmpty && row != null && row.ownsPairedSrtBooks
-        ? await (selectOnly(srtBooks)
-                ..addColumns([srtBooks.uid])
-                ..where(srtBooks.bookKey.equals(bookKey)))
-              .map((TypedResult r) => r.read(srtBooks.uid)!)
-              .get()
-        : const <String>[];
-    for (final String uid in pairedSrtUids) {
-      await deleteSrtBookByUid(uid);
+        ? await getSrtBooksByBookKey(bookKey)
+        : const <SrtBookRow>[];
+    for (final SrtBookRow srt in pairedSrtBooks) {
+      await deleteSrtBookByUid(srt.uid);
     }
     final int audiobookRows = await deleteAudiobookRowOnly(bookKey);
-    return (audiobookRows: audiobookRows, pairedSrtUids: pairedSrtUids);
+    return (
+      audiobookRows: audiobookRows,
+      audiobook: row,
+      pairedSrtBooks: pairedSrtBooks,
+    );
   });
 
   /// 只删 `audiobooks` 这一行（及它 bookKey 命名空间下的 cue 与 srt shelf_entry），

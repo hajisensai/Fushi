@@ -252,25 +252,41 @@ Future<void> rollbackStandaloneSubtitleBook({
 
 /// 字幕书的正文 EPUB 是否由 cue 生成（独立字幕书的正文）。
 ///
-/// EPUB 有声书的配对行（uid 是 [epubBackedSrtBookUid] 形态）也有 bookKey，但那本书
-/// 的正文是用户自己的 EPUB：用 cue 重新生成会直接毁掉用户的书。所以「能不能按
-/// cue 重建 / 在另一台设备上按 cue 再生成正文」只认这里的判据。
-bool srtBookHasGeneratedBody({required String uid, required String bookKey}) =>
-    bookKey.isNotEmpty && uid != epubBackedSrtBookUid(bookKey);
+/// EPUB 有声书的配对行也有 bookKey，但那本书的正文是用户自己的 EPUB：用 cue 重新
+/// 生成会直接毁掉用户的书。所以「能不能按 cue 重建 / 在另一台设备上按 cue 再生成
+/// 正文」只认这里的判据，它是 [srtBookIsEpubPairedHalf]（唯一定义）的反面。
+/// [ownedByAudiobookRow] 见那里：同 bookKey 有带对齐的 `audiobooks` 行。
+bool srtBookHasGeneratedBody({
+  required String uid,
+  required String bookKey,
+  required bool ownedByAudiobookRow,
+}) =>
+    bookKey.isNotEmpty &&
+    !srtBookIsEpubPairedHalf(
+      uid: uid,
+      bookKey: bookKey,
+      ownedByAudiobookRow: ownedByAudiobookRow,
+    );
 
 /// 独立字幕书（身份 = uid）：没有 Audiobooks 行的字幕书。正文要么由 cue 生成
 /// （bookKey 指向那本生成的 EPUB），要么没有（cue 为空的旧书，bookKey 为空）。
 ///
-/// [audiobookKeys] 是本库全部 `Audiobooks.bookKey`。EPUB 有声书的配对行即使
-/// Audiobooks 行丢了也不算：它的正文是用户的书，不是字幕书。
+/// [audiobookKeys] 是本库全部 `Audiobooks.bookKey`（含没对齐的脏行：有 Audiobooks 行
+/// 的书由互联清单的有声书分支列出，这里是它的补集）。EPUB 有声书的配对行即使
+/// Audiobooks 行丢了也不算（[srtBookIsEpubPairedHalf] 的出身一条，含沿用对端 uid
+/// 的下载配对行）：它的正文是用户的书，不是字幕书。
 bool isStandaloneSubtitleBook({
   required String uid,
   required String bookKey,
   required Set<String> audiobookKeys,
 }) {
   if (bookKey.isEmpty) return true;
-  if (uid == epubBackedSrtBookUid(bookKey)) return false;
-  return !audiobookKeys.contains(bookKey);
+  if (audiobookKeys.contains(bookKey)) return false;
+  return !srtBookIsEpubPairedHalf(
+    uid: uid,
+    bookKey: bookKey,
+    ownedByAudiobookRow: false,
+  );
 }
 
 /// 用 [cues] 生成独立字幕书的正文 EPUB 并入库，返回正文的 bookKey。
@@ -318,13 +334,19 @@ Future<String> importGeneratedSubtitleBody({
 /// 字幕书可按 cue 重建的正文行；不该重建时返回 null。
 ///
 /// 三道闸门：bookKey 为空（没有正文）、EPUB 有声书的配对行（正文是用户的书，见
-/// [srtBookHasGeneratedBody]）、EpubBooks 行不存在（孤儿字幕书，无处可写）。
+/// [SrtBookRepository.isEpubPairedHalf]，含沿用对端 uid 的下载配对行，BUG-5830）、
+/// EpubBooks 行不存在（孤儿字幕书，无处可写）。
 Future<EpubBookRow?> generatedSubtitleBodyRow(
   FushiDatabase db, {
   required String uid,
   required String bookKey,
 }) async {
-  if (!srtBookHasGeneratedBody(uid: uid, bookKey: bookKey)) return null;
+  if (bookKey.isEmpty) return null;
+  if (await SrtBookRepository(
+    db,
+  ).isEpubPairedHalf(uid: uid, bookKey: bookKey)) {
+    return null;
+  }
   return db.getEpubBook(bookKey);
 }
 
