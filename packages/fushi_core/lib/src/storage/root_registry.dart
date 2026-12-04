@@ -19,7 +19,6 @@ library;
 import 'dart:async';
 import 'dart:isolate';
 
-import 'package:drift/drift.dart' show ResultSetImplementation;
 import 'package:fushi_failures/fushi_failures.dart' show InvariantError;
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart'
     show runIsolateJob;
@@ -378,49 +377,130 @@ final class DatabaseRootsBinding {
 ///
 /// 返回的绑定在这一代连接关闭时取消。
 ///
-/// [liveZone]：此后变化驱动的重读（表更新订阅、偏好快照回调）跑在哪个 Zone，缺省是调用方
-/// 的 Zone。在 drift 的 `beforeOpen` 里绑定（测试库，`FushiDatabase` 的
-/// `_bindsDefinedRootsOnOpen`）必须传库的属主 Zone：首读要走开库中的执行器（在开库 Zone
-/// 里普通查询会等开库完成，互等），但之后的重读不能留在开库 Zone——那里的查询走的是只在
-/// 开库期间有效的执行器，开库结束后发出的语句永远等不到结果，关库等这次后台重读就挂死。
-Future<DatabaseRootsBinding> bindDatabaseDefinedRoots(
-  FushiDatabase db, {
-  Zone? liveZone,
-}) async {
+/// 第二条路只兜写入口之外的写（[FushiDatabase.watchDefinedRootsChangedUnhandled]）：本连接经
+/// 写入口的写已在写入口里刷新过，偏好写一律如此，不再为它们各重读一次。
+///
+/// 变化驱动的重读跑在**引起变化的那一方**的 Zone 里，drift 的连接绑定换回 [db] 自己
+/// （[_refreshZone]）：
+///
+/// - 表更新订阅的回调不进订阅方的 Zone（[_callbacksInDispatcher]）——drift 的表更新流是同步
+///   广播，回调就跑在写库的那一方（事务则是提交方）的调用栈与 Zone 里；偏好快照回调本来就
+///   在触发重载的那一方的 Zone 里被调。重读因此与写库方同进同退：widget 测试里用例体（假
+///   时钟）写的，重读也在假时钟里被 pump 推完；`runAsync` 里写的，在真事件循环里跑完。
+///   钉死任何一个 Zone 都不对：订阅 / 开库 / 构造库的 Zone 与之后谁写库无关，重读落在另一个
+///   时钟里就会与写库方在 drift 的执行器锁上交错——一方的续体排进没人推的队列，锁永远不放，
+///   关库永远等不到。订阅不暂停（不用 `asyncMap`）：暂停后积压的更新改由恢复方的 Zone 投递，
+///   重读之间的先后由 [_SerialRefresh] 排。
+/// - 写库方在 drift 的作用域里（事务提交时派发表更新）、或在那里绑定（测试库在 `beforeOpen`
+///   里绑，`FushiDatabase` 的 `_bindsDefinedRootsOnOpen`）时，那个 Zone 带着只在作用域内有效
+///   的执行器；重读换回库的常规执行器，作用域结束后发出的语句才等得到结果。首读仍走开库中的
+///   执行器（开库中普通查询会等开库完成，互等）。
+Future<DatabaseRootsBinding> bindDatabaseDefinedRoots(FushiDatabase db) async {
   rootRegistry._boundDatabase = db;
   rootRegistry.registerDatabaseRoots(await readDatabaseDefinedRoots(db));
-  final Zone zone = liveZone ?? Zone.current;
   // 变化驱动的重读是这条连接上的后台工作（[FushiDatabase.runBackgroundWork]）：关库先封口、
   // 再等它退出，不会有漏登记的读打在正在关的库上。关库打断的那一次（
   // [DatabaseWorkCancelledException]）就是这条绑定的终点——绑定随连接一起解除，没有要
   // 重读的了；别的失败照常冲出。
-  Future<void> refreshInBackground() => zone.run(() async {
-    try {
-      await db.runBackgroundWork<void>(
-        'rootRegistry.refreshDatabaseRoots',
-        (DatabaseWorkToken _) => rootRegistry.refreshDatabaseRootsOf(db),
-      );
-    } on DatabaseWorkCancelledException {
-      return;
-    }
-  });
-
-  final StreamSubscription<void> tables = zone.run(
-    () => db
-        .watchPrefRowsOrTablesChanged(
-          <ResultSetImplementation<dynamic, dynamic>>[db.mediaSources],
-        )
-        .asyncMap((void _) => refreshInBackground())
-        .listen(null),
+  final _SerialRefresh refresh = _SerialRefresh(
+    () => _refreshZone(db).run(() async {
+      try {
+        await db.runBackgroundWork<void>(
+          'rootRegistry.refreshDatabaseRoots',
+          (DatabaseWorkToken _) => rootRegistry.refreshDatabaseRootsOf(db),
+        );
+      } on DatabaseWorkCancelledException {
+        return;
+      }
+    }),
   );
+
+  final StreamSubscription<void> tables = Zone.current
+      .fork(specification: _callbacksInDispatcher)
+      .run(
+        () => db.watchDefinedRootsChangedUnhandled().listen(
+          (void _) => refresh.request(),
+        ),
+      );
   void onSnapshot(PrefsSnapshotReplaced event) {
     if (!event.baseReplaced) return;
-    unawaited(refreshInBackground());
+    refresh.request();
   }
 
   db.prefsCore.addSnapshotListener(onSnapshot);
   return DatabaseRootsBinding._(db, tables, onSnapshot);
 }
+
+/// 重读排成一列：在跑时再来的请求合并成跑完后的一次（重读读的是整份现状，合并不丢变化），
+/// 两次重读不并发——并发时后发的可能先读完，先发的读到的旧根反把它盖掉。补跑的那一次接着
+/// 在前一次的 Zone 里跑。
+final class _SerialRefresh {
+  _SerialRefresh(this._run);
+
+  final Future<void> Function() _run;
+  bool _running = false;
+  bool _again = false;
+
+  void request() {
+    if (_running) {
+      _again = true;
+      return;
+    }
+    _running = true;
+    unawaited(_drain());
+  }
+
+  Future<void> _drain() async {
+    try {
+      do {
+        _again = false;
+        await _run();
+      } while (_again);
+    } finally {
+      _running = false;
+    }
+  }
+}
+
+/// 按它 fork 出来的 Zone 里 listen 的订阅，数据 / 错误回调不进入那个 Zone，留在派发方的
+/// Zone 里跑（见 [bindDatabaseDefinedRoots]）。只覆写回调的执行（`runUnary` / `runBinary`，
+/// 流派发数据与错误用的就是这两个）；`run` 照常进入，listen 本身在那里建立订阅。回调抛出的
+/// 错误仍交给那个 Zone 的未捕获错误处理（即绑定方的 Zone）。
+const ZoneSpecification _callbacksInDispatcher = ZoneSpecification(
+  runUnary: _runUnaryInDispatcher,
+  runBinary: _runBinaryInDispatcher,
+);
+
+R _runUnaryInDispatcher<R, T>(
+  Zone self,
+  ZoneDelegate parent,
+  Zone zone,
+  R Function(T arg) f,
+  T arg,
+) => f(arg);
+
+R _runBinaryInDispatcher<R, T1, T2>(
+  Zone self,
+  ZoneDelegate parent,
+  Zone zone,
+  R Function(T1 arg1, T2 arg2) f,
+  T1 arg1,
+  T2 arg2,
+) => f(arg1, arg2);
+
+/// drift 存「当前连接使用者」的 Zone 键（drift `lib/src/runtime/api/connection_user.dart`
+/// 的 `_zoneRootUserKey`，`resolvedEngine` 据它把查询路由到 `beforeOpen` / 事务的执行器）。
+/// 写入口都在事务里写，提交时的表更新就在事务的 Zone 里派发，不换回来的话重读打在已结束的
+/// 事务上（drift：`A transaction was used after being closed`）。drift 版本在 pubspec 钉在
+/// 2.33.x；键改名时 `root_registry_test` 里经写入口写来源表 / 下载根偏好的用例会照此变红。
+const Symbol _driftConnectionUserKey = #DatabaseConnectionUser;
+
+/// 当前（引起变化的那一方的）Zone，但 drift 的连接绑定换回 [db] 本身：在 `beforeOpen` /
+/// 事务作用域里时，在这个 Zone 里发的查询走库的常规执行器，不走只在那个作用域里有效的
+/// 执行器；作用域外等同于当前 Zone。
+Zone _refreshZone(FushiDatabase db) => Zone.current.fork(
+  zoneValues: <Object?, Object?>{_driftConnectionUserKey: db},
+);
 
 /// 写入边界遇到解不开的值（值本该是 JSON 却解不开）：路径类值落库前必须经形态换算，换不了
 /// 就不写——把未换算的绝对路径写进库会绕开类型守卫（设计 §3.1）。这是调用方的编程错误

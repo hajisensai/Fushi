@@ -1614,10 +1614,6 @@ base class FushiDatabase extends _$FushiDatabase
   /// 见 [_OpenedConnectionRef]；只有按目录开的主库有。
   final _OpenedConnectionRef? _openedRef;
 
-  /// 构造本库的 Zone（drift 的开库回调 `beforeOpen` 跑在它自己的执行器 Zone 里，开库结束后
-  /// 那个 Zone 的查询不再可用；开库时挂上的长期订阅要回到这里，见 `beforeOpen` 绑根）。
-  final Zone _ownerZone = Zone.current;
-
   /// [FushiSharedConnection.open] 在后台 isolate 里绑定的库定义根（随本连接关闭解除）。
   DatabaseRootsBinding? _rootsBinding;
 
@@ -4202,12 +4198,9 @@ base class FushiDatabase extends _$FushiDatabase
       // 测试库替宿主绑定库里定义的根（见 [_bindsDefinedRootsOnOpen]）。放在最后：此时表已
       // 迁到当前版本、形状已对账，来源表与下载根偏好可读。
       if (_bindsDefinedRootsOnOpen && _rootsBinding == null) {
-        // 首读在开库 Zone 里（见 [bindDatabaseDefinedRoots] 的 liveZone），此后的重读回到
-        // 构造本库的 Zone。
-        _rootsBinding = await bindDatabaseDefinedRoots(
-          this,
-          liveZone: _ownerZone,
-        );
+        // 首读走开库中的执行器；此后的重读留在开库方的 Zone、换回本库的常规执行器（见
+        // [bindDatabaseDefinedRoots]）。
+        _rootsBinding = await bindDatabaseDefinedRoots(this);
       }
     },
   );

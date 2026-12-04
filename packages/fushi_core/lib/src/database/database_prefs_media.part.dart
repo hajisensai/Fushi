@@ -396,6 +396,37 @@ mixin _FushiDbPrefsMedia
     ]),
   ).map((Set<TableUpdate> _) {});
 
+  /// 库里定义的根（来源表、下载根偏好）可能变了、而**写库方没有自己刷新根注册表**的信号
+  /// （不带数据；`bindDatabaseDefinedRoots` 的兜底订阅用）。
+  ///
+  /// 本连接经 [transaction] 的写在写入口里已按事务帧刷新过（[_noteDefinedRootsChanged]、
+  /// 下载根偏好经 [_recordPrefWrite] 自动登记，最外层结束后重读）：提交时派发的表更新
+  /// 若只碰了 `preferences`（偏好写一律在本连接事务里、经 [_recordPrefWrite]），或帧上已
+  /// 记了「根变了」，就不再发；剩下的才发——本连接绕过写入口直接写来源表、别的 isolate
+  /// 经共享连接写来的更新。
+  ///
+  /// 判断在派发表更新的那一刻、派发方的 Zone 里做（drift 的表更新流是同步广播）：订阅方
+  /// 必须让回调留在派发方的 Zone 里跑，且不能暂停订阅（暂停后积压的更新改由恢复方的
+  /// Zone 投递，看到的就不是写库方的事务帧了）。
+  Stream<void> watchDefinedRootsChangedUnhandled() =>
+      tableUpdates(
+            TableUpdateQuery.onAllTables(
+              <ResultSetImplementation<dynamic, dynamic>>[
+                preferences,
+                mediaSources,
+              ],
+            ),
+          )
+          .where((Set<TableUpdate> updates) {
+            final _PrefTxFrame? frame = _openPrefTxFrame();
+            if (frame == null) return true;
+            if (frame.definedRootsChanged) return false;
+            return updates.any(
+              (TableUpdate u) => u.table == mediaSources.actualTableName,
+            );
+          })
+          .map((Set<TableUpdate> _) {});
+
   /// 以 [prefix] 开头的这一族偏好（键集或值）变了就发一次（不带数据）。
   ///
   /// 订阅表级更新，比较这族键的快照，变了才发；别的偏好写入不发。首次查询只登记基线。
