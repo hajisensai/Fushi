@@ -147,16 +147,39 @@ void main() {
         expect(File('$state/ran').existsSync(), isFalse);
         expect(File('$state/holder').existsSync(), isFalse);
         expect(read('lock/owner'), _runB);
-
-        r = await watch(
-          'echo ran > "$state/ran"',
-          env: <String, String>{'DIST_TENURE': ''},
-        );
-        expect(r.exitCode, 2);
-        expect('${r.stderr}', contains('no DIST_TENURE'));
-        expect(File('$state/ran').existsSync(), isFalse);
       },
     );
+
+    // Second review of #4872: the owner check comes after the holder entry
+    // (worker_proc.sh wp_claim), so a taker that moves the lock aside and
+    // then finds no holder can never meet a step that already passed its
+    // check. Here the owner file is a FIFO: reading it waits until this
+    // test writes, so the holder entry is looked at while the step is
+    // exactly at its check.
+    test('the holder is on record before the lock is checked', () async {
+      Directory('$state/lock').createSync(recursive: true);
+      final ProcessResult fifo = Process.runSync(bash, <String>[
+        '-c',
+        'mkfifo "$state/lock/owner"',
+      ]);
+      expect(fifo.exitCode, 0, reason: '${fifo.stderr}');
+      final Future<ProcessResult> step = watch('echo ran');
+      final Stopwatch sw = Stopwatch()..start();
+      while (!File('$state/holder').existsSync() &&
+          sw.elapsed < const Duration(seconds: 10)) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      final bool before = File('$state/holder').existsSync();
+      // Lets the check read run A and go on.
+      Process.runSync(bash, <String>[
+        '-c',
+        'echo $_runA > "$state/lock/owner"',
+      ]);
+      final ProcessResult r = await step;
+      expect(before, isTrue, reason: 'nobody on record during the check');
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect('${r.stdout}', contains('ran'));
+    });
 
     test(
       'passes a command through: output, exit code, the lock kept',
@@ -801,6 +824,90 @@ wp_reap "\$pid"
         ),
       );
     });
+  });
+
+  // Every scheduler generation installs develop's worker scripts on a
+  // trusted machine (sched_worker_scripts.dart), so develop's scripts take
+  // the calls of every generation still running (docs/agent/heavy-lease.md).
+  // Second review of #4872: the new ones refused the calls of generation
+  // 30 and before -- no DIST_TENURE, no commit for the prepare.
+  group('callers of generation 30 and before', () {
+    test('a watch with no DIST_TENURE works for the lock\'s owner, and for '
+        'nobody on an unlocked checkout, as before', () async {
+      lock(_runA);
+      ProcessResult r = await watch(
+        'echo ran',
+        env: <String, String>{'DIST_TENURE': ''},
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect('${r.stdout}', contains('ran'));
+      expect(read('lock/owner'), _runA);
+      Directory('$state/lock').deleteSync(recursive: true);
+      r = await watch('echo ran', env: <String, String>{'DIST_TENURE': ''});
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+    });
+
+    test('a batch with no DIST_TENURE works as before', () async {
+      lock(_runA);
+      File('$checkout/runner.sh').writeAsStringSync('''
+. "$tool/worker_proc.sh"
+wp_work_begin "\$1" run
+echo "started for \$DIST_TENURE"
+wp_work_end "\$1"
+''');
+      final ProcessResult r = await Process.run(
+        bash,
+        <String>['$checkout/runner.sh', state],
+        environment: <String, String>{'DIST_ALIVE_EVERY': '60'},
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect('${r.stdout}', contains('started for $_runA'));
+    });
+
+    test('worker_prepare.sh with no commit (the caller checked it out) skips '
+        'the checkout and prepares', () async {
+      installWorkerScript('worker_prepare.sh', Directory(checkout));
+      lock(_runA);
+      File(
+        '$checkout/fushi/.fvmrc',
+      ).writeAsStringSync('{"flutter": "9.9.9"}\n');
+      // Stand-ins: a flutter of another version (the prepare stops at its
+      // first check, exit 3) and a git that says when it is asked to check
+      // something out.
+      final Directory bin = Directory('${home.path}/bin')..createSync();
+      final String real =
+          '${Process.runSync(bash, <String>['-c', 'command -v git']).stdout}'
+              .trim();
+      File('${bin.path}/flutter').writeAsStringSync(
+        '#!/usr/bin/env bash\necho "Flutter 0.0.0 • channel x"\n',
+      );
+      File('${bin.path}/git').writeAsStringSync(
+        '#!/usr/bin/env bash\n'
+        '[ "\$1" = checkout ] && echo "git checkout ran" >&2\n'
+        'exec "$real" "\$@"\n',
+      );
+      Process.runSync(bash, <String>[
+        '-c',
+        'chmod +x "\$1"/flutter "\$1"/git',
+        '-',
+        bin.path,
+      ]);
+      final ProcessResult r = await Process.run(
+        bash,
+        <String>[
+          '-c',
+          r'b=$1; command -v cygpath > /dev/null && b=$(cygpath -u "$b"); '
+              r'PATH="$b:$PATH" exec bash "$0"',
+          '$tool/worker_prepare.sh',
+          bin.path.replaceAll(r'\', '/'),
+        ],
+        environment: <String, String>{'DIST_WATCH_TICK': '1'},
+      );
+      expect(r.exitCode, 3, reason: '${r.stdout}\n${r.stderr}');
+      expect('${r.stderr}', contains("this worker runs Flutter '0.0.0'"));
+      expect('${r.stdout}', isNot(contains('==> checkout')));
+      expect('${r.stderr}', isNot(contains('git checkout ran')));
+    }, timeout: const Timeout(Duration(minutes: 2)));
   });
 
   group('worker_kill.sh', () {

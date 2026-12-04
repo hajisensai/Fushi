@@ -22,8 +22,9 @@
 #     gives the lock up when it ends the command itself (stall, ceiling, lost
 #     session) -- if it is still the run's the step is for.
 #
-# That run is the caller's (DIST_TENURE), never whoever owns the lock when
-# this script starts: the holder entry is written first and the lock is
+# That run is the caller's (DIST_TENURE; a caller of generation 30 or
+# before names none and gets the lock's owner, worker_proc.sh wp_claim),
+# never whoever owns the lock when this script starts: the holder entry is written first and the lock is
 # checked against it after (worker_proc.sh wp_claim), so a lock taken over
 # in between refuses the step (exit 2) instead of it working on as the new
 # owner's. (2026-12-04, review of #4872: the checkout ran outside the watch,
@@ -81,8 +82,9 @@ trap '' PIPE
 phase=
 off=0
 
-# The checkout lock is still the run's the step is for.
-ours() { [ "$(cat "$state/lock/owner" 2>/dev/null)" = "$owner" ]; }
+# The checkout lock is still the run's the step is for (none: nothing to
+# give up, as for an old caller's step on an unlocked checkout).
+ours() { [ -n "$owner" ] && [ "$(cat "$state/lock/owner" 2>/dev/null)" = "$owner" ]; }
 
 finish() { # <exit code>
   wp_holder_clear "$state"

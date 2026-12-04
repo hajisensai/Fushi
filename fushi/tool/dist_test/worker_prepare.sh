@@ -2,6 +2,8 @@
 # dist_test worker: check the run's snapshot out and get the checkout ready
 # for `flutter test --no-pub`.
 #   worker_prepare.sh <commit>     (DIST_TENURE: the run the lock is for)
+#   worker_prepare.sh              (a scheduler of generation 30 or before,
+#                                   which checked the snapshot out itself)
 #   worker_prepare.sh --missing
 # Run over ssh by the scheduler (sched_remote_ssh.dart) or the shim's
 # `prepare` (docs/specs/2026-10-24-distributed-unit-tests.md §2). Each step
@@ -50,14 +52,16 @@ DIST_CHECKOUT=$(pwd)
 export DIST_CHECKOUT
 
 commit=${1:-}
-grep -Eq '^[0-9a-f]{40}$' <<< "$commit" ||
-  { echo "error: usage: worker_prepare.sh <commit> (got '$commit')" >&2; exit 2; }
+if [ -n "$commit" ] && ! grep -Eq '^[0-9a-f]{40}$' <<< "$commit"; then
+  echo "error: usage: worker_prepare.sh [<commit>] (got '$commit')" >&2
+  exit 2
+fi
 
 state=.git/fushi-dist
 mkdir -p "$state"
 if [ -z "${DIST_WATCH_PHASE:-}" ]; then
   exec bash "$WD/worker_watch.sh" "$state" prepare \
-    bash "$WD/worker_prepare.sh" "$commit"
+    bash "$WD/worker_prepare.sh" ${commit:+"$commit"}
 fi
 
 # phase <name> <stall seconds> <ceiling seconds>: what comes next, how long
@@ -71,11 +75,14 @@ phase() {
 # The snapshot onto the work tree. Its failure is no failure of the
 # snapshot's dependencies: exit 2, as a refused step. DIST_CHECKOUT_MAX: the
 # ceiling (900 s) for an owner whose disk is slow.
-phase checkout 300 "${DIST_CHECKOUT_MAX:-900}"
-if ! { git checkout -q --detach --force "$commit" &&
-       git clean -qfd -e 'native/*/prebuilt/' -e 'native/*/target/'; }; then
-  echo "error: checkout $commit failed" >&2
-  exit 2
+# No commit: the caller checked it out already (generation 30 or before).
+if [ -n "$commit" ]; then
+  phase checkout 300 "${DIST_CHECKOUT_MAX:-900}"
+  if ! { git checkout -q --detach --force "$commit" &&
+         git clean -qfd -e 'native/*/prebuilt/' -e 'native/*/target/'; }; then
+    echo "error: checkout $commit failed" >&2
+    exit 2
+  fi
 fi
 
 # `flutter --version` downloads the Dart SDK / engine artifacts of a freshly

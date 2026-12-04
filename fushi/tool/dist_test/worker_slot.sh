@@ -55,7 +55,11 @@
 #                    lock has nobody behind it.
 #   lock.aside.<pid> a lock another run moved aside for a moment to judge
 #                    whether it may be taken over (try_lock): put back, or
-#                    replaced by the taker's.
+#                    replaced by the taker's; put back by the next taker
+#                    when the one that moved it died.
+#   take.mutex/pid   `<pid> <start>` of the taker making or judging a lock
+#                    right now (mutex_take); another taker is turned away
+#                    busy meanwhile.
 #   holder           `<pid> <start> <what> [<child pid> <child start>]`: the
 #                    script at work, written by the worker scripts of the
 #                    checked-out snapshot. <start> is the process's start
@@ -499,52 +503,118 @@ takeable() {
   return 1
 }
 
-# Puts the lock moved aside to $1 back -- unless another run made a lock in
-# its place meanwhile (a plain mkdir on the empty spot): that one stands,
-# and this one, moved into it by mv, goes.
-put_back() {
-  mv "$1" "$state/lock" 2>/dev/null
-  rm -rf "$state/lock/${1##*/}" "$1"
+# The takers' mutex (<state>/take.mutex, `<pid> <start>` in its pid file):
+# making a new lock and moving one aside, judging and putting it back run
+# under it, one taker at a time (2026-12-04, second review of #4872: with
+# the spot empty while a lock was judged, another taker's plain mkdir got a
+# lock of its own, the put back merged the moved one into it, and that
+# taker's end_leftovers killed the owner's live work). The owner's steps
+# never take it: they only read the lock. Held by a taker that is alive:
+# busy (the critical part takes milliseconds). Its taker died inside: moved
+# aside under a name of this script's own, checked to be that one, cleared.
+MUTEX=$state/take.mutex
+mutex_me=
+
+mutex_take() {
+  local p= s= dead
+  mutex_me="$$ $(started $$)"
+  if mkdir "$MUTEX" 2>/dev/null; then
+    echo "$mutex_me" > "$MUTEX/pid"
+    return 0
+  fi
+  read -r p s 2>/dev/null < "$MUTEX/pid" || true
+  if [ -z "$p" ]; then
+    # Made, its pid not written yet -- or its maker died in between.
+    [ $(( $(now) - $(mtime "$MUTEX") )) -gt 10 ] || return 1
+  elif kill -0 "$p" 2>/dev/null && [ "$(started "$p")" = "$s" ]; then
+    return 1
+  fi
+  dead="$state/take.mutex.dead.$$"
+  mv "$MUTEX" "$dead" 2>/dev/null || return 1
+  if [ "$(cat "$dead/pid" 2>/dev/null)" != "${p:+$p $s}" ]; then
+    # A live taker's, made since: back where it was.
+    [ -e "$MUTEX" ] || mv "$dead" "$MUTEX" 2>/dev/null
+    rm -rf "$dead"
+    return 1
+  fi
+  rm -rf "$dead"
+  mkdir "$MUTEX" 2>/dev/null || return 1
+  echo "$mutex_me" > "$MUTEX/pid"
 }
 
-# Asides of takers that died between the move and the put back: their lock
-# is lost either way (its owner's next step is refused and takes it again).
+mutex_drop() {
+  [ "$(cat "$MUTEX/pid" 2>/dev/null)" = "$mutex_me" ] && rm -rf "$MUTEX"
+  return 0
+}
+
+# Puts the lock moved aside to $1 back: a plain rename onto the empty spot,
+# never into a lock that is there (under the mutex nobody makes one; one
+# there all the same is left alone, and so is this one -- a lock is never
+# merged into another or dropped).
+put_back() {
+  if [ -e "$state/lock" ]; then
+    echo "error: a lock appeared while the one moved to $1 was judged; both left as they are" >&2
+    return 1
+  fi
+  mv "$1" "$state/lock"
+}
+
+# A lock a taker moved aside and died with (between the move and the put
+# back): put back on the empty spot, its owner's as before. Under the mutex,
+# so no live taker has one aside.
 clear_asides() {
   local a p
   for a in "$state"/lock.aside.*; do
     [ -d "$a" ] || continue
     p=${a##*.}
-    kill -0 "$p" 2>/dev/null || rm -rf "$a"
+    [ "$p" != "$$" ] || continue
+    kill -0 "$p" 2>/dev/null && continue
+    put_back "$a" && echo "put back the lock a run that died had moved aside to judge it"
   done
 }
 
+# 0: a lock made for this run (new, or taken over); 3: the lock is this
+# run's own after all (put back by clear_asides); 1: busy; 2: another taker
+# is at it right now.
 try_lock() {
-  mkdir "$state/lock" 2>/dev/null && return 0
-  [ "$(owner)" = "$run" ] && return 0
-  # Every way to take a lock over wants HOLDER_GRACE seconds without a
-  # heartbeat (LOCK_STALE_MIN minutes when that is shorter): a lock in use
-  # is never moved, so its owner's steps never find it gone.
-  local need=$HOLDER_GRACE aside why was
-  [ "$need" -lt $((LOCK_STALE_MIN * 60)) ] || need=$((LOCK_STALE_MIN * 60))
-  [ $(( $(now) - $(mtime "$state/lock") )) -gt "$need" ] || return 1
-  # Judged on the lock moved aside, not in place (2026-12-04, review of
-  # #4872): between a look at the lock and a takeover its owner may start a
-  # step, which writes the holder first and checks the lock after
-  # (worker_proc.sh wp_claim). Moved, the lock is gone for any step starting
-  # now, and a step that started before is seen -- as its holder, or as the
-  # heartbeat its owner check gave. Two takers: only one moves it. The move
-  # keeps the directory's mtime (rename(2) changes only its ctime).
-  aside="$state/lock.aside.$$"
-  mv "$state/lock" "$aside" 2>/dev/null || return 1
-  if ! why=$(takeable "$aside"); then
-    put_back "$aside"
-    return 1
+  local rc=1 why was aside need
+  mutex_take || return 2
+  clear_asides
+  if mkdir "$state/lock" 2>/dev/null; then
+    rc=0
+  elif [ "$(owner)" = "$run" ]; then
+    rc=3
+  else
+    # Every way to take a lock over wants HOLDER_GRACE seconds without a
+    # heartbeat (LOCK_STALE_MIN minutes when that is shorter): a lock in
+    # use is never moved, so its owner's steps never find it gone.
+    need=$HOLDER_GRACE
+    [ "$need" -lt $((LOCK_STALE_MIN * 60)) ] || need=$((LOCK_STALE_MIN * 60))
+    if [ $(( $(now) - $(mtime "$state/lock") )) -gt "$need" ]; then
+      # Judged on the lock moved aside, not in place (2026-12-04, review
+      # of #4872): between a look at the lock and a takeover its owner may
+      # start a step, which writes the holder first and checks the lock
+      # after (worker_proc.sh wp_claim). Moved, the lock is gone for any
+      # step starting now, and a step that started before is seen -- as
+      # its holder, or as the heartbeat its owner check gave. The move
+      # keeps the directory's mtime (rename(2) changes only its ctime).
+      aside="$state/lock.aside.$$"
+      if mv "$state/lock" "$aside" 2>/dev/null; then
+        if why=$(takeable "$aside"); then
+          was=$(cat "$aside/owner" 2>/dev/null)
+          rm -rf "$aside"
+          if mkdir "$state/lock" 2>/dev/null; then
+            echo "took the lock over from dist_test run ${was:-unknown}: $why"
+            rc=0
+          fi
+        else
+          put_back "$aside"
+        fi
+      fi
+    fi
   fi
-  was=$(cat "$aside/owner" 2>/dev/null)
-  rm -rf "$aside"
-  mkdir "$state/lock" 2>/dev/null || return 1
-  echo "took the lock over from dist_test run ${was:-unknown}: $why"
-  return 0
+  mutex_drop
+  return "$rc"
 }
 
 # Ends what still works on the checkout: the installed worker_kill.sh
@@ -560,6 +630,20 @@ end_leftovers() {
   fi
   DIST_CHECKOUT="$(pwd)" bash "$SCRIPTS/worker_kill.sh" ||
     { echo "worker_kill.sh failed (exit $?)" >&2; return 1; }
+}
+
+# Its own lock asked for again: a refresh (or a lost answer), or a reclaim,
+# whose leftovers go before the lock is handed back. Exits.
+own_lock() {
+  touch -c "$state/lock"
+  # Not ended: refused, the lock still its own, so the caller's next take
+  # reclaims again (never "locked" over what still runs there).
+  if [ -n "$reclaim" ] && ! end_leftovers; then
+    die "reclaim of $dir: what is left there was not ended"
+  fi
+  consent
+  echo "locked $dir"
+  exit 0
 }
 
 # Records whether the owner consents to hand the lock over ($handover).
@@ -583,21 +667,17 @@ cmd_take() {
     esac
   done
   sweep_orphans
-  clear_asides
   if [ "$(owner)" = "$run" ] && [ -d "$state/lock" ]; then
-    # Its own lock asked for again: a refresh (or a lost answer), or a
-    # reclaim, whose leftovers go before the lock is handed back.
-    touch -c "$state/lock"
-    # Not ended: refused, the lock still its own, so the caller's next
-    # take reclaims again (never "locked" over what still runs there).
-    if [ -n "$reclaim" ] && ! end_leftovers; then
-      die "reclaim of $dir: what is left there was not ended"
-    fi
-    consent
-    echo "locked $dir"
-    exit 0
+    own_lock
   fi
-  if try_lock; then
+  local rc=0
+  try_lock || rc=$?
+  [ "$rc" != 3 ] || own_lock
+  if [ "$rc" = 2 ]; then
+    echo "busy: another run is taking the checkout over right now; ask again" >&2
+    exit "$EX_BUSY"
+  fi
+  if [ "$rc" = 0 ]; then
     # The shim turned the run down if an update was working, but one may
     # have started since: looked at again now that the lock is held. The
     # update checks the checkout locks right before it replaces anything,

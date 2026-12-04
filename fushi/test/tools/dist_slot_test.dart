@@ -4,6 +4,7 @@
 // The script is run for real (bash) on a throwaway git checkout, alone and
 // behind worker_shim.sh.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -13,6 +14,7 @@ final String _absSlot = File(_slot).absolute.path.replaceAll(r'\', '/');
 const String _shim = 'tool/dist_test/worker_shim.sh';
 const String _runA = '20261115-120000-aaaa';
 const String _runB = '20261115-120001-bbbb';
+const String _runC = '20261115-120002-cccc';
 
 /// Git Bash on Windows (never the WSL `bash.exe` System32 may put first),
 /// `bash` elsewhere.
@@ -289,25 +291,108 @@ void main() {
     expect(asides(), isEmpty);
   });
 
-  // Review of #4872: a takeover looked at the lock, then removed it and made
-  // its own; two runs doing so at once could both end up "owning" it.
-  test('runs that take an idle lock over at once: exactly one gets it', () {
-    expect(take(_runA, <String>['handover']).exitCode, 0);
-    idle(600);
-    final ProcessResult r = Process.runSync(bash, <String>[
-      '-c',
-      'for i in 1 2 3 4 5 6; do '
-          'bash "$_absSlot" take "$checkout" 20261115-12010\$i-cccc 0 '
-          '> "$checkout/.git/take.\$i" 2>&1 & done; wait; '
-          'cat "$checkout"/.git/take.*',
-    ], environment: slotEnv(<String, String>{'DIST_HOLDER_GRACE': '60'}));
-    final List<String> won = '${r.stdout}'
-        .split('\n')
-        .where((String l) => l.startsWith('took the lock over'))
-        .toList();
-    expect(won, hasLength(1), reason: '${r.stdout}');
-    expect(owner(), startsWith('20261115-12010'));
-    expect(asides(), isEmpty);
+  // Second review of #4872: while a lock was moved aside to be judged its
+  // spot was empty, another taker's plain mkdir got a lock of its own, and
+  // the put back merged the moved one into it. Making and judging locks is
+  // one taker at a time (take.mutex).
+  group('the takers\' mutex', () {
+    String state() => '$checkout/.git/fushi-dist';
+
+    /// A dead process's pid.
+    String deadPid() =>
+        '${Process.runSync(bash, <String>['-c', r'echo $$']).stdout}'.trim();
+
+    test(
+      'held by a live taker: another one is turned away busy and the '
+      'lock is not touched; once that taker is dead, it is cleared',
+      () async {
+        expect(take(_runA, <String>['handover']).exitCode, 0);
+        idle(600);
+        final Process holder = await Process.start(bash, <String>[
+          '-c',
+          '. tool/dist_test/worker_proc.sh; '
+              'mkdir "${state()}/take.mutex" && '
+              r'echo "$$ $(wp_start $$)" > '
+              '"${state()}/take.mutex/pid" && '
+              // Waits on its stdin, which this test never writes: a holder
+              // with no child that could outlive it.
+              'read -r _',
+        ]);
+        unawaited(holder.stdout.drain<void>());
+        unawaited(holder.stderr.drain<void>());
+        final Stopwatch sw = Stopwatch()..start();
+        while (!File('${state()}/take.mutex/pid').existsSync() ||
+            File(
+              '${state()}/take.mutex/pid',
+            ).readAsStringSync().trim().isEmpty) {
+          expect(sw.elapsed, lessThan(const Duration(seconds: 20)));
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        final ProcessResult b = take(
+          _runB,
+          <String>['handover'],
+          <String, String>{'DIST_HOLDER_GRACE': '60'},
+        );
+        expect(b.exitCode, 75, reason: '${b.stdout}\n${b.stderr}');
+        expect(
+          '${b.stderr}',
+          contains('another run is taking the checkout over'),
+        );
+        expect(owner(), _runA);
+        expect(asides(), isEmpty);
+
+        holder.kill(ProcessSignal.sigkill);
+        await holder.exitCode;
+        final ProcessResult c = take(
+          _runB,
+          <String>['handover'],
+          <String, String>{'DIST_HOLDER_GRACE': '60'},
+        );
+        expect(c.exitCode, 0, reason: '${c.stdout}\n${c.stderr}');
+        expect(
+          '${c.stdout}',
+          contains('took the lock over from dist_test run $_runA'),
+        );
+        expect(owner(), _runB);
+        expect(Directory('${state()}/take.mutex').existsSync(), isFalse);
+      },
+    );
+
+    test('a lock a taker moved aside and died with is put back for its owner, '
+        'never dropped', () {
+      expect(take(_runA).exitCode, 0);
+      final String aside = '${state()}/lock.aside.${deadPid()}';
+      Directory('${state()}/lock').renameSync(aside);
+      final ProcessResult b = take(_runB);
+      expect(b.exitCode, 75, reason: '${b.stdout}\n${b.stderr}');
+      expect('${b.stdout}', contains('put back the lock'));
+      expect(owner(), _runA);
+      expect(asides(), isEmpty);
+      // Its owner finds it its own again.
+      expect(take(_runA).exitCode, 0);
+      expect(owner(), _runA);
+    });
+
+    test('a lock moved aside is never merged into a lock that is there, nor '
+        'dropped', () {
+      expect(take(_runA).exitCode, 0);
+      final String aside = '${state()}/lock.aside.${deadPid()}';
+      Directory('${state()}/lock').renameSync(aside);
+      // Another lock there all the same (none is made while one is aside,
+      // under the mutex; this stands for the worst case).
+      Directory('${state()}/lock').createSync();
+      File('${state()}/lock/owner').writeAsStringSync('$_runB\n');
+      final ProcessResult c = take(_runC);
+      expect(c.exitCode, 75);
+      expect(owner(), _runB);
+      expect(File('$aside/owner').readAsStringSync().trim(), _runA);
+      expect(
+        Directory('${state()}/lock').listSync().where(
+          (FileSystemEntity e) => e.path.contains('lock.aside'),
+        ),
+        isEmpty,
+      );
+    });
   });
 
   test('another run is turned down busy at once, whatever wait it asks', () {

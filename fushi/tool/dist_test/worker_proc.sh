@@ -476,14 +476,22 @@ wp_holder_clear() {
 # other -- never a step at work on a checkout another run has just taken.
 # Refused (exit 2, the scheduler's kSchedLockLostMarker): the entry goes
 # again and nothing has started.
+#
+# Without DIST_TENURE the caller is a scheduler of generation 30 or before
+# (every generation installs develop's worker scripts on a trusted machine,
+# docs/agent/heavy-lease.md): the step is its lock's owner's, as it always
+# was. That is safe: such a caller never takes a lock with handover, so its
+# lock goes to nobody while it is held. DIST_TENURE is set to that owner
+# (possibly none, as before), so the rest reads one way.
 wp_claim() {
   local owner
-  if [ -z "${DIST_TENURE:-}" ]; then
-    echo "error: no DIST_TENURE: the run this step is for is not named" >&2
-    exit 2
-  fi
   wp_holder "$1" "$2"
   owner=$(cat "$1/lock/owner" 2>/dev/null)
+  if [ -z "${DIST_TENURE:-}" ]; then
+    DIST_TENURE=$owner
+    export DIST_TENURE
+    return 0
+  fi
   if [ "$owner" != "$DIST_TENURE" ]; then
     wp_holder_clear "$1"
     echo "error: slot is not locked by $DIST_TENURE (it is ${owner:-nobody}'s now); call lock first" >&2
