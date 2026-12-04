@@ -195,16 +195,32 @@ internal fun FushiTheme(mode: String, content: @Composable () -> Unit) {
 // Sizes
 // ---------------------------------------------------------------------------
 
-internal val SIZES_RESPONSIVE: SizeMode = SizeMode.Responsive(
-    setOf(
-        DpSize(110.dp, 110.dp),
-        DpSize(110.dp, 220.dp),
-        DpSize(250.dp, 110.dp),
-        DpSize(250.dp, 220.dp),
-    ),
+/** Size buckets every widget is drawn for (2x2 cells and up). */
+private val REGULAR_SIZES: Set<DpSize> = setOf(
+    DpSize(110.dp, 110.dp),
+    DpSize(110.dp, 220.dp),
+    DpSize(250.dp, 110.dp),
+    DpSize(250.dp, 220.dp),
 )
 
-internal class SizeClass(val wide: Boolean, val tall: Boolean) {
+internal val SIZES_RESPONSIVE: SizeMode = SizeMode.Responsive(REGULAR_SIZES)
+
+/**
+ * Widths / heights at or below this are one launcher cell. Only widgets whose provider info lets
+ * them shrink that far, and whose size mode is [SIZES_RESPONSIVE_COMPACT], ever see it.
+ */
+internal val COMPACT_MAX: Dp = 100.dp
+
+/**
+ * [SIZES_RESPONSIVE] plus two one-cell buckets: [SizeClass.compact] layouts are drawn for these.
+ * Responsive mode picks the largest bucket that fits, so a one-cell side always lands on a
+ * compact bucket (the regular ones start at 110dp); 80dp tells a roomy cell from a tight one.
+ */
+internal val SIZES_RESPONSIVE_COMPACT: SizeMode = SizeMode.Responsive(
+    REGULAR_SIZES + setOf(DpSize(40.dp, 40.dp), DpSize(80.dp, 80.dp)),
+)
+
+internal class SizeClass(val wide: Boolean, val tall: Boolean, val compact: Boolean, val roomyCompact: Boolean) {
     /** Roomy in both directions: show the full layout. */
     val large: Boolean get() = wide && tall
 }
@@ -212,7 +228,12 @@ internal class SizeClass(val wide: Boolean, val tall: Boolean) {
 @Composable
 internal fun sizeClass(): SizeClass {
     val size = LocalSize.current
-    return SizeClass(wide = size.width >= 220.dp, tall = size.height >= 190.dp)
+    return SizeClass(
+        wide = size.width >= 220.dp,
+        tall = size.height >= 190.dp,
+        compact = size.width <= COMPACT_MAX || size.height <= COMPACT_MAX,
+        roomyCompact = size.width >= 80.dp && size.height >= 80.dp,
+    )
 }
 
 /**
@@ -270,7 +291,12 @@ internal fun rememberSnapshot(context: Context): WidgetSnapshot? {
 // ---------------------------------------------------------------------------
 
 @Composable
-internal fun WidgetRoot(url: String?, action: Action? = null, content: @Composable () -> Unit) {
+internal fun WidgetRoot(
+    url: String?,
+    action: Action? = null,
+    padding: Dp = 12.dp,
+    content: @Composable () -> Unit,
+) {
     val context = LocalContext.current
     var modifier = GlanceModifier.fillMaxSize().background(GlanceTheme.colors.widgetBackground)
     modifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -278,7 +304,7 @@ internal fun WidgetRoot(url: String?, action: Action? = null, content: @Composab
     } else {
         modifier.cornerRadius(20.dp)
     }
-    modifier = modifier.padding(12.dp)
+    modifier = modifier.padding(padding)
     if (action != null) modifier = modifier.clickable(action)
     else if (url != null) modifier = modifier.clickable(openLink(context, url))
     Box(modifier = modifier, content = content)
@@ -437,25 +463,28 @@ internal val MIN_TOUCH: Dp = 48.dp
 
 /** Every placed widget class, for `refreshAll` and the configuration screen. */
 internal object WidgetRegistry {
-    val all: List<GlanceAppWidget> = listOf(
-        ContinueWidget(), TodayWidget(), SrsWidget(), ShelfWidget(), WeekWidget(), ShortcutsWidget(),
-        GoalsWidget(), StreakWidget(), VocabWidget(), NowPlayingWidget(), DownloadsWidget(), OnDeckWidget(),
+    /**
+     * Receiver simple name (manifest `<receiver>`) -> its widget. One entry per receiver: a widget
+     * missing here is never refreshed when Flutter pushes a new snapshot.
+     */
+    private val byReceiver: Map<String, GlanceAppWidget> = linkedMapOf(
+        "ContinueReceiver" to ContinueWidget(),
+        "TodayReceiver" to TodayWidget(),
+        "SrsReceiver" to SrsWidget(),
+        "SrsSmallReceiver" to SrsSmallWidget(),
+        "ShelfReceiver" to ShelfWidget(),
+        "WeekReceiver" to WeekWidget(),
+        "ShortcutsReceiver" to ShortcutsWidget(),
+        "GoalsReceiver" to GoalsWidget(),
+        "StreakReceiver" to StreakWidget(),
+        "VocabReceiver" to VocabWidget(),
+        "NowPlayingReceiver" to NowPlayingWidget(),
+        "DownloadsReceiver" to DownloadsWidget(),
+        "OnDeckReceiver" to OnDeckWidget(),
     )
 
+    val all: List<GlanceAppWidget> = byReceiver.values.toList()
+
     /** Widget instance for an appwidget-provider receiver class name, or null. */
-    fun forReceiver(className: String): GlanceAppWidget? = when (className.substringAfterLast('.')) {
-        "ContinueReceiver" -> all[0]
-        "TodayReceiver" -> all[1]
-        "SrsReceiver" -> all[2]
-        "ShelfReceiver" -> all[3]
-        "WeekReceiver" -> all[4]
-        "ShortcutsReceiver" -> all[5]
-        "GoalsReceiver" -> all[6]
-        "StreakReceiver" -> all[7]
-        "VocabReceiver" -> all[8]
-        "NowPlayingReceiver" -> all[9]
-        "DownloadsReceiver" -> all[10]
-        "OnDeckReceiver" -> all[11]
-        else -> null
-    }
+    fun forReceiver(className: String): GlanceAppWidget? = byReceiver[className.substringAfterLast('.')]
 }

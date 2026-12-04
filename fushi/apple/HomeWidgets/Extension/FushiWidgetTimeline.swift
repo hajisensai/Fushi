@@ -64,7 +64,9 @@ enum FushiWidgetPreview {
       month: .init(
         minutes: (0..<35).map { ($0 * 37 + 11) % 90 }, time: "21 h", activeDays: 29, firstWeekday: 1),
       streak: .init(current: 17, longest: 40, week: [true, true, false, true, true, true, false]),
-      srs: .init(provider: "fushi", due: 48, newCount: 12, learn: 6, review: 30, reviewedToday: 20),
+      srs: .init(
+        provider: "fushi", due: 48, newCount: 12, learn: 6, review: 30, reviewedToday: 20,
+        etaShort: "9m", etaLong: "~9 min"),
       vocab: [.init(term: "言葉", definition: "word; language")],
       nowPlaying: .init(
         kind: "audiobook", title: "Audiobook", subtitle: "Author", positionMs: 30, durationMs: 100,

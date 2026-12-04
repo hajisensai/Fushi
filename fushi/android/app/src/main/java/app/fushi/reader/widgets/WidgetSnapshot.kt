@@ -148,6 +148,20 @@ data class WidgetNowPlaying(
     val skipSeconds: Int,
 )
 
+/** `srs` values at one render instant ([WidgetStore.srsAt]); the estimate is empty when nothing is due. */
+internal data class SrsAt(val due: Int, val etaShort: String, val etaLong: String) {
+    companion object {
+        val NONE: SrsAt = SrsAt(0, "", "")
+
+        /** [block] is the `srs` object or one `timeline` step; [due] is its already-resolved count. */
+        fun of(block: JSONObject, due: Int): SrsAt {
+            val count = due.coerceAtLeast(0)
+            if (count == 0) return SrsAt(0, "", "")
+            return SrsAt(count, block.optString("etaShort"), block.optString("etaLong"))
+        }
+    }
+}
+
 data class WidgetSnapshot(
     /** Stat day key (yyyy-MM-dd) the today numbers were computed for. */
     val day: String,
@@ -211,6 +225,12 @@ data class WidgetSnapshot(
     val srsReview: Int = 0,
     val srsReviewedToday: Int = 0,
     val srsDueTomorrow: Int = 0,
+    /**
+     * Estimated time to finish [srsDue] (Fushi provider only), already localized: compact
+     * (`12m`, `2h45`) for one cell, long (`~12 min`) for larger layouts. Empty = no estimate.
+     */
+    val srsEtaShort: String = "",
+    val srsEtaLong: String = "",
     val ankiPackage: String = "",
     val vocab: List<WidgetVocab> = emptyList(),
     val nowPlaying: WidgetNowPlaying? = null,
@@ -272,7 +292,6 @@ object WidgetStore {
         return out
     }
 
-    /** Due count at [now] from `srs.timeline` (last step with `at <= now`); no timeline -> `srs.due`. */
     /** One `goals` entry; v2 fields fall back to the v1 ones when an older app wrote the snapshot. */
     internal fun parseGoal(it: JSONObject): WidgetGoal {
         val base = WidgetGoal(
@@ -299,18 +318,23 @@ object WidgetStore {
         )
     }
 
-    internal fun srsDueAt(srs: JSONObject?, now: Long): Int {
-        val fallback = srs?.optInt("due", 0) ?: 0
-        val steps = srs?.optJSONArray("timeline") ?: return fallback
-        var due = fallback
-        var found = false
+    /**
+     * The `srs` values that ripen without the app, resolved for [now] in one pass so the due count
+     * and its time estimate always come from the same step: the last `srs.timeline` step with
+     * `at <= now`, or the `srs` block itself when no step has passed (or there is no timeline).
+     * A step without `due` keeps the previous count; a step without `etaShort` / `etaLong` has no
+     * estimate (Dart omits it when that step's due is 0 or the estimate is off).
+     */
+    internal fun srsAt(srs: JSONObject?, now: Long): SrsAt {
+        if (srs == null) return SrsAt.NONE
+        var current: SrsAt = SrsAt.of(srs, srs.optInt("due", 0))
+        val steps = srs.optJSONArray("timeline") ?: return current
         for (i in 0 until steps.length()) {
             val step = steps.optJSONObject(i) ?: continue
             if (step.optLong("at", Long.MAX_VALUE) > now) break
-            due = step.optInt("due", due)
-            found = true
+            current = SrsAt.of(step, step.optInt("due", current.due))
         }
-        return if (found) due.coerceAtLeast(0) else fallback
+        return current
     }
 
     /**
@@ -361,6 +385,7 @@ object WidgetStore {
         val month = o.optJSONObject("month")
         val streak = o.optJSONObject("streak")
         val srs = o.optJSONObject("srs")
+        val srsNow: SrsAt = srsAt(srs, now)
         val shelf = ArrayList<WidgetMedia>()
         o.optJSONArray("shelf")?.let { a ->
             for (i in 0 until a.length()) a.optJSONObject(i)?.let { shelf.add(media(it)) }
@@ -471,7 +496,7 @@ object WidgetStore {
             weekDays = days,
             srsEnabled = srsEnabled,
             // Reviews keep ripening without the app: pick the pre-computed step for now.
-            srsDue = srsDueAt(srs, now),
+            srsDue = srsNow.due,
             generatedAt = o.optLong("generatedAt", 0L),
             moduleSrs = modules?.optBoolean("srs", true) ?: true,
             moduleMusic = modules?.optBoolean("music", true) ?: true,
@@ -508,6 +533,8 @@ object WidgetStore {
             srsReview = srs?.optInt("review", 0) ?: 0,
             srsReviewedToday = srs?.optInt("reviewedToday", 0) ?: 0,
             srsDueTomorrow = srs?.optInt("dueTomorrow", 0) ?: 0,
+            srsEtaShort = srsNow.etaShort,
+            srsEtaLong = srsNow.etaLong,
             ankiPackage = srs?.optString("ankiPackage").orEmpty(),
             vocab = vocab,
             downloads = downloads,

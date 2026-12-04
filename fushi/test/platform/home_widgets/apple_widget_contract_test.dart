@@ -112,7 +112,8 @@ void main() {
       learnCount: 2,
       reviewCount: 3,
       reviewedToday: 4,
-      timeline: <WidgetSrsDueStep>[(at: 5000, due: 9)],
+      etaMs: 60000,
+      timeline: <WidgetSrsDueStep>[(at: 5000, due: 9, etaMs: 120000)],
     ),
     nextDayAt: 9000,
     vocab: const <WidgetVocabInput>[
@@ -137,6 +138,8 @@ void main() {
     ),
     hideTitles: true,
     formatTime: (int ms) => '${ms ~/ 60000}m',
+    formatEta: (int ms) =>
+        (short: '${ms ~/ 60000}m', long: '~${ms ~/ 60000} min'),
     formatChars: (int n) => '$n',
     formatCount: (int n) => '$n',
     formatAge: (int ms) => 'ago',
@@ -212,7 +215,7 @@ void main() {
     ).readAsStringSync();
     // Glance: the same JSON is resolved on every load (no second schema).
     expect(kotlin, contains('resolveRollover('));
-    expect(kotlin, contains('srsDueAt('));
+    expect(kotlin, contains('srsAt('));
     expect(kotlin, contains('optString("link")'));
     final String common = File(
       'android/app/src/main/java/app/fushi/reader/widgets/WidgetCommon.kt',

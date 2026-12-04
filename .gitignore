@@ -75,6 +75,10 @@ tmp_screen*.png
 # full (e.g. flutter_inappwebview_android needs android/src/main/res/*.xml so
 # R.layout.*/R.id.* resolve on a fresh checkout). Re-include their XML.
 !third_party/**/*.xml
+# Android source resources (manifest, res/xml widget info, layouts, drawables) are build inputs too:
+# a new one must not vanish from `git status` (the manifest then points at a file the checkout lacks).
+!**/android/app/src/**/*.xml
+!**/android/src/main/**/*.xml
 # Unraid container template (Unraid only reads .xml).
 !packages/fushi_server/docker/unraid/*.xml
 
