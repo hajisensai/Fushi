@@ -225,7 +225,18 @@ const int kSchedProtocol = 1;
 /// remote use), and a relative state directory before anything is read
 /// under it; a Windows step's pipes copy through package:fushi_ffi_view's
 /// out-of-line views (sched_daemon.dart, step_processes_windows.dart).
-const int kSchedGeneration = 28;
+///
+/// 29: a remote slot is this machine's, not one scheduler's: its tenure,
+/// lock state, pushed and prepared commits live in
+/// <heavyDir>/remote-slots/ (sched_remote_claims.dart), and a scheduler
+/// claims the slot (an OS lock) only from a batch's take to its end, a
+/// prefetch only for its push. Another scheduler here uses the slot under
+/// the same lock the moment the claim is let go; a slot claimed by one is
+/// placed around (SchedNode.busySlots) without a backoff, and a claim lost
+/// to a race is `taken`, never `busy`. A lock found lost is taken again
+/// under the same tenure. 2026-12-04: the shared daemon met slots held by
+/// this machine's private daemons busy 471 times.
+const int kSchedGeneration = 29;
 
 /// How long a `placeable` question waits for remote nodes not yet probed
 /// (a daemon just started) before it is answered with what is known.

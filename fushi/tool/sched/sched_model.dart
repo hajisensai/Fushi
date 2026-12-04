@@ -36,6 +36,18 @@ extension type const SchedWorktree._(String key) {
 /// any eligible node; the others are a single unit.
 enum SchedJobKind { test, itest, analyze, build, other }
 
+/// How a slot is named in every log line, note and status: the node and
+/// the slot counted from 1 (`self-linux#1`), the way a worker numbers its
+/// checkouts (`work`, `work-2`; the shim's `lock 1 ...`). Slots are 0-based
+/// everywhere in code; this is the one place they are shown.
+/// (2026-12-04, review of #4869: the daemon wrote `self-linux#0`, the
+/// remote node's messages inside the same line `self-linux#1`, for one
+/// slot.)
+String schedSlotLabel(String node, int slot) => '$node${schedSlotMark(slot)}';
+
+/// [slot] alone as [schedSlotLabel] shows it (`#1`).
+String schedSlotMark(int slot) => '#${slot + 1}';
+
 /// One machine. A remote node with `slots: 2` in workers.local.json is ONE
 /// node with [slots] = 2, not two nodes.
 class SchedNode {
@@ -524,6 +536,6 @@ class SchedPlacement {
 
   @override
   String toString() =>
-      'SchedPlacement($job -> $node#$slot units=$units mem=$memMb est=$estMs'
+      'SchedPlacement($job -> ${schedSlotLabel(node, slot)} units=$units mem=$memMb est=$estMs'
       '${light ? ' light' : ''}${duplicateOf == null ? '' : ' dup=$duplicateOf'})';
 }
