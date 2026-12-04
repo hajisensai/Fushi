@@ -76,9 +76,8 @@ class AudiobookSessionLauncher {
     // 「没有有声书」。
     AudiobookPlaybackFiles? audiobookAllMissing;
     if (audiobook != null) {
-      final AudiobookPlaybackFiles files = await _resolveAudioFiles(
+      final AudiobookPlaybackFiles files = await resolveAudiobookPlaybackFiles(
         audioPaths: audiobook.audioPaths,
-        audioRoot: audiobook.audioRoot,
       );
       if (!files.isEmpty && !files.hasLocalAudio) audiobookAllMissing = files;
       if (files.hasLocalAudio) {
@@ -103,9 +102,8 @@ class AudiobookSessionLauncher {
           ? const _SourceNone()
           : _incomplete(audiobookAllMissing, bookKey, relocatable: false);
     }
-    final AudiobookPlaybackFiles files = await _resolveAudioFiles(
+    final AudiobookPlaybackFiles files = await resolveAudiobookPlaybackFiles(
       audioPaths: srtBook.audioPaths,
-      audioRoot: srtBook.audioRoot,
     );
     if (!files.hasLocalAudio) {
       // 本机没有音频：看是不是绑在服务器上的流式书（本机有音频的书永远走上面的老路，
@@ -314,19 +312,6 @@ class AudiobookSessionLauncher {
           repo.updateFollowAudio(bookKey: bookKey, value: value),
     );
   }
-
-  /// 播放装载的文件解析在 fushi_audio 的 [resolveAudiobookPlaybackFiles]。
-  ///
-  /// 注意它**不是**删除判据：`audioPaths` 为空时这里会枚举 `audioRoot` 整个目录，
-  /// 多认一个文件顶多多一条轨；删除走 `audiobook_local_files.dart`，只认显式登记
-  /// 的路径。
-  Future<AudiobookPlaybackFiles> _resolveAudioFiles({
-    required List<String>? audioPaths,
-    required String? audioRoot,
-  }) => resolveAudiobookPlaybackFiles(
-    audioPaths: audioPaths,
-    audioRoot: audioRoot,
-  );
 
   /// 本机音频登记了、但缺了文件：不起会话（BUG-5842：缺的文件不能从列表里抽掉——
   /// `AudioCue.audioFileIndex` 是位置下标，抽掉一个后面每个文件都挪到前一个下标上，

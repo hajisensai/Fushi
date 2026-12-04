@@ -686,9 +686,8 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
       if (srtBook != null) {
         final cues = await srtBookRepo.cuesFor(srtBook.uid);
         if (cues.isNotEmpty) {
-          final audioFiles = await _resolveAudioFiles(
+          final audioFiles = await resolveAudiobookPlaybackFiles(
             audioPaths: srtBook.audioPaths,
-            audioRoot: srtBook.audioRoot,
           );
           if (audioFiles.hasLocalAudio) {
             cueMap[bookKey] = cues;
@@ -705,9 +704,8 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
       final cues = await abRepo.cuesForBook(ab.bookKey);
       if (cues.isEmpty) continue;
 
-      final audioFiles = await _resolveAudioFiles(
+      final audioFiles = await resolveAudiobookPlaybackFiles(
         audioPaths: ab.audioPaths,
-        audioRoot: ab.audioRoot,
       );
       if (!audioFiles.hasLocalAudio) continue;
 
@@ -807,16 +805,6 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     bookKey: item.bookKey,
     source: item.source,
     rawSnapshot: item.bookTitle,
-  );
-
-  /// 收藏行的音频文件：与播放会话同一个解析（[resolveAudiobookPlaybackFiles]），
-  /// 槽位下标即 `AudioCue.audioFileIndex`，缺的文件占着自己的下标（BUG-5842）。
-  Future<AudiobookPlaybackFiles> _resolveAudioFiles({
-    required List<String>? audioPaths,
-    required String? audioRoot,
-  }) => resolveAudiobookPlaybackFiles(
-    audioPaths: audioPaths,
-    audioRoot: audioRoot,
   );
 
   Future<void> _playItemAudio(_CollectionItem item) async {

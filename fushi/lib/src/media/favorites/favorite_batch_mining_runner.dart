@@ -511,10 +511,7 @@ class FavoriteBatchMiningRunner {
       ).cuesFor(srtBook.uid);
       if (cues.isNotEmpty) {
         final AudiobookPlaybackFiles files =
-            await resolveAudiobookPlaybackFiles(
-              audioPaths: srtBook.audioPaths,
-              audioRoot: srtBook.audioRoot,
-            );
+            await resolveAudiobookPlaybackFiles(audioPaths: srtBook.audioPaths);
         if (files.hasLocalAudio) {
           return _AudiobookSource(cues: cues, audioFiles: files);
         }
@@ -527,7 +524,6 @@ class FavoriteBatchMiningRunner {
     if (cues.isEmpty) return null;
     final AudiobookPlaybackFiles files = await resolveAudiobookPlaybackFiles(
       audioPaths: ab.audioPaths,
-      audioRoot: ab.audioRoot,
     );
     if (!files.hasLocalAudio) return null;
     return _AudiobookSource(cues: cues, audioFiles: files);

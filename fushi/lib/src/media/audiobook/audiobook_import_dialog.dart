@@ -1274,10 +1274,12 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
       rootNavigator: true,
     );
 
-    // 显式登记、且落在 app 持久目录之外的音频才是用户原件；纯 audioRoot 的旧行
-    // 与「导入时复制进来」的副本都没有可安全删除的清单，不摆勾选框。
+    // 显式登记、且落在 app 持久目录之外的音频才是用户原件；带 audioRoot 的旧目录
+    // 模式行（列表来自目录扫描）与「导入时复制进来」的副本都没有可安全删除的清单，
+    // 不摆勾选框。
     final bool hasLocalFiles = await resolveAudiobookHasLocalFiles(
       ab.audioPaths,
+      audioRoot: ab.audioRoot,
     );
     if (!mounted) return;
     final DeleteDecision? decision = await showDeleteScopeConfirm(

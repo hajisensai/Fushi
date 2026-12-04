@@ -647,11 +647,10 @@ Future<FfmpegRunResult> _query(FfmpegBackend backend, List<String> args) =>
     backend.runQuery(args, const Duration(seconds: 30));
 
 /// 登记的音频文件必须全部还在（少一个文件，`audioFileIndex` 就全错位，导出的
-/// 章节会挂在别的文件上，BUG-5842）；旧的目录模式按播放同一口径枚举。
+/// 章节会挂在别的文件上，BUG-5842）；与播放同一口径，只认存下来的文件列表。
 Future<List<String>> _audioFiles(Audiobook audiobook) async {
   final AudiobookPlaybackFiles files = await resolveAudiobookPlaybackFiles(
     audioPaths: audiobook.audioPaths,
-    audioRoot: audiobook.audioRoot,
   );
   if (files.isEmpty) {
     throw const AudiobookExportFailure('export_failed', 'no audio files');

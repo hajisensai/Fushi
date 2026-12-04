@@ -40,9 +40,9 @@ void main() {
     const Map<String, String> allowed = <String, String>{
       'packages/fushi_audio/lib/src/audiobook/audio_file_sort.dart':
           'definition + orderAudiobookFiles',
-      'packages/fushi_audio/lib/src/audiobook/audiobook_playback_files.dart':
-          'enumerateLegacyAudioRoot: the one folder-mode enumeration '
-          '(playback, sync, batch mining all call it)',
+      'packages/fushi_audio/lib/src/audiobook/legacy_audio_root_repair.dart':
+          'one-time repair writing the name order of legacy folder-mode rows '
+          'into audioPathsJson (no read path enumerates a folder any more)',
       'packages/fushi_engine/lib/epub/opened_epub_book.dart':
           'broken-EPUB fallback orders HTML chapter files (not audio)',
       'packages/fushi_engine/lib/media/audiobook/book_audiobook_pairing.dart':

@@ -175,7 +175,6 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
         !wantAudio &&
         !(await resolveAudiobookPlaybackFiles(
           audioPaths: book.audioPaths,
-          audioRoot: book.audioRoot,
         )).hasLocalAudio;
     if (binding != null && streamsFromServer) {
       cues = splitCuesAcrossTracks(cues, <AudioTrackSpan>[
@@ -193,7 +192,6 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
             ? audioPaths
             : (await resolveAudiobookPlaybackFiles(
                 audioPaths: book.audioPaths,
-                audioRoot: book.audioRoot,
               )).paths,
       );
     }
@@ -271,7 +269,6 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
         ? 0
         : (await resolveAudiobookPlaybackFiles(
             audioPaths: book.audioPaths,
-            audioRoot: book.audioRoot,
           )).length;
     // 音频照旧走 `replaceAudio` 唯一写入路径（内部重新 findByUid，故排在字幕
     // 落库之后不会把刚写的 srtPath 覆盖回旧值）。
@@ -301,7 +298,6 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
               subtitlePath: book.srtPath,
               audioPaths: (await resolveAudiobookPlaybackFiles(
                 audioPaths: updated.audioPaths,
-                audioRoot: updated.audioRoot,
               )).paths,
             );
         await repo.saveCues(uid: uid, cues: split);

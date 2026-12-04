@@ -10,6 +10,7 @@ import 'audiobook_path_relocator.dart';
 import 'audiobook_position_rebase.dart';
 import 'audiobook_repository.dart';
 import 'audiobook_local_files.dart';
+import 'legacy_audio_root_repair.dart' show materializeLegacyAudioRoots;
 import 'srt_book_model.dart';
 import 'audiobook_storage.dart';
 import 'remote_audio_binding.dart';
@@ -131,6 +132,11 @@ class SrtBookRepository {
     bool Function(String path)? exists,
     List<String> Function(String root)? listEntries,
   }) async {
+    // 旧目录模式行先落表（幂等，没有这类行时只是一次全表读）：落成表的行与其它行
+    // 一样参加下面的断链判定，书架才看得到「这一格的文件丢了」。启动时也跑一次
+    // （见 [materializeLegacyAudioRoots] 的调用方），这里兜住启动时目录还不在
+    // （外接盘后插上）或数据根刚被下面修好的行。
+    final int legacyFilled = (await materializeLegacyAudioRoots(_db)).filled;
     final List<SrtBookRow> rows = await _db.getAllSrtBooks();
     final List<AudiobookRow> audiobookRows = await _db.getAllAudiobooks();
     final List<_PathRecord> records = <_PathRecord>[
@@ -153,7 +159,11 @@ class SrtBookRepository {
           audioPathsJson: r.audioPathsJson,
         ),
     ];
-    if (records.isEmpty) return const AudiobookPathHealth.healthy();
+    final AudiobookPathHealth nothingBroken = AudiobookPathHealth(
+      rowsChanged: legacyFilled,
+      missingAudioUids: const <String>{},
+    );
+    if (records.isEmpty) return nothingBroken;
 
     final Set<String> missing = await Isolate.run(
       () => _probeMissing(
@@ -162,7 +172,7 @@ class SrtBookRepository {
       ),
       debugName: 'audiobook-path-probe',
     );
-    if (missing.isEmpty) return const AudiobookPathHealth.healthy();
+    if (missing.isEmpty) return nothingBroken;
 
     final List<_PathRecord> broken = <_PathRecord>[
       for (final _PathRecord r in records)
@@ -231,7 +241,7 @@ class SrtBookRepository {
           r.key,
     };
     return AudiobookPathHealth(
-      rowsChanged: repairs.length,
+      rowsChanged: repairs.length + legacyFilled,
       missingAudioUids: missingAudioUids,
     );
   }
@@ -509,17 +519,46 @@ class SrtBookRepository {
     return true;
   }
 
-  /// 把一条字幕书的文件列表模式音频清空（`audio_paths_json` 置 NULL），其余列不动。
+  /// 把一条字幕书的音频登记整个摘掉（`audio_paths_json` 与 `audio_root` 都置 NULL），
+  /// 其余列不动。行不存在返回 false。
   ///
   /// 这是 [patchByUid] 文档里说的「真要把某列清空」的专门入口：音频断链的书转成纯
-  /// 字幕书（反馈 IHgBrvHizT）。目录模式的 `audio_root` 不在这里碰——断链判定只看
-  /// 文件列表。行不存在返回 false。
-  Future<bool> clearAudioPaths(String uid) async {
+  /// 字幕书（反馈 IHgBrvHizT）。`audio_root` 必须一起清：旧目录模式行的文件列表是
+  /// 启动修复按目录扫出来的（[materializeLegacyAudioRoots]），只清列表的话下次启动
+  /// 又按目录填回来，「转成纯字幕书」就被悄悄撤销了。撤销走 [restoreAudio]。
+  Future<bool> clearAudio(String uid) async {
     final int affected = await _db.patchSrtBook(
       uid,
-      const SrtBooksCompanion(audioPathsJson: Value<String?>(null)),
+      const SrtBooksCompanion(
+        audioPathsJson: Value<String?>(null),
+        audioRoot: Value<String?>(null),
+      ),
     );
     return affected > 0;
+  }
+
+  /// [clearAudio] 的撤销：把摘掉前的 [audioPaths] 与 [audioRoot] **原样**写回（目录
+  /// 模式行的 `audio_root` 标记跟着回来，删除本地文件仍然一个不删）。与 [patchByUid]
+  /// 不同，这里不把 `audio_root` 清成文件列表模式——这不是换音频。行不存在返回 false。
+  Future<bool> restoreAudio(
+    String uid, {
+    required List<String> audioPaths,
+    required String? audioRoot,
+  }) async {
+    final int affected = await _db.patchSrtBook(
+      uid,
+      SrtBooksCompanion(
+        audioPathsJson: Value<String?>(jsonEncode(audioPaths)),
+        audioRoot: Value<String?>(audioRoot),
+      ),
+    );
+    if (affected == 0) return false;
+    // 与 [patchByUid] 同一纪律：被写回音频的行是活的，不该留删除墓碑。
+    await _db.clearSyncDeletionTombstone(
+      SyncTombstoneKind.srtbook.dbValue,
+      uid,
+    );
+    return true;
   }
 
   /// 书架「重新定位文件」的唯一写入口：把一条字幕书登记的音频文件**原样换到新位置**
@@ -717,6 +756,7 @@ class SrtBookRepository {
       deleted: deleted,
       localFiles: await deleteAudiobookLocalFiles(
         _decodeAudioPaths(before.audioPathsJson),
+        audioRoot: before.audioRoot,
       ),
     );
   }
@@ -816,7 +856,7 @@ class AudiobookPathHealth {
     : rowsChanged = 0,
       missingAudioUids = const <String>{};
 
-  /// 真改写了的行数（`srt_books` 与 `audiobooks` 合计）。
+  /// 真改写了的行数（`srt_books` 与 `audiobooks` 合计，含旧目录模式行落表）。
   final int rowsChanged;
 
   /// 自愈之后 files 模式音频（`audioPaths`）仍有断链的字幕书 uid——书架卡的

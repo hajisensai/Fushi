@@ -1341,7 +1341,12 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
           db,
         ).findByUid(key.substring(4));
         if (book == null) continue;
-        if (await resolveAudiobookHasLocalFiles(book.audioPaths)) return true;
+        if (await resolveAudiobookHasLocalFiles(
+          book.audioPaths,
+          audioRoot: book.audioRoot,
+        )) {
+          return true;
+        }
         if (book.bookKey.isNotEmpty &&
             await ReaderFushiSource.instance.hasLocalFiles(
               db: db,
@@ -1670,7 +1675,10 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
 
   Future<void> _confirmDeleteSrtBook(SrtBook book) async {
     final bool hasLocalFiles =
-        await resolveAudiobookHasLocalFiles(book.audioPaths) ||
+        await resolveAudiobookHasLocalFiles(
+          book.audioPaths,
+          audioRoot: book.audioRoot,
+        ) ||
         (book.bookKey.isNotEmpty &&
             await ReaderFushiSource.instance.hasLocalFiles(
               db: appModel.database,

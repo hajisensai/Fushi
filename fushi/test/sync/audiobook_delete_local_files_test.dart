@@ -61,11 +61,8 @@ void main() {
       ..writeAsStringSync('1');
     final File others = File(p.join(music.path, 'B-01.mp3'))
       ..writeAsStringSync('2');
-    await insertAudiobook(
-      bookKey: 'book/a',
-      audioPaths: <String>[mine.path],
-      audioRoot: music.path,
-    );
+    // 用户为这本书挑的文件（文件列表模式，没有目录标记）。
+    await insertAudiobook(bookKey: 'book/a', audioPaths: <String>[mine.path]);
 
     final LocalFileDeleteReport report = await repo.deleteAudiobook(
       'book/a',
@@ -97,6 +94,33 @@ void main() {
     expect(report.isEmpty, isTrue);
     expect(a.existsSync(), isTrue);
     expect(b.existsSync(), isTrue);
+  });
+
+  test('两本旧目录模式的书共用一个文件夹：启动修复落表后，删其中一本连同本地文件，'
+      '一个文件都不删（落表的清单来自目录扫描，含另一本的音频）', () async {
+    final Directory shared = Directory(p.join(tmp.path, 'shared'))
+      ..createSync(recursive: true);
+    final File a = File(p.join(shared.path, 'A-01.mp3'))
+      ..writeAsStringSync('1');
+    final File b = File(p.join(shared.path, 'B-01.mp3'))
+      ..writeAsStringSync('2');
+    await insertAudiobook(bookKey: 'book/a', audioRoot: shared.path);
+    await insertAudiobook(bookKey: 'book/b', audioRoot: shared.path);
+    expect((await materializeLegacyAudioRoots(db)).filled, 2);
+    final AudiobookRow filled = (await db.getAudiobookByBookKey('book/a'))!;
+    expect(jsonDecode(filled.audioPathsJson!), <String>[
+      a.path,
+      b.path,
+    ], reason: '前提：A 的清单里列着 B 的文件');
+
+    final LocalFileDeleteReport report = await repo.deleteAudiobook(
+      'book/a',
+      deleteLocalFiles: true,
+    );
+
+    expect(report.isEmpty, isTrue);
+    expect(a.existsSync(), isTrue);
+    expect(b.existsSync(), isTrue, reason: 'B 还在架上，它的音频绝不能被牵连');
   });
 
   test('坏 audioPaths JSON 不得回落成目录清扫', () async {

@@ -644,7 +644,6 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
             ? landedAudio
             : (await resolveAudiobookPlaybackFiles(
                 audioPaths: existing?.audioPaths,
-                audioRoot: existing?.audioRoot,
               )).paths;
         cues = await splitSingleTimelineCuesAcrossAudioFiles(
           cues: cues,
@@ -759,7 +758,6 @@ Future<List<String>> replaceAudiobookAudio({
   final Audiobook? existing = await audiobookRepo.findByBookKey(bookKey);
   final int previousCount = (await resolveAudiobookPlaybackFiles(
     audioPaths: existing?.audioPaths,
-    audioRoot: existing?.audioRoot,
   )).length;
   final String alignment = existing?.alignmentPath ?? '';
   if (existing != null &&

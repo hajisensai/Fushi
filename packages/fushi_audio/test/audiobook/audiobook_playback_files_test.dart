@@ -31,10 +31,7 @@ void main() {
         final String c = write('03.mp3');
 
         final AudiobookPlaybackFiles files =
-            await resolveAudiobookPlaybackFiles(
-              audioPaths: <String>[a, b, c],
-              audioRoot: null,
-            );
+            await resolveAudiobookPlaybackFiles(audioPaths: <String>[a, b, c]);
 
         expect(files.length, 3);
         expect(files.paths, <String>[a, b, c]);
@@ -55,7 +52,6 @@ void main() {
 
       final AudiobookPlaybackFiles files = await resolveAudiobookPlaybackFiles(
         audioPaths: <String>[b, a],
-        audioRoot: tmp.path,
       );
 
       expect(files.isComplete, isTrue);
@@ -71,7 +67,6 @@ void main() {
         final AudiobookPlaybackFiles files =
             await resolveAudiobookPlaybackFiles(
               audioPaths: <String>[p.join(tmp.path, 'gone.mp3')],
-              audioRoot: null,
             );
 
         expect(files.hasLocalAudio, isFalse);
@@ -81,49 +76,19 @@ void main() {
     );
   });
 
-  group('legacy folder-mode rows (only audioRoot)', () {
-    test('enumerates direct audio children in natural name order', () async {
-      write('10.mp3');
-      write('2.MP3');
-      write('1.m4b');
-      write('cover.jpg');
-      Directory(p.join(tmp.path, 'sub')).createSync();
-      File(p.join(tmp.path, 'sub', '0.mp3')).writeAsStringSync('x');
-
-      final AudiobookPlaybackFiles files = await resolveAudiobookPlaybackFiles(
+  test('no registered list (a legacy folder-mode row the repair could not '
+      'fill) is no local audio: the read path never scans a folder', () async {
+    write('01.mp3');
+    final AudiobookPlaybackFiles files = await resolveAudiobookPlaybackFiles(
+      audioPaths: null,
+    );
+    expect(files.isEmpty, isTrue);
+    expect(files.hasLocalAudio, isFalse);
+    expect(
+      (await resolveAudiobookPlaybackFiles(
         audioPaths: const <String>[],
-        audioRoot: tmp.path,
-      );
-
-      expect(files.paths.map(p.basename).toList(), <String>[
-        '1.m4b',
-        '2.MP3',
-        '10.mp3',
-      ]);
-      expect(files.isComplete, isTrue);
-      expect(await enumerateLegacyAudioRoot(tmp.path), files.paths);
-    });
-
-    test('a missing folder resolves to nothing', () async {
-      final String gone = p.join(tmp.path, 'gone');
-
-      expect(await enumerateLegacyAudioRoot(gone), isNull);
-      expect(await enumerateLegacyAudioRoot('  '), isNull);
-      final AudiobookPlaybackFiles files = await resolveAudiobookPlaybackFiles(
-        audioPaths: null,
-        audioRoot: gone,
-      );
-      expect(files.isEmpty, isTrue);
-      expect(files.hasLocalAudio, isFalse);
-    });
-
-    test(
-      'an existing folder without audio enumerates to an empty list',
-      () async {
-        write('notes.txt');
-
-        expect(await enumerateLegacyAudioRoot(tmp.path), isEmpty);
-      },
+      )).isEmpty,
+      isTrue,
     );
   });
 }
