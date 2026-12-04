@@ -10,10 +10,12 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi_core/fushi_core.dart' show managedLedgerAreaIds;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/storage_derivation_scan.dart';
 
@@ -131,12 +133,8 @@ void main() {
   // 副本都排在写库之后。失效改由往持久目录里写 / 删的原语自己做：AudiobookStorage 里凡是
   // 接一个目录去写的公开原语，签名都要带 ManagedContentSink（落盘结束时按落点上报）。
   test('AudiobookStorage 往目录里写的公开原语都带 ManagedContentSink', () {
-    final Map<String, String> params = _staticParams(
-      codeOf(
-        File(
-          '../packages/fushi_audio/lib/src/audiobook/audiobook_storage.dart',
-        ),
-      ),
+    final Map<String, FormalParameterList> params = _staticParams(
+      '../packages/fushi_audio/lib/src/audiobook/audiobook_storage.dart',
     );
     expect(
       params.keys,
@@ -148,10 +146,10 @@ void main() {
       reason: '扫描器自检：已知的写入原语要能认出来',
     );
     final List<String> missing = <String>[
-      for (final MapEntry<String, String> e in params.entries)
+      for (final MapEntry<String, FormalParameterList> e in params.entries)
         if (!e.key.startsWith('_') &&
-            RegExp(r'\bDirectory\b').hasMatch(e.value) &&
-            !e.value.contains('ManagedContentSink'))
+            _typeNamesIn(e.value).contains('Directory') &&
+            !_typeNamesIn(e.value).contains('ManagedContentSink'))
           e.key,
     ];
     expect(
@@ -287,22 +285,19 @@ String _key(String posix) {
   return 'fushi/${posix.substring(lib)}';
 }
 
-/// [code]（注释已遮掉）里的 `static` 方法名 → 它的形参表原文。
-Map<String, String> _staticParams(String code) {
-  final Map<String, String> out = <String, String>{};
-  final RegExp head = RegExp(r'static\s+(?:Future<.*?>|[\w<>?]+)\s+(\w+)\s*\(');
-  for (final RegExpMatch m in head.allMatches(code)) {
-    int depth = 1;
-    int i = m.end;
-    while (i < code.length && depth > 0) {
-      if (code[i] == '(') depth++;
-      if (code[i] == ')') depth--;
-      i++;
-    }
-    out[m.group(1)!] = code.substring(m.end, i - 1);
-  }
-  return out;
-}
+/// [path] 里的 `static` 方法名 → 它的形参表（按语法树取：注释里的同名声明不是 AST 节点）。
+Map<String, FormalParameterList> _staticParams(String path) =>
+    <String, FormalParameterList>{
+      for (final MethodDeclaration m in nodesOf<MethodDeclaration>(
+        DartSource.file(path).unit,
+      ))
+        if (m.isStatic && m.parameters != null) m.name.lexeme: m.parameters!,
+    };
+
+/// [params] 里写到的类型名（`Directory`、`ManagedContentSink?`、泛型实参里的也算）。
+Set<String> _typeNamesIn(FormalParameterList params) => <String>{
+  for (final NamedType t in nodesOf<NamedType>(params)) t.name.lexeme,
+};
 
 /// 认受管区域落点的记号：账本区域目录名的字面量（从宿主登记表派生，新账本区域自动覆盖），
 /// 加上按区域派生路径的入口名与账本列名。
@@ -345,14 +340,15 @@ final RegExp _scratchFactory = RegExp(
 /// [code]（注释已掩）里需要说明的递归删接收者（按出现顺序，去掉空白）。
 ///
 /// 范围按落点：[code] 里任何位置出现受管区域记号，文件里的每一处递归删都算；否则一处都
-/// 不算。可证明是会话临时目录的不算：接收者是个名字，且它在文件里的每一处绑定（`x = …;`）
-/// 都来自一次性目录工厂。
+/// 不算。可证明是会话临时目录的不算：接收者是个名字，且它在文件里的每一处绑定（`x = …`
+/// 的变量初值、赋值与形参默认值，按语法树取）都来自一次性目录工厂。
 List<String> managedRecursiveDeletes(String code, ManagedTokens tokens) {
   if (!tokens.pattern.hasMatch(code)) return const <String>[];
+  final CompilationUnit unit = DartSource(code).unit;
   return <String>[
     for (final RegExpMatch m in _recursiveDelete.allMatches(code))
       if (_receiverBefore(code, m.start) case final String receiver
-          when !_scratchOnly(code, receiver))
+          when !_scratchOnly(unit, receiver))
         receiver,
   ];
 }
@@ -385,13 +381,26 @@ final RegExp _receiverChar = RegExp(r'[\w.!?$]');
 
 bool _isSpace(int c) => c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09;
 
-bool _scratchOnly(String code, String receiver) {
+bool _scratchOnly(CompilationUnit unit, String receiver) {
   if (!RegExp(r'^[A-Za-z_]\w*$').hasMatch(receiver)) return false;
-  final List<String> bindings = <String>[
-    for (final RegExpMatch b in RegExp(
-      '\\b${RegExp.escape(receiver)}\\s*=(?![=>])([^;]*);',
-    ).allMatches(code))
-      b.group(1)!,
+  final List<Expression> bindings = <Expression>[
+    for (final VariableDeclaration v in nodesOf<VariableDeclaration>(unit))
+      if (v.name.lexeme == receiver && v.initializer != null) v.initializer!,
+    for (final AssignmentExpression a in nodesOf<AssignmentExpression>(unit))
+      if (a.operator.lexeme == '=' && _assignedName(a.leftHandSide) == receiver)
+        a.rightHandSide,
+    for (final FormalParameter p in nodesOf<FormalParameter>(unit))
+      if (p.name?.lexeme == receiver && p.defaultClause != null)
+        p.defaultClause!.value,
   ];
-  return bindings.isNotEmpty && bindings.every(_scratchFactory.hasMatch);
+  return bindings.isNotEmpty &&
+      bindings.every((Expression e) => _scratchFactory.hasMatch(e.toSource()));
 }
+
+/// 赋值左侧的名字（`x`、`a.x`、`a?.x` 都取 `x`）；别的形态返回 null。
+String? _assignedName(Expression lhs) => switch (lhs) {
+  SimpleIdentifier(:final String name) => name,
+  PrefixedIdentifier(:final SimpleIdentifier identifier) => identifier.name,
+  PropertyAccess(:final SimpleIdentifier propertyName) => propertyName.name,
+  _ => null,
+};

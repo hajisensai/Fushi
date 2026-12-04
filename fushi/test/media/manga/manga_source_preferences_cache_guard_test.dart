@@ -55,7 +55,7 @@ final RegExp _readOnlyCall = RegExp(
 
 /// 原始 SQL 写这张表。
 final RegExp _rawSqlWrite = RegExp(
-  r'(INSERT|REPLACE)\b[^;]*?\bINTO\s+manga_source_preferences\b|'
+  r'(?:INSERT|REPLACE)\b[^;]*?\bINTO\s+manga_source_preferences\b|'
   r'DELETE\s+FROM\s+manga_source_preferences\b|'
   r'UPDATE\s+manga_source_preferences\b',
   caseSensitive: false,

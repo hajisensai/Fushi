@@ -34,6 +34,8 @@ library;
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../helpers/source_mask.dart';
@@ -167,14 +169,22 @@ List<_Use> _uses(String source, List<String> names) {
 /// The shell or batch file a detached start's [call] (its argument list)
 /// runs, or null when it starts a program itself: the first argument as a
 /// string literal naming cmd / powershell / pwsh / bash / sh or a .bat /
-/// .cmd, or `runInShell: true`.
+/// .cmd, or `runInShell: true`. Read off the syntax tree of the argument
+/// list (comments are no nodes; a string literal is its value, raw or not).
 String? _detachedShell(String call) {
-  if (RegExp(r'runInShell\s*:\s*true').hasMatch(call)) return 'a shell';
-  final RegExpMatch? first = RegExp(
-    r'''^\(\s*r?(['"])([^'"]*)\1\s*,''',
-  ).firstMatch(call);
-  if (first == null) return null;
-  final String exe = first.group(2)!;
+  final NodeList<Argument>? args = _argumentList(call);
+  if (args == null) return null;
+  for (final Argument a in args) {
+    if (a is NamedArgument &&
+        a.name.lexeme == 'runInShell' &&
+        a.argumentExpression is BooleanLiteral &&
+        (a.argumentExpression as BooleanLiteral).value) {
+      return 'a shell';
+    }
+  }
+  final Argument? first = args.isEmpty ? null : args.first;
+  if (first is! SimpleStringLiteral) return null;
+  final String exe = first.value;
   final String base = exe
       .replaceAll(r'\', '/')
       .split('/')
@@ -192,6 +202,29 @@ String? _detachedShell(String call) {
     return exe;
   }
   return null;
+}
+
+/// The arguments of the argument list [call] (`(…)` as written in the source),
+/// parsed as a call; null when [call] is not one.
+NodeList<Argument>? _argumentList(String call) {
+  if (!call.startsWith('(')) return null;
+  final CompilationUnit unit = parseString(
+    content: 'final Object? _ = f$call;',
+    throwIfDiagnostics: false,
+  ).unit;
+  return switch (unit.declarations.single) {
+    TopLevelVariableDeclaration(
+      variables: VariableDeclarationList(
+        variables: NodeList<VariableDeclaration>(
+          single: VariableDeclaration(
+            initializer: MethodInvocation(:final ArgumentList argumentList),
+          ),
+        ),
+      ),
+    ) =>
+      argumentList.arguments,
+    _ => null,
+  };
 }
 
 /// Why each use in [source] (the file [rel]) breaks the rule, as

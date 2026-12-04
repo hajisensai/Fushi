@@ -3,6 +3,7 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preference_keys.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -11,6 +12,8 @@ import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 架构重构 F5 第一步在 app 登记表上的落点：写偏好抬不抬跨进程水位 `prefs_version` 按
 /// 键类别（`PrefKeyRegistry.signalsOtherProcesses`）。别的进程（`:popup`、悬浮词典、
@@ -83,9 +86,10 @@ void main() {
 }
 
 /// 扫描 app 与引擎源码里 `<…scope…>.key(<基名>)`、`SyncChannelScope.xxx(…).key(<基名>)`
-/// 的每一处调用，把基名解析成字符串（字面量直接取；标识符按源码里的
-/// `<名字> = '<值>';` 常量声明解析）。解析不出来的调用点必须在 [_kNotPrefBaseCallSites]
-/// 里写明理由，否则直接失败——不让「换了个写法」悄悄漏出扫描。
+/// 的每一处调用，把基名解析成字符串（字面量直接取；标识符按源码里同名变量 / 常量声明的
+/// 字符串字面量初值解析）。调用点与常量声明都按语法树取：注释、字符串里的同形文本不是
+/// AST 节点，不算。解析不出来的调用点必须在 [_kNotPrefBaseCallSites] 里写明理由，否则
+/// 直接失败——不让「换了个写法」悄悄漏出扫描。
 Set<String> _perChannelBasesUsedInSource() {
   final Map<String, String> sources = <String, String>{
     for (final String dir in <String>['lib', '../packages/fushi_engine/lib'])
@@ -96,43 +100,90 @@ Set<String> _perChannelBasesUsedInSource() {
               .where((File f) => f.path.endsWith('.dart')))
         f.path: f.readAsStringSync(),
   };
-  final RegExp constDecl = RegExp(r"\b(\w+)\s*=\s*'([^'$]+)'\s*;");
-  final Map<String, String> consts = <String, String>{
-    for (final String src in sources.values)
-      for (final RegExpMatch m in constDecl.allMatches(src)) m[1]!: m[2]!,
+  // （文件名, 实参原文, 唯一的位置实参——不是恰好一个位置实参时为 null，照报未解析）。
+  final List<(String, String, Expression?)>
+  sites = <(String, String, Expression?)>[
+    for (final MapEntry<String, String> e in sources.entries)
+      if (e.value.contains('ChannelScope'))
+        for (final MethodInvocation call in nodesOf<MethodInvocation>(
+          DartSource(e.value).unit,
+        ))
+          if (call.methodName.name == 'key' && _isChannelScope(call.realTarget))
+            (
+              File(e.key).uri.pathSegments.last,
+              call.argumentList.arguments
+                  .map((Argument a) => a.toSource())
+                  .join(', '),
+              switch (call.argumentList.arguments) {
+                NodeList<Argument>(length: 1, single: final Expression a) => a,
+                _ => null,
+              },
+            ),
+  ];
+  // 标识符实参（`_keyRootFolderId`、`SyncRepository.syncRemoteAccountPrefBase`）按名字
+  // 找声明：只解析原文里出现了这些名字的文件。
+  final Set<String> names = <String>{
+    for (final (String _, String _, Expression? arg) in sites)
+      if (_identifierName(arg) case final String name) name,
   };
-  // 接收者是名字里带 scope 的标识符（`scope.key(`、`channelScope.key(`），或
-  // `SyncChannelScope.forBackendType(…)` 换行后接 `.key(`。
-  final RegExp call = RegExp(
-    r'(?:\b\w*[sS]cope|SyncChannelScope\.\w+\([^;]*?\))\s*\.key\(\s*([^)]*?)\s*\)',
-  );
-  final Set<String> bases = <String>{};
-  final List<String> unresolved = <String>[];
-  sources.forEach((String path, String src) {
-    if (!src.contains('ChannelScope')) return;
-    final String file = File(path).uri.pathSegments.last;
-    // 注释里提到的 `scope.key(...)` 不是调用点。
-    final String code = src.replaceAll(
-      RegExp(r'^\s*//.*$', multiLine: true),
-      '',
-    );
-    for (final RegExpMatch m in call.allMatches(code)) {
-      final String arg = m[1]!;
-      final String site = '$file:$arg';
-      if (_kNotPrefBaseCallSites.contains(site)) continue;
-      final String? base = arg.startsWith("'") && arg.endsWith("'")
-          ? arg.substring(1, arg.length - 1)
-          : consts[arg.split('.').last];
-      if (base == null) {
-        unresolved.add(site);
-      } else {
-        bases.add(base);
+  final Map<String, Set<String>> consts = <String, Set<String>>{};
+  for (final String src in sources.values) {
+    if (!names.any(src.contains)) continue;
+    for (final VariableDeclaration v in nodesOf<VariableDeclaration>(
+      DartSource(src).unit,
+    )) {
+      final Expression? init = v.initializer;
+      if (names.contains(v.name.lexeme) && init is SimpleStringLiteral) {
+        (consts[v.name.lexeme] ??= <String>{}).add(init.value);
       }
     }
-  });
+  }
+  final Set<String> bases = <String>{};
+  final List<String> unresolved = <String>[];
+  for (final (String file, String argSource, Expression? arg) in sites) {
+    final String site = '$file:$argSource';
+    if (_kNotPrefBaseCallSites.contains(site)) continue;
+    final String? base = switch (arg) {
+      SimpleStringLiteral(:final String value) => value,
+      _ => switch (consts[_identifierName(arg)]) {
+        final Set<String> values when values.length == 1 => values.single,
+        _ => null,
+      },
+    };
+    if (base == null) {
+      unresolved.add(site);
+    } else {
+      bases.add(base);
+    }
+  }
   expect(unresolved, isEmpty, reason: '解析不出基名的 scope.key(...) 调用点');
   return bases;
 }
+
+/// `.key(` 的接收者是名字以 scope / Scope 结尾的标识符（`scope`、`channelScope`、
+/// `widget.scope`），或 `SyncChannelScope.xxx(…)` 的返回值。
+bool _isChannelScope(Expression? target) => switch (target) {
+  SimpleIdentifier(:final String name) => _scopeName(name),
+  PrefixedIdentifier(:final SimpleIdentifier identifier) => _scopeName(
+    identifier.name,
+  ),
+  PropertyAccess(:final SimpleIdentifier propertyName) => _scopeName(
+    propertyName.name,
+  ),
+  MethodInvocation(target: SimpleIdentifier(name: 'SyncChannelScope')) => true,
+  _ => false,
+};
+
+bool _scopeName(String name) =>
+    name.endsWith('scope') || name.endsWith('Scope');
+
+/// 标识符实参的名字（`A.b` 取 `b`）；别的形态返回 null。
+String? _identifierName(Expression? e) => switch (e) {
+  SimpleIdentifier(:final String name) => name,
+  PrefixedIdentifier(:final SimpleIdentifier identifier) => identifier.name,
+  PropertyAccess(:final SimpleIdentifier propertyName) => propertyName.name,
+  _ => null,
+};
 
 /// 不是「偏好键基名」的 `scope.key(...)` 调用点（`<文件名>:<实参>`）及理由。
 const Set<String> _kNotPrefBaseCallSites = <String>{

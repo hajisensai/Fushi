@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
@@ -246,11 +248,15 @@ void main() {
       }
       // 除入口那两处外，任何一处给 statsMediaKey 赋的都只能是转手来的值：拿
       // stateKey / uid 之类别的身份去填就是统计裂成两条。
+      // 按语法树取每处命名实参 `statsMediaKey:` 的值（注释掉的实参不是 AST 节点，不算）。
       final List<String> assigned = <String>[
-        for (final RegExpMatch m in RegExp(
-          r'statsMediaKey:\s*(\w+)',
-        ).allMatches(launcher))
-          if (m.group(1) != 'statsMediaKey') m.group(1)!,
+        for (final Expression value in namedArgumentNodes(
+          DartSource.file(
+            'lib/src/media/audiobook/audiobook_session_launcher.dart',
+          ).unit,
+          'statsMediaKey',
+        ))
+          if (value.toSource() != 'statsMediaKey') value.toSource(),
       ];
       expect(assigned, <String>[
         'bookKey',

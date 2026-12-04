@@ -277,15 +277,21 @@ List<int> _wmiUnhidden(String text) {
         }
       }
     }
-    final RegExpMatch? si = table == null
-        ? null
-        : RegExp(r'ProcessStartupInformation\s*=\s*\$(\w+)').firstMatch(table);
+    // Hidden: the table's ProcessStartupInformation is a variable assigned a
+    // window-hiding New-CimInstance between the previous Create and this one.
+    final String? arguments = table;
     final bool hidden =
-        si != null &&
-        RegExp(
-          '\\\$${si.group(1)}\\s*=\\s*New-CimInstance[^;]*'
-          r'ShowWindow\s*=\s*\[uint16\]0',
-        ).hasMatch(text.substring(previous, m.start));
+        arguments != null &&
+        _assignedVariables(
+          text.substring(previous, m.start),
+          r'New-CimInstance[^;]*ShowWindow\s*=\s*\[uint16\]0',
+        ).any(
+          (String v) => RegExp(
+            r'ProcessStartupInformation\s*=\s*'
+            '${RegExp.escape(v)}'
+            r'(?!\w)',
+          ).hasMatch(arguments),
+        );
     if (!hidden) out.add(_lineOf(text, m.start));
     previous = m.end;
   }
@@ -345,34 +351,55 @@ List<(int, String)> _taskViolations(String rel, String text) {
       continue;
     }
     if (home) continue;
-    final RegExpMatch? principal = RegExp(
-      r'-Principal\s+\$(\w+)',
-    ).firstMatch(call);
+    // Off the desktop: `-User SYSTEM` on the call itself, or `-Principal $p`
+    // with `$p` assigned an off-desktop New-ScheduledTaskPrincipal before it.
     final bool offDesktop =
         RegExp(
-          r'''-User(Id)?\s+['"]?(SYSTEM|NT AUTHORITY)''',
+          r'''-User(?:Id)?\s+['"]?(?:SYSTEM|NT AUTHORITY)''',
           caseSensitive: false,
         ).hasMatch(call) ||
-        (principal != null &&
-            RegExp(
-              '\\\$${principal.group(1)}\\s*=\\s*New-ScheduledTaskPrincipal'
-              r'''[^\n]*(-LogonType\s+(S4U|ServiceAccount|Password)\b|-UserId\s+['"]?(SYSTEM|NT AUTHORITY))''',
-              caseSensitive: false,
-            ).hasMatch(before));
+        _assignedVariables(
+          before,
+          r'''New-ScheduledTaskPrincipal[^\n]*(?:-LogonType\s+(?:S4U|ServiceAccount|Password)\b|-UserId\s+['"]?(?:SYSTEM|NT AUTHORITY))''',
+          caseSensitive: false,
+        ).any(
+          (String v) => RegExp(
+            r'-Principal\s+'
+            '${RegExp.escape(v)}'
+            r'(?!\w)',
+          ).hasMatch(call),
+        );
     if (!offDesktop) {
       out.add((_lineOf(text, m.start), 'Register-ScheduledTask'));
     }
   }
-  for (final (String pattern, String what) in <(String, String)>[
-    (r'Schedule\.Service', 'COM Schedule.Service'),
-    (r'\bschtasks\b', 'schtasks'),
-  ]) {
-    for (final RegExpMatch m in RegExp(
-      pattern,
-      caseSensitive: false,
-    ).allMatches(text)) {
-      out.add((_lineOf(text, m.start), what));
+  void flag(RegExp what, String name) {
+    for (final RegExpMatch m in what.allMatches(text)) {
+      out.add((_lineOf(text, m.start), name));
     }
   }
+
+  flag(
+    RegExp(r'Schedule\.Service', caseSensitive: false),
+    'COM Schedule.Service',
+  );
+  flag(RegExp(r'\bschtasks\b', caseSensitive: false), 'schtasks');
   return out;
 }
+
+/// The PowerShell variables (`$name`, as written) in [text] assigned
+/// (`$name = …`) a value matching [value], a pattern without capture groups:
+/// the variable is the whole match (the value is a lookahead).
+List<String> _assignedVariables(
+  String text,
+  String value, {
+  bool caseSensitive = true,
+}) => <String>[
+  for (final RegExpMatch m in RegExp(
+    r'\$\w+(?=\s*=\s*(?:'
+    '$value'
+    r'))',
+    caseSensitive: caseSensitive,
+  ).allMatches(text))
+    m[0]!,
+];

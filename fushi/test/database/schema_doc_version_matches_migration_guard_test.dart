@@ -1,8 +1,10 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart' show kMinSupportedSchemaVersion;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// TODO-2587 守卫：`tables.dart` 里 doc 声明的 schema 版本号，必须等于该表/列
@@ -555,9 +557,6 @@ class _MigrationIndex {
   static final RegExp _blockHead = RegExp(
     r'if\s*\(\s*due\(\s*(\d+)\s*\)\s*(?:\)|&&)',
   );
-
-  /// 绕过 `due(N)` 的裸 `if (from < N` 台阶头（`kMinSupportedSchemaVersion` 门槛除外）。
-  static final RegExp _rawFromHead = RegExp(r'if\s*\(\s*from\s*<\s*(\d+)');
   // dart format 把放不下一行的调用折成多行时会补尾逗号
   // （`m.addColumn(\n  t,\n  t.c,\n)`），闭括号前必须容许一个可选逗号，
   // 否则折行后的 addColumn 整条漏扫，列被误报成「找不到落地点」或回落到建表版本。
@@ -608,16 +607,21 @@ class _MigrationIndex {
     });
   }
 
-  /// 阶梯里还写成裸 `if (from < N` 的台阶头（应为空）：这种台阶不看本次目标版 `to`，
-  /// 测试把阶梯停在旧版时它照跑，阶梯测试就测不准（BUG-5790）。
-  static List<String> rawFromHeads(String databaseSrc) {
-    final String code = maskComments(
-      methodBody(databaseSrc, 'onUpgrade: (m, from, to) async'),
-    );
-    return <String>[
-      for (final RegExpMatch m in _rawFromHead.allMatches(code)) m.group(0)!,
-    ];
-  }
+  /// 阶梯里还写成裸 `from < N`（N 为整数字面量）的台阶判据（应为空）：这种台阶不看
+  /// 本次目标版 `to`，测试把阶梯停在旧版时它照跑，阶梯测试就测不准（BUG-5790）。
+  /// 按语法树取 `onUpgrade:` 闭包里的比较表达式：`due(N)` 自身的
+  /// `from < version`（右侧是形参）与 `kMinSupportedSchemaVersion` 门槛不是字面量，不算；
+  /// 注释里的 `from < 87` 不是 AST 节点，不算。
+  static List<String> rawFromHeads(String databaseSrc) => <String>[
+    for (final BinaryExpression e in nodesOf<BinaryExpression>(
+      DartSource(databaseSrc).namedArgument('onUpgrade'),
+    ))
+      if (e.operator.lexeme == '<' &&
+          e.leftOperand is SimpleIdentifier &&
+          (e.leftOperand as SimpleIdentifier).name == 'from' &&
+          e.rightOperand is IntegerLiteral)
+        e.toSource(),
+  ];
 
   static _MigrationIndex parse(String databaseSrc, _TableModel model) {
     // 阶梯窗口用结构原语定边界，别用「从 onUpgrade 往后数 N 个字符」——方法体一
