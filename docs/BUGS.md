@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5107 条。点号进各自文件。
+> 共 5110 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -53,9 +53,12 @@
 | [BUG-5841](bugs/BUG-5841-backup-merge-manga-chapter-states-no-landing-broadcast.md) | 🚧 | 🚧 | backup-merge-manga-chapter-states-no-landing-broadcast |
 | [BUG-5840](bugs/BUG-5840-subtitle-selection-two-typed-codecs.md) | 🚧 | 🚧 | subtitle-selection-two-typed-codecs |
 | [BUG-5837](bugs/BUG-5837-server-audiobook-prune-test-persist-dir.md) | ✅ | ✅ | 服务端有声书对账用例仍按「对账直接删持久目录」断言（managed-ledger 合入后红） |
+| [BUG-5836](bugs/BUG-5836-sched-old-slot-no-take-lock.md) | 🚧 | 🚧 | 过渡期：代数 ≤30 的调度器发旧版 worker_slot.sh，不认接管者锁 take.lock |
+| [BUG-5835](bugs/BUG-5835-regex-ledger-evidence-full-source.md) | 🚧 | 🚧 | 正则账本证据核验只核一条来源，能被同行拼接 / 同名调用绕过 |
 | [BUG-5834](bugs/BUG-5834-srs-empty-legacy-main-tables-block-open.md) | ✅ | ✅ | srs-empty-legacy-main-tables-block-open |
+| [BUG-5833](bugs/BUG-5833-git-entry-env-regex-dart-source.md) | 🚧 | 🚧 | git_entry_env_test 用正则抠 Dart 源码 40 处 |
 | [BUG-5832](bugs/BUG-5832-engine-video-tests-red-on-windows.md) | ✅ | ✅ | fushi_engine 两条视频用例只在 Windows 上红（integration/batch3 基线即红） |
-| [BUG-5831](bugs/BUG-5831-sched-remote-lock-held-idle.md) | 🚧 | 🚧 | 跨机器：批与批之间远端槽锁仍被本机守护进程持着，别的机器只能 busy |
+| [BUG-5831](bugs/BUG-5831-sched-remote-lock-held-idle.md) | ✅ | ✅ | 跨机器：批与批之间远端槽锁仍被本机守护进程持着，别的机器只能 busy |
 | [BUG-5830](bugs/BUG-5830-playlist-entry-position-dead-field.md) | ✅ | ✅ | 播放列表条目的逐集 positionMs 是没有写入方的死字段，video_position_restore 集成测试按它断言必红 |
 | [BUG-5829](bugs/BUG-5829-server-book-prune-test-keeper.md) | ✅ | ✅ | server-book-prune-test-keeper |
 | [BUG-5828](bugs/BUG-5828-v183-pending-segment-gate-test-premise-gone.md) | ✅ | ✅ | v183-pending-segment-gate-test-premise-gone |

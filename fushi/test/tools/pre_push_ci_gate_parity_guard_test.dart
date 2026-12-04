@@ -750,6 +750,7 @@ jobs:
         LocalGate.oldHistoryGuard,
         LocalGate.shallowFetchGuard,
         LocalGate.trackedSecretsGuard,
+        LocalGate.regexLedgerMonotonic,
       });
     });
 

@@ -15,16 +15,28 @@
 #                                      toolchains for compile checks; with
 #                                      arguments also `exes=` (slot.sh `exes`:
 #                                      the host executables this machine has)
-#   lock <slot> <runId> [wait]         take checkout <slot> now or turn the
+#   lock <slot> <runId> [wait] [handover]
+#                                      take checkout <slot> now or turn the
 #                                      request down busy (slot.sh `take`;
-#                                      [wait] is accepted and ignored)
+#                                      [wait] is accepted and ignored;
+#                                      handover: the lock may go to another
+#                                      run while nobody works on it, and the
+#                                      caller sends its steps as `as`)
 #   git-receive-pack '<work|work-N>'   receive the run's snapshot commit
+#                                      (never as `as`: what it writes is the
+#                                      run's own ref and objects, never the
+#                                      work tree -- see cmd_receive)
 #   prepare <slot> <sha>               check it out, pub get, native libraries
+#                                      (worker_prepare.sh <sha>, the checkout
+#                                      its first phase under worker_watch.sh)
 #   run <slot> <concurrency> [args]    one batch; test files on stdin
 #   analyze <slot> [--[no-]fatal-*]    flutter / dart analyze; `<tool> <dir>`
 #                                      then paths on stdin (worker_analyze.sh)
 #   build <slot> flutter|gradle ...    compile check (worker_build.sh); only
 #                                      its log comes back, never what it built
+#   as <runId> prepare|run|analyze|build ...
+#                                      that step, refused unless <runId>
+#                                      still holds the slot's lock
 #   kill <slot>                        stop that slot's batch / analyze / build
 #   finish <slot> <runId>              drop the run's ref and lock
 #   update                             only with the owner's AUTO_UPDATE=1:
@@ -179,9 +191,25 @@ check_run_id() {
 }
 
 # The lock this run took in `lock`; every later step needs it.
+# The checkout is locked -- by $as_run when the step came as `as <runId>
+# <verb>`: a lock taken with `handover` may have gone to another run while
+# nobody worked on it (slot.sh), and a step of the run that had it must not
+# run on the other's checkout. A step of its owner refreshes the heartbeat.
+# $tenure: the run the step is for, handed on to the worker script as
+# DIST_TENURE -- it checks the lock again once it is the checkout's holder
+# (worker_proc.sh wp_claim), since the lock may change hands in between.
+as_run=
+tenure=
 check_owner() {
-  [ "$(cat "$1/.git/fushi-dist/lock/owner" 2>/dev/null)" != "" ] ||
-    die "slot is not locked; call lock first"
+  local owner
+  owner=$(cat "$1/.git/fushi-dist/lock/owner" 2>/dev/null)
+  [ -n "$owner" ] || die "slot is not locked; call lock first"
+  if [ -n "$as_run" ]; then
+    [ "$owner" = "$as_run" ] ||
+      die "slot is not locked by $as_run (it is $owner's now); call lock first"
+    touch -c "$1/.git/fushi-dist/lock"
+  fi
+  tenure=$owner
 }
 
 # flutter test options the requester may pass: --name or --name=value with a
@@ -301,6 +329,8 @@ cmd_hello() {
   echo "paused=$(paused && echo yes || echo no)"
   echo "analyze=yes"
   echo "queue=$([ -f "$W/slot.sh" ] && echo yes || echo no)"
+  # `lock ... handover` and `as <runId> <verb>` (BUG-5831).
+  echo "handover=yes"
   # With the owner's prepare.env, which a build runs under too.
   echo "build=$(
     load_prepare_env
@@ -332,11 +362,12 @@ cmd_hello() {
 }
 
 cmd_lock() {
-  [ $# -eq 2 ] || [ $# -eq 3 ] || die "usage: lock <slot> <runId> [wait]"
+  [ $# -ge 2 ] && [ $# -le 4 ] || die "usage: lock <slot> <runId> [wait] [handover]"
   check_slot "$1"
   check_run_id "$2"
-  local wait=${3:-0}
+  local wait=${3:-0} handover=${4:-}
   case "$wait" in ''|*[!0-9]*) die "bad wait '$wait'" ;; esac
+  case "$handover" in ''|handover) ;; *) die "bad lock mode '$handover'" ;; esac
   paused && busy "paused by the owner"
   updating && busy "updating its worker scripts"
   local disk need
@@ -379,7 +410,7 @@ cmd_lock() {
   # (FUSHI_DIST_UPDATE_LOCK: the lock is given back, busy).
   if [ -f "$W/slot.sh" ]; then
     export FUSHI_DIST_UPDATE_LOCK="$W/update/lock"
-    exec bash "$W/slot.sh" take "$dir" "$2" "$wait"
+    exec bash "$W/slot.sh" take "$dir" "$2" "$wait" $handover
   fi
   if ! mkdir .git/fushi-dist/lock 2>/dev/null; then
     if [ -n "$(find .git/fushi-dist/lock -maxdepth 0 -mmin +$STALE_MIN)" ]; then
@@ -402,6 +433,15 @@ cmd_lock() {
   echo "locked $dir"
 }
 
+# Not checked against a tenure (the push comes as git sends it, no `as`),
+# and it need not be: a push writes objects and the refs the scheduler names
+# in it -- refs/dist/<its tenure>, its own, and refs/dist/base, a hint for
+# the next push's negotiation that any commit serves -- never the work tree,
+# the index, HEAD or the lock. A run whose lock went to another run between
+# batches pushes into its own ref at most; its next step (`as <tenure>
+# prepare`) is refused, so nothing it pushed is ever checked out, and the
+# other run's checkout and refs are not touched (receive-pack takes git's own
+# ref locks; no gc runs inside it).
 cmd_receive() {
   # git push sends: git-receive-pack 'work' (or 'work-N').
   local rel
@@ -416,105 +456,6 @@ cmd_receive() {
   exec git -c receive.autogc=false receive-pack "$dir"
 }
 
-checkout_snapshot() {
-  git checkout -q --detach --force "$1" &&
-    git clean -qfd -e 'native/*/prebuilt/' -e 'native/*/target/'
-}
-
-# Process $1 and every descendant of it, one pid per line (Git Bash has no
-# pgrep; its msys processes say their parent in /proc/<pid>/ppid).
-tree_of() {
-  local child f pp
-  echo "$1"
-  if command -v pgrep > /dev/null 2>&1; then
-    for child in $(pgrep -P "$1" 2>/dev/null); do
-      tree_of "$child"
-    done
-    return 0
-  fi
-  for f in /proc/[0-9]*/ppid; do
-    pp=
-    read -r pp 2>/dev/null < "$f" || true
-    [ "$pp" = "$1" ] || continue
-    f=${f%/ppid}
-    tree_of "${f#/proc/}"
-  done
-}
-
-# Runs <command...> (a shell function; the checkout's directory is the
-# current one), a step that prints nothing while it works and has no watch
-# in front of it. So the step is bound here, like a prepare is by its
-# watch:
-#   * every DIST_ALIVE_EVERY seconds (30) one line says it is still at it --
-#     the coordinator's silence limit counts from that line on, and a write
-#     that fails means the coordinator is gone;
-#   * after DIST_CHECKOUT_MAX seconds (900, the ceiling the same step has
-#     for a trusted worker) it has hung.
-# Either way the step is killed, the run's lock is given up, and the shim
-# leaves with 76 `stalled: ...` / 77. Otherwise: the command's exit code.
-quiet_step() { # <what> <command...>
-  local what=$1 max=${DIST_CHECKOUT_MAX:-900} every=${DIST_ALIVE_EVERY:-30}
-  local state=.git/fushi-dist owner pid dog rc why winpid victims v
-  shift
-  owner=$(cat "$state/lock/owner" 2>/dev/null)
-  rm -f "$state/step.ended"
-  "$@" < /dev/null &
-  pid=$!
-  (
-    trap '' PIPE
-    t=0
-    # The sleep has no part of the session: it may outlive this loop.
-    while sleep "$every" > /dev/null 2>&1; do
-      t=$((t + every))
-      if [ "$t" -ge "$max" ]; then
-        echo stalled > "$state/step.ended"
-      elif ! echo "    .. $what: ${t}s in" 2> /dev/null; then
-        echo session > "$state/step.ended"
-      else
-        continue
-      fi
-      # Gathered before the first signal: a parent that dies hands its
-      # children on. On Windows each msys descendant's Windows tree goes too
-      # (git.exe and what it starts are only there; an exec'd msys program
-      # only in the msys tree) -- `taskkill.exe` by its full name, a stray
-      # file called `taskkill` on the PATH would be run instead.
-      victims=$(tree_of "$pid")
-      if [ "$(os_kind)" = windows ]; then
-        for v in $victims; do
-          winpid=$(cat "/proc/$v/winpid" 2>/dev/null) &&
-            taskkill.exe //F //T //PID "$winpid" > /dev/null 2>&1
-        done
-      fi
-      # shellcheck disable=SC2086 # one pid per word
-      kill -TERM $victims 2>/dev/null
-      sleep 2 > /dev/null 2>&1
-      # shellcheck disable=SC2086
-      kill -KILL $victims 2>/dev/null
-      exit 0
-    done
-  ) < /dev/null &
-  dog=$!
-  # bash 3.2 (macOS) reports a child a signal ended from inside `wait`, on
-  # the step's stderr; the builtin writes nothing else (worker_proc.sh
-  # wp_wait, which this standalone script does not source).
-  wait "$pid" 2>/dev/null
-  rc=$?
-  why=$(cat "$state/step.ended" 2>/dev/null)
-  if [ -z "$why" ]; then
-    kill "$dog" 2>/dev/null
-    return "$rc"
-  fi
-  # The watchdog ended the step: let it finish (KILL after TERM).
-  wait "$dog" 2>/dev/null
-  rm -f "$state/step.ended"
-  if [ -n "$owner" ] && [ "$(cat "$state/lock/owner" 2>/dev/null)" = "$owner" ]; then
-    rm -rf "$state/lock"
-  fi
-  [ "$why" = stalled ] || exit 77
-  echo "stalled: $what ran past its ${max}s ceiling and was killed" >&2
-  exit 76
-}
-
 cmd_prepare() {
   [ $# -eq 2 ] || die "usage: prepare <slot> <sha>"
   check_slot "$1"
@@ -525,15 +466,17 @@ cmd_prepare() {
   cd "$dir" || die "no checkout"
   local prepare
   prepare=$(installed_script worker_prepare.sh) || exit "$EX_REFUSED"
-  quiet_step checkout checkout_snapshot "$2" || die "checkout $2 failed"
   load_prepare_env
   local -a env=(${prep_env[@]+"${prep_env[@]}"})
   [ "$1" != 1 ] && env+=("DIST_NATIVE_PEER=$W/work")
-  # The prepare runs in front of this connection under worker_watch.sh: the
-  # watch passes the output on as it comes, keeps the command's own output
-  # (and any daemon it leaves behind) on a file, and ends the prepare once
-  # the connection is gone.
-  exec env ${env[@]+"${env[@]}"} DIST_CHECKOUT="$dir" bash "$prepare" < /dev/null
+  # The prepare -- the checkout its first phase -- runs in front of this
+  # connection under worker_watch.sh: the watch is the checkout's holder from
+  # its first command on, passes the output on as it comes, keeps the
+  # command's own output (and any daemon it leaves behind) on a file, ends
+  # the prepare once a phase stalls or the connection is gone, and then
+  # gives the lock up.
+  exec env ${env[@]+"${env[@]}"} DIST_TENURE="$tenure" DIST_CHECKOUT="$dir" \
+    bash "$prepare" "$2" < /dev/null
 }
 
 cmd_run() {
@@ -563,7 +506,7 @@ cmd_run() {
   cd "$dir" || die "no checkout"
   # worker_run.sh reads the test files from stdin and accepts only
   # test/<...>_test.dart paths that exist in this checkout.
-  DIST_CHECKOUT="$dir" exec bash "$script" "$concurrency" "$@"
+  DIST_TENURE="$tenure" DIST_CHECKOUT="$dir" exec bash "$script" "$concurrency" "$@"
 }
 
 cmd_analyze() {
@@ -592,7 +535,7 @@ cmd_analyze() {
   # the paths from stdin, and accepts only existing paths inside fushi/ or
   # packages/<name>/ of this checkout (dist_plan.dart
   # kDistAnalyzeRepoPathPattern).
-  DIST_CHECKOUT="$dir" exec bash "$script" "$@"
+  DIST_TENURE="$tenure" DIST_CHECKOUT="$dir" exec bash "$script" "$@"
 }
 
 cmd_build() {
@@ -619,7 +562,8 @@ cmd_build() {
   script=$(installed_script worker_build.sh) || exit "$EX_REFUSED"
   cd "$dir" || die "no checkout"
   load_prepare_env
-  exec env ${prep_env[@]+"${prep_env[@]}"} DIST_CHECKOUT="$dir" bash "$script" "$@"
+  exec env ${prep_env[@]+"${prep_env[@]}"} DIST_TENURE="$tenure" DIST_CHECKOUT="$dir" \
+    bash "$script" "$@"
 }
 
 cmd_kill() {
@@ -1007,6 +951,20 @@ case "$verb" in
   kill) cmd_kill ${args[@]+"${args[@]}"} ;;
   finish) cmd_finish ${args[@]+"${args[@]}"} ;;
   update) cmd_update ${args[@]+"${args[@]}"} ;;
+  as)
+    # A step of the run that holds the lock: refused unless it still does.
+    [ ${#args[@]} -ge 2 ] || die "usage: as <runId> <verb> ..."
+    check_run_id "${args[0]}"
+    as_run=${args[0]}
+    rest=("${args[@]:2}")
+    case "${args[1]}" in
+      prepare) cmd_prepare ${rest[@]+"${rest[@]}"} ;;
+      run) cmd_run ${rest[@]+"${rest[@]}"} ;;
+      analyze) cmd_analyze ${rest[@]+"${rest[@]}"} ;;
+      build) cmd_build ${rest[@]+"${rest[@]}"} ;;
+      *) die "not allowed as a step: ${args[1]}" ;;
+    esac
+    ;;
   *) die "not allowed: $verb" ;;
 esac
 # Nothing below: `update` may have replaced this file while it ran.

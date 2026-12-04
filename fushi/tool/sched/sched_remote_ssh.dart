@@ -85,7 +85,6 @@ import 'sched_worker_config.dart'
         distWorkerSaidStalled,
         kDistAliveMarker,
         kDistBaseRef,
-        kDistCheckoutCeiling,
         kDistPrepareCeiling,
         kDistPrepareStall,
         kDistPushStall,
@@ -253,6 +252,10 @@ const int kSchedDefaultMinFreeDiskGb = 20;
 /// the slot's lock is not there.
 const String kSchedLockLostMarker = 'slot is not locked';
 
+/// What worker_slot.sh says when it refused a take because what was left
+/// on the checkout could not be ended ([SchedRemoteFailureKind.leftovers]).
+const String kSchedNotEndedMarker = 'what is left there was not ended';
+
 /// The remote nodes of the workers config at [configPath]
 /// (workers.local.json): every worker except `kind: local`, one node per
 /// worker (its `slots` become the node's slots). Throws FormatException with
@@ -356,6 +359,13 @@ class _Slot {
 
   /// The lock is held under [tenure].
   bool held = false;
+
+  /// [held] with consent to hand it over between batches (worker_slot.sh
+  /// `take ... handover`): another machine may have it once nobody worked
+  /// on the checkout for a while, so every shim step goes as `as <tenure>`
+  /// and is refused there unless the lock is still [tenure]'s (trusted
+  /// steps check the owner themselves, [SshSchedRemote._ownerCheck]).
+  bool handover = false;
   DateTime? confirmed;
   final Set<String> have = <String>{};
   String? warm;
@@ -399,6 +409,7 @@ class _Slot {
     lost();
     tenure = null;
     scripts = null;
+    handover = false;
   }
 
   /// [r] as this scheduler's state. A record still marked in use was left
@@ -422,6 +433,7 @@ class _Slot {
         : DateTime.fromMillisecondsSinceEpoch(r.usedAtMs!);
     lastUser = r.inUse ? null : r.user;
     lastUserToken = r.userToken;
+    handover = r.handover;
     if (r.inUse) lost();
   }
 
@@ -438,6 +450,7 @@ class _Slot {
     user: inUse ? claim.claims.owner : lastUser,
     userToken: lastUserToken,
     inUse: inUse,
+    handover: handover,
   );
 }
 
@@ -491,6 +504,11 @@ class SshSchedRemote implements SchedRemote {
   /// Set by [close]: no lock is taken any more.
   bool _closed = false;
   Future<void>? _closing;
+
+  /// A shim worker: whether it takes `lock ... handover` and `as` (false
+  /// once it turned the handover down as an older shim; null: not asked
+  /// yet).
+  bool? _shimHandover;
 
   @override
   String get name => config.name;
@@ -666,6 +684,14 @@ class SshSchedRemote implements SchedRemote {
       'then echo "error: $kSchedLockLostMarker by this scheduler; '
       'call lock first" >&2; exit 2; fi; '
       'touch -c .git/fushi-dist/lock; ';
+
+  /// A shim step on [s]: as its tenure's when the lock was taken with
+  /// handover, so the shim refuses it once the lock is another run's
+  /// ([kSchedLockLostMarker]).
+  String _shimStep(_Slot s, String verb, List<String> args) {
+    final String request = shimRequest(verb, args);
+    return s.handover ? 'as ${s.tenure} $request' : request;
+  }
 
   String _envWords(Map<String, String> env) => <String>[
     for (final MapEntry<String, String> e in env.entries)
@@ -921,8 +947,12 @@ class SshSchedRemote implements SchedRemote {
   }
 
   /// The trusted worker's installed copy of worker script [script] run in
-  /// the slot's checkout (cwd), as shell words.
+  /// the slot's checkout (cwd), as shell words. DIST_TENURE: the run the
+  /// step is for -- the script checks the lock against it once it is the
+  /// checkout's holder (worker_proc.sh wp_claim), since the lock may change
+  /// hands between the owner check and then.
   String _trustedScript(_Slot s, String script) =>
+      '${s.tenure == null ? '' : 'DIST_TENURE=${s.tenure} '}'
       'DIST_CHECKOUT="\$HOME"/${shellQuote(_workdir(s))} '
       'bash ${schedTrustedScriptsDir(s.scripts!)}/$script';
 
@@ -949,13 +979,34 @@ class SshSchedRemote implements SchedRemote {
     final String step = _shim ? 'lock' : 'take';
     final Stopwatch watch = Stopwatch()..start();
     ({ProcessResult result, bool stalled, bool overran}) done;
+    // Consent to hand the lock over between batches: trusted always (this
+    // daemon sends slot.sh and checks the owner at every step), a shim
+    // when it knows `as`.
+    bool handover = true;
     try {
       if (_shim) {
         final String slotWord = '${s.index + 1}';
+        handover = _shimHandover != false;
         done = await _ssh(
-          shimRequest('lock', <String>[slotWord, tenure, '0']),
+          shimRequest('lock', <String>[
+            slotWord,
+            tenure,
+            '0',
+            if (handover) 'handover',
+          ]),
           ceiling: kDistTakeGrace,
         );
+        // A shim from before the handover knows no fourth argument: its
+        // lock is held as before, and its steps go as plain verbs.
+        if (handover &&
+            _refused(done.result) &&
+            '${done.result.stderr}'.contains('usage: lock')) {
+          _shimHandover = handover = false;
+          done = await _ssh(
+            shimRequest('lock', <String>[slotWord, tenure, '0']),
+            ceiling: kDistTakeGrace,
+          );
+        }
         // A shim from before the wait argument (no slot.sh) knows only two.
         if (_refused(done.result) &&
             '${done.result.stderr}'.contains('usage: lock')) {
@@ -980,7 +1031,7 @@ class SshSchedRemote implements SchedRemote {
           // runs `git gc --auto` itself.
           'git config receive.autogc false && '
           '${scripts == null ? '' : 'DIST_SCRIPTS=${schedTrustedScriptsDir(scripts)} '}'
-          'bash -s -- take "\$HOME"/$workdir $tenure 0${reclaim ? ' reclaim' : ''}'
+          'bash -s -- take "\$HOME"/$workdir $tenure 0${reclaim ? ' reclaim' : ''} handover'
           '${scripts == null ? '' : ' && ${schedTrustedPinCommand(scripts)}'}',
           input: _slotScript,
           ceiling: kDistTakeGrace,
@@ -1007,11 +1058,13 @@ class SshSchedRemote implements SchedRemote {
       );
     }
     if (r.exitCode == 0) {
+      if (_shim && handover) _shimHandover = true;
       // Trusted: the reclaim's kill ran in the take.
       if (reclaim && _shim) await _endLeftovers(s, log);
       s
         ..tenure = tenure
         ..held = true
+        ..handover = handover
         ..confirmed = _clock()
         ..scripts = scripts;
       return;
@@ -1027,6 +1080,8 @@ class SshSchedRemote implements SchedRemote {
         s
           ..tenure = tenure
           ..held = true
+          // A shim that turns its own owner away predates the handover.
+          ..handover = false
           ..confirmed = _clock();
         return;
       }
@@ -1035,7 +1090,7 @@ class SshSchedRemote implements SchedRemote {
         SchedRemoteFailureKind.busy,
         '${_label(s)}: $tail (not the tenure on record here for it, '
         '${s.tenure ?? 'none'}: a scheduler on another machine holds it, or '
-        'one here older than generation 29, which keeps no record)',
+        'one here older than generation 31, which keeps its record apart)',
       );
     }
     s.lost();
@@ -1043,6 +1098,15 @@ class SshSchedRemote implements SchedRemote {
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.unreachable,
         '$name: $tail',
+      );
+    }
+    if (code == kDistShimRefused &&
+        '${r.stderr}'.contains(kSchedNotEndedMarker)) {
+      // A reclaim keeps the lock (the tenure stays: the next take reclaims
+      // again); a new lock was let go.
+      throw SchedRemoteFailure(
+        SchedRemoteFailureKind.leftovers,
+        '$step on ${_label(s)}: $tail',
       );
     }
     throw SchedRemoteFailure(
@@ -1075,9 +1139,9 @@ class SshSchedRemote implements SchedRemote {
     );
     if (done.overran || r.exitCode != 0) {
       throw SchedRemoteFailure(
-        r.exitCode == kSshConnectionFailure
+        done.overran || r.exitCode == kSshConnectionFailure
             ? SchedRemoteFailureKind.unreachable
-            : SchedRemoteFailureKind.other,
+            : SchedRemoteFailureKind.leftovers,
         'reclaiming ${_label(s)}: kill '
         '${done.overran ? 'did not answer' : 'failed (exit ${r.exitCode})'}: '
         '${_tail('${r.stderr}')}',
@@ -1153,7 +1217,13 @@ class SshSchedRemote implements SchedRemote {
     );
   }
 
-  /// Checks [commit] out on the slot and runs worker_prepare.sh.
+  /// Checks [commit] out on the slot and gets it ready: one step,
+  /// worker_prepare.sh <commit>, whose first phase is the checkout -- under
+  /// worker_watch.sh, the checkout's holder from its first command on, so a
+  /// lock taken with handover never goes to another run while the work tree
+  /// changes. (2026-12-04, review of #4872: the trusted checkout was a step
+  /// of its own with nobody on record as its holder for up to 15 minutes,
+  /// and the prepare after it had no owner check.)
   Future<void> _onto(
     _Slot s,
     String commit,
@@ -1166,22 +1236,10 @@ class SshSchedRemote implements SchedRemote {
     if (_shim) {
       await _prepareStep(
         s,
-        'prepare',
-        shimRequest('prepare', <String>['${s.index + 1}', commit]),
+        _shimStep(s, 'prepare', <String>['${s.index + 1}', commit]),
         log,
-        dependencies: true,
       );
     } else {
-      await _prepareStep(
-        s,
-        'checkout',
-        '${_prefix(s)}${_ownerCheck(s.tenure!)}'
-            'git checkout -q --detach --force $commit && '
-            "git clean -qfd -e 'native/*/prebuilt/' -e 'native/*/target/'",
-        log,
-        dependencies: false,
-        ceiling: kDistCheckoutCeiling,
-      );
       final String env = <String>[
         _envWords(config.prepareEnv),
         // Secondary slots copy matching native libraries from the first.
@@ -1190,11 +1248,10 @@ class SshSchedRemote implements SchedRemote {
       ].where((String w) => w.isNotEmpty).join(' ');
       await _prepareStep(
         s,
-        'prepare',
-        '${_prefix(s)}${env.isEmpty ? '' : 'env $env '}'
-            '${_trustedScript(s, 'worker_prepare.sh')}',
+        '${_prefix(s)}${_ownerCheck(s.tenure!)}'
+        '${env.isEmpty ? '' : 'env $env '}'
+        '${_trustedScript(s, 'worker_prepare.sh')} $commit',
         log,
-        dependencies: true,
       );
     }
     s
@@ -1202,26 +1259,25 @@ class SshSchedRemote implements SchedRemote {
       ..confirmed = _clock();
   }
 
-  /// One prepare-side step. [dependencies]: a plain failure is the
+  /// The prepare (checkout included) on [s]. A plain failure is the
   /// snapshot's dependencies failing to prepare here
-  /// ([SchedRemoteFailureKind.prepare]); otherwise it is
+  /// ([SchedRemoteFailureKind.prepare]); a refused one, exit 2 -- the
+  /// checkout failed, the lock is not the run's -- is
   /// [SchedRemoteFailureKind.other].
   Future<void> _prepareStep(
     _Slot s,
-    String step,
     String remote,
-    void Function(String line) log, {
-    required bool dependencies,
-    Duration ceiling = kDistPrepareCeiling,
-  }) async {
+    void Function(String line) log,
+  ) async {
+    const String step = 'prepare';
     final Stopwatch watch = Stopwatch()..start();
     final ({ProcessResult result, bool stalled, bool overran}) done;
     try {
       done = await _ssh(
         remote,
-        stallAfter: dependencies ? kDistPrepareStall : null,
-        onceStreaming: dependencies,
-        ceiling: ceiling,
+        stallAfter: kDistPrepareStall,
+        onceStreaming: true,
+        ceiling: kDistPrepareCeiling,
       );
     } on Object catch (e) {
       throw SchedRemoteFailure(
@@ -1250,7 +1306,7 @@ class SshSchedRemote implements SchedRemote {
     if (err.contains(kSchedLockLostMarker)) throw _LockLost(tail);
     if (distWorkerSaidStalled(r.exitCode, err) ||
         r.exitCode == kDistWorkerStalledExit) {
-      // worker_watch.sh / quiet_step gave the lock up.
+      // worker_watch.sh gave the lock up.
       s.lost();
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.other,
@@ -1274,7 +1330,7 @@ class SshSchedRemote implements SchedRemote {
         '$where: this machine refuses it: $machine',
       );
     }
-    if (dependencies && code != kDistShimRefused) {
+    if (code != kDistShimRefused) {
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.prepare,
         '$where failed (exit ${r.exitCode}): $tail',
@@ -1375,8 +1431,13 @@ class SshSchedRemote implements SchedRemote {
   ) async {
     final int slot = s.index;
     final Stopwatch watch = Stopwatch()..start();
-    SchedRemoteResult infra(String why) =>
-        SchedRemoteResult(exitCode: 1, ran: watch.elapsed, infra: why);
+    SchedRemoteResult infra(String why, [SchedRemoteFailureKind? kind]) =>
+        SchedRemoteResult(
+          exitCode: 1,
+          ran: watch.elapsed,
+          infra: why,
+          infraKind: kind,
+        );
     final String? tenure = s.held && s.inUse ? s.tenure : null;
     if (tenure == null) {
       return infra(
@@ -1522,9 +1583,22 @@ class SshSchedRemote implements SchedRemote {
         memShort: short,
       );
     }
+    if (code == kDistShimBusy && !printed) {
+      // Turned down before it started (paused, low memory): for now.
+      return infra(tail.isEmpty ? 'busy' : tail, SchedRemoteFailureKind.busy);
+    }
     if (code == kDistShimBusy) return infra(tail.isEmpty ? 'busy' : tail);
     if (code == kDistShimRefused && !printed) {
-      if (stderr.contains(kSchedLockLostMarker)) s.lost();
+      if (stderr.contains(kSchedLockLostMarker)) {
+        // The lock went to another run while nothing worked on the slot
+        // (worker_slot.sh `handover`): taken again, it is cold.
+        s.lost();
+        return infra(
+          'the lock of ${_label(s)} went to another run between batches: '
+          '$tail',
+          SchedRemoteFailureKind.busy,
+        );
+      }
       return infra('refused by the worker: $tail');
     }
     if (code == kDistToolchainMissing) {
@@ -1597,7 +1671,7 @@ class SshSchedRemote implements SchedRemote {
             '${schedConcurrency(config.concurrency, work.concurrency) ?? 0}';
         return (
           remote: _shim
-              ? shimRequest('run', <String>[slotWord, conc, ...args])
+              ? _shimStep(s, 'run', <String>[slotWord, conc, ...args])
               : '${_prefix(s)}${_ownerCheck(tenure)}'
                     '$cap${_trustedScript(s, 'worker_run.sh')} '
                     '${<String>[conc, ...args.map(shellQuote)].join(' ')}',
@@ -1607,7 +1681,7 @@ class SshSchedRemote implements SchedRemote {
         final String input = _analyzeInput(work);
         return (
           remote: _shim
-              ? shimRequest('analyze', <String>[slotWord, ...work.options])
+              ? _shimStep(s, 'analyze', <String>[slotWord, ...work.options])
               : '${_prefix(s)}${_ownerCheck(tenure)}'
                     '$cap${_trustedScript(s, 'worker_analyze.sh')} '
                     '${work.options.map(shellQuote).join(' ')}',
@@ -1618,7 +1692,7 @@ class SshSchedRemote implements SchedRemote {
         final String env = _envWords(config.prepareEnv);
         return (
           remote: _shim
-              ? shimRequest('build', <String>[slotWord, ...work.build.request])
+              ? _shimStep(s, 'build', <String>[slotWord, ...work.build.request])
               : '${_prefix(s)}${_ownerCheck(tenure)}'
                     '$cap${env.isEmpty ? '' : 'env $env '}'
                     '${_trustedScript(s, 'worker_build.sh')} '

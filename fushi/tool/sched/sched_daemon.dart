@@ -69,7 +69,7 @@ import 'sched_model.dart';
 import 'sched_policy.dart';
 import 'sched_protocol.dart';
 import 'sched_remote.dart';
-import 'sched_remote_claims.dart' show SchedRemoteClaims;
+import 'sched_remote_claims.dart' show SchedRemoteClaims, kSchedRemoteSlotsDir;
 import 'sched_remote_nodes.dart';
 import 'sched_remote_ssh.dart' show createSchedRemotes;
 import 'sched_worker_config.dart' show DistMemShort, kSchedMachineFailureFor;
@@ -653,7 +653,7 @@ class SchedDaemon {
   /// (sched_remote_claims.dart), under the heavy directory every scheduler
   /// here shares, like the grant and slot files.
   late final SchedRemoteClaims remoteClaims = SchedRemoteClaims(
-    Directory('${heavyDir.path}/remote-slots'),
+    Directory('${heavyDir.path}/$kSchedRemoteSlotsDir'),
     owner: 'scheduler pid $pid (${stateDir.path.replaceAll(r'\', '/')})',
   );
 
@@ -2753,6 +2753,14 @@ class SchedDaemon {
         _refreshPeaks();
       }
       final String? infra = r.infra;
+      final SchedRemoteFailureKind? notStarted = r.infraKind;
+      if (infra != null && notStarted != null) {
+        // Never started, through no fault of the units (the lock went to
+        // another run between batches): nothing ran, so their stall
+        // clocks go on.
+        _remoteFailed(t, n, notStarted, infra);
+        return;
+      }
       final DistMemShort? short = r.memShort;
       if (short != null && infra != null) {
         // Refused before it started: nothing ran, so the units' stall
@@ -2875,6 +2883,7 @@ class SchedDaemon {
       busy:
           kind == SchedRemoteFailureKind.busy ||
           kind == SchedRemoteFailureKind.taken ||
+          kind == SchedRemoteFailureKind.leftovers ||
           kind == SchedRemoteFailureKind.memory,
     );
     _sendRemoteLost(t, '${kind.name}: $message');
@@ -2885,7 +2894,9 @@ class SchedDaemon {
     }
     final int now = _nowUs;
     switch (kind) {
-      case SchedRemoteFailureKind.busy:
+      // Leftovers that could not be ended hold the slot like another run:
+      // that slot rests, the node's other slots and the units go on.
+      case SchedRemoteFailureKind.busy || SchedRemoteFailureKind.leftovers:
         final int streak = n.busyStreak[t.slot] =
             (n.busyStreak[t.slot] ?? 0) + 1;
         n.busyUntilUs[t.slot] =
@@ -2948,6 +2959,7 @@ class SchedDaemon {
     final bool noFault =
         kind == SchedRemoteFailureKind.busy ||
         kind == SchedRemoteFailureKind.taken ||
+        kind == SchedRemoteFailureKind.leftovers ||
         (kind == SchedRemoteFailureKind.memory && memShort != null);
     if (!noFault) {
       for (final int id in t.units) {
@@ -3106,6 +3118,11 @@ class SchedDaemon {
     for (final _RemoteNode n in _remotes.values) {
       if (n.probing) continue;
       n.sync();
+      // A trusted node this daemon has no develop worker files for: its
+      // probe would install none and ask the node's old ones what they
+      // lack -- no fact of the machine for the shared record. It reads
+      // what a daemon that has them found.
+      if (n.remote.ownWhy != null) continue;
       if (!force && now - n.lastProbeUs < probeEvery.inMicroseconds ~/ 2) {
         continue;
       }

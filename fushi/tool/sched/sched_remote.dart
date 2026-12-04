@@ -133,8 +133,8 @@ class SchedRemoteFailure implements Exception {
 
 enum SchedRemoteFailureKind {
   /// The slot's lock is held by a run this machine's schedulers do not
-  /// know (another machine's scheduler, one here older than generation 29):
-  /// try that slot again later.
+  /// know (another machine's scheduler, one here older than generation 31,
+  /// which keeps its record apart): try that slot again later.
   busy,
 
   /// Another scheduler on this machine claimed the slot between the
@@ -161,6 +161,13 @@ enum SchedRemoteFailureKind {
   /// prepareKey avoid this node for a while.
   prepare,
 
+  /// What an earlier batch under this machine's tenure left on the slot
+  /// could not be ended before the lock was handed back (worker_slot.sh
+  /// refused the take: no worker_kill.sh, or it failed; a shim's `kill`
+  /// failed): the slot takes nothing for a backoff, like a busy one. No
+  /// failure of the units -- they never got there.
+  leftovers,
+
   /// Anything else (push failed, disk full ...): the batch goes elsewhere.
   other,
 }
@@ -177,6 +184,7 @@ class SchedRemoteResult {
     this.memShort,
     this.oomKills,
     this.killedExit,
+    this.infraKind,
   });
 
   /// The worker's exit code (distRemoteExitCode applied).
@@ -187,6 +195,13 @@ class SchedRemoteResult {
   /// stalled, busy at run time, refused by the shim, toolchain missing);
   /// the daemon gives the units another node.
   final String? infra;
+
+  /// With [infra]: set when the batch never started and that was no fault
+  /// of its units -- [SchedRemoteFailureKind.busy]: the slot's lock went to
+  /// another run while nobody worked on it (worker_slot.sh `handover`), or
+  /// the worker turned the batch down for now. Null: whatever ended it
+  /// counts against the units on that node.
+  final SchedRemoteFailureKind? infraKind;
 
   /// The most memory the batch's processes took, as its worker sampled it
   /// (worker_proc.sh); null when it did not say (Windows, an older script).
