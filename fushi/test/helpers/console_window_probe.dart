@@ -93,7 +93,15 @@ Future<void> main(List<String> args) async {
       out['callerHasConsole'] = processHasConsole();
       await inStepProcesses((StepProcesses steps) async {
         final Process p = await _startStep(steps);
-        out['shared'] = _consolePids().contains(p.pid);
+        // The step joins the console during its own start-up, after
+        // CreateProcessW returned: until then (bounded) it is not listed.
+        final Stopwatch since = Stopwatch()..start();
+        bool shared = _consolePids().contains(p.pid);
+        while (!shared && since.elapsed < const Duration(seconds: 20)) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          shared = _consolePids().contains(p.pid);
+        }
+        out['shared'] = shared;
       });
     case ['attach', final String pid]:
       _freeConsole();

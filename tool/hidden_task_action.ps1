@@ -36,28 +36,39 @@ WScript.Quit(shell.Run(
 
 # The launcher, outside every checkout (a worktree can be deleted): its file name carries a hash of
 # its content (hidden_task_launcher-<sha8>.js), so tasks registered by different versions of this
-# file each keep theirs. Written once -- to a temporary file, then renamed -- and never again: a
-# running task never reads a half-written launcher, and concurrent registrations do not overwrite
-# each other (the loser of the rename drops its copy). Returns its path.
-function Install-HiddenTaskLauncher {
-    $bytes = (New-Object Text.UTF8Encoding $false).GetBytes($script:HiddenTaskLauncherJs)
+# file each keep theirs. Written to a temporary file, then renamed into place: a running task never
+# reads a half-written launcher, and concurrent registrations do not overwrite each other (the
+# loser of the rename drops its copy). A file already there with the right content is left alone;
+# with other content (damaged) it is replaced the same way. Returns its path.
+function Get-HiddenTaskSha8([byte[]]$Bytes) {
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
-        $hash = -join ($sha.ComputeHash($bytes)[0..3] | ForEach-Object { $_.ToString('x2') })
+        return -join ($sha.ComputeHash($Bytes)[0..3] | ForEach-Object { $_.ToString('x2') })
     } finally {
         $sha.Dispose()
     }
+}
+
+function Install-HiddenTaskLauncher {
+    $bytes = (New-Object Text.UTF8Encoding $false).GetBytes(($script:HiddenTaskLauncherJs -replace "`r?`n", "`r`n"))
+    $hash = Get-HiddenTaskSha8 $bytes
     $dir = Join-Path $env:LOCALAPPDATA 'fushi'
     $path = Join-Path $dir "hidden_task_launcher-$hash.js"
-    if (Test-Path -LiteralPath $path) { return $path }
+    $intact = { (Test-Path -LiteralPath $path) -and
+        (Get-HiddenTaskSha8 ([IO.File]::ReadAllBytes($path))) -eq $hash }
+    if (& $intact) { return $path }
     New-Item -ItemType Directory -Force $dir | Out-Null
     $tmp = "$path.$PID.$([Guid]::NewGuid().ToString('N')).tmp"
     [IO.File]::WriteAllBytes($tmp, $bytes)
     try {
-        [IO.File]::Move($tmp, $path)
+        if (Test-Path -LiteralPath $path) {
+            [IO.File]::Replace($tmp, $path, [NullString]::Value)
+        } else {
+            [IO.File]::Move($tmp, $path)
+        }
     } catch [System.IO.IOException] {
         # Another registration put the same content there first.
-        if (-not (Test-Path -LiteralPath $path)) { throw }
+        if (-not (& $intact)) { throw }
     } finally {
         if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
     }
@@ -112,9 +123,18 @@ public static class FushiTaskJob {
 }
 "@
 $ErrorActionPreference = 'Stop'
-# The launcher waits for this process, so its pid is not reused while this looks it up; gone
-# already: the task was ended before this got going.
-try { $launcher = Get-Process -Id ([FushiTaskJob]::ParentPid()) } catch { exit 1 }
+# The launcher waits for this process, so its pid is not reused while it runs. Gone already (the
+# task was ended while Add-Type compiled), or the pid now someone else's -- not wscript, or started
+# after this process: end without running the command.
+try {
+    $launcher = Get-Process -Id ([FushiTaskJob]::ParentPid())
+    $self = Get-Process -Id $PID
+    if ($launcher.ProcessName -ne 'wscript' -or -not ($launcher.StartTime -lt $self.StartTime)) {
+        exit 1
+    }
+} catch {
+    exit 1
+}
 [FushiTaskJob]::JoinKillOnClose()
 $i = New-Object System.Diagnostics.ProcessStartInfo
 '@
@@ -133,6 +153,13 @@ $p.WaitForExit()
 exit $p.ExitCode
 '@
 
+# [Text] as the content of a single-quoted PowerShell string. PowerShell takes U+2018..U+201B as
+# single quotes too, so doubling only the ASCII one would end the string at a typographic quote
+# (C:\Bob's with U+2019 -> 'C:\Bob'); the parser's own escaper doubles all of them.
+function ConvertTo-HiddenTaskQuoted([string]$Text) {
+    return [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text)
+}
+
 # Layer 2's script for `[Execute] [Argument]`: the two values go in as single-quoted literals by
 # concatenation, never by substituting into a template (a path holding a placeholder's text stays
 # what it is).
@@ -142,8 +169,8 @@ function New-HiddenTaskPayload {
         [string]$Argument = ''
     )
     return $script:HiddenTaskPayloadHead + "`n" +
-        "`$i.FileName = '" + $Execute.Replace("'", "''") + "'`n" +
-        "`$i.Arguments = '" + $Argument.Replace("'", "''") + "'`n" +
+        "`$i.FileName = '" + (ConvertTo-HiddenTaskQuoted $Execute) + "'`n" +
+        "`$i.Arguments = '" + (ConvertTo-HiddenTaskQuoted $Argument) + "'`n" +
         $script:HiddenTaskPayloadTail
 }
 
