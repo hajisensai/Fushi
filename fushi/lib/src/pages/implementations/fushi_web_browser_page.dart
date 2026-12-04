@@ -89,6 +89,7 @@ import 'package:fushi/src/web_browser/web_browser_sites.dart';
 
 import 'package:fushi/src/web_browser/web_browser_suggestions.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 export 'package:fushi/src/pages/implementations/web_browser/web_browser_layout.dart';
 
 /// 站点书签（偏好 `web_browser_sites`），入口页与新标签页起始页共用同一份解析。
@@ -2020,9 +2021,8 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
   // ── 构建：chrome ─────────────────────────────────────────────────────
 
   /// 横向标签栏底色（与 [WebBrowserTabStrip] 自身一致；进标题行时整行同色）。
-  Color _tabStripColor(BuildContext context) => isGlassDesign(context)
-      ? appleColorsOf(context).groupedBackground
-      : Theme.of(context).colorScheme.surface;
+  Color _tabStripColor(BuildContext context) =>
+      FushiRoleColors.of(context).pageBackground;
 
   /// 桌面自绘标题栏下，宽屏横向标签栏直接占标题栏那一行（Chrome / Edge 式），
   /// 不再在空着的标题行下面另起一行。网页全屏、工具栏收成迷你条时退回原排法
@@ -2937,9 +2937,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
       style: _tabStyle,
     );
     final WebBrowserTab? tab = _tabs.activeTab;
-    final Color bg = isGlassDesign(context)
-        ? appleColorsOf(context).groupedBackground
-        : Theme.of(context).colorScheme.surface;
+    final Color bg = FushiRoleColors.of(context).pageBackground;
     final Widget body = _avoidKeyboard(
       context,
       _buildShell(context, layout, size),

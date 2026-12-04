@@ -58,9 +58,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -72,6 +70,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/srs/srs_navigation.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 「更改笔记类型」的入口（由别的模块提供）：传入要改的笔记 ID。
 typedef SrsChangeNoteTypeFlow =
@@ -1869,8 +1869,8 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
                 onTap: _clearSelection,
               )
             : null,
-        header: apple ? null : _buildTopBar(context, wide: wide),
-        actions: apple || masthead
+        header: _buildTopBar(context, wide: wide),
+        actions: masthead
             ? <Widget>[
                 for (final FushiToolbarItem item in <FushiToolbarItem>[
                   ..._toolbarItems(),
@@ -1887,24 +1887,9 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
                   ),
               ]
             : const <Widget>[],
-        headerBottom: apple && !masthead
-            ? Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: FushiDesignTokens.of(context).spacing.gap,
-                children: <Widget>[
-                  _buildLayoutSegments(context, wide: wide),
-                  controls,
-                ],
-              )
-            : null,
         body: Builder(
           builder: (BuildContext context) {
-            final Widget main = _buildMain(
-              context,
-              apple && !masthead ? null : controls,
-              wide: wide,
-            );
+            final Widget main = _buildMain(context, controls, wide: wide);
             if (!wide) return main;
             return _buildSplit(context, main);
           },
@@ -1912,25 +1897,6 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       ),
     );
   }
-
-  /// Apple 版顶栏下的视图切换（MD3 版在浮动顶栏里平铺）。
-  Widget _buildLayoutSegments(BuildContext context, {required bool wide}) =>
-      adaptiveSegmentedButton<_SrsBrowseLayout>(
-        context: context,
-        segments: <ButtonSegment<_SrsBrowseLayout>>[
-          for (final FushiToolbarItem i in _layoutItems(wide))
-            ButtonSegment<_SrsBrowseLayout>(
-              value: _SrsBrowseLayout.values.byName(
-                (i.key! as ValueKey<String>).value.substring(
-                  'srs-browse-layout-'.length,
-                ),
-              ),
-              label: Text(i.label),
-            ),
-        ],
-        selected: <_SrsBrowseLayout>{_layoutFor(wide)},
-        onSelectionChanged: (Set<_SrsBrowseLayout> v) => _setLayout(v.first),
-      );
 
   Widget _buildTopBar(BuildContext context, {required bool wide}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -1971,10 +1937,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
   /// 搜索积木栏 + 快捷视图条 + （宽屏）健康条 + 「N 张 · 按 X」排序行。
   Widget _buildControls(BuildContext context, {required bool wide}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
-    final Color muted = apple
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final SrsBrowseHealthCounts? health = _health;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

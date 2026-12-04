@@ -30,6 +30,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// 一台已登录的媒体服务器（浏览器 + 展示用账号名 + 线路）。账号名与线路都不在
 /// [MediaServerBrowser] 契约里（契约只管浏览与播放），由装配处从服务器配置带来。
 class MediaServerEntry {
@@ -648,9 +650,7 @@ class _AddServerRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final Color accent = isGlassDesign(context)
-        ? appleColorsOf(context).accent
-        : Theme.of(context).colorScheme.primary;
+    final Color accent = FushiRoleColors.of(context).accent;
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: tokens.spacing.rowHorizontal,

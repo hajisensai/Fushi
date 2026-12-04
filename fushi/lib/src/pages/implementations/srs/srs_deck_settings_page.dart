@@ -27,7 +27,6 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -798,7 +797,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     final String title = t.srs_deck_settings;
     final String? deckName = _deck?.name;
@@ -807,13 +805,12 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       onPopInvokedWithResult: (bool didPop, Object? result) {
         if (!didPop) unawaited(_onPopBlocked());
       },
-      child: _buildScaffold(context, apple, masthead, title, deckName),
+      child: _buildScaffold(context, masthead, title, deckName),
     );
   }
 
   Widget _buildScaffold(
     BuildContext context,
-    bool apple,
     bool masthead,
     String title,
     String? deckName,
@@ -833,8 +830,8 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
-      header: apple ? null : _buildTopBar(context, title),
-      actions: apple || masthead
+      header: _buildTopBar(context, title),
+      actions: masthead
           ? <Widget>[
               FushiIconButton(
                 key: _saveItem.key,

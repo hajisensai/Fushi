@@ -40,7 +40,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -445,13 +444,12 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     return FushiPageScaffold(
       title: t.srs_anki_migrate,
       masthead: true,
-      header: apple ? null : _buildTopBar(context),
-      actions: apple || masthead
+      header: _buildTopBar(context),
+      actions: masthead
           ? <Widget>[
               for (final FushiToolbarItem a in _actions)
                 FushiIconButton(

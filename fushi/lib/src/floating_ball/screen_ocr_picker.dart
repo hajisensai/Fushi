@@ -24,6 +24,7 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 /// 一次点选的结果：哪一行、行内第几个 UTF-16 码元、被点字符的框（逻辑像素）。
@@ -427,21 +428,23 @@ class ScreenOcrPickerPage extends StatelessWidget {
   /// 左上角「关闭 + 提示」胶囊：浮在截图上的控件层。MD3 是 M3E 悬浮胶囊；Apple 是液态玻璃胶囊（截图本身是 Flutter 图像，玻璃能折射到它），
   /// 降低透明度时由 [fushiGlassSettings] 回落实色。
   Widget _hintPill(BuildContext context, Widget child) {
-    if (isGlassDesign(context)) {
-      return GlassContainer(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => GlassContainer(
         useOwnLayer: true,
         quality: fushiGlassQuality(context),
         settings: fushiGlassSettings(context),
         shape: const LiquidRoundedSuperellipse(borderRadius: 22),
         child: child,
-      );
-    }
-    // M3E 悬浮工具栏同一套胶囊（surfaceContainer + Elevation 3 投影，墨水屏
-    // 改描边），与阅读器 / 首页的浮动工具栏一致。
-    return FushiFloatingPill(
-      color: fushiFloatingToolbarPalette(context).container,
-      padding: EdgeInsets.zero,
-      child: child,
+      ),
+      material: (BuildContext context) {
+        // M3E 悬浮工具栏同一套胶囊（surfaceContainer + Elevation 3 投影，墨水屏
+        // 改描边），与阅读器 / 首页的浮动工具栏一致。
+        return FushiFloatingPill(
+          color: fushiFloatingToolbarPalette(context).container,
+          padding: EdgeInsets.zero,
+          child: child,
+        );
+      },
     );
   }
 }

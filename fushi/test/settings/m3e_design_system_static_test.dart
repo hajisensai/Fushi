@@ -72,7 +72,7 @@ void main() {
     ],
     'lib/src/settings/settings_section_container.dart': <String>[
       'AdaptiveSettingsSection',
-      'SettingsSectionTitlePlacement.inside',
+      'SettingsSectionTitlePlacement.adaptive',
     ],
     'lib/src/settings/settings_schema_widgets.dart': <String>[
       'SettingsSectionContainer',
@@ -782,6 +782,11 @@ class AnotherPopupPart {
           'with the tonal role directly on the plot canvas; the dots are chart '
           'content (same class as the allowlisted reading/video statistics '
           'pages), not page chrome.',
+      'lib/src/pages/implementations/srs/srs_card_appearance_page.dart':
+          'Card appearance live preview: the tonal backdrop is the canvas the '
+          'sample card face is drawn on (content preview, both design systems '
+          'read the theme ColorScheme, which the Apple theme already maps to '
+          'system grays via appleColorScheme), not page chrome.',
       'lib/src/pages/implementations/srs/srs_field_editors.dart':
           'Ruby format key icon draws the reading glyph at 0.6x the body size (the icon is the ruby itself); derived from context.fushiType, not a free-standing size.',
       'lib/src/pages/implementations/srs/srs_fushi_card_view.dart':
@@ -790,6 +795,12 @@ class AnotherPopupPart {
           'Native HTML card face: every fontSize: is the computed CSS font-size of the note\'s own card HTML (times the card zoom), and the <details> marker is 0.7x its summary\'s computed size; card content typography, not page chrome (same class as srs_fushi_card_view).',
       'lib/src/pages/implementations/srs/srs_html_layout_editor.dart':
           'Layout editor renders note content at the per-field user size scale (look.scale x body size); content typography, not page chrome.',
+      'lib/src/pages/implementations/srs/srs_review_gesture_diagram.dart':
+          'Review gesture diagram: the phone outline and the unbound-gesture '
+          'chip are diagram content painted from the theme ColorScheme (the '
+          'Apple theme maps tonal containers to system grays via '
+          'appleColorScheme); rated gestures reuse srsRatingColors, which '
+          'resolves both design systems.',
       'lib/src/utils/components/fushi_design_tokens.dart':
           'Token source owns app radii and semantic surface roles.',
       'lib/src/utils/components/fushi_material_components.dart':
@@ -909,12 +920,6 @@ class AnotherPopupPart {
           'ball window; the font size is the bitmap edge, not UI type.',
       'lib/src/pages/implementations/dictionary_popup_native.dart':
           'Dictionary popup chip/content typography is dense lookup content.',
-      'lib/src/pages/implementations/popup_settings_injection.dart':
-          'TODO-895 single-source-of-truth popup settings injection builds the '
-          'shared WebView CSS custom properties (--md-surface-container-high '
-          'etc.) from the MD3 ColorScheme; surface roles are injected into '
-          'popup CSS, not ordinary Flutter page chrome — same reviewed '
-          'exception class as popup_theme_css / global_lookup_render.',
       'lib/src/utils/popup_theme_css.dart':
           'Popup theme CSS single source of truth maps MD3 ColorScheme surface '
           'roles (surfaceContainerHigh etc.) to WebView CSS custom '
@@ -1408,10 +1413,6 @@ class AnotherPopupPart {
       // FushiTypeRoles 没有对应字阶。
       'lib/src/media/detail/media_poster_detail.dart':
           kSharedComponentImplementation,
-      // 带色卡片的局部配色（色块子树 / 从色块弹出的弹层）：按块配色派生整套
-      // surfaceContainer 色阶，海报详情外壳也走这一份。
-      'lib/src/utils/components/fushi_block_color_scope.dart':
-          kSharedComponentImplementation,
       'lib/src/pages/implementations/music/music_detail_chrome.dart':
           kSharedComponentImplementation,
       'lib/src/utils/components/fushi_continue_blocks.dart':
@@ -1735,16 +1736,9 @@ class AnotherPopupPart {
       'lib/src/utils/fushi_color_roles.dart': <String>{
         'surfaceContainerHighest',
       },
-      'lib/src/models/theme_notifier.dart': <String>{
-        'fontSize:',
-        'surfaceContainerLow',
-        'surfaceContainerLowest',
-        'surfaceContainerHigh',
-        'surfaceContainerHighest',
-      },
+      'lib/src/models/theme_notifier.dart': <String>{'fontSize:'},
       'lib/src/pages/implementations/anime_download_dialog.dart': <String>{
         'VisualDensity.compact',
-        'fontSize:',
       },
       // BUG-2187 重设计后预览区改用的 token：SegmentedButton 的紧凑密度与
       // 预览进度条的 tonal 轨道底色，都是「预览studio 展示的样例控件」而非页面
@@ -1769,9 +1763,6 @@ class AnotherPopupPart {
       },
       'lib/src/media/collections/collection_detail_layout.dart': <String>{
         'BorderRadius.circular(',
-      },
-      'lib/src/pages/implementations/popup_settings_injection.dart': <String>{
-        'surfaceContainerHigh',
       },
       'lib/src/pages/implementations/reader_fushi/chrome.part.dart': <String>{
         'BorderRadius.circular(',
@@ -1893,12 +1884,6 @@ class AnotherPopupPart {
         'BorderRadius.circular(',
         'fontSize:',
       },
-      'lib/src/utils/components/fushi_block_color_scope.dart': <String>{
-        'surfaceContainerLow',
-        'surfaceContainerLowest',
-        'surfaceContainerHigh',
-        'surfaceContainerHighest',
-      },
       'lib/src/pages/implementations/music/music_detail_chrome.dart': <String>{
         'fontSize:',
       },
@@ -1985,6 +1970,10 @@ class AnotherPopupPart {
       'lib/src/pages/implementations/lookup_history_row.dart': <String>{
         'surfaceContainerHigh',
       },
+      'lib/src/pages/implementations/srs/srs_card_appearance_page.dart':
+          <String>{'surfaceContainerHighest'},
+      'lib/src/pages/implementations/srs/srs_review_gesture_diagram.dart':
+          <String>{'surfaceContainerLow', 'surfaceContainerHighest'},
       'lib/src/media/video/video_portrait_layout.dart': <String>{'fontSize:'},
       'lib/src/pages/implementations/video_fushi/portrait.part.dart': <String>{
         'fontSize:',
@@ -4449,13 +4438,16 @@ String _withoutTransparentInkHosts(String source) {
 /// - **色调容器**：`surfaceContainerLow … Highest` 是 M3E tonal 色彩角色本身，
 ///   M3E 组件直接读它们是规范用法。但 Apple 设计系统不认这套色调——读它们的文件
 ///   必须同时处理 Apple 分支（`isGlassDesign(` / `appleColorsOf(` /
-///   `FushiAppleColors`），否则 Apple 下会漏出 Material 色调，这类仍判违规。
+///   `FushiAppleColors`，或经组件层分派：`FushiSkinSwitch(` / `fushiPresentBySkin(`
+///   / `FushiRoleColors` / `fushiTintedColors(`），否则 Apple 下会漏出 Material
+///   色调，这类仍判违规。
 ///
 /// 其余 token（`fontSize:`、`VisualDensity.compact`、裸 `Card(` / `ListTile(` …）
 /// 判据不变：M3E 字阶走 `context.fushiType`，组件走共享 Fushi* 原语。
 List<String> _m3eChromeHits(String source, List<String> forbidden) {
   final bool appleAware = RegExp(
-    r'isGlassDesign\(|appleColorsOf\(|FushiAppleColors',
+    r'isGlassDesign\(|appleColorsOf\(|FushiAppleColors|FushiSkinSwitch\('
+    r'|fushiPresentBySkin\(|FushiRoleColors|fushiTintedColors\(',
   ).hasMatch(source);
   return _forbiddenChromeHits(source, forbidden)
       .where((String token) {

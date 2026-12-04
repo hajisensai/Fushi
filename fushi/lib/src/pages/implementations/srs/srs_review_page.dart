@@ -124,6 +124,8 @@ import 'package:fushi/src/srs/srs_action_error_text.dart';
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show showImageZoomViewer;
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// 评分按钮上的间隔文案：按界面语言给单位（文案照 Anki 答题按钮：英文 m / h / d /
 /// mo / y，中文 分钟 / 小时 / 天 / 个月 / 年），不再让「1m」与「11.1mo」混着读。
 String srsIntervalLabel(({String amount, SrsIntervalUnit unit}) p) =>
@@ -2427,7 +2429,6 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     // 悬浮顶栏：页头不占布局（空页头），两套设计系统都改由正文上层的悬浮胶囊栏
     // （[_buildTopBar]）承载，默认收起、点空白 / 右键唤出。
     final bool floating = ref.watch(srsReviewChromeFloatingProvider);
@@ -2460,15 +2461,11 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
             child: FushiPageScaffold(
               title: _title,
               masthead: false,
-              header: floating
-                  ? const SizedBox.shrink()
-                  : (apple ? null : _buildTopBar(context)),
-              actions: apple && !floating
-                  ? _buildAppleActions()
-                  : const <Widget>[],
+              header: floating ? const SizedBox.shrink() : null,
+              materialHeader: floating ? null : _buildTopBar(context),
+              actions: floating ? const <Widget>[] : _buildAppleActions(),
               headerBottom:
-                  apple &&
-                      !floating &&
+                  !floating &&
                       !_finished &&
                       ref.watch(srsReviewShowCountsProvider)
                   ? SrsCountTriple(
@@ -3260,12 +3257,10 @@ class SrsRatingButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final ({Color background, Color foreground}) c = srsRatingColors(
+      context,
       tone,
-      scheme,
-      apple: apple,
     );
     // MD3 禁用态（M3 规范：容器 onSurface 12%、内容 onSurface 38%）：评分色只给可点的按钮，
     // 否则禁用的按钮看起来和可点的一模一样。内容文字自带颜色，不读按钮的 foregroundColor，
@@ -3293,50 +3288,49 @@ class SrsRatingButton extends StatelessWidget {
         ),
       ],
     );
-    final Widget button = apple
-        ? FushiPlainButton(
-            onPressed: onPressed,
-            semanticLabel: label,
-            borderRadius: BorderRadius.circular(
-              _SrsReviewPageState._kBarButtonHeightApple / 2,
-            ),
-            fill: c.background,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                minHeight: _SrsReviewPageState._kBarButtonHeightApple,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Center(child: content(c.foreground)),
-              ),
-            ),
-          )
-        : FushiFilledButton(
-            onPressed: onPressed,
-            size: FushiButtonSize.m,
-            style: ButtonStyle(
-              backgroundColor: WidgetStateProperty.resolveWith<Color>(
-                (Set<WidgetState> states) =>
-                    states.contains(WidgetState.disabled)
-                    ? disabledBackground
-                    : c.background,
-              ),
-              foregroundColor: WidgetStateProperty.resolveWith<Color>(
-                (Set<WidgetState> states) =>
-                    states.contains(WidgetState.disabled)
-                    ? disabledForeground
-                    : c.foreground,
-              ),
-              // 两行内容：高度至少 56，系统字号放大时随内容长高（不截断）。
-              maximumSize: const WidgetStatePropertyAll<Size>(
-                Size(double.infinity, double.infinity),
-              ),
-              padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
-                EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              ),
-            ),
-            child: content(enabled ? c.foreground : disabledForeground),
-          );
+    final Widget button = FushiSkinSwitch(
+      apple: (_) => FushiPlainButton(
+        onPressed: onPressed,
+        semanticLabel: label,
+        borderRadius: BorderRadius.circular(
+          _SrsReviewPageState._kBarButtonHeightApple / 2,
+        ),
+        fill: c.background,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: _SrsReviewPageState._kBarButtonHeightApple,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Center(child: content(c.foreground)),
+          ),
+        ),
+      ),
+      material: (_) => FushiFilledButton(
+        onPressed: onPressed,
+        size: FushiButtonSize.m,
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith<Color>(
+            (Set<WidgetState> states) => states.contains(WidgetState.disabled)
+                ? disabledBackground
+                : c.background,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith<Color>(
+            (Set<WidgetState> states) => states.contains(WidgetState.disabled)
+                ? disabledForeground
+                : c.foreground,
+          ),
+          // 两行内容：高度至少 56，系统字号放大时随内容长高（不截断）。
+          maximumSize: const WidgetStatePropertyAll<Size>(
+            Size(double.infinity, double.infinity),
+          ),
+          padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
+            EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          ),
+        ),
+        child: content(enabled ? c.foreground : disabledForeground),
+      ),
+    );
     // 按钮自带评价词，悬停不再弹重复的文字 + 快捷键提示（用户 11-20）。
     return FushiPressScale(enabled: onPressed != null, child: button);
   }
@@ -3603,9 +3597,8 @@ class _SrsRatedFeedbackChipState extends State<SrsRatedFeedbackChip> {
 
   Widget _chip(BuildContext context, SrsRatedFeedback f) {
     final ({Color background, Color foreground}) c = srsRatingColors(
+      context,
       SrsRatingTone.values[(f.rating - 1).clamp(0, 3)],
-      Theme.of(context).colorScheme,
-      apple: isGlassDesign(context),
     );
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final String rating = srsRatingLabel(f.rating);
@@ -3695,11 +3688,7 @@ class _SrsSwipeHintBadgeState extends State<SrsSwipeHintBadge> {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final int? rating = h.action.rating;
     final ({Color background, Color foreground}) colors = rating != null
-        ? srsRatingColors(
-            SrsRatingTone.values[rating - 1],
-            cs,
-            apple: isGlassDesign(context),
-          )
+        ? srsRatingColors(context, SrsRatingTone.values[rating - 1])
         : (
             background: cs.secondaryContainer,
             foreground: cs.onSecondaryContainer,

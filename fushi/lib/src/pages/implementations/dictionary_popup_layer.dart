@@ -50,6 +50,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 // BUG-2953：根 Overlay 查词浮层的自带导航层；宿主经本文件取用，故此处 re-export。
 export 'package:fushi/src/lookup/lookup_overlay_navigator.dart'
     show LookupOverlayNavigator;
@@ -1288,22 +1289,26 @@ class DictionaryPopupToolGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Widget row = Row(mainAxisSize: MainAxisSize.min, children: children);
-    if (isGlassDesign(context)) return row;
-    final bool eink = isEinkTheme(context);
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: dictionaryPopupToolGroupColor(context),
-        shape: StadiumBorder(
-          side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: _kToolGroupHorizontalPadding,
-        ),
-        child: row,
-      ),
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => row,
+      material: (BuildContext context) {
+        final bool eink = isEinkTheme(context);
+        final ColorScheme cs = Theme.of(context).colorScheme;
+        return DecoratedBox(
+          decoration: ShapeDecoration(
+            color: dictionaryPopupToolGroupColor(context),
+            shape: StadiumBorder(
+              side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: _kToolGroupHorizontalPadding,
+            ),
+            child: row,
+          ),
+        );
+      },
     );
   }
 }

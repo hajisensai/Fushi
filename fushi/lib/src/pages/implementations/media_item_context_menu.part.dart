@@ -455,10 +455,13 @@ class _ItemMenuSectionLabel extends StatelessWidget {
   final String text;
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return FushiAppleMenuSectionHeader(text, alignWithCheck: false);
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) =>
+        FushiAppleMenuSectionHeader(text, alignWithCheck: false),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     final Color color = Theme.of(context).colorScheme.onSurfaceVariant;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
@@ -923,9 +926,9 @@ class _ItemToggleRowState extends State<_ItemToggleRow> {
   Widget build(BuildContext context) {
     final ItemMenuToggleState? state = _state;
     final bool on = state?.value ?? false;
-    if (isGlassDesign(context)) {
+    return FushiSkinSwitch(
       // iOS 菜单的开关项：行首 ✓ 表示开着，不放开关控件。
-      return Semantics(
+      apple: (BuildContext context) => Semantics(
         checked: state == null ? null : on,
         child: FushiAppleMenuItemRow(
           key: ValueKey<String>('item_menu_toggle_${widget.action.label}'),
@@ -935,31 +938,33 @@ class _ItemToggleRowState extends State<_ItemToggleRow> {
           checkColumn: true,
           onPressed: () => unawaited(_toggle()),
         ),
-      );
-    }
-    return Semantics(
-      toggled: state == null ? null : on,
-      child: _ContextMenuRow(
-        icon: widget.action.icon,
-        label: widget.action.label,
-        onPressed: () => unawaited(_toggle()),
-        trailing: ExcludeFocus(
-          child: IgnorePointer(
-            child: SizedBox(
-              height: 24,
-              child: FittedBox(
-                child: FushiSwitch(
-                  key: ValueKey<String>(
-                    'item_menu_toggle_${widget.action.label}',
+      ),
+      material: (BuildContext context) {
+        return Semantics(
+          toggled: state == null ? null : on,
+          child: _ContextMenuRow(
+            icon: widget.action.icon,
+            label: widget.action.label,
+            onPressed: () => unawaited(_toggle()),
+            trailing: ExcludeFocus(
+              child: IgnorePointer(
+                child: SizedBox(
+                  height: 24,
+                  child: FittedBox(
+                    child: FushiSwitch(
+                      key: ValueKey<String>(
+                        'item_menu_toggle_${widget.action.label}',
+                      ),
+                      value: on,
+                      onChanged: state == null || state.locked ? null : (_) {},
+                    ),
                   ),
-                  value: on,
-                  onChanged: state == null || state.locked ? null : (_) {},
                 ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

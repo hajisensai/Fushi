@@ -21,7 +21,6 @@ import 'package:fushi/src/srs/donation/srs_donation_providers.dart';
 import 'package:fushi/src/srs/donation/srs_donation_words_page.dart';
 import 'package:fushi/src/srs/srs_navigation.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -282,11 +281,10 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     return FushiPageScaffold(
       title: t.srs_donation_title,
       masthead: true,
-      header: apple ? null : _buildTopBar(context),
+      header: _buildTopBar(context),
       body: Builder(builder: _buildBody),
     );
   }

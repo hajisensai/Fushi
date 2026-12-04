@@ -11,8 +11,6 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/audiobook/tts/tts_two_pane_layout.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart'
-    show GlassSettingsRenderer;
 import 'package:fushi/src/settings/settings_schema_widgets.dart'
     show SettingsSectionFooter;
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -162,9 +160,7 @@ class TtsVoiceListLayout extends StatelessWidget {
 
   Widget _buildNarrow(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double inset = isGlassDesign(context)
-        ? GlassSettingsRenderer.detailHorizontalInset(context)
-        : tokens.spacing.page;
+    final double inset = settingsDetailHorizontalInset(context);
     return FushiEntranceScope(
       child: ListView(
         key: const ValueKey<String>('tts-voice-settings'),

@@ -121,6 +121,7 @@ import 'package:fushi/src/utils/components/fushi_header_more_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'
     show FushiRefreshIndicator;
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'apple/apple_music_recommend_layout.part.dart';
 part 'music_plugin_actions.dart';
 part 'music_plugin_browse_pages.dart';
@@ -1541,9 +1542,9 @@ class MusicPluginHomeSectionPage extends StatelessWidget {
     final MusicViewKind kind = items.firstOrNull is MusicPluginAlbum
         ? MusicViewKind.albums
         : MusicViewKind.playlists;
-    if (isGlassDesign(context)) {
+    return FushiSkinSwitch(
       // Cupertino：平封面网格（Apple Music「查看全部」），没有样式切换。
-      return musicBrowseScaffold(
+      apple: (BuildContext context) => musicBrowseScaffold(
         context,
         title: section.title,
         body: (BuildContext context) => items.isEmpty
@@ -1565,53 +1566,58 @@ class MusicPluginHomeSectionPage extends StatelessWidget {
                       musicPluginItemTile(context, ref, manifest, items, i),
                 ),
               ),
-      );
-    }
-    return MusicViewStyleBuilder(
-      kind: kind,
-      fallback: MusicViewStyle.blocks,
-      builder: (BuildContext context, MusicViewStyle style) =>
-          musicBrowseScaffold(
-            context,
-            title: section.title,
-            actions: <FushiToolbarItem>[
-              if (musicViewStyleSwitchable(context))
-                musicViewStyleToggle(kind, style),
-            ],
-            body: (BuildContext context) {
-              final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-              if (items.isEmpty) {
-                return Center(
-                  child: FushiPlaceholderMessage(
-                    icon: FushiIcons.music,
-                    message: t.music_plugin_home_empty,
-                  ),
-                );
-              }
-              // 色块：封面网格布局下是原有的唱片网格卡，色块布局下（拼贴 / 规整）
-              // 与曲库专辑网格同一套色块；列表：单列行（与搜索结果同一种行）。
-              return MusicStyledCollection(
-                scrollKey: ValueKey<String>(
-                  'music-plugin-section-grid-${manifest.id}-${section.id}',
-                ),
-                style: style,
-                itemCount: items.length,
-                padding: withBottomSafeInset(
-                  context,
-                  EdgeInsets.fromLTRB(
-                    tokens.spacing.page,
-                    MediaQuery.paddingOf(context).top + tokens.spacing.gap,
-                    tokens.spacing.page,
-                    tokens.spacing.section,
-                  ),
-                ),
-                gridMaterial: ShelfCoverMaterial.glossyAlbum,
-                gridDelegate: musicAlbumGridDelegate,
-                gridCardBuilder: (BuildContext context, int i) =>
-                    _PluginGridCard(manifest: manifest, item: items[i]),
-                blockBuilder:
-                    (BuildContext context, int i, FushiCoverBlockSize size) =>
-                        _PluginCoverBlockCard(
+      ),
+      material: (BuildContext context) {
+        return MusicViewStyleBuilder(
+          kind: kind,
+          fallback: MusicViewStyle.blocks,
+          builder: (BuildContext context, MusicViewStyle style) =>
+              musicBrowseScaffold(
+                context,
+                title: section.title,
+                actions: <FushiToolbarItem>[
+                  if (musicViewStyleSwitchable(context))
+                    musicViewStyleToggle(kind, style),
+                ],
+                body: (BuildContext context) {
+                  final FushiDesignTokens tokens = FushiDesignTokens.of(
+                    context,
+                  );
+                  if (items.isEmpty) {
+                    return Center(
+                      child: FushiPlaceholderMessage(
+                        icon: FushiIcons.music,
+                        message: t.music_plugin_home_empty,
+                      ),
+                    );
+                  }
+                  // 色块：封面网格布局下是原有的唱片网格卡，色块布局下（拼贴 / 规整）
+                  // 与曲库专辑网格同一套色块；列表：单列行（与搜索结果同一种行）。
+                  return MusicStyledCollection(
+                    scrollKey: ValueKey<String>(
+                      'music-plugin-section-grid-${manifest.id}-${section.id}',
+                    ),
+                    style: style,
+                    itemCount: items.length,
+                    padding: withBottomSafeInset(
+                      context,
+                      EdgeInsets.fromLTRB(
+                        tokens.spacing.page,
+                        MediaQuery.paddingOf(context).top + tokens.spacing.gap,
+                        tokens.spacing.page,
+                        tokens.spacing.section,
+                      ),
+                    ),
+                    gridMaterial: ShelfCoverMaterial.glossyAlbum,
+                    gridDelegate: musicAlbumGridDelegate,
+                    gridCardBuilder: (BuildContext context, int i) =>
+                        _PluginGridCard(manifest: manifest, item: items[i]),
+                    blockBuilder:
+                        (
+                          BuildContext context,
+                          int i,
+                          FushiCoverBlockSize size,
+                        ) => _PluginCoverBlockCard(
                           key: ValueKey<String>(
                             'music-plugin-grid-card-'
                             '${_pluginCoverTarget(manifest, items[i])!.id}',
@@ -1620,13 +1626,22 @@ class MusicPluginHomeSectionPage extends StatelessWidget {
                           item: items[i],
                           size: size,
                         ),
-                rowBuilder: (BuildContext context, int i) => Consumer(
-                  builder: (BuildContext context, WidgetRef ref, Widget? _) =>
-                      musicPluginItemTile(context, ref, manifest, items, i),
-                ),
-              );
-            },
-          ),
+                    rowBuilder: (BuildContext context, int i) => Consumer(
+                      builder:
+                          (BuildContext context, WidgetRef ref, Widget? _) =>
+                              musicPluginItemTile(
+                                context,
+                                ref,
+                                manifest,
+                                items,
+                                i,
+                              ),
+                    ),
+                  );
+                },
+              ),
+        );
+      },
     );
   }
 }
@@ -1643,9 +1658,9 @@ class _PluginGridCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final _PluginCoverTarget? target = _pluginCoverTarget(manifest, item);
     if (target == null) return const SizedBox.shrink();
-    if (isGlassDesign(context)) {
+    return FushiSkinSwitch(
       // Cupertino：平封面卡（宽度跟格子走），去处 / 实体菜单与原卡同一套。
-      return musicWithContextMenu(
+      apple: (BuildContext context) => musicWithContextMenu(
         musicPluginEntityMenu(context, ref, manifest, item),
         AppleMusicAutoCoverTile(
           key: ValueKey<String>('music-plugin-grid-card-${target.id}'),
@@ -1655,30 +1670,32 @@ class _PluginGridCard extends ConsumerWidget {
           circular: item is MusicPluginArtist,
           onTap: () => unawaited(_push(context, target.page)),
         ),
-      );
-    }
-    return musicWithContextMenu(
-      musicPluginEntityMenu(context, ref, manifest, item),
-      FushiHoverLift(
-        key: ValueKey<String>('music-plugin-grid-card-${target.id}'),
-        scale: kMusicHoverLiftScale,
-        builder: (BuildContext context, bool _) => shelfCoverCard(
-          onTap: () => unawaited(_push(context, target.page)),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              AspectRatio(
-                aspectRatio: kShelfAlbumAspectRatio,
-                child: ShelfCoverFrame(
-                  child: MusicCover(coverPath: target.cover),
-                ),
-              ),
-              ShelfCardMeta(title: target.title, subtitle: target.subtitle),
-            ],
-          ),
-        ),
       ),
+      material: (BuildContext context) {
+        return musicWithContextMenu(
+          musicPluginEntityMenu(context, ref, manifest, item),
+          FushiHoverLift(
+            key: ValueKey<String>('music-plugin-grid-card-${target.id}'),
+            scale: kMusicHoverLiftScale,
+            builder: (BuildContext context, bool _) => shelfCoverCard(
+              onTap: () => unawaited(_push(context, target.page)),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  AspectRatio(
+                    aspectRatio: kShelfAlbumAspectRatio,
+                    child: ShelfCoverFrame(
+                      child: MusicCover(coverPath: target.cover),
+                    ),
+                  ),
+                  ShelfCardMeta(title: target.title, subtitle: target.subtitle),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -2259,8 +2276,8 @@ class _MusicPluginLibrarySectionState
       'music-plugin-library-refresh-${m.id}',
     );
     final String title = t.music_plugin_library_title(name: m.name);
-    if (isGlassDesign(context)) {
-      return AppleMusicListSectionHeader(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => AppleMusicListSectionHeader(
         title: title,
         actions: <Widget>[
           ?create,
@@ -2271,39 +2288,44 @@ class _MusicPluginLibrarySectionState
             onPressed: _reload,
           ),
         ],
-      );
-    }
-    return _SectionHeader(
-      title: title,
-      group: true,
-      actions: <Widget>[
-        ?create,
-        FushiPressScale(
-          child: FushiIconButton(
-            key: refreshKey,
-            tooltip: t.refresh,
-            icon: FushiIcons.refresh,
-            onTap: _reload,
-          ),
-        ),
-      ],
+      ),
+      material: (BuildContext context) {
+        return _SectionHeader(
+          title: title,
+          group: true,
+          actions: <Widget>[
+            ?create,
+            FushiPressScale(
+              child: FushiIconButton(
+                key: refreshKey,
+                tooltip: t.refresh,
+                icon: FushiIcons.refresh,
+                onTap: _reload,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
   /// 单行说明（出错 / 未登录 / 空）：Apple 是 secondaryLabel 脚注行。
   Widget _note(BuildContext context, String text, {Widget? trailing}) {
-    if (isGlassDesign(context)) {
-      return AppleMusicListNote(text, trailing: trailing);
-    }
-    final Widget label = Text(text, style: context.fushiType.bodySmall);
-    return trailing == null
-        ? label
-        : Row(
-            children: <Widget>[
-              Expanded(child: label),
-              trailing,
-            ],
-          );
+    return FushiSkinSwitch(
+      apple: (BuildContext context) =>
+          AppleMusicListNote(text, trailing: trailing),
+      material: (BuildContext context) {
+        final Widget label = Text(text, style: context.fushiType.bodySmall);
+        return trailing == null
+            ? label
+            : Row(
+                children: <Widget>[
+                  Expanded(child: label),
+                  trailing,
+                ],
+              );
+      },
+    );
   }
 
   @override

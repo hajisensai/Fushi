@@ -69,6 +69,8 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// 横排卡片的宽（与服务器搜索页的专辑横排同一几何）。
 const double kMusicShelfCardWidth = 160;
 
@@ -298,38 +300,43 @@ class MusicShelfRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (children.isEmpty) return const SizedBox.shrink();
-    if (isGlassDesign(context)) {
+    return FushiSkinSwitch(
       // Cupertino：Apple 段头 + 平封面货架（卡片自己画 Apple 版）。
-      return appleMusicFitShelf(
+      apple: (BuildContext context) => appleMusicFitShelf(
         context,
         AppleMusicCoverShelfSection(title: title, children: children),
-      );
-    }
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        FushiSectionTitle(title),
-        SizedBox(
-          height: musicShelfRowHeight(context),
-          child: ShelfCoverMaterialScope(
-            material: ShelfCoverMaterial.glossyAlbum,
-            // 桌面端默认 dragDevices 不含鼠标：横排要鼠标也拖得动。
-            child: HorizontalDragScrollable(
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: children.length,
-                separatorBuilder: (_, _) => SizedBox(width: tokens.spacing.gap),
-                itemBuilder: fushiStaggeredItemBuilder(
-                  (BuildContext context, int i) =>
-                      SizedBox(width: kMusicShelfCardWidth, child: children[i]),
+      ),
+      material: (BuildContext context) {
+        final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            FushiSectionTitle(title),
+            SizedBox(
+              height: musicShelfRowHeight(context),
+              child: ShelfCoverMaterialScope(
+                material: ShelfCoverMaterial.glossyAlbum,
+                // 桌面端默认 dragDevices 不含鼠标：横排要鼠标也拖得动。
+                child: HorizontalDragScrollable(
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: children.length,
+                    separatorBuilder: (_, _) =>
+                        SizedBox(width: tokens.spacing.gap),
+                    itemBuilder: fushiStaggeredItemBuilder(
+                      (BuildContext context, int i) => SizedBox(
+                        width: kMusicShelfCardWidth,
+                        child: children[i],
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
 }
@@ -459,51 +466,55 @@ class MusicServerSongSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (tracks.isEmpty) return const SizedBox.shrink();
-    if (isGlassDesign(context)) return _buildApple(context);
-    final int shown = tracks.length.clamp(0, _kInlineSongs);
-    final List<MusicServerTrack> inline = tracks.sublist(0, shown);
-    Widget tile(BuildContext context, int i) => MusicServerTrackTile(
-      browser: browser,
-      tracks: inline,
-      index: i,
-      showAlbum: true,
-      onPlay: (int i) =>
-          playMusicServerTracks(context, browser, tracks, start: i),
-    );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        FushiSectionTitle(
-          title,
-          // 与音乐推荐页段标题同一种动作样式（[musicSectionAction]）。
-          trailing: tracks.length <= shown
-              ? null
-              : musicSectionAction(
-                  kind: MusicSectionActionKind.viewAll,
-                  label: t.music_apple_music_see_all,
-                  onPressed: () => _push(
-                    context,
-                    AppleMusicTrackListPage(
-                      title: title,
-                      browser: browser,
-                      tracks: tracks,
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildApple(context),
+      material: (BuildContext context) {
+        final int shown = tracks.length.clamp(0, _kInlineSongs);
+        final List<MusicServerTrack> inline = tracks.sublist(0, shown);
+        Widget tile(BuildContext context, int i) => MusicServerTrackTile(
+          browser: browser,
+          tracks: inline,
+          index: i,
+          showAlbum: true,
+          onPlay: (int i) =>
+              playMusicServerTracks(context, browser, tracks, start: i),
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            FushiSectionTitle(
+              title,
+              // 与音乐推荐页段标题同一种动作样式（[musicSectionAction]）。
+              trailing: tracks.length <= shown
+                  ? null
+                  : musicSectionAction(
+                      kind: MusicSectionActionKind.viewAll,
+                      label: t.music_apple_music_see_all,
+                      onPressed: () => _push(
+                        context,
+                        AppleMusicTrackListPage(
+                          title: title,
+                          browser: browser,
+                          tracks: tracks,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-        ),
-        // 重设计外壳：整段装进与推荐页曲目段同一块色块面板（首曲封面取色、
-        // 宽屏多列）；墨水屏照旧逐行。
-        if (musicTrackRowSurfaceActive(context))
-          MusicTrackGridPanel(
-            title: title,
-            coverPath: browser.coverUri(inline.first.coverRef)?.toString(),
-            itemCount: shown,
-            itemBuilder: tile,
-          )
-        else
-          for (int i = 0; i < shown; i++) tile(context, i),
-      ],
+            ),
+            // 重设计外壳：整段装进与推荐页曲目段同一块色块面板（首曲封面取色、
+            // 宽屏多列）；墨水屏照旧逐行。
+            if (musicTrackRowSurfaceActive(context))
+              MusicTrackGridPanel(
+                title: title,
+                coverPath: browser.coverUri(inline.first.coverRef)?.toString(),
+                itemCount: shown,
+                itemBuilder: tile,
+              )
+            else
+              for (int i = 0; i < shown; i++) tile(context, i),
+          ],
+        );
+      },
     );
   }
 }

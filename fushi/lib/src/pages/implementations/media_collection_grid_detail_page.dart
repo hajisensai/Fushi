@@ -86,6 +86,8 @@ import 'package:fushi/src/pages/implementations/library_view_options.dart'
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// 合集详情页（书架 / 漫画库 / 游戏库共用；2026-10-06 M3E 重设计）。
 ///
 /// - **hero**（[CollectionDetailHeroCard]）：堆叠封面 + 合集名 + 项数 / 读完数 +
@@ -2013,110 +2015,118 @@ class _MediaCollectionGridDetailPageState
   /// iOS 编辑态的玻璃底栏 [BatchActionBar]（「已选 n 项」+ 全选 / 反选 + 动作
   /// 字形），退出编辑仍由工具栏的选择开关 / 返回键负责。
   Widget _buildSelectionBar(List<CollectionMemberEntry> arranged) {
-    if (isGlassDesign(context)) return _buildAppleSelectionBar(arranged);
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool hasSelection = _selected.isNotEmpty;
-    final ({
-      Color container,
-      Color foreground,
-      Color selectedContainer,
-      Color selectedForeground,
-    })
-    palette = fushiFloatingToolbarPalette(context);
-    final Widget countPill = FushiFloatingPill(
-      color: palette.container,
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          FushiIconButtonControl(
-            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-            icon: const FushiIcon(FushiIcons.close),
-            onPressed: _endSelection,
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildAppleSelectionBar(arranged),
+      material: (BuildContext context) {
+        final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+        final bool hasSelection = _selected.isNotEmpty;
+        final ({
+          Color container,
+          Color foreground,
+          Color selectedContainer,
+          Color selectedForeground,
+        })
+        palette = fushiFloatingToolbarPalette(context);
+        final Widget countPill = FushiFloatingPill(
+          color: palette.container,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              FushiIconButtonControl(
+                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                icon: const FushiIcon(FushiIcons.close),
+                onPressed: _endSelection,
+              ),
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 12),
+                child: Text(
+                  t.batch_selected_count(n: _selected.length),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleSmall?.copyWith(color: palette.foreground),
+                ),
+              ),
+            ],
           ),
-          Padding(
-            padding: const EdgeInsetsDirectional.only(end: 12),
-            child: Text(
-              t.batch_selected_count(n: _selected.length),
-              style: Theme.of(
-                context,
-              ).textTheme.titleSmall?.copyWith(color: palette.foreground),
-            ),
-          ),
-        ],
-      ),
-    );
-    final Widget toolbar = FushiFloatingToolbar(
-      variant: FushiFloatingToolbarVariant.vibrant,
-      groups: <List<FushiToolbarItem>>[
-        <FushiToolbarItem>[
-          FushiToolbarItem(
-            key: const ValueKey<String>('collection_detail_batch_tag'),
-            icon: FushiIcons.tag,
-            label: t.tag_label,
-            onPressed: hasSelection ? _batchTag : null,
-          ),
-          if (widget.onSetMembersCompleted != null) ...<FushiToolbarItem>[
-            FushiToolbarItem(
-              key: const ValueKey<String>('collection_detail_batch_read'),
-              icon: FushiIcons.success,
-              label: t.book_mark_completed_action,
-              onPressed: hasSelection ? () => _batchSetCompleted(true) : null,
-            ),
-            FushiToolbarItem(
-              key: const ValueKey<String>('collection_detail_batch_unread'),
-              icon: FushiIcons.radioUnchecked,
-              label: t.book_mark_uncompleted_action,
-              onPressed: hasSelection ? () => _batchSetCompleted(false) : null,
-            ),
+        );
+        final Widget toolbar = FushiFloatingToolbar(
+          variant: FushiFloatingToolbarVariant.vibrant,
+          groups: <List<FushiToolbarItem>>[
+            <FushiToolbarItem>[
+              FushiToolbarItem(
+                key: const ValueKey<String>('collection_detail_batch_tag'),
+                icon: FushiIcons.tag,
+                label: t.tag_label,
+                onPressed: hasSelection ? _batchTag : null,
+              ),
+              if (widget.onSetMembersCompleted != null) ...<FushiToolbarItem>[
+                FushiToolbarItem(
+                  key: const ValueKey<String>('collection_detail_batch_read'),
+                  icon: FushiIcons.success,
+                  label: t.book_mark_completed_action,
+                  onPressed: hasSelection
+                      ? () => _batchSetCompleted(true)
+                      : null,
+                ),
+                FushiToolbarItem(
+                  key: const ValueKey<String>('collection_detail_batch_unread'),
+                  icon: FushiIcons.radioUnchecked,
+                  label: t.book_mark_uncompleted_action,
+                  onPressed: hasSelection
+                      ? () => _batchSetCompleted(false)
+                      : null,
+                ),
+              ],
+              FushiToolbarItem(
+                key: const ValueKey<String>('collection_detail_batch_move'),
+                icon: FushiIcons.moveFile,
+                label: t.collection_detail_move_to,
+                onPressed: hasSelection ? _batchMove : null,
+              ),
+              FushiToolbarItem(
+                key: const ValueKey<String>('collection_detail_batch_remove'),
+                icon: FushiIcons.removeCircle,
+                label: t.collection_remove_member,
+                onPressed: hasSelection ? _batchRemove : null,
+              ),
+            ],
           ],
-          FushiToolbarItem(
-            key: const ValueKey<String>('collection_detail_batch_move'),
-            icon: FushiIcons.moveFile,
-            label: t.collection_detail_move_to,
-            onPressed: hasSelection ? _batchMove : null,
+        );
+        return Positioned(
+          left: 0,
+          right: 0,
+          bottom: tokens.spacing.card,
+          child: FushiChromeReveal(
+            visible: _selecting,
+            from: AxisDirection.down,
+            child: Center(
+              child: LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints c) {
+                  if (c.maxWidth >= 640) {
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        countPill,
+                        SizedBox(width: tokens.spacing.gap),
+                        toolbar,
+                      ],
+                    );
+                  }
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      countPill,
+                      SizedBox(height: tokens.spacing.gap),
+                      toolbar,
+                    ],
+                  );
+                },
+              ),
+            ),
           ),
-          FushiToolbarItem(
-            key: const ValueKey<String>('collection_detail_batch_remove'),
-            icon: FushiIcons.removeCircle,
-            label: t.collection_remove_member,
-            onPressed: hasSelection ? _batchRemove : null,
-          ),
-        ],
-      ],
-    );
-    return Positioned(
-      left: 0,
-      right: 0,
-      bottom: tokens.spacing.card,
-      child: FushiChromeReveal(
-        visible: _selecting,
-        from: AxisDirection.down,
-        child: Center(
-          child: LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints c) {
-              if (c.maxWidth >= 640) {
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    countPill,
-                    SizedBox(width: tokens.spacing.gap),
-                    toolbar,
-                  ],
-                );
-              }
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  countPill,
-                  SizedBox(height: tokens.spacing.gap),
-                  toolbar,
-                ],
-              );
-            },
-          ),
-        ),
-      ),
+        );
+      },
     );
   }
 

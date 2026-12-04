@@ -50,6 +50,7 @@ import 'package:fushi/src/utils/components/fushi_neutral_decor.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// 探测默认浏览器的注入点（测试里换成同步返回，避免真起 `reg` / `defaults`）。
@@ -906,21 +907,25 @@ class _StatusGlyph extends StatelessWidget {
         ),
       ),
     );
-    if (isGlassDesign(context)) return face;
-    return SettingsSpringValue(
-      value: link.index.toDouble(),
-      builder: (BuildContext context, double t, Widget? child) {
-        final double pulse = (t - t.roundToDouble()).abs();
-        final double angle = t * math.pi / 4;
-        return Transform.rotate(
-          angle: angle,
-          child: Transform.scale(
-            scale: 1 + pulse * 0.3,
-            child: Transform.rotate(angle: -angle * 0.85, child: child),
-          ),
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => face,
+      material: (BuildContext context) {
+        return SettingsSpringValue(
+          value: link.index.toDouble(),
+          builder: (BuildContext context, double t, Widget? child) {
+            final double pulse = (t - t.roundToDouble()).abs();
+            final double angle = t * math.pi / 4;
+            return Transform.rotate(
+              angle: angle,
+              child: Transform.scale(
+                scale: 1 + pulse * 0.3,
+                child: Transform.rotate(angle: -angle * 0.85, child: child),
+              ),
+            );
+          },
+          child: face,
         );
       },
-      child: face,
     );
   }
 }

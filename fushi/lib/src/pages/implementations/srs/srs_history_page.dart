@@ -55,8 +55,6 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -425,13 +423,11 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
     required ValueChanged<bool>? onChanged,
   }) => KeyedSubtree(
     key: key,
-    child: isGlassDesign(context)
-        ? glassSettingsSwitch(
-            context: context,
-            value: value,
-            onChanged: onChanged,
-          )
-        : adaptiveSwitch(context: context, value: value, onChanged: onChanged),
+    child: adaptiveSettingsSwitch(
+      context: context,
+      value: value,
+      onChanged: onChanged,
+    ),
   );
 
   /// 「添加存储位置」：文件夹在这里直接选；云盘与 Fushi 互联去各自的设置页配置（配好后复习数据自动随它们同步）。
@@ -925,13 +921,12 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     return FushiPageScaffold(
       title: t.srs_timeline_title,
       masthead: true,
-      header: apple ? null : _buildTopBar(context),
-      actions: apple || masthead
+      header: _buildTopBar(context),
+      actions: masthead
           ? <Widget>[
               for (final FushiToolbarItem a in _actions)
                 FushiIconButton(

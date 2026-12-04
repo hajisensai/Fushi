@@ -43,6 +43,7 @@ import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/components/library_reorder.dart';
 import 'package:fushi/src/utils/components/batch_action_bar.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'media_item_context_menu.part.dart';
 
 // ---------------------------------------------------------------------------
@@ -1934,24 +1935,26 @@ class _ContextMenuRow extends StatelessWidget {
   final ValueChanged<bool>? onHover;
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return MouseRegion(
-        onEnter: (_) => onHover?.call(true),
-        onExit: (_) => onHover?.call(false),
-        child: _AppleMenuRow(
-          icon: icon,
-          label: label,
-          subtitle: subtitle,
-          onPressed: onPressed,
-          destructive: destructive,
-          selected: selected,
-          trailing: trailing,
-          focusNode: focusNode,
-          autofocus: autofocus,
-        ),
-      );
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) => MouseRegion(
+      onEnter: (_) => onHover?.call(true),
+      onExit: (_) => onHover?.call(false),
+      child: _AppleMenuRow(
+        icon: icon,
+        label: label,
+        subtitle: subtitle,
+        onPressed: onPressed,
+        destructive: destructive,
+        selected: selected,
+        trailing: trailing,
+        focusNode: focusNode,
+        autofocus: autofocus,
+      ),
+    ),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final Color foreground = destructive
         ? scheme.error

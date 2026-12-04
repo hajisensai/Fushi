@@ -175,6 +175,7 @@ import 'package:fushi/src/media/shared/controller_lookup_steps.dart';
 import 'package:fushi/src/second_screen/input/controller_lookup_mode.dart';
 import 'package:fushi/src/second_screen/input/controller_lookup_target.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'music_lyrics_controller_lookup.part.dart';
 part 'music_lyrics_page_apple.part.dart';
 
@@ -2809,8 +2810,8 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     final MusicSession session = appModelNoUpdate.musicSession;
     final MusicPlayerEngine engine = session.engine;
     final ColorScheme cs = Theme.of(context).colorScheme;
-    if (isGlassDesign(context)) {
-      return LayoutBuilder(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) =>
             _buildAppleTransportRow(
               context,
@@ -2818,25 +2819,29 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
               session,
               constraints.maxWidth,
             ),
-      );
-    }
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        // 六格 64dp + 五道 12dp 间距 = 444dp；窄于此（手机竖屏的歌词栏常只有 320dp 上下）
-        // 时格子等比收窄，下限 48dp 命中区；格子到下限后再收间距（下限 4），不让按钮行
-        // 溢出、不换行。
-        const double maxSlot = 64;
-        const double maxGap = 12;
-        const int slots = 6;
-        final double width = constraints.maxWidth;
-        final double fit = width.isFinite
-            ? (width - (slots - 1) * maxGap) / slots
-            : maxSlot;
-        final double slot = fit.clamp(48, maxSlot).toDouble();
-        final double gap = width.isFinite
-            ? ((width - slots * slot) / (slots - 1)).clamp(4, maxGap).toDouble()
-            : maxGap;
-        return _buildTransportRow(context, engine, session, cs, slot, gap);
+      ),
+      material: (BuildContext context) {
+        return LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            // 六格 64dp + 五道 12dp 间距 = 444dp；窄于此（手机竖屏的歌词栏常只有 320dp 上下）
+            // 时格子等比收窄，下限 48dp 命中区；格子到下限后再收间距（下限 4），不让按钮行
+            // 溢出、不换行。
+            const double maxSlot = 64;
+            const double maxGap = 12;
+            const int slots = 6;
+            final double width = constraints.maxWidth;
+            final double fit = width.isFinite
+                ? (width - (slots - 1) * maxGap) / slots
+                : maxSlot;
+            final double slot = fit.clamp(48, maxSlot).toDouble();
+            final double gap = width.isFinite
+                ? ((width - slots * slot) / (slots - 1))
+                      .clamp(4, maxGap)
+                      .toDouble()
+                : maxGap;
+            return _buildTransportRow(context, engine, session, cs, slot, gap);
+          },
+        );
       },
     );
   }
@@ -3069,52 +3074,58 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           ? Center(child: _buildActionRow(context))
           : const SizedBox.shrink();
     }
-    if (isGlassDesign(context)) return _buildAppleTools(context, actions);
-    return Wrap(
-      alignment: WrapAlignment.center,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: <Widget>[
-        FushiIconButtonControl(
-          key: const ValueKey<String>('music_lyrics_offset_earlier'),
-          icon: const FushiIcon(FushiIcons.remove),
-          tooltip: t.music_lyrics_offset_later,
-          onPressed: () => _nudgeOffset(-kMusicLyricsOffsetStepMs),
-        ),
-        Text(
-          t.music_lyrics_offset_value(ms: _offsetMs),
-          style: context.fushiType.bodySmall,
-        ),
-        FushiIconButtonControl(
-          key: const ValueKey<String>('music_lyrics_offset_later'),
-          icon: const FushiIcon(FushiIcons.add),
-          tooltip: t.music_lyrics_offset_earlier,
-          onPressed: () => _nudgeOffset(kMusicLyricsOffsetStepMs),
-        ),
-        // 托管播放的后端（MusicKit 等）做不了音频时间轴上的循环：不给入口。
-        if (_engine.capabilities.abLoop)
-          FushiIconButtonControl(
-            key: const ValueKey<String>('music_lyrics_ab_loop'),
-            icon: const FushiIcon(FushiIcons.repeat),
-            isSelected: _loopLines != null,
-            tooltip: _loopLines == null
-                ? t.music_lyrics_ab_loop_line
-                : t.music_lyrics_ab_loop_off,
-            onPressed: () => unawaited(_toggleLoop()),
-          ),
-        // 循环开着时才出现「再加一行」（多行循环），带进出场动效。
-        AnimatedSwitcher(
-          duration: fushiMotionDuration(context, FushiMotion.short),
-          child: _loopLines == null
-              ? const SizedBox.shrink()
-              : FushiIconButtonControl(
-                  key: const ValueKey<String>('music_lyrics_ab_loop_extend'),
-                  icon: const FushiIcon(FushiIcons.addCircle),
-                  tooltip: t.music_lyrics_ab_loop_extend,
-                  onPressed: () => unawaited(_extendLoop()),
-                ),
-        ),
-        if (actions) _buildActionRow(context),
-      ],
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildAppleTools(context, actions),
+      material: (BuildContext context) {
+        return Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            FushiIconButtonControl(
+              key: const ValueKey<String>('music_lyrics_offset_earlier'),
+              icon: const FushiIcon(FushiIcons.remove),
+              tooltip: t.music_lyrics_offset_later,
+              onPressed: () => _nudgeOffset(-kMusicLyricsOffsetStepMs),
+            ),
+            Text(
+              t.music_lyrics_offset_value(ms: _offsetMs),
+              style: context.fushiType.bodySmall,
+            ),
+            FushiIconButtonControl(
+              key: const ValueKey<String>('music_lyrics_offset_later'),
+              icon: const FushiIcon(FushiIcons.add),
+              tooltip: t.music_lyrics_offset_earlier,
+              onPressed: () => _nudgeOffset(kMusicLyricsOffsetStepMs),
+            ),
+            // 托管播放的后端（MusicKit 等）做不了音频时间轴上的循环：不给入口。
+            if (_engine.capabilities.abLoop)
+              FushiIconButtonControl(
+                key: const ValueKey<String>('music_lyrics_ab_loop'),
+                icon: const FushiIcon(FushiIcons.repeat),
+                isSelected: _loopLines != null,
+                tooltip: _loopLines == null
+                    ? t.music_lyrics_ab_loop_line
+                    : t.music_lyrics_ab_loop_off,
+                onPressed: () => unawaited(_toggleLoop()),
+              ),
+            // 循环开着时才出现「再加一行」（多行循环），带进出场动效。
+            AnimatedSwitcher(
+              duration: fushiMotionDuration(context, FushiMotion.short),
+              child: _loopLines == null
+                  ? const SizedBox.shrink()
+                  : FushiIconButtonControl(
+                      key: const ValueKey<String>(
+                        'music_lyrics_ab_loop_extend',
+                      ),
+                      icon: const FushiIcon(FushiIcons.addCircle),
+                      tooltip: t.music_lyrics_ab_loop_extend,
+                      onPressed: () => unawaited(_extendLoop()),
+                    ),
+            ),
+            if (actions) _buildActionRow(context),
+          ],
+        );
+      },
     );
   }
 

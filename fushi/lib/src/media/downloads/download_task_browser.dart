@@ -45,6 +45,7 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_popup_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiShellTitleScope;
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'apple/apple_download_task_browser.dart';
 
 enum DownloadTaskSort { created, title, progress, status }
@@ -721,9 +722,7 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
   /// 「出错」那一档没了。chip 换行永不裁字，计数顺带回答了「每档有几条」。
   Widget _buildStatusFilter(Map<DownloadTaskStatusFilter, int> counts) {
     final TextStyle countStyle = context.fushiType.labelSmall.tabular.copyWith(
-      color: isGlassDesign(context)
-          ? appleColorsOf(context).secondaryLabel
-          : Theme.of(context).colorScheme.onSurfaceVariant,
+      color: FushiRoleColors.of(context).secondaryLabel,
     );
     return Semantics(
       container: true,
@@ -966,9 +965,7 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
       segmentCount,
     );
     final TextStyle meta = context.fushiType.labelMedium.tabular.copyWith(
-      color: isGlassDesign(context)
-          ? appleColorsOf(context).secondaryLabel
-          : Theme.of(context).colorScheme.onSurfaceVariant,
+      color: FushiRoleColors.of(context).secondaryLabel,
     );
     final String? cover = _grouping == DownloadTaskGrouping.collection
         ? group.value
@@ -1226,198 +1223,211 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
     final List<DownloadTaskEntry> rendered = rows
         .whereType<DownloadTaskEntry>()
         .toList();
-    if (isGlassDesign(context)) {
-      return _buildApple(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildApple(
         context,
         visible: visible,
         groups: groups,
         rendered: rendered,
         statusCounts: statusCounts,
-      );
-    }
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double page = tokens.spacing.page;
-    // Apple 没有 FAB：「添加」挪进工具行首位（iOS / macOS 的添加动作在栏内，
-    // 见 [_buildTools]）。
-    final bool showFab =
-        widget.onAddTask != null && !_selectionMode && !isGlassDesign(context);
+      ),
+      material: (BuildContext context) {
+        final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+        final double page = tokens.spacing.page;
+        // Apple 没有 FAB：「添加」挪进工具行首位（iOS / macOS 的添加动作在栏内，
+        // 见 [_buildTools]）。
+        final bool showFab =
+            widget.onAddTask != null &&
+            !_selectionMode &&
+            !isGlassDesign(context);
 
-    Widget rowAt(BuildContext context, int index) {
-      final Object row = rows[index];
-      final (int segmentIndex, int segmentCount) = segments[index];
-      // 组内行间是分段缝，组与组之间留一道正常间距。
-      final double gap = segmentIndex >= segmentCount - 1
-          ? tokens.spacing.gap + 4
-          : fushiGroupedListGap(context);
-      if (row is DownloadTaskEntry) {
-        return FushiStaggeredEntrance(
-          key: ValueKey<String>('download-entry-${row.id}'),
-          index: index,
-          child: Padding(
-            padding: EdgeInsets.only(bottom: gap),
-            child: DownloadTaskSegmentScope(
-              index: segmentIndex,
-              count: segmentCount,
-              child: _selectionMode
-                  ? _selectableRow(row)
-                  : row.builder(context),
+        Widget rowAt(BuildContext context, int index) {
+          final Object row = rows[index];
+          final (int segmentIndex, int segmentCount) = segments[index];
+          // 组内行间是分段缝，组与组之间留一道正常间距。
+          final double gap = segmentIndex >= segmentCount - 1
+              ? tokens.spacing.gap + 4
+              : fushiGroupedListGap(context);
+          if (row is DownloadTaskEntry) {
+            return FushiStaggeredEntrance(
+              key: ValueKey<String>('download-entry-${row.id}'),
+              index: index,
+              child: Padding(
+                padding: EdgeInsets.only(bottom: gap),
+                child: DownloadTaskSegmentScope(
+                  index: segmentIndex,
+                  count: segmentCount,
+                  child: _selectionMode
+                      ? _selectableRow(row)
+                      : row.builder(context),
+                ),
+              ),
+            );
+          }
+          return FushiStaggeredEntrance(
+            index: index,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: gap),
+              child: _buildGroupHeader(
+                row as MapEntry<String, List<DownloadTaskEntry>>,
+                segmentCount: segmentCount,
+              ),
+            ),
+          );
+        }
+
+        final Widget body = widget.loading
+            ? SliverToBoxAdapter(child: _buildSkeleton())
+            : rows.isEmpty
+            ? SliverFillRemaining(hasScrollBody: false, child: _buildEmpty())
+            : SliverList.builder(
+                findChildIndexCallback: (Key key) {
+                  final int index = rows.indexWhere(
+                    (Object row) =>
+                        row is DownloadTaskEntry &&
+                        key == ValueKey<String>('download-entry-${row.id}'),
+                  );
+                  return index < 0 ? null : index;
+                },
+                itemCount: rows.length,
+                itemBuilder: rowAt,
+              );
+
+        // 叠放的浮动头部（浏览页一二级页签行）让出的高度：主滚动视图自己在顶部
+        // 占位，内容滚到头部之下（BUG-2975）；不在浮动头部下时为 0。
+        final double chromeInset = FushiFloatingChromeInset.of(context);
+        // 底部同理：手机外壳的悬浮导航胶囊 + 查词 FAB 叠在正文上（外壳 Scaffold
+        // `extendBody`），它们占的高度经 MediaQuery bottom padding 传下来。列表末尾、
+        // 「添加」FAB、宽屏侧窗格与多选批量条都要让出这段，否则最后几条任务被胶囊 /
+        // FAB 盖住、「添加」FAB 压在查词 FAB 上（10-06 反馈）。不在悬浮底栏下时为 0
+        // （桌面 rail / 系统 inset 已被外层 SafeArea 吃掉）。
+        final double bottomInset = MediaQuery.paddingOf(context).bottom;
+        // 多选时批量条贴在列表下方并自己让出 [bottomInset]，列表本身不再重复让。
+        final double listBottomInset = _selectionMode ? 0 : bottomInset;
+
+        // 自动滚动条的轨道按 MediaQuery padding 让位：顶部让出浮动头部，拇指才不会
+        // 画进页签行。
+        final MediaQueryData media = MediaQuery.of(context);
+        Widget scroller({required bool withControls}) => FushiEntranceScope(
+          replayKey: _statusFilter,
+          child: MediaQuery(
+            data: media.copyWith(
+              padding: media.padding.copyWith(top: chromeInset),
+            ),
+            child: CustomScrollView(
+              key: const PageStorageKey<String>('download-task-list'),
+              slivers: <Widget>[
+                SliverToBoxAdapter(child: SizedBox(height: chromeInset)),
+                // 宽屏时横幅进右栏（见 [_buildControls] 的 withHeader）。
+                if (widget.header != null && withControls)
+                  SliverPadding(
+                    // 横幅自带上边距、无内容时零高度：这里只给页边。
+                    padding: EdgeInsets.symmetric(horizontal: page),
+                    sliver: SliverToBoxAdapter(child: widget.header),
+                  ),
+                if (withControls)
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(
+                      page,
+                      tokens.spacing.gap,
+                      page,
+                      4,
+                    ),
+                    sliver: SliverToBoxAdapter(
+                      child: _buildControls(visible, rendered, statusCounts),
+                    ),
+                  ),
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    page,
+                    withControls ? 4 : tokens.spacing.gap,
+                    page,
+                    listBottomInset + (showFab ? 96 : 24),
+                  ),
+                  sliver: body,
+                ),
+              ],
             ),
           ),
         );
-      }
-      return FushiStaggeredEntrance(
-        index: index,
-        child: Padding(
-          padding: EdgeInsets.only(bottom: gap),
-          child: _buildGroupHeader(
-            row as MapEntry<String, List<DownloadTaskEntry>>,
-            segmentCount: segmentCount,
-          ),
-        ),
-      );
-    }
 
-    final Widget body = widget.loading
-        ? SliverToBoxAdapter(child: _buildSkeleton())
-        : rows.isEmpty
-        ? SliverFillRemaining(hasScrollBody: false, child: _buildEmpty())
-        : SliverList.builder(
-            findChildIndexCallback: (Key key) {
-              final int index = rows.indexWhere(
-                (Object row) =>
-                    row is DownloadTaskEntry &&
-                    key == ValueKey<String>('download-entry-${row.id}'),
-              );
-              return index < 0 ? null : index;
-            },
-            itemCount: rows.length,
-            itemBuilder: rowAt,
-          );
-
-    // 叠放的浮动头部（浏览页一二级页签行）让出的高度：主滚动视图自己在顶部
-    // 占位，内容滚到头部之下（BUG-2975）；不在浮动头部下时为 0。
-    final double chromeInset = FushiFloatingChromeInset.of(context);
-    // 底部同理：手机外壳的悬浮导航胶囊 + 查词 FAB 叠在正文上（外壳 Scaffold
-    // `extendBody`），它们占的高度经 MediaQuery bottom padding 传下来。列表末尾、
-    // 「添加」FAB、宽屏侧窗格与多选批量条都要让出这段，否则最后几条任务被胶囊 /
-    // FAB 盖住、「添加」FAB 压在查词 FAB 上（10-06 反馈）。不在悬浮底栏下时为 0
-    // （桌面 rail / 系统 inset 已被外层 SafeArea 吃掉）。
-    final double bottomInset = MediaQuery.paddingOf(context).bottom;
-    // 多选时批量条贴在列表下方并自己让出 [bottomInset]，列表本身不再重复让。
-    final double listBottomInset = _selectionMode ? 0 : bottomInset;
-
-    // 自动滚动条的轨道按 MediaQuery padding 让位：顶部让出浮动头部，拇指才不会
-    // 画进页签行。
-    final MediaQueryData media = MediaQuery.of(context);
-    Widget scroller({required bool withControls}) => FushiEntranceScope(
-      replayKey: _statusFilter,
-      child: MediaQuery(
-        data: media.copyWith(padding: media.padding.copyWith(top: chromeInset)),
-        child: CustomScrollView(
-          key: const PageStorageKey<String>('download-task-list'),
-          slivers: <Widget>[
-            SliverToBoxAdapter(child: SizedBox(height: chromeInset)),
-            // 宽屏时横幅进右栏（见 [_buildControls] 的 withHeader）。
-            if (widget.header != null && withControls)
-              SliverPadding(
-                // 横幅自带上边距、无内容时零高度：这里只给页边。
-                padding: EdgeInsets.symmetric(horizontal: page),
-                sliver: SliverToBoxAdapter(child: widget.header),
-              ),
-            if (withControls)
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(page, tokens.spacing.gap, page, 4),
-                sliver: SliverToBoxAdapter(
-                  child: _buildControls(visible, rendered, statusCounts),
+        Widget withFab(Widget child) => Stack(
+          children: <Widget>[
+            Positioned.fill(child: child),
+            if (showFab)
+              PositionedDirectional(
+                end: page,
+                // 坐在悬浮底栏（导航胶囊 + 查词 FAB）之上，与查词 FAB 右对齐竖向堆叠
+                // （M3E：主 FAB 在上、底栏 FAB 在下，不互相覆盖）。
+                bottom: listBottomInset + page,
+                child: FushiFab(
+                  key: const ValueKey<String>('download-task-add-fab'),
+                  heroTag: null,
+                  tooltip: t.download_task_add,
+                  icon: const FushiIcon(FushiIcons.add),
+                  label: Text(t.download_task_add),
+                  onPressed: widget.onAddTask,
                 ),
               ),
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(
-                page,
-                withControls ? 4 : tokens.spacing.gap,
-                page,
-                listBottomInset + (showFab ? 96 : 24),
-              ),
-              sliver: body,
-            ),
           ],
-        ),
-      ),
-    );
+        );
 
-    Widget withFab(Widget child) => Stack(
-      children: <Widget>[
-        Positioned.fill(child: child),
-        if (showFab)
-          PositionedDirectional(
-            end: page,
-            // 坐在悬浮底栏（导航胶囊 + 查词 FAB）之上，与查词 FAB 右对齐竖向堆叠
-            // （M3E：主 FAB 在上、底栏 FAB 在下，不互相覆盖）。
-            bottom: listBottomInset + page,
-            child: FushiFab(
-              key: const ValueKey<String>('download-task-add-fab'),
-              heroTag: null,
-              tooltip: t.download_task_add,
-              icon: const FushiIcon(FushiIcons.add),
-              label: Text(t.download_task_add),
-              onPressed: widget.onAddTask,
-            ),
-          ),
-      ],
-    );
-
-    // Ctrl+F（librarySearch）聚焦任务搜索框：浏览页 / 下载面板外面没有
-    // FushiHeaderSearchKeys，不在这里接就没人处理（反馈 zOC-x2RB4w）。
-    return FushiSearchFocusKeys(
-      focusNode: _searchFocus,
-      controller: _search,
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final bool wide =
-              constraints.maxWidth >= kDownloadBrowserWideBreakpoint;
-          final Widget main = wide
-              ? Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    Expanded(child: withFab(scroller(withControls: false))),
-                    // 右侧窗格：汇总 hero + 状态分段 + 搜索 + 工具，独立滚动。
-                    SizedBox(
-                      width: 360,
-                      child: SingleChildScrollView(
-                        key: const ValueKey<String>('download-task-side-pane'),
-                        // 主列表才是分区的主滚动视图（顶栏收起 / 回顶跟它走）；侧窗格
-                        // 若也继承 PrimaryScrollController，宽屏下一个控制器挂两个
-                        // position，Scrollbar 断言。
-                        primary: false,
-                        padding: EdgeInsets.fromLTRB(
-                          0,
-                          chromeInset + tokens.spacing.gap,
-                          page,
-                          page + listBottomInset,
+        // Ctrl+F（librarySearch）聚焦任务搜索框：浏览页 / 下载面板外面没有
+        // FushiHeaderSearchKeys，不在这里接就没人处理（反馈 zOC-x2RB4w）。
+        return FushiSearchFocusKeys(
+          focusNode: _searchFocus,
+          controller: _search,
+          child: LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints constraints) {
+              final bool wide =
+                  constraints.maxWidth >= kDownloadBrowserWideBreakpoint;
+              final Widget main = wide
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Expanded(child: withFab(scroller(withControls: false))),
+                        // 右侧窗格：汇总 hero + 状态分段 + 搜索 + 工具，独立滚动。
+                        SizedBox(
+                          width: 360,
+                          child: SingleChildScrollView(
+                            key: const ValueKey<String>(
+                              'download-task-side-pane',
+                            ),
+                            // 主列表才是分区的主滚动视图（顶栏收起 / 回顶跟它走）；侧窗格
+                            // 若也继承 PrimaryScrollController，宽屏下一个控制器挂两个
+                            // position，Scrollbar 断言。
+                            primary: false,
+                            padding: EdgeInsets.fromLTRB(
+                              0,
+                              chromeInset + tokens.spacing.gap,
+                              page,
+                              page + listBottomInset,
+                            ),
+                            child: _buildControls(
+                              visible,
+                              rendered,
+                              statusCounts,
+                              withHeader: true,
+                            ),
+                          ),
                         ),
-                        child: _buildControls(
-                          visible,
-                          rendered,
-                          statusCounts,
-                          withHeader: true,
-                        ),
-                      ),
+                      ],
+                    )
+                  : withFab(scroller(withControls: true));
+              return Column(
+                children: <Widget>[
+                  Expanded(child: main),
+                  if (_selectionMode)
+                    Padding(
+                      padding: EdgeInsets.only(bottom: bottomInset),
+                      child: _buildBatchBar(rendered),
                     ),
-                  ],
-                )
-              : withFab(scroller(withControls: true));
-          return Column(
-            children: <Widget>[
-              Expanded(child: main),
-              if (_selectionMode)
-                Padding(
-                  padding: EdgeInsets.only(bottom: bottomInset),
-                  child: _buildBatchBar(rendered),
-                ),
-            ],
-          );
-        },
-      ),
+                ],
+              );
+            },
+          ),
+        );
+      },
     );
   }
 }

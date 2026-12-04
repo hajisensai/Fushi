@@ -89,6 +89,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show fushiAppleMacScale, fushiAppleUsesMacMetrics;
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'browse/apple/apple_browse_layout.part.dart';
 
 /// 「浏览」页签（Mihon 的 Browse 形态）：来源 / 扩展 / 发现 / 下载。
@@ -1207,79 +1208,83 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     // 页签（见 [_syncTabController]）。
     final TabController controller = _syncTabController(tabs);
     // Cupertino：Apple 外壳（大标题菜单 / 侧栏一级 + scope bar），M3E 原样在下面。
-    if (isGlassDesign(context)) return _buildApple(tabs, controller);
-    // 整页是 .torrent 的落点（桌面拖放）；移动端 FushiFileDropTarget 直接透传。
-    return FushiFileDropTarget(
-      debugLabel: 'downloads',
-      onDrop: _handleDownloadsDrop,
-      // 2026-10 体验优化：BUG-1003 的 inset 关闭原先对整页生效，来源 / 扩展 /
-      // 发现页签里的搜索框在手机上会被软键盘直接盖住、列表也滚不到底。只在
-      // 「下载」页签（贴底任务区）关 inset，其它页签恢复默认让键盘顶起 body。
-      child: AnimatedBuilder(
-        animation: controller,
-        builder: (BuildContext context, Widget? body) {
-          final bool onDownloads =
-              tabs[controller.index.clamp(0, tabs.length - 1)] ==
-              BrowseTab.downloads;
-          return Scaffold(
-            // BUG-1003：下载页签把输入框放在上半部、任务折叠区贴底、中段列表是
-            // 唯一的 Expanded。默认 resizeToAvoidBottomInset:true 时，手机软键盘
-            // 弹出会压掉 body 高度、顶掉贴底任务区。在该页签关掉 inset 让键盘
-            // 只覆盖下半部（打字时本就不看），顶部输入框保持可见、布局不反流。
-            resizeToAvoidBottomInset: !onDownloads,
-            body: body,
-          );
-        },
-        // 作为 home tab 时外层已有 SafeArea，这里的 SafeArea 兜的是独立 push
-        // 进来（设置入口）时的状态栏避让，双层无副作用。
-        child: SafeArea(
-          bottom: false,
-          // 头部（一级页签行）叠在正文上、随滚动收放（与库页同一套，见
-          // [FushiFloatingChromeOverlay]）；各页签的二级页签行在 [_BrowseSwipeSections]
-          // 里同样叠放，排在这一行下面、一起收。
-          child: FushiFloatingChromeScope(
-            controller: _chrome,
-            child: FushiFloatingChromeOverlay(
-              // 重设计外壳下一级页签行画成页头大字（`fushi_page_masthead.dart`）：
-              // 页名 + 徽标 + 一级切换大字；各页签的内容域二级行仍由
-              // [_BrowseSwipeSections] 叠在下面。两套设计系统（MD3 / Apple 玻璃）
-              // 都画，与库页外壳（[MediaLibraryShell]）同一份顶栏。
-              masthead: true,
-              chrome: _buildHeader(controller, tabs),
-              child: NotificationListener<ScrollNotification>(
-                onNotification: _onScroll,
-                // 只在选中页签变化时重建（controller 的 notifyListeners 只在下标
-                // 变化时触发），用来给隐藏页签关焦点。
-                child: AnimatedBuilder(
-                  animation: controller,
-                  builder: (BuildContext context, Widget? _) => TabBarView(
-                    // 页签序列一变就整个换新：旧 TabBarView 的 PageController 停在
-                    // 旧下标上，换绑新控制器的那一帧会先把旧下标处（多半是新插进来
-                    // 的「来源」）建出来再跳走——白建一个页签还被保活。
-                    key: ValueKey<String>(
-                      tabs.map((BrowseTab tab) => tab.name).join(','),
-                    ),
-                    controller: controller,
-                    children: <Widget>[
-                      for (final BrowseTab tab in tabs)
-                        _BrowseTabKeepAlive(
-                          key: ValueKey<BrowseTab>(tab),
-                          active: tabs[controller.index] == tab,
-                          child: switch (tab) {
-                            BrowseTab.sources ||
-                            BrowseTab.extensions => _buildOnlineTab(),
-                            BrowseTab.discover => _buildResourceHub(),
-                            BrowseTab.downloads => _buildDownloadsTab(),
-                          },
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildApple(tabs, controller),
+      material: (BuildContext context) {
+        // 整页是 .torrent 的落点（桌面拖放）；移动端 FushiFileDropTarget 直接透传。
+        return FushiFileDropTarget(
+          debugLabel: 'downloads',
+          onDrop: _handleDownloadsDrop,
+          // 2026-10 体验优化：BUG-1003 的 inset 关闭原先对整页生效，来源 / 扩展 /
+          // 发现页签里的搜索框在手机上会被软键盘直接盖住、列表也滚不到底。只在
+          // 「下载」页签（贴底任务区）关 inset，其它页签恢复默认让键盘顶起 body。
+          child: AnimatedBuilder(
+            animation: controller,
+            builder: (BuildContext context, Widget? body) {
+              final bool onDownloads =
+                  tabs[controller.index.clamp(0, tabs.length - 1)] ==
+                  BrowseTab.downloads;
+              return Scaffold(
+                // BUG-1003：下载页签把输入框放在上半部、任务折叠区贴底、中段列表是
+                // 唯一的 Expanded。默认 resizeToAvoidBottomInset:true 时，手机软键盘
+                // 弹出会压掉 body 高度、顶掉贴底任务区。在该页签关掉 inset 让键盘
+                // 只覆盖下半部（打字时本就不看），顶部输入框保持可见、布局不反流。
+                resizeToAvoidBottomInset: !onDownloads,
+                body: body,
+              );
+            },
+            // 作为 home tab 时外层已有 SafeArea，这里的 SafeArea 兜的是独立 push
+            // 进来（设置入口）时的状态栏避让，双层无副作用。
+            child: SafeArea(
+              bottom: false,
+              // 头部（一级页签行）叠在正文上、随滚动收放（与库页同一套，见
+              // [FushiFloatingChromeOverlay]）；各页签的二级页签行在 [_BrowseSwipeSections]
+              // 里同样叠放，排在这一行下面、一起收。
+              child: FushiFloatingChromeScope(
+                controller: _chrome,
+                child: FushiFloatingChromeOverlay(
+                  // 重设计外壳下一级页签行画成页头大字（`fushi_page_masthead.dart`）：
+                  // 页名 + 徽标 + 一级切换大字；各页签的内容域二级行仍由
+                  // [_BrowseSwipeSections] 叠在下面。两套设计系统（MD3 / Apple 玻璃）
+                  // 都画，与库页外壳（[MediaLibraryShell]）同一份顶栏。
+                  masthead: true,
+                  chrome: _buildHeader(controller, tabs),
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: _onScroll,
+                    // 只在选中页签变化时重建（controller 的 notifyListeners 只在下标
+                    // 变化时触发），用来给隐藏页签关焦点。
+                    child: AnimatedBuilder(
+                      animation: controller,
+                      builder: (BuildContext context, Widget? _) => TabBarView(
+                        // 页签序列一变就整个换新：旧 TabBarView 的 PageController 停在
+                        // 旧下标上，换绑新控制器的那一帧会先把旧下标处（多半是新插进来
+                        // 的「来源」）建出来再跳走——白建一个页签还被保活。
+                        key: ValueKey<String>(
+                          tabs.map((BrowseTab tab) => tab.name).join(','),
                         ),
-                    ],
+                        controller: controller,
+                        children: <Widget>[
+                          for (final BrowseTab tab in tabs)
+                            _BrowseTabKeepAlive(
+                              key: ValueKey<BrowseTab>(tab),
+                              active: tabs[controller.index] == tab,
+                              child: switch (tab) {
+                                BrowseTab.sources ||
+                                BrowseTab.extensions => _buildOnlineTab(),
+                                BrowseTab.discover => _buildResourceHub(),
+                                BrowseTab.downloads => _buildDownloadsTab(),
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

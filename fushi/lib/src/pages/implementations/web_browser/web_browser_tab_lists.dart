@@ -24,6 +24,7 @@ import 'package:fushi/src/web_browser/data/web_browser_store.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_favicon.dart';
 import 'package:fushi/src/web_browser/tabs/web_browser_tab.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:window_manager/window_manager.dart' show DragToMoveArea;
 
 /// 侧边栏 / 顶部标签栏 / 标签页网格共用的标签操作。
@@ -68,9 +69,8 @@ Color _selectedColor(BuildContext context) => isGlassDesign(context)
     ? appleColorsOf(context).accent.withValues(alpha: 0.16)
     : Theme.of(context).colorScheme.secondaryContainer;
 
-Color _dimColor(BuildContext context) => isGlassDesign(context)
-    ? appleColorsOf(context).secondaryLabel
-    : Theme.of(context).colorScheme.onSurfaceVariant;
+Color _dimColor(BuildContext context) =>
+    FushiRoleColors.of(context).secondaryLabel;
 
 Widget _favicon(WebBrowserTab tab, {double size = 20}) => tab.incognito
     ? SizedBox.square(
@@ -180,9 +180,7 @@ class WebBrowserTabStrip extends StatelessWidget {
     return Container(
       key: const ValueKey<String>('web-browser-tab-strip'),
       height: kWebBrowserTabStripHeight,
-      color: isGlassDesign(context)
-          ? appleColorsOf(context).groupedBackground
-          : Theme.of(context).colorScheme.surface,
+      color: FushiRoleColors.of(context).pageBackground,
       padding: const EdgeInsets.symmetric(horizontal: 8).add(captionInsets),
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints box) {

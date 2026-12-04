@@ -2,12 +2,14 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/fushi_color_roles.dart';
 
 /// 功能页按设计系统（M3E / Apple）区分的唯一入口（O2 skin-branch-leaks-into-features）。
 ///
 /// 皮肤判据只有 [isGlassDesign]（墨水屏强制 M3E、读不到扩展按 M3E），它只许在
 /// `utils/components/**`、`utils/adaptive/**` 里读；功能页需要两套设计系统时只有
-/// 三种写法，守卫 `test/build/skin_branch_guard_test.dart` 把其余写法判红：
+/// 三种写法，棘轮 `test/widgets/glass/skin_branch_leak_ratchet_test.dart` 把组件层
+/// 之外的判据读取（含转手的 bool 判据）按文件锁死、只减不增：
 ///
 /// - 颜色：读 [FushiRoleColors] 的语义角色，不手写「Apple 取系统色 / MD3 取
 ///   ColorScheme」三元。
@@ -57,6 +59,8 @@ class FushiRoleColors {
     required this.accent,
     required this.destructive,
     required this.warning,
+    required this.success,
+    required this.inlineAction,
     required this.pageBackground,
   });
 
@@ -75,6 +79,13 @@ class FushiRoleColors {
   /// 警示：Apple warning / MD3 tertiary。
   final Color warning;
 
+  /// 成功 / 完成：Apple success / MD3 tertiary。
+  final Color success;
+
+  /// 列表行内可点的操作字形：Apple accent（iOS 列表行里的可点图标口径）/ MD3
+  /// onSurfaceVariant（中性）。
+  final Color inlineAction;
+
   /// 页面底：Apple groupedBackground / MD3 surface。
   final Color pageBackground;
 
@@ -88,6 +99,8 @@ class FushiRoleColors {
         accent: apple.accent,
         destructive: apple.destructive,
         warning: apple.warning,
+        success: apple.success,
+        inlineAction: apple.accent,
         pageBackground: apple.groupedBackground,
       );
     }
@@ -97,7 +110,24 @@ class FushiRoleColors {
       accent: scheme.primary,
       destructive: scheme.error,
       warning: scheme.tertiary,
+      success: scheme.tertiary,
+      inlineAction: scheme.onSurfaceVariant,
       pageBackground: scheme.surface,
     );
   }
+}
+
+/// 语义色调 [tone] 的「着色底 + 前景」一对：M3E 是色调容器
+/// （[FushiColorRoles.containerOf] / [FushiColorRoles.onContainerOf]），Apple 是 iOS
+/// `.bordered` 着色（[FushiColorRoles.accentOf] 16% 底 + 同色字）。
+({Color background, Color foreground}) fushiTintedColors(
+  BuildContext context,
+  FushiTone tone,
+) {
+  final ColorScheme cs = Theme.of(context).colorScheme;
+  if (isGlassDesign(context)) {
+    final Color accent = cs.accentOf(tone);
+    return (background: accent.withValues(alpha: 0.16), foreground: accent);
+  }
+  return (background: cs.containerOf(tone), foreground: cs.onContainerOf(tone));
 }
