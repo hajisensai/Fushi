@@ -19,6 +19,10 @@
 ///
 /// 读不分形态：[chapter] 读任一章（开章恢复、作品页续读）。
 ///
+/// 书已删（`epub_books` 里没有这个 uid）不是违约：删书与 Kavita 对账 / 作品页标记 / 开着的
+/// 阅读器提交本来就可能交错。写入口按结果回 [MangaBookGone]，不写、不广播，由调用方按结果
+/// 跳过；书在库但形态不对（单章作品、文字书）才是调用方违约，抛 [ContractError]。
+///
 /// 同一个数据库只有一个实例（[MangaProgressStore.new] 按库复用），[landings] 才能把每次
 /// 落地广播给同进程里所有订阅者。
 library;
@@ -59,6 +63,31 @@ final class MangaChapterLanding {
 
   /// 这次落地是不是 [session] 自己写的（会话不跟自己的写入）。
   bool fromSession(MangaChapterSession session) => identical(_origin, session);
+}
+
+/// 外来写者（Kavita 采用 / 对账、作品页标已读 / 未读）一次写入的结果。
+sealed class MangaChapterWriteResult {
+  const MangaChapterWriteResult();
+}
+
+/// 写进去了；[chapterKeys] 是真的落了库的章（可能为空：单章作品只认它那一章的 key）。
+final class MangaChaptersWritten extends MangaChapterWriteResult {
+  const MangaChaptersWritten(this.chapterKeys);
+
+  final List<String> chapterKeys;
+}
+
+/// 书已不在库（删书与这次写入交错）：什么都没写、没广播。外来写入与章会话提交共用这一个
+/// 结论（[MangaChapterWriteResult] / [MangaChapterCommitOutcome] 两边都是它）。
+final class MangaBookGone extends MangaChapterWriteResult
+    implements MangaChapterCommitOutcome {
+  const MangaBookGone(this.bookUid);
+
+  final String bookUid;
+
+  /// 书都不在了，会话的位置当然不在库里。
+  @override
+  bool get inPlace => false;
 }
 
 /// 章会话一次提交的结果。
@@ -168,7 +197,8 @@ final class MangaProgressStore {
   }) async {
     if (bookUid.isEmpty || rows.isEmpty) return const <String>[];
     final List<String> written = await _db.transaction(() async {
-      if (await _db.bookProgressShapeOf(bookUid) is! MangaChapteredProgress) {
+      // 书已删 / 单章作品都不写（返回空）。
+      if (await _shapeOf(bookUid) is! MangaChapteredProgress) {
         return const <String>[];
       }
       return _db.upsertMangaChapterStatesWhere(
@@ -182,8 +212,8 @@ final class MangaProgressStore {
   }
 
   /// Kavita 采用服务器一章的进度（[clearRead] 同时撤掉已读标记，同一个事务）。只收章节式
-  /// 作品（Kavita 漫画条目恒是章节式）。
-  Future<void> adoptChapter({
+  /// 作品（Kavita 漫画条目恒是章节式）；书已删回 [MangaBookGone]。
+  Future<MangaChapterWriteResult> adoptChapter({
     required String bookUid,
     required String chapterKey,
     required int lastPage,
@@ -191,9 +221,11 @@ final class MangaProgressStore {
     int? readAt,
     bool clearRead = false,
   }) async {
-    if (bookUid.isEmpty || chapterKey.isEmpty) return;
-    await _db.transaction(() async {
-      await _requireChaptered(bookUid);
+    if (bookUid.isEmpty || chapterKey.isEmpty) {
+      return const MangaChaptersWritten(<String>[]);
+    }
+    final bool present = await _db.transaction(() async {
+      if (!await _chapteredUnlessGone(bookUid)) return false;
       await _db.saveMangaChapterState(
         bookUid: bookUid,
         chapterKey: chapterKey,
@@ -207,24 +239,33 @@ final class MangaProgressStore {
           chapterKey: chapterKey,
         );
       }
+      return true;
     });
+    if (!present) return MangaBookGone(bookUid);
     await _broadcast(bookUid, <String>[chapterKey], origin: null);
+    return MangaChaptersWritten(<String>[chapterKey]);
   }
 
   /// Kavita 对账 / 标记一批章（一个事务、同一个戳，`FushiDatabase.saveMangaChapterStates`）。
-  /// 只收章节式作品。
-  Future<void> adoptChapters({
+  /// 只收章节式作品；书已删回 [MangaBookGone]。
+  Future<MangaChapterWriteResult> adoptChapters({
     required String bookUid,
     required List<MangaChapterStateWrite> writes,
   }) async {
-    if (bookUid.isEmpty || writes.isEmpty) return;
-    await _db.transaction(() async {
-      await _requireChaptered(bookUid);
+    if (bookUid.isEmpty || writes.isEmpty) {
+      return const MangaChaptersWritten(<String>[]);
+    }
+    final bool present = await _db.transaction(() async {
+      if (!await _chapteredUnlessGone(bookUid)) return false;
       await _db.saveMangaChapterStates(bookUid: bookUid, writes: writes);
+      return true;
     });
-    await _broadcast(bookUid, <String>[
+    if (!present) return MangaBookGone(bookUid);
+    final List<String> keys = <String>[
       for (final MangaChapterStateWrite w in writes) w.chapterKey,
-    ], origin: null);
+    ];
+    await _broadcast(bookUid, keys, origin: null);
+    return MangaChaptersWritten(keys);
   }
 
   /// 作品页把 [chapterKeys] 标为已读（[read]）/ 未读：位置不动，读完标记置上 / 撤掉，戳
@@ -232,8 +273,9 @@ final class MangaProgressStore {
   ///
   /// 按书的形态走它唯一的写路径：章节式作品经本仓写章状态并广播；单章作品那一章是书级
   /// 进度，经书级进度仓（`ReaderProgressStore`）提交，读完标记作为附带写入随同一事务落——
-  /// 开着的阅读器会话收到它的落地广播。单章作品只认它那一章的 key，别的 key 不写。
-  Future<void> markChaptersRead({
+  /// 开着的阅读器会话收到它的落地广播。单章作品只认它那一章的 key，别的 key 不写。书已删
+  /// 回 [MangaBookGone]；书在库却不是漫画是调用方违约，抛 [ContractError]。
+  Future<MangaChapterWriteResult> markChaptersRead({
     required String bookUid,
     required List<String> chapterKeys,
     required bool read,
@@ -242,12 +284,18 @@ final class MangaProgressStore {
       for (final String key in chapterKeys)
         if (key.isNotEmpty) key,
     ];
-    if (bookUid.isEmpty || keys.isEmpty) return;
-    switch (await _db.bookProgressShapeOf(bookUid)) {
+    if (bookUid.isEmpty || keys.isEmpty) {
+      return const MangaChaptersWritten(<String>[]);
+    }
+    switch (await _shapeOf(bookUid)) {
+      case null:
+        return MangaBookGone(bookUid);
       case MangaVolumeProgress(:final String chapterKey):
-        if (keys.contains(chapterKey)) {
-          await _markVolumeRead(bookUid, chapterKey, read: read);
+        if (!keys.contains(chapterKey)) {
+          return const MangaChaptersWritten(<String>[]);
         }
+        await _markVolumeRead(bookUid, chapterKey, read: read);
+        return MangaChaptersWritten(<String>[chapterKey]);
       case MangaChapteredProgress():
         if (read) {
           await _db.markMangaChaptersRead(bookUid: bookUid, chapterKeys: keys);
@@ -255,6 +303,7 @@ final class MangaProgressStore {
           await _db.clearMangaChaptersRead(bookUid: bookUid, chapterKeys: keys);
         }
         await _broadcast(bookUid, keys, origin: null);
+        return MangaChaptersWritten(keys);
       case TextBookProgress():
         throw ContractError.value(bookUid, 'bookUid', 'not a manga book');
     }
@@ -298,7 +347,9 @@ final class MangaProgressStore {
     required int? readAt,
   }) async {
     final MangaChapterCommitOutcome outcome = await _db.transaction(() async {
-      await _requireChaptered(session.bookUid);
+      if (!await _chapteredUnlessGone(session.bookUid)) {
+        return MangaBookGone(session.bookUid);
+      }
       final MangaChapterStateRow? row = await _db.getMangaChapterState(
         bookUid: session.bookUid,
         chapterKey: session.chapterKey,
@@ -348,9 +399,18 @@ final class MangaProgressStore {
       (readAt != null && current.readAt == null) ||
       (pageCount != null && pageCount != current.pageCount);
 
-  /// 本仓的写入只收章节式作品（单章作品那一章归书级进度仓，见库文档）。
-  Future<void> _requireChaptered(String bookUid) async {
-    if ((await _db.bookProgressShapeOf(bookUid)) is! MangaChapteredProgress) {
+  /// [bookUid] 在库时的书级进度形态；书已不在库（删了）返回 null。判据就是书行的
+  /// [BookProgressShape.of]（`progressShape`），不经把「不在库」当文字书的
+  /// `bookProgressShapeOf`——那个口径对本仓会把删书误报成违约。
+  Future<BookProgressShape?> _shapeOf(String bookUid) async =>
+      (await _db.getEpubBookByUid(bookUid))?.progressShape;
+
+  /// 本仓的写入只收章节式作品（单章作品那一章归书级进度仓，见库文档）：章节式返回 true；
+  /// 书已删返回 false（调用方回 [MangaBookGone]）；书在库却不是章节式是违约，抛。
+  Future<bool> _chapteredUnlessGone(String bookUid) async {
+    final BookProgressShape? shape = await _shapeOf(bookUid);
+    if (shape == null) return false;
+    if (shape is! MangaChapteredProgress) {
       throw ContractError.value(
         bookUid,
         'bookUid',
@@ -358,6 +418,7 @@ final class MangaProgressStore {
             '(ReaderProgressStore), not per chapter',
       );
     }
+    return true;
   }
 
   /// 把刚写下的 [chapterKeys] 现读出来逐行广播。
@@ -440,7 +501,8 @@ final class MangaChapterSession {
   /// 提交会话当前的位置：[page] 0 起，[fraction] 是阅读器坐标里的偏移（翻页 0，webtoon
   /// 千分比），按原值落库。[readAt] 只在读完该章时传（null = 不改已读状态）；[pageCount]
   /// 为 null 沿用既有值。写进去了基线挪到新行；库里本来就是这个位置时基线挪到现行行；被
-  /// 挡下时基线不动（之后同一个没动过的位置再写仍让位给外部落地）。
+  /// 挡下时基线不动（之后同一个没动过的位置再写仍让位给外部落地）；书已删回 [MangaBookGone]，
+  /// 什么都不写。
   Future<MangaChapterCommitOutcome> commit({
     required int page,
     required int fraction,
@@ -459,6 +521,8 @@ final class MangaChapterSession {
       case MangaChapterAligned(current: final MangaChapterProgress row):
         _base = _MangaChapterMark.of(row);
       case MangaChapterKept():
+      // 书已删：没写，基线不动（会话所在的阅读器随书一起失效）。
+      case MangaBookGone():
     }
     return outcome;
   }

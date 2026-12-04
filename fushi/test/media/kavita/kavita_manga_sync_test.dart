@@ -894,6 +894,51 @@ void main() {
     expect(store.lastSyncAt('a', '2'), isNull);
   });
 
+  group('book deleted mid-sync is skipped, not an error', () {
+    setUp(() async {
+      ErrorLogService.instance.clear();
+      await db.deleteEpubBook('kavita-series-42');
+    });
+
+    List<String> diagnostics() => <String>[
+      for (final ErrorLogEntry e in ErrorLogService.instance.diagnosticEntries)
+        e.source,
+    ];
+
+    test('reconcile writes nothing and logs no error', () async {
+      final int written = await reconcileKavitaChapterStates(
+        db: db,
+        bookUid: _uid,
+        chapters: <OnlineMangaChapter>[
+          OnlineMangaChapter(
+            key: _chapterKey,
+            name: 'c',
+            raw: const <String, Object?>{'pages': 10, 'pagesRead': 4},
+          ),
+        ],
+      );
+      expect(written, 0);
+      expect(await db.getMangaChapterStates(_uid), isEmpty);
+      expect(ErrorLogService.instance.entries, isEmpty);
+      expect(diagnostics(), <String>['KavitaMangaSync.reconcile']);
+    });
+
+    test('align mark records no baseline for the gone book', () async {
+      await alignKavitaMangaChapterMark(
+        db: db,
+        stamps: stamps,
+        bookUid: _uid,
+        chapterKey: _chapterKey,
+        read: true,
+        totalPages: 10,
+      );
+      expect(await db.getMangaChapterStates(_uid), isEmpty);
+      expect(stamps.stampOf(_uid, _chapterKey), isNull);
+      expect(ErrorLogService.instance.entries, isEmpty);
+      expect(diagnostics(), <String>['KavitaMangaSync.alignMark']);
+    });
+  });
+
   group('reconcileKavitaChapterStates', () {
     OnlineMangaChapter ch(String key, int pages, int pagesRead) =>
         OnlineMangaChapter(

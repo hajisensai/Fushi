@@ -83,10 +83,14 @@ class _FakeInterconnectBackend extends InterconnectSyncBackend
     // 与真 host 同语义：取较新落库。
     final RemoteBookProgress current =
         hostProgress[bookKey] ?? RemoteBookProgress.empty;
-    hostProgress[bookKey] = resolveBookProgressSync(
-      local: current,
-      remote: progress,
-    );
+    // 与真 host 同一判定（`putBookProgress` 即无前置条件的 `resolveRegisterWrite`）。
+    hostProgress[bookKey] = resolveRegisterWrite(
+      kBookProgressRegister,
+      current: current,
+      incoming: progress,
+      expected: null,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    ).next;
   }
 
   /// host 有声书清单与断点（bookKey → 断点）。

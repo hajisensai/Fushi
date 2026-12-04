@@ -74,75 +74,71 @@ void main() {
     await db.close();
   });
 
-  group('resolveBookProgressSync 纯函数', () {
-    test('remote 时间戳更新 → 取 remote', () {
-      final RemoteBookProgress winner = resolveBookProgressSync(
-        local: const RemoteBookProgress(
-          sectionIndex: 1,
-          normCharOffset: 100,
-          charOffset: 5,
-          updatedAtMs: 10,
-        ),
-        remote: const RemoteBookProgress(
-          sectionIndex: 3,
-          normCharOffset: 200,
-          charOffset: 9,
-          updatedAtMs: 20,
-        ),
+  // 取较新 / 留较新已由下方 putBookProgress 组的「上报新 / 旧时间戳」钉住；这里钉同戳与
+  // 都无戳时的内容次序（读得更远者胜），走生产入口（host 写入判定 + 书级进度仓落库）。
+  group('putBookProgress 同戳 / 无戳时的次序', () {
+    test('同戳、上报读得更远 → 覆盖（先比 section 再比 normCharOffset）', () async {
+      await _seedHostBook(db, 'BookTieFar');
+      await _seedLocalPosition(
+        db,
+        bookKey: 'BookTieFar',
+        sectionIndex: 2,
+        normCharOffset: 100,
+        charOffset: 1,
+        updatedAt: 7000,
       );
-      expect(winner.sectionIndex, 3);
-      expect(winner.normCharOffset, 200);
-      expect(winner.updatedAtMs, 20);
-    });
-
-    test('local 时间戳更新 → 取 local', () {
-      final RemoteBookProgress winner = resolveBookProgressSync(
-        local: const RemoteBookProgress(
-          sectionIndex: 5,
-          normCharOffset: 50,
-          charOffset: 1,
-          updatedAtMs: 99,
-        ),
-        remote: const RemoteBookProgress(
-          sectionIndex: 1,
-          normCharOffset: 10,
-          charOffset: 1,
-          updatedAtMs: 1,
-        ),
-      );
-      expect(winner.sectionIndex, 5);
-      expect(winner.updatedAtMs, 99);
-    });
-
-    test('时间戳相等 → 取读得更远者（先比 section 再比 normCharOffset）', () {
-      final RemoteBookProgress winner = resolveBookProgressSync(
-        local: const RemoteBookProgress(
-          sectionIndex: 2,
-          normCharOffset: 100,
-          charOffset: 1,
-          updatedAtMs: 7,
-        ),
-        remote: const RemoteBookProgress(
+      await _svc(db).putBookProgress(
+        'BookTieFar',
+        const RemoteBookProgress(
           sectionIndex: 2,
           normCharOffset: 300,
           charOffset: 1,
-          updatedAtMs: 7,
+          updatedAtMs: 7000,
         ),
       );
-      expect(winner.normCharOffset, 300); // remote 更远
+      final ReaderPositionRow row = (await _positionOf(db, 'BookTieFar'))!;
+      expect(row.sectionIndex, 2);
+      expect(row.normCharOffset, 300);
     });
 
-    test('两侧都无记录（updatedAt=0）→ 取位置更靠后者', () {
-      final RemoteBookProgress winner = resolveBookProgressSync(
-        local: RemoteBookProgress.empty,
-        remote: const RemoteBookProgress(
+    test('同戳、上报读得更近 → 保留 host', () async {
+      await _seedHostBook(db, 'BookTieNear');
+      await _seedLocalPosition(
+        db,
+        bookKey: 'BookTieNear',
+        sectionIndex: 3,
+        normCharOffset: 0,
+        charOffset: 1,
+        updatedAt: 7000,
+      );
+      await _svc(db).putBookProgress(
+        'BookTieNear',
+        const RemoteBookProgress(
+          sectionIndex: 2,
+          normCharOffset: 900,
+          charOffset: 1,
+          updatedAtMs: 7000,
+        ),
+      );
+      final ReaderPositionRow row = (await _positionOf(db, 'BookTieNear'))!;
+      expect(row.sectionIndex, 3);
+      expect(row.normCharOffset, 0);
+      expect(row.updatedAt, 7000);
+    });
+
+    test('host 无记录、上报也无戳 → 取位置更靠后者（上报）', () async {
+      await _seedHostBook(db, 'BookNoStamp');
+      await _svc(db).putBookProgress(
+        'BookNoStamp',
+        const RemoteBookProgress(
           sectionIndex: 1,
           normCharOffset: 0,
           charOffset: -1,
           updatedAtMs: 0,
         ),
       );
-      expect(winner.sectionIndex, 1);
+      final ReaderPositionRow row = (await _positionOf(db, 'BookNoStamp'))!;
+      expect(row.sectionIndex, 1);
     });
   });
 

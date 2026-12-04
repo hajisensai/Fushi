@@ -256,6 +256,95 @@ void main() {
       expect(await store.chapter(bookUid: uid, chapterKey: ch), isNull);
     });
 
+    test('书已删：Kavita 采用 / 对账、作品页标记、章会话提交都回 MangaBookGone，不抛、不写、'
+        '不广播', () async {
+      final String uid = await _insertManga(db, key: 'gone', chaptered: true);
+      const String ch = '/chapter/1';
+      final List<MangaChapterLanding> landed = <MangaChapterLanding>[];
+      final StreamSubscription<MangaChapterLanding> sub = store.landings.listen(
+        landed.add,
+      );
+      addTearDown(sub.cancel);
+      final MangaChapterSession session = store.openChapterSession(
+        bookUid: uid,
+        chapterKey: ch,
+        opened: null,
+        fractionOf: _paged,
+      );
+      addTearDown(session.close);
+      await db.deleteEpubBook('gone');
+
+      expect(
+        await store.adoptChapter(bookUid: uid, chapterKey: ch, lastPage: 3),
+        isA<MangaBookGone>().having(
+          (MangaBookGone g) => g.bookUid,
+          'bookUid',
+          uid,
+        ),
+      );
+      expect(
+        await store.adoptChapters(
+          bookUid: uid,
+          writes: <MangaChapterStateWrite>[
+            (
+              chapterKey: ch,
+              lastPage: 3,
+              pageCount: 10,
+              readAt: null,
+              clearRead: false,
+            ),
+          ],
+        ),
+        isA<MangaBookGone>(),
+      );
+      expect(
+        await store.markChaptersRead(
+          bookUid: uid,
+          chapterKeys: <String>[ch],
+          read: true,
+        ),
+        isA<MangaBookGone>(),
+      );
+      final MangaChapterCommitOutcome committed = await session.commit(
+        page: 2,
+        fraction: 0,
+      );
+      expect(committed, isA<MangaBookGone>());
+      expect(committed.inPlace, isFalse);
+      await Future<void>.delayed(Duration.zero);
+      expect(await db.getMangaChapterStates(uid), isEmpty);
+      expect(landed, isEmpty);
+    });
+
+    test('在库的文字书交给章状态仓标记仍是违约（ContractError）', () async {
+      await db
+          .into(db.epubBooks)
+          .insert(
+            EpubBooksCompanion.insert(
+              bookKey: 'text',
+              uid: const Value<String>('u-text'),
+              title: 'T text',
+              epubPath: 'book.epub',
+              extractDir: StoredPath.external('/b/text'),
+              chapterCount: 1,
+              chaptersJson: '[]',
+              importedAt: 1,
+            ),
+          );
+      await expectLater(
+        store.markChaptersRead(
+          bookUid: 'u-text',
+          chapterKeys: <String>['x'],
+          read: true,
+        ),
+        throwsA(isA<ContractError>()),
+      );
+      await expectLater(
+        store.adoptChapter(bookUid: 'u-text', chapterKey: 'x', lastPage: 1),
+        throwsA(isA<ContractError>()),
+      );
+    });
+
     test('作品页给单章作品标已读 / 未读：经书级进度仓（位置不动、它的会话收到落地）', () async {
       final String uid = await _insertManga(db, key: 'vol', chaptered: false);
       const String ch = 'peer-vol';

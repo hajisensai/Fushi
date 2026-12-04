@@ -241,6 +241,15 @@ class PrefKavitaMangaSyncStampStore implements KavitaMangaSyncStampStore {
 
 String _stampKey(String bookUid, String chapterKey) => '$bookUid|$chapterKey';
 
+/// 对账写库时书已经删了（[MangaBookGone]，删书与同步交错）：不是失败，这一步跳过，留一条
+/// 诊断记录。
+void _logBookGone(String stage, String bookUid) {
+  ErrorLogService.instance.logDiagnostic(
+    'KavitaMangaSync.$stage',
+    'book $bookUid is no longer in the library, skipped',
+  );
+}
+
 /// 开章时按离线放行、随后探针在拉取预算内答上话且对账结论是「采用服务器进度」时，
 /// 问阅读器能不能现在跳到 [page]（0 起，已按页数钳过）。阅读器只在本章已装好、
 /// 用户还停在落点没翻过页时返回 true（并自行安排跳页，读完的章不跳）；返回 false
@@ -287,8 +296,10 @@ int _kavitaAdoptPage(KavitaProgress remote, int pages) {
   return remote.pageNum.clamp(0, maxPage < 0 ? 0 : maxPage);
 }
 
-/// 把裁决 [action] 落进本地章进度（只有采用服务器才写库）。
-Future<_KavitaSyncApplied> _applyKavitaSync({
+/// 把裁决 [action] 落进本地章进度（只有采用服务器才写库）。采用服务器时书已删
+/// （[MangaBookGone]）返回 null：什么都没写，调用方这一章不再往下做（不记基线、不建 /
+/// 不续会话）。
+Future<_KavitaSyncApplied?> _applyKavitaSync({
   required KavitaSyncAction action,
   required FushiDatabase db,
   required String bookUid,
@@ -305,18 +316,20 @@ Future<_KavitaSyncApplied> _applyKavitaSync({
         page: page,
         totalPages: pages,
       );
-      await MangaProgressStore(db).adoptChapter(
-        bookUid: bookUid,
-        chapterKey: chapterKey,
-        lastPage: page,
-        pageCount: pages > 0 ? pages : null,
-        // 服务器读到末页 = 那边读完了：本地也记已读（已读标记只增不减）。
-        readAt: finished ? now() : null,
-        // 服务器上这章不是「读完」（含被网页端标未读回到第 0 页）：本地的已读标记
-        // 也要撤掉，否则作品页仍显示已读。只在用户已确认采用服务器（冲突弹窗 /
-        // 本机没动过）时走到这里，所以不会静默丢本机进度。
-        clearRead: local?.readAt != null && !finished,
-      );
+      final MangaChapterWriteResult adopted = await MangaProgressStore(db)
+          .adoptChapter(
+            bookUid: bookUid,
+            chapterKey: chapterKey,
+            lastPage: page,
+            pageCount: pages > 0 ? pages : null,
+            // 服务器读到末页 = 那边读完了：本地也记已读（已读标记只增不减）。
+            readAt: finished ? now() : null,
+            // 服务器上这章不是「读完」（含被网页端标未读回到第 0 页）：本地的已读标记
+            // 也要撤掉，否则作品页仍显示已读。只在用户已确认采用服务器（冲突弹窗 /
+            // 本机没动过）时走到这里，所以不会静默丢本机进度。
+            clearRead: local?.readAt != null && !finished,
+          );
+      if (adopted is MangaBookGone) return null;
       return (
         adoptedPage: page,
         lastPushedPage: page,
@@ -493,7 +506,7 @@ class KavitaMangaSyncSession {
         stamp: stamp,
         promptConflict: promptConflict,
       );
-      final _KavitaSyncApplied applied = await _applyKavitaSync(
+      final _KavitaSyncApplied? applied = await _applyKavitaSync(
         action: action,
         db: db,
         bookUid: bookUid,
@@ -503,6 +516,11 @@ class KavitaMangaSyncSession {
         pages: pages,
         now: now,
       );
+      if (applied == null) {
+        // 书已删：这一章没有可同步的本地进度了，不建会话。
+        _logBookGone('attach', bookUid);
+        return null;
+      }
       adoptedPage = applied.adoptedPage;
       lastPushedPage = applied.lastPushedPage;
       pushLocalNow = applied.pushLocal;
@@ -614,7 +632,7 @@ class KavitaMangaSyncSession {
         syncedAt: now(),
       );
     }
-    final _KavitaSyncApplied applied = await _applyKavitaSync(
+    final _KavitaSyncApplied? applied = await _applyKavitaSync(
       action: action,
       db: db,
       bookUid: bookUid,
@@ -624,6 +642,10 @@ class KavitaMangaSyncSession {
       pages: pages,
       now: now,
     );
+    if (applied == null) {
+      _logBookGone('reconcileLate', bookUid);
+      return;
+    }
     final int at = now();
     _sync.acceptServerState(
       lastPushedPage: applied.lastPushedPage,
@@ -730,10 +752,14 @@ Future<int> reconcileKavitaChapterStates({
     }
     // 一个事务、同一时间戳（gap-mangamisc-2）：逐章写时最后写的最旧那章 updatedAt
     // 最大，「继续阅读」会落到它上面。
-    await MangaProgressStore(
+    switch (await MangaProgressStore(
       db,
-    ).adoptChapters(bookUid: bookUid, writes: writes);
-    written = writes.length;
+    ).adoptChapters(bookUid: bookUid, writes: writes)) {
+      case MangaChaptersWritten(:final List<String> chapterKeys):
+        written = chapterKeys.length;
+      case MangaBookGone():
+        _logBookGone('reconcile', bookUid);
+    }
   } on Object catch (e, stack) {
     // 对账失败不影响作品页展示；下次刷新再来。
     _logSyncError('reconcile', e, stack);
@@ -828,9 +854,14 @@ Future<void> alignKavitaMangaChapterMarks({
         clearRead: !read,
       ));
     }
-    await MangaProgressStore(
+    final MangaChapterWriteResult landed = await MangaProgressStore(
       db,
     ).adoptChapters(bookUid: bookUid, writes: writes);
+    if (landed is MangaBookGone) {
+      // 书已删：本地没写，基线也不记（记了就是给不存在的书留孤儿账）。
+      _logBookGone('alignMark', bookUid);
+      return;
+    }
     if (serverConfirmed) {
       await stamps.recordAll(bookUid, <KavitaMangaSyncRecord>[
         for (final MangaChapterStateWrite w in writes)

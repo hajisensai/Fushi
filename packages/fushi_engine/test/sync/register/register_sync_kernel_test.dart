@@ -200,21 +200,23 @@ void main() {
       (positionMs: 300, updatedAtMs: 5),
     );
     expect(
-      resolveBookProgressSync(
-        local: const RemoteBookProgress(
-          sectionIndex: 2,
-          normCharOffset: 0,
-          charOffset: -1,
-          updatedAtMs: 9,
-        ),
-        remote: const RemoteBookProgress(
+      compareRegisterLww(
+        kBookProgressRegister,
+        const RemoteBookProgress(
           sectionIndex: 1,
           normCharOffset: 0,
           charOffset: -1,
           updatedAtMs: 10,
         ),
-      ).sectionIndex,
-      1,
+        const RemoteBookProgress(
+          sectionIndex: 2,
+          normCharOffset: 0,
+          charOffset: -1,
+          updatedAtMs: 9,
+        ),
+        nowMs: 1700000000000,
+      ),
+      greaterThan(0),
     );
   });
 }

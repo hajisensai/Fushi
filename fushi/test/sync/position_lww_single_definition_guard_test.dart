@@ -146,7 +146,7 @@ void main() {
     final String canonical = maskComments(File(_canonical).readAsStringSync());
     expect(
       canonical,
-      contains('compareRegisterLww(kPlaybackPositionRegister,'),
+      matches(RegExp(r'compareRegisterLww\(\s*kPlaybackPositionRegister,')),
       reason:
           'resolvePositionLww 只能经寄存器内核的比较器（与互联三方判定 / host 写入'
           '判定同一个）比较，不另写戳比较与平局规则',

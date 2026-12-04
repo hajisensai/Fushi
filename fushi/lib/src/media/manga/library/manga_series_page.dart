@@ -1871,9 +1871,11 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     ];
     // 每种书一条写路径：章节式作品写章状态，单章作品（互联单卷）那一章是书级进度，
     // 由章状态仓按形态转交书级进度仓（开着的阅读器都收得到落地）。
-    await MangaProgressStore(
+    final MangaChapterWriteResult marked = await MangaProgressStore(
       _appModel.database,
     ).markChaptersRead(bookUid: bookUid, chapterKeys: keys, read: read);
+    // 书在标记期间被删了：什么都没写，也没有进度可报。
+    if (marked is MangaBookGone) return;
     await _reloadChapterStates();
     _reportTracking();
   }
@@ -2046,11 +2048,13 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       _reportTracking();
       return;
     }
-    await MangaProgressStore(_appModel.database).markChaptersRead(
-      bookUid: bookUid,
-      chapterKeys: <String>[for (final c in targets) c.key],
-      read: true,
-    );
+    final MangaChapterWriteResult marked =
+        await MangaProgressStore(_appModel.database).markChaptersRead(
+          bookUid: bookUid,
+          chapterKeys: <String>[for (final c in targets) c.key],
+          read: true,
+        );
+    if (marked is MangaBookGone) return;
     await _reloadChapterStates();
     _reportTracking();
   }

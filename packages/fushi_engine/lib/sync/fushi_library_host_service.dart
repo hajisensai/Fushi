@@ -1357,7 +1357,7 @@ List<String> _epubCoverCandidates(String extractDir, String? coverPath) {
 /// 字段照 `reader_positions` 列：[sectionIndex]/[normCharOffset]/[charOffset] 是
 /// 阅读器恢复锚（[charOffset] = -1 表示无精确偏移，回退 [normCharOffset] 分数），
 /// [updatedAtMs] 是该行 `updatedAt`（epoch 毫秒），跨设备冲突解决「取较新时间戳」用它
-/// （见 [resolveBookProgressSync]）。[updatedAtMs] = 0 表示 host 无记录（该书从未读过）。
+/// （host 写入判定 [resolveRegisterWrite] + [kBookProgressRegister]）。[updatedAtMs] = 0 表示 host 无记录（该书从未读过）。
 class RemoteBookProgress {
   const RemoteBookProgress({
     required this.sectionIndex,
@@ -1682,25 +1682,6 @@ abstract interface class MangaLibraryHost {
     String? expectedKeyDigest,
   });
 }
-
-/// 书籍阅读进度跨设备冲突解决（TODO-767）——「取较新时间戳」last-write-wins，
-/// 与视频/有声书统一的单维 LWW [resolvePositionLww] 同范式（取较新者；时间戳相等时
-/// 取「读得更远」者）。本函数是其双维（sectionIndex + normCharOffset）变体，且胜者
-/// 是整条 [RemoteBookProgress] 而非 (位置, 时间戳) 二元组——语义差异故未并入
-/// [resolvePositionLww]，合并需单独评审。
-///
-/// host 收到 client 上报时用它决定是否覆盖已存进度，client 全量 sweep 时用它在 host
-/// 真相与本地 `reader_positions` 之间选较新者再 upsert 回本地。纯函数。
-///
-/// [local]/[remote] 两侧进度。返回胜出的整条进度。两侧时间戳均为 0（都无记录）时
-/// 取阅读位置更靠后者（先比 [RemoteBookProgress.sectionIndex] 再比 normCharOffset），
-/// 保留 0 时间戳。
-RemoteBookProgress resolveBookProgressSync({
-  required RemoteBookProgress local,
-  required RemoteBookProgress remote,
-}) => compareRegisterLww(kBookProgressRegister, remote, local) > 0
-    ? remote
-    : local;
 
 /// 上次两端达成一致的**位置**基线（BUG-2506）：sectionIndex + normCharOffset。
 ///
@@ -2434,8 +2415,7 @@ List<BookProgressBaseline>? parseLiveExpectedBookProgress(Object? raw) {
       ),
     );
   }
-  final V trustedCurrent = registerWithTrustedStamp(sem, current, nowMs: nowMs);
-  if (compareRegisterLww(sem, inV, trustedCurrent) <= 0 ||
+  if (compareRegisterLww(sem, inV, current, nowMs: nowMs) <= 0 ||
       (sem.samePosition(inV, current) &&
           sem.sameValue(inV, current) &&
           inTs == curRaw)) {
@@ -3356,7 +3336,7 @@ abstract interface class BookLibraryHost {
   Future<RemoteBookProgress> getBookProgress(String bookKey);
 
   /// 把 client 上报的书 [bookKey] 阅读进度写入 host 自己的 `reader_positions`
-  /// （TODO-767）。冲突解决「取较新时间戳」（见 [resolveBookProgressSync]）：仅当
+  /// （TODO-767）。冲突解决「取较新时间戳」（见 [resolveRegisterWrite]）：仅当
   /// [progress] 严格新于 host 已存时间戳才覆盖，避免旧设备滞后上报回退新进度。
   Future<void> putBookProgress(String bookKey, RemoteBookProgress progress);
 

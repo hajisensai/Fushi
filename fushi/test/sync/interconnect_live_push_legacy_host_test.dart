@@ -65,7 +65,8 @@ class _StubHost {
     final int inPos = (body['positionMs']! as num).toInt();
     final int inTs = (body['positionUpdatedAtMs']! as num).toInt();
     if (!advertise) {
-      // 旧 host 的 LWW 直接比原始戳（毒戳纪律之前的版本）：寄存器比较器本身不看可信度。
+      // 旧 host 的 LWW 直接比原始戳（毒戳纪律之前的版本）。寄存器比较器只给可信戳视图，
+      // 这里照旧版手写：戳大者胜，同戳位置远者胜。
       final ({int positionMs, int updatedAtMs}) current = (
         positionMs: positionMs,
         updatedAtMs: updatedAtMs,
@@ -74,8 +75,10 @@ class _StubHost {
         positionMs: inPos,
         updatedAtMs: inTs,
       );
-      final ({int positionMs, int updatedAtMs}) winner =
-          compareRegisterLww(kPlaybackPositionRegister, incoming, current) > 0
+      final bool incomingWins = incoming.updatedAtMs != current.updatedAtMs
+          ? incoming.updatedAtMs > current.updatedAtMs
+          : incoming.positionMs > current.positionMs;
+      final ({int positionMs, int updatedAtMs}) winner = incomingWins
           ? incoming
           : current;
       positionMs = winner.positionMs;

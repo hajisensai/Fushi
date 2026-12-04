@@ -99,7 +99,13 @@ const PlaybackPositionRegister kPlaybackPositionRegister =
     positionMs: remotePositionMs,
     updatedAtMs: trustedStoredSyncStamp(remoteUpdatedAtMs, nowMs: nowMs),
   );
-  return compareRegisterLww(kPlaybackPositionRegister, remote, local) > 0
+  return compareRegisterLww(
+            kPlaybackPositionRegister,
+            remote,
+            local,
+            nowMs: nowMs,
+          ) >
+          0
       ? remote
       : local;
 }
