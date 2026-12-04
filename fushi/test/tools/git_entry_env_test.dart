@@ -45,15 +45,19 @@ import 'package:test/test.dart';
 ///     被转发的形参用了默认值，一律红（fail-closed）。反过来，整条 git 命令行（以
 ///     git 程序打头的表，或 git 程序字面量是变参表的开头 / 名字带 git 的调用的
 ///     实参）能直接收下它的只有两类：起进程入口，与一张封闭登记表
-///     （[_gitCommandLineWrappers]，键是「文件路径 + 函数名」，只减不增）里的包装——
-///     守卫核实它同名的每个定义都把收到的表原样交给起进程入口、不另用它
-///     （[_registeredWrapperDefects]，核实失败即红），调用点不带别的接收者、表落进
-///     被转发的实参。别的调用接到它一律红，不论名字带不带 git、在哪一层，不推
+///     （[_gitCommandLineWrappers]，键是「Dart 文件路径 + 顶层函数名」，只减不增）里
+///     的包装。登记只收 Dart 顶层函数：它的名字绑定在语言层面封闭（不能改绑，同名
+///     只可能被本文件的局部 / 成员定义遮住），别的语言的登记一律红；守卫再按文本
+///     查同名的每个定义都顶格、都把收到的表原样交给起进程入口、不另用它、名字只
+///     出现在定义与直接调用上（[_registeredWrapperDefects]），有一项不过就红；调用点
+///     不带接收者、表落进被转发的实参。别的调用接到它一律红，不论名字带不带 git、在哪一层，不推
 ///     调用点调到的是哪个定义（[_settleCommandLineReleases]）。git 子命令位置上的变量
 ///     （`['git', sub, …]`）同样是转发，调用点必须传子命令字面量；
-///     `ProcessStartInfo` 起 git 按 `.Arguments` 字面量扫；Rust 的
-///     `Command::new("git")` 只认一处 `.args([字面量…])`，`.args(变量)` 按转发判，
-///     `.arg(…)` 链红。包装名的每一次出现同样 fail-closed：注释 / 字符串（含多行
+///     git 程序名的形状只定义一份（[_gitProgramName]：可带目录、不分大小写）。
+///     `ProcessStartInfo` 起 git 只认 FileName 之后唯一一处 `.Arguments = "…"`
+///     字面量（注释遮罩后找）；Rust 的 `Command::new(<git>)` 必须在同一条语句里
+///     写完参数并跑起来（赋给变量、返回、交给别的调用都红），参数只认一处
+///     `.args([字面量…])`（`.args(变量)` 按转发判）或全是字面量的 `.arg(…)` 链。包装名的每一次出现同样 fail-closed：注释 / 字符串（含多行
 ///     串，插值里的代码照样扫）/ import / 实参标签 / 定义之外，只认直接调用
 ///     （`name(…)`、`name<T>(…)`、`name.call(…)`、shell 命令词），当成值传走
 ///     （tear-off）、`.apply` / `.bind`、`import … as` 改名、认不出的后缀一律红。
@@ -204,15 +208,27 @@ void main() {
     Map<String, String> commandsOf(
       String src, {
       Set<String> registered = const <String>{},
+      String path = '',
     }) => judgeGitConfigWrites(
-      scanGitConfigRegistrations(src, registered: registered),
+      scanGitConfigRegistrations(src, registered: registered, path: path),
     ).commands;
     List<String> problemsOf(
       String src, {
       Set<String> registered = const <String>{},
+      String path = '',
     }) => judgeGitConfigWrites(
-      scanGitConfigRegistrations(src, registered: registered),
+      scanGitConfigRegistrations(src, registered: registered, path: path),
     ).problems;
+
+    /// 夹具当成哪个文件扫：按 Dart 写的当 `x.dart`（登记按 Dart 顶层函数核实），
+    /// 别的语言给空路径（各种扫描都跑，登记一律红：登记表只收 Dart）。
+    String fixturePath(String src) =>
+        RegExp(
+          r'\bdef |\bfunction |\bfn |spawnSync|subprocess|\$psi|^class \w+:',
+          multiLine: true,
+        ).hasMatch(src)
+        ? ''
+        : 'x.dart';
 
     /// [src] 里定义了的、名字带 git 的函数（夹具里「把它登记进
     /// [_gitCommandLineWrappers]」时用）。
@@ -276,9 +292,9 @@ void main() {
         "Process.run(gitExe, <String>['config', 'merge.x.driver', "
             "'dart fushi/tool/x.dart %O %A %B']);",
         'Command::new("git").current_dir(&dir).args(["config", '
-            '"merge.x.driver", "dart fushi/tool/x.dart %O %A %B"])',
+            '"merge.x.driver", "dart fushi/tool/x.dart %O %A %B"]).status()',
         'Command::new("git").args(&["-c", '
-            '"merge.x.driver=dart fushi/tool/x.dart %O %A %B", "merge"])',
+            '"merge.x.driver=dart fushi/tool/x.dart %O %A %B", "merge"]).status()',
         // Python 名字带 git 的变参包装（tool/native_crates_test.py 的
         // self.git、tool/gen_dev_activity_svg_test.py 的 _git(repo, …)）。
         'self.git("config", "merge.x.driver", '
@@ -1002,7 +1018,11 @@ void main() {
         // 核实为原样转发的包装。
         expect(problemsOf(src), isNotEmpty, reason: src);
         expect(
-          problemsOf(src, registered: definedGitNames(src)),
+          problemsOf(
+            src,
+            registered: definedGitNames(src),
+            path: fixturePath(src),
+          ),
           isNotEmpty,
           reason: '登记后：$src',
         );
@@ -1060,8 +1080,28 @@ void main() {
           ]) {
         final Set<String> registered = definedGitNames(src);
         expect(registered, isNotEmpty, reason: src);
-        expect(problemsOf(src, registered: registered), isEmpty, reason: src);
-        expect(commandsOf(src, registered: registered), want, reason: src);
+        final String path = fixturePath(src);
+        if (path.endsWith('.dart')) {
+          expect(
+            problemsOf(src, registered: registered, path: path),
+            isEmpty,
+            reason: src,
+          );
+          expect(
+            commandsOf(src, registered: registered, path: path),
+            want,
+            reason: src,
+          );
+        }
+        // 同一份包装写在别的语言里（或不知道是哪种语言），登记一律红：登记表只
+        // 收 Dart 顶层函数，别的语言的名字能被改绑（PR #4848 第五轮）。
+        for (final String other in <String>['', 'x.py', 'x.js', 'x.rs']) {
+          expect(
+            problemsOf(src, registered: registered, path: other),
+            contains(contains('登记表只收 Dart 文件里的顶层函数')),
+            reason: '$other：$src',
+          );
+        }
       }
       // 形参另有用途（报错信息里用到）的转发：不以 git 打头的表照常按 git 参数读，
       // 不用登记；登记进去就核实不了（形参另有用途）。
@@ -1074,7 +1114,7 @@ void main() {
       expect(problemsOf(reports), isEmpty);
       expect(commandsOf(reports), <String, String>{'alias.x': '!x'});
       expect(
-        problemsOf(reports, registered: <String>{'runGit'}),
+        problemsOf(reports, registered: <String>{'runGit'}, path: 'x.dart'),
         contains(contains('runGit 的形参 args 除了转给 git 还另有用途')),
       );
       // 不以 git 程序打头的表交给名字带 git 的调用（仓库 / 工具链里的
@@ -1212,35 +1252,68 @@ void main() {
       };
       probes.forEach((String id, String src) {
         expect(problemsOf(src), isNotEmpty, reason: '$id 不登记：$src');
-        expect(
-          problemsOf(src, registered: definedGitNames(src)),
-          isNotEmpty,
-          reason: '$id 登记后：$src',
-        );
+        for (final String path in <String>{fixturePath(src), ''}) {
+          expect(
+            problemsOf(src, registered: definedGitNames(src), path: path),
+            isNotEmpty,
+            reason: '$id 登记后（$path）：$src',
+          );
+        }
       });
-      // 核实失败本身就红，不论有没有调用点。
+      // 检查项有一项不过就红，不论有没有调用点。
       expect(
         problemsOf(
-          'STORE = []\n\n\ndef git_store(a):\n    STORE.append(a)\n',
+          'final List<List<String>> s = <List<String>>[];\n'
+          'void git_store(List<String> a) {\n  s.add(a);\n}\n',
           registered: <String>{'git_store'},
+          path: 'x.dart',
         ),
         contains(contains('本文件里有 1 个定义')),
       );
       expect(
         problemsOf(
-          'def git_run(a):\n    return subprocess.run(["git", *a])\n',
+          'Future<ProcessResult> git_run(List<String> a) =>\n'
+          "    Process.run('git', a);\n",
           registered: <String>{'git_x'},
+          path: 'x.dart',
         ),
         contains(contains('本文件里没有 git_x 的定义')),
       );
       expect(
         problemsOf(
-          'from tool.helpers import git_run\n\n\ndef git_run(a):\n'
-          '    return subprocess.run(["git", *a])\n',
+          "import 'helpers.dart' show git_run;\n"
+          'Future<ProcessResult> git_run(List<String> a) =>\n'
+          "    Process.run('git', a);\n",
           registered: <String>{'git_run'},
+          path: 'x.dart',
         ),
         contains(contains('git_run 出现在 import / 实参标签里')),
       );
+      // 复审第五轮（PR #4848）：Python 的名字绑定能在文本之外被改——装饰器换掉
+      // 函数、`from x import *` 带进同名函数、`globals()["git_run"] = …` 改绑。
+      // 登记表只收 Dart 顶层函数，别的语言的登记一律红（不论文本上看着多干净）。
+      const String pyFwd =
+          'def git_run(args):\n    return subprocess.run(["git", *args])\n\n\n';
+      for (final String src in <String>[
+        'STORE = []\n\n\ndef keep(f):\n'
+            '    return lambda a: STORE.append(a)\n\n\n'
+            '@keep\n$pyFwd'
+            'git_run(["git", "-C", "."])',
+        'from helpers import *\n$pyFwd'
+            'git_run(["git", "-C", "."])',
+        '${pyFwd}globals()["git_run"] = STORE.append\n'
+            'git_run(["git", "-C", "."])',
+        '$pyFwd'
+            'git_run(["git", "-C", "."])',
+      ]) {
+        for (final String path in <String>['', 'x.py']) {
+          expect(
+            problemsOf(src, registered: <String>{'git_run'}, path: path),
+            contains(contains('登记表只收 Dart 文件里的顶层函数')),
+            reason: '$path：$src',
+          );
+        }
+      }
       // 对照：登记过的纯转发经 self. / this. / 不带接收者调用，读出键、不红；
       // 名字不带 git 的调用只收程序名一个实参、或程序名后面跟变量，不是变参表。
       for (final (String src, Map<String, String> want)
@@ -1257,9 +1330,144 @@ void main() {
             ),
           ]) {
         final Set<String> registered = definedGitNames(src);
-        expect(problemsOf(src, registered: registered), isEmpty, reason: src);
-        expect(commandsOf(src, registered: registered), want, reason: src);
+        expect(
+          problemsOf(src, registered: registered, path: 'x.dart'),
+          isEmpty,
+          reason: src,
+        );
+        expect(
+          commandsOf(src, registered: registered, path: 'x.dart'),
+          want,
+          reason: src,
+        );
       }
+    });
+
+    test('git 程序名的形状只定义一份：带目录、不分大小写的写法同样认成 git', () {
+      // 复审第五轮（PR #4848）：原来只认裸 `git` / `git.exe`，`/usr/bin/git`、
+      // `GIT`、`git.EXE`、Rust 的 `Command::new("/usr/bin/git")` 都漏，
+      // `keep(['/usr/bin/git', …])` 直接越过封闭登记。
+      for (final String w in <String>[
+        'git', 'git.exe', 'GIT', 'Git', 'git.EXE', '/usr/bin/git', //
+        r'C:\Program Files\Git\bin\git.exe', './git', r'..\GIT.Exe',
+      ]) {
+        expect(_gitWord.hasMatch(w), isTrue, reason: w);
+        expect(RegExp('^$_gitProgram\$').hasMatch("'$w'"), isTrue, reason: w);
+      }
+      for (final String w in <String>[
+        'github', 'gitignore', '.git', 'legit', 'digit', 'git-lfs', 'gitk', //
+        'git.sh', '/usr/bin/gitk', 'a/.git', 'git.exe.bak',
+      ]) {
+        expect(_gitWord.hasMatch(w), isFalse, reason: w);
+      }
+      // 以这些写法打头的整条命令行交给不起进程的调用：红。
+      for (final String src in <String>[
+        "void zz(String r) { keep(<String>['/usr/bin/git', '-C', r]); }",
+        "void zz(String r) { keep(<String>['GIT', '-C', r]); }",
+        "void zz(String r) { keep(<String>['git.EXE', '-C', r]); }",
+        "void zz(String r) { keep(<String>[r'C:\\Git\\bin\\git.exe', '-C', r]); }",
+        'def zz(r):\n    store(r, "/usr/bin/git", "-C", r)',
+        'def zz(r):\n    keep(["Git", "-C", r])',
+      ]) {
+        expect(problemsOf(src), isNotEmpty, reason: src);
+      }
+      // 交给起进程入口：照常按 git 参数表读出写入。
+      for (final String src in <String>[
+        "void main() { Process.runSync('/usr/bin/git', <String>['config', 'alias.x', '!x']); }",
+        "void main() { Process.runSync('GIT', <String>['config', 'alias.x', '!x']); }",
+        'subprocess.run(["git.EXE", "config", "alias.x", "!x"])',
+        'fn main() {\n    Command::new("/usr/bin/git").args(["config", "alias.x", "!x"]).status();\n}',
+        'fn main() {\n    Command::new("GIT").args(["config", "alias.x", "!x"]).status();\n}',
+        "\$psi.FileName = 'C:\\Program Files\\Git\\bin\\git.exe'\n"
+            "\$psi.Arguments = 'config alias.x !x'",
+        "\$psi.FileName = 'GIT'\n\$psi.Arguments = 'config alias.x !x'",
+        "/usr/bin/GIT config alias.x '!x'",
+      ]) {
+        expect(commandsOf(src), <String, String>{'alias.x': '!x'}, reason: src);
+      }
+    });
+
+    test('Rust 的 Command::new(git) 必须在同一条语句里写完参数并跑起来', () {
+      // 复审第五轮（PR #4848）：原来只扫到第一个 `;`，结果赋给变量再
+      // `c.args([...])` / `c.arg(..)` 都看不到。
+      for (final String src in <String>[
+        'fn zz() {\n    let mut c = Command::new("git");\n'
+            '    c.args(["config", "alias.x", "!x"]);\n    c.status();\n}',
+        'fn zz() {\n    let mut c = Command::new("git");\n'
+            '    c.arg("config").arg("alias.x").arg("!x");\n    c.status();\n}',
+        'fn mk() -> Command {\n    Command::new("git")\n}',
+        'fn mk() -> Command {\n    let mut c = Command::new("git");\n'
+            '    c.args(["status"]);\n    c\n}',
+        'fn zz() {\n    keep(Command::new("git"));\n}',
+        'fn zz() {\n    let c = Command::new("git").args(["status"]);\n}',
+        // 参数分几处追加：拼不出参数表。
+        'fn zz() {\n    Command::new("git").args(["config"]).arg("alias.x").status();\n}',
+        'fn zz() {\n    Command::new("git").args(["-C", "."])'
+            '.args(["config", "alias.x", "!x"]).status();\n}',
+        'fn zz(k: &str) {\n    Command::new("git").arg("config").arg(k).status();\n}',
+      ]) {
+        expect(problemsOf(src), isNotEmpty, reason: src);
+      }
+      // 同一条语句里写完、跑起来：一处 `.args([字面量])`，或全是字面量的
+      // `.arg(…)` 链，照常按 git 参数读。
+      for (final String src in <String>[
+        'fn main() {\n    Command::new("git").arg("config").arg("alias.x")'
+            '.arg("!x").status();\n}',
+        'fn main() {\n    let out = Command::new("git")\n'
+            '        .current_dir(".")\n'
+            '        .args(["config", "alias.x", "!x"])\n'
+            '        .output()?;\n}',
+      ]) {
+        expect(problemsOf(src), isEmpty, reason: src);
+        expect(commandsOf(src), <String, String>{'alias.x': '!x'}, reason: src);
+      }
+    });
+
+    test('ProcessStartInfo 只认 FileName 之后唯一一处 .Arguments = 字面量（注释遮罩后找）', () {
+      // 复审第五轮（PR #4848）：原来在原文上找第一处 `.Arguments =`，后面再赋
+      // 一次、注释里放诱饵、`+=` 都漏。
+      const String psi = "\$psi.FileName = 'git'\n";
+      for (final String src in <String>[
+        "$psi\$psi.Arguments = 'status'\n\$psi.Arguments = 'config alias.x !x'",
+        "$psi# \$psi.Arguments = 'status'\n\$psi.Arguments = \$argLine",
+        "$psi<#\n\$psi.Arguments = 'status'\n#>\n\$psi.Arguments = \$argLine",
+        "$psi\$psi.Arguments = 'status'\n\$psi.Arguments += ' config alias.x !x'",
+        "$psi\$psi.ArgumentList.Add('config')",
+        "$psi\$psi.Arguments = 'status' + \$rest",
+        "$psi\$psi.Arguments = 'status'\n\$psi.set_Arguments('config alias.x !x')",
+        psi,
+      ]) {
+        expect(problemsOf(src), isNotEmpty, reason: src);
+      }
+      for (final String src in <String>[
+        "$psi# \$psi.Arguments = \$x 只是注释\n"
+            "\$psi.Arguments = 'config alias.x !x' # 注释",
+        "$psi\$psi.Arguments = \"config alias.x !x\"\n"
+            "\$other.FileName = 'dart'\n\$other.Arguments = \$anything",
+      ]) {
+        expect(problemsOf(src), isEmpty, reason: src);
+        expect(commandsOf(src), <String, String>{'alias.x': '!x'}, reason: src);
+      }
+    });
+
+    test('测试断言 / 日志 / 假执行器收整条 git 命令行同样红，报错写明该怎么写', () {
+      // 宁可多红（PR #4848 第五轮集成方拍板）：守卫看不出接收者是断言还是会把
+      // 表留下来再改的调用；合法写法是程序名与参数表分开。
+      for (final String src in <String>[
+        "void zz(List<List<String>> calls) {\n"
+            "  expect(calls.single, <String>['git', 'status']);\n}",
+        "void zz(FakeRunner f) { f.record(<String>['git', 'status']); }",
+        "void zz() { log.info(<String>['git', 'status']); }",
+      ]) {
+        expect(problemsOf(src), contains(contains('程序名和参数表分开断言')), reason: src);
+      }
+      expect(
+        problemsOf(
+          "void zz(Call c) {\n  expect(c.executable, 'git');\n"
+          "  expect(c.args, <String>['status']);\n}",
+        ),
+        isEmpty,
+      );
     });
 
     test('名字里的 git 按自成一段认：单词里碰巧带这三个字母的不算', () {
@@ -1819,6 +2027,11 @@ void main() {
     final Set<String> surface = _scanSurface(repoRoot.path).toSet();
     _gitCommandLineWrappers.forEach((String rel, Map<String, String> byName) {
       expect(surface, contains(rel), reason: '登记的文件 $rel 不在扫描面里');
+      expect(
+        rel.endsWith('.dart'),
+        isTrue,
+        reason: '登记的文件 $rel 不是 Dart 源码：登记表只收 Dart 顶层函数',
+      );
       byName.forEach((String name, String why) {
         expect(why.trim(), isNotEmpty, reason: '$rel 的 $name 没写登记理由');
       });
@@ -2266,7 +2479,12 @@ final RegExp _scriptFile = RegExp(
 
 /// 登记面的扫描面：全部受跟踪的脚本 / 配置 / 代码文件（[_scriptFile]），从
 /// `git ls-files` 派生，不手列。只排除文档（不执行）和本文件（解析器的正反例
-/// 都写在这里）。
+/// 都写在这里）。测试、日志、假执行器（`FakeRunner`）也在扫描面里，按同一套规则
+/// 判：整条 git 命令行（以 git 打头的表）交给不起进程的调用就红，宁可多红。合法
+/// 的写法是把程序名和参数表分开——测试断言写成
+/// `expect(call.executable, 'git'); expect(call.args, <String>['config', …]);`，
+/// 不写 `expect(calls.single, <String>['git', 'config', …])`；假执行器记录
+/// `(executable, args)` 两段，不记拼好的整条命令行。不要为了绿去放宽这里的判据。
 List<String> _scanSurface(String repoRoot) {
   final ProcessResult r = Process.runSync(
     'git',
@@ -3070,8 +3288,12 @@ List<int> _paramUses(
 }
 
 /// 登记过的包装 [name]（[_gitCommandLineWrappers]）核实不了的地方（空 = 核实通过）。
-/// 登记只认「这份源码里名叫 [name] 的定义都是顶层函数，且都把收到的表原样交给
-/// 起进程入口」，不去推调用点调到的是哪个定义——所以同名的全部定义一起核：
+/// 只对 Dart 源码调用（别的语言的登记由 [_settleCommandLineReleases] 直接判红）：
+/// Dart 的顶层函数不能在运行时改绑（没有装饰器、星号导入、`globals()` 这类改名字
+/// 绑定的写法），库里同名的顶层声明编译期就冲突，同名只可能被本文件里的局部函数
+/// / 成员 / 变量遮住——下面几项按文本把这些都判成核实不了。登记只认「这份源码里
+/// 名叫 [name] 的定义都是顶层函数，且都把收到的表原样交给起进程入口」，不去推
+/// 调用点调到的是哪个定义——所以同名的全部定义一起核：
 /// - 名字的每一次出现只能是定义或直接调用（[_wrapperCallAt]）：出现在 import /
 ///   实参标签里、当成值传走、作形参 / 变量名，都认不准调用点调到的是什么；
 /// - 每个定义都顶格写、不在任何没闭合的 `{` 里（[_topLevelAt]）：同名的方法 /
@@ -3079,8 +3301,8 @@ List<int> _paramUses(
 ///   规则不同，这里不推；
 /// - 定义的个数与推出转发（[_judgeOpaque]）的函数体个数相等：同名定义里有一个
 ///   不转发（只存值的模块级箭头函数、重复定义），就不知道调用点调到的是不是它；
-/// - 每个转发：函数体认得出、没有经反射取形参（[_reflectsParams]），被转发的形参
-///   在函数体里只出现在转给 git 的那几处（[GitConfigScan._forwardUses]），且那几处
+/// - 每个转发：函数体认得出，被转发的形参在函数体里只出现在转给 git 的那几处
+///   （[GitConfigScan._forwardUses]），且那几处
 ///   都不是交给另一个包装（落在 [GitConfigScan._boundSpans] 里），而是直接交给起
 ///   进程入口。
 List<String> _registeredWrapperDefects(
@@ -3099,10 +3321,8 @@ List<String> _registeredWrapperDefects(
       out.add('$name 出现在 import / 实参标签里：${_lineAt(src, m.start)}');
       continue;
     }
-    final String lead = src.substring(m.start < 40 ? 0 : m.start - 40, m.start);
     final _WrapperCall? call = _wrapperCallAt(src, m.end);
-    if (RegExp(r'\b(?:def|fn|function)\s+$').hasMatch(lead) ||
-        _bindsClosure(src, m.end) ||
+    if (_bindsClosure(src, m.end) ||
         (call != null &&
             !call.viaCall &&
             _definitionAt(src, m.start, call.open))) {
@@ -3126,9 +3346,6 @@ List<String> _registeredWrapperDefects(
       if (from < 0) {
         out.add('$name 有一个定义认不出函数体');
         continue;
-      }
-      if (_reflectsParams(src, nonCode, from, to)) {
-        out.add('$name 的函数体经反射取形参（arguments / locals() / …）');
       }
       for (final int u in _paramUses(src, scan, key.$2.param, from, to)) {
         if (!scan._forwardUses.contains(u)) {
@@ -3155,28 +3372,6 @@ List<String> _registeredWrapperDefects(
     );
   }
   return out;
-}
-
-/// 不按形参名、经反射取形参的写法：/// 不按形参名、经反射取形参的写法：JS 的 `arguments`，Python 的 `locals()` /
-/// `vars()` / `inspect` / `sys._getframe`，PowerShell 的 `$PSBoundParameters` /
-/// `$MyInvocation`。函数体（[from, to) 的代码部分）里出现它们时，形参可能经别名被
-/// 留下来，[_paramUses] 按名字认不出，登记过的包装按核实不了处理
-/// （[_registeredWrapperDefects]）。
-final RegExp _paramReflection = RegExp(
-  r'(?<![\w$.])arguments(?![\w$])|(?<![\w.])(?:locals|vars)\s*\(\s*\)'
-  r'|(?<![\w.])inspect\s*\.|(?<![\w.])sys\s*\.\s*_getframe(?!\w)'
-  r'|\$(?:PSBoundParameters|MyInvocation)(?!\w)',
-);
-
-/// [from, to) 的代码部分（[nonCode] 之外）有没有经反射取形参（[_paramReflection]）。
-bool _reflectsParams(String src, List<bool> nonCode, int from, int to) {
-  for (final RegExpMatch m in _paramReflection.allMatches(
-    src.substring(0, to),
-    from,
-  )) {
-    if (!nonCode[m.start]) return true;
-  }
-  return false;
 }
 
 /// [name] 在 [at] 处、实参表从 [open] 起：这是函数定义而不是调用（Python /
@@ -3985,8 +4180,9 @@ bool _plainCall(String src, int at) {
   return i < 0 || src[i] != '.';
 }
 
-/// [at] 处的定义是顶层定义：所在行顶格（Python 按缩进分层），且前面没有没闭合的
-/// `{`（花括号分层的语言；字符串、注释里的不算）。
+/// [at] 处的定义是顶层定义（登记表只收 Dart，按 Dart 的写法判）：所在行顶格（`dart
+/// format` 过的源码里类体 / 函数体里的声明都缩进），且前面没有没闭合的 `{`
+/// （字符串、注释里的不算）。
 bool _topLevelAt(String src, List<bool> nonCode, int at) {
   final int lineStart = src.lastIndexOf('\n', at - 1) + 1;
   if (RegExp(r'[ \t]').matchAsPrefix(src, lineStart) != null) return false;
@@ -4017,8 +4213,10 @@ bool _definesName(String src, List<bool> nonCode, String name) {
 /// （[_scanGitProgramArgs]））在包装推完之后逐个核对。能直接收下它的只有两类：
 /// 起进程入口（[_GitLaunch.process]，不进这里），和本文件封闭登记的包装
 /// （[registered]，来自 [_gitCommandLineWrappers]）。登记过的包装要满足：
-/// - 核实通过（[_registeredWrapperDefects]：同名的每个定义都把形参原样交给起进程
-///   入口、不另用它）；核实失败本身就红，不论有没有调用点；
+/// - 所在文件是 Dart 源码（[dart]）：Dart 顶层函数的名字绑定在语言层面是封闭的；
+///   别的语言的登记一律红；
+/// - [_registeredWrapperDefects] 列出的各项文本检查都过；有一项不过就红，不论有
+///   没有调用点；
 /// - 调用点不带接收者（[_plainCall]），在本文件里；
 /// - 字面量落在它每一个转发的被转发实参里（[GitConfigScan._releaseSpans]，按接收
 ///   它的那张表 / 那次调用对上，不拿外层调用的绑定顶替）。
@@ -4027,17 +4225,25 @@ bool _definesName(String src, List<bool> nonCode, String name) {
 void _settleCommandLineReleases(
   String src,
   GitConfigScan scan,
-  Set<String> registered,
-) {
+  Set<String> registered, {
+  required bool dart,
+}) {
   final Map<String, List<String>> defects = <String, List<String>>{
     for (final String name in registered)
-      name: _registeredWrapperDefects(src, scan, name),
+      name: dart
+          ? _registeredWrapperDefects(src, scan, name)
+          : <String>[
+              '登记表只收 Dart 文件里的顶层函数，$name 所在的不是 Dart 源码：别的语言'
+                  '的函数名能被装饰器、星号导入、globals() / 模块属性赋值改绑，'
+                  '按文本核实不了（直接写成起进程 API 的实参）',
+            ],
   };
   defects.forEach((String name, List<String> ds) {
     for (final String d in ds) {
       scan.problems.add(
         '登记过能收整条 git 命令行的包装 $name 核实不了（_gitCommandLineWrappers：'
-        '同名的每个定义都必须把收到的表原样交给起进程入口、不另用它）：$d',
+        '只收 Dart 顶层函数，同名的每个定义都必须把收到的表原样交给起进程入口、'
+        '不另用它）：$d',
       );
     }
   });
@@ -4066,8 +4272,8 @@ void _settleCommandLineReleases(
                 '实参里（带了接收者、落在没被转发的形参上），或它核实不了：$line'
           : '整条 git 命令行（以 git 打头的参数表 / git 程序字面量）交给了 $name(…)：'
                 '它不是起进程入口，也不是本文件登记过的包装（_gitCommandLineWrappers），'
-                'git 未必当场收到它、它可能被留下来再改写（直接写成起进程 API 的实参）：'
-                '$line',
+                'git 未必当场收到它、它可能被留下来再改写（直接写成起进程 API 的实参；'
+                '$_splitCommandHint）：$line',
     );
   });
 }
@@ -4186,7 +4392,7 @@ String? _variadicGitTableCall(String src, int open, int at) {
     if (a.keyword != null || a.splat != 0) continue;
     final int value = src.indexOf(a.value, a.start);
     if (value < 0 || at < value || at >= value + a.value.length) continue;
-    if (!RegExp(r'''^\(*\s*['"]git(?:\.exe)?['"]\s*\)*$''').hasMatch(a.value)) {
+    if (!RegExp('^\\(*\\s*$_gitProgram\\s*\\)*\$').hasMatch(a.value)) {
       return null;
     }
     final _CallArg next = args[i + 1];
@@ -4485,7 +4691,9 @@ final RegExp _configNonWrite = RegExp(
   r'|get|unset|list|rename-section|remove-section|edit)$',
 );
 
-final RegExp _gitWord = RegExp(r'(?:^|[/\\])git(?:\.exe)?$');
+/// 一个词（不带引号）整个就是 git 程序名（[_gitProgramName]）：shell 命令词
+/// `git` / `/usr/bin/git` / `GIT`，参数表开头的元素。
+final RegExp _gitWord = RegExp('^$_gitProgramName\$');
 
 /// 名字带 git 的 shell / PowerShell 命令（`run_git`、`Invoke-Git`）：在命令位置
 /// （[_commandPosition]）上与 `git` 一样按参数扫——转发包装（`git "$@"`、
@@ -4760,13 +4968,31 @@ final RegExp _gitVariableProgramBeforeList = RegExp(
 /// （[_gitLaunchCall]）共用。
 const String _gitName = '\\w*?$_gitSegment\\w*';
 
-/// git 程序本身的字符串字面量（`'git'`、`"git.exe"`）。
-const String _gitProgram = r'''['"]git(?:\.exe)?['"]''';
+/// git 程序名的形状，只定义这一份：可带目录（`/usr/bin/git`、
+/// `C:\Program Files\Git\bin\git.exe`；目录部分不含引号、换行，以 `/` 或 `\`
+/// 结尾），`git` 与 `.exe` 都不分大小写（Windows 上 `GIT`、`Git`、`git.EXE` 起的
+/// 也是 git）。git 程序字面量（[_gitProgram]）、shell 命令词与参数表开头的元素
+/// （[_gitWord]）、ProcessStartInfo 的 FileName（[_scanProcessStartInfo]）、Rust 的
+/// `Command::new(…)`（[_rustGitArgs]、[_scanRustCommandArgs]）、以 git 打头的序列
+/// （[_gitHeaded]、[_sequenceParen]、[_variadicGitTableCall]）都从它派生，不另写。
+const String _gitProgramName =
+    r'''(?:[^'"\n]*[/\\])?[gG][iI][tT](?:\.[eE][xX][eE])?''';
+
+/// git 程序本身的字符串字面量（`'git'`、`"git.exe"`、`'/usr/bin/git'`、`"GIT"`、
+/// 原始串 `r'C:\Git\bin\git.exe'`）。
+const String _gitProgram = '[rR]?[\'"]$_gitProgramName[\'"]';
+
+/// 整条 git 命令行交给了不起进程的调用时，报错里附的合法写法（测试断言、日志、
+/// 假执行器同样按这条判，见 [_scanSurface]）。
+const String _splitCommandHint =
+    '测试断言把程序名和参数表分开断言，例如 '
+    "expect(call.executable, 'git') 加 expect(call.args, ['config', …])，"
+    '不要为了绿去改守卫';
 
 /// Rust 起 git 的参数表调用：`Command::new("git")` 这一条链上的 `.args`（到
 /// `(` 之前为止）。
 const String _rustGitArgs =
-    r'''Command::new\(\s*"git(?:\.exe)?"\s*\)[^;]*\.args''';
+    'Command::new\\(\\s*$_gitProgram\\s*\\)[^;]*\\.args';
 
 /// 起进程的 API（被调用名字整段，从 [_gitLaunchCall] 往回读出的 `[\w$.]` 串）：
 /// Dart `Process.run` / `runSync` / `start`，Python `subprocess` 与
@@ -4872,7 +5098,7 @@ bool _sequenceParen(String src, int open) {
   if (src[open] != '(' || _isPsArray(src, open)) return false;
   if (_calleeBefore(src, open)) {
     return RegExp(
-          r'''\s*['"]git(?:\.exe)?['"]\s*,\s*r?['"]''',
+          '\\s*$_gitProgram\\s*,\\s*r?[\'"]',
         ).matchAsPrefix(src, open + 1) !=
         null;
   }
@@ -5128,10 +5354,7 @@ bool _isGitList(String src, int open) {
 /// `arrayOf("git", …)`）：这张表就是一整条 git 命令行。git 程序字面量直接写在
 /// 名字带 git 的调用的实参里（不论第几个）由 [_scanGitProgramArgs] 认。
 bool _gitHeaded(String src, int open) =>
-    RegExp(
-      r'''\s*['"]git(?:\.exe)?['"]\s*[,\])]''',
-    ).matchAsPrefix(src, open + 1) !=
-    null;
+    RegExp('\\s*$_gitProgram\\s*[,\\])]').matchAsPrefix(src, open + 1) != null;
 
 /// [open] 处交给 git 的参数表（`[`、PowerShell `@(` 的 `(`、名字带 git 的变参
 /// 调用的 `(`）：元素，与 git 子命令位置的下标——跳过开头的 `'git'` 与 git 的
@@ -5162,7 +5385,7 @@ int _subcommandIndex(
   void Function(int j)? visit,
 }) {
   int j = 0;
-  if (els.isNotEmpty && RegExp(r'^git(?:\.exe)?$').hasMatch(els.first.text)) {
+  if (els.isNotEmpty && _gitWord.hasMatch(els.first.text)) {
     j = 1;
   }
   bool leadSkipped = false;
@@ -5220,7 +5443,7 @@ void _readGitList(String src, int open, GitConfigScan scan) {
       '放进别的容器 / 交给 list()、List.of、Array.from、append 之类别的调用），git '
       '收到的是它之后可能被改写（+=、append、extend、push、addAll、重新赋值）的值，'
       '扫描只看得到字面量那一刻（直接写成 Process.run / subprocess / spawn / '
-      '名字带 git 的包装这类起进程调用的实参）：'
+      '名字带 git 的包装这类起进程调用的实参；$_splitCommandHint）：'
       '${_lineAt(src, open)}',
     );
     return;
@@ -5645,74 +5868,206 @@ _Element _assignedValue(String src, int at) {
   );
 }
 
-/// Rust：`Command::new("git")` 这一条语句里，参数表只认 `.args([字面量…])`
-/// （[_gitCallBeforeList] 按参数表扫）。`.args(变量)` 是转发，按 [_judgeOpaque]
-/// 判；`.arg(…)` 逐个追加，参数表拼不出来，判红。只在 Rust 源码里扫。
+/// Rust：`Command::new(<git>)`（程序名按 [_gitProgramName]，或名字带 git 的变量）
+/// 必须在同一条语句里写完参数并跑起来（链上有 `.status()` / `.output()` /
+/// `.spawn()`）：结果赋给变量（`let mut c = Command::new("git"); c.args(…)`）、
+/// 作返回值、交给别的调用，参数就能在扫描看不到的地方再加，一律红。链上的参数
+/// 只认两种写法：一处 `.args(…)`——字面量表由 [_gitCallBeforeList] 按参数表扫，
+/// `.args(变量)` 是转发，按 [_judgeOpaque] 判；或全是字符串字面量的 `.arg("…")`
+/// 链，拼成一行 `git …` 按 shell 扫（[_scanShellLine]）。`.arg(变量)`、两处以上
+/// `.args`、`.args` 与 `.arg` 混写都拼不出参数表，判红。只在 Rust 源码里扫。
 void _scanRustCommandArgs(String src, GitConfigScan scan) {
+  final List<bool> nonCode = scan._maskOf(src);
   for (final RegExpMatch m in RegExp(
-    'Command::new\\(\\s*(?:"git(?:\\.exe)?"|&?$_gitName)\\s*\\)',
+    'Command::new\\(\\s*(?:$_gitProgram|&?$_gitName)\\s*\\)',
   ).allMatches(src)) {
-    if (_lineAt(src, m.start).startsWith('//')) continue;
-    final int semi = src.indexOf(';', m.end);
-    final String chain = src.substring(m.end, semi < 0 ? src.length : semi);
-    for (final RegExpMatch a in RegExp(r'\.args?\s*\(\s*').allMatches(chain)) {
-      final int at = m.end + a.end;
-      final String line = _spanLine(src, m.start, at);
-      if (!a.group(0)!.startsWith('.args')) {
+    if (nonCode[m.start]) continue;
+    // 往后读 `.方法(…)` 链，读到链断开为止。
+    final List<(String, int, int)> calls = <(String, int, int)>[];
+    int p = m.end;
+    while (true) {
+      final Match? dot = RegExp(
+        r'\s*\??\s*\.\s*(\w+)\s*(?:::\s*<[^>]*>\s*)?\(',
+      ).matchAsPrefix(src, p);
+      if (dot == null) break;
+      final int open = dot.end - 1;
+      final int close = _closeOf(src, open);
+      if (close < 0) break;
+      calls.add((dot.group(1)!, open, close));
+      p = close + 1;
+    }
+    final int end = p;
+    final String line = _spanLine(src, m.start, end);
+    final int run = calls.indexWhere(
+      ((String, int, int) c) =>
+          c.$1 == 'status' || c.$1 == 'output' || c.$1 == 'spawn',
+    );
+    if (run < 0) {
+      scan.problems.add(
+        'Rust 的 Command::new(git) 没在同一条语句里写完参数并跑起来（赋给变量、'
+        '作返回值、交给别的调用，参数能在扫描看不到的地方再加；写成一条 '
+        'Command::new("git").args([…]).status() 链）：$line',
+      );
+      continue;
+    }
+    final List<(String, int, int)> pieces = <(String, int, int)>[
+      for (final (String, int, int) c in calls.sublist(0, run))
+        if (c.$1 == 'args' || c.$1 == 'arg') c,
+    ];
+    final int argsCount = pieces
+        .where(((String, int, int) c) => c.$1 == 'args')
+        .length;
+    if (argsCount > 0) {
+      if (pieces.length > 1) {
         scan.problems.add(
-          'Rust 起 git 用 .arg(…) 逐个追加参数，登记面拼不出参数表'
-          '（改成一处 .args([字面量…])）：$line',
+          'Rust 起 git 的参数分几处追加（两处以上 .args，或 .args 与 .arg 混写），'
+          '登记面拼不出参数表（改成一处 .args([字面量…])）：$line',
         );
-        break;
+        continue;
       }
+      final int at = RegExp(
+        r'\s*',
+      ).matchAsPrefix(src, pieces.single.$2 + 1)!.end;
       if (_listLiteralOpen(src, at) >= 0) continue;
       _judgeOpaque(
         src,
         at,
         line,
-        RegExp(r'&?\s*([A-Za-z_]\w*)\s*\)').matchAsPrefix(src, at)?.group(1),
+        RegExp(r'\s*&?\s*([A-Za-z_]\w*)\s*\)').matchAsPrefix(src, at)?.group(1),
         scan,
       );
+      continue;
     }
+    // 全是 `.arg("字面量")`：拼成一行 git 命令按 shell 扫。
+    final List<String> words = <String>[];
+    for (final (String _, int open, int close) in pieces) {
+      final Match? lit = RegExp(
+        '\\s*"([^"\\\\\'\$`\\n]*)"\\s*\$',
+      ).matchAsPrefix(src.substring(0, close), open + 1);
+      if (lit == null) {
+        scan.problems.add(
+          'Rust 起 git 用 .arg(…) 追加的不是字符串字面量，登记面拼不出参数表'
+          '（改成一处 .args([字面量…])）：$line',
+        );
+        words.clear();
+        break;
+      }
+      words.add("'${lit.group(1)!}'");
+    }
+    if (words.length != pieces.length) continue;
+    _scanShellLine('git ${words.join(' ')}', m.start, src, scan);
   }
 }
 
+/// PowerShell 源码里不是代码的位置（[_scanProcessStartInfo] 用）：`#` 行注释、
+/// `<# … #>` 块注释、`'…'`（`''` 转义）/ `"…"`（反引号转义，可跨行）字符串、
+/// `@'…'@` / `@"…"@` here-string。返回遮罩与每个字符串的 [起, 止)。
+({List<bool> nonCode, Map<int, int> strings}) _psLex(String src) {
+  final List<bool> mask = List<bool>.filled(src.length, false);
+  final Map<int, int> strings = <int, int>{};
+  int i = 0;
+  while (i < src.length) {
+    final String c = src[i];
+    int e = -1;
+    bool string = false;
+    if (src.startsWith('<#', i)) {
+      final int close = src.indexOf('#>', i + 2);
+      e = close < 0 ? src.length : close + 2;
+    } else if (c == '#' && (i == 0 || ' \t\r\n;({|'.contains(src[i - 1]))) {
+      final int nl = src.indexOf('\n', i);
+      e = nl < 0 ? src.length : nl;
+    } else if ((src.startsWith("@'", i) || src.startsWith('@"', i)) &&
+        RegExp(r'[ \t]*\r?\n').matchAsPrefix(src, i + 2) != null) {
+      final int close = src.indexOf('\n${src[i + 1]}@', i + 2);
+      e = close < 0 ? src.length : close + 3;
+      string = true;
+    } else if (c == "'" || c == '"') {
+      int j = i + 1;
+      while (j < src.length) {
+        if (c == '"' && src[j] == '`') {
+          j += 2;
+          continue;
+        }
+        if (src[j] == c) {
+          if (j + 1 < src.length && src[j + 1] == c) {
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        j++;
+      }
+      e = j < src.length ? j + 1 : src.length;
+      string = true;
+    }
+    if (e < 0) {
+      i++;
+      continue;
+    }
+    mask.fillRange(i, e, true);
+    if (string) strings[i] = e;
+    i = e;
+  }
+  return (nonCode: mask, strings: strings);
+}
+
 /// 经 .NET `ProcessStartInfo` 起 git（PowerShell 的 `$psi.FileName = 'git'`，
-/// 为了按字节读 stdout 不走管道）：同一处后面的 `.Arguments = "…"` 是字符串字面
-/// 量就当成一行 `git …` 命令按 shell 扫（[_scanShellLine]，插值变量照常按
-/// [_judgeOpaque] 判）；参数不是字符串字面量、或找不到 `.Arguments`（例如
-/// `ArgumentList.Add` 逐个加）就红——看不出 git 会跑什么。
+/// 为了按字节读 stdout 不走管道）。先按 PowerShell 词法遮掉注释与字符串
+/// （[_psLex]），再看这次 FileName 赋值之后（到下一处 FileName 赋值为止）所有
+/// 写参数的地方（`.Arguments`、`.ArgumentList`、`set_Arguments`）：必须只有一处，
+/// 是 `.Arguments = "…"`（不是 `+=`），等号右边整个是一个字符串字面量（后面
+/// 只许跟注释）——这时当成一行 `git …` 命令按 shell 扫（[_scanShellLine]，插值
+/// 变量照常按 [_judgeOpaque] 判）。别的写法（找不到、不止一处、`+=`、拼接、
+/// 变量、`ArgumentList.Add` 逐个加）都红：看不出 git 最后跑的是什么。
 void _scanProcessStartInfo(String src, GitConfigScan scan) {
-  for (final RegExpMatch m in RegExp(
-    r'''\.FileName\s*=\s*['"](?:[^'"\n]*[/\\])?git(?:\.exe)?['"]''',
-  ).allMatches(src)) {
-    final String line = _lineAt(src, m.start);
-    if (line.startsWith('//') || line.startsWith('#')) continue;
-    final int end = m.end + 2000 < src.length ? m.end + 2000 : src.length;
-    // `.Arguments =` 之后到行尾整段（去掉首尾空白）必须是一个引号包起来的串；
-    // 按位置切，不拿正则捕获组取值。
-    final Match? args = RegExp(
-      r'\.Arguments\s*=\s*',
-    ).firstMatch(src.substring(m.end, end));
-    final int from = args == null ? -1 : m.end + args.end;
-    final int nl = from < 0 ? -1 : src.indexOf('\n', from);
-    final String rest = from < 0
-        ? ''
-        : src.substring(from, nl < 0 ? src.length : nl).trim();
-    final bool quoted =
-        rest.length >= 2 &&
-        (rest[0] == "'" || rest[0] == '"') &&
-        rest[rest.length - 1] == rest[0];
-    if (!quoted) {
+  final ({List<bool> nonCode, Map<int, int> strings}) lex = _psLex(src);
+  final List<RegExpMatch> fileNames = <RegExpMatch>[
+    for (final RegExpMatch f in RegExp(
+      r'\.(?:set_)?FileName\b\s*(?:=|\()',
+    ).allMatches(src))
+      if (!lex.nonCode[f.start]) f,
+  ];
+  for (int k = 0; k < fileNames.length; k++) {
+    final RegExpMatch f = fileNames[k];
+    if (RegExp('\\s*$_gitProgram').matchAsPrefix(src, f.end) == null) continue;
+    final String line = _lineAt(src, f.start);
+    final int regionEnd = k + 1 < fileNames.length
+        ? fileNames[k + 1].start
+        : src.length;
+    final List<RegExpMatch> sets = <RegExpMatch>[
+      for (final RegExpMatch a in RegExp(
+        r'\.(?:set_)?Argument(?:s|List)\b',
+      ).allMatches(src.substring(0, regionEnd), f.end))
+        if (!lex.nonCode[a.start]) a,
+    ];
+    String? value;
+    if (sets.length == 1 && sets.single.group(0) == '.Arguments') {
+      final Match? eq = RegExp(
+        r'[ \t]*=(?!=)[ \t]*',
+      ).matchAsPrefix(src, sets.single.end);
+      final int? close = eq == null ? null : lex.strings[eq.end];
+      if (close != null) {
+        final int nl = src.indexOf('\n', close);
+        final String tail = src.substring(close, nl < 0 ? src.length : nl);
+        final String q = src[eq!.end];
+        if (RegExp(r'^\s*(?:#.*)?$').hasMatch(tail) &&
+            close - eq.end >= 2 &&
+            src[close - 1] == q) {
+          value = src.substring(eq.end + 1, close - 1);
+        }
+      }
+    }
+    if (value == null) {
       scan.problems.add(
-        '经 ProcessStartInfo 起 git，认不出参数（只认同一处的 '
-        '`.Arguments = "…"` 字符串字面量）：$line',
+        '经 ProcessStartInfo 起 git，认不出参数（FileName 之后只认唯一一处 '
+        '`.Arguments = "…"` 字符串字面量；再赋一次、+=、拼接、变量、'
+        'ArgumentList 都看不出 git 最后跑什么）：$line',
       );
       continue;
     }
     _scanShellLine(
-      'git ${rest.substring(1, rest.length - 1).replaceAll('`"', '"')}',
-      m.end + args!.start,
+      'git ${value.replaceAll('`"', '"')}',
+      sets.single.start,
       src,
       scan,
     );
@@ -5784,8 +6139,10 @@ void _scanEnvInjection(String src, GitConfigScan scan) {
 /// [imported]：别的文件推出来的公共转发包装（[_scanWrapperCalls]）。
 /// [registered]：本文件登记过、能直接收下整条 git 命令行的包装名
 /// （[_gitCommandLineWrappers]，[_settleCommandLineReleases]）。
-/// [path]：文件在仓库里的路径，只用来按语言分流只属于某种语言的扫描
-/// （[_scanProcessStartInfo]）；为空（解析器自测的夹具）时各种语言都扫。
+/// [path]：文件在仓库里的路径，按语言分流只属于某种语言的扫描（Rust
+/// [_scanRustCommandArgs]、PowerShell [_scanProcessStartInfo]；为空（解析器自测的
+/// 夹具）时都扫），并决定登记能不能生效（只有 `.dart` 文件的登记按
+/// [_registeredWrapperDefects] 核实，别的一律红）。
 GitConfigScan scanGitConfigRegistrations(
   String text, {
   GitWrappers imported = const <String, Set<GitForward>>{},
@@ -5806,7 +6163,12 @@ GitConfigScan scanGitConfigRegistrations(
   if (path.isEmpty || path.endsWith('.rs')) _scanRustCommandArgs(source, scan);
   _scanGitProgramArgs(source, scan);
   _scanWrapperCalls(source, scan, imported);
-  _settleCommandLineReleases(source, scan, registered);
+  _settleCommandLineReleases(
+    source,
+    scan,
+    registered,
+    dart: path.endsWith('.dart'),
+  );
   _scanEnvInjection(source, scan);
   // `$psi.FileName = 'git'` / `.Arguments = "…"` 是 PowerShell 用 .NET
   // ProcessStartInfo 起进程的写法，只在 PowerShell 脚本里扫。

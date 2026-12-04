@@ -137,8 +137,9 @@ void main() {
 
   /// The git in front on PATH: [_officialUrl] goes to [to].
   late String fakeBin;
+  String fakeGit() => '$fakeBin/git';
   void pointOfficialAt(String to) => GitHttpsServer.writeFakeGit(
-    '$fakeBin/git',
+    fakeGit(),
     bash: bash,
     from: _officialUrl,
     to: to,
@@ -606,7 +607,7 @@ void main() {
       from: _officialUrl,
       to: server.urlOf('official'),
     );
-    File('$fakeBin/git').writeAsStringSync(
+    File(fakeGit()).writeAsStringSync(
       '#!/usr/bin/env bash\n'
       "env >> '$seen'\n"
       'self=\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)\n'
