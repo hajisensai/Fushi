@@ -160,27 +160,31 @@ void main() {
       expect(attempts, 4);
     });
 
-    test('does not retry auth / rejected / unsupported', () async {
-      for (final TtsFailureCode code in <TtsFailureCode>[
-        TtsFailureCode.unauthorized,
-        TtsFailureCode.rejected,
-        TtsFailureCode.unsupported,
-      ]) {
-        int attempts = 0;
-        await expectLater(
-          ttsWithRetry<void>(
-            () async {
-              attempts++;
-              throw TtsFailure(code);
-            },
-            cancel: TtsCancelToken(),
-            policy: fast,
-          ),
-          _failsWith(code),
-        );
-        expect(attempts, 1, reason: code.name);
-      }
-    });
+    test(
+      'does not retry auth / rejected / unsupported / unsupportedParameter',
+      () async {
+        for (final TtsFailureCode code in <TtsFailureCode>[
+          TtsFailureCode.unauthorized,
+          TtsFailureCode.rejected,
+          TtsFailureCode.unsupported,
+          TtsFailureCode.unsupportedParameter,
+        ]) {
+          int attempts = 0;
+          await expectLater(
+            ttsWithRetry<void>(
+              () async {
+                attempts++;
+                throw TtsFailure(code);
+              },
+              cancel: TtsCancelToken(),
+              policy: fast,
+            ),
+            _failsWith(code),
+          );
+          expect(attempts, 1, reason: code.name);
+        }
+      },
+    );
 
     test('non-TtsFailure errors pass through untouched', () async {
       int attempts = 0;
