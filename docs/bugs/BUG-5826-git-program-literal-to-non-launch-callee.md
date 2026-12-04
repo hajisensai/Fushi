@@ -8,6 +8,12 @@
      - Rust：`_scanRustCommandArgs` 只扫到第一个 `;`。`let mut c = Command::new("git"); c.args([...]);` 和 `c.arg(..)` 都看不到。现在 `Command::new(<git>)` 必须在同一条语句里写完参数并跑起来（`.status()` / `.output()` / `.spawn()`），否则一律红：赋给变量、作返回值、交给别的调用都算。参数只认一处 `.args(…)`，或全是字面量的 `.arg(…)` 链。
      - ProcessStartInfo：`_scanProcessStartInfo` 在原文上只看第一处 `.Arguments =`，所以后面再赋一次、在注释里放诱饵、用 `+=` 都会漏。现在先按 PowerShell 词法遮掉注释和字符串，再收集 FileName 之后的全部参数写法：只能有一处，且必须是 `.Arguments = "字面量"`。
   2. shell 数组：`_scanShellLine`（`:3505`）只在命令位置是 `git` 或名字带 git 的命令词时按参数读；`git_store() { S=("$@"); }` + `git_store git -C "$r"` + `S+=(config alias.x '!x')` + `"${S[@]}"` 这类在命令位置展开数组的写法看不到。
+  5. PowerShell 起进程入口推导 `_psLaunchers`（PR #4848 第七轮加，`fushi/test/tools/git_entry_env_test.dart`）能被骗过的写法（PR #4848 第七轮复审，approve 后登记，守卫这轮不改）：
+     - 同名函数重定义（L5）：只要有一个同名定义推得出是入口，这个名字就当成入口；同一个名字后面再定义一个只存值的版本，调用点实际调到的是后者。根本修法：同一个名字的每个定义都必须推得出是入口才算，和 Dart 那边「定义个数等于转发个数」同一条规矩。
+     - `Set-Alias` / `New-Alias` 遮蔽入口名（L6）：别名优先于函数解析，`Set-Alias Invoke-Checked Keep-It` 之后 `Invoke-Checked git @(…)` 调到的不是推出来的那个函数。根本修法：文件里有别名的名字（`Set-Alias` / `New-Alias` / `sal` / `nal` 的 `-Name` 或第一个位置参数）指向某个入口名时，这个名字不算入口。
+     - 经 `$PSBoundParameters` / `$MyInvocation` 取形参（L8）：`$PSBoundParameters['Arguments']`、`$MyInvocation.BoundParameters` 不按 `$<形参名>` 写，「形参只许出现在转发处」那条数不到，函数体可以在 `& $P @A` 之外再把参数存起来。根本修法：`_psLaunchers` 遇到函数体里出现这两个自动变量，就当成形参被另作他用，这个函数不算入口。
+     - nit：具名参数换了顺序会误报（L7）。`Invoke-Checked -Arguments @(…) -Executable git` 实际绑定正确，但调用点只认「git 在第一个位置或紧跟 `-<程序形参>`、参数表紧跟在 git 后面」，所以判红。修法：调用点按实参名字绑定，`-<程序形参> git` 和 `-<参数形参> @(…)` 在同一条语句里各出现一次就放行，位置参数照位置补齐。
+     - nit：普通哈希表 `@{ name='git' }` 会误报（H1）。`_psInHashtable` 对 `@{…}` 里任何键的值都判红，只是拿 git 当名字的数据表也红。修法：报错里补一句改写提示——只是拿 git 当名字的数据表，值改用不是程序名形状的写法（`@{ name = 'Git for Windows' }`、`@{ tool = 'git-scm' }`）。不要改成先赋给变量再放进表：那样只是绕进第 3 项的盲区。
 - **[ ] ① 未修复** — 根本解：把「起进程的函数」也做成推出来的登记（与 `GitConfigScan.wrappers` 同一套机制）：函数把自己的「程序」「参数表」两个形参原样交给起进程的 API（或另一个已推出的起进程函数）时才算起进程，`X('git', 表)` 只在 X 是这样的函数、两个实参都绑到对应形参上时放行；注入的起进程函数（`_start` 这类字段 / 闭包）推不出来，`sched_remote_ssh.dart` 的 `_bounded` 需要改成本文件可见、能推出的写法（或直接 `Process.start('git', …)` 再交给有界等待）。shell：命令位置上的数组 / 变量展开（`"${S[@]}"`、`$cmd`）一律判红，除非所在函数名字带 git 且展开的是自己的位置参数。两处都要动守卫的推导与 dist 调度器的起进程接缝，不在 PR「git 包装 / prefs 文档 nit」的范围里。
 - **[ ] ② 未加自动化测试** — 修时在 `git_entry_env_test.dart` 的「按名字放行只认推得出的转发包装」测试补反例：`keep('git', [...])` + 改写、`def git_x(a): keep('git', a)`、`p = "git"; git_store(p, …)` + 改写、shell `"${S[@]}"`；对照组 `Process.run('git', [...])`、推得出的 `_bounded` 不红。
 - **备注**：影响面只是登记面守卫的覆盖，不是运行时缺陷；修之前这两种写法审查时人工看。
