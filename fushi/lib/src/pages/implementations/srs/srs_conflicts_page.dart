@@ -37,7 +37,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -640,14 +639,13 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     final FushiToolbarItem? bulk = _bulkItem;
     return FushiPageScaffold(
       title: t.srs_conflicts_title,
       masthead: true,
-      header: apple ? null : _buildTopBar(context, bulk),
-      actions: (apple || masthead) && bulk != null
+      header: _buildTopBar(context, bulk),
+      actions: masthead && bulk != null
           ? <Widget>[
               FushiIconButton(
                 key: bulk.key,

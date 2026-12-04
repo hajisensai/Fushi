@@ -59,11 +59,11 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 检查器的页签。
 enum SrsBrowseInspectorTab { preview, edit, history }
@@ -438,9 +438,7 @@ class _PreviewTab extends ConsumerWidget {
       }
     }
     final String term = inspector.row.sortText;
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
-    final Color accent = apple ? appleColorsOf(context).accent : scheme.primary;
+    final Color accent = FushiRoleColors.of(context).accent;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: tokens.spacing.gap,
@@ -975,11 +973,7 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
       ),
       (t.srs_browse_history_reviews, '${row.reps} · ${row.lapses}'),
     ];
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
-    final Color muted = apple
-        ? appleColorsOf(context).secondaryLabel
-        : scheme.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final List<Widget> children = <Widget>[
       LayoutBuilder(
         builder: (BuildContext context, BoxConstraints c) {
@@ -1058,9 +1052,7 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
                           target: data.target,
                           nowMs: data.nowMs,
                           progress: p,
-                          line: apple
-                              ? appleColorsOf(context).accent
-                              : scheme.primary,
+                          line: FushiRoleColors.of(context).accent,
                           guide: muted.withValues(alpha: 0.4),
                         ),
                       ),

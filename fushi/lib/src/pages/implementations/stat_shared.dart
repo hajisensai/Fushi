@@ -31,6 +31,7 @@ import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 // 时长 / 词数外显挪到统计层（统计层不 import 本 UI 文件），这里原样转出。
 export 'package:fushi/src/stats/stat_format.dart'
@@ -322,9 +323,7 @@ TextStyle statSectionTitleStyle(BuildContext context) {
   final TextStyle base = theme.textTheme.titleMedium ?? const TextStyle();
   return base.copyWith(
     fontWeight: FontWeight.w600,
-    color: isGlassDesign(context)
-        ? appleColorsOf(context).label
-        : theme.colorScheme.onSurface,
+    color: FushiRoleColors.of(context).label,
   );
 }
 

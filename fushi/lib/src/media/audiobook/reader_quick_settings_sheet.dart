@@ -57,7 +57,6 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -71,6 +70,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 面板的呈现形态。
 enum ReaderQuickSettingsPresentation {
@@ -1985,12 +1985,8 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                         size: 22,
                         // M3E：主操作用强调色实心圆角方块（形状对比于胶囊输入框）；
                         // Apple：强调色实心圆。
-                        backgroundColor: glass
-                            ? appleColorsOf(context).accent
-                            : theme.colorScheme.primary,
-                        enabledColor: glass
-                            ? appleColorsOf(context).onAccent
-                            : theme.colorScheme.onPrimary,
+                        backgroundColor: FushiRoleColors.of(context).accent,
+                        enabledColor: FushiRoleColors.of(context).onAccent,
                         shapeBorder: glass
                             ? const CircleBorder()
                             : const RoundedRectangleBorder(

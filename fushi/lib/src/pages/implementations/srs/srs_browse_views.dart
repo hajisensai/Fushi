@@ -52,6 +52,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 // ================================================================ 表格
 
@@ -701,10 +702,7 @@ class _SrsBrowseTableState extends State<SrsBrowseTable> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
-    final Color muted = apple
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final int offset = widget.header == null ? 1 : 2;
     return FushiEntranceScope(
       replayKey: '${widget.columns.join(',')}|${widget.group.name}',
@@ -945,10 +943,7 @@ class _SrsBrowseSourcesViewState extends ConsumerState<SrsBrowseSourcesView> {
 
   Widget _group(BuildContext context, SrsBrowseSourceGroup g) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
-    final Color muted = apple
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final String title = g.key == null
         ? t.srs_browse_source_none
         : srsBrowseSourceGroupTitle(g.source, g.kind);

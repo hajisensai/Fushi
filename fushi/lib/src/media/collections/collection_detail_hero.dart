@@ -32,6 +32,8 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 class CollectionDetailHeroCard extends StatelessWidget {
   const CollectionDetailHeroCard({
     required this.name,
@@ -80,7 +82,7 @@ class CollectionDetailHeroCard extends StatelessWidget {
     final Widget cover = _StackedCovers(covers: covers, width: coverWidth);
     final Color accent = eink
         ? scheme.onSurface
-        : (apple ? appleColorsOf(context).accent : scheme.primary);
+        : (FushiRoleColors.of(context).accent);
     final String? nextName = continueLabel;
 
     final TextStyle? titleStyle =
@@ -336,8 +338,12 @@ class _HeroActionChip extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) return FushiTagChip(label: label, onTap: onTap);
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) => FushiTagChip(label: label, onTap: onTap),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
     final Color fill = eink

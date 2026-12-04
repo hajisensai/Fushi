@@ -40,8 +40,6 @@ import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_list_layout.dart';
 import 'package:fushi/src/media/audiobook/tts/voicevox_local_page.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart'
-    show GlassSettingsRenderer;
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -1049,9 +1047,7 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage> {
   Widget build(BuildContext context) {
     final TtsProviderDescriptor? descriptor = widget.descriptor;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double inset = isGlassDesign(context)
-        ? GlassSettingsRenderer.detailHorizontalInset(context)
-        : tokens.spacing.page;
+    final double inset = settingsDetailHorizontalInset(context);
     final double rowInset = tokens.spacing.rowHorizontal;
     final List<String> problems =
         descriptor?.validate(_preset) ?? const <String>[];

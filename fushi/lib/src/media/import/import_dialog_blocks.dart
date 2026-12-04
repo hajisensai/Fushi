@@ -53,6 +53,8 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// 块内圆形动作钮（同外层方式块右下角的 → 钮：onContainer 16% 圆底）。只给
 /// 意思一眼就懂的通用动作（清除）；有业务含义的来源 / 动作用带字的
 /// [ImportTileActions]。
@@ -150,32 +152,36 @@ class ImportTileActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String? hint = note;
-    if (isGlassDesign(context)) return _buildApple(context, hint);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        // 一行紧凑小片，放不下才折行（块真的太窄时）。
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildApple(context, hint),
+      material: (BuildContext context) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            for (final ImportTileAction a in actions) _pill(context, a),
-          ],
-        ),
-        // 说明只占一行小字（不再自成一大行把整排格子撑高）。
-        if (hint != null && hint.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 4),
-          Text(
-            hint,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.fushiType.labelSmall.copyWith(
-              color: colors.onContainer.withValues(alpha: 0.8),
+            // 一行紧凑小片，放不下才折行（块真的太窄时）。
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: <Widget>[
+                for (final ImportTileAction a in actions) _pill(context, a),
+              ],
             ),
-          ),
-        ],
-      ],
+            // 说明只占一行小字（不再自成一大行把整排格子撑高）。
+            if (hint != null && hint.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 4),
+              Text(
+                hint,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.fushiType.labelSmall.copyWith(
+                  color: colors.onContainer.withValues(alpha: 0.8),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 
@@ -352,8 +358,12 @@ class ImportPickBlock extends StatelessWidget {
   ) => importToneColors(context, tone, inverse: true);
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) return _buildApple(context);
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) => _buildApple(context),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     final FushiCoverBlockColors colors = colorsOf(context, tone);
     final bool eink = isEinkTheme(context);
     final bool motion = fushiMotionEnabled(context);
@@ -562,8 +572,12 @@ class ImportGoArrow extends StatelessWidget {
   static const double _size = 34;
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) return const FushiAppleChevron();
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) => const FushiAppleChevron(),
+    material: _buildMaterialSkin,
+  );
+
+  Widget _buildMaterialSkin(BuildContext context) {
     return AnimatedSlide(
       duration: fushiMotionDuration(context, FushiMotion.medium),
       curve: FushiMotion.release,
@@ -647,140 +661,150 @@ class ImportPickTile extends StatelessWidget implements SettingsRowIconProbe {
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) return _buildApple(context);
-    final FushiCoverBlockColors colors = colorsOf(context, tone);
-    final bool motion = fushiMotionEnabled(context);
-    final bool dragging =
-        droppable &&
-        isDesktopPlatform &&
-        FushiFileDropTarget.dragHoveringOf(context);
-    final double radius = fushiCoverBlockRadius(FushiCoverBlockSize.half, 0);
-    final VoidCallback? clear = onClear;
-    final String? sub = subtitle;
-    final Widget? thumb = thumbnail;
-    final Widget? extra = below;
-    return FushiBlockColorScope(
-      colors: colors,
-      child: FushiHoverLift(
-        enabled: enabled && onTap != null,
-        builder: (BuildContext context, bool hovering) {
-          final List<Widget> trailing = <Widget>[
-            ...actions,
-            if (selected && clear != null)
-              ImportBlockIconButton(
-                icon: FushiIcons.close,
-                tooltip: t.dialog_clear,
-                colors: colors,
-                enabled: enabled,
-                onTap: clear,
-              ),
-          ];
-          final Widget lead =
-              thumb ??
-              _PickGlyph(
-                icon: icon,
-                colors: colors,
-                seed: 'import-tile-$icon',
-                size: 38,
-                selected: selected,
-                turns: hovering && motion ? -10 / 360 : 0,
-              );
-          return AnimatedOpacity(
-            opacity: enabled ? 1 : 0.6,
-            duration: fushiMotionDuration(context, FushiMotion.short),
-            curve: FushiMotion.standard,
-            child: Semantics(
-              selected: selected,
-              child: FushiCard(
-                focusId: focusId,
-                onTap: enabled ? onTap : null,
-                color: colors.container,
-                shape: fushiCoverBlockShape(context, FushiCoverBlockSize.half),
-                borderRadius: BorderRadius.circular(radius),
-                padding: EdgeInsets.zero,
-                child: CustomPaint(
-                  foregroundPainter: dragging
-                      ? ImportDashedBorderPainter(
-                          color: colors.onContainer,
-                          radius: radius,
-                          dashed: false,
-                          strokeWidth: 3,
-                          inset: 4,
-                        )
-                      : null,
-                  // 高度由紧凑内容决定（头部 48 + 标题 + 副行 + 可选动作行），
-                  // 同一行各格由 [ImportPickTileGrid] 拉成等高。
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          // 头部定高（= 封面缩略图高）：图标 / 缩略图贴左、动作钮
-                          // 贴右，都在这一格里居中——有没有动作钮、是不是缩略图，
-                          // 同一行各格的标题与副行都对齐。
-                          SizedBox(
-                            height: _headerHeight,
-                            child: Row(
-                              children: <Widget>[
-                                lead,
-                                const Spacer(),
-                                ...trailing,
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: context.fushiType.titleSmall.copyWith(
-                              height: 1.2,
-                              fontWeight: FontWeight.w800,
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildApple(context),
+      material: (BuildContext context) {
+        final FushiCoverBlockColors colors = colorsOf(context, tone);
+        final bool motion = fushiMotionEnabled(context);
+        final bool dragging =
+            droppable &&
+            isDesktopPlatform &&
+            FushiFileDropTarget.dragHoveringOf(context);
+        final double radius = fushiCoverBlockRadius(
+          FushiCoverBlockSize.half,
+          0,
+        );
+        final VoidCallback? clear = onClear;
+        final String? sub = subtitle;
+        final Widget? thumb = thumbnail;
+        final Widget? extra = below;
+        return FushiBlockColorScope(
+          colors: colors,
+          child: FushiHoverLift(
+            enabled: enabled && onTap != null,
+            builder: (BuildContext context, bool hovering) {
+              final List<Widget> trailing = <Widget>[
+                ...actions,
+                if (selected && clear != null)
+                  ImportBlockIconButton(
+                    icon: FushiIcons.close,
+                    tooltip: t.dialog_clear,
+                    colors: colors,
+                    enabled: enabled,
+                    onTap: clear,
+                  ),
+              ];
+              final Widget lead =
+                  thumb ??
+                  _PickGlyph(
+                    icon: icon,
+                    colors: colors,
+                    seed: 'import-tile-$icon',
+                    size: 38,
+                    selected: selected,
+                    turns: hovering && motion ? -10 / 360 : 0,
+                  );
+              return AnimatedOpacity(
+                opacity: enabled ? 1 : 0.6,
+                duration: fushiMotionDuration(context, FushiMotion.short),
+                curve: FushiMotion.standard,
+                child: Semantics(
+                  selected: selected,
+                  child: FushiCard(
+                    focusId: focusId,
+                    onTap: enabled ? onTap : null,
+                    color: colors.container,
+                    shape: fushiCoverBlockShape(
+                      context,
+                      FushiCoverBlockSize.half,
+                    ),
+                    borderRadius: BorderRadius.circular(radius),
+                    padding: EdgeInsets.zero,
+                    child: CustomPaint(
+                      foregroundPainter: dragging
+                          ? ImportDashedBorderPainter(
                               color: colors.onContainer,
-                            ),
-                          ),
-                          if (sub != null && sub.isNotEmpty) ...<Widget>[
-                            const SizedBox(height: 4),
-                            Text(
-                              sub,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: context.fushiType.bodySmall.copyWith(
-                                height: 1.4,
-                                fontWeight: FontWeight.w600,
-                                color: colors.onContainer,
-                              ),
-                            ),
-                          ],
-                          if (extra != null) ...<Widget>[
-                            const SizedBox(height: 10),
-                            extra,
-                          ],
-                          if (showGo) ...<Widget>[
-                            const SizedBox(height: 12),
-                            Align(
-                              alignment: AlignmentDirectional.centerEnd,
-                              child: ExcludeSemantics(
-                                child: ImportGoArrow(
-                                  colors: colors,
-                                  nudge: hovering,
+                              radius: radius,
+                              dashed: false,
+                              strokeWidth: 3,
+                              inset: 4,
+                            )
+                          : null,
+                      // 高度由紧凑内容决定（头部 48 + 标题 + 副行 + 可选动作行），
+                      // 同一行各格由 [ImportPickTileGrid] 拉成等高。
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              // 头部定高（= 封面缩略图高）：图标 / 缩略图贴左、动作钮
+                              // 贴右，都在这一格里居中——有没有动作钮、是不是缩略图，
+                              // 同一行各格的标题与副行都对齐。
+                              SizedBox(
+                                height: _headerHeight,
+                                child: Row(
+                                  children: <Widget>[
+                                    lead,
+                                    const Spacer(),
+                                    ...trailing,
+                                  ],
                                 ),
                               ),
-                            ),
-                          ],
-                        ],
+                              const SizedBox(height: 8),
+                              Text(
+                                title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.fushiType.titleSmall.copyWith(
+                                  height: 1.2,
+                                  fontWeight: FontWeight.w800,
+                                  color: colors.onContainer,
+                                ),
+                              ),
+                              if (sub != null && sub.isNotEmpty) ...<Widget>[
+                                const SizedBox(height: 4),
+                                Text(
+                                  sub,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: context.fushiType.bodySmall.copyWith(
+                                    height: 1.4,
+                                    fontWeight: FontWeight.w600,
+                                    color: colors.onContainer,
+                                  ),
+                                ),
+                              ],
+                              if (extra != null) ...<Widget>[
+                                const SizedBox(height: 10),
+                                extra,
+                              ],
+                              if (showGo) ...<Widget>[
+                                const SizedBox(height: 12),
+                                Align(
+                                  alignment: AlignmentDirectional.centerEnd,
+                                  child: ExcludeSemantics(
+                                    child: ImportGoArrow(
+                                      colors: colors,
+                                      nudge: hovering,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ),
-          );
-        },
-      ),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 }
@@ -833,50 +857,56 @@ class ImportPickTileGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
+    return FushiSkinSwitch(
       // Apple：一组带分隔线的选择行（不排网格）。
-      return AdaptiveSettingsSection(
+      apple: (BuildContext context) => AdaptiveSettingsSection(
         title: groupTitle,
         children: <Widget>[
           for (final Widget child in children)
             _ImportAppleGroupScope(child: child),
         ],
-      );
-    }
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final int perRow = constraints.maxWidth >= 480 ? 3 : 2;
-        final int columns = children.length < perRow ? children.length : perRow;
-        final List<Widget> rows = <Widget>[];
-        for (int start = 0; start < children.length; start += columns) {
-          final int end = start + columns > children.length
-              ? children.length
-              : start + columns;
-          rows.add(
-            IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  for (int i = start; i < start + columns; i++) ...<Widget>[
-                    if (i > start) const SizedBox(width: _gap),
-                    Expanded(
-                      child: i < end ? children[i] : const SizedBox.shrink(),
-                    ),
-                  ],
+      ),
+      material: (BuildContext context) {
+        return LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final int perRow = constraints.maxWidth >= 480 ? 3 : 2;
+            final int columns = children.length < perRow
+                ? children.length
+                : perRow;
+            final List<Widget> rows = <Widget>[];
+            for (int start = 0; start < children.length; start += columns) {
+              final int end = start + columns > children.length
+                  ? children.length
+                  : start + columns;
+              rows.add(
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      for (int i = start; i < start + columns; i++) ...<Widget>[
+                        if (i > start) const SizedBox(width: _gap),
+                        Expanded(
+                          child: i < end
+                              ? children[i]
+                              : const SizedBox.shrink(),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            }
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                for (int i = 0; i < rows.length; i++) ...<Widget>[
+                  if (i > 0) const SizedBox(height: _gap),
+                  rows[i],
                 ],
-              ),
-            ),
-          );
-        }
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            for (int i = 0; i < rows.length; i++) ...<Widget>[
-              if (i > 0) const SizedBox(height: _gap),
-              rows[i],
-            ],
-          ],
+              ],
+            );
+          },
         );
       },
     );

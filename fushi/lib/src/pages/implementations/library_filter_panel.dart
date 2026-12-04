@@ -34,6 +34,8 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 // 库页「筛选」面板（游戏库 / 视频库共用，2026-10-14 用户定案）。
 //
 // 库页页头只留一行：筛选维度不再在页头下方铺一排下拉胶囊，而是页头动作里一颗
@@ -669,8 +671,8 @@ class LibraryFilterSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    if (isGlassDesign(context)) {
-      return AdaptiveSettingsSection(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => AdaptiveSettingsSection(
         title: title,
         children: <Widget>[
           Padding(
@@ -682,25 +684,27 @@ class LibraryFilterSection extends StatelessWidget {
             ),
           ),
         ],
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Padding(
-          padding: EdgeInsets.only(
-            top: tokens.spacing.gap * 2,
-            bottom: tokens.spacing.gap,
-          ),
-          child: Text(title, style: tokens.type.sectionLabel),
-        ),
-        Wrap(
-          spacing: tokens.spacing.gap,
-          runSpacing: tokens.spacing.gap,
-          children: children,
-        ),
-      ],
+      ),
+      material: (BuildContext context) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Padding(
+              padding: EdgeInsets.only(
+                top: tokens.spacing.gap * 2,
+                bottom: tokens.spacing.gap,
+              ),
+              child: Text(title, style: tokens.type.sectionLabel),
+            ),
+            Wrap(
+              spacing: tokens.spacing.gap,
+              runSpacing: tokens.spacing.gap,
+              children: children,
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -743,8 +747,12 @@ class LibraryFilterChoiceSection<T> extends StatelessWidget {
   String _label(T value) => value == allValue ? allLabel : labelOf(value);
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) return _buildApple(context);
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) => _buildApple(context),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     return LibraryFilterSection(
       title: title,
       children: <Widget>[
@@ -848,21 +856,23 @@ class LibraryFilterMultiChoiceSection<T> extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return AdaptiveSettingsSection(
-        title: title,
-        children: <Widget>[
-          for (final T value in values)
-            _AppleCheckRow(
-              key: _keyOf(value),
-              label: labelOf(value),
-              checked: selected.contains(value),
-              onChanged: (bool on) => _toggle(value, on),
-            ),
-        ],
-      );
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) => AdaptiveSettingsSection(
+      title: title,
+      children: <Widget>[
+        for (final T value in values)
+          _AppleCheckRow(
+            key: _keyOf(value),
+            label: labelOf(value),
+            checked: selected.contains(value),
+            onChanged: (bool on) => _toggle(value, on),
+          ),
+      ],
+    ),
+    material: _buildMaterialSkin,
+  );
+
+  Widget _buildMaterialSkin(BuildContext context) {
     return LibraryFilterSection(
       title: title,
       children: <Widget>[

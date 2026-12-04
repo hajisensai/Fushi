@@ -48,6 +48,8 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// 横滚行里一张竖卡的宽度（2:3 海报）。与视频首页横滚行同量级。
 const double kMediaServerRowCardWidth = 150;
 
@@ -1032,8 +1034,8 @@ class _MediaServerPageFrameState extends State<MediaServerPageFrame> {
     // 时首页 [SafeArea] 已把 padding 清零，这层是 no-op。页头实测高度含这段，
     // 正文让位（[FushiFloatingChromeInset]）随之加上，收起时整段一起滑出。
     final Widget header = SafeArea(bottom: false, child: widget.header);
-    if (isGlassDesign(context)) {
-      return Scaffold(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => Scaffold(
         backgroundColor: tokens.surfaces.page,
         body: _libraryMaterial(
           FushiFloatingChromeInsetPadding(
@@ -1046,27 +1048,29 @@ class _MediaServerPageFrameState extends State<MediaServerPageFrame> {
             ),
           ),
         ),
-      );
-    }
-    final FushiFloatingChromeController? outer =
-        FushiFloatingChromeScope.maybeOf(context);
-    return Scaffold(
-      backgroundColor: fushiPageBackgroundColor(context),
-      body: _libraryMaterial(
-        FushiFloatingChromeScope(
-          controller: outer ?? _ownChrome,
-          // 外壳在时由外壳听滚动通知（通知照常冒泡上去），这里只喂自备的那份。
-          child: NotificationListener<ScrollNotification>(
-            onNotification: (ScrollNotification notification) =>
-                outer == null &&
-                _ownChrome.handleScrollNotification(notification),
-            child: FushiFloatingChromeOverlay(
-              chrome: header,
-              child: widget.body,
+      ),
+      material: (BuildContext context) {
+        final FushiFloatingChromeController? outer =
+            FushiFloatingChromeScope.maybeOf(context);
+        return Scaffold(
+          backgroundColor: fushiPageBackgroundColor(context),
+          body: _libraryMaterial(
+            FushiFloatingChromeScope(
+              controller: outer ?? _ownChrome,
+              // 外壳在时由外壳听滚动通知（通知照常冒泡上去），这里只喂自备的那份。
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (ScrollNotification notification) =>
+                    outer == null &&
+                    _ownChrome.handleScrollNotification(notification),
+                child: FushiFloatingChromeOverlay(
+                  chrome: header,
+                  child: widget.body,
+                ),
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 

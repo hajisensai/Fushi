@@ -10,6 +10,8 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show fushiAppleUsesMacMetrics;
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// 所有导入类对话框的共享外框（2026-11 导入对话框统一：书 / 有声书 / 漫画 /
 /// OCR / 视频 / IPTV / 粘贴文本 / 网络来源 / 字幕书重导入 / mokuro / 二选一 /
 /// 音乐光盘）。统一的设计规则：
@@ -95,25 +97,29 @@ class ImportDialogFrame extends StatelessWidget {
         ),
       );
     }
-    if (isGlassDesign(context)) return _buildApple(context, footer);
-    final Widget frame = FushiDialogFrame(
-      maxWidth: maxWidth,
-      maxHeightFactor: 0.86,
-      scrollable: false,
-      child: FushiModalSheetFrame(
-        title: title,
-        subtitle: subtitle,
-        // 左右 24 与对话框头部同一条边（块、网格、表单、按钮区都对齐标题）；
-        // 正文到按钮区 16，与头部到正文的 16 对称。
-        bodyPadding: const EdgeInsets.symmetric(horizontal: 24),
-        footerPadding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-        scrollable: true,
-        body: body,
-        footer: footer,
-      ),
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildApple(context, footer),
+      material: (BuildContext context) {
+        final Widget frame = FushiDialogFrame(
+          maxWidth: maxWidth,
+          maxHeightFactor: 0.86,
+          scrollable: false,
+          child: FushiModalSheetFrame(
+            title: title,
+            subtitle: subtitle,
+            // 左右 24 与对话框头部同一条边（块、网格、表单、按钮区都对齐标题）；
+            // 正文到按钮区 16，与头部到正文的 16 对称。
+            bodyPadding: const EdgeInsets.symmetric(horizontal: 24),
+            footerPadding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+            scrollable: true,
+            body: body,
+            footer: footer,
+          ),
+        );
+        final ThemeData? toned = importToneThemeOrNull(context, tone);
+        return toned == null ? frame : Theme(data: toned, child: frame);
+      },
     );
-    final ThemeData? toned = importToneThemeOrNull(context, tone);
-    return toned == null ? frame : Theme(data: toned, child: frame);
   }
 
   /// Apple（Cupertino）设计系统：iOS 27 / macOS 27 的 sheet 表单。

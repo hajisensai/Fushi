@@ -52,8 +52,6 @@ import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart'
-    show GlassSettingsRenderer;
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/settings/settings_schema_widgets.dart'
     show SettingsSectionFooter;
@@ -1376,9 +1374,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-        final double inset = isGlassDesign(context)
-            ? GlassSettingsRenderer.detailHorizontalInset(context)
-            : tokens.spacing.page;
+        final double inset = settingsDetailHorizontalInset(context);
         final bool roomy = constraints.maxWidth >= 600;
         final List<Widget> slivers = switch (_step) {
           TtsStudioStep.content => _contentSlivers(context),

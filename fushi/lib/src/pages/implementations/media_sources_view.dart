@@ -97,7 +97,6 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/media/import/apple/apple_import_sources.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/media/import/import_choice_dialog.dart';
 import 'package:fushi/src/media/import/import_dialog_blocks.dart';
 import 'package:fushi/src/media/import/import_dialog_frame.dart';
@@ -105,6 +104,7 @@ import 'package:fushi/src/media/import/import_source_blocks.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 
@@ -507,7 +507,10 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Widget body = widget.presentation == MediaSourcesPresentation.blocks
-        ? (isGlassDesign(context) ? _buildApple(context) : _buildBlocks())
+        ? FushiSkinSwitch(
+            apple: _buildApple,
+            material: (BuildContext context) => _buildBlocks(),
+          )
         : _buildBody(tokens);
     return widget.scrollable ? SingleChildScrollView(child: body) : body;
   }

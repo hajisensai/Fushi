@@ -20,6 +20,8 @@ import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// 统计中心的范围条（对齐 Niratan 统计面板的「Range」）：日 / 周 / 月 / 年 / 全部
 /// 粒度 + 上一段 / 下一段 + 当前区间文字。四个 tab 共用一份 [StatRangeSelection]
 /// （[StatisticsCenterPage] 持有），切 tab 不丢范围。
@@ -165,20 +167,26 @@ class StatRangeBar extends StatelessWidget {
         ),
       ],
     );
-    if (isGlassDesign(context)) return row;
-    final bool eink = isEinkTheme(context);
-    return SizedBox(
-      height: _kStepperHeight,
-      child: DecoratedBox(
-        key: const ValueKey<String>('stat-range-stepper'),
-        decoration: ShapeDecoration(
-          color: eink ? Colors.transparent : scheme.surfaceContainerHigh,
-          shape: StadiumBorder(
-            side: eink ? BorderSide(color: scheme.outline) : BorderSide.none,
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => row,
+      material: (BuildContext context) {
+        final bool eink = isEinkTheme(context);
+        return SizedBox(
+          height: _kStepperHeight,
+          child: DecoratedBox(
+            key: const ValueKey<String>('stat-range-stepper'),
+            decoration: ShapeDecoration(
+              color: eink ? Colors.transparent : scheme.surfaceContainerHigh,
+              shape: StadiumBorder(
+                side: eink
+                    ? BorderSide(color: scheme.outline)
+                    : BorderSide.none,
+              ),
+            ),
+            child: row,
           ),
-        ),
-        child: row,
-      ),
+        );
+      },
     );
   }
 

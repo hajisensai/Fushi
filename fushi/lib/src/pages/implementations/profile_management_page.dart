@@ -8,14 +8,12 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart' show ProfileMediaKind;
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -30,6 +28,8 @@ import 'package:fushi/src/settings/settings_schema_widgets.dart'
     show SettingsSectionFooter;
 import 'package:fushi/src/utils/misc/collection_exporter.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// Full-screen page for managing profiles, media-type bindings,
 /// and per-profile settings.
@@ -557,14 +557,8 @@ class _ProfileActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     // Apple：行内操作字形是强调色（iOS 列表行里的可点图标口径），删除用系统
     // destructive 红；MD3 维持中性 onSurfaceVariant / error。
-    final bool glass = isGlassDesign(context);
-    final Color color = destructive
-        ? (glass
-              ? appleColorsOf(context).destructive
-              : Theme.of(context).colorScheme.error)
-        : (glass
-              ? appleColorsOf(context).accent
-              : Theme.of(context).colorScheme.onSurfaceVariant);
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final Color color = destructive ? roles.destructive : roles.inlineAction;
 
     return FushiIconButton(
       icon: materialIcon,

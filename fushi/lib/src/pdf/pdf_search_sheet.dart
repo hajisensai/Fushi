@@ -11,11 +11,11 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// PDF 全文搜索弹层：输入框 + 搜索键，结果按页流式列出（引文卡：上标页码、片段里
 /// 命中词高亮，错峰进场），点结果 = 关面板、跳到该页并高亮命中。无文本层的扫描版
@@ -127,12 +127,8 @@ class _PdfSearchSheetState extends State<PdfSearchSheet> {
                     icon: FushiIcons.forward,
                     size: 22,
                     // 与书内搜索同形：M3E 强调色实心圆角方块，Apple 强调色实心圆。
-                    backgroundColor: glass
-                        ? appleColorsOf(context).accent
-                        : theme.colorScheme.primary,
-                    enabledColor: glass
-                        ? appleColorsOf(context).onAccent
-                        : theme.colorScheme.onPrimary,
+                    backgroundColor: FushiRoleColors.of(context).accent,
+                    enabledColor: FushiRoleColors.of(context).onAccent,
                     shapeBorder: glass
                         ? const CircleBorder()
                         : const RoundedRectangleBorder(

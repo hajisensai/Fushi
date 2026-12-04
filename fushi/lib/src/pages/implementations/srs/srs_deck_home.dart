@@ -545,9 +545,7 @@ class _SrsHomeSectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final Color muted = isGlassDesign(context)
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final String? more = trailing;
     if (shellRedesignActive(context)) {
       // 色块版式的分区标题（与书架 / 视频 / 音乐「最近添加」同一款）。
@@ -667,7 +665,7 @@ class _SrsTodayPlan extends StatelessWidget {
       review: data.todayReview,
       learn: data.todayLearn,
       fresh: data.todayNew,
-      doneColor: apple ? appleColorsOf(context).accent : scheme.primary,
+      doneColor: FushiRoleColors.of(context).accent,
       track: onCard.withValues(alpha: 0.14),
       colors: colors,
     );
@@ -1125,7 +1123,7 @@ class _SrsDeckProgress extends StatelessWidget {
   Widget build(BuildContext context) {
     final bool apple = isGlassDesign(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final Color fill = apple ? appleColorsOf(context).accent : scheme.primary;
+    final Color fill = FushiRoleColors.of(context).accent;
     final Color track = apple
         ? appleColorsOf(context).tertiaryFill
         : scheme.surfaceContainerHighest;
@@ -1296,9 +1294,7 @@ class _SrsDeckDetail extends StatelessWidget {
       );
     }
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final Color muted = isGlassDesign(context)
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final TextStyle small = context.fushiType.bodySmall.copyWith(color: muted);
     final SrsHomeDeckDetail? d = detail;
     final int? day = today;
@@ -2022,9 +2018,7 @@ class _SrsForecastCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final Color muted = isGlassDesign(context)
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final List<int> forecast = stats.forecast;
     if (shellRedesignActive(context)) {
       // 全库未来 7 天（只在窄屏根层出现；宽屏由牌组色块带这张图，不重复）：

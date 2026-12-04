@@ -363,8 +363,7 @@ SettingsCustomItem _shellRailStyleItem() => SettingsCustomItem(
       shellRailStyleLabel(style),
   ],
   icon: FushiIcons.widgets,
-  visible: (SettingsContext c) =>
-      !isGlassDesign(c.context) && !isEinkTheme(c.context),
+  visible: (SettingsContext c) => shellRailStyleActive(c.context),
   reset: SettingsCustomReset(
     isModified: (SettingsContext c) =>
         c.appModel.shellRailStyle != ShellRailStyle.defaultStyle,
@@ -1196,7 +1195,3 @@ String einkFullRefreshIntervalLabel(int interval) => switch (interval) {
   1 => t.eink_full_refresh_interval_every_page,
   _ => t.eink_full_refresh_interval_every_n_pages(n: interval),
 };
-
-/// 「玻璃画质」设置行是否显示：只在 Apple（Cupertino）设计系统下（[isGlassDesign]
-/// 已排除墨水屏），M3E 不显示。
-bool glassQualitySettingVisible(BuildContext context) => isGlassDesign(context);

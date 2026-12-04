@@ -63,6 +63,7 @@ import 'package:fushi/src/shortcuts/visual/gamepad_glyphs.dart';
 import 'package:fushi/src/shortcuts/visual/gamepad_layout_view.dart';
 import 'package:fushi/src/shortcuts/visual/keyboard_layout_view.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'shortcut_settings/action_tile.part.dart';
 part 'shortcut_settings/binding_edit_dialog.part.dart';
 part 'shortcut_settings/shortcut_browser.part.dart';

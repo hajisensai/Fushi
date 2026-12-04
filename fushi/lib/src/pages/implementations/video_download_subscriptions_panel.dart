@@ -73,6 +73,7 @@ import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
     show ContextMenuTrigger;
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 part '../../media/downloads/apple/apple_download_subscriptions.dart';
 
 typedef VideoDownloadSubscriptionAction =
@@ -690,72 +691,77 @@ class _VideoDownloadSubscriptionsViewState
           filterVideoDownloadSubscriptions(widget.subscriptions, _searchQuery),
           _sort,
         );
-    if (isGlassDesign(context)) return _buildApple(context, visible);
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double page = tokens.spacing.page;
-    final double gap = tokens.spacing.gap;
-    // 叠放的浮动头部（浏览页一二级页签行）让出的高度：整页是一个滚动视图，
-    // 顶部自己占位，汇总 / 搜索 / 卡片都滚到头部之下（BUG-2975）。
-    final double chromeInset = FushiFloatingChromeInset.of(context);
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final double width = constraints.maxWidth;
-        final int columns = width >= _kGridBreakpoint3
-            ? 3
-            : width >= _kGridBreakpoint
-            ? 2
-            : 1;
-        final Widget body;
-        if (widget.subscriptions.isEmpty || visible.isEmpty) {
-          body = SliverFillRemaining(
-            hasScrollBody: false,
-            child: widget.subscriptions.isEmpty
-                ? _VideoDownloadSubscriptionMessage(
-                    icon: FushiIcons.notifications,
-                    title: t.download_subscription_empty_title,
-                    body: t.download_subscription_empty_body,
-                  )
-                : _VideoDownloadSubscriptionMessage(
-                    icon: FushiIcons.searchOff,
-                    title: t.subscription_no_match,
-                  ),
-          );
-        } else {
-          // 卡片 builder 恒返回非空，错峰进场包装后也恒非空。
-          final NullableIndexedWidgetBuilder entrance =
-              fushiStaggeredItemBuilder(
-                (BuildContext context, int index) => _buildCard(visible[index]),
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildApple(context, visible),
+      material: (BuildContext context) {
+        final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+        final double page = tokens.spacing.page;
+        final double gap = tokens.spacing.gap;
+        // 叠放的浮动头部（浏览页一二级页签行）让出的高度：整页是一个滚动视图，
+        // 顶部自己占位，汇总 / 搜索 / 卡片都滚到头部之下（BUG-2975）。
+        final double chromeInset = FushiFloatingChromeInset.of(context);
+        return LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final double width = constraints.maxWidth;
+            final int columns = width >= _kGridBreakpoint3
+                ? 3
+                : width >= _kGridBreakpoint
+                ? 2
+                : 1;
+            final Widget body;
+            if (widget.subscriptions.isEmpty || visible.isEmpty) {
+              body = SliverFillRemaining(
+                hasScrollBody: false,
+                child: widget.subscriptions.isEmpty
+                    ? _VideoDownloadSubscriptionMessage(
+                        icon: FushiIcons.notifications,
+                        title: t.download_subscription_empty_title,
+                        body: t.download_subscription_empty_body,
+                      )
+                    : _VideoDownloadSubscriptionMessage(
+                        icon: FushiIcons.searchOff,
+                        title: t.subscription_no_match,
+                      ),
               );
-          body = SliverPadding(
-            padding: EdgeInsets.fromLTRB(page, gap, page, 24),
-            // 两列时按瀑布流排：每张卡落进当前较短的一列，卡高不一（规则多、
-            // 展开逐集状态）时不再按行顶对齐留出大块空白（2026-10-20 用户截图）。
-            sliver: SliverMasonryGrid.count(
-              crossAxisCount: columns,
-              mainAxisSpacing: gap + 4,
-              crossAxisSpacing: gap + 4,
-              childCount: visible.length,
-              itemBuilder: (BuildContext context, int index) =>
-                  entrance(context, index)!,
-            ),
-          );
-        }
-        return FushiEntranceScope(
-          replayKey: _sort,
-          child: FushiRefreshIndicator(
-            onRefresh: widget.onCheckAll,
-            child: CustomScrollView(
-              slivers: <Widget>[
-                SliverToBoxAdapter(child: SizedBox(height: chromeInset)),
-                SliverToBoxAdapter(child: _buildHeader()),
-                if (widget.remoteSection != null)
-                  SliverToBoxAdapter(child: widget.remoteSection),
-                if (widget.subscriptions.isNotEmpty)
-                  SliverToBoxAdapter(child: _buildToolbar()),
-                body,
-              ],
-            ),
-          ),
+            } else {
+              // 卡片 builder 恒返回非空，错峰进场包装后也恒非空。
+              final NullableIndexedWidgetBuilder entrance =
+                  fushiStaggeredItemBuilder(
+                    (BuildContext context, int index) =>
+                        _buildCard(visible[index]),
+                  );
+              body = SliverPadding(
+                padding: EdgeInsets.fromLTRB(page, gap, page, 24),
+                // 两列时按瀑布流排：每张卡落进当前较短的一列，卡高不一（规则多、
+                // 展开逐集状态）时不再按行顶对齐留出大块空白（2026-10-20 用户截图）。
+                sliver: SliverMasonryGrid.count(
+                  crossAxisCount: columns,
+                  mainAxisSpacing: gap + 4,
+                  crossAxisSpacing: gap + 4,
+                  childCount: visible.length,
+                  itemBuilder: (BuildContext context, int index) =>
+                      entrance(context, index)!,
+                ),
+              );
+            }
+            return FushiEntranceScope(
+              replayKey: _sort,
+              child: FushiRefreshIndicator(
+                onRefresh: widget.onCheckAll,
+                child: CustomScrollView(
+                  slivers: <Widget>[
+                    SliverToBoxAdapter(child: SizedBox(height: chromeInset)),
+                    SliverToBoxAdapter(child: _buildHeader()),
+                    if (widget.remoteSection != null)
+                      SliverToBoxAdapter(child: widget.remoteSection),
+                    if (widget.subscriptions.isNotEmpty)
+                      SliverToBoxAdapter(child: _buildToolbar()),
+                    body,
+                  ],
+                ),
+              ),
+            );
+          },
         );
       },
     );

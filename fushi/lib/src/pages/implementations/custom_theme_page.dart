@@ -48,6 +48,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:material_color_utilities/material_color_utilities.dart' as mcu;
 
 /// 自定义主题编辑页里可改的颜色「角色」——按用户看得见的用途命名，不按 Material
@@ -1384,9 +1385,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
   /// 色调；点击先走 [_confirmDelete] 的确认弹窗。草稿不渲染（BUG-1841：草稿还
   /// 没进列表，也不该借删除去改全局主题键）。宽度不够时由外层 Wrap 整体换行。
   Widget _buildDeleteButton() {
-    final Color destructive = isGlassDesign(context)
-        ? appleColorsOf(context).destructive
-        : Theme.of(context).colorScheme.error;
+    final Color destructive = FushiRoleColors.of(context).destructive;
     return FushiFilledButton.tonalIcon(
       key: const ValueKey<String>('custom-theme-delete'),
       onPressed: () => unawaited(_confirmDelete()),

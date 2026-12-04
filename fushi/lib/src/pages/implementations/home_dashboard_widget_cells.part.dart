@@ -198,59 +198,70 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
       );
     }
     final double gap = tokens.spacing.gap;
-    if (isGlassDesign(context)) {
-      return _continueHeroApple(tokens, appModel, entries);
-    }
-    return HomeWidgetFrame(
-      key: const ValueKey<String>('home-continue-card'),
-      title: t.home_continue,
-      icon: FushiIcons.playCircle,
-      hueKey: HomeWidgetKind.continueHero.id,
-      poster: false,
-      dense: false,
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints c) {
-          Widget hero(double height) {
-            final double cover = math.max(60, height - gap * 3);
-            return HomeWidgetOverflowClip(
-              child: FushiContinueOrientedEntry(
-                entry: _continueMainEntry(tokens, appModel, entries.first),
-                builder: (FushiContinueEntry main) {
-                  final Widget spotlight = FushiContinueSpotlight(
-                    main: main,
-                    heroCoverHeight: cover,
-                    soloCoverHeight: cover,
-                    // 整块由网格错峰进场。
-                    staggerEntrance: false,
-                  );
-                  if (!main.still) return spotlight;
-                  // 剧照主卡（16:9）按格子高定宽：共享组件按宽定高（窄档封顶
-                  // 300），在定高的格子里会把底部的片名 / 进度叠层裁掉。
-                  return Align(
-                    alignment: AlignmentDirectional.topStart,
-                    child: SizedBox(width: height * 16 / 9, child: spotlight),
-                  );
-                },
-              ),
-            );
-          }
+    return FushiSkinSwitch(
+      apple: (BuildContext context) =>
+          _continueHeroApple(tokens, appModel, entries),
+      material: (BuildContext context) {
+        return HomeWidgetFrame(
+          key: const ValueKey<String>('home-continue-card'),
+          title: t.home_continue,
+          icon: FushiIcons.playCircle,
+          hueKey: HomeWidgetKind.continueHero.id,
+          poster: false,
+          dense: false,
+          child: LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints c) {
+              Widget hero(double height) {
+                final double cover = math.max(60, height - gap * 3);
+                return HomeWidgetOverflowClip(
+                  child: FushiContinueOrientedEntry(
+                    entry: _continueMainEntry(tokens, appModel, entries.first),
+                    builder: (FushiContinueEntry main) {
+                      final Widget spotlight = FushiContinueSpotlight(
+                        main: main,
+                        heroCoverHeight: cover,
+                        soloCoverHeight: cover,
+                        // 整块由网格错峰进场。
+                        staggerEntrance: false,
+                      );
+                      if (!main.still) return spotlight;
+                      // 剧照主卡（16:9）按格子高定宽：共享组件按宽定高（窄档封顶
+                      // 300），在定高的格子里会把底部的片名 / 进度叠层裁掉。
+                      return Align(
+                        alignment: AlignmentDirectional.topStart,
+                        child: SizedBox(
+                          width: height * 16 / 9,
+                          child: spotlight,
+                        ),
+                      );
+                    },
+                  ),
+                );
+              }
 
-          final _ContinueSplit split = _continueSplitFor(
-            c.biggest,
-            entries.length,
-            minSide: _kContinueMiniSideMin,
-          );
-          if (split == _ContinueSplit.none) return hero(c.maxHeight);
-          final bool sideways = split == _ContinueSplit.side;
-          return _heroWithSide(
-            area: c.biggest,
-            sideways: sideways,
-            hero: hero,
-            side: (Size area) =>
-                _continueCardSide(tokens, appModel, entries, area, sideways),
-          );
-        },
-      ),
+              final _ContinueSplit split = _continueSplitFor(
+                c.biggest,
+                entries.length,
+                minSide: _kContinueMiniSideMin,
+              );
+              if (split == _ContinueSplit.none) return hero(c.maxHeight);
+              final bool sideways = split == _ContinueSplit.side;
+              return _heroWithSide(
+                area: c.biggest,
+                sideways: sideways,
+                hero: hero,
+                side: (Size area) => _continueCardSide(
+                  tokens,
+                  appModel,
+                  entries,
+                  area,
+                  sideways,
+                ),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 
