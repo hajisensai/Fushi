@@ -9,6 +9,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'package:fushi/src/media/manga/reader/manga_control_layout.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -1700,7 +1701,7 @@ void main() {
       bookUid: bookKey,
       chapterKey: kLocalVolumeChapterKey,
       page: 3,
-      fraction: MangaFushiPage.webtoonFractionToCharOffset(0.75),
+      fraction: mangaWebtoonFractionToCharOffset(0.75),
     );
     final MangaChapterProgress? restored = await store.chapter(
       bookUid: bookKey,
@@ -1709,7 +1710,7 @@ void main() {
     expect(restored, isNotNull);
     expect(restored!.page, 3);
     expect(
-      MangaFushiPage.charOffsetToWebtoonFraction(restored.fraction),
+      mangaCharOffsetToWebtoonFraction(restored.fraction),
       0.75,
       reason: 'webtoon 页内滚动位置必须经 charOffset 千分比写穿并无损恢复',
     );

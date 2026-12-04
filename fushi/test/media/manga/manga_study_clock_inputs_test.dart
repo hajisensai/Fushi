@@ -27,6 +27,12 @@ void main() {
       'lib/src/media/manga/reader/manga_fushi_page.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n'),
   );
+  // 时钟 / 计时门 / 开始方式门 / 账本归 MangaStudySession（第 4 批拆漫画页 State）。
+  final String study = maskComments(
+    File(
+      'lib/src/media/manga/reader/page/manga_study_session.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n'),
+  );
 
   group('缩放 / 平移算在读（所有者拍板）：页内手势喂空闲门', () {
     const MokuroImage page = MokuroImage(
@@ -86,25 +92,21 @@ void main() {
     });
 
     test('Dart 侧：onMangaUserActivity 与键盘平移都只 touch 空闲门', () {
-      final String activity = methodBody(src, '  void _noteReaderActivity() {');
-      expect(activity, contains('_studyClock?.touch();'));
-      expect(
-        activity,
-        isNot(contains('_readLedger')),
-        reason: '缩放 / 平移不改位置，不碰账本',
-      );
+      final String activity = methodBody(study, '  void touch() =>');
+      expect(activity, contains('_clock?.touch();'));
+      expect(activity, isNot(contains('_ledger')), reason: '缩放 / 平移不改位置，不碰账本');
       expect(
         src,
         contains(
           "handlerName: 'onMangaUserActivity',\n"
-          '          callback: (List<dynamic> _) => _noteReaderActivity(),',
+          '          callback: (List<dynamic> _) => _study.touch(),',
         ),
       );
       final String exec = methodBody(src, '  void _executeReaderInputAction(');
       final int pan = exec.indexOf('if (panStep != null) {');
       expect(pan, isNonNegative);
       expect(
-        exec.indexOf('_noteReaderActivity();', pan),
+        exec.indexOf('_study.touch();', pan),
         allOf(isNonNegative, lessThan(exec.indexOf('return;', pan))),
         reason: '键盘平移（Ctrl+方向键）同样是在读',
       );
@@ -127,7 +129,7 @@ void main() {
       bool started = false;
       for (final (int, int)? unit in arrivals) {
         if (unit == null) {
-          // 换章（_settleLeavingChapter）：结算 + 清并集。
+          // 换章（MangaStudySession.settleLeavingChapter）：结算 + 清并集。
           ledger
             ..leave()
             ..reset();
@@ -217,25 +219,29 @@ void main() {
       expect(
         init,
         contains(
-          '_studyClockStartGate = ReaderStudyClockStartGate(\n'
-          '      appModelNoUpdate.readerStudyClockStartMode,\n'
-          '    );',
+          '_study = MangaStudySession(\n'
+          '      startMode: appModelNoUpdate.readerStudyClockStartMode,',
         ),
       );
       expect(
-        init,
+        study,
         contains(
-          '_studyClockGate.setManualPause(_studyClockStartGate.manualPause);',
+          '_startGate = ReaderStudyClockStartGate(startMode) {\n'
+          '    _runGate.setManualPause(_startGate.manualPause);',
         ),
       );
-      final String note = methodBody(src, '  void _noteVisiblePages() {');
-      expect(note, contains('gate: _studyClockStartGate,'));
+      final String note = methodBody(
+        study,
+        '  bool arrive(int start, int end) {',
+      );
+      expect(note, contains('gate: _startGate,'));
       expect(
         note,
-        contains('onAutoStart: () => _studyClockGate.setManualPause(false),'),
+        contains('onAutoStart: () => _runGate.setManualPause(false),'),
       );
+      expect(src.contains('.setManualPause('), isFalse);
       expect(
-        '.setManualPause('.allMatches(src).length,
+        '.setManualPause('.allMatches(study).length,
         3,
         reason: '运行门的暂停旗只从开始方式门推进（开书 / 自动起表 / 手动键）',
       );
@@ -354,28 +360,25 @@ void main() {
   });
 
   test('空闲门分钟数随设置刷新：建时钟时订阅偏好、dispose 摘掉（同小说 BUG-2213）', () {
-    final String ensure = methodBody(
-      src,
-      '  void _ensureStudyClock(FushiDatabase db) {',
-    );
+    final String ensure = methodBody(study, '  void ensureClock({');
     expect(
       ensure,
-      contains(
-        '_idleTimeoutPrefs ??= appModelNoUpdate.prefsRepo\n'
-        '      ..addListener(_syncStudyClockIdleTimeout);',
-      ),
+      contains('_idleTimeoutPrefs ??= prefs..addListener(_syncIdleTimeout);'),
     );
-    final String sync = methodBody(
-      src,
-      '  void _syncStudyClockIdleTimeout() {',
+    expect(
+      methodBody(src, '  void _ensureStudyClock() {'),
+      contains('prefs: appModelNoUpdate.prefsRepo,'),
     );
-    expect(sync, contains('_studyClock?.idleTimeout = Duration('));
+    final String sync = methodBody(study, '  void _syncIdleTimeout() {');
+    expect(sync, contains('_clock?.idleTimeout = Duration('));
     expect(sync, contains('prefs.readingIdleTimeoutMinutes'));
     expect(
+      methodBody(study, '  void dispose() {'),
+      contains('_idleTimeoutPrefs?.removeListener(_syncIdleTimeout);'),
+    );
+    expect(
       methodBody(src, '  void dispose() {'),
-      contains(
-        '_idleTimeoutPrefs?.removeListener(_syncStudyClockIdleTimeout);',
-      ),
+      contains('_study.dispose();'),
     );
   });
 }

@@ -8,6 +8,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
     show calcPopupPosition, choosePopupAnchorRect;
 import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:fushi/src/reader/reader_selection_data.dart';
+import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 
 void main() {
   group('dispatchMangaSelection', () {
@@ -174,11 +175,7 @@ void main() {
         ],
       );
 
-      final String? resolved = MangaFushiPage.resolveMangaPageImage(
-        payload,
-        root.path,
-        1,
-      );
+      final String? resolved = resolveMangaPageImage(payload, root.path, 1);
 
       expect(resolved, isNotNull);
       expect(File(resolved!).readAsBytesSync(), <int>[2]);
@@ -186,10 +183,7 @@ void main() {
         File(resolved).readAsBytesSync(),
         isNot(spreadFirst.readAsBytesSync()),
       );
-      expect(
-        MangaFushiPage.resolveMangaPageImage(payload, root.path, 2),
-        isNull,
-      );
+      expect(resolveMangaPageImage(payload, root.path, 2), isNull);
     });
   });
 

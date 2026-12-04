@@ -68,8 +68,11 @@ void main() {
       );
       final String manga = maskComments(
         File(
-          'lib/src/media/manga/reader/manga_fushi_page.dart',
-        ).readAsStringSync(),
+              'lib/src/media/manga/reader/manga_fushi_page.dart',
+            ).readAsStringSync() +
+            File(
+              'lib/src/media/manga/reader/page/manga_study_session.dart',
+            ).readAsStringSync(),
       );
       for (final (String name, String src) in <(String, String)>[
         ('epub', epub),

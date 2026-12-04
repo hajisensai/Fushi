@@ -20,6 +20,13 @@ void main() {
   final String manga = File(
     'lib/src/media/manga/reader/manga_fushi_page.dart',
   ).readAsStringSync().replaceAll('\r\n', '\n');
+  // 进度写入 / 学习统计归页面拆出的两个对象（第 4 批拆漫画页 State）。
+  final String mangaProgress = File(
+    'lib/src/media/manga/reader/page/manga_progress_recorder.dart',
+  ).readAsStringSync().replaceAll('\r\n', '\n');
+  final String mangaStudy = File(
+    'lib/src/media/manga/reader/page/manga_study_session.dart',
+  ).readAsStringSync().replaceAll('\r\n', '\n');
   final String episode = File(
     'lib/src/pages/implementations/video_fushi/episode.part.dart',
   ).readAsStringSync().replaceAll('\r\n', '\n');
@@ -234,20 +241,33 @@ void main() {
   test(
     'manga review gates positions, chapter state and the reading ledger',
     () {
+      // 回看判据只经宿主一处给出，两个对象在各自入口拦。
+      expect(
+        manga,
+        contains('bool get progressSuspended => _sourceReviewActive;'),
+      );
+      expect(manga, contains('suspended: () => _sourceReviewActive,'));
       for (final String signature in <String>[
-        'void _noteVisiblePages() {',
-        'void _ensureStudyClock(FushiDatabase db) {',
-        'Future<void> _persistPosition(int page, double fraction) async {',
-        'Future<void> _saveCurrentChapterState({int? readAt}) async {',
+        'Future<void> persist(int page, double fraction) async {',
+        'Future<void> saveCurrentChapter() async {',
       ]) {
         expect(
-          manga,
-          contains('$signature\n    if (_sourceReviewActive) return;'),
+          mangaProgress,
+          contains('$signature\n    if (_host.progressSuspended'),
+        );
+      }
+      for (final String signature in <String>[
+        'bool arrive(int start, int end) {',
+        '    required PreferencesRepository prefs,\n  }) {',
+      ]) {
+        expect(
+          mangaStudy,
+          contains('$signature\n    if (_suspended()) return'),
         );
       }
       expect(manga, contains('entry.copyWith(currentChapterIndex: index)'));
       expect(manga, contains('chapter.key == widget.sourceReview!.chapterId'));
-      expect(manga, contains('_readLedger.reset();'));
+      expect(manga, contains('_study.resetLedger();'));
     },
   );
 

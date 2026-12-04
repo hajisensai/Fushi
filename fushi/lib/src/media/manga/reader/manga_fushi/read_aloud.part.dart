@@ -64,8 +64,8 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
 
   @override
   bool isSameSpread(int a, int b) =>
-      MangaFushiPage.spreadIndexForPage(_s._spreads, a) ==
-      MangaFushiPage.spreadIndexForPage(_s._spreads, b);
+      mangaSpreadIndexForPage(_s._spreads, a) ==
+      mangaSpreadIndexForPage(_s._spreads, b);
 
   bool _pageHasText(MokuroPayload payload, int pageIndex) =>
       _s._volumeOcrSettled ||
@@ -129,7 +129,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   }
 
   @override
-  void markStudyActivity() => _s._studyClock?.touch();
+  void markStudyActivity() => _s._study.touch();
 
   // ── OCR 出口 ──────────────────────────────────────────────────────────
 

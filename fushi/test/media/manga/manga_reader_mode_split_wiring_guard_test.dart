@@ -31,7 +31,7 @@ void main() {
       final int consumed = body.indexOf(
         'if (MangaWindowGeneration.parse(consumed) == 1) return;',
       );
-      final int panel = body.indexOf('await _tryPanelTurn(');
+      final int panel = body.indexOf('await _panels.tryTurn(');
       final int advance = body.indexOf('_currentSpread = target;');
       expect(probe, greaterThanOrEqualTo(0));
       expect(consumed, greaterThan(probe));
