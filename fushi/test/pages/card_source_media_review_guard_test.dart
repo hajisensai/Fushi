@@ -139,10 +139,15 @@ void main() {
         streamBranch,
         isNot(contains('card_source_review_local_required')),
       );
+      // 第 3 批起 videoPath 是 StoredPath，判网页站前先换成本机文本；按去空白比，
+      // dart format 怎么折行都不影响。
       expect(
-        streamBranch,
+        guard.compactCode(streamBranch),
         contains(
-          'if (!_sourceReviewActive && shouldOpenInWebVideoPlayer(row.videoPath))',
+          guard.compactCode(
+            'if (!_sourceReviewActive && shouldOpenInWebVideoPlayer('
+            'rootRegistry.localPathOrEmpty(row.videoPath),))',
+          ),
         ),
       );
     },

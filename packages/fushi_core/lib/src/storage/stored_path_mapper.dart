@@ -241,9 +241,16 @@ final class StoredPathMapper {
     }
   }
 
+  /// 根 [base] 拼上逻辑相对路径 [rel]，沿用根自己的分隔符写法：反斜杠根（`C:\x`）按
+  /// [p.windows] 拼；正斜杠写的 Windows 根（`D:/x`）与 POSIX 根一律用 `/` 拼。
+  /// 不能对正斜杠 Windows 根套 [p.windows]——会拼出 `D:/x\rel` 这种分隔符混写，
+  /// `resolve(classify(x)) != x`，下游在 POSIX 宿主上按 `/` 切目录就切错。
   static String _join(String base, String rel) {
     if (rel.isEmpty) return base;
-    return foreignPathContext(base).joinAll(<String>[base, ...rel.split('/')]);
+    if (_isWindowsShaped(base) && base.contains(r'\')) {
+      return p.windows.joinAll(<String>[base, ...rel.split('/')]);
+    }
+    return base.endsWith('/') ? '$base$rel' : '$base/$rel';
   }
 
   StoredPath? _matchAnchors(List<_Anchor> anchors, _Canon canon) {

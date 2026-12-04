@@ -389,7 +389,7 @@ void main() {
         final FushiSyncServer server = partialSyncServer(
           syncDataDir: Directory(p.join(tmpRoot.path, 'sync_$ready')).path,
           port: 0,
-          token: 'tok',
+          token: 'tok-$ready',
           mangaOcrJobs: MangaOcrHostJobManager(
             service: _FakeOcrService(ready: ready),
             jobRoot: Directory(p.join(tmpRoot.path, 'jobs_$ready')),
@@ -402,12 +402,18 @@ void main() {
 
       final FushiSyncServer notReady = await spawn(false);
       final FushiSyncServer isReady = await spawn(true);
-      // 未就绪的排在前面：修复前会被第一个命中并返回，就绪的那台永远选不上。
+      // 未就绪的排在前面：修复前会被第一个命中并返回，就绪的那台永远选不上。两台
+      // host 各自签发凭据（同一份凭据的老地址是同一台 host，[HostIdentity.of]）。
       await repo.setFushiClientUrls(<FushiClientUrl>[
-        FushiClientUrl(url: 'http://127.0.0.1:${notReady.port}'),
-        FushiClientUrl(url: 'http://127.0.0.1:${isReady.port}'),
+        FushiClientUrl(
+          url: 'http://127.0.0.1:${notReady.port}',
+          token: 'tok-false',
+        ),
+        FushiClientUrl(
+          url: 'http://127.0.0.1:${isReady.port}',
+          token: 'tok-true',
+        ),
       ]);
-      await repo.setFushiClientToken('tok');
 
       final MangaOcrRemoteTarget? target = await buildClient().probe();
       expect(target, isNotNull);

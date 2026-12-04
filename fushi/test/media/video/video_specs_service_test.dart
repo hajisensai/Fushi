@@ -387,12 +387,34 @@ void main() {
   });
 
   group('删书时回收规格缓存（表以文件路径为键、与 book 无 FK，没人清就只增不减）', () {
+    // 第 3 批起路径列存逻辑路径（StoredPath），行经类型化 companion 写入，与生产写入同一编码。
+    Future<void> insertBook(
+      String bookUid,
+      String videoPath, {
+      List<String>? episodes,
+    }) => db
+        .into(db.videoBooks)
+        .insert(
+          VideoBooksCompanion.insert(
+            bookUid: bookUid,
+            title: bookUid,
+            videoPath: rootRegistry.toStored(videoPath),
+            importedAt: const Value<int?>(1700000000),
+            playlistJson: episodes == null
+                ? const Value<List<StoredPlaylistEntry>?>.absent()
+                : Value<List<StoredPlaylistEntry>?>(<StoredPlaylistEntry>[
+                    for (int i = 0; i < episodes.length; i++)
+                      StoredPlaylistEntry(
+                        title: '${i + 1}',
+                        path: rootRegistry.toStored(episodes[i]),
+                      ),
+                  ]),
+          ),
+        );
+
     test('单视频：删书清掉它的规格行', () async {
       const String main = r'D:\media\solo.mkv';
-      await db.customStatement(
-        'INSERT INTO video_books (book_uid, title, video_path, imported_at) '
-        "VALUES ('solo', '单片', '$main', 1700000000)",
-      );
+      await insertBook('solo', main);
       await db.upsertVideoFileSpec(
         videoFileSpecCompanion(
           filePath: main,
@@ -411,15 +433,7 @@ void main() {
       const String main = r'D:\media\ep1.mkv';
       const String ep2 = r'D:\media\ep2.mkv';
       const String ep3 = r'D:\media\ep3.mkv';
-      const String playlist =
-          r'[{"title":"1","path":"D:\\media\\ep1.mkv"},'
-          r'{"title":"2","path":"D:\\media\\ep2.mkv"},'
-          r'{"title":"3","path":"D:\\media\\ep3.mkv"}]';
-      await db.customStatement(
-        'INSERT INTO video_books (book_uid, title, video_path, playlist_json, '
-        'imported_at) VALUES (?, ?, ?, ?, ?)',
-        <Object?>['series', '连续剧', main, playlist, 1700000000],
-      );
+      await insertBook('series', main, episodes: <String>[main, ep2, ep3]);
       for (final String path in <String>[main, ep2, ep3]) {
         await db.upsertVideoFileSpec(
           videoFileSpecCompanion(
@@ -445,10 +459,7 @@ void main() {
     test('别的书的规格行不受牵连', () async {
       const String mine = r'D:\media\mine.mkv';
       const String other = r'D:\media\other.mkv';
-      await db.customStatement(
-        'INSERT INTO video_books (book_uid, title, video_path, imported_at) '
-        "VALUES ('mine', 'A', '$mine', 1700000000)",
-      );
+      await insertBook('mine', mine);
       for (final String path in <String>[mine, other]) {
         await db.upsertVideoFileSpec(
           videoFileSpecCompanion(
@@ -472,10 +483,11 @@ void main() {
 
     test('坏 playlist_json 不让删除事务回滚（只清主视频）', () async {
       const String main = r'D:\media\broken.mkv';
+      await insertBook('broken', main);
+      // 播放列表列直接写坏文本（模拟脏库），绕过类型化编码。
       await db.customStatement(
-        'INSERT INTO video_books (book_uid, title, video_path, playlist_json, '
-        'imported_at) VALUES (?, ?, ?, ?, ?)',
-        <Object?>['broken', 'B', main, '{not json at all', 1700000000],
+        'UPDATE video_books SET playlist_json = ? WHERE book_uid = ?',
+        <Object?>['{not json at all', 'broken'],
       );
       await db.upsertVideoFileSpec(
         videoFileSpecCompanion(

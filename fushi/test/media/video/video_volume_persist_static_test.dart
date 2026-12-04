@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:analyzer/dart/ast/ast.dart'
     show
         AstNode,
+        AwaitExpression,
         Block,
         CompilationUnit,
         ExpressionStatement,
@@ -213,7 +214,13 @@ void main() {
         expect(starts, isNotEmpty, reason: '$entry 应有起播调用');
         for (final MethodInvocation start in starts) {
           final bool dominated = restores.any((MethodInvocation r) {
-            final AstNode? statement = r.parent;
+            // F5b 起读取入口读状态表、是异步的：必须是 `await _restore…();` 这一句
+            // （不 await 就和起播赛跑，正是 BUG-5755 那类「起播没读到」），语句是
+            // AwaitExpression 的父节点。
+            final AstNode? awaited = r.parent;
+            final AstNode? statement = awaited is AwaitExpression
+                ? awaited.parent
+                : null;
             final AstNode? block = statement?.parent;
             return statement is ExpressionStatement &&
                 block is Block &&

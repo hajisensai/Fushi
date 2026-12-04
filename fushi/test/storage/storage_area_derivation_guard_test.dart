@@ -1192,9 +1192,6 @@ const DerivationCounts _pendingLayoutMigration = <String, Map<String, int>>{
   'lib/src/settings/database_check_action.dart': <String, int>{
     'runAppDatabaseCheck（表达式）': 1,
   },
-  'lib/src/sync/backup_service/restore.part.dart': <String, int>{
-    'BackupRestoreService._reapplyLocalAudioFiles（表达式）': 1,
-  },
   'lib/src/sync/backup_service/srs_restore.part.dart': <String, int>{
     '_swapInStagedSrsLibrary（表达式）': 1,
     '_swapInStagedSrsLibrary（拼名）': 1,
@@ -1219,9 +1216,6 @@ const DerivationCounts _hostBaseDirectoryNames = <String, Map<String, int>>{
 const DerivationCounts _existingEntries = <String, Map<String, int>>{
   'lib/src/storage/app_paths.dart': <String, int>{
     'AppPaths.migrateLegacyMetricKitDirectory（表达式）': 1,
-  },
-  'lib/src/sync/backup_service/restore.part.dart': <String, int>{
-    'BackupRestoreService._buildDictionaryReapplyPlan（表达式）': 1,
   },
 };
 

@@ -232,7 +232,7 @@ _users = <String, ({Set<String> states, String why})>{
     states: <String>{'remoteDictionaryCatalog', 'profileRemoteDictionaryMeta'},
     why: '解除配对时问要不要忘掉这台 host 的词典设置',
   ),
-  'fushi/lib/src/sync/backup_merge_engine.dart': (
+  'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart': (
     states: <String>{},
     why: '`identity` 是合集身份（organize key），不是 host 键',
   ),

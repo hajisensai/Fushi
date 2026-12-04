@@ -175,6 +175,13 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
         'VideoStorage.coversDir 只为读 CoverMetaStore 判「手动封面排在剧照前」，'
         '不落盘、不把路径交给任何写手。',
   ),
+  '../packages/fushi_engine/lib/media/video/library/auto_frame_cover_write.dart':
+      (
+        CoverDeriverRole.derivesPathOnly,
+        '自动封面（抽帧 / 互联 host 下发）写入前后的来源准入：派生 VideoStorage.coversDir 只为'
+            '构造 CoverMetaStore 读 / 提交来源标记，不落盘；封面字节由调用方（VideoCoverEnrichment、'
+            '库页重新抽封面、互联下载落库）经收口写。',
+      ),
   'lib/src/media/video/cover_ui/video_scrape_actions.dart': (
     CoverDeriverRole.derivesPathOnly,
     '运行时依赖组装层只派生 coversDir，并把封面目录注入 CoverMetaStore 与 '

@@ -247,8 +247,12 @@ const Map<String, Map<String, String>> _allowed = <String, Map<String, String>>{
     'tmpDir': '恢复时的换树暂存',
     'aside': '恢复时挪开的旧词典资源 / 本地音频库树',
   },
-  'fushi/lib/src/utils/misc/platform_updater.dart': <String, String>{
-    'extractDir': '更新包暂存目录（updates 目录下），与书库无关',
+  // macOS 安装器从 platform_updater 拆出（develop 的更新子系统重构）后，原先登记在
+  // platform_updater 的更新包暂存搬到这里；落进范围只因局部变量名 `extractDir` 撞上记号，
+  // 文件里没有任何受管区域路径。
+  'fushi/lib/src/utils/misc/updaters/mac_updater.dart': <String, String>{
+    'extractDir': 'macOS 更新包的解包暂存（updates 目录下 mac-update-<版本>.extracted），与书库无关',
+    'entity': 'cleanupMacUpdateScratch：updates 目录里 mac-update-* 前缀的替换残留，与书库无关',
   },
   'fushi_engine/lib/epub/epub_storage.dart': <String, String>{
     'dir': 'deleteBookDir：只给受管区域外的书目录（下载根里的在线漫画卷）用，见它的文档',
@@ -273,9 +277,6 @@ const Map<String, Map<String, String>> _allowed = <String, Map<String, String>>{
       <String, String>{'owned': '互联上传的视频副本（remote_videos），不是账本区域'},
   'fushi_engine/lib/sync/manga_sync_package.dart': <String, String>{
     'unpacked': 'extractMangaPackage 解到的会话临时目录（createScratchTemp）',
-  },
-  'fushi_server/lib/src/commands/ocr_commands.dart': <String, String>{
-    'cache': 'OCR 页缓存目录（resolvePageCacheDirPath），重跑前清掉',
   },
 };
 

@@ -247,7 +247,7 @@ const List<String> _mutableFieldBaseline = <String>[
 /// 不许加，握连接的缓存用 `OwnedSlot`。
 const Map<String, int> _lateFinalGenerationReadBaseline = <String, int>{
   'videoRemoteHost': 3,
-  'syncServerController': 24,
+  'syncServerController': 23,
   'musicLyrics': 2,
   'musicScrape': 2,
   'musicVideoAutoMatch': 1,

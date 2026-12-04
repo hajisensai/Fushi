@@ -1,5 +1,4 @@
 // tests-for-changes: tool/git_hooks/*
-// tests-for-changes: tool/git_hooks/*/*
 // tests-for-changes: tool/git_hooks/block_snapshots/**
 import 'dart:convert';
 import 'dart:io';

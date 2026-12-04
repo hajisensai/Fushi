@@ -913,9 +913,18 @@ abstract class _InterconnectSession extends SyncRemote
   ) =>
       channel != null &&
       !channel.isClosed &&
-      channel.host == host &&
+      _sameHost(channel.host, host) &&
       channel.binding?.token == binding.token &&
       channel.binding?.fingerprint == binding.fingerprint;
+
+  /// [a] 与 [b] 是否定位到同一台 host：[InterconnectHostRef] 只是定位（hostId 或一条
+  /// 锚点地址），同一台 host 的两条老地址各自的定位不相等，身份按当前账本现算
+  /// （[InterconnectHostRef.resolve]，[HostIdentity.of] 唯一口径）。
+  bool _sameHost(InterconnectHostRef a, InterconnectHostRef b) {
+    if (a == b) return true;
+    final HostIdentity? id = a.resolve(_book);
+    return id != null && id == b.resolve(_book);
+  }
 
   InterconnectHostChannel _newChannel(
     InterconnectHostRef host,
@@ -1066,32 +1075,47 @@ abstract class _InterconnectSession extends SyncRemote
       if (epoch == _resolveBackoffEpoch) _noteResolveFailure();
       rethrow;
     }
-    final FushiClientUrl chosen = hit.via;
-    final InterconnectHostRef host = hit.host;
-    final InterconnectHostBinding binding = hit.binding;
-    final InterconnectHostChannel answered = hit.channel;
     resetResolveBackoff();
-    final String normalized = WebDavOps.normalizeUrl(chosen.url);
+    _settleSession(
+      hit.via,
+      host: hit.host,
+      binding: hit.binding,
+      channel: hit.channel,
+    );
+    _sessionResolved = true;
+    final SyncRepository? repo = _learnRepo;
+    if (repo != null) {
+      InterconnectAddressLearner(repo).refreshInBackground(hit.via);
+    }
+  }
+
+  /// 会话落在 [via] 这条地址上（[channel] 是这台 [host]、这份 [binding] 的通道，刚经它
+  /// 答过话）。选路（[_resolveSession]）与原地复核（[_probeActive]）共用：通道在同一台
+  /// host 的地址之间换路是它自己的事，但会话记的「已选地址」（[resolvedHostBaseUrl]、
+  /// 资产层基址、native 播放器的钉扎登记）必须跟着通道实际走的那条，不能停在已经
+  /// 答不上的旧地址。
+  void _settleSession(
+    FushiClientUrl via, {
+    required InterconnectHostRef host,
+    required InterconnectHostBinding binding,
+    required InterconnectHostChannel channel,
+  }) {
+    final String normalized = WebDavOps.normalizeUrl(via.url);
     final InterconnectHostChannel? before = _channel;
     final String? baseBefore = _baseUrl;
     _bindSession(
       host,
       binding,
       baseUrl: normalized,
-      addressFingerprint: chosen.fingerprintSha256,
-      channel: answered,
+      addressFingerprint: via.fingerprintSha256,
+      channel: channel,
     );
     // 资产层的 id 嵌着落盘那一刻的基址：换了通道或换了地址，同步根缓存作废。
     if (!identical(before, _channel) || baseBefore != normalized) {
       _rootFolderId = null;
     }
-    _registerPinnedNativeOrigin(normalized, chosen.fingerprintSha256);
-    _adoptActiveCandidate(chosen);
-    _sessionResolved = true;
-    final SyncRepository? repo = _learnRepo;
-    if (repo != null) {
-      InterconnectAddressLearner(repo).refreshInBackground(chosen);
-    }
+    _registerPinnedNativeOrigin(normalized, via.fingerprintSha256);
+    _adoptActiveCandidate(via);
   }
 
   /// 选路：逐台 host、逐份绑定问通道。答话的那条通道直接成为会话通道
@@ -1107,10 +1131,14 @@ abstract class _InterconnectSession extends SyncRemote
   >
   _resolveViaChannels() async {
     SyncAuthError? authError;
-    final Set<InterconnectHostRef> asked = <InterconnectHostRef>{};
-    for (final FushiClientUrl candidate in _candidates) {
+    // 逐台 host 问一次：同一台 host 的多条地址（同 hostId、被认领的老地址、同一份凭据
+    // 的老条目）由那台的通道在组内换路，这里不按地址行各问一遍（[HostIdentity.of]
+    // 唯一口径，[interconnectPeerRepresentatives]）。
+    for (final FushiClientUrl candidate in interconnectPeerRepresentatives(
+      _book,
+      _candidates,
+    )) {
       final InterconnectHostRef host = InterconnectHostRef.ofRow(candidate);
-      if (!asked.add(host)) continue;
       for (final InterconnectHostBinding binding in _bindingsOf(host)) {
         final InterconnectHostChannel? current = _channel;
         final bool reuse = _channelIs(current, host, binding);
@@ -1189,12 +1217,27 @@ abstract class _InterconnectSession extends SyncRemote
   }
 
   /// 原地复核会话已选的那台 host（[probeHostReachability]）：问会话通道。答得上 →
-  /// true；凭据被拒 → [SyncAuthError]。
+  /// true，会话的已选地址跟到通道这次实际走的那条（[_settleSession]；地址没变则什么都
+  /// 不动）；凭据被拒 → [SyncAuthError]。
   Future<bool> _probeActive() async {
     final InterconnectHostChannel? channel = _channel;
     if (channel == null) return false;
     try {
-      return await _probeChannel(channel) != null;
+      final FushiClientUrl? via = await _probeChannel(channel);
+      if (via == null) return false;
+      final InterconnectHostBinding? binding = channel.binding;
+      if (binding != null &&
+          identical(_channel, channel) &&
+          _sessionResolved &&
+          WebDavOps.normalizeUrl(via.url) != _baseUrl) {
+        _settleSession(
+          via,
+          host: channel.host,
+          binding: binding,
+          channel: channel,
+        );
+      }
+      return true;
     } on SyncAuthError {
       rethrow;
     } on SyncBackendError {

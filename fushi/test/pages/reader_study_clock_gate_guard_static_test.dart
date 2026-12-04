@@ -219,13 +219,43 @@ void main() {
           'lib/src/media/audiobook/audiobook_session_launcher.dart',
         ).readAsStringSync().replaceAll('\r\n', '\n'),
       );
+      // v183（有声书单一身份）起 resolve 按身份绑定分两支、各自再往下传：统计身份只能
+      // 在入口取一次（= 调用方传进来的 bookKey），往下一律原样转手。两条会话描述
+      // （SessionBookInfo）各填一处，填的都是转手来的那个值。
+      final String resolve = methodBody(
+        launcher,
+        'Future<AudiobookSessionStartRequest?> resolve(String bookKey)',
+      );
       expect(
-        'statsMediaKey:'.allMatches(launcher),
+        'statsMediaKey: bookKey'.allMatches(resolve),
+        hasLength(2),
+        reason: '独立字幕书与正文绑定两条分支在入口各取一次调用方的 key',
+      );
+      final List<String> infos = launcher
+          .split('SessionBookInfo(')
+          .skip(1)
+          .map((String s) => s.substring(0, s.indexOf('audioFiles:')))
+          .toList();
+      expect(
+        infos,
         hasLength(2),
         reason: 'EPUB 与 SRT 两条分支各一处；漏一条就是那条路的统计记到别的身份上',
       );
-      expect(launcher, contains('statsMediaKey: bookKey,'));
-      expect(launcher, contains('statsMediaKey: statsMediaKey,'));
+      for (final String info in infos) {
+        expect(info, contains('statsMediaKey: statsMediaKey,'));
+      }
+      // 除入口那两处外，任何一处给 statsMediaKey 赋的都只能是转手来的值：拿
+      // stateKey / uid 之类别的身份去填就是统计裂成两条。
+      final List<String> assigned = <String>[
+        for (final RegExpMatch m in RegExp(
+          r'statsMediaKey:\s*(\w+)',
+        ).allMatches(launcher))
+          if (m.group(1) != 'statsMediaKey') m.group(1)!,
+      ];
+      expect(assigned, <String>[
+        'bookKey',
+        'bookKey',
+      ], reason: '只有入口两处可以用调用方的 bookKey，其余必须原样转手');
     });
   });
 

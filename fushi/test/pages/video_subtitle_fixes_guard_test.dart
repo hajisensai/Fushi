@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/source_guard.dart' show methodBody;
 import 'reader_history_source_corpus.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -334,10 +336,7 @@ void main() {
   });
 
   test('TODO-446: 自动文本内封字幕抽取失败必须走 OSD 提示', () {
-    final String applyLoad = region(
-      'Future<void> _applyLoad({',
-      '/// 位置持久化（controller 每秒至多一次回调）。',
-    );
+    final String applyLoad = methodBody(src, '  Future<void> _applyLoad({');
     expect(
       applyLoad.contains('onEmbeddedSubtitleAutoLoad:'),
       isTrue,
@@ -349,9 +348,9 @@ void main() {
       reason: '自动抽取结果应统一交给页面处理成功/失败提示',
     );
 
-    final String handler = region(
-      'void _handleEmbeddedSubtitleAutoLoad(',
-      '/// 位置持久化（controller 每秒至多一次回调）。',
+    final String handler = methodBody(
+      src,
+      '  void _handleEmbeddedSubtitleAutoLoad(',
     );
     expect(
       handler.contains('DefaultEmbeddedSubtitleLoadStatus.loaded'),

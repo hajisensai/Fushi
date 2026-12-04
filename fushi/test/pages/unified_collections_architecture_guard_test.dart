@@ -627,10 +627,32 @@ void main() {
       isTrue,
       reason: 'recency 必须有唯一真相源 provider',
     );
+    // 第 3 批起漫画章状态进了专用表，recency 合并（reader_positions.updated_at 与
+    // manga_chapter_states 的 viewed_at / read_at 取大，BUG-5332）下沉成库里一条聚合
+    // 查询 getBookLastReadAt，provider 只调它一次。
     expect(
-      sourceSrc.contains('getAllReaderPositions'),
+      sourceSrc.contains('db.getBookLastReadAt()'),
       isTrue,
       reason: 'recency 映射必须一次批量查询 reader_positions',
+    );
+    final String dbSrc = File(
+      '../packages/fushi_core/lib/src/database/database_content_misc.part.dart',
+    ).readAsStringSync();
+    final String recencyBody = methodBody(
+      dbSrc,
+      'Future<Map<String, int>> getBookLastReadAt()',
+    );
+    expect(
+      recencyBody.contains(
+        'SELECT book_uid, updated_at AS at FROM reader_positions',
+      ),
+      isTrue,
+      reason: 'recency 必须读 reader_positions.updated_at（BUG-777）',
+    );
+    expect(
+      recencyBody.contains('FROM manga_chapter_states'),
+      isTrue,
+      reason: '只标记已读的漫画章也算最近阅读（BUG-5332）',
     );
     // 关书与书列表同点失效，否则 hero/「最近阅读」陈旧到重启。方法体终点锚定
     // 下一个 override（`\n  }` 会先撞上参数表的 `}) async {`，不能用）。

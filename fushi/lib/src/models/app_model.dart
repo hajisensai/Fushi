@@ -942,7 +942,7 @@ class _LocalDictionaryLookup {
   final bool isTerminal;
 }
 
-/// 主库开库后是否起入库后增强 worker（[AppModel.libraryEnrichmentCompletions]）。生产恒为
+/// 主库开库后是否起入库后增强 worker（`AppModel._startLibraryEnrichment`）。生产恒为
 /// true。
 ///
 /// worker 逐条做真实文件 I/O 与 ffmpeg，登记成库上的后台工作；组件测试的 FakeAsync 推不动
@@ -2104,14 +2104,8 @@ class AppModel
         (LibraryEnrichmentWorker worker) => worker.stop(),
       );
 
-  final StreamController<EnrichmentCompletion> _libraryEnrichmentCompletions =
-      StreamController<EnrichmentCompletion>.broadcast();
-
-  /// 入库后增强作业的结局（跨库换代不断流：每一代的 worker 都转发进来）。视频书架据此在
-  /// 封面落盘后重列。
-  Stream<EnrichmentCompletion> get libraryEnrichmentCompletions =>
-      _libraryEnrichmentCompletions.stream;
-
+  /// 封面等增强结果落库后书架怎么刷新：worker 写库行，书库读缓存（VideoLibraryProjection）
+  /// 按书库日志增量带上，不另设完成流（test/media/video/video_cover_source_filter_test.dart）。
   void _startLibraryEnrichment(DatabaseSession session) {
     if (!debugLibraryEnrichmentWorkerEnabled) return;
     _libraryEnrichmentSlot.obtain(session, () {
@@ -2119,11 +2113,6 @@ class AppModel
         session.database,
         workerId: 'app',
       );
-      worker.completions.listen((EnrichmentCompletion completion) {
-        if (!_libraryEnrichmentCompletions.isClosed) {
-          _libraryEnrichmentCompletions.add(completion);
-        }
-      });
       return worker..start();
     });
   }
@@ -13750,8 +13739,6 @@ class AppModel
     // （这里就是空操作），测试 seam 接的连接归测试。下面只剩进程级的常驻服务。
     unawaited(_session?.detach());
     unawaited(_processLifetime.close());
-    // 入库后增强的结局流跨代存活（worker 随 session 收尾），模型销毁时关掉。
-    unawaited(_libraryEnrichmentCompletions.close());
     // BUG-913：对称释放 initialise() 起的 4 个 app-wide 常驻子系统。dispose 是同步的、
     // 这些 stop 多为 Future → fire-and-forget（unawaited）；先停常驻服务，再走现有
     // notifier/repo dispose，最后 super.dispose()。

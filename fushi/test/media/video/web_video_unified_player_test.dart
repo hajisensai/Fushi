@@ -214,10 +214,13 @@ void main() {
       );
       final int load = player.indexOf('await _loadStreamBookEpisodes();');
       expect(load, greaterThan(-1));
-      expect(
-        player.indexOf('shouldOpenInWebVideoPlayer(row.videoPath)'),
-        greaterThan(load),
-      );
+      // 第 3 批起 `row.videoPath` 是逻辑路径，分流判据吃的是它在本机解析出的路径。
+      final int split =
+          RegExp(
+            r'shouldOpenInWebVideoPlayer\(\s*rootRegistry\.localPathOrEmpty\(row\.videoPath\),?\s*\)',
+          ).firstMatch(player)?.start ??
+          -1;
+      expect(split, greaterThan(load));
       expect(hostPage, isNot(contains('VideoEpisodePanel(')));
       expect(hostPage, isNot(contains('_switchEpisode(')));
       expect(hostPage, isNot(contains('ensureStreamBookEpisode(')));

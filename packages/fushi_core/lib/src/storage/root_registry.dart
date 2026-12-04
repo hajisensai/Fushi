@@ -26,6 +26,8 @@ import 'package:fushi_isolate_reply/fushi_isolate_reply.dart'
 import 'package:meta/meta.dart' show visibleForTesting;
 
 import '../database/database.dart';
+import '../database/database_background_work.dart'
+    show DatabaseWorkCancelledException, DatabaseWorkToken;
 import '../database/database_host_context.dart';
 import '../database/stored_path_roots.dart';
 import '../prefs/prefs_core.dart';
@@ -346,7 +348,13 @@ final class DatabaseRootsBinding {
   /// 解除绑定：不再跟随这条连接。库里定义的根默认保留最后一次读到的值；[forgetRoots] 为
   /// true 且注册表此刻仍绑在这条连接上时一并清掉（测试库随库关闭清场，见
   /// `FushiDatabase.forTesting*`）。注册表已改绑别的库时不动它。
-  Future<void> cancel({bool forgetRoots = false}) async {
+  ///
+  /// 不等表更新订阅的取消结果：它没有要等的收尾（drift 的表更新流取消即止，交回的是
+  /// 根 Zone 里早已完成的 future）。订阅上在途的那次重读是本连接登记的后台工作
+  /// （[bindDatabaseDefinedRoots]），关库的封口 + quiesce 才是「它已退出」的保证。等那个
+  /// 根 Zone 的 future 只会把关库方此后的续体挪出它自己的 Zone（widget 测试的假异步里
+  /// 关库因此永远走不完）。
+  Future<void> cancel({bool forgetRoots = false}) {
     _db.prefsCore.removeSnapshotListener(_snapshots);
     if (identical(rootRegistry._boundDatabase, _db)) {
       rootRegistry._boundDatabase = null;
@@ -354,7 +362,8 @@ final class DatabaseRootsBinding {
         rootRegistry.registerDatabaseRoots(DatabaseDefinedRoots.none);
       }
     }
-    await _tables.cancel();
+    unawaited(_tables.cancel());
+    return Future<void>.value();
   }
 }
 
@@ -371,15 +380,30 @@ final class DatabaseRootsBinding {
 Future<DatabaseRootsBinding> bindDatabaseDefinedRoots(FushiDatabase db) async {
   rootRegistry._boundDatabase = db;
   rootRegistry.registerDatabaseRoots(await readDatabaseDefinedRoots(db));
+  // 变化驱动的重读是这条连接上的后台工作（[FushiDatabase.runBackgroundWork]）：关库先封口、
+  // 再等它退出，不会有漏登记的读打在正在关的库上。关库打断的那一次（
+  // [DatabaseWorkCancelledException]）就是这条绑定的终点——绑定随连接一起解除，没有要
+  // 重读的了；别的失败照常冲出。
+  Future<void> refreshInBackground() async {
+    try {
+      await db.runBackgroundWork<void>(
+        'rootRegistry.refreshDatabaseRoots',
+        (DatabaseWorkToken _) => rootRegistry.refreshDatabaseRootsOf(db),
+      );
+    } on DatabaseWorkCancelledException {
+      return;
+    }
+  }
+
   final StreamSubscription<void> tables = db
       .watchPrefRowsOrTablesChanged(<ResultSetImplementation<dynamic, dynamic>>[
         db.mediaSources,
       ])
-      .asyncMap((void _) => rootRegistry.refreshDatabaseRootsOf(db))
+      .asyncMap((void _) => refreshInBackground())
       .listen(null);
   void onSnapshot(PrefsSnapshotReplaced event) {
     if (!event.baseReplaced) return;
-    unawaited(rootRegistry.refreshDatabaseRootsOf(db));
+    unawaited(refreshInBackground());
   }
 
   db.prefsCore.addSnapshotListener(onSnapshot);
