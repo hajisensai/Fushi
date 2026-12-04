@@ -137,6 +137,68 @@ void main() {
     }
   });
 
+  test('退役键片：整族 / 一个键 / 一片按键名精确切，LIKE 通配符按字面', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final RetiredPrefFamily family = kRetiredSourceScanIndex;
+    final String prefix = family.prefix;
+    // 退役键写入口拒写，按 v182 的存量直接落行（迁移段面对的就是这样的库）。
+    for (final String key in <String>[
+      '${prefix}1',
+      '${prefix}1~a/b.epub',
+      '${prefix}1~c',
+      '${prefix}12',
+      '${prefix}12~x',
+      // `_` 在 LIKE 里是单字符通配：按字面转义，不把 `mediaXsource…` 算进族。
+      'mediaXsource_scan_index_1',
+      'MEDIA_SOURCE_SCAN_INDEX_1',
+    ]) {
+      await db.customStatement(
+        'INSERT INTO preferences (key, value) VALUES (?, ?)',
+        <Object>[key, 's:$key'],
+      );
+    }
+    Future<List<String>> keys(RetiredPrefSlice slice) async => <String>[
+      for (final PreferenceRow row in await db.getRetiredPrefRows(slice))
+        row.key,
+    ]..sort();
+
+    expect(await keys(family.key('1')), <String>['${prefix}1']);
+    expect(await keys(family.under('1~')), <String>[
+      '${prefix}1~a/b.epub',
+      '${prefix}1~c',
+    ]);
+    expect(family.under('1~').restOf('${prefix}1~a/b.epub'), 'a/b.epub');
+    expect(await keys(family.all), hasLength(5));
+
+    expect(await db.deleteRetiredPrefRows(family.under('1~')), 2);
+    expect(await keys(family.all), <String>[
+      '${prefix}1',
+      '${prefix}12',
+      '${prefix}12~x',
+    ]);
+    expect(await db.deleteRetiredPrefRows(family.all), 3);
+    expect(await db.getPref('mediaXsource_scan_index_1'), isNotNull);
+    expect(await db.getPref('MEDIA_SOURCE_SCAN_INDEX_1'), isNotNull);
+  });
+
+  test('退役键片只能从登记的退役族上切：每条 RetiredPrefFamily 都在唯一来源里', () {
+    expect(kV183RetiredPrefKeyFamilies, <PrefKeyFamily<Object?>>[
+      for (final RetiredPrefFamily f in kV183RetiredPrefFamilies) f.declaration,
+    ]);
+    for (final RetiredPrefFamily f in kV183RetiredPrefFamilies) {
+      expect(
+        v183RetiredPrefFamilyOf(f.key('x').keyOrPrefix),
+        same(f.declaration),
+        reason: '$f',
+      );
+    }
+    expect(
+      kRetiredF5bStateFamilies.values,
+      everyElement(isIn(kV183RetiredPrefFamilies)),
+    );
+  });
+
   test('非退役键照常写', () async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);

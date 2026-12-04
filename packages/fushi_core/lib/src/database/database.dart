@@ -44,7 +44,7 @@ import 'migrations/v183/i1_audiobook_identity_sql.dart'
     show audiobookIdForBook, kEpubBackedSrtUidPrefix;
 import 'migrations/v183/ledger.dart' show kBatch3SchemaVersion;
 import 'migrations/v183/retired_pref_families.dart'
-    show retiredPrefWriteError, v183RetiredPrefFamilyOf;
+    show RetiredPrefSlice, retiredPrefWriteError, v183RetiredPrefFamilyOf;
 import 'migrations/v183/h1_progress.dart' show createVideoProgressRowTrigger;
 import 'migrations/v183/runner.dart';
 import 'media_source_util.dart'

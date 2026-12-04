@@ -645,12 +645,6 @@ const String _setMember = '集合成员查找（`Set` / `List` 的 `contains`，
 /// 逐处的原语形状与理由（[_Use]）。包含判定不进这张表，一律调 path_containment.dart。
 /// 形状照抄守卫报红时给出的 `` `shape` ``。
 const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
-  '../packages/fushi_core/lib/src/database/database_content_misc.part.dart':
-      <String, _Use>{
-        '_FushiDbContentMisc._isEpisodeKeyOf': _Use(<String>[
-          r'substring(0, at)',
-        ], _truncate),
-      },
   '../packages/fushi_engine/lib/epub/epub_book.dart': <String, _Use>{
     'EpubBook.resolveInternalLink': _Use(<String>[
       r"startsWith('/epub/')",
@@ -723,19 +717,6 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       <String, _Use>{
         'bookSourceRelPath': _Use(<String>[
           r'relative(p.normalize(entryPath))',
-        ], _relativeKey),
-      },
-  '../packages/fushi_engine/lib/sync/fushi_library_host_service.dart':
-      <String, _Use>{
-        'PositionPrefKeys.idFromPositionKey': _Use(<String>[
-          r'startsWith(atPrefix)',
-          r'startsWith(positionPrefix)',
-        ], _keyPrefix),
-      },
-  '../packages/fushi_engine/lib/sync/sync_asset_package_service.dart':
-      <String, _Use>{
-        'SyncAssetPackageService.exportDictionaryPackage': _Use(<String>[
-          r'relative(entity.path)',
         ], _relativeKey),
       },
   'lib/src/epub/book_css_repository.dart': <String, _Use>{
@@ -952,20 +933,6 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
     'ReaderSettingsSectionSpec.rankOf': _Use(<String>[
       r'indexOf(itemId)',
     ], _listIndex),
-  },
-  'lib/src/storage/data_root_migrator.dart': <String, _Use>{
-    'DataRootMigrator._copyTreeVerified': _Use(<String>[
-      r'relative(entity.path)',
-    ], _relativeKey),
-    'DataRootMigrator._existingNameAt': _Use(<String>[
-      r'relative(e.path)',
-    ], _relativeKey),
-    'DataRootMigrator._isPrefsFileName': _Use(<String>[
-      r'startsWith(prefix)',
-    ], _keyPrefix),
-    'DataRootMigrator._preflightCopySource': _Use(<String>[
-      r'relative(e.path)',
-    ], _relativeKey),
   },
   'lib/src/sync/backup_service.dart': <String, _Use>{
     'BackupService._addFileRelativeToRoot': _Use(<String>[

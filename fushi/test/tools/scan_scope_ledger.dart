@@ -164,7 +164,7 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _fixture,
   ),
   'fushi/test/media/video/download/video_download_pipeline_service_test.dart': (
-    sites: 2,
+    sites: 3,
     reason: _fixture,
   ),
   'fushi/test/media/video/media_server/media_server_metadata_test.dart': (
@@ -188,6 +188,10 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _fixture,
   ),
   'fushi/test/mining/video_mine_queue_test.dart': (sites: 1, reason: _fixture),
+  'fushi/test/models/local_audio_cache_reference_migration_test.dart': (
+    sites: 1,
+    reason: _fixture,
+  ),
   'fushi/test/models/woff2_sfnt_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/ocr/manga_ai_ocr_refiner_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/ops/ctl_tts_routes_test.dart': (sites: 1, reason: _fixture),
@@ -375,6 +379,12 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
     globs: <String>{'**/*.mjs', '**/*.ps1', '**/*.py', '**/*.sh'},
     reason:
         'git ls-files 的 pathspec *.ps1 / *.sh / *.py / *.mjs 跨目录匹配：仓库里任何脚本都在扫描面里',
+  ),
+  'fushi/test/tools/no_console_window_guard_test.dart': (
+    globs: <String>{'**'},
+    reason:
+        'git grep 全仓库 24 种脚本 / 源码扩展名（dart、ps1、py、js、sh、rs、yml……）找起进程的 WMI / '
+        '计划任务写法：任何目录新增一处都要查',
   ),
   'fushi/test/tools/powershell_51_compat_guard_test.dart': (
     globs: <String>{'**/*.ps1'},

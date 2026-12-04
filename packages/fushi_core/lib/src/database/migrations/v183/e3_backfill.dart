@@ -29,6 +29,8 @@ import '../../database.dart';
 import '../../music_source_member.dart';
 import '../../pref_codec.dart';
 import '../../source_entry_rel.dart';
+import 'retired_pref_families.dart'
+    show RetiredPrefSlice, kRetiredSourceScanIndex;
 import 'segment.dart';
 
 /// 来源扫描索引键族的前缀（v182 `book_library_prune.dart` 的
@@ -95,13 +97,12 @@ Future<void> _backfillSource(
     default:
       break;
   }
-  await _deleteIndexKeys(db, '$kV182SourceScanIndexPrefix${source.id}');
+  await _deleteIndexKeys(db, source);
   ctx.detail['entries'] = written;
 }
 
 /// 书 / 漫画 / 有声书 / 游戏：扫描索引快照 + 日志覆盖 → 行。
 Future<int> _backfillScanIndex(FushiDatabase db, _SourceRoot source) async {
-  final String key = '$kV182SourceScanIndexPrefix${source.id}';
   final Map<String, String> entries = <String, String>{};
   final Map<String, String> rejected = <String, String>{};
   final Map<String, String> signatures = <String, String>{};
@@ -112,7 +113,9 @@ Future<int> _backfillScanIndex(FushiDatabase db, _SourceRoot source) async {
     });
   }
 
-  final String? snapshot = await db.getPref(key);
+  final String? snapshot = (await db.getRetiredPrefRows(
+    _snapshotOf(source),
+  )).firstOrNull?.value;
   if (snapshot != null) {
     final Object? decoded = _decodeJson(snapshot);
     if (decoded is Map<String, dynamic>) {
@@ -121,10 +124,9 @@ Future<int> _backfillScanIndex(FushiDatabase db, _SourceRoot source) async {
       readMap(decoded['signatures'], signatures);
     }
   }
-  final String journalPrefix = '$key~';
-  final Map<String, String> journal = await db.getPrefsByPrefix(journalPrefix);
-  for (final MapEntry<String, String> row in journal.entries) {
-    final String rel = row.key.substring(journalPrefix.length);
+  final RetiredPrefSlice journal = _journalOf(source);
+  for (final PreferenceRow row in await db.getRetiredPrefRows(journal)) {
+    final String rel = journal.restOf(row.key);
     final Object? decoded = _decodeJson(row.value);
     if (decoded is! Map<String, dynamic>) continue;
     void apply(String field, Map<String, String> into) {
@@ -424,28 +426,33 @@ Future<int> _insertEntry(
   updateKind: UpdateKind.insert,
 );
 
-/// 删掉 [snapshotKey] 与它的逐条日志（`<快照键>~…`）：`preferences` 与 `profile_settings`
-/// 两处（这族是设备本地状态，正常只在前者；后者按 z99 的口径一并清）。
-Future<void> _deleteIndexKeys(FushiDatabase db, String snapshotKey) async {
-  final Map<String, String> journal = await db.getPrefsByPrefix(
-    '$snapshotKey~',
-  );
-  await db.deletePrefs(<String>[snapshotKey, ...journal.keys]);
+/// 来源 [source] 的扫描索引快照键（`media_source_scan_index_<id>`）。
+RetiredPrefSlice _snapshotOf(_SourceRoot source) =>
+    kRetiredSourceScanIndex.key('${source.id}');
+
+/// 来源 [source] 的扫描索引逐条日志键（`<快照键>~<rel>`）。
+RetiredPrefSlice _journalOf(_SourceRoot source) =>
+    kRetiredSourceScanIndex.under('${source.id}~');
+
+/// 删掉 [source] 的扫描索引快照与逐条日志：`preferences` 与 `profile_settings` 两处（这族
+/// 是设备本地状态，正常只在前者；后者按 z99 的口径一并清）。
+Future<void> _deleteIndexKeys(FushiDatabase db, _SourceRoot source) async {
+  final RetiredPrefSlice snapshot = _snapshotOf(source);
+  final RetiredPrefSlice journal = _journalOf(source);
+  await db.deleteRetiredPrefRows(snapshot);
+  await db.deleteRetiredPrefRows(journal);
   await db.customStatement(
     'DELETE FROM profile_settings '
     'WHERE key = ?1 OR substr(key, 1, length(?2)) = ?2',
-    <Object>[snapshotKey, '$snapshotKey~'],
+    <Object>[snapshot.keyOrPrefix, journal.keyOrPrefix],
   );
 }
 
 /// `e3/retire_keys`：来源已被删掉、扫描索引键还留着的（旧版移除来源时没清干净），一并删。
 Future<void> _retireLeftoverKeys(V183SegmentContext ctx) async {
-  final Map<String, String> leftovers = await ctx.db.getPrefsByPrefix(
-    kV182SourceScanIndexPrefix,
-  );
-  await ctx.db.deletePrefs(leftovers.keys);
+  await ctx.db.deleteRetiredPrefRows(kRetiredSourceScanIndex.all);
   await ctx.db.customStatement(
     'DELETE FROM profile_settings WHERE substr(key, 1, length(?1)) = ?1',
-    <Object>[kV182SourceScanIndexPrefix],
+    <Object>[kRetiredSourceScanIndex.prefix],
   );
 }

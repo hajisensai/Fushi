@@ -89,6 +89,16 @@ final class _Canon {
 }
 
 final RegExp _windowsDrive = RegExp(r'^[A-Za-z]:[\\/]');
+
+/// 路径 [path] 是不是 Windows 形（盘符或 UNC），按它自己的写法判，不看本机平台。
+bool _isWindowsShaped(String path) =>
+    _windowsDrive.hasMatch(path) || path.startsWith(r'\\');
+
+/// 别的设备上的路径 [path] 该用哪个 path 上下文：Windows 形（盘符或 UNC）用 [p.windows]，
+/// 其余用 [p.posix]。按路径自己的形态判、不跟本机平台走——备份包里记的源设备根、旧库里
+/// 的绝对路径可能来自任何平台。换算器拼接与判根、备份包按源设备根拼根表共用这一个判据。
+p.Context foreignPathContext(String path) =>
+    _isWindowsShaped(path) ? p.windows : p.posix;
 final RegExp _iosContainer = RegExp(
   r'^/var/mobile/Containers/Data/Application/([0-9A-Fa-f-]+)(/.*)?$',
 );
@@ -233,8 +243,7 @@ final class StoredPathMapper {
 
   static String _join(String base, String rel) {
     if (rel.isEmpty) return base;
-    final p.Context ctx = _isWindowsShaped(base) ? p.windows : p.posix;
-    return ctx.joinAll(<String>[base, ...rel.split('/')]);
+    return foreignPathContext(base).joinAll(<String>[base, ...rel.split('/')]);
   }
 
   StoredPath? _matchAnchors(List<_Anchor> anchors, _Canon canon) {
@@ -333,7 +342,4 @@ final class StoredPathMapper {
     }
     return _Canon(text, windows: false);
   }
-
-  static bool _isWindowsShaped(String path) =>
-      _windowsDrive.hasMatch(path) || path.startsWith(r'\\');
 }

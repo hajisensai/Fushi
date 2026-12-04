@@ -47,7 +47,8 @@ import 'package:fushi_engine/sync/deletion_propagation.dart';
 /// 成员来自 `source_id` = 本来源的行，以及还没有归属（`source_id` 为空，旧版服务端扫进来的）
 /// 但文件落在本来源根下的行；每行的主文件与 `playlist_json` 里每集的 `path` 各算一个成员，
 /// 不在根下的成员（外部路径、网络清单里的远端地址）不算。没有归属的行按最长根归属：
-/// 落在嵌套于本根之下的另一个本地来源根里的成员归那个内层来源（与 v183 E3 回填同口径）。
+/// 落在嵌套于本根之下的另一个本地来源根里的成员归那个内层来源（与 v183 E3 回填同口径）；
+/// 本来源的行照认嵌套来源下的成员（库内按最长根写成内层来源的 `fushi-src://`，见 [_memberRel]）。
 Future<Map<String, String>> videoSourceMembers(
   FushiDatabase db, {
   required int sourceId,
@@ -65,44 +66,84 @@ Future<Map<String, String>> videoSourceMembers(
             ])
             ..where(t.sourceId.equals(sourceId) | t.sourceId.isNull()))
           .get();
-  final List<String> nestedRoots = isLocal
-      ? <String>[
+  // 嵌套在本根下的其他本地来源：id → 它的根在本根下的 rel 前缀（`/` 分隔）。
+  final Map<int, String> nested = isLocal
+      ? <int, String>{
           for (final MediaSourceRow s in await db.select(db.mediaSources).get())
             if (s.id != sourceId &&
                 s.transport == 'local' &&
                 p.isWithin(rootPath, s.rootPath))
-              s.rootPath,
-        ]
-      : const <String>[];
+              s.id: p
+                  .relative(s.rootPath, from: rootPath)
+                  .replaceAll(r'\', '/'),
+        }
+      : const <int, String>{};
+  final List<String> nestedRoots = <String>[
+    for (final String rel in nested.values) p.join(rootPath, rel),
+  ];
   final Map<String, String> members = <String, String>{};
   for (final TypedResult row in rows) {
     final String uid = row.read(t.bookUid)!;
     final bool unowned = row.read(t.sourceId) == null;
-    for (final String path in <String>{
-      rootRegistry.localPathOrEmpty(
-        row.readWithConverter<StoredPath?, String>(t.videoPath),
-      ),
-      ...playlistEntryPaths(
-        row.readWithConverter<List<StoredPlaylistEntry>?, String>(
-          t.playlistJson,
-        ),
-      ),
+    for (final StoredPath stored in <StoredPath>{
+      ?row.readWithConverter<StoredPath?, String>(t.videoPath),
+      for (final StoredPlaylistEntry entry
+          in row.readWithConverter<List<StoredPlaylistEntry>?, String>(
+                t.playlistJson,
+              ) ??
+              const <StoredPlaylistEntry>[])
+        ?entry.path.readable,
     }) {
-      if (path.isEmpty) continue;
-      if (unowned &&
-          nestedRoots.any((String nested) => p.isWithin(nested, path))) {
-        continue;
-      }
-      final String? rel = sourceEntryRelPath(
+      final String? rel = _memberRel(
+        stored,
         sourceId: sourceId,
         rootPath: rootPath,
-        path: path,
         isLocal: isLocal,
+        unowned: unowned,
+        nested: nested,
+        nestedRoots: nestedRoots,
       );
       if (rel != null) members.putIfAbsent(rel, () => uid);
     }
   }
   return members;
+}
+
+/// 一个成员路径 [stored] 在来源 [sourceId]（根 [rootPath]）里的 rel；不归本来源时 null。
+///
+/// 来源路径（`fushi-src://`）按库内形态直接换算，不先解析成本机路径再比前缀（解析结果的
+/// 写法随机器而变：盘符大小写、`/private/var` 链接）：本来源的取它的 rel；嵌套在本根下的
+/// 内层来源（[nested]）的，[unowned] 行按最长根归内层（null），本来源的行接上内层根的前缀
+/// 照认；别的来源一律不算。其余形态解析成本机路径按根判，[unowned] 行落在 [nestedRoots]
+/// 下的归内层来源。
+String? _memberRel(
+  StoredPath stored, {
+  required int sourceId,
+  required String rootPath,
+  required bool isLocal,
+  required bool unowned,
+  required Map<int, String> nested,
+  required List<String> nestedRoots,
+}) {
+  if (stored is SourcePath) {
+    if (stored.sourceId == sourceId) {
+      return sourceEntryRelOfSourceUri(stored.encode(), sourceId);
+    }
+    final String? prefix = nested[stored.sourceId];
+    if (unowned || prefix == null) return null;
+    return stored.rel.isEmpty ? prefix : '$prefix/${stored.rel}';
+  }
+  final String path = rootRegistry.localPathOrEmpty(stored);
+  if (path.isEmpty) return null;
+  if (unowned && nestedRoots.any((String root) => p.isWithin(root, path))) {
+    return null;
+  }
+  return sourceEntryRelPath(
+    sourceId: sourceId,
+    rootPath: rootPath,
+    path: path,
+    isLocal: isLocal,
+  );
 }
 
 /// 扫描收尾：把来源 [sourceId] 的视频成员整份对齐成库行派生的结果（[videoSourceMembers]）。

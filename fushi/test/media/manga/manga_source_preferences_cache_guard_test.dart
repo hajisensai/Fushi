@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/bin/**
+// tests-for-changes: packages/*/*
 // M2a（第 3 批架构重构 §3.10 前半）：Mihon / Aniyomi 源偏好以 Drift
 // `manga_source_preferences` 为唯一真值，读路径走本连接的内存快照
 // （`FushiDatabase.getMangaSourcePreferences`）。快照的失效只挂在一个写闸门

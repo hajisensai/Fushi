@@ -29,13 +29,13 @@ final class _BackupBlobPaths {
   final Map<int, String> sources;
 
   /// 随包散文件：包内库里的库内路径 → 包内路径（`videos/…`、`download_manga/<bookKey>`），
-  /// 已归一成格式 2 的形态（[BackupMeta.externalFiles]）。
-  final Map<StoredPath, String> packed;
+  /// 已校验并归一成格式 2 的形态（[BackupMeta.externalFiles]，[_PackedArchivePath]）。
+  final Map<StoredPath, _PackedArchivePath> packed;
 
   /// 随包视频文件的库内路径（合并引擎按它只收能播的本地视频行，TODO-1261）。
   Set<StoredPath> get packedVideos => <StoredPath>{
-    for (final MapEntry<StoredPath, String> e in packed.entries)
-      if (e.value.startsWith('$_videosPrefix/')) e.key,
+    for (final MapEntry<StoredPath, _PackedArchivePath> e in packed.entries)
+      if (e.value.prefix == _videosPrefix) e.key,
   };
 
   /// 把 [packed] 的键经 [map] 换一遍（包内库的 `fushi-src://` 换成目标库的 id 之后，键要
@@ -43,8 +43,9 @@ final class _BackupBlobPaths {
   _BackupBlobPaths mapKeys(StoredPath Function(StoredPath path) map) =>
       _BackupBlobPaths(
         sources: sources,
-        packed: <StoredPath, String>{
-          for (final MapEntry<StoredPath, String> e in packed.entries)
+        packed: <StoredPath, _PackedArchivePath>{
+          for (final MapEntry<StoredPath, _PackedArchivePath> e
+              in packed.entries)
             map(e.key): e.value,
         },
       );
@@ -81,12 +82,13 @@ Future<_BackupBlobPaths> _migrateBackupBlob({
     // 首条语句触发开库与迁移。
     await db.customStatement('PRAGMA user_version');
     final DatabaseDefinedRoots defined = await readDatabaseDefinedRoots(db);
-    final Map<StoredPath, String> packed = <StoredPath, String>{};
+    final Map<StoredPath, _PackedArchivePath> packed =
+        <StoredPath, _PackedArchivePath>{};
     if (meta != null && meta.formatVersion >= 2) {
       for (final MapEntry<String, String> e in meta.externalFiles.entries) {
         // 清单是不可信数据：坏键整包拒绝（此刻还没动本机任何东西），不跳过——跳过的那条
         // 散文件照样解出来，引用它的行却停在源设备的值上。
-        packed[StoredPath.parse(e.key)] = _checkedPackedArchivePath(e.value);
+        packed[StoredPath.parse(e.key)] = _PackedArchivePath.checked(e.value);
       }
     } else {
       await V182LocalAudioCopies.scan(
@@ -101,7 +103,7 @@ Future<_BackupBlobPaths> _migrateBackupBlob({
       for (final MapEntry<String, String> e
           in meta?.videoFiles.entries ?? <MapEntry<String, String>>[]) {
         if (e.key.isEmpty) continue;
-        packed[mapper.classify(e.key)] = _checkedPackedArchivePath(
+        packed[mapper.classify(e.key)] = _PackedArchivePath.checked(
           '$_videosPrefix/${e.value}',
         );
       }
@@ -110,7 +112,7 @@ Future<_BackupBlobPaths> _migrateBackupBlob({
         for (final EpubBookRow b in await db.getAllEpubBooks()) {
           final StoredPath? extractDir = b.extractDir;
           if (extractDir == null || !mangaKeys.contains(b.bookKey)) continue;
-          packed[extractDir] = _checkedPackedArchivePath(
+          packed[extractDir] = _PackedArchivePath.checked(
             '$_downloadMangaPrefix/${b.bookKey}',
           );
         }
@@ -127,11 +129,9 @@ Future<_BackupBlobPaths> _migrateBackupBlob({
 Set<String> _archiveLocalAudioCopyNames(Archive archive) => <String>{
   for (final ArchiveFile f in archive.files)
     if (f.isFile)
-      if (f.name.replaceAll(r'\', '/') case final String name
-          when name.startsWith('$_localAudioPrefix/'))
-        if (name.substring(_localAudioPrefix.length + 1) case final String base
-            when kLocalAudioCopyDbName.hasMatch(base))
-          base,
+      if (slashPathUnder(_localAudioPrefix, f.name.replaceAll(r'\', '/'))
+          case final String base when kLocalAudioCopyDbName.hasMatch(base))
+        base,
 };
 
 /// 包里带着书目录的下载根漫画（`download_manga/<bookKey>/…` 的 bookKey）。
@@ -311,7 +311,7 @@ String _localPathOrEmptyIn(StoredPathMapper mapper, StoredPath? path) =>
 Future<void> _relocatePackedPaths({
   required String dbDirectory,
   required StorageRootTable hostRoots,
-  required Map<StoredPath, String> packed,
+  required Map<StoredPath, _PackedArchivePath> packed,
   required Map<String, String> targets,
 }) async {
   if (packed.isEmpty) return;
@@ -323,12 +323,11 @@ Future<void> _relocatePackedPaths({
   try {
     final StoredPathMapper mapper = (await _LiveRoots.of(db, hostRoots)).mapper;
     final Map<StoredPath, StoredPath> moves = <StoredPath, StoredPath>{};
-    for (final MapEntry<StoredPath, String> e in packed.entries) {
-      final int slash = e.value.indexOf('/');
-      final String? target = targets[e.value.substring(0, slash)];
+    for (final MapEntry<StoredPath, _PackedArchivePath> e in packed.entries) {
+      final String? target = targets[e.value.prefix];
       if (target == null) continue;
       final StoredPath landed = mapper.classify(
-        p.joinAll(<String>[target, ...e.value.substring(slash + 1).split('/')]),
+        p.joinAll(<String>[target, ...e.value.subpath.split('/')]),
       );
       if (landed != e.key) moves[e.key] = landed;
     }
@@ -348,26 +347,51 @@ final Set<String> _packedFilePrefixes = <String>{
   _downloadMangaPrefix,
 };
 
-/// 校验清单里一条随包散文件的包内路径（不可信数据）并返回规范形态 `<前缀>/<相对路径>`：前缀
-/// 必须是 [_packedFilePrefixes] 之一，相对路径经 [PathContainment.untrustedTarget]（解压与
-/// 同步资产包同一套越界规则：空、带根、`..` 段、规范化后跳出前缀目录都拒）判在前缀目录之内，
-/// 且不是前缀目录本身。不合格抛 [FormatException]——在 [_migrateBackupBlob] 里，早于任何
-/// 破坏性动作。
-String _checkedPackedArchivePath(String archivePath) {
-  final String slashed = archivePath.replaceAll(r'\', '/');
-  final int slash = slashed.indexOf('/');
-  final String prefix = slash <= 0 ? '' : slashed.substring(0, slash);
-  final String relative = slash <= 0 ? '' : slashed.substring(slash + 1);
-  final String? target = _packedFilePrefixes.contains(prefix)
-      ? PathContainment.lexical(
-          prefix,
-          context: p.posix,
-        ).untrustedTarget(relative)
-      : null;
-  if (target == null || target == prefix || isRootedPath(relative)) {
+/// 一条随包散文件的包内路径 `<前缀>/<相对路径>`：前缀是 [_packedFilePrefixes] 之一，相对
+/// 路径非空、已规范化、落在前缀目录之内。只能经 [_PackedArchivePath.checked] 得到，前缀与
+/// 相对路径分开存，之后按前缀分派落点（[_relocatePackedPaths]）不再切字符串。
+final class _PackedArchivePath {
+  const _PackedArchivePath._(this.prefix, this.subpath);
+
+  /// 校验清单里一条随包散文件的包内路径（不可信数据）：前缀按分隔符边界逐字节认
+  /// （[slashPathUnder]），相对路径经 [PathContainment.untrustedTarget]（解压与同步资产包
+  /// 同一套越界规则：空、带根、`..` 段、规范化后跳出前缀目录都拒）判在前缀目录之内，且不是
+  /// 前缀目录本身。不合格抛 [FormatException]——在 [_migrateBackupBlob] 里，早于任何破坏性
+  /// 动作。
+  factory _PackedArchivePath.checked(String archivePath) {
+    final String slashed = archivePath.replaceAll(r'\', '/');
+    for (final String prefix in _packedFilePrefixes) {
+      final String? underPrefix = slashPathUnder(prefix, slashed);
+      if (underPrefix == null || isRootedPath(underPrefix)) continue;
+      final String? target = PathContainment.lexical(
+        prefix,
+        context: p.posix,
+      ).untrustedTarget(underPrefix);
+      if (target == null) continue;
+      final String? normalized = slashPathUnder(prefix, target);
+      if (normalized == null || normalized.isEmpty) continue;
+      return _PackedArchivePath._(prefix, normalized);
+    }
     throw FormatException('Invalid backup archive path: $archivePath');
   }
-  return target;
+
+  /// 包内前缀（[_videosPrefix] / [_downloadMangaPrefix]）。
+  final String prefix;
+
+  /// 前缀目录之下的相对路径（正斜杠、已规范化、非空）。
+  final String subpath;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _PackedArchivePath &&
+      other.prefix == prefix &&
+      other.subpath == subpath;
+
+  @override
+  int get hashCode => Object.hash(prefix, subpath);
+
+  @override
+  String toString() => '$prefix/$subpath';
 }
 
 /// 覆盖导入：从本机旧库 [sourcePath]（主库换掉之前的那份，与 `pre-restore.bak` 同一份内容）

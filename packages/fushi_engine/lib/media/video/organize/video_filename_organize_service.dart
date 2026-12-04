@@ -189,6 +189,19 @@ class VideoFilenameItemPlan {
   );
 }
 
+/// 一个成员在某目录合集口径下的目录键：搬前 [from]、搬后 [to]（键文本）与 [to] 入库的形态。
+final class _FolderKeyMove {
+  const _FolderKeyMove({
+    required this.from,
+    required this.to,
+    required this.toStored,
+  });
+
+  final String from;
+  final String to;
+  final StoredPath toStored;
+}
+
 /// 目录合集跟着成员换目录身份（`source_folder_path`）。
 class VideoFolderCollectionMove {
   const VideoFolderCollectionMove({
@@ -1023,9 +1036,11 @@ class VideoFilenameOrganizeService {
       if (!libraryUids.contains(item.entryKey)) continue;
       (membersOf[item.collectionId] ??= <String>{}).add(item.entryKey);
     }
-    final Set<String> heldKeys = <String>{
-      for (final MediaCollectionRow c in folderCollections)
-        rootRegistry.localPathOrEmpty(c.sourceFolderPath!),
+    // 目录键是规整过的键文本（Windows 转小写、`/` 分隔），列里存的是它的 [StoredPath]；
+    // 解析回本机路径不还原键文本（盘符大小写、分隔符随宿主），所以认身份一律在 StoredPath
+    // 上比（与 `_groupIntoFolderCollections` 按 `equalsValue(toStored(key))` 查合集同口径）。
+    final Set<StoredPath> heldKeys = <StoredPath>{
+      for (final MediaCollectionRow c in folderCollections) c.sourceFolderPath!,
     };
     while (true) {
       final Map<String, _Draft> ready = <String, _Draft>{
@@ -1035,37 +1050,40 @@ class VideoFilenameOrganizeService {
       final List<VideoFolderCollectionMove> moves =
           <VideoFolderCollectionMove>[];
       final Set<String> blocked = <String>{};
-      final Map<String, int> claimedKeys = <String, int>{};
+      final Map<StoredPath, int> claimedKeys = <StoredPath, int>{};
       for (final MediaCollectionRow collection in folderCollections) {
-        final String key = rootRegistry.localPathOrEmpty(
-          collection.sourceFolderPath!,
-        );
+        final StoredPath key = collection.sourceFolderPath!;
         final Set<String> members = membersOf[collection.id] ?? <String>{};
         final List<_Draft> moving = <_Draft>[
           for (final String uid in members)
             if (ready[uid] case final _Draft d) d,
         ];
         if (moving.isEmpty) continue;
-        final Set<String?> newKeys = <String?>{
+        final List<_FolderKeyMove?> keyMoves = <_FolderKeyMove?>[
           for (final _Draft d in moving) _newFolderKey(d, key),
-        };
+        ];
         // 成员按这个键没归到这个合集（合集键早已与目录脱钩）：不跟。
-        if (newKeys.contains(null)) continue;
+        if (keyMoves.contains(null)) continue;
+        final Set<StoredPath> newKeys = <StoredPath>{
+          for (final _FolderKeyMove? m in keyMoves) m!.toStored,
+        };
         if (newKeys.length == 1 && newKeys.single == key) continue;
         final bool whole = moving.length == members.length;
-        final String? target = newKeys.length == 1 ? newKeys.single : null;
+        final _FolderKeyMove? target = newKeys.length == 1
+            ? keyMoves.first
+            : null;
         final bool targetFree =
             target != null &&
-            !heldKeys.contains(target) &&
-            !claimedKeys.containsKey(target);
+            !heldKeys.contains(target.toStored) &&
+            !claimedKeys.containsKey(target.toStored);
         if (whole && targetFree) {
-          claimedKeys[target] = collection.id;
+          claimedKeys[target.toStored] = collection.id;
           moves.add(
             VideoFolderCollectionMove(
               collectionId: collection.id,
               collectionName: collection.name,
-              fromKey: key,
-              toKey: target,
+              fromKey: target.from,
+              toKey: target.to,
               memberUids: members,
             ),
           );
@@ -1084,9 +1102,9 @@ class VideoFilenameOrganizeService {
     }
   }
 
-  /// 条目搬完后在 [oldKey] 那种口径下的新目录键；按这个口径它本不属于
-  /// [oldKey] 时返回 null。
-  static String? _newFolderKey(_Draft d, String oldKey) {
+  /// 条目搬完后在 [oldKey] 那种口径下的目录键（搬前 / 搬后）；按这个口径它本不属于
+  /// [oldKey] 时返回 null。属不属于按 [StoredPath] 比（见 [_folderCollectionMoves]）。
+  static _FolderKeyMove? _newFolderKey(_Draft d, StoredPath oldKey) {
     // 目录键按 `videoPath` 算（与目录分组同一口径）；多集播放列表的第一集可能
     // 本来就在规范目录里、不在搬动清单上。
     final String from = p.normalize(
@@ -1100,20 +1118,27 @@ class VideoFilenameOrganizeService {
             )
             ?.to ??
         from;
+    final String fromKey;
+    final String toKey;
     if (isAudioOnlyMediaPath(from)) {
-      return videoAudioAlbumFolderPath(from) == oldKey
-          ? videoAudioAlbumFolderPath(to)
-          : null;
+      fromKey = videoAudioAlbumFolderPath(from);
+      toKey = videoAudioAlbumFolderPath(to);
+    } else {
+      final String? root = d.libraryRoot;
+      if (root == null) return null;
+      try {
+        fromKey = videoSourceFolderPath(from, root);
+        toKey = videoSourceFolderPath(to, root);
+      } on ArgumentError {
+        return null;
+      }
     }
-    final String? root = d.libraryRoot;
-    if (root == null) return null;
-    try {
-      return videoSourceFolderPath(from, root) == oldKey
-          ? videoSourceFolderPath(to, root)
-          : null;
-    } on ArgumentError {
-      return null;
-    }
+    if (rootRegistry.toStored(fromKey) != oldKey) return null;
+    return _FolderKeyMove(
+      from: fromKey,
+      to: toKey,
+      toStored: rootRegistry.toStored(toKey),
+    );
   }
 
   /// 向配置容得下的全部持有者核对 [sources] 里哪些文件属于种子。

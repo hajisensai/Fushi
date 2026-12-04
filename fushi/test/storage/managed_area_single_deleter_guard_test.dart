@@ -1,3 +1,13 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: fushi/test/**
+// tests-for-changes: packages/fushi_audio/lib/**
+// tests-for-changes: packages/fushi_audio/test/**
+// tests-for-changes: packages/fushi_core/lib/**
+// tests-for-changes: packages/fushi_core/test/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_engine/test/**
+// tests-for-changes: packages/fushi_server/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

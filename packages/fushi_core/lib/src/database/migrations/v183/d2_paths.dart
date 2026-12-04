@@ -43,9 +43,10 @@ import '../../stored_path_rewrite.dart';
 import '../../stored_path_roots.dart';
 import 'retired_pref_families.dart'
     show
-        kV182SandboxLedgerDocumentsRootPrefKey,
-        kV182SandboxLedgerPrefKeys,
-        kV182SandboxLedgerSupportRootPrefKey;
+        RetiredPrefFamily,
+        kRetiredSandboxLedgerDocumentsRoot,
+        kRetiredSandboxLedgerSupportRoot,
+        kV182SandboxLedgerPrefKeys;
 import 'segment.dart';
 
 /// 每批写进映射表的值个数（设计 §2.6）。
@@ -166,13 +167,13 @@ Future<LegacyRootHints> _legacyHintsOf(
 ) async {
   final LegacyRootHints hints = ctx.host.legacyHints;
   if (!hints.readsSandboxLedger) return hints;
+  Future<String?> ledgerRoot(RetiredPrefFamily family) async =>
+      (await ctx.db.getRetiredPrefRows(family.key(''))).firstOrNull?.value;
   return hints.withDatabaseLedger(<StorageRootId, String?>{
-    StorageRootId.documents: await ctx.db.getPref(
-      kV182SandboxLedgerDocumentsRootPrefKey,
+    StorageRootId.documents: await ledgerRoot(
+      kRetiredSandboxLedgerDocumentsRoot,
     ),
-    StorageRootId.support: await ctx.db.getPref(
-      kV182SandboxLedgerSupportRootPrefKey,
-    ),
+    StorageRootId.support: await ledgerRoot(kRetiredSandboxLedgerSupportRoot),
   }, roots);
 }
 

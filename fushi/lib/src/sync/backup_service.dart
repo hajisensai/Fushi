@@ -421,7 +421,7 @@ class BackupMeta {
   /// 随包视频文件个数（导入对话框的「视频」计数回退）。
   int get packedVideoFileCount => formatVersion >= 2
       ? externalFiles.values
-            .where((String v) => v.startsWith('$_videosPrefix/'))
+            .where((String v) => slashPathUnder(_videosPrefix, v) != null)
             .length
       : videoFiles.length;
 
@@ -443,21 +443,14 @@ class BackupMeta {
         fontsRoot,
         gameCoversRoot,
       ])
-        if (child != null && child.isNotEmpty) _parentOf(child),
+        if (child != null && child.isNotEmpty)
+          foreignPathContext(child).dirname(child),
     };
     return StorageRootTable(<StorageRootId, String>{
       if (documents.length == 1) StorageRootId.documents: documents.single,
       if (localAudioRoot case final String support when support.isNotEmpty)
         StorageRootId.support: support,
     });
-  }
-
-  /// [path] 的父目录，按它自己的形态（Windows 盘符 / UNC 或 POSIX）切，不跟本机平台走：
-  /// 包可能来自任何平台。
-  static String _parentOf(String path) {
-    final bool windows =
-        RegExp(r'^[A-Za-z]:[\\/]').hasMatch(path) || path.startsWith(r'\\');
-    return (windows ? p.windows : p.posix).dirname(path);
   }
 
   /// Enum names ([BackupCategory.name]) of the categories the user UNTICKED for

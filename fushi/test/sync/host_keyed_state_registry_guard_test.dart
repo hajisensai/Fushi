@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
+
 /// 批 3 B5：按 host 记账的状态只有一张登记表（`kHostKeyedStates`，
 /// `fushi/lib/src/sync/host_keyed_state.dart`）。
 ///

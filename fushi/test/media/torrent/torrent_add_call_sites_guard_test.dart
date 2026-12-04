@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_cli/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
 // 源码守卫（batch3 N1）：往下载后端「加种子」只有两条路。
 //
 // 旧 JSON 下载计划系统（番剧下载服务 / 选种对话框 / 通用磁力推送 / 旧订阅）各自

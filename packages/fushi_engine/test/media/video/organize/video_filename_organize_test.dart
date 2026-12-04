@@ -1396,18 +1396,18 @@ void main() {
       );
       final VideoFilenameOrganizeResult result = await service.apply(plan);
       expect(result.appliedCollectionMoves, hasLength(1));
+      // 目录键是规整过的键文本，列里存它的 StoredPath：按 StoredPath 比（解析回本机路径
+      // 不还原键文本——Windows 上盘符大小写、分隔符都不同）。
       expect(
-        rootRegistry.resolveNullable(
-          (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
-        ),
-        videoSourceFolderPath(newVideo(), root),
+        (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
+        rootRegistry.toStored(videoSourceFolderPath(newVideo(), root)),
       );
       await service.apply(result.undoPlan!);
+      // 目录键是规整过的键文本，列里存它的 StoredPath：按 StoredPath 比（解析回本机路径
+      // 不还原键文本——Windows 上盘符大小写、分隔符都不同）。
       expect(
-        rootRegistry.resolveNullable(
-          (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
-        ),
-        videoSourceFolderPath(video, root),
+        (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
+        rootRegistry.toStored(videoSourceFolderPath(video, root)),
       );
 
       // 同一目录合集里还有一个不在这一批的成员：搬走一个就把合集拆了。

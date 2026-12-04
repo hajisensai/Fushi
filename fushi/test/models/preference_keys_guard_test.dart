@@ -216,6 +216,16 @@ class Repo {
           '各通道策略）。违规：\n'
           '${describe(scan.violations)}',
     );
+    expect(
+      scan.retired,
+      isEmpty,
+      reason:
+          '按字符串收键的偏好入口读写了退役键族（kV183RetiredPrefKeyFamilies）的键。退役族的值'
+          '已由 v183 段搬进专用表，此后不读不写；v183 段自己读删只经类型化键片'
+          '（RetiredPrefFamily.all / key / under → FushiDatabase.getRetiredPrefRows / '
+          'deleteRetiredPrefRows）。违规：\n'
+          '${describe(scan.retired)}',
+    );
     final ({List<String> added, List<String> stale}) diff = _ratchetDiff(
       scan.unresolved,
       _kUnresolvedKeySites,
@@ -544,6 +554,20 @@ class Repo {
       ]),
     );
 
+    final Map<String, Set<String>> retired = <String, Set<String>>{
+      for (final MapEntry<String, Set<String>> e in patterns.entries)
+        if (isV183RetiredPrefKey(e.key.replaceFirst('*', 'x7'))) e.key: e.value,
+    };
+    expect(
+      retired,
+      isEmpty,
+      reason:
+          '拼出来的偏好键落在退役键族（kV183RetiredPrefKeyFamilies）里。退役族只经类型化键片'
+          '（RetiredPrefFamily.all / key / under → FushiDatabase.getRetiredPrefRows / '
+          'deleteRetiredPrefRows）读删，不手拼键名交给按字符串收键的偏好入口。违规（模式 ← '
+          '文件）：\n'
+          '${retired.entries.map((MapEntry<String, Set<String>> e) => '  ${e.key} ← ${e.value.join(', ')}').join('\n')}',
+    );
     final Map<String, Set<String>> undeclared = <String, Set<String>>{
       for (final MapEntry<String, Set<String>> e in patterns.entries)
         // 开放命名空间（`src:`）也算有登记：它的成员另由「开放命名空间只减不增」的棘轮管。
@@ -829,6 +853,29 @@ class Repo {
       isEmpty,
       reason: '迁进偏好键登记表的键必须从 kKnownPreferenceKeys 删掉，同一个键不登记两处',
     );
+  });
+
+  test('退役键族：每条 RetiredPrefFamily 都展开进 app 登记表，键片只落在登记的族里', () {
+    expect(kV183RetiredPrefFamilies, isNotEmpty);
+    for (final RetiredPrefFamily family in kV183RetiredPrefFamilies) {
+      expect(
+        kFushiPrefRegistry.families,
+        contains(same(family.declaration)),
+        reason:
+            '$family 没展开进 kFushiPrefRegistry（经 kV183RetiredPrefKeyFamilies）',
+      );
+      for (final RetiredPrefSlice slice in <RetiredPrefSlice>[
+        family.all,
+        family.key('x7'),
+        family.under('x7~'),
+      ]) {
+        expect(
+          kFushiPrefRegistry.lookup('${slice.keyOrPrefix}x7'),
+          same(family.declaration),
+          reason: '$slice 的键必须由 $family 的登记管',
+        );
+      }
+    }
   });
 
   test('棘轮：只登记名字的存量键与未声明类型的登记只减不增', () {
@@ -1467,6 +1514,11 @@ typedef _KeyRegistrationScan = ({
   /// 键实参解析不出键名（[prefKeyVerdict] 判 unresolved）的调用点：
   /// `<路径>|<声明路径>|<键实参原文>` → 处数，与 [_kUnresolvedKeySites] 双向比对。
   Map<String, int> unresolved,
+
+  /// 解析出的键落在退役键族（`kV183RetiredPrefKeyFamilies`）里的 → 出现的文件。退役族只经
+  /// 类型化键片（`RetiredPrefSlice`，`FushiDatabase.getRetiredPrefRows` /
+  /// `deleteRetiredPrefRows`）读删，按字符串收键的偏好入口不该碰它。
+  Map<String, List<String>> retired,
 });
 
 /// 扫 [sources]（路径 → 去掉注释的源码）里全部偏好读写入口调用点，键实参按
@@ -1490,6 +1542,7 @@ _KeyRegistrationScan _scanKeyRegistration(Map<String, String> sources) {
   }
   final Map<String, List<String>> violations = <String, List<String>>{};
   final Map<String, int> unresolved = <String, int>{};
+  final Map<String, List<String>> retired = <String, List<String>>{};
   int literalKeys = 0;
   int namedKeys = 0;
   final DynamicPrefKeyScanner scanner = DynamicPrefKeyScanner(sources);
@@ -1525,6 +1578,9 @@ _KeyRegistrationScan _scanKeyRegistration(Map<String, String> sources) {
         if (!_isRegisteredPrefKey(key)) {
           violations.putIfAbsent(key, () => <String>[]).add(path);
         }
+        if (isV183RetiredPrefKey(key)) {
+          retired.putIfAbsent(key, () => <String>[]).add(path);
+        }
       }
     }
   });
@@ -1533,5 +1589,6 @@ _KeyRegistrationScan _scanKeyRegistration(Map<String, String> sources) {
     literalKeys: literalKeys,
     namedKeys: namedKeys,
     unresolved: unresolved,
+    retired: retired,
   );
 }

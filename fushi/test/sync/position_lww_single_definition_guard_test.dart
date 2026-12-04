@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
+
 /// 播放位置 LWW 只有一处定义（第 3 批 H1 复审）。
 ///
 /// 起因：`VideoProgressStore` 曾另写一份与 `resolvePositionLww` 逐行相同的

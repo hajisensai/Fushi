@@ -470,18 +470,59 @@ mixin _FushiDbPrefsMedia
   /// [prefix] 开头的行（SQLite 的 `LIKE` 对 ASCII 不分大小写，这里再精确筛一遍）。
   @rawPrefPrefixAccess
   Future<List<PreferenceRow>> getPrefRowsByPrefix(String prefix) async {
-    final String escaped = prefix
-        .replaceAll(r'\', r'\\')
-        .replaceAll('%', r'\%')
-        .replaceAll('_', r'\_');
     final SimpleSelectStatement<$PreferencesTable, PreferenceRow> q = select(
       preferences,
-    )..where((t) => t.key.like('$escaped%', escapeChar: r'\'));
+    )..where((t) => _keyStartsWith(t, prefix));
     return <PreferenceRow>[
       for (final PreferenceRow row in await q.get())
         if (row.key.startsWith(prefix)) row,
     ];
   }
+
+  /// 退役键族上的一片键（[RetiredPrefSlice]）在 `preferences` 里的整行（带 LWW 戳）。
+  ///
+  /// 只给 v183 段：退役族（`kV183RetiredPrefFamilies`）的值由段搬进专用表，此后不读不写，
+  /// 搬表的段在这里读最后一次。键由类型化的键片决定（只能从一条已登记的退役族上切出），
+  /// 不收字符串键——手拼的键名偏好键守卫解析不出、也核对不了它落在哪一族。
+  @rawPrefPrefixAccess
+  Future<List<PreferenceRow>> getRetiredPrefRows(RetiredPrefSlice slice) async {
+    final String head = slice.keyOrPrefix;
+    final SimpleSelectStatement<$PreferencesTable, PreferenceRow> q = select(
+      preferences,
+    );
+    if (slice.exact) {
+      q.where((t) => t.key.equals(head));
+    } else {
+      q.where((t) => _keyStartsWith(t, head));
+    }
+    return <PreferenceRow>[
+      for (final PreferenceRow row in await q.get())
+        if (slice.matches(row.key)) row,
+    ];
+  }
+
+  /// 键以 [prefix] 开头的粗筛条件（`LIKE 'prefix%'`，[prefix] 里的 `%` / `_` / `\` 按字面
+  /// 转义）。SQLite 的 `LIKE` 对 ASCII 不分大小写，调用方再按 `startsWith` 精确筛一遍。
+  Expression<bool> _keyStartsWith($PreferencesTable t, String prefix) {
+    final String escaped = prefix
+        .replaceAll(r'\', r'\\')
+        .replaceAll('%', r'\%')
+        .replaceAll('_', r'\_');
+    return t.key.like('$escaped%', escapeChar: r'\');
+  }
+
+  /// 删掉退役键片 [slice] 在 `preferences` 里的全部行（经 [deletePrefs]：进提交报告、按键
+  /// 类别抬 `prefs_version`），返回删掉的行数。只给 v183 段，见 [getRetiredPrefRows]。
+  /// `profile_settings` 里的快照行由各段按自己的口径删。
+  Future<int> deleteRetiredPrefRows(RetiredPrefSlice slice) =>
+      transaction(() async {
+        final List<String> keys = <String>[
+          for (final PreferenceRow row in await getRetiredPrefRows(slice))
+            row.key,
+        ];
+        await deletePrefs(keys);
+        return keys.length;
+      });
 
   /// `ON CONFLICT DO UPDATE` for every local preference write: the value is
   /// replaced, but `updated_at` only advances when the value **actually
