@@ -33,9 +33,26 @@ String _baseName(String value) {
   return cut < 0 ? value : value.substring(cut + 1);
 }
 
+/// The play order the app gives a set of audio files it is about to take in
+/// (picked, dropped, found next to a book, expanded from a folder, handed over
+/// by a download): natural name order by [compareAudioFilePath].
+///
+/// This is the only place that turns an unordered selection into an order.
+/// Position `i` of the result becomes `AudioCue.audioFileIndex == i` once the
+/// list is stored, so every intake path and every "this is the order the files
+/// will play in" preview goes through here, never through its own `sort`.
+/// A list that is already stored on a book is authoritative and must NOT be
+/// passed back through this (it would silently re-order an existing book).
+///
+/// Returns a new growable list; [paths] is not modified.
+List<String> orderAudiobookFiles(Iterable<String> paths) =>
+    List<String>.of(paths)..sort(compareAudioFilePath);
+
 /// Natural-sort comparator for audiobook file paths. Compares by file name
 /// first (so directory prefixes from multi-select across folders don't reorder
 /// files), then falls back to the full path for ties.
+///
+/// Intake code orders files with [orderAudiobookFiles], not with this directly.
 int compareAudioFilePath(String a, String b) {
   final int byName = _compareNormalized(_baseName(a), _baseName(b));
   if (byName != 0) return byName;

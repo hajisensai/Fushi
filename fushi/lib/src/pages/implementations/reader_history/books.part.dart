@@ -711,6 +711,16 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   Future<void> _relocateSrtBookAudio(SrtBook book) async {
     final List<String> picked = await _pickSrtAudioFiles();
     if (picked.isEmpty || !mounted) return;
+    // 选完即写库：多个文件时先让用户看一眼字幕会按什么顺序对应它们。
+    final bool orderConfirmed = await confirmAudiobookFileOrder(
+      context: context,
+      paths: picked,
+      title: t.audiobook_relocate_order_title,
+      message: t.audiobook_relocate_order_message,
+      confirmLabel: t.audiobook_relocate,
+      icon: FushiIcons.audiobook,
+    );
+    if (!orderConfirmed || !mounted) return;
     final SrtBookRepository repository = SrtBookRepository(appModel.database);
     SrtBookRelocateResult result = await repository.relocateAudioPaths(
       book.uid,
@@ -2031,8 +2041,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       appModel: appModel,
       allowedExtensions: audioExtensions,
     );
-    paths.sort(compareAudioFilePath);
-    return paths;
+    return orderAudiobookFiles(paths);
   }
 
   Future<void> _openAudiobookImport(MediaItem item, String bookKey) async {

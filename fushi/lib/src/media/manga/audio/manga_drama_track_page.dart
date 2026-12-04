@@ -12,6 +12,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_audio/fushi_audio_core.dart' show orderAudiobookFiles;
 import 'package:fushi_engine/tts/manga_audio/manga_drama_track.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart'
     show TtsRenderCancelToken;
@@ -264,9 +265,11 @@ class _MangaDramaTrackPanelState extends State<MangaDramaTrackPanel> {
     if (_running) return;
     final List<String> picked = await widget.backend.pickAudioFiles(context);
     if (!mounted || picked.isEmpty) return;
+    // 新选的这一批按播放顺序（与有声书导入同一个 [orderAudiobookFiles]）接在
+    // 已有列表后面；已有列表是用户排过的顺序，不动。
     _setFiles(<String>[
       ..._files,
-      for (final String f in picked)
+      for (final String f in orderAudiobookFiles(picked))
         if (!_files.contains(f)) f,
     ]);
   }
