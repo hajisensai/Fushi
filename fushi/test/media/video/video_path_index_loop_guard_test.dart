@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
 // 源码守卫（video-36k）：对一批路径逐个判重 / 认行的循环必须先建一次
 // [VideoPathIndex]，不能在循环里逐个 `findByVideoPath`——后者每次都整表读
 // 视频行再逐行归一，N 个文件就是 N 次整表读 + N×M 次归一。
