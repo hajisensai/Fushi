@@ -1,12 +1,698 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-04T10:02:56Z",
+ "generatedAt": "2026-12-04T10:41:39Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "2b42d8cea8339b633d13462dac3e268c8af47df6",
-  "seq": 34816
+  "sha": "373e36afcaeda89b85f249e02f4c61288d692cb4",
+  "seq": 34857
  },
  "builds": [
+  {
+   "seq": 34816,
+   "version": "3.4.2",
+   "sha": "2b42d8cea8339b633d13462dac3e268c8af47df6",
+   "unknown": false,
+   "publishedAt": "2026-12-04T10:41:20Z",
+   "testflight": false,
+   "baseSeq": 33340,
+   "prs": [
+    4873
+   ],
+   "direct": [
+    {
+     "sha": "2b42d8cea8339b633d13462dac3e268c8af47df6",
+     "subject": "Merge remote-tracking branch 'origin/fix/hidden-task-hang' into HEAD"
+    },
+    {
+     "sha": "772e855e28255f8b91c78f0635533e6d1431b9b5",
+     "subject": "Merge remote-tracking branch 'origin/fix/hidden-task-nits' into HEAD"
+    },
+    {
+     "sha": "369ed36b3a1b09710ad31cc14dc504ac5255961e",
+     "subject": "Merge remote-tracking branch 'origin/fix/no-console-popup' into HEAD"
+    },
+    {
+     "sha": "a5d1df0c085ccd6906cda8ff24c6f788377b6482",
+     "subject": "Merge remote-tracking branch 'origin/fix/sched-remote-slot-busy' into HEAD"
+    },
+    {
+     "sha": "60f37f5d61da2ace87546e2de1aae5c848581d74",
+     "subject": "Merge remote-tracking branch 'origin/fix/git-wrapper-and-prefs-doc-nits' into HEAD"
+    },
+    {
+     "sha": "e06e60ac7cfeddd2832b230db8ee2e927c02fcf5",
+     "subject": "chore(readme): refresh development activity chart [skip ci]"
+    },
+    {
+     "sha": "fbba9854d33740add2f2b7f597b17451ea2feec4",
+     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+    },
+    {
+     "sha": "1c438cd3eeb9a68176bdb22ace8e48699c159f6c",
+     "subject": "chore(readme): refresh development activity chart [skip ci]"
+    },
+    {
+     "sha": "ea0f5273f759550afff2b49067e096bf03b34863",
+     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+    },
+    {
+     "sha": "b49dca75c4242ad1ed3ac3b9e5d13ec7bc7a8979",
+     "subject": "Merge remote-tracking branch 'origin/fix/bug-5789-sdk-launcher-git-env' into HEAD"
+    },
+    {
+     "sha": "11474d86a83df7cf666f38b023407be344e536b0",
+     "subject": "Merge remote-tracking branch 'origin/fix/native-always-followups' into HEAD"
+    },
+    {
+     "sha": "e9caa67914ee6e1b8612f5fd550de633d3d52aa0",
+     "subject": "Merge remote-tracking branch 'origin/fix/ci-step-independence-develop' into HEAD"
+    },
+    {
+     "sha": "10f7e17e82abf1c2b588907f62f477fea9c35ad8",
+     "subject": "Merge remote-tracking branch 'origin/fix/native-always-cross-package' into HEAD"
+    },
+    {
+     "sha": "dc945049efd7e5ece2932b3948d4dc3d26fea42f",
+     "subject": "Merge remote-tracking branch 'origin/fix/prefs-key-scan-nits' into HEAD"
+    },
+    {
+     "sha": "b1b3ac315b201700d5807d5fd5dfc9ed4cd684ce",
+     "subject": "Merge remote-tracking branch 'origin/fix/flutter-version-cache' into HEAD"
+    },
+    {
+     "sha": "380a6e1204d67943eeb99c9072db22d1827ca2ec",
+     "subject": "Merge remote-tracking branch 'origin/fix/scan-scope-decls-lookup' into HEAD"
+    },
+    {
+     "sha": "b7b86ca6d1892a021aaf32c6bfda685fe627de2a",
+     "subject": "Merge remote-tracking branch 'origin/fix/prefs-core-nits' into HEAD"
+    },
+    {
+     "sha": "8b3430984990b6d56d8fe4bded9b41698ba98d53",
+     "subject": "Merge remote-tracking branch 'origin/arch/lookup-document' into HEAD"
+    },
+    {
+     "sha": "f8dc53f3ae63bd2e4dc0e32bfc858b3cf0267ab2",
+     "subject": "Merge remote-tracking branch 'origin/fix/develop-merge-race-guards' into HEAD"
+    },
+    {
+     "sha": "e6becfa1cd8a5f2267993b11dd0fb3af176a7a65",
+     "subject": "Merge remote-tracking branch 'origin/fix/affected-tests-guard-scope' into HEAD"
+    },
+    {
+     "sha": "4e2f7af93e9627fc6d15033800ae63427ac9518d",
+     "subject": "Merge remote-tracking branch 'origin/fix/platform-gate-nits' into HEAD"
+    },
+    {
+     "sha": "717c2691ea8bf7c3ee19bfce8a0f4fb2f4866e75",
+     "subject": "Merge remote-tracking branch 'origin/fix/sched-followups' into HEAD"
+    },
+    {
+     "sha": "425bc1e58db6cc393ade61a977cc7dbe64bd240e",
+     "subject": "Merge remote-tracking branch 'origin/fix/worker-loopback-no-proxy' into HEAD"
+    },
+    {
+     "sha": "788dd4d407e797ca5487188881ac43034d4b076e",
+     "subject": "Merge remote-tracking branch 'origin/fix/windows-untrusted-mount-point' into HEAD"
+    },
+    {
+     "sha": "c8909a2a3119a7d7a3ec9e196ab4064faa7b7fa9",
+     "subject": "Merge remote-tracking branch 'origin/fix/shallow-guard-temp-clone' into HEAD"
+    },
+    {
+     "sha": "93985ad22d2da223781cb0dd2f88dc7107e617bf",
+     "subject": "Merge remote-tracking branch 'origin/fix/ps1-utf8-bom' into HEAD"
+    },
+    {
+     "sha": "d4c8250ecf855f5e71b96bae9dae15863078ecd4",
+     "subject": "Merge remote-tracking branch 'origin/fix/native-always-error-supers' into HEAD"
+    },
+    {
+     "sha": "a6156848050953633dbf6ab917aabef4a5dfc1a8",
+     "subject": "Merge remote-tracking branch 'origin/fix/seek-position-nits' into HEAD"
+    },
+    {
+     "sha": "d56ba8e84a97a52e620b76a2eeceead34ed6773c",
+     "subject": "Merge remote-tracking branch 'origin/arch/manga-io' into HEAD"
+    },
+    {
+     "sha": "bc291ea263f4b05f4d8de0f16983dbe06a99ae6f",
+     "subject": "Merge remote-tracking branch 'origin/fix/native-always-regex-ledger' into HEAD"
+    },
+    {
+     "sha": "339b2fbef72b9f9da919d1eea63dea4946b22f69",
+     "subject": "Merge remote-tracking branch 'origin/arch/audiobook-coordinator' into HEAD"
+    },
+    {
+     "sha": "41bef0998eed1931fb736a56dd597f3d1e068580",
+     "subject": "Merge remote-tracking branch 'origin/fix/ci-independence-nits' into HEAD"
+    },
+    {
+     "sha": "e1b33729ffa253f02c156d4f02e7b89b7708c397",
+     "subject": "Merge remote-tracking branch 'origin/fix/ci-independent-checks' into HEAD"
+    },
+    {
+     "sha": "be8d97a2a207adf13e32411896f626c8153d49b2",
+     "subject": "Merge remote-tracking branch 'origin/fix/develop-guard-reds-r7' into HEAD"
+    },
+    {
+     "sha": "bbbcaedde76e521a3064cd33fa4e1bffc9873fbb",
+     "subject": "Merge remote-tracking branch 'origin/feat/worker-auto-update' into HEAD"
+    },
+    {
+     "sha": "d23fa171c9e1b817e247a8a119775ba2309700a6",
+     "subject": "Merge remote-tracking branch 'origin/arch/prefs-core-followup' into HEAD"
+    },
+    {
+     "sha": "35de1ff1d087200c8892b5d38c2e4614a6b83fd1",
+     "subject": "Merge remote-tracking branch 'origin/fix/regex-ledger-baked-secret' into HEAD"
+    },
+    {
+     "sha": "0012cebbf4ababc5495094b9d26bb7425649bbaa",
+     "subject": "Merge remote-tracking branch 'origin/fix/r6-guards-followup' into HEAD"
+    },
+    {
+     "sha": "0ac38d02134542394efc48864591fb4a0ec91a09",
+     "subject": "Merge remote-tracking branch 'origin/docs/drop-merge-regression-rule' into HEAD"
+    },
+    {
+     "sha": "16043aaaba241de1ce4a8186fb7a0a16b4a5c093",
+     "subject": "Merge remote-tracking branch 'origin/fix/wave4-nits3' into HEAD"
+    },
+    {
+     "sha": "546525b076175c17e51c053340eb8511268176dd",
+     "subject": "Merge remote-tracking branch 'origin/fix/devreds-r6-behavior' into HEAD"
+    },
+    {
+     "sha": "39fdc27e137713215109fda61120108da2000974",
+     "subject": "Merge remote-tracking branch 'origin/fix/devreds-r6-guards' into HEAD"
+    },
+    {
+     "sha": "3529edefe686b42177cda8e2075f5920bcfd3f05",
+     "subject": "Merge remote-tracking branch 'origin/fix/sched-feasible-split-analyze' into HEAD"
+    },
+    {
+     "sha": "e284f5a31e1bf9f984ea9bfca146c2de7b3c331e",
+     "subject": "Merge remote-tracking branch 'origin/fix/secret-files-untracked' into HEAD"
+    },
+    {
+     "sha": "4244dc95192b4dac7f4bbccc19b1befac3b1852a",
+     "subject": "Merge remote-tracking branch 'origin/fix/native-fn-binding' into HEAD"
+    },
+    {
+     "sha": "2622c4785381ff13552e7f9390025ebce71fd75e",
+     "subject": "chore(bugs): settle BUG number collisions on 85ae0e9e8"
+    },
+    {
+     "sha": "85ae0e9e85f93ccd712a2d01d31964d059d74d9f",
+     "subject": "Merge remote-tracking branch 'origin/fix/capability-ops-nits' into HEAD"
+    },
+    {
+     "sha": "dc3032ca1b60d6dd2f9193a15d3f906b73eb578e",
+     "subject": "Merge remote-tracking branch 'origin/arch/backup-merge-kernel' into HEAD"
+    },
+    {
+     "sha": "20f029219c419b3f26dc3c09ea669743bbb7d671",
+     "subject": "Merge remote-tracking branch 'origin/fix/devreds-nits-reader-media' into HEAD"
+    },
+    {
+     "sha": "88ad36ebe3e4f41a6f4bde39ef6f3484c523032c",
+     "subject": "Merge remote-tracking branch 'origin/fix/devreds-misc' into HEAD"
+    },
+    {
+     "sha": "76985d5119fe0954e46160808b76f38b1d5d578f",
+     "subject": "Merge remote-tracking branch 'origin/fix/devreds-native-build' into HEAD"
+    },
+    {
+     "sha": "4bdf7f4d702e7d173cbfedc656dff1e0479040f6",
+     "subject": "Merge remote-tracking branch 'origin/fix/devreds-video' into HEAD"
+    },
+    {
+     "sha": "b176abffb0e894db83dc23a434db3178e62f4804",
+     "subject": "Merge remote-tracking branch 'origin/fix/devreds-nits3' into HEAD"
+    },
+    {
+     "sha": "1300e91805c71eea51025d99a7a91a57e91a66e3",
+     "subject": "Merge remote-tracking branch 'origin/fix/wave4-nits2' into HEAD"
+    },
+    {
+     "sha": "3e6338b35a074b1ae18edd92dbf9f108f9d0b73e",
+     "subject": "Merge remote-tracking branch 'origin/fix/ffc-hash-exports' into HEAD"
+    },
+    {
+     "sha": "a4f4e0785d72fc5cbf7a1108f72db9cddaac8c09",
+     "subject": "Merge remote-tracking branch 'origin/arch/ocr-pipeline' into HEAD"
+    },
+    {
+     "sha": "c409607b9fa71a8cdf56306abb87f94748c41bad",
+     "subject": "Merge remote-tracking branch 'origin/arch/platform-channels' into HEAD"
+    },
+    {
+     "sha": "f28de72b918222c0c9c638460f32d308916e681c",
+     "subject": "chore(bugs): settle BUG number collisions on 2fe8c2311"
+    },
+    {
+     "sha": "2fe8c2311cb9d5df09741ef096b4e0a91293ff04",
+     "subject": "Merge remote-tracking branch 'origin/arch/model-assets' into HEAD"
+    },
+    {
+     "sha": "4b332eac22b681217b6afb8c492f204fa84af429",
+     "subject": "Merge remote-tracking branch 'origin/arch/online-ext-manager' into HEAD"
+    },
+    {
+     "sha": "6b9bff30c3c94a2d0211abd04539043d0f5ecc17",
+     "subject": "Merge remote-tracking branch 'origin/arch/mining-destination' into HEAD"
+    },
+    {
+     "sha": "25088d1561ac387871746d18b6a5faa9cfe7a114",
+     "subject": "Merge remote-tracking branch 'origin/arch/stat-facts' into HEAD"
+    },
+    {
+     "sha": "b28e722919292e136e9feacc30d9f3c5a2ae046e",
+     "subject": "Merge remote-tracking branch 'origin/arch/shortcut-dispatch' into HEAD"
+    },
+    {
+     "sha": "af2f07ba4400c6e66f70b4f51fda4b1253565b54",
+     "subject": "chore(readme): refresh development activity chart [skip ci]"
+    },
+    {
+     "sha": "1464f989b533f6dd5cead20b053c09ffaa396bbc",
+     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+    },
+    {
+     "sha": "df23b8b3b68014ece17aabd110e914a01dc4bade",
+     "subject": "Merge remote-tracking branch 'origin/arch/char-coordinates' into HEAD"
+    },
+    {
+     "sha": "43bfe83fd1f8c83fc0ae349eba41f9fc37808025",
+     "subject": "Merge remote-tracking branch 'origin/arch/reader-progress-store' into HEAD"
+    },
+    {
+     "sha": "329c66902051e8a1114fcfef5b72dc718d87d865",
+     "subject": "Merge remote-tracking branch 'origin/fix/devreds-nits-ops-infra' into HEAD"
+    },
+    {
+     "sha": "2dc9037f264ced9f17d419f8e559cc2c389348a8",
+     "subject": "Merge remote-tracking branch 'origin/fix/devreds-browser-mining' into HEAD"
+    },
+    {
+     "sha": "92ea4139ea96baa4c69825e7bee9611c62eb4b8a",
+     "subject": "chore(bugs): settle BUG number collisions on e723aeec8"
+    },
+    {
+     "sha": "e723aeec87d4f92c80eb2ba08bcb7156bd65dbb0",
+     "subject": "Merge remote-tracking branch 'origin/fix/wave4-merged-nits' into HEAD"
+    },
+    {
+     "sha": "223c6c6fbb197a780809ad21bbc64b0eb8e2d191",
+     "subject": "Merge remote-tracking branch 'origin/arch/opened-epub-book' into HEAD"
+    },
+    {
+     "sha": "5c05b212edb1fc385d5343cd7b34dcb56cd20429",
+     "subject": "chore(bugs): settle BUG number collisions on 01fad66ff"
+    },
+    {
+     "sha": "01fad66ffcb5e3b3134433c0c98960a5fe2f48d3",
+     "subject": "Merge remote-tracking branch 'origin/arch/import-content-dedup' into HEAD"
+    },
+    {
+     "sha": "27b51338314845b7348b4e0a43cd51ffaedffbf3",
+     "subject": "Merge remote-tracking branch 'origin/arch/download-runtime-engine' into HEAD"
+    },
+    {
+     "sha": "c19cb4f11e8c6e05a89558239cab098f229d8bd6",
+     "subject": "Merge remote-tracking branch 'origin/fix/devreds-ops-infra' into HEAD"
+    },
+    {
+     "sha": "b4503b1e932703cf8c0f2fd25122d508520f4c71",
+     "subject": "Merge remote-tracking branch 'origin/fix/devreds-media' into HEAD"
+    },
+    {
+     "sha": "859bc0eaebcf26cb8f2cc22267aac05f421958f7",
+     "subject": "Merge remote-tracking branch 'origin/fix/devreds-reader' into HEAD"
+    },
+    {
+     "sha": "120451994e74d675c5dc7994c1ca1bd3d3530a20",
+     "subject": "Merge #4782: FFI 原始码分流守卫按 AST 判；FushiMotionScheme 改 final"
+    },
+    {
+     "sha": "b5f09ef34fbe08e9e1d9248df6b7ba6fe8abe7c4",
+     "subject": "chore(bugs): settle BUG number collisions on abe1a6ee7"
+    },
+    {
+     "sha": "abe1a6ee77015f11d6b557cc71667f5a21d3416e",
+     "subject": "Merge #4719: arch/focus-motion"
+    },
+    {
+     "sha": "c150183e7b6290cb0c712c9d3d15aa6ff879cc9c",
+     "subject": "Merge #4727: arch/ffi-core"
+    },
+    {
+     "sha": "df349444e4c8efb84a295824915cd745845fc937",
+     "subject": "Merge #4775: 内存准入放宽只对带准入的快照生效；bash 3.2 收组不再多出 Terminated"
+    },
+    {
+     "sha": "ae0e7b53aa5bc6a02cfd8968dc364e13933b7a66",
+     "subject": "Merge #4774: OpSpec 正式名与旧名撞名即报错"
+    },
+    {
+     "sha": "02220a2754c76b680af9632a151dea822b83e4a3",
+     "subject": "Merge #4754: C3 能力操作单一声明（OpSpec）"
+    },
+    {
+     "sha": "7b5a99e285ce7768f11d5e6ed7fb1c48be06bb1b",
+     "subject": "Merge #4773: 远端整机可用内存准入与节点侧预留"
+    },
+    {
+     "sha": "9df39a1db0ecc987730645dd92b08d5f1da47798",
+     "subject": "chore(bugs): settle BUG number collisions on 7c2ef1e65"
+    },
+    {
+     "sha": "7c2ef1e6572d4d8d6f759d730dc786a2544dddb3",
+     "subject": "Merge #4772: 远端作业按实测峰值记账、超上限整组收掉；errno 448 节点标不健康"
+    },
+    {
+     "sha": "c9e9070f0bd6183fcc5b4a7e3ef119fa9545da88",
+     "subject": "Merge #4715"
+    },
+    {
+     "sha": "03c0268e8f4366aeac4736ab41feabfd0e0a3cb1",
+     "subject": "Merge #4712"
+    },
+    {
+     "sha": "837a040ecd720c6770d4e02790b8443ced27bac2",
+     "subject": "Merge #4770: lint 递归访问器统一继承 CodeVisitor"
+    },
+    {
+     "sha": "3c3c31ea9a12a3c2c0a777935b58d8d0acafe85d",
+     "subject": "Merge #4769: worker 子进程自成进程组并整组回收；analyze 按节点 OS 记账"
+    },
+    {
+     "sha": "c91091930673d71ded7886c4537f684a7cb9624e",
+     "subject": "chore(bugs): settle BUG number collisions on 30c5e924b"
+    },
+    {
+     "sha": "30c5e924ba1bbe8b217cd50fc538a992833b85b8",
+     "subject": "Merge #4762: 漫画续章边界与 lint"
+    },
+    {
+     "sha": "946ce4b3b31e5835b6b192b2856a3c71eba2fd21",
+     "subject": "Merge #4757: typed throw 接收方收窄与 lint"
+    },
+    {
+     "sha": "98900139251690b0b0caf7de0d27d50ff66407a8",
+     "subject": "Merge #4768: 调度器给远端节点记内存账（self-linux analyze 被 OOM 杀）"
+    },
+    {
+     "sha": "c60f3aadacc912150546e4473ed51b971ea66490",
+     "subject": "Merge #4767: 修合流后 4 条守卫红"
+    },
+    {
+     "sha": "ce6631dfa4022a31290f22a96bfae2625c4ece29",
+     "subject": "Merge develop (#4763) into arch-merge-15"
+    },
+    {
+     "sha": "fc29bfcd9ecba76d216a861e1b377eecf9db3ef4",
+     "subject": "fix(audiobook): 书架路径体检只取库句柄，不订阅整个 AppModel"
+    },
+    {
+     "sha": "daeee6cea5ac9b50ad4d80217797b854236c0353",
+     "subject": "test(audiobook): BUG-5705 拦截器测试补导入 drift 的 ApplyInterceptor 扩展"
+    },
+    {
+     "sha": "677b9aaebc9043364cf6a5b9373dc78d6512c914",
+     "subject": "docs(bug): BUG-5705 随 #4730 已修（listAll 纯读），补「列书零写语句」拦截器测试；重建 BUGS 索引"
+    },
+    {
+     "sha": "a7892bf938355fac63b455d1d7408e01e402a903",
+     "subject": "refactor(prefs): 跨进程水位行的键只由持久层声明（PrefsBacking.versionKey）"
+    },
+    {
+     "sha": "d2e7e7309c97437758ac67333591280c4cdafecb",
+     "subject": "fix(lints): ops_gate_reads 删掉 #4734 删除文件留下的三条陈旧豁免"
+    },
+    {
+     "sha": "4d19e938909cbe7024bb7ec306fb8685da4b9945",
+     "subject": "fix(prefs): 存储只读判据不再给「偏好没装载」留默认分支，app_model ready-check 26→24"
+    },
+    {
+     "sha": "161e18a1094f48d1c8736d1c606c45feaa23ce0b",
+     "subject": "fix(prefs): PrefsCore 持久层的读取面与 #4668 原语标记规则对齐"
+    },
+    {
+     "sha": "be0628a77fcbbb555d4b4345cbb545bc7ccbf738",
+     "subject": "fix(merge): 集成合流的语义冲突按根因修"
+    },
+    {
+     "sha": "91c16986770113b4192039129bf41f1ef50bf245",
+     "subject": "style: 合流后 dart format（冲突解决处与 companion_main_services）"
+    },
+    {
+     "sha": "bc074bf2b5c8753cec083930a18c7aa195407179",
+     "subject": "Merge PR #4714 arch/library-kinds-scanner"
+    },
+    {
+     "sha": "37a783ac55945969a662f68f698471308627d609",
+     "subject": "Merge PR #4724 arch/online-misc"
+    },
+    {
+     "sha": "fad641d175b4860e254a08b574b31b069666d2b3",
+     "subject": "Merge PR #4730 arch/audio-misc"
+    },
+    {
+     "sha": "642a5f57b0448c427dfbc206a8a8ef81fb931b2a",
+     "subject": "Merge PR #4720 arch/misc-wire"
+    },
+    {
+     "sha": "169513e37035d024bf54837a1e10c5cef38f3a2b",
+     "subject": "Merge PR #4723 arch/update-stack"
+    },
+    {
+     "sha": "54ec795a79565cc109f2838a56e5acc602f78b84",
+     "subject": "Merge PR #4734 arch/settings-single-decl"
+    },
+    {
+     "sha": "65f14f33ba7de89697f6c0f8a578cdef23ce05f9",
+     "subject": "Merge PR #4732 arch/torrent-state"
+    },
+    {
+     "sha": "ab55460daa755fd4dbbd4ef1f78dd5181ff25ea9",
+     "subject": "Merge PR #4735 arch/video-projection"
+    },
+    {
+     "sha": "a8b47edefcf2367509d77037519cea6f5027becb",
+     "subject": "Merge PR #4736 arch/subtitle-track-ref"
+    },
+    {
+     "sha": "51e4f23a37c22db88df554e574a39872ac3b7e99",
+     "subject": "Merge PR #4729 arch/db-layer"
+    },
+    {
+     "sha": "9afc8eaf75f327594e4c6731f6e3d23966cf6800",
+     "subject": "Merge PR #4713 arch/reading-position"
+    },
+    {
+     "sha": "8c11b03a24bb2ccd69dfb693eaee97443f2a4c15",
+     "subject": "Merge PR #4739 arch/register-sync-kernel"
+    },
+    {
+     "sha": "ee240843e6ee0b3594149f8117c7cbc039a9d34d",
+     "subject": "Merge PR #4737 arch/manifest-kind"
+    },
+    {
+     "sha": "28ddd5347ea04b797804c58500d2e3a7777c7d4e",
+     "subject": "Merge PR #4668 arch/server-admin-routes"
+    },
+    {
+     "sha": "ee7ee2d099f695b77926853fbeedcd7cd297dd4a",
+     "subject": "Merge PR #4676 arch/playback-kernels"
+    },
+    {
+     "sha": "f6368e804a9dc21d52cef1022b0e0d182c633594",
+     "subject": "test: 对齐 #4672 / #4680 合流后的契约：互联路径守卫按 #4672 改用 syncLiveEndpointPath 后的现状改名、/api/ 字面量 3→2；SrsCore 关后断言 SrsCoreClosedException"
+    },
+    {
+     "sha": "f7ae293f147f3d4f5ee7a3356dbff52ae162f81e",
+     "subject": "test(audiobook): 无音轨用例对齐 #4680 收窄后的 AudiobookshelfNoAudioTracks（断言类型与 itemId）"
+    },
+    {
+     "sha": "baa511bdfb58443c97f11baf0bbe07916e4e3d43",
+     "subject": "Merge PR #4680 arch/prefs-core"
+    },
+    {
+     "sha": "7f67c22d3a8502e250b2fbb31abe86a64390c8f2",
+     "subject": "Merge PR #4672 arch/sync-kind-registry"
+    },
+    {
+     "sha": "e095f6213b500368d34a19a7350ac7892d9c3369",
+     "subject": "chore(readme): refresh development activity chart [skip ci]"
+    },
+    {
+     "sha": "061be30efa613d9151cf5d5ee94dc62da24f3038",
+     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+    },
+    {
+     "sha": "9e9e69fb621d3df990361c6fa90349861fa7d680",
+     "subject": "chore(bugs): settle BUG number collisions on 9c145e3c3"
+    },
+    {
+     "sha": "9c145e3c3e4338041045cfb1212f0712e6bb6294",
+     "subject": "Merge remote-tracking branch 'origin/fix/atomic-write-rename-race' into integration/arch-merge-13"
+    },
+    {
+     "sha": "cc2662973d7cb2358d04b2198cad6bd5911352f0",
+     "subject": "Merge remote-tracking branch 'origin/fix/atomic-write-rename-race' into integration/arch-merge-13"
+    },
+    {
+     "sha": "2f4a366d8a98f2164753992d1eacc1cb866f960e",
+     "subject": "fix(sched): 合并 #4694 后跟上 develop 的测试与代数哈希"
+    },
+    {
+     "sha": "d8ddc10062cc0a51e69e63d0c4eea12b413c72ef",
+     "subject": "Merge #4694 (scheduler rewrite) into arch-merge-13"
+    },
+    {
+     "sha": "0785cceba3fbe34dd300a58bcd028d2ea8fb6e26",
+     "subject": "style(anki): dart format anki_local_media.dart"
+    },
+    {
+     "sha": "8f223357a547558c265de7dbb66bccbc42f3e274",
+     "subject": "docs(bugs): 登记 BUG-5649 drift 后台 isolate 未关库泄漏（#4695 审查遗留）"
+    },
+    {
+     "sha": "f330fdf53226df7f750d7257f8e166ee614a19cb",
+     "subject": "fix(pre-push): 单独分析的包从 gate.dart --list-mounts 派生，不再手抄 4 个"
+    },
+    {
+     "sha": "6ea882dbf6054f78890f7df339e6d18243924ee8",
+     "subject": "test(avif): 等预取帧看组件的观察点，不按固定真实时长；按轮数封顶等真异步的写法收进棘轮"
+    },
+    {
+     "sha": "7997e766f0862682901d2a7d72a2413ccf06a8dd",
+     "subject": "fix(pre-push): 包测试前照 workflow 取 RWKV 权重，不再把「取权重」当纯 setup"
+    },
+    {
+     "sha": "fcc7b1e765764248f7aefe793368ef16c3f6edcd",
+     "subject": "fix(anki): 媒体暂存写入按「目标内容」落位：同内容不再替换，同目标本 isolate 内串行"
+    },
+    {
+     "sha": "1e10faf13876403946a563f5522a73feb4e37571",
+     "subject": "fix(lints): fushi_music / fushi_rwkv 依赖上 fushi_core 后挂 fushi_lints 并纳入专属临时根规则作用域"
+    },
+    {
+     "sha": "2df3cd685b1028d7db75f8ca52f19eea9aec6283",
+     "subject": "Merge remote-tracking branch 'origin/fix/patched-pub-followups' into integration/arch-merge-12"
+    },
+    {
+     "sha": "b523fd5a0f36d157ce6e9bce98d3b6a00a49c996",
+     "subject": "Merge remote-tracking branch 'origin/fix/pubcache-patch-isolation' into integration/arch-merge-12"
+    },
+    {
+     "sha": "4542a748dbaa7ccd32de549e0a287b95f81fe12a",
+     "subject": "Merge remote-tracking branch 'origin/fix/engine-test-memory' into integration/arch-merge-12"
+    },
+    {
+     "sha": "4d91f646a66bc82852660dea5e6883d67be5c0a3",
+     "subject": "test(srs): 原始通道产物核对守卫按语义认核对对象（逐份产物的函数形参，或随后 mv -f 原子落位的暂存文件），不钉变量名"
+    },
+    {
+     "sha": "bc0028f6ae1fa345c6be78b38c3961f8790e255f",
+     "subject": "fix(anki): Anki 媒体暂存目录只经 writeAnkiMediaStagingFile 写（唯一临时名 + 原子改名），同名并发写不再互相截断 / 撞「已存在」"
+    },
+    {
+     "sha": "769f33a7806d975cabb3807132fd836d392d7a22",
+     "subject": "fix(merge): 混淆同步槽位目录的注入形参不再叫 tempRoot（派生守卫按名字把它认成根），派生清单删掉对应的 _registryLockName 一条"
+    },
+    {
+     "sha": "7cb7e954774422f0775406895ccdebe92f55dc42",
+     "subject": "Merge remote-tracking branch 'origin/arch/storage-usage-snapshot' into integration/arch-merge-12"
+    },
+    {
+     "sha": "f0ab0a0be1219c3f025695370ff1ca44a2adecfa",
+     "subject": "chore(readme): refresh development activity chart [skip ci]"
+    },
+    {
+     "sha": "3fc5dbf7a83e84810cd0ef0515982d4bab75f3de",
+     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+    },
+    {
+     "sha": "1f0eb019c37680bd7498168f5b38b63c3f1237d8",
+     "subject": "Merge remote-tracking branch 'origin/fix/prepush-native-stamp' into integration/arch-merge-11"
+    },
+    {
+     "sha": "fe241346b362ef060066d4e1b1183c6bef548b10",
+     "subject": "fix(srs): 换代迁移与缓存配置只交一份，不随 profile 数膨胀（#4690）"
+    },
+    {
+     "sha": "ee47517047c4d5cde056cf7c8c9b927224d83ded",
+     "subject": "test(interconnect): 删书清理守卫锚定 LibraryHostDependencies 装配块（#4681 改了装配形状）"
+    },
+    {
+     "sha": "e1b52d0797a75514e0bde4b6317880141c686028",
+     "subject": "fix(interconnect): 在线漫画页表缓存按源身份分键，不按库内唯一的 bookKey"
+    },
+    {
+     "sha": "e8e2876dae1ea990ef198487209f59c9cfd83abb",
+     "subject": "Merge remote-tracking branch 'origin/arch/interconnect-host-assembly' into integration/arch-merge-9"
+    },
+    {
+     "sha": "e8bacc1340990d3cfe355b720d7ff54405646230",
+     "subject": "Merge remote-tracking branch 'origin/fix/develop-release-reds' into integration/arch-merge-9"
+    },
+    {
+     "sha": "13c4bcda3bd444e3eedd8fc4b3109646ee87812e",
+     "subject": "fix(merge): #4671 集成后的守卫与静态检查"
+    },
+    {
+     "sha": "b3e5f47a6becf826e5076c31df9a541935a6f980",
+     "subject": "docs(agent): 按类解决的范例改指 srs_collection_ops_test（#4671 删了旧的远程存储对齐守卫）"
+    },
+    {
+     "sha": "87d67a23ef46fbd7ddfc618c14e78c44c73742fa",
+     "subject": "Merge remote-tracking branch 'origin/arch/srs-collection-ops' into integration/arch-merge-8"
+    },
+    {
+     "sha": "7f784b6536e0a100b5598100fddc3323d4da1104",
+     "subject": "Merge remote-tracking branch 'origin/develop' into integration/arch-merge-7"
+    },
+    {
+     "sha": "84eef3b4045be2bea7f5939f864aac7adac1be2d",
+     "subject": "Merge remote-tracking branch 'origin/tool/prepush-coverage' into integration/arch-merge-7"
+    },
+    {
+     "sha": "96a68d5783c65fded520f0d9b8616c617129218c",
+     "subject": "Merge remote-tracking branch 'origin/develop' into integration/arch-merge-6"
+    },
+    {
+     "sha": "c0ab6ddd2ad83097843f9717591a49301ae8bf6b",
+     "subject": "Merge remote-tracking branch 'origin/arch/ai-ask-outcome-wire' into integration/arch-merge-6"
+    },
+    {
+     "sha": "01b256937e129c3692fd5bea89cdd2c57d895c15",
+     "subject": "chore(readme): refresh development activity chart [skip ci]"
+    },
+    {
+     "sha": "859f87622322fb09afd8065e1683cfc12f6fdb08",
+     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/47308819409"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
   {
    "seq": 33340,
    "version": "3.4.2",
@@ -76,8 +762,8 @@
    "version": "3.4.2",
    "sha": "d02b183df0c33f7a15eb65539d7b20eccd3c92a6",
    "unknown": false,
-   "publishedAt": "2026-11-29T02:52:43Z",
-   "testflight": true,
+   "publishedAt": "2026-11-29T02:18:33Z",
+   "testflight": false,
    "baseSeq": 33260,
    "prs": [],
    "direct": [
@@ -112,698 +798,55 @@
      "state": "ok"
     },
     "windows": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46212290700"
     },
     "macos": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46212290700"
     },
     "ios": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/46212290700"
     }
    }
   }
  ],
  "pending": {
-  "headSha": "2b42d8cea8339b633d13462dac3e268c8af47df6",
-  "headSeq": 34816,
-  "prs": [
-   4873
-  ],
+  "headSha": "373e36afcaeda89b85f249e02f4c61288d692cb4",
+  "headSeq": 34857,
+  "prs": [],
   "direct": [
    {
-    "sha": "2b42d8cea8339b633d13462dac3e268c8af47df6",
-    "subject": "Merge remote-tracking branch 'origin/fix/hidden-task-hang' into HEAD"
+    "sha": "373e36afcaeda89b85f249e02f4c61288d692cb4",
+    "subject": "Merge remote-tracking branch 'origin/fix/sched-remote-lock-handoff' into HEAD"
    },
    {
-    "sha": "772e855e28255f8b91c78f0635533e6d1431b9b5",
-    "subject": "Merge remote-tracking branch 'origin/fix/hidden-task-nits' into HEAD"
+    "sha": "2a8ffefc7507b9e445f5f6beb8c75381d7799360",
+    "subject": "docs(bugs): 登记 BUG-5835 正则账本证据只核一条来源"
    },
    {
-    "sha": "369ed36b3a1b09710ad31cc14dc504ac5255961e",
-    "subject": "Merge remote-tracking branch 'origin/fix/no-console-popup' into HEAD"
-   },
-   {
-    "sha": "a5d1df0c085ccd6906cda8ff24c6f788377b6482",
-    "subject": "Merge remote-tracking branch 'origin/fix/sched-remote-slot-busy' into HEAD"
-   },
-   {
-    "sha": "60f37f5d61da2ace87546e2de1aae5c848581d74",
-    "subject": "Merge remote-tracking branch 'origin/fix/git-wrapper-and-prefs-doc-nits' into HEAD"
-   },
-   {
-    "sha": "e06e60ac7cfeddd2832b230db8ee2e927c02fcf5",
-    "subject": "chore(readme): refresh development activity chart [skip ci]"
-   },
-   {
-    "sha": "fbba9854d33740add2f2b7f597b17451ea2feec4",
-    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-   },
-   {
-    "sha": "1c438cd3eeb9a68176bdb22ace8e48699c159f6c",
-    "subject": "chore(readme): refresh development activity chart [skip ci]"
-   },
-   {
-    "sha": "ea0f5273f759550afff2b49067e096bf03b34863",
-    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-   },
-   {
-    "sha": "b49dca75c4242ad1ed3ac3b9e5d13ec7bc7a8979",
-    "subject": "Merge remote-tracking branch 'origin/fix/bug-5789-sdk-launcher-git-env' into HEAD"
-   },
-   {
-    "sha": "11474d86a83df7cf666f38b023407be344e536b0",
-    "subject": "Merge remote-tracking branch 'origin/fix/native-always-followups' into HEAD"
-   },
-   {
-    "sha": "e9caa67914ee6e1b8612f5fd550de633d3d52aa0",
-    "subject": "Merge remote-tracking branch 'origin/fix/ci-step-independence-develop' into HEAD"
-   },
-   {
-    "sha": "10f7e17e82abf1c2b588907f62f477fea9c35ad8",
-    "subject": "Merge remote-tracking branch 'origin/fix/native-always-cross-package' into HEAD"
-   },
-   {
-    "sha": "dc945049efd7e5ece2932b3948d4dc3d26fea42f",
-    "subject": "Merge remote-tracking branch 'origin/fix/prefs-key-scan-nits' into HEAD"
-   },
-   {
-    "sha": "b1b3ac315b201700d5807d5fd5dfc9ed4cd684ce",
-    "subject": "Merge remote-tracking branch 'origin/fix/flutter-version-cache' into HEAD"
-   },
-   {
-    "sha": "380a6e1204d67943eeb99c9072db22d1827ca2ec",
-    "subject": "Merge remote-tracking branch 'origin/fix/scan-scope-decls-lookup' into HEAD"
-   },
-   {
-    "sha": "b7b86ca6d1892a021aaf32c6bfda685fe627de2a",
-    "subject": "Merge remote-tracking branch 'origin/fix/prefs-core-nits' into HEAD"
-   },
-   {
-    "sha": "8b3430984990b6d56d8fe4bded9b41698ba98d53",
-    "subject": "Merge remote-tracking branch 'origin/arch/lookup-document' into HEAD"
-   },
-   {
-    "sha": "f8dc53f3ae63bd2e4dc0e32bfc858b3cf0267ab2",
-    "subject": "Merge remote-tracking branch 'origin/fix/develop-merge-race-guards' into HEAD"
-   },
-   {
-    "sha": "e6becfa1cd8a5f2267993b11dd0fb3af176a7a65",
-    "subject": "Merge remote-tracking branch 'origin/fix/affected-tests-guard-scope' into HEAD"
-   },
-   {
-    "sha": "4e2f7af93e9627fc6d15033800ae63427ac9518d",
-    "subject": "Merge remote-tracking branch 'origin/fix/platform-gate-nits' into HEAD"
-   },
-   {
-    "sha": "717c2691ea8bf7c3ee19bfce8a0f4fb2f4866e75",
-    "subject": "Merge remote-tracking branch 'origin/fix/sched-followups' into HEAD"
-   },
-   {
-    "sha": "425bc1e58db6cc393ade61a977cc7dbe64bd240e",
-    "subject": "Merge remote-tracking branch 'origin/fix/worker-loopback-no-proxy' into HEAD"
-   },
-   {
-    "sha": "788dd4d407e797ca5487188881ac43034d4b076e",
-    "subject": "Merge remote-tracking branch 'origin/fix/windows-untrusted-mount-point' into HEAD"
-   },
-   {
-    "sha": "c8909a2a3119a7d7a3ec9e196ab4064faa7b7fa9",
-    "subject": "Merge remote-tracking branch 'origin/fix/shallow-guard-temp-clone' into HEAD"
-   },
-   {
-    "sha": "93985ad22d2da223781cb0dd2f88dc7107e617bf",
-    "subject": "Merge remote-tracking branch 'origin/fix/ps1-utf8-bom' into HEAD"
-   },
-   {
-    "sha": "d4c8250ecf855f5e71b96bae9dae15863078ecd4",
-    "subject": "Merge remote-tracking branch 'origin/fix/native-always-error-supers' into HEAD"
-   },
-   {
-    "sha": "a6156848050953633dbf6ab917aabef4a5dfc1a8",
-    "subject": "Merge remote-tracking branch 'origin/fix/seek-position-nits' into HEAD"
-   },
-   {
-    "sha": "d56ba8e84a97a52e620b76a2eeceead34ed6773c",
-    "subject": "Merge remote-tracking branch 'origin/arch/manga-io' into HEAD"
-   },
-   {
-    "sha": "bc291ea263f4b05f4d8de0f16983dbe06a99ae6f",
-    "subject": "Merge remote-tracking branch 'origin/fix/native-always-regex-ledger' into HEAD"
-   },
-   {
-    "sha": "339b2fbef72b9f9da919d1eea63dea4946b22f69",
-    "subject": "Merge remote-tracking branch 'origin/arch/audiobook-coordinator' into HEAD"
-   },
-   {
-    "sha": "41bef0998eed1931fb736a56dd597f3d1e068580",
-    "subject": "Merge remote-tracking branch 'origin/fix/ci-independence-nits' into HEAD"
-   },
-   {
-    "sha": "e1b33729ffa253f02c156d4f02e7b89b7708c397",
-    "subject": "Merge remote-tracking branch 'origin/fix/ci-independent-checks' into HEAD"
-   },
-   {
-    "sha": "be8d97a2a207adf13e32411896f626c8153d49b2",
-    "subject": "Merge remote-tracking branch 'origin/fix/develop-guard-reds-r7' into HEAD"
-   },
-   {
-    "sha": "bbbcaedde76e521a3064cd33fa4e1bffc9873fbb",
-    "subject": "Merge remote-tracking branch 'origin/feat/worker-auto-update' into HEAD"
-   },
-   {
-    "sha": "d23fa171c9e1b817e247a8a119775ba2309700a6",
-    "subject": "Merge remote-tracking branch 'origin/arch/prefs-core-followup' into HEAD"
-   },
-   {
-    "sha": "35de1ff1d087200c8892b5d38c2e4614a6b83fd1",
-    "subject": "Merge remote-tracking branch 'origin/fix/regex-ledger-baked-secret' into HEAD"
-   },
-   {
-    "sha": "0012cebbf4ababc5495094b9d26bb7425649bbaa",
-    "subject": "Merge remote-tracking branch 'origin/fix/r6-guards-followup' into HEAD"
-   },
-   {
-    "sha": "0ac38d02134542394efc48864591fb4a0ec91a09",
-    "subject": "Merge remote-tracking branch 'origin/docs/drop-merge-regression-rule' into HEAD"
-   },
-   {
-    "sha": "16043aaaba241de1ce4a8186fb7a0a16b4a5c093",
-    "subject": "Merge remote-tracking branch 'origin/fix/wave4-nits3' into HEAD"
-   },
-   {
-    "sha": "546525b076175c17e51c053340eb8511268176dd",
-    "subject": "Merge remote-tracking branch 'origin/fix/devreds-r6-behavior' into HEAD"
-   },
-   {
-    "sha": "39fdc27e137713215109fda61120108da2000974",
-    "subject": "Merge remote-tracking branch 'origin/fix/devreds-r6-guards' into HEAD"
-   },
-   {
-    "sha": "3529edefe686b42177cda8e2075f5920bcfd3f05",
-    "subject": "Merge remote-tracking branch 'origin/fix/sched-feasible-split-analyze' into HEAD"
-   },
-   {
-    "sha": "e284f5a31e1bf9f984ea9bfca146c2de7b3c331e",
-    "subject": "Merge remote-tracking branch 'origin/fix/secret-files-untracked' into HEAD"
-   },
-   {
-    "sha": "4244dc95192b4dac7f4bbccc19b1befac3b1852a",
-    "subject": "Merge remote-tracking branch 'origin/fix/native-fn-binding' into HEAD"
-   },
-   {
-    "sha": "2622c4785381ff13552e7f9390025ebce71fd75e",
-    "subject": "chore(bugs): settle BUG number collisions on 85ae0e9e8"
-   },
-   {
-    "sha": "85ae0e9e85f93ccd712a2d01d31964d059d74d9f",
-    "subject": "Merge remote-tracking branch 'origin/fix/capability-ops-nits' into HEAD"
-   },
-   {
-    "sha": "dc3032ca1b60d6dd2f9193a15d3f906b73eb578e",
-    "subject": "Merge remote-tracking branch 'origin/arch/backup-merge-kernel' into HEAD"
-   },
-   {
-    "sha": "20f029219c419b3f26dc3c09ea669743bbb7d671",
-    "subject": "Merge remote-tracking branch 'origin/fix/devreds-nits-reader-media' into HEAD"
-   },
-   {
-    "sha": "88ad36ebe3e4f41a6f4bde39ef6f3484c523032c",
-    "subject": "Merge remote-tracking branch 'origin/fix/devreds-misc' into HEAD"
-   },
-   {
-    "sha": "76985d5119fe0954e46160808b76f38b1d5d578f",
-    "subject": "Merge remote-tracking branch 'origin/fix/devreds-native-build' into HEAD"
-   },
-   {
-    "sha": "4bdf7f4d702e7d173cbfedc656dff1e0479040f6",
-    "subject": "Merge remote-tracking branch 'origin/fix/devreds-video' into HEAD"
-   },
-   {
-    "sha": "b176abffb0e894db83dc23a434db3178e62f4804",
-    "subject": "Merge remote-tracking branch 'origin/fix/devreds-nits3' into HEAD"
-   },
-   {
-    "sha": "1300e91805c71eea51025d99a7a91a57e91a66e3",
-    "subject": "Merge remote-tracking branch 'origin/fix/wave4-nits2' into HEAD"
-   },
-   {
-    "sha": "3e6338b35a074b1ae18edd92dbf9f108f9d0b73e",
-    "subject": "Merge remote-tracking branch 'origin/fix/ffc-hash-exports' into HEAD"
-   },
-   {
-    "sha": "a4f4e0785d72fc5cbf7a1108f72db9cddaac8c09",
-    "subject": "Merge remote-tracking branch 'origin/arch/ocr-pipeline' into HEAD"
-   },
-   {
-    "sha": "c409607b9fa71a8cdf56306abb87f94748c41bad",
-    "subject": "Merge remote-tracking branch 'origin/arch/platform-channels' into HEAD"
-   },
-   {
-    "sha": "f28de72b918222c0c9c638460f32d308916e681c",
-    "subject": "chore(bugs): settle BUG number collisions on 2fe8c2311"
-   },
-   {
-    "sha": "2fe8c2311cb9d5df09741ef096b4e0a91293ff04",
-    "subject": "Merge remote-tracking branch 'origin/arch/model-assets' into HEAD"
-   },
-   {
-    "sha": "4b332eac22b681217b6afb8c492f204fa84af429",
-    "subject": "Merge remote-tracking branch 'origin/arch/online-ext-manager' into HEAD"
-   },
-   {
-    "sha": "6b9bff30c3c94a2d0211abd04539043d0f5ecc17",
-    "subject": "Merge remote-tracking branch 'origin/arch/mining-destination' into HEAD"
-   },
-   {
-    "sha": "25088d1561ac387871746d18b6a5faa9cfe7a114",
-    "subject": "Merge remote-tracking branch 'origin/arch/stat-facts' into HEAD"
-   },
-   {
-    "sha": "b28e722919292e136e9feacc30d9f3c5a2ae046e",
-    "subject": "Merge remote-tracking branch 'origin/arch/shortcut-dispatch' into HEAD"
-   },
-   {
-    "sha": "af2f07ba4400c6e66f70b4f51fda4b1253565b54",
-    "subject": "chore(readme): refresh development activity chart [skip ci]"
-   },
-   {
-    "sha": "1464f989b533f6dd5cead20b053c09ffaa396bbc",
-    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-   },
-   {
-    "sha": "df23b8b3b68014ece17aabd110e914a01dc4bade",
-    "subject": "Merge remote-tracking branch 'origin/arch/char-coordinates' into HEAD"
-   },
-   {
-    "sha": "43bfe83fd1f8c83fc0ae349eba41f9fc37808025",
-    "subject": "Merge remote-tracking branch 'origin/arch/reader-progress-store' into HEAD"
-   },
-   {
-    "sha": "329c66902051e8a1114fcfef5b72dc718d87d865",
-    "subject": "Merge remote-tracking branch 'origin/fix/devreds-nits-ops-infra' into HEAD"
-   },
-   {
-    "sha": "2dc9037f264ced9f17d419f8e559cc2c389348a8",
-    "subject": "Merge remote-tracking branch 'origin/fix/devreds-browser-mining' into HEAD"
-   },
-   {
-    "sha": "92ea4139ea96baa4c69825e7bee9611c62eb4b8a",
-    "subject": "chore(bugs): settle BUG number collisions on e723aeec8"
-   },
-   {
-    "sha": "e723aeec87d4f92c80eb2ba08bcb7156bd65dbb0",
-    "subject": "Merge remote-tracking branch 'origin/fix/wave4-merged-nits' into HEAD"
-   },
-   {
-    "sha": "223c6c6fbb197a780809ad21bbc64b0eb8e2d191",
-    "subject": "Merge remote-tracking branch 'origin/arch/opened-epub-book' into HEAD"
-   },
-   {
-    "sha": "5c05b212edb1fc385d5343cd7b34dcb56cd20429",
-    "subject": "chore(bugs): settle BUG number collisions on 01fad66ff"
-   },
-   {
-    "sha": "01fad66ffcb5e3b3134433c0c98960a5fe2f48d3",
-    "subject": "Merge remote-tracking branch 'origin/arch/import-content-dedup' into HEAD"
-   },
-   {
-    "sha": "27b51338314845b7348b4e0a43cd51ffaedffbf3",
-    "subject": "Merge remote-tracking branch 'origin/arch/download-runtime-engine' into HEAD"
-   },
-   {
-    "sha": "c19cb4f11e8c6e05a89558239cab098f229d8bd6",
-    "subject": "Merge remote-tracking branch 'origin/fix/devreds-ops-infra' into HEAD"
-   },
-   {
-    "sha": "b4503b1e932703cf8c0f2fd25122d508520f4c71",
-    "subject": "Merge remote-tracking branch 'origin/fix/devreds-media' into HEAD"
-   },
-   {
-    "sha": "859bc0eaebcf26cb8f2cc22267aac05f421958f7",
-    "subject": "Merge remote-tracking branch 'origin/fix/devreds-reader' into HEAD"
-   },
-   {
-    "sha": "120451994e74d675c5dc7994c1ca1bd3d3530a20",
-    "subject": "Merge #4782: FFI 原始码分流守卫按 AST 判；FushiMotionScheme 改 final"
-   },
-   {
-    "sha": "b5f09ef34fbe08e9e1d9248df6b7ba6fe8abe7c4",
-    "subject": "chore(bugs): settle BUG number collisions on abe1a6ee7"
-   },
-   {
-    "sha": "abe1a6ee77015f11d6b557cc71667f5a21d3416e",
-    "subject": "Merge #4719: arch/focus-motion"
-   },
-   {
-    "sha": "c150183e7b6290cb0c712c9d3d15aa6ff879cc9c",
-    "subject": "Merge #4727: arch/ffi-core"
-   },
-   {
-    "sha": "df349444e4c8efb84a295824915cd745845fc937",
-    "subject": "Merge #4775: 内存准入放宽只对带准入的快照生效；bash 3.2 收组不再多出 Terminated"
-   },
-   {
-    "sha": "ae0e7b53aa5bc6a02cfd8968dc364e13933b7a66",
-    "subject": "Merge #4774: OpSpec 正式名与旧名撞名即报错"
-   },
-   {
-    "sha": "02220a2754c76b680af9632a151dea822b83e4a3",
-    "subject": "Merge #4754: C3 能力操作单一声明（OpSpec）"
-   },
-   {
-    "sha": "7b5a99e285ce7768f11d5e6ed7fb1c48be06bb1b",
-    "subject": "Merge #4773: 远端整机可用内存准入与节点侧预留"
-   },
-   {
-    "sha": "9df39a1db0ecc987730645dd92b08d5f1da47798",
-    "subject": "chore(bugs): settle BUG number collisions on 7c2ef1e65"
-   },
-   {
-    "sha": "7c2ef1e6572d4d8d6f759d730dc786a2544dddb3",
-    "subject": "Merge #4772: 远端作业按实测峰值记账、超上限整组收掉；errno 448 节点标不健康"
-   },
-   {
-    "sha": "c9e9070f0bd6183fcc5b4a7e3ef119fa9545da88",
-    "subject": "Merge #4715"
-   },
-   {
-    "sha": "03c0268e8f4366aeac4736ab41feabfd0e0a3cb1",
-    "subject": "Merge #4712"
-   },
-   {
-    "sha": "837a040ecd720c6770d4e02790b8443ced27bac2",
-    "subject": "Merge #4770: lint 递归访问器统一继承 CodeVisitor"
-   },
-   {
-    "sha": "3c3c31ea9a12a3c2c0a777935b58d8d0acafe85d",
-    "subject": "Merge #4769: worker 子进程自成进程组并整组回收；analyze 按节点 OS 记账"
-   },
-   {
-    "sha": "c91091930673d71ded7886c4537f684a7cb9624e",
-    "subject": "chore(bugs): settle BUG number collisions on 30c5e924b"
-   },
-   {
-    "sha": "30c5e924ba1bbe8b217cd50fc538a992833b85b8",
-    "subject": "Merge #4762: 漫画续章边界与 lint"
-   },
-   {
-    "sha": "946ce4b3b31e5835b6b192b2856a3c71eba2fd21",
-    "subject": "Merge #4757: typed throw 接收方收窄与 lint"
-   },
-   {
-    "sha": "98900139251690b0b0caf7de0d27d50ff66407a8",
-    "subject": "Merge #4768: 调度器给远端节点记内存账（self-linux analyze 被 OOM 杀）"
-   },
-   {
-    "sha": "c60f3aadacc912150546e4473ed51b971ea66490",
-    "subject": "Merge #4767: 修合流后 4 条守卫红"
-   },
-   {
-    "sha": "ce6631dfa4022a31290f22a96bfae2625c4ece29",
-    "subject": "Merge develop (#4763) into arch-merge-15"
-   },
-   {
-    "sha": "fc29bfcd9ecba76d216a861e1b377eecf9db3ef4",
-    "subject": "fix(audiobook): 书架路径体检只取库句柄，不订阅整个 AppModel"
-   },
-   {
-    "sha": "daeee6cea5ac9b50ad4d80217797b854236c0353",
-    "subject": "test(audiobook): BUG-5705 拦截器测试补导入 drift 的 ApplyInterceptor 扩展"
-   },
-   {
-    "sha": "677b9aaebc9043364cf6a5b9373dc78d6512c914",
-    "subject": "docs(bug): BUG-5705 随 #4730 已修（listAll 纯读），补「列书零写语句」拦截器测试；重建 BUGS 索引"
-   },
-   {
-    "sha": "a7892bf938355fac63b455d1d7408e01e402a903",
-    "subject": "refactor(prefs): 跨进程水位行的键只由持久层声明（PrefsBacking.versionKey）"
-   },
-   {
-    "sha": "d2e7e7309c97437758ac67333591280c4cdafecb",
-    "subject": "fix(lints): ops_gate_reads 删掉 #4734 删除文件留下的三条陈旧豁免"
-   },
-   {
-    "sha": "4d19e938909cbe7024bb7ec306fb8685da4b9945",
-    "subject": "fix(prefs): 存储只读判据不再给「偏好没装载」留默认分支，app_model ready-check 26→24"
-   },
-   {
-    "sha": "161e18a1094f48d1c8736d1c606c45feaa23ce0b",
-    "subject": "fix(prefs): PrefsCore 持久层的读取面与 #4668 原语标记规则对齐"
-   },
-   {
-    "sha": "be0628a77fcbbb555d4b4345cbb545bc7ccbf738",
-    "subject": "fix(merge): 集成合流的语义冲突按根因修"
-   },
-   {
-    "sha": "91c16986770113b4192039129bf41f1ef50bf245",
-    "subject": "style: 合流后 dart format（冲突解决处与 companion_main_services）"
-   },
-   {
-    "sha": "bc074bf2b5c8753cec083930a18c7aa195407179",
-    "subject": "Merge PR #4714 arch/library-kinds-scanner"
-   },
-   {
-    "sha": "37a783ac55945969a662f68f698471308627d609",
-    "subject": "Merge PR #4724 arch/online-misc"
-   },
-   {
-    "sha": "fad641d175b4860e254a08b574b31b069666d2b3",
-    "subject": "Merge PR #4730 arch/audio-misc"
-   },
-   {
-    "sha": "642a5f57b0448c427dfbc206a8a8ef81fb931b2a",
-    "subject": "Merge PR #4720 arch/misc-wire"
-   },
-   {
-    "sha": "169513e37035d024bf54837a1e10c5cef38f3a2b",
-    "subject": "Merge PR #4723 arch/update-stack"
-   },
-   {
-    "sha": "54ec795a79565cc109f2838a56e5acc602f78b84",
-    "subject": "Merge PR #4734 arch/settings-single-decl"
-   },
-   {
-    "sha": "65f14f33ba7de89697f6c0f8a578cdef23ce05f9",
-    "subject": "Merge PR #4732 arch/torrent-state"
-   },
-   {
-    "sha": "ab55460daa755fd4dbbd4ef1f78dd5181ff25ea9",
-    "subject": "Merge PR #4735 arch/video-projection"
-   },
-   {
-    "sha": "a8b47edefcf2367509d77037519cea6f5027becb",
-    "subject": "Merge PR #4736 arch/subtitle-track-ref"
-   },
-   {
-    "sha": "51e4f23a37c22db88df554e574a39872ac3b7e99",
-    "subject": "Merge PR #4729 arch/db-layer"
-   },
-   {
-    "sha": "9afc8eaf75f327594e4c6731f6e3d23966cf6800",
-    "subject": "Merge PR #4713 arch/reading-position"
-   },
-   {
-    "sha": "8c11b03a24bb2ccd69dfb693eaee97443f2a4c15",
-    "subject": "Merge PR #4739 arch/register-sync-kernel"
-   },
-   {
-    "sha": "ee240843e6ee0b3594149f8117c7cbc039a9d34d",
-    "subject": "Merge PR #4737 arch/manifest-kind"
-   },
-   {
-    "sha": "28ddd5347ea04b797804c58500d2e3a7777c7d4e",
-    "subject": "Merge PR #4668 arch/server-admin-routes"
-   },
-   {
-    "sha": "ee7ee2d099f695b77926853fbeedcd7cd297dd4a",
-    "subject": "Merge PR #4676 arch/playback-kernels"
-   },
-   {
-    "sha": "f6368e804a9dc21d52cef1022b0e0d182c633594",
-    "subject": "test: 对齐 #4672 / #4680 合流后的契约：互联路径守卫按 #4672 改用 syncLiveEndpointPath 后的现状改名、/api/ 字面量 3→2；SrsCore 关后断言 SrsCoreClosedException"
-   },
-   {
-    "sha": "f7ae293f147f3d4f5ee7a3356dbff52ae162f81e",
-    "subject": "test(audiobook): 无音轨用例对齐 #4680 收窄后的 AudiobookshelfNoAudioTracks（断言类型与 itemId）"
-   },
-   {
-    "sha": "baa511bdfb58443c97f11baf0bbe07916e4e3d43",
-    "subject": "Merge PR #4680 arch/prefs-core"
-   },
-   {
-    "sha": "7f67c22d3a8502e250b2fbb31abe86a64390c8f2",
-    "subject": "Merge PR #4672 arch/sync-kind-registry"
-   },
-   {
-    "sha": "e095f6213b500368d34a19a7350ac7892d9c3369",
-    "subject": "chore(readme): refresh development activity chart [skip ci]"
-   },
-   {
-    "sha": "061be30efa613d9151cf5d5ee94dc62da24f3038",
-    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-   },
-   {
-    "sha": "9e9e69fb621d3df990361c6fa90349861fa7d680",
-    "subject": "chore(bugs): settle BUG number collisions on 9c145e3c3"
-   },
-   {
-    "sha": "9c145e3c3e4338041045cfb1212f0712e6bb6294",
-    "subject": "Merge remote-tracking branch 'origin/fix/atomic-write-rename-race' into integration/arch-merge-13"
-   },
-   {
-    "sha": "cc2662973d7cb2358d04b2198cad6bd5911352f0",
-    "subject": "Merge remote-tracking branch 'origin/fix/atomic-write-rename-race' into integration/arch-merge-13"
-   },
-   {
-    "sha": "2f4a366d8a98f2164753992d1eacc1cb866f960e",
-    "subject": "fix(sched): 合并 #4694 后跟上 develop 的测试与代数哈希"
-   },
-   {
-    "sha": "d8ddc10062cc0a51e69e63d0c4eea12b413c72ef",
-    "subject": "Merge #4694 (scheduler rewrite) into arch-merge-13"
-   },
-   {
-    "sha": "0785cceba3fbe34dd300a58bcd028d2ea8fb6e26",
-    "subject": "style(anki): dart format anki_local_media.dart"
-   },
-   {
-    "sha": "8f223357a547558c265de7dbb66bccbc42f3e274",
-    "subject": "docs(bugs): 登记 BUG-5649 drift 后台 isolate 未关库泄漏（#4695 审查遗留）"
-   },
-   {
-    "sha": "f330fdf53226df7f750d7257f8e166ee614a19cb",
-    "subject": "fix(pre-push): 单独分析的包从 gate.dart --list-mounts 派生，不再手抄 4 个"
-   },
-   {
-    "sha": "6ea882dbf6054f78890f7df339e6d18243924ee8",
-    "subject": "test(avif): 等预取帧看组件的观察点，不按固定真实时长；按轮数封顶等真异步的写法收进棘轮"
-   },
-   {
-    "sha": "7997e766f0862682901d2a7d72a2413ccf06a8dd",
-    "subject": "fix(pre-push): 包测试前照 workflow 取 RWKV 权重，不再把「取权重」当纯 setup"
-   },
-   {
-    "sha": "fcc7b1e765764248f7aefe793368ef16c3f6edcd",
-    "subject": "fix(anki): 媒体暂存写入按「目标内容」落位：同内容不再替换，同目标本 isolate 内串行"
-   },
-   {
-    "sha": "1e10faf13876403946a563f5522a73feb4e37571",
-    "subject": "fix(lints): fushi_music / fushi_rwkv 依赖上 fushi_core 后挂 fushi_lints 并纳入专属临时根规则作用域"
-   },
-   {
-    "sha": "2df3cd685b1028d7db75f8ca52f19eea9aec6283",
-    "subject": "Merge remote-tracking branch 'origin/fix/patched-pub-followups' into integration/arch-merge-12"
-   },
-   {
-    "sha": "b523fd5a0f36d157ce6e9bce98d3b6a00a49c996",
-    "subject": "Merge remote-tracking branch 'origin/fix/pubcache-patch-isolation' into integration/arch-merge-12"
-   },
-   {
-    "sha": "4542a748dbaa7ccd32de549e0a287b95f81fe12a",
-    "subject": "Merge remote-tracking branch 'origin/fix/engine-test-memory' into integration/arch-merge-12"
-   },
-   {
-    "sha": "4d91f646a66bc82852660dea5e6883d67be5c0a3",
-    "subject": "test(srs): 原始通道产物核对守卫按语义认核对对象（逐份产物的函数形参，或随后 mv -f 原子落位的暂存文件），不钉变量名"
-   },
-   {
-    "sha": "bc0028f6ae1fa345c6be78b38c3961f8790e255f",
-    "subject": "fix(anki): Anki 媒体暂存目录只经 writeAnkiMediaStagingFile 写（唯一临时名 + 原子改名），同名并发写不再互相截断 / 撞「已存在」"
-   },
-   {
-    "sha": "769f33a7806d975cabb3807132fd836d392d7a22",
-    "subject": "fix(merge): 混淆同步槽位目录的注入形参不再叫 tempRoot（派生守卫按名字把它认成根），派生清单删掉对应的 _registryLockName 一条"
-   },
-   {
-    "sha": "7cb7e954774422f0775406895ccdebe92f55dc42",
-    "subject": "Merge remote-tracking branch 'origin/arch/storage-usage-snapshot' into integration/arch-merge-12"
-   },
-   {
-    "sha": "f0ab0a0be1219c3f025695370ff1ca44a2adecfa",
-    "subject": "chore(readme): refresh development activity chart [skip ci]"
-   },
-   {
-    "sha": "3fc5dbf7a83e84810cd0ef0515982d4bab75f3de",
-    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-   },
-   {
-    "sha": "1f0eb019c37680bd7498168f5b38b63c3f1237d8",
-    "subject": "Merge remote-tracking branch 'origin/fix/prepush-native-stamp' into integration/arch-merge-11"
-   },
-   {
-    "sha": "fe241346b362ef060066d4e1b1183c6bef548b10",
-    "subject": "fix(srs): 换代迁移与缓存配置只交一份，不随 profile 数膨胀（#4690）"
-   },
-   {
-    "sha": "ee47517047c4d5cde056cf7c8c9b927224d83ded",
-    "subject": "test(interconnect): 删书清理守卫锚定 LibraryHostDependencies 装配块（#4681 改了装配形状）"
-   },
-   {
-    "sha": "e1b52d0797a75514e0bde4b6317880141c686028",
-    "subject": "fix(interconnect): 在线漫画页表缓存按源身份分键，不按库内唯一的 bookKey"
-   },
-   {
-    "sha": "e8e2876dae1ea990ef198487209f59c9cfd83abb",
-    "subject": "Merge remote-tracking branch 'origin/arch/interconnect-host-assembly' into integration/arch-merge-9"
-   },
-   {
-    "sha": "e8bacc1340990d3cfe355b720d7ff54405646230",
-    "subject": "Merge remote-tracking branch 'origin/fix/develop-release-reds' into integration/arch-merge-9"
-   },
-   {
-    "sha": "13c4bcda3bd444e3eedd8fc4b3109646ee87812e",
-    "subject": "fix(merge): #4671 集成后的守卫与静态检查"
-   },
-   {
-    "sha": "b3e5f47a6becf826e5076c31df9a541935a6f980",
-    "subject": "docs(agent): 按类解决的范例改指 srs_collection_ops_test（#4671 删了旧的远程存储对齐守卫）"
-   },
-   {
-    "sha": "87d67a23ef46fbd7ddfc618c14e78c44c73742fa",
-    "subject": "Merge remote-tracking branch 'origin/arch/srs-collection-ops' into integration/arch-merge-8"
-   },
-   {
-    "sha": "7f784b6536e0a100b5598100fddc3323d4da1104",
-    "subject": "Merge remote-tracking branch 'origin/develop' into integration/arch-merge-7"
-   },
-   {
-    "sha": "84eef3b4045be2bea7f5939f864aac7adac1be2d",
-    "subject": "Merge remote-tracking branch 'origin/tool/prepush-coverage' into integration/arch-merge-7"
-   },
-   {
-    "sha": "96a68d5783c65fded520f0d9b8616c617129218c",
-    "subject": "Merge remote-tracking branch 'origin/develop' into integration/arch-merge-6"
-   },
-   {
-    "sha": "c0ab6ddd2ad83097843f9717591a49301ae8bf6b",
-    "subject": "Merge remote-tracking branch 'origin/arch/ai-ask-outcome-wire' into integration/arch-merge-6"
-   },
-   {
-    "sha": "01b256937e129c3692fd5bea89cdd2c57d895c15",
-    "subject": "chore(readme): refresh development activity chart [skip ci]"
-   },
-   {
-    "sha": "859f87622322fb09afd8065e1683cfc12f6fdb08",
-    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+    "sha": "9b489ab89f4b518ece2d2a7e5a0b8c7085c8f5bf",
+    "subject": "Merge remote-tracking branch 'origin/fix/regex-ledger-develop' into HEAD"
    }
   ],
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/47308819409"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/47316617207"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/47308819236"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/47316617141"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/47308819236"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/47316617141"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/47308819236"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/47316617141"
    }
   }
  },
