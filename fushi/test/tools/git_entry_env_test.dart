@@ -4005,7 +4005,7 @@ List<bool> _nonCodeMask(String src) {
 /// 字符串夹具里的代码（`python -c "…"`、测试语料）按那段文字自己的代码读，其中的
 /// 注释行同样不算。
 bool _inLineComment(String src, int at) {
-  final int s = src.lastIndexOf('\n', at - 1) + 1;
+  final int s = at == 0 ? 0 : src.lastIndexOf('\n', at - 1) + 1;
   final int nl = src.indexOf('\n', at);
   final String line = src.substring(s, nl < 0 ? src.length : nl);
   final List<int> comments = <int>[];
