@@ -28,7 +28,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
   ) {
     final RemoteVideoInfo? info = _backend.remote?.info;
     if (info == null ||
-        _backend.remote?.client is! RemoteVideoDanmakuKeyFetch) {
+        _backend.capability<RemoteVideoDanmakuKeyFetch>() == null) {
       return null;
     }
     // host 集序号只有一处来源：这一程的身份（[RemoteVideoPlaybackBackend.episodeIdentity]，与取流同一份）。
@@ -67,11 +67,10 @@ extension _VideoDanmaku on _VideoFushiPageState {
       // （BUG-3614）；之后的在线匹配与本地文件同一条链路。
       final ({String id, HostEpisodeIndex episodeIndex})? remote =
           _remoteDanmakuTarget;
-      final RemoteVideoClient? remoteClient = _backend.remote?.client;
-      if (remote == null || remoteClient is! RemoteVideoDanmakuKeyFetch) return;
+      final RemoteVideoDanmakuKeyFetch? keyFetch = _backend
+          .capability<RemoteVideoDanmakuKeyFetch>();
+      if (remote == null || keyFetch == null) return;
       if (!appModel.videoDanmakuOnlineEnabled) return;
-      final RemoteVideoDanmakuKeyFetch keyFetch =
-          remoteClient as RemoteVideoDanmakuKeyFetch;
       await _loadOnlineDanmaku(
         seq,
         () => keyFetch.remoteVideoDanmakuKey(

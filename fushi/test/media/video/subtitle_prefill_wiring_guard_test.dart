@@ -39,7 +39,7 @@ void main() {
       expect(
         body.replaceAll(RegExp(r'\s+'), ' '),
         contains(
-          'collectionIsWork: _backend.remote?.client is RemoteVideoCollectionIsWork',
+          'collectionIsWork: _backend.capability<RemoteVideoCollectionIsWork>() != null',
         ),
         reason:
             '合集名只在来源声明「合集 = 作品」时参与——互联 host 的合集是用户库里'

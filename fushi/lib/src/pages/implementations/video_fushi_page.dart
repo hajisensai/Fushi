@@ -2193,12 +2193,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   String? get debugLoadFailureReason => _failed ? _failReason : null;
 
   @override
-  Future<void> debugLoadRemoteEpisode(int index) => _openRemoteEpisode(
-    _backend.remote!,
-    index,
-    startIntent: EpisodeStartIntent.listSelect,
-    exit: _remoteEpisodeExit(),
-  );
+  Future<void> debugLoadRemoteEpisode(int index) {
+    final RemoteVideoPlaybackBackend remote = _backend.remote!;
+    return _openRemoteEpisode(
+      remote,
+      index,
+      startIntent: EpisodeStartIntent.listSelect,
+      exit: _remoteEpisodeExit(remote),
+    );
+  }
 
   @override
   void debugHandlePlaybackEnded({
@@ -5736,13 +5739,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               fallback: () async =>
                   initialPositionMsOverride ??
                   await _resolveRemoteInitialPositionMs(
+                    client,
                     info,
                     identity,
                     askHost: false,
                   ),
             )
           : initialPositionMsOverride ??
-                await _resolveRemoteInitialPositionMs(info, identity);
+                await _resolveRemoteInitialPositionMs(client, info, identity);
       if (!seq.isCurrent || !mounted) return;
       final RemoteVideoStreamUrls urls = await urlsFuture;
       // 等取流期间这一程被换集 / 重载取代：结果不写进任何一程（晚到的流票由来源收到即
@@ -6262,10 +6266,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// best-effort 上报播放偏好带戳字段到 host（能力探测 + 吞错；调整哪个字段就
   /// 只带哪个字段，host 逐字段 LWW 合并）。旧 host 无端点 / 离线只记日志。
   void _pushRemotePlayback(String uid, VideoPlaybackSyncState state) {
-    // 经 Object? 中转促成类型提升：RemoteVideoPlaybackSync 是能力接口，不是
-    // RemoteVideoClient 的子类型，直接 is 判断不会提升接收者。
-    final Object? client = _backend.remote?.client;
-    if (client is! RemoteVideoPlaybackSync) return;
+    final RemoteVideoPlaybackSync? client = _backend
+        .capability<RemoteVideoPlaybackSync>();
+    if (client == null) return;
     unawaited(() async {
       try {
         await client.putRemoteVideoPlayback(uid, state);
@@ -6324,6 +6327,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// （[_loadRemoteEpisode] 无 override）都走这里。[askHost] 为 false 时不再问互联
   /// host（三方判定读 host 已失败、只要离线回退值时）。
   Future<int> _resolveRemoteInitialPositionMs(
+    RemoteVideoClient client,
     RemoteVideoInfo info,
     EpisodeIdentity identity, {
     bool askHost = true,
@@ -6334,7 +6338,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         !info.isPlaylist || identity.hostEpisodeIndex == info.currentEpisode;
     return resolveRemoteVideoResumeMs(
       db: appModel.database,
-      client: _backend.remote!.client,
+      client: client,
       uid: identity.progressKey.uid,
       episodeIndex: identity.hostEpisodeIndex ?? HostEpisodeIndex.single,
       askHost: askHost,
@@ -6360,6 +6364,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 源）。上报失败（离线 / 旧 host 无端点）只记日志不抛——本机已写，不阻塞播放也不丢
   /// 进度。
   Future<void> _recordAndReportRemoteProgress(
+    RemoteVideoPlaybackBackend remote,
     EpisodeIdentity identity,
     int posMs,
   ) async {
@@ -6379,8 +6384,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       ),
     );
     if (nowMs == null) return;
-    final RemoteVideoClient? client = _backend.remote?.client;
-    if (client == null) return;
+    final RemoteVideoClient client = remote.client;
     try {
       // BUG-3367：互联 host 的当前集 / 单视频（集号 0，正是 sweep 同步的那一行）走与
       // sweep 同一入口，上报成功即推进位置基线——否则顺序接力（本机看完、另一台接着
@@ -6533,7 +6537,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 远端换集时旧一程的收尾（[VideoEpisodeSlot.open]）：按旧一程的身份落断点再上报
   /// 停止。播放器此刻没有位置（还没起播）时只释放旧流。
-  VideoEpisodeExit _remoteEpisodeExit() {
+  VideoEpisodeExit _remoteEpisodeExit(RemoteVideoPlaybackBackend remote) {
     final int? positionMs = _controller?.positionMs;
     if (positionMs == null) return const VideoEpisodeExit.discard();
     return VideoEpisodeExit.flush(
@@ -6541,7 +6545,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       flush: (EpisodeIdentity identity, int? positionMs) =>
           positionMs == null || identical(identity, EpisodeIdentity.unopened)
           ? Future<void>.value()
-          : _recordAndReportRemoteProgress(identity, positionMs),
+          : _recordAndReportRemoteProgress(remote, identity, positionMs),
     );
   }
 
@@ -7098,9 +7102,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [RemoteVideoStreamHeaders.httpHeaderFields]；其它远端/本地播放恒返回空 map
   /// （[applyHttpHeaderFieldsToPlayer] 据此 no-op，既有播放路径零影响）。
   Map<String, String> get _streamHttpHeaderFields {
-    final Object? client = _backend.remote?.client;
-    if (client is RemoteVideoStreamHeaders) return client.httpHeaderFields;
-    return const <String, String>{};
+    return _backend.capability<RemoteVideoStreamHeaders>()?.httpHeaderFields ??
+        const <String, String>{};
   }
 
   Future<void> _applyLoad({
@@ -7357,9 +7360,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 流式原盘会话的标题不绑定库行、不写进度。
     controller.onPositionWrite = switch (_backend) {
       RemoteDiscVideoPlaybackBackend() => null,
-      RemoteVideoPlaybackBackend() =>
+      final RemoteVideoPlaybackBackend remote =>
         (String _, int posMs) => _remoteTeardown.track(
-          () => _recordAndReportRemoteProgress(loadSeq.identity, posMs),
+          () => _recordAndReportRemoteProgress(remote, loadSeq.identity, posMs),
         ),
       LocalVideoPlaybackBackend() ||
       WebVideoPlaybackBackend() => _recordLocalProgress,
@@ -7652,11 +7655,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// media tracking, which links them from the server's ids. Null for other
   /// remote sources (they have no ids to link from).
   Future<void> Function()? _remoteTrackingCompletion() {
-    // Object? so the capability check below promotes it.
-    final Object? client = _backend.remote?.client;
+    final RemoteVideoTrackingEpisodeFetch? client = _backend
+        .capability<RemoteVideoTrackingEpisodeFetch>();
     final String? id = _backend.remote?.info.id;
     if (!appModel.isMediaTrackingOn ||
-        client is! RemoteVideoTrackingEpisodeFetch ||
+        client == null ||
         id == null ||
         id.isEmpty) {
       return null;

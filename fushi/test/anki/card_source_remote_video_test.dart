@@ -228,7 +228,7 @@ void main() {
     ).readAsStringSync();
     expect(
       mining,
-      contains('final RemoteVideoFingerprintSource source => source'),
+      contains('.capability<RemoteVideoFingerprintSource>()'),
     );
     expect(mining, contains('hostFingerprints.fetchRemoteVideoFingerprint('));
     final String router = File(

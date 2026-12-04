@@ -653,7 +653,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
         remote,
         episode,
         startIntent: EpisodeStartIntent.explicitCue,
-        exit: _remoteEpisodeExit(),
+        exit: _remoteEpisodeExit(remote),
         initialPositionMsOverride: favorite.normCharOffset,
       );
       if (_controller == null || _failed) {

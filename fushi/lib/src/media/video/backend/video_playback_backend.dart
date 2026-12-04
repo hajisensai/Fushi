@@ -31,10 +31,13 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 
 import 'package:fushi/src/media/video/disc/remote_disc_menu_source.dart';
+import 'package:fushi/src/media/video/netflix_metadata.dart'
+    show WebVideoCoverFetcher;
 import 'package:fushi/src/media/video/remote_client_teardown.dart';
 import 'package:fushi/src/media/video/session/video_episode_session.dart';
 import 'package:fushi/src/media/video/web_video_session.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/remote_cover_fetcher.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
@@ -73,6 +76,31 @@ sealed class VideoPlaybackBackend {
     required EpisodeProgressKey bookKey,
   }) => bookKey;
 
+  /// 来源的可选能力：画质档（[RemoteVideoQualityLimit]）、线路
+  /// （[RemoteVideoStreamVariants]）、同步上报（[RemoteVideoPlaybackSync]）、指纹
+  /// （[RemoteVideoFingerprintSource]）、弹幕键、标题身份、封面取图器
+  /// （[RemoteCoverFetcher]）、防盗链头（[RemoteVideoStreamHeaders]）……来源实现了 [T]
+  /// 就返回它，否则 null。
+  ///
+  /// 页面按能力取、拿到就用，不问「现在是哪种后端」再伸手拿客户端做类型判断；同一种
+  /// 能力换了提供方（如封面取图器网页档给站点取图器）页面无感。
+  T? capability<T extends Object>() => null;
+
+  /// 本页写收藏时记下的远端来源身份（[RemoteVideoClient.remoteLibrarySourceId]，
+  /// BUG-5402）：只有调用方随路由交进来的远端客户端（媒体服务器浏览页直接串流 / 互联
+  /// 对端 / 在线源……）才有，此时收藏的 bookKey 只是该来源内的条目 id；本机库条目
+  /// （含按库行解析出客户端的入库流）= null。
+  String? get favoriteOriginSourceId => null;
+
+  /// 本页收藏 [bookKey] 那一集时记下的重开规格（v180）：只有来源身份 + 条目 id 找不回
+  /// 条目的来源（在线视频源，[RemoteVideoReopenSpec]）才有，其余 null。
+  String? favoriteOriginLocatorFor(String bookKey) => null;
+
+  /// 这一页放的是媒体库里的在线条目（粘贴链接 / YouTube / 在线视频源剧集）：远端流，但
+  /// 客户端是本页按库行解析出来的、不是调用方随路由交进来的。这类条目的库身份就是内容
+  /// 本身（BUG-3490），制卡照样带来源链接。
+  bool get streamsLibraryEntry => false;
+
   /// 退页（或被新的后端取代）时收尾本后端持有的资源；用到资源的退出收尾都登记在
   /// [teardown] 上，等它们结束再关。
   void release(RemoteClientTeardown teardown) {}
@@ -97,6 +125,15 @@ final class WebVideoPlaybackBackend extends VideoPlaybackBackend {
 
   @override
   bool get rendersInWebPage => true;
+
+  /// 剧集剧照来自站点公开 CDN（Netflix metadata），用站点取图器。
+  static const WebVideoCoverFetcher _coverFetcher = WebVideoCoverFetcher();
+
+  @override
+  T? capability<T extends Object>() {
+    const Object fetcher = _coverFetcher;
+    return fetcher is T ? fetcher : null;
+  }
 }
 
 /// 流式原盘会话：盘在已配对 host 上，libmpv 经 HTTP 读它；本机没有这张盘的库行，会话
@@ -149,6 +186,27 @@ final class RemoteVideoPlaybackBackend extends VideoPlaybackBackend {
 
   @override
   bool get subtitleAppliesInMemory => true;
+
+  @override
+  T? capability<T extends Object>() {
+    final Object c = client;
+    return c is T ? c : null;
+  }
+
+  @override
+  String? get favoriteOriginSourceId =>
+      handedOver ? client.remoteLibrarySourceId : null;
+
+  @override
+  String? favoriteOriginLocatorFor(String bookKey) {
+    final Object c = client;
+    return handedOver && c is RemoteVideoReopenSpec
+        ? c.reopenSpecFor(bookKey)
+        : null;
+  }
+
+  @override
+  bool get streamsLibraryEntry => !handedOver;
 
   /// 客户端合集连播模式（成员各是独立视频 id，换集换成员）。
   bool get isCollection => members.length > 1;

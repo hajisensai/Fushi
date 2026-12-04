@@ -3,10 +3,13 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/backend/video_playback_backend.dart';
 import 'package:fushi/src/media/video/disc/remote_disc_menu_source.dart';
+import 'package:fushi/src/media/video/netflix_metadata.dart'
+    show WebVideoCoverFetcher;
 import 'package:fushi/src/media/video/remote_client_teardown.dart';
 import 'package:fushi/src/media/video/session/video_episode_session.dart';
 import 'package:fushi/src/media/video/web_video_session.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/remote_cover_fetcher.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
@@ -33,6 +36,20 @@ class _OwnedClient implements RemoteVideoClient, RemoteVideoClientConnections {
 
 /// 互联 host 的替身：只用于类型判定。
 class _HostClient implements InterconnectSyncBackend {
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('unexpected ${invocation.memberName}');
+}
+
+/// 在线视频源的替身：有来源身份与重开规格，带封面能力。
+class _ReopenClient
+    implements RemoteVideoClient, RemoteVideoReopenSpec, RemoteCoverFetcher {
+  @override
+  String get remoteLibrarySourceId => 'src';
+
+  @override
+  String? reopenSpecFor(String videoId) => 'spec:$videoId';
+
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('unexpected ${invocation.memberName}');
@@ -279,4 +296,85 @@ void main() {
       ).release(RemoteClientTeardown());
     });
   });
+
+  group('来源能力：页面按能力取，不问后端类型', () {
+    test('远端：客户端实现了哪种能力就给哪种，没实现的为 null', () {
+      final _HostClient host = _HostClient();
+      final RemoteVideoPlaybackBackend remote = _remote(client: host);
+      expect(remote.capability<InterconnectSyncBackend>(), same(host));
+      expect(remote.capability<RemoteVideoClient>(), same(host));
+      expect(remote.capability<RemoteVideoReopenSpec>(), isNull);
+      expect(_remote().capability<InterconnectSyncBackend>(), isNull);
+    });
+
+    test('网页档的封面能力是站点取图器，其余能力没有', () {
+      final VideoPlaybackBackend web = WebVideoPlaybackBackend(
+        _FakeWebSession(),
+      );
+      expect(web.capability<RemoteCoverFetcher>(), isA<WebVideoCoverFetcher>());
+      expect(web.capability<RemoteVideoClient>(), isNull);
+      expect(web.capability<RemoteVideoStreamHeaders>(), isNull);
+    });
+
+    test('本机库书与流式原盘没有来源能力', () {
+      for (final VideoPlaybackBackend backend in <VideoPlaybackBackend>[
+        const LocalVideoPlaybackBackend(),
+        RemoteDiscVideoPlaybackBackend(_FakeDisc()),
+      ]) {
+        expect(backend.capability<RemoteCoverFetcher>(), isNull);
+        expect(backend.capability<RemoteVideoClient>(), isNull);
+      }
+    });
+  });
+
+  group('收藏来源身份与入库流判定（BUG-5402 / BUG-3490）', () {
+    test('调用方交进来的客户端：记来源身份与重开规格，不是入库流', () {
+      final RemoteVideoPlaybackBackend remote = _remote(
+        client: _ReopenClient(),
+      );
+      expect(remote.favoriteOriginSourceId, 'src');
+      expect(remote.favoriteOriginLocatorFor('ep1'), 'spec:ep1');
+      expect(remote.streamsLibraryEntry, isFalse);
+    });
+
+    test('本页按库行解析出的客户端：不记来源身份，是入库流', () {
+      final RemoteVideoPlaybackBackend remote = _remote(
+        client: _ReopenClient(),
+        handedOver: false,
+      );
+      expect(remote.favoriteOriginSourceId, isNull);
+      expect(remote.favoriteOriginLocatorFor('ep1'), isNull);
+      expect(remote.streamsLibraryEntry, isTrue);
+    });
+
+    test('没有重开能力的来源不给重开规格', () {
+      final RemoteVideoPlaybackBackend remote = _remote(
+        client: _ReopenClientWithoutSpec(),
+      );
+      expect(remote.favoriteOriginSourceId, 'plain');
+      expect(remote.favoriteOriginLocatorFor('ep1'), isNull);
+    });
+
+    test('其余后端都没有收藏来源身份，也不是入库流', () {
+      for (final VideoPlaybackBackend backend in <VideoPlaybackBackend>[
+        const LocalVideoPlaybackBackend(),
+        WebVideoPlaybackBackend(_FakeWebSession()),
+        RemoteDiscVideoPlaybackBackend(_FakeDisc()),
+      ]) {
+        expect(backend.favoriteOriginSourceId, isNull);
+        expect(backend.favoriteOriginLocatorFor('ep1'), isNull);
+        expect(backend.streamsLibraryEntry, isFalse);
+      }
+    });
+  });
+}
+
+/// 有来源身份、但没有重开规格能力的来源（媒体服务器 / 互联对端的替身）。
+class _ReopenClientWithoutSpec implements RemoteVideoClient {
+  @override
+  String get remoteLibrarySourceId => 'plain';
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('unexpected ${invocation.memberName}');
 }

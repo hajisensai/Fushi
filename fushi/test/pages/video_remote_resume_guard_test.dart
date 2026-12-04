@@ -165,7 +165,7 @@ void main() {
           _flat(loadEpisode),
           contains(
             _flat(
-              ': initialPositionMsOverride ?? await _resolveRemoteInitialPositionMs(info, identity);',
+              ': initialPositionMsOverride ?? await _resolveRemoteInitialPositionMs(client, info, identity);',
             ),
           ),
           reason: 'episode switch must resolve via the shared resume helper',
@@ -175,7 +175,7 @@ void main() {
           _flat(loadEpisode),
           contains(
             _flat(
-              'fallback: () async => initialPositionMsOverride ?? await _resolveRemoteInitialPositionMs( info, identity, askHost: false, ), )',
+              'fallback: () async => initialPositionMsOverride ?? await _resolveRemoteInitialPositionMs( client, info, identity, askHost: false, ), )',
             ),
           ),
           reason: 'three-way start must not read the host again for fallback',
@@ -193,8 +193,8 @@ void main() {
           // BUG-5012：远端写入经 _remoteTeardown 登记（客户端等它用完再关）。
           _flat(
             // 写进 controller 装载时那一程的身份（[loadSeq]），不读 await 后的当前一程。
-            'RemoteVideoPlaybackBackend() => (String _, int posMs) => _remoteTeardown.track( '
-            '() => _recordAndReportRemoteProgress(loadSeq.identity, posMs), ), '
+            'final RemoteVideoPlaybackBackend remote => (String _, int posMs) => _remoteTeardown.track( '
+            '() => _recordAndReportRemoteProgress(remote, loadSeq.identity, posMs), ), '
             'LocalVideoPlaybackBackend() || WebVideoPlaybackBackend() => _recordLocalProgress,',
           ),
         ),
@@ -239,7 +239,7 @@ void main() {
         _flat(src),
         contains(
           _flat(
-            'return resolveRemoteVideoResumeMs( db: appModel.database, client: _backend.remote!.client, uid: identity.progressKey.uid,',
+            'return resolveRemoteVideoResumeMs( db: appModel.database, client: client, uid: identity.progressKey.uid,',
           ),
         ),
         reason: 'read-side key must derive from the episode identity',

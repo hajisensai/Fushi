@@ -705,7 +705,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     Future<void>? mediaSourceRouteReady;
     if (mediaSource != null &&
         videoMiningInputUsesPlaybackRelay(
-          remoteClient: _backend.remote?.client,
+          remoteClient: _backend.capability<RemoteVideoClient>(),
           mediaSource: mediaSource,
         )) {
       final ({String url, Future<void> ready}) relayed = relayFfmpegRemoteInput(
@@ -756,17 +756,14 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // 字节可比指纹，但库身份就是内容本身（见 isContentAddressedVideoUid），卡片照样
     // 带来源链接，回看时直接在线播放。
     final bool contentAddressedStream =
-        _backend.remote?.handedOver == false &&
+        _backend.streamsLibraryEntry &&
         CardSourceLink.isContentAddressedVideoUid(sourceUid);
     // 拍板台 IFCPPprIpT：远程播放互联 host 的视频，字节在 host 上——由 host 对同一个
     // 文件算指纹（与本地卡同口径），uid 是 host 的 bookUid。回跳时本机有同一份字节就
     // 本地播，没有就经互联在线播（card_source_router）。Jellyfin / Emby / Plex 没有
     // 原文件可算，仍不带链接。
-    final RemoteVideoFingerprintSource? hostFingerprints =
-        switch (_backend.remote?.client) {
-          final RemoteVideoFingerprintSource source => source,
-          _ => null,
-        };
+    final RemoteVideoFingerprintSource? hostFingerprints = _backend
+        .capability<RemoteVideoFingerprintSource>();
     // A still-only card has no subtitle range, but its source is the frame
     // being viewed now; it must not accidentally link to the start of the film.
     final int sourceStartMs = clipEndMs > clipStartMs
@@ -994,10 +991,9 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // 已 TOFU 钉扎的证书指纹带给引擎，使 ffmpeg（自编 ffmpeg-kit `--enable-gnutls` + pin
     // 补丁）按指纹接受自签流抽音频/帧，绕过「Protocol not found」。非 Fushi host（本地 /
     // YouTube / 直链）为 null，不钉扎。
-    final RemoteVideoClient? remoteClient = _backend.remote?.client;
-    final String? mediaSourceTlsPin = remoteClient is InterconnectSyncBackend
-        ? remoteClient.activeFingerprintSha256
-        : null;
+    final InterconnectSyncBackend? remoteClient = _backend
+        .capability<InterconnectSyncBackend>();
+    final String? mediaSourceTlsPin = remoteClient?.activeFingerprintSha256;
     // BUG-1004：互联 host（LAN Fushi 库）远端流——注入「host 端裁音频段」裁切器：host 用
     // 本地文件裁好句子音频再经已鉴权/钉扎的下载通道回传，client 全程不用 ffmpeg 抓远端流，
     // 从根上绕开 client ffmpeg 打不开 host 自签 https/token 流的整类失败（BUG-891 pin 路径
@@ -1011,7 +1007,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       required String outputPath,
     })?
     remoteAudioClipper;
-    if (remoteClient is InterconnectSyncBackend && remoteInfo != null) {
+    if (remoteClient != null && remoteInfo != null) {
       final InterconnectSyncBackend backend = remoteClient;
       final String remoteId = remoteInfo.id;
       final int ac = mediaCompression.audioChannels;

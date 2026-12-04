@@ -1018,14 +1018,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
 
   /// 后端默认外挂字幕的来源（行文案按它给，Xt3RCTPKhX）。
   RemoteDefaultSubtitleOrigin get _remoteDefaultSubtitleOrigin {
-    final Object? client = _backend.remote?.client;
-    if (client is InterconnectSyncBackend) {
+    if (_backend.capability<InterconnectSyncBackend>() != null) {
       return RemoteDefaultSubtitleOrigin.interconnect;
     }
-    if (client is MediaServerBrowser) {
+    if (_backend.capability<MediaServerBrowser>() != null) {
       return RemoteDefaultSubtitleOrigin.mediaServer;
     }
-    if (client is AnimeSourceVideoClient) {
+    if (_backend.capability<AnimeSourceVideoClient>() != null) {
       return RemoteDefaultSubtitleOrigin.onlineSource;
     }
     return RemoteDefaultSubtitleOrigin.stream;
@@ -1494,7 +1493,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       return remoteSubtitleSeriesQuery(
         collectionName: _backend.remote?.info.collection?.collectionName,
         collectionIsWork:
-            _backend.remote?.client is RemoteVideoCollectionIsWork,
+            _backend.capability<RemoteVideoCollectionIsWork>() != null,
         title: _title ?? _backend.remote?.info.title,
         parseFallbackSeries: (String title) => parseVideoFilename(title).series,
       );
@@ -1518,9 +1517,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 候选，填错会把用户引到另一集的字幕上去。
   int? _jimakuEpisodeNumber() {
     if (_backend.remote != null) {
-      final Object? client = _backend.remote?.client;
+      final RemoteVideoEpisodeNumber? client = _backend
+          .capability<RemoteVideoEpisodeNumber>();
       final String? id = _backend.remote?.info.id;
-      if (client is RemoteVideoEpisodeNumber && id != null) {
+      if (client != null && id != null) {
         return client.remoteVideoEpisodeNumber(id);
       }
       return null;
@@ -1557,9 +1557,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
   Future<SubtitleSearchSeed> _buildJimakuSeed(String fallbackTitle) async {
     // BUG-3199：媒体服务器的条目自带原名与外部 ID，显示名是服务器的译名。远端视频
     // 没有本地 DB 作品行，身份向服务器要。
-    final Object? remoteClient = _backend.remote?.client;
+    final RemoteVideoTitleIdentityFetch? remoteClient = _backend
+        .capability<RemoteVideoTitleIdentityFetch>();
     final String? remoteId = _backend.remote?.info.id;
-    if (remoteClient is RemoteVideoTitleIdentityFetch && remoteId != null) {
+    if (remoteClient != null && remoteId != null) {
       try {
         final RemoteVideoTitleIdentity? identity = await remoteClient
             .remoteVideoTitleIdentity(remoteId);
@@ -2755,10 +2756,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// （[UrlStreamVideoClient.youtubeCaptionTracks]，元数据，无 cue 正文）。字幕轨选择器据此每
   /// 轨渲染一行；派生自真实客户端，无独立可失步状态。非 YouTube 客户端返回空表。
   List<YoutubeCaptionTrack> get _youtubeCaptionTracks {
-    final RemoteVideoClient? client = _backend.remote?.client;
-    return client is UrlStreamVideoClient
-        ? client.youtubeCaptionTracks
-        : const <YoutubeCaptionTrack>[];
+    return _backend.capability<UrlStreamVideoClient>()?.youtubeCaptionTracks ??
+        const <YoutubeCaptionTrack>[];
   }
 
   /// TODO-1302 track-list-first：字幕轨选择器行的显示名。
@@ -2823,8 +2822,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
     YoutubeCaptionTrack track, {
     VideoEpisodeSession? loadSeq,
   }) async {
-    final RemoteVideoClient? client = _backend.remote?.client;
-    if (client is! UrlStreamVideoClient) return null;
+    final UrlStreamVideoClient? client = _backend
+        .capability<UrlStreamVideoClient>();
+    if (client == null) return null;
     List<AudioCue> cues = client.cachedCaptionCues(track.trackKey);
     if (cues.isNotEmpty) return cues;
     if (mounted) _rebuild(() => _subtitleMenuLoading = true);
@@ -5890,7 +5890,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final String? source = _controller?.miningSource;
     if (source == null) return null;
     return videoMiningInputUsesPlaybackRelay(
-          remoteClient: _backend.remote?.client,
+          remoteClient: _backend.capability<RemoteVideoClient>(),
           mediaSource: source,
         )
         ? source

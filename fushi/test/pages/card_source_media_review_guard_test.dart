@@ -410,8 +410,10 @@ void main() {
     final String router = File(
       'lib/src/anki/card_source_router.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');
-    // 本页按库行解析出来的远端（不是调用方交进来的）才是媒体库里的在线条目。
-    expect(mining, contains('_backend.remote?.handedOver == false &&'));
+    // 本页按库行解析出来的远端（不是调用方交进来的）才是媒体库里的在线条目：判定在
+    // 后端上（VideoPlaybackBackend.streamsLibraryEntry，见
+    // test/media/video/backend/video_playback_backend_test.dart）。
+    expect(mining, contains('_backend.streamsLibraryEntry &&'));
     expect(
       mining,
       contains('CardSourceLink.isContentAddressedVideoUid(sourceUid)'),
