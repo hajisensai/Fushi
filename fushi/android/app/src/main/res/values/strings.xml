@@ -9,6 +9,8 @@
     <string name="widget_today_desc">Today\'s immersion time by category, goal progress and streak.</string>
     <string name="widget_srs_label">Fushi Review</string>
     <string name="widget_srs_desc">Cards due from Fushi SRS or AnkiDroid, with a review shortcut.</string>
+    <string name="widget_srs_small_label">Fushi Cards due (small)</string>
+    <string name="widget_srs_small_desc">Cards due and the estimated time to finish, in one cell.</string>
     <string name="widget_week_label">Fushi Weekly progress</string>
     <string name="widget_week_desc">Weekly study bars, change vs last week and a 35-day heatmap.</string>
     <string name="widget_shortcuts_label">Fushi Quick actions</string>
@@ -25,15 +27,11 @@
     <string name="widget_downloads_desc">Active downloads with overall progress, speed and the top tasks.</string>
     <string name="widget_on_deck_label">Fushi On deck</string>
     <string name="widget_on_deck_desc">What you are watching or listening to on your media servers.</string>
-    <string name="widget_age_now">just now</string>
-    <string name="widget_age_minutes">%d min ago</string>
-    <string name="widget_age_hours">%d h ago</string>
-    <string name="widget_age_days">%d d ago</string>
-    <string name="widget_anki_open">Open AnkiDroid</string>
     <string name="widget_anki_missing">AnkiDroid not installed</string>
-    <string name="widget_anki_permission">Open Fushi to grant AnkiDroid access</string>
     <string name="widget_anki_unavailable">AnkiDroid is unavailable</string>
-    <string name="widget_vocab_next">Next word</string>
+    <string name="widget_anki_missing_short">No AnkiDroid</string>
+    <string name="widget_anki_permission_short">Allow access</string>
+    <string name="widget_anki_unavailable_short">Unavailable</string>
     <string name="widget_config_title">Widget settings</string>
     <string name="widget_config_theme">Theme</string>
     <string name="widget_config_theme_system">Follow system</string>

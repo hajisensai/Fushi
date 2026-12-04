@@ -211,6 +211,7 @@ pub(crate) fn run(
         "anki_logs_at" => single(files, anki_logs_at(c, profile, req)?),
         "native_logs_near" => single(files, native_logs_near(c, profile, req)?),
         "today_reviews" => today_reviews(c, profile, req)?,
+        "due_cost" => due_cost(c, profile, req)?,
         "reviewed_decks" => json!({"decks": reviewed_decks(c, profile, req)?}),
         "review_grid" => single(files, review_grid(c, profile, req)?),
         "server_times" => single(files, server_times(c, profile, req)?),
@@ -615,6 +616,35 @@ fn today_reviews(c: &Connection, profile: &str, req: &Value) -> Result<Value, St
         }))
     })
     .map_err(sql)
+}
+
+/// `due_cost {todayStart, to}`：同新代（`gen4/cmd/reads.rs`），读协议 3 的 `srs_stat_reviews`（对拍用）。
+#[cfg(test)]
+fn due_cost(c: &Connection, profile: &str, req: &Value) -> Result<Value, String> {
+    use crate::store::due_cost::{
+        SampleRow, SampleSql, due_cost_json, request, sample_rows, sample_sql,
+    };
+    let (today_start, to) = request(req)?;
+    let tree = crate::store::sync2::config::DeckTree::load(c, profile)?;
+    let mut stmt = c
+        .prepare_cached(&sample_sql(&SampleSql {
+            reviews: "srs_stat_reviews",
+            cards: "srs_cards_cache",
+            join: "k.id = s.card_id AND k.profile_uid = s.profile_uid",
+            deck: "srs_idt(k.deck_id)",
+            owner: "s.profile_uid = srs_id(?1)",
+            at: "occurred_at",
+        }))
+        .map_err(sql)?;
+    let rows = stmt
+        .query_map(rusqlite::params![profile, to], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .map_err(sql)?
+        .map(|r: rusqlite::Result<SampleRow>| r.map_err(sql));
+    Ok(due_cost_json(&sample_rows(today_start, rows, |d| {
+        tree.root_of(d)
+    })?))
 }
 
 /// 「这条日志是在 Fushi 里做的复习」的 SQL 条件（`col` 是日志 ID 列）：从 Anki 导入的复习日志 ID 是

@@ -14478,6 +14478,9 @@ class AppModel
   bool get widgetPrivacyHideProfile => prefsRepo.widgetPrivacyHideProfile;
   Future<void> setWidgetPrivacyHideProfile(bool value) =>
       prefsRepo.setWidgetPrivacyHideProfile(value);
+  bool get widgetShowSrsEta => prefsRepo.widgetShowSrsEta;
+  Future<void> setWidgetShowSrsEta(bool value) =>
+      prefsRepo.setWidgetShowSrsEta(value);
 
   /// v92 阅读空闲门（分钟 / Duration 两种形态；阅读器建 StudyClock 时取后者）。
   int get readingIdleTimeoutMinutes => prefsRepo.readingIdleTimeoutMinutes;

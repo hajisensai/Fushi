@@ -14,8 +14,10 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart'
     show TorrentSnapshot;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
-import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDbStore;
+import 'package:fushi_engine/srs/srs_db_store.dart'
+    show SrsDbStore, SrsDeckSummary, SrsDueCosts;
 import 'package:fushi_engine/srs/srs_stats.dart' show SrsStatsReport;
+import 'package:fushi_srs/fushi_srs.dart' show SrsDayContext;
 import 'package:fushi_engine/srs/srs_stats_loader.dart'
     show SrsStatsLoad, loadSrsStats;
 import 'package:fushi_engine/stats/stat_facts.dart';
@@ -36,6 +38,7 @@ import 'package:fushi/src/media/audiobook/audiobook_session.dart'
 import 'package:fushi/src/media/music/music_history.dart' show MusicRecentTrack;
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
+import 'package:fushi/src/srs/srs_due_eta.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart'
     show MusicPlayerEngine;
 import 'package:fushi/src/mining/galgame_library.dart' show GalgameEntry;
@@ -250,6 +253,7 @@ class WidgetSnapshotSource {
       appModel.widgetPrivacyHideTitles ? 1 : 0,
       appModel.widgetPrivacyHideDefinitions ? 1 : 0,
       appModel.widgetPrivacyHideProfile ? 1 : 0,
+      appModel.widgetShowSrsEta ? 1 : 0,
       profile.activeProfile?.id,
       profile.activeProfile?.name,
       profile.profiles.length > 1 ? 1 : 0,
@@ -375,6 +379,7 @@ class WidgetSnapshotSource {
       weekdayLabel: (String key) => weekdayLabels[key] ?? '',
       formatTimeLeft: (int ms) =>
           t.widget_label_time_left(time: formatStatTime(ms)),
+      formatEta: (int ms) => formatSrsDueEta(Duration(milliseconds: ms)),
       downloads: await _collectDownloads(appModel),
       onDeck: onDeck,
       nextDayAt: now
@@ -632,12 +637,22 @@ class WidgetSnapshotSource {
       );
     }
     final SrsDeckListData? decks = await _ref.read(srsDeckListProvider.future);
-    final _SrsStatsDigest? digest = await _srsStatsDigest();
     final int nowMs = now.millisecondsSinceEpoch;
+    final _SrsStatsDigest? digest = await _srsStatsDigest(nowMs);
     final int dueNow =
         (decks?.todayNew ?? 0) +
         (decks?.todayLearn ?? 0) +
         (decks?.todayReview ?? 0);
+    // RWKV 还没给出到期数（[SrsDeckListData.rwkvPending]）时复习数不全，估出来的用时会偏少：不估算。
+    final SrsDueCosts? cost =
+        appModel.widgetShowSrsEta && !(decks?.rwkvPending ?? false)
+        ? await _srsDueCost()
+        : null;
+    // 每个顶层牌组的计数乘它自己的每卡用时（与首页复习条同一份算法，[SrsDueCosts.etaFor]）。
+    final int? etaNowMs = cost
+        ?.etaFor(decks?.decks ?? const <SrsDeckSummary>[])
+        .inMilliseconds;
+    final SrsDeckListData? tomorrow = digest?.nextDay;
     return WidgetSrsInput(
       provider: WidgetSrsProvider.fushi,
       label: t.widget_label_provider_fushi,
@@ -649,30 +664,58 @@ class WidgetSnapshotSource {
       streakCurrent: digest?.streakCurrent ?? 0,
       streakLongest: digest?.streakLongest ?? 0,
       reviewsByDay: digest?.reviewsByDay ?? const <int>[],
+      etaMs: etaNowMs,
       timeline: digest == null
           ? const <WidgetSrsDueStep>[]
           : buildWidgetSrsDueTimeline(
               nowMs: nowMs,
               dueNow: dueNow,
               learningDueAts: digest.learningDueAts,
-              dayIndexOf: digest.dayIndexOf,
-              reviewsDueNextDay: digest.reviewsNextDay,
+              nextDayAt: digest.nextDayAt,
+              nextDay: tomorrow == null
+                  ? null
+                  : (
+                      due:
+                          tomorrow.todayNew +
+                          tomorrow.todayLearn +
+                          tomorrow.todayReview,
+                      etaMs: cost?.etaFor(tomorrow.decks).inMilliseconds ?? 0,
+                    ),
+              etaNowMs: etaNowMs ?? 0,
+              // 陆续进入计数的学习卡不知道在哪个牌组：用整体的每卡用时。
+              learnStepMs: cost?.all.learnMs,
             ),
     );
   }
 
   _SrsStatsDigest? _srsStatsCache;
 
-  /// [loadSrsStats] 要读整库复习日志，较重：按（store 实例、修订号、统计日）缓存，
-  /// 只有复习数据真变了或翻日才重算。失败 / store 不可用返回 null（计数当 0）。
-  Future<_SrsStatsDigest?> _srsStatsDigest() async {
+  /// 每张待复习卡做完的期望用时（[srsDueCostProvider]，与首页复习条同一份）；读不到为 null = 不估算。
+  Future<SrsDueCosts?> _srsDueCost() async {
+    try {
+      return await _ref.read(srsDueCostProvider.future);
+    } on Exception catch (error) {
+      debugPrint('WidgetSnapshotSource: srs due cost failed: $error');
+      return null;
+    }
+  }
+
+  /// [loadSrsStats] 要读整库复习日志，较重：按（store 实例、修订号、统计日 + SRS 日、RWKV 是否就绪）缓存，
+  /// 只有复习数据真变了、翻日或 RWKV 刚就绪才重算。失败 / store 不可用返回 null（计数当 0）。
+  Future<_SrsStatsDigest?> _srsStatsDigest(int nowMs) async {
     try {
       final SrsDbStore? store = await _ref.read(srsStoreProvider.future);
       if (store == null) return null;
       // 评分只 bump 本地写入号、不 bump 修订号（复习页里直接回桌面时也要新数字）。
+      // RWKV 就绪不是 store 的写入（不 bump 修订号），却会让明天的数从「不知道」变成真实计数。
       final String revision =
-          '${_ref.read(srsRevisionProvider)}/${_ref.read(srsLocalWriteProvider)}';
-      final String day = StatWindow(DateTime.now()).todayKey;
+          '${_ref.read(srsRevisionProvider)}/${_ref.read(srsLocalWriteProvider)}'
+          '/${store.rwkv?.ready ?? false}';
+      final SrsDayContext srsDay = await store.dayContext();
+      // SRS 日（默认凌晨 4 点翻日）与统计日各有各的日界，两个都换才算同一天。
+      final String day =
+          '${StatWindow(DateTime.fromMillisecondsSinceEpoch(nowMs)).todayKey}'
+          '/${srsDay.dayIndexOf(nowMs)}';
       final _SrsStatsDigest? cached = _srsStatsCache;
       if (cached != null &&
           identical(cached.store, store) &&
@@ -681,12 +724,20 @@ class WidgetSnapshotSource {
         return cached;
       }
       final SrsStatsLoad load = await loadSrsStats(store);
-      // 到期预排的原料（内核按同一口径算好）：学习 / 重学卡的精确到期时刻；明天（SRS 日序号 +1）到期的复习卡。
-      // 只算 Fushi 排程、没暂停、今天没搁置的卡（与统计页「未来到期」同口径）。
-      // 换日点的增量是近似值：① 没套每日复习上限，明天到期卡多于上限时会多估；
-      // ② 没算次日重新放出的新卡额度，也没算今天没复习完、明天仍到期的积压，会少估。
-      // 用户打开 app 或下一次采集时由牌组汇总（含上限）给出准确的 `srs.due`。
+      // 到期预排的原料：学习 / 重学卡的精确到期时刻（内核统计，只算 Fushi 排程、没暂停、今天没搁置的卡）；
+      // 下一个 SRS 日开始那一刻的牌组汇总（内核按那一刻排队算，与首页复习条同一口径：那天的每日上限、
+      // 重新放出的新卡额度、今天没做完的积压都在里面）。
       final SrsStatsReport data = await load.report(futureDays: 2);
+      final int? nextDayAt = widgetSrsNextDayStart(srsDay, nowMs);
+      final SrsDeckListData? nextDay = nextDayAt == null
+          ? null
+          : SrsDeckListData(
+              store: store,
+              decks: srsVisibleDecks(
+                await store.deckSummariesAt(nextDayAt),
+                defaultDeckId: store.defaultDeckId,
+              ),
+            );
       return _srsStatsCache = _SrsStatsDigest(
         store: store,
         revision: revision,
@@ -702,8 +753,9 @@ class WidgetSnapshotSource {
             data.countsByDay[data.today - i] ?? 0,
         ],
         learningDueAts: data.learningDueAts,
-        reviewsNextDay: data.reviewsNextDay,
-        dayIndexOf: load.day.dayIndexOf,
+        nextDayAt: nextDayAt,
+        // RWKV 牌组的到期数还在等 RWKV（[SrsDeckListData.rwkvPending]）时那一刻的复习数不全：当不知道。
+        nextDay: nextDay == null || nextDay.rwkvPending ? null : nextDay,
       );
     } on Exception catch (error) {
       debugPrint('WidgetSnapshotSource: srs stats failed: $error');
@@ -1340,8 +1392,8 @@ class _SrsStatsDigest {
     required this.streakLongest,
     required this.reviewsByDay,
     required this.learningDueAts,
-    required this.reviewsNextDay,
-    required this.dayIndexOf,
+    required this.nextDayAt,
+    required this.nextDay,
   });
 
   final SrsDbStore store;
@@ -1356,9 +1408,10 @@ class _SrsStatsDigest {
   /// 学习 / 重学卡的精确到期时刻（取数那一刻还没到期的）；用时再按「现在」过滤。
   final List<int> learningDueAts;
 
-  /// SRS 明天到期的复习卡数。
-  final int reviewsNextDay;
+  /// 下一个 SRS 日开始的时刻（[widgetSrsNextDayStart]）；超出预排跨度为 null。
+  final int? nextDayAt;
 
-  /// store 口径的 SRS 日序号（可配翻日时刻）。
-  final int Function(int ms) dayIndexOf;
+  /// [nextDayAt] 那一刻打开牌组列表会看到的行（[SrsDbStore.deckSummariesAt]，与首页同样藏掉空的默认牌组）；
+  /// null = 不知道（RWKV 还没准备好，或没有 [nextDayAt]）。
+  final SrsDeckListData? nextDay;
 }

@@ -5,7 +5,7 @@ import WidgetKit
 // 所有组件吃同一份快照（Dart `buildWidgetSnapshot()`，与 Android Glance 相同），文案取
 // `labels`（键见 Dart `kWidgetLabelKeys`），点按一律走 `fushi://widget/...`（[FushiLinks]）。
 
-// MARK: - 1 今日复习（小 + 锁屏圆形 / 内联）
+// MARK: - 1 今日复习（小 + 锁屏圆形 / 矩形 / 内联）
 
 struct FushiSrsWidget: Widget {
   var body: some WidgetConfiguration {
@@ -33,7 +33,7 @@ struct FushiSrsView: View {
         // 复习去向是 Anki / 没开内置复习：Fushi 这边没有计数（两个 provider 的数永不混）。
         VStack(spacing: 6) {
           Image(systemName: "rectangle.stack").font(.title2).foregroundStyle(FushiPalette.accent)
-          Text(entry.label("srsOff", "Reviews are off"))
+          Text(entry.label("srsOff"))
             .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .widgetURL(FushiLinks.cardSettings.fushiURL)
@@ -46,23 +46,67 @@ struct FushiSrsView: View {
   @ViewBuilder
   private func content(srs: FushiWidgetSnapshot.Srs) -> some View {
     let label = entry.label
+    // 「做完还要多久」只在有待复习卡时显示（Dart 只在那时给文案）。
+    let eta = srs.due > 0 ? srs.etaLong : ""
+    let etaShort = srs.due > 0 ? srs.etaShort : ""
     switch family {
     #if os(iOS)
       case .accessoryInline:
-        Label("\(label("srsDue", "Due")) \(srs.due)", systemImage: "rectangle.stack")
+        Label(
+          eta.isEmpty
+            ? "\(label("srsDue")) \(srs.due)"
+            : "\(label("srsDue")) \(srs.due) · \(eta)",
+          systemImage: "rectangle.stack")
       case .accessoryCircular:
         let total = max(srs.due + srs.reviewedToday, 1)
         Gauge(value: Double(min(srs.reviewedToday, total)), in: 0...Double(total)) {
           Image(systemName: "rectangle.stack")
         } currentValueLabel: {
-          Text("\(srs.due)")
+          VStack(spacing: 0) {
+            Text("\(srs.due)").minimumScaleFactor(0.6).lineLimit(1)
+            if !etaShort.isEmpty {
+              Text(etaShort)
+                .font(.system(size: 9, weight: .semibold))
+                .minimumScaleFactor(0.7)
+                .lineLimit(1)
+                .accessibilityLabel(Text("\(label("srsEtaHint")) \(eta)"))
+            }
+          }
         }
         .gaugeStyle(.accessoryCircularCapacity)
+        .widgetAccentable()
+      case .accessoryRectangular:
+        VStack(alignment: .leading, spacing: 2) {
+          Label(label("providerFushi"), systemImage: "rectangle.stack")
+            .font(.caption2.weight(.semibold))
+            .lineLimit(1)
+          HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("\(srs.due)")
+              .font(.system(size: 22, weight: .bold, design: .rounded))
+              .lineLimit(1)
+            if !eta.isEmpty {
+              FushiSrsEtaLabel(text: eta, hint: label("srsEtaHint"))
+                .font(.caption.weight(.semibold))
+            } else if srs.due == 0 {
+              Text(label("allCaughtUp")).font(.caption).lineLimit(1)
+            }
+          }
+          FushiSrsSplitBar(newCount: srs.newCount, learning: srs.learn, review: srs.review)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .widgetAccentable()
     #endif
     default:
       VStack(alignment: .leading, spacing: 0) {
-        FushiWidgetTag(text: label("providerFushi", "Reviews"))
+        HStack(alignment: .center, spacing: 4) {
+          FushiWidgetTag(text: label("providerFushi"))
+          Spacer(minLength: 4)
+          if !etaShort.isEmpty {
+            FushiSrsEtaLabel(text: etaShort, hint: label("srsEtaHint"))
+              .font(.caption2.weight(.semibold))
+              .foregroundStyle(.secondary)
+          }
+        }
         Spacer(minLength: 6)
         Text("\(srs.due)")
           .font(.system(size: 44, weight: .bold, design: .rounded))
@@ -72,8 +116,8 @@ struct FushiSrsView: View {
           .lineLimit(1)
         Text(
           srs.due == 0
-            ? label("allCaughtUp", "All caught up")
-            : "\(label("reviewedToday", "Reviewed today")) \(srs.reviewedToday)"
+            ? label("allCaughtUp")
+            : "\(label("reviewedToday")) \(srs.reviewedToday)"
         )
         .font(.caption2)
         .foregroundStyle(.secondary)
@@ -81,11 +125,11 @@ struct FushiSrsView: View {
         Spacer(minLength: 8)
         FushiSrsSplitBar(newCount: srs.newCount, learning: srs.learn, review: srs.review)
         HStack {
-          Text("\(label("srsNew", "New")) \(srs.newCount)")
+          Text("\(label("srsNew")) \(srs.newCount)")
           Spacer()
-          Text("\(label("srsLearn", "Learn")) \(srs.learn)")
+          Text("\(label("srsLearn")) \(srs.learn)")
           Spacer()
-          Text("\(label("srsDue", "Review")) \(srs.review)")
+          Text("\(label("srsDue")) \(srs.review)")
         }
         .font(.system(size: 9))
         .foregroundStyle(.secondary)
@@ -94,6 +138,21 @@ struct FushiSrsView: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
+  }
+}
+
+/// 小钟 + 「做完还要多久」（读屏读出完整说明）。
+struct FushiSrsEtaLabel: View {
+  let text: String
+  let hint: String
+
+  var body: some View {
+    HStack(spacing: 2) {
+      Image(systemName: "clock")
+      Text(text).lineLimit(1).minimumScaleFactor(0.7)
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text("\(hint) \(text)"))
   }
 }
 
@@ -148,7 +207,7 @@ struct FushiStudyView: View {
               AccessoryWidgetBackground()
               VStack(spacing: 0) {
                 Text("\(streak.current)").font(.system(size: 22, weight: .bold, design: .rounded))
-                Text(entry.label("streakDays", "days")).font(.system(size: 9))
+                Text(entry.label("streakDays")).font(.system(size: 9))
               }
             }
           } else {
@@ -166,17 +225,17 @@ struct FushiStudyView: View {
 
   private func small(snapshot: FushiWidgetSnapshot, streak: FushiWidgetSnapshot.Streak) -> some View {
     VStack(alignment: .leading, spacing: 0) {
-      FushiWidgetTag(text: entry.label("streak", "Streak"))
+      FushiWidgetTag(text: entry.label("streak"))
       Spacer(minLength: 4)
       HStack(alignment: .firstTextBaseline, spacing: 3) {
         Text("\(streak.current)")
           .font(.system(size: 40, weight: .bold, design: .rounded))
           .foregroundStyle(FushiPalette.study)
           .widgetAccentable()
-        Text(entry.label("streakDays", "days"))
+        Text(entry.label("streakDays"))
           .font(.subheadline.weight(.semibold))
       }
-      Text("\(entry.label("longest", "Longest")) \(streak.longest)")
+      Text("\(entry.label("longest")) \(streak.longest)")
         .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
       Spacer(minLength: 6)
       HStack(spacing: 4) {
@@ -194,7 +253,7 @@ struct FushiStudyView: View {
         }
       }
       if let today = snapshot.today {
-        Text("\(entry.label("today", "Today")) \(today.time)")
+        Text("\(entry.label("today")) \(today.time)")
           .font(.system(size: 10))
           .foregroundStyle(.secondary)
           .padding(.top, 5)
@@ -248,7 +307,7 @@ struct FushiContinueView: View {
       } else {
         VStack(spacing: 6) {
           Image(systemName: "books.vertical").font(.title2).foregroundStyle(FushiPalette.accent)
-          Text(entry.label("continueEmpty", "Nothing in progress"))
+          Text(entry.label("continueEmpty"))
             .font(.caption).foregroundStyle(.secondary)
         }
       }
@@ -257,7 +316,7 @@ struct FushiContinueView: View {
     }
   }
 
-  private var title: String { entry.label("resume", "Continue") }
+  private var title: String { entry.label("resume") }
 
   /// 副标题行：作者；没有作者时退到进度 / 剩余时间。
   private func caption(_ item: FushiWidgetSnapshot.Media) -> String {
@@ -479,7 +538,7 @@ struct FushiWordView: View {
     if let snapshot = entry.snapshot {
       if let word = snapshot.wordOfTheDay {
         VStack(alignment: .leading, spacing: 2) {
-          FushiWidgetTag(text: entry.label("vocabTitle", "Vocabulary"))
+          FushiWidgetTag(text: entry.label("vocabTitle"))
           HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(word.term).font(.system(size: 30, weight: .bold, design: .serif)).lineLimit(1)
               .minimumScaleFactor(0.6)
@@ -507,7 +566,7 @@ struct FushiWordView: View {
       } else {
         VStack(spacing: 6) {
           Image(systemName: "character.book.closed").font(.title2).foregroundStyle(FushiPalette.accent)
-          Text(entry.label("noVocab", "Words you save will show up here"))
+          Text(entry.label("noVocab"))
             .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
       }
@@ -539,10 +598,10 @@ struct FushiHeatmapView: View {
         VStack(alignment: .leading, spacing: 8) {
           // 16 周 × 7 天（Dart 给好固定阈值的档位）；旧快照没有 `heatmap` 时退回 35 天。
           if let heatmap = snapshot.heatmap, !heatmap.levels.isEmpty {
-            FushiWidgetTag(text: entry.label("recentHeatmapDays", "Last 112 days"))
+            FushiWidgetTag(text: entry.label("recentHeatmapDays"))
             FushiHeatGrid(cells: heatmap.levels, firstWeekday: heatmap.firstWeekday, weekStart: heatmap.weekStart)
           } else {
-            FushiWidgetTag(text: entry.label("recentDays", "Last 35 days"))
+            FushiWidgetTag(text: entry.label("recentDays"))
             FushiHeatGrid(cells: FushiHeatGrid.levels(month.minutes), firstWeekday: month.firstWeekday, weekStart: month.weekStart)
           }
         }
@@ -550,13 +609,13 @@ struct FushiHeatmapView: View {
         // 旧快照（只有 35 天 `month`）才退回本月口径。
         VStack(alignment: .leading) {
           if let heatmap = snapshot.heatmap, !heatmap.levels.isEmpty {
-            stat(heatmap.time, entry.label("recentHeatmapDays", "Last 112 days"))
+            stat(heatmap.time, entry.label("recentHeatmapDays"))
             Spacer()
-            stat("\(heatmap.activeDays)", entry.label("activeDays", "Active days"))
+            stat("\(heatmap.activeDays)", entry.label("activeDays"))
           } else {
-            stat(month.time, entry.label("thisMonth", "This month"))
+            stat(month.time, entry.label("thisMonth"))
             Spacer()
-            stat("\(month.activeDays)", entry.label("activeDays", "Active days"))
+            stat("\(month.activeDays)", entry.label("activeDays"))
           }
         }
         .frame(width: 76, alignment: .leading)
@@ -656,7 +715,7 @@ struct FushiAudiobookView: View {
   /// 续播的意义（app 在 Dock 里常驻），直接走深链。
   @ViewBuilder
   private func resumeButton(_ item: FushiWidgetSnapshot.NowPlaying) -> some View {
-    let label = Label(entry.label("play", "Play"), systemImage: "play.fill")
+    let label = Label(entry.label("play"), systemImage: "play.fill")
       .font(.caption.weight(.semibold))
     #if os(iOS)
       Button(intent: FushiResumeAudiobookIntent(kind: item.kind, url: item.link)) { label }
@@ -682,7 +741,7 @@ struct FushiAudiobookView: View {
           FushiCoverImage(path: item.cover, kind: item.kind, cornerRadius: 12)
             .frame(width: 54, height: 54)
           Spacer(minLength: 6)
-          Text(snapshot.privacy.hideTitles ? entry.label("kind_\(item.kind)", item.kind) : item.title)
+          Text(snapshot.privacy.hideTitles ? entry.kindLabel(item.kind) : item.title)
             .font(.footnote.weight(.bold)).lineLimit(2)
           if item.progress > 0 {
             FushiProgressBar(value: item.progress, tint: FushiPalette.listen, height: 3).padding(.vertical, 3)
@@ -691,7 +750,7 @@ struct FushiAudiobookView: View {
           }
           Spacer(minLength: 6)
           if item.playing {
-            Label(entry.label("nowPlaying", "Now playing"), systemImage: "waveform")
+            Label(entry.label("nowPlaying"), systemImage: "waveform")
               .font(.caption.weight(.semibold))
               .foregroundStyle(FushiPalette.listen)
           } else {
@@ -703,7 +762,7 @@ struct FushiAudiobookView: View {
       } else {
         VStack(spacing: 6) {
           Image(systemName: "headphones").font(.title2).foregroundStyle(FushiPalette.listen)
-          Text(entry.label("nothingPlaying", "Nothing playing"))
+          Text(entry.label("nothingPlaying"))
             .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
       }
@@ -731,11 +790,11 @@ struct FushiLookupView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      FushiWidgetTag(text: entry.label("lookUp", "Look up"))
+      FushiWidgetTag(text: entry.label("lookUp"))
       Link(destination: URL(string: FushiLinks.lookup)!) {
         HStack(spacing: 6) {
           Image(systemName: "magnifyingglass")
-          Text(entry.label("lookupHint", "Type or paste")).lineLimit(1)
+          Text(entry.label("lookupHint")).lineLimit(1)
           Spacer(minLength: 0)
         }
         .font(.footnote)
@@ -746,8 +805,8 @@ struct FushiLookupView: View {
       }
       Spacer(minLength: 0)
       HStack(spacing: 8) {
-        tile(FushiLinks.cameraLookup, "camera", entry.label("lookupCamera", "Camera"))
-        tile(FushiLinks.clipboardLookup, "doc.on.clipboard", entry.label("lookupClipboard", "Clipboard"))
+        tile(FushiLinks.cameraLookup, "camera", entry.label("lookupCamera"))
+        tile(FushiLinks.clipboardLookup, "doc.on.clipboard", entry.label("lookupClipboard"))
       }
     }
   }
@@ -768,7 +827,9 @@ struct FushiLookupView: View {
 /// 各组件支持的尺寸：锁屏 accessory 只有 iOS 有。
 enum FushiFamilies {
   #if os(iOS)
-    static let srs: [WidgetFamily] = [.systemSmall, .accessoryCircular, .accessoryInline]
+    static let srs: [WidgetFamily] = [
+      .systemSmall, .accessoryCircular, .accessoryRectangular, .accessoryInline,
+    ]
     static let study: [WidgetFamily] = [.systemSmall, .accessoryCircular]
     static let continueList: [WidgetFamily] = [.systemMedium, .systemLarge, .accessoryRectangular]
   #else

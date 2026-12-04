@@ -148,6 +148,20 @@ data class WidgetNowPlaying(
     val skipSeconds: Int,
 )
 
+/** `srs` values at one render instant ([WidgetStore.srsAt]); the estimate is empty when nothing is due. */
+internal data class SrsAt(val due: Int, val etaShort: String, val etaLong: String) {
+    companion object {
+        val NONE: SrsAt = SrsAt(0, "", "")
+
+        /** [block] is the `srs` object or one `timeline` step; [due] is its already-resolved count. */
+        fun of(block: JSONObject, due: Int): SrsAt {
+            val count = due.coerceAtLeast(0)
+            if (count == 0) return SrsAt(0, "", "")
+            return SrsAt(count, block.optString("etaShort"), block.optString("etaLong"))
+        }
+    }
+}
+
 data class WidgetSnapshot(
     /** Stat day key (yyyy-MM-dd) the today numbers were computed for. */
     val day: String,
@@ -211,28 +225,147 @@ data class WidgetSnapshot(
     val srsReview: Int = 0,
     val srsReviewedToday: Int = 0,
     val srsDueTomorrow: Int = 0,
+    /**
+     * Estimated time to finish [srsDue] (Fushi provider only), already localized: compact
+     * (`12m`, `2h45`) for one cell, long (`~12 min`) for larger layouts. Empty = no estimate.
+     */
+    val srsEtaShort: String = "",
+    val srsEtaLong: String = "",
     val ankiPackage: String = "",
     val vocab: List<WidgetVocab> = emptyList(),
     val nowPlaying: WidgetNowPlaying? = null,
     val downloads: WidgetDownloads = WidgetDownloads(),
     val onDeck: WidgetOnDeck = WidgetOnDeck(),
 ) {
-    fun label(key: String, fallback: String): String = labels[key]?.takeIf { it.isNotEmpty() } ?: fallback
-
     /**
      * "[title] · <profile>" when the user has several profiles (so numbers can't be mistaken for
      * another profile's) unless the app-level "hide profile name" privacy setting is on.
      */
     fun withProfile(title: String): String =
         if (profileMulti && !privacyHideProfile && profileName.isNotBlank()) "$title · $profileName" else title
-
-    /** A Dart-localized template label (`{n}` / `{age}` placeholders) filled at display time. */
-    fun template(key: String, fallback: String, vararg values: Pair<String, String>): String {
-        var text = label(key, fallback)
-        for ((name, value) in values) text = text.replace("{$name}", value)
-        return text
-    }
 }
+
+/**
+ * Widget text for a `labels` [key]: what the app pushed in its current language, else the app's
+ * own English for that key ([WIDGET_LABEL_FALLBACKS], e.g. before Fushi has ever run). Works on a
+ * null snapshot, so call sites never spell out an English fallback of their own.
+ */
+internal fun WidgetSnapshot?.label(key: String): String =
+    this?.labels?.get(key)?.takeIf { it.isNotEmpty() } ?: WIDGET_LABEL_FALLBACKS[key] ?: key
+
+/** A templated [label] (`{n}` / `{age}` placeholders) filled at display time. */
+internal fun WidgetSnapshot?.template(key: String, vararg values: Pair<String, String>): String {
+    var text = label(key)
+    for ((name, value) in values) text = text.replace("{$name}", value)
+    return text
+}
+
+/** `kind_<kind>` label (Books, Manga, ...); a kind the app has no label for shows capitalized. */
+internal fun WidgetSnapshot?.kindLabel(kind: String): String {
+    val key = "kind_$kind"
+    return this?.labels?.get(key)?.takeIf { it.isNotEmpty() } ?: WIDGET_LABEL_FALLBACKS[key]
+        ?: kind.replaceFirstChar { it.uppercase() }
+}
+
+/**
+ * The app's English text for every widget label key (`buildWidgetLabels()` in
+ * `lib/src/platform/widget_snapshot_labels.dart`), shown until the app has pushed its own labels.
+ * Generated: test/platform/home_widgets/widget_native_text_guard_test.dart rewrites the block
+ * below (`FUSHI_WRITE_WIDGET_LABELS=1 flutter test <that file>`) and fails when it is stale.
+ */
+// BEGIN GENERATED widget label fallbacks
+internal val WIDGET_LABEL_FALLBACKS: Map<String, String> = mapOf(
+    "activeDays" to "Active days",
+    "agoDays" to "{n} d ago",
+    "agoHours" to "{n} h ago",
+    "agoMinutes" to "{n} min ago",
+    "agoNow" to "Just now",
+    "allCaughtUp" to "All caught up",
+    "ankiPermission" to "AnkiDroid permission needed",
+    "books" to "Books",
+    "continueEmpty" to "Nothing in progress",
+    "dashboardTitle" to "Today's immersion",
+    "downloadFailed" to "Failed",
+    "downloadPaused" to "Paused",
+    "downloadQueued" to "Queued",
+    "downloadsActive" to "{n} active",
+    "downloadsTitle" to "Downloads",
+    "dueTomorrow" to "Due tomorrow",
+    "games" to "Games",
+    "goal" to "Goal",
+    "goalsMore" to "+{n} more",
+    "goalsTitle" to "Daily goals",
+    "goalsTitleMixed" to "Goals",
+    "kind_audiobook" to "Audiobook",
+    "kind_book" to "Books",
+    "kind_game" to "Games",
+    "kind_manga" to "Manga",
+    "kind_music" to "Music",
+    "kind_video" to "Video",
+    "listening" to "Listening",
+    "longest" to "Longest",
+    "lookUp" to "Look up",
+    "lookup" to "Lookup",
+    "lookupCamera" to "Camera",
+    "lookupClipboard" to "Clipboard",
+    "lookupHint" to "Type or paste",
+    "manga" to "Manga",
+    "next" to "Next",
+    "nextWord" to "Next word",
+    "noDownloads" to "No active downloads",
+    "noGoals" to "Set goals in Fushi",
+    "noVocab" to "No vocabulary yet",
+    "nothingPlaying" to "Nothing playing",
+    "nowPlaying" to "Now playing",
+    "ofGoal" to "of goal",
+    "onDeckEmpty" to "Nothing in progress",
+    "onDeckNoServers" to "No media servers",
+    "onDeckOff" to "Server items are off: enable them in the media server settings",
+    "onDeckTitle" to "On deck",
+    "openAnki" to "Open AnkiDroid",
+    "openToRefresh" to "Open Fushi to refresh",
+    "openToSetUp" to "Open Fushi to set up",
+    "pause" to "Pause",
+    "play" to "Play",
+    "previous" to "Previous",
+    "providerAnki" to "AnkiDroid",
+    "providerFushi" to "Fushi SRS",
+    "reading" to "Reading",
+    "recent" to "Recent",
+    "recentDays" to "Last 35 days",
+    "recentHeatmapDays" to "Last 112 days",
+    "resume" to "Continue",
+    "review" to "Review",
+    "reviewNow" to "Review now",
+    "reviewedToday" to "Reviewed today",
+    "settings" to "Settings",
+    "skipBack" to "Back {n} s",
+    "skipForward" to "Forward {n} s",
+    "srsDone" to "Done for today",
+    "srsDue" to "Due",
+    "srsEtaHint" to "Estimated time to finish",
+    "srsLearn" to "Learning",
+    "srsNew" to "New",
+    "srsOff" to "Review is off",
+    "srsSetup" to "Choose a review app",
+    "stats" to "Statistics",
+    "streak" to "Streak",
+    "streakDays" to "days",
+    "streakSrs" to "Review streak",
+    "thisMonth" to "This month",
+    "today" to "Today",
+    "updatedAgo" to "Updated {age}",
+    "video" to "Video",
+    "vocab" to "Vocabulary",
+    "vocabTitle" to "Vocabulary of the day",
+    "vsLastWeek" to "vs last week",
+    "watching" to "Watching",
+    "weekGoalDays" to "Goal days",
+    "weekReviews" to "Reviews",
+    "weekly" to "This week",
+    "zeroTime" to "0 min",
+)
+// END GENERATED widget label fallbacks
 
 /**
  * Persists the snapshot Flutter pushes through [WidgetChannel] and parses it for
@@ -272,7 +405,6 @@ object WidgetStore {
         return out
     }
 
-    /** Due count at [now] from `srs.timeline` (last step with `at <= now`); no timeline -> `srs.due`. */
     /** One `goals` entry; v2 fields fall back to the v1 ones when an older app wrote the snapshot. */
     internal fun parseGoal(it: JSONObject): WidgetGoal {
         val base = WidgetGoal(
@@ -299,18 +431,23 @@ object WidgetStore {
         )
     }
 
-    internal fun srsDueAt(srs: JSONObject?, now: Long): Int {
-        val fallback = srs?.optInt("due", 0) ?: 0
-        val steps = srs?.optJSONArray("timeline") ?: return fallback
-        var due = fallback
-        var found = false
+    /**
+     * The `srs` values that ripen without the app, resolved for [now] in one pass so the due count
+     * and its time estimate always come from the same step: the last `srs.timeline` step with
+     * `at <= now`, or the `srs` block itself when no step has passed (or there is no timeline).
+     * A step without `due` keeps the previous count; a step without `etaShort` / `etaLong` has no
+     * estimate (Dart omits it when that step's due is 0 or the estimate is off).
+     */
+    internal fun srsAt(srs: JSONObject?, now: Long): SrsAt {
+        if (srs == null) return SrsAt.NONE
+        var current: SrsAt = SrsAt.of(srs, srs.optInt("due", 0))
+        val steps = srs.optJSONArray("timeline") ?: return current
         for (i in 0 until steps.length()) {
             val step = steps.optJSONObject(i) ?: continue
             if (step.optLong("at", Long.MAX_VALUE) > now) break
-            due = step.optInt("due", due)
-            found = true
+            current = SrsAt.of(step, step.optInt("due", current.due))
         }
-        return if (found) due.coerceAtLeast(0) else fallback
+        return current
     }
 
     /**
@@ -361,6 +498,7 @@ object WidgetStore {
         val month = o.optJSONObject("month")
         val streak = o.optJSONObject("streak")
         val srs = o.optJSONObject("srs")
+        val srsNow: SrsAt = srsAt(srs, now)
         val shelf = ArrayList<WidgetMedia>()
         o.optJSONArray("shelf")?.let { a ->
             for (i in 0 until a.length()) a.optJSONObject(i)?.let { shelf.add(media(it)) }
@@ -471,7 +609,7 @@ object WidgetStore {
             weekDays = days,
             srsEnabled = srsEnabled,
             // Reviews keep ripening without the app: pick the pre-computed step for now.
-            srsDue = srsDueAt(srs, now),
+            srsDue = srsNow.due,
             generatedAt = o.optLong("generatedAt", 0L),
             moduleSrs = modules?.optBoolean("srs", true) ?: true,
             moduleMusic = modules?.optBoolean("music", true) ?: true,
@@ -508,6 +646,8 @@ object WidgetStore {
             srsReview = srs?.optInt("review", 0) ?: 0,
             srsReviewedToday = srs?.optInt("reviewedToday", 0) ?: 0,
             srsDueTomorrow = srs?.optInt("dueTomorrow", 0) ?: 0,
+            srsEtaShort = srsNow.etaShort,
+            srsEtaLong = srsNow.etaLong,
             ankiPackage = srs?.optString("ankiPackage").orEmpty(),
             vocab = vocab,
             downloads = downloads,
@@ -528,7 +668,7 @@ object WidgetStore {
             durationMs = o.optLong("durationMs", 0L).coerceAtLeast(0L),
             playing = o.optBoolean("playing", false),
             updatedAt = o.optLong("updatedAt", 0L),
-            link = o.optString("link").ifEmpty { "fushi://widget/open" },
+            link = o.optString("link").ifEmpty { WidgetLinks.OPEN },
             canSkipTrack = o.optBoolean("canSkipTrack", false),
             skipSeconds = o.optInt("skipSeconds", 0).coerceAtLeast(0),
         )

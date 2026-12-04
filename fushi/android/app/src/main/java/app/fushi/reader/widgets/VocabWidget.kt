@@ -39,11 +39,7 @@ class VocabWidget : FushiGlanceWidget() {
     override fun Content(context: Context, snapshot: WidgetSnapshot?, cfg: WidgetConfig) {
         val pool = snapshot?.vocab?.filter { cfg.vocabSource == "all" || it.origin == cfg.vocabSource }.orEmpty()
         if (snapshot == null || pool.isEmpty()) {
-            SetupHint(
-                null,
-                snapshot?.label("noVocab", "Save words in Fushi to see them here") ?: "Save words in Fushi to see them here",
-                "fushi://widget/vocab",
-            )
+            MessageHint(snapshot.label("noVocab"), WidgetLinks.VOCAB)
         } else {
             // Stable per day by default (epoch day), advanced by the instance's "next" presses.
             val epochDay = java.util.Calendar.getInstance().let {
@@ -61,7 +57,7 @@ private fun VocabContent(context: Context, s: WidgetSnapshot, v: WidgetVocab, hi
     WidgetRoot(url = lookupUrl(v.term)) {
         Column(modifier = GlanceModifier.fillMaxSize()) {
             Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Label(s.label("vocabTitle", "Word of the day"), GlanceTheme.colors.primary, GlanceModifier.defaultWeight())
+                Label(s.label("vocabTitle"), GlanceTheme.colors.primary, GlanceModifier.defaultWeight())
                 if (canCycle) {
                     // 48dp touch target around a 24dp glyph.
                     Box(
@@ -74,7 +70,7 @@ private fun VocabContent(context: Context, s: WidgetSnapshot, v: WidgetVocab, hi
                         ) {
                             Image(
                                 provider = ImageProvider(R.drawable.ic_widget_next),
-                                contentDescription = s.label("nextWord", context.getString(R.string.widget_vocab_next)),
+                                contentDescription = s.label("nextWord"),
                                 colorFilter = ColorFilter.tint(GlanceTheme.colors.onSecondaryContainer),
                                 modifier = GlanceModifier.size(22.dp),
                             )

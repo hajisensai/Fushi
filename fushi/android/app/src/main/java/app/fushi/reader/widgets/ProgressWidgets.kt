@@ -30,7 +30,6 @@ import androidx.glance.unit.ColorProvider
 // Widgets in this file: Downloads and On deck (media-server items). Both only render the snapshot
 // Flutter pushes (`downloads` / `onDeck` blocks, docs/agent/android-widgets.md).
 
-private const val DOWNLOADS_URL = "fushi://widget/downloads"
 
 /** While tasks run the app pushes every ~5 s; a snapshot older than this is shown "as of <age>". */
 private const val DOWNLOADS_STALE_MS = 90_000L
@@ -44,7 +43,7 @@ class DownloadsWidget : FushiGlanceWidget() {
     override fun Content(context: Context, snapshot: WidgetSnapshot?, cfg: WidgetConfig) {
         val d = snapshot?.downloads
         if (snapshot == null || d == null || d.count <= 0) {
-            SetupHint(null, snapshot?.label("noDownloads", "No active downloads") ?: "No active downloads", DOWNLOADS_URL)
+            MessageHint(snapshot.label("noDownloads"), WidgetLinks.DOWNLOADS)
         } else {
             DownloadsContent(context, snapshot, d, cfg.hideTitles(snapshot))
         }
@@ -57,14 +56,14 @@ private fun DownloadsContent(context: Context, s: WidgetSnapshot, d: WidgetDownl
     // The app stops pushing when it dies: running tasks with an old snapshot show its age instead
     // of a speed that is no longer true.
     val stale = d.running > 0 && s.generatedAt > 0 && System.currentTimeMillis() - s.generatedAt > DOWNLOADS_STALE_MS
-    val title = s.label("downloadsTitle", "Downloads")
+    val title = s.label("downloadsTitle")
     val rows = if (size.tall) d.tasks else emptyList()
-    WidgetRoot(url = DOWNLOADS_URL) {
+    WidgetRoot(url = WidgetLinks.DOWNLOADS) {
         Column(modifier = GlanceModifier.fillMaxSize()) {
             Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Label(title, GlanceTheme.colors.primary, GlanceModifier.defaultWeight())
                 Label(
-                    if (d.running > 0) s.template("downloadsActive", "{n} active", "n" to d.running.toString()) else "${d.count}",
+                    if (d.running > 0) s.template("downloadsActive", "n" to d.running.toString()) else "${d.count}",
                     size = 11,
                 )
             }
@@ -87,7 +86,7 @@ private fun DownloadsContent(context: Context, s: WidgetSnapshot, d: WidgetDownl
                 }
             }
             val sub = when {
-                stale -> s.template("updatedAgo", "Updated {age}", "age" to ageText(context, s))
+                stale -> s.template("updatedAgo", "age" to ageText(s))
                 d.speed.isNotEmpty() -> d.speed
                 else -> ""
             }
@@ -106,12 +105,12 @@ private fun DownloadsContent(context: Context, s: WidgetSnapshot, d: WidgetDownl
 @Composable
 private fun DownloadRow(s: WidgetSnapshot, task: WidgetDownloadTask, number: Int, hide: Boolean, stale: Boolean) {
     val stateLabel = when (task.state) {
-        "queued" -> s.label("downloadQueued", "Queued")
-        "paused" -> s.label("downloadPaused", "Paused")
-        "failed" -> s.label("downloadFailed", "Failed")
+        "queued" -> s.label("downloadQueued")
+        "paused" -> s.label("downloadPaused")
+        "failed" -> s.label("downloadFailed")
         else -> if (stale) "" else task.speed
     }
-    val name = if (hide) "${s.label("downloadsTitle", "Downloads")} $number" else task.title
+    val name = if (hide) "${s.label("downloadsTitle")} $number" else task.title
     val color: ColorProvider = if (task.state == "failed") GlanceTheme.colors.error else GlanceTheme.colors.onSurface
     Column(modifier = GlanceModifier.fillMaxWidth()) {
         Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -158,12 +157,11 @@ class OnDeckWidget : FushiGlanceWidget() {
         val covers = remember(items, hide) { items.map { it to (if (hide) null else WidgetBitmaps.load(it.cover, 240)) } }
         if (snapshot == null || deck == null || deck.state != "ok" || items.isEmpty()) {
             val message = when (deck?.state) {
-                "off" -> snapshot?.label("onDeckOff", "Server items are off: enable them in the media server settings")
-                    ?: "Server items are off"
-                "ok" -> snapshot?.label("onDeckEmpty", "Nothing in progress") ?: "Nothing in progress"
-                else -> snapshot?.label("onDeckNoServers", "No media servers") ?: "No media servers"
+                "off" -> snapshot.label("onDeckOff")
+                "ok" -> snapshot.label("onDeckEmpty")
+                else -> snapshot.label("onDeckNoServers")
             }
-            SetupHint(null, message)
+            MessageHint(message)
         } else {
             OnDeckContent(context, snapshot, covers, hide)
         }
@@ -178,7 +176,7 @@ private fun OnDeckContent(
     hide: Boolean,
 ) {
     val size = sizeClass()
-    val header = s.label("onDeckTitle", "On deck")
+    val header = s.label("onDeckTitle")
     WidgetRoot(url = null) {
         Column(modifier = GlanceModifier.fillMaxSize()) {
             Label(header, GlanceTheme.colors.primary)
@@ -205,7 +203,7 @@ private fun OnDeckContent(
                             Cover(item.asMedia(), bitmap, GlanceModifier.fillMaxWidth().defaultWeight(), hidden = hide)
                             Spacer(GlanceModifier.height(3.dp))
                             Text(
-                                if (hide) s.label("kind_${item.kind}", item.kind) else item.title,
+                                if (hide) s.kindLabel(item.kind) else item.title,
                                 maxLines = 1,
                                 style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 11.sp),
                             )
@@ -231,7 +229,7 @@ private fun OnDeckRow(
     bitmap: android.graphics.Bitmap?,
     hide: Boolean,
 ) {
-    val kind = s.label("kind_${item.kind}", item.kind)
+    val kind = s.kindLabel(item.kind)
     val title = if (hide) kind else item.title
     val detail = if (hide) "" else listOf(item.subtitle, item.server).filter { it.isNotEmpty() }.joinToString(" · ")
     Row(
