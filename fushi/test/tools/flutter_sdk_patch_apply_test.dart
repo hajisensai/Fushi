@@ -14,6 +14,8 @@ import 'package:test/test.dart';
 ///     调用方仓库上）；
 ///  2. 补丁集为空（删掉最后一个补丁、升级 Flutter 时版本目录被清空或整个删掉）
 ///     时，git SDK 照样收敛到「HEAD + 空补丁集」= HEAD，写 stamp，重跑不再改动。
+///  3. 打过补丁的批处理文件一律 CR LF：已经变成 LF 的（戳记还在）重跑会被认出、
+///     写回 CR LF（LF 批处理让 cmd 找不到标签，flutter.bat 死循环）。
 ///
 /// 在临时目录里搭假 SDK（补丁点名的文件取自真 SDK HEAD 的 blob），用脚本副本 +
 /// 补丁副本跑，不碰本机共用 SDK。
@@ -215,6 +217,49 @@ void main() {
       otherStatusBefore.stdout,
       reason: '调用方仓库的索引或工作区被改动了',
     );
+  });
+
+  test('打过补丁的 .bat 被写成 LF（戳记仍在）：重跑恢复 CR LF，再跑才 up to date', () {
+    // 2026-12-03 dist worker 现场：shared.bat / flutter.bat 变成 LF 后，cmd 找不到
+    // `:do_ensure_engine_version`，`|| GOTO acquire_lock` 无限重试，flutter --version
+    // 永不返回。旧脚本以被替换的文件自己为行尾参照、戳记的 diff 又剥掉了 CR，
+    // 所以 LF 永远修不回来。
+    final List<String> bats = touched
+        .where((String r) => r.endsWith('.bat'))
+        .toList();
+    expect(bats, isNotEmpty, reason: '补丁集里应有 SDK 启动脚本');
+    bool allCrlf(String rel) {
+      final String t = File('$sdk/$rel').readAsStringSync();
+      return '\n'.allMatches(t).length == '\r\n'.allMatches(t).length;
+    }
+
+    ok(apply(), '打上全部补丁');
+    for (final String rel in bats) {
+      expect(allCrlf(rel), isTrue, reason: '$rel 打补丁后应是 CR LF');
+    }
+
+    for (final String rel in bats) {
+      final File f = File('$sdk/$rel');
+      f.writeAsStringSync(f.readAsStringSync().replaceAll('\r\n', '\n'));
+    }
+    final ProcessResult healed = apply();
+    ok(healed, 'LF 启动脚本上重跑');
+    expect(
+      healed.stdout as String,
+      isNot(contains('Flutter SDK patches up to date')),
+      reason: 'LF 的启动脚本不能被当成已是目标状态',
+    );
+    for (final String rel in bats) {
+      expect(allCrlf(rel), isTrue, reason: '$rel 应恢复成 CR LF：${healed.stdout}');
+      expect(
+        File('$sdk/$rel').readAsStringSync(),
+        contains('git rev-parse --local-env-vars'),
+        reason: '$rel 恢复后仍应带着补丁',
+      );
+    }
+    final ProcessResult again = apply();
+    ok(again, '恢复后重跑');
+    expect(again.stdout as String, contains('Flutter SDK patches up to date'));
   });
 
   test('补丁集为空（版本目录清空 / 删掉）：git SDK 回到 HEAD，写 stamp，重跑不改', () {
