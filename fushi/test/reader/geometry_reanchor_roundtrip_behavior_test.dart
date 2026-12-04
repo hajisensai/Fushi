@@ -64,7 +64,6 @@ void main() {
 /// The harness receives an installer function, never a path or executable text
 /// from command-line arguments. The complete shell remains under test.
 String _productionFixtureSource(File jsTest) {
-  final String paginatedSource = readerEngineModeJs(ReaderViewMode.paginated);
   // 生产注入的进度组装（落库的 char_offset 就从这里来），原样执行。
   final String engine = ReaderEngineBundle.assemble(ReaderViewMode.paginated);
   final int progressStart = engine.indexOf(
@@ -79,13 +78,12 @@ String _productionFixtureSource(File jsTest) {
   );
   return '''
 const runCases = require(${jsonEncode(jsTest.absolute.path)});
-function installStudyUnits(window) {
-${readerEngineFile('study_unit')}
-}
 function installProductionShell(window, document, getComputedStyle, Node,
     NodeFilter, requestAnimationFrame, setTimeout, CSS, Highlight) {
-  installStudyUnits(window);
-$paginatedSource
+  // 与生产 install.js 同一份 shell 阶段（selection、学习单位、core、paginated 模块……）。
+  var C = {};
+  var K = ${jsonEncode(ReaderEngineConstants.values)};
+${readerEngineShellStageJs(ReaderViewMode.paginated)}
   installProgressAssembly(window);
 }
 function installProgressAssembly(window) {
