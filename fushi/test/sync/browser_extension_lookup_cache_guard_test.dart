@@ -28,7 +28,21 @@ void main() {
       );
       final int remoteEnd = source.indexOf('\n  @override', remoteStart + 1);
       expect(remoteEnd, greaterThan(remoteStart));
-      final String remoteSearch = source.substring(remoteStart, remoteEnd);
+      expect(
+        source.substring(remoteStart, remoteEnd),
+        contains('.lookupForRequester('),
+        reason: '扩展本机查词必须走 DictionaryLookupService.lookupForRequester',
+      );
+      // 缓存 / 远端开关固定在 lookupForRequester 这一个入口里（F7 第二轮从 AppModel 拆出）。
+      final String service = File(
+        'lib/src/models/dictionary_lookup_service.dart',
+      ).readAsStringSync().replaceAll('\r\n', '\n');
+      final int forStart = service.indexOf(
+        'Future<DictionarySearchResult> lookupForRequester(',
+      );
+      expect(forStart, greaterThanOrEqualTo(0));
+      final int forEnd = service.indexOf(');\n', forStart);
+      final String remoteSearch = service.substring(forStart, forEnd);
       for (final String needle in const <String>[
         'searchWithWildcards: query.wildcards,',
         'maximumTerms: query.maxTerms,',

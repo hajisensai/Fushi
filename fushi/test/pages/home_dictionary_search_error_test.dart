@@ -17,6 +17,7 @@ import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// TODO-555 回归守卫：首页词典查词抛异常时不得永久转圈、不得永久阻塞「加载更多」。
 ///
@@ -76,7 +77,13 @@ class _ErrorSearchAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,

@@ -401,7 +401,7 @@ Future<void> _importDemoDictionaries(AppModel appModel) async {
   for (final File zip in zips) {
     final ValueNotifier<String> progress = ValueNotifier<String>('');
     try {
-      await appModel.importDictionary(
+      await appModel.dictionaryMaintenance.importDictionary(
         file: zip,
         progressNotifier: progress,
         onImportSuccess: () {},

@@ -12,6 +12,7 @@ import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/dictionary_maintenance_service.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
 import 'package:fushi/src/ops/ctl_game_routes.dart';
@@ -109,8 +110,31 @@ class _TestAppModel extends AppModel {
   }
 
   @override
+  DictionaryMaintenanceService get dictionaryMaintenance => _maintenance;
+  late final DictionaryMaintenanceService _maintenance = _TestMaintenance(this);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo),
+      );
+
+  @override
+  late final DictionaryRepository dictRepo = _TestAppModelDict(this);
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+/// 词典维护替身：导入 / 删除落到 [_TestAppModel.stored]（已提交状态）。
+class _TestMaintenance extends DictionaryMaintenanceService {
+  _TestMaintenance(this._app) : super(_app, _app.dictionaryLookup);
+
+  final _TestAppModel _app;
+
+  @override
   Future<void> deleteDictionary(Dictionary dictionary) async {
-    stored.removeWhere((Dictionary d) => d.name == dictionary.name);
+    _app.stored.removeWhere((Dictionary d) => d.name == dictionary.name);
   }
 
   /// 导入 = 按文件名（去扩展名）新增一本 term 词典。
@@ -127,30 +151,18 @@ class _TestAppModel extends AppModel {
     Dictionary? replaceTarget,
   }) async {
     final String name = file.uri.pathSegments.last.split('.').first;
-    stored.add(
+    _app.stored.add(
       Dictionary(
         name: name,
         formatKey: 'yomichan',
-        order: stored.length,
+        order: _app.stored.length,
         hiddenLanguages: <String>[],
       ),
     );
     onImportSuccess();
   }
-
-  @override
-  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
-      super.wirePreferencesForTesting(
-        prefsRepo is _TestAppModelPrefs
-            ? prefsRepo
-            : _TestAppModelPrefs(prefsRepo),
-      );
-
-  @override
-  late final DictionaryRepository dictRepo = _TestAppModelDict(this);
 }
 
-/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
 class _TestAppModelPrefs extends PreferencesRepository {
   _TestAppModelPrefs(super.base) : super.sharing();
 

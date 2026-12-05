@@ -1,5 +1,6 @@
-# app_model_domain_access_ratchet_test 的基线：lib 里每个文件经 AppModel 直取五个域服务
-# （.prefsRepo / .themeNotifier / .dictRepo / .mediaHistoryRepo / .audioCtrl）的次数。
+# app_model_domain_access_ratchet_test 的基线：lib 里每个文件经 AppModel 直取域服务
+# （.prefsRepo / .themeNotifier / .dictRepo / .mediaHistoryRepo / .audioCtrl；F7 第二轮起加
+# .appUpdates / .dictionaryLookup / .dictionaryMaintenance）的次数。
 # 只减不增：改成 ref.watch / ref.read 对应的 Provider（preferencesRepositoryProvider 等）
 # 或由调用方注入服务后，把这里的数字同步调低（数字比实际高也会红）。
 lib/main.dart	13
@@ -15,7 +16,7 @@ lib/src/creator/actions/add_to_stash_action.dart	5
 lib/src/creator/enhancements/local_audio_enhancement.dart	3
 lib/src/creator/enhancements/pop_from_stash_enhancement.dart	1
 lib/src/creator/enhancements/save_tags_enhancement.dart	1
-lib/src/dictionary/recommended_dictionary_installer.dart	1
+lib/src/dictionary/recommended_dictionary_installer.dart	2
 lib/src/feedback/feedback_reply_alerts.dart	2
 lib/src/feedback/feedback_service.dart	1
 lib/src/floating_ball/app_floating_ball_host.dart	4
@@ -23,7 +24,7 @@ lib/src/lookup/browser_extension_setup.dart	5
 lib/src/lookup/desktop_lookup_startup.dart	1
 lib/src/lookup/gal_hook_text_overlay_controller.dart	9
 lib/src/lookup/gal_ingame_lookup_controller.dart	1
-lib/src/lookup/global_lookup_controller.dart	20
+lib/src/lookup/global_lookup_controller.dart	22
 lib/src/lookup/lookup_audio_playback.dart	1
 lib/src/lookup/overlay_bridge_handlers.dart	5
 lib/src/media/acquisition/media_acquisition_backends.dart	1
@@ -40,12 +41,13 @@ lib/src/media/audiobook/tts/studio/tts_unvoiced_backfill.dart	1
 lib/src/media/collections/library_organize_runner.dart	2
 lib/src/media/downloads/download_execution_target.dart	1
 lib/src/media/drag_drop/reader_shelf_drop_router.dart	2
+lib/src/media/favorites/favorite_batch_mining.dart	1
 lib/src/media/favorites/favorite_batch_mining_runner.dart	10
 lib/src/media/library_curate/library_agent_review.dart	3
 lib/src/media/library_curate/library_curate_host.dart	1
 lib/src/media/links/media_link_inference_host.dart	1
 lib/src/media/links/media_link_opener.dart	1
-lib/src/media/listening_reminder_app.dart	6
+lib/src/media/listening_reminder_app.dart	8
 lib/src/media/manga/audio/manga_audio_line_editor.dart	1
 lib/src/media/manga/audio/manga_audio_package_page.dart	1
 lib/src/media/manga/audio/manga_audio_render_service.dart	1
@@ -79,12 +81,15 @@ lib/src/media/video/video_ocr_cli_consent.dart	4
 lib/src/media/video/video_settings_actions.dart	30
 lib/src/media/video/video_settings_cli.dart	13
 lib/src/media/video/video_settings_cli_ops.dart	5
+lib/src/models/app_updates_host.dart	1
+lib/src/models/dictionary_lookup_service.dart	2
+lib/src/models/dictionary_maintenance_service.dart	2
 lib/src/ops/ctl_ai_download_routes.dart	2
 lib/src/ops/ctl_collection_routes.dart	1
 lib/src/ops/ctl_data_routes.dart	1
-lib/src/ops/ctl_dictionary_routes.dart	26
+lib/src/ops/ctl_dictionary_routes.dart	37
 lib/src/ops/ctl_download_support.dart	1
-lib/src/ops/ctl_game_routes.dart	6
+lib/src/ops/ctl_game_routes.dart	7
 lib/src/ops/ctl_library_curate_routes.dart	1
 lib/src/ops/ctl_library_manage_routes.dart	1
 lib/src/ops/ctl_library_organize_routes.dart	1
@@ -100,6 +105,7 @@ lib/src/ops/ctl_settings_body_video_providers.dart	13
 lib/src/ops/ctl_settings_model_routes.dart	1
 lib/src/ops/ctl_settings_routes.dart	4
 lib/src/ops/ctl_tts_support.dart	2
+lib/src/ops/ctl_video_player_routes.dart	1
 lib/src/ops/ctl_video_routes.dart	3
 lib/src/ops/ctl_video_subtitle_routes.dart	7
 lib/src/ops/ctl_web_routes.dart	1
@@ -138,7 +144,7 @@ lib/src/pages/implementations/download_notice.dart	4
 lib/src/pages/implementations/fushi_web_browser_page.dart	17
 lib/src/pages/implementations/galgame_detail_page.dart	1
 lib/src/pages/implementations/galgame_home_page.dart	3
-lib/src/pages/implementations/game_stream_library_page.dart	1
+lib/src/pages/implementations/game_stream_library_page.dart	2
 lib/src/pages/implementations/games_library_page.dart	15
 lib/src/pages/implementations/history_reader_page.dart	2
 lib/src/pages/implementations/home_ai_agent_panel.dart	1
@@ -268,15 +274,15 @@ lib/src/settings/settings_schema_page_backdrop.dart	3
 lib/src/settings/settings_schema_reading.dart	16
 lib/src/settings/settings_schema_services.dart	33
 lib/src/settings/settings_schema_study_goals.dart	23
-lib/src/settings/settings_schema_system.dart	40
+lib/src/settings/settings_schema_system.dart	43
 lib/src/settings/settings_schema_video.dart	88
 lib/src/settings/settings_schema_web_browser.dart	21
-lib/src/settings/storage_usage_actions.dart	5
+lib/src/settings/storage_usage_actions.dart	6
 lib/src/srs/srs_app_runtime.dart	12
 lib/src/srs/srs_card_defs_layout.dart	1
 lib/src/srs/srs_providers.dart	15
 lib/src/startup/root_app_view.dart	7
-lib/src/sync/sync_settings_schema.dart	24
+lib/src/sync/sync_settings_schema.dart	25
 lib/src/sync/sync_settings_schema/data_root.part.dart	1
 lib/src/sync/sync_settings_schema/interconnect.part.dart	2
 lib/src/sync/sync_settings_schema/interconnect_link.part.dart	1

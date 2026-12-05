@@ -223,7 +223,7 @@ void main() {
       source.indexOf('\n  }\n', start),
     );
     expect(batchDelete, contains('_showDictionaryActionConfirmDialog('));
-    expect(batchDelete, contains('appModel.deleteDictionary(dictionary)'));
+    expect(batchDelete, contains('_maintenance.deleteDictionary(dictionary)'));
   });
 
   test('dictionary folder import is not Android-only', () {
@@ -258,7 +258,7 @@ void main() {
     expect(pickerSource, contains('FilePicker.platform.getDirectoryPath'));
     expect(
       folderImportSource,
-      contains('appModel.importDictionaryFromDirectory'),
+      contains('_maintenance.importDictionaryFromDirectory'),
     );
     expect(
       folderImportSource,
@@ -362,7 +362,7 @@ void main() {
     // 文件选择器与拖放共用 _importDictionaryPaths（不另起一条导入旁路）。
     expect(source, contains('Future<void> _importDictionaryPaths('));
     expect(source, contains('await _importDictionaryPaths(paths)'));
-    expect(source, contains('appModel.importDictionary('));
+    expect(source, contains('_maintenance.importDictionary('));
   });
 
   test(

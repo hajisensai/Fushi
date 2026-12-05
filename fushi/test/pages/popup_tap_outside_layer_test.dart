@@ -12,6 +12,7 @@ import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// TODO-834（反转 TODO-720 / BUG-403）：区分两种「点弹窗外」——
 ///  (A) 点**所有弹窗矩形外**的真空白（全屏 barrier `onTap`）= 一次性清整栈，触发会话
@@ -39,7 +40,13 @@ class TapOutsideTestAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,

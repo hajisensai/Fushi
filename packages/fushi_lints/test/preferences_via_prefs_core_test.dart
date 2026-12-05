@@ -275,6 +275,44 @@ int f(AppModel app, int Function(bool Function(AppModel)) select) {
         t.lintAt(src, 'isDatabaseOpen'),
       ]);
     },
+    'readyCheck_interfaceForwardedSource_reported':
+        (PreferencesViaPrefsCoreTest t) async {
+          // 宿主把装载状态经一个小接口转给拆出去的域（AppUpdatesContext.isDatabaseReady）：
+          // 判据只看被访问元素自己的标记，不顺着找实现类的覆盖——接口上的抽象声明不带
+          // @loadState，经接口的读取就对账本不可见。所以接口声明必须带标记（带了才算），
+          // 实现类覆盖带标记而接口没带的那种写法不算（锁住「为什么接口上要标」）。
+          const String src = '''
+import 'package:fushi_core/src/prefs/load_state.dart';
+
+abstract interface class MarkedContext {
+  @loadState
+  bool get isDatabaseReady;
+}
+
+abstract interface class UnmarkedContext {
+  bool get isDatabaseReady;
+}
+
+class Host implements UnmarkedContext {
+  @override
+  @loadState
+  bool get isDatabaseReady => true;
+}
+
+int f(MarkedContext marked, UnmarkedContext unmarked) {
+  if (!marked.isDatabaseReady) return 0;
+  if (!unmarked.isDatabaseReady) return 1;
+  return 2;
+}
+''';
+          await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            t.lintAt(
+              src,
+              'isDatabaseReady) return 0',
+              length: 'isDatabaseReady'.length,
+            ),
+          ]);
+        },
     'readyCheck_insideOwner_fieldReads': (PreferencesViaPrefsCoreTest t) async {
       // 来源字段在声明类里：写不算、`?? throw` / `!` 不算、带标记成员的体里不算；
       // `_prefsRepo?.x ?? 默认`（复审列的 AppModel 内部写法）与没带标记的成员体里

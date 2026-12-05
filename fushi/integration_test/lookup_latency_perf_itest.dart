@@ -200,7 +200,7 @@ void main() {
       for (int pass = 0; pass < 2; pass++) {
         for (final String probe in probes) {
           final Stopwatch sw = Stopwatch()..start();
-          final result = await appModel.lookup(
+          final result = await appModel.dictionaryLookup.lookup(
             LookupQuery(rawTerm: probe, maxTerms: appModel.maximumTerms),
           );
           sw.stop();
@@ -258,7 +258,7 @@ Future<bool> _importPerfDictionaries(
     final ValueNotifier<String> progress = ValueNotifier<String>('');
     bool ok = false;
     try {
-      await appModel.importDictionary(
+      await appModel.dictionaryMaintenance.importDictionary(
         file: zip,
         progressNotifier: progress,
         onImportSuccess: () => ok = true,

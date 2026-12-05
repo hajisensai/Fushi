@@ -24,19 +24,19 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_language_target.dart'
     show resolveSubtitleLanguageTarget;
 import 'package:fushi/src/media/video/bluray_disc_collection_artwork.dart';
 import 'package:fushi/src/models/app_pref_mirrors.dart';
-import 'package:fushi/src/prefs/app_pref_keys.dart' show updateFeedEnabledPref;
 import 'package:fushi/src/models/asset_licenses.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/derived_value_listenable.dart';
 import 'package:fushi/src/updates/host_self_update_service.dart';
-import 'package:fushi/src/updates/local_update_notifier.dart';
 import 'package:fushi/src/updates/update_check_scheduler.dart';
 import 'package:fushi/src/updates/whats_new.dart';
 import 'package:fushi/src/utils/misc/build_version.dart'
     show resolveCurrentAppVersion;
 import 'package:fushi/src/updates/app_update_check.dart';
-import 'package:fushi/src/updates/usage_heartbeat.dart';
+import 'package:fushi/src/models/app_updates_host.dart';
+import 'package:fushi/src/models/dictionary_lookup_service.dart';
+import 'package:fushi/src/models/dictionary_maintenance_service.dart';
 import 'package:fushi_engine/media/metadata/books/rakuten_books.dart'
     show RakutenBooksCredentials;
 import 'package:fushi_engine/foundation/host_steps.dart';
@@ -71,13 +71,8 @@ import 'package:fushi/src/sync/remote_library_cache.dart'
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
     show resolveSubtitleDownloadLanguage;
 import 'package:fushi/src/pages/implementations/updates_center_open.dart';
-import 'package:fushi/src/feedback/feedback_reply_alerts.dart'
-    show feedbackReplyNotificationsEnabled;
-import 'package:fushi/src/feedback/feedback_reply_state.dart'
-    show decodeFeedbackNotificationPayload;
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
     show openFeedbackTicket;
-import 'package:fushi/src/updates/update_notifier.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -152,14 +147,12 @@ import 'package:fushi/src/pages/implementations/text_segmentation_dialog_page.da
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/section_tab_order.dart'
     show
         PrefsSectionTabOrderStore,
         SectionTabOrderStore,
         sectionTabOrderAppFallback;
-import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
@@ -168,7 +161,6 @@ import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi/src/utils/misc/word_audio_resolver.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
-import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 import 'package:fushi/src/media/collections/library_organize_runner.dart'
@@ -181,9 +173,6 @@ import 'package:fushi/src/media/override_thumbnail_migration.dart';
 import 'package:fushi_engine/ai/ai_video_search_assistant.dart';
 import 'package:fushi_engine/ai/ai_relay.dart' show aiRelayTransport;
 import 'package:fushi/src/ai/ai_interconnect_relay.dart';
-import 'package:fushi/src/models/dictionary_download_controller.dart';
-import 'package:fushi/src/models/dictionary_format_upgrade.dart';
-import 'package:fushi/src/models/dictionary_download_resume.dart';
 import 'package:fushi/src/onboarding/recommended_pack_download_controller.dart';
 import 'package:fushi/src/onboarding/recommended_pack_tutorial_state.dart';
 import 'package:fushi/src/ops/op_gates.dart' show OpGatesHost;
@@ -215,7 +204,6 @@ import 'package:fushi/src/storage/storage_usage_service.dart'
 import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/startup/startup_timeline.dart';
-import 'package:fushi/src/utils/misc/error_details_dialog.dart';
 import 'package:fushi/src/utils/net/app_network_bindings.dart';
 import 'package:fushi/src/media/drag_drop/desktop_drop_reinitializer.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -241,8 +229,6 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
-import 'package:fushi/src/dictionary/dict_resource_materializer.dart';
-import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/dictionary/dict_style_rules.dart';
 import 'package:fushi/src/dictionary/transform_description_locale.dart';
 import 'package:fushi/src/reader/dictionary_style_css.dart';
@@ -257,8 +243,6 @@ import 'package:fushi/src/lookup/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/lookup/lookup_ime_channel.dart';
 import 'package:fushi/src/lookup/lookup_ime_language.dart';
-import 'package:fushi/src/lookup/lookup_match_measure.dart'
-    show LookupMatchSearchHost;
 import 'package:fushi/src/media/tracking/tracking_series_card_open.dart'
     show TrackingSeriesCardHost;
 import 'package:fushi/src/lookup/overlay_stat_source.dart';
@@ -572,12 +556,9 @@ import 'package:fushi/src/media/audiobook/floating_lyric_context.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_lookup_host.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_style.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_lookup_routing.dart';
-import 'package:fushi/src/media/listening_reminder.dart'
-    show kListeningReminderNotificationPayload;
 import 'package:fushi/src/migration/migration_readonly.dart';
 import 'package:fushi/src/migration/migration_target_channel.dart';
 import 'package:fushi/src/models/audio_source_config.dart';
-import 'package:fushi/src/models/dictionary_import_manager.dart';
 import 'package:fushi/src/models/file_export_manager.dart';
 import 'package:fushi/src/models/local_audio_manager.dart';
 import 'package:fushi_engine/models/local_audio_content_id.dart';
@@ -772,6 +753,29 @@ final Provider<DictionaryRepository> dictionaryRepositoryProvider =
           ref.watch(appProvider.select((AppModel m) => m.dictRepo)),
     );
 
+/// 进程级的查词服务（[DictionaryLookupService]）。实例不换代（依赖现取），只随 [appProvider]
+/// 换模型时变。
+final Provider<DictionaryLookupService> dictionaryLookupProvider =
+    Provider<DictionaryLookupService>(
+      (Ref<DictionaryLookupService> ref) =>
+          ref.watch(appProvider.select((AppModel m) => m.dictionaryLookup)),
+    );
+
+/// 进程级的词典维护服务（[DictionaryMaintenanceService]）。
+final Provider<DictionaryMaintenanceService> dictionaryMaintenanceProvider =
+    Provider<DictionaryMaintenanceService>(
+      (Ref<DictionaryMaintenanceService> ref) => ref.watch(
+        appProvider.select((AppModel m) => m.dictionaryMaintenance),
+      ),
+    );
+
+/// 进程级的更新提醒域（[AppUpdatesHost]）。更新中心投递服务随库会话换代，经
+/// [AppUpdatesHost.feed] 现取。
+final Provider<AppUpdatesHost> appUpdatesProvider = Provider<AppUpdatesHost>(
+  (Ref<AppUpdatesHost> ref) =>
+      ref.watch(appProvider.select((AppModel m) => m.appUpdates)),
+);
+
 /// 进程级的音频控制（播放流、音频 handler）。
 final Provider<AudioController> audioControllerProvider =
     Provider<AudioController>(
@@ -904,26 +908,6 @@ enum BackgroundListenResult {
 ///
 /// 实现与正则住在 `lookup/lookup_edge_punctuation.dart`（取词层也要用），此处 re-export。
 
-/// 词典搜索结果缓存键的单一真相，逐字不变（变=缓存击穿/旧条目命中不了）。格式：
-/// `<term.length>:<term>/<maxTerms>/<maxResults>`。此前是 [AppModel.lookup]
-/// 内联插值，无法独立断言「键格式不漂移」。
-///
-/// [scanLength]：本次查词交给引擎的扫描窗口（[FushiDicts.scanLength]，反馈
-/// ezCjUoU2QM）。同一个查询串在不同窗口下最长匹配不同，键必须带它；出厂值时后缀为空，
-/// 键与此前逐字相同（[scanLengthCacheSuffix]）。
-@visibleForTesting
-String buildSearchCacheKey({
-  required String term,
-  required int maxTerms,
-  required int maxResults,
-  required int scanLength,
-  bool chineseSimpToTrad = false,
-}) {
-  return '${term.length}:$term/$maxTerms/$maxResults'
-      '${scanLengthCacheSuffix(scanLength)}'
-      '${chineseSimpToTrad ? '/zh' : ''}';
-}
-
 /// 「按中文处理（引擎双向展开简体 ↔ 繁體拼写）」的唯一判据（反馈 3FY6vTqwV-）。
 ///
 /// * 查词语言已知（[lookupLanguage] 非空：远端声明 / 媒体页登记 / 全局默认内容语言）→
@@ -949,21 +933,6 @@ bool lookupUsesChineseScriptVariants({
     return isChineseLanguageTag(lookupLanguage);
   }
   return filters.hasChineseTermDictionary;
-}
-
-/// [AppModel.lookup] 本机部分的结局。
-class _LocalDictionaryLookup {
-  const _LocalDictionaryLookup(DictionarySearchResult this.result)
-    : isTerminal = false;
-
-  /// 本机没有命中：调用方可以继续问远端。
-  const _LocalDictionaryLookup.noMatch() : result = null, isTerminal = false;
-
-  /// 引擎未就绪，或请求在后台关停时被作废：直接以空结果收尾，不再问远端。
-  const _LocalDictionaryLookup.finalEmpty() : result = null, isTerminal = true;
-
-  final DictionarySearchResult? result;
-  final bool isTerminal;
 }
 
 /// 主库开库后是否起入库后增强 worker（`AppModel._startLibraryEnrichment`）。生产恒为
@@ -1036,7 +1005,8 @@ class AppModel
         MusicPluginQualityHost,
         AudioProductionHost,
         ExternalStorageAccess,
-        LookupMatchSearchHost,
+        DictionaryServicesHost,
+        AppUpdatesContext,
         StudyGoalHost,
         TrackingSeriesCardHost,
         AiringCalendarHost,
@@ -1451,11 +1421,11 @@ class AppModel
             scrapeController: () async => videoScrapeControllerResolver?.call(),
             refreshDictionaryCache: () async {
               // host 侧（互联对端上传/删除词典）直接改 DB，Dart 侧内存 cache 不会自己
-              // 跟上：不先 loadFromDb，_rebuildDictPathsCacheAsync 读的还是旧列表，刚被
+              // 跟上：不先 loadFromDb，引擎重装读的还是旧列表，刚被
               // 删掉的那本会被重新映射回引擎——幽灵词典，且它的目录再也删不掉
               // （BUG-1756）。
               await dictRepo.loadFromDb();
-              await _rebuildDictPathsCacheAsync();
+              await dictionaryLookup.reloadEngine();
               dictRepo.clearDictionaryResultsCache();
             },
             runExclusive: runExclusiveWithSync,
@@ -1865,6 +1835,7 @@ class AppModel
   }
 
   /// Used for showing dialogs without needing to pass around a [BuildContext].
+  @override
   GlobalKey<NavigatorState> get navigatorKey => _navigatorKey;
   late final GlobalKey<NavigatorState> _navigatorKey =
       GlobalKey<NavigatorState>();
@@ -1925,6 +1896,7 @@ class AppModel
   /// 它是装载状态（`@loadState`）：只当**库的**生命周期门用（换库窗口里不取 [database]、
   /// 不开新的库工作），每一处在 lint 账本里写明理由；不拿它门控偏好读取给默认值——偏好
   /// 直接读 [prefsRepo]（换库窗口里是上一代已装载的值）。
+  @override
   @loadState
   bool get isDatabaseReady => _session?.isOpen ?? false;
 
@@ -2015,7 +1987,7 @@ class AppModel
           dictionaryRepository ??
           DictionaryRepository(
             session.database,
-            onCacheRebuild: _rebuildDictPathsCache,
+            onCacheRebuild: dictionaryLookup.requestEngineReschedule,
             // 查词历史在首帧之后才落进内存（主进程 deferHistory），到了让词典页重画。
             onHistoryLoaded: notifyListeners,
             isLowMemory: () => prefsRepo.lowMemoryMode,
@@ -2468,182 +2440,49 @@ class AppModel
   PreferencesRepository get prefsRepo =>
       _prefsRepo ?? (throw PrefsNotLoadedError('偏好还没装载：偏好只在 AppModel 初始化完成后读'));
 
-  /// v101 统一更新提醒。懒建：四个投递方（番剧订阅检查、漫画库刷新、扩展检查、
-  /// app 版本检查）与更新页共用这一份，进程内单例。
-  ///
-  /// **不放 `initialise()`**：弹窗词典与悬浮词典是另外两个 entry point，不经
-  /// `initialise()`，而它们也可能间接走到会投递的代码路径；懒 getter 让「谁用谁
-  /// 建」，用不到的进程一分钱不花（与 `installAsrHostBindings` 那处同类教训）。
-  ///
-  /// 它握着这一代的连接与偏好仓库：随这一代丢弃，下一代按新连接懒建。
-  late final OwnedSlot<UpdateFeedService> _updateFeedServiceSlot =
-      OwnedSlot<UpdateFeedService>(
-        'updateFeedService',
-        (UpdateFeedService _) {},
-      );
-  UpdateFeedService get updateFeedService => _updateFeedServiceSlot.obtain(
-    _ownerScope,
-    () => UpdateFeedService(
-      database: database,
-      prefs: prefsRepo,
-      notifier: systemNotifier,
-      notificationText: localizedUpdateNotificationText,
+  /// 查词域（[DictionaryLookupService]）：本机 / 远端查词、词典引擎装载排期、远端词典
+  /// 服务器可达性。进程级；依赖经 [DictionaryServicesHost]（本类实现）现取。Riverpod 侧经
+  /// [dictionaryLookupProvider] 取。
+  late final DictionaryLookupService dictionaryLookup = DictionaryLookupService(
+    this,
+  );
+
+  /// 词典维护域（[DictionaryMaintenanceService]）：导入、自动更新、重下、删除、格式升级，
+  /// 以及下载 / 更新任务的互斥锁。Riverpod 侧经 [dictionaryMaintenanceProvider] 取。
+  late final DictionaryMaintenanceService dictionaryMaintenance =
+      DictionaryMaintenanceService(this, dictionaryLookup);
+
+  /// 更新提醒域（[AppUpdatesHost]）：系统通知后端、更新中心、后台更新检查、安装心跳、
+  /// 通知点击路由。进程级、懒；更新中心的投递服务随库会话换代（[_ownerScope]）。界面入口与
+  /// 在线源探针表是这里接的线。Riverpod 侧经 [appUpdatesProvider] 取。
+  late final AppUpdatesHost appUpdates = AppUpdatesHost(
+    context: this,
+    ownerScope: () => _ownerScope,
+    probes: _updateProbes,
+    extensionKinds: () => _extensionHostsForUpdateCheck.keys.toSet(),
+    executableVersion: () => packageInfo.version,
+    channel: () => appUpdateChannelOf(this),
+    routes: AppUpdateNotificationRoutes(
+      navigatorContext: () => navigatorKey.currentContext,
+      bringMainWindowToFront:
+          DesktopLookupService.instance.bringMainWindowToFront,
+      openFeedbackTicket: openFeedbackTicket,
+      openUpdatesCenter: openUpdatesCenter,
+      openUpdateFeedEntry: openUpdateFeedEntry,
     ),
   );
 
-  /// 本进程唯一的系统通知后端（更新提醒与反馈回复提醒共用）。
-  ///
-  /// 必须只有一份：`flutter_local_notifications` 的插件是进程内单例，点击回调只有
-  /// 一个槽位，谁最后 `initialize` 谁赢——两个消费方各建一份，先建的那方的通知点了
-  /// 就没反应。所以点击统一进 [_onSystemNotificationResponse]，按载荷分派。
-  /// 懒建，理由同 [updateFeedService]。
-  UpdateNotifier? _systemNotifier;
-  UpdateNotifier get systemNotifier =>
-      _systemNotifier ??= LocalUpdateNotifier.isSupportedPlatform
-      ? LocalUpdateNotifier(
-          appName: 'Fushi',
-          androidChannelName: t.notification_channel_updates,
-          groupTitle: t.updates_notification_header,
-          onResponse: _onSystemNotificationResponse,
-        )
-      : const NoopUpdateNotifier();
-
-  /// 用户点了系统通知。先把窗口唤到前台——Windows 的 toast 激活只是回调进程，
-  /// 不会替我们把主窗拉起来。连续收听提醒 → 到此为止。反馈回复通知 → 那条反馈的详情；其余是更新提醒：
-  /// 本体 / 「打开」→ 那条更新的落点（番剧 = 播放该集）；「查看更新」/ 载荷解不出 /
-  /// 条目已被清 → 更新中心。
-  Future<void> _onSystemNotificationResponse(
-    UpdateNotificationResponse response,
-  ) async {
-    await DesktopLookupService.instance.bringMainWindowToFront();
-    // 连续收听提醒：唤到前台就是全部（提醒本身已经在通知里说完了）。
-    if (response.payload == kListeningReminderNotificationPayload) return;
-    final BuildContext? context = navigatorKey.currentContext;
-    if (context == null || !context.mounted) return;
-    final String? feedbackId = decodeFeedbackNotificationPayload(
-      response.payload,
-    );
-    if (feedbackId != null) {
-      await openFeedbackTicket(context, feedbackId);
-      return;
-    }
-    if (!isDatabaseReady) return;
-    final UpdateNotificationPayload? payload = UpdateNotificationPayload.decode(
-      response.payload,
-    );
-    final UpdateFeedEntryRow? entry =
-        payload == null || response.actionId == kUpdateNotificationActionViewAll
-        ? null
-        : await database.getUpdateFeedEntry(payload.entryId);
-    if (!context.mounted) return;
-    if (entry == null) {
-      await openUpdatesCenter(context, updateFeedService);
-      return;
-    }
-    // 与更新中心页同序：先标已读（「点开过」不取决于跳转成败），再跳。
-    await updateFeedService.markSeen(<String>[entry.entryId]);
-    if (!context.mounted) return;
-    await openUpdateFeedEntry(context, entry);
-  }
-
-  /// 「打开落点」按钮的文案，按域。
-  static String _openActionLabel(UpdateFeedKind kind) => switch (kind) {
-    UpdateFeedKind.videoEpisode => t.updates_notification_open_video_episode,
-    UpdateFeedKind.mangaChapter => t.updates_notification_open_manga_chapter,
-    UpdateFeedKind.mangaExtension ||
-    UpdateFeedKind.animeExtension ||
-    UpdateFeedKind.novelExtension =>
-      t.updates_notification_open_manga_extension,
-    UpdateFeedKind.appRelease => t.updates_notification_open_app_release,
-  };
-
-  /// 通知文案的本地化外壳。服务层默认实现只组装结构（那一层要能在纯 Dart 单测里
-  /// 跑，slang 的 `t` 需要 Flutter binding），这里补上句子与按钮。
-  ///
-  /// 正文 = 副标题 · 发布时刻（`MM-dd HH:mm`，本地化无关——toast 一行放不下
-  /// 长格式，17 种语言一致）；多条时「第一条 等 N 项」。时刻只在**单条**时进正文：
-  /// 汇总条的时刻属于谁说不清。
-  static UpdateNotificationText localizedUpdateNotificationText(
-    UpdateFeedKind kind,
-    List<UpdateFeedDraft> fresh,
-  ) {
-    final UpdateFeedDraft first = fresh.first;
-    final String openLabel = _openActionLabel(kind);
-    final String viewAllLabel = t.updates_notification_view_all;
-    if (fresh.length == 1) {
-      final int? publishedAt = first.publishedAt;
-      final String body = <String>[
-        if (first.subtitle case final String subtitle when subtitle.isNotEmpty)
-          subtitle,
-        if (publishedAt != null)
-          _shortMoment(DateTime.fromMillisecondsSinceEpoch(publishedAt)),
-      ].join(' · ');
-      return UpdateNotificationText(
-        title: first.title,
-        body: body,
-        openLabel: openLabel,
-        viewAllLabel: viewAllLabel,
-      );
-    }
-    final String firstLine = first.subtitle == null || first.subtitle!.isEmpty
-        ? first.title
-        : '${first.title} · ${first.subtitle}';
-    return UpdateNotificationText(
-      title: first.title,
-      body: t.updates_notification_summary(
-        first: firstLine,
-        count: fresh.length - 1,
-      ),
-      openLabel: openLabel,
-      viewAllLabel: viewAllLabel,
-    );
-  }
-
-  /// `MM-dd HH:mm`：[FushiTimeFormat.dayKey] 去掉年份 + [FushiTimeFormat.hourMinute]。
-  static String _shortMoment(DateTime time) =>
-      '${FushiTimeFormat.dayKey(time).substring(5)} '
-      '${FushiTimeFormat.hourMinute(time)}';
-
-  UpdateCheckScheduler? _updateCheckScheduler;
-  UsageHeartbeat? _usageHeartbeat;
-
-  /// 启动后台更新检查（漫画新章 + 漫画扩展）。幂等，重复调用不再起第二个定时器。
-  ///
-  /// **番剧不在这里**：订阅服务有自己的相位学习节奏。**app 版本也不在这里**：
-  /// 启动期的 `UpdateChecker.scheduleCheck` 已经在查，那条链路顺手把结果投给更新
-  /// 中心即可（见 home_page 的 onUpdateAvailable），再排一个定时器只会重复请求。
+  /// 后台更新检查的探针表（[AppUpdatesHost.startUpdateChecks] 排期）。这里只是在线源宿主的
+  /// 接线：各探针要不要、怎样借用已建的 Mihon / 扩展宿主。
   ///
   /// 扩展两个 probe（漫画 / 视频）在「后台自动更新扩展」开着时，没建 manager 也会
-  /// 为已装扩展建一个（见 [_shouldCreateMihonForUpdateCheck]）；其余情况与下面同理。
+  /// 为已装扩展建一个（见 [_shouldCreateMihonForUpdateCheck]）。
   ///
   /// 漫画两个 probe 都**不主动拉起 Mihon runtime**：`mihonManager` 是懒建的，为了
   /// 后台检查而在启动时拉起一个 sidecar 进程，对没用过在线漫画的用户是纯亏。没起
   /// 来就这一轮跳过，等用户用过一次之后的检查自然会覆盖。
-  void startUpdateChecks() {
-    if (_updateCheckScheduler != null) return;
-    final UpdateFeedService feed = updateFeedService;
-    // 通知后端在这里（HomePage 已就绪、navigator 已存在）初始化：点击回调与
-    // 冷启动回放都要有可跳转的 context。
-    // 反馈回复提醒共用同一个通知后端：更新提醒的系统通知关着、反馈回复开着时，
-    // 点击回调与冷启动回放也得挂上，否则点反馈通知拉起的 app 不会跳到那条反馈。
-    unawaited(
-      feed.warmUpNotifier(
-        otherConsumers: feedbackReplyNotificationsEnabled(prefsRepo),
-      ),
-    );
-    final UpdateCheckScheduler scheduler = UpdateCheckScheduler(
-      db: database,
-      // 番剧新集域只看 `video_library_auto_update`，不看提醒开关（见
-      // [updateCheckKindGate]）。
-      isKindEnabled: updateCheckKindGate(
-        videoLibraryAutoUpdate: () => prefsRepo.videoLibraryAutoUpdate,
-        notifyEnabled: (UpdateFeedKind kind) =>
-            prefsRepo.get(updateFeedEnabledPref(kind)),
-      ),
-      // BUG-5387 审查遗留：后台更新探针都是后台写手（联网查新集 / 新章节并写库、
-      // 投递更新中心），统一登记成当前库的后台工作——换库时关库等它们停稳，在途
-      // 请求随关库中断。
-      probes: _probesAsDatabaseWork(<UpdateFeedKind, UpdateProbe>{
+  Map<UpdateFeedKind, UpdateProbe> _updateProbes(UpdateFeedService feed) =>
+      <UpdateFeedKind, UpdateProbe>{
         UpdateFeedKind.videoEpisode: () => runVideoLibraryUpdateProbe(
           database: database,
           feed: feed,
@@ -2671,45 +2510,7 @@ class AppModel
         for (final MapEntry<UpdateFeedKind, OnlineHostRegistration> host
             in _extensionHostsForUpdateCheck.entries)
           host.key: () => _runExtensionProbe(feed, host.value),
-      }),
-      // 自动更新开着时：各扩展域在启动这一轮无视 24 小时间隔照查——自动安装
-      // 只在「刚启动、还没碰过在线源」时做，被推迟的更新要在下次启动兑现。
-      dueOnStart: prefsRepo.mihonExtensionAutoUpdate
-          ? _extensionHostsForUpdateCheck.keys.toSet()
-          : const <UpdateFeedKind>{},
-    );
-    _updateCheckScheduler = scheduler;
-    scheduler.start();
-    // 安装统计心跳（iOS / 关了开关时它自己不发）：与更新检查同生命周期。
-    final UsageHeartbeat heartbeat = UsageHeartbeat.forFushi(
-      prefs: prefsRepo,
-      executableVersion: packageInfo.version,
-      channel: () => appUpdateChannelOf(this).name,
-    );
-    _usageHeartbeat = heartbeat;
-    heartbeat.start();
-  }
-
-  /// 把每个更新探针包成「当前库的后台工作」（见 [FushiDatabase.runBackgroundWork]）。
-  /// 每次跑探针时才取 [_database]：换过库后跑的探针登记在新库上。
-  Map<UpdateFeedKind, UpdateProbe> _probesAsDatabaseWork(
-    Map<UpdateFeedKind, UpdateProbe> probes,
-  ) => <UpdateFeedKind, UpdateProbe>{
-    for (final MapEntry<UpdateFeedKind, UpdateProbe> entry in probes.entries)
-      entry.key: () => _database.runBackgroundWork<void>(
-        'updates.${entry.key.name}',
-        (DatabaseWorkToken _) => entry.value(),
-      ),
-  };
-
-  Future<void> stopUpdateChecks() async {
-    final UpdateCheckScheduler? scheduler = _updateCheckScheduler;
-    final UsageHeartbeat? heartbeat = _usageHeartbeat;
-    _updateCheckScheduler = null;
-    _usageHeartbeat = null;
-    await scheduler?.stop();
-    await heartbeat?.stop();
-  }
+      };
 
   /// Media history and search history, extracted for testability.
   late MediaHistoryRepository mediaHistoryRepo;
@@ -2938,6 +2739,7 @@ class AppModel
   /// 本代的词典仓库。没有开着的库会话就抛（BUG-5637：以前是 late 字段 + 一个没标记的
   /// 「就绪了没有」布尔，约 20 处读成值给空表 / 默认值）；仓库自己装载前读也抛
   /// （[DictionaryRepository] 的派生数据）。
+  @override
   DictionaryRepository get dictRepo =>
       _dictRepo ??
       (throw PrefsNotLoadedError('词典仓库还没建：没有开着的库会话（AppModel 初始化前 / 关库后）'));
@@ -2959,6 +2761,7 @@ class AppModel
   ///
   /// [prefs]：按哪份偏好取全局默认内容语言；null = App 当前生效的偏好。浏览器扩展所选
   /// 配置不是激活配置时传它的只读视图（反馈 biLEesNqWb）。
+  @override
   String? effectiveLookupLanguage({
     String? requested,
     PreferencesRepository? prefs,
@@ -2979,6 +2782,7 @@ class AppModel
   /// [requestedScriptVariants]：对端请求里带的**对端用户的开关**（`zhScriptVariants`），
   /// 非 null 时代替本机开关；null（本机查词 / 浏览器扩展 / 旧客户端）用 [prefs]（缺省
   /// 本机生效偏好）的开关。语言 / 词典判据一律在本机跑。
+  @override
   bool lookupChineseSimpToTradFor(
     String? requested, {
     PreferencesRepository? prefs,
@@ -3726,37 +3530,6 @@ class AppModel
     await musicSession.engine.reapplySettings();
   }
 
-  late DictionaryImportManager _dictImportManager;
-
-  /// BUG-1499 / BUG-1500：词典下载/更新任务的所有权持有者。挂在 [AppModel] 上而不是
-  /// 词典页的 State 上，任务因此不随进度对话框的开关而生死——用户可以把进度框收起来
-  /// 回去用 app，下载照跑；也因此它能成为「手动下载」与「启动静默自动更新」两条流程
-  /// 的**唯一互斥点**（两条流程的导入共用同一个 `import_temp` 暂存目录，并发会互删）。
-  ///
-  /// BUG-2188：结果展示注入成 [_presentDictionaryOutcome]——带全文诊断的失败改走
-  /// 「错误详情」框（可滚动、可选中、一键复制），不再只发一条被系统截成两行且不可
-  /// 复制的原生 toast。
-  late final DictionaryDownloadController dictionaryDownloadController =
-      DictionaryDownloadController(showOutcome: _presentDictionaryOutcome);
-
-  /// 词典任务结果的展示。有 `details` 且拿得到全局上下文时弹「错误详情」框，
-  /// 否则退回 toast（启动早期 / 无 Navigator 时仍必须送达，不能静默丢弃）。
-  void _presentDictionaryOutcome(DictionaryDownloadOutcome outcome) {
-    final String? details = outcome.details;
-    final BuildContext? context = _ctx;
-    if (details != null && context != null) {
-      unawaited(
-        showErrorDetails(context, title: outcome.message, error: details),
-      );
-      return;
-    }
-    FushiToast.show(
-      msg: outcome.message,
-      severity: outcome.severity,
-      toastLength: outcome.toastLength,
-    );
-  }
-
   /// BUG-2097：新手引导推荐包（9.5 GB 整包）下载任务的所有权持有者。同样挂在
   /// [AppModel] 上：此前它活在向导页的 State 里，向导 `dispose()` 直接 cancel，
   /// 于是「点下载 → 走下一步 → 走完向导」就把下载静默掐断，而且没有任何地方还能
@@ -4036,6 +3809,10 @@ class AppModel
 
   /// Used to notify dictionary widgets to dictionary import additions.
   final ChangeNotifier dictionarySearchAgainNotifier = ChangeNotifier();
+
+  @override
+  void requestDictionarySearchAgain() =>
+      dictionarySearchAgainNotifier.notifyListeners();
 
   /// Used to notify dictionary widgets to dictionary menu changes.
   final ChangeNotifier dictionaryMenuNotifier = ChangeNotifier();
@@ -4375,6 +4152,7 @@ class AppModel
     isDictionaryInstalled: isDictionaryInstalledOnDisk,
   );
 
+  @override
   Directory get dictionaryResourceDirectory => _dictionaryResourceDirectory;
   late Directory _dictionaryResourceDirectory;
 
@@ -4416,6 +4194,7 @@ class AppModel
 
   /// Used to fetch a dictionary format by its unique key with constant time
   /// performance. Initialised with [populateDictionaryFormats] at startup.
+  @override
   late Map<String, DictionaryFormat> dictionaryFormats;
 
   /// Used to fetch a media type by its unique key with constant time
@@ -4491,309 +4270,6 @@ class AppModel
       WorkProfileScope.instance.lookupView?.dictionaries ??
       dictRepo.dictionaries;
 
-  bool _dictSourceBackfillStarted = false;
-
-  /// 本进程已经探过类型的词典目录（探测结果的落库是 unawaited，写回之前
-  /// [Dictionary.isTypeProbed] 还是 false，靠它防同一本被两条重建路径各探一遍）。
-  final Set<String> _dictTypeProbeAttempted = <String>{};
-
-  /// 启动期的词典类型自愈：把历史误分类的词典改回正确的桶。
-  ///
-  /// **每本词典一生只探一次**（[kDictTypeProbeKey] 标记，探测器版本变了才重探）。
-  /// 这不是省几毫秒的优化，是本函数能不能在词典多的设备上跑完的问题：kanji 分支的
-  /// [FushiDicts.probeDictContent] 会把整张 hash 表扫完、逐槽随机跳读记录文件，
-  /// 而纯 kanji 词典永远触发不了「term+kanji 都找到」的提前退出，扫的就是全表。
-  /// 旧实现只在「需要改判」时才写标记，于是「探过、无需改判」和「没探过」在数据上
-  /// 不可区分，纯 kanji 词典每次启动全表重扫一遍。
-  ///
-  /// 探测本身是词典引擎 isolate 的维护命令（[FushiDicts.probeDictContent] /
-  /// [FushiDicts.probeDictMetaType]，在维护 isolate 里读盘、登记在借用账本里），UI
-  /// isolate 上没有任何同步读盘 / FFI。探测结果无论是否导致改判都会落库，所以第二次
-  /// 启动开始，这个循环对存量词典是纯内存遍历。
-  ///
-  /// BUG-4510：只对 [_dictResources] **已证明物化**的目录探——OneDrive「按需文件」/
-  /// iCloud 驱逐成 dataless 的文件一读就在内核里等云端回填，维护 isolate 会被拖住，
-  /// 而释放映射（删 / 覆盖词典）要等它。没证明物化的本次不探、不落标记，等物化探测
-  /// 证明之后的下一次重建再探（两条重建路径都会调到这里）。
-  ///
-  /// 逐本串行发命令（每本一个维护 isolate）。原生库加载失败（kanji 分支的探测可能是
-  /// 本进程第一个碰原生库的调用）不在这里兜底：Future 以错误结束，交给调用方的
-  /// 未处理错误通道——那是硬依赖缺失，不是「这一本改判失败」。
-  Future<void> _migrateDictionaryTypes() async {
-    if (!_dictSourceBackfillStarted) {
-      _dictSourceBackfillStarted = true;
-      unawaited(_backfillDictionarySourceMetadata());
-    }
-    for (final Dictionary d in dictRepo.dictionaries) {
-      // 探过就跳过——包括「探过、结论是什么都不用改」。
-      if (d.isTypeProbed) continue;
-      final String probeDir = path.join(
-        dictionaryResourceDirectory.path,
-        d.name,
-      );
-      if (_dictTypeProbeAttempted.contains(probeDir)) continue;
-      if (!_dictResources.isReady(probeDir)) continue;
-
-      // TODO-622 self-heal: a mixed JA-JA dictionary (term + embedded kanji
-      // appendix) was misclassified as 'kanji' by the old detect_type, so its
-      // 80k+ term entries only ever reached the kanji bucket and word lookup
-      // returned nothing. Re-probe such dictionaries' on-disk records via the
-      // native single source of truth: if it actually contains term records,
-      // demote it back to 'term' and tag metadata['hasKanji'] so the bucket
-      // router also registers it as a kanji dict. A genuine KANJIDIC (kanji
-      // records only, no term) keeps type 'kanji' and is left untouched.
-      if (d.type == DictionaryType.kanji) {
-        _dictTypeProbeAttempted.add(probeDir);
-        // null = 这次没探（目录不在 / 映射释放作用域内）：不落标记，下次再探。
-        final int? mask = await FushiDicts.probeDictContent(probeDir);
-        if (mask == null) {
-          _dictTypeProbeAttempted.remove(probeDir);
-          continue;
-        }
-        const int hasTerm = 0x1;
-        const int hasKanji = 0x2;
-        final bool mixed = mask & hasTerm != 0;
-        // 纯 kanji 词典（mask 里没有 term）保持 kanji 类型不动，但**同样**要把
-        // 标记写下去——这正是旧实现漏掉的那一半，也是每次启动全表重扫的来源。
-        dictRepo.recordTypeProbe(
-          d.name,
-          logSource: 'AppModel.dictKanjiReclassify',
-          (Dictionary current) {
-            final Map<String, String> meta = Map<String, String>.of(
-              current.metadata,
-            )..[kDictTypeProbeKey] = kDictTypeProbeVersion;
-            if (mixed && mask & hasKanji != 0) {
-              meta['hasKanji'] = 'true';
-            } else if (mixed) {
-              meta.remove('hasKanji');
-            }
-            return current.copyWith(
-              type: mixed ? DictionaryType.term : current.type,
-              metadata: meta,
-            );
-          },
-        );
-        if (mixed) {
-          debugPrint('[Fushi] reclassified kanji→term (mixed dict): ${d.name}');
-        }
-        continue;
-      }
-
-      // freq/pitch 不需要探测（它们的类型来自导入时的 mode 串，没有历史误判形态），
-      // 也就不落标记：这条分支不做任何 IO，重跑的代价是零。
-      if (d.type != DictionaryType.term) continue;
-      _dictTypeProbeAttempted.add(probeDir);
-      final ({DictionaryType? type})? probe;
-      try {
-        probe = await FushiDicts.probeDictMetaType(probeDir);
-      } on FileSystemException catch (e, stack) {
-        // 读盘失败（这一本读不了；维护 isolate 里抛的原异常经回信信封原样到这里）：留痕，
-        // 本次不落标记。原生库加载失败是 Error，不在这里接，沿迁移链抛出。
-        ErrorLogService.instance.log('AppModel.dictTypeMigration', e, stack);
-        continue;
-      }
-      // null = 这次没探（记录文件不在 / 不足一个头 / 映射释放作用域内）。
-      if (probe == null) {
-        _dictTypeProbeAttempted.remove(probeDir);
-        continue;
-      }
-      final DictionaryType? detected = probe.type;
-      // 与 kanji 分支同理：探过就落标记，哪怕结论是「类型没错，不用改」。
-      dictRepo.recordTypeProbe(
-        d.name,
-        logSource: 'AppModel.dictTypeMigration',
-        (Dictionary current) => current.copyWith(
-          type: detected ?? current.type,
-          metadata: <String, String>{
-            ...current.metadata,
-            kDictTypeProbeKey: kDictTypeProbeVersion,
-          },
-        ),
-      );
-      if (detected != null) {
-        debugPrint('[Fushi] migrated dict type: ${d.name} → ${detected.name}');
-      }
-    }
-  }
-
-  /// 启动期一次性：给在线更新功能之前导入的词典从磁盘 index.json 补来源字段
-  /// （revision / isUpdatable / indexUrl / downloadUrl），见 [kDictSourceProbeKey]。
-  /// 没有这一步，这些词典的「更新」按钮只能让用户自己去下新包再选文件，
-  /// 「更新全部词典」也会漏掉它们。
-  ///
-  /// 异步读盘（不在 UI isolate 上同步 IO，OneDrive「仅云端」目录会同步卡死），
-  /// 全部读完后一次批量落库（只重载一次引擎）。落库前按名字取**当前**缓存里的
-  /// 那本再合并，不拿开头的快照覆盖读盘期间别处写下的变更（比如类型自愈标记）。
-  Future<void> _backfillDictionarySourceMetadata() async {
-    final Map<String, Map<String, String>> fromIndex =
-        <String, Map<String, String>>{};
-    for (final Dictionary d in dictRepo.dictionaries) {
-      if (!needsSourceMetadataBackfill(d.metadata)) continue;
-      final File indexFile = File(
-        path.join(dictionaryResourceDirectory.path, d.name, 'index.json'),
-      );
-      try {
-        // 文件不在不打标记：可能只是还没落盘，下次启动再读。
-        if (!await indexFile.exists()) continue;
-        fromIndex[d.name] = parseSourceMetadataFromIndexJson(
-          await indexFile.readAsString(),
-        );
-      } catch (e, stack) {
-        ErrorLogService.instance.log('AppModel.dictSourceBackfill', e, stack);
-      }
-    }
-    if (fromIndex.isEmpty) return;
-    // 调用方是 unawaited：落库失败不能漏成未捕获的 zone 错误。不打标记即下次
-    // 启动再试。
-    try {
-      await dictRepo.updateDictionaryMetadata({
-        for (final entry in fromIndex.entries)
-          entry.key: (current) => needsSourceMetadataBackfill(current.metadata)
-              ? current.copyWith(
-                  metadata: mergeBackfilledSourceMetadata(
-                    current.metadata,
-                    entry.value,
-                  ),
-                )
-              : null,
-      });
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('AppModel.dictSourceBackfill', e, stack);
-    }
-  }
-
-  /// 引擎装载用的开关状态（与 [live] 逐一对应）：激活配置 ∪ 当前作品会话视图，两条装载
-  /// 路径共用（[DictionaryRepository.engineLoadStatesOf]，反馈 r9SgiayKxa）。
-  List<({bool hidden, Map<String, String> metadata})> _engineLoadStates(
-    List<Dictionary> live,
-  ) => DictionaryRepository.engineLoadStatesOf(
-    live,
-    WorkProfileScope.instance.lookupView?.dictionaries,
-  );
-
-  /// 词典元数据写了一笔**可能影响装载**的改动（导入每本、类型自愈每本、隐藏 / 语言
-  /// 开关、删除；纯显示写入根本不会走到这里，见 [DictionaryRepository] 的
-  /// `_publishDictionaries`）：请求重新派生一次引擎装载 spec。
-  ///
-  /// **只登记请求，立刻返回**。盘点（逐本目录 exists、物化探测、内容版本）与装载
-  /// 都不在调用方这一帧里做：此前这里同步逐本 `existsSync` + `statSync`，再把整套
-  /// 重装推给下一次查词在 UI isolate 上同步做完。现在盘点走 [_scheduleDictPathsAsync]
-  /// （与启动 / 视图切换同一条），装载走 [FushiDicts.loadPendingAsync] 的后台 isolate。
-  ///
-  /// 连续写入塌成一次：已有一次盘点排着队还没开始读元数据时，它会读到这次写入，
-  /// 不再另排（批量导入 N 本不是 N 次盘点叠着跑）。查词不会跑在盘点前面——
-  /// [FushiDicts.noteSpecDerivation] 让 [FushiDicts.loadPendingAsync] 先等盘点落定。
-  ///
-  /// 隐藏的词典（四种类型）一律不进引擎（BUG-177/TODO-094/BUG-3454），全空也照样
-  /// 排期（删掉最后一本要落进空引擎，BUG-171）——都由 [_scheduleDictPathsAsync] 派生。
-  void _rebuildDictPathsCache() {
-    if (_engineRescheduleQueued) return;
-    _engineRescheduleQueued = true;
-    // 运行期失败（[Exception]）记日志；原生库加载失败等 [Error] 不在这里吞掉，交给 zone。
-    unawaited(
-      _scheduleDictPathsAsync().then<void>((bool _) {}).onError<Exception>((
-        Exception e,
-        StackTrace st,
-      ) {
-        ErrorLogService.instance.log('AppModel.engineReschedule', e, st);
-      }),
-    );
-  }
-
-  /// 已有一次由元数据写入请求的盘点排着队、还没开始读元数据（见
-  /// [_rebuildDictPathsCache]）。
-  bool _engineRescheduleQueued = false;
-
-  /// 盘点一次只跑一份、按请求顺序串行：两份并发的盘点谁后落定谁说了算，较早读的
-  /// 元数据可能把较新的排期盖掉。
-  Future<void> _engineScheduleChain = Future<void>.value();
-
-  /// 查词视图换了一份（作品会话装上 / 撤下 / 弹窗进程镜像了新会话）后的引擎重排：
-  /// 派生出的装载 spec 与引擎当前那份相等就什么都不做（返回 false，
-  /// [FushiDicts.schedule]）；变了就排期（物化探测同启动路径），返回 true。装载由
-  /// 下一条内容命令（或调用方显式的 [FushiDicts.loadPendingAsync]）在词典引擎 isolate
-  /// 里做，UI isolate 不参与（反馈 r9SgiayKxa）。
-  Future<bool> _rescheduleDictsForLookupView() => _scheduleDictPathsAsync();
-
-  /// 测试观察点：[_rescheduleDictsForLookupView]（只排期，不装载）。
-  @visibleForTesting
-  Future<bool> debugRescheduleDictsForLookupViewForTest() =>
-      _rescheduleDictsForLookupView();
-
-  /// BUG-2504 不变式「引擎装载只碰已物化的字节」：装载 spec 只有
-  /// [_scheduleDictPathsAsync] 一条派生路径，每次都经 [_dictResources] 探，预算内
-  /// 没证明可读的目录不进引擎。
-  ///
-  /// BUG-4510：物化状态只在这一个对象里，单调累积、同一目录至多一个在途探测；
-  /// 在途探测全部回报完且有新目录变可读时只重装一次引擎（[_reloadDictsAfterLateMaterialize]），
-  /// 不再「每条回报 → 重装 → 对全部目录再起 worker」地自我喂养。
-  late final DictResourceAvailability _dictResources = DictResourceAvailability(
-    onLateReport: (String dir, String? error) => debugPrint(
-      '[Fushi] dict resource materialized after budget: '
-      '${path.basename(dir)}${error == null ? '' : ' (error: $error)'}',
-    ),
-    onLateReady: () => unawaited(_reloadDictsAfterLateMaterialize()),
-  );
-
-  /// 预算后 worker 把剩余目录全部拉回本地后的一次重装：字节已到本地是确定信号，
-  /// 不该等下次冷启动才装上（被跳过的词典对用户完全不可见：列表还在、开关还开、
-  /// 查词没结果）。重装里的 [DictResourceAvailability.resolve] 不会再探已物化 /
-  /// 在途的目录。
-  Future<void> _reloadDictsAfterLateMaterialize() async {
-    try {
-      await _rebuildDictPathsCacheAsync();
-      dictRepo.clearDictionaryResultsCache();
-      dictionarySearchAgainNotifier.notifyListeners();
-    } on Exception catch (e, st) {
-      // 业务失败（读库 / 解析）只记日志；词典引擎加载失败是 Error，抛到 zone 总出口（BUG-5633）。
-      ErrorLogService.instance.log('AppModel.lateDictReload', e, st);
-    }
-  }
-
-  /// 查词管线预热：跑几次真实查询，把 native 侧的去屈折表、mmap 页、Dart 侧的
-  /// 结果构建路径都热一遍，用户第一次查词就不必等这些冷启动成本。
-  ///
-  /// 三条纪律，都是被启动卡死这件事逼出来的：
-  /// 1. **等首帧画完再开始**。`searchDictionary` 里的 FFI lookup 是同步的，放在
-  ///    初始化尾巴上就是首帧前的又一段主 isolate 阻塞。预热是优化，不该跟「让
-  ///    用户看到界面」抢时间。
-  /// 2. **串行 + 每次之间让出**，而不是 `Future.wait` 三条并发。它们本来就跑在
-  ///    同一个 isolate 上，"并发"只是把三次同步阻塞连成一段更长的阻塞，还刚好
-  ///    骗过了看起来很安全的 `unawaited`。
-  /// 3. 失败只记日志。预热失败绝不能影响 app 可用性。
-  Future<void> _warmUpSearchAfterFirstFrame() async {
-    try {
-      // 首帧还没画时等它画完；已经画过则立即返回下一帧的结束点。
-      await WidgetsBinding.instance.endOfFrame;
-      final String warmupChar = JapaneseLanguage.instance.helloWorld.substring(
-        0,
-        1,
-      );
-      final List<(String, bool)> warmups = <(String, bool)>[
-        (JapaneseLanguage.instance.helloWorld, false),
-        ('$warmupChar?', true),
-        ('$warmupChar*', true),
-      ];
-      for (final (String term, bool wildcards) in warmups) {
-        await lookup(
-          LookupQuery(
-            rawTerm: term,
-            maxTerms: maximumTerms,
-            wildcards: wildcards,
-          ),
-          useCache: false,
-        );
-        await Future<void>.delayed(Duration.zero);
-      }
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('AppModel.searchWarmup', e, stack);
-      debugPrint('[Fushi] search warmup failed (non-fatal): $e');
-    }
-  }
-
-  /// 本进程是否已经跑过一轮 [_migrateDictionaryRedirectFlags]。
-  bool _redirectFlagsMigrated = false;
-
   /// 见 [migrateAudioOnlyVideoBooksToMusic]。失败（原生库缺失、视频库正在清理刮削
   /// 资料）只记错误日志：数据原样保留，下次启动按同一判据重来。
   Future<void> _migrateLegacyDiscStreamRows() async {
@@ -4854,404 +4330,6 @@ class AppModel
         'AppModel.migrateAudioOnlyVideosToMusic',
         e,
         stack,
-      );
-    }
-  }
-
-  /// 本进程是否已经跑过启动期那一轮 [_upgradeDictionaryFormats]。
-  bool _dictFormatUpgradeStarted = false;
-
-  /// 正在跑的那一轮（启动期或词典页按钮发起的）；同一时刻只跑一轮。
-  Future<void>? _dictFormatUpgradeRunning;
-
-  /// 还停在旧格式、可以升级的词典本数（词典页据此显示升级入口；0 = 不显示）。
-  final ValueNotifier<int> dictFormatUpgradePending = ValueNotifier<int>(0);
-
-  /// 启动期（首帧之后）的词典维护：先检查存量词典的磁盘格式（有待升级的问用户），再
-  /// 补写 redirect 标记。串行：两者都逐本读词典，并发只会互相抢 IO；升级在前，补写
-  /// 标记时读到的就是升级后的记录文件。只挂在主进程 init 路径上（查词弹窗进程不跑）。
-  Future<void> _runDictionaryStartupMaintenance() async {
-    await WidgetsBinding.instance.endOfFrame;
-    if (!_dictFormatUpgradeStarted) {
-      _dictFormatUpgradeStarted = true;
-      await _upgradeDictionaryFormats(fromUser: false);
-    }
-    await _migrateDictionaryRedirectFlags();
-  }
-
-  /// 词典页「升级」按钮：用户点按钮本身就是同意，不再弹确认框。
-  Future<void> upgradeDictionaryFormatsNow() =>
-      _upgradeDictionaryFormats(fromUser: true);
-
-  /// 存量词典升级到当前磁盘格式，编排见 [DictionaryFormatUpgradeCoordinator]：先不占
-  /// 词典写锁静默检查（常态启动到此为止，不挡下载 / 自动更新，旧式词典一个字节都不
-  /// 写）；有待升级的先征得用户同意（拍板台 pr3554）——启动期弹一次确认框（点过「以后
-  /// 再说」就不再弹，只在词典页留入口），词典页按钮直接算同意；同意了才占写锁、亮状态
-  /// 行升级，升级过就异步重载引擎让新格式生效、重载后静默补跑一遍清旧文件。失败 /
-  /// 不适用只记日志（词典仍按旧格式可用）。
-  Future<void> _upgradeDictionaryFormats({required bool fromUser}) {
-    final Future<void>? running = _dictFormatUpgradeRunning;
-    if (running != null) return running;
-    final Future<void> run = _runDictionaryFormatUpgrade(
-      fromUser: fromUser,
-    ).whenComplete(() => _dictFormatUpgradeRunning = null);
-    _dictFormatUpgradeRunning = run;
-    return run;
-  }
-
-  Future<void> _runDictionaryFormatUpgrade({required bool fromUser}) async {
-    try {
-      final DictionaryFormatUpgradeRun result =
-          await DictionaryFormatUpgradeCoordinator(
-            controller: dictionaryDownloadController,
-            dictDirs: () => <String>[
-              for (final Dictionary d in dictRepo.dictionaries)
-                path.join(dictionaryResourceDirectory.path, d.name),
-            ],
-            tidy: FushiDicts.tidyDictionaryFormats,
-            upgrade: FushiDicts.upgradeDictionaryFormats,
-            confirm: fromUser ? (_) async => true : _confirmDictFormatUpgrade,
-            reload: _rebuildDictPathsCacheAsync,
-            settleOldEngine: FushiDicts.whenBackgroundBorrowsSettled,
-            message: (int done, int total) =>
-                t.dict_upgrade_format_progress(done: done, total: total),
-            log: (String tag, Object info) =>
-                ErrorLogService.instance.log(tag, info),
-          ).run();
-      final FushiDictUpgradeReport? cleanup = result.cleanup;
-      final FushiDictUpgradeReport? upgraded = result.upgrade;
-      dictFormatUpgradePending.value = cleanup != null
-          ? cleanup.pending.length
-          : upgraded != null
-          ? upgraded.failed.length
-          : result.pending.length;
-      if (upgraded != null && upgraded.anyUpgraded) {
-        debugPrint(
-          '[Fushi] dictionary format upgraded: '
-          '${upgraded.upgraded.map(path.basename).join(', ')}',
-        );
-      }
-    } on Exception catch (e, stack) {
-      // 升级的业务失败（读写词典文件）只记日志，下次启动再试；词典引擎加载失败是 Error，抛到
-      // zone 总出口（BUG-5633）。
-      ErrorLogService.instance.log(
-        DictionaryFormatUpgradeCoordinator.logTag,
-        e,
-        stack,
-      );
-    }
-  }
-
-  /// 启动期的升级确认框。点过「以后再说」的不再弹（词典页的入口照常在）；没有可用的
-  /// 界面上下文时不升级（下次启动再问）。
-  Future<bool> _confirmDictFormatUpgrade(int pendingCount) async {
-    if (prefsRepo.dictFormatUpgradePromptDismissed) return false;
-    final BuildContext? context = navigatorKey.currentContext;
-    if (context == null || !context.mounted) return false;
-    final bool accepted = await showFushiConfirmDialog(
-      context: context,
-      icon: FushiIcons.upgrade,
-      title: t.dict_upgrade_format_prompt_title,
-      message: t.dict_upgrade_format_prompt_body(count: pendingCount),
-      confirmLabel: t.dict_upgrade_format_prompt_confirm,
-      cancelLabel: t.dict_upgrade_format_prompt_later,
-      barrierDismissible: false,
-    );
-    if (!accepted) await prefsRepo.setDictFormatUpgradePromptDismissed();
-    return accepted;
-  }
-
-  /// 给存量释义词典补写 `redirect_glossary.flag`（[FushiDicts.ensureRedirectFlags]）。
-  ///
-  /// 装载只读这份标记、不扫描（扫描是整本、单本最多约 1 s）；缺标记的旧词典在查词时
-  /// 只能逐条检测纯重定向 glossary。这里在首帧之后逐本放到后台 isolate 补写，下一次
-  /// 装载词典时生效。已有有效标记的由原生侧直接返回，第二次启动起基本零成本。
-  /// 与删 / 覆盖词典的串行化在 [FushiDicts.ensureRedirectFlags] 里（借用账本 + 映射
-  /// 释放作用域内不开新扫描）；本轮被推迟的下次启动再补。失败只记日志。
-  Future<void> _migrateDictionaryRedirectFlags() async {
-    if (_redirectFlagsMigrated) return;
-    _redirectFlagsMigrated = true;
-    try {
-      final List<String> dirs = <String>[
-        for (final Dictionary d in dictRepo.dictionaries)
-          if (d.type == DictionaryType.term)
-            path.join(dictionaryResourceDirectory.path, d.name),
-      ];
-      if (dirs.isEmpty) return;
-      final FushiRedirectFlagReport report =
-          await FushiDicts.ensureRedirectFlags(dirs);
-      final List<String> unreadable = <String>[
-        for (final String dir in report.unreadable)
-          // 扫描途中被删掉的目录读不了是正常的，不记。
-          if (await Directory(dir).exists()) path.basename(dir),
-      ];
-      if (unreadable.isNotEmpty) {
-        ErrorLogService.instance.log(
-          'AppModel.redirectFlagMigration',
-          'redirect_glossary.flag 补写失败（读不了）: ${unreadable.join(', ')}',
-        );
-      }
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('AppModel.redirectFlagMigration', e, stack);
-    }
-  }
-
-  /// 启动/Profile 切换用的词典引擎装载。
-  ///
-  /// 装载本身在后台 isolate 里做（[FushiDicts.loadPendingAsync]）：词典多的设备上
-  /// 这一步可能要好几秒，放在 UI isolate 上会连带冻掉两层启动看门狗（它们都是
-  /// Timer），把「慢」变成「无逃生口地卡死」。
-  ///
-  /// BUG-2504：macOS iCloud「优化储存空间」/ Windows OneDrive「按需文件」会把
-  /// `~/Documents` 下的词典文件驱逐成 dataless（「仅云端」），读它会在内核里无限期
-  /// 等云端回填。所以装载前先做触读物化探测（[materializeDictResources]），本次只装
-  /// 预算内证明了「字节在本地」的词典。
-  Future<void> _rebuildDictPathsCacheAsync() async {
-    await _scheduleDictPathsAsync();
-    // 在这里就把它装完（而不是留给第一次查词）：装载在词典引擎 isolate 里，不占
-    // UI isolate。
-    await FushiDicts.loadPendingAsync();
-  }
-
-  /// 词典引擎的联合过滤器（派生索引，见 [FushiDicts.unionFilterCacheDirectory]）落
-  /// 平台缓存目录：不进数据根，不随「更改数据位置」搬、不在备份范围里，被清掉只是
-  /// 下次装载后重建。主进程与查词弹窗进程共用同一份文件。
-  ///
-  /// 缓存目录拿不到（平台通道不可用）不是装载词典的前提：留空，引擎改在内存里建
-  /// 同一份过滤器，查词结果不变，只是每次装载后多花一次构建。
-  Future<void> _ensureDictIndexCacheDirectory() async {
-    if (FushiDicts.unionFilterCacheDirectory != null) return;
-    try {
-      FushiDicts.unionFilterCacheDirectory = (await AppPaths.areaDirectory(
-        EngineStorageArea.dictionaryFilterCache,
-      )).path;
-    } on Exception catch (e) {
-      debugPrint(
-        '[Fushi] dict index cache dir unavailable, in-memory only: $e',
-      );
-    }
-  }
-
-  /// [_rebuildDictPathsCacheAsync] 的前半段：目录 exists + 物化探测 + 类型自愈 +
-  /// 排期，**不装载**。启动期只有这一段是「数据根 IO、可能因盘掉线永不返回」，
-  /// 套 12s 看门狗；装载本身（[FushiDicts.loadPendingAsync]，在词典引擎 isolate 里）
-  /// 耗时随词典数线性增长，不是挂死，套看门狗只会把「词典多、盘慢」误判成启动失败
-  /// （BUG-4510：121 本词典、8s 物化预算之后只剩 4s 给装载，启动直接进错误屏）。
-  ///
-  /// 返回是否真的排了期：派生出的 spec（含磁盘内容版本）与引擎当前那份相等时不排期，
-  /// 返回 false（[FushiDicts.schedule]）。
-  ///
-  /// 串行（[_engineScheduleChain]）并登记给引擎（[FushiDicts.noteSpecDerivation]）：
-  /// 盘点在飞期间发起的查词先等它落定，不会拿旧集合的结果当新集合的。
-  ///
-  /// **有界**（[kEngineSpecDerivationBudget]）：盘点里的目录 exists / stat 在掉线盘
-  /// 上可能永不返回，而这条链后面排着之后的每一次盘点、引擎那边排着之后的每一次
-  /// 查词。超出预算就以「维持原 spec」落定并留痕；迟到的那一份自己跑完后，若期间没有
-  /// 更新的盘点就照常交给引擎，否则作废、另排一次（[_deriveEngineLoadSpecAndSchedule]
-  /// 的代次检查）。
-  Future<bool> _scheduleDictPathsAsync() async {
-    final Future<void> previous = _engineScheduleChain;
-    final Completer<void> settled = Completer<void>();
-    _engineScheduleChain = settled.future;
-    FushiDicts.noteSpecDerivation(settled.future);
-    try {
-      await previous;
-      // 从这里往后读到的元数据都算数：之后的写入要另排一次盘点。
-      _engineRescheduleQueued = false;
-      final int epoch = ++_engineDerivationEpoch;
-      return await _deriveEngineLoadSpecAndSchedule(epoch).timeout(
-        kEngineSpecDerivationBudget,
-        onTimeout: () {
-          ErrorLogService.instance.log(
-            'AppModel.engineReschedule',
-            '词典盘点超出 ${kEngineSpecDerivationBudget.inSeconds}s 预算（数据根 IO '
-                '未返回），引擎维持原集合；盘点跑完后会补排一次',
-          );
-          return false;
-        },
-      );
-    } finally {
-      settled.complete();
-    }
-  }
-
-  /// 盘点的代次：每开始一次 +1。一份盘点跑完时代次已经变了，说明它超过了预算、期间
-  /// 又开始过更新的一份——它读到的元数据可能更旧，不交给引擎，另排一次。
-  int _engineDerivationEpoch = 0;
-
-  /// [_scheduleDictPathsAsync] 的本体（不串行、不登记）：只由它调用。
-  Future<bool> _deriveEngineLoadSpecAndSchedule(int epoch) async {
-    await _ensureDictIndexCacheDirectory();
-    final dictList = dictRepo.dictionaries;
-    final List<String> paths = <String>[
-      for (final d in dictList)
-        path.join(dictionaryResourceDirectory.path, d.name),
-    ];
-    final existsResults = await Future.wait([
-      for (final p in paths) Directory(p).exists(),
-    ]);
-    // BUG-2504：不变式「引擎装载只碰已物化的字节」。对存在的目录逐文件在后台
-    // isolate 触读 1 字节（File Provider / OneDrive 读任意字节就把整个文件拉回本地），
-    // 预算内确认全部可读的才进本次装载；超时 / 读失败的本次跳过（它们的探测 isolate
-    // 继续跑完把文件拉回来，下次启动就能装）。所有平台统一走这条，毫秒级代价。
-    final List<String> existingDirs = <String>[
-      for (var i = 0; i < paths.length; i++)
-        if (existsResults[i]) paths[i],
-    ];
-    final DictResourceResolution materialized = await _dictResources.resolve(
-      existingDirs,
-    );
-    final Set<String> readyDirs = materialized.ready.toSet();
-    // 类型自愈只探已证明物化的目录（见 [_migrateDictionaryTypes]）。逐本在引擎的维护
-    // isolate 里探，不挡这次派生；结论落库后照常触发下一次派生。
-    unawaited(_migrateDictionaryTypes());
-    if (materialized.pending.isNotEmpty || materialized.failed.isNotEmpty) {
-      final String summary = <String>[
-        if (materialized.pending.isNotEmpty)
-          '超时未物化（本次跳过，后台继续拉回）: '
-              '${materialized.pending.map(path.basename).join(', ')}',
-        for (final MapEntry<String, String> e in materialized.failed.entries)
-          '读失败（本次跳过）: ${path.basename(e.key)} → ${e.value}',
-      ].join('\n');
-      ErrorLogService.instance.log(
-        'AppModel.dictResourceMaterialize',
-        'BUG-2504 词典资源未全部物化，本次装载跳过 '
-            '${materialized.pending.length + materialized.failed.length} 本 / '
-            '${existingDirs.length} 本：\n$summary',
-      );
-      debugPrint(
-        '[Fushi] dict resources not materialized, skipping this load:\n'
-        '$summary',
-      );
-    }
-    final states = _engineLoadStates(dictList);
-    await _assessDictionaryFileHealth(
-      dictList: dictList,
-      states: states,
-      paths: paths,
-      exists: existsResults,
-      probeFailed: materialized.failed,
-    );
-    final List<DictPathEntry> entries = <DictPathEntry>[
-      for (var i = 0; i < dictList.length; i++)
-        dictPathEntryOf(
-          type: dictList[i].type,
-          path: paths[i],
-          // 目录存在但没在预算内证明可读 → 本次当不存在处理，不进引擎。
-          exists: existsResults[i] && readyDirs.contains(paths[i]),
-          hidden: states[i].hidden,
-          metadata: states[i].metadata,
-          order: dictList[i].order,
-          languageOverride: dictList[i].languageOverride,
-        ),
-    ];
-    final b = bucketDictPaths(entries);
-    final Map<String, String> termLanguages = termDictLanguagesOf(entries);
-    final List<String> loaded = <String>{
-      ...b.term,
-      ...b.freq,
-      ...b.pitch,
-      ...b.kanji,
-    }.toList();
-    final List<String> stamps = await Future.wait(<Future<String>>[
-      for (final String p in loaded) engineContentStampOf(p),
-    ]);
-    if (epoch != _engineDerivationEpoch) {
-      // 超过预算后才跑完，期间已有更新的盘点：这份作废，按最新元数据再排一次。
-      _rebuildDictPathsCache();
-      return false;
-    }
-    return FushiDicts.schedule(
-      EngineLoadSpec(
-        termPaths: b.term,
-        freqPaths: b.freq,
-        pitchPaths: b.pitch,
-        kanjiPaths: b.kanji,
-        termLanguages: termLanguages,
-        contentStamps: <String, String>{
-          for (int i = 0; i < loaded.length; i++) loaded[i]: stamps[i],
-        },
-      ),
-    );
-  }
-
-  /// BUG-5489：已登记词典的文件状态判定（异步装载路径，每次排期都重判一遍）。
-  ///
-  /// 装载链路对「目录不在 / 读不到」的词典只是不进引擎，界面上什么都看不出来——这里把
-  /// 同一份 exists 结果与物化探测的失败，加上资源根可读性与必需文件齐全性，判成
-  /// [DictionaryFileIssue]，发布到 [DictionaryFileHealthMonitor]。**只判定、不删除**：
-  /// 资源根列不出来（外部存储未挂载 / 没权限）时一律判「暂时读不到」，不当成删除。
-  Future<void> _assessDictionaryFileHealth({
-    required List<Dictionary> dictList,
-    required List<({bool hidden, Map<String, String> metadata})> states,
-    required List<String> paths,
-    required List<bool> exists,
-    required Map<String, String> probeFailed,
-  }) async {
-    final bool rootReadable = await dictionaryResourceRootReadable(
-      dictionaryResourceDirectory,
-    );
-    final List<bool> complete = await Future.wait(<Future<bool>>[
-      for (var i = 0; i < paths.length; i++)
-        exists[i] && !probeFailed.containsKey(paths[i])
-            ? dictionaryFilesComplete(paths[i])
-            : Future<bool>.value(false),
-    ]);
-    final Map<String, DictionaryFileIssue> issues =
-        <String, DictionaryFileIssue>{};
-    for (var i = 0; i < dictList.length; i++) {
-      final DictionaryFileIssue? issue = classifyDictionaryFiles(
-        rootReadable: rootReadable,
-        dirExists: exists[i],
-        filesComplete: complete[i],
-        probeError: probeFailed[paths[i]],
-      );
-      if (issue != null) issues[dictList[i].name] = issue;
-    }
-    _publishDictionaryFileHealth(dictList, states, issues);
-  }
-
-  void _publishDictionaryFileHealth(
-    List<Dictionary> dictList,
-    List<({bool hidden, Map<String, String> metadata})> states,
-    Map<String, DictionaryFileIssue> issues,
-  ) {
-    int total = 0;
-    int missing = 0;
-    int unreadable = 0;
-    for (var i = 0; i < dictList.length; i++) {
-      final Dictionary d = dictList[i];
-      if (states[i].hidden || d.type != DictionaryType.term) continue;
-      total++;
-      switch (issues[d.name]) {
-        case DictionaryFileIssue.missing:
-          missing++;
-        case DictionaryFileIssue.unreadable:
-          unreadable++;
-        case null:
-          break;
-      }
-    }
-    final DictionaryFileHealth health = DictionaryFileHealth(
-      issues: Map<String, DictionaryFileIssue>.unmodifiable(issues),
-      lookupTermTotal: total,
-      lookupTermMissing: missing,
-      lookupTermUnreadable: unreadable,
-    );
-    final DictionaryFileHealthMonitor monitor =
-        DictionaryFileHealthMonitor.instance;
-    if (monitor.value == health) return;
-    monitor.value = health;
-    // 进数据位置取证环（BUG-5490）：有问题、或环里记过问题而现在恢复了才记（文本没变
-    // 不占条目）；一直正常的设备一条都不写。`:popup` 进程不记：同一份环文件只由主进程
-    // 写，免得两个进程整份重写互相覆盖。
-    const String source = 'AppModel.dictionaryFiles';
-    if (!_isDictionaryPopupProcess &&
-        (!health.isHealthy ||
-            ErrorLogService.instance.lastDataLocation(source) != null)) {
-      ErrorLogService.instance.logDataLocationIfChanged(
-        source,
-        health.describe(resourceRoot: dictionaryResourceDirectory.path),
       );
     }
   }
@@ -5533,7 +4611,7 @@ class AppModel
   /// but for the bulk "the whole table just changed underneath us" case.
   Future<void> reloadDictionariesFromDb() async {
     await dictRepo.loadFromDb();
-    await _rebuildDictPathsCacheAsync();
+    await dictionaryLookup.reloadEngine();
     dictRepo.clearDictionaryResultsCache();
     dictionarySearchAgainNotifier.notifyListeners();
   }
@@ -5546,7 +4624,7 @@ class AppModel
     String? moved,
   }) async {
     // dictRepo.reorderDictionarySection persists the new order, fires
-    // _onCacheRebuild (_rebuildDictPathsCache → engine reload) and drops the
+    // _onCacheRebuild (DictionaryLookupService.requestEngineReschedule → engine reload) and drops the
     // search result caches so the next lookup re-merges in the new order. We
     // still have to nudge any already-open lookup page to re-query — otherwise
     // its current result keeps the old order until it is reopened or the app
@@ -5655,11 +4733,6 @@ class AppModel
     );
     await dictRepo.reloadRemoteDictionaries();
   }
-
-  /// 每台 host 本次运行里最近一次互联往返的结局（来源卡片的在线 / 连不上）。与查词
-  /// 路径同一份（[_remoteDictionaryReachability]，BUG-4692）。
-  Map<String, RemoteDictionaryHostReachability>
-  get remoteDictionaryHostReachability => _remoteDictionaryReachability.hosts;
 
   /// 有没有服务器词典目录服务（主进程才有；弹窗进程没有，来源卡片不给刷新钮）。
   bool get canRefreshRemoteDictionaries => _remoteDictionaryCatalog != null;
@@ -6576,8 +5649,8 @@ class AppModel
     ErrorLogService.instance.markInitStep(
       'rebuild-dict-paths（词典资源目录 exists + 物化探测）',
     );
-    await _guardInitIo('rebuild-dict-paths', _scheduleDictPathsAsync());
-    // 装载不套看门狗：在词典引擎 isolate 里、只是慢不是挂（见 [_scheduleDictPathsAsync]）。
+    await _guardInitIo('rebuild-dict-paths', dictionaryLookup.scheduleEngine());
+    // 装载不套看门狗：在词典引擎 isolate 里、只是慢不是挂（见 [DictionaryLookupService.scheduleEngine]）。
     ErrorLogService.instance.markInitStep('load-dicts（词典引擎装载）');
     await FushiDicts.loadPendingAsync();
 
@@ -6608,12 +5681,6 @@ class AppModel
     populateQuickActions();
 
     StartupTimeline.mark('populate-maps');
-    _dictImportManager = DictionaryImportManager(
-      dictRepo: dictRepo,
-      resourceDirectory: _dictionaryResourceDirectory,
-      formats: dictionaryFormats,
-    );
-
     await Future.wait(<Future<void>>[
       JapaneseLanguage.instance.initialise(),
       injectAssetLicenses(),
@@ -6728,8 +5795,8 @@ class AppModel
 
     debugPrint('[Fushi] init: search preload (deferred to after first frame)');
     StartupTimeline.mark('shortcuts');
-    unawaited(_warmUpSearchAfterFirstFrame());
-    unawaited(_runDictionaryStartupMaintenance());
+    unawaited(dictionaryLookup.warmUpAfterFirstFrame());
+    unawaited(dictionaryMaintenance.runStartupMaintenance());
     // 曲库歌词搜索的本机语料库：延后打开、清掉已下架「我库里的例句」留下的书 / 视频 /
     // 游戏文档（反馈 4S2_J80DfK），再对账歌词、订阅歌词表做增量。
     LibraryCorpusService.instance.start(
@@ -6881,31 +5948,9 @@ class AppModel
     if (prefsRepo.texthookerEnabled) {
       TexthookerWsClientManager.instance.start(prefsRepo.texthookerUrls);
     }
-    // TODO-861③：启动 check-due 词典自动更新（前台、静默、不弹错）。fire-and-forget，
-    // 失败自吞 + 记日志，绝不阻塞 / 中断 app init（守卫见 maybeAutoUpdateDictionaries）。
-    //
-    // BUG-3887 续：先接手上一个进程留下的在途词典下载（iOS 进程被系统回收），再跑
-    // 自动更新——两者共用 controller 的互斥锁，自动更新先抢到锁会让接手白等一轮。
-    unawaited(() async {
-      try {
-        await resumeInterruptedDictionaryDownloads();
-      } catch (e, s) {
-        ErrorLogService.instance.log(
-          'AppModel.resumeInterruptedDictionaryDownloads',
-          e,
-          s,
-        );
-      }
-      try {
-        await maybeAutoUpdateDictionaries();
-      } on Exception catch (e, s) {
-        ErrorLogService.instance.log(
-          'AppModel.maybeAutoUpdateDictionaries',
-          e,
-          s,
-        );
-      }
-    }());
+    // TODO-861③ / BUG-3887 续：接手在途词典下载、check-due 自动更新（前台、静默、不弹错）。
+    // fire-and-forget，失败自吞 + 记日志，绝不阻塞 / 中断 app init。
+    unawaited(dictionaryMaintenance.resumeAndAutoUpdate());
     // 下载中心：落盘根 / resume 目录 / 续传恢复 / 下载管线（fire-and-forget，绝不
     // 阻塞/中断 init）。模块门（downloads）：关掉后不再自启，管线不跑，已交给后端的
     // 种子下完后等重开模块时由管线对账入库。
@@ -7137,10 +6182,7 @@ class AppModel
     }
     // 本进程没有目录服务：后台再探测由查词客户端自己做（BUG-4692），判死的 host
     // 不在查词路径上重付连接超时。
-    _remoteDictionaryReachability.probe = _probeRemoteDictionaryHost;
-    await _remoteDictionaryReachability.watchPairings(
-      SyncRepository(_database),
-    );
+    await dictionaryLookup.attachPopupReachabilityProbe();
 
     mediaHistoryRepo = MediaHistoryRepository(_database);
     await mediaHistoryRepo.loadFromDb();
@@ -7169,7 +6211,7 @@ class AppModel
       dictionaryResourceDirectory.create(recursive: true),
     ]);
     await purgePendingDictionaryDeletes(dictionaryResourceDirectory);
-    await _rebuildDictPathsCacheAsync();
+    await dictionaryLookup.reloadEngine();
 
     _localAudioManager = LocalAudioManager(
       prefsRepo: loadedPrefs,
@@ -7256,7 +6298,7 @@ class AppModel
     // isolate 里）；按旧集合算出的结果装完后一并作废（与词典开关切换走 `_onCacheRebuild`
     // 清缓存同口径）。
     AppPrefMirror.dictionaryLookupViewLoadSet => (_) async {
-      if (await _rescheduleDictsForLookupView()) {
+      if (await dictionaryLookup.rescheduleForLookupView()) {
         await FushiDicts.loadPendingAsync();
         dictRepo.clearDictionaryResultsCache();
       }
@@ -7277,7 +6319,7 @@ class AppModel
   Future<bool> refreshForWarmDictionaryPopup() async {
     final bool prefsChanged = await prefsRepo.refreshFromDbIfChanged();
     if (await dictRepo.reloadMetadataIfChangedInDb()) {
-      await _rebuildDictPathsCacheAsync();
+      await dictionaryLookup.reloadEngine();
       dictRepo.clearDictionaryResultsCache();
       dictionarySearchAgainNotifier.notifyListeners();
     }
@@ -8298,7 +7340,7 @@ class AppModel
         database: manager.database,
         rootDirectory: manager.rootDirectory,
         adapter: MihonLibraryAdapter(manager),
-        updateFeed: updateFeedService,
+        updateFeed: appUpdates.feed,
         autoDownload: _enqueueSubscribedMangaChapters,
       );
 
@@ -8330,7 +7372,7 @@ class AppModel
           database: database,
           rootDirectory: aidokuLibraryRoot,
           adapter: const LegacyAidokuLibraryAdapter(),
-          updateFeed: updateFeedService,
+          updateFeed: appUpdates.feed,
           autoDownload: _enqueueSubscribedMangaChapters,
         );
       // 互联对端同样不碰 [mihonManager]：它五端都可用，而 mihonManager 在
@@ -8359,7 +7401,7 @@ class AppModel
           database: database,
           rootDirectory: kavitaMangaLibraryRoot,
           adapter: KavitaLibraryAdapter(servers: () => prefsRepo.kavitaServers),
-          updateFeed: updateFeedService,
+          updateFeed: appUpdates.feed,
           autoDownload: _enqueueSubscribedMangaChapters,
         );
     }
@@ -9687,7 +8729,7 @@ class AppModel
           downloadOnlyCompleted: HostProvided<DownloadOnlyCompletedHandler>(
             _onDownloadOnlyCompleted,
           ),
-          updateFeed: HostProvided<UpdateFeedPublisher>(updateFeedService),
+          updateFeed: HostProvided<UpdateFeedPublisher>(appUpdates.feed),
           // 下载的原盘入库后补盘面图，与扫描导入同一份（BUG-4245）。
           discArtwork: HostProvided<DiscCollectionReadyHook>(
             (int collectionId, String discRootPath) =>
@@ -10795,260 +9837,6 @@ class AppModel
     notifyListeners();
   }
 
-  // ── dictionary import (delegated to DictionaryImportManager) ────────
-
-  Future<void> importDictionaryFromDirectory({
-    required Directory directory,
-    required ValueNotifier<String> progressNotifier,
-    required ValueNotifier<int?> countNotifier,
-    required ValueNotifier<int?> totalNotifier,
-    required Function() onImportSuccess,
-    VoidCallback? onMemoryError,
-  }) => _dictImportManager.importFromDirectory(
-    directory: directory,
-    progressNotifier: progressNotifier,
-    countNotifier: countNotifier,
-    totalNotifier: totalNotifier,
-    onImportSuccess: onImportSuccess,
-    lowMemoryMode: prefsRepo.lowMemoryMode,
-    onMemoryError: onMemoryError,
-  );
-
-  Future<void> importDictionary({
-    required File file,
-    required ValueNotifier<String> progressNotifier,
-    required Function() onImportSuccess,
-    List<File> cssFiles = const [],
-    List<Directory> fontDirs = const [],
-    VoidCallback? onMemoryError,
-    // TODO-609：在线更新走 force=true（同名直接重导）+ sourceOverride（catalog 的
-    // 下载/index URL 回填来源）。默认 null/false，本地导入向后兼容、行为不变。
-    bool forceReplaceExisting = false,
-    Map<String, String>? sourceOverride,
-    // BUG-1595：更新入口传入被点击的词典作显式替换目标——新包标题变化（如标题
-    // 携带版本号）时仍替换该目标而非按 title 误判成新增。普通导入不传，行为不变。
-    Dictionary? replaceTarget,
-  }) async {
-    try {
-      await _dictImportManager.importFromFile(
-        file: file,
-        progressNotifier: progressNotifier,
-        onImportSuccess: onImportSuccess,
-        lowMemoryMode: prefsRepo.lowMemoryMode,
-        cssFiles: cssFiles,
-        fontDirs: fontDirs,
-        onMemoryError: onMemoryError,
-        forceReplaceExisting: forceReplaceExisting,
-        sourceOverride: sourceOverride,
-        replaceTarget: replaceTarget,
-      );
-    } finally {
-      // BUG-1492：词典集合变了，已经渲染在屏上的查词结果还停在旧集合上。缓存失效由
-      // dictRepo 的写/删路径负责，这里只负责把「重查一次」推给已打开的查词页/弹窗，
-      // 与 delete / reorder 路径对称（BUG-355）。放 finally：覆盖导入失败时旧词典可能
-      // 已被删掉，那种半状态同样必须让 UI 重查，不能停在更旧的结果上。
-      dictionarySearchAgainNotifier.notifyListeners();
-    }
-  }
-
-  // ── dictionary auto-update (TODO-861③, ported from Hoshi 94d0c41) ────
-
-  /// TODO-861③：启动时 check-due 自动更新词典（前台、静默、不弹错）。先用纯函数
-  /// [shouldAutoUpdateDictionaries] 守门（未开 / 未到期 / 无可更新 / 正忙 → 直接
-  /// 返回），再逐本拉远端 index 比 revision、有新版才下载 force 重导。**失败不中断
-  /// 整批**（逐本 try/catch 收集失败）；整批检查完成（无新版也算完成）才写
-  /// `lastDictionaryUpdateAt`，任一本检查/重导失败则不推进时间，留待下次启动重试。
-  /// 复用手动更新同款「下载→force 重导（保留 order/hidden/collapsed）」链路。
-  ///
-  /// BUG-1500：整批跑在 [dictionaryDownloadController] 的互斥 `run` 里。此前的再入
-  /// 守卫是本类私有的 `_autoUpdateInProgress`，而手动下载用的是词典页私有的
-  /// `_isDownloading`——两个 bool 互不感知，用户在词典页点「更新」的同时启动 hook 正
-  /// 在静默更新同一本词典时，两条流程会同时使用**同一个** `<资源目录>/import_temp`
-  /// 暂存目录，后者的 `deleteSync(recursive: true)` 直接把前者正在写的暂存删掉；更糟
-  /// 的是两边都会「删旧目录 + 删 meta 再 publish」，交错执行能落成「旧的已删、新的没
-  /// 落地」。收进同一把锁后，谁先谁独占，另一条直接跳过（自动更新本就是 check-due，
-  /// 跳过一轮下次启动重来，零损失）。
-  Future<void> maybeAutoUpdateDictionaries() async {
-    if (!prefsRepo.autoUpdateDictionaries) return;
-    final List<Dictionary> updatable = dictRepo.dictionaries
-        .where((Dictionary d) => d.isUpdatable)
-        .toList();
-    if (!shouldAutoUpdateDictionaries(
-      now: DateTime.now(),
-      lastUpdate: prefsRepo.lastDictionaryUpdateAt,
-      interval: prefsRepo.dictionaryUpdateInterval,
-      hasUpdatable: updatable.isNotEmpty,
-      isBusy: dictionaryDownloadController.isBusy,
-    )) {
-      return;
-    }
-    await dictionaryDownloadController.run(
-      initialMessage: t.dict_update_checking,
-      body: (DictionaryDownloadJob job) async {
-        int completedCount = 0;
-        for (final Dictionary dictionary in updatable) {
-          // 用户在状态行/进度框里按了取消 → 本间边界停整批（当前这本已完整发布）。
-          if (job.isCancelled) break;
-          try {
-            job.markDownloadPhase();
-            job.message.value = t.dict_update_checking;
-            final DictionaryRemoteIndexResult remote =
-                await DictionaryUpdateService.fetchRemoteIndexResult(
-                  dictionary.indexUrl,
-                );
-            if (!remote.succeeded) {
-              debugPrint(
-                '[Fushi] auto dict update could not check '
-                '${dictionary.name}',
-              );
-              continue;
-            }
-            if (!DictionaryUpdateService.needsUpdate(
-              dictionary.revision,
-              remote.revision,
-            )) {
-              completedCount++;
-              continue;
-            }
-            await redownloadAndReimportDictionary(dictionary, remote, job);
-            completedCount++;
-          } on Exception catch (e, stack) {
-            if (DictionaryDownloadController.isCancellation(e)) break;
-            // 单本失败不中断其余（移植 Hoshi 的 failures-collect 语义）。
-            ErrorLogService.instance.log(
-              'AppModel.autoUpdateDictionary',
-              e,
-              stack,
-            );
-            debugPrint(
-              '[Fushi] auto dict update failed for '
-              '${dictionary.name}: $e',
-            );
-          }
-        }
-        // BUG-1281：检查成功且无需更新也是完整成功；旧逻辑只在真正重导过词典时写
-        // 时间，导致长期没有新版的用户永远显示“从未”并在每次启动重复联网。
-        if (didCompleteDictionaryAutoUpdateBatch(
-          totalCount: updatable.length,
-          completedCount: completedCount,
-        )) {
-          await prefsRepo.setLastDictionaryUpdateAt(DateTime.now());
-        }
-        // 静默路径：不弹结果 toast（TODO-861③ 的原语义，失败也不打扰）。
-        return null;
-      },
-    );
-  }
-
-  /// 静默下载 + force 重导单本词典（复用手动链路语义：保留 order/hidden/collapsed，
-  /// 回填 isUpdatable/URL 来源）。进度写进 [job] 的 notifier，让「后台正在更新什么」
-  /// 在词典页状态行 / 进度框里可见且可取消（下载阶段）。
-  ///
-  /// BUG-2707：下载地址与回写来源都取自 [remote]（远端 index 声明的新版地址），
-  /// 本地记录的旧 downloadUrl 可能钉在旧版本目录，拿它下载等于重导旧包。
-  ///
-  /// 公开给桌面 CLI 的 `dict update`（`ctl_dictionary_routes.dart`）复用，与启动期
-  /// 自动更新同一条「下载 → 显式替换目标重导」链路，不另写一套。
-  Future<void> redownloadAndReimportDictionary(
-    Dictionary dictionary,
-    DictionaryRemoteIndexResult remote,
-    DictionaryDownloadJob job,
-  ) async {
-    final Directory tempDir = Directory(
-      path.join(dictionaryResourceDirectory.path, 'auto_update_temp'),
-    );
-    try {
-      job.markDownloadPhase();
-      job.progress.value = 0;
-      job.message.value = t.dict_update_updating(name: dictionary.name);
-      final Map<String, String> sourceOverride = remote.updatedSourceMetadata(
-        localDownloadUrl: dictionary.downloadUrl,
-        localIndexUrl: dictionary.indexUrl,
-      );
-      final File zipFile = await DictionaryDownloader.download(
-        url: remote.resolveDownloadUrl(dictionary.downloadUrl),
-        tempDir: tempDir,
-        progressNotifier: job.progress,
-        cancelToken: job.cancelToken,
-        // BUG-3887 续：iOS 进程被回收后新进程据此接着下、按同一配方重导。
-        handoffPayload: DictionaryImportRecipe.update(
-          name: dictionary.effectiveDisplayName,
-          replaceTargetName: dictionary.name,
-          sourceOverride: sourceOverride,
-          forceReplaceExisting: true,
-        ).toPayload(),
-      );
-      job.markImportPhase();
-      job.progress.value = 0;
-      await importDictionary(
-        file: zipFile,
-        progressNotifier: job.message,
-        onImportSuccess: () {},
-        forceReplaceExisting: true,
-        // BUG-1595：自动更新替换的就是这本——远端包哪怕改了标题（title 携带版本
-        // 号等）也不允许按 title 误判成新增、旧本残留。
-        replaceTarget: dictionary,
-        sourceOverride: sourceOverride,
-      );
-    } finally {
-      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
-    }
-  }
-
-  /// BUG-3887 续：接手上一个进程留下的在途词典下载（iOS 系统后台会话；其余平台没有
-  /// [dictionaryDownloadRecovery]，直接返回）。
-  ///
-  /// 进程是被系统回收的，传输却还在守护进程里跑（或已经下完落盘）：在这里接回来，
-  /// 按随下载持久化的 [DictionaryImportRecipe] 走与原流程同一条 [importDictionary]。
-  /// 导入要等 app 回到前台再跑——系统把 app 唤醒到后台只给几十秒，导入「导新 → 删旧
-  /// → publish」中途被杀会把旧词典删掉。
-  Future<void> resumeInterruptedDictionaryDownloads() async {
-    final DictionaryDownloadRecovery? recovery = dictionaryDownloadRecovery;
-    if (recovery == null) return;
-    final List<AdoptedDictionaryDownload> adopted = await recovery();
-    if (adopted.isEmpty) return;
-    await _untilAppResumed();
-    await dictionaryDownloadController.resumeAdoptedDownloads(
-      adopted: adopted,
-      resolve: (DictionaryDownloadHandoff handoff) =>
-          resumableDictionaryImportFor(
-            handoff: handoff,
-            installed: dictRepo.dictionaries,
-            importer:
-                ({
-                  required File file,
-                  required ValueNotifier<String> progressNotifier,
-                  required DictionaryImportRecipe recipe,
-                  required Dictionary? replaceTarget,
-                }) => importDictionary(
-                  file: file,
-                  progressNotifier: progressNotifier,
-                  onImportSuccess: () {},
-                  forceReplaceExisting: recipe.forceReplaceExisting,
-                  sourceOverride: recipe.sourceOverride,
-                  replaceTarget: replaceTarget,
-                ),
-          ),
-    );
-  }
-
-  /// 等 app 处于前台（已在前台立即返回）。
-  static Future<void> _untilAppResumed() {
-    final AppLifecycleState? state = WidgetsBinding.instance.lifecycleState;
-    if (state == null || state == AppLifecycleState.resumed) {
-      return Future<void>.value();
-    }
-    final Completer<void> resumed = Completer<void>();
-    late final AppLifecycleListener listener;
-    listener = AppLifecycleListener(
-      onResume: () {
-        listener.dispose();
-        if (!resumed.isCompleted) resumed.complete();
-      },
-    );
-    return resumed.future;
-  }
-
   /// 汉字卡的折叠三态（拍板台 6uasoIUvSR，「汉字」分区里的折叠控件）：混合词典写它
   /// 汉字部分自己的键，纯 kanji 词典就是它自己的三态（它没有术语部分）。
   Future<void> setDictionaryKanjiCardCollapseState(
@@ -11068,426 +9856,12 @@ class AppModel
       JapaneseLanguage.instance.languageCode,
     );
     // toggleDictionaryHidden persists the dict, which fires _onCacheRebuild
-    // (_rebuildDictPathsCache) and reloads the engine WITHOUT the now-hidden
+    // (DictionaryLookupService.requestEngineReschedule) and reloads the engine WITHOUT the now-hidden
     // dictionary (any type, BUG-3454). But a popupJson cached while the dict was still
     // enabled would keep showing its values on the next (cache-hit) lookup, so
     // drop the search caches too — mirrors the delete paths (BUG-171/BUG-177).
     dictRepo.clearDictionaryResultsCache();
   }
-
-  Future<void> deleteDictionaries() async {
-    try {
-      await clearDictionaryHistory();
-
-      // 删本机行之前取它们的位置与开关，交给同名的服务器目录行接手。
-      final List<({String name, int order, bool hidden})> released =
-          <({String name, int order, bool hidden})>[
-            for (final Dictionary d in dictRepo.dictionaries)
-              DictionaryRepository.catalogHandoverOf(d),
-          ];
-      // Commit the deletion before publishing an empty dictionary set and
-      // rebuilding the engine. This must precede directory removal so native
-      // mmap views are released first (BUG-171 / BUG-1756).
-      await dictRepo.clearDictionaryMetadata();
-      // 同 [deleteDictionary]：被删的本机词典遮住的目录行——host 上已没有的忘掉，
-      // 还在的接手本机行的位置与开关。
-      await dictRepo.releaseCatalogRowsOf(released);
-
-      // 逐个条目删而不是删掉资源根本身：隔离区（删不掉时的落脚点）建在被删目录的
-      // 父级，只有这样它才落在资源根下、被启动清理扫到。根目录保留，省掉 recreate。
-      if (dictionaryResourceDirectory.existsSync()) {
-        for (final FileSystemEntity entity
-            in dictionaryResourceDirectory.listSync()) {
-          if (entity is Directory) {
-            await deleteDictionaryDirectory(
-              entity,
-              reloadEngine: _rebuildDictPathsCache,
-            );
-          } else {
-            try {
-              entity.deleteSync();
-            } catch (e, stack) {
-              ErrorLogService.instance.log(
-                'deleteDictionaries.entry',
-                e,
-                stack,
-              );
-            }
-          }
-        }
-      } else {
-        dictionaryResourceDirectory.createSync(recursive: true);
-      }
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('deleteDictionaries', e, stack);
-      FushiToast.show(
-        msg: t.dictionaries_delete_failed,
-        severity: ToastSeverity.error,
-      );
-    } finally {
-      dictionarySearchAgainNotifier.notifyListeners();
-    }
-  }
-
-  Future<void> deleteDictionary(Dictionary dictionary) async {
-    try {
-      await clearDictionaryHistory();
-      // 删本机行之前取它此刻的位置与开关（[dictionary] 可能是旧快照），交给同名的
-      // 服务器目录行接手。
-      final ({String name, int order, bool hidden}) released =
-          DictionaryRepository.catalogHandoverOf(
-            dictRepo.dictionaries.firstWhere(
-              (Dictionary d) => d.name == dictionary.name,
-              orElse: () => dictionary,
-            ),
-          );
-      // 顺序不可交换（BUG-1756）：撤 meta 必须先于删目录。
-      // [DictionaryRepository.deleteDictionaryMeta] 是「移除内存 cache + 触发
-      // _onCacheRebuild（= _rebuildDictPathsCache，引擎重载到不含这本的集合，
-      // 连带释放它的 mmap view）+ 清查词缓存 + 删 DB 行」的原子动作。
-      //
-      // 旧实现绕开它直打 `_database.deleteDictionaryMeta`：DB 行没了、引擎却还
-      // 攥着这本词典的文件映射，紧接着的 deleteSync 在 Windows 上必抛
-      // ERROR_USER_MAPPED_FILE → catch 弹「删除失败」，而 cache 移除与引擎重载
-      // 全在抛出点之后、永不执行。用户看到的就是「提示删除失败，重启后词典却没了」。
-      await dictRepo.deleteDictionaryMeta(dictionary.name);
-      // 本机那本遮住的同名目录行（各 host，含不查词的）：host 上也已经没有的忘掉，
-      // 否则删完冒出一条开着开关、只能「忘掉」的「服务器上已没有」残行；host 上还在
-      // 的留着（这本词典就此只在服务器上），并接手本机行的位置与开关——遮住期间它们
-      // 不参与重编号，序号早已过时（[DictionaryRepository.releaseCatalogRowsOf]）。
-      await dictRepo.releaseCatalogRowsOf(
-        <({String name, int order, bool hidden})>[released],
-      );
-
-      await deleteDictionaryDirectory(
-        Directory(path.join(dictionaryResourceDirectory.path, dictionary.name)),
-        // 删完把剩下的词典装回引擎（释放映射时整个引擎被清空了）。
-        reloadEngine: _rebuildDictPathsCache,
-      );
-      // 不再把删除传播到远端（BUG-086 / BUG-1566 那套已退役，BUG-2762）：两条同步
-      // 通道都不再自动并集同步词典，远端那份不会被下一轮拉回来；它是用户经设置页
-      // 「词典 · 传输」显式放上去的备份，本地删一本不该连坐删掉它。
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('deleteDictionary', e, stack);
-      FushiToast.show(
-        msg: t.dictionary_delete_failed,
-        severity: ToastSeverity.error,
-      );
-    } finally {
-      dictionarySearchAgainNotifier.notifyListeners();
-    }
-  }
-
-  /// **本机用户查词的唯一入口**：查词页、弹窗、悬浮词典、批量制卡、控制通道
-  /// （fushi_cli / AI 助手的 `dict search`、`anki mine`、`video mine`、`game mine`，
-  /// BUG-4321）都是这一次调用。远端（已配对电脑 / 服务器）与本机并发、两边都有结果
-  /// 就合并；本机这一路按打开的作品的作品级配置过滤词典（反馈 kEFPY4cuKZ）。
-  ///
-  /// 维度全在 [query] 上（与替对端查词的 [FushiRemoteLookupService.lookup] 同一个请求
-  /// 类型，加维度只加字段、不再长出新的入口）：
-  /// * [LookupQuery.rubySpans]：原文自带的振假名（以 [LookupQuery.rawTerm] 为坐标系）。
-  ///   同匹配长度的候选里读音与原文 ruby 吻合的排前面（`<ruby>忙<rt>せわ</rt></ruby>しい`
-  ///   先出「せわしい」而不是高频的「いそがしい」）；只用来源自带的读音，不推断读音。
-  ///   远端那一路把对齐后的区间随请求带给对端（`ruby` 字段）。
-  /// * [LookupQuery.language]：调用方声明的查词语言；null = 本机当前查词语言。
-  /// * [LookupQuery.chineseScriptVariants]：null = 本机用户自己的简繁互查开关。
-  /// * [LookupQuery.dictionaryConfig] / [LookupQuery.popupOnly] / [LookupQuery.timing]
-  ///   是「替别人查」才有的维度，这里不读：本机用户的词典选择就是本机的设置。
-  ///
-  /// 替**对端 / 浏览器扩展 / Yomitan API** 查词不走这里，走 [createRemoteLookupService]
-  /// （只查本机词典、不再转问已配对的电脑——否则两台互为 host 的设备会互相转发；也不
-  /// 叠本机打开作品的作品级配置）。反过来控制通道也不能用那个服务：瘦客户端（本机
-  /// 没有词典、开着「远端查词」）经它查词永远是空的。
-  @override
-  Future<DictionarySearchResult> lookup(
-    LookupQuery query, {
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-  }) => _searchDictionaryInLanguage(
-    searchTerm: query.rawTerm,
-    searchWithWildcards: query.wildcards,
-    maximumTerms: query.maxTerms,
-    useCache: useCache,
-    allowRemoteLookup: allowRemoteLookup,
-    lookupLanguage: query.language,
-    requestedScriptVariants: query.chineseScriptVariants,
-    rubySpans: query.rubySpans,
-    profileView: WorkProfileScope.instance.lookupView,
-  );
-
-  /// [lookup] 的本体，多出「替谁查」的两个维度：[profileView]（本机用户 = 打开的作品的
-  /// 配置视图；替对端 = 请求方所选配置的视图）与 [filtersOverride]（请求方带来的词典
-  /// 选择）。只有 [lookup] 与同库的 [_AppModelRemoteLookupService] 调它。
-  Future<DictionarySearchResult> _searchDictionaryInLanguage({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    required int maximumTerms,
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-    String? lookupLanguage,
-    bool? requestedScriptVariants,
-    List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-    ProfileSettingsView? profileView,
-    DictionarySelection? filtersOverride,
-  }) async {
-    // 清洗 + 振假名对齐只在本机查词管线的入口做一次（与服务端 host 同一份）。
-    final PreparedLookupText prepared = prepareLookupText(
-      searchTerm,
-      rubySpans: rubySpans,
-    );
-    searchTerm = prepared.term;
-    rubySpans = prepared.rubySpans;
-
-    if (prepared.isBlank) {
-      return DictionarySearchResult(searchTerm: searchTerm);
-    }
-
-    final int effectiveMaxTerms = maximumTerms;
-    // 全部查词 host 都已判为不可达（BUG-4692）：远端这一路根本不发起，本机结果不等它。
-    // 恢复由后台探测 / 目录刷新发现，下一次查词立刻重新并发远端。
-    final bool tryRemoteFirst =
-        allowRemoteLookup &&
-        dictRepo.remoteLookupEnabled &&
-        !_remoteDictionaryLookupKnownDead;
-    // 远端（已配对电脑 / 服务器）与本地**并发**发起，两边都有结果时**合并**成一份
-    // （用户 2026-11-09 拍板，[mergeDictionarySearchResults]）：以前远端一给结果就只用
-    // 远端，本机装的词典（Jitendex、频率词典…）随之从弹窗里消失。以前是先等远端（最坏
-    // 3s × 候选数的传输超时）再开始本地，两段时间串起来。
-    final Future<DictionarySearchResult?>? remote = tryRemoteFirst
-        ? _searchRemoteDictionary(
-            searchTerm: searchTerm,
-            searchWithWildcards: searchWithWildcards,
-            maximumTerms: effectiveMaxTerms,
-            lookupLanguage: lookupLanguage,
-            rubySpans: rubySpans,
-            profileView: profileView,
-          )
-        : null;
-    final Future<_LocalDictionaryLookup> local = _searchLocalDictionary(
-      text: prepared,
-      effectiveMaxTerms: effectiveMaxTerms,
-      useCache: useCache,
-      lookupLanguage: lookupLanguage,
-      requestedScriptVariants: requestedScriptVariants,
-      profileView: profileView,
-      filtersOverride: filtersOverride,
-    );
-    if (remote != null) {
-      final DictionarySearchResult? remoteResult = await remote;
-      if (remoteResult != null) {
-        final _LocalDictionaryLookup localLookup;
-        try {
-          localLookup = await local;
-        } on Exception catch (e, stack) {
-          // 本机这份失败不拖垮远端已给出的结果（与以前「远端命中就不看本地」同口径），
-          // 但要留痕。
-          ErrorLogService.instance.log('localDictionaryLookup', e, stack);
-          return markRemoteDictionarySearchResultAsync(remoteResult);
-        }
-        final DictionarySearchResult? localResult = localLookup.result;
-        // 本机未命中 / 引擎未就绪：只有远端那份——弹窗释义照样打上服务器来源标记
-        // （与合并结果同一口径，popup.js 画服务器小图标）。
-        if (localResult == null) {
-          return markRemoteDictionarySearchResultAsync(remoteResult);
-        }
-        // 合并结果不进缓存（远端结果本来就不缓存）；本机那份已在
-        // [_searchLocalDictionary] 里照旧写进本机缓存。
-        final DictionarySelection filters =
-            filtersOverride ??
-            profileView?.lookupFilters ??
-            dictRepo.lookupFilters;
-        // 去重名单 = 本机这次**真能查出来**的词典：引擎此刻装着的术语词典（引擎快照，
-        // 跟引擎代次走：本机这次查词的回信之前快照就已换到它用的那一代；引擎只装激活
-        // 配置或当前作品会话视图开着、目录在且已物化的）∩ 这次查词视图开着的。只按视图
-        // 开关算会把「工作配置开着、激活配置关着」或目录缺失 / 未物化的词典也当成本机
-        // 已有，服务器那份被去重丢掉，整本消失。
-        final Set<String> engineNames = <String>{
-          for (final String dir in FushiDicts.snapshot.termDictionaryPaths)
-            path.basename(dir),
-        };
-        final Set<String> localDictionaryNames = <String>{
-          for (final Dictionary d
-              in profileView?.dictionaries ?? dictRepo.dictionaries)
-            if (!d.isTermHidden && engineNames.contains(d.name)) d.name,
-        };
-        // 大结果的合并（两份弹窗文档整份编解码）在后台 isolate 里做，见
-        // [mergeDictionarySearchResultsAsync]。
-        return (await mergeDictionarySearchResultsAsync(
-          local: localResult,
-          remote: remoteResult,
-          dictionaryOrder: filters.termDictionaryOrder,
-          localDictionaryNames: localDictionaryNames,
-          maximumTerms: effectiveMaxTerms,
-          localDictionaryStyles: FushiDicts.dictionaryStyles,
-        ))!;
-      }
-    }
-
-    final _LocalDictionaryLookup localLookup = await local;
-    final DictionarySearchResult? localResult = localLookup.result;
-    if (localResult != null) return localResult;
-    // 引擎未就绪：与旧实现「引擎未初始化直接返回空结果」同口径，不再去问远端。
-    if (localLookup.isTerminal) {
-      return DictionarySearchResult(searchTerm: searchTerm);
-    }
-    if (allowRemoteLookup && !tryRemoteFirst) {
-      final DictionarySearchResult? remoteResult =
-          await _searchRemoteDictionary(
-            searchTerm: searchTerm,
-            searchWithWildcards: searchWithWildcards,
-            maximumTerms: effectiveMaxTerms,
-            lookupLanguage: lookupLanguage,
-            rubySpans: rubySpans,
-            profileView: profileView,
-          );
-      if (remoteResult != null) {
-        return remoteResult;
-      }
-    }
-    return DictionarySearchResult(searchTerm: searchTerm);
-  }
-
-  /// [lookup] 的本机部分：结果缓存 → 词典引擎 isolate。
-  ///
-  /// 原生 lookup、FFI 结构转 Dart、结果文档与两个投影、汉字桶查询整段在常驻后台
-  /// isolate 里跑（本机查词管线 [runLocalLookup]，与服务端 host 同一条），UI isolate
-  /// 只发请求、收成品。
-  ///
-  /// 🔴 引擎上限 == 本次真正要消费的词头预算（[effectiveMaxTerms]，BUG-1307）：
-  /// `lookup.cpp` 在 `partial_sort` + `resize(max_results)` **之后**才逐条解压
-  /// glossary，传大于预算的上限就是在整条链路最贵的一段上白解压。后台原始结果缓存
-  /// 的键（[buildFfiLookupCacheKey]）同样带这个上限，load-more 才不会命中短结果集。
-  ///
-  /// 汉字桶与 term 索引正交（TODO-094 S4）：单个汉字（`isSingleKanji`）时后台顺带
-  /// 查汉字桶，结果经 `withKanjiResults(...)` 挂在词条结果上；没有词条命中时返回
-  /// 带 `kanjiResults: kanjiResults` 的纯汉字结果，照常缓存。
-  ///
-  /// [profileView]（反馈 biLEesNqWb）：按某个非激活配置查——词典过滤 / 顺序、简繁回落
-  /// 的默认内容语言都取它，缓存键带它的命名空间；null = App 当前生效的设置（键不变）。
-  ///
-  /// [filtersOverride]：替对端查词时按**请求方**的词典选择改写过的过滤
-  /// （[DictionarySelection.forRequester]）。给了就用它查，缓存键另加它的
-  /// 指纹命名空间（[_requesterFiltersNamespace]），不与本机 / 配置视图的结果串键。
-  Future<_LocalDictionaryLookup> _searchLocalDictionary({
-    required PreparedLookupText text,
-    required int effectiveMaxTerms,
-    required bool useCache,
-    String? lookupLanguage,
-    bool? requestedScriptVariants,
-    ProfileSettingsView? profileView,
-    DictionarySelection? filtersOverride,
-  }) async {
-    // maxTerms 与 maxResults 现在恒等（引擎上限已对齐词头预算），键格式保持不变以免
-    // 旧键格式守卫漂移。
-    final bool simpToTrad = lookupChineseSimpToTradFor(
-      lookupLanguage,
-      prefs: profileView?.prefs,
-      filters: filtersOverride ?? profileView?.lookupFilters,
-      requestedScriptVariants: requestedScriptVariants,
-    );
-    // 扫描窗口只取一次：缓存键与交给引擎的是同一个值（反馈 ezCjUoU2QM）。
-    final int scanLength = FushiDicts.scanLength;
-    // 原文振假名改变同长度候选的先后：带 ruby 的查询单独成键（无 ruby 时后缀为空，
-    // 键与此前逐字相同）。
-    final String cacheKey =
-        (profileView?.lookupCacheNamespace ?? '') +
-        _requesterFiltersNamespace(filtersOverride) +
-        buildSearchCacheKey(
-          term: text.term,
-          maxTerms: effectiveMaxTerms,
-          maxResults: effectiveMaxTerms,
-          scanLength: scanLength,
-          chineseSimpToTrad: simpToTrad,
-        ) +
-        rubySpansCacheSuffix(text.rubySpans);
-    final DictionarySearchResult? cached = dictRepo.getCachedSearch(cacheKey);
-    if (useCache && cached != null) {
-      return _LocalDictionaryLookup(cached);
-    }
-
-    final DictionarySelection filters =
-        filtersOverride ?? profileView?.lookupFilters ?? dictRepo.lookupFilters;
-    // 查询在飞期间词典集合可能变了、缓存已清：回来时代次不同就不写缓存。
-    final int cacheEpoch = dictRepo.resultsCacheEpoch;
-    final FushiLookupOutcome? outcome = await runLocalLookup(
-      text: text,
-      maxTerms: effectiveMaxTerms,
-      selection: filters,
-      chineseSimpToTrad: simpToTrad,
-      scanLength: scanLength,
-      ffiCacheMaxBytes: dictRepo.ffiLookupCacheBudgetBytes,
-    );
-    // 引擎里没有装任何集合（outcome 为 null），或引擎关停时还没开始的请求以
-    // superseded 结束：都没有结果，也不得当成「查不到」写缓存。
-    if (outcome == null || outcome.superseded) {
-      return const _LocalDictionaryLookup.finalEmpty();
-    }
-    final DictionarySearchResult? result = outcome.result;
-    if (result == null) return const _LocalDictionaryLookup.noMatch();
-    if (dictRepo.resultsCacheEpoch == cacheEpoch) {
-      dictRepo.cacheSearchResult(cacheKey, result);
-    }
-    return _LocalDictionaryLookup(result);
-  }
-
-  /// [_searchLocalDictionary] 的 `filtersOverride` 缓存键命名空间；没有覆盖时为空串
-  /// （键与此前逐字相同）。
-  static String _requesterFiltersNamespace(DictionarySelection? filters) =>
-      filters == null ? '' : 'xrequester:${filters.fingerprint}|';
-
-  /// 词典服务器可达性的唯一真相源（BUG-4692）：查词客户端按它跳过判死的 host、把
-  /// 每次往返的结局写回去；目录服务（[_remoteDictionaryCatalog]）拉清单的结局也写进
-  /// 同一份，并挂上后台再探测。弹窗进程没有目录服务，后台再探测由查词客户端承担
-  /// （[_probeRemoteDictionaryHost]），两个进程的查词路径都不在已知死掉的 host 上等。
-  final RemoteDictionaryReachability _remoteDictionaryReachability =
-      RemoteDictionaryReachability();
-
-  /// 开着查词的 host 全部判为不可达：远端这一路已知是死的。
-  bool get _remoteDictionaryLookupKnownDead =>
-      _remoteDictionaryReachability.allSkipped(dictRepo.remoteLookupHostIds);
-
-  /// 测试可见：查词此刻是否因可达性追踪而整路跳过远端。
-  @visibleForTesting
-  bool get isRemoteDictionaryInFailureCooldown =>
-      _remoteDictionaryLookupKnownDead;
-
-  /// 测试可见：与目录服务共用的可达性追踪（测试拿它构造目录服务，验证两边同一份）。
-  @visibleForTesting
-  RemoteDictionaryReachability get remoteDictionaryReachabilityForTesting =>
-      _remoteDictionaryReachability;
-
-  /// 远端查词客户端：跨查词复用同一个实例，host 词典样式按 `stylesRevision` 指纹
-  /// 只整表下发一次（BUG-3612，复用 BUG-3425 的门控）。每次查词新建实例的话指纹
-  /// 缓存随实例丢掉，等于每次都整表重下。数据库换了（恢复备份）就跟着重建。连接由
-  /// 互联通道层的共享明文 client 复用（TODO-744），这里不持有任何 http client。
-  FushiRemoteLookupClient? _remoteDictionaryLookupClient;
-  FushiDatabase? _remoteDictionaryLookupDatabase;
-
-  FushiRemoteLookupClient get _remoteDictionaryLookup {
-    final FushiRemoteLookupClient? cached = _remoteDictionaryLookupClient;
-    if (cached != null &&
-        identical(_remoteDictionaryLookupDatabase, _database)) {
-      return cached;
-    }
-    _remoteDictionaryLookupDatabase = _database;
-    return _remoteDictionaryLookupClient = FushiRemoteLookupClient(
-      repo: SyncRepository(_database),
-      trackDictionaryStyles: true,
-      skipDictionaryHost: _remoteDictionaryReachability.shouldSkip,
-    );
-  }
-
-  /// 没有目录服务的进程（`:popup` / 悬浮词典 engine）挂给 [_remoteDictionaryReachability]
-  /// 的后台再探测：查词客户端用短预算拉一次目录清单，结局照常记回追踪器。主进程由
-  /// 目录服务的 [RemoteDictionaryCatalogService.probeHost] 承担（探通顺带对账）。
-  Future<void> _probeRemoteDictionaryHost(String hostId) =>
-      _remoteDictionaryLookup.probeDictionaryHost(hostId);
-
-  /// 每台 host 最近一次是否套用了本端发去的词典选择（见
-  /// [FushiRemoteLookupClient.dictionaryConfigAppliedByHost]），UI 据此提示老 host。
-  Map<String, bool> get remoteDictionaryConfigAppliedByHost =>
-      _remoteDictionaryLookupClient?.dictionaryConfigAppliedByHost ??
-      const <String, bool>{};
 
   /// 服务器托管词典目录的刷新者（主进程初始化后才有；弹窗进程没有）。
   RemoteDictionaryCatalogService? get remoteDictionaryCatalog =>
@@ -11527,7 +9901,7 @@ class AppModel
             syncRepository: syncRepository,
             transport: InterconnectHostFanout(repo: syncRepository),
             dictionaries: dictRepo,
-            reachability: _remoteDictionaryReachability,
+            reachability: dictionaryLookup.remoteDictionaryReachability,
           )..start();
         });
     _remoteDictionaryCatalogLifecycle ??= AppLifecycleListener(
@@ -11546,78 +9920,6 @@ class AppModel
   ) => unawaited(
     catalog.refreshOnResume().then<void>((_) {}, onError: (Object _) {}),
   );
-
-  /// 本端生效配置对 [candidate] 这台 host 的词典选择，随远端查词请求的 `dictionaries`
-  /// 字段发出；host 只按它排除与排序，不需要知道配置是什么。[profileView] 非 null 时用
-  /// 作品 / 扩展所选的配置视图，否则用激活配置。null = 没有可说的（请求体与旧版相同）。
-  ///
-  /// 普通远端查词、游戏串流与视频遥控查词共用这一份：用户在词典管理里对这台 host 做的
-  /// 隐藏与排序在三条路径上一致生效（拍板台 pr3602：尊重接收端的选择）。
-  ///
-  /// 词典仓库没装载就抛（BUG-5637）：不把「没装载」当成「没有选择」按旧版形状发。
-  ///
-  /// [hostId] 是那台 host 的 [HostIdentity.key]（查词客户端按候选算好传进来）。
-  RemoteLookupDictionaryConfig? remoteLookupDictionaryConfigFor(
-    String hostId, {
-    ProfileSettingsView? profileView,
-  }) {
-    if (profileView != null) return profileView.filtersForHost(hostId);
-    return dictRepo.filtersForHost(hostId);
-  }
-
-  Future<DictionarySearchResult?> _searchRemoteDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    required int maximumTerms,
-    String? lookupLanguage,
-    List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-    ProfileSettingsView? profileView,
-  }) async {
-    if (!dictRepo.remoteLookupEnabled) return null;
-    // 全部查词 host 都已判为不可达时直接短路（BUG-1302 / BUG-4692）：不短路的话设备
-    // 离线/换网/休眠时每次查词都要重付一遍「3s × 候选数」的传输层超时。只有部分 host
-    // 判死时由客户端逐 host 跳过（[RemoteDictionaryReachability.shouldSkip]）。
-    if (_remoteDictionaryLookupKnownDead) return null;
-    try {
-      // await 必须收进 try：原实现直接 return 未 await 的 Future，catch 只能抓
-      // 同步 throw，异步错误全部漏出成 uncaught（音频路径 lookupRemoteAudio 已
-      // 修过同一处写法，词典路径此前遗留）。
-      // BUG-3612：结果由电脑查出，弹窗却在本机渲染、Glossary 也在本机导出——
-      // 客户端开着 `trackDictionaryStyles`，结果随附电脑的词典样式
-      // （[DictionarySearchResult.remoteDictionaryStyles]）。
-      // 带上本机这次查词的语言：对端按它（而不是对端自己正在读的内容）决定是否开
-      // 简体 → 繁體回落。语言未知时不带，对端按旧行为。
-      final DictionarySearchResult? result = await _remoteDictionaryLookup
-          .searchDictionary(
-            term: searchTerm,
-            wildcards: searchWithWildcards,
-            maximumTerms: maximumTerms,
-            language: effectiveLookupLanguage(requested: lookupLanguage),
-            // 本机用户的简繁互查开关（不是最终结论）：对端用它代替自己的开关，语言未知时
-            // 看对端的词典——瘦客户端本机可能一本中文词典都没有。
-            chineseScriptVariants:
-                (profileView?.prefs ?? prefsRepo).lookupChineseScriptVariants,
-            // 原文振假名（已对齐到清洗后的 searchTerm）；空时不发字段。
-            rubySpans: rubySpans,
-            // 本端生效配置（作品 / 扩展所选配置视图，否则激活配置）对每台 host 的词典
-            // 选择：host 只按它排除与排序，不需要知道配置是什么。
-            dictionaryConfigFor: (String hostKey) =>
-                remoteLookupDictionaryConfigFor(
-                  hostKey,
-                  profileView: profileView,
-                ),
-          );
-      // 每台 host 的可达 / 不可达已由传输层经全局上报点逐候选记进 [_remoteDictionaryReachability]。
-      return result;
-    } on RemoteLookupUnreachableError catch (e, stack) {
-      // 首次发现全部不可达（之后的查词直接跳过，见上）。
-      ErrorLogService.instance.log('remoteDictionaryLookup', e, stack);
-      return null;
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('remoteDictionaryLookup', e, stack);
-      return null;
-    }
-  }
 
   /// Requests for full external storage permissions. Required to handle video
   /// files and their subtitle files in the same directory.
@@ -11976,6 +10278,7 @@ class AppModel
     dictionaryEntriesNotifier.notifyListeners();
   }
 
+  @override
   Future<void> clearDictionaryHistory() async {
     await dictRepo.clearDictionaryHistory();
     dictionaryEntriesNotifier.notifyListeners();
@@ -12048,6 +10351,9 @@ class AppModel
 
   /// 本实例跑在 Android `:popup` 进程 / 悬浮词典 engine（[initialiseForDictionaryPopup]）里。
   bool _isDictionaryPopupProcess = false;
+
+  @override
+  bool get isDictionaryPopupProcess => _isDictionaryPopupProcess;
 
   /// 主进程：最近一次发布的作品会话（[kWorkProfileSessionPrefKey] 的值）。
   String? _publishedWorkSession;
@@ -12516,7 +10822,8 @@ class AppModel
       // [_themeListenerAdded] = themeNotifier 已赋值。订阅由 session 撤（removeListener 允许在 dispose 之后调用）；notifier 对象到此为止。
       themeNotifier.dispose();
     }
-    dictionaryDownloadController.dispose();
+    appUpdates.dispose();
+    dictionaryMaintenance.dispose();
     recommendedPackDownloadController.dispose();
     dictionaryEntriesNotifier.dispose();
     dictionarySearchAgainNotifier.dispose();
@@ -12536,8 +10843,8 @@ class AppModel
     if (_isInitialised) {
       mediaHistoryRepo.dispose();
     }
-    // 弹窗进程挂的后台再探测（[_probeRemoteDictionaryHost]）随实例停掉。
-    _remoteDictionaryReachability.dispose();
+    // 弹窗进程挂的后台再探测随实例停掉。
+    dictionaryLookup.dispose();
     _remoteDictionaryCatalogLifecycle?.dispose();
     _remoteDictionaryCatalogLifecycle = null;
     // TODO-1961-a：退出前强制存一次 resume（下次启动据此续传/继续做种）。
@@ -14256,7 +12563,7 @@ class AppModel
   void _setupFloatingDictHandlers() {
     FloatingDictChannel.setEventHandlers(
       onSearch: (String term) async {
-        final DictionarySearchResult result = await lookup(
+        final DictionarySearchResult result = await dictionaryLookup.lookup(
           LookupQuery(rawTerm: term, maxTerms: maximumTerms),
         );
         return result;
@@ -15230,25 +13537,18 @@ class _AppModelRemoteLookupService
 
   /// 完整结果。[LookupQuery.language] / `chineseScriptVariants` / `rubySpans` /
   /// `dictionaryConfig` 为缺省值时按本机当前设置；清洗、对齐与缓存键由
-  /// [AppModel._searchDictionaryInLanguage] 负责。
+  /// [DictionaryLookupService.lookupForRequester] 负责。
   Future<DictionarySearchResult?> _searchDictionary(LookupQuery query) async {
     // 浏览器 Shift 与 Side Panel 都会在同一词上反复落点。禁用结果缓存会在 FFI
     // 原始结果已命中时仍重复构造 DictionaryEntry 和 popupJson（冷后每次仍需数十
     // 毫秒）；词典/排序/隐藏项设置的所有写路径都会统一清该缓存，因此这里安全复用。
-    // 一律走 [_searchDictionaryInLanguage]，不走公开的 [AppModel.lookup]：后者
+    // 一律走 [DictionaryLookupService.lookupForRequester]，不走 [DictionaryLookupService.lookup]：后者
     // 是本机查词入口，会叠上本机打开作品的作品级配置（[WorkProfileScope.lookupView]，
     // 反馈 kEFPY4cuKZ）。替对端查词只按请求方所选配置的视图（反馈 biLEesNqWb）查，
     // 没选配置（[_view] 为 null）就按 App 的 live 设置——带不带 language 都是同一套词典。
-    final DictionarySearchResult source = await _appModel
-        ._searchDictionaryInLanguage(
-          searchTerm: query.rawTerm,
-          searchWithWildcards: query.wildcards,
-          maximumTerms: query.maxTerms,
-          useCache: true,
-          allowRemoteLookup: false,
-          lookupLanguage: query.language,
-          requestedScriptVariants: query.chineseScriptVariants,
-          rubySpans: query.rubySpans,
+    final DictionarySearchResult source = await _appModel.dictionaryLookup
+        .lookupForRequester(
+          query,
           profileView: _view,
           filtersOverride: _requesterFilters(query.dictionaryConfig),
         );
@@ -15280,7 +13580,7 @@ class _AppModelRemoteLookupService
     }
 
     try {
-      // 与 AppModel.lookup 完全相同的规范化与缓存键；wildcards 当前在本地 FFI
+      // 与 DictionaryLookupService.lookup 完全相同的规范化与缓存键；wildcards 当前在本地 FFI
       // 路径没有不同语义，未来若实现本地通配符，须将它纳入两种缓存键。
       final Stopwatch? normalizeWatch = startPhase();
       final PreparedLookupText text = prepareLookupText(
@@ -15309,7 +13609,7 @@ class _AppModelRemoteLookupService
       final int scanLength = FushiDicts.scanLength;
       final String searchCacheKey =
           (view?.lookupCacheNamespace ?? '') +
-          AppModel._requesterFiltersNamespace(requesterFilters) +
+          DictionaryLookupService.requesterFiltersNamespace(requesterFilters) +
           buildSearchCacheKey(
             term: searchTerm,
             maxTerms: maximumTerms,

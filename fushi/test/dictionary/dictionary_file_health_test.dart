@@ -305,7 +305,7 @@ void main() {
       _writeDictFiles(p.join(root.path, 'HALF'), blobs: false);
       await pumpApp(root);
 
-      await app.debugRescheduleDictsForLookupViewForTest();
+      await app.dictionaryLookup.rescheduleForLookupView();
       final DictionaryFileHealth health =
           DictionaryFileHealthMonitor.instance.value;
       expect(health.issues, <String, DictionaryFileIssue>{
@@ -333,13 +333,13 @@ void main() {
       _writeDictFiles(p.join(root.path, 'GONE'));
       _writeDictFiles(p.join(root.path, 'HALF'));
       _writeDictFiles(p.join(root.path, 'OFF'));
-      await app.debugRescheduleDictsForLookupViewForTest();
+      await app.dictionaryLookup.rescheduleForLookupView();
       expect(DictionaryFileHealthMonitor.instance.value.isHealthy, isTrue);
     });
 
     test('资源根整个读不到：全部判「暂时读不到」，查词说明不说「不在」', () async {
       await pumpApp(Directory(p.join(tmp.path, 'unmounted')));
-      await app.debugRescheduleDictsForLookupViewForTest();
+      await app.dictionaryLookup.rescheduleForLookupView();
       final DictionaryFileHealth health =
           DictionaryFileHealthMonitor.instance.value;
       expect(health.issues.values.toSet(), <DictionaryFileIssue>{

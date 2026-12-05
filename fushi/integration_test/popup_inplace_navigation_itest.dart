@@ -236,7 +236,7 @@ Future<bool> _seedLinkDictionary(WidgetTester tester, AppModel appModel) async {
   final ValueNotifier<String> progress = ValueNotifier<String>('');
   bool ok = false;
   try {
-    await appModel.importDictionary(
+    await appModel.dictionaryMaintenance.importDictionary(
       file: dictFile,
       progressNotifier: progress,
       onImportSuccess: () => ok = true,

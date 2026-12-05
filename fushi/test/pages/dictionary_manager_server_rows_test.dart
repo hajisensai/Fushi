@@ -6,6 +6,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/models/dictionary_download_controller.dart';
+import 'package:fushi/src/models/dictionary_lookup_service.dart';
+import 'package:fushi/src/models/dictionary_maintenance_service.dart';
 import 'package:fushi/src/sync/dictionary_transfer_service.dart';
 import 'package:fushi/src/models/dictionary_repository.dart'
     show DictionaryRepository, RemoteDictionary, RemoteDictionaryHostSource;
@@ -102,8 +104,8 @@ class _FakeAppModel extends AppModel {
       refreshedHosts.add(hostId);
 
   @override
-  Map<String, RemoteDictionaryHostReachability>
-  get remoteDictionaryHostReachability => reachability;
+  DictionaryLookupService get dictionaryLookup => _lookup;
+  late final DictionaryLookupService _lookup = _FakeLookup(this);
 
   @override
   bool get canRefreshRemoteDictionaries => true;
@@ -113,10 +115,6 @@ class _FakeAppModel extends AppModel {
 
   @override
   Future<void> showProfilesMenu() async => profilesOpened++;
-
-  @override
-  Map<String, bool> get remoteDictionaryConfigAppliedByHost =>
-      const <String, bool>{'h1': false};
 
   @override
   Future<void> setRemoteDictionaryHidden(
@@ -170,7 +168,11 @@ class _FakeAppModel extends AppModel {
       DictionaryDownloadController(showOutcome: outcomes.add);
 
   @override
-  DictionaryDownloadController get dictionaryDownloadController => _downloads;
+  DictionaryMaintenanceService get dictionaryMaintenance => _maintenance;
+  late final DictionaryMaintenanceService _maintenance = _FakeMaintenance(
+    this,
+    dictionaryLookup,
+  );
 
   @override
   Map<String, DictionaryFormat> get dictionaryFormats =>
@@ -189,6 +191,33 @@ class _FakeAppModel extends AppModel {
 }
 
 /// [_FakeAppModel] 覆写的 [DictionaryRepository] 成员。
+/// 查词服务替身：来源卡片读的可达性与「host 有没有套用词典选择」。
+class _FakeLookup extends DictionaryLookupService {
+  _FakeLookup(this._app) : super(_app);
+
+  final _FakeAppModel _app;
+
+  @override
+  Map<String, RemoteDictionaryHostReachability>
+  get remoteDictionaryHostReachability => _app.reachability;
+
+  @override
+  Map<String, bool> get remoteDictionaryConfigAppliedByHost =>
+      const <String, bool>{'h1': false};
+}
+
+/// 词典维护替身：下载任务结果收进 [_FakeAppModel.outcomes]。
+class _FakeMaintenance extends DictionaryMaintenanceService {
+  _FakeMaintenance(this._app, DictionaryLookupService lookup)
+    : super(_app, lookup);
+
+  final _FakeAppModel _app;
+
+  @override
+  DictionaryDownloadController get dictionaryDownloadController =>
+      _app._downloads;
+}
+
 class _FakeAppModelDict extends Fake implements DictionaryRepository {
   _FakeAppModelDict(this._app);
 

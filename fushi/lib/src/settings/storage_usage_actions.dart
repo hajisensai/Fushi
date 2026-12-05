@@ -37,7 +37,7 @@ export 'package:fushi/src/settings/storage_owners.dart';
 /// 设置 →「存储」页的取数与删除原语接线：页面（`StorageUsageView`）与控制通道
 /// （`ops/settings_flow_ops_storage.dart`）共用同一份。各域既有的删除链（书
 /// `ReaderFushiSource.deleteBook`、纯字幕书 `SrtBookRepository.delete`、词典
-/// `AppModel.deleteDictionary`、主库快照 `deleteDatabaseSnapshotFiles`…）在这里接成
+/// `DictionaryMaintenanceService.deleteDictionary`、主库快照 `deleteDatabaseSnapshotFiles`…）在这里接成
 /// 所有者（[owners]，见 `storage_owners.dart`）：扫描器向它们要条目，页面与控制通道
 /// 经条目上的所有者删除，不再按条目种类分流。
 ///
@@ -69,88 +69,88 @@ class StorageUsageActions {
 
   /// 真实接线（原 `settings_schema_storage.dart` 里的闭包）。没有设置上下文的
   /// 调用点（`/api/admin/storage/usage`）直接用它，不另拼一份所有者。
-  factory StorageUsageActions.forApp(AppModel appModel, WidgetRef ref) =>
-      StorageUsageActions(
-        // 「旧版残留」清理只在互联 host 停着时可用：状态直接读 host 控制器（它就是
-        // ChangeNotifier，起停都 notify），不另存一份。
-        interconnectHostRunning: ObservedCondition(
-          isActive: () => appModel.syncServerController.isRunning,
-          changes: appModel.syncServerController,
-        ),
-        booksProvider: () => loadStorageBookRefs(appModel.database),
-        dictionaryNamesProvider: () async => <String>[
-          for (final Dictionary d in appModel.dictRepo.dictionaries) d.name,
-        ],
-        // 只翻译明细行的 label；真名列表照旧驱动目录扫描与删除路由。
-        dictionaryDisplayNamesProvider: () async =>
-            appModel.dictRepo.displayNameOverrides,
-        deleteBook: (String bookKey) async {
-          final DeleteBookResult result = await ReaderFushiSource.instance
-              .deleteBook(
-                db: appModel.database,
-                bookKey: bookKey,
-                appModel: appModel,
-              );
-          if (result.deleted) {
-            // 与书架删除路径同款缓存失效（books.part.dart）。invalidate 整个
-            // family，不假设学习语言。
-            ref.invalidate(fushiBooksProvider);
-            ref.invalidate(bookTagMapProvider);
-            ref.invalidate(srtBookTagMapProvider);
-          }
-          return result.deleted ? null : result.failureReason;
-        },
-        // BUG-1893：standalone 字幕书没有 EpubBooks 行，删除原语是
-        // SrtBookRepository.delete（连带持久目录 + cue）。行本来就不在 = 目标状态
-        // 已达成，按成功处理。
-        deleteSrtBook: (String uid) async {
-          await SrtBookRepository(appModel.database).delete(uid);
-          ref.invalidate(fushiBooksProvider);
-          ref.invalidate(srtBookTagMapProvider);
-          return null;
-        },
-        // BUG-1870：主库快照残留的删除原语在 fushi_core（与扫描侧识别口径同源）。
-        videosProvider: () => loadStorageVideoRefs(appModel.database),
-        // 视频库自己的删除链（与视频页单删、下载中心「删除（连同文件）」同一条）：
-        // 放播放器句柄 → 下载任务标 skip → 删行 + app 副本 → 删文件 → 对账下载任务。
-        // 只删本机（不立跨端墓碑）、不动统计——这里是「腾空间」，不是「从库里抹掉」。
-        deleteVideo: (String bookUid) async {
-          final FushiDatabase db = appModel.database;
-          final VideoLibraryDeleteResult result =
-              await deleteVideoBooksWithDecision(
-                repo: VideoBookRepository(db),
-                database: db,
-                pipeline: appModel.videoDownloadPipelineService,
-                bookUids: <String>[bookUid],
-                decision: const DeleteDecision(
-                  scope: DeleteScope.keepLocalOnly,
-                  deleteLocalFiles: true,
-                ),
-              );
-          return storageVideoDeleteFailureReason(result);
-        },
-        deleteDatabaseSnapshots: () async =>
-            deleteDatabaseSnapshotFiles(await AppPaths.supportRootDirectory()),
-        subsystemOwners: _subsystemOwnersFor(appModel),
-        deleteFiles: deleteStorageDerivedFiles,
-        deleteDictionary: (String name) async {
-          // AppModel.deleteDictionary 内部 catch-all 不上抛，「无异常」不等于成功——
-          // 以「删除后该名是否仍在词典表」为准回报（审查 M1）。找不到该名 = 目标
-          // 状态已达成，按成功处理。
-          for (final Dictionary d in appModel.dictRepo.dictionaries) {
-            if (d.name == name) {
-              await appModel.deleteDictionary(d);
-              final bool stillPresent = appModel.dictRepo.dictionaries.any(
-                (Dictionary x) => x.name == name,
-              );
-              return stillPresent
-                  ? t.storage_dictionary_delete_incomplete
-                  : null;
-            }
-          }
-          return null;
-        },
-      );
+  factory StorageUsageActions.forApp(
+    AppModel appModel,
+    WidgetRef ref,
+  ) => StorageUsageActions(
+    // 「旧版残留」清理只在互联 host 停着时可用：状态直接读 host 控制器（它就是
+    // ChangeNotifier，起停都 notify），不另存一份。
+    interconnectHostRunning: ObservedCondition(
+      isActive: () => appModel.syncServerController.isRunning,
+      changes: appModel.syncServerController,
+    ),
+    booksProvider: () => loadStorageBookRefs(appModel.database),
+    dictionaryNamesProvider: () async => <String>[
+      for (final Dictionary d in appModel.dictRepo.dictionaries) d.name,
+    ],
+    // 只翻译明细行的 label；真名列表照旧驱动目录扫描与删除路由。
+    dictionaryDisplayNamesProvider: () async =>
+        appModel.dictRepo.displayNameOverrides,
+    deleteBook: (String bookKey) async {
+      final DeleteBookResult result = await ReaderFushiSource.instance
+          .deleteBook(
+            db: appModel.database,
+            bookKey: bookKey,
+            appModel: appModel,
+          );
+      if (result.deleted) {
+        // 与书架删除路径同款缓存失效（books.part.dart）。invalidate 整个
+        // family，不假设学习语言。
+        ref.invalidate(fushiBooksProvider);
+        ref.invalidate(bookTagMapProvider);
+        ref.invalidate(srtBookTagMapProvider);
+      }
+      return result.deleted ? null : result.failureReason;
+    },
+    // BUG-1893：standalone 字幕书没有 EpubBooks 行，删除原语是
+    // SrtBookRepository.delete（连带持久目录 + cue）。行本来就不在 = 目标状态
+    // 已达成，按成功处理。
+    deleteSrtBook: (String uid) async {
+      await SrtBookRepository(appModel.database).delete(uid);
+      ref.invalidate(fushiBooksProvider);
+      ref.invalidate(srtBookTagMapProvider);
+      return null;
+    },
+    // BUG-1870：主库快照残留的删除原语在 fushi_core（与扫描侧识别口径同源）。
+    videosProvider: () => loadStorageVideoRefs(appModel.database),
+    // 视频库自己的删除链（与视频页单删、下载中心「删除（连同文件）」同一条）：
+    // 放播放器句柄 → 下载任务标 skip → 删行 + app 副本 → 删文件 → 对账下载任务。
+    // 只删本机（不立跨端墓碑）、不动统计——这里是「腾空间」，不是「从库里抹掉」。
+    deleteVideo: (String bookUid) async {
+      final FushiDatabase db = appModel.database;
+      final VideoLibraryDeleteResult result =
+          await deleteVideoBooksWithDecision(
+            repo: VideoBookRepository(db),
+            database: db,
+            pipeline: appModel.videoDownloadPipelineService,
+            bookUids: <String>[bookUid],
+            decision: const DeleteDecision(
+              scope: DeleteScope.keepLocalOnly,
+              deleteLocalFiles: true,
+            ),
+          );
+      return storageVideoDeleteFailureReason(result);
+    },
+    deleteDatabaseSnapshots: () async =>
+        deleteDatabaseSnapshotFiles(await AppPaths.supportRootDirectory()),
+    subsystemOwners: _subsystemOwnersFor(appModel),
+    deleteFiles: deleteStorageDerivedFiles,
+    deleteDictionary: (String name) async {
+      // DictionaryMaintenanceService.deleteDictionary 内部 catch-all 不上抛，「无异常」不等于成功——
+      // 以「删除后该名是否仍在词典表」为准回报（审查 M1）。找不到该名 = 目标
+      // 状态已达成，按成功处理。
+      for (final Dictionary d in appModel.dictRepo.dictionaries) {
+        if (d.name == name) {
+          await appModel.dictionaryMaintenance.deleteDictionary(d);
+          final bool stillPresent = appModel.dictRepo.dictionaries.any(
+            (Dictionary x) => x.name == name,
+          );
+          return stillPresent ? t.storage_dictionary_delete_incomplete : null;
+        }
+      }
+      return null;
+    },
+  );
 
   /// 书籍清单取数（真实现读 `epub_books` + `srt_books` + `audiobooks`）。
   final Future<List<StorageBookRef>> Function() booksProvider;

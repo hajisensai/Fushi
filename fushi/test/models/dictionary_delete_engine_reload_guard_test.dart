@@ -34,13 +34,12 @@ void main() {
   late String src;
 
   setUpAll(() {
-    final File f = File('lib/src/models/app_model.dart');
-    expect(
-      f.existsSync(),
-      isTrue,
-      reason: 'app_model.dart not found at ${f.absolute.path}',
-    );
-    src = f.readAsStringSync();
+    // 删除入口在词典维护服务，引擎排期在查词服务，重排序转发在 AppModel。
+    src = <String>[
+      'lib/src/models/app_model.dart',
+      'lib/src/models/dictionary_lookup_service.dart',
+      'lib/src/models/dictionary_maintenance_service.dart',
+    ].map((String path) => File(path).readAsStringSync()).join('\n');
   });
 
   /// Extracts the body of a method/function named [name] using relative brace
@@ -77,7 +76,7 @@ void main() {
     fail('unbalanced braces scanning $name');
   }
 
-  test('A: _rebuildDictPathsCache rebuilds the engine even when all path '
+  test('A: requestEngineReschedule rebuilds the engine even when all path '
       'buckets are empty (deleting the last dictionary must reload)', () {
     final String body = bodyOf(
       'Future<bool> _deriveEngineLoadSpecAndSchedule(',
@@ -111,8 +110,8 @@ void main() {
   test(
     'A2: async rebuild schedules unconditionally, then settles the load',
     () {
-      // 异步重建拆成两段（BUG-4510）：_scheduleDictPathsAsync 负责探测 + 排期，
-      // _rebuildDictPathsCacheAsync 先 await 排期再装载。
+      // 异步重建拆成两段（BUG-4510）：scheduleEngine 负责探测 + 排期，
+      // reloadEngine 先 await 排期再装载。
       final String schedule = bodyOf(
         'Future<bool> _deriveEngineLoadSpecAndSchedule(',
       );
@@ -124,10 +123,8 @@ void main() {
       );
       // 启动路径必须**真的把它装完**，而不是只排期就走人：排期没结算时引擎里还是
       // 空的/旧的，第一次查词才补装——那笔成本会掉在用户脸上。
-      final String rebuild = bodyOf(
-        'Future<void> _rebuildDictPathsCacheAsync(',
-      );
-      final int scheduled = rebuild.indexOf('await _scheduleDictPathsAsync()');
+      final String rebuild = bodyOf('Future<void> reloadEngine(');
+      final int scheduled = rebuild.indexOf('await scheduleEngine()');
       final int loaded = rebuild.indexOf('FushiDicts.loadPendingAsync()');
       expect(
         scheduled >= 0 && loaded > scheduled,
@@ -151,7 +148,7 @@ void main() {
   test('B: deleteDictionaries (delete-all) reloads the FFI engine', () {
     final String body = bodyOf('Future<void> deleteDictionaries(');
     expect(
-      body.contains('await dictRepo.clearDictionaryMetadata()'),
+      body.contains('await _dictRepo.clearDictionaryMetadata()'),
       isTrue,
       reason:
           'deleting ALL dictionaries must rebuild the engine so no stale '
@@ -212,7 +209,7 @@ void main() {
   test('E: deleteDictionaries（清空全部）先重载引擎再删目录', () {
     final String body = bodyOf('Future<void> deleteDictionaries(');
     final int rebuild = body.indexOf(
-      'await dictRepo.clearDictionaryMetadata()',
+      'await _dictRepo.clearDictionaryMetadata()',
     );
     final int dir = body.indexOf('deleteDictionaryDirectory(');
     expect(rebuild, greaterThanOrEqualTo(0));

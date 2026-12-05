@@ -5,6 +5,7 @@ import 'package:fushi/src/anki/source_review_session.dart';
 import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
 
 import 'package:flutter/gestures.dart';
+import 'package:fushi/src/models/app_model.dart' show dictionaryLookupProvider;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi_core/fushi_core.dart' show kStatSourceBook;
@@ -423,7 +424,11 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   Future<int> lookupMatchedCharCount(
     String term,
     List<FushiRubySpan> rubySpans,
-  ) => measureLookupMatchUnits(appModel, term, rubySpans: rubySpans);
+  ) => measureLookupMatchUnits(
+    ref.read(dictionaryLookupProvider),
+    term,
+    rubySpans: rubySpans,
+  );
 
   Future<int> searchDictionaryResult({
     required String searchTerm,
@@ -456,13 +461,15 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       }
 
       // 原文自带振假名（取词处的 ruby）时让读音吻合的同长度候选排前；没有就走原入口。
-      final dictionaryResult = await appModel.lookup(
-        LookupQuery(
-          rawTerm: searchTerm,
-          maxTerms: overrideMaximumTerms,
-          rubySpans: rubySpans,
-        ),
-      );
+      final dictionaryResult = await ref
+          .read(dictionaryLookupProvider)
+          .lookup(
+            LookupQuery(
+              rawTerm: searchTerm,
+              maxTerms: overrideMaximumTerms,
+              rubySpans: rubySpans,
+            ),
+          );
       trace?.mark(
         'search',
         detail:
@@ -578,9 +585,11 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     final List<FushiRubySpan> rubySpans = entry.rubySpans;
     entry.isSearching = true;
     try {
-      final DictionarySearchResult result = await appModel.lookup(
-        LookupQuery(rawTerm: term, maxTerms: newMax, rubySpans: rubySpans),
-      );
+      final DictionarySearchResult result = await ref
+          .read(dictionaryLookupProvider)
+          .lookup(
+            LookupQuery(rawTerm: term, maxTerms: newMax, rubySpans: rubySpans),
+          );
       // 续查期间该层可能被裁掉/换词（嵌套查词、关栈）；用身份核对确保只更新原层。
       // 原地跳转 / 后退 / 前进会在**同一个 entry** 上换词，所以还要核对词没变，
       // 否则旧词的续查结果会灌进新页。
@@ -627,9 +636,11 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     final String termAtStart = item.searchTerm;
     item.isSearching = true;
     try {
-      final DictionarySearchResult result = await appModel.lookup(
-        LookupQuery(rawTerm: trimmed, maxTerms: appModel.maximumTerms),
-      );
+      final DictionarySearchResult result = await ref
+          .read(dictionaryLookupProvider)
+          .lookup(
+            LookupQuery(rawTerm: trimmed, maxTerms: appModel.maximumTerms),
+          );
       if (!mounted ||
           !_popup.entries.contains(item) ||
           item.searchTerm != termAtStart) {

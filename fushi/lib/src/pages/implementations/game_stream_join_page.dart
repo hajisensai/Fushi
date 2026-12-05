@@ -47,7 +47,7 @@ class GameStreamJoinPage extends StatefulWidget {
   final GameStreamVideoSettings Function() readSettings;
   final Future<void> Function(GameStreamVideoSettings settings) writeSettings;
 
-  /// 本机对每台 host 的词典选择（生产接 `AppModel.remoteLookupDictionaryConfigFor`），
+  /// 本机对每台 host 的词典选择（生产接 `DictionaryLookupService.remoteLookupDictionaryConfigFor`），
   /// 串流查词随请求发给 host，见 [openGameStreamSession]。
   final RemoteLookupDictionaryConfigFor dictionaryConfigFor;
 

@@ -23,6 +23,7 @@ import 'package:fushi/src/models/dictionary_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// 用户请求（Flow Launcher 式用法）：app 外热键「置顶主窗并打开查词页」
 /// （[ShortcutAction.globalExternalOpenLookupPage] → [AppModel.requestHomeDictionaryTab]
@@ -78,7 +79,13 @@ class _HotkeyAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,

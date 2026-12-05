@@ -221,21 +221,18 @@ void main() {
   /// 不标在用的取法 → 只许出现在哪些 AppModel 成员里。
   const Map<String, Set<String>> unmarkedAccess = <String, Set<String>>{
     // 只读已建的宿主：后台探针（视频新集 / 漫画新章）与把偏好同步到已建实例。
-    '.peekUnmarked': <String>{
-      'startUpdateChecks',
-      'setMangaCoverCacheMaxAgeDays',
-    },
+    '.peekUnmarked': <String>{'_updateProbes', 'setMangaCoverCacheMaxAgeDays'},
     // 后台更新检查的登记行只在登记表里产出。
     '.updateCheckRegistration(': <String>{'_extensionHostsForUpdateCheck'},
     // 登记行的取宿主只在后台探针里调。
     '.obtainForUpdateCheck(': <String>{'_runExtensionProbe'},
   };
 
-  /// 后台检查的根成员：扩展宿主登记表与装整张探针表的 startUpdateChecks（追更、
+  /// 后台检查的根成员：扩展宿主登记表与装整张探针表的 _updateProbes（追更、
   /// 新集、扩展三类探针都在里面）。从它们出发的引用闭包里不许有用户侧取宿主。
   const Set<String> backgroundRoots = <String>{
     '_extensionHostsForUpdateCheck',
-    'startUpdateChecks',
+    '_updateProbes',
   };
 
   /// 闭包到此为止的成员：它们自己的工作就是真实地在运行时上跑会话，取宿主时
@@ -428,7 +425,7 @@ void main() {
   Future<void> _enqueue(Entry entry) => mangaDownloadService.enqueue(entry);
   DownloadService get mangaDownloadService =>
       DownloadService(serviceFor: service);
-  void startUpdateChecks() {
+  void _updateProbes() {
     final LnReaderManager? built = _lnSlot.peekUnmarked;
     schedule(<Kind, Probe>{
       Kind.chapter: () async {

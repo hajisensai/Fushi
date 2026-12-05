@@ -15,6 +15,7 @@ import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
 import 'package:fushi/src/pages/implementations/status_monitor_page.dart';
 import 'package:fushi/src/feedback/crash_report.dart';
 import 'package:fushi/src/feedback/feedback_reply_alerts.dart';
+import 'package:fushi/src/feedback/feedback_reply_pref.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart';
@@ -91,7 +92,7 @@ SettingsSection _homeShortcutsSection() {
         title: t.updates_center_title,
         icon: FushiIcons.notifications,
         onTap: (SettingsContext c) =>
-            openUpdatesCenter(c.context, c.appModel.updateFeedService),
+            openUpdatesCenter(c.context, c.appModel.appUpdates.feed),
       ),
       SettingsNavigationItem(
         id: 'system.home_shortcut_statistics',
@@ -322,13 +323,13 @@ SettingsDestination buildSystemDestination() {
       ),
       // v101 统一更新提醒。四个域各一个开关 + 系统通知总开关。
       //
-      // 各域开关**不经 `AppModel.updateFeedService`**，直接读写类型化键
+      // 各域开关**不经 `AppUpdatesHost.feed`**，直接读写类型化键
       // [updateFeedEnabledPref]（登记在 `kUpdateFeedEnabledPrefs`）：读写这些键
       // 只有这一个入口，service 也只按同一把键读，不另开读写方法；走 service
       // 等于给纯偏好项挂上整条 DB 依赖。
       // **例外是「系统通知」总开关**：它的显示值要合并系统权限状态、打开时要
       // 申请权限，这两件事只有 service 知道（BUG-2498）。所以渲染系统页的
-      // widget 测试必须 `wireDatabaseForTesting`——`updateFeedService` 首次访问
+      // widget 测试必须 `wireDatabaseForTesting`——`AppUpdatesHost.feed` 首次访问
       // 会解引用数据库。
       SettingsSection(
         id: 'system.section.update_notifications',
@@ -369,11 +370,12 @@ SettingsDestination buildSystemDestination() {
             icon: Icons.notifications_active_outlined,
             value: (SettingsContext settingsContext) => settingsContext
                 .appModel
-                .updateFeedService
+                .appUpdates
+                .feed
                 .systemNotificationsActive,
             onChanged: (SettingsContext settingsContext, bool value) async {
               final UpdateFeedService feed =
-                  settingsContext.appModel.updateFeedService;
+                  settingsContext.appModel.appUpdates.feed;
               if (value) {
                 await feed.enableSystemNotifications();
               } else {
