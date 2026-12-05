@@ -20,6 +20,9 @@ class FakeDownloadHost implements HostDownloadHost {
   /// 删除时缺省删不删文件（无头服务端缺省删，app 当 host 缺省留）。
   bool deleteFilesByDefault = true;
 
+  /// 非 null 时 [add] 直接抛它（模拟管线 / 后端的类型化拒绝）。
+  Exception? addError;
+
   int _seq = 0;
 
   /// 清空任务表、记录与发号（同一个 host 换一个宿主再跑一遍用例时）。
@@ -28,6 +31,7 @@ class FakeDownloadHost implements HostDownloadHost {
     added.clear();
     calls.clear();
     getJobCalls = 0;
+    addError = null;
     _seq = 0;
   }
 
@@ -72,6 +76,7 @@ class FakeDownloadHost implements HostDownloadHost {
 
   @override
   Future<String> add(HostDownloadAddRequest request) async {
+    if (addError case final Exception error) throw error;
     final String id = 'j${++_seq}';
     added.add(request);
     put(id, title: request.title);

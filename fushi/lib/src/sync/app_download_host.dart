@@ -133,12 +133,9 @@ class AppDownloadHost with PipelineHostDownloadJobs {
         );
       }
     }
-    final VideoDownloadBackendTarget target;
-    try {
-      target = await _backendTarget();
-    } on VideoDownloadBackendUnavailable catch (error) {
-      throw VideoDownloadPipelineActionRequired(error.message);
-    }
+    // 后端没配好（[VideoDownloadBackendUnavailable]）原样上抛：操作层的下载域映射表
+    // （`downloadCtlFailure`）把它换成 409 `action_required`。
+    final VideoDownloadBackendTarget target = await _backendTarget();
     return pipeline.enqueueManual(
       request.toEnqueueRequest(
         backendTarget: target,
