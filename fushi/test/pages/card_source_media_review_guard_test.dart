@@ -341,34 +341,15 @@ void main() {
               method: 'Future<void> _setSecondaryDelayMs(',
               kind: 'secondaryDelay',
             ),
+            // 字幕选择的唯一写出口（H7 第二步：落点是后端给的 VideoSubtitleStore）。
             (
               source: video,
-              method: 'void _rememberRemoteSubtitleSource(',
+              method: 'Future<void> _savePrimarySubtitle(',
               kind: 'primarySubtitle',
             ),
             (
-              source: subtitle,
-              method: 'Future<bool> _selectSubtitleSource(',
-              kind: 'primarySubtitle',
-            ),
-            (
-              source: subtitle,
-              method: 'Future<void> _selectSubtitleOff(',
-              kind: 'primarySubtitle',
-            ),
-            (
-              source: subtitle,
-              method: 'Future<bool> _selectSecondarySubtitleSource(',
-              kind: 'secondarySubtitle',
-            ),
-            (
-              source: subtitle,
-              method: 'Future<void> _selectSecondarySubtitleOff(',
-              kind: 'secondarySubtitle',
-            ),
-            (
-              source: subtitle,
-              method: 'Future<void> _clearRemoteSecondarySubtitle(',
+              source: video,
+              method: 'Future<void> _saveSecondarySubtitle(',
               kind: 'secondarySubtitle',
             ),
           ]) {
@@ -383,20 +364,42 @@ void main() {
           reason: site.method,
         );
       }
-      // 远端主字幕只经 _rememberRemoteSubtitleSource；直调 AppModel 的只剩清理。
+      // 各字幕例程只经上面两个出口写选择（_remember* 是它们的不等版）。
+      for (final (String method, String exit) in <(String, String)>[
+        ('Future<bool> _selectSubtitleSource(', '_savePrimarySubtitle('),
+        ('Future<void> _selectSubtitleOff(', '_savePrimarySubtitle('),
+        ('Future<bool> _applyRemoteSubtitle(', '_rememberPrimarySubtitle('),
+        ('Future<void> _clearRemoteSubtitle(', '_rememberPrimarySubtitle('),
+        (
+          'Future<bool> _selectSecondarySubtitleSource(',
+          '_saveSecondarySubtitle(',
+        ),
+        (
+          'Future<void> _selectSecondarySubtitleOff(',
+          '_saveSecondarySubtitle(',
+        ),
+        (
+          'Future<void> _clearRemoteSecondarySubtitle(',
+          '_rememberSecondarySubtitle(',
+        ),
+      ]) {
+        final int at = subtitle.indexOf(method);
+        expect(at, greaterThan(0), reason: method);
+        final String body = subtitle.substring(
+          at,
+          subtitle.indexOf('\n  }\n', at),
+        );
+        expect(body, contains(exit), reason: method);
+      }
+      // 绕过暂存出口直写存取策略的只剩清理（删档后清回无偏好，见下一条用例）。
       expect(
         RegExp(
-          r'appModel\.prefsRepo\.setRemoteSubtitleSource\(',
-        ).allMatches(subtitle).length,
+          r'_subtitleStore\.save(Primary|Secondary)\(',
+        ).allMatches(all).length,
         1,
       );
-      expect(
-        RegExp(
-          r'\(\) async \{\n\s*final int nowMs = await _playbackSettings\.stamp\w+\(',
-        ).allMatches(all).length,
-        greaterThanOrEqualTo(3),
-        reason: 'remote secondary subtitle writes are deferred closures too',
-      );
+      expect(all, isNot(contains('setRemoteSubtitleSource(')));
+      expect(all, isNot(contains('stampSecondarySubtitle(')));
       expect(
         all,
         isNot(contains('unawaited(() async {\n      final int nowMs')),
@@ -424,10 +427,9 @@ void main() {
     expect(
       body,
       contains(
-        'unawaited(appModel.prefsRepo.setRemoteSubtitleSource(uid, ep, null));',
+        'await _subtitleStore.savePrimary(_progressKeyOf(session), null);',
       ),
     );
-    expect(body, contains('await widget.repo.saveSubtitleSelection('));
   });
 
   test('BUG-3490 library online items mint fingerprint-less links', () {
