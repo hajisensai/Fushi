@@ -249,7 +249,7 @@ void main() {
     });
   });
 
-  group('adaptiveNavRailExtended', () {
+  group('resolveAdaptiveNavLayout', () {
     testWidgets('MD3：没切过按尺寸档，切过按用户选择', (WidgetTester tester) async {
       late BuildContext ctx;
       await tester.pumpWidget(
@@ -263,35 +263,35 @@ void main() {
         ),
       );
       expect(
-        adaptiveNavRailExtended(ctx, sizeClass: WindowSizeClass.expanded),
-        isTrue,
+        resolveAdaptiveNavLayout(ctx, sizeClass: WindowSizeClass.expanded),
+        AdaptiveNavLayout.railExpanded,
       );
       expect(
-        adaptiveNavRailExtended(ctx, sizeClass: WindowSizeClass.medium),
-        isFalse,
+        resolveAdaptiveNavLayout(ctx, sizeClass: WindowSizeClass.medium),
+        AdaptiveNavLayout.railCollapsed,
       );
       expect(
-        adaptiveNavRailExtended(
+        resolveAdaptiveNavLayout(
           ctx,
           sizeClass: WindowSizeClass.expanded,
           userExpanded: false,
         ),
-        isFalse,
+        AdaptiveNavLayout.railCollapsed,
       );
       expect(
-        adaptiveNavRailExtended(
+        resolveAdaptiveNavLayout(
           ctx,
           sizeClass: WindowSizeClass.medium,
           userExpanded: true,
         ),
-        isTrue,
+        AdaptiveNavLayout.railExpanded,
       );
       expect(
-        adaptiveNavRailWidthFor(ctx, extended: false),
+        adaptiveNavLeadingWidth(ctx, AdaptiveNavLayout.railCollapsed),
         kMaterialNavRailCollapsedWidth + kMaterialNavRailFloatingInset,
       );
       expect(
-        adaptiveNavRailWidthFor(ctx, extended: true),
+        adaptiveNavLeadingWidth(ctx, AdaptiveNavLayout.railExpanded),
         kMaterialNavRailExpandedWidth + kMaterialNavRailFloatingInset,
       );
     });

@@ -2089,36 +2089,23 @@ class _HomePageState extends BasePageState<HomePage>
       );
     }
 
-    // rail + 内容区。默认按尺寸档（expanded 档展开、medium 档收起）；MD3 下 rail
-    // 顶部菜单钮可手动切换并记住（[honorUserToggle]，M3E 展开 rail 取代旧侧边
-    // 抽屉）。
-    Widget railRow({required bool honorUserToggle}) => Row(
+    // rail + 内容区（展开 / 收起由 [resolveAdaptiveNavLayout] 定；MD3 rail 顶部
+    // 菜单钮手动切换并记住，M3E 展开 rail 取代旧侧边抽屉）。
+    Widget railRow({required bool extended}) => Row(
       children: [
         // Each rail destination is its own gamepad/keyboard focus target,
         // so the app focus ring hugs the single selected item; D-pad
         // Up/Down steps between them and Left/Right leaves to the content.
         FocusTraversalGroup(
-          child: ValueListenableBuilder<bool?>(
-            valueListenable: appModel.navRailExpandedNotifier,
-            builder: (BuildContext context, bool? userExpanded, _) {
-              final bool byWindow = adaptiveNavSidebarByWindow(
-                context,
-                sizeClass: sizeClass,
-              );
-              final bool extended = honorUserToggle
-                  ? userExpanded ?? byWindow
-                  : byWindow;
-              return adaptiveNavRail(
-                context: context,
-                currentIndex: visualIndex,
-                onTap: selectVisual,
-                items: displayItems,
-                leading: const NavRailBrandButton(),
-                extended: extended,
-                onToggleExtended: () =>
-                    unawaited(appModel.setNavRailExpanded(!extended)),
-              );
-            },
+          child: adaptiveNavRail(
+            context: context,
+            currentIndex: visualIndex,
+            onTap: selectVisual,
+            items: displayItems,
+            leading: const NavRailBrandButton(),
+            extended: extended,
+            onToggleExtended: () =>
+                unawaited(appModel.setNavRailExpanded(!extended)),
           ),
         ),
         // 镂空脊：内容区起始边读成一块大圆角「舞台」。
@@ -2154,21 +2141,37 @@ class _HomePageState extends BasePageState<HomePage>
         // rail 展开 / 收起过渡中被藏起的保活 tab 宽度保持恒定（见
         // NavRailContentSync 与 buildBody），免得它们每帧重排；可见内容照常
         // 随 rail 重排，否则右侧贴边内容整段过渡被裁、结束时弹回（BUG-3447）。
+        //
+        // 画哪种主导航只看 [resolveAdaptiveNavLayout]（桌面标题栏的缩进也读它），
+        // 页面不另判设计系统与收展记忆。
         child: NavRailContentSync(
-          child: FushiSkinSwitch(
-            apple: (BuildContext _) =>
-                adaptiveNavSidebarByWindow(context, sizeClass: sizeClass)
-                ? _appleSidebarShell(
+          child: ValueListenableBuilder<bool?>(
+            valueListenable: appModel.navRailExpandedNotifier,
+            builder: (BuildContext context, bool? userExpanded, _) =>
+                switch (resolveAdaptiveNavLayout(
+                  context,
+                  sizeClass: sizeClass,
+                  userExpanded: userExpanded,
+                )) {
+                  AdaptiveNavLayout.railCollapsed => railRow(extended: false),
+                  AdaptiveNavLayout.railExpanded => railRow(extended: true),
+                  AdaptiveNavLayout.appleSidebar => _appleSidebarShell(
                     tabs: tabs,
                     reversed: reversed,
                     displayItems: displayItems,
                     visualIndex: visualIndex,
                     selectVisual: selectVisual,
-                  )
-                // 窄窗（medium 档 / 横屏手机）是 rail 窄条：Apple 侧栏没有展开钮，
-                // 恒按窗口。
-                : railRow(honorUserToggle: false),
-            material: (BuildContext _) => railRow(honorUserToggle: true),
+                    tabBar: false,
+                  ),
+                  AdaptiveNavLayout.appleTabBar => _appleSidebarShell(
+                    tabs: tabs,
+                    reversed: reversed,
+                    displayItems: displayItems,
+                    visualIndex: visualIndex,
+                    selectVisual: selectVisual,
+                    tabBar: true,
+                  ),
+                },
           ),
         ),
       ),
@@ -2182,20 +2185,21 @@ class _HomePageState extends BasePageState<HomePage>
     ),
   );
 
-  /// Apple 设计系统宽窗口：侧栏 ↔ 顶部标签栏外壳（[AppleSidebarTabsShell]）。
-  /// 分组按模块性质：媒体库（首页 + 各库页 + 网页）/ 工具（浏览、查词、复习）/
-  /// 底部钉设置。收成标签栏 = 用户把 rail 记成「收起」（与 MD3 rail 的菜单钮
-  /// 同一个偏好，见 [adaptiveAppleTabBarMode]）。
   /// Apple 宽窗侧栏里「当前库页展开的分区子项」的登记处（方案 A，见
   /// [AppleSidebarLibraryHost]）：各库页布局登记，侧栏外壳监听。
   final AppleSidebarLibraryHost _sidebarLibraryHost = AppleSidebarLibraryHost();
 
+  /// Apple 设计系统宽窗口：侧栏 ↔ 顶部标签栏外壳（[AppleSidebarTabsShell]）。
+  /// 分组按模块性质：媒体库（首页 + 各库页 + 网页）/ 工具（浏览、查词、复习）/
+  /// 底部钉设置。[tabBar] 来自 [resolveAdaptiveNavLayout]（收成标签栏 = 用户
+  /// 把 rail 记成「收起」，与 MD3 rail 的菜单钮同一个偏好）。
   Widget _appleSidebarShell({
     required List<HomeTab> tabs,
     required bool reversed,
     required List<AdaptiveNavItem> displayItems,
     required int visualIndex,
     required ValueChanged<int> selectVisual,
+    required bool tabBar,
   }) {
     const Set<HomeTab> tools = <HomeTab>{
       HomeTab.browse,
@@ -2220,37 +2224,27 @@ class _HomePageState extends BasePageState<HomePage>
       }
     }
     return FocusTraversalGroup(
-      child: ValueListenableBuilder<bool?>(
-        valueListenable: appModel.navRailExpandedNotifier,
-        builder: (BuildContext context, bool? userExpanded, _) {
-          // 只在窗口给侧栏时走到这里：收成标签栏 = 用户把 rail 记成「收起」。
-          final bool tabBar = userExpanded == false;
-          return AppleSidebarTabsShell(
-            libraryHost: _sidebarLibraryHost,
-            items: displayItems,
-            currentIndex: visualIndex,
-            onTap: selectVisual,
-            leading: const NavRailBrandButton(),
-            sections: <AppleSidebarSection>[
-              AppleSidebarSection(
-                title: t.nav_section_library,
-                indices: library,
-              ),
-              if (toolIndices.isNotEmpty)
-                AppleSidebarSection(
-                  title: t.nav_section_tools,
-                  indices: toolIndices,
-                ),
-            ],
-            footer: footer,
-            tabBar: tabBar,
-            onToggle: () => unawaited(appModel.setNavRailExpanded(tabBar)),
-            child: AppleSidebarLibraryScope(
-              host: _sidebarLibraryHost,
-              child: _homeContentPane(),
+      child: AppleSidebarTabsShell(
+        libraryHost: _sidebarLibraryHost,
+        items: displayItems,
+        currentIndex: visualIndex,
+        onTap: selectVisual,
+        leading: const NavRailBrandButton(),
+        sections: <AppleSidebarSection>[
+          AppleSidebarSection(title: t.nav_section_library, indices: library),
+          if (toolIndices.isNotEmpty)
+            AppleSidebarSection(
+              title: t.nav_section_tools,
+              indices: toolIndices,
             ),
-          );
-        },
+        ],
+        footer: footer,
+        tabBar: tabBar,
+        onToggle: () => unawaited(appModel.setNavRailExpanded(tabBar)),
+        child: AppleSidebarLibraryScope(
+          host: _sidebarLibraryHost,
+          child: _homeContentPane(),
+        ),
       ),
     );
   }
