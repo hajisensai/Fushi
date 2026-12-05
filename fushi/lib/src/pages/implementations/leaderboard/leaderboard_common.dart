@@ -354,7 +354,6 @@ class LeaderboardAvatar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final ColorScheme colors = Theme.of(context).colorScheme;
     final String? url = leaderboardMediaUrl(ref, account.avatar);
     final String initial = account.nickname.isEmpty
         ? '?'

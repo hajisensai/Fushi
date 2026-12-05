@@ -2619,7 +2619,6 @@ class _EmptyCollection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final _EmptyCollectionBadgeStyle badge = _EmptyCollectionBadgeStyle.of(
       context,

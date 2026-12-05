@@ -22,7 +22,6 @@ import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/pages/implementations/leaderboard/leaderboard_common.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
@@ -207,10 +206,8 @@ class LeaderboardShareCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     // 分享卡底用中性卡片面（MD3 surfaceContainerHigh / Apple 二级分组底），
     // 不再整卡 primaryContainer：封面本身已经够彩，彩底只会和封面打架。
-    final ColorScheme colors = Theme.of(context).colorScheme;
     final _ShareCardSurface surface = _ShareCardSurface.of(context);
     final Color background = surface.background;
     final Color foreground = FushiRoleColors.of(context).label;
