@@ -41,6 +41,7 @@ const Set<String> _kDomainServices = <String>{
   'dictionaryMaintenance',
   'downloadCenter',
   'discoveryHost',
+  'browserExtensionHost',
   'PreferencesRepository',
   'ThemeNotifier',
   'DictionaryRepository',
@@ -51,6 +52,7 @@ const Set<String> _kDomainServices = <String>{
   'DictionaryMaintenanceService',
   'DownloadCenterHost',
   'DiscoveryHost',
+  'BrowserExtensionHost',
 };
 
 /// 放行名单（只减不增）：成员名 → 为什么它不是域服务的第二个入口。

@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
@@ -1361,12 +1362,22 @@ class _YomitanRendererTestAppModel extends _RendererTestAppModel {
   int serverStops = 0;
 
   @override
+  BrowserExtensionHost createBrowserExtensionHost() =>
+      _CountingBrowserExtensionHost(this);
+}
+
+class _CountingBrowserExtensionHost extends BrowserExtensionHost {
+  _CountingBrowserExtensionHost(this._owner) : super(_owner);
+
+  final _YomitanRendererTestAppModel _owner;
+
+  @override
   Future<void> startFushiApiServer() async {
-    serverStarts++;
+    _owner.serverStarts++;
   }
 
   @override
   Future<void> stopFushiApiServer() async {
-    serverStops++;
+    _owner.serverStops++;
   }
 }

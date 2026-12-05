@@ -511,7 +511,7 @@ class SrsAppRuntime {
     fushiAnkiConnectCompatInstanceId = instanceId;
     final SrsAnkiConnectEndpoint endpoint = buildAnkiConnectEndpoint();
     _endpoint = endpoint;
-    app.srsAnkiConnectEndpoint = endpoint;
+    app.browserExtensionHost.srsAnkiConnectEndpoint = endpoint;
     syncChannelPostRunHook = _postRunHook;
     homeShellTabNotifier.addListener(_onHomeTabChanged);
     srsActiveReviewSessions.addListener(_onReviewSessionsChanged);
@@ -563,8 +563,8 @@ class SrsAppRuntime {
     if (identical(syncChannelPostRunHook, _postRunHook)) {
       syncChannelPostRunHook = null;
     }
-    if (identical(app.srsAnkiConnectEndpoint, _endpoint)) {
-      app.srsAnkiConnectEndpoint = null;
+    if (identical(app.browserExtensionHost.srsAnkiConnectEndpoint, _endpoint)) {
+      app.browserExtensionHost.srsAnkiConnectEndpoint = null;
     }
     if (_endpoint case final SrsAnkiConnectEndpoint endpoint) {
       unawaited(

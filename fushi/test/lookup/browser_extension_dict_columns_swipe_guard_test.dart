@@ -22,9 +22,11 @@ void main() {
     test(
       'browserExtensionThemeColors 下发 --dict-columns 与 --fushi-swipe-close',
       () {
-        final String src = File(
-          'lib/src/models/app_model.dart',
-        ).readAsStringSync();
+        final String src =
+            (File('lib/src/models/app_model.dart').readAsStringSync() +
+            File(
+              'lib/src/models/browser_extension_host.dart',
+            ).readAsStringSync());
         expect(
           src,
           contains('browserExtensionThemeColors(String? colorScheme)'),

@@ -1487,7 +1487,11 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
               necessity: OnboardingActionNecessity.recommended,
               onPressed: appModel.prefsRepo.fushiApiServerEnabled
                   ? () => launchUrl(
-                      Uri.parse(appModel.browserExtensionTestPageUrl),
+                      Uri.parse(
+                        appModel
+                            .browserExtensionHost
+                            .browserExtensionTestPageUrl,
+                      ),
                       mode: LaunchMode.externalApplication,
                     )
                   : null,

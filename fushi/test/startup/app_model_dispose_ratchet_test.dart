@@ -32,7 +32,7 @@ const List<String> _disposeBaseline = <String>[
   'unawaited(videoRemoteHost.dispose());',
   '}',
   'unawaited(TexthookerWsClientManager.instance.stop());',
-  'unawaited(stopFushiApiServer());',
+  'unawaited(browserExtensionHost.stopFushiApiServer());',
   'unawaited(_musicPluginManager?.dispose());',
   '_musicPluginManager = null;',
   '_musicPluginRelay?.dispose();',
@@ -117,7 +117,6 @@ const Map<String, int> _lazyCacheBaseline = <String, int>{
   '_remoteDictionaryCatalogLifecycle': 1,
   'segmentedText': 1,
   'all[noteTypeId]': 1,
-  '_extensionApiCore': 1,
 };
 
 /// `app_model.dart` 里现存的「可变的缓存字段」：可空类型的（`T? _x;` / `T? _x = …;`）
@@ -171,7 +170,6 @@ const List<String> _mutableFieldBaseline = <String>[
   '_subtitleFontFamily',
   '_overrideDictionaryColor',
   '_overrideDictionaryTheme',
-  '_browserExtensionPopupCss',
   '_mihonRuntime',
   '_mihonRuntimeExitShutdown',
   '_mihonRuntimeShutdown',
@@ -179,13 +177,6 @@ const List<String> _mutableFieldBaseline = <String>[
   '_remoteDictionaryCatalogLifecycle',
   '_publishedWorkSession',
   '_mirroredWorkSession',
-  '_yomitanServerManager',
-  '_browserVideoStudyBridge',
-  '_srsAnkiConnectEndpoint',
-  '_extensionApiCore',
-  '_browserExtensionBuild',
-  '_browserExtensionLastSeenAt',
-  '_browserExtensionReportedAt',
   '_whatsNew',
   'videoScrapeRuntime',
   'themeNotifier',
@@ -199,7 +190,6 @@ const List<String> _mutableFieldBaseline = <String>[
   'enhancements',
   'quickActions',
   'mediaSources',
-  'browserExtensionProfileApi',
   'srsProfileStoresReader',
   'srsProfileNoteOpener',
   // 以下 6 个是按行匹配时认不出的存量（类型被 dart format 折行 / 记录类型），按声明解析

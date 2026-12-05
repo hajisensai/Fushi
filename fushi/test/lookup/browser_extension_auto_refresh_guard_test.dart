@@ -10,14 +10,16 @@ import 'package:test/test.dart';
 void main() {
   group('BUG-726 extension auto-refresh wiring', () {
     test('AppModel.initialise fires refreshBrowserExtensionCopy', () {
-      final String src = File(
-        'lib/src/models/app_model.dart',
-      ).readAsStringSync();
+      final String src =
+          (File('lib/src/models/app_model.dart').readAsStringSync() +
+          File(
+            'lib/src/models/browser_extension_host.dart',
+          ).readAsStringSync());
       // 启动路径必须挂上磁盘副本刷新（fire-and-forget，不阻塞 init）。
       // 用格式无关的正则（dart format 会在 unawaited( 后换行）。
       expect(
         RegExp(
-          'unawaited\\(\\s*refreshBrowserExtensionCopy\\(\\)',
+          'unawaited\\(\\s*browserExtensionHost\\.refreshBrowserExtensionCopy\\(\\)',
         ).hasMatch(src),
         isTrue,
         reason: '启动时必须刷新已解压的扩展副本，否则 app 升级永远到不了用户浏览器',

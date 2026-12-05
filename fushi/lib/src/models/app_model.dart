@@ -36,6 +36,8 @@ import 'package:fushi/src/updates/app_update_check.dart';
 import 'package:fushi/src/models/app_updates_host.dart';
 import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/models/discovery_host.dart';
+import 'package:fushi/src/models/browser_extension_host.dart';
+import 'package:fushi/src/sync/extension_font_api.dart';
 import 'package:fushi/src/models/dictionary_lookup_service.dart';
 import 'package:fushi/src/models/dictionary_maintenance_service.dart';
 import 'package:fushi_engine/media/metadata/books/rakuten_books.dart'
@@ -223,7 +225,6 @@ import 'package:fushi/src/media/floating_dict_channel.dart';
 import 'package:fushi/src/models/app_font_loader.dart';
 import 'package:fushi/src/models/app_ui_font_chain.dart';
 import 'package:fushi/src/sync/browser_extension_font_catalog.dart';
-import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/pdf/pdf_importer.dart';
@@ -237,14 +238,12 @@ import 'package:fushi/src/media/manga/reader/manga_control_layout.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/lookup/advanced_mining_handoff.dart';
 import 'package:fushi/src/lookup/captured_context_sentences.dart';
-import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/lookup/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/lookup/lookup_ime_channel.dart';
 import 'package:fushi/src/lookup/lookup_ime_language.dart';
 import 'package:fushi/src/media/tracking/tracking_series_card_open.dart'
     show TrackingSeriesCardHost;
-import 'package:fushi/src/lookup/overlay_stat_source.dart';
 import 'package:fushi/src/lookup/popup_ui_scale.dart';
 import 'package:fushi_engine/models/dictionary_directory.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
@@ -302,7 +301,6 @@ import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.d
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobookshelf_remote_playback.dart';
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
-import 'package:fushi/src/media/video/browser_video_study_bridge.dart';
 import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart';
 import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart'
@@ -451,8 +449,6 @@ import 'package:fushi_music/fushi_music.dart'
 import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_relay_client.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_relay_host.dart';
-import 'package:fushi/src/media/favorites/web_video_favorite.dart'
-    show ExtensionVideoFavoriteRequest, handleExtensionVideoFavorite;
 import 'package:fushi/src/media/music/plugin/music_plugin_favorites.dart';
 import 'package:fushi/src/media/music/plugin/music_plugins.dart';
 import 'package:fushi/src/media/music/music_remote_media.dart';
@@ -528,20 +524,13 @@ import 'package:fushi/src/settings/settings_schema.dart'
     show resetSettingsSchemaCache;
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/sync/texthooker_ws_client_manager.dart';
-import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart'
-    show RemotePopupDictionaryCss;
-import 'package:fushi/src/onboarding/onboarding_sample_text.dart';
-import 'package:fushi/src/sync/browser_extension_test_page.dart';
 import 'package:fushi/src/sync/fushi_api_server.dart';
 import 'package:fushi/src/sync/extension_profile_api.dart'
-    show ExtensionProfileApi, ExtensionRequestServices;
+    show ExtensionRequestServices;
 import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show isRemoteFetchNetworkFailure, kMiningAnimatedPlayOnceZoneKey;
-import 'package:fushi/src/sync/fushi_api_server_manager.dart';
-import 'package:fushi/src/sync/fushi_extension_api_core.dart';
-import 'package:fushi/src/sync/extension_image_ocr_service.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart';
 import 'package:fushi/src/shortcuts/shortcut_preferences.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
@@ -712,6 +701,14 @@ final Provider<DiscoveryHost> discoveryHostProvider = Provider<DiscoveryHost>(
     ref.watch(appProvider.select((AppModel m) => m.discoveryHost)),
   ),
 );
+
+/// 进程级的浏览器扩展域（[BrowserExtensionHost]）：Fushi API server、扩展端点核心、扩展
+/// 弹窗外观。它的可观察状态各有 [ValueNotifier]，本 provider 不跟随通知重建。
+final Provider<BrowserExtensionHost> browserExtensionHostProvider =
+    Provider<BrowserExtensionHost>(
+      (Ref<BrowserExtensionHost> ref) =>
+          ref.watch(appProvider.select((AppModel m) => m.browserExtensionHost)),
+    );
 
 /// 进程级的音频控制（播放流、音频 handler）。
 final Provider<AudioController> audioControllerProvider =
@@ -946,6 +943,7 @@ class AppModel
         AppUpdatesContext,
         DownloadCenterContext,
         DiscoveryContext,
+        BrowserExtensionContext,
         StudyGoalHost,
         TrackingSeriesCardHost,
         AiringCalendarHost,
@@ -2433,6 +2431,23 @@ class AppModel
   /// 建 [discoveryHost] 的实例（测试替身覆写它，换成覆写了个别成员的子类）。
   @protected
   DiscoveryHost createDiscoveryHost() => DiscoveryHost(this);
+
+  /// 浏览器扩展域（[BrowserExtensionHost]）：Fushi API server 生命周期、扩展端点核心、抓图
+  /// 取词 OCR、网页视频沉浸桥、扩展弹窗主题变量与词典 CSS、扩展副本刷新与探活。依赖经
+  /// [BrowserExtensionContext]（本类实现）现取。Riverpod 侧经 [browserExtensionHostProvider] 取。
+  late final BrowserExtensionHost browserExtensionHost =
+      createBrowserExtensionHost();
+
+  /// 建 [browserExtensionHost] 的实例（测试替身覆写它，换成覆写了个别成员的子类）。
+  @protected
+  BrowserExtensionHost createBrowserExtensionHost() =>
+      BrowserExtensionHost(this);
+
+  @override
+  bool get autoReadOnLookup => ReaderFushiSource.instance.autoReadOnLookup;
+
+  @override
+  SrsExtensionApi? get currentSrsExtensionApi => SrsAppHost.current;
 
   @override
   ResourceScope get ownerScope => _ownerScope;
@@ -5905,7 +5920,10 @@ class AppModel
       // （BUG-911），与邻居 startSyncServer / refreshBrowserExtensionCopy 一致记日志。原生库
       // 加载失败是 Error，不在这里接，抛到 zone 总出口。
       unawaited(
-        startFushiApiServer().onError<Exception>((Exception e, StackTrace s) {
+        browserExtensionHost.startFushiApiServer().onError<Exception>((
+          Exception e,
+          StackTrace s,
+        ) {
           ErrorLogService.instance.log(
             'AppModel.startFushiApiServer.autostart',
             e,
@@ -5913,7 +5931,7 @@ class AppModel
           );
           // 端口被占：开关已被复位，用户却毫不知情——交给启动提醒弹出说明。
           if (e is SyncServerPortInUseException) {
-            fushiApiStartupPortConflict.value = e.port;
+            browserExtensionHost.fushiApiStartupPortConflict.value = e.port;
           }
         }),
       );
@@ -5928,7 +5946,10 @@ class AppModel
     // 平台判据走 modules（browserExtension 仅桌面），与函数内既有的桌面早退同向。
     if (modules.isEnabled(ModuleId.web)) {
       unawaited(
-        refreshBrowserExtensionCopy().catchError((Object e, StackTrace s) {
+        browserExtensionHost.refreshBrowserExtensionCopy().catchError((
+          Object e,
+          StackTrace s,
+        ) {
           ErrorLogService.instance.log(
             'AppModel.refreshBrowserExtensionCopy',
             e,
@@ -6357,51 +6378,49 @@ class AppModel
         device: AndroidEinkRefresh.instance,
       );
 
-  /// BUG-1718：查词弹窗「CSS 尾段」供给器——词典包自带 CSS（`FushiDicts.dictionaryStyles`，
-  /// mdx 导入落成的词典目录 `styles.css`）+ 用户全局/单典自定义 CSS，随查词响应按 revision
-  /// 门控下发给浏览器扩展弹窗。与 in-app 弹窗注入的 `window.dictionaryStyles` /
-  /// `globalDictCSS` / `customDictCSS` 同源（popup_settings_injection 的 tail 段），
-  /// 三镜像消费方是同一份 `popup.js`，不得只喂其中一处。
-  ///
-  /// 实例按三个数据源缓存，避免在查词热路径上重复哈希数百 KB 的词典 CSS：
-  /// 词典自带样式（可达数百 KB）按 **map 身份** 判——引擎快照（`FushiDicts.snapshot`）只在
-  /// 词典集合变化时整体换新实例；用户自定义 CSS（每次读偏好都重新 jsonDecode，身份必变但
-  /// 体量极小）按 **内容** 判。任一变化即重建实例 ⇒ 新 revision ⇒ 扩展下次查词全量取一次。
-  RemotePopupDictionaryCss? _browserExtensionPopupCss;
-
-  RemotePopupDictionaryCss browserExtensionPopupDictionaryCss() {
-    final Map<String, String> styles = FushiDicts.dictionaryStyles;
+  /// BUG-1718：浏览器扩展查词弹窗「CSS 尾段」的输入
+  /// （[BrowserExtensionHost.browserExtensionPopupDictionaryCss] 按它组装、按输入复用实例）：
+  /// 词典包自带 CSS（`FushiDicts.dictionaryStyles`）+ 可视化规则的编译产物与用户全局 / 单典
+  /// 自定义 CSS + 词典改名（v95）+ 词典字体，与 in-app 弹窗注入的 `window.dictionaryStyles` /
+  /// `globalDictCSS` / `customDictCSS` 同源（popup_settings_injection 的 tail 段）。
+  @override
+  PopupDictionaryCssInputs activePopupDictionaryCssInputs() {
     // 与 in-app 注入同源：扩展也必须吃到可视化规则的编译产物，否则同一份
     // popup.js 在两个宿主里呈现不一致。
+    final Map<String, String> styles = FushiDicts.dictionaryStyles;
     final String globalCss = effectiveGlobalDictCSS;
     final Map<String, String> customCss = effectiveCustomDictCSS;
-    // 词典改名（v95）：必须一并进下面的缓存判定——否则改完名命中旧实例、
+    // 词典改名（v95）：必须一并进缓存判定——否则改完名命中旧实例、
     // revision 不变，扩展永远拉不到新名。
     final Map<String, String> displayNames = dictRepo.displayNameOverrides;
     // 词典字体：与 in-app 弹窗同一份「词典字体」设置（按指纹 memo，未变时返回同一实例）。
     final ExtensionDictionaryFont font = browserExtensionDictionaryFont(this);
-    return _browserExtensionPopupCss = _popupDictionaryCssReusing(
-      _browserExtensionPopupCss,
+    return (
       styles: styles,
       globalCss: globalCss,
       customCss: customCss,
       displayNames: displayNames,
-      font: font,
+      fontFaces: font.faces,
+      fontCss: font.css,
+      fontLanguages: font.languages,
     );
   }
 
-  /// 反馈 biLEesNqWb：[browserExtensionPopupDictionaryCss] 按浏览器扩展所选的**非激活**
-  /// 配置算：可视化样式规则 / 全局与单典自定义 CSS / 词典改名 / 词典字体都取 [view]；
-  /// 词典包自带的 styles.css 是已装词典的文件（全局事实），与 App 共用。按配置各留一份
-  /// 实例，内容不变时 revision 不变，扩展不重复拉。
-  RemotePopupDictionaryCss browserExtensionPopupDictionaryCssForView(
+  /// 反馈 biLEesNqWb：[activePopupDictionaryCssInputs] 按浏览器扩展所选的**非激活**配置算：
+  /// 可视化样式规则 / 全局与单典自定义 CSS / 词典改名 / 词典字体都取 [view]；词典包自带的
+  /// styles.css 是已装词典的文件（全局事实），与 App 共用。
+  @override
+  PopupDictionaryCssInputs popupDictionaryCssInputsForView(
     ProfileSettingsView view,
   ) {
     final List<DictStyleRule> rules = decodeDictStyleRules(
       view.prefs.dictStyleRulesRaw,
     );
-    final RemotePopupDictionaryCss css = _popupDictionaryCssReusing(
-      _browserExtensionPopupCssByProfile[view.profileId],
+    final ExtensionDictionaryFont font = browserExtensionDictionaryFontForView(
+      this,
+      view,
+    );
+    return (
       styles: FushiDicts.dictionaryStyles,
       globalCss: mergeGeneratedAndAuthoredCss(
         buildGlobalDictStyleCss(rules),
@@ -6409,77 +6428,29 @@ class AppModel
       ),
       customCss: _compileCustomDictCss(rules, view.prefs.customDictCSS),
       displayNames: dictionaryDisplayNameOverridesOf(view.dictionaries),
-      font: browserExtensionDictionaryFontForView(this, view),
-    );
-    _browserExtensionPopupCssByProfile[view.profileId] = css;
-    return css;
-  }
-
-  /// 按配置 id 留的 [browserExtensionPopupDictionaryCssForView] 实例。
-  final Map<int, RemotePopupDictionaryCss> _browserExtensionPopupCssByProfile =
-      <int, RemotePopupDictionaryCss>{};
-
-  /// 输入与 [cached] 完全相同就复用它（revision 不变），否则建新实例。
-  static RemotePopupDictionaryCss _popupDictionaryCssReusing(
-    RemotePopupDictionaryCss? cached, {
-    required Map<String, String> styles,
-    required String globalCss,
-    required Map<String, String> customCss,
-    required Map<String, String> displayNames,
-    required ExtensionDictionaryFont font,
-  }) {
-    if (cached != null &&
-        identical(cached.dictionaryStyles, styles) &&
-        cached.globalDictCss == globalCss &&
-        _sameStringMap(cached.customDictCss, customCss) &&
-        _sameStringMap(cached.dictionaryDisplayNames, displayNames) &&
-        identical(cached.dictionaryFontFaces, font.faces) &&
-        cached.dictionaryFontCss == font.css) {
-      return cached;
-    }
-    return RemotePopupDictionaryCss(
-      dictionaryStyles: styles,
-      globalDictCss: globalCss,
-      customDictCss: customCss,
-      dictionaryDisplayNames: displayNames,
-      dictionaryFontFaces: font.faces,
-      dictionaryFontCss: font.css,
-      dictionaryLanguages: font.languages,
+      fontFaces: font.faces,
+      fontCss: font.css,
+      fontLanguages: font.languages,
     );
   }
 
-  static bool _sameStringMap(Map<String, String> a, Map<String, String> b) {
-    if (identical(a, b)) return true;
-    if (a.length != b.length) return false;
-    for (final MapEntry<String, String> e in a.entries) {
-      if (b[e.key] != e.value) return false;
-    }
-    return true;
-  }
-
-  /// BUG-530：当前 app 主题（MD3 ColorScheme）的关键色 + 查词弹窗尺寸/列数/字号配置，作为
-  /// CSS 变量喂给浏览器扩展的查词弹窗（经查词响应的 `theme` 字段下发，改主题/配置即生效，无需
-  /// 重装扩展）。内容 content.js 把每一项 `setProperty` 到 `#entries-container` 上，popup.css
-  /// 用 `var(...)` 消费：`--md-*` 上色、`--fushi-popup-max-width/height` 定弹窗盒、
-  /// `--fushi-popup-zoom` 缩放内容字号、`--dict-columns` 决定词典多列布局。与 in-app 弹窗
-  /// 注入的 md 变量 / --dict-columns / zoom 同源（dictionary_popup_webview / popup_settings_injection 一致）。
-  ///
-  /// [colorScheme] 是扩展「主题：跟随 / 浅色 / 深色」设置随查词请求体带来的显式明暗
-  /// （`'dark'` / `'light'`，已由 `remoteLookupColorSchemeOf` 校验）；null = 跟随 app
-  /// 当前明暗。用户覆盖色（[_overrideDictionaryColor]）不随它变，与 in-app 弹窗同律。
-  Map<String, String> browserExtensionThemeColors(String? colorScheme) =>
-      _browserExtensionThemeColorsFrom(colorScheme, (
-        theme: themeNotifier,
-        dictionaryColumns: popupDictionaryColumns,
-        dictionaryFontSize: prefsRepo.dictionaryFontSize,
-        popupSize: extensionPopupEffectiveSize,
-        swipeToClose: ReaderFushiSource.instance.enableSwipeToClose,
-        wheelSpeed: prefsRepo.popupWheelSpeed,
-        instantScroll: prefsRepo.popupInstantScroll,
-        instantScrollWheelStep: prefsRepo.popupInstantScrollWheelStep,
-        displayPrefs: _activePopupDisplayPrefs,
-        einkMode: themeNotifier.einkMode,
-      ));
+  /// 浏览器扩展查词弹窗外观的输入（[BrowserExtensionHost.browserExtensionThemeColors] 按它
+  /// 组装 CSS 变量）：App 当前生效的主题、弹窗列数 / 字号 / 尺寸 / 滚动 / 滑动关闭 / 显示
+  /// 偏好与用户覆盖色——与 in-app 弹窗注入同源。
+  @override
+  PopupAppearanceInputs activePopupAppearance() => (
+    theme: themeNotifier,
+    dictionaryColumns: popupDictionaryColumns,
+    dictionaryFontSize: prefsRepo.dictionaryFontSize,
+    popupSize: extensionPopupEffectiveSize,
+    swipeToClose: ReaderFushiSource.instance.enableSwipeToClose,
+    wheelSpeed: prefsRepo.popupWheelSpeed,
+    instantScroll: prefsRepo.popupInstantScroll,
+    instantScrollWheelStep: prefsRepo.popupInstantScrollWheelStep,
+    displayPrefs: _activePopupDisplayPrefs,
+    einkMode: themeNotifier.einkMode,
+    overrideDictionaryColor: _overrideDictionaryColor,
+  );
 
   /// App 当前生效的查词弹窗显示偏好（与 popup_settings_injection 注入 in-app 弹窗的同一批
   /// 值同源），随 theme 下发给浏览器扩展（BUG-4935）。
@@ -6518,19 +6489,17 @@ class AppModel
           .map((Dictionary d) => d.name)
           .toList(growable: false);
 
-  /// 反馈 biLEesNqWb：[browserExtensionThemeColors] 按浏览器扩展所选的**非激活**配置算
+  /// 反馈 biLEesNqWb：[activePopupAppearance] 按浏览器扩展所选的**非激活**配置算
   /// ——主题、弹窗列数 / 字号 / 尺寸 / 滚动 / 滑动关闭 / 音调去重都取 [view]；墨水屏是设备
   /// 设置（不随配置走），视图里就是 live 值。
-  Map<String, String> browserExtensionThemeColorsForView(
-    ProfileSettingsView view,
-    String? colorScheme,
-  ) {
+  @override
+  PopupAppearanceInputs popupAppearanceForView(ProfileSettingsView view) {
     final PreferencesRepository p = view.prefs;
     final ThemeNotifier theme = ThemeNotifier.profileView(
       themeNotifier,
       view.prefsMap,
     );
-    return _browserExtensionThemeColorsFrom(colorScheme, (
+    return (
       theme: theme,
       dictionaryColumns: popupDictionaryColumnsIn(p),
       dictionaryFontSize: p.dictionaryFontSize,
@@ -6560,146 +6529,8 @@ class AppModel
         ),
       ),
       einkMode: theme.einkMode,
-    ));
-  }
-
-  Map<String, String> _browserExtensionThemeColorsFrom(
-    String? colorScheme,
-    _PopupAppearanceInputs inputs,
-  ) {
-    // 显式 'dark' / 'light' 优先；其它（null）跟随 app 当前明暗。
-    final bool dark =
-        colorScheme == 'dark' ||
-        (colorScheme != 'light' && inputs.theme.isDarkMode);
-    final ColorScheme s = inputs.theme.buildColorScheme(
-      dark ? Brightness.dark : Brightness.light,
+      overrideDictionaryColor: _overrideDictionaryColor,
     );
-    // 卡面底色跟随主题 scheme.surface（popupCardSurface 单一真源），
-    // override 优先级不变。
-    final Color bgColor = popupCardSurface(
-      scheme: s,
-      override: _overrideDictionaryColor,
-    );
-    // BUG-736：核心色/圆角/列数变量的取值统一来自 buildPopupThemeCssVars——与 in-app
-    // 弹窗注入器（popup_settings_injection / dictionary_popup_webview）同一真源，
-    // 根除「扩展漏抄一处、退化成灰高亮/白字/直角」的手抄漂移。
-    // 注：--md-surface-container-high 沿用扩展侧历史行为，override 色一并顶掉它。
-    final Map<String, String> vars = buildPopupThemeCssVars(
-      scheme: s,
-      backgroundColor: bgColor,
-      surfaceContainerHigh: _overrideDictionaryColor ?? s.surfaceContainerHigh,
-      dictionaryColumns: inputs.dictionaryColumns,
-    );
-    // BUG-688：浏览器浮动弹窗只跟「词典字号」，**不叠加** app 的「界面大小」(appUiScale)。
-    // 叠加 appUiScale 会把弹窗放大到 1.5×+ → 浮在网页上盖住大半屏、需滚动条，且大 zoom 作用于
-    // 嵌套容器时触发 Blink「CSS zoom + 振假名(rt)绝对定位错位」→ 假名与正文重叠（app 内缩放的
-    // 是页面根 documentElement，无此问题；扩展只能缩放浮层嵌套容器）。要更大在词典字号设置里调。
-    final double rawZoom = inputs.dictionaryFontSize / 16.0;
-    final double zoom = (rawZoom.isFinite && rawZoom > 0)
-        ? rawZoom.clamp(0.3, 8.0)
-        : 1.0;
-    return <String, String>{
-      // BUG-688：content.css/popup.css 的正文色/底色直接读 --text-color / --background-color
-      // （见 content.css `color: var(--text-color)` / `background-color: var(--background-color)`）。
-      // 与 in-app _themeVariablesJs 一致地下发这两个核心变量；漏了它们会导致弹窗容器色回落到
-      // data-theme 块的 #000/#fff 或宿主页继承（主题分裂：米卡 + 黑底 + 灰字）。
-      '--text-color': vars['--text-color']!,
-      '--background-color': vars['--background-color']!,
-      // BUG-736：查到词的高亮色。漏发时 popup.css 回落到灰 rgba(160,160,160,0.4)，与 app
-      // 内的主题主色高亮不一致（这是「扩展弹窗和 app 不一样」最扎眼的一处）。
-      '--fushi-primary-highlight': vars['--fushi-primary-highlight']!,
-      // BUG-736：卡片底色 alpha 合成用的 RGB 三元组（配 popup.css 的 --fushi-card-bg-alpha）。
-      // 漏发时回落到纯白 255,255,255。
-      '--fushi-card-bg-rgb': vars['--fushi-card-bg-rgb']!,
-      // BUG-688：实际采用的明暗（扩展显式要求的，否则 app 当前的），content.js 据此把
-      // #entries-container 的 data-theme 对齐本 map 的 --md-*（而非宿主网页
-      // prefers-color-scheme），根除「data-theme 跟宿主页 / --md-* 跟 app」的分裂。
-      '--fushi-color-scheme': dark ? 'dark' : 'light',
-      '--md-surface-container-high': vars['--md-surface-container-high']!,
-      '--md-surface-container': vars['--md-surface-container']!,
-      '--md-on-surface': vars['--md-on-surface']!,
-      '--md-on-surface-variant': vars['--md-on-surface-variant']!,
-      '--md-outline-variant': vars['--md-outline-variant']!,
-      '--md-primary': vars['--md-primary']!,
-      // BUG-736：主色上的文字/图标色（popup.css `color: var(--md-on-primary,#fff)`）。
-      '--md-on-primary': vars['--md-on-primary']!,
-      // M3E 视觉层 / m3e-tokens.css 的色角色（与 in-app 注入同源，扩展对齐同一套令牌）。
-      '--md-primary-container': vars['--md-primary-container']!,
-      '--md-on-primary-container': vars['--md-on-primary-container']!,
-      '--md-secondary-container': vars['--md-secondary-container']!,
-      '--md-on-secondary-container': vars['--md-on-secondary-container']!,
-      '--md-tertiary': vars['--md-tertiary']!,
-      '--md-on-tertiary': vars['--md-on-tertiary']!,
-      '--md-tertiary-container': vars['--md-tertiary-container']!,
-      '--md-on-tertiary-container': vars['--md-on-tertiary-container']!,
-      '--md-surface-container-low': vars['--md-surface-container-low']!,
-      '--md-surface-container-highest': vars['--md-surface-container-highest']!,
-      '--md-outline': vars['--md-outline']!,
-      '--md-inverse-surface': vars['--md-inverse-surface']!,
-      '--md-inverse-on-surface': vars['--md-inverse-on-surface']!,
-      '--md-error': vars['--md-error']!,
-      // 扩展「跟随 Fushi」镜像完整 ColorScheme（表面阶梯 / 反色 / 错误容器）以及生成它的种子、
-      // 变体、纯黑开关：扩展页面与 app 逐色一致，另一明暗按同一算法派生（theme-palette.js）。
-      // 只给扩展：in-app 弹窗不读这些键。
-      '--md-surface': cssRgb(s.surface),
-      '--md-surface-container-lowest': cssRgb(s.surfaceContainerLowest),
-      '--md-inverse-primary': cssRgb(s.inversePrimary),
-      '--md-secondary': cssRgb(s.secondary),
-      '--md-on-secondary': cssRgb(s.onSecondary),
-      '--md-on-error': cssRgb(s.onError),
-      '--md-error-container': cssRgb(s.errorContainer),
-      '--md-on-error-container': cssRgb(s.onErrorContainer),
-      if (inputs.theme.activeSeedColor != null)
-        '--fushi-theme-seed': cssRgb(inputs.theme.activeSeedColor!),
-      '--fushi-theme-variant': inputs.theme.activeSchemeVariant.name,
-      // 系统取色：方案直接由强调色 fromSeed 生成，不走自定义 / 预设的无彩度中性派生。
-      '--fushi-theme-system': inputs.theme.appThemeKey == 'system-theme'
-          ? '1'
-          : '0',
-      // Android 完整壁纸调色板不能从单一主色派生另一明暗；只按同源 identity
-      // 复用已下发的准确镜像，换壁纸后淘汰另一明暗的旧缓存（HBK-AUDIT-030）。
-      if (inputs.theme.activeSystemPaletteIdentity != null)
-        '--fushi-theme-palette-id': inputs.theme.activeSystemPaletteIdentity!,
-      '--fushi-theme-neutral': inputs.theme.activeCustomThemeNeutralDerived
-          ? '1'
-          : '0',
-      '--fushi-pure-black': inputs.theme.pureBlackDark ? '1' : '0',
-      // BUG-736：卡片圆角。漏发时 popup.css 回落到硬编码 10px，与 app 内用户设定的圆角
-      // （FushiRadii.cardValue，经 buildPopupThemeCssVars）不一致。与两个 in-app 注入器同源。
-      '--fushi-radius-card': vars['--fushi-radius-card']!,
-      // 弹窗尺寸精细化：扩展弹窗默认跟随 app 内 popupMaxWidth/Height，用户显式
-      // 解锁「浏览器扩展独立尺寸」后改用扩展自己的键（extensionPopupEffectiveSize）。
-      '--fushi-popup-max-width': '${inputs.popupSize.width.round()}px',
-      '--fushi-popup-max-height': '${inputs.popupSize.height.round()}px',
-      '--fushi-popup-zoom': zoom.toStringAsFixed(4),
-      '--dict-columns': '${inputs.dictionaryColumns}',
-      // 「滑动关闭查词弹窗」偏好（enableSwipeToClose）下发给扩展 content.js：非 CSS 变量、
-      // 仅 JS 消费（content.js 据此决定是否给浮动弹窗启用水平拖关手势）。走 theme 传输通道
-      // 与 --fushi-color-scheme 同法（那个也被当 data-theme 而非 CSS 值消费）。值 '1'/'0'。
-      '--fushi-swipe-close': inputs.swipeToClose ? '1' : '0',
-      // BUG-1026：查词弹窗滚轮速度倍率下发给扩展 content.js（非 CSS 变量、仅 JS 消费）。
-      // content.js fushiRender 读它设 window.__fushiPopupWheelSpeed（与 in-app 注入同名
-      // 全局），popup.js 的 wheel factor 乘它。走 theme 通道与 --fushi-swipe-close 同法。
-      '--fushi-wheel-speed': inputs.wheelSpeed.toStringAsFixed(3),
-      // BUG-2284：墨水屏「瞬时滚动」下发给扩展 content.js（非 CSS 变量、仅 JS 消费）。
-      // content.js fushiRender 读它设 window.__fushiPopupInstantScroll（与 in-app 注入
-      // 同名全局），popup.js 的 wheel 监听据此改走固定步长瞬跳。值 '1'/'0'。
-      '--fushi-instant-scroll': inputs.instantScroll ? '1' : '0',
-      // 瞬时滚动的滚轮步长（占视口比例）同通道下发；content.js 设
-      // window.__fushiPopupInstantScrollWheelStep。触摸半边扩展侧不挂监听，不下发。
-      '--fushi-instant-scroll-wheel-step': inputs.instantScrollWheelStep
-          .toStringAsFixed(3),
-      // BUG-2397 / BUG-4935：弹窗显示偏好（音调去重、词频聚合、自动展开行数、折叠开关与
-      // 逐本折叠 / 展开名单……）下发给扩展（非 CSS 变量、仅 JS 消费）。扩展弹窗与 in-app 弹窗
-      // 跑同一份 popup.js，它读的这批 `window.*` 在 in-app 由 popup_settings_injection 注入，
-      // 扩展侧只有这条通道；编码 / 解码各收口一处（buildPopupDisplayPrefsThemeVars ↔
-      // dict-media.js applyFushiPopupDisplayPrefs）。
-      ...buildPopupDisplayPrefsThemeVars(inputs.displayPrefs),
-      // 浏览器扩展的唯一材质是液态玻璃（不再跟随 app 设计系统，用户 2026-10-04 拍板）；
-      // 这条只剩墨水屏开关：墨水屏下发 '0'，content.js 让浮动弹窗保持不透明（非 CSS 变量、
-      // 仅 content.js 消费）。
-      '--fushi-glass': inputs.einkMode ? '0' : '1',
-    };
   }
 
   /// 查词弹窗**内容与弹窗 Dart 侧元素**的生效缩放 = 界面大小 × 弹窗缩放系数。所有弹窗
@@ -8362,24 +8193,6 @@ class AppModel
     sharedHeight: prefs.popupMaxHeight,
   );
 
-  /// 弹窗尺寸精细化 Phase D：浏览器扩展弹窗被拖右下角把手调整尺寸后，content.js 经
-  /// 扩展 ↔ app bridge（POST `/api/extension/popup-size`）回写最终基准最大宽高，由
-  /// [FushiApiServer] 的 `onExtensionPopupSize` sink 调到这里。先 clamp 到与设置页两滑杆
-  /// 同一 250-2000/200-1600（[resolveExtensionPopupSize]，任何异常/越界客户端都写不穿），
-  /// 再按「拖即解锁」好品味写真值：一动手定制扩展尺寸就脱钩「跟随 app 内」——置
-  /// [setExtensionPopupIndependentSize]`(true)` + 写 extension 宽/高键。滑杆与拖拽写同一真
-  /// 值，下次查词 [extensionPopupEffectiveSize] 以新值下发（预期行为）。**只写扩展键**，
-  /// 绝不碰 overlay / popupMax（app 内 / app 外覆盖窗各自的真值，串台即破坏它们）。
-  void _applyExtensionPopupSize(double maxWidth, double maxHeight) {
-    final LookupSize size = resolveExtensionPopupSize(
-      maxWidth: maxWidth,
-      maxHeight: maxHeight,
-    );
-    unawaited(prefsRepo.setExtensionPopupIndependentSize(true));
-    prefsRepo.setExtensionPopupMaxWidth(size.width);
-    prefsRepo.setExtensionPopupMaxHeight(size.height);
-  }
-
   /// 查词弹窗宿主实际是否走底部停靠：宿主所属模块自己的开关。[module] 为 `null`
   /// （查词页 / 外部弹窗 / 悬浮歌词等不属于四个媒体模块的宿主）时听
   /// [popupBottomDocked]。弹窗宿主一律经它判定，不再直读 [popupBottomDocked]。
@@ -8524,6 +8337,7 @@ class AppModel
       <Future<void> Function()>[];
 
   /// 登记一个关库前要等的写手（幂等按身份）。
+  @override
   void addDatabaseCloseQuiescer(Future<void> Function() quiesce) {
     if (!_databaseCloseQuiescers.contains(quiesce)) {
       _databaseCloseQuiescers.add(quiesce);
@@ -8573,7 +8387,7 @@ class AppModel
     }
     // 其余三个 stop 都 null 安全 / 单例安全，未启动也可调，无需 _isInitialised 守卫。
     unawaited(TexthookerWsClientManager.instance.stop());
-    unawaited(stopFushiApiServer());
+    unawaited(browserExtensionHost.stopFushiApiServer());
     unawaited(_musicPluginManager?.dispose());
     _musicPluginManager = null;
     _musicPluginRelay?.dispose();
@@ -8928,79 +8742,6 @@ class AppModel
   void _onPairedFushiClientUrlsChanged() =>
       unawaited(refreshPairedFushiClientUrls());
 
-  /// 端口 / 密钥 / 访问范围变更后的统一收尾：服务开着就按新配置重启，并把新的
-  /// host/port/token 写进本机已解压的浏览器扩展副本（扩展靠它自动配置；此前只在
-  /// 扩展内容指纹变化时才重写，改密钥后扩展永远拿着旧 token → 「API 密钥不匹配」）。
-  ///
-  /// 端口被占时抛 [SyncServerPortInUseException]（此时开关已被复位为 false）。
-  Future<void> applyFushiApiServerConfigChange() async {
-    try {
-      if (prefsRepo.fushiApiServerEnabled) {
-        await stopFushiApiServer();
-        await startFushiApiServer();
-      }
-    } finally {
-      await syncBrowserExtensionServerConfig();
-    }
-  }
-
-  /// 改端口：新端口被占时**回滚到旧端口**并在旧端口上重新拉起服务，返回 false；
-  /// 成功返回 true。服务关着时只落偏好。
-  Future<bool> changeFushiApiPort(int port) async {
-    final int previous = prefsRepo.fushiApiPort;
-    if (port == previous) return true;
-    final bool wasEnabled = prefsRepo.fushiApiServerEnabled;
-    await prefsRepo.setFushiApiPort(port);
-    try {
-      await applyFushiApiServerConfigChange();
-      return true;
-    } on SyncServerPortInUseException {
-      await prefsRepo.setFushiApiPort(previous);
-      if (wasEnabled) await prefsRepo.setFushiApiServerEnabled(true);
-      try {
-        await applyFushiApiServerConfigChange();
-      } on SyncServerPortInUseException catch (e) {
-        // 旧端口在这期间也被别的进程占了：start 已把开关复位为 false，服务如实
-        // 停着；端口仍回滚到旧值，结果同样是「没改成」。
-        debugPrint('Fushi API rollback to port $previous failed: $e');
-      }
-      return false;
-    }
-  }
-
-  /// 把当前 server 真值写进本机已解压的浏览器扩展副本（没装过不落盘）。
-  Future<void> syncBrowserExtensionServerConfig() async {
-    if (!browserExtensionInstallAvailableOn(defaultTargetPlatform)) return;
-    if (!moduleVisibility.isEnabled(ModuleId.web)) return;
-    await rewriteBrowserExtensionServerConfig(
-      BrowserExtensionServerConfig(
-        host: '127.0.0.1',
-        port: prefsRepo.fushiApiPort,
-        token: prefsRepo.fushiApiKey,
-      ),
-    );
-  }
-
-  /// [fushiApiKey] 为空时播种一枚随机 key（与 sync server 同款密码学安全随机源），
-  /// 返回是否真的播种了。**绝不覆盖**非空值：主 Fushi API 一旦有 key，本机回环请求
-  /// 也必须带 key，覆盖会让已配好的客户端（Yomitan / 浏览器扩展 / 另一台设备）401。
-  Future<bool> seedFushiApiKeyIfEmpty() async {
-    if (prefsRepo.fushiApiKey.isNotEmpty) return false;
-    await prefsRepo.setFushiApiKey(FushiSyncServer.generateToken());
-    return true;
-  }
-
-  /// 用户在设置里拨动「Fushi API 服务器」开关。与 [setFushiApiServerEnabled] 的区别：
-  /// **从关到开**那一刻若 key 为空就先播种一枚（复习模块的 AnkiConnect 兼容端点没
-  /// key 时只收回环请求，别的设备连它必须带 key）。已开着 + 空 key 的存量用户不走
-  /// 这里（启动只读偏好），他们不带 key 的本机客户端不会突然 401。
-  Future<void> setFushiApiServerEnabledByUser(bool value) async {
-    if (value && !prefsRepo.fushiApiServerEnabled) {
-      await seedFushiApiKeyIfEmpty();
-    }
-    await prefsRepo.setFushiApiServerEnabled(value);
-  }
-
   /// galgame 游戏库仓储（v55 起真相源是 Drift 表 `galgames`，不再是偏好 JSON）。
   ///
   /// 懒建：绑的是 [database]，只有真正用到游戏库的路径才会碰它，冷启动不多跑查询。
@@ -9207,6 +8948,7 @@ class AppModel
       .where((AudioSourceConfig source) => source.enabled)
       .toList(growable: false);
 
+  @override
   List<String> get enabledAudioSources => enabledAudioSourcesFrom(
     enabledAudioSourceConfigs,
     prefsRepo.audioSources,
@@ -9380,10 +9122,12 @@ class AppModel
     }
   }
 
+  @override
   FushiRemoteLookupService createRemoteLookupService() {
     return _AppModelRemoteLookupService(this);
   }
 
+  @override
   FushiRemoteMiningService createRemoteMiningService() {
     return _AppModelRemoteLookupService(this);
   }
@@ -9434,6 +9178,7 @@ class AppModel
     );
   }
 
+  @override
   FushiRemoteHistoryService createRemoteHistoryService() {
     return _AppModelRemoteLookupService(this);
   }
@@ -9460,132 +9205,11 @@ class AppModel
     );
   }
 
-  // ── 浏览器扩展「试一试」页 ───────────────────────────────────────────
-  /// 新手引导装完扩展后给用户验的那张页面的地址。必须是 http（`file://` 在 Chrome 下
-  /// 默认不给扩展权限，证明不了任何事），由本机 yomitan-api server 提供，所以 app 在跑
-  /// 就一定打得开。
-  String get browserExtensionTestPageUrl =>
-      'http://127.0.0.1:${prefsRepo.fushiApiPort}$kBrowserExtensionTestPagePath';
-
-  /// 试用页 HTML：请求到达时才生成——例句按用户**已装词典**的词头语言挑（与引导内查词
-  /// 教程同一真相源 [onboardingSampleLanguage]），文案随当前 app 语言。
-  String buildBrowserExtensionTestPageHtml() {
-    final String language = onboardingSampleLanguage(
-      dictionarySourceLanguages: dictRepo.dictionaries.map(
-        (Dictionary dictionary) => dictionary.effectiveSourceLanguage,
-      ),
-      // 这里读的是**已装词典**（引导早已走完），不是引导里的推荐包勾选状态。
-      recommendedPackSelected: false,
-    );
-    return buildBrowserExtensionTestPage(
-      sentence: kOnboardingSampleSentences[language]!,
-      languageTag: language,
-      strings: BrowserExtensionTestPageStrings(
-        title: t.browser_extension_test_page_title,
-        intro: t.browser_extension_test_page_intro,
-        probeChecking: t.browser_extension_test_page_probe_checking,
-        probeOk: t.browser_extension_test_page_probe_ok,
-        probeMissing: t.browser_extension_test_page_probe_missing,
-        stepPopupTitle: t.browser_extension_test_page_step_popup_title,
-        stepPopupBody: t.browser_extension_test_page_step_popup_body,
-        stepLookupTitle: t.browser_extension_test_page_step_lookup_title,
-        stepLookupBody: t.browser_extension_test_page_step_lookup_body,
-        sampleLabel: t.browser_extension_test_page_sample_label,
-      ),
-    );
-  }
-
-  // ── yomitan-api server (lifecycle) ──────────────────────────────────
-  FushiApiServerManager? _yomitanServerManager;
-
-  /// 启动时自启 Fushi API 服务器（yomitan-api server）撞上的端口；没冲突为 null。
-  /// 自启在 `runApp` 之前、且 fire-and-forget，失败时还没有 UI——冲突留在这里，
-  /// 由 `installFushiApiPortConflictNotice` 等 Navigator 就绪后弹窗并清回 null。
-  final ValueNotifier<int?> fushiApiStartupPortConflict = ValueNotifier<int?>(
-    null,
-  );
-
-  /// 浏览器扩展网页视频沉浸时间 → 学习统计的桥（POST `/api/extension/study` 的
-  /// sink）。与 server manager 同寿命：懒建于 [_ensureYomitanManager]，
-  /// [stopFushiApiServer] / 每一代关库前（[addDatabaseCloseQuiescer]）封段等落库。
-  BrowserVideoStudyBridge? _browserVideoStudyBridge;
-
-  BrowserVideoStudyBridge _ensureBrowserVideoStudyBridge() {
-    final BrowserVideoStudyBridge? existing = _browserVideoStudyBridge;
-    if (existing != null) return existing;
-    final BrowserVideoStudyBridge bridge = BrowserVideoStudyBridge(
-      database: () => database,
-      // 暂停且在场时的空闲门：与阅读面 / app 内视频同一设置。
-      studyIdleTimeout: () => prefsRepo.readingIdleTimeout,
-    );
-    // 桥本身跟 server manager 同寿命（进程级），但它持 StudyClock 写链：每一代关库前
-    // 封段并等写完，否则最后一段丢、或 stop 落在已关闭连接上。幂等，可与
-    // stopFushiApiServer 重复调。
-    addDatabaseCloseQuiescer(bridge.stopAll);
-    return _browserVideoStudyBridge = bridge;
-  }
-
-  /// 复习模块（SRS）的 AnkiConnect v6 兼容端点：模块开着时由 `srs_app_runtime.dart`
-  /// 注入，关着时为 null（Fushi API 根路径 404，不暴露）。运行中切换立即作用到在跑的
-  /// server，下次启动也带上。
-  SrsAnkiConnectEndpoint? _srsAnkiConnectEndpoint;
-
-  SrsAnkiConnectEndpoint? get srsAnkiConnectEndpoint => _srsAnkiConnectEndpoint;
-
-  set srsAnkiConnectEndpoint(SrsAnkiConnectEndpoint? endpoint) {
-    _srsAnkiConnectEndpoint = endpoint;
-    _yomitanServerManager?.ankiConnectEndpoint = endpoint;
-  }
-
-  FushiExtensionApiCore? _extensionApiCore;
-
   // 扩展字体端点的真源（带下载去重 / 串行提交状态）：核心与 server 的字节 / 下载两路
-  // 共用一个实例。
-  late final BrowserExtensionFontCatalog _browserExtensionFontCatalog =
+  // 共用一个实例。目录读写要 AppModel（字体目录偏好 / 自定义字体页同一份），由本类给出。
+  @override
+  late final ExtensionFontApi browserExtensionFontApi =
       BrowserExtensionFontCatalog(this);
-
-  /// 浏览器扩展端点（YouTube 字幕 / 外挂字幕解析 / 在线字幕搜索下载 / 字体列表 /
-  /// 弹窗尺寸回写 / 视频沉浸时间）与 HTTP 无关的核心，懒建。Fushi API server 与
-  /// app 内浏览器共用这一个实例（在线字幕候选缓存挂在实例上，search→fetch 必须同一个）；
-  /// HTTP 服务没开时 app 内浏览器也直接 `extensionApiCore.handle(path, body)`。
-  FushiExtensionApiCore get extensionApiCore =>
-      _extensionApiCore ??= FushiExtensionApiCore(
-        // 「查字幕」：复用用户在 app 设置里配好的全部在线字幕来源，与视频页「找字幕」同一批。
-        subtitleRegistryProvider: downloadCenter.subtitleSearchRegistry,
-        // 字体真源是 app 字体目录（与「自定义字体」页同一份）。
-        fontApi: _browserExtensionFontCatalog,
-        onExtensionPopupSize: _applyExtensionPopupSize,
-        onExtensionStudy: _ensureBrowserVideoStudyBridge().onSample,
-        // 反馈 KGC1ifR1a3：扩展 / app 内浏览器看网页视频时收藏当前句 / 视频本身，写 App
-        // 收藏夹同一份收藏句（FavoriteSentenceRepository，来源 web）。
-        onVideoFavorite: (ExtensionVideoFavoriteRequest request) =>
-            handleExtensionVideoFavorite(
-              repository: FavoriteSentenceRepository(database),
-              request: request,
-            ),
-        // canvas 渲染的网页阅读器（BookWalker 等）抓图取词：与漫画 / 视频暂停帧同一套 OCR。
-        imageOcr: (Uint8List image) =>
-            _ensureExtensionImageOcr().recognize(image),
-      );
-
-  /// 浏览器扩展 / app 内浏览器抓图取词的识别会话（懒建，设置变了自动换会话；
-  /// [dispose] 时关掉，释放模型 isolate 与临时目录）。
-  late final OwnedSlot<ExtensionImageOcrService> _extensionImageOcrSlot =
-      OwnedSlot<ExtensionImageOcrService>(
-        'extensionImageOcr',
-        (ExtensionImageOcrService service) => service.close(),
-      );
-
-  ExtensionImageOcrService
-  _ensureExtensionImageOcr() => _extensionImageOcrSlot.obtain(
-    _processLifetime,
-    () => ExtensionImageOcrService(
-      prepare: _prepareExtensionImageOcr,
-      configKey: () =>
-          '${prefsRepo.mangaOcrEnginePreference}|${prefsRepo.mangaOcrLocalModel}|'
-          '${prefsRepo.mangaOcrLensLanguage}|${prefsRepo.mangaOcrIgnoreFurigana}',
-    ),
-  );
 
   /// 抓图取词的引擎解析：与漫画在线直读同一口径（引擎偏好 / 本机模型），但用户此刻
   /// 在浏览器里、不在 app 里——不弹任何框：Lens 只在本机已同意过上传漫画页面时才用
@@ -9593,7 +9217,8 @@ class AppModel
   ///
   /// 引擎装配要一个能拿到 `ProviderContainer` 的 context（同
   /// [_autoOcrDownloadedMangaChapter]）；app 还没起完时抛错，这次请求失败、下次重探。
-  Future<MangaStreamOcrSetup> _prepareExtensionImageOcr(String workDirPath) {
+  @override
+  Future<MangaStreamOcrSetup> prepareExtensionImageOcr(String workDirPath) {
     final BuildContext? context = navigatorKey.currentContext;
     if (context == null) {
       throw StateError('No navigator context to assemble OCR engines');
@@ -9613,102 +9238,6 @@ class AppModel
     );
   }
 
-  FushiApiServerManager _ensureYomitanManager() {
-    final FushiApiServerManager? existing = _yomitanServerManager;
-    if (existing != null) return existing;
-    return _yomitanServerManager = FushiApiServerManager(
-      lookupService: createRemoteLookupService(),
-      // BUG-530：注入挖词/历史，让浏览器扩展在 yomitan-api server 上查词+制卡真正可用
-      // （扩展被安装助手自动配置指向本 server 的 port/token）。
-      miningService: createRemoteMiningService(),
-      historyService: createRemoteHistoryService(),
-      // BUG-530：主题色随查词响应下发，扩展弹窗实时跟随用户主题色（改主题即生效）。
-      themeColorsProvider: browserExtensionThemeColors,
-      // 单词音频（1139②）：已启用音频源随查词响应下发，扩展弹窗据此渲染 ♪ 按钮
-      // （点击 → /api/lookup/audio 解析 → HTML5 Audio 播放）。
-      audioSourcesProvider: () => enabledAudioSources,
-      // 查词后自动朗读：与 app 内弹窗/app 外浮窗/剪贴板面板同一个全局偏好（读同一个
-      // ReaderFushiSource 真相源），扩展弹窗渲染后自动播首条词发音，不再只能手动点 ♪。
-      autoReadOnLookupProvider: () =>
-          ReaderFushiSource.instance.autoReadOnLookup,
-      // 「统一词典样式」：与 app 内弹窗 / 桌面查词窗同一个偏好（popup_settings_injection
-      // 注入的 window.__fushiDictUnifiedStyle），扩展弹窗据此决定是否统一词典配色。
-      dictionaryUnifiedStyleProvider: () => prefsRepo.dictionaryUnifiedStyle,
-      // BUG-726：内置扩展内容指纹随查词响应下发（`extensionBuild`），扩展 background
-      // 与自身 FUSHI_DEFAULTS.build 比对，不一致即 chrome.runtime.reload() 从磁盘拉新。
-      // 指纹由 refreshBrowserExtensionCopy 在启动时算好缓存；算好前返回 null（字段省略）。
-      extensionBuildProvider: () => _browserExtensionBuild,
-      // app 当前 UI 语言（Slang languageTag：'en' / 'zh-CN' / 'ja' / 'pt-BR' …）随
-      // status 探活的 `locale` 与查词响应的 `appLocale` 下发，扩展弹窗 / 面板文案跟随
-      // app 语言；扩展收不到时回落浏览器语言。
-      appLocaleProvider: () => LocaleSettings.currentLocale.languageTag,
-      // BUG-1718：词典自带 CSS + 用户自定义 CSS 随查词响应按 revision 门控下发，
-      // 扩展弹窗才能和 app 内弹窗渲染出同一套词典样式（mdx 词典尤其依赖它）。
-      popupDictionaryCssProvider: browserExtensionPopupDictionaryCss,
-      // 弹窗尺寸精细化 Phase D：扩展弹窗被拖角调整尺寸后经 bridge 回写的 sink——clamp + 拖即
-      // 解锁 + 只写扩展键（下次查词 browserExtensionThemeColors 读新 extensionPopupEffectiveSize
-      // 即以新尺寸下发，闭环）。
-      onExtensionPopupSize: _applyExtensionPopupSize,
-      // 扩展网页视频沉浸时间：每条播放样本喂给桥 → 每个 mediaKey 一个
-      // VideoWatchTracker + StudyClock（只计首次覆盖，与视频页同口径）。
-      onExtensionStudy: _ensureBrowserVideoStudyBridge().onSample,
-      // 反馈 PtsjrnVmH9：扩展在统计中的网页视频页上查词 / 制卡，记到该视频名下
-      // （查词 / 制卡计数与 app 内视频页同一张表、同一来源 video）。
-      onExtensionStudyActivity: _ensureBrowserVideoStudyBridge().onActivity,
-      // BUG-3141：扩展查词弹窗 ☆/★ 收藏。浏览器同属「app 外查词表面」，与 app 外浮窗 /
-      // 剪贴板面板的 favoriteEntry / favoriteCheck 走同一份读写（跨源判 / 跨源删 / 单源写）。
-      onExtensionFavorite: _browserExtensionFavorite,
-      // 浏览器扩展连接探活：扩展任一端点命中即刷新 last-seen 时间戳，供扩展管理页
-      // 的「验证插件已正常启用」连接检测显示（扩展 SW 启动时主动打 /api/extension/status，
-      // 故装完扩展即刷新，无需用户先划词）。
-      onExtensionSeen: () => _browserExtensionLastSeenAt = DateTime.now(),
-      // BUG-1079：扩展经 /api/extension/status 请求体自报「浏览器中实际加载的 build」。
-      // 记到 ValueNotifier 供扩展管理页与内置指纹比对：不一致 = 扩展自更新未生效
-      // （用户从别的目录加载 / reload 失败），页面显示更新警示条。
-      onExtensionReport: (String build, String? version) {
-        _browserExtensionReportedAt = DateTime.now();
-        browserExtensionReportedBuild.value = build;
-      },
-      // 「查字幕」扩展桥：Side Panel 搜索/下载字幕经 /api/subtitle/{search,fetch}
-      // 复用**用户在 app 设置里配好的全部在线字幕来源**（Jimaku / OpenSubtitles /
-      // AJATT），与视频页的「找字幕」同一批 provider；一个都没配时端点回 no-provider。
-      subtitleRegistryProvider: downloadCenter.subtitleSearchRegistry,
-      // 新手引导「试一试」页：GET /onboarding/extension-test 到达时才生成 HTML。
-      extensionTestPageProvider: buildBrowserExtensionTestPageHtml,
-      // 扩展字幕外观「字体」下拉框：字体真源是 app 字体目录（与「自定义字体」页
-      // 同一份 font_catalog 偏好 + custom_fonts 目录），推荐字体下载也走页面同一套
-      // FontDownloadService，扩展装的字体在 app 里立刻可用。
-      fontApi: _browserExtensionFontCatalog,
-      // 复习（SRS）扩展端点：模块开着时 SrsAppHost.current 非 null；关着时 404。
-      srsApiProvider: () => SrsAppHost.current,
-      // 反馈 biLEesNqWb：扩展手动选配置 + 「浏览器」媒体类型绑定——按解析出的配置的只读
-      // 设置视图处理扩展请求，不切换 App 的激活配置。
-      profileApi: browserExtensionProfileApi,
-      // 上面四个扩展端点依赖的同一份核心：server 与 app 内浏览器共用一个实例。
-      extensionApiCore: extensionApiCore,
-      tokenizer: JapaneseLanguage.instance.textsToWordsWithReadings,
-    )..ankiConnectEndpoint = _srsAnkiConnectEndpoint;
-  }
-
-  /// BUG-3141：浏览器扩展查词弹窗收藏的 app 侧实现（`/api/extension/favorite`）。
-  Future<bool> _browserExtensionFavorite(ExtensionFavoriteRequest request) =>
-      overlayToggleOrCheckFavoriteWord(
-        db: database,
-        toggle: request.toggle,
-        expression: request.expression,
-        reading: request.reading,
-        addSourceType: overlayStatSourceType(),
-        dateKey: FushiDatabase.statDateKeyOf(DateTime.now()),
-        glossary: request.glossary,
-        sentence: request.sentence,
-      );
-
-  /// 反馈 biLEesNqWb：浏览器扩展选配置的 app 侧实现（列配置 + 解析扩展请求按哪份配置
-  /// 处理：扩展所选 > 「浏览器」媒体类型绑定 > 跟随 App，都不切换 App）。由 main.dart 在
-  /// initialise() 之前注入（server 在 initialise 内启动）；未注入时扩展的配置列表端点
-  /// 404、请求头被忽略，所有扩展请求按 App 当前生效的设置处理。
-  ExtensionProfileApi? browserExtensionProfileApi;
-
   /// 反馈 biLEesNqWb：按 [view]（某个**非激活**配置的只读设置视图）处理一次浏览器扩展
   /// 请求的服务组。查词 / 制卡 / 查重 / 单词音频 / 在 Anki 中打开，以及随查词响应下发的
   /// 弹窗设置（主题 / 列数 / 字号 / 尺寸 / 自动朗读 / 统一样式 / 词典 CSS 与字体 / 音频源）
@@ -9723,8 +9252,8 @@ class AppModel
     return ExtensionRequestServices(
       lookup: service,
       mining: service,
-      themeColorsProvider: (String? colorScheme) =>
-          browserExtensionThemeColorsForView(view, colorScheme),
+      themeColorsProvider: (String? colorScheme) => browserExtensionHost
+          .browserExtensionThemeColorsForView(view, colorScheme),
       audioSourcesProvider: () => enabledAudioSourcesFrom(
         audioSourceConfigsFrom(view.prefs.audioSourceConfigs)
             .where((AudioSourceConfig source) => source.enabled)
@@ -9735,7 +9264,7 @@ class AppModel
           ReaderFushiSource.instance.autoReadOnLookupIn(view.prefsMap),
       dictionaryUnifiedStyleProvider: () => view.prefs.dictionaryUnifiedStyle,
       popupDictionaryCssProvider: () =>
-          browserExtensionPopupDictionaryCssForView(view),
+          browserExtensionHost.browserExtensionPopupDictionaryCssForView(view),
       srsApiProvider: () => extensionSrsApiForView(view),
     );
   }
@@ -9963,102 +9492,6 @@ class AppModel
   /// 但遵守本机挖词目标（目标是 Fushi 复习时落复习）。
   BaseAnkiRepository get hostMiningAnkiRepository =>
       hostMiningRepositoryReader();
-
-  // BUG-726：内置扩展指纹缓存（refreshBrowserExtensionCopy 启动时填充）。
-  String? _browserExtensionBuild;
-
-  /// BUG-726：当前 app 内置浏览器扩展的内容指纹（build）。扩展管理页显示版本、
-  /// 判断磁盘副本是否最新。启动时由 [refreshBrowserExtensionCopy] 异步算好，算好前为 null。
-  String? get browserExtensionBuild => _browserExtensionBuild;
-
-  // 浏览器扩展连接探活：last-seen 时间戳。yomitan-api server 收到任一扩展端点请求即
-  // 刷新（见 [_ensureYomitanManager] 的 onExtensionSeen）。扩展管理页据此判断「插件是否
-  // 已正常启用并连上本机」。null = 从未收到过扩展请求。
-  DateTime? _browserExtensionLastSeenAt;
-
-  /// 浏览器扩展最近一次访问本机 yomitan-api server 的时间（null = 从未连上）。
-  /// 扩展管理页「验证插件已正常启用」据此判断连接状态。
-  DateTime? get browserExtensionLastSeenAt => _browserExtensionLastSeenAt;
-
-  /// BUG-1079：扩展自报的「浏览器中实际加载的 build」（/api/extension/status 请求体）。
-  /// null = 从未上报（旧扩展发 '{}' / 从未连接）。扩展管理页用 ValueListenableBuilder
-  /// 订阅，与 [browserExtensionBuild] 比对：不一致即显示「扩展需手动重新加载」警示。
-  final ValueNotifier<String?> browserExtensionReportedBuild =
-      ValueNotifier<String?>(null);
-
-  // BUG-1079：最近一次扩展自报版本的时间戳（内存态，与 last-seen 同生命周期）。
-  DateTime? _browserExtensionReportedAt;
-
-  /// BUG-1079：扩展最近一次自报版本的时间（null = 从未上报）。
-  DateTime? get browserExtensionReportedAt => _browserExtensionReportedAt;
-
-  /// BUG-726：把已解压的浏览器扩展副本刷新到当前 app 内置版本（详见
-  /// [refreshBundledBrowserExtensionIfStale]），并缓存内置指纹供查词响应下发。
-  /// 只在有扩展安装引导的平台跑（[browserExtensionInstallAvailableOn]）；iOS no-op。
-  Future<void> refreshBrowserExtensionCopy() async {
-    if (!browserExtensionInstallAvailableOn(defaultTargetPlatform)) return;
-    _browserExtensionBuild = await bundledBrowserExtensionFingerprint();
-    await refreshBundledBrowserExtensionIfStale(
-      serverConfig: BrowserExtensionServerConfig(
-        host: '127.0.0.1',
-        port: prefsRepo.fushiApiPort,
-        token: prefsRepo.fushiApiKey,
-      ),
-    );
-  }
-
-  Future<void> startFushiApiServer() async {
-    try {
-      await _ensureYomitanManager().start(
-        port: prefsRepo.fushiApiPort,
-        apiKey: prefsRepo.fushiApiKey,
-        accessPolicy: prefsRepo.fushiApiAccessPolicy,
-      );
-      // 用户在提醒弹出前已从别处把服务器开起来：过时的冲突不再弹。
-      fushiApiStartupPortConflict.value = null;
-    } on SyncServerPortInUseException {
-      await prefsRepo.setFushiApiServerEnabled(false);
-      rethrow;
-    }
-  }
-
-  Future<void> stopFushiApiServer() async {
-    await _yomitanServerManager?.stop();
-    // server 停了就不会再来样本：把扩展视频正在统计的段封掉、等最后一笔落库。
-    await _browserVideoStudyBridge?.stopAll();
-  }
-
-  /// TODO-1266：浏览器扩展「安装助手」调用——「装完即用」。确保 yomitan-api server 就绪，
-  /// 让扩展装完即可连上本机 app，不必用户再手动去设置里开 server（省掉装完 401 连不上）。
-  ///
-  /// 幂等 + 不覆盖既有真值（安全 + 向后兼容）：
-  /// - token：仅当 [fushiApiKey] 为空时才生成一枚随机 token 并落盘；**绝不覆盖**用户手填
-  ///   或此前已配对的非空 token（覆盖会踢掉扩展已保存的 token 造成 401）。播种在启动/注入前
-  ///   完成，保证 server 实际使用的 token 与随后注入扩展 `fushi-defaults.js` 的 token 一致。
-  /// - server：仅当当前未启用时才置位并启动；已启用则**跳过不重启**（不打断在跑的 server、
-  ///   不干扰活动连接）。[startFushiApiServer] 本身也幂等（管理器 `if (_server != null)`）。
-  ///
-  /// 返回 true 表示 server 现在已启用（且预期在运行）；false 表示因端口占用启动失败
-  /// （此时 [startFushiApiServer] 已把 [fushiApiServerEnabled] 复位为 false，
-  /// 调用方据此提示用户端口冲突）。
-  Future<bool> ensureFushiApiServerForBrowserExtension() async {
-    // token 就绪：空才播种，非空保留（不覆盖）。用与 sync server 同款的密码学安全随机源。
-    if (prefsRepo.fushiApiKey.isEmpty) {
-      await prefsRepo.setFushiApiKey(FushiSyncServer.generateToken());
-    }
-    // 已启用：按「跳过不重启」要求直接返回；token 已就绪且与注入值一致。
-    if (prefsRepo.fushiApiServerEnabled) {
-      return true;
-    }
-    await prefsRepo.setFushiApiServerEnabled(true);
-    try {
-      await startFushiApiServer();
-    } on SyncServerPortInUseException {
-      // startFushiApiServer 已在抛前把开关复位为 false。
-      return false;
-    }
-    return true;
-  }
 
   // ── local audio DB (delegated to LocalAudioManager) ─────────────────
 
@@ -11512,18 +10945,3 @@ class _AppModelRemoteLookupService
     }
   }
 }
-
-/// [AppModel.browserExtensionThemeColors] 的全部设置输入：App 当前生效的一份，或浏览器
-/// 扩展所选配置的只读视图（反馈 biLEesNqWb）。两条路走同一个变量表构造，不各写一份。
-typedef _PopupAppearanceInputs = ({
-  ThemeNotifier theme,
-  int dictionaryColumns,
-  double dictionaryFontSize,
-  LookupSize popupSize,
-  bool swipeToClose,
-  double wheelSpeed,
-  bool instantScroll,
-  double instantScrollWheelStep,
-  PopupDisplayPrefs displayPrefs,
-  bool einkMode,
-});

@@ -525,10 +525,10 @@ void main() {
         noteDetachedLocalWrite: () => bumps++,
         noteSyncRoundChanged: () {},
       );
-      expect(app.srsAnkiConnectEndpoint, isNull);
+      expect(app.browserExtensionHost.srsAnkiConnectEndpoint, isNull);
       runtime.install();
       addTearDown(runtime.dispose);
-      expect(app.srsAnkiConnectEndpoint, isNotNull);
+      expect(app.browserExtensionHost.srsAnkiConnectEndpoint, isNotNull);
       expect(fushiAnkiConnectCompatInstanceId, runtime.instanceId);
       expect(syncChannelPostRunHook, isNotNull);
       expect(SrsAppHost.current, isNotNull);
@@ -543,7 +543,7 @@ void main() {
         tokenizer: (List<String> ts) async => <List<TokenizedSegment>>[
           for (final String t in ts) <TokenizedSegment>[(text: t, reading: '')],
         ],
-        ankiConnectEndpoint: app.srsAnkiConnectEndpoint,
+        ankiConnectEndpoint: app.browserExtensionHost.srsAnkiConnectEndpoint,
       );
       await server.start();
       addTearDown(server.stop);
@@ -563,11 +563,12 @@ void main() {
       expect(idBody, contains(runtime.instanceId));
 
       runtime.dispose();
-      expect(app.srsAnkiConnectEndpoint, isNull);
+      expect(app.browserExtensionHost.srsAnkiConnectEndpoint, isNull);
       expect(fushiAnkiConnectCompatInstanceId, isNull);
       expect(syncChannelPostRunHook, isNull);
       expect(SrsAppHost.current, isNull);
-      server.ankiConnectEndpoint = app.srsAnkiConnectEndpoint;
+      server.ankiConnectEndpoint =
+          app.browserExtensionHost.srsAnkiConnectEndpoint;
       final (int after, _) = await _post(
         server.port,
         '/',

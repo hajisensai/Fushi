@@ -33,7 +33,7 @@ class DictionaryPopupTheme {
 ///
 /// **② 配色 = app 的 ColorScheme 本身，与外部查词模块同源。** 用户 10-09 定案「外部
 /// 查词模块（浏览器扩展 / 桌面全局查词窗）的色彩才是对的，以它为准统一」：那两处
-/// 直接用 `buildColorScheme(明暗)` 的整套角色（`AppModel.browserExtensionThemeColors`
+/// 直接用 `buildColorScheme(明暗)` 的整套角色（`BrowserExtensionHost.browserExtensionThemeColors`
 /// / `global_lookup_render`）。书内弹窗此前在 app ColorScheme 之上再用阅读器纸色
 /// 派生的中性梯度覆盖整条表面角色与正文色：卡片、展开后的词典块
 /// 变成纸色派生的灰阶，粉色等主题的表面色调被抹掉，歌词模式 / 不同纸色下同一个

@@ -6,7 +6,7 @@ import 'package:test/test.dart';
 /// 变量对齐。
 ///
 /// 根因：扩展弹窗不吃 Flutter 直接注入，而是靠查词响应 `theme` 字段
-/// （[AppModel.browserExtensionThemeColors]）下发，content.js 只把该 map 里**有的** key
+/// （[BrowserExtensionHost.browserExtensionThemeColors]）下发，content.js 只把该 map 里**有的** key
 /// `setProperty` 到 `#entries-container`。app 内两个注入器（popup_settings_injection /
 /// dictionary_popup_webview）设了 `--fushi-primary-highlight` / `--md-on-primary` /
 /// `--fushi-radius-card` / `--fushi-card-bg-rgb`，但服务器 map 漏发 → 扩展退化成灰高亮 /
@@ -34,7 +34,7 @@ void main() {
 
   /// `browserExtensionThemeColors()` 返回 map 里的所有 `'--x':` key。
   Set<String> serverThemeVars() {
-    final String src = read('lib/src/models/app_model.dart');
+    final String src = read('lib/src/models/browser_extension_host.dart');
     final int start = src.indexOf(
       'browserExtensionThemeColors(String? colorScheme)',
     );
@@ -43,7 +43,7 @@ void main() {
       greaterThanOrEqualTo(0),
       reason:
           'browserExtensionThemeColors(colorScheme) not found in '
-          'app_model.dart',
+          'browser_extension_host.dart',
     );
     // 方法体到第一个 `};`（map 字面量的结束）。
     final int mapEnd = src.indexOf('};', start);
