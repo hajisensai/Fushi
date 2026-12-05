@@ -1,6 +1,38 @@
-part of '../manga_fushi_page.dart';
+/// Manga adapter of the shared controller lookup mode (hold L1 / Select).
+/// L4 split of the manga page State, round 3: moved out of
+/// `manga_fushi/controller_lookup.part.dart`.
+library;
 
-// ── Controller lookup mode (ControllerLookupMode, S6) ─────────────────────
+import 'dart:async';
+
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fushi/src/media/manga/manga_controller_cursor_scripts.dart';
+import 'package:fushi/src/media/manga/manga_overlay_html.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_navigator.dart';
+import 'package:fushi/src/media/shared/controller_lookup_steps.dart';
+import 'package:fushi/src/second_screen/input/controller_lookup_mode.dart';
+import 'package:fushi/src/second_screen/input/controller_lookup_target.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// What the controller lookup target needs from the page: whether it is still
+/// mounted, a context (route currency, theme colour), the current OCR payload
+/// and the WebView the cursor scripts run in.
+abstract interface class MangaControllerLookupHost {
+  /// The page is still mounted (`State.mounted`).
+  bool get controllerLookupHostAlive;
+
+  /// Context for the route check and the cursor colour.
+  BuildContext get controllerLookupHostContext;
+
+  /// Current OCR payload.
+  MokuroPayload? get controllerLookupHostPayload;
+
+  /// Current WebView controller (null before creation / after disposal).
+  InAppWebViewController? get controllerLookupHostWebView;
+}
 
 /// Manga adapter of the shared controller lookup mode (hold L1 / Select;
 /// docs/specs/2026-11-22-gamepad-lookup-unification-design.md).
@@ -15,10 +47,10 @@ part of '../manga_fushi_page.dart';
 ///
 /// A lookup selects from the cursor character through the document's own tap
 /// path (`fushiSelection.selectFromPosition`), so `onTextSelected` →
-/// [_MangaFushiPageState.processMangaSelection] runs exactly as for a tap
+/// `processMangaSelection` runs exactly as for a tap
 /// (the companion's Lookup tab when it is up, the in-page popup otherwise,
 /// reusing the warm popup slot instead of stacking). The payload carries a
-/// token matching it to its [_MangaControllerLookupRequest]: the page cuts the
+/// token matching it to its [MangaControllerLookupRequest]: the page cuts the
 /// query to the request's right-end cap (`maxGraphemes`) and completes it with
 /// the highlighted match length.
 ///
@@ -35,18 +67,24 @@ part of '../manga_fushi_page.dart';
 /// Manga has only the keyboard shortcut channel (focus-ownership.md): the mode
 /// intercepts controller buttons before page dispatch, so no gamepad channel
 /// is opened here and no focus is requested.
-class _MangaControllerLookupTarget extends ControllerLookupTarget {
-  _MangaControllerLookupTarget(this._s, {required super.prefs});
+class MangaControllerLookupTarget extends ControllerLookupTarget {
+  MangaControllerLookupTarget({
+    required MangaControllerLookupHost host,
+    required MangaReaderNavigator navigator,
+    required super.prefs,
+  }) : _host = host,
+       _nav = navigator;
 
-  final _MangaFushiPageState _s;
+  final MangaControllerLookupHost _host;
+  final MangaReaderNavigator _nav;
 
   bool _active = false;
   bool _detached = false;
 
   /// Controller lookups whose `onTextSelected` payload has not been handled
   /// yet, by the token stamped on that payload.
-  final Map<int, _MangaControllerLookupRequest> _requests =
-      <int, _MangaControllerLookupRequest>{};
+  final Map<int, MangaControllerLookupRequest> _requests =
+      <int, MangaControllerLookupRequest>{};
   int _lookupToken = 0;
 
   /// Page the cursor position belongs to; a page turn resets the cursor.
@@ -59,16 +97,21 @@ class _MangaControllerLookupTarget extends ControllerLookupTarget {
 
   @override
   bool get isAvailable {
-    final _MangaFushiPageState s = _s;
-    if (_detached || !s.mounted || s._controller == null) return false;
-    final ModalRoute<Object?>? route = ModalRoute.of(s.context);
+    if (_detached ||
+        !_host.controllerLookupHostAlive ||
+        _host.controllerLookupHostWebView == null) {
+      return false;
+    }
+    final ModalRoute<Object?>? route = ModalRoute.of(
+      _host.controllerLookupHostContext,
+    );
     if (route != null && !route.isCurrent) return false;
     return mangaControllerFirstTextBlock(_blocks) >= 0;
   }
 
   List<MokuroBlock> get _blocks {
-    final MokuroPayload? payload = _s._payload;
-    final int page = _s._nav.currentPage;
+    final MokuroPayload? payload = _host.controllerLookupHostPayload;
+    final int page = _nav.currentPage;
     if (payload == null || page < 0 || page >= payload.images.length) {
       return const <MokuroBlock>[];
     }
@@ -81,10 +124,10 @@ class _MangaControllerLookupTarget extends ControllerLookupTarget {
     final List<MokuroBlock> blocks = _blocks;
     final int first = mangaControllerFirstTextBlock(blocks);
     if (first < 0) return false;
-    if (_page != _s._nav.currentPage ||
+    if (_page != _nav.currentPage ||
         _block >= blocks.length ||
         mangaControllerBlockText(blocks[_block]).isEmpty) {
-      _page = _s._nav.currentPage;
+      _page = _nav.currentPage;
       _block = first;
       _char = 0;
     }
@@ -101,13 +144,13 @@ class _MangaControllerLookupTarget extends ControllerLookupTarget {
   @override
   void onModeExited() {
     _active = false;
-    if (_detached || !_s.mounted) return;
+    if (_detached || !_host.controllerLookupHostAlive) return;
     unawaited(_run(MangaControllerCursorScripts.clear()));
   }
 
   /// A page turn while the mode is on: the cursor follows to the new page.
   void onPageChanged() {
-    if (!_active || _detached || !_s.mounted) return;
+    if (!_active || _detached || !_host.controllerLookupHostAlive) return;
     if (_sync()) {
       unawaited(_place());
     } else {
@@ -150,7 +193,7 @@ class _MangaControllerLookupTarget extends ControllerLookupTarget {
   @override
   int get graphemesFromCursor {
     final List<MokuroBlock> blocks = _blocks;
-    if (_page != _s._nav.currentPage || _block >= blocks.length) return 0;
+    if (_page != _nav.currentPage || _block >= blocks.length) return 0;
     return mangaControllerGraphemesFromCursor(
       mangaControllerBlockText(blocks[_block]),
       _char,
@@ -159,9 +202,9 @@ class _MangaControllerLookupTarget extends ControllerLookupTarget {
 
   @override
   Future<int> lookupAtCursor({int? maxGraphemes}) async {
-    if (_detached || !_s.mounted || !_sync()) return 0;
+    if (_detached || !_host.controllerLookupHostAlive || !_sync()) return 0;
     final int token = ++_lookupToken;
-    final _MangaControllerLookupRequest request = _MangaControllerLookupRequest(
+    final MangaControllerLookupRequest request = MangaControllerLookupRequest(
       maxGraphemes,
     );
     _requests[token] = request;
@@ -177,12 +220,24 @@ class _MangaControllerLookupTarget extends ControllerLookupTarget {
   /// The controller lookup an `onTextSelected` payload belongs to (its
   /// `controllerLookup` token), removed from the pending set; null for a tap /
   /// hover payload.
-  _MangaControllerLookupRequest? takeRequest(Object? token) =>
+  MangaControllerLookupRequest? takeRequest(Object? token) =>
       token is int ? _requests.remove(token) : null;
+
+  /// Registers with the shared mode (page `initState`).
+  void attach() => ControllerLookupMode.instance.attach(this);
+
+  /// Leaves the mode for good (page `dispose`): pending lookups complete with
+  /// no match and no later mode callback touches the page.
+  void detach() {
+    if (_detached) return;
+    _detached = true;
+    _cancelRequests();
+    ControllerLookupMode.instance.detach(this);
+  }
 
   /// Completes every pending lookup with no match (page leaving).
   void _cancelRequests() {
-    for (final _MangaControllerLookupRequest r in _requests.values) {
+    for (final MangaControllerLookupRequest r in _requests.values) {
       r.complete(0);
     }
     _requests.clear();
@@ -193,16 +248,26 @@ class _MangaControllerLookupTarget extends ControllerLookupTarget {
       page: _page,
       block: _block,
       utf16: _char,
-      color: _s._controllerCursorCss(),
+      color: _cursorCss(),
       lookup: lookup,
       lookupToken: lookupToken,
     ),
   );
 
+  /// Cursor outline colour: the theme primary, like the reader's caret ring.
+  String _cursorCss() {
+    final Color c = Theme.of(
+      _host.controllerLookupHostContext,
+    ).colorScheme.primary;
+    int channel(double v) => (v * 255).round().clamp(0, 255);
+    return 'rgba(${channel(c.r)},${channel(c.g)},${channel(c.b)},0.95)';
+  }
+
   /// Evaluates a cursor script; its status string, or null when the WebView is
   /// gone or the eval failed.
   Future<Object?> _run(String source) async {
-    final InAppWebViewController? controller = _s._controller;
+    final InAppWebViewController? controller =
+        _host.controllerLookupHostWebView;
     if (controller == null) return null;
     try {
       return await controller.evaluateJavascript(source: source);
@@ -216,8 +281,8 @@ class _MangaControllerLookupTarget extends ControllerLookupTarget {
 /// One controller lookup in flight: the right-end cap the page applies to the
 /// query and the highlighted match length it reports back (0 = no match, or
 /// the lookup went to the companion, whose match length the page never sees).
-class _MangaControllerLookupRequest {
-  _MangaControllerLookupRequest(this.maxGraphemes);
+class MangaControllerLookupRequest {
+  MangaControllerLookupRequest(this.maxGraphemes);
 
   /// Graphemes the query may take from the cursor; null = unlimited.
   final int? maxGraphemes;
@@ -254,31 +319,4 @@ int mangaControllerNextTextBlock(List<MokuroBlock> blocks, int from, int dir) {
     if (blocks[i].lines.join().trim().isNotEmpty) return i;
   }
   return -1;
-}
-
-extension _MangaControllerLookup on _MangaFushiPageState {
-  void _attachControllerLookup() {
-    final _MangaControllerLookupTarget target = _MangaControllerLookupTarget(
-      this,
-      prefs: appModelNoUpdate.prefsRepo,
-    );
-    _controllerLookupTarget = target;
-    ControllerLookupMode.instance.attach(target);
-  }
-
-  void _detachControllerLookup() {
-    final _MangaControllerLookupTarget? target = _controllerLookupTarget;
-    if (target == null) return;
-    target._detached = true;
-    target._cancelRequests();
-    ControllerLookupMode.instance.detach(target);
-    _controllerLookupTarget = null;
-  }
-
-  /// Cursor outline colour: the theme primary, like the reader's caret ring.
-  String _controllerCursorCss() {
-    final Color c = Theme.of(context).colorScheme.primary;
-    int channel(double v) => (v * 255).round().clamp(0, 255);
-    return 'rgba(${channel(c.r)},${channel(c.g)},${channel(c.b)},0.95)';
-  }
 }

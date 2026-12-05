@@ -1,24 +1,138 @@
-part of '../manga_fushi_page.dart';
-
-/// 漫画朗读在阅读器侧的接线：编排全在 [MangaReadAloudController]，这里只实现
+/// 漫画朗读在阅读器侧的接线（L4 拆漫画页 State 第三轮从 `manga_fushi/read_aloud.part.dart`
+/// 收进来）：编排全在 [MangaReadAloudController]，这里只实现
 /// [MangaReadAloudHost]（页文字 / 高亮 / 翻页 / 学习时钟）并管理入口与生命周期。
 ///
 /// 两种音源：这卷登记过漫画有声成品（`manga_audio_library.dart`）时「朗读」播成品
 /// （[MangaAudioPlaybackDriver]，会话级、后台可继续播，本页只当宿主），否则现场合成。
 ///
 /// 页文字的等待者按页登记（[_waiters]），由 OCR 的各个出口落定：
-/// - 热替换 / 整卷逐页 / 整卷完成 → [_pageTextArrived]（Ready）；
-/// - 无引擎 / Lens 被拒 / 失败 / 取消 / 换章 → [_failWaiters]（Unavailable）；
-/// - 既没有识别器、也没有在启动 / 排队的任务 → [_settleOrphanWaiters]（failed）。
+/// - 热替换 / 整卷逐页 / 整卷完成 → [pageTextArrived]（Ready）；
+/// - 无引擎 / Lens 被拒 / 失败 / 取消 / 换章 → [failWaiters]（Unavailable）；
+/// - 既没有识别器、也没有在启动 / 排队的任务 → [settleOrphanWaiters]（failed）。
 /// 不设超时：本地模型一页几十秒是常态，等待者只由真实出口落定。
-class _MangaReadAloudSupport implements MangaReadAloudHost {
-  _MangaReadAloudSupport(this._s, {required VoidCallback rebuild})
-    : _rebuild = rebuild;
+library;
 
-  final _MangaFushiPageState _s;
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:fushi/src/models/audio_controller.dart';
+import 'package:fushi/src/models/audiobook_session_host.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart' hide ModifierKey;
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/media/manga/manga_spread_position.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart';
+import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart'
+    show MangaRenderManifest;
+import 'package:fushi/src/media/manga/reader/manga_read_aloud_controller.dart';
+import 'package:fushi/src/media/manga/reader/manga_lookup_pause.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_library.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_mining.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_clip_export.dart';
+import 'package:fushi/src/media/audiobook/audiobook_clip_delivery.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_playback_driver.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_session.dart';
+import 'package:fushi/src/media/audiobook/audiobook_controller.dart'
+    show readerVisibleForLifecycleState;
+import 'package:fushi/src/media/audiobook/audiobook_session.dart';
+import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart'
+    show AudiobookSessionStartRequest;
+import 'package:fushi/src/media/audiobook/tts/tts_media_voice_scope.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_quick_switch.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart'
+    show openTtsVoiceSettingsPage;
+import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
+import 'package:fushi_engine/tts/tts_audio_cache.dart';
+import 'package:fushi_engine/tts/tts_provider.dart';
+import 'package:fushi_engine/tts/tts_synthesis_scheduler.dart';
+import 'package:fushi_engine/tts/tts_voice_preset.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_lookup_mining_controller.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_ocr_controller.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_study_session.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_settings_controller.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_navigator.dart';
+import 'package:fushi_engine/tts/tts_pronunciation.dart';
+import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/misc/jump_history.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+
+/// 朗读接线向页面要的东西：页面还在不在、弹框用的 context、正文 / 页会话 / 章状态、
+/// WebView 控制器，以及会话起止时重建页面（工具栏按钮激活态 / 播放条挂载）。
+abstract interface class MangaReadAloudPageHost {
+  /// 页面还挂着（`State.mounted`）。
+  bool get readAloudHostAlive;
+
+  /// 弹选声音框 / 打开声音设置用的 context。
+  BuildContext get readAloudHostContext;
+
+  /// 当前正文。
+  MokuroPayload? get readAloudHostPayload;
+
+  /// 当前页会话（成品音频导出取页图用）。
+  MangaReaderSession? get readAloudHostPageSession;
+
+  /// 当前是「本章未下载」态（直读章不起识别）。
+  bool get readAloudHostChapterNotDownloaded;
+
+  /// 当前章是在线直读（成品音频只配本地卷）。
+  bool get readAloudHostStreamingChapter;
+
+  /// 当前 WebView 控制器（未建 / 已释放时为 null）。
+  InAppWebViewController? get readAloudHostWebView;
+
+  /// 会话起止 / 状态变了：重建页面。
+  void readAloudHostChanged();
+}
+
+class MangaReadAloudSupport implements MangaReadAloudHost {
+  MangaReadAloudSupport({
+    required MangaReadAloudPageHost host,
+    required MangaReaderNavigator navigator,
+    required MangaReaderSettingsController settings,
+    required MangaReaderOcrController ocr,
+    required MangaStudySession study,
+    required PreferencesRepository prefs,
+    required FushiDatabase database,
+    required AudioController audioCtrl,
+    required AudiobookSessionHost audiobookHost,
+    required AudioProductionHost production,
+    required String bookKey,
+  }) : _host = host,
+       _nav = navigator,
+       _settings = settings,
+       _ocr = ocr,
+       _study = study,
+       _prefs = prefs,
+       _database = database,
+       _audioCtrl = audioCtrl,
+       _audiobookHost = audiobookHost,
+       _production = production,
+       _bookKey = bookKey;
+
+  final MangaReadAloudPageHost _host;
+  final MangaReaderNavigator _nav;
+  final MangaReaderSettingsController _settings;
+  final MangaReaderOcrController _ocr;
+  final MangaStudySession _study;
+  final PreferencesRepository _prefs;
+  final FushiDatabase _database;
+  final AudioController _audioCtrl;
+  final AudiobookSessionHost _audiobookHost;
+  final AudioProductionHost _production;
+  final String _bookKey;
 
   /// 页面重建（工具栏按钮激活态 / 播放条挂载跟着会话起止变）。
-  final VoidCallback _rebuild;
+  void _rebuild() => _host.readAloudHostChanged();
 
   /// 本章里 OCR 已落定的页（含识别结果为空的页）。
   final Set<int> _ocrSettledPages = <int>{};
@@ -47,35 +161,35 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   bool _leaving = false;
 
   /// 起成品音频这件事还归不归本页：页面还在、也没开始退出。
-  bool get _wantsAudioStart => _s.mounted && !_leaving;
+  bool get _wantsAudioStart => _host.readAloudHostAlive && !_leaving;
 
   bool get active => (controller?.isActive ?? false) || audio != null;
 
   // ── MangaReadAloudHost ────────────────────────────────────────────────
 
   @override
-  int get pageCount => _s._payload?.images.length ?? 0;
+  int get pageCount => _host.readAloudHostPayload?.images.length ?? 0;
 
   @override
-  bool get rightToLeft => _s._settings.spreadDirection == 'rtl';
+  bool get rightToLeft => _settings.spreadDirection == 'rtl';
 
   @override
-  int get visiblePage => _s._nav.currentPage;
+  int get visiblePage => _nav.currentPage;
 
   @override
   bool isSameSpread(int a, int b) =>
-      mangaSpreadIndexForPage(_s._nav.spreads, a) ==
-      mangaSpreadIndexForPage(_s._nav.spreads, b);
+      mangaSpreadIndexForPage(_nav.spreads, a) ==
+      mangaSpreadIndexForPage(_nav.spreads, b);
 
   bool _pageHasText(MokuroPayload payload, int pageIndex) =>
-      _s._ocr.volumeSettled ||
+      _ocr.volumeSettled ||
       _ocrSettledPages.contains(pageIndex) ||
       payload.images[pageIndex].blocks.isNotEmpty;
 
   @override
   Future<MangaPageTextResult> ensurePageText(int pageIndex) async {
-    final MokuroPayload? payload = _s._payload;
-    if (!_s.mounted ||
+    final MokuroPayload? payload = _host.readAloudHostPayload;
+    if (!_host.readAloudHostAlive ||
         payload == null ||
         pageIndex < 0 ||
         pageIndex >= payload.images.length) {
@@ -86,7 +200,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
     if (_pageHasText(payload, pageIndex)) {
       return MangaPageTextReady(payload.images[pageIndex]);
     }
-    if (_s._chapterNotDownloaded) {
+    if (_host.readAloudHostChapterNotDownloaded) {
       return const MangaPageTextUnavailable(
         MangaPageTextUnavailableReason.chapterOcrDisabled,
       );
@@ -97,37 +211,37 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
     );
     // 手动触发模式下也要起识别（朗读是用户主动发起的），见
     // [MangaReaderOcrController.requestPageText]。
-    await _s._ocr.requestPageText(pageIndex);
-    _settleOrphanWaiters();
+    await _ocr.requestPageText(pageIndex);
+    settleOrphanWaiters();
     return waiter.future;
   }
 
   @override
   Future<void> show(int pageIndex, List<int> blocks) async {
     _speaking = blocks.isEmpty ? null : (pageIndex, blocks);
-    if (!_s.mounted) return;
-    if (!isSameSpread(pageIndex, _s._nav.currentPage)) {
-      await _s._nav.jumpToPage(pageIndex + 1);
+    if (!_host.readAloudHostAlive) return;
+    if (!isSameSpread(pageIndex, _nav.currentPage)) {
+      await _nav.jumpToPage(pageIndex + 1);
     }
-    await _s._controller?.evaluateJavascript(source: _speakingJs());
+    await _host.readAloudHostWebView?.evaluateJavascript(source: _speakingJs());
   }
 
   @override
   Future<void> clearHighlight() async {
     _speaking = null;
-    if (!_s.mounted) return;
-    await _s._controller?.evaluateJavascript(source: _speakingJs());
+    if (!_host.readAloudHostAlive) return;
+    await _host.readAloudHostWebView?.evaluateJavascript(source: _speakingJs());
   }
 
   @override
-  void markStudyActivity() => _s._study.touch();
+  void markStudyActivity() => _study.touch();
 
   // ── OCR 出口 ──────────────────────────────────────────────────────────
 
   /// 一页的 OCR 落定（热替换 / 整卷逐页）。
-  void _pageTextArrived(int pageIndex, MokuroImage page) {
+  void pageTextArrived(int pageIndex, MokuroImage page) {
     _ocrSettledPages.add(pageIndex);
-    _recheckAudioAgainstOcr();
+    recheckAudioAgainstOcr();
     final Completer<MangaPageTextResult>? waiter = _waiters.remove(pageIndex);
     if (waiter != null && !waiter.isCompleted) {
       waiter.complete(MangaPageTextReady(page));
@@ -135,17 +249,17 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   }
 
   /// 整卷完成：所有等待者按落盘结果落定。
-  void _volumeSettled(MokuroPayload payload) {
-    _recheckAudioAgainstOcr();
+  void volumeSettled(MokuroPayload payload) {
+    recheckAudioAgainstOcr();
     for (final int pageIndex in _waiters.keys.toList()) {
       if (pageIndex >= 0 && pageIndex < payload.images.length) {
-        _pageTextArrived(pageIndex, payload.images[pageIndex]);
+        pageTextArrived(pageIndex, payload.images[pageIndex]);
       }
     }
-    _failWaiters(MangaPageTextUnavailableReason.cancelled);
+    failWaiters(MangaPageTextUnavailableReason.cancelled);
   }
 
-  void _pageTextFailed(int pageIndex) {
+  void pageTextFailed(int pageIndex) {
     final Completer<MangaPageTextResult>? waiter = _waiters.remove(pageIndex);
     if (waiter != null && !waiter.isCompleted) {
       waiter.complete(
@@ -154,7 +268,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
     }
   }
 
-  void _failWaiters(MangaPageTextUnavailableReason reason) {
+  void failWaiters(MangaPageTextUnavailableReason reason) {
     if (_waiters.isEmpty) return;
     final List<Completer<MangaPageTextResult>> waiters = _waiters.values
         .toList();
@@ -168,22 +282,22 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
 
   /// 没有任何东西会再交出页文字（识别器没起来、任务没在跑也没在排队 / 启动）：
   /// 剩下的等待者以「失败」落定，而不是永远挂着。
-  void _settleOrphanWaiters() {
+  void settleOrphanWaiters() {
     if (_waiters.isEmpty) return;
-    if (!_s._ocr.textSourcePending) {
-      _failWaiters(MangaPageTextUnavailableReason.failed);
+    if (!_ocr.textSourcePending) {
+      failWaiters(MangaPageTextUnavailableReason.failed);
     }
   }
 
   /// 换章 / 重载正文：页号只对旧章有效。
-  void _onChapterReset() {
+  void onChapterReset() {
     controller?.stop();
     // 成品音频的会话不跟章走（后台照常播），只是本页不再当它的宿主；正文装好后由
     // [attachActiveAudio] 接回。
     _detachAudio();
     _speaking = null;
     _ocrSettledPages.clear();
-    _failWaiters(MangaPageTextUnavailableReason.cancelled);
+    failWaiters(MangaPageTextUnavailableReason.cancelled);
   }
 
   // ── 高亮 JS ──────────────────────────────────────────────────────────
@@ -199,18 +313,18 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
 
   // ── 入口与生命周期 ────────────────────────────────────────────────────
 
-  TtsServices get _tts => TtsServices.of(_s.appModel.prefsRepo);
+  TtsServices get _tts => TtsServices.of(_prefs);
 
   /// 这部漫画朗读的作品身份（书键 + 系列 + 语言），声音按它记（[TtsMediaVoices]）。
   Future<TtsMediaVoiceScope> _voiceScope() async {
-    final String bookKey = _s.widget.bookKey;
+    final String bookKey = _bookKey;
     return resolveTtsMediaVoiceScope(
-      _s.appModel,
+      _production,
       bookKey,
       language: await ttsMediaContentLanguage(
-        _s.appModel.database,
+        _database,
         bookKey,
-        globalDefault: _s.appModel.prefsRepo.defaultContentLanguage,
+        globalDefault: _prefs.defaultContentLanguage,
       ),
     );
   }
@@ -233,27 +347,28 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   // ── 成品音频 ────────────────────────────────────────────────────────
 
   /// 不走 `appModel`（它在页面挂着时是 `ref.watch`）：[dispose] / 退出路径也要取会话。
-  AudiobookSession get _session =>
-      _s.appModelNoUpdate.audiobookHost.audiobookSession;
+  AudiobookSession get _session => _audiobookHost.audiobookSession;
 
   /// 会话里正在播的、属于本卷的成品音频驱动。
   MangaAudioPlaybackDriver? _activeDriver() {
     final AudiobookSessionCompanion? companion = _session.companion;
     return companion is MangaAudioPlaybackDriver &&
             !companion.isDisposed &&
-            companion.bookKey == _s.widget.bookKey
+            companion.bookKey == _bookKey
         ? companion
         : null;
   }
 
   /// 成品音频只配本地卷：在线直读章的页与登记的清单不是一回事。
-  bool get _audioEligible => !_s._streamingChapter && _s._payload != null;
+  bool get _audioEligible =>
+      !_host.readAloudHostStreamingChapter &&
+      _host.readAloudHostPayload != null;
 
   /// 成品与本页眼前这份 OCR 对不对得上：页数不符 / OCR 签名不符（OCR 重跑过，块
   /// 下标变了）都对不上。判据与导入同一个（[mangaManifestVolumeMismatch]），签名取
   /// 本页正在显示的 payload——高亮用的就是它的块下标。
   MangaAudioImportResult? _audioMismatch(MangaRenderManifest manifest) {
-    final MokuroPayload? payload = _s._payload;
+    final MokuroPayload? payload = _host.readAloudHostPayload;
     if (payload == null) return MangaAudioImportResult.pageMismatch;
     return mangaManifestVolumeMismatch(manifest, payload);
   }
@@ -272,7 +387,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   void _rejectStaleAudio(MangaAudioImportResult mismatch) {
     _detachAudio();
     unawaited(_session.stop());
-    if (!_s.mounted) return;
+    if (!_host.readAloudHostAlive) return;
     unawaited(clearHighlight());
     _toastAudioMismatch(mismatch);
     _rebuild();
@@ -294,7 +409,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
 
   /// 播放中本页的 OCR 变了（热替换 / 整卷重跑逐页落定 / 整卷完成）：成品与新 OCR
   /// 对不上就停，不带着错位的块下标继续高亮。没在播成品时什么都不做。
-  void _recheckAudioAgainstOcr() {
+  void recheckAudioAgainstOcr() {
     final MangaAudioPlaybackDriver? driver = audio;
     if (driver == null || driver.isDisposed) return;
     final MangaAudioImportResult? mismatch = _audioMismatch(driver.manifest);
@@ -305,10 +420,10 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   /// 现场合成）；没登记返回 false。
   Future<bool> _startAudioIfRegistered() async {
     if (!_audioEligible || _starting) return false;
-    final FushiDatabase db = _s.appModel.database;
+    final FushiDatabase db = _database;
     final MangaAudioRegistration? registration = await loadMangaAudio(
       db,
-      _s.widget.bookKey,
+      _bookKey,
     );
     if (registration == null || !_wantsAudioStart) return false;
     final MangaAudioImportResult? mismatch = _audioMismatch(
@@ -327,7 +442,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
     try {
       MangaAudioPlaybackDriver? driver = _activeDriver();
       if (driver == null) {
-        await _s.appModel.audioCtrl.initialiseHandler();
+        await _audioCtrl.initialiseHandler();
         final AudiobookSessionStartRequest req =
             await resolveMangaAudioSessionRequest(
               db,
@@ -407,7 +522,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
     if (driver == null) return;
     if (!identical(_session.companion, driver) || driver.isDisposed) {
       _detachAudio();
-      if (_s.mounted) {
+      if (_host.readAloudHostAlive) {
         unawaited(clearHighlight());
         _rebuild();
       }
@@ -432,7 +547,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
       return;
     }
     final MangaAudioPlaybackDriver? driver = audio;
-    final MangaReaderSession? session = _s._pageSession;
+    final MangaReaderSession? session = _host.readAloudHostPageSession;
     if (driver == null || session == null) return;
     final int? lineIndex = driver.displayedLineIndex;
     if (lineIndex == null || driver.manifest.lines[lineIndex].placeholder) {
@@ -445,7 +560,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
     final String lineId = driver.manifest.lines[lineIndex].lineId;
     final bool isDesktop =
         Platform.isWindows || Platform.isMacOS || Platform.isLinux;
-    final String bookKey = _s.widget.bookKey;
+    final String bookKey = _bookKey;
     clipExporting = true;
     _rebuild();
     Directory? workDir;
@@ -456,11 +571,11 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
         severity: ToastSeverity.info,
       );
       final MangaMiningAudioClip? clip = resolveMangaLineAudioClip(
-        registration: await loadMangaAudio(_s.appModel.database, bookKey),
+        registration: await loadMangaAudio(_database, bookKey),
         lineIndex: lineIndex,
         lineId: lineId,
-        headPadMs: _s.appModel.prefsRepo.miningAudioHeadPadMs,
-        tailPadMs: _s.appModel.prefsRepo.miningAudioTailPadMs,
+        headPadMs: _prefs.miningAudioHeadPadMs,
+        tailPadMs: _prefs.miningAudioTailPadMs,
       );
       if (clip == null || !await File(clip.inputPath).exists()) {
         ErrorLogService.instance.log(
@@ -469,7 +584,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
               'resolved=${clip != null})',
           StackTrace.current,
         );
-        if (_s.mounted) {
+        if (_host.readAloudHostAlive) {
           FushiToast.show(
             msg: t.audiobook_export_clip_failed,
             severity: ToastSeverity.error,
@@ -493,7 +608,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
             );
       final String? videoPath = result.videoPath;
       if (videoPath == null) {
-        if (_s.mounted) {
+        if (_host.readAloudHostAlive) {
           FushiToast.show(
             msg: t.audiobook_export_clip_failed,
             severity: ToastSeverity.error,
@@ -510,10 +625,10 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
             subject: clip.line.text,
             isDesktop: isDesktop,
           );
-      if (_s.mounted) toastAudiobookClipDelivery(delivered);
+      if (_host.readAloudHostAlive) toastAudiobookClipDelivery(delivered);
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaReadAloud.exportClip', error, stack);
-      if (_s.mounted) {
+      if (_host.readAloudHostAlive) {
         FushiToast.show(
           msg: t.audiobook_export_clip_failed,
           severity: ToastSeverity.error,
@@ -523,7 +638,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
       clipExporting = false;
       final Directory? dir = workDir;
       if (dir != null && !keepWorkDir) unawaited(deleteMangaScratchDir(dir));
-      if (_s.mounted) _rebuild();
+      if (_host.readAloudHostAlive) _rebuild();
     }
   }
 
@@ -659,7 +774,11 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   );
 
   Future<void> start() async {
-    if (_starting || !_s.mounted || _s._payload == null) return;
+    if (_starting ||
+        !_host.readAloudHostAlive ||
+        _host.readAloudHostPayload == null) {
+      return;
+    }
     _starting = true;
     try {
       final _MangaReadAloudServicesRig rig;
@@ -677,7 +796,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
         );
         return;
       }
-      if (!_s.mounted) {
+      if (!_host.readAloudHostAlive) {
         await rig.dispose();
         return;
       }
@@ -708,7 +827,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
       } else {
         await c.replaceRig(rig);
       }
-      c.start(fromPage: _s._nav.currentPage);
+      c.start(fromPage: _nav.currentPage);
       _rebuild();
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaFushiPage.readAloud', error, stack);
@@ -725,7 +844,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   MangaReadAloudSessionWatch? _watch;
 
   void _onFinished(MangaReadAloudFinish? finish) {
-    if (!_s.mounted) return;
+    if (!_host.readAloudHostAlive) return;
     // 读到章末不自动进下一章：停下并提示。
     FushiToast.show(
       msg: finish == MangaReadAloudFinish.noText
@@ -762,16 +881,18 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   Future<void> switchVoice() async {
     final TtsServices tts = _tts;
     final TtsMediaVoiceScope scope = await _voiceScope();
-    if (!_s.mounted) return;
+    if (!_host.readAloudHostAlive) return;
+    final BuildContext context = _host.readAloudHostContext;
+    if (!context.mounted) return;
     final TtsVoiceQuickSwitchChoice? choice = await showTtsVoiceQuickSwitch(
-      _s.context,
+      context,
       tts,
       scope: scope,
     );
-    if (choice == null || !_s.mounted) return;
+    if (choice == null || !context.mounted) return;
     if (choice.isManage) {
       controller?.pause();
-      await openTtsVoiceSettingsPage(_s.context, tts);
+      await openTtsVoiceSettingsPage(context, tts);
       return;
     }
     await applyTtsVoiceQuickSwitchChoice(tts, choice, scope: scope);
@@ -801,8 +922,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   void stopAudioUnlessBackground(String logTag) {
     _leaving = true;
     final MangaAudioPlaybackDriver? driver = audio;
-    if (driver == null ||
-        _s.appModelNoUpdate.prefsRepo.audiobookBackgroundPlay) {
+    if (driver == null || _prefs.audiobookBackgroundPlay) {
       return;
     }
     if (!identical(_session.companion, driver)) return;
@@ -820,7 +940,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
     _detachAudio();
     final MangaReadAloudController? c = controller;
     controller = null;
-    _failWaiters(MangaPageTextUnavailableReason.cancelled);
+    failWaiters(MangaPageTextUnavailableReason.cancelled);
     _watch?.dispose();
     _watch = null;
     unawaited(DesktopAudioPlayback.holdLongPlayback(this, active: false));
@@ -950,7 +1070,7 @@ class _MangaReadAloudServicesRig implements MangaReadAloudVoiceRig {
   Future<void> dispose() => _provider.dispose();
 }
 
-/// 本页登记给有声书会话的阅读器视图（见 [_MangaReadAloudSupport._audioView]）。漫画
+/// 本页登记给有声书会话的阅读器视图（见 [MangaReadAloudSupport._audioView]）。漫画
 /// 有声的页跟随由 [MangaAudioPlaybackDriver] 自己做，这里的回调都不需要动作；
 /// [getCurrentReaderSection] 返回 -1 让控制器的跨章守卫不动作。
 class _MangaAudioReaderView implements ReaderAudiobookView {

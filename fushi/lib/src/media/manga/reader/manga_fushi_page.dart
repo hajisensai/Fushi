@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:collection';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show ValueListenable, kDebugMode;
 import 'package:flutter/gestures.dart';
 import 'package:fushi/src/models/app_model.dart'
-    show dictionaryLookupProvider, preferencesRepositoryProvider;
+    show
+        audioControllerProvider,
+        audiobookHostProvider,
+        dictionaryLookupProvider,
+        preferencesRepositoryProvider;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -23,7 +26,6 @@ import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/manga/manga_module.dart';
-import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
@@ -45,50 +47,18 @@ import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/reader/manga_chapter_navigation_guard.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
-import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart'
-    show MangaRenderManifest;
 import 'package:fushi_engine/media/manga/panel_detection.dart';
-import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
-import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart';
 import 'package:fushi/src/media/manga/reader/manga_read_aloud_bar.dart';
 import 'package:fushi/src/media/manga/reader/manga_read_aloud_controller.dart';
 import 'package:fushi/src/media/manga/reader/manga_lookup_pause.dart';
-import 'package:fushi/src/media/manga/audio/manga_audio_library.dart';
-import 'package:fushi/src/media/manga/audio/manga_audio_mining.dart';
-import 'package:fushi/src/media/manga/audio/manga_audio_clip_export.dart';
-import 'package:fushi/src/media/audiobook/audiobook_clip_delivery.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_playback_driver.dart';
-import 'package:fushi/src/media/manga/audio/manga_audio_session.dart';
-import 'package:fushi/src/media/audiobook/audiobook_controller.dart'
-    show readerVisibleForLifecycleState;
-import 'package:fushi/src/media/audiobook/audiobook_session.dart';
-import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart'
-    show AudiobookSessionStartRequest;
-import 'package:fushi/src/media/audiobook/tts/tts_media_voice_scope.dart';
-import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
-import 'package:fushi/src/media/audiobook/tts/tts_voice_quick_switch.dart';
-import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart'
-    show openTtsVoiceSettingsPage;
-import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
-import 'package:fushi_engine/tts/tts_audio_cache.dart';
-import 'package:fushi_engine/tts/tts_provider.dart';
-import 'package:fushi_engine/tts/tts_synthesis_scheduler.dart';
-import 'package:fushi_engine/tts/tts_voice_preset.dart';
-import 'package:fushi/src/media/manga/library/online_manga_chapter_updates.dart'
-    show mangaChapterDisplayName;
 import 'package:fushi/src/media/manga/reader/manga_reader_chrome.dart';
 import 'package:fushi/src/media/manga/manga_bubble_focus_js.dart';
 import 'package:fushi/src/media/manga/reader/manga_control_layout.dart';
-import 'package:fushi/src/media/manga/reader/manga_companion_hook.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart' show MediaItemAppLookup;
-import 'package:fushi/src/second_screen/companion/companion_cover_files.dart';
-import 'package:fushi/src/second_screen/input/controller_lookup_mode.dart';
-import 'package:fushi/src/second_screen/input/controller_lookup_target.dart';
-import 'package:fushi/src/media/manga/manga_controller_cursor_scripts.dart';
-import 'package:fushi/src/media/shared/controller_lookup_steps.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show FushiToolbarItem;
 import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart'
@@ -122,12 +92,14 @@ import 'package:fushi/src/media/manga/reader/page/manga_jump_history_controller.
 import 'package:fushi/src/media/manga/reader/page/manga_kavita_sync_controller.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_page_curl_controller.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_upscale_glue.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_read_aloud_support.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_companion_controller.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_controller_lookup_target.dart';
 import 'package:fushi/src/media/manga/manga_ocr_settings_wiring.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_study_stats.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
 import 'package:fushi/src/reader/reader_statistics_sheet.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
-import 'package:fushi_engine/tts/tts_pronunciation.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show GamepadButtonIntent;
@@ -158,7 +130,6 @@ import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart'
     show MethodChannelSystemOcr, SystemOcrModelSetup;
 import 'package:fushi/src/ocr/system_ocr_setup_dialog.dart'
@@ -170,10 +141,6 @@ import 'package:fushi/src/media/video/video_exit_flush.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart';
 import 'package:fushi/src/media/manga/download/online_manga_download_gate.dart';
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
-
-part 'manga_fushi/companion.part.dart';
-part 'manga_fushi/controller_lookup.part.dart';
-part 'manga_fushi/read_aloud.part.dart';
 
 /// 正文 WebView 的 `preventGestureDelay`：iOS 上触摸直接进 WKWebView，不经 Flutter
 /// 手势竞技场延后投递（反馈 P2jQzOBBag，原因见 `_buildWebViewSurface`）。页内 JS
@@ -277,7 +244,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         MangaJumpHistoryHost,
         MangaPageCurlHost,
         MangaKavitaSyncHost,
-        MangaUpscaleGlueHost {
+        MangaUpscaleGlueHost,
+        MangaReadAloudPageHost,
+        MangaCompanionHost,
+        MangaControllerLookupHost {
   InAppWebViewController? _controller;
 
   @override
@@ -426,21 +396,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   /// Dual-screen companion (claim, snapshot, panel commands); idle while the
   /// companion is not up.
-  late final MangaCompanionHook _companion = MangaCompanionHook(
-    reader: _MangaCompanionReader(this),
-  );
+  late final MangaCompanionController _companion;
 
-  /// Controller lookup mode adapter (S6, hold L1 / Select; see
-  /// `manga_fushi/controller_lookup.part.dart`).
-  _MangaControllerLookupTarget? _controllerLookupTarget;
+  /// Controller lookup mode adapter (S6, hold L1 / Select), see
+  /// [MangaControllerLookupTarget].
+  late final MangaControllerLookupTarget _controllerLookup;
 
-  /// 漫画朗读（read_aloud.part.dart）：宿主实现、页文字等待者与会话。
-  late final _MangaReadAloudSupport _readAloud = _MangaReadAloudSupport(
-    this,
-    rebuild: () {
-      if (mounted) setState(() {});
-    },
-  );
+  /// 漫画朗读（页文字等待者、现场合成 / 成品音频会话），见 [MangaReadAloudSupport]。
+  late final MangaReadAloudSupport _readAloud;
 
   /// 落点动作（右键菜单、长按页图、中键跳句），见 [MangaPageActionsController]。
   late final MangaPageActionsController _pageActions;
@@ -626,7 +589,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       panels: _panels,
       matchSearch: ref.read(dictionaryLookupProvider),
     );
-    _attachControllerLookup();
+    _controllerLookup = MangaControllerLookupTarget(
+      host: this,
+      navigator: _nav,
+      prefs: prefs,
+    )..attach();
     _input = MangaReaderInputController(host: this);
     _chrome.addListener(_onChromeChanged);
     _study = MangaStudySession(
@@ -682,6 +649,19 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       bookKey: widget.bookKey,
     );
     _nav.page.addListener(_onReaderPageChanged);
+    _readAloud = MangaReadAloudSupport(
+      host: this,
+      navigator: _nav,
+      settings: _settings,
+      ocr: _ocr,
+      study: _study,
+      prefs: prefs,
+      database: appModelNoUpdate.database,
+      audioCtrl: ref.read(audioControllerProvider),
+      audiobookHost: ref.read(audiobookHostProvider),
+      production: appModelNoUpdate,
+      bookKey: widget.bookKey,
+    );
     _jump = MangaJumpHistoryController(
       host: this,
       navigator: _nav,
@@ -705,6 +685,29 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       host: this,
       settings: _settings,
       navigator: _nav,
+    );
+    final MediaItem? item = widget.item;
+    _companion = MangaCompanionController(
+      host: this,
+      input: _input,
+      navigator: _nav,
+      loader: _loader,
+      settings: _settings,
+      ocr: _ocr,
+      jump: _jump,
+      readAloud: _readAloud,
+      prefs: prefs,
+      database: appModelNoUpdate.database,
+      bookKey: widget.bookKey,
+      itemImageUrl: item?.imageUrl,
+      itemCoverOverride: item == null
+          ? null
+          : () => item
+                .getMediaSource(appModel: appModelNoUpdate)
+                .resolveOverrideThumbnailFile(
+                  appModel: appModelNoUpdate,
+                  item: item,
+                ),
     );
     _pageActions = MangaPageActionsController(
       host: this,
@@ -772,7 +775,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _study.attachRoute(ModalRoute.of(context));
-    _syncCompanionClaim();
+    _companion.syncClaim();
     // 系统「减弱动态效果」/ 墨水屏主题切换要立即传到 WebView（翻页动画降成无）。
     _settings.updateMotionEnabled(
       pageTurnMotionEnabledOf(context, eink: false),
@@ -838,7 +841,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // 还在建的那份落地后由检测器槽自己关掉。
     _panels.dispose();
     readerSessionRemotes.unregister(_sessionRemote);
-    _detachControllerLookup();
+    _controllerLookup.detach();
     _companion.dispose();
     _disposedDuringSourceReview = _sourceReviewActive;
     _sourceReviewSession?.removeListener(_onSourceReviewChanged);
@@ -975,7 +978,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // 锚点是页索引，只对当前这一卷有效。
     _nav.resetForNewVolume();
     // 朗读的页号同理：换章 / 重载正文即停。
-    _readAloud._onChapterReset();
+    _readAloud.onChapterReset();
   }
 
   @override
@@ -1052,7 +1055,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _panels.prewarm();
     _nav.publishCurrentPage();
     // A chapter switch can land on the same page index (no notifier event).
-    _syncCompanionClaim();
+    _companion.syncClaim();
     _companion.publishNow();
     // 首屏页成为当前单元：开书直接停在恢复位置时不会再有落进度，
     // 翻走时才入账（存档页不预置，续读也计一次）。
@@ -1095,7 +1098,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       _bookRow = row;
       // 换章直读失败时这里还挂着旧章正文：清掉，免得旧页码被当成新章进度落库。
       _payload = null;
-      _readAloud._onChapterReset();
+      _readAloud.onChapterReset();
       _ocr.clearChapterFlags();
       _chapterNotDownloaded = true;
     });
@@ -1309,6 +1312,71 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   InAppWebViewController? get upscaleHostWebView => _controller;
 
   @override
+  bool get readAloudHostAlive => mounted;
+
+  @override
+  BuildContext get readAloudHostContext => context;
+
+  @override
+  MokuroPayload? get readAloudHostPayload => _payload;
+
+  @override
+  MangaReaderSession? get readAloudHostPageSession => _pageSession;
+
+  @override
+  bool get readAloudHostChapterNotDownloaded => _chapterNotDownloaded;
+
+  @override
+  bool get readAloudHostStreamingChapter => _streamingChapter;
+
+  @override
+  InAppWebViewController? get readAloudHostWebView => _controller;
+
+  @override
+  void readAloudHostChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  bool get companionHostAlive => mounted;
+
+  @override
+  Route<Object?>? get companionHostRoute => ModalRoute.of(context);
+
+  @override
+  EpubBookRow? get companionHostBookRow => _bookRow;
+
+  @override
+  MokuroPayload? get companionHostPayload => _payload;
+
+  @override
+  String? get companionHostImagesDir => _imagesDir;
+
+  @override
+  int get companionHostPageSessionGeneration => _pageSessionGeneration;
+
+  @override
+  void companionHostCountLookup() => recordCompanionLookup();
+
+  @override
+  MangaOcrWizardEngines companionHostOcrEngines() => ocrHostEngines();
+
+  @override
+  Future<bool> companionHostConfirmLensUpload() => ocrHostConfirmLensUpload();
+
+  @override
+  bool get controllerLookupHostAlive => mounted;
+
+  @override
+  BuildContext get controllerLookupHostContext => context;
+
+  @override
+  MokuroPayload? get controllerLookupHostPayload => _payload;
+
+  @override
+  InAppWebViewController? get controllerLookupHostWebView => _controller;
+
+  @override
   void navHostNotePageTurn() => appModel.einkFullRefresh.notePageTurn();
 
   @override
@@ -1487,7 +1555,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _focusOwnership.reclaim(FocusReclaimCause.popupRendered);
   }
 
-  /// 查词会按住朗读 / 漫画有声（[_MangaReadAloudSupport.lookupOpened]）：制卡后
+  /// 查词会按住朗读 / 漫画有声（[MangaReadAloudSupport.lookupOpened]）：制卡后
   /// 「关闭弹窗、不续播」先撤掉那份标记，随后 [onAllPopupsDismissed] 就不恢复播放。
   @override
   void dropLookupPauseMark() => _readAloud.dropLookupPauseMark();
@@ -1515,7 +1583,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final int page = _nav.page.value;
     _ocr.onReaderPageChanged(page);
     _companion.publishNow();
-    _controllerLookupTarget?.onPageChanged();
+    _controllerLookup.onPageChanged();
     _readAloud.onPageChanged(page);
   }
 
@@ -1689,25 +1757,24 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   @override
   void ocrPageTextArrived(int pageIndex, MokuroImage page) =>
-      _readAloud._pageTextArrived(pageIndex, page);
+      _readAloud.pageTextArrived(pageIndex, page);
 
   @override
-  void ocrPageTextFailed(int pageIndex) =>
-      _readAloud._pageTextFailed(pageIndex);
+  void ocrPageTextFailed(int pageIndex) => _readAloud.pageTextFailed(pageIndex);
 
   @override
   void ocrPageTextUnavailable(MangaPageTextUnavailableReason reason) =>
-      _readAloud._failWaiters(reason);
+      _readAloud.failWaiters(reason);
 
   @override
-  void ocrPageTextSourcesChanged() => _readAloud._settleOrphanWaiters();
+  void ocrPageTextSourcesChanged() => _readAloud.settleOrphanWaiters();
 
   @override
   void ocrVolumeTextSettled(MokuroPayload payload) =>
-      _readAloud._volumeSettled(payload);
+      _readAloud.volumeSettled(payload);
 
   @override
-  void ocrVolumeTextRecovered() => _readAloud._recheckAudioAgainstOcr();
+  void ocrVolumeTextRecovered() => _readAloud.recheckAudioAgainstOcr();
 
   // ── 查词（L7）────────────────────────────────────────────────────────
 
@@ -1721,8 +1788,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     ReaderSelectionData data, {
     Object? controllerLookup,
   }) async {
-    final _MangaControllerLookupRequest? request = _controllerLookupTarget
-        ?.takeRequest(controllerLookup);
+    final MangaControllerLookupRequest? request = _controllerLookup.takeRequest(
+      controllerLookup,
+    );
     int matched = 0;
     try {
       matched = await _lookup.processSelection(

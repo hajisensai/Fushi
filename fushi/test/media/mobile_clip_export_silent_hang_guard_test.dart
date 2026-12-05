@@ -92,7 +92,7 @@ void main() {
       );
       for (final String caller in <String>[
         'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
-        'lib/src/media/manga/reader/manga_fushi/read_aloud.part.dart',
+        'lib/src/media/manga/reader/page/manga_read_aloud_support.dart',
       ]) {
         final String source = libFile(caller);
         expect(
