@@ -545,6 +545,7 @@ void main() {
     // 阅读器设置是偏好缓存上的视图：切配置不点名刷新它，等的是「偏好快照替换」那一次
     // 重放（缓存整份重读 + 各登记镜像跑完）。行为由
     // test/prefs/prefs_single_cache_guard_test.dart 的「切配置后字体目录」用例盯。
+    // 重放入口是偏好仓库的 refreshFromDb（AppModel.refreshPrefCache 的转发已随 F7 删掉）。
     final String source = readNormalizedSource(
       'lib/src/profile/profile_view_model.dart',
     );
@@ -552,7 +553,7 @@ void main() {
     expect(
       containsCodeLine(
         source,
-        '.refreshPrefCache(PrefsSnapshotCause.profileSwitch);',
+        '.refreshFromDb(PrefsSnapshotCause.profileSwitch);',
       ),
       isTrue,
     );

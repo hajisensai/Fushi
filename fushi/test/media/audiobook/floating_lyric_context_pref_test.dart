@@ -197,9 +197,13 @@ void main() {
         isFalse,
         reason: '句数只在偏好仓库上读写（F7：AppModel 不留转发）',
       );
+      // 会话的装配随 F7 第二轮拆进 AudiobookSessionHost（#4918）。
+      final String sessionHost = File(
+        'lib/src/models/audiobook_session_host.dart',
+      ).readAsStringSync();
       expect(
-        appModel.contains(
-          'floatingLyricVisibleLines: () => prefsRepo.floatingLyricVisibleLines',
+        sessionHost.contains(
+          'floatingLyricVisibleLines: () => _prefsRepo.floatingLyricVisibleLines',
         ),
         isTrue,
         reason: 'AudiobookSession 构造必须注入句数闭包',
