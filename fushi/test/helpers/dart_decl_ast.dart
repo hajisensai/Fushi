@@ -15,6 +15,14 @@
 ///   空白**（排版原样，多行 needle 仍可用）；
 /// - 语句 / 赋值 / 表达式的判据（[hasStatement]、[hasAssignment]、[countExpressions]）
 ///   直接比 AST 节点的 `toSource()`（不含注释），去掉空白与尾逗号后逐字相等才算。
+///
+/// **这是 Dart 源码守卫取声明的唯一入口**（BUG-5876）：按「库 + 类型 + 成员名」或顶层名
+/// 定位（[DartSource.library] 跟 `part`、[DartSource.declaration] / [DartSource.bodyCode] /
+/// [DartSource.typeCode]），不按「被测成员后面紧挨着谁」切片。成员被拆到别的 host /
+/// controller 时守卫只红在「找不到」这一处，报错里列出 `lib/` 下的新落点，照着改入口与
+/// owner 即可；旧写法 `src.substring(start, src.indexOf('\n  void next', start))` 由
+/// `test/build/literal_slice_ratchet_guard_test.dart` 棘轮（存量只减不增）。非 Dart 语料
+/// （JS / Kotlin / Swift / C++）用 `source_guard.dart` 的 `methodBody`。
 library;
 
 import 'dart:io';
@@ -35,29 +43,93 @@ import 'source_mask.dart';
 /// JS，解析器只能靠错误恢复猜结构，那正是本文件要消灭的「猜边界」。
 class DartSource {
   /// 解析一段 Dart 源码文本。
-  DartSource(String text) : this._(<String>[text]);
+  DartSource(String text) : this._(<(String?, String)>[(null, text)]);
 
-  /// 读 [path]（相对 `fushi/`）并解析。
+  /// 读 [path]（相对 `fushi/`）并解析；只读这一个文件，不跟 `part`（要整个库用
+  /// [DartSource.library]）。
   factory DartSource.file(String path) => DartSource.files(<String>[path]);
 
   /// 读 [paths] 里的每个文件，各自解析。
-  factory DartSource.files(List<String> paths) => DartSource._(<String>[
-    for (final String path in paths) File(path).readAsStringSync(),
-  ]);
+  factory DartSource.files(List<String> paths) => DartSource._(
+    <(String?, String)>[for (final String path in paths) (path, _read(path))],
+  );
 
-  DartSource._(List<String> texts)
-    : _texts = <CompilationUnit, String>{
-        for (final String raw in texts)
-          parseString(
-            content: raw.replaceAll('\r\n', '\n'),
-            throwIfDiagnostics: false,
-          ).unit: raw.replaceAll(
-            '\r\n',
-            '\n',
-          ),
-      };
+  /// 读 [path] 这个库（相对 `fushi/`）：入口文件加上它（递归）`part` 进来的全部文件，
+  /// 各自解析，声明查找跨全部文件。
+  ///
+  /// 源码守卫按「库 + 类型 + 成员名」找声明，不按文件：成员在主壳和 `part` 之间挪动、
+  /// 新增 `part` 都不用改守卫。入口不存在、`part` 指向的文件不存在一律 `fail`
+  /// （少读一个 `part` 时禁止型断言会静默变绿）。
+  factory DartSource.library(String path) {
+    final List<(String?, String)> files = <(String?, String)>[];
+    final Set<String> seen = <String>{};
+    void visit(String file) {
+      final String normalized = _normalizePath(file);
+      if (!seen.add(normalized)) return;
+      if (!File(normalized).existsSync()) {
+        fail('库文件 $normalized 不存在（入口或 part 指令指向的文件被搬走了）');
+      }
+      final String text = _read(normalized);
+      files.add((normalized, text));
+      final CompilationUnit unit = parseString(
+        content: text,
+        throwIfDiagnostics: false,
+      ).unit;
+      final int slash = normalized.lastIndexOf('/');
+      final String dir = slash < 0 ? '' : normalized.substring(0, slash + 1);
+      for (final Directive d in unit.directives) {
+        if (d is! PartDirective) continue;
+        final String? uri = d.uri.stringValue;
+        if (uri == null) fail('$normalized 的 part 指令 URI 不是字面量');
+        visit('$dir$uri');
+      }
+    }
+
+    visit(path);
+    return DartSource._(files);
+  }
+
+  DartSource._(List<(String?, String)> files)
+    : _texts = <CompilationUnit, String>{},
+      _paths = <CompilationUnit, String>{} {
+    for (final (String? path, String raw) in files) {
+      final String text = raw.replaceAll('\r\n', '\n');
+      final CompilationUnit unit = parseString(
+        content: text,
+        throwIfDiagnostics: false,
+      ).unit;
+      _texts[unit] = text;
+      if (path != null) _paths[unit] = path;
+    }
+  }
+
+  static String _read(String path) =>
+      File(path).readAsStringSync().replaceAll('\r\n', '\n');
+
+  /// `a/b/../c.dart` → `a/c.dart`，分隔符统一成 `/`。
+  static String _normalizePath(String path) {
+    final String slashed = path.replaceAll(r'\', '/');
+    final List<String> out = <String>[];
+    for (final String seg in slashed.split('/')) {
+      if (seg == '.' || seg.isEmpty) continue;
+      if (seg == '..' && out.isNotEmpty && out.last != '..') {
+        out.removeLast();
+      } else {
+        out.add(seg);
+      }
+    }
+    return '${slashed.startsWith('/') ? '/' : ''}${out.join('/')}';
+  }
 
   final Map<CompilationUnit, String> _texts;
+  final Map<CompilationUnit, String> _paths;
+
+  late final List<AstNode> _allDeclarations = <AstNode>[
+    for (final CompilationUnit unit in units) ..._declarationsIn(unit),
+  ];
+
+  /// [node] 所在文件（从文本构造的返回 null）。
+  String? pathOf(AstNode node) => _paths[node.root];
 
   /// 全部编译单元（文件顺序）。
   Iterable<CompilationUnit> get units => _texts.keys;
@@ -90,19 +162,154 @@ class DartSource {
   }
 
   /// 名为 [name] 的那**一个**函数 / 方法的体；找不到或有歧义（同名多处且没给
-  /// [owner]）一律 `fail`。
+  /// [owner]）一律 `fail`（找不到时附上可能的新落点，见 [declaration]）。
   FunctionBody body(String name, {String? owner}) {
     final List<AstNode> found = functionsNamed(name, owner: owner);
+    return _bodyOf(_single(found, name, owner, '函数 / 方法'));
+  }
+
+  /// 名为 [name] 的全部声明（[owner] 非空时只要该类型里的，[kind] 非空时只要该种类的），
+  /// 源码顺序、跨全部文件。构造器的名字写 `Owner` / `Owner.named`。
+  List<AstNode> declarationsNamed(
+    String name, {
+    String? owner,
+    DeclKind? kind,
+  }) => <AstNode>[
+    for (final AstNode d in _allDeclarations)
+      if (declarationName(d) == name &&
+          (owner == null || ownerOf(d) == owner) &&
+          (kind == null || declarationKind(d) == kind))
+        d,
+  ];
+
+  /// 「类型 [owner] + 成员名 [name]」（[owner] 为 null 时不限类型，含顶层）的那**一个**
+  /// 声明：函数 / 方法 / getter / setter / 构造器 / 字段 / 顶层变量（变量返回
+  /// [VariableDeclaration]）。同名 getter + setter 用 [kind] 区分。
+  ///
+  /// 找不到一律 `fail`，并给出提示：这份源码里别的类型有没有同名声明、`lib/` 下哪些
+  /// 文件的哪个类型声明了它（成员被拆到别的 host / controller 时，守卫照提示改入口
+  /// 文件与 [owner]，不去猜邻居）。有歧义也 `fail` 并列出候选。
+  AstNode declaration(String name, {String? owner, DeclKind? kind}) => _single(
+    declarationsNamed(name, owner: owner, kind: kind),
+    name,
+    owner,
+    kind?.label ?? '声明',
+  );
+
+  /// [declaration] 的原文（注释已掩成空白）；字段 / 顶层变量取整条声明语句
+  /// （含修饰词与类型）。
+  String declarationCode(String name, {String? owner, DeclKind? kind}) {
+    final AstNode d = declaration(name, owner: owner, kind: kind);
+    return code(switch (d) {
+      VariableDeclaration(parent: final VariableDeclarationList list) =>
+        list.parent ?? list,
+      _ => d,
+    });
+  }
+
+  /// 名为 [name] 的那**一个**类型声明（class / mixin / enum / 具名 extension /
+  /// extension type）；找不到或多处一律 `fail`。
+  CompilationUnitMember typeDeclaration(String name) {
+    final List<CompilationUnitMember> found = <CompilationUnitMember>[
+      for (final CompilationUnit unit in units)
+        for (final CompilationUnitMember m in unit.declarations)
+          if (_typeNameOf(m) == name) m,
+    ];
     if (found.length != 1) {
       fail(
         found.isEmpty
-            ? '源码里找不到函数 / 方法 $name${owner == null ? '' : '（$owner 内）'}'
-                  '（注释里的同名文本不算）'
-            : '$name 有 ${found.length} 处声明'
-                  '（所在类型：${found.map(ownerOf).join(', ')}），给 owner 消歧',
+            ? '源码里找不到类型 $name${_locationHint(name, null, types: true)}'
+            : '类型 $name 有 ${found.length} 处声明',
       );
     }
-    return _bodyOf(found.single);
+    return found.single;
+  }
+
+  /// [typeDeclaration] 的原文（注释已掩成空白）。
+  String typeCode(String name) => code(typeDeclaration(name));
+
+  AstNode _single(
+    List<AstNode> found,
+    String name,
+    String? owner,
+    String what,
+  ) {
+    if (found.length == 1) return found.single;
+    if (found.isEmpty) {
+      fail(
+        '源码${_sourceLabel()}里找不到$what $name'
+        '${owner == null ? '' : '（$owner 内）'}（注释里的同名文本不算）'
+        '${_locationHint(name, owner)}',
+      );
+    }
+    fail(
+      '$name 有 ${found.length} 处声明（${found.map(_where).join('；')}），'
+      '给 owner / kind 消歧',
+    );
+  }
+
+  String _sourceLabel() => _paths.isEmpty
+      ? ''
+      : '（${_paths.values.take(3).join(', ')}'
+            '${_paths.length > 3 ? ' 等 ${_paths.length} 个文件' : ''}）';
+
+  String _where(AstNode d) {
+    final String? file = pathOf(d);
+    final String owner = ownerOf(d) ?? '顶层';
+    return file == null ? owner : '$file 的 $owner';
+  }
+
+  /// 找不到 [name] 时的落点提示：本源码里别的类型的同名声明，加上 `lib/` 下按名字粗筛、
+  /// 再按语法树确认的声明处（最多 8 处）。
+  String _locationHint(String name, String? owner, {bool types = false}) {
+    final List<String> here = <String>[
+      if (!types)
+        for (final AstNode d in declarationsNamed(name)) _where(d),
+    ];
+    final List<String> elsewhere = <String>[];
+    final Directory lib = Directory('lib');
+    if (lib.existsSync()) {
+      final RegExp word = RegExp(
+        '(?<![\\w\$])${RegExp.escape(name)}(?![\\w\$])',
+      );
+      final Set<String> mine = _paths.values.toSet();
+      final List<File> files =
+          lib
+              .listSync(recursive: true)
+              .whereType<File>()
+              .where((File f) => f.path.endsWith('.dart'))
+              .toList()
+            ..sort((File a, File b) => a.path.compareTo(b.path));
+      for (final File f in files) {
+        if (elsewhere.length >= 8) break;
+        final String path = _normalizePath(f.path);
+        if (mine.contains(path)) continue;
+        final String text = f.readAsStringSync();
+        if (!word.hasMatch(text)) continue;
+        final CompilationUnit unit = parseString(
+          content: text.replaceAll('\r\n', '\n'),
+          throwIfDiagnostics: false,
+        ).unit;
+        if (types) {
+          if (unit.declarations.any(
+            (CompilationUnitMember m) => _typeNameOf(m) == name,
+          )) {
+            elsewhere.add(path);
+          }
+          continue;
+        }
+        elsewhere.addAll(<String>{
+          for (final AstNode d in _declarationsIn(unit))
+            if (declarationName(d) == name) '$path 的 ${ownerOf(d) ?? '顶层'}',
+        });
+      }
+    }
+    if (here.isEmpty && elsewhere.isEmpty) {
+      return '。lib/ 下也没有同名声明：成员被删或改名了，守卫随之改判据';
+    }
+    return '。同名声明在：${<String>[...here, ...elsewhere].join('；')}'
+        '——成员被拆走时把守卫的入口（DartSource.library 的路径）与 owner 改到新落点，'
+        '不要按邻居成员切片（`python tool/symindex/sym.py def $name` 可复查）';
   }
 
   /// [body] 的原文（注释已掩成空白）。
@@ -196,6 +403,76 @@ String? ownerOf(AstNode node) {
   }
   return null;
 }
+
+/// 声明的种类（[DartSource.declaration] 的 `kind` 过滤）。
+enum DeclKind {
+  /// 顶层 / 局部函数。
+  function('函数'),
+
+  /// 方法（不含 getter / setter）。
+  method('方法'),
+
+  /// getter。
+  getter('getter'),
+
+  /// setter。
+  setter('setter'),
+
+  /// 构造器（名字写 `Owner` / `Owner.named`）。
+  constructor('构造器'),
+
+  /// 类型里的字段。
+  field('字段'),
+
+  /// 顶层变量。
+  variable('顶层变量');
+
+  const DeclKind(this.label);
+
+  /// 报错用的中文名。
+  final String label;
+}
+
+/// [d]（[DartSource.declarationsNamed] 的元素）的名字；构造器是 `Owner` / `Owner.named`。
+String? declarationName(AstNode d) => switch (d) {
+  FunctionDeclaration() => d.name.lexeme,
+  MethodDeclaration() => d.name.lexeme,
+  VariableDeclaration() => d.name.lexeme,
+  ConstructorDeclaration() => <String>[?ownerOf(d), ?d.name?.lexeme].join('.'),
+  _ => null,
+};
+
+/// [d] 的种类；不是可查的声明返回 null。
+DeclKind? declarationKind(AstNode d) => switch (d) {
+  FunctionDeclaration() => DeclKind.function,
+  MethodDeclaration(isGetter: true) => DeclKind.getter,
+  MethodDeclaration(isSetter: true) => DeclKind.setter,
+  MethodDeclaration() => DeclKind.method,
+  ConstructorDeclaration() => DeclKind.constructor,
+  VariableDeclaration(
+    parent: VariableDeclarationList(parent: FieldDeclaration()),
+  ) =>
+    DeclKind.field,
+  VariableDeclaration(
+    parent: VariableDeclarationList(parent: TopLevelVariableDeclaration()),
+  ) =>
+    DeclKind.variable,
+  _ => null,
+};
+
+/// [unit] 里全部可按名字查的声明（函数含局部函数；变量只取字段与顶层变量，不取局部量）。
+Iterable<AstNode> _declarationsIn(CompilationUnit unit) =>
+    nodesOf<AstNode>(unit).where((AstNode n) => declarationKind(n) != null);
+
+/// 类型声明的名字；不是类型声明（或是无名 extension）返回 null。
+String? _typeNameOf(CompilationUnitMember m) => switch (m) {
+  ClassDeclaration() => m.namePart.typeName.lexeme,
+  MixinDeclaration() => m.name.lexeme,
+  EnumDeclaration() => m.namePart.typeName.lexeme,
+  ExtensionDeclaration() => m.name?.lexeme,
+  ExtensionTypeDeclaration() => m.namePart.typeName.lexeme,
+  _ => null,
+};
 
 FunctionBody _bodyOf(AstNode declaration) => switch (declaration) {
   FunctionDeclaration() => declaration.functionExpression.body,
