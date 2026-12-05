@@ -210,8 +210,12 @@ void main() {
   test('阅读模式读写 EpubBooks.mangaReadingMode（null=自动判定）', () {
     final String src = read('lib/src/media/manga/reader/manga_fushi_page.dart');
     expect(src.contains('mangaReadingMode'), isTrue, reason: '打开时读列值、切换时写列值');
+    // 模式解析随 L4 第二轮收成纯函数 mangaResolveReaderMode（开书与恢复默认同一口径）。
+    expect(src.contains('mangaResolveReaderMode('), isTrue);
     expect(
-      src.contains('detectReadingMode'),
+      read(
+        'lib/src/media/manga/reader/page/manga_reader_page_pure.dart',
+      ).contains('detectReadingMode(payload)'),
       isTrue,
       reason: 'null 覆盖必须回落自动判定',
     );

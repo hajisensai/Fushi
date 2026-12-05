@@ -93,11 +93,24 @@ void main() {
       isFalse,
       reason: '制卡取分镜不能再按阅读模式关掉：webtoon 模式下读普通漫画也有分镜格',
     );
+    // 状态 chip 随 L4 第二轮拆进 MangaReaderChromeLayer（#4912），经宿主取偏好与模式。
+    final String chrome = File(
+      'lib/src/media/manga/reader/page/manga_reader_chrome_layer.dart',
+    ).readAsStringSync().replaceAll(RegExp(r'\s+'), '');
     expect(
-      page.contains('appModel.prefsRepo.mangaPanelNavigation&&_mode.isPaged'),
+      chrome.contains(
+        'host.chromeHostPanelNavigationPref&&host.chromeHostMode.isPaged',
+      ),
       isTrue,
     );
-    for (final String flat in <String>[nav, page]) {
+    expect(
+      page,
+      contains(
+        'boolgetchromeHostPanelNavigationPref=>'
+        'appModel.prefsRepo.mangaPanelNavigation;',
+      ),
+    );
+    for (final String flat in <String>[nav, page, chrome]) {
       expect(
         flat.contains('mangaPanelNavigation||_mode==MangaReadingMode.webtoon'),
         isFalse,
