@@ -1,4 +1,4 @@
-lib/main.dart: 3
+lib/main.dart: 1
 lib/src/anki/pending_mining/pending_mines_page.dart: 1
 lib/src/controls/control_layout_editor.dart: 2
 lib/src/floating_ball/screen_ocr_picker.dart: 1
