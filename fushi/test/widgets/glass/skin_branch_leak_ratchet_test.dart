@@ -86,6 +86,23 @@ Map<String, int> skinPredicateReads(MaskedSources sources) {
   return reads;
 }
 
+/// 契约成员里的皮肤布尔：用到 `FushiSkinContract` 的文件里，声明成 `bool` 且名字
+/// 就是皮肤本身（apple / glass / material / m3e / cupertino，可带 is 前缀）的字段
+/// 或 getter。返回 `路径:行号`。
+final RegExp _skinBoolMember = RegExp(
+  r'\bbool\s+(?:get\s+)?(?:is)?(?:[Aa]pple|[Gg]lass|[Mm]aterial|[Mm]3e|[Cc]upertino)\b',
+);
+
+List<String> skinContractBoolLeaks(Map<String, String> files) => <String>[
+  for (final MapEntry<String, String> entry in files.entries)
+    if (entry.value.contains('FushiSkinContract'))
+      for (final int offset
+          in _skinBoolMember
+              .allMatches(maskComments(entry.value))
+              .map((RegExpMatch match) => match.start))
+        '${entry.key}:${'\n'.allMatches(entry.value.substring(0, offset)).length + 1}',
+];
+
 Map<String, int> _readsIn(Map<String, String> files) =>
     skinPredicateReads(MaskedSources(files));
 
@@ -161,8 +178,41 @@ void main() {
     }
   });
 
+  test('页面级皮肤契约不转手皮肤布尔', () {
+    expect(
+      skinContractBoolLeaks(readLibSources()),
+      isEmpty,
+      reason:
+          '实现 FushiSkinContract 的契约成员要按设计决策命名'
+          '（titleOverlaysChrome、resumeFabEnabled……），不能是 apple / glass / '
+          'isMaterial 这类皮肤布尔——那等于把 isGlassDesign 换个名字带出去。',
+    );
+  });
+
   group('守卫自检', () {
     const String page = 'lib/src/pages/some_page.dart';
+
+    test('契约里的皮肤布尔成员被认出，按决策命名的不算', () {
+      expect(
+        skinContractBoolLeaks(<String, String>{
+          page: '''
+final class _S implements FushiSkinContract {
+  final bool apple;
+  bool get isGlass => true;
+  final bool resumeFabEnabled;
+}
+''',
+        }),
+        <String>['$page:2', '$page:3'],
+      );
+      expect(
+        skinContractBoolLeaks(<String, String>{
+          page: 'final class _S { final bool apple; }',
+        }),
+        isEmpty,
+        reason: '没用到契约的文件不归这条管',
+      );
+    });
 
     test('功能页里调判据函数，按出现处计数', () {
       expect(

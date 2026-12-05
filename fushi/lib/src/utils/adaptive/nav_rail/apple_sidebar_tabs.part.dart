@@ -321,7 +321,7 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final Size size = constraints.biggest;
-        // 首页外壳不在外层吃顶部安全区（[navRailBleedsToTop]）：侧栏底从窗口
+        // 首页外壳不在外层吃顶部安全区（[NavRailSafeArea]）：侧栏底从窗口
         // 上沿铺起（伸到桌面自绘标题行 / 状态栏底下），侧栏内容、标签栏胶囊与
         // 内容区各自让开这一段。
         final double topInset = MediaQuery.paddingOf(context).top;

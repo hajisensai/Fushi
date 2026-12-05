@@ -2,6 +2,7 @@ import 'dart:async' show StreamSubscription, Timer, unawaited;
 import 'dart:convert' show utf8;
 import 'dart:io';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/links/media_link_entries.dart'
@@ -10174,9 +10175,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 变成一枚不可点的空胶囊。
   List<Widget> _selectionHeaderActions() {
     final ThemeData theme = Theme.of(context);
-    final bool apple = isGlassDesign(context);
     return <Widget>[
-      if (!apple)
+      if (_VideoLibrarySkin.of(context).selectionCountInHeader)
         Padding(
           key: const ValueKey<String>('video-selection-count'),
           padding: const EdgeInsetsDirectional.only(start: 12, end: 4),
@@ -10642,7 +10642,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       icon: FushiIcons.video,
       message: t.video_library_empty_source_hint,
       // Apple ContentUnavailable 式说明行：也可以直接拖放（M3E 不变）。
-      detail: isGlassDesign(context) ? t.book_import_drop_hint : null,
+      detail: _VideoLibrarySkin.of(context).emptyStateDropHint
+          ? t.book_import_drop_hint
+          : null,
       action: widget.onOpenSources == null
           ? null
           : FushiFilledButton.icon(
@@ -13364,4 +13366,23 @@ enum _ScrapePresentationStale {
 
   /// 期间有批次结束：露出来补批次结束的整表兜底刷新。
   batchFinished,
+}
+
+/// 视频库页在两套设计系统下的取舍（页面级皮肤契约，[fushiSkinContractOf]）。
+enum _VideoLibrarySkin implements FushiSkinContract {
+  material,
+  apple;
+
+  static _VideoLibrarySkin of(BuildContext context) =>
+      fushiSkinContractOf<_VideoLibrarySkin>(
+        context,
+        material: _VideoLibrarySkin.material,
+        apple: _VideoLibrarySkin.apple,
+      );
+
+  /// 多选态顶栏显示选中计数（M3E）；Apple 计数只在底部批量栏中央出现一次。
+  bool get selectionCountInHeader => this == _VideoLibrarySkin.material;
+
+  /// 空库占位多一行「也可以直接拖放」（Apple ContentUnavailable 式说明行）。
+  bool get emptyStateDropHint => this == _VideoLibrarySkin.apple;
 }

@@ -31,7 +31,7 @@ void main() {
           expect(
             homeShellBarTitleFor(
               tab,
-              apple: apple,
+              titleInNavigationBar: apple,
               compact: compact,
               redesign: true,
             ),
@@ -42,7 +42,7 @@ void main() {
           expect(
             homeShellTitleFor(
               tab,
-              apple: apple,
+              titleInNavigationBar: apple,
               compact: compact,
               redesign: true,
             ),
@@ -58,11 +58,11 @@ void main() {
     for (final HomeTab tab in _mastheadTabs) {
       expect(
         homeBackgroundTasksHostedByChrome(
-          apple: true,
+          titleInNavigationBar: true,
           shellTitleVisible:
               homeShellBarTitleFor(
                 tab,
-                apple: true,
+                titleInNavigationBar: true,
                 compact: true,
                 redesign: true,
               ) !=
@@ -77,11 +77,14 @@ void main() {
   test('墨水屏（无页头大字）：Apple 外壳条照常画库页页名', () {
     for (final HomeTab tab in _mastheadTabs) {
       expect(
-        homeShellBarTitleFor(tab, apple: true, compact: true),
-        homeShellTitleFor(tab, apple: true, compact: true),
+        homeShellBarTitleFor(tab, titleInNavigationBar: true, compact: true),
+        homeShellTitleFor(tab, titleInNavigationBar: true, compact: true),
         reason: '$tab',
       );
-      expect(homeShellBarTitleFor(tab, apple: true, compact: true), isNotNull);
+      expect(
+        homeShellBarTitleFor(tab, titleInNavigationBar: true, compact: true),
+        isNotNull,
+      );
     }
   });
 
@@ -96,13 +99,13 @@ void main() {
         expect(
           homeShellBarTitleFor(
             tab,
-            apple: true,
+            titleInNavigationBar: true,
             compact: false,
             redesign: redesign,
           ),
           homeShellTitleFor(
             tab,
-            apple: true,
+            titleInNavigationBar: true,
             compact: false,
             redesign: redesign,
           ),

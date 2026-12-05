@@ -21,7 +21,7 @@ void main() {
     test('Apple：外壳大标题行不可见（首页 / 设置 / 浏览器扩展）→ 保留 FAB', () {
       expect(
         homeBackgroundTasksHostedByChrome(
-          apple: true,
+          tasksInNavigationBar: true,
           shellTitleVisible: false,
         ),
         isFalse,
@@ -31,7 +31,10 @@ void main() {
 
     test('Apple：外壳大标题行可见（库页 / 浏览 / 查词）→ 入口在标题行动作位', () {
       expect(
-        homeBackgroundTasksHostedByChrome(apple: true, shellTitleVisible: true),
+        homeBackgroundTasksHostedByChrome(
+          tasksInNavigationBar: true,
+          shellTitleVisible: true,
+        ),
         isTrue,
       );
     });
@@ -40,7 +43,7 @@ void main() {
       for (final bool shellTitleVisible in <bool>[false, true]) {
         expect(
           homeBackgroundTasksHostedByChrome(
-            apple: false,
+            tasksInNavigationBar: false,
             shellTitleVisible: shellTitleVisible,
           ),
           isFalse,

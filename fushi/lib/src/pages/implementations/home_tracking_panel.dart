@@ -18,6 +18,7 @@ import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
@@ -279,16 +280,15 @@ class HomeTrackingPanel extends StatelessWidget {
               final HomeWidgetStyle style = HomeWidgetStyle.of(context);
               // Apple：要处理的状态只把小标题染成 destructive（Health 摘要卡口径），
               // 正文仍是 label；行尾是 tertiaryLabel 的 chevron，不是强调色箭头。
-              final FushiAppleColors? apple = !poster && isGlassDesign(context)
-                  ? appleColorsOf(context)
-                  : null;
+              // 海报色块下文字 / 箭头跟色块走，不分设计系统。
+              final _TrackingSkin? skin = poster
+                  ? null
+                  : _TrackingSkin.of(context);
               final TextStyle textStyle = context.fushiType.bodyMedium.copyWith(
                 fontWeight: FontWeight.w600,
-                color: apple != null
-                    ? apple.label
-                    : attention && !poster
-                    ? scheme.error
-                    : style.foreground,
+                color:
+                    skin?.textColor(context, attention: attention) ??
+                    style.foreground,
               );
               final int lines = dense
                   ? 1
@@ -332,16 +332,13 @@ class HomeTrackingPanel extends StatelessWidget {
                         key: const ValueKey<String>(
                           'home-tracking-panel-action',
                         ),
-                        icon: apple != null
-                            ? CupertinoIcons.chevron_forward
-                            : FushiIcons.forward,
+                        icon: skin?.actionIcon ?? FushiIcons.forward,
                         tooltip: actionLabel,
-                        size: apple != null
-                            ? FushiAppleMetrics.of(context).chevronSize
-                            : 20,
+                        size: skin?.actionIconSize(context) ?? 20,
                         // 28 高：窄网格一行高的格子里内容区只有 ~30。
                         padding: const EdgeInsets.all(4),
-                        enabledColor: apple?.tertiaryLabel ?? style.accent,
+                        enabledColor:
+                            skin?.actionColor(context) ?? style.accent,
                         onTap: onOpen,
                       )
                     else if (action)
@@ -633,4 +630,66 @@ class _HomeTrackingCoverFan extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 追踪面板（非海报色块）在两套设计系统下的取值（页面级皮肤契约）。
+sealed class _TrackingSkin implements FushiSkinContract {
+  const _TrackingSkin();
+
+  static _TrackingSkin of(BuildContext context) =>
+      fushiSkinContractOf<_TrackingSkin>(
+        context,
+        material: const _TrackingMaterialSkin(),
+        apple: const _TrackingAppleSkin(),
+      );
+
+  /// 正文色；null = 跟面板前景色。
+  Color? textColor(BuildContext context, {required bool attention});
+
+  /// 窄格里的「去处理」箭头。
+  IconData get actionIcon;
+
+  double actionIconSize(BuildContext context);
+
+  /// 箭头颜色；null = 面板强调色。
+  Color? actionColor(BuildContext context);
+}
+
+/// M3E：要处理的状态整句染 error。
+final class _TrackingMaterialSkin extends _TrackingSkin {
+  const _TrackingMaterialSkin();
+
+  @override
+  Color? textColor(BuildContext context, {required bool attention}) =>
+      attention ? Theme.of(context).colorScheme.error : null;
+
+  @override
+  IconData get actionIcon => FushiIcons.forward;
+
+  @override
+  double actionIconSize(BuildContext context) => 20;
+
+  @override
+  Color? actionColor(BuildContext context) => null;
+}
+
+/// Apple：要处理的状态只把小标题染成 destructive（Health 摘要卡口径），正文仍是
+/// label；行尾是 tertiaryLabel 的 chevron，不是强调色箭头。
+final class _TrackingAppleSkin extends _TrackingSkin {
+  const _TrackingAppleSkin();
+
+  @override
+  Color? textColor(BuildContext context, {required bool attention}) =>
+      appleColorsOf(context).label;
+
+  @override
+  IconData get actionIcon => CupertinoIcons.chevron_forward;
+
+  @override
+  double actionIconSize(BuildContext context) =>
+      FushiAppleMetrics.of(context).chevronSize;
+
+  @override
+  Color? actionColor(BuildContext context) =>
+      appleColorsOf(context).tertiaryLabel;
 }

@@ -37,6 +37,7 @@ import 'package:flutter/rendering.dart'
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/home_widget_layout.dart';
 import 'package:fushi/src/pages/implementations/home_widget_size_picker.dart';
@@ -534,8 +535,9 @@ class _HomeWidgetGridState extends State<HomeWidgetGrid>
   @override
   Widget build(BuildContext context) {
     final bool motion = fushiMotionEnabled(context);
-    final bool apple = isGlassDesign(context);
-    _syncJiggle(widget.editing && apple && motion);
+    _syncJiggle(
+      widget.editing && _WidgetGridSkin.of(context).editJiggles && motion,
+    );
     _scheduleReveal();
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
@@ -862,7 +864,7 @@ class _GridTileState extends State<_GridTile> {
       );
       // Apple：iOS 主屏式轻微抖动（相邻两块反相）；控制器只在允许动效时转。
       // 只在绘制层转动（[HomeWidgetJiggle]），块内容烘成一层、逐帧只换变换矩阵。
-      if (isGlassDesign(context) && !lifted && motion) {
+      if (_WidgetGridSkin.of(context).editJiggles && !lifted && motion) {
         content = HomeWidgetJiggle(
           animation: widget.jiggle,
           sign: widget.index.isEven ? 1 : -1,
@@ -1387,4 +1389,20 @@ class RenderHomeWidgetJiggle extends RenderProxyBox {
       oldLayer: _transformLayer.layer,
     );
   }
+}
+
+/// 首页小组件网格在两套设计系统下的编辑态取舍（页面级皮肤契约）。
+enum _WidgetGridSkin implements FushiSkinContract {
+  material,
+  apple;
+
+  static _WidgetGridSkin of(BuildContext context) =>
+      fushiSkinContractOf<_WidgetGridSkin>(
+        context,
+        material: _WidgetGridSkin.material,
+        apple: _WidgetGridSkin.apple,
+      );
+
+  /// 编辑态各块 iOS 主屏式轻微抖动（相邻两块反相）；M3E 不抖。
+  bool get editJiggles => this == _WidgetGridSkin.apple;
 }

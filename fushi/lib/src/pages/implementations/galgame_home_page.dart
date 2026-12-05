@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show fushiAppleBarButtonExtent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -737,14 +738,15 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
   @override
   Widget build(BuildContext context) {
     // Apple 档只有一种版面（拍板点 2）；墨水屏仍走经典版式。
-    final bool apple = isGlassDesign(context) && !isEinkTheme(context);
+    final _GalgameHomeSkin skin = _GalgameHomeSkin.of(context);
+    final bool shelf = skin.shelfHome;
     final bool collage = FushiContinueBlocks.active(context);
     final Widget content;
     if (_games.isEmpty) {
       // 首次载入还没回来时给骨架，别把「仓储还没读完」画成「空库」。
       // 空态不滚动：让出浮动工具区（MediaQuery 顶部 padding）后再居中。
       if (!_loaded) {
-        content = apple
+        content = shelf
             ? _buildAppleSkeleton(context)
             : collage
             ? _buildCollageSkeleton(context)
@@ -756,7 +758,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
         );
       }
     } else {
-      content = apple
+      content = shelf
           ? AppleGalgameHome(data: _appleViewData(), actions: _appleActions)
           : collage
           ? _buildCollageBody(context)
@@ -781,7 +783,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
             actions: <Widget>[
               // 主操作：M3E tonal 胶囊按钮，页头把它画在按钮组胶囊旁（不再
               // 被包进组胶囊，见 fushiFloatingHeaderActionGroups）。
-              if (Platform.isWindows && apple)
+              if (Platform.isWindows && skin.streamToggleAsToolbarCapsule)
                 _AppleStreamToolbarAction(
                   icon: _gameStreamStarted ? FushiIcons.stop : FushiIcons.cast,
                   label: _gameStreamLabel,
@@ -2059,8 +2061,8 @@ class _TimelineDateHeader extends StatelessWidget {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
-    final bool apple = isGlassDesign(context) && !eink;
-    final Widget text = apple
+    final bool groupTitle = _GalgameHomeSkin.of(context).dateHeaderAsGroupTitle;
+    final Widget text = groupTitle
         ? Text(label, style: tokens.type.sectionLabel)
         : DecoratedBox(
             decoration: ShapeDecoration(
@@ -2087,7 +2089,7 @@ class _TimelineDateHeader extends StatelessWidget {
     // 一条整宽页面底色条——吸到视口顶时那条实色带就是工具区收起后顶部的一块
     // 硬边，顶部可读性归外壳浮动工具区的共享遮罩。Apple（纯文字小标题）与墨水
     // 屏（透明描边胶囊）没有自己的填色，仍垫底色免得文字压在内容上。
-    if (!apple && !eink) return row;
+    if (!groupTitle && !eink) return row;
     return ColoredBox(color: tokens.surfaces.page, child: row);
   }
 }
@@ -2140,4 +2142,27 @@ class _AppleStreamToolbarAction extends StatelessWidget {
       ),
     );
   }
+}
+
+/// galgame 首页在两套设计系统下的版式取舍（页面级皮肤契约，[fushiSkinContractOf]；
+/// 墨水屏走 M3E 一侧的经典版式）。
+enum _GalgameHomeSkin implements FushiSkinContract {
+  material,
+  apple;
+
+  static _GalgameHomeSkin of(BuildContext context) =>
+      fushiSkinContractOf<_GalgameHomeSkin>(
+        context,
+        material: _GalgameHomeSkin.material,
+        apple: _GalgameHomeSkin.apple,
+      );
+
+  /// 货架式首页（[AppleGalgameHome]，不跟随拼贴 / 封面网格偏好，方案 A）。
+  bool get shelfHome => this == _GalgameHomeSkin.apple;
+
+  /// Windows 串流开关登记成工具栏玻璃胶囊（同文案、同回调）；M3E 是 tonal 胶囊钮。
+  bool get streamToggleAsToolbarCapsule => this == _GalgameHomeSkin.apple;
+
+  /// 时间线吸顶日期是分组小标题文字（Apple）；M3E 是 secondaryContainer 胶囊。
+  bool get dateHeaderAsGroupTitle => this == _GalgameHomeSkin.apple;
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/pages/implementations/home_nav_peek.dart';
@@ -1719,7 +1720,7 @@ class _HomePageState extends BasePageState<HomePage>
   Widget _withAppleScrollChrome(Widget content) {
     _appleChrome.syncScope(_visibleTab);
     _largeTitle.syncScope(_visibleTab);
-    final bool apple = isGlassDesign(context);
+    final _HomeShellSkin skin = _HomeShellSkin.of(context);
     final bool overlayTitle = _shellTitleOverlaid(_visibleTab);
     final bool narrow = _shellWindowCompact();
     // 页面名并进库页工具栏行（[_shellTitleInline]）的 tab 不再叠标题行。
@@ -1768,7 +1769,7 @@ class _HomePageState extends BasePageState<HomePage>
               // 叠放标题让出的顶部高度不在这里下发：它按 tab 不同，而这里是全部
               // 保活 tab 的共同祖先（见 [_shellTitleInsetFor]）。
               content,
-              apple: apple,
+              scrollEdge: skin.shellDrawsTopScrollEdge,
               overlay: overlayTitle && !narrow && !inlineTitle
                   ? _floatingTitleOverlay()
                   : const <Widget>[],
@@ -1788,7 +1789,8 @@ class _HomePageState extends BasePageState<HomePage>
 
   /// [tab] 的外壳大标题是否叠在内容之上（MD3 库页，见 [_floatingTitleOverlay]）。
   bool _shellTitleOverlaid(HomeTab tab) =>
-      !isGlassDesign(context) && _tabHasFloatingChrome(tab);
+      _HomeShellSkin.of(context).titleOverlaysFloatingChrome &&
+      _tabHasFloatingChrome(tab);
 
   /// [tab] 的内容为叠放的外壳大标题让出的顶部高度：宽窗 = 标题条展开高度 + 6
   /// （收起成 48 的标题胶囊后，胶囊下沿到页签胶囊恰好 12，M3E 组间距）；窄窗
@@ -1824,9 +1826,7 @@ class _HomePageState extends BasePageState<HomePage>
     _shellActions.shellTrailing = _appleBackgroundTasksAction();
     return FushiShellLargeTitleBar(
       title: _shellBarTitleFor(_visibleTab),
-      collapsed:
-          _largeTitle.collapsed ||
-          (!isGlassDesign(context) && _tabHasFloatingChrome(_visibleTab)),
+      collapsed: _largeTitle.collapsed || _shellTitleOverlaid(_visibleTab),
       actions: _shellActions,
     );
   }
@@ -1838,7 +1838,7 @@ class _HomePageState extends BasePageState<HomePage>
   /// 上方 / 桌面右下 FAB）。视频库页头自带的补刮按钮是常驻入口（含空闲时看历史），与这颗不冲突。
   Widget? _appleBackgroundTasksAction() {
     // 标题行高度为 0 时不往里塞按钮（塞了也只会被压扁裁掉），入口是右下 FAB。
-    if (!isGlassDesign(context) ||
+    if (!_HomeShellSkin.of(context).backgroundTasksInNavigationBar ||
         _shellBarTitleFor(_visibleTab) == null ||
         !_hasBackgroundTasks) {
       return null;
@@ -1888,7 +1888,9 @@ class _HomePageState extends BasePageState<HomePage>
   /// （[_shellBarTitleFor] 非 null，正是 [FushiShellLargeTitleBar] 判「有标题」
   /// 的那一份）。
   bool _backgroundTasksHostedByChrome() => homeBackgroundTasksHostedByChrome(
-    apple: isGlassDesign(context),
+    tasksInNavigationBar: _HomeShellSkin.of(
+      context,
+    ).backgroundTasksInNavigationBar,
     shellTitleVisible: _shellBarTitleFor(_visibleTab) != null,
   );
 
@@ -1914,7 +1916,7 @@ class _HomePageState extends BasePageState<HomePage>
   /// 的 tab（游戏两种形态都是：Windows 本机库与串流接收端的库页壳）。窄窗本来
   /// 就不显示这条标题（见 [_floatingTitleOverlay]），这里一律 false。
   bool _shellTitleInline(HomeTab tab) {
-    if (isGlassDesign(context) || !_tabHasFloatingChrome(tab)) return false;
+    if (!_shellTitleOverlaid(tab)) return false;
     return !_shellWindowCompact();
   }
 
@@ -1958,14 +1960,14 @@ class _HomePageState extends BasePageState<HomePage>
   /// [_floatingTitleOverlay]），排在内容之后。
   Widget _withAppleTopEdge(
     Widget content, {
-    required bool apple,
+    required bool scrollEdge,
     List<Widget> overlay = const <Widget>[],
   }) {
     return Stack(
       fit: StackFit.passthrough,
       children: <Widget>[
         content,
-        if (apple)
+        if (scrollEdge)
           // Apple 宽窗侧栏外壳里没有标题条的 tab，内容从窗口按钮行下面开始
           // （见 [_appleSidebarTopInsetFor]），带子跟着下移。
           Builder(
@@ -2007,7 +2009,7 @@ class _HomePageState extends BasePageState<HomePage>
   /// 自带标题或不需要，返回 null。
   String? _shellTitleFor(HomeTab tab) => homeShellTitleFor(
     tab,
-    apple: isGlassDesign(context),
+    titleInNavigationBar: _HomeShellSkin.of(context).titleInNavigationBar,
     compact:
         windowSizeClassReal(
           MediaQuery.sizeOf(context).width,
@@ -2023,7 +2025,7 @@ class _HomePageState extends BasePageState<HomePage>
   /// 「后台任务」入口是否进栏也按这一份判，条不画就退回右下 FAB。
   String? _shellBarTitleFor(HomeTab tab) => homeShellBarTitleFor(
     tab,
-    apple: isGlassDesign(context),
+    titleInNavigationBar: _HomeShellSkin.of(context).titleInNavigationBar,
     compact:
         windowSizeClassReal(
           MediaQuery.sizeOf(context).width,
@@ -2087,12 +2089,60 @@ class _HomePageState extends BasePageState<HomePage>
       );
     }
 
+    // rail + 内容区。默认按尺寸档（expanded 档展开、medium 档收起）；MD3 下 rail
+    // 顶部菜单钮可手动切换并记住（[honorUserToggle]，M3E 展开 rail 取代旧侧边
+    // 抽屉）。
+    Widget railRow({required bool honorUserToggle}) => Row(
+      children: [
+        // Each rail destination is its own gamepad/keyboard focus target,
+        // so the app focus ring hugs the single selected item; D-pad
+        // Up/Down steps between them and Left/Right leaves to the content.
+        FocusTraversalGroup(
+          child: ValueListenableBuilder<bool?>(
+            valueListenable: appModel.navRailExpandedNotifier,
+            builder: (BuildContext context, bool? userExpanded, _) {
+              final bool byWindow = adaptiveNavSidebarByWindow(
+                context,
+                sizeClass: sizeClass,
+              );
+              final bool extended = honorUserToggle
+                  ? userExpanded ?? byWindow
+                  : byWindow;
+              return adaptiveNavRail(
+                context: context,
+                currentIndex: visualIndex,
+                onTap: selectVisual,
+                items: displayItems,
+                leading: const NavRailBrandButton(),
+                extended: extended,
+                onToggleExtended: () =>
+                    unawaited(appModel.setNavRailExpanded(!extended)),
+              );
+            },
+          ),
+        ),
+        // 镂空脊：内容区起始边读成一块大圆角「舞台」。
+        Expanded(
+          child: ShellStageTopBleed(
+            top: MediaQuery.paddingOf(context).top,
+            child: NavRailStage(
+              child: SafeArea(
+                left: false,
+                right: false,
+                bottom: false,
+                child: _homeContentPane(),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+
     return Scaffold(
       resizeToAvoidBottomInset: false,
-      body: SafeArea(
-        // 镂空脊：侧栏色块铺到窗口上沿（自绘标题行浮在其上），顶部安全区改由
-        // 侧栏内容与内容区各自让开。
-        top: !navRailBleedsToTop(context),
+      body: NavRailSafeArea(
+        // 镂空脊 / Apple 贴边侧栏：侧栏色块铺到窗口上沿（自绘标题行浮在其上），
+        // 顶部安全区改由侧栏内容与内容区各自让开（[NavRailSafeArea]）。
         // 这里曾是 macOS 交通灯保留带（BUG-869）：透明标题栏 + full-size content
         // view 下交通灯不计入 SafeArea，会压住导航 rail 顶部。macOS 现在与 Windows
         // 一样自绘顶栏、交通灯在 `main()` 里被隐藏，rail 本来就落在顶栏之下，
@@ -2105,63 +2155,21 @@ class _HomePageState extends BasePageState<HomePage>
         // NavRailContentSync 与 buildBody），免得它们每帧重排；可见内容照常
         // 随 rail 重排，否则右侧贴边内容整段过渡被裁、结束时弹回（BUG-3447）。
         child: NavRailContentSync(
-          child:
-              isGlassDesign(context) &&
-                  adaptiveNavSidebarByWindow(context, sizeClass: sizeClass)
-              ? _appleSidebarShell(
-                  tabs: tabs,
-                  reversed: reversed,
-                  displayItems: displayItems,
-                  visualIndex: visualIndex,
-                  selectVisual: selectVisual,
-                )
-              : Row(
-                  children: [
-                    // Each rail destination is its own gamepad/keyboard focus target,
-                    // so the app focus ring hugs the single selected item; D-pad
-                    // Up/Down steps between them and Left/Right leaves to the content.
-                    FocusTraversalGroup(
-                      child: ValueListenableBuilder<bool?>(
-                        valueListenable: appModel.navRailExpandedNotifier,
-                        builder: (BuildContext context, bool? userExpanded, _) {
-                          // 默认按尺寸档（expanded 档展开、medium 档收起）；MD3 下
-                          // rail 顶部菜单钮可手动切换并记住（M3E 展开 rail 取代旧侧边
-                          // 抽屉）。玻璃设计系统恒按尺寸档。
-                          final bool extended = adaptiveNavRailExtended(
-                            context,
-                            sizeClass: sizeClass,
-                            userExpanded: userExpanded,
-                          );
-                          return adaptiveNavRail(
-                            context: context,
-                            currentIndex: visualIndex,
-                            onTap: selectVisual,
-                            items: displayItems,
-                            leading: const NavRailBrandButton(),
-                            extended: extended,
-                            onToggleExtended: () => unawaited(
-                              appModel.setNavRailExpanded(!extended),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                    // 镂空脊：内容区起始边读成一块大圆角「舞台」。
-                    Expanded(
-                      child: ShellStageTopBleed(
-                        top: MediaQuery.paddingOf(context).top,
-                        child: NavRailStage(
-                          child: SafeArea(
-                            left: false,
-                            right: false,
-                            bottom: false,
-                            child: _homeContentPane(),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+          child: FushiSkinSwitch(
+            apple: (BuildContext _) =>
+                adaptiveNavSidebarByWindow(context, sizeClass: sizeClass)
+                ? _appleSidebarShell(
+                    tabs: tabs,
+                    reversed: reversed,
+                    displayItems: displayItems,
+                    visualIndex: visualIndex,
+                    selectVisual: selectVisual,
+                  )
+                // 窄窗（medium 档 / 横屏手机）是 rail 窄条：Apple 侧栏没有展开钮，
+                // 恒按窗口。
+                : railRow(honorUserToggle: false),
+            material: (BuildContext _) => railRow(honorUserToggle: true),
+          ),
         ),
       ),
     );
@@ -2215,11 +2223,8 @@ class _HomePageState extends BasePageState<HomePage>
       child: ValueListenableBuilder<bool?>(
         valueListenable: appModel.navRailExpandedNotifier,
         builder: (BuildContext context, bool? userExpanded, _) {
-          final bool tabBar = adaptiveAppleTabBarMode(
-            context,
-            sizeClass: WindowSizeClass.expanded,
-            userExpanded: userExpanded,
-          );
+          // 只在窗口给侧栏时走到这里：收成标签栏 = 用户把 rail 记成「收起」。
+          final bool tabBar = userExpanded == false;
           return AppleSidebarTabsShell(
             libraryHost: _sidebarLibraryHost,
             items: displayItems,
@@ -4259,24 +4264,18 @@ class _HomePageState extends BasePageState<HomePage>
   ///   底部 padding 已含底栏高度，所以从它往上留一段间距即可。
   /// - 其余（桌面、Apple 无标题行的 tab）：右下 FAB。
   Widget _buildBackgroundTasksFab() {
-    final bool stacked = _inMobileLayout && !isGlassDesign(context);
+    final _HomeShellSkin skin = _HomeShellSkin.of(context);
+    final bool stacked =
+        _inMobileLayout && skin.backgroundTasksFabStacksOverNavFab;
     final Widget fab = ListenableBuilder(
       listenable: _backgroundTasksListenable,
       builder: (BuildContext context, _) {
         final List<BackgroundTask> tasks = _backgroundTasks();
         // 进度环贴着按钮内沿画：边长取 [FushiFab] 在当前设计系统下的实际边长
         // 再各让 5dp（MD3 56 → 46；Apple 移动 50 → 40、桌面 44 → 34）。
-        final ({double size, double iconSize}) ring = isGlassDesign(context)
-            ? fushiAppleCompact(context)
-                  ? (
-                      size: 44 * fushiAppleMacScale(context) - 10,
-                      iconSize: 18 * fushiAppleMacScale(context),
-                    )
-                  : (size: 40, iconSize: 22)
-            : (
-                size: fushiFabMetrics(FushiFabSize.regular).extent - 10,
-                iconSize: 22,
-              );
+        final ({double size, double iconSize}) ring = skin.backgroundTasksRing(
+          context,
+        );
         return FushiFab(
           key: const ValueKey<String>('video-source-background-task-panel'),
           // 首页还有底栏的「查词」FAB：不参与路由 Hero，免得同一路由里两颗
@@ -4551,7 +4550,7 @@ class _GlassContentSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final bool solid =
-        isGlassDesign(context) &&
+        _HomeShellSkin.of(context).contentSurfaceFillsTranslucentPage &&
         theme.scaffoldBackgroundColor.a < 1 &&
         !FushiPageBackdrop.activeOf(context);
     // 底色画在不参与命中测试的背景槽里：ColoredBox 自身是 opaque 命中，直接
@@ -4830,11 +4829,13 @@ class _StandaloneDictionaryRoute extends StatelessWidget {
 @visibleForTesting
 String? homeShellTitleFor(
   HomeTab tab, {
-  required bool apple,
+  required bool titleInNavigationBar,
   required bool compact,
   bool redesign = false,
 }) {
-  if (compact && !apple && !_HomePageState._tabHasFloatingChrome(tab)) {
+  if (compact &&
+      !titleInNavigationBar &&
+      !_HomePageState._tabHasFloatingChrome(tab)) {
     return null;
   }
   // 重设计外壳（[redesign]，[shellRedesignActive]）下查词页自己画页头大字
@@ -4869,7 +4870,7 @@ String? homeShellTitleFor(
 @visibleForTesting
 String? homeShellBarTitleFor(
   HomeTab tab, {
-  required bool apple,
+  required bool titleInNavigationBar,
   required bool compact,
   bool redesign = false,
 }) {
@@ -4878,7 +4879,7 @@ String? homeShellBarTitleFor(
   if (mastheadOwnsTitle) return null;
   return homeShellTitleFor(
     tab,
-    apple: apple,
+    titleInNavigationBar: titleInNavigationBar,
     compact: compact,
     redesign: redesign,
   );
@@ -4931,10 +4932,10 @@ bool homeTabOwnsTopScrollEdge(HomeTab tab, {required bool redesign}) =>
 ///   只管补刮、不显示同步进度，不能再顶替这颗入口。
 @visibleForTesting
 bool homeBackgroundTasksHostedByChrome({
-  required bool apple,
+  required bool tasksInNavigationBar,
   required bool shellTitleVisible,
 }) {
-  if (!apple) return false;
+  if (!tasksInNavigationBar) return false;
   return shellTitleVisible;
 }
 
@@ -4960,4 +4961,97 @@ class _HomeShellActionsSlot extends FushiShellActionsSlot {
       ],
     );
   }
+}
+
+/// 首页外壳在两套设计系统下的 chrome 取舍（页面级皮肤契约，[fushiSkinContractOf]）。
+sealed class _HomeShellSkin implements FushiSkinContract {
+  const _HomeShellSkin();
+
+  static _HomeShellSkin of(BuildContext context) =>
+      fushiSkinContractOf<_HomeShellSkin>(
+        context,
+        material: const _HomeShellMaterialSkin(),
+        apple: const _HomeShellAppleSkin(),
+      );
+
+  /// 外壳大标题叠在库页浮动工具区之上、恒为收起的标题胶囊（M3E）；Apple 是标准
+  /// 导航栏大标题，随滚动收起。
+  bool get titleOverlaysFloatingChrome;
+
+  /// 页面名常驻导航栏大标题（Apple，窄窗也画）；M3E 窄窗只给叠放浮动工具区的
+  /// 库页画。
+  bool get titleInNavigationBar;
+
+  /// 「后台任务」入口进导航栏（外壳大标题行右侧的 bar button，Apple）；M3E 是 FAB。
+  bool get backgroundTasksInNavigationBar;
+
+  /// 手机上「后台任务」FAB 叠在悬浮底栏的「查词」FAB 正上方（M3E）。
+  bool get backgroundTasksFabStacksOverNavFab;
+
+  /// 外壳在内容区顶部画 scroll edge soft 带（Apple）。
+  bool get shellDrawsTopScrollEdge;
+
+  /// 页面底半透明时内容区垫一层不透明 surface（Apple 内容层是实色）。
+  bool get contentSurfaceFillsTranslucentPage;
+
+  /// 「后台任务」FAB 里的进度环：贴着按钮内沿，边长取 [FushiFab] 在当前设计系统
+  /// 下的实际边长再各让 5dp（MD3 56 → 46；Apple 移动 50 → 40、桌面 44 → 34）。
+  ({double size, double iconSize}) backgroundTasksRing(BuildContext context);
+}
+
+final class _HomeShellMaterialSkin extends _HomeShellSkin {
+  const _HomeShellMaterialSkin();
+
+  @override
+  bool get titleOverlaysFloatingChrome => true;
+
+  @override
+  bool get titleInNavigationBar => false;
+
+  @override
+  bool get backgroundTasksInNavigationBar => false;
+
+  @override
+  bool get backgroundTasksFabStacksOverNavFab => true;
+
+  @override
+  bool get shellDrawsTopScrollEdge => false;
+
+  @override
+  bool get contentSurfaceFillsTranslucentPage => false;
+
+  @override
+  ({double size, double iconSize}) backgroundTasksRing(BuildContext context) =>
+      (size: fushiFabMetrics(FushiFabSize.regular).extent - 10, iconSize: 22);
+}
+
+final class _HomeShellAppleSkin extends _HomeShellSkin {
+  const _HomeShellAppleSkin();
+
+  @override
+  bool get titleOverlaysFloatingChrome => false;
+
+  @override
+  bool get titleInNavigationBar => true;
+
+  @override
+  bool get backgroundTasksInNavigationBar => true;
+
+  @override
+  bool get backgroundTasksFabStacksOverNavFab => false;
+
+  @override
+  bool get shellDrawsTopScrollEdge => true;
+
+  @override
+  bool get contentSurfaceFillsTranslucentPage => true;
+
+  @override
+  ({double size, double iconSize}) backgroundTasksRing(BuildContext context) =>
+      fushiAppleCompact(context)
+      ? (
+          size: 44 * fushiAppleMacScale(context) - 10,
+          iconSize: 18 * fushiAppleMacScale(context),
+        )
+      : (size: 40, iconSize: 22);
 }
