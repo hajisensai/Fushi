@@ -60,7 +60,7 @@
 | [BUG-5851](bugs/BUG-5851-overlay-mine-sentence-bridge-never-reaches-repo.md) | 🚧 | 🚧 | overlay-mine-sentence-bridge-never-reaches-repo |
 | [BUG-5850](bugs/BUG-5850-galgame-scrape-dialog-use-does-not-close.md) | 🚧 | 🚧 | galgame-scrape-dialog-use-does-not-close |
 | [BUG-5849](bugs/BUG-5849-beforeopen-long-lived-subscriptions-trapped-in-drift-open-zone.md) | ✅ | ✅ | beforeopen-long-lived-subscriptions-trapped-in-drift-open-zone |
-| [BUG-5848](bugs/BUG-5848-root-registry-snapshot-read-after-close.md) | 🚧 | 🚧 | 偏好快照替换后 RootRegistry 的 unawaited 重读与关库竞争 |
+| [BUG-5848](bugs/BUG-5848-root-registry-snapshot-read-after-close.md) | ✅ | ✅ | 偏好快照替换后 RootRegistry 的 unawaited 重读与关库竞争 |
 | [BUG-5847](bugs/BUG-5847-stored-path-join-mixed-separators-windows-forward-slash-root.md) | ✅ | ✅ | stored-path-join-mixed-separators-windows-forward-slash-root |
 | [BUG-5846](bugs/BUG-5846-develop-tip-ci-test-reds-outside-batch3.md) | 🚧 | 🚧 | develop-tip-ci-test-reds-outside-batch3 |
 | [BUG-5845](bugs/BUG-5845-home-dashboard-continue-logo-tile-test-timeout.md) | 🚧 | 🚧 | home-dashboard-continue-logo-tile-test-timeout |

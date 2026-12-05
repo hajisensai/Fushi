@@ -107,6 +107,56 @@ void main() {
     expect(rootRegistry.tryResolve(inSource), isNull, reason: '测试库关掉后它定义的根清掉');
   });
 
+  test('偏好底表整体替换后紧接着关库：快照驱动的重读随关库收尾，不冒未捕获错误（BUG-5848）', () async {
+    // 快照替换（切 Profile / 设置导入 / 跨进程水位）触发的重读与关库竞争：重读必须是这条
+    // 连接登记的后台工作，关库封口后等它退出或打断它；漏登记时它会在已封口的连接上被拒，
+    // 以未捕获的 DatabaseWorkCancelledException 冒出。
+    rootRegistry.registerRoots(
+      StorageRootTable(<StorageRootId, String>{StorageRootId.documents: '/d'}),
+    );
+    final List<Object> uncaught = <Object>[];
+    final Completer<void> done = Completer<void>();
+    runZonedGuarded(
+      () async {
+        for (final PrefsSnapshotCause cause in <PrefsSnapshotCause>[
+          PrefsSnapshotCause.profileSwitch,
+          PrefsSnapshotCause.settingsImport,
+          PrefsSnapshotCause.crossProcess,
+        ]) {
+          final FushiDatabase db = FushiDatabase.forTesting(
+            NativeDatabase.memory(),
+          );
+          await db.insertMediaSource(
+            MediaSourcesCompanion.insert(
+              label: 'anime',
+              mediaKind: 'video',
+              transport: const Value<String>('local'),
+              rootPath: '/mnt/anime',
+              createdAt: 1,
+            ),
+          );
+          await db.prefsCore.load();
+          await db.prefsCore.reload(cause);
+          await db.close().timeout(const Duration(seconds: 10));
+        }
+        // 让被打断的重读（若漏登记）有机会把错误冒到本 Zone。
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        done.complete();
+      },
+      (Object error, StackTrace _) {
+        uncaught.add(error);
+        if (!done.isCompleted) done.complete();
+      },
+    );
+    await done.future;
+    expect(uncaught, isEmpty);
+    expect(
+      rootRegistry.toStored('/mnt/anime/e1.mkv'),
+      StoredPath.external('/mnt/anime/e1.mkv'),
+      reason: '关掉的库定义的根不留在注册表里',
+    );
+  });
+
   test('本连接事务里绕过写入口直接增来源：事务返回时注册表已是新的（写库方自己重读，不另起脱钩的重读）', () async {
     rootRegistry.registerRoots(
       StorageRootTable(<StorageRootId, String>{StorageRootId.documents: '/d'}),
