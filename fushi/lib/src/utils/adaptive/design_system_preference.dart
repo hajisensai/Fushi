@@ -136,6 +136,10 @@ final class DesignSystemPreference {
     ShellLayoutInstallDefault installDefault,
   ) => _glassDesign ? ShellContentLayout.grid : installDefault.layout;
 
+  /// 主题工厂里设计系统相关的两项输入（[themeDataInputs] 用的也是这两项）。
+  FushiDesignSystemInputs get designSystemInputs =>
+      FushiDesignSystemInputs(glassDesign: _glassDesign, glass: glassMaterial);
+
   /// 主题工厂的全部输入：设计系统相关的两项（生效玻璃画质、是否 Apple 设计系统）由本对象
   /// 填，其余由主题模型给。值相等即可复用同一份 ThemeData。
   FushiThemeDataInputs themeDataInputs({
@@ -148,8 +152,8 @@ final class DesignSystemPreference {
     scheme: scheme,
     textTheme: textTheme,
     eink: eink,
-    glass: glassMaterial,
-    glassDesign: _glassDesign,
+    glass: designSystemInputs.glass,
+    glassDesign: designSystemInputs.glassDesign,
     shell: shell,
     monochromeAccent: monochromeAccent,
   );

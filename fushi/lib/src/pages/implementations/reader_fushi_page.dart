@@ -309,8 +309,8 @@ import 'package:fushi/src/shortcuts/global_navigation.dart'
         readDesktopWindowFullscreen,
         setDesktopWindowFullscreen;
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
+import 'package:fushi/src/utils/components/fushi_skin.dart'
+    show FushiSkinStyle, FushiSkinSwitch, fushiStyleBySkin;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassContainer, LiquidRoundedSuperellipse;
 import 'package:fushi/src/utils/fushi_icons.dart';

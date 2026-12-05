@@ -492,9 +492,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
         _audiobook.controller != null &&
         _audiobook.controller!.chapterCueCount > 0;
     final ThemeData theme = Theme.of(overlayContext);
-    final bool glass = isGlassDesign(overlayContext);
     // 工具条高度：MD3 条与 Apple 玻璃胶囊同高。定位由
-    // [ReaderSelectionToolbarLayout] 负责，这个常量只服务 glass 分支的形状
+    // [ReaderSelectionToolbarLayout] 负责，这个常量只服务 Apple 分支的形状
     // （`const LiquidRoundedSuperellipse(borderRadius: barHeight / 2)` 要求它是 const）。
     const double barHeight = kMinInteractiveDimension;
 
@@ -533,47 +532,44 @@ extension _ReaderChrome on _ReaderFushiPageState {
           gripBoxes: gripBoxes,
           safeInsets: MediaQuery.paddingOf(overlayContext),
         ),
-        child: glass
-            // Apple：iOS 26 文本编辑菜单——浮在正文上的液态玻璃胶囊（控件层），
-            // 高度同 MD3 条（[barHeight]），定位算法不变。iOS / macOS 正文是
-            // 原生 WebView 平台视图，着色器采不到它，走 BackdropFilter 回退。
-            ? LayoutBuilder(
-                builder: (BuildContext context, BoxConstraints constraints) {
-                  return Align(
-                    alignment: Alignment.center,
-                    child: GlassContainer(
-                      useOwnLayer: true,
-                      quality: fushiGlassQuality(
-                        overlayContext,
-                        prominent: true,
-                      ),
-                      settings: fushiGlassSettingsOverPlatformView(
-                        overlayContext,
-                      ),
-                      shape: const LiquidRoundedSuperellipse(
-                        borderRadius: barHeight / 2,
-                      ),
-                      platformViewBackdrop: fushiGlassOverPlatformView(
-                        overlayContext,
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4.0),
-                        child: ReaderGlassSelectionActionRow(
-                          items: actionItems,
-                          maxWidth: constraints.maxWidth - 8.0,
-                          barHeight: barHeight,
-                        ),
-                      ),
+        // M3E：Expressive 浮动操作条；Apple：iOS 26 文本编辑菜单——浮在正文上的
+        // 液态玻璃胶囊（控件层），高度同 MD3 条（[barHeight]），定位算法不变。
+        // iOS / macOS 正文是原生 WebView 平台视图，着色器采不到它，走
+        // BackdropFilter 回退。
+        child: FushiSkinSwitch(
+          material: (BuildContext context) => ReaderSelectionActionBar(
+            color:
+                theme.popupMenuTheme.color ??
+                theme.colorScheme.surfaceContainerHigh,
+            items: actionItems,
+          ),
+          apple: (BuildContext context) => LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints constraints) {
+              return Align(
+                alignment: Alignment.center,
+                child: GlassContainer(
+                  useOwnLayer: true,
+                  quality: fushiGlassQuality(overlayContext, prominent: true),
+                  settings: fushiGlassSettingsOverPlatformView(overlayContext),
+                  shape: const LiquidRoundedSuperellipse(
+                    borderRadius: barHeight / 2,
+                  ),
+                  platformViewBackdrop: fushiGlassOverPlatformView(
+                    overlayContext,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                    child: ReaderGlassSelectionActionRow(
+                      items: actionItems,
+                      maxWidth: constraints.maxWidth - 8.0,
+                      barHeight: barHeight,
                     ),
-                  );
-                },
-              )
-            : ReaderSelectionActionBar(
-                color:
-                    theme.popupMenuTheme.color ??
-                    theme.colorScheme.surfaceContainerHigh,
-                items: actionItems,
-              ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
       ),
     );
   }
@@ -1810,9 +1806,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
     if (!audio && !dock) return 0;
     if (!_floatingToolbars) return _readerChromeHeight;
     double extent = kReaderFloatingBarMargin;
-    // 迷你播放条：M3E 72（胶囊 + 底边波浪进度），Apple 64。
     if (audio) {
-      extent += isGlassDesign(context) ? kFushiFloatingToolbarExtent : 72;
+      extent += _ReaderFloatingChromeStyle.of(context).miniPlayerExtent;
     }
     if (dock) extent += kFushiFloatingToolbarExtent;
     if (audio && dock) extent += kFushiFloatingToolbarFabGap;
@@ -1888,17 +1883,13 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final Color bg = _themeBackgroundColor();
     final Color fg = _themeTextColor();
     final FushiReaderPalette? palette = _followThemePalette;
-    if (palette != null && !isGlassDesign(context)) {
-      return FushiFloatingToolbarColors(
-        container: palette.chromeContainer,
-        foreground: fg,
-      );
-    }
+    final _ReaderFloatingChromeStyle style = _ReaderFloatingChromeStyle.of(
+      context,
+    );
     return FushiFloatingToolbarColors(
-      container: Color.alphaBlend(
-        fg.withValues(alpha: isGlassDesign(context) ? 0.05 : 0.08),
-        bg,
-      ),
+      container:
+          (palette == null ? null : style.paletteContainer(palette)) ??
+          Color.alphaBlend(fg.withValues(alpha: style.paperTintAlpha), bg),
       foreground: fg,
     );
   }
@@ -4099,9 +4090,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
       readerDark: _isReaderThemeDark,
       buildColorScheme: appModel.themeNotifier.buildColorScheme,
       textTheme: appModel.textTheme,
-      glassDesign:
-          appModel.themeNotifier.designSystemPreference.designSystem == 'glass',
-      glass: appModel.themeNotifier.designSystemPreference.glassMaterial,
+      designSystemInputs:
+          appModel.themeNotifier.designSystemPreference.designSystemInputs,
       monochromeAccent: appModel.themeNotifier.appThemeKey == 'system-theme',
       shell: appModel.themeNotifier.shellTheme,
       // 歌词模式：弹窗跟歌词页同一份封面取色 scheme（MD3）；退出后这里回到 null，
@@ -4731,25 +4721,23 @@ class ReaderSelectionActionBar extends StatelessWidget {
   /// 窄条图标键：MD3 原样是 SDK [IconButton]（像素不变）；Apple 走
   /// [FushiIconButtonControl] 的 plain 形态（无底、按下变淡、桌面悬停 tertiaryFill）。
   Widget _iconButton(BuildContext context, ReaderSelectionActionItem item) {
-    if (isGlassDesign(context)) {
-      return FushiIconButtonControl(
+    const BoxConstraints constraints = BoxConstraints(
+      minWidth: kMinInteractiveDimension,
+      minHeight: kMinInteractiveDimension,
+    );
+    return FushiSkinSwitch(
+      material: (BuildContext context) => IconButton(
         icon: Icon(item.icon, size: 20),
         tooltip: item.label,
-        constraints: const BoxConstraints(
-          minWidth: kMinInteractiveDimension,
-          minHeight: kMinInteractiveDimension,
-        ),
+        constraints: constraints,
         onPressed: item.onPressed,
-      );
-    }
-    return IconButton(
-      icon: Icon(item.icon, size: 20),
-      tooltip: item.label,
-      constraints: const BoxConstraints(
-        minWidth: kMinInteractiveDimension,
-        minHeight: kMinInteractiveDimension,
       ),
-      onPressed: item.onPressed,
+      apple: (BuildContext context) => FushiIconButtonControl(
+        icon: Icon(item.icon, size: 20),
+        tooltip: item.label,
+        constraints: constraints,
+        onPressed: item.onPressed,
+      ),
     );
   }
 
@@ -4977,4 +4965,41 @@ enum _ReaderNavLanding {
 
   /// 「按字数跳转」所在的搜索页（歌词模式「进度跳转」键）。
   positionJump,
+}
+
+/// 阅读器悬浮胶囊（迷你播放条 / 底部悬浮工具栏）在两套设计系统下的取值（O2）。
+@immutable
+class _ReaderFloatingChromeStyle implements FushiSkinStyle {
+  const _ReaderFloatingChromeStyle({
+    required this.miniPlayerExtent,
+    required this.paperTintAlpha,
+    required this.paletteContainer,
+  });
+
+  static _ReaderFloatingChromeStyle of(BuildContext context) =>
+      fushiStyleBySkin<_ReaderFloatingChromeStyle>(
+        context,
+        material: () => _ReaderFloatingChromeStyle(
+          miniPlayerExtent: 72,
+          paperTintAlpha: 0.08,
+          paletteContainer: (FushiReaderPalette palette) =>
+              palette.chromeContainer,
+        ),
+        apple: () => _ReaderFloatingChromeStyle(
+          miniPlayerExtent: kFushiFloatingToolbarExtent,
+          paperTintAlpha: 0.05,
+          paletteContainer: (FushiReaderPalette _) => null,
+        ),
+      );
+
+  /// 迷你播放条高度：M3E 72（胶囊 + 底边波浪进度），Apple 64。
+  final double miniPlayerExtent;
+
+  /// 胶囊底色 = 纸色上叠这一层正文色（M3E 8% / Apple 5%）。
+  final double paperTintAlpha;
+
+  /// 「跟随主题」阅读配色下的胶囊底色：M3E 取
+  /// [FushiReaderPalette.chromeContainer]（与纸色同色相、层级分明）；Apple 不用
+  /// （null = 走纸色叠正文色）。
+  final Color? Function(FushiReaderPalette palette) paletteContainer;
 }

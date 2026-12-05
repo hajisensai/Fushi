@@ -46,7 +46,7 @@ class DictionaryPopupTheme {
 /// 正文 CSS 的 `einkDark` 同一真值；[buildColorScheme] 传 `AppModel.buildColorScheme`，
 /// 它在墨水屏下本就返回纯黑白 ColorScheme。
 ///
-/// [textTheme] / [glassDesign] / [glass] / [monochromeAccent] 取 app
+/// [textTheme] / [designSystemInputs] / [monochromeAccent] 取 app
 /// 当前值，原样交给 [buildFushiThemeData]：覆盖主题因此同样挂上 `FushiGlassTheme` 与
 /// `FushiAppleColors`，书内查词弹窗在 Apple 设计系统下不回落成 MD3。墨水屏下 Apple
 /// 设计系统本就不生效（`buildFushiThemeData` 内 `glassDesign && !eink`）。
@@ -73,8 +73,7 @@ DictionaryPopupTheme resolveDictionaryPopupTheme({
   required bool readerDark,
   required ColorScheme Function(Brightness brightness) buildColorScheme,
   required TextTheme textTheme,
-  bool glassDesign = false,
-  FushiGlassMaterial glass = FushiGlassMaterial.off,
+  FushiDesignSystemInputs designSystemInputs = FushiDesignSystemInputs.material,
   bool monochromeAccent = false,
   FushiShellTheme shell = const FushiShellTheme(),
   ColorScheme? lyricsCoverScheme,
@@ -84,7 +83,8 @@ DictionaryPopupTheme resolveDictionaryPopupTheme({
       ? (einkDark ? Brightness.dark : Brightness.light)
       : (readerDark ? Brightness.dark : Brightness.light);
   final ColorScheme scheme = buildColorScheme(brightness);
-  final bool apple = glassDesign && !eink;
+  final FushiGlassMaterial glass = designSystemInputs.glass;
+  final bool apple = designSystemInputs.glassDesign && !eink;
   if (apple && lyricsMode) {
     // 与歌词页同一配方：app 明暗的 Apple 主题 → 深色档（app 已是深色时原样）。
     final ThemeData dark = FushiAppleDarkTier.darkTierOf(
