@@ -12,7 +12,8 @@
 ///   Kavita 采用都拒收这种书；作品页标已读 / 未读（[markChaptersRead]）按形态转交给它。
 /// - **章节式作品**没有书级进度，各章状态的一切写入都经本类：阅读器的章会话
 ///   （[openChapterSession]）、互联按章 LWW 落地（[landWhere]）、Kavita 采用服务器
-///   （[adoptChapter] / [adoptChapters]）、作品页标已读 / 未读（[markChaptersRead]）。每次
+///   （[adoptChapter] / [adoptChapters]）、作品页标已读 / 未读（[markChaptersRead]）、备份
+///   合并（[adoptBackupStates]，按形态分派，单章作品那一章转交书级进度仓）。每次
 ///   写进去都在 [landings] 上广播，开着的章会话据此判断要不要跟过去——与书级进度仓的会话
 ///   同一条裁决（fushi_core 的 [decideSessionWrite]）：阅读器在某章上没翻过，关书 flush 不会
 ///   把会话期间别的写者落进来的更新章状态盖回去。
@@ -29,12 +30,19 @@ library;
 
 import 'dart:async';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:fushi_audio/fushi_audio_core.dart'
     show
+        AbsentLocally,
+        AdoptedProgressWrite,
+        DecidedAgainst,
         LocalProgressWrite,
         ReaderCharAnchor,
         ReaderPosition,
-        ReaderProgressStore;
+        ReaderProgressGuard,
+        ReaderProgressStore,
+        ReaderProgressWrite,
+        SourceNewer;
 import 'package:fushi_core/fushi_core.dart';
 
 /// 一章读到哪。
@@ -211,6 +219,184 @@ final class MangaProgressStore {
     return written;
   }
 
+  /// 备份合并带来的章状态（BUG-5841）：按书分组，每本书按形态走它唯一的写路径——
+  ///
+  /// - **章节式作品**：经 [landWhere] 落（一个事务、写下的每章广播给开着的章会话）；
+  /// - **单章作品**：只认它那一章的 key。那一章是书级进度，经书级进度仓
+  ///   （`ReaderProgressStore`）提交，裁决与落地广播都在那里，篇幅 / 读完标记作为附带写入
+  ///   随同一事务落；阅读时刻随书级进度（书级进度仓的落库原语：阅读时刻 = 这份进度的时刻）；
+  /// - **书不在库 / 是文字书**：不落（备份里这本书没跟着进来，不留孤儿章状态）。
+  ///
+  /// [guard] 只收 [SourceNewer]（备份那一章的戳严格新于本机、或本机没有这一章）与
+  /// [AbsentLocally]（只补本机没有的）；[DecidedAgainst] 是网络往返的比较后写入，备份合并
+  /// 没有这种基线，传来是调用方违约（[ContractError]）。戳的纪律与书级进度仓同一套：两边
+  /// 按可信戳比较（超限毒戳按 0），落地截到未来余量内。章节式作品落行时阅读时刻取两边较大
+  /// 的（[FushiDatabase.upsertMangaChapterStatesWhere]）。
+  ///
+  /// 返回真的落了库的章数。
+  Future<int> adoptBackupStates(
+    List<MangaChapterStateRow> rows, {
+    required ReaderProgressGuard guard,
+  }) async {
+    final int nowMs = DateTime.now().millisecondsSinceEpoch;
+    int landed = 0;
+    for (final MapEntry<String, List<MangaChapterStateRow>> book
+        in _backupRowsByBook(rows).entries) {
+      switch (await _shapeOf(book.key)) {
+        case MangaChapteredProgress():
+          final Map<String, int> sourceStamps = <String, int>{
+            for (final MangaChapterStateRow row in book.value)
+              row.chapterKey: row.updatedAt,
+          };
+          landed += (await landWhere(
+            bookUid: book.key,
+            rows: <MangaChapterStateRow>[
+              for (final MangaChapterStateRow row in book.value)
+                _cappedBackupRow(row, nowMs: nowMs),
+            ],
+            replaces:
+                (MangaChapterStateRow? existing, MangaChapterStateRow row) =>
+                    _backupReplaces(
+                      existing,
+                      sourceStamps[row.chapterKey]!,
+                      guard,
+                      nowMs: nowMs,
+                    ),
+          )).length;
+        case MangaVolumeProgress(:final String chapterKey):
+          final MangaChapterStateRow? row = _volumeRow(book.value, chapterKey);
+          if (row == null) continue;
+          final bool written = await _commitVolume(
+            _volumeWrite(row, guard),
+            chapterKey: chapterKey,
+            pageCount: row.pageCount,
+            readAt: row.readAt,
+            unread: row.readAt == null,
+          );
+          if (written) landed++;
+        case TextBookProgress() || null:
+          continue;
+      }
+    }
+    return landed;
+  }
+
+  /// [adoptBackupStates] 按现在的库会落几章（只读：不开事务、不写；备份合并的预览）。
+  /// 与 [adoptBackupStates] 同一套分派与裁决。
+  Future<int> countBackupLandings(
+    List<MangaChapterStateRow> rows, {
+    required ReaderProgressGuard guard,
+  }) async {
+    final int nowMs = DateTime.now().millisecondsSinceEpoch;
+    int landed = 0;
+    for (final MapEntry<String, List<MangaChapterStateRow>> book
+        in _backupRowsByBook(rows).entries) {
+      switch (await _shapeOf(book.key)) {
+        case MangaChapteredProgress():
+          final Map<String, MangaChapterStateRow> existing = await _db
+              .getMangaChapterStates(book.key);
+          for (final MangaChapterStateRow row in book.value) {
+            if (_backupReplaces(
+              existing[row.chapterKey],
+              row.updatedAt,
+              guard,
+              nowMs: nowMs,
+            )) {
+              landed++;
+            }
+          }
+        case MangaVolumeProgress(:final String chapterKey):
+          final MangaChapterStateRow? row = _volumeRow(book.value, chapterKey);
+          if (row == null) continue;
+          landed += await ReaderProgressStore(
+            _db,
+          ).countLandings(<AdoptedProgressWrite>[_volumeWrite(row, guard)]);
+        case TextBookProgress() || null:
+          continue;
+      }
+    }
+    return landed;
+  }
+
+  /// 备份行按书分组（空 uid / 空章 key 的行不收；同一章出现多次取最后一行）。
+  static Map<String, List<MangaChapterStateRow>> _backupRowsByBook(
+    List<MangaChapterStateRow> rows,
+  ) {
+    final Map<String, Map<String, MangaChapterStateRow>> byBook =
+        <String, Map<String, MangaChapterStateRow>>{};
+    for (final MangaChapterStateRow row in rows) {
+      if (row.bookUid.isEmpty || row.chapterKey.isEmpty) continue;
+      (byBook[row.bookUid] ??=
+              <String, MangaChapterStateRow>{})[row.chapterKey] =
+          row;
+    }
+    return <String, List<MangaChapterStateRow>>{
+      for (final MapEntry<String, Map<String, MangaChapterStateRow>> e
+          in byBook.entries)
+        e.key: e.value.values.toList(growable: false),
+    };
+  }
+
+  /// 备份那一章（来源戳 [sourceStamp]，原值）该不该盖掉本机的 [existing]（见
+  /// [adoptBackupStates] 的 [ReaderProgressGuard] 口径）。
+  static bool _backupReplaces(
+    MangaChapterStateRow? existing,
+    int sourceStamp,
+    ReaderProgressGuard guard, {
+    required int nowMs,
+  }) => switch (guard) {
+    AbsentLocally() => existing == null,
+    SourceNewer() =>
+      existing == null ||
+          syncStampNewer(sourceStamp, existing.updatedAt, nowMs: nowMs),
+    DecidedAgainst() => throw ContractError.value(
+      guard,
+      'guard',
+      'a backup merge has no decided-against baseline',
+    ),
+  };
+
+  /// 备份行落地前把戳截到未来余量内（毒戳不随合并扩散进本库）。
+  static MangaChapterStateRow _cappedBackupRow(
+    MangaChapterStateRow row, {
+    required int nowMs,
+  }) {
+    final int? viewedAt = row.viewedAt;
+    return row.copyWith(
+      updatedAt: capFutureSyncStamp(row.updatedAt, nowMs: nowMs),
+      viewedAt: Value<int?>(
+        viewedAt == null ? null : capFutureSyncStamp(viewedAt, nowMs: nowMs),
+      ),
+    );
+  }
+
+  /// 单章作品 [chapterKey] 那一章的备份行（别的 key 不是这本书的进度，不收）。
+  static MangaChapterStateRow? _volumeRow(
+    List<MangaChapterStateRow> rows,
+    String chapterKey,
+  ) {
+    for (final MangaChapterStateRow row in rows) {
+      if (row.chapterKey == chapterKey) return row;
+    }
+    return null;
+  }
+
+  /// 单章作品那一章的备份行 → 交给书级进度仓的外来写入（书级进度是那一章的无损投影：
+  /// 页 = 段号，页内偏移 = 精确锚，-1「回到开头」标记 = 无锚；来源时刻原样交出，截断在进度仓）。
+  static AdoptedProgressWrite _volumeWrite(
+    MangaChapterStateRow row,
+    ReaderProgressGuard guard,
+  ) => AdoptedProgressWrite(
+    bookUid: row.bookUid,
+    sectionIndex: row.lastPage,
+    normCharOffset: 0,
+    charAnchor: row.lastFraction >= 0
+        ? ReaderCharAnchor.exact(row.lastFraction)
+        : ReaderCharAnchor.none,
+    sourceStamp: row.updatedAt,
+    guard: guard,
+  );
+
   /// Kavita 采用服务器一章的进度（[clearRead] 同时撤掉已读标记，同一个事务）。只收章节式
   /// 作品（Kavita 漫画条目恒是章节式）；书已删回 [MangaBookGone]。
   Future<MangaChapterWriteResult> adoptChapter({
@@ -315,10 +501,11 @@ final class MangaProgressStore {
     String chapterKey, {
     required bool read,
   }) async {
-    final ReaderProgressStore positions = ReaderProgressStore(_db);
-    final ReaderPosition? current = await positions.findByBookUid(bookUid);
+    final ReaderPosition? current = await ReaderProgressStore(
+      _db,
+    ).findByBookUid(bookUid);
     final int? anchor = current?.charOffset;
-    await positions.commit(
+    await _commitVolume(
       LocalProgressWrite(
         bookUid: bookUid,
         sectionIndex: current?.sectionIndex ?? 0,
@@ -329,14 +516,31 @@ final class MangaProgressStore {
         // 标未读一本没读过的书：本来就是未读，不凭空造一行。
         onlyIfPresent: !read,
       ),
-      alongside: () => _db.updateMangaChapterExtent(
-        bookUid: bookUid,
-        chapterKey: chapterKey,
-        readAt: read ? DateTime.now().millisecondsSinceEpoch : null,
-        unread: !read,
-      ),
+      chapterKey: chapterKey,
+      readAt: read ? DateTime.now().millisecondsSinceEpoch : null,
+      unread: !read,
     );
   }
+
+  /// 单章作品那一章的唯一写路径（本仓转交书级进度仓的那一处）：[write] 交书级进度仓裁决、
+  /// 落库、广播落地；写进去时篇幅 [pageCount] / 读完标记（[readAt]，[unread] 撤掉）作为附带
+  /// 写入随同一事务落。返回写进去没有。
+  Future<bool> _commitVolume(
+    ReaderProgressWrite write, {
+    required String chapterKey,
+    int? pageCount,
+    int? readAt,
+    bool unread = false,
+  }) async => (await ReaderProgressStore(_db).commit(
+    write,
+    alongside: () => _db.updateMangaChapterExtent(
+      bookUid: write.bookUid,
+      chapterKey: chapterKey,
+      pageCount: pageCount,
+      readAt: readAt,
+      unread: unread,
+    ),
+  )).written;
 
   /// 会话提交：读现行行、按 [decideSessionWrite] 裁决、需要时写入，同一个事务。
   Future<MangaChapterCommitOutcome> _commitSession(
