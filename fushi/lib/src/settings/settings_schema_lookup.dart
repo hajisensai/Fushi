@@ -990,8 +990,11 @@ SettingsDestination buildLookupDestination() {
             max: 6,
             divisions: 6,
             titleReadout: true,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.popupAutoExpandDictionaries.toDouble(),
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .popupDictionary
+                .popupAutoExpandDictionaries
+                .toDouble(),
             label: (double value) => value.round().toString(),
             onChanged: (SettingsContext settingsContext, double value) {
               settingsContext.appModel.prefsRepo.setPopupAutoExpandDictionaries(
@@ -1014,8 +1017,11 @@ SettingsDestination buildLookupDestination() {
             max: 4,
             divisions: 3,
             titleReadout: true,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.popupDictionaryColumns.toDouble(),
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .popupDictionary
+                .popupDictionaryColumns
+                .toDouble(),
             label: (double value) => value.round().toString(),
             onChanged: (SettingsContext settingsContext, double value) {
               settingsContext.appModel.prefsRepo.setPopupDictionaryColumns(

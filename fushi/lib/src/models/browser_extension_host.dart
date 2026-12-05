@@ -75,6 +75,24 @@ typedef PopupDictionaryCssInputs = ({
   Map<String, String> fontLanguages,
 });
 
+/// 查词弹窗外观 / 词典 CSS 输入的来源（弹窗入口域 `PopupDictionaryEntry` 实现）：浏览器扩展
+/// 下发主题变量与 CSS 尾段时按它组装，与 in-app 弹窗注入同源。
+abstract interface class PopupDictionaryStyleSource {
+  /// App 当前生效的查词弹窗外观输入。
+  PopupAppearanceInputs activePopupAppearance();
+
+  /// 按浏览器扩展所选的**非激活**配置算的查词弹窗外观输入。
+  PopupAppearanceInputs popupAppearanceForView(ProfileSettingsView view);
+
+  /// App 当前生效的弹窗词典 CSS 输入。
+  PopupDictionaryCssInputs activePopupDictionaryCssInputs();
+
+  /// 按浏览器扩展所选的**非激活**配置算的弹窗词典 CSS 输入。
+  PopupDictionaryCssInputs popupDictionaryCssInputsForView(
+    ProfileSettingsView view,
+  );
+}
+
 /// [BrowserExtensionHost] 对宿主（AppModel）的最小接口：每次用到时现读（不在构造时绑定某一代）。
 abstract interface class BrowserExtensionContext {
   /// 当前这一代的连接。
@@ -98,19 +116,8 @@ abstract interface class BrowserExtensionContext {
   /// 每一代关库前要等的收尾（网页视频沉浸桥封段落库）。
   void addDatabaseCloseQuiescer(Future<void> Function() quiesce);
 
-  /// App 当前生效的查词弹窗外观输入（查词域状态，在宿主上）。
-  PopupAppearanceInputs activePopupAppearance();
-
-  /// 按浏览器扩展所选的**非激活**配置算的查词弹窗外观输入。
-  PopupAppearanceInputs popupAppearanceForView(ProfileSettingsView view);
-
-  /// App 当前生效的弹窗词典 CSS 输入。
-  PopupDictionaryCssInputs activePopupDictionaryCssInputs();
-
-  /// 按浏览器扩展所选的**非激活**配置算的弹窗词典 CSS 输入。
-  PopupDictionaryCssInputs popupDictionaryCssInputsForView(
-    ProfileSettingsView view,
-  );
+  /// 查词弹窗外观 / 词典 CSS 的输入（弹窗入口域，与 in-app 弹窗注入同源）。
+  PopupDictionaryStyleSource get popupDictionary;
 
   /// 扩展查词用的远端查词服务（与互联 server 同一套实现）。
   FushiRemoteLookupService createRemoteLookupService();
@@ -159,7 +166,7 @@ class BrowserExtensionHost {
   RemotePopupDictionaryCss browserExtensionPopupDictionaryCss() =>
       _popupCss = _popupDictionaryCssReusing(
         _popupCss,
-        _context.activePopupDictionaryCssInputs(),
+        _context.popupDictionary.activePopupDictionaryCssInputs(),
       );
 
   /// 反馈 biLEesNqWb：[browserExtensionPopupDictionaryCss] 按浏览器扩展所选的**非激活**
@@ -169,7 +176,7 @@ class BrowserExtensionHost {
   ) {
     final RemotePopupDictionaryCss css = _popupDictionaryCssReusing(
       _popupCssByProfile[view.profileId],
-      _context.popupDictionaryCssInputsForView(view),
+      _context.popupDictionary.popupDictionaryCssInputsForView(view),
     );
     _popupCssByProfile[view.profileId] = css;
     return css;
@@ -224,7 +231,10 @@ class BrowserExtensionHost {
   /// （`'dark'` / `'light'`，已由 `remoteLookupColorSchemeOf` 校验）；null = 跟随 app
   /// 当前明暗。用户覆盖色（[PopupAppearanceInputs.overrideDictionaryColor]）不随它变，与 in-app 弹窗同律。
   Map<String, String> browserExtensionThemeColors(String? colorScheme) =>
-      _themeColorsFrom(colorScheme, _context.activePopupAppearance());
+      _themeColorsFrom(
+        colorScheme,
+        _context.popupDictionary.activePopupAppearance(),
+      );
 
   /// 反馈 biLEesNqWb：[browserExtensionThemeColors] 按浏览器扩展所选的**非激活**配置算
   /// ——主题、弹窗列数 / 字号 / 尺寸 / 滚动 / 滑动关闭 / 音调去重都取 [view]；墨水屏是设备
@@ -232,7 +242,10 @@ class BrowserExtensionHost {
   Map<String, String> browserExtensionThemeColorsForView(
     ProfileSettingsView view,
     String? colorScheme,
-  ) => _themeColorsFrom(colorScheme, _context.popupAppearanceForView(view));
+  ) => _themeColorsFrom(
+    colorScheme,
+    _context.popupDictionary.popupAppearanceForView(view),
+  );
 
   Map<String, String> _themeColorsFrom(
     String? colorScheme,
@@ -380,7 +393,7 @@ class BrowserExtensionHost {
   /// 同一 250-2000/200-1600（[resolveExtensionPopupSize]，任何异常/越界客户端都写不穿），
   /// 再按「拖即解锁」好品味写真值：一动手定制扩展尺寸就脱钩「跟随 app 内」——置
   /// [setExtensionPopupIndependentSize]`(true)` + 写 extension 宽/高键。滑杆与拖拽写同一真
-  /// 值，下次查词 [extensionPopupEffectiveSize] 以新值下发（预期行为）。**只写扩展键**，
+  /// 值，下次查词 `PopupDictionaryEntry.extensionPopupEffectiveSize` 以新值下发（预期行为）。**只写扩展键**，
   /// 绝不碰 overlay / popupMax（app 内 / app 外覆盖窗各自的真值，串台即破坏它们）。
   void _applyExtensionPopupSize(double maxWidth, double maxHeight) {
     final LookupSize size = resolveExtensionPopupSize(

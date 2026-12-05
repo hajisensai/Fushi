@@ -271,9 +271,10 @@ void main() {
     ],
     'lib/src/utils/misc/fushi_toast.dart': <String>['FushiDesignTokens'],
     // Merged from app_model_popup_dictionary_md3_static_test.dart: the desktop
-    // popup dictionary lookup (AppModel.openPopupDictionaryLookup) uses the shared
-    // MD3 dialog frame + PopupDictionaryPage instead of a bespoke Dialog shell.
-    'lib/src/models/app_model.dart': <String>[
+    // popup dictionary lookup (PopupDictionaryEntry.openPopupDictionaryLookup) uses
+    // the shared MD3 dialog frame + PopupDictionaryPage instead of a bespoke Dialog
+    // shell.
+    'lib/src/lookup/popup_dictionary_entry.dart': <String>[
       'FushiDialogFrame(',
       'PopupDictionaryPage(',
     ],
@@ -596,7 +597,7 @@ void main() {
       // Merged from app_model_popup_dictionary_md3_static_test.dart: the popup
       // dictionary lookup must not fall back to a bespoke Dialog + ConstrainedBox
       // shell (it flows through FushiDialogFrame instead).
-      'lib/src/models/app_model.dart': <String>[
+      'lib/src/lookup/popup_dictionary_entry.dart': <String>[
         '=> Dialog(',
         'child: ConstrainedBox(',
       ],

@@ -1276,7 +1276,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
               },
         headerWidget: index == 0 ? buildPopupAudioControls() : null,
         topBarScale: dictionaryPopupTopBarScale(
-          appUiScale: appModel.popupUiScale,
+          appUiScale: appModel.popupDictionary.popupUiScale,
           dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
         ),
         overlayWidget: isTop ? buildDictionaryLoading() : null,

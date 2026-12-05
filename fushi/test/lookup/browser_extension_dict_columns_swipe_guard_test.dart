@@ -26,6 +26,9 @@ void main() {
             (File('lib/src/models/app_model.dart').readAsStringSync() +
             File(
               'lib/src/models/browser_extension_host.dart',
+            ).readAsStringSync() +
+            File(
+              'lib/src/lookup/popup_dictionary_entry.dart',
             ).readAsStringSync());
         expect(
           src,

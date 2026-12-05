@@ -184,7 +184,9 @@ void main() {
       ),
     );
 
-    unawaited(appModel.openPopupDictionaryLookup(searchTerm: 'search'));
+    unawaited(
+      appModel.popupDictionary.openPopupDictionaryLookup(searchTerm: 'search'),
+    );
     await tester.pump();
     await tester.pump();
 
@@ -215,7 +217,9 @@ void main() {
       ),
     );
 
-    unawaited(appModel.openPopupDictionaryLookup(searchTerm: 'search'));
+    unawaited(
+      appModel.popupDictionary.openPopupDictionaryLookup(searchTerm: 'search'),
+    );
     await tester.pump();
     await tester.pump();
 

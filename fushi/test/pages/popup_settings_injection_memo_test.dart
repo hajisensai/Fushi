@@ -24,8 +24,10 @@ import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/fixed_popup_dictionary_entry.dart';
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
@@ -1017,9 +1019,12 @@ class MemoAppModel extends AppModel {
   Directory? appDirectoryOverride;
 
   @override
-  int get popupDictionaryColumns => popupDictionaryColumnsValue;
-  @override
-  int get popupAutoExpandDictionaries => popupAutoExpandDictionariesValue;
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      FixedPopupDictionaryEntry(
+        this,
+        columns: () => popupDictionaryColumnsValue,
+        autoExpandRows: () => popupAutoExpandDictionariesValue,
+      );
   // 折叠 / 展开名单读的是 lookupViewDictionaries（作品会话视图或激活配置）；
   // 62a2ac1320 起它在词典仓库未就绪时回空表，而这个替身不起 dictRepo，
   // 所以直接给出替身的词典表（无作品会话 = 激活配置口径）。

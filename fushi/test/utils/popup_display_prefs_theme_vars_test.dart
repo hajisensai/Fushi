@@ -94,9 +94,10 @@ void main() {
   });
 
   test('app_model sends the display prefs on both theme input paths', () {
-    final String appModel = File(
-      'lib/src/models/app_model.dart',
-    ).readAsStringSync();
+    // 主题输入两路（App 当前 / 扩展所选配置）在弹窗入口域，组装在浏览器扩展域。
+    final String appModel =
+        File('lib/src/lookup/popup_dictionary_entry.dart').readAsStringSync() +
+        File('lib/src/models/browser_extension_host.dart').readAsStringSync();
     expect(
       appModel,
       contains('...buildPopupDisplayPrefsThemeVars(inputs.displayPrefs),'),

@@ -148,8 +148,11 @@ void main() {
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       // 与 AppModel 里的接线同一个调用。
-      cleanupBookOnDisk: (EpubBookRow row) => ReaderFushiSource.instance
-          .cleanupBookFilesForHostDelete(appModel: app, row: row),
+      cleanupBookOnDisk: (EpubBookRow row) =>
+          ReaderFushiSource.instance.cleanupBookFilesForHostDelete(
+            thumbnailsDirectory: app.thumbnailsDirectory,
+            row: row,
+          ),
     );
 
     test('对端删书：override 封面清掉、同名重导不复活；持久目录不由删书路径删（归回收器，BUG-5825）', () async {

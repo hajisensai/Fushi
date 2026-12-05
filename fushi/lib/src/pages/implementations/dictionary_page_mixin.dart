@@ -1642,7 +1642,7 @@ mixin DictionaryPageMixin {
           crossAppAudio: miningAudioSnapshot,
           headerWidget: buildPopupHeaderFor(index),
           topBarScale: dictionaryPopupTopBarScale(
-            appUiScale: mixinAppModel.popupUiScale,
+            appUiScale: mixinAppModel.popupDictionary.popupUiScale,
             dictionaryFontSize: mixinAppModel.prefsRepo.dictionaryFontSize,
           ),
         ),

@@ -108,15 +108,18 @@ abstract class ReaderMediaSource extends MediaSource {
   /// 删书时连同刮削层（卷封面 + 来源元数据，横幅按引用回收）一起清掉。
   @override
   Future<void> clearOverrideValues({
-    required AppModel appModel,
+    required Directory thumbnailsDirectory,
     required MediaItem item,
   }) async {
-    await super.clearOverrideValues(appModel: appModel, item: item);
+    await super.clearOverrideValues(
+      thumbnailsDirectory: thumbnailsDirectory,
+      item: item,
+    );
     final String? bookKey = ReaderFushiSource.parseBookKey(
       item.mediaIdentifier,
     );
     if (bookKey != null) {
-      await BookArtStore.of(appModel.thumbnailsDirectory).remove(bookKey);
+      await BookArtStore.of(thumbnailsDirectory).remove(bookKey);
     }
   }
 

@@ -86,7 +86,7 @@ void main() {
       'lib/src/ai/agent/ai_agent_assistant_host.dart',
     );
     expect(assembly, contains('createVideoAcquisitionAssistantHost('));
-    expect(assembly, contains('createAppAgentAssistantHost(appModel)'));
+    expect(assembly, contains('createAppAgentAssistantHost(host)'));
     final String controller = read('lib/src/sync/fushi_server_controller.dart');
     expect(controller, contains('assistant: services.assistantFactory.map('));
     final String home = read('lib/src/pages/implementations/home_page.dart');

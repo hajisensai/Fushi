@@ -47,9 +47,6 @@ abstract interface class DictionaryServicesHost {
   /// 广播「词典集合变了，已打开的查词页 / 弹窗重查一次」（`dictionarySearchAgainNotifier`）。
   void requestDictionarySearchAgain();
 
-  /// 本进程是不是 Android app 外查词的 `:popup` 进程。
-  bool get isDictionaryPopupProcess;
-
   /// 本机查词的默认词头预算。
   int get maximumTerms;
 
@@ -96,9 +93,15 @@ class _LocalDictionaryLookup {
 /// 现取。Riverpod 侧经 `dictionaryLookupProvider` 取；词典仓库的
 /// `onCacheRebuild` 接 [requestEngineReschedule]。
 class DictionaryLookupService implements LookupMatchSearchHost {
-  DictionaryLookupService(this._host);
+  DictionaryLookupService(
+    this._host, {
+    required bool Function() isDictionaryPopupProcess,
+  }) : _isDictionaryPopupProcess = isDictionaryPopupProcess;
 
   final DictionaryServicesHost _host;
+
+  /// 本进程是不是 Android app 外查词的 `:popup` 进程（弹窗入口域持有这个身份，现读）。
+  final bool Function() _isDictionaryPopupProcess;
 
   DictionaryRepository get _dictRepo => _host.dictRepo;
   PreferencesRepository get _prefs => _host.prefsRepo;
@@ -649,7 +652,7 @@ class DictionaryLookupService implements LookupMatchSearchHost {
     // 不占条目）；一直正常的设备一条都不写。`:popup` 进程不记：同一份环文件只由主进程
     // 写，免得两个进程整份重写互相覆盖。
     const String source = 'AppModel.dictionaryFiles';
-    if (!_host.isDictionaryPopupProcess &&
+    if (!_isDictionaryPopupProcess() &&
         (!health.isHealthy ||
             ErrorLogService.instance.lastDataLocation(source) != null)) {
       ErrorLogService.instance.logDataLocationIfChanged(

@@ -501,7 +501,10 @@ void main() {
         isTrue,
         reason: 'the shared body must inject autoExpandRows',
       );
-      expect(inject.contains('appModel.popupAutoExpandDictionaries'), isTrue);
+      expect(
+        inject.contains('appModel.popupDictionary.popupAutoExpandDictionaries'),
+        isTrue,
+      );
       // No second INJECTION of the flag in the app-outside file (a doc-comment
       // mention is fine; the actual `window.autoExpandRows =` must not
       // be duplicated there).

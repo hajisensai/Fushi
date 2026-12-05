@@ -5,6 +5,7 @@
 # （.localAudioManager 一行是删掉 AppModel 上本地音频三个转发后原样显形的取用，不是新耦合。）
 # 只减不增：改成 ref.watch / ref.read 对应的 Provider（preferencesRepositoryProvider 等）
 # 或由调用方注入服务后，把这里的数字同步调低（数字比实际高也会红）。
+# （lib/src/lookup/popup_dictionary_entry.dart 一行是从豁免的 app_model.dart 原样搬出的弹窗入口域取用：四个域服务各经一个私有 getter 取一次，不是新耦合。）
 lib/main.dart	15
 lib/popup_main.dart	5
 lib/src/ai/agent/ai_agent_assistant_host.dart	2
@@ -30,6 +31,7 @@ lib/src/lookup/gal_ingame_lookup_controller.dart	1
 lib/src/lookup/global_lookup_controller.dart	25
 lib/src/lookup/lookup_audio_playback.dart	1
 lib/src/lookup/overlay_bridge_handlers.dart	5
+lib/src/lookup/popup_dictionary_entry.dart	4
 lib/src/media/acquisition/media_acquisition_backends.dart	6
 lib/src/media/audiobook/asr_transcribe_sheet.dart	4
 lib/src/media/audiobook/audiobook_import_dialog.dart	1
@@ -78,7 +80,7 @@ lib/src/media/manga/web/web_comic_reader_launch.dart	1
 lib/src/media/music/server/music_servers.dart	11
 lib/src/media/nsfw/media_nsfw_providers.dart	1
 lib/src/media/sources/reader_fushi_source.dart	2
-lib/src/media/video/acquisition/app_video_acquisition_assembly.dart	12
+lib/src/media/video/acquisition/app_video_acquisition_assembly.dart	11
 lib/src/media/video/disc/disc_session_launcher.dart	1
 lib/src/media/video/metadata/video_scrape_runtime.dart	3
 lib/src/media/video/online/anime_source_detail_page.dart	1
