@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
+    show fushiMotionDuration;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -63,6 +65,14 @@ Future<T> fushiPresentBySkin<T>(
   required Future<T> Function() apple,
 }) => isGlassDesign(context) ? apple() : material();
 
+/// [FushiSkinSwitch] 的顶栏版：`Scaffold.appBar` 这类要 [PreferredSizeWidget] 的槽位
+/// 按设计系统选一套顶栏（两套高度各自声明），只建其中一个。
+PreferredSizeWidget fushiAppBarBySkin(
+  BuildContext context, {
+  required PreferredSizeWidget Function() material,
+  required PreferredSizeWidget Function() apple,
+}) => isGlassDesign(context) ? apple() : material();
+
 /// 可导航行的行尾 chevron：Apple 是 [FushiAppleChevron]（chevron_forward、
 /// tertiaryLabel、随度量缩放）；M3E 是 onSurfaceVariant 的 chevron_right，尺寸
 /// [materialSize]。
@@ -85,13 +95,14 @@ class FushiRowChevron extends StatelessWidget {
 /// 可折叠块的展开指示：Apple 是 iOS 披露 chevron（[FushiAppleChevron]，展开时转到
 /// 朝下 = 1/4 圈），M3E 是 expand_more（展开时翻转朝上 = 半圈，尺寸
 /// [materialSize]、颜色 [materialColor]，null 跟随 IconTheme）。旋转时长 / 曲线由
-/// 调用方给（墨水屏下调用方给零时长）。
+/// 调用方给，时长在此经 [fushiMotionDuration] 门控（减弱动态效果 / 墨水屏直接落位）；
+/// 曲线 null = 线性（[AnimatedRotation] 默认）。
 class FushiDisclosureChevron extends StatelessWidget {
   const FushiDisclosureChevron({
     super.key,
     required this.expanded,
     required this.duration,
-    this.curve = Curves.linear,
+    this.curve,
     this.materialIcon = FushiIcons.expandMore,
     this.materialSize = 18,
     this.materialColor,
@@ -99,7 +110,7 @@ class FushiDisclosureChevron extends StatelessWidget {
 
   final bool expanded;
   final Duration duration;
-  final Curve curve;
+  final Curve? curve;
 
   /// M3E 字形。
   final IconData materialIcon;
@@ -113,14 +124,20 @@ class FushiDisclosureChevron extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool apple = isGlassDesign(context);
-    return AnimatedRotation(
-      turns: expanded ? (apple ? 0.25 : 0.5) : 0.0,
-      duration: duration,
-      curve: curve,
-      child: apple
-          ? const FushiAppleChevron()
-          : FushiIcon(materialIcon, size: materialSize, color: materialColor),
-    );
+    final double turns = expanded ? (apple ? 0.25 : 0.5) : 0.0;
+    final Duration gated = fushiMotionDuration(context, duration);
+    final Widget glyph = apple
+        ? const FushiAppleChevron()
+        : FushiIcon(materialIcon, size: materialSize, color: materialColor);
+    final Curve? curve = this.curve;
+    return curve == null
+        ? AnimatedRotation(turns: turns, duration: gated, child: glyph)
+        : AnimatedRotation(
+            turns: turns,
+            duration: gated,
+            curve: curve,
+            child: glyph,
+          );
   }
 }
 
@@ -265,6 +282,15 @@ T fushiStyleBySkin<T extends FushiSkinStyle>(
   required T Function() material,
   required T Function() apple,
 }) => isGlassDesign(context) ? apple() : material();
+
+/// [fushiStyleBySkin] 的主题版：没有 BuildContext 的装配点（卡面 WebView 注入、
+/// 主题派生）按 [ThemeData] 选样式契约 [T] 的一套实现，判据与 [isGlassDesign] 同源
+/// （[isGlassDesignTheme]）。
+T fushiStyleBySkinTheme<T extends FushiSkinStyle>(
+  ThemeData theme, {
+  required T Function() material,
+  required T Function() apple,
+}) => isGlassDesignTheme(theme) ? apple() : material();
 
 /// 页面级契约的非 widget 实现（设计对象 / 布局策略 / 主题装配这类「一整套」）：
 /// 实现了它的类型才能经 [fushiContractBySkin] 按设计系统选一套。颜色、圆角、
@@ -612,13 +638,13 @@ final class FushiBannerStyle implements FushiSkinStyle {
           return FushiBannerStyle(
             fill: cs.containerOf(tone),
             onFill: cs.onContainerOf(tone),
-            radius: BorderRadius.circular(28),
+            radius: FushiM3eShape.containerLargeRadius,
           );
         },
         apple: () => FushiBannerStyle(
           fill: appleColorsOf(context).secondaryGroupedBackground,
           onFill: FushiDesignTokens.of(context).surfaces.onSurface,
-          radius: BorderRadius.circular(12),
+          radius: FushiBorderRadius.card,
         ),
       );
 

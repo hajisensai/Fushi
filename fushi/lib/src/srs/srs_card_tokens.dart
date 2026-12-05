@@ -12,8 +12,8 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/srs/srs_card_appearance.dart' show SrsCardDensity;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/srs/srs_card_appearance.dart'
+    show SrsCardDensity, kSrsCardDefaultFontJa, kSrsCardDefaultFontUi;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
@@ -22,12 +22,14 @@ import 'package:fushi/src/utils/components/fushi_neutral_decor.dart'
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleMetrics;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 @immutable
-class SrsCardTokens {
+class SrsCardTokens implements FushiSkinStyle {
   const SrsCardTokens({
-    required this.apple,
-    required this.applePalette,
+    required this.surfaceLadder,
+    required this.systemPalette,
+    required this.fontFamily,
     required this.textTheme,
     required this.radius,
     required this.radiusSmall,
@@ -36,28 +38,41 @@ class SrsCardTokens {
   });
 
   /// 从主题解析（没有 BuildContext 的装配点用；与 [SrsCardTokens.of] 同一判据）。
-  factory SrsCardTokens.fromTheme(ThemeData theme) {
-    final bool apple = isGlassDesignTheme(theme);
-    return SrsCardTokens(
-      apple: apple,
-      applePalette: apple ? theme.extension<FushiAppleColors>() : null,
-      textTheme: theme.textTheme,
-      radius: apple
-          ? FushiAppleMetrics.forPlatform(theme.platform).groupRadius
-          : FushiM3eShape.card,
-      radiusSmall: fushiNeutralBlockRadiusValue(apple: apple),
-      radiusInner: FushiRadii.chipValue,
-    );
-  }
+  factory SrsCardTokens.fromTheme(ThemeData theme) =>
+      fushiStyleBySkinTheme<SrsCardTokens>(
+        theme,
+        material: () => SrsCardTokens(
+          surfaceLadder: SrsCardSurfaceLadder.tonal,
+          systemPalette: null,
+          fontFamily: kSrsCardDefaultFontUi,
+          textTheme: theme.textTheme,
+          radius: FushiM3eShape.card,
+          radiusSmall: fushiNeutralBlockRadiusValue(apple: false),
+          radiusInner: FushiRadii.chipValue,
+        ),
+        apple: () => SrsCardTokens(
+          surfaceLadder: SrsCardSurfaceLadder.grouped,
+          systemPalette: theme.extension<FushiAppleColors>(),
+          fontFamily: kSrsCardSystemFont,
+          textTheme: theme.textTheme,
+          radius: FushiAppleMetrics.forPlatform(theme.platform).groupRadius,
+          radiusSmall: fushiNeutralBlockRadiusValue(apple: true),
+          radiusInner: FushiRadii.chipValue,
+        ),
+      );
 
   static SrsCardTokens of(BuildContext context) =>
       SrsCardTokens.fromTheme(Theme.of(context));
 
-  /// Apple（Cupertino）设计系统。
-  final bool apple;
+  /// 卡面三档表面取哪一段色阶（[surface1] / [surface2] / [surface3]）。
+  final SrsCardSurfaceLadder surfaceLadder;
 
-  /// Apple 色板（Apple 设计系统且主题挂了色板时非空）。
-  final FushiAppleColors? applePalette;
+  /// 系统色板（Apple 主题挂了色板时非空）：表面色阶取它的分组背景。
+  final FushiAppleColors? systemPalette;
+
+  /// 卡面设计系统覆盖层（与原生卡面）的字体链：Apple = 系统字体（SF）在前；MD3 =
+  /// 界面字体链（与 Fushi 卡片模板默认的 `--fc-font-ui` 同一份）。
+  final String fontFamily;
 
   /// 当前设计系统的字阶（MD3 = M3E 字阶，Apple = HIG 字阶）。
   final TextTheme textTheme;
@@ -76,24 +91,18 @@ class SrsCardTokens {
   /// 卡面配色 [scheme]（跟随 app 或自定义强调色）在当前设计系统下的表面色阶（实色，
   /// 卡面是内容层，不随玻璃材质半透明）。
   FushiSurfaceColors surfacesFor(ColorScheme scheme) =>
-      FushiSurfaceColors.fromScheme(scheme, apple: applePalette);
+      FushiSurfaceColors.fromScheme(scheme, apple: systemPalette);
 
   /// 表面三档（模板 `--fc-surface-1/2/3`）：MD3 = surfaceContainer / High / Highest；
   /// Apple = 分组背景二 / 三级 / systemGray5 档。
-  Color surface1(ColorScheme scheme) {
-    final FushiSurfaceColors s = surfacesFor(scheme);
-    return apple ? s.group : s.card;
-  }
+  Color surface1(ColorScheme scheme) =>
+      surfaceLadder.tier(surfacesFor(scheme), 0);
 
-  Color surface2(ColorScheme scheme) {
-    final FushiSurfaceColors s = surfacesFor(scheme);
-    return apple ? s.card : s.search;
-  }
+  Color surface2(ColorScheme scheme) =>
+      surfaceLadder.tier(surfacesFor(scheme), 1);
 
-  Color surface3(ColorScheme scheme) {
-    final FushiSurfaceColors s = surfacesFor(scheme);
-    return apple ? s.search : s.overlay;
-  }
+  Color surface3(ColorScheme scheme) =>
+      surfaceLadder.tier(surfacesFor(scheme), 2);
 
   TextStyle _role(TextStyle? role, FushiTypeSpec md3) =>
       role ?? md3.applyTo(const TextStyle());
@@ -164,5 +173,24 @@ class SrsCardTokens {
     SrsCardDensity.compact => 0.75,
     SrsCardDensity.standard => 1,
     SrsCardDensity.comfortable => 1.25,
+  };
+}
+
+/// Apple 卡面覆盖层的字体链：系统字体（SF）在前，日文字形回落链兜底。
+const String kSrsCardSystemFont =
+    '-apple-system, "SF Pro Text", system-ui, "Segoe UI", $kSrsCardDefaultFontJa';
+
+/// 卡面三档表面（模板 `--fc-surface-1/2/3`）落在 [FushiSurfaceColors] 色阶的哪一段。
+enum SrsCardSurfaceLadder {
+  /// M3 表面色阶：surfaceContainer / High / Highest（card / search / overlay）。
+  tonal,
+
+  /// 分组背景色阶：二级 / 三级分组背景 / systemGray5（group / card / search）。
+  grouped;
+
+  /// 第 [level]（0..2）档表面。
+  Color tier(FushiSurfaceColors s, int level) => switch (this) {
+    SrsCardSurfaceLadder.tonal => <Color>[s.card, s.search, s.overlay][level],
+    SrsCardSurfaceLadder.grouped => <Color>[s.group, s.card, s.search][level],
   };
 }

@@ -1316,6 +1316,8 @@ const Map<String, int> _fontSizeBudget = <String, int>{
   'lib/src/settings/settings_home_page.dart': 1,
   'lib/src/utils/adaptive/adaptive_navigation.dart': 2,
   'lib/src/utils/adaptive/fushi_theme_factory.dart': 12,
+  // 自 fushi_toast.dart 搬来（Apple 吐司 HUD 的 15pt 字），两文件合计不变。
+  'lib/src/utils/components/fushi_apple_toast_hud.dart': 1,
   'lib/src/utils/components/fushi_bottom_action_bar.dart': 1,
   'lib/src/utils/components/fushi_design_tokens.dart': 1,
   'lib/src/utils/components/fushi_material_components.dart': 5,
@@ -1325,5 +1327,4 @@ const Map<String, int> _fontSizeBudget = <String, int>{
   'lib/src/utils/components/glass/fushi_glass_feedback.dart': 1,
   'lib/src/utils/components/glass/fushi_glass_overlays.dart': 1,
   'lib/src/utils/components/glass/fushi_glass_toggles.dart': 1,
-  'lib/src/utils/misc/fushi_toast.dart': 1,
 };

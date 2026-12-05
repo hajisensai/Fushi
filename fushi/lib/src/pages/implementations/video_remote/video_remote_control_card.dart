@@ -11,7 +11,7 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isEinkTheme, isGlassDesign;
+    show isEinkTheme;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiAppleSlider;
@@ -25,6 +25,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 控制卡的两种形态。
 enum VideoRemoteControlCardVariant {
@@ -383,8 +384,21 @@ ButtonStyle? videoRemotePrimaryToggleStyle(
   BuildContext context, {
   required bool isToggle,
 }) {
-  if (!isToggle || isGlassDesign(context) || isEinkTheme(context)) return null;
-  final ColorScheme cs = Theme.of(context).colorScheme;
+  if (!isToggle) return null;
+  return fushiStyleBySkin<_PrimaryToggleStyle>(
+    context,
+    material: () => _PrimaryToggleStyle(
+      isEinkTheme(context)
+          ? null
+          : _expressiveToggleStyle(Theme.of(context).colorScheme),
+    ),
+    apple: () => const _PrimaryToggleStyle(null),
+  ).buttonStyle;
+}
+
+/// M3E 主切换钮的 Expressive 配色：secondaryContainer 底 + onSecondaryContainer
+/// 前景，按压 / 聚焦 / 悬停叠同色状态层。
+ButtonStyle _expressiveToggleStyle(ColorScheme cs) {
   Color foreground(Set<WidgetState> states) =>
       states.contains(WidgetState.disabled)
       ? cs.onSurface.withValues(alpha: 0.38)
@@ -845,18 +859,21 @@ class _VideoRemoteSeekBarState extends State<VideoRemoteSeekBar> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (!isGlassDesign(context)) {
-      return FushiWavySeekBar(
-        clock: widget.clock,
-        isPlaying: widget.isPlaying,
-        onSeek: widget.onSeek,
-        strokeWidth: widget.strokeWidth,
-        barHeight: widget.barHeight,
-        animateWave: false,
-        debugLabel: 'video-remote-seek',
-      );
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    material: (_) => FushiWavySeekBar(
+      clock: widget.clock,
+      isPlaying: widget.isPlaying,
+      onSeek: widget.onSeek,
+      strokeWidth: widget.strokeWidth,
+      barHeight: widget.barHeight,
+      animateWave: false,
+      debugLabel: 'video-remote-seek',
+    ),
+    apple: _buildSlider,
+  );
+
+  /// Apple：系统滑块 + 两端时间。
+  Widget _buildSlider(BuildContext context) {
     final Duration duration = widget.clock.duration;
     final double fraction = _fraction();
     final Duration shown = Duration(
@@ -889,4 +906,13 @@ class _VideoRemoteSeekBarState extends State<VideoRemoteSeekBar> {
       ],
     );
   }
+}
+
+/// 主切换钮（播放 / 暂停）的按钮样式：M3E 套 Expressive 配色；Apple（播放键本就
+/// 同色）与墨水屏（不套 Expressive 配色）为 null，沿用组件默认。
+@immutable
+final class _PrimaryToggleStyle implements FushiSkinStyle {
+  const _PrimaryToggleStyle(this.buttonStyle);
+
+  final ButtonStyle? buttonStyle;
 }

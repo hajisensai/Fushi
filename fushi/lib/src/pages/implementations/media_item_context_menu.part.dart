@@ -530,7 +530,7 @@ class _ItemPrimaryButton extends StatelessWidget {
       filled: filled,
       selected: selected,
     );
-    final bool tile = style.stacked;
+    final bool tile = style.axis == Axis.vertical;
     final Color background = style.background;
     final Color foreground = style.foreground;
     final TextTheme text = Theme.of(context).textTheme;
@@ -1326,7 +1326,7 @@ class _ItemMenuHeaderStyle implements FushiSkinStyle {
 @immutable
 class _QuickActionStyle implements FushiSkinStyle {
   const _QuickActionStyle({
-    required this.stacked,
+    required this.axis,
     required this.background,
     required this.foreground,
     required this.stackedLabel,
@@ -1347,7 +1347,7 @@ class _QuickActionStyle implements FushiSkinStyle {
           ? scheme.onPrimary
           : (selected ? scheme.onSecondaryContainer : scheme.onSurface);
       return _QuickActionStyle(
-        stacked: !filled,
+        axis: filled ? Axis.horizontal : Axis.vertical,
         background: filled
             ? scheme.primary
             : (selected
@@ -1365,7 +1365,7 @@ class _QuickActionStyle implements FushiSkinStyle {
     apple: () {
       final FushiAppleColors palette = appleColorsOf(context);
       return _QuickActionStyle(
-        stacked: true,
+        axis: Axis.vertical,
         background: selected ? palette.fill : palette.secondaryFill,
         foreground: palette.label,
         stackedLabel: context.fushiType.labelMedium.copyWith(
@@ -1379,8 +1379,8 @@ class _QuickActionStyle implements FushiSkinStyle {
     },
   );
 
-  /// 图标在上、文字在下的竖排小块（否则横排）。
-  final bool stacked;
+  /// 图标与文字的排列方向：竖排小块（图标在上、文字在下）或横排。
+  final Axis axis;
   final Color background;
   final Color foreground;
 

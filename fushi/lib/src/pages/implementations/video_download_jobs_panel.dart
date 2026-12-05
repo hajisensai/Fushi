@@ -37,7 +37,6 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
@@ -47,6 +46,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 // 确认框已迁到 media/downloads 共享层（browser 也要用它做批量删除，
 // 而 panel 自己 import 了 browser——留在这里会构成循环 import）。
@@ -1271,7 +1271,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (compact) {
-      return DownloadTaskCard(
+      Widget card(List<DownloadTaskMenuAction> menuActions) => DownloadTaskCard(
         coverUrl: job.coverUrl,
         taskId: job.jobId,
         title: job.title,
@@ -1288,19 +1288,19 @@ class _VideoDownloadJobCard extends StatelessWidget {
         leading: FushiIcon(_kindIcon),
         metrics: _compactMetrics,
         quickAction: _quickAction,
-        menuActions: isGlassDesign(context)
-            ? _appleMenuActions(context)
-            : _menuActions,
+        menuActions: menuActions,
         details: _buildCompactDetails(context),
+      );
+      return FushiSkinSwitch(
+        material: (_) => card(_menuActions),
+        apple: (BuildContext context) => card(_appleMenuActions(context)),
       );
     }
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
-    // Apple：完成是语义绿（单色强调色在 Apple 下是黑 / 白，不表达成功）。
     final Color statusColor =
-        isGlassDesign(context) &&
-            job.lifecycle == VideoDownloadJobLifecycle.completed
-        ? fushiStatusColor(context, FushiStatusTone.success)
+        job.lifecycle == VideoDownloadJobLifecycle.completed
+        ? _CompletedStatusStyle.of(context, _statusColor(colors)).color
         : _statusColor(colors);
     final Widget content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1605,9 +1605,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
   Widget _buildCompactDetails(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
-    final Color secondary = isGlassDesign(context)
-        ? appleColorsOf(context).secondaryLabel
-        : colors.onSurfaceVariant;
+    final Color secondary = FushiRoleColors.of(context).secondaryLabel;
     final TextStyle keyStyle = context.fushiType.labelSmall.copyWith(
       color: secondary,
     );
@@ -2374,4 +2372,22 @@ final class _VideoJobToggleBatchGroup
       }
     }
   }
+}
+
+/// 「已完成」状态字形的颜色：M3E 沿用生命周期色（[base]）；Apple 是语义绿（单色
+/// 强调色在 Apple 下是黑 / 白，不表达成功）。
+@immutable
+final class _CompletedStatusStyle implements FushiSkinStyle {
+  const _CompletedStatusStyle(this.color);
+
+  static _CompletedStatusStyle of(BuildContext context, Color base) =>
+      fushiStyleBySkin<_CompletedStatusStyle>(
+        context,
+        material: () => _CompletedStatusStyle(base),
+        apple: () => _CompletedStatusStyle(
+          fushiStatusColor(context, FushiStatusTone.success),
+        ),
+      );
+
+  final Color color;
 }

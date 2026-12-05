@@ -79,7 +79,9 @@ class SettingsSchemaSection extends StatelessWidget {
     // 排间距）；其余形态仍排在整个分组之后。
     final bool attachFooter =
         hasFooter &&
-        _SchemaSkin.of(context).footerAttachesInGroupedForm &&
+        _SchemaSkin.of(
+          context,
+        ).traits.contains(_SchemaTrait.footerAttachesInGroupedForm) &&
         FushiAppleMetrics.of(context).form;
     final List<Widget> rows = <Widget>[
       for (final SettingsItem item in section.items)
@@ -313,7 +315,9 @@ class SettingsSchemaItem extends StatefulWidget
       // 维持按钮在下。
       controlBelow:
           onAction != null &&
-          _SchemaSkin.of(context).statusActionBelowOnTouch &&
+          _SchemaSkin.of(
+            context,
+          ).traits.contains(_SchemaTrait.statusActionBelowOnTouch) &&
           !FushiAppleMetrics.of(context).desktop,
       onTap: onAction == null ? null : runAction,
       trailing: onAction == null
@@ -691,28 +695,28 @@ class _CommitOnReleaseSliderState extends State<_CommitOnReleaseSlider> {
 
 /// schema 渲染在两套设计系统下的版式取舍（页面级皮肤契约，[fushiStyleBySkin]）。
 final class _SchemaSkin implements FushiSkinStyle {
-  const _SchemaSkin({
-    required this.footerAttachesInGroupedForm,
-    required this.statusActionBelowOnTouch,
-  });
+  const _SchemaSkin(this.traits);
 
   static _SchemaSkin of(BuildContext context) => fushiStyleBySkin<_SchemaSkin>(
     context,
-    material: () => const _SchemaSkin(
-      footerAttachesInGroupedForm: false,
-      statusActionBelowOnTouch: false,
-    ),
-    apple: () => const _SchemaSkin(
-      footerAttachesInGroupedForm: true,
-      statusActionBelowOnTouch: true,
-    ),
+    material: () => const _SchemaSkin(<_SchemaTrait>{}),
+    apple: () => const _SchemaSkin(<_SchemaTrait>{
+      _SchemaTrait.footerAttachesInGroupedForm,
+      _SchemaTrait.statusActionBelowOnTouch,
+    }),
   );
 
+  /// 本外观的版式取舍。
+  final Set<_SchemaTrait> traits;
+}
+
+/// schema 渲染只在一套设计系统下成立的版式取舍。
+enum _SchemaTrait {
   /// macOS 27 grouped form 下组尾说明贴在分组卡下（由分组排间距）；其余形态排在
   /// 整个分组之后。
-  final bool footerAttachesInGroupedForm;
+  footerAttachesInGroupedForm,
 
   /// 状态行的动作按钮在触屏上换到标题下方（iOS「设置」）；桌面（macOS 系统设置）
   /// 与 MD3（Android 16 设置）是行右侧的胶囊。
-  final bool statusActionBelowOnTouch;
+  statusActionBelowOnTouch,
 }

@@ -492,14 +492,17 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill> {
         // Apple 窄窗页头收成小标题时配置胶囊折叠，只留头像：居中小标题不被
         // 盖住（[FushiMastheadCollapseAway]），滚回顶部再展开。
         FushiMastheadCollapseAway(
-          child: HomeProfileChip(
-            extent: chipExtent,
-            floating: !masthead && skin.profileChipFloatsInToolbar,
-            database: ref.read(appProvider).database,
-            onManageProfiles: () => ref.read(appProvider).showProfilesMenu(),
-            onSwitchProfile: (int profileId) => ref
-                .read(profileViewModelProvider.notifier)
-                .switchProfile(profileId),
+          child: skin.profileChip(
+            masthead: masthead,
+            build: ({required bool floating}) => HomeProfileChip(
+              extent: chipExtent,
+              floating: floating,
+              database: ref.read(appProvider).database,
+              onManageProfiles: () => ref.read(appProvider).showProfilesMenu(),
+              onSwitchProfile: (int profileId) => ref
+                  .read(profileViewModelProvider.notifier)
+                  .switchProfile(profileId),
+            ),
           ),
         ),
       ],
@@ -1990,8 +1993,15 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         // 底栏（Apple 悬浮标签栏经 extendBody 并进 MediaQuery 底部内边距）。
         final double bottomInset = MediaQuery.paddingOf(context).bottom;
         // Apple 没有 FAB；编辑态底部换成编辑工具栏，FAB 让位。
-        final bool resumeFab =
-            HomeChromeSkin.of(context).resumeFabEnabled && !_editingWidgets;
+        final Widget? resumeFab = _editingWidgets
+            ? null
+            : HomeChromeSkin.of(context).resumeFab(
+                () => PositionedDirectional(
+                  end: kHomeFabMargin,
+                  bottom: kHomeFabMargin + bottomInset,
+                  child: _buildResumeFab(appModel),
+                ),
+              );
         final Widget page;
         if (shellRedesignActive(context)) {
           page = _buildRedesignedDashboard(
@@ -2061,12 +2071,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                     right: tokens.spacing.card,
                     child: _buildFloatingToolbar(),
                   ),
-                  if (resumeFab)
-                    PositionedDirectional(
-                      end: kHomeFabMargin,
-                      bottom: kHomeFabMargin + bottomInset,
-                      child: _buildResumeFab(appModel),
-                    ),
+                  ?resumeFab,
                 ],
               ),
             ),
@@ -2360,7 +2365,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     required AppModel appModel,
     required Widget? onboardingCard,
     required Widget body,
-    required bool resumeFab,
+    required Widget? resumeFab,
     required double bottomInset,
   }) {
     final double page = tokens.spacing.page;
@@ -2444,12 +2449,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                 ),
               ),
             ),
-            if (resumeFab)
-              PositionedDirectional(
-                end: kHomeFabMargin,
-                bottom: kHomeFabMargin + bottomInset,
-                child: _buildResumeFab(appModel),
-              ),
+            ?resumeFab,
           ],
         ),
       ),
@@ -3242,12 +3242,11 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 下 [shellRedesignActive] 为 false）。只在 build 期间读（依赖 inherited 外壳
   /// 设置）。
   ///
-  /// Cupertino 下恒 false（[_DashboardSkin.posterPanelsAllowed]）：海报拼贴是 M3E
-  /// 的版式，Apple 首页一律走分区卡（用户 2026-11-24「不要混搭」）。
+  /// Cupertino 下恒为分区卡（[_DashboardSkin.panelForm]）：海报拼贴是 M3E 的版式，
+  /// Apple 首页一律走分区卡（用户 2026-11-24「不要混搭」）。
   bool get _posterPanels =>
-      _DashboardSkin.of(context).posterPanelsAllowed &&
-      shellRedesignActive(context) &&
-      shellContentLayoutOf(context) != ShellContentLayout.grid;
+      _DashboardSkin.of(context).panelForm(context) ==
+      _DashboardPanelForm.poster;
 
   /// 全景里选中的作品：书 / 漫画走与「继续」同一条 openMedia（等阅读器关闭才返回，分享
   /// 动画页据此在读完后再收起），视频直接续播（播放列表从合集续播），游戏 / 音乐切到对应
@@ -3432,14 +3431,14 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   }) {
     final _WeekBarsData data = _weekBarsData(goal: goal, input: input);
     // Apple（Swift Charts 口径）柱下挂星期首字母；M3E 不画。
-    final List<String>? axis = _DashboardSkin.of(context).weekBarsWeekdayAxis
-        ? <String>[
-            for (final String key in _statWindow.lastDayKeys(7))
-              MaterialLocalizations.of(
-                context,
-              ).narrowWeekdays[FushiDatabase.statDateKeyToDay(key).weekday % 7],
-          ]
-        : null;
+    final List<String>? axis = _DashboardSkin.of(context).weekdayAxis(
+      () => <String>[
+        for (final String key in _statWindow.lastDayKeys(7))
+          MaterialLocalizations.of(
+            context,
+          ).narrowWeekdays[FushiDatabase.statDateKeyToDay(key).weekday % 7],
+      ],
+    );
     return HomeWeekBars(
       values: data.values,
       labels: data.labels,
@@ -4940,19 +4939,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// 手机内容底部渐隐（H3）：MD3 悬浮底栏下面的内容不再被拦腰硬切。Apple 有
   /// 系统同款的 scroll edge 渐隐（外壳 [_appleChrome]），桌面没有底栏，都不加。
-  Widget _homeBottomFade(BuildContext context, double inset, Widget child) {
-    if (inset <= 0 || !_DashboardSkin.of(context).bottomFadeOverContent) {
-      return child;
-    }
-    return ShaderMask(
-      blendMode: BlendMode.dstIn,
-      shaderCallback: (Rect bounds) => homeBottomFadeGradient(
-        height: bounds.height,
-        inset: inset,
-      ).createShader(bounds),
-      child: child,
-    );
-  }
+  Widget _homeBottomFade(BuildContext context, double inset, Widget child) =>
+      _DashboardSkin.of(context).bottomFade(inset, child);
 
   // ── 共享外壳 ────────────────────────────────────────────────────────────
 
@@ -5264,6 +5252,15 @@ class _FushiMigrationBannerState extends State<_FushiMigrationBanner>
   }
 }
 
+/// 首页色块下面的面板形态。
+enum _DashboardPanelForm {
+  /// 海报色块拼贴（M3E 重设计外壳）。
+  poster,
+
+  /// 分区卡。
+  sectionCard,
+}
+
 /// 首页仪表盘在两套设计系统下的版式取舍（页面级皮肤契约，[fushiStyleBySkin]）。
 sealed class _DashboardSkin implements FushiSkinStyle {
   const _DashboardSkin();
@@ -5275,15 +5272,18 @@ sealed class _DashboardSkin implements FushiSkinStyle {
         apple: () => const _DashboardAppleSkin(),
       );
 
-  /// 色块下面的面板能否画成海报拼贴：海报拼贴是 M3E 的版式，Apple 一律分区卡。
-  bool get posterPanelsAllowed;
+  /// 色块下面的面板形态：海报拼贴是 M3E 的版式（重设计外壳、且库页布局不是封面
+  /// 网格时；墨水屏下 [shellRedesignActive] 为 false），Apple 一律分区卡。
+  _DashboardPanelForm panelForm(BuildContext context);
 
-  /// 近 7 天柱条下挂星期首字母（Apple，Swift Charts 口径）；M3E 不画。
-  bool get weekBarsWeekdayAxis;
+  /// 近 7 天柱条下挂的星期首字母（Apple，Swift Charts 口径，[labels] 造出）；M3E
+  /// 不画，为 null。
+  List<String>? weekdayAxis(List<String> Function() labels);
 
-  /// 手机内容底部渐隐（MD3 悬浮底栏下面的内容不被拦腰硬切）；Apple 有系统同款的
-  /// scroll edge 渐隐（外壳负责），不另加。
-  bool get bottomFadeOverContent;
+  /// 手机内容底部渐隐（MD3 悬浮底栏下面的内容不被拦腰硬切，[inset] 是底栏让出的
+  /// 高度，0 = 没有底栏不加）；Apple 有系统同款的 scroll edge 渐隐（外壳负责），
+  /// 原样返回 [child]。
+  Widget bottomFade(double inset, Widget child);
 
   /// 「继续」封面缺图时的占位底色。
   Color coverFallbackFill(BuildContext context, FushiDesignTokens tokens);
@@ -5293,10 +5293,6 @@ sealed class _DashboardSkin implements FushiSkinStyle {
     BuildContext context,
     FushiDesignTokens tokens,
   );
-
-  /// 迷你列表（分区卡里的「继续」/「最近」行）按 inset grouped 列表排：行间一条
-  /// 从文字起始处缩进的 hairline（Apple）；M3E 行间只留间距。
-  bool get miniListInsetGrouped;
 
   /// 迷你列表行文字走的系统字号度量（Apple）；null = M3E 字阶。
   FushiAppleMetrics? miniRowSystemMetrics(BuildContext context);
@@ -5319,13 +5315,27 @@ final class _DashboardMaterialSkin extends _DashboardSkin {
   const _DashboardMaterialSkin();
 
   @override
-  bool get posterPanelsAllowed => true;
+  _DashboardPanelForm panelForm(BuildContext context) =>
+      shellRedesignActive(context) &&
+          shellContentLayoutOf(context) != ShellContentLayout.grid
+      ? _DashboardPanelForm.poster
+      : _DashboardPanelForm.sectionCard;
 
   @override
-  bool get weekBarsWeekdayAxis => false;
+  List<String>? weekdayAxis(List<String> Function() labels) => null;
 
   @override
-  bool get bottomFadeOverContent => true;
+  Widget bottomFade(double inset, Widget child) {
+    if (inset <= 0) return child;
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (Rect bounds) => homeBottomFadeGradient(
+        height: bounds.height,
+        inset: inset,
+      ).createShader(bounds),
+      child: child,
+    );
+  }
 
   @override
   Color coverFallbackFill(BuildContext context, FushiDesignTokens tokens) =>
@@ -5336,9 +5346,6 @@ final class _DashboardMaterialSkin extends _DashboardSkin {
     BuildContext context,
     FushiDesignTokens tokens,
   ) => (color: tokens.surfaces.group, radius: FushiBorderRadius.card);
-
-  @override
-  bool get miniListInsetGrouped => false;
 
   @override
   FushiAppleMetrics? miniRowSystemMetrics(BuildContext context) => null;
@@ -5365,13 +5372,14 @@ final class _DashboardAppleSkin extends _DashboardSkin {
   const _DashboardAppleSkin();
 
   @override
-  bool get posterPanelsAllowed => false;
+  _DashboardPanelForm panelForm(BuildContext context) =>
+      _DashboardPanelForm.sectionCard;
 
   @override
-  bool get weekBarsWeekdayAxis => true;
+  List<String>? weekdayAxis(List<String> Function() labels) => labels();
 
   @override
-  bool get bottomFadeOverContent => false;
+  Widget bottomFade(double inset, Widget child) => child;
 
   /// 分区卡底与 surfaces.card 同色，占位会整块消失；换中性填充。
   @override
@@ -5388,9 +5396,6 @@ final class _DashboardAppleSkin extends _DashboardSkin {
     color: appleColorsOf(context).secondaryGroupedBackground,
     radius: FushiAppleMetrics.of(context).groupBorderRadius,
   );
-
-  @override
-  bool get miniListInsetGrouped => true;
 
   @override
   FushiAppleMetrics? miniRowSystemMetrics(BuildContext context) =>
@@ -5463,8 +5468,12 @@ sealed class _AvatarSkin implements FushiSkinStyle {
     required Widget avatar,
   });
 
-  /// 浮动工具栏里，头像右边的配置胶囊画成浮动胶囊（MD3）；Apple 是导航栏里的纯钮。
-  bool get profileChipFloatsInToolbar;
+  /// 头像右边的配置胶囊：浮动工具栏里画成浮动胶囊（MD3）；页头大字里（[masthead]）
+  /// 与 Apple 导航栏里是纯钮。[build] 按是否浮动造出胶囊。
+  Widget profileChip({
+    required bool masthead,
+    required Widget Function({required bool floating}) build,
+  });
 }
 
 final class _AvatarMaterialSkin extends _AvatarSkin {
@@ -5538,7 +5547,10 @@ final class _AvatarMaterialSkin extends _AvatarSkin {
   );
 
   @override
-  bool get profileChipFloatsInToolbar => true;
+  Widget profileChip({
+    required bool masthead,
+    required Widget Function({required bool floating}) build,
+  }) => build(floating: !masthead);
 }
 
 /// Apple（iOS 26 HIG / App Store 账户钮）：导航栏里一颗纯圆头像按钮，不套胶囊；
@@ -5619,5 +5631,8 @@ final class _AvatarAppleSkin extends _AvatarSkin {
   );
 
   @override
-  bool get profileChipFloatsInToolbar => false;
+  Widget profileChip({
+    required bool masthead,
+    required Widget Function({required bool floating}) build,
+  }) => build(floating: false);
 }

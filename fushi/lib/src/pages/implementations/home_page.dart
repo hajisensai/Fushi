@@ -1772,7 +1772,9 @@ class _HomePageState extends BasePageState<HomePage>
               // 叠放标题让出的顶部高度不在这里下发：它按 tab 不同，而这里是全部
               // 保活 tab 的共同祖先（见 [_shellTitleInsetFor]）。
               content,
-              scrollEdge: skin.shellDrawsTopScrollEdge,
+              scrollEdge: skin.traits.contains(
+                _HomeShellTrait.shellDrawsTopScrollEdge,
+              ),
               overlay: overlayTitle && !narrow && !inlineTitle
                   ? _floatingTitleOverlay()
                   : const <Widget>[],
@@ -1792,7 +1794,9 @@ class _HomePageState extends BasePageState<HomePage>
 
   /// [tab] 的外壳大标题是否叠在内容之上（MD3 库页，见 [_floatingTitleOverlay]）。
   bool _shellTitleOverlaid(HomeTab tab) =>
-      _HomeShellSkin.of(context).titleOverlaysFloatingChrome &&
+      _HomeShellSkin.of(
+        context,
+      ).traits.contains(_HomeShellTrait.titleOverlaysFloatingChrome) &&
       _tabHasFloatingChrome(tab);
 
   /// [tab] 的内容为叠放的外壳大标题让出的顶部高度：宽窗 = 标题条展开高度 + 6
@@ -1841,7 +1845,9 @@ class _HomePageState extends BasePageState<HomePage>
   /// 上方 / 桌面右下 FAB）。视频库页头自带的补刮按钮是常驻入口（含空闲时看历史），与这颗不冲突。
   Widget? _appleBackgroundTasksAction() {
     // 标题行高度为 0 时不往里塞按钮（塞了也只会被压扁裁掉），入口是右下 FAB。
-    if (!_HomeShellSkin.of(context).backgroundTasksInNavigationBar ||
+    if (!_HomeShellSkin.of(
+          context,
+        ).traits.contains(_HomeShellTrait.backgroundTasksInNavigationBar) ||
         _shellBarTitleFor(_visibleTab) == null ||
         !_hasBackgroundTasks) {
       return null;
@@ -1893,7 +1899,7 @@ class _HomePageState extends BasePageState<HomePage>
   bool _backgroundTasksHostedByChrome() => homeBackgroundTasksHostedByChrome(
     tasksInNavigationBar: _HomeShellSkin.of(
       context,
-    ).backgroundTasksInNavigationBar,
+    ).traits.contains(_HomeShellTrait.backgroundTasksInNavigationBar),
     shellTitleVisible: _shellBarTitleFor(_visibleTab) != null,
   );
 
@@ -2012,7 +2018,9 @@ class _HomePageState extends BasePageState<HomePage>
   /// 自带标题或不需要，返回 null。
   String? _shellTitleFor(HomeTab tab) => homeShellTitleFor(
     tab,
-    titleInNavigationBar: _HomeShellSkin.of(context).titleInNavigationBar,
+    titleInNavigationBar: _HomeShellSkin.of(
+      context,
+    ).traits.contains(_HomeShellTrait.titleInNavigationBar),
     compact:
         windowSizeClassReal(
           MediaQuery.sizeOf(context).width,
@@ -2028,7 +2036,9 @@ class _HomePageState extends BasePageState<HomePage>
   /// 「后台任务」入口是否进栏也按这一份判，条不画就退回右下 FAB。
   String? _shellBarTitleFor(HomeTab tab) => homeShellBarTitleFor(
     tab,
-    titleInNavigationBar: _HomeShellSkin.of(context).titleInNavigationBar,
+    titleInNavigationBar: _HomeShellSkin.of(
+      context,
+    ).traits.contains(_HomeShellTrait.titleInNavigationBar),
     compact:
         windowSizeClassReal(
           MediaQuery.sizeOf(context).width,
@@ -4272,7 +4282,10 @@ class _HomePageState extends BasePageState<HomePage>
   Widget _buildBackgroundTasksFab() {
     final _HomeShellSkin skin = _HomeShellSkin.of(context);
     final bool stacked =
-        _inMobileLayout && skin.backgroundTasksFabStacksOverNavFab;
+        _inMobileLayout &&
+        skin.traits.contains(
+          _HomeShellTrait.backgroundTasksFabStacksOverNavFab,
+        );
     final Widget fab = ListenableBuilder(
       listenable: _backgroundTasksListenable,
       builder: (BuildContext context, _) {
@@ -4556,7 +4569,9 @@ class _GlassContentSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final bool solid =
-        _HomeShellSkin.of(context).contentSurfaceFillsTranslucentPage &&
+        _HomeShellSkin.of(
+          context,
+        ).traits.contains(_HomeShellTrait.contentSurfaceFillsTranslucentPage) &&
         theme.scaffoldBackgroundColor.a < 1 &&
         !FushiPageBackdrop.activeOf(context);
     // 底色画在不参与命中测试的背景槽里：ColoredBox 自身是 opaque 命中，直接
@@ -4969,9 +4984,35 @@ class _HomeShellActionsSlot extends FushiShellActionsSlot {
   }
 }
 
+/// 首页外壳只在一套设计系统下成立的取舍。
+enum _HomeShellTrait {
+  /// 外壳大标题叠在库页浮动工具区之上、恒为收起的标题胶囊（M3E）；Apple 是标准
+  /// 导航栏大标题，随滚动收起。
+  titleOverlaysFloatingChrome,
+
+  /// 页面名常驻导航栏大标题（Apple，窄窗也画）；M3E 窄窗只给叠放浮动工具区的
+  /// 库页画。
+  titleInNavigationBar,
+
+  /// 「后台任务」入口进导航栏（外壳大标题行右侧的 bar button，Apple）；M3E 是 FAB。
+  backgroundTasksInNavigationBar,
+
+  /// 手机上「后台任务」FAB 叠在悬浮底栏的「查词」FAB 正上方（M3E）。
+  backgroundTasksFabStacksOverNavFab,
+
+  /// 外壳在内容区顶部画 scroll edge soft 带（Apple）。
+  shellDrawsTopScrollEdge,
+
+  /// 页面底半透明时内容区垫一层不透明 surface（Apple 内容层是实色）。
+  contentSurfaceFillsTranslucentPage,
+}
+
 /// 首页外壳在两套设计系统下的 chrome 取舍（页面级皮肤契约，[fushiStyleBySkin]）。
 sealed class _HomeShellSkin implements FushiSkinStyle {
   const _HomeShellSkin();
+
+  /// 本外观的外壳取舍（[_HomeShellTrait]）。
+  Set<_HomeShellTrait> get traits;
 
   static _HomeShellSkin of(BuildContext context) =>
       fushiStyleBySkin<_HomeShellSkin>(
@@ -4979,26 +5020,6 @@ sealed class _HomeShellSkin implements FushiSkinStyle {
         material: () => const _HomeShellMaterialSkin(),
         apple: () => const _HomeShellAppleSkin(),
       );
-
-  /// 外壳大标题叠在库页浮动工具区之上、恒为收起的标题胶囊（M3E）；Apple 是标准
-  /// 导航栏大标题，随滚动收起。
-  bool get titleOverlaysFloatingChrome;
-
-  /// 页面名常驻导航栏大标题（Apple，窄窗也画）；M3E 窄窗只给叠放浮动工具区的
-  /// 库页画。
-  bool get titleInNavigationBar;
-
-  /// 「后台任务」入口进导航栏（外壳大标题行右侧的 bar button，Apple）；M3E 是 FAB。
-  bool get backgroundTasksInNavigationBar;
-
-  /// 手机上「后台任务」FAB 叠在悬浮底栏的「查词」FAB 正上方（M3E）。
-  bool get backgroundTasksFabStacksOverNavFab;
-
-  /// 外壳在内容区顶部画 scroll edge soft 带（Apple）。
-  bool get shellDrawsTopScrollEdge;
-
-  /// 页面底半透明时内容区垫一层不透明 surface（Apple 内容层是实色）。
-  bool get contentSurfaceFillsTranslucentPage;
 
   /// 「后台任务」FAB 里的进度环：贴着按钮内沿，边长取 [FushiFab] 在当前设计系统
   /// 下的实际边长再各让 5dp（MD3 56 → 46；Apple 移动 50 → 40、桌面 44 → 34）。
@@ -5009,22 +5030,10 @@ final class _HomeShellMaterialSkin extends _HomeShellSkin {
   const _HomeShellMaterialSkin();
 
   @override
-  bool get titleOverlaysFloatingChrome => true;
-
-  @override
-  bool get titleInNavigationBar => false;
-
-  @override
-  bool get backgroundTasksInNavigationBar => false;
-
-  @override
-  bool get backgroundTasksFabStacksOverNavFab => true;
-
-  @override
-  bool get shellDrawsTopScrollEdge => false;
-
-  @override
-  bool get contentSurfaceFillsTranslucentPage => false;
+  Set<_HomeShellTrait> get traits => const <_HomeShellTrait>{
+    _HomeShellTrait.titleOverlaysFloatingChrome,
+    _HomeShellTrait.backgroundTasksFabStacksOverNavFab,
+  };
 
   @override
   ({double size, double iconSize}) backgroundTasksRing(BuildContext context) =>
@@ -5035,22 +5044,12 @@ final class _HomeShellAppleSkin extends _HomeShellSkin {
   const _HomeShellAppleSkin();
 
   @override
-  bool get titleOverlaysFloatingChrome => false;
-
-  @override
-  bool get titleInNavigationBar => true;
-
-  @override
-  bool get backgroundTasksInNavigationBar => true;
-
-  @override
-  bool get backgroundTasksFabStacksOverNavFab => false;
-
-  @override
-  bool get shellDrawsTopScrollEdge => true;
-
-  @override
-  bool get contentSurfaceFillsTranslucentPage => true;
+  Set<_HomeShellTrait> get traits => const <_HomeShellTrait>{
+    _HomeShellTrait.titleInNavigationBar,
+    _HomeShellTrait.backgroundTasksInNavigationBar,
+    _HomeShellTrait.shellDrawsTopScrollEdge,
+    _HomeShellTrait.contentSurfaceFillsTranslucentPage,
+  };
 
   @override
   ({double size, double iconSize}) backgroundTasksRing(BuildContext context) =>

@@ -995,18 +995,16 @@ class _DictionaryDialogPageState extends BasePageState {
     // 住在导航栏，内容层只放列表。各宽度给同一份平铺动作，放不下由导航栏统一
     // 收进「⋯」；以前窄屏自带一个「⋮」菜单，被导航栏再收一层就成了「⋮」「⋯」
     // 两颗溢出钮并排。
-    final bool actionsInNavBar = _DictionaryManagerLayout.of(
+    final _DictionaryManagerLayout layout = _DictionaryManagerLayout.of(
       context,
-    ).actionsInNavBar;
+    );
     final double width = MediaQuery.sizeOf(context).width;
     final bool compact = MediaQuery.sizeOf(context).width < 480;
     // 宽屏（PC）= 列表 + 右侧详情侧板两栏；窄屏 = 单列卡片列表 + 底部 sheet。
     final bool split = dictionaryManagerUsesSplitLayout(width);
-    final List<Widget> actions = actionsInNavBar
-        ? _buildApplePageActions()
-        : const <Widget>[];
+    final List<Widget> actions = layout.navBarActions(_buildApplePageActions);
     final List<Widget> listChildren = <Widget>[
-      if (!actionsInNavBar) _buildActionBar(compact: compact),
+      ?layout.contentActionBar(() => _buildActionBar(compact: compact)),
       // 收进后台的下载/更新任务的回程入口（BUG-1499）；无任务时是零高度。
       _buildDownloadStatusRow(),
       // 还停在旧磁盘格式的词典的升级入口（拍板台 pr3554：升级前先问；启动期点了
@@ -2463,8 +2461,15 @@ class _DictionaryDialogPageState extends BasePageState {
         platform == TargetPlatform.macOS;
     final bool compact = MediaQuery.sizeOf(context).width < 480;
     // Material 手机：多选开关与溢出菜单住在这一行右侧（动作条只放两个主入口）。
-    final bool headerActions =
-        compact && !_DictionaryManagerLayout.of(context).actionsInNavBar;
+    final List<Widget> headerTrailing = _DictionaryManagerLayout.of(context)
+        .headerTrailing(
+          compact: compact,
+          build: () => <Widget>[
+            _buildSelectionToggle(),
+            _buildOverflowMenu(compact: true),
+          ],
+        );
+    final bool headerActions = headerTrailing.isNotEmpty;
     final Widget? hint = dictionaries.length > 1
         ? Text(
             desktop ? t.dict_reorder_hint_desktop : t.dict_reorder_hint_touch,
@@ -2505,11 +2510,7 @@ class _DictionaryDialogPageState extends BasePageState {
               ],
             ),
           ),
-          if (headerActions) ...<Widget>[
-            _buildSelectionToggle(),
-            _buildOverflowMenu(compact: true),
-          ] else if (hint != null)
-            hint,
+          if (headerActions) ...headerTrailing else if (hint != null) hint,
         ],
       ),
     );
@@ -4838,7 +4839,8 @@ class DictionaryLowMemoryDialog extends StatelessWidget {
 /// 多选开关与溢出菜单住在列表头那一行右侧。
 @immutable
 class _DictionaryManagerLayout implements FushiSkinStyle {
-  const _DictionaryManagerLayout({required this.actionsInNavBar});
+  const _DictionaryManagerLayout({required bool actionsInNavBar})
+    : _navBar = actionsInNavBar;
 
   factory _DictionaryManagerLayout.of(BuildContext context) =>
       fushiStyleBySkin<_DictionaryManagerLayout>(
@@ -4847,6 +4849,20 @@ class _DictionaryManagerLayout implements FushiSkinStyle {
         apple: () => const _DictionaryManagerLayout(actionsInNavBar: true),
       );
 
-  /// 页面动作在导航栏（否则在内容层动作条）。
-  final bool actionsInNavBar;
+  /// 页面动作在导航栏（否则在内容层动作条）。只在契约内部决定摆放。
+  final bool _navBar;
+
+  /// 导航栏里的页面动作（动作在内容层时为空）。
+  List<Widget> navBarActions(List<Widget> Function() build) =>
+      _navBar ? build() : const <Widget>[];
+
+  /// 内容层的动作条（动作在导航栏时为 null）。
+  Widget? contentActionBar(Widget Function() build) => _navBar ? null : build();
+
+  /// 列表头那一行右侧的多选开关与溢出菜单：只在内容层摆动作、且手机宽度
+  /// （[compact]）时有；否则为空。
+  List<Widget> headerTrailing({
+    required bool compact,
+    required List<Widget> Function() build,
+  }) => compact && !_navBar ? build() : const <Widget>[];
 }

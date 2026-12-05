@@ -110,7 +110,6 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
     // 顶上描一条线把它切出来。
     final bool eink = isEinkTheme(context);
     final _MiniBarStyle style = _MiniBarStyle.of(context);
-    final bool flat = style.flat;
     final Widget progress = FushiLinearProgressIndicator(
       minHeight: style.progressHeight,
       value: einkSafeProgressValue(
@@ -126,7 +125,7 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
         // （eink 下钉成 0：不定态动画在墨水屏上是整条带子持续刷新；默认轨道色
         // surfaceContainerHighest 也塌成底色，给实色轨道才看得见）。Apple / 墨水屏
         // 贴顶一条细线；M3E 收进卡内、行下方的波浪进度。
-        if (controller.isDownloading && flat) progress,
+        if (controller.isDownloading) ?style.topProgress(progress),
         Padding(
           padding: EdgeInsets.symmetric(
             horizontal: style.rowPadding.horizontal / 2,
@@ -134,20 +133,18 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
           ),
           child: Row(
             children: <Widget>[
-              if (flat)
-                FushiIcon(_icon, color: tokens.surfaces.onVariant)
-              else
-                FushiListLeadingIcon(
-                  _icon,
-                  shape: _failure == null
-                      ? FushiLeadingShape.cookie
-                      : FushiLeadingShape.circle,
-                  tone: _failure != null
-                      ? FushiCardTone.error
-                      : controller.isPaused
-                      ? FushiCardTone.tertiary
-                      : FushiCardTone.primary,
-                ),
+              style.leading(
+                _icon,
+                plainColor: tokens.surfaces.onVariant,
+                shape: _failure == null
+                    ? FushiLeadingShape.cookie
+                    : FushiLeadingShape.circle,
+                tone: _failure != null
+                    ? FushiCardTone.error
+                    : controller.isPaused
+                    ? FushiCardTone.tertiary
+                    : FushiCardTone.primary,
+              ),
               SizedBox(width: style.leadingGap),
               Expanded(
                 child: Column(
@@ -170,10 +167,8 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
                             : scheme.error,
                       ),
                     ),
-                    if (controller.isDownloading && !flat) ...<Widget>[
-                      const SizedBox(height: 6),
-                      progress,
-                    ],
+                    if (controller.isDownloading)
+                      ...style.inlineProgress(progress),
                   ],
                 ),
               ),
@@ -320,17 +315,17 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
 @immutable
 class _MiniBarStyle implements FushiSkinStyle {
   const _MiniBarStyle({
-    required this.flat,
+    required bool flat,
     required this.progressHeight,
     required this.rowPadding,
     required this.leadingGap,
-  });
+  }) : _flat = flat;
 
   factory _MiniBarStyle.of(BuildContext context) =>
       fushiStyleBySkin<_MiniBarStyle>(
         context,
         material: () {
-          if (isEinkTheme(context)) return _MiniBarStyle._flat;
+          if (isEinkTheme(context)) return _MiniBarStyle._flatStyle;
           final FushiSpacingTokens spacing = FushiDesignTokens.of(
             context,
           ).spacing;
@@ -344,10 +339,10 @@ class _MiniBarStyle implements FushiSkinStyle {
             leadingGap: spacing.card,
           );
         },
-        apple: () => _MiniBarStyle._flat,
+        apple: () => _MiniBarStyle._flatStyle,
       );
 
-  static const _MiniBarStyle _flat = _MiniBarStyle(
+  static const _MiniBarStyle _flatStyle = _MiniBarStyle(
     flat: true,
     progressHeight: 2,
     rowPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -355,7 +350,27 @@ class _MiniBarStyle implements FushiSkinStyle {
   );
 
   /// 扁平排版：进度线贴条顶、行首素图标（否则进度在标题下、行首色调图标）。
-  final bool flat;
+  /// 只在契约内部决定排版，调用方经 [topProgress] / [inlineProgress] /
+  /// [leading] 取结果。
+  final bool _flat;
+
+  /// 贴条顶的进度线（扁平排版）；卡内排版为 null。
+  Widget? topProgress(Widget progress) => _flat ? progress : null;
+
+  /// 标题下的进度（卡内排版）；扁平排版为空。
+  List<Widget> inlineProgress(Widget progress) =>
+      _flat ? const <Widget>[] : <Widget>[const SizedBox(height: 6), progress];
+
+  /// 行首图标：扁平排版是 [plainColor] 素图标，卡内排版是 [shape] / [tone] 的
+  /// 色调图标。
+  Widget leading(
+    IconData icon, {
+    required Color plainColor,
+    required FushiLeadingShape shape,
+    required FushiCardTone tone,
+  }) => _flat
+      ? FushiIcon(icon, color: plainColor)
+      : FushiListLeadingIcon(icon, shape: shape, tone: tone);
 
   /// 进度条粗细。
   final double progressHeight;

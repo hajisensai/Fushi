@@ -747,6 +747,10 @@ enum FushiFilterChipTone {
   /// ——一排都选中时是一排浅色、不是一排实心（星期选择这类多选）。MD3 本来就是
   /// 这个口径；Apple 的选中默认铺强调色，这一档换成同一淡色块。
   soft,
+
+  /// 警示筛选（「只看冲突」）：M3E 是 error 色标签 chip（选中铺满 error、未选淡
+  /// 色块，同 [FushiFilterChip.accentColor]）；Apple 不铺红，保持默认强调色选中。
+  alert,
 }
 
 /// [FilterChip] 的设计系统分派版（含 `.elevated`）。
@@ -884,7 +888,11 @@ class FushiFilterChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color? accent = accentColor;
+    final Color? accent =
+        accentColor ??
+        (tone == FushiFilterChipTone.alert
+            ? Theme.of(context).colorScheme.error
+            : null);
     if (accent == null || isGlassDesign(context) || isEinkTheme(context)) {
       return _build(context);
     }

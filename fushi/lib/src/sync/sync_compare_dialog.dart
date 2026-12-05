@@ -2218,7 +2218,7 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
     final Widget chip = FushiFilterChip(
       label: Text('${t.sync_compare_only_conflicts} · $_conflictCount'),
       selected: _filterConflicts,
-      accentColor: isGlassDesign(context) ? null : theme.colorScheme.error,
+      tone: FushiFilterChipTone.alert,
       onSelected: (bool value) => setState(() => _filterConflicts = value),
     );
     if (FushiFocusRoot.maybeControllerOf(context) == null) return chip;
@@ -2368,9 +2368,6 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
     // Apple：iOS 不铺粉色错误底块——冲突条目只用 destructive 细描边 + 标题旁
     // 单色警示图标区分。M3E：分段卡片（组内首尾大圆角、行间 2px），冲突行
     // errorContainer 描边 + 警示徽标。
-    final FushiAppleColors? apple = isGlassDesign(context)
-        ? appleColorsOf(context)
-        : null;
     final bool? winnerLocal = _winnerIsLocal(entry);
     return FushiCard(
       grouped: true,
@@ -2381,7 +2378,13 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
       borderColor: !isConflict
           ? null
-          : (apple?.destructive.withValues(alpha: 0.45) ?? cs.errorContainer),
+          : fushiStyleBySkin<_ConflictBorderStyle>(
+              context,
+              material: () => _ConflictBorderStyle(cs.errorContainer),
+              apple: () => _ConflictBorderStyle(
+                appleColorsOf(context).destructive.withValues(alpha: 0.45),
+              ),
+            ).border,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2407,7 +2410,7 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
                   child: FushiIcon(
                     FushiIcons.warning,
                     size: 18,
-                    color: apple?.destructive ?? cs.error,
+                    color: FushiRoleColors.of(context).destructive,
                   ),
                 ),
               if (entry.remoteFolderId != null ||
@@ -2585,33 +2588,41 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
   /// 行首方向徽标：36 见方的 tonal 圆块 + 方向图标，颜色随方向 / 裁决弹簧过渡。
   Widget _directionIcon(SyncCompareEntry entry, ThemeData theme) {
     final cs = theme.colorScheme;
-    final bool apple = isGlassDesign(context);
-    // Apple：tertiary 映射成系统橙（警示色），上传不是警示——两个方向都用强调色，
-    // 靠图标形状区分；MD3 保持 primary / tertiary 两色。
-    final Color uploadColor = apple
-        ? appleColorsOf(context).accent
-        : cs.tertiary;
+    final _DirectionGlyphStyle style = fushiStyleBySkin<_DirectionGlyphStyle>(
+      context,
+      // MD3：tonal 圆块上的 on-container 色。
+      material: () => _DirectionGlyphStyle(
+        upload: cs.onTertiaryContainer,
+        download: cs.onPrimaryContainer,
+      ),
+      // Apple：tertiary 映射成系统橙（警示色），上传不是警示——上传用强调色、下载用
+      // primary，靠图标形状区分。
+      apple: () => _DirectionGlyphStyle(
+        upload: appleColorsOf(context).accent,
+        download: cs.primary,
+      ),
+    );
     final choice = _choices[entry.title] ?? SyncChoice.skip;
     final IconData icon;
     final Color color;
     final Color container;
     if (choice == SyncChoice.useLocal) {
       icon = FushiIcons.cloudUpload;
-      color = apple ? uploadColor : cs.onTertiaryContainer;
+      color = style.upload;
       container = cs.tertiaryContainer;
     } else if (choice == SyncChoice.useRemote) {
       icon = FushiIcons.cloudDownload;
-      color = apple ? cs.primary : cs.onPrimaryContainer;
+      color = style.download;
       container = cs.primaryContainer;
     } else {
       switch (entry.autoDirection) {
         case SyncDirection.importFromTtu:
           icon = FushiIcons.cloudDownload;
-          color = apple ? cs.primary : cs.onPrimaryContainer;
+          color = style.download;
           container = cs.primaryContainer;
         case SyncDirection.exportToTtu:
           icon = FushiIcons.cloudUpload;
-          color = apple ? uploadColor : cs.onTertiaryContainer;
+          color = style.upload;
           container = cs.tertiaryContainer;
         case SyncDirection.synced:
           icon = FushiIcons.success;
@@ -2620,16 +2631,22 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
       }
     }
     final Widget glyph = FushiIcon(icon, size: 18, color: color);
-    if (apple || isEinkTheme(context)) return glyph;
-    final FushiMotionScheme motion = context.fushiMotion;
-    return AnimatedContainer(
-      duration: motion.effectsDefault.duration,
-      curve: motion.effectsDefault.curve,
-      width: 32,
-      height: 32,
-      decoration: BoxDecoration(color: container, shape: BoxShape.circle),
-      alignment: Alignment.center,
-      child: glyph,
+    // Apple 与墨水屏只画字形；M3E 落在随方向弹簧过渡的 tonal 圆块里。
+    return FushiSkinSwitch(
+      apple: (_) => glyph,
+      material: (BuildContext context) {
+        if (isEinkTheme(context)) return glyph;
+        final FushiMotionScheme motion = context.fushiMotion;
+        return AnimatedContainer(
+          duration: motion.effectsDefault.duration,
+          curve: motion.effectsDefault.curve,
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(color: container, shape: BoxShape.circle),
+          alignment: Alignment.center,
+          child: glyph,
+        );
+      },
     );
   }
 
@@ -2759,21 +2776,30 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiTypography type = context.fushiType;
     final FushiMotionScheme motion = context.fushiMotion;
-    final bool apple = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
     final Color container;
     final Color onContainer;
     if (highlighted) {
-      container = eink
-          ? cs.surface
-          : apple
-          ? appleColorsOf(context).accent.withValues(alpha: 0.15)
-          : cs.primaryContainer;
-      onContainer = eink
-          ? cs.onSurface
-          : apple
-          ? appleColorsOf(context).accent
-          : cs.onPrimaryContainer;
+      final _PickedBlockStyle picked = fushiStyleBySkin<_PickedBlockStyle>(
+        context,
+        // M3E：primaryContainer 色块；墨水屏纸色底 + 正文色。
+        material: () => eink
+            ? _PickedBlockStyle(fill: cs.surface, ink: cs.onSurface)
+            : _PickedBlockStyle(
+                fill: cs.primaryContainer,
+                ink: cs.onPrimaryContainer,
+              ),
+        // Apple：强调色 15% 淡染 + 强调色字。
+        apple: () {
+          final Color accent = appleColorsOf(context).accent;
+          return _PickedBlockStyle(
+            fill: accent.withValues(alpha: 0.15),
+            ink: accent,
+          );
+        },
+      );
+      container = picked.fill;
+      onContainer = picked.ink;
     } else {
       container = eink ? cs.surface : cs.surfaceContainerHigh;
       onContainer = cs.onSurfaceVariant;
@@ -2950,4 +2976,31 @@ class _CompareSectionHeaderDelegate extends SliverPersistentHeaderDelegate {
   @override
   bool shouldRebuild(_CompareSectionHeaderDelegate oldDelegate) =>
       oldDelegate.child != child || oldDelegate.height != height;
+}
+
+/// 冲突条目卡的描边：M3E errorContainer；Apple 不铺粉色错误底块，只用 destructive
+/// 45% 细描边。
+@immutable
+final class _ConflictBorderStyle implements FushiSkinStyle {
+  const _ConflictBorderStyle(this.border);
+
+  final Color border;
+}
+
+/// 行首方向徽标的字形色（上传 / 下载）。
+@immutable
+final class _DirectionGlyphStyle implements FushiSkinStyle {
+  const _DirectionGlyphStyle({required this.upload, required this.download});
+
+  final Color upload;
+  final Color download;
+}
+
+/// 被选中（将要采用的）一侧分段块的底与字色。
+@immutable
+final class _PickedBlockStyle implements FushiSkinStyle {
+  const _PickedBlockStyle({required this.fill, required this.ink});
+
+  final Color fill;
+  final Color ink;
 }
