@@ -9,7 +9,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/web_browser/web_browser_layout.dart';
 import 'package:fushi/src/pages/implementations/web_browser/web_browser_routes.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -64,9 +63,8 @@ int _reorderToListIndex(int from, int to) => to > from ? to + 1 : to;
 Color _chromeColor(BuildContext context) =>
     FushiRoleColors.of(context).groupedSurface;
 
-Color _selectedColor(BuildContext context) => isGlassDesign(context)
-    ? appleColorsOf(context).accent.withValues(alpha: 0.16)
-    : Theme.of(context).colorScheme.secondaryContainer;
+Color _selectedColor(BuildContext context) =>
+    _TabListStyle.of(context).selectedRow;
 
 Color _dimColor(BuildContext context) =>
     FushiRoleColors.of(context).secondaryLabel;
@@ -879,9 +877,7 @@ class _GridCard extends StatelessWidget {
         final bool dark = tab.incognito;
         final Color card = dark
             ? const Color(0xFF2B2B30)
-            : (isGlassDesign(context)
-                  ? appleColorsOf(context).secondaryGroupedBackground
-                  : theme.colorScheme.surfaceContainerHigh);
+            : _TabListStyle.of(context).card;
         final Color fg = dark ? Colors.white : theme.colorScheme.onSurface;
         final Color accent = FushiRoleColors.of(context).accent;
         final Uint8List? shot = thumbnail;
@@ -982,4 +978,37 @@ class _GridCard extends StatelessWidget {
       },
     );
   }
+}
+
+/// 标签页列表 / 网格的两套底色。
+@immutable
+final class _TabListStyle implements FushiSkinStyle {
+  const _TabListStyle({required this.selectedRow, required this.card});
+
+  static _TabListStyle of(BuildContext context) =>
+      fushiStyleBySkin<_TabListStyle>(
+        context,
+        // M3E：选中行 secondaryContainer，缩略卡 surfaceContainerHigh。
+        material: () {
+          final ColorScheme cs = Theme.of(context).colorScheme;
+          return _TabListStyle(
+            selectedRow: cs.secondaryContainer,
+            card: cs.surfaceContainerHigh,
+          );
+        },
+        // Apple：选中行强调色 16% 淡染，缩略卡 secondarySystemGroupedBackground。
+        apple: () {
+          final FushiAppleColors apple = appleColorsOf(context);
+          return _TabListStyle(
+            selectedRow: apple.accent.withValues(alpha: 0.16),
+            card: apple.secondaryGroupedBackground,
+          );
+        },
+      );
+
+  /// 当前标签行的底。
+  final Color selectedRow;
+
+  /// 网格里非无痕标签缩略卡的底。
+  final Color card;
 }

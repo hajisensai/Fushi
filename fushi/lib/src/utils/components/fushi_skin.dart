@@ -82,6 +82,84 @@ class FushiRowChevron extends StatelessWidget {
         );
 }
 
+/// 可折叠块的展开指示：Apple 是 iOS 披露 chevron（[FushiAppleChevron]，展开时转到
+/// 朝下 = 1/4 圈），M3E 是 expand_more（展开时翻转朝上 = 半圈，尺寸
+/// [materialSize]、颜色 [materialColor]，null 跟随 IconTheme）。旋转时长 / 曲线由
+/// 调用方给（墨水屏下调用方给零时长）。
+class FushiDisclosureChevron extends StatelessWidget {
+  const FushiDisclosureChevron({
+    super.key,
+    required this.expanded,
+    required this.duration,
+    this.curve = Curves.linear,
+    this.materialIcon = FushiIcons.expandMore,
+    this.materialSize = 18,
+    this.materialColor,
+  });
+
+  final bool expanded;
+  final Duration duration;
+  final Curve curve;
+
+  /// M3E 字形。
+  final IconData materialIcon;
+
+  /// M3E 字形尺寸。
+  final double materialSize;
+
+  /// M3E 字形颜色；null 跟随 IconTheme。
+  final Color? materialColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool apple = isGlassDesign(context);
+    return AnimatedRotation(
+      turns: expanded ? (apple ? 0.25 : 0.5) : 0.0,
+      duration: duration,
+      curve: curve,
+      child: apple
+          ? const FushiAppleChevron()
+          : FushiIcon(materialIcon, size: materialSize, color: materialColor),
+    );
+  }
+}
+
+/// 单选列表行的行尾选择标记：Apple 是 iOS 单选列表口径——只在选中行画强调色对勾，
+/// 未选中行是透明对勾占位（行高与对齐不跳），不画空心圆；M3E 是 radio 实心 / 空心
+/// 圆（选中强调色、未选 onSurfaceVariant）。
+class FushiRadioMark extends StatelessWidget {
+  const FushiRadioMark({super.key, required this.selected, this.size = 22});
+
+  final bool selected;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color accent = FushiRoleColors.of(context).accent;
+    if (isGlassDesign(context)) {
+      return FushiIcon(
+        CupertinoIcons.check_mark,
+        size: size,
+        color: selected ? accent : Colors.transparent,
+      );
+    }
+    return FushiIcon(
+      selected ? Icons.radio_button_checked : Icons.radio_button_off,
+      size: size,
+      color: selected ? accent : Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+  }
+}
+
+/// 输入框旁的提交钮（搜索的「前往」）外形：Apple 强调色实心圆，M3E 强调色实心
+/// 圆角方块（圆角 16）。
+ShapeBorder fushiSubmitButtonShape(BuildContext context) =>
+    isGlassDesign(context)
+    ? const CircleBorder()
+    : const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(16)),
+      );
+
 /// 发送钮的字形：Apple 上箭头（iOS Messages 口径），M3E 前进箭头。
 IconData fushiSendIcon(BuildContext context) =>
     isGlassDesign(context) ? CupertinoIcons.arrow_up : FushiIcons.forward;
@@ -513,4 +591,38 @@ class FushiRoleIcons {
 
   static FushiRoleIcons of(BuildContext context) =>
       isGlassDesign(context) ? _apple : _material;
+}
+
+/// 页内横幅 / 页头卡（更新提醒、「新功能」页头）的底、前景与圆角：M3E 是 [tone]
+/// 的饱和容器色块（圆角 28），Apple 是实色 secondarySystemGroupedBackground 卡底
+/// + 正文色（圆角 12，iOS inset grouped 口径）。
+@immutable
+final class FushiBannerStyle implements FushiSkinStyle {
+  const FushiBannerStyle({
+    required this.fill,
+    required this.onFill,
+    required this.radius,
+  });
+
+  static FushiBannerStyle of(BuildContext context, FushiTone tone) =>
+      fushiStyleBySkin<FushiBannerStyle>(
+        context,
+        material: () {
+          final ColorScheme cs = Theme.of(context).colorScheme;
+          return FushiBannerStyle(
+            fill: cs.containerOf(tone),
+            onFill: cs.onContainerOf(tone),
+            radius: BorderRadius.circular(28),
+          );
+        },
+        apple: () => FushiBannerStyle(
+          fill: appleColorsOf(context).secondaryGroupedBackground,
+          onFill: FushiDesignTokens.of(context).surfaces.onSurface,
+          radius: BorderRadius.circular(12),
+        ),
+      );
+
+  final Color fill;
+  final Color onFill;
+  final BorderRadius radius;
 }

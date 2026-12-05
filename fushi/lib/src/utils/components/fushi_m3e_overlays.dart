@@ -664,6 +664,7 @@ class FushiDialogHeroIcon extends StatelessWidget {
     this.shape = FushiExpressiveShape.cookie9,
     this.size = 64,
     this.color,
+    this.appleGlyphColor,
   }) : assert(icon != null || child != null);
 
   final IconData? icon;
@@ -677,6 +678,10 @@ class FushiDialogHeroIcon extends StatelessWidget {
   /// 调用方显式给的前景色（如 `iconColor: cs.error`）：底色取它的 16% 淡染，
   /// 优先于 [tone]。
   final Color? color;
+
+  /// 只给 Apple 外观的单色字形色（优先于 [color] 与 [tone] 推导）：iOS alert 的
+  /// 状态字形用系统色（完成 = 系统绿……），M3E 的装饰底仍按 [tone] 取色。
+  final Color? appleGlyphColor;
 
   (Color, Color) _colors(ColorScheme cs) {
     if (color != null) {
@@ -702,6 +707,7 @@ class FushiDialogHeroIcon extends StatelessWidget {
         data: IconThemeData(
           size: 28,
           color:
+              appleGlyphColor ??
               color ??
               (tone == FushiHeroTone.destructive
                   ? appleColorsOf(context).destructive

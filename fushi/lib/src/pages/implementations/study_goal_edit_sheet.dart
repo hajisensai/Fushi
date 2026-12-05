@@ -26,7 +26,6 @@ import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goal_language_scope.dart';
 import 'package:fushi/src/stats/study_goal_record.dart';
 import 'package:fushi/src/stats/study_goals.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -663,11 +662,8 @@ class _StudyGoalEditSheetState extends State<StudyGoalEditSheet> {
                   FushiFilterChip(
                     key: ValueKey<String>('study-goal-day-$day'),
                     showCheckmark: false,
-                    // Apple 外观的选中默认铺满强调色；这里与 MD3 一致用淡色块
-                    // （每天都选时一排浅色，不是一排实心）。
-                    selectedColor: isGlassDesign(context)
-                        ? Theme.of(context).colorScheme.secondaryContainer
-                        : null,
+                    // 选中是淡色块（每天都选时一排浅色，不是一排实心）。
+                    tone: FushiFilterChipTone.soft,
                     // narrowWeekdays 从周日起。
                     label: Text(l10n.narrowWeekdays[day % 7]),
                     tooltip: l10n.narrowWeekdays[day % 7],

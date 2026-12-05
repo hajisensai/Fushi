@@ -742,6 +742,11 @@ enum FushiFilterChipTone {
   /// 减号；Apple 中性灰底 + destructive 色减号（iOS 不铺饱和红块）。排除态
   /// 恒按「选中」渲染、不画对勾，调用方传不传 [FushiFilterChip.selected] 都行。
   exclude,
+
+  /// 淡色选中：选中是 secondaryContainer 淡色块（两套设计系统一致），不铺满强调色
+  /// ——一排都选中时是一排浅色、不是一排实心（星期选择这类多选）。MD3 本来就是
+  /// 这个口径；Apple 的选中默认铺强调色，这一档换成同一淡色块。
+  soft,
 }
 
 /// [FilterChip] 的设计系统分派版（含 `.elevated`）。
@@ -914,7 +919,11 @@ class FushiFilterChip extends StatelessWidget {
         labelPadding: labelPadding,
         visualDensity: visualDensity,
         selected: selected && !exclude,
-        selectedColor: selectedColor ?? accentColor,
+        selectedColor:
+            selectedColor ??
+            (tone == FushiFilterChipTone.soft
+                ? Theme.of(context).colorScheme.secondaryContainer
+                : accentColor),
         backgroundColor: apple != null
             ? (backgroundColor ?? apple.secondaryFill)
             : backgroundColor,

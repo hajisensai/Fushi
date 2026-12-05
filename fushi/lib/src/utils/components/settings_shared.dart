@@ -35,6 +35,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/components/fushi_focusable.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_option_selection_page.dart';
@@ -486,18 +487,13 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
                   style: tokens.type.metadata,
                 ),
               ),
-            AnimatedRotation(
-              // 玻璃：iOS 披露箭头 chevron_forward 展开时转到朝下（1/4 圈）。
-              turns: expanded ? (glassDesign ? 0.25 : 0.5) : 0.0,
+            FushiDisclosureChevron(
+              expanded: expanded,
               // eink 下动画归零（连续重绘=残影），箭头直接跳到目标朝向。
               duration: fushiMotionDuration(context, FushiMotion.short),
-              child: glassDesign
-                  ? const FushiAppleChevron()
-                  : FushiIcon(
-                      Icons.expand_more,
-                      size: 22,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+              materialIcon: Icons.expand_more,
+              materialSize: 22,
+              materialColor: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ],
         ),

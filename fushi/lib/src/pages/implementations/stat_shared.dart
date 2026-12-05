@@ -14,7 +14,6 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/stats/stat_derive.dart' show StatDayTotal;
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -997,7 +996,7 @@ Widget buildStatHourlyFormatChartSection(
 /// Apple 这边按「健康 / 屏幕使用时间」的做法：主系列用强调色，其余类别用
 /// 系统色（orange / teal），升降与达标用 systemGreen / systemRed。
 @immutable
-class StatChartColors {
+class StatChartColors implements FushiSkinStyle {
   const StatChartColors({
     required this.series,
     required this.compare,
@@ -1059,9 +1058,12 @@ class StatChartColors {
 /// 当前设计系统的统计图表配色。
 StatChartColors statChartColorsOf(BuildContext context) {
   final ThemeData theme = Theme.of(context);
-  return isGlassDesign(context)
-      ? StatChartColors.apple(appleColorsOf(context), theme.brightness)
-      : StatChartColors.material(theme.colorScheme);
+  return fushiStyleBySkin<StatChartColors>(
+    context,
+    material: () => StatChartColors.material(theme.colorScheme),
+    apple: () =>
+        StatChartColors.apple(appleColorsOf(context), theme.brightness),
+  );
 }
 
 /// 热力图空格的（填充, 描边）。
@@ -1071,9 +1073,27 @@ StatChartColors statChartColorsOf(BuildContext context) {
 /// systemFill 就和卡底拉得开，不再描边——Apple 的格子图（「健身」月历、屏幕
 /// 使用时间）都是无边灰格。
 (Color, Color?) statHeatmapEmptyColors(BuildContext context) {
-  if (isGlassDesign(context)) return (appleColorsOf(context).fill, null);
-  final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-  return (tokens.surfaces.overlay, tokens.surfaces.outline);
+  final _HeatmapEmptyStyle style = fushiStyleBySkin<_HeatmapEmptyStyle>(
+    context,
+    material: () {
+      final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+      return _HeatmapEmptyStyle(
+        fill: tokens.surfaces.overlay,
+        outline: tokens.surfaces.outline,
+      );
+    },
+    apple: () => _HeatmapEmptyStyle(fill: appleColorsOf(context).fill),
+  );
+  return (style.fill, style.outline);
+}
+
+/// [statHeatmapEmptyColors] 的两套取值。
+@immutable
+final class _HeatmapEmptyStyle implements FushiSkinStyle {
+  const _HeatmapEmptyStyle({required this.fill, this.outline});
+
+  final Color fill;
+  final Color? outline;
 }
 
 /// 分带填充色。
