@@ -24,7 +24,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/video/video_apple_chrome.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
+    show isGlassDesign;
 import 'package:fushi/src/media/video/video_control_bar.dart';
 import 'package:fushi/src/media/video/video_control_customization.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -280,7 +281,7 @@ void main() {
       expect(tips, containsAll(<String>[back3, fwd3, back30, fwd30]));
       // M3E 按钮下有「−3s」这类可见文字；Apple 外壳把秒数画进图标
       // （VideoAppleSeekGlyph），没有 Text，只认 tooltip。
-      final bool apple = videoAppleChrome(
+      final bool apple = isGlassDesign(
         tester.element(find.byType(VideoFushiPage)),
       );
       debugPrint('[long-seek] apple chrome=$apple');
