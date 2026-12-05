@@ -14,7 +14,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -22,7 +21,6 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
@@ -30,6 +28,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 一类规则的名称。
 String ttsTextRuleKindTitle(TtsTextRuleKind kind) => switch (kind) {
@@ -123,13 +122,7 @@ class _TtsTextRulesSectionState extends State<TtsTextRulesSection> {
 
   @override
   Widget build(BuildContext context) {
-    final Widget chevron = isGlassDesign(context)
-        ? const FushiAppleChevron()
-        : FushiIcon(
-            FushiIcons.chevronRight,
-            size: 20,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          );
+    const Widget chevron = FushiListChevron();
     return AdaptiveSettingsSection(
       key: const ValueKey<String>('tts-text-rules'),
       title: t.tts_text_rules_section,
