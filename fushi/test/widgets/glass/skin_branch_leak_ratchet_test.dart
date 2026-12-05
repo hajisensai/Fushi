@@ -23,7 +23,7 @@ import '../../helpers/source_guard.dart';
 //   偏好键字面量 `'design_system'`；
 // - 转手：任何顶层 / extension 的 `bool` / `FushiGlassMaterial` 声明只要体里读了
 //   上面任一项，它的名字就是皮肤判据（`videoAppleChrome`、
-//   `homeResumeFabEnabled`、`adaptiveSegmentedUsesPill`……以及以后任何人新包的
+//   `videoM3eChrome`、`adaptiveSegmentedUsesPill`……以及以后任何人新包的
 //   一层）。这份名单是从源码求出的传递闭包，不是手写的——组件层里包的一层被
 //   功能页拿去分支，同样数到。
 //
@@ -153,7 +153,7 @@ void main() {
     for (final String wrapper in <String>[
       // 功能层自己包的。
       'videoAppleChrome(context)',
-      'homeResumeFabEnabled(context)',
+      'videoM3eChrome(context)',
       // 组件层包的、被功能页拿去分支的。
       'adaptiveSegmentedUsesPill(context)',
     ]) {

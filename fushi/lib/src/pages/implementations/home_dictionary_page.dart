@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
@@ -869,7 +870,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 平板的大标题不挤占结果区。独立路由不折叠：它的返回键在页头里，是 iOS 上唯一的
   /// 出口（见 [build] 注释）。
   bool _collapsesLargeTitle(BuildContext context) =>
-      isGlassDesign(context) &&
+      _LookupPageSkin.of(context).collapsesLargeTitleWhileSearching &&
       !widget.showBackButton &&
       MediaQuery.sizeOf(context).width < 600 &&
       (_searchRegionFocused || _hasActiveQuery);
@@ -1048,16 +1049,17 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         padding: EdgeInsets.zero,
         borderRadius: _resultCardRadius(),
         pressScale: false,
-        child: isGlassDesign(context) || isEinkTheme(context)
-            ? Center(
-                child: FushiPlaceholderMessage(
-                  icon: isGlassDesign(context)
-                      ? CupertinoIcons.search
-                      : FushiIcons.manageSearch,
-                  message: t.floating_ball_lookup_hint,
-                ),
-              )
-            : _LookupIdleState(onLookupClipboard: _lookupClipboard),
+        child: switch (_LookupPageSkin.of(
+          context,
+        ).idlePlaceholderIcon(eink: isEinkTheme(context))) {
+          final IconData icon => Center(
+            child: FushiPlaceholderMessage(
+              icon: icon,
+              message: t.floating_ball_lookup_hint,
+            ),
+          ),
+          null => _LookupIdleState(onLookupClipboard: _lookupClipboard),
+        },
       ),
     );
   }
@@ -1109,13 +1111,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       actions: <Widget>[
         // Apple：词典管理（导入 / 排序 / 启用）放在大标题的页头动作里——iOS 搜索栏
         // 右侧只留「取消」。MD3 把它放在搜索栏尾部的 tonal 圆钮（见搜索区）。
-        if (isGlassDesign(context))
-          FushiIconButton(
-            key: const ValueKey<String>('home-dictionary-manage'),
-            tooltip: t.dictionaries,
-            icon: CupertinoIcons.book,
-            onTap: appModel.showDictionaryMenu,
-          ),
+        ..._LookupPageSkin.of(
+          context,
+        ).headerManageActions(onTap: appModel.showDictionaryMenu),
         // 收藏夹入口已收敛到首页 dashboard（用户定案 2026-10-14）。
         FushiIconButton(
           tooltip: t.clear_dictionary_title,
@@ -1144,13 +1142,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             )
           : null,
       actions: <Widget>[
-        if (isGlassDesign(context))
-          FushiIconButton(
-            key: const ValueKey<String>('home-dictionary-manage'),
-            tooltip: t.dictionaries,
-            icon: CupertinoIcons.book,
-            onTap: appModel.showDictionaryMenu,
-          ),
+        ..._LookupPageSkin.of(
+          context,
+        ).headerManageActions(onTap: appModel.showDictionaryMenu),
         FushiIconButton(
           tooltip: t.clear_dictionary_title,
           icon: FushiIcons.deleteSweep,
@@ -1189,10 +1183,11 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   Widget _buildSearchHeader() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool glass = isGlassDesign(context);
+    final _LookupPageSkin skin = _LookupPageSkin.of(context);
     final double horizontalPadding = tokens.spacing.page;
     // Apple 搜索栏的「取消」：搜索中（持焦或已有查询）才滑出，点了退出搜索。
-    final bool showCancel = glass && (_searchRegionFocused || _hasActiveQuery);
+    final bool showCancel =
+        skin.searchBarHasCancel && (_searchRegionFocused || _hasActiveQuery);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         horizontalPadding,
@@ -1206,7 +1201,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         children: [
           Expanded(
             child: _SearchFocusLift(
-              enabled: !glass && !isEinkTheme(context),
+              enabled: skin.searchFieldLiftsOnFocus && !isEinkTheme(context),
               focused: _searchRegionFocused,
               child: FushiSearchField(
                 fieldKey: const ValueKey<String>(
@@ -1229,7 +1224,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                 // 墨水屏不铺 tonal 底。Apple 下没有这枚钮（与原来一致）。
                 trailing: <Widget>[
                   if (_showsHideKeyboardButton) _buildHideKeyboardButton(),
-                  if (!glass)
+                  if (skin.searchBarHasManageButton)
                     FushiIconButton(
                       key: const ValueKey<String>(
                         'home_dictionary_manage_button',
@@ -1485,7 +1480,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   Widget _buildRecentSearches(List<String> recents) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool glass = isGlassDesign(context);
     final Widget title = _buildSectionTitle(
       t.lookup_recent_searches,
       trailing: FushiTextButton(
@@ -1494,7 +1488,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         child: Text(t.clear),
       ),
     );
-    if (!glass) {
+    if (_LookupPageSkin.of(context).recentSearchesAsChips) {
       // MD3：建议 chip（全胶囊、tonal 面），点即查、× 删一条。
       return Padding(
         padding: EdgeInsets.only(bottom: tokens.spacing.gap),
@@ -1603,10 +1597,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// semibold secondaryLabel 并缩进到行文字起点。[trailing] 放标题行尾的动作。
   Widget _buildSectionTitle(String text, {Widget? trailing}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool glass = isGlassDesign(context);
-    final double inset = glass
-        ? FushiAppleMetrics.of(context).rowHorizontal
-        : tokens.spacing.gap / 2;
+    final _LookupPageSkin skin = _LookupPageSkin.of(context);
+    final double inset = skin.sectionTitleInset(context, tokens);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page + inset,
@@ -1621,9 +1613,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
               text,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: glass
-                  ? settingsAppleSectionTitleStyle(context)
-                  : tokens.type.sectionLabel,
+              style: skin.sectionTitleStyle(context, tokens),
             ),
           ),
           if (trailing != null) trailing,
@@ -1650,8 +1640,10 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     // 设计系统在根上分派：Apple 一套（inset grouped + 色点 + Apple 菜单），M3E
     // 重设计外壳是色条行，旧外壳 / 墨水屏是分段分组行。三者的数据与动作都来自
     // [_historyRowData]。
-    final bool glass = isGlassDesign(context) && !isEinkTheme(context);
-    final bool collage = !glass && shellRedesignActive(context);
+    final bool insetGrouped = _LookupPageSkin.of(
+      context,
+    ).historyAsInsetGroupedRows;
+    final bool collage = !insetGrouped && shellRedesignActive(context);
     final int count = historyResults.length;
     final EdgeInsets margin = EdgeInsets.symmetric(
       horizontal: tokens.spacing.page,
@@ -1677,7 +1669,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
           final int row = index - 1;
           final DictionarySearchResult result = historyResults[row];
           final LookupHistoryRowData data = _historyRowData(result);
-          if (glass) {
+          if (insetGrouped) {
             return AppleLookupHistoryRow(
               key: ValueKey<String>(
                 'home_dictionary_history_${row}_${data.term}',
@@ -2143,7 +2135,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                     // 与下方结果 WebView 同一口径：Material（非玻璃 / 非墨水屏）挂
                     // html.fushi-m3e，卡内命中走 primaryContainer，本条同色。
                     tonalHighlight:
-                        !isGlassDesign(context) && !isEinkTheme(context),
+                        _LookupPageSkin.of(context).sourceTextTonalHighlight &&
+                        !isEinkTheme(context),
                     dictionaryHeadwordScale:
                         appModel.prefsRepo.dictionaryFontSize /
                         appModel.prefsRepo.defaultDictionaryFontSize,
@@ -2308,9 +2301,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   // Apple：与全 app 分组容器同一圆角 token（FushiAppleMetrics.groupRadius，经
   // fushiCardBorderRadius）；FushiCard 的 Apple 面是 FushiAppleGroupSurface 的
   // RoundedSuperellipseBorder（连续曲率）。
-  BorderRadius _resultCardRadius() => isGlassDesign(context)
-      ? fushiCardBorderRadius(context)
-      : const BorderRadius.all(Radius.circular(_kResultCardRadiusMd3));
+  BorderRadius _resultCardRadius() =>
+      _LookupPageSkin.of(context).resultCardRadius(context);
 
   /// TODO-617：把结果区 WebView 报的局部 [localRect]（CSS px，原点=WebView 左上）映成屏幕
   /// 坐标，供提到根 Overlay 的弹窗按真实屏幕空间定位。Zero（无 rect 的 textSelected）直传
@@ -2868,4 +2860,155 @@ class _LookupIdleState extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 查词页在两套设计系统下的版式取舍（页面级皮肤契约，[fushiStyleBySkin]）。
+sealed class _LookupPageSkin implements FushiSkinStyle {
+  const _LookupPageSkin();
+
+  static _LookupPageSkin of(BuildContext context) =>
+      fushiStyleBySkin<_LookupPageSkin>(
+        context,
+        material: () => const _LookupPageMaterialSkin(),
+        apple: () => const _LookupPageAppleSkin(),
+      );
+
+  /// 搜索中折叠大标题（iOS UISearchController 搜索态隐藏导航栏大标题的同款）。
+  bool get collapsesLargeTitleWhileSearching;
+
+  /// 搜索栏右侧滑出「取消」（iOS）。
+  bool get searchBarHasCancel;
+
+  /// 搜索区持焦时浮起（M3E）。
+  bool get searchFieldLiftsOnFocus;
+
+  /// 搜索栏尾部一枚直达词典管理的 tonal 圆钮（M3E）；Apple 把词典管理放在页头
+  /// 动作里（[headerManageActions]）。
+  bool get searchBarHasManageButton;
+
+  /// 最近搜索画成建议 chip（M3E）；Apple 是 inset grouped 列表。
+  bool get recentSearchesAsChips;
+
+  /// 查词历史画成 Apple inset grouped 行（色点 + Apple 菜单）。
+  bool get historyAsInsetGroupedRows;
+
+  /// 原文面板的命中走 M3E tonal 高亮（与结果 WebView 的 html.fushi-m3e 同口径）。
+  bool get sourceTextTonalHighlight;
+
+  /// 空态的占位图标；null = M3E 的「粘贴剪贴板查词」空态（墨水屏除外）。
+  IconData? idlePlaceholderIcon({required bool eink});
+
+  /// 页头动作里的词典管理入口（导入 / 排序 / 启用）：只在 Apple——iOS 搜索栏右侧
+  /// 只留「取消」。
+  List<Widget> headerManageActions({required VoidCallback onTap});
+
+  /// 分组外标题（「最近搜索」「查词历史」）缩进与字样：MD3 = sectionLabel；Apple =
+  /// 13 号 semibold secondaryLabel，缩进到行文字起点。
+  double sectionTitleInset(BuildContext context, FushiDesignTokens tokens);
+
+  TextStyle? sectionTitleStyle(BuildContext context, FushiDesignTokens tokens);
+
+  /// 结果卡圆角。
+  BorderRadius resultCardRadius(BuildContext context);
+}
+
+final class _LookupPageMaterialSkin extends _LookupPageSkin {
+  const _LookupPageMaterialSkin();
+
+  @override
+  bool get collapsesLargeTitleWhileSearching => false;
+
+  @override
+  bool get searchBarHasCancel => false;
+
+  @override
+  bool get searchFieldLiftsOnFocus => true;
+
+  @override
+  bool get searchBarHasManageButton => true;
+
+  @override
+  bool get recentSearchesAsChips => true;
+
+  @override
+  bool get historyAsInsetGroupedRows => false;
+
+  @override
+  bool get sourceTextTonalHighlight => true;
+
+  @override
+  IconData? idlePlaceholderIcon({required bool eink}) =>
+      eink ? FushiIcons.manageSearch : null;
+
+  @override
+  List<Widget> headerManageActions({required VoidCallback onTap}) =>
+      const <Widget>[];
+
+  @override
+  double sectionTitleInset(BuildContext context, FushiDesignTokens tokens) =>
+      tokens.spacing.gap / 2;
+
+  @override
+  TextStyle? sectionTitleStyle(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  ) => tokens.type.sectionLabel;
+
+  @override
+  BorderRadius resultCardRadius(BuildContext context) =>
+      const BorderRadius.all(Radius.circular(_kResultCardRadiusMd3));
+}
+
+final class _LookupPageAppleSkin extends _LookupPageSkin {
+  const _LookupPageAppleSkin();
+
+  @override
+  bool get collapsesLargeTitleWhileSearching => true;
+
+  @override
+  bool get searchBarHasCancel => true;
+
+  @override
+  bool get searchFieldLiftsOnFocus => false;
+
+  @override
+  bool get searchBarHasManageButton => false;
+
+  @override
+  bool get recentSearchesAsChips => false;
+
+  @override
+  bool get historyAsInsetGroupedRows => true;
+
+  @override
+  bool get sourceTextTonalHighlight => false;
+
+  @override
+  IconData? idlePlaceholderIcon({required bool eink}) => CupertinoIcons.search;
+
+  @override
+  List<Widget> headerManageActions({required VoidCallback onTap}) => <Widget>[
+    FushiIconButton(
+      key: const ValueKey<String>('home-dictionary-manage'),
+      tooltip: t.dictionaries,
+      icon: CupertinoIcons.book,
+      onTap: onTap,
+    ),
+  ];
+
+  @override
+  double sectionTitleInset(BuildContext context, FushiDesignTokens tokens) =>
+      FushiAppleMetrics.of(context).rowHorizontal;
+
+  @override
+  TextStyle? sectionTitleStyle(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  ) => settingsAppleSectionTitleStyle(context);
+
+  /// 与全 app 分组容器同一圆角 token（FushiAppleMetrics.groupRadius，经
+  /// fushiCardBorderRadius）。
+  @override
+  BorderRadius resultCardRadius(BuildContext context) =>
+      fushiCardBorderRadius(context);
 }

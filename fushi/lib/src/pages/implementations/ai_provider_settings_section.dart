@@ -469,18 +469,12 @@ class _AiProviderSettingsSectionState
     final double rowInset = FushiDesignTokens.of(
       pageContext,
     ).spacing.rowHorizontal;
-    // 直接是输入框的行交给 [SettingsGroupField]（Apple 由分组排成表单行、不再
-    // 自带内边距）；其余（带开关 / 删除钮的组合行）照旧按行内边距排。
-    const EdgeInsets fieldPadding = EdgeInsets.fromLTRB(0, 12, 0, 10);
-    Widget field(Widget child) => child is FushiAppleFormRowField
-        ? SettingsGroupField(
-            padding: fieldPadding.copyWith(left: rowInset, right: rowInset),
-            field: child,
-          )
-        : Padding(
-            padding: fieldPadding.copyWith(left: rowInset, right: rowInset),
-            child: child,
-          );
+    // 输入框行交给分组排成表单行，其余（带开关 / 删除钮的组合行）按行内边距排
+    // （[SettingsGroupField.row]）。
+    Widget field(Widget child) => SettingsGroupField.row(
+      child,
+      padding: EdgeInsets.fromLTRB(rowInset, 12, rowInset, 10),
+    );
 
     return Column(
       key: ValueKey<String>('ai-provider-${draft.id}-editor'),

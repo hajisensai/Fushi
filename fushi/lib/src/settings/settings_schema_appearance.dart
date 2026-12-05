@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/platform/desktop/linux_steam_shortcut.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -380,7 +381,9 @@ SettingsCustomItem _shellRailStyleItem() => SettingsCustomItem(
       shellRailStyleLabel(style),
   ],
   icon: FushiIcons.widgets,
-  visible: (SettingsContext c) => shellRailStyleActive(c.context),
+  visible: (SettingsContext c) =>
+      _AppearanceSkin.of(c.context).offersRailStyle &&
+      shellRedesignActive(c.context),
   reset: SettingsCustomReset(
     isModified: (SettingsContext c) =>
         c.appModel.themeNotifier.shellRailStyle != ShellRailStyle.defaultStyle,
@@ -570,7 +573,7 @@ SettingsDestination buildAppearanceDestination() {
             subtitle: t.glass_quality_hint,
             icon: Icons.blur_on_outlined,
             visible: (SettingsContext settingsContext) =>
-                glassQualitySettingVisible(settingsContext.context),
+                _AppearanceSkin.of(settingsContext.context).offersGlassQuality,
             options: <SettingsSegmentOption<FushiGlassMaterial>>[
               SettingsSegmentOption<FushiGlassMaterial>(
                 value: FushiGlassMaterial.off,
@@ -1235,3 +1238,29 @@ String einkFullRefreshIntervalLabel(int interval) => switch (interval) {
   1 => t.eink_full_refresh_interval_every_page,
   _ => t.eink_full_refresh_interval_every_n_pages(n: interval),
 };
+
+/// 外观设置在两套设计系统下各自提供哪些项（页面级皮肤契约，
+/// [fushiStyleBySkin]）。
+final class _AppearanceSkin implements FushiSkinStyle {
+  const _AppearanceSkin({
+    required this.offersRailStyle,
+    required this.offersGlassQuality,
+  });
+
+  static _AppearanceSkin of(
+    BuildContext context,
+  ) => fushiStyleBySkin<_AppearanceSkin>(
+    context,
+    material: () =>
+        const _AppearanceSkin(offersRailStyle: true, offersGlassQuality: false),
+    apple: () =>
+        const _AppearanceSkin(offersRailStyle: false, offersGlassQuality: true),
+  );
+
+  /// 「侧栏样式」（镂空脊 / 色脊）：只有 MD3 的重设计外壳有；Apple 的侧栏是系统
+  /// 风格的 `AppleSidebarTabsShell`（墨水屏另由 [shellRedesignActive] 排除）。
+  final bool offersRailStyle;
+
+  /// 「玻璃画质」：只在 Apple（Cupertino）设计系统下出现，M3E 不显示。
+  final bool offersGlassQuality;
+}

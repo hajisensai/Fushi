@@ -5,10 +5,11 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/updates/whats_new.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isEinkTheme, isGlassDesign;
+    show isEinkTheme;
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -68,19 +69,20 @@ class WhatsNewHomeCard extends StatelessWidget {
     WhatsNewStatus status,
   ) {
     final ThemeData theme = Theme.of(context);
-    final bool apple = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
-    final Color fill = apple
-        ? appleColorsOf(context).secondaryGroupedBackground
-        : theme.colorScheme.tertiaryContainer;
-    final Color onFill = apple
-        ? tokens.surfaces.onSurface
-        : theme.colorScheme.onTertiaryContainer;
+    final ({Color fill, Color onFill, Color icon, double radius}) look =
+        fushiStyleBySkin<_WhatsNewCardSkin>(
+          context,
+          material: () => _WhatsNewCardSkin.material,
+          apple: () => _WhatsNewCardSkin.apple,
+        ).look(context, tokens);
+    final Color fill = look.fill;
+    final Color onFill = look.onFill;
     return FushiPressScale(
       child: Material(
         color: eink ? Colors.transparent : fill,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(apple ? 12 : 28),
+          borderRadius: BorderRadius.circular(look.radius),
           side: eink
               ? BorderSide(color: tokens.surfaces.outline)
               : BorderSide.none,
@@ -103,7 +105,7 @@ class WhatsNewHomeCard extends StatelessWidget {
                     FushiIcon(
                       FushiIcons.celebration,
                       size: 22,
-                      color: apple ? theme.colorScheme.primary : onFill,
+                      color: look.icon,
                     ),
                     SizedBox(width: tokens.spacing.gap),
                     Expanded(
@@ -144,5 +146,35 @@ class WhatsNewHomeCard extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// 「新版本有什么」首页卡在两套设计系统下的外观（页面级皮肤契约）。
+enum _WhatsNewCardSkin implements FushiSkinStyle {
+  /// M3E：tertiaryContainer 色块、28 大圆角。
+  material,
+
+  /// Apple：secondarySystemGroupedBackground 分组卡、12 圆角、强调色图标。
+  apple;
+
+  ({Color fill, Color onFill, Color icon, double radius}) look(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  ) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return switch (this) {
+      _WhatsNewCardSkin.material => (
+        fill: scheme.tertiaryContainer,
+        onFill: scheme.onTertiaryContainer,
+        icon: scheme.onTertiaryContainer,
+        radius: 28,
+      ),
+      _WhatsNewCardSkin.apple => (
+        fill: appleColorsOf(context).secondaryGroupedBackground,
+        onFill: tokens.surfaces.onSurface,
+        icon: scheme.primary,
+        radius: 12,
+      ),
+    };
   }
 }

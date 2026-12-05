@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/ai/agent/ai_agent_controller.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/home_widget_layout.dart';
@@ -325,7 +326,11 @@ class _HomeAiAgentInputState extends State<HomeAiAgentInput> {
           onPressed: () => unawaited(_submit()),
           color: widget.textStyle.color,
           icon: FushiIcon(
-            isGlassDesign(context) ? FushiIcons.arrowUp : FushiIcons.forward,
+            fushiStyleBySkin<_AgentPanelSkin>(
+              context,
+              material: () => _AgentPanelSkin.material,
+              apple: () => _AgentPanelSkin.apple,
+            ).sendIcon,
             size: 18,
           ),
         ),
@@ -393,4 +398,16 @@ class _HomeAiAgentInputState extends State<HomeAiAgentInput> {
       ],
     );
   }
+}
+
+/// 首页 AI 面板在两套设计系统下的取值（页面级皮肤契约）。
+enum _AgentPanelSkin implements FushiSkinStyle {
+  material,
+  apple;
+
+  /// 发送钮字形：iOS 信息 / 搜索框的 arrow.up；M3E 是 forward。
+  IconData get sendIcon => switch (this) {
+    _AgentPanelSkin.material => FushiIcons.forward,
+    _AgentPanelSkin.apple => FushiIcons.arrowUp,
+  };
 }

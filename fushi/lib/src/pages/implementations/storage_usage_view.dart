@@ -7,8 +7,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:material_color_utilities/material_color_utilities.dart'
     show Hct;
 
-import 'package:fushi/src/settings/settings_schema_widgets.dart'
-    show settingsFootnoteStyle;
+import 'package:fushi/src/utils/components/settings_text_roles.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';

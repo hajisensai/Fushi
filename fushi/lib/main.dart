@@ -3760,32 +3760,21 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                                 final bool railVisible =
                                     !mediaOpen &&
                                     sizeClass != WindowSizeClass.compact;
-                                // 展开侧栏（玻璃 208 悬浮侧栏 / MD3 220 展开
-                                // rail）与收起 rail 宽度不同，标题跟着它缩进；
-                                // 展开态与首页 rail 同一判据（尺寸档 + MD3 菜单钮
-                                // 手动切换的记忆）。
-                                // Apple 宽窗口收成顶部标签栏时左边没有侧栏，
-                                // 标题不缩进。
-                                final bool appleTabBar =
-                                    adaptiveAppleTabBarMode(
+                                // 主导航占掉的宽（玻璃 208 贴边侧栏 / MD3 220
+                                // 展开 rail / 收起窄条 / Apple 顶部标签栏 0），
+                                // 标题跟着它缩进；与首页外壳同一份形态判据
+                                // （尺寸档 + 手动收展记忆）。
+                                final double railWidth =
+                                    adaptiveNavLeadingWidth(
                                       context,
-                                      sizeClass: sizeClass,
-                                      userExpanded: appModel
-                                          .navRailExpandedNotifier
-                                          .value,
-                                    );
-                                final double railWidth = appleTabBar
-                                    ? 0
-                                    : adaptiveNavRailWidthFor(
+                                      resolveAdaptiveNavLayout(
                                         context,
-                                        extended: adaptiveNavRailExtended(
-                                          context,
-                                          sizeClass: sizeClass,
-                                          userExpanded: appModel
-                                              .navRailExpandedNotifier
-                                              .value,
-                                        ),
-                                      );
+                                        sizeClass: sizeClass,
+                                        userExpanded: appModel
+                                            .navRailExpandedNotifier
+                                            .value,
+                                      ),
+                                    );
                                 return FushiDesktopTitleBar(
                                   // The native-sized frame sits outside app UI
                                   // zoom; align its title with the visually scaled
