@@ -129,9 +129,11 @@ void main() {
 
   group('接线守卫：查词请求与结果缓存键用同一个扫描窗口', () {
     test('app 两条引擎入口都把同一个 scanLength 交给查词管线与缓存键', () {
-      // 本机查词在 DictionaryLookupService，替对端 / 扩展查词在 app_model 的远端查词服务。
+      // 本机查词在 DictionaryLookupService，替对端 / 扩展查词在互联域装配的远端查词服务。
       final String source =
-          File('lib/src/models/app_model.dart').readAsStringSync() +
+          File(
+            'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
+          ).readAsStringSync() +
           File(
             'lib/src/models/dictionary_lookup_service.dart',
           ).readAsStringSync();

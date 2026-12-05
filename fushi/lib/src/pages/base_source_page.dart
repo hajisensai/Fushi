@@ -359,7 +359,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         db: appModel.database,
         mediaIdentifier: item.mediaIdentifier,
         messenger: messenger,
-        onReport: appModel.presentSyncPrompts,
+        onReport: appModel.syncHost.presentSyncPrompts,
       );
     }
     return true;

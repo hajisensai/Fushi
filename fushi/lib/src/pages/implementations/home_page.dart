@@ -8,7 +8,11 @@ import 'package:fushi/src/pages/implementations/home_nav_peek.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/models/app_model.dart'
-    show appUpdatesProvider, dictionaryLookupProvider;
+    show
+        appUpdatesProvider,
+        dictionaryLookupProvider,
+        localAudioProvider,
+        syncHostProvider;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show BoxParentData, RenderShiftedBox;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
@@ -1013,10 +1017,10 @@ class _HomePageState extends BasePageState<HomePage>
         ),
       ),
       tempDir: appModel.temporaryDirectory,
-      localAudioEntries: appModel.localAudioManager.entries,
+      localAudioEntries: ref.read(localAudioProvider).entries,
       onLocalAudioImported: appModel.importSyncedLocalAudioDb,
-      onPostRun: appModel.refreshAfterSyncRun,
-      onReport: appModel.presentSyncPrompts,
+      onPostRun: ref.read(syncHostProvider).refreshAfterSyncRun,
+      onReport: ref.read(syncHostProvider).presentSyncPrompts,
     );
   }
 

@@ -5,10 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi_engine/dictionary/dictionary_media_types.dart';
 import 'package:fushi_engine/epub/epub_book.dart' show fallbackMimeType;
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show isValidFontData;
+import 'package:fushi/src/reader/reader_settings.dart'
+    show ReaderCustomFontCss, isValidFontData;
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_anki/fushi_anki.dart';
@@ -42,11 +41,11 @@ const String kPopupDocumentScheme = 'fushi-popup';
 
 /// [kPopupDocumentScheme] 下的弹窗文档 URL 前缀。
 const String kPopupDocumentUrlPrefix =
-    '$kPopupDocumentScheme://${ReaderFushiSource.kHost}/popup.html';
+    '$kPopupDocumentScheme://${ReaderCustomFontCss.kReaderResourceHost}/popup.html';
 
 /// 与弹窗文档**同源**的字体 URL 前缀（iOS / macOS）。
 const String kDictionaryFontSchemeUrlPrefix =
-    '$kPopupDocumentScheme://${ReaderFushiSource.kHost}/dictfonts/';
+    '$kPopupDocumentScheme://${ReaderCustomFontCss.kReaderResourceHost}/dictfonts/';
 
 /// 本平台的 in-app 弹窗文档是否从 [kPopupDocumentScheme] 加载。
 ///
@@ -217,7 +216,7 @@ Future<_FontLookup?> _lookupDictionaryFont(
     return const _FontLookup.denied();
   }
 
-  final String? safePath = ReaderFushiSource.safeCustomFontPath(
+  final String? safePath = ReaderCustomFontCss.safeFontPath(
     requested,
     allowedRoots: allowedRoots,
   );
@@ -268,7 +267,7 @@ CustomSchemeResponse? popupDocumentCustomSchemeResponse(
   required String? Function(String themeAttr, String bgHex) buildHtml,
 }) {
   if (url.scheme != kPopupDocumentScheme ||
-      url.host != ReaderFushiSource.kHost ||
+      url.host != ReaderCustomFontCss.kReaderResourceHost ||
       url.path != '/popup.html') {
     return null;
   }

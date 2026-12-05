@@ -1304,7 +1304,9 @@ void main() {
       // 插件曲目的播放项会随队列 / 历史恢复到 iOS：取流装配点与歌词来源都挂在门后，没装配时
       // resolveMusicPluginStream 按不可播放处理。
       final String music = compactCode(read('lib/src/models/music_host.dart'));
-      final String app = compactCode(read('lib/src/models/app_model.dart'));
+      final String app = compactCode(
+        read('lib/src/sync/sync_host_assembly.dart'),
+      );
       expect(
         music,
         contains('if(isMusicPluginSourcesUsable){musicPluginPlaybackHost='),

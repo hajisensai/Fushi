@@ -585,7 +585,6 @@ void main() {
     });
 
     test('「偏好整体换了一份」没有手写刷新名单', () {
-      final String app = _code(File('lib/src/models/app_model.dart'));
       // 入口就是发事件这一步（偏好仓库自己的 refreshFromDb；AppModel 上的
       // refreshPrefCache / refreshPrefCacheIfChanged 转发已删，调用方直接用仓库）。
       final String prefsRepoSrc = _code(
@@ -626,10 +625,10 @@ void main() {
         vm.contains('refreshFromDb(PrefsSnapshotCause.profileSwitch)'),
         isTrue,
       );
-      // 设置同步导入同一条路。
+      // 设置同步导入同一条路（同步后刷新在互联域装配里）。
       expect(
-        'prefsRepo.refreshFromDb(PrefsSnapshotCause.settingsImport)'
-            .allMatches(app)
+        '_prefs.refreshFromDb(PrefsSnapshotCause.settingsImport)'
+            .allMatches(_code(File('lib/src/sync/sync_host_assembly.dart')))
             .length,
         2,
       );

@@ -194,7 +194,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
 
   void _onSyncChanged() {
     final FushiGameStreamHost? host =
-        _appModel.syncServerController.activeGameStreamHost;
+        _appModel.syncHost.syncServerController.activeGameStreamHost;
     if (!identical(_streamHost, host)) {
       _streamHost?.removeListener(_onStreamChanged);
       _streamHost = host;
@@ -266,7 +266,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
     gameSectionNotifier.addListener(_onSectionChanged);
     _listenedSession = _session?..addListener(_onSessionChanged);
     if (Platform.isWindows) {
-      _appModel.syncServerController.addListener(_onSyncChanged);
+      _appModel.syncHost.syncServerController.addListener(_onSyncChanged);
       _onSyncChanged();
     }
     unawaited(_reload());
@@ -279,7 +279,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
     _listenedSession?.removeListener(_onSessionChanged);
     _streamHost?.removeListener(_onStreamChanged);
     if (Platform.isWindows) {
-      _appModel.syncServerController.removeListener(_onSyncChanged);
+      _appModel.syncHost.syncServerController.removeListener(_onSyncChanged);
     }
     super.dispose();
   }
@@ -519,7 +519,8 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
 
   Future<void> _toggleGameStream() async {
     if (!Platform.isWindows || _gameStreamBusy) return;
-    final FushiSyncServerController sync = _appModel.syncServerController;
+    final FushiSyncServerController sync =
+        _appModel.syncHost.syncServerController;
     setState(() => _gameStreamBusy = true);
     try {
       if (_gameStreamStarted) {
@@ -537,7 +538,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
         );
         return;
       }
-      final FushiGameStreamMiningAdapter mining = _appModel
+      final FushiGameStreamMiningAdapter mining = _appModel.syncHost
           .createGameStreamMiningAdapter();
       sync.configureGameStreamMining(mining);
       final Future<void> starting = sync.startGameStream(hwnd: window.hwnd);

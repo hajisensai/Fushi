@@ -1844,6 +1844,7 @@ MineToServerTargetAccess _mineTargetAccess(AppModel appModel) =>
     MineToServerTargetAccess(
       targets: () => appModel.prefsRepo.mineToServerTargets,
       labels: () => appModel.prefsRepo.mineToServerTargetLabels,
-      askHost: () => appModel.createRemoteMiningClient().miningTargets(),
+      askHost: () =>
+          appModel.syncHost.createRemoteMiningClient().miningTargets(),
       save: appModel.prefsRepo.setMineToServerTarget,
     );

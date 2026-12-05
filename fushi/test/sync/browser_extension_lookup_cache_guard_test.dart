@@ -12,7 +12,7 @@ void main() {
     'browser extension remote lookup reuses the materialized result cache',
     () {
       final String source = File(
-        'lib/src/models/app_model.dart',
+        'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
       ).readAsStringSync();
       // 原写法用一条只允许空白的正则串联四个参数，而实现里这四行中间夹着三行
       // 中文注释，`\s` 匹配不到 `//` —— 断言恒为假，既永久红又零防护。改成与下方
@@ -70,7 +70,7 @@ void main() {
 
   test('popupOnly fast path builds popup JSON only, in the background', () {
     final String source = File(
-      'lib/src/models/app_model.dart',
+      'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
     ).readAsStringSync();
     final int start = source.indexOf(
       'Future<RemoteDictionaryPopupLookup?> _searchDictionaryPopup(',

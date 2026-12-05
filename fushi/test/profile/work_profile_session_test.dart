@@ -278,7 +278,8 @@ void main() {
     );
     expect(local.entries.single.meaning, 'bound', reason: '本机查词按作品会话的词典');
 
-    final FushiRemoteLookupService remote = app.createRemoteLookupService();
+    final FushiRemoteLookupService remote = app.syncHost
+        .createRemoteLookupService();
     final DictionarySearchResult? legacy = await remote.searchDictionary(
       term: term,
       wildcards: false,
@@ -336,14 +337,15 @@ void main() {
           '本机用户查词只有 DictionaryLookupService.lookup 一个入口（查词页 / 弹窗 / '
           '控制通道都经它），它按作品会话的词典查',
     );
-    final int remoteStart = appModel.indexOf(
-      'class _AppModelRemoteLookupService',
-    );
-    expect(remoteStart, greaterThan(0));
+    final String remote = File(
+      'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
+    ).readAsStringSync();
+    final int remoteStart = remote.indexOf('class _HostRemoteLookupService');
+    expect(remoteStart, greaterThanOrEqualTo(0));
     expect(
-      appModel
-          .substring(remoteStart)
-          .contains('_appModel.dictionaryLookup.lookup('),
+      RegExp(
+        r'dictionaryLookup\s*\.\s*lookup\(',
+      ).hasMatch(remote.substring(remoteStart)),
       isFalse,
       reason: '替对端查词不得经本机查词入口（会叠上本机作品会话）',
     );

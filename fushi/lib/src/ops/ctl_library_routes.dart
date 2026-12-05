@@ -557,7 +557,7 @@ class _LibraryCtlHandlers {
     final DeleteBookResult result = await ReaderFushiSource.instance.deleteBook(
       db: _db,
       bookKey: key.id,
-      appModel: _app,
+      thumbnailsDirectory: _app.thumbnailsDirectory,
       scope: decision.scope,
       deleteLocalFiles: decision.deleteLocalFiles,
       deleteStatistics: decision.deleteStatistics,
@@ -597,7 +597,7 @@ class _LibraryCtlHandlers {
         .deleteSrtShelfBook(
           db: _db,
           book: book,
-          appModel: _app,
+          thumbnailsDirectory: _app.thumbnailsDirectory,
           scope: decision.scope,
           deleteLocalFiles: decision.deleteLocalFiles,
           deleteStatistics: decision.deleteStatistics,

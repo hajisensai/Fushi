@@ -1677,7 +1677,7 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
   // appModel.syncServerController now, NOT by this page (BUG-085). This widget
   // is a thin view that drives start/stop and reflects its running state.
   FushiSyncServerController get _serverController =>
-      widget.settingsContext.appModel.syncServerController;
+      widget.settingsContext.appModel.syncHost.syncServerController;
 
   @override
   void initState() {
@@ -2226,9 +2226,8 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
       // Register with the app-level controller so the app-exit hook can stop
       // this Bonsoir browser before the engine is torn down (TODO-036). The
       // widget still owns dispose()/unregister for the normal page-close path.
-      widget.settingsContext.appModel.syncServerController.registerDiscovery(
-        discovery,
-      );
+      widget.settingsContext.appModel.syncHost.syncServerController
+          .registerDiscovery(discovery);
       await _startScan();
     } catch (e, stack) {
       // Loading the device id (a DB read) can throw; surface it as a scan
@@ -2248,9 +2247,8 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
     if (discovery != null) {
       // Drop it from the exit-teardown set first (idempotent) so the controller
       // never double-disposes an already-disposed browser.
-      widget.settingsContext.appModel.syncServerController.unregisterDiscovery(
-        discovery,
-      );
+      widget.settingsContext.appModel.syncHost.syncServerController
+          .unregisterDiscovery(discovery);
       discovery.dispose();
     }
     super.dispose();

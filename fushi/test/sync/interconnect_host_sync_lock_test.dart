@@ -359,7 +359,7 @@ void main() {
   group('源码守卫', () {
     test('app 的 host 库服务把同步状态域接到窄锁上', () {
       final String src = File(
-        'lib/src/models/app_model.dart',
+        'lib/src/sync/sync_host_assembly.dart',
       ).readAsStringSync();
       expect(
         src,

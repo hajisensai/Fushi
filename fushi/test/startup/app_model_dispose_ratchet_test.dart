@@ -26,11 +26,7 @@ import '../helpers/source_guard.dart';
 const List<String> _disposeBaseline = <String>[
   'unawaited(_session?.detach());',
   'unawaited(_processLifetime.close());',
-  'if (_isInitialised) {',
-  'unawaited(syncServerController.stop());',
-  'syncServerController.dispose();',
-  'unawaited(videoRemoteHost.dispose());',
-  '}',
+  'syncHost.dispose();',
   'unawaited(TexthookerWsClientManager.instance.stop());',
   'unawaited(browserExtensionHost.stopFushiApiServer());',
   'musicHost.dispose();',
@@ -113,7 +109,7 @@ const List<String> _mutableFieldBaseline = <String>[
   '_trackingPluginManager',
   '_trackingPluginProviders',
   '_fileExportManager',
-  '_localAudioManagerOrNull',
+  '_localAudioOrNull',
   '_packageInfo',
   '_initInFlight',
   '_initError',
@@ -183,8 +179,6 @@ const List<String> _mutableFieldBaseline = <String>[
 /// `syncServerController` 的 +2 是这样来的（`audiobookSession` 的 `studyIdleTimeout` 由
 /// `readingIdleTimeout` 改成 `prefsRepo.readingIdleTimeout` 同理），不是新绑的一代。
 const Map<String, int> _lateFinalGenerationReadBaseline = <String, int>{
-  'videoRemoteHost': 3,
-  'syncServerController': 26,
   'gamepadService': 1,
   'einkFullRefresh': 2,
   'alignDownloadedSubtitle': 1,

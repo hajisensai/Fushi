@@ -202,9 +202,9 @@ void main() {
     /// 假阳性；判据只应落在真实代码上。
     String codeOnly(String src) => maskComments(src);
 
-    test('ImmersionMiningRequest 收 _appModel.prefsRepo.videoMiningImageMode', () {
+    test('ImmersionMiningRequest 收 _assembly._prefs.videoMiningImageMode', () {
       final String src = File(
-        'lib/src/models/app_model.dart',
+        'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
       ).readAsStringSync();
       final int start = src.indexOf('Future<RemoteMineResult> mineImmersion(');
       expect(start, greaterThan(0), reason: 'mineImmersion 改名了？守卫锚点失效，请同步更新。');
@@ -235,7 +235,7 @@ void main() {
       expect(
         RegExp(
           r'get _videoMiningImageMode =>\s*_view\?\.prefs\.videoMiningImageMode\s*\?\?\s*'
-          r'_appModel\.prefsRepo\.videoMiningImageMode;',
+          r'_assembly\._prefs\.videoMiningImageMode;',
         ).hasMatch(src),
         isTrue,
         reason: '_videoMiningImageMode 必须读用户偏好（视图或 AppModel），不能写死',
@@ -245,7 +245,7 @@ void main() {
       expect(
         RegExp(
           r'get _videoMiningStillFormat =>\s*_view\?\.prefs\.videoMiningStillFormat\s*\?\?\s*'
-          r'_appModel\.prefsRepo\.videoMiningStillFormat;',
+          r'_assembly\._prefs\.videoMiningStillFormat;',
         ).hasMatch(src),
         isTrue,
         reason: '_videoMiningStillFormat 必须读用户偏好（视图或 AppModel），不能写死',

@@ -268,10 +268,10 @@ void main() {
       'lib/src/anki/delegating_anki_repository.dart',
       // Issue #1409 / BUG-2698：浏览器扩展车道。扩展弹窗跑在浏览器里、够不着
       // overlay bridge，只能经本机 API（`POST /api/anki/open`）进来；
-      // `_AppModelRemoteLookupService.openWordInAnki` 是那条端点的服务实现，
+      // `_HostRemoteLookupService.openWordInAnki` 是那条端点的服务实现，
       // 与 overlay bridge 同一 `repo.openWordInAnki(expression, reading)` 一行，
       // 不另拼判据。
-      'lib/src/models/app_model.dart',
+      'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
     };
     expect(
       filesWhere('lib', (String code) => code.contains('.openWordInAnki(')),

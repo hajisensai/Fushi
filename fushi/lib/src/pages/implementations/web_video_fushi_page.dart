@@ -1311,8 +1311,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final RemoteMineResult? res;
     try {
       res = await mineWebVideoCueDirectOrQueue(
-        mineDirect: () =>
-            _appModel.createRemoteMiningService().mineImmersion(payload),
+        mineDirect: () => _appModel.syncHost
+            .createRemoteMiningService()
+            .mineImmersion(payload),
         enqueue: enqueue,
         onFallback: (String reason) => ErrorLogService.instance.log(
           'web_video.mine',
@@ -2732,13 +2733,15 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     );
     final VideoRemotePlaybackBinding? previous = _remoteBinding;
     _remoteBinding = binding;
-    _appModel.videoRemoteHost.register(binding);
-    if (previous != null) _appModel.videoRemoteHost.unregister(previous);
+    _appModel.syncHost.videoRemoteHost.register(binding);
+    if (previous != null) {
+      _appModel.syncHost.videoRemoteHost.unregister(previous);
+    }
   }
 
   void _unregisterRemote() {
     final VideoRemotePlaybackBinding? binding = _remoteBinding;
-    if (binding != null) _appModel.videoRemoteHost.unregister(binding);
+    if (binding != null) _appModel.syncHost.videoRemoteHost.unregister(binding);
     _remoteBinding = null;
   }
 
@@ -2963,17 +2966,18 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         selection.endMs,
       );
       final RemoteMineResult? res = await mineWebVideoCueDirectOrQueue(
-        mineDirect: () => _appModel.createRemoteMiningService().mineImmersion(
-          ImmersionMinePayload(
-            fields: parsed.fields,
-            sentence: sentence,
-            cueSentence: selection.cueSentence,
-            documentTitle: _barTitle(row),
-            youtubeVideoId: youtubeId,
-            clipStartMs: window.clipStartMs,
-            clipEndMs: window.clipEndMs,
-          ),
-        ),
+        mineDirect: () =>
+            _appModel.syncHost.createRemoteMiningService().mineImmersion(
+              ImmersionMinePayload(
+                fields: parsed.fields,
+                sentence: sentence,
+                cueSentence: selection.cueSentence,
+                documentTitle: _barTitle(row),
+                youtubeVideoId: youtubeId,
+                clipStartMs: window.clipStartMs,
+                clipEndMs: window.clipEndMs,
+              ),
+            ),
         enqueue: enqueue,
         onFallback: (String reason) => ErrorLogService.instance.log(
           'web_video.mine',

@@ -13,7 +13,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
 
   void _unregisterVideoRemote() {
     final VideoRemotePlaybackBinding? binding = _videoRemoteBinding;
-    if (binding != null) appModel.videoRemoteHost.unregister(binding);
+    if (binding != null) appModel.syncHost.videoRemoteHost.unregister(binding);
     _videoRemoteBinding = null;
   }
 
@@ -133,8 +133,10 @@ extension _VideoRemoteControl on _VideoFushiPageState {
     // 先登记新的再撤旧的：先撤会让宿主回落到压在下面的播放器（浏览页等），手机闪一下。
     final VideoRemotePlaybackBinding? previous = _videoRemoteBinding;
     _videoRemoteBinding = binding;
-    appModel.videoRemoteHost.register(binding);
-    if (previous != null) appModel.videoRemoteHost.unregister(previous);
+    appModel.syncHost.videoRemoteHost.register(binding);
+    if (previous != null) {
+      appModel.syncHost.videoRemoteHost.unregister(previous);
+    }
   }
 
   /// 手机选集列表：与剧集轨道同一份 [_episodes]（单视频为空）。

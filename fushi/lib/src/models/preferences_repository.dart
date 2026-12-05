@@ -160,7 +160,8 @@ import 'package:fushi/src/srs/srs_review_layout.dart'
 import 'package:fushi/src/sync/fushi_api_access_policy.dart';
 import 'package:fushi/src/updates/update_probes.dart'
     show kMihonExtensionAutoUpdatePref;
-import 'package:fushi_engine/srs/srs_mining_target.dart' show SrsMiningTarget;
+import 'package:fushi_engine/srs/srs_mining_target.dart'
+    show SrsMiningDestination, SrsMiningTarget;
 import 'package:fushi/src/media/video/video_playlist_order.dart';
 import 'package:fushi/src/media/video/video_lua_capability.dart';
 import 'package:fushi/src/media/video/video_clip_export_preferences.dart';
@@ -8663,3 +8664,11 @@ class _PrefsMediaServerVersionMemory implements MediaServerVersionMemory {
         );
   }
 }
+
+/// [prefs] 里的复习制卡落点（牌组 / 笔记类型 / 字段映射）。
+SrsMiningDestination srsMiningDestinationIn(PreferencesRepository prefs) =>
+    SrsMiningDestination(
+      deckId: prefs.srsMiningDeckId,
+      noteTypeId: prefs.srsMiningNoteTypeId,
+      fieldMappingsByType: prefs.srsMiningFieldMappings,
+    );

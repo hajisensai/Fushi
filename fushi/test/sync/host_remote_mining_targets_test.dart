@@ -239,7 +239,8 @@ void main() {
     ])).isNotEmpty;
   }
 
-  FushiRemoteMiningService service() => app.createRemoteMiningService();
+  FushiRemoteMiningService service() =>
+      app.syncHost.createRemoteMiningService();
 
   group('POST /api/mine/targets', () {
     test('互联服务实现了「保存到」（路由据此挂 /api/mine/targets）', () {

@@ -14,7 +14,7 @@ enum ConflictSource { manual, auto, background }
 /// 弹窗串行队列（BUG-1571）。
 ///
 /// 双通道同步（云备份 + 互联）逐通道调 `onReport`（见 sync_auto_trigger 的 sweep
-/// 循环与 AppModel.presentSyncPrompts），两条通道的 present 会在**同一次 sweep 内**
+/// 循环与 SyncHostAssembly.presentSyncPrompts），两条通道的 present 会在**同一次 sweep 内**
 /// 先后到达同一个 prompter。旧实现只有一个 `dialogOpen` 单飞位：第一条通道的弹窗
 /// 还开着时，第二条通道的候选被 `shouldPrompt` 直接判 false 丢掉——不是「稍后再问」，
 /// 是**这批候选彻底消失**（删除确认那侧还会与消费基线推进复合，让那批删除永久不再

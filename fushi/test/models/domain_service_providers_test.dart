@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/sync/sync_host_assembly.dart';
 
 import '../helpers/memory_prefs.dart';
 import '../helpers/test_platform_services.dart';
@@ -22,6 +23,20 @@ class _GenerationApp extends AppModel {
     wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: root);
     notifyListeners();
   }
+}
+
+/// 互联域替身：能从测试里发一次通知（生产里是同步落库后的刷新 / 删除传播应用完）。
+class _PokableSyncHost extends SyncHostAssembly {
+  _PokableSyncHost(SyncHostContext context) : super(context);
+
+  void poke() => notifyListeners();
+}
+
+class _SyncHostApp extends AppModel {
+  _SyncHostApp() : super(testPlatformServices());
+
+  @override
+  SyncHostAssembly createSyncHost() => _PokableSyncHost(this);
 }
 
 void main() {
@@ -78,5 +93,28 @@ void main() {
     final LocalAudioManager second = container.read(localAudioProvider);
     expect(second, isNot(same(first)));
     expect(second, same(app.localAudioManager));
+  });
+
+  test('syncHostProvider：取进程级互联域，它的通知牵动依赖方与 AppModel 全局广播', () async {
+    final _SyncHostApp app = _SyncHostApp();
+    final ProviderContainer container = ProviderContainer(
+      overrides: <Override>[appProvider.overrideWith((Ref ref) => app)],
+    );
+    addTearDown(container.dispose);
+
+    int notified = 0;
+    container.listen<SyncHostAssembly>(
+      syncHostProvider,
+      (SyncHostAssembly? _, SyncHostAssembly __) => notified++,
+    );
+    int appNotified = 0;
+    app.addListener(() => appNotified++);
+    final SyncHostAssembly host = container.read(syncHostProvider);
+    expect(host, same(app.syncHost));
+
+    (host as _PokableSyncHost).poke();
+    await container.pump();
+    expect(notified, greaterThan(0));
+    expect(appNotified, greaterThan(0), reason: '互联域的通知接到 AppModel 全局广播');
   });
 }
