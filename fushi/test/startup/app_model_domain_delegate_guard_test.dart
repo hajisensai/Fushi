@@ -7,22 +7,29 @@
 /// 迟早分叉（复审实例：同一项「漫画分镜导航」偏好，阅读页读仓库、设置页读 AppModel 门面）。
 /// 编解码属于偏好本身：类型化的 getter / setter 写在 [PreferencesRepository] 上。
 ///
-/// 判据（纯文本，读 `app_model.dart`）：`AppModel` 的成员体是单个表达式（`=>` 或只有一句
-/// `return` / `await` / 表达式语句的块），且这个表达式是
-/// - 从某个域服务出发的一条成员链（`prefsRepo.x`、`dictRepo.a(b).c`、`ThemeNotifier.y(...)`），
-///   前面可带 `await`；或
+/// 判据（按语法树，`package:analyzer` 解析 `app_model.dart`；注释不是 AST 节点，不会被当成
+/// 代码）：`AppModel` 的方法 / getter / setter 体是单个表达式（`=>`，或只有一句 `return` /
+/// 表达式语句的块），去掉外层 `await` 后这个表达式是
+/// - 从某个域服务出发的一条成员链（`prefsRepo.x`、`dictRepo.a(b).c`、`ThemeNotifier.y(...)`，
+///   中间可带 `!`）；或
 /// - 只把这样一条链包一层的调用（`Foo.fromWire(prefsRepo.x)`、`Duration(minutes: prefsRepo.x)`、
-///   `unawaited(prefsRepo.setX(v))`），包装函数不是 `AppModel` 自己的成员。
+///   `unawaited(prefsRepo.setX(v))`），只有这一个实参，包装函数不是 `AppModel` 自己的成员。
 /// 字段初始化式（`late final X x = X(() => prefsRepo.y)`）是装配，不算。
 @TestOn('vm')
 library;
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/results.dart';
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/source/line_info.dart';
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
+
 /// 五个域服务在 `AppModel` 里的取用名（实例）与类名（静态成员）。
-const List<String> _kDomainServices = <String>[
+const Set<String> _kDomainServices = <String>{
   'prefsRepo',
   'themeNotifier',
   'dictRepo',
@@ -33,7 +40,7 @@ const List<String> _kDomainServices = <String>[
   'DictionaryRepository',
   'MediaHistoryRepository',
   'AudioController',
-];
+};
 
 /// 放行名单（只减不增）：成员名 → 为什么它不是域服务的第二个入口。
 const Map<String, String> _kAllowlist = <String, String>{
@@ -46,212 +53,123 @@ const Map<String, String> _kAllowlist = <String, String>{
   '_engineLoadStates': '叠加 WorkProfileScope 作品会话视图',
 };
 
+/// `AppModel` 的一个方法 / getter / setter（字段不在内：字段初始化式是装配）。
 class _Member {
-  _Member(this.name, this.line, this.annotations, this.text);
+  _Member(this.name, this.line, this.body);
   final String name;
   final int line;
-  final List<String> annotations;
-  final String text;
+  final FunctionBody body;
 }
 
-/// `AppModel` 类体按「两格缩进起头的声明」切成成员。
-List<_Member> _appModelMembers(String source) {
-  final List<String> lines = source.split('\n');
-  final int start = lines.indexWhere(
-    (String l) => l.startsWith('class AppModel'),
+/// [source] 里 `class AppModel` 的成员名（方法 / 访问器 / 字段，判「包装是不是 AppModel 自己的
+/// 成员」用）与它的方法 / 访问器。
+({Set<String> names, List<_Member> methods}) _appModel(String source) {
+  final ParseStringResult parsed = parseString(
+    content: source,
+    throwIfDiagnostics: false,
   );
-  expect(start, isNonNegative, reason: 'app_model.dart 里找不到 class AppModel');
-  int end = start + 1;
-  while (lines[end] != '}') {
-    end++;
-  }
-  final RegExp declStart = RegExp(r'^  [^ /@})\]]');
-  final List<_Member> members = <_Member>[];
-  int? cur;
-  List<String> annotations = <String>[];
-  final StringBuffer buf = StringBuffer();
-  void flush() {
-    if (cur == null) return;
-    final String text = buf.toString();
-    members.add(_Member(_nameOf(text), cur, annotations, text));
-    buf.clear();
-  }
-
-  final List<String> pendingAnnotations = <String>[];
-  for (int i = start + 1; i < end; i++) {
-    final String l = lines[i];
-    if (l.startsWith('  @')) {
-      pendingAnnotations.add(l.trim());
-      continue;
+  final LineInfo lines = parsed.lineInfo;
+  final List<ClassDeclaration> classes = <ClassDeclaration>[
+    for (final CompilationUnitMember d in parsed.unit.declarations)
+      if (d is ClassDeclaration && d.namePart.typeName.lexeme == 'AppModel') d,
+  ];
+  expect(classes, hasLength(1), reason: 'app_model.dart 里找不到 class AppModel');
+  final Set<String> names = <String>{};
+  final List<_Member> methods = <_Member>[];
+  final ClassBody body = classes.single.body;
+  expect(body, isA<BlockClassBody>(), reason: 'class AppModel 没有类体');
+  for (final ClassMember m in (body as BlockClassBody).members) {
+    switch (m) {
+      case MethodDeclaration():
+        names.add(m.name.lexeme);
+        methods.add(
+          _Member(
+            m.name.lexeme,
+            lines.getLocation(m.name.offset).lineNumber,
+            m.body,
+          ),
+        );
+      case FieldDeclaration():
+        for (final VariableDeclaration v in m.fields.variables) {
+          names.add(v.name.lexeme);
+        }
+      default:
+        break;
     }
-    if (declStart.hasMatch(l)) {
-      flush();
-      cur = i + 1;
-      annotations = List<String>.of(pendingAnnotations);
-      pendingAnnotations.clear();
-    }
-    if (cur != null) buf.writeln(l);
   }
-  flush();
-  return members;
+  return (names: names, methods: methods);
 }
 
-String _nameOf(String text) {
-  // 先剥掉泛型实参（含记录类型 `List<({bool a, Map<K, V> b})>`），名字前只剩简单类型。
-  String head = text;
-  for (int open = head.indexOf('<'); open >= 0; open = head.indexOf('<')) {
-    final int close = _skipGroup(head, open);
-    if (close < 0) break;
-    head = head.substring(0, open) + head.substring(close);
-  }
-  final Match? m = RegExp(
-    r'^\s*(?:static\s+)?(?:[\w<>?, \[\]]+?\s)?(?:get\s+|set\s+)?(\w+)\s*(?:[({=;]|=>)',
-  ).firstMatch(head);
-  return m?.group(1) ?? '?';
-}
-
-String _normalize(String text) => text
-    .split('\n')
-    .map((String l) => l.replaceFirst(RegExp(r'(^|\s)//.*$'), ''))
-    .join(' ')
-    .replaceAll(RegExp(r'\s+'), ' ')
-    .trim();
-
-/// 从 [from] 起找第一个不在括号里的 [targets] 之一，返回其下标（没有 = -1）。
-int _topLevelIndexOf(String s, List<String> targets, [int from = 0]) {
-  int depth = 0;
-  for (int i = from; i < s.length; i++) {
-    final String c = s[i];
-    if (c == "'" || c == '"') {
-      final int close = s.indexOf(c, i + 1);
-      if (close < 0) return -1;
-      i = close;
-      continue;
-    }
-    if (depth == 0) {
-      for (final String t in targets) {
-        if (s.startsWith(t, i)) return i;
-      }
-    }
-    if ('([{'.contains(c)) depth++;
-    if (')]}'.contains(c)) depth--;
-  }
-  return -1;
-}
-
-/// 成员体的单个表达式；不是单表达式（多句块、字段初始化式、抽象声明）→ null。
-String? _singleExpression(String member) {
-  final String s = _normalize(member);
-  final int arrow = _topLevelIndexOf(s, <String>['=>']);
-  final int brace = _topLevelIndexOf(s, <String>['{']);
-  final int assign = _topLevelIndexOf(s, <String>[' = ']);
-  final int bodyAt = <int>[arrow, brace]
-      .where((int i) => i >= 0)
-      .fold(-1, (int a, int b) => a < 0 ? b : (a < b ? a : b));
-  if (bodyAt < 0) return null;
-  if (assign >= 0 && assign < bodyAt) return null; // 字段初始化式
-  if (bodyAt == arrow) {
-    String body = s.substring(arrow + 2).trim();
-    if (!body.endsWith(';')) return null;
-    body = body.substring(0, body.length - 1).trim();
-    return body;
-  }
-  if (!s.endsWith('}')) return null;
-  String inner = s.substring(brace + 1, s.length - 1).trim();
-  // 块体：只有一句。
-  if (!inner.endsWith(';')) return null;
-  inner = inner.substring(0, inner.length - 1).trim();
-  if (_topLevelIndexOf(inner, <String>[';']) >= 0) return null;
-  if (inner.startsWith('return ')) inner = inner.substring(7).trim();
-  return inner;
-}
-
-/// [s] 从 [i] 起的一对括号 / 尖括号，返回闭合后的下标（不配对 = -1）。
-int _skipGroup(String s, int i) {
-  const Map<String, String> pairs = <String, String>{
-    '(': ')',
-    '<': '>',
-    '[': ']',
+/// 成员体的单个表达式（外层 `await` 去掉）；不是单表达式（多句块、抽象声明）→ null。
+Expression? _singleExpression(FunctionBody body) {
+  final Expression? expr = switch (body) {
+    ExpressionFunctionBody(:final Expression expression) => expression,
+    BlockFunctionBody(:final Block block) when block.statements.length == 1 =>
+      switch (block.statements.single) {
+        ReturnStatement(:final Expression? expression) => expression,
+        ExpressionStatement(:final Expression expression) => expression,
+        _ => null,
+      },
+    _ => null,
   };
-  final String open = s[i];
-  final String close = pairs[open]!;
-  int depth = 0;
-  for (int k = i; k < s.length; k++) {
-    if (s[k] == "'" || s[k] == '"') {
-      final int q = s.indexOf(s[k], k + 1);
-      if (q < 0) return -1;
-      k = q;
-      continue;
-    }
-    if (s[k] == open) depth++;
-    if (s[k] == close) {
-      depth--;
-      if (depth == 0) return k + 1;
-    }
-  }
-  return -1;
+  return expr is AwaitExpression ? expr.expression : expr;
 }
 
-/// [s] 整个就是一条从域服务出发的成员链。
-bool _isServiceChain(String s) {
-  s = s.trim();
-  if (s.startsWith('await ')) s = s.substring(6).trim();
-  final String? svc = _kDomainServices
-      .where((String n) => RegExp('^${RegExp.escape(n)}\\b').hasMatch(s))
-      .firstOrNull;
-  if (svc == null) return false;
-  int i = svc.length;
+/// [e] 整个就是一条从域服务出发、至少走了一步成员的链。
+bool _isServiceChain(Expression e) {
+  Expression cur = e;
   bool sawMember = false;
-  while (i < s.length) {
-    if (s[i] == '!') {
-      i++;
-      continue;
-    }
-    if (s[i] == ' ') {
-      i++;
-      continue;
-    }
-    if (s[i] != '.') return false;
-    final Match? m = RegExp(r'\.\s*(\w+)').matchAsPrefix(s, i);
-    if (m == null) return false;
-    i = m.end;
-    sawMember = true;
-    if (i < s.length && s[i] == '<') {
-      i = _skipGroup(s, i);
-      if (i < 0) return false;
-    }
-    if (i < s.length && s[i] == '(') {
-      i = _skipGroup(s, i);
-      if (i < 0) return false;
+  while (true) {
+    switch (cur) {
+      case PostfixExpression(:final Expression operand)
+          when cur.operator.lexeme == '!':
+        cur = operand;
+      case PrefixedIdentifier(:final SimpleIdentifier prefix):
+        return _kDomainServices.contains(prefix.name);
+      case PropertyAccess() || MethodInvocation():
+        final Expression? receiver = receiverOf(cur);
+        if (receiver == null) return false;
+        sawMember = true;
+        cur = receiver;
+      case SimpleIdentifier(:final String name):
+        return sawMember && _kDomainServices.contains(name);
+      default:
+        return false;
     }
   }
-  return sawMember;
 }
 
-/// [expr] 是域服务链，或只把一条域服务链包一层的调用（包装不是 AppModel 自己的成员）。
-bool _isDomainDelegate(String expr, Set<String> appModelMembers) {
-  if (_isServiceChain(expr)) return true;
-  final Match? wrap = RegExp(
-    r'^(?:await\s+)?([A-Za-z_]\w*(?:\.\w+)?)\s*\((?:\s*\w+\s*:)?(.*?),?\s*\)$',
-  ).firstMatch(expr);
-  if (wrap == null) return false;
-  final String fn = wrap.group(1)!;
-  if (appModelMembers.contains(fn.split('.').first)) return false;
-  final String arg = wrap.group(2)!;
-  if (_topLevelIndexOf(arg, <String>[',']) >= 0) return false; // 不止一个实参
-  return _isServiceChain(arg);
+/// [e] 是域服务链，或只把一条域服务链包一层的调用（包装不是 AppModel 自己的成员）。
+bool _isDomainDelegate(Expression e, Set<String> appModelMembers) {
+  if (_isServiceChain(e)) return true;
+  if (e is! MethodInvocation) return false;
+  final Expression? receiver = receiverOf(e);
+  final String wrapper = switch (receiver) {
+    null => e.methodName.name,
+    SimpleIdentifier(:final String name) => name,
+    _ => '',
+  };
+  if (wrapper.isEmpty || appModelMembers.contains(wrapper)) return false;
+  final List<Argument> args = e.argumentList.arguments;
+  if (args.length != 1) return false;
+  return switch (args.single) {
+    NamedArgument(:final Expression argumentExpression) => _isServiceChain(
+      argumentExpression,
+    ),
+    final Expression positional => _isServiceChain(positional),
+    _ => false,
+  };
 }
 
 List<String> _offenders(String source) {
-  final List<_Member> members = _appModelMembers(source);
-  final Set<String> names = members.map((_Member m) => m.name).toSet();
+  final ({Set<String> names, List<_Member> methods}) model = _appModel(source);
   final List<String> out = <String>[];
-  for (final _Member m in members) {
-    final String? expr = _singleExpression(m.text);
+  for (final _Member m in model.methods) {
+    final Expression? expr = _singleExpression(m.body);
     if (expr == null) continue;
-    if (!_isDomainDelegate(expr, names)) continue;
+    if (!_isDomainDelegate(expr, model.names)) continue;
     if (_kAllowlist.containsKey(m.name)) continue;
-    out.add('app_model.dart:${m.line} ${m.name}: $expr');
+    out.add('app_model.dart:${m.line} ${m.name}: ${expr.toSource()}');
   }
   return out;
 }
@@ -273,9 +191,7 @@ void main() {
   });
 
   test('放行名单里的成员都还在（名单只减不增，删了就从名单里去掉）', () {
-    final Set<String> names = _appModelMembers(
-      source,
-    ).map((_Member m) => m.name).toSet();
+    final Set<String> names = _appModel(source).names;
     expect(_kAllowlist.keys.toSet().difference(names), isEmpty);
   });
 

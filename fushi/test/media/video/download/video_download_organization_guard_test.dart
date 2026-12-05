@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
 // 源码守卫（batch4 N5）：下载任务的内容形态与视频库命名各只有一处实现。
 //
 // 1. `organization_policy` 列的字符串只在 `video_download_organization.dart` 里编解码。
@@ -12,6 +14,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+
+import '../../../helpers/source_guard.dart';
 
 /// 扫描的源码根（相对 `fushi/`）。
 const List<String> _roots = <String>[
@@ -47,22 +51,14 @@ const String _organizationFile =
 const String _namingFile =
     '../packages/fushi_engine/lib/media/video/video_library_naming.dart';
 
-/// 命名守卫的例外：不是磁盘布局、而是冻结的持久键。
-const Map<String, String> _namingExempt = <String, String>{
-  '../packages/fushi_engine/lib/media/video/download/video_library_presence.dart':
-      'videoEpisodeKey 是订阅条目 logicalItemKey 与任务文件判重的持久键，格式冻结，'
-      '不随磁盘命名规则变',
-};
-
-/// [source] 里非注释行上命中 [patterns] 的行，形如 `行号: 源码行`。
+/// [source] 里代码（注释掩掉后）命中 [patterns] 的行，形如 `行号: 源码行`。
 List<String> _hits(String source, List<RegExp> patterns) {
   final List<String> hits = <String>[];
   final List<String> lines = source.split('\n');
+  final List<String> code = maskComments(source).split('\n');
   for (int i = 0; i < lines.length; i++) {
-    final String trimmed = lines[i].trimLeft();
-    if (trimmed.startsWith('//')) continue;
-    if (patterns.any((RegExp pattern) => pattern.hasMatch(lines[i]))) {
-      hits.add('${i + 1}: $trimmed');
+    if (patterns.any((RegExp pattern) => pattern.hasMatch(code[i]))) {
+      hits.add('${i + 1}: ${lines[i].trimLeft()}');
     }
   }
   return hits;
@@ -127,18 +123,8 @@ void main() {
 
   test('视频库命名只经 video_library_naming.dart', () {
     expect(File(_namingFile).existsSync(), isTrue);
-    for (final String exempt in _namingExempt.keys) {
-      expect(
-        _hits(File(exempt).readAsStringSync(), _namingPatterns),
-        isNotEmpty,
-        reason: '$exempt 已不再手拼：从例外表里删掉',
-      );
-    }
     expect(
-      _scan(_namingRoots, _namingPatterns, <String>{
-        _namingFile,
-        ..._namingExempt.keys,
-      }),
+      _scan(_namingRoots, _namingPatterns, <String>{_namingFile}),
       isEmpty,
       reason:
           '季目录名 / SxxEyy 手拼会和下载整理器、库内整理分叉：改用 '

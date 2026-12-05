@@ -13,6 +13,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_mask.dart';
+
 const String _kBaselinePath =
     'test/startup/app_model_domain_access_baseline.tsv';
 
@@ -20,17 +22,12 @@ const String _kBaselinePath =
 const Set<String> _kExempt = <String>{'lib/src/models/app_model.dart'};
 
 final RegExp _kAccess = RegExp(
-  r'\.(prefsRepo|themeNotifier|dictRepo|mediaHistoryRepo|audioCtrl)\b',
+  r'\.(?:prefsRepo|themeNotifier|dictRepo|mediaHistoryRepo|audioCtrl)\b',
 );
 
-/// 一个文件里直取的次数（注释不算）。
-int countDomainAccess(String source) {
-  int n = 0;
-  for (final String line in source.split('\n')) {
-    n += _kAccess.allMatches(line.replaceFirst(RegExp(r'//.*$'), '')).length;
-  }
-  return n;
-}
+/// 一个文件里直取的次数（注释不算：行尾 / 块 / 文档注释一律掩成空白）。
+int countDomainAccess(String source) =>
+    _kAccess.allMatches(maskComments(source)).length;
 
 Map<String, int> _actual() {
   final Map<String, int> out = <String, int>{};
