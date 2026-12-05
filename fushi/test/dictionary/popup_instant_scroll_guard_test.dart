@@ -115,8 +115,10 @@ void main() {
       final String appModel = File(
         'lib/src/models/app_model.dart',
       ).readAsStringSync();
+      // theme 表本体随 F7 第二轮拆进 BrowserExtensionHost（#4915），输入两路仍在
+      // app_model.dart 填。
       expect(
-        appModel,
+        File('lib/src/models/browser_extension_host.dart').readAsStringSync(),
         contains("'--fushi-instant-scroll': inputs.instantScroll ? '1' : '0',"),
         reason: '扩展弹窗只有 theme 这一条下发通道（与 --fushi-wheel-speed 同法）',
       );

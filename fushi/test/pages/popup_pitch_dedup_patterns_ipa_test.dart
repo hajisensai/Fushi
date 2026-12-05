@@ -144,9 +144,10 @@ void main() {
       'lib/src/models/app_model.dart',
     ).readAsStringSync();
     // BUG-4935：显示偏好的编码收口到 popup_theme_css.dart 的
-    // buildPopupDisplayPrefsThemeVars，app_model 的 theme 表展开它。
+    // buildPopupDisplayPrefsThemeVars，theme 表展开它；theme 表本体随 F7 第二轮
+    // 拆进 BrowserExtensionHost（#4915），输入两路仍在 app_model.dart 填。
     expect(
-      appModel,
+      File('lib/src/models/browser_extension_host.dart').readAsStringSync(),
       contains('...buildPopupDisplayPrefsThemeVars(inputs.displayPrefs),'),
     );
     expect(
