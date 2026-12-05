@@ -241,7 +241,7 @@ lib/src/pages/implementations/video_fushi/quality.part.dart	4
 lib/src/pages/implementations/video_fushi/remote_control.part.dart	2
 lib/src/pages/implementations/video_fushi/remote_disc_buffering.part.dart	2
 lib/src/pages/implementations/video_fushi/sentence_audio_source.part.dart	2
-lib/src/pages/implementations/video_fushi/subtitle.part.dart	39
+lib/src/pages/implementations/video_fushi/subtitle.part.dart	34
 lib/src/pages/implementations/video_fushi/web_source.part.dart	14
 lib/src/pages/implementations/video_fushi_page.dart	87
 lib/src/pages/implementations/video_remote/video_remote_control_editor.dart	1
@@ -253,7 +253,7 @@ lib/src/second_screen/companion/companion_library_app_data.dart	2
 lib/src/second_screen/panel/companion_panel_app.dart	3
 lib/src/second_screen/panel/game_stream_panel_app.dart	3
 lib/src/settings/nav_module_order_list.dart	1
-lib/src/settings/settings_actions.dart	34
+lib/src/settings/settings_actions.dart	33
 lib/src/settings/settings_home_page.dart	2
 lib/src/settings/settings_schema_ai.dart	27
 lib/src/settings/settings_schema_appearance.dart	66
