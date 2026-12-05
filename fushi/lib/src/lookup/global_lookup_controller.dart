@@ -678,7 +678,7 @@ class GlobalLookupController {
     Future<void> Function(AudiobookPlayerController controller) run,
   ) async {
     final AudiobookPlayerController? controller =
-        _appModel?.audiobookSession.controller;
+        _appModel?.audiobookHost.audiobookSession.controller;
     if (controller == null) {
       glog('audiobookHotKey: $what — no active audiobook session, ignored');
       return;
@@ -687,7 +687,7 @@ class GlobalLookupController {
   }
 
   /// [ShortcutAction.globalExternalFloatingLyricToggle] 的执行体：显示 / 隐藏有声书
-  /// 悬浮字幕。走 [AppModel.setFloatingLyricEnabled]——设置页开关的同一个「置位」
+  /// 悬浮字幕。走 [AudiobookSessionHost.setFloatingLyricEnabled]——设置页开关的同一个「置位」
   /// 入口，原生窗显隐与意图 pref 原子同步（书内翻转与设置页不会再反相，TODO-1069）。
   ///
   /// 只在有活动会话时动作：没在听书时悬浮窗本来就不在，热键若只悄悄翻转意图 pref，
@@ -695,12 +695,12 @@ class GlobalLookupController {
   /// 权限 / 原生窗建不出来）记错误日志，不静默吞掉。
   Future<void> toggleAudiobookFloatingLyric() async {
     final AppModel? model = _appModel;
-    if (model == null || !model.audiobookSession.isActive) {
+    if (model == null || !model.audiobookHost.audiobookSession.isActive) {
       glog('audiobookHotKey: floatingLyric — no active audiobook session');
       return;
     }
     final bool target = !model.prefsRepo.showFloatingLyric;
-    final bool ok = await model.setFloatingLyricEnabled(target);
+    final bool ok = await model.audiobookHost.setFloatingLyricEnabled(target);
     if (!ok) {
       ErrorLogService.instance.log(
         'GlobalLookupController.toggleAudiobookFloatingLyric',

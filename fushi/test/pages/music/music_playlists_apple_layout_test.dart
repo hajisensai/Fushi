@@ -84,7 +84,7 @@ Future<void> _pumpLibrary(
   final AppModel app = AppModel(testPlatformServices())
     ..wireDatabaseForTesting(db)
     ..wirePreferencesForTesting(prefs)
-    ..wireMusicPluginManagerForTesting(_noPlugins());
+    ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
   LocaleSettings.setLocale(AppLocale.en);
   await tester.pumpWidget(
     ProviderScope(

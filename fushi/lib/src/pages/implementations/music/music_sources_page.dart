@@ -66,7 +66,8 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 Future<List<MusicOnlineSource>> loadMusicOnlineSources(AppModel app) async {
   final List<MusicOnlineSource> out = <MusicOnlineSource>[];
   if (isMusicPluginSourcesUsable) {
-    for (final InstalledMusicPlugin p in await app.musicPluginManager.list()) {
+    for (final InstalledMusicPlugin p
+        in await app.musicHost.musicPluginManager.list()) {
       if (p.isMusicSource) out.add(MusicPluginOnlineSource(p.info!.manifest));
     }
   }
@@ -148,7 +149,7 @@ class _MusicOnlineSourcesViewState
   @override
   void initState() {
     super.initState();
-    _pluginChanges = _app.musicPluginManager.changes.listen(
+    _pluginChanges = _app.musicHost.musicPluginManager.changes.listen(
       (_) => unawaited(_load()),
     );
     unawaited(_load());
@@ -528,7 +529,10 @@ class _MusicOnlineSourcesViewState
       ),
     );
     if (!isMusicPluginSourcesAvailable) return body;
-    return MusicPluginDropTarget(manager: _app.musicPluginManager, child: body);
+    return MusicPluginDropTarget(
+      manager: _app.musicHost.musicPluginManager,
+      child: body,
+    );
   }
 }
 
@@ -552,7 +556,7 @@ class MusicPluginsView extends ConsumerWidget {
       ),
     );
     return MusicPluginDropTarget(
-      manager: app.musicPluginManager,
+      manager: app.musicHost.musicPluginManager,
       child: FushiSkinSwitch(
         // Apple：排在大字页头下面，页头已给顶部间距，列表不再叠一份（与歌单 / 来源
         // 同一处 [appleMusicListPagePadding]）。M3E 照旧。

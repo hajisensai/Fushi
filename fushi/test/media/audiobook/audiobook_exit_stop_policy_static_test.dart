@@ -27,7 +27,7 @@ void main() {
       final String body = disposeBody();
       expect(
         body,
-        contains('appModel.audiobookSession.detachReader(this);'),
+        contains('appModel.audiobookHost.audiobookSession.detachReader(this);'),
         reason: '退书必须先 detachReader（卸 WebView 侧回调，不 dispose 控制器）',
       );
     },
@@ -44,7 +44,7 @@ void main() {
         // `_mining.review != null ||` 前缀，只钉「!audiobookBackgroundPlay
         // 在同一个 if 条件里」。
         r'if\s*\([^{]*!appModel\.prefsRepo\.audiobookBackgroundPlay[^{]*\)\s*\{[\s\S]*?'
-        r'unawaited\(\s*appModel\.audiobookSession\.stop\(\)',
+        r'unawaited\(\s*appModel\.audiobookHost\.audiobookSession\.stop\(\)',
       ).hasMatch(dispose),
       isTrue,
       reason: '默认（后台续播关）退出阅读页必须 stop 会话真正止声（TODO-702）',
@@ -85,7 +85,7 @@ void main() {
     expect(
       RegExp(
         r'if\s*\([^{]*!appModel\.prefsRepo\.audiobookBackgroundPlay[^{]*\)\s*\{[\s\S]*?'
-        r'unawaited\(\s*appModel\.audiobookSession\.stop\(\)',
+        r'unawaited\(\s*appModel\.audiobookHost\.audiobookSession\.stop\(\)',
       ).hasMatch(pop),
       isTrue,
       reason:
@@ -94,7 +94,9 @@ void main() {
     );
     // 负向：绝不能退回 await——那正是 BUG-1273 的根因（播放中返回被吞到音频停下）。
     expect(
-      RegExp(r'await\s+appModel\.audiobookSession\.stop\(\)').hasMatch(pop),
+      RegExp(
+        r'await\s+appModel\.audiobookHost\.audiobookSession\.stop\(\)',
+      ).hasMatch(pop),
       isFalse,
       reason:
           'BUG-1273：退出路径不得 await stop（native 释放耗时不可控且只在播放态'
@@ -112,7 +114,7 @@ void main() {
       final String pop = readerDart.bodyCode('onSourcePagePop');
       expect(
         RegExp(
-          r'unawaited\(\s*[\s\S]*?appModel\.audiobookSession\.stop\(\)'
+          r'unawaited\(\s*[\s\S]*?appModel\.audiobookHost\.audiobookSession\.stop\(\)'
           r'\s*\.catchError\([\s\S]*?ErrorLogService\.instance\.log\(',
         ).hasMatch(pop),
         isTrue,

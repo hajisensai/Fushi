@@ -1165,7 +1165,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
   Future<void> _toggleMediaNotification() async {
     final bool newValue = !appModel.prefsRepo.showMediaNotification;
     await appModel.prefsRepo.setShowMediaNotification(newValue);
-    appModel.audiobookSession.onMediaNotificationToggled(enabled: newValue);
+    appModel.audiobookHost.audiobookSession.onMediaNotificationToggled(
+      enabled: newValue,
+    );
   }
 
   // ── Bottom Chrome ─────────────────────────────────────────────────
@@ -2868,7 +2870,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         await appModel.prefsRepo.setFloatingLyricFontSize(v);
         // 整份样式重推（与设置页同一条链路）：只推几项会把圆角 / 窗宽 / 字体等
         // 未传字段打回原生默认值（快捷设置改一次字号圆角就没了）。
-        await appModel.audiobookSession.applyFloatingLyricStyle();
+        await appModel.audiobookHost.audiobookSession.applyFloatingLyricStyle();
       },
       floatingLyricClickLookup: appModel.prefsRepo.floatingLyricClickLookup,
       onFloatingLyricClickLookupChanged: (bool value) async {
@@ -4102,7 +4104,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     if (appModel.prefsRepo.showFloatingLyric) {
       // reader 主题变了：让 session 用新的 reader 样式重刷悬浮窗
       // （reader 样式已在 attach 时 install 进 session）。
-      await appModel.audiobookSession.applyFloatingLyricStyle();
+      await appModel.audiobookHost.audiobookSession.applyFloatingLyricStyle();
     }
     if (_lyrics.mode) {
       await _updateLyricsStyleLive();

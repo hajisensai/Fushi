@@ -172,20 +172,26 @@ void main() {
         File(p).readAsStringSync().replaceAll('\r\n', '\n');
 
     test('desktop lyric onLookup pauses on both lookup routes', () {
-      final String app = read('lib/src/models/app_model.dart');
-      final int start = app.indexOf('desktop: FloatingLyricMusicSurface(');
+      // 音乐域（MusicHost）把「真弹出查词卡」回调交给 AppModel 的悬浮字幕查词路由；路由在
+      // 全局查词卡与应用内查词卡两条路线上都先回调它，再弹卡。
+      final String music = read('lib/src/models/music_host.dart');
+      final int start = music.indexOf('desktop: FloatingLyricMusicSurface(');
       expect(start, isNonNegative);
-      final String surface = app.substring(
+      final String surface = music.substring(
         start,
-        app.indexOf('onPlayPause:', start),
+        music.indexOf('onPlayPause:', start),
       );
-      // 全局查词卡成功弹出后暂停；退回应用内查词卡前也暂停。
+      expect(surface, contains('onShown: lookupStarted,'));
+      expect(music, contains('_prefsRepo.musicLyricsLookupPause'));
+      final String app = read('lib/src/models/app_model.dart');
+      final int route = app.indexOf('Future<void> routeFloatingLyricLookup(');
+      expect(route, isNonNegative);
+      final String body = app.substring(route, app.indexOf('\n  }\n', route));
       expect(
-        'lookupStarted();'.allMatches(surface).length,
+        'onShown?.call();'.allMatches(body).length,
         2,
         reason: '两条查词路线都要遵守「查词时暂停」',
       );
-      expect(app, contains('prefsRepo.musicLyricsLookupPause'));
       expect(
         app,
         contains('GlobalLookupController.instance.addHiddenListener('),
@@ -238,7 +244,7 @@ void main() {
       ),
     );
     expect(
-      code['lib/src/models/app_model.dart'],
+      code['lib/src/models/music_host.dart'],
       allOf(contains('session.holds'), isNot(contains('PlaybackHoldSet('))),
     );
     // 系统音频打断经同一条映射记进按住集合，不再各记一个布尔量。

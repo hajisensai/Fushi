@@ -108,7 +108,7 @@ MusicItemMenu musicLocalTrackMenu(
           ProviderScope.containerOf(
             context,
             listen: false,
-          ).read(appProvider).musicSession.engine,
+          ).read(musicHostProvider).musicSession.engine,
           () => musicPlayItemOf(track, album: album, trackPathOf: trackPathOf),
         ),
         // MV（拍板台 jeNKF9u0WJ；网络来源的串流看，left3568）：在视频播放页看画面
@@ -399,8 +399,9 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList> {
   @override
   void initState() {
     super.initState();
-    _resume = ref.read(appProvider).musicSession.watchResumePoints(_uids(_list))
-      ..addListener(_onResumeChanged);
+    _resume =
+        ref.read(musicHostProvider).musicSession.watchResumePoints(_uids(_list))
+          ..addListener(_onResumeChanged);
     _syncSelectionOrder();
   }
 
@@ -486,7 +487,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList> {
 
   Widget _selectionBar() {
     final AppModel app = _app;
-    final MusicPlayerEngine engine = app.musicSession.engine;
+    final MusicPlayerEngine engine = app.musicHost.musicSession.engine;
     final bool db = app.isDatabaseReady;
     final MusicTrackListPlaylist? playlist = widget.playlist;
     final bool queue = musicQueueEditable(engine);
@@ -614,7 +615,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList> {
     if (start == null) return;
     unawaited(
       ref
-          .read(appProvider)
+          .read(musicHostProvider)
           .musicSession
           .engine
           .playQueue(
@@ -1179,7 +1180,10 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList> {
         .playItem(widget.albums, trackPathOf: _trackPathOf)
         ?.trackUid;
     if (uid == null) return row(false);
-    final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
+    final MusicPlayerEngine engine = ref
+        .read(musicHostProvider)
+        .musicSession
+        .engine;
     return MusicNowPlayingMatch(
       listenable: engine,
       isCurrent: () => engine.current?.trackUid == uid,
@@ -1358,7 +1362,10 @@ class MusicNowPlayingTrack extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final String? uid = trackUid;
     if (uid == null) return builder(context, false);
-    final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
+    final MusicPlayerEngine engine = ref
+        .read(musicHostProvider)
+        .musicSession
+        .engine;
     return MusicNowPlayingMatch(
       listenable: engine,
       isCurrent: () => engine.current?.trackUid == uid,

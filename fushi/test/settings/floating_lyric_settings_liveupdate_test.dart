@@ -13,7 +13,7 @@ void main() {
     'lib/src/settings/settings_schema_listening.dart',
   ).readAsStringSync();
   final String appModel = File(
-    'lib/src/models/app_model.dart',
+    'lib/src/models/audiobook_session_host.dart',
   ).readAsStringSync();
 
   group('TODO-1069：悬浮字幕字号改值即时推给原生窗', () {
@@ -59,7 +59,7 @@ void main() {
     );
 
     test(
-      'AppModel.setFloatingLyricEnabled 存在且是置位语义（非翻转），有会话时经 toggleFloatingLyric 显隐',
+      'AudiobookSessionHost.setFloatingLyricEnabled 存在且是置位语义（非翻转），有会话时经 toggleFloatingLyric 显隐',
       () {
         final int idx = appModel.indexOf(
           'Future<bool> setFloatingLyricEnabled(bool value) async {',
@@ -69,12 +69,14 @@ void main() {
           greaterThanOrEqualTo(0),
           reason: '语义意图入口 setFloatingLyricEnabled 必须存在。',
         );
-        // 方法体（到下一个顶层方法之前，取一段足够长的窗口）。
-        final String body = appModel.substring(idx, idx + 1400);
+        // 方法体（到方法的收尾花括号为止）。
+        final int end = appModel.indexOf('\n  }\n', idx);
+        expect(end, greaterThan(idx));
+        final String body = appModel.substring(idx, end);
 
         // 置位而非翻转：把 value 写进 pref（不是 !currentlyOn）。
         expect(
-          body.contains('await prefsRepo.setShowFloatingLyric(value);'),
+          body.contains('await _prefsRepo.setShowFloatingLyric(value);'),
           isTrue,
           reason: '意图 pref 必须被置为 value（置位语义），不是翻转。',
         );

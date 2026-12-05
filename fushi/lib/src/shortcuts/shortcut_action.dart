@@ -854,7 +854,7 @@ enum ShortcutAction {
   // 执行体同样登记在 GlobalLookupController._osHotKeyActions（本 scope 的动作一律由
   // 它读绑定注册进 hotkey_manager / GlobalShortcuts portal，不经页面派发）；播放控制
   // 落到 app 级 `AudiobookSession.controller`（悬浮窗按钮走的同一个控制器），显隐落到
-  // `AppModel.setFloatingLyricEnabled`（设置页开关的同一个置位入口，窗与意图 pref
+  // `AudiobookSessionHost.setFloatingLyricEnabled`（设置页开关的同一个置位入口，窗与意图 pref
   // 原子同步）。没有活动的有声书会话时什么都不做（记日志），不偷偷改 pref。
   //
   // 键盘-only，理由同 globalExternalOpenLookupPage。桌面默认**不绑键**：OS 级热键

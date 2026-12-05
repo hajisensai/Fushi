@@ -191,7 +191,9 @@ Future<({bool verified, List<TtsRenderFlag> flags})> runMangaRenderJob(
   cancel.throwIfCancelled();
 
   // 句文件会被原地替换：先停掉这卷的播放（Windows 上被占用的文件换不掉）。
-  await appModel.audiobookSession.stopIfPlayingAny(<String>[job.bookKey]);
+  await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+    job.bookKey,
+  ]);
   final AppMangaRenderBackend backend = await _backendFor(
     appModel,
     volume.script,
@@ -364,7 +366,9 @@ Future<bool> keepMangaCandidate(
     await renderer.discardCandidate(candidate);
     return false;
   }
-  await appModel.audiobookSession.stopIfPlayingAny(<String>[volume.bookKey]);
+  await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+    volume.bookKey,
+  ]);
   final CastVoicingStore voicing = ttsVoicingStoreFor(appModel);
   final CastVoicingLedger ledger = await voicing.load(volume.bookKey);
   final bool kept = await renderer.keepCandidate(
@@ -414,7 +418,9 @@ Future<bool> dropMangaUnreadLines(
     return false;
   }
   // 要删这几句的音频文件：先停掉这卷的播放（Windows 上被占用的文件删不掉）。
-  await appModel.audiobookSession.stopIfPlayingAny(<String>[bookKey]);
+  await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+    bookKey,
+  ]);
   final CastVoicingStore voicing = ttsVoicingStoreFor(appModel);
   final CastVoicingLedger ledger = await voicing.load(bookKey);
   final List<String> dropped = await target

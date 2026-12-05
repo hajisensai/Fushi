@@ -233,7 +233,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     // 有声书：解绑本页回调（会话可能比本页活得久，后台续播）；没开「退出后续播」
     // 时一并停掉。正常退出已在 onSourcePagePop 停过，这里是硬拆栈的兜底，二次 stop
     // 对已清空的会话是 no-op。
-    appModel.audiobookSession.detachReader(this);
+    appModel.audiobookHost.audiobookSession.detachReader(this);
     _stopAudiobookUnlessBackground('ReaderPdf.disposeStopAudiobook');
     // 崩溃 / 异常拆栈的兜底（正常退出走 onSourcePagePop 的 await 路径）：dispose
     // 是同步的，这里**一笔 DB 写都不许发起**——无人 await 的事务与随后的
@@ -900,7 +900,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       // 会话挂媒体通知与控制流前要等 audio_service 就绪（同 EPUB 阅读器）。
       await appModel.audioCtrl.initialiseHandler();
       if (!mounted) return;
-      final AudiobookSession session = appModel.audiobookSession;
+      final AudiobookSession session = appModel.audiobookHost.audiobookSession;
       final AudiobookPlayerController? existing = session.controller;
       AudiobookPlayerController? controller;
       if (existing != null && session.book?.bookKey == req.info.bookKey) {
@@ -948,7 +948,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     if (controller == null || appModel.prefsRepo.audiobookBackgroundPlay) {
       return;
     }
-    final AudiobookSession session = appModel.audiobookSession;
+    final AudiobookSession session = appModel.audiobookHost.audiobookSession;
     if (!identical(session.controller, controller)) return;
     unawaited(
       session.stop().catchError((Object e, StackTrace s) {
@@ -986,7 +986,8 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   Future<void> onCueCrossChapter(int sectionIndex) async {
     // attachReader 先于本页记下控制器（setState 在其后），回执对象以会话为准。
     final AudiobookPlayerController? controller =
-        _audiobookController ?? appModel.audiobookSession.controller;
+        _audiobookController ??
+        appModel.audiobookHost.audiobookSession.controller;
     bool landed = false;
     try {
       if (mounted &&

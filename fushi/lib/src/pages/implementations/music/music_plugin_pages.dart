@@ -159,7 +159,7 @@ class _MusicPluginManagementPage extends StatelessWidget {
     title: t.music_plugins_title,
     // 整个页面体是 .fushiplug 的拖放落点（BUG-4712），与「安装」按钮同一条流程。
     body: (BuildContext context) => MusicPluginDropTarget(
-      manager: appModel.musicPluginManager,
+      manager: appModel.musicHost.musicPluginManager,
       child: SingleChildScrollView(
         padding: musicBrowsePagePadding(context),
         child: MusicPluginSettingsBody(appModel: appModel),
@@ -203,7 +203,10 @@ void _playTracks(
     FushiToast.show(msg: t.music_plugin_unplayable);
     return;
   }
-  final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
+  final MusicPlayerEngine engine = ref
+      .read(musicHostProvider)
+      .musicSession
+      .engine;
   unawaited(
     engine.playQueue(
       items,
@@ -352,7 +355,7 @@ class _TrackRow extends StatelessWidget {
             : Consumer(
                 builder: (BuildContext context, WidgetRef ref, Widget? _) {
                   final MusicPlayerEngine engine = ref
-                      .read(appProvider)
+                      .read(musicHostProvider)
                       .musicSession
                       .engine;
                   final String uid = musicPluginTrackUid(plugin, track.id);
@@ -497,7 +500,7 @@ class _MusicPluginBrowsePageState extends ConsumerState<MusicPluginBrowsePage> {
   ];
 
   MusicPluginSource get _source =>
-      ref.read(appProvider).musicPluginManager.source(widget.manifest.id);
+      ref.read(musicHostProvider).musicPluginManager.source(widget.manifest.id);
 
   @override
   void initState() {
@@ -1776,7 +1779,9 @@ class _MusicPluginRecommendViewState
   bool _refreshing = false;
 
   Future<List<_HomeResult>> _load({bool refresh = false}) {
-    final MusicPluginManager manager = ref.read(appProvider).musicPluginManager;
+    final MusicPluginManager manager = ref
+        .read(musicHostProvider)
+        .musicPluginManager;
     return Future.wait(<Future<_HomeResult>>[
       for (final MusicPluginManifest m in widget.sources)
         // 只声明了 browse 的插件没有推荐段，只露浏览入口（[MusicPluginBrowseBar]）。
@@ -1817,7 +1822,7 @@ class _MusicPluginRecommendViewState
 
   Future<void> _loadRelayVia() async {
     final List<InstalledMusicPlugin> plugins = await ref
-        .read(appProvider)
+        .read(musicHostProvider)
         .musicPluginManager
         .list();
     if (!mounted) return;
@@ -2262,7 +2267,7 @@ class _MusicPluginLibrarySectionState
   /// null = 未登录。
   Future<List<MusicPluginPlaylist>?> _load() async {
     final MusicPluginSource src = ref
-        .read(appProvider)
+        .read(musicHostProvider)
         .musicPluginManager
         .source(widget.manifest.id);
     if (!(await src.account()).loggedIn) return null;
@@ -3212,13 +3217,12 @@ class _RecentPlaysState extends ConsumerState<_RecentPlays> {
   Future<_Recent> _load() async {
     final AppModel app = ref.read(appProvider);
     final List<MusicRecentPlaySource> sources =
-        (await app.musicSession.recentSources(
+        (await app.musicHost.musicSession.recentSources(
           limit: _max,
           kinds: _kinds,
         )).where(_reachable).toList();
-    final List<MusicRecentTrack> tracks = await app.musicSession.recentTracks(
-      limit: _max,
-    );
+    final List<MusicRecentTrack> tracks = await app.musicHost.musicSession
+        .recentTracks(limit: _max);
     return (sources: sources, tracks: tracks);
   }
 
@@ -3284,7 +3288,10 @@ class _RecentPlaysState extends ConsumerState<_RecentPlays> {
   }
 
   void _playTrack(List<MusicRecentTrack> tracks, int i) {
-    final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
+    final MusicPlayerEngine engine = ref
+        .read(musicHostProvider)
+        .musicSession
+        .engine;
     unawaited(
       engine.playQueue(<MusicPlayItem>[
         for (final MusicRecentTrack t in tracks) t.item,
@@ -3664,7 +3671,8 @@ class _LikedMusic extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AppModel app = ref.watch(appProvider);
-    final MusicPluginFavorites? favorites = app.musicSession.favorites;
+    final MusicPluginFavorites? favorites =
+        app.musicHost.musicSession.favorites;
     if (favorites == null) return const SizedBox.shrink();
     return ListenableBuilder(
       listenable: favorites,

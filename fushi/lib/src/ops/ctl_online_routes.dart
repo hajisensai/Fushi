@@ -1808,17 +1808,17 @@ class _OnlineCtl {
 
   /// 可遥控的播放器有两种：视频播放页（页面在 initState 登记进
   /// [videoPlaybackRemotes]，叠加时最上层优先）与进程级有声书会话
-  /// （[AppModel.audiobookSession]，脱离阅读器存活）。`target` 缺省时视频页开着就
+  /// （[AudiobookSessionHost.audiobookSession]，脱离阅读器存活）。`target` 缺省时视频页开着就
   /// 控制视频（它盖在一切之上），否则有声书；见 [resolveCtlPlaybackTarget]。
   CtlPlaybackTarget? _playbackTarget(CtlCall call) => resolveCtlPlaybackTarget(
     requested: call.optString('target'),
     hasVideo: videoPlaybackRemotes.current.value != null,
-    hasAudiobook: appModel.audiobookSession.controller != null,
+    hasAudiobook: appModel.audiobookHost.audiobookSession.controller != null,
   );
 
   AudiobookPlayerController _requirePlayer() {
     final AudiobookPlayerController? controller =
-        appModel.audiobookSession.controller;
+        appModel.audiobookHost.audiobookSession.controller;
     if (controller == null) {
       throw const CtlFailure.conflict('没有正在播放的有声书');
     }
@@ -1852,7 +1852,8 @@ class _OnlineCtl {
         }
         return ctlVideoPlaybackJson(remote.snapshot());
       case CtlPlaybackTarget.audiobook:
-        final AudiobookSession session = appModel.audiobookSession;
+        final AudiobookSession session =
+            appModel.audiobookHost.audiobookSession;
         final AudiobookPlayerController? controller = session.controller;
         if (controller == null) {
           return <String, Object?>{'active': false, 'kind': 'audiobook'};
@@ -1921,7 +1922,7 @@ class _OnlineCtl {
       default:
         _unknownAction(action);
     }
-    return _playbackJson(appModel.audiobookSession, controller);
+    return _playbackJson(appModel.audiobookHost.audiobookSession, controller);
   }
 
   Future<Object?> playbackSeek(CtlCall call) async {
@@ -1957,7 +1958,7 @@ class _OnlineCtl {
       total > 0 ? targetMs.clamp(0, total) : (targetMs < 0 ? 0 : targetMs),
       jumpSource: JumpSource.remote,
     );
-    return _playbackJson(appModel.audiobookSession, controller);
+    return _playbackJson(appModel.audiobookHost.audiobookSession, controller);
   }
 
   Future<Object?> playbackRate(CtlCall call) async {
@@ -1974,7 +1975,7 @@ class _OnlineCtl {
     }
     final AudiobookPlayerController controller = _requirePlayer();
     await controller.setSpeed(rate);
-    return _playbackJson(appModel.audiobookSession, controller);
+    return _playbackJson(appModel.audiobookHost.audiobookSession, controller);
   }
 
   // ── 页面导航 ────────────────────────────────────────────────────────────

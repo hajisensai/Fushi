@@ -808,7 +808,9 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
     // 1) 停音频句柄（just_audio / AudiobookPlayerController；桌面经 just_audio_media_kit
     //    → libmpv 打开数据根内的音频文件，未停会锁住 rename/删源）。
     try {
-      await appModel.audiobookSession.stop().timeout(_closeResourceTimeout);
+      await appModel.audiobookHost.audiobookSession.stop().timeout(
+        _closeResourceTimeout,
+      );
     } catch (e) {
       debugPrint(
         'DataRoot migrate: audiobookSession.stop failed/timeout (best-effort): $e',

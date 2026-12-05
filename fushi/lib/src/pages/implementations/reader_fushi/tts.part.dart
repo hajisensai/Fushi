@@ -240,7 +240,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     if (book == null) return;
     await appModel.audioCtrl.initialiseHandler();
     if (!mounted) return;
-    final AudiobookSession session = appModel.audiobookSession;
+    final AudiobookSession session = appModel.audiobookHost.audiobookSession;
     _detachAudioSlotFromReader(session);
 
     final TtsStartAtReader here = TtsStartAtReader(
@@ -362,7 +362,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
 
   /// 停止朗读（面板「停止朗读」）：停会话，本页回到无有声书状态。
   Future<void> _stopTtsReading() async {
-    final AudiobookSession session = appModel.audiobookSession;
+    final AudiobookSession session = appModel.audiobookHost.audiobookSession;
     if (_ttsReadAlong == null) return;
     _detachAudioSlotFromReader(session);
     await session.stop();

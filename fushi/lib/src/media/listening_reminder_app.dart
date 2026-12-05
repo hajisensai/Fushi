@@ -41,12 +41,14 @@ class ListeningReminderPlayers {
         video ?? companionVideoPlayback;
     return ListeningReminderPlayers(<ListeningReminderPlayer>[
       ListeningReminderPlayer(
-        isPlaying: () => app.musicSession.engine.playIntent,
-        pause: () => app.musicSession.engine.pause(),
+        isPlaying: () => app.musicHost.musicSession.engine.playIntent,
+        pause: () => app.musicHost.musicSession.engine.pause(),
       ),
       ListeningReminderPlayer(
-        isPlaying: () => app.audiobookSession.controller?.isPlaying ?? false,
-        pause: () async => app.audiobookSession.controller?.pause(),
+        isPlaying: () =>
+            app.audiobookHost.audiobookSession.controller?.isPlaying ?? false,
+        pause: () async =>
+            app.audiobookHost.audiobookSession.controller?.pause(),
       ),
       ListeningReminderPlayer(
         isPlaying: () => registry.current?.playing() ?? false,

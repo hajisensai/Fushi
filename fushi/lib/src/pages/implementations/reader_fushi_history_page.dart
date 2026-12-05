@@ -106,6 +106,8 @@ import 'package:fushi_core/fushi_core.dart';
 // 远程书架下载回写书行（EpubBooksCompanion）需要 drift 的 Value（fushi_core 未再导出它）。
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/audiobook_session_host.dart'
+    show BackgroundListenResult;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/shelf_collection_open_request.dart';
 import 'package:fushi/src/models/preferences_repository.dart';

@@ -89,9 +89,9 @@ void main() {
     test(
       'both floating-lyric style builders go through buildFloatingLyricStyle',
       () {
-        // app 级（无 reader）样式：app_model._appLevelFloatingLyricStyle。
+        // app 级（无 reader）样式：AudiobookSessionHost.appLevelFloatingLyricStyle。
         final String appModel = File(
-          'lib/src/models/app_model.dart',
+          'lib/src/models/audiobook_session_host.dart',
         ).readAsStringSync();
         // reader 级样式：reader_fushi_page._readerFloatingLyricStyle。
         final String reader = readReaderPageSource();

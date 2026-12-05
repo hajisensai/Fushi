@@ -187,7 +187,8 @@ class MusicPluginSettingsBody extends StatefulWidget {
 }
 
 class _MusicPluginSettingsBodyState extends State<MusicPluginSettingsBody> {
-  MusicPluginManager get _manager => widget.appModel.musicPluginManager;
+  MusicPluginManager get _manager =>
+      widget.appModel.musicHost.musicPluginManager;
   late Future<List<InstalledMusicPlugin>> _plugins = _manager.listInstalled();
   bool _busy = false;
 
@@ -677,7 +678,7 @@ class _PluginAccountRow extends StatefulWidget {
 
 class _PluginAccountRowState extends State<_PluginAccountRow> {
   MusicPluginSource get _source =>
-      widget.appModel.musicPluginManager.source(widget.manifest.id);
+      widget.appModel.musicHost.musicPluginManager.source(widget.manifest.id);
   late Future<MusicPluginAccount> _account = _source.account();
 
   void _reload() => setState(() {
@@ -704,7 +705,7 @@ class _PluginAccountRowState extends State<_PluginAccountRow> {
     if (!ok) return;
     try {
       await _source.logout();
-      widget.appModel.onMusicPluginAccountChanged(widget.manifest.id);
+      widget.appModel.musicHost.onMusicPluginAccountChanged(widget.manifest.id);
     } on MusicPluginException catch (e) {
       FushiToast.show(
         msg: musicPluginErrorText(e),

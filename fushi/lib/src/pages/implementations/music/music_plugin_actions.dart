@@ -7,7 +7,7 @@ part of 'music_plugin_pages.dart';
 // （docs/specs/2026-10-28-music-plugins.md §4）。
 
 MusicPluginSource _sourceOf(WidgetRef ref, String pluginId) =>
-    ref.read(appProvider).musicPluginManager.source(pluginId);
+    ref.read(musicHostProvider).musicPluginManager.source(pluginId);
 
 /// 插件「我的歌单」里能加歌的歌单（`playlistEdit`）。
 class _PluginPlaylistEditor implements MusicPlaylistEditor {
@@ -86,7 +86,7 @@ Future<void> playMusicPluginRadio(
       ? '${manifest.name} · ${t.music_plugin_radio_personal}'
       : t.music_plugin_radio_seeded(title: seed.title);
   final bool started = await ref
-      .read(appProvider)
+      .read(musicHostProvider)
       .musicSession
       .queueFeeds
       .play(
@@ -211,7 +211,7 @@ List<MusicMenuAction> _pluginTrackActions(
 }) {
   bool can(MusicPluginCapability c) => manifest.can(c);
   final AppModel app = ref.read(appProvider);
-  final MusicSession session = app.musicSession;
+  final MusicSession session = app.musicHost.musicSession;
   final MusicPlayItem item = musicPluginPlayItem(manifest.id, track);
   final bool likeable = track.playable && session.canFavorite(item);
   final bool liked = likeable && session.isFavorite(item);
@@ -750,8 +750,8 @@ MusicPluginDownloadService? _pluginDownloads(WidgetRef ref) {
   if (!app.isDatabaseReady) return null;
   return MusicPluginDownloadService.forApp(
     downloads: ref.read(interconnectDownloadManagerProvider),
-    plugins: () => app.musicPluginManager,
-    quality: () => app.musicPluginQuality,
+    plugins: () => app.musicHost.musicPluginManager,
+    quality: () => app.musicHost.musicPluginQuality,
     import: (String path) async {
       final SourceScanSummary? summary = await importLocalFolderOnceAt(
         db: app.database,
@@ -772,7 +772,9 @@ MusicPluginDownloadLyricsFetcher? _pluginDownloadLyrics(
   MusicPluginManifest manifest,
 ) {
   if (!manifest.can(MusicPluginCapability.lyrics)) return null;
-  final MusicPluginManager plugins = ref.read(appProvider).musicPluginManager;
+  final MusicPluginManager plugins = ref
+      .read(musicHostProvider)
+      .musicPluginManager;
   return (String pluginId, String trackId) =>
       plugins.source(pluginId).lyrics(trackId);
 }

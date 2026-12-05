@@ -87,7 +87,7 @@ Future<AudiobookPlayerController> _activeController(
   await _pumpUntil(
     tester,
     () {
-      controller = appModel.audiobookSession.controller;
+      controller = appModel.audiobookHost.audiobookSession.controller;
       return controller != null && controller!.chapterCueCount > 0;
     },
     reason: 'audiobook session must attach with real cues',
@@ -118,7 +118,7 @@ void main() {
               appModel.prefsRepo.audiobookBackgroundPlay;
           final bool originalLyricsMode = ReaderFushiSource.instance.lyricsMode;
           addTearDown(() async {
-            await appModel.audiobookSession.stop();
+            await appModel.audiobookHost.audiobookSession.stop();
             await appModel.prefsRepo.setAudiobookBackgroundPlay(
               value: originalBackgroundPlay,
             );
@@ -151,7 +151,7 @@ void main() {
             () => first.isPlaying,
             reason: 'Darwin player must enter the playing state',
           );
-          expect(appModel.audiobookSession.isActive, isTrue);
+          expect(appModel.audiobookHost.audiobookSession.isActive, isTrue);
 
           // Framework-level system back is the coordinate-free equivalent of
           // completing iOS' edge-swipe pop. It enters the same PopScope →
@@ -168,7 +168,7 @@ void main() {
             reason: 'one completed back gesture must leave the reader',
           );
           expect(
-            appModel.audiobookSession.controller,
+            appModel.audiobookHost.audiobookSession.controller,
             isNull,
             reason: 'background play is off, so no orphan session may remain',
           );
@@ -198,7 +198,7 @@ void main() {
             reason: 're-entered WebView must contain rendered text, not black',
           );
           expect(
-            appModel.audiobookSession.controller,
+            appModel.audiobookHost.audiobookSession.controller,
             isNotNull,
             reason: 're-entry must publish a fresh audiobook controller',
           );
@@ -225,7 +225,7 @@ void main() {
             reason: 'the second exit must also complete once',
           );
           expect(
-            appModel.audiobookSession.controller,
+            appModel.audiobookHost.audiobookSession.controller,
             same(second),
             reason: 'opt-in background play keeps exactly one owned session',
           );
@@ -265,7 +265,7 @@ void main() {
           await tester.pump(const Duration(milliseconds: 250));
           await _pumpUntil(
             tester,
-            () => appModel.audiobookSession.controller == null,
+            () => appModel.audiobookHost.audiobookSession.controller == null,
             reason: 'activating stop must clear the process-level session',
           );
           await _pumpUntil(

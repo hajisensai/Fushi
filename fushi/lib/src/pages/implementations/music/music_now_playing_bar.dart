@@ -56,19 +56,19 @@ class MusicNowPlayingBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AppModel appModel = ref.watch(appProvider);
-    final MusicSession session = appModel.musicSession;
+    final MusicSession session = appModel.musicHost.musicSession;
     return ListenableBuilder(
       listenable: Listenable.merge(<Listenable>[
         session,
         appModel.audioCtrl.sessionOwner,
-        appModel.audiobookSession,
+        appModel.audiobookHost.audiobookSession,
       ]),
       builder: (BuildContext context, _) {
         final MusicPlayItem? item = session.engine.current;
         if (item == null ||
             !musicBarVisible(
               musicActive: session.isActive,
-              audiobookActive: appModel.audiobookSession.isActive,
+              audiobookActive: appModel.audiobookHost.audiobookSession.isActive,
               owner: appModel.audioCtrl.sessionOwner.value,
             )) {
           return const SizedBox.shrink();
@@ -178,12 +178,14 @@ Future<void> _musicBarMoreMenu(
               title: Text(t.music_quality_title),
               subtitle: Text(
                 musicPluginQualityLabel(
-                  appModel.musicPluginQualityFor(session.engine.current!.path),
+                  appModel.musicHost.musicPluginQualityFor(
+                    session.engine.current!.path,
+                  ),
                 ),
               ),
               onTap: () {
                 Navigator.of(sheet).pop();
-                unawaited(showMusicQualitySheet(context, appModel));
+                unawaited(showMusicQualitySheet(context, appModel.musicHost));
               },
             ),
           FushiListTileControl(
@@ -211,7 +213,9 @@ Future<void> _musicBarMoreMenu(
               title: Text(t.music_effects_title),
               onTap: () {
                 Navigator.of(sheet).pop();
-                unawaited(showMusicAudioEffectsPanel(context, appModel));
+                unawaited(
+                  showMusicAudioEffectsPanel(context, appModel.musicHost),
+                );
               },
             ),
           FushiListTileControl(
@@ -337,7 +341,7 @@ class _MusicBarReserveState extends ConsumerState<MusicBarReserve> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final MusicSession session = ref.read(appProvider).musicSession;
+    final MusicSession session = ref.read(musicHostProvider).musicSession;
     if (!identical(session, _session)) {
       _session?.removeListener(_onSession);
       _session = session..addListener(_onSession);
@@ -562,7 +566,7 @@ class _MusicVolumeButtonState extends State<MusicVolumeButton> {
                       onChanged: (double next) {
                         setInner(() => _dragging = next);
                         setState(() {});
-                        unawaited(appModel.setMusicVolume(next));
+                        unawaited(appModel.musicHost.setMusicVolume(next));
                       },
                       onChangeEnd: (_) => setState(() => _dragging = null),
                     ),

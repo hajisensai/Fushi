@@ -1034,7 +1034,9 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     if (row == null) throw const TtsRenderFailure('book_missing');
 
     // 先停掉这本书的播放：句柄不放，持久目录里的旧音频删不掉 / 换不掉。
-    await appModel.audiobookSession.stopIfPlayingAny(<String>[job.bookKey]);
+    await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+      job.bookKey,
+    ]);
     // 持久目录到这一步才建（见渲染开头）：之后马上写成品、落库。
     await AudiobookStorage.ensurePersistDir(job.bookKey);
     // 同步语义：持久目录里不在这组里的音频（这本书之前的有声书）一并清掉。

@@ -12,6 +12,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_library.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_backend.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
+import 'package:fushi/src/models/audiobook_session_host.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
@@ -64,7 +65,8 @@ class _Session implements AudiobookSession {
 }
 
 class _Host implements AudioProductionHost {
-  _Host(this.database, this.databaseDirectory, this.audiobookSession);
+  _Host(this.database, this.databaseDirectory, AudiobookSession session)
+    : audiobookHost = _SessionHost(session);
 
   @override
   final FushiDatabase database;
@@ -73,7 +75,7 @@ class _Host implements AudioProductionHost {
   final Directory databaseDirectory;
 
   @override
-  final AudiobookSession audiobookSession;
+  final AudiobookSessionHost audiobookHost;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -629,4 +631,12 @@ void main() {
       );
     }
   });
+}
+
+/// 有声书会话域替身：只给出被测服务要停的那个会话。
+class _SessionHost extends Fake implements AudiobookSessionHost {
+  _SessionHost(this.audiobookSession);
+
+  @override
+  final AudiobookSession audiobookSession;
 }

@@ -1624,7 +1624,7 @@ Future<AdaptiveNavPeekData> _loadMusic({
 }) async {
   final FushiDatabase db = appModel.database;
   final NavPeekNsfwJudge nsfw = await NavPeekNsfwJudge.load(appModel);
-  final MusicPlayerEngine engine = appModel.musicSession.engine;
+  final MusicPlayerEngine engine = appModel.musicHost.musicSession.engine;
   final MediaVisibility lockVisibility = await MediaVisibility.load(db);
   final List<MusicTrackRow> played = <MusicTrackRow>[
     for (final MusicTrackRow t in await db.listRecentlyPlayedMusicTracks(

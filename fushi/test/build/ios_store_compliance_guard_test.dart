@@ -1289,7 +1289,7 @@ void main() {
         ),
         contains(
           'if(isMusicPluginSourcesUsable){'
-          'for(finalInstalledMusicPluginpinawaitapp.musicPluginManager.list()){',
+          'for(finalInstalledMusicPluginpinawaitapp.musicHost.musicPluginManager.list()){',
         ),
       );
       expect(
@@ -1303,15 +1303,16 @@ void main() {
       );
       // 插件曲目的播放项会随队列 / 历史恢复到 iOS：取流装配点与歌词来源都挂在门后，没装配时
       // resolveMusicPluginStream 按不可播放处理。
+      final String music = compactCode(read('lib/src/models/music_host.dart'));
       final String app = compactCode(read('lib/src/models/app_model.dart'));
       expect(
-        app,
+        music,
         contains('if(isMusicPluginSourcesUsable){musicPluginPlaybackHost='),
       );
-      expect(app, contains('pluginLyrics:isMusicPluginSourcesUsable?'));
+      expect(music, contains('pluginLyrics:isMusicPluginSourcesUsable?'));
       // 中继只在本机跑不了插件时装配；替别人代跑只在本机自己能跑时接线。
       expect(
-        app,
+        music,
         contains('relay:_musicPluginRelay=isMusicPluginRelayClient?'),
       );
       expect(

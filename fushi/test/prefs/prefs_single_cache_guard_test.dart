@@ -294,8 +294,14 @@ void main() {
         () => app.effectiveLookupImeLanguage,
         throwsA(isA<PrefsNotLoadedError>()),
       );
-      expect(() => app.musicAudioEffects, throwsA(isA<PrefsNotLoadedError>()));
-      expect(() => app.musicEqPreset, throwsA(isA<PrefsNotLoadedError>()));
+      expect(
+        () => app.musicHost.musicAudioEffects,
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(
+        () => app.musicHost.musicEqPreset,
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
       // 制卡提示过滤同样直接读开关：AnkiMobile 回跳在初始化完成前只入队（main.dart），
       // 装载前不会有制卡结果提示。
       expect(

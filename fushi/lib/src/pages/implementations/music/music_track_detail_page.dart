@@ -251,7 +251,10 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
     MusicAlbumRow? album,
     String? embeddedCover,
   ) {
-    final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
+    final MusicPlayerEngine engine = ref
+        .read(musicHostProvider)
+        .musicSession
+        .engine;
     final String meta = <String>[
       track.artistCredit ?? album?.albumArtistCredit ?? t.music_artist_unknown,
       if (album != null) album.title,
@@ -399,7 +402,7 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
       MusicTrackIdentificationSection(
         database: _db,
         track: track,
-        service: ref.read(appProvider).musicScrape,
+        service: ref.read(musicHostProvider).musicScrape,
         onChanged: () => setState(() {
           _versions = _loadVersions();
         }),
@@ -631,7 +634,7 @@ class _TrackResumeActions extends ConsumerStatefulWidget {
 }
 
 class _TrackResumeActionsState extends ConsumerState<_TrackResumeActions> {
-  late final MusicSession session = ref.read(appProvider).musicSession;
+  late final MusicSession session = ref.read(musicHostProvider).musicSession;
   late final MusicResumePointsWatch _resume;
 
   @override

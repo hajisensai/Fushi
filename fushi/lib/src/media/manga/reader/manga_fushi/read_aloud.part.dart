@@ -233,7 +233,8 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   // ── 成品音频 ────────────────────────────────────────────────────────
 
   /// 不走 `appModel`（它在页面挂着时是 `ref.watch`）：[dispose] / 退出路径也要取会话。
-  AudiobookSession get _session => _s.appModelNoUpdate.audiobookSession;
+  AudiobookSession get _session =>
+      _s.appModelNoUpdate.audiobookHost.audiobookSession;
 
   /// 会话里正在播的、属于本卷的成品音频驱动。
   MangaAudioPlaybackDriver? _activeDriver() {

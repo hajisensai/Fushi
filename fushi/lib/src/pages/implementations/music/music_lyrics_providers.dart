@@ -58,7 +58,8 @@ class MusicLyricsProvidersBody extends StatefulWidget {
 }
 
 class _MusicLyricsProvidersBodyState extends State<MusicLyricsProvidersBody> {
-  MusicPluginManager get _manager => widget.appModel.musicPluginManager;
+  MusicPluginManager get _manager =>
+      widget.appModel.musicHost.musicPluginManager;
 
   /// null = 还在加载。
   List<LyricsProviderEntry>? _entries;
