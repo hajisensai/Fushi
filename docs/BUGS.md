@@ -37,10 +37,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5121 条。点号进各自文件。
+> 共 5122 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5867](bugs/BUG-5867-skin-contract-bool-escape.md) | 🚧 | 🚧 | skin-contract-bool-escape |
 | [BUG-5861](bugs/BUG-5861-subtitle-source-shape-own-codec.md) | 🚧 | 🚧 | subtitle-source-shape-own-codec |
 | [BUG-5858](bugs/BUG-5858-drift-zone-key-root-registry.md) | 🚧 | 🚧 | drift-zone-key-root-registry |
 | [BUG-5857](bugs/BUG-5857-server-root-path-raw-update-bypasses-root-registry.md) | 🚧 | 🚧 | server-root-path-raw-update-bypasses-root-registry |
