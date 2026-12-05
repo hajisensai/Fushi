@@ -144,7 +144,7 @@ void main() {
         r'(?://.*\s*)*'
         r'_liveChatSidePanel\(\s*controller,\s*_liveChatVisible\.value,\s*'
         r'(?://.*\s*)*'
-        r'(?:_backend.rendersInWebPage \? _wrapWebVideoSurface\(video\) : video|video),?\s*\)'
+        r'(?:_driver\.wrapVideoSurface\(video\)|video),?\s*\)'
         r',?\s*\)',
       ).hasMatch(body),
       isTrue,

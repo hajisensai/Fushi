@@ -133,10 +133,10 @@ void main() {
       // 媒体库在线条目（粘贴链接 / YouTube / 在线视频源剧集）同样直接在线回看：
       // 不再提示先下载，回看中也不进网页播放器（站点播放器会记观看记录）。
       final int streamBook = video.indexOf('if (isStreamVideoBook(row))');
-      // 网页站分流（原生页网页档 / 内置网页播放器页）收在 web_source.part.dart 的
-      // `_openWebSource`，主壳里只剩这一处调用。
+      // 网页站分流（原生页网页档）收在 web_source.part.dart 的网页档控制器
+      // `_WebVideoPlaybackController.open`，主壳里只剩这一处调用。
       final int webpagePlayer = video.indexOf(
-        'await _openWebSource(row);',
+        'await web.open(row);',
         streamBook,
       );
       expect(streamBook, greaterThan(0));
@@ -334,7 +334,7 @@ void main() {
           in <({String source, String method, String kind})>[
             (
               source: audio,
-              method: 'Future<void> _selectAudioTrack(',
+              method: 'Future<void> _persistAudioTrackChoice(',
               kind: 'audioTrack',
             ),
             (

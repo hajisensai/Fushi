@@ -203,13 +203,7 @@ extension _VideoEpisode on _VideoFushiPageState {
     // 列表 / 合集），换集 = 同一个 WebView 导航到那一集的播放页；落书 / 进度 / 字幕身份由
     // [_onWebState] 按新地址接上。列表里那一集不是网页站地址（合集里混着直链 / 本地文件）
     // 就照本地换集换页，新页按它自己的地址分流。
-    if (_backend.rendersInWebPage &&
-        (!_streamBookEpisodes ||
-            (index < _webEpisodeUrls.length &&
-                shouldOpenInWebVideoPlayer(_webEpisodeUrls[index])))) {
-      _switchWebEpisode(index);
-      return;
-    }
+    if (_driver.switchEpisodeInPage(index)) return;
 
     // TODO-885: 远端播放列表换集——本端无 VideoBooks 行：开新一程（[_openRemoteEpisode]
     // → [VideoEpisodeSlot.open]）时旧一程按它自己的身份收尾（同步释放流 → 精确位置落
@@ -499,10 +493,6 @@ extension _VideoEpisode on _VideoFushiPageState {
       _streamBookEpisodes = true;
       _episodes = refs;
       _currentEpisode = current;
-      // 网页档原地换集导航到的地址（[_switchWebEpisode]）。
-      _webEpisodeUrls = <String>[
-        for (final _PlaylistEpisodeRef e in refs) e.path,
-      ];
     });
   }
 
@@ -527,7 +517,6 @@ extension _VideoEpisode on _VideoFushiPageState {
     _rebuild(() {
       _streamBookEpisodes = false;
       _episodes = const <_PlaylistEpisodeRef>[];
-      _webEpisodeUrls = const <String>[];
       _currentEpisode = 0;
     });
   }

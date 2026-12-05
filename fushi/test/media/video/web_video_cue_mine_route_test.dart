@@ -5,6 +5,7 @@ import 'package:fushi/src/media/video/web_video_session.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../helpers/web_video_controller_source.dart';
 
 /// gap-webvideo-4：网页视频一句制卡的分流（[webVideoDirectMineVideoId] +
 /// [mineWebVideoCueDirectOrQueue]）。内置网页播放器页的本页 / 顶层查词窗口 / 手机遥控制卡与
@@ -135,31 +136,22 @@ void main() {
         'lib/src/pages/implementations/web_video_fushi_page.dart',
       ).readAsStringSync(),
     );
-    final String native = compactCode(
-      File(
-        'lib/src/pages/implementations/video_fushi/web_source.part.dart',
-      ).readAsStringSync(),
-    );
+    final String native = compactCode(readWebVideoControllerSource());
     for (final String src in <String>[page, native]) {
       expect(src, contains('mineWebVideoCueDirectOrQueue('));
       expect(src, isNot(contains('youtubeVideoIdOrNull(')));
     }
     // 与取媒体无关的失败原样回来后两页都当场报失败，不当成功：遥控回 mining_failed，原生页
     // 网页档抛给 _trackBackgroundMine，内置档页 toast 失败原因。
-    final String remote = compactCode(
-      File(
-        'lib/src/pages/implementations/video_fushi/remote_control.part.dart',
-      ).readAsStringSync(),
-    );
+    // 网页档的遥控制卡（`_mineRemoteWebCue`）住在网页档控制器里（H7 第二步）。
+    final String remote = compactCode(readWebVideoControllerSource());
     for (final String src in <String>[page, remote]) {
       expect(src, contains("'error':'mining_failed'"));
     }
     expect(
       compactCode(
         methodBody(
-          File(
-            'lib/src/pages/implementations/video_fushi/web_source.part.dart',
-          ).readAsStringSync(),
+          readWebVideoControllerSource(),
           'Future<void> _mineWebYoutubeCue(',
         ),
       ),

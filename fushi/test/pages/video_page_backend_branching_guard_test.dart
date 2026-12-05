@@ -13,8 +13,8 @@ import '../helpers/dart_decl_ast.dart';
 ///   交进来的」判断后端子形态。能力一律经 `_backend.capability<T>()` 取，按后端不同的
 ///   决策（收藏来源身份、入库流判定、封面取图器……）是后端上的方法。
 /// - **只减不增的存量**（H7 第二步，BUG-5839）：页面里仍按后端类型
-///   分支的四类写法。每类的数目必须恰好等于下面的基线：新增一处就红（新代码不许再问后端
-///   类型）；收掉一处也红，提醒把基线一起调低，最终四类都到 0 后改成清零守卫。
+///   分支的几类写法。每类的数目必须恰好等于下面的基线：新增一处就红（新代码不许再问后端
+///   类型）；收掉一处也红，提醒把基线一起调低，最终各类都到 0 后改成清零守卫。
 ///
 /// 判据按语法树（`package:analyzer` 解析页面主壳与各 `part`）：注释不是 AST 节点，字符串里
 /// 的同名文本也不是成员访问，都不会被数进来。
@@ -137,11 +137,13 @@ void main() {
   test('按后端类型分支的存量只减不增（H7 第二步清零）', () {
     final DartSource src = page();
     // 基线（2026-12-04，PR #4878）。收掉一处就把对应数字调低；新增一处不许调高。
+    // H7 第二步网页档（第 5 批 h7-s2）：「是不是网页档」的 38 处与伸手拿站点会话的 30 处
+    // 收进画面来源 driver（`_VideoPlaybackDriver`：本机播放器 / `_WebVideoPlaybackController`），
+    // 后端上的 `rendersInWebPage` / `webSession` 一并删掉——再写就编不过，不必再数。
     const Map<String, int> baseline = <String, int>{
       'remoteNullCheck': 56,
-      'rendersInWebPage': 38,
       'remoteHandle': 34,
-      'webOrDiscHandle': 40,
+      'remoteDiscHandle': 10,
     };
     final Map<String, int> actual = <String, int>{
       'remoteNullCheck': all<BinaryExpression>(src)
@@ -152,16 +154,12 @@ void main() {
                 b.rightOperand is NullLiteral,
           )
           .length,
-      'rendersInWebPage': backendMember(src, <String>{'rendersInWebPage'}),
       'remoteHandle': remoteMember(src, <String>{
         'client',
         'info',
         'handedOverInfo',
       }),
-      'webOrDiscHandle': backendMember(src, <String>{
-        'webSession',
-        'remoteDisc',
-      }),
+      'remoteDiscHandle': backendMember(src, <String>{'remoteDisc'}),
     };
     expect(
       actual,

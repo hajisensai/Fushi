@@ -118,7 +118,7 @@ extension _VideoPortrait on _VideoFushiPageState {
       key: const ValueKey<String>('video-portrait-layout'),
       kind: kind,
       videoAspectRatio: _videoAspectRatio,
-      video: _backend.rendersInWebPage ? _wrapWebVideoSurface(video) : video,
+      video: _driver.wrapVideoSurface(video),
       currentCue: VideoPortraitCurrentCue(
         listenable: controller,
         currentCue: () => controller.currentCue,

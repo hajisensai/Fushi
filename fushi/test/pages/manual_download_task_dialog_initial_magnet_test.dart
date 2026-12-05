@@ -135,7 +135,10 @@ void main() {
       expect(sources.length, greaterThan(1));
       int totalResets = 0;
       for (final File source in sources) {
-        final String code = maskComments(source.readAsStringSync());
+        // 网页档控制器经 `_state.` 写页面字段（H7 第二步），同样算一次复位。
+        final String code = maskComments(
+          source.readAsStringSync(),
+        ).replaceAll('_state.', '');
         final int resets = RegExp(
           r'_failReason\s*=\s*null;',
         ).allMatches(code).length;

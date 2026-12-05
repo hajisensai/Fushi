@@ -604,7 +604,9 @@ extension _VideoClipExport on _VideoFushiPageState {
     // 不报一条「截图失败」，也不静默吞键（BUG-5417）。libmpv 恒可截。
     if (controller != null && !controller.canCaptureFrame) {
       _showOsd(
-        _webFrameCaptureUnavailableMessage(t.video_screenshot_web_unsupported),
+        _driver.frameCaptureUnavailableMessage(
+          t.video_screenshot_web_unsupported,
+        ),
       );
       return;
     }

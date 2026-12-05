@@ -72,6 +72,14 @@ const Map<String, String> _notRouted = <String, String>{
       'covered: 自定义字体导入的底层，CustomFontLibrary.importFile 经 fushi_cli config fonts 路由调用',
   'lib/src/pages/implementations/video_fushi/playback_remote.part.dart#importSubtitle':
       'covered: VideoPlayerRemoteControl.importSubtitle 的实现，fushi_cli video 字幕导入经接口调到这里',
+  'lib/src/pages/implementations/video_fushi/playback_driver.part.dart#importSubtitleFile':
+      'covered: 播放页拖放 / 面板导入外挂字幕按画面来源的分流（_importExternalSubtitle 调），fushi_cli video 字幕导入经 importSubtitleFromRemote',
+  'lib/src/pages/implementations/video_fushi/web_source.part.dart#importSubtitleFile':
+      'covered: 网页档的外挂字幕导入（_WebVideoPlaybackController 对 _VideoPlaybackDriver.importSubtitleFile 的实现）',
+  'lib/src/pages/implementations/video_fushi/playback_driver.part.dart#importSubtitleFromRemote':
+      'covered: VideoPlayerRemoteControl.importSubtitle 按画面来源的分流，fushi_cli video 字幕导入经接口调到这里',
+  'lib/src/pages/implementations/video_fushi/web_source.part.dart#importSubtitleFromRemote':
+      'covered: 网页档对 _VideoPlaybackDriver.importSubtitleFromRemote 的实现，fushi_cli video 字幕导入',
   // ── 不是用户动作 ──────────────────────────────────────────────────────
   'lib/src/media/tracking/plugin/tracking_plugin_manager.dart#exportPackage':
       'internal: 追踪插件经互联共享时打包（interconnect_source_share_*）',

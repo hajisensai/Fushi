@@ -191,13 +191,17 @@ extension _VideoSubtitle on _VideoFushiPageState {
     );
   }
 
+  /// 字幕轨行按画面来源（网页档：站点轨 + 本机导入的轨，[VideoWebSubtitleTrackRows]）。
   Widget _buildSubtitleTrackRows(
     BuildContext context,
     VideoPlayerController controller,
+  ) => _driver.subtitleTrackRows(context, controller);
+
+  /// 本机播放器的字幕轨行。
+  Widget _buildPlayerSubtitleTrackRows(
+    BuildContext context,
+    VideoPlayerController controller,
   ) {
-    // 网页档：字幕轨来自站点（bridge 抓的整集轨 + DOM 采样 live 轨）+ 本机导入的轨，副字幕同样
-    // 按「站点视频 → 轨」管，整块见 web_source.part.dart [VideoWebSubtitleTrackRows]。
-    if (_backend.rendersInWebPage) return _buildWebSubtitleTrackRows(context);
     // 选中行前景：M3E 交给面板列表主题（secondaryContainer 色块 +
     // onSecondaryContainer），Apple 照旧强调色。
     final Color? selectedFg = videoPanelSelectedForeground(context);
@@ -3398,7 +3402,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       (_backend.remote != null && _remoteHostVideoTarget() != null) ||
       _remoteDiscHostTitle() != null ||
       _canRunStreamSubtitlePipeline ||
-      _canRunWebSubtitlePipeline;
+      _driver.canRunPageSubtitlePipeline;
 
   /// 本机管线（与它的参考画面）读媒体的路径（[localVideoSubtitlePipelineMediaPath]）：
   /// 原盘会话是原盘 VM 给的抽取路径——多角度 title 带着正在播的角度
@@ -3430,8 +3434,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   Future<VideoSubtitleStudioAiReference?> _subtitleStudioAiReference() async {
     final String? videoPath = _localPipelineMediaPath;
     final bool stream = _canRunStreamSubtitlePipeline;
-    final bool web = _canRunWebSubtitlePipeline;
-    final WebVideoSession? webSession = _backend.webSession;
+    final bool web = _driver.canRunPageSubtitlePipeline;
     if (!_canRunSubtitlePipeline) return null;
     if (!stream && !web && (videoPath == null || _backend.remote != null)) {
       return null;
@@ -3444,9 +3447,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // 从页面给的视频地址抽，YouTube 现取的是纯音频流、没有画面（[_webSubtitleFrameInput]）。
     final bool localFile =
         stream ||
-        (web &&
-            webSession != null &&
-            await _webSubtitleFrameInput(webSession) != null) ||
+        (web && await _driver.hasPageSubtitleFrameInput()) ||
         (videoPath != null &&
             !isNetworkMediaPath(videoPath) &&
             await hasLocalMediaFile(videoPath));
@@ -3511,7 +3512,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
           )
         : null;
     // 网页档：先从页面取媒体地址把整集音频拉到本机，再换成本机管线面板。
-    if (_backend.rendersInWebPage) return _webSubtitleStudioPanel(controller);
+    return _driver.subtitleStudioPanel(controller, inApp: inApp);
+  }
+
+  /// 本机播放器的「生成字幕」面板（远端原盘 / 互联 host / 在线流 / 本机）。
+  Future<WidgetBuilder?> _playerSubtitleStudioPanel(
+    VideoPlayerController controller, {
+    required VideoSubtitleInAppTranscribe? inApp,
+  }) async {
     // 远端原盘会话：盘在 host 上，由 host 跑管线（产物落它的 disc_out、随任务取回）。
     final RemoteDiscHostTitle? discTitle = _remoteDiscHostTitle();
     if (discTitle != null) {
@@ -3715,8 +3723,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         _activeBookUid == bookUid;
     // 远端片名直接拼进档名：「Re:Zero」这类带 `:` / `/` 的标题在 Windows 上写不出
     // 文件（或被当成子目录），先按全仓唯一的文件名安全化规则清洗。
-    final String rawBaseName =
-        _backend.remote != null || _backend.rendersInWebPage
+    final String rawBaseName = _driver.namesSubtitleFilesByTitle
         ? (_title ?? _backend.remote?.info.title ?? '')
         : p.basenameWithoutExtension(videoPath ?? '');
     final String safeBaseName = safeWindowsFileName(rawBaseName).trim();
@@ -3736,23 +3743,12 @@ extension _VideoSubtitle on _VideoFushiPageState {
         target,
       ).writeAsString(subtitleTextCuesToSrt(split.cues), flush: true);
       if (!isCurrent()) return;
-      if (_backend.rendersInWebPage) {
-        // 网页档：与手机下载的字幕同一条路，作为一条本机轨并进站点轨并选中。
-        final List<AudioCue> cues = await _loadExternalSubtitleCues(
-          target,
-          _activeBookUid,
-        );
-        if (!isCurrent()) return;
-        _selectWebLocalSubtitleTrack(target, cues);
-      } else if (_backend.subtitleAppliesInMemory) {
-        _registerImportedSubtitleSource(target);
-        if (await _applyRemoteSubtitle(controller, target)) {
-          if (!isCurrent()) return;
-          unawaited(_uploadRemoteSubtitleToHost(target));
-        }
-      } else {
-        await _importExternalSubtitle(controller, target);
-      }
+      // 网页档：与手机下载的字幕同一条路，作为一条本机轨并进站点轨并选中。
+      await _driver.adoptSplitSubtitle(
+        controller,
+        target,
+        isCurrent: isCurrent,
+      );
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'video.subtitleBilingualSplit',
@@ -3772,6 +3768,23 @@ extension _VideoSubtitle on _VideoFushiPageState {
       ),
       severity: ToastSeverity.success,
     );
+  }
+
+  /// 本机播放器接上拆出来的日文字幕 [target]：远端 / 原盘只在内存应用，本机按导入走。
+  Future<void> _adoptSplitSubtitleIntoPlayer(
+    VideoPlayerController controller,
+    String target, {
+    required bool Function() isCurrent,
+  }) async {
+    if (_backend.subtitleAppliesInMemory) {
+      _registerImportedSubtitleSource(target);
+      if (await _applyRemoteSubtitle(controller, target)) {
+        if (!isCurrent()) return;
+        unawaited(_uploadRemoteSubtitleToHost(target));
+      }
+    } else {
+      await _importExternalSubtitle(controller, target);
+    }
   }
 
   /// 「生成字幕」入口（反馈 6Tj3ECtB0Q：原来两个入口功能重叠）。管线能跑时打开管线
@@ -3797,10 +3810,21 @@ extension _VideoSubtitle on _VideoFushiPageState {
             ),
           )
         : null;
+    await _driver.openSubtitlePipeline(
+      controller,
+      session: session,
+      inApp: inApp,
+    );
+  }
+
+  /// 本机播放器的字幕生成管线：远端原盘 / 在线流 / 互联 host / 本机。
+  Future<void> _openPlayerSubtitlePipeline(
+    VideoPlayerController controller, {
+    required VideoEpisodeSession session,
+    required VideoSubtitleInAppTranscribe? inApp,
+  }) async {
     final RemoteDiscHostTitle? discTitle = _remoteDiscHostTitle();
-    if (_backend.rendersInWebPage) {
-      await _openWebSubtitlePipeline(controller);
-    } else if (discTitle != null) {
+    if (discTitle != null) {
       await _openRemoteDiscSubtitlePipeline(
         controller,
         discTitle,
@@ -5019,15 +5043,11 @@ extension _VideoSubtitle on _VideoFushiPageState {
   ) async {
     // 网页档（站点视频）没有本机视频文件，字幕登记成站点视频的一条轨（反馈 WNUWVgsr6Q：
     // 此前这里遇到 `_currentVideoPath == null` 直接早退，拖放字幕到网页档播放区静默无反应）。
-    if (!_backend.rendersInWebPage && _currentVideoPath == null) return;
+    if (!_driver.acceptsSubtitleImport) return;
     if (_subtitleImportsInFlight.contains(srcPath)) return;
     _subtitleImportsInFlight.add(srcPath);
     try {
-      if (_backend.rendersInWebPage) {
-        await _importWebSubtitleFile(srcPath, secondary: false);
-      } else {
-        await _importExternalSubtitleInner(controller, srcPath);
-      }
+      await _driver.importSubtitleFile(controller, srcPath);
     } finally {
       _subtitleImportsInFlight.remove(srcPath);
     }
