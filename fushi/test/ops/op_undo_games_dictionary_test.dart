@@ -110,8 +110,8 @@ class _TestAppModel extends AppModel {
   }
 
   @override
-  late final DictionaryMaintenanceService dictionaryMaintenance =
-      _TestMaintenance(this);
+  DictionaryMaintenanceService get dictionaryMaintenance => _maintenance;
+  late final DictionaryMaintenanceService _maintenance = _TestMaintenance(this);
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>

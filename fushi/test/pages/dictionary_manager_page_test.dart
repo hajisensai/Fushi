@@ -82,7 +82,8 @@ class _FakeAppModel extends AppModel {
   }
 
   @override
-  late final DictionaryMaintenanceService dictionaryMaintenance =
+  DictionaryMaintenanceService get dictionaryMaintenance => _maintenance;
+  late final DictionaryMaintenanceService _maintenance =
       _FakeAppModelMaintenance(this);
 
   @override
