@@ -512,7 +512,7 @@ final class _VideoM3eChromeSkin extends _VideoChromeSkin {
   /// 零尺寸盒（M3E 的暗角是 [VideoM3eBottomScrim] 那一层）。
   @override
   Widget chromeBackdrop(_VideoFushiPageState s) =>
-      s._videoChromeBackdrop(glass: false);
+      s._videoChromeBackdrop(dimmed: false);
 
   /// 弹簧滑入。
   @override
@@ -923,7 +923,7 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
   /// 很淡的顶 / 底暗化（底部玻璃挂在控制条子树里）。
   @override
   Widget chromeBackdrop(_VideoFushiPageState s) =>
-      s._videoChromeBackdrop(glass: true);
+      s._videoChromeBackdrop(dimmed: true);
 
   /// 只淡入淡出，不滑。
   @override

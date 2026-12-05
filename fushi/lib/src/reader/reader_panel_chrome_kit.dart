@@ -386,21 +386,21 @@ class ReaderPanelProgress extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return FushiSkinSwitch(
-      material: (BuildContext context) =>
-          isEinkTheme(context) ? _thinLine(context) : _wavy(context),
-      apple: _thinLine,
+      material: (BuildContext context) {
+        if (!isEinkTheme(context)) return _wavy(context);
+        final ColorScheme scheme = Theme.of(context).colorScheme;
+        return _thinLine(fill: scheme.primary, track: scheme.outlineVariant);
+      },
+      apple: (BuildContext context) {
+        final FushiAppleColors apple = appleColorsOf(context);
+        return _thinLine(fill: apple.accent, track: apple.tertiaryFill);
+      },
     );
   }
 
-  /// Apple / 墨水屏：4px 细线（Apple 取系统色，墨水屏回落到主题色）。
-  Widget _thinLine(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
+  /// Apple / 墨水屏：4px 细线（Apple 取系统色，墨水屏取主题色；[color] 覆盖填色）。
+  Widget _thinLine({required Color fill, required Color track}) {
     final double? v = value?.clamp(0.0, 1.0);
-    final FushiAppleColors? apple = Theme.of(
-      context,
-    ).extension<FushiAppleColors>();
-    final Color fill = color ?? apple?.accent ?? scheme.primary;
-    final Color track = apple?.tertiaryFill ?? scheme.outlineVariant;
     return Semantics(
       label: semanticsLabel,
       value: v == null ? null : '${(v * 100).round()}%',
@@ -411,7 +411,7 @@ class ReaderPanelProgress extends StatelessWidget {
           child: LinearProgressIndicator(
             value: v,
             minHeight: 4,
-            color: fill,
+            color: color ?? fill,
             backgroundColor: track,
           ),
         ),

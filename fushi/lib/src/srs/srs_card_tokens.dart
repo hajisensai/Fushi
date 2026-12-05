@@ -52,7 +52,7 @@ class SrsCardTokens implements FushiSkinStyle {
         ),
         apple: () => SrsCardTokens(
           surfaceLadder: SrsCardSurfaceLadder.grouped,
-          systemPalette: theme.extension<FushiAppleColors>(),
+          systemPalette: appleColorsOfTheme(theme),
           fontFamily: kSrsCardSystemFont,
           textTheme: theme.textTheme,
           radius: FushiAppleMetrics.forPlatform(theme.platform).groupRadius,

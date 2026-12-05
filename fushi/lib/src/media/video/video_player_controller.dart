@@ -5936,7 +5936,7 @@ class VideoPlayerController extends ChangeNotifier
   void _refreshDolbyVisionColorsUnsupported() {
     dolbyVisionColorsUnsupportedNotifier.value = dolbyVisionColorsUnsupported(
       isWindows: Platform.isWindows,
-      isApple: Platform.isMacOS || Platform.isIOS,
+      isApplePlatform: Platform.isMacOS || Platform.isIOS,
       isAndroid: Platform.isAndroid,
       sourceDolbyVision: _hdrSourceIsDolbyVision,
     );

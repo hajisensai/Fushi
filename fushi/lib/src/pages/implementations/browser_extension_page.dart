@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
@@ -994,7 +993,7 @@ class _CheckTile extends StatelessWidget {
       decoration: ShapeDecoration(
         color: fg.withValues(alpha: eink ? 0 : (ok ? 0.07 : 0.12)),
         shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(SettingsKitRadii.small(style)),
+          borderRadius: BorderRadius.circular(style.smallRadius),
           side: eink ? BorderSide(color: fg) : BorderSide.none,
         ),
       ),
@@ -1630,7 +1629,7 @@ class _BrowserExtensionInstallStepsState
       context,
       FushiCardTone.primary,
     );
-    final double radius = SettingsKitRadii.card(style);
+    final double radius = style.cardRadius;
     final double indicator = open ? 40 : 30;
     final TextStyle? titleStyle = open
         ? theme.textTheme.titleMedium?.copyWith(
@@ -2024,7 +2023,7 @@ class _CodeBlock extends StatelessWidget {
       decoration: ShapeDecoration(
         color: tokens.surfaces.page,
         shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(SettingsKitRadii.small(style)),
+          borderRadius: BorderRadius.circular(style.smallRadius),
           side: isEinkTheme(context)
               ? BorderSide(color: theme.colorScheme.outline)
               : BorderSide.none,
@@ -2114,8 +2113,7 @@ class _StepIndicator extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    final bool expressive =
-        SettingsKitStyle.of(context) == SettingsKitStyle.expressive;
+    final SettingsKitStyle style = SettingsKitStyle.of(context);
     final bool eink = isEinkTheme(context);
     final Color solid = eink ? scheme.onSurface : scheme.primary;
     final Color onSolid = eink ? scheme.surface : scheme.onPrimary;
@@ -2124,8 +2122,8 @@ class _StepIndicator extends StatelessWidget {
       builder: (BuildContext context, double t, Widget? _) {
         final double c = t.clamp(0.0, 1.0);
         final double scale = 1 + math.max(0.0, t - 1) * 0.8;
-        final double radius = active && !done && expressive
-            ? lerpDouble(extent / 2, extent * 0.3, c)!
+        final double radius = active && !done
+            ? style.activeStepRadius(extent, c)
             : extent / 2;
         final Color fill = Color.lerp(solid.withValues(alpha: 0), solid, c)!;
         final Color fg = Color.lerp(scheme.onSurfaceVariant, onSolid, c)!;

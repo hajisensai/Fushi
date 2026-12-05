@@ -154,9 +154,9 @@ bool shouldUseHdrOutput({
 /// 换回没打补丁的构建时这里必须同步改回 false。
 bool textureRendererReshapesDolbyVision({
   required bool isWindows,
-  required bool isApple,
+  required bool isApplePlatform,
   required bool isAndroid,
-}) => isWindows || isApple || isAndroid;
+}) => isWindows || isApplePlatform || isAndroid;
 
 /// Android 上 DV P5 片源（服务器元数据预先告知）要不要本次开片强制软解。
 ///
@@ -173,14 +173,14 @@ bool shouldForceSoftwareDecodeForDolbyVision({
 /// （Linux 系统 libmpv）为 true。
 bool dolbyVisionColorsUnsupported({
   bool isWindows = false,
-  bool isApple = false,
+  bool isApplePlatform = false,
   bool isAndroid = false,
   required bool sourceDolbyVision,
 }) {
   if (!sourceDolbyVision) return false;
   return !textureRendererReshapesDolbyVision(
     isWindows: isWindows,
-    isApple: isApple,
+    isApplePlatform: isApplePlatform,
     isAndroid: isAndroid,
   );
 }

@@ -727,7 +727,7 @@ class LibraryFilterChoiceSection<T> extends StatelessWidget {
     required this.labelOf,
     required this.onSelected,
     this.avatarOf,
-    this.appleMenu = false,
+    this.alwaysMenu = false,
     super.key,
   });
 
@@ -745,9 +745,9 @@ class LibraryFilterChoiceSection<T> extends StatelessWidget {
   /// Apple 下恒用弹出菜单行（排序方式这类「选一种排列」的维度，Finder / 照片
   /// 「排序方式」同款：菜单里当前项打勾），档位再少也不画成分段控件。M3E 不受
   /// 影响。
-  final bool appleMenu;
+  final bool alwaysMenu;
 
-  /// Apple 下档位不超过这个数（且没要求 [appleMenu]）用分段控件，否则弹出菜单。
+  /// Apple 下档位不超过这个数（且没要求 [alwaysMenu]）用分段控件，否则弹出菜单。
   static const int appleSegmentLimit = 4;
 
   String _label(T value) => value == allValue ? allLabel : labelOf(value);
@@ -779,7 +779,7 @@ class LibraryFilterChoiceSection<T> extends StatelessWidget {
   }
 
   /// Apple：少档位 = 「标题 + 分段控件」行（放不下时分段换到标题下方或退成
-  /// 菜单，判据在 [AdaptiveSettingsSegmentedRow]）；多档位 / [appleMenu] =
+  /// 菜单，判据在 [AdaptiveSettingsSegmentedRow]）；多档位 / [alwaysMenu] =
   /// 「标题 …… 当前值 ⌃⌄」弹出菜单行（[GlassSettingsPopUpButton]），菜单里
   /// 当前项打勾。两种都是一个焦点停靠点：左右键逐档切换，菜单行 Enter 打开
   /// 菜单。
@@ -790,7 +790,7 @@ class LibraryFilterChoiceSection<T> extends StatelessWidget {
       if (value != selected) onSelected(value);
     }
 
-    if (!appleMenu && values.length <= appleSegmentLimit) {
+    if (!alwaysMenu && values.length <= appleSegmentLimit) {
       return AdaptiveSettingsSegmentedRow<int>(
         title: title,
         segments: <ButtonSegment<int>>[

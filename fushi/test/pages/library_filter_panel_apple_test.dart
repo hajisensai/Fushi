@@ -61,7 +61,7 @@ List<Widget> _sections(_State s, LibraryFilterPanelUpdate update) => <Widget>[
     allValue: _Sort.recent,
     allLabel: 'Recent',
     labelOf: (_Sort v) => v.name,
-    appleMenu: true,
+    alwaysMenu: true,
     onSelected: (_Sort v) => update(() {
       s.sort = v;
       s.persisted.add('sort:${v.name}');

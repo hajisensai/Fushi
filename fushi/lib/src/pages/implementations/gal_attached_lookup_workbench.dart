@@ -1140,13 +1140,13 @@ class _GalAttachedCalibrationDialogState
 
   /// 状态卡：校准状态是这张对话框的「现在在哪一步」。M3E 铺饱和色块（失败 /
   /// 文本已变 = error，其余 secondary），色块随状态切换；Apple 是系统提示横幅。
-  Widget _statusCard(BuildContext context, {required bool apple}) {
+  Widget _statusCard(BuildContext context, {required bool onAppleSurface}) {
     final bool statusFailed =
         !_previewCurrent ||
         widget.controller.calibrationStatus ==
             GalAttachedCalibrationStatus.failed;
     // 状态卡前景：主题字阶自带 onSurface，色块上要显式换成 on 色。
-    final Color? statusForeground = apple
+    final Color? statusForeground = onAppleSurface
         ? null
         : fushiCardToneColors(
             context,
@@ -1157,14 +1157,14 @@ class _GalAttachedCalibrationDialogState
       child: Text(
         _calibrationStatusText(),
         key: const ValueKey<String>('game-attached-calibration-status'),
-        style: apple
+        style: onAppleSurface
             ? null
             : context.fushiType.bodyMediumEmphasized.copyWith(
                 color: statusForeground,
               ),
       ),
     );
-    if (apple) {
+    if (onAppleSurface) {
       return FushiInlineNotice(
         severity: statusFailed
             ? FushiNoticeSeverity.error
@@ -1198,8 +1198,8 @@ class _GalAttachedCalibrationDialogState
     final FushiAppleSurfaceForm? appleForm = FushiAppleSurfaceScope.maybeFormOf(
       context,
     );
-    final bool apple = appleForm != null;
-    final TextStyle sectionStyle = apple
+    final bool onAppleSurface = appleForm != null;
+    final TextStyle sectionStyle = onAppleSurface
         ? appleTextStyle(
             context,
             size: FushiAppleMetrics.of(context).titleSize,
@@ -1210,7 +1210,7 @@ class _GalAttachedCalibrationDialogState
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        _statusCard(context, apple: apple),
+        _statusCard(context, onAppleSurface: onAppleSurface),
         const SizedBox(height: 16),
         Text(t.game_lookup_attached_preview, style: sectionStyle),
         const SizedBox(height: 6),
@@ -1225,7 +1225,7 @@ class _GalAttachedCalibrationDialogState
         ] else ...[
           Text(
             t.game_lookup_attached_body_rect,
-            style: apple
+            style: onAppleSurface
                 ? sectionStyle
                 : context.fushiType.titleSmallEmphasized,
           ),
@@ -1489,7 +1489,7 @@ class _GalAttachedCalibrationDialogState
             : Text(t.game_lookup_attached_calibration_commit),
       ),
     ];
-    if (apple) {
+    if (onAppleSurface) {
       return FushiAppleSurfaceFrame(
         title: t.game_lookup_attached_calibration_title,
         actions: actions,
