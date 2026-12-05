@@ -564,3 +564,8 @@ class _FushiUnitClamp extends Animatable<double> {
   @override
   double transform(double t) => t.clamp(0.0, 1.0).toDouble();
 }
+
+/// 浮起件落位（底部悬浮胶囊入场等）的曲线：Apple 不过冲（iOS 无 Expressive 回弹，
+/// [FushiMotion.enter]）；M3E 走 spatial 弹簧形状（[FushiMotion.release]）。
+Curve fushiLandingCurve(BuildContext context) =>
+    isGlassDesign(context) ? FushiMotion.enter : FushiMotion.release;

@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/fushi_color_roles.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 
 /// 功能页按设计系统（M3E / Apple）区分的唯一入口（O2 skin-branch-leaks-into-features）。
 ///
@@ -101,6 +102,21 @@ class FushiRoleColors {
     required this.groupedSurface,
     required this.outline,
     required this.completion,
+    required this.chipSurface,
+    required this.onChipSurface,
+    required this.raisedSurface,
+    required this.raisedSurfaceHighest,
+    required this.shadow,
+    required this.highlightContainer,
+    required this.highlightTint,
+    required this.onHighlight,
+    required this.onHighlightVariant,
+    required this.badgeFill,
+    required this.imageBadgeFill,
+    required this.onBadge,
+    required this.heroGlow,
+    required this.groupedSurfaceLow,
+    required this.controlGlyph,
   });
 
   /// 主文字：Apple label / MD3 onSurface。
@@ -149,6 +165,64 @@ class FushiRoleColors {
   /// （ColorScheme.primary）/ MD3 tertiary。
   final Color completion;
 
+  /// 成组面上的可拖小片 / 次级胶囊底（布局编辑器的控件片）：Apple
+  /// tertiaryGroupedBackground / MD3 secondaryContainer。
+  final Color chipSurface;
+
+  /// [chipSurface] 上的前景：Apple label / MD3 onSecondaryContainer。
+  final Color onChipSurface;
+
+  /// 模拟画面 / 舞台的上层底（渐变顶端）：Apple tertiaryGroupedBackground / MD3
+  /// surfaceContainerHigh。
+  final Color raisedSurface;
+
+  /// 模拟画面 / 舞台的下层底（渐变底端）：Apple secondaryGroupedBackground / MD3
+  /// surfaceContainerHighest。
+  final Color raisedSurfaceHighest;
+
+  /// 投影色（不含透明度，调用方按层级叠 alpha）：Apple 纯黑 / MD3 shadow。
+  final Color shadow;
+
+  /// 「当前 / 续播」那一项的整卡底：Apple 高一阶的实色 raised 底
+  /// （surfaceContainerHigh，iOS 选中行同款——单色强调色下 primaryContainer 是灰
+  /// 填充、认不出来）/ MD3 primaryContainer 饱和色块。
+  final Color highlightContainer;
+
+  /// 「当前」那一行的列表行着色底：Apple 强调色 14% 淡染 / MD3 primaryContainer。
+  final Color highlightTint;
+
+  /// [highlightContainer] / [highlightTint] 上的主文字：Apple onSurface / MD3
+  /// onPrimaryContainer。
+  final Color onHighlight;
+
+  /// [highlightContainer] / [highlightTint] 上的次要文字：Apple onSurfaceVariant /
+  /// MD3 onPrimaryContainer 78%。
+  final Color onHighlightVariant;
+
+  /// 列表里的中性数字胶囊（集号、计数）底：Apple tertiaryFill / MD3
+  /// secondaryContainer。
+  final Color badgeFill;
+
+  /// 压在缩略图上的数字胶囊底：Apple 86% 不透明的 surface / MD3
+  /// secondaryContainer。
+  final Color imageBadgeFill;
+
+  /// [badgeFill] / [imageBadgeFill] 上的数字：Apple onSurface / MD3
+  /// onSecondaryContainer。
+  final Color onBadge;
+
+  /// 没图时 hero 起始侧上角的色晕（不透明端，渐到同色 0 透明）：Apple 强调色 22% /
+  /// MD3 primaryContainer 55%。
+  final Color heroGlow;
+
+  /// 预览框 / 示意图外框底：Apple secondaryGroupedBackground / MD3
+  /// surfaceContainerLow。
+  final Color groupedSurfaceLow;
+
+  /// 播放控件浮层里的图标：Apple 与文字同一 label（AVKit 播放控件不上强调色）/
+  /// MD3 primary。
+  final Color controlGlyph;
+
   static FushiRoleColors of(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     if (isGlassDesign(context)) {
@@ -168,6 +242,21 @@ class FushiRoleColors {
         groupedSurface: apple.secondaryGroupedBackground,
         outline: apple.tertiaryLabel,
         completion: scheme.primary,
+        chipSurface: apple.tertiaryGroupedBackground,
+        onChipSurface: apple.label,
+        raisedSurface: apple.tertiaryGroupedBackground,
+        raisedSurfaceHighest: apple.secondaryGroupedBackground,
+        shadow: Colors.black,
+        highlightContainer: scheme.surfaceContainerHigh,
+        highlightTint: scheme.primary.withValues(alpha: 0.14),
+        onHighlight: scheme.onSurface,
+        onHighlightVariant: scheme.onSurfaceVariant,
+        badgeFill: apple.tertiaryFill,
+        imageBadgeFill: scheme.surface.withValues(alpha: 0.86),
+        onBadge: scheme.onSurface,
+        heroGlow: scheme.primary.withValues(alpha: 0.22),
+        groupedSurfaceLow: apple.secondaryGroupedBackground,
+        controlGlyph: apple.label,
       );
     }
     return FushiRoleColors(
@@ -185,8 +274,69 @@ class FushiRoleColors {
       groupedSurface: scheme.surfaceContainer,
       outline: scheme.outline,
       completion: scheme.tertiary,
+      chipSurface: scheme.secondaryContainer,
+      onChipSurface: scheme.onSecondaryContainer,
+      raisedSurface: scheme.surfaceContainerHigh,
+      raisedSurfaceHighest: scheme.surfaceContainerHighest,
+      shadow: scheme.shadow,
+      highlightContainer: scheme.primaryContainer,
+      highlightTint: scheme.primaryContainer,
+      onHighlight: scheme.onPrimaryContainer,
+      onHighlightVariant: scheme.onPrimaryContainer.withValues(alpha: 0.78),
+      badgeFill: scheme.secondaryContainer,
+      imageBadgeFill: scheme.secondaryContainer,
+      onBadge: scheme.onSecondaryContainer,
+      heroGlow: scheme.primaryContainer.withValues(alpha: 0.55),
+      groupedSurfaceLow: scheme.surfaceContainerLow,
+      controlGlyph: scheme.primary,
     );
   }
+}
+
+/// 叠在图片 / hero 背景上的白字胶囊的描边：M3E 是 [alpha] 透明度的白色描边
+/// （outlined chip 的语言）；Apple 的元信息胶囊是无描边的半透明胶囊（null）。
+Border? fushiOnImageChipBorder(BuildContext context, double alpha) =>
+    isGlassDesign(context)
+    ? null
+    : Border.all(color: Colors.white.withValues(alpha: alpha));
+
+/// 面板内的局部配色：M3E 原样返回 [cs]（tonal 容器色，像素不变）；Apple 下把
+/// 面板常用的容器 / 前景角色换成 Apple 语义色——分区 / 读数底 = tertiaryFill，
+/// 波形与列表底 = secondaryFill，当前项 / 非零读数 = 强调色 18% 淡底，前景 =
+/// label / secondaryLabel / accent，面板里不再出现 secondaryContainer /
+/// surfaceContainer 这类 M3E tonal 色块。只作局部配色，不改主题。
+ColorScheme fushiPanelLocalScheme(BuildContext context, ColorScheme cs) {
+  if (!isGlassDesign(context)) return cs;
+  final FushiAppleColors apple = appleColorsOf(context);
+  final Color tint = apple.accent.withValues(alpha: 0.18);
+  return cs.copyWith(
+    primary: apple.accent,
+    onPrimary: apple.onAccent,
+    error: apple.destructive,
+    surfaceContainer: apple.tertiaryFill,
+    surfaceContainerHighest: apple.secondaryFill,
+    secondaryContainer: tint,
+    onSecondaryContainer: apple.label,
+    onSurface: apple.label,
+    onSurfaceVariant: apple.secondaryLabel,
+    outlineVariant: apple.separator,
+  );
+}
+
+/// 卡片抬升（当前 / 悬停 / 焦点）的投影：只有 M3E 有（[fushiM3eCardShadow]，[t]
+/// 0..1 是抬升档）；Apple 与墨水屏不画投影（null）。
+List<BoxShadow>? fushiCardLiftShadow(BuildContext context, double t) {
+  if (isGlassDesign(context) || isEinkTheme(context)) return null;
+  return fushiM3eCardShadow(context, t);
+}
+
+/// 拖放目标悬停时的罩色（配强调色描边 [hoverColor] 用）：墨水屏不画罩（null）；
+/// Apple 是中性 systemFill 灰罩（单色强调色下黑 / 白半透明罩是一块脏色）；M3E
+/// 是 [hoverColor] 12%。
+Color? fushiDropHoverFill(BuildContext context, Color hoverColor) {
+  if (isEinkTheme(context)) return null;
+  if (isGlassDesign(context)) return appleColorsOf(context).fill;
+  return hoverColor.withValues(alpha: 0.12);
 }
 
 /// 语义色调 [tone] 的「着色底 + 前景」一对：M3E 是色调容器

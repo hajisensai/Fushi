@@ -3,6 +3,9 @@ import 'package:fushi/src/media/video/video_m3e_chrome.dart';
 import 'package:fushi/src/models/theme_notifier.dart'
     show rethemeFushiWithScheme;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 
 // 播放器设置类浮层（设置侧板 / 字幕轨 / 音轨 / 画质 / 章节 / 弹幕匹配 / 字幕调整
 // 抽屉 / 剧集轨道）的 M3 Expressive 配色。
@@ -18,9 +21,123 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 // 组件仍是 app 的浅色值；这里经 [rethemeFushiWithScheme] 重走工厂，字阶也按新前景
 // 重新着色。Apple 设计系统与墨水屏不经这里（各自保持原样）。
 
-/// 当前 context 下播放器面板是否走 M3E 面板主题（非 Apple、非墨水屏）。
-bool videoM3ePanelNeutral(BuildContext context) =>
-    !isGlassDesign(context) && !isEinkTheme(context);
+/// 播放器浮层面板按设计系统分的页面契约（O2：面板不读皮肤，三套实现经
+/// [fushiContractBySkin] 选一套）：
+///
+/// - M3E（非墨水屏）：与 app 同亮度的着色中性面板（[videoM3ePanelTheme]），列表行
+///   是内缩的圆角选中块；
+/// - 墨水屏：保持主题原样，平铺行，标题与内容之间留一条细分隔线；
+/// - Apple：iOS 26 sheet / macOS 检查器口径，平铺行 + 强调色选中前景。
+sealed class VideoPanelSkin implements FushiSkinContract {
+  const VideoPanelSkin();
+
+  static VideoPanelSkin of(BuildContext context) =>
+      fushiContractBySkin<VideoPanelSkin>(
+        context,
+        material: () => isEinkTheme(context)
+            ? const _EinkVideoPanelSkin()
+            : const _TintedVideoPanelSkin(),
+        apple: () => const _AppleVideoPanelSkin(),
+      );
+
+  /// 面板是否是 M3E 着色中性面板（列表 / 槽位 / 页头图标按 M3E Expressive 排）。
+  bool get tintedPanel => false;
+
+  /// 面板内容要套的主题（着色面板换成 [videoM3ePanelTheme]，其余原样）。
+  ThemeData panelTheme(ThemeData base) => base;
+
+  /// 面板列表行的选中前景（null = 交给列表主题）。
+  Color? selectedForeground(BuildContext context) => null;
+
+  /// 面板里纵向列表的内边距。
+  EdgeInsets get listPadding => const EdgeInsets.symmetric(vertical: 8);
+
+  /// 面板圆角。
+  double panelRadius(BuildContext context) => 28;
+
+  /// 面板标题字阶（[context] 要在面板表面内部，读面板主题）。
+  TextStyle? titleStyle(BuildContext context) => Theme.of(
+    context,
+  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700);
+
+  /// 面板页头内边距。
+  EdgeInsets headerPadding(BuildContext context, {required bool compact}) =>
+      // MD3：左右 28 = 面板内容的 page + gap 水平缩进，标题与下方内容同一左缘；
+      // 贴底面板顶上已有把手，页头收紧。
+      compact
+      ? const EdgeInsets.fromLTRB(20, 4, 20, 4)
+      : const EdgeInsets.fromLTRB(28, 20, 28, 8);
+
+  /// 贴底抽屉顶上的抓手条颜色。
+  Color grabberColor(BuildContext context) =>
+      Theme.of(context).colorScheme.outline;
+
+  /// 侧板拖动把手颜色。
+  Color dragHandleColor(BuildContext context) =>
+      Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.4);
+
+  /// 头部与内容之间是否压一条分隔线（只有表面层次塌成同色的墨水屏要）。
+  bool get headerDivider => false;
+}
+
+final class _TintedVideoPanelSkin extends VideoPanelSkin {
+  const _TintedVideoPanelSkin();
+
+  @override
+  bool get tintedPanel => true;
+
+  @override
+  ThemeData panelTheme(ThemeData base) => videoM3ePanelTheme(base);
+
+  /// M3E 左右留 8，选中行的圆角色块浮在面板里、不贴边。
+  @override
+  EdgeInsets get listPadding => const EdgeInsets.fromLTRB(8, 4, 8, 16);
+}
+
+final class _EinkVideoPanelSkin extends VideoPanelSkin {
+  const _EinkVideoPanelSkin();
+
+  @override
+  bool get headerDivider => true;
+}
+
+final class _AppleVideoPanelSkin extends VideoPanelSkin {
+  const _AppleVideoPanelSkin();
+
+  /// Apple 沿用强调色（M3E / 墨水屏交给列表主题）。
+  @override
+  Color? selectedForeground(BuildContext context) =>
+      Theme.of(context).colorScheme.primary;
+
+  @override
+  double panelRadius(BuildContext context) =>
+      fushiAppleCompact(context) ? 18 * fushiAppleMacScale(context) : 28;
+
+  /// 17 / 15 号 semibold（iOS sheet 导航标题 / macOS 检查器标题）。
+  @override
+  TextStyle? titleStyle(BuildContext context) => TextStyle(
+    fontSize: fushiAppleCompact(context)
+        ? 15 * fushiAppleMacScale(context)
+        : 17,
+    fontWeight: FontWeight.w600,
+    height: 1.25,
+    color: appleColorsOf(context).label,
+  );
+
+  @override
+  EdgeInsets headerPadding(BuildContext context, {required bool compact}) =>
+      fushiAppleCompact(context) || compact
+      ? const EdgeInsets.fromLTRB(18, 14, 18, 4)
+      : const EdgeInsets.fromLTRB(20, 18, 20, 6);
+
+  @override
+  Color grabberColor(BuildContext context) =>
+      appleColorsOf(context).tertiaryLabel;
+
+  @override
+  Color dragHandleColor(BuildContext context) =>
+      appleColorsOf(context).tertiaryLabel;
+}
 
 /// 面板内的配色：以 app 主色为种子、与 app 同亮度的方案（[videoM3eChromeScheme]，
 /// 按主色 + 亮度缓存），与阅读器侧板同一套表面层级——面板底 surfaceContainerLow、
@@ -121,19 +238,18 @@ class VideoM3ePanelTheme extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!videoM3ePanelNeutral(context)) return child;
-    return Theme(data: videoM3ePanelTheme(Theme.of(context)), child: child);
+    final VideoPanelSkin skin = VideoPanelSkin.of(context);
+    if (!skin.tintedPanel) return child;
+    return Theme(data: skin.panelTheme(Theme.of(context)), child: child);
   }
 }
 
 /// 面板列表行的选中前景：Apple 沿用强调色（原样）；M3E / 墨水屏交给列表主题
 /// （M3E = onSecondaryContainer 压 secondaryContainer 选中块，墨水屏 = 默认 primary）。
 Color? videoPanelSelectedForeground(BuildContext context) =>
-    isGlassDesign(context) ? Theme.of(context).colorScheme.primary : null;
+    VideoPanelSkin.of(context).selectedForeground(context);
 
 /// 面板里纵向列表的内边距：M3E 左右留 8，选中行的圆角色块浮在面板里、不贴边；
 /// Apple / 墨水屏保持原来的上下 8。
 EdgeInsets videoPanelListPadding(BuildContext context) =>
-    videoM3ePanelNeutral(context)
-    ? const EdgeInsets.fromLTRB(8, 4, 8, 16)
-    : const EdgeInsets.symmetric(vertical: 8);
+    VideoPanelSkin.of(context).listPadding;

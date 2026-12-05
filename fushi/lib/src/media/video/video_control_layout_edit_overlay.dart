@@ -81,7 +81,7 @@ class _VideoControlLayoutEditOverlayState
   /// scrim 上，拖拽反馈还在 Overlay 里），拿不到面板表面注入的 Theme。
   ThemeData get _theme {
     final ThemeData base = Theme.of(context);
-    return videoM3ePanelNeutral(context) ? videoM3ePanelTheme(base) : base;
+    return VideoPanelSkin.of(context).panelTheme(base);
   }
 
   /// 槽位 / 调色板的错峰进场（M3E spring；墨水屏与减弱动态效果下直接到位）。
@@ -484,7 +484,7 @@ class _VideoControlLayoutEditOverlayState
 
   Widget _buildSlotRegion(VideoControlSlot slot, {bool tray = false}) {
     final ColorScheme cs = _theme.colorScheme;
-    final bool neutral = videoM3ePanelNeutral(context);
+    final bool neutral = VideoPanelSkin.of(context).tintedPanel;
     final FushiSpringSpec colorSpring = context.fushiMotion.effectsFast;
     final TextStyle labelStyle = context.fushiType.labelMediumEmphasized;
     final TextStyle hintStyle = context.fushiType.bodySmall;

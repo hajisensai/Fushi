@@ -44,6 +44,7 @@ import 'package:fushi/src/utils/misc/notice_placement.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
     show ShelfCoverFrame;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 胶囊离屏幕左 / 右边的距离（M3E floating toolbar 规格离窗口边 16，手机上收到
 /// 12 给标题胶囊多留一点字宽）。
@@ -181,7 +182,7 @@ MangaScrollHideEffect mangaScrollHideEffect({
 ///  * Apple：chrome 恒压在页图上，取**深色档**系统色（[appleDarkColorsOf]），
 ///    不跟随 app 亮暗——浅色主题下的单色强调色是黑，画在深色玻璃上等于隐形。
 @immutable
-class MangaChromePalette {
+class MangaChromePalette implements FushiSkinContract {
   const MangaChromePalette({
     required this.foreground,
     required this.secondaryForeground,
@@ -202,33 +203,41 @@ class MangaChromePalette {
   });
 
   /// 当前设计系统下的配色。
-  static MangaChromePalette of(BuildContext context) {
-    final bool eink = isEinkTheme(context);
-    if (!isGlassDesign(context)) {
-      final ColorScheme cs = Theme.of(context).colorScheme;
-      return MangaChromePalette(
-        foreground: cs.onSurface,
-        secondaryForeground: cs.onSurfaceVariant,
-        accent: cs.primary,
-        onAccent: cs.onPrimary,
-        // BUG-1163：推理后端降级必须看得见——MD3 用 error 角色，墨水屏同样
-        // 是高对比的深色字。
-        warning: cs.error,
-        container: eink ? cs.surface : cs.surfaceContainer,
-        tonal: eink ? cs.surface : cs.secondaryContainer,
-        onTonal: eink ? cs.onSurface : cs.onSecondaryContainer,
-        outline: cs.outline,
-        groupDivider: cs.outlineVariant,
-        chipFill: eink ? cs.surface : cs.secondaryContainer,
-        badgeFill: eink ? cs.surface : cs.secondaryContainer,
-        hiddenBadgeFill: eink
-            ? cs.surface
-            : cs.surfaceContainer.withValues(alpha: 0.88),
-        sliderInactive: null,
-        apple: false,
-        eink: eink,
+  static MangaChromePalette of(BuildContext context) =>
+      fushiContractBySkin<MangaChromePalette>(
+        context,
+        material: () => _material(context),
+        apple: () => _apple(context),
       );
-    }
+
+  static MangaChromePalette _material(BuildContext context) {
+    final bool eink = isEinkTheme(context);
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return MangaChromePalette(
+      foreground: cs.onSurface,
+      secondaryForeground: cs.onSurfaceVariant,
+      accent: cs.primary,
+      onAccent: cs.onPrimary,
+      // BUG-1163：推理后端降级必须看得见——MD3 用 error 角色，墨水屏同样
+      // 是高对比的深色字。
+      warning: cs.error,
+      container: eink ? cs.surface : cs.surfaceContainer,
+      tonal: eink ? cs.surface : cs.secondaryContainer,
+      onTonal: eink ? cs.onSurface : cs.onSecondaryContainer,
+      outline: cs.outline,
+      groupDivider: cs.outlineVariant,
+      chipFill: eink ? cs.surface : cs.secondaryContainer,
+      badgeFill: eink ? cs.surface : cs.secondaryContainer,
+      hiddenBadgeFill: eink
+          ? cs.surface
+          : cs.surfaceContainer.withValues(alpha: 0.88),
+      sliderInactive: null,
+      apple: false,
+      eink: eink,
+    );
+  }
+
+  static MangaChromePalette _apple(BuildContext context) {
     // 漫画 chrome 恒压在页图上：取恒深色档色板（单色强调色在深色档取白、
     // 有彩强调色按深色档重建明度，见 [appleDarkColorsOf]）。
     final FushiAppleColors dark = appleDarkColorsOf(context);

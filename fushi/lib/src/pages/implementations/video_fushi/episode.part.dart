@@ -790,7 +790,7 @@ extension _VideoEpisode on _VideoFushiPageState {
     // M3E：剧集轨道与设置侧板同一层播放器 chrome——无色相中性深色渐变底 +
     // 面板中性主题（季 chip、卡片文字读白前景，强调色仍是 app 主色）；Apple /
     // 墨水屏照旧跟页面主题。
-    final bool neutral = videoM3ePanelNeutral(context);
+    final bool neutral = VideoPanelSkin.of(context).tintedPanel;
     final ColorScheme pageCs = _videoChromeColorScheme(context);
     final ColorScheme cs = neutral ? videoM3ePanelScheme(pageCs) : pageCs;
     // M3E 进出场：透明度走 effects 弹簧（不过冲），位移 + 轻微缩放走 spatial

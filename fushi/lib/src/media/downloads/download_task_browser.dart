@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -46,6 +45,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiShellTitleScope;
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/media/downloads/download_page_skin.dart';
 part 'apple/apple_download_task_browser.dart';
 
 enum DownloadTaskSort { created, title, progress, status }
@@ -258,10 +258,7 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
   /// 方案 A 的「需要处理 / 进行中 / 已完成」）。
   DownloadTaskGrouping? _groupingChoice;
   DownloadTaskGrouping get _grouping =>
-      _groupingChoice ??
-      (isGlassDesign(context)
-          ? DownloadTaskGrouping.status
-          : DownloadTaskGrouping.collection);
+      _groupingChoice ?? DownloadPageSkin.of(context).defaultGrouping;
   set _grouping(DownloadTaskGrouping value) => _groupingChoice = value;
   bool _reverse = false;
   bool _collapseAll = false;
@@ -773,7 +770,9 @@ class _DownloadTaskBrowserState extends State<DownloadTaskBrowser> {
     children: <Widget>[
       // Apple：MD3 的「添加」扩展 FAB 在这里是一颗栏内「+」按钮（FAB 在 Apple
       // 下不存在）；多选时与 FAB 同样收起。
-      if (isGlassDesign(context) && widget.onAddTask != null && !_selectionMode)
+      if (DownloadPageSkin.of(context).addInToolbar &&
+          widget.onAddTask != null &&
+          !_selectionMode)
         FushiIconButton(
           key: const ValueKey<String>('download-task-add'),
           tooltip: t.download_task_add,
@@ -1437,13 +1436,10 @@ class _ToolPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: ShapeDecoration(
-        color: isGlassDesign(context)
-            ? appleColorsOf(context).fill
-            : cs.surfaceContainerHigh,
+        color: DownloadPageSkin.of(context).toolPillFill(context),
         shape: const StadiumBorder(),
       ),
       child: child,
@@ -1626,9 +1622,9 @@ class _HeroChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
-    final Color background = glass ? appleColorsOf(context).fill : cs.surface;
+    final Color background = DownloadPageSkin.of(
+      context,
+    ).summaryChipFill(context);
     final Color foreground = FushiRoleColors.of(context).label;
     const BorderRadius radius = FushiM3eShape.smallRadius;
     Widget chip = Material(
