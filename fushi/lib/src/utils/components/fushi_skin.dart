@@ -34,6 +34,16 @@ class FushiSkinSwitch extends StatelessWidget {
     required this.apple,
   });
 
+  /// 只在 Apple 下存在的一块（说明文字、导航栏按钮……），M3E 下不占位。
+  const FushiSkinSwitch.appleOnly({super.key, required this.apple})
+    : material = _absent;
+
+  /// 只在 M3E（含墨水屏）下存在的一块，Apple 下不占位。
+  const FushiSkinSwitch.materialOnly({super.key, required this.material})
+    : apple = _absent;
+
+  static Widget _absent(BuildContext _) => const SizedBox.shrink();
+
   /// M3E（含墨水屏）实现。
   final WidgetBuilder material;
 

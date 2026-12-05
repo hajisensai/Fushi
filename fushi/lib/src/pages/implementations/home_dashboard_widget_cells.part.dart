@@ -689,7 +689,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     );
     final List<_ContinueEntry> shown = entries.take(rows * columns).toList();
     final double width = (area.width - _kMiniGap * (columns - 1)) / columns;
-    if (isGlassDesign(context) && !_posterPanels) {
+    if (_DashboardSkin.of(context).miniListInsetGrouped && !_posterPanels) {
       // Apple：inset grouped 列表口径——行与行之间一条 hairline，从文字起始处
       // 缩进（封面列不画线），最后一行下面不画。分隔线占原行距那一段，不改行高。
       final int lastRow = (shown.length - 1) ~/ columns;
@@ -816,11 +816,11 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
                     Expanded(
                       child: LayoutBuilder(
                         builder: (BuildContext context, BoxConstraints box) {
-                          final FushiAppleMetrics? am =
-                              isGlassDesign(context) &&
-                                  !(style?.poster ?? false)
-                              ? FushiAppleMetrics.of(context)
-                              : null;
+                          final FushiAppleMetrics? am = (style?.poster ?? false)
+                              ? null
+                              : _DashboardSkin.of(
+                                  context,
+                                ).miniRowSystemMetrics(context);
                           final TextStyle titleStyle = am != null
                               ? appleTextStyle(
                                   context,
@@ -904,14 +904,10 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     required VoidCallback onTap,
     required Widget child,
   }) {
-    if (isGlassDesign(context) &&
-        HomeWidgetStyle.maybeOf(context)?.poster != true) {
-      return FushiPlainButton(
-        key: key,
-        onPressed: onTap,
-        borderRadius: FushiAppleRadii.of(context).highlightRadius,
-        child: child,
-      );
+    if (HomeWidgetStyle.maybeOf(context)?.poster != true) {
+      return _DashboardSkin.of(
+        context,
+      ).miniTapTarget(context, key: key, onTap: onTap, child: child);
     }
     return InkWell(
       key: key,
@@ -1656,8 +1652,8 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           line: line,
           lineStyle: caption,
           // Apple 分区卡：大数字贴着小标题排（各卡「标题 → 数字」间距一致），不竖向居中。
-          alignment: isGlassDesign(context) && colors == null
-              ? AlignmentDirectional.topStart
+          alignment: colors == null
+              ? _DashboardSkin.of(context).figureAlignmentInSectionCard
               : AlignmentDirectional.centerStart,
         );
         if (!wide || colors == null) return column;

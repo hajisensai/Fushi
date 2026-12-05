@@ -1050,10 +1050,8 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage> {
     final double rowInset = tokens.spacing.rowHorizontal;
     final List<String> problems =
         descriptor?.validate(_preset) ?? const <String>[];
-    // Apple：直接是输入框的行交给分组排成表单行（[FushiAppleFormRowScope]），
-    // 不再自带内边距；其余组合行照旧按行内边距排。
-    Widget field(Widget child) => settingsSectionFieldRow(
-      context,
+    // 输入框行交给分组排成表单行，其余组合行按行内边距排（[SettingsGroupField.row]）。
+    Widget field(Widget child) => SettingsGroupField.row(
       child,
       padding: EdgeInsets.fromLTRB(rowInset, 12, rowInset, 10),
     );

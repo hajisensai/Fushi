@@ -402,70 +402,33 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill> {
     final LeaderboardSelf? self = service.self;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final String name = self?.account.nickname ?? _profileName ?? '';
-    // Apple（iOS 26 HIG / App Store 账户钮）：导航栏里一颗纯圆头像按钮，不套
-    // 胶囊；兜底圆用系统 fill / label 色，按下整体变淡（[FushiPlainButton]）。
-    final bool apple = isGlassDesign(context);
+    final _AvatarSkin skin = _AvatarSkin.of(context);
     // 重设计外壳的页头大字里，头像坐在主按钮位（[FushiMastheadPrimaryButton]，
     // 与库页「导入」同一位置、同一形状），两套设计系统都一样。
     final bool masthead =
         fushiMastheadRoleOf(context) == FushiMastheadRole.primary;
-    final FushiAppleColors? appleColors = apple ? appleColorsOf(context) : null;
-    final Color onContainer = appleColors != null
-        ? appleDarkColorsOf(context).label
-        : Theme.of(context).colorScheme.onPrimaryContainer;
-    final double size = masthead
-        ? (apple ? FushiPageTitleMetrics.of(context).primaryExtent : 40)
-        : apple
-        ? fushiAppleFloatingExtent(context)
-        : 40;
+    final double size = skin.size(context, masthead: masthead);
+    final Color onContainer = skin.fallbackForeground(context);
     final Widget avatar = self != null
         ? LeaderboardAvatar(account: self.account, size: size)
         : SizedBox.square(
             dimension: size,
             child: DecoratedBox(
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: appleColors?.fill ?? tokens.surfaces.primaryContainer,
-                // Apple：通讯录 / Apple 账户式字母头像——secondaryLabel →
-                // tertiaryLabel 的竖向灰渐变（叠在 systemFill 上），字母白色。
-                gradient: appleColors == null
-                    ? null
-                    : LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: <Color>[
-                          appleColors.tertiaryLabel,
-                          appleColors.secondaryLabel,
-                        ],
-                      ),
-              ),
+              decoration: skin.fallbackDecoration(context, tokens),
               child: Center(
                 child: name.isEmpty
                     ? FushiIcon(
                         FushiIcons.person,
-                        size: apple ? size * 0.55 : 22,
+                        size: skin.fallbackIconSize(size),
                         color: onContainer,
                       )
                     : Text(
                         String.fromCharCodes(name.runes.take(1)),
-                        // Apple：首字随头像直径缩放（0.45 × 直径），行高沿用
-                        // titleMedium。
-                        style: apple
-                            ? appleTextStyle(
-                                context,
-                                size: size * 0.45,
-                                weight: FontWeight.w700,
-                                color: onContainer,
-                                height:
-                                    Theme.of(
-                                      context,
-                                    ).textTheme.titleMedium?.height ??
-                                    1.25,
-                              )
-                            : Theme.of(context).textTheme.titleMedium?.copyWith(
-                                color: onContainer,
-                                fontWeight: FontWeight.w700,
-                              ),
+                        style: skin.fallbackInitialStyle(
+                          context,
+                          size: size,
+                          color: onContainer,
+                        ),
                       ),
               ),
             ),
@@ -492,51 +455,18 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill> {
                   OutlinedBorder shape,
                   FushiMastheadPalette palette,
                   double extent,
-                ) => apple
-                ? FushiPlainButton(
-                    onPressed: onTap,
-                    borderRadius: BorderRadius.circular(extent / 2),
-                    child: SizedBox.square(
-                      dimension: extent,
-                      child: Center(child: avatar),
-                    ),
-                  )
-                : Material(
-                    shape: shape,
-                    color: palette.indicator,
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      customBorder: shape,
-                      onTap: onTap,
-                      child: SizedBox.square(
-                        dimension: extent,
-                        child: Center(child: avatar),
-                      ),
-                    ),
-                  ),
-          ),
-        ),
-      );
-    } else if (apple) {
-      chipExtent = size;
-      button = Semantics(
-        key: const ValueKey<String>('home-toolbar-avatar'),
-        button: true,
-        label: label,
-        excludeSemantics: true,
-        child: FushiTooltip(
-          message: label,
-          excludeFromSemantics: true,
-          child: FushiPlainButton(
-            onPressed: onTap,
-            borderRadius: BorderRadius.circular(size / 2),
-            child: avatar,
+                ) => skin.mastheadButton(
+                  shape: shape,
+                  palette: palette,
+                  extent: extent,
+                  onTap: onTap,
+                  avatar: avatar,
+                ),
           ),
         ),
       );
     } else {
       chipExtent = size;
-      final Color container = fushiFloatingToolbarPalette(context).container;
       button = Semantics(
         key: const ValueKey<String>('home-toolbar-avatar'),
         button: true,
@@ -545,16 +475,11 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill> {
         child: FushiTooltip(
           message: label,
           excludeFromSemantics: true,
-          child: FushiPressScale(
-            child: FushiFloatingPill(
-              color: container,
-              padding: const EdgeInsets.all(4),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: onTap,
-                child: avatar,
-              ),
-            ),
+          child: skin.toolbarButton(
+            context,
+            size: size,
+            onTap: onTap,
+            avatar: avatar,
           ),
         ),
       );
@@ -569,7 +494,7 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill> {
         FushiMastheadCollapseAway(
           child: HomeProfileChip(
             extent: chipExtent,
-            floating: !masthead && !apple,
+            floating: !masthead && skin.profileChipFloatsInToolbar,
             database: ref.read(appProvider).database,
             onManageProfiles: () => ref.read(appProvider).showProfilesMenu(),
             onSwitchProfile: (int profileId) => ref
@@ -2067,7 +1992,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         final double bottomInset = MediaQuery.paddingOf(context).bottom;
         // Apple 没有 FAB；编辑态底部换成编辑工具栏，FAB 让位。
         final bool resumeFab =
-            homeResumeFabEnabled(context) && !_editingWidgets;
+            HomeChromeSkin.of(context).resumeFabEnabled && !_editingWidgets;
         final Widget page;
         if (shellRedesignActive(context)) {
           page = _buildRedesignedDashboard(
@@ -3314,10 +3239,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 下 [shellRedesignActive] 为 false）。只在 build 期间读（依赖 inherited 外壳
   /// 设置）。
   ///
-  /// Cupertino（[isGlassDesign]）下恒 false：海报拼贴是 M3E 的版式，Apple 首页一律
-  /// 走分区卡（用户 2026-11-24「不要混搭」）。
+  /// Cupertino 下恒 false（[_DashboardSkin.posterPanelsAllowed]）：海报拼贴是 M3E
+  /// 的版式，Apple 首页一律走分区卡（用户 2026-11-24「不要混搭」）。
   bool get _posterPanels =>
-      !isGlassDesign(context) &&
+      _DashboardSkin.of(context).posterPanelsAllowed &&
       shellRedesignActive(context) &&
       shellContentLayoutOf(context) != ShellContentLayout.grid;
 
@@ -3504,7 +3429,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   }) {
     final _WeekBarsData data = _weekBarsData(goal: goal, input: input);
     // Apple（Swift Charts 口径）柱下挂星期首字母；M3E 不画。
-    final List<String>? axis = isGlassDesign(context)
+    final List<String>? axis = _DashboardSkin.of(context).weekBarsWeekdayAxis
         ? <String>[
             for (final String key in _statWindow.lastDayKeys(7))
               MaterialLocalizations.of(
@@ -4495,9 +4420,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       key: const ValueKey<String>('home-continue-cover-fallback'),
       decoration: BoxDecoration(
         // Apple：分区卡底与 surfaces.card 同色，占位会整块消失；换中性填充。
-        color: isGlassDesign(context)
-            ? fushiNeutralBlockColor(context)
-            : tokens.surfaces.card,
+        color: _DashboardSkin.of(context).coverFallbackFill(context, tokens),
         border: isEinkTheme(context)
             ? Border.all(color: tokens.surfaces.outline)
             : null,
@@ -5015,7 +4938,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 手机内容底部渐隐（H3）：MD3 悬浮底栏下面的内容不再被拦腰硬切。Apple 有
   /// 系统同款的 scroll edge 渐隐（外壳 [_appleChrome]），桌面没有底栏，都不加。
   Widget _homeBottomFade(BuildContext context, double inset, Widget child) {
-    if (inset <= 0 || isGlassDesign(context)) return child;
+    if (inset <= 0 || !_DashboardSkin.of(context).bottomFadeOverContent) {
+      return child;
+    }
     return ShaderMask(
       blendMode: BlendMode.dstIn,
       shaderCallback: (Rect bounds) => homeBottomFadeGradient(
@@ -5116,9 +5041,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     // eink：group 面层塌缩成页面底色，分区卡的边界全没了，整页读成一根连续的列；
     // 补 1px 描边（FushiCard 同款）。
     final bool eink = isEinkTheme(context);
-    // Apple：内容层是实色——分区卡用 secondarySystemGroupedBackground（不是半透明
-    // 的 group 令牌）+ inset grouped 圆角（iOS ≈ 24 / 桌面 12），与 FushiCard 同口径。
-    final bool apple = isGlassDesign(context);
+    // 分区卡底色与圆角按设计系统（[_DashboardSkin.sectionCard]）。
+    final ({Color color, BorderRadius radius}) card = _DashboardSkin.of(
+      context,
+    ).sectionCard(context, tokens);
     final String? label = title;
     final Widget? titleText = label == null
         ? null
@@ -5145,13 +5071,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     return DecoratedBox(
       key: key,
       decoration: ShapeDecoration(
-        color: apple
-            ? appleColorsOf(context).secondaryGroupedBackground
-            : tokens.surfaces.group,
+        color: card.color,
         shape: RoundedRectangleBorder(
-          borderRadius: apple
-              ? FushiAppleMetrics.of(context).groupBorderRadius
-              : FushiBorderRadius.card,
+          borderRadius: card.radius,
           side: eink
               ? BorderSide(color: tokens.surfaces.outline)
               : BorderSide.none,
@@ -5337,4 +5259,362 @@ class _FushiMigrationBannerState extends State<_FushiMigrationBanner>
       child: inner,
     );
   }
+}
+
+/// 首页仪表盘在两套设计系统下的版式取舍（页面级皮肤契约，[fushiStyleBySkin]）。
+sealed class _DashboardSkin implements FushiSkinStyle {
+  const _DashboardSkin();
+
+  static _DashboardSkin of(BuildContext context) =>
+      fushiStyleBySkin<_DashboardSkin>(
+        context,
+        material: () => const _DashboardMaterialSkin(),
+        apple: () => const _DashboardAppleSkin(),
+      );
+
+  /// 色块下面的面板能否画成海报拼贴：海报拼贴是 M3E 的版式，Apple 一律分区卡。
+  bool get posterPanelsAllowed;
+
+  /// 近 7 天柱条下挂星期首字母（Apple，Swift Charts 口径）；M3E 不画。
+  bool get weekBarsWeekdayAxis;
+
+  /// 手机内容底部渐隐（MD3 悬浮底栏下面的内容不被拦腰硬切）；Apple 有系统同款的
+  /// scroll edge 渐隐（外壳负责），不另加。
+  bool get bottomFadeOverContent;
+
+  /// 「继续」封面缺图时的占位底色。
+  Color coverFallbackFill(BuildContext context, FushiDesignTokens tokens);
+
+  /// 分区卡底色与圆角。
+  ({Color color, BorderRadius radius}) sectionCard(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  );
+
+  /// 迷你列表（分区卡里的「继续」/「最近」行）按 inset grouped 列表排：行间一条
+  /// 从文字起始处缩进的 hairline（Apple）；M3E 行间只留间距。
+  bool get miniListInsetGrouped;
+
+  /// 迷你列表行文字走的系统字号度量（Apple）；null = M3E 字阶。
+  FushiAppleMetrics? miniRowSystemMetrics(BuildContext context);
+
+  /// 迷你列表行的点按目标：Apple 是按下变淡的 [FushiPlainButton]（焦点强调色描边），
+  /// M3E 是 [InkWell]。
+  Widget miniTapTarget(
+    BuildContext context, {
+    required Key key,
+    required VoidCallback onTap,
+    required Widget child,
+  });
+
+  /// 分区卡里大数字的对齐：Apple 贴着小标题排（各卡「标题 → 数字」间距一致），
+  /// M3E 竖向居中。
+  AlignmentDirectional get figureAlignmentInSectionCard;
+}
+
+final class _DashboardMaterialSkin extends _DashboardSkin {
+  const _DashboardMaterialSkin();
+
+  @override
+  bool get posterPanelsAllowed => true;
+
+  @override
+  bool get weekBarsWeekdayAxis => false;
+
+  @override
+  bool get bottomFadeOverContent => true;
+
+  @override
+  Color coverFallbackFill(BuildContext context, FushiDesignTokens tokens) =>
+      tokens.surfaces.card;
+
+  @override
+  ({Color color, BorderRadius radius}) sectionCard(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  ) => (color: tokens.surfaces.group, radius: FushiBorderRadius.card);
+
+  @override
+  bool get miniListInsetGrouped => false;
+
+  @override
+  FushiAppleMetrics? miniRowSystemMetrics(BuildContext context) => null;
+
+  @override
+  Widget miniTapTarget(
+    BuildContext context, {
+    required Key key,
+    required VoidCallback onTap,
+    required Widget child,
+  }) => InkWell(
+    key: key,
+    onTap: onTap,
+    borderRadius: FushiBorderRadius.card,
+    child: child,
+  );
+
+  @override
+  AlignmentDirectional get figureAlignmentInSectionCard =>
+      AlignmentDirectional.centerStart;
+}
+
+final class _DashboardAppleSkin extends _DashboardSkin {
+  const _DashboardAppleSkin();
+
+  @override
+  bool get posterPanelsAllowed => false;
+
+  @override
+  bool get weekBarsWeekdayAxis => true;
+
+  @override
+  bool get bottomFadeOverContent => false;
+
+  /// 分区卡底与 surfaces.card 同色，占位会整块消失；换中性填充。
+  @override
+  Color coverFallbackFill(BuildContext context, FushiDesignTokens tokens) =>
+      fushiNeutralBlockColor(context);
+
+  /// 内容层是实色——分区卡用 secondarySystemGroupedBackground（不是半透明的 group
+  /// 令牌）+ inset grouped 圆角（iOS ≈ 24 / 桌面 12），与 FushiCard 同口径。
+  @override
+  ({Color color, BorderRadius radius}) sectionCard(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  ) => (
+    color: appleColorsOf(context).secondaryGroupedBackground,
+    radius: FushiAppleMetrics.of(context).groupBorderRadius,
+  );
+
+  @override
+  bool get miniListInsetGrouped => true;
+
+  @override
+  FushiAppleMetrics? miniRowSystemMetrics(BuildContext context) =>
+      FushiAppleMetrics.of(context);
+
+  @override
+  Widget miniTapTarget(
+    BuildContext context, {
+    required Key key,
+    required VoidCallback onTap,
+    required Widget child,
+  }) => FushiPlainButton(
+    key: key,
+    onPressed: onTap,
+    borderRadius: FushiAppleRadii.of(context).highlightRadius,
+    child: child,
+  );
+
+  @override
+  AlignmentDirectional get figureAlignmentInSectionCard =>
+      AlignmentDirectional.topStart;
+}
+
+/// 首页头像钮在两套设计系统下的形态（页面级皮肤契约）。
+sealed class _AvatarSkin implements FushiSkinStyle {
+  const _AvatarSkin();
+
+  static _AvatarSkin of(BuildContext context) => fushiStyleBySkin<_AvatarSkin>(
+    context,
+    material: () => const _AvatarMaterialSkin(),
+    apple: () => const _AvatarAppleSkin(),
+  );
+
+  /// 头像直径：页头大字主按钮位（[masthead]）或浮动工具栏里。
+  double size(BuildContext context, {required bool masthead});
+
+  /// 没有排行榜头像时兜底圆的底。
+  BoxDecoration fallbackDecoration(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  );
+
+  /// 兜底圆上的图标 / 首字颜色。
+  Color fallbackForeground(BuildContext context);
+
+  /// 兜底圆上的人形图标尺寸。
+  double fallbackIconSize(double size);
+
+  /// 兜底圆上的首字样式。
+  TextStyle? fallbackInitialStyle(
+    BuildContext context, {
+    required double size,
+    required Color color,
+  });
+
+  /// 页头大字主按钮位里的头像钮。
+  Widget mastheadButton({
+    required OutlinedBorder shape,
+    required FushiMastheadPalette palette,
+    required double extent,
+    required VoidCallback onTap,
+    required Widget avatar,
+  });
+
+  /// 浮动工具栏里的头像钮。
+  Widget toolbarButton(
+    BuildContext context, {
+    required double size,
+    required VoidCallback onTap,
+    required Widget avatar,
+  });
+
+  /// 浮动工具栏里，头像右边的配置胶囊画成浮动胶囊（MD3）；Apple 是导航栏里的纯钮。
+  bool get profileChipFloatsInToolbar;
+}
+
+final class _AvatarMaterialSkin extends _AvatarSkin {
+  const _AvatarMaterialSkin();
+
+  @override
+  double size(BuildContext context, {required bool masthead}) => 40;
+
+  @override
+  BoxDecoration fallbackDecoration(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  ) => BoxDecoration(
+    shape: BoxShape.circle,
+    color: tokens.surfaces.primaryContainer,
+  );
+
+  @override
+  Color fallbackForeground(BuildContext context) =>
+      Theme.of(context).colorScheme.onPrimaryContainer;
+
+  @override
+  double fallbackIconSize(double size) => 22;
+
+  @override
+  TextStyle? fallbackInitialStyle(
+    BuildContext context, {
+    required double size,
+    required Color color,
+  }) => Theme.of(
+    context,
+  ).textTheme.titleMedium?.copyWith(color: color, fontWeight: FontWeight.w700);
+
+  @override
+  Widget mastheadButton({
+    required OutlinedBorder shape,
+    required FushiMastheadPalette palette,
+    required double extent,
+    required VoidCallback onTap,
+    required Widget avatar,
+  }) => Material(
+    shape: shape,
+    color: palette.indicator,
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      customBorder: shape,
+      onTap: onTap,
+      child: SizedBox.square(
+        dimension: extent,
+        child: Center(child: avatar),
+      ),
+    ),
+  );
+
+  @override
+  Widget toolbarButton(
+    BuildContext context, {
+    required double size,
+    required VoidCallback onTap,
+    required Widget avatar,
+  }) => FushiPressScale(
+    child: FushiFloatingPill(
+      color: fushiFloatingToolbarPalette(context).container,
+      padding: const EdgeInsets.all(4),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: avatar,
+      ),
+    ),
+  );
+
+  @override
+  bool get profileChipFloatsInToolbar => true;
+}
+
+/// Apple（iOS 26 HIG / App Store 账户钮）：导航栏里一颗纯圆头像按钮，不套胶囊；
+/// 兜底圆是通讯录 / Apple 账户式字母头像，按下整体变淡（[FushiPlainButton]）。
+final class _AvatarAppleSkin extends _AvatarSkin {
+  const _AvatarAppleSkin();
+
+  @override
+  double size(BuildContext context, {required bool masthead}) => masthead
+      ? FushiPageTitleMetrics.of(context).primaryExtent
+      : fushiAppleFloatingExtent(context);
+
+  /// secondaryLabel → tertiaryLabel 的竖向灰渐变（叠在 systemFill 上），字母白色。
+  @override
+  BoxDecoration fallbackDecoration(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  ) {
+    final FushiAppleColors apple = appleColorsOf(context);
+    return BoxDecoration(
+      shape: BoxShape.circle,
+      color: apple.fill,
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: <Color>[apple.tertiaryLabel, apple.secondaryLabel],
+      ),
+    );
+  }
+
+  @override
+  Color fallbackForeground(BuildContext context) =>
+      appleDarkColorsOf(context).label;
+
+  @override
+  double fallbackIconSize(double size) => size * 0.55;
+
+  /// 首字随头像直径缩放（0.45 × 直径），行高沿用 titleMedium。
+  @override
+  TextStyle? fallbackInitialStyle(
+    BuildContext context, {
+    required double size,
+    required Color color,
+  }) => appleTextStyle(
+    context,
+    size: size * 0.45,
+    weight: FontWeight.w700,
+    color: color,
+    height: Theme.of(context).textTheme.titleMedium?.height ?? 1.25,
+  );
+
+  @override
+  Widget mastheadButton({
+    required OutlinedBorder shape,
+    required FushiMastheadPalette palette,
+    required double extent,
+    required VoidCallback onTap,
+    required Widget avatar,
+  }) => FushiPlainButton(
+    onPressed: onTap,
+    borderRadius: BorderRadius.circular(extent / 2),
+    child: SizedBox.square(
+      dimension: extent,
+      child: Center(child: avatar),
+    ),
+  );
+
+  @override
+  Widget toolbarButton(
+    BuildContext context, {
+    required double size,
+    required VoidCallback onTap,
+    required Widget avatar,
+  }) => FushiPlainButton(
+    onPressed: onTap,
+    borderRadius: BorderRadius.circular(size / 2),
+    child: avatar,
+  );
+
+  @override
+  bool get profileChipFloatsInToolbar => false;
 }

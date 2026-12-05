@@ -21,7 +21,7 @@ void main() {
     test('Apple：外壳大标题行不可见（首页 / 设置 / 浏览器扩展）→ 保留 FAB', () {
       expect(
         homeBackgroundTasksHostedByChrome(
-          apple: true,
+          tasksInNavigationBar: true,
           shellTitleVisible: false,
         ),
         isFalse,
@@ -31,7 +31,10 @@ void main() {
 
     test('Apple：外壳大标题行可见（库页 / 浏览 / 查词）→ 入口在标题行动作位', () {
       expect(
-        homeBackgroundTasksHostedByChrome(apple: true, shellTitleVisible: true),
+        homeBackgroundTasksHostedByChrome(
+          tasksInNavigationBar: true,
+          shellTitleVisible: true,
+        ),
         isTrue,
       );
     });
@@ -40,7 +43,7 @@ void main() {
       for (final bool shellTitleVisible in <bool>[false, true]) {
         expect(
           homeBackgroundTasksHostedByChrome(
-            apple: false,
+            tasksInNavigationBar: false,
             shellTitleVisible: shellTitleVisible,
           ),
           isFalse,
@@ -121,8 +124,19 @@ void main() {
     );
     expect(
       body,
-      contains('fushiFabMetrics(FushiFabSize.regular)'),
+      contains('fushiFabMetrics('),
       reason: '叠放对齐用的边长必须取 FushiFab 自己的尺寸档，不另写死数字',
+    );
+    // 进度环边长按设计系统取（`_HomeShellSkin.backgroundTasksRing`），M3E 一侧同样
+    // 取 FushiFab 自己的尺寸档。
+    final int ring = src.indexOf(
+      '({double size, double iconSize}) backgroundTasksRing(BuildContext context) =>',
+    );
+    expect(ring, isNonNegative, reason: '进度环尺寸契约成员不能改名丢失');
+    expect(
+      src.substring(ring, src.indexOf(';', ring)),
+      contains('fushiFabMetrics(FushiFabSize.regular)'),
+      reason: 'M3E 进度环边长取 FushiFab 常规档，不另写死数字',
     );
   });
 }
