@@ -21,6 +21,7 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/dart_decl_ast.dart' show DartSource;
 import '../../helpers/source_guard.dart';
 
 String _read(String relPath) => File(relPath).readAsStringSync();
@@ -170,25 +171,15 @@ void main() {
     });
 
     test('app 换代时作废登记（_beginDatabaseSession 接线）', () {
-      final String source = File(
+      // 按语法树取（BUG-5876）。
+      final String body = DartSource.library(
         p.join('lib', 'src', 'models', 'app_model.dart'),
-      ).readAsStringSync();
-      final int start = source.indexOf(
-        'DatabaseSession _beginDatabaseSession(',
-      );
-      expect(start, isNonNegative);
-      final String body = source.substring(
-        start,
-        source.indexOf('\n  }\n', start),
-      );
+      ).declarationCode('_beginDatabaseSession', owner: 'AppModel');
       expect(body, contains('downloadCenter.startDataGeneration();'));
-      final String downloadCenter = File(
-        p.join('lib', 'src', 'models', 'download_center_host.dart'),
-      ).readAsStringSync();
-      final int gen = downloadCenter.indexOf('void startDataGeneration()');
-      expect(gen, isNonNegative);
       expect(
-        downloadCenter.substring(gen, downloadCenter.indexOf('\n  }\n', gen)),
+        DartSource.library(
+          p.join('lib', 'src', 'models', 'download_center_host.dart'),
+        ).declarationCode('startDataGeneration', owner: 'DownloadCenterHost'),
         contains('_torrentRetention.startDataGeneration();'),
       );
     });

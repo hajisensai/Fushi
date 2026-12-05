@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// 开媒体反馈守卫（渐进重建 phase2）：audio_service 冷启不得阻塞 Navigator.push。
@@ -17,20 +18,16 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 ///
 /// 行为驱动需要真平台通道（AudioService.init），host 测试不可用，落源码语料层。
 void main() {
-  final String appModelSrc = File(
-    'lib/src/models/app_model.dart',
-  ).readAsStringSync().replaceAll('\r\n', '\n');
   final String audioCtrlSrc = File(
     'lib/src/models/audio_controller.dart',
   ).readAsStringSync().replaceAll('\r\n', '\n');
   final String readerSrc = readReaderPageSource();
 
   test('① openMedia 不再 await audio handler 冷启（起跑不阻塞导航）', () {
-    final int start = appModelSrc.indexOf('Future<void> openMedia({');
-    final int end = appModelSrc.indexOf('Future<void> closeMedia({');
-    expect(start, greaterThanOrEqualTo(0));
-    expect(end, greaterThan(start));
-    final String body = appModelSrc.substring(start, end);
+    // 按语法树取（BUG-5876）。
+    final String body = DartSource.library(
+      'lib/src/models/app_model.dart',
+    ).declarationCode('openMedia', owner: 'AppModel');
     expect(
       body.contains('await audioCtrl.initialiseHandler()'),
       isFalse,

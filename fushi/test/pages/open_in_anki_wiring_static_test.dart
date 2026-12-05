@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 
 /// TODO-1360 / BUG-2051：「已制卡的词旁 ↗『在 Anki 中打开卡片』按钮」可达性链路的
@@ -157,18 +158,10 @@ void main() {
   });
 
   test('BUG-2051 仓库层：↗ 与查重同源，且查询串里不放名字', () {
-    final repo = read(
+    // 方法按语法树取（BUG-5876；不按「下一个 @override」切，邻居改了不影响）。
+    final String body = DartSource.library(
       '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart',
-    );
-    final int openWordAt = repo.indexOf(
-      'Future<AnkiOpenWordOutcome> openWordInAnki(',
-    );
-    expect(openWordAt, greaterThan(-1));
-    // 方法体 = 到下一个 @override 为止（不用固定窗口：那会随代码长短漂移，
-    // 要么切掉半个方法、要么把邻居的实现算进来，两头都让断言失去判别力）。
-    final int nextOverride = repo.indexOf('\n  @override', openWordAt);
-    expect(nextOverride, greaterThan(openWordAt));
-    final String body = repo.substring(openWordAt, nextOverride);
+    ).declarationCode('openWordInAnki', owner: 'AnkiConnectRepository');
     // 判命中：与查重共用的 dupe 构造器。
     expect(body.contains('ankiDuplicateSearchQuery('), isTrue);
     expect(

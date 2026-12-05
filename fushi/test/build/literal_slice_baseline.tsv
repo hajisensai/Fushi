@@ -265,11 +265,9 @@ test/media/manga/reader/manga_audio_reader_wiring_static_test.dart	1
 test/media/metadata/scrape_all_entry_guard_test.dart	1
 test/media/mobile_clip_export_silent_hang_guard_test.dart	1
 test/media/novel/web/web_novel_library_isolate_guard_test.dart	1
-test/media/playback/playback_hold_set_guard_test.dart	4
 test/media/shelf_sort_test.dart	3
 test/media/sources/reader_fushi_source_test.dart	2
 test/media/torrent/embedded_torrent_android_runtime_test.dart	1
-test/media/torrent/resume_prune_guard_test.dart	2
 test/media/torrent/torrent_disk_flush_order_guard_test.dart	1
 test/media/torrent/torrent_json_utf8_guard_test.dart	1
 test/media/video/audio_energy_probe_file_channel_test.dart	1
@@ -361,14 +359,13 @@ test/mining/remote_mining_bilibili_branch_guard_test.dart	2
 test/mining/remote_mining_image_mode_test.dart	2
 test/mining/video_mine_delegate_guard_test.dart	3
 test/model_assets/model_asset_provisioning_guard_test.dart	2
-test/models/app_font_init_covers_refresh_guard_test.dart	2
+test/models/app_font_init_covers_refresh_guard_test.dart	1
 test/models/dictionary_download_error_surfacing_guard_test.dart	1
 test/models/dictionary_multi_archive_import_test.dart	3
 test/models/fushi_api_key_seed_on_enable_test.dart	2
 test/models/game_stream_button_profile_test.dart	1
 test/models/local_audio_binding_slots_test.dart	3
-test/models/mixed_dict_reclassify_guard_test.dart	2
-test/models/open_media_audio_handler_nonblocking_guard_test.dart	2
+test/models/open_media_audio_handler_nonblocking_guard_test.dart	1
 test/models/theme_system_accent_test.dart	1
 test/native/gal_overlay_topmost_guard_static_test.dart	2
 test/native/inappwebview_orphan_hwnd_guard_static_test.dart	1
@@ -379,7 +376,6 @@ test/native/macos_hidden_test_mode_window_guard_test.dart	1
 test/native/windows_single_instance_guard_static_test.dart	1
 test/onboarding/onboarding_anki_auto_reposition_test.dart	1
 test/onboarding/onboarding_single_exit_guard_test.dart	1
-test/onboarding/recommended_pack_background_download_guard_test.dart	2
 test/onboarding/recommended_pack_import_merge_guard_test.dart	1
 test/onnx/onnxruntime_async_dispatch_guard_test.dart	5
 test/onnx/onnxruntime_device_memory_guard_test.dart	1
@@ -394,7 +390,6 @@ test/pages/base_source_popup_layer_key_guard_test.dart	1
 test/pages/book_manga_import_view_guard_test.dart	1
 test/pages/booklongpress_floating_lyric_toggle_test.dart	1
 test/pages/browse_handoff_shared_domain_test.dart	2
-test/pages/browser_extension_theme_var_parity_guard_test.dart	1
 test/pages/card_source_media_review_guard_test.dart	12
 test/pages/chapter_jump_double_jump_atomic_chain_test.dart	1
 test/pages/chapter_jump_pagination_in_flight_guard_test.dart	1
@@ -446,7 +441,6 @@ test/pages/media_collection_detail_escape_test.dart	1
 test/pages/media_item_edit_dialog_md3_static_test.dart	1
 test/pages/mining_count_wiring_static_test.dart	1
 test/pages/music/music_lyrics_apple_layout_test.dart	1
-test/pages/open_in_anki_wiring_static_test.dart	1
 test/pages/popup_anchor_placement_guard_test.dart	1
 test/pages/popup_auto_expand_dictionaries_test.dart	3
 test/pages/popup_copy_shortcut_and_menu_guard_test.dart	2

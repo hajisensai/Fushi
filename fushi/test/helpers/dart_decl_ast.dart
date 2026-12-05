@@ -218,7 +218,7 @@ class DartSource {
   }
 
   /// 名为 [name] 的那**一个**类型声明（class / mixin / enum / 具名 extension /
-  /// extension type）；找不到或多处一律 `fail`。
+  /// extension type / typedef）；找不到或多处一律 `fail`。
   CompilationUnitMember typeDeclaration(String name) {
     final List<CompilationUnitMember> found = <CompilationUnitMember>[
       for (final CompilationUnit unit in units)
@@ -481,6 +481,7 @@ String? _typeNameOf(CompilationUnitMember m) => switch (m) {
   EnumDeclaration() => m.namePart.typeName.lexeme,
   ExtensionDeclaration() => m.name?.lexeme,
   ExtensionTypeDeclaration() => m.namePart.typeName.lexeme,
+  TypeAlias() => m.name.lexeme,
   _ => null,
 };
 
