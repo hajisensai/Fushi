@@ -1063,7 +1063,7 @@ class ReaderFushiSource extends ReaderMediaSource {
   Future<DeleteBookResult> deleteBook({
     required FushiDatabase db,
     required String bookKey,
-    required AppModel appModel,
+    required Directory thumbnailsDirectory,
     DeleteScope scope = DeleteScope.keepLocalOnly,
     bool deleteLocalFiles = false,
     bool deleteStatistics = false,
@@ -1266,7 +1266,7 @@ class ReaderFushiSource extends ReaderMediaSource {
       // BUG-4979：独立于上面的磁盘尾活——解压目录被占用（Windows errno 32，见
       // TODO-1359）等失败不能连带跳过这一步，否则同名重导照样带出旧封面。
       await _clearBookOverridesLogged(
-        thumbnailsDirectory: appModel.thumbnailsDirectory,
+        thumbnailsDirectory: thumbnailsDirectory,
         bookKey: bookKey,
         logSource: 'ReaderFushiSource.deleteBook.overrides',
       );
@@ -1406,7 +1406,7 @@ class ReaderFushiSource extends ReaderMediaSource {
   Future<DeleteBookResult> deleteSrtShelfBook({
     required FushiDatabase db,
     required SrtBook book,
-    required AppModel appModel,
+    required Directory thumbnailsDirectory,
     DeleteScope scope = DeleteScope.keepLocalOnly,
     bool deleteLocalFiles = false,
     bool deleteStatistics = false,
@@ -1416,7 +1416,7 @@ class ReaderFushiSource extends ReaderMediaSource {
       return deleteBook(
         db: db,
         bookKey: book.bookKey,
-        appModel: appModel,
+        thumbnailsDirectory: thumbnailsDirectory,
         scope: scope,
         deleteLocalFiles: deleteLocalFiles,
         deleteStatistics: deleteStatistics,

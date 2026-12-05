@@ -879,7 +879,7 @@ void main([List<String> args = const <String>[]]) {
           AppExtensionProfileApi(
             repository: () => container.read(profileRepositoryProvider),
             database: () => appModel.database,
-            servicesForView: appModel.extensionRequestServicesForView,
+            servicesForView: appModel.syncHost.extensionRequestServicesForView,
           );
       // 扩展所选配置的挖词目标是 Fushi 复习时，卡进那份配置的复习：同一个 srs.db 句柄上按它的
       // uid 取副本（srs_profile_stores.dart），「在复习里打开」的编辑页套那份副本。
@@ -986,8 +986,10 @@ void main([List<String> args = const <String>[]]) {
         relocationRepo,
         InterconnectLanRelocator(
           ownDeviceId: relocationRepo.getOrCreateDeviceId,
-          onBrowseStart: appModel.syncServerController.registerDiscovery,
-          onBrowseEnd: appModel.syncServerController.unregisterDiscovery,
+          onBrowseStart:
+              appModel.syncHost.syncServerController.registerDiscovery,
+          onBrowseEnd:
+              appModel.syncHost.syncServerController.unregisterDiscovery,
         ).urlsFor,
       );
       // BUG-4242：上一个进程上传途中被杀（iOS 挂起 / 内存压力）时，混淆临时目录
@@ -1828,9 +1830,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     //    依赖。过去串行 await 让各自的超时预算直接相加。
     await Future.wait(<Future<void>>[
       _guardedExitStep('sync source fast shutdown', () async {
-        await appModel.syncServerController.shutdownForExitFast().timeout(
-          _exitBonsoirStopTimeout,
-        );
+        await appModel.syncHost.syncServerController
+            .shutdownForExitFast()
+            .timeout(_exitBonsoirStopTimeout);
       }),
       // ② flush 活跃页面 pending 进度/统计（缓存值落库，不碰退出期正在拆的 WebView）。
       _guardedExitStep('exit flush', () async {
@@ -1927,7 +1929,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     AppExitCoordinator.instance.begin('lifecycleDetached');
     final AppModel appModel = ref.read(appProvider);
     try {
-      await appModel.syncServerController.shutdownForExit().timeout(
+      await appModel.syncHost.syncServerController.shutdownForExit().timeout(
         const Duration(milliseconds: 1500),
       );
     } on TimeoutException {

@@ -624,7 +624,8 @@ List<CtlRoute> _mediaServerRoutes(OpContext context) => <CtlRoute>[
 // ── 互联 ─────────────────────────────────────────────────────────────
 
 Future<Map<String, Object?>> _hostStatus(AppModel appModel) async {
-  final FushiSyncServerController controller = appModel.syncServerController;
+  final FushiSyncServerController controller =
+      appModel.syncHost.syncServerController;
   final SyncRepository repo = SyncRepository(appModel.database);
   return <String, Object?>{
     'running': controller.isRunning,
@@ -671,7 +672,9 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
       throw const CtlFailure.rejected('本机已作为客户端连接了 host，不能同时当 host');
     }
     await repo.applyFirstHostingTlsDefault();
-    final FushiServerStartOutcome outcome = await appModel.syncServerController
+    final FushiServerStartOutcome outcome = await appModel
+        .syncHost
+        .syncServerController
         .start();
     switch (outcome) {
       case FushiServerStarted():
@@ -684,7 +687,7 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   }),
   CtlRoute.post('/api/admin/peers/host/stop', (CtlCall call) async {
     final AppModel appModel = context.appModel;
-    await appModel.syncServerController.stop(persistDisabled: true);
+    await appModel.syncHost.syncServerController.stop(persistDisabled: true);
     return _hostStatus(appModel);
   }),
   // 配对链接。缺省经 app 的确认框（链接可能来自任何网页）：拉起
@@ -761,7 +764,7 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   // 就是要交给对方设备的东西，所以原样回给终端（二维码里本来也是它）。
   CtlRoute.post('/api/admin/peers/pair-link', (CtlCall call) async {
     final FushiSyncServerController controller =
-        context.appModel.syncServerController;
+        context.appModel.syncHost.syncServerController;
     final FushiPairLink? link = await controller.createPairLink();
     if (link == null) {
       throw const CtlFailure.conflict('本机互联 host 没在运行（peer host start）');
@@ -783,7 +786,7 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   }),
   // 作废当前配对票据（= 关掉二维码窗口），凭它开出、还没确认的会话一并作废。
   CtlRoute.delete('/api/admin/peers/pair-link', (CtlCall call) async {
-    context.appModel.syncServerController.revokePairTicket();
+    context.appModel.syncHost.syncServerController.revokePairTicket();
     return const <String, Object?>{'ok': true, 'revoked': true};
   }),
   // 吊销一台已配对到本机 host 的设备：与设置页「移除已配对设备」同一入口
@@ -791,9 +794,8 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   CtlRoute.delete('/api/admin/peers/clients/:peerId', (CtlCall call) async {
     _requireConfirm(call, '吊销已配对设备');
     final String peerId = call.params['peerId']!;
-    final bool revoked = await context.appModel.syncServerController.revokePeer(
-      peerId,
-    );
+    final bool revoked = await context.appModel.syncHost.syncServerController
+        .revokePeer(peerId);
     if (!revoked) throw CtlFailure.notFound('没有这台已配对设备：$peerId（peer ls 查看）');
     return <String, Object?>{'ok': true, 'peerId': peerId};
   }),

@@ -111,7 +111,10 @@ void main() {
           'if(widget.autoRunMineQueue||widget.returnHostingAfterMining!=null){return;}',
         ),
       );
-      expect(body, contains('_appModel.videoRemoteHost.register(binding);'));
+      expect(
+        body,
+        contains('_appModel.syncHost.videoRemoteHost.register(binding);'),
+      );
     });
 
     test('播放控制意图都推进 controlRevision', () {

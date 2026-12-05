@@ -247,7 +247,7 @@ void main() {
       final DeleteBookResult r = await ReaderFushiSource.instance.deleteBook(
         db: db,
         bookKey: 'Kokoro',
-        appModel: app,
+        thumbnailsDirectory: app.thumbnailsDirectory,
       );
       expect(r.deleted, isTrue);
       expect(cover.existsSync(), isFalse);
@@ -284,7 +284,7 @@ void main() {
       final DeleteBookResult r = await ReaderFushiSource.instance.deleteBook(
         db: db,
         bookKey: 'Owned',
-        appModel: app,
+        thumbnailsDirectory: app.thumbnailsDirectory,
       );
       expect(r.deleted, isTrue);
       expect(bookAudio.existsSync(), isTrue, reason: '删书路径不是删除者');
@@ -327,7 +327,11 @@ void main() {
       final File cover = writeOverrideCover('Paired');
 
       final DeleteBookResult r = await ReaderFushiSource.instance
-          .deleteSrtShelfBook(db: db, book: paired, appModel: app);
+          .deleteSrtShelfBook(
+            db: db,
+            book: paired,
+            thumbnailsDirectory: app.thumbnailsDirectory,
+          );
       expect(r.deleted, isTrue);
       expect(cover.existsSync(), isFalse);
     });
@@ -449,7 +453,7 @@ void main() {
       await ReaderFushiSource.instance.deleteBook(
         db: db,
         bookKey: 'One',
-        appModel: app,
+        thumbnailsDirectory: app.thumbnailsDirectory,
       );
       expect(recorder.vacuumCount, 1);
     });
@@ -462,7 +466,7 @@ void main() {
         final DeleteBookResult r = await ReaderFushiSource.instance.deleteBook(
           db: db,
           bookKey: k,
-          appModel: app,
+          thumbnailsDirectory: app.thumbnailsDirectory,
           compactDatabase: false,
         );
         expect(r.deleted, isTrue);
@@ -487,7 +491,7 @@ void main() {
       final DeleteBookResult r = await ReaderFushiSource.instance.deleteBook(
         db: db,
         bookKey: 'Synced',
-        appModel: app,
+        thumbnailsDirectory: app.thumbnailsDirectory,
         scope: DeleteScope.syncEverywhere,
       );
 

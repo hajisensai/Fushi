@@ -171,7 +171,7 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
     // （反馈 biLEesNqWb：那个配置的查词弹窗按它自己的字体渲染）。仍只认字体目录里的文件。
     final String canonical = p.canonicalize(safePath);
     if (!configuredDictionaryFontPaths(_appModel).contains(canonical) &&
-        !_appModel.extensionProfileViewDictionaryFontPaths.contains(
+        !_appModel.syncHost.extensionProfileViewDictionaryFontPaths.contains(
           canonical,
         )) {
       return null;

@@ -160,7 +160,7 @@ void main() {
         // Record the phone-surrogate operations that actually reached the host so
         // the test proves the HTTP layer drove the real player, not just the UI.
         final _RecordedVideoRemoteService recording =
-            _RecordedVideoRemoteService(appModel.videoRemoteHost);
+            _RecordedVideoRemoteService(appModel.syncHost.videoRemoteHost);
         await enableFocusNavigation(tester);
         expect(
           await seedDictionary(tester),
@@ -260,7 +260,7 @@ void main() {
           port: 0,
           token: 'legacy-not-used',
           allowLan: _phoneHoldSeconds > 0,
-          remoteLookupService: appModel.createRemoteLookupService(),
+          remoteLookupService: appModel.syncHost.createRemoteLookupService(),
           videoRemoteService: recording,
 
           pairedPeerTokensProvider: () async => <String>{_peerToken},

@@ -225,7 +225,7 @@ void main() {
   });
 
   test('替对端查词的服务仍只查本机词典：不把请求再转给 host（防止互为 host 时互相转发）', () async {
-    final DictionarySearchResult? viaHostService = await app
+    final DictionarySearchResult? viaHostService = await app.syncHost
         .createRemoteLookupService()
         .searchDictionary(term: '漢字', wildcards: false, maximumTerms: 10);
     expect(viaHostService, isNull);

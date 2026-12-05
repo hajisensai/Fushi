@@ -2237,8 +2237,9 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
     final ({String bookKey, String title}) statIdentity =
         _state._studyStatsIdentity;
     final RemoteMineResult? res = await mineWebVideoCueDirectOrQueue(
-      mineDirect: () =>
-          _state.appModel.createRemoteMiningService().mineImmersion(payload),
+      mineDirect: () => _state.appModel.syncHost
+          .createRemoteMiningService()
+          .mineImmersion(payload),
       enqueue: enqueue,
       onFallback: (String reason) => ErrorLogService.instance.log(
         'VideoFushi.web',
@@ -2636,7 +2637,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       // 裁不出来退回队列（[mineWebVideoCueDirectOrQueue]，与本页制卡同一条分流）。
       final RemoteMineResult? res = await mineWebVideoCueDirectOrQueue(
         mineDirect: () =>
-            _state.appModel.createRemoteMiningService().mineImmersion(
+            _state.appModel.syncHost.createRemoteMiningService().mineImmersion(
               ImmersionMinePayload(
                 fields: parsed.fields,
                 sentence: sentence,

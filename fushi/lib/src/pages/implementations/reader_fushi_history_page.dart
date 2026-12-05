@@ -4135,7 +4135,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
               .deleteBook(
                 db: appModel.database,
                 bookKey: epubBookKey,
-                appModel: appModel,
+                thumbnailsDirectory: appModel.thumbnailsDirectory,
                 deleteStatistics: deleteStatistics,
                 compactDatabase: false,
               );
@@ -4149,7 +4149,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
                   .deleteBook(
                     db: appModel.database,
                     bookKey: book.bookKey,
-                    appModel: appModel,
+                    thumbnailsDirectory: appModel.thumbnailsDirectory,
                     deleteStatistics: deleteStatistics,
                     compactDatabase: false,
                   );

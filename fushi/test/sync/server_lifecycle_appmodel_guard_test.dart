@@ -237,7 +237,7 @@ void main() {
       // It now drives the app-level controller instead.
       expect(
         schema,
-        contains('appModel.syncServerController'),
+        contains('appModel.syncHost.syncServerController'),
         reason: 'the widget must delegate to the app-level controller',
       );
     });

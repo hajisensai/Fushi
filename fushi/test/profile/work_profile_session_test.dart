@@ -278,7 +278,8 @@ void main() {
     );
     expect(local.entries.single.meaning, 'bound', reason: '本机查词按作品会话的词典');
 
-    final FushiRemoteLookupService remote = app.createRemoteLookupService();
+    final FushiRemoteLookupService remote = app.syncHost
+        .createRemoteLookupService();
     final DictionarySearchResult? legacy = await remote.searchDictionary(
       term: term,
       wildcards: false,

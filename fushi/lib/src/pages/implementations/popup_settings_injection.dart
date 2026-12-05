@@ -344,7 +344,7 @@ ExtensionDictionaryFont browserExtensionDictionaryFontForView(
 ) {
   final ReaderSettings settings = ReaderSettings.onCore(appModel.prefsRepo.core)
     ..applyPrefsSnapshot(view.prefsMap);
-  appModel.extensionProfileViewDictionaryFontPaths.addAll(
+  appModel.syncHost.extensionProfileViewDictionaryFontPaths.addAll(
     enabledDictionaryFontPaths(settings.dictionaryFonts),
   );
   return _extensionDictionaryFontFrom(

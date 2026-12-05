@@ -1528,7 +1528,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
           .deleteBook(
             db: appModel.database,
             bookKey: row.bookKey,
-            appModel: appModel,
+            thumbnailsDirectory: appModel.thumbnailsDirectory,
             scope: decision.scope,
             deleteStatistics: decision.deleteStatistics,
             keepDownloadedFiles: decision.keepDownloadedFiles,
