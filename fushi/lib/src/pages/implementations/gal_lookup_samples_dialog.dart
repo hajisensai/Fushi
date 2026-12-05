@@ -903,11 +903,9 @@ class _GalLookupSamplesDialogState extends State<GalLookupSamplesDialog> {
 
   @override
   Widget build(BuildContext context) {
-    // Apple：macOS 档窗口 sheet / iOS 档整页（showAdaptiveDialogSurface 推出来时
-    // 才有这个 scope）；M3E 仍是全屏对话框。状态与保存出口（_finish）只有一份。
-    final FushiAppleSurfaceForm? appleForm = FushiAppleSurfaceScope.maybeFormOf(
-      context,
-    );
+    // Apple：macOS 档窗口 sheet / iOS 档整页（showAdaptiveDialogSurface 推出来）；
+    // M3E 仍是全屏对话框。两种呈现的排法整块不同（页头放切换与动作 / 动作在底部），
+    // 由 FushiDialogSurfaceSwitch 选一套；状态与保存出口（_finish）只有一份。
     // 页头动作用 [FushiIconButton]：放不下时才收得进「⋯」（BUG-5471）。
     final Widget captureButton = FushiIconButton(
       enabled: !_busy,
@@ -934,9 +932,8 @@ class _GalLookupSamplesDialogState extends State<GalLookupSamplesDialog> {
       icon: const FushiIcon(Icons.sports_esports_outlined),
       label: Text(t.game_lookup_samples_apply),
     );
-    final Widget surface;
-    if (appleForm == null) {
-      surface = FushiDialog.fullscreen(
+    final Widget surface = FushiDialogSurfaceSwitch(
+      dialog: (BuildContext context) => FushiDialog.fullscreen(
         child: Scaffold(
           appBar: FushiAppBar(
             automaticallyImplyLeading: false,
@@ -960,22 +957,22 @@ class _GalLookupSamplesDialogState extends State<GalLookupSamplesDialog> {
             ],
           ),
         ),
-      );
-    } else {
-      surface = FushiAppleSurfaceFrame(
+      ),
+      appleSurface: (BuildContext context) => FushiAppleSurfaceFrame(
         title: _title,
         scrollable: false,
         bodyPadding: EdgeInsets.zero,
-        // 整页返回 = 关闭（PopScope 把它接到 _finish），sheet 才放「关闭」。
+        // 整页返回 = 关闭（PopScope 把它接到 _finish），「关闭」由外壳只排在 sheet。
         actions: <Widget>[
           captureButton,
           removeButton,
-          if (appleForm == FushiAppleSurfaceForm.sheet)
-            FushiTextButton(
+          FushiSurfaceDismissAction(
+            child: FushiTextButton(
               key: const ValueKey<String>('calibration-close'),
               onPressed: _busy ? null : () => _finish(),
               child: Text(t.dialog_close),
             ),
+          ),
           applyButton,
         ],
         body: Column(
@@ -998,8 +995,8 @@ class _GalLookupSamplesDialogState extends State<GalLookupSamplesDialog> {
             ),
           ],
         ),
-      );
-    }
+      ),
+    );
     return PopScope(
       canPop: !_busy && !_dirty,
       onPopInvokedWithResult: (bool didPop, Object? result) {

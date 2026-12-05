@@ -70,9 +70,16 @@ Future<_Probe> _host(
   return probe;
 }
 
-Widget _sample(BuildContext context) => FushiAppleSurfaceFrame(
+Widget _sample(BuildContext context) => FushiDialogSurfaceFrame(
   title: 'Sample surface',
   actions: <Widget>[
+    FushiSurfaceDismissAction(
+      child: FushiTextButton(
+        key: const ValueKey<String>('sample-close'),
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('Close'),
+      ),
+    ),
     FushiFilledButton(
       key: const ValueKey<String>('sample-ok'),
       onPressed: () => Navigator.of(context).pop('ok'),
@@ -100,13 +107,19 @@ void main() {
       final Finder body = find.byKey(const ValueKey<String>('sample-body'));
       expect(_inside(body, FushiModalSheetFrame), findsOneWidget);
       expect(_inside(body, FushiMastheadScaffold), findsNothing);
+      expect(_inside(body, FushiAlertDialog), findsNothing);
+      // sheet 有窗口边界：「关闭」排在底部动作区，排在 OK 前（照写的顺序）。
+      expect(
+        find.byKey(const ValueKey<String>('sample-close')),
+        findsOneWidget,
+      );
       expect(
         tester
-            .widget<FushiAppleSurfaceScope>(
-              _inside(body, FushiAppleSurfaceScope),
-            )
-            .form,
-        FushiAppleSurfaceForm.sheet,
+            .getTopLeft(find.byKey(const ValueKey<String>('sample-close')))
+            .dx,
+        lessThan(
+          tester.getTopLeft(find.byKey(const ValueKey<String>('sample-ok'))).dx,
+        ),
       );
       expect(find.text('Sample surface'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey<String>('sample-ok')));
@@ -146,6 +159,11 @@ void main() {
         expect(_inside(body, FushiMastheadScaffold), findsOneWidget);
         expect(_inside(body, FushiModalSheetFrame), findsNothing);
         expect(find.byKey(const ValueKey<String>('sample-ok')), findsOneWidget);
+        // 整页返回即关：FushiSurfaceDismissAction 包着的「关闭」不排。
+        expect(
+          find.byKey(const ValueKey<String>('sample-close')),
+          findsNothing,
+        );
         await tester.state<NavigatorState>(find.byType(Navigator)).maybePop();
         await tester.pumpAndSettle();
         expect(probe.closed, isTrue);
@@ -153,20 +171,40 @@ void main() {
       });
     }
 
-    testWidgets('M3E 仍是对话框，不进 Apple 工作面', (WidgetTester tester) async {
-      FushiAppleSurfaceForm? seen = FushiAppleSurfaceForm.page;
+    testWidgets('M3E 仍是对话框，不进 Apple 工作面；「关闭」照排', (WidgetTester tester) async {
+      final _Probe probe = await _host(
+        tester,
+        glass: false,
+        size: const Size(1400, 900),
+        builder: _sample,
+      );
+      final Finder body = find.byKey(const ValueKey<String>('sample-body'));
+      expect(_inside(body, FushiAlertDialog), findsOneWidget);
+      expect(find.byType(FushiMastheadScaffold), findsNothing);
+      expect(find.byType(FushiModalSheetFrame), findsNothing);
+      await tester.tap(find.byKey(const ValueKey<String>('sample-close')));
+      await tester.pumpAndSettle();
+      expect(probe.closed, isTrue);
+      expect(probe.result, isNull);
+    });
+
+    testWidgets('两种呈现的整块实现按实际呈现分派（对话框 / 工作面）', (WidgetTester tester) async {
+      Widget switched(BuildContext context) => FushiDialogSurfaceSwitch(
+        dialog: (BuildContext context) =>
+            const AlertDialog(content: Text('dialog-impl')),
+        appleSurface: (BuildContext context) => FushiAppleSurfaceFrame(
+          title: 'Switched',
+          body: const Text('surface-impl'),
+        ),
+      );
       await _host(
         tester,
         glass: false,
         size: const Size(1400, 900),
-        builder: (BuildContext context) {
-          seen = FushiAppleSurfaceScope.maybeFormOf(context);
-          return const AlertDialog(content: Text('m3e'));
-        },
+        builder: switched,
       );
-      expect(find.text('m3e'), findsOneWidget);
-      expect(seen, isNull);
-      expect(find.byType(FushiMastheadScaffold), findsNothing);
+      expect(find.text('dialog-impl'), findsOneWidget);
+      expect(find.text('surface-impl'), findsNothing);
     });
   });
 

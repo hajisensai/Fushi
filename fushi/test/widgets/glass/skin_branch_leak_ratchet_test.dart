@@ -44,6 +44,12 @@ import '../../helpers/source_guard.dart';
 // - Apple 调色板在不在：`extension<FushiAppleColors>()` 只在 Apple 主题里挂，判
 //   null 就是判皮肤；组件层之外一律不读它，取色走 `appleColorsOf` /
 //   `appleColorsOfTheme`（BUG-5871，[applePaletteProbeReads]）。
+// - Apple 专用 scope 在不在：组件层里只在 Apple 外壳下挂的 InheritedWidget
+//   （`FushiApple…` / `Apple…` 类型上的 `maybe…`，如原先的
+//   `FushiAppleSurfaceScope.maybeFormOf`），判 null 就是判皮肤；组件层之外一律
+//   不探测，外壳差异由组件给（`FushiDialogSurfaceFrame` /
+//   `FushiDialogSurfaceSwitch` / `FushiSurfaceDismissAction`）（BUG-5875，
+//   [appleScopeProbeReads]）。
 //
 // 数的是「读判据的地方」（含 `import … show isGlassDesign` 那一处），不是分支
 // 数。
@@ -489,10 +495,49 @@ List<SkinRead> applePaletteProbeReads(MaskedSources sources) {
   return reads;
 }
 
+/// Apple 专用组件类型名：`FushiApple…` / `Apple…`（组件层里只在 Apple 外壳下挂的
+/// scope、宿主都这样命名）。
+final RegExp _appleComponentType = RegExp(r'^(?:Fushi)?Apple[A-Z]');
+
+/// 组件层之外探测 Apple 专用 scope 的每一处：`FushiApple…` / `Apple…` 类型上的
+/// `maybe…` 静态探测（调用或拆下来当函数用）。这类 scope 只在 Apple 外壳里挂，判
+/// null 就是判皮肤（BUG-5875：`FushiAppleSurfaceScope.maybeFormOf`）。
+List<SkinRead> appleScopeProbeReads(MaskedSources sources) {
+  final List<SkinRead> reads = <SkinRead>[];
+  bool probe(String type, String member) =>
+      _appleComponentType.hasMatch(type) && member.startsWith('maybe');
+  for (final String path in sources.raw.keys) {
+    if (_componentLayers.any(path.startsWith)) continue;
+    if (!sources.raw[path]!.contains('.maybe')) continue;
+    if (!sources.code(path).contains('.maybe')) continue;
+    final CompilationUnit unit = _unitOf(sources, path);
+    for (final MethodInvocation m in nodesOf<MethodInvocation>(unit)) {
+      final Expression? target = m.target;
+      if (target is! SimpleIdentifier) continue;
+      if (!probe(target.name, m.methodName.name)) continue;
+      reads.add((
+        path: path,
+        line: unit.lineInfo.getLocation(m.methodName.offset).lineNumber,
+        name: '${target.name}.${m.methodName.name}',
+      ));
+    }
+    for (final PrefixedIdentifier p in nodesOf<PrefixedIdentifier>(unit)) {
+      if (!probe(p.prefix.name, p.identifier.name)) continue;
+      reads.add((
+        path: path,
+        line: unit.lineInfo.getLocation(p.identifier.offset).lineNumber,
+        name: '${p.prefix.name}.${p.identifier.name}',
+      ));
+    }
+  }
+  return reads;
+}
+
 /// 组件层之外读皮肤判据的每一处：判据函数 / 源头 / 转手声明的出现处，加上契约旗
 /// 成员的读取处（[skinContractFlagReads]）、契约枚举值的引用处
 /// （[skinContractEnumValueReads]）、皮肤旗名的布尔声明（[skinFlagDeclarations]）与
-/// Apple 调色板扩展的读取处（[applePaletteProbeReads]）。按文件、行排好。
+/// Apple 调色板扩展的读取处（[applePaletteProbeReads]）与 Apple 专用 scope 的探测处
+/// （[appleScopeProbeReads]）。按文件、行排好。
 List<SkinRead> skinPredicateReadSites(MaskedSources sources) {
   final RegExp predicate = skinPredicateOf(sources);
   final List<SkinRead> reads = <SkinRead>[
@@ -500,6 +545,7 @@ List<SkinRead> skinPredicateReadSites(MaskedSources sources) {
     ...skinContractEnumValueReads(sources),
     ...skinFlagDeclarations(sources),
     ...applePaletteProbeReads(sources),
+    ...appleScopeProbeReads(sources),
   ];
   for (final MapEntry<String, String> entry in sources.raw.entries) {
     final String path = entry.key;
@@ -591,7 +637,8 @@ void main() {
           '这些地方在公共组件层之外读了皮肤判据（isGlassDesign / '
           'glassMaterialOf / FushiGlassTheme / designSystem，或转手它们的顶层'
           '函数，或 FushiSkinStyle 契约对外给的 bool / Set 成员、契约枚举值、'
-          '皮肤旗名的布尔、extension<FushiAppleColors>()）。把分支收进 '
+          '皮肤旗名的布尔、extension<FushiAppleColors>()、Apple 专用 scope 的 '
+          'maybe… 探测）。把分支收进 '
           'utils/components 或 utils/adaptive 的公共组件，'
           '或让契约给行为方法（返回 widget / 取值），不要加例外：\n'
           '${verdict.violations.join('\n')}',
@@ -896,6 +943,28 @@ Color f(ThemeData theme) {
       );
       expect(sites.map(_siteOf), <String>[
         '$page:2: extension<FushiAppleColors>',
+      ]);
+    });
+
+    test('组件层之外探测 Apple 专用 scope（判 null 即判皮肤）按出现处计数', () {
+      const String probe = '''
+Widget f(BuildContext context) {
+  final Object? form = FushiAppleSurfaceScope.maybeFormOf(context);
+  final Object? Function(BuildContext) tear = AppleSidebarLibraryHost.maybeOf;
+  final Object? other = FushiCarouselScope.maybeOf(context);
+  final Object? row = FushiAppleFormRowScope.of(context);
+  return X();
+}
+''';
+      final List<SkinRead> sites = appleScopeProbeReads(
+        MaskedSources(<String, String>{
+          page: probe,
+          'lib/src/utils/adaptive/fushi_x.dart': probe,
+        }),
+      );
+      expect(sites.map(_siteOf), <String>[
+        '$page:2: FushiAppleSurfaceScope.maybeFormOf',
+        '$page:3: AppleSidebarLibraryHost.maybeOf',
       ]);
     });
 
