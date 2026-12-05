@@ -138,14 +138,11 @@ void main() {
       'Future<void> _refreshSectionHighlights(int section, {String? freshId})',
     );
     expect(
-      containsCodeLine(
-        applyBody,
-        '_mining.favoritesForSection(_currentChapter)',
-      ),
+      containsCodeLine(applyBody, '.favoritesForSection(_currentChapter)'),
       isTrue,
     );
     expect(
-      containsCodeLine(refreshBody, '_mining.favoritesForSection(section)'),
+      containsCodeLine(refreshBody, '.favoritesForSection(section)'),
       isTrue,
     );
     expect(

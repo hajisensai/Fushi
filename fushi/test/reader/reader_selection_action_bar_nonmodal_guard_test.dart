@@ -59,7 +59,7 @@ void main() {
 
     test('remove path disposes entry and clears payload', () {
       final String remove = _between(
-        controllerBar,
+        controller,
         'void removeActionBar() {',
         '// ── Windows',
       );
