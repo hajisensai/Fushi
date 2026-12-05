@@ -90,14 +90,15 @@ void main() {
     expect(offenders, isEmpty, reason: offenders.join('\n'));
   });
 
-  test('选择函数只按玻璃判据二选一', () {
+  test('选择函数只按设计系统契约二选一', () {
     final String code = compactCode(File(_resolverFile).readAsStringSync());
     expect(
       code,
       contains(
-        'returnisGlassDesign(context)'
-        '?GlassSettingsRenderer(showDetailHeader:showDetailHeader)'
-        ':MaterialSettingsRenderer(showDetailHeader:showDetailHeader);',
+        'returnfushiSkinContractOf<SettingsRenderer>(context,'
+        'material:MaterialSettingsRenderer(showDetailHeader:showDetailHeader),'
+        'apple:GlassSettingsRenderer(showDetailHeader:showDetailHeader),'
+        ');',
       ),
     );
   });

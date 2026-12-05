@@ -58,7 +58,7 @@ void main() {
     for (final HomeTab tab in _mastheadTabs) {
       expect(
         homeBackgroundTasksHostedByChrome(
-          titleInNavigationBar: true,
+          tasksInNavigationBar: true,
           shellTitleVisible:
               homeShellBarTitleFor(
                 tab,

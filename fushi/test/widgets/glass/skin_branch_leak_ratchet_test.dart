@@ -88,9 +88,12 @@ Map<String, int> skinPredicateReads(MaskedSources sources) {
 
 /// 契约成员里的皮肤布尔：用到 `FushiSkinContract` 的文件里，声明成 `bool` 且名字
 /// 就是皮肤本身（apple / glass / material / m3e / cupertino，可带 is 前缀）的字段
-/// 或 getter。返回 `路径:行号`。
+/// 或 getter（类成员层级 = 两格缩进；方法体里的局部变量不归这条管）。返回
+/// `路径:行号`。
 final RegExp _skinBoolMember = RegExp(
-  r'\bbool\s+(?:get\s+)?(?:is)?(?:[Aa]pple|[Gg]lass|[Mm]aterial|[Mm]3e|[Cc]upertino)\b',
+  r'^  (?:(?:static|final|late|const|abstract)\s+)*bool\s+(?:get\s+)?(?:is)?'
+  r'(?:[Aa]pple|[Gg]lass|[Mm]aterial|[Mm]3e|[Cc]upertino)\b',
+  multiLine: true,
 );
 
 List<String> skinContractBoolLeaks(Map<String, String> files) => <String>[
@@ -200,10 +203,15 @@ final class _S implements FushiSkinContract {
   final bool apple;
   bool get isGlass => true;
   final bool resumeFabEnabled;
+  Widget build(BuildContext context) {
+    final bool apple = true;
+    return const SizedBox();
+  }
 }
 ''',
         }),
         <String>['$page:2', '$page:3'],
+        reason: '方法体里的局部变量不是契约成员',
       );
       expect(
         skinContractBoolLeaks(<String, String>{

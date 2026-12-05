@@ -230,7 +230,7 @@ class HomeFloatingToolbar extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.only(top: kHomeToolbarTopGap),
             child: SizedBox(
-              height: homeToolbarHeight(context),
+              height: HomeChromeSkin.of(context).toolbarHeight(context),
               child: FocusTraversalGroup(
                 child: Row(
                   children: <Widget>[
