@@ -197,7 +197,7 @@ class _VideoPagePlaybackRemote
     final List<VideoRemoteSubtitleTrack> tracks = await _state
         ._driver
         .subtitleRoute
-        .remoteControlTracks(this, controller);
+        .remoteControlTracks(this, controller, session);
     return VideoRemoteSubtitleState(
       tracks: tracks,
       primarySource: _state._currentSubtitleSource,
@@ -214,9 +214,9 @@ class _VideoPagePlaybackRemote
   /// 设置面板「字幕」分类时的同一条枚举（按视频路径缓存，只跑一次）。
   Future<List<VideoRemoteSubtitleTrack>> _libraryTracks(
     VideoPlayerController controller,
+    VideoEpisodeSession session,
   ) async {
     await _state._ensureSubtitleMenuSourcesLoaded();
-    final VideoEpisodeSession session = _state._episodeSlot.current;
     final String? primary = _state._currentSubtitleSource;
     final String? secondary = _state._currentSecondarySubtitleSource;
     return <VideoRemoteSubtitleTrack>[

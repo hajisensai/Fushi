@@ -89,13 +89,13 @@ void main() {
   });
 
   VideoSubtitleSourceProvider sourcesOf(RemoteVideoPlaybackBackend remote) =>
-      VideoSubtitleSourceProvider(remote, tempDirectory: () async => temp);
+      VideoSubtitleSourceProvider(remote, sessionDirectory: () async => temp);
 
   group('临时档名', () {
     test('host 文件名是认得的字幕格式：取主干、保留扩展名', () {
       expect(
         remoteSubtitleTempFileName('v1', 'dir/日本語 ep1.ass'),
-        'fushi_remote____ep1.ass',
+        'fushi_remote__ep1.ass',
       );
     });
 

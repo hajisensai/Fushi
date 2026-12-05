@@ -116,6 +116,9 @@ abstract class _VideoPlaybackDriver {
   bool get episodesShareOneEntry;
 
   /// 收藏 [favorite] 落在本条目的另一集上：能在本页原地开那一集就开、回 true。
+  /// 开那一集会起播（远端单条目多集走 `_openRemoteFavoriteEpisode`），所以带标记：
+  /// 经这个接口的调用是登记过的出声调用点（`fushi_playback_play_sites`）。
+  @startsPlayback
   Future<bool> openFavoriteEpisodeInPage(FavoriteSentence favorite);
 
   /// 测试钩子：本页原地开第 [index] 集（只有远端流能这样开）。

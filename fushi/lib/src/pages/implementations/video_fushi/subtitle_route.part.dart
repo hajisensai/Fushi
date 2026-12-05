@@ -106,10 +106,11 @@ sealed class _VideoSubtitleRoute {
 
   // ── 遥控 / CLI ───────────────────────────────────────────────────────────
 
-  /// 遥控字幕状态的轨表。
+  /// 遥控字幕状态的轨表；[session] 是遥控命令发起时的这一程（await 之后仍按它读）。
   Future<List<VideoRemoteSubtitleTrack>> remoteControlTracks(
     _VideoPagePlaybackRemote remoteControl,
     VideoPlayerController controller,
+    VideoEpisodeSession session,
   );
 
   /// 遥控选字幕（[source] 是轨表里的持久化值）。
@@ -242,7 +243,8 @@ final class _LibrarySubtitleRoute extends _VideoSubtitleRoute {
   Future<List<VideoRemoteSubtitleTrack>> remoteControlTracks(
     _VideoPagePlaybackRemote remoteControl,
     VideoPlayerController controller,
-  ) => remoteControl._libraryTracks(controller);
+    VideoEpisodeSession session,
+  ) => remoteControl._libraryTracks(controller, session);
 
   @override
   Future<void> remoteControlSelect(
@@ -395,6 +397,7 @@ final class _RemoteSubtitleRoute extends _VideoSubtitleRoute {
   Future<List<VideoRemoteSubtitleTrack>> remoteControlTracks(
     _VideoPagePlaybackRemote remoteControl,
     VideoPlayerController controller,
+    VideoEpisodeSession session,
   ) async => <VideoRemoteSubtitleTrack>[
     for (final _RemoteSubtitleRow row in remoteControl._remoteRows(
       sources,
@@ -443,11 +446,9 @@ final class _RemoteSubtitleRoute extends _VideoSubtitleRoute {
     int streamIndex, {
     required bool secondary,
   }) async {
+    final VideoEpisodeSession session = _state._episodeSlot.current;
     final RemoteVideoEmbeddedSubtitleTrack? track = _state
-        ._remoteEmbeddedTrackByStreamIndex(
-          _state._episodeSlot.current,
-          streamIndex,
-        );
+        ._remoteEmbeddedTrackByStreamIndex(session, streamIndex);
     if (track == null) {
       throw StateError('no remote embedded track $streamIndex');
     }

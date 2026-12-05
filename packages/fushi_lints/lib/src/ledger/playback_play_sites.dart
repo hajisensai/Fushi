@@ -92,6 +92,8 @@ abstract final class PlaybackPlaySites {
   static const String videoRemoteToggle = 'VideoPlaybackRemote.toggle';
   static const String videoCompanionReplay =
       'VideoCompanionPage.replayLineThenPause';
+  static const String videoDriverOpenFavoriteEpisode =
+      '_VideoPlaybackDriver.openFavoriteEpisodeInPage';
   static const String webMineReplayPlay = 'WebMineReplayHost.play';
   static const String companionLibraryOpen = 'CompanionLibraryData.open';
   static const String companionNowPlayingToggle =
@@ -175,6 +177,7 @@ abstract final class PlaybackPlaySites {
     videoRemotePlay,
     videoRemoteToggle,
     videoCompanionReplay,
+    videoDriverOpenFavoriteEpisode,
     webMineReplayPlay,
     companionLibraryOpen,
     companionNowPlayingToggle,
@@ -994,6 +997,12 @@ abstract final class PlaybackPlaySites {
         videoPlayRange,
         1,
         '手机遥控页的显式播放 / 区间试听',
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/video_fushi/remote_control.part.dart',
+        videoDriverOpenFavoriteEpisode,
+        1,
+        '用户打开收藏句：落在本条目另一集时在本页开那一集再跳（_openRemoteVideoFavorite）',
       ),
       Allowance(
         'fushi/lib/src/pages/implementations/video_fushi/subtitle.part.dart',

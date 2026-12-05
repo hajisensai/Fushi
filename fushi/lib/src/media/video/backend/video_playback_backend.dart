@@ -206,7 +206,7 @@ final class RemoteVideoPlaybackBackend extends VideoPlaybackBackend {
   late final VideoSubtitleSourceProvider subtitleSources =
       VideoSubtitleSourceProvider(
         this,
-        tempDirectory: AppPaths.sessionTempDirectory,
+        sessionDirectory: AppPaths.sessionTempDirectory,
       );
 
   @override

@@ -45,14 +45,15 @@ typedef VideoSubtitleWholeAudioFetch = ({
 
 /// 远端流的字幕来源端点（见库注释）。
 final class VideoSubtitleSourceProvider {
-  /// [tempDirectory] 是字幕临时档落的目录（生产是本次会话的临时目录）。
+  /// [sessionDirectory] 是字幕临时档落的会话目录（生产是
+  /// `AppPaths.sessionTempDirectory`：在途文件，进程一死整个回收）。
   VideoSubtitleSourceProvider(
     this._backend, {
-    required Future<Directory> Function() tempDirectory,
-  }) : _tempDirectory = tempDirectory;
+    required Future<Directory> Function() sessionDirectory,
+  }) : _sessionDirectory = sessionDirectory;
 
   final RemoteVideoPlaybackBackend _backend;
-  final Future<Directory> Function() _tempDirectory;
+  final Future<Directory> Function() _sessionDirectory;
 
   RemoteVideoClient get _client => _backend.client;
 
@@ -64,9 +65,9 @@ final class VideoSubtitleSourceProvider {
       identity.hostEpisodeIndex ?? HostEpisodeIndex.single;
 
   Future<File> _tempFile(String videoTag, String? hostFileName) async {
-    final Directory temp = await _tempDirectory();
+    final Directory session = await _sessionDirectory();
     return File(
-      p.join(temp.path, remoteSubtitleTempFileName(videoTag, hostFileName)),
+      p.join(session.path, remoteSubtitleTempFileName(videoTag, hostFileName)),
     );
   }
 
@@ -173,7 +174,7 @@ final class VideoSubtitleSourceProvider {
     track: track,
     containerOrdinal: containerOrdinal,
     episodeIndex: _episodeOf(identity),
-    tempDirectory: _tempDirectory,
+    tempDirectory: _sessionDirectory,
   );
 
   // ── 整集音频 ──────────────────────────────────────────────────────────────
