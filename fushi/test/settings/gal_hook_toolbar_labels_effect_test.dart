@@ -137,7 +137,8 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, null);
     messenger.setMockMethodCallHandler(paths, null);
-    prefs.dispose();
+    // 偏好仓库由 AppModel 持有（wireLocalAudioForTesting 交给它），AppModel 又由 ProviderScope 的
+    // appProvider 覆写持有：卸载时一并销毁，这里不再重复 dispose。
     await db.close();
     scratch.deleteSync(recursive: true);
   });
@@ -149,12 +150,12 @@ void main() {
     int refreshes = 0;
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => model)],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, Widget? child) {
               settingsContext = SettingsContext(
                 context: context,
-                appModel: model,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () => refreshes++,

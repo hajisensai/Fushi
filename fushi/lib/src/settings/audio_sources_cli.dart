@@ -111,7 +111,7 @@ Future<AudioSourceConfig> _importLocalDb(
 }) async {
   if (!p.isAbsolute(path)) throw ArgumentError('path 必须是绝对路径');
   try {
-    final LocalAudioDbEntry entry = await appModel.importLocalAudioDbFile(
+    final LocalAudioDbEntry entry = await appModel.localAudioManager.importFile(
       path,
       displayName: label ?? await suggestLocalAudioDisplayName(path),
       reference: reference,
@@ -243,7 +243,9 @@ Future<Map<String, Object?>> updateAudioSourceForCli(
           ? false
           : _parseBool(fields['reference']!, 'reference'),
     );
-    prefs[replacement.path!] = appModel.sourcePrefsForLocalDb(source.path!);
+    prefs[replacement.path!] = appModel.localAudioManager.sourcesFor(
+      source.path!,
+    );
     source = source.copyWith(path: replacement.path);
   }
   if (fields['enabled'] != null) {
@@ -301,7 +303,9 @@ Future<Map<String, Object?>> localAudioSubSourcesForCli(
   if (!known) {
     throw ArgumentError('没有路径为「$path」的本地音频库（用 items ls 里 local 行的 path）');
   }
-  final List<String> available = await appModel.listLocalAudioSources(path);
+  final List<String> available = await appModel.localAudioManager.listSources(
+    path,
+  );
   if (spec != null) {
     final List<LocalAudioSourcePref> prefs = <LocalAudioSourcePref>[];
     for (final String raw in spec.split(',')) {
@@ -323,9 +327,8 @@ Future<Map<String, Object?>> localAudioSubSourcesForCli(
     'path': path,
     'available': available,
     'saved': <Map<String, Object?>>[
-      for (final LocalAudioSourcePref pref in appModel.sourcePrefsForLocalDb(
-        path,
-      ))
+      for (final LocalAudioSourcePref pref
+          in appModel.localAudioManager.sourcesFor(path))
         pref.toJson(),
     ],
   };

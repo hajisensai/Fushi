@@ -166,9 +166,9 @@ void main() {
       (AudioSourceConfig s) => s.kind == AudioSourceKind.localAudio,
     );
     // (b) localAudioDbs 同步出现同一项，path 一致。
-    expect(appModel.localAudioDbs.length, 1);
-    expect(appModel.localAudioDbs.single.path, cfg.path);
-    expect(appModel.localAudioDbs.single.displayName, 'NHK');
+    expect(appModel.localAudioManager.entries.length, 1);
+    expect(appModel.localAudioManager.entries.single.path, cfg.path);
+    expect(appModel.localAudioManager.entries.single.displayName, 'NHK');
   });
 
   test(
@@ -187,7 +187,7 @@ void main() {
         stagedContents(displayName: 'NHK'),
       );
       expect(localCount(), 1, reason: '同名不应重复增长');
-      expect(appModel.localAudioDbs.length, 1);
+      expect(appModel.localAudioManager.entries.length, 1);
     },
   );
 
@@ -221,7 +221,7 @@ void main() {
       ]),
     );
     expect(
-      await appModel.isLocalAudioDbAvailable(foreignPath),
+      await appModel.localAudioManager.isAvailable(foreignPath),
       isFalse,
       reason: '前置：这条引用在本机确实不可用',
     );
@@ -250,17 +250,17 @@ void main() {
       p.canonicalize(p.join(libraryDir.path, 'local_audio')),
     );
     expect(
-      await appModel.isLocalAudioDbAvailable(repointed.path!),
+      await appModel.localAudioManager.isAvailable(repointed.path!),
       isTrue,
       reason: '改指后本机能找到这份库',
     );
     expect(
-      appModel.localAudioDbs.single.path,
+      appModel.localAudioManager.entries.single.path,
       repointed.path,
       reason: 'audio_source_configs 与 local_audio_dbs 双写一致',
     );
     expect(
-      appModel.localAudioDbs.single.sources,
+      appModel.localAudioManager.entries.single.sources,
       keptSources,
       reason: '保留该条目原有的子来源偏好，不被同步包里的覆盖',
     );
@@ -277,7 +277,7 @@ void main() {
     );
 
     // 子来源偏好随同步库一次写穿，落到 localAudioDbs（无需二次 setLocalAudioDbSources）。
-    expect(appModel.localAudioDbs.single.sources, srcs);
+    expect(appModel.localAudioManager.entries.single.sources, srcs);
   });
 
   test(
@@ -316,7 +316,9 @@ void main() {
       reason: '同一份库换了名字不再落第二份',
     );
     expect(
-      isLocalAudioContentId(appModel.localAudioDbs.single.contentId),
+      isLocalAudioContentId(
+        appModel.localAudioManager.entries.single.contentId,
+      ),
       isTrue,
       reason: '登记里写入了内容身份',
     );
@@ -344,15 +346,15 @@ void main() {
     _writeValidAudioDb(a.path);
     _writeValidAudioDb(b.path);
     _writeValidAudioDb(c.path, word: '犬');
-    final LocalAudioDbEntry ea = await appModel.importLocalAudioDbFile(
+    final LocalAudioDbEntry ea = await appModel.localAudioManager.importFile(
       a.path,
       displayName: 'android.db',
     );
-    final LocalAudioDbEntry eb = await appModel.importLocalAudioDbFile(
+    final LocalAudioDbEntry eb = await appModel.localAudioManager.importFile(
       b.path,
       displayName: 'Japanese audio',
     );
-    final LocalAudioDbEntry ec = await appModel.importLocalAudioDbFile(
+    final LocalAudioDbEntry ec = await appModel.localAudioManager.importFile(
       c.path,
       displayName: 'English audio',
     );
@@ -377,7 +379,7 @@ void main() {
     await prefs.setPref(
       'local_audio_dbs',
       jsonEncode(<Map<String, dynamic>>[
-        for (final LocalAudioDbEntry e in appModel.localAudioDbs)
+        for (final LocalAudioDbEntry e in appModel.localAudioManager.entries)
           LocalAudioDbEntry(
             path: e.path,
             displayName: e.displayName,
@@ -386,7 +388,9 @@ void main() {
       ]),
     );
     expect(
-      appModel.localAudioDbs.any((LocalAudioDbEntry e) => e.contentId != null),
+      appModel.localAudioManager.entries.any(
+        (LocalAudioDbEntry e) => e.contentId != null,
+      ),
       isFalse,
     );
 
@@ -402,7 +406,7 @@ void main() {
     expect(File(eb.path).existsSync(), isFalse, reason: '重复的内部副本被孤儿回收删掉');
     expect(File(ea.path).existsSync(), isTrue);
     expect(
-      appModel.localAudioDbs.every(
+      appModel.localAudioManager.entries.every(
         (LocalAudioDbEntry e) => isLocalAudioContentId(e.contentId),
       ),
       isTrue,
@@ -421,7 +425,7 @@ void main() {
   }) async {
     final File f = File(p.join(stagingDir.path, file));
     _writeValidAudioDb(f.path, audio: audio);
-    final LocalAudioDbEntry e = await appModel.importLocalAudioDbFile(
+    final LocalAudioDbEntry e = await appModel.localAudioManager.importFile(
       f.path,
       displayName: label,
     );
@@ -429,7 +433,7 @@ void main() {
       ...appModel.audioSourceConfigs,
       AudioSourceConfig.localAudio(label: label, path: e.path, enabled: true),
     ]);
-    return appModel.localAudioDbs.singleWhere(
+    return appModel.localAudioManager.entries.singleWhere(
       (LocalAudioDbEntry x) => x.path == e.path,
     );
   }
@@ -495,7 +499,7 @@ void main() {
     // 删了又加回同一份库：按身份清掉墓碑。
     final File again = File(p.join(stagingDir.path, 'b2.db'));
     _writeValidAudioDb(again.path, audio: <int>[5, 5, 5]);
-    final LocalAudioDbEntry back = await appModel.importLocalAudioDbFile(
+    final LocalAudioDbEntry back = await appModel.localAudioManager.importFile(
       again.path,
       displayName: 'renamed',
     );
@@ -530,15 +534,20 @@ void main() {
       );
 
       expect(
-        await appModel.removeLocalAudioByContentId('android.db'),
+        await appModel.localAudioManager.removeByContentId('android.db'),
         0,
         reason: '显示名不是身份：旧版本按名发来的删除不删任何库',
       );
-      expect(appModel.localAudioDbs, hasLength(2));
+      expect(appModel.localAudioManager.entries, hasLength(2));
 
-      expect(await appModel.removeLocalAudioByContentId(x.contentId!), 1);
       expect(
-        appModel.localAudioDbs.map((LocalAudioDbEntry e) => e.displayName),
+        await appModel.localAudioManager.removeByContentId(x.contentId!),
+        1,
+      );
+      expect(
+        appModel.localAudioManager.entries.map(
+          (LocalAudioDbEntry e) => e.displayName,
+        ),
         <String>['android.db'],
       );
       expect(File(x.path).existsSync(), isFalse);

@@ -273,6 +273,34 @@ class LocalAudioManager {
     }
   }
 
+  /// 登记里的 [path]（偏好读边界已解析成本机路径）在本机有没有文件。
+  Future<bool> isAvailable(String path) => File(path).exists();
+
+  /// 枚举一个本地音频库内的全部子来源名（「编辑来源」对话框 / CLI）。
+  Future<List<String>> listSources(String path) =>
+      TtsChannel.instance.listLocalAudioSources(path);
+
+  /// 该库当前已存的子来源偏好（优先级序 + 逐源启用）；未登记 / 未配置返回空。
+  List<LocalAudioSourcePref> sourcesFor(String path) {
+    for (final LocalAudioDbEntry e in entries) {
+      if (e.path == path) return e.sources;
+    }
+    return const <LocalAudioSourcePref>[];
+  }
+
+  /// 删掉内容身份为 [contentId] 的所有登记（内部副本连文件一起删），返回删掉的条数。
+  /// 删除墓碑与互联删除端点只认内容身份（HBK-AUDIT-022）：显示名在各端可以不同，同名的
+  /// 可能是另一份库。[contentId] 不是合格身份时什么都不删。
+  Future<int> removeByContentId(String contentId) async {
+    if (!isLocalAudioContentId(contentId)) return 0;
+    final Set<String> paths = <String>{
+      for (final LocalAudioDbEntry e in entries)
+        if (await resolveLocalAudioContentId(e) == contentId) e.path,
+    };
+    if (paths.isEmpty) return 0;
+    return removeByStoredPaths(paths);
+  }
+
   /// 只改某个库的子来源偏好（优先级序 + 逐源启用），立即持久化并重推 native。
   Future<void> setSourcesFor(
     String path,

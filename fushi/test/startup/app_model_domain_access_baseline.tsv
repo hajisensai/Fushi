@@ -1,7 +1,8 @@
 # app_model_domain_access_ratchet_test 的基线：lib 里每个文件经 AppModel 直取域服务
 # （.prefsRepo / .themeNotifier / .dictRepo / .mediaHistoryRepo / .audioCtrl；F7 第二轮起加
 # .appUpdates / .dictionaryLookup / .dictionaryMaintenance / .downloadCenter / .discoveryHost /
-# .browserExtensionHost / .onlineSourcesHost / .musicHost / .audiobookHost）的次数。
+# .browserExtensionHost / .onlineSourcesHost / .musicHost / .audiobookHost / .localAudioManager）的次数。
+# （.localAudioManager 一行是删掉 AppModel 上本地音频三个转发后原样显形的取用，不是新耦合。）
 # 只减不增：改成 ref.watch / ref.read 对应的 Provider（preferencesRepositoryProvider 等）
 # 或由调用方注入服务后，把这里的数字同步调低（数字比实际高也会红）。
 lib/main.dart	15
@@ -178,7 +179,7 @@ lib/src/pages/implementations/home_dashboard_page.dart	25
 lib/src/pages/implementations/home_dashboard_widget_cells.part.dart	3
 lib/src/pages/implementations/home_dictionary_page.dart	20
 lib/src/pages/implementations/home_nav_peek.dart	12
-lib/src/pages/implementations/home_page.dart	51
+lib/src/pages/implementations/home_page.dart	52
 lib/src/pages/implementations/home_reader_page.dart	1
 lib/src/pages/implementations/home_video_page.dart	20
 lib/src/pages/implementations/interconnect_download_tasks_section.dart	1
@@ -292,6 +293,7 @@ lib/src/second_screen/companion/companion_library_app_data.dart	5
 lib/src/second_screen/companion/companion_main_services.dart	9
 lib/src/second_screen/panel/companion_panel_app.dart	3
 lib/src/second_screen/panel/game_stream_panel_app.dart	3
+lib/src/settings/audio_sources_cli.dart	4
 lib/src/settings/nav_module_order_list.dart	1
 lib/src/settings/settings_actions.dart	33
 lib/src/settings/settings_home_page.dart	2
@@ -304,7 +306,7 @@ lib/src/settings/settings_schema_game.dart	53
 lib/src/settings/settings_schema_home_widgets.dart	6
 lib/src/settings/settings_schema_listening.dart	65
 lib/src/settings/settings_schema_local_services.dart	28
-lib/src/settings/settings_schema_lookup.dart	92
+lib/src/settings/settings_schema_lookup.dart	93
 lib/src/settings/settings_schema_manga.dart	45
 lib/src/settings/settings_schema_manga_ocr.dart	18
 lib/src/settings/settings_schema_media_privacy.dart	4
@@ -322,6 +324,7 @@ lib/src/srs/srs_app_runtime.dart	15
 lib/src/srs/srs_card_defs_layout.dart	1
 lib/src/srs/srs_providers.dart	15
 lib/src/startup/root_app_view.dart	7
+lib/src/sync/manual_sync_ui.dart	2
 lib/src/sync/sync_settings_schema.dart	25
 lib/src/sync/sync_settings_schema/data_root.part.dart	3
 lib/src/sync/sync_settings_schema/interconnect.part.dart	2

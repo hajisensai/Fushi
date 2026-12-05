@@ -1484,6 +1484,7 @@ Future<void> showAudioSourcesManagerDialog({
   required AppModel appModel,
   VoidCallback? onLocalSourcesEdited,
 }) {
+  final LocalAudioManager localAudio = appModel.localAudioManager;
   final Map<String, List<LocalAudioSourcePref>> replacementPrefs =
       <String, List<LocalAudioSourcePref>>{};
   Future<AudioSourceConfig?> pickLocalDb(bool reference) async {
@@ -1526,7 +1527,7 @@ Future<void> showAudioSourcesManagerDialog({
         FushiSnackBar(content: Text(t.local_audio_reference_unavailable)),
       );
     }
-    final LocalAudioDbEntry entry = await appModel.importLocalAudioDbFile(
+    final LocalAudioDbEntry entry = await localAudio.importFile(
       picked.path,
       displayName: await suggestLocalAudioDisplayName(picked.path),
       reference: reference && canReference,
@@ -1550,14 +1551,12 @@ Future<void> showAudioSourcesManagerDialog({
         sourcesByPath: replacementPrefs,
         scope: DeleteScope.syncEverywhere,
       ),
-      isLocalDbAvailable: appModel.isLocalAudioDbAvailable,
+      isLocalDbAvailable: localAudio.isAvailable,
       onPickLocalDb: pickLocalDb,
       onReplaceLocalDb: (String oldPath) async {
         final AudioSourceConfig? replacement = await pickLocalDb(false);
         if (replacement != null) {
-          replacementPrefs[replacement.path!] = appModel.sourcePrefsForLocalDb(
-            oldPath,
-          );
+          replacementPrefs[replacement.path!] = localAudio.sourcesFor(oldPath);
         }
         return replacement;
       },
@@ -1566,8 +1565,8 @@ Future<void> showAudioSourcesManagerDialog({
           context: context,
           builder: (_) => LocalAudioSourcesDialog(
             dbPath: path,
-            savedPrefs: appModel.sourcePrefsForLocalDb(path),
-            listSources: () => appModel.listLocalAudioSources(path),
+            savedPrefs: localAudio.sourcesFor(path),
+            listSources: () => localAudio.listSources(path),
             onApply: (List<LocalAudioSourcePref> prefs) =>
                 appModel.setLocalAudioDbSources(path, prefs),
           ),

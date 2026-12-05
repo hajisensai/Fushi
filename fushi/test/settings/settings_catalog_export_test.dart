@@ -411,7 +411,6 @@ Future<SettingsContext> _freshInstallSettings(
           builder: (BuildContext context, WidgetRef ref, Widget? _) {
             settings = SettingsContext(
               context: context,
-              appModel: appModel,
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},

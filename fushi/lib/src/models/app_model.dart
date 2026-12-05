@@ -472,7 +472,7 @@ export 'package:fushi/src/models/theme_notifier.dart'
 export 'package:fushi/src/stats/study_goal_period.dart' show StudyGoalPeriod;
 
 export 'package:fushi/src/models/local_audio_manager.dart'
-    show LocalAudioDbEntry, InvalidLocalAudioDbException;
+    show LocalAudioDbEntry, InvalidLocalAudioDbException, LocalAudioManager;
 export 'package:fushi_engine/models/local_audio_source_pref.dart'
     show LocalAudioSourcePref;
 export 'package:fushi/src/models/audio_source_config.dart'
@@ -656,6 +656,15 @@ final Provider<MusicHost> musicHostProvider = Provider<MusicHost>(
     ref.watch(appProvider.select((AppModel m) => m.musicHost)),
   ),
 );
+
+/// 本地发音库（登记、库副本导入 / 回收、子来源偏好）。随每次初始化新建（没初始化就读抛，与
+/// `AppModel.prefsRepo` 同一判据）；登记本身存在偏好里，要跟登记变化重建的界面同时订阅
+/// [preferencesRepositoryProvider]。
+final Provider<LocalAudioManager> localAudioProvider =
+    Provider<LocalAudioManager>(
+      (Ref<LocalAudioManager> ref) =>
+          ref.watch(appProvider.select((AppModel m) => m.localAudioManager)),
+    );
 
 /// 进程级的音频控制（播放流、音频 handler）。
 final Provider<AudioController> audioControllerProvider =
@@ -910,7 +919,7 @@ class AppModel
     // getOverrideThumbnailFilename 读它，未初始化会抛 LateInitializationError。测试里
     // 复用 databaseDirectory（存在且可写）即可，不读它的既有调用点不受影响。
     _thumbnailsDirectory = databaseDirectory;
-    _localAudioManager = LocalAudioManager(
+    _localAudioOrNull = LocalAudioManager(
       prefsRepo: prefsRepo,
       databaseDirectory: databaseDirectory,
     );
@@ -1330,7 +1339,7 @@ class AppModel
             // BUG-2815：现读而非快照——host 服务只在互联启动时构造一次，快照会让之后
             // 新增 / 删除的本地音频库在对端清单与导出里都看不见。
             // BUG-3702：path 是本机落点（偏好读边界按本机的根解析逻辑路径）。
-            localAudioEntries: () => localAudioDbs,
+            localAudioEntries: () => localAudioManager.entries,
             localAudioStagingDir: temporaryDirectory,
             onLocalAudioImported: importSyncedLocalAudioDb,
             audioDatabaseRoot: Directory(
@@ -1407,7 +1416,7 @@ class AppModel
                     extractVideoCover(videoPath: videoPath, bookUid: bookUid),
             // 对端「从所有设备删除」：只按内容身份删（HBK-AUDIT-022），不存在则幂等跳过。
             removeLocalAudioEntry: (String contentId) async {
-              if (await removeLocalAudioByContentId(contentId) > 0) {
+              if (await localAudioManager.removeByContentId(contentId) > 0) {
                 notifyListeners();
               }
             },
@@ -1499,7 +1508,7 @@ class AppModel
     };
     // 本地音频库：itemKey 是内容身份（HBK-AUDIT-022），展示本机这份库的显示名。
     final Map<String, String> localAudioTitles = <String, String>{};
-    for (final LocalAudioDbEntry e in localAudioDbs) {
+    for (final LocalAudioDbEntry e in localAudioManager.entries) {
       final String? id = await resolveLocalAudioContentId(e);
       if (id != null) localAudioTitles.putIfAbsent(id, () => e.displayName);
     }
@@ -1595,7 +1604,7 @@ class AppModel
           case SyncTombstoneKind.localaudio:
             // 按内容身份找到本地音频源并移除（HBK-AUDIT-022；不回写墓碑：
             // keepLocalOnly 语义）。旧版本按显示名写的墓碑不是身份，不删。
-            await removeLocalAudioByContentId(c.itemKey);
+            await localAudioManager.removeByContentId(c.itemKey);
           case SyncTombstoneKind.favoriteword:
             // 解析 itemKey → 取消收藏。removeFavoriteWord 默认 propagateDeletion=true：
             // 本设备也需 favoriteword 墓碑抑制第三设备快照的并集复活（幂等，与源墓碑同键）。
@@ -2839,16 +2848,18 @@ class AppModel
   );
 
   late FileExportManager _fileExportManager;
-  LocalAudioManager? _localAudioManagerOrNull;
-  LocalAudioManager get _localAudioManager => _localAudioManagerOrNull!;
-  set _localAudioManager(LocalAudioManager value) =>
-      _localAudioManagerOrNull = value;
+
+  /// 本地发音库域（方案表第 12 项 [LocalAudioManager]）：登记、库副本导入 / 回收、子来源偏好、
+  /// 原生绑定。每次初始化（主进程 / `:popup`）按刚装载的偏好仓库新建；调用方直接用它的成员，
+  /// 本类不再转发。Riverpod 侧经 [localAudioProvider] 取。
+  LocalAudioManager get localAudioManager => _localAudioOrNull!;
+  LocalAudioManager? _localAudioOrNull;
 
   /// Android 原生 `TtsChannelHandler` 新挂上本引擎时重推本地音频库配置（BUG-3439，
   /// 见 [TtsChannel.onNativeHandlerAttached]）。管理器还没建好时什么也不做：
   /// `initialise()` 随后自己会绑定，那时原生 handler 已经在了。
   Future<void> rebindLocalAudioForNativeHandler() async {
-    final LocalAudioManager? manager = _localAudioManagerOrNull;
+    final LocalAudioManager? manager = _localAudioOrNull;
     if (manager == null) return;
     await manager.bindForNativeHandler();
   }
@@ -4954,7 +4965,7 @@ class AppModel
     await FushiDicts.loadPendingAsync();
 
     StartupTimeline.mark('dict-paths');
-    _localAudioManager = LocalAudioManager(
+    _localAudioOrNull = LocalAudioManager(
       prefsRepo: loadedPrefs,
       databaseDirectory: _databaseDirectory,
     );
@@ -5518,7 +5529,7 @@ class AppModel
     await purgePendingDictionaryDeletes(dictionaryResourceDirectory);
     await dictionaryLookup.reloadEngine();
 
-    _localAudioManager = LocalAudioManager(
+    _localAudioOrNull = LocalAudioManager(
       prefsRepo: loadedPrefs,
       databaseDirectory: _databaseDirectory,
     );
@@ -7711,7 +7722,8 @@ class AppModel
   ) {
     final Map<String, LocalAudioDbEntry> localByPath =
         <String, LocalAudioDbEntry>{
-          for (final LocalAudioDbEntry db in localAudioDbs) db.path: db,
+          for (final LocalAudioDbEntry db in localAudioManager.entries)
+            db.path: db,
         };
     final Set<String> savedLocalPaths = saved
         .where(
@@ -7732,7 +7744,7 @@ class AppModel
             path: source.path!,
             enabled: localByPath[source.path]!.enabled,
           ),
-      for (final LocalAudioDbEntry db in localAudioDbs)
+      for (final LocalAudioDbEntry db in localAudioManager.entries)
         if (!savedLocalPaths.contains(db.path))
           AudioSourceConfig.localAudio(
             label: db.displayName,
@@ -7778,7 +7790,9 @@ class AppModel
         .toList(growable: false);
     // 删了 master 总开关后，本地音频是否参与 legacy 回退路径，
     // 由「是否存在已启用的本地库」决定（与 typed-config 路径语义一致）。
-    if (!localAudioDbs.any((LocalAudioDbEntry e) => e.enabled)) return sources;
+    if (!localAudioManager.entries.any((LocalAudioDbEntry e) => e.enabled)) {
+      return sources;
+    }
 
     return <String>[WordAudioResolver.localAudioUrl, ...sources];
   }
@@ -7795,7 +7809,7 @@ class AppModel
   }) async {
     await prefsRepo.setAudioSourceConfigs(sources);
     final Map<String, LocalAudioDbEntry> current = <String, LocalAudioDbEntry>{
-      for (final LocalAudioDbEntry db in localAudioDbs) db.path: db,
+      for (final LocalAudioDbEntry db in localAudioManager.entries) db.path: db,
     };
     // 删除传播：本地音频源的跨设备身份是内容身份 contentId（拍板 pr3481），删除墓碑
     // 的 itemKey 也用它（HBK-AUDIT-022）——同一份库各端可以叫不同的名字，按显示名
@@ -7810,7 +7824,7 @@ class AppModel
     if (scope == DeleteScope.syncEverywhere) {
       for (final MapEntry<String, LocalAudioDbEntry> e in current.entries) {
         if (nextLocalPaths.contains(e.key)) continue;
-        final String? id = await _localAudioContentIdOf(e.value);
+        final String? id = await resolveLocalAudioContentId(e.value);
         if (id == null) {
           ErrorLogService.instance.log(
             'AppModel.setAudioSourceConfigs',
@@ -7845,11 +7859,11 @@ class AppModel
                 enabled: source.enabled,
               ),
     ];
-    await _localAudioManager.setEntries(nextDbs);
+    await localAudioManager.setEntries(nextDbs);
     // 新增 / 仍在的源清墓碑（防「删了又加、墓碑还在」）：按内容身份清
     // （HBK-AUDIT-022）；升级前按显示名写下的旧墓碑也一并清掉。setEntries 已从
     // 进程内缓存补上新库的身份，读登记即可。
-    for (final LocalAudioDbEntry db in _localAudioManager.entries) {
+    for (final LocalAudioDbEntry db in localAudioManager.entries) {
       if (!nextLocalPaths.contains(db.path)) continue;
       for (final String key in <String>{
         db.displayName,
@@ -7862,27 +7876,9 @@ class AppModel
       }
     }
     // 回收所有不再被引用的本地音频副本（含曾持久化已移除 + 拷贝但从未持久化的孤儿）。
-    await _localAudioManager.pruneOrphans(
+    await localAudioManager.pruneOrphans(
       nextDbs.map((LocalAudioDbEntry db) => db.path),
     );
-  }
-
-  /// 登记条目 [e] 的内容身份：登记里存了就用，否则按本机落点现算（后台 isolate，带
-  /// 进程内缓存）。文件不在本机也没存身份返回 null。
-  Future<String?> _localAudioContentIdOf(LocalAudioDbEntry e) =>
-      resolveLocalAudioContentId(e);
-
-  /// 删掉内容身份为 [contentId] 的所有本地音频登记（含内部副本文件），返回删掉的
-  /// 条数。删除墓碑与互联删除端点只认内容身份（HBK-AUDIT-022）：显示名在各端可以
-  /// 不同，同名的可能是另一份库。[contentId] 不是合格身份时什么都不删。
-  Future<int> removeLocalAudioByContentId(String contentId) async {
-    if (!isLocalAudioContentId(contentId)) return 0;
-    final Set<String> paths = <String>{
-      for (final LocalAudioDbEntry e in _localAudioManager.entries)
-        if (await _localAudioContentIdOf(e) == contentId) e.path,
-    };
-    if (paths.isEmpty) return 0;
-    return _localAudioManager.removeByStoredPaths(paths);
   }
 
   // 下载远程发音源字节（Forvo / jpod / 远端查词解析出的 http(s) URL）用的 keep-alive
@@ -8291,53 +8287,15 @@ class AppModel
   BaseAnkiRepository get hostMiningAnkiRepository =>
       hostMiningRepositoryReader();
 
-  // ── local audio DB (delegated to LocalAudioManager) ─────────────────
-
-  /// 本地发音库登记（`path` 是本机路径：库里存逻辑路径，偏好读边界按本机的根解析）。
-  List<LocalAudioDbEntry> get localAudioDbs => _localAudioManager.entries;
-
-  /// 把外部音频库文件拷进库目录，返回内部副本 entry（不写 prefs、不通知 native）。
-  /// 持久化交给后续 [setAudioSourceConfigs]。
-  ///
-  /// [reference]=true（仅桌面）时跳过复制、直接引用用户原路径（BUG-483），不在
-  /// AppData 留副本；临时副本不可引用，调用方按选择结果的实际出处决定。
-  Future<LocalAudioDbEntry> importLocalAudioDbFile(
-    String sourcePath, {
-    required String displayName,
-    bool reference = false,
-  }) => _localAudioManager.importFile(
-    sourcePath,
-    displayName: displayName,
-    reference: reference,
-  );
-
-  Future<void> setLocalAudioDbs(List<LocalAudioDbEntry> dbs) =>
-      _localAudioManager.setEntries(dbs);
-
   /// 修复旧版本保存的临时缓存引用后再绑定，主入口与弹窗入口共用。
   Future<void> _prepareLocalAudioForPlayback() async {
     try {
-      await _localAudioManager.migrateTemporaryReferences(temporaryDirectory);
+      await localAudioManager.migrateTemporaryReferences(temporaryDirectory);
     } on Exception catch (error, stack) {
       // 迁移事务失败已恢复旧配置；发音库故障不能阻止用户打开书籍和诊断页。
       ErrorLogService.instance.log('AppModel.migrateLocalAudio', error, stack);
     }
-    await _localAudioManager.bindForNativeHandler();
-  }
-
-  /// 登记里的 [path]（偏好读边界已解析成本机路径）在本机有没有文件。
-  Future<bool> isLocalAudioDbAvailable(String path) => File(path).exists();
-
-  /// 枚举一个本地音频库内的全部子来源名（用于「编辑来源」对话框）。
-  Future<List<String>> listLocalAudioSources(String path) =>
-      TtsChannel.instance.listLocalAudioSources(path);
-
-  /// 该库当前已存的子来源偏好（优先级序 + 逐源启用）；未配置返回空。
-  List<LocalAudioSourcePref> sourcePrefsForLocalDb(String path) {
-    for (final LocalAudioDbEntry e in _localAudioManager.entries) {
-      if (e.path == path) return e.sources;
-    }
-    return const <LocalAudioSourcePref>[];
+    await localAudioManager.bindForNativeHandler();
   }
 
   /// 设置某库的子来源偏好，立即持久化并重推 native。
@@ -8345,7 +8303,7 @@ class AppModel
     String path,
     List<LocalAudioSourcePref> prefs,
   ) async {
-    await _localAudioManager.setSourcesFor(path, prefs);
+    await localAudioManager.setSourcesFor(path, prefs);
     notifyListeners();
   }
 
@@ -8373,7 +8331,7 @@ class AppModel
         : await computeLocalAudioContentIdInBackground(c.dbFile.path);
     final Map<String, LocalAudioDbEntry> entryByPath =
         <String, LocalAudioDbEntry>{
-          for (final LocalAudioDbEntry e in _localAudioManager.entries)
+          for (final LocalAudioDbEntry e in localAudioManager.entries)
             e.path: e,
         };
     int existingIndex = -1;
@@ -8381,7 +8339,7 @@ class AppModel
       final AudioSourceConfig s = configs[i];
       if (s.kind != AudioSourceKind.localAudio) continue;
       final String stored = s.path ?? '';
-      final bool available = await isLocalAudioDbAvailable(stored);
+      final bool available = await localAudioManager.isAvailable(stored);
       final String? storedId = entryByPath[stored]?.contentId;
       final String? id = available
           ? await resolveLocalAudioContentId(
@@ -8413,14 +8371,13 @@ class AppModel
           for (final AudioSourceConfig s in configs)
             if (s.kind == AudioSourceKind.localAudio) s.displayLabel,
         ]);
-    final LocalAudioDbEntry entry = await importLocalAudioDbFile(
+    final LocalAudioDbEntry entry = await localAudioManager.importFile(
       c.dbFile.path,
       displayName: label,
     );
     if (existing != null) {
-      final List<LocalAudioSourcePref> keptSources = sourcePrefsForLocalDb(
-        existing.path ?? '',
-      );
+      final List<LocalAudioSourcePref> keptSources = localAudioManager
+          .sourcesFor(existing.path ?? '');
       final List<LocalAudioSourcePref> sources = keptSources.isNotEmpty
           ? keptSources
           : c.sources;
@@ -8476,9 +8433,9 @@ class AppModel
   /// 重复的来源：身份改成按内容之前，同步按显示名去重，新旧设备 / 新旧推荐包
   /// 混用时同一份 GB 级库会以两个名字各落一份。返回收掉的条数。
   Future<int> normalizeLocalAudioLibraries() async {
-    await _localAudioManager.backfillContentIds();
+    await localAudioManager.backfillContentIds();
     final Map<String, String> idByPath = <String, String>{
-      for (final LocalAudioDbEntry e in _localAudioManager.entries)
+      for (final LocalAudioDbEntry e in localAudioManager.entries)
         if (isLocalAudioContentId(e.contentId)) e.path: e.contentId!,
     };
     final List<AudioSourceConfig> configs = audioSourceConfigs;
@@ -8490,7 +8447,7 @@ class AppModel
           ? idByPath[s.path ?? '']
           : null;
       // 只收两边文件都在本机的重复：悬空引用的身份来自别的设备，留给同步修。
-      if (id == null || !await isLocalAudioDbAvailable(s.path ?? '')) {
+      if (id == null || !await localAudioManager.isAvailable(s.path ?? '')) {
         next.add(s);
         continue;
       }

@@ -55,11 +55,9 @@ class _ModuleSettingsViewState extends ConsumerState<ModuleSettingsView>
     with SettingsContextHost<ModuleSettingsView> {
   @override
   Widget build(BuildContext context) {
-    final AppModel appModel = ref.watch(appProvider);
-    final SettingsContext settingsContext = createSettingsContext(
-      appModel: appModel,
-      ref: ref,
-    );
+    // 跟 AppModel 的全局广播重建（设置行读它的状态）；实例由 SettingsContext 从 ref 派生。
+    ref.watch(appProvider);
+    final SettingsContext settingsContext = createSettingsContext(ref: ref);
     final SettingsDestination destination =
         widget.destination?.call() ??
         buildSettingsSchema(settingsContext).firstWhere(

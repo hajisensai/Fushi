@@ -499,12 +499,16 @@ void main() {
       late SettingsItem item;
       await tester.pumpWidget(
         ProviderScope(
+          overrides: <Override>[
+            appProvider.overrideWith(
+              (Ref ref) => AppModel(testPlatformServices()),
+            ),
+          ],
           child: MaterialApp(
             home: Consumer(
               builder: (BuildContext context, WidgetRef ref, _) {
                 settingsContext = SettingsContext(
                   context: context,
-                  appModel: AppModel(testPlatformServices()),
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () {},

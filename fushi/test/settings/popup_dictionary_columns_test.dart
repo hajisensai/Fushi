@@ -92,6 +92,7 @@ void main() {
   Widget buildHarness(AppModel appModel) {
     final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
     return ProviderScope(
+      overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
       child: MaterialApp(
         navigatorKey: navKey,
         theme: ThemeData.light(useMaterial3: true),
@@ -108,7 +109,6 @@ void main() {
                 builder: (BuildContext context, StateSetter setState) {
                   final SettingsContext live = SettingsContext(
                     context: context,
-                    appModel: appModel,
                     ref: ref,
                     readerSource: ReaderFushiSource.instance,
                     refresh: () => setState(() {}),
@@ -183,12 +183,14 @@ void main() {
         late SettingsContext probe;
         await tester.pumpWidget(
           ProviderScope(
+            overrides: <Override>[
+              appProvider.overrideWith((Ref ref) => appModel),
+            ],
             child: MaterialApp(
               home: Consumer(
                 builder: (BuildContext context, WidgetRef ref, _) {
                   probe = SettingsContext(
                     context: context,
-                    appModel: appModel,
                     ref: ref,
                     readerSource: ReaderFushiSource.instance,
                     refresh: () {},

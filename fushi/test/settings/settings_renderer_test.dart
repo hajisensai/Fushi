@@ -131,7 +131,6 @@ Widget _buildHome(
       return builder(
         SettingsContext(
           context: context,
-          appModel: ref.read(appProvider),
           ref: ref,
           readerSource: ReaderFushiSource.instance,
           refresh: () {},

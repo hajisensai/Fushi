@@ -1635,7 +1635,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   /// 投影项实时从 `ReaderFushiSource.instance` 读写，本 refresh 回调只需
   /// setState 重读 live 值即可。
   SettingsContext _settingsContext() {
-    return createSettingsContext(appModel: widget.appModel, ref: widget.ref);
+    return createSettingsContext(ref: widget.ref);
   }
 
   Widget _buildReaderGroupContent(ReaderGroup group, String title) {
@@ -1669,7 +1669,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   /// 与 appearance 其它行的普通 `_settingsContext()` 区分，故单列一个工厂。
   SettingsContext _themeSettingsContext() {
     return createSettingsContext(
-      appModel: widget.appModel,
       ref: widget.ref,
       beforeRefresh: () => unawaited(_syncThemeSelection()),
     );

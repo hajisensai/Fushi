@@ -120,7 +120,6 @@ void main() {
               builder: (BuildContext context, WidgetRef ref, Widget? child) {
                 settingsContext = SettingsContext(
                   context: context,
-                  appModel: model,
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () {},

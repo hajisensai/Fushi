@@ -427,11 +427,7 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
   /// 面板项的 [SettingsContext]：挂上视频能力槽（host），schema 投影项据此走
   /// 页面回调实时应用；refresh 恒为本面板 setState（值 getter 重读 host/pref）。
   SettingsContext _settingsContext() {
-    return createSettingsContext(
-      appModel: widget.appModel,
-      ref: widget.ref,
-      video: widget.host,
-    );
+    return createSettingsContext(ref: widget.ref, video: widget.host);
   }
 
   /// 某分类的详情内容（不含返回页头）：把分类 id 映射到 [VideoGroup]，经

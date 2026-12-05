@@ -180,7 +180,7 @@ List<CtlRoute> buildSettingsCtlRoutes(OpContext context) => <CtlRoute>[
 /// 要重建的设置页；设置项自己的联动（notifyListeners / 阅读器重注入）照常发生。
 /// 设置索引（`settings_index.dart`）用的全局设置上下文。
 SettingsContext _settingsContext(OpContext context) =>
-    settingsIndexContext(context.appModel, context.ref);
+    settingsIndexContext(context.ref);
 
 Future<Object?> _listSettings(OpContext context, CtlCall call) async {
   final SettingsContext settings = _settingsContext(context);
