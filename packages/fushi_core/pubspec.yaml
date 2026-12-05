@@ -16,6 +16,9 @@ dependencies:
   # 失败分类的声明类型（原生库加载失败基类型、InvariantError / ContractError，BUG-5657）。
   fushi_failures:
     path: ../fushi_failures
+  # 字幕选择编码的唯一实现（StoredSubtitleSource / SubtitleSourceShape 从它派生，BUG-5861）。
+  fushi_subtitle_ref:
+    path: ../fushi_subtitle_ref
   drift: ">=2.33.0 <2.34.0"
   sqlite3: ">=3.4.0 <4.0.0"
   path: ^1.8.2

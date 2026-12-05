@@ -6648,7 +6648,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         '';
     if (!session.isCurrent) return;
     _resolvedSubtitleLanguageTag = languageTag;
-    final bool subtitleExplicitlyOff = row.subtitleSource is StoredSubtitleOff;
+    final bool subtitleExplicitlyOff =
+        row.subtitleSource == StoredSubtitleSource.off;
     // BUG-5464：本行自己没有选择（null / 空；`off:` 是自己的选择）时，兄弟集最近一次的
     // 选择翻译成在本集上的意图。只用于本次加载、不写回本行——用户在本集真正选了才写。
     // 本机解析不了的字幕文件也是本行自己的选择：不拿兄弟集的选择替它。

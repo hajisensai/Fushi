@@ -18,6 +18,7 @@ import 'package:fushi_engine/media/video/video_folder_group_coordinator.dart'
     show videoSourceFolderPath;
 import 'package:fushi_engine/media/video/video_path_migration.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
+import 'package:fushi_subtitle_ref/fushi_subtitle_ref.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -404,7 +405,7 @@ void main() {
         'video/re',
         const VideoPlaybackSettingsCompanion(
           secondarySubtitle: Value<StoredSubtitleSource?>(
-            StoredSubtitleEmbedded('2'),
+            StoredSubtitleNonPath(SubtitleTrackEmbedded(2)),
           ),
         ),
       );

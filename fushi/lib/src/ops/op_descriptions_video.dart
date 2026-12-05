@@ -4,7 +4,7 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show VideoSourceScrapeConfirmation, VideoSourceScrapeTaskController;
 import 'package:fushi_engine/media/video/metadata/video_work_claim_snapshot.dart';
-import 'package:fushi_cli/subtitle_track_ref.dart'
+import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show SubtitleTrackOff, SubtitleTrackRef;
 import 'package:path/path.dart' as p;
 
