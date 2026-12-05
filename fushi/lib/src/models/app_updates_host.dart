@@ -61,7 +61,8 @@ abstract interface class AppUpdatesContext {
   /// 当前这一代的偏好仓库。
   PreferencesRepository get prefsRepo;
 
-  /// 库会话是否已开（换库窗口里为 false）。
+  /// 库会话是否已开（换库窗口里为 false）。装载状态：经本接口的读取同样进 ready-check 账本。
+  @loadState
   bool get isDatabaseReady;
 }
 

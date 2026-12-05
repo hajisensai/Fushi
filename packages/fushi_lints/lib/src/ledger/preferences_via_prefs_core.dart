@@ -206,6 +206,12 @@ abstract final class PreferencesViaPrefsCore {
           '一项：只读态从初始化完成起生效，初始化期间的开库 / 迁移 / 整理照常写（1 处）',
     ),
     Allowance(
+      'fushi/lib/src/models/app_updates_host.dart',
+      readyCheck,
+      1,
+      '库的生命周期门：系统通知点击落点在库关着时（换库窗口）不取连接',
+    ),
+    Allowance(
       'fushi/lib/src/ops/op_routes.dart',
       readyCheck,
       1,
