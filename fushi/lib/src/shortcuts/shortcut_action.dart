@@ -262,8 +262,8 @@ enum ShortcutScope {
       // 鼠标本轮接上，**两条腿**——因为本页正文是原生 WebView，指针归谁按平台不同
       // （见 `hostOwnsWebViewPointerInput`）：指针归宿主时走页面根 [Listener] 的
       // `_handleMangaPointerDown`；归 WebView 时走页内 JS 鼠标桥
-      // （`onMangaMouseButton`）回传 `_handleNativeNavigationKey`。两条互斥安装，
-      // 且都汇进与键盘/手柄同一个 `_executeReaderInputAction`。
+      // （`onMangaMouseButton`）回传 `MangaReaderInputController.handleBridgeToken`。两条互斥安装，
+      // 且都汇进与键盘/手柄同一个 `MangaReaderInputController.execute`。
       case manga:
         return const <ShortcutChannel>{
           ShortcutChannel.keyboard,

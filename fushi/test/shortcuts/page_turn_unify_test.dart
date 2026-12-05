@@ -268,13 +268,19 @@ void main() {
           'lib/src/media/manga/reader/manga_fushi_page.dart',
         ).readAsStringSync(),
       );
+      // 长按判据归 MangaReaderInputController（第 5 批拆漫画页 State）。
+      final String input = maskComments(
+        File(
+          'lib/src/media/manga/reader/page/manga_reader_input_controller.dart',
+        ).readAsStringSync(),
+      );
       expect(
-        '_heldInputVerdict('.allMatches(src).length,
+        '_heldInputVerdict('.allMatches(input).length,
         greaterThanOrEqualTo(3),
         reason: '定义 + Flutter 持焦路径 + WebView 键桥回传路径',
       );
       expect(src, contains('repeat: args.length > 1 && args[1] == true'));
-      expect(src, contains('_noteHeldTurnStarted();'));
+      expect(src, contains('_input.noteTurnStarted();'));
     });
   });
 
@@ -441,7 +447,16 @@ void main() {
       ).readAsStringSync();
       expect(
         manga,
-        contains('reverse: appModel.prefsRepo.mangaReverseArrowPageTurn'),
+        contains(
+          'bool get inputHostReverseArrowPageTurn =>\n'
+          '      appModel.prefsRepo.mangaReverseArrowPageTurn;',
+        ),
+      );
+      expect(
+        File(
+          'lib/src/media/manga/reader/page/manga_reader_input_controller.dart',
+        ).readAsStringSync(),
+        contains('reverse: _host.inputHostReverseArrowPageTurn'),
       );
       final String prefs = File(
         'lib/src/models/preferences_repository.dart',

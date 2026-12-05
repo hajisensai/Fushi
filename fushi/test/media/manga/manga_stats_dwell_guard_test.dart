@@ -214,9 +214,11 @@ void main() {
       1,
       reason: '离开结算只许在 settleLeavingChapter 一处，关书路径零账本动作',
     );
+    // 装载链在 page/manga_chapter_loader.dart，换上新章的唯一入口是页面的
+    // loaderHostAdoptChapter（同一 setState 换 _payload）。
     final String load = _functionSource(
       src,
-      '  Future<void> _presentPayload({',
+      '  Future<void> loaderHostAdoptChapter(MangaLoadedChapter chapter) async {',
       '\n  }\n',
     );
     final int loadSettle = load.indexOf('_study.settleLeavingChapter();');
@@ -231,7 +233,7 @@ void main() {
     // leave 只能结算出 0，这页永久漏记。此刻时钟还在走（页内遮挡在 setState 后才停表）。
     final String shelf = _functionSource(
       src,
-      '  Future<void> _openShelfChapter({',
+      '  void loaderHostPresentNotDownloaded(EpubBookRow row) {',
       '\n  }\n',
     );
     final int settle = shelf.indexOf('_study.settleLeavingChapter();');
@@ -256,8 +258,18 @@ void main() {
     );
     expect(
       '_presentLoadFailure('.allMatches(src).length,
-      5,
-      reason: '定义 + 书行缺失 / manga.json 缺失 / 定位页越界 / 书架开章抛错四个失败点',
+      2,
+      reason: '页面里只有定义 + 装载链宿主出口（loaderHostPresentLoadFailure）一处转发',
+    );
+    final String loader = maskComments(
+      File(
+        'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
+      ).readAsStringSync().replaceAll('\r\n', '\n'),
+    );
+    expect(
+      '_host.loaderHostPresentLoadFailure('.allMatches(loader).length,
+      4,
+      reason: '书行缺失 / manga.json 缺失 / 定位页越界 / 书架开章抛错四个失败点',
     );
   });
 
