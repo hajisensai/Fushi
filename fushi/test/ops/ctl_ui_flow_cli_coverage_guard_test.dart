@@ -80,6 +80,10 @@ const Map<String, String> _notRouted = <String, String>{
       'covered: VideoPlayerRemoteControl.importSubtitle 按画面来源的分流，fushi_cli video 字幕导入经接口调到这里',
   'lib/src/pages/implementations/video_fushi/web_source.part.dart#importSubtitleFromRemote':
       'covered: 网页档对 _VideoPlaybackDriver.importSubtitleFromRemote 的实现，fushi_cli video 字幕导入',
+  'lib/src/pages/implementations/video_fushi/playback_driver.part.dart#exportClip':
+      'covered: 播放页片段导出按画面来源的分流（_VideoPlaybackDriver.exportClip），fushi_cli video clip 经 VideoPlayerRemoteControl.startClipExport 调到这里',
+  'pickAndImportPrimary':
+      'covered: 字幕面板「导入字幕文件」行按字幕路线的分流（_VideoSubtitleRoute，界面版只多一步系统选文件），fushi_cli video 字幕导入经 VideoPlayerRemoteControl.importSubtitle',
   // ── 不是用户动作 ──────────────────────────────────────────────────────
   'lib/src/media/tracking/plugin/tracking_plugin_manager.dart#exportPackage':
       'internal: 追踪插件经互联共享时打包（interconnect_source_share_*）',
@@ -113,7 +117,7 @@ const Map<String, String> _notRouted = <String, String>{
   'exportWindowRecording':
       'internal: 制卡管线内部取录制帧拼片段（gal_hook_mining_coordinator），用户入口是 fushi_cli game mine',
   'exportTtsAudiobookM4b': 'pending cli-ui-only-ops-gaps: TTS 有声书导出 M4B',
-  'exportClip':
+  'lib/src/media/manga/reader/manga_fushi/read_aloud.part.dart#exportClip':
       'pending cli-ui-only-ops-gaps: 漫画有声书播放条导出当前句片段视频（MangaReadAloud.exportClip）',
   'importSyncedBookFile': 'pending cli-ui-only-ops-gaps: 阅读历史云端列表里下载单本书',
 };

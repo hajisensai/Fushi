@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -35,9 +37,11 @@ void main() {
     final String body = src.substring(menuIdx, bodyEnd);
     // 远端被考虑（与本地 videoPath==null 合并处理，不再各自早返回）。
     expect(
-      body.contains('_backend.remote != null'),
+      body.contains('!_driver.hasDeviceVideoFile'),
       isTrue,
-      reason: '_showSubtitleSourceMenu 必须仍考虑 _backend.remote != null（远端不被卡死）',
+      reason:
+          '_showSubtitleSourceMenu 必须仍考虑没有本机视频文件的远端流'
+          '（!_driver.hasDeviceVideoFile，远端不被卡死）',
     );
     // 无条件把设置面板开在「字幕」分类（远端也能到达，不被 videoPath==null 卡死）。
     expect(
@@ -76,7 +80,14 @@ void main() {
       expect(src.contains('.remoteEmbeddedSubtitleTracks'), isTrue);
       expect(src.contains('urls.embeddedSubtitleTracks'), isTrue);
       expect(src.contains('_applyRemoteEmbeddedSubtitle('), isTrue);
-      expect(src.contains('embeddedStreamIndex:'), isTrue);
+      // 按流下标抽取在字幕来源端点上（VideoSubtitleSourceProvider.extractEmbeddedTrack）。
+      expect(src.contains('.extractEmbeddedTrack('), isTrue);
+      expect(
+        File(
+          'lib/src/media/video/backend/video_subtitle_source_provider.dart',
+        ).readAsStringSync().contains('embeddedStreamIndex: streamIndex,'),
+        isTrue,
+      );
       expect(
         src.contains('track.isText'),
         isTrue,

@@ -110,8 +110,16 @@ void main() {
         subtitleSrc.contains(
               'SubtitleTrackRef.parse(_currentSubtitleSource)',
             ) &&
-            subtitleSrc.contains(
-              '(_backend.remote != null && _currentSubtitleSource == null)',
+            subtitleSrc
+                .replaceAll(RegExp(r'\s+'), ' ')
+                .contains(
+                  '(_driver.subtitleRoute.unsetPrimaryMeansOff && '
+                  '_currentSubtitleSource == null)',
+                ) &&
+            File(
+              'lib/src/pages/implementations/video_fushi/subtitle_route.part.dart',
+            ).readAsStringSync().contains(
+              'bool get unsetPrimaryMeansOff => true;',
             ),
         isTrue,
         reason:
@@ -128,21 +136,16 @@ void main() {
       ).readAsStringSync().replaceAll('\r\n', '\n');
     });
 
-    /// 副字幕行构建方法里 `if (_isRemote) { return ... }` 那一段（远端副字幕列表）。
+    /// 远端路线的副字幕行（`_buildRemoteSecondarySubtitleRows`，到本机路线那份之前）。
     String secondaryRemoteBranch() {
-      final int start = subtitleSrc.indexOf(
-        'List<Widget> _buildSecondarySubtitleRows(',
-      );
-      expect(start, greaterThanOrEqualTo(0));
       final int remote = subtitleSrc.indexOf(
-        'if (_backend.remote != null) {',
-        start,
+        'List<Widget> _buildRemoteSecondarySubtitleRows(',
       );
       final int local = subtitleSrc.indexOf(
-        'if (_subtitleMenuLoading)',
+        'List<Widget> _buildLibrarySecondarySubtitleRows(',
         remote,
       );
-      expect(remote, greaterThan(start));
+      expect(remote, greaterThanOrEqualTo(0));
       expect(local, greaterThan(remote));
       return subtitleSrc.substring(remote, local);
     }
