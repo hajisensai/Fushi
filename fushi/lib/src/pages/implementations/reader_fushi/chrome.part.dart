@@ -1332,7 +1332,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     studyDiag(
       'chrome',
       'insets top=$top bottom=$bottom '
-          'sysTop=$_stableTopInset sysBottom=$_stableBottomInset '
+          'sysTop=${_viewport.topInset} sysBottom=${_viewport.bottomInset} '
           'header=$_desktopHeaderReserve progress=$_topProgressReserve '
           'bar=$_bottomChromeReserve footerBand=$_statusFooterBand '
           'floating=$_bottomBarFloating showChrome=$_showChrome',
@@ -1360,7 +1360,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// _showChrome`，但**初始 WebView HTML** 在 [_buildWebView] 里用 `chromeBottomInset:
   /// _readerBottomReserve` 求值时 `_hasEverLoaded` 仍为 false → 初始 HTML 只预留了系统
   /// 底 inset（多数桌面/手势导航机为 0），把底栏高度漏掉。TODO-975 之前的旧式
-  /// `_showChrome ? _readerChromeHeight + _stableBottomInset : _stableBottomInset`
+  /// `_showChrome ? _readerChromeHeight + _viewport.bottomInset : _viewport.bottomInset`
   /// 不依赖 `_hasEverLoaded`、`_showChrome` 默认 true，故首屏即正确预留；而内容就绪后
   /// （`_hasEverLoaded` 翻 true）又**没有任何代码重下 chrome insets**，于是 WebView 永远
   /// 停在「底栏未预留」状态——正文列（尤其竖排 vertical-rl，字形沿物理纵轴流到屏底）
@@ -1796,7 +1796,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
                   ColoredBox(
                     color: _chromeSurfaceColor(),
                     child: SizedBox(
-                      height: _separatePlaybackStatus ? 0 : _stableBottomInset,
+                      height: _separatePlaybackStatus
+                          ? 0
+                          : _viewport.bottomInset,
                       width: double.infinity,
                     ),
                   ),
@@ -2133,7 +2135,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       case ReaderControlItem.fullscreen:
         return ReaderHeaderAction(
           key: const ValueKey<String>('fushi_reader_fullscreen_button'),
-          icon: _isWindowFullscreen
+          icon: _viewport.windowFullscreen
               ? FushiIcons.fullscreenExit
               : FushiIcons.fullscreen,
           label: t.shortcut_action_global_toggle_fullscreen,
@@ -2398,24 +2400,25 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 自己那份镜像——用户可能刚用快捷键（默认 F11）切过，镜像会落后，按镜像取反就会
   /// 出现「点一下没反应、要点两下」。镜像只用来选图标。
   ///
-  /// 串行闸 [_ReaderFushiPageState._windowFullscreenTransitioning] 挡住 native 往返
+  /// 串行闸 [ReaderViewportController.beginFullscreenTransition] 挡住 native 往返
   /// 期间的重入；按钮本身不置灰（状态更新常早于 finally 清闸，置灰会让按钮闪一下）。
   Future<void> _changeReaderWindowFullscreen() async {
-    if (!desktopWindowFullscreenSupported || _windowFullscreenTransitioning) {
+    if (!desktopWindowFullscreenSupported ||
+        !_viewport.beginFullscreenTransition()) {
       return;
     }
-    _windowFullscreenTransitioning = true;
     try {
       final bool next =
-          !((await readDesktopWindowFullscreen()) ?? _isWindowFullscreen);
+          !((await readDesktopWindowFullscreen()) ??
+              _viewport.windowFullscreen);
       if (!mounted) return;
       final bool? applied = await setDesktopWindowFullscreen(next);
       if (!mounted || applied == null) return;
-      if (_isWindowFullscreen != applied) {
-        _rebuild(() => _isWindowFullscreen = applied);
+      if (_viewport.windowFullscreen != applied) {
+        _rebuild(() => _viewport.adoptWindowFullscreen(applied));
       }
     } finally {
-      _windowFullscreenTransitioning = false;
+      _viewport.endFullscreenTransition();
     }
   }
 
@@ -2434,8 +2437,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
       // 的是同一个全屏，不同步的话底栏图标会稳定停在「退出全屏」上，而窗口早已不是全屏
       // 了 —— 图标撒谎，而且不会自愈（下一次按按钮读的是 native 真值，图标只是在那之后
       // 才碰巧变对）。
-      if (mounted && _isWindowFullscreen) {
-        _rebuild(() => _isWindowFullscreen = false);
+      if (mounted && _viewport.windowFullscreen) {
+        _rebuild(() => _viewport.adoptWindowFullscreen(false));
       }
       return;
     }
@@ -2474,10 +2477,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 只读不写：读到什么就照着画什么图标，绝不在进页时替用户改窗口状态。
   Future<void> _readInitialWindowFullscreenState() async {
     final bool? fullscreen = await readDesktopWindowFullscreen();
-    if (!mounted || fullscreen == null || fullscreen == _isWindowFullscreen) {
+    if (!mounted ||
+        fullscreen == null ||
+        fullscreen == _viewport.windowFullscreen) {
       return;
     }
-    _rebuild(() => _isWindowFullscreen = fullscreen);
+    _rebuild(() => _viewport.adoptWindowFullscreen(fullscreen));
   }
 
   /// 底栏（无有声书播放条时）：只在用户把按钮拖进底栏槽位后才出现，内容全部
@@ -3797,7 +3802,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 差别只有贴右 / 居中。
   Widget _buildStatusFooterRow({required bool centered}) => ReaderStatusFooter(
     key: const ValueKey<String>('fushi_status_footer'),
-    bottomInset: _stableBottomInset,
+    bottomInset: _viewport.bottomInset,
     centered: centered,
     sessionTotals: _studyClock.sessionTotals,
     currentChars: _progressCurrentChars,
@@ -3840,7 +3845,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       return Positioned(
         left: 0,
         right: 0,
-        bottom: _stableBottomInset > 6 ? _stableBottomInset : 6,
+        bottom: _viewport.bottomInset > 6 ? _viewport.bottomInset : 6,
         child: IgnorePointer(
           child: RepaintBoundary(
             child: Center(

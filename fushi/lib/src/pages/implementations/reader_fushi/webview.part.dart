@@ -788,8 +788,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     final Size screenSize = MediaQuery.of(context).size;
     // BUG-111: 这就是 JS 分页用的权威宽高（dartPageWidth/Height）。记下来作为
     // content-ready 后的「已分页基线」，供 _syncPageSize 与 settle 后的真实视口比对。
-    _paginatedWidth = screenSize.width;
-    _paginatedHeight = screenSize.height;
+    _viewport.notePaginatedSize(screenSize);
     // 反馈 R7k887yaJI ③：章节无缝衔接只在连续模式 + 开关开 + 非双页文档时下发。
     final ({bool active, int index, List<ReaderSeamlessChapterEntry> order})
     seamless = _seamlessEngineConfig(continuousMode: continuousMode);
@@ -1528,10 +1527,9 @@ extension _ReaderWebView on _ReaderFushiPageState {
           () => _dispatchPosition(const RestoreFragmentConsumed()),
         ),
         ReaderChapterSideStep('prefetch', () {
-          // BUG-111: 基线取「JS 实际分页用的尺寸」(_paginatedWidth/Height)，不是当前
-          // MediaQuery——这样后续 resize 才与真正生效的版面宽度比对。
-          _lastSyncedWidth = _paginatedWidth;
-          _lastSyncedHeight = _paginatedHeight;
+          // BUG-111: 基线取「JS 实际分页用的尺寸」(notePaginatedSize 记下的)，不是
+          // 当前 MediaQuery——这样后续 resize 才与真正生效的版面宽度比对。
+          _viewport.adoptPaginatedBaseline();
           // BUG-270 (TODO-296 B): warm the chapter the next boundary page-turn in
           // the reading direction lands on, so it hits the LRU cache instead of disk
           // read + decode + sanitize + inject. Background, single chapter, dropped

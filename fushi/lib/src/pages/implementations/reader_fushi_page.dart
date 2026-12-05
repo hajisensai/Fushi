@@ -171,6 +171,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_chapter_content_cache.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_lyrics_controller.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_study_clock_controller.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_viewport_controller.dart';
 import 'package:fushi_compute/fushi_compute.dart'
     show ChapterTextMap, MatchableOffset, StudyOffset, StudySpan;
 import 'package:fushi/src/reader/reader_chapter_perf_trace.dart';
@@ -450,63 +451,6 @@ bool readerCanOwnFocus(
       // 归还焦点。
       return !caretBusy && !dictionaryShown;
   }
-}
-
-/// 视口尺寸变化是否大到需要重排分页（BUG-210 / TODO-146）。
-///
-/// 桌面端用户报「翻页有时跳回章节开头」。根因不在 JS `paginate`（真实 Chromium
-/// 引擎下逐页步进稳健，BUG-169 修复有效），而在 [_ReaderFushiPageState._syncPageSize]
-/// 的旧判定：宽度用**精确浮点不等** `w != _lastSyncedWidth`（零容差），高度才用
-/// `(h - last).abs() >= 1`（1px 容差）。Windows 桌面（`flutter_inappwebview_windows`
-/// fork 渲染 EPUB）在翻页/重绘时常报 sub-pixel 视口宽抖动，零容差让任意 0.x px 宽差
-/// 都判 `widthChanged` → 走整章重载（`_navigateToChapter` 重新 load + 粗粒度 progress
-/// 恢复）：progress 分辨率低 → 落到错误的、通常更靠前的页（progress<=0 时直接
-/// `scrollToProgressPaged` 回 `contentFirstPageScroll` = 章节开头），即用户感知的
-/// 「翻页跳回章节开头」。
-///
-/// 修复 = 让宽、高用**同一个 1px 容差**判定（消除「宽零容差」这个特例）。真正的
-/// 旋转 / 窗口 resize 宽度大变（远 > 1px）仍照常重排，零破坏。返回 `(width, height)`
-/// 两个布尔，调用方据此分别决定整章重载（宽变）或原地重排（高变）。
-({bool width, bool height}) readerViewportNeedsRepaginate({
-  required double width,
-  required double height,
-  required double lastWidth,
-  required double lastHeight,
-  double tolerancePx = 1.0,
-}) {
-  final bool widthChanged =
-      lastWidth > 0 && (width - lastWidth).abs() >= tolerancePx;
-  final bool heightChanged = (height - lastHeight).abs() >= tolerancePx;
-  return (width: widthChanged, height: heightChanged);
-}
-
-/// TODO-690 / BUG-399：桌面窗口拖边框 resize 后阅读器文字渲染错乱、不自动重排，
-/// 翻页才恢复。唯一 resize→重排入口是 [_ReaderFushiPageState.didChangeMetrics]
-/// → `_syncPageSize`，但 Windows 拖边框时 `didChangeMetrics` / `MediaQuery.size`
-/// 更新滞后，JS 分页几何缓存（`--page-width/height` / `this.pageWidth` / `_contW`
-/// / `paginationMetrics`）无人失效，导致错位。修复用阅读器树内的透明 `LayoutBuilder`
-/// 监听约束变化作为更早更可靠的 resize 通道。
-///
-/// 本纯谓词决定一次新的布局约束相对上次已分页基线，是否大到需要触发尾沿防抖重排：
-/// 复用 [readerViewportNeedsRepaginate] 的 1px 容差与 `lastWidth>0` 门控（不另写阈
-/// 值），宽或高任一维度变化超阈值即返回 true。`LayoutBuilder` 的 `constraints` 与
-/// `_syncPageSize` 读的 `MediaQuery.size` 同处 Neutralizer 反缩放还原后的坐标空间，
-/// 数值等价，所以两条路径靠 `_lastSyncedWidth/Height` 基线天然去重幂等。
-bool readerLayoutResizeNeedsRepaginate({
-  required double width,
-  required double height,
-  required double lastWidth,
-  required double lastHeight,
-  double tolerancePx = 1.0,
-}) {
-  final ({bool width, bool height}) changed = readerViewportNeedsRepaginate(
-    width: width,
-    height: height,
-    lastWidth: lastWidth,
-    lastHeight: lastHeight,
-    tolerancePx: tolerancePx,
-  );
-  return changed.width || changed.height;
 }
 
 /// 阅读器主题用的四个颜色角色：正文背景、正文字色、私语(振假名/sasayaki)叠色、
@@ -1967,59 +1911,13 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   final ReaderPreciseLocateQueue _preciseLocateQueue =
       ReaderPreciseLocateQueue();
 
-  double _stableTopInset = 0;
-
-  /// 上次写进正文 CSS 的 `fushiMotionEnabled`（didChangeDependencies 维护）。
-  bool _readerMotionEnabled = true;
-
-  /// 最近一次 [didChangeDependencies] 看到的折叠状态与窗口尺寸：单双页「自动」看它们
-  /// （[resolveReaderSpreadLayout]），只影响本次排版，不写回偏好。
-  FushiFoldState _foldState = FushiFoldState.flat;
-  Size _foldWindowSize = Size.zero;
-
-  /// 本次排版实际的单双页（偏好 + 视图模式 + 横竖排 + 窗口 + 竖向折痕）。正文 CSS、
-  /// 铰链缝、卷页纸面都按它，判据只此一份。
-  ReaderSpreadLayout get _spreadLayout {
-    final ReaderSettings settings = _settings!;
-    return resolveReaderSpreadLayout(
-      preference: settings.pageSpread,
-      viewMode: settings.viewMode,
-      writingMode: settings.writingMode,
-      hasFoldSpine: _foldState.hasSpine,
-      window: _foldWindowSize,
-    );
-  }
-
-  /// 两页之间的中缝在窗口里的 x（逻辑像素）：正文 content-box 的中线。WebView 铺满
-  /// 窗口，左右页边距是窗口宽的百分比，改边距（样式热下发）时跟着变。
-  double get _spreadSpineX {
-    final ReaderSettings settings = _settings!;
-    final double width = _foldWindowSize.width;
-    final double marginLeftPx = width * math.max(0, settings.marginLeft) / 100;
-    final double marginRightPx =
-        width * math.max(0, settings.marginRight) / 100;
-    return marginLeftPx + (width - marginLeftPx - marginRightPx) / 2;
-  }
-
-  /// 窗口有竖向折痕时两页之间要让出的铰链缝（逻辑像素，`fushiHingeGutterPx`）；
-  /// 没有折痕为 0。按正文 content-box 中线现算。
-  double get _foldHingeGutterPx {
-    if (_settings == null || !_foldState.hasSpine) return 0;
-    return fushiHingeGutterPx(fold: _foldState, contentCenterX: _spreadSpineX);
-  }
-
-  /// 图片跨页文档（[buildSpreadPageHtml]，两半各占半屏、以窗口中线为界）的铰链缝。
-  double get _foldSpreadGutterPx => fushiHingeGutterPx(
-    fold: _foldState,
-    contentCenterX: _foldWindowSize.width / 2,
+  /// 视口与排版尺寸（系统 inset、动效开关、折叠姿态与单双页、窗口全屏镜像、分页尺寸
+  /// 基线与 resize 防抖）的唯一持有者；resize 防抖到点重排分页。
+  late final ReaderViewportController _viewport = ReaderViewportController(
+    onResizeSettled: () {
+      if (mounted) unawaited(_syncPageSize());
+    },
   );
-
-  /// 本次排版的两页间隙覆盖（盖住铰链；单页 / 无折痕为 null）。
-  int? get _foldColumnGap => ReaderContentStyles.foldColumnGapPx(
-    hingeGutterPx: _foldHingeGutterPx,
-    layout: _spreadLayout,
-  );
-  double _stableBottomInset = 0;
 
   /// 底栏内容行的自然（未缩放）高度。
   static const double _readerChromeBaseHeight = 56;
@@ -2361,16 +2259,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   // TODO-291 阶段2：audioHandler 控制流（play/seek/skip/悬浮字幕翻转）订阅已上移到
   // [AudiobookSession]（进程级），reader 不再持有这些订阅。
 
-  /// 底栏全屏按钮的图标状态（进/出全屏两个图标）。
-  ///
-  /// 只是**显示用的镜像**，不是真相源：真相在 native 窗口那边，每次切换都先读它再取反
-  /// （见 `_changeReaderWindowFullscreen`）。用户改用快捷键（默认 F11）切换时这份镜像
-  /// 会短暂落后一帧图标——不影响任何行为，下一次按按钮仍按真值走。
-  bool _isWindowFullscreen = false;
-
-  /// 全屏切换的串行闸：native 往返期间再点按钮不重入。
-  bool _windowFullscreenTransitioning = false;
-
   /// chrome 显隐状态机的唯一持有者（[ReaderChromeController]）；下面的
   /// `_showChrome` / `_chromeTransientVisible` / `_appearanceSheetOpen` /
   /// `_chromeAutoHideTimer` 只是同名转发，保持既有调用点与源码守卫不变。
@@ -2405,24 +2293,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   bool get _chromeTransientVisible => _chrome.transientVisible;
   set _chromeTransientVisible(bool value) => _chrome.transientVisible = value;
   Timer? get _chromeAutoHideTimer => _chrome.autoHideTimer;
-  double _lastSyncedWidth = 0;
-  double _lastSyncedHeight = 0;
-  // TODO-690 / BUG-399：桌面拖窗口边框 resize 的尾沿防抖。阅读器树内的透明
-  // LayoutBuilder 在每帧约束变化时比对基线（readerLayoutResizeNeedsRepaginate），
-  // 超阈值就（取消旧 timer）起一个短 timer，拖拽停手后最终尺寸落一次 _syncPageSize
-  // 重排。不在 builder 里 Future.delayed（会泄漏 / 重入）；timer 在 dispose 取消。
-  Timer? _resizeRepaginateDebounce;
-  // 上次喂给防抖判定的布局约束尺寸（与 _lastSyncedWidth/Height 同坐标空间，但这条
-  // 跟踪「约束」而非「已分页基线」，避免同一尺寸的多帧重复起 timer）。
-  double _lastConstraintWidth = 0;
-  double _lastConstraintHeight = 0;
-  // BUG-111: 记录最近一次 setup 脚本注入 JS 时实际用作 dartPageWidth/Height 的尺寸
-  // （= 当时 MediaQuery 读到的视口）。content-ready 后必须用它作为「已分页基线」喂给
-  // _syncPageSize，而不是用 content-ready 那一刻的当前 MediaQuery——否则初始重排校验
-  // 永远 no-op（见 _onRestoreComplete）。界面缩放(scale!=1.0)未 settle 时初始分页宽度
-  // 会偏窄，靠这条基线让 content-ready 后的 _syncPageSize 检出差异并重排。
-  double _paginatedWidth = 0;
-  double _paginatedHeight = 0;
 
   final FocusNode _focusNode = FocusNode();
 
@@ -2559,7 +2429,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     footerReserve: _statusFooterShouldPaint
         ? readerStatusFooterPaintedHeight(floating: _floatingToolbars)
         : 0,
-    bottomInset: _stableBottomInset,
+    bottomInset: _viewport.bottomInset,
   );
 
   /// 屏底细进度线此刻是否绘制（[readerProgressEdgeLineVisible]）。
@@ -2689,7 +2559,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 窄屏底栏坐落的高度（[_wrapBottomChromeBar]）。
   double get _statusFooterBand => readerStatusFooterBandHeight(
     footerReserve: _statusFooterReserve,
-    bottomInset: _stableBottomInset,
+    bottomInset: _viewport.bottomInset,
   );
 
   /// TODO-975：顶部进度此刻是否绘制。悬浮态额外受 [_chromeTransientVisible]（点击
@@ -2727,7 +2597,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   /// 正文自己要让出的顶部系统 inset：桌面自绘顶栏在沉浸页只是悬停浮出、不占
   /// 正文位置（[FushiDesktopTitleBar.immersiveCaptionInset]），正文铺到窗口顶端
-  /// 多出这一条；悬浮顶栏 / 弹窗仍按完整的 [_stableTopInset] 排在窗口按钮下面。
+  /// 多出这一条；悬浮顶栏 / 弹窗仍按完整的 [ReaderViewportController.topInset] 排在窗口
+  /// 按钮下面。
   ///
   /// BUG-4103：卡片来源回看横幅在场时它从窗口顶端画起（含状态栏 / 桌面顶栏那一条），
   /// 正文必须从横幅下沿开始——沉浸页「铺到窗口顶端」不适用。
@@ -2735,7 +2606,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       ? _topChromeInset
       : math.max(
           0,
-          _stableTopInset - FushiDesktopTitleBar.immersiveCaptionInset,
+          _viewport.topInset - FushiDesktopTitleBar.immersiveCaptionInset,
         );
 
   /// 卡片来源回看横幅的内容高（不含系统顶 inset，横幅自己的 SafeArea 让出那一条）。
@@ -2751,7 +2622,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 旧做法把横幅挂成 Scaffold.appBar，WebView 被压矮一个横幅，JS 却仍按全窗高度排版，
   /// 页底那一条（底部预留 + 末行）落到 WebView 之外。
   double get _topChromeInset =>
-      _stableTopInset +
+      _viewport.topInset +
       (_sourceReviewSession != null ? _sourceReviewBannerHeight : 0);
 
   /// 歌词模式（独立 HTML 文档）此刻真正被顶部 chrome 占掉的高度：系统顶 inset +
@@ -2783,7 +2654,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       floatingToolbars: _floatingToolbars,
       separatePlaybackStatus: _separatePlaybackStatus,
       paintedFooterBand: _statusFooterPaintedBand,
-      bottomInset: _stableBottomInset,
+      bottomInset: _viewport.bottomInset,
     ),
   );
 
@@ -3653,7 +3524,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     if (chapterTransitionSnapshot != null) {
       unawaited(chapterTransitionSnapshot.evict());
     }
-    _resizeRepaginateDebounce?.cancel();
+    _viewport.dispose();
     _chromeAutoHideTimer?.cancel();
     _chrome.removeListener(_onChromeControllerChanged);
     appModelNoUpdate.prefsRepo.removeListener(_onPrefsRepoChanged);
@@ -3827,20 +3698,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // BUG-438 / TODO-889：手柄连/断引发系统 inset 抖动，旧实现每帧 postFrame 直连
     // _syncPageSize → 宽变触发 _navigateToChapter → 反复把 _readerContentReady 置 false
     // 重挂 loading，配合相对 8s 兜底超时被反复推迟 → 无限 loading。改走与
-    // _onReaderConstraintsChanged 共享的 ~50ms 尾沿防抖（_armResizeRepaginateDebounce），
+    // 布局约束通道共享的 ~50ms 尾沿防抖（ReaderViewportController.armResizeDebounce），
     // 多次抖动只在 settle 后触发一次重排，且 _syncPageSize 内部基线判定天然去重幂等。
-    _armResizeRepaginateDebounce();
-  }
-
-  /// BUG-438 / TODO-889 / TODO-690：resize→重排的共享 ~50ms 尾沿防抖武装点
-  /// （[didChangeMetrics] 与 [_onReaderConstraintsChanged] 此前逐字重复的两份收敛于此）。
-  /// 先取消旧 timer 再起新的（拖拽期不堆积），timer 回调 mounted 守卫后调
-  /// [_syncPageSize]；timer 在 dispose 取消（_resizeRepaginateDebounce?.cancel()）。
-  void _armResizeRepaginateDebounce() {
-    _resizeRepaginateDebounce?.cancel();
-    _resizeRepaginateDebounce = Timer(const Duration(milliseconds: 50), () {
-      if (mounted) _syncPageSize();
-    });
+    _viewport.armResizeDebounce();
   }
 
   @override
@@ -3894,23 +3754,16 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 覆盖层架构：正文在歌词层下面照常存活，窗口尺寸变化照常重排。
     if (_controller == null || !_readerContentReady) return;
     final Size screen = MediaQuery.of(context).size;
-    final double w = screen.width;
-    final double h = screen.height;
     // BUG-210 / TODO-146: 宽、高共用 1px 容差判定（见 readerViewportNeedsRepaginate）。
     // 旧代码宽度用零容差精确不等，Windows sub-pixel 宽抖动会误触发整章重载 + 粗粒度
     // progress 恢复，把用户从当前页弹到更靠前的页/章节开头（「翻页跳回章节开头」）。
-    final ({bool width, bool height}) repaginate =
-        readerViewportNeedsRepaginate(
-          width: w,
-          height: h,
-          lastWidth: _lastSyncedWidth,
-          lastHeight: _lastSyncedHeight,
-        );
+    // 变了才推进已分页基线（[ReaderViewportController.takeViewportResize]）。
+    final ({bool width, bool height}) repaginate = _viewport.takeViewportResize(
+      screen,
+    );
     final bool widthChanged = repaginate.width;
     final bool heightChanged = repaginate.height;
     if (!widthChanged && !heightChanged) return;
-    _lastSyncedWidth = w;
-    _lastSyncedHeight = h;
 
     if (widthChanged) {
       final dynamic result = await _controller!.evaluateJavascript(
@@ -3932,39 +3785,14 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       );
     } else {
       await _controller!.evaluateJavascript(
-        source: ReaderPaginationScripts.updatePageSizeInvocation(w, h),
+        source: ReaderPaginationScripts.updatePageSizeInvocation(
+          screen.width,
+          screen.height,
+        ),
       );
       if (!mounted || _controller == null) return;
       await _caretRefresh();
     }
-  }
-
-  /// TODO-690 / BUG-399：阅读器树内透明 LayoutBuilder 的 resize 通道。
-  ///
-  /// builder 每帧把 `constraints` 与上次记录的约束基线比对（复用
-  /// [readerLayoutResizeNeedsRepaginate] 的 1px 容差），超阈值则取消旧 timer 起一个
-  /// ~50ms 尾沿防抖 timer，timer 回调直接调 [_syncPageSize]（它内部已含
-  /// readerViewportNeedsRepaginate 判定、宽变整章重载 / 高变 updatePageSize 分流、
-  /// _lastSyncedWidth/Height 基线更新与 _reanchorPending 串行旗，与 didChangeMetrics
-  /// 路径靠基线天然去重幂等）。
-  ///
-  /// builder 内**不做**任何几何变换，只读 constraints 并起 timer；绝不在 builder 里
-  /// Future.delayed（会泄漏 / 重入）。timer 在 [dispose] 取消。约束未变（同一尺寸多帧
-  /// 重建）时早退，不重复起 timer。
-  void _onReaderConstraintsChanged(BoxConstraints constraints) {
-    final double w = constraints.maxWidth;
-    final double h = constraints.maxHeight;
-    if (!w.isFinite || !h.isFinite) return;
-    final bool needsRepaginate = readerLayoutResizeNeedsRepaginate(
-      width: w,
-      height: h,
-      lastWidth: _lastConstraintWidth,
-      lastHeight: _lastConstraintHeight,
-    );
-    _lastConstraintWidth = w;
-    _lastConstraintHeight = h;
-    if (!needsRepaginate) return;
-    _armResizeRepaginateDebounce();
   }
 
   @override
@@ -3990,21 +3818,17 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     final double bannerHeight = SourceReviewBanner.reservedContentHeight(
       MediaQuery.sizeOf(context),
     );
+    // 两项都要记下，不能短路。
+    final bool systemInsetChanged = _viewport.adoptSystemInsets(vp);
     final bool insetChanged =
-        vp.top != _stableTopInset ||
-        vp.bottom != _stableBottomInset ||
-        bannerHeight != _sourceReviewBannerHeight;
-    _stableTopInset = vp.top;
-    _stableBottomInset = vp.bottom;
+        systemInsetChanged || bannerHeight != _sourceReviewBannerHeight;
     _sourceReviewBannerHeight = bannerHeight;
     if (insetChanged) {
       unawaited(_applyChromeInsets());
     }
     // 系统「减弱动态效果」/ 墨水屏切换：正文 CSS 里的高亮落笔开关跟着变，必须重下发样式表
     // （样式缓存与已缓存章节 HTML 都烤进了旧值）。
-    final bool motionEnabled = fushiMotionEnabled(context);
-    if (motionEnabled != _readerMotionEnabled) {
-      _readerMotionEnabled = motionEnabled;
+    if (_viewport.adoptMotionEnabled(fushiMotionEnabled(context))) {
       if (_settings != null) {
         _chapterContent.invalidateStyle();
         unawaited(_applyStylesLive());
@@ -4013,33 +3837,18 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 折叠屏姿态 / 窗口尺寸变化（半开成书本、展开内屏、旋转、拖窗口）：只有实际生效的
     // 单双页或铰链缝变了才重排——单双页是结构性布局键（与改「单双页」设置同走
     // _reloadWithCurrentSettings，保留阅读位置）。
-    final FushiFoldState fold = FushiFoldState.of(context);
-    final Size windowSize = MediaQuery.sizeOf(context);
-    if (fold != _foldState || windowSize != _foldWindowSize) {
-      final ReaderSettings? settings = _settings;
-      final ReaderSpreadLayout? beforeLayout = settings == null
-          ? null
-          : _spreadLayout;
-      final int? beforeGap = settings == null ? null : _foldColumnGap;
-      final double beforeSpreadGutter = _foldSpreadGutterPx;
-      _foldState = fold;
-      _foldWindowSize = windowSize;
-      final ReaderSpreadLayout? afterLayout = settings == null
-          ? null
-          : _spreadLayout;
-      final int? afterGap = settings == null ? null : _foldColumnGap;
-      // 当前是图片跨页文档时，铰链缝变了也要重挂（同走 _reloadWithCurrentSettings）。
-      final bool spreadChanged =
-          _spreadDocumentLoaded && beforeSpreadGutter != _foldSpreadGutterPx;
-      final bool changed =
-          beforeLayout != afterLayout || beforeGap != afterGap || spreadChanged;
-      if (settings != null && changed && _controller != null) {
-        unawaited(
-          _reloadWithCurrentSettings().catchError((Object e, StackTrace s) {
-            ErrorLogService.instance.log('ReaderFushi.foldPostureReload', e, s);
-          }),
-        );
-      }
+    final bool foldNeedsReload = _viewport.adoptFoldPosture(
+      fold: FushiFoldState.of(context),
+      windowSize: MediaQuery.sizeOf(context),
+      settings: _settings,
+      spreadDocumentLoaded: _spreadDocumentLoaded,
+    );
+    if (foldNeedsReload && _controller != null) {
+      unawaited(
+        _reloadWithCurrentSettings().catchError((Object e, StackTrace s) {
+          ErrorLogService.instance.log('ReaderFushi.foldPostureReload', e, s);
+        }),
+      );
     }
     // 系统「减弱动态效果」/ 墨水屏主题切换：翻页效果按 [effectivePageTurnAnimation]
     // 降级成「无」或恢复，必须立即热下发——否则已加载的正文仍按旧效果播动画。
@@ -4077,16 +3886,18 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // TODO-690 / BUG-399：透明 LayoutBuilder 作为桌面窗口 resize → 重排的通道。
     // 位于 FushiAppUiScaleNeutralizer 之下（路由层 ReaderFushiSource.buildLaunchPage
     // 已用 Neutralizer 包裹本页），在 WebView 子树外层。builder **零几何变换**：只读
-    // constraints 交给 _onReaderConstraintsChanged（尾沿防抖起 _syncPageSize），原样返回
+    // constraints 交给 _viewport.noteLayoutConstraints（尾沿防抖起 _syncPageSize），原样
+    // 返回
     // reader 子树。constraints.biggest 与 _syncPageSize 读的 MediaQuery.size 同处反缩放
-    // 还原后的坐标空间，数值等价，故两条 resize 通道靠 _lastSyncedWidth/Height 基线去重。
+    // 还原后的坐标空间，数值等价，故两条 resize 通道靠已分页基线
+    // （_viewport.takeViewportResize）去重。
     // 约束由布局系统每帧驱动，比 didChangeMetrics 更早更可靠（Windows 拖边框时后者滞后）。
     // 小说页是**窗口全屏的合法宿主**之一：全屏键（默认 F11）只在小说 / 漫画 / 视频里
     // 能进入全屏，靠的就是下面那层 [WindowFullscreenHost] 声明。用局部变量而不是把整棵
     // 树往里缩一级，纯粹是为了不给这个文件制造一次全量重缩进的 diff。
     final Widget page = LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        _onReaderConstraintsChanged(constraints);
+        _viewport.noteLayoutConstraints(constraints);
         return Actions(
           // Desktop gamepad path: the GamepadService dispatches GamepadButtonIntent
           // here (no gameButton* key events on desktop). Resolving it against the
@@ -4396,7 +4207,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                           if (!_hasEverLoaded)
                             Positioned(
                               // 回看横幅在场时排在它下沿（SafeArea 再让出状态栏那一条）。
-                              top: _topChromeInset - _stableTopInset,
+                              top: _topChromeInset - _viewport.topInset,
                               left: 0,
                               child: SafeArea(
                                 child: Padding(
@@ -4568,9 +4379,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       einkDark: appModel.themeNotifier.isDarkMode,
       // 高亮笔触的落笔动画开关与节奏只认 Dart 侧 fushiMotionEnabled（减弱动态效果 / 墨水屏
       // 归零）；切换时 didChangeDependencies 重下发样式表。
-      motionEnabled: _readerMotionEnabled,
-      spreadLayout: _spreadLayout,
-      columnGapOverridePx: _foldColumnGap,
+      motionEnabled: _viewport.motionEnabled,
+      spreadLayout: _viewport.spreadLayout(_settings!),
+      columnGapOverridePx: _viewport.columnGap(_settings!),
     );
   }
 

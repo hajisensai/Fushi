@@ -150,13 +150,12 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     }
 
     if (revealed) {
-      // BUG-111: 基线必须是「JS 实际分页用的宽高」(_paginatedWidth/Height)，
+      // BUG-111: 基线必须是「JS 实际分页用的宽高」(notePaginatedSize 记下的)，
       // 不能用 content-ready 这一刻的当前 MediaQuery——否则下面 postFrame 的
       // _syncPageSize 比对的是同一个值，width/height 差永远为 0、初始重排校验恒
-      // no-op。改用 _paginatedWidth 后：若界面缩放(scale!=1.0)未 settle 致初始
+      // no-op。取已分页尺寸后：若界面缩放(scale!=1.0)未 settle 致初始
       // 分页偏窄，settle 后的真实视口宽与基线不等 → _syncPageSize 重新分页铺满。
-      _lastSyncedWidth = _paginatedWidth;
-      _lastSyncedHeight = _paginatedHeight;
+      _viewport.adoptPaginatedBaseline();
       _openTrace.mark('firstRestore');
       _openTrace.report();
       // BUG-467：_hasEverLoaded 刚翻 true，底栏预留 _bottomChromeReserve 此刻才非 0。
@@ -1056,7 +1055,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       swipeFastDistThreshold: swipeThresholds.fastDist,
       swipeFastVelocity: swipeThresholds.fastVelocity,
       keyBridgeScript: keyBridgeScript,
-      gutterPx: _foldSpreadGutterPx,
+      gutterPx: _viewport.spreadGutterPx,
     );
 
     // BUG-1280：置位必须在 loadData 之前——`onLoadStop` 可能在 await 返回前就

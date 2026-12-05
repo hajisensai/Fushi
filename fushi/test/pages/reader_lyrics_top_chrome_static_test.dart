@@ -133,7 +133,7 @@ void main() {
       expect(inset, greaterThanOrEqualTo(0));
       expect(
         src.substring(inset, maskComments(src).indexOf(';', inset)),
-        contains('_stableTopInset'),
+        contains('_viewport.topInset'),
       );
       expect(
         expr,

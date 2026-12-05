@@ -21,7 +21,7 @@ class _ReaderPageCurlHost implements PageCurlHost {
   Future<PageCurlPaper?> paperRect() async {
     final ReaderSettings? settings = _state._settings;
     if (settings == null) return null;
-    final ReaderSpreadLayout layout = _state._spreadLayout;
+    final ReaderSpreadLayout layout = _state._viewport.spreadLayout(settings);
     if (!layout.isDouble) return null;
     if (layout.verticalSpread && !await _verticalSpreadRendered()) return null;
     final Size view = _state._pageCurlSize;

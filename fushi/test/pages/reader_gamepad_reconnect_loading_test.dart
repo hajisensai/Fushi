@@ -14,8 +14,8 @@ import 'package:flutter_test/flutter_test.dart';
 ///   「重连概率更大」）。
 ///
 /// 修复两处根因：
-///   1. didChangeMetrics 改走与 _onReaderConstraintsChanged 同一条 ~50ms 尾沿防抖
-///      （_resizeRepaginateDebounce），抖动不再每帧触发重导航。
+///   1. didChangeMetrics 改走与布局约束通道同一条 ~50ms 尾沿防抖
+///      （ReaderViewportController.armResizeDebounce），抖动不再每帧触发重导航。
 ///   2. 恢复看门狗用 wall-clock 绝对截止时刻：抖动重复导航保留仍在未来的截止时刻
 ///      不外推，兜底仍能到点解除 loading。截止时刻现由位置机
 ///      （`ReadingPositionMachine`）算，行为测在 fushi_engine
@@ -60,14 +60,20 @@ void main() {
       () {
         final String body = didChangeMetricsBody();
         expect(
-          body.contains('_resizeRepaginateDebounce'),
+          body.contains('_viewport.armResizeDebounce()'),
           isTrue,
-          reason: 'didChangeMetrics 必须经 _resizeRepaginateDebounce 去抖',
+          reason: 'didChangeMetrics 必须经 _viewport.armResizeDebounce() 去抖',
         );
+        final String viewportSrc = File(
+          'lib/src/pages/implementations/reader_fushi/controllers/'
+          'reader_viewport_controller.dart',
+        ).readAsStringSync();
+        final int arm = viewportSrc.indexOf('void armResizeDebounce() {');
+        expect(arm, isNonNegative);
         expect(
-          body.contains('milliseconds: 50'),
+          viewportSrc.substring(arm, arm + 300).contains('milliseconds: 50'),
           isTrue,
-          reason: '去抖窗口必须是 ~50ms（对齐 _onReaderConstraintsChanged）',
+          reason: '去抖窗口必须是 ~50ms（与 noteLayoutConstraints 共用）',
         );
       },
     );
