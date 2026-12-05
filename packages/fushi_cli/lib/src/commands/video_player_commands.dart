@@ -1,5 +1,5 @@
 import 'package:args/args.dart';
-import 'package:fushi_cli/subtitle_track_ref.dart';
+import 'package:fushi_cli/src/subtitle_track_label.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
 
 /// `fushi_cli video` 组里的播放页命令（app 侧路由见

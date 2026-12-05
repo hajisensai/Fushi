@@ -388,20 +388,12 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// 时另有沿用规则，按集下标下发会把它错配到别的集上——这类行维持原来只看 sidecar。
   /// 值来自 host 自己的 DB（不接受外部路径），扩展名再过一道字幕白名单。
   Future<String?> _persistedExternalSubtitlePath(VideoBookRow row) async {
-    // 库内值是本机字幕文件、且按 wire 编码也是可解析扩展名的字幕档（排除 host 侧外挂
-    // `hostsidecar:` 等非文件编码）才下发。
-    final String? local = localSubtitleFileOf(row.subtitleSource);
-    final String persisted;
-    switch (SubtitleTrackRef.parse(local)) {
-      case SubtitleTrackFile(:final String path, hasParseableExtension: true):
-        persisted = path;
-      case SubtitleTrackFile() ||
-          SubtitleTrackOff() ||
-          SubtitleTrackEmbedded() ||
-          SubtitleTrackHostSidecar() ||
-          SubtitleTrackUnrecognized() ||
-          null:
-        return null;
+    // 库内值是本机字幕文件（[localSubtitleFileOf]：host 侧外挂等非路径态不是）、且是可解析
+    // 扩展名的字幕档才下发。
+    final String? persisted = localSubtitleFileOf(row.subtitleSource);
+    if (persisted == null ||
+        !SubtitleTrackFile(persisted).hasParseableExtension) {
+      return null;
     }
     if (playlistEpisodeCount(row.playlistJson) > 1) return null;
     if (isNetworkOnlyVideoPath(persisted)) return null;

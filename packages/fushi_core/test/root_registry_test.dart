@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_subtitle_ref/fushi_subtitle_ref.dart';
 import 'package:sqlite3/sqlite3.dart' show Database;
 import 'package:test/test.dart';
 
@@ -419,6 +420,51 @@ void main() {
       StoredSubtitleSource.file(
         StoredPath.inRoot(StorageRootId.documents, 's.ass'),
       ),
+    );
+  });
+
+  test('字幕来源的非路径态（含 host 外挂 hostsidecar:）经唯一编码解释，换根 / 判根不碰（BUG-5861）', () {
+    rootRegistry.registerRoots(
+      StorageRootTable(<StorageRootId, String>{StorageRootId.documents: '/d'}),
+    );
+    const SubtitleTrackRef hostSidecar = SubtitleTrackHostSidecar('a.ja.srt');
+    for (final String raw in <String>[
+      'off:',
+      'embedded:3',
+      'hostsidecar:a.ja.srt',
+      'embedded:abc',
+      'off:x',
+    ]) {
+      final StoredSubtitleSource? read = const StoredSubtitleSourceConverter()
+          .fromSql(raw);
+      expect(read, StoredSubtitleNonPath(SubtitleTrackRef.parse(raw)!));
+      expect(const StoredSubtitleSourceConverter().toSql(read), raw);
+      expect(localSubtitleSourceText(read), raw);
+      expect(localSubtitleFileOf(read), isNull);
+      // 换根改写（库内形态之间）与写入边界（本机路径 → 库内形态）都原样放过非路径态。
+      final MappingStoredPathElements remap = MappingStoredPathElements(
+        (StoredPath p) => StoredPath.inRoot(StorageRootId.documents, 'x'),
+      );
+      expect(kSubtitleSourceShape.rewrite(raw, remap), raw);
+      final StoringPathElements store = StoringPathElements(
+        (String v) => fail('非路径态不该判根：$v'),
+      );
+      expect(kSubtitleSourceShape.rewrite(raw, store), raw);
+    }
+    expect(
+      storedSubtitleSourceOf('hostsidecar:a.ja.srt'),
+      const StoredSubtitleNonPath(hostSidecar),
+    );
+    expect(
+      localSubtitleTrackOf(const StoredSubtitleNonPath(hostSidecar)),
+      hostSidecar,
+    );
+    expect(
+      kSubtitleSourceShape.rewrite(
+        '/d/s.ass',
+        StoringPathElements(rootRegistry.toStored),
+      ),
+      'fushi-root://documents/s.ass',
     );
   });
 

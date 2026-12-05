@@ -24,6 +24,7 @@ import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/media/playback_route_marks.dart';
 import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/media/video/backend/video_playback_backend.dart';
+import 'package:fushi/src/media/video/backend/video_subtitle_store.dart';
 import 'package:fushi/src/media/video/bluray_disc_menu_input.dart';
 import 'package:fushi/src/media/video/bluray_disc_menu_bar.dart';
 import 'package:fushi/src/media/video/bluray_disc_menu_focus_host.dart';
@@ -5730,8 +5731,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // `_currentVideoPath` 恒 null，走不到那里）。
       // 先查完再按集序号落：重建要逐个 `File.exists`，快速连切时较早那集的查询可能晚于
       // 后一集回来——直接 `= await` 会让作废的那一程把它那集的档覆盖到当前集列表上。
-      final List<SubtitleSource> restoredLocalSubtitles =
-          await _restoreRemoteLocalSubtitleFiles(identity.progressKey);
+      final List<SubtitleSource> restoredLocalSubtitles = await _subtitleStore
+          .restoreLocalFiles(identity.progressKey);
       if (!seq.isCurrent || !mounted) return;
       seq.state.importedSubtitleSources = restoredLocalSubtitles;
       // TODO-1213：先置「正在连接视频流…」（远端流须先向 host / 源建流，有网络往返）。
@@ -5901,10 +5902,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                 ...seq.state.importedSubtitleSources,
               ];
               unawaited(
-                _persistRemoteLocalSubtitleFile(
+                _subtitleStore.rememberLocalFile(
+                  identity.progressKey,
                   startupSub,
                   add: true,
-                  key: identity.progressKey,
                 ),
               );
             }
@@ -6307,23 +6308,64 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   VideoPlaybackSettingsStore get _playbackSettings =>
       VideoPlaybackSettingsStore(appModel.database);
 
-  /// 记住用户为远端集选的主字幕（`off:` 哨兵 = 显式关闭）。卡片片段回看中暂存，
-  /// 继续观看时补存（BUG-3490）。
-  void _rememberRemoteSubtitleSource(
-    String uid,
-    int episodeIndex,
-    String? source,
-  ) {
-    unawaited(
-      _saveReviewableChoice(
-        _ReviewChoiceKind.primarySubtitle,
-        () => appModel.prefsRepo.setRemoteSubtitleSource(
-          uid,
-          episodeIndex,
-          source,
-        ),
+  /// 字幕选择的存取策略（H7 第二步，BUG-5839）：落点由后端给出——本机库书写库行，
+  /// 远端写偏好并把副字幕上报 host，流式原盘会话只在内存。页面不再按后端挑落点。每次
+  /// 取都按此刻的后端与「单视频 / 合集里的一集」定下来，回看期间暂存的写入用的是选择
+  /// 那一刻的策略。
+  VideoSubtitleStore get _subtitleStore => _backend.subtitleStore(
+    VideoSubtitleStoreDeps(
+      library: widget.repo,
+      playbackSettings: _playbackSettings,
+      prefs: appModel.prefsRepo,
+      singleVideo: _episodes.isEmpty,
+    ),
+  );
+
+  /// 记下 [key] 那一集的主字幕选择（[SubtitleTrackOff] = 显式关闭；参数见
+  /// [VideoSubtitleStore.savePrimary]）。卡片片段回看中暂存，继续观看时补存（BUG-3490）；
+  /// 策略在调用这一刻取定。
+  Future<void> _savePrimarySubtitle(
+    EpisodeProgressKey key,
+    SubtitleTrackRef? ref, {
+    List<AudioCue> cues = const <AudioCue>[],
+    bool replaceStoredCues = false,
+  }) {
+    final VideoSubtitleStore store = _subtitleStore;
+    return _saveReviewableChoice(
+      _ReviewChoiceKind.primarySubtitle,
+      () => store.savePrimary(
+        key,
+        ref,
+        cues: cues,
+        replaceStoredCues: replaceStoredCues,
       ),
     );
+  }
+
+  /// [_savePrimarySubtitle] 的不等版（选择已应用，落库在后台）。
+  void _rememberPrimarySubtitle(EpisodeProgressKey key, SubtitleTrackRef? ref) {
+    unawaited(_savePrimarySubtitle(key, ref));
+  }
+
+  /// 记下 [key] 那一集的副字幕选择（`null` = 显式清除）。卡片片段回看中暂存，继续观看
+  /// 时补存（BUG-3490）；策略在调用这一刻取定。
+  Future<void> _saveSecondarySubtitle(
+    EpisodeProgressKey key,
+    SubtitleTrackRef? ref,
+  ) {
+    final VideoSubtitleStore store = _subtitleStore;
+    return _saveReviewableChoice(
+      _ReviewChoiceKind.secondarySubtitle,
+      () => store.saveSecondary(key, ref),
+    );
+  }
+
+  /// [_saveSecondarySubtitle] 的不等版。
+  void _rememberSecondarySubtitle(
+    EpisodeProgressKey key,
+    SubtitleTrackRef? ref,
+  ) {
+    unawaited(_saveSecondarySubtitle(key, ref));
   }
 
   /// best-effort 上报播放偏好带戳字段到 host（能力探测 + 吞错；调整哪个字段就
@@ -6648,7 +6690,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         '';
     if (!session.isCurrent) return;
     _resolvedSubtitleLanguageTag = languageTag;
-    final bool subtitleExplicitlyOff = row.subtitleSource is StoredSubtitleOff;
+    final bool subtitleExplicitlyOff =
+        row.subtitleSource == StoredSubtitleSource.off;
     // BUG-5464：本行自己没有选择（null / 空；`off:` 是自己的选择）时，兄弟集最近一次的
     // 选择翻译成在本集上的意图。只用于本次加载、不写回本行——用户在本集真正选了才写。
     // 本机解析不了的字幕文件也是本行自己的选择：不拿兄弟集的选择替它。

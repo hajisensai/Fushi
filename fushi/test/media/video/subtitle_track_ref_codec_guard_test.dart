@@ -12,15 +12,19 @@ import '../../helpers/source_guard.dart';
 
 /// H3 `SubtitleTrackRef`（审计 subtitle-slot-typed-source）：字幕选择的冻结字符串编码
 /// （`off:` / `embedded:<n>` / `hostsidecar:<名>` / 路径）只由
-/// `packages/fushi_cli/lib/subtitle_track_ref.dart` 的 `SubtitleTrackRefCodec` 解释。
+/// `packages/fushi_subtitle_ref/lib/fushi_subtitle_ref.dart` 的 `SubtitleTrackRefCodec` 解释。
 ///
 /// 旧形态是约 90 处各自嗅前缀（`isOff` / `isEmbeddedPersisted` /
 /// `isHostSidecarPersisted` / `startsWith(embeddedPrefix)` / 库搬迁里另抄一份前缀常量 /
 /// CLI 里再抄一份），每处对畸形值、host 外挂编码的处理各不相同（库搬迁与数据根迁移
 /// 漏判 `hostsidecar:`，补字幕的「当前外挂选择」把 `hostsidecar:` 当本机路径）。
+/// 库层也曾各抄一份（fushi_core 的 `SubtitleSourceShape` 哨兵常量漏了 `hostsidecar:`，
+/// 换根时把 host 外挂选择当路径改写，BUG-5861；库列类型 `StoredSubtitleSource` 另有一套
+/// 解析，BUG-5840）：codec 下沉到最底层的 `fushi_subtitle_ref` 包后，两处都从它派生。
 /// 本守卫让同类写法写不出来：除 codec 本身外，产品代码里不得再出现这几个前缀的字面量。
 void main() {
-  const String codecFile = 'packages/fushi_cli/lib/subtitle_track_ref.dart';
+  const String codecFile =
+      'packages/fushi_subtitle_ref/lib/fushi_subtitle_ref.dart';
   final String repoRoot = p.normalize(p.join(Directory.current.path, '..'));
 
   /// 把前缀当代码用的字面量：`'embedded:$n'`、`'embedded:'`、`'hostsidecar:'`、`'off:'`。

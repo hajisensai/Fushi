@@ -85,11 +85,12 @@ void main() {
     final int graphic = src.indexOf('if (source.isGraphicEmbedded) {', start);
     final int end = src.indexOf('return true;', graphic);
     final String branch = src.substring(graphic, end);
-    expect(branch.contains('saveSubtitleSelection('), isTrue);
-    expect(branch.contains('cues: const <AudioCue>[]'), isTrue);
+    // 落点在后端的字幕存取策略里：replaceStoredCues 让合集里的一集也换掉库里的 cue
+    // （LibraryVideoSubtitleStore，video_subtitle_store_test 钉行为）。
+    expect(branch.contains('_savePrimarySubtitle('), isTrue);
     expect(
-      branch.contains('updateSubtitleSource('),
-      isFalse,
+      branch.contains('replaceStoredCues: true'),
+      isTrue,
       reason: '只写源指针会把旧 cue 留在库里，重开时顶掉图形字幕',
     );
   });

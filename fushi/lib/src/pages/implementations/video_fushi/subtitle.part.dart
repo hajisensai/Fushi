@@ -745,15 +745,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
           .where(notDeleted)
           .toList();
     });
-    if (_backend.remote != null) {
-      unawaited(
-        _persistRemoteLocalSubtitleFile(
-          path,
-          add: false,
-          key: _progressKeyOf(session),
-        ),
-      );
-    }
+    unawaited(
+      _subtitleStore.rememberLocalFile(
+        _progressKeyOf(session),
+        path,
+        add: false,
+      ),
+    );
     _showOsd(t.video_subtitle_deleted(label: source.label));
   }
 
@@ -778,19 +776,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // BUG-3490：这是清理不是偏好——卡片片段回看中照样立即执行；回看中暂存的主字幕
     // 选择正指向这份已删文件，一并作废，继续观看时不能再把它补存回去。
     _reviewDeferredChoiceWrites.discard(_ReviewChoiceKind.primarySubtitle);
-    if (_backend.remote != null) {
-      final EpisodeProgressKey(uid: String uid, episodeIndex: int ep) =
-          _progressKeyOf(session);
-      unawaited(appModel.prefsRepo.setRemoteSubtitleSource(uid, ep, null));
-    } else if (_episodes.isEmpty) {
-      await widget.repo.saveSubtitleSelection(
-        bookUid: _activeBookUid,
-        subtitleSource: null,
-        cues: const <AudioCue>[],
-      );
-    } else {
-      await widget.repo.updateSubtitleSource(_activeBookUid, null);
-    }
+    await _subtitleStore.savePrimary(_progressKeyOf(session), null);
     if (!mounted) return;
     _rebuild(() => _currentSubtitleSource = null);
   }
@@ -956,33 +942,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     });
     // Xt3RCTPKhX：远端没有本地视频文件可枚举，本机档按集持久化，换集 / 重进时据此
     // 重建列表（见 [_loadRemoteEpisode]）。
-    if (_backend.remote != null) {
-      unawaited(
-        _persistRemoteLocalSubtitleFile(
-          path,
-          add: true,
-          key: _currentProgressKey,
-        ),
-      );
-    }
-  }
-
-  /// 远端：本集持久化的本机字幕档 → 字幕轨列表（只留磁盘上还在的）。
-  Future<List<SubtitleSource>> _restoreRemoteLocalSubtitleFiles(
-    EpisodeProgressKey key,
-  ) async {
-    final List<String> persisted = appModel.prefsRepo.remoteSubtitleFiles(
-      key.uid,
-      episodeIndex: key.episodeIndex,
-    );
-    if (persisted.isEmpty) return const <SubtitleSource>[];
-    final Set<String> existing = <String>{
-      for (final String path in persisted)
-        if (await File(path).exists()) path,
-    };
-    return restoreRemoteLocalSubtitleFiles(
-      persisted,
-      exists: existing.contains,
+    unawaited(
+      _subtitleStore.rememberLocalFile(_currentProgressKey, path, add: true),
     );
   }
 
@@ -999,24 +960,6 @@ extension _VideoSubtitle on _VideoFushiPageState {
     }
     final Directory dir = await AppPaths.videoSubtitlesDirectory();
     return p.isWithin(p.normalize(dir.path), p.normalize(path));
-  }
-
-  /// 远端：把本机字幕档登记进 / 移出偏好键 [key] 那一集的持久化列表。
-  Future<void> _persistRemoteLocalSubtitleFile(
-    String path, {
-    required bool add,
-    required EpisodeProgressKey key,
-  }) async {
-    final String uid = key.uid;
-    final int ep = key.episodeIndex;
-    final List<String> current = appModel.prefsRepo.remoteSubtitleFiles(
-      uid,
-      episodeIndex: ep,
-    );
-    final List<String> next = add
-        ? addRemoteLocalSubtitleFile(current, path)
-        : removeRemoteLocalSubtitleFile(current, path);
-    await appModel.prefsRepo.setRemoteSubtitleFiles(uid, ep, next);
   }
 
   /// 后端默认外挂字幕的来源（行文案按它给，Xt3RCTPKhX）。
@@ -1255,6 +1198,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (_discLearningBlocked) return false;
     final String bookUid = _activeBookUid;
     final VideoEpisodeSession generation = _episodeSlot.current;
+    final EpisodeProgressKey key = _progressKeyOf(generation);
     bool current() =>
         mounted &&
         generation.isCurrent &&
@@ -1324,15 +1268,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
     controller.claimDiscTrackOwnership();
     controller.setSecondaryCues(cues);
     final String persisted = source.toPersistedValue();
-    // 卡片片段回看中暂存、继续观看时补存（BUG-3490）。
-    await _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
-      // 值与戳同行写进逐条播放设置：本机播放与互联 LWW 读的是同一份，对端能
-      // 跟随本机选择。
-      await _playbackSettings.stampSecondarySubtitle(
-        bookUid,
-        storedSubtitleSourceOf(persisted),
-      );
-    });
+    // 卡片片段回看中暂存、继续观看时补存（BUG-3490）。值与戳同行写进逐条播放设置：
+    // 本机播放与互联 LWW 读的是同一份，对端能跟随本机选择。
+    await _saveSecondarySubtitle(key, SubtitleTrackRef.parse(persisted));
     if (!current()) return false;
     _rebuild(() => _currentSecondarySubtitleSource = persisted);
     _showOsd(t.video_subtitle_switched(label: source.label));
@@ -1352,6 +1290,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     }
     final String bookUid = _activeBookUid;
     final VideoEpisodeSession generation = _episodeSlot.current;
+    final EpisodeProgressKey key = _progressKeyOf(generation);
     bool current() =>
         mounted &&
         generation.isCurrent &&
@@ -1360,14 +1299,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
 
     controller.claimDiscTrackOwnership();
     controller.clearSecondaryCues();
-    // 卡片片段回看中暂存、继续观看时补存（BUG-3490）。
-    await _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
-      // 显式关闭同样带戳写，跨设备传播（off 哨兵原样入通道）。
-      await _playbackSettings.stampSecondarySubtitle(
-        bookUid,
-        StoredSubtitleSource.off,
-      );
-    });
+    // 卡片片段回看中暂存、继续观看时补存（BUG-3490）。显式关闭同样带戳写，跨设备传播
+    // （off 哨兵原样入通道）。
+    await _saveSecondarySubtitle(key, const SubtitleTrackOff());
     if (!current()) return;
     _rebuild(
       () =>
@@ -2181,19 +2115,16 @@ extension _VideoSubtitle on _VideoFushiPageState {
     }
     final String source = selectedSource ?? path;
     _rebuild(() => _currentSubtitleSource = source);
-    // 远端原盘会话的 title 没有可记忆的远端集身份（会话不写库、不写进度）。
-    if (_backend.remoteDisc != null) {
-      _showOsd(t.video_subtitle_switched(label: displayLabel));
-      return true;
-    }
-    // 持久化用户为该远端集的字幕选择（根因修复：远端字幕原本只进内存、退出即丢）。
-    // 本地已下载/导入的字幕文件路径（Jimaku 落 video_subtitles/、导入亦复制到该目录）可
-    // 在重进时按路径重放；embedded:<n> 等非文件源退出后落回 host 默认，不阻塞当前应用。
-    // 合集连播下按当前成员 id 记忆字幕选择（键 = (成员 id, 0)），与 _loadRemoteEpisode 读取
-    // 端同源；单视频/host-playlist 沿用 (_activeBookUid, _currentEpisode)。
-    final EpisodeProgressKey(uid: String subUid, episodeIndex: int subEp) =
-        _progressKeyOf(loadSeq);
-    _rememberRemoteSubtitleSource(subUid, subEp, source);
+    // 持久化用户为该集的字幕选择（根因修复：远端字幕原本只进内存、退出即丢；远端原盘
+    // 会话的 title 没有可记忆的集身份，它的存取策略只在内存）。本地已下载/导入的字幕文件
+    // 路径（Jimaku 落 video_subtitles/、导入亦复制到该目录）可在重进时按路径重放；
+    // embedded:<n> 等非文件源退出后落回 host 默认，不阻塞当前应用。合集连播下按当前成员
+    // id 记忆字幕选择（键 = (成员 id, 0)），与 _loadRemoteEpisode 读取端同源；
+    // 单视频/host-playlist 沿用 (_activeBookUid, _currentEpisode)。
+    _rememberPrimarySubtitle(
+      _progressKeyOf(loadSeq),
+      SubtitleTrackRef.parse(source),
+    );
     _showOsd(t.video_subtitle_switched(label: displayLabel));
     return true;
   }
@@ -2375,9 +2306,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (!shown || !mounted || !seq.isCurrent) return shown;
     _rebuild(() => _currentSubtitleSource = source);
     if (remember) {
-      final EpisodeProgressKey(uid: String subUid, episodeIndex: int subEp) =
-          _progressKeyOf(seq);
-      _rememberRemoteSubtitleSource(subUid, subEp, source);
+      _rememberPrimarySubtitle(
+        _progressKeyOf(seq),
+        SubtitleTrackRef.parse(source),
+      );
     }
     _showOsd(t.video_subtitle_remote_player_decoded(label: label));
     return true;
@@ -2402,8 +2334,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final int ordinal = track.containerTrackOrdinal ?? track.streamIndex;
     final RemoteVideoClient? client = _backend.remote?.client;
     final RemoteVideoInfo? info = _backend.remote?.info;
-    final EpisodeProgressKey(uid: String subUid, episodeIndex: int subEp) =
-        _currentProgressKey;
+    final EpisodeProgressKey subKey = _currentProgressKey;
     final HostEpisodeIndex hostEpisode = _currentHostEpisodeIndex;
     final bool shown = await controller.selectEmbeddedGraphicTrack(
       ordinal,
@@ -2420,7 +2351,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     );
     if (!shown || !mounted || !seq.isCurrent) return shown;
     _rebuild(() => _currentSubtitleSource = source);
-    _rememberRemoteSubtitleSource(subUid, subEp, source);
+    _rememberPrimarySubtitle(subKey, SubtitleTrackRef.parse(source));
     // 图形轨只能当画面渲染、逐字查词要暂停 OCR——是降级而非成功，配色与本地一致。
     _showOsd(
       t.video_subtitle_graphic_shown(label: label),
@@ -2441,13 +2372,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     _rebuild(() => _currentSubtitleSource = null);
     // 持久化「显式关闭」（off: 哨兵）：重进 _loadRemoteEpisode 时保持关闭，不再自动加载
     // host 默认字幕（否则用户每次进影片都要重新关一遍）。
-    final EpisodeProgressKey(uid: String subUid, episodeIndex: int subEp) =
-        _progressKeyOf(session);
-    _rememberRemoteSubtitleSource(
-      subUid,
-      subEp,
-      const SubtitleTrackOff().persisted,
-    );
+    _rememberPrimarySubtitle(_progressKeyOf(session), const SubtitleTrackOff());
   }
 
   // ── TODO-2837 远端副字幕（互联完整支持批次）────────────────────────────────
@@ -2485,23 +2410,11 @@ extension _VideoSubtitle on _VideoFushiPageState {
     controller.setSecondaryCues(cues);
     final String source = selectedSource ?? path;
     _rebuild(() => _currentSecondarySubtitleSource = source);
-    // 带戳键对 + 上报 host（播放偏好同步泛化批）：`embedded:<n>` 对端可直接重放；
-    // 本地文件路径对端文件不存在时恢复侧自然跳过。
-    final EpisodeProgressKey(uid: String uid) = _progressKeyOf(session);
-    unawaited(
-      _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
-        final int nowMs = await _playbackSettings.stampSecondarySubtitle(
-          uid,
-          storedSubtitleSourceOf(source),
-        );
-        _pushRemotePlayback(
-          uid,
-          VideoPlaybackSyncState(
-            secondarySubtitleSource: source,
-            secondarySubtitleAt: nowMs,
-          ),
-        );
-      }),
+    // 带戳值 + 上报 host（播放偏好同步泛化批，落点见后端的字幕存取策略）：
+    // `embedded:<n>` 对端可直接重放；本地文件路径对端文件不存在时恢复侧自然跳过。
+    _rememberSecondarySubtitle(
+      _progressKeyOf(session),
+      SubtitleTrackRef.parse(source),
     );
     _showOsd(t.video_subtitle_switched(label: displayLabel));
   }
@@ -2590,21 +2503,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (!shown || !mounted || !seq.isCurrent) return shown;
     final String source = _remoteEmbeddedSubtitleSource(track);
     _rebuild(() => _currentSecondarySubtitleSource = source);
-    final EpisodeProgressKey(uid: String uid) = _progressKeyOf(seq);
-    unawaited(
-      _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
-        final int nowMs = await _playbackSettings.stampSecondarySubtitle(
-          uid,
-          storedSubtitleSourceOf(source),
-        );
-        _pushRemotePlayback(
-          uid,
-          VideoPlaybackSyncState(
-            secondarySubtitleSource: source,
-            secondarySubtitleAt: nowMs,
-          ),
-        );
-      }),
+    _rememberSecondarySubtitle(
+      _progressKeyOf(seq),
+      SubtitleTrackRef.parse(source),
     );
     _showOsd(t.video_subtitle_remote_player_decoded(label: label));
     return true;
@@ -2668,19 +2569,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     controller.clearSecondaryCues();
     if (!mounted) return;
     _rebuild(() => _currentSecondarySubtitleSource = null);
-    final EpisodeProgressKey(uid: String uid) = _currentProgressKey;
-    unawaited(
-      _saveReviewableChoice(_ReviewChoiceKind.secondarySubtitle, () async {
-        final int nowMs = await _playbackSettings.stampSecondarySubtitle(
-          uid,
-          null,
-        );
-        _pushRemotePlayback(
-          uid,
-          VideoPlaybackSyncState(secondarySubtitleAt: nowMs),
-        );
-      }),
-    );
+    _rememberSecondarySubtitle(_currentProgressKey, null);
   }
 
   /// 远端模式：恢复远端副字幕来源（[_restoreSecondarySubtitle] 远端分支）。
@@ -4479,8 +4368,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final RemoteVideoInfo? info = _backend.remote?.info;
     if (id == null || info == null) return null;
     final AppModel model = appModel;
-    final EpisodeProgressKey(uid: String subUid, episodeIndex: int subEp) =
-        _currentProgressKey;
+    final EpisodeProgressKey subKey = _currentProgressKey;
+    final VideoSubtitleStore subtitleStore = _subtitleStore;
     final String? frameVideo = controller.miningSource;
     final Map<String, String> frameHeaders = _streamHttpHeaderFields;
     final RemoteVideoClient client = id.client;
@@ -4501,8 +4390,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
         ),
         workTitle: remoteVideoWorkTitle(info),
         contentLanguage: controller.currentAudioLanguage,
-        remember: (String subtitlePath) => model.prefsRepo
-            .setRemoteSubtitleSource(subUid, subEp, subtitlePath),
+        remember: (String subtitlePath) =>
+            subtitleStore.savePrimary(subKey, SubtitleTrackFile(subtitlePath)),
         frameSource: frameVideo == null
             ? null
             : videoStreamSubtitleFrameSource(
@@ -5292,13 +5181,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
       // 那份 cue 是之前选过的文本字幕 / OCR 转出的字幕留下的，留着它重开时会盖掉图形
       // 字幕、看起来像「图形字幕被自动取消选中」（BUG-3103）。
       // 卡片片段回看中暂存、继续观看时补存（BUG-3490）。
-      await _saveReviewableChoice(
-        _ReviewChoiceKind.primarySubtitle,
-        () => widget.repo.saveSubtitleSelection(
-          bookUid: bookUid,
-          subtitleSource: storedSubtitleSourceOf(persisted),
-          cues: const <AudioCue>[],
-        ),
+      await _savePrimarySubtitle(
+        _progressKeyOf(loadSeq),
+        SubtitleTrackRef.parse(persisted),
+        replaceStoredCues: true,
       );
       if (!isCurrent()) return false;
       _rebuild(() => _currentSubtitleSource = persisted);
@@ -5418,22 +5304,12 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // 半落库导致下次恢复内容与源标签不一致。合集里的一集（`_episodes` 非空）只写
     // 源指针、不存 cue：重进时 `_loadSingle` 兜底链 ① 的 `_restorePersistedSubtitle`
     // 按源指针从磁盘重新解析；同合集里还没选过字幕的集按这次选择沿用（BUG-5464）。
-    final bool singleVideo = _episodes.isEmpty;
     // 卡片片段回看中暂存、继续观看时补存（BUG-3490）。
-    await _saveReviewableChoice(_ReviewChoiceKind.primarySubtitle, () async {
-      if (singleVideo) {
-        await widget.repo.saveSubtitleSelection(
-          bookUid: bookUid,
-          subtitleSource: storedSubtitleSourceOf(persisted),
-          cues: cues,
-        );
-      } else {
-        await widget.repo.updateSubtitleSource(
-          bookUid,
-          storedSubtitleSourceOf(persisted),
-        );
-      }
-    });
+    await _savePrimarySubtitle(
+      _progressKeyOf(loadSeq),
+      SubtitleTrackRef.parse(persisted),
+      cues: cues,
+    );
     if (!isCurrent()) return false;
     _rebuild(() => _currentSubtitleSource = persisted);
     _showOsd(t.video_subtitle_switched(label: source.label));
@@ -5469,22 +5345,11 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // BUG-081: 关字幕也要清掉单视频已落库的 cue，否则重进时 `loadCues` 命中旧
     // cue 又把字幕显示回来。cue 与源指针原子写入（事务）。播放列表不入 cue，只
     // 写源指针。
-    final bool singleVideo = _episodes.isEmpty;
     // 卡片片段回看中暂存、继续观看时补存（BUG-3490）。
-    await _saveReviewableChoice(_ReviewChoiceKind.primarySubtitle, () async {
-      if (singleVideo) {
-        await widget.repo.saveSubtitleSelection(
-          bookUid: bookUid,
-          subtitleSource: StoredSubtitleSource.off,
-          cues: const <AudioCue>[],
-        );
-      } else {
-        await widget.repo.updateSubtitleSource(
-          bookUid,
-          StoredSubtitleSource.off,
-        );
-      }
-    });
+    await _savePrimarySubtitle(
+      _progressKeyOf(generation),
+      const SubtitleTrackOff(),
+    );
     if (!current()) return;
     _rebuild(() => _currentSubtitleSource = const SubtitleTrackOff().persisted);
   }
