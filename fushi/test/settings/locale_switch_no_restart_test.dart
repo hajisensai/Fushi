@@ -21,6 +21,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/fake_platform_services.dart';
 
 void main() {
@@ -122,12 +123,9 @@ void main() {
     }
 
     test('setAppLocale short-circuits to a no-restart hot path on desktop', () {
-      final String src = readSource('lib/src/models/app_model.dart');
-      final int start = src.indexOf('Future<void> setAppLocale(');
-      expect(start, isNonNegative, reason: 'setAppLocale must exist');
-      final int end = src.indexOf('\n  }', start);
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = DartSource.library(
+        'lib/src/models/app_model.dart',
+      ).declarationCode('setAppLocale', owner: 'AppModel');
 
       // Persist + switch the in-process locale, unconditionally.
       expect(

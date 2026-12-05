@@ -26,6 +26,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart' show DeleteScope;
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 
+import '../../helpers/dart_decl_ast.dart' show DartSource;
 import '../../helpers/test_platform_services.dart';
 import '../../support/app_host_test_assembly.dart';
 
@@ -221,16 +222,13 @@ void main() {
     });
 
     test('AppModel 的 host 服务接了这条清理', () {
-      final String src = File(
-        'lib/src/sync/sync_host_assembly.dart',
-      ).readAsStringSync();
       // 宿主依赖在 AppLibraryHost 的 `LibraryHostDependencies(...)` 里给（库服务由 build 拿这一份装），
-      // 钩子表与库服务读的是同一份。
-      final int start = src.indexOf('dependencies: LibraryHostDependencies(');
-      expect(start, isNonNegative);
-      final int end = src.indexOf('build: (LibraryHostDependencies', start);
-      expect(end, greaterThan(start));
-      final String ctor = src.substring(start, end);
+      // 钩子表与库服务读的是同一份。按语法树取那个命名实参（BUG-5876）。
+      final DartSource assembly = DartSource.library(
+        'lib/src/sync/sync_host_assembly.dart',
+      );
+      final String ctor = assembly.code(assembly.namedArgument('dependencies'));
+      expect(ctor, startsWith('LibraryHostDependencies('));
       expect(
         ctor,
         contains('bookDiskCleanup: HostProvided<LibraryBookDiskCleanup>('),

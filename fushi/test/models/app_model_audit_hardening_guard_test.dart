@@ -1,6 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show FunctionBody, Statement;
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// AppModel 审计加固源码守卫（BUG-911 / BUG-913 / BUG-914）。
 ///
@@ -20,29 +23,25 @@ void main() {
     source = file.readAsStringSync();
   });
 
-  /// 截取 `void dispose() { ... super.dispose(); }` 的方法体，避免把 closeForPopup
-  /// 等其它清理逻辑误当成 dispose 内容。
-  String disposeBody(String src) {
-    const String marker = 'void dispose() {';
-    final int start = src.indexOf(marker);
-    expect(start, greaterThanOrEqualTo(0), reason: 'AppModel.dispose() 声明必须存在');
-    final int superIdx = src.indexOf('super.dispose();', start);
-    expect(
-      superIdx,
-      greaterThan(start),
-      reason: 'dispose() 必须以 super.dispose() 收尾',
-    );
-    return src.substring(start, superIdx);
+  /// [owner] 的 `dispose()`（按语法树取，注释已掩成空白）在 `super.dispose();` 之前的
+  /// 那一段，避免把 closeForPopup 等其它清理逻辑误当成 dispose 内容。
+  String disposeBody(String library, String owner) {
+    final DartSource dart = DartSource.library(library);
+    final FunctionBody body = dart.body('dispose', owner: owner);
+    final Statement superCall = singleStatement(body, 'super.dispose();');
+    return dart.code(body).substring(0, superCall.offset - body.offset);
   }
+
+  String appModelDispose() =>
+      disposeBody('lib/src/models/app_model.dart', 'AppModel');
 
   group('BUG-913 dispose 对称释放 4 个常驻子系统', () {
     // F7：LAN sync server 归互联域装配；AppModel.dispose 收装配，装配的 dispose 收服务端。
-    String assemblyDispose() => disposeBody(
-      File('lib/src/sync/sync_host_assembly.dart').readAsStringSync(),
-    );
+    String assemblyDispose() =>
+        disposeBody('lib/src/sync/sync_host_assembly.dart', 'SyncHostAssembly');
 
     test('LAN sync server 在 dispose 内被 stop', () {
-      expect(disposeBody(source), contains('syncHost.dispose()'));
+      expect(appModelDispose(), contains('syncHost.dispose()'));
       expect(
         assemblyDispose(),
         contains('controller.stop()'),
@@ -60,7 +59,7 @@ void main() {
 
     test('texthooker 在 dispose 内被 stop', () {
       expect(
-        disposeBody(source),
+        appModelDispose(),
         contains('TexthookerWsClientManager.instance.stop()'),
         reason: 'initialise 起的 texthooker host 必须在 dispose 关停',
       );
@@ -68,7 +67,7 @@ void main() {
 
     test('yomitan api server 在 dispose 内被 stop', () {
       expect(
-        disposeBody(source),
+        appModelDispose(),
         contains('stopFushiApiServer()'),
         reason: 'initialise 起的 yomitan-api server 必须在 dispose 关停',
       );

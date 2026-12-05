@@ -278,14 +278,19 @@ void main() {
     // 宿主的 spec 派生落定。去掉这一等（F4 的变异）这里就红。
     expect('_send<T>(command)'.allMatches(isolate).length, 3);
     expect(isolate, contains('Future<T> request<T>(_ControlCmd command) =>'));
-    final int content = isolate.indexOf(
-      'Future<T> content<T>(_ContentCmd command) {',
-    );
-    expect(content, greaterThan(0));
-    final String body = isolate.substring(
-      content,
-      isolate.indexOf('\n  }\n', content),
-    );
+    // 按语法树取（BUG-5876）：引擎库 = fushidicts.dart 主壳 + engine_isolate.dart 等 part。
+    final String body = DartSource.library(
+      p.join(
+        root,
+        'packages',
+        'fushi_dictionary',
+        'lib',
+        'src',
+        'engine',
+        'fushidicts.dart',
+      ),
+    ).declarationCode('content', owner: '_EngineClient');
+    expect(body, startsWith('Future<T> content<T>(_ContentCmd command) {'));
     expect(body, contains('FushiDicts._specDerivation == null'));
     expect(body, contains('FushiDicts._derivationSettled().then('));
     // 门面上的内容命令一律经 _content（参数类型是 _ContentCmd，传控制命令编不过）。
@@ -311,11 +316,20 @@ void main() {
             .join('\n');
     final String code = codeOf(app);
     // 元数据写入的回调体里不许出现任何同步盘点（`*Sync(`）：它只登记一次异步派生。
-    final int rebuild = code.indexOf('void requestEngineReschedule() {');
-    expect(rebuild, greaterThan(0));
-    final String rebuildBody = code.substring(
-      rebuild,
-      code.indexOf('\n  }\n', rebuild),
+    // 两个入口都按语法树在查词服务里取（BUG-5876）。
+    final DartSource service = DartSource.library(
+      p.join(
+        root,
+        'fushi',
+        'lib',
+        'src',
+        'models',
+        'dictionary_lookup_service.dart',
+      ),
+    );
+    final String rebuildBody = service.declarationCode(
+      'requestEngineReschedule',
+      owner: 'DictionaryLookupService',
     );
     expect(
       RegExp(r'\w+Sync\(').allMatches(rebuildBody).map((m) => m.group(0)),
@@ -325,11 +339,9 @@ void main() {
     expect(rebuildBody, contains('scheduleEngine()'));
     // 派生有界（F7）：盘点套预算，且无论超时 / 抛异常都让登记给引擎的那份落定——
     // 否则之后的每一次查词都跟着挂起。
-    final int derive = code.indexOf('Future<bool> scheduleEngine() async {');
-    expect(derive, greaterThan(0));
-    final String deriveBody = code.substring(
-      derive,
-      code.indexOf('\n  }\n', derive),
+    final String deriveBody = service.declarationCode(
+      'scheduleEngine',
+      owner: 'DictionaryLookupService',
     );
     expect(
       deriveBody,

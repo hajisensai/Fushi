@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
+
 /// BUG-736 防回归守卫：浏览器扩展查词弹窗的主题变量必须与 app 内弹窗注入的**同一套** CSS
 /// 变量对齐。
 ///
@@ -34,21 +36,21 @@ void main() {
 
   /// `browserExtensionThemeColors()` 返回 map 里的所有 `'--x':` key。
   Set<String> serverThemeVars() {
-    final String src = read('lib/src/models/browser_extension_host.dart');
-    final int start = src.indexOf(
-      'browserExtensionThemeColors(String? colorScheme)',
+    // 按语法树取（BUG-5876）：公开入口转给共用的构建函数 _themeColorsFrom，map 在后者里。
+    final DartSource host = DartSource.library(
+      'lib/src/models/browser_extension_host.dart',
     );
     expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason:
-          'browserExtensionThemeColors(colorScheme) not found in '
-          'browser_extension_host.dart',
+      host.bodyCode(
+        'browserExtensionThemeColors',
+        owner: 'BrowserExtensionHost',
+      ),
+      contains('_themeColorsFrom('),
     );
-    // 方法体到第一个 `};`（map 字面量的结束）。
-    final int mapEnd = src.indexOf('};', start);
-    expect(mapEnd, greaterThan(start));
-    final String body = src.substring(start, mapEnd);
+    final String body = host.declarationCode(
+      '_themeColorsFrom',
+      owner: 'BrowserExtensionHost',
+    );
     return RegExp(
       r"'(--[a-z0-9-]+)':",
     ).allMatches(body).map((Match m) => m.group(1)!).toSet();

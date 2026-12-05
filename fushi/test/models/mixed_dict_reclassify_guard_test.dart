@@ -25,21 +25,23 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
-  late String appModel;
+  // 引擎排期 / 类型自愈在查词服务，导入删除在词典维护服务，装配在 AppModel：三份一起
+  // 按语法树查声明（BUG-5876；同名多处会红并列出所在文件）。
+  late DartSource app;
   // DictPathEntry / dictPathEntryOf / hasEmbeddedKanjiIn 自 c93f413131 起收进
   // fushi_dictionary（app 与无头服务端共用）。
   late String buckets;
+  late DartSource bucketsDart;
 
   setUpAll(() {
-    // 引擎排期 / 类型自愈在查词服务，导入删除在词典维护服务，装配在 AppModel。
-    appModel = <String>[
+    app = DartSource.files(<String>[
       'lib/src/models/app_model.dart',
       'lib/src/models/dictionary_lookup_service.dart',
       'lib/src/models/dictionary_maintenance_service.dart',
-    ].map((String path) => File(path).readAsStringSync()).join('\n');
+    ]);
     final File b = File(
       '../packages/fushi_dictionary/lib/src/engine/dictionary_buckets.dart',
     );
@@ -49,46 +51,19 @@ void main() {
       reason: 'dictionary_buckets.dart not found at ${b.absolute.path}',
     );
     buckets = b.readAsStringSync();
+    bucketsDart = DartSource.library(b.path);
   });
 
-  // 箭头函数（`=> ...;`）的声明切片：从签名到第一个 `;\n`。命名参数的 `{...}`
-  // 会让花括号配平截到参数表，所以不能复用 [bodyOf]。
-  String arrowDeclOf(String rawSrc, String sig) {
-    final String src = maskComments(rawSrc);
-    final int start = src.indexOf(sig);
-    expect(start, greaterThanOrEqualTo(0), reason: '$sig not found');
-    final int end = src.indexOf(';\n', start);
-    expect(end, greaterThan(start), reason: 'no ; after $sig');
-    return src.substring(start, end);
-  }
-
-  // 先剥注释再取函数体：本文件的判据全是「函数体里必须出现某字面量」，而这些
-  // 字面量在同一段代码的中文注释里逐字出现过好几次（本仓一天抓到过 6 起这种
-  // 守卫假绿）。统一走 helpers/source_guard.dart 的 maskComments。
-  String bodyOf(String rawSrc, String name) {
-    final String src = maskComments(rawSrc);
-    final int sig = src.indexOf(name);
-    expect(sig, greaterThanOrEqualTo(0), reason: '$name not found');
-    final int open = src.indexOf('{', sig);
-    expect(open, greaterThanOrEqualTo(0), reason: 'no { after $name');
-    int depth = 0;
-    for (int i = open; i < src.length; i++) {
-      final String c = src[i];
-      if (c == '{') depth++;
-      if (c == '}') {
-        depth--;
-        if (depth == 0) return src.substring(open, i + 1);
-      }
-    }
-    fail('unbalanced braces scanning $name');
-  }
+  // 本文件的判据全是「函数体里必须出现某字面量」，而这些字面量在同一段代码的中文注释里
+  // 逐字出现过好几次（本仓一天抓到过 6 起这种守卫假绿）：DartSource 返回的代码注释已
+  // 掩成空白。
+  String bodyOf(String name) => app.bodyCode(name);
+  String arrowDeclOf(String name) =>
+      bucketsDart.declarationCode(name, kind: DeclKind.function);
 
   group('TODO-622 mixed dictionary reclassification', () {
     test('_migrateDictionaryTypes self-heals stored kanji dicts via probe', () {
-      final String body = bodyOf(
-        appModel,
-        'Future<void> _migrateDictionaryTypes(',
-      );
+      final String body = bodyOf('_migrateDictionaryTypes');
       expect(
         body.contains('d.type == DictionaryType.kanji'),
         isTrue,
@@ -136,9 +111,9 @@ void main() {
     test('path-cache rebuild hands metadata to dictPathEntryOf', () {
       for (final m in <String>[
         // 装载 spec 只有这一处派生（元数据写入的重排也只是请求它跑一次）。
-        'Future<bool> _deriveEngineLoadSpecAndSchedule(',
+        '_deriveEngineLoadSpecAndSchedule',
       ]) {
-        final String body = bodyOf(appModel, m);
+        final String body = bodyOf(m);
         expect(
           body.contains('dictPathEntryOf('),
           isTrue,
@@ -155,16 +130,13 @@ void main() {
     });
 
     test('dictPathEntryOf derives hasKanji from metadata[hasKanji]', () {
-      final String body = arrowDeclOf(
-        buckets,
-        'DictPathEntry dictPathEntryOf(',
-      );
+      final String body = arrowDeclOf('dictPathEntryOf');
       expect(
         body.contains('hasKanji: hasEmbeddedKanjiIn('),
         isTrue,
         reason: 'DictPathEntry.hasKanji must come from hasEmbeddedKanjiIn',
       );
-      final String probe = arrowDeclOf(buckets, 'bool hasEmbeddedKanjiIn(');
+      final String probe = arrowDeclOf('hasEmbeddedKanjiIn');
       expect(
         probe.contains('metadata[kDictHasKanjiKey]'),
         isTrue,
@@ -180,10 +152,8 @@ void main() {
     });
 
     test('DictPathEntry carries a hasKanji field', () {
-      final int idx = buckets.indexOf('typedef DictPathEntry = ({');
-      expect(idx, greaterThanOrEqualTo(0));
-      final int close = buckets.indexOf('});', idx);
-      final String decl = buckets.substring(idx, close);
+      final String decl = bucketsDart.typeCode('DictPathEntry');
+      expect(decl, startsWith('typedef DictPathEntry = ({'));
       expect(
         decl.contains('bool hasKanji'),
         isTrue,

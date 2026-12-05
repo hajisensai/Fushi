@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
+
 /// 源码守卫（TODO-855）：手机外查词 warm-reuse 弹窗每次查词性能回退。
 ///
 /// 根因——`lib/popup_main.dart` 的 `onNewProcessText` 回调在 warm-reuse 路径上对
@@ -47,14 +49,13 @@ void main() {
           'popup_main 必须调用 refreshForWarmDictionaryPopup() —— 否则 warm-reuse '
           '弹窗看不到主 app 的 profile 切换 / 偏好 / 词典设置变化（功能回归）。',
     );
-    final String model = File(
-      'lib/src/lookup/popup_dictionary_entry.dart',
-    ).readAsStringSync();
-    final int at = model.indexOf(
-      'Future<bool> refreshForWarmDictionaryPopup() async {',
-    );
-    expect(at, greaterThan(0), reason: 'refreshForWarmDictionaryPopup 锚点不在了');
-    final String body = model.substring(at, model.indexOf('\n  }\n', at));
+    final String body =
+        DartSource.library(
+          'lib/src/lookup/popup_dictionary_entry.dart',
+        ).declarationCode(
+          'refreshForWarmDictionaryPopup',
+          owner: 'PopupDictionaryEntry',
+        );
     expect(
       body.contains('await _prefs.refreshFromDbIfChanged();'),
       isTrue,
