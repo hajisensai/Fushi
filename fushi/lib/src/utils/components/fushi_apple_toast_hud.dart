@@ -7,9 +7,12 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
 
-/// Apple toast 胶囊的圆角：单行高 48 时正好是全胶囊，多行退成圆角块（与
-/// Apple 版 SnackBar 同一形态）。
-const Radius _kAppleToastCorner = Radius.circular(24);
+/// Apple toast 胶囊的单行最小高度。
+const double _kAppleToastMinHeight = 48;
+
+/// Apple toast 胶囊的圆角：取单行高的一半，单行时正好是全胶囊，多行退成圆角块（与
+/// Apple 版 SnackBar 同一形态）。是由高度推出的几何形状，不是圆角档位 token。
+const Radius _kAppleToastCorner = Radius.circular(_kAppleToastMinHeight / 2);
 
 /// Apple 下语义图标的颜色：iOS 系统色（单色强调色主题下 info 就是黑 / 白）。
 Color? _appleSeverityColor(FushiAppleColors apple, ToastSeverity severity) {
@@ -67,7 +70,10 @@ class FushiAppleToastHud extends StatelessWidget {
     final Color? iconColor = _appleSeverityColor(apple, severity);
     final IconData? icon = this.icon;
     final Widget content = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 48, maxWidth: 480),
+      constraints: const BoxConstraints(
+        minHeight: _kAppleToastMinHeight,
+        maxWidth: 480,
+      ),
       child: Padding(
         padding: EdgeInsetsDirectional.only(
           start: icon != null ? 16 : 20,
