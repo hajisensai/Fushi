@@ -14,8 +14,8 @@ import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
-import '../../helpers/source_guard.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
+import '../../helpers/source_guard.dart';
 
 const List<MokuroImage> _pages = <MokuroImage>[
   MokuroImage(

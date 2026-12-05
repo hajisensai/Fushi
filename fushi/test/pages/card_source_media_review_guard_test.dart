@@ -272,7 +272,13 @@ void main() {
         );
       }
       expect(manga, contains('entry.copyWith(currentChapterIndex: index)'));
-      expect(manga, contains('chapter.key == widget.sourceReview!.chapterId'));
+      // 卡片来源定位只在装载链里套用一次（MangaChapterLoader，第 5 批拆漫画页 State）。
+      expect(
+        File(
+          'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
+        ).readAsStringSync(),
+        contains('chapter.key == sourceReview!.chapterId'),
+      );
       expect(manga, contains('_study.resetLedger();'));
     },
   );

@@ -9,8 +9,8 @@ import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
-import '../../helpers/source_guard.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
+import '../../helpers/source_guard.dart';
 
 /// 反馈 FhspOXxPl_：漫画阅读器「添加当前页为书签」快捷键。
 ///

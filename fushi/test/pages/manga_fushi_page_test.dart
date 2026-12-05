@@ -47,10 +47,10 @@ import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/real_until.dart';
-import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
 
 /// 暴露内存库的测试 [AppModel]：漫画页 post-frame 的 `_loadBook` 无需真实后端即可
 /// 查询。弹窗布局 getter 照 base_source_page 系测试惯例覆写（热槽 seed 会读）。

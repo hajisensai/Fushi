@@ -14,8 +14,8 @@ import 'package:fushi/src/stats/read_unit_ledger.dart';
 import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
-import '../../helpers/source_guard.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
+import '../../helpers/source_guard.dart';
 
 /// 漫画学习计时的输入侧：缩放 / 平移喂空闲门、开始方式、快捷键、空闲门随设置刷新。
 ///

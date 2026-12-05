@@ -7,8 +7,8 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 
-import '../helpers/source_guard.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-1888 回归：漫画阅读器必须有隐藏界面的方式。
 ///
@@ -238,8 +238,26 @@ void main() {
     });
 
     test('快捷键执行体走同一个 _toggleMangaChrome', () {
-      expect(pageSrc.contains('MangaReaderInputAction.toggleChrome'), isTrue);
-      expect(pageSrc.contains('_toggleMangaChrome();'), isTrue);
+      // 快捷键分派归 MangaReaderInputController（第 5 批拆漫画页 State），经宿主
+      // 出口 inputHostToggleChrome 落回页面同一个 _toggleMangaChrome。
+      final String inputSrc = maskComments(
+        File(
+          'lib/src/media/manga/reader/page/manga_reader_input_controller.dart',
+        ).readAsStringSync(),
+      );
+      expect(
+        RegExp(
+          r'if \(action == MangaReaderInputAction\.toggleChrome\) \{\s*'
+          r'_host\.inputHostToggleChrome\(\);',
+        ).hasMatch(inputSrc),
+        isTrue,
+      );
+      expect(
+        pageSrc.contains(
+          'void inputHostToggleChrome() => _toggleMangaChrome();',
+        ),
+        isTrue,
+      );
       expect(
         pageSrc.contains('onPressed: _toggleMangaChrome,'),
         isTrue,
