@@ -50,7 +50,7 @@ void main() {
       ),
     );
     final int guard = body.indexOf('!owner.isCurrent');
-    final int insert = body.indexOf('overlay.insert(entry)');
+    final int insert = body.indexOf('_selection.showActionBar(');
     expect(guard, lessThan(insert));
     expect(
       body.substring(guard, insert),
@@ -67,21 +67,25 @@ void main() {
         source,
         'ReaderSelectionCleared',
       );
-      expect(handler, contains('_removeSelectionActionBar()'));
+      expect(handler, contains('_selection.removeActionBar()'));
       expect(handler, isNot(contains('_clearReaderAppSelection')));
       expect(handler, isNot(contains('evaluateJavascript')));
     },
   );
 
   test('host teardown clears both the entry and its cached action payload', () {
+    final String controller = File(
+      'lib/src/pages/implementations/reader_fushi/controllers/'
+      'reader_selection_controller.dart',
+    ).readAsStringSync();
     final String body = maskComments(
-      methodBody(chrome, 'void _removeSelectionActionBar('),
+      methodBody(controller, 'void removeActionBar() {'),
     );
     expect(body, contains('remove()'));
     expect(body, contains('dispose()'));
-    expect(body, contains('_selectionActionBarEntry = null'));
-    expect(body, contains('_selectionActionData = null'));
-    expect(body, contains('_selectionActionSectionIndex = null'));
+    expect(body, contains('_actionBarEntry = null'));
+    expect(body, contains('_actionBarData = null'));
+    expect(body, contains('_actionBarSectionIndex = null'));
   });
   test('all audio modal routes await the shared selection boundary', () {
     final String clock = File(
@@ -168,7 +172,7 @@ void main() {
         source,
         'ReaderSelectionDragStarted',
       );
-      expect(handler, contains('_removeSelectionActionBar()'));
+      expect(handler, contains('_selection.removeActionBar()'));
       expect(handler, isNot(contains('_clearReaderAppSelection')));
       expect(handler, isNot(contains('evaluateJavascript')));
     },

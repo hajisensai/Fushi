@@ -245,11 +245,11 @@ extension _ReaderLookup on _ReaderFushiPageState {
         return;
       }
       if (!mounted) return;
-      _removeSelectionActionBar();
+      _selection.removeActionBar();
       // TODO-393 / BUG-缓存串味：每次新查词（换词 / 换句）都从「只制当前句」起步，丢弃
       // 上一个词的「上 N 句 / 下 N 句」上下文选择。热槽 WebView 复用使弹窗 DOM 不重载，
       // 草稿若不在此清空，上一个词攒的上下文会带到下一个词的卡（用户报「弹窗会缓存」）。
-      _miningDraft.clear();
+      _mining.draft.clear();
 
       _audiobook.pauseForLookup(
         PlaybackHoldReason.lookup,
@@ -288,15 +288,10 @@ extension _ReaderLookup on _ReaderFushiPageState {
             ),
           ),
         );
-        _cachedSentenceOffset = data.sentenceOffset;
-        _cacheMatchableSelection(data);
-        _cachedSelectionRange = null;
-        _cachedSentenceRange = null;
-        _cachedSelectionSectionIndex = null;
-        _audiobook.lookupCue = null;
         // 歌词点词不带插图：上一次正文原生选区抽出的图不属于这次查词，留着会被
-        // 片段导出渲进这张卡。
-        _resetSelectionImages();
+        // 片段导出渲进这张卡（[ReaderSelectionController.adoptLyricsTap] 一并清掉）。
+        _selection.adoptLyricsTap(data);
+        _audiobook.lookupCue = null;
         try {
           // TODO-678（BUG-005 同根因）：把歌词 cue context 的 evaluateJavascript 纳入
           // try —— 半销毁 WebView 上它抛 MissingPluginException，此前 eval 在 try 之外
@@ -323,33 +318,24 @@ extension _ReaderLookup on _ReaderFushiPageState {
               final SubtitleRematchFragment? frag =
                   SubtitleRematchCodec.tryDecode(fragId);
               if (frag != null) {
-                _cachedMatchableSelectionRange = (
-                  offset: frag.normCharStart,
-                  length: frag.normCharEnd - frag.normCharStart,
-                  text: data.text,
-                );
-                _cachedMatchableSentenceRange = (
-                  offset: frag.normCharStart,
-                  length: frag.normCharEnd - frag.normCharStart,
-                );
                 final StudySpan? studyRange = _studyRangeForAudioFragment(frag);
                 // 选区 / 句范围存的是收藏与制卡要落库的学习单位坐标（冻结口径），
-                // 在这里离开类型。
-                _cachedSelectionRange = studyRange == null
-                    ? null
-                    : (
-                        offset: studyRange.offset.value,
-                        length: studyRange.length,
-                        text: data.text,
-                      );
-                _cachedSentenceRange = studyRange == null
-                    ? null
-                    : (
-                        offset: studyRange.offset.value,
-                        length: studyRange.length,
-                      );
-                // BUG-492：歌词 cue 选区所属章号取自 fragment（与 _lookupSectionIndex 同源）。
-                _cachedSelectionSectionIndex = frag.sectionIndex;
+                // 在这里离开类型。BUG-492：歌词 cue 选区所属章号取自 fragment（与
+                // _lookupSectionIndex 同源）。
+                _selection.adoptLyricsFragment(
+                  audioSpan: (
+                    offset: frag.normCharStart,
+                    length: frag.normCharEnd - frag.normCharStart,
+                  ),
+                  text: data.text,
+                  studySpan: studyRange == null
+                      ? null
+                      : (
+                          offset: studyRange.offset.value,
+                          length: studyRange.length,
+                        ),
+                  sectionIndex: frag.sectionIndex,
+                );
               }
             }
             if (cueIdx != null &&
@@ -419,19 +405,12 @@ extension _ReaderLookup on _ReaderFushiPageState {
     final String sentence =
         appModel.currentMediaSource?.currentSentence.text ?? '';
     if (sentence.isEmpty) {
-      if (_currentSentenceIsFavorited) {
-        _rebuild(() => _currentSentenceIsFavorited = false);
+      if (_mining.currentSentenceFavorited) {
+        _rebuild(() => _mining.currentSentenceFavorited = false);
       }
       return;
     }
-    final sentenceRange =
-        _cachedSentenceRange ??
-        (_cachedSelectionRange != null
-            ? (
-                offset: _cachedSelectionRange!.offset,
-                length: _cachedSelectionRange!.length,
-              )
-            : null);
+    final ({int offset, int length})? sentenceRange = _selection.studySpan;
     // BUG-494：拿匹配条目的精确 id（未收藏 → null），供 toggle 用 removeById 精确删单条。
     final String? matchedId =
         await FavoriteSentenceRepository(appModel.database).matchedFavoriteId(
@@ -441,8 +420,8 @@ extension _ReaderLookup on _ReaderFushiPageState {
           normCharOffset: sentenceRange?.offset,
         );
     final bool favorited = matchedId != null;
-    if (mounted && favorited != _currentSentenceIsFavorited) {
-      _rebuild(() => _currentSentenceIsFavorited = favorited);
+    if (mounted && favorited != _mining.currentSentenceFavorited) {
+      _rebuild(() => _mining.currentSentenceFavorited = favorited);
     }
   }
 

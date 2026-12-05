@@ -170,7 +170,9 @@ import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_audiobook_binding.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_chapter_content_cache.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_lyrics_controller.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_mining_controller.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_page_turn_controller.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_selection_controller.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_study_clock_controller.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_viewport_controller.dart';
 import 'package:fushi_compute/fushi_compute.dart'
@@ -255,7 +257,6 @@ import 'package:fushi/src/utils/misc/floating_lyric_hint.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
 import 'package:fushi/src/utils/misc/debug_log_service.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
-import 'package:fushi/src/utils/misc/serial_task_queue.dart';
 import 'package:fushi/src/utils/misc/volume_key_channel.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
@@ -1617,7 +1618,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     final String sentence =
         appModel.currentMediaSource?.currentSentence.text.trim() ?? '';
     if (sentence.isEmpty) return null;
-    final ({int offset, int length})? range = _cachedSentenceRange;
+    final ({int offset, int length})? range = _selection.sentenceRange;
     return FavoriteLookupContext(
       sentence: sentence,
       sectionIndex: _favoriteSectionIndex,
@@ -1826,12 +1827,17 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
               .curlDuration,
     ),
   );
-  bool _readerTextContextMenuActive = false;
-  // BUG-1236：移动端长按拖选后的非模态选区操作条。旧 showMenu 的全屏
-  // ModalBarrier 会截断 WebView 手柄触摸；OverlayEntry 只让按钮区域命中。
-  OverlayEntry? _selectionActionBarEntry;
-  ReaderSelectionData? _selectionActionData;
-  int? _selectionActionSectionIndex;
+
+  /// 选区与悬停查词（查词选区快照、移动端选区操作条、Windows 文字右键单飞门、宿主侧
+  /// 悬停查词、滚动关弹窗的指针跟随、正文菜单点即关桥）的唯一持有者。滚动关弹窗转给
+  /// 正文的是手指位移的反向滚动（内容跟手，与原生触摸滚动同向）。
+  late final ReaderSelectionController _selection = ReaderSelectionController(
+    forwardScroll: (Offset d) => _evaluateScrollForward(
+      'window.scrollBy({left:${(-d.dx).toStringAsFixed(2)},'
+      "top:${(-d.dy).toStringAsFixed(2)},behavior:'auto'});",
+    ),
+    isMounted: () => mounted,
+  );
   // BUG-782 加固：PopScope 退出链（onWillPop 异步 flush + closeMedia）在途为真，
   // 并发退出触发（ESC 连按/退出按钮后再 ESC）合并为一次，防连退两级。
   bool _popInProgress = false;
@@ -1884,22 +1890,18 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   // 由 widget.initialBookmarkJump.preserveSavedPosition 在开书时置位；普通打开 / 真实
   // 书签跳转恒 false，照常 debounce / 退出 flush 保存。
   bool _suppressPositionPersist = false;
-  SourceReviewSession? _sourceReviewSession;
-  bool _sourceReviewWasActive = false;
-  bool _sourceReviewClosed = false;
-  bool get _sourceReviewActive =>
-      _sourceReviewClosed || (_sourceReviewSession?.isReview ?? false);
 
-  void _onSourceReviewChanged() {
+  /// 卡片来源回看会话变化（[ReaderMiningController.attachReview]）：回看刚结束（用户
+  /// 转为继续阅读）时恢复正常的进度 / 统计记录。
+  void _onSourceReviewChanged(bool ended) {
     if (!mounted) return;
-    if (_sourceReviewWasActive && !_sourceReviewActive) {
+    if (ended) {
       _position.cancelPendingPersist();
       _readLedger.reset();
       _suppressPositionPersist = false;
       _studyClock.sync();
       unawaited(_syncAndFlushPosition());
     }
-    _sourceReviewWasActive = _sourceReviewActive;
     setState(() {});
   }
 
@@ -2134,8 +2136,15 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       if (mounted) _rebuild(() {});
     },
   );
-  List<FavoriteSentence>? _favoriteSentencesForBookCache;
-  Future<List<FavoriteSentence>>? _favoriteSentencesForBookFuture;
+
+  /// 制卡与收藏（多句制卡草稿、制卡串行队列、本书收藏句缓存、当前句收藏态、卡片来源
+  /// 回看会话）的唯一持有者。
+  late final ReaderMiningController _mining = ReaderMiningController(
+    loadFavorites: () async =>
+        (await FavoriteSentenceRepository(appModel.database).getAll())
+            .where((FavoriteSentence s) => s.bookKey == widget.bookKey)
+            .toList(growable: false),
+  );
 
   // 重入守卫：「调整」面板从点击到 show 之间有 DB 读 await，快速连点会二次进入并
   // 弹出两个面板（BUG-026）。打开期间置 true、关闭后于 finally 复位。
@@ -2185,10 +2194,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       setState(() {});
     },
   );
-
-  /// 正文 / 歌词两个 WebView 上方的菜单（文本右键菜单、歌词顶栏「⋯」）点 WebView
-  /// 即关（[WebViewMenuDismissBridge]，macOS 上平台视图吞点击）。
-  final WebViewMenuDismissBridge _bodyMenuDismiss = WebViewMenuDismissBridge();
 
   /// 正文 / 歌词两个 WebView 的 JS 事件落地点（[ReaderJsRouter]：铸文档 id、剥信封、丢
   /// 过期文档的事件、释放悬停背压）。两个 WebView 都只注册各自这一个 router。
@@ -2560,28 +2565,24 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   ///
   /// BUG-4103：卡片来源回看横幅在场时它从窗口顶端画起（含状态栏 / 桌面顶栏那一条），
   /// 正文必须从横幅下沿开始——沉浸页「铺到窗口顶端」不适用。
-  double get _contentTopInset => _sourceReviewSession != null
+  double get _contentTopInset => _mining.review != null
       ? _topChromeInset
       : math.max(
           0,
           _viewport.topInset - FushiDesktopTitleBar.immersiveCaptionInset,
         );
 
-  /// 卡片来源回看横幅的内容高（不含系统顶 inset，横幅自己的 SafeArea 让出那一条）。
-  /// 与横幅自己的单行 / 两行判断同源（[SourceReviewBanner.reservedContentHeight]）：
-  /// 矮窗口（横屏手机）横幅并成 48dp 单行，这里若仍按两行的 100dp 预留，横幅槽位
-  /// 照样占掉顶部一大截（BUG-4733）。由 [didChangeDependencies] 按窗口尺寸维护，
-  /// 变化时与系统 inset 一样回喂 WebView。
-  double _sourceReviewBannerHeight = SourceReviewBanner.regularContentHeight;
-
   /// BUG-4103：顶部 chrome（顶栏 / 悬浮顶栏 / 进度 pill / 弹窗）排布的起点 = 系统顶
   /// inset + 回看横幅。横幅改成正文 Stack 上的浮层后，阅读器的几何（MediaQuery 全窗
   /// 尺寸 → dartPageWidth/Height、setChromeInsets）与 WebView 实际所占的窗口重新一致；
   /// 旧做法把横幅挂成 Scaffold.appBar，WebView 被压矮一个横幅，JS 却仍按全窗高度排版，
   /// 页底那一条（底部预留 + 末行）落到 WebView 之外。
-  double get _topChromeInset =>
-      _viewport.topInset +
-      (_sourceReviewSession != null ? _sourceReviewBannerHeight : 0);
+  ///
+  /// 横幅内容高与横幅自己的单行 / 两行判断同源
+  /// （[SourceReviewBanner.reservedContentHeight]，BUG-4733 矮窗口并成 48dp 单行），由
+  /// [didChangeDependencies] 按窗口尺寸经 [ReaderMiningController.adoptReviewBannerHeight]
+  /// 维护，变化时与系统 inset 一样回喂 WebView。
+  double get _topChromeInset => _viewport.topInset + _mining.reviewBannerInset;
 
   /// 歌词模式（独立 HTML 文档）此刻真正被顶部 chrome 占掉的高度：系统顶 inset +
   /// 顶栏预留（悬浮态顶栏不占正文位置，[_desktopHeaderReserve] 那时本就是 0）。
@@ -2629,10 +2630,11 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   @override
   void initState() {
     super.initState();
-    _sourceReviewSession = SourceReviewScope.read(context);
-    _sourceReviewWasActive = _sourceReviewActive;
-    _suppressPositionPersist = _sourceReviewActive;
-    _sourceReviewSession?.addListener(_onSourceReviewChanged);
+    _mining.attachReview(
+      SourceReviewScope.read(context),
+      onChanged: _onSourceReviewChanged,
+    );
+    _suppressPositionPersist = _mining.reviewActive;
     _attachControllerLookup();
     // 阅读计时开始方式：打开书这一刻定初值（手动 / 翻页后开始 = 先暂停）。
     _studyClock = ReaderStudyClockController(
@@ -2648,7 +2650,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       ),
       startMode: appModelNoUpdate.prefsRepo.readerStudyClockStartMode,
       idleTimeout: () => appModel.prefsRepo.readingIdleTimeout,
-      sourceReviewActive: () => _sourceReviewActive,
+      sourceReviewActive: () => _mining.reviewActive,
       audiobookPlaying: () => _audiobook.controller?.isPlaying ?? false,
       isMounted: () => mounted,
       onPauseStateChanged: () => _rebuild(() {}),
@@ -2944,7 +2946,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
     // Source links must resolve exactly. Ordinary stale bookmarks may fall
     // back to a saved position, which would show unrelated text for this card.
-    final CardSourceLink? sourceLink = _sourceReviewSession?.link;
+    final CardSourceLink? sourceLink = _mining.review?.link;
     if (sourceLink != null) {
       validateReaderSourceLocator(_book!, sourceLink);
     }
@@ -3014,8 +3016,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       // 底栏切）。无句长（制卡行 / 老收藏）→ -1 退回单点句首锚（旧行为）。
       // BUG-459: 临时浏览跳转（收藏 / 制卡历史）进入后不覆盖该书已保存的阅读进度——
       // 用户点进来看某句不该毁掉真正的阅读位置。普通书签跳转照常持久化。
-      _suppressPositionPersist = _sourceReviewSession != null
-          ? _sourceReviewActive
+      _suppressPositionPersist = _mining.review != null
+          ? _mining.reviewActive
           : bm.preserveSavedPosition;
       // 2026-10 书签恢复：持久化书签带页首精确字符偏移（[Bookmark.charOffset]，
       // 与 charAnchor 同计量）时同样走精确锚；只有旧书签（-1）才退回分数。
@@ -3100,7 +3102,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // + 有声书已挂载后（见 _onChapterLoadComplete）再切歌词，等价用户手动切、已知安全。
     _lyrics.leave();
     _lyrics.pendingRestore =
-        _sourceReviewSession == null &&
+        _mining.review == null &&
         ReaderFushiSource.instance.lyricsModeForBook(widget.bookKey);
 
     _audioCues.markSlotResolved();
@@ -3391,15 +3393,13 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 关书：排队中还没开始的取章 / 后台预取不再发起（在取的那一章照常写盘）。
     _onlineChapterLoader?.dispose();
     _onlineMissingImages?.dispose();
-    _bodyMenuDismiss.detach();
+    _selection.dispose();
     // 反馈 kEFPY4cuKZ：离开这本书 = 撤掉它的作品级配置覆盖层（全局配置从未改动）。
     WorkProfileScope.instance.leave(this);
     // 离开这本书 = 撤掉它登记的书本排版（全局设置从未被改写）。
     _settings?.leaveBookLayout(this);
     _pageTurn.dispose();
-    _stopFollowingScrollDismissPointer();
-    _sourceReviewClosed = _sourceReviewActive;
-    _sourceReviewSession?.removeListener(_onSourceReviewChanged);
+    _mining.dispose();
     // 歌词模式期间本页给控制器挂的「正文面脱开」（[_toggleLyricsMode] 进入分支）
     // 必须随页面一起撤：控制器是会话对象，开着后台播放时会比页面活得久，不撤的话
     // 再开书时正文不跟随音频、也不跨章。只在本页确实还在歌词模式时撤——退出歌词时
@@ -3469,7 +3469,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     WidgetsBinding.instance.removeObserver(this);
     _observedThemeNotifier?.removeListener(_onAppThemeMaybeChanged);
     _observedThemeNotifier = null;
-    _removeSelectionActionBar();
     _progressPollTimer?.cancel();
     _jumpAutoHideOrNull?.dispose();
     _jumpPrefsOrNull?.dispose();
@@ -3507,7 +3506,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // - 开启（=true）：只 detachReader，控制器留在 [AudiobookSession] 进程级常驻
     //   持有者里继续后台播放（保 TODO-291 阶段2 的后台续播）。
     appModel.audiobookSession.detachReader(this);
-    if ((_sourceReviewSession != null ||
+    if ((_mining.review != null ||
             !appModel.prefsRepo.audiobookBackgroundPlay) &&
         _audiobook.controller != null &&
         identical(
@@ -3574,7 +3573,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 返回无效，等句子停了那次返回才生效」。会话可见状态由同步首段负责，native 资源
     // 释放与「用户已经离开这一页」无因果关系，改 fire-and-forget（catchError 兜住
     // 平台异常，语义与 dispose 路径一致）。
-    if ((_sourceReviewSession != null ||
+    if ((_mining.review != null ||
             !appModel.prefsRepo.audiobookBackgroundPlay) &&
         _audiobook.controller != null &&
         identical(
@@ -3770,9 +3769,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     );
     // 两项都要记下，不能短路。
     final bool systemInsetChanged = _viewport.adoptSystemInsets(vp);
-    final bool insetChanged =
-        systemInsetChanged || bannerHeight != _sourceReviewBannerHeight;
-    _sourceReviewBannerHeight = bannerHeight;
+    final bool bannerChanged = _mining.adoptReviewBannerHeight(bannerHeight);
+    final bool insetChanged = systemInsetChanged || bannerChanged;
     if (insetChanged) {
       unawaited(_applyChromeInsets());
     }
@@ -3926,7 +3924,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                 // 卡片来源回看横幅（正文 Stack 顶层浮层）在场时页面最顶上是横幅的
                 // secondaryContainer 而不是纸色，顶栏跟横幅走（同一个 Theme）。
                 child: FushiTitleBarColorScope(
-                  colors: _sourceReviewSession == null
+                  colors: _mining.review == null
                       ? (background: bgColor, foreground: _themeTextColor())
                       : (
                           background: Theme.of(
@@ -4090,7 +4088,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                           _buildLyricsOverlay(),
                           // BUG-4103：卡片来源回看横幅（含它自己的状态栏那一条），高度与
                           // [_topChromeInset] 同源，正文 / 顶栏 / 弹窗都排在它下沿之下。
-                          if (_sourceReviewSession
+                          if (_mining.review
                               case final SourceReviewSession session)
                             Positioned(
                               key: const ValueKey<String>(
@@ -4459,50 +4457,10 @@ $liveConfigJs
     if (mounted) setState(() {});
   }
 
-  void _invalidateFavoriteSentenceCache() {
-    _favoriteSentencesForBookCache = null;
-    _favoriteSentencesForBookFuture = null;
-  }
-
-  Future<List<FavoriteSentence>> _loadFavoriteSentencesForBook() async {
-    final FavoriteSentenceRepository repo = FavoriteSentenceRepository(
-      appModel.database,
-    );
-    try {
-      final List<FavoriteSentence> favorites = (await repo.getAll())
-          .where((FavoriteSentence s) => s.bookKey == widget.bookKey)
-          .toList(growable: false);
-      _favoriteSentencesForBookCache = favorites;
-      return favorites;
-    } finally {
-      _favoriteSentencesForBookFuture = null;
-    }
-  }
-
-  Future<List<FavoriteSentence>> _favoriteSentencesForBook() {
-    final List<FavoriteSentence>? cached = _favoriteSentencesForBookCache;
-    if (cached != null) {
-      return Future<List<FavoriteSentence>>.value(cached);
-    }
-    return _favoriteSentencesForBookFuture ??= _loadFavoriteSentencesForBook();
-  }
-
-  Future<List<FavoriteSentence>> _favoriteSentencesForSection(
-    int section,
-  ) async {
-    final List<FavoriteSentence> favorites = await _favoriteSentencesForBook();
-    return favorites
-        .where(
-          (FavoriteSentence s) =>
-              s.bookKey == widget.bookKey && s.sectionIndex == section,
-        )
-        .toList(growable: false);
-  }
-
   Future<void> _applyChapterHighlights() async {
     if (_controller == null) return;
-    final List<FavoriteSentence> chapterFavs =
-        await _favoriteSentencesForSection(_currentChapter);
+    final List<FavoriteSentence> chapterFavs = await _mining
+        .favoritesForSection(_currentChapter);
     if (!mounted || _controller == null) return;
     if (chapterFavs.isEmpty) return;
     await _controller!.evaluateJavascript(
@@ -4547,7 +4505,7 @@ $liveConfigJs
 
   Future<void> _applyLyricsFavorites() async {
     if (_lyrics.controller == null) return;
-    final List<FavoriteSentence> all = await _favoriteSentencesForBook();
+    final List<FavoriteSentence> all = await _mining.favoritesForBook();
     final InAppWebViewController? lyrics = _lyrics.controller;
     if (lyrics == null || !mounted) return;
     final List<String> texts = all
@@ -4600,57 +4558,12 @@ $liveConfigJs
   /// [_chapterContent] 里随 HTML 一起建的那份。
   final LinkedHashMap<int, ({String html, ChapterTextMap? map})>
   _chapterTextMaps = LinkedHashMap<int, ({String html, ChapterTextMap? map})>();
-  ({int offset, int length, String text})? _cachedSelectionRange;
-  ({int offset, int length})? _cachedSentenceRange;
-
-  /// Audio alignment uses normalized UTF-16 characters, independent of the
-  /// learning-unit ranges used by reading progress and persisted favorites.
-  ({int offset, int length, String text})? _cachedMatchableSelectionRange;
-  ({int offset, int length})? _cachedMatchableSentenceRange;
-  int? _cachedSentenceOffset;
-
-  /// TODO-1127：选区那一刻抽取到的、夹在选区里的 EPUB 插图（`normOffset` = 图在整书归一化
-  /// 文本坐标里的位置，`-1` = 未知 → 兜底挂最前段；`bytes` = 已按需降采样的 PNG/JPEG）。
-  /// 与 [_cachedSelectionRange] 同一次原生选区解析原子写入，供片段导出把插图按相对顺序渲进
-  /// 卡片；空列表 = 选区无夹图（导出行为与旧版逐字节一致）。
-  List<({int normOffset, Uint8List bytes})> _cachedSelectionImages =
-      const <({int normOffset, Uint8List bytes})>[];
-
-  /// [_cachedSelectionImages] 属于哪一次选区。每次选区状态被重写或清空就换一个
-  /// （[_resetSelectionImages]）；抽图是异步的，抽完只有令牌还是发起时那个才写回，
-  /// 否则抽图期间的点词 / 关弹窗刚清掉的图会被旧选区的结果盖回来。
-  Object _selectionImagesOwner = Object();
-
-  /// BUG-492 (TODO-1053 Bug A)。选区发生那一刻 [_lookupSectionIndex] 的快照。收藏 /
-  /// 制卡写入的 `sectionIndex` 必须绑定到「选中该句时」渲染的真实章号，而不是写入时刻
-  /// 再读裸 [_currentChapter]——有声书连续推进 / 跨章滚动会在选区与写入之间异步改写
-  /// [_currentChapter]，把第 N 章的句子记成第 N+1 章 → 恢复端忠实跳错章、charAnchor 在
-  /// 错章内合法 → scrollToCharOffset 静默停错位。与 [_cachedSentenceRange] 同批（同一次
-  /// `onTextSelected` / 原生选区解析）原子写入，消除 Dart 侧 section 与选区异章。null =
-  /// 无缓存选区，消费点 [_favoriteSectionIndex] 回退当前 [_lookupSectionIndex]（旧行为）。
-  int? _cachedSelectionSectionIndex;
-  bool _currentSentenceIsFavorited = false;
 
   /// 收藏 / 制卡写入与「是否已收藏」判定统一取的 section 来源：优先用选区时刻快照的
-  /// [_cachedSelectionSectionIndex]（绑定到选中句所在真实章），无快照时回退当前
-  /// [_lookupSectionIndex]（首次收藏无前置查词等场景，行为与旧版一致）。
+  /// [ReaderSelectionController.sectionIndex]（BUG-492：绑定到选中句所在真实章），无快照
+  /// 时回退当前 [_lookupSectionIndex]（首次收藏无前置查词等场景，行为与旧版一致）。
   int get _favoriteSectionIndex =>
-      _cachedSelectionSectionIndex ?? _lookupSectionIndex;
-
-  /// TODO-270 F/G「查词窗口多句合一制卡」(乙方案)：会话级制卡草稿缓冲。弹窗点「+句」
-  /// 把当前句（+句子音频区间）推进这里，连续查多句累积；制卡时合成一段写入卡片
-  /// sentence 字段（[joinMinedSentences]），音频区间合并（[mergeMiningAudioRanges]，
-  /// 跨章/跨音频文件退化为只合文本）。制卡成功或关闭弹窗栈后清空。书籍 + 有声书共用
-  /// 同一 reader 页 / currentSentence 链路，区别只在裁句子音频。
-  final MiningSentenceDraft _miningDraft = MiningSentenceDraft();
-
-  /// TODO-644 / BUG-357：制卡串行化队列。`onMineFromPopup` / `onUpdateFromPopup` 都把
-  /// 自己的 prepare→mine 工作经 [SerialTaskQueue.enqueue] 挂到队列尾，保证同一时刻只跑
-  /// 一张卡的制卡序列。快速连制两张卡（来自两个 mine button，popup.js 的 per-button
-  /// guard 互不影响）时，第二张排队等第一张完成后再跑，杜绝两次 prepare 在
-  /// `extractAudioSegment` 的 await 处交错改写共享成员。配合 [_prepareMiningContext] 的
-  /// await 前快照，双保险：快照消除单次错配，串行化消除连制交错。
-  final SerialTaskQueue _miningQueue = SerialTaskQueue();
+      _selection.sectionIndex ?? _lookupSectionIndex;
 
   /// reader（书籍/有声书）支持「+句」累积草稿。
   @override
@@ -4659,14 +4572,8 @@ $liveConfigJs
   @override
   void clearDictionaryResult() {
     _audiobook.lookupCue = null;
-    _cachedSelectionRange = null;
-    _cachedSentenceRange = null;
-    _cachedMatchableSelectionRange = null;
-    _cachedMatchableSentenceRange = null;
-    _cachedSentenceOffset = null;
-    _resetSelectionImages();
-    _cachedSelectionSectionIndex = null;
-    _currentSentenceIsFavorited = false;
+    _selection.clear();
+    _mining.currentSentenceFavorited = false;
     appModel.currentMediaSource?.clearCurrentCueSentence();
     super.clearDictionaryResult();
   }
@@ -4687,8 +4594,8 @@ $liveConfigJs
     }
     final InAppWebViewController? controller = _controller;
     if (controller == null || (prevCount <= 0 && nextCount <= 0)) {
-      _miningDraft.setContext();
-      return _miningDraft.length;
+      _mining.draft.setContext();
+      return _mining.draft.length;
     }
     Object? raw;
     try {
@@ -4699,8 +4606,8 @@ $liveConfigJs
         ),
       );
     } catch (_) {
-      _miningDraft.setContext();
-      return _miningDraft.length;
+      _mining.draft.setContext();
+      return _mining.draft.length;
     }
     final parsed = ReaderSelectionScripts.surroundingSentencesFromResult(raw);
     MiningDraftSentence toEntry(SurroundingSentence s) => MiningDraftSentence(
@@ -4711,11 +4618,11 @@ $liveConfigJs
         normLength: s.normLength,
       ),
     );
-    _miningDraft.setContext(
+    _mining.draft.setContext(
       prev: <MiningDraftSentence>[for (final s in parsed.prev) toEntry(s)],
       next: <MiningDraftSentence>[for (final s in parsed.next) toEntry(s)],
     );
-    return _miningDraft.length;
+    return _mining.draft.length;
   }
 
   /// 「选择句子上下文」对话框里手改某一句文本：只把草稿里 [slot] 第 [index] 句的
@@ -4728,7 +4635,7 @@ $liveConfigJs
     int index,
     String text,
   ) async {
-    _miningDraft.editSentence(slot: slot, index: index, text: text);
+    _mining.draft.editSentence(slot: slot, index: index, text: text);
   }
 
   /// 「选择句子上下文」对话框里移除 / 恢复某一句前文/后文：直接转调草稿模型。
@@ -4738,29 +4645,33 @@ $liveConfigJs
     int index,
     bool removed,
   ) async {
-    _miningDraft.setSentenceRemoved(slot: slot, index: index, removed: removed);
+    _mining.draft.setSentenceRemoved(
+      slot: slot,
+      index: index,
+      removed: removed,
+    );
   }
 
   /// TODO-382 / TODO-393：弹窗点「清空已加句子」清掉本次查词的上下文选择（回到只制
   /// 当前句），回传清空后的句数（恒 0）。给用户一个明确、可见的撤销入口。
   @override
   Future<int> onClearSentenceDraftToDraft() async {
-    _miningDraft.clear();
-    return _miningDraft.length;
+    _mining.draft.clear();
+    return _mining.draft.length;
   }
 
   /// Niratan「制卡前调整·选择句子上下文」：把当前草稿真实上下文句 + 当前正查句 + 词偏移
   /// 打包给弹窗预览。当前句取制卡同一来源（[MediaSource.currentSentence]，见
-  /// [_prepareMiningContext]），词偏移取查词时缓存的 [_cachedSentenceOffset]，保证预览
+  /// [_prepareMiningContext]），词偏移取查词时缓存的 [ReaderSelectionController.sentenceOffset]，保证预览
   /// 与真正落卡的 sentence 字段一致。
   @override
   Future<Map<String, Object?>> onSentenceContextPreviewFromDraft() async {
     final String current =
         appModel.currentMediaSource?.currentSentence.text ?? '';
     return buildSentenceContextPreview(
-      draft: _miningDraft,
+      draft: _mining.draft,
       current: current,
-      currentOffset: _cachedSentenceOffset,
+      currentOffset: _selection.sentenceOffset,
     );
   }
 
@@ -4853,7 +4764,7 @@ $liveConfigJs
   Future<MinePopupResult> onMineFromPopup(Map<String, String> fields) {
     // TODO-644 / BUG-357：经制卡串行队列执行，杜绝快速连制两张卡时两次 prepare→mine
     // 在 extractAudioSegment 的 await 处交错。第二张排队等第一张完成（不丢弃请求）。
-    return _miningQueue.enqueue(() => _onMineFromPopupInner(fields));
+    return _mining.enqueueMining(() => _onMineFromPopupInner(fields));
   }
 
   @override
@@ -4863,7 +4774,7 @@ $liveConfigJs
   ) {
     // TODO-644 / BUG-357：覆盖同样经制卡串行队列，与制卡共用同一条队列尾（两者都读
     // 同一组共享成员），避免「连制 + 覆盖」交错。
-    return _miningQueue.enqueue(() => _onUpdateFromPopupInner(noteId, fields));
+    return _mining.enqueueMining(() => _onUpdateFromPopupInner(noteId, fields));
   }
 
   // ── Spread (two-page) support ──────────────────────────────────────
@@ -4909,7 +4820,7 @@ $liveConfigJs
     // TODO-270 F/G：整条查词浮层栈关闭 = 一次「查词会话」结束，丢弃未制卡的多句
     // 草稿（避免下次查词带着上次没用掉的累积句）。制卡成功已在 onMineFromPopup
     // 清过，这里兜住「攒了几句但没制卡就关掉」的情况。
-    _miningDraft.clear();
+    _mining.draft.clear();
     // 页内弹窗栈关了：放手页内查词暂停。副屏查词仍开着时它继续按住，由它关闭时续播。
     _audiobook.releaseLookupPause(PlaybackHoldReason.lookup, resume: true);
     final int dismissedGeneration = activeLookupGeneration;
@@ -5125,17 +5036,6 @@ $liveConfigJs
 
   // ── Shift+Hover：宿主侧悬停查词（dismiss barrier + 正文 WebView）──────────
 
-  /// 宿主腿的门控 + 8px 节流（BUG-2508），barrier 与正文 WebView 两个入口共用一把
-  /// 锚，同一位置不会被两处各查一次。
-  final ReaderHostHoverLookupGate _hostHoverGate = ReaderHostHoverLookupGate();
-
-  /// 最后一次落在正文 WebView 盒内的指针位置（WebView 局部 == CSS 视口坐标）。
-  /// 由正文 [MouseRegion] 与 dismiss barrier 两个 hover 入口共同维护；指针离开
-  /// 正文（且没有弹窗盖着——弹窗一出 barrier 接管 hover，正文 MouseRegion 会先
-  /// 收到一次 exit，那不是真离开）时清空。Shift 按下沿用它在**静止光标**处直接
-  /// 查词（BUG-880 视频页同款：hover 只在移动时派发，停着按 Shift 没有事件）。
-  Offset? _lastWebViewHoverLocal;
-
   @override
   void onDismissBarrierHover(PointerHoverEvent event) {
     // 连续查词（和鼠标一样）：弹窗出现后，全屏 dismiss barrier 盖在 WebView 之上，
@@ -5144,7 +5044,7 @@ $liveConfigJs
     // Shift 一路滑，命中新词就 _selectTextAt 换词。换词经 _runLookupAndHighlight →
     // prunePopupStack(0) 复用热槽无缝替换（不叠层、不白屏，BUG-092/482 已验证），
     // 命中同一个词由 JS selectText 的 fromHover 同词短路挡住（不重复 fire、不闪、不刷
-    // FFI）。8px 平方阈值在 [_hostHoverGate] 里，避免每像素抖动都查。
+    // FFI）。8px 平方阈值在 [ReaderSelectionController.shouldHostHoverLookup] 里，避免每像素抖动都查。
     // TODO-806 真坐标系修复：[event.localPosition] 是相对**dismiss barrier**
     // （Positioned.fill 铺满页面 Stack）的逻辑像素，而 WebView 被 chrome inset
     // （顶栏 [_readerTopOffset] / 底栏预留）挤在 Stack 内部、原点 ≠ barrier 原点。
@@ -5161,7 +5061,7 @@ $liveConfigJs
     final Offset local = (obj is RenderBox && obj.attached && obj.hasSize)
         ? obj.globalToLocal(event.position)
         : event.localPosition;
-    _lastWebViewHoverLocal = local;
+    _selection.noteHover(local);
     // barrier 上**只认 Shift**（五平台共用、与改宿主腿之前一字不差）：弹窗开着时
     // 鼠标要从正文挪进弹窗滚动/点按钮，路上每越过一个词都换词的话永远够不到弹窗。
     // 「悬停即查词」偏好只作用于正文 MouseRegion 入口（JS 腿在 barrier 盖住时同样
@@ -5218,69 +5118,12 @@ $liveConfigJs
     );
   }
 
-  /// 拖动认领后正在跟随的指针：barrier 随弹窗关闭而卸载，同一根手指剩余的移动由
-  /// 这里经 [PointerRouter] 继续转给正文，直到抬起 / 取消。
-  int? _scrollDismissFollowPointer;
-  Offset _scrollDismissPending = Offset.zero;
-  bool _scrollDismissFlushing = false;
-
+  /// 拖动认领指针后关整栈，剩余位移由 [ReaderSelectionController.followScrollDismissPointer]
+  /// 跟随转给正文。
   @override
   void onDismissBarrierScrollDrag(int pointer, Offset delta) {
     clearDictionaryResult();
-    _stopFollowingScrollDismissPointer();
-    _scrollDismissFollowPointer = pointer;
-    GestureBinding.instance.pointerRouter.addRoute(
-      pointer,
-      _onScrollDismissFollowEvent,
-    );
-    _queueScrollDismissForward(delta);
-  }
-
-  void _onScrollDismissFollowEvent(PointerEvent event) {
-    if (event is PointerMoveEvent) {
-      _queueScrollDismissForward(event.delta);
-    } else if (event is PointerPanZoomUpdateEvent) {
-      _queueScrollDismissForward(event.panDelta);
-    } else if (event is PointerUpEvent ||
-        event is PointerCancelEvent ||
-        event is PointerPanZoomEndEvent) {
-      _stopFollowingScrollDismissPointer();
-    }
-  }
-
-  void _stopFollowingScrollDismissPointer() {
-    final int? pointer = _scrollDismissFollowPointer;
-    if (pointer == null) return;
-    _scrollDismissFollowPointer = null;
-    GestureBinding.instance.pointerRouter.removeRoute(
-      pointer,
-      _onScrollDismissFollowEvent,
-    );
-  }
-
-  /// 手指位移 → 正文反向滚动（内容跟手，与原生触摸滚动同向）。上一段 JS 未返回前
-  /// 的位移合并成一次，避免每个指针事件各发一次 evaluateJavascript。
-  void _queueScrollDismissForward(Offset fingerDelta) {
-    _scrollDismissPending += fingerDelta;
-    if (_scrollDismissFlushing) return;
-    unawaited(_flushScrollDismissForward());
-  }
-
-  Future<void> _flushScrollDismissForward() async {
-    _scrollDismissFlushing = true;
-    try {
-      while (mounted && _scrollDismissPending != Offset.zero) {
-        final Offset d = _scrollDismissPending;
-        _scrollDismissPending = Offset.zero;
-        await _evaluateScrollForward(
-          'window.scrollBy({left:${(-d.dx).toStringAsFixed(2)},'
-          "top:${(-d.dy).toStringAsFixed(2)},behavior:'auto'});",
-        );
-      }
-    } finally {
-      _scrollDismissFlushing = false;
-      _scrollDismissPending = Offset.zero;
-    }
+    _selection.followScrollDismissPointer(pointer, delta);
   }
 
   Future<void> _evaluateScrollForward(String js) async {
@@ -5303,7 +5146,7 @@ $liveConfigJs
   /// 查词。[hoverAutoLookup] 由调用方按入口决定，barrier 恒 false。
   /// TODO-851：悬停是 hover 路径，传 fromHover:true，命中空白不触发 onTapEmpty。
   void _hostHoverLookupAt(Offset local, {required bool hoverAutoLookup}) {
-    if (!_hostHoverGate.shouldLookup(
+    if (!_selection.shouldHostHoverLookup(
       local,
       shiftPressed: ReaderFushiSource.instance.hoverLookupModifier.isPressed(),
       hoverAutoLookup: hoverAutoLookup,
@@ -5328,7 +5171,7 @@ $liveConfigJs
         !readerHostHoverPointInside(local, obj.size)) {
       return;
     }
-    _lastWebViewHoverLocal = local;
+    _selection.noteHover(local);
     _hostHoverLookupAt(
       local,
       hoverAutoLookup: ReaderFushiSource.instance.hoverAutoLookup,
@@ -5340,8 +5183,7 @@ $liveConfigJs
   /// [onDismissBarrierHover] 接力更新）。
   void _handleWebViewHostHoverExit(PointerExitEvent event) {
     if (isDictionaryShown) return;
-    _lastWebViewHoverLocal = null;
-    _hostHoverGate.reset();
+    _selection.clearHover();
   }
 
   /// BUG-2508（对齐视频页 BUG-880）：Shift 按下瞬间在最后指针位置直接查词，不必
@@ -5359,9 +5201,8 @@ $liveConfigJs
   void _triggerShiftLookupAtLastPointer() {
     if (!hostOwnsWebViewHoverLookup) return;
     if (_focusNavEnabled && _caretActive) return;
-    final Offset? local = _lastWebViewHoverLocal;
+    final Offset? local = _selection.takeShiftLookupPoint();
     if (local == null) return;
-    _hostHoverGate.markLookedUp(local);
     _selectTextAt(local.dx, local.dy, fromHover: true);
   }
 
@@ -5445,11 +5286,11 @@ $liveConfigJs
         child: DictionaryPopupToolGroup(
           children: [
             FushiIconButton(
-              icon: _currentSentenceIsFavorited
+              icon: _mining.currentSentenceFavorited
                   ? Icons.star
                   : Icons.star_border,
               size: kDictionaryPopupTopActionIconSize,
-              enabledColor: _currentSentenceIsFavorited
+              enabledColor: _mining.currentSentenceFavorited
                   ? theme.colorScheme.primary
                   : null,
               onTap: _toggleFavoriteSentence,

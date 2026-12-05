@@ -76,8 +76,8 @@ void main() {
     expect(
       src,
       contains(
-        '_suppressPositionPersist = _sourceReviewSession != null\n'
-        '          ? _sourceReviewActive\n'
+        '_suppressPositionPersist = _mining.review != null\n'
+        '          ? _mining.reviewActive\n'
         '          : bm.preserveSavedPosition;',
       ),
       reason: '临时浏览跳转据 preserveSavedPosition 置位抑制标记',

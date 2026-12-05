@@ -10,7 +10,7 @@ part of '../reader_fushi_page.dart';
 /// The `@override` thin shells `onMineFromPopup` / `onUpdateFromPopup` stay in
 /// the main shell (Dart extensions cannot satisfy a superclass virtual
 /// contract); they delegate into `_onMineFromPopupInner` / `_onUpdateFromPopupInner`
-/// here via the shared `_miningQueue`.
+/// here via `_mining.enqueueMining`.
 extension _ReaderMining on _ReaderFushiPageState {
   /// TODO-270 D：reader 制卡/覆盖共用的「构造制卡上下文」。返回构造好的
   /// [AnkiMiningContext] 与一个 `cleanup` 闭包（清理句子音频临时目录，调用方在 mine/
@@ -29,7 +29,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     // TODO-270 F/G「查词窗口多句合一制卡」(乙方案)：把已累积的草稿句 + 当前句合成一段
     // 写入卡片 sentence 字段；草稿为空时等价于原来的单句（joinMinedSentences 单句
     // 直接 trim 返回）。音频区间同理合并（跨章/跨音频文件退化为只合文本）。
-    final String sentence = _miningDraft.composeText(currentSentence);
+    final String sentence = _mining.draft.composeText(currentSentence);
 
     // TODO-1388 / BUG-703：制卡封面解析必须与书架网格 (_resolveCoverUrl) 对称。
     // 旧逻辑只有裸 File(p.join(_extractDir!, coverHref)).existsSync()，对大小写不
@@ -49,20 +49,20 @@ extension _ReaderMining on _ReaderFushiPageState {
     // TODO-644 / BUG-357：在第一个 await（句子音频裁剪，可让出事件循环数百 ms）之前，
     // 把所有「制卡上下文要用」的共享可变成员快照成局部 final。否则在 await 悬挂期间，
     // 第二次查词（`_handleTextSelected` 在其首个 await 前同步改写 currentCueSentence /
-    // _cachedSentenceOffset）会把这些成员改成第二个词的值，导致第一张卡的 cue 句 / 加粗
+    // 选区快照）会把这些成员改成第二个词的值，导致第一张卡的 cue 句 / 加粗
     // 偏移与第二个词错配（或第二次中途清空时丢失）。await 之后一律只读这些局部值，消除
     // 「await 后读可变成员」整类时序漏洞。
     // 扩展上下文后两个句子字段必须对应同一段音频；未扩展时保留原 cue 全文。
-    final String snapshotCueSentence = _miningDraft.isEmpty
+    final String snapshotCueSentence = _mining.draft.isEmpty
         ? appModel.currentMediaSource?.currentCueSentence.text ?? ''
         : sentence;
-    final int? snapshotSentenceOffset = _cachedSentenceOffset;
-    // 同一条快照纪律：制卡位置读的是 _cachedSentenceRange / 位置机的可信位置，
+    final int? snapshotSentenceOffset = _selection.sentenceOffset;
+    // 同一条快照纪律：制卡位置读的是选区快照的句范围 / 位置机的可信位置，
     // 两个都会被 await 悬挂期间的第二次查词（或一次翻页）改写，必须在这里定格。
     final int? snapshotCharPosition = _miningCharPosition();
     // 来源回看锚点走学习单位口径（与回看的 charAnchor / 落点句标记 / 校验同一把尺子），
-    // 不是 _miningSpanRange() 的音频匹配坐标——两套计数不同，混用会让回看高亮整体错位。
-    final ({int offset, int length})? sourceRange = _miningStudySpan();
+    // 不是 [ReaderSelectionController.matchableSpan] 的音频匹配坐标——两套计数不同，混用会让回看高亮整体错位。
+    final ({int offset, int length})? sourceRange = _selection.studySpan;
     // 写进卡片的句子音频区间：草稿上下文合并 + 本次起止偏移。CardSourceLink 记的区间
     // 与下面裁音频用的区间必须是**同一个值**（回放跳转与卡上音频对得上），对话框试听
     // 也经同一个 [_miningSentenceAudioClip]（BUG-2196 ②：听到什么就压出什么）。
@@ -80,8 +80,7 @@ extension _ReaderMining on _ReaderFushiPageState {
             uid: sourceUid,
             bookKey: widget.bookKey,
             sourceId:
-                _sourceReviewSession?.link.sourceId ??
-                CardSourceLink.newSourceId(),
+                _mining.review?.link.sourceId ?? CardSourceLink.newSourceId(),
             chapterIndex: _favoriteSectionIndex,
             charOffset: sourceOffset,
             charLength: sourceRange?.length,
@@ -207,8 +206,8 @@ extension _ReaderMining on _ReaderFushiPageState {
         // audio"). Surface a toast like the export-failure path, then continue.
         debugPrint(
           '[ReaderFushi] mine: audio present but no sentence-audio range '
-          '(lookupCue=null, sentenceRange=${_cachedSentenceRange != null}, '
-          'draftSentences=${_miningDraft.length}).',
+          '(lookupCue=null, sentenceRange=${_selection.sentenceRange != null}, '
+          'draftSentences=${_mining.draft.length}).',
         );
         FushiToast.showMine(
           msg: t.card_mined_without_sentence_audio,
@@ -244,7 +243,7 @@ extension _ReaderMining on _ReaderFushiPageState {
         : null;
 
     // TODO-644 / BUG-357：用 await 前的快照值构造上下文（cue 句 / 加粗偏移），不再
-    // 读 currentCueSentence / _cachedSentenceOffset 这两个会被并发查词改写的可变成员。
+    // 读 currentCueSentence / 选区快照句偏移这两个会被并发查词改写的可变成员。
     //
     // P4 身份/显示二分：[AnkiMiningContext.documentTitle] 只喂 `{document-title}`
     // 卡片字段（经 base_anki_repository 的 renderMediaPayload → buildMinedFields，
@@ -298,20 +297,13 @@ extension _ReaderMining on _ReaderFushiPageState {
     return (context: miningContext, cleanup: cleanupSentenceAudioTempDir);
   }
 
-  /// 本次制卡在本章的学习单位范围（句级优先、退到选区），卡片来源链接、制卡历史与
-  /// 制卡位置共用这一个口径，见 [readerSourceStudySpan]。
-  ({int offset, int length})? _miningStudySpan() => readerSourceStudySpan(
-    sentence: _cachedSentenceRange,
-    selection: _cachedSelectionRange,
-  );
-
   /// 制卡所在的**全书绝对学习字数位置**（`countStudyChars` 口径，与状态行「已读字数」
   /// 和 `study_segments.chars` 同一根数轴，所以卡片上的数字和用户看到的进度对得上）；
   /// 取不到锚点时返回 `null`。
   ///
   /// 两级锚，第一级与 [_recordMinedSentence] 落库的制卡历史**同源**（同一个 section +
   /// 同一个句内偏移），所以卡片上的数字和「制卡历史」里那条能跳到同一处：
-  /// ① 句锚（[_cachedSentenceRange]，无句级 span 时退到 [_cachedSelectionRange]）——
+  /// ① 句锚（[ReaderSelectionController.studySpan]：句级 span，无句级时退到选区）——
   ///    制卡的那句话在本章的偏移，精确到句；
   /// ② 视口锚（位置机的可信位置 [ReadingPositionState.committed]，当前页首字符）——纯图片页 / caret 探测失败
   ///    时句锚为空，退到「读到这一页」的粒度。
@@ -321,7 +313,7 @@ extension _ReaderMining on _ReaderFushiPageState {
   /// **绝不退化成 0**：那会把一整批卡片假标成「书首第 0 字」，比不写更坏——用户看不出
   /// 这些数字是编的。
   int? _miningCharPosition() {
-    final ({int offset, int length})? sentenceRange = _miningStudySpan();
+    final ({int offset, int length})? sentenceRange = _selection.studySpan;
     final int absolute = absoluteCharOffsetOf(
       chapterCumulativeChars: _chapterCumulativeChars,
       chapterCharCounts: _chapterCharCounts,
@@ -366,7 +358,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     int startDeltaMs = 0,
     int endDeltaMs = 0,
   }) {
-    final AudioPlaybackRange? composed = _miningDraft.composeAudioRange(
+    final AudioPlaybackRange? composed = _mining.draft.composeAudioRange(
       _currentSentenceAudioRange(),
     );
     if (composed == null) return null;
@@ -401,7 +393,7 @@ extension _ReaderMining on _ReaderFushiPageState {
 
     final MineOutcome outcome;
     try {
-      final SourceReviewSession? review = _sourceReviewSession;
+      final SourceReviewSession? review = _mining.review;
       outcome = review == null
           ? await repo.mineEntry(
               rawPayloadJson: jsonEncode(fields),
@@ -420,7 +412,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     // 牌组名由后端随成功结果带回（outcome.deckName，BUG-1549）。
     final described = describeMineOutcome(
       outcome,
-      overwrite: _sourceReviewSession != null,
+      overwrite: _mining.review != null,
     );
     // 制卡成功计入书籍统计（reader 走 BaseSourcePageState.onMineFromPopup，不
     // mixin DictionaryPageMixin，故自调 recordMiningEvent，来源固定 book）。失败吞掉记日志。
@@ -440,7 +432,7 @@ extension _ReaderMining on _ReaderFushiPageState {
         term: fields['expression'],
         reading: fields['reading'],
         // 反馈 JNyykxvuY9：成功带「撤销」；进待发队列带「查看队列」；复习库要升级带「打开复习」。
-        action: _sourceReviewSession != null
+        action: _mining.review != null
             ? null
             : mineResultToastAction(
                 repo,
@@ -450,7 +442,7 @@ extension _ReaderMining on _ReaderFushiPageState {
       );
       // TODO-270 F/G：合并卡已落地 → 清空多句草稿（popup.js 同事件把角标清零，
       // 两端在同一事件归零、不漂移）。下一次查词从空草稿重新累积。
-      _miningDraft.clear();
+      _mining.draft.clear();
       // TODO-270 D：AnkiConnect 成功制卡带回 note id（noteId 非空），让弹窗把这张
       // 标记为「最新可改」第三态；AnkiDroid 的 noteId 恒为 null（优雅降级，进不了
       // 第三态）。ankiConnect 沿用旧的「成功即可同步刷新 ✓」语义。
@@ -466,7 +458,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     int noteId,
     Map<String, String> fields,
   ) async {
-    if (_sourceReviewSession != null) return _onMineFromPopupInner(fields);
+    if (_mining.review != null) return _onMineFromPopupInner(fields);
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
     // 覆写同样认「高级制卡」的媒体类覆盖项（卡组覆盖对覆写无效，卡留在原卡组）。
     final prepared = await _prepareMiningContext(
@@ -607,7 +599,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     try {
       final int section =
           context.sourceLink?.chapterIndex ?? _favoriteSectionIndex;
-      final ({int offset, int length})? sentenceRange = _miningStudySpan();
+      final ({int offset, int length})? sentenceRange = _selection.studySpan;
       await appModel.database.addMinedSentence(
         source: kStatSourceBook,
         dateKey: statTodayKey(),
