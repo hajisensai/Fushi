@@ -25,7 +25,8 @@ import '../test_flow/dist_snapshot.dart';
 import '../test_flow/heavy_budget.dart'
     show HeavyKind, heavyNeedFor, testMemScope;
 import '../test_flow/heavy_exit_codes.dart';
-import '../test_flow/heavy_job.dart' show withHeavyWorktreeForRun;
+import '../test_flow/heavy_job.dart'
+    show heavyLocalJobCapMb, withHeavyWorktreeForRun;
 import '../test_flow/flutter_test_failure_filter.dart'
     show renderFlutterTestFailureSummary;
 import '../test_flow/suite_timings.dart';
@@ -781,7 +782,9 @@ Future<int> runSchedTestJob(
           SchedLocalRunner(
             repoRoot: spec.repoRoot,
             work: work,
-            capMb: spec.localCapMb,
+            // This machine's Job ceiling, not the kind's: the kind's goes
+            // to the scheduler for the other machines (BUG-5862).
+            capMb: heavyLocalJobCapMb(spec.localCapMb),
           ),
       log: log,
     ).run();

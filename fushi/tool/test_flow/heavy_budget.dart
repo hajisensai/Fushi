@@ -37,8 +37,12 @@ class HeavyNeed {
 
   final HeavyKind kind;
 
-  /// Hard ceiling (Windows job memory limit) for the whole process tree; a
-  /// runaway run fails alone instead of paging out the desktop.
+  /// The kind's ceiling: what a run books when nothing measured says
+  /// otherwise ([bookedMb]) and what one batch is held to on another
+  /// machine (sched_model.dart schedRemoteCapMb). On this machine the
+  /// process tree's Job is held to the machine's limit instead
+  /// ([heavyLocalCeilingMb]), so a run fails at the ceiling only when it
+  /// outgrows what this machine could give it at all.
   final int capMb;
 
   /// Runs that write the checkout's build/ (native assets, sqlite3.dll,
@@ -237,19 +241,19 @@ HeavyNeed classifyHeavyCommand(List<String> argv) {
   return _other;
 }
 
-/// The kinds of step pre_push_check runs under a lease; each step gets its
-/// own kind's ceiling in its own job (heavy_job.dart HeavyStepJob).
+/// The kinds of step pre_push_check runs under a lease; each step books by
+/// its own kind and runs in a job of its own (heavy_job.dart HeavyStepJob).
 const List<HeavyKind> kPrePushStepKinds = <HeavyKind>[
   HeavyKind.test,
   HeavyKind.analyze,
 ];
 
-/// The memory ceiling around pre_push_check's whole tree. It only has to
-/// contain what the steps' own ceilings already allow at one moment: the
-/// largest step when they run one after another, a test batch plus an
-/// analyze when `--parallel` overlaps the two lanes. (It used to be the test
-/// ceiling alone, so an analyze step ran under 12 GB where its own ceiling
-/// is 16 GB.)
+/// The kind's ceiling of a pre_push_check run, what it books when wrapped
+/// in heavy.dart ([_leasedDartTool]): what the steps' own kind ceilings
+/// allow at one moment -- the largest step when they run one after
+/// another, a test batch plus an analyze when `--parallel` overlaps the
+/// two lanes. Its Job on this machine is held to the machine's limit
+/// ([heavyLocalCeilingMb]) like every heavy run's.
 int prePushCheckCapMb({required bool parallel}) {
   final List<int> caps = <int>[
     for (final HeavyKind kind in kPrePushStepKinds) heavyNeedFor(kind).capMb,
@@ -402,6 +406,28 @@ class MemorySnapshot {
 /// True when [peakMb] means the run hit its [capMb] (allocations near the
 /// ceiling fail, so the peak stops just short of it).
 bool heavyCapHit(int peakMb, int capMb) => peakMb >= capMb - 64;
+
+/// The memory ceiling of a heavy run's Job Object on this machine: the
+/// machine's whole limit [limitMb] (heavy_job.dart heavyBudgetMb: its
+/// budget, 3/4 of the RAM by default), the same line past which a job
+/// cannot run here at all (sched_policy.dart _memoryLimitBar); the kind's
+/// ceiling [kindCapMb] only where the RAM is unknown or when it is the
+/// higher one (an explicit `--cap-mb`).
+///
+/// A kind's ceiling ([HeavyNeed.capMb]) is what a run books when nothing
+/// measured says otherwise and what one batch is held to on another machine
+/// (sched_model.dart schedRemoteCapMb), never this machine's Job ceiling:
+/// the Job is the guard against a runaway taking the desktop, and the
+/// booking against the budget is what paces the runs. 2026-12-05
+/// (BUG-5862): 49 local runs since 11-28 died at the kind's 16 GB / 12 GB
+/// ceiling (0xC0000409, dartvm `Could not start thread DartWorker: 22` --
+/// the commit the Job refused), every one with its Job peak at the ceiling,
+/// while the machine had over 100 GB of commit left; analyzes of this repo
+/// finish at p95 14.6 GB and up to 28.7 GB, and a ceiling lifted only after
+/// a class had died at it (heavy_history.dart heavyPastCapMb) left every new
+/// analyze scope to die once first.
+int heavyLocalCeilingMb({required int kindCapMb, required int? limitMb}) =>
+    limitMb != null && limitMb > kindCapMb ? limitMb : kindCapMb;
 
 /// The environment variable a lease holder passes to its process tree: a
 /// nested tool (pre_push_check under tool/heavy.dart) must not queue again

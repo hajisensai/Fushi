@@ -27,7 +27,8 @@ Future<void> main(List<String> args) async {
   // output directory to itself -- two runs in one checkout used to fight over
   // sqlite3.dll and flutter_test.jsonl.
   final HeavyNeed need = heavyNeedFor(HeavyKind.test);
-  final HeavyJob? job = joinHeavyJob(need.capMb, log: stderr.writeln);
+  final int jobCapMb = heavyLocalJobCapMb(need.capMb);
+  final HeavyJob? job = joinHeavyJob(jobCapMb, log: stderr.writeln);
   _job = job;
   final String label = 'flutter_test_failures -> ${options.outputDir}';
   final String? checkout = locateCheckoutRoot();
@@ -152,9 +153,9 @@ Future<void> main(List<String> args) async {
       ),
     );
   }
-  if (peak != null && heavyCapHit(peak, need.capMb)) {
+  if (peak != null && heavyCapHit(peak, jobCapMb)) {
     stderr.writeln(
-      'heavy: MEMORY CAP HIT ($peak MB of ${need.capMb} MB) -- '
+      'heavy: MEMORY CAP HIT ($peak MB of $jobCapMb MB) -- '
       'failures in this run can come from the ceiling, not from the code; '
       'narrow the run or lower --concurrency.',
     );

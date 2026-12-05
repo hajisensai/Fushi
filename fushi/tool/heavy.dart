@@ -227,9 +227,12 @@ Future<void> main(List<String> args) async {
           now: DateTime.now(),
         );
   if (book.why case final String why) stderr.writeln('heavy: $why');
+  // The kind's ceiling goes to the scheduler (what a batch books and is
+  // held to on another machine); this machine's Job holds the run to
+  // book.capMb, its whole limit (heavy_budget.dart heavyLocalCeilingMb).
   final HeavyNeed need = HeavyNeed(
     kind: classified.kind,
-    capMb: book.capMb,
+    capMb: capOverride ?? classified.capMb,
     bookMb: book.bookMb,
     worktreeExclusive: classified.worktreeExclusive,
     light: classified.light,
@@ -277,6 +280,7 @@ Future<void> main(List<String> args) async {
     staticMb: staticMb,
     capOverride: capOverride,
     need: need,
+    jobCapMb: book.capMb,
     bookMeasured: book.measured,
     memScope: memScope,
     remoteTestMemScope: testPlan?.remoteMemScope,
@@ -302,7 +306,7 @@ Future<void> main(List<String> args) async {
   // Joined before anything starts: the run here, and the scheduler job's
   // local batches, live in this Job (below-normal priority, memory ceiling,
   // whatever is left killed when this process ends).
-  run.job = joinHeavyJob(need.capMb, log: (String l) => stderr.writeln(l));
+  run.job = joinHeavyJob(run.jobCapMb, log: (String l) => stderr.writeln(l));
   exit(await run.settle(await run.run(offload)));
 }
 
@@ -320,6 +324,7 @@ class _Heavy {
     required this.staticMb,
     required this.capOverride,
     required this.need,
+    required this.jobCapMb,
     required this.bookMeasured,
     required this.memScope,
     required this.remoteTestMemScope,
@@ -349,6 +354,10 @@ class _Heavy {
   final int staticMb;
   final int? capOverride;
   final HeavyNeed need;
+
+  /// The memory ceiling of this run's Job on this machine ([need]'s kind
+  /// ceiling is for the other machines): heavy_history.dart heavyLocalBook.
+  final int jobCapMb;
 
   /// [need]'s booking is what runs of this class measured here
   /// (heavy_history.dart heavyMeasuredBookMb), not an estimate: the
@@ -644,7 +653,7 @@ class _Heavy {
             ? staticMb
             : null,
         peakMb: peakMb,
-        capMb: need.capMb,
+        capMb: jobCapMb,
         cwd: checkout,
         scope: memScope,
       ),
@@ -1409,12 +1418,12 @@ class _LocalRun {
       'heavy: $label -> exit $code'
       '${skipReason != null ? ' (no lease: $skipReason)' : ', slot $slot'}'
       ', waited ${waited.inSeconds} s, ran ${ranSw.elapsed.inSeconds} s'
-      '${peak != null ? ', peak $peak MB of ${h.need.capMb} MB cap' : ''}',
+      '${peak != null ? ', peak $peak MB of ${h.jobCapMb} MB cap' : ''}',
     );
-    if (peak != null && heavyCapHit(peak, h.need.capMb)) {
+    if (peak != null && heavyCapHit(peak, h.jobCapMb)) {
       stderr.writeln(
         'heavy: MEMORY CAP HIT -- failures in this run can come '
-        'from the ${h.need.capMb} MB ceiling, not from the code. Narrow the '
+        'from the ${h.jobCapMb} MB ceiling, not from the code. Narrow the '
         'run (fewer files, lower --concurrency) or raise --cap-mb.',
       );
     }
