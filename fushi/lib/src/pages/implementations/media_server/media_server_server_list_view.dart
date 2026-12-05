@@ -15,7 +15,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
@@ -559,13 +558,12 @@ class _ServerRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
     final String? account = row.accountName;
     final Widget? trailing = row.trailing;
     const double badge = 40;
     final double rowPad = tokens.spacing.rowHorizontal;
     final TextStyle secondary = tokens.type.metadata.copyWith(
-      color: apple ? appleColorsOf(context).secondaryLabel : null,
+      color: _ServerRowStyle.of(context).metadataColor,
     );
     return FushiGroupedListItem(
       index: index,
@@ -628,13 +626,13 @@ class _ServerRow extends StatelessWidget {
             ),
             if (trailing != null) trailing,
             const SizedBox(width: 4),
-            if (apple)
-              const FushiAppleChevron()
-            else
-              FushiIcon(
+            FushiSkinSwitch(
+              apple: (_) => const FushiAppleChevron(),
+              material: (_) => FushiIcon(
                 FushiIcons.chevronRight,
                 color: tokens.surfaces.onVariant,
               ),
+            ),
           ],
         ),
       ),
@@ -713,4 +711,23 @@ class _PlainListHeader extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 服务器行的样式契约：副行（账号 / 地址）色——Apple secondaryLabel，M3E 沿用
+/// metadata 字阶默认色。
+@immutable
+class _ServerRowStyle implements FushiSkinStyle {
+  const _ServerRowStyle({required this.metadataColor});
+
+  factory _ServerRowStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_ServerRowStyle>(
+        context,
+        material: () => const _ServerRowStyle(metadataColor: null),
+        apple: () => _ServerRowStyle(
+          metadataColor: appleColorsOf(context).secondaryLabel,
+        ),
+      );
+
+  /// null = 字阶默认色。
+  final Color? metadataColor;
 }

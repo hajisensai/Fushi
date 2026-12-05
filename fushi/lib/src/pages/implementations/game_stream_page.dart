@@ -21,8 +21,6 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/sync/game_stream_receiver.dart';
 import 'package:fushi/src/sync/game_stream_touch.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/media/video/subtitle_transcript_text.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
@@ -45,6 +43,7 @@ import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart'
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -1969,9 +1968,9 @@ class _GameStreamPageState extends State<GameStreamPage>
                           decoration: BoxDecoration(
                             borderRadius: FushiM3eShape.cardRadius,
                             // Apple 的淡染提示条贴在画面上，不带 M3 投影。
-                            boxShadow: isGlassDesign(context)
-                                ? null
-                                : fushiM3eCardShadow(context, 1),
+                            boxShadow: _StreamErrorBannerStyle.of(
+                              context,
+                            ).shadow,
                           ),
                           child: FushiCard(
                             tone: FushiCardTone.error,
@@ -3258,4 +3257,21 @@ class _TrackpadCursorPainter extends CustomPainter {
   @override
   bool shouldRepaint(_TrackpadCursorPainter oldDelegate) =>
       oldDelegate.cursor != cursor || oldDelegate.color != color;
+}
+
+/// 画面上浮动出错提示条的样式契约：M3E 带一级卡片投影；Apple 的淡染提示条贴在
+/// 画面上，不带投影。
+@immutable
+class _StreamErrorBannerStyle implements FushiSkinStyle {
+  const _StreamErrorBannerStyle({required this.shadow});
+
+  factory _StreamErrorBannerStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_StreamErrorBannerStyle>(
+        context,
+        material: () =>
+            _StreamErrorBannerStyle(shadow: fushiM3eCardShadow(context, 1)),
+        apple: () => const _StreamErrorBannerStyle(shadow: null),
+      );
+
+  final List<BoxShadow>? shadow;
 }

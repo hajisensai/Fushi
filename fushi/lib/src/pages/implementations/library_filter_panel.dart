@@ -95,89 +95,95 @@ Future<void> showLibraryFilterPanel({
   Key? clearKey,
 }) {
   final BuildContext? origin = FushiActionOrigin.current;
-  if (isGlassDesign(context)) {
-    if (origin != null && fushiAppleUsesMacMetrics(context)) {
-      return _showLibraryFilterPopover(
+  return fushiPresentBySkin<void>(
+    context,
+    apple: () {
+      if (origin != null && fushiAppleUsesMacMetrics(context)) {
+        return _showLibraryFilterPopover(
+          context: context,
+          origin: origin,
+          title: title,
+          sections: sections,
+          clearLabel: clearLabel,
+          onClearAll: onClearAll,
+          canClear: canClear,
+          clearKey: clearKey,
+        );
+      }
+      return adaptiveModalSheet<void>(
         context: context,
-        origin: origin,
-        title: title,
-        sections: sections,
-        clearLabel: clearLabel,
-        onClearAll: onClearAll,
-        canClear: canClear,
-        clearKey: clearKey,
+        builder: (BuildContext sheetContext) => StatefulBuilder(
+          builder: (BuildContext context, StateSetter setSheetState) {
+            void update(VoidCallback change) {
+              change();
+              setSheetState(() {});
+            }
+
+            return _AppleLibraryFilterSheet(
+              title: title,
+              sections: sections(context, update),
+              clearEnabled: canClear?.call() ?? true,
+              onClear: () => update(onClearAll),
+              clearKey: clearKey,
+            );
+          },
+        ),
       );
-    }
-    return adaptiveModalSheet<void>(
-      context: context,
-      builder: (BuildContext sheetContext) => StatefulBuilder(
-        builder: (BuildContext context, StateSetter setSheetState) {
-          void update(VoidCallback change) {
-            change();
-            setSheetState(() {});
-          }
+    },
+    material: () {
+      final bool popover =
+          origin != null &&
+          MediaQuery.sizeOf(context).width >= kFushiSheetWideBreakpoint;
+      if (popover) {
+        return _showLibraryFilterPopover(
+          context: context,
+          origin: origin,
+          title: title,
+          sections: sections,
+          clearLabel: clearLabel,
+          onClearAll: onClearAll,
+          canClear: canClear,
+          clearKey: clearKey,
+        );
+      }
+      return adaptiveModalSheet<void>(
+        context: context,
+        builder: (BuildContext sheetContext) {
+          return StatefulBuilder(
+            builder: (BuildContext context, StateSetter setSheetState) {
+              void update(VoidCallback change) {
+                change();
+                setSheetState(() {});
+              }
 
-          return _AppleLibraryFilterSheet(
-            title: title,
-            sections: sections(context, update),
-            clearEnabled: canClear?.call() ?? true,
-            onClear: () => update(onClearAll),
-            clearKey: clearKey,
-          );
-        },
-      ),
-    );
-  }
-  final bool popover =
-      origin != null &&
-      !isGlassDesign(context) &&
-      MediaQuery.sizeOf(context).width >= kFushiSheetWideBreakpoint;
-  if (popover) {
-    return _showLibraryFilterPopover(
-      context: context,
-      origin: origin,
-      title: title,
-      sections: sections,
-      clearLabel: clearLabel,
-      onClearAll: onClearAll,
-      canClear: canClear,
-      clearKey: clearKey,
-    );
-  }
-  return adaptiveModalSheet<void>(
-    context: context,
-    builder: (BuildContext sheetContext) {
-      return StatefulBuilder(
-        builder: (BuildContext context, StateSetter setSheetState) {
-          void update(VoidCallback change) {
-            change();
-            setSheetState(() {});
-          }
-
-          final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-          return FushiModalSheetFrame(
-            title: title,
-            leadingIcon: FushiIcons.filter,
-            scrollable: true,
-            bodyPadding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
-            body: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                ...sections(context, update),
-                SizedBox(height: tokens.spacing.gap),
-              ],
-            ),
-            footer: Row(
-              children: <Widget>[
-                const Spacer(),
-                FushiTextButton(
-                  key: clearKey,
-                  onPressed: () => update(onClearAll),
-                  child: Text(clearLabel),
+              final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+              return FushiModalSheetFrame(
+                title: title,
+                leadingIcon: FushiIcons.filter,
+                scrollable: true,
+                bodyPadding: EdgeInsets.symmetric(
+                  horizontal: tokens.spacing.page,
                 ),
-              ],
-            ),
+                body: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    ...sections(context, update),
+                    SizedBox(height: tokens.spacing.gap),
+                  ],
+                ),
+                footer: Row(
+                  children: <Widget>[
+                    const Spacer(),
+                    FushiTextButton(
+                      key: clearKey,
+                      onPressed: () => update(onClearAll),
+                      child: Text(clearLabel),
+                    ),
+                  ],
+                ),
+              );
+            },
           );
         },
       );
@@ -411,11 +417,8 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover> {
     final bool eink = isEinkTheme(context);
     final Size screen = media.size;
 
-    final bool apple = isGlassDesign(context);
     final double width = math.min(
-      apple
-          ? _kApplePopoverWidth * fushiAppleMacScale(context)
-          : _kPopoverWidth,
+      _FilterPopoverMetrics.of(context).preferredWidth,
       screen.width - _kPopoverMargin * 2,
     );
     // 锚点在右半边（页头动作）时右缘对齐锚点右缘，在左半边（chip 行里的生效
@@ -438,74 +441,75 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover> {
     );
     const BorderRadius radius = BorderRadius.all(Radius.circular(24));
 
-    final Widget panel = apple
-        ? _buildApplePanel(context)
-        : Material(
-            color: cs.surfaceContainerHigh,
-            surfaceTintColor: Colors.transparent,
-            elevation: eink ? 0 : 6,
-            shadowColor: cs.shadow,
-            shape: RoundedRectangleBorder(
-              borderRadius: radius,
-              side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: FushiDialogScope(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-                    child: Row(
-                      children: <Widget>[
-                        FushiIcon(
-                          FushiIcons.filter,
-                          color: cs.onSurfaceVariant,
-                          size: 20,
-                        ),
-                        SizedBox(width: tokens.spacing.gap + 4),
-                        Expanded(
-                          child: Text(
-                            widget.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: tokens.type.listTitle.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
+    final Widget panel = FushiSkinSwitch(
+      apple: _buildApplePanel,
+      material: (BuildContext context) => Material(
+        color: cs.surfaceContainerHigh,
+        surfaceTintColor: Colors.transparent,
+        elevation: eink ? 0 : 6,
+        shadowColor: cs.shadow,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: FushiDialogScope(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                child: Row(
+                  children: <Widget>[
+                    FushiIcon(
+                      FushiIcons.filter,
+                      color: cs.onSurfaceVariant,
+                      size: 20,
                     ),
-                  ),
-                  Flexible(
-                    child: Focus(
-                      focusNode: _contentNode,
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: widget.sections(context, _update),
+                    SizedBox(width: tokens.spacing.gap + 4),
+                    Expanded(
+                      child: Text(
+                        widget.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: tokens.type.listTitle.copyWith(
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                    child: Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: FushiTextButton(
-                        key: widget.clearKey,
-                        onPressed: () => _update(widget.onClearAll),
-                        child: Text(widget.clearLabel),
-                      ),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          );
+              Flexible(
+                child: Focus(
+                  focusNode: _contentNode,
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: widget.sections(context, _update),
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: FushiTextButton(
+                    key: widget.clearKey,
+                    onPressed: () => _update(widget.onClearAll),
+                    child: Text(widget.clearLabel),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
 
     Widget body = Semantics(
       role: SemanticsRole.dialog,
@@ -945,4 +949,22 @@ class LibraryActiveFilterChip extends StatelessWidget {
       onDeleted: onRemove,
     );
   }
+}
+
+/// 筛选弹出面板的度量契约：M3E 420 宽；Apple 380 宽（macOS 档随桌面缩放）。
+@immutable
+class _FilterPopoverMetrics implements FushiSkinStyle {
+  const _FilterPopoverMetrics({required this.preferredWidth});
+
+  factory _FilterPopoverMetrics.of(BuildContext context) =>
+      fushiStyleBySkin<_FilterPopoverMetrics>(
+        context,
+        material: () =>
+            const _FilterPopoverMetrics(preferredWidth: _kPopoverWidth),
+        apple: () => _FilterPopoverMetrics(
+          preferredWidth: _kApplePopoverWidth * fushiAppleMacScale(context),
+        ),
+      );
+
+  final double preferredWidth;
 }

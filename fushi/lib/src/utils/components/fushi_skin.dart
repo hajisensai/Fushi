@@ -1,8 +1,13 @@
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_color_roles.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 
 /// 功能页按设计系统（M3E / Apple）区分的唯一入口（O2 skin-branch-leaks-into-features）。
 ///
@@ -46,6 +51,133 @@ Future<T> fushiPresentBySkin<T>(
   BuildContext context, {
   required Future<T> Function() material,
   required Future<T> Function() apple,
+}) => isGlassDesign(context) ? apple() : material();
+
+/// 「更多」菜单钮的字形：Apple 横向 ⋯（iOS / macOS 导航栏与列表行口径），M3E
+/// 竖向 ⋮。
+IconData fushiMoreIcon(BuildContext context) =>
+    isGlassDesign(context) ? FushiIcons.moreHoriz : FushiIcons.more;
+
+/// 可导航行的行尾 chevron：Apple 是 [FushiAppleChevron]（chevron_forward、
+/// tertiaryLabel、随度量缩放）；M3E 是 onSurfaceVariant 的 chevron_right，尺寸
+/// [materialSize]。
+class FushiRowChevron extends StatelessWidget {
+  const FushiRowChevron({super.key, this.materialSize = 20});
+
+  /// M3E 字形尺寸。
+  final double materialSize;
+
+  @override
+  Widget build(BuildContext context) => isGlassDesign(context)
+      ? const FushiAppleChevron()
+      : FushiIcon(
+          FushiIcons.chevronRight,
+          size: materialSize,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        );
+}
+
+/// 发送钮的字形：Apple 上箭头（iOS Messages 口径），M3E 前进箭头。
+IconData fushiSendIcon(BuildContext context) =>
+    isGlassDesign(context) ? CupertinoIcons.arrow_up : FushiIcons.forward;
+
+/// 对话气泡类表面的成对色：用户气泡 / 中性填充（对方气泡、对话里的选项卡）及其
+/// 前景。M3E primaryContainer / surfaceContainerHigh；Apple accent / secondaryFill
+/// （iOS Messages）；墨水屏一律纸色底 + 正文色（描边由调用方加）。
+@immutable
+class FushiChatColors {
+  const FushiChatColors({
+    required this.userBubble,
+    required this.onUserBubble,
+    required this.neutralFill,
+    required this.onNeutralFill,
+  });
+
+  static FushiChatColors of(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    if (isGlassDesign(context)) {
+      final FushiAppleColors apple = appleColorsOf(context);
+      return FushiChatColors(
+        userBubble: apple.accent,
+        onUserBubble: apple.onAccent,
+        neutralFill: apple.secondaryFill,
+        onNeutralFill: apple.label,
+      );
+    }
+    if (isEinkTheme(context)) {
+      return FushiChatColors(
+        userBubble: scheme.surface,
+        onUserBubble: scheme.onSurface,
+        neutralFill: scheme.surface,
+        onNeutralFill: scheme.onSurface,
+      );
+    }
+    return FushiChatColors(
+      userBubble: scheme.primaryContainer,
+      onUserBubble: scheme.onPrimaryContainer,
+      neutralFill: scheme.surfaceContainerHigh,
+      onNeutralFill: scheme.onSurface,
+    );
+  }
+
+  final Color userBubble;
+  final Color onUserBubble;
+  final Color neutralFill;
+  final Color onNeutralFill;
+}
+
+/// 色块里的图标底（glyph tile）外形：MD3 是给定的 M3E 多边形 [materialShape]，
+/// Apple 是圆角方块（圆角 = 边长 × [appleRadiusFactor]，默认 30%，与导入面色块
+/// 同一套语言）。
+ShapeBorder fushiGlyphTileShape(
+  BuildContext context,
+  RoundedPolygon materialShape,
+  double size, {
+  BorderSide side = BorderSide.none,
+  double appleRadiusFactor = 0.3,
+}) {
+  if (isGlassDesign(context)) {
+    return RoundedSuperellipseBorder(
+      borderRadius: BorderRadius.circular(size * appleRadiusFactor),
+      side: side,
+    );
+  }
+  return MaterialShapeBorder(side: side, shape: materialShape);
+}
+
+/// 卡片 / 预览框的轮廓线：Apple 是物理 1px 的 separator 发丝线，M3E 是 1px 的
+/// outlineVariant。
+BorderSide fushiOutlineSide(BuildContext context) => isGlassDesign(context)
+    ? BorderSide(
+        color: appleColorsOf(context).separator,
+        width: fushiHairline(context),
+      )
+    : BorderSide(color: Theme.of(context).colorScheme.outlineVariant);
+
+/// 自绘按钮形（样张按钮、示意按钮）的圆角，跟随设计系统的按钮形状：Apple 胶囊，
+/// M3E chip 档圆角。
+BorderRadius fushiButtonRadius(BuildContext context) => isGlassDesign(context)
+    ? const BorderRadius.all(Radius.circular(999))
+    : BorderRadius.circular(FushiRadii.chipValue);
+
+/// 页面级**样式契约**的标记：一个功能块在两套设计系统下的全部取值（色、圆角、
+/// 间距、字形尺寸……）收成一个实现本接口的不可变类，类上给 M3E 与 Apple 两个完整
+/// 的构造（工厂），由 [fushiStyleBySkin] 按设计系统只建其中一个。它是
+/// [FushiSkinSwitch] 的取值版：功能页拿到的是**解析好的取值**，不是皮肤布尔。
+///
+/// 约束（`test/widgets/glass/skin_style_contract_guard_test.dart` 锁）：实现类不许
+/// 带 `apple` / `glass` / `material` / `cupertino` / `m3e` 这类皮肤旗字段——带出旗
+/// 就等于把判据换名转手，调用方又会拿它分支。要区分的每一处差异都写成一个有语义
+/// 的字段（`panelRadius`、`showsHeaderDivider`……）。
+abstract interface class FushiSkinStyle {}
+
+/// 按设计系统选样式契约 [T] 的一套实现。只收 [FushiSkinStyle]：单个色 / 数的三元
+/// 不许走这里（会把 `isGlassDesign ? a : b` 原样换个名字），要么读语义角色
+/// （[FushiRoleColors] / 设计令牌），要么归进该功能块的样式契约。
+T fushiStyleBySkin<T extends FushiSkinStyle>(
+  BuildContext context, {
+  required T Function() material,
+  required T Function() apple,
 }) => isGlassDesign(context) ? apple() : material();
 
 /// 随设计系统解析的语义内容色：Apple 取系统色板（[appleColorsOf]），M3E（含墨水屏）

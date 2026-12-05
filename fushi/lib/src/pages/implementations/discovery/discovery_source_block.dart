@@ -254,16 +254,10 @@ ShapeBorder _glyphShape(
   double size, {
   BorderSide side = BorderSide.none,
 }) {
-  if (isGlassDesign(context)) {
-    return RoundedSuperellipseBorder(
-      borderRadius: BorderRadius.circular(size * 0.26),
-      side: side,
-    );
-  }
   final int pick = fushiTitleHash(sourceId) % 8;
-  return MaterialShapeBorder(
-    side: side,
-    shape: switch (pick) {
+  return fushiGlyphTileShape(
+    context,
+    switch (pick) {
       0 => MaterialShapes.cookie4Sided,
       1 => MaterialShapes.cookie6Sided,
       2 => MaterialShapes.cookie9Sided,
@@ -273,6 +267,9 @@ ShapeBorder _glyphShape(
       6 => MaterialShapes.gem,
       _ => MaterialShapes.softBurst,
     },
+    size,
+    side: side,
+    appleRadiusFactor: 0.26,
   );
 }
 

@@ -32,13 +32,13 @@ import 'package:fushi/src/pages/implementations/leaderboard/leaderboard_work_pag
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -532,9 +532,7 @@ class _LeaderboardActiveViewState extends ConsumerState<LeaderboardActiveView> {
   List<Widget> _buildActions(LeaderboardService service) {
     final LeaderboardSelf? self = service.self;
     final String selfId = self?.account.id ?? service.account?.accountId ?? '';
-    final double extent = isGlassDesign(context)
-        ? fushiAppleFloatingExtent(context)
-        : kMinInteractiveDimension;
+    final double extent = _HeaderActionMetrics.of(context).extent;
     final double avatar = extent - 8;
     return <Widget>[
       FushiIconButton(
@@ -858,4 +856,22 @@ class _LeaderboardActiveViewState extends ConsumerState<LeaderboardActiveView> {
       ),
     ];
   }
+}
+
+/// 页头动作（头像钮）的度量契约：边长跟页头工具钮同口径——M3E 最小触控边长、
+/// Apple 悬浮胶囊按钮边长。
+@immutable
+class _HeaderActionMetrics implements FushiSkinStyle {
+  const _HeaderActionMetrics({required this.extent});
+
+  factory _HeaderActionMetrics.of(BuildContext context) =>
+      fushiStyleBySkin<_HeaderActionMetrics>(
+        context,
+        material: () =>
+            const _HeaderActionMetrics(extent: kMinInteractiveDimension),
+        apple: () =>
+            _HeaderActionMetrics(extent: fushiAppleFloatingExtent(context)),
+      );
+
+  final double extent;
 }

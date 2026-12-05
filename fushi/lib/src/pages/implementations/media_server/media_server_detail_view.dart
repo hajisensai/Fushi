@@ -40,7 +40,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
@@ -1276,8 +1275,8 @@ class MediaServerVersionSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
     final Color secondary = FushiRoleColors.of(context).secondaryLabel;
+    final _VersionSummaryStyle summaryStyle = _VersionSummaryStyle.of(context);
     final MediaServerVersion selected = versions[selectedIndex];
     return Padding(
       key: const ValueKey<String>('media-server-versions'),
@@ -1337,7 +1336,7 @@ class MediaServerVersionSection extends StatelessWidget {
                     Text(
                       selected.qualitySummary,
                       style: tokens.type.listTitle.copyWith(
-                        fontWeight: apple ? FontWeight.w600 : FontWeight.w500,
+                        fontWeight: summaryStyle.qualityWeight,
                       ),
                     ),
                   if (selected.audioTracks.isNotEmpty)
@@ -1383,3 +1382,19 @@ class MediaServerVersionSection extends StatelessWidget {
 
 /// 集卡菜单的选择结果。
 enum _EpisodeMark { watched, unwatched, through, pickVersion }
+
+/// 版本区「画质摘要」行的字重契约：Apple semibold（列表行标题口径），M3E medium。
+@immutable
+class _VersionSummaryStyle implements FushiSkinStyle {
+  const _VersionSummaryStyle({required this.qualityWeight});
+
+  factory _VersionSummaryStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_VersionSummaryStyle>(
+        context,
+        material: () =>
+            const _VersionSummaryStyle(qualityWeight: FontWeight.w500),
+        apple: () => const _VersionSummaryStyle(qualityWeight: FontWeight.w600),
+      );
+
+  final FontWeight qualityWeight;
+}

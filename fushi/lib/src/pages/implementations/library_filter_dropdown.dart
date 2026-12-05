@@ -128,22 +128,8 @@ class LibraryFilterChip extends StatelessWidget
   /// 与下面画出来的胶囊同一个形状：[FushiPopupMenuButton] 用它裁剪悬停 / 按压
   /// 状态层（2026-10-05 用户反馈：灰色反馈范围与高亮 chip 对不上）。
   @override
-  ShapeBorder menuTriggerShape(BuildContext context) {
-    if (isEinkTheme(context)) {
-      return RoundedRectangleBorder(
-        borderRadius: const OutlineInputBorder().borderRadius,
-      );
-    }
-    if (isGlassDesign(context)) {
-      return RoundedRectangleBorder(
-        borderRadius: FushiApplePopUpButtonFace.radiusOf(
-          context,
-          libraryFilterChipHeight(context),
-        ),
-      );
-    }
-    return const StadiumBorder();
-  }
+  ShapeBorder menuTriggerShape(BuildContext context) =>
+      _FilterChipFace.of(context).triggerShape;
 
   @override
   Widget build(BuildContext context) {
@@ -356,14 +342,15 @@ class LibraryToolbar extends StatelessWidget {
   final Widget? wideMiddle;
 
   /// 行尾工具的容器：Material 下是与搜索框同高的悬浮按钮组胶囊。
-  static Widget _trailingPill(BuildContext context, Widget child) {
-    if (isGlassDesign(context)) return child;
-    return FushiFloatingToolbarSurface(
-      height: librarySearchFieldHeight(context),
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: child,
-    );
-  }
+  static Widget _trailingPill(BuildContext context, Widget child) =>
+      FushiSkinSwitch(
+        apple: (_) => child,
+        material: (BuildContext context) => FushiFloatingToolbarSurface(
+          height: librarySearchFieldHeight(context),
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: child,
+        ),
+      );
 
   Widget _filterStrip({required bool wide, required double hPad}) {
     return HorizontalDragScrollable(
@@ -492,34 +479,70 @@ class LibraryToolbar extends StatelessWidget {
           );
         }
         final Widget? filterRow = appleFilterRow;
-        // macOS 档侧栏承载标签（侧栏标签节）时不画 iOS 档筛选行。
-        if (filterRow == null ||
-            !isGlassDesign(context) ||
-            ((AppleSidebarLibraryScope.maybeOf(context)?.sidebarMode ??
-                    false) &&
-                fushiAppleUsesMacMetrics(context))) {
-          return FocusTraversalGroup(
-            policy: OrderedTraversalPolicy(),
-            child: body,
-          );
-        }
-        return LibraryAppleFilterRowScope(
-          child: FocusTraversalGroup(
-            policy: OrderedTraversalPolicy(),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                body,
-                FocusTraversalOrder(
-                  order: const NumericFocusOrder(4),
-                  child: filterRow,
+        Widget plain() =>
+            FocusTraversalGroup(policy: OrderedTraversalPolicy(), child: body);
+        // 筛选行只在 Apple 档画（M3E 的筛选在工具条 chip 里）。
+        return FushiSkinSwitch(
+          material: (_) => plain(),
+          apple: (BuildContext context) {
+            // macOS 档侧栏承载标签（侧栏标签节）时不画 iOS 档筛选行。
+            if (filterRow == null ||
+                ((AppleSidebarLibraryScope.maybeOf(context)?.sidebarMode ??
+                        false) &&
+                    fushiAppleUsesMacMetrics(context))) {
+              return FocusTraversalGroup(
+                policy: OrderedTraversalPolicy(),
+                child: body,
+              );
+            }
+            return LibraryAppleFilterRowScope(
+              child: FocusTraversalGroup(
+                policy: OrderedTraversalPolicy(),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    body,
+                    FocusTraversalOrder(
+                      order: const NumericFocusOrder(4),
+                      child: filterRow,
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );
   }
+}
+
+/// 筛选 chip 外形的样式契约：菜单裁剪悬停 / 按压状态层用的形状与画出来的胶囊
+/// 一致。M3E 胶囊（墨水屏是输入框圆角矩形）；Apple 是 pop-up 按钮的圆角矩形。
+@immutable
+class _FilterChipFace implements FushiSkinStyle {
+  const _FilterChipFace({required this.triggerShape});
+
+  factory _FilterChipFace.of(BuildContext context) =>
+      fushiStyleBySkin<_FilterChipFace>(
+        context,
+        material: () => _FilterChipFace(
+          triggerShape: isEinkTheme(context)
+              ? RoundedRectangleBorder(
+                  borderRadius: const OutlineInputBorder().borderRadius,
+                )
+              : const StadiumBorder(),
+        ),
+        apple: () => _FilterChipFace(
+          triggerShape: RoundedRectangleBorder(
+            borderRadius: FushiApplePopUpButtonFace.radiusOf(
+              context,
+              libraryFilterChipHeight(context),
+            ),
+          ),
+        ),
+      );
+
+  final ShapeBorder triggerShape;
 }

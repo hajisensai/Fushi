@@ -16,7 +16,7 @@ import 'package:fushi/src/models/module_id.dart'
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/sync/fushi_api_server.dart' show kFushiApiDefaultPort;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isEinkTheme, isGlassDesign;
+    show isEinkTheme;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptiveSegmentedButton;
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
@@ -534,20 +534,6 @@ ButtonStyle _inverseButtonStyle(FushiCoverBlockColors colors) =>
       disabledForegroundColor: colors.onContainer.withValues(alpha: 0.5),
     );
 
-/// 块内 glyph 的外形：MD3 是 M3E 多边形，Apple 是圆角方块（同导入面色块）。
-ShapeBorder _glyphShape(
-  BuildContext context,
-  RoundedPolygon shape,
-  double size,
-) {
-  if (isGlassDesign(context)) {
-    return RoundedSuperellipseBorder(
-      borderRadius: BorderRadius.circular(size * 0.3),
-    );
-  }
-  return MaterialShapeBorder(shape: shape);
-}
-
 /// 两行按钮的转圈占位（检测中 / 开启中 / 准备中）。
 Widget _busyIcon() => const SizedBox(
   width: 16,
@@ -893,7 +879,7 @@ class _StatusGlyph extends StatelessWidget {
       height: size,
       decoration: ShapeDecoration(
         color: colors.onContainer,
-        shape: _glyphShape(context, shape, size),
+        shape: fushiGlyphTileShape(context, shape, size),
       ),
       child: Center(
         child: AnimatedSwitcher(
@@ -1111,7 +1097,7 @@ class _TryItBlock extends StatelessWidget {
                   child: DecoratedBox(
                     decoration: ShapeDecoration(
                       color: colors.onContainer,
-                      shape: _glyphShape(
+                      shape: fushiGlyphTileShape(
                         context,
                         MaterialShapes.clover4Leaf,
                         glyphSize,

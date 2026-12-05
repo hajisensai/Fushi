@@ -11,14 +11,11 @@ import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/pages/implementations/gal_lookup_calibration_canvas.dart';
 import 'package:fushi/src/pages/implementations/gal_workbench_chrome.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_apple_surface.dart';
-import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
-import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -1153,23 +1150,12 @@ class _GalLookupSamplesDialogState extends State<GalLookupSamplesDialog> {
     );
   }
 
-  Widget _secondaryText(String value) => Text(
-    value,
-    style: isGlassDesign(context)
-        ? FushiAppleMetrics.of(context).subtitleStyle(context)
-        : Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-  );
+  Widget _secondaryText(String value) =>
+      Text(value, style: GalWorkbenchSkin.of(context).secondaryStyle);
 
   /// 步骤 / 「高级」的小节标题：M3E titleSmall emphasized，Apple 行标题字号 semibold。
-  TextStyle _sectionTitleStyle() => isGlassDesign(context)
-      ? appleTextStyle(
-          context,
-          size: FushiAppleMetrics.of(context).titleSize,
-          weight: FontWeight.w600,
-        )
-      : context.fushiType.titleSmallEmphasized;
+  TextStyle _sectionTitleStyle() =>
+      GalWorkbenchSkin.of(context).sectionTitleStyle;
 
   bool get _canSwitchSlot =>
       widget.slot != null &&

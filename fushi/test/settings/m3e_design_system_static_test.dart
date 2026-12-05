@@ -2096,6 +2096,7 @@ class AnotherPopupPart {
     for (final String structural in <String>[
       'return FushiSkinSwitch(material: m, apple: a);',
       'return fushiPresentBySkin(context, material: m, apple: a);',
+      'final S s = fushiStyleBySkin<S>(context, material: m, apple: a);',
     ]) {
       expect(
         _m3eChromeHits('$tonal\n$structural', forbidden),
@@ -2581,7 +2582,7 @@ class AnotherPopupPart {
     expect(frame, contains('_Md3SegmentRow('));
     expect(frame, contains('kSettingsSegmentOuterRadius'));
     expect(frame, contains('kSettingsSegmentInnerRadius'));
-    expect(frame, contains('apple ? 0 : kSettingsSegmentGap'));
+    expect(frame, contains('_ActionGridStyle(rowGap: kSettingsSegmentGap)'));
     expect(frame, contains('FushiFilledButton.tonalIcon('));
     // E（2026-11-20 #4b 统一骨架）：右键菜单与手机底部面板共用 _ItemMenuPanel，
     // 低频项收进「更多 ›」二级菜单（_ItemSubmenuRow），右键里浮出、面板里下钻。
@@ -4444,7 +4445,7 @@ String _withoutTransparentInkHosts(String source) {
 ///   M3E 组件直接读它们是规范用法。但 Apple 设计系统不认这套色调——读它们的文件
 ///   必须同时处理 Apple 分支（`isGlassDesign(` / `appleColorsOf(` /
 ///   `FushiAppleColors`，或经组件层的结构性分派：`FushiSkinSwitch(` /
-///   `fushiPresentBySkin(`），否则 Apple 下会漏出 Material 色调，这类仍判违规。
+///   `fushiPresentBySkin(` / 样式契约 `fushiStyleBySkin<`），否则 Apple 下会漏出 Material 色调，这类仍判违规。
 ///   语义色入口 `FushiRoleColors` / `fushiTintedColors(` 不算证据：文件里取一次
 ///   次要文字色，说明不了同文件别处的 `surfaceContainer*` 直读也分了 Apple 外观。
 ///
@@ -4453,7 +4454,7 @@ String _withoutTransparentInkHosts(String source) {
 List<String> _m3eChromeHits(String source, List<String> forbidden) {
   final bool appleAware = RegExp(
     r'isGlassDesign\(|appleColorsOf\(|FushiAppleColors|FushiSkinSwitch\('
-    r'|fushiPresentBySkin\(',
+    r'|fushiPresentBySkin\(|fushiStyleBySkin<',
   ).hasMatch(source);
   return _forbiddenChromeHits(source, forbidden)
       .where((String token) {

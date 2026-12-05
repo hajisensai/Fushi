@@ -11,6 +11,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -108,9 +109,10 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
     // eink：overlay 面层塌成页面底色，这条状态带与上方 tab 正文连成一片；
     // 顶上描一条线把它切出来。
     final bool eink = isEinkTheme(context);
-    final bool glass = isGlassDesign(context);
+    final _MiniBarStyle style = _MiniBarStyle.of(context);
+    final bool flat = style.flat;
     final Widget progress = FushiLinearProgressIndicator(
-      minHeight: eink || glass ? 2 : 4,
+      minHeight: style.progressHeight,
       value: einkSafeProgressValue(
         context,
         controller.progress.value > 0 ? controller.progress.value : null,
@@ -124,15 +126,15 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
         // （eink 下钉成 0：不定态动画在墨水屏上是整条带子持续刷新；默认轨道色
         // surfaceContainerHighest 也塌成底色，给实色轨道才看得见）。Apple / 墨水屏
         // 贴顶一条细线；M3E 收进卡内、行下方的波浪进度。
-        if (controller.isDownloading && (eink || glass)) progress,
+        if (controller.isDownloading && flat) progress,
         Padding(
           padding: EdgeInsets.symmetric(
-            horizontal: glass || eink ? 12 : tokens.spacing.card,
-            vertical: glass || eink ? 6 : tokens.spacing.gap,
+            horizontal: style.rowPadding.horizontal / 2,
+            vertical: style.rowPadding.vertical / 2,
           ),
           child: Row(
             children: <Widget>[
-              if (glass || eink)
+              if (flat)
                 FushiIcon(_icon, color: tokens.surfaces.onVariant)
               else
                 FushiListLeadingIcon(
@@ -146,7 +148,7 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
                       ? FushiCardTone.tertiary
                       : FushiCardTone.primary,
                 ),
-              SizedBox(width: glass || eink ? 10 : tokens.spacing.card),
+              SizedBox(width: style.leadingGap),
               Expanded(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -168,9 +170,7 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
                             : scheme.error,
                       ),
                     ),
-                    if (controller.isDownloading &&
-                        !eink &&
-                        !glass) ...<Widget>[
+                    if (controller.isDownloading && !flat) ...<Widget>[
                       const SizedBox(height: 6),
                       progress,
                     ],
@@ -192,15 +192,8 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
     );
     // 外形三态：墨水屏贴边整条 + 顶线；Apple 离边 14 的浮动玻璃胶囊（导航与控件
     // 层）；M3E 离边 12 的浮动大圆角卡（surfaceContainerHigh、圆角 28、level2 投影）。
-    if (eink) {
-      return Material(
-        color: tokens.surfaces.overlay,
-        shape: Border(top: BorderSide(color: tokens.surfaces.outline)),
-        child: body,
-      );
-    }
-    if (glass) {
-      return Padding(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => Padding(
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
         child: GlassContainer(
           useOwnLayer: true,
@@ -214,21 +207,27 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
             child: body,
           ),
         ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-      child: Material(
-        color: scheme.surfaceContainerHigh,
-        surfaceTintColor: Colors.transparent,
-        shadowColor: scheme.shadow,
-        elevation: 3,
-        shape: const RoundedRectangleBorder(
-          borderRadius: FushiM3eShape.containerLargeRadius,
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: body,
       ),
+      material: (BuildContext context) => eink
+          ? Material(
+              color: tokens.surfaces.overlay,
+              shape: Border(top: BorderSide(color: tokens.surfaces.outline)),
+              child: body,
+            )
+          : Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+              child: Material(
+                color: scheme.surfaceContainerHigh,
+                surfaceTintColor: Colors.transparent,
+                shadowColor: scheme.shadow,
+                elevation: 3,
+                shape: const RoundedRectangleBorder(
+                  borderRadius: FushiM3eShape.containerLargeRadius,
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: body,
+              ),
+            ),
     );
   }
 
@@ -313,4 +312,57 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
         return const <Widget>[];
     }
   }
+}
+
+/// 迷你条的条内排版契约。扁平排版（Apple 浮动玻璃胶囊里、墨水屏贴边整条里）：
+/// 贴顶 2 的细进度线、素图标、紧凑行距；卡内排版（M3E 浮动卡）：行下 4 的波浪
+/// 进度、色调图标、卡片内边距。
+@immutable
+class _MiniBarStyle implements FushiSkinStyle {
+  const _MiniBarStyle({
+    required this.flat,
+    required this.progressHeight,
+    required this.rowPadding,
+    required this.leadingGap,
+  });
+
+  factory _MiniBarStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_MiniBarStyle>(
+        context,
+        material: () {
+          if (isEinkTheme(context)) return _MiniBarStyle._flat;
+          final FushiSpacingTokens spacing = FushiDesignTokens.of(
+            context,
+          ).spacing;
+          return _MiniBarStyle(
+            flat: false,
+            progressHeight: 4,
+            rowPadding: EdgeInsets.symmetric(
+              horizontal: spacing.card,
+              vertical: spacing.gap,
+            ),
+            leadingGap: spacing.card,
+          );
+        },
+        apple: () => _MiniBarStyle._flat,
+      );
+
+  static const _MiniBarStyle _flat = _MiniBarStyle(
+    flat: true,
+    progressHeight: 2,
+    rowPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+    leadingGap: 10,
+  );
+
+  /// 扁平排版：进度线贴条顶、行首素图标（否则进度在标题下、行首色调图标）。
+  final bool flat;
+
+  /// 进度条粗细。
+  final double progressHeight;
+
+  /// 内容行的内边距。
+  final EdgeInsets rowPadding;
+
+  /// 行首图标与文字的间距。
+  final double leadingGap;
 }

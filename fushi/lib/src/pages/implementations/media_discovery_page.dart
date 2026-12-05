@@ -23,7 +23,6 @@ import 'package:fushi/src/pages/implementations/discovery/discovery_widgets.dart
 import 'package:fushi/src/pages/implementations/discovery_header.dart';
 import 'package:fushi/src/pages/implementations/download_actions.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
@@ -827,8 +826,8 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
       },
       trailing: actionsInShell ? const <Widget>[] : _buildActions(),
       leading: _buildHeaderLeading(),
-      // Apple：第三层筛选是搜索框右边的 pull-down（M3E 不读）。
-      appleFilters: isGlassDesign(context) ? _appleFilters() : const <Widget>[],
+      // Apple：第三层筛选是搜索框右边的 pull-down（M3E 页头不读这一槽）。
+      appleFilters: _appleFilters(),
     );
   }
 
@@ -1080,14 +1079,10 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   ) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ThemeData theme = Theme.of(context);
-    final bool apple = isGlassDesign(context);
-    final Color? foreground = apple
-        ? null
-        : theme.colorScheme.onSecondaryContainer;
+    final _PickBannerStyle bannerStyle = _PickBannerStyle.of(context);
+    final Color? foreground = bannerStyle.foreground;
     // 副文字实色（DI16：不再叠透明度）。
-    final Color secondary = apple
-        ? appleColorsOf(context).secondaryLabel
-        : theme.colorScheme.onSecondaryContainer;
+    final Color secondary = bannerStyle.secondary;
     final int browsable = sources
         .where((MediaDiscoverySource s) => s.capabilities.supportsBrowse)
         .length;
@@ -1101,7 +1096,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
     final MediaDiscoverySource? first = firstBrowsable;
     return FushiCard(
       key: const ValueKey<String>('discovery_pick_banner'),
-      color: apple ? null : theme.colorScheme.secondaryContainer,
+      color: bannerStyle.fill,
       borderRadius: discoveryHeroRadius(context),
       padding: EdgeInsetsDirectional.fromSTEB(
         tokens.spacing.card,
@@ -1253,9 +1248,12 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
           SliverSafeArea(
             top: false,
             sliver: SliverToBoxAdapter(
-              child: isGlassDesign(context)
-                  ? _buildAppleSourcePicker(context, service)
-                  : _buildSourcePicker(context, service),
+              child: FushiSkinSwitch(
+                apple: (BuildContext context) =>
+                    _buildAppleSourcePicker(context, service),
+                material: (BuildContext context) =>
+                    _buildSourcePicker(context, service),
+              ),
             ),
           ),
         ];
@@ -1343,46 +1341,45 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
             displayNameFor: (String id) => _sourceDisplayName(service, id),
           ),
         ),
-      if (title != null && isGlassDesign(context))
-        // Apple：结果头 = 货架头字阶（标题 + 「n 个来源 · m 条」副行）。
+      if (title != null)
+        // Apple：结果头 = 货架头字阶（标题 + 「n 个来源 · m 条」副行）；M3E：小节标题 + 行尾计数。
         SliverToBoxAdapter(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              appleDiscoveryPageInset(context),
-              16,
-              appleDiscoveryPageInset(context),
-              4,
-            ),
-            child: AppleDiscoveryShelfHeader(
-              title: title,
-              subtitle: t.discovery_results_summary(
-                sources: sourceCount,
-                n: visible.entries.length,
+          child: FushiSkinSwitch(
+            apple: (BuildContext context) => Padding(
+              padding: EdgeInsets.fromLTRB(
+                appleDiscoveryPageInset(context),
+                16,
+                appleDiscoveryPageInset(context),
+                4,
+              ),
+              child: AppleDiscoveryShelfHeader(
+                title: title,
+                subtitle: t.discovery_results_summary(
+                  sources: sourceCount,
+                  n: visible.entries.length,
+                ),
               ),
             ),
-          ),
-        )
-      else if (title != null)
-        SliverToBoxAdapter(
-          child: FushiSectionTitle(
-            title,
-            shrinkTrailing: true,
-            trailing: Text(
-              t.discovery_results_summary(
-                sources: sourceCount,
-                n: visible.entries.length,
+            material: (BuildContext context) => FushiSectionTitle(
+              title,
+              shrinkTrailing: true,
+              trailing: Text(
+                t.discovery_results_summary(
+                  sources: sourceCount,
+                  n: visible.entries.length,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: tokens.type.metadata.copyWith(
+                  color: tokens.surfaces.onVariant,
+                ),
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: tokens.type.metadata.copyWith(
-                color: tokens.surfaces.onVariant,
+              padding: EdgeInsets.fromLTRB(
+                tokens.spacing.page,
+                tokens.spacing.card,
+                tokens.spacing.page,
+                tokens.spacing.gap,
               ),
-            ),
-            padding: EdgeInsets.fromLTRB(
-              tokens.spacing.page,
-              tokens.spacing.card,
-              tokens.spacing.page,
-              tokens.spacing.gap,
             ),
           ),
         ),
@@ -1904,3 +1901,39 @@ AppCachedHttpImage discoveryCoverImage(
   url,
   headers: headers == null || headers.isEmpty ? null : headers,
 );
+
+/// 「挑一个源」横幅的样式契约。M3E：secondaryContainer 实底 + onSecondaryContainer
+/// 字；Apple：卡片默认底、正文默认色、副文字 secondaryLabel。
+@immutable
+class _PickBannerStyle implements FushiSkinStyle {
+  const _PickBannerStyle({
+    required this.fill,
+    required this.foreground,
+    required this.secondary,
+  });
+
+  factory _PickBannerStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_PickBannerStyle>(
+        context,
+        material: () {
+          final ColorScheme scheme = Theme.of(context).colorScheme;
+          return _PickBannerStyle(
+            fill: scheme.secondaryContainer,
+            foreground: scheme.onSecondaryContainer,
+            secondary: scheme.onSecondaryContainer,
+          );
+        },
+        apple: () => _PickBannerStyle(
+          fill: null,
+          foreground: null,
+          secondary: appleColorsOf(context).secondaryLabel,
+        ),
+      );
+
+  /// 卡片底；null = 卡片默认底。
+  final Color? fill;
+
+  /// 标题 / 图标色；null = 默认正文色。
+  final Color? foreground;
+  final Color secondary;
+}
