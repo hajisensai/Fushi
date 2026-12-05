@@ -123,8 +123,9 @@ class SchedLocalRunner implements SchedLocalExecutor {
   final String repoRoot;
   final SchedTestWork work;
 
-  /// The memory ceiling of each process tree of a batch (heavy_budget
-  /// capMb; Windows Job Objects); null = none.
+  /// The memory ceiling of each process tree of a batch (heavy_job.dart
+  /// heavyLocalJobCapMb: this machine's limit; Windows Job Objects); null =
+  /// none.
   final int? capMb;
 
   /// Test processes per batch before [SchedTestWork.concurrency] caps it.

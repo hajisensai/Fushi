@@ -234,9 +234,10 @@ class _Leases {
     }
     final Stopwatch held = Stopwatch()..start();
     // The step's ceiling only under the tool's own: without one (a nested
-    // lease, CI) nothing here is capped.
+    // lease, CI) nothing here is capped. This machine's limit, not the
+    // kind's number (heavy_job.dart heavyLocalJobCapMb, BUG-5862).
     final StepProcesses steps = StepProcesses(
-      capMb: job?.capMb == null ? null : need.capMb,
+      capMb: job?.capMb == null ? null : heavyLocalJobCapMb(need.capMb),
     );
     // A step that throws counts as failed in the history line.
     int exitCode = 1;
@@ -647,7 +648,9 @@ Future<void> main(List<String> args) async {
   // build/native_assets/windows/sqlite3.dll for the next run).
   if (gate.enabled || noLease) {
     gate.job = joinHeavyJob(
-      noLease ? null : prePushCheckCapMb(parallel: parallel),
+      noLease
+          ? null
+          : heavyLocalJobCapMb(prePushCheckCapMb(parallel: parallel)),
       log: stdout.writeln,
     );
     _toolJob = gate.job;
