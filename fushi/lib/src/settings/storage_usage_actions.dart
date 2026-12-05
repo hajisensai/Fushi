@@ -122,7 +122,7 @@ class StorageUsageActions {
           await deleteVideoBooksWithDecision(
             repo: VideoBookRepository(db),
             database: db,
-            pipeline: appModel.videoDownloadPipelineService,
+            pipeline: appModel.downloadCenter.videoDownloadPipelineService,
             bookUids: <String>[bookUid],
             decision: const DeleteDecision(
               scope: DeleteScope.keepLocalOnly,

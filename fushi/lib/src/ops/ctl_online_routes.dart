@@ -1408,7 +1408,7 @@ class _OnlineCtl {
       VideoLibraryDeleteResult? outcome;
       final bool done = await deleteCompletedInterconnectDownloadFiles(
         database: appModel.database,
-        pipeline: appModel.videoDownloadPipelineService,
+        pipeline: appModel.downloadCenter.videoDownloadPipelineService,
         manager: manager,
         task: task,
         report: (VideoLibraryDeleteResult result) => outcome = result,
@@ -1704,8 +1704,10 @@ class _OnlineCtl {
 
   Future<Object?> listDiscoverySources(CtlCall call) async {
     final String? domain = call.optString('domain');
-    final MediaDiscoveryService service = appModel.mediaDiscoveryService;
-    final Set<String> disabled = appModel.discoveryDisabledSourceIds;
+    final MediaDiscoveryService service =
+        appModel.discoveryHost.mediaDiscoveryService;
+    final Set<String> disabled =
+        appModel.discoveryHost.discoveryDisabledSourceIds;
     final List<MediaDiscoverySource> sources = domain == null
         ? service.sources
         : service.sourcesFor(_discoveryKind(domain));
@@ -1730,7 +1732,8 @@ class _OnlineCtl {
     final DiscoveryMediaKind kind = _discoveryKind(call.optString('domain'));
     final String query = call.requireString('q');
     final String? sourceId = call.optString('source');
-    final MediaDiscoveryService service = appModel.mediaDiscoveryService;
+    final MediaDiscoveryService service =
+        appModel.discoveryHost.mediaDiscoveryService;
     if (sourceId != null && service.sourceById(sourceId) == null) {
       throw CtlFailure.notFound('没有这个发现源：$sourceId');
     }
@@ -1738,7 +1741,7 @@ class _OnlineCtl {
     final DiscoveryAggregateResult result = await service.load(
       DiscoveryRequest(kind: kind, query: query),
       sourceId: sourceId,
-      disabledSourceIds: appModel.discoveryDisabledSourceIds,
+      disabledSourceIds: appModel.discoveryHost.discoveryDisabledSourceIds,
     );
     final List<Map<String, Object?>> items = <Map<String, Object?>>[];
     for (final DiscoverySourceSlice slice in result.slices) {

@@ -427,7 +427,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 手机「在线搜索字幕」的执行体（候选按 id 记在里面，随本页释放）。
   late final RemoteOnlineSubtitleSearch _remoteOnlineSubtitles =
       RemoteOnlineSubtitleSearch(
-        registry: _appModel.subtitleSearchRegistry,
+        registry: _appModel.downloadCenter.subtitleSearchRegistry,
         preferredLanguageFor: AppSubtitleWorkbenchHost(
           _appModel,
         ).preferredLanguageFor,

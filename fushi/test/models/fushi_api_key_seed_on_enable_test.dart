@@ -65,7 +65,7 @@ void main() {
     expect(appModel.prefsRepo.fushiApiServerEnabled, isFalse);
     expect(appModel.prefsRepo.fushiApiKey, isEmpty);
 
-    await appModel.setFushiApiServerEnabledByUser(true);
+    await appModel.browserExtensionHost.setFushiApiServerEnabledByUser(true);
 
     expect(appModel.prefsRepo.fushiApiServerEnabled, isTrue);
     expect(appModel.prefsRepo.fushiApiKey, isNotEmpty);
@@ -75,7 +75,7 @@ void main() {
     final AppModel appModel = await _prefsBackedAppModel();
     await appModel.prefsRepo.setFushiApiKey('user-existing-key');
 
-    await appModel.setFushiApiServerEnabledByUser(true);
+    await appModel.browserExtensionHost.setFushiApiServerEnabledByUser(true);
 
     expect(appModel.prefsRepo.fushiApiServerEnabled, isTrue);
     expect(appModel.prefsRepo.fushiApiKey, 'user-existing-key');
@@ -85,7 +85,7 @@ void main() {
     final AppModel appModel = await _prefsBackedAppModel();
     await appModel.prefsRepo.setFushiApiServerEnabled(true);
 
-    await appModel.setFushiApiServerEnabledByUser(true);
+    await appModel.browserExtensionHost.setFushiApiServerEnabledByUser(true);
 
     expect(appModel.prefsRepo.fushiApiServerEnabled, isTrue);
     expect(
@@ -99,7 +99,7 @@ void main() {
     final AppModel appModel = await _prefsBackedAppModel();
     await appModel.prefsRepo.setFushiApiServerEnabled(true);
 
-    await appModel.setFushiApiServerEnabledByUser(false);
+    await appModel.browserExtensionHost.setFushiApiServerEnabledByUser(false);
 
     expect(appModel.prefsRepo.fushiApiServerEnabled, isFalse);
     expect(appModel.prefsRepo.fushiApiKey, isEmpty);
@@ -108,11 +108,17 @@ void main() {
   test('seedFushiApiKeyIfEmpty：空才播种，非空返回 false 且不改', () async {
     final AppModel appModel = await _prefsBackedAppModel();
 
-    expect(await appModel.seedFushiApiKeyIfEmpty(), isTrue);
+    expect(
+      await appModel.browserExtensionHost.seedFushiApiKeyIfEmpty(),
+      isTrue,
+    );
     final String seeded = appModel.prefsRepo.fushiApiKey;
     expect(seeded, isNotEmpty);
 
-    expect(await appModel.seedFushiApiKeyIfEmpty(), isFalse);
+    expect(
+      await appModel.browserExtensionHost.seedFushiApiKeyIfEmpty(),
+      isFalse,
+    );
     expect(appModel.prefsRepo.fushiApiKey, seeded);
   });
 
@@ -175,13 +181,16 @@ void main() {
       0,
     );
     addTearDown(blocker.close);
-    addTearDown(appModel.stopFushiApiServer);
+    addTearDown(appModel.browserExtensionHost.stopFushiApiServer);
 
     await appModel.prefsRepo.setFushiApiPort(oldPort);
     await appModel.prefsRepo.setFushiApiServerEnabled(true);
-    await appModel.startFushiApiServer();
+    await appModel.browserExtensionHost.startFushiApiServer();
 
-    expect(await appModel.changeFushiApiPort(blocker.port), isFalse);
+    expect(
+      await appModel.browserExtensionHost.changeFushiApiPort(blocker.port),
+      isFalse,
+    );
     expect(appModel.prefsRepo.fushiApiPort, oldPort);
     expect(appModel.prefsRepo.fushiApiServerEnabled, isTrue);
     final Socket s = await Socket.connect(

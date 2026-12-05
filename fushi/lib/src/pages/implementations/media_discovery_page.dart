@@ -66,7 +66,7 @@ part 'discovery/apple/apple_media_discovery.part.dart';
 /// 发任何请求，正文列出候选来源让用户先选一个（聚合浏览没有语义，硬做只会
 /// 退化成某个恰好支持浏览的源的根目录，见 BUG-1711）。下载分流按条目 payloadKind：
 /// torrent → `pushGenericMagnet`（既有 torrent 后端 + 自动入库），
-/// http 直链 → `AppModel.discoveryDownloadQueue`（下载完自动入库）。
+/// http 直链 → `DiscoveryHost.discoveryDownloadQueue`（下载完自动入库）。
 /// 单源失败亮徽标不拖垮整页（`DiscoveryAggregateResult` 部分成功语义）。
 ///
 /// 交互口径与视频发现页一致（`docs/specs/2026-09-27-browse-module.md` 阶段 3，
@@ -268,7 +268,8 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   /// 当前会打到 Nyaa 的来源集合里有没有 Nyaa 源：过滤三态是 nyaa 的服务端参数
   /// （`f`），只在它真会生效时露出。
   bool get _nyaaFilterAvailable {
-    final MediaDiscoveryService service = _appModel.mediaDiscoveryService;
+    final MediaDiscoveryService service =
+        _appModel.discoveryHost.mediaDiscoveryService;
     if (_sourceId != kDiscoveryAllSourcesId) {
       return service.sourceById(_sourceId) is NyaaDiscoverySource;
     }
@@ -468,7 +469,9 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
     if (_pathStack.isNotEmpty) return _DiscoveryIdle.none;
     if (_query.isNotEmpty) return _DiscoveryIdle.none;
     if (_sourceId == kDiscoveryAllSourcesId) return _DiscoveryIdle.pickSource;
-    final MediaDiscoverySource? source = appModel.mediaDiscoveryService
+    final MediaDiscoverySource? source = appModel
+        .discoveryHost
+        .mediaDiscoveryService
         .sourceById(_sourceId);
     if (source != null && !source.capabilities.supportsBrowse) {
       return _DiscoveryIdle.queryRequired;
@@ -530,12 +533,13 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
           ? List<DiscoveryEntry>.of(_entries)
           : const <DiscoveryEntry>[];
       final DiscoveryAggregateResult result = await appModel
+          .discoveryHost
           .mediaDiscoveryService
           .load(
             request,
             sourceId: _sourceId == kDiscoveryAllSourcesId ? null : _sourceId,
             disabledSourceIds: _sourceId == kDiscoveryAllSourcesId
-                ? appModel.discoveryDisabledSourceIds
+                ? appModel.discoveryHost.discoveryDisabledSourceIds
                 : const <String>{},
             // 渐进交付：快源先上屏，不等慢源（模式与漫画全源搜索一致）。
             onUpdate: append
@@ -806,7 +810,9 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   /// 内容第一行：来源下拉 + 搜索框（随内容滚走，顶栏只留动作）；下面一行是
   /// 媒体域 chip（搜索前常驻）与游戏汉化筛选。
   Widget _buildControls(BuildContext context, {required bool actionsInShell}) {
-    final List<MediaDiscoverySource> sources = _appModel.mediaDiscoveryService
+    final List<MediaDiscoverySource> sources = _appModel
+        .discoveryHost
+        .mediaDiscoveryService
         .sourcesFor(_kind);
     return DiscoveryHeaderControls(
       sources: <DiscoverySourceOption>[
@@ -1181,7 +1187,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
     final _DiscoveryIdle idle = _idleMode(_appModel);
     final Widget? header = _buildSourceHeader(
       context,
-      _appModel.mediaDiscoveryService,
+      _appModel.discoveryHost.mediaDiscoveryService,
     );
     // 整页一个滚动视图：搜索行是内容第一行（随内容滚走），下面是单源页头 /
     // 面包屑，再下面是当前状态（引导 / 结果 / 占位）。三段的 sliver 槽位恒定，
@@ -1238,8 +1244,10 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
     Widget fill(Widget child) =>
         SliverFillRemaining(hasScrollBody: false, child: child);
     final AppModel appModel = _appModel;
-    final MediaDiscoveryService service = appModel.mediaDiscoveryService;
-    final DiscoveryDownloadQueue queue = appModel.discoveryDownloadQueue;
+    final MediaDiscoveryService service =
+        appModel.discoveryHost.mediaDiscoveryService;
+    final DiscoveryDownloadQueue queue =
+        appModel.discoveryHost.discoveryDownloadQueue;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
 
     switch (idle) {

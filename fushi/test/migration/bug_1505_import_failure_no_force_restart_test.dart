@@ -106,7 +106,7 @@ void main() {
       // 由 test/models/video_download_pipeline_runtime_generation_test.dart（行为）与
       // test/models/download_start_generation_guard_test.dart（结构）守着。
       final String appModel = File(
-        'lib/src/models/app_model.dart',
+        'lib/src/models/download_center_host.dart',
       ).readAsStringSync();
       expect(
         appModel,

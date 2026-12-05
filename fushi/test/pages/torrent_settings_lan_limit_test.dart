@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/torrent_settings_section.dart';
@@ -44,11 +45,8 @@ class _TestAppModel extends AppModel {
     buildNumber: '1',
   );
 
-  // prefs 未初始化的裸 AppModel：只在内存里记住配置，不落盘、不碰 native。
   @override
-  Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
-    if (config != null) _config = config;
-  }
+  DownloadCenterHost createDownloadCenter() => _TestDownloadCenter(this);
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
@@ -57,6 +55,18 @@ class _TestAppModel extends AppModel {
             ? prefsRepo
             : _TestAppModelPrefs(prefsRepo, this),
       );
+}
+
+/// prefs 未初始化的裸 AppModel：下载配置只在内存里记住，不落盘、不碰 native。
+class _TestDownloadCenter extends DownloadCenterHost {
+  _TestDownloadCenter(this._owner) : super(_owner);
+
+  final _TestAppModel _owner;
+
+  @override
+  Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
+    if (config != null) _owner._config = config;
+  }
 }
 
 /// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
@@ -194,7 +204,7 @@ void main() {
     // BUG-5071 起下发序列收进 EmbeddedTorrentHostClient.postConfig（app 与无头服务端
     // 共用）：AppModel → postConfig → applyLimits 命令 → 工作 isolate 里的
     // EmbeddedTorrentHost.applyLimits，三环各钉一处。
-    final File f = File('lib/src/models/app_model.dart');
+    final File f = File('lib/src/models/download_center_host.dart');
     expect(f.existsSync(), isTrue, reason: 'run from the fushi/ package root');
     final String app = maskComments(f.readAsStringSync());
     expect(

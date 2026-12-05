@@ -40,8 +40,8 @@ LibrarySubtitleFillController librarySubtitleFillController(
       prepareGraphicOcr: (MangaAiOcrContext aiContext) =>
           _prepareGraphicOcr(appModel, aiContext),
     ),
-    backfill: appModel.videoSubtitleBackfillService,
-    seriesLanguage: appModel.seriesSubtitleLanguage,
+    backfill: appModel.downloadCenter.videoSubtitleBackfillService,
+    seriesLanguage: appModel.downloadCenter.seriesSubtitleLanguage,
   ),
 );
 

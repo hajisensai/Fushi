@@ -790,7 +790,7 @@ class _VideoCtl {
       throw CtlFailure.notFound('没有作品 $id（结果只在本次 app 运行内有效，先 video discover）');
     }
     final VideoResourceRegistry registry =
-        appModel.videoResourceRegistry ??
+        appModel.downloadCenter.videoResourceRegistry ??
         (throw const CtlFailure.rejected('资源索引还没就绪（浏览 › 下载 里配置下载后端）'));
     VideoDiscoveryItem item = found;
     // 详情同时给出作品原语言（判硬字幕 / 配音用，与资源搜索页同一个
@@ -868,11 +868,11 @@ class _VideoCtl {
       throw CtlFailure.notFound('没有资源 $id（结果只在本次 app 运行内有效，先 video resources）');
     }
     final VideoDownloadPipelineService pipeline =
-        appModel.videoDownloadPipelineService ??
+        appModel.downloadCenter.videoDownloadPipelineService ??
         (throw const VideoDownloadPipelineActionRequired(
           '本机下载后端没有配好（浏览 › 下载 里配置）',
         ));
-    final List<MediaSourceRow> sources = await appModel
+    final List<MediaSourceRow> sources = await appModel.downloadCenter
         .getManagedVideoDownloadSources();
     if (sources.isEmpty) {
       throw const VideoDownloadPipelineActionRequired(
@@ -892,7 +892,7 @@ class _VideoCtl {
             : sources.first);
     final VideoDownloadSubtitlePolicy subtitlePolicy =
         parseCtlVideoSubtitlePolicy(call.optString('subtitles'));
-    final VideoDownloadBackendTarget backend = await appModel
+    final VideoDownloadBackendTarget backend = await appModel.downloadCenter
         .currentVideoDownloadBackendTarget();
     final String jobId = await enqueueLocalVideoDownload(
       pipeline: pipeline,

@@ -289,7 +289,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     // 详情页编辑等）本页都能自动刷新，不再依赖「写操作都发生在本页」的隐含假设。
     _repo.addListener(_refresh);
     // BUG-1911：下载中的游戏要在库页占位，所以也得跟着下载队列刷新。
-    _appModel.discoveryDownloadQueue.addListener(_refresh);
+    _appModel.discoveryHost.discoveryDownloadQueue.addListener(_refresh);
     // 游戏首页「全部 ›」/「游玩状态」图例带着视图跳过来：本页常驻 IndexedStack、
     // 不会重读偏好，所以经这条 notifier 就地换视图（挂载前就发出的请求，偏好里
     // 已是新视图，这里消费掉即可）。
@@ -337,7 +337,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     _collectionDisplayCounts.dispose();
     _appModel.prefsRepo.removeListener(_onPrefsChanged);
     _repo.removeListener(_refresh);
-    _appModel.discoveryDownloadQueue.removeListener(_refresh);
+    _appModel.discoveryHost.discoveryDownloadQueue.removeListener(_refresh);
     galgameLibraryViewRequestNotifier.removeListener(_onViewRequest);
     _headerSearch.dispose();
     _searchController.dispose();
@@ -1669,7 +1669,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// （[gameDownloadBlockTasks]），多于一屏横滑。
   List<Widget> _buildPendingDownloadSlivers(BuildContext context) {
     final List<DiscoveryDownloadTask> tasks = gameDownloadBlockTasks(
-      _appModel.discoveryDownloadQueue.tasks,
+      _appModel.discoveryHost.discoveryDownloadQueue.tasks,
     );
     if (tasks.isEmpty) return const <Widget>[];
     final VoidCallback? openDownloads =

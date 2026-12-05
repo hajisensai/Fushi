@@ -53,14 +53,18 @@ QbConnectionConfig currentTorrentConfig(AppModel appModel) =>
 Future<void> updateTorrentConfig(
   AppModel appModel,
   QbConnectionConfig Function(QbConnectionConfig c) mutate,
-) => appModel.setQbConnectionConfig(mutate(currentTorrentConfig(appModel)));
+) => appModel.downloadCenter.setQbConnectionConfig(
+  mutate(currentTorrentConfig(appModel)),
+);
 
 /// 按 [config] 解析后端并探测连通性（qb = WebUI 版本号）。设置页与控制通道共用。
 Future<TorrentProbeOutcome> probeTorrentConnection(
   AppModel appModel,
   QbConnectionConfig config,
 ) async {
-  final TorrentBackend backend = appModel.createTorrentBackend(config);
+  final TorrentBackend backend = appModel.downloadCenter.createTorrentBackend(
+    config,
+  );
   try {
     return await backend.probeConnection();
   } finally {
@@ -78,7 +82,7 @@ Future<List<String>> refreshTorrentTrackerSubscription(
     appModel,
     (QbConnectionConfig c) => c.copyWith(trackerSubscriptionUrl: url),
   );
-  return appModel.refreshTrackerSubscription(sourceUrl: url);
+  return appModel.downloadCenter.refreshTrackerSubscription(sourceUrl: url);
 }
 
 /// 「下载执行设备」的候选：已配对且启用的互联地址（含同一台 host 的多条）。
@@ -173,12 +177,12 @@ class _TorrentSettingsSectionState
     extends ConsumerState<TorrentSettingsSection> {
   /// 本平台是否具备内置引擎（桌面 + Android）。
   ///
-  /// 走 [AppModel.supportsEmbeddedTorrent] 这**一个**真相源，不再手抄
+  /// 走 [DownloadCenterHost.supportsEmbeddedTorrent] 这**一个**真相源，不再手抄
   /// `Platform.isXxx` 串——判据抄成两份，某次加平台时 UI 和运行时后端解析就会
   /// 悄悄分叉（一边显示得出选择器、另一边解析不出后端）。
   bool get _supportsEmbedded =>
       widget.embeddedSupportedOverride ??
-      ref.read(appProvider).supportsEmbeddedTorrent;
+      ref.read(appProvider).downloadCenter.supportsEmbeddedTorrent;
 
   QbConnectionConfig get _config => currentTorrentConfig(ref.read(appProvider));
 

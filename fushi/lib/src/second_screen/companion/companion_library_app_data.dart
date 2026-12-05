@@ -716,7 +716,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
       final AudiobookshelfServerConfig? server = _abs(serverKey);
       final AudiobookshelfApi? api = server == null
           ? null
-          : _app.audiobookshelfApis.apiFor(server);
+          : _app.discoveryHost.audiobookshelfApis.apiFor(server);
       if (server == null || api == null) {
         throw StateError('$parentRef is gone');
       }

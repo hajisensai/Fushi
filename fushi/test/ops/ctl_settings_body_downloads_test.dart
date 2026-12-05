@@ -307,7 +307,7 @@ void main() {
       isTrue,
       reason: '地址可能带 passkey，按凭据收',
     );
-    await appModel.setBtSites(<BtSiteConfig>[
+    await appModel.discoveryHost.setBtSites(<BtSiteConfig>[
       BtSiteConfig(
         id: 'site1',
         baseUrl: Uri.parse('https://bt.example.com/passkey-SECRET'),

@@ -1700,9 +1700,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       for (final AudiobookshelfServerConfig server in audiobookshelfTabServers(
         appModel.prefsRepo.discoveryAudiobookshelfServers,
       )) {
-        final AudiobookshelfApi? api = appModel.audiobookshelfApis.apiFor(
-          server,
-        );
+        final AudiobookshelfApi? api = appModel.discoveryHost.audiobookshelfApis
+            .apiFor(server);
         if (api != null) jobs.add(_loadAudiobookshelfContinue(server, api));
       }
     }

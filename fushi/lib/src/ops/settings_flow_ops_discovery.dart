@@ -151,6 +151,7 @@ Set<DiscoveryMediaKind> _parseKinds(String raw) {
 /// 内置源（不含用户自配服务器——它们的开关是自己记录上的 `enabled`）。
 List<MediaDiscoverySource> _builtinSources(SettingsContext c) => c
     .appModel
+    .discoveryHost
     .mediaDiscoveryService
     .sources
     .where((MediaDiscoverySource s) => !s.isUserConfigured)
@@ -171,7 +172,8 @@ SettingsCustomItem _builtinSourcesList() => _listItem(
   title: t.discovery_sources_settings_title,
   cli: SettingsCliList(
     list: (SettingsContext c) async {
-      final Set<String> disabled = c.appModel.discoveryDisabledSourceIds;
+      final Set<String> disabled =
+          c.appModel.discoveryHost.discoveryDisabledSourceIds;
       return <Map<String, Object?>>[
         for (final MediaDiscoverySource s in _builtinSources(c))
           _sourceRecord(s, disabled),
@@ -184,8 +186,11 @@ SettingsCustomItem _builtinSourcesList() => _listItem(
         (MediaDiscoverySource s) => s.id == id,
         orElse: () => throw ArgumentError('没有内置发现源「$id」'),
       );
-      await c.appModel.setDiscoverySourceEnabled(id, enabled);
-      return _sourceRecord(source, c.appModel.discoveryDisabledSourceIds);
+      await c.appModel.discoveryHost.setDiscoverySourceEnabled(id, enabled);
+      return _sourceRecord(
+        source,
+        c.appModel.discoveryHost.discoveryDisabledSourceIds,
+      );
     },
     fields: const <SettingsCliParam>[
       SettingsCliParam('enabled', help: 'true/false：是否进「全部源」聚合'),
@@ -269,7 +274,7 @@ SettingsCustomItem _opdsList() => _listItem(
     ],
     add: (SettingsContext c, Map<String, String> f) async {
       final OpdsServerConfig created = _opdsFrom(_newId('opds'), f);
-      await c.appModel.setDiscoveryOpdsServers(<OpdsServerConfig>[
+      await c.appModel.discoveryHost.setDiscoveryOpdsServers(<OpdsServerConfig>[
         ..._opdsServers(c),
         created,
       ]);
@@ -277,14 +282,14 @@ SettingsCustomItem _opdsList() => _listItem(
     },
     update: (SettingsContext c, String id, Map<String, String> f) async {
       final OpdsServerConfig next = _opdsFrom(id, f, base: _requireOpds(c, id));
-      await c.appModel.setDiscoveryOpdsServers(<OpdsServerConfig>[
+      await c.appModel.discoveryHost.setDiscoveryOpdsServers(<OpdsServerConfig>[
         for (final OpdsServerConfig s in _opdsServers(c)) s.id == id ? next : s,
       ]);
       return _opdsRecord(next);
     },
     remove: (SettingsContext c, String id) async {
       _requireOpds(c, id);
-      await c.appModel.setDiscoveryOpdsServers(<OpdsServerConfig>[
+      await c.appModel.discoveryHost.setDiscoveryOpdsServers(<OpdsServerConfig>[
         for (final OpdsServerConfig s in _opdsServers(c))
           if (s.id != id) s,
       ]);
@@ -395,7 +400,7 @@ SettingsCustomItem _alistList() => _listItem(
     ],
     add: (SettingsContext c, Map<String, String> f) async {
       final AListSiteConfig created = _alistFrom(_newId('alist'), f);
-      await c.appModel.setDiscoveryAListSites(<AListSiteConfig>[
+      await c.appModel.discoveryHost.setDiscoveryAListSites(<AListSiteConfig>[
         ..._alistSites(c),
         created,
       ]);
@@ -407,14 +412,14 @@ SettingsCustomItem _alistList() => _listItem(
         f,
         base: _requireAList(c, id),
       );
-      await c.appModel.setDiscoveryAListSites(<AListSiteConfig>[
+      await c.appModel.discoveryHost.setDiscoveryAListSites(<AListSiteConfig>[
         for (final AListSiteConfig s in _alistSites(c)) s.id == id ? next : s,
       ]);
       return _alistRecord(next);
     },
     remove: (SettingsContext c, String id) async {
       _requireAList(c, id);
-      await c.appModel.setDiscoveryAListSites(<AListSiteConfig>[
+      await c.appModel.discoveryHost.setDiscoveryAListSites(<AListSiteConfig>[
         for (final AListSiteConfig s in _alistSites(c))
           if (s.id != id) s,
       ]);
@@ -482,8 +487,10 @@ AudiobookshelfServerConfig _absFrom(
   );
 }
 
-Future<void> _saveAbs(SettingsContext c, AudiobookshelfServerConfig next) =>
-    c.appModel.setDiscoveryAudiobookshelfServers(<AudiobookshelfServerConfig>[
+Future<void> _saveAbs(SettingsContext c, AudiobookshelfServerConfig next) => c
+    .appModel
+    .discoveryHost
+    .setDiscoveryAudiobookshelfServers(<AudiobookshelfServerConfig>[
       for (final AudiobookshelfServerConfig s in _absServers(c))
         s.id == next.id ? next : s,
     ]);
@@ -497,7 +504,7 @@ SettingsCustomItem _absList() => _listItem(
     ],
     add: (SettingsContext c, Map<String, String> f) async {
       final AudiobookshelfServerConfig created = _absFrom(_newId('server'), f);
-      await c.appModel.setDiscoveryAudiobookshelfServers(
+      await c.appModel.discoveryHost.setDiscoveryAudiobookshelfServers(
         <AudiobookshelfServerConfig>[..._absServers(c), created],
       );
       return _absRecord(created);
@@ -513,7 +520,7 @@ SettingsCustomItem _absList() => _listItem(
     },
     remove: (SettingsContext c, String id) async {
       _requireAbs(c, id);
-      await c.appModel.setDiscoveryAudiobookshelfServers(
+      await c.appModel.discoveryHost.setDiscoveryAudiobookshelfServers(
         <AudiobookshelfServerConfig>[
           for (final AudiobookshelfServerConfig s in _absServers(c))
             if (s.id != id) s,

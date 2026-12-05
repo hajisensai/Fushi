@@ -10,6 +10,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/downloads/video_download_pipeline_runtime.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
@@ -26,6 +27,13 @@ import '../helpers/test_platform_services.dart';
 /// 本平台有内置引擎，但此刻运行库加载不了。
 class _EmbeddedMissingAppModel extends AppModel {
   _EmbeddedMissingAppModel() : super(testPlatformServices());
+
+  @override
+  DownloadCenterHost createDownloadCenter() => _EmbeddedMissingDownloads(this);
+}
+
+class _EmbeddedMissingDownloads extends DownloadCenterHost {
+  _EmbeddedMissingDownloads(super.context);
 
   @override
   bool get supportsEmbeddedTorrent => true;
@@ -116,16 +124,16 @@ void main() {
     );
 
     expect(
-      app.readyVideoDownloadBackend,
+      app.downloadCenter.readyVideoDownloadBackend,
       QbConnectionConfig.backendQbittorrent,
     );
-    final VideoDownloadBackendTarget target = await app
+    final VideoDownloadBackendTarget target = await app.downloadCenter
         .currentVideoDownloadBackendTarget();
     expect(target.identity.kind, QbConnectionConfig.backendQbittorrent);
 
     final VideoDownloadBackendCache cache = VideoDownloadBackendCache();
     addTearDown(cache.close);
-    final VideoDownloadBackendBinding? binding = await app
+    final VideoDownloadBackendBinding? binding = await app.downloadCenter
         .resolveVideoDownloadBackendForTesting(target.identity.kind, cache);
     expect(binding, isNotNull, reason: '按 qB 身份落库的任务必须取得到 qB 后端');
     expect(binding!.backend, isA<QbTorrentBackend>());
@@ -135,7 +143,7 @@ void main() {
 
     // 运行库缺失时落在内置引擎上的旧任务：如实报运行库不可用，不认领到 qB 上。
     await expectLater(
-      app.resolveVideoDownloadBackendForTesting(
+      app.downloadCenter.resolveVideoDownloadBackendForTesting(
         QbConnectionConfig.backendEmbedded,
         cache,
       ),
@@ -159,7 +167,7 @@ void main() {
     final VideoDownloadBackendCache cache = VideoDownloadBackendCache();
     addTearDown(cache.close);
     expect(
-      await app.resolveVideoDownloadBackendForTesting(
+      await app.downloadCenter.resolveVideoDownloadBackendForTesting(
         QbConnectionConfig.backendEmbedded,
         cache,
       ),
@@ -175,15 +183,15 @@ void main() {
       ),
     );
 
-    expect(app.readyVideoDownloadBackend, isNull);
+    expect(app.downloadCenter.readyVideoDownloadBackend, isNull);
     await expectLater(
-      app.currentVideoDownloadBackendTarget(),
+      app.downloadCenter.currentVideoDownloadBackendTarget(),
       throwsA(isA<VideoDownloadBackendUnavailable>()),
     );
     final VideoDownloadBackendCache cache = VideoDownloadBackendCache();
     addTearDown(cache.close);
     await expectLater(
-      app.resolveVideoDownloadBackendForTesting(
+      app.downloadCenter.resolveVideoDownloadBackendForTesting(
         QbConnectionConfig.backendEmbedded,
         cache,
       ),
@@ -207,7 +215,7 @@ void main() {
       same(stale),
     );
 
-    final VideoDownloadBackendBinding? binding = await app
+    final VideoDownloadBackendBinding? binding = await app.downloadCenter
         .resolveVideoDownloadBackendForTesting(
           QbConnectionConfig.backendQbittorrent,
           cache,
@@ -239,7 +247,7 @@ void main() {
         baseUrl: 'http://127.0.0.1:8080',
       ),
     );
-    final TorrentBackend backend = app.createTorrentBackend(
+    final TorrentBackend backend = app.downloadCenter.createTorrentBackend(
       const QbConnectionConfig(
         backend: QbConnectionConfig.backendAuto,
         baseUrl: 'http://127.0.0.1:8080',

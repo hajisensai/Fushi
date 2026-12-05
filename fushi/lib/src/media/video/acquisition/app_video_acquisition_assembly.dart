@@ -83,7 +83,7 @@ VideoAcquisitionService createAppVideoAcquisitionService({
     registry: registry,
     pipeline: pipeline,
     sources: sources,
-    backendTarget: appModel.currentVideoDownloadBackendTarget,
+    backendTarget: appModel.downloadCenter.currentVideoDownloadBackendTarget,
     persistPreference: (VideoAcquisitionPreference preference, String value) =>
         switch (preference) {
           VideoAcquisitionPreference.quality => prefs.setAiVideoDownloadQuality(
@@ -94,7 +94,7 @@ VideoAcquisitionService createAppVideoAcquisitionService({
         },
     setSeriesSubtitleLanguage: appModel.prefsRepo.setJimakuPreferredLanguage,
     checkSubscriptionsNow: () async =>
-        appModel.videoDownloadSubscriptionService?.checkNow(),
+        appModel.downloadCenter.videoDownloadSubscriptionService?.checkNow(),
   );
 }
 
@@ -115,18 +115,20 @@ VideoAcquisitionAssistantHost createVideoAcquisitionAssistantHost(
     if (resolveVideoAcquireAiProvider(appModel.prefsRepo) == null) {
       return kHostAssistantReasonNoProvider;
     }
-    if (appModel.videoResourceRegistry == null ||
-        appModel.videoDownloadPipelineService == null ||
-        (await appModel.getManagedVideoDownloadSources()).isEmpty) {
+    if (appModel.downloadCenter.videoResourceRegistry == null ||
+        appModel.downloadCenter.videoDownloadPipelineService == null ||
+        (await appModel.downloadCenter.getManagedVideoDownloadSources())
+            .isEmpty) {
       return kHostAssistantReasonNotReady;
     }
     return null;
   },
   openVideoAcquisition: (String locale) async {
-    final VideoResourceRegistry? registry = appModel.videoResourceRegistry;
+    final VideoResourceRegistry? registry =
+        appModel.downloadCenter.videoResourceRegistry;
     final VideoDownloadPipelineService? pipeline =
-        appModel.videoDownloadPipelineService;
-    final List<MediaSourceRow> sources = await appModel
+        appModel.downloadCenter.videoDownloadPipelineService;
+    final List<MediaSourceRow> sources = await appModel.downloadCenter
         .getManagedVideoDownloadSources();
     // 门在 open 之前刚查过；这里再落空只可能是恰好在两步之间被关掉。
     if (registry == null || pipeline == null || sources.isEmpty) {

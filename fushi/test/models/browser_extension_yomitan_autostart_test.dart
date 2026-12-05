@@ -1,7 +1,7 @@
 // TODO-1266：浏览器扩展「装完即用」守卫。
 //
 // 用户诉求：安装 Fushi 浏览器扩展时，app 侧的 yomitan-api server 应默认开启，省得装完
-// 连不上 401。实现落在 `AppModel.ensureFushiApiServerForBrowserExtension()`，由设置页
+// 连不上 401。实现落在 `BrowserExtensionHost.ensureFushiApiServerForBrowserExtension()`，由设置页
 // 「安装浏览器扩展」动作在解压/注入扩展前调用。本测试锁死其安全 + 幂等契约：
 //  1. server 之前关闭 → 置位 enabled 并真启动 server（返回 true）。
 //  2. token 为空 → 播种一枚非空 token（否则扩展虽连通但鉴权/展示不完整）。
@@ -53,12 +53,12 @@ void main() {
       final AppModel appModel = await _prefsBackedAppModel(db);
       // 绑临时端口（0=系统分配空闲端口），避免与真机 app 的 19633 冲突/端口占用抖动。
       await appModel.prefsRepo.setFushiApiPort(0);
-      addTearDown(appModel.stopFushiApiServer);
+      addTearDown(appModel.browserExtensionHost.stopFushiApiServer);
 
       expect(appModel.prefsRepo.fushiApiServerEnabled, isFalse);
       expect(appModel.prefsRepo.fushiApiKey, isEmpty);
 
-      final bool ready = await appModel
+      final bool ready = await appModel.browserExtensionHost
           .ensureFushiApiServerForBrowserExtension();
 
       expect(ready, isTrue, reason: '空闲端口应能成功启动');
@@ -85,7 +85,7 @@ void main() {
       await appModel.prefsRepo.setFushiApiKey('user-existing-token');
       await appModel.prefsRepo.setFushiApiServerEnabled(true);
 
-      final bool ready = await appModel
+      final bool ready = await appModel.browserExtensionHost
           .ensureFushiApiServerForBrowserExtension();
 
       expect(ready, isTrue);
@@ -107,7 +107,7 @@ void main() {
       await appModel.prefsRepo.setFushiApiServerEnabled(true);
       expect(appModel.prefsRepo.fushiApiKey, isEmpty);
 
-      final bool ready = await appModel
+      final bool ready = await appModel.browserExtensionHost
           .ensureFushiApiServerForBrowserExtension();
 
       expect(ready, isTrue);
@@ -130,7 +130,7 @@ void main() {
     final AppModel appModel = await _prefsBackedAppModel(db);
     // 绑临时端口（0=系统分配空闲端口），仅让 yomitan-api server 起在空闲端口。
     await appModel.prefsRepo.setFushiApiPort(0);
-    addTearDown(appModel.stopFushiApiServer);
+    addTearDown(appModel.browserExtensionHost.stopFushiApiServer);
 
     // 前置：互联/同步 server（FushiSyncServerController）未启动。
     expect(
@@ -139,7 +139,8 @@ void main() {
       reason: '前置：Fushi 互联/同步 server 应处于未启动',
     );
 
-    final bool ready = await appModel.ensureFushiApiServerForBrowserExtension();
+    final bool ready = await appModel.browserExtensionHost
+        .ensureFushiApiServerForBrowserExtension();
 
     expect(ready, isTrue);
     // yomitan-api（查词 API）子系统已开——这是扩展真正要连的 server。
@@ -189,7 +190,7 @@ void main() {
           '保证注入扩展的 token 与 server 实际使用的 token 一致',
     );
 
-    final File model = File('lib/src/models/app_model.dart');
+    final File model = File('lib/src/models/browser_extension_host.dart');
     final String modelSrc = model.readAsStringSync();
     final int methodIdx = modelSrc.indexOf(
       'Future<bool> ensureFushiApiServerForBrowserExtension',

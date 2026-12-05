@@ -43,7 +43,7 @@ void main() {
     late String host;
 
     setUpAll(() {
-      appModel = _read('lib/src/models/app_model.dart');
+      appModel = _read('lib/src/models/download_center_host.dart');
       host = _read(
         '../packages/fushi_engine/lib/media/torrent/embedded_torrent_host.dart',
       );

@@ -22,14 +22,14 @@ void main() {
       flat,
       contains(
         'downloadsFactory: HostProvided<HostDownloadHost Function()>( '
-        '() => appDownloadHost, )',
+        '() => downloadCenter.appDownloadHost, )',
       ),
     );
     expect(
       flat,
       contains(
         'subscriptionsFactory: HostProvided<HostSubscriptionHost Function()>( '
-        '() => appDownloadHost.subscriptions, )',
+        '() => downloadCenter.appDownloadHost.subscriptions, )',
       ),
     );
     expect(
@@ -102,8 +102,8 @@ void main() {
     );
   });
 
-  test('AppDownloadHost 的落点 / 后端判据来自 AppModel 同一真相源', () {
-    final String src = read('lib/src/models/app_model.dart');
+  test('AppDownloadHost 的落点 / 后端判据来自下载中心同一真相源', () {
+    final String src = read('lib/src/models/download_center_host.dart');
     expect(src, contains('backendTarget: currentVideoDownloadBackendTarget'));
     expect(src, contains('readyBackend: () => readyVideoDownloadBackend'));
     final String actions = read(
@@ -111,7 +111,7 @@ void main() {
     );
     expect(
       actions,
-      contains('appModel.readyVideoDownloadBackend != null'),
+      contains('appModel.downloadCenter.readyVideoDownloadBackend != null'),
       reason: '下载页「添加任务」与 host 能力位必须是同一个就绪判据',
     );
   });

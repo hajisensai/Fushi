@@ -867,11 +867,12 @@ void main([List<String> args = const <String>[]]) {
       // 反馈 biLEesNqWb（并入 TODO-2936 的「浏览器」媒体类型绑定）：扩展请求按哪份配置处理
       // ——扩展手动所选 > 「浏览器」绑定 > 跟随 App；都只影响扩展请求、按该配置的只读设置
       // 视图读设置，不切换 App 的激活配置。须在 initialise() 之前注入（server 在其内启动）。
-      appModel.browserExtensionProfileApi = AppExtensionProfileApi(
-        repository: () => container.read(profileRepositoryProvider),
-        database: () => appModel.database,
-        servicesForView: appModel.extensionRequestServicesForView,
-      );
+      appModel.browserExtensionHost.browserExtensionProfileApi =
+          AppExtensionProfileApi(
+            repository: () => container.read(profileRepositoryProvider),
+            database: () => appModel.database,
+            servicesForView: appModel.extensionRequestServicesForView,
+          );
       // 扩展所选配置的挖词目标是 Fushi 复习时，卡进那份配置的复习：同一个 srs.db 句柄上按它的
       // uid 取副本（srs_profile_stores.dart），「在复习里打开」的编辑页套那份副本。
       appModel.srsProfileStoresReader = () =>
@@ -1474,7 +1475,10 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
     installFushiApiPortConflictNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
-      conflictPort: ref.read(appProvider).fushiApiStartupPortConflict,
+      conflictPort: ref
+          .read(appProvider)
+          .browserExtensionHost
+          .fushiApiStartupPortConflict,
     );
     // 桌面 Mihon sidecar 是无头 JVM，被 Cloudflare 拦下时由宿主弹 WebView 解题；
     // Android 有自己的 CloudflareChallengeActivity，不走这条。

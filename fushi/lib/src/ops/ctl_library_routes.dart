@@ -621,7 +621,7 @@ class _LibraryCtlHandlers {
       result = await deleteVideoBooksWithDecision(
         repo: repo,
         database: _db,
-        pipeline: _app.videoDownloadPipelineService,
+        pipeline: _app.downloadCenter.videoDownloadPipelineService,
         bookUids: <String>[key.id],
         decision: decision,
       );

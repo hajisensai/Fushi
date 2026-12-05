@@ -147,7 +147,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'hook line id from the hook session',
   'lib/src/models/app_model.dart#AppModel._musicPluginQualityOverrides':
       'track path',
-  'lib/src/models/app_model.dart#AppModel._browserExtensionPopupCssByProfile':
+  'lib/src/models/browser_extension_host.dart#BrowserExtensionHost._popupCssByProfile':
       'profile primary key (database)',
   'lib/src/pages/implementations/bt_site_settings_section.dart#_BtSiteSettingsSectionState._status':
       'BT site id from the site catalog',

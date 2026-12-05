@@ -67,7 +67,8 @@ Future<void> commitVideoMetadataRuntimePreference(
     key,
     trimValue ? value.trim() : value,
   );
-  await settingsContext.appModel.reloadVideoDownloadPipelineRuntime();
+  await settingsContext.appModel.downloadCenter
+      .reloadVideoDownloadPipelineRuntime();
 }
 
 /// 「测试 AniDB 登录」：用当前偏好装出的 UDP 配置发一次 AUTH 后立即 LOGOUT，

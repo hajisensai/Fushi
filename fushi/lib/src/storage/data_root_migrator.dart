@@ -1104,7 +1104,7 @@ class DataRootMigrator {
 
   /// 内置 torrent 引擎的 fast-resume 目录 `<documents>/anime_downloads/resume`
   /// （[EngineStorageArea.torrentFastResume] 在 app 上的落点，
-  /// `AppModel.startDownloadCenter` 取的是同一个区域）。
+  /// `DownloadCenterHost.startDownloadCenter` 取的是同一个区域）。
   static String embeddedTorrentFastResumeDirectory(String documentsRoot) =>
       EngineStorageArea.torrentFastResume.pathUnder(documentsRoot);
 
@@ -1121,7 +1121,7 @@ class DataRootMigrator {
   /// 已替换的文件写回原字节再抛出——要么全改、要么全不改。不是合法 resume 的文件
   /// （libtorrent 本来也加载不了）原样跳过。返回值可在后续步骤失败时 [FastResumeRebase.revert]。
   ///
-  /// 调用方必须保证引擎已经停下（`AppModel.releaseEmbeddedTorrentForDataRootMove`
+  /// 调用方必须保证引擎已经停下（`DownloadCenterHost.releaseEmbeddedTorrentForDataRootMove`
   /// 先强制落一次 resume 再关 session）：否则引擎之后的落盘会把旧路径写回来。
   static Future<FastResumeRebase> rebaseEmbeddedTorrentFastResume({
     required String documentsRoot,

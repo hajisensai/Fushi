@@ -21,7 +21,7 @@ SettingsDestination buildBtSiteSettingsDestination() => SettingsDestination(
 /// 推一页独立的 BT 站设置，返回即回到原入口（同 `pushAiSettingsPage`）。
 ///
 /// 「没有 BT 来源」的各处引导（资源搜索空态、订阅暂停、番剧下载对话框）都经
-/// 这一处跳过去；用户加完站点返回，`AppModel.setBtSites` 已重建流水线并唤醒
+/// 这一处跳过去；用户加完站点返回，`DiscoveryHost.setBtSites` 已重建流水线并唤醒
 /// 暂停的订阅。
 Future<void> pushBtSiteSettingsPage(BuildContext context) {
   return Navigator.of(context).push<void>(

@@ -190,7 +190,7 @@ class WidgetSnapshotSource {
       (_) => _onDownloadsSignal(),
     );
     if (StoreRestrictedCapability.downloads.isAvailable) {
-      _downloadQueue = appModel.discoveryDownloadQueue
+      _downloadQueue = appModel.discoveryHost.discoveryDownloadQueue
         ..addListener(_onDownloadsSignal);
     }
     _serverFeedSubscription = ServerContinueFeed.of(
@@ -837,7 +837,7 @@ class WidgetSnapshotSource {
     if (active.isNotEmpty) {
       try {
         snapshots =
-            await appModel.videoDownloadPipelineService
+            await appModel.downloadCenter.videoDownloadPipelineService
                 ?.loadTaskSnapshots(active)
                 .timeout(const Duration(seconds: 4)) ??
             snapshots;
@@ -870,7 +870,7 @@ class WidgetSnapshotSource {
     }
 
     for (final DiscoveryDownloadTask task
-        in appModel.discoveryDownloadQueue.tasks) {
+        in appModel.discoveryHost.discoveryDownloadQueue.tasks) {
       final WidgetDownloadState? state = switch (task.status) {
         DiscoveryDownloadStatus.running => WidgetDownloadState.active,
         DiscoveryDownloadStatus.queued ||

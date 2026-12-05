@@ -40,21 +40,25 @@ void main() {
 
   test('re-saving the same Jimaku key keeps the subtitle registry', () async {
     await app.setJimakuApiKey('key-1');
-    final VideoSubtitleRegistry? first = await app.subtitleSearchRegistry();
+    final VideoSubtitleRegistry? first = await app.downloadCenter
+        .subtitleSearchRegistry();
     expect(first, isNotNull);
     expect(first!.providers, hasLength(1));
 
     await app.setJimakuApiKey('key-1');
-    final VideoSubtitleRegistry? second = await app.subtitleSearchRegistry();
+    final VideoSubtitleRegistry? second = await app.downloadCenter
+        .subtitleSearchRegistry();
     expect(identical(first, second), isTrue);
   });
 
   test('a changed Jimaku key still rebuilds the registry', () async {
     await app.setJimakuApiKey('key-1');
-    final VideoSubtitleRegistry? first = await app.subtitleSearchRegistry();
+    final VideoSubtitleRegistry? first = await app.downloadCenter
+        .subtitleSearchRegistry();
 
     await app.setJimakuApiKey('key-2');
-    final VideoSubtitleRegistry? second = await app.subtitleSearchRegistry();
+    final VideoSubtitleRegistry? second = await app.downloadCenter
+        .subtitleSearchRegistry();
     expect(second, isNotNull);
     expect(identical(first, second), isFalse);
     expect(app.prefsRepo.jimakuApiKey, 'key-2');
