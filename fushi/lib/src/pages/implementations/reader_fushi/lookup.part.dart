@@ -237,7 +237,7 @@ extension _ReaderLookup on _ReaderFushiPageState {
         // 同一查询量（走查词缓存，不弹窗不记历史），与歌词 / 视频 / 漫画同一入口。
         if (controller != null && mounted) {
           matched = await measureLookupMatchGraphemes(
-            appModel,
+            ref.read(dictionaryLookupProvider),
             query.text,
             rubySpans: query.rubySpans,
           );

@@ -20,6 +20,7 @@ import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// BUG-3685（反馈 5yWS2o6U6q）：视频页查词浮层压在之后推入的整页之上。
 ///
@@ -57,7 +58,13 @@ class _CoverTestAppModel extends AppModel {
       NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,

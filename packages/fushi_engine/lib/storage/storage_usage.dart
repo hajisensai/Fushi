@@ -62,7 +62,7 @@ class StorageDeletePrompt {
 /// 一条明细的所有者：删除原语与呈现。
 ///
 /// 实现方是各域自己的删除链（书走 `ReaderFushiSource.deleteBook`、词典走
-/// `AppModel.deleteDictionary`…），页面与控制通道经 [deleteStorageEntry] 调它。
+/// `DictionaryMaintenanceService.deleteDictionary`…），页面与控制通道经 [deleteStorageEntry] 调它。
 ///
 /// 是 mixin class：同时是区域所有者的（`extends StorageAreaOwner with
 /// StorageEntryOwner`）拿到这里的默认实现，接口上新增一个带默认值的成员不必逐个所有者

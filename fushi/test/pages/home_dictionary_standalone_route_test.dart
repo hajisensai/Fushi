@@ -15,6 +15,7 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// 「功能模块 → 查词」关掉后 [HomeTab.dictionaries] 从底栏消失，`_selectTab` 会拒绝
 /// 切到它。查词是全局能力（桌面查词热键 / 悬浮字幕点词 / 剪贴板 mainTab 分区 / 浏览器
@@ -51,7 +52,13 @@ class _StandaloneRouteAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,

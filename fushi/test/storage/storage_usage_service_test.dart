@@ -688,7 +688,7 @@ void main() {
     });
 
     test('词典改名：明细显示用户改的名字，id 与磁盘目录仍是真名', () async {
-      // id 是删除路由主键（词典所有者按它调 AppModel.deleteDictionary），也是磁盘
+      // id 是删除路由主键（词典所有者按它调 DictionaryMaintenanceService.deleteDictionary），也是磁盘
       // 目录名；翻译了会删不掉 / 删错目录。
       final String dir = p.join(docs.path, 'dictionaryResources', 'JMdict');
       writeFile(p.join(dir, 'a.bin'), 10);

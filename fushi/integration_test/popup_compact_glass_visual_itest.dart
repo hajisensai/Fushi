@@ -88,7 +88,7 @@ Future<void> _seedDictionaries(AppModel appModel) async {
     );
     final ValueNotifier<String> progress = ValueNotifier<String>('');
     try {
-      await appModel.importDictionary(
+      await appModel.dictionaryMaintenance.importDictionary(
         file: f,
         progressNotifier: progress,
         onImportSuccess: () {},

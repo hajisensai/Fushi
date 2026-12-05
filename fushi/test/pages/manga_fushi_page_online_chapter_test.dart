@@ -754,13 +754,17 @@ void main() {
       reason: '整卷缓存恢复必须在直读分支 return 之后',
     );
     expect(rest.indexOf('maybeStartVolume()'), greaterThan(streamingReturn));
-    // 页面装载尾部把这一段整体交给 OCR controller。
+    // 页面换上装好的一章（loaderHostAdoptChapter）尾部把这一段整体交给 OCR controller。
     expect(
       File(
         'lib/src/media/manga/reader/manga_fushi_page.dart',
       ).readAsStringSync(),
       contains(
-        '_ocr.onChapterPresented(row: row, payload: payload, streaming: streaming);',
+        '_ocr.onChapterPresented(\n'
+        '      row: chapter.row,\n'
+        '      payload: payload,\n'
+        '      streaming: chapter.streaming,\n'
+        '    );',
       ),
     );
   });

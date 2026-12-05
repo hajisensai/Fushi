@@ -158,7 +158,7 @@ class _FavoriteBatchMiningPageState
   ) async {
     final DictionarySearchResult result;
     try {
-      result = await appModel.lookup(
+      result = await appModel.dictionaryLookup.lookup(
         LookupQuery(rawTerm: item.expression, maxTerms: appModel.maximumTerms),
       );
     } on Exception catch (e, stack) {

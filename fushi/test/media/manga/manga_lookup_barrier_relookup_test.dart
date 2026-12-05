@@ -12,9 +12,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
-import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
 import '../../helpers/source_guard.dart';
 
 const List<MokuroImage> _pages = <MokuroImage>[
@@ -117,19 +117,19 @@ void main() {
 
   group('BUG-2553 纯函数 barrierTapClosesPopup', () {
     test('命中新字（裸串 / JSON 引号串）保留弹窗', () {
-      expect(MangaFushiPage.barrierTapClosesPopup('hit'), isFalse);
-      expect(MangaFushiPage.barrierTapClosesPopup('"hit"'), isFalse);
-      expect(MangaFushiPage.barrierTapClosesPopup(' hit '), isFalse);
+      expect(mangaBarrierTapClosesPopup('hit'), isFalse);
+      expect(mangaBarrierTapClosesPopup('"hit"'), isFalse);
+      expect(mangaBarrierTapClosesPopup(' hit '), isFalse);
     });
 
     test('同字 / 空白 / 未知值 / 非字符串一律关栈', () {
-      expect(MangaFushiPage.barrierTapClosesPopup('same'), isTrue);
-      expect(MangaFushiPage.barrierTapClosesPopup('miss'), isTrue);
-      expect(MangaFushiPage.barrierTapClosesPopup('"miss"'), isTrue);
-      expect(MangaFushiPage.barrierTapClosesPopup(''), isTrue);
-      expect(MangaFushiPage.barrierTapClosesPopup(null), isTrue);
-      expect(MangaFushiPage.barrierTapClosesPopup(true), isTrue);
-      expect(MangaFushiPage.barrierTapClosesPopup(42), isTrue);
+      expect(mangaBarrierTapClosesPopup('same'), isTrue);
+      expect(mangaBarrierTapClosesPopup('miss'), isTrue);
+      expect(mangaBarrierTapClosesPopup('"miss"'), isTrue);
+      expect(mangaBarrierTapClosesPopup(''), isTrue);
+      expect(mangaBarrierTapClosesPopup(null), isTrue);
+      expect(mangaBarrierTapClosesPopup(true), isTrue);
+      expect(mangaBarrierTapClosesPopup(42), isTrue);
     });
   });
 
@@ -163,7 +163,7 @@ void main() {
         'Future<void> _forwardBarrierTap(',
       );
       expect(forward, contains('window.__mangaBarrierTapAt('));
-      expect(forward, contains('MangaFushiPage.barrierTapClosesPopup(raw)'));
+      expect(forward, contains('mangaBarrierTapClosesPopup(raw)'));
       expect(forward, contains('clearDictionaryResult()'));
     });
 

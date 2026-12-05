@@ -7,6 +7,8 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/pages/implementations/home_nav_peek.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show appUpdatesProvider, dictionaryLookupProvider;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show BoxParentData, RenderShiftedBox;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
@@ -792,7 +794,7 @@ class _HomePageState extends BasePageState<HomePage>
           // 回调是同步的（投递不该挡住更新流程），所以这里 unawaited 出去。
           onUpdateAvailable: (String version, String? releaseUrl) => unawaited(
             publishAppReleaseUpdate(
-              feed: appModel.updateFeedService,
+              feed: ref.read(appUpdatesProvider).feed,
               version: version,
               releaseUrl: releaseUrl,
             ),
@@ -803,7 +805,7 @@ class _HomePageState extends BasePageState<HomePage>
       // v101 后台更新检查（漫画新章 / 漫画扩展）。与上面的 app 版本检查并列放在
       // 启动期：用户最想知道「我不在的时候更新了什么」的时刻就是刚打开应用。
       // 各域自己的到期判据挡住频繁重启造成的重复请求。
-      appModel.startUpdateChecks();
+      ref.read(appUpdatesProvider).startUpdateChecks();
       // 在线漫画章节下载 worker（设计稿 2026-09-12 §4）：复位上次进程死亡留下的
       // running 行并续跑队列。放在这里而不是 initialise()：完成钩子的自动 OCR 要
       // 从 navigator 的 context 装配引擎，HomePage 就绪之前拿不到。
@@ -1137,13 +1139,15 @@ class _HomePageState extends BasePageState<HomePage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     if (AppLifecycleState.resumed == state) {
-      appModel.lookup(
-        LookupQuery(
-          rawTerm: JapaneseLanguage.instance.helloWorld,
-          maxTerms: appModel.maximumTerms,
-        ),
-        useCache: false,
-      );
+      ref
+          .read(dictionaryLookupProvider)
+          .lookup(
+            LookupQuery(
+              rawTerm: JapaneseLanguage.instance.helloWorld,
+              maxTerms: appModel.maximumTerms,
+            ),
+            useCache: false,
+          );
       // TODO-900: OS 层失焦（Alt+Tab 切窗）后 Flutter 不保证把 primaryFocus 归还到
       // 首页键事件 Focus，导致切窗回来后页级 / 全局快捷键全死，只能重启 app 才靠
       // autofocus 抢回。对齐视频页 [_reclaimVideoFocusIfOwned] 的 resumed 回收范式。

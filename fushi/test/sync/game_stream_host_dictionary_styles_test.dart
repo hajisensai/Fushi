@@ -272,8 +272,9 @@ void main() {
     });
 
     test('AppModel remote-first lookups reuse one style-tracking client', () {
+      // 远端查词客户端在 DictionaryLookupService（F7 第二轮从 AppModel 拆出）。
       final String source = File(
-        'lib/src/models/app_model.dart',
+        'lib/src/models/dictionary_lookup_service.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
       String block(String head) {
         final int start = source.indexOf(head);

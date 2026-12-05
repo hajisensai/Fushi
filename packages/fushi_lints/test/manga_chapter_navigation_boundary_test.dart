@@ -3,7 +3,8 @@ import 'package:fushi_lints/src/rules/manga_chapter_navigation_boundary.dart';
 import 'rule_test_base.dart';
 
 /// 账里登记了 `outside_boundary:_loadOnlineBookFromShelf` 两处的文件。
-const String _allowed = 'lib/src/media/manga/reader/manga_fushi_page.dart';
+const String _allowed =
+    'lib/src/media/manga/reader/page/manga_chapter_loader.dart';
 
 /// `lib/test.dart`（assertDiagnostics 的默认文件）用的导入头。
 const String _imports = '''
@@ -17,7 +18,7 @@ Completer<void>? keepAsync;
 Object keepGuard() => guardMangaChapterNavigation;
 ''';
 
-/// 阅读器库的骨架：状态类（私有原语 `_openShelfChapter`）与自带边界的换章。
+/// 阅读器库的骨架：章节装载器（原语 `openShelfChapter`）与自带边界的换章。
 const String _reader = '''
 import 'dart:async';
 
@@ -26,20 +27,20 @@ import 'manga_chapter_navigation_guard.dart';
 
 Completer<void>? keepAsync;
 
-Object keepState() => _MangaFushiPageState();
+Object keepState() => MangaChapterLoader();
 
-class _MangaFushiPageState {
+class MangaChapterLoader {
   final OnlineMangaLibraryService service = OnlineMangaLibraryService();
   bool get mounted => true;
 
-  Future<void> _openShelfChapter(int index) async {}
+  Future<void> openShelfChapter(int index) async {}
 
   Future<void> keep() => _switchToChapter(0);
 
   Future<void> _switchToChapter(int index) async {
     try {
       await service.selectChapter(chapterKey: 'k');
-      await _openShelfChapter(index);
+      await openShelfChapter(index);
     } on Exception catch (error, stack) {
       reportMangaChapterNavigationFailure(
         'switchChapter',
@@ -56,7 +57,19 @@ class _MangaFushiPageState {
   String members, {
   String inPackage = 'lib/src/media/manga/reader/reader_lib.dart',
 }) {
-  final String src = '$_reader$members}\n';
+  // 骨架的相对导入按 `lib/src/media/manga/reader/` 写；放进它的子目录（装载器在
+  // `reader/page/`）时逐级补 `../`。
+  final int depth =
+      inPackage.split('/').length -
+      'lib/src/media/manga/reader/x.dart'.split('/').length;
+  final String up = '../' * depth;
+  final String reader = _reader
+      .replaceFirst("import '../library/", "import '$up../library/")
+      .replaceFirst(
+        "import 'manga_chapter_navigation_guard.dart'",
+        "import '${up}manga_chapter_navigation_guard.dart'",
+      );
+  final String src = '$reader$members}\n';
   return (src: src, path: t.writePackageFile(inPackage, src));
 }
 
@@ -80,7 +93,7 @@ void a(OnlineMangaLibraryService s) {
       // 箭头体、await、return、Unguarded 方法的 tear-off 直接作实参、前缀导入的 guard、文档注释里的引用。
       final ({String src, String path}) r = _readerFile(t, '''
 
-  /// 继续阅读：[OnlineMangaLibraryService.selectChapter] 再 [_openShelfChapter]。
+  /// 继续阅读：[OnlineMangaLibraryService.selectChapter] 再 [openShelfChapter]。
   Future<void> continueReading() => guardMangaChapterNavigation(
     'continue',
     () => service.selectChapter(chapterKey: 'k'),
@@ -88,7 +101,7 @@ void a(OnlineMangaLibraryService s) {
   );
 
   Future<void> reopen() => guardMangaChapterNavigation('reopen', () async {
-    await _openShelfChapter(1);
+    await openShelfChapter(1);
   }, mounted: () => mounted);
 
   Future<void> reselect() => guardMangaChapterNavigation('reselect', () {
@@ -103,7 +116,7 @@ void a(OnlineMangaLibraryService s) {
 
   Future<void> _adjacentUnguarded() async {
     await service.selectChapter(chapterKey: 'k');
-    await _openShelfChapter(2);
+    await openShelfChapter(2);
   }
 ''');
       await t.assertNoDiagnosticsInFile(r.path);
@@ -364,11 +377,11 @@ import 'dart:async';
 
 class Playlist {
   Future<void> selectChapter({required String chapterKey}) async {}
-  Future<void> _openShelfChapter(int index) async {}
+  Future<void> openShelfChapter(int index) async {}
 
   void onTap() {
     unawaited(selectChapter(chapterKey: 'k'));
-    unawaited(_openShelfChapter(1));
+    unawaited(openShelfChapter(1));
   }
 }
 ''');
@@ -380,7 +393,7 @@ class Playlist {
   Future<void> _loadOnlineBookFromShelf() async {
     try {
       await service.selectChapter(chapterKey: 'k');
-      await _openShelfChapter(0);
+      await openShelfChapter(0);
     } on Exception catch (error) {
       presentLoadFailure(error);
     }
@@ -398,8 +411,8 @@ class Playlist {
   Future<void> _loadOnlineBookFromShelf() async {
     try {
       await service.selectChapter(chapterKey: 'k');
-      await _openShelfChapter(0);
-      await _openShelfChapter(1);
+      await openShelfChapter(0);
+      await openShelfChapter(1);
     } on Exception catch (error) {
       presentLoadFailure(error);
     }
@@ -411,8 +424,8 @@ class Playlist {
 ''', inPackage: _allowed);
       await t.assertDiagnosticsInFile(r.path, <ExpectedDiagnostic>[
         t.lintAt(r.src, 'selectChapter', occurrence: 1),
-        t.lintAt(r.src, '_openShelfChapter', occurrence: 2),
-        t.lintAt(r.src, '_openShelfChapter', occurrence: 3),
+        t.lintAt(r.src, 'openShelfChapter', occurrence: 2),
+        t.lintAt(r.src, 'openShelfChapter', occurrence: 3),
       ]);
     },
     'allowance_unused_isStale': (_T t) async {

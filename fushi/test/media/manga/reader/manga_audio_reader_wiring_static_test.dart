@@ -127,11 +127,15 @@ void main() {
 
   test('键盘路径经 resolveMangaAudioKeyTakeover 让有声接管空格 / 左右键', () {
     final String resolve = _methodBody(
-      page,
-      'MangaReaderInputAction? _resolveMangaKeyAction(',
+      _read(<String>['reader', 'page', 'manga_reader_input_controller.dart']),
+      'MangaReaderInputAction? _resolveKeyAction(',
     );
     expect(resolve, contains('resolveMangaAudioKeyTakeover('));
-    expect(resolve, contains('audioActive: _readAloud.active'));
+    expect(resolve, contains('audioActive: _host.inputHostReadAloudActive'));
+    expect(
+      page,
+      contains('bool get inputHostReadAloudActive => _readAloud.active;'),
+    );
     expect(resolve, contains('action: audio ?? corrected'));
   });
 

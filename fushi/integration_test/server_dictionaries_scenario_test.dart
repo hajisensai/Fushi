@@ -529,7 +529,7 @@ Future<_Lookup> _lookup(
   final Stopwatch sw = Stopwatch()..start();
   final DictionarySearchResult r = await _awaitPumping(
     tester,
-    appModel.lookup(
+    appModel.dictionaryLookup.lookup(
       LookupQuery(rawTerm: term, maxTerms: appModel.maximumTerms),
       useCache: false,
     ),
@@ -539,7 +539,7 @@ Future<_Lookup> _lookup(
   _log(
     'lookup[$label] $term ms=${l.ms} entries=${r.entries.length} '
     'dicts=${l.dicts} kanji=${l.kanjiDicts} freqJa=${l.hasFreqJa} '
-    'applied=${appModel.remoteDictionaryConfigAppliedByHost}',
+    'applied=${appModel.dictionaryLookup.remoteDictionaryConfigAppliedByHost}',
   );
   for (final DictionaryEntry e in r.entries) {
     _log(
@@ -783,7 +783,7 @@ Future<void> _importLocalDict(
   try {
     await _awaitPumping(
       tester,
-      appModel.importDictionary(
+      appModel.dictionaryMaintenance.importDictionary(
         file: file,
         progressNotifier: progress,
         onImportSuccess: () {},
@@ -1020,7 +1020,10 @@ void main() {
               '1 latency remote-only 猫 cold=${neko.ms}ms warm=${neko2.ms}ms',
             );
             _check(
-              appModel.remoteDictionaryConfigAppliedByHost[hostId] == true,
+              appModel
+                      .dictionaryLookup
+                      .remoteDictionaryConfigAppliedByHost[hostId] ==
+                  true,
               '1 host applied our dictionary config',
             );
           });
@@ -1274,9 +1277,12 @@ void main() {
                 );
               }
               _check(
-                appModel.remoteDictionaryConfigAppliedByHost[hostId] == true,
+                appModel
+                        .dictionaryLookup
+                        .remoteDictionaryConfigAppliedByHost[hostId] ==
+                    true,
                 '2[$label] remoteDictionaryConfigAppliedByHost[host] == true',
-                appModel.remoteDictionaryConfigAppliedByHost,
+                appModel.dictionaryLookup.remoteDictionaryConfigAppliedByHost,
               );
               _log(
                 '2[$label] summary 猫=${neko.dicts} kanji=${neko.kanjiDicts} '
@@ -1488,8 +1494,10 @@ void main() {
               pushRow,
               'push row',
             );
-            final ValueNotifier<DictionaryDownloadPhase> phase =
-                appModel.dictionaryDownloadController.phase;
+            final ValueNotifier<DictionaryDownloadPhase> phase = appModel
+                .dictionaryMaintenance
+                .dictionaryDownloadController
+                .phase;
             await _pumpUntil(
               tester,
               () => phase.value != DictionaryDownloadPhase.idle,
@@ -1732,12 +1740,18 @@ void main() {
             // 删本机 Test Push JA：不应留下幽灵行。
             final Dictionary? localPush = _local(appModel, _kPush);
             if (localPush != null) {
-              await _awaitPumping(tester, appModel.deleteDictionary(localPush));
+              await _awaitPumping(
+                tester,
+                appModel.dictionaryMaintenance.deleteDictionary(localPush),
+              );
             }
             // 也删本机 Test KO：只剩服务器那份（语言被管理员覆盖成 ko-KR）。
             final Dictionary? localKo = _local(appModel, _kKo);
             if (localKo != null) {
-              await _awaitPumping(tester, appModel.deleteDictionary(localKo));
+              await _awaitPumping(
+                tester,
+                appModel.dictionaryMaintenance.deleteDictionary(localKo),
+              );
             }
             await _pumpFor(tester, const Duration(seconds: 1));
             page = await _openManager(tester, appModel);
@@ -1835,8 +1849,10 @@ void main() {
             _log(
               '5 paired addresses for the host: ${paired.rows.where((FushiClientUrl u) => paired.identityOf(u)?.key == hostId).map((FushiClientUrl u) => '${u.url}(enabled=${u.enabled},lookup=${u.lookupEnabled},learned=${u.learned})').toList()}',
             );
-            bool? reachable() =>
-                appModel.remoteDictionaryHostReachability[hostId]?.reachable;
+            bool? reachable() => appModel
+                .dictionaryLookup
+                .remoteDictionaryHostReachability[hostId]
+                ?.reachable;
 
             // 5a. 停服务器 → 目录刷新（判死）→ 首次查词应直接跳过远端。
             await _stopServer(tester);
@@ -1860,8 +1876,8 @@ void main() {
             );
             _log(
               '5 reachability=${reachable()} '
-              'failingSince=${appModel.remoteDictionaryHostReachability[hostId]?.failingSince} '
-              'cooldown=${appModel.isRemoteDictionaryInFailureCooldown}',
+              'failingSince=${appModel.dictionaryLookup.remoteDictionaryHostReachability[hostId]?.failingSince} '
+              'cooldown=${appModel.dictionaryLookup.isRemoteDictionaryInFailureCooldown}',
             );
             final Finder page = await _openManager(tester, appModel);
             _printManager(tester, '5', page);
@@ -1928,7 +1944,7 @@ void main() {
             );
             _log(
               '5 latency offline 猫 first=${o1.ms}ms second=${o2.ms}ms '
-              'cooldown=${appModel.isRemoteDictionaryInFailureCooldown}',
+              'cooldown=${appModel.dictionaryLookup.isRemoteDictionaryInFailureCooldown}',
             );
             _check(
               o1.dicts.isNotEmpty &&
@@ -1980,7 +1996,7 @@ void main() {
             _check(
               mergedImmediately,
               '5 first lookup right after a successful catalog refresh merges server results again',
-              'ms=${b1.ms} cooldown=${appModel.isRemoteDictionaryInFailureCooldown} dicts=${b1.dicts}',
+              'ms=${b1.ms} cooldown=${appModel.dictionaryLookup.isRemoteDictionaryInFailureCooldown} dicts=${b1.dicts}',
             );
 
             // 5c. 后台再探测：停服务器、不手动刷新；一次失败查词后卡片自己翻成连不上；
@@ -2294,7 +2310,9 @@ void main() {
           await safe('local test dictionaries removed', () async {
             for (final String n in <String>[_kGeneral, _kPush, _kKo]) {
               final Dictionary? d = _local(appModel, n);
-              if (d != null) await appModel.deleteDictionary(d);
+              if (d != null) {
+                await appModel.dictionaryMaintenance.deleteDictionary(d);
+              }
             }
           });
           try {

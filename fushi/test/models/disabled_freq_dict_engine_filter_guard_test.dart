@@ -32,13 +32,12 @@ void main() {
   late String src;
 
   setUpAll(() {
-    final File f = File('lib/src/models/app_model.dart');
-    expect(
-      f.existsSync(),
-      isTrue,
-      reason: 'app_model.dart not found at ${f.absolute.path}',
-    );
-    src = f.readAsStringSync();
+    // 引擎排期 / 类型自愈在查词服务，导入删除在词典维护服务，装配在 AppModel。
+    src = <String>[
+      'lib/src/models/app_model.dart',
+      'lib/src/models/dictionary_lookup_service.dart',
+      'lib/src/models/dictionary_maintenance_service.dart',
+    ].map((String path) => File(path).readAsStringSync()).join('\n');
   });
 
   /// Extracts the body of a method/function named [name] using relative brace
@@ -60,7 +59,7 @@ void main() {
     fail('unbalanced braces scanning $name');
   }
 
-  test('_scheduleDictPathsAsync (async rebuild) skips hidden dictionaries when '
+  test('scheduleEngine (async rebuild) skips hidden dictionaries when '
       'collecting freq/pitch paths', () {
     final String body = bodyOf(
       'Future<bool> _deriveEngineLoadSpecAndSchedule(',

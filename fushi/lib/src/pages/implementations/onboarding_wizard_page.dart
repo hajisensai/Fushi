@@ -323,7 +323,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
       widget.systemPermissions ??
       (Platform.isAndroid
           ? AppOnboardingSystemPermissions(
-              updateFeed: appModelNoUpdate.updateFeedService,
+              updateFeed: ref.read(appUpdatesProvider).feed,
               permissionService: appModelNoUpdate.platformServices.permission,
             )
           : null);

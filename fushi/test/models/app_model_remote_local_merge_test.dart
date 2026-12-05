@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/dictionary_lookup_service.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -15,7 +16,7 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 import '../helpers/test_platform_services.dart';
 
 /// 用户拍板（2026-11-09）：本机与服务器查词结果**合并**，不再远端优先独占。
-/// 走真实的 `AppModel.lookup`：本机那份经查词结果缓存命中，服务器那份由
+/// 走真实的 `DictionaryLookupService.lookup`：本机那份经查词结果缓存命中，服务器那份由
 /// 回环地址上的假 host 应答（真 HTTP、真远端查词客户端）。
 void main() {
   // V-B4：带 hostId 的明文地址拿凭据前要当场 ping 核对；这里的对端是 MockClient / 本机
@@ -156,8 +157,9 @@ void main() {
     };
   }
 
-  Future<DictionarySearchResult> search() =>
-      app.lookup(LookupQuery(rawTerm: term, maxTerms: maxTerms));
+  Future<DictionarySearchResult> search() => app.dictionaryLookup.lookup(
+    LookupQuery(rawTerm: term, maxTerms: maxTerms),
+  );
 
   List<String> popupDictionaries(DictionarySearchResult r) => <String>[
     for (final dynamic group
@@ -207,7 +209,7 @@ void main() {
     expect(merged.headwordCount, 1);
 
     // 合并结果不进缓存：本机缓存里仍是本机那份。
-    final DictionarySearchResult localOnly = await app.lookup(
+    final DictionarySearchResult localOnly = await app.dictionaryLookup.lookup(
       LookupQuery(rawTerm: term, maxTerms: maxTerms),
       allowRemoteLookup: false,
     );

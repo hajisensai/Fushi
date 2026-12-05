@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_chapter_loader.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
 /// 跨章两条回归（用户反馈 qMRtA75fhO）：
@@ -15,6 +16,9 @@ import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 void main() {
   final String source = File(
     'lib/src/media/manga/reader/manga_fushi_page.dart',
+  ).readAsStringSync();
+  final String loaderSource = File(
+    'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
   ).readAsStringSync();
 
   String body(String signature, String nextSignature) {
@@ -156,9 +160,13 @@ void main() {
       );
       expect(switchBody, contains('explicitInitialPage: initialPage,'));
 
-      final String open = body(
-        'Future<void> _openShelfChapter({',
-        'Future<bool> _openStreamingChapter({',
+      final int openStart = loaderSource.indexOf(
+        'Future<void> openShelfChapter({',
+      );
+      expect(openStart, greaterThanOrEqualTo(0));
+      final String open = loaderSource.substring(
+        openStart,
+        loaderSource.indexOf('Future<bool> _openStreamingChapter({', openStart),
       );
       expect(
         open,
@@ -169,7 +177,7 @@ void main() {
       // 起始页在页数已知处钳到末页：本地卷 / 已下载章走 _presentPayload，
       // 在线直读的落点页也用同一个钳位（落点页就是先取的那一页）。
       expect(
-        source,
+        loaderSource,
         contains(
           'restoredPage = initialPage.clamp(\n'
           '        0,\n'
@@ -178,7 +186,7 @@ void main() {
         ),
       );
       expect(
-        source,
+        loaderSource,
         contains('final int landing = initialPage.clamp(0, pages.length - 1);'),
       );
       expect(kMangaLandOnLastPage.clamp(0, 41), 41);

@@ -100,7 +100,7 @@ extension _MangaKavitaSyncExtension on _MangaFushiPageState {
   void _closeKavitaMangaSync() {
     // 防抖里还没落库的最后一页：补报页面缓存的当前页（纯内存），否则 dispose 后
     // 迟到的章状态保存会撞上已置空的会话，最后一页永远推不到服务器。
-    final String? chapterKey = _shelfChapterKey;
+    final String? chapterKey = _loader.shelfChapterKey;
     if (chapterKey != null && _payload != null) {
       onChapterPageSaved(chapterKey, _currentPage);
     }
