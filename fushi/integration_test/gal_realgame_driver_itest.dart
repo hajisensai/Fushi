@@ -751,7 +751,7 @@ void main() {
               }
             case 'dlsources':
               final List<MediaDiscoverySource> sources =
-                  readAppModel().mediaDiscoveryService.sources;
+                  readAppModel().discoveryHost.mediaDiscoveryService.sources;
               out(
                 '#$seq dlsources n=${sources.length}\n    ${sources.map((MediaDiscoverySource s) => '${s.id} name=${s.displayName} '
                     'userConfigured=${s.isUserConfigured}').join('\n    ')}',
@@ -763,6 +763,7 @@ void main() {
                   ? cmd.substring(cmd.indexOf(parts[2], op.length + 1)).trim()
                   : '';
               final DiscoveryAggregateResult found = await readAppModel()
+                  .discoveryHost
                   .mediaDiscoveryService
                   .load(
                     DiscoveryRequest(
@@ -796,10 +797,10 @@ void main() {
               final int index = int.parse(parts[1]);
               final String dest = cmd.substring(cmd.indexOf(parts[2])).trim();
               Directory(dest).createSync(recursive: true);
-              final bool queued = readAppModel().discoveryDownloadQueue.enqueue(
-                lastFound[index],
-                destinationDir: dest,
-              );
+              final bool queued = readAppModel()
+                  .discoveryHost
+                  .discoveryDownloadQueue
+                  .enqueue(lastFound[index], destinationDir: dest);
               out(
                 '#$seq dl queued=$queued title=${lastFound[index].title} '
                 'dest=$dest',
@@ -810,7 +811,9 @@ void main() {
               final int tIndex = int.parse(parts[1]);
               final DiscoveryResourceItem tItem = lastFound[tIndex];
               final AppModel tModel = readAppModel();
-              final MediaDiscoverySource? tSource = tModel.mediaDiscoveryService
+              final MediaDiscoverySource? tSource = tModel
+                  .discoveryHost
+                  .mediaDiscoveryService
                   .sourceById(tItem.sourceId);
               if (tSource == null) {
                 out('#$seq dlt no source ${tItem.sourceId}');
@@ -852,7 +855,7 @@ void main() {
               }
             case 'dlstat':
               final List<DiscoveryDownloadTask> tasks =
-                  readAppModel().discoveryDownloadQueue.tasks;
+                  readAppModel().discoveryHost.discoveryDownloadQueue.tasks;
               out(
                 '#$seq dlstat n=${tasks.length}\n    ${tasks.map((DiscoveryDownloadTask t) => '${t.status.name} ${t.receivedBytes}/${t.totalBytes} '
                     'file=${t.filePath} error=${t.error} '

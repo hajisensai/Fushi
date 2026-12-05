@@ -195,7 +195,7 @@ void main() {
         reader,
         contains(
           'if(StoreRestrictedCapability.externalDiscovery.isAvailable||'
-          'userServerDiscoverViewAvailable(appModel.mediaDiscoveryService,'
+          'userServerDiscoverViewAvailable(appModel.discoveryHost.mediaDiscoveryService,'
           '_bookDiscoveryKinds,))'
           'MediaLibraryViewSpec(kind:MediaLibraryViewKind.discover,',
         ),
@@ -251,7 +251,7 @@ void main() {
         contains(
           'finalbooluserServerDiscover='
           '!builtInDiscover&&ref.watch(appProvider.select((AppModelappModel)=>'
-          'userServerDiscoverViewAvailable(appModel.mediaDiscoveryService,'
+          'userServerDiscoverViewAvailable(appModel.discoveryHost.mediaDiscoveryService,'
           '_userServerKinds,),),);',
         ),
         reason: 'iOS 的漫画发现视图只在没有内置源时、为用户服务器出现。',
@@ -342,7 +342,7 @@ void main() {
           reader,
           entry,
           'if(StoreRestrictedCapability.externalDiscovery.isAvailable||'
-          'userServerDiscoverViewAvailable(appModel.mediaDiscoveryService,'
+          'userServerDiscoverViewAvailable(appModel.discoveryHost.mediaDiscoveryService,'
           '_bookDiscoveryKinds,))',
         );
         // 漫画：恰一处发现入口（BUG-1710），过内置发现门或用户服务器门。
@@ -414,7 +414,7 @@ void main() {
       // 判据落在建注册表的那一处，而不是各个源自己判——源是列表字面量里的元素，
       // 逐个加判据只要漏掉一个就是漏掉一整个内容索引站。
       final String appModel = compactCode(
-        read('lib/src/models/app_model.dart'),
+        read('lib/src/models/discovery_host.dart'),
       );
       expect(
         appModel,

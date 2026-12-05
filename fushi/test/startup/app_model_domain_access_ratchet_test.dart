@@ -1,7 +1,7 @@
 /// F7 棘轮：`AppModel` 之外不再新写经 `AppModel` 直取域服务的路径。
 ///
 /// 域服务（第一轮：偏好 / 主题 / 词典仓库 / 媒体历史 / 音频控制；第二轮起每抽出一个就加进
-/// 计数：更新提醒 / 查词 / 词典维护……）有各自的 Provider
+/// 计数：更新提醒 / 查词 / 词典维护 / 下载中心 / 发现……）有各自的 Provider
 /// （`app_model.dart` 里 `appProvider` 旁的 `preferencesRepositoryProvider` 等）。`appModel.prefsRepo.x` 这类写法让调用方
 /// 继续依赖 `AppModel` 类型、经 `appProvider` 才拿得到服务——是把耦合往下挪了一层。
 /// 存量按文件记在 `app_model_domain_access_baseline.tsv`：某个文件的次数**多了**就红（新写了
@@ -24,7 +24,8 @@ const Set<String> _kExempt = <String>{'lib/src/models/app_model.dart'};
 
 final RegExp _kAccess = RegExp(
   r'\.(?:prefsRepo|themeNotifier|dictRepo|mediaHistoryRepo|audioCtrl'
-  r'|appUpdates|dictionaryLookup|dictionaryMaintenance|downloadCenter)\b',
+  r'|appUpdates|dictionaryLookup|dictionaryMaintenance|downloadCenter'
+  r'|discoveryHost)\b',
 );
 
 /// 一个文件里直取的次数（注释不算：行尾 / 块 / 文档注释一律掩成空白）。
@@ -75,7 +76,7 @@ void main() {
       reason:
           '新写了 appModel.prefsRepo / .themeNotifier / .dictRepo / '
           '.mediaHistoryRepo / .audioCtrl / .appUpdates / .dictionaryLookup / '
-          '.dictionaryMaintenance / .downloadCenter：改用 app_model.dart 里对应的 '
+          '.dictionaryMaintenance / .downloadCenter / .discoveryHost：改用 app_model.dart 里对应的 '
           'Provider（ref.watch / ref.read），或由调用方把服务本身传进来。',
     );
     expect(
@@ -104,5 +105,7 @@ void main() {
     expect(countDomainAccess('lookup(dictionaryLookup: true)'), 0);
     expect(countDomainAccess('appModel.downloadCenter.downloadSaveRoot'), 1);
     expect(countDomainAccess('ref.watch(downloadCenterProvider).x'), 0);
+    expect(countDomainAccess('appModel.discoveryHost.setBtSites(s)'), 1);
+    expect(countDomainAccess('ref.read(discoveryHostProvider).x'), 0);
   });
 }

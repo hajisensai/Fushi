@@ -40,6 +40,7 @@ const Set<String> _kDomainServices = <String>{
   'dictionaryLookup',
   'dictionaryMaintenance',
   'downloadCenter',
+  'discoveryHost',
   'PreferencesRepository',
   'ThemeNotifier',
   'DictionaryRepository',
@@ -49,6 +50,7 @@ const Set<String> _kDomainServices = <String>{
   'DictionaryLookupService',
   'DictionaryMaintenanceService',
   'DownloadCenterHost',
+  'DiscoveryHost',
 };
 
 /// 放行名单（只减不增）：成员名 → 为什么它不是域服务的第二个入口。

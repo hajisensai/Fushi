@@ -119,14 +119,15 @@ class DiscoveryAcquisitionBackend implements MediaAcquisitionBackend {
 
   @override
   Future<List<MediaAcquisitionCandidate>> search(String query) async {
-    final MediaDiscoveryService service = appModel.mediaDiscoveryService;
+    final MediaDiscoveryService service =
+        appModel.discoveryHost.mediaDiscoveryService;
     final List<MediaAcquisitionCandidate> out = <MediaAcquisitionCandidate>[];
     for (final DiscoveryMediaKind kind in kinds) {
       final DiscoveryAggregateResult result;
       try {
         result = await service.load(
           DiscoveryRequest(kind: kind, query: query),
-          disabledSourceIds: appModel.discoveryDisabledSourceIds,
+          disabledSourceIds: appModel.discoveryHost.discoveryDisabledSourceIds,
         );
       } on Exception catch (error, stack) {
         ErrorLogService.instance.log(

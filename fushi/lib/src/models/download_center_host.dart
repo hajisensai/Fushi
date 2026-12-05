@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/video/bluray_disc_collection_artwork.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/models/app_updates_host.dart';
+import 'package:fushi/src/models/discovery_host.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as path;
@@ -43,7 +44,6 @@ import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
 import 'package:fushi/src/media/video/download/video_download_target_source.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
-import 'package:fushi_engine/media/discovery/import/discovery_import_executor.dart';
 import 'package:fushi/src/media/downloads/download_keep_alive_bindings.dart';
 import 'package:fushi/src/media/downloads/video_download_pipeline_runtime.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
@@ -117,8 +117,8 @@ abstract interface class DownloadCenterContext {
   /// 更新提醒域（下载管线把「下好了」投进更新中心）。
   AppUpdatesHost get appUpdates;
 
-  /// 发现页自动导入执行器（手动添加的非视频内容、「只下载」的有声书交它按域入库）。
-  DiscoveryImportExecutor get discoveryImportExecutor;
+  /// 发现域（它的导入执行器接手手动添加的非视频内容、「只下载」的有声书按域入库）。
+  DiscoveryHost get discoveryHost;
 
   /// 有声书「转录后入库」队列（下载管线起来时从断点续跑）。
   AudiobookTranscribeImportQueue get audiobookTranscribeImportQueue;
@@ -1400,7 +1400,10 @@ class DownloadCenterHost extends ChangeNotifier {
         // 手动添加任务（下载页「添加任务」）：非视频内容整包交发现导入执行器
         // 按域入库；.torrent 元数据落 app 目录随任务持久化。
         discoveryImporter: (DiscoveryMediaKind kind, List<String> paths) =>
-            _context.discoveryImportExecutor.importPaths(kind, paths),
+            _context.discoveryHost.discoveryImportExecutor.importPaths(
+              kind,
+              paths,
+            ),
         manualTorrentDirectory: Directory(
           EngineStorageArea.manualTorrents.pathUnder(
             _context.appDirectory.path,
@@ -1951,7 +1954,10 @@ class DownloadCenterHost extends ChangeNotifier {
   ) async {
     if (kind != DiscoveryMediaKind.audiobook) return;
     try {
-      await _context.discoveryImportExecutor.importPaths(kind, paths);
+      await _context.discoveryHost.discoveryImportExecutor.importPaths(
+        kind,
+        paths,
+      );
     } on DiscoveryImportBlockedException catch (blocked) {
       // 预期结果而非故障：不自动转录（开关关 / 无 ASR）且素材库也配不到字幕。
       // 任务已正常完成，面板对这类任务给「配对」入口，与改前一致。

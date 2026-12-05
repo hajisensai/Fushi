@@ -1,6 +1,7 @@
 # app_model_domain_access_ratchet_test 的基线：lib 里每个文件经 AppModel 直取域服务
 # （.prefsRepo / .themeNotifier / .dictRepo / .mediaHistoryRepo / .audioCtrl；F7 第二轮起加
-# .appUpdates / .dictionaryLookup / .dictionaryMaintenance / .downloadCenter）的次数。
+# .appUpdates / .dictionaryLookup / .dictionaryMaintenance / .downloadCenter / .discoveryHost）
+# 的次数。
 # 只减不增：改成 ref.watch / ref.read 对应的 Provider（preferencesRepositoryProvider 等）
 # 或由调用方注入服务后，把这里的数字同步调低（数字比实际高也会红）。
 lib/main.dart	13
@@ -27,7 +28,7 @@ lib/src/lookup/gal_ingame_lookup_controller.dart	1
 lib/src/lookup/global_lookup_controller.dart	22
 lib/src/lookup/lookup_audio_playback.dart	1
 lib/src/lookup/overlay_bridge_handlers.dart	5
-lib/src/media/acquisition/media_acquisition_backends.dart	1
+lib/src/media/acquisition/media_acquisition_backends.dart	3
 lib/src/media/audiobook/asr_transcribe_sheet.dart	4
 lib/src/media/audiobook/audiobook_material_library_dialog.dart	4
 lib/src/media/audiobook/floating_lyric_lookup_host.dart	1
@@ -39,6 +40,7 @@ lib/src/media/audiobook/tts/studio/tts_series_run.dart	1
 lib/src/media/audiobook/tts/studio/tts_studio_page.dart	2
 lib/src/media/audiobook/tts/studio/tts_unvoiced_backfill.dart	1
 lib/src/media/collections/library_organize_runner.dart	2
+lib/src/media/discovery/discovery_download_tasks_section.dart	2
 lib/src/media/downloads/download_execution_target.dart	1
 lib/src/media/drag_drop/reader_shelf_drop_router.dart	2
 lib/src/media/favorites/favorite_batch_mining.dart	1
@@ -55,6 +57,7 @@ lib/src/media/manga/audio/manga_audio_studio_page.dart	2
 lib/src/media/manga/audio/manga_drama_track_service.dart	1
 lib/src/media/manga/library/manga_book_ocr.dart	2
 lib/src/media/manga/library/manga_series_page.dart	12
+lib/src/media/manga/manga_library_page.dart	1
 lib/src/media/manga/manga_ocr_provider.dart	3
 lib/src/media/manga/manga_ocr_settings_page.dart	14
 lib/src/media/manga/manga_ocr_wizard_engines.dart	12
@@ -84,12 +87,13 @@ lib/src/media/video/video_settings_cli_ops.dart	5
 lib/src/models/app_updates_host.dart	1
 lib/src/models/dictionary_lookup_service.dart	2
 lib/src/models/dictionary_maintenance_service.dart	2
-lib/src/models/download_center_host.dart	2
+lib/src/models/discovery_host.dart	4
+lib/src/models/download_center_host.dart	4
 lib/src/ops/ctl_ai_download_routes.dart	2
 lib/src/ops/ctl_collection_routes.dart	1
 lib/src/ops/ctl_data_routes.dart	1
 lib/src/ops/ctl_dictionary_routes.dart	37
-lib/src/ops/ctl_download_job_routes.dart	4
+lib/src/ops/ctl_download_job_routes.dart	6
 lib/src/ops/ctl_download_subscription_routes.dart	2
 lib/src/ops/ctl_download_support.dart	4
 lib/src/ops/ctl_game_routes.dart	7
@@ -100,12 +104,12 @@ lib/src/ops/ctl_library_routes.dart	1
 lib/src/ops/ctl_media_links_routes.dart	1
 lib/src/ops/ctl_music_import_routes.dart	1
 lib/src/ops/ctl_music_routes.dart	1
-lib/src/ops/ctl_online_routes.dart	3
+lib/src/ops/ctl_online_routes.dart	7
 lib/src/ops/ctl_page_backdrop_routes.dart	1
 lib/src/ops/ctl_settings_ai_routes.dart	3
 lib/src/ops/ctl_settings_body_anki.dart	54
 lib/src/ops/ctl_settings_body_downloads.dart	13
-lib/src/ops/ctl_settings_body_video_providers.dart	13
+lib/src/ops/ctl_settings_body_video_providers.dart	17
 lib/src/ops/ctl_settings_model_routes.dart	1
 lib/src/ops/ctl_settings_routes.dart	4
 lib/src/ops/ctl_tts_support.dart	2
@@ -121,7 +125,7 @@ lib/src/ops/settings_flow_ops_browser_extension.dart	4
 lib/src/ops/settings_flow_ops_content_language.dart	1
 lib/src/ops/settings_flow_ops_custom_themes.dart	10
 lib/src/ops/settings_flow_ops_dict_style.dart	1
-lib/src/ops/settings_flow_ops_discovery.dart	4
+lib/src/ops/settings_flow_ops_discovery.dart	17
 lib/src/ops/settings_index.dart	9
 lib/src/pages/base_source_page.dart	22
 lib/src/pages/implementations/ai_agent_page.dart	5
@@ -129,22 +133,23 @@ lib/src/pages/implementations/ai_media_acquisition_page.dart	3
 lib/src/pages/implementations/ai_provider_settings_section.dart	9
 lib/src/pages/implementations/ai_web_knowledge_sites_section.dart	5
 lib/src/pages/implementations/ai_web_search_section.dart	14
-lib/src/pages/implementations/alist_site_settings_section.dart	1
+lib/src/pages/implementations/alist_site_settings_section.dart	2
 lib/src/pages/implementations/anime_download_dialog.dart	8
 lib/src/pages/implementations/anki_settings_page.dart	56
-lib/src/pages/implementations/audiobookshelf_server_settings_section.dart	2
+lib/src/pages/implementations/audiobookshelf_server_settings_section.dart	3
 lib/src/pages/implementations/book_import_page.dart	1
 lib/src/pages/implementations/browse_moved_notice.dart	3
 lib/src/pages/implementations/browse_page.dart	16
 lib/src/pages/implementations/browser_extension_page.dart	3
-lib/src/pages/implementations/bt_site_settings_section.dart	1
+lib/src/pages/implementations/bt_site_settings_section.dart	4
 lib/src/pages/implementations/custom_fonts_page.dart	1
 lib/src/pages/implementations/custom_theme_page.dart	22
 lib/src/pages/implementations/dictionary_dialog_page.dart	35
 lib/src/pages/implementations/dictionary_page_mixin.dart	24
 lib/src/pages/implementations/dictionary_popup_webview.dart	1
 lib/src/pages/implementations/dictionary_settings_dialog_page.dart	8
-lib/src/pages/implementations/download_actions.dart	11
+lib/src/pages/implementations/discovery_source_settings_section.dart	3
+lib/src/pages/implementations/download_actions.dart	15
 lib/src/pages/implementations/download_backend_setup_dialog.dart	14
 lib/src/pages/implementations/download_location_section.dart	10
 lib/src/pages/implementations/download_notice.dart	4
@@ -152,14 +157,15 @@ lib/src/pages/implementations/fushi_web_browser_page.dart	17
 lib/src/pages/implementations/galgame_detail_page.dart	1
 lib/src/pages/implementations/galgame_home_page.dart	3
 lib/src/pages/implementations/game_stream_library_page.dart	2
-lib/src/pages/implementations/games_library_page.dart	15
+lib/src/pages/implementations/games_library_page.dart	18
 lib/src/pages/implementations/history_reader_page.dart	2
 lib/src/pages/implementations/home_ai_agent_panel.dart	1
-lib/src/pages/implementations/home_dashboard_page.dart	24
+lib/src/pages/implementations/home_dashboard_page.dart	25
 lib/src/pages/implementations/home_dashboard_widget_cells.part.dart	3
 lib/src/pages/implementations/home_dictionary_page.dart	20
 lib/src/pages/implementations/home_nav_peek.dart	11
 lib/src/pages/implementations/home_page.dart	49
+lib/src/pages/implementations/home_reader_page.dart	1
 lib/src/pages/implementations/home_video_page.dart	20
 lib/src/pages/implementations/interconnect_download_tasks_section.dart	1
 lib/src/pages/implementations/kavita/kavita_book_series_page.dart	1
@@ -167,8 +173,8 @@ lib/src/pages/implementations/kavita/kavita_server_settings_section.dart	3
 lib/src/pages/implementations/library_organize_history_page.dart	1
 lib/src/pages/implementations/manual_download_task_dialog.dart	6
 lib/src/pages/implementations/media_collection_detail_page.dart	4
-lib/src/pages/implementations/media_discovery_page.dart	1
-lib/src/pages/implementations/media_server/user_media_servers_view.dart	6
+lib/src/pages/implementations/media_discovery_page.dart	9
+lib/src/pages/implementations/media_server/user_media_servers_view.dart	7
 lib/src/pages/implementations/media_source_picker_dialog_page.dart	1
 lib/src/pages/implementations/media_sources_view.dart	3
 lib/src/pages/implementations/migration_page.dart	2
@@ -190,7 +196,7 @@ lib/src/pages/implementations/music/music_subtitle_actions.dart	1
 lib/src/pages/implementations/music/music_track_list.dart	1
 lib/src/pages/implementations/music/music_unified_search.dart	1
 lib/src/pages/implementations/onboarding_wizard_page.dart	16
-lib/src/pages/implementations/opds_server_settings_section.dart	1
+lib/src/pages/implementations/opds_server_settings_section.dart	2
 lib/src/pages/implementations/open_stash_dialog_page.dart	7
 lib/src/pages/implementations/popup_dictionary_page.dart	5
 lib/src/pages/implementations/popup_settings_injection.dart	39
@@ -256,9 +262,9 @@ lib/src/pages/implementations/video_fushi_page.dart	88
 lib/src/pages/implementations/video_remote/video_remote_control_editor.dart	1
 lib/src/pages/implementations/video_remote_page.dart	2
 lib/src/pages/implementations/web_video_fushi_page.dart	31
-lib/src/platform/widget_snapshot_source.dart	14
+lib/src/platform/widget_snapshot_source.dart	16
 lib/src/prefs/pref_providers.dart	1
-lib/src/second_screen/companion/companion_library_app_data.dart	2
+lib/src/second_screen/companion/companion_library_app_data.dart	3
 lib/src/second_screen/panel/companion_panel_app.dart	3
 lib/src/second_screen/panel/game_stream_panel_app.dart	3
 lib/src/settings/nav_module_order_list.dart	1

@@ -292,7 +292,7 @@ Future<DownloadStartResult> startDiscoveryItemDownload({
   // 先给一次风险说明（勾过「不再提示」就跳过），取消 = 这次不下。
   if (item.kind == DiscoveryMediaKind.game &&
       isExternalDiscoverySource(
-        appModel.mediaDiscoveryService,
+        appModel.discoveryHost.mediaDiscoveryService,
         item.sourceId,
       )) {
     if (!await confirmDownloadNotice(
@@ -312,7 +312,9 @@ Future<DownloadStartResult> startDiscoveryItemDownload({
       }
       bool resolving = true;
       try {
-        final MediaDiscoverySource? source = appModel.mediaDiscoveryService
+        final MediaDiscoverySource? source = appModel
+            .discoveryHost
+            .mediaDiscoveryService
             .sourceById(item.sourceId);
         if (source == null) {
           return DownloadStartResult.declined('发现源 ${item.sourceId} 已不可用');
@@ -385,9 +387,11 @@ Future<DownloadStartResult> startDiscoveryItemDownload({
         ]);
       }
     case DiscoveryPayloadKind.httpFile:
-      final bool added = appModel.discoveryDownloadQueue.enqueue(
+      final bool added = appModel.discoveryHost.discoveryDownloadQueue.enqueue(
         item,
-        destinationDir: await appModel.discoveryDownloadDirFor(item.kind),
+        destinationDir: await appModel.discoveryHost.discoveryDownloadDirFor(
+          item.kind,
+        ),
       );
       return added
           ? DownloadStartResult.started(<DownloadStartNotice>[

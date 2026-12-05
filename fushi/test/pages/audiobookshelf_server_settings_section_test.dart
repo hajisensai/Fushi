@@ -121,6 +121,7 @@ void main() {
   }
 
   Iterable<AudiobookshelfDiscoverySource> absSources() => appModel
+      .discoveryHost
       .mediaDiscoveryService
       .sources
       .whereType<AudiobookshelfDiscoverySource>();

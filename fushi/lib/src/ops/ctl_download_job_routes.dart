@@ -240,7 +240,8 @@ class _DirectDownloadFacade implements DownloadOpFacade {
   /// 所以**进入处理器那一刻**一定有库。处理器之后每个 `await` 之间库仍可能被关
   /// （与原先在这里判库的写法同样存在检查与使用之间的时间差）；要根治须由操作
   /// 分发层在处理器执行期间持有这一代库会话的租约，统一解决，不在单个处理器里各判。
-  DiscoveryDownloadQueue get _queue => _appModel.discoveryDownloadQueue;
+  DiscoveryDownloadQueue get _queue =>
+      _appModel.discoveryHost.discoveryDownloadQueue;
 
   DiscoveryDownloadTask _task(String id) {
     final String taskId = parseDirectDownloadTaskId(id) ?? id;
@@ -310,7 +311,9 @@ class _DirectDownloadFacade implements DownloadOpFacade {
     final DiscoveryDownloadQueue queue = _queue;
     final bool added = queue.enqueue(
       item,
-      destinationDir: await _appModel.discoveryDownloadDirFor(kind),
+      destinationDir: await _appModel.discoveryHost.discoveryDownloadDirFor(
+        kind,
+      ),
     );
     final DiscoveryDownloadTask? task = queue.pendingTask(item);
     final String? jobId = task == null

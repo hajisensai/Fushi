@@ -65,7 +65,7 @@ void main() {
     final AppModel appModel = await prefsBackedAppModel();
     expect(appModel.downloadCenter.downloadDefaultSaveRoot, isEmpty);
 
-    final String dir = await appModel.discoveryDownloadDirFor(
+    final String dir = await appModel.discoveryHost.discoveryDownloadDirFor(
       DiscoveryMediaKind.audiobook,
     );
 
@@ -85,7 +85,7 @@ void main() {
     final String configured = p.join(tmp.path, 'my_downloads');
     await appModel.prefsRepo.setDownloadSaveRoot(configured);
 
-    final String dir = await appModel.discoveryDownloadDirFor(
+    final String dir = await appModel.discoveryHost.discoveryDownloadDirFor(
       DiscoveryMediaKind.novel,
     );
 
