@@ -37,21 +37,22 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5121 条。点号进各自文件。
+> 共 5122 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5865](bugs/BUG-5865-db-close-yields-before-seal.md) | ✅ | ✅ | db-close-yields-before-seal |
 | [BUG-5861](bugs/BUG-5861-subtitle-source-shape-own-codec.md) | 🚧 | 🚧 | subtitle-source-shape-own-codec |
 | [BUG-5858](bugs/BUG-5858-drift-zone-key-root-registry.md) | 🚧 | 🚧 | drift-zone-key-root-registry |
-| [BUG-5857](bugs/BUG-5857-server-root-path-raw-update-bypasses-root-registry.md) | 🚧 | 🚧 | server-root-path-raw-update-bypasses-root-registry |
+| [BUG-5857](bugs/BUG-5857-server-root-path-raw-update-bypasses-root-registry.md) | ✅ | ✅ | server-root-path-raw-update-bypasses-root-registry |
 | [BUG-5856](bugs/BUG-5856-dist-worker-prepare-python-missing.md) | ✅ | ✅ | dist-worker-prepare-python-missing |
 | [BUG-5855](bugs/BUG-5855-test-wait-wrong-condition-inventory.md) | 🚧 | 🚧 | test-wait-wrong-condition-inventory |
 | [BUG-5854](bugs/BUG-5854-download-ops-guard-backend-unavailable.md) | 🚧 | 🚧 | download-ops-guard-backend-unavailable |
-| [BUG-5853](bugs/BUG-5853-widget-test-db-close-hangs-on-drift-opening-lock-in-dead-fakeasync.md) | 🚧 | 🚧 | widget-test-db-close-hangs-on-drift-opening-lock-in-dead-fakeasync |
+| [BUG-5853](bugs/BUG-5853-widget-test-db-close-hangs-on-drift-opening-lock-in-dead-fakeasync.md) | ✅ | ✅ | widget-test-db-close-hangs-on-drift-opening-lock-in-dead-fakeasync |
 | [BUG-5852](bugs/BUG-5852-reader-test-harness-hand-listed-engine-modules.md) | 🚧 | ✅ | 阅读器 JS 测试夹具各自手写引擎模块装配表，与 install.js 脱节（selection.js 委托判据后整批红） |
 | [BUG-5851](bugs/BUG-5851-overlay-mine-sentence-bridge-never-reaches-repo.md) | 🚧 | 🚧 | overlay-mine-sentence-bridge-never-reaches-repo |
 | [BUG-5850](bugs/BUG-5850-galgame-scrape-dialog-use-does-not-close.md) | 🚧 | 🚧 | galgame-scrape-dialog-use-does-not-close |
-| [BUG-5849](bugs/BUG-5849-beforeopen-long-lived-subscriptions-trapped-in-drift-open-zone.md) | 🚧 | ✅ | beforeopen-long-lived-subscriptions-trapped-in-drift-open-zone |
+| [BUG-5849](bugs/BUG-5849-beforeopen-long-lived-subscriptions-trapped-in-drift-open-zone.md) | ✅ | ✅ | beforeopen-long-lived-subscriptions-trapped-in-drift-open-zone |
 | [BUG-5848](bugs/BUG-5848-root-registry-snapshot-read-after-close.md) | 🚧 | 🚧 | 偏好快照替换后 RootRegistry 的 unawaited 重读与关库竞争 |
 | [BUG-5847](bugs/BUG-5847-stored-path-join-mixed-separators-windows-forward-slash-root.md) | ✅ | ✅ | stored-path-join-mixed-separators-windows-forward-slash-root |
 | [BUG-5846](bugs/BUG-5846-develop-tip-ci-test-reds-outside-batch3.md) | 🚧 | 🚧 | develop-tip-ci-test-reds-outside-batch3 |
@@ -59,7 +60,7 @@
 | [BUG-5844](bugs/BUG-5844-develop-source-guards-drifted-stale-anchors.md) | 🚧 | 🚧 | develop-source-guards-drifted-stale-anchors |
 | [BUG-5843](bugs/BUG-5843-video-remote-default-subtitle-catch-narrowed-to-exception.md) | 🚧 | 🚧 | video-remote-default-subtitle-catch-narrowed-to-exception |
 | [BUG-5842](bugs/BUG-5842-video-page-stale-remote-episode-failure-test-hangs.md) | 🚧 | 🚧 | video-page-stale-remote-episode-failure-test-hangs |
-| [BUG-5841](bugs/BUG-5841-backup-merge-manga-chapter-states-no-landing-broadcast.md) | 🚧 | 🚧 | backup-merge-manga-chapter-states-no-landing-broadcast |
+| [BUG-5841](bugs/BUG-5841-backup-merge-manga-chapter-states-no-landing-broadcast.md) | ✅ | ✅ | backup-merge-manga-chapter-states-no-landing-broadcast |
 | [BUG-5840](bugs/BUG-5840-subtitle-selection-two-typed-codecs.md) | 🚧 | 🚧 | subtitle-selection-two-typed-codecs |
 | [BUG-5839](bugs/BUG-5839-h7-video-page-backend-branching-step2.md) | 🚧 | ✅ | h7-video-page-backend-branching-step2 |
 | [BUG-5838](bugs/BUG-5838-develop-reader-guard-reds.md) | ✅ | ✅ | develop-reader-guard-reds |
