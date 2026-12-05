@@ -272,7 +272,7 @@ lib/src/settings/nav_module_order_list.dart	1
 lib/src/settings/settings_actions.dart	33
 lib/src/settings/settings_home_page.dart	2
 lib/src/settings/settings_schema_ai.dart	27
-lib/src/settings/settings_schema_appearance.dart	66
+lib/src/settings/settings_schema_appearance.dart	65
 lib/src/settings/settings_schema_card_creation.dart	2
 lib/src/settings/settings_schema_downloads.dart	3
 lib/src/settings/settings_schema_floating_ball.dart	1
