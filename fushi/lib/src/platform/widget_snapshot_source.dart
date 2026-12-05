@@ -837,7 +837,7 @@ class WidgetSnapshotSource {
     if (active.isNotEmpty) {
       try {
         snapshots =
-            await appModel.videoDownloadPipelineService
+            await appModel.downloadCenter.videoDownloadPipelineService
                 ?.loadTaskSnapshots(active)
                 .timeout(const Duration(seconds: 4)) ??
             snapshots;

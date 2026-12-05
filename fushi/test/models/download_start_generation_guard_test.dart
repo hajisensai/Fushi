@@ -66,18 +66,21 @@ const List<String> _sharedReads = <String>[
 /// 流程开头「取这一代」的那两行：只有流程的入口可以读当前的一代与它的偏好仓库。
 const Map<String, List<String>> _entryCaptures = <String, List<String>>{
   'Future<void> startDownloadCenter()': <String>[
-    'final DatabaseSession session = _requireSession();',
-    'final PreferencesRepository prefs = prefsRepo;',
+    'final DatabaseSession session = _context.requireDatabaseSession();',
+    'final PreferencesRepository prefs = _prefs;',
   ],
 };
 
 /// 读「当前是哪一代 / 当前的库 / 当前的偏好仓库」：裸的 `database`（不是 `x.database`、
-/// 不是命名实参 `database:`）、`prefsRepo`、`_prefsRepo`、`_database`、`_session`、
-/// `_requireSession(`、`_ownerScope`。
+/// 不是命名实参 `database:`）、`prefsRepo`、`_prefsRepo`、`_prefs`、`_database`、`_session`、
+/// `_requireSession(`、`_ownerScope`，以及经宿主接口现取的 `_context.database` /
+/// `_context.prefsRepo` / `_context.currentDatabaseSession` / `requireDatabaseSession(`
+/// （下载中心在 [DownloadCenterHost] 里，经 `DownloadCenterContext` 读当前的一代）。
 final RegExp _readsCurrentGeneration = RegExp(
   r'(?<![\w.])database\b(?!\s*:)'
-  r'|(?<![\w.])(?:prefsRepo|_prefsRepo|_database|_session|_ownerScope)\b'
-  r'|\b_requireSession\(',
+  r'|(?<![\w.])(?:prefsRepo|_prefsRepo|_prefs|_database|_session|_ownerScope)\b'
+  r'|\b_context\.(?:database|prefsRepo|currentDatabaseSession)\b'
+  r'|\b_requireSession\(|\brequireDatabaseSession\(',
 );
 
 /// 没经 `session.whileOpen(` 的 await。
@@ -121,7 +124,7 @@ List<String> _offendingLines(String body, RegExp pattern) => <String>[
 
 void main() {
   final String source = File(
-    'lib/src/models/app_model.dart',
+    'lib/src/models/download_center_host.dart',
   ).readAsStringSync().replaceAll('\r\n', '\n');
 
   for (final String signature in _startupFlows) {

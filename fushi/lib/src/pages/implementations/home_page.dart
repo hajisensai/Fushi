@@ -2600,7 +2600,7 @@ class _HomePageState extends BasePageState<HomePage>
         ),
       if (StoreRestrictedCapability.downloads.isAvailable)
         TorrentAcquisitionBackend(
-          registry: () => appModelNoUpdate.videoResourceRegistry,
+          registry: () => appModelNoUpdate.downloadCenter.videoResourceRegistry,
           openSearch: (BuildContext context) =>
               _openVideoDiscoveryResourceSearch(context, item),
           configure: openVideoResourceSiteSettings,
@@ -2668,7 +2668,7 @@ class _HomePageState extends BasePageState<HomePage>
   Future<void> _cancelVideoDiscoveryDownloads(List<String> jobIds) async {
     if (jobIds.isEmpty) return;
     final VideoDownloadPipelineService? pipeline =
-        appModelNoUpdate.videoDownloadPipelineService;
+        appModelNoUpdate.downloadCenter.videoDownloadPipelineService;
     if (pipeline == null) return;
 
     // 一颗按钮会停掉**该作品全部**在飞任务，而这个入口的动机场景恰恰是「A 下错
@@ -2847,12 +2847,12 @@ class _HomePageState extends BasePageState<HomePage>
   Future<List<MediaSourceRow>> _managedVideoDownloadSourcesOrPrompt(
     BuildContext context,
   ) async {
-    final List<MediaSourceRow> sources = await appModelNoUpdate
+    final List<MediaSourceRow> sources = await appModelNoUpdate.downloadCenter
         .getManagedVideoDownloadSources();
     if (sources.isNotEmpty || !context.mounted) return sources;
     final bool added = await promptManagedVideoSourceSetup(context: context);
     if (!added) return const <MediaSourceRow>[];
-    final List<MediaSourceRow> retried = await appModelNoUpdate
+    final List<MediaSourceRow> retried = await appModelNoUpdate.downloadCenter
         .getManagedVideoDownloadSources();
     if (retried.isEmpty && context.mounted) {
       _showVideoDiscoveryMessage(context, t.download_no_managed_video_source);
@@ -2878,9 +2878,9 @@ class _HomePageState extends BasePageState<HomePage>
     VideoDiscoveryItem item,
   ) async {
     final VideoResourceRegistry? registry =
-        appModelNoUpdate.videoResourceRegistry;
+        appModelNoUpdate.downloadCenter.videoResourceRegistry;
     final VideoDownloadPipelineService? pipeline =
-        appModelNoUpdate.videoDownloadPipelineService;
+        appModelNoUpdate.downloadCenter.videoDownloadPipelineService;
     // 下载可以交给已配对 host（设计 §3.3，手机让电脑下）：先探一遍，有 host 时
     // 本地下载后端 / 落地源都不是硬前置——手机上常常两个都没有。
     final InterconnectDownloadClient downloadClient =
@@ -2915,7 +2915,8 @@ class _HomePageState extends BasePageState<HomePage>
           ? const <MediaSourceRow>[]
           : remoteTargets.isEmpty
           ? await _managedVideoDownloadSourcesOrPrompt(context)
-          : await appModelNoUpdate.getManagedVideoDownloadSources();
+          : await appModelNoUpdate.downloadCenter
+                .getManagedVideoDownloadSources();
       // PR #1021 把「后端 runtime 是否可用」延后到真正提交下载时（target 在
       // onSubmit 里取），后端没配好也能先搜资源。但「有没有受管视频来源」是另一
       // 回事：没有落地文件夹时来源下拉是空的、提交按钮永远灰着，所以 BUG-1872 的
@@ -2976,6 +2977,7 @@ class _HomePageState extends BasePageState<HomePage>
                 );
               }
               final VideoDownloadBackendTarget target = await appModelNoUpdate
+                  .downloadCenter
                   .currentVideoDownloadBackendTarget();
               await enqueueLocalVideoDownload(
                 pipeline: pipeline,
@@ -3013,7 +3015,7 @@ class _HomePageState extends BasePageState<HomePage>
       return;
     }
     final VideoResourceRegistry? registry =
-        appModelNoUpdate.videoResourceRegistry;
+        appModelNoUpdate.downloadCenter.videoResourceRegistry;
     // 订阅可以交给已配对 host 跑（host 自己搜、自己下）：先探一遍，有 host 时
     // 本地下载后端/落地源都不是硬前置。
     final InterconnectSubscriptionClient remoteClient =
@@ -3034,8 +3036,10 @@ class _HomePageState extends BasePageState<HomePage>
       if (!context.mounted) return;
       final bool localRunnable =
           registry != null &&
-          appModelNoUpdate.videoDownloadPipelineService != null &&
-          appModelNoUpdate.videoDownloadSubscriptionService != null;
+          appModelNoUpdate.downloadCenter.videoDownloadPipelineService !=
+              null &&
+          appModelNoUpdate.downloadCenter.videoDownloadSubscriptionService !=
+              null;
       // 同资源搜索：只在远端是唯一出路时说出远端为什么用不了。
       final String? reason = interconnectRemoteOnlyFailureNotice(
         outcomes,
@@ -3048,7 +3052,8 @@ class _HomePageState extends BasePageState<HomePage>
       }
       final List<MediaSourceRow> sources = remoteTargets.isEmpty
           ? await _managedVideoDownloadSourcesOrPrompt(context)
-          : await appModelNoUpdate.getManagedVideoDownloadSources();
+          : await appModelNoUpdate.downloadCenter
+                .getManagedVideoDownloadSources();
       // PR #1021 把「后端 runtime 是否可用」延后到真正提交下载时（target 在
       // onSubmit 里取），后端没配好也能先搜资源。但「有没有受管视频来源」是另一
       // 回事：没有落地文件夹时来源下拉是空的、提交按钮永远灰着，所以 BUG-1872 的
@@ -3108,6 +3113,7 @@ class _HomePageState extends BasePageState<HomePage>
                 },
             onSubmit: (VideoDiscoverySubscriptionSelection selection) async {
               final VideoDownloadBackendTarget target = await appModelNoUpdate
+                  .downloadCenter
                   .currentVideoDownloadBackendTarget();
               await createLocalVideoDownloadSubscription(
                 database: appModelNoUpdate.database,
@@ -3120,6 +3126,7 @@ class _HomePageState extends BasePageState<HomePage>
                 selection: selection,
                 target: target,
                 checkNow: () async => appModelNoUpdate
+                    .downloadCenter
                     .videoDownloadSubscriptionService
                     ?.checkNow(),
               );
@@ -3198,9 +3205,9 @@ class _HomePageState extends BasePageState<HomePage>
       }
     }
     final VideoResourceRegistry? registry =
-        appModelNoUpdate.videoResourceRegistry;
+        appModelNoUpdate.downloadCenter.videoResourceRegistry;
     final VideoDownloadPipelineService? pipeline =
-        appModelNoUpdate.videoDownloadPipelineService;
+        appModelNoUpdate.downloadCenter.videoDownloadPipelineService;
     if (registry == null || pipeline == null) {
       unawaited(_promptDownloadBackendSetup(context));
       return;
@@ -3374,13 +3381,13 @@ class _HomePageState extends BasePageState<HomePage>
     BuildContext context,
     VideoDiscoveryItem item,
   ) async {
-    final registry = appModelNoUpdate.videoSubtitleRegistry;
+    final registry = appModelNoUpdate.downloadCenter.videoSubtitleRegistry;
     if (registry == null) {
       _showVideoDiscoveryMessage(context, t.video_discovery_load_failed);
       return;
     }
     final VideoDownloadPipelineService? pipeline =
-        appModelNoUpdate.videoDownloadPipelineService;
+        appModelNoUpdate.downloadCenter.videoDownloadPipelineService;
     final List<VideoDownloadJobRow> attachableJobs =
         (await appModelNoUpdate.database.getVideoDownloadJobs())
             .where(

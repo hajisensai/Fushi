@@ -68,7 +68,7 @@ class TorrentTaskDetailDialog extends ConsumerStatefulWidget {
   /// 没有实时数据时的**定性结论**（由管线服务给出，UI 不再自己猜）。
   final VideoDownloadLiveDataAbsence liveDataAbsence;
 
-  /// BUG-2950：内置引擎会话级网络诊断（通常是 `AppModel.torrentNetworkIssue`）。
+  /// BUG-2950：内置引擎会话级网络诊断（通常是 `DownloadCenterHost.torrentNetworkIssue`）。
   /// 只在本任务走内置引擎时展示在「网络」区顶部；null = 不展示。
   final ValueListenable<TorrentNetworkIssue>? networkIssue;
 

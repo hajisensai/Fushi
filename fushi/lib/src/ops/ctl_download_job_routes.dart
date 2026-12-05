@@ -5,7 +5,7 @@
 /// 实现与撤销在 engine 的 `download_ops.dart`——无头服务端 admin 与互联 `/api/downloads`
 /// 挂的是同一份（架构重构 C3）。这里只注入 app 的任务门面：
 ///
-/// - 本机（[_LocalDownloadFacade]）：管线任务走 [AppModel.appDownloadHost]（互联 host 收
+/// - 本机（[_LocalDownloadFacade]）：管线任务走 [DownloadCenterHost.appDownloadHost]（互联 host 收
 ///   对端任务、下载页按钮背后的同一个对象），`direct:` 前缀的任务走下载中心的直链队列
 ///   （[_DirectDownloadFacade]）；新建按目标形态分流（磁链 / 本机 `.torrent` / http 直链），
 ///   没给 `device` 的磁链 / 种子任务按「下载执行设备」偏好可能落到互联 host；
@@ -50,7 +50,7 @@ List<FushiOp> buildDownloadJobOps(OpContext context) => <FushiOp>[
     ),
   ),
   ...buildDownloadJobRelocateOpsFor(
-    () => context.appModel.videoDownloadPipelineService,
+    () => context.appModel.downloadCenter.videoDownloadPipelineService,
     availability: context.gates.downloadCenter,
   ),
 ];
@@ -87,7 +87,7 @@ class _LocalDownloadFacade implements DownloadOpFacade {
     this._appModel, {
     required this.followExecutionPreference,
   }) : _pipeline = HostDownloadOpFacade(
-         _appModel.appDownloadHost,
+         _appModel.downloadCenter.appDownloadHost,
          device: 'local',
        ),
        _direct = _DirectDownloadFacade(_appModel);

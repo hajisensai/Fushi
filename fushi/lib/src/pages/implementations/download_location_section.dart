@@ -34,7 +34,8 @@ class _DownloadLocationSectionState
   Future<void> _reloadLayout() async {
     final AppModel app = ref.read(appProvider);
     if (!app.isDatabaseReady) return;
-    final DownloadLayout layout = await app.currentDownloadLayout();
+    final DownloadLayout layout = await app.downloadCenter
+        .currentDownloadLayout();
     if (mounted) setState(() => _layout = layout);
   }
 
@@ -69,7 +70,7 @@ class _DownloadLocationSectionState
           context: context,
           appModel: app,
           dialogTitle: t.download_save_root_change,
-          initialDirectory: app.downloadSaveRoot,
+          initialDirectory: app.downloadCenter.downloadSaveRoot,
         );
         if (picked == null || picked.trim().isEmpty || !mounted) return;
         target = picked.trim();
@@ -77,7 +78,7 @@ class _DownloadLocationSectionState
         if (current != null && p.equals(current.root, target)) return;
       }
       bool move = false;
-      if (await app.downloadRootHasMovableContent()) {
+      if (await app.downloadCenter.downloadRootHasMovableContent()) {
         if (!mounted) return;
         final DownloadRootMoveChoice? choice =
             await showAppDialog<DownloadRootMoveChoice>(
@@ -107,7 +108,7 @@ class _DownloadLocationSectionState
       final ({DownloadSaveRootIssue? issue, DownloadRootMoveReport? move})
       result;
       try {
-        result = await app.changeDownloadSaveRoot(
+        result = await app.downloadCenter.changeDownloadSaveRoot(
           target,
           moveContent: move,
           busyReason: busy,
@@ -175,7 +176,9 @@ class _DownloadLocationSectionState
       app.prefsRepo.qbConnectionConfig,
     );
     final bool embedded =
-        config.resolveBackend(embeddedSupported: app.supportsEmbeddedTorrent) ==
+        config.resolveBackend(
+          embeddedSupported: app.downloadCenter.supportsEmbeddedTorrent,
+        ) ==
         QbConnectionConfig.backendEmbedded;
     return <({String title, String path})>[
       if (embedded)
@@ -197,9 +200,10 @@ class _DownloadLocationSectionState
   Widget build(BuildContext context) {
     final AppModel app = ref.watch(appProvider);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final DownloadSaveRootIssue? issue = app.downloadSaveRootIssue;
+    final DownloadSaveRootIssue? issue =
+        app.downloadCenter.downloadSaveRootIssue;
     final DownloadLayout? layout = _layout;
-    final String root = layout?.root ?? app.downloadSaveRoot;
+    final String root = layout?.root ?? app.downloadCenter.downloadSaveRoot;
     final List<Widget> groups = <Widget>[
       Column(
         key: const ValueKey<String>('downloads.group.save_root'),
@@ -239,7 +243,7 @@ class _DownloadLocationSectionState
                     severity: FushiNoticeSeverity.warning,
                     message:
                         '${t.download_save_root_fallback_warning}'
-                        '\n${app.downloadSaveRootRejectedPath ?? ''} — '
+                        '\n${app.downloadCenter.downloadSaveRootRejectedPath ?? ''} — '
                         '${downloadSaveRootIssueMessage(issue)}',
                   ),
                 ),

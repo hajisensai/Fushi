@@ -1408,7 +1408,7 @@ class _OnlineCtl {
       VideoLibraryDeleteResult? outcome;
       final bool done = await deleteCompletedInterconnectDownloadFiles(
         database: appModel.database,
-        pipeline: appModel.videoDownloadPipelineService,
+        pipeline: appModel.downloadCenter.videoDownloadPipelineService,
         manager: manager,
         task: task,
         report: (VideoLibraryDeleteResult result) => outcome = result,

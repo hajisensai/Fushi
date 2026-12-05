@@ -24,7 +24,7 @@ const Set<String> _kExempt = <String>{'lib/src/models/app_model.dart'};
 
 final RegExp _kAccess = RegExp(
   r'\.(?:prefsRepo|themeNotifier|dictRepo|mediaHistoryRepo|audioCtrl'
-  r'|appUpdates|dictionaryLookup|dictionaryMaintenance)\b',
+  r'|appUpdates|dictionaryLookup|dictionaryMaintenance|downloadCenter)\b',
 );
 
 /// 一个文件里直取的次数（注释不算：行尾 / 块 / 文档注释一律掩成空白）。
@@ -75,7 +75,7 @@ void main() {
       reason:
           '新写了 appModel.prefsRepo / .themeNotifier / .dictRepo / '
           '.mediaHistoryRepo / .audioCtrl / .appUpdates / .dictionaryLookup / '
-          '.dictionaryMaintenance：改用 app_model.dart 里对应的 '
+          '.dictionaryMaintenance / .downloadCenter：改用 app_model.dart 里对应的 '
           'Provider（ref.watch / ref.read），或由调用方把服务本身传进来。',
     );
     expect(
@@ -102,5 +102,7 @@ void main() {
     expect(countDomainAccess('appModel.dictionaryLookup.lookup(q);'), 1);
     expect(countDomainAccess('app.appUpdates.feed'), 1);
     expect(countDomainAccess('lookup(dictionaryLookup: true)'), 0);
+    expect(countDomainAccess('appModel.downloadCenter.downloadSaveRoot'), 1);
+    expect(countDomainAccess('ref.watch(downloadCenterProvider).x'), 0);
   });
 }

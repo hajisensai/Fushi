@@ -63,7 +63,7 @@ void main() {
   test('download center never started: destination is an absolute path '
       'under the default download root', () async {
     final AppModel appModel = await prefsBackedAppModel();
-    expect(appModel.downloadDefaultSaveRoot, isEmpty);
+    expect(appModel.downloadCenter.downloadDefaultSaveRoot, isEmpty);
 
     final String dir = await appModel.discoveryDownloadDirFor(
       DiscoveryMediaKind.audiobook,
@@ -77,7 +77,7 @@ void main() {
       'audiobook',
     ]);
     // 解析结果记下来，与下载中心之后启动时用的默认根是同一个值。
-    expect(dir, startsWith(appModel.downloadDefaultSaveRoot));
+    expect(dir, startsWith(appModel.downloadCenter.downloadDefaultSaveRoot));
   });
 
   test('configured download root still wins', () async {

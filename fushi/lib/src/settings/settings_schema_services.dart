@@ -276,7 +276,7 @@ SettingsDestination buildServicesDestination() {
                               kVideoAniDbHashEnabledPref,
                               value,
                             );
-                            await settingsContext.appModel
+                            await settingsContext.appModel.downloadCenter
                                 .reloadVideoDownloadPipelineRuntime();
                           },
                     ),

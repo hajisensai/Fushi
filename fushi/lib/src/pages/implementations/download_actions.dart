@@ -56,7 +56,7 @@ enum GenericPushOutcome {
 /// 它当「未配置」再弹一次配置引导，字段原样、无错误提示，用户出不去。所以两处
 /// 必须是同一个函数，而不是各判各的。
 bool torrentBackendReady(AppModel appModel) =>
-    appModel.readyVideoDownloadBackend != null;
+    appModel.downloadCenter.readyVideoDownloadBackend != null;
 
 /// 首次下载弹「上传/做种」一次性提示（默认关上传、询问开启、可配限速/时长/
 /// 分享率）；确认后落偏好（即时应用到内置引擎）并置首用 flag。仅内置引擎相关。
@@ -68,7 +68,7 @@ Future<void> maybeShowTorrentUploadConsent(
     appModel.prefsRepo.qbConnectionConfig,
   );
   if (appModel.prefsRepo.torrentUploadIntroShown ||
-      !appModel.isEmbeddedTorrentReady ||
+      !appModel.downloadCenter.isEmbeddedTorrentReady ||
       config.backend == QbConnectionConfig.backendQbittorrent ||
       // 借互联设备的引擎：上传 / 做种由那台设备自己的设置管，本机这份不下发。
       config.backend == QbConnectionConfig.backendFushiHost) {
@@ -80,7 +80,7 @@ Future<void> maybeShowTorrentUploadConsent(
     builder: (BuildContext ctx) => TorrentUploadConsentDialog(
       initialConfig: config,
       onApply: (QbConnectionConfig next) async {
-        await appModel.setQbConnectionConfig(next);
+        await appModel.downloadCenter.setQbConnectionConfig(next);
         await appModel.prefsRepo.setTorrentUploadIntroShown();
       },
     ),
@@ -147,14 +147,14 @@ Future<GenericPushOutcome> pushGenericMagnet({
     return GenericPushOutcome.invalidMagnet;
   }
   final VideoDownloadPipelineService? pipeline =
-      appModel.videoDownloadPipelineService;
+      appModel.downloadCenter.videoDownloadPipelineService;
   if (pipeline == null) return GenericPushOutcome.pipelineUnavailable;
 
   await maybeShowTorrentUploadConsent(context, appModel);
 
   final String displayName = parseMagnetDisplayName(trimmed) ?? trimmed;
   try {
-    final VideoDownloadBackendTarget target = await appModel
+    final VideoDownloadBackendTarget target = await appModel.downloadCenter
         .currentVideoDownloadBackendTarget();
     await pipeline.enqueueManual(
       VideoDownloadManualEnqueueRequest(
@@ -202,11 +202,11 @@ Future<GenericPushOutcome> enqueueSelectedDiscoveryTorrent({
         : GenericPushOutcome.notReady;
   }
   final VideoDownloadPipelineService? pipeline =
-      appModel.videoDownloadPipelineService;
+      appModel.downloadCenter.videoDownloadPipelineService;
   if (pipeline == null) return GenericPushOutcome.pipelineUnavailable;
   await maybeShowTorrentUploadConsent(context, appModel);
   try {
-    final VideoDownloadBackendTarget target = await appModel
+    final VideoDownloadBackendTarget target = await appModel.downloadCenter
         .currentVideoDownloadBackendTarget();
     await pipeline.enqueueManual(
       VideoDownloadManualEnqueueRequest(

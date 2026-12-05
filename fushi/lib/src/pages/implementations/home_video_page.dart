@@ -3151,7 +3151,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       result = await deleteVideoBooksWithDecision(
         repo: widget.repo,
         database: db,
-        pipeline: appModel.videoDownloadPipelineService,
+        pipeline: appModel.downloadCenter.videoDownloadPipelineService,
         bookUids: toDelete,
         decision: decision,
         afterDeleteBeforeReclaim: () async {
@@ -5859,7 +5859,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       result = await deleteVideoBooksWithDecision(
         repo: widget.repo,
         database: appModel.database,
-        pipeline: appModel.videoDownloadPipelineService,
+        pipeline: appModel.downloadCenter.videoDownloadPipelineService,
         bookUids: <String>[book.bookUid],
         decision: decision,
         afterDeleteBeforeReclaim: () async {
@@ -11024,7 +11024,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                 await deleteVideoBooksWithDecision(
                   repo: repo,
                   database: db,
-                  pipeline: appModel.videoDownloadPipelineService,
+                  pipeline:
+                      appModel.downloadCenter.videoDownloadPipelineService,
                   bookUids: uids,
                   decision: DeleteDecision(
                     scope: DeleteScope.keepLocalOnly,
@@ -11240,7 +11241,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (bookUids.isEmpty || !mounted) return;
     await runVideoFilenameOrganize(
       context,
-      service: ref.read(appProvider).videoFilenameOrganizeService,
+      service: ref
+          .read(appProvider)
+          .downloadCenter
+          .videoFilenameOrganizeService,
       bookUids: bookUids,
       onLibraryChanged: () async {
         if (mounted) _refresh();
@@ -11716,7 +11720,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       result = await deleteVideoBooksWithDecision(
         repo: widget.repo,
         database: appModel.database,
-        pipeline: appModel.videoDownloadPipelineService,
+        pipeline: appModel.downloadCenter.videoDownloadPipelineService,
         bookUids: <String>[row.bookUid],
         decision: const DeleteDecision(
           scope: DeleteScope.keepLocalOnly,
@@ -12081,6 +12085,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                       database: db,
                       pipeline: ref
                           .read(appProvider)
+                          .downloadCenter
                           .videoDownloadPipelineService,
                       bookUids: members.map((VideoBookRow m) => m.bookUid),
                       decision: DeleteDecision(

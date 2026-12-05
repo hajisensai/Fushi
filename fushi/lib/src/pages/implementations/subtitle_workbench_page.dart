@@ -211,7 +211,7 @@ class AppSubtitleWorkbenchHost implements SubtitleWorkbenchHost {
 
   @override
   Future<VideoSubtitleRegistry?> subtitleRegistry() =>
-      appModel.subtitleSearchRegistry();
+      appModel.downloadCenter.subtitleSearchRegistry();
 
   @override
   String get jimakuApiKey => appModel.prefsRepo.jimakuApiKey;

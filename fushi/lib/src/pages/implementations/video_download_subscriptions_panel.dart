@@ -189,7 +189,7 @@ class _VideoDownloadSubscriptionsPanelState
 
   /// 本机订阅操作的唯一入口（与桌面控制通道同一份，见 [AppSubscriptionHost]）。
   AppSubscriptionHost get _host =>
-      ref.read(appProvider).appDownloadHost.subscriptions;
+      ref.read(appProvider).downloadCenter.appDownloadHost.subscriptions;
 
   /// host 拒绝（没有下载后端 / 订阅已停用等）→ 提示，不当成未捕获错误。
   Future<void> _guard(Future<void> Function() action) async {
@@ -261,7 +261,7 @@ class _VideoDownloadSubscriptionsPanelState
   /// 「改规则不清历史」。
   Future<void> _edit(VideoDownloadSubscriptionRow subscription) async {
     final AppModel appModel = ref.read(appProvider);
-    final List<MediaSourceRow> sources = await appModel
+    final List<MediaSourceRow> sources = await appModel.downloadCenter
         .getManagedVideoDownloadSources();
     if (!mounted) return;
     if (sources.isEmpty) {

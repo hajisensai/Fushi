@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
@@ -61,6 +62,30 @@ import '../helpers/fake_dictionary_lookup.dart';
 /// 接线（[HomePage.debugVideoDiscoveryActions] 取到的就是
 /// `_productionVideoDiscoveryActions`），断言的是「页面到底开没开」这个用户可见结果，
 /// 补的正是那块空缺。两者互补，都要留。
+class _DiscoveryGateDownloads extends DownloadCenterHost {
+  _DiscoveryGateDownloads(this._owner) : super(_owner);
+
+  final _DiscoveryGateAppModel _owner;
+
+  @override
+  Future<List<MediaSourceRow>> getManagedVideoDownloadSources() async =>
+      _owner.managedSources;
+
+  // ── 两个入口在目标行**之前**的前置门：registry / pipeline（订阅还多一个
+  // subscription service）为 null 时会拐去「配置下载后端」引导，根本走不到来源
+  // 判定。这里只接线到「非 null」为止，服务本身在本测试里不会被调用。──
+  @override
+  VideoResourceRegistry? get videoResourceRegistry => _owner._testRegistry;
+
+  @override
+  VideoDownloadPipelineService? get videoDownloadPipelineService =>
+      _owner._testPipeline;
+
+  @override
+  VideoDownloadSubscriptionService? get videoDownloadSubscriptionService =>
+      _owner._testSubscriptions;
+}
+
 class _DiscoveryGateAppModel extends AppModel {
   _DiscoveryGateAppModel(this._dir, {required this.managedSources})
     : super(testPlatformServices()) {
@@ -70,7 +95,7 @@ class _DiscoveryGateAppModel extends AppModel {
   final Directory _dir;
 
   /// 直接 override「受管视频来源」而不是往 DB 插真目录：生产实现
-  /// (`AppModel.getManagedVideoDownloadSources`) 会 `Directory.existsSync()`
+  /// (`DownloadCenterHost.getManagedVideoDownloadSources`) 会 `Directory.existsSync()`
   /// 校验落地目录，本测试要钉的判据在它之后。
   final List<MediaSourceRow> managedSources;
 
@@ -80,22 +105,7 @@ class _DiscoveryGateAppModel extends AppModel {
   VideoSourceScrapeCoordinator? _testScrapeCoordinator;
 
   @override
-  Future<List<MediaSourceRow>> getManagedVideoDownloadSources() async =>
-      managedSources;
-
-  // ── 两个入口在目标行**之前**的前置门：registry / pipeline（订阅还多一个
-  // subscription service）为 null 时会拐去「配置下载后端」引导，根本走不到来源
-  // 判定。这里只接线到「非 null」为止，服务本身在本测试里不会被调用。──
-  @override
-  VideoResourceRegistry? get videoResourceRegistry => _testRegistry;
-
-  @override
-  VideoDownloadPipelineService? get videoDownloadPipelineService =>
-      _testPipeline;
-
-  @override
-  VideoDownloadSubscriptionService? get videoDownloadSubscriptionService =>
-      _testSubscriptions;
+  DownloadCenterHost createDownloadCenter() => _DiscoveryGateDownloads(this);
 
   void wireVideoDownloadRuntimeForTesting(FushiDatabase db) {
     final VideoResourceRegistry registry = VideoResourceRegistry(
