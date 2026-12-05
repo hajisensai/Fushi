@@ -17,7 +17,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart'
     show Consumer, WidgetRef;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:path/path.dart' as p;
-import 'package:window_manager/window_manager.dart';
 
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/models/module_registry.dart';
@@ -135,6 +134,8 @@ import 'package:fushi/src/media/manga/reader/page/manga_lookup_mining_controller
 import 'package:fushi/src/media/manga/reader/page/manga_reader_ocr_controller.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input_controller.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_page_pure.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_fullscreen_controller.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_study_session.dart';
 import 'package:fushi/src/media/manga/reader/manga_upscale_controller.dart';
 import 'package:fushi_compute/fushi_compute.dart' show FfcUpscaleTier;
@@ -150,11 +151,6 @@ import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
     show contextMenuButtonNumberMatches;
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show GamepadButtonIntent;
-import 'package:fushi/src/shortcuts/global_navigation.dart'
-    show
-        desktopWindowFullscreenSupported,
-        readDesktopWindowFullscreen,
-        setDesktopWindowFullscreen;
 import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
     show WindowFullscreenHost;
 import 'package:fushi/src/shortcuts/input_binding.dart'
@@ -242,106 +238,6 @@ part 'manga_fushi/upscale.part.dart';
 /// 的双击 / 长按 / 双指点按判据都按 DOM pointer 事件的时间算，投递必须实时。
 /// 守卫：test/media/manga/manga_webview_gesture_policy_test.dart。
 const bool kMangaWebViewPreventGestureDelay = true;
-
-/// Serializes burst page-turn input across asynchronous WebView window loads.
-///
-/// While one step is awaiting `loadData`, later inputs are reduced to a net
-/// delta instead of being discarded. Once the in-flight step finishes, the
-/// same drain continues until the accumulated intent reaches zero.
-class MangaTurnQueue {
-  int _pendingDelta = 0;
-  bool _draining = false;
-
-  @visibleForTesting
-  int get pendingDelta => _pendingDelta;
-
-  @visibleForTesting
-  bool get isDraining => _draining;
-
-  /// 没有在跑的 drain、也没有攒着的步数——长按连发节流（[MangaReaderInputController]）
-  /// 判「有没有翻页在飞」用。
-  bool get isIdle => !_draining && _pendingDelta == 0;
-
-  Future<void> enqueue(
-    int delta, {
-    required int maxMagnitude,
-    required bool Function() canApply,
-    required Future<void> Function(int step) applyStep,
-  }) async {
-    if (delta == 0 || maxMagnitude <= 0) return;
-    _pendingDelta = (_pendingDelta + delta)
-        .clamp(-maxMagnitude, maxMagnitude)
-        .toInt();
-    await drain(canApply: canApply, applyStep: applyStep);
-  }
-
-  /// 丢弃所有未消费的步数（换章：攒下的步数属于旧章）。正在执行的那一步不受
-  /// 影响，drain 循环在它返回后看到 0 就停。
-  void clear() => _pendingDelta = 0;
-
-  /// 正在跑的 drain 循环结束时完成；没在 drain 时立即完成。
-  Completer<void>? _drainDone;
-
-  /// 等到眼下这一轮 drain 跑完（[enqueue] 在已有 drain 进行中时会立刻返回，
-  /// 它排进去的那一步要等那一轮 drain 才消费）。
-  ///
-  /// 横滑跟手松手后，JS 要等 Dart「处理完这次翻页请求」才判断换没换页、没换才
-  /// 回弹（BUG-3219）。只等 [enqueue] 不够：连滑时第二下的 enqueue 撞上第一下
-  /// 还在跑的 drain 就立即返回，JS 以为没翻页先回弹，紧接着 drain 又把它翻过去，
-  /// 页面「弹回去再翻过来」。**不能**在 applyStep 内部 await 它（自己等自己）。
-  Future<void> get whenIdle => _drainDone?.future ?? Future<void>.value();
-
-  Future<void> drain({
-    required bool Function() canApply,
-    required Future<void> Function(int step) applyStep,
-  }) async {
-    if (_draining || !canApply()) return;
-    _draining = true;
-    final Completer<void> done = Completer<void>();
-    _drainDone = done;
-    try {
-      while (_pendingDelta != 0 && canApply()) {
-        final int step = _pendingDelta > 0 ? 1 : -1;
-        _pendingDelta -= step;
-        await applyStep(step);
-      }
-    } finally {
-      _draining = false;
-      _drainDone = null;
-      done.complete();
-    }
-  }
-}
-
-/// 窗口文档 generation 闸门（BUG-1153）。
-///
-/// WebView2 的 `loadData` Future 只证明导航被受理，旧文档可能还要多显示一帧、
-/// 或迟到一次 `onLoadStop`。每份窗口文档都嵌了一个单调递增的 generation
-/// （`window.__mangaDocumentGeneration`），收尾回调必须先用它证明「这份文档就是
-/// 我刚请求的那一份」，否则整套解锁/平移/记进度都会作用在错的文档上。
-///
-/// 这里是纯函数，是为了让「旧 generation 被丢弃」这条不变量能被真正断言，而不是
-/// 只断言 HTML 里写了个数字。
-class MangaWindowGeneration {
-  const MangaWindowGeneration._();
-
-  /// 把 JS 回报的 `window.__mangaDocumentGeneration` 解析成 int。
-  ///
-  /// WebView 桥在不同平台上分别回 num / String，解析不出一律 null（fail-closed，
-  /// 后续比较必然不等，回调被丢弃）。
-  static int? parse(Object? raw) => switch (raw) {
-    final num value => value.round(),
-    final String value => int.tryParse(value),
-    _ => null,
-  };
-
-  /// 回报值与 [current] 严格相等才放行。
-  ///
-  /// 严格相等而不是 `>=`：既要丢掉迟到的旧文档（更小），也要丢掉解析失败与任何
-  /// 对不上号的值。
-  static bool isCurrent(Object? rawGeneration, int current) =>
-      parse(rawGeneration) == current;
-}
 
 enum _MangaContextAction {
   playFromSentence,
@@ -483,82 +379,12 @@ class MangaFushiPage extends BaseSourcePage {
   /// Immutable card locator. Its position is applied only on the initial load.
   final CardSourceLink? sourceReview;
 
-  /// 长按 / 右键 JS payload（overlay 的 `_ocrHitPayload`）里的落点页号：整卷
-  /// 0-based，与 `data-page` 同一口径。没落在页上（页外空白 / 加载失败页，JS 报
-  /// `page: null`）或越界返回 null——作用于「那一页」的动作此时没有目标，不得回落
-  /// 到当前跨页：跨页里当前页只是两页中的一页，回落就会拿错图（反馈 NfaXdQeLyD）。
-  static int? mangaHitPageIndex(Map<dynamic, dynamic> hit, int pageCount) {
-    final Object? raw = hit['page'];
-    if (raw is! num) return null;
-    final int page = raw.toInt();
-    if (page < 0 || page >= pageCount) return null;
-    return page;
-  }
-
-  /// 纯函数：围绕 [current]、半径 [radius] 的连续 spread 窗口，clamp 到
-  /// [0, spreadCount)。驱动单文档窗口化（哪些 spread 的 <img>/OCR 节点存活）。
-  static List<int> mangaWindowRange({
-    required int spreadCount,
-    required int current,
-    required int radius,
-  }) {
-    if (spreadCount <= 0) return const <int>[];
-    final int lo = (current - radius).clamp(0, spreadCount - 1);
-    final int hi = (current + radius).clamp(0, spreadCount - 1);
-    return <int>[for (int i = lo; i <= hi; i++) i];
-  }
-
-  /// 纯函数：页内阅读模式切换（分页 ↔ 长条，各自保留用户选的变体）。
-  ///
-  /// 四值枚举下不能再写成二元 `spread ? webtoon : spread`：用户选了
-  /// `pagedVertical` / `webtoonGaps` 之后按一次顶栏切换就会被打回 spread/webtoon，
-  /// 默默丢掉他选的布局。
-  static MangaReadingMode toggleMangaMode(MangaReadingMode mode) =>
-      switch (mode) {
-        MangaReadingMode.spread => MangaReadingMode.webtoon,
-        MangaReadingMode.pagedVertical => MangaReadingMode.webtoonGaps,
-        MangaReadingMode.webtoon => MangaReadingMode.spread,
-        MangaReadingMode.webtoonGaps => MangaReadingMode.pagedVertical,
-      };
-
-  /// 纯函数：[MangaReadingMode] → 持久化的 `EpubBooks.mangaReadingMode` 字符串。
-  static String modeToDbString(MangaReadingMode mode) {
-    return mode.storageKey;
-  }
-
-  /// 纯函数：持久化字符串 → [MangaReadingMode]（未知取 spread）。
-  static MangaReadingMode modeFromDbString(String s) {
-    return MangaReadingModeSemantics.fromStorageKey(s);
-  }
-
-  /// 纯函数：`EpubBooks.mangaReadingMode` 列值 → 用户覆盖模式。null/空 = 未覆盖
-  /// （调用方回落 [detectReadingMode] 自动判定）。
-  static MangaReadingMode? modeOverrideFromDb(String? s) {
-    if (s == null || s.isEmpty) return null;
-    return modeFromDbString(s);
-  }
-
-  /// Restore and live settings use the same precedence, including after the
-  /// user removes the current book's override with Reset to defaults.
-  static MangaReadingMode resolveReaderMode({
-    required MangaReaderPreferences preferences,
-    required MokuroPayload payload,
-    required bool hasModeOverride,
-    String? legacyMode,
-  }) {
-    if (!hasModeOverride) {
-      final MangaReadingMode? legacy = modeOverrideFromDb(legacyMode);
-      if (legacy != null) return legacy;
-    }
-    return preferences.autoMode ? detectReadingMode(payload) : preferences.mode;
-  }
-
   @override
   BaseSourcePageState<MangaFushiPage> createState() => _MangaFushiPageState();
 }
 
 class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
-    with WidgetsBindingObserver, WindowListener
+    with WidgetsBindingObserver
     implements
         MangaPanelNavigatorHost,
         MangaProgressHost,
@@ -567,7 +393,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         MangaReaderOcrHost,
         MangaLookupMiningHost,
         MangaReaderInputHost,
-        MangaChapterLoaderHost {
+        MangaChapterLoaderHost,
+        MangaFullscreenHost {
   InAppWebViewController? _controller;
 
   @override
@@ -680,9 +507,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// 它的 `transientVisible` 无意义，顶栏只看 [_chromeVisible]。
   final ReaderChromeController _chrome = ReaderChromeController();
 
-  bool _isWindowFullscreen = false;
-  bool _ownsWindowFullscreen = false;
-  bool _fullscreenTransitioning = false;
+  /// 桌面窗口全屏 / 移动端全屏偏好的系统栏沉浸，见 [MangaFullscreenController]。
+  late final MangaFullscreenController _fullscreen = MangaFullscreenController(
+    host: this,
+  );
 
   /// 双页布局偏好：页内菜单运行时切换，不持久化，默认自动（横屏双页/竖屏单页）。
   MangaSpreadPreference _spreadPreference = MangaSpreadPreference.auto;
@@ -1183,12 +1011,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     WidgetsBinding.instance.addObserver(this);
     // 桌面控制通道（`fushi_cli reader ...`）的遥控面；dispose 注销。
     readerSessionRemotes.register(_sessionRemote);
-    if (Platform.isWindows || Platform.isLinux) {
-      windowManager.addListener(this);
-    }
-    if (desktopWindowFullscreenSupported) {
-      unawaited(_readInitialFullscreenState());
-    }
+    _fullscreen.attach();
     // 进程退出兜底：把未落盘的页码 + 学习段 flush 掉（与 EPUB/PDF 阅读器同纪律）。
     ExitFlushRegistry.instance.register(_flushForExit);
     WidgetsBinding.instance.addPostFrameCallback((_) => _loader.loadBook());
@@ -1311,13 +1134,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _companion.dispose();
     _disposedDuringSourceReview = _sourceReviewActive;
     _sourceReviewSession?.removeListener(_onSourceReviewChanged);
-    if (Platform.isWindows || Platform.isLinux) {
-      windowManager.removeListener(this);
-    }
-    if (_ownsWindowFullscreen) {
-      _ownsWindowFullscreen = false;
-      unawaited(_restoreOwnedFullscreenAfterDispose());
-    }
+    _fullscreen.dispose();
     // 交还音量键所有权：必须早于其它拆栈，且无条件执行。
     _input.dispose();
     ExitFlushRegistry.instance.unregister(_flushForExit);
@@ -1408,88 +1225,13 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     }
   }
 
-  Future<void> _readInitialFullscreenState() async {
-    final bool? fullscreen = await readDesktopWindowFullscreen();
-    if (!mounted || fullscreen == null || fullscreen == _isWindowFullscreen) {
-      return;
-    }
-    setState(() => _isWindowFullscreen = fullscreen);
-  }
-
-  Future<void> _changeMangaFullscreen({bool? requested}) async {
-    if (!desktopWindowFullscreenSupported || _fullscreenTransitioning) return;
-    _fullscreenTransitioning = true;
-    try {
-      final bool fullscreen =
-          requested ??
-          !((await readDesktopWindowFullscreen()) ?? _isWindowFullscreen);
-      if (!mounted) return;
-      // Claim ownership before the native transition starts. If the route is
-      // removed while the platform call is in flight, dispose can still issue
-      // the matching exit instead of leaking a borderless fullscreen window.
-      if (fullscreen) {
-        _ownsWindowFullscreen = true;
-      }
-      final bool? applied = await setDesktopWindowFullscreen(fullscreen);
-      if (!mounted) {
-        if (fullscreen && _ownsWindowFullscreen) {
-          _ownsWindowFullscreen = false;
-          await _restoreOwnedFullscreenAfterDispose();
-        }
-        return;
-      }
-      if (applied == null) {
-        if (fullscreen) _ownsWindowFullscreen = false;
-        return;
-      }
-      _ownsWindowFullscreen = applied;
-      if (_isWindowFullscreen != applied) {
-        setState(() => _isWindowFullscreen = applied);
-      }
-    } finally {
-      _fullscreenTransitioning = false;
-    }
-  }
-
-  Future<void> _setMangaFullscreen(bool fullscreen) =>
-      _changeMangaFullscreen(requested: fullscreen);
-
-  Future<void> _toggleMangaFullscreen() => _changeMangaFullscreen();
-
-  /// 「返回上一级」在漫画页的一级：全屏中先退全屏，返回 true 吞掉这次返回。
-  ///
-  /// 判据不再只认 [_ownsWindowFullscreen]（「这次全屏是我进的」）：用户用快捷键
-  /// （默认 F11）进的全屏不会置那个标志，可他眼里那和按全屏按钮进的是同一个全屏，
-  /// Esc 都该先把它退掉，而不是连人带全屏一起退出漫画。所有权标志仍然保留——它管的是
-  /// 另一件事（页面在 native 往返途中被拆掉时由谁负责把全屏还回去）。
-  ///
-  /// 非全屏时只多读一次窗口状态，随后照常退页。
-  Future<bool> _exitOwnedFullscreenBeforePop() async {
-    if (!_ownsWindowFullscreen &&
-        (await readDesktopWindowFullscreen()) != true) {
-      return false;
-    }
-    if (!mounted) return false;
-    await _setMangaFullscreen(false);
-    return true;
-  }
-
-  Future<void> _restoreOwnedFullscreenAfterDispose() async {
-    await setDesktopWindowFullscreen(false);
-  }
+  // ── MangaFullscreenHost ──────────────────────────────────────────────
 
   @override
-  void onWindowEnterFullScreen() {
-    if (!mounted || _isWindowFullscreen) return;
-    setState(() => _isWindowFullscreen = true);
-  }
+  bool get fullscreenHostAlive => mounted;
 
   @override
-  void onWindowLeaveFullScreen() {
-    _ownsWindowFullscreen = false;
-    if (!mounted || !_isWindowFullscreen) return;
-    setState(() => _isWindowFullscreen = false);
-  }
+  void fullscreenHostChanged() => setState(() {});
 
   Future<void> _closePageSession(MangaReaderSession session) async {
     await session.close();
@@ -1520,9 +1262,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // 有声漫画退出即停（默认）/ 后台续播（可选），与小说阅读器同一开关。放在第一个
     // await 之前：书架迷你条从首帧就见空会话，不闪播放条（TODO-831）。
     _readAloud.stopAudioUnlessBackground('MangaFushiPage.popStopAudio');
-    if (_ownsWindowFullscreen) {
-      await _setMangaFullscreen(false);
-    }
+    await _fullscreen.releaseOwnedFullscreen();
     // 关书不是翻走：站着的那页不结算（`ReadUnitLedger` 类文档），只落盘 + 停表。
     // 返回书架的正常路径：await 落盘，保证书架 recency/进度立刻正确。
     await _flushPosition();
@@ -1666,7 +1406,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   @override
   Future<void> loaderHostSetFullscreen(bool fullscreen) =>
-      _setMangaFullscreen(fullscreen);
+      _fullscreen.setWindowFullscreen(fullscreen);
 
   @override
   ({MangaReadingMode mode, List<MangaSpreadEntry> spreads}) loaderHostLayoutFor(
@@ -1675,7 +1415,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     required bool hasModeOverride,
     String? legacyMode,
   }) {
-    final MangaReadingMode mode = MangaFushiPage.resolveReaderMode(
+    final MangaReadingMode mode = mangaResolveReaderMode(
       preferences: preferences,
       payload: payload,
       hasModeOverride: hasModeOverride,
@@ -1932,7 +1672,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final MokuroPayload payload = _payload!;
     final bool isWebtoon = _mode.isContinuous;
 
-    final List<int> keptSpreads = MangaFushiPage.mangaWindowRange(
+    final List<int> keptSpreads = mangaWindowRange(
       spreadCount: _spreads.length,
       current: navigation.currentSpread,
       // Continuous mode keeps the immediately adjacent pages queryable while
@@ -2508,7 +2248,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         spreadIndex >= _spreads.length) {
       return;
     }
-    final Set<int> spreadIndices = MangaFushiPage.mangaWindowRange(
+    final Set<int> spreadIndices = mangaWindowRange(
       spreadCount: _spreads.length,
       current: spreadIndex,
       radius: _mode.isContinuous ? 1 : _kWindowRadius,
@@ -2823,7 +2563,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   void inputHostTouchStudy() => _study.touch();
 
   @override
-  void inputHostToggleFullscreen() => unawaited(_toggleMangaFullscreen());
+  void inputHostToggleFullscreen() =>
+      unawaited(_fullscreen.toggleWindowFullscreen());
 
   @override
   void inputHostToggleChrome() => _toggleMangaChrome();
@@ -3160,16 +2901,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   Future<void> _toggleReadingMode() async {
     final MokuroPayload? payload = _payload;
     if (_bookRow == null || payload == null) return;
-    final MangaReadingMode next = MangaFushiPage.toggleMangaMode(_mode);
+    final MangaReadingMode next = mangaToggleReadingMode(_mode);
     final int currentPage = mangaFirstPageOfSpread(_spreads, _currentSpread);
     final FushiDatabase db = appModel.database;
     try {
       await (db.update(
         db.epubBooks,
       )..where(($EpubBooksTable t) => t.bookKey.equals(widget.bookKey))).write(
-        EpubBooksCompanion(
-          mangaReadingMode: Value<String?>(MangaFushiPage.modeToDbString(next)),
-        ),
+        EpubBooksCompanion(mangaReadingMode: Value<String?>(next.storageKey)),
       );
       if (_bookRow!.uid.isNotEmpty) {
         // 局部改动走 patch：整行替换会把该书其余覆盖全抹掉，并经 LWW 同步给对端。
@@ -3568,8 +3307,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         onEditToolbarLayout: () => unawaited(_showControlLayoutEditor()),
         globalDefaults: appModel.prefsRepo.mangaReaderPreferences
             .copyWithJson(<String, Object?>{
-              if (desktopWindowFullscreenSupported)
-                'fullscreen': _isWindowFullscreen,
+              if (_fullscreen.supported)
+                'fullscreen': _fullscreen.isWindowFullscreen,
               'keepScreenOn': ReaderFushiSource.instance.keepScreenAwake,
             }),
         overrides: override,
@@ -3659,9 +3398,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
               ),
         ),
         supportedDeviceKeys: <String>{
-          if (Platform.isAndroid ||
-              Platform.isIOS ||
-              desktopWindowFullscreenSupported)
+          if (Platform.isAndroid || Platform.isIOS || _fullscreen.supported)
             'fullscreen',
           'keepScreenOn',
           if (Platform.isAndroid) 'invertVolumeKeys',
@@ -3710,7 +3447,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       }
     }
     if (!mounted) return;
-    final MangaReadingMode nextMode = MangaFushiPage.resolveReaderMode(
+    final MangaReadingMode nextMode = mangaResolveReaderMode(
       preferences: prefs,
       payload: payload,
       hasModeOverride: hasModeOverride,
@@ -3719,9 +3456,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final int currentPage = mangaFirstPageOfSpread(_spreads, _currentSpread);
     // 与开书（[MangaChapterLoader]）同一口径：桌面窗口全屏只听本书显式覆盖；没有
     // 覆盖（含「恢复默认」清掉覆盖）时窗口保持现状，不拿全局默认去强切全屏。
-    final bool fullscreenChanged = desktopWindowFullscreenSupported
-        ? hasFullscreenOverride && prefs.fullscreen != _isWindowFullscreen
-        : prefs.fullscreen != _readerPreferences.fullscreen;
+    final bool fullscreenChanged = _fullscreen.preferenceChanges(
+      hasOverride: hasFullscreenOverride,
+      next: prefs.fullscreen,
+      previous: _readerPreferences.fullscreen,
+    );
     // 跨页偏移（封面算不算第 0 页）改了也要重排 spread 序列：它和阅读模式一样
     // 决定页序配对（快捷设置「错开一页」立即生效）。
     final int nextSpreadOffset = prefs.spreadOffset >= 1 ? 1 : 0;
@@ -3774,15 +3513,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         source: 'manga settings',
       );
       if (fullscreenChanged) {
-        if (desktopWindowFullscreenSupported) {
-          await _setMangaFullscreen(prefs.fullscreen);
-        } else if (Platform.isAndroid || Platform.isIOS) {
-          await SystemChrome.setEnabledSystemUIMode(
-            prefs.fullscreen
-                ? SystemUiMode.immersiveSticky
-                : SystemUiMode.edgeToEdge,
-          );
-        }
+        await _fullscreen.applyPreference(prefs.fullscreen);
       }
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
@@ -4043,10 +3774,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final MokuroPayload? payload = _payload;
     if (decoded is! Map || payload == null || !mounted) return;
     // 与右键菜单同一口径：越界页号不得被 _mangaPageFileAt 夹到首 / 末页拿错图。
-    final int? pageIndex = MangaFushiPage.mangaHitPageIndex(
-      decoded,
-      payload.images.length,
-    );
+    final int? pageIndex = mangaHitPageIndex(decoded, payload.images.length);
     if (pageIndex == null) return;
     final _MangaOcrCopyTexts texts = _ocrCopyTextsAt(decoded);
     fushiLiftHaptic(context);
@@ -4110,7 +3838,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final MokuroPayload? payload = _payload;
     final int? pageIndex = payload == null
         ? null
-        : MangaFushiPage.mangaHitPageIndex(hit, payload.images.length);
+        : mangaHitPageIndex(hit, payload.images.length);
     final Object? group = hit['group'];
     if (payload == null || pageIndex == null || group is! num) return null;
     final List<int> blocks = mangaSentenceGroupBlockIndices(
@@ -4194,7 +3922,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final MokuroPayload? payload = _payload;
     final int? pageIndex = payload == null
         ? null
-        : MangaFushiPage.mangaHitPageIndex(hit, payload.images.length);
+        : mangaHitPageIndex(hit, payload.images.length);
     if (payload == null || pageIndex == null) {
       return (sentence: null, page: null);
     }
@@ -4260,7 +3988,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     if (!mounted) return;
     // 图片项（复制 / 分享 / 保存 / 设为封面）绑右键落点那一页；没落在页上就不列，
     // 不回落当前页（跨页时当前页只是两页之一）。
-    final int? hitPage = MangaFushiPage.mangaHitPageIndex(
+    final int? hitPage = mangaHitPageIndex(
       decoded,
       _payload?.images.length ?? 0,
     );
@@ -4438,7 +4166,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         final NavigatorState navigator = Navigator.of(context);
         // Fullscreen is a presentation layer above the reader route. Back/Esc
         // leaves that layer first and keeps the current WebView/page intact.
-        if (await _exitOwnedFullscreenBeforePop()) return;
+        if (await _fullscreen.exitOwnedFullscreenBeforePop()) return;
         if (!mounted) return;
         // 上面那次 await 期间外部导航（长按图标快捷方式 / 卡片来源回跳）可能已经
         // 经 closeActive 收页；也可能连按两次返回。退出流程只许跑一遍。
@@ -5343,10 +5071,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           onPressed: _ocr.cancelVolume,
         );
       case MangaControlItem.fullscreen:
-        if (!desktopWindowFullscreenSupported) return null;
+        if (!_fullscreen.supported) return null;
         return MangaChromeAction(
           key: const ValueKey<String>('manga_fullscreen_button'),
-          icon: _isWindowFullscreen
+          icon: _fullscreen.isWindowFullscreen
               ? Icons.fullscreen_exit_rounded
               : Icons.fullscreen_rounded,
           label: t.shortcut_action_global_toggle_fullscreen,
@@ -5356,7 +5084,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           // button enabled avoids rebuilding it as permanently disabled
           // when the final state update occurs before the transition's
           // finally block clears its guard.
-          onPressed: () => unawaited(_toggleMangaFullscreen()),
+          onPressed: () => unawaited(_fullscreen.toggleWindowFullscreen()),
         );
       case MangaControlItem.bookmarks:
         // 书签：要有持久书行（在线源预览没有书身份）。当前屏已有书签 = 实心 +

@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
-import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_page_pure.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_chapter_loader.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 

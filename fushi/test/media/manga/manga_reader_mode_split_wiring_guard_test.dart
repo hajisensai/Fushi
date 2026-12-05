@@ -8,7 +8,7 @@ void main() {
   ).readAsStringSync();
 
   test('restore and live reset share the mode precedence resolver', () {
-    expect('MangaFushiPage.resolveReaderMode('.allMatches(source).length, 2);
+    expect('mangaResolveReaderMode('.allMatches(source).length, 2);
     final int start = source.indexOf(
       'Future<void> _reapplyReaderPreferences()',
     );
