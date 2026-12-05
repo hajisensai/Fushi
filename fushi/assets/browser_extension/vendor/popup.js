@@ -4792,6 +4792,25 @@ function __dictSandboxOnMessage(event) {
     __dictSandboxHandleMessage(frame, data);
 }
 
+// 沙箱 frame 以 0 高挂进词典块时，净化后的静态副本先留着，等沙箱报出第一个高度再撤
+// （__dictSandboxReveal）。此前挂 frame 就直接换掉静态内容：frame 从 0 高撑到内容高度要
+// 等沙箱文档加载、词典脚本跑完、辅助脚本报出高度，这期间整块空白（OALDPEX 这类词条带好几个
+// 外联 <script src>、要先逐个取回的词典尤其明显）。沙箱迟迟不报高度，静态副本就一直顶在
+// 那里——它是这条释义的兜底，与「桥没锁定 → 只留静态内容」同一口径。
+const __dictSandboxPendingStatic = new WeakMap();
+
+function __dictSandboxKeepStatic(frame, wrapper) {
+    __dictSandboxPendingStatic.set(frame, [...wrapper.childNodes]);
+    wrapper.appendChild(frame);
+}
+
+function __dictSandboxReveal(frame) {
+    const nodes = __dictSandboxPendingStatic.get(frame);
+    if (!nodes) return;
+    __dictSandboxPendingStatic.delete(frame);
+    for (const node of nodes) node.remove();
+}
+
 // 沙箱消息的统一处理：app 内 srcdoc 沙箱（window message，上面按 event.source 认 frame）
 // 与浏览器扩展的两层 frame（MessageChannel port，见 __dictSandboxMountExtensionFrame）
 // 都走这里——类型白名单、长度封顶、用户激活与限频只有这一份。
@@ -4802,6 +4821,8 @@ function __dictSandboxHandleMessage(frame, data) {
         const height = Number(data.value);
         if (Number.isFinite(height)) {
             frame.style.height = `${Math.max(0, Math.min(height, 20000))}px`;
+            // 同一个回调里先撑高再撤静态副本：中间不经过绘制，不会露出空白。
+            __dictSandboxReveal(frame);
         }
         return;
     }
@@ -4892,6 +4913,19 @@ const DICT_SANDBOX_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe
     "font-src image: dictmedia: data:; media-src image: dictmedia: data: blob:; " +
     "connect-src 'none'; form-action 'none'; base-uri 'none'";
 
+// 沙箱 frame 的内联样式（app 内 srcdoc 沙箱与浏览器扩展的外层 frame 共用）。
+//
+// color-scheme 必须是 normal：color-scheme 是继承属性，不写的话 frame 元素从宿主的主题载体
+// 继承（app 内是 <html data-theme="dark">、浏览器扩展是 #entries-container[data-theme="dark"]，
+// 两边的样式表都给它 color-scheme: dark），而沙箱文档根没有声明（normal）。两边不一致时
+// Chromium 给子 frame 画一层**不透明**画布：深色主题下是白的，词典内容像被放进了一个白色
+// 弹窗（OALDPEX 这类按 prefers-color-scheme 配了深色的词典，沙箱里调色板是深的，衬在白底上
+// 整个变「浅色界面」）。沙箱文档自己 background: transparent、不带主题，嵌入它的元素不该替
+// 它声明配色方案；normal 与文档根始终一致，宿主热切换主题、系统明暗与宿主明暗不一致时
+// 也都成立。
+const DICT_SANDBOX_FRAME_STYLE =
+    'display:block;width:100%;height:0;border:0;background:transparent;color-scheme:normal;';
+
 function __dictSandboxDocument(bodyHtml, dictName, host) {
     let color = '';
     let font = '';
@@ -4952,7 +4986,7 @@ function __dictSandboxMountExtensionFrame(wrapper, html, dictName, frameUrl) {
         frame.setAttribute('referrerpolicy', 'no-referrer');
         frame.setAttribute('data-dictionary', dictName);
         frame.className = 'dict-script-sandbox';
-        frame.style.cssText = 'display:block;width:100%;height:0;border:0;background:transparent;';
+        frame.style.cssText = DICT_SANDBOX_FRAME_STYLE;
         let port = null;
         const drop = (message) => {
             __dictSandboxExtensionFrames.delete(frame);
@@ -4991,11 +5025,12 @@ function __dictSandboxMountExtensionFrame(wrapper, html, dictName, frameUrl) {
                 __dictSandboxExtensionFrames.clear();
             });
         }
-        wrapper.replaceChildren(frame);
+        __dictSandboxKeepStatic(frame, wrapper);
     })().catch((error) => reportDictScriptError(dictName, 'sandbox', error));
 }
 
-// 带脚本的 HTML 释义：先放净化后的静态内容，桥锁定成功后再换成沙箱 iframe。
+// 带脚本的 HTML 释义：先放净化后的静态内容，桥锁定成功后挂沙箱 iframe（静态副本留到沙箱
+// 报出第一个高度，见 __dictSandboxKeepStatic）。
 // 浏览器扩展里不锁桥，换成扩展自己的两层沙箱 frame（__dictSandboxMountExtensionFrame）。
 function mountDictScriptSandbox(wrapper, html, dictName) {
     wrapper.replaceChildren(dictHtmlFragment(html, dictName));
@@ -5014,7 +5049,7 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
         frame.setAttribute('referrerpolicy', 'no-referrer');
         frame.setAttribute('data-dictionary', dictName);
         frame.className = 'dict-script-sandbox';
-        frame.style.cssText = 'display:block;width:100%;height:0;border:0;background:transparent;';
+        frame.style.cssText = DICT_SANDBOX_FRAME_STYLE;
         // srcdoc 只加载一次；再来一次 load 说明 frame 被词典脚本导航走了——那已经不是
         // 我们的文档，立刻拆掉，它发来的消息也不再被认（__dictSandboxFrameFor 只认在册 frame）。
         let loads = 0;
@@ -5028,7 +5063,7 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
         frame.srcdoc = __dictSandboxDocument(body, dictName, wrapper);
         __dictSandboxEnsureListener();
         __dictSandboxFrames.add(frame);
-        wrapper.replaceChildren(frame);
+        __dictSandboxKeepStatic(frame, wrapper);
     }).catch((error) => reportDictScriptError(dictName, 'sandbox', error));
 }
 
