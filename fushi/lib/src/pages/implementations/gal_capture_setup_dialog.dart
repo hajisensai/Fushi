@@ -21,7 +21,6 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -218,33 +217,26 @@ class _GalCaptureSetupDialogState extends State<GalCaptureSetupDialog> {
         );
       },
     );
-    final Widget close = FushiTextButton(
-      onPressed: () => _dismissOnce(yieldingToRiskConsent: false),
-      child: Text(t.dialog_close),
-    );
-    // Apple：macOS 档窗口 sheet / iOS 档整页（showAdaptiveDialogSurface 推出来时
-    // 才有这个 scope）。整页返回即关，「关闭」只放在 sheet 底部。
-    final FushiAppleSurfaceForm? appleForm = FushiAppleSurfaceScope.maybeFormOf(
-      context,
-    );
-    if (appleForm != null) {
-      return FushiAppleSurfaceFrame(
-        title: t.game_capture_setup_title,
-        scrollable: false,
-        actions: <Widget>[if (appleForm == FushiAppleSurfaceForm.sheet) close],
-        body: body,
-      );
-    }
     final Size screen = MediaQuery.sizeOf(context);
-    final double dialogHeight = (screen.height * 0.72).clamp(420.0, 680.0);
-    // BUG-1474：宽度原先是硬编码 900。AlertDialog 默认 insetPadding 左右各 40，
-    // 窗口宽 < 980 时那个 900 会被父约束挤压，两栏跟着变窄、线程标题被吃掉。
+    // Apple：macOS 档窗口 sheet / iOS 档整页（showAdaptiveDialogSurface 推出来）；
+    // M3E 是对话框。整页返回即关，「关闭」由外壳只排在有窗口边界的形态里。
+    // BUG-1474：对话框宽度原先是硬编码 900。AlertDialog 默认 insetPadding 左右各
+    // 40，窗口宽 < 980 时那个 900 会被父约束挤压，两栏跟着变窄、线程标题被吃掉。
     // 按可用宽度收口：想要 900，但绝不超过实际能给的宽度。
-    final double dialogWidth = (screen.width - 80).clamp(320.0, 900.0);
-    return FushiAlertDialog(
-      title: Text(t.game_capture_setup_title),
-      content: SizedBox(width: dialogWidth, height: dialogHeight, child: body),
-      actions: <Widget>[close],
+    return FushiDialogSurfaceFrame(
+      title: t.game_capture_setup_title,
+      scrollable: false,
+      dialogWidth: (screen.width - 80).clamp(320.0, 900.0),
+      dialogHeight: (screen.height * 0.72).clamp(420.0, 680.0),
+      actions: <Widget>[
+        FushiSurfaceDismissAction(
+          child: FushiTextButton(
+            onPressed: () => _dismissOnce(yieldingToRiskConsent: false),
+            child: Text(t.dialog_close),
+          ),
+        ),
+      ],
+      body: body,
     );
   }
 
