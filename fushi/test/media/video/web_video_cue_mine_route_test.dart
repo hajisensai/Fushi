@@ -179,7 +179,9 @@ void main() {
     final String mine = compactCode(
       maskComments(
         methodBody(
-          File('lib/src/models/app_model.dart').readAsStringSync(),
+          File(
+            'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
+          ).readAsStringSync(),
           'Future<RemoteMineResult> _mineImmersion(',
         ),
       ),

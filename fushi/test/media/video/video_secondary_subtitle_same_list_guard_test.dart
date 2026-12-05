@@ -35,7 +35,7 @@ void main() {
     final String src = source.readAsStringSync();
     final String body = methodBody(
       src,
-      'List<Widget> _buildSecondarySubtitleRows(',
+      'List<Widget> _buildLibrarySecondarySubtitleRows(',
     );
 
     // BUG-1861 起「同一份可用列表」是 `_menuSubtitleSources`（枚举结果 ∪ 本会话导入 /
@@ -59,7 +59,7 @@ void main() {
     final String src = source.readAsStringSync();
     final String body = methodBody(
       src,
-      'Future<void> _restoreSecondarySubtitle(',
+      'Future<void> _restoreLibrarySecondarySubtitle(',
     );
 
     expect(
@@ -86,7 +86,7 @@ void main() {
     final String src = source.readAsStringSync();
     final String body = methodBody(
       src,
-      'Future<void> _restoreSecondarySubtitle(',
+      'Future<void> _restoreLibrarySecondarySubtitle(',
     );
 
     // 回归（反馈 XcV2TsgvMz / 666SKnuUTb）：自拼的 SubtitleSource.embedded 没有 codec，

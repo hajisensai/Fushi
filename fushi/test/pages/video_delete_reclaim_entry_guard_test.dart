@@ -17,7 +17,7 @@ void main() {
       '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart',
     ).readAsStringSync();
     final String appModel = File(
-      'lib/src/models/app_model.dart',
+      'lib/src/sync/sync_host_assembly.dart',
     ).readAsStringSync();
     final String pipeline = File(
       '../packages/fushi_engine/lib/media/video/download/video_download_pipeline_service.dart',

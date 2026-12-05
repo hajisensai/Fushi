@@ -188,7 +188,7 @@ void main() {
       final FushiRemoteMiningService service = wiredAppModel(
         srsEnabled: true,
         target: SrsMiningTarget.srs,
-      ).createRemoteMiningService();
+      ).syncHost.createRemoteMiningService();
 
       final RemoteMineResult out = await service.mineEntry(
         fields: _fields('雪', 'ゆき'),
@@ -206,7 +206,7 @@ void main() {
       final FushiRemoteMiningService service = wiredAppModel(
         srsEnabled: true,
         target: SrsMiningTarget.srs,
-      ).createRemoteMiningService();
+      ).syncHost.createRemoteMiningService();
 
       final RemoteMineResult out = await service.mineForwarded(
         forwarded('雨', 'あめ'),
@@ -236,7 +236,8 @@ void main() {
         srsEnabled: true,
         target: SrsMiningTarget.srs,
       );
-      final FushiRemoteMiningService service = app.createRemoteMiningService();
+      final FushiRemoteMiningService service = app.syncHost
+          .createRemoteMiningService();
       final String sourceId = CardSourceLink.newSourceId();
       final RemoteMineResult out = await service.mineForwarded(
         ForwardedMinePayload(
@@ -261,7 +262,8 @@ void main() {
       expect(anki.duplicateChecks, 0);
 
       final FushiRemoteSourceNoteService notes =
-          app.createRemoteLookupService() as FushiRemoteSourceNoteService;
+          app.syncHost.createRemoteLookupService()
+              as FushiRemoteSourceNoteService;
       final AnkiSourceNote? note = await notes.readSourceNote(sourceId);
       expect(note, isNotNull, reason: '对端制进主机复习的卡，回到出处时从复习读');
       expect(note!.sourceId, sourceId);
@@ -277,7 +279,7 @@ void main() {
       final FushiGameStreamMiningAdapter adapter = wiredAppModel(
         srsEnabled: true,
         target: SrsMiningTarget.srs,
-      ).createGameStreamMiningAdapter();
+      ).syncHost.createGameStreamMiningAdapter();
 
       final MineOutcome out = await adapter.repository().mineEntry(
         rawPayloadJson: jsonEncode(_fields('霧', 'きり')),
@@ -332,7 +334,7 @@ void main() {
       );
       expect(app.hostSrsMiningTarget, SrsMiningTarget.srs);
 
-      final RemoteMineResult out = await app
+      final RemoteMineResult out = await app.syncHost
           .createRemoteMiningService()
           .mineForwarded(forwarded('雪', 'ゆき'));
 
@@ -348,7 +350,7 @@ void main() {
       expect(app.prefsRepo.srsMiningTarget, SrsMiningTarget.srs);
       expect(app.hostMiningAnkiRepository, same(anki), reason: '链上没有复习层');
 
-      final RemoteMineResult out = await app
+      final RemoteMineResult out = await app.syncHost
           .createRemoteMiningService()
           .mineForwarded(forwarded('雨', 'あめ'));
 
@@ -373,11 +375,11 @@ void main() {
         );
         expect(app.hostMiningAnkiRepository, same(anki), reason: '裸本机后端');
         expect(
-          app.createGameStreamMiningAdapter().repository(),
+          app.syncHost.createGameStreamMiningAdapter().repository(),
           same(anki),
           reason: '游戏串流卡与互联转发同走主机制卡仓库',
         );
-        final FushiRemoteMiningService service = app
+        final FushiRemoteMiningService service = app.syncHost
             .createRemoteMiningService();
 
         final RemoteMineResult a = await service.mineEntry(

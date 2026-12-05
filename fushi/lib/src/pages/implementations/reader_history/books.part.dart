@@ -1201,7 +1201,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
                       .deleteSrtShelfBook(
                         db: appModel.database,
                         book: book,
-                        appModel: appModel,
+                        thumbnailsDirectory: appModel.thumbnailsDirectory,
                         scope: scope,
                         deleteLocalFiles: deleteLocalFiles,
                         deleteStatistics: deleteStatistics,
@@ -1219,7 +1219,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
                       .deleteBook(
                         db: appModel.database,
                         bookKey: bookKey,
-                        appModel: appModel,
+                        thumbnailsDirectory: appModel.thumbnailsDirectory,
                         scope: scope,
                         deleteLocalFiles: deleteLocalFiles,
                         deleteStatistics: deleteStatistics,
@@ -1693,7 +1693,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         .deleteSrtShelfBook(
           db: appModel.database,
           book: book,
-          appModel: appModel,
+          thumbnailsDirectory: appModel.thumbnailsDirectory,
           scope: scope,
           deleteLocalFiles: decision.deleteLocalFiles,
           deleteStatistics: decision.deleteStatistics,
@@ -1804,7 +1804,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     final DeleteBookResult result = await ReaderFushiSource.instance.deleteBook(
       db: appModel.database,
       bookKey: bookKey,
-      appModel: appModel,
+      thumbnailsDirectory: appModel.thumbnailsDirectory,
       scope: decision.scope,
       deleteLocalFiles: decision.deleteLocalFiles,
       deleteStatistics: decision.deleteStatistics,

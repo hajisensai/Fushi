@@ -94,12 +94,12 @@ void main() {
 
     test('app 侧接线：app_model → manager → server → handler 读同一个偏好', () {
       final String appModel = File(
-        'lib/src/models/app_model.dart',
+        'lib/src/sync/sync_host_assembly.dart',
       ).readAsStringSync();
       expect(
         appModel,
         contains(
-          'dictionaryUnifiedStyleProvider: () => prefsRepo.dictionaryUnifiedStyle',
+          'dictionaryUnifiedStyleProvider: () => view.prefs.dictionaryUnifiedStyle',
         ),
         reason: '必须读 app 内弹窗注入用的同一个偏好，不得另存一份',
       );

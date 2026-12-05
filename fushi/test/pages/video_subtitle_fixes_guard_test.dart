@@ -398,10 +398,29 @@ void main() {
   });
 
   test('TODO-573: 远端 Jimaku query 取 host 标题，下载后走内存应用', () {
-    // _jimakuQuery：本地用文件名解析 series，远端用 host 下发的标题。
+    // _jimakuQuery 问字幕路线：本机用文件名解析 series，远端用 host 下发的标题。
+    expect(
+      src.contains(
+        'String? _jimakuQuery() => _driver.subtitleRoute.searchQuery();',
+      ),
+      isTrue,
+    );
+    final String route = File(
+      'lib/src/pages/implementations/video_fushi/subtitle_route.part.dart',
+    ).readAsStringSync();
+    expect(
+      route.contains('searchQuery() => _state._librarySubtitleSearchQuery();'),
+      isTrue,
+    );
+    expect(
+      route.contains(
+        'searchQuery() => _state._remoteSubtitleSearchQuery(backend);',
+      ),
+      isTrue,
+    );
     final String query = region(
-      'String? _jimakuQuery() {',
-      'Future<SubtitleCollectionSpec?> _subtitleCollectionSpec(',
+      'String? _librarySubtitleSearchQuery() {',
+      'String? _remoteSubtitleSearchQuery(',
     );
     expect(
       query.contains('_currentVideoPath'),
@@ -414,26 +433,24 @@ void main() {
       reason: 'query 经 parseVideoFilename 收敛成番名 series',
     );
     // BUG-2626（PR #1595）起远端分支经 remoteSubtitleSeriesQuery 选词，标题取
-    // **当前**条目的 _effectiveRemoteInfo——widget.remoteInfo 是首播那一集，换集后
-    // 已陈旧。回退到 host 标题这条语义不变，只是来源换成了不会过期的那份。
+    // **当前**条目（后端的 info）——widget.remoteInfo 是首播那一集，换集后已陈旧。
+    final String remoteQuery = region(
+      'String? _remoteSubtitleSearchQuery(',
+      'int? _jimakuEpisodeNumber()',
+    );
     expect(
-      query.contains('_backend.remote?.info.title'),
+      remoteQuery.contains('remote.info.title'),
       isTrue,
       reason: '远端无本地文件名，query 必须能回退到 host 下发的当前条目标题',
     );
     expect(
-      query.contains('widget.remoteInfo?.title'),
+      remoteQuery.contains('widget.remoteInfo?.title'),
       isFalse,
       reason: 'widget.remoteInfo 是首播那一集，换集后陈旧，不得再当 query 来源',
     );
-    expect(
-      query.contains('_backend.remote != null'),
-      isTrue,
-      reason: '远端分支按 _backend.remote != null 取标题作为 query 来源',
-    );
 
-    // _openJimakuDialog：远端下载后内存应用（_applyRemoteSubtitle，不写本地 DB），
-    // 本地仍走 _selectSubtitleSource 持久化。
+    // 下载应用按字幕路线分：远端内存应用（_applyRemoteSubtitle，不写本地 DB），
+    // 本地走 _selectSubtitleSource 持久化。
     final String dialog = region(
       'Future<SubtitleCollectionSpec?> _subtitleCollectionSpec(',
       'Future<void> _pickAndImportSubtitle(',
@@ -443,30 +460,32 @@ void main() {
       isTrue,
       reason: '对话框 query 复用 _jimakuQuery，不再直接读 _currentVideoPath',
     );
+    expect(dialog.contains('_driver.subtitleRoute.applyDownloaded('), isTrue);
     expect(
-      dialog.contains('if (_backend.remote != null)'),
+      route.contains('_state._applyDownloadedRemoteSubtitle(') &&
+          route.contains('_state._applyDownloadedLibrarySubtitle('),
       isTrue,
-      reason: '远端必须按 _backend.remote != null 分流：没有本地 DB 行，不能走持久化链路',
+      reason: '远端没有本地 DB 行，不能走持久化链路：下载应用按字幕路线分流',
+    );
+    final String remoteApply = region(
+      'Future<void> _applyDownloadedRemoteSubtitle(',
+      'Future<void> _applyDownloadedLibrarySubtitle(',
     );
     expect(
-      dialog.contains('_applyRemoteSubtitle(controller, downloaded)'),
+      remoteApply.contains('_applyRemoteSubtitle(controller, downloaded)'),
       isTrue,
       reason:
           '远端下载的字幕只能内存应用（_applyRemoteSubtitle），与远端「本地导入字幕」'
           '同一不落 DB 的链路（TODO-573）',
     );
+    expect(remoteApply.contains('_selectSubtitleSource('), isFalse);
     expect(
-      dialog.contains('_selectSubtitleSource(controller, source)'),
+      region(
+        'Future<void> _applyDownloadedLibrarySubtitle(',
+        'Future<void> _pickAndImportSubtitle(',
+      ).contains('_selectSubtitleSource(controller, source)'),
       isTrue,
       reason: '本地视频仍走 _selectSubtitleSource 持久化外挂字幕源',
     );
-    // 远端分支必须早返回，不要再落到本地持久化分支。
-    final int remoteApply = dialog.indexOf(
-      '_applyRemoteSubtitle(controller, downloaded)',
-    );
-    final int localSelect = dialog.indexOf(
-      '_selectSubtitleSource(controller, source)',
-    );
-    expect(remoteApply, lessThan(localSelect), reason: '远端分支应在本地持久化分支之前并早返回');
   });
 }

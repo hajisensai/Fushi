@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/local_audio_display_name.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
@@ -1490,7 +1491,10 @@ Future<void> showAudioSourcesManagerDialog({
   required AppModel appModel,
   VoidCallback? onLocalSourcesEdited,
 }) {
-  final LocalAudioManager localAudio = appModel.localAudioManager;
+  final LocalAudioManager localAudio = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(localAudioProvider);
   final Map<String, List<LocalAudioSourcePref>> replacementPrefs =
       <String, List<LocalAudioSourcePref>>{};
   Future<AudioSourceConfig?> pickLocalDb(bool reference) async {

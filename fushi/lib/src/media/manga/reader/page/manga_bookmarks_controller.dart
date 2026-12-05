@@ -16,7 +16,6 @@ import 'package:fushi/src/media/manga/library/online_manga_chapter_updates.dart'
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/reader/manga_chapter_navigation_guard.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_bookmarks.dart';
-import 'package:fushi/src/media/manga/reader/page/manga_chapter_loader.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_audio/fushi_audio.dart' show Bookmark, BookmarkRepository;
@@ -24,7 +23,7 @@ import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:material_ui/material_ui.dart' show BuildContext, ImageProvider;
 
 /// 书签控制器向页面要的东西：页面还在不在、弹面板用的 context、当前屏位置与
-/// 跳转命令。章上下文（书架条目、当前章键）由装载器 [MangaChapterLoader] 给。
+/// 跳转命令。章上下文（书架条目、当前章键）由 [MangaBookmarkChapterContext] 给。
 abstract interface class MangaBookmarksHost {
   /// 页面还挂着（`State.mounted`）。
   bool get bookmarksHostAlive;
@@ -60,19 +59,31 @@ abstract interface class MangaBookmarksHost {
   void bookmarksHostChanged();
 }
 
+/// 书签要的「章」上下文：书架在线条目与当前章键（由装载器 `MangaChapterLoader` 实现）。
+///
+/// 书签只读这两项，不依赖整个装载器——装载器连着下载 / OCR / 偏好等一大片，直接 import
+/// 会把本控制器拖进 lib/ 的大 import 环（import_cycle_guard_test）。
+abstract interface class MangaBookmarkChapterContext {
+  /// 当前书架在线条目（本地卷 / 不是书架条目时 null）。
+  OnlineMangaLibraryEntry? get shelfEntry;
+
+  /// 当前章在书架条目里的章键（不是书架条目时 null）。
+  String? get shelfChapterKey;
+}
+
 /// 漫画阅读页书签的唯一持有者。
 class MangaBookmarksController {
   MangaBookmarksController({
     required MangaBookmarksHost host,
     required FushiDatabase database,
-    required MangaChapterLoader loader,
+    required MangaBookmarkChapterContext chapter,
   }) : _host = host,
        _database = database,
-       _loader = loader;
+       _chapter = chapter;
 
   final MangaBookmarksHost _host;
   final FushiDatabase _database;
-  final MangaChapterLoader _loader;
+  final MangaBookmarkChapterContext _chapter;
 
   String? _bookUid;
   List<Bookmark> _items = const <Bookmark>[];
@@ -118,7 +129,7 @@ class MangaBookmarksController {
     final (int start, int end) = _host.bookmarksHostVisiblePageRange();
     return mangaBookmarkOnScreen(
       bookmarks ?? _items,
-      chapterKey: _loader.shelfChapterKey,
+      chapterKey: _chapter.shelfChapterKey,
       startPage: start,
       endPage: end,
     );
@@ -126,7 +137,7 @@ class MangaBookmarksController {
 
   /// 书签所在章的章名（在线条目按章键查；查不到 / 本地卷 null）。
   String? _chapterName(String? chapterKey) {
-    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
+    final OnlineMangaLibraryEntry? entry = _chapter.shelfEntry;
     if (entry == null || chapterKey == null) return null;
     final int index = entry.indexOfChapterKey(chapterKey);
     if (index < 0) return null;
@@ -147,7 +158,7 @@ class MangaBookmarksController {
         if (id != null) await repo.removeBookmarkById(id);
         FushiToast.show(msg: t.reader_bookmark_removed);
       } else {
-        final String? chapterKey = _loader.shelfChapterKey;
+        final String? chapterKey = _chapter.shelfChapterKey;
         final int page = _host.bookmarksHostCurrentPage;
         await repo.addBookmark(
           bookUid,
@@ -161,7 +172,8 @@ class MangaBookmarksController {
             createdAt: DateTime.now(),
             bookUid: bookUid,
             bookTitle:
-                _loader.shelfEntry?.series.title ?? _host.bookmarksHostRowTitle,
+                _chapter.shelfEntry?.series.title ??
+                _host.bookmarksHostRowTitle,
             chapterKey: chapterKey,
           ),
         );
@@ -213,7 +225,7 @@ class MangaBookmarksController {
       ),
       // 缩略图只给当前章的书签：其它章的页图不在当前 payload 里。
       thumbnailOf: (Bookmark bookmark) =>
-          bookmark.chapterKey == _loader.shelfChapterKey
+          bookmark.chapterKey == _chapter.shelfChapterKey
           ? _host.bookmarksHostPageThumbnail(bookmark.sectionIndex)
           : null,
     );
@@ -228,10 +240,10 @@ class MangaBookmarksController {
   );
 
   Future<void> _jumpToUnguarded(Bookmark bookmark) async {
-    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
+    final OnlineMangaLibraryEntry? entry = _chapter.shelfEntry;
     final MangaBookmarkJump jump = resolveMangaBookmarkJump(
       bookmark,
-      currentChapterKey: _loader.shelfChapterKey,
+      currentChapterKey: _chapter.shelfChapterKey,
       chapterKeys: entry?.chapters
           .map((OnlineMangaChapter chapter) => chapter.key)
           .toList(growable: false),

@@ -19,7 +19,7 @@
 ///   一份（H7 第二步）。
 /// - 按后端不同的决策写在后端里一次（[progressKeyOf]、[subtitleAppliesInMemory]、
 ///   [subtitleStore]、[RemoteVideoPlaybackBackend.episodeIdentity]、
-///   [RemoteVideoPlaybackBackend.hostTarget]……），sealed 保证新加一种后端时每一项都要
+///   [RemoteVideoPlaybackBackend.subtitleSources]……），sealed 保证新加一种后端时每一项都要
 ///   回答。
 /// - 后端持有的资源由后端收尾（[release]）：本页现建的远端客户端等退出收尾用完再关
 ///   （BUG-5012），换上新的后端时旧的那只同样收尾。
@@ -37,14 +37,14 @@ import 'package:fushi/src/media/video/disc/remote_disc_menu_source.dart';
 import 'package:fushi/src/media/video/netflix_metadata.dart'
     show WebVideoCoverFetcher;
 import 'package:fushi/src/media/video/remote_client_teardown.dart';
+import 'package:fushi/src/media/video/backend/video_subtitle_source_provider.dart';
 import 'package:fushi/src/media/video/backend/video_subtitle_store.dart';
 import 'package:fushi/src/media/video/session/video_episode_session.dart';
 import 'package:fushi/src/media/video/web_video_session.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_cover_fetcher.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
-import 'package:fushi/src/sync/sync_remote_channel.dart'
-    show interconnectHostOf;
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 互联 host 上一条远端视频的定位：`(后端, 视频 id, host 集序号)`。
@@ -201,6 +201,14 @@ final class RemoteVideoPlaybackBackend extends VideoPlaybackBackend {
   VideoSubtitleStore subtitleStore(VideoSubtitleStoreDeps deps) =>
       RemoteVideoSubtitleStore(deps, capability<RemoteVideoPlaybackSync>());
 
+  /// 远端流的字幕来源端点（内嵌轨抽取、外挂下载、图形轨计时、整集音频，H7 第三步
+  /// 2/2）：播放页的远端字幕路线只经它要字幕档，不再自己伸手拿 [client] / [info]。
+  late final VideoSubtitleSourceProvider subtitleSources =
+      VideoSubtitleSourceProvider(
+        this,
+        sessionDirectory: AppPaths.sessionTempDirectory,
+      );
+
   @override
   T? capability<T extends Object>() {
     final Object c = client;
@@ -281,14 +289,6 @@ final class RemoteVideoPlaybackBackend extends VideoPlaybackBackend {
       progressKey: EpisodeProgressKey(bookUid, index),
       hostEpisodeIndex: HostEpisodeIndex(index),
     );
-  }
-
-  /// 互联 host 上当前远端视频在 [episode] 这一集的定位；非互联远端（媒体服务器 / 在线源 /
-  /// 直链）为 null——那些后端没有「host 本地裁音频」「收字幕」「算指纹」的端点。
-  InterconnectHostVideoTarget? hostTarget(HostEpisodeIndex episode) {
-    final InterconnectSyncBackend? host = interconnectHostOf(client);
-    if (host == null) return null;
-    return (host, info.id, episode);
   }
 
   @override

@@ -624,7 +624,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _bookmarks = MangaBookmarksController(
       host: this,
       database: appModelNoUpdate.database,
-      loader: _loader,
+      chapter: _loader,
     );
     _settings = MangaReaderSettingsController(
       host: this,

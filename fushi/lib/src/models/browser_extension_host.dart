@@ -9,6 +9,8 @@
 library;
 
 import 'dart:async';
+
+import 'package:fushi/src/sync/host_remote_service_factory.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -29,7 +31,6 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/manga/reader/manga_stream_ocr_types.dart'
     show MangaStreamOcrSetup;
 import 'package:fushi/src/media/video/browser_video_study_bridge.dart';
-import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/models/theme_notifier.dart' show ThemeNotifier;
 import 'package:fushi/src/media/favorites/web_video_favorite.dart'
     show ExtensionVideoFavoriteRequest, handleExtensionVideoFavorite;
@@ -119,14 +120,8 @@ abstract interface class BrowserExtensionContext {
   /// 查词弹窗外观 / 词典 CSS 的输入（弹窗入口域，与 in-app 弹窗注入同源）。
   PopupDictionaryStyleSource get popupDictionary;
 
-  /// 扩展查词用的远端查词服务（与互联 server 同一套实现）。
-  FushiRemoteLookupService createRemoteLookupService();
-
-  /// 扩展制卡用的远端挖词服务。
-  FushiRemoteMiningService createRemoteMiningService();
-
-  /// 扩展查词历史用的远端历史服务。
-  FushiRemoteHistoryService createRemoteHistoryService();
+  /// 扩展查词 / 制卡 / 查词历史用的远端服务工厂（互联域，与互联 server 同一套实现）。
+  HostRemoteServiceFactory get syncHost;
 
   /// 已启用的单词音频源（随查词响应下发）。
   List<String> get enabledAudioSources;
@@ -605,11 +600,11 @@ class BrowserExtensionHost {
     final FushiApiServerManager? existing = _yomitanServerManager;
     if (existing != null) return existing;
     return _yomitanServerManager = FushiApiServerManager(
-      lookupService: _context.createRemoteLookupService(),
+      lookupService: _context.syncHost.createRemoteLookupService(),
       // BUG-530：注入挖词/历史，让浏览器扩展在 yomitan-api server 上查词+制卡真正可用
       // （扩展被安装助手自动配置指向本 server 的 port/token）。
-      miningService: _context.createRemoteMiningService(),
-      historyService: _context.createRemoteHistoryService(),
+      miningService: _context.syncHost.createRemoteMiningService(),
+      historyService: _context.syncHost.createRemoteHistoryService(),
       // BUG-530：主题色随查词响应下发，扩展弹窗实时跟随用户主题色（改主题即生效）。
       themeColorsProvider: browserExtensionThemeColors,
       // 单词音频（1139②）：已启用音频源随查词响应下发，扩展弹窗据此渲染 ♪ 按钮

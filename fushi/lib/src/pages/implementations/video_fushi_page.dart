@@ -24,6 +24,7 @@ import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/media/playback_route_marks.dart';
 import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/media/video/backend/video_playback_backend.dart';
+import 'package:fushi/src/media/video/backend/video_subtitle_source_provider.dart';
 import 'package:fushi/src/media/video/backend/video_subtitle_store.dart';
 import 'package:fushi/src/media/video/bluray_disc_menu_input.dart';
 import 'package:fushi/src/media/video/bluray_disc_menu_bar.dart';
@@ -651,6 +652,7 @@ part 'video_fushi/episode.part.dart';
 part 'video_fushi/flicker_notice.part.dart';
 part 'video_fushi/remote_disc_buffering.part.dart';
 part 'video_fushi/subtitle.part.dart';
+part 'video_fushi/subtitle_route.part.dart';
 part 'video_fushi/controls_popover.part.dart';
 part 'video_fushi/volume_osd.part.dart';
 part 'video_fushi/apple_chrome.part.dart';
@@ -2127,13 +2129,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   @override
   Future<void> debugSelectRemoteEmbeddedSubtitle(int streamIndex) async {
     final VideoPlayerController? controller = _controller;
-    final VideoEpisodeSession session = _episodeSlot.current;
-    final RemoteVideoEmbeddedSubtitleTrack? track =
-        _remoteEmbeddedTrackByStreamIndex(session, streamIndex);
-    if (controller == null || track == null) {
-      throw StateError('no controller / no remote embedded track $streamIndex');
-    }
-    await _applyRemoteEmbeddedSubtitle(controller, track);
+    if (controller == null) throw StateError('no controller');
+    await _driver.subtitleRoute.debugApplyRemoteEmbeddedTrack(
+      controller,
+      streamIndex,
+      secondary: false,
+    );
   }
 
   @override
@@ -2272,13 +2273,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     int streamIndex,
   ) async {
     final VideoPlayerController? controller = _controller;
-    final VideoEpisodeSession session = _episodeSlot.current;
-    final RemoteVideoEmbeddedSubtitleTrack? track =
-        _remoteEmbeddedTrackByStreamIndex(session, streamIndex);
-    if (controller == null || track == null) {
-      throw StateError('no controller / no remote embedded track $streamIndex');
-    }
-    await _applyRemoteEmbeddedSecondarySubtitle(controller, track);
+    if (controller == null) throw StateError('no controller');
+    await _driver.subtitleRoute.debugApplyRemoteEmbeddedTrack(
+      controller,
+      streamIndex,
+      secondary: true,
+    );
   }
 
   @override
@@ -4231,7 +4231,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 手机跳收藏打开的本页没能起播：错误码 `favorite_source_unavailable` 不变（旧版
   /// 手机只认它），[failure] 作 `errorReason` 细分。
   void _reportRemoteFavoriteUnavailable(FavoriteVideoOriginFailure failure) {
-    appModel.videoRemoteHost.reportError(
+    appModel.syncHost.videoRemoteHost.reportError(
       videoRemoteFavoriteSourceUnavailable,
       reason: failure.wireReason,
     );
@@ -5686,12 +5686,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           if (sidecar != null) {
             _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
             try {
-              final File subtitle = await _downloadRemoteHostSidecarSubtitle(
-                client,
-                info,
-                sidecar,
-                session: seq,
-              );
+              final File subtitle = await remote.subtitleSources
+                  .downloadHostSidecar(sidecar, session: seq);
               cues = await _loadExternalSubtitleCues(subtitle.path, info.id);
               if (cues.isNotEmpty) {
                 externalSub = subtitle.path;
@@ -5770,24 +5766,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           } else {
             _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
             try {
-              final Directory temp = await AppPaths.sessionTempDirectory();
-              final File subtitle = File(
-                p.join(
-                  temp.path,
-                  // 落地名与手选路径同源（轨自带的 fileName，扩展名随原格式）：
-                  // 此前写死 `.srt`，Emby 外挂 ASS 重进时被按 SRT 解析成空（BUG-3260）。
-                  _remoteSubtitleTempFileName(
-                    '${info.id}_emb$streamIndex',
-                    track?.fileName ?? 'embedded_$streamIndex.srt',
-                  ),
-                ),
-              );
-              await client.getRemoteVideoSubtitle(
-                info.id,
-                subtitle,
-                embeddedStreamIndex: streamIndex,
-                episodeIndex: streamEpisodeIndex,
-              );
+              // 落地名与手选路径同源（轨自带的 fileName，扩展名随原格式）：
+              // 此前写死 `.srt`，Emby 外挂 ASS 重进时被按 SRT 解析成空（BUG-3260）。
+              final File subtitle = await remote.subtitleSources
+                  .extractEmbeddedTrack(
+                    identity,
+                    streamIndex: streamIndex,
+                    tag: '_emb$streamIndex',
+                    fileName: track?.fileName,
+                  );
               cues = await _loadExternalSubtitleCues(subtitle.path, info.id);
               if (cues.isNotEmpty) {
                 // 内嵌轨的临时抽取档由它自己的 `embedded:<n>` 行承载，不占后端默认
@@ -5859,17 +5846,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         // 保持空、字幕菜单如实显示无字幕，视频照常起播；加载阶段由 _applyLoad
         // 接着推进（buffering → 首帧）。
         try {
-          final File subtitle = await _downloadRemoteBackendDefaultSubtitle(
-            client,
-            info,
-            identity: identity,
-            fileName: urls.subtitleFileName,
-            onProgress: (double progress) {
-              // TODO-1213：字幕下载确定性进度 → 加载态显进度条 + 百分比。
-              if (!mounted) return;
-              setState(() => _subtitleProgress = progress);
-            },
-          );
+          final File subtitle = await remote.subtitleSources
+              .downloadDefaultSubtitle(
+                identity,
+                fileName: urls.subtitleFileName,
+                onProgress: (double progress) {
+                  // TODO-1213：字幕下载确定性进度 → 加载态显进度条 + 百分比。
+                  if (!mounted) return;
+                  setState(() => _subtitleProgress = progress);
+                },
+              );
           cues = await _loadExternalSubtitleCues(subtitle.path, info.id);
           externalSub = subtitle.path;
           seq.state.remoteSubtitlePath = subtitle.path;
@@ -5915,8 +5901,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         if (backendDefaultPlan == RemoteBackendDefaultSubtitlePlan.listOnly) {
           unawaited(
             _listRemoteBackendDefaultSubtitle(
-              client,
-              info,
+              remote.subtitleSources,
               fileName: urls.subtitleFileName,
               seq: seq,
             ),
@@ -5950,6 +5935,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                   remember: persistedSub != null,
                 )
               : _showRemoteGraphicTrackViaPlayer(
+                  remote.subtitleSources,
                   loadedController,
                   playerRenderedTrack,
                   source: _remoteEmbeddedSubtitleSource(playerRenderedTrack),
@@ -7563,7 +7549,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         } on Exception catch (error, stack) {
           // 可预期的失败（歧义 / 字幕缺失 / 来源不可用）带自己的稳定码报回手机。
           if (error is VideoRemoteException) {
-            appModel.videoRemoteHost.reportError(
+            appModel.syncHost.videoRemoteHost.reportError(
               error.code,
               reason: error.reason,
             );
@@ -8175,96 +8161,24 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   String _safeFileName(String input) =>
       input.replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '_');
 
-  /// 把后端这一集的默认外挂字幕下到临时目录（起播挂字幕与「只登记成菜单行」共用）。
-  ///
-  /// 主机侧集序号取 [identity] 的 [EpisodeIdentity.hostEpisodeIndex]（类型上就不是
-  /// 合集内位置：反馈 XmUBLYR1Ut，BUG-3615 漏的客户端一半）。
-  Future<File> _downloadRemoteBackendDefaultSubtitle(
-    RemoteVideoClient client,
-    RemoteVideoInfo info, {
-    required EpisodeIdentity identity,
-    required String? fileName,
-    void Function(double progress)? onProgress,
-  }) async {
-    final Directory temp = await AppPaths.sessionTempDirectory();
-    final File subtitle = File(
-      p.join(
-        temp.path,
-        _remoteSubtitleTempFileName(
-          '${info.id}_ep${identity.listIndex}',
-          fileName,
-        ),
-      ),
-    );
-    await client.getRemoteVideoSubtitle(
-      info.id,
-      subtitle,
-      episodeIndex: identity.hostEpisodeIndex ?? HostEpisodeIndex.single,
-      onProgress: onProgress,
-    );
-    return subtitle;
-  }
-
-  /// 把互联 host 上这一集的外挂字幕 [sidecar] 按文件名下到临时目录（反馈
-  /// -CaVsioFhG）。同一集里已下过且文件还在 → 直接复用（[_episode.remoteSidecarSubtitlePaths]）。
-  /// 集身份取 [session] 的（主机侧集序号与 [_downloadRemoteBackendDefaultSubtitle] 同口径）。
-  Future<File> _downloadRemoteHostSidecarSubtitle(
-    RemoteVideoClient client,
-    RemoteVideoInfo info,
-    RemoteVideoSidecarSubtitle sidecar, {
-    required VideoEpisodeSession session,
-  }) async {
-    final EpisodeIdentity identity = session.identity;
-    if (client is! RemoteVideoSidecarSubtitleFetch) {
-      throw ContractError('remote client cannot fetch host sidecar subtitles');
-    }
-    final String? cached =
-        session.state.remoteSidecarSubtitlePaths[sidecar.fileName];
-    if (cached != null && await File(cached).exists()) return File(cached);
-    final Directory temp = await AppPaths.sessionTempDirectory();
-    final File subtitle = File(
-      p.join(
-        temp.path,
-        _remoteSubtitleTempFileName(
-          '${info.id}_ep${identity.listIndex}_sc',
-          sidecar.fileName,
-        ),
-      ),
-    );
-    await (client as RemoteVideoSidecarSubtitleFetch)
-        .getRemoteVideoSidecarSubtitle(
-          info.id,
-          subtitle,
-          fileName: sidecar.fileName,
-          episodeIndex: identity.hostEpisodeIndex ?? HostEpisodeIndex.single,
-        );
-    // 登记在发起下载的那一程上：换集后才回来的下载随旧一程的状态一起丢掉，不进新一集
-    // 的缓存。
-    session.state.remoteSidecarSubtitlePaths[sidecar.fileName] = subtitle.path;
-    return subtitle;
-  }
-
   /// 用户这一集已有别的字幕选择时，起播后把后端默认字幕下好、登记成菜单里的
   /// 「服务端字幕」行（[RemoteBackendDefaultSubtitlePlan.listOnly]），不挂到播放上。
   ///
   /// 反馈 1QkmT2vVTm：此前这种情况根本不下载，`_episode.remoteSubtitlePath` 留空，host 上的
   /// 日语字幕从菜单消失、选不回来。失败只留痕（菜单如实没有这一行），换集作废。
   Future<void> _listRemoteBackendDefaultSubtitle(
-    RemoteVideoClient client,
-    RemoteVideoInfo info, {
+    VideoSubtitleSourceProvider sources, {
     required String? fileName,
     required VideoEpisodeSession seq,
   }) async {
     try {
-      final File subtitle = await _downloadRemoteBackendDefaultSubtitle(
-        client,
-        info,
-        identity: seq.identity,
+      final File subtitle = await sources.downloadDefaultSubtitle(
+        seq.identity,
         fileName: fileName,
       );
       final List<AudioCue> cues = await _loadExternalSubtitleCues(
         subtitle.path,
-        info.id,
+        sources.itemOf(seq.identity).id,
       );
       if (!seq.isCurrent || !mounted) return;
       if (cues.isEmpty) {
@@ -8278,16 +8192,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     } on Exception catch (e) {
       debugPrint('[VideoFushiPage] remote default subtitle listing failed: $e');
     }
-  }
-
-  String _remoteSubtitleTempFileName(String videoId, String? hostFileName) {
-    final String fallback = 'fushi_remote_${_safeFileName(videoId)}.srt';
-    if (hostFileName == null || hostFileName.trim().isEmpty) return fallback;
-    final String baseName = p.basename(hostFileName.trim());
-    if (subtitleFormatForPath(baseName) == null) return fallback;
-    final String stem = _safeFileName(p.basenameWithoutExtension(baseName));
-    final String safeStem = stem.isEmpty ? _safeFileName(videoId) : stem;
-    return 'fushi_remote_$safeStem${p.extension(baseName)}';
   }
 
   /// 翻转锁定 / 沉浸模式（TODO-101；锁屏按钮 / Shift+L 快捷键 / 常驻解锁按钮共用）。

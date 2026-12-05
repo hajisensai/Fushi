@@ -36,18 +36,24 @@ void main() {
   }
 
   group('BUG-913 dispose 对称释放 4 个常驻子系统', () {
+    // F7：LAN sync server 归互联域装配；AppModel.dispose 收装配，装配的 dispose 收服务端。
+    String assemblyDispose() => disposeBody(
+      File('lib/src/sync/sync_host_assembly.dart').readAsStringSync(),
+    );
+
     test('LAN sync server 在 dispose 内被 stop', () {
+      expect(disposeBody(source), contains('syncHost.dispose()'));
       expect(
-        disposeBody(source),
-        contains('syncServerController.stop()'),
+        assemblyDispose(),
+        contains('controller.stop()'),
         reason: 'initialise 起的 LAN sync server 必须在 dispose 关停',
       );
     });
 
     test('sync server ChangeNotifier 在 dispose 内被 dispose', () {
       expect(
-        disposeBody(source),
-        contains('syncServerController.dispose()'),
+        assemblyDispose(),
+        contains('controller.dispose()'),
         reason: 'syncServerController 是 ChangeNotifier，stop 后还需 dispose',
       );
     });

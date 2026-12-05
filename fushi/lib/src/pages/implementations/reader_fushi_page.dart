@@ -1251,22 +1251,6 @@ String readerColorToCssRgba(Color c, {double? alphaOverride}) {
   return 'rgba($r,$g,$b,${alpha.toStringAsFixed(2)})';
 }
 
-/// TODO-575 批1: 自定义字体文件头魔数校验（从 [_ReaderFushiPageState._isValidFontData]
-/// 凿出的纯逻辑）。读前 4 字节大端拼成签名，命中字体容器魔数表才放行。
-///
-/// 命中表（与旧内联实现逐项一致）：TrueType `0x00010000` / OpenType-CFF `OTTO`
-/// (`0x4F54544F`) / WOFF `wOFF` (`0x774F4646`) / WOFF2 `wOF2` (`0x774F4632`) /
-/// TTC `ttcf` (`0x74746366`)。少于 4 字节直接拒。
-bool isValidFontData(Uint8List data) {
-  if (data.length < 4) return false;
-  final int sig = (data[0] << 24) | (data[1] << 16) | (data[2] << 8) | data[3];
-  return sig == 0x00010000 || // TrueType
-      sig == 0x4F54544F || // OpenType CFF ("OTTO")
-      sig == 0x774F4646 || // WOFF ("wOFF")
-      sig == 0x774F4632 || // WOFF2 ("wOF2")
-      sig == 0x74746366; // TTC ("ttcf")
-}
-
 /// TODO-575 批1: 全局字符偏移 → (章节索引, 章内进度) 的纯查表核心，从
 /// [_ReaderFushiPageState._jumpToGlobalCharOffset] 凿出（原函数保留 navigate/JS
 /// IO 壳调它，不整体上移）。

@@ -130,7 +130,7 @@ void main() {
       expect(
         part,
         contains(
-          'if (_backend.remote == null &&\n'
+          'if (_driver.hasDeviceVideoFile &&\n'
           '          _currentVideoPath != null &&\n'
           '          canRelistPickedDirectoryInPlace)\n'
           '        _subtitleFolderTile(controller),',

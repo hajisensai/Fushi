@@ -212,10 +212,10 @@ void main() {
     late String pipeline;
 
     setUpAll(() {
-      // 本机查词入口在查词服务，替对端的窄快路径在 AppModel 的远端查词服务。
+      // 本机查词入口在查词服务，替对端的窄快路径在互联域装配的远端查词服务。
       source = <String>[
         'lib/src/models/dictionary_lookup_service.dart',
-        'lib/src/models/app_model.dart',
+        'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
       ].map((String path) => File(path).readAsStringSync()).join('\n');
       // 原生 lookup 与原始结果缓存现在都在后台查词 isolate 里。
       final File w = File(

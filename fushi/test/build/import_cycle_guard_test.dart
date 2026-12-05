@@ -205,9 +205,19 @@ import 'package:test/test.dart';
 /// 实现）后连同只依赖它们的件出环（-4）；新抽出的弹窗入口域 `popup_dictionary_entry` 要开
 /// in-app 查词弹窗页、读词典字体（经 popup_settings_injection），在环里（+1）。降到 613，上限随之下调。
 ///
+/// 2026-12-06 integration/batch6 F7 第三轮 2/2（互联域装配）：查词弹窗字体端点
+/// `dictionary_webview_media` 只为一个主机名常量、字体路径判据和字体魔数校验 import 了
+/// `ReaderFushiSource` 与阅读器页面，改用 `ReaderCustomFontCss` 与挪进 `reader_settings` 的
+/// `isValidFontData` 后出环，连带 `gal_hook_mining_coordinator` → `game_stream_mining` →
+/// `fushi_server_controller` 一起出环（-4）；新抽出的互联域装配 `sync_host_assembly` 要装配
+/// 删书 / 查词音频 / 制卡链等在环里的件，在环里（+1）。降到 610，上限随之下调。合流时 L4 第三轮
+/// 拆出的 `manga_bookmarks_controller` 只为书架条目 / 当前章键两项 import 了整个
+/// `manga_chapter_loader`（在环里），一起入环（+1）；改成依赖它自己声明的窄接口
+/// `MangaBookmarkChapterContext`（装载器实现）后出环，仍是 610。
+///
 /// 红了：新加的 import 把底层模块接到了 UI / AppModel 上。把用到的东西挪到
 /// 更底层的文件，或改用参数 / 回调注入，不要调大上限、不要把文件从目录里豁免。
-const int kMaxCycleFiles = 613;
+const int kMaxCycleFiles = 610;
 
 const String kAppModel = 'lib/src/models/app_model.dart';
 
@@ -274,6 +284,16 @@ const List<String> kLeafEntries = <String>[
   'lib/src/updates/host_self_update_service.dart',
   'lib/src/updates/app_update_check.dart',
   'lib/src/media/video/acquisition/app_video_acquisition_assembly.dart',
+  // 2026-12-06 F7 第三轮 2/2：查词弹窗字体端点、gal 制卡协调器、游戏串流制卡、互联服务端控制器出环；
+  // 远端制卡结果映射与远端服务工厂接口是叶子。
+  'lib/src/pages/implementations/dictionary_webview_media.dart',
+  'lib/src/mining/gal_hook_mining_coordinator.dart',
+  'lib/src/sync/game_stream_mining.dart',
+  'lib/src/sync/fushi_server_controller.dart',
+  'lib/src/sync/remote_mine_result.dart',
+  'lib/src/sync/host_remote_service_factory.dart',
+  // 合流 L4 第三轮：漫画书签控制器只依赖章上下文窄接口，不经装载器入环。
+  'lib/src/media/manga/reader/page/manga_bookmarks_controller.dart',
 ];
 
 const List<String> kBarrels = <String>[

@@ -678,7 +678,7 @@ class DictionaryLookupService implements LookupMatchSearchHost {
   /// * [LookupQuery.dictionaryConfig] / [LookupQuery.popupOnly] / [LookupQuery.timing]
   ///   是「替别人查」才有的维度，这里不读：本机用户的词典选择就是本机的设置。
   ///
-  /// 替**对端 / 浏览器扩展 / Yomitan API** 查词不走这里，走 [createRemoteLookupService]
+  /// 替**对端 / 浏览器扩展 / Yomitan API** 查词不走这里，走 `SyncHostAssembly.createRemoteLookupService`
   /// （只查本机词典、不再转问已配对的电脑——否则两台互为 host 的设备会互相转发；也不
   /// 叠本机打开作品的作品级配置）。反过来控制通道也不能用那个服务：瘦客户端（本机
   /// 没有词典、开着「远端查词」）经它查词永远是空的。

@@ -76,8 +76,8 @@ class StorageUsageActions {
     // 「旧版残留」清理只在互联 host 停着时可用：状态直接读 host 控制器（它就是
     // ChangeNotifier，起停都 notify），不另存一份。
     interconnectHostRunning: ObservedCondition(
-      isActive: () => appModel.syncServerController.isRunning,
-      changes: appModel.syncServerController,
+      isActive: () => appModel.syncHost.syncServerController.isRunning,
+      changes: appModel.syncHost.syncServerController,
     ),
     booksProvider: () => loadStorageBookRefs(appModel.database),
     dictionaryNamesProvider: () async => <String>[
@@ -91,7 +91,7 @@ class StorageUsageActions {
           .deleteBook(
             db: appModel.database,
             bookKey: bookKey,
-            appModel: appModel,
+            thumbnailsDirectory: appModel.thumbnailsDirectory,
           );
       if (result.deleted) {
         // 与书架删除路径同款缓存失效（books.part.dart）。invalidate 整个
