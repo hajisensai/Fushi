@@ -125,11 +125,11 @@ extension _MangaCompanion on _MangaFushiPageState {
         _loader.shelfChapterIndex < entry.chapters.length;
     final OnlineMangaSeries? series = online ? entry.series : null;
     return MangaCompanionReadState(
-      title: series?.title ?? _bookRow?.title ?? _chromeTitle,
+      title: series?.title ?? _bookRow?.title ?? _loader.chapterTitle,
       pageKey: '$_pageSessionGeneration/$page',
       page: page,
       pageCount: payload.images.length,
-      chapter: online ? _chromeTitle : null,
+      chapter: online ? _loader.chapterTitle : null,
       author: series?.byline ?? _bookRow?.author,
       description: series?.description,
       genres: series?.genreLabels ?? const <String>[],

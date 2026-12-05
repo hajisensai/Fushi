@@ -49,6 +49,8 @@ import 'package:fushi/src/models/theme_notifier.dart';
 
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_page_pure.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_chrome_layer.dart'
+    show showMangaPageJumpDialog;
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/real_until.dart';

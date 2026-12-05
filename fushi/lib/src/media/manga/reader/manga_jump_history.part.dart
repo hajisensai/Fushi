@@ -160,7 +160,7 @@ extension _MangaJumpBack on _MangaFushiPageState {
   /// 顶栏动作胶囊最前面的返回 / 前进图标；设置关了、没历史、过了自动隐藏时限、
   /// 正文没就绪时为空。
   List<FushiToolbarItem> _mangaJumpToolbarItems() {
-    if (!_chromeActionsEnabled ||
+    if (!_chrome.actionsEnabled(contentReady: _chromeContentReady) ||
         !jumpHistoryToolbarVisible(
           enabled: _jumpHistoryPrefs.value.toolbar,
           hasHistory: !_jumpHistory.isEmpty,
@@ -181,7 +181,10 @@ extension _MangaJumpBack on _MangaFushiPageState {
 
   /// 「⋯」里的「跳转记录」入口：有历史时才有（顶栏图标关掉 / 自动隐藏后仍能开面板）。
   MangaChromeAction? _mangaJumpHistoryMenuAction() {
-    if (!_chromeActionsEnabled || _jumpHistory.isEmpty) return null;
+    if (!_chrome.actionsEnabled(contentReady: _chromeContentReady) ||
+        _jumpHistory.isEmpty) {
+      return null;
+    }
     final FushiToolbarItem item = jumpHistoryPanelMenuItem(
       onOpen: () => unawaited(_showMangaJumpHistoryPanel()),
     );

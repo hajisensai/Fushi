@@ -90,6 +90,10 @@ void main() {
     late final String chrome = File(
       'lib/src/media/manga/reader/manga_reader_chrome.dart',
     ).readAsStringSync();
+    // 显隐状态机拆到 MangaReaderChromeController（L4 第 6 批）。
+    late final String visibility = File(
+      'lib/src/media/manga/reader/page/manga_reader_chrome_controller.dart',
+    ).readAsStringSync();
 
     test('顶边悬停热区与 hover 回调都不在场', () {
       for (final String symbol in <String>[
@@ -111,11 +115,15 @@ void main() {
     test('空白点击是 toggle，且唤出不带自动收起', () {
       expect(page.contains('kMangaChromeAutoHide'), isFalse);
       expect(chrome.contains('kMangaChromeAutoHide'), isFalse);
-      final int start = page.indexOf('void _toggleFloatingChrome() {');
+      expect(visibility.contains('kMangaChromeAutoHide'), isFalse);
+      final int start = visibility.indexOf('void toggleFloatingChrome() {');
       expect(start, isNot(-1));
-      final String body = page.substring(start, page.indexOf('\n  }', start));
-      expect(body.contains('_chrome.showTransient()'), isTrue);
-      expect(body.contains('_chrome.hideTransient()'), isTrue);
+      final String body = visibility.substring(
+        start,
+        visibility.indexOf('\n  }', start),
+      );
+      expect(body.contains('_transient.showTransient()'), isTrue);
+      expect(body.contains('_transient.hideTransient()'), isTrue);
       expect(body.contains('armAutoHide'), isFalse);
     });
   });

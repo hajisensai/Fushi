@@ -130,7 +130,13 @@ void main() {
         inlineSelectionJs: '',
         readerPreferences: const MangaReaderPreferences(),
         bubbleZoomCloseLabel: '收起"放大',
-        bubbleZoomAppleStyle: true,
+        bubbleZoomButtonCss:
+            ({required bool einkMode, required int motionMs}) =>
+                mangaBubbleZoomButtonCss(
+                  einkMode: einkMode,
+                  appleStyle: true,
+                  motionMs: motionMs,
+                ),
       );
       expect(doc, contains(r'var BZ_CLOSE_LABEL = "收起\"放大";'));
       expect(doc, contains("close.className = 'manga-bz-close';"));

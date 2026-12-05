@@ -152,12 +152,24 @@ void main() {
         'lib/src/media/manga/reader/manga_fushi_page.dart',
       ).readAsStringSync(),
     );
+    // L4 第 6 批：显隐状态归 MangaReaderChromeController，界面件归
+    // MangaReaderChromeLayer；页面只留「有正文」判据与装配。
+    final String visibilitySrc = maskComments(
+      File(
+        'lib/src/media/manga/reader/page/manga_reader_chrome_controller.dart',
+      ).readAsStringSync(),
+    );
+    final String layerSrc = maskComments(
+      File(
+        'lib/src/media/manga/reader/page/manga_reader_chrome_layer.dart',
+      ).readAsStringSync(),
+    );
 
     test('顶栏受内容门控，返回键与唤回键只受 _chromeVisible 门控', () {
       expect(
-        pageSrc.contains('bool _chromeVisible = true;'),
+        visibilitySrc.contains('bool _visible = true;'),
         isTrue,
-        reason: '可见性必须是页面自己的状态字段',
+        reason: '可见性必须是显隐控制器自己的状态字段（单一持有者）',
       );
       // 顶栏里的动作组（页码 / 单双页 / OCR 取消）没有内容时无意义——继续挂内容
       // 门控（「本章未下载」态同样没有正文，2026-09-12 起一并门掉）。顶栏重设计后
@@ -177,15 +189,31 @@ void main() {
         reason: '「有正文」判据必须是单一真相源，供动作组 / 底栏 / 角标共用',
       );
       expect(
-        pageSrc.contains(
-          'bool get _chromeActionsEnabled => _chromeContentReady && '
-          '_chromeVisible;',
+        visibilitySrc.contains(
+          'bool actionsEnabled({required bool contentReady}) => '
+          'contentReady && _visible;',
         ),
         isTrue,
         reason: '顶栏动作组（页码/OCR/单双页）在没有内容时不该画',
       );
       expect(
-        pageSrc.contains('groups: ready ? _chromeActionGroups()'),
+        layerSrc.contains(
+          'bool get _actionsEnabled =>\n'
+          '      _chrome.actionsEnabled(contentReady: host.chromeHostContentReady);',
+        ),
+        isTrue,
+        reason: '界面层的动作组门控只认页面给的「有正文」单一判据',
+      );
+      expect(
+        pageSrc.contains(
+          'bool get chromeHostContentReady => _chromeContentReady;',
+        ),
+        isTrue,
+      );
+      expect(
+        RegExp(
+          r'groups: ready\s+\? _chromeActionGroups\(context\)',
+        ).hasMatch(layerSrc),
         isTrue,
         reason: '内容门控必须落在动作组上，而不是整条栏（返回键在栏里）',
       );
@@ -216,30 +244,32 @@ void main() {
 
     test('隐藏态留有可点的唤回按钮', () {
       expect(
-        pageSrc.contains("'manga_chrome_show_button'"),
+        layerSrc.contains("'manga_chrome_show_button'"),
         isTrue,
         reason:
             '漫画正文是原生 WebView、空白点击已被翻页占用，'
             '没有这个按钮触屏设备再无第二条通道唤回界面',
       );
-      expect(pageSrc.contains("'manga_chrome_hide_button'"), isTrue);
-      expect(pageSrc.contains('t.manga_interface_show'), isTrue);
-      expect(pageSrc.contains('t.manga_interface_hide'), isTrue);
+      expect(layerSrc.contains("'manga_chrome_hide_button'"), isTrue);
+      expect(layerSrc.contains('t.manga_interface_show'), isTrue);
+      expect(layerSrc.contains('t.manga_interface_hide'), isTrue);
+      // 唤回按钮只受显隐门控，不挂内容门控。
+      expect(layerSrc.contains('if (!_chrome.visible)\n'), isTrue);
     });
 
     test('切换界面时移动端联动系统栏沉浸', () {
-      expect(pageSrc.contains('_applyMangaImmersiveMode'), isTrue);
-      expect(pageSrc.contains('SystemUiMode.immersiveSticky'), isTrue);
+      expect(visibilitySrc.contains('_applyMangaImmersiveMode'), isTrue);
+      expect(visibilitySrc.contains('SystemUiMode.immersiveSticky'), isTrue);
       expect(
-        pageSrc.contains('SystemUiMode.edgeToEdge'),
+        visibilitySrc.contains('SystemUiMode.edgeToEdge'),
         isTrue,
         reason: '显示界面时要还原，不能把系统栏永久吞掉',
       );
     });
 
-    test('快捷键执行体走同一个 _toggleMangaChrome', () {
+    test('快捷键执行体走同一个 MangaReaderChromeController.toggleVisible', () {
       // 快捷键分派归 MangaReaderInputController（第 5 批拆漫画页 State），经宿主
-      // 出口 inputHostToggleChrome 落回页面同一个 _toggleMangaChrome。
+      // 出口 inputHostToggleChrome 落到显隐控制器同一个 toggleVisible（L4 第 6 批）。
       final String inputSrc = maskComments(
         File(
           'lib/src/media/manga/reader/page/manga_reader_input_controller.dart',
@@ -254,13 +284,13 @@ void main() {
       );
       expect(
         pageSrc.contains(
-          'void inputHostToggleChrome() => _toggleMangaChrome();',
+          'void inputHostToggleChrome() => _chrome.toggleVisible();',
         ),
         isTrue,
       );
       expect(
-        pageSrc.contains('onPressed: _toggleMangaChrome,'),
-        isTrue,
+        'onPressed: _chrome.toggleVisible,'.allMatches(layerSrc).length,
+        2,
         reason: '按钮与快捷键必须共用一个执行体，避免两条路行为漂移',
       );
     });

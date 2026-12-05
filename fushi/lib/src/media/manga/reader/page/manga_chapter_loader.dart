@@ -11,6 +11,8 @@ import 'package:fushi/src/media/manga/library/manga_resume_point.dart';
 import 'package:fushi/src/media/manga/library/online_manga_failure_text.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
+import 'package:fushi/src/media/manga/library/online_manga_chapter_updates.dart'
+    show mangaChapterDisplayName;
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
 import 'package:fushi/src/media/manga/manga_json_writeback.dart'
     show parseMangaJsonOffUi;
@@ -257,6 +259,34 @@ final class MangaChapterLoader {
       return null;
     }
     return entry.chapters[_shelfChapterIndex].key;
+  }
+
+  /// 栏主标题：书架在线条目 = 章节名；本地卷 = 书名。
+  String get chapterTitle {
+    final OnlineMangaLibraryEntry? entry = _shelfEntry;
+    if (entry != null &&
+        _shelfChapterIndex >= 0 &&
+        _shelfChapterIndex < entry.chapters.length) {
+      return mangaChapterDisplayName(entry.chapters[_shelfChapterIndex]);
+    }
+    return _host.loaderHostBookRow?.title ?? '';
+  }
+
+  /// 栏副标题（第二行）：书架在线条目 = 作品名；本地卷没有第二行。
+  String? get seriesTitle {
+    final OnlineMangaLibraryEntry? entry = _shelfEntry;
+    if (entry != null &&
+        _shelfChapterIndex >= 0 &&
+        _shelfChapterIndex < entry.chapters.length) {
+      return entry.series.title;
+    }
+    return null;
+  }
+
+  /// 整卷标题（OCR 任务名等）：书架在线条目 = `作品 · 章`；本地卷 = 书名。
+  String get volumeDisplayTitle {
+    final String? series = seriesTitle;
+    return series == null ? chapterTitle : '$series · $chapterTitle';
   }
 
   /// 「本章未下载」态下观察下载表的订阅：任务表一变就复核磁盘判据。
