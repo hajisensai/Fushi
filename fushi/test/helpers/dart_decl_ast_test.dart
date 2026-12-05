@@ -115,6 +115,9 @@ class Host {
   static const int limit = 3;
   int get value => x;
   set value(int v) {}
+  /// Docs mention twice().
+  @override
+  String toString() => 'Host';
 }
 extension HostX on Host {
   int twice() => x * 2;
@@ -141,6 +144,11 @@ final int topLevel = 1;
       expect(members.bodyCode('twice', owner: 'HostX'), contains('x * 2'));
       expect(members.declarationCode('topLevel'), 'final int topLevel = 1;');
       expect(members.typeCode('HostX'), startsWith('extension HostX on Host'));
+      expect(
+        members.declarationCode('toString', owner: 'Host'),
+        "String toString() => 'Host';",
+        reason: '不带文档注释与注解',
+      );
     });
 
     test('库跟 part：成员挪进 part 文件也找得到；part 文件缺失就红', () {

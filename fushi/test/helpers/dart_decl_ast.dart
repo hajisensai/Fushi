@@ -197,14 +197,24 @@ class DartSource {
   );
 
   /// [declaration] 的原文（注释已掩成空白）；字段 / 顶层变量取整条声明语句
-  /// （含修饰词与类型）。
+  /// （含修饰词与类型）。从声明头起，不带前面的文档注释与注解。
   String declarationCode(String name, {String? owner, DeclKind? kind}) {
     final AstNode d = declaration(name, owner: owner, kind: kind);
-    return code(switch (d) {
+    return _declarationCode(switch (d) {
       VariableDeclaration(parent: final VariableDeclarationList list) =>
         list.parent ?? list,
       _ => d,
     });
+  }
+
+  String _declarationCode(AstNode node) {
+    final String? text = _texts[node.root];
+    if (text == null) throw StateError('节点不属于这份 DartSource');
+    final int start = switch (node) {
+      AnnotatedNode() => node.firstTokenAfterCommentAndMetadata.offset,
+      _ => node.offset,
+    };
+    return maskComments(text.substring(start, node.end));
   }
 
   /// 名为 [name] 的那**一个**类型声明（class / mixin / enum / 具名 extension /
@@ -225,8 +235,8 @@ class DartSource {
     return found.single;
   }
 
-  /// [typeDeclaration] 的原文（注释已掩成空白）。
-  String typeCode(String name) => code(typeDeclaration(name));
+  /// [typeDeclaration] 的原文（注释已掩成空白，不带前面的文档注释）。
+  String typeCode(String name) => _declarationCode(typeDeclaration(name));
 
   AstNode _single(
     List<AstNode> found,

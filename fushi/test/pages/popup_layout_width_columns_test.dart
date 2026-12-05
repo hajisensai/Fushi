@@ -6,6 +6,8 @@ import 'package:fushi/src/lookup/effective_lookup_size.dart'
 import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
+
 /// 查词弹窗 / 查词页布局默认值守卫：
 ///  - TODO-1352：取消查词页宽屏强制内容宽度上限；放宽弹窗最大宽度滑块上限；外部悬浮
 ///    查词窗宽度统一到用户的 popupMaxWidth（不再硬编码 480）。
@@ -274,13 +276,19 @@ void main() {
         src,
         contains('int get popupDictionaryColumns => popupDictionaryColumnsIn('),
       );
-      final int colAt = src.indexOf(
-        'static int popupDictionaryColumnsIn(PreferencesRepository prefs) =>',
+      final String colBody =
+          DartSource.library(
+            'lib/src/lookup/popup_dictionary_entry.dart',
+          ).declarationCode(
+            'popupDictionaryColumnsIn',
+            owner: 'PopupDictionaryEntry',
+          );
+      expect(
+        colBody,
+        startsWith(
+          'static int popupDictionaryColumnsIn(PreferencesRepository prefs) =>',
+        ),
       );
-      expect(colAt, isNonNegative);
-      final int colEnd = src.indexOf(');', colAt);
-      expect(colEnd, greaterThan(colAt));
-      final String colBody = src.substring(colAt, colEnd);
       expect(
         colBody.contains('desktopDefault: 3'),
         isTrue,

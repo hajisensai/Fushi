@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// TODO-861③（移植 Hoshi `94d0c41`）：check-due 纯函数 + interval 枚举的表驱动守卫。
 void main() {
   group('DictionaryUpdateInterval', () {
@@ -154,11 +156,13 @@ void main() {
       contains('redownloadAndReimportDictionary(dictionary, remote, job)'),
       reason: '远端 index 结果必须传进重导函数',
     );
-    final int fn = source.indexOf(
-      'Future<void> redownloadAndReimportDictionary(',
-    );
-    final int end = source.indexOf('\n  }\n', fn);
-    final String body = source.substring(fn, end);
+    final String body =
+        DartSource.library(
+          'lib/src/models/dictionary_maintenance_service.dart',
+        ).declarationCode(
+          'redownloadAndReimportDictionary',
+          owner: 'DictionaryMaintenanceService',
+        );
     // BUG-2707（#1670）：本地 downloadUrl 只能作为 resolveDownloadUrl /
     // updatedSourceMetadata 的回落值出现，不能直接拿来下载或回写。
     expect(
@@ -183,11 +187,13 @@ void main() {
       'lib/src/models/dictionary_lookup_service.dart',
     ).readAsStringSync();
     expect(source, contains('unawaited(_backfillDictionarySourceMetadata());'));
-    final int fn = source.indexOf(
-      'Future<void> _backfillDictionarySourceMetadata()',
-    );
-    final int end = source.indexOf('\n  }\n', fn);
-    final String body = source.substring(fn, end);
+    final String body =
+        DartSource.library(
+          'lib/src/models/dictionary_lookup_service.dart',
+        ).declarationCode(
+          '_backfillDictionarySourceMetadata',
+          owner: 'DictionaryLookupService',
+        );
     expect(body, contains('needsSourceMetadataBackfill('));
     expect(
       body,

@@ -10,6 +10,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource, DeclKind;
 import '../helpers/source_guard.dart';
 
 /// TODO-576: 悬浮歌词/字幕条「背景透明度」可调，且默认下调到 70（≈更不挡视野）。
@@ -151,23 +152,22 @@ void main() {
       // 改值后立即重绘原生悬浮窗（与文字/按钮透明度一致）：写偏好 → 经
       // _commitFloatingLyricStyle（内含 applyFloatingLyricStyle）。
       expect(item.contains('setFloatingLyricBgOpacity('), isTrue);
-      String fnBody(String signature) {
-        final int at = schema.indexOf(signature);
-        expect(at, greaterThan(0), reason: '$signature must exist');
-        // 顶层函数体收尾 = 行首 `}` 独占一行；只找 `\n}` 会停在命名参数表的
-        // `\n}) {` 上，切出来的只有参数表。
-        return schema.substring(at, schema.indexOf('\n}\n', at));
-      }
+      // 顶层函数按语法树取（BUG-5876）。
+      final DartSource listening = DartSource.library(
+        'lib/src/settings/settings_schema_listening.dart',
+      );
+      String fnBody(String name) =>
+          listening.declarationCode(name, kind: DeclKind.function);
 
       expect(
         fnBody(
-          'Future<void> _commitFloatingLyricStyle(',
+          '_commitFloatingLyricStyle',
         ).contains('applyFloatingLyricStyle()'),
         isTrue,
       );
       expect(
         fnBody(
-          'SettingsStepperItem _floatingLyricPercentItem(',
+          '_floatingLyricPercentItem',
         ).contains('_commitFloatingLyricStyle('),
         isTrue,
       );

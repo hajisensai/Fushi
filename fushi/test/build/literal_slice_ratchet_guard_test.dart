@@ -62,6 +62,16 @@ String mixed(String src) {
   };
   return src.substring(0, end);
 }
+String loops(String src, String name) {
+  final int sig = src.indexOf(name);
+  for (int i = src.indexOf('(x', sig); i < 0; i++) {}
+  final int open = src.indexOf('{', sig);
+  for (int i = open; i < src.length; i++) {
+    if (src[i] == '}') return src.substring(open, i + 1);
+  }
+  final int tail = src.indexOf('later');
+  return src.substring(open, tail); // HIT
+}
 ''';
     final List<int> hits = literalAnchoredSliceLines(src);
     final List<int> expected = <int>[

@@ -119,23 +119,46 @@ bool _isTextSearch(MethodInvocation node) {
   return true;
 }
 
-/// 局部变量 [name] 在 [site] 处可见的取值来源：就近一层函数体里它的声明初值与赋值右侧。
-/// 那一层里 [name] 是形参、或一路往外都没有声明（字段 / 顶层量 / 别处的名字）时为空。
+/// 局部变量 [name] 在 [site] 处可见的取值来源：按词法作用域就近找到的那个声明（块里在
+/// [site] 之前的局部量、`for` 的循环变量、顶层量）的初值，加上该作用域里 `name = …` 的
+/// 赋值右侧。就近一层里 [name] 是形参、或一路往外都没有声明（字段 / 别处的名字）时为空。
 List<Expression> _valuesOf(String name, AstNode site) {
   for (AstNode? p = site.parent; p != null; p = p.parent) {
-    final AstNode? scope = switch (p) {
-      FunctionBody() => p,
-      CompilationUnit() => p,
-      _ => null,
-    };
-    if (scope == null) continue;
-    if (scope is FunctionBody && _hasParameter(scope, name)) {
+    if (p is FunctionBody && _hasParameter(p, name)) {
       return const <Expression>[];
     }
-    final _ScopeValues values = _ScopeValues(name, scope);
-    scope.accept(values);
-    if (values.declared) return values.values;
-    if (scope is CompilationUnit) return const <Expression>[];
+    final List<VariableDeclaration> declared = switch (p) {
+      Block(:final NodeList<Statement> statements) => <VariableDeclaration>[
+        for (final Statement s in statements)
+          if (s is VariableDeclarationStatement && s.offset < site.offset)
+            ...s.variables.variables,
+      ],
+      ForStatement(
+        forLoopParts: ForPartsWithDeclarations(
+          :final VariableDeclarationList variables,
+        ),
+      ) =>
+        variables.variables,
+      CompilationUnit(:final NodeList<CompilationUnitMember> declarations) =>
+        <VariableDeclaration>[
+          for (final CompilationUnitMember m in declarations)
+            if (m is TopLevelVariableDeclaration) ...m.variables.variables,
+        ],
+      _ => const <VariableDeclaration>[],
+    };
+    final Iterable<VariableDeclaration> named = declared.where(
+      (VariableDeclaration v) => v.name.lexeme == name,
+    );
+    if (named.isEmpty) {
+      if (p is CompilationUnit) return const <Expression>[];
+      continue;
+    }
+    final _Assignments assignments = _Assignments(name);
+    p.accept(assignments);
+    return <Expression>[
+      if (named.last.initializer case final Expression init) init,
+      ...assignments.values,
+    ];
   }
   return const <Expression>[];
 }
@@ -153,24 +176,12 @@ bool _hasParameter(FunctionBody body, String name) {
       false;
 }
 
-/// [scope] 这一层（不进嵌套函数体）里 [name] 的声明初值与 `name = …` 赋值右侧。
-class _ScopeValues extends RecursiveAstVisitor<void> {
-  _ScopeValues(this.name, this.scope);
+/// 子树里全部 `name = …` 赋值的右侧。
+class _Assignments extends RecursiveAstVisitor<void> {
+  _Assignments(this.name);
 
   final String name;
-  final AstNode scope;
-  bool declared = false;
   final List<Expression> values = <Expression>[];
-
-  @override
-  void visitVariableDeclaration(VariableDeclaration node) {
-    if (node.name.lexeme == name) {
-      declared = true;
-      final Expression? init = node.initializer;
-      if (init != null) values.add(init);
-    }
-    super.visitVariableDeclaration(node);
-  }
 
   @override
   void visitAssignmentExpression(AssignmentExpression node) {
@@ -179,15 +190,5 @@ class _ScopeValues extends RecursiveAstVisitor<void> {
       values.add(node.rightHandSide);
     }
     super.visitAssignmentExpression(node);
-  }
-
-  @override
-  void visitBlockFunctionBody(BlockFunctionBody node) {
-    if (identical(node, scope)) super.visitBlockFunctionBody(node);
-  }
-
-  @override
-  void visitExpressionFunctionBody(ExpressionFunctionBody node) {
-    if (identical(node, scope)) super.visitExpressionFunctionBody(node);
   }
 }
