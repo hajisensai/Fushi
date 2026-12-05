@@ -1661,6 +1661,34 @@ Widget adaptiveSettingsSwitch({
     ? glassSettingsSwitch(context: context, value: value, onChanged: onChanged)
     : adaptiveSwitch(context: context, value: value, onChanged: onChanged);
 
+/// 分组（[AdaptiveSettingsSection]）里自成一行的字段：Apple 下直接是文本输入组件
+/// （[FushiAppleFormRowField]）的行原样交给分组排成表单行（[FushiAppleFormRowScope]，
+/// 无填充框、行间分隔线），不能再包一层——分组只认**直接**子节点的类型；其余组合
+/// 行与 MD3 照旧按 [padding] 排在自己的一行里。
+Widget settingsGroupFieldRow(
+  BuildContext context,
+  Widget child, {
+  required EdgeInsetsGeometry padding,
+}) => isGlassDesign(context) && child is FushiAppleFormRowField
+    ? child
+    : Padding(padding: padding, child: child);
+
+/// 设置行尾「进入下一层」的指示箭头（两套设计系统）：Apple = iOS 披露 chevron
+/// （[FushiAppleChevron]，tertiaryLabel）；M3E = chevron_right（20，onSurfaceVariant）。
+/// 自绘行尾要与 [AdaptiveSettingsNavigationRow] 同一枚箭头时用它，不在页面里按皮肤挑。
+class SettingsDisclosureChevron extends StatelessWidget {
+  const SettingsDisclosureChevron({super.key});
+
+  @override
+  Widget build(BuildContext context) => isGlassDesign(context)
+      ? const FushiAppleChevron()
+      : FushiIcon(
+          FushiIcons.chevronRight,
+          size: 20,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        );
+}
+
 /// 「玻璃」设计系统设置行的开关：与 [FushiSwitch] 的 Apple 分支同一枚
 /// [FushiAppleSwitch]（库 `GlassSwitch`，iOS 27 的 63×28 全胶囊轨 + 横向白色
 /// 胶囊圆钮，开 = systemGreen、关 = 灰轨，按下 / 拖动浮起玻璃透镜、画质跟随

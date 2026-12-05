@@ -179,10 +179,6 @@ bool isGlassDesignTheme(ThemeData theme) {
   return theme.extension<FushiGlassTheme>()?.glassDesign ?? false;
 }
 
-/// 「玻璃画质」设置行是否显示：只在 Apple（Cupertino）设计系统下（[isGlassDesign]
-/// 已排除墨水屏），M3E 不显示。
-bool glassQualitySettingVisible(BuildContext context) => isGlassDesign(context);
-
 /// eink 下把不定态进度（`value == null`）钉成 0：不定态是一条永不停歇的往复
 /// 动画，墨水屏上等于整条进度带持续局部刷新（残影 + 闪烁）；旁边的文案已经在
 /// 说「正在下载 / 同步中」，静止的空轨道足够表达。非 eink 原样返回。

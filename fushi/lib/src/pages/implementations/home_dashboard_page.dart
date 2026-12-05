@@ -2067,7 +2067,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         final double bottomInset = MediaQuery.paddingOf(context).bottom;
         // Apple 没有 FAB；编辑态底部换成编辑工具栏，FAB 让位。
         final bool resumeFab =
-            homeResumeFabEnabled(context) && !_editingWidgets;
+            HomeChromeSkin.of(context).resumeFabEnabled && !_editingWidgets;
         final Widget page;
         if (shellRedesignActive(context)) {
           page = _buildRedesignedDashboard(

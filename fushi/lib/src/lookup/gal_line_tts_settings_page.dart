@@ -316,9 +316,11 @@ class _GalLineTtsRulesPageState extends State<GalLineTtsRulesPage> {
 
   /// 分组里一整行的输入框：Apple 下直接交给分组排成表单行
   /// （[FushiAppleFormRowScope]，无填充框、行间分隔线），MD3 照旧按行内边距排。
-  Widget _groupField(FushiTextField field) => isGlassDesign(context)
-      ? field
-      : Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: field);
+  Widget _groupField(FushiTextField field) => settingsGroupFieldRow(
+    context,
+    field,
+    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+  );
 
   Widget _speakerSection() => AdaptiveSettingsSection(
     title: t.gal_line_tts_speaker_section,

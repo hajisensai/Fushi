@@ -14,7 +14,7 @@ import 'package:fushi/src/settings/settings_section_footer.dart';
 // 脚注件挪到了不碰 SettingsContext / AppModel 的叶子文件（守卫
 // `import_cycle_guard_test.dart`）；这里转出，原有 import 不用改。
 export 'package:fushi/src/settings/settings_section_footer.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
@@ -79,7 +79,7 @@ class SettingsSchemaSection extends StatelessWidget {
     // 排间距）；其余形态仍排在整个分组之后。
     final bool attachFooter =
         hasFooter &&
-        isGlassDesign(context) &&
+        _SchemaSkin.of(context).footerAttachesInGroupedForm &&
         FushiAppleMetrics.of(context).form;
     final List<Widget> rows = <Widget>[
       for (final SettingsItem item in section.items)
@@ -302,9 +302,6 @@ class SettingsSchemaItem extends StatefulWidget
       settingsContext.refresh();
     }
 
-    final bool glassDesktop =
-        isGlassDesign(context) && FushiAppleMetrics.of(context).desktop;
-
     return AdaptiveSettingsRow(
       // resolveTitle / resolveSubtitle：状态文本在渲染时求值（schema 树是缓存的常量树）。
       title: status.resolveTitle(settingsContext),
@@ -314,7 +311,10 @@ class SettingsSchemaItem extends StatefulWidget
       // 「Apple」桌面（macOS 系统设置）与 MD3（Android 16 设置）：动作按钮是
       // 行右侧的胶囊，不换到标题下方；窄到放不下时行自己会堆叠。Apple 触屏
       // 维持按钮在下。
-      controlBelow: onAction != null && isGlassDesign(context) && !glassDesktop,
+      controlBelow:
+          onAction != null &&
+          _SchemaSkin.of(context).statusActionBelowOnTouch &&
+          !FushiAppleMetrics.of(context).desktop,
       onTap: onAction == null ? null : runAction,
       trailing: onAction == null
           ? null
@@ -687,4 +687,33 @@ class _CommitOnReleaseSliderState extends State<_CommitOnReleaseSlider> {
       },
     );
   }
+}
+
+/// schema 渲染在两套设计系统下的版式取舍（页面级皮肤契约，[fushiSkinContractOf]）。
+final class _SchemaSkin implements FushiSkinContract {
+  const _SchemaSkin({
+    required this.footerAttachesInGroupedForm,
+    required this.statusActionBelowOnTouch,
+  });
+
+  static _SchemaSkin of(BuildContext context) =>
+      fushiSkinContractOf<_SchemaSkin>(
+        context,
+        material: const _SchemaSkin(
+          footerAttachesInGroupedForm: false,
+          statusActionBelowOnTouch: false,
+        ),
+        apple: const _SchemaSkin(
+          footerAttachesInGroupedForm: true,
+          statusActionBelowOnTouch: true,
+        ),
+      );
+
+  /// macOS 27 grouped form 下组尾说明贴在分组卡下（由分组排间距）；其余形态排在
+  /// 整个分组之后。
+  final bool footerAttachesInGroupedForm;
+
+  /// 状态行的动作按钮在触屏上换到标题下方（iOS「设置」）；桌面（macOS 系统设置）
+  /// 与 MD3（Android 16 设置）是行右侧的胶囊。
+  final bool statusActionBelowOnTouch;
 }

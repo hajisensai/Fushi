@@ -352,7 +352,6 @@ class _AiProviderSettingsSectionState
     // 状态标只有一个判据：[AiProviderConfig.isUsable]。
     final bool ready = draft.toConfig()?.isUsable ?? false;
     final String model = draft.model.trim();
-    final bool glass = isGlassDesign(context);
     return AdaptiveSettingsRow(
       key: ValueKey<String>('ai-provider-${draft.id}'),
       icon: _presetIcon(draft),
@@ -380,14 +379,7 @@ class _AiProviderSettingsSectionState
             ),
           ),
           const SizedBox(width: 6),
-          if (glass)
-            const FushiAppleChevron()
-          else
-            FushiIcon(
-              FushiIcons.chevronRight,
-              size: 20,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
+          const SettingsDisclosureChevron(),
         ],
       ),
     );
@@ -478,15 +470,13 @@ class _AiProviderSettingsSectionState
     final double rowInset = FushiDesignTokens.of(
       pageContext,
     ).spacing.rowHorizontal;
-    // Apple：直接是输入框的行交给分组排成表单行（[FushiAppleFormRowScope]），
-    // 不再自带内边距；其余（带开关 / 删除钮的组合行）照旧按行内边距排。
-    final bool glass = isGlassDesign(pageContext);
-    Widget field(Widget child) => glass && child is FushiAppleFormRowField
-        ? child
-        : Padding(
-            padding: EdgeInsets.fromLTRB(rowInset, 12, rowInset, 10),
-            child: child,
-          );
+    // Apple：直接是输入框的行交给分组排成表单行，不再自带内边距；其余（带开关 /
+    // 删除钮的组合行）照旧按行内边距排（[settingsGroupFieldRow]）。
+    Widget field(Widget child) => settingsGroupFieldRow(
+      pageContext,
+      child,
+      padding: EdgeInsets.fromLTRB(rowInset, 12, rowInset, 10),
+    );
 
     return Column(
       key: ValueKey<String>('ai-provider-${draft.id}-editor'),
@@ -2226,12 +2216,31 @@ const double _kAiChoiceMd3MaxWidth =
 
 /// [_AiChoiceButton] 在当前设计系统下的最大宽度：给 [AdaptiveSettingsRow.trailingWidth]，
 /// 让行的堆叠判据跟着按钮走（改 [_kAiChoiceLabelMaxWidth] 判据自动跟上）。
-double _aiChoiceMaxWidth(BuildContext context) => isGlassDesign(context)
-    ? GlassSettingsPopUpButton.maxFaceWidth(
-        context,
-        maxLabelWidth: _kAiChoiceLabelMaxWidth,
-      )
-    : _kAiChoiceMd3MaxWidth;
+double _aiChoiceMaxWidth(BuildContext context) =>
+    fushiSkinContractOf<_AiChoiceSkin>(
+      context,
+      material: _AiChoiceSkin.material,
+      apple: _AiChoiceSkin.apple,
+    ).maxWidth(context);
+
+/// [_AiChoiceButton] 两套实现的几何（页面级皮肤契约，与按钮的 [FushiSkinSwitch]
+/// 一一对应）。
+enum _AiChoiceSkin implements FushiSkinContract {
+  /// MD3 文字下拉按钮。
+  material,
+
+  /// Apple 弹出按钮（[GlassSettingsPopUpButton]）。
+  apple;
+
+  /// 按钮最大宽度：MD3 由按钮布局常量推出；Apple 取弹出按钮的最大面宽。
+  double maxWidth(BuildContext context) => switch (this) {
+    _AiChoiceSkin.material => _kAiChoiceMd3MaxWidth,
+    _AiChoiceSkin.apple => GlassSettingsPopUpButton.maxFaceWidth(
+      context,
+      maxLabelWidth: _kAiChoiceLabelMaxWidth,
+    ),
+  };
+}
 
 /// 设置行尾的单选弹出按钮：当前值 + 下拉箭头，点开菜单（当前项打勾）。
 ///

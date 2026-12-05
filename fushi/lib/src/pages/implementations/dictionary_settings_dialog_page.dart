@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, mapEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -670,14 +671,9 @@ class _UnavailableSourceNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ColorScheme colors = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
-    final Color background = glass
-        ? appleColorsOf(context).destructive.withValues(alpha: 0.12)
-        : colors.errorContainer;
-    final Color foreground = glass
-        ? appleColorsOf(context).destructive
-        : colors.onErrorContainer;
+    final (:Color background, :Color foreground) = _DictSettingsSkin.of(
+      context,
+    ).errorNotice(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.gap,
@@ -1070,15 +1066,10 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog> {
   }
 
   Widget _buildAiStatus(FushiDesignTokens tokens) {
-    final ColorScheme colors = Theme.of(context).colorScheme;
     final bool ok = _aiMessage == null || _aiMessage == t.dict_style_ai_applied;
-    final bool glass = isGlassDesign(context);
-    final Color background = glass
-        ? fushiNeutralBlockColor(context)
-        : (ok ? colors.tertiaryContainer : colors.errorContainer);
-    final Color foreground = glass
-        ? (ok ? colors.primary : appleColorsOf(context).destructive)
-        : (ok ? colors.onTertiaryContainer : colors.onErrorContainer);
+    final (:Color background, :Color foreground) = _DictSettingsSkin.of(
+      context,
+    ).aiStatus(context, ok: ok);
     return DecoratedBox(
       decoration: BoxDecoration(
         color: background,
@@ -1377,29 +1368,22 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog> {
       data: popupTheme,
       child: Builder(
         builder: (BuildContext context) {
-          final bool glass = isGlassDesign(context);
-          final BorderRadius previewRadius = glass
-              ? FushiAppleMetrics.of(context).groupBorderRadius
-              : FushiM3eShape.cardRadius;
+          // 皮肤按弹窗主题（可能是覆盖主题）解析。
+          final _DictSettingsSkin skin = _DictSettingsSkin.of(context);
+          final BorderRadius previewRadius = skin.previewRadius(context);
           final Color previewSurface =
-              _appModel.overrideDictionaryColor == null &&
-                  glass &&
-                  !isEinkTheme(context)
-              ? appleColorsOf(context).secondaryGroupedBackground
-              : popupCardSurface(
-                  scheme: popupTheme.colorScheme,
-                  override: _appModel.overrideDictionaryColor,
-                );
+              (_appModel.overrideDictionaryColor == null
+                  ? skin.previewDefaultSurface(context)
+                  : null) ??
+              popupCardSurface(
+                scheme: popupTheme.colorScheme,
+                override: _appModel.overrideDictionaryColor,
+              );
           return DecoratedBox(
             decoration: BoxDecoration(
               color: previewSurface,
               borderRadius: previewRadius,
-              border: Border.all(
-                color: glass
-                    ? appleColorsOf(context).separator
-                    : FushiDesignTokens.of(context).surfaces.outline,
-                width: glass ? fushiHairline(context) : 1,
-              ),
+              border: skin.previewBorder(context),
             ),
             child: ClipRRect(
               borderRadius: previewRadius,
@@ -1521,4 +1505,112 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog> {
       ],
     );
   }
+}
+
+/// 词典样式设置页在两套设计系统下的取值（页面级皮肤契约，[fushiSkinContractOf]）。
+sealed class _DictSettingsSkin implements FushiSkinContract {
+  const _DictSettingsSkin();
+
+  static _DictSettingsSkin of(BuildContext context) =>
+      fushiSkinContractOf<_DictSettingsSkin>(
+        context,
+        material: const _DictSettingsMaterialSkin(),
+        apple: const _DictSettingsAppleSkin(),
+      );
+
+  /// 词典文件失效提示块的底色 / 前景色。
+  ({Color background, Color foreground}) errorNotice(BuildContext context);
+
+  /// AI 配色结果状态块的底色 / 前景色（[ok] = 已应用）。
+  ({Color background, Color foreground}) aiStatus(
+    BuildContext context, {
+    required bool ok,
+  });
+
+  /// 弹窗预览框圆角。
+  BorderRadius previewRadius(BuildContext context);
+
+  /// 未自定义弹窗底色时预览框的底色；null = 跟弹窗卡面同色。
+  Color? previewDefaultSurface(BuildContext context);
+
+  /// 预览框描边。
+  BoxBorder previewBorder(BuildContext context);
+}
+
+final class _DictSettingsMaterialSkin extends _DictSettingsSkin {
+  const _DictSettingsMaterialSkin();
+
+  @override
+  ({Color background, Color foreground}) errorNotice(BuildContext context) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    return (
+      background: colors.errorContainer,
+      foreground: colors.onErrorContainer,
+    );
+  }
+
+  @override
+  ({Color background, Color foreground}) aiStatus(
+    BuildContext context, {
+    required bool ok,
+  }) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    return ok
+        ? (
+            background: colors.tertiaryContainer,
+            foreground: colors.onTertiaryContainer,
+          )
+        : (
+            background: colors.errorContainer,
+            foreground: colors.onErrorContainer,
+          );
+  }
+
+  @override
+  BorderRadius previewRadius(BuildContext context) => FushiM3eShape.cardRadius;
+
+  @override
+  Color? previewDefaultSurface(BuildContext context) => null;
+
+  @override
+  BoxBorder previewBorder(BuildContext context) =>
+      Border.all(color: FushiDesignTokens.of(context).surfaces.outline);
+}
+
+final class _DictSettingsAppleSkin extends _DictSettingsSkin {
+  const _DictSettingsAppleSkin();
+
+  @override
+  ({Color background, Color foreground}) errorNotice(BuildContext context) {
+    final Color destructive = appleColorsOf(context).destructive;
+    return (
+      background: destructive.withValues(alpha: 0.12),
+      foreground: destructive,
+    );
+  }
+
+  @override
+  ({Color background, Color foreground}) aiStatus(
+    BuildContext context, {
+    required bool ok,
+  }) => (
+    background: fushiNeutralBlockColor(context),
+    foreground: ok
+        ? Theme.of(context).colorScheme.primary
+        : appleColorsOf(context).destructive,
+  );
+
+  @override
+  BorderRadius previewRadius(BuildContext context) =>
+      FushiAppleMetrics.of(context).groupBorderRadius;
+
+  @override
+  Color? previewDefaultSurface(BuildContext context) =>
+      appleColorsOf(context).secondaryGroupedBackground;
+
+  @override
+  BoxBorder previewBorder(BuildContext context) => Border.all(
+    color: appleColorsOf(context).separator,
+    width: fushiHairline(context),
+  );
 }

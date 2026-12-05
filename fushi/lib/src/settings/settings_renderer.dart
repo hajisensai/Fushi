@@ -4,7 +4,7 @@ import 'package:fushi/src/settings/material_settings_renderer.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 设置渲染器的**唯一**选择点兼唯一构造点：玻璃 → [GlassSettingsRenderer]，
 /// 其余 → MD3 [MaterialSettingsRenderer]。设置主页、详情页、模块设置页签、
@@ -18,12 +18,15 @@ SettingsRenderer resolveSettingsRenderer(
   BuildContext context, {
   bool showDetailHeader = false,
 }) {
-  return isGlassDesign(context)
-      ? GlassSettingsRenderer(showDetailHeader: showDetailHeader)
-      : MaterialSettingsRenderer(showDetailHeader: showDetailHeader);
+  return fushiSkinContractOf<SettingsRenderer>(
+    context,
+    material: MaterialSettingsRenderer(showDetailHeader: showDetailHeader),
+    apple: GlassSettingsRenderer(showDetailHeader: showDetailHeader),
+  );
 }
 
-abstract class SettingsRenderer {
+/// 设置页的页面级皮肤契约：两个实现即两套设计系统。
+abstract class SettingsRenderer implements FushiSkinContract {
   Widget buildHomePage({
     required SettingsContext settingsContext,
     required List<SettingsDestination> destinations,

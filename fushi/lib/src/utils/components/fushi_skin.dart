@@ -29,6 +29,16 @@ class FushiSkinSwitch extends StatelessWidget {
     required this.apple,
   });
 
+  /// 只在 Apple 下存在的一块（说明文字、导航栏按钮……），M3E 下不占位。
+  const FushiSkinSwitch.appleOnly({super.key, required this.apple})
+    : material = _absent;
+
+  /// 只在 M3E（含墨水屏）下存在的一块，Apple 下不占位。
+  const FushiSkinSwitch.materialOnly({super.key, required this.material})
+    : apple = _absent;
+
+  static Widget _absent(BuildContext _) => const SizedBox.shrink();
+
   /// M3E（含墨水屏）实现。
   final WidgetBuilder material;
 
@@ -47,6 +57,27 @@ Future<T> fushiPresentBySkin<T>(
   required Future<T> Function() material,
   required Future<T> Function() apple,
 }) => isGlassDesign(context) ? apple() : material();
+
+/// 页面级皮肤契约的标记接口：一块 UI 在 M3E 与 Apple 下的**全部**差异（版式取舍、
+/// 圆角、间距、图标、哪套呈现器……）收成一个契约类型的两个实现，功能页经
+/// [fushiSkinContractOf] 拿到当前设计系统那一份，只读契约成员，不读皮肤。
+///
+/// 契约成员按**设计决策**命名（`titleOverlaysChrome`、`resultCardRadius`、
+/// `resumeFabEnabled`……），不暴露 `apple` / `glass` / `isMaterial` 这类皮肤布尔——
+/// 那等于把 [isGlassDesign] 换个名字带出去（棘轮 `skin_branch_leak_ratchet_test`
+/// 的「契约不转手皮肤布尔」一条守着）。
+///
+/// 本身与设计系统无关的纯类型标记（不渲染任何控件外观）。
+abstract interface class FushiSkinContract {}
+
+/// 按当前设计系统取页面级契约 [T] 的实现：[material]（M3E，含墨水屏）或 [apple]
+/// （Cupertino / liquid glass）。与 [FushiSkinSwitch] 同一判据，区别只在交出的是
+/// 契约对象而不是 widget——同一页里多处差异由一份契约统一回答。
+T fushiSkinContractOf<T extends FushiSkinContract>(
+  BuildContext context, {
+  required T material,
+  required T apple,
+}) => isGlassDesign(context) ? apple : material;
 
 /// 随设计系统解析的语义内容色：Apple 取系统色板（[appleColorsOf]），M3E（含墨水屏）
 /// 取 [ColorScheme] 的对应角色。功能页要「次要文字色 / 强调色 / 危险色」时读这里，
