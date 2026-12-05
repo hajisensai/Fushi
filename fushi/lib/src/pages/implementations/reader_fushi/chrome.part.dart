@@ -2791,7 +2791,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
       onExitReader: () {
         unawaited(_exitReaderBook());
       },
-      appModel: appModel,
       ref: ref,
       isFushiReader: true,
       initialSubPage: initialSubPage,
