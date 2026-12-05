@@ -3,12 +3,12 @@ import 'dart:io';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
-import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 
 import '../helpers/source_guard.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
 
 /// BUG-1888 回归：漫画阅读器必须有隐藏界面的方式。
 ///
@@ -19,7 +19,7 @@ import '../helpers/source_guard.dart';
 /// 三层断言：
 ///  1. 动作层：`mangaToggleChrome` 存在于 manga scope，且默认绑定 M / 手柄 Y
 ///     （与 [ShortcutAction.readerToggleChrome] 同键，跨阅读器复用肌肉记忆）。
-///  2. 解析层：[MangaFushiPage.inputActionForShortcut] 把它映射成
+///  2. 解析层：[mangaInputActionForShortcut] 把它映射成
 ///     [MangaReaderInputAction.toggleChrome]，且**不吃两道翻页门控**——webtoon
 ///     模式和词典弹窗可见时都必须照常解析出来。
 ///  3. 结构层：源码守卫钉住「顶栏受内容门控，返回键与唤回键**只**受
@@ -79,7 +79,7 @@ void main() {
       required bool dictionaryShown,
       required MangaReadingMode mode,
       bool crossPageStep = false,
-    }) => MangaFushiPage.inputActionForShortcut(
+    }) => mangaInputActionForShortcut(
       action: ShortcutAction.mangaToggleChrome,
       crossPageStep: crossPageStep,
       dictionaryShown: dictionaryShown,
@@ -114,7 +114,7 @@ void main() {
 
     test('不影响既有动作：翻页 / 关词典 / 退出的解析结果不变', () {
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.mangaPageForward,
           crossPageStep: false,
           dictionaryShown: false,
@@ -124,7 +124,7 @@ void main() {
         reason: 'webtoon 让位原生滚动这道门控必须原样保留',
       );
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.globalBack,
           crossPageStep: false,
           dictionaryShown: false,
@@ -133,7 +133,7 @@ void main() {
         MangaReaderInputAction.backOrExit,
       );
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.mangaDismissDict,
           crossPageStep: false,
           dictionaryShown: true,

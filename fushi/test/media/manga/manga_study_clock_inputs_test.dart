@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
@@ -16,6 +15,7 @@ import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
 import '../../helpers/source_guard.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
 
 /// 漫画学习计时的输入侧：缩放 / 平移喂空闲门、开始方式、快捷键、空闲门随设置刷新。
 ///
@@ -26,6 +26,12 @@ void main() {
   final String src = maskComments(
     File(
       'lib/src/media/manga/reader/manga_fushi_page.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n'),
+  );
+  // 输入解析与统一执行体归 MangaReaderInputController（第 5 批拆漫画页 State）。
+  final String input = maskComments(
+    File(
+      'lib/src/media/manga/reader/page/manga_reader_input_controller.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n'),
   );
   // 时钟 / 计时门 / 开始方式门 / 账本归 MangaStudySession（第 4 批拆漫画页 State）。
@@ -103,11 +109,12 @@ void main() {
           '          callback: (List<dynamic> _) => _study.touch(),',
         ),
       );
-      final String exec = methodBody(src, '  void _executeReaderInputAction(');
+      final String exec = methodBody(input, '  void execute(');
       final int pan = exec.indexOf('if (panStep != null) {');
       expect(pan, isNonNegative);
+      expect(src, contains('void inputHostTouchStudy() => _study.touch();'));
       expect(
-        exec.indexOf('_study.touch();', pan),
+        exec.indexOf('_host.inputHostTouchStudy();', pan),
         allOf(isNonNegative, lessThan(exec.indexOf('return;', pan))),
         reason: '键盘平移（Ctrl+方向键）同样是在读',
       );
@@ -324,7 +331,7 @@ void main() {
       for (final bool dictionaryShown in <bool>[false, true]) {
         for (final MangaReadingMode mode in MangaReadingMode.values) {
           expect(
-            MangaFushiPage.inputActionForShortcut(
+            mangaInputActionForShortcut(
               action: ShortcutAction.mangaOpenStatistics,
               crossPageStep: false,
               dictionaryShown: dictionaryShown,
@@ -333,7 +340,7 @@ void main() {
             MangaReaderInputAction.openStatistics,
           );
           expect(
-            MangaFushiPage.inputActionForShortcut(
+            mangaInputActionForShortcut(
               action: ShortcutAction.mangaToggleStudyClock,
               crossPageStep: false,
               dictionaryShown: dictionaryShown,
@@ -346,15 +353,27 @@ void main() {
     });
 
     test('执行体与控制条统计键 / 计时键同一入口', () {
-      final String exec = methodBody(src, '  void _executeReaderInputAction(');
+      final String exec = methodBody(input, '  void execute(');
       final RegExpMatch? stats = RegExp(
         r'if \(action == MangaReaderInputAction\.openStatistics\) \{[\s\S]*?return;',
       ).firstMatch(exec);
-      expect(stats?.group(0), contains('_openMangaStatistics()'));
+      expect(stats?.group(0), contains('_host.inputHostOpenStatistics();'));
+      expect(
+        src,
+        contains(
+          'void inputHostOpenStatistics() => unawaited(_openMangaStatistics());',
+        ),
+      );
       final RegExpMatch? timer = RegExp(
         r'if \(action == MangaReaderInputAction\.toggleStudyClock\) \{[\s\S]*?return;',
       ).firstMatch(exec);
-      expect(timer?.group(0), contains('_toggleStudyClockManualPause();'));
+      expect(timer?.group(0), contains('_host.inputHostToggleStudyClock();'));
+      expect(
+        src,
+        contains(
+          'void inputHostToggleStudyClock() => _toggleStudyClockManualPause();',
+        ),
+      );
       // 纯状态切换：不先关查词弹窗。
       expect(timer?.group(0), isNot(contains('clearDictionaryResult')));
     });

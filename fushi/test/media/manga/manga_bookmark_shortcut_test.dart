@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
-import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
@@ -11,6 +10,7 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 import '../../helpers/source_guard.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
 
 /// 反馈 FhspOXxPl_：漫画阅读器「添加当前页为书签」快捷键。
 ///
@@ -21,6 +21,12 @@ void main() {
   final String src = maskComments(
     File(
       'lib/src/media/manga/reader/manga_fushi_page.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n'),
+  );
+  // 输入解析与统一执行体归 MangaReaderInputController（第 5 批拆漫画页 State）。
+  final String input = maskComments(
+    File(
+      'lib/src/media/manga/reader/page/manga_reader_input_controller.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n'),
   );
 
@@ -86,7 +92,7 @@ void main() {
       for (final MangaReadingMode mode in MangaReadingMode.values) {
         for (final bool crossPageStep in <bool>[false, true]) {
           expect(
-            MangaFushiPage.inputActionForShortcut(
+            mangaInputActionForShortcut(
               action: ShortcutAction.mangaToggleBookmark,
               crossPageStep: crossPageStep,
               dictionaryShown: dictionaryShown,
@@ -104,9 +110,7 @@ void main() {
     test('默认绑定下含 B / M / I / P 的 bridge token', () {
       final FushiShortcutRegistry registry = FushiShortcutRegistry()
         ..loadDefaults(TargetPlatform.windows);
-      final List<String> tokens = MangaFushiPage.commandKeyBridgeTokens(
-        registry,
-      );
+      final List<String> tokens = mangaCommandKeyBridgeTokens(registry);
       expect(tokens, containsAll(<String>['KeyB', 'KeyM', 'KeyI', 'KeyP']));
     });
 
@@ -124,9 +128,7 @@ void main() {
             ],
           ),
         );
-      final List<String> tokens = MangaFushiPage.commandKeyBridgeTokens(
-        registry,
-      );
+      final List<String> tokens = mangaCommandKeyBridgeTokens(registry);
       expect(tokens, contains('Ctrl+KeyK'));
       expect(tokens, isNot(contains('KeyB')));
       // 桥回传的 token 能被同一套反解析吃回去，并解析到本动作。
@@ -156,19 +158,15 @@ void main() {
             ],
           ),
         );
-      final List<String> tokens = MangaFushiPage.commandKeyBridgeTokens(
-        registry,
-      );
+      final List<String> tokens = mangaCommandKeyBridgeTokens(registry);
       expect(tokens, isNot(contains('ArrowLeft')));
       expect(tokens, isNot(contains('Ctrl+ArrowUp')));
-      expect(MangaFushiPage.navigationKeyBridgeScript, contains("'ArrowLeft'"));
-      expect(MangaFushiPage.panKeyBridgeScript, contains("'Ctrl+ArrowUp'"));
+      expect(mangaNavigationKeyBridgeScript, contains("'ArrowLeft'"));
+      expect(mangaPanKeyBridgeScript, contains("'Ctrl+ArrowUp'"));
     });
 
     test('生成的脚本：独立 handler、带 token、按住不连发、独占', () {
-      final String script = MangaFushiPage.commandKeyBridgeScript(<String>[
-        'KeyB',
-      ]);
+      final String script = mangaCommandKeyBridgeScript(<String>['KeyB']);
       expect(script, contains('__fushiKeyBridgeInstalled_onMangaCommandKey'));
       expect(script, contains("callHandler('onMangaCommandKey'"));
       expect(script, contains("'KeyB'"));
@@ -179,13 +177,14 @@ void main() {
 
   group('页面接线（源码守卫）', () {
     test('执行体与书签面板「当前页」一行同一入口', () {
-      final String exec = methodBody(src, '  void _executeReaderInputAction(');
+      final String exec = methodBody(input, '  void execute(');
       final RegExpMatch? block = RegExp(
         r'if \(action == MangaReaderInputAction\.toggleBookmark\) \{[\s\S]*?return;',
       ).firstMatch(exec);
       expect(block, isNotNull);
+      expect(block!.group(0), contains('_host.inputHostToggleBookmark();'));
       expect(
-        block!.group(0),
+        methodBody(src, '  void inputHostToggleBookmark()'),
         contains('_toggleBookmarkHere(_bookmarkOnScreen())'),
       );
     });
@@ -194,24 +193,21 @@ void main() {
       expect(
         RegExp(
           r"handlerName: 'onMangaCommandKey',\s*callback: \(List<dynamic> args\) \{"
-          r'[\s\S]*?_handleNativeNavigationKey\(args\[0\] as String\);',
+          r'[\s\S]*?_input\.handleBridgeToken\(args\[0\] as String\);',
         ).hasMatch(src),
         isTrue,
       );
       expect(
         RegExp(
-          r'MangaFushiPage\.commandKeyBridgeScript\(\s*'
-          r'MangaFushiPage\.commandKeyBridgeTokens\(appModel\.shortcutRegistry\),',
+          r'mangaCommandKeyBridgeScript\(\s*'
+          r'mangaCommandKeyBridgeTokens\(appModel\.shortcutRegistry\),',
         ).hasMatch(src),
         isTrue,
       );
     });
 
     test('桥 token 用 fromBridgeToken 反解析（认小键盘 DOM code）', () {
-      final String handler = methodBody(
-        src,
-        '  bool _handleNativeNavigationKey(',
-      );
+      final String handler = methodBody(input, '  bool handleBridgeToken(');
       expect(handler, contains('InputBinding.fromBridgeToken(key)'));
     });
   });

@@ -15,7 +15,7 @@ import '../ratchet.dart';
 /// 就成了未处理异步错误、用户什么也看不到。所以原语的每一处使用都必须落在边界里。
 ///
 /// 原语（按解析出的元素认）：`OnlineMangaLibraryService.selectChapter`（含子类沿覆写链的覆写）与漫画
-/// 阅读器状态类 `_MangaFushiPageState` 的 `_openShelfChapter`。换章 `_switchToChapter` 不是原语：它自己
+/// 阅读器章节装载器 `MangaChapterLoader` 的 `openShelfChapter`。换章 `_switchToChapter` 不是原语：它自己
 /// 就是一个边界（体内 try，catch 经 `reportMangaChapterNavigationFailure` 呈现），本规则照样查它体内的原语。
 ///
 /// 一次使用（调用或 tear-off；文档注释里的引用不算）必须满足下面之一：
@@ -46,8 +46,8 @@ class MangaChapterNavigationBoundaryRule extends RatchetedRule {
 
   static const String ruleName = MangaChapterNavigationBoundary.ruleName;
 
-  /// 阅读器状态类：私有原语 `_openShelfChapter` 的宿主。
-  static const String readerStateClass = '_MangaFushiPageState';
+  /// 阅读器章节装载器：原语 `openShelfChapter` 的宿主。
+  static const String chapterLoaderClass = 'MangaChapterLoader';
 
   static const String serviceClass = 'OnlineMangaLibraryService';
 
@@ -136,8 +136,9 @@ class _Collector extends CodeVisitor {
     if (element is! MethodElement) return false;
     final Element? owner = element.enclosingElement;
     if (owner is! InterfaceElement) return false;
-    if (element.name == '_openShelfChapter') {
-      return owner.name == MangaChapterNavigationBoundaryRule.readerStateClass;
+    if (element.name == 'openShelfChapter') {
+      return owner.name ==
+          MangaChapterNavigationBoundaryRule.chapterLoaderClass;
     }
     if (element.name != 'selectChapter') return false;
     // 沿覆写链：服务类自己，或它的任何子类（覆写的 selectChapter 解析到子类的方法元素）。
