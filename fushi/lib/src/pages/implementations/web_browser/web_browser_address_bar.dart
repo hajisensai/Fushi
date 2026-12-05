@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/web_browser/web_browser_layout.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -279,10 +278,13 @@ class WebBrowserAddressBarState extends State<WebBrowserAddressBar> {
 
   Widget _buildDisplay(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final Color fill = glass
-        ? appleColorsOf(context).tertiaryFill
-        : theme.colorScheme.surfaceContainerHighest;
+    final Color fill = fushiStyleBySkin<_AddressFieldStyle>(
+      context,
+      material: () =>
+          _AddressFieldStyle(fill: theme.colorScheme.surfaceContainerHighest),
+      apple: () =>
+          _AddressFieldStyle(fill: appleColorsOf(context).tertiaryFill),
+    ).fill;
     final Color dim = FushiRoleColors.of(context).secondaryLabel;
     final Uri? url = widget.url;
     final TextStyle base = theme.textTheme.bodyMedium ?? const TextStyle();
@@ -430,4 +432,13 @@ class WebBrowserAddressBarState extends State<WebBrowserAddressBar> {
       ),
     );
   }
+}
+
+/// 地址栏（未编辑态）的底：M3E surfaceContainerHighest，Apple tertiarySystemFill
+/// （Safari 地址栏）。
+@immutable
+final class _AddressFieldStyle implements FushiSkinStyle {
+  const _AddressFieldStyle({required this.fill});
+
+  final Color fill;
 }

@@ -35,7 +35,6 @@ import 'package:fushi/src/media/video/iptv_playlist_import_dialog.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/media_sources_view.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_header_more_button.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -45,6 +44,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/media/media_extensions.dart' show kVideoExtensions;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 
@@ -357,7 +357,13 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
 
   /// 刮削三件套（IM18）。Material：平铺「整库刮削」「后台任务」，「清空刮削
   /// 记录」进 ⋯（放不下时浮动顶栏自适应收纳再收）；Apple：三项都进大标题行的 ⋯。
-  Widget _buildHeader(bool busy) {
+  Widget _buildHeader(bool busy) => FushiSkinSwitch(
+    material: (_) => _header(busy, scrapeInMenu: false),
+    apple: (_) => _header(busy, scrapeInMenu: true),
+  );
+
+  /// [scrapeInMenu]：「整库刮削」「后台任务」也收进 ⋯（Apple 大标题行），否则平铺。
+  Widget _header(bool busy, {required bool scrapeInMenu}) {
     final Future<void> Function()? scrapeAll = widget.onScrapeAll;
     final VoidCallback? openTasks = widget.onOpenScrapeTasks;
     final bool canClear = widget.onClearAllScrapeRecords != null;
@@ -386,14 +392,13 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
       enabled: !busy,
       onSelected: _clearAllScrapeRecords,
     );
-    final bool apple = isGlassDesign(context);
     final List<FushiHeaderMoreEntry> moreEntries = <FushiHeaderMoreEntry>[
-      if (apple && scrapeAll != null) scrapeAllEntry,
-      if (apple && openTasks != null) tasksEntry,
+      if (scrapeInMenu && scrapeAll != null) scrapeAllEntry,
+      if (scrapeInMenu && openTasks != null) tasksEntry,
       if (canClear) clearEntry,
     ];
     final List<Widget> actions = <Widget>[
-      if (!apple && scrapeAll != null)
+      if (!scrapeInMenu && scrapeAll != null)
         FushiIconButton(
           key: const ValueKey<String>('video-import-scrape-all'),
           tooltip: t.scrape_all,
@@ -404,7 +409,7 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
             if (!_busy) unawaited(scrapeAll());
           },
         ),
-      if (!apple && openTasks != null)
+      if (!scrapeInMenu && openTasks != null)
         FushiIconButton(
           key: const ValueKey<String>('video-import-scrape-tasks'),
           tooltip: t.video_source_scrape_tasks_open,
