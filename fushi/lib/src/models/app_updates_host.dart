@@ -7,8 +7,7 @@ import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/feedback/feedback_reply_alerts.dart'
-    show feedbackReplyNotificationsEnabled;
+import 'package:fushi/src/feedback/feedback_reply_pref.dart';
 import 'package:fushi/src/feedback/feedback_reply_state.dart'
     show decodeFeedbackNotificationPayload;
 import 'package:fushi/src/media/listening_reminder.dart'
@@ -53,6 +52,19 @@ class AppUpdateNotificationRoutes {
   openUpdateFeedEntry;
 }
 
+/// [AppUpdatesHost] 对宿主（AppModel）的最小接口：每次用到时现读当前这一代的连接、
+/// 偏好仓库与就绪状态（不在构造时绑定某一代）。
+abstract interface class AppUpdatesContext {
+  /// 当前这一代的连接。
+  FushiDatabase get database;
+
+  /// 当前这一代的偏好仓库。
+  PreferencesRepository get prefsRepo;
+
+  /// 库会话是否已开（换库窗口里为 false）。
+  bool get isDatabaseReady;
+}
+
 /// 更新提醒这一域（架构重构 F7 第二轮）：本进程唯一的系统通知后端、更新中心的投递服务
 /// （[feed]）、后台更新检查调度、安装统计心跳、系统通知点击路由。
 ///
@@ -60,13 +72,12 @@ class AppUpdateNotificationRoutes {
 /// 代码路径，所以「谁用谁建」，用不到的进程一分钱不花。[feed] 握着当代连接与偏好仓库，
 /// 随库会话换代（登记在 [ownerScope] 给出的那一代上）。
 ///
-/// 依赖全部由构造参数注入（当代连接 / 偏好 / 生命周期都是现取的闭包）；在线源宿主相关的
+/// 依赖由构造参数注入（当代连接 / 偏好 / 就绪状态经 [AppUpdatesContext] 现读，生命周期
+/// 是现取的闭包）；在线源宿主相关的
 /// 探针表由装配方给（[probes]），本类只负责把它们登记成库上的后台工作、按开关门控、排期。
 class AppUpdatesHost {
   AppUpdatesHost({
-    required FushiDatabase Function() database,
-    required PreferencesRepository Function() prefs,
-    required bool Function() isDatabaseReady,
+    required AppUpdatesContext context,
     required ResourceScope Function() ownerScope,
     required Map<UpdateFeedKind, UpdateProbe> Function(UpdateFeedService feed)
     probes,
@@ -74,9 +85,7 @@ class AppUpdatesHost {
     required String Function() executableVersion,
     required UpdateChannel Function() channel,
     required AppUpdateNotificationRoutes routes,
-  }) : _database = database,
-       _prefs = prefs,
-       _isDatabaseReady = isDatabaseReady,
+  }) : _context = context,
        _ownerScope = ownerScope,
        _probes = probes,
        _extensionKinds = extensionKinds,
@@ -84,9 +93,10 @@ class AppUpdatesHost {
        _channel = channel,
        _routes = routes;
 
-  final FushiDatabase Function() _database;
-  final PreferencesRepository Function() _prefs;
-  final bool Function() _isDatabaseReady;
+  final AppUpdatesContext _context;
+
+  /// 当前这一代的偏好仓库（每次现读）。
+  PreferencesRepository get _prefs => _context.prefsRepo;
   final ResourceScope Function() _ownerScope;
   final Map<UpdateFeedKind, UpdateProbe> Function(UpdateFeedService feed)
   _probes;
@@ -106,8 +116,8 @@ class AppUpdatesHost {
   UpdateFeedService get feed => _feedSlot.obtain(
     _ownerScope(),
     () => UpdateFeedService(
-      database: _database(),
-      prefs: _prefs(),
+      database: _context.database,
+      prefs: _prefs,
       notifier: systemNotifier,
       notificationText: localizedUpdateNotificationText,
     ),
@@ -147,14 +157,14 @@ class AppUpdatesHost {
       await _routes.openFeedbackTicket(context, feedbackId);
       return;
     }
-    if (!_isDatabaseReady()) return;
+    if (!_context.isDatabaseReady) return;
     final UpdateNotificationPayload? payload = UpdateNotificationPayload.decode(
       response.payload,
     );
     final UpdateFeedEntryRow? entry =
         payload == null || response.actionId == kUpdateNotificationActionViewAll
         ? null
-        : await _database().getUpdateFeedEntry(payload.entryId);
+        : await _context.database.getUpdateFeedEntry(payload.entryId);
     if (!context.mounted) return;
     if (entry == null) {
       await _routes.openUpdatesCenter(context, feed);
@@ -236,7 +246,7 @@ class AppUpdatesHost {
   void startUpdateChecks() {
     if (_scheduler != null) return;
     final UpdateFeedService feed = this.feed;
-    final PreferencesRepository prefs = _prefs();
+    final PreferencesRepository prefs = _prefs;
     // 通知后端在这里（HomePage 已就绪、navigator 已存在）初始化：点击回调与
     // 冷启动回放都要有可跳转的 context。
     // 反馈回复提醒共用同一个通知后端：更新提醒的系统通知关着、反馈回复开着时，
@@ -247,13 +257,13 @@ class AppUpdatesHost {
       ),
     );
     final UpdateCheckScheduler scheduler = UpdateCheckScheduler(
-      db: _database(),
+      db: _context.database,
       // 番剧新集域只看 `video_library_auto_update`，不看提醒开关（见
       // [updateCheckKindGate]）。
       isKindEnabled: updateCheckKindGate(
-        videoLibraryAutoUpdate: () => _prefs().videoLibraryAutoUpdate,
+        videoLibraryAutoUpdate: () => _prefs.videoLibraryAutoUpdate,
         notifyEnabled: (UpdateFeedKind kind) =>
-            _prefs().get(updateFeedEnabledPref(kind)),
+            _prefs.get(updateFeedEnabledPref(kind)),
       ),
       // BUG-5387 审查遗留：后台更新探针都是后台写手（联网查新集 / 新章节并写库、
       // 投递更新中心），统一登记成当前库的后台工作——换库时关库等它们停稳，在途
@@ -293,7 +303,7 @@ class AppUpdatesHost {
     Map<UpdateFeedKind, UpdateProbe> probes,
   ) => <UpdateFeedKind, UpdateProbe>{
     for (final MapEntry<UpdateFeedKind, UpdateProbe> entry in probes.entries)
-      entry.key: () => _database().runBackgroundWork<void>(
+      entry.key: () => _context.database.runBackgroundWork<void>(
         'updates.${entry.key.name}',
         (DatabaseWorkToken _) => entry.value(),
       ),

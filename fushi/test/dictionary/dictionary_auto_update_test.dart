@@ -201,7 +201,7 @@ void main() {
     );
     expect(
       RegExp(
-        r'try \{\s*await dictRepo\.updateDictionaryMetadata\([\s\S]*?\);\s*\} on Exception catch',
+        r'try \{\s*await _dictRepo\.updateDictionaryMetadata\([\s\S]*?\);\s*\} on Exception catch',
       ).hasMatch(body),
       isTrue,
       reason: '调用方 unawaited：落库失败必须就地捕获并记日志，不能漏成 zone 错误',

@@ -231,7 +231,10 @@ void main() {
     final int end = src.indexOf('},', start);
     expect(end, greaterThan(start));
     final String body = src.substring(start, end);
-    expect(body.contains('await _rescheduleDictsForLookupView()'), isTrue);
+    expect(
+      body.contains('await dictionaryLookup.rescheduleForLookupView()'),
+      isTrue,
+    );
     final String mirrors = File(
       'lib/src/models/app_pref_mirrors.dart',
     ).readAsStringSync();
@@ -247,6 +250,6 @@ void main() {
       reason: '这条镜像只在作品叠加层进出时重放',
     );
     expect(body.contains('await FushiDicts.loadPendingAsync()'), isTrue);
-    expect(body.contains('_rebuildDictPathsCache()'), isFalse);
+    expect(body.contains('requestEngineReschedule()'), isFalse);
   });
 }

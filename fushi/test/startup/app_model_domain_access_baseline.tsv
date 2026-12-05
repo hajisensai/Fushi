@@ -81,6 +81,7 @@ lib/src/media/video/video_ocr_cli_consent.dart	4
 lib/src/media/video/video_settings_actions.dart	30
 lib/src/media/video/video_settings_cli.dart	13
 lib/src/media/video/video_settings_cli_ops.dart	5
+lib/src/models/app_updates_host.dart	1
 lib/src/models/dictionary_lookup_service.dart	2
 lib/src/models/dictionary_maintenance_service.dart	2
 lib/src/ops/ctl_ai_download_routes.dart	2

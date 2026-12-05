@@ -1006,6 +1006,7 @@ class AppModel
         AudioProductionHost,
         ExternalStorageAccess,
         DictionaryServicesHost,
+        AppUpdatesContext,
         StudyGoalHost,
         TrackingSeriesCardHost,
         AiringCalendarHost,
@@ -1895,6 +1896,7 @@ class AppModel
   /// 它是装载状态（`@loadState`）：只当**库的**生命周期门用（换库窗口里不取 [database]、
   /// 不开新的库工作），每一处在 lint 账本里写明理由；不拿它门控偏好读取给默认值——偏好
   /// 直接读 [prefsRepo]（换库窗口里是上一代已装载的值）。
+  @override
   @loadState
   bool get isDatabaseReady => _session?.isOpen ?? false;
 
@@ -2454,9 +2456,7 @@ class AppModel
   /// 通知点击路由。进程级、懒；更新中心的投递服务随库会话换代（[_ownerScope]）。界面入口与
   /// 在线源探针表是这里接的线。Riverpod 侧经 [appUpdatesProvider] 取。
   late final AppUpdatesHost appUpdates = AppUpdatesHost(
-    database: () => database,
-    prefs: () => prefsRepo,
-    isDatabaseReady: () => isDatabaseReady,
+    context: this,
     ownerScope: () => _ownerScope,
     probes: _updateProbes,
     extensionKinds: () => _extensionHostsForUpdateCheck.keys.toSet(),
