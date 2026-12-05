@@ -64,9 +64,9 @@ void main() {
       contains('final int? nextEpisode = _autoAdvanceTargetEpisode();'),
     );
     expect(
-      fn,
+      compactCode(fn),
       contains(
-        'appModel.prefsRepo.videoPlaylistOrder == VideoPlaylistOrder.sequential',
+        'appModel.prefsRepo.videoPlaylistOrder==VideoPlaylistOrder.sequential',
       ),
     );
     expect(
