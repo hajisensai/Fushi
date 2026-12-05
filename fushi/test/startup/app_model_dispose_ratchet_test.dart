@@ -113,7 +113,7 @@ const List<String> _mutableFieldBaseline = <String>[
   '_trackingPluginManager',
   '_trackingPluginProviders',
   '_fileExportManager',
-  '_localAudioManagerOrNull',
+  '_localAudioOrNull',
   '_packageInfo',
   '_initInFlight',
   '_initError',

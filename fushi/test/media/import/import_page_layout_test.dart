@@ -33,6 +33,7 @@ import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import '../../helpers/ast_receiver.dart';
 import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
@@ -607,7 +608,7 @@ void main() {
               for (final MethodInvocation call in nodesOf<MethodInvocation>(
                 unit,
               ))
-                if (call.target == null &&
+                if (isBareCall(call) &&
                     call.methodName.name == 'FushiSkinSwitch')
                   <String, String>{
                     for (final Argument a in call.argumentList.arguments)

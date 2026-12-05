@@ -200,17 +200,18 @@ List<SkinRead> skinContractFlagReads(MaskedSources sources) {
             when members.contains(identifier.name) =>
           identifier,
         PropertyAccess(
-          :final Expression? target,
+          :final Expression? realTarget,
           :final SimpleIdentifier propertyName,
         )
-            when !ownReceiver(target) && members.contains(propertyName.name) =>
+            when !ownReceiver(realTarget) &&
+                members.contains(propertyName.name) =>
           propertyName,
         MethodInvocation(
-          :final Expression? target,
+          :final Expression? realTarget,
           :final SimpleIdentifier methodName,
         )
-            when target != null &&
-                !ownReceiver(target) &&
+            when realTarget != null &&
+                !ownReceiver(realTarget) &&
                 members.contains(methodName.name) =>
           methodName,
         _ => null,
