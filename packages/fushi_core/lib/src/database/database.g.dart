@@ -100424,6 +100424,10 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     'idx_video_download_jobs_target_source',
     'CREATE INDEX idx_video_download_jobs_target_source ON video_download_jobs (target_source_id)',
   );
+  late final Index idxVideoDownloadJobsMetadataIdentity = Index(
+    'idx_video_download_jobs_metadata_identity',
+    'CREATE INDEX idx_video_download_jobs_metadata_identity ON video_download_jobs (lower(trim(metadata_provider)), lower(trim(external_id)))',
+  );
   late final Index idxVideoDownloadJobFilesJobStatus = Index(
     'idx_video_download_job_files_job_status',
     'CREATE INDEX idx_video_download_job_files_job_status ON video_download_job_files (job_id, status)',
@@ -100767,6 +100771,7 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     idxVideoDownloadJobsTorrentHash,
     idxVideoDownloadJobsBackendTaskId,
     idxVideoDownloadJobsTargetSource,
+    idxVideoDownloadJobsMetadataIdentity,
     idxVideoDownloadJobFilesJobStatus,
     idxVideoDownloadJobSubtitlesJobStatus,
     idxVideoDownloadSubscriptionsClaim,

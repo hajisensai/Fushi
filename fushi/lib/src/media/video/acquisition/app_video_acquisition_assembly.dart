@@ -36,6 +36,7 @@ export 'package:fushi_engine/media/video/acquisition/host_video_acquisition_asse
     show
         matchingVideoDiscoverySubscriptions,
         resolveAiAcquisitionPresence,
+        videoDiscoveryIdentityKeys,
         videoDiscoveryIdentityMatches;
 
 /// 「AI 下视频」组合根从宿主读的东西（AppModel 实现）：本机偏好与库、模块开关、下载中心、

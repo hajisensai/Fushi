@@ -207,6 +207,7 @@ void main() {
       'idx_video_download_jobs_torrent_hash',
       'idx_video_download_jobs_backend_task_id',
       'idx_video_download_jobs_target_source',
+      'idx_video_download_jobs_metadata_identity',
     ]) {
       await fresh.customStatement('DROP INDEX "$index"');
     }

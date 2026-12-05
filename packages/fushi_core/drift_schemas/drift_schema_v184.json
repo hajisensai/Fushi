@@ -17977,6 +17977,20 @@
     {
       "id": 175,
       "references": [
+        112
+      ],
+      "type": "index",
+      "data": {
+        "on": 112,
+        "name": "idx_video_download_jobs_metadata_identity",
+        "sql": "CREATE INDEX idx_video_download_jobs_metadata_identity ON video_download_jobs (lower(trim(metadata_provider)), lower(trim(external_id)))",
+        "unique": false,
+        "columns": []
+      }
+    },
+    {
+      "id": 176,
+      "references": [
         113
       ],
       "type": "index",
@@ -17998,7 +18012,7 @@
       }
     },
     {
-      "id": 176,
+      "id": 177,
       "references": [
         114
       ],
@@ -18021,7 +18035,7 @@
       }
     },
     {
-      "id": 177,
+      "id": 178,
       "references": [
         115
       ],
@@ -18048,7 +18062,7 @@
       }
     },
     {
-      "id": 178,
+      "id": 179,
       "references": [
         116
       ],
@@ -18067,7 +18081,7 @@
       }
     },
     {
-      "id": 179,
+      "id": 180,
       "references": [
         116
       ],
@@ -18098,7 +18112,7 @@
       }
     },
     {
-      "id": 180,
+      "id": 181,
       "references": [
         87
       ],
@@ -18121,7 +18135,7 @@
       }
     },
     {
-      "id": 181,
+      "id": 182,
       "references": [
         119
       ],
@@ -18144,7 +18158,7 @@
       }
     },
     {
-      "id": 182,
+      "id": 183,
       "references": [
         119
       ],
@@ -18158,7 +18172,7 @@
       }
     },
     {
-      "id": 183,
+      "id": 184,
       "references": [
         119
       ],
@@ -18189,7 +18203,7 @@
       }
     },
     {
-      "id": 184,
+      "id": 185,
       "references": [
         122
       ],
@@ -18212,7 +18226,7 @@
       }
     },
     {
-      "id": 185,
+      "id": 186,
       "references": [
         122
       ],
@@ -18231,7 +18245,7 @@
       }
     },
     {
-      "id": 186,
+      "id": 187,
       "references": [
         123
       ],
@@ -18258,7 +18272,7 @@
       }
     },
     {
-      "id": 187,
+      "id": 188,
       "references": [
         123
       ],
@@ -18281,7 +18295,7 @@
       }
     },
     {
-      "id": 188,
+      "id": 189,
       "references": [
         124
       ],
@@ -18300,7 +18314,7 @@
       }
     },
     {
-      "id": 189,
+      "id": 190,
       "references": [
         124
       ],
@@ -18323,7 +18337,7 @@
       }
     },
     {
-      "id": 190,
+      "id": 191,
       "references": [
         142
       ],
@@ -18346,7 +18360,7 @@
       }
     },
     {
-      "id": 191,
+      "id": 192,
       "references": [
         142
       ],
@@ -18369,7 +18383,7 @@
       }
     },
     {
-      "id": 192,
+      "id": 193,
       "references": [
         142
       ],
@@ -18388,7 +18402,7 @@
       }
     },
     {
-      "id": 193,
+      "id": 194,
       "references": [
         143
       ],
@@ -18407,7 +18421,7 @@
       }
     },
     {
-      "id": 194,
+      "id": 195,
       "references": [
         143
       ],
@@ -18430,7 +18444,7 @@
       }
     },
     {
-      "id": 195,
+      "id": 196,
       "references": [],
       "type": "table",
       "data": {
@@ -18819,7 +18833,7 @@
       }
     },
     {
-      "id": 196,
+      "id": 197,
       "references": [],
       "type": "table",
       "data": {
@@ -18866,7 +18880,7 @@
       }
     },
     {
-      "id": 197,
+      "id": 198,
       "references": [],
       "type": "table",
       "data": {
@@ -19027,7 +19041,7 @@
       }
     },
     {
-      "id": 198,
+      "id": 199,
       "references": [],
       "type": "table",
       "data": {
@@ -19104,7 +19118,7 @@
       }
     },
     {
-      "id": 199,
+      "id": 200,
       "references": [],
       "type": "table",
       "data": {
@@ -19173,7 +19187,7 @@
       }
     },
     {
-      "id": 200,
+      "id": 201,
       "references": [],
       "type": "table",
       "data": {
@@ -19295,7 +19309,7 @@
       }
     },
     {
-      "id": 201,
+      "id": 202,
       "references": [],
       "type": "table",
       "data": {
@@ -19406,7 +19420,7 @@
       }
     },
     {
-      "id": 202,
+      "id": 203,
       "references": [],
       "type": "table",
       "data": {
@@ -19501,7 +19515,7 @@
       }
     },
     {
-      "id": 203,
+      "id": 204,
       "references": [],
       "type": "table",
       "data": {
@@ -19578,9 +19592,9 @@
       }
     },
     {
-      "id": 204,
+      "id": 205,
       "references": [
-        203
+        204
       ],
       "type": "table",
       "data": {
@@ -19666,7 +19680,7 @@
       }
     },
     {
-      "id": 205,
+      "id": 206,
       "references": [],
       "type": "table",
       "data": {
@@ -19833,7 +19847,7 @@
       }
     },
     {
-      "id": 206,
+      "id": 207,
       "references": [],
       "type": "table",
       "data": {
@@ -19948,7 +19962,7 @@
       }
     },
     {
-      "id": 207,
+      "id": 208,
       "references": [],
       "type": "table",
       "data": {
@@ -20079,7 +20093,7 @@
       }
     },
     {
-      "id": 208,
+      "id": 209,
       "references": [],
       "type": "table",
       "data": {
@@ -20200,7 +20214,7 @@
       }
     },
     {
-      "id": 209,
+      "id": 210,
       "references": [],
       "type": "table",
       "data": {
@@ -20416,7 +20430,7 @@
       }
     },
     {
-      "id": 210,
+      "id": 211,
       "references": [],
       "type": "table",
       "data": {
@@ -20473,7 +20487,7 @@
       }
     },
     {
-      "id": 211,
+      "id": 212,
       "references": [],
       "type": "table",
       "data": {
@@ -20595,7 +20609,7 @@
       }
     },
     {
-      "id": 212,
+      "id": 213,
       "references": [],
       "type": "table",
       "data": {
@@ -20662,7 +20676,7 @@
       }
     },
     {
-      "id": 213,
+      "id": 214,
       "references": [],
       "type": "table",
       "data": {
@@ -20733,7 +20747,7 @@
       }
     },
     {
-      "id": 214,
+      "id": 215,
       "references": [],
       "type": "table",
       "data": {
@@ -20805,7 +20819,7 @@
       }
     },
     {
-      "id": 215,
+      "id": 216,
       "references": [],
       "type": "table",
       "data": {
@@ -20943,7 +20957,7 @@
       }
     },
     {
-      "id": 216,
+      "id": 217,
       "references": [],
       "type": "table",
       "data": {
@@ -21274,7 +21288,7 @@
       }
     },
     {
-      "id": 217,
+      "id": 218,
       "references": [],
       "type": "table",
       "data": {
@@ -21361,7 +21375,7 @@
       }
     },
     {
-      "id": 218,
+      "id": 219,
       "references": [],
       "type": "table",
       "data": {
@@ -21420,7 +21434,7 @@
       }
     },
     {
-      "id": 219,
+      "id": 220,
       "references": [],
       "type": "table",
       "data": {
@@ -21477,7 +21491,7 @@
       }
     },
     {
-      "id": 220,
+      "id": 221,
       "references": [],
       "type": "table",
       "data": {
@@ -21546,7 +21560,7 @@
       }
     },
     {
-      "id": 221,
+      "id": 222,
       "references": [],
       "type": "table",
       "data": {
@@ -21650,13 +21664,13 @@
       }
     },
     {
-      "id": 222,
+      "id": 223,
       "references": [
-        195
+        196
       ],
       "type": "index",
       "data": {
-        "on": 195,
+        "on": 196,
         "name": "idx_music_tracks_album",
         "sql": null,
         "unique": false,
@@ -21677,13 +21691,13 @@
       }
     },
     {
-      "id": 223,
+      "id": 224,
       "references": [
-        195
+        196
       ],
       "type": "index",
       "data": {
-        "on": 195,
+        "on": 196,
         "name": "idx_music_tracks_path",
         "sql": null,
         "unique": false,
@@ -21696,13 +21710,13 @@
       }
     },
     {
-      "id": 224,
+      "id": 225,
       "references": [
-        195
+        196
       ],
       "type": "index",
       "data": {
-        "on": 195,
+        "on": 196,
         "name": "idx_music_tracks_path_key",
         "sql": null,
         "unique": false,
@@ -21715,13 +21729,13 @@
       }
     },
     {
-      "id": 225,
+      "id": 226,
       "references": [
-        195
+        196
       ],
       "type": "index",
       "data": {
-        "on": 195,
+        "on": 196,
         "name": "idx_music_tracks_source",
         "sql": null,
         "unique": false,
@@ -21734,13 +21748,13 @@
       }
     },
     {
-      "id": 226,
+      "id": 227,
       "references": [
-        199
+        200
       ],
       "type": "index",
       "data": {
-        "on": 199,
+        "on": 200,
         "name": "idx_music_track_credits_artist",
         "sql": null,
         "unique": false,
@@ -21757,13 +21771,13 @@
       }
     },
     {
-      "id": 227,
+      "id": 228,
       "references": [
-        204
+        205
       ],
       "type": "index",
       "data": {
-        "on": 204,
+        "on": 205,
         "name": "idx_music_playlist_entries_playlist",
         "sql": null,
         "unique": false,
@@ -21780,13 +21794,13 @@
       }
     },
     {
-      "id": 228,
+      "id": 229,
       "references": [
-        209
+        210
       ],
       "type": "index",
       "data": {
-        "on": 209,
+        "on": 210,
         "name": "idx_music_play_events_started",
         "sql": null,
         "unique": false,
@@ -21799,13 +21813,13 @@
       }
     },
     {
-      "id": 229,
+      "id": 230,
       "references": [
-        209
+        210
       ],
       "type": "index",
       "data": {
-        "on": 209,
+        "on": 210,
         "name": "idx_music_play_events_track",
         "sql": null,
         "unique": false,
@@ -23395,6 +23409,15 @@
         {
           "dialect": "sqlite",
           "sql": "CREATE INDEX idx_video_download_jobs_target_source ON video_download_jobs (target_source_id)"
+        }
+      ]
+    },
+    {
+      "name": "idx_video_download_jobs_metadata_identity",
+      "sql": [
+        {
+          "dialect": "sqlite",
+          "sql": "CREATE INDEX idx_video_download_jobs_metadata_identity ON video_download_jobs (lower(trim(metadata_provider)), lower(trim(external_id)))"
         }
       ]
     },
