@@ -2,7 +2,7 @@ part of '../manga_fushi_page.dart';
 
 /// 漫画阅读器的卷页宿主（[PageCurlHost]）：预览 = JS 只把 strip 瞬时挪到相邻跨页
 /// （`__mangaCurlPreview`，不碰 CURRENT 与翻页副作用），提交 = Dart 侧推进
-/// `_currentSpread` + OCR + 进度（[_commitMangaSpread]）。几何与动画在
+/// `_nav.currentSpread` + OCR + 进度（[_commitMangaSpread]）。几何与动画在
 /// `reader/page_curl/page_curl.dart`。
 class _MangaPageCurlHost implements PageCurlHost {
   _MangaPageCurlHost(this._state);
@@ -11,9 +11,9 @@ class _MangaPageCurlHost implements PageCurlHost {
 
   @override
   bool get canCurl =>
-      _state._spreads.isNotEmpty &&
-      !_state._navigating &&
-      !_state._switchingChapter;
+      _state._nav.spreads.isNotEmpty &&
+      !_state._nav.window.navigating &&
+      !_state._nav.switchingChapter;
 
   /// 预览的目标跨页（没有预览时为 null）。
   int? _previewTarget;
@@ -28,7 +28,7 @@ class _MangaPageCurlHost implements PageCurlHost {
     final InAppWebViewController? controller = _state._controller;
     final Size size = _state._mangaCurlSize;
     if (controller == null || size.isEmpty) return null;
-    final int spread = _previewTarget ?? _state._currentSpread;
+    final int spread = _previewTarget ?? _state._nav.currentSpread;
     final Object? raw = await controller.evaluateJavascript(
       source: mangaCurlPaperRectInvocation(spread),
     );
@@ -38,12 +38,14 @@ class _MangaPageCurlHost implements PageCurlHost {
   @override
   Future<bool> previewNeighbour({required bool forward}) async {
     final _MangaFushiPageState s = _state;
-    if (s._spreads.isEmpty || s._navigating || s._switchingChapter) {
+    if (s._nav.spreads.isEmpty ||
+        s._nav.window.navigating ||
+        s._nav.switchingChapter) {
       return false;
     }
-    final int from = s._currentSpread;
+    final int from = s._nav.currentSpread;
     final int target = (from + (forward ? 1 : -1))
-        .clamp(0, s._spreads.length - 1)
+        .clamp(0, s._nav.spreads.length - 1)
         .toInt();
     // 到章首 / 章末：不卷页，交回普通翻页（换章）。
     if (target == from) return false;
@@ -84,30 +86,26 @@ class _MangaPageCurlHost implements PageCurlHost {
     final int? target = _previewTarget;
     _previewTarget = null;
     if (target == null || !_state.mounted) return;
-    await _state._commitMangaSpread(target);
+    await _state._nav.commitSpread(target);
   }
 
   @override
   Future<void> fallbackTurn({required bool forward}) async {
     if (!_state.mounted) return;
-    await _state._applyMangaTurnStepStages(forward ? 1 : -1, allowCurl: false);
+    await _state._nav.applyTurnStepStages(forward ? 1 : -1, allowCurl: false);
   }
 
   /// 与 onMangaTurn 同一个入口 [_onMangaTurn]：进 [_turnQueue] 串行，窗口重载
-  /// （`_navigating`）期间排队，换章装载期间按 BUG-3221 丢弃——与不开卷页时一致。
+  /// （`_nav.window.navigating`）期间排队，换章装载期间按 BUG-3221 丢弃——与不开卷页时一致。
   @override
   Future<void> swipeTurn({required bool forward}) async {
     if (!_state.mounted) return;
-    await _state._onMangaTurn(forward ? 'next' : 'prev');
+    await _state._nav.turn(forward ? 'next' : 'prev');
   }
 
   @override
   Future<void> waitForPaint() => waitPageCurlWebViewPaint(_state._controller);
 }
-
-/// 跳到某个跨页的 JS 调用（翻页提交：CURRENT / 缩放复位 / 闪屏等副作用都在这里）。
-String mangaApplyTranslateInvocation(int target) =>
-    'window.__mangaApplyTranslate && window.__mangaApplyTranslate($target);';
 
 /// 卷页预览：strip 瞬时挪到目标跨页、不记任何翻页账（返回 true = 已落位）。
 String mangaCurlPreviewInvocation(int target) =>
@@ -168,20 +166,23 @@ const String kMangaCurlRevertInvocation =
 
 extension _MangaPageCurl on _MangaFushiPageState {
   /// 当前是否用卷页：分页模式（条漫没有页可翻）且实际效果为卷页（墨水屏 / 减弱
-  /// 动态效果已在 [_effectivePageAnimation] 降级）。
+  /// 动态效果已在 [_settings.effectivePageAnimation] 降级）。
   bool get _mangaCurlEnabled =>
-      !_mode.isContinuous && _effectivePageAnimation == PageTurnAnimation.curl;
+      !_nav.mode.isContinuous &&
+      _settings.effectivePageAnimation == PageTurnAnimation.curl;
 
   /// 右开（日漫默认）：书脊在右，卷页整体镜像。
-  bool get _mangaCurlMirror => _spreadDirection == 'rtl';
+  bool get _mangaCurlMirror => _settings.spreadDirection == 'rtl';
 
   PageCurlController _ensureMangaCurl() {
     return _pageCurl ??= PageCurlController(
       host: _MangaPageCurlHost(this),
-      duration: () => _pageAnimationSpeed.curlDuration,
+      duration: () => _settings.pageAnimationSpeed.curlDuration,
       // 漫画自己的「滑动翻页灵敏度」（R721ZgWVSB），与手势 JS 同一份阈值。
       commitThresholds: () {
-        final MangaSwipeThresholds t = mangaSwipeThresholds(_swipeSensitivity);
+        final MangaSwipeThresholds t = mangaSwipeThresholds(
+          _settings.swipeSensitivity,
+        );
         return (
           commitFraction: t.followCommitFraction,
           flingVelocity: t.followFlingVelocity,

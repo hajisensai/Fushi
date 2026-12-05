@@ -57,15 +57,15 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   int get pageCount => _s._payload?.images.length ?? 0;
 
   @override
-  bool get rightToLeft => _s._spreadDirection == 'rtl';
+  bool get rightToLeft => _s._settings.spreadDirection == 'rtl';
 
   @override
-  int get visiblePage => _s._currentPage;
+  int get visiblePage => _s._nav.currentPage;
 
   @override
   bool isSameSpread(int a, int b) =>
-      mangaSpreadIndexForPage(_s._spreads, a) ==
-      mangaSpreadIndexForPage(_s._spreads, b);
+      mangaSpreadIndexForPage(_s._nav.spreads, a) ==
+      mangaSpreadIndexForPage(_s._nav.spreads, b);
 
   bool _pageHasText(MokuroPayload payload, int pageIndex) =>
       _s._ocr.volumeSettled ||
@@ -106,8 +106,8 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   Future<void> show(int pageIndex, List<int> blocks) async {
     _speaking = blocks.isEmpty ? null : (pageIndex, blocks);
     if (!_s.mounted) return;
-    if (!isSameSpread(pageIndex, _s._currentPage)) {
-      await _s._jumpToPage(pageIndex + 1);
+    if (!isSameSpread(pageIndex, _s._nav.currentPage)) {
+      await _s._nav.jumpToPage(pageIndex + 1);
     }
     await _s._controller?.evaluateJavascript(source: _speakingJs());
   }
@@ -708,7 +708,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
       } else {
         await c.replaceRig(rig);
       }
-      c.start(fromPage: _s._currentPage);
+      c.start(fromPage: _s._nav.currentPage);
       _rebuild();
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaFushiPage.readAloud', error, stack);

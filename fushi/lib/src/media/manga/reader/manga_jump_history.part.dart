@@ -30,9 +30,9 @@ extension _MangaJumpBack on _MangaFushiPageState {
     }
     return MangaJumpPoint(
       chapterKey: chapterKey,
-      page: _currentPage,
+      page: _nav.currentPage,
       pageCount: payload.images.length,
-      fraction: _mode.isContinuous ? _currentFraction : 0,
+      fraction: _nav.mode.isContinuous ? _nav.currentFraction : 0,
     );
   }
 
@@ -45,9 +45,10 @@ extension _MangaJumpBack on _MangaFushiPageState {
     required JumpSource source,
     int? targetPage,
   }) {
-    if (_jumpHistoryRestoring || _switchingChapter || !mounted) return;
+    if (_jumpHistoryRestoring || _nav.switchingChapter || !mounted) return;
     if (targetPage != null &&
-        mangaSpreadIndexForPage(_spreads, targetPage) == _currentSpread) {
+        mangaSpreadIndexForPage(_nav.spreads, targetPage) ==
+            _nav.currentSpread) {
       return;
     }
     final MangaJumpPoint? here = _currentMangaJumpPoint();
@@ -73,7 +74,7 @@ extension _MangaJumpBack on _MangaFushiPageState {
 
   /// 走 [steps] 步：负 = 返回 N 步，正 = 前进 N 步（面板里点某一行同此）。
   Future<void> _walkMangaJumpHistory(int steps) async {
-    if (steps == 0 || _jumpHistoryRestoring || _switchingChapter) return;
+    if (steps == 0 || _jumpHistoryRestoring || _nav.switchingChapter) return;
     final MangaJumpPoint? here = _currentMangaJumpPoint();
     if (here == null) return;
     final MangaJumpPoint? target = steps > 0
@@ -104,15 +105,15 @@ extension _MangaJumpBack on _MangaFushiPageState {
       final int index = entry?.indexOfChapterKey(chapterKey) ?? -1;
       // 章已不在列表里（源刷新后被删）：落不了地，丢掉这一步。
       if (index < 0) return;
-      await _switchToChapter(index, initialPage: point.page);
+      await _nav.switchToChapter(index, initialPage: point.page);
       if (!mounted || _loader.shelfChapterKey != chapterKey) return;
       // 跨章装载只按页落地；webtoon 的页内偏移再补一步。
-      if (point.fraction > 0 && _mode.isContinuous) {
-        await _jumpToPage(point.page + 1, fraction: point.fraction);
+      if (point.fraction > 0 && _nav.mode.isContinuous) {
+        await _nav.jumpToPage(point.page + 1, fraction: point.fraction);
       }
       return;
     }
-    await _jumpToPage(point.page + 1, fraction: point.fraction);
+    await _nav.jumpToPage(point.page + 1, fraction: point.fraction);
   }
 
   void _clearMangaJumpHistory() {
@@ -204,7 +205,7 @@ extension _MangaJumpBack on _MangaFushiPageState {
     }
     final int pageCount = _payload?.images.length ?? 0;
     final String? chapterKey = _loader.shelfChapterKey;
-    final bool rtl = _spreadDirection == 'rtl';
+    final bool rtl = _settings.spreadDirection == 'rtl';
     return jumpHistoryMarkFractions<MangaJumpPoint>(
       _jumpHistory,
       (MangaJumpPoint p) => p.chapterKey != chapterKey

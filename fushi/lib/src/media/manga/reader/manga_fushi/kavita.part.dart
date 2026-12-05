@@ -79,19 +79,19 @@ extension _MangaKavitaSyncExtension on _MangaFushiPageState {
         payload == null ||
         identical(payload, payloadAtOpen) ||
         payload.images.isEmpty ||
-        _spreads.isEmpty) {
+        _nav.spreads.isEmpty) {
       return false;
     }
     final int landingSpread = mangaSpreadIndexForPage(
-      _spreads,
+      _nav.spreads,
       landing.clamp(0, payload.images.length - 1),
     );
-    if (_currentSpread != landingSpread) return false;
+    if (_nav.currentSpread != landingSpread) return false;
     final int total = session.pageCount > 0
         ? session.pageCount
         : payload.images.length;
     if (!isKavitaChapterFinished(page: page, totalPages: total)) {
-      unawaited(_jumpToPage(page + 1));
+      unawaited(_nav.jumpToPage(page + 1));
     }
     return true;
   }
@@ -102,7 +102,7 @@ extension _MangaKavitaSyncExtension on _MangaFushiPageState {
     // 迟到的章状态保存会撞上已置空的会话，最后一页永远推不到服务器。
     final String? chapterKey = _loader.shelfChapterKey;
     if (chapterKey != null && _payload != null) {
-      onChapterPageSaved(chapterKey, _currentPage);
+      onChapterPageSaved(chapterKey, _nav.currentPage);
     }
     final KavitaMangaSyncSession? session = _kavitaMangaSync;
     _kavitaMangaSync = null;

@@ -68,7 +68,7 @@ class _MangaControllerLookupTarget extends ControllerLookupTarget {
 
   List<MokuroBlock> get _blocks {
     final MokuroPayload? payload = _s._payload;
-    final int page = _s._currentPage;
+    final int page = _s._nav.currentPage;
     if (payload == null || page < 0 || page >= payload.images.length) {
       return const <MokuroBlock>[];
     }
@@ -81,10 +81,10 @@ class _MangaControllerLookupTarget extends ControllerLookupTarget {
     final List<MokuroBlock> blocks = _blocks;
     final int first = mangaControllerFirstTextBlock(blocks);
     if (first < 0) return false;
-    if (_page != _s._currentPage ||
+    if (_page != _s._nav.currentPage ||
         _block >= blocks.length ||
         mangaControllerBlockText(blocks[_block]).isEmpty) {
-      _page = _s._currentPage;
+      _page = _s._nav.currentPage;
       _block = first;
       _char = 0;
     }
@@ -150,7 +150,7 @@ class _MangaControllerLookupTarget extends ControllerLookupTarget {
   @override
   int get graphemesFromCursor {
     final List<MokuroBlock> blocks = _blocks;
-    if (_page != _s._currentPage || _block >= blocks.length) return 0;
+    if (_page != _s._nav.currentPage || _block >= blocks.length) return 0;
     return mangaControllerGraphemesFromCursor(
       mangaControllerBlockText(blocks[_block]),
       _char,

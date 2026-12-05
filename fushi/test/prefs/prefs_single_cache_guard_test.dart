@@ -715,7 +715,6 @@ const Map<String, int> _kWholeAppModelWatches = <String, int>{
   'lib/src/floating_ball/app_floating_ball_host.dart': 1,
   'lib/src/media/audiobook/now_listening_mini_bar.dart': 1,
   'lib/src/media/manga/discovery/manga_discovery_page.dart': 1,
-  'lib/src/media/manga/manga_ocr_settings_page.dart': 1,
   'lib/src/media/manga/online/mokuro_moe_catalog_page.dart': 1,
   'lib/src/media/manga/online/mokuro_moe_source_row.dart': 1,
   'lib/src/media/sources/reader_fushi_source.dart': 5,

@@ -10,7 +10,7 @@ extension _MangaUpscaleGlue on _MangaFushiPageState {
   /// 按当前偏好与页会话重建超分控制器。[force]：换了页会话（开书 / 换章），旧控制器的页号作废。
   void _syncUpscale({bool force = false}) {
     final FfcUpscaleTier? want = MangaUpscaleTier.fromPreference(
-      _readerPreferences.aiUpscale,
+      _settings.preferences.aiUpscale,
     ).engineTier;
     final MangaReaderSession? session = _pageSession;
     final bool eligible =
@@ -31,7 +31,7 @@ extension _MangaUpscaleGlue on _MangaFushiPageState {
       onNotice: _onUpscaleNotice,
     );
     _upscale = controller;
-    controller.focus(_currentPage);
+    controller.focus(_nav.currentPage);
     unawaited(controller.ensureActive());
   }
 
@@ -67,8 +67,8 @@ extension _MangaUpscaleGlue on _MangaFushiPageState {
     final String? identity = _upscaleIdentity(page);
     if (controller == null || identity == null) return;
     // 引擎按当前页取舍任务（窗口外的直接丢）：每次提交前把读者此刻所在的页告诉它。控制器是在页会话装上时
-    // 建的，那时恢复进度还没落到 _currentPage，单靠建时的页号会把恢复到的那页当成「翻走了」丢掉。
-    controller.focus(_currentPage);
+    // 建的，那时恢复进度还没落到 _nav.currentPage，单靠建时的页号会把恢复到的那页当成「翻走了」丢掉。
+    controller.focus(_nav.currentPage);
     unawaited(
       controller
           .request(

@@ -25,10 +25,11 @@ class _MangaCompanionReader implements MangaCompanionReader {
 
   @override
   void previousChapter() =>
-      unawaited(_state._goToAdjacentChapter(forward: false));
+      unawaited(_state._nav.goToAdjacentChapter(forward: false));
 
   @override
-  void nextChapter() => unawaited(_state._goToAdjacentChapter(forward: true));
+  void nextChapter() =>
+      unawaited(_state._nav.goToAdjacentChapter(forward: true));
 
   @override
   void goToChapter(int index) => unawaited(_state._companionGoToChapter(index));
@@ -117,7 +118,7 @@ extension _MangaCompanion on _MangaFushiPageState {
   MangaCompanionReadState? _companionReadState() {
     final MokuroPayload? payload = _payload;
     if (!mounted || payload == null || payload.images.isEmpty) return null;
-    final int page = _currentPage.clamp(0, payload.images.length - 1);
+    final int page = _nav.currentPage.clamp(0, payload.images.length - 1);
     final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
     final bool online =
         entry != null &&
@@ -133,7 +134,7 @@ extension _MangaCompanion on _MangaFushiPageState {
       author: series?.byline ?? _bookRow?.author,
       description: series?.description,
       genres: series?.genreLabels ?? const <String>[],
-      rtl: _spreadDirection == 'rtl',
+      rtl: _settings.spreadDirection == 'rtl',
       chapterNames: online
           ? <String>[
               for (final OnlineMangaChapter chapter in entry.chapters)
@@ -160,14 +161,14 @@ extension _MangaCompanion on _MangaFushiPageState {
     final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
     if (!mounted ||
         entry == null ||
-        _switchingChapter ||
+        _nav.switchingChapter ||
         index < 0 ||
         index >= entry.chapters.length ||
         index == _loader.shelfChapterIndex) {
       return;
     }
     _recordMangaJumpDeparture(source: JumpSource.chapter);
-    await _switchToChapter(index);
+    await _nav.switchToChapter(index);
   }
 
   /// "OCR this page" from the companion: the page's text through the
@@ -205,7 +206,7 @@ extension _MangaCompanion on _MangaFushiPageState {
     }
     final int generation = _pageSessionGeneration;
     try {
-      final File? file = await _mangaPageFileAt(page);
+      final File? file = await _nav.pageFileAt(page);
       if (!mounted) {
         return const MangaCompanionOcrOutcome(MangaCompanionOcrResult.failed);
       }
