@@ -129,6 +129,10 @@ abstract interface class MangaReaderNavigatorHost {
 
   /// 正文窗口就绪：键盘焦点收回正文。
   void navHostContentReady();
+
+  /// 悬停查词按住的键在 `MouseEvent` 上的字段名（`HoverLookupModifier.jsEventFlag`），
+  /// 写进窗口文档。
+  String get navHostHoverLookupKeyFlag;
 }
 
 /// 漫画阅读页翻页导航的唯一持有者。

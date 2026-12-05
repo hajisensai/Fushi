@@ -215,9 +215,20 @@ import 'package:test/test.dart';
 /// `manga_chapter_loader`（在环里），一起入环（+1）；改成依赖它自己声明的窄接口
 /// `MangaBookmarkChapterContext`（装载器实现）后出环，仍是 610。
 ///
+/// 同批 L4 第三轮 2/2（漫画阅读页 part 收成 `page/` 下的类）：七个 part 改成独立库后，阅读设置 /
+/// 翻页导航 / 窗口文档 / 朗读等对象经 `manga_reader_ocr_controller → manga_ocr_wizard_engines`
+/// 与 `ReaderFushiSource.instance`、TTS 声音设置页一起进了环（实测 621）。根子是引擎集合
+/// 值类型 `MangaOcrWizardEngines` 与它的生产装配（读 AppModel 偏好、互联客户端、大模型档位）
+/// 写在一个文件里：只持有 / 传递引擎集合的件（OCR 控制器、整卷任务流、引擎探测、自动 OCR、
+/// 章装载器、阅读器顶栏）都为一个类型连到了 AppModel。装配挪进
+/// `manga_ocr_wizard_engines_assembly.dart`（`resolveMangaOcrWizardEngines`），阅读页各对象读
+/// 全局阅读偏好 / 打开声音设置改走各自宿主口，取页图 / 收临时目录的两个小工具挪到叶子
+/// `manga_page_scratch_io.dart`。这些件连同原在环里的装载器 / OCR 控制器 / 顶栏一起出环，
+/// 降到 603，上限随之下调。
+///
 /// 红了：新加的 import 把底层模块接到了 UI / AppModel 上。把用到的东西挪到
 /// 更底层的文件，或改用参数 / 回调注入，不要调大上限、不要把文件从目录里豁免。
-const int kMaxCycleFiles = 610;
+const int kMaxCycleFiles = 603;
 
 const String kAppModel = 'lib/src/models/app_model.dart';
 
@@ -294,6 +305,22 @@ const List<String> kLeafEntries = <String>[
   'lib/src/sync/host_remote_service_factory.dart',
   // 合流 L4 第三轮：漫画书签控制器只依赖章上下文窄接口，不经装载器入环。
   'lib/src/media/manga/reader/page/manga_bookmarks_controller.dart',
+  // 合流 L4 第三轮 2/2：引擎集合值类型与生产装配分文件，阅读页对象只经宿主口读全局阅读偏好。
+  'lib/src/media/manga/manga_ocr_wizard_engines.dart',
+  'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
+  'lib/src/media/manga/reader/page/manga_reader_ocr_controller.dart',
+  'lib/src/media/manga/reader/page/manga_reader_chrome_layer.dart',
+  'lib/src/media/manga/reader/page/manga_reader_settings_controller.dart',
+  'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
+  'lib/src/media/manga/reader/page/manga_window_document_loader.dart',
+  'lib/src/media/manga/reader/page/manga_jump_history_controller.dart',
+  'lib/src/media/manga/reader/page/manga_kavita_sync_controller.dart',
+  'lib/src/media/manga/reader/page/manga_page_curl_controller.dart',
+  'lib/src/media/manga/reader/page/manga_upscale_glue.dart',
+  'lib/src/media/manga/reader/page/manga_read_aloud_support.dart',
+  'lib/src/media/manga/reader/page/manga_companion_controller.dart',
+  'lib/src/media/manga/reader/page/manga_controller_lookup_target.dart',
+  'lib/src/media/manga/reader/page/manga_page_scratch_io.dart',
 ];
 
 const List<String> kBarrels = <String>[

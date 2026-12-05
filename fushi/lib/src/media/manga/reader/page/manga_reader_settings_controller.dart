@@ -45,7 +45,6 @@ import 'package:fushi/src/media/manga/reader/page/manga_panel_navigator.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_ocr_controller.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_page_pure.dart'
     show mangaResolveReaderMode;
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/fushi_reader_palette.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
@@ -115,6 +114,12 @@ abstract interface class MangaReaderSettingsHost {
 
   /// 重装当前窗口文档（文字条要给页面让出边距）。
   Future<void> settingsHostReloadDocument();
+
+  /// 阅读器全局「保持屏幕常亮」（没有本书覆盖时生效的那份）。
+  bool get settingsHostKeepScreenAwake;
+
+  /// 写阅读器全局「保持屏幕常亮」（面板「全局」段改这一项时分流到这里）。
+  Future<void> settingsHostSetKeepScreenAwake(bool value);
 }
 
 /// 漫画阅读页阅读设置的唯一持有者。
@@ -551,7 +556,7 @@ class MangaReaderSettingsController {
             .copyWithJson(<String, Object?>{
               if (_fullscreen.supported)
                 'fullscreen': _fullscreen.isWindowFullscreen,
-              'keepScreenOn': ReaderFushiSource.instance.keepScreenAwake,
+              'keepScreenOn': _host.settingsHostKeepScreenAwake,
             }),
         overrides: override,
         onChanged: (Map<String, Object?> value) async {
@@ -569,9 +574,7 @@ class MangaReaderSettingsController {
           split = splitMangaGlobalPatch(patch);
           final bool? keepScreenAwake = split.keepScreenAwake;
           if (keepScreenAwake != null) {
-            await ReaderFushiSource.instance.setKeepScreenAwake(
-              keepScreenAwake,
-            );
+            await _host.settingsHostSetKeepScreenAwake(keepScreenAwake);
           }
           if (split.mangaPatch.isNotEmpty) {
             await _prefs.setMangaReaderPreferences(
@@ -744,7 +747,7 @@ class MangaReaderSettingsController {
       await setScreenWakelock(
         enable: hasKeepScreenOnOverride
             ? prefs.keepScreenOn
-            : ReaderFushiSource.instance.keepScreenAwake,
+            : _host.settingsHostKeepScreenAwake,
         source: 'manga settings',
       );
       if (fullscreenChanged) {

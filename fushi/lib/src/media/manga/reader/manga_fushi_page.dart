@@ -24,6 +24,10 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_services.dart'
+    show TtsServices;
+import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart'
+    show openTtsVoiceSettingsPage;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/manga/manga_module.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -50,6 +54,7 @@ import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/media/manga/panel_detection.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
+import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
 import 'package:fushi/src/media/manga/reader/manga_read_aloud_bar.dart';
 import 'package:fushi/src/media/manga/reader/manga_read_aloud_controller.dart';
 import 'package:fushi/src/media/manga/reader/manga_lookup_pause.dart';
@@ -199,7 +204,7 @@ class MangaFushiPage extends BaseSourcePage {
   /// 本地卷忽略。
   final String? initialChapterKey;
 
-  /// 进入即整卷识别用的引擎集合（测试缝；生产经 [MangaOcrWizardEngines.resolve]）。
+  /// 进入即整卷识别用的引擎集合（测试缝；生产经 [resolveMangaOcrWizardEngines]）。
   final MangaOcrWizardEngines? ocrEnginesOverride;
 
   /// Google Lens 上传同意闸门（测试缝；生产是 [ensureGoogleLensDisclosure]）。
@@ -1185,6 +1190,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   Future<void> settingsHostReloadDocument() => _nav.window.load();
 
+  @override
+  bool get settingsHostKeepScreenAwake =>
+      ReaderFushiSource.instance.keepScreenAwake;
+
+  @override
+  Future<void> settingsHostSetKeepScreenAwake(bool value) =>
+      ReaderFushiSource.instance.setKeepScreenAwake(value);
+
   // ── MangaReaderNavigatorHost ─────────────────────────────────────────
 
   @override
@@ -1338,6 +1351,22 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   }
 
   @override
+  String? readAloudHostOverrideTitle(String bookKey) =>
+      ReaderFushiSource.instance.overrideTitleForBookKey(bookKey);
+
+  @override
+  bool get readAloudHostPauseOnLookup =>
+      ReaderFushiSource.instance.pauseOnLookup;
+
+  @override
+  bool get readAloudHostRestartSentenceAfterLookup =>
+      ReaderFushiSource.instance.restartSentenceAfterLookup;
+
+  @override
+  Future<void> readAloudHostOpenTtsVoiceSettings(TtsServices tts) =>
+      openTtsVoiceSettingsPage(context, tts);
+
+  @override
   bool get companionHostAlive => mounted;
 
   @override
@@ -1382,6 +1411,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   void navHostContentReady() =>
       _focusOwnership.reclaim(FocusReclaimCause.contentReady);
+
+  @override
+  String get navHostHoverLookupKeyFlag =>
+      ReaderFushiSource.instance.hoverLookupModifier.jsEventFlag;
 
   // ── MangaPageResourceHost ────────────────────────────────────────────
 
@@ -1703,7 +1736,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   MangaOcrWizardEngines ocrHostEngines() =>
       widget.ocrEnginesOverride ??
-      MangaOcrWizardEngines.resolve(context: context, db: appModel.database);
+      resolveMangaOcrWizardEngines(context: context, db: appModel.database);
 
   @override
   Future<bool> ocrHostConfirmLensUpload() =>

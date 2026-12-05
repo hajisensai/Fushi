@@ -233,6 +233,7 @@ import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart'
     show deleteRemovedMangaOcrModelDirs;
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
+import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart'
     show GoogleLensDisclosureScene, hasGoogleLensDisclosure;
@@ -5209,7 +5210,7 @@ class AppModel
 
   /// `auto_ocr` 的完成钩子：解析引擎并经注册表排整卷 OCR。
   ///
-  /// 引擎装配（`MangaOcrWizardEngines.resolve`）要一个能拿到 `ProviderContainer`
+  /// 引擎装配（`resolveMangaOcrWizardEngines`）要一个能拿到 `ProviderContainer`
   /// 的 context——注册表和 OCR 服务都是 Riverpod 单例。这里用全局 [navigatorKey]
   /// 的 context；拿不到（app 还没起完 / 正在拆栈）就跳过并记日志，下载本身不受
   /// 影响。**刻意不 await 排队**：同书上一章还在识别时 `enqueue` 要等它结束，
@@ -5230,7 +5231,7 @@ class AppModel
       context,
       listen: false,
     );
-    final MangaOcrWizardEngines engines = MangaOcrWizardEngines.resolve(
+    final MangaOcrWizardEngines engines = resolveMangaOcrWizardEngines(
       context: context,
       db: database,
     );
@@ -6847,7 +6848,7 @@ class AppModel
     }
     return prepareMangaStreamOcr(
       imageDirPath: workDirPath,
-      engines: MangaOcrWizardEngines.resolve(
+      engines: resolveMangaOcrWizardEngines(
         context: context,
         db: database,
       ).withoutAiRefinement(),

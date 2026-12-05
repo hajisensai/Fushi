@@ -37,7 +37,6 @@ import 'package:fushi/src/media/manga/reader/page/manga_reader_input_controller.
 import 'package:fushi/src/media/manga/reader/page/manga_reader_navigator.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_page_pure.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_settings_controller.dart';
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -192,7 +191,7 @@ class MangaWindowDocumentLoader {
       imgSrcs,
       mode: mode,
       readerPreferences: _settings.preferences,
-      hoverKey: ReaderFushiSource.instance.hoverLookupModifier.jsEventFlag,
+      hoverKey: _host.navHostHoverLookupKeyFlag,
       readingModeLabel: switch (mode) {
         MangaReadingMode.spread => t.manga_reading_mode_spread,
         MangaReadingMode.pagedVertical => t.manga_reading_mode_vertical,

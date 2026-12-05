@@ -103,7 +103,7 @@ import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart'
     show MihonRuntimeException;
 import 'package:fushi/src/media/manga/manga_ocr_settings_page.dart';
-import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
+import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
 import 'package:fushi/src/media/video/video_pause_ocr_scope.dart';
 import 'package:fushi/src/media/manga/ocr/ocr_llm_default_consent.dart';
@@ -9346,7 +9346,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     return prepareMangaStreamOcr(
       imageDirPath: workDirPath,
       engines:
-          MangaOcrWizardEngines.resolve(
+          resolveMangaOcrWizardEngines(
             context: context,
             db: appModel.database,
           ).wrapDecideAiDefault(

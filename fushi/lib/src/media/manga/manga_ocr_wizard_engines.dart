@@ -1,58 +1,12 @@
 import 'package:flutter/widgets.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/manga/external_mokuro_runner.dart';
-import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
-import 'package:fushi/src/media/manga/ocr/ocr_llm_default_consent.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_ocr_service.dart';
 import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
-import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi/src/utils/misc/platform_utils.dart';
-import 'package:fushi_engine/ai/ai_feature.dart';
-import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
-
-/// 互联「服务端代跑 OCR」客户端的唯一装配点：点名的服务端模型每次探测现读偏好。
-/// 向导与三处 OCR 设置区共用，别各自 new 一个漏掉模型偏好。
-MangaOcrRemoteRunner createInterconnectMangaOcrRunner(
-  AppModel appModel,
-  FushiDatabase db,
-) => InterconnectMangaOcrClient(
-  repo: SyncRepository(db),
-  preferredModel: () => appModel.prefsRepo.mangaOcrPairedHostModel,
-  // 上传前给页图算内容哈希发清单，host 已识别过的页不再上传。
-  hashCache: appModel.contentHashCache,
-);
-
-/// 漫画 OCR 大模型识别器的唯一装配点：档位关、没指派（也没默认）提供商、指派的
-/// 那家没配全，都回 null——此时整条链路与没有 AI 完全一致，不发任何请求。
-///
-/// 每次任务开跑时现读偏好（[MangaOcrWizardEngines.aiRefinerFactory]），设置里
-/// 改了档位不必重开阅读器。
-MangaAiOcrRefiner? createMangaAiOcrRefiner(AppModel appModel) {
-  final MangaAiOcrMode mode = MangaAiOcrMode.fromStorageKey(
-    appModel.prefsRepo.mangaOcrAiMode,
-  );
-  if (mode == MangaAiOcrMode.off) return null;
-  final AiProviderConfig? provider = appModel.prefsRepo.aiFeatureAssignments
-      .resolve(AiFeature.mangaOcr, appModel.prefsRepo.aiProviders);
-  if (provider == null) return null;
-  return MangaAiOcrRefiner(provider: provider, mode: mode);
-}
-
-/// 「设置 › AI」里给漫画 OCR 解析到了能用的提供商（不看档位）。设置页用它提示
-/// 「档位开了但没人接」。
-bool mangaAiOcrProviderReady(AppModel appModel) =>
-    appModel.prefsRepo.aiFeatureAssignments.resolve(
-      AiFeature.mangaOcr,
-      appModel.prefsRepo.aiProviders,
-    ) !=
-    null;
 
 /// `MangaOcrWizardDialog` 的**整套引擎依赖**（四个引擎的 runner + 默认引擎偏好）。
 ///
@@ -65,7 +19,7 @@ bool mangaAiOcrProviderReady(AppModel appModel) =>
 /// ONNX，但「少一个选项且没人发现」这个结构性风险与平台无关，依然要靠本类堵住）。
 ///
 /// 收成一个**必填**对象后：① 向导只收 `engines` 一个必填参数，漏传直接编译不过；
-/// ② 生产依赖集只在 [MangaOcrWizardEngines.resolve] 里出现一次，新增入口无从抄漏，
+/// ② 生产依赖集只在 [resolveMangaOcrWizardEngines]（`manga_ocr_wizard_engines_assembly.dart`） 里出现一次，新增入口无从抄漏，
 /// 新增引擎也只改这一处。
 @immutable
 class MangaOcrWizardEngines {
@@ -85,49 +39,6 @@ class MangaOcrWizardEngines {
     this.aiRefinerFactory,
     this.decideAiDefault,
   });
-
-  /// 生产依赖集的**唯一**装配点。所有入口都必须经此，不得再手抄参数表。
-  ///
-  /// [remoteRunnerOverride] / [desktopOverride] 只是测试缝：前者替换互联客户端，
-  /// 后者覆盖「是否桌面平台」（外部 mokuro CLI 只在桌面存在）。
-  factory MangaOcrWizardEngines.resolve({
-    required BuildContext context,
-    required FushiDatabase db,
-    MangaOcrRemoteRunner? remoteRunnerOverride,
-    bool? desktopOverride,
-  }) {
-    final ProviderContainer container = ProviderScope.containerOf(
-      context,
-      listen: false,
-    );
-    final AppModel appModel = container.read(appProvider);
-    final bool desktop = desktopOverride ?? isDesktopPlatform;
-    final String configured = appModel.prefsRepo.mangaExternalMokuroPath.trim();
-    return MangaOcrWizardEngines(
-      service: container.read(mangaOcrServiceProvider),
-      externalRunner: desktop
-          ? ExternalMokuroRunner(
-              configuredPath: configured.isEmpty ? null : configured,
-            )
-          : null,
-      remoteRunner:
-          remoteRunnerOverride ??
-          createInterconnectMangaOcrRunner(appModel, db),
-      lensRunner: GoogleLensMangaOcrService(),
-      systemOcrRunner: SystemOcrMangaService(),
-      initialEnginePreference: appModel.prefsRepo.mangaOcrEnginePreference,
-      initialLensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
-      lensLanguageSetter: appModel.prefsRepo.setMangaOcrLensLanguage,
-      localModel: MangaOcrLocalModel.forPlatform(
-        appModel.prefsRepo.mangaOcrLocalModel,
-      ),
-      localModelSetter: appModel.prefsRepo.setMangaOcrLocalModel,
-      modelServiceFor: (MangaOcrLocalModel model) =>
-          createMangaOcrService(localModel: model),
-      aiRefinerFactory: () => createMangaAiOcrRefiner(appModel),
-      decideAiDefault: () => ensureMangaAiOcrDefaultDecided(context, appModel),
-    );
-  }
 
   /// 换一个本机模型后的依赖集：[service] 换成该模型的服务，其余不变。
   /// [modelServiceFor] 为 null（测试直连）时原样返回。
@@ -227,13 +138,13 @@ class MangaOcrWizardEngines {
   /// 按模型取服务；与 [localModel] 一起非空时向导显示模型选择。
   final MangaOcrService Function(MangaOcrLocalModel model)? modelServiceFor;
 
-  /// 每个任务开跑时取一个大模型识别器（[createMangaAiOcrRefiner]）；工厂为 null
+  /// 每个任务开跑时取一个大模型识别器（`createMangaAiOcrRefiner`）；工厂为 null
   /// 或返回 null = 不经大模型。工厂而非实例：识别器带「本卷鉴权已失败」的状态，
   /// 不能跨任务共用，也要跟着设置的最新值走。
   final MangaAiOcrRefiner? Function()? aiRefinerFactory;
 
   /// 用户在场的入口开跑前调一次：档位没选过时问「默认交给 LLM」
-  /// （[ensureMangaAiOcrDefaultDecided]），之后 [aiRefinerFactory] 按新档位建实例。
+  /// （`ensureMangaAiOcrDefaultDecided`），之后 [aiRefinerFactory] 按新档位建实例。
   /// 与工厂同一个装配点；null（测试直连）= 不问。后台路径不调它。
   final Future<void> Function()? decideAiDefault;
 }

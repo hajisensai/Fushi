@@ -22,7 +22,6 @@ import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart';
@@ -40,19 +39,17 @@ import 'package:fushi/src/media/manga/audio/manga_audio_session.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart'
     show readerVisibleForLifecycleState;
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
-import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart'
+import 'package:fushi/src/media/audiobook/audiobook_session_start_request.dart'
     show AudiobookSessionStartRequest;
 import 'package:fushi/src/media/audiobook/tts/tts_media_voice_scope.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_quick_switch.dart';
-import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart'
-    show openTtsVoiceSettingsPage;
 import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
 import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_synthesis_scheduler.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
-import 'package:fushi/src/media/manga/reader/page/manga_lookup_mining_controller.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_page_scratch_io.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_ocr_controller.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_study_session.dart';
@@ -92,6 +89,18 @@ abstract interface class MangaReadAloudPageHost {
 
   /// 会话起止 / 状态变了：重建页面。
   void readAloudHostChanged();
+
+  /// 书级显示名覆盖（有声会话标题用；没覆盖回 null）。
+  String? readAloudHostOverrideTitle(String bookKey);
+
+  /// 「查词时暂停朗读 / 有声」偏好。
+  bool get readAloudHostPauseOnLookup;
+
+  /// 「查词关掉后从句首重播」偏好。
+  bool get readAloudHostRestartSentenceAfterLookup;
+
+  /// 打开朗读声音设置页（选声音框里点「管理」）。
+  Future<void> readAloudHostOpenTtsVoiceSettings(TtsServices tts);
 }
 
 class MangaReadAloudSupport implements MangaReadAloudHost {
@@ -447,8 +456,7 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
             await resolveMangaAudioSessionRequest(
               db,
               registration: registration,
-              overrideTitleOf:
-                  ReaderFushiSource.instance.overrideTitleForBookKey,
+              overrideTitleOf: _host.readAloudHostOverrideTitle,
             );
         // 会话归属绑在本页去留上：起到一半本页退出了，就不起 / 停掉这次装上的那份，
         // 不留没人接管的暂停会话（HBK-AUDIT-215）。
@@ -663,7 +671,7 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
   void lookupOpened(MangaLookupSource source) => _lookupPause.lookupOpened(
     source,
     _lookupPlayback,
-    enabled: ReaderFushiSource.instance.pauseOnLookup,
+    enabled: _host.readAloudHostPauseOnLookup,
   );
 
   /// [source] 的查词关闭（[resume]：用户关的）。另一来源还开着就继续按住。
@@ -672,7 +680,7 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
         source,
         _lookupPlayback,
         resume: resume,
-        restartSentence: ReaderFushiSource.instance.restartSentenceAfterLookup,
+        restartSentence: _host.readAloudHostRestartSentenceAfterLookup,
       );
 
   /// 制卡后「关闭弹窗、不续播」：撤掉查词按住的标记、保持暂停，随后关栈时的
@@ -892,7 +900,7 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
     if (choice == null || !context.mounted) return;
     if (choice.isManage) {
       controller?.pause();
-      await openTtsVoiceSettingsPage(context, tts);
+      await _host.readAloudHostOpenTtsVoiceSettings(tts);
       return;
     }
     await applyTtsVoiceQuickSwitchChoice(tts, choice, scope: scope);
