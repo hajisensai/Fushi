@@ -244,14 +244,14 @@ class WidgetSnapshotSource {
       for (final ModuleId id in ModuleId.values) modules.isEnabled(id) ? 1 : 0,
       '${appModel.miningDestination}',
       // 目标记录（含迁移态）+ 全局文字单位 + 默认内容语言（语言目标的兜底）。
-      encodeStudyGoals(appModel.studyGoals),
+      encodeStudyGoals(appModel.prefsRepo.studyGoals),
       // 一周从星期几开始：每周目标的窗口与热力图的星期对齐都跟着它。
-      appModel.statWeekStart,
-      appModel.readingGoalTextUnit.wire,
+      appModel.prefsRepo.statWeekStart,
+      appModel.prefsRepo.readingGoalTextUnit.wire,
       appModel.defaultContentLanguage,
-      appModel.widgetPrivacyHideTitles ? 1 : 0,
-      appModel.widgetPrivacyHideDefinitions ? 1 : 0,
-      appModel.widgetPrivacyHideProfile ? 1 : 0,
+      appModel.prefsRepo.widgetPrivacyHideTitles ? 1 : 0,
+      appModel.prefsRepo.widgetPrivacyHideDefinitions ? 1 : 0,
+      appModel.prefsRepo.widgetPrivacyHideProfile ? 1 : 0,
       profile.activeProfile?.id,
       profile.activeProfile?.name,
       profile.profiles.length > 1 ? 1 : 0,
@@ -313,7 +313,7 @@ class WidgetSnapshotSource {
     final StatWindow window = StatWindow(now);
 
     final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
-    final List<StudyGoal> goals = appModel.studyGoals;
+    final List<StudyGoal> goals = appModel.prefsRepo.studyGoals;
     final Map<String, String> goalMediaLanguages =
         await loadStudyGoalMediaLanguagesFor(db, goals);
     final WidgetOnDeckInput onDeck = await _collectOnDeck(appModel);
@@ -367,9 +367,9 @@ class WidgetSnapshotSource {
       vocab: await _collectVocab(db),
       profileName: profile.activeProfile?.name ?? '',
       multiProfile: profile.profiles.length > 1,
-      hideTitles: appModel.widgetPrivacyHideTitles,
-      hideDefinitions: appModel.widgetPrivacyHideDefinitions,
-      hideProfile: appModel.widgetPrivacyHideProfile,
+      hideTitles: appModel.prefsRepo.widgetPrivacyHideTitles,
+      hideDefinitions: appModel.prefsRepo.widgetPrivacyHideDefinitions,
+      hideProfile: appModel.prefsRepo.widgetPrivacyHideProfile,
       formatTime: formatStatTime,
       formatChars: formatStatChars,
       formatCount: _formatCount,

@@ -37,12 +37,14 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5117 条。点号进各自文件。
+> 共 5121 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5861](bugs/BUG-5861-subtitle-source-shape-own-codec.md) | 🚧 | 🚧 | subtitle-source-shape-own-codec |
+| [BUG-5858](bugs/BUG-5858-drift-zone-key-root-registry.md) | 🚧 | 🚧 | drift-zone-key-root-registry |
 | [BUG-5857](bugs/BUG-5857-server-root-path-raw-update-bypasses-root-registry.md) | 🚧 | 🚧 | server-root-path-raw-update-bypasses-root-registry |
-| [BUG-5856](bugs/BUG-5856-dist-worker-prepare-python-missing.md) | 🚧 | 🚧 | dist-worker-prepare-python-missing |
+| [BUG-5856](bugs/BUG-5856-dist-worker-prepare-python-missing.md) | ✅ | ✅ | dist-worker-prepare-python-missing |
 | [BUG-5855](bugs/BUG-5855-test-wait-wrong-condition-inventory.md) | 🚧 | 🚧 | test-wait-wrong-condition-inventory |
 | [BUG-5854](bugs/BUG-5854-download-ops-guard-backend-unavailable.md) | 🚧 | 🚧 | download-ops-guard-backend-unavailable |
 | [BUG-5853](bugs/BUG-5853-widget-test-db-close-hangs-on-drift-opening-lock-in-dead-fakeasync.md) | 🚧 | 🚧 | widget-test-db-close-hangs-on-drift-opening-lock-in-dead-fakeasync |
@@ -50,6 +52,7 @@
 | [BUG-5851](bugs/BUG-5851-overlay-mine-sentence-bridge-never-reaches-repo.md) | 🚧 | 🚧 | overlay-mine-sentence-bridge-never-reaches-repo |
 | [BUG-5850](bugs/BUG-5850-galgame-scrape-dialog-use-does-not-close.md) | 🚧 | 🚧 | galgame-scrape-dialog-use-does-not-close |
 | [BUG-5849](bugs/BUG-5849-beforeopen-long-lived-subscriptions-trapped-in-drift-open-zone.md) | 🚧 | ✅ | beforeopen-long-lived-subscriptions-trapped-in-drift-open-zone |
+| [BUG-5848](bugs/BUG-5848-root-registry-snapshot-read-after-close.md) | 🚧 | 🚧 | 偏好快照替换后 RootRegistry 的 unawaited 重读与关库竞争 |
 | [BUG-5847](bugs/BUG-5847-stored-path-join-mixed-separators-windows-forward-slash-root.md) | ✅ | ✅ | stored-path-join-mixed-separators-windows-forward-slash-root |
 | [BUG-5846](bugs/BUG-5846-develop-tip-ci-test-reds-outside-batch3.md) | 🚧 | 🚧 | develop-tip-ci-test-reds-outside-batch3 |
 | [BUG-5845](bugs/BUG-5845-home-dashboard-continue-logo-tile-test-timeout.md) | 🚧 | 🚧 | home-dashboard-continue-logo-tile-test-timeout |
@@ -58,6 +61,7 @@
 | [BUG-5842](bugs/BUG-5842-video-page-stale-remote-episode-failure-test-hangs.md) | 🚧 | 🚧 | video-page-stale-remote-episode-failure-test-hangs |
 | [BUG-5841](bugs/BUG-5841-backup-merge-manga-chapter-states-no-landing-broadcast.md) | 🚧 | 🚧 | backup-merge-manga-chapter-states-no-landing-broadcast |
 | [BUG-5840](bugs/BUG-5840-subtitle-selection-two-typed-codecs.md) | 🚧 | 🚧 | subtitle-selection-two-typed-codecs |
+| [BUG-5839](bugs/BUG-5839-h7-video-page-backend-branching-step2.md) | 🚧 | ✅ | h7-video-page-backend-branching-step2 |
 | [BUG-5838](bugs/BUG-5838-develop-reader-guard-reds.md) | ✅ | ✅ | develop-reader-guard-reds |
 | [BUG-5837](bugs/BUG-5837-server-audiobook-prune-test-persist-dir.md) | ✅ | ✅ | 服务端有声书对账用例仍按「对账直接删持久目录」断言（managed-ledger 合入后红） |
 | [BUG-5836](bugs/BUG-5836-sched-old-slot-no-take-lock.md) | 🚧 | 🚧 | 过渡期：代数 ≤30 的调度器发旧版 worker_slot.sh，不认接管者锁 take.lock |

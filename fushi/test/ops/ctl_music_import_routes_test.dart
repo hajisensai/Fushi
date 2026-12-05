@@ -29,13 +29,29 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_music_import.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 Matcher _status(int status) => throwsA(
   isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', status),
 );
 
 class _TestAppModel extends AppModel {
-  _TestAppModel() : super(testPlatformServices());
+  _TestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool moduleEnabled(ModuleId module) => true;

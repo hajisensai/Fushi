@@ -5495,6 +5495,7 @@ class FushiPageScaffold extends StatefulWidget {
     this.headerCompact,
     this.extendBodyBehindHeader = true,
     this.header,
+    this.materialHeader,
     this.headerTitle,
     this.revealTitleAfterScroll,
     this.masthead,
@@ -5534,6 +5535,16 @@ class FushiPageScaffold extends StatefulWidget {
   /// [headerBottom] 不再生效，返回键由 [header] 自己画。[title] 仍作页面名
   /// 进无障碍语义。
   final Widget? header;
+
+  /// 只在 M3E（含墨水屏）下生效的 [header]：Apple 设计系统的二级页走标准导航栏
+  /// （由 [title] / [actions] / [headerBottom] 组成），不画页面自绘的整条页头。
+  /// 「M3E 是自绘悬浮顶栏、Apple 是系统导航栏」的页面传它，不在页面里按皮肤
+  /// 挑 [header]。[header] 非 null 时以 [header] 为准。
+  final Widget? materialHeader;
+
+  /// 当前设计系统下实际生效的整条页头（[header]，否则 M3E 下的 [materialHeader]）。
+  Widget? headerOf(BuildContext context) =>
+      header ?? (isGlassDesign(context) ? null : materialHeader);
   final String? subtitle;
   final Widget body;
 
@@ -5693,12 +5704,13 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
     // Apple（Cupertino）的二级页默认是 iOS 27 / macOS 27 导航栏（下面的
     // [FushiPageHeader] 导航行），不走页头大字；显式 `masthead: true`（库页等）
     // 照旧。
+    final Widget? pageHeader = widget.headerOf(context);
     final bool masthead =
-        widget.masthead ?? (widget.header == null && !isGlassDesign(context));
+        widget.masthead ?? (pageHeader == null && !isGlassDesign(context));
     if (masthead && shellRedesignActive(context)) {
       return _buildMasthead(context);
     }
-    if (widget.header is FushiStaticMasthead && shellRedesignActive(context)) {
+    if (pageHeader is FushiStaticMasthead && shellRedesignActive(context)) {
       return _buildModuleMasthead(context);
     }
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -5710,12 +5722,12 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
     Widget buildHeader(bool? titleRevealed) => FushiScrollAwayChrome(
       controller: _chrome,
       enabled: floatingChrome,
-      child: widget.header != null
+      child: pageHeader != null
           ? Semantics(
               label: widget.title,
               container: true,
               explicitChildNodes: true,
-              child: widget.header,
+              child: pageHeader,
             )
           : widget.headerTitle != null
           ? FushiPageHeader.customTitle(
@@ -5888,7 +5900,7 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
                 label: widget.title,
                 container: true,
                 explicitChildNodes: true,
-                child: widget.header,
+                child: widget.headerOf(context),
               ),
               child: NotificationListener<ScrollNotification>(
                 onNotification: (ScrollNotification notification) {

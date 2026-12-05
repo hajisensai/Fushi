@@ -502,7 +502,9 @@ class GlobalLookupController {
     // 覆盖此后每次弹出；pref 变更时设置页经 [applyBlockCapture] 即时重推。
     // best-effort：失败不打断启动链（热键注册等）。
     try {
-      await GlobalLookupChannel.setBlockCapture(appModel.lookupBlockCapture);
+      await GlobalLookupChannel.setBlockCapture(
+        appModel.prefsRepo.lookupBlockCapture,
+      );
     } on Exception catch (e) {
       glog('start: setBlockCapture FAILED (non-fatal): $e');
     }
@@ -528,8 +530,10 @@ class GlobalLookupController {
         model,
         dpr,
       );
-      final int w = (overlaySize.width * model.appUiScale * dpr).round();
-      final int h = (overlaySize.height * model.appUiScale * dpr).round();
+      final int w = (overlaySize.width * model.themeNotifier.appUiScale * dpr)
+          .round();
+      final int h = (overlaySize.height * model.themeNotifier.appUiScale * dpr)
+          .round();
       await GlobalLookupChannel.prewarmWebView(width: w, height: h);
       glog('start: overlay prewarm requested w=$w h=$h');
     } on Exception catch (e) {
@@ -695,7 +699,7 @@ class GlobalLookupController {
       glog('audiobookHotKey: floatingLyric — no active audiobook session');
       return;
     }
-    final bool target = !model.showFloatingLyric;
+    final bool target = !model.prefsRepo.showFloatingLyric;
     final bool ok = await model.setFloatingLyricEnabled(target);
     if (!ok) {
       ErrorLogService.instance.log(
@@ -753,7 +757,7 @@ class GlobalLookupController {
   /// OS 热键、鼠标侧键 RawInput 监听、手柄触发三条 app 外触发源全部撤掉；
   /// 查词卡覆盖窗本身（galgame 点词、系统悬浮球要用）不受影响。
   bool get _appExternalTriggersEnabled =>
-      _appModel?.appExternalHotkeysEnabled ?? true;
+      _appModel?.prefsRepo.appExternalHotkeysEnabled ?? true;
 
   /// 设置页切换总开关后调用：按当前 pref 装上 / 撤掉全部 app 外触发源。
   /// 未 start（移动端 / 平台不支持）时什么都不做。
@@ -1159,7 +1163,7 @@ class GlobalLookupController {
       // the foreground window's ACTIVE / FOCUSED state, which raising Fushi
       // takes away. Reading it needs no focus and touches no selection.
       final bool contextFirst =
-          Platform.isLinux && model.globalContextCaptureEnabled;
+          Platform.isLinux && model.prefsRepo.globalContextCaptureEnabled;
       ForegroundSelectionContext? earlyContext;
       if (contextFirst) {
         earlyContext = await SelectionCapture.captureForegroundContext();
@@ -1181,7 +1185,7 @@ class GlobalLookupController {
       String text = '';
       String sentence = '';
       CapturedSentenceContext? sentences;
-      if (model.globalContextCaptureEnabled) {
+      if (model.prefsRepo.globalContextCaptureEnabled) {
         final ForegroundSelectionContext? ctx = contextFirst
             ? earlyContext
             : await SelectionCapture.captureForegroundContext();
@@ -1411,7 +1415,7 @@ class GlobalLookupController {
         ? _physicalCap
         : null;
     if (cap == null) return size;
-    final double factor = model.appUiScale * dpr;
+    final double factor = model.themeNotifier.appUiScale * dpr;
     if (factor <= 0) return size;
     final double physW = size.width * factor;
     final double physH = size.height * factor;
@@ -1755,8 +1759,8 @@ class GlobalLookupController {
         model,
         dpr,
       );
-      final double cardW = overlaySize.width * model.appUiScale;
-      final double cardH = overlaySize.height * model.appUiScale;
+      final double cardW = overlaySize.width * model.themeNotifier.appUiScale;
+      final double cardH = overlaySize.height * model.themeNotifier.appUiScale;
       _layoutBoundsW = cardW * kGlobalLookupLayoutBoundsWidthFactor;
       _layoutBoundsH = cardH * kGlobalLookupLayoutBoundsHeightFactor;
       final int w0 = (_layoutBoundsW * dpr).round();
@@ -1837,7 +1841,7 @@ class GlobalLookupController {
                   '${effectiveAnchor.left},${effectiveAnchor.top},'
                   '${effectiveAnchor.width}x${effectiveAnchor.height})'} '
         'anchorSpace=${usePhysicalAnchor ? 'physical' : 'logical'} '
-        'dpr=$dpr appUiScale=${model.appUiScale} '
+        'dpr=$dpr appUiScale=${model.themeNotifier.appUiScale} '
         'showAt=(${effectiveAnchor == null ? 'cursor' : '$showX,$showY'}) '
         'cardCss=${overlaySize.width}x${overlaySize.height} '
         'cap=(${capW}x$capH @$capX,$capY) '
@@ -2207,14 +2211,14 @@ class GlobalLookupController {
       deltaPhysWidth: physW - startW,
       deltaPhysHeight: physH - startH,
       dpr: dpr,
-      uiScale: model.appUiScale,
+      uiScale: model.themeNotifier.appUiScale,
     );
-    unawaited(model.setOverlayLookupIndependentSize(true));
-    model.setOverlayLookupMaxWidth(size.width);
-    model.setOverlayLookupMaxHeight(size.height);
+    unawaited(model.prefsRepo.setOverlayLookupIndependentSize(true));
+    model.prefsRepo.setOverlayLookupMaxWidth(size.width);
+    model.prefsRepo.setOverlayLookupMaxHeight(size.height);
     glog(
       'overlay resized -> unlock independent, ${size.width}x${size.height} '
-      '(phys=${physW}x$physH dpr=$dpr uiScale=${model.appUiScale})',
+      '(phys=${physW}x$physH dpr=$dpr uiScale=${model.themeNotifier.appUiScale})',
     );
     // 松手即时填充（2026-07-13）— setPref 同步更新 prefCache，故此刻
     // [AppModel.overlayLookupEffectiveSize] 已是新尺寸；立即重排当前卡，复用嵌套卡
@@ -3015,8 +3019,8 @@ class GlobalLookupController {
       model,
       dpr,
     );
-    final double cardW = overlaySize.width * model.appUiScale;
-    final double cardH = overlaySize.height * model.appUiScale;
+    final double cardW = overlaySize.width * model.themeNotifier.appUiScale;
+    final double cardH = overlaySize.height * model.themeNotifier.appUiScale;
     // TODO-893 — screenWidth/screenHeight MUST be the real monitor work area
     // (CSS px), NOT the off-screen measurement canvas (_layoutBounds*). The
     // canvas is only ~2x the card, so computeFrameRect's showBelow (spaceBelow
@@ -3471,8 +3475,10 @@ class GlobalLookupController {
   /// somehow reports the scalar form still sizes correctly.
   void _applyOverlayScalar(AppModel model, double dpr, double physH) {
     final LookupSize overlaySize = _effectiveLookupSizeForCurrentRoute(model);
-    final int width = (overlaySize.width * model.appUiScale * dpr).round();
-    final double maxHeight = overlaySize.height * model.appUiScale * dpr;
+    final int width = (overlaySize.width * model.themeNotifier.appUiScale * dpr)
+        .round();
+    final double maxHeight =
+        overlaySize.height * model.themeNotifier.appUiScale * dpr;
     final int height = (physH > maxHeight ? maxHeight : physH).round();
     final int geometryEpoch = _fallbackGeometryEpochForCurrentRoute();
     if (!_revealed) {

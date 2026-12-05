@@ -56,7 +56,8 @@ List<SettingsItem> customThemesFlowOps() => <SettingsItem>[
     searchTitle: t.reader_theme,
     cliList: SettingsCliList(
       list: (SettingsContext c) async => <Map<String, Object?>>[
-        for (final CustomThemeEntry e in c.appModel.customThemes)
+        for (final CustomThemeEntry e
+            in c.appModel.themeNotifier.customThemes)
           ctlCustomThemeRecord(c.appModel, e),
       ],
       add: _addTheme,
@@ -113,7 +114,7 @@ Map<String, Object?> ctlCustomThemeRecord(
   return <String, Object?>{
     'id': e.id,
     'name': e.name,
-    'active': appModel.appThemeKey == 'custom-theme:${e.id}',
+    'active': appModel.themeNotifier.appThemeKey == 'custom-theme:${e.id}',
     'accent': _hex(e.primaryColor ?? e.seed),
     'auto_tone': e.primaryColor == null,
     for (final MapEntry<String, _ColorRole> role in _colorRoles.entries)
@@ -216,11 +217,11 @@ Future<void> _persist(
   CustomThemeEntry entry, {
   required bool select,
 }) async {
-  await appModel.upsertCustomTheme(entry);
+  await appModel.themeNotifier.upsertCustomTheme(entry);
   if (!select) return;
-  await appModel.selectCustomTheme(entry.id);
+  await appModel.themeNotifier.selectCustomTheme(entry.id);
   // 与编辑页「应用」同一入口：用户选这个主题，先关掉正在生效的取色覆盖。
-  await appModel.pickAppThemeKey('custom-theme:${entry.id}');
+  await appModel.themeNotifier.pickAppThemeKey('custom-theme:${entry.id}');
 }
 
 Future<Object?> _addTheme(SettingsContext c, Map<String, String> fields) async {
@@ -243,7 +244,7 @@ Future<Object?> _addTheme(SettingsContext c, Map<String, String> fields) async {
 }
 
 CustomThemeEntry _require(AppModel appModel, String id) {
-  final CustomThemeEntry? entry = appModel.customThemeById(id);
+  final CustomThemeEntry? entry = appModel.themeNotifier.customThemeById(id);
   if (entry == null) throw ArgumentError('没有这个自定义主题：$id');
   return entry;
 }
@@ -266,15 +267,16 @@ Future<Object?> _updateTheme(
 Future<void> _removeTheme(SettingsContext c, String id) async {
   final AppModel appModel = c.appModel;
   _require(appModel, id);
-  final bool wasActive = appModel.appThemeKey == 'custom-theme:$id';
-  final List<CustomThemeEntry> remaining = appModel.customThemes
+  final bool wasActive =
+      appModel.themeNotifier.appThemeKey == 'custom-theme:$id';
+  final List<CustomThemeEntry> remaining = appModel.themeNotifier.customThemes
       .where((CustomThemeEntry e) => e.id != id)
       .toList();
-  await appModel.deleteCustomTheme(id);
+  await appModel.themeNotifier.deleteCustomTheme(id);
   // 页面删除后一律把主题键指回第一个剩余自定义主题 / 系统取色；CLI 只在删的
   // 正是当前主题时这么做，删别的主题不打断用户当前的预设选择。
   if (wasActive) {
-    await appModel.setAppThemeKey(
+    await appModel.themeNotifier.setAppThemeKey(
       remaining.isEmpty ? 'system-theme' : 'custom-theme:${remaining.first.id}',
     );
   }

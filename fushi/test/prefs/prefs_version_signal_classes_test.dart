@@ -13,6 +13,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// 架构重构 F5 第一步在 app 登记表上的落点：写偏好抬不抬跨进程水位 `prefs_version` 按
@@ -170,7 +171,10 @@ bool _isChannelScope(Expression? target) => switch (target) {
   PropertyAccess(:final SimpleIdentifier propertyName) => _scopeName(
     propertyName.name,
   ),
-  MethodInvocation(target: SimpleIdentifier(name: 'SyncChannelScope')) => true,
+  final MethodInvocation call => switch (receiverOf(call)) {
+    SimpleIdentifier(name: 'SyncChannelScope') => true,
+    _ => false,
+  },
   _ => false,
 };
 

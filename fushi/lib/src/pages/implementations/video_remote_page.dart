@@ -1285,7 +1285,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
 
   /// 常驻热槽（BUG-094）：第一次查词时才 seed——那时 AppModel 一定已初始化。
   void _ensureWarmPopup() {
-    _popup.lowMemory = mixinAppModel.lowMemoryMode;
+    _popup.lowMemory = mixinAppModel.prefsRepo.lowMemoryMode;
     _popup.seedWarmSlot();
   }
 

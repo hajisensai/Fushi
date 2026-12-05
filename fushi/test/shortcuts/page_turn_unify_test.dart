@@ -439,7 +439,10 @@ void main() {
       final String manga = File(
         'lib/src/media/manga/reader/manga_fushi_page.dart',
       ).readAsStringSync();
-      expect(manga, contains('reverse: appModel.mangaReverseArrowPageTurn'));
+      expect(
+        manga,
+        contains('reverse: appModel.prefsRepo.mangaReverseArrowPageTurn'),
+      );
       final String prefs = File(
         'lib/src/models/preferences_repository.dart',
       ).readAsStringSync();

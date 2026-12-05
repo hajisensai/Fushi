@@ -259,6 +259,12 @@ void main() {
         'lib/src/media/manga/reader/manga_fushi_page.dart',
       ).readAsStringSync(),
     );
+    // 相邻章判据与预下载归 [MangaChapterPrefetcher]（第 4 批拆漫画页 State）。
+    final String prefetcher = maskComments(
+      File(
+        'lib/src/media/manga/reader/page/manga_chapter_prefetcher.dart',
+      ).readAsStringSync(),
+    );
 
     test('chapter edge resolves its target through the skip rules', () {
       // 入口 `_onReachedChapterEdge` 只是导航边界包装（guardMangaChapterNavigation，
@@ -283,11 +289,14 @@ void main() {
         '_onReachedChapterEdgeUnguarded',
       );
       expect(edge, isNotNull, reason: '找不到 _onReachedChapterEdgeUnguarded');
-      expect(edge, contains('_adjacentChapterIndex(forward: forward)'));
+      expect(
+        edge,
+        contains('_chapters.adjacentChapterIndex(forward: forward)'),
+      );
       expect(edge, isNot(contains('_shelfChapterIndex +')));
       final String adjacent = methodBody(
-        source,
-        'Future<int?> _adjacentChapterIndex({required bool forward}) async {',
+        prefetcher,
+        'Future<int?> adjacentChapterIndex({required bool forward}) async {',
       );
       expect(adjacent, contains('resolveAdjacentMangaChapter('));
       expect(adjacent, contains('skipRead: prefs.skipRead'));
@@ -296,17 +305,21 @@ void main() {
 
     test('progress recording drives the next-chapter prefetch', () {
       final String record = methodBody(source, 'void _recordProgress() {');
-      expect(record, contains('_maybePrefetchNextChapter()'));
+      expect(record, contains('_chapters.maybePrefetchNext()'));
       final String prefetch = methodBody(
-        source,
-        'Future<void> _maybePrefetchNextChapter() async {',
+        prefetcher,
+        'Future<void> maybePrefetchNext() async {',
       );
-      expect(prefetch, contains('_readerPreferences.downloadAhead'));
+      expect(prefetch, contains('_host.prefetchPreferences.downloadAhead'));
       // 在线直读章不预下载：只有当前章本身已下载才往后下（所有者 2026-09-26）。
-      expect(prefetch, contains('_streamingChapter ||'));
+      expect(prefetch, contains('_host.prefetchBlocked ||'));
+      expect(
+        methodBody(source, 'bool get prefetchBlocked =>'),
+        contains('_streamingChapter ||'),
+      );
       expect(prefetch, contains('shouldPrefetchNextMangaChapter('));
-      expect(prefetch, contains('_adjacentChapterIndex(forward: true)'));
-      expect(prefetch, contains('_prefetchCheckedChapterKeys'));
+      expect(prefetch, contains('adjacentChapterIndex(forward: true)'));
+      expect(prefetch, contains('_checkedChapterKeys'));
       expect(prefetch, contains('enqueueChapter('));
     });
   });

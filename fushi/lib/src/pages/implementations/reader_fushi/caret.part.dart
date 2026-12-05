@@ -839,7 +839,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
   /// current brightness (dark paper used to hard-code the highlight yellow, so
   /// the ring ignored the user's accent; now both follow the theme).
   String _caretRingColorCss() {
-    final Color accent = appModel
+    final Color accent = appModel.themeNotifier
         .buildColorScheme(
           _isReaderThemeDark ? Brightness.dark : Brightness.light,
         )

@@ -442,10 +442,14 @@ void main() {
 
           // 新配对的 host 默认开着「用这台服务器查词典」：远端查词总闸（派生值）
           // 随词典仓库跟上配对列表变为开，不需要（也没有）全局开关。
-          for (int i = 0; i < 40 && !appModel.remoteLookupEnabled; i++) {
+          for (
+            int i = 0;
+            i < 40 && !appModel.dictRepo.remoteLookupEnabled;
+            i++
+          ) {
             await tester.pump(const Duration(milliseconds: 250));
           }
-          expect(appModel.remoteLookupEnabled, isTrue);
+          expect(appModel.dictRepo.remoteLookupEnabled, isTrue);
 
           bool reconciled() => appModel.dictRepo.remoteDictionaries.length >= 5;
           int waitedMs = 0;
@@ -1009,7 +1013,7 @@ void main() {
               find.text('Remote lookup is off').evaluate().isNotEmpty;
           debugPrint(
             '$_kTag before strip toggle: '
-            'remoteLookup=${appModel.remoteLookupEnabled} '
+            'remoteLookup=${appModel.dictRepo.remoteLookupEnabled} '
             'hostLookup=${await hostLookup()} '
             'switchPresent=${lookupCardSwitch.evaluate().isNotEmpty} '
             'offNotice=$offNotice',
@@ -1028,7 +1032,7 @@ void main() {
             '$_kTag host-off card line count=${offLine.evaluate().length} '
             'turnOn=${offTurnOn.evaluate().length} texts=$offLineTexts',
           );
-          expect(appModel.remoteLookupEnabled, isFalse);
+          expect(appModel.dictRepo.remoteLookupEnabled, isFalse);
           expect(await hostLookup(), isFalse);
           expect(lookupCardSwitch, findsOneWidget, reason: '关掉后卡片开关仍应在');
           expect(
@@ -1052,18 +1056,22 @@ void main() {
           debugPrint('$_kTag strip lookup switch focused=$cardSwitchFocused');
           expect(cardSwitchFocused, isTrue);
           await driver.activate();
-          for (int i = 0; i < 20 && !appModel.remoteLookupEnabled; i++) {
+          for (
+            int i = 0;
+            i < 20 && !appModel.dictRepo.remoteLookupEnabled;
+            i++
+          ) {
             await tester.pump(const Duration(milliseconds: 250));
           }
           await _pumpFor(tester, const Duration(seconds: 2));
           final bool hostAfter = await hostLookup();
           debugPrint(
             '$_kTag after strip toggle: '
-            'remoteLookup=${appModel.remoteLookupEnabled} hostLookup=$hostAfter',
+            'remoteLookup=${appModel.dictRepo.remoteLookupEnabled} hostLookup=$hostAfter',
           );
           expect(hostAfter, isTrue, reason: 'Enter 应打开这台 host 的查词');
           expect(
-            appModel.remoteLookupEnabled,
+            appModel.dictRepo.remoteLookupEnabled,
             isTrue,
             reason: '打开唯一一台 host 的查词后总闸（派生值）应为开',
           );
@@ -1355,10 +1363,10 @@ void main() {
               await appModel.setRemoteDictionaryHidden(now.first, t0.hidden);
             }
           }
-          await appModel.setExperimentalFocusNavigationEnabled(false);
+          await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(false);
           debugPrint(
-            '$_kTag restored: remoteLookup=${appModel.remoteLookupEnabled} '
-            'focusNav=${appModel.experimentalFocusNavigationEnabled}',
+            '$_kTag restored: remoteLookup=${appModel.dictRepo.remoteLookupEnabled} '
+            'focusNav=${appModel.prefsRepo.experimentalFocusNavigationEnabled}',
           );
         }
       },

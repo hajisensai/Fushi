@@ -37,10 +37,10 @@ import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_
     show AppleDiscoveryShelfHeader, AppleShelfHoverArrows;
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_widgets.dart'
     show appleDiscoveryPageInset;
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart'
-    show appleColorsOf;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show fushiAppleUsesMacMetrics;
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 发现页「今日放送」小模块（2026-10-20，用户：「放送日历藏太深了可以作为一个
 /// 小模块放在发现页里，然后可以点进去详情」）。
@@ -298,58 +298,63 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
       context,
       width: itemWidth,
     );
-    if (isGlassDesign(context)) {
-      return _buildAppleStrip(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildAppleStrip(
         itemWidth,
         cardHeight,
         itemCount: itemCount,
         itemBuilder: itemBuilder,
         scrollable: scrollable,
-      );
-    }
-    final double spacing = tokens.spacing.card;
-    final Widget strip = scrollable
-        ? KeyedSubtree(
-            key: const PageStorageKey<String>(
-              'video-discovery-airing-today-strip',
-            ),
-            child: FushiCoverBlockStrip(
-              leadingHero: false,
-              rowSize: FushiCoverBlockSize.regular,
-              spacing: spacing,
-              tileWidth: itemWidth,
-              tileHeight: cardHeight,
-              itemCount: itemCount,
-              itemBuilder:
-                  (BuildContext context, int index, FushiCoverBlockSize _) =>
-                      itemBuilder(context, index),
-            ),
-          )
-        // 骨架不可滚、不可聚焦：只占形状。
-        : SizedBox(
-            height: cardHeight,
-            child: ClipRect(
-              child: OverflowBox(
-                alignment: AlignmentDirectional.topStart,
-                maxWidth: double.infinity,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    for (int i = 0; i < itemCount; i++) ...<Widget>[
-                      if (i > 0) SizedBox(width: spacing),
-                      SizedBox(
-                        width: itemWidth,
-                        child: itemBuilder(context, i),
-                      ),
-                    ],
-                  ],
+      ),
+      material: (BuildContext context) {
+        final double spacing = tokens.spacing.card;
+        final Widget strip = scrollable
+            ? KeyedSubtree(
+                key: const PageStorageKey<String>(
+                  'video-discovery-airing-today-strip',
                 ),
-              ),
-            ),
-          );
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
-      child: strip,
+                child: FushiCoverBlockStrip(
+                  leadingHero: false,
+                  rowSize: FushiCoverBlockSize.regular,
+                  spacing: spacing,
+                  tileWidth: itemWidth,
+                  tileHeight: cardHeight,
+                  itemCount: itemCount,
+                  itemBuilder:
+                      (
+                        BuildContext context,
+                        int index,
+                        FushiCoverBlockSize _,
+                      ) => itemBuilder(context, index),
+                ),
+              )
+            // 骨架不可滚、不可聚焦：只占形状。
+            : SizedBox(
+                height: cardHeight,
+                child: ClipRect(
+                  child: OverflowBox(
+                    alignment: AlignmentDirectional.topStart,
+                    maxWidth: double.infinity,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        for (int i = 0; i < itemCount; i++) ...<Widget>[
+                          if (i > 0) SizedBox(width: spacing),
+                          SizedBox(
+                            width: itemWidth,
+                            child: itemBuilder(context, i),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              );
+        return Padding(
+          padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
+          child: strip,
+        );
+      },
     );
   }
 
@@ -428,9 +433,7 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
     Widget? action,
   }) {
     final ThemeData theme = Theme.of(context);
-    final Color foreground = isGlassDesign(context)
-        ? appleColorsOf(context).secondaryLabel
-        : theme.colorScheme.onSurfaceVariant;
+    final Color foreground = FushiRoleColors.of(context).secondaryLabel;
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
       child: DecoratedBox(

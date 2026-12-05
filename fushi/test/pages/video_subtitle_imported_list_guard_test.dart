@@ -187,7 +187,7 @@ void main() {
       for (final String gate in <String>[
         '_subtitleMenuSourcesPath',
         '_currentVideoPath',
-        '_isRemote',
+        '_backend.remote != null',
       ]) {
         expect(
           gates.contains(gate),
@@ -199,9 +199,9 @@ void main() {
       }
       // 远端分支只许出现在写入之后，且只做持久化（BUG-3984）。
       final String after = body.substring(writeAt);
-      if (after.contains('_isRemote')) {
+      if (after.contains('_backend.remote != null')) {
         expect(
-          after.substring(after.indexOf('_isRemote')),
+          after.substring(after.indexOf('_backend.remote != null')),
           contains('_persistRemoteLocalSubtitleFile('),
           reason: '登记后的远端分支只做按集持久化',
         );
@@ -233,7 +233,7 @@ void main() {
         mountedGate,
         greaterThanOrEqualTo(0),
         reason:
-            '_rebuild 是裸 setState；BUG-1861 去掉 _isRemote 早退后，远端两条导入'
+            '_rebuild 是裸 setState；BUG-1861 去掉 _backend.remote != null 早退后，远端两条导入'
             '路径首次成为可达的 setState 路径，await 期间退页即 setState-after-dispose',
       );
       final int firstRebuild = body.indexOf('_rebuild(');

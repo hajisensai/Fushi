@@ -90,9 +90,9 @@ void main() {
       if (!target.existsSync()) entity.copySync(target.path);
     }
 
-    final VideoSubtitleMaskConfig before = appModel.videoSubtitleMask;
+    final VideoSubtitleMaskConfig before = appModel.prefsRepo.videoSubtitleMask;
     try {
-      await appModel.setVideoSubtitleMask(
+      await appModel.prefsRepo.setVideoSubtitleMask(
         const VideoSubtitleMaskConfig(
           enabled: true,
           mode: VideoSubtitleMaskMode.smart,
@@ -164,7 +164,7 @@ void main() {
         expect(r.top, greaterThan(view.height * 0.5), reason: 'rect=$r');
       }
     } finally {
-      await appModel.setVideoSubtitleMask(before);
+      await appModel.prefsRepo.setVideoSubtitleMask(before);
     }
   });
 }

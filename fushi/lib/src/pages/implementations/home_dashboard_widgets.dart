@@ -35,6 +35,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleMetrics;
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 首载骨架块：中性底色圆角块（MD3 surfaceContainer 档 / Apple tertiaryFill /
 /// 墨水屏描边），尺寸即最终内容的大致轮廓，数据到达时整块换成真实内容——
@@ -1111,7 +1112,7 @@ class HomeWeekBars extends StatelessWidget {
     final Color? tint = eink ? null : color;
     final Color today = eink
         ? cs.onSurface
-        : (tint ?? (apple ? appleColorsOf(context).accent : cs.primary));
+        : (tint ?? (FushiRoleColors.of(context).accent));
     final Color past = eink
         ? cs.outline
         : (tint != null

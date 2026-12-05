@@ -100,7 +100,7 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
 
       final AppModel appModel = await readyAppModel(tester);
-      await appModel.setVideoAutoPlayNext(true);
+      await appModel.prefsRepo.setVideoAutoPlayNext(true);
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
       final Directory dir = await _fixturesDir();
       final String ep1 = await _seedEpisode(

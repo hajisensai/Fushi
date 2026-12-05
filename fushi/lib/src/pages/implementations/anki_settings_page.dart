@@ -320,9 +320,11 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
                       showIcon: true,
                       title: t.srs_mining_background_title,
                       subtitle: t.srs_mining_background_hint,
-                      value: appModel.srsMiningBackground,
+                      value: appModel.prefsRepo.srsMiningBackground,
                       onChanged: (bool v) async {
-                        await appModel.setSrsMiningBackground(v);
+                        await appModel.prefsRepo.setSrsMiningBackground(
+                          value: v,
+                        );
                         if (mounted) setState(() {});
                       },
                     ),
@@ -370,7 +372,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
           unawaited(_enableFushiReview());
           return;
         }
-        unawaited(ref.read(appProvider).setSrsMiningTarget(target));
+        unawaited(
+          ref.read(preferencesRepositoryProvider).setSrsMiningTarget(target),
+        );
       },
     );
   }
@@ -387,7 +391,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
     if (!ok || !mounted) return;
     final AppModel app = ref.read(appProvider);
     await app.setModuleEnabled(ModuleId.srs, true);
-    await app.setSrsMiningTarget(SrsMiningTarget.srs);
+    await app.prefsRepo.setSrsMiningTarget(SrsMiningTarget.srs);
   }
 
   /// 「Anki」分组的一行（见 [AnkiSectionRow]）。
@@ -514,9 +518,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
         child: AdaptiveSettingsSwitchRow(
           title: t.card_creation_notice_success,
           subtitle: t.card_creation_notice_success_hint,
-          value: appModel.mineNoticeSuccess,
+          value: appModel.prefsRepo.mineNoticeSuccess,
           onChanged: (bool value) async {
-            await appModel.setMineNoticeSuccess(value);
+            await appModel.prefsRepo.setMineNoticeSuccess(value);
             if (mounted) setState(() {});
           },
         ),
@@ -526,9 +530,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
         child: AdaptiveSettingsSwitchRow(
           title: t.card_creation_notice_duplicate,
           subtitle: t.card_creation_notice_duplicate_hint,
-          value: appModel.mineNoticeDuplicate,
+          value: appModel.prefsRepo.mineNoticeDuplicate,
           onChanged: (bool value) async {
-            await appModel.setMineNoticeDuplicate(value);
+            await appModel.prefsRepo.setMineNoticeDuplicate(value);
             if (mounted) setState(() {});
           },
         ),
@@ -574,9 +578,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
         child: AdaptiveSettingsSwitchRow(
           title: t.auto_add_book_name_to_tags,
           icon: FushiIcons.tag,
-          value: appModel.autoAddBookNameToTags,
+          value: appModel.prefsRepo.autoAddBookNameToTags,
           onChanged: (bool value) {
-            appModel.toggleAutoAddBookNameToTags();
+            appModel.prefsRepo.toggleAutoAddBookNameToTags();
             setState(() {});
           },
         ),
@@ -589,9 +593,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
           title: t.anki_char_position_misc_info,
           subtitle: t.anki_char_position_misc_info_hint,
           icon: FushiIcons.pin,
-          value: appModel.autoAddCharPositionToTags,
+          value: appModel.prefsRepo.autoAddCharPositionToTags,
           onChanged: (bool value) {
-            appModel.toggleAutoAddCharPositionToTags();
+            appModel.prefsRepo.toggleAutoAddCharPositionToTags();
             setState(() {});
           },
         ),
@@ -678,7 +682,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
               AdaptiveSettingsPickerOption<String?>(value: id, label: name),
           ],
           onChanged: (String? id) {
-            if (id != null) unawaited(appModel.setSrsMiningDeckId(id));
+            if (id != null) {
+              unawaited(appModel.prefsRepo.setSrsMiningDeckId(id));
+            }
           },
         ),
       ),
@@ -699,7 +705,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
               AdaptiveSettingsPickerOption<String?>(value: v.id, label: v.name),
           ],
           onChanged: (String? id) {
-            if (id != null) unawaited(appModel.setSrsMiningNoteTypeId(id));
+            if (id != null) {
+              unawaited(appModel.prefsRepo.setSrsMiningNoteTypeId(id));
+            }
           },
         ),
       ),
@@ -1085,7 +1093,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
               ),
             ),
             _buildVideoMiningImageModePicker(),
-            if (appModel.videoMiningImageMode.isVideoClip)
+            if (appModel.prefsRepo.videoMiningImageMode.isVideoClip)
               _buildVideoMiningClipFormatPicker(),
           ],
         ),
@@ -1124,7 +1132,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
 
   /// 只有选了同步片段、且后端能读写模板时才探测；其它情况恒「无提示」。
   Future<bool?>? _clipSupportProbeOf(AnkiSettings settings, AnkiViewModel vm) {
-    if (!appModel.videoMiningImageMode.isVideoClip ||
+    if (!appModel.prefsRepo.videoMiningImageMode.isVideoClip ||
         !vm.videoTemplateService.supportsEditing) {
       return null;
     }
@@ -1169,8 +1177,8 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
             title: t.mining_audio_head_pad,
             subtitle: t.mining_audio_head_pad_hint,
             icon: FushiIcons.skipPrevious,
-            value: appModel.miningAudioHeadPadMs,
-            onChanged: appModel.setMiningAudioHeadPadMs,
+            value: appModel.prefsRepo.miningAudioHeadPadMs,
+            onChanged: appModel.prefsRepo.setMiningAudioHeadPadMs,
           ),
         ),
         SettingsSearchTarget(
@@ -1179,8 +1187,8 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
             title: t.mining_audio_tail_pad,
             subtitle: t.mining_audio_tail_pad_hint,
             icon: FushiIcons.skipNext,
-            value: appModel.miningAudioTailPadMs,
-            onChanged: appModel.setMiningAudioTailPadMs,
+            value: appModel.prefsRepo.miningAudioTailPadMs,
+            onChanged: appModel.prefsRepo.setMiningAudioTailPadMs,
           ),
         ),
         // 有声书倍速制卡：句子音频跟随播放倍速（变速不变调）。只有小说有声书链读它，
@@ -1191,9 +1199,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
             title: t.mining_audio_follow_playback_speed,
             subtitle: t.mining_audio_follow_playback_speed_hint,
             icon: FushiIcons.speed,
-            value: appModel.miningAudioFollowPlaybackSpeed,
+            value: appModel.prefsRepo.miningAudioFollowPlaybackSpeed,
             onChanged: (bool value) {
-              appModel.toggleMiningAudioFollowPlaybackSpeed();
+              appModel.prefsRepo.toggleMiningAudioFollowPlaybackSpeed();
               setState(() {});
             },
           ),
@@ -1205,9 +1213,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
             title: t.mining_audio_follow_playback_volume,
             subtitle: t.mining_audio_follow_playback_volume_hint,
             icon: FushiIcons.volumeUp,
-            value: appModel.miningAudioFollowPlaybackVolume,
+            value: appModel.prefsRepo.miningAudioFollowPlaybackVolume,
             onChanged: (bool value) {
-              appModel.toggleMiningAudioFollowPlaybackVolume();
+              appModel.prefsRepo.toggleMiningAudioFollowPlaybackVolume();
               setState(() {});
             },
           ),
@@ -1239,9 +1247,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
           child: AdaptiveSettingsSwitchRow(
             title: t.mining_animated_play_once,
             subtitle: t.mining_animated_play_once_hint,
-            value: appModel.miningAnimatedPlayOnce,
+            value: appModel.prefsRepo.miningAnimatedPlayOnce,
             onChanged: (bool value) async {
-              await appModel.setMiningAnimatedPlayOnce(value);
+              await appModel.prefsRepo.setMiningAnimatedPlayOnce(value);
               if (mounted) setState(() {});
             },
           ),
@@ -1294,7 +1302,10 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
   /// 「省流」「高清」到底多清楚（反馈 28v5dFPrr0）。
   Widget _buildMiningImageQualityRow() {
     final List<String> labels = miningImageQualityTierNames();
-    final int tier = appModel.miningImageQuality.clamp(0, labels.length - 1);
+    final int tier = appModel.prefsRepo.miningImageQuality.clamp(
+      0,
+      labels.length - 1,
+    );
     return AdaptiveSettingsSliderRow(
       title: t.mining_image_quality,
       subtitle:
@@ -1308,7 +1319,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
       label: labels[tier],
       readout: labels[tier],
       onChanged: (double value) {
-        appModel.setMiningImageQuality(value.round());
+        appModel.prefsRepo.setMiningImageQuality(value.round());
         setState(() {});
       },
     );
@@ -1318,7 +1329,10 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
   /// 音频声道 + 比特率；满档=最高（立体声 192k）。
   Widget _buildMiningAudioQualityRow() {
     final List<String> labels = miningAudioQualityTierNames();
-    final int tier = appModel.miningAudioQuality.clamp(0, labels.length - 1);
+    final int tier = appModel.prefsRepo.miningAudioQuality.clamp(
+      0,
+      labels.length - 1,
+    );
     return AdaptiveSettingsSliderRow(
       title: t.mining_audio_quality,
       subtitle:
@@ -1332,7 +1346,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
       label: labels[tier],
       readout: labels[tier],
       onChanged: (double value) {
-        appModel.setMiningAudioQuality(value.round());
+        appModel.prefsRepo.setMiningAudioQuality(value.round());
         setState(() {});
       },
     );
@@ -1377,12 +1391,12 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
   Widget _buildVideoMiningImageModePicker() {
     return AdaptiveSettingsPickerRow<VideoMiningImageMode>(
       title: t.video_mining_image_mode,
-      subtitle: appModel.videoMiningImageMode.isVideoClip
+      subtitle: appModel.prefsRepo.videoMiningImageMode.isVideoClip
           ? t.video_mining_image_mode_video_clip_inline_hint
           : null,
       icon: FushiIcons.image,
       controlBelow: true,
-      selected: appModel.videoMiningImageMode,
+      selected: appModel.prefsRepo.videoMiningImageMode,
       options: [
         AdaptiveSettingsPickerOption<VideoMiningImageMode>(
           value: VideoMiningImageMode.gif,
@@ -1402,7 +1416,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
         ),
       ],
       onChanged: (VideoMiningImageMode mode) {
-        appModel.setVideoMiningImageMode(mode);
+        appModel.prefsRepo.setVideoMiningImageMode(mode);
         setState(_resetClipSupportProbe);
       },
     );
@@ -1418,7 +1432,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
       subtitle: t.video_mining_audio_source_hint,
       icon: FushiIcons.audio,
       controlBelow: true,
-      selected: appModel.videoMiningAudioSource,
+      selected: appModel.prefsRepo.videoMiningAudioSource,
       options: <AdaptiveSettingsPickerOption<SentenceAudioSourcePick>>[
         for (final SentenceAudioSourcePick pick
             in sentenceAudioSourceSettingChoices())
@@ -1428,7 +1442,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
           ),
       ],
       onChanged: (SentenceAudioSourcePick value) async {
-        await appModel.setVideoMiningAudioSource(value);
+        await appModel.prefsRepo.setVideoMiningAudioSource(value);
         if (mounted) setState(() {});
       },
     );
@@ -1438,7 +1452,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
   /// 看完再制卡。弹窗不陪等（反馈 OeS0m8tLHc 删了「等待完成」档）。副标题随选中项说明
   /// 取舍，透传 [AppModel.videoOnlineMiningMode]。本地视频恒后台写入，不受影响。
   Widget _buildVideoOnlineMiningModePicker() {
-    final VideoOnlineMiningMode mode = appModel.videoOnlineMiningMode;
+    final VideoOnlineMiningMode mode = appModel.prefsRepo.videoOnlineMiningMode;
     return AdaptiveSettingsPickerRow<VideoOnlineMiningMode>(
       title: t.video_online_mining_mode,
       subtitle: switch (mode) {
@@ -1461,7 +1475,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
         ),
       ],
       onChanged: (VideoOnlineMiningMode value) async {
-        await appModel.setVideoOnlineMiningMode(value);
+        await appModel.prefsRepo.setVideoOnlineMiningMode(value);
         if (mounted) setState(() {});
       },
     );
@@ -1475,7 +1489,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
   /// subtitleStart，免得暗示能选一个对这个场景无意义的模式。这里的视频片段（mp4）
   /// 来自 hook 会话的窗口录制 + 台词时间戳；普通视频页直接截取源视频。
   Widget _buildGalMiningImageModePicker() {
-    final VideoMiningImageMode current = appModel.galMiningImageMode;
+    final VideoMiningImageMode current = appModel.prefsRepo.galMiningImageMode;
     return AdaptiveSettingsPickerRow<VideoMiningImageMode>(
       title: t.gal_mining_image_mode,
       icon: FushiIcons.image,
@@ -1502,7 +1516,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
         ),
       ],
       onChanged: (VideoMiningImageMode mode) {
-        appModel.setGalMiningImageMode(mode);
+        appModel.prefsRepo.setGalMiningImageMode(mode);
         setState(() {});
       },
     );
@@ -1548,14 +1562,14 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
 
   Widget _buildVideoMiningAnimatedFormatPicker() => _buildAnimatedFormatPicker(
     title: t.video_mining_animated_format,
-    selected: appModel.videoMiningAnimatedFormat,
-    onChanged: appModel.setVideoMiningAnimatedFormat,
+    selected: appModel.prefsRepo.videoMiningAnimatedFormat,
+    onChanged: appModel.prefsRepo.setVideoMiningAnimatedFormat,
   );
 
   Widget _buildGalMiningAnimatedFormatPicker() => _buildAnimatedFormatPicker(
     title: t.gal_mining_animated_format,
-    selected: appModel.galMiningAnimatedFormat,
-    onChanged: appModel.setGalMiningAnimatedFormat,
+    selected: appModel.prefsRepo.galMiningAnimatedFormat,
+    onChanged: appModel.prefsRepo.setGalMiningAnimatedFormat,
   );
 
   /// 静图（截图）**编码格式**，与上面两轴正交：封面模式选「用不用动图 / 静帧取
@@ -1599,14 +1613,14 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
   Widget _buildVideoMiningStillFormatPicker() => _buildStillFormatPicker(
     title: t.video_mining_still_format,
     subtitle: t.video_mining_still_format_hint,
-    selected: appModel.videoMiningStillFormat,
-    onChanged: appModel.setVideoMiningStillFormat,
+    selected: appModel.prefsRepo.videoMiningStillFormat,
+    onChanged: appModel.prefsRepo.setVideoMiningStillFormat,
   );
 
   Widget _buildGalMiningStillFormatPicker() => _buildStillFormatPicker(
     title: t.gal_mining_still_format,
-    selected: appModel.galMiningStillFormat,
-    onChanged: appModel.setGalMiningStillFormat,
+    selected: appModel.prefsRepo.galMiningStillFormat,
+    onChanged: appModel.prefsRepo.setGalMiningStillFormat,
   );
 
   /// 音画同步片段**容器 + 编码**（与动图 / 静图两轴正交，只在封面模式为 videoClip 时
@@ -1641,14 +1655,14 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
 
   Widget _buildVideoMiningClipFormatPicker() => _buildClipFormatPicker(
     title: t.video_mining_clip_format,
-    selected: appModel.videoMiningClipFormat,
-    onChanged: appModel.setVideoMiningClipFormat,
+    selected: appModel.prefsRepo.videoMiningClipFormat,
+    onChanged: appModel.prefsRepo.setVideoMiningClipFormat,
   );
 
   Widget _buildGalMiningClipFormatPicker() => _buildClipFormatPicker(
     title: t.gal_mining_clip_format,
-    selected: appModel.galMiningClipFormat,
-    onChanged: appModel.setGalMiningClipFormat,
+    selected: appModel.prefsRepo.galMiningClipFormat,
+    onChanged: appModel.prefsRepo.setGalMiningClipFormat,
   );
 
   /// galgame 制卡句子音频长度策略（全局默认；单游戏在游戏详情页「本游戏制卡设置」
@@ -1659,7 +1673,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
       subtitle: t.gal_mining_audio_mode_hint,
       icon: FushiIcons.audio,
       controlBelow: true,
-      selected: appModel.galMiningAudioMode,
+      selected: appModel.prefsRepo.galMiningAudioMode,
       options: <AdaptiveSettingsPickerOption<GalMiningAudioMode>>[
         for (final GalMiningAudioMode mode in GalMiningAudioMode.values)
           AdaptiveSettingsPickerOption<GalMiningAudioMode>(
@@ -1668,14 +1682,14 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
           ),
       ],
       onChanged: (GalMiningAudioMode mode) async {
-        await appModel.setGalMiningAudioMode(mode);
+        await appModel.prefsRepo.setGalMiningAudioMode(mode);
         if (mounted) setState(() {});
       },
     );
   }
 
   Widget _buildGalMiningAudioSecondsSlider() {
-    final int seconds = appModel.galMiningAudioSeconds;
+    final int seconds = appModel.prefsRepo.galMiningAudioSeconds;
     final String readout = t.gal_mining_audio_seconds_readout(seconds: seconds);
     return AdaptiveSettingsSliderRow(
       title: t.gal_mining_audio_seconds,
@@ -1689,7 +1703,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
       label: readout,
       readout: readout,
       onChanged: (double value) async {
-        await appModel.setGalMiningAudioSeconds(value.round());
+        await appModel.prefsRepo.setGalMiningAudioSeconds(value.round());
         if (mounted) setState(() {});
       },
     );
@@ -1915,37 +1929,41 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
       debugPrint('Lapis 预览基线读取失败，退回内置副本: $e');
     }
     if (!mounted) return;
-    final LapisVisualEditorResult?
-    result = await Navigator.of(context).push<LapisVisualEditorResult>(
-      adaptivePageRoute<LapisVisualEditorResult>(
-        context: context,
-        builder: (BuildContext context) => LapisStyleEditorPage(
-          initialCustomCss: settings.lapisCustomCss,
-          fontScalePercent: settings.lapisFontScalePercent,
-          noteTypeFields: noteTypeFields,
-          initialFieldMappings: settings.fieldMappings,
-          initialBlocks: settings.lapisCustomBlocks,
-          baseCss: baseCss,
-          // 映射编辑仍按**本地**卡型门控：远端字段候选只服务区域摆放，映射
-          // 本身是本地制卡配置，本地没选卡型就没有可写的映射目标。
-          pickHandlebar: localNoteTypeFields.isEmpty
-              ? null
-              : (String field, String currentValue) =>
-                    _pickHandlebar(field, currentValue),
-          // 「让 AI 帮忙」的提供商按功能指派解析；编辑器本身零 Riverpod 依赖，
-          // 所以在这里读偏好再传进去。
-          aiEnabled: isAiModuleEnabled(ref.read(appProvider).moduleVisibility),
-          savedPromptStoreOf: () => ref.read(appProvider).prefsRepo,
-          resolveAiProvider: () {
-            final PreferencesRepository prefs = ref.read(appProvider).prefsRepo;
-            return prefs.aiFeatureAssignments.resolve(
-              AiFeature.lapisStyle,
-              prefs.aiProviders,
-            );
-          },
-        ),
-      ),
-    );
+    final LapisVisualEditorResult? result = await Navigator.of(context)
+        .push<LapisVisualEditorResult>(
+          adaptivePageRoute<LapisVisualEditorResult>(
+            context: context,
+            builder: (BuildContext context) => LapisStyleEditorPage(
+              initialCustomCss: settings.lapisCustomCss,
+              fontScalePercent: settings.lapisFontScalePercent,
+              noteTypeFields: noteTypeFields,
+              initialFieldMappings: settings.fieldMappings,
+              initialBlocks: settings.lapisCustomBlocks,
+              baseCss: baseCss,
+              // 映射编辑仍按**本地**卡型门控：远端字段候选只服务区域摆放，映射
+              // 本身是本地制卡配置，本地没选卡型就没有可写的映射目标。
+              pickHandlebar: localNoteTypeFields.isEmpty
+                  ? null
+                  : (String field, String currentValue) =>
+                        _pickHandlebar(field, currentValue),
+              // 「让 AI 帮忙」的提供商按功能指派解析；编辑器本身零 Riverpod 依赖，
+              // 所以在这里读偏好再传进去。
+              aiEnabled: isAiModuleEnabled(
+                ref.read(appProvider).moduleVisibility,
+              ),
+              savedPromptStoreOf: () => ref.read(preferencesRepositoryProvider),
+              resolveAiProvider: () {
+                final PreferencesRepository prefs = ref.read(
+                  preferencesRepositoryProvider,
+                );
+                return prefs.aiFeatureAssignments.resolve(
+                  AiFeature.lapisStyle,
+                  prefs.aiProviders,
+                );
+              },
+            ),
+          ),
+        );
     if (result == null) return;
     await applyLapisVisualEditorResult(vm, result);
   }
@@ -2476,7 +2494,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
   /// 只负责「让用户选一个占位符」，不落盘。设置页选完立即写回；可视化编辑器
   /// 里的选择要跟样式一起走保存/取消，所以落盘时机必须由调用方决定。
   Future<String?> _pickHandlebar(String field, String currentValue) async {
-    final dictionaryNames = appModel.termDictionaries
+    final dictionaryNames = appModel.dictRepo.termDictionaries
         .map((d) => d.name)
         .toList();
     // 隐藏没被用到的旧别名；当前字段正用着的旧别名仍会出现（并标「已弃用」）。

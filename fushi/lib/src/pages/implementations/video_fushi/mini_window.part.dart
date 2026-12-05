@@ -27,7 +27,8 @@ extension _VideoMiniWindow on _VideoFushiPageState {
   bool get _miniWindowAvailable =>
       // 网页档没有小窗：站点画面是 WebView2 子窗口，主窗缩成小窗塞不下站点布局，
       // 系统画中画也拿不到这条画面。
-      !_webMode && (isDesktopPlatform || _pictureInPictureSupported);
+      !_backend.rendersInWebPage &&
+      (isDesktopPlatform || _pictureInPictureSupported);
 
   /// 当前画面宽高比；尺寸还没解析出来时退回 16:9（两个平台的小窗几何都要它，
   /// 且都不接受 0 / NaN）。
@@ -426,7 +427,7 @@ extension _VideoMiniWindow on _VideoFushiPageState {
   /// 「控制条已经回来了、细线还挂着」的重影。
   Widget _buildVideoSlimProgressBar(VideoPlayerController controller) {
     final VideoControlsDensitySpec density = _controlsDensity;
-    final bool enabled = appModel.videoSlimProgressBar;
+    final bool enabled = appModel.prefsRepo.videoSlimProgressBar;
     final ColorScheme cs = _videoChromeColorScheme(context);
     return Positioned(
       left: 0,

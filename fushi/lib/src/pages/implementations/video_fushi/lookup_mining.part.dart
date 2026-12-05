@@ -189,9 +189,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     final EpisodeProgressKey(
       uid: String currentUid,
       episodeIndex: int currentEpisode,
-    ) = _isRemote
-        ? _currentProgressKey
-        : EpisodeProgressKey(_activeBookUid, 0);
+    ) = _contentEpisodeKey;
     if (restored?.startMs != null &&
         restored?.endMs != null &&
         restored?.uid == currentUid &&
@@ -263,8 +261,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
             cues: cue == null
                 ? controller.miningCues
                 : controller.cueStreamOwning(cue),
-            headPadMs: appModel.miningAudioHeadPadMs,
-            tailPadMs: appModel.miningAudioTailPadMs,
+            headPadMs: appModel.prefsRepo.miningAudioHeadPadMs,
+            tailPadMs: appModel.prefsRepo.miningAudioTailPadMs,
           );
     return (
       clipStartMs: miningClipTimeMs(paddedRange?.startMs ?? 0, clipDelayMs),
@@ -298,7 +296,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
   }) async {
     // 网页档：画面归站点（硬件 DRM 截不到）、没有本地媒体源——只入队，由内置档重放落卡
     // （见 web_source.part.dart）。
-    if (_webMode) return _onWebMineEntry(fields);
+    if (_backend.rendersInWebPage) return _onWebMineEntry(fields);
     final VideoPlayerController? controller = _controller;
     if (controller == null || !_discExtractionAllowed(controller)) {
       return const MinePopupResult();
@@ -399,7 +397,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     Map<String, String> fields,
   ) async {
     // 网页档覆盖最新那张卡：没有可裁的媒体，只覆盖字段（mixin 路径）。
-    if (_webMode) return _updateFieldsOnly(noteId, fields);
+    if (_backend.rendersInWebPage) return _updateFieldsOnly(noteId, fields);
     final VideoPlayerController? controller = _controller;
     if (controller == null || !_discExtractionAllowed(controller)) {
       return const MinePopupResult();
@@ -657,7 +655,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // 落卡结果才有意义，恒等待；查词弹窗的新制卡不等（反馈 OeS0m8tLHc：弹窗立刻关、
     // 视频续播），本地视频也走后台；网络流再按「在线视频制卡」偏好分后台 / 看完再制。
     final VideoMineDispatch dispatch = resolveVideoMineDispatch(
-      preferred: appModel.videoOnlineMiningMode,
+      preferred: appModel.prefsRepo.videoOnlineMiningMode,
       mediaSource: controller.miningSource,
       overwrite: updateNoteId != null || forceForeground,
       sourceReview: _sourceReviewSession != null,
@@ -674,11 +672,11 @@ extension _VideoLookupMining on _VideoFushiPageState {
     );
     final MiningMediaCompression mediaCompression =
         MiningMediaCompression.resolve(
-          imageTier: appModel.miningImageQuality,
-          audioTier: appModel.miningAudioQuality,
+          imageTier: appModel.prefsRepo.miningImageQuality,
+          audioTier: appModel.prefsRepo.miningAudioQuality,
           // 顶格档的动图参数随格式变（AVIF 源直通 / WebP·GIF 封顶），故必须把格式一并传进来
           // 解析——否则顶格档会拿到 GIF 的封顶值，用户选了 AVIF 也享受不到原图档。
-          format: appModel.videoMiningAnimatedFormat,
+          format: appModel.prefsRepo.videoMiningAnimatedFormat,
         );
     String? mediaSource = controller.miningSource;
     final String? audioSource = controller.miningAudioSource;
@@ -690,7 +688,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     Future<void>? mediaSourceRouteReady;
     if (mediaSource != null &&
         videoMiningInputUsesPlaybackRelay(
-          remoteClient: _effectiveRemoteClient,
+          remoteClient: _backend.capability<RemoteVideoClient>(),
           mediaSource: mediaSource,
         )) {
       final ({String url, Future<void> ready}) relayed = relayFfmpegRemoteInput(
@@ -722,7 +720,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // 播放器的音量（静音按 0 算 → 不跟随，截一段无声的卡没有意义）；开关关 → null，
     // 原始电平、ffmpeg 参数与现状逐字节相同。
     final double? audioGainDb = videoMiningClipGainDb(
-      followPlayback: appModel.miningAudioFollowPlaybackVolume,
+      followPlayback: appModel.prefsRepo.miningAudioFollowPlaybackVolume,
       volume: controller.muted ? 0 : controller.requestedVolume,
       webBackend: controller.isWebBackend,
     );
@@ -731,9 +729,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     final EpisodeProgressKey(
       uid: String sourceUid,
       episodeIndex: int sourceEpisode,
-    ) = _isRemote
-        ? _currentProgressKey
-        : EpisodeProgressKey(_activeBookUid, 0);
+    ) = _contentEpisodeKey;
     // 向 host 取指纹带的集序号：这一程身份里那一份（与取流同源），不拿断点键的集号顶。
     final HostEpisodeIndex sourceHostEpisode = _currentHostEpisodeIndex;
     final String sourceId =
@@ -743,18 +739,14 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // 字节可比指纹，但库身份就是内容本身（见 isContentAddressedVideoUid），卡片照样
     // 带来源链接，回看时直接在线播放。
     final bool contentAddressedStream =
-        _resolvedStreamInfo != null &&
+        _backend.streamsLibraryEntry &&
         CardSourceLink.isContentAddressedVideoUid(sourceUid);
     // 拍板台 IFCPPprIpT：远程播放互联 host 的视频，字节在 host 上——由 host 对同一个
     // 文件算指纹（与本地卡同口径），uid 是 host 的 bookUid。回跳时本机有同一份字节就
     // 本地播，没有就经互联在线播（card_source_router）。Jellyfin / Emby / Plex 没有
     // 原文件可算，仍不带链接。
-    final RemoteVideoFingerprintSource? hostFingerprints = switch (_isRemote
-        ? _effectiveRemoteClient
-        : null) {
-      final RemoteVideoFingerprintSource source => source,
-      _ => null,
-    };
+    final RemoteVideoFingerprintSource? hostFingerprints = _backend
+        .capability<RemoteVideoFingerprintSource>();
     // A still-only card has no subtitle range, but its source is the frame
     // being viewed now; it must not accidentally link to the start of the film.
     final int sourceStartMs = clipEndMs > clipStartMs
@@ -806,7 +798,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // 高级制卡的图片方式覆盖替换设置值，之后仍过 forceSubtitleStart（遥控制卡）与引擎
     // 里的模板降级判断；逐帧挪过的封面帧改按时刻抽（见 [resolveVideoMiningImageMode]）。
     final VideoMiningImageMode imageMode = resolveVideoMiningImageMode(
-      preferred: appModel.videoMiningImageMode,
+      preferred: appModel.prefsRepo.videoMiningImageMode,
       overrides: overrides,
       forceSubtitleStart: forceSubtitleStart,
     );
@@ -820,13 +812,15 @@ extension _VideoLookupMining on _VideoFushiPageState {
         ? null
         : _advancedMiningSessionFor(controller);
     final MiningAnimatedFormat animatedFormat =
-        appModel.videoMiningAnimatedFormat;
-    final MiningStillFormat stillFormat = appModel.videoMiningStillFormat;
-    final MiningClipFormat clipFormat = appModel.videoMiningClipFormat;
-    final String? bookTitleTag = appModel.autoAddBookNameToTags
+        appModel.prefsRepo.videoMiningAnimatedFormat;
+    final MiningStillFormat stillFormat =
+        appModel.prefsRepo.videoMiningStillFormat;
+    final MiningClipFormat clipFormat =
+        appModel.prefsRepo.videoMiningClipFormat;
+    final String? bookTitleTag = appModel.prefsRepo.autoAddBookNameToTags
         ? BaseAnkiRepository.sanitizeTitleTag(_title)
         : null;
-    final String? collectionTag = appModel.autoAddBookNameToTags
+    final String? collectionTag = appModel.prefsRepo.autoAddBookNameToTags
         ? BaseAnkiRepository.sanitizeTitleTag(_playlistTitle)
         : null;
     // 不要图片时不截（截图只为封面服务）；有对话框锁帧时用锁帧，不再现场截。
@@ -945,10 +939,10 @@ extension _VideoLookupMining on _VideoFushiPageState {
       final String videoKey = '$sourceUid#$sourceEpisode';
       final VideoMineStagedMeta meta = VideoMineStagedMeta(
         documentTitle: _videoMiningDocumentTitle(),
-        bookTitleTag: appModel.autoAddBookNameToTags
+        bookTitleTag: appModel.prefsRepo.autoAddBookNameToTags
             ? BaseAnkiRepository.sanitizeTitleTag(_title)
             : null,
-        collectionTag: appModel.autoAddBookNameToTags
+        collectionTag: appModel.prefsRepo.autoAddBookNameToTags
             ? BaseAnkiRepository.sanitizeTitleTag(_playlistTitle)
             : null,
         seriesTitle: _playlistTitle,
@@ -982,26 +976,24 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // 已 TOFU 钉扎的证书指纹带给引擎，使 ffmpeg（自编 ffmpeg-kit `--enable-gnutls` + pin
     // 补丁）按指纹接受自签流抽音频/帧，绕过「Protocol not found」。非 Fushi host（本地 /
     // YouTube / 直链）为 null，不钉扎。
-    final RemoteVideoClient? remoteClient = _effectiveRemoteClient;
-    final InterconnectSyncBackend? remoteHost = interconnectHostOf(
-      remoteClient,
-    );
-    final String? mediaSourceTlsPin = remoteHost?.activeFingerprintSha256;
+    final InterconnectSyncBackend? remoteClient = _backend
+        .capability<InterconnectSyncBackend>();
+    final String? mediaSourceTlsPin = remoteClient?.activeFingerprintSha256;
     // BUG-1004：互联 host（LAN Fushi 库）远端流——注入「host 端裁音频段」裁切器：host 用
     // 本地文件裁好句子音频再经已鉴权/钉扎的下载通道回传，client 全程不用 ffmpeg 抓远端流，
     // 从根上绕开 client ffmpeg 打不开 host 自签 https/token 流的整类失败（BUG-891 pin 路径
     // 的残余缺口：移动端指纹缺失/URL 编码/网络脆弱仍 I/O error）。老 host 无 clipaudio 端点
     // → 404 → 裁切器返 null → 引擎回退现有 ffmpeg-over-URL 抽取。非 Fushi host（本地/
     // YouTube/直链）不注入。
-    final RemoteVideoInfo? remoteInfo = _effectiveRemoteInfo;
+    final RemoteVideoInfo? remoteInfo = _backend.remote?.info;
     Future<String?> Function({
       required int startMs,
       required int endMs,
       required String outputPath,
     })?
     remoteAudioClipper;
-    if (remoteHost != null && remoteInfo != null) {
-      final InterconnectSyncBackend backend = remoteHost;
+    if (remoteClient != null && remoteInfo != null) {
+      final InterconnectSyncBackend backend = remoteClient;
       final String remoteId = remoteInfo.id;
       final int ac = mediaCompression.audioChannels;
       final String bitrate = mediaCompression.audioBitrate;

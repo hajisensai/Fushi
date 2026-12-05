@@ -44,7 +44,7 @@ SettingsDestination buildLocalServicesDestination() {
             subtitle: t.fushi_api_server_hint,
             icon: FushiIcons.localApi,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.fushiApiServerEnabled,
+                settingsContext.appModel.prefsRepo.fushiApiServerEnabled,
             onChanged: (SettingsContext settingsContext, bool value) async {
               // 从关到开时空 key 自动播种（见 setFushiApiServerEnabledByUser）。
               await settingsContext.appModel.setFushiApiServerEnabledByUser(
@@ -73,7 +73,7 @@ SettingsDestination buildLocalServicesDestination() {
             subtitleBuilder: fushiApiReachDescription,
             actionLabel: t.fushi_api_key_generate,
             actionVisible: (SettingsContext c) =>
-                c.appModel.fushiApiKey.isEmpty,
+                c.appModel.prefsRepo.fushiApiKey.isEmpty,
             onAction: (SettingsContext settingsContext) async {
               final bool seeded = await settingsContext.appModel
                   .seedFushiApiKeyIfEmpty();
@@ -102,13 +102,14 @@ SettingsDestination buildLocalServicesDestination() {
             ],
             defaultValue: FushiApiAccessMode.lan,
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.fushiApiAccessMode,
+                settingsContext.appModel.prefsRepo.fushiApiAccessMode,
             onChanged:
                 (
                   SettingsContext settingsContext,
                   FushiApiAccessMode value,
                 ) async {
-                  await settingsContext.appModel.setFushiApiAccessMode(value);
+                  await settingsContext.appModel.prefsRepo
+                      .setFushiApiAccessMode(value);
                   await _applyConfigChange(settingsContext);
                   settingsContext.refresh();
                 },
@@ -118,10 +119,11 @@ SettingsDestination buildLocalServicesDestination() {
             title: t.fushi_api_allowed_networks_title,
             icon: FushiIcons.filterList,
             visible: (SettingsContext c) =>
-                c.appModel.fushiApiAccessMode == FushiApiAccessMode.allowList,
+                c.appModel.prefsRepo.fushiApiAccessMode ==
+                FushiApiAccessMode.allowList,
             subtitleBuilder: (SettingsContext c) {
               final List<FushiIpNetwork> networks = parseFushiIpNetworks(
-                c.appModel.fushiApiAllowedNetworks,
+                c.appModel.prefsRepo.fushiApiAllowedNetworks,
               ).networks;
               if (networks.isEmpty) return t.fushi_api_allowed_networks_empty;
               return networks.map((FushiIpNetwork n) => n.source).join('\n');
@@ -134,7 +136,7 @@ SettingsDestination buildLocalServicesDestination() {
             title: t.fushi_api_port_title,
             icon: FushiIcons.networkPort,
             subtitleBuilder: (SettingsContext c) =>
-                t.fushi_api_port_value(port: c.appModel.fushiApiPort),
+                t.fushi_api_port_value(port: c.appModel.prefsRepo.fushiApiPort),
             actionLabel: t.dialog_edit,
             onAction: _editPort,
           ),
@@ -148,9 +150,9 @@ SettingsDestination buildLocalServicesDestination() {
             secret: true,
             copyable: true,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.fushiApiKey,
+                settingsContext.appModel.prefsRepo.fushiApiKey,
             onChanged: (SettingsContext settingsContext, String value) async {
-              await settingsContext.appModel.setFushiApiKey(value);
+              await settingsContext.appModel.prefsRepo.setFushiApiKey(value);
               await _applyConfigChange(settingsContext);
               settingsContext.refresh();
             },
@@ -190,7 +192,7 @@ SettingsDestination buildLocalServicesDestination() {
             title: t.srs_ankiconnect_title,
             icon: FushiIcons.hub,
             subtitleBuilder: (SettingsContext c) =>
-                t.srs_ankiconnect_hint(port: c.appModel.fushiApiPort),
+                t.srs_ankiconnect_hint(port: c.appModel.prefsRepo.fushiApiPort),
           ),
         ],
       ),
@@ -202,15 +204,17 @@ SettingsDestination buildLocalServicesDestination() {
 /// 非本机须在允许范围内**且**已设密钥。
 String fushiApiReachDescription(SettingsContext c) {
   final AppModel appModel = c.appModel;
-  if (!appModel.fushiApiServerEnabled) return t.fushi_api_reach_server_off;
-  final FushiApiAccessMode mode = appModel.fushiApiAccessMode;
+  if (!appModel.prefsRepo.fushiApiServerEnabled) {
+    return t.fushi_api_reach_server_off;
+  }
+  final FushiApiAccessMode mode = appModel.prefsRepo.fushiApiAccessMode;
   if (mode == FushiApiAccessMode.localOnly) {
     return t.fushi_api_reach_local_only;
   }
-  if (appModel.fushiApiKey.isEmpty) return t.fushi_api_reach_no_key;
+  if (appModel.prefsRepo.fushiApiKey.isEmpty) return t.fushi_api_reach_no_key;
   if (mode == FushiApiAccessMode.allowList) {
     final bool hasNetworks = parseFushiIpNetworks(
-      appModel.fushiApiAllowedNetworks,
+      appModel.prefsRepo.fushiApiAllowedNetworks,
     ).networks.isNotEmpty;
     return hasNetworks
         ? t.fushi_api_reach_allow_list
@@ -224,7 +228,7 @@ Future<void> _editAllowedNetworks(SettingsContext settingsContext) async {
     context: settingsContext.context,
     title: t.fushi_api_allowed_networks_title,
     message: t.fushi_api_allowed_networks_dialog_hint,
-    initialValue: settingsContext.appModel.fushiApiAllowedNetworks,
+    initialValue: settingsContext.appModel.prefsRepo.fushiApiAllowedNetworks,
     hintText: '192.168.1.0/24',
     allowEmpty: true,
     maxLines: 6,
@@ -240,7 +244,9 @@ Future<void> _editAllowedNetworks(SettingsContext settingsContext) async {
   final String normalized = parseFushiIpNetworks(
     raw,
   ).networks.map((FushiIpNetwork n) => n.source).join('\n');
-  await settingsContext.appModel.setFushiApiAllowedNetworks(normalized);
+  await settingsContext.appModel.prefsRepo.setFushiApiAllowedNetworks(
+    normalized,
+  );
   await _applyConfigChange(settingsContext);
   settingsContext.refresh();
 }
@@ -250,14 +256,14 @@ Future<void> _editPort(SettingsContext settingsContext) async {
   final String? raw = await showFushiTextInputDialog(
     context: settingsContext.context,
     title: t.fushi_api_port_title,
-    initialValue: '${appModel.fushiApiPort}',
+    initialValue: '${appModel.prefsRepo.fushiApiPort}',
     keyboardType: TextInputType.number,
     validator: (String value) =>
         parseFushiApiPort(value) == null ? t.fushi_api_port_invalid : null,
   );
   if (raw == null) return;
   final int? port = parseFushiApiPort(raw);
-  if (port == null || port == appModel.fushiApiPort) return;
+  if (port == null || port == appModel.prefsRepo.fushiApiPort) return;
   final bool changed = await appModel.changeFushiApiPort(port);
   _showSnackBar(
     settingsContext,
@@ -293,7 +299,7 @@ void _showSnackBar(SettingsContext settingsContext, String message) {
 void _showFushiApiPortConflictSnackBar(SettingsContext settingsContext) {
   final BuildContext ctx = settingsContext.context;
   if (!ctx.mounted) return;
-  final int port = settingsContext.appModel.fushiApiPort;
+  final int port = settingsContext.appModel.prefsRepo.fushiApiPort;
   ScaffoldMessenger.of(ctx).showSnackBar(
     FushiSnackBar(
       content: Text(fushiApiPortInUseMessage(port)),
@@ -351,7 +357,7 @@ Future<void> _terminatePortOwnerAndRetry(
   }
   // 占用进程已结束（或本就已退出）：重试开启。进程退出后 OS 释放端口可能有极短
   // 延迟，端口仍占时再等一拍重试一次，仍失败按端口冲突报出。
-  await appModel.setFushiApiServerEnabled(true);
+  await appModel.prefsRepo.setFushiApiServerEnabled(true);
   for (int attempt = 0; ; attempt++) {
     try {
       await appModel.startFushiApiServer();
@@ -364,7 +370,7 @@ Future<void> _terminatePortOwnerAndRetry(
       }
       await Future<void>.delayed(const Duration(milliseconds: 500));
       // startFushiApiServer 抛出前把开关复位成 false，重试前需重新置位。
-      await appModel.setFushiApiServerEnabled(true);
+      await appModel.prefsRepo.setFushiApiServerEnabled(true);
     }
   }
   _showSnackBar(settingsContext, t.fushi_api_server_started);

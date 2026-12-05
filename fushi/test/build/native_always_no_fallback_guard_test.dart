@@ -1072,7 +1072,7 @@ void main() {
         // preprocessPanelPageBytes（fushi_engine 公开出口）经 compute 在后台 isolate 跑，fushi_compute
         // 的加载失败原样带回 await 处；app 只许接 [Exception]。
         final List<_Finding> added = mutate(
-          'fushi/lib/src/media/manga/reader/manga_fushi_page.dart',
+          'fushi/lib/src/media/manga/reader/page/manga_panel_navigator.dart',
           '} on Exception catch (error, stack) {\n'
               '      // 只接读页 / 检测途中的业务失败。',
           (Match m) => m[0]!.replaceFirst('on Exception', 'on Object'),

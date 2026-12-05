@@ -22,7 +22,7 @@ void main() {
       // 三项对齐：setFloatingLyricFontSize(...) 紧跟 applyFloatingLyricStyle()。
       expect(
         RegExp(
-          r'setFloatingLyricFontSize\(value\);[\s\S]*?'
+          r'setFloatingLyricFontSize\(\s*value,?\s*\);[\s\S]*?'
           r'applyFloatingLyricStyle\(\)',
         ).hasMatch(schema),
         isTrue,
@@ -74,7 +74,7 @@ void main() {
 
         // 置位而非翻转：把 value 写进 pref（不是 !currentlyOn）。
         expect(
-          body.contains('await setShowFloatingLyric(value);'),
+          body.contains('await prefsRepo.setShowFloatingLyric(value);'),
           isTrue,
           reason: '意图 pref 必须被置为 value（置位语义），不是翻转。',
         );

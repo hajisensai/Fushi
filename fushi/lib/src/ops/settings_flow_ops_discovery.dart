@@ -306,7 +306,10 @@ SettingsActionItem _opdsTest() => _action(
       // 写回配置，下次不必再探测（BUG-3526）。
       final Uri? resolved = outcome.resolvedUrl;
       if (resolved != null) {
-        await c.appModel.persistOpdsCatalogUrl(args['id']!, resolved);
+        await c.appModel.prefsRepo.setDiscoveryOpdsCatalogUrl(
+          args['id']!,
+          resolved,
+        );
       }
       return outcome.toJson();
     },

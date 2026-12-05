@@ -225,9 +225,6 @@ class _GateApp implements AppModel {
   bool get isInitialised => true;
 
   @override
-  bool moduleEnabled(ModuleId module) => modulesOn;
-
-  @override
   ModuleVisibility get moduleVisibility => ModuleVisibility.resolve(
     prefOf: (ModuleId _) => modulesOn,
     isWindows: true,

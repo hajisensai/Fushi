@@ -211,7 +211,7 @@ Future<void> showImageCopyContextMenu(
   // 界面大小≠100% 时菜单会偏离图片 factor≈scale（BUG-261 同型，视频右键已修）。
   //
   // 修法与 BUG-129/261 同范式：不读 scale 数值逆算（自动模式下生效 scale ≠
-  // appModel.appUiScale），而用 Overlay 的 RenderBox 把锚点从真实屏幕坐标沿真实渲染
+  // appModel.themeNotifier.appUiScale），而用 Overlay 的 RenderBox 把锚点从真实屏幕坐标沿真实渲染
   // 变换链映射到 Overlay 本地坐标系——其间的 FittedBox 缩放被 render transform 自动
   // 吸收，对任意 scale（含自动模式）自洽无残差；scale=1 时变换为单位阵，逐像素等价
   // （向后兼容）。

@@ -457,8 +457,9 @@ void main() {
       contains(kSrsHomePairedCachePrefKey),
       reason: '描述的是这台设备配对的主机，不随备份 / 同步 / Profile 走',
     );
+    // 偏好层没接上的宿主（SrsTestAppModel 默认接一份固定偏好，这里要的正是「没装载」）。
     final SrsRemoteHostConnector connector = SrsRemoteHostConnector(
-      SrsTestAppModel(),
+      AppModel(testPlatformServices()),
       FfiFsrsEngine.create(),
     );
     expect(connector.readHomeCache, throwsStateError);

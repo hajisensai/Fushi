@@ -10,6 +10,7 @@ import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
 import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/gal_attached_lookup_workbench.dart';
 import 'package:fushi/src/pages/implementations/gal_workbench_chrome.dart';
@@ -26,6 +27,9 @@ import 'package:fushi/src/utils/components/fushi_toolbar.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/inert_profile_repository.dart';
@@ -79,7 +83,10 @@ Future<void> _selectFirstLine(WidgetTester tester) async {
 /// 「新句自动查词」测试用：查词弹窗要读的显示设置给定值，查词本身只记下查询串
 /// （测试环境没有词典库）。其余 getter 照旧走真 [AppModel]。
 class _AutoLookupAppModel extends AppModel {
-  _AutoLookupAppModel() : super(testPlatformServices(isWindows: true));
+  _AutoLookupAppModel() : super(testPlatformServices(isWindows: true)) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _AutoLookupAppModelTheme();
+  }
 
   final List<String> searches = <String>[];
 
@@ -98,51 +105,115 @@ class _AutoLookupAppModel extends AppModel {
   @override
   int get maximumTerms => 10;
   @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
-  bool get lowMemoryMode => false;
-  @override
   List<String> get enabledAudioSources => const <String>[];
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
-  double get dictionaryFontSize => 16;
-  @override
-  double get popupWheelSpeed => 1.0;
-  @override
-  bool get popupInstantScroll => false;
-  @override
-  double get popupInstantScrollWheelStep => 0.5;
-  @override
-  double get popupInstantScrollTouchStep => 0.25;
-  @override
-  bool get compactGlossaries => false;
-  @override
-  bool get dictionaryUnifiedStyle => true;
-  @override
   int get popupDictionaryColumns => 1;
   @override
   int get popupAutoExpandDictionaries => 0;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _AutoLookupAppModelPrefs
+            ? prefsRepo
+            : _AutoLookupAppModelPrefs(prefsRepo),
+      );
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _AutoLookupAppModelDict _unwiredDict = _AutoLookupAppModelDict(
+    unwiredTestDatabase(),
+  );
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _AutoLookupAppModelDict(
+          db,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+}
+
+/// [_AutoLookupAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _AutoLookupAppModelPrefs extends PreferencesRepository {
+  _AutoLookupAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  double get popupWheelSpeed => 1.0;
+
+  @override
+  bool get popupInstantScroll => false;
+
+  @override
+  double get popupInstantScrollWheelStep => 0.5;
+
+  @override
+  double get popupInstantScrollTouchStep => 0.25;
+
+  @override
+  bool get compactGlossaries => false;
+
+  @override
+  bool get dictionaryUnifiedStyle => true;
+
   @override
   bool get deduplicatePitchAccents => false;
+
   @override
   bool get harmonicFrequency => false;
+
   @override
   bool get showExpressionTags => false;
+
   @override
   bool get collapseDictionaries => false;
-  @override
-  List<Dictionary> get dictionaries => const <Dictionary>[];
+
   @override
   Map<String, String> get customDictCSS => const <String, String>{};
+
   @override
   String get globalDictCSS => '';
+}
+
+/// [_AutoLookupAppModel] 覆写的 [ThemeNotifier] 成员。
+class _AutoLookupAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
+}
+
+/// [_AutoLookupAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _AutoLookupAppModelDict extends DictionaryRepository {
+  _AutoLookupAppModelDict(super.db, {super.onHistoryLoaded, super.isLowMemory});
+
+  @override
+  List<Dictionary> get dictionaries => const <Dictionary>[];
 }
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后

@@ -36,6 +36,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// 书架 / 视频 tab 共享的标签筛选栏：横向 tag chip（点选筛选、拖拽重排：鼠标按住即拖、触屏长按拖）+ 末尾
 /// 「管理标签」齿轮；可选「批量选择」动作（仅书架多选书需要，[onToggleSelectionMode]
 /// 为 null 时不渲染）。两处用同一组件，保证标签栏外观/交互完全一致。
@@ -868,17 +870,21 @@ class _FushiTagFilterBarState extends ConsumerState<FushiTagFilterBar> {
   /// 菜单里一组单选项的小标题（不可聚焦，方向键直接跳过）。
   Widget _menuSectionLabel(FushiDesignTokens tokens, String text) {
     // Apple：iOS / macOS 菜单的分组小标题（与行文字左对齐）。
-    if (isGlassDesign(context)) return FushiAppleMenuSectionHeader(text);
-    return ExcludeFocus(
-      child: Padding(
-        padding: EdgeInsetsDirectional.fromSTEB(
-          tokens.spacing.rowHorizontal,
-          tokens.spacing.gap,
-          tokens.spacing.rowHorizontal,
-          tokens.spacing.gap / 2,
-        ),
-        child: Text(text, style: tokens.type.sectionLabel),
-      ),
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => FushiAppleMenuSectionHeader(text),
+      material: (BuildContext context) {
+        return ExcludeFocus(
+          child: Padding(
+            padding: EdgeInsetsDirectional.fromSTEB(
+              tokens.spacing.rowHorizontal,
+              tokens.spacing.gap,
+              tokens.spacing.rowHorizontal,
+              tokens.spacing.gap / 2,
+            ),
+            child: Text(text, style: tokens.type.sectionLabel),
+          ),
+        );
+      },
     );
   }
 

@@ -686,7 +686,7 @@ class VideoDownloadOrganizer {
       } else {
         relative = _portableJoin(<String>[
           displayRoot,
-          'Extras',
+          kVideoLibraryExtrasDirectoryName,
           ..._extraSegments(
             file.name,
             sharedRoot: sharedRoot,

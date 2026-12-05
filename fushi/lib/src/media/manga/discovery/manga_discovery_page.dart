@@ -268,8 +268,7 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage> {
       // 同上 watch 的理由：设置里增删/停用 OPDS 服务器后本节要立刻跟着变，
       // 而本页在库页壳里是 Offstage 保活的。
       opdsServers: ref
-          .watch(appProvider)
-          .prefsRepo
+          .watch(preferencesRepositoryProvider)
           .discoveryOpdsServers
           .where((OpdsServerConfig server) => server.enabled)
           .toList(growable: false),

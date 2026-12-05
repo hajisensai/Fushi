@@ -52,23 +52,24 @@ SettingsDestination buildOcrSettingsPage(SettingsDestinationId owner) {
     sections: const <SettingsSection>[],
     body: (SettingsContext c) => MangaOcrSettingsSection(
       service: c.ref.watch(mangaOcrServiceProvider),
-      enginePreferenceGetter: () => c.appModel.mangaOcrEnginePreference,
-      enginePreferenceSetter: c.appModel.setMangaOcrEnginePreference,
-      parallelTasksGetter: () => c.appModel.mangaOcrParallelTasks,
-      parallelTasksSetter: c.appModel.setMangaOcrParallelTasks,
-      ignoreFuriganaGetter: () => c.appModel.mangaOcrIgnoreFurigana,
-      ignoreFuriganaSetter: c.appModel.setMangaOcrIgnoreFurigana,
-      localModelGetter: () => c.appModel.mangaOcrLocalModel,
-      localModelSetter: c.appModel.setMangaOcrLocalModel,
-      lensLanguageGetter: () => c.appModel.mangaOcrLensLanguage,
-      lensLanguageSetter: c.appModel.setMangaOcrLensLanguage,
-      pairedHostModelGetter: () => c.appModel.mangaOcrPairedHostModel,
-      pairedHostModelSetter: c.appModel.setMangaOcrPairedHostModel,
+      enginePreferenceGetter: () =>
+          c.appModel.prefsRepo.mangaOcrEnginePreference,
+      enginePreferenceSetter: c.appModel.prefsRepo.setMangaOcrEnginePreference,
+      parallelTasksGetter: () => c.appModel.prefsRepo.mangaOcrParallelTasks,
+      parallelTasksSetter: c.appModel.prefsRepo.setMangaOcrParallelTasks,
+      ignoreFuriganaGetter: () => c.appModel.prefsRepo.mangaOcrIgnoreFurigana,
+      ignoreFuriganaSetter: c.appModel.prefsRepo.setMangaOcrIgnoreFurigana,
+      localModelGetter: () => c.appModel.prefsRepo.mangaOcrLocalModel,
+      localModelSetter: c.appModel.prefsRepo.setMangaOcrLocalModel,
+      lensLanguageGetter: () => c.appModel.prefsRepo.mangaOcrLensLanguage,
+      lensLanguageSetter: c.appModel.prefsRepo.setMangaOcrLensLanguage,
+      pairedHostModelGetter: () => c.appModel.prefsRepo.mangaOcrPairedHostModel,
+      pairedHostModelSetter: c.appModel.prefsRepo.setMangaOcrPairedHostModel,
       // AI 档位面板按 aiModeGetter 是否为 null 自我门控：AI 模块关掉时不传。
       aiModeGetter: isAiModuleEnabled(c.appModel.moduleVisibility)
-          ? () => c.appModel.mangaOcrAiMode
+          ? () => c.appModel.prefsRepo.mangaOcrAiMode
           : null,
-      aiModeSetter: c.appModel.setMangaOcrAiMode,
+      aiModeSetter: c.appModel.prefsRepo.setMangaOcrAiMode,
       aiProviderReady: () => mangaAiOcrProviderReady(c.appModel),
       openAiSettings: pushAiSettingsPage,
       remoteRunner: createInterconnectMangaOcrRunner(
@@ -100,9 +101,11 @@ SettingsSection buildMangaCatalogSection() {
         keyboardType: TextInputType.url,
         placeholder: kMokuroMoeDefaultBaseUrl,
         value: (SettingsContext settingsContext) =>
-            settingsContext.appModel.mangaOnlineCatalogBaseUrl,
+            settingsContext.appModel.prefsRepo.mangaOnlineCatalogBaseUrl,
         onChanged: (SettingsContext settingsContext, String value) =>
-            settingsContext.appModel.setMangaOnlineCatalogBaseUrl(value.trim()),
+            settingsContext.appModel.prefsRepo.setMangaOnlineCatalogBaseUrl(
+              value.trim(),
+            ),
       ),
       // 在线源封面磁盘缓存的保留天数（BUG-2450 用户诉求「缓存失效时间拉长」）。
       // 生效点是 MihonCoverCache.maxAge：过期条目下次读取时删掉重取。
@@ -119,7 +122,7 @@ SettingsSection buildMangaCatalogSection() {
         commitOnRelease: true,
         label: (double v) => t.stat_format_days(n: v.round()),
         value: (SettingsContext c) =>
-            c.appModel.mangaCoverCacheMaxAgeDays.toDouble(),
+            c.appModel.prefsRepo.mangaCoverCacheMaxAgeDays.toDouble(),
         onChanged: (SettingsContext c, double value) =>
             c.appModel.setMangaCoverCacheMaxAgeDays(value.round()),
         defaultValue: kMangaCoverCacheDefaultMaxAgeDays.toDouble(),

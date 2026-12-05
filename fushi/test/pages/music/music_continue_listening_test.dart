@@ -17,6 +17,7 @@ import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../../helpers/popup_mining_target_overrides.dart';
 import '../../helpers/test_platform_services.dart';
@@ -87,6 +88,7 @@ class _AppModel extends AppModel {
     required Directory dir,
     required this.backend,
   }) : super(testPlatformServices()) {
+    themeNotifier = _AppModelTheme();
     wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir);
     wireDatabaseForTesting(db);
     wireMusicPluginManagerForTesting(
@@ -113,7 +115,10 @@ class _AppModel extends AppModel {
 
   @override
   MusicSession get musicSession => _session;
+}
 
+/// [_AppModel] 覆写的 [ThemeNotifier] 成员。
+class _AppModelTheme extends Fake implements ThemeNotifier {
   // 播放页（BaseSourcePage）的查词层读界面缩放；测试替身没跑 initialise、没有主题。
   @override
   double get appUiScale => 1.0;

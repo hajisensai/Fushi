@@ -9,6 +9,7 @@
 /// - 电影：`标题 (年份)/标题 (年份).ext`
 /// - 剧集：`标题 (年份)/Season 01/标题 (年份) - S01E02.ext`（一个文件绑多集：
 ///   `S01E01-E02`；特典季 `Season 00`）
+/// - 特典 / 花絮：`标题 (年份)/Extras/…`（[kVideoLibraryExtrasDirectoryName]）
 ///
 /// 非法字符替身：默认全角（`Re:` → `Re：`，[fullwidthSafeFileName]）；`legacy` =
 /// 旧规则（逐个换成 `_`，再去掉尾部的点与空格），只为旧任务的崩溃重放与已有作品
@@ -20,6 +21,9 @@
 library;
 
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
+
+/// 特典 / 花絮目录名。
+const String kVideoLibraryExtrasDirectoryName = 'Extras';
 
 /// 季 / 集号的两位补零记号（`1` → `01`，`123` → `123`）。
 String videoNumberToken(int value) => value.toString().padLeft(2, '0');

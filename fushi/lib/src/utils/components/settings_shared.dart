@@ -25,6 +25,8 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_pill_segmented_button.dart';
 import 'package:fushi/src/utils/components/settings_section_anchor.dart';
+import 'package:fushi/src/settings/settings_kit_core.dart'
+    show settingsGlassDetailHorizontalInset;
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
@@ -164,7 +166,14 @@ const double kSettingsPickerMinInlineWidth = 120;
 /// the screen edge. Short option sets keep the inline control.
 const int kSettingsPickerInlineLimit = 8;
 
-enum SettingsSectionTitlePlacement { outside, inside }
+enum SettingsSectionTitlePlacement {
+  outside,
+  inside,
+
+  /// 按设计系统：Apple 的不可折叠分组标题在卡片上方（iOS inset grouped / macOS
+  /// 系统设置的分组标题），可折叠分组与 MD3 把标题（披露头）放在卡片里。
+  adaptive,
+}
 
 class AdaptiveSettingsSurface extends StatelessWidget {
   const AdaptiveSettingsSurface({
@@ -428,8 +437,12 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
   Widget _buildSection(BuildContext context) {
     final bool glassDesign = isGlassDesign(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool titleInside =
-        widget.titlePlacement == SettingsSectionTitlePlacement.inside;
+    final bool titleInside = switch (widget.titlePlacement) {
+      SettingsSectionTitlePlacement.inside => true,
+      SettingsSectionTitlePlacement.outside => false,
+      SettingsSectionTitlePlacement.adaptive =>
+        !glassDesign || widget.collapsible,
+    };
     final bool collapsible =
         widget.collapsible &&
         titleInside &&
@@ -1619,21 +1632,34 @@ class AdaptiveSettingsSwitchRow extends StatelessWidget {
       showIcon: showIcon,
       horizontalPadding: horizontalPadding,
       trailingWidth: trailingWidth,
-      trailing: isGlassDesign(context)
-          ? glassSettingsSwitch(
-              context: context,
-              value: value,
-              onChanged: onChanged,
-            )
-          : adaptiveSwitch(
-              context: context,
-              value: value,
-              onChanged: onChanged,
-            ),
+      trailing: adaptiveSettingsSwitch(
+        context: context,
+        value: value,
+        onChanged: onChanged,
+      ),
       onTap: onChanged == null ? null : () => onChanged!(!value),
     );
   }
 }
+
+/// 设置详情类页面（含手写的设置式子页）正文的水平内边距，两套设计系统：Apple =
+/// macOS 详情窗格 / iOS inset grouped 的留白（[settingsGlassDetailHorizontalInset]），
+/// M3E = 页面边距 [FushiSpacingTokens.page]。
+double settingsDetailHorizontalInset(BuildContext context) =>
+    isGlassDesign(context)
+    ? settingsGlassDetailHorizontalInset(context)
+    : FushiDesignTokens.of(context).spacing.page;
+
+/// 设置行同款开关（两套设计系统）：Apple 是 [glassSettingsSwitch]（iOS 27 设置页开关），
+/// M3E 是 [adaptiveSwitch]。设置行以外、要与设置行同一枚开关的地方（行内列表开关）也用它，
+/// 不在页面里自己按皮肤挑。
+Widget adaptiveSettingsSwitch({
+  required BuildContext context,
+  required bool value,
+  required ValueChanged<bool>? onChanged,
+}) => isGlassDesign(context)
+    ? glassSettingsSwitch(context: context, value: value, onChanged: onChanged)
+    : adaptiveSwitch(context: context, value: value, onChanged: onChanged);
 
 /// 「玻璃」设计系统设置行的开关：与 [FushiSwitch] 的 Apple 分支同一枚
 /// [FushiAppleSwitch]（库 `GlassSwitch`，iOS 27 的 63×28 全胶囊轨 + 横向白色

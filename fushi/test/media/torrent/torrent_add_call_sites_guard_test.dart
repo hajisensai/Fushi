@@ -25,6 +25,8 @@ import 'package:analyzer/source/line_info.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/ast_receiver.dart';
+
 /// 扫描的源码根（相对 `fushi/`）。
 const List<String> _roots = <String>[
   'lib',
@@ -83,7 +85,7 @@ class _AddCallVisitor extends RecursiveAstVisitor<void> {
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    if (node.target != null &&
+    if (!isBareCall(node) &&
         _addMethods.contains(node.methodName.name) &&
         !_isDecoratorForward(node)) {
       calls.add(node);

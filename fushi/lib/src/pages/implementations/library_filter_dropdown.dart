@@ -16,6 +16,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// 库页搜索栏右侧的单选下拉筛选（书架与漫画库的阅读状态、游戏库的游玩状态共用；
 /// 视频库的几个下拉复用 [LibraryFilterChip] 视觉）。
 ///
@@ -149,57 +151,59 @@ class LibraryFilterChip extends StatelessWidget
     final bool eink = isEinkTheme(context);
     if (eink) return _buildEink(context, colors);
     final double height = libraryFilterChipHeight(context);
-    if (isGlassDesign(context)) {
-      return FushiApplePopUpButtonFace(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => FushiApplePopUpButtonFace(
         label: label,
         active: active,
         height: height,
         // 长档位名（德语等）在窄窗口里不能把整条工具栏撑溢出。
         maxLabelWidth: 160,
-      );
-    }
-    final Color foreground = active
-        ? colors.onSecondaryContainer
-        : colors.onSurfaceVariant;
-    final TextStyle? textStyle = Theme.of(context).textTheme.labelLarge
-        ?.copyWith(
-          color: foreground,
-          fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-        );
-    final Widget row = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        if (active) ...<Widget>[
-          Icon(Icons.check_rounded, size: 18, color: foreground),
-          const SizedBox(width: 6),
-        ],
-        // 长档位名（德语等）在窄窗口里不能把整条工具栏撑溢出。
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 160),
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: textStyle,
-          ),
-        ),
-        const SizedBox(width: 4),
-        Icon(Icons.expand_more_rounded, size: 18, color: foreground),
-      ],
-    );
-    return AnimatedContainer(
-      duration: fushiMotionDuration(context, FushiMotion.short),
-      curve: FushiSpringCurve.effects,
-      height: height,
-      padding: EdgeInsetsDirectional.only(start: active ? 8 : 12, end: 8),
-      alignment: Alignment.center,
-      decoration: ShapeDecoration(
-        color: active
-            ? FushiDesignTokens.of(context).surfaces.selected
-            : FushiDesignTokens.of(context).surfaces.search,
-        shape: const StadiumBorder(),
       ),
-      child: row,
+      material: (BuildContext context) {
+        final Color foreground = active
+            ? colors.onSecondaryContainer
+            : colors.onSurfaceVariant;
+        final TextStyle? textStyle = Theme.of(context).textTheme.labelLarge
+            ?.copyWith(
+              color: foreground,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+            );
+        final Widget row = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (active) ...<Widget>[
+              Icon(Icons.check_rounded, size: 18, color: foreground),
+              const SizedBox(width: 6),
+            ],
+            // 长档位名（德语等）在窄窗口里不能把整条工具栏撑溢出。
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 160),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textStyle,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(Icons.expand_more_rounded, size: 18, color: foreground),
+          ],
+        );
+        return AnimatedContainer(
+          duration: fushiMotionDuration(context, FushiMotion.short),
+          curve: FushiSpringCurve.effects,
+          height: height,
+          padding: EdgeInsetsDirectional.only(start: active ? 8 : 12, end: 8),
+          alignment: Alignment.center,
+          decoration: ShapeDecoration(
+            color: active
+                ? FushiDesignTokens.of(context).surfaces.selected
+                : FushiDesignTokens.of(context).surfaces.search,
+            shape: const StadiumBorder(),
+          ),
+          child: row,
+        );
+      },
     );
   }
 

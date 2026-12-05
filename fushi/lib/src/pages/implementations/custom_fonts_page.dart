@@ -1160,7 +1160,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
             families: families,
             script: _script,
             subtitleStyle: VideoSubtitleStyle.decode(
-              appModel.videoSubtitleStyle,
+              appModel.prefsRepo.videoSubtitleStyle,
             ),
           ),
         ],

@@ -90,6 +90,7 @@ import 'package:fushi/src/web_browser/web_browser_sites.dart';
 
 import 'package:fushi/src/web_browser/web_browser_suggestions.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 export 'package:fushi/src/pages/implementations/web_browser/web_browser_layout.dart';
 
 /// 站点书签（偏好 `web_browser_sites`），入口页与新标签页起始页共用同一份解析。
@@ -2044,9 +2045,8 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
   // ── 构建：chrome ─────────────────────────────────────────────────────
 
   /// 横向标签栏底色（与 [WebBrowserTabStrip] 自身一致；进标题行时整行同色）。
-  Color _tabStripColor(BuildContext context) => isGlassDesign(context)
-      ? appleColorsOf(context).groupedBackground
-      : Theme.of(context).colorScheme.surface;
+  Color _tabStripColor(BuildContext context) =>
+      FushiRoleColors.of(context).pageBackground;
 
   /// 桌面自绘标题栏下，宽屏横向标签栏直接占标题栏那一行（Chrome / Edge 式），
   /// 不再在空着的标题行下面另起一行。网页全屏、工具栏收成迷你条时退回原排法
@@ -2231,9 +2231,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
   Widget _tabCountButton(BuildContext context) {
     final int count = _tabs.length;
     final ThemeData theme = Theme.of(context);
-    final Color fg = isGlassDesign(context)
-        ? appleColorsOf(context).label
-        : theme.colorScheme.onSurface;
+    final Color fg = FushiRoleColors.of(context).label;
     return FushiTooltip(
       message: t.web_browser_tab_count(count: count),
       child: Semantics(
@@ -2341,9 +2339,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
         onVerticalDragEnd: (DragEndDetails _) => expand(),
         child: Container(
           height: kWebBrowserMiniBarHeight,
-          color: isGlassDesign(context)
-              ? appleColorsOf(context).groupedBackground
-              : theme.colorScheme.surface,
+          color: FushiRoleColors.of(context).pageBackground,
           alignment: Alignment.center,
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -2395,12 +2391,9 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
 
   Widget _buildStartView(BuildContext context, WebBrowserTab tab) {
     final List<WebBrowserSite> sites = _loadWebBrowserSites(_appModel);
-    final ThemeData theme = Theme.of(context);
     return ColoredBox(
       key: ValueKey<String>('web-browser-start-${tab.id}'),
-      color: isGlassDesign(context)
-          ? appleColorsOf(context).groupedBackground
-          : theme.colorScheme.surface,
+      color: FushiRoleColors.of(context).pageBackground,
       child: FushiEntranceScope(
         child: GridView.builder(
           padding: const EdgeInsets.all(16),
@@ -2535,7 +2528,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
             ? Duration.zero
             : fushiMotionDuration(context, FushiMotion.medium);
         final double maxPanelWidth = box.maxWidth * 0.6;
-        final double storedWidth = _appModel.videoSubtitleListWidth;
+        final double storedWidth = _appModel.prefsRepo.videoSubtitleListWidth;
         final double panelWidth = wide
             ? (_sidePanelWidthDrag ??
                       (storedWidth > 0
@@ -2644,13 +2637,13 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
         onHorizontalDragEnd: (DragEndDetails _) {
           final double? dragged = _sidePanelWidthDrag;
           if (dragged != null) {
-            unawaited(_appModel.setVideoSubtitleListWidth(dragged));
+            unawaited(_appModel.prefsRepo.setVideoSubtitleListWidth(dragged));
           }
           setState(() => _sidePanelWidthDrag = null);
         },
         onDoubleTap: () {
           unawaited(
-            _appModel
+            _appModel.prefsRepo
                 .setVideoSubtitleListWidth(0)
                 .then((_) => mounted ? setState(() {}) : null),
           );
@@ -2974,9 +2967,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
       style: _tabStyle,
     );
     final WebBrowserTab? tab = _tabs.activeTab;
-    final Color bg = isGlassDesign(context)
-        ? appleColorsOf(context).groupedBackground
-        : Theme.of(context).colorScheme.surface;
+    final Color bg = FushiRoleColors.of(context).pageBackground;
     final Widget body = _avoidKeyboard(
       context,
       _buildShell(context, layout, size),

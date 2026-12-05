@@ -269,7 +269,9 @@ void main() {
     expect(
       page,
       isNot(
-        contains('onDanmakuEnabledChanged: appModel.setVideoDanmakuEnabled'),
+        contains(
+          'onDanmakuEnabledChanged: appModel.prefsRepo.setVideoDanmakuEnabled',
+        ),
       ),
     );
   });

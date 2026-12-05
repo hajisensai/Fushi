@@ -125,15 +125,15 @@ class _NowListeningMiniBarState extends ConsumerState<NowListeningMiniBar> {
           FushiAppleGlyphButton(
             icon: FushiIcons.subtitles,
             tooltip: t.floating_lyric_toggle_action,
-            selected: appModel.showFloatingLyric,
+            selected: appModel.prefsRepo.showFloatingLyric,
             extent: kFushiNowPlayingAppleGlyphExtent,
             onPressed: () => _toggleFloatingLyric(appModel),
           )
         else if (FloatingLyricChannel.supported)
           FushiIconButtonControl(
-            isSelected: appModel.showFloatingLyric,
+            isSelected: appModel.prefsRepo.showFloatingLyric,
             icon: FushiIcon(
-              appModel.showFloatingLyric
+              appModel.prefsRepo.showFloatingLyric
                   ? FushiIcons.filled(FushiIcons.subtitles)
                   : FushiIcons.subtitles,
             ),

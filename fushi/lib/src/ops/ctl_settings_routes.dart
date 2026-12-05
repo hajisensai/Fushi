@@ -589,7 +589,7 @@ Map<String, Object?> _moduleJson(AppModel appModel, ModuleId module) =>
       'id': module.name,
       'prefKey': module.prefKey,
       'available': _moduleAvailable(appModel, module),
-      'enabled': appModel.moduleEnabled(module),
+      'enabled': appModel.prefsRepo.moduleEnabled(module),
       'visible': appModel.moduleVisibility.isEnabled(module),
     };
 
@@ -651,7 +651,7 @@ Future<Object?> _setModuleOrder(OpContext context, CtlCall call) async {
     ...head,
     for (final ModuleId module in appModel.moduleVisibility.ordered)
       if (!head.contains(module)) module,
-  ], settingsSlot: appModel.moduleSettingsSlot);
+  ], settingsSlot: appModel.prefsRepo.moduleSettingsSlot);
   return _listModules(context);
 }
 
@@ -1061,8 +1061,8 @@ Future<Object?> _statsExport(OpContext context, CtlCall call) async {
   final String content = await buildStudyDiagExport(
     appModel.database,
     appVersion: resolveCurrentAppVersion(appModel.packageInfo.version),
-    readingIdleTimeoutMinutes: appModel.readingIdleTimeoutMinutes,
-    statDayResetHour: appModel.statDayResetHour,
+    readingIdleTimeoutMinutes: appModel.prefsRepo.readingIdleTimeoutMinutes,
+    statDayResetHour: appModel.prefsRepo.statDayResetHour,
   );
   return _writeExport(call, path, content);
 }

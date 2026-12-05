@@ -359,7 +359,7 @@ void main() {
           expect(await waitForHome(tester), isTrue);
           final AppModel appModel = await readyAppModel(tester);
           final bool oldFocusNavigation =
-              appModel.experimentalFocusNavigationEnabled;
+              appModel.prefsRepo.experimentalFocusNavigationEnabled;
           await enableFocusNavigation(tester);
           expect(await seedDictionary(tester), isTrue);
           final ReaderFushiSource source = ReaderFushiSource.instance;
@@ -387,7 +387,7 @@ void main() {
             await source.setRestartSentenceAfterLookup(value: oldRestart);
             await source.setReaderVisualNovelRevealSpeed(oldRevealSpeed);
             await source.setLyricsMode(oldLyricsMode);
-            await appModel.setExperimentalFocusNavigationEnabled(
+            await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(
               oldFocusNavigation,
             );
           }

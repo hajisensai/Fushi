@@ -484,7 +484,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       if (tracker == null || !tracker.isSampling) return null;
       return tracker.clock;
     },
-    idleTimeout: () => _appModel.readingIdleTimeout,
+    idleTimeout: () => _appModel.prefsRepo.readingIdleTimeout,
     focusHeldByOwnWindow: () =>
         GlobalLookupController.instance.desktopLookupInFlight,
     onApplied: (bool running, bool appForeground) =>
@@ -933,7 +933,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
 
   void _seedWarmPopup() {
     if (!mounted) return;
-    _popup.lowMemory = _appModel.lowMemoryMode;
+    _popup.lowMemory = _appModel.prefsRepo.lowMemoryMode;
     setState(() => _popup.seedWarmSlot());
     _syncPopupOverlay();
   }
@@ -951,7 +951,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final WebVideoTrackReselect r = _trackSel.reselect(
       updatedKey: updatedKey,
       preferredLanguage: webVideoPreferredSubtitleLanguage(
-        subtitleWorkbenchLanguage: _appModel.jimakuDefaultLanguage,
+        subtitleWorkbenchLanguage: _appModel.prefsRepo.jimakuDefaultLanguage,
         bookLanguage: _row?.language,
         defaultContentLanguage: _appModel.defaultContentLanguage,
       ),
@@ -1175,7 +1175,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       // 计时开始方式（与小说 / 本地视频页同一偏好）：赶在 tracker 第一次报播放态之前。
       if (!_studyStartModeApplied) {
         _studyStartModeApplied = true;
-        _studyClockGate.applyStartMode(_appModel.readerStudyClockStartMode);
+        _studyClockGate.applyStartMode(
+          _appModel.prefsRepo.readerStudyClockStartMode,
+        );
       }
       tracker = VideoWatchTracker(
         bookUid: widget.bookUid,
@@ -1187,7 +1189,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           mediaKey: widget.bookUid,
           title: row.title,
           // 起表时再由计时门从设置刷（[applyStudyClockRun]）。
-          idleTimeout: _appModel.readingIdleTimeout,
+          idleTimeout: _appModel.prefsRepo.readingIdleTimeout,
           // 与浏览器扩展视频同时播放时只一边入账时长（[VideoStudyAccrualArbiter]）。
           isActive: () => _studyAccrualClaim.timeAllowed,
           onWriteError: (Object e, StackTrace st) => ErrorLogService.instance
@@ -1759,15 +1761,15 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         final String tempDir = (await AppPaths.sessionTempDirectory()).path;
         final MiningMediaCompression compression =
             MiningMediaCompression.resolve(
-              imageTier: _appModel.miningImageQuality,
-              audioTier: _appModel.miningAudioQuality,
-              format: _appModel.videoMiningAnimatedFormat,
+              imageTier: _appModel.prefsRepo.miningImageQuality,
+              audioTier: _appModel.prefsRepo.miningAudioQuality,
+              format: _appModel.prefsRepo.videoMiningAnimatedFormat,
             );
         // 图片模式按目标模板生效（模板不原样渲染图片字段时片段改动图），录之前定下：
         // 动图 / 片段模式要在重放期间连续采帧，静图模式只截中点一张。
         final VideoMiningImageMode imageMode =
             await resolveTargetMiningImageMode(
-              _appModel.videoMiningImageMode,
+              _appModel.prefsRepo.videoMiningImageMode,
               repo: ref.read(ankiRepositoryProvider),
             );
         final WebMineReplayRunner runner = WebMineReplayRunner(
@@ -1911,7 +1913,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           cueSentence: row.cueSentence,
           documentTitle: title,
           source: AnkiMiningSource.video,
-          bookTitleTag: _appModel.autoAddBookNameToTags
+          bookTitleTag: _appModel.prefsRepo.autoAddBookNameToTags
               ? BaseAnkiRepository.sanitizeTitleTag(title)
               : null,
           imageMode: media.imageMode,
@@ -1924,7 +1926,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           // 缺音频只记一条诊断日志（行落卡后直接出表，见 [WebMineQueueStore.markDone]），
           // 不整行报废。
           requireAudio: false,
-          stillFormat: _appModel.videoMiningStillFormat,
+          stillFormat: _appModel.prefsRepo.videoMiningStillFormat,
         ),
         compression: compression,
         tempDir: tempDir,
@@ -2008,9 +2010,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       compression: compression,
       tempDir: tempDir,
       imageMode: mode,
-      format: _appModel.videoMiningAnimatedFormat,
-      stillFormat: _appModel.videoMiningStillFormat,
-      clipFormat: _appModel.videoMiningClipFormat,
+      format: _appModel.prefsRepo.videoMiningAnimatedFormat,
+      stillFormat: _appModel.prefsRepo.videoMiningStillFormat,
+      clipFormat: _appModel.prefsRepo.videoMiningClipFormat,
     );
     final Uint8List? cover = res.gifBytes;
     if (!res.ok || cover == null) {
@@ -2388,7 +2390,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 短 / 长步进（键盘 ←/→ 与 Shift+←/→、手机遥控步进键）：秒数与本地视频页同一份
   /// asbplayer 配置（seekSeconds / longSeekSeconds），用的时候现读，设置页改了立即生效。
   VideoAsbplayerConfig get _asbConfig =>
-      VideoAsbplayerConfig.decode(_appModel.videoAsbplayerConfig);
+      VideoAsbplayerConfig.decode(_appModel.prefsRepo.videoAsbplayerConfig);
 
   int get _shortSeekMs => _asbConfig.seekSeconds * 1000;
 
@@ -2777,8 +2779,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       startMs: startMs,
       endMs: endMs,
       cues: _controller.cues,
-      headPadMs: _appModel.miningAudioHeadPadMs,
-      tailPadMs: _appModel.miningAudioTailPadMs,
+      headPadMs: _appModel.prefsRepo.miningAudioHeadPadMs,
+      tailPadMs: _appModel.prefsRepo.miningAudioTailPadMs,
     );
     return (
       clipStartMs: miningClipTimeMs(padded.startMs, anchor.delayMs),
@@ -3668,23 +3670,28 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         onFavoriteCue: _toggleFavoriteCue,
         isCueFavorited: _isCueFavorited,
         fontFamily: _appModel.subtitleFontFamily,
-        initialAutoScroll: _appModel.videoSubtitleListAutoScroll,
-        onAutoScrollChanged: (bool value) =>
-            unawaited(_appModel.setVideoSubtitleListAutoScroll(value)),
-        initialTapLookup: _appModel.videoSubtitleListTapLookup,
-        onTapLookupChanged: (bool value) =>
-            unawaited(_appModel.setVideoSubtitleListTapLookup(value)),
-        initialShowEffects: _appModel.videoSubtitleListShowEffects,
-        onShowEffectsChanged: (bool value) =>
-            unawaited(_appModel.setVideoSubtitleListShowEffects(value)),
-        initialFilter: videoSubtitleListFilterFromName(
-          _appModel.videoSubtitleListFilter,
+        initialAutoScroll: _appModel.prefsRepo.videoSubtitleListAutoScroll,
+        onAutoScrollChanged: (bool value) => unawaited(
+          _appModel.prefsRepo.setVideoSubtitleListAutoScroll(value),
         ),
-        onFilterChanged: (VideoSubtitleListFilter value) =>
-            unawaited(_appModel.setVideoSubtitleListFilter(value.name)),
-        initialFontScaleIndex: _appModel.videoSubtitleListFontScaleIndex,
-        onFontScaleIndexChanged: (int value) =>
-            unawaited(_appModel.setVideoSubtitleListFontScaleIndex(value)),
+        initialTapLookup: _appModel.prefsRepo.videoSubtitleListTapLookup,
+        onTapLookupChanged: (bool value) =>
+            unawaited(_appModel.prefsRepo.setVideoSubtitleListTapLookup(value)),
+        initialShowEffects: _appModel.prefsRepo.videoSubtitleListShowEffects,
+        onShowEffectsChanged: (bool value) => unawaited(
+          _appModel.prefsRepo.setVideoSubtitleListShowEffects(value),
+        ),
+        initialFilter: videoSubtitleListFilterFromName(
+          _appModel.prefsRepo.videoSubtitleListFilter,
+        ),
+        onFilterChanged: (VideoSubtitleListFilter value) => unawaited(
+          _appModel.prefsRepo.setVideoSubtitleListFilter(value.name),
+        ),
+        initialFontScaleIndex:
+            _appModel.prefsRepo.videoSubtitleListFontScaleIndex,
+        onFontScaleIndexChanged: (int value) => unawaited(
+          _appModel.prefsRepo.setVideoSubtitleListFontScaleIndex(value),
+        ),
         hoverAutoLookupEnabled: ReaderFushiSource.instance.hoverAutoLookup,
         hoverLookupModifier: ReaderFushiSource.instance.hoverLookupModifier,
         onClose: _toggleList,

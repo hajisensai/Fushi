@@ -333,7 +333,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       mediaKey: widget.bookKey,
       title: row.title,
       format: BookFormat.pdf.dbValue,
-      idleTimeout: appModel.readingIdleTimeout,
+      idleTimeout: appModel.prefsRepo.readingIdleTimeout,
       onWriteError: (Object e, StackTrace st) =>
           ErrorLogService.instance.log('StudyClock.write(pdf)', e, st),
       deferWrite: ExitFlushRegistry.instance.defer,
@@ -898,7 +898,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
           .resolve(widget.bookKey);
       if (req == null || !mounted) return;
       // 会话挂媒体通知与控制流前要等 audio_service 就绪（同 EPUB 阅读器）。
-      await appModel.initialiseAudioHandler();
+      await appModel.audioCtrl.initialiseHandler();
       if (!mounted) return;
       final AudiobookSession session = appModel.audiobookSession;
       final AudiobookPlayerController? existing = session.controller;
@@ -922,7 +922,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       if (controller == null) return;
       if (!mounted) {
         // 会话起来时本页已经退了：按「退出后续播」偏好决定留不留。
-        if (!appModel.audiobookBackgroundPlay &&
+        if (!appModel.prefsRepo.audiobookBackgroundPlay &&
             identical(session.controller, controller)) {
           await session.stop();
         }
@@ -945,7 +945,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// 没开「退出后续播」时停掉本页接管的会话（fire-and-forget，见 onSourcePagePop）。
   void _stopAudiobookUnlessBackground(String logTag) {
     final AudiobookPlayerController? controller = _audiobookController;
-    if (controller == null || appModel.audiobookBackgroundPlay) return;
+    if (controller == null || appModel.prefsRepo.audiobookBackgroundPlay) {
+      return;
+    }
     final AudiobookSession session = appModel.audiobookSession;
     if (!identical(session.controller, controller)) return;
     unawaited(
@@ -1177,7 +1179,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
                             controller: controller,
                             skipActionSeconds:
                                 ReaderFushiSource.instance.skipActionSeconds,
-                            reversed: appModel.reverseReaderBottomBar,
+                            reversed: appModel.prefsRepo.reverseReaderBottomBar,
                             invertSkip: ReaderFushiSource
                                 .instance
                                 .invertAudiobookSkipDirection,
@@ -1252,7 +1254,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         coverPath: coverPath,
         sentenceOffset: _lastSentenceOffset,
         source: AnkiMiningSource.book,
-        bookTitleTag: appModel.autoAddBookNameToTags
+        bookTitleTag: appModel.prefsRepo.autoAddBookNameToTags
             ? BaseAnkiRepository.sanitizeTitleTag(_bookRow?.title)
             : null,
       );

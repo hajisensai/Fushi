@@ -98,7 +98,7 @@ void main() {
             .map((SettingsItem item) => item.id)
             .toSet();
         for (final bool enabled in <bool>[false, true, false]) {
-          await sctx.appModel.setVideoDanmakuEnabled(enabled);
+          await sctx.appModel.prefsRepo.setVideoDanmakuEnabled(enabled);
           expect(identical(buildSettingsSchema(sctx), schema), isTrue);
           expect(identical(collectVideoItems(sctx), projection), isTrue);
           final SettingsDestination panel = buildVideoGroupDestination(

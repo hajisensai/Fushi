@@ -889,7 +889,10 @@ void main() {
               appModel.dictRepo.dictionaries.map((Dictionary d) => d.name),
             );
             hostName = await _pair(tester, appModel);
-            await _pumpUntil(tester, () => appModel.remoteLookupEnabled);
+            await _pumpUntil(
+              tester,
+              () => appModel.dictRepo.remoteLookupEnabled,
+            );
             final bool filled = await _pumpUntil(
               tester,
               () => appModel.dictRepo.remoteDictionaries.length >= 7,
@@ -2084,7 +2087,7 @@ void main() {
               'before=$dbBefore after=$dbKept',
             );
             _check(
-              !appModel.remoteLookupEnabled,
+              !appModel.dictRepo.remoteLookupEnabled,
               '6 unpaired: remote lookup derived off',
             );
             await _shot(tester, '22-unpaired-keep');
@@ -2124,7 +2127,7 @@ void main() {
             await _closeManager(tester);
 
             await _unpair(appModel, hostId);
-            await appModel.forgetRemoteDictionaryHost(hostId);
+            await appModel.dictRepo.forgetRemoteDictionaryHost(hostId);
             await _pumpFor(tester, const Duration(seconds: 1));
             final List<RemoteDictionaryMetaRow> left = (await _dbRows(appModel))
                 .where((RemoteDictionaryMetaRow r) => r.hostId == hostId)
@@ -2302,7 +2305,7 @@ void main() {
           } catch (e) {
             _log('restore: admin list failed: $e');
           }
-          await appModel.setExperimentalFocusNavigationEnabled(false);
+          await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(false);
         }
 
         _log('════ RESULT ════');

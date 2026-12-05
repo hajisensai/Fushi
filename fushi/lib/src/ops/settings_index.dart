@@ -6,6 +6,7 @@ import 'package:fushi/i18n/strings.g.dart';
 
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/theme_notifier.dart' show ThemeNotifier;
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/ops/ctl_settings_credential_endpoints.dart';
 import 'package:fushi/src/ops/ctl_settings_values.dart';
@@ -92,43 +93,44 @@ final Map<String, SettingsIndexVirtual> settingsIndexVirtuals =
       ),
       // buildBrightnessSelector（settings_actions.dart）。
       'appearance.brightness': SettingsIndexVirtual(
-        read: (AppModel appModel) => appModel.brightnessMode,
+        read: (AppModel appModel) => appModel.themeNotifier.brightnessMode,
         options: (AppModel _) => <(String, String)>[
           ('light', t.dark_mode_light),
           ('system', t.dark_mode_system),
           ('dark', t.dark_mode_dark),
         ],
         write: (SettingsContext context, String value) async {
-          await context.appModel.setBrightnessMode(value);
+          await context.appModel.themeNotifier.setBrightnessMode(value);
           notifyReaderSettingsChanged(context);
         },
       ),
       // buildThemeSelector：系统色 / 预设 / 自定义主题 swatch。
       'appearance.theme': SettingsIndexVirtual(
-        read: (AppModel appModel) => appModel.appThemeKey,
+        read: (AppModel appModel) => appModel.themeNotifier.appThemeKey,
         options: (AppModel appModel) => <(String, String)>[
-          ('system-theme', AppModel.themeLabel('system-theme')),
-          for (final String key in AppModel.themePresets.keys)
-            (key, AppModel.themeLabel(key)),
+          ('system-theme', ThemeNotifier.themeLabel('system-theme')),
+          for (final String key in ThemeNotifier.themePresets.keys)
+            (key, ThemeNotifier.themeLabel(key)),
           for (final (int i, CustomThemeEntry entry)
-              in appModel.customThemes.indexed)
+              in appModel.themeNotifier.customThemes.indexed)
             ('custom-theme:${entry.id}', _customThemeLabel(entry, i)),
         ],
         // 裸 `custom-theme` 指当前活跃的自定义主题；旧预设键由 themeLabel 映射到
         // 替代预设的名字。
         valueLabel: (AppModel appModel, String value) {
           if (value == 'custom-theme') {
-            final CustomThemeEntry? active = appModel.activeCustomThemeEntry;
+            final CustomThemeEntry? active =
+                appModel.themeNotifier.activeCustomThemeEntry;
             if (active == null) return null;
-            final int i = appModel.customThemes.indexOf(active);
+            final int i = appModel.themeNotifier.customThemes.indexOf(active);
             return _customThemeLabel(active, i < 0 ? 0 : i);
           }
           if (value.startsWith('custom-theme:')) return null;
-          return AppModel.themeLabel(value);
+          return ThemeNotifier.themeLabel(value);
         },
         // 与设置页点色卡同一入口：用户选主题会关掉正在生效的背景图 / 图标取色。
         write: (SettingsContext context, String value) async {
-          await context.appModel.pickAppThemeKey(value);
+          await context.appModel.themeNotifier.pickAppThemeKey(value);
           notifyReaderSettingsChanged(context);
         },
         linkedKeys: const <String>[

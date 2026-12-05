@@ -197,6 +197,9 @@ void main() {
         ),
         'pdf': readMasked('lib/src/pages/implementations/reader_pdf_page.dart'),
         'manga': readMasked('lib/src/media/manga/reader/manga_fushi_page.dart'),
+        'manga-study': readMasked(
+          'lib/src/media/manga/reader/page/manga_study_session.dart',
+        ),
       };
       for (final MapEntry<String, String> e in sources.entries) {
         for (final String needle in <String>[

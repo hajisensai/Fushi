@@ -9,6 +9,7 @@ import 'package:fushi_engine/media/metadata/credential_redaction.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi_engine/media/video/download/subscription_check_schedule.dart';
 import 'package:fushi_engine/media/video/download/subscription_release_scope.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_auto_disable.dart';
@@ -1072,7 +1073,7 @@ void _validateSubscriptionBinding(VideoDownloadSubscriptionRow subscription) {
       VideoDownloadSubscriptionConfigIssue.backendBindingIncomplete,
     );
   }
-  if (subscription.organizationPolicy != 'library') {
+  if (subscription.organization is! LibraryVideoOrganization) {
     throw const VideoDownloadSubscriptionConfigurationError(
       VideoDownloadSubscriptionConfigIssue.legacyOrganization,
     );
@@ -1406,7 +1407,8 @@ _SubscriptionLogicalItem? _logicalItem(
     // 选中的首集（选第 1 集，卡片变成“第 1 集之后”，实际从第 2 集开始）。
     // `library` 是新版持久流水线创建的订阅，字段按“从该集开始”解释；legacy
     // 订阅是在已推送当前种子后创建，仍保持“该集之后”的历史契约。
-    final bool inclusiveStart = subscription.organizationPolicy == 'library';
+    final bool inclusiveStart =
+        subscription.organization is LibraryVideoOrganization;
     final bool beforeWindow = inclusiveStart
         ? episode < subscription.startAfterEpisode!
         : episode <= subscription.startAfterEpisode!;

@@ -180,7 +180,7 @@ Future<void> setUpdateChannel(
   String value,
 ) async {
   final bool debug = value == 'debug';
-  if (debug && !settingsContext.appModel.updateDebugChannel) {
+  if (debug && !settingsContext.appModel.prefsRepo.updateDebugChannel) {
     final bool confirmed = await showSettingsConfirmationDialog(
       settingsContext,
       title: t.update_debug_channel,
@@ -198,8 +198,8 @@ Future<void> setUpdateChannel(
 /// ——设置页在 [setUpdateChannel] 里问，反馈详情页的「切换到调试通道」自己问。
 Future<void> applyUpdateChannel(AppModel appModel, String value) async {
   final bool debug = value == 'debug';
-  await appModel.setUpdateDebugChannel(debug);
-  await appModel.setUpdateBetaChannel(value == 'beta' || debug);
+  await appModel.prefsRepo.setUpdateDebugChannel(debug);
+  await appModel.prefsRepo.setUpdateBetaChannel(value == 'beta' || debug);
 }
 
 Widget buildDesignSystemSelector(SettingsContext settingsContext) {
@@ -327,27 +327,28 @@ Widget buildThemeSelector(SettingsContext settingsContext) {
     listenable: appModel,
     builder: (BuildContext context, Widget? _) {
       final Color systemColor =
-          appModel.systemPrimaryColor ?? const Color(0xFF1F4959);
+          appModel.themeNotifier.systemPrimaryColor ?? const Color(0xFF1F4959);
       final FushiDesignTokens tokens = FushiDesignTokens.of(
         settingsContext.context,
       );
       // BUG-1894: 行尾「编辑」按钮的目标只能是**当前活跃的自定义主题**。解析一次放在
       // 这里，既给按钮的 onTap 用，也给它的 enabled 门用——两者必须读同一个值，否则
       // 又会长出「按钮亮着但没有目标」的状态。
-      final String? activeCustomThemeId = appModel.activeCustomThemeEntry?.id;
+      final String? activeCustomThemeId =
+          appModel.themeNotifier.activeCustomThemeEntry?.id;
       // 2026-10 M3E：预设只决定种子色、不决定明暗——所有色卡按**当前**明暗（含
       // 「纯黑深色背景」）预览，与选中后真实生效的配色同源。
-      final Brightness brightness = appModel.isDarkMode
+      final Brightness brightness = appModel.themeNotifier.isDarkMode
           ? Brightness.dark
           : Brightness.light;
-      final bool pureBlack = appModel.pureBlackDark;
+      final bool pureBlack = appModel.themeNotifier.pureBlackDark;
       // 背景图取色 / 图标取色正在覆盖所选主题时，点色卡原本毫无可见反应。副标题说明
       // 配色来自哪里；点任一色卡走用户选主题的唯一入口 [AppModel.pickAppThemeKey]，
       // 先关掉覆盖再切主题。
       final ThemeAccentOverrideSource? overrideSource =
-          appModel.activeAccentOverrideSource;
+          appModel.themeNotifier.activeAccentOverrideSource;
       Future<void> pickTheme(String key) async {
-        await appModel.pickAppThemeKey(key);
+        await appModel.themeNotifier.pickAppThemeKey(key);
         notifyReaderSettingsChanged(settingsContext);
         settingsContext.refresh();
       }
@@ -384,26 +385,27 @@ Widget buildThemeSelector(SettingsContext settingsContext) {
                     brightness: brightness,
                     pureBlack: pureBlack,
                   ),
-                  label: AppModel.themeLabel('system-theme'),
+                  label: ThemeNotifier.themeLabel('system-theme'),
                   overlay: FushiIcons.ai,
-                  selected: appModel.appThemeKey == 'system-theme',
+                  selected:
+                      appModel.themeNotifier.appThemeKey == 'system-theme',
                   onTap: () => pickTheme('system-theme'),
                 ),
                 // M3 经典种子预设（基线紫 + Google 经典色板 + 中性灰）。
-                ...AppModel.themePresets.entries.map((
+                ...ThemeNotifier.themePresets.entries.map((
                   MapEntry<String, ThemePreset> entry,
                 ) {
                   return FushiThemePresetCard(
                     cellWidth: cellWidth,
                     key: ValueKey<String>('theme-preset-${entry.key}'),
                     seed: entry.value.seed,
-                    scheme: AppModel.buildPresetColorScheme(
+                    scheme: ThemeNotifier.buildPresetColorScheme(
                       entry.value,
                       brightness,
                       pureBlack: pureBlack,
                     ),
-                    label: AppModel.themeLabel(entry.key),
-                    selected: appModel.appThemeKey == entry.key,
+                    label: ThemeNotifier.themeLabel(entry.key),
+                    selected: appModel.themeNotifier.appThemeKey == entry.key,
                     onTap: () => pickTheme(entry.key),
                   );
                 }),
@@ -411,13 +413,13 @@ Widget buildThemeSelector(SettingsContext settingsContext) {
                 // （写 app_theme_key=custom-theme:<id>），长按=进编辑页编辑该主题。
                 // 预览读各 entry 的种子+角色色 + 当前真实全局明暗（自定义主题跟随
                 // 全局明暗，custom_theme_dark 已停写、不是真值）。
-                ...appModel.customThemes.asMap().entries.map((
+                ...appModel.themeNotifier.customThemes.asMap().entries.map((
                   MapEntry<int, CustomThemeEntry> indexed,
                 ) {
                   final CustomThemeEntry e = indexed.value;
                   final String key = 'custom-theme:${e.id}';
                   final Color seed = e.followSystemAccent
-                      ? (appModel.systemPrimaryColor ??
+                      ? (appModel.themeNotifier.systemPrimaryColor ??
                             Color(e.primaryColor ?? e.seed))
                       : Color(e.primaryColor ?? e.seed);
                   return FushiThemePresetCard(
@@ -431,9 +433,10 @@ Widget buildThemeSelector(SettingsContext settingsContext) {
                     // 选中 = 当前 app_theme_key 指向这个 entry（精确 custom-theme:<id>，
                     // 或裸 custom-theme 解析到的当前活跃 entry）。
                     selected:
-                        appModel.appThemeKey == key ||
-                        (appModel.appThemeKey == 'custom-theme' &&
-                            appModel.activeCustomThemeEntry?.id == e.id),
+                        appModel.themeNotifier.appThemeKey == key ||
+                        (appModel.themeNotifier.appThemeKey == 'custom-theme' &&
+                            appModel.themeNotifier.activeCustomThemeEntry?.id ==
+                                e.id),
                     onTap: () => pickTheme(key),
                     onLongPress: () async {
                       await pushSettingsPage(
@@ -527,9 +530,9 @@ Widget buildBrightnessSelector(SettingsContext settingsContext) {
         tooltip: t.dark_mode_dark,
       ),
     ],
-    selected: settingsContext.appModel.brightnessMode,
+    selected: settingsContext.appModel.themeNotifier.brightnessMode,
     onChanged: (String value) async {
-      await settingsContext.appModel.setBrightnessMode(value);
+      await settingsContext.appModel.themeNotifier.setBrightnessMode(value);
       notifyReaderSettingsChanged(settingsContext);
     },
   );
@@ -542,17 +545,17 @@ ReaderThemeColors readerFollowPaperPreview(
   required bool dark,
 }) {
   return resolveReaderThemeColors(
-    themeKey: appModel.readerFollowThemeKey,
+    themeKey: appModel.themeNotifier.storedAppThemeKey,
     presetMap: kReaderPaperPresets,
-    scheme: appModel.buildColorScheme(
+    scheme: appModel.themeNotifier.buildColorScheme(
       dark ? Brightness.dark : Brightness.light,
     ),
     customOverrides: (
-      bg: appModel.activeCustomThemeBackgroundColor,
-      fg: appModel.activeCustomThemeFontColor,
-      selection: appModel.activeCustomThemeSelectionColor,
-      selectionText: appModel.activeCustomThemeSelectionTextColor,
-      link: appModel.activeCustomThemeLinkColor,
+      bg: appModel.themeNotifier.activeCustomThemeBackgroundColor,
+      fg: appModel.themeNotifier.activeCustomThemeFontColor,
+      selection: appModel.themeNotifier.activeCustomThemeSelectionColor,
+      selectionText: appModel.themeNotifier.activeCustomThemeSelectionTextColor,
+      link: appModel.themeNotifier.activeCustomThemeLinkColor,
     ),
   );
 }
@@ -584,11 +587,11 @@ Widget buildReaderPaperSelector(
     listenable: appModel,
     builder: (BuildContext context, Widget? _) {
       final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-      final String? current = appModel.readerPaperFor(dark: dark);
-      final bool eink = appModel.einkMode;
+      final String? current = appModel.themeNotifier.readerPaperFor(dark: dark);
+      final bool eink = appModel.themeNotifier.einkMode;
       final String side = dark ? 'dark' : 'light';
       Future<void> pick(String? key) async {
-        await appModel.setReaderPaper(dark: dark, key: key);
+        await appModel.themeNotifier.setReaderPaper(dark: dark, key: key);
         notifyReaderSettingsChanged(settingsContext);
       }
 
@@ -657,10 +660,11 @@ Widget buildReaderPaperSelector(
 SettingsCliValue readerPaperCliValue({required bool dark}) {
   return SettingsCliValue(
     read: (SettingsContext c) =>
-        c.appModel.readerPaperFor(dark: dark) ?? readerPaperFollowToken,
+        c.appModel.themeNotifier.readerPaperFor(dark: dark) ??
+        readerPaperFollowToken,
     write: (SettingsContext c, String raw) async {
       final String value = raw.trim();
-      await c.appModel.setReaderPaper(
+      await c.appModel.themeNotifier.setReaderPaper(
         dark: dark,
         key: value == readerPaperFollowToken ? null : value,
       );

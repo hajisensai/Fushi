@@ -129,7 +129,7 @@ void main() {
       expect(await waitForHome(tester), isTrue);
       FlutterError.onError = testErrorHandler;
       final AppModel appModel = await readyAppModel(tester);
-      final bool scanBefore = appModel.scanNonJapaneseText;
+      final bool scanBefore = appModel.prefsRepo.scanNonJapaneseText;
       final Directory book = Directory.systemTemp.createTempSync(
         'manga_dehyphenation_',
       );
@@ -158,7 +158,7 @@ void main() {
       });
       final NavigatorState nav = appModel.navigatorKey.currentState!;
       try {
-        await appModel.setScanNonJapaneseText(true);
+        await appModel.prefsRepo.setScanNonJapaneseText(true);
         final BuildContext context = nav.context;
         if (!context.mounted) fail('navigator unmounted');
         unawaited(
@@ -323,7 +323,7 @@ JSON.stringify((function(){
       } finally {
         nav.popUntil((Route<Object?> route) => route.isFirst);
         await tester.pump(const Duration(milliseconds: 500));
-        await appModel.setScanNonJapaneseText(scanBefore);
+        await appModel.prefsRepo.setScanNonJapaneseText(scanBefore);
         book.deleteSync(recursive: true);
       }
     },

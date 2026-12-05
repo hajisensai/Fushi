@@ -3,7 +3,7 @@ part of '../manga_fushi_page.dart';
 /// 低清页 AI 超分的阅读器接线（设计文档 `docs/specs/2026-11-20-manga-upscale-design.md` §4）。
 ///
 /// 引擎（队列 / 预取 / 缓存 / 推理）在 Rust；这里只把阅读器的事实交给它：哪页被以多大的显示宽度请求
-/// （拦截器 → [_noteUpscaleDemand]）、当前页是哪页（[_upscaleAround]）、某页好了换图（[_onUpscaleReady]
+/// （拦截器 → `noteUpscaleDemand`）、当前页是哪页（[_upscaleAround]）、某页好了换图（[_onUpscaleReady]
 /// → 页面脚本 `__mangaSrReady` 把 `<img data-src>` 换成带 `sr=` 的 URL；整页与气泡放大层都从
 /// `data-src` 取图）。在线直读章不做（页图是懒取的临时文件，不值得为它跑数秒推理）。
 extension _MangaUpscaleGlue on _MangaFushiPageState {
@@ -60,37 +60,6 @@ extension _MangaUpscaleGlue on _MangaFushiPageState {
     final String? tag = controller.tagFor(_upscaleBoxes(page));
     if (tag == null || !controller.isCached(identity, tag)) return null;
     return tag;
-  }
-
-  /// URL 上的 `sr=` 标签对应的结果文件（没有 / 被淘汰 / 超分已关返回 null）。
-  String? _upscaleCachedPath(int page, String tag) {
-    final MangaUpscaleController? controller = _upscale;
-    final String? identity = _upscaleIdentity(page);
-    if (controller == null || identity == null) return null;
-    return controller.cachedPath(identity, tag);
-  }
-
-  /// 拦截器看到本页以 [fitWidth] 的显示宽度被请求：显示得比原图大才值得超分。
-  void _noteUpscaleDemand(
-    int page,
-    int? fitWidth,
-    Future<Uint8List> Function() loadSource,
-  ) {
-    final MangaUpscaleController? controller = _upscale;
-    final List<MokuroImage>? images = _payload?.images;
-    if (controller == null ||
-        fitWidth == null ||
-        images == null ||
-        page < 0 ||
-        page >= images.length) {
-      return;
-    }
-    final double sourceWidth = images[page].size.width;
-    if (!mangaUpscaleWanted(fitWidth: fitWidth, sourceWidth: sourceWidth)) {
-      return;
-    }
-    controller.lastRatio = fitWidth / sourceWidth;
-    _requestUpscale(page, loadSource);
   }
 
   void _requestUpscale(int page, Future<Uint8List> Function() loadSource) {
@@ -152,7 +121,7 @@ extension _MangaUpscaleGlue on _MangaFushiPageState {
     final List<MokuroImage>? images = _payload?.images;
     final String? tag = _upscaleTagIfCached(page);
     if (images == null || page >= images.length || tag == null) return;
-    final String url = MangaFushiPage.mangaImageUrl(
+    final String url = mangaImageUrl(
       images[page].url,
       useCustomScheme: webViewUsesCustomSchemeTransport,
       version: _pageSessionGeneration,

@@ -115,7 +115,7 @@ void main() {
 
       final String switchBody = body(
         'Future<void> _switchToChapter(',
-        'Future<void> _saveCurrentChapterState(',
+        'Future<void> _replaceSpreadOcr(',
       );
       final int flag = switchBody.indexOf('_switchingChapter = true;');
       final int clear = switchBody.indexOf('_turnQueue.clear();');
@@ -141,7 +141,7 @@ void main() {
     test('换章往回翻：末页作为装载起始页传下去，装好后不再二次跳页', () {
       final String switchBody = body(
         'Future<void> _switchToChapter(',
-        'Future<void> _saveCurrentChapterState(',
+        'Future<void> _replaceSpreadOcr(',
       );
       expect(
         switchBody,

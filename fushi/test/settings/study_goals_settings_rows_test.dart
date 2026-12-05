@@ -81,7 +81,7 @@ void main() {
     appModel = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: storeDir);
-    await appModel.setStudyGoals(seed);
+    await appModel.prefsRepo.setStudyGoals(seed);
   });
 
   tearDown(() async {
@@ -92,7 +92,7 @@ void main() {
   Finder byKey(String key) => find.byKey(ValueKey<String>(key));
 
   List<String> ids() => <String>[
-    for (final StudyGoal g in appModel.studyGoals) g.id,
+    for (final StudyGoal g in appModel.prefsRepo.studyGoals) g.id,
   ];
 
   Future<void> pumpRows(WidgetTester tester) async {

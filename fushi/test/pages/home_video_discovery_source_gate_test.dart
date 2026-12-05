@@ -29,8 +29,11 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
 import '../../../packages/fushi_engine/test/support/pipeline_test_hooks.dart';
 
 /// BUG-1872 的**行为**守卫：视频发现的两条流程在「下载后端就绪、只是一个受管视频
@@ -59,7 +62,9 @@ import '../../../packages/fushi_engine/test/support/pipeline_test_hooks.dart';
 /// 补的正是那块空缺。两者互补，都要留。
 class _DiscoveryGateAppModel extends AppModel {
   _DiscoveryGateAppModel(this._dir, {required this.managedSources})
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final Directory _dir;
 
@@ -154,33 +159,15 @@ class _DiscoveryGateAppModel extends AppModel {
   @override
   bool get isDatabaseOpen => true;
 
-  // 跳过新手引导整条路由（不属于本测试主题）。
-  @override
-  bool get isFirstTimeSetup => false;
-
-  @override
-  bool get onboardingCompleted => true;
-
   // ── 查词页最小桩：HomePage 用 IndexedStack 承载各 tab，查词 tab 即便不在前台
   // 也会被构建，缺这些桩会在首帧炸（与 home_hidden_tab_select_behavior_test 同构）。
-
-  @override
-  List<DictionarySearchResult> get dictionaryHistory =>
-      <DictionarySearchResult>[];
-
-  @override
-  List<Dictionary> get dictionaries => <Dictionary>[
-    Dictionary(name: 'Test', formatKey: 'test', order: 0),
-  ];
 
   @override
   int get maximumTerms => 10;
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
@@ -191,6 +178,67 @@ class _DiscoveryGateAppModel extends AppModel {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async => DictionarySearchResult(searchTerm: query.rawTerm);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _DiscoveryGateAppModelPrefs
+            ? prefsRepo
+            : _DiscoveryGateAppModelPrefs(prefsRepo),
+      );
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _DiscoveryGateAppModelDict _unwiredDict =
+      _DiscoveryGateAppModelDict(unwiredTestDatabase());
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _DiscoveryGateAppModelDict(
+          db,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+}
+
+/// [_DiscoveryGateAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _DiscoveryGateAppModelPrefs extends PreferencesRepository {
+  _DiscoveryGateAppModelPrefs(super.base) : super.sharing();
+
+  // 跳过新手引导整条路由（不属于本测试主题）。
+  @override
+  bool get isFirstTimeSetup => false;
+
+  @override
+  bool get onboardingCompleted => true;
+}
+
+/// [_DiscoveryGateAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _DiscoveryGateAppModelDict extends DictionaryRepository {
+  _DiscoveryGateAppModelDict(
+    super.db, {
+    super.onHistoryLoaded,
+    super.isLowMemory,
+  });
+
+  @override
+  List<DictionarySearchResult> get dictionaryHistory =>
+      <DictionarySearchResult>[];
+
+  @override
+  List<Dictionary> get dictionaries => <Dictionary>[
+    Dictionary(name: 'Test', formatKey: 'test', order: 0),
+  ];
 }
 
 const MediaSourceRow _managedSource = MediaSourceRow(

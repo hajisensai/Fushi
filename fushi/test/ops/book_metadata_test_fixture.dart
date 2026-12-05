@@ -20,6 +20,7 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 书的元数据刮削（路由 / 撤销 / 门面）测试共用的夹具：内存库 + 书族源注册 +
 /// 离线 Bangumi + 假图片。
@@ -28,6 +29,7 @@ import '../helpers/test_platform_services.dart';
 class BookMetaTestModel extends AppModel {
   BookMetaTestModel(this._db, PreferencesRepository prefs, this._thumbs)
     : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     wirePreferencesForTesting(prefs);
     mediaTypes = <String, MediaType>{
       ReaderMediaType.instance.uniqueKey: ReaderMediaType.instance,
@@ -52,7 +54,22 @@ class BookMetaTestModel extends AppModel {
   Directory get thumbnailsDirectory => _thumbs;
 
   @override
-  bool moduleEnabled(ModuleId module) => !disabled.contains(module);
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _BookMetaTestModelPrefs
+            ? prefsRepo
+            : _BookMetaTestModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [BookMetaTestModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _BookMetaTestModelPrefs extends PreferencesRepository {
+  _BookMetaTestModelPrefs(super.base, this._app) : super.sharing();
+
+  final BookMetaTestModel _app;
+
+  @override
+  bool moduleEnabled(ModuleId module) => !_app.disabled.contains(module);
 }
 
 /// 路由只用 `ref.read(appProvider)` 与刷新书架的 `invalidate`。

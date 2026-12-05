@@ -23,18 +23,13 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
   /// 本页写收藏时记下的远端来源身份（[FavoriteSentence.originSourceId]，BUG-5402）：
   /// 远端页（媒体服务器浏览页直接串流 / 互联对端 / 在线源……）= 播放客户端的
   /// `remoteLibrarySourceId`，此时 bookKey 只是该来源内的条目 id；本机库条目 = null。
-  String? get _favoriteOriginSourceId =>
-      widget.remoteClient?.remoteLibrarySourceId;
+  String? get _favoriteOriginSourceId => _backend.favoriteOriginSourceId;
 
   /// 本页收藏 [bookKey] 那一集时记下的重开规格（[FavoriteSentence.originLocator]，
   /// v180）：只有来源身份 + 条目 id 找不回条目的来源（在线视频源，
   /// [RemoteVideoReopenSpec]）才有，其余 null。
-  String? _favoriteOriginLocatorFor(String bookKey) {
-    final Object? client = widget.remoteClient;
-    return client is RemoteVideoReopenSpec
-        ? client.reopenSpecFor(bookKey)
-        : null;
-  }
+  String? _favoriteOriginLocatorFor(String bookKey) =>
+      _backend.favoriteOriginLocatorFor(bookKey);
 
   /// 点字幕第 [graphemeIndex] 个字符：暂停 → 从该位置起取词 → 推入与阅读器/词典页
   /// 同款的 [DictionaryPopupLayer] 浮层（定位到被点字符的屏幕 [charRect] 附近）。

@@ -65,9 +65,9 @@ Future<void> maybeShowTorrentUploadConsent(
   AppModel appModel,
 ) async {
   final QbConnectionConfig config = effectiveTorrentConfig(
-    appModel.qbConnectionConfig,
+    appModel.prefsRepo.qbConnectionConfig,
   );
-  if (appModel.torrentUploadIntroShown ||
+  if (appModel.prefsRepo.torrentUploadIntroShown ||
       !appModel.isEmbeddedTorrentReady ||
       config.backend == QbConnectionConfig.backendQbittorrent ||
       // 借互联设备的引擎：上传 / 做种由那台设备自己的设置管，本机这份不下发。
@@ -81,7 +81,7 @@ Future<void> maybeShowTorrentUploadConsent(
       initialConfig: config,
       onApply: (QbConnectionConfig next) async {
         await appModel.setQbConnectionConfig(next);
-        await appModel.setTorrentUploadIntroShown();
+        await appModel.prefsRepo.setTorrentUploadIntroShown();
       },
     ),
   );

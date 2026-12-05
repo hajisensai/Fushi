@@ -199,7 +199,8 @@ void main() {
       refreshToken: 'ref-b',
     );
     await tester.runAsync(
-      () => appModel.persistAudiobookshelfTokens('srv1', tokensB),
+      () =>
+          appModel.prefsRepo.setDiscoveryAudiobookshelfTokens('srv1', tokensB),
     );
 
     // 用户随后只改了显示名。

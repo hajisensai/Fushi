@@ -43,10 +43,12 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 歌词页（音乐 P1，设计 §6 / §12）的 widget 测试：真 `MusicPlayerEngine`（替身输出后端）、
 /// 真 `MusicLyricsService`（内存库 + 临时目录 sidecar，解析走真 Rust 库）、真弹窗宿主。
@@ -162,10 +164,13 @@ class _LyricsAppModel extends AppModel {
     required PreferencesRepository prefs,
     required Directory dir,
   }) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _LyricsAppModelTheme();
     wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir);
     wireDatabaseForTesting(db);
     // 同正式 initialise：偏好变了经 AppModel 转发，watch appProvider 的页面跟着重建。
-    prefs.addListener(notifyListeners);
+    // 订阅的是接上的那份（覆写版）：写入经 app.prefsRepo 走它，通知也由它发。
+    prefsRepo.addListener(notifyListeners);
   }
 
   final FushiDatabase db;
@@ -245,15 +250,6 @@ class _LyricsAppModel extends AppModel {
   bool lookupPause = true;
 
   @override
-  bool get musicLyricsLookupPause => lookupPause;
-
-  @override
-  bool get popupBottomDocked => false;
-
-  @override
-  double get appUiScale => 1.0;
-
-  @override
   List<String> get enabledAudioSources => const <String>[];
 
   @override
@@ -268,6 +264,33 @@ class _LyricsAppModel extends AppModel {
     searches.add(query.rawTerm);
     return DictionarySearchResult(searchTerm: query.rawTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _LyricsAppModelPrefs
+            ? prefsRepo
+            : _LyricsAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_LyricsAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _LyricsAppModelPrefs extends PreferencesRepository {
+  _LyricsAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _LyricsAppModel _app;
+
+  @override
+  bool get musicLyricsLookupPause => _app.lookupPause;
+
+  @override
+  bool get popupBottomDocked => false;
+}
+
+/// [_LyricsAppModel] 覆写的 [ThemeNotifier] 成员。
+class _LyricsAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 class _CountingTracker extends MusicStudyTracker {
@@ -467,12 +490,14 @@ void main() {
     await pumpPage(tester);
     expect(viewBlurs(), isTrue, reason: '默认开（保持原观感）');
 
-    await tester.runAsync(() => app.setMusicLyricsBlurInactive(false));
+    await tester.runAsync(
+      () => app.prefsRepo.setMusicLyricsBlurInactive(false),
+    );
     await tester.pump();
     expect(viewBlurs(), isFalse);
     expect(app.prefsRepo.musicLyricsBlurInactive, isFalse);
 
-    await tester.runAsync(() => app.setMusicLyricsBlurInactive(true));
+    await tester.runAsync(() => app.prefsRepo.setMusicLyricsBlurInactive(true));
     await tester.pump();
     expect(viewBlurs(), isTrue);
 
@@ -529,13 +554,17 @@ void main() {
       find.byKey(const ValueKey<String>('music_lyrics_display_close')),
     );
     await tester.pumpAndSettle();
-    await tester.runAsync(() => app.setMusicLyricsShowTranslation(true));
+    await tester.runAsync(
+      () => app.prefsRepo.setMusicLyricsShowTranslation(true),
+    );
     await tester.pump();
     expect(view().appearance.showTranslation, isTrue);
 
     // 设置页那两项（罗马音 / 注音）写同一组偏好，歌词页即时跟上。
-    await tester.runAsync(() => app.setMusicLyricsShowRomanization(false));
-    await tester.runAsync(() => app.setMusicLyricsShowRuby(false));
+    await tester.runAsync(
+      () => app.prefsRepo.setMusicLyricsShowRomanization(false),
+    );
+    await tester.runAsync(() => app.prefsRepo.setMusicLyricsShowRuby(false));
     await tester.pump();
     expect(view().appearance.showRomanization, isFalse);
     expect(view().appearance.showRuby, isFalse);
@@ -1013,8 +1042,8 @@ void main() {
     expect(mined.single.noteId, 77);
 
     // 关掉「跟随播放音量」→ 片段按原始电平裁（gainDb = null，参数与现状逐字节相同）。
-    app.toggleMiningAudioFollowPlaybackVolume();
-    expect(app.miningAudioFollowPlaybackVolume, isFalse);
+    app.prefsRepo.toggleMiningAudioFollowPlaybackVolume();
+    expect(app.prefsRepo.miningAudioFollowPlaybackVolume, isFalse);
 
     // BUG-4933：点 ✓ 选「覆盖这张」真的按 id 覆写那张卡（此前落到基类空实现，静默
     // 不写），上下文与新制同一口径（句子 / 句子音频 / 出处）；覆写不新建卡、不进制卡历史。

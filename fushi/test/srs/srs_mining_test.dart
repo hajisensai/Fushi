@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/anki/anki_deck_reposition.dart';
 import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -1487,16 +1488,12 @@ void main() {
 class _TargetAppModel extends AppModel {
   _TargetAppModel(this._target, {bool mineToServer = false})
     : _mineToServer = mineToServer,
-      super(testPlatformServices());
+      super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final SrsMiningTarget _target;
   final bool _mineToServer;
-
-  @override
-  SrsMiningTarget get srsMiningTarget => _target;
-
-  @override
-  bool get mineToServerEnabled => _mineToServer;
 
   @override
   FushiRemoteMiningClient createRemoteMiningClient({
@@ -1504,6 +1501,27 @@ class _TargetAppModel extends AppModel {
   }) => FushiRemoteMiningClient(
     repo: SyncRepository(FushiDatabase.forTesting(NativeDatabase.memory())),
   );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TargetAppModelPrefs
+            ? prefsRepo
+            : _TargetAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_TargetAppModel] 覆写的偏好成员，其余读写落到当下接着的那份偏好上。
+class _TargetAppModelPrefs extends PreferencesRepository {
+  _TargetAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _TargetAppModel _app;
+
+  @override
+  SrsMiningTarget get srsMiningTarget => _app._target;
+
+  @override
+  bool get mineToServer => _app._mineToServer;
 }
 
 /// 后端类型支持重排、但连着的那一端缺原生接口（新版 AnkiConnect 无

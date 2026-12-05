@@ -47,13 +47,13 @@ void main() {
   });
 
   test(
-    'both branches pause: remote before _loadRemoteEpisode, local after the early return',
+    'both branches pause: remote before _openRemoteEpisode, local after the early return',
     () {
       // BUG-2609：远端分支也要先 pause——视频源扩展取流是秒到几十秒级，这段时间旧集
       // 不能继续响着播（此前「远端靠 open() 顶替天然不双开」的前提只对互联 / 媒体
       // 服务器的亚秒级建流成立）。本地分支的 pause 仍须落在远端早退之后，两处各一份。
       final int remoteReturnIdx = switchBody.indexOf(
-        '_openRemoteEpisode(index, startIntent: intent, exit: exit)',
+        '_openRemoteEpisode(remote, index, startIntent: intent, exit: exit)',
       );
       final int remotePauseIdx = switchBody.indexOf(
         'await _controller?.pause();',
@@ -64,7 +64,7 @@ void main() {
       expect(
         remoteReturnIdx,
         isNonNegative,
-        reason: '远端分支应走 _loadRemoteEpisode',
+        reason: '远端分支应走 _openRemoteEpisode',
       );
       expect(remotePauseIdx, isNonNegative);
       expect(

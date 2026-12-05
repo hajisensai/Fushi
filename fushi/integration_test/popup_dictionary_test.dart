@@ -197,9 +197,11 @@ void main() {
 
       // ── Phase 4: Exercise the real in-app nested popup host ──
 
-      final bool originalBottomDocked = appModel.popupBottomDocked;
-      await appModel.setPopupBottomDocked(false);
-      addTearDown(() => appModel.setPopupBottomDocked(originalBottomDocked));
+      final bool originalBottomDocked = appModel.prefsRepo.popupBottomDocked;
+      await appModel.prefsRepo.setPopupBottomDocked(false);
+      addTearDown(
+        () => appModel.prefsRepo.setPopupBottomDocked(originalBottomDocked),
+      );
       final int popupMatches = await popupDebug.debugOpenPopup('testword');
       expect(popupMatches, greaterThan(0));
 
@@ -239,7 +241,9 @@ void main() {
       );
       expect(
         popupDebug.debugTopPopupAutoFitHeight!,
-        lessThan(appModel.popupMaxHeight * appModel.appUiScale),
+        lessThan(
+          appModel.prefsRepo.popupMaxHeight * appModel.themeNotifier.appUiScale,
+        ),
         reason:
             'single generated entry must shrink below the configured max '
             'instead of leaving the reported blank lower half',

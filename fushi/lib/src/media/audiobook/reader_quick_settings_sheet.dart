@@ -58,7 +58,6 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -72,6 +71,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 /// 面板的呈现形态。
@@ -1677,7 +1677,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   }
 
   Future<void> _syncThemeSelection() async {
-    await _updateSetting('theme', widget.appModel.readerThemeKey);
+    await _updateSetting('theme', widget.appModel.themeNotifier.readerThemeKey);
     await widget.onThemeChanged?.call();
   }
 
@@ -1988,12 +1988,8 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                         size: 22,
                         // M3E：主操作用强调色实心圆角方块（形状对比于胶囊输入框）；
                         // Apple：强调色实心圆。
-                        backgroundColor: glass
-                            ? appleColorsOf(context).accent
-                            : theme.colorScheme.primary,
-                        enabledColor: glass
-                            ? appleColorsOf(context).onAccent
-                            : theme.colorScheme.onPrimary,
+                        backgroundColor: FushiRoleColors.of(context).accent,
+                        enabledColor: FushiRoleColors.of(context).onAccent,
                         shapeBorder: glass
                             ? const CircleBorder()
                             : const RoundedRectangleBorder(
@@ -3066,7 +3062,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     final int stored = _src.audioHighlightTextColor;
     final bool custom = stored != 0;
     final Color seedFallback =
-        widget.appModel.audioHighlightColor ??
+        widget.appModel.themeNotifier.audioHighlightColor ??
         Theme.of(context).colorScheme.primary;
     final Color current = custom ? Color(stored) : seedFallback;
     return AdaptiveSettingsSwitchActionRow(

@@ -33,6 +33,7 @@ import '../../helpers/real_until.dart';
 /// 同一个菜单，以及库里行没了时作品页自己退出。
 class _TestAppModel extends AppModel {
   _TestAppModel(this._db, Directory root) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     wireLocalAudioForTesting(
       prefsRepo: PreferencesRepository(_db),
       databaseDirectory: root,
@@ -43,6 +44,19 @@ class _TestAppModel extends AppModel {
 
   @override
   FushiDatabase get database => _db;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base) : super.sharing();
 
   @override
   String get mangaOcrEnginePreference => MangaOcrEnginePreference.localOnnx.key;

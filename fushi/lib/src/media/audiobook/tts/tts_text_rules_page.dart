@@ -270,9 +270,7 @@ class _TtsTextRulesPageState extends State<TtsTextRulesPage> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double inset = isGlassDesign(context)
-        ? settingsGlassDetailHorizontalInset(context)
-        : tokens.spacing.page;
+    final double inset = settingsDetailHorizontalInset(context);
     final int extra = _rules.isEmpty ? 2 : 1;
     return SettingsKitScaffold(
       title: ttsTextRuleKindTitle(widget.kind),

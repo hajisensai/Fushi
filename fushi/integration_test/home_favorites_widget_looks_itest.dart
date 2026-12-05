@@ -233,15 +233,15 @@ void main() {
         ('apple', 'glass'),
       ]) {
         await appModel.themeNotifier.setDesignSystem(design);
-        await appModel.setGlassMaterial(FushiGlassMaterial.off);
+        await appModel.themeNotifier.setGlassMaterial(FushiGlassMaterial.off);
         for (final (String shell, ShellContentLayout layout)
             in <(String, ShellContentLayout)>[
               ('card', ShellContentLayout.grid),
               ('poster', ShellContentLayout.collage),
             ]) {
-          await appModel.setShellContentLayout(layout);
+          await appModel.themeNotifier.setShellContentLayout(layout);
           for (final HomeWidgetSize size in sizes) {
-            await appModel.setHomeWidgetLayout(_layout(size));
+            await appModel.prefsRepo.setHomeWidgetLayout(_layout(size));
             HomePage.debugSelectTab?.call(HomeTab.home);
             await _settle(tester, 20);
             final String name = '$look-$shell-${size.cols}x${size.rows}';
@@ -253,8 +253,12 @@ void main() {
           }
         }
         // 点标题区：进收藏夹，停在「句子」页签。
-        await appModel.setShellContentLayout(ShellContentLayout.grid);
-        await appModel.setHomeWidgetLayout(_layout(const HomeWidgetSize(4, 2)));
+        await appModel.themeNotifier.setShellContentLayout(
+          ShellContentLayout.grid,
+        );
+        await appModel.prefsRepo.setHomeWidgetLayout(
+          _layout(const HomeWidgetSize(4, 2)),
+        );
         HomePage.debugSelectTab?.call(HomeTab.home);
         await _settle(tester, 20);
         final Finder open = find.byKey(

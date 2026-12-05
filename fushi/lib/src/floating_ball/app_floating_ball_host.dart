@@ -2011,8 +2011,8 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     final PreferencesRepository prefs = appModel.prefsRepo;
     _syncSystemBallAppearance(
       Theme.of(context).colorScheme,
-      eink: isEinkTheme(context) || appModel.einkMode,
-      animate: !appModel.einkMode && fushiMotionEnabled(context),
+      eink: isEinkTheme(context) || appModel.themeNotifier.einkMode,
+      animate: !appModel.themeNotifier.einkMode && fushiMotionEnabled(context),
     );
     _attachPrefs(prefs);
     _flushExternalLookup();
@@ -2093,7 +2093,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
               actions: actions,
               dock: ReaderFloatingBallDock.decode(prefs.floatingBallDock),
               verticalFraction: prefs.floatingBallVerticalFraction,
-              animate: !appModel.einkMode,
+              animate: !appModel.themeNotifier.einkMode,
               showLabels: prefs.floatingBallShowLabels,
               onDockChanged: (ReaderFloatingBallDock dock, double fraction) {
                 unawaited(prefs.setFloatingBallPosition(dock.id, fraction));

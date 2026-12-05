@@ -18,7 +18,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_bottom_action_bar.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/ai/ai_saved_prompt_picker.dart';
 import 'package:fushi/src/ai/ai_saved_prompts.dart';
@@ -44,6 +43,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 取「当前所选线程最近抓到的一行」。返回空串 = 拿不到（未选线程 / 该线程还没出过文本），
 /// 页面据此把「使用最近抓到的一行」按钮置灰。
@@ -457,7 +457,6 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
     GalTextProcessStepTrace trace,
     int count,
   ) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool skipped = !trace.step.enabled;
     final _TextAffixes affixes = _commonAffixes(trace.input, trace.output);
     final bool glass = isGlassDesign(context);
@@ -509,7 +508,7 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
             _buildAffixText(
               text: trace.output,
               affixes: affixes,
-              highlight: glass ? appleColorsOf(context).accent : scheme.primary,
+              highlight: FushiRoleColors.of(context).accent,
               base: tokens.type.listTitle,
             ),
           ],

@@ -35,6 +35,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/section_tab_order.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// MD3 tab 的左右内边距（逻辑像素，单侧）。
 ///
@@ -1493,9 +1494,7 @@ class _SectionTabMoreButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool apple = isGlassDesign(context);
-    final Color color = apple
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color color = FushiRoleColors.of(context).secondaryLabel;
     return FushiTooltip(
       message: t.common_more_actions,
       child: Semantics(

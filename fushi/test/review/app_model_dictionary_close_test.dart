@@ -199,7 +199,7 @@ void main() {
           await db.getAllDictionaryMetadata();
           expect(_hasDictRepo(model), isTrue);
           expect(
-            () => model.dictionaries,
+            () => model.dictRepo.dictionaries,
             throwsA(isA<PrefsNotLoadedError>()),
             reason: 'an unloaded repository must not read as "no dictionaries"',
           );

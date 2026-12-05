@@ -2015,7 +2015,9 @@ class _GalgameMiningOverridesHost extends ConsumerStatefulWidget {
 class _GalgameMiningOverridesHostState
     extends ConsumerState<_GalgameMiningOverridesHost> {
   Future<void> _save(GalGameMiningOverrides next) async {
-    await ref.read(appProvider).setGalMiningOverrides(widget.gameId, next);
+    await ref
+        .read(preferencesRepositoryProvider)
+        .setGalMiningOverrides(widget.gameId, next);
     // 覆盖层落在偏好表，AppModel 不一定为它发通知：写完自己重建一次。
     if (mounted) setState(() {});
   }
@@ -2024,7 +2026,7 @@ class _GalgameMiningOverridesHostState
   Widget build(BuildContext context) {
     final AppModel app = ref.watch(appProvider);
     return GalgameMiningOverridesSection(
-      overrides: app.galMiningOverrides(widget.gameId),
+      overrides: app.prefsRepo.galMiningOverrides(widget.gameId),
       global: app.galMiningGlobalSettings,
       onChanged: (GalGameMiningOverrides next) => unawaited(_save(next)),
     );

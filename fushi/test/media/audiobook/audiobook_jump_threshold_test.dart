@@ -181,7 +181,9 @@ void main() {
     );
     expect(
       appModel,
-      contains('audioJumpThresholdSec: () => audiobookJumpThresholdSec'),
+      contains(
+        'audioJumpThresholdSec: () => prefsRepo.audiobookJumpThresholdSec',
+      ),
     );
     final String session = maskComments(
       File('lib/src/media/audiobook/audiobook_session.dart').readAsStringSync(),

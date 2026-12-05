@@ -113,17 +113,18 @@ void main() {
             reason: 'home must render before seeding the audiobook',
           );
           final AppModel appModel = await readyAppModel(tester);
-          await appModel.setExperimentalFocusNavigationEnabled(true);
-          final bool originalBackgroundPlay = appModel.audiobookBackgroundPlay;
+          await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
+          final bool originalBackgroundPlay =
+              appModel.prefsRepo.audiobookBackgroundPlay;
           final bool originalLyricsMode = ReaderFushiSource.instance.lyricsMode;
           addTearDown(() async {
             await appModel.audiobookSession.stop();
-            await appModel.setAudiobookBackgroundPlay(
+            await appModel.prefsRepo.setAudiobookBackgroundPlay(
               value: originalBackgroundPlay,
             );
             await ReaderFushiSource.instance.setLyricsMode(originalLyricsMode);
           });
-          await appModel.setAudiobookBackgroundPlay(value: false);
+          await appModel.prefsRepo.setAudiobookBackgroundPlay(value: false);
           await ReaderFushiSource.instance.setLyricsMode(false);
           for (int i = 0; i < 8; i++) {
             await tester.pump(const Duration(milliseconds: 250));
@@ -210,7 +211,7 @@ void main() {
             tester,
             appModel,
           );
-          await appModel.setAudiobookBackgroundPlay(value: true);
+          await appModel.prefsRepo.setAudiobookBackgroundPlay(value: true);
           unawaited(second.play());
           await _pumpUntil(
             tester,

@@ -399,11 +399,15 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
       if (!_moduleAvailable(module)) continue;
       final OnboardingFeature? feature = onboardingFeatureOfModule(module);
       if (feature == null) continue;
-      if (appModelNoUpdate.moduleEnabled(module)) _selected.add(feature);
+      if (appModelNoUpdate.prefsRepo.moduleEnabled(module)) {
+        _selected.add(feature);
+      }
     }
     _usagePurpose = onboardingUsagePurposeOf(
-      lookupModuleEnabled: appModelNoUpdate.moduleEnabled(ModuleId.lookup),
-      cardCreationModuleEnabled: appModelNoUpdate.moduleEnabled(
+      lookupModuleEnabled: appModelNoUpdate.prefsRepo.moduleEnabled(
+        ModuleId.lookup,
+      ),
+      cardCreationModuleEnabled: appModelNoUpdate.prefsRepo.moduleEnabled(
         ModuleId.cardCreation,
       ),
     );
@@ -450,10 +454,10 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
         ).markCompleted();
       }
       if (!widget.tutorialOnly) {
-        await appModelNoUpdate.setOnboardingCompleted(value: true);
+        await appModelNoUpdate.prefsRepo.setOnboardingCompleted(value: true);
         // 只有走完才收首页的引导卡；跳过照旧留着它当回来的入口。
         if (finished) {
-          await appModelNoUpdate.setOnboardingFinished(value: true);
+          await appModelNoUpdate.prefsRepo.setOnboardingFinished(value: true);
         }
       }
     } finally {
@@ -505,7 +509,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
       // 向导不提供勾选的模块（首页）不写，保留用户在设置里的选择。
       if (feature == null) continue;
       final bool wanted = _selected.contains(feature);
-      if (appModel.moduleEnabled(module) == wanted) continue;
+      if (appModel.prefsRepo.moduleEnabled(module) == wanted) continue;
       await appModel.setModuleEnabled(module, wanted);
     }
     // 复习模块没有方格：只看媒体（且没手动勾回制卡）时在这里关掉；其余情况交给
@@ -515,7 +519,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
       selected: _selected,
     );
     if (srsWanted != null &&
-        appModel.moduleEnabled(ModuleId.srs) != srsWanted) {
+        appModel.prefsRepo.moduleEnabled(ModuleId.srs) != srsWanted) {
       await appModel.setModuleEnabled(ModuleId.srs, srsWanted);
     }
     // 「至少保留一个导航模块」：用户之前在设置里关了首页、这里又把库页全取消，
@@ -664,7 +668,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
       applyOnboardingReviewMethod(
         method,
         setModuleEnabled: appModelNoUpdate.setModuleEnabled,
-        setMiningTarget: appModelNoUpdate.setSrsMiningTarget,
+        setMiningTarget: appModelNoUpdate.prefsRepo.setSrsMiningTarget,
         // 换笔记类型要先打开复习库（首次会建表、播种内置项），不让「下一步」等它。
         adoptFushiCard: () async => unawaited(_adoptFushiCard()),
       );
@@ -683,7 +687,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
         stored,
       ], srsStoreCanonicalIds(store));
       if (srsCanonicalIdIn(canonical, stored) == store.lapisNoteTypeId) {
-        await appModelNoUpdate.setSrsMiningNoteTypeId('');
+        await appModelNoUpdate.prefsRepo.setSrsMiningNoteTypeId('');
       }
     } on Exception catch (e, stack) {
       // 复习库打不开时制卡照样回落默认（见 resolveSrsMiningDestination），只留痕。
@@ -759,7 +763,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
   /// 查词教程用的练习句子：按已安装词典的词头语言挑，没有就按推荐包（日语）/
   /// 英语兜底。见 [onboardingSampleSentence]。
   String get _sampleSentence => onboardingSampleSentence(
-    dictionarySourceLanguages: appModel.dictionaries.map(
+    dictionarySourceLanguages: appModel.dictRepo.dictionaries.map(
       (Dictionary dictionary) => dictionary.effectiveSourceLanguage,
     ),
     recommendedPackSelected: _selected.contains(
@@ -1477,11 +1481,11 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
             OnboardingAction(
               icon: FushiIcons.globe,
               label: t.browser_extension_test_page_action,
-              description: appModel.fushiApiServerEnabled
+              description: appModel.prefsRepo.fushiApiServerEnabled
                   ? t.browser_extension_test_page_action_desc
                   : t.browser_extension_test_page_server_off,
               necessity: OnboardingActionNecessity.recommended,
-              onPressed: appModel.fushiApiServerEnabled
+              onPressed: appModel.prefsRepo.fushiApiServerEnabled
                   ? () => launchUrl(
                       Uri.parse(appModel.browserExtensionTestPageUrl),
                       mode: LaunchMode.externalApplication,
@@ -1739,11 +1743,11 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
           ),
           SizedBox(height: tokens.spacing.gap),
           ShellLayoutChoiceCards(
-            selected: appModel.shellContentLayout,
-            arrangement: appModel.shellBlockArrangement,
+            selected: appModel.themeNotifier.shellContentLayout,
+            arrangement: appModel.themeNotifier.shellBlockArrangement,
             covers: shellPreviewCoversOf(ref, appModel),
             onSelected: (ShellContentLayout layout) async {
-              await appModel.setShellContentLayout(layout);
+              await appModel.themeNotifier.setShellContentLayout(layout);
               if (mounted) setState(() {});
             },
           ),

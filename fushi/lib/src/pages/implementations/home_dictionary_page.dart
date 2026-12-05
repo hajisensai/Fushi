@@ -428,7 +428,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   void _seedWarmPopup() {
     if (!mounted) return;
     // 本页只在 AppModel 初始化完成后才挂载（根组件在那之前只画加载态）。
-    _popup.lowMemory = appModel.lowMemoryMode;
+    _popup.lowMemory = appModel.prefsRepo.lowMemoryMode;
     setState(() => _popup.seedWarmSlot());
   }
 
@@ -616,7 +616,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     final trimmed = _controller.text.trim();
     if (trimmed.isEmpty || _result == null || _result!.entries.isEmpty) return;
     _historyWritten = true;
-    appModel.addToSearchHistory(
+    appModel.mediaHistoryRepo.addToSearchHistory(
       historyKey: mediaType.uniqueKey,
       searchTerm: trimmed,
     );
@@ -628,7 +628,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     final model = appModelNoUpdate;
     if (!model.isMediaOpen &&
         DictionaryMediaType.instance ==
-            model.mediaTypes.values.toList()[model.currentHomeTabIndex]) {
+            model.mediaTypes.values
+                .toList()[model.prefsRepo.currentHomeTabIndex]) {
       setState(() {});
     }
   }
@@ -653,7 +654,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 偏好开着且当前平台真有「最小化」这回事。
   bool get _escapeMinimizesWindow =>
       DesktopLookupService.isDesktop &&
-      appModel.lookupPageEscapeMinimizesWindow;
+      appModel.prefsRepo.lookupPageEscapeMinimizesWindow;
 
   /// 最小化主窗；返回是否真的发出（非桌面 / 插件缺席返回 false，按键不认领）。
   Future<bool> _minimizeWindowFromLookupPage() =>
@@ -781,7 +782,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// （keepQuery / selectQuery）不经过这里，照常聚焦。
   void _clearSearch() {
     _resetQuery();
-    if (appModel.lookupPageAutoShowKeyboard) _focusSearchField();
+    if (appModel.prefsRepo.lookupPageAutoShowKeyboard) _focusSearchField();
   }
 
   /// 清掉查询串、结果与扫描状态（不碰焦点）。[_clearSearch] 清完把用户送回
@@ -806,7 +807,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   void _clearSearchFromResultPull() {
     // 反馈 3D-JH966Kr：往上翻结果顶到头会被甩回搜索历史——查词设置里可关。
-    if (!appModel.lookupPagePullToClear) return;
+    if (!appModel.prefsRepo.lookupPagePullToClear) return;
     // TODO-931：常驻热槽使 entries 永不空，可见性判据改用 hasVisiblePopup（隐藏热槽不算）。
     if (_hasVisiblePopup || (_ownsPopup && _popup.isSearchingUi)) return;
     _clearSearch();
@@ -824,7 +825,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   ///
   /// 与书架 / 视频页不同，词典页没有「远端词典列表」这种视图——词典资源是被**同步进
   /// 来的**（同步流程的 dictionaries 阶段，互联通道走 listRemoteDictionaries）。所以这里
-  /// 下拉只有同步一件事，跑完 setState 重读 `appModel.dictionaries` /
+  /// 下拉只有同步一件事，跑完 setState 重读 `appModel.dictRepo.dictionaries` /
   /// `dictionaryHistory`（本页不走 Riverpod，数据直读 AppModel），让同步落地的新词典
   /// 和新查词历史立刻显示。
   ///
@@ -1296,10 +1297,13 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   }
 
   Widget _buildHistoryOrPlaceholder() {
-    if (appModel.dictionaryHistory.isNotEmpty) return _buildDictionaryHistory();
+    if (appModel.dictRepo.dictionaryHistory.isNotEmpty) {
+      return _buildDictionaryHistory();
+    }
     // 冷启动头几百毫秒历史还在后台装载：这时画「还没查过词」会先闪空态再跳成列表。
     // 留白到装载落定（AppModel 会通知重画）；没装词典的引导不依赖历史，照常画。
-    if (appModel.dictionaryHistoryLoading && appModel.dictionaries.isNotEmpty) {
+    if (appModel.dictRepo.dictionaryHistoryLoading &&
+        appModel.dictRepo.dictionaries.isNotEmpty) {
       return const SizedBox.expand();
     }
     return _buildPlaceholder();
@@ -1367,7 +1371,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   Widget _buildPlaceholder() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool noDictionaries = appModel.dictionaries.isEmpty;
+    final bool noDictionaries = appModel.dictRepo.dictionaries.isEmpty;
     // 一本词典都没有：与库页导入面同一套引导首块 + 方式块（IM23，与词典管理页空态
     // 共用 [DictionaryImportEmptySurface]）。方式块推进词典管理页并让它跑对应的
     // 那条导入流程（实现只有管理页一份）；整页拖放已由本页外层落点接住。
@@ -1413,7 +1417,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   /// 最近搜索（新的在前），给搜索区的建议面板用。
   List<String> _recentSearches() {
-    return appModel
+    return appModel.mediaHistoryRepo
         .getSearchHistory(historyKey: mediaType.uniqueKey)
         .reversed
         .where((String term) => term.trim().isNotEmpty)
@@ -1436,7 +1440,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   void _removeRecentSearch(String term) {
     // 仓库先同步删缓存再异步落库，这一帧重建时被滑走的那行已经不在列表里。
     unawaited(
-      appModel.removeFromSearchHistory(
+      appModel.mediaHistoryRepo.removeFromSearchHistory(
         historyKey: mediaType.uniqueKey,
         searchTerm: term,
       ),
@@ -1447,7 +1451,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   }
 
   void _clearRecentSearches() {
-    appModel.clearSearchHistory(historyKey: mediaType.uniqueKey);
+    appModel.mediaHistoryRepo.clearSearchHistory(
+      historyKey: mediaType.uniqueKey,
+    );
     if (!_searchFocusNode.hasFocus && _searchFocusNode.canRequestFocus) {
       _searchFocusNode.requestFocus();
     }
@@ -1633,6 +1639,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     // 空结果条目本来就画成 SizedBox.shrink，这里直接滤掉：分组要按可见行判首尾
     // （圆角 / 分隔线），不能被看不见的空行打断。
     final List<DictionarySearchResult> historyResults = appModel
+        .dictRepo
         .dictionaryHistory
         .reversed
         .where((DictionarySearchResult r) => r.entries.isNotEmpty)
@@ -1774,8 +1781,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       _clearSearch();
       return;
     }
-    if (!appModel.autoSearchEnabled) return;
-    final int delay = appModel.searchDebounceDelay;
+    if (!appModel.prefsRepo.autoSearchEnabled) return;
+    final int delay = appModel.prefsRepo.searchDebounceDelay;
     if (delay <= 0) {
       if (mounted) _search(query, writeHistory: false);
     } else {
@@ -1869,7 +1876,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
           _result != null &&
           _result!.entries.isNotEmpty) {
         _historyWritten = true;
-        appModel.addToSearchHistory(
+        appModel.mediaHistoryRepo.addToSearchHistory(
           historyKey: mediaType.uniqueKey,
           searchTerm: trimmed,
         );
@@ -1961,7 +1968,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
       if (writeHistory) {
         _historyWritten = true;
-        appModel.addToSearchHistory(
+        appModel.mediaHistoryRepo.addToSearchHistory(
           historyKey: mediaType.uniqueKey,
           searchTerm: trimmed,
         );
@@ -2138,8 +2145,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                     tonalHighlight:
                         !isGlassDesign(context) && !isEinkTheme(context),
                     dictionaryHeadwordScale:
-                        appModel.dictionaryFontSize /
-                        appModel.defaultDictionaryFontSize,
+                        appModel.prefsRepo.dictionaryFontSize /
+                        appModel.prefsRepo.defaultDictionaryFontSize,
                     highlight: _sourceHighlight,
                     // 换原文 / 点字后把命中的字（无高亮时是首字）滚进原文视口，只滚这个视口。
                     revealHighlight: true,

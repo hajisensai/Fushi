@@ -440,7 +440,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// ThemeData 的 ColorScheme 完全一致，颜色不变），明暗按 [_isReaderThemeDark] 派生，
   /// 彻底去掉对 reader State.context 的脆弱依赖。
   Color _readerLyricAccentColor() {
-    return appModel
+    return appModel.themeNotifier
         .buildColorScheme(
           _isReaderThemeDark ? Brightness.dark : Brightness.light,
         )
@@ -1849,11 +1849,13 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   // ③ 设置开关 [_toggleFloatingLyric] / [_toggleMediaNotification]（薄壳，委托 session）。
 
   /// reader 主题悬浮窗样式（attach 期注入 session）。M3E 配色取阅读器当前明暗下的
-  /// app 主题（context-free：`appModel.theme` / `darkTheme`，不碰 State.context），
+  /// app 主题（context-free：`appModel.themeNotifier.theme` / `darkTheme`，不碰 State.context），
   /// 设置快照与 app 级构造点共用同一份（[buildFloatingLyricStyle]）。
   FloatingLyricStyle _readerFloatingLyricStyle({double? fontSize}) {
     return buildFloatingLyricStyle(
-      theme: _isReaderThemeDark ? appModel.darkTheme : appModel.theme,
+      theme: _isReaderThemeDark
+          ? appModel.themeNotifier.darkTheme
+          : appModel.themeNotifier.theme,
       settings: appModel.floatingLyricStyleSettings(fontSize: fontSize),
     );
   }
@@ -1861,7 +1863,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 设置 / 通知 custom action 翻转悬浮窗。委托 [AppModel.toggleFloatingLyricFromControls]
   /// （session 拉起/隐藏 + 偏好读写），失败时按平台显示提示。
   Future<bool> _toggleFloatingLyric() async {
-    final bool wasOn = appModel.showFloatingLyric;
+    final bool wasOn = appModel.prefsRepo.showFloatingLyric;
     final bool ok = await appModel.toggleFloatingLyricFromControls();
     if (!ok) {
       // Android needs the OS "draw over other apps" permission, so its
@@ -1981,8 +1983,8 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       // 与当前句（_syncCueSentence）同源：歌词行展示的是正文文本。
       textOf: book == null ? null : _lyricsCueTextResolverFor(book).textForCue,
       delayMs: audioController?.delayMs.value ?? 0,
-      headPadMs: appModel.miningAudioHeadPadMs,
-      tailPadMs: appModel.miningAudioTailPadMs,
+      headPadMs: appModel.prefsRepo.miningAudioHeadPadMs,
+      tailPadMs: appModel.prefsRepo.miningAudioTailPadMs,
     );
     _miningDraft.setContext(prev: context.prev, next: context.next);
     return _miningDraft.length;

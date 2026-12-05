@@ -4,68 +4,114 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../test/helpers/test_platform_services.dart';
+import '../test/helpers/memory_prefs.dart';
 
 /// iOS 查词弹窗「已制卡 ✓」探针：生产 [DictionaryPopupLayer] 挂真 WKWebView，
 /// `onDuplicateCheck` 恒答 true 并计数，读 DOM 上 `.mine-button[data-mined]`。
 ///
 /// 跑法：`.\tool\run_mac_itest.ps1 integration_test/ios_popup_duplicate_check_probe_itest.dart -Ios`
 class _ProbeAppModel extends AppModel {
-  _ProbeAppModel() : super(testPlatformServices());
+  _ProbeAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _ProbeAppModelTheme();
+  }
 
   @override
   int get maximumTerms => 10;
-  @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
-  bool get lowMemoryMode => false;
   @override
   List<String> get enabledAudioSources => const <String>[];
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
-  double get dictionaryFontSize => 16;
-  @override
-  double get popupWheelSpeed => 1.0;
-  @override
-  bool get popupInstantScroll => false;
-  @override
-  double get popupInstantScrollWheelStep => 0.5;
-  @override
-  double get popupInstantScrollTouchStep => 0.25;
-  @override
-  bool get compactGlossaries => false;
-  @override
   int get popupDictionaryColumns => 1;
   @override
   int get popupAutoExpandDictionaries => 0;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _ProbeAppModelPrefs
+            ? prefsRepo
+            : _ProbeAppModelPrefs(prefsRepo),
+      );
+
+  @override
+  late final DictionaryRepository dictRepo = _ProbeAppModelDict();
+}
+
+/// [_ProbeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _ProbeAppModelPrefs extends PreferencesRepository {
+  _ProbeAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  double get popupWheelSpeed => 1.0;
+
+  @override
+  bool get popupInstantScroll => false;
+
+  @override
+  double get popupInstantScrollWheelStep => 0.5;
+
+  @override
+  double get popupInstantScrollTouchStep => 0.25;
+
+  @override
+  bool get compactGlossaries => false;
+
   @override
   bool get deduplicatePitchAccents => false;
+
   @override
   bool get harmonicFrequency => false;
+
   @override
   bool get showExpressionTags => false;
+
   @override
   bool get collapseDictionaries => false;
-  @override
-  List<Dictionary> get dictionaries => const <Dictionary>[];
+
   @override
   Map<String, String> get customDictCSS => const <String, String>{};
+
   @override
   String get globalDictCSS => '';
+}
+
+/// [_ProbeAppModel] 覆写的 [ThemeNotifier] 成员。
+class _ProbeAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
+}
+
+/// [_ProbeAppModel] 覆写的 [DictionaryRepository] 成员。
+class _ProbeAppModelDict extends Fake implements DictionaryRepository {
+  @override
+  List<Dictionary> get dictionaries => const <Dictionary>[];
 }
 
 DictionarySearchResult _result(String term) => DictionarySearchResult(

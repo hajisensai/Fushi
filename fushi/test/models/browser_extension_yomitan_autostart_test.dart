@@ -52,23 +52,23 @@ void main() {
       addTearDown(db.close);
       final AppModel appModel = await _prefsBackedAppModel(db);
       // 绑临时端口（0=系统分配空闲端口），避免与真机 app 的 19633 冲突/端口占用抖动。
-      await appModel.setFushiApiPort(0);
+      await appModel.prefsRepo.setFushiApiPort(0);
       addTearDown(appModel.stopFushiApiServer);
 
-      expect(appModel.fushiApiServerEnabled, isFalse);
-      expect(appModel.fushiApiKey, isEmpty);
+      expect(appModel.prefsRepo.fushiApiServerEnabled, isFalse);
+      expect(appModel.prefsRepo.fushiApiKey, isEmpty);
 
       final bool ready = await appModel
           .ensureFushiApiServerForBrowserExtension();
 
       expect(ready, isTrue, reason: '空闲端口应能成功启动');
       expect(
-        appModel.fushiApiServerEnabled,
+        appModel.prefsRepo.fushiApiServerEnabled,
         isTrue,
         reason: '安装扩展应默认开启 server',
       );
       expect(
-        appModel.fushiApiKey,
+        appModel.prefsRepo.fushiApiKey,
         isNotEmpty,
         reason: 'token 为空时应播种，避免扩展无鉴权/展示不完整',
       );
@@ -82,19 +82,19 @@ void main() {
       addTearDown(db.close);
       final AppModel appModel = await _prefsBackedAppModel(db);
       // server 已启用 → 方法走「跳过不重启」早退分支，不绑 socket，纯确定性。
-      await appModel.setFushiApiKey('user-existing-token');
-      await appModel.setFushiApiServerEnabled(true);
+      await appModel.prefsRepo.setFushiApiKey('user-existing-token');
+      await appModel.prefsRepo.setFushiApiServerEnabled(true);
 
       final bool ready = await appModel
           .ensureFushiApiServerForBrowserExtension();
 
       expect(ready, isTrue);
       expect(
-        appModel.fushiApiKey,
+        appModel.prefsRepo.fushiApiKey,
         'user-existing-token',
         reason: '已有 token 必须原样保留，否则踢掉扩展已配 token 造成 401',
       );
-      expect(appModel.fushiApiServerEnabled, isTrue);
+      expect(appModel.prefsRepo.fushiApiServerEnabled, isTrue);
     },
   );
 
@@ -104,15 +104,19 @@ void main() {
       final FushiDatabase db = _testDb();
       addTearDown(db.close);
       final AppModel appModel = await _prefsBackedAppModel(db);
-      await appModel.setFushiApiServerEnabled(true);
-      expect(appModel.fushiApiKey, isEmpty);
+      await appModel.prefsRepo.setFushiApiServerEnabled(true);
+      expect(appModel.prefsRepo.fushiApiKey, isEmpty);
 
       final bool ready = await appModel
           .ensureFushiApiServerForBrowserExtension();
 
       expect(ready, isTrue);
-      expect(appModel.fushiApiKey, isNotEmpty, reason: 'token 空则播种，非空才保留');
-      expect(appModel.fushiApiServerEnabled, isTrue);
+      expect(
+        appModel.prefsRepo.fushiApiKey,
+        isNotEmpty,
+        reason: 'token 空则播种，非空才保留',
+      );
+      expect(appModel.prefsRepo.fushiApiServerEnabled, isTrue);
     },
   );
 
@@ -125,7 +129,7 @@ void main() {
     addTearDown(db.close);
     final AppModel appModel = await _prefsBackedAppModel(db);
     // 绑临时端口（0=系统分配空闲端口），仅让 yomitan-api server 起在空闲端口。
-    await appModel.setFushiApiPort(0);
+    await appModel.prefsRepo.setFushiApiPort(0);
     addTearDown(appModel.stopFushiApiServer);
 
     // 前置：互联/同步 server（FushiSyncServerController）未启动。
@@ -140,7 +144,7 @@ void main() {
     expect(ready, isTrue);
     // yomitan-api（查词 API）子系统已开——这是扩展真正要连的 server。
     expect(
-      appModel.fushiApiServerEnabled,
+      appModel.prefsRepo.fushiApiServerEnabled,
       isTrue,
       reason: '装扩展应开启 yomitan-api server（扩展查词走此 API）',
     );

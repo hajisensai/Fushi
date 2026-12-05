@@ -17,6 +17,7 @@ import 'package:fushi/src/pages/implementations/video_loading_overlay.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/source_guard.dart';
@@ -30,15 +31,20 @@ import '../helpers/pump_real_until.dart';
 /// libmpv；故能在 widget 环境跑通真实 `_init → _loadSingle → _applyLoad` 链。
 class _MissingTestAppModel extends AppModel {
   _MissingTestAppModel(PlatformServices platformServices, this._db)
-    : super(platformServices);
+    : super(platformServices) {
+    themeNotifier = _MissingTestAppModelTheme();
+  }
 
   final FushiDatabase _db;
 
   @override
-  double get appUiScale => 1.0;
-
-  @override
   FushiDatabase get database => _db;
+}
+
+/// [_MissingTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _MissingTestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 void main() {

@@ -120,7 +120,7 @@ void main() {
     final int inFlightEnd = inFlightCheckIdx + inFlightBranch.length;
     expect(inFlightEnd, lessThan(closeIdx));
     final int flushIdx = retryRegion.indexOf(
-      '_flushDictionaryWritesBeforeClose()',
+      'dictRepo.flushPendingWritesNow()',
     );
     expect(
       flushIdx,

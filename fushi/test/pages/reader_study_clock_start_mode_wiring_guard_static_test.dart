@@ -21,7 +21,9 @@ void main() {
   test('initState 按设置建开始方式门，暂停旗只读门', () {
     expect(
       body('  void initState() {'),
-      contains('startMode: appModelNoUpdate.readerStudyClockStartMode,'),
+      contains(
+        'startMode: appModelNoUpdate.prefsRepo.readerStudyClockStartMode,',
+      ),
     );
     expect(
       corpus,

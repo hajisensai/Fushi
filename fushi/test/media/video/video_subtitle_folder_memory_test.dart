@@ -130,7 +130,7 @@ void main() {
       expect(
         part,
         contains(
-          'if (!_isRemote &&\n'
+          'if (_backend.remote == null &&\n'
           '          _currentVideoPath != null &&\n'
           '          canRelistPickedDirectoryInPlace)\n'
           '        _subtitleFolderTile(controller),',

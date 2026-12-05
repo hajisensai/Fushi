@@ -258,7 +258,7 @@ Future<File?> _findExternalDictionaryFixture() async {
 }
 
 bool _hasGeneratedDictionary(AppModel appModel) {
-  return appModel.dictionaries.any((dictionary) {
+  return appModel.dictRepo.dictionaries.any((dictionary) {
     return dictionary.name == 'FushiGeneratedTestDict' ||
         dictionary.name == 'FushiComprehensiveTestDictionary';
   });

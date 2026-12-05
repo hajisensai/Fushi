@@ -2072,7 +2072,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   void _setSortMode(ShelfSortMode mode) {
     if (mode == _sortMode) return;
     setState(() => _sortMode = mode);
-    unawaited(ref.read(appProvider).prefsRepo.setVideoSortModeName(mode.name));
+    unawaited(
+      ref.read(preferencesRepositoryProvider).setVideoSortModeName(mode.name),
+    );
   }
 
   /// 当前可用的远端视频来源（TODO-2119 / 反馈 k5Ey2AglAf：互联、Jellyfin 媒体服务器、
@@ -2488,7 +2490,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _RemoteVideoState? state,
     Set<String>? filter,
   ) {
-    if (!ref.read(appProvider).prefsRepo.showRemoteEntries) {
+    if (!ref.read(preferencesRepositoryProvider).showRemoteEntries) {
       return const <RemoteVideoInfo>[];
     }
     if (state == null || state.failed) return const <RemoteVideoInfo>[];
@@ -2547,7 +2549,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _setManualOrder(_sortedUnitKeys);
     setState(() => _sortMode = ShelfSortMode.manual);
     unawaited(
-      ref.read(appProvider).prefsRepo.setVideoSortModeName(_sortMode.name),
+      ref
+          .read(preferencesRepositoryProvider)
+          .setVideoSortModeName(_sortMode.name),
     );
   }
 
@@ -2569,8 +2573,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _manualRanks = decodeShelfManualOrder(encoded);
     unawaited(
       ref
-          .read(appProvider)
-          .prefsRepo
+          .read(preferencesRepositoryProvider)
           .setLibraryManualOrder(_manualOrderLibrary, encoded),
     );
   }
@@ -3975,10 +3978,12 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final List<String> present = await listShaderFiles();
     final List<String> enabled = orderedEnabledForTier(tier, present.toSet());
     final VideoMpvConfig cfg = VideoMpvConfig.decode(
-      appModel.videoMpvConfig,
+      appModel.prefsRepo.videoMpvConfig,
     ).copyWith(highQuality: true);
-    await appModel.setVideoMpvConfig(VideoMpvConfig.encode(cfg));
-    await appModel.setVideoShadersEnabled(encodeEnabledShaders(enabled));
+    await appModel.prefsRepo.setVideoMpvConfig(VideoMpvConfig.encode(cfg));
+    await appModel.prefsRepo.setVideoShadersEnabled(
+      encodeEnabledShaders(enabled),
+    );
     if (!mounted) return;
     messenger.showSnackBar(
       FushiSnackBar(
@@ -5740,7 +5745,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           repository: widget.repo,
           serviceFactory: _scraperService,
           // 每轮进场读一次总闸：设置里关掉后下一轮立刻停，无需重建服务。
-          isEnabled: () => ref.read(appProvider).videoAutoScrape,
+          isEnabled: () =>
+              ref.read(preferencesRepositoryProvider).videoAutoScrape,
         );
     if (service.isRunning) return;
     final List<VideoBookRow> books = await VideoLibraryProjection.of(
@@ -5957,7 +5963,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                       .moduleVisibility
                       .isEnabled(ModuleId.services))
                     VideoOnlineServicesBanner(
-                      preferences: ref.read(appProvider).prefsRepo,
+                      preferences: ref.read(preferencesRepositoryProvider),
                       onRegister: () async {
                         await Navigator.of(context).push<void>(
                           MaterialPageRoute<void>(
@@ -6188,8 +6194,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                 final _RemoteVideoState? remoteState =
                     snapState ?? _lastRemoteState;
                 final bool showRemoteEntries = ref
-                    .read(appProvider)
-                    .prefsRepo
+                    .read(preferencesRepositoryProvider)
                     .showRemoteEntries;
                 final ({
                   List<RemoteVideoInfo> filtered,
@@ -9845,8 +9850,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   void _setGridColumns(int? columns) {
     unawaited(
       ref
-          .read(appProvider)
-          .prefsRepo
+          .read(preferencesRepositoryProvider)
           .setLibraryGridColumns(
             LibraryGridDomain.video,
             libraryGridSizeClassOf(context),
@@ -9858,8 +9862,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 本页网格当前尺寸档下的「每行数量」，null = 自动。
   int? get _gridFixedColumns => ref
-      .read(appProvider)
-      .prefsRepo
+      .read(preferencesRepositoryProvider)
       .libraryGridColumns(
         LibraryGridDomain.video,
         libraryGridSizeClassOf(context),
@@ -9923,7 +9926,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     setState(() => _seriesFilter = value);
     // BUG-2835：记住上次选择（用户拍板）。
     unawaited(
-      ref.read(appProvider).prefsRepo.setVideoAllSeriesFilterName(value.name),
+      ref
+          .read(preferencesRepositoryProvider)
+          .setVideoAllSeriesFilterName(value.name),
     );
   }
 
@@ -12058,7 +12063,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           remote: remote,
           collectionAiSettings:
               isAiModuleEnabled(ref.read(appProvider).moduleVisibility)
-              ? ref.read(appProvider).prefsRepo
+              ? ref.read(preferencesRepositoryProvider)
               : null,
           onDeleteMembersMedia:
               (

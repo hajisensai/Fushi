@@ -86,7 +86,7 @@ void main() {
         tester.element(find.byType(MaterialApp).first),
       );
       final AppModel appModel = container.read(appProvider);
-      await appModel.setVideoHdrOutputMode(VideoHdrOutputMode.always);
+      await appModel.prefsRepo.setVideoHdrOutputMode(VideoHdrOutputMode.always);
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
       await repo.database.upsertVideoBook(
         VideoBooksCompanion(
@@ -217,7 +217,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         if (find.byType(VideoFushiPage).evaluate().isEmpty) break;
       }
-      await appModel.setVideoHdrOutputMode(VideoHdrOutputMode.auto);
+      await appModel.prefsRepo.setVideoHdrOutputMode(VideoHdrOutputMode.auto);
     },
     skip: videoPath == null || !Platform.isWindows,
   );

@@ -91,10 +91,10 @@ abstract final class ReaderPositionWriters {
       'PDF 阅读器的唯一写口 _persistPosition（会话提交）',
     ),
     Allowance(
-      'fushi/lib/src/media/manga/reader/manga_fushi_page.dart',
+      'fushi/lib/src/media/manga/reader/page/manga_progress_recorder.dart',
       commitKind,
       1,
-      '漫画阅读器的唯一写口 _commitProgress（单章作品的会话提交，篇幅 / 读完随同一事务）',
+      '漫画阅读器的唯一写口 MangaProgressRecorder._commit（单章作品的会话提交，篇幅 / 读完随同一事务）',
     ),
     Allowance(
       'fushi/lib/src/pages/implementations/reader_history/remote.part.dart',

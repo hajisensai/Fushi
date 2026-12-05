@@ -73,8 +73,8 @@ List<WebBrowserFeature> buildWebBrowserFeatures(
                 mineImmersion: (ImmersionMinePayload payload) =>
                     app.createRemoteMiningService().mineImmersion(payload),
                 miningPads: () => (
-                  headPadMs: app.miningAudioHeadPadMs,
-                  tailPadMs: app.miningAudioTailPadMs,
+                  headPadMs: app.prefsRepo.miningAudioHeadPadMs,
+                  tailPadMs: app.prefsRepo.miningAudioTailPadMs,
                 ),
                 closeTab: closeTab,
                 seekSteps: () => (
@@ -84,7 +84,7 @@ List<WebBrowserFeature> buildWebBrowserFeatures(
                     ])[kWebBrowserSeekSecondsSetting],
                   ),
                   longSeekSeconds: VideoAsbplayerConfig.decode(
-                    app.videoAsbplayerConfig,
+                    app.prefsRepo.videoAsbplayerConfig,
                   ).longSeekSeconds,
                 ),
               ),
@@ -118,7 +118,7 @@ List<WebBrowserFeature> buildWebBrowserFeatures(
             database: app.database,
             mediaKey: mediaKey,
             title: title,
-            idleTimeout: app.readingIdleTimeout,
+            idleTimeout: app.prefsRepo.readingIdleTimeout,
           ),
     ),
   ].where((WebBrowserFeature f) => f.available).toList();

@@ -23,7 +23,7 @@ extension _VideoLiveChat on _VideoFushiPageState {
   /// 已落书、站点此刻仍在播的那一集（反馈 C7c1ck6RMU：Windows 上 YouTube 默认走网页档，
   /// 从前只认 mpv 流，PC 上按钮永远不出）。站内点去了还没落书的视频时为 null。
   String? get _liveChatYoutubeWatchUrl {
-    final WebVideoSession? session = _webSession;
+    final WebVideoSession? session = _backend.webSession;
     return liveChatWatchUrl(
       streamUrl: _currentYoutubeWatchUrl,
       boundEpisodeUrl: session == null ? null : _webBoundEpisodeUrl,
@@ -78,7 +78,7 @@ extension _VideoLiveChat on _VideoFushiPageState {
         !_liveChatVisible.value &&
         videoLiveChatOpensOnLoad(
           wasOpen: wasOpen,
-          autoOpen: appModel.videoLiveChatAutoOpen,
+          autoOpen: appModel.prefsRepo.videoLiveChatAutoOpen,
           probeFailed: next.probeFailed,
         )) {
       _openLiveChat();
@@ -326,7 +326,7 @@ extension _VideoLiveChat on _VideoFushiPageState {
   /// 偏好仓库通知：「聊天栏显示用户名」变了就重建（设置面板里切换即时生效）。
   void _onLiveChatPrefsChanged() {
     if (!mounted) return;
-    final bool value = appModel.videoLiveChatShowAuthor;
+    final bool value = appModel.prefsRepo.videoLiveChatShowAuthor;
     if (value == _liveChatShowAuthorPref) return;
     _rebuild(() => _liveChatShowAuthorPref = value);
   }

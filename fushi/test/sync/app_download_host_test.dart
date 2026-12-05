@@ -22,6 +22,7 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart'
     show DiscoveryMediaKind;
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart'
     show VideoDownloadPathMapping;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
@@ -165,8 +166,8 @@ void main() {
     expect(job, isNotNull);
     expect(job!.title, 'A Novel');
     expect(
-      job.organizationPolicy,
-      manualDiscoveryOrganizationPolicy(DiscoveryMediaKind.novel),
+      job.organization,
+      const DiscoveryImportOrganization(DiscoveryMediaKind.novel),
     );
     expect(job.targetSourceId, isNull, reason: '非视频域不需要受管视频来源');
     expect(

@@ -1070,7 +1070,7 @@ class GalIngameLookupController {
     if (model == null) return false;
     // galgame 会话只在 AppModel 初始化完成后由界面发起，偏好已装载：直接读用户设置，
     // 不靠异常问「装载了没有」再给默认（BUG-207 一类）。
-    return model.galIngameLookupEnabled;
+    return model.prefsRepo.galIngameLookupEnabled;
   }
 
   Future<void> _syncEnabled() async {

@@ -114,7 +114,7 @@ void main() {
           reason: 'user theme must go through withoutFushiPageBackdrop',
         );
         expect(
-          RegExp(r':\s*appModel\.darkTheme\b').hasMatch(src),
+          RegExp(r':\s*appModel\.themeNotifier\.darkTheme\b').hasMatch(src),
           isFalse,
           reason: 'dark theme must go through withoutFushiPageBackdrop',
         );

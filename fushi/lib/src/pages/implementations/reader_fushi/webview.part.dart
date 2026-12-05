@@ -797,7 +797,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       navigationGeneration: navigationGeneration,
       viewMode: viewMode,
       vnClickAdvance: vnMode && s.visualNovelClickAdvance,
-      scanNonJapaneseText: appModel.scanNonJapaneseText,
+      scanNonJapaneseText: appModel.prefsRepo.scanNonJapaneseText,
       // TODO-756b：是否“鼠标悬停即自动查词”。live 变更经 _applyHoverAutoLookupLive
       // 改同一个 JS 全局，无需整章重注入。
       hoverAutoLookup: ReaderFushiSource.instance.hoverAutoLookup,
@@ -894,7 +894,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       swipeFastVelocity: swipeThresholds.fastVelocity,
       wheelGestureQuietMs: ReaderFushiSource.instance.wheelPageTurnInterval
           .clamp(150, 800),
-      scanNonJapaneseText: appModel.scanNonJapaneseText,
+      scanNonJapaneseText: appModel.prefsRepo.scanNonJapaneseText,
       pageTurnAnimation: _effectivePageTurnAnimation.key,
       pageTurnDurationMs: s.pageTurnAnimationSpeed.durationMs,
       pageTurnFollowDrag: s.pageTurnFollowDrag,
@@ -922,7 +922,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   /// 翻页动效是否可播：阅读器墨水屏开关 + [fushiMotionEnabled]（墨水屏主题 / 系统
   /// 「减弱动态效果」）。[didChangeDependencies] 跟踪它的变化并热下发。
   bool get _pageTurnMotionEnabled =>
-      pageTurnMotionEnabledOf(context, eink: appModel.einkMode);
+      pageTurnMotionEnabledOf(context, eink: appModel.themeNotifier.einkMode);
 
   /// 系统「减弱动态效果」（或墨水屏主题）切换时把降级后的翻页配置热下发给已加载的
   /// 正文（与设置热更新同一份 [_liveEngineConfigJs]），不重建文档。

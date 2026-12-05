@@ -69,8 +69,11 @@ void main() {
       );
       final String manga = maskComments(
         File(
-          'lib/src/media/manga/reader/manga_fushi_page.dart',
-        ).readAsStringSync(),
+              'lib/src/media/manga/reader/manga_fushi_page.dart',
+            ).readAsStringSync() +
+            File(
+              'lib/src/media/manga/reader/page/manga_study_session.dart',
+            ).readAsStringSync(),
       );
       for (final (String name, String src) in <(String, String)>[
         ('epub', epub),
@@ -173,7 +176,7 @@ void main() {
         '\n  /// 播放指定 cue 单句后暂停',
       );
       final int jumpIdx = skipToCue.indexOf('onExplicitCueJump?.call(cue);');
-      // 物理 seek 收敛到 _seekTo（经 SeekTracker 登记在途，架构重构 H4）。
+      // BUG-3798：物理 seek 收敛到 _seekTo（经 SeekTracker 登记在途，架构重构 H4）。
       final int seekIdx = skipToCue.indexOf('await _seekTo(');
       expect(
         jumpIdx,

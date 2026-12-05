@@ -193,12 +193,18 @@ void main() {
     );
     expect(
       restore,
-      contains('_videoHdrOutputMode = appModel.videoHdrOutputMode'),
+      contains('_videoHdrOutputMode = appModel.prefsRepo.videoHdrOutputMode'),
     );
-    expect(restore, contains('_videoFitMode = appModel.videoFitMode'));
+    expect(
+      restore,
+      contains('_videoFitMode = appModel.prefsRepo.videoFitMode'),
+    );
     expect(
       containsIdentifierCall(
-        methodBody(src, 'Future<void> _initRemote()'),
+        methodBody(
+          src,
+          'Future<void> _initRemote(RemoteVideoPlaybackBackend remote)',
+        ),
         '_restorePagePlaybackPreferences',
       ),
       isTrue,

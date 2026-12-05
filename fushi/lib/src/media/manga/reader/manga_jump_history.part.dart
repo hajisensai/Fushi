@@ -47,8 +47,7 @@ extension _MangaJumpBack on _MangaFushiPageState {
   }) {
     if (_jumpHistoryRestoring || _switchingChapter || !mounted) return;
     if (targetPage != null &&
-        MangaFushiPage.spreadIndexForPage(_spreads, targetPage) ==
-            _currentSpread) {
+        mangaSpreadIndexForPage(_spreads, targetPage) == _currentSpread) {
       return;
     }
     final MangaJumpPoint? here = _currentMangaJumpPoint();

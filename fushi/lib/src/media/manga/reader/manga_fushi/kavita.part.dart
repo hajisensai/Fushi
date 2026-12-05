@@ -82,7 +82,7 @@ extension _MangaKavitaSyncExtension on _MangaFushiPageState {
         _spreads.isEmpty) {
       return false;
     }
-    final int landingSpread = MangaFushiPage.spreadIndexForPage(
+    final int landingSpread = mangaSpreadIndexForPage(
       _spreads,
       landing.clamp(0, payload.images.length - 1),
     );
@@ -96,17 +96,13 @@ extension _MangaKavitaSyncExtension on _MangaFushiPageState {
     return true;
   }
 
-  /// 章进度落库后转发给 Kavita 同步（防抖上报；非 Kavita 条目为空操作）。
-  void _reportKavitaMangaPage(String chapterKey, int page) =>
-      _kavitaMangaSync?.onPageSaved(chapterKey, page);
-
   /// 收掉当前会话：限时 flush 待推进度后释放（不 await，内部吞错）。
   void _closeKavitaMangaSync() {
     // 防抖里还没落库的最后一页：补报页面缓存的当前页（纯内存），否则 dispose 后
     // 迟到的章状态保存会撞上已置空的会话，最后一页永远推不到服务器。
     final String? chapterKey = _shelfChapterKey;
     if (chapterKey != null && _payload != null) {
-      _reportKavitaMangaPage(chapterKey, _currentPage);
+      onChapterPageSaved(chapterKey, _currentPage);
     }
     final KavitaMangaSyncSession? session = _kavitaMangaSync;
     _kavitaMangaSync = null;

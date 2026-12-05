@@ -40,7 +40,9 @@ void main() {
   test(
     '_initRemote maps info.episodes into _episodes (no longer always empty)',
     () {
-      final int start = pageSrc.indexOf('Future<void> _initRemote() async {');
+      final int start = pageSrc.indexOf(
+        'Future<void> _initRemote(RemoteVideoPlaybackBackend remote) async {',
+      );
       expect(start, isNonNegative);
       final int end = pageSrc.indexOf('Future<void> _loadRemoteStream(', start);
       expect(end, isNonNegative);
@@ -91,9 +93,9 @@ void main() {
       );
       // _switchEpisode 远端分支接通 _loadRemoteEpisode。
       expect(
-        episodeSrc.contains('if (_isRemote && !_streamBookEpisodes) {') &&
+        episodeSrc.contains('if (remote != null && !_streamBookEpisodes) {') &&
             episodeSrc.contains(
-              '_openRemoteEpisode(index, startIntent: intent, exit: exit)',
+              '_openRemoteEpisode(remote, index, startIntent: intent, exit: exit)',
             ),
         isTrue,
         reason: 'episode switch must route remote videos to _loadRemoteEpisode',

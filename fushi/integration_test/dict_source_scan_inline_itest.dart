@@ -167,7 +167,7 @@ Future<bool> _seedScanDictionary(WidgetTester tester, AppModel appModel) async {
   await tester.pump(const Duration(seconds: 1));
   final bool installed =
       ok ||
-      appModel.dictionaries.any(
+      appModel.dictRepo.dictionaries.any(
         (Dictionary d) => d.name == 'FushiScanProbeDict',
       );
   debugPrint('[scan-probe] dictionary seed success=$installed');

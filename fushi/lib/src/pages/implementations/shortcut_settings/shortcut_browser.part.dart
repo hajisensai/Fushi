@@ -1267,9 +1267,7 @@ class _ModifiedDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color color = isGlassDesign(context)
-        ? appleColorsOf(context).accent
-        : Theme.of(context).colorScheme.primary;
+    final Color color = FushiRoleColors.of(context).accent;
     return FushiTooltip(
       message: t.shortcut_modified,
       child: Container(

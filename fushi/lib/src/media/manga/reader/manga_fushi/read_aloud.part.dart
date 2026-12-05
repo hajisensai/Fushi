@@ -64,8 +64,8 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
 
   @override
   bool isSameSpread(int a, int b) =>
-      MangaFushiPage.spreadIndexForPage(_s._spreads, a) ==
-      MangaFushiPage.spreadIndexForPage(_s._spreads, b);
+      mangaSpreadIndexForPage(_s._spreads, a) ==
+      mangaSpreadIndexForPage(_s._spreads, b);
 
   bool _pageHasText(MokuroPayload payload, int pageIndex) =>
       _s._volumeOcrSettled ||
@@ -129,7 +129,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   }
 
   @override
-  void markStudyActivity() => _s._studyClock?.touch();
+  void markStudyActivity() => _s._study.touch();
 
   // ── OCR 出口 ──────────────────────────────────────────────────────────
 
@@ -338,7 +338,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
     try {
       MangaAudioPlaybackDriver? driver = _activeDriver();
       if (driver == null) {
-        await _s.appModel.initialiseAudioHandler();
+        await _s.appModel.audioCtrl.initialiseHandler();
         final AudiobookSessionStartRequest req =
             await resolveMangaAudioSessionRequest(
               db,
@@ -470,8 +470,8 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
         registration: await loadMangaAudio(_s.appModel.database, bookKey),
         lineIndex: lineIndex,
         lineId: lineId,
-        headPadMs: _s.appModel.miningAudioHeadPadMs,
-        tailPadMs: _s.appModel.miningAudioTailPadMs,
+        headPadMs: _s.appModel.prefsRepo.miningAudioHeadPadMs,
+        tailPadMs: _s.appModel.prefsRepo.miningAudioTailPadMs,
       );
       if (clip == null || !await File(clip.inputPath).exists()) {
         ErrorLogService.instance.log(
@@ -812,7 +812,10 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   void stopAudioUnlessBackground(String logTag) {
     _leaving = true;
     final MangaAudioPlaybackDriver? driver = audio;
-    if (driver == null || _s.appModelNoUpdate.audiobookBackgroundPlay) return;
+    if (driver == null ||
+        _s.appModelNoUpdate.prefsRepo.audiobookBackgroundPlay) {
+      return;
+    }
     if (!identical(_session.companion, driver)) return;
     _detachAudio();
     unawaited(

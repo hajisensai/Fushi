@@ -21,6 +21,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 「设置 → 视频 → 字幕 → 默认字幕语言」的生效链路专项测试
 /// （`settings_schema_coverage_test` 的 `kCoveredElsewhere` 指向本文件）。
@@ -58,41 +59,11 @@ const NyaaTorrent _kTorrent = NyaaTorrent(
 /// 只替换偏好读取与 HTTP 的 AppModel 替身：语言预选走的仍是生产代码路径。
 class _FakeAppModel extends AppModel {
   _FakeAppModel({required this.defaultLanguage})
-    : super(testPlatformServices());
-
-  // Fushi 不内置 BT 站：番剧选种走用户添加的 Nyaa 式站点。
-  @override
-  List<BtSiteConfig> get btSites => <BtSiteConfig>[
-    BtSiteConfig(
-      id: 'test-anime-site',
-      baseUrl: Uri.parse('https://nyaa.si'),
-      format: BtSiteFormat.nyaa,
-      domains: const <BtSiteDomain>{BtSiteDomain.anime},
-      nyaaCategories: const <BtSiteDomain, String>{BtSiteDomain.anime: '1_0'},
-    ),
-  ];
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final String defaultLanguage;
-
-  @override
-  String get jimakuApiKey => 'key';
-
-  @override
-  String get jimakuDefaultLanguage => defaultLanguage;
-
-  // 以下两项只为让对话框能渲染（未 initialise 的 AppModel 读 prefsRepo 会抛）。
-  @override
-  QbConnectionConfig? get qbConnectionConfig => const QbConnectionConfig(
-    backend: QbConnectionConfig.backendQbittorrent,
-    baseUrl: 'http://127.0.0.1:1',
-  );
-
-  @override
-  bool get torrentUploadIntroShown => true;
-
-  // BT 前的 P2P 说明不在这些用例的范围里。
-  @override
-  bool get p2pDownloadNoticeDismissed => true;
 
   @override
   Future<http.Client> createDownloadHttpClient() async =>
@@ -123,6 +94,53 @@ class _FakeAppModel extends AppModel {
         }
         return http.Response('', 404);
       });
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _FakeAppModelPrefs
+            ? prefsRepo
+            : _FakeAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeAppModelPrefs extends PreferencesRepository {
+  _FakeAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _FakeAppModel _app;
+
+  // Fushi 不内置 BT 站：番剧选种走用户添加的 Nyaa 式站点。
+  @override
+  List<BtSiteConfig> get btSites => <BtSiteConfig>[
+    BtSiteConfig(
+      id: 'test-anime-site',
+      baseUrl: Uri.parse('https://nyaa.si'),
+      format: BtSiteFormat.nyaa,
+      domains: const <BtSiteDomain>{BtSiteDomain.anime},
+      nyaaCategories: const <BtSiteDomain, String>{BtSiteDomain.anime: '1_0'},
+    ),
+  ];
+
+  @override
+  String get jimakuApiKey => 'key';
+
+  @override
+  String get jimakuDefaultLanguage => _app.defaultLanguage;
+
+  // 以下两项只为让对话框能渲染（未 initialise 的 AppModel 读 prefsRepo 会抛）。
+  @override
+  QbConnectionConfig? get qbConnectionConfig => const QbConnectionConfig(
+    backend: QbConnectionConfig.backendQbittorrent,
+    baseUrl: 'http://127.0.0.1:1',
+  );
+
+  @override
+  bool get torrentUploadIntroShown => true;
+
+  // BT 前的 P2P 说明不在这些用例的范围里。
+  @override
+  bool get p2pDownloadNoticeDismissed => true;
 }
 
 void main() {
@@ -180,7 +198,7 @@ void main() {
     test('偏好没装载 → 读直接抛，不再静默回退「不限」', () {
       // 装载前读到的默认值会被当成用户设置，所以装载前读一律抛（AppModel.prefsRepo）。
       final AppModel model = AppModel(testPlatformServices());
-      expect(() => model.jimakuDefaultLanguage, throwsStateError);
+      expect(() => model.prefsRepo.jimakuDefaultLanguage, throwsStateError);
       expect(() => model.jimakuDefaultLanguageOrNull, throwsStateError);
     });
   });

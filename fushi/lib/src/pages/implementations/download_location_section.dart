@@ -172,7 +172,7 @@ class _DownloadLocationSectionState
     DownloadLayout layout,
   ) {
     final QbConnectionConfig config = effectiveTorrentConfig(
-      app.qbConnectionConfig,
+      app.prefsRepo.qbConnectionConfig,
     );
     final bool embedded =
         config.resolveBackend(embeddedSupported: app.supportsEmbeddedTorrent) ==
@@ -222,7 +222,7 @@ class _DownloadLocationSectionState
                   ),
                 ),
               ),
-              if (!app.downloadSaveRootIsDefault)
+              if (!app.prefsRepo.downloadSaveRootIsDefault)
                 AdaptiveSettingsRow(
                   key: const ValueKey<String>('downloads.save_root_reset'),
                   title: t.download_save_root_reset,

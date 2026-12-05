@@ -64,8 +64,10 @@ void main() {
       contains('final int? nextEpisode = _autoAdvanceTargetEpisode();'),
     );
     expect(
-      fn,
-      contains('appModel.videoPlaylistOrder == VideoPlaylistOrder.sequential'),
+      compactCode(fn),
+      contains(
+        'appModel.prefsRepo.videoPlaylistOrder==VideoPlaylistOrder.sequential',
+      ),
     );
     expect(
       fn,
@@ -77,7 +79,7 @@ void main() {
     expect(fn, contains('shouldAutoPlayNextOnCompletion('));
     expect(
       fn,
-      contains('autoPlayNextEnabled: appModel.videoAutoPlayNext'),
+      contains('autoPlayNextEnabled: appModel.prefsRepo.videoAutoPlayNext'),
       reason: 'EOF advance must honour the auto-play-next toggle',
     );
     expect(fn, contains('hasNextEpisode: nextEpisode != null'));

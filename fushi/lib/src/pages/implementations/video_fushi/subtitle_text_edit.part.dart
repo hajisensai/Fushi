@@ -15,7 +15,7 @@ typedef _SubtitleTextOverrideKeys = ({String videoKey, String sourceKey});
 /// 换上一份新 cue（[VideoPlayerController.onCuesReplaced]）都重读一次，换源 / 换集 /
 /// 重载后照样生效；不同源互不影响（ASR 产物每次是新文件 = 新源）。
 extension _VideoSubtitleTextEdit on _VideoFushiPageState {
-  /// 当前这一集的覆盖层视频键（与远端字幕偏好同一口径，见 [_remoteEpisodeIdentity]）。
+  /// 当前这一集的覆盖层视频键（与远端字幕偏好同一口径，见 [RemoteVideoPlaybackBackend.episodeIdentity]）。
   String get _subtitleTextOverrideVideoKey =>
       _subtitleTextOverrideVideoKeyOf(_episodeSlot.current);
 

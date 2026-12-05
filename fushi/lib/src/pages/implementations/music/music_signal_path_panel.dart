@@ -270,10 +270,10 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel> {
       else
         adaptiveSlider(
           context: context,
-          value: app.musicVolume,
+          value: app.prefsRepo.musicVolume,
           max: 100,
           divisions: 20,
-          label: '${app.musicVolume.round()}%',
+          label: '${app.prefsRepo.musicVolume.round()}%',
           onChanged: (double v) {
             unawaited(app.setMusicVolume(v));
             setState(() {});
@@ -286,7 +286,7 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel> {
           for (final double speed in const <double>[0.75, 1, 1.25, 1.5])
             ButtonSegment<double>(value: speed, label: Text('×$speed')),
         ],
-        selected: <double>{app.musicSpeed},
+        selected: <double>{app.prefsRepo.musicSpeed},
         onSelectionChanged: (Set<double> v) {
           unawaited(app.setMusicSpeed(v.first));
           setState(() {});

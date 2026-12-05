@@ -472,7 +472,7 @@ class _VideoOrganizeCtl {
           if (uid != null) {
             local++;
             (boundTo[uid] ??= <String>[]).add(
-              _slot(season.seasonNumber, e.episodeNumber),
+              videoEpisodeToken(season.seasonNumber, e.episodeNumber),
             );
           }
           if (uid == null && !all) continue;
@@ -531,9 +531,6 @@ class _VideoOrganizeCtl {
       'files': files,
     };
   }
-
-  static String _slot(int season, int episode) =>
-      videoEpisodeToken(season, episode);
 
   // ── 合集分栏 ────────────────────────────────────────────────────────────
 
@@ -609,7 +606,7 @@ class _VideoOrganizeCtl {
         'boundTo': <String>[
           for (final VideoMetadataEpisodeRow e in bound)
             if (seasonNumberById[e.seasonId] case final int n)
-              _slot(n, e.episodeNumber),
+              videoEpisodeToken(n, e.episodeNumber),
         ],
         if (bound.firstOrNull?.anidbMatchRating case final String rating)
           'match': rating,
@@ -858,7 +855,7 @@ class _VideoOrganizeCtl {
                 .firstOrNull;
       if (target == null) {
         throw CtlFailure.notFound(
-          '《${work.title}》没有 ${_slot(season, episode)} 这一集（video detail --all 看全部集）',
+          '《${work.title}》没有 ${videoEpisodeToken(season, episode)} 这一集（video detail --all 看全部集）',
         );
       }
       // 目标集原先的绑定也要进快照：改绑会把它指到这个文件上。
@@ -875,7 +872,7 @@ class _VideoOrganizeCtl {
         throw CtlFailure(
           409,
           kVideoEpisodeOccupiedCode,
-          '${_slot(season, episode)} 已绑着另一个本机文件（$occupant），没有改绑',
+          '${videoEpisodeToken(season, episode)} 已绑着另一个本机文件（$occupant），没有改绑',
         );
       }
       // 指定与改绑同一个事务：不留「有指定、没改绑」的半成品。
@@ -1028,7 +1025,7 @@ class _VideoOrganizeCtl {
             f.bookUid,
             f.workId,
             <String>[
-              for (final (int s, int e) in f.slots) _slotLabel(s, e),
+              for (final (int s, int e) in f.slots) videoEpisodeToken(s, e),
             ].join(','),
             f.minutes,
             path,
@@ -1036,9 +1033,6 @@ class _VideoOrganizeCtl {
       ],
     };
   }
-
-  static String _slotLabel(int season, int episode) =>
-      videoEpisodeToken(season, episode);
 
   /// `video regroup <bookUid...> --to standalone | new --name <名> | collection:<id>`。
   Future<Object?> regroup(CtlCall call) async {

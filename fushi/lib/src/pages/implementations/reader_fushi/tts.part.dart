@@ -238,7 +238,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     if (!_moduleVisibility.isEnabled(ModuleId.listening)) return;
     final EpubBook? book = _book;
     if (book == null) return;
-    await appModel.initialiseAudioHandler();
+    await appModel.audioCtrl.initialiseHandler();
     if (!mounted) return;
     final AudiobookSession session = appModel.audiobookSession;
     _detachAudioSlotFromReader(session);

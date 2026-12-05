@@ -469,7 +469,11 @@ void main() {
       expect(create, isNot(contains('idleTimeout')));
       expect(
         corpus,
-        contains('idleTimeout: () => appModel.readingIdleTimeout,'),
+        contains('idleTimeout: () => appModel.prefsRepo.readingIdleTimeout,'),
+      );
+      expect(
+        corpus,
+        isNot(contains('idleTimeout: appModel.prefsRepo.readingIdleTimeout')),
       );
     });
 

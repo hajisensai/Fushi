@@ -400,7 +400,12 @@ Future<SettingsContext> _freshInstallSettings(
   late SettingsContext settings;
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [platformServicesProvider.overrideWithValue(services)],
+      // 生产里 SettingsContext 的 appModel 就是作用域里的 appProvider（经 Provider 读域服务的
+      // 设置项与经 appModel 读的落在同一份偏好上）。
+      overrides: [
+        platformServicesProvider.overrideWithValue(services),
+        appProvider.overrideWith((ref) => appModel),
+      ],
       child: MaterialApp(
         home: Consumer(
           builder: (BuildContext context, WidgetRef ref, Widget? _) {

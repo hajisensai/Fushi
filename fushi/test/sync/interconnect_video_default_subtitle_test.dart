@@ -1091,7 +1091,7 @@ void main() {
         'Future<void> _uploadRemoteSubtitleToHost(',
       );
       const String gate =
-          'if (!appModel.videoSubtitleAutoUploadToHost) return;';
+          'if (!appModel.prefsRepo.videoSubtitleAutoUploadToHost) return;';
       final int gateAt = upload.indexOf(gate);
       expect(gateAt, isNonNegative, reason: '「导入的字幕自动上传到服务端」关掉时必须直接返回');
       expect(gateAt, lessThan(upload.indexOf('_remoteHostVideoTarget()')));
@@ -1117,7 +1117,10 @@ void main() {
     });
 
     test('对轴 / 重定时入口不再只认本地视频文件', () {
-      expect(part, isNot(contains('!_isRemote && _currentVideoPath != null')));
+      expect(
+        part,
+        isNot(contains('_backend.remote == null && _currentVideoPath != null')),
+      );
       // 自动对轴只看前几分钟，走对轴音源：整集音源优先，媒体服务器流再退到
       // 只裁前 N 分钟（BUG-3290 批次）；ASR 转录要整集，仍只认整集音源。
       expect(

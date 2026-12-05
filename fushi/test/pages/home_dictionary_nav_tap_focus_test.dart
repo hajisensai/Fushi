@@ -18,9 +18,11 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
 
 /// 用户报告：底栏点「查词」进不了输入状态——搜索框既不聚焦（键盘不弹），上一次的
 /// 查询词还留在框里，得先手动点 × 再点框。
@@ -33,7 +35,9 @@ import '../helpers/memory_prefs.dart';
 /// - **已经在查词 tab 上再点一次**：残留的查询被清掉，焦点仍在搜索框。
 ///   这正是用户截图里的场景（查词 tab 已高亮、框里留着上次的词）。
 class _NavTapAppModel extends AppModel {
-  _NavTapAppModel(this._dir) : super(testPlatformServices());
+  _NavTapAppModel(this._dir) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final Directory _dir;
 
@@ -58,28 +62,11 @@ class _NavTapAppModel extends AppModel {
   bool get isDatabaseOpen => true;
 
   @override
-  bool get isFirstTimeSetup => false;
-
-  @override
-  bool get onboardingCompleted => true;
-
-  @override
-  List<DictionarySearchResult> get dictionaryHistory =>
-      <DictionarySearchResult>[];
-
-  @override
-  List<Dictionary> get dictionaries => <Dictionary>[
-    Dictionary(name: 'Test', formatKey: 'test', order: 0),
-  ];
-
-  @override
   int get maximumTerms => 10;
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
@@ -90,6 +77,63 @@ class _NavTapAppModel extends AppModel {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async => DictionarySearchResult(searchTerm: query.rawTerm);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _NavTapAppModelPrefs
+            ? prefsRepo
+            : _NavTapAppModelPrefs(prefsRepo),
+      );
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _NavTapAppModelDict _unwiredDict = _NavTapAppModelDict(
+    unwiredTestDatabase(),
+  );
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _NavTapAppModelDict(
+          db,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+}
+
+/// [_NavTapAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _NavTapAppModelPrefs extends PreferencesRepository {
+  _NavTapAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  bool get isFirstTimeSetup => false;
+
+  @override
+  bool get onboardingCompleted => true;
+}
+
+/// [_NavTapAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _NavTapAppModelDict extends DictionaryRepository {
+  _NavTapAppModelDict(super.db, {super.onHistoryLoaded, super.isLowMemory});
+
+  @override
+  List<DictionarySearchResult> get dictionaryHistory =>
+      <DictionarySearchResult>[];
+
+  @override
+  List<Dictionary> get dictionaries => <Dictionary>[
+    Dictionary(name: 'Test', formatKey: 'test', order: 0),
+  ];
 }
 
 const ValueKey<String> _searchFieldKey = ValueKey<String>(

@@ -69,9 +69,9 @@ void main() {
       'lib/src/pages/implementations/browse/apple/apple_browse_layout.part.dart',
     ).readAsStringSync();
 
-    test('build 先按 isGlassDesign 分派到 Apple 外壳，M3E 一级页签照旧', () {
+    test('build 先经 FushiSkinSwitch 分派到 Apple 外壳，M3E 一级页签照旧', () {
       final int dispatch = page.indexOf(
-        'if (isGlassDesign(context)) return _buildApple(tabs, controller);',
+        'apple: (BuildContext context) => _buildApple(tabs, controller),',
       );
       expect(dispatch, greaterThan(0));
       expect(

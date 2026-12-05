@@ -13,7 +13,7 @@ import 'package:fushi/src/settings/settings_schema_services.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
 QbConnectionConfig _config(SettingsContext context) =>
-    effectiveTorrentConfig(context.appModel.qbConnectionConfig);
+    effectiveTorrentConfig(context.appModel.prefsRepo.qbConnectionConfig);
 
 bool _embedded(SettingsContext context) =>
     _config(context).resolveBackend(

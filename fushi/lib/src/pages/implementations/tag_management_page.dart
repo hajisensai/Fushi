@@ -30,6 +30,8 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// MD3 底部让给悬浮新建按钮的高度：常规 FAB 56dp + Scaffold 的 FAB 外边距
 /// （上下各一份 [kFloatingActionButtonMargin]），末行才不被悬浮按钮压住。
 /// FAB 几何是组件尺寸而非间距令牌，集中在这一处具名常量里。
@@ -756,29 +758,31 @@ class TagDeleteConfirmationDialog extends StatelessWidget {
   final String tagName;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiSkinSwitch(
     // Apple 设计系统（isGlassDesign）：纯文字确认 = iOS / macOS alert（标题与
     // 正文居中、底部两枚等宽填充胶囊，取消中性灰、删除红字），走
     // [FushiAlertDialog] 的 alert 形态；M3E 保持原来的表单式对话框不变。
-    if (isGlassDesign(context)) {
-      return FushiAlertDialog(
-        title: Text(t.dialog_delete),
-        content: Text(t.tag_delete_confirm(name: tagName)),
-        actions: <Widget>[
-          adaptiveDialogAction(
-            context: context,
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(t.dialog_cancel),
-          ),
-          adaptiveDialogAction(
-            context: context,
-            isDestructiveAction: true,
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(t.dialog_delete),
-          ),
-        ],
-      );
-    }
+    apple: (BuildContext context) => FushiAlertDialog(
+      title: Text(t.dialog_delete),
+      content: Text(t.tag_delete_confirm(name: tagName)),
+      actions: <Widget>[
+        adaptiveDialogAction(
+          context: context,
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(t.dialog_cancel),
+        ),
+        adaptiveDialogAction(
+          context: context,
+          isDestructiveAction: true,
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(t.dialog_delete),
+        ),
+      ],
+    ),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
 
     return FushiDialogFrame(

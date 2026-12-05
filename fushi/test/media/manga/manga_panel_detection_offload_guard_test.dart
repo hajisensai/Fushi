@@ -14,14 +14,26 @@ import 'package:fushi_engine/media/manga/panel_detection.dart';
 ///    `dispose()` 不关就是每开一本书泄漏一份 native session。`close()` 因此挂在
 ///    `PanelDetector` 接口上，宿主只认接口也能关。
 void main() {
+  // 分镜导航整块归 [MangaPanelNavigator]（第 4 批拆漫画页 State）：检测链、预热、
+  // 开关订阅与 detector 槽都在它里面；阅读页只转交输入与装配。
+  final File navigatorFile = File(
+    'lib/src/media/manga/reader/page/manga_panel_navigator.dart',
+  );
   final File readerPage = File(
     'lib/src/media/manga/reader/manga_fushi_page.dart',
   );
 
+  String bodyOf(String source, String signature) {
+    final int at = source.indexOf(signature);
+    expect(at, isNonNegative, reason: signature);
+    return source.substring(at, source.indexOf('\n  }\n', at));
+  }
+
   test('分镜检测的解码与预处理不在 UI isolate 上做', () {
-    final String source = readerPage.readAsStringSync();
+    final String source = navigatorFile.readAsStringSync();
     expect(
-      source.contains('decodeImage('),
+      source.contains('decodeImage(') ||
+          readerPage.readAsStringSync().contains('decodeImage('),
       isFalse,
       reason: '整页解码必须留在后台 isolate 的 preprocessPanelPageBytes 里',
     );
@@ -49,57 +61,63 @@ void main() {
     // 连续滚动模式下没有「下一格」可翻，所以看模式；制卡裁切看的是这一页有没有
     // 分镜格——普通分镜漫画用 webtoon / webtoonGaps 读时每页仍有分镜格，
     // 真正的长条页在分页模式下也没有（PR #3768，维护者已拍板接受）。
-    final String flat = readerPage.readAsStringSync().replaceAll(
+    final String nav = navigatorFile.readAsStringSync().replaceAll(
+      RegExp(r'\s+'),
+      '',
+    );
+    final String page = readerPage.readAsStringSync().replaceAll(
       RegExp(r'\s+'),
       '',
     );
     expect(
-      'appModel.mangaPanelNavigation||_mode.isWebtoon'.allMatches(flat).length,
-      2,
-      reason: '_tryPanelTurn 与翻页预热 _prewarmPanels 都按导航开关与 isWebtoon 收口',
+      nav,
+      contains(
+        'boolget_active=>_prefs.mangaPanelNavigation&&!_host.panelHostIsWebtoon;',
+      ),
+      reason: 'tryTurn 与翻页预热共用同一个「导航开关 + 非条漫」判据',
     );
+    expect('if(!_active)returnfalse;'.allMatches(nav).length, 1);
+    expect(nav, contains('!_active)returnnull;'));
+    expect(page, contains('boolgetpanelHostIsWebtoon=>_mode.isWebtoon;'));
     expect(
-      flat.contains('if(_isStripPage(pageIndex))returnconst<Rect>[];'),
+      page.contains('if(_isStripPage(pageIndex))returnconst<Rect>[];'),
       isTrue,
       reason: '制卡取分镜（_miningPanels）按制卡页形状跳过条漫长条，不按阅读模式',
     );
     expect(
-      flat.contains('if(_mode.isWebtoon)returnconst<Rect>[];'),
+      page.contains('if(_mode.isWebtoon)returnconst<Rect>[];'),
       isFalse,
       reason: '制卡取分镜不能再按阅读模式关掉：webtoon 模式下读普通漫画也有分镜格',
     );
     expect(
-      flat.contains('appModel.mangaPanelNavigation&&_mode.isPaged'),
+      page.contains('appModel.prefsRepo.mangaPanelNavigation&&_mode.isPaged'),
       isTrue,
     );
-    expect(
-      flat.contains('mangaPanelNavigation||_mode==MangaReadingMode.webtoon'),
-      isFalse,
-    );
-    expect(
-      flat.contains('mangaPanelNavigation&&_mode==MangaReadingMode.spread'),
-      isFalse,
-    );
+    for (final String flat in <String>[nav, page]) {
+      expect(
+        flat.contains('mangaPanelNavigation||_mode==MangaReadingMode.webtoon'),
+        isFalse,
+      );
+      expect(
+        flat.contains('mangaPanelNavigation&&_mode==MangaReadingMode.spread'),
+        isFalse,
+      );
+    }
   });
 
   test('制卡用分镜检测不跟「分镜导航」开关绑定', () {
     // 高级制卡 / 一键裁到分镜只看模型是否已下载：检测器本身不能再看导航开关，
     // 导航开关的门控只留在翻页调用方。
-    final String source = readerPage.readAsStringSync();
-    final int start = source.indexOf(
-      'Future<PanelDetector?> _ensurePanelDetector()',
-    );
+    final String source = navigatorFile.readAsStringSync();
+    final int start = source.indexOf('Future<PanelDetector?> ensureDetector()');
     expect(start, isNonNegative);
-    final int end = source.indexOf(
-      'Future<PanelDetectionResult> _detectPanels(',
-    );
+    final int end = source.indexOf('Future<PanelDetectionResult> detect(');
     final String body = source.substring(start, end);
     expect(body.contains('mangaPanelNavigation'), isFalse);
+    expect(body.contains('_active'), isFalse);
     // 「模型不可用」要缓存（工厂每次都对整份模型算 sha256），并随下载修订号失效。
     expect(
-      body.contains(
-        '_panelModelUnavailableRevision == mangaPanelModelRevision',
-      ),
+      body.contains('_modelUnavailableRevision == mangaPanelModelRevision'),
       isTrue,
     );
   });
@@ -107,87 +125,69 @@ void main() {
   test('落到跨页就预热分镜检测，且只在导航开关开着、非条漫时（manga-21）', () {
     // 此前检测懒到按下翻页键才做，第一次按键要等整条「建检测器 + 读页 + 推理」。
     // 预热只能挂在导航开关后面：开关关着 / 条漫里预热就是白跑 ONNX 推理。
-    final String source = readerPage.readAsStringSync();
-    final String flat = source.replaceAll(RegExp(r'\s+'), '');
+    final String nav = navigatorFile.readAsStringSync();
+    final String navFlat = nav.replaceAll(RegExp(r'\s+'), '');
     expect(
-      flat,
-      contains('void_prewarmPanels()=>_panelPrewarmer.request();'),
+      navFlat,
+      contains('voidprewarm()=>_prewarmer.request();'),
       reason: '预热经单飞调度器，不每翻一页都往串行检测器里丢一个',
     );
-    final int start = source.indexOf(
-      '  ({int generation, int spread})? _panelPrewarmTarget() {',
-    );
-    expect(start, isNonNegative);
-    final String body = source
-        .substring(start, source.indexOf('\n  }\n', start))
-        .replaceAll(RegExp(r'\s+'), '');
+    final String target = bodyOf(
+      nav,
+      '  ({int generation, int spread})? _prewarmTarget() {',
+    ).replaceAll(RegExp(r'\s+'), '');
     expect(
-      body,
+      target,
+      contains('if(_disposed||!_host.panelHostAlive||!_active)returnnull;'),
+    );
+    expect(
+      target,
       contains(
-        'if(!mounted||!appModel.mangaPanelNavigation||'
-        '_mode.isWebtoon){returnnull;}',
+        'return(generation:_generation,spread:_host.panelHostCurrentSpread);',
       ),
     );
     expect(
-      body,
-      contains('return(generation:_panelGeneration,spread:_currentSpread);'),
+      navFlat,
+      contains('entriesForSpread(target.spread)'),
+      reason: '预热走与按键同一条检测链，结果进同一份会话缓存',
     );
-    expect(
-      flat,
-      contains('_panelEntriesForSpread(target.spread)'),
-      reason: '预热走与按键同一条检测链，结果进同一份 _panelResults',
-    );
+    final String page = readerPage.readAsStringSync();
     for (final String caller in <String>[
       'Future<void> _commitMangaSpread(int target) async {',
       'Future<void> _jumpToPage(int oneBasedPage, {double fraction = 0}) async {',
-    ]) {
-      final int at = source.indexOf(caller);
-      expect(at, isNonNegative, reason: caller);
-      final String callerBody = source.substring(
-        at,
-        source.indexOf('\n  }\n', at),
-      );
-      expect(callerBody, contains('_prewarmPanels();'), reason: caller);
-    }
-    // 换阅读模式 / 设置重应用（方向、跨页偏移、模式）/ 打开分镜导航开关时当场预热，
-    // 不等下一次翻页再懒检测。
-    for (final String caller in <String>[
+      // 换阅读模式 / 设置重应用（方向、跨页偏移、模式）时当场预热，不等下一次翻页
+      // 再懒检测。
       'Future<void> _toggleReadingMode() async {',
       'Future<void> _reapplyReaderPreferences() async {',
-      'void _onPanelNavigationPrefChanged() {',
     ]) {
-      final int at = source.indexOf(caller);
-      expect(at, isNonNegative, reason: caller);
-      final String callerBody = source.substring(
-        at,
-        source.indexOf('\n  }\n', at),
+      expect(
+        bodyOf(page, caller),
+        contains('_panels.prewarm()'),
+        reason: caller,
       );
-      expect(callerBody, contains('_prewarmPanels()'), reason: caller);
     }
+    // 打开分镜导航开关：从关到开当场预热。
+    expect(bodyOf(nav, '  void _onPrefsChanged() {'), contains('prewarm()'));
     expect(
-      flat,
-      contains('..addListener(_onPanelNavigationPrefChanged);'),
+      navFlat,
+      contains('prefs.addListener(_onPrefsChanged);'),
       reason: '分镜导航开关从关到开要能被阅读页听到',
     );
-    expect(
-      flat,
-      contains(
-        '_panelNavigationPrefs?.removeListener(_onPanelNavigationPrefChanged);',
-      ),
-    );
+    expect(navFlat, contains('_prefs.removeListener(_onPrefsChanged);'));
   });
 
   test('页面销毁时释放 detector 的 ONNX session', () {
-    final String flat = readerPage.readAsStringSync().replaceAll(
-      RegExp(r'\s+'),
-      '',
-    );
+    final String nav = navigatorFile.readAsStringSync();
     expect(
-      flat.contains('_panelDetectorSlot.close()'),
-      isTrue,
+      bodyOf(nav, '  void dispose() {').replaceAll(RegExp(r'\s+'), ''),
+      contains('_detectorSlot.close()'),
       reason:
           'dispose() 必须关掉 detector 槽（含还在建的那份），'
           '否则每开一本书泄漏一份 ONNX session',
+    );
+    expect(
+      bodyOf(readerPage.readAsStringSync(), '  void dispose() {'),
+      contains('_panels.dispose();'),
     );
   });
 

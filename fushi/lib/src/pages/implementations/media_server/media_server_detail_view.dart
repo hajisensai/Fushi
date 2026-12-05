@@ -47,7 +47,6 @@ import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -58,6 +57,8 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 import 'package:fushi/src/utils/components/fushi_sliver_width_builder.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 剧 / 电影详情（2026-10 M3E 重做）：hero 与本地「系列」详情同一套
 /// （`collection_detail_layout.dart`：fanart / 封面模糊 + 色晕 scrim 大背景、2:3
@@ -1276,9 +1277,7 @@ class MediaServerVersionSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool apple = isGlassDesign(context);
-    final Color secondary = apple
-        ? appleColorsOf(context).secondaryLabel
-        : tokens.surfaces.onVariant;
+    final Color secondary = FushiRoleColors.of(context).secondaryLabel;
     final MediaServerVersion selected = versions[selectedIndex];
     return Padding(
       key: const ValueKey<String>('media-server-versions'),

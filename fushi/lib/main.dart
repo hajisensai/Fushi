@@ -1010,7 +1010,7 @@ void main([List<String> args = const <String>[]]) {
       if (shouldPrewarmWebView(
         isMobile: isMobilePlatform,
         isDesktop: isDesktopPlatform,
-        lowMemory: appModel.lowMemoryMode,
+        lowMemory: appModel.prefsRepo.lowMemoryMode,
       )) {
         unawaited(
           runWebViewPrewarmWhenIdle(
@@ -1465,10 +1465,12 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     ArchivePasswords.provider = AppArchivePasswordProvider.forNavigator(
       ref.read(appProvider).navigatorKey,
     );
-    FushiToast.mineNoticeFilter = ref.read(appProvider).mineNoticeFilter;
+    FushiToast.mineNoticeFilter = ref
+        .read(preferencesRepositoryProvider)
+        .mineNoticeShown;
     installAnkiVideoTemplateFallbackNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
-      prefs: () => ref.read(appProvider).prefsRepo,
+      prefs: () => ref.read(preferencesRepositoryProvider),
     );
     installFushiApiPortConflictNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
@@ -2071,7 +2073,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     final HomeTab tab = entry.homeTab!;
     void selectHomeTab(HomeTab tab) => homeShellTabNotifier.value = tab;
     // 新手引导没走完：只在引导下面切 tab，不动路由栈（与长按图标快捷方式同口径）。
-    if (!appModel.onboardingCompleted) {
+    if (!appModel.prefsRepo.onboardingCompleted) {
       selectHomeTab(tab);
       return;
     }
@@ -2109,7 +2111,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   void _onHiddenToTray() {
     unawaited(DesktopWindowPlacement.saveCurrentBoundsNow());
     if (!mounted) return;
-    final PreferencesRepository prefs = ref.read(appProvider).prefsRepo;
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     if (prefs.desktopTrayHintShown) return;
     unawaited(prefs.setDesktopTrayHintShown(true));
     unawaited(
@@ -2132,7 +2134,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     return runAppShortcut(
       shortcut,
       visibility: appModel.moduleVisibility,
-      onboardingCompleted: appModel.onboardingCompleted,
+      onboardingCompleted: appModel.prefsRepo.onboardingCompleted,
       navigator: appModel.navigatorKey.currentState,
       selectHomeTab: (HomeTab tab) => homeShellTabNotifier.value = tab,
       // 用户点「查词」就是要打字：送进搜索框。
@@ -2169,7 +2171,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     return runWidgetLink(
       link,
       visibility: appModel.moduleVisibility,
-      onboardingCompleted: appModel.onboardingCompleted,
+      onboardingCompleted: appModel.prefsRepo.onboardingCompleted,
       navigator: appModel.navigatorKey.currentState,
       selectHomeTab: (HomeTab tab) => homeShellTabNotifier.value = tab,
       openContinueItem: (WidgetContinueLink target) =>
@@ -3520,8 +3522,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       executableVersion: appModel.packageInfo.version,
       channel: () => appUpdateChannelOf(ref.read(appProvider)).name,
     );
-    final ThemeData lightTheme = appModel.theme;
-    final ThemeData darkTheme = appModel.darkTheme;
+    final ThemeData lightTheme = appModel.themeNotifier.theme;
+    final ThemeData darkTheme = appModel.themeNotifier.darkTheme;
     return KeyedSubtree(
       key: ValueKey<String>('app-locale-${locale.toLanguageTag()}'),
       child: TranslationProvider(
@@ -3649,15 +3651,16 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                                   constraints.hasBoundedHeight
                               ? constraints.biggest
                               : MediaQuery.sizeOf(context);
-                          final double uiScale = appModel
+                          final double uiScale = appModel.themeNotifier
                               .resolveAppUiScaleForViewport(
                                 viewport: viewport,
                                 platform: Theme.of(context).platform,
                               );
                           Widget navigation = wrapWithGlobalNavigation(
                             navigatorKey: appModel.navigatorKey,
-                            focusNavigationEnabled:
-                                appModel.experimentalFocusNavigationEnabled,
+                            focusNavigationEnabled: appModel
+                                .prefsRepo
+                                .experimentalFocusNavigationEnabled,
                             registry: appModel.shortcutRegistry,
                             // 全局快捷键「呼出 AI 助手」（D4 ②，默认 Ctrl+J / ⌘J）：
                             // AI 模块关着时不认领。
@@ -3675,8 +3678,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                             // 零受管目标页把焦点回收到兜底节点后，Esc/全局快捷键根本
                             // 到不了全局处理器——整个全局键处理静默失效。
                             child: _wrapFocusNavigation(
-                              enabled:
-                                  appModel.experimentalFocusNavigationEnabled,
+                              enabled: appModel
+                                  .prefsRepo
+                                  .experimentalFocusNavigationEnabled,
                               // TODO-354 ①：常驻悬浮字幕查词宿主覆盖在导航之上，让书架/
                               // 首页开的悬浮字幕（无 reader）点词也能在主窗口弹查词。无
                               // 挂起请求时整层 IgnorePointer 透传，不抢任何页面的命中测试。
@@ -3906,7 +3910,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// The application will open to this page upon startup.
   Widget get home => _isMainIntent ? const HomePage() : const Scaffold();
 
-  ThemeMode get themeMode => appModel.themeMode;
+  ThemeMode get themeMode => appModel.themeNotifier.themeMode;
 
   /// The current app chrome locale, dependent on the display language.
   Locale get locale => appModel.appLocale;

@@ -14,6 +14,8 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
@@ -1017,7 +1019,10 @@ class _RecordingPlatformController extends PlatformInAppWebViewController {
 /// 必须全部盖掉（对照既有 base_source_page 测试 fake，只是多盖注入路径的键）。
 class PushDedupAppModel extends AppModel {
   PushDedupAppModel({this.results = const <DictionaryEntry>[]})
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _PushDedupAppModelTheme();
+  }
 
   final List<DictionaryEntry> results;
 
@@ -1025,62 +1030,18 @@ class PushDedupAppModel extends AppModel {
   @override
   int get maximumTerms => 10;
   @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
-  bool get lowMemoryMode => false;
-  @override
   List<String> get enabledAudioSources => const <String>[];
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
-  // ── _pushResults / buildPopupSettingsJs 真跑到的注入 getter ──
-  @override
-  double get dictionaryFontSize => 16;
-  // BUG-1026：buildPopupStaticSettingsJs 现注入 popupWheelSpeed；本 fake 的 prefsRepo 为
-  // null（记录桩不初始化偏好），须与其它注入 getter 一样直接给常量，否则真 getter 走
-  // prefsRepo! 抛 Null check 使整个 _pushResults 中断（pushCount 归零）。
-  @override
-  double get popupWheelSpeed => 1.0;
-  @override
-  bool get popupInstantScroll => false;
-  @override
-  double get popupInstantScrollWheelStep => 0.5;
-  @override
-  double get popupInstantScrollTouchStep => 0.25;
-  // BUG-2284：与 popupInstantScroll 同批新增的注入项；本 fake 的 prefsRepo 为 null，
-  // 不覆写就会在 _pushResults 里抛 null check，pushCount 归零。
-  @override
-  bool get compactGlossaries => false;
-  @override
-  bool get dictionaryUnifiedStyle => true;
   @override
   int get popupDictionaryColumns => 1;
   @override
   int get popupAutoExpandDictionaries => 0;
-  @override
-  bool get deduplicatePitchAccents => false;
-  @override
-  bool get harmonicFrequency => false;
-  @override
-  bool get showExpressionTags => false;
   // BUG-717 ③：可变，供「偏好翻转 → 静态段重发」用例驱动 memo 失效。
   bool collapseDictionariesValue = false;
-  @override
-  bool get collapseDictionaries => collapseDictionariesValue;
-  @override
-  List<Dictionary> get dictionaries => const <Dictionary>[];
-  @override
-  Map<String, String> get customDictCSS => const <String, String>{};
-  @override
-  String get globalDictCSS => '';
 
   @override
   Future<DictionarySearchResult> lookup(
@@ -1090,6 +1051,84 @@ class PushDedupAppModel extends AppModel {
   }) async {
     return DictionarySearchResult(searchTerm: query.rawTerm, entries: results);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _PushDedupAppModelPrefs
+            ? prefsRepo
+            : _PushDedupAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [PushDedupAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _PushDedupAppModelPrefs extends PreferencesRepository {
+  _PushDedupAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final PushDedupAppModel _app;
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+
+  // ── _pushResults / buildPopupSettingsJs 真跑到的注入 getter ──
+  @override
+  double get dictionaryFontSize => 16;
+
+  // BUG-1026：buildPopupStaticSettingsJs 现注入 popupWheelSpeed；本 fake 的 prefsRepo 为
+  // null（记录桩不初始化偏好），须与其它注入 getter 一样直接给常量，否则真 getter 走
+  // prefsRepo! 抛 Null check 使整个 _pushResults 中断（pushCount 归零）。
+  @override
+  double get popupWheelSpeed => 1.0;
+
+  @override
+  bool get popupInstantScroll => false;
+
+  @override
+  double get popupInstantScrollWheelStep => 0.5;
+
+  @override
+  double get popupInstantScrollTouchStep => 0.25;
+
+  // BUG-2284：与 popupInstantScroll 同批新增的注入项；本 fake 的 prefsRepo 为 null，
+  // 不覆写就会在 _pushResults 里抛 null check，pushCount 归零。
+  @override
+  bool get compactGlossaries => false;
+
+  @override
+  bool get dictionaryUnifiedStyle => true;
+
+  @override
+  bool get deduplicatePitchAccents => false;
+
+  @override
+  bool get harmonicFrequency => false;
+
+  @override
+  bool get showExpressionTags => false;
+
+  @override
+  bool get collapseDictionaries => _app.collapseDictionariesValue;
+
+  @override
+  Map<String, String> get customDictCSS => const <String, String>{};
+
+  @override
+  String get globalDictCSS => '';
+}
+
+/// [PushDedupAppModel] 覆写的 [ThemeNotifier] 成员。
+class _PushDedupAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 /// 持有可变结果的盒子（配合 [MutableResultPopupWebView]）。

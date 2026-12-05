@@ -252,7 +252,10 @@ void main() {
     expect(engines.remoteRunner, same(remote));
     expect(engines.lensRunner, isNotNull, reason: 'Lens 是移动端唯一本地可用引擎');
     expect(engines.service, same(service));
-    expect(engines.initialEnginePreference, appModel.mangaOcrEnginePreference);
+    expect(
+      engines.initialEnginePreference,
+      appModel.prefsRepo.mangaOcrEnginePreference,
+    );
   });
 
   testWidgets('④a externalRunner 的 desktop 三元是有意差异：非桌面无外部 CLI', (

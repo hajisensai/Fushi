@@ -111,10 +111,10 @@ void main() {
       ),
     );
 
-    final String spreadBefore = appModel.mangaSpreadPreference;
+    final String spreadBefore = appModel.prefsRepo.mangaSpreadPreference;
     final NavigatorState nav = appModel.navigatorKey.currentState!;
     try {
-      await appModel.setMangaSpreadPreference('single');
+      await appModel.prefsRepo.setMangaSpreadPreference('single');
       final BuildContext navContext = nav.context;
       if (!navContext.mounted) fail('navigator context unmounted');
       unawaited(
@@ -235,7 +235,7 @@ void main() {
         isTrue,
       );
     } finally {
-      await appModel.setMangaSpreadPreference(spreadBefore);
+      await appModel.prefsRepo.setMangaSpreadPreference(spreadBefore);
       if (bookDir.existsSync()) bookDir.deleteSync(recursive: true);
     }
   });

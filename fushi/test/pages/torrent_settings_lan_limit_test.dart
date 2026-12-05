@@ -19,6 +19,7 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/torrent_settings_section.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
@@ -26,7 +27,9 @@ import '../helpers/theme_fixture.dart';
 import '../helpers/memory_prefs.dart';
 
 class _TestAppModel extends AppModel {
-  _TestAppModel(this._config) : super(testPlatformServices());
+  _TestAppModel(this._config) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   QbConnectionConfig _config;
 
@@ -41,14 +44,29 @@ class _TestAppModel extends AppModel {
     buildNumber: '1',
   );
 
-  @override
-  QbConnectionConfig? get qbConnectionConfig => _config;
-
   // prefs 未初始化的裸 AppModel：只在内存里记住配置，不落盘、不碰 native。
   @override
   Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
     if (config != null) _config = config;
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _TestAppModel _app;
+
+  @override
+  QbConnectionConfig? get qbConnectionConfig => _app._config;
 }
 
 Future<Widget> _harness(WidgetTester tester, QbConnectionConfig config) async {

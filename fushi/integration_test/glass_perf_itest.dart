@@ -28,7 +28,7 @@ void main() {
       tester.element(find.byType(MaterialApp).first),
     );
     final AppModel appModel = container.read(appProvider);
-    await appModel.setExperimentalFocusNavigationEnabled(true);
+    await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
     await _settle(tester, 2000);
     final FocusDriver driver = FocusDriver(tester);
     final double refresh = tester.view.display.refreshRate > 0
@@ -55,7 +55,7 @@ void main() {
         await _settle(tester, 1500);
         final String tag =
             'r$round/${config.name} '
-            'resolved=${appModel.glassMaterial.name}';
+            'resolved=${appModel.themeNotifier.glassMaterial.name}';
 
         await _measure(tester, '$tag nav', budgetMs, () async {
           final List<Finder> targets = findPrimaryNavigationTargets();

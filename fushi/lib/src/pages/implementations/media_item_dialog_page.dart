@@ -43,6 +43,7 @@ import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/components/library_reorder.dart';
 import 'package:fushi/src/utils/components/batch_action_bar.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'media_item_context_menu.part.dart';
 
 // ---------------------------------------------------------------------------
@@ -1534,9 +1535,7 @@ class _ActionTileState extends State<_ActionTile> {
           : (active ? scheme.onSecondaryContainer : scheme.onSurfaceVariant);
       radius = action.selected || active ? extent / 2 : 18;
     }
-    final Color labelColor = apple
-        ? appleColorsOf(context).label
-        : scheme.onSurface;
+    final Color labelColor = FushiRoleColors.of(context).label;
     final TextStyle labelStyle =
         (Theme.of(context).textTheme.labelMedium ?? const TextStyle()).copyWith(
           color: labelColor,
@@ -1544,7 +1543,7 @@ class _ActionTileState extends State<_ActionTile> {
           height: 1.25,
         );
     final Duration morph = fushiMotionDuration(context, FushiMotion.medium);
-    final Color ring = apple ? appleColorsOf(context).accent : scheme.primary;
+    final Color ring = FushiRoleColors.of(context).accent;
     return FocusableActionDetector(
       mouseCursor: SystemMouseCursors.click,
       actions: <Type, Action<Intent>>{
@@ -1835,9 +1834,7 @@ class _MenuDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color color = isGlassDesign(context)
-        ? appleColorsOf(context).separator
-        : Theme.of(context).colorScheme.outlineVariant;
+    final Color color = FushiRoleColors.of(context).separator;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 10),
       child: SizedBox(
@@ -1931,24 +1928,26 @@ class _ContextMenuRow extends StatelessWidget {
   final ValueChanged<bool>? onHover;
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return MouseRegion(
-        onEnter: (_) => onHover?.call(true),
-        onExit: (_) => onHover?.call(false),
-        child: _AppleMenuRow(
-          icon: icon,
-          label: label,
-          subtitle: subtitle,
-          onPressed: onPressed,
-          destructive: destructive,
-          selected: selected,
-          trailing: trailing,
-          focusNode: focusNode,
-          autofocus: autofocus,
-        ),
-      );
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) => MouseRegion(
+      onEnter: (_) => onHover?.call(true),
+      onExit: (_) => onHover?.call(false),
+      child: _AppleMenuRow(
+        icon: icon,
+        label: label,
+        subtitle: subtitle,
+        onPressed: onPressed,
+        destructive: destructive,
+        selected: selected,
+        trailing: trailing,
+        focusNode: focusNode,
+        autofocus: autofocus,
+      ),
+    ),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final Color foreground = destructive
         ? scheme.error

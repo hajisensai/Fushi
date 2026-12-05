@@ -1119,7 +1119,7 @@ class _OnlineCtl {
             .enqueueChapters(
               entry: entry,
               chapters: pending,
-              autoOcr: appModel.mangaDownloadAutoOcr,
+              autoOcr: appModel.prefsRepo.mangaDownloadAutoOcr,
             );
         return <String, Object?>{
           'kind': kind.name,
@@ -2015,7 +2015,7 @@ class _OnlineCtl {
 /// （字幕工作台默认语言 > 默认内容语言）。
 String? resolveCtlSubtitleLanguage(AppModel appModel) =>
     resolveSubtitleDownloadLanguage(
-      explicitSubtitlePreference: appModel.jimakuDefaultLanguage,
+      explicitSubtitlePreference: appModel.prefsRepo.jimakuDefaultLanguage,
       globalDefaultContentLanguage: appModel.defaultContentLanguage,
     );
 

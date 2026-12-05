@@ -116,6 +116,7 @@ import 'package:fushi_core/fushi_core.dart'
     show ProfileMediaKind, kStatSourceGame;
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 // Cupertino（iOS 27 / macOS 27）捕获工作台：外观独立成 part，业务状态与动作
@@ -733,7 +734,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   /// 据 lowMemory 早退不保留）。与 home_dictionary_page 的 `_seedWarmPopup` 同范式。
   void _seedWarmPopup() {
     if (!mounted) return;
-    _popup.lowMemory = _appModel.lowMemoryMode;
+    _popup.lowMemory = _appModel.prefsRepo.lowMemoryMode;
     setState(() => _popup.seedWarmSlot());
   }
 
@@ -996,8 +997,8 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
           fields: effectiveFields,
           sentenceOverride: sentence,
           compression: MiningMediaCompression.resolve(
-            imageTier: mixinAppModel.miningImageQuality,
-            audioTier: mixinAppModel.miningAudioQuality,
+            imageTier: mixinAppModel.prefsRepo.miningImageQuality,
+            audioTier: mixinAppModel.prefsRepo.miningAudioQuality,
             // 顶格档的动图参数随格式变，必须一并传入解析（见 MiningAnimatedFormat）。
             // gal 窗口动图当前不吃清晰度档（`captureWindowGifBytes` 用自己的
             // fps/maxWidth），所以这里传不传都一样——传是为了让两个 gal 入口与视频侧
@@ -1006,7 +1007,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
           ),
           repo: repo,
           updateNoteId: updateNoteId,
-          addTitleTag: mixinAppModel.autoAddBookNameToTags,
+          addTitleTag: mixinAppModel.prefsRepo.autoAddBookNameToTags,
           imageMode: mining.imageMode,
           animatedFormat: mining.animatedFormat,
           stillFormat: mining.stillFormat,
@@ -1630,52 +1631,55 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   Widget _buildExternalWindowBar(BuildContext context) {
     final ColorScheme colors = Theme.of(context).colorScheme;
     final ExternalWindowInfo? bound = _session.state.boundWindow;
-    if (isGlassDesign(context)) {
-      return _buildAppleExternalWindowBar(context, bound);
-    }
-    return Material(
-      // 走共享设计 token 的语义 overlay 面（顶层容器面调性），不在页面里直接引原始
-      // ColorScheme 面 token（MD3 守卫要求 ordinary chrome 走共享组件）。
-      // Apple：surfaces.overlay 是 systemGray4 档（深 #48484A）的占位色，整条
-      // 铺开就是一块重灰；改成内容层分组底（secondarySystemGroupedBackground）。
-      color: isGlassDesign(context)
-          ? appleColorsOf(context).secondaryGroupedBackground
-          : FushiDesignTokens.of(context).surfaces.overlay,
-      child: InkWell(
-        onTap: _pickExternalWindow,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Row(
-            children: <Widget>[
-              FushiIcon(FushiIcons.crop, size: 18, color: colors.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  bound == null
-                      ? t.external_window_none
-                      : (bound.title.isEmpty ? '#${bound.hwnd}' : bound.title),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
+    return FushiSkinSwitch(
+      apple: (BuildContext context) =>
+          _buildAppleExternalWindowBar(context, bound),
+      material: (BuildContext context) {
+        return Material(
+          // 走共享设计 token 的语义 overlay 面（顶层容器面调性），不在页面里直接引原始
+          // ColorScheme 面 token（MD3 守卫要求 ordinary chrome 走共享组件）。
+          // Apple：surfaces.overlay 是 systemGray4 档（深 #48484A）的占位色，整条
+          // 铺开就是一块重灰；改成内容层分组底（secondarySystemGroupedBackground）。
+          color: FushiDesignTokens.of(context).surfaces.overlay,
+          child: InkWell(
+            onTap: _pickExternalWindow,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(
+                children: <Widget>[
+                  FushiIcon(FushiIcons.crop, size: 18, color: colors.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      bound == null
+                          ? t.external_window_none
+                          : (bound.title.isEmpty
+                                ? '#${bound.hwnd}'
+                                : bound.title),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  ),
+                  if (bound != null)
+                    FushiIconButton(
+                      icon: FushiIcons.linkOff,
+                      size: 18,
+                      tooltip: t.external_window_unbind,
+                      onTap: () => unawaited(_session.bindWindow(null)),
+                    ),
+                  FushiIconButton(
+                    icon: FushiIcons.refresh,
+                    size: 18,
+                    tooltip: t.external_window_refresh,
+                    onTap: _pickExternalWindow,
+                  ),
+                ],
               ),
-              if (bound != null)
-                FushiIconButton(
-                  icon: FushiIcons.linkOff,
-                  size: 18,
-                  tooltip: t.external_window_unbind,
-                  onTap: () => unawaited(_session.bindWindow(null)),
-                ),
-              FushiIconButton(
-                icon: FushiIcons.refresh,
-                size: 18,
-                tooltip: t.external_window_refresh,
-                onTap: _pickExternalWindow,
-              ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -2235,46 +2239,53 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   /// 三档选择对话框。每档都写清代价——这不是「高级选项」，是用户每局都要按游戏
   /// 有没有逐句语音来定的判断。
   Future<void> _showAudioFallbackPolicyDialog() async {
-    if (isGlassDesign(context)) return _showAppleAudioFallbackPolicy();
-    await showAppDialog<void>(
-      context: context,
-      builder: (BuildContext dialogContext) => FushiAlertDialog(
-        title: Text(t.game_audio_fallback_policy),
-        content: SizedBox(
-          width: 460,
-          child: ListenableBuilder(
-            listenable: _session,
-            builder: (BuildContext context, Widget? child) {
-              final GalAudioFallbackPolicy current =
-                  _session.state.audioFallbackPolicy;
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  for (final GalAudioFallbackPolicy policy
-                      in GalAudioFallbackPolicy.values)
-                    FushiRadioListTile<GalAudioFallbackPolicy>(
-                      value: policy,
-                      groupValue: current,
-                      title: Text(_audioFallbackPolicyLabel(policy)),
-                      subtitle: Text(_audioFallbackPolicyDescription(policy)),
-                      onChanged: (GalAudioFallbackPolicy? picked) {
-                        if (picked != null) {
-                          _session.setAudioFallbackPolicy(picked);
-                        }
-                      },
-                    ),
-                ],
-              );
-            },
+    return fushiPresentBySkin<void>(
+      context,
+      apple: () async => _showAppleAudioFallbackPolicy(),
+      material: () async {
+        await showAppDialog<void>(
+          context: context,
+          builder: (BuildContext dialogContext) => FushiAlertDialog(
+            title: Text(t.game_audio_fallback_policy),
+            content: SizedBox(
+              width: 460,
+              child: ListenableBuilder(
+                listenable: _session,
+                builder: (BuildContext context, Widget? child) {
+                  final GalAudioFallbackPolicy current =
+                      _session.state.audioFallbackPolicy;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      for (final GalAudioFallbackPolicy policy
+                          in GalAudioFallbackPolicy.values)
+                        FushiRadioListTile<GalAudioFallbackPolicy>(
+                          value: policy,
+                          groupValue: current,
+                          title: Text(_audioFallbackPolicyLabel(policy)),
+                          subtitle: Text(
+                            _audioFallbackPolicyDescription(policy),
+                          ),
+                          onChanged: (GalAudioFallbackPolicy? picked) {
+                            if (picked != null) {
+                              _session.setAudioFallbackPolicy(picked);
+                            }
+                          },
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+            actions: <Widget>[
+              FushiTextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: Text(t.dialog_close),
+              ),
+            ],
           ),
-        ),
-        actions: <Widget>[
-          FushiTextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(t.dialog_close),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -2296,36 +2307,41 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   /// 会话健康状态对话框（原右栏常驻卡的新家）。内容仍是 [_CaptureHealthCard]，
   /// 随会话状态实时刷新；Anki 配置态来自 app 级 AnkiViewModel（BUG-1007 的接线）。
   Future<void> _showHealthDialog() async {
-    if (isGlassDesign(context)) return _showAppleHealth();
-    await showAppDialog<void>(
-      context: context,
-      builder: (BuildContext dialogContext) => FushiAlertDialog(
-        title: Text(t.game_health),
-        content: SizedBox(
-          width: 460,
-          child: ListenableBuilder(
-            listenable: _session,
-            builder: (BuildContext context, Widget? child) =>
-                _CaptureHealthCard(
-                  state: _session.state,
-                  endpoints: _session.endpointStatuses,
-                  // BUG-1007 根因修复：健康卡 Anki 行此前写死「未配置」，不反映真实
-                  // 配置。接 app 级 AnkiViewModel 的已配置判定（牌组 + 笔记类型均已选）。
-                  ankiConfigured: ref.watch(
-                    ankiViewModelProvider.select(
-                      (AnkiUiState uiState) => uiState.isConfigured,
+    return fushiPresentBySkin<void>(
+      context,
+      apple: () async => _showAppleHealth(),
+      material: () async {
+        await showAppDialog<void>(
+          context: context,
+          builder: (BuildContext dialogContext) => FushiAlertDialog(
+            title: Text(t.game_health),
+            content: SizedBox(
+              width: 460,
+              child: ListenableBuilder(
+                listenable: _session,
+                builder: (BuildContext context, Widget? child) =>
+                    _CaptureHealthCard(
+                      state: _session.state,
+                      endpoints: _session.endpointStatuses,
+                      // BUG-1007 根因修复：健康卡 Anki 行此前写死「未配置」，不反映真实
+                      // 配置。接 app 级 AnkiViewModel 的已配置判定（牌组 + 笔记类型均已选）。
+                      ankiConfigured: ref.watch(
+                        ankiViewModelProvider.select(
+                          (AnkiUiState uiState) => uiState.isConfigured,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
+              ),
+            ),
+            actions: <Widget>[
+              FushiTextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: Text(t.dialog_close),
+              ),
+            ],
           ),
-        ),
-        actions: <Widget>[
-          FushiTextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(t.dialog_close),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -2374,8 +2390,8 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     );
     // Cupertino（iOS 27 / macOS 27）：三栏 / 根列表版面（games/apple/），数据与
     // 动作与下面的 M3E 版面同一份。
-    if (isGlassDesign(context)) {
-      return _buildAppleMonitorBody(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildAppleMonitorBody(
         context,
         lines,
         textThreads,
@@ -2387,195 +2403,203 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
         embeddedSession: embeddedSession,
         sessionGame: sessionGame,
         ankiConfigured: ankiConfigured,
-      );
-    }
-    // 工作台是固定版面（会话区 + 自带滚动的台词面板）：滚轮停在状态区、线程 /
-    // 筛选行、卡片头、空白处时转给台词列表，任意位置都滚得动；指针下还能滚的
-    // 嵌套滚动区（列表本身、侧栏、侧板内容）仍由它自己接。不改成整页滚动：「跟随
-    // 实时」每来一句就把列表推到底，整页滚动会让状态区（停止监听 / 游戏内
-    // 查词）在捕获期间常驻滚出视口，宽屏的本句详情侧板也没法再贴着列表。
-    return WheelScrollForwarder(
-      controller: _scroll,
-      child: Column(
-        children: <Widget>[
-          if (state.externalWindowMode) _buildExternalWindowBar(context),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
-              child: LayoutBuilder(
-                builder: (BuildContext context, BoxConstraints box) {
-                  final bool compact = box.maxWidth < 840;
-                  final bool sideColumn =
-                      box.maxWidth >= kGalWorkbenchSideColumnBreakpoint;
-                  // 会话状态区：拼贴色块（开始块 / 当前游戏 + 实时信号）+ 游戏内
-                  // 查词能力小卡 + 带名称的会话工具（危险操作单独隔开）。
-                  final Widget overview = _SessionOverviewCard(
-                    state: state,
-                    readiness: readiness,
-                    compact: compact,
-                    layout: sideColumn
-                        ? _SessionCardLayout.side
-                        : _SessionCardLayout.banner,
-                    game: sessionGame,
-                    ankiConfigured: ankiConfigured,
-                    onLaunch: canStart ? _launchGalgameEngineHook : null,
-                    onAttach: canStart ? _attachToRunningGame : null,
-                    onOcr: canStart ? _startOcrCapture : null,
-                    onStop: embeddedSession && state.isActive
-                        ? () => unawaited(_session.stopCapture())
-                        : null,
-                    tools: sessionTools,
-                    notices: <Widget>[
-                      if (state.knifeTextServiceIniPath != null)
-                        _buildKnifeTextServiceNotice(state),
-                    ],
-                    footer: <Widget>[
-                      if (_hookCapture)
-                        GalAttachedLookupWorkbench(
-                          controller: GalHookTextOverlayController
-                              .instance
-                              .attachedText,
-                          hasSelectedBodyThread:
-                              selectedTextThreadKey != null &&
-                              textThreads.any(
-                                (TexthookerTextThread thread) =>
-                                    thread.key == selectedTextThreadKey,
-                              ),
-                          bodyPreview: _selectedThreadPreview(
-                            textThreads,
-                            selectedTextThreadKey,
-                          ),
-                        ),
-                    ],
-                  );
-                  final Widget live = _buildLiveLinesPanel(
-                    context,
-                    lines,
-                    textThreads,
-                    selectedTextThreadKey,
-                    readiness: readiness,
-                  );
-                  // 「本句音轨」不再常驻占 1/3 宽度：只有选中一句台词才出现——宽屏
-                  // 是右侧详情侧板，窄屏是底部本句条 + 底部 sheet。健康状态在工具组
-                  // 「健康状态」对话框（同页签栏的「兼容性诊断」也有完整版）。
-                  final Widget lineTracks =
-                      readiness == GalWorkbenchReadiness.waitingForThread
-                      ? const _ThreadSelectionRequiredCard()
-                      : _LineTracksCard(
-                          session: _session,
-                          line: selectedLine,
-                          onClose: _clearSelectedLine,
-                        );
-                  // 横排（台词列表上方）时会话区与台词面板分同一列固定高度。2026-11
-                  // 拼贴改版后会话区（开始块两张大动作卡 + 带字工具条 + 游戏内查词）
-                  // 比旧状态条高得多，原样塞进 Column 会在矮窗（776×484 等）把台词
-                  // 面板挤成 0 高并 RenderFlex 溢出。会话区因此封顶、超出部分在自己
-                  // 的次级滚动区里滚，台词面板（主内容）始终保有
-                  // [_kLiveLinesMinHeight]（矮窗时至少六成高度）。
-                  final double overviewMaxHeight =
-                      box.maxHeight - 12 - _kLiveLinesMinHeight >
-                          box.maxHeight * 0.4
-                      ? box.maxHeight - 12 - _kLiveLinesMinHeight
-                      : box.maxHeight * 0.4;
-                  final Widget bannerOverview = ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: overviewMaxHeight),
-                    // 与侧栏同理：次级滚动区的滚动通知不冒泡到页头，也不认领
-                    // 页面的 PrimaryScrollController（台词列表才是主滚动）。
-                    child: NotificationListener<Notification>(
-                      onNotification: (Notification n) =>
-                          n is ScrollNotification ||
-                          n is ScrollMetricsNotification,
-                      child: SingleChildScrollView(
-                        key: const ValueKey<String>('game-session-banner'),
-                        primary: false,
-                        child: overview,
-                      ),
-                    ),
-                  );
-                  if (sideColumn) {
-                    // 宽屏两栏：左侧栏（状态 / 能力 / 工具，自带滚动）+ 主区台词，
-                    // 选中一句时右侧再展开详情侧板。
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        SizedBox(
-                          width: kGalWorkbenchSideColumnWidth,
-                          // 侧栏是视口内的次级滚动区，不是页面主滚动：它的滚动
-                          // 通知若冒泡到页头，会让大标题收起 → 侧栏变高、内容
-                          // 放得下被夹回顶部 → 标题又展开，来回跳（用户录屏
-                          // 2026-11-16「往下拉有问题」）。页头只跟主内容走。
-                          child: NotificationListener<Notification>(
-                            onNotification: (Notification n) =>
-                                n is ScrollNotification ||
-                                n is ScrollMetricsNotification,
-                            child: SingleChildScrollView(
-                              key: const ValueKey<String>('game-session-side'),
-                              // 次级滚动区不认领页面的 PrimaryScrollController：
-                              // 右栏台词列表才是主滚动，两边共用一个控制器会让
-                              // Scrollbar 报「attached to more than one
-                              // ScrollPosition」。
-                              primary: false,
-                              padding: const EdgeInsetsDirectional.only(end: 4),
-                              child: overview,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(child: live),
-                        GalWorkbenchDetailPane(
-                          open: selectedLine != null,
-                          child: lineTracks,
-                        ),
-                      ],
-                    );
-                  }
-                  if (box.maxWidth >= kGalWorkbenchWideBreakpoint) {
-                    return Column(
-                      children: <Widget>[
-                        bannerOverview,
-                        const SizedBox(height: 12),
-                        Expanded(
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              Expanded(child: live),
-                              GalWorkbenchDetailPane(
-                                open: selectedLine != null,
-                                child: lineTracks,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    );
-                  }
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      bannerOverview,
-                      const SizedBox(height: 12),
-                      Expanded(child: live),
-                      GalWorkbenchBottomReveal(
-                        child: selectedLine == null
-                            ? null
-                            : _SelectedLineBar(
-                                key: const ValueKey<String>(
-                                  'game-selected-line-bar',
-                                ),
-                                line: selectedLine,
-                                onOpenTracks: () =>
-                                    unawaited(_showLineTracksSheet()),
-                                onClose: _clearSelectedLine,
-                              ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ),
-        ],
       ),
+      material: (BuildContext context) {
+        // 工作台是固定版面（会话区 + 自带滚动的台词面板）：滚轮停在状态区、线程 /
+        // 筛选行、卡片头、空白处时转给台词列表，任意位置都滚得动；指针下还能滚的
+        // 嵌套滚动区（列表本身、侧栏、侧板内容）仍由它自己接。不改成整页滚动：「跟随
+        // 实时」每来一句就把列表推到底，整页滚动会让状态区（停止监听 / 游戏内
+        // 查词）在捕获期间常驻滚出视口，宽屏的本句详情侧板也没法再贴着列表。
+        return WheelScrollForwarder(
+          controller: _scroll,
+          child: Column(
+            children: <Widget>[
+              if (state.externalWindowMode) _buildExternalWindowBar(context),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
+                  child: LayoutBuilder(
+                    builder: (BuildContext context, BoxConstraints box) {
+                      final bool compact = box.maxWidth < 840;
+                      final bool sideColumn =
+                          box.maxWidth >= kGalWorkbenchSideColumnBreakpoint;
+                      // 会话状态区：拼贴色块（开始块 / 当前游戏 + 实时信号）+ 游戏内
+                      // 查词能力小卡 + 带名称的会话工具（危险操作单独隔开）。
+                      final Widget overview = _SessionOverviewCard(
+                        state: state,
+                        readiness: readiness,
+                        compact: compact,
+                        layout: sideColumn
+                            ? _SessionCardLayout.side
+                            : _SessionCardLayout.banner,
+                        game: sessionGame,
+                        ankiConfigured: ankiConfigured,
+                        onLaunch: canStart ? _launchGalgameEngineHook : null,
+                        onAttach: canStart ? _attachToRunningGame : null,
+                        onOcr: canStart ? _startOcrCapture : null,
+                        onStop: embeddedSession && state.isActive
+                            ? () => unawaited(_session.stopCapture())
+                            : null,
+                        tools: sessionTools,
+                        notices: <Widget>[
+                          if (state.knifeTextServiceIniPath != null)
+                            _buildKnifeTextServiceNotice(state),
+                        ],
+                        footer: <Widget>[
+                          if (_hookCapture)
+                            GalAttachedLookupWorkbench(
+                              controller: GalHookTextOverlayController
+                                  .instance
+                                  .attachedText,
+                              hasSelectedBodyThread:
+                                  selectedTextThreadKey != null &&
+                                  textThreads.any(
+                                    (TexthookerTextThread thread) =>
+                                        thread.key == selectedTextThreadKey,
+                                  ),
+                              bodyPreview: _selectedThreadPreview(
+                                textThreads,
+                                selectedTextThreadKey,
+                              ),
+                            ),
+                        ],
+                      );
+                      final Widget live = _buildLiveLinesPanel(
+                        context,
+                        lines,
+                        textThreads,
+                        selectedTextThreadKey,
+                        readiness: readiness,
+                      );
+                      // 「本句音轨」不再常驻占 1/3 宽度：只有选中一句台词才出现——宽屏
+                      // 是右侧详情侧板，窄屏是底部本句条 + 底部 sheet。健康状态在工具组
+                      // 「健康状态」对话框（同页签栏的「兼容性诊断」也有完整版）。
+                      final Widget lineTracks =
+                          readiness == GalWorkbenchReadiness.waitingForThread
+                          ? const _ThreadSelectionRequiredCard()
+                          : _LineTracksCard(
+                              session: _session,
+                              line: selectedLine,
+                              onClose: _clearSelectedLine,
+                            );
+                      // 横排（台词列表上方）时会话区与台词面板分同一列固定高度。2026-11
+                      // 拼贴改版后会话区（开始块两张大动作卡 + 带字工具条 + 游戏内查词）
+                      // 比旧状态条高得多，原样塞进 Column 会在矮窗（776×484 等）把台词
+                      // 面板挤成 0 高并 RenderFlex 溢出。会话区因此封顶、超出部分在自己
+                      // 的次级滚动区里滚，台词面板（主内容）始终保有
+                      // [_kLiveLinesMinHeight]（矮窗时至少六成高度）。
+                      final double overviewMaxHeight =
+                          box.maxHeight - 12 - _kLiveLinesMinHeight >
+                              box.maxHeight * 0.4
+                          ? box.maxHeight - 12 - _kLiveLinesMinHeight
+                          : box.maxHeight * 0.4;
+                      final Widget bannerOverview = ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: overviewMaxHeight,
+                        ),
+                        // 与侧栏同理：次级滚动区的滚动通知不冒泡到页头，也不认领
+                        // 页面的 PrimaryScrollController（台词列表才是主滚动）。
+                        child: NotificationListener<Notification>(
+                          onNotification: (Notification n) =>
+                              n is ScrollNotification ||
+                              n is ScrollMetricsNotification,
+                          child: SingleChildScrollView(
+                            key: const ValueKey<String>('game-session-banner'),
+                            primary: false,
+                            child: overview,
+                          ),
+                        ),
+                      );
+                      if (sideColumn) {
+                        // 宽屏两栏：左侧栏（状态 / 能力 / 工具，自带滚动）+ 主区台词，
+                        // 选中一句时右侧再展开详情侧板。
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            SizedBox(
+                              width: kGalWorkbenchSideColumnWidth,
+                              // 侧栏是视口内的次级滚动区，不是页面主滚动：它的滚动
+                              // 通知若冒泡到页头，会让大标题收起 → 侧栏变高、内容
+                              // 放得下被夹回顶部 → 标题又展开，来回跳（用户录屏
+                              // 2026-11-16「往下拉有问题」）。页头只跟主内容走。
+                              child: NotificationListener<Notification>(
+                                onNotification: (Notification n) =>
+                                    n is ScrollNotification ||
+                                    n is ScrollMetricsNotification,
+                                child: SingleChildScrollView(
+                                  key: const ValueKey<String>(
+                                    'game-session-side',
+                                  ),
+                                  // 次级滚动区不认领页面的 PrimaryScrollController：
+                                  // 右栏台词列表才是主滚动，两边共用一个控制器会让
+                                  // Scrollbar 报「attached to more than one
+                                  // ScrollPosition」。
+                                  primary: false,
+                                  padding: const EdgeInsetsDirectional.only(
+                                    end: 4,
+                                  ),
+                                  child: overview,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(child: live),
+                            GalWorkbenchDetailPane(
+                              open: selectedLine != null,
+                              child: lineTracks,
+                            ),
+                          ],
+                        );
+                      }
+                      if (box.maxWidth >= kGalWorkbenchWideBreakpoint) {
+                        return Column(
+                          children: <Widget>[
+                            bannerOverview,
+                            const SizedBox(height: 12),
+                            Expanded(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: <Widget>[
+                                  Expanded(child: live),
+                                  GalWorkbenchDetailPane(
+                                    open: selectedLine != null,
+                                    child: lineTracks,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        );
+                      }
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          bannerOverview,
+                          const SizedBox(height: 12),
+                          Expanded(child: live),
+                          GalWorkbenchBottomReveal(
+                            child: selectedLine == null
+                                ? null
+                                : _SelectedLineBar(
+                                    key: const ValueKey<String>(
+                                      'game-selected-line-bar',
+                                    ),
+                                    line: selectedLine,
+                                    onOpenTracks: () =>
+                                        unawaited(_showLineTracksSheet()),
+                                    onClose: _clearSelectedLine,
+                                  ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -3510,9 +3534,7 @@ class _SessionTool {
     builder: (BuildContext context) {
       final Color? dangerColor = !danger
           ? null
-          : isGlassDesign(context)
-          ? appleColorsOf(context).destructive
-          : Theme.of(context).colorScheme.error;
+          : FushiRoleColors.of(context).destructive;
       return FushiTooltip(
         key: _key,
         message: tooltip,
@@ -3670,7 +3692,6 @@ class _SessionOverviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
     final bool glass = isGlassDesign(context);
     final bool hasStart = onLaunch != null || onAttach != null;
     final _SessionSummary summary = _SessionSummary.of(
@@ -3699,7 +3720,7 @@ class _SessionOverviewCard extends StatelessWidget {
       heroTone,
     )?.onContainer;
     final Color foreground =
-        heroForeground ?? (glass ? appleColorsOf(context).label : cs.onSurface);
+        heroForeground ?? (FushiRoleColors.of(context).label);
     final FushiTypography type = context.fushiType;
     final TextStyle hintStyle = type.bodySmall.copyWith(
       color: foreground.withValues(alpha: 0.8),
@@ -4619,135 +4640,147 @@ class _LineTracksCardState extends State<_LineTracksCard> {
     // 换句后音轨快照还没取回来：显示骨架而不是「无音轨」，免得一闪而过的
     // 假空态让用户以为这句没抓到声音。
     final bool tracksLoading = line != null && _tracksLineId != line.id;
-    if (isGlassDesign(context)) {
-      return _buildApple(context, line, state, lineVoicePtr, tracksLoading);
-    }
-    return FushiCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Row(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) =>
+          _buildApple(context, line, state, lineVoicePtr, tracksLoading),
+      material: (BuildContext context) {
+        return FushiCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              const FushiListLeadingIcon(
-                Icons.graphic_eq,
-                shape: FushiLeadingShape.square,
-                tone: FushiCardTone.primary,
-                size: 36,
-                iconSize: 20,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  t.game_line_tracks,
-                  style: type.titleMediumEmphasized,
-                ),
-              ),
-              FushiIconButton(
-                icon: FushiIcons.refresh,
-                tooltip: t.game_refresh_tracks,
-                size: 18,
-                focusId: const FushiFocusId('game-line-tracks-refresh'),
-                onTap: () => unawaited(_syncTracks(force: true)),
-              ),
-              if (widget.onClose != null)
-                FushiIconButton(
-                  key: const ValueKey<String>('game-line-tracks-close'),
-                  icon: FushiIcons.close,
-                  tooltip: t.game_workbench_detail_close,
-                  size: 18,
-                  focusId: const FushiFocusId('game-line-tracks-close'),
-                  onTap: widget.onClose,
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Expanded(
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              Row(
                 children: <Widget>[
-                  if (line == null)
-                    Text(t.game_no_active_line)
-                  else ...<Widget>[
-                    // 正文 + 音频元信息：原「最新台词」卡的核心内容，不因换面板丢失。
-                    // 台词跟 FontTarget.gameLookup（与 native hook 浮窗同一设置），
-                    // 不跟界面字体——否则同一句话在浮窗和这里是两种字体。
-                    FushiCard(
-                      tone: FushiCardTone.secondary,
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                      child: Consumer(
-                        builder: (_, WidgetRef ref, __) => Text(
-                          line.text,
-                          style: ref
-                              .watch(appProvider)
-                              .applyGameTextFont(
-                                Theme.of(context).textTheme.bodyLarge?.copyWith(
-                                  height: 1.5,
-                                  color: quoteForeground,
-                                ),
-                              ),
-                        ),
-                      ),
+                  const FushiListLeadingIcon(
+                    Icons.graphic_eq,
+                    shape: FushiLeadingShape.square,
+                    tone: FushiCardTone.primary,
+                    size: 36,
+                    iconSize: 20,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      t.game_line_tracks,
+                      style: type.titleMediumEmphasized,
                     ),
-                    const SizedBox(height: 10),
-                    _MetadataRow(
-                      label: t.game_health_audio,
-                      // BUG-4206：匹配中 / 未匹配的行报状态，不报 backend。
-                      value: texthookerLineAudioSummary(line),
+                  ),
+                  FushiIconButton(
+                    icon: FushiIcons.refresh,
+                    tooltip: t.game_refresh_tracks,
+                    size: 18,
+                    focusId: const FushiFocusId('game-line-tracks-refresh'),
+                    onTap: () => unawaited(_syncTracks(force: true)),
+                  ),
+                  if (widget.onClose != null)
+                    FushiIconButton(
+                      key: const ValueKey<String>('game-line-tracks-close'),
+                      icon: FushiIcons.close,
+                      tooltip: t.game_workbench_detail_close,
+                      size: 18,
+                      focusId: const FushiFocusId('game-line-tracks-close'),
+                      onTap: widget.onClose,
                     ),
-                    if (line.audioDurationMs != null)
-                      _MetadataRow(
-                        label: t.game_audio_duration,
-                        value:
-                            '${(line.audioDurationMs! / 1000).toStringAsFixed(2)}s',
-                      ),
-                    if (line.fallbackReason != null)
-                      _MetadataRow(
-                        label: t.game_line_audio_fallback,
-                        value: line.fallbackReason!,
-                      ),
-                    const FushiDividerControl(height: 24),
-                    Text(
-                      t.game_line_tracks_hint,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    if (tracksLoading)
-                      const _TrackSkeleton()
-                    else if (_tracks.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: Text(t.game_no_tracks),
-                      )
-                    else
-                      for (final GalAudioTrack track in _tracks)
-                        GalTrackTile(
-                          track: track,
-                          // 这里的「选中」是**本句**用哪条轨，不是会话级默认选源。
-                          selected: lineVoicePtr == track.sourcePtr,
-                          excluded: state.excludedAudioSourcePtrs.contains(
-                            track.sourcePtr,
-                          ),
-                          previewing: _previewingSourcePtr == track.sourcePtr,
-                          // 逐行选轨与逐行排除都绕开「当前后端是否消费会话级选源」
-                          // 那道自动门（它防的是自动误配），只要有 engine 就能用。
-                          selectable: widget.session.hasEngineSource,
-                          selectTooltip: t.game_line_track_use,
-                          onSelect: () =>
-                              unawaited(_useForLine(line.id, track.sourcePtr)),
-                          onPreview: () => unawaited(_preview(line.id, track)),
-                          onToggleExcluded: (bool excluded) => widget.session
-                              .setTrackExcluded(track.sourcePtr, excluded),
-                        ),
-                  ],
                 ],
               ),
-            ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      if (line == null)
+                        Text(t.game_no_active_line)
+                      else ...<Widget>[
+                        // 正文 + 音频元信息：原「最新台词」卡的核心内容，不因换面板丢失。
+                        // 台词跟 FontTarget.gameLookup（与 native hook 浮窗同一设置），
+                        // 不跟界面字体——否则同一句话在浮窗和这里是两种字体。
+                        FushiCard(
+                          tone: FushiCardTone.secondary,
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                          child: Consumer(
+                            builder: (_, WidgetRef ref, __) => Text(
+                              line.text,
+                              style: ref
+                                  .watch(appProvider)
+                                  .applyGameTextFont(
+                                    Theme.of(
+                                      context,
+                                    ).textTheme.bodyLarge?.copyWith(
+                                      height: 1.5,
+                                      color: quoteForeground,
+                                    ),
+                                  ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        _MetadataRow(
+                          label: t.game_health_audio,
+                          // BUG-4206：匹配中 / 未匹配的行报状态，不报 backend。
+                          value: texthookerLineAudioSummary(line),
+                        ),
+                        if (line.audioDurationMs != null)
+                          _MetadataRow(
+                            label: t.game_audio_duration,
+                            value:
+                                '${(line.audioDurationMs! / 1000).toStringAsFixed(2)}s',
+                          ),
+                        if (line.fallbackReason != null)
+                          _MetadataRow(
+                            label: t.game_line_audio_fallback,
+                            value: line.fallbackReason!,
+                          ),
+                        const FushiDividerControl(height: 24),
+                        Text(
+                          t.game_line_tracks_hint,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                              ),
+                        ),
+                        const SizedBox(height: 4),
+                        if (tracksLoading)
+                          const _TrackSkeleton()
+                        else if (_tracks.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            child: Text(t.game_no_tracks),
+                          )
+                        else
+                          for (final GalAudioTrack track in _tracks)
+                            GalTrackTile(
+                              track: track,
+                              // 这里的「选中」是**本句**用哪条轨，不是会话级默认选源。
+                              selected: lineVoicePtr == track.sourcePtr,
+                              excluded: state.excludedAudioSourcePtrs.contains(
+                                track.sourcePtr,
+                              ),
+                              previewing:
+                                  _previewingSourcePtr == track.sourcePtr,
+                              // 逐行选轨与逐行排除都绕开「当前后端是否消费会话级选源」
+                              // 那道自动门（它防的是自动误配），只要有 engine 就能用。
+                              selectable: widget.session.hasEngineSource,
+                              selectTooltip: t.game_line_track_use,
+                              onSelect: () => unawaited(
+                                _useForLine(line.id, track.sourcePtr),
+                              ),
+                              onPreview: () =>
+                                  unawaited(_preview(line.id, track)),
+                              onToggleExcluded: (bool excluded) => widget
+                                  .session
+                                  .setTrackExcluded(track.sourcePtr, excluded),
+                            ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -5116,9 +5149,9 @@ class _CaptureHealthCard extends StatelessWidget {
         ready: ankiConfigured,
       ),
     ];
-    if (isGlassDesign(context)) {
+    return FushiSkinSwitch(
       // Apple：标题由外层 sheet / popover / 整页给，这里只是一组分组行。
-      return FushiAppleGroupSurface(
+      apple: (BuildContext context) => FushiAppleGroupSurface(
         key: const ValueKey<String>('game-health-apple'),
         borderRadius: FushiAppleMetrics.of(context).groupBorderRadius,
         child: Padding(
@@ -5132,34 +5165,36 @@ class _CaptureHealthCard extends StatelessWidget {
             children: rows,
           ),
         ),
-      );
-    }
-    return FushiCard(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Row(
+      ),
+      material: (BuildContext context) {
+        return FushiCard(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              const FushiListLeadingIcon(
-                Icons.monitor_heart_outlined,
-                shape: FushiLeadingShape.square,
-                size: 36,
-                iconSize: 20,
+              Row(
+                children: <Widget>[
+                  const FushiListLeadingIcon(
+                    Icons.monitor_heart_outlined,
+                    shape: FushiLeadingShape.square,
+                    size: 36,
+                    iconSize: 20,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      t.game_health,
+                      style: context.fushiType.titleMediumEmphasized,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  t.game_health,
-                  style: context.fushiType.titleMediumEmphasized,
-                ),
-              ),
+              const SizedBox(height: 12),
+              ...rows,
             ],
           ),
-          const SizedBox(height: 12),
-          ...rows,
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -5208,9 +5243,7 @@ class _UpscalingHealthRows extends StatelessWidget {
                 child: Text(
                   hint,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: isGlassDesign(context)
-                        ? appleColorsOf(context).warning
-                        : Theme.of(context).colorScheme.tertiary,
+                    color: FushiRoleColors.of(context).warning,
                   ),
                 ),
               ),

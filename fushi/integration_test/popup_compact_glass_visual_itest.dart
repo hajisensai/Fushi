@@ -80,7 +80,7 @@ Future<void> _seedDictionaries(AppModel appModel) async {
   final Directory dir = await getTemporaryDirectory();
   for (int i = 0; i < _dictTitles.length; i++) {
     final String title = _dictTitles[i];
-    if (appModel.dictionaries.any((d) => d.name == title)) continue;
+    if (appModel.dictRepo.dictionaries.any((d) => d.name == title)) continue;
     final File f = await _writeDict(
       File('${dir.path}/compact_visual_$i.zip'),
       title,
@@ -182,7 +182,9 @@ void main() {
     final AppModel appModel = await readyAppModel(tester);
     await _seedDictionaries(appModel);
     expect(
-      _dictTitles.every((t) => appModel.dictionaries.any((d) => d.name == t)),
+      _dictTitles.every(
+        (t) => appModel.dictRepo.dictionaries.any((d) => d.name == t),
+      ),
       isTrue,
       reason: '6 本生成词典都要导入成功',
     );

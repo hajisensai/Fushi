@@ -815,7 +815,7 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
       );
     }
     try {
-      final Future<void>? stopFuture = appModel.audioHandler?.stop();
+      final Future<void>? stopFuture = appModel.audioCtrl.audioHandler?.stop();
       if (stopFuture != null) await stopFuture.timeout(_closeResourceTimeout);
     } catch (e) {
       debugPrint(

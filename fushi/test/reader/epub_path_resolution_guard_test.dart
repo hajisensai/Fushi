@@ -789,12 +789,6 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
     ], _listIndex),
   },
   'lib/src/media/manga/reader/manga_fushi_page.dart': <String, _Use>{
-    'MangaFushiPage.resolveImageUrlToFile': _Use(<String>[
-      r"startsWith('/img/')",
-    ], _httpRoute),
-    '_MangaFushiPageState._interceptRequest': _Use(<String>[
-      r"startsWith('/img/')",
-    ], _httpRoute),
     '_MangaFushiPageState._setMangaPageAsCover': _Use(<String>[
       r'relative(source.path)',
     ], _relativeKey),
@@ -807,6 +801,15 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r'relative(pageFile.path)',
     ], _relativeKey),
   },
+  'lib/src/media/manga/reader/manga_resource_url.dart': <String, _Use>{
+    'resolveImageUrlToFile': _Use(<String>[r"startsWith('/img/')"], _httpRoute),
+  },
+  'lib/src/media/manga/reader/page/manga_page_resource_server.dart':
+      <String, _Use>{
+        'MangaPageResourceServer.interceptRequest': _Use(<String>[
+          r"startsWith('/img/')",
+        ], _httpRoute),
+      },
   'lib/src/media/novel/online/lnreader_epub_assembler.dart': <String, _Use>{
     'LnReaderEpubAssembler.appendChapter': _Use(<String>[
       r'lastIndexOf(anchor)',

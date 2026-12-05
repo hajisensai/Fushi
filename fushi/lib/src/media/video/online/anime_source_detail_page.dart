@@ -327,7 +327,7 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
     if (!mounted) return null;
     final AppModel appModel = ref.read(appProvider);
     return resolveSubtitleDownloadLanguage(
-      explicitSubtitlePreference: appModel.jimakuDefaultLanguage,
+      explicitSubtitlePreference: appModel.prefsRepo.jimakuDefaultLanguage,
       globalDefaultContentLanguage: appModel.defaultContentLanguage,
     );
   }

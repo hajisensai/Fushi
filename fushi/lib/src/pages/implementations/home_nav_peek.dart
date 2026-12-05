@@ -857,7 +857,9 @@ Future<NavPeekFeed> _loadGames({
   );
   return navPeekGamesFeed(
     games,
-    hideNsfw: GalgameLibraryView.decode(appModel.galgameLibraryView).hideNsfw,
+    hideNsfw: GalgameLibraryView.decode(
+      appModel.prefsRepo.galgameLibraryView,
+    ).hideNsfw,
     visibility: lockVisibility,
     // galgame Hook 只做 Windows（与游戏首页 `_session` 同一判据）。
     runningExe: Platform.isWindows
@@ -1796,8 +1798,9 @@ Future<AdaptiveNavPeekData> _loadDictionary({
   required VoidCallback openDictionary,
 }) async {
   // 冷启动后历史在后台装载，落定前读到的空表不代表「没查过词」。
-  await appModel.dictionaryHistoryLoaded;
-  final List<DictionarySearchResult> history = appModel.dictionaryHistory;
+  await appModel.dictRepo.dictionaryHistoryLoaded;
+  final List<DictionarySearchResult> history =
+      appModel.dictRepo.dictionaryHistory;
   if (history.isNotEmpty) {
     final Set<String> seen = <String>{};
     final List<DictionarySearchResult> latest = <DictionarySearchResult>[

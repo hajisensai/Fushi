@@ -618,10 +618,11 @@ class _DictionaryDialogPageState extends BasePageState {
 
   /// 有参与查词的服务器词典（来源标签、筛选条、host 提示只在这时出现——没配服务器
   /// 的用户看到的列表与改造前一致）。
-  bool get _hasServerRows => appModel.remoteDictionaries.isNotEmpty;
+  bool get _hasServerRows => appModel.dictRepo.remoteDictionaries.isNotEmpty;
 
   /// 列表里至少有一行（本机或服务器）。
-  bool get _hasAnyRows => appModel.dictionaries.isNotEmpty || _hasServerRows;
+  bool get _hasAnyRows =>
+      appModel.dictRepo.dictionaries.isNotEmpty || _hasServerRows;
 
   String _hostName(String hostId) => _hostNames[hostId] ?? hostId;
 
@@ -629,7 +630,8 @@ class _DictionaryDialogPageState extends BasePageState {
   int get _lookupHostCount => <String>{
     for (final RemoteDictionaryHostSource h in _hostSources)
       if (h.lookupEnabled) h.hostId,
-    for (final RemoteDictionary r in appModel.remoteDictionaries) r.hostId,
+    for (final RemoteDictionary r in appModel.dictRepo.remoteDictionaries)
+      r.hostId,
   }.length;
 
   /// [hostId] 上次查词没有套用本端发去的词典选择（老版本 host）。
@@ -639,7 +641,7 @@ class _DictionaryDialogPageState extends BasePageState {
   /// 参与查词、目录里也有 [name]（没缺席）的服务器词典，按管理页顺序。「两者」行
   /// 详情与版本对比用排在最前的那份（查词名单里同名只认一份）。
   List<RemoteDictionary> _serverCopiesOf(String name) => <RemoteDictionary>[
-    for (final RemoteDictionary r in appModel.remoteDictionaries)
+    for (final RemoteDictionary r in appModel.dictRepo.remoteDictionaries)
       if (r.name == name && !r.isMissing) r,
   ];
 
@@ -671,7 +673,8 @@ class _DictionaryDialogPageState extends BasePageState {
 
   /// 参与查词的服务器词典所在的 host（按列表里首次出现排）。
   List<String> get _serverHostIds => <String>{
-    for (final RemoteDictionary r in appModel.remoteDictionaries) r.hostId,
+    for (final RemoteDictionary r in appModel.dictRepo.remoteDictionaries)
+      r.hostId,
   }.toList();
 
   /// 生效的来源筛选：选中的服务器已不在（解除配对 / 关掉查词）或已没有服务器词典时
@@ -723,7 +726,7 @@ class _DictionaryDialogPageState extends BasePageState {
     final List<Dictionary> local = _dictionariesForType(type);
     final List<RemoteDictionary> serverRows = type == DictionaryType.kanji
         ? const <RemoteDictionary>[]
-        : appModel.remoteDictionaries;
+        : appModel.dictRepo.remoteDictionaries;
     if (serverRows.isEmpty) {
       return <DictionaryManagerRow>[
         for (final Dictionary d in local) DictionaryManagerRow.local(d),
@@ -731,7 +734,7 @@ class _DictionaryDialogPageState extends BasePageState {
     }
     return mixDictionaryManagerRows(
       localSection: local,
-      allLocal: appModel.dictionaries,
+      allLocal: appModel.dictRepo.dictionaries,
       remote: serverRows,
       sectionType: type,
       localOrder: (Dictionary d) => d.order,
@@ -758,7 +761,7 @@ class _DictionaryDialogPageState extends BasePageState {
 
   RemoteDictionary? _findRemote(String key) {
     if (!key.startsWith(kDictionaryManagerServerKeyPrefix)) return null;
-    for (final RemoteDictionary r in appModel.remoteDictionaries) {
+    for (final RemoteDictionary r in appModel.dictRepo.remoteDictionaries) {
       if (DictionaryManagerRow.remote(r).key == key) return r;
     }
     return null;
@@ -1079,9 +1082,10 @@ class _DictionaryDialogPageState extends BasePageState {
   /// TODO-1075 修正原「默认 true」误注释）。
   Widget _buildAutoUpdateCard() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool autoUpdate = appModel.autoUpdateDictionaries;
-    final DictionaryUpdateInterval interval = appModel.dictionaryUpdateInterval;
-    final DateTime? lastUpdate = appModel.lastDictionaryUpdateAt;
+    final bool autoUpdate = appModel.prefsRepo.autoUpdateDictionaries;
+    final DictionaryUpdateInterval interval =
+        appModel.prefsRepo.dictionaryUpdateInterval;
+    final DateTime? lastUpdate = appModel.prefsRepo.lastDictionaryUpdateAt;
     final String lastUpdateText = lastUpdate == null
         ? t.dict_auto_update_never
         : lastUpdate.toLocal().toString().split('.').first;
@@ -1109,7 +1113,7 @@ class _DictionaryDialogPageState extends BasePageState {
             showIcon: true,
             value: autoUpdate,
             onChanged: (bool value) async {
-              await appModel.setAutoUpdateDictionaries(value);
+              await appModel.prefsRepo.setAutoUpdateDictionaries(value);
               if (mounted) setState(() {});
             },
           ),
@@ -1132,7 +1136,7 @@ class _DictionaryDialogPageState extends BasePageState {
               ],
               selected: interval,
               onChanged: (DictionaryUpdateInterval value) async {
-                await appModel.setDictionaryUpdateInterval(value);
+                await appModel.prefsRepo.setDictionaryUpdateInterval(value);
                 if (mounted) setState(() {});
               },
             ),
@@ -1184,7 +1188,7 @@ class _DictionaryDialogPageState extends BasePageState {
                 onTap: _showDownloadSelectionDialog,
               ),
             ),
-            if (appModel.dictionaries.isEmpty)
+            if (appModel.dictRepo.dictionaries.isEmpty)
               _buildOverflowMenu(compact: true),
           ],
         ),
@@ -1388,7 +1392,7 @@ class _DictionaryDialogPageState extends BasePageState {
       // 自动值 = 词典 index.json 声明的词头语言。旧包/本地包为空串。
       autoDetected: dictionary.sourceLanguage,
       onSelected: (String? tag) => _saveDictionaryChange(
-        () => appModel.setDictionaryLanguageOverride(dictionary, tag),
+        () => appModel.dictRepo.setDictionaryLanguageOverride(dictionary, tag),
       ),
     );
   }
@@ -1412,7 +1416,7 @@ class _DictionaryDialogPageState extends BasePageState {
     );
     if (!mounted || name == null || name == current) return;
     await _saveDictionaryChange(
-      () => appModel.setDictionaryDisplayName(dictionary, name),
+      () => appModel.dictRepo.setDictionaryDisplayName(dictionary, name),
     );
   }
 
@@ -1609,7 +1613,7 @@ class _DictionaryDialogPageState extends BasePageState {
           cssFiles: cssFiles,
           onImportSuccess: () {
             if (!mounted) return;
-            _selectedType = appModel.dictionaries.last.type;
+            _selectedType = appModel.dictRepo.dictionaries.last.type;
             setState(() {});
           },
           onMemoryError: () {
@@ -1699,7 +1703,7 @@ class _DictionaryDialogPageState extends BasePageState {
 
   bool _isDictInstalled(RecommendedDictionary rec) =>
       isRecommendedDictionaryInstalled(
-        appModel.dictionaries,
+        appModel.dictRepo.dictionaries,
         rec,
         fileHealth: DictionaryFileHealthMonitor.instance.value,
       );
@@ -2337,7 +2341,7 @@ class _DictionaryDialogPageState extends BasePageState {
         totalNotifier: totalNotifier,
         onImportSuccess: () {
           if (!mounted) return;
-          _selectedType = appModel.dictionaries.last.type;
+          _selectedType = appModel.dictRepo.dictionaries.last.type;
           setState(() {});
         },
         onMemoryError: () {
@@ -2913,7 +2917,8 @@ class _DictionaryDialogPageState extends BasePageState {
     if (!confirmed || !mounted) return;
     if (_detailName == row.key) _detailName = null;
     await _saveDictionaryChange(
-      () => appModel.forgetRemoteDictionary(remote.hostId, remote.name),
+      () =>
+          appModel.dictRepo.forgetRemoteDictionary(remote.hostId, remote.name),
     );
   }
 
@@ -3004,7 +3009,10 @@ class _DictionaryDialogPageState extends BasePageState {
                 dictionary,
                 _nextCollapseState(state),
               )
-            : appModel.cycleDictionaryCollapseState(dictionary),
+            : appModel.dictRepo.cycleDictionaryCollapseState(
+                dictionary,
+                JapaneseLanguage.instance.languageCode,
+              ),
       ),
     );
   }
@@ -3506,7 +3514,7 @@ class _DictionaryDialogPageState extends BasePageState {
     );
     if (!mounted || name == null || name == current) return;
     await _saveDictionaryChange(
-      () => appModel.setRemoteDictionaryLocalDisplayName(remote, name),
+      () => appModel.dictRepo.setRemoteDictionaryLocalDisplayName(remote, name),
     );
   }
 
@@ -3589,7 +3597,7 @@ class _DictionaryDialogPageState extends BasePageState {
   }
 
   Dictionary? _findDictionary(String name) {
-    for (final Dictionary d in appModel.dictionaries) {
+    for (final Dictionary d in appModel.dictRepo.dictionaries) {
       if (d.name == name) return d;
     }
     return null;
@@ -3686,7 +3694,7 @@ class _DictionaryDialogPageState extends BasePageState {
     final DictionaryFileHealth health =
         DictionaryFileHealthMonitor.instance.value;
     return <({Dictionary dictionary, String hostId})>[
-      for (final Dictionary d in appModel.dictionaries)
+      for (final Dictionary d in appModel.dictRepo.dictionaries)
         if (health.issueOf(d.name) == DictionaryFileIssue.missing)
           if (_serverCopiesOf(d.name).firstOrNull case final RemoteDictionary r)
             (dictionary: d, hostId: r.hostId),
@@ -3795,7 +3803,11 @@ class _DictionaryDialogPageState extends BasePageState {
   ) => _saveDictionaryChange(
     () => _sectionTypeOf(dictionary) == DictionaryType.kanji
         ? appModel.setDictionaryKanjiCardCollapseState(dictionary, target)
-        : appModel.setDictionaryCollapseState(dictionary, target),
+        : appModel.dictRepo.setDictionaryCollapseState(
+            dictionary,
+            JapaneseLanguage.instance.languageCode,
+            target,
+          ),
   );
 
   /// 宽屏右侧侧板：选中了词典 = 它的详情；没选 = 概览（四类计数 + 自动更新）。
@@ -3830,9 +3842,10 @@ class _DictionaryDialogPageState extends BasePageState {
         key: const ValueKey<String>('dict-overview'),
         counts: _typeCounts(),
         // 总数 = 本机词典 + 只在服务器上的词典（与列表里的行一一对应）。
-        totalDictionaries: appModel.dictionaries.length + serverOnly.length,
+        totalDictionaries:
+            appModel.dictRepo.dictionaries.length + serverOnly.length,
         enabledDictionaries:
-            appModel.dictionaries
+            appModel.dictRepo.dictionaries
                 .where((Dictionary d) => !d.isTermHidden)
                 .length +
             serverOnly.where((RemoteDictionary r) => !r.hidden).length,
@@ -4063,10 +4076,10 @@ class _DictionaryDialogPageState extends BasePageState {
 
   List<Dictionary> _dictionariesForType(DictionaryType type) {
     return switch (type) {
-      DictionaryType.term => appModel.termDictionaries,
-      DictionaryType.kanji => appModel.kanjiSectionDictionaries,
-      DictionaryType.frequency => appModel.freqDictionaries,
-      DictionaryType.pitch => appModel.pitchDictionaries,
+      DictionaryType.term => appModel.dictRepo.termDictionaries,
+      DictionaryType.kanji => appModel.dictRepo.kanjiSectionDictionaries,
+      DictionaryType.frequency => appModel.dictRepo.freqDictionaries,
+      DictionaryType.pitch => appModel.dictRepo.pitchDictionaries,
     };
   }
 
@@ -4100,15 +4113,25 @@ class _DictionaryDialogPageState extends BasePageState {
     bool enabled,
   ) async {
     if (_isKanjiPart(dictionary)) {
-      await appModel.setDictionaryKanjiPartHidden(dictionary, !enabled);
+      await appModel.dictRepo.setDictionaryKanjiPartHidden(
+        dictionary,
+        !enabled,
+      );
       return;
     }
-    await appModel.setDictionaryHidden(dictionary, !enabled);
+    await appModel.dictRepo.setDictionaryHidden(
+      dictionary,
+      JapaneseLanguage.instance.languageCode,
+      !enabled,
+    );
     // 「两者」行只有一个开关：服务器上同名的目录行跟着走，否则删掉本机那份之后
     // 目录行会带着旧开关冒出来（推送时关着，之后打开了，回来还是关的）。各 host 都跟，
     // 含没开「用于查词」的——它们不在 remoteDictionaries 里，但那台 host 重新打开查词
     // 时同样会带着旧开关出现。
-    await appModel.setCatalogRowsHiddenNamed(dictionary.name, !enabled);
+    await appModel.dictRepo.setCatalogRowsHiddenNamed(
+      dictionary.name,
+      !enabled,
+    );
   }
 
   String _labelForType(DictionaryType type) {
@@ -4403,7 +4426,7 @@ class _DictionaryDialogPageState extends BasePageState {
   /// 汇总 N 更新 / M 最新 / K 失败。复用现有下载进度 UI。
   Future<void> _checkForUpdates() async {
     if (_isDownloading) return;
-    final List<Dictionary> updatable = appModel.dictionaries
+    final List<Dictionary> updatable = appModel.dictRepo.dictionaries
         .where((Dictionary d) => d.isUpdatable)
         .toList();
     if (updatable.isEmpty) {

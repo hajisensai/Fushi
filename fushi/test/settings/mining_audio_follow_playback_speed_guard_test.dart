@@ -90,7 +90,10 @@ void main() {
       final String src = File(
         'lib/src/pages/implementations/reader_fushi/mining.part.dart',
       ).readAsStringSync();
-      expect(src, contains('appModel.miningAudioFollowPlaybackSpeed'));
+      expect(
+        src,
+        contains('appModel.prefsRepo.miningAudioFollowPlaybackSpeed'),
+      );
       expect(
         src,
         contains('? _audiobookController?.speed'),
@@ -124,8 +127,14 @@ void main() {
         page,
         contains("id: 'card_creation.anki.mining_audio_follow_playback_speed'"),
       );
-      expect(page, contains('value: appModel.miningAudioFollowPlaybackSpeed'));
-      expect(page, contains('appModel.toggleMiningAudioFollowPlaybackSpeed()'));
+      expect(
+        page,
+        contains('value: appModel.prefsRepo.miningAudioFollowPlaybackSpeed'),
+      );
+      expect(
+        page,
+        contains('appModel.prefsRepo.toggleMiningAudioFollowPlaybackSpeed()'),
+      );
 
       final String schema = File(
         'lib/src/settings/settings_schema_card_creation.dart',

@@ -3,15 +3,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi/src/pages/implementations/home_dictionary_page.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
 
 /// TODO-555 回归守卫：首页词典查词抛异常时不得永久转圈、不得永久阻塞「加载更多」。
 ///
@@ -27,8 +32,16 @@ import '../helpers/memory_prefs.dart';
 /// （[debugIsSearching] 恒为 true / loadMore 不再发起新查询）。
 class _ErrorSearchAppModel extends AppModel {
   _ErrorSearchAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     wireMemoryHost(this, _testHost);
   }
+
+  @override
+  void wireThemeForTesting(ThemeNotifier theme) => super.wireThemeForTesting(
+    theme is _ErrorSearchAppModelTheme
+        ? theme
+        : (_ErrorSearchAppModelTheme(theme)..onPreferencesLoaded()),
+  );
 
   /// 临时把下一次 searchDictionary 置为抛异常（模拟某次网络 / FFI 失败）。
   bool failNextCall = false;
@@ -50,39 +63,14 @@ class _ErrorSearchAppModel extends AppModel {
   );
 
   @override
-  List<DictionarySearchResult> get dictionaryHistory =>
-      <DictionarySearchResult>[];
-
-  @override
-  List<Dictionary> get dictionaries => <Dictionary>[
-    Dictionary(name: 'Test', formatKey: 'test', order: 0),
-  ];
-
-  @override
   int get maximumTerms => 10;
-
-  // 关掉自动查词：避免 onChanged 路径额外发查询，searchCount 计数确定。
-  @override
-  bool get autoSearchEnabled => false;
-
-  // 结果列表 DictionaryPopupWebView 渲染依赖的字号/缩放/音频源 getter。
-  @override
-  double get defaultDictionaryFontSize => 26;
-
-  @override
-  double get dictionaryFontSize => 26;
-
-  @override
-  double get appUiScale => 1.0;
 
   @override
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
@@ -102,6 +90,80 @@ class _ErrorSearchAppModel extends AppModel {
     }
     return _buildResult(query.rawTerm);
   }
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _ErrorSearchAppModelDict _unwiredDict = _ErrorSearchAppModelDict(
+    unwiredTestDatabase(),
+  );
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _ErrorSearchAppModelDict(
+          db,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _ErrorSearchAppModelPrefs
+            ? prefsRepo
+            : _ErrorSearchAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_ErrorSearchAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _ErrorSearchAppModelDict extends DictionaryRepository {
+  _ErrorSearchAppModelDict(
+    super.db, {
+    super.onHistoryLoaded,
+    super.isLowMemory,
+  });
+
+  @override
+  List<DictionarySearchResult> get dictionaryHistory =>
+      <DictionarySearchResult>[];
+
+  @override
+  List<Dictionary> get dictionaries => <Dictionary>[
+    Dictionary(name: 'Test', formatKey: 'test', order: 0),
+  ];
+}
+
+/// [_ErrorSearchAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _ErrorSearchAppModelPrefs extends PreferencesRepository {
+  _ErrorSearchAppModelPrefs(super.base) : super.sharing();
+
+  // 关掉自动查词：避免 onChanged 路径额外发查询，searchCount 计数确定。
+  @override
+  bool get autoSearchEnabled => false;
+
+  // 结果列表 DictionaryPopupWebView 渲染依赖的字号/缩放/音频源 getter。
+  @override
+  double get defaultDictionaryFontSize => 26;
+
+  @override
+  double get dictionaryFontSize => 26;
+}
+
+/// [_ErrorSearchAppModel] 覆写的 [ThemeNotifier] 成员。
+class _ErrorSearchAppModelTheme extends ThemeNotifier {
+  _ErrorSearchAppModelTheme(super.base) : super.sharing();
+
+  @override
+  double get appUiScale => 1.0;
 }
 
 Widget _wrap(_ErrorSearchAppModel appModel) {

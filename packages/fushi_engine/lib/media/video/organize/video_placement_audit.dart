@@ -105,8 +105,6 @@ int? _median(List<int> values) {
   return sorted[sorted.length ~/ 2];
 }
 
-String _slot(int season, int episode) => videoEpisodeToken(season, episode);
-
 /// 让宿主把 [paths] 的规格探出来并落进 `video_file_specs`（app：
 /// `VideoSpecsService.resolve`，ffprobe 并发有闸门）。探不出的不抛。
 typedef VideoDurationProber = Future<void> Function(List<String> paths);
@@ -355,7 +353,7 @@ Future<VideoPlacementAudit> auditVideoPlacement(
               bookUid: uid,
               title: books[uid]!.title,
               videoPath: rootRegistry.localPathOrEmpty(books[uid]!.videoPath),
-              slot: _slot(0, w.specials[uid]!.episodeNumber),
+              slot: videoEpisodeToken(0, w.specials[uid]!.episodeNumber),
               minutes: minutesOf(uid),
               episodeTitle: w.specials[uid]!.title,
               episodeMinutes: w.specials[uid]!.runtimeMinutes,
@@ -396,7 +394,7 @@ Future<VideoPlacementAudit> auditVideoPlacement(
           workTitle: w.work.title,
           bookUid: uid,
           fileTitle: books[uid]!.title,
-          slot: _slot(0, w.specials[uid]!.episodeNumber),
+          slot: videoEpisodeToken(0, w.specials[uid]!.episodeNumber),
           durationMinutes: minutesOf(uid)!,
           baselineMinutes: baseline,
         ),

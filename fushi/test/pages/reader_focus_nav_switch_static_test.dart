@@ -27,7 +27,7 @@ import '../helpers/reader_js_event_source.dart';
 /// 键盘/手柄进光标查词、显示焦点环、方向键跳底栏。
 ///
 /// 根因修复：阅读器所有「焦点导航」分支（进光标、光标动作、方向键/手柄跳底栏、
-/// 焦点环）都先判 `_focusNavEnabled`（= appModel.experimentalFocusNavigationEnabled）；
+/// 焦点环）都先判 `_focusNavEnabled`（= appModel.prefsRepo.experimentalFocusNavigationEnabled）；
 /// 「阅读控制类」（翻页/空格/快捷键）不受影响。
 ///
 /// 进光标的门控在纯函数 `ReaderCaretRouter.isEnterTrigger*` 上有行为单测
@@ -51,11 +51,11 @@ void main() {
     test('_focusNavEnabled getter 读全局开关', () {
       expect(
         code.contains(
-          'bool get _focusNavEnabled => appModel.experimentalFocusNavigationEnabled;',
+          'bool get _focusNavEnabled => appModel.prefsRepo.experimentalFocusNavigationEnabled;',
         ),
         isTrue,
         reason:
-            '_focusNavEnabled 必须等于 appModel.experimentalFocusNavigationEnabled，'
+            '_focusNavEnabled 必须等于 appModel.prefsRepo.experimentalFocusNavigationEnabled，'
             '否则阅读器焦点导航不会跟随全局开关（BUG-161）。',
       );
     });

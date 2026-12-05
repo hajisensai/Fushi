@@ -232,6 +232,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart';
 import 'package:fushi/src/utils/components/apple/apple_radii.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
     show videoFileSpecsByLocalPath;
 
@@ -1150,8 +1151,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           ..addListener(_scheduleReload);
     // 「显示远端条目」门控翻转（BUG-1182 同款，视频页已修、本页此前漏了）：
     // 翻开 → 立即补拉远端；关掉 → 立即清掉已混排进「继续」/时间轴的远端条目。
-    _prefsRepoForRemoteGate = ref.read(appProvider).prefsRepo
-      ..addListener(_onPrefsChangedForRemoteGate);
+    final PreferencesRepository prefsForRemoteGate = ref.read(
+      preferencesRepositoryProvider,
+    )..addListener(_onPrefsChangedForRemoteGate);
+    _prefsRepoForRemoteGate = prefsForRemoteGate;
     _updateCount = HomeUpdateCount(ref.read(appProvider).updateFeedService);
   }
 
@@ -1982,7 +1985,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         // 自定义过的完全按存档尺寸（用户 2026-11-17）。补出来的尺寸回写进完整列表，
         // 首次编辑以填满后的样子为起点，进编辑态不会缩回去露出空洞。
         if (_widgetSessions[grid] == null &&
-            appModel.homeWidgetLayout.itemsFor(grid) == null) {
+            appModel.prefsRepo.homeWidgetLayout.itemsFor(grid) == null) {
           visible = fillHomeWidgetGaps(visible, grid);
           final Map<String, HomeWidgetSize> filled = <String, HomeWidgetSize>{
             for (final HomeWidgetItem e in visible) e.slot: e.size,
@@ -1999,8 +2002,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
             _initialLoadDone &&
                 !_editingWidgets &&
                 homeOnboardingCardVisible(
-                  dismissed: appModel.onboardingHomeCardDismissed,
-                  onboardingFinished: appModel.onboardingFinished,
+                  dismissed: appModel.prefsRepo.onboardingHomeCardDismissed,
+                  onboardingFinished: appModel.prefsRepo.onboardingFinished,
                   libraryEmpty:
                       books.isEmpty &&
                       _videos.isEmpty &&
@@ -2174,13 +2177,12 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   List<HomeWidgetItem> _widgetItemsFor(AppModel appModel, HomeGridKind grid) {
     final HomeWidgetEditSession? session = _widgetSessions[grid];
     if (session != null) return session.items;
-    final List<HomeWidgetItem>? stored = appModel.homeWidgetLayout.itemsFor(
-      grid,
-    );
+    final List<HomeWidgetItem>? stored = appModel.prefsRepo.homeWidgetLayout
+        .itemsFor(grid);
     if (stored != null) return stored;
     return migrateHomeWidgetLayout(
       grid: grid,
-      modes: appModel.homeDashboardPanelModes,
+      modes: appModel.prefsRepo.homeDashboardPanelModes,
       auto: _widgetAutoFacts(watch: true),
     );
   }
@@ -2236,7 +2238,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final AppModel appModel = ref.read(appProvider);
     final List<HomeWidgetItem> defaults = migrateHomeWidgetLayout(
       grid: _widgetGrid,
-      modes: appModel.homeDashboardPanelModes,
+      modes: appModel.prefsRepo.homeDashboardPanelModes,
       auto: _widgetAutoFacts(watch: false),
     );
     _editWidgets((List<HomeWidgetItem> _) => defaults);
@@ -2247,7 +2249,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   Future<void> _finishWidgetEdit() async {
     if (!_editingWidgets) return;
     final AppModel appModel = ref.read(appProvider);
-    HomeWidgetLayout layout = appModel.homeWidgetLayout;
+    HomeWidgetLayout layout = appModel.prefsRepo.homeWidgetLayout;
     bool changed = false;
     for (final MapEntry<HomeGridKind, HomeWidgetEditSession> e
         in _widgetSessions.entries) {
@@ -2255,7 +2257,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       layout = layout.withItems(e.key, e.value.items);
       changed = true;
     }
-    if (changed) await appModel.setHomeWidgetLayout(layout);
+    if (changed) await appModel.prefsRepo.setHomeWidgetLayout(layout);
     if (!mounted) return;
     setState(() {
       _editingWidgets = false;
@@ -3106,7 +3108,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           fromSeq: status.fromSeq,
           toVersion: status.toVersion,
           toSeq: status.toSeq,
-          customProxy: appModel.updateCustomProxy,
+          customProxy: appModel.prefsRepo.updateCustomProxy,
         ),
       ),
     );
@@ -3395,7 +3397,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           icon: FushiIcons.close,
           tooltip: t.home_onboarding_card_dismiss,
           onTap: () async {
-            await appModel.setOnboardingHomeCardDismissed(value: true);
+            await appModel.prefsRepo.setOnboardingHomeCardDismissed(
+              value: true,
+            );
             if (mounted) setState(() {});
           },
         ),
@@ -4661,7 +4665,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 目标 → 它。其余情况（别的目标 / 多条 / 限定语言 / 周月目标）走目标翻页
   /// （[_todayClassic] 为 false）。
   StudyGoal? get _classicCharsGoal {
-    final List<StudyGoal> goals = ref.read(appProvider).studyGoals;
+    final List<StudyGoal> goals = ref
+        .read(preferencesRepositoryProvider)
+        .studyGoals;
     if (goals.length != 1) return null;
     final StudyGoal g = goals.single;
     return g.metric == StudyGoalId.chars &&
@@ -4673,7 +4679,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// 「今日」格是不是经典外观（今日字数大字 + 时长 + 字数目标环）。
   bool get _todayClassic =>
-      ref.read(appProvider).studyGoals.isEmpty || _classicCharsGoal != null;
+      ref.read(preferencesRepositoryProvider).studyGoals.isEmpty ||
+      _classicCharsGoal != null;
 
   /// 学习头部行（[HomeStudyHeader]）：学习域（书 + 视频字幕 + 游戏 hook 文本）今日
   /// 字数 vs 经典字数目标（[_classicCharsGoal]，与小组件同一条记录、同一分子函数，
@@ -4698,7 +4705,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       value: goal == null
           ? formatStatChars(todayChars)
           : statGoalProgressLabel(
-              unit: studyGoalUnitOf(goal, appModel.readingGoalTextUnit),
+              unit: studyGoalUnitOf(
+                goal,
+                appModel.prefsRepo.readingGoalTextUnit,
+              ),
               read: todayChars,
               goal: goal.target,
             ),
@@ -4766,7 +4776,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final AppModel appModel = ref.read(appProvider);
     return buildStudyGoalsInput(
       prefs: appModel.prefsRepo,
-      goals: appModel.studyGoals,
+      goals: appModel.prefsRepo.studyGoals,
       mediaLanguages: _goalMediaLanguages,
       daily: _dailyRows,
       window: _statWindow,
@@ -4810,8 +4820,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     return studyGoalTodayPageIndex<StudyGoalProgress>(
       goals,
       goalOf: (StudyGoalProgress g) => g.goal,
-      mainGoalId: appModel.homeTodayMainGoal,
-      pageGoalId: appModel.homeTodayPageGoal,
+      mainGoalId: appModel.prefsRepo.homeTodayMainGoal,
+      pageGoalId: appModel.prefsRepo.homeTodayPageGoal,
     );
   }
 
@@ -4822,8 +4832,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     return studyGoalTodayPages<StudyGoalProgress>(
       _studyGoalProgress(input),
       goalOf: (StudyGoalProgress g) => g.goal,
-      mainGoalId: appModel.homeTodayMainGoal,
-      scope: appModel.homeTodaySwipeGoals,
+      mainGoalId: appModel.prefsRepo.homeTodayMainGoal,
+      scope: appModel.prefsRepo.homeTodaySwipeGoals,
     );
   }
 

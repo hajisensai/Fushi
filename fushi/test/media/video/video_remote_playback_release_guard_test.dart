@@ -84,7 +84,7 @@ void main() {
 
   test('换集入口不自己拼收尾：旧一程的身份与位置交给 _remoteEpisodeExit', () {
     final String b = body(episode, 'Future<void> _switchEpisode(');
-    expect(b, contains('_remoteEpisodeExit()'));
+    expect(b, contains('_remoteEpisodeExit(remote)'));
     expect(b, isNot(contains('_releaseRemotePlayback(')));
     expect(b, isNot(contains('_reportRemotePlaybackStopped(')));
   });

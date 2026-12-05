@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # dist_test worker: who is working on a checkout, and how its work ends.
-# Sourced by worker_watch.sh, worker_run.sh, worker_analyze.sh,
+# Sourced by worker_watch.sh, worker_run.sh, worker_analyze.sh, worker_prepare.sh,
 # worker_build.sh and worker_kill.sh (always the copies of one snapshot).
 #
 # One rule for everything that runs on a worker checkout (2026-11-29: stuck
@@ -21,6 +21,26 @@
 #     file to tell a run who has the checkout.
 
 WP_ALIVE='::fushi-dist alive::'
+
+# wp_python: the Python 3 this machine has, as a command line on stdout --
+# `python3`, `python` (when that is a Python 3), or Windows' launcher
+# `py -3` (BUG-5856: wight-win's Git Bash has only `py`, and every prepare
+# died at "vendored binaries" with `python: command not found`). Each is
+# run, not just looked up: Windows' `python3` / `python` may be the Store
+# alias that exits non-zero. Returns 1 with nothing printed when there is
+# none. Callers split the line into an array (`read -r -a`), one place for
+# worker_prepare.sh (its --missing probe and its phases) and worker_build.sh.
+wp_python() {
+  local c
+  for c in python3 python 'py -3'; do
+    # shellcheck disable=SC2086 # `py -3` is split on purpose
+    if $c -c 'import sys; sys.exit(sys.version_info[0] != 3)' > /dev/null 2>&1; then
+      echo "$c"
+      return 0
+    fi
+  done
+  return 1
+}
 # What the work took (sched_worker_config.dart kDistPeakMarker /
 # kDistOverCapMarker), written to stderr as the work ends.
 WP_PEAK='::fushi-dist peak-mb::'
