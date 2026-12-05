@@ -1333,7 +1333,6 @@ class _SrsBrowseDetailPageState extends ConsumerState<SrsBrowseDetailPage> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
     final SrsBrowseRow? item = widget.result.rowAt(_index);
     final String title = item == null || item.sortText.isEmpty
         ? t.srs_browse_preview
@@ -1362,7 +1361,8 @@ class _SrsBrowseDetailPageState extends ConsumerState<SrsBrowseDetailPage> {
         title: title,
         subtitle: position,
         masthead: true,
-        actions: apple || shellRedesignActive(context)
+        // Apple 必然是重设计外壳（墨水屏强制 M3E），所以只判外壳形态。
+        actions: shellRedesignActive(context)
             ? <Widget>[
                 for (final FushiToolbarItem i in nav)
                   FushiIconButton(
@@ -1374,31 +1374,27 @@ class _SrsBrowseDetailPageState extends ConsumerState<SrsBrowseDetailPage> {
                   ),
               ]
             : const <Widget>[],
-        header: apple
-            ? null
-            : Padding(
-                padding: EdgeInsets.fromLTRB(
-                  tokens.spacing.page,
-                  tokens.spacing.gap,
-                  tokens.spacing.page,
-                  tokens.spacing.gap,
+        materialHeader: Padding(
+          padding: EdgeInsets.fromLTRB(
+            tokens.spacing.page,
+            tokens.spacing.gap,
+            tokens.spacing.page,
+            tokens.spacing.gap,
+          ),
+          child: FushiFloatingTopBar(
+            title: title,
+            subtitle: position,
+            leading: <FushiToolbarItem>[
+              if (navigator != null && navigator.canPop())
+                FushiToolbarItem(
+                  icon: FushiIcons.back,
+                  label: MaterialLocalizations.of(context).backButtonTooltip,
+                  onPressed: () => unawaited(navigator.maybePop()),
                 ),
-                child: FushiFloatingTopBar(
-                  title: title,
-                  subtitle: position,
-                  leading: <FushiToolbarItem>[
-                    if (navigator != null && navigator.canPop())
-                      FushiToolbarItem(
-                        icon: FushiIcons.back,
-                        label: MaterialLocalizations.of(
-                          context,
-                        ).backButtonTooltip,
-                        onPressed: () => unawaited(navigator.maybePop()),
-                      ),
-                  ],
-                  actions: <List<FushiToolbarItem>>[nav],
-                ),
-              ),
+            ],
+            actions: <List<FushiToolbarItem>>[nav],
+          ),
+        ),
         body: SafeArea(
           child: Padding(
             padding: EdgeInsets.fromLTRB(

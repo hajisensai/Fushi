@@ -1844,7 +1844,6 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     final bool wide =
         MediaQuery.sizeOf(context).width >= kSrsBrowseSplitMinWidth;
@@ -1852,49 +1851,54 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     final String title = _selecting
         ? t.srs_browse_selected_count(n: _selected.length)
         : t.srs_browse_title;
+    Widget scaffold({String? subtitle}) => FushiPageScaffold(
+      title: title,
+      subtitle: subtitle,
+      // 页头大字形态（重设计外壳）：视图切换与其余动作一起平铺成裸图标，放不下
+      // 从尾部收进「⋯」；搜索积木栏等控件留在正文顶部（同 MD3 浮动顶栏形态）。
+      masthead: true,
+      leading: masthead && _selecting
+          ? FushiIconButton(
+              key: const ValueKey<String>('srs_browse_clear_selection'),
+              icon: FushiIcons.close,
+              tooltip: t.srs_browse_select_none,
+              onTap: _clearSelection,
+            )
+          : null,
+      header: _buildTopBar(context, wide: wide),
+      actions: masthead
+          ? <Widget>[
+              for (final FushiToolbarItem item in <FushiToolbarItem>[
+                ..._toolbarItems(),
+                if (masthead) ..._layoutItems(wide),
+                ..._overflowItems(),
+              ])
+                FushiIconButton(
+                  key: item.key,
+                  icon: item.icon,
+                  tooltip: item.tooltip ?? item.label,
+                  enabled: item.onPressed != null,
+                  selected: item.selected,
+                  onTap: item.onPressed,
+                ),
+            ]
+          : const <Widget>[],
+      body: Builder(
+        builder: (BuildContext context) {
+          final Widget main = _buildMain(context, controls, wide: wide);
+          if (!wide) return main;
+          return _buildSplit(context, main);
+        },
+      ),
+    );
     return Focus(
       focusNode: _focusNode,
       autofocus: true,
       onKeyEvent: _onKey,
-      child: FushiPageScaffold(
-        title: title,
-        subtitle: apple ? _countText : null,
-        // 页头大字形态（重设计外壳）：视图切换与其余动作一起平铺成裸图标，放不下
-        // 从尾部收进「⋯」；搜索积木栏等控件留在正文顶部（同 MD3 浮动顶栏形态）。
-        masthead: true,
-        leading: masthead && _selecting
-            ? FushiIconButton(
-                key: const ValueKey<String>('srs_browse_clear_selection'),
-                icon: FushiIcons.close,
-                tooltip: t.srs_browse_select_none,
-                onTap: _clearSelection,
-              )
-            : null,
-        header: _buildTopBar(context, wide: wide),
-        actions: masthead
-            ? <Widget>[
-                for (final FushiToolbarItem item in <FushiToolbarItem>[
-                  ..._toolbarItems(),
-                  if (masthead) ..._layoutItems(wide),
-                  ..._overflowItems(),
-                ])
-                  FushiIconButton(
-                    key: item.key,
-                    icon: item.icon,
-                    tooltip: item.tooltip ?? item.label,
-                    enabled: item.onPressed != null,
-                    selected: item.selected,
-                    onTap: item.onPressed,
-                  ),
-              ]
-            : const <Widget>[],
-        body: Builder(
-          builder: (BuildContext context) {
-            final Widget main = _buildMain(context, controls, wide: wide);
-            if (!wide) return main;
-            return _buildSplit(context, main);
-          },
-        ),
+      // 计数副行只在 Apple 页名下一行出现（MD3 由正文顶部的摘要行给出同一份计数）。
+      child: FushiSkinSwitch(
+        material: (BuildContext context) => scaffold(),
+        apple: (BuildContext context) => scaffold(subtitle: _countText),
       ),
     );
   }
