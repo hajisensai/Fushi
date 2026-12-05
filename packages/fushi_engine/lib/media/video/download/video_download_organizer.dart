@@ -139,6 +139,17 @@ class VideoOrganizationFilePlan {
 
   /// [companion] 配对到的视频的后端文件序号。
   final int? companionOfBackendFileIndex;
+
+  /// 落库的文件行 `kind`（唯一判据，整理意图写行与发布载荷认形态都读它）：外挂件
+  /// [videoDownloadCompanionFileKind]；盘内文件 `other`（入库按整盘走）；`Extras/` 下
+  /// 的非并列作品 `extra`；其余（含同包并列作品）`video`。
+  String get jobFileKind => companion != null
+      ? videoDownloadCompanionFileKind
+      : disc != null
+      ? 'other'
+      : targetRelativePath.contains('/Extras/') && !siblingWork
+      ? 'extra'
+      : 'video';
 }
 
 /// 一张原盘的整盘落位（BUG-4245）：盘根整体平移到 `<作品目录>/<盘根相对路径>`，盘内

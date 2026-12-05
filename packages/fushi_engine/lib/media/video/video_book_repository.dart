@@ -644,7 +644,8 @@ class VideoBookRepository {
     };
     final Map<String, Set<String>> jobIdsByHash = <String, Set<String>>{};
     if (hashes.isNotEmpty) {
-      for (final VideoDownloadJobRow job in await _db.getVideoDownloadJobs()) {
+      for (final VideoDownloadJobRow job
+          in await _db.getVideoDownloadJobsByTorrentIds(hashes)) {
         for (final String? id in <String?>[
           job.backendTaskId?.trim().toLowerCase(),
           job.torrentHash?.trim().toLowerCase(),

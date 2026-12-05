@@ -150,15 +150,13 @@ final class _DownloadOnlyStages extends _DiscoveryPackStages {
       ),
     );
     _pipeline._ensureLeaseHeld();
-    await _pipeline._releaseLeaseWith(
-      () => _pipeline.database.completeVideoDownloadJob(
-        jobId: job.jobId,
-        workerId: _pipeline.workerId,
-        completedAt: _pipeline._now().millisecondsSinceEpoch,
-      ),
-    );
-    await _notifyDownloadOnlyCompleted(job);
+    await _pipeline._cleanup.complete(job);
   }
+
+  /// 只下载任务完成后通知宿主（[_CleanupStage.complete] 在写完 completed 后调）。
+  @override
+  Future<void> afterCompleted(VideoDownloadJobRow job) =>
+      _notifyDownloadOnlyCompleted(job);
 
   /// 整理阶段就完成了，不进入库阶段。
   @override
@@ -258,12 +256,6 @@ final class _DiscoveryImportStages extends _DiscoveryPackStages {
         ),
       );
     }
-    await _pipeline._releaseLeaseWith(
-      () => _pipeline.database.completeVideoDownloadJob(
-        jobId: job.jobId,
-        workerId: _pipeline.workerId,
-        completedAt: now,
-      ),
-    );
+    await _pipeline._cleanup.complete(job, completedAt: now);
   }
 }

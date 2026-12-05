@@ -481,9 +481,9 @@ downloadConfirmedLookupListsForWorks(
   final Map<String, List<VideoMetadataLookup>> result =
       <String, List<VideoMetadataLookup>>{};
   final Set<String> conflicted = <String>{};
-  for (final VideoDownloadJobRow job in await database.getVideoDownloadJobs()) {
-    final List<VideoDownloadJobFileRow>? files = filesByJob[job.jobId];
-    if (files == null) continue;
+  for (final VideoDownloadJobRow job
+      in await database.getVideoDownloadJobsByIds(filesByJob.keys)) {
+    final List<VideoDownloadJobFileRow> files = filesByJob[job.jobId]!;
     final bool loose = downloadJobImportedVideoPaths(
       files,
     ).any(memberPaths.contains);

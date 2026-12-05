@@ -34,6 +34,9 @@ sealed class _VideoDownloadFormStages {
     String hash,
   ) async {}
 
+  /// 任务经 [_CleanupStage.complete] 写成 completed 之后调用（只下载任务通知宿主）。
+  Future<void> afterCompleted(VideoDownloadJobRow job) async {}
+
   /// 整颗种子被重新投递给后端之后调用（后端会丢掉此前写的文件优先级）。
   void afterTorrentReadded(String jobId) {}
 

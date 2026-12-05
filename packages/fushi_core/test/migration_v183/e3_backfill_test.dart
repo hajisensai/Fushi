@@ -269,7 +269,7 @@ void main() {
     }
     await openWithCurrentCode(big);
 
-    expect(readUserVersion(bigPath), 183);
+    expect(readUserVersion(bigPath), kFushiDbSchemaVersion);
     expect(
       readDatabase(
         bigPath,

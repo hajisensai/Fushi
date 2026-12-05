@@ -47,6 +47,7 @@ import 'migrations/v183/retired_pref_families.dart'
     show RetiredPrefSlice, retiredPrefWriteError, v183RetiredPrefFamilyOf;
 import 'migrations/v183/h1_progress.dart' show createVideoProgressRowTrigger;
 import 'migrations/v183/runner.dart';
+import 'migrations/v184_release_payload.dart';
 import 'media_source_util.dart'
     show musicAlbumNameKey, musicTrackDirPrefix, musicTrackPathKey;
 import 'music_scrape_tables.dart';
@@ -4141,6 +4142,27 @@ base class FushiDatabase extends _$FushiDatabase
         // onUpgrade 开头做完（prepareV183Upgrade）。本批新索引也是 `@TableIndex` 声明，
         // `s01/ddl` 按生成的定义建（与下面的收尾同一来源）。
         await runV183Upgrade(db: this, migrator: m, host: hostContext);
+      }
+      if (due(184)) {
+        // v184（第 6 批 N5）：`video_download_jobs.release_payload`——整理阶段认出的发布
+        // 载荷形态；已过整理的存量任务按文件行回填，见 migrations/v184_release_payload.dart。
+        // 加列按列存在性守卫：从 v78 以前升上来的库在 v78 用当前表定义 createTable，
+        // 那时已经带着这一列（同一趟阶梯里新建的表没有存量要回填）。新索引（种子身份 /
+        // 目标来源）是 `@TableIndex`，由下面的收尾建。
+        await runV184ReleasePayload(
+          addColumn: () async {
+            if (!await _columnExists(
+              'video_download_jobs',
+              'release_payload',
+            )) {
+              await m.addColumn(
+                videoDownloadJobs,
+                videoDownloadJobs.releasePayload,
+              );
+            }
+          },
+          db: this,
+        );
       }
       // 阶梯收尾（F8）：已声明索引按当前形状建齐、旧定义按声明重建。索引的唯一来源
       // 是表类上的 `@TableIndex`，台阶不再各写各的 CREATE INDEX；从任何起点升上来的

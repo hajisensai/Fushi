@@ -60109,6 +60109,17 @@ class $VideoDownloadJobsTable extends VideoDownloadJobs
     requiredDuringInsert: false,
     defaultValue: const Constant('bestEffort'),
   );
+  static const VerificationMeta _releasePayloadMeta = const VerificationMeta(
+    'releasePayload',
+  );
+  @override
+  late final GeneratedColumn<String> releasePayload = GeneratedColumn<String>(
+    'release_payload',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   late final GeneratedColumnWithTypeConverter<StoredPath?, String>
   observedSavePath =
@@ -60305,6 +60316,7 @@ class $VideoDownloadJobsTable extends VideoDownloadJobs
     collectionId,
     organizationPolicy,
     subtitlePolicy,
+    releasePayload,
     observedSavePath,
     targetRelativeRoot,
     lifecycle,
@@ -60536,6 +60548,15 @@ class $VideoDownloadJobsTable extends VideoDownloadJobs
         ),
       );
     }
+    if (data.containsKey('release_payload')) {
+      context.handle(
+        _releasePayloadMeta,
+        releasePayload.isAcceptableOrUnknown(
+          data['release_payload']!,
+          _releasePayloadMeta,
+        ),
+      );
+    }
     if (data.containsKey('target_relative_root')) {
       context.handle(
         _targetRelativeRootMeta,
@@ -60750,6 +60771,10 @@ class $VideoDownloadJobsTable extends VideoDownloadJobs
         DriftSqlType.string,
         data['${effectivePrefix}subtitle_policy'],
       )!,
+      releasePayload: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}release_payload'],
+      ),
       observedSavePath: $VideoDownloadJobsTable.$converterobservedSavePathn
           .fromSql(
             attachedDatabase.typeMapping.read(
@@ -60873,6 +60898,12 @@ class VideoDownloadJobRow extends DataClass
   final String organizationPolicy;
   final String subtitlePolicy;
 
+  /// v184：整理阶段认出的发布载荷形态（引擎 `ReleasePayload` 的 `.stored`：`loose` /
+  /// `disc` / `siblingWorks` / `collectionPack`）。NULL = 还没整理（入队 / 下载阶段），或
+  /// 不落视频库的形态（发现导入 / 只下载）。整理之后的入库、字幕、删除、补救只读它，
+  /// 不再从文件行反推形态。
+  final String? releasePayload;
+
   /// 下载后端观察到的保存根与最终应落到 source library 下的相对根。
   final StoredPath? observedSavePath;
   final String? targetRelativeRoot;
@@ -60916,6 +60947,7 @@ class VideoDownloadJobRow extends DataClass
     this.collectionId,
     required this.organizationPolicy,
     required this.subtitlePolicy,
+    this.releasePayload,
     this.observedSavePath,
     this.targetRelativeRoot,
     required this.lifecycle,
@@ -60989,6 +61021,9 @@ class VideoDownloadJobRow extends DataClass
     }
     map['organization_policy'] = Variable<String>(organizationPolicy);
     map['subtitle_policy'] = Variable<String>(subtitlePolicy);
+    if (!nullToAbsent || releasePayload != null) {
+      map['release_payload'] = Variable<String>(releasePayload);
+    }
     if (!nullToAbsent || observedSavePath != null) {
       map['observed_save_path'] = Variable<String>(
         $VideoDownloadJobsTable.$converterobservedSavePathn.toSql(
@@ -61079,6 +61114,9 @@ class VideoDownloadJobRow extends DataClass
           : Value(collectionId),
       organizationPolicy: Value(organizationPolicy),
       subtitlePolicy: Value(subtitlePolicy),
+      releasePayload: releasePayload == null && nullToAbsent
+          ? const Value.absent()
+          : Value(releasePayload),
       observedSavePath: observedSavePath == null && nullToAbsent
           ? const Value.absent()
           : Value(observedSavePath),
@@ -61147,6 +61185,7 @@ class VideoDownloadJobRow extends DataClass
         json['organizationPolicy'],
       ),
       subtitlePolicy: serializer.fromJson<String>(json['subtitlePolicy']),
+      releasePayload: serializer.fromJson<String?>(json['releasePayload']),
       observedSavePath: serializer.fromJson<StoredPath?>(
         json['observedSavePath'],
       ),
@@ -61196,6 +61235,7 @@ class VideoDownloadJobRow extends DataClass
       'collectionId': serializer.toJson<int?>(collectionId),
       'organizationPolicy': serializer.toJson<String>(organizationPolicy),
       'subtitlePolicy': serializer.toJson<String>(subtitlePolicy),
+      'releasePayload': serializer.toJson<String?>(releasePayload),
       'observedSavePath': serializer.toJson<StoredPath?>(observedSavePath),
       'targetRelativeRoot': serializer.toJson<String?>(targetRelativeRoot),
       'lifecycle': serializer.toJson<String>(lifecycle),
@@ -61239,6 +61279,7 @@ class VideoDownloadJobRow extends DataClass
     Value<int?> collectionId = const Value.absent(),
     String? organizationPolicy,
     String? subtitlePolicy,
+    Value<String?> releasePayload = const Value.absent(),
     Value<StoredPath?> observedSavePath = const Value.absent(),
     Value<String?> targetRelativeRoot = const Value.absent(),
     String? lifecycle,
@@ -61291,6 +61332,9 @@ class VideoDownloadJobRow extends DataClass
     collectionId: collectionId.present ? collectionId.value : this.collectionId,
     organizationPolicy: organizationPolicy ?? this.organizationPolicy,
     subtitlePolicy: subtitlePolicy ?? this.subtitlePolicy,
+    releasePayload: releasePayload.present
+        ? releasePayload.value
+        : this.releasePayload,
     observedSavePath: observedSavePath.present
         ? observedSavePath.value
         : this.observedSavePath,
@@ -61373,6 +61417,9 @@ class VideoDownloadJobRow extends DataClass
       subtitlePolicy: data.subtitlePolicy.present
           ? data.subtitlePolicy.value
           : this.subtitlePolicy,
+      releasePayload: data.releasePayload.present
+          ? data.releasePayload.value
+          : this.releasePayload,
       observedSavePath: data.observedSavePath.present
           ? data.observedSavePath.value
           : this.observedSavePath,
@@ -61434,6 +61481,7 @@ class VideoDownloadJobRow extends DataClass
           ..write('collectionId: $collectionId, ')
           ..write('organizationPolicy: $organizationPolicy, ')
           ..write('subtitlePolicy: $subtitlePolicy, ')
+          ..write('releasePayload: $releasePayload, ')
           ..write('observedSavePath: $observedSavePath, ')
           ..write('targetRelativeRoot: $targetRelativeRoot, ')
           ..write('lifecycle: $lifecycle, ')
@@ -61479,6 +61527,7 @@ class VideoDownloadJobRow extends DataClass
     collectionId,
     organizationPolicy,
     subtitlePolicy,
+    releasePayload,
     observedSavePath,
     targetRelativeRoot,
     lifecycle,
@@ -61523,6 +61572,7 @@ class VideoDownloadJobRow extends DataClass
           other.collectionId == this.collectionId &&
           other.organizationPolicy == this.organizationPolicy &&
           other.subtitlePolicy == this.subtitlePolicy &&
+          other.releasePayload == this.releasePayload &&
           other.observedSavePath == this.observedSavePath &&
           other.targetRelativeRoot == this.targetRelativeRoot &&
           other.lifecycle == this.lifecycle &&
@@ -61565,6 +61615,7 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
   final Value<int?> collectionId;
   final Value<String> organizationPolicy;
   final Value<String> subtitlePolicy;
+  final Value<String?> releasePayload;
   final Value<StoredPath?> observedSavePath;
   final Value<String?> targetRelativeRoot;
   final Value<String> lifecycle;
@@ -61606,6 +61657,7 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
     this.collectionId = const Value.absent(),
     this.organizationPolicy = const Value.absent(),
     this.subtitlePolicy = const Value.absent(),
+    this.releasePayload = const Value.absent(),
     this.observedSavePath = const Value.absent(),
     this.targetRelativeRoot = const Value.absent(),
     this.lifecycle = const Value.absent(),
@@ -61648,6 +61700,7 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
     this.collectionId = const Value.absent(),
     this.organizationPolicy = const Value.absent(),
     this.subtitlePolicy = const Value.absent(),
+    this.releasePayload = const Value.absent(),
     this.observedSavePath = const Value.absent(),
     this.targetRelativeRoot = const Value.absent(),
     this.lifecycle = const Value.absent(),
@@ -61698,6 +61751,7 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
     Expression<int>? collectionId,
     Expression<String>? organizationPolicy,
     Expression<String>? subtitlePolicy,
+    Expression<String>? releasePayload,
     Expression<String>? observedSavePath,
     Expression<String>? targetRelativeRoot,
     Expression<String>? lifecycle,
@@ -61741,6 +61795,7 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
       if (collectionId != null) 'collection_id': collectionId,
       if (organizationPolicy != null) 'organization_policy': organizationPolicy,
       if (subtitlePolicy != null) 'subtitle_policy': subtitlePolicy,
+      if (releasePayload != null) 'release_payload': releasePayload,
       if (observedSavePath != null) 'observed_save_path': observedSavePath,
       if (targetRelativeRoot != null)
         'target_relative_root': targetRelativeRoot,
@@ -61786,6 +61841,7 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
     Value<int?>? collectionId,
     Value<String>? organizationPolicy,
     Value<String>? subtitlePolicy,
+    Value<String?>? releasePayload,
     Value<StoredPath?>? observedSavePath,
     Value<String?>? targetRelativeRoot,
     Value<String>? lifecycle,
@@ -61828,6 +61884,7 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
       collectionId: collectionId ?? this.collectionId,
       organizationPolicy: organizationPolicy ?? this.organizationPolicy,
       subtitlePolicy: subtitlePolicy ?? this.subtitlePolicy,
+      releasePayload: releasePayload ?? this.releasePayload,
       observedSavePath: observedSavePath ?? this.observedSavePath,
       targetRelativeRoot: targetRelativeRoot ?? this.targetRelativeRoot,
       lifecycle: lifecycle ?? this.lifecycle,
@@ -61922,6 +61979,9 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
     if (subtitlePolicy.present) {
       map['subtitle_policy'] = Variable<String>(subtitlePolicy.value);
     }
+    if (releasePayload.present) {
+      map['release_payload'] = Variable<String>(releasePayload.value);
+    }
     if (observedSavePath.present) {
       map['observed_save_path'] = Variable<String>(
         $VideoDownloadJobsTable.$converterobservedSavePathn.toSql(
@@ -62004,6 +62064,7 @@ class VideoDownloadJobsCompanion extends UpdateCompanion<VideoDownloadJobRow> {
           ..write('collectionId: $collectionId, ')
           ..write('organizationPolicy: $organizationPolicy, ')
           ..write('subtitlePolicy: $subtitlePolicy, ')
+          ..write('releasePayload: $releasePayload, ')
           ..write('observedSavePath: $observedSavePath, ')
           ..write('targetRelativeRoot: $targetRelativeRoot, ')
           ..write('lifecycle: $lifecycle, ')
@@ -100351,6 +100412,18 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     'idx_video_download_jobs_fingerprint_torrent',
     'CREATE UNIQUE INDEX idx_video_download_jobs_fingerprint_torrent ON video_download_jobs (fingerprint, torrent_hash) WHERE torrent_hash IS NOT NULL',
   );
+  late final Index idxVideoDownloadJobsTorrentHash = Index(
+    'idx_video_download_jobs_torrent_hash',
+    'CREATE INDEX idx_video_download_jobs_torrent_hash ON video_download_jobs (lower(torrent_hash)) WHERE torrent_hash IS NOT NULL',
+  );
+  late final Index idxVideoDownloadJobsBackendTaskId = Index(
+    'idx_video_download_jobs_backend_task_id',
+    'CREATE INDEX idx_video_download_jobs_backend_task_id ON video_download_jobs (lower(backend_task_id)) WHERE backend_task_id IS NOT NULL',
+  );
+  late final Index idxVideoDownloadJobsTargetSource = Index(
+    'idx_video_download_jobs_target_source',
+    'CREATE INDEX idx_video_download_jobs_target_source ON video_download_jobs (target_source_id)',
+  );
   late final Index idxVideoDownloadJobFilesJobStatus = Index(
     'idx_video_download_job_files_job_status',
     'CREATE INDEX idx_video_download_job_files_job_status ON video_download_job_files (job_id, status)',
@@ -100691,6 +100764,9 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     idxVideoDownloadJobsBackendTask,
     idxVideoDownloadJobsClaim,
     idxVideoDownloadJobsFingerprintTorrent,
+    idxVideoDownloadJobsTorrentHash,
+    idxVideoDownloadJobsBackendTaskId,
+    idxVideoDownloadJobsTargetSource,
     idxVideoDownloadJobFilesJobStatus,
     idxVideoDownloadJobSubtitlesJobStatus,
     idxVideoDownloadSubscriptionsClaim,
@@ -143098,6 +143174,7 @@ typedef $$VideoDownloadJobsTableCreateCompanionBuilder =
       Value<int?> collectionId,
       Value<String> organizationPolicy,
       Value<String> subtitlePolicy,
+      Value<String?> releasePayload,
       Value<StoredPath?> observedSavePath,
       Value<String?> targetRelativeRoot,
       Value<String> lifecycle,
@@ -143141,6 +143218,7 @@ typedef $$VideoDownloadJobsTableUpdateCompanionBuilder =
       Value<int?> collectionId,
       Value<String> organizationPolicy,
       Value<String> subtitlePolicy,
+      Value<String?> releasePayload,
       Value<StoredPath?> observedSavePath,
       Value<String?> targetRelativeRoot,
       Value<String> lifecycle,
@@ -143404,6 +143482,11 @@ class $$VideoDownloadJobsTableFilterComposer
 
   ColumnFilters<String> get subtitlePolicy => $composableBuilder(
     column: $table.subtitlePolicy,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get releasePayload => $composableBuilder(
+    column: $table.releasePayload,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -143731,6 +143814,11 @@ class $$VideoDownloadJobsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get releasePayload => $composableBuilder(
+    column: $table.releasePayload,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get observedSavePath => $composableBuilder(
     column: $table.observedSavePath,
     builder: (column) => ColumnOrderings(column),
@@ -143953,6 +144041,11 @@ class $$VideoDownloadJobsTableAnnotationComposer
 
   GeneratedColumn<String> get subtitlePolicy => $composableBuilder(
     column: $table.subtitlePolicy,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get releasePayload => $composableBuilder(
+    column: $table.releasePayload,
     builder: (column) => column,
   );
 
@@ -144210,6 +144303,7 @@ class $$VideoDownloadJobsTableTableManager
                 Value<int?> collectionId = const Value.absent(),
                 Value<String> organizationPolicy = const Value.absent(),
                 Value<String> subtitlePolicy = const Value.absent(),
+                Value<String?> releasePayload = const Value.absent(),
                 Value<StoredPath?> observedSavePath = const Value.absent(),
                 Value<String?> targetRelativeRoot = const Value.absent(),
                 Value<String> lifecycle = const Value.absent(),
@@ -144251,6 +144345,7 @@ class $$VideoDownloadJobsTableTableManager
                 collectionId: collectionId,
                 organizationPolicy: organizationPolicy,
                 subtitlePolicy: subtitlePolicy,
+                releasePayload: releasePayload,
                 observedSavePath: observedSavePath,
                 targetRelativeRoot: targetRelativeRoot,
                 lifecycle: lifecycle,
@@ -144294,6 +144389,7 @@ class $$VideoDownloadJobsTableTableManager
                 Value<int?> collectionId = const Value.absent(),
                 Value<String> organizationPolicy = const Value.absent(),
                 Value<String> subtitlePolicy = const Value.absent(),
+                Value<String?> releasePayload = const Value.absent(),
                 Value<StoredPath?> observedSavePath = const Value.absent(),
                 Value<String?> targetRelativeRoot = const Value.absent(),
                 Value<String> lifecycle = const Value.absent(),
@@ -144335,6 +144431,7 @@ class $$VideoDownloadJobsTableTableManager
                 collectionId: collectionId,
                 organizationPolicy: organizationPolicy,
                 subtitlePolicy: subtitlePolicy,
+                releasePayload: releasePayload,
                 observedSavePath: observedSavePath,
                 targetRelativeRoot: targetRelativeRoot,
                 lifecycle: lifecycle,

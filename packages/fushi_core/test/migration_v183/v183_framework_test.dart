@@ -202,6 +202,17 @@ void main() {
     ]) {
       await fresh.customStatement('ALTER TABLE video_books ADD COLUMN $column');
     }
+    // v184（N5）在 183 之后加的列与索引也拆掉：182 形状里没有它们，v184 台阶要能照常加。
+    for (final String index in <String>[
+      'idx_video_download_jobs_torrent_hash',
+      'idx_video_download_jobs_backend_task_id',
+      'idx_video_download_jobs_target_source',
+    ]) {
+      await fresh.customStatement('DROP INDEX "$index"');
+    }
+    await fresh.customStatement(
+      'ALTER TABLE video_download_jobs DROP COLUMN release_payload',
+    );
     await fresh.customStatement('PRAGMA user_version = 182');
     await fresh.close();
   }
@@ -301,7 +312,7 @@ void main() {
       tmp.path,
       hostContext: DatabaseHostContext.forTests(snapshotBeforeV183: true),
     );
-    expect(await userVersion(db), 183);
+    expect(await userVersion(db), kFushiDbSchemaVersion);
     expect(
       registeredIds(await ledgerIds(db)),
       <String>[
@@ -319,7 +330,7 @@ void main() {
     expect(snapshotHasTable('schema_migration_segments'), isFalse);
 
     final FushiDatabase again = FushiDatabase(tmp.path);
-    expect(await userVersion(again), 183);
+    expect(await userVersion(again), kFushiDbSchemaVersion);
     expect(await batch3Shape(again), freshShape);
     await again.close();
   });
@@ -409,7 +420,7 @@ void main() {
       tmp.path,
       hostContext: DatabaseHostContext.forTests(snapshotBeforeV183: true),
     );
-    expect(await userVersion(db), 183);
+    expect(await userVersion(db), kFushiDbSchemaVersion);
     await db.close();
     expect(File('${dbPath()}$kV183SnapshotSuffix').existsSync(), isTrue);
     expect(snapshotStaging(), isEmpty);
@@ -431,7 +442,7 @@ void main() {
     await crashing.close();
 
     final FushiDatabase reopened = FushiDatabase(tmp.path);
-    expect(await userVersion(reopened), 183);
+    expect(await userVersion(reopened), kFushiDbSchemaVersion);
     final List<String> ids = await ledgerIds(reopened);
     expect(ids, contains('s01/ddl'));
     expect(ids, contains('z99/verify'));
@@ -453,7 +464,7 @@ void main() {
     await crashing.close();
 
     final FushiDatabase reopened = FushiDatabase(tmp.path);
-    expect(await userVersion(reopened), 183);
+    expect(await userVersion(reopened), kFushiDbSchemaVersion);
     expect(await ledgerIds(reopened), contains('z99/verify'));
     await reopened.close();
   });
@@ -463,7 +474,7 @@ void main() {
     // 照样前移）。族由各项 PR 追加后，这条升级自然覆盖它们。
     await writeV182ShapedDb();
     final FushiDatabase db = FushiDatabase(tmp.path);
-    expect(await userVersion(db), 183);
+    expect(await userVersion(db), kFushiDbSchemaVersion);
     await db.close();
   });
 
