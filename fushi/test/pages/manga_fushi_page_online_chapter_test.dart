@@ -200,7 +200,7 @@ class _MangaTestAppModelPrefs extends PreferencesRepository {
   @override
   bool get mangaVolumeKeyPaging => false;
 
-  // 进入即整卷 OCR（_maybeStartVolumeOcr）开书就读这三项：测试里 prefsRepo 是
+  // 进入即整卷 OCR（MangaReaderOcrController.maybeStartVolume）开书就读这三项：测试里 prefsRepo 是
   // null，不覆写就在开书后抛 _TypeError。与 manga_fushi_page_test 同口径显式走
   // manual，免得 widget 测试去碰原生 OCR 后端。
   @override
@@ -638,7 +638,7 @@ void main() {
   });
 
   // 漫画朗读（Vfy9mU3-OV）：手动触发模式下的直读章，点「朗读」也要起页级识别。
-  // 修复前 `_maybeStartStreamingOcr` 的 manual 门把朗读挡在门外，识别器根本没起，
+  // 修复前直读识别启动（现 `MangaReaderOcrController.maybeStartStreaming`）的 manual 门把朗读挡在门外，识别器根本没起，
   // 朗读只能以笼统的「本页文字未能识别」停下；修复后识别真的启动，探测到没有
   // 引擎时给出「没有可用的 OCR 引擎」。
   testWidgets('手动触发 + 直读章：点「朗读」起页级识别（无引擎时如实报无引擎）', (WidgetTester tester) async {
@@ -712,25 +712,26 @@ void main() {
   // 菜单、widget 层断言不稳，所以在源码层钉住每个入口的门。
   test('在线直读章：阅读器内每个整卷 OCR 入口都过 _noChapterOcr 门', () {
     final String source = File(
-      'lib/src/media/manga/reader/manga_fushi_page.dart',
+      'lib/src/media/manga/reader/page/manga_reader_ocr_controller.dart',
     ).readAsStringSync();
     expect(
       source,
       contains(
-        'bool get _noChapterOcr => _chapterNotDownloaded || _streamingChapter;',
+        'bool get _noChapterOcr =>\n'
+        '      _host.ocrHostChapterNotDownloaded || _host.ocrHostStreamingChapter;',
       ),
     );
     for (final String head in <String>[
-      'bool get _showManualVolumeOcrAction =>',
-      'bool get _showRerunVolumeOcrAction =>',
-      'Future<void> _rerunVolumeOcr() async {',
-      'void _syncVolumeOcrJob() {',
-      'Future<void> _maybeStartVolumeOcr({bool userInitiated = false}) async {',
+      'bool get showManualVolumeAction =>',
+      'bool get showRerunVolumeAction =>',
+      'Future<void> rerunVolume() async {',
+      'void _syncVolumeJob() {',
+      'Future<void> maybeStartVolume({bool userInitiated = false}) async {',
     ]) {
       final int start = source.indexOf(head);
       expect(start, isNonNegative, reason: head);
       expect(
-        source.substring(start, start + 400),
+        source.substring(start, start + 600),
         contains('_noChapterOcr'),
         reason: '$head 必须挡住在线直读章',
       );
@@ -739,22 +740,28 @@ void main() {
     // （BUG-2822）。
     final int tail = source.indexOf('    if (streaming) {');
     expect(tail, isNonNegative);
-    final String rest = source.substring(tail, tail + 900);
+    final String rest = source.substring(tail, tail + 1200);
     final int streamingReturn = rest.indexOf('return;');
     expect(streamingReturn, isNonNegative);
     expect(
       rest.substring(0, streamingReturn),
-      contains('_maybeStartStreamingOcr()'),
+      contains('maybeStartStreaming()'),
       reason: '直读章就绪时要起边看边识别',
     );
     expect(
-      rest.indexOf('_recoverIncrementalOcrCache('),
+      rest.indexOf('_recoverIncrementalCache('),
       greaterThan(streamingReturn),
       reason: '整卷缓存恢复必须在直读分支 return 之后',
     );
+    expect(rest.indexOf('maybeStartVolume()'), greaterThan(streamingReturn));
+    // 页面装载尾部把这一段整体交给 OCR controller。
     expect(
-      rest.indexOf('_maybeStartVolumeOcr()'),
-      greaterThan(streamingReturn),
+      File(
+        'lib/src/media/manga/reader/manga_fushi_page.dart',
+      ).readAsStringSync(),
+      contains(
+        '_ocr.onChapterPresented(row: row, payload: payload, streaming: streaming);',
+      ),
     );
   });
 }

@@ -79,13 +79,17 @@ void main() {
     expect('if(!_active)returnfalse;'.allMatches(nav).length, 1);
     expect(nav, contains('!_active)returnnull;'));
     expect(page, contains('boolgetpanelHostIsWebtoon=>_mode.isWebtoon;'));
+    // 制卡取分镜归查词制卡 controller（它不读阅读模式）。
+    final String mining = File(
+      'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
+    ).readAsStringSync().replaceAll(RegExp(r'\s+'), '');
     expect(
-      page.contains('if(_isStripPage(pageIndex))returnconst<Rect>[];'),
+      mining.contains('if(_isStripPage(pageIndex))returnconst<Rect>[];'),
       isTrue,
       reason: '制卡取分镜（_miningPanels）按制卡页形状跳过条漫长条，不按阅读模式',
     );
     expect(
-      page.contains('if(_mode.isWebtoon)returnconst<Rect>[];'),
+      mining.contains('isWebtoon'),
       isFalse,
       reason: '制卡取分镜不能再按阅读模式关掉：webtoon 模式下读普通漫画也有分镜格',
     );

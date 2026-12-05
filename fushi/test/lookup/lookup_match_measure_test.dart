@@ -127,16 +127,22 @@ void main() {
     });
 
     test('漫画：认领到手柄请求时副屏分支量长度', () {
-      final String src = _read(
+      final String page = _read(
         'lib/src/media/manga/reader/manga_fushi_page.dart',
       );
-      expect(src, contains('measureMatch: request != null'));
+      expect(page, contains('measureMatch: request != null'));
+      final String src = _read(
+        'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
+      );
       final int route = src.indexOf(
         'await routeCompanionLookup(text: term, sentence: _lastSentence)',
       );
       expect(route, greaterThan(0));
       final String branch = src.substring(route, src.indexOf('return;', route));
-      expect(branch, contains('measureLookupMatchGraphemes(appModel, term)'));
+      expect(
+        branch,
+        contains('measureLookupMatchGraphemes(_matchSearch, term)'),
+      );
       expect(src, contains('lookupMatchedGraphemes(term, highlightCount)'));
     });
 

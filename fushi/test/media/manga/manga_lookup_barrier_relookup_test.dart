@@ -138,6 +138,12 @@ void main() {
       'lib/src/media/manga/reader/manga_fushi_page.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');
     final String code = maskComments(source);
+    // 查词 / 高亮归查词制卡 controller（页面只转交 onTextSelected 与关栈）。
+    final String lookup = maskComments(
+      File(
+        'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
+      ).readAsStringSync().replaceAll('\r\n', '\n'),
+    );
 
     test('BUG-2553：覆写 onDismissBarrierTap，逆映坐标后转发覆盖层，miss 才关栈', () {
       final String body = methodBody(
@@ -186,20 +192,19 @@ void main() {
     });
 
     test('BUG-2554：查词返回的 highlightCount 必须喂给高亮 eval', () {
-      final String body = methodBody(
-        code,
-        'Future<int> _processMangaSelection(',
-      );
+      final String body = methodBody(lookup, 'Future<int> processSelection(');
       expect(
         body,
-        contains('final int highlightCount = await searchDictionaryResult('),
+        contains(
+          'final int highlightCount = await _host.searchDictionaryResult(',
+        ),
         reason: '此前返回值被直接丢弃，覆盖层永远不画高亮',
       );
-      expect(body, contains('_highlightMangaSelection(highlightCount)'));
+      expect(body, contains('_highlightSelection(highlightCount)'));
 
       final String highlight = methodBody(
-        code,
-        'Future<void> _highlightMangaSelection(int highlightCount)',
+        lookup,
+        'Future<void> _highlightSelection(int highlightCount)',
       );
       expect(
         highlight,
@@ -209,11 +214,8 @@ void main() {
 
     test('BUG-2554：整栈关闭时清覆盖层高亮', () {
       final String body = methodBody(code, 'void onAllPopupsDismissed()');
-      expect(body, contains('_clearMangaSelectionHighlight()'));
-      final String clear = methodBody(
-        code,
-        'Future<void> _clearMangaSelectionHighlight()',
-      );
+      expect(body, contains('_lookup.clearHighlight()'));
+      final String clear = methodBody(lookup, 'Future<void> clearHighlight()');
       expect(clear, contains('ReaderSelectionScripts.clearInvocation()'));
     });
   });

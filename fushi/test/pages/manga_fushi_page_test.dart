@@ -393,7 +393,7 @@ String _mangaJson({bool recognized = false}) {
         'url': 'p001.jpg',
         'width': 100,
         'height': 150,
-        // recognized：首页带一个文字块 = 整卷流程识别过（_volumeOcrSettled）。
+        // recognized：首页带一个文字块 = 整卷流程识别过（MangaReaderOcrController.volumeSettled）。
         'blocks': <Object?>[
           if (recognized)
             <String, Object?>{
