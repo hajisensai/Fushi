@@ -183,7 +183,6 @@ Future<Widget> _swatchRowHost(
             builder: (BuildContext context, StateSetter setState) {
               final SettingsContext settingsContext = SettingsContext(
                 context: context,
-                appModel: appModel,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () => setState(() {}),

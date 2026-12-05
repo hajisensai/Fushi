@@ -689,77 +689,82 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     );
     final List<_ContinueEntry> shown = entries.take(rows * columns).toList();
     final double width = (area.width - _kMiniGap * (columns - 1)) / columns;
-    if (isGlassDesign(context) && !_posterPanels) {
-      // Apple：inset grouped 列表口径——行与行之间一条 hairline，从文字起始处
-      // 缩进（封面列不画线），最后一行下面不画。分隔线占原行距那一段，不改行高。
-      final int lastRow = (shown.length - 1) ~/ columns;
-      return Wrap(
-        key: key,
-        spacing: _kMiniGap,
-        children: <Widget>[
-          for (int i = 0; i < shown.length; i++)
-            SizedBox(
-              width: width,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  _widgetMiniTile(
-                    tokens: tokens,
-                    appModel: appModel,
-                    key: ValueKey<String>('$keyPrefix/${i + indexOffset}'),
-                    entry: shown[i],
-                    height: rowHeight,
-                    subtitle: subtitleOf(shown[i]),
-                  ),
-                  if (i ~/ columns < lastRow)
-                    SizedBox(
-                      height: _kMiniGap,
-                      child: Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: Padding(
-                          padding: EdgeInsetsDirectional.only(
-                            start:
-                                rowHeight *
-                                    homeContinuePortraitAspect(
-                                      _continueMaterial(shown[i]),
-                                    ) +
-                                10,
-                          ),
-                          child: SizedBox(
-                            height: 1 / MediaQuery.devicePixelRatioOf(context),
-                            width: double.infinity,
-                            child: ColoredBox(
-                              color: appleColorsOf(context).separator,
+    // 迷你列表（分区卡里的「继续」/「最近」行）：Apple 按 inset grouped 列表口径
+    // 排——行与行之间一条 hairline，从文字起始处缩进（封面列不画线），最后一行
+    // 下面不画，分隔线占原行距那一段，不改行高（Apple 首页恒为分区卡）；M3E 行间
+    // 只留间距。
+    return FushiSkinSwitch(
+      apple: (BuildContext context) {
+        final int lastRow = (shown.length - 1) ~/ columns;
+        return Wrap(
+          key: key,
+          spacing: _kMiniGap,
+          children: <Widget>[
+            for (int i = 0; i < shown.length; i++)
+              SizedBox(
+                width: width,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    _widgetMiniTile(
+                      tokens: tokens,
+                      appModel: appModel,
+                      key: ValueKey<String>('$keyPrefix/${i + indexOffset}'),
+                      entry: shown[i],
+                      height: rowHeight,
+                      subtitle: subtitleOf(shown[i]),
+                    ),
+                    if (i ~/ columns < lastRow)
+                      SizedBox(
+                        height: _kMiniGap,
+                        child: Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: Padding(
+                            padding: EdgeInsetsDirectional.only(
+                              start:
+                                  rowHeight *
+                                      homeContinuePortraitAspect(
+                                        _continueMaterial(shown[i]),
+                                      ) +
+                                  10,
+                            ),
+                            child: SizedBox(
+                              height:
+                                  1 / MediaQuery.devicePixelRatioOf(context),
+                              width: double.infinity,
+                              child: ColoredBox(
+                                color: appleColorsOf(context).separator,
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
+      material: (_) => Wrap(
+        key: key,
+        spacing: _kMiniGap,
+        runSpacing: _kMiniGap,
+        children: <Widget>[
+          for (int i = 0; i < shown.length; i++)
+            SizedBox(
+              width: width,
+              child: _widgetMiniTile(
+                tokens: tokens,
+                appModel: appModel,
+                key: ValueKey<String>('$keyPrefix/${i + indexOffset}'),
+                entry: shown[i],
+                height: rowHeight,
+                subtitle: subtitleOf(shown[i]),
               ),
             ),
         ],
-      );
-    }
-    return Wrap(
-      key: key,
-      spacing: _kMiniGap,
-      runSpacing: _kMiniGap,
-      children: <Widget>[
-        for (int i = 0; i < shown.length; i++)
-          SizedBox(
-            width: width,
-            child: _widgetMiniTile(
-              tokens: tokens,
-              appModel: appModel,
-              key: ValueKey<String>('$keyPrefix/${i + indexOffset}'),
-              entry: shown[i],
-              height: rowHeight,
-              subtitle: subtitleOf(shown[i]),
-            ),
-          ),
-      ],
+      ),
     );
   }
 
@@ -816,11 +821,11 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
                     Expanded(
                       child: LayoutBuilder(
                         builder: (BuildContext context, BoxConstraints box) {
-                          final FushiAppleMetrics? am =
-                              isGlassDesign(context) &&
-                                  !(style?.poster ?? false)
-                              ? FushiAppleMetrics.of(context)
-                              : null;
+                          final FushiAppleMetrics? am = (style?.poster ?? false)
+                              ? null
+                              : _DashboardSkin.of(
+                                  context,
+                                ).miniRowSystemMetrics(context);
                           final TextStyle titleStyle = am != null
                               ? appleTextStyle(
                                   context,
@@ -904,14 +909,10 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     required VoidCallback onTap,
     required Widget child,
   }) {
-    if (isGlassDesign(context) &&
-        HomeWidgetStyle.maybeOf(context)?.poster != true) {
-      return FushiPlainButton(
-        key: key,
-        onPressed: onTap,
-        borderRadius: FushiAppleRadii.of(context).highlightRadius,
-        child: child,
-      );
+    if (HomeWidgetStyle.maybeOf(context)?.poster != true) {
+      return _DashboardSkin.of(
+        context,
+      ).miniTapTarget(context, key: key, onTap: onTap, child: child);
     }
     return InkWell(
       key: key,
@@ -1656,8 +1657,8 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           line: line,
           lineStyle: caption,
           // Apple 分区卡：大数字贴着小标题排（各卡「标题 → 数字」间距一致），不竖向居中。
-          alignment: isGlassDesign(context) && colors == null
-              ? AlignmentDirectional.topStart
+          alignment: colors == null
+              ? _DashboardSkin.of(context).figureAlignmentInSectionCard
               : AlignmentDirectional.centerStart,
         );
         if (!wide || colors == null) return column;

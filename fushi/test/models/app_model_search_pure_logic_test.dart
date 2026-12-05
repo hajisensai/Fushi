@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/dictionary_lookup_service.dart';
 import 'package:characters/characters.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 

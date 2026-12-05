@@ -18,9 +18,11 @@ import 'package:fushi_audio/fushi_audio.dart'
         AdoptedProgressWrite,
         FavoriteSentence,
         ReaderCharAnchor,
+        ReaderProgressGuard,
         SourceNewer;
 import 'package:fushi_core/fushi_core.dart'
     show
+        MangaChapterStateRow,
         MediaCollectionRow,
         MediaKind,
         MediaLinkKind,
@@ -298,30 +300,47 @@ class BackupMergePreviewer {
   Future<int> _countReaderPositionChanges() async =>
       _reader.countReaderPositionLandings(await _srcReaderPositionWrites());
 
-  /// 漫画章状态的合并会动到的行数，与 [BackupMergeEngine._mergeMangaChapterStates]
-  /// 同一判据：本机没有这一章且书不在阻挡集合里（插入），或备份那一章严格较新
-  /// （LWW 更新，「只补缺」时不算）。
-  Future<int> _countMangaChapterStateChanges() async {
+  /// 漫画章状态的合并会落几章：章状态仓对 [_srcMangaChapterStates] 的裁决（只算不写），与
+  /// [BackupMergeEngine._mergeMangaChapterStates] 同一套分派与裁决。
+  Future<int> _countMangaChapterStateChanges() async =>
+      _reader.countMangaChapterLandings(
+        await _srcMangaChapterStates(),
+        guard: _progressGuard,
+      );
+
+  /// 进度类外来写入的落地条件：「只补缺」合并只落本机没有的，否则备份那份严格较新才落。
+  ReaderProgressGuard get _progressGuard =>
+      _fillMissingOnly ? const AbsentLocally() : const SourceNewer();
+
+  /// src 库的漫画章状态，book_uid 经 [_srcBookUidRekey] 换成本库 uid，交给章状态仓（BUG-5841：
+  /// 裁决、按书的形态分派与落地广播只在仓里）。删除墓碑与用户在导入对话框里排除的书一律
+  /// 不落（[_notBlockedBookKey]，与阅读位置同一个阻挡集合）。戳原值交出，截断在仓里。
+  Future<List<MangaChapterStateRow>> _srcMangaChapterStates() async {
     final ({String sql, String excluded}) guard = _notBlockedBookKey(
       _srcBookKeyForTombstone,
     );
-    final String newer = _fillMissingOnly
-        ? ''
-        : 'OR EXISTS (SELECT 1 FROM manga_chapter_states AS t '
-              'WHERE t.book_uid = $_srcBookUidRekey '
-              'AND t.chapter_key = s.chapter_key '
-              "AND ${_srcStampNewer('s.updated_at', 't.updated_at')})";
-    final QueryRow row = await _reader
+    final List<QueryRow> rows = await _reader
         .select(
-          'SELECT COUNT(*) AS c FROM $_srcAlias.manga_chapter_states AS s '
-          'WHERE (NOT EXISTS (SELECT 1 FROM manga_chapter_states AS t '
-          'WHERE t.book_uid = $_srcBookUidRekey '
-          'AND t.chapter_key = s.chapter_key) '
-          'AND ${guard.sql}) $newer',
+          'SELECT $_srcBookUidRekey AS book_uid, s.chapter_key, s.last_page, '
+          's.last_fraction, s.page_count, s.read_at, s.updated_at, s.viewed_at '
+          'FROM $_srcAlias.manga_chapter_states AS s '
+          'WHERE ${guard.sql}',
           variables: <Variable<Object>>[Variable<String>(guard.excluded)],
         )
-        .getSingle();
-    return row.data['c'] as int;
+        .get();
+    return <MangaChapterStateRow>[
+      for (final QueryRow r in rows)
+        MangaChapterStateRow(
+          bookUid: r.read<String>('book_uid'),
+          chapterKey: r.read<String>('chapter_key'),
+          lastPage: r.read<int>('last_page'),
+          lastFraction: r.read<int>('last_fraction'),
+          pageCount: r.read<int?>('page_count'),
+          readAt: r.read<int?>('read_at'),
+          updatedAt: r.read<int>('updated_at'),
+          viewedAt: r.read<int?>('viewed_at'),
+        ),
+    ];
   }
 
   /// src 库的阅读位置，逐行换成交给进度仓的外来写入（BUG-5655：裁决只在进度仓）。
@@ -354,7 +373,7 @@ class BackupMergePreviewer {
               ? ReaderCharAnchor.exact(r.read<int>('char_offset'))
               : ReaderCharAnchor.none,
           sourceStamp: r.read<int>('updated_at'),
-          guard: _fillMissingOnly ? const AbsentLocally() : const SourceNewer(),
+          guard: _progressGuard,
         ),
     ];
   }
@@ -1535,55 +1554,15 @@ class BackupMergeEngine extends BackupMergePreviewer {
     );
   }
 
-  /// 漫画章状态按章 LWW（与 [_mergeReaderPositions] 同纪律）：本机没有这一章、或备份里
-  /// 那一章的 `updated_at` 严格更新时才落。漫画的进度只在章状态上（v183，设计 §3.9：
-  /// 本地卷是单章作品），它随「进度」类别走。book_uid 经 [_srcBookUidRekey] 换键。
-  /// 阅读时刻 `viewed_at`（`MangaChapterStates.viewedAt`）与互联落地同一口径：落行时取两边
-  /// 较大的（截过的）那个，本机看过的不被备份里较旧的那份抹掉。
+  /// 漫画章状态（v183 起漫画的进度只在章状态上，随「进度」类别走）经章状态仓落地
+  /// （BUG-5841）：章节式作品经它的按章落地、单章作品那一章转交书级进度仓，裁决（备份那一章
+  /// 严格较新 / 「只补缺」时本机没有）、截戳与向开着的阅读器会话广播落地都在仓里——合并时
+  /// 开着的那一章收到落地，关书 flush 不会把并进来的更新章状态盖回去。与
+  /// [_mergeReaderPositions] 同一纪律，没有自己的 LWW SQL。
   Future<void> _mergeMangaChapterStates() async {
-    final List<String> cols = await _columnsExceptId('manga_chapter_states');
-    final String colList = cols.join(', ');
-    String srcValue(String c) => switch (c) {
-      '"book_uid"' => _srcBookUidRekey,
-      '"updated_at"' || '"viewed_at"' => _landedStamp('s.$c'),
-      _ => 's.$c',
-    };
-    String setValue(String c) {
-      final String fromSrc =
-          '(SELECT ${srcValue(c)} FROM $_srcAlias.manga_chapter_states AS s '
-          'WHERE $_srcBookUidRekey = manga_chapter_states.book_uid '
-          'AND s.chapter_key = manga_chapter_states.chapter_key)';
-      if (c != '"viewed_at"') return fromSrc;
-      return 'NULLIF(MAX(COALESCE(manga_chapter_states.viewed_at, 0), '
-          'COALESCE($fromSrc, 0)), 0)';
-    }
-
-    final String selList = cols.map(srcValue).join(', ');
-    final ({String sql, String excluded}) guard = _notBlockedBookKey(
-      _srcBookKeyForTombstone,
-    );
-    await _target.write(
-      BackupMergeTable.mangaChapterStates,
-      'INSERT INTO manga_chapter_states ($colList) '
-      'SELECT $selList FROM $_srcAlias.manga_chapter_states AS s '
-      'WHERE NOT EXISTS (SELECT 1 FROM manga_chapter_states AS t '
-      'WHERE t.book_uid = $_srcBookUidRekey '
-      'AND t.chapter_key = s.chapter_key) '
-      'AND ${guard.sql}',
-      args: <Object?>[guard.excluded],
-    );
-    if (_fillMissingOnly) return;
-    final String setClause = cols
-        .where((String c) => c != '"book_uid"' && c != '"chapter_key"')
-        .map((String c) => '$c = ${setValue(c)}')
-        .join(', ');
-    await _target.write(
-      BackupMergeTable.mangaChapterStates,
-      'UPDATE manga_chapter_states SET $setClause '
-      'WHERE EXISTS (SELECT 1 FROM $_srcAlias.manga_chapter_states AS s '
-      'WHERE $_srcBookUidRekey = manga_chapter_states.book_uid '
-      'AND s.chapter_key = manga_chapter_states.chapter_key '
-      'AND ${_srcStampNewer('s.updated_at', 'manga_chapter_states.updated_at')})',
+    await _target.commitMangaChapterStates(
+      await _srcMangaChapterStates(),
+      guard: _progressGuard,
     );
   }
 
@@ -2827,7 +2806,8 @@ BackupMergeCoverage backupMergeCoverageOf(SyncKindId id) => switch (id) {
     kernelPending: 'BUG-5721',
   ),
   SyncKindId.mangaChapterProgress => const BackupMergeOwnStep(
-    'manga_chapter_states per-chapter LWW (_mergeMangaChapterStates)',
+    'manga_chapter_states through MangaProgressStore.adoptBackupStates '
+    '(per-shape owner verdict and landing broadcast, BUG-5841)',
     kernelPending: 'BUG-5721',
   ),
   SyncKindId.dictionaries => const BackupMergeOwnStep(

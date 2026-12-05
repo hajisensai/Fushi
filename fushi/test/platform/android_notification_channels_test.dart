@@ -159,8 +159,9 @@ void main() {
 
     test('插件建的两个渠道也用本地化名字', () {
       final String appModel = _read('lib/src/models/app_model.dart');
+      // 更新通知随 F7 第一轮拆进 AppUpdatesHost（#4904）。
       expect(
-        appModel,
+        _read('lib/src/models/app_updates_host.dart'),
         contains('androidChannelName: t.notification_channel_updates'),
         reason: 'flutter_local_notifications 每次发通知都会用传入名字重建渠道',
       );

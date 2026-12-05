@@ -8,7 +8,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/discovery/manga_source_catalog_section.dart'
     show mangaAddSourceHint;
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_shelf.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_source_block.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_widgets.dart';

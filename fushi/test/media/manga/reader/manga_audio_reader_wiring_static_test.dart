@@ -34,12 +34,18 @@ void main() {
 
   test('查词暂停在发起查词时同步按住，不等弹窗渲染信号（与小说 _pauseForLookup 同一时点）', () {
     final String select = _methodBody(
+      _read(<String>['reader', 'page', 'manga_lookup_mining_controller.dart']),
+      'Future<int> processSelection(',
+    );
+    // 查词制卡 controller 经宿主方法按住，页面的宿主实现就是页内来源的 lookupOpened。
+    expect(
       page,
-      'Future<int> _processMangaSelection(',
+      contains(
+        'void lookupHostOpenedOnPage() =>\n'
+        '      _readAloud.lookupOpened(MangaLookupSource.page);',
+      ),
     );
-    final int opened = select.indexOf(
-      '_readAloud.lookupOpened(MangaLookupSource.page)',
-    );
+    final int opened = select.indexOf('_host.lookupHostOpenedOnPage()');
     expect(opened, greaterThanOrEqualTo(0), reason: '发起查词处必须按住播放');
     // 路由到副屏的查词由 companion 来源按住：页内来源只在没路由走时登记，否则页内
     // 来源一直挂着，副屏关掉也放不了手。
@@ -50,7 +56,7 @@ void main() {
     );
     expect(
       opened,
-      lessThan(select.indexOf('await searchDictionaryResult(')),
+      lessThan(select.indexOf('await _host.searchDictionaryResult(')),
       reason: '必须在等查词结果之前同步暂停',
     );
     expect(
@@ -121,24 +127,30 @@ void main() {
 
   test('键盘路径经 resolveMangaAudioKeyTakeover 让有声接管空格 / 左右键', () {
     final String resolve = _methodBody(
-      page,
-      'MangaReaderInputAction? _resolveMangaKeyAction(',
+      _read(<String>['reader', 'page', 'manga_reader_input_controller.dart']),
+      'MangaReaderInputAction? _resolveKeyAction(',
     );
     expect(resolve, contains('resolveMangaAudioKeyTakeover('));
-    expect(resolve, contains('audioActive: _readAloud.active'));
+    expect(resolve, contains('audioActive: _host.inputHostReadAloudActive'));
+    expect(
+      page,
+      contains('bool get inputHostReadAloudActive => _readAloud.active;'),
+    );
     expect(resolve, contains('action: audio ?? corrected'));
   });
 
   test('滚动收起界面经 mangaScrollHideEffect 分流，悬浮态不碰持久隐藏', () {
-    expect(page, contains('_onReaderScrollHide(args.first as bool)'));
+    expect(page, contains('_chrome.onReaderScrollHide(args.first as bool)'));
+    final String chrome = _read(<String>[
+      'reader',
+      'page',
+      'manga_reader_chrome_controller.dart',
+    ]);
     final String handler = _methodBody(
-      page,
-      'void _onReaderScrollHide(bool hide) {',
+      chrome,
+      'void onReaderScrollHide(bool hide) {',
     );
     expect(handler, contains('mangaScrollHideEffect('));
-    expect(
-      page,
-      isNot(contains('if (_chromeVisible == hide) _toggleMangaChrome();')),
-    );
+    expect(chrome, isNot(contains('if (_visible == hide) toggleVisible();')));
   });
 }

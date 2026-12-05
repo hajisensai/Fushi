@@ -21,9 +21,9 @@
 ///   删除 `{ok, subscriptionId}`；检查 `{ok}`；
 /// - 错误统一成 [CtlFailure]（状态码 + 短码 + 消息），各宿主按自己的错误体编码：host 的
 ///   拒绝原样带 `reason`（`unsupported` / `disabled` / `not_found` / `provider_unavailable`），
-///   参数错误 400 `bad_request`，没有订阅能力 400 `unsupported`（沿用服务端既有的状态码与
-///   文案），后端要用户处理 409
-///   `action_required`；
+///   没有订阅能力 400 `unsupported`（沿用服务端既有的状态码与文案）；下载域异常（后端要用户
+///   处理 / 没配好 409 `action_required`、参数错误 400 `bad_request`……）按全仓唯一一张表
+///   换码（[downloadCtlFailure]，见 `download_failures.dart`）；
 /// - 不可逆操作（检查、删除）的表态只约束模型发起的调用：人手调用由各自的界面确认
 ///   （WebUI / 手机端的确认框）；例外是 app 控制通道上的删除
 ///   （[SubscriptionOpMount.deleteConfirmsEveryCaller]）：直连脚本没有确认界面，一直
@@ -36,11 +36,10 @@ import 'package:drift/drift.dart' show Value;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
     show VideoDownloadSubscriptionItemRow, VideoDownloadSubscriptionRow;
-import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show VideoDownloadPipelineActionRequired;
 import 'package:fushi_engine/media/video/download/video_download_subscription_filter.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart'
     show kVideoSubscriptionTitleExcludeKey, kVideoSubscriptionTitleIncludeKey;
+import 'package:fushi_engine/sync/downloads/download_failures.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
 
 /// 宿主注入的依赖。
@@ -67,7 +66,7 @@ List<FushiOp> buildSubscriptionOps(
       refusal: () => const CtlFailure.rejected('confirmation_required'),
     ),
   };
-  return <FushiOp>[
+  final List<FushiOp> ops = <FushiOp>[
     for (final SubscriptionOpKind kind in mount.kinds)
       switch (kind) {
         SubscriptionOpKind.list => mount.list.bind(
@@ -122,6 +121,11 @@ List<FushiOp> buildSubscriptionOps(
         ),
       },
   ];
+  // 订阅门面自己的拒绝先认，其余按下载域的唯一一张表（[downloadCtlFailure]）。
+  for (final FushiOp op in ops) {
+    op.route.bindFailureTranslator(_subscriptionFailure);
+  }
+  return mapDownloadFailures(ops);
 }
 
 /// 路径里的订阅 id（过 [validateHostSubscriptionId]，不合格 400）。
@@ -133,20 +137,17 @@ String _id(OpArgs args) {
   }
 }
 
-/// 订阅门面抛的类型化错误 → [CtlFailure]（三个宿主同一份映射）。
-Future<T> _guard<T>(Future<T> Function() body) async {
-  try {
-    return await body();
-  } on HostSubscriptionRejected catch (e) {
-    throw CtlFailure(e.status, e.reason, e.message);
-  } on VideoDownloadPipelineActionRequired catch (e) {
-    throw CtlFailure(409, 'action_required', e.message);
-  } on FormatException catch (e) {
-    throw CtlFailure.badRequest(e.message);
-  } on ArgumentError catch (e) {
-    throw CtlFailure.badRequest('${e.message}');
-  }
-}
+/// 订阅门面自己的拒绝 → [CtlFailure]（原样带 host 的状态码与 `reason`）。与下载域的表
+/// （[downloadCtlFailure]）一起接在每条订阅操作的路由上，三个宿主同一份。
+CtlFailure? _subscriptionFailure(Object error) => switch (error) {
+  HostSubscriptionRejected(
+    :final int status,
+    :final String reason,
+    :final String message,
+  ) =>
+    CtlFailure(status, reason, message),
+  _ => null,
+};
 
 /// 编辑参数 → 它改的订阅列（撤销按列取回旧值）。四条版本规则都落在 `filterJson`。
 const Map<String, String> _editColumns = <String, String>{
@@ -233,7 +234,7 @@ class _SubscriptionOps {
       await _find(host, id) ??
       (throw CtlFailure(404, 'not_found', 'unknown subscription: $id'));
 
-  Future<Map<String, Object?>> list() => _guard(() async {
+  Future<Map<String, Object?>> list() async {
     final HostSubscriptionHost? host = _opHost.host();
     if (host == null) {
       return const <String, Object?>{
@@ -252,9 +253,9 @@ class _SubscriptionOps {
           _rowToWire(row, catalog, itemCounts: counts[row.subscriptionId]),
       ],
     };
-  });
+  }
 
-  Future<Map<String, Object?>> get(String id) => _guard(() async {
+  Future<Map<String, Object?>> get(String id) async {
     final HostSubscriptionHost host = _host();
     final VideoDownloadSubscriptionRow row = await _requireRow(host, id);
     return _rowToWire(
@@ -262,9 +263,9 @@ class _SubscriptionOps {
       host.providerCatalog(),
       itemCounts: (await host.itemCounts())[id],
     );
-  });
+  }
 
-  Future<Map<String, Object?>> items(String id) => _guard(() async {
+  Future<Map<String, Object?>> items(String id) async {
     final List<VideoDownloadSubscriptionItemRow> rows = await _host().items(id);
     return <String, Object?>{
       'items': <Map<String, Object?>>[
@@ -282,9 +283,9 @@ class _SubscriptionOps {
           },
       ],
     };
-  });
+  }
 
-  Future<Map<String, Object?>> create(OpArgs args) => _guard(() async {
+  Future<Map<String, Object?>> create(OpArgs args) async {
     final HostSubscriptionHost host = _host();
     final SubscriptionProviderCatalog catalog = host.providerCatalog();
     final Map<String, Object?> request = <String, Object?>{
@@ -300,7 +301,7 @@ class _SubscriptionOps {
       'ok': true,
       'subscription': _rowToWire(row, catalog),
     };
-  });
+  }
 
   late final OpUndo createUndo = OpUndo(
     record: (OpArgs args, Map<String, Object?> before, Object? result) {
@@ -323,27 +324,26 @@ class _SubscriptionOps {
     },
   );
 
-  Future<Map<String, Object?>> check(String? id) => _guard(() async {
+  Future<Map<String, Object?>> check(String? id) async {
     await _host().checkNow(id);
     return const <String, Object?>{'ok': true};
-  });
+  }
 
-  Future<Map<String, Object?>> setEnabled(String id, bool enabled) =>
-      _guard(() async {
-        final HostSubscriptionHost host = _host();
-        await host.setEnabled(id, enabled);
-        return <String, Object?>{
-          'ok': true,
-          ..._rowToWire(await _requireRow(host, id), host.providerCatalog()),
-        };
-      });
+  Future<Map<String, Object?>> setEnabled(String id, bool enabled) async {
+    final HostSubscriptionHost host = _host();
+    await host.setEnabled(id, enabled);
+    return <String, Object?>{
+      'ok': true,
+      ..._rowToWire(await _requireRow(host, id), host.providerCatalog()),
+    };
+  }
 
   late final OpUndo setEnabledUndo = OpUndo(
-    capture: (OpArgs args) => _guard(() async {
+    capture: (OpArgs args) async {
       final String id = _id(args);
       final VideoDownloadSubscriptionRow row = await _requireRow(_host(), id);
       return <String, Object?>{'id': id, 'old': row.enabled};
-    }),
+    },
     record: (OpArgs args, Map<String, Object?> before, Object? result) {
       final bool enabled = args.boolean(SubscriptionOps.enabled)!;
       return OpUndoRecord(
@@ -436,7 +436,7 @@ class _SubscriptionOps {
     );
   }
 
-  Future<Map<String, Object?>> edit(OpArgs args) => _guard(() async {
+  Future<Map<String, Object?>> edit(OpArgs args) async {
     final HostSubscriptionHost host = _host();
     final VideoDownloadSubscriptionRow row = await _requireRow(host, _id(args));
     final VideoDownloadSubscriptionRuleEdit edit = await _parseEdit(
@@ -452,12 +452,12 @@ class _SubscriptionOps {
         host.providerCatalog(),
       ),
     };
-  });
+  }
 
   /// 撤销编辑：按列取回旧值直接写回（版本规则整份写回）；执行之后这几列又被改过 =
   /// superseded。
   late final OpUndo editUndo = OpUndo(
-    capture: (OpArgs args) => _guard(() async {
+    capture: (OpArgs args) async {
       final String id = _id(args);
       final List<String> columns = <String>{
         for (final String key in args.body.keys)
@@ -468,7 +468,7 @@ class _SubscriptionOps {
         'columns': columns,
         'old': _columns(await _requireRow(_host(), id), columns),
       };
-    }),
+    },
     record: (OpArgs args, Map<String, Object?> before, Object? result) {
       final List<String> columns = <String>[
         for (final Object? c in before['columns'] as List? ?? const <Object?>[])
@@ -545,8 +545,8 @@ class _SubscriptionOps {
     },
   );
 
-  Future<Map<String, Object?>> delete(String id) => _guard(() async {
+  Future<Map<String, Object?>> delete(String id) async {
     await _host().delete(id);
     return <String, Object?>{'ok': true, 'subscriptionId': id};
-  });
+  }
 }

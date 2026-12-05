@@ -393,6 +393,7 @@ void main() {
       final Future<void> done = adopted.wait(
         onReceiveProgress: (int r, int t) => seen.add(r),
       );
+      // 屏障：进度回调来自 attach 的回包，回调到了 attach 必已发出。
       await untilReal(() => seen.isNotEmpty, what: 'seen.isNotEmpty');
       expect(argsOf('attach')['id'], 'old-1');
       await nativeSends('progress', <String, Object?>{

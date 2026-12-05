@@ -1226,6 +1226,7 @@ void main() {
       expect(grabs.single.scaleWidth, kVideoFrameCoverPreviewWidth);
 
       await tester.tap(confirm);
+      // 屏障：最终封面先按确认的那一帧取原尺寸帧，再写进封面目录、登记进仓库。
       await pumpRealIoUntil(tester, () => repo.covers.isNotEmpty);
       expect(grabs, hasLength(2));
       expect(grabs.last.videoPath, '/abs/ep1.mkv');

@@ -47,18 +47,19 @@ SettingsDestination buildLocalServicesDestination() {
                 settingsContext.appModel.prefsRepo.fushiApiServerEnabled,
             onChanged: (SettingsContext settingsContext, bool value) async {
               // 从关到开时空 key 自动播种（见 setFushiApiServerEnabledByUser）。
-              await settingsContext.appModel.setFushiApiServerEnabledByUser(
-                value,
-              );
+              await settingsContext.appModel.browserExtensionHost
+                  .setFushiApiServerEnabledByUser(value);
               if (value) {
                 try {
-                  await settingsContext.appModel.startFushiApiServer();
+                  await settingsContext.appModel.browserExtensionHost
+                      .startFushiApiServer();
                 } on SyncServerPortInUseException {
                   // startFushiApiServer 已在抛出前把开关复位为 false。
                   _showFushiApiPortConflictSnackBar(settingsContext);
                 }
               } else {
-                await settingsContext.appModel.stopFushiApiServer();
+                await settingsContext.appModel.browserExtensionHost
+                    .stopFushiApiServer();
               }
               settingsContext.refresh();
             },
@@ -75,7 +76,9 @@ SettingsDestination buildLocalServicesDestination() {
             actionVisible: (SettingsContext c) =>
                 c.appModel.prefsRepo.fushiApiKey.isEmpty,
             onAction: (SettingsContext settingsContext) async {
-              final bool seeded = await settingsContext.appModel
+              final bool seeded = await settingsContext
+                  .appModel
+                  .browserExtensionHost
                   .seedFushiApiKeyIfEmpty();
               if (seeded) await _applyConfigChange(settingsContext);
               settingsContext.refresh();
@@ -264,7 +267,9 @@ Future<void> _editPort(SettingsContext settingsContext) async {
   if (raw == null) return;
   final int? port = parseFushiApiPort(raw);
   if (port == null || port == appModel.prefsRepo.fushiApiPort) return;
-  final bool changed = await appModel.changeFushiApiPort(port);
+  final bool changed = await appModel.browserExtensionHost.changeFushiApiPort(
+    port,
+  );
   _showSnackBar(
     settingsContext,
     changed ? t.fushi_api_port_changed : t.fushi_api_port_reverted(port: port),
@@ -281,7 +286,8 @@ int? parseFushiApiPort(String raw) {
 
 Future<void> _applyConfigChange(SettingsContext settingsContext) async {
   try {
-    await settingsContext.appModel.applyFushiApiServerConfigChange();
+    await settingsContext.appModel.browserExtensionHost
+        .applyFushiApiServerConfigChange();
   } on SyncServerPortInUseException {
     _showFushiApiPortConflictSnackBar(settingsContext);
   }
@@ -360,7 +366,7 @@ Future<void> _terminatePortOwnerAndRetry(
   await appModel.prefsRepo.setFushiApiServerEnabled(true);
   for (int attempt = 0; ; attempt++) {
     try {
-      await appModel.startFushiApiServer();
+      await appModel.browserExtensionHost.startFushiApiServer();
       break;
     } on SyncServerPortInUseException {
       if (attempt >= 1) {

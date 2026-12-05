@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -185,14 +186,14 @@ class GalWorkbenchEmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final FushiTypography type = context.fushiType;
-    final bool glass = isGlassDesign(context);
-    final Widget badge = glass
-        ? FushiIcon(
-            icon,
-            size: 48,
-            color: appleColorsOf(context).secondaryLabel,
-          )
-        : _GalEmptyBadge(icon: icon, tone: tone);
+    final Widget badge = FushiSkinSwitch(
+      apple: (BuildContext context) => FushiIcon(
+        icon,
+        size: 48,
+        color: appleColorsOf(context).secondaryLabel,
+      ),
+      material: (_) => _GalEmptyBadge(icon: icon, tone: tone),
+    );
     final List<Widget> parts = <Widget>[
       badge,
       Padding(
@@ -311,30 +312,14 @@ class GalWorkbenchStartTile extends StatelessWidget {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiTypography type = context.fushiType;
     final bool eink = isEinkTheme(context);
-    final bool glass = isGlassDesign(context);
-    final Color? fill;
-    final Color foreground;
-    final Color badgeFill;
-    final Color badgeForeground;
-    if (eink) {
-      fill = null;
-      foreground = cs.onSurface;
-      badgeFill = Colors.transparent;
-      badgeForeground = cs.onSurface;
-    } else if (glass) {
-      final FushiAppleColors apple = appleColorsOf(context);
-      fill = emphasized ? apple.accent : null;
-      foreground = emphasized ? Colors.white : apple.label;
-      badgeFill = emphasized
-          ? Colors.white.withValues(alpha: 0.22)
-          : apple.accent.withValues(alpha: 0.14);
-      badgeForeground = emphasized ? Colors.white : apple.accent;
-    } else {
-      fill = emphasized ? cs.primary : cs.surfaceContainerLowest;
-      foreground = emphasized ? cs.onPrimary : cs.onSurface;
-      badgeFill = emphasized ? cs.onPrimary : cs.primaryContainer;
-      badgeForeground = emphasized ? cs.primary : cs.onPrimaryContainer;
-    }
+    final _StepCardColors colors = _StepCardColors.of(
+      context,
+      emphasized: emphasized,
+    );
+    final Color? fill = colors.fill;
+    final Color foreground = colors.foreground;
+    final Color badgeFill = colors.badgeFill;
+    final Color badgeForeground = colors.badgeForeground;
     final Widget badge = DecoratedBox(
       decoration: ShapeDecoration(
         color: badgeFill,
@@ -357,11 +342,8 @@ class GalWorkbenchStartTile extends StatelessWidget {
         onTap: onTap,
         focusId: focusId,
         padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
-        // Apple 走全局卡片圆角 token（连续曲率由 FushiCard 的超椭圆外形负责），
-        // M3E 维持 20。
-        borderRadius: glass
-            ? fushiCardBorderRadius(context)
-            : const BorderRadius.all(Radius.circular(20)),
+        // 全局卡片圆角 token（Apple 连续曲率由 FushiCard 的超椭圆外形负责，M3E 20）。
+        borderRadius: fushiCardBorderRadius(context),
         child: Row(
           children: <Widget>[
             badge,
@@ -637,10 +619,74 @@ class GalWorkbenchCapabilityFace extends StatelessWidget
 
 /// 能力小卡 / 工具卡的浅底：MD3 surfaceContainerHigh、Apple secondaryFill、墨水屏
 /// 无底（由描边承担边界）。
-Color? galWorkbenchTileFill(BuildContext context) {
-  if (isEinkTheme(context)) return null;
-  if (isGlassDesign(context)) return appleColorsOf(context).secondaryFill;
-  return Theme.of(context).colorScheme.surfaceContainerHigh;
+Color? galWorkbenchTileFill(BuildContext context) =>
+    GalWorkbenchSkin.of(context).tileFill;
+
+/// galgame 工作台（抓取设置、查词样本、文本处理、游戏内查词）共用的样式契约：
+/// 字样与小卡浅底。
+///
+/// - 说明 / 次要文字：Apple 副标题字号（secondaryLabel）；M3E bodyMedium /
+///   bodySmall onSurfaceVariant。
+/// - 计数读数：Apple 副标题字号；M3E labelLarge。
+/// - 栏标题 / 小节标题：Apple 行标题字号 semibold；M3E titleMedium / titleSmall
+///   emphasized。
+/// - 小卡浅底：MD3 surfaceContainerHigh、Apple secondaryFill、墨水屏无底（由描边
+///   承担边界）。
+@immutable
+class GalWorkbenchSkin implements FushiSkinStyle {
+  const GalWorkbenchSkin({
+    required this.hintStyle,
+    required this.secondaryStyle,
+    required this.countStyle,
+    required this.paneTitleStyle,
+    required this.sectionTitleStyle,
+    required this.tileFill,
+  });
+
+  factory GalWorkbenchSkin.of(BuildContext context) =>
+      fushiStyleBySkin<GalWorkbenchSkin>(
+        context,
+        material: () {
+          final ThemeData theme = Theme.of(context);
+          final FushiTypography type = context.fushiType;
+          return GalWorkbenchSkin(
+            hintStyle: theme.textTheme.bodyMedium,
+            secondaryStyle: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            countStyle: type.labelLarge,
+            paneTitleStyle: type.titleMediumEmphasized,
+            sectionTitleStyle: type.titleSmallEmphasized,
+            tileFill: isEinkTheme(context)
+                ? null
+                : theme.colorScheme.surfaceContainerHigh,
+          );
+        },
+        apple: () {
+          final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
+          final TextStyle subtitle = metrics.subtitleStyle(context);
+          final TextStyle title = appleTextStyle(
+            context,
+            size: metrics.titleSize,
+            weight: FontWeight.w600,
+          );
+          return GalWorkbenchSkin(
+            hintStyle: subtitle,
+            secondaryStyle: subtitle,
+            countStyle: subtitle,
+            paneTitleStyle: title,
+            sectionTitleStyle: title,
+            tileFill: appleColorsOf(context).secondaryFill,
+          );
+        },
+      );
+
+  final TextStyle? hintStyle;
+  final TextStyle? secondaryStyle;
+  final TextStyle countStyle;
+  final TextStyle paneTitleStyle;
+  final TextStyle sectionTitleStyle;
+  final Color? tileFill;
 }
 
 /// 整卡可点的能力小卡（校准档案、对话校准）：[FushiCard] 出底、按压形变与焦点，
@@ -711,4 +757,53 @@ class GalWorkbenchTileGrid extends StatelessWidget {
       },
     );
   }
+}
+
+/// 步骤卡的色（样式契约）：强调卡（推荐的下一步）与普通卡各一套。MD3 强调卡
+/// primary 实底、普通卡 surfaceContainerLowest；Apple 强调卡 accent 实底 + 白字、
+/// 普通卡无底；墨水屏无底、正文色。
+@immutable
+class _StepCardColors implements FushiSkinStyle {
+  const _StepCardColors({
+    required this.fill,
+    required this.foreground,
+    required this.badgeFill,
+    required this.badgeForeground,
+  });
+
+  factory _StepCardColors.of(BuildContext context, {required bool emphasized}) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return fushiStyleBySkin<_StepCardColors>(
+      context,
+      material: () => isEinkTheme(context)
+          ? _StepCardColors(
+              fill: null,
+              foreground: cs.onSurface,
+              badgeFill: Colors.transparent,
+              badgeForeground: cs.onSurface,
+            )
+          : _StepCardColors(
+              fill: emphasized ? cs.primary : cs.surfaceContainerLowest,
+              foreground: emphasized ? cs.onPrimary : cs.onSurface,
+              badgeFill: emphasized ? cs.onPrimary : cs.primaryContainer,
+              badgeForeground: emphasized ? cs.primary : cs.onPrimaryContainer,
+            ),
+      apple: () {
+        final FushiAppleColors apple = appleColorsOf(context);
+        return _StepCardColors(
+          fill: emphasized ? apple.accent : null,
+          foreground: emphasized ? Colors.white : apple.label,
+          badgeFill: emphasized
+              ? Colors.white.withValues(alpha: 0.22)
+              : apple.accent.withValues(alpha: 0.14),
+          badgeForeground: emphasized ? Colors.white : apple.accent,
+        );
+      },
+    );
+  }
+
+  final Color? fill;
+  final Color foreground;
+  final Color badgeFill;
+  final Color badgeForeground;
 }

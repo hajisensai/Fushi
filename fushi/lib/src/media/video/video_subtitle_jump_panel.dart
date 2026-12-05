@@ -11,6 +11,7 @@ import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/video/video_m3e_panel_theme.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
+import 'package:fushi/src/media/video/video_subtitle_list_layout.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/shortcuts/platform_modifier_state.dart';
 import 'package:fushi/src/utils/components/fushi_adaptive_action_strip.dart';
@@ -38,6 +39,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
 
 export 'subtitle_transcript_text.dart';
+export 'video_subtitle_list_layout.dart';
 
 String formatCueTimestamp(int startMs) =>
     FushiTimeFormat.clock(Duration(milliseconds: startMs < 0 ? 0 : startMs));
@@ -607,11 +609,6 @@ class VideoSubtitleListHitTester {
       _impl?.call(globalPos, exactOnly: exactOnly);
 }
 
-/// 字幕列表的版式。[auto] = 按设计系统：M3E（非 Apple、非墨水屏）走中性深色浮动
-/// 面板 + 分段列表卡，否则走经典行（[SubtitleTranscriptRow]，Apple / 墨水屏的生产
-/// 路径）。[classic] / [m3e] 显式钉死一种（经典行的几何守卫测试钉 [classic]）。
-enum VideoSubtitleListLayout { auto, m3e, classic }
-
 /// 字幕列表页签（全部 / 收藏）。[Enum.name] 是持久化值（偏好键
 /// `video_subtitle_list_filter`），冻结不改名。
 enum VideoSubtitleListFilter { all, favorites }
@@ -673,7 +670,9 @@ class VideoSubtitleJumpPanel extends StatefulWidget {
   }) => switch (layout) {
     VideoSubtitleListLayout.m3e => true,
     VideoSubtitleListLayout.classic => false,
-    VideoSubtitleListLayout.auto => videoM3ePanelNeutral(context),
+    VideoSubtitleListLayout.auto =>
+      VideoPanelSkin.of(context).defaultSubtitleListLayout ==
+          VideoSubtitleListLayout.m3e,
   };
 
   /// 面板整列的不透明底色（唯一真相源）。面板外的东西要「看起来还是这块面板」时用它，
@@ -867,7 +866,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
   /// 走到它们（BUG-2040 之后列表只在用户把焦点带进来时才有焦点）。
   int _focusWithinIndex = -1;
 
-  /// 本帧是否走 M3E 中性深色面板（[videoM3ePanelNeutral]），测量与渲染同源。
+  /// 本帧是否走 M3E 中性深色面板（[VideoPanelSkin.defaultSubtitleListLayout]），测量与渲染同源。
   bool _m3e = false;
   late bool _autoScroll = widget.initialAutoScroll;
 

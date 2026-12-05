@@ -75,22 +75,27 @@ class ImportBlockIconButton extends StatelessWidget {
   final bool enabled;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(apple: _buildApple, material: _buildMaterial);
+
+  /// Apple：行尾的强调色图标钮，不画块色圆底。
+  Widget _buildApple(BuildContext context) {
     final VoidCallback? tap = onTap;
-    if (isGlassDesign(context)) {
-      // Apple：行尾的强调色图标钮，不画块色圆底。
-      final FushiAppleColors apple = appleColorsOf(context);
-      return FushiIconButton(
-        icon: icon,
-        tooltip: tooltip,
-        size: FushiAppleMetrics.of(context).leadingIconSize,
-        isWideTapArea: true,
-        enabled: enabled && tap != null,
-        enabledColor: apple.accent,
-        disabledColor: apple.tertiaryLabel,
-        onTap: tap == null ? null : () async => tap(),
-      );
-    }
+    final FushiAppleColors apple = appleColorsOf(context);
+    return FushiIconButton(
+      icon: icon,
+      tooltip: tooltip,
+      size: FushiAppleMetrics.of(context).leadingIconSize,
+      isWideTapArea: true,
+      enabled: enabled && tap != null,
+      enabledColor: apple.accent,
+      disabledColor: apple.tertiaryLabel,
+      onTap: tap == null ? null : () async => tap(),
+    );
+  }
+
+  Widget _buildMaterial(BuildContext context) {
+    final VoidCallback? tap = onTap;
     return FushiIconButton(
       icon: icon,
       tooltip: tooltip,
@@ -942,49 +947,48 @@ class ImportSectionBlock extends StatelessWidget {
   final Widget? trailing;
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      // Apple：一组表单行（分组外标题 + inset grouped 分组），不画块色与 glyph。
-      // 每个字段一行：直接是输入框的由分组排成 iOS / macOS 表单行
-      // （[FushiAppleFormRowScope]，标题当占位 / 左标题，无填充框），其余件
-      // （提示条、按钮、组合行）按行内边距排在自己的一行里。
-      final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-      final Widget? tail = trailing;
-      Widget padded(Widget child) => Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: metrics.rowHorizontal,
-          vertical: metrics.rowHorizontal * 0.75,
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(apple: _buildApple, material: _buildMaterial);
+
+  /// Apple：一组表单行（分组外标题 + inset grouped 分组），不画块色与 glyph。
+  /// 每个字段一行：直接是输入框的由分组排成 iOS / macOS 表单行
+  /// （[FushiAppleFormRowScope]，标题当占位 / 左标题，无填充框），其余件
+  /// （提示条、按钮、组合行）按行内边距排在自己的一行里。
+  Widget _buildApple(BuildContext context) {
+    final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
+    final Widget? tail = trailing;
+    Widget padded(Widget child) => Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: metrics.rowHorizontal,
+        vertical: metrics.rowHorizontal * 0.75,
+      ),
+      child: child,
+    );
+    final List<Widget> rows = <Widget>[
+      for (final Widget child in children)
+        child is FushiAppleFormRowField ? child : padded(child),
+    ];
+    if (tail != null) {
+      // 尾部（可折叠的高级字段）贴在最后一行下面，收起时不多出一行分隔。
+      final Widget? last = rows.isEmpty ? null : rows.removeLast();
+      rows.add(
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            if (last != null) FushiAppleFormRowScope.wrapRow(last),
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: metrics.rowHorizontal),
+              child: tail,
+            ),
+          ],
         ),
-        child: child,
-      );
-      final List<Widget> rows = <Widget>[
-        for (final Widget child in children)
-          child is FushiAppleFormRowField ? child : padded(child),
-      ];
-      if (tail != null) {
-        // 尾部（可折叠的高级字段）贴在最后一行下面，收起时不多出一行分隔。
-        final Widget? last = rows.isEmpty ? null : rows.removeLast();
-        rows.add(
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              if (last != null) FushiAppleFormRowScope.wrapRow(last),
-              Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: metrics.rowHorizontal,
-                ),
-                child: tail,
-              ),
-            ],
-          ),
-        );
-      }
-      return AdaptiveSettingsSection(
-        title: title ?? groupTitle,
-        children: rows,
       );
     }
+    return AdaptiveSettingsSection(title: title ?? groupTitle, children: rows);
+  }
+
+  Widget _buildMaterial(BuildContext context) {
     final FushiCoverBlockColors colors = importToneColors(context, tone);
     final bool eink = isEinkTheme(context);
     final IconData? glyph = icon;

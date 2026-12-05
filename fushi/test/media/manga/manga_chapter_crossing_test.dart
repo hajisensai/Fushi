@@ -4,7 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
-import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_page_pure.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_chapter_loader.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
 /// 跨章两条回归（用户反馈 qMRtA75fhO）：
@@ -15,6 +16,9 @@ import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 void main() {
   final String source = File(
     'lib/src/media/manga/reader/manga_fushi_page.dart',
+  ).readAsStringSync();
+  final String loaderSource = File(
+    'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
   ).readAsStringSync();
 
   String body(String signature, String nextSignature) {
@@ -124,11 +128,23 @@ void main() {
     });
 
     test('换章装载中有可见的加载指示（接线）', () {
+      // 界面层拆到 MangaReaderChromeLayer（L4 第 6 批），加载指示在那里画。
+      final String layer = File(
+        'lib/src/media/manga/reader/page/manga_reader_chrome_layer.dart',
+      ).readAsStringSync();
       expect(
         source,
+        contains('Positioned.fill(child: MangaReaderChromeLayer(host: this))'),
+      );
+      expect(
+        layer,
         contains('Positioned.fill(child: _buildChapterSwitchingOverlay())'),
       );
-      expect(source, contains('visible: _switchingChapter,'));
+      expect(layer, contains('visible: host.chromeHostSwitchingChapter,'));
+      expect(
+        source,
+        contains('bool get chromeHostSwitchingChapter => _switchingChapter;'),
+      );
     });
 
     test('章末不再弹「下一章」卡片', () {
@@ -156,9 +172,13 @@ void main() {
       );
       expect(switchBody, contains('explicitInitialPage: initialPage,'));
 
-      final String open = body(
-        'Future<void> _openShelfChapter({',
-        'Future<bool> _openStreamingChapter({',
+      final int openStart = loaderSource.indexOf(
+        'Future<void> openShelfChapter({',
+      );
+      expect(openStart, greaterThanOrEqualTo(0));
+      final String open = loaderSource.substring(
+        openStart,
+        loaderSource.indexOf('Future<bool> _openStreamingChapter({', openStart),
       );
       expect(
         open,
@@ -169,7 +189,7 @@ void main() {
       // 起始页在页数已知处钳到末页：本地卷 / 已下载章走 _presentPayload，
       // 在线直读的落点页也用同一个钳位（落点页就是先取的那一页）。
       expect(
-        source,
+        loaderSource,
         contains(
           'restoredPage = initialPage.clamp(\n'
           '        0,\n'
@@ -178,7 +198,7 @@ void main() {
         ),
       );
       expect(
-        source,
+        loaderSource,
         contains('final int landing = initialPage.clamp(0, pages.length - 1);'),
       );
       expect(kMangaLandOnLastPage.clamp(0, 41), 41);

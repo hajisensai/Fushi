@@ -7,8 +7,9 @@ import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart'
         mangaControllerBlockText,
         mangaControllerFirstTextBlock,
         mangaControllerGraphemesFromCursor,
-        mangaControllerLookupQuery,
         mangaControllerNextTextBlock;
+import 'package:fushi/src/media/manga/reader/page/manga_selection_dispatch.dart'
+    show mangaControllerLookupQuery;
 import 'package:fushi/src/media/shared/controller_lookup_steps.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart'
     show musicControllerNextTextLine;

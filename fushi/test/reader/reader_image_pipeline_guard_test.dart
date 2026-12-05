@@ -77,17 +77,28 @@ void main() {
       // （`...direction, )`），判据只钉「预热实参是 当前章 + 方向」。
       expect(
         RegExp(
-          r'_prefetchAdjacentChapterImages\(\s*_currentChapter\s*\+\s*_chapterAdvanceDirection\s*,?\s*\)',
+          r'_prefetchAdjacentChapterImages\(\s*_currentChapter\s*\+\s*_pageTurn\.advanceDirection\s*,?\s*\)',
         ).hasMatch(src),
         isTrue,
         reason: '倒着读时必须预热上一章，而不是刚离开的那一章',
       );
+      // 方向在唯一的导航采样点 _beginNavigation 交给 ReaderPageTurnController 更新。
       expect(
-        src.contains(
-          '_chapterAdvanceDirection = chapter > previousChapter ? 1 : -1;',
-        ),
+        RegExp(
+          r'_pageTurn\.beginNavigation\( fromChapter: previousChapter, toChapter: chapter,',
+        ).hasMatch(src),
         isTrue,
         reason: '方向必须在唯一的导航采样点 _beginNavigation 更新',
+      );
+      final String controller = File(
+        'lib/src/pages/implementations/reader_fushi/controllers/'
+        'reader_page_turn_controller.dart',
+      ).readAsStringSync().replaceAll(RegExp(r'\s+'), ' ');
+      expect(
+        controller.contains(
+          '_advanceDirection = toChapter > fromChapter ? 1 : -1;',
+        ),
+        isTrue,
       );
     });
   });

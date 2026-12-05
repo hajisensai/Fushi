@@ -78,6 +78,7 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/official_links.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_anki/fushi_anki.dart'
     show AnkiDeck, AnkiNoteType, AnkiSettings;
 import 'package:fushi_audio/fushi_audio.dart'
@@ -323,7 +324,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
       widget.systemPermissions ??
       (Platform.isAndroid
           ? AppOnboardingSystemPermissions(
-              updateFeed: appModelNoUpdate.updateFeedService,
+              updateFeed: ref.read(appUpdatesProvider).feed,
               permissionService: appModelNoUpdate.platformServices.permission,
             )
           : null);
@@ -1487,7 +1488,11 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
               necessity: OnboardingActionNecessity.recommended,
               onPressed: appModel.prefsRepo.fushiApiServerEnabled
                   ? () => launchUrl(
-                      Uri.parse(appModel.browserExtensionTestPageUrl),
+                      Uri.parse(
+                        appModel
+                            .browserExtensionHost
+                            .browserExtensionTestPageUrl,
+                      ),
                       mode: LaunchMode.externalApplication,
                     )
                   : null,
@@ -1710,10 +1715,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
 
   Widget _buildWelcomeStep() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final SettingsContext settingsContext = createSettingsContext(
-      appModel: appModel,
-      ref: ref,
-    );
+    final SettingsContext settingsContext = createSettingsContext(ref: ref);
     return _OnboardingStepList(
       children: <Widget>[
         OnboardingStepHero(
@@ -2413,14 +2415,22 @@ class OnboardingProgressBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme colors = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
     final FushiSpringSpec spring = context.fushiMotion.spatialDefault;
-    final Color done = glass ? appleColorsOf(context).accent : colors.primary;
-    final Color track = glass
-        ? appleColorsOf(context).fill
-        : isEinkTheme(context)
-        ? colors.outlineVariant
-        : colors.secondaryContainer;
+    final _StepTrackStyle style = fushiStyleBySkin<_StepTrackStyle>(
+      context,
+      // M3E：secondaryContainer 轨（墨水屏 outlineVariant），当前段加粗到 8。
+      material: () => _StepTrackStyle(
+        track: isEinkTheme(context)
+            ? colors.outlineVariant
+            : colors.secondaryContainer,
+        currentHeight: 8,
+      ),
+      // Apple：systemFill 细轨，各段等高。
+      apple: () =>
+          _StepTrackStyle(track: appleColorsOf(context).fill, currentHeight: 4),
+    );
+    final Color done = FushiRoleColors.of(context).accent;
+    final Color track = style.track;
     return Semantics(
       label: '${current + 1} / $total',
       child: Padding(
@@ -2448,7 +2458,7 @@ class OnboardingProgressBar extends StatelessWidget {
                               duration: spring.duration,
                               curve: spring.curve,
                               // Apple 不做长高：iOS 分段指示是一条等粗细线。
-                              height: !glass && i == current ? 8 : 4,
+                              height: i == current ? style.currentHeight : 4,
                               decoration: BoxDecoration(
                                 color: i <= current ? done : track,
                                 borderRadius: tokens.radii.chipRadius,
@@ -2565,10 +2575,11 @@ class OnboardingStepHero extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        if (isGlassDesign(context))
-          FushiNeutralIconBadge(icon: icon, size: 64, iconSize: 32)
-        else
-          OnboardingHeroIllustration(icon: icon),
+        FushiSkinSwitch(
+          apple: (_) =>
+              FushiNeutralIconBadge(icon: icon, size: 64, iconSize: 32),
+          material: (_) => OnboardingHeroIllustration(icon: icon),
+        ),
         SizedBox(height: tokens.spacing.card),
         Text(title, style: type.headlineMediumEmphasized),
         SizedBox(height: tokens.spacing.gap),
@@ -2809,9 +2820,7 @@ class OnboardingFeatureTile extends StatelessWidget {
                         key: const ValueKey<String>(
                           'onboarding_feature_checked',
                         ),
-                        color: isGlassDesign(context)
-                            ? appleColorsOf(context).accent
-                            : colors.primary,
+                        color: FushiRoleColors.of(context).accent,
                       )
                     : DecoratedBox(
                         key: const ValueKey<String>(
@@ -3515,17 +3524,28 @@ class OnboardingSampleSentenceCard extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     // 示例句是卡片里的高亮信息块。M3E：tertiaryContainer 饱和色块（与主色的
     // 填充按钮区分开）；Apple：中性 tertiaryFill 填充，强调色只上在手势图标上。
-    final bool glass = isGlassDesign(context);
     final ColorScheme colors = theme.colorScheme;
-    final Color foreground = glass
-        ? fushiNeutralBlockForeground(context)
-        : colors.onTertiaryContainer;
-    final Color secondary = glass
-        ? fushiNeutralSecondaryForeground(context)
-        : colors.onTertiaryContainer.withValues(alpha: 0.78);
+    final _SampleBlockStyle style = fushiStyleBySkin<_SampleBlockStyle>(
+      context,
+      material: () => _SampleBlockStyle(
+        tone: FushiCardTone.tertiary,
+        foreground: colors.onTertiaryContainer,
+        secondary: colors.onTertiaryContainer.withValues(alpha: 0.78),
+        glyph: colors.onTertiaryContainer,
+      ),
+      apple: () => _SampleBlockStyle(
+        fill: fushiNeutralBlockColor(context),
+        tone: FushiCardTone.neutral,
+        foreground: fushiNeutralBlockForeground(context),
+        secondary: fushiNeutralSecondaryForeground(context),
+        glyph: fushiAccentForeground(context),
+      ),
+    );
+    final Color foreground = style.foreground;
+    final Color secondary = style.secondary;
     return FushiCard(
-      color: glass ? fushiNeutralBlockColor(context) : null,
-      tone: glass ? FushiCardTone.neutral : FushiCardTone.tertiary,
+      color: style.fill,
+      tone: style.tone,
       onTap: onTap,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -3533,11 +3553,7 @@ class OnboardingSampleSentenceCard extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              FushiIcon(
-                FushiIcons.touch,
-                size: 18,
-                color: glass ? fushiAccentForeground(context) : foreground,
-              ),
+              FushiIcon(FushiIcons.touch, size: 18, color: style.glyph),
               SizedBox(width: tokens.spacing.gap / 2),
               Text(
                 t.onboarding_sample_sentence_label,
@@ -3559,4 +3575,38 @@ class OnboardingSampleSentenceCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 引导页步骤条的两套外观：轨道色与当前段高度。
+@immutable
+final class _StepTrackStyle implements FushiSkinStyle {
+  const _StepTrackStyle({required this.track, required this.currentHeight});
+
+  /// 未到段的轨道色。
+  final Color track;
+
+  /// 当前段的高度（其余段 4）。
+  final double currentHeight;
+}
+
+/// 示例句高亮块的两套外观：M3E 是 tertiaryContainer 饱和色块（与主色的填充按钮
+/// 区分开）；Apple 是中性 tertiaryFill 填充，强调色只上在手势图标上。
+@immutable
+final class _SampleBlockStyle implements FushiSkinStyle {
+  const _SampleBlockStyle({
+    this.fill,
+    required this.tone,
+    required this.foreground,
+    required this.secondary,
+    required this.glyph,
+  });
+
+  /// 显式底色；null = 按 [tone] 取卡片色调底。
+  final Color? fill;
+  final FushiCardTone tone;
+  final Color foreground;
+  final Color secondary;
+
+  /// 手势图标色。
+  final Color glyph;
 }

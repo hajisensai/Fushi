@@ -32,26 +32,37 @@ extension _VideoControlsTheme on _VideoFushiPageState {
     VideoControlLayout layout,
   ) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    // Apple 分支只覆盖少数外观字段；MD3 分支一律回填 fork 构造器默认值（[fork]），
-    // 与「不传」逐像素等价。
-    final bool apple = _appleChrome;
+    // 两套设计系统的差异都在 [_VideoChromeSkin]：MD3 一律回填 fork 构造器默认值
+    // （[fork]），与「不传」逐像素等价；Apple 只覆盖少数外观字段。
+    final _VideoChromeSkin skin = _chromeSkin;
     const MaterialDesktopVideoControlsThemeData fork =
         MaterialDesktopVideoControlsThemeData();
+    final _VideoDesktopSeekBarLook seekBar = skin.desktopSeekBar(
+      this,
+      controller,
+      defaults: (
+        radius: fork.seekBarRadius,
+        height: fork.seekBarHeight,
+        hoverHeight: fork.seekBarHoverHeight,
+        thumbSize: fork.seekBarThumbSize,
+        color: fork.seekBarColor,
+        hoverColor: fork.seekBarHoverColor,
+        bufferColor: fork.seekBarBufferColor,
+        trackBuilder: null,
+        margin: EdgeInsets.symmetric(horizontal: _videoSeekBarSideInset),
+        display: _controlsDensity.showSeekBar,
+      ),
+    );
+    final EdgeInsets topBarMargin = skin.desktopTopBarMargin;
     return MaterialDesktopVideoControlsThemeData(
       // 无操作 2 秒后控制条自动隐藏（TODO-056，media_kit 默认 3 秒偏长）。
       controlsHoverDuration: const Duration(seconds: 2),
       // M3E 浮动工具栏：顶栏胶囊离播放区上沿留一点呼吸（左右沿用 fork 默认 16）。
       // 桌面自绘顶栏在播放页悬停才浮出、画面铺满整窗：胶囊再让出它的高度，
       // 浮出的窗口按钮不压住顶栏（用户 2026-10-30）。
-      topButtonBarMargin:
-          (apple
-                  ? fork.topButtonBarMargin
-                  : const EdgeInsets.fromLTRB(16, 8, 16, 0))
-              .copyWith(
-                top:
-                    (apple ? fork.topButtonBarMargin.top : 8) +
-                    FushiDesktopTitleBar.immersiveCaptionInset,
-              ),
+      topButtonBarMargin: topBarMargin.copyWith(
+        top: topBarMargin.top + FushiDesktopTitleBar.immersiveCaptionInset,
+      ),
       // 中途缓冲圈带网络流读取速度（本地文件与 fork 默认外观一致）。
       bufferingIndicatorBuilder: (_) => VideoBufferingIndicator(
         readSpeed: _networkReadSpeedOf(controller),
@@ -65,7 +76,7 @@ extension _VideoControlsTheme on _VideoFushiPageState {
       // 画面、淡出时剩灰色空胶囊（用户 2026-11-24「视频也是，会闪」）。显隐交给
       // [fushiChromeFade]：玻璃走着色器 visibility，非玻璃控件各自
       // [FushiGlassPresenceFade]。MD3 传 null = fork 原样的整层 Opacity。
-      controlsFadeBuilder: apple ? fushiChromeFade : null,
+      controlsFadeBuilder: skin.controlsFade,
       // TODO-364：media_kit 控制条把它**真实**的 `visible` 推进这个 notifier，字幕避让
       // 唯一消费它（见 [_mediaKitControlsVisible] / [_applyControlsVisibilityFromMediaKit]），
       // 不再另建镜像 + 第二个 Timer（旧实现两套计时相位反 = 本 BUG 根因）。
@@ -180,45 +191,26 @@ extension _VideoControlsTheme on _VideoFushiPageState {
       // M3E 浮动工具栏（2026-10-05）：同样不要整屏暗化——控件是悬浮胶囊、自带底色，
       // 画面不被任何贴边实体栏或渐变遮挡；控件隐藏后就是纯画面。
       backdropColor: const Color(0x00000000),
-      seekBarRadius: apple ? 999 : fork.seekBarRadius,
-      seekBarHeight: apple ? _videoSeekBarTrackHeight : fork.seekBarHeight,
-      seekBarHoverHeight: apple
-          ? _VideoFushiPageState._videoAppleSeekBarActiveHeightBase *
-                _videoUiScale
-          : fork.seekBarHoverHeight,
-      seekBarColor: apple ? const Color(0x40FFFFFF) : fork.seekBarColor,
-      seekBarHoverColor: apple
-          ? const Color(0x1FFFFFFF)
-          : fork.seekBarHoverColor,
-      seekBarBufferColor: apple
-          ? const Color(0x66FFFFFF)
-          : fork.seekBarBufferColor,
-      seekBarThumbSize: apple ? 0 : fork.seekBarThumbSize,
+      seekBarRadius: seekBar.radius,
+      seekBarHeight: seekBar.height,
+      seekBarHoverHeight: seekBar.hoverHeight,
+      seekBarColor: seekBar.color,
+      seekBarHoverColor: seekBar.hoverColor,
+      seekBarBufferColor: seekBar.bufferColor,
+      seekBarThumbSize: seekBar.thumbSize,
       // 两套设计系统都内缩到浮动底栏里（Apple 玻璃胶囊 / M3E 轨道槽对齐胶囊外缘）。
       // Apple 桌面行内进度条：道宽由底部条排版给定，不再内缩。
-      seekBarMargin: _appleInlineSeekLane
-          ? EdgeInsets.zero
-          : EdgeInsets.symmetric(horizontal: _videoSeekBarSideInset),
+      seekBarMargin: seekBar.margin,
       // MD3 Expressive：进度条轨道交给宿主画（波浪已播段 / 竖条手柄 / 时间气泡 /
       // 字幕密度刻度，[VideoM3eSeekTrack]）；手势、seek 落点与上面的回调仍归 fork。
-      seekBarTrackBuilder: apple
-          ? null
-          : (BuildContext _, VideoSeekBarVisual visual) =>
-                _m3eSeekTrack(controller, visual),
+      seekBarTrackBuilder: seekBar.trackBuilder,
       // Apple 桌面：单行玻璃条外缘离播放区左右 [kVideoAppleChromeEdgeInset]。
-      bottomButtonBarMargin: apple
-          ? EdgeInsets.fromLTRB(
-              kVideoAppleChromeEdgeInset,
-              0,
-              kVideoAppleChromeEdgeInset,
-              _floatingChromeBottomLift,
-            )
-          : EdgeInsets.fromLTRB(
-              _videoM3eBottomBarSideInset,
-              0,
-              _videoM3eBottomBarSideInset,
-              _floatingChromeBottomLift,
-            ),
+      bottomButtonBarMargin: EdgeInsets.fromLTRB(
+        skin.desktopBottomBarSideInset,
+        0,
+        skin.desktopBottomBarSideInset,
+        _floatingChromeBottomLift,
+      ),
       // 控制条几何随密度档缩小（小窗 / 窄窗，见 video_controls_density.dart）。
       // 字幕避让的 reserve 乘的是同一个 [_controlsDensityScale]，两边同一口径。
       buttonBarHeight: _videoButtonBarHeight * _controlsDensityScale,
@@ -239,7 +231,7 @@ extension _VideoControlsTheme on _VideoFushiPageState {
       // （`displaySeekBar`，默认 true），本仓此前从未设过。
       // Apple 桌面：进度条在底部条行内（[_appleInlineSeekLaneContent] 自己挂
       // [MaterialDesktopSeekBar]），fork 不再单独画一条。
-      displaySeekBar: _controlsDensity.showSeekBar && !_appleInlineSeekLane,
+      displaySeekBar: seekBar.display,
       // 方案 D（BUG-1864 同源缺口）：media_kit 这层**故意留空**，不再是视频快捷键的
       // 挂载点。它只包 `AdaptiveVideoControls` 子树，而字幕列表 / 剧集轨 / 侧栏是
       // `Video` 的**兄弟**——焦点一进面板（[PanelFocusScope] 会主动抢），整张表就够不
@@ -255,7 +247,7 @@ extension _VideoControlsTheme on _VideoFushiPageState {
       // 相同的 −Ns / 播放暂停 / +Ns，键盘（空格 / Enter / 方向键）走整页快捷键表，
       // 桌面触屏有单击切控制栏 + 双击暂停 / 快退快进。fork 默认值本就是空表，这里
       // 显式传空是为了让「桌面中央无键」成为一处可见的决定。缓冲指示不受影响。
-      primaryButtonBar: _m3eCenterControlsBar(controller, desktop: true),
+      primaryButtonBar: skin.centerControls(this, controller, desktop: true),
       // 视频内顶栏（替代被删的 Scaffold AppBar，BUG-102）：左右按钮和标题均从用户布局
       // slot 渲染；标题仍监听 _titleNotifier。
       topButtonBar: <Widget>[
@@ -267,49 +259,7 @@ extension _VideoControlsTheme on _VideoFushiPageState {
         // mini chrome 提供（[_buildMiniWindowTopChrome]）。
         // Apple（Cupertino，判据唯一 `isGlassDesign`）：方案 C 分层顶栏
         // （apple_chrome.part.dart）；M3E 原样走下面的槽位顶栏。
-        if (apple)
-          ..._appleTopButtonBar(controller, layout, desktop: true)
-        else if (_controlsDensity.showTopBar)
-          Expanded(
-            // MD3 Expressive：显隐时顶栏上滑（叠在 fork 的淡入淡出上）。
-            child: VideoM3eChromeSlide(
-              enabled: !apple,
-              visible: _mediaKitControlsVisible,
-              hiddenOffset: Offset(0, -24 * _videoUiScale),
-              child: VideoTopBarSlots(
-                leftLead: _topBarSlotGroup(
-                  VideoControlSlot.topLeft,
-                  controller,
-                  layout: layout,
-                  desktop: true,
-                  segment: VideoTopBarSegment.lead,
-                ),
-                leftTail: _topBarSlotGroup(
-                  VideoControlSlot.topLeft,
-                  controller,
-                  layout: layout,
-                  desktop: true,
-                  segment: VideoTopBarSegment.tail,
-                ),
-                title: _topBarTitle(),
-                titlePlacement: _topBarTitlePlacement(),
-                rightLead: _topBarSlotGroup(
-                  VideoControlSlot.topRight,
-                  controller,
-                  layout: layout,
-                  desktop: true,
-                  segment: VideoTopBarSegment.lead,
-                ),
-                rightTail: _topBarSlotGroup(
-                  VideoControlSlot.topRight,
-                  controller,
-                  layout: layout,
-                  desktop: true,
-                  segment: VideoTopBarSegment.tail,
-                ),
-              ),
-            ),
-          ),
+        ...skin.topButtonBar(this, controller, layout, desktop: true),
       ],
       bottomButtonBar: <Widget>[
         // 三区 Stack 布局把 play 钉在几何中心（BUG-257）：左时间 / 右尾部按钮 / 居中
@@ -321,20 +271,7 @@ extension _VideoControlsTheme on _VideoFushiPageState {
         // 即系统画中画那种观感）；系统画中画下连三键也不画（系统自带控件）。
         // Apple：方案 C 底栏（桌面单行条、进度条行内 / 触屏两枚胶囊），播放 / ±N
         // 在底栏首位，画面中央不放控件。M3E 原样。
-        if (apple)
-          ..._appleBottomButtonBar(controller, layout, desktop: true)
-        else if (_controlsDensity.showBottomButtonBar)
-          Expanded(
-            // MD3 Expressive：显隐时底栏小胶囊 spring 下滑。
-            child: VideoM3eChromeSlide(
-              enabled: !apple,
-              visible: _mediaKitControlsVisible,
-              hiddenOffset: Offset(0, 24 * _videoUiScale),
-              child: FushiGlassPresenceFade(
-                child: _centeredBottomControlBar(controller, desktop: true),
-              ),
-            ),
-          ),
+        ...skin.bottomButtonBar(this, controller, layout, desktop: true),
       ],
     );
   }
@@ -342,6 +279,75 @@ extension _VideoControlsTheme on _VideoFushiPageState {
   /// 触屏横滑 seek 的增量换算（移动控制条与桌面触屏共用，BUG-1485）：
   /// [VideoHorizontalSeekGesture]「拖过整屏 = 固定一段时长」，档位现读
   /// [_asbConfig.dragSeekSensitivity]，设置改完立即生效。
+  /// M3E 顶栏（[_VideoChromeSkin.topButtonBar]）：一条 [VideoTopBarSlots]，左右各两段
+  /// 按钮组夹着标题，整条随显隐弹簧滑入。
+  List<Widget> _m3eTopButtonBar(
+    VideoPlayerController controller,
+    VideoControlLayout layout, {
+    required bool desktop,
+  }) => <Widget>[
+    if (_controlsDensity.showTopBar)
+      Expanded(
+        // MD3 Expressive：显隐时顶栏上滑（叠在 fork 的淡入淡出上）。
+        child: VideoM3eChromeSlide(
+          enabled: true,
+          visible: _mediaKitControlsVisible,
+          hiddenOffset: Offset(0, -24 * _videoUiScale),
+          child: VideoTopBarSlots(
+            leftLead: _topBarSlotGroup(
+              VideoControlSlot.topLeft,
+              controller,
+              layout: layout,
+              desktop: desktop,
+              segment: VideoTopBarSegment.lead,
+            ),
+            leftTail: _topBarSlotGroup(
+              VideoControlSlot.topLeft,
+              controller,
+              layout: layout,
+              desktop: desktop,
+              segment: VideoTopBarSegment.tail,
+            ),
+            title: _topBarTitle(),
+            titlePlacement: _topBarTitlePlacement(),
+            rightLead: _topBarSlotGroup(
+              VideoControlSlot.topRight,
+              controller,
+              layout: layout,
+              desktop: desktop,
+              segment: VideoTopBarSegment.lead,
+            ),
+            rightTail: _topBarSlotGroup(
+              VideoControlSlot.topRight,
+              controller,
+              layout: layout,
+              desktop: desktop,
+              segment: VideoTopBarSegment.tail,
+            ),
+          ),
+        ),
+      ),
+  ];
+
+  /// M3E 底栏（[_VideoChromeSkin.bottomButtonBar]）：居中的一条浮动按钮簇。
+  List<Widget> _m3eBottomButtonBar(
+    VideoPlayerController controller, {
+    required bool desktop,
+  }) => <Widget>[
+    if (_controlsDensity.showBottomButtonBar)
+      Expanded(
+        // MD3 Expressive：显隐时底栏小胶囊 spring 下滑。
+        child: VideoM3eChromeSlide(
+          enabled: true,
+          visible: _mediaKitControlsVisible,
+          hiddenOffset: Offset(0, 24 * _videoUiScale),
+          child: FushiGlassPresenceFade(
+            child: _centeredBottomControlBar(controller, desktop: desktop),
+          ),
+        ),
+      ),
+  ];
+
   Duration _resolveTouchSeekDelta({
     required double dragDx,
     required double surfaceWidth,
@@ -379,9 +385,21 @@ extension _VideoControlsTheme on _VideoFushiPageState {
         _videoBottomSystemInset() +
         _floatingChromeBottomLift;
     // 同桌面 theme：Apple 分支只覆盖外观字段，MD3 回填 fork 构造器默认值。
-    final bool apple = _appleChrome;
+    final _VideoChromeSkin skin = _chromeSkin;
     const MaterialVideoControlsThemeData fork =
         MaterialVideoControlsThemeData();
+    final _VideoMobileSeekBarLook seekBar = skin.mobileSeekBar(
+      this,
+      controller,
+      density: density,
+      defaults: (
+        radius: fork.seekBarRadius,
+        activeHeight: fork.seekBarActiveHeight,
+        color: fork.seekBarColor,
+        bufferColor: fork.seekBarBufferColor,
+        trackBuilder: null,
+      ),
+    );
     // 进度条抬到底部按钮条上方（TODO-156/BUG-217）：media_kit 把进度条与按钮条放同一
     // 个 bottomCenter Stack、都按 bottom 对齐，进度条 bottom 必须 = 按钮条底部基线 +
     // 按钮条高 + 间距，否则两者落同一基线重叠。保留 [bottomChromeInset]（BUG-184 抬离
@@ -414,7 +432,7 @@ extension _VideoControlsTheme on _VideoFushiPageState {
       // 画面、淡出时剩灰色空胶囊（用户 2026-11-24「视频也是，会闪」）。显隐交给
       // [fushiChromeFade]：玻璃走着色器 visibility，非玻璃控件各自
       // [FushiGlassPresenceFade]。MD3 传 null = fork 原样的整层 Opacity。
-      controlsFadeBuilder: apple ? fushiChromeFade : null,
+      controlsFadeBuilder: skin.controlsFade,
       // TODO-364：移动控制条的真实 `visible`（含 onTap toggle）推进同一个 notifier，字幕避让
       // 唯一消费它，移动端不再用 Fushi 镜像独立 toggle（旧实现并发操作时方向反 = 本 BUG 根因）。
       visibilityNotifier: _mediaKitControlsVisible,
@@ -515,12 +533,8 @@ extension _VideoControlsTheme on _VideoFushiPageState {
       // 按钮行收进玻璃胶囊，左右对称内缩。
       // M3E 按钮行收进底部面板（面板外缘 = [_videoM3eFloatingSideInset]），左右对称内缩。
       bottomButtonBarMargin: EdgeInsets.only(
-        left: apple
-            ? _videoAppleButtonBarSideInset
-            : _videoM3eBottomBarSideInset,
-        right: apple
-            ? _videoAppleButtonBarSideInset
-            : _videoM3eBottomBarSideInset,
+        left: skin.mobileBottomBarSideInset,
+        right: skin.mobileBottomBarSideInset,
         bottom: bottomChromeInset,
       ),
       // 进度条触摸热区 / 滑块 / 轨道整体抬高（TODO-157/BUG-218）：media_kit 默认
@@ -543,27 +557,18 @@ extension _VideoControlsTheme on _VideoFushiPageState {
       // 已播放白、缓冲浅白、未播灰。
       // 同桌面：两套设计系统都不画整屏 backdrop（M3E 浮动工具栏自带胶囊底色）。
       backdropColor: const Color(0x00000000),
-      seekBarRadius: apple ? 999 : fork.seekBarRadius,
-      seekBarActiveHeight: apple
-          ? _VideoFushiPageState._videoAppleSeekBarActiveHeightBase *
-                _videoUiScale *
-                density
-          : fork.seekBarActiveHeight,
-      seekBarColor: apple ? const Color(0x40FFFFFF) : fork.seekBarColor,
-      seekBarBufferColor: apple
-          ? const Color(0x66FFFFFF)
-          : fork.seekBarBufferColor,
+      seekBarRadius: seekBar.radius,
+      seekBarActiveHeight: seekBar.activeHeight,
+      seekBarColor: seekBar.color,
+      seekBarBufferColor: seekBar.bufferColor,
       // MD3 Expressive 轨道（同桌面 theme）。
-      seekBarTrackBuilder: apple
-          ? null
-          : (BuildContext _, VideoSeekBarVisual visual) =>
-                _m3eSeekTrack(controller, visual),
+      seekBarTrackBuilder: seekBar.trackBuilder,
       // 控制条几何随密度档缩小（小窗 / 窄窗，见 video_controls_density.dart）。
       // 字幕避让的 reserve 乘的是同一个 [_controlsDensityScale]，两边同一口径。
       buttonBarHeight: _videoButtonBarHeight * _controlsDensityScale,
       buttonBarButtonSize: _videoControlIconSize * _controlsDensityScale,
       // 触屏中央只在暂停时留一个无底板的小播放图标（[_m3eCenterControlsBar]）。
-      primaryButtonBar: _m3eCenterControlsBar(controller, desktop: false),
+      primaryButtonBar: skin.centerControls(this, controller, desktop: false),
       // 视频内顶栏抬离状态栏 / 刘海（BUG-463）：移动端视频永不进 media_kit 全屏路由
       // （BUG-221），fork 只在全屏分支给顶栏套 `MediaQuery.padding` 顶部内缩、窗口分支恒
       // `EdgeInsets.zero` → 顶栏按钮永远贴 y=0 被系统栏 / 刘海盖住。这里把系统顶部 / 左 / 右
@@ -578,49 +583,7 @@ extension _VideoControlsTheme on _VideoFushiPageState {
         // 同桌面：mini 档整条顶栏收起。
         // Apple（Cupertino，判据唯一 `isGlassDesign`）：方案 C 分层顶栏
         // （apple_chrome.part.dart）；M3E 原样走下面的槽位顶栏。
-        if (apple)
-          ..._appleTopButtonBar(controller, layout, desktop: false)
-        else if (_controlsDensity.showTopBar)
-          Expanded(
-            // MD3 Expressive：显隐时顶栏上滑（叠在 fork 的淡入淡出上）。
-            child: VideoM3eChromeSlide(
-              enabled: !apple,
-              visible: _mediaKitControlsVisible,
-              hiddenOffset: Offset(0, -24 * _videoUiScale),
-              child: VideoTopBarSlots(
-                leftLead: _topBarSlotGroup(
-                  VideoControlSlot.topLeft,
-                  controller,
-                  layout: layout,
-                  desktop: false,
-                  segment: VideoTopBarSegment.lead,
-                ),
-                leftTail: _topBarSlotGroup(
-                  VideoControlSlot.topLeft,
-                  controller,
-                  layout: layout,
-                  desktop: false,
-                  segment: VideoTopBarSegment.tail,
-                ),
-                title: _topBarTitle(),
-                titlePlacement: _topBarTitlePlacement(),
-                rightLead: _topBarSlotGroup(
-                  VideoControlSlot.topRight,
-                  controller,
-                  layout: layout,
-                  desktop: false,
-                  segment: VideoTopBarSegment.lead,
-                ),
-                rightTail: _topBarSlotGroup(
-                  VideoControlSlot.topRight,
-                  controller,
-                  layout: layout,
-                  desktop: false,
-                  segment: VideoTopBarSegment.tail,
-                ),
-              ),
-            ),
-          ),
+        ...skin.topButtonBar(this, controller, layout, desktop: false),
       ],
       bottomButtonBar: <Widget>[
         // 三簇控制条（[VideoControlBar]，BUG-2792/2832）把 play 钉在几何中心（BUG-257）：左时间 / 右尾部按钮 / 居中
@@ -630,20 +593,7 @@ extension _VideoControlsTheme on _VideoFushiPageState {
         // 同桌面：mini 档整行让位给自绘居中三键。
         // Apple：方案 C 底栏（桌面单行条、进度条行内 / 触屏两枚胶囊），播放 / ±N
         // 在底栏首位，画面中央不放控件。M3E 原样。
-        if (apple)
-          ..._appleBottomButtonBar(controller, layout, desktop: false)
-        else if (_controlsDensity.showBottomButtonBar)
-          Expanded(
-            // MD3 Expressive：显隐时底栏小胶囊 spring 下滑。
-            child: VideoM3eChromeSlide(
-              enabled: !apple,
-              visible: _mediaKitControlsVisible,
-              hiddenOffset: Offset(0, 24 * _videoUiScale),
-              child: FushiGlassPresenceFade(
-                child: _centeredBottomControlBar(controller, desktop: false),
-              ),
-            ),
-          ),
+        ...skin.bottomButtonBar(this, controller, layout, desktop: false),
       ],
     );
   }
@@ -682,10 +632,8 @@ extension _VideoControlsTheme on _VideoFushiPageState {
     final double scale = _videoUiScale;
     // Apple：横滑跳转提示是一枚深色液态玻璃胶囊（与音量 HUD / 通知同一材质），
     // 目标时间用等宽数字白字、增量降一级透明度。
-    final bool apple = _appleChrome;
-    final Color textColor = apple
-        ? videoChromeNeutralForeground
-        : _osdTextColor(cs);
+    final _VideoChromeSkin skin = _chromeSkin;
+    final Color textColor = skin.seekHudForeground(context, cs);
     final Widget labels = Column(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
@@ -711,28 +659,7 @@ extension _VideoControlsTheme on _VideoFushiPageState {
         ),
       ],
     );
-    if (apple) {
-      return VideoGlassHud(
-        radius: 22 * scale,
-        padding: EdgeInsets.symmetric(
-          horizontal: 22 * scale,
-          vertical: 12 * scale,
-        ),
-        child: labels,
-      );
-    }
-    return Container(
-      alignment: Alignment.center,
-      padding: EdgeInsets.symmetric(
-        horizontal: 20 * scale,
-        vertical: 12 * scale,
-      ),
-      decoration: BoxDecoration(
-        color: _osdSurfaceColor(cs),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: labels,
-    );
+    return skin.seekHud(this, cs, labels);
   }
 
   /// MD3 Expressive 进度条轨道（fork `seekBarTrackBuilder`）。缩略图预览在时（桌面
@@ -812,7 +739,7 @@ extension _VideoControlsTheme on _VideoFushiPageState {
     VideoPlayerController controller, {
     required bool desktop,
   }) {
-    if (desktop || _appleChrome || !_controlsDensity.showBottomButtonBar) {
+    if (desktop || !_controlsDensity.showBottomButtonBar) {
       return const <Widget>[];
     }
     // compact 档（窄窗 / 小屏）缩到 0.72，与底栏同一密度口径。

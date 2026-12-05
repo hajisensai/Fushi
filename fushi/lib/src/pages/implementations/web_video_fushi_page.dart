@@ -132,6 +132,7 @@ import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 内置网页播放器（Windows）：**网页视频制卡队列重放的后台宿主**（可捕获档，软件 DRM，帧可截）。
 /// 用户看网页视频只用原生播放器页（「制卡优先」/「画质优先」两档同一套控件，拍板
@@ -425,7 +426,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 手机「在线搜索字幕」的执行体（候选按 id 记在里面，随本页释放）。
   late final RemoteOnlineSubtitleSearch _remoteOnlineSubtitles =
       RemoteOnlineSubtitleSearch(
-        registry: _appModel.subtitleSearchRegistry,
+        registry: _appModel.downloadCenter.subtitleSearchRegistry,
         preferredLanguageFor: AppSubtitleWorkbenchHost(
           _appModel,
         ).preferredLanguageFor,
@@ -3002,13 +3003,10 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   Widget build(BuildContext context) {
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncPopupOverlay());
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool m3e = videoM3eChrome(context);
     // 失败 / 加载态的页底：M3E（非墨水屏）深色模式与播放页同一块黑底、日间模式是
     // 面板方案的浅色 surface（[videoM3ePanelBackdrop]），正文进面板主题；
     // Apple / 墨水屏保持主题页底（墨水屏不铺大面积黑）。
-    final Color? stateBackground = videoM3ePanelNeutral(context)
-        ? videoM3ePanelBackdrop(cs)
-        : null;
+    final Color? stateBackground = VideoPanelSkin.of(context).stateBackdrop(cs);
     final String? fail = _failReason;
     if (fail != null) {
       return Scaffold(
@@ -3052,7 +3050,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           // 画在 Scaffold 底色上，整页黑底会让它变成黑条（标题按 onSurface 取色，
           // 浅色主题下黑字压黑底看不见）。M3E：顶栏是与原生播放器同一套深色浮动
           // 胶囊，整页黑底，胶囊浮在画面上方的黑带里。
-          backgroundColor: m3e ? Colors.black : cs.surface,
+          backgroundColor: FushiRoleColors.of(context).playerPageBackground,
           appBar: _fullscreen.chromeHidden
               ? null
               : _buildChromeBar(row: row, cs: cs),
@@ -3135,12 +3133,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     VideoBookRow? row,
     required ColorScheme cs,
   }) {
-    if (!videoM3eChrome(context)) {
-      return row == null ? FushiAppBar() : _buildAppBar(row, cs);
-    }
-    return PreferredSize(
-      preferredSize: const Size.fromHeight(_kM3eStripHeight),
-      child: _buildM3eTopBar(row),
+    return fushiAppBarBySkin(
+      context,
+      material: () => PreferredSize(
+        preferredSize: const Size.fromHeight(_kM3eStripHeight),
+        child: _buildM3eTopBar(row),
+      ),
+      apple: () => row == null ? FushiAppBar() : _buildAppBar(row, cs),
     );
   }
 

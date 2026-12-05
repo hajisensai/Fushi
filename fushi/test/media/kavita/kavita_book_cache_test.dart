@@ -315,7 +315,7 @@ void main() {
       server.gate!.complete();
       final KavitaCacheCleanup result = await trimming;
       expect(await db.getEpubBook('Victim'), isNotNull, reason: '已下载的书不能被删');
-      expect((await svc.bindingFor('Victim'))!.cachedOnly, isFalse);
+      expect((await svc.bindings.bindingFor('Victim'))!.cachedOnly, isFalse);
       expect(result.removed, 0);
       expect(deleted, isEmpty);
     });
@@ -442,7 +442,7 @@ void main() {
         }),
       );
       expect(key, 'Have');
-      expect((await service().bindingFor('Have'))!.lastOpenedAt, _now);
+      expect((await service().bindings.bindingFor('Have'))!.lastOpenedAt, _now);
     });
   });
 
@@ -579,7 +579,7 @@ void main() {
       ).removeDownload('D');
       expect(outcome, KavitaLocalRemoval.keptUnsynced);
       expect(deleted, isEmpty);
-      expect((await service().bindingFor('D'))!.cachedOnly, isTrue);
+      expect((await service().bindings.bindingFor('D'))!.cachedOnly, isTrue);
     });
 
     // 回归：确认框曾只说「进度留在服务器」，书签等本机数据却随书删掉。

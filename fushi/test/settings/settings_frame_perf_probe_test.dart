@@ -422,7 +422,6 @@ void main() {
         final Element home = tester.element(find.byType(SettingsHomePage));
         final SettingsContext ctx = SettingsContext(
           context: home,
-          appModel: model,
           ref: home as WidgetRef,
           readerSource: ReaderFushiSource.instance,
           refresh: () {},

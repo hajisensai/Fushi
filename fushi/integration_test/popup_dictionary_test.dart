@@ -113,7 +113,7 @@ void main() {
       String? importError;
 
       try {
-        await appModel.importDictionary(
+        await appModel.dictionaryMaintenance.importDictionary(
           file: dictFile,
           progressNotifier: progressNotifier,
           onImportSuccess: () {

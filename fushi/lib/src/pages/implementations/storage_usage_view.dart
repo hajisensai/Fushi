@@ -7,8 +7,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:material_color_utilities/material_color_utilities.dart'
     show Hct;
 
-import 'package:fushi/src/settings/settings_schema_widgets.dart'
-    show settingsFootnoteStyle;
+import 'package:fushi/src/utils/components/settings_text_roles.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -18,6 +17,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -701,13 +701,10 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
               const SizedBox(width: 4),
               // 展开指示：Apple = iOS 披露 chevron（展开转到朝下），MD3 =
               // expand_more（展开翻转朝上）；与可折叠设置分组同一口径。
-              AnimatedRotation(
-                turns: expanded ? (isGlassDesign(context) ? 0.25 : 0.5) : 0.0,
+              FushiDisclosureChevron(
+                expanded: expanded,
                 duration: context.fushiMotion.spatialFast.duration,
                 curve: context.fushiMotion.spatialFast.curve,
-                child: isGlassDesign(context)
-                    ? const FushiAppleChevron()
-                    : const FushiIcon(FushiIcons.expandMore, size: 18),
               ),
             ],
           ],

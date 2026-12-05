@@ -12,15 +12,15 @@ class _MangaCompanionReader implements MangaCompanionReader {
   MangaCompanionReadState? readState() => _state._companionReadState();
 
   @override
-  void previousPage() => _state._executeReaderInputAction(
+  void previousPage() => _state._input.execute(
     MangaReaderInputAction.previous,
-    source: _MangaReaderInputSource.remote,
+    source: MangaReaderInputSource.remote,
   );
 
   @override
-  void nextPage() => _state._executeReaderInputAction(
+  void nextPage() => _state._input.execute(
     MangaReaderInputAction.next,
-    source: _MangaReaderInputSource.remote,
+    source: MangaReaderInputSource.remote,
   );
 
   @override
@@ -70,8 +70,8 @@ extension _MangaCompanion on _MangaFushiPageState {
   /// Claims the manga context with the current title (the hook skips
   /// repeats). Called from didChangeDependencies and after a chapter loads.
   void _syncCompanionClaim() {
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
-    final String title = entry != null && _shelfChapterIndex >= 0
+    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
+    final String title = entry != null && _loader.shelfChapterIndex >= 0
         ? entry.series.title
         : (_bookRow?.title ?? '');
     _companion.claim(title, route: ModalRoute.of(context));
@@ -118,18 +118,18 @@ extension _MangaCompanion on _MangaFushiPageState {
     final MokuroPayload? payload = _payload;
     if (!mounted || payload == null || payload.images.isEmpty) return null;
     final int page = _currentPage.clamp(0, payload.images.length - 1);
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
+    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
     final bool online =
         entry != null &&
-        _shelfChapterIndex >= 0 &&
-        _shelfChapterIndex < entry.chapters.length;
+        _loader.shelfChapterIndex >= 0 &&
+        _loader.shelfChapterIndex < entry.chapters.length;
     final OnlineMangaSeries? series = online ? entry.series : null;
     return MangaCompanionReadState(
-      title: series?.title ?? _bookRow?.title ?? _chromeTitle,
+      title: series?.title ?? _bookRow?.title ?? _loader.chapterTitle,
       pageKey: '$_pageSessionGeneration/$page',
       page: page,
       pageCount: payload.images.length,
-      chapter: online ? _chromeTitle : null,
+      chapter: online ? _loader.chapterTitle : null,
       author: series?.byline ?? _bookRow?.author,
       description: series?.description,
       genres: series?.genreLabels ?? const <String>[],
@@ -140,12 +140,12 @@ extension _MangaCompanion on _MangaFushiPageState {
                 mangaChapterDisplayName(chapter),
             ]
           : const <String>[],
-      currentChapterIndex: online ? _shelfChapterIndex : -1,
+      currentChapterIndex: online ? _loader.shelfChapterIndex : -1,
       pageTexts: <String>[
         for (final MokuroBlock block in payload.images[page].blocks)
           mangaBlockTextLayout(block).text,
       ],
-      readerOcrBusy: _wholeVolumeOcrRunning || _streamOcrBusy,
+      readerOcrBusy: _ocr.busy,
     );
   }
 
@@ -157,13 +157,13 @@ extension _MangaCompanion on _MangaFushiPageState {
   );
 
   Future<void> _companionGoToChapterUnguarded(int index) async {
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
+    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
     if (!mounted ||
         entry == null ||
         _switchingChapter ||
         index < 0 ||
         index >= entry.chapters.length ||
-        index == _shelfChapterIndex) {
+        index == _loader.shelfChapterIndex) {
       return;
     }
     _recordMangaJumpDeparture(source: JumpSource.chapter);
@@ -200,14 +200,7 @@ extension _MangaCompanion on _MangaFushiPageState {
         blocks: existing,
       );
     }
-    final MangaOcrRunningJob? job = _observedOcrJob;
-    if (job != null) {
-      _focusVolumeOcrOn(page, job: job);
-      return const MangaCompanionOcrOutcome(MangaCompanionOcrResult.delegated);
-    }
-    final MangaStreamPageOcr? stream = _streamOcr;
-    if (stream != null) {
-      stream.focus(page);
+    if (_ocr.delegatePage(page)) {
       return const MangaCompanionOcrOutcome(MangaCompanionOcrResult.delegated);
     }
     final int generation = _pageSessionGeneration;
@@ -227,22 +220,14 @@ extension _MangaCompanion on _MangaFushiPageState {
       }
       final MangaStreamOcrSetup setup = await prepareMangaStreamOcr(
         imageDirPath: imagesDir,
-        engines:
-            (widget.ocrEnginesOverride ??
-                    MangaOcrWizardEngines.resolve(
-                      context: context,
-                      db: appModel.database,
-                    ))
-                .withoutAiRefinement(),
+        engines: ocrHostEngines().withoutAiRefinement(),
         preference: MangaOcrEnginePreferenceKey.fromKey(
           appModel.prefsRepo.mangaOcrEnginePreference,
         ),
         lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
         confirmLensUpload: () async {
           if (!mounted) return false;
-          return (widget.lensDisclosureOverride ?? ensureGoogleLensDisclosure)(
-            context,
-          );
+          return ocrHostConfirmLensUpload();
         },
       );
       switch (setup) {
@@ -254,7 +239,7 @@ extension _MangaCompanion on _MangaFushiPageState {
             await recognizer.close();
           }
           if (mounted && generation == _pageSessionGeneration) {
-            _putRecognizedPage(page, image);
+            _ocr.putRecognizedPage(page, image);
           }
           return MangaCompanionOcrOutcome(
             MangaCompanionOcrResult.recognized,

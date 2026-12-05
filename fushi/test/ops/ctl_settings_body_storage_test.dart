@@ -95,12 +95,16 @@ void main() {
   Future<void> pumpContext(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          appProvider.overrideWith(
+            (Ref ref) => AppModel(testPlatformServices()),
+          ),
+        ],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
               sc = SettingsContext(
                 context: context,
-                appModel: AppModel(testPlatformServices()),
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},

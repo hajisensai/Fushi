@@ -49,10 +49,10 @@ void main() {
     for (final String root in roots) {
       expect(_dartFiles(root), isNotEmpty, reason: root);
     }
-    final String appModel = File(
-      'lib/src/models/app_model.dart',
+    final String downloadCenter = File(
+      'lib/src/models/download_center_host.dart',
     ).readAsStringSync();
-    expect(appModel.contains('EmbeddedTorrentHostClient'), isTrue);
+    expect(downloadCenter.contains('EmbeddedTorrentHostClient'), isTrue);
   });
 
   test('生产代码不直接持有内置引擎的宿主 / session / 同步后端', () {

@@ -123,8 +123,10 @@ SettingsSection buildMangaCatalogSection() {
         label: (double v) => t.stat_format_days(n: v.round()),
         value: (SettingsContext c) =>
             c.appModel.prefsRepo.mangaCoverCacheMaxAgeDays.toDouble(),
-        onChanged: (SettingsContext c, double value) =>
-            c.appModel.setMangaCoverCacheMaxAgeDays(value.round()),
+        onChanged: (SettingsContext c, double value) => c
+            .appModel
+            .onlineSourcesHost
+            .setMangaCoverCacheMaxAgeDays(value.round()),
         defaultValue: kMangaCoverCacheDefaultMaxAgeDays.toDouble(),
       ),
     ],

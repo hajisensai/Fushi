@@ -62,6 +62,26 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     },
   );
 
+  /// 把来源 [id] 的根（`media_sources.root_path`，本地来源根的定义）改成 [rootPath]：
+  /// 来源目录整体搬了家（服务端数据目录换机恢复、布局步骤搬目录）。来源下的文件存的是相对
+  /// 来源根的 `fushi-src://<id>/…`，不用动；返回时根注册表已按新根解析（同一事务里接着
+  /// 写的路径按新根判），跨进程水位同时抬一次，别的进程按水位重读。
+  ///
+  /// 根由来源行的 `transport` / `root_path` 定义，改它们只经这里与 [insertMediaSource]（lint
+  /// `fushi_source_root_via_registry`）：绕过写入口的改行不通知根注册表，进程内已解析的路径
+  /// 仍按旧根解析，直到重开库（BUG-5857）。来源不存在时什么都不写，返回 false。
+  Future<bool> relocateMediaSourceRoot(int id, String rootPath) => transaction(
+    () async {
+      final int changed =
+          await (update(mediaSources)..where((t) => t.id.equals(id))).write(
+            MediaSourcesCompanion(rootPath: Value<String>(rootPath)),
+          );
+      if (changed == 0) return false;
+      await (this as FushiDatabase)._noteDefinedRootsChanged(bumpVersion: true);
+      return true;
+    },
+  );
+
   /// 全部来源，按 sortOrder 升序、id 升序（列表稳定排序）。
   Future<List<MediaSourceRow>> getAllMediaSources() =>
       (select(mediaSources)..orderBy([
@@ -170,10 +190,14 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   ///   该来源（必须是另一个视频来源，否则抛 [ArgumentError]，什么都不删）；
   /// - 否则 [disableVideoDownloadSubscriptions] 为 true 时停用这些订阅（FK 随后把
   ///   目标清空），免得它们每轮检查都报「目标来源不可用」。
+  ///
+  /// [hostRoots] 是改判时用的受管根，缺省取本进程登记的；在库副本上删来源（备份导出裁剪）
+  /// 时传那次操作的根表（同 [rehomeStoredPathsOfSource]）。
   Future<int> deleteMediaSource(
     int id, {
     int? migrateVideoDownloadsTo,
     bool disableVideoDownloadSubscriptions = false,
+    StorageRootTable? hostRoots,
   }) => transaction(() async {
     final MediaSourceRow? source = await getMediaSourceById(id);
     final int nowAt = DateTime.now().millisecondsSinceEpoch;
@@ -253,7 +277,11 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       );
     }
     if (source != null) {
-      await rehomeStoredPathsOfSource(this as FushiDatabase, source);
+      await rehomeStoredPathsOfSource(
+        this as FushiDatabase,
+        source,
+        hostRoots: hostRoots,
+      );
     }
     final int deleted = await (delete(
       mediaSources,

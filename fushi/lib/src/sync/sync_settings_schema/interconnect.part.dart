@@ -4,23 +4,6 @@ part of '../sync_settings_schema.dart';
 // Fushi P2P interconnect: client config, host server mode, LAN discovery.
 // Shares the parent library's imports + private scope (_syncSettings / _showSnackBar / _SyncSettingsState); moved verbatim.
 
-/// 互联自绘块里的小节标题（「已保存的连接」「局域网设备」）：MD3 = titleSmall；
-/// Apple = 13 号 semibold secondaryLabel（与玻璃设置渲染器的分组标题同一口径），
-/// 不在 Apple 实色分组卡里冒出一行 MD3 标题字。
-TextStyle? _interconnectSubheadStyle(BuildContext context) =>
-    isGlassDesign(context)
-    ? FushiAppleMetrics.of(
-        context,
-      ).footnoteStyle(context).copyWith(fontWeight: FontWeight.w600)
-    : Theme.of(context).textTheme.titleSmall;
-
-/// 互联自绘块里字段上方的小标签（「令牌」「已配对设备」）：MD3 = labelSmall；
-/// Apple = footnote secondaryLabel。
-TextStyle? _interconnectFieldLabelStyle(BuildContext context) =>
-    isGlassDesign(context)
-    ? FushiAppleMetrics.of(context).footnoteStyle(context)
-    : Theme.of(context).textTheme.labelSmall;
-
 /// 互联状态色块（M3E tonal 胶囊）：成功 = tertiary、进行中 = primary、错误 =
 /// error、中性 = secondary。Apple 设计系统走 [fushiCardToneColors] 的淡染底；
 /// 墨水屏描边无底。换色走 effects 弹簧（不过冲）。
@@ -979,7 +962,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
           // 孤零零的「添加」按钮，用户不知道这块是什么、该怎么连。
           Text(
             t.interconnect_peer_list_title,
-            style: _interconnectSubheadStyle(context),
+            style: settingsInlineSubheadStyle(context),
           ),
           const SizedBox(height: 8),
           if (_urls.isEmpty)
@@ -1140,7 +1123,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
             const SizedBox(height: 12),
             Text(
               t.interconnect_lookup_section_title,
-              style: _interconnectSubheadStyle(context),
+              style: settingsInlineSubheadStyle(context),
             ),
             const SizedBox(height: 8),
             InterconnectDictionaryLookupSection(
@@ -2061,10 +2044,7 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
               ),
             ],
             const SizedBox(height: 12),
-            Text(
-              t.sync_server_token,
-              style: _interconnectFieldLabelStyle(context),
-            ),
+            Text(t.sync_server_token, style: settingsFieldLabelStyle(context)),
             const SizedBox(height: 4),
             // BUG-1184：令牌是等宽长串，原先硬钳 2 行且无 ellipsis —— 窄屏上尾部被
             // 直接切掉且毫无提示。令牌必须整串可见（用户要照着输/核对），去掉行数上限。
@@ -2103,7 +2083,7 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
             const SizedBox(height: 16),
             Text(
               t.sync_paired_peers_title,
-              style: _interconnectFieldLabelStyle(context),
+              style: settingsFieldLabelStyle(context),
             ),
             const SizedBox(height: 4),
             if (_pairedPeers.isEmpty)
@@ -2497,7 +2477,7 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
             children: <Widget>[
               Text(
                 t.sync_lan_discovery,
-                style: _interconnectSubheadStyle(context),
+                style: settingsInlineSubheadStyle(context),
               ),
               const Spacer(),
               if (_scanning)

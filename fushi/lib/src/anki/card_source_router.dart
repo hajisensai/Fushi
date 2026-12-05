@@ -438,7 +438,7 @@ Future<void> _openCardSource({
   }
   // A background audiobook must finish its normal final write before the
   // review installs temporary persistence callbacks on a new controller.
-  await app.audiobookSession.stop();
+  await app.audiobookHost.audiobookSession.stop();
   if (!navigator.mounted) return;
 
   // 出处笔记住在哪（本机复习 / 本机 Anki / 已配对设备）由制卡目标决定（`miningChainBase`）。
@@ -459,7 +459,7 @@ Future<void> _openCardSource({
         previousReturn ??
         () => ExternalMediaNavigation.instance.navigate(() async {
           if (!await ExternalMediaNavigation.instance.closeActive()) return;
-          await app.audiobookSession.stop();
+          await app.audiobookHost.audiobookSession.stop();
           if (!navigator.mounted) return;
           if (previousVideoUid != null) {
             final VideoBookRow? previous = await videos.getByBookUid(

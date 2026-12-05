@@ -477,7 +477,7 @@ enum ShortcutSurface {
         },
       ),
       _universal,
-      // 手柄通道上漫画页处理器只执行全屏切换（`MangaFushiPage.inputActionForShortcut`），
+      // 手柄通道上漫画页处理器只执行全屏切换（`mangaInputActionForShortcut`），
       // 其余 global 动作冒泡，排在弹窗覆盖层之后的 app 根段。
       ScopeLayer(
         ShortcutScope.global,

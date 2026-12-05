@@ -4,7 +4,7 @@
 /// 标识；下载完的集会被替换成本地文件（见 `anime_source_library.dart`），于是
 /// 「是不是只在线」的判据就是 [isAnimeSourceVideoPath]。源名从扩展表
 /// （`manga_online_sources`，`media_kind = 'anime'`）按 `(扩展包, 源 id)` 查——
-/// 只读数据库，不碰 `AppModel.animeMihonManager`（取它会把本进程判成「在用在线源」，
+/// 只读数据库，不碰 `OnlineSourcesHost.animeMihonManager`（取它会把本进程判成「在用在线源」，
 /// 推迟扩展自动更新）。
 library;
 

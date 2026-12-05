@@ -1109,105 +1109,93 @@ void main() {
 
   // 设计 §3.9：漫画的进度只在章状态上，备份合并按 (书, 章) LWW——此前这张表根本不合并，
   // 合并恢复后漫画进度原地不动。
-  test(
-    'manga chapter states merge per chapter: newer wins, missing chapters land, '
-    'older backups do not clobber',
-    () async {
-      EpubBooksCompanion manga(String key) => EpubBooksCompanion.insert(
-        bookKey: key,
-        title: key,
-        epubPath: 'manga.json',
-        extractDir: StoredPath.external('/fake/$key'),
-        chapterCount: 10,
-        chaptersJson: '[]',
-        importedAt: _now(),
-        format: const Value<String>('manga'),
-      );
-      Future<void> put(
-        FushiDatabase db,
-        String chapterKey,
-        int page,
-        int at, {
-        int? viewedAt,
-      }) async => db
-          .into(db.mangaChapterStates)
-          .insertOnConflictUpdate(
-            MangaChapterStatesCompanion.insert(
-              bookUid: (await db.resolveEpubBookUid('mvol'))!,
-              chapterKey: chapterKey,
-              lastPage: Value<int>(page),
-              updatedAt: at,
-              viewedAt: Value<int?>(viewedAt),
-            ),
-          );
+  test('manga volume progress merges through the book-level store: newer wins, '
+      'older backups do not clobber', () async {
+    EpubBooksCompanion manga(String key) => EpubBooksCompanion.insert(
+      bookKey: key,
+      title: key,
+      epubPath: 'manga.json',
+      extractDir: StoredPath.external('/fake/$key'),
+      chapterCount: 10,
+      chaptersJson: '[]',
+      importedAt: _now(),
+      format: const Value<String>('manga'),
+    );
+    Future<void> put(
+      FushiDatabase db,
+      String chapterKey,
+      int page,
+      int at, {
+      int? viewedAt,
+    }) async => db
+        .into(db.mangaChapterStates)
+        .insertOnConflictUpdate(
+          MangaChapterStatesCompanion.insert(
+            bookUid: (await db.resolveEpubBookUid('mvol'))!,
+            chapterKey: chapterKey,
+            lastPage: Value<int>(page),
+            updatedAt: at,
+            viewedAt: Value<int?>(viewedAt),
+          ),
+        );
 
-      final curDir = await _tempDir('mg_cur_');
-      addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase(curDir.path);
-      await cur.insertEpubBook(manga('mvol'));
-      await put(cur, kLocalVolumeChapterKey, 2, 100, viewedAt: 150);
-      await cur.close();
+    final curDir = await _tempDir('mg_cur_');
+    addTearDown(() => cleanupTempDir(curDir));
+    final cur = FushiDatabase(curDir.path);
+    await cur.insertEpubBook(manga('mvol'));
+    await put(cur, kLocalVolumeChapterKey, 2, 100, viewedAt: 150);
+    await cur.close();
 
-      final srcDir = await _tempDir('mg_src_');
-      addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase(srcDir.path);
-      await src.insertEpubBook(manga('mvol'));
-      // 备份那一份更新（状态维护刷新了戳），但阅读时刻比本机旧。
-      await put(src, kLocalVolumeChapterKey, 9, 200, viewedAt: 120);
-      await put(src, 'extra', 4, 50, viewedAt: 40);
-      final zipDir = await _tempDir('mg_zip_');
-      addTearDown(() => cleanupTempDir(zipDir));
-      final zip = p.join(zipDir.path, 'm.zip');
-      await _exportZip(src, srcDir.path, zip);
-      await src.close();
+    final srcDir = await _tempDir('mg_src_');
+    addTearDown(() => cleanupTempDir(srcDir));
+    final src = FushiDatabase(srcDir.path);
+    await src.insertEpubBook(manga('mvol'));
+    await put(src, kLocalVolumeChapterKey, 9, 200, viewedAt: 120);
+    // 单章作品只有它那一章是进度，别的 key 不收（BUG-5841：经书级进度仓落地）。
+    await put(src, 'extra', 4, 50, viewedAt: 40);
+    final zipDir = await _tempDir('mg_zip_');
+    addTearDown(() => cleanupTempDir(zipDir));
+    final zip = p.join(zipDir.path, 'm.zip');
+    await _exportZip(src, srcDir.path, zip);
+    await src.close();
 
-      await BackupRestoreService.mergeRestoreBackup(
-        dbDirectory: curDir.path,
-        zipPath: zip,
-      );
-      final after = FushiDatabase(curDir.path);
-      addTearDown(after.close);
-      final String uid = (await after.resolveEpubBookUid('mvol'))!;
-      expect((await after.getBookPosition(uid))!.sectionIndex, 9);
-      expect(
-        (await after.getMangaChapterState(
-          bookUid: uid,
-          chapterKey: 'extra',
-        ))?.lastPage,
-        4,
-      );
-      // 阅读时刻取两边较大的：本机看过的不被备份里较旧的那份抹掉；新落的章照搬。
-      expect(
-        (await after.getMangaChapterState(
-          bookUid: uid,
-          chapterKey: kLocalVolumeChapterKey,
-        ))?.viewedAt,
-        150,
-      );
-      expect(
-        (await after.getMangaChapterState(
-          bookUid: uid,
-          chapterKey: 'extra',
-        ))?.viewedAt,
-        40,
-      );
-      expect(await after.getReaderPosition(uid), isNull);
+    await BackupRestoreService.mergeRestoreBackup(
+      dbDirectory: curDir.path,
+      zipPath: zip,
+    );
+    final after = FushiDatabase(curDir.path);
+    addTearDown(after.close);
+    final String uid = (await after.resolveEpubBookUid('mvol'))!;
+    expect((await after.getBookPosition(uid))!.sectionIndex, 9);
+    expect(
+      await after.getMangaChapterState(bookUid: uid, chapterKey: 'extra'),
+      isNull,
+    );
+    // 单章作品那一章是书级进度：阅读时刻随书级进度的时刻（书级进度仓的落库原语）。章节式
+    // 作品的「阅读时刻取两边较大的」见 backup_merge_manga_chapter_states_test.dart。
+    expect(
+      (await after.getMangaChapterState(
+        bookUid: uid,
+        chapterKey: kLocalVolumeChapterKey,
+      ))?.viewedAt,
+      200,
+    );
+    expect(await after.getReaderPosition(uid), isNull);
 
-      final src2Dir = await _tempDir('mg_src2_');
-      addTearDown(() => cleanupTempDir(src2Dir));
-      final src2 = FushiDatabase(src2Dir.path);
-      await src2.insertEpubBook(manga('mvol'));
-      await put(src2, kLocalVolumeChapterKey, 0, 60);
-      final zip2 = p.join(zipDir.path, 'm2.zip');
-      await _exportZip(src2, src2Dir.path, zip2);
-      await src2.close();
-      await BackupRestoreService.mergeRestoreBackup(
-        dbDirectory: curDir.path,
-        zipPath: zip2,
-      );
-      expect((await after.getBookPosition(uid))!.sectionIndex, 9);
-    },
-  );
+    final src2Dir = await _tempDir('mg_src2_');
+    addTearDown(() => cleanupTempDir(src2Dir));
+    final src2 = FushiDatabase(src2Dir.path);
+    await src2.insertEpubBook(manga('mvol'));
+    await put(src2, kLocalVolumeChapterKey, 0, 60);
+    final zip2 = p.join(zipDir.path, 'm2.zip');
+    await _exportZip(src2, src2Dir.path, zip2);
+    await src2.close();
+    await BackupRestoreService.mergeRestoreBackup(
+      dbDirectory: curDir.path,
+      zipPath: zip2,
+    );
+    expect((await after.getBookPosition(uid))!.sectionIndex, 9);
+  });
 
   test(
     'content tree restore is copy-if-absent (never overwrites existing)',

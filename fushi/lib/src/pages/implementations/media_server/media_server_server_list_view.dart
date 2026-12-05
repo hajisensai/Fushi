@@ -15,7 +15,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
@@ -25,7 +24,6 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -559,13 +557,12 @@ class _ServerRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
     final String? account = row.accountName;
     final Widget? trailing = row.trailing;
     const double badge = 40;
     final double rowPad = tokens.spacing.rowHorizontal;
     final TextStyle secondary = tokens.type.metadata.copyWith(
-      color: apple ? appleColorsOf(context).secondaryLabel : null,
+      color: FushiRoleColors.of(context).secondaryLabel,
     );
     return FushiGroupedListItem(
       index: index,
@@ -628,13 +625,13 @@ class _ServerRow extends StatelessWidget {
             ),
             if (trailing != null) trailing,
             const SizedBox(width: 4),
-            if (apple)
-              const FushiAppleChevron()
-            else
-              FushiIcon(
+            FushiSkinSwitch(
+              apple: (_) => const FushiAppleChevron(),
+              material: (_) => FushiIcon(
                 FushiIcons.chevronRight,
                 color: tokens.surfaces.onVariant,
               ),
+            ),
           ],
         ),
       ),

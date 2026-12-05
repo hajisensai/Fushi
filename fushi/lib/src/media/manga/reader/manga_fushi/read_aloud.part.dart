@@ -68,7 +68,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
       mangaSpreadIndexForPage(_s._spreads, b);
 
   bool _pageHasText(MokuroPayload payload, int pageIndex) =>
-      _s._volumeOcrSettled ||
+      _s._ocr.volumeSettled ||
       _ocrSettledPages.contains(pageIndex) ||
       payload.images[pageIndex].blocks.isNotEmpty;
 
@@ -95,18 +95,9 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
       pageIndex,
       Completer<MangaPageTextResult>.new,
     );
-    if (_s._streamingChapter) {
-      // 手动触发模式下也要起页级识别（朗读是用户主动发起的）。识别器还在启动时
-      // 这里拿不到它，由启动完成处把在等的页逐一 request（_maybeStartStreamingOcr）。
-      await _s._maybeStartStreamingOcr(userInitiated: true);
-      // 按需识别而不是 focus：focus 是读者翻页语义（挪识别窗口、同一页原地不重试），
-      // 预取下一页会把读者眼前的窗口挪走，失败过的页再要时也不会重跑。request 保证
-      // 这一页一定有结局（_pageTextArrived / _pageTextFailed）。
-      _s._streamOcr?.request(pageIndex);
-    } else {
-      await _s._maybeStartVolumeOcr(userInitiated: true);
-      _s._focusVolumeOcrOn(pageIndex);
-    }
+    // 手动触发模式下也要起识别（朗读是用户主动发起的），见
+    // [MangaReaderOcrController.requestPageText]。
+    await _s._ocr.requestPageText(pageIndex);
     _settleOrphanWaiters();
     return waiter.future;
   }
@@ -179,12 +170,9 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   /// 剩下的等待者以「失败」落定，而不是永远挂着。
   void _settleOrphanWaiters() {
     if (_waiters.isEmpty) return;
-    final bool sourcePending = _s._streamingChapter
-        ? _s._streamOcr != null || _s._streamOcrStarting
-        : _s._observedOcrJob != null ||
-              _s._volumeOcrQueued ||
-              _s._volumeOcrStarting;
-    if (!sourcePending) _failWaiters(MangaPageTextUnavailableReason.failed);
+    if (!_s._ocr.textSourcePending) {
+      _failWaiters(MangaPageTextUnavailableReason.failed);
+    }
   }
 
   /// 换章 / 重载正文：页号只对旧章有效。
@@ -245,7 +233,8 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   // ── 成品音频 ────────────────────────────────────────────────────────
 
   /// 不走 `appModel`（它在页面挂着时是 `ref.watch`）：[dispose] / 退出路径也要取会话。
-  AudiobookSession get _session => _s.appModelNoUpdate.audiobookSession;
+  AudiobookSession get _session =>
+      _s.appModelNoUpdate.audiobookHost.audiobookSession;
 
   /// 会话里正在播的、属于本卷的成品音频驱动。
   MangaAudioPlaybackDriver? _activeDriver() {
@@ -488,7 +477,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
         }
         return;
       }
-      final Uint8List? pageBytes = await _s._loadMiningPageBytes(
+      final Uint8List? pageBytes = await loadMangaMiningPageBytes(
         session,
         clip.line.page,
       );
@@ -533,7 +522,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
     } finally {
       clipExporting = false;
       final Directory? dir = workDir;
-      if (dir != null && !keepWorkDir) unawaited(_s._deleteTempDir(dir));
+      if (dir != null && !keepWorkDir) unawaited(deleteMangaScratchDir(dir));
       if (_s.mounted) _rebuild();
     }
   }

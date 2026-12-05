@@ -99,7 +99,7 @@ export 'package:fushi/src/utils/components/settings_section_anchor.dart'
 // =============================================================================
 
 /// 设置模块的两套视觉语言。
-enum SettingsKitStyle {
+enum SettingsKitStyle implements FushiSkinStyle {
   /// Material 3 Expressive。
   expressive,
 
@@ -107,9 +107,23 @@ enum SettingsKitStyle {
   apple;
 
   /// 当前上下文的视觉语言：玻璃设计系统 → [apple]，其余一律 [expressive]。
-  static SettingsKitStyle of(BuildContext context) => isGlassDesign(context)
-      ? SettingsKitStyle.apple
-      : SettingsKitStyle.expressive;
+  static SettingsKitStyle of(BuildContext context) =>
+      fushiStyleBySkin<SettingsKitStyle>(
+        context,
+        material: () => SettingsKitStyle.expressive,
+        apple: () => SettingsKitStyle.apple,
+      );
+
+  /// 状态过渡弹簧：M3E 用 [base]（带过冲的 Expressive 弹簧）；Apple 同刚度改临界
+  /// 阻尼——iOS / macOS 的状态过渡不过冲。
+  SpringDescription stateSpring(SpringDescription base) => switch (this) {
+    SettingsKitStyle.expressive => base,
+    SettingsKitStyle.apple => SpringDescription.withDampingRatio(
+      mass: base.mass,
+      stiffness: base.stiffness,
+      ratio: 1,
+    ),
+  };
 }
 
 /// 玻璃设计系统里设置详情正文的水平内边距：桌面 28（macOS 详情窗格的留白）、触屏
@@ -172,19 +186,11 @@ class _SettingsSpringValueState extends State<SettingsSpringValue>
   // [didChangeDependencies] 里确定后，Apple 换成同刚度的临界阻尼弹簧。
   late FushiSpring _spring;
 
-  /// 当前弹簧按哪套设计系统建的；null = 还没读过主题（initState 建的是 M3E）。
-  bool? _apple;
+  /// 当前弹簧按哪套视觉语言建的；null = 还没读过主题（initState 建的是 M3E）。
+  SettingsKitStyle? _style;
 
-  SpringDescription _springFor({required bool apple}) {
-    final SpringDescription base =
-        widget.spring ?? fushiExpressiveDefaultSpatial;
-    if (!apple) return base;
-    return SpringDescription.withDampingRatio(
-      mass: base.mass,
-      stiffness: base.stiffness,
-      ratio: 1,
-    );
-  }
+  SpringDescription _springFor(SettingsKitStyle style) =>
+      style.stateSpring(widget.spring ?? fushiExpressiveDefaultSpatial);
 
   @override
   void initState() {
@@ -192,22 +198,24 @@ class _SettingsSpringValueState extends State<SettingsSpringValue>
     _spring = FushiSpring(
       vsync: this,
       initial: widget.value,
-      spring: _springFor(apple: false),
+      spring: _springFor(SettingsKitStyle.expressive),
     );
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final bool apple = isGlassDesign(context);
-    final bool rebuild = _apple == null ? apple : apple != _apple;
-    _apple = apple;
+    final SettingsKitStyle style = SettingsKitStyle.of(context);
+    final bool rebuild = _style == null
+        ? style != SettingsKitStyle.expressive
+        : style != _style;
+    _style = style;
     if (!rebuild) return;
     final FushiSpring old = _spring;
     _spring = FushiSpring(
       vsync: this,
       initial: old.target,
-      spring: _springFor(apple: apple),
+      spring: _springFor(style),
     );
     old.dispose();
   }
@@ -1858,7 +1866,7 @@ class _SettingsKitScaffoldState extends State<SettingsKitScaffold> {
               form: true,
             ),
           )
-        : apple || isGlassDesign(context)
+        : apple
         ? _buildApple(context, jumpBar: jumpBar, body: body, canPop: canPop)
         : _buildOverlaid(context, header: header, jumpBar: jumpBar, body: body);
     // 独立路由页用 Scaffold（SnackBar / 键盘避让都要它）；嵌在宽屏右窗格时
@@ -2113,8 +2121,7 @@ class _SettingsKitScaffoldState extends State<SettingsKitScaffold> {
   /// （不画返回钮的那一种）、桌面档宽窗。
   bool _appleForm(BuildContext context) =>
       !widget.showBack &&
-      (SettingsKitStyle.of(context) == SettingsKitStyle.apple ||
-          isGlassDesign(context)) &&
+      SettingsKitStyle.of(context) == SettingsKitStyle.apple &&
       FushiAppleMetrics.of(context).desktop;
 
   /// grouped form 工具栏行里的分组跳转条（页内 ≥ 2 个带标题分组才有）：接在

@@ -192,9 +192,15 @@ import 'package:test/test.dart';
 /// `MediaCoverService`（书的 override 要 AppModel）——这个只有扫描 / 下载入库用的写盘函数
 /// 挪进本文件，直接经引擎封面 writer 落盘。三件出环，回到 617。
 ///
+/// 2026-12-05 integration/batch5 合入 #4917 / #4918 后实测 618（+1）：阅读器书会话
+/// `reader_book_session`（#4917）持 Kavita 开书同步会话，`kavita_epub_sync` 只为读绑定 / 记同步戳
+/// 建 `KavitaBookService`（删书原语要 `ReaderFushiSource` / AppModel）。绑定读写与「采用服务器
+/// 进度」挪进只碰库的 `kavita_book_binding_store.dart`，同步会话与书会话两件出环，降到 616，
+/// 上限随之下调。
+///
 /// 红了：新加的 import 把底层模块接到了 UI / AppModel 上。把用到的东西挪到
 /// 更底层的文件，或改用参数 / 回调注入，不要调大上限、不要把文件从目录里豁免。
-const int kMaxCycleFiles = 617;
+const int kMaxCycleFiles = 616;
 
 const String kAppModel = 'lib/src/models/app_model.dart';
 

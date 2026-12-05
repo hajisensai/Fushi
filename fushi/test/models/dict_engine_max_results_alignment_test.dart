@@ -212,9 +212,11 @@ void main() {
     late String pipeline;
 
     setUpAll(() {
-      final File f = File('lib/src/models/app_model.dart');
-      expect(f.existsSync(), isTrue, reason: '守卫目标文件必须存在：${f.path}');
-      source = f.readAsStringSync();
+      // 本机查词入口在查词服务，替对端的窄快路径在 AppModel 的远端查词服务。
+      source = <String>[
+        'lib/src/models/dictionary_lookup_service.dart',
+        'lib/src/models/app_model.dart',
+      ].map((String path) => File(path).readAsStringSync()).join('\n');
       // 原生 lookup 与原始结果缓存现在都在后台查词 isolate 里。
       final File w = File(
         '../packages/fushi_dictionary/lib/src/engine/background_lookup.dart',
@@ -230,7 +232,7 @@ void main() {
     });
 
     /// app 进管线的入口有两条（源码出现顺序）：
-    ///  1. `AppModel.lookup`（app 内完整查词）→ 预算变量 `effectiveMaxTerms`；
+    ///  1. `DictionaryLookupService.lookup`（app 内完整查词）→ 预算变量 `effectiveMaxTerms`；
     ///  2. `_searchDictionaryPopup`（BUG-1525 加的扩展/远端 popupOnly 窄快路径）
     ///     → 预算变量 `maximumTerms`。
     ///

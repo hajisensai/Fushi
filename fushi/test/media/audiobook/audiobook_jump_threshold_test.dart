@@ -175,14 +175,15 @@ void main() {
     });
   });
 
-  test('设置接线：AppModel → 会话闭包 → 控制器每次跳转读实时值', () {
-    final String appModel = maskComments(
-      File('lib/src/models/app_model.dart').readAsStringSync(),
+  test('设置接线：AudiobookSessionHost → 会话闭包 → 控制器每次跳转读实时值', () {
+    // 会话装配随 F7 第二轮拆进 AudiobookSessionHost（#4918）。
+    final String sessionHost = maskComments(
+      File('lib/src/models/audiobook_session_host.dart').readAsStringSync(),
     );
     expect(
-      appModel,
+      sessionHost,
       contains(
-        'audioJumpThresholdSec: () => prefsRepo.audiobookJumpThresholdSec',
+        'audioJumpThresholdSec: () => _prefsRepo.audiobookJumpThresholdSec',
       ),
     );
     final String session = maskComments(

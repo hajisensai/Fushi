@@ -122,7 +122,7 @@ void main() {
         final ReaderSettings reader = ReaderSettings(db);
         final ReaderFushiSource source = ReaderFushiSource.instance;
 
-        await theme.setDesignSystem('material');
+        await theme.designSystemPreference.setDesignSystem('material');
         await repo.setStatDayResetHour(0);
         await reader.setFontSize(20);
         await source.setPreference<bool>(
@@ -145,13 +145,13 @@ void main() {
           'src:reader_fushi:hover_auto_lookup': PrefCodec.encode(true),
         });
         // 行换了、事件还没发：缓存按设计不知道（绕开写入口的批量替换必须发事件）。
-        expect(theme.designSystem, 'material');
+        expect(theme.designSystemPreference.designSystem, 'material');
 
         // 调用方只做这一件事。
         await repo.refreshFromDb(cause);
 
         expect(events.single.cause, cause);
-        expect(theme.designSystem, 'glass');
+        expect(theme.designSystemPreference.designSystem, 'glass');
         expect(repo.statDayResetHour, 4);
         expect(FushiDatabase.statDayResetHour, 4, reason: '登记的镜像被重放');
         expect(reader.fontSize, 28);
@@ -294,8 +294,14 @@ void main() {
         () => app.effectiveLookupImeLanguage,
         throwsA(isA<PrefsNotLoadedError>()),
       );
-      expect(() => app.musicAudioEffects, throwsA(isA<PrefsNotLoadedError>()));
-      expect(() => app.musicEqPreset, throwsA(isA<PrefsNotLoadedError>()));
+      expect(
+        () => app.musicHost.musicAudioEffects,
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(
+        () => app.musicHost.musicEqPreset,
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
       // 制卡提示过滤同样直接读开关：AnkiMobile 回跳在初始化完成前只入队（main.dart），
       // 装载前不会有制卡结果提示。
       expect(

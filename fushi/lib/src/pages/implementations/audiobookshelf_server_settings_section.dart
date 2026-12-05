@@ -328,7 +328,7 @@ class _AudiobookshelfServerSettingsSectionState
     _drafts = <_AbsDraft>[
       for (final _AbsDraft draft in _drafts) draft.copyWith(tokensDirty: false),
     ];
-    await appModel.setDiscoveryAudiobookshelfServers(configs);
+    await appModel.discoveryHost.setDiscoveryAudiobookshelfServers(configs);
   }
 
   /// 偏好里当前的服务器配置（按 id）。令牌以它为准，除非本区刚改过令牌。

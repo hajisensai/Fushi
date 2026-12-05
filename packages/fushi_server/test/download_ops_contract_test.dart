@@ -3,6 +3,11 @@ import 'dart:io';
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart'
+    show VideoDownloadBackendUnavailable;
+import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
+    show VideoDownloadAlreadyQueued, VideoDownloadPipelineActionRequired;
+import 'package:fushi_engine/sync/downloads/download_failures.dart';
 import 'package:fushi_engine/sync/downloads/download_ops.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_server/src/admin/admin_wire.dart';
@@ -451,6 +456,29 @@ void main() {
     final _Reply r = await s.send('DELETE', '${s.root}/j1');
     expect(r.status, 422);
     expect(host.jobs, contains('j1'));
+  });
+
+  test('新建碰到下载域异常：三个面同一个状态码，取自唯一一张映射表（BUG-5854）', () async {
+    for (final Exception error in <Exception>[
+      const VideoDownloadBackendUnavailable('Set the qBittorrent address.'),
+      const VideoDownloadPipelineActionRequired('no managed video source'),
+      const VideoDownloadAlreadyQueued('already queued'),
+    ]) {
+      final CtlFailure expected = downloadCtlFailure(error)!;
+      await onEach((_Surface s) async {
+        host.addError = error;
+        final _Reply r = await s.send(
+          'POST',
+          s.root,
+          body: <String, Object?>{s.target: _magnet},
+        );
+        expect(r.status, expected.status, reason: '${s.name} $error ${r.body}');
+        expect(host.jobs, isEmpty, reason: s.name);
+        if (s.name == 'interconnect') {
+          expect(obj(r)['code'], expected.code, reason: '$error');
+        }
+      });
+    }
   });
 
   test('路径里的任务 id 带 .. → 400，不碰 host', () async {

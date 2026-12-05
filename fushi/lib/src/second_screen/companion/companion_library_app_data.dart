@@ -716,7 +716,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
       final AudiobookshelfServerConfig? server = _abs(serverKey);
       final AudiobookshelfApi? api = server == null
           ? null
-          : _app.audiobookshelfApis.apiFor(server);
+          : _app.discoveryHost.audiobookshelfApis.apiFor(server);
       if (server == null || api == null) {
         throw StateError('$parentRef is gone');
       }
@@ -1504,7 +1504,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
         final String? albumUid = track?.albumUid;
         if (track == null) return false;
         if (albumUid != null) return _playAlbum(albumUid, startTrack: key);
-        await _app.musicSession.engine.playQueue(<MusicPlayItem>[
+        await _app.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[
           musicPlayItemOf(track),
         ], context: MusicQueueContext.album);
         unawaited(openWidgetMusicPlayer(_app));
@@ -1579,7 +1579,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
     final int start = startTrack == null
         ? 0
         : tracks.indexWhere((MusicTrackRow t) => t.trackUid == startTrack);
-    final MusicPlayerEngine engine = _app.musicSession.engine;
+    final MusicPlayerEngine engine = _app.musicHost.musicSession.engine;
     await engine.playQueue(
       <MusicPlayItem>[
         for (final MusicTrackRow t in tracks)

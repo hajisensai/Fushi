@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/platform/desktop/linux_steam_shortcut.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -235,6 +236,13 @@ Widget _shellChoiceRow({
   trailingWidth: ShellChoiceTiles.widthFor(optionCount),
 );
 
+/// 没选过库页布局时生效的布局（「恢复默认」的目标）：按设计系统与本安装的出厂判定，
+/// 判据在设计系统偏好持有方里。
+ShellContentLayout _shellContentLayoutDefaultOf(SettingsContext c) =>
+    c.appModel.themeNotifier.designSystemPreference.shellContentLayoutDefault(
+      c.appModel.themeNotifier.shellLayoutInstallDefault,
+    );
+
 /// 外壳样式枚举行的控制通道读写：取值 = 枚举名（与改成预览卡之前的分段行同一
 /// 写法），也认界面名称（大小写无关）。
 SettingsCliValue _shellEnumCli<T extends Enum>({
@@ -275,17 +283,14 @@ SettingsCustomItem _shellContentLayoutItem() => SettingsCustomItem(
   reset: SettingsCustomReset(
     isModified: (SettingsContext c) =>
         c.appModel.themeNotifier.shellContentLayout !=
-        c.appModel.themeNotifier.shellContentLayoutDefault,
+        _shellContentLayoutDefaultOf(c),
     reset: (SettingsContext c) => c.appModel.themeNotifier
-        .setShellContentLayout(
-          c.appModel.themeNotifier.shellContentLayoutDefault,
-        )
+        .setShellContentLayout(_shellContentLayoutDefaultOf(c))
         .then((_) => c.refresh()),
     currentLabel: (SettingsContext c) =>
         shellContentLayoutLabel(c.appModel.themeNotifier.shellContentLayout),
-    defaultLabel: (SettingsContext c) => shellContentLayoutLabel(
-      c.appModel.themeNotifier.shellContentLayoutDefault,
-    ),
+    defaultLabel: (SettingsContext c) =>
+        shellContentLayoutLabel(_shellContentLayoutDefaultOf(c)),
   ),
   cliValue: _shellEnumCli<ShellContentLayout>(
     values: ShellContentLayout.values,
@@ -380,7 +385,11 @@ SettingsCustomItem _shellRailStyleItem() => SettingsCustomItem(
       shellRailStyleLabel(style),
   ],
   icon: FushiIcons.widgets,
-  visible: (SettingsContext c) => shellRailStyleActive(c.context),
+  visible: (SettingsContext c) =>
+      // 只有 MD3 的重设计外壳有；Apple 的侧栏是系统风格的 `AppleSidebarTabsShell`
+      // （墨水屏另由 [shellRedesignActive] 排除）。
+      fushiSkinHas(c.context, FushiSkinOnly.material) &&
+      shellRedesignActive(c.context),
   reset: SettingsCustomReset(
     isModified: (SettingsContext c) =>
         c.appModel.themeNotifier.shellRailStyle != ShellRailStyle.defaultStyle,
@@ -570,7 +579,7 @@ SettingsDestination buildAppearanceDestination() {
             subtitle: t.glass_quality_hint,
             icon: Icons.blur_on_outlined,
             visible: (SettingsContext settingsContext) =>
-                glassQualitySettingVisible(settingsContext.context),
+                fushiSkinHas(settingsContext.context, FushiSkinOnly.apple),
             options: <SettingsSegmentOption<FushiGlassMaterial>>[
               SettingsSegmentOption<FushiGlassMaterial>(
                 value: FushiGlassMaterial.off,
@@ -589,13 +598,18 @@ SettingsDestination buildAppearanceDestination() {
                 label: t.glass_quality_premium,
               ),
             ],
-            selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.themeNotifier.glassMaterialTier,
+            selected: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .themeNotifier
+                .designSystemPreference
+                .glassMaterialTier,
             onChanged:
                 (SettingsContext settingsContext, FushiGlassMaterial value) =>
-                    settingsContext.appModel.themeNotifier.setGlassMaterial(
-                      value,
-                    ),
+                    settingsContext
+                        .appModel
+                        .themeNotifier
+                        .designSystemPreference
+                        .setGlassMaterial(value),
             defaultValue: FushiGlassMaterial.defaultTier,
           ),
           // 外壳重设计的几项（设计稿 S1）：生效范围同 `shellRedesignActive`——非墨水屏

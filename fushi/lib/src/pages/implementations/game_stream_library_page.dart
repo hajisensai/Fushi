@@ -45,11 +45,11 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -119,7 +119,8 @@ class GameStreamLibraryServices {
             peer: host.peer,
             session: session,
             settings: settings,
-            dictionaryConfigFor: appModel.remoteLookupDictionaryConfigFor,
+            dictionaryConfigFor:
+                appModel.dictionaryLookup.remoteLookupDictionaryConfigFor,
             onSettingsChanged: (GameStreamVideoSettings next) =>
                 unawaited(prefs.setGameStreamVideoSettings(next)),
             lookupLayout: prefs.gameStreamLookupLayout,
@@ -1311,34 +1312,37 @@ class _HostHeroBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiMotionScheme motion = context.fushiMotion;
-    final FushiCardColors? colors = fushiCardToneColors(context, tone);
     final FushiLeadingShape shape = online
         ? FushiLeadingShape.cookie
         : FushiLeadingShape.circle;
-    final Widget badge;
-    final Color? background = colors?.onContainer;
-    if (isGlassDesign(context) || colors == null || background == null) {
-      badge = FushiListLeadingIcon(
-        icon,
-        shape: shape,
-        tone: tone,
-        size: size,
-        iconSize: size * 0.5,
-      );
-    } else {
-      badge = SizedBox.square(
-        dimension: size,
-        child: DecoratedBox(
-          decoration: ShapeDecoration(
-            color: background,
-            shape: fushiLeadingShapeBorder(shape),
+    final Widget plain = FushiListLeadingIcon(
+      icon,
+      shape: shape,
+      tone: tone,
+      size: size,
+      iconSize: size * 0.5,
+    );
+    // M3E：反色实底（onContainer 底 + container 色字形）；Apple 用常规行首图标。
+    final Widget badge = FushiSkinSwitch(
+      apple: (_) => plain,
+      material: (BuildContext context) {
+        final FushiCardColors? colors = fushiCardToneColors(context, tone);
+        final Color? background = colors?.onContainer;
+        if (colors == null || background == null) return plain;
+        return SizedBox.square(
+          dimension: size,
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              color: background,
+              shape: fushiLeadingShapeBorder(shape),
+            ),
+            child: Center(
+              child: FushiIcon(icon, size: size * 0.5, color: colors.container),
+            ),
           ),
-          child: Center(
-            child: FushiIcon(icon, size: size * 0.5, color: colors.container),
-          ),
-        ),
-      );
-    }
+        );
+      },
+    );
     // 切换曲线用 effects（临界阻尼、不过冲）：同一条动画还驱动透明度，
     // 过冲会让 opacity 越界。
     return AnimatedSwitcher(

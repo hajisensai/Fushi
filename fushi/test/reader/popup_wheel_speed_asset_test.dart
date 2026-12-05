@@ -80,15 +80,27 @@ void main() {
     });
 
     test('扩展 theme 通道下发 --fushi-wheel-speed', () {
+      // theme 表本体随 F7 第二轮拆进 BrowserExtensionHost（#4915），输入两路仍在
+      // app_model.dart 填。
+      final String host = File(
+        'lib/src/models/browser_extension_host.dart',
+      ).readAsStringSync();
+      expect(
+        host,
+        contains(
+          "'--fushi-wheel-speed': inputs.wheelSpeed.toStringAsFixed(3),",
+        ),
+        reason: '扩展弹窗只能经查词响应 theme 拿到 app 设置',
+      );
       final String dart = File(
         'lib/src/models/app_model.dart',
       ).readAsStringSync();
       expect(
         dart,
-        contains("'--fushi-wheel-speed'"),
-        reason: '扩展弹窗只能经查词响应 theme 拿到 app 设置',
+        contains('wheelSpeed: prefsRepo.popupWheelSpeed,'),
+        reason: 'theme 下发值必须来自同一个偏好真值',
       );
-      expect(dart, contains('popupWheelSpeed'), reason: 'theme 下发值必须来自同一个偏好真值');
+      expect(dart, contains('wheelSpeed: p.popupWheelSpeed,'));
     });
 
     for (final String path in contentCopies) {

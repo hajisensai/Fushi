@@ -181,7 +181,16 @@ void main() {
         start,
         source.indexOf('\n  }\n', start),
       );
-      expect(body, contains('_torrentRetention.startDataGeneration();'));
+      expect(body, contains('downloadCenter.startDataGeneration();'));
+      final String downloadCenter = File(
+        p.join('lib', 'src', 'models', 'download_center_host.dart'),
+      ).readAsStringSync();
+      final int gen = downloadCenter.indexOf('void startDataGeneration()');
+      expect(gen, isNonNegative);
+      expect(
+        downloadCenter.substring(gen, downloadCenter.indexOf('\n  }\n', gen)),
+        contains('_torrentRetention.startDataGeneration();'),
+      );
     });
 
     test('没声明的持有者报进来是装配错误', () {
@@ -204,7 +213,7 @@ void main() {
     late String host;
 
     setUpAll(() {
-      appModel = _read('lib/src/models/app_model.dart');
+      appModel = _read('lib/src/models/download_center_host.dart');
       host = _read(
         '../packages/fushi_engine/lib/media/torrent/embedded_torrent_host.dart',
       );

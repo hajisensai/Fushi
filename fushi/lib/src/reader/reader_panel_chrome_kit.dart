@@ -30,19 +30,25 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/reader/reader_panel_skin.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
+export 'package:fushi/src/reader/reader_panel_skin.dart'
+    show ReaderPanelCardTone;
 
 // ── 形状尺度（M3E 形状对比：大容器 / 内卡 / 小件）────────────────────────────
 
 /// 大容器（侧板外壳、sheet）圆角：M3E 28 / Apple 同 28（系统 sheet）。
 const double kReaderPanelLargeRadius = 28;
 
-/// 内卡圆角：M3E 20 / Apple 14。
+/// 内卡圆角：M3E 20 / Apple 14（[ReaderPanelSkin.cardRadius]）。
 double readerPanelCardRadius(BuildContext context) =>
-    isGlassDesign(context) ? 14 : 20;
+    ReaderPanelSkin.of(context).cardRadius;
 
-/// 小件（行内高亮、chip、按钮底）圆角：M3E 12 / Apple 10。
+/// 小件（行内高亮、chip、按钮底）圆角：M3E 12 / Apple 10
+/// （[ReaderPanelSkin.smallRadius]）。
 double readerPanelSmallRadius(BuildContext context) =>
-    isGlassDesign(context) ? 10 : 12;
+    ReaderPanelSkin.of(context).smallRadius;
 
 /// 侧板页头高：侧板 64、底部 sheet 56（约定「页头 56/64」）。
 const double kReaderPanelHeaderHeight = 64;
@@ -89,10 +95,9 @@ class ReaderPanelHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
     final String? sub = subtitle?.trim();
     final TextStyle? titleStyle = theme.textTheme.titleLarge?.copyWith(
-      fontWeight: glass ? FontWeight.w700 : FontWeight.w800,
+      fontWeight: ReaderPanelSkin.of(context).headerTitleWeight,
       color: fushiNeutralBlockForeground(context),
       height: 1.15,
     );
@@ -151,8 +156,18 @@ class ReaderPanelHeader extends StatelessWidget {
             if (onClose != null)
               Semantics(
                 identifier: 'fushi.reader.side_sheet.close',
-                child: glass
-                    ? FushiIconButtonControl.filledTonal(
+                // Apple：灰色圆底 xmark（iOS sheet 关闭键）；M3E：标准图标键。
+                child: FushiSkinSwitch(
+                  material: (BuildContext context) => FushiIconButtonControl(
+                    key: const ValueKey<String>('fushi_side_sheet_close'),
+                    icon: const FushiIcon(FushiIcons.close),
+                    tooltip: MaterialLocalizations.of(
+                      context,
+                    ).closeButtonTooltip,
+                    onPressed: onClose,
+                  ),
+                  apple: (BuildContext context) =>
+                      FushiIconButtonControl.filledTonal(
                         key: const ValueKey<String>('fushi_side_sheet_close'),
                         icon: const FushiIcon(FushiIcons.close),
                         iconSize: 18,
@@ -160,15 +175,8 @@ class ReaderPanelHeader extends StatelessWidget {
                           context,
                         ).closeButtonTooltip,
                         onPressed: onClose,
-                      )
-                    : FushiIconButtonControl(
-                        key: const ValueKey<String>('fushi_side_sheet_close'),
-                        icon: const FushiIcon(FushiIcons.close),
-                        tooltip: MaterialLocalizations.of(
-                          context,
-                        ).closeButtonTooltip,
-                        onPressed: onClose,
                       ),
+                ),
               ),
           ],
         ),
@@ -186,26 +194,29 @@ class ReaderPanelIconBadge extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) {
-    final bool glass = isGlassDesign(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    if (glass) {
-      final FushiAppleColors apple = appleColorsOf(context);
-      return SizedBox.square(
-        dimension: size,
-        child: DecoratedBox(
-          decoration: ShapeDecoration(
-            color: apple.accent.withValues(alpha: 0.14),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.all(Radius.circular(size * 0.25)),
-            ),
-          ),
-          child: Center(
-            child: FushiIcon(icon, color: apple.accent, size: size * 0.55),
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(material: _buildMaterial, apple: _buildApple);
+
+  Widget _buildApple(BuildContext context) {
+    final FushiAppleColors apple = appleColorsOf(context);
+    return SizedBox.square(
+      dimension: size,
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: apple.accent.withValues(alpha: 0.14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(size * 0.25)),
           ),
         ),
-      );
-    }
+        child: Center(
+          child: FushiIcon(icon, color: apple.accent, size: size * 0.55),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMaterial(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
     return SizedBox.square(
       dimension: size,
       child: DecoratedBox(
@@ -374,31 +385,44 @@ class ReaderPanelProgress extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return FushiSkinSwitch(
+      material: (BuildContext context) =>
+          isEinkTheme(context) ? _thinLine(context) : _wavy(context),
+      apple: _thinLine,
+    );
+  }
+
+  /// Apple / 墨水屏：4px 细线（Apple 取系统色，墨水屏回落到主题色）。
+  Widget _thinLine(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final double? v = value?.clamp(0.0, 1.0);
-    if (isGlassDesign(context) || isEinkTheme(context)) {
-      final FushiAppleColors? apple = Theme.of(
-        context,
-      ).extension<FushiAppleColors>();
-      final Color fill = color ?? apple?.accent ?? scheme.primary;
-      final Color track = apple?.tertiaryFill ?? scheme.outlineVariant;
-      return Semantics(
-        label: semanticsLabel,
-        value: v == null ? null : '${(v * 100).round()}%',
-        child: SizedBox(
-          height: 4,
-          child: ClipRRect(
-            borderRadius: const BorderRadius.all(Radius.circular(2)),
-            child: LinearProgressIndicator(
-              value: v,
-              minHeight: 4,
-              color: fill,
-              backgroundColor: track,
-            ),
+    final FushiAppleColors? apple = Theme.of(
+      context,
+    ).extension<FushiAppleColors>();
+    final Color fill = color ?? apple?.accent ?? scheme.primary;
+    final Color track = apple?.tertiaryFill ?? scheme.outlineVariant;
+    return Semantics(
+      label: semanticsLabel,
+      value: v == null ? null : '${(v * 100).round()}%',
+      child: SizedBox(
+        height: 4,
+        child: ClipRRect(
+          borderRadius: const BorderRadius.all(Radius.circular(2)),
+          child: LinearProgressIndicator(
+            value: v,
+            minHeight: 4,
+            color: fill,
+            backgroundColor: track,
           ),
         ),
-      );
-    }
+      ),
+    );
+  }
+
+  /// M3E：波浪线性进度。
+  Widget _wavy(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final double? v = value?.clamp(0.0, 1.0);
     return FushiWavyLinearProgress(
       value: v,
       color: color ?? scheme.primary,
@@ -410,9 +434,6 @@ class ReaderPanelProgress extends StatelessWidget {
 }
 
 // ── 卡片 ─────────────────────────────────────────────────────────────────
-
-/// 卡面色调：neutral = 中性卡面；emphasis = 饱和强调色块（M3E 当前章 / 进度卡）。
-enum ReaderPanelCardTone { neutral, emphasis, tertiary }
 
 /// 面板卡片（圆角 M3E 20 / Apple 14）。emphasis 在 M3E 下铺 primaryContainer
 /// 大色块（不是淡描边），Apple 下仍是分组卡面（iOS 不用彩色卡）。
@@ -432,22 +453,18 @@ class ReaderPanelCard extends StatelessWidget {
 
   /// 该色调下的前景色（卡内文字 / 图标取它）。
   static Color foregroundFor(BuildContext context, ReaderPanelCardTone tone) {
-    if (isGlassDesign(context)) return appleColorsOf(context).label;
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    return switch (tone) {
-      ReaderPanelCardTone.neutral => scheme.onSurface,
+    return switch (ReaderPanelSkin.of(context).resolveTone(tone)) {
+      ReaderPanelCardTone.neutral => FushiRoleColors.of(context).label,
       ReaderPanelCardTone.emphasis => scheme.onPrimaryContainer,
       ReaderPanelCardTone.tertiary => scheme.onTertiaryContainer,
     };
   }
 
   static Color backgroundFor(BuildContext context, ReaderPanelCardTone tone) {
-    if (isGlassDesign(context)) {
-      return appleColorsOf(context).secondaryGroupedBackground;
-    }
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    return switch (tone) {
-      ReaderPanelCardTone.neutral => scheme.surfaceContainer,
+    return switch (ReaderPanelSkin.of(context).resolveTone(tone)) {
+      ReaderPanelCardTone.neutral => FushiRoleColors.of(context).groupedSurface,
       ReaderPanelCardTone.emphasis => scheme.primaryContainer,
       ReaderPanelCardTone.tertiary => scheme.tertiaryContainer,
     };
@@ -512,21 +529,12 @@ class ReaderQuoteCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final double radius = glass ? 12 : 16;
-    final Color bg = current
-        ? (glass
-              ? appleColorsOf(context).accent.withValues(alpha: 0.12)
-              : scheme.secondaryContainer)
-        : (glass
-              ? appleColorsOf(context).secondaryGroupedBackground
-              : scheme.surfaceContainer);
-    final Color fg = current && !glass
-        ? scheme.onSecondaryContainer
-        : (glass ? appleColorsOf(context).label : scheme.onSurface);
-    final Color rail =
-        railColor ?? (glass ? appleColorsOf(context).accent : scheme.primary);
+    final ReaderPanelSkin skin = ReaderPanelSkin.of(context);
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final double radius = skin.quoteRadius;
+    final Color bg = current ? skin.quoteCurrentFill : roles.groupedSurface;
+    final Color fg = current ? skin.quoteCurrentForeground : roles.label;
+    final Color rail = railColor ?? roles.accent;
     final String? m = meta?.trim();
     final Widget body = IntrinsicHeight(
       child: Row(
@@ -632,14 +640,11 @@ class ReaderPanelListItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final Color currentBg = glass
-        ? appleColorsOf(context).accent.withValues(alpha: 0.14)
-        : scheme.secondaryContainer;
+    final ReaderPanelSkin skin = ReaderPanelSkin.of(context);
+    final Color currentBg = skin.listCurrentFill;
     final Color fg = current
-        ? (glass ? appleColorsOf(context).accent : scheme.onSecondaryContainer)
-        : (glass ? appleColorsOf(context).label : scheme.onSurface);
+        ? skin.listCurrentForeground
+        : FushiRoleColors.of(context).label;
     final Color secondary = current
         ? fg.withValues(alpha: 0.78)
         : fushiNeutralSecondaryForeground(context);
@@ -857,17 +862,10 @@ class ReaderPanelSectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final TextStyle? style = glass
-        ? theme.textTheme.labelMedium?.copyWith(
-            color: appleColorsOf(context).secondaryLabel,
-            fontWeight: FontWeight.w600,
-          )
-        : theme.textTheme.labelLarge?.copyWith(
-            color: theme.colorScheme.primary,
-            fontWeight: FontWeight.w700,
-          );
+    final ReaderPanelSkin skin = ReaderPanelSkin.of(context);
+    final TextStyle? style = skin.sectionLabelStyle?.copyWith(
+      fontWeight: skin.sectionLabelWeight,
+    );
     return Padding(
       padding: padding,
       child: Row(

@@ -182,7 +182,7 @@ void main() {
         isNot(contains('_VideoSidePanelKind.subtitleSources')),
         reason: '浮动字幕源侧栏（kind）已删',
       );
-      final String body = panelBody('Widget _buildSubtitleTrackRows(');
+      final String body = panelBody('Widget _buildPlayerSubtitleTrackRows(');
       expect(
         body.contains('ListTile(') || body.contains('_subtitleMenuSources'),
         isTrue,

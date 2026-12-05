@@ -52,7 +52,7 @@ List<WebBrowserFeature> buildWebBrowserFeatures(
         // 与「浏览器设置」里的扩展分组共用同一个实例（见 provider 说明）。
         storage: ref.read(webBrowserExtensionStorageProvider),
         api: (String path, Map<String, dynamic> body) =>
-            app.extensionApiCore.handle(path, body),
+            app.browserExtensionHost.extensionApiCore.handle(path, body),
         lookup: lookup,
         videoActivity: videoActivity,
         openSettings: openExtensionSettings,

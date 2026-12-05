@@ -1598,12 +1598,18 @@ base class FushiDatabase extends _$FushiDatabase
   /// 网络请求同时被中断），最后关连接。
   @override
   Future<void> close() async {
-    // 测试库自己绑的根随库一起清掉（[_bindsDefinedRootsOnOpen]），不漏到后面的用例；生产
-    // 上解除绑定后保留最后读到的根。
-    await _rootsBinding?.cancel(forgetRoots: _bindsDefinedRootsOnOpen);
+    // 解除根绑定、封口、开始取消后台工作都在调用 close 的那一刻同步做完，之间不让出：
+    // 让出一次，封口前漏登记的写手就还能发 SQL、后台工作要到下一轮才收到取消（第 3 批
+    // 把解绑放到封口前并 await 了它，曾让这两条契约失效）。测试库自己绑的根随库一起清掉
+    // （[_bindsDefinedRootsOnOpen]），不漏到后面的用例；生产上解除绑定后保留最后读到的根。
+    final Future<void>? unbound = _rootsBinding?.cancel(
+      forgetRoots: _bindsDefinedRootsOnOpen,
+    );
     _prefsCore?.dispose();
     backgroundWork.seal();
-    await quiesceBackgroundWork();
+    final Future<void> quiesced = quiesceBackgroundWork();
+    await unbound;
+    await quiesced;
     try {
       await super.close();
     } finally {

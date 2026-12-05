@@ -350,9 +350,10 @@ Future<Map<String, Object?>> ctlDownloadTargets(AppModel appModel) async {
   final SyncRepository repo = SyncRepository(appModel.database);
   final HostIdentityBook<FushiClientUrl> paired = await repo
       .getHostIdentityBook();
-  final List<MediaSourceRow> sources = await appModel
+  final List<MediaSourceRow> sources = await appModel.downloadCenter
       .getManagedVideoDownloadSources();
-  final int? defaultId = (await appModel.defaultVideoDownloadSource())?.id;
+  final int? defaultId =
+      (await appModel.downloadCenter.defaultVideoDownloadSource())?.id;
   final String executionUrl = appModel.prefsRepo.downloadExecutionHostUrl;
   final InterconnectDownloadClient client = InterconnectDownloadClient(
     repo: repo,
@@ -364,7 +365,7 @@ Future<Map<String, Object?>> ctlDownloadTargets(AppModel appModel) async {
     client.close();
   }
   return <String, Object?>{
-    'localBackend': appModel.readyVideoDownloadBackend ?? 'none',
+    'localBackend': appModel.downloadCenter.readyVideoDownloadBackend ?? 'none',
     'executionDevice': executionUrl.isEmpty ? 'local' : executionUrl,
     'sources': <Map<String, Object?>>[
       for (final MediaSourceRow s in sources)

@@ -1294,7 +1294,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
     try {
       if (decision.deleteLocalFiles) {
         // 先停止引用再销毁实体：正在播的就是这本时，句柄不放掉删除必然失败。
-        await appModel.audiobookSession.stopIfPlayingAny(<String>[
+        await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
           widget.bookKey,
         ]);
       }

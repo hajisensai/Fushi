@@ -42,8 +42,8 @@ const Map<String, String> _notRouted = <String, String>{
       'covered: fushi_cli dict import（/api/admin/dictionaries/import）',
   'importRecommendedPackFile':
       'covered: fushi_cli dict pack-import（/api/admin/dictionary-pack/import）',
-  'importLocalAudioDbFile':
-      'covered: 设置动作的 CLI 入口（settings/audio_sources_cli.dart，fushi_cli config run）',
+  'lib/src/models/local_audio_manager.dart#importFile':
+      'covered: 设置动作的 CLI 入口（settings/audio_sources_cli.dart，fushi_cli config run）；设置页与 CLI 都直接调它',
   'importShaderFile':
       'covered: 设置动作的 CLI 入口（media/video/video_settings_cli.dart）',
   'importLuaScriptFile':
@@ -72,13 +72,19 @@ const Map<String, String> _notRouted = <String, String>{
       'covered: 自定义字体导入的底层，CustomFontLibrary.importFile 经 fushi_cli config fonts 路由调用',
   'lib/src/pages/implementations/video_fushi/playback_remote.part.dart#importSubtitle':
       'covered: VideoPlayerRemoteControl.importSubtitle 的实现，fushi_cli video 字幕导入经接口调到这里',
+  'lib/src/pages/implementations/video_fushi/playback_driver.part.dart#importSubtitleFile':
+      'covered: 播放页拖放 / 面板导入外挂字幕按画面来源的分流（_importExternalSubtitle 调），fushi_cli video 字幕导入经 importSubtitleFromRemote',
+  'lib/src/pages/implementations/video_fushi/web_source.part.dart#importSubtitleFile':
+      'covered: 网页档的外挂字幕导入（_WebVideoPlaybackController 对 _VideoPlaybackDriver.importSubtitleFile 的实现）',
+  'lib/src/pages/implementations/video_fushi/playback_driver.part.dart#importSubtitleFromRemote':
+      'covered: VideoPlayerRemoteControl.importSubtitle 按画面来源的分流，fushi_cli video 字幕导入经接口调到这里',
+  'lib/src/pages/implementations/video_fushi/web_source.part.dart#importSubtitleFromRemote':
+      'covered: 网页档对 _VideoPlaybackDriver.importSubtitleFromRemote 的实现，fushi_cli video 字幕导入',
   // ── 不是用户动作 ──────────────────────────────────────────────────────
   'lib/src/media/tracking/plugin/tracking_plugin_manager.dart#exportPackage':
       'internal: 追踪插件经互联共享时打包（interconnect_source_share_*）',
   'lib/src/sync/interconnect_source_share_kinds.dart#exportPackage':
       'internal: 互联共享源 / 插件时的打包端口',
-  'lib/src/models/local_audio_manager.dart#importFile':
-      'internal: 本地音频库导入的底层（用户入口 importLocalAudioDbFile 另行登记）',
   'exportPresetIconToFile': 'internal: 应用图标换肤的平台管线（main.dart / app_icon_apply）',
   'importLogin': 'internal: Bangumi 旧 token 迁移到插件追踪器',
   'importSyncedLocalAudioDb': 'internal: 同步拉下本地音频库后的落地',

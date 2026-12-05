@@ -67,12 +67,12 @@ void main() {
   Future<void> pumpContext(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
               sc = SettingsContext(
                 context: context,
-                appModel: appModel,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -307,7 +307,7 @@ void main() {
       isTrue,
       reason: '地址可能带 passkey，按凭据收',
     );
-    await appModel.setBtSites(<BtSiteConfig>[
+    await appModel.discoveryHost.setBtSites(<BtSiteConfig>[
       BtSiteConfig(
         id: 'site1',
         baseUrl: Uri.parse('https://bt.example.com/passkey-SECRET'),

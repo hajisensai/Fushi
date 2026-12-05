@@ -55,7 +55,8 @@ void main() {
       final AppModel model = await readyAppModel(tester);
       final String previousTheme = model.themeNotifier.appThemeKey;
       final String previousBrightness = model.themeNotifier.brightnessMode;
-      final String previousDesign = model.themeNotifier.designSystem;
+      final String previousDesign =
+          model.themeNotifier.designSystemPreference.designSystem;
       final bool previousEink = model.themeNotifier.einkMode;
       final bool previousFocusNavigation =
           model.prefsRepo.experimentalFocusNavigationEnabled;
@@ -64,7 +65,9 @@ void main() {
         await pump(tester);
         await enableFocusNavigation(tester);
         await model.themeNotifier.setEinkMode(false);
-        await model.themeNotifier.setDesignSystem('material');
+        await model.themeNotifier.designSystemPreference.setDesignSystem(
+          'material',
+        );
         await model.themeNotifier.setBrightnessMode('dark');
         // The dark orange scheme produces the warm brown panel in the report.
         await model.themeNotifier.setAppThemeKey('m3-orange');
@@ -196,7 +199,9 @@ void main() {
         try {
           await model.themeNotifier.setAppThemeKey(previousTheme);
           await model.themeNotifier.setBrightnessMode(previousBrightness);
-          await model.themeNotifier.setDesignSystem(previousDesign);
+          await model.themeNotifier.designSystemPreference.setDesignSystem(
+            previousDesign,
+          );
           await model.themeNotifier.setEinkMode(previousEink);
           await model.prefsRepo.setExperimentalFocusNavigationEnabled(
             previousFocusNavigation,

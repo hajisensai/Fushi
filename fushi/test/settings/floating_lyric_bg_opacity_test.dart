@@ -8,7 +8,7 @@ import 'package:fushi/src/media/audiobook/floating_lyric_style.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 import '../helpers/source_guard.dart';
 
@@ -89,9 +89,9 @@ void main() {
     test(
       'both floating-lyric style builders go through buildFloatingLyricStyle',
       () {
-        // app 级（无 reader）样式：app_model._appLevelFloatingLyricStyle。
+        // app 级（无 reader）样式：AudiobookSessionHost.appLevelFloatingLyricStyle。
         final String appModel = File(
-          'lib/src/models/app_model.dart',
+          'lib/src/models/audiobook_session_host.dart',
         ).readAsStringSync();
         // reader 级样式：reader_fushi_page._readerFloatingLyricStyle。
         final String reader = readReaderPageSource();

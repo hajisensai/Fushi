@@ -231,13 +231,6 @@ class _MangaControllerLookupRequest {
   }
 }
 
-/// The query text of a controller lookup: [text] cut to [maxGraphemes]
-/// graphemes (null = unchanged, the dictionary's longest match decides).
-String mangaControllerLookupQuery(String text, int? maxGraphemes) {
-  if (maxGraphemes == null) return text;
-  return text.characters.take(math.max(0, maxGraphemes)).toString();
-}
-
 /// Graphemes of [text] from the UTF-16 offset [utf16] to the end (the
 /// character at [utf16] included); 0 past the end.
 int mangaControllerGraphemesFromCursor(String text, int utf16) {

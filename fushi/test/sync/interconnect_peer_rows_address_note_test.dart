@@ -123,7 +123,6 @@ Future<SyncRepository> _pumpDevicesPage(WidgetTester tester) async {
                       builder: (BuildContext context, WidgetRef ref, _) {
                         final SettingsContext sc = SettingsContext(
                           context: context,
-                          appModel: ref.read(appProvider),
                           ref: ref,
                           readerSource: ReaderFushiSource.instance,
                           refresh: () => setState(() {}),

@@ -21,7 +21,7 @@ extension _MangaJumpBack on _MangaFushiPageState {
   /// 这样换去一个打不开的章之后还能「返回」原处。
   MangaJumpPoint? _currentMangaJumpPoint() {
     final MokuroPayload? payload = _payload;
-    final String? chapterKey = _shelfChapterKey;
+    final String? chapterKey = _loader.shelfChapterKey;
     if (payload == null) {
       if (_chapterNotDownloaded && chapterKey != null) {
         return MangaJumpPoint(chapterKey: chapterKey, page: 0, pageCount: 0);
@@ -99,13 +99,13 @@ extension _MangaJumpBack on _MangaFushiPageState {
 
   Future<void> _restoreMangaJumpPointUnguarded(MangaJumpPoint point) async {
     final String? chapterKey = point.chapterKey;
-    if (chapterKey != null && chapterKey != _shelfChapterKey) {
-      final OnlineMangaLibraryEntry? entry = _shelfEntry;
+    if (chapterKey != null && chapterKey != _loader.shelfChapterKey) {
+      final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
       final int index = entry?.indexOfChapterKey(chapterKey) ?? -1;
       // 章已不在列表里（源刷新后被删）：落不了地，丢掉这一步。
       if (index < 0) return;
       await _switchToChapter(index, initialPage: point.page);
-      if (!mounted || _shelfChapterKey != chapterKey) return;
+      if (!mounted || _loader.shelfChapterKey != chapterKey) return;
       // 跨章装载只按页落地；webtoon 的页内偏移再补一步。
       if (point.fraction > 0 && _mode.isContinuous) {
         await _jumpToPage(point.page + 1, fraction: point.fraction);
@@ -122,7 +122,7 @@ extension _MangaJumpBack on _MangaFushiPageState {
   }
 
   String? _mangaChapterNameOf(String? chapterKey) {
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
+    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
     if (entry == null || chapterKey == null) return null;
     final int index = entry.indexOfChapterKey(chapterKey);
     if (index < 0) return null;
@@ -135,7 +135,7 @@ extension _MangaJumpBack on _MangaFushiPageState {
     bool alwaysShowChapter = false,
   }) => mangaJumpPointLabel(
     point: point,
-    currentChapterKey: _shelfChapterKey,
+    currentChapterKey: _loader.shelfChapterKey,
     chapterName: _mangaChapterNameOf(point.chapterKey),
     alwaysShowChapter: alwaysShowChapter,
   );
@@ -160,7 +160,7 @@ extension _MangaJumpBack on _MangaFushiPageState {
   /// 顶栏动作胶囊最前面的返回 / 前进图标；设置关了、没历史、过了自动隐藏时限、
   /// 正文没就绪时为空。
   List<FushiToolbarItem> _mangaJumpToolbarItems() {
-    if (!_chromeActionsEnabled ||
+    if (!_chrome.actionsEnabled(contentReady: _chromeContentReady) ||
         !jumpHistoryToolbarVisible(
           enabled: _jumpHistoryPrefs.value.toolbar,
           hasHistory: !_jumpHistory.isEmpty,
@@ -181,7 +181,10 @@ extension _MangaJumpBack on _MangaFushiPageState {
 
   /// 「⋯」里的「跳转记录」入口：有历史时才有（顶栏图标关掉 / 自动隐藏后仍能开面板）。
   MangaChromeAction? _mangaJumpHistoryMenuAction() {
-    if (!_chromeActionsEnabled || _jumpHistory.isEmpty) return null;
+    if (!_chrome.actionsEnabled(contentReady: _chromeContentReady) ||
+        _jumpHistory.isEmpty) {
+      return null;
+    }
     final FushiToolbarItem item = jumpHistoryPanelMenuItem(
       onOpen: () => unawaited(_showMangaJumpHistoryPanel()),
     );
@@ -200,7 +203,7 @@ extension _MangaJumpBack on _MangaFushiPageState {
       return null;
     }
     final int pageCount = _payload?.images.length ?? 0;
-    final String? chapterKey = _shelfChapterKey;
+    final String? chapterKey = _loader.shelfChapterKey;
     final bool rtl = _spreadDirection == 'rtl';
     return jumpHistoryMarkFractions<MangaJumpPoint>(
       _jumpHistory,

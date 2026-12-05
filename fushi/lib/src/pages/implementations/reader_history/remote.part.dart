@@ -932,7 +932,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
 
   /// 把对端的章节式在线漫画收进本机漫画书架（BUG-2474）。
   ///
-  /// 走 `AppModel.onlineMangaLibraryService(interconnect)` 这条唯一分派点：入库后它
+  /// 走 `OnlineSourcesHost.onlineMangaLibraryService(interconnect)` 这条唯一分派点：入库后它
   /// 就是一条普通的在线书架条目，作品页 / 章节下载 / 阅读器对它零特判。加入前先经
   /// adapter 刷新一次拿对端已下载的章表（清单条目本身不带章），失败则不建行——空章
   /// 条目对用户毫无意义，且作品页会再刷新一次，重复建行只会留下一张空卡。
@@ -950,7 +950,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
       ).showSnackBar(FushiSnackBar(content: Text(t.remote_book_unavailable)));
       return;
     }
-    final OnlineMangaLibraryService service = appModel
+    final OnlineMangaLibraryService service = appModel.onlineSourcesHost
         .onlineMangaLibraryService(OnlineMangaRuntimeKind.interconnect);
     final OnlineMangaLibraryEntry seed = InterconnectMangaCatalog.entryFor(
       book,

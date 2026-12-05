@@ -80,7 +80,7 @@ Directory recommendedDictionaryTempDir(AppModel model) => Directory(
 /// 必须在 [DictionaryDownloadController.run] 的 body 里调用（需要 [job]）。
 /// 先下载（可取消，进度写 [job.progress]，字节数经 [onBytes] 回调给调用方拼文案），
 /// 下完调 [onDownloaded]（调用方在这里切导入阶段 UI / 记录「下载已成功」），
-/// 再经 [AppModel.importDictionary] 导入。失败原样抛出，由调用方分类。
+/// 再经 [DictionaryMaintenanceService.importDictionary] 导入。失败原样抛出，由调用方分类。
 ///
 /// 这本推荐词典认领的已装词典文件不在时（[recommendedDictionaryRestoreTarget]）以它为显式
 /// 替换目标导入：同名不会被判「已是最新」跳过，顺序 / 开关 / 改名照旧（反馈 ujt4V8GdT8）。
@@ -118,7 +118,7 @@ Future<void> downloadAndImportRecommendedDictionary({
             .toPayload(),
   );
   onDownloaded?.call();
-  await appModel.importDictionary(
+  await appModel.dictionaryMaintenance.importDictionary(
     file: zipFile,
     progressNotifier: job.message,
     onImportSuccess: () {},

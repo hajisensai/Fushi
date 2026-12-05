@@ -382,7 +382,7 @@ Future<BtSiteProbeResult> _detectBtSite(
   String cookie = '',
 }) async {
   try {
-    return await c.appModel.detectBtSite(
+    return await c.appModel.discoveryHost.detectBtSite(
       url,
       allowInsecureHttp: allowInsecureHttp,
       parser: parser,
@@ -471,7 +471,7 @@ CtlBodyPage _btSitesPage() => CtlBodyPage(
             allowInsecureHttp: allowInsecureHttp,
             cookie: cookie,
           );
-          await c.appModel.setBtSites(<BtSiteConfig>[
+          await c.appModel.discoveryHost.setBtSites(<BtSiteConfig>[
             ...c.appModel.prefsRepo.btSites,
             site,
           ]);
@@ -526,7 +526,7 @@ CtlBodyPage _btSitesPage() => CtlBodyPage(
                   enabled: enabled,
                 );
               }
-              await c.appModel.setBtSites(<BtSiteConfig>[
+              await c.appModel.discoveryHost.setBtSites(<BtSiteConfig>[
                 for (final BtSiteConfig site in c.appModel.prefsRepo.btSites)
                   site.id == id ? next : site,
               ]);
@@ -534,7 +534,7 @@ CtlBodyPage _btSitesPage() => CtlBodyPage(
             },
         remove: (SettingsContext c, String id) async {
           _requireBtSite(c, id);
-          await c.appModel.setBtSites(<BtSiteConfig>[
+          await c.appModel.discoveryHost.setBtSites(<BtSiteConfig>[
             for (final BtSiteConfig site in c.appModel.prefsRepo.btSites)
               if (site.id != id) site,
           ]);

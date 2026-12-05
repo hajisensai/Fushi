@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/adaptive/design_system_preference.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/custom_theme_page.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -203,39 +204,25 @@ Future<void> applyUpdateChannel(AppModel appModel, String value) async {
 }
 
 Widget buildDesignSystemSelector(SettingsContext settingsContext) {
-  // 历史值 cupertino / macos 对应的隐藏渲染器已整删；ThemeNotifier 会在加载、
-  // 刷新和写入边界把这些旧值归一化为 auto。
-  const List<String> visibleValues = <String>['auto', 'material', 'glass'];
-  final String persisted = settingsContext.appModel.themeNotifier.designSystem;
-  // 分段控件要求 selected 必须落在 segments 内；这里保留防御性钳制，持久层的
-  // Apple / 未知旧值已由 ThemeNotifier 迁移为 auto。
-  final String selected = visibleValues.contains(persisted)
-      ? persisted
-      : 'auto';
+  // 选项出自 design_system_preference.dart（设置索引共用），读写经设计系统偏好的
+  // 持有方；读到的值已归一，恒落在选项内。
+  final DesignSystemPreference preference =
+      settingsContext.appModel.themeNotifier.designSystemPreference;
   return AdaptiveSettingsSegmentedRow<String>(
     title: t.design_system_label,
     subtitle: t.design_system_hint,
     icon: Icons.devices_outlined,
     segments: <ButtonSegment<String>>[
-      ButtonSegment<String>(
-        value: 'auto',
-        label: Text(t.design_system_auto),
-        tooltip: t.design_system_auto,
-      ),
-      const ButtonSegment<String>(
-        value: 'material',
-        label: Text('Material'),
-        tooltip: 'Material',
-      ),
-      ButtonSegment<String>(
-        value: 'glass',
-        label: Text(t.design_system_glass),
-        tooltip: t.design_system_glass,
-      ),
+      for (final DesignSystemChoice choice in designSystemChoices())
+        ButtonSegment<String>(
+          value: choice.value,
+          label: Text(choice.label),
+          tooltip: choice.label,
+        ),
     ],
-    selected: selected,
+    selected: designSystemPreferenceOf(preference),
     onChanged: (String value) async {
-      await settingsContext.appModel.themeNotifier.setDesignSystem(value);
+      await setDesignSystemPreference(preference, value);
       settingsContext.refresh();
     },
   );

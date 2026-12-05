@@ -1697,6 +1697,34 @@ BorderRadius fushiGroupedItemRadius(
 double fushiGroupedListGap(BuildContext context) =>
     isGlassDesign(context) ? 0 : kSettingsSegmentGap;
 
+/// 一组可独立操作的卡片（步骤卡、可拖排的条目卡）按设计系统的排法：M3E 是分段
+/// 卡组（[FushiCard.grouped]、组内位置定圆角、行间 2px 缝）；Apple 是彼此独立的
+/// 卡片（全局卡片圆角、间距 [separateGap]）。
+@immutable
+class FushiCardGroupLayout {
+  const FushiCardGroupLayout._({required this.grouped, required this.spacing});
+
+  static FushiCardGroupLayout of(
+    BuildContext context, {
+    required double separateGap,
+  }) => isGlassDesign(context)
+      ? FushiCardGroupLayout._(grouped: false, spacing: separateGap)
+      : const FushiCardGroupLayout._(
+          grouped: true,
+          spacing: kSettingsSegmentGap,
+        );
+
+  /// 交给 [FushiCard.grouped]。
+  final bool grouped;
+
+  /// 卡片之间的间距。
+  final double spacing;
+
+  /// 第 [index]（共 [count]）张卡的圆角；null = 卡片默认圆角。
+  BorderRadius? radiusOf(BuildContext context, int index, int count) =>
+      grouped ? fushiGroupedItemRadius(context, index, count) : null;
+}
+
 /// 分组列表的一行外壳：把 [child] 放进一张按组内位置定圆角的 [FushiCard]。
 ///
 /// - MD3（Android 16 segmented list）：每行一张分段卡，行间 2px 缝

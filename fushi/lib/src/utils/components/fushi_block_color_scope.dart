@@ -18,13 +18,13 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/models/theme_notifier.dart'
-    show rethemeFushiWithScheme;
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiCoverBlockColors;
 import 'package:fushi/src/utils/components/fushi_popup_origin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart'
     show FushiAppleColors;
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 
 /// 块配色下的 [ColorScheme]：强调色族取块的强调色（上面的字取块底色），各级
 /// 容器 / 表面是块底按前景色叠 2%～16% 的同色相深浅；不出现块以外的色相。
@@ -152,6 +152,17 @@ ThemeData _buildBlockTheme(ThemeData base, FushiCoverBlockColors colors) {
     iconTheme: base.iconTheme.copyWith(color: colors.onContainer),
     extensions: base.extensions.values.followedBy(blockApple),
   );
+}
+
+/// 按模块色另换的局部主题（导入对话框等按模块色相重着色）：只有 M3E 接受按模块
+/// 色重着色，Apple（系统色板）与墨水屏保持主题原样，返回 null；否则返回 [build]
+/// 建出的主题。
+ThemeData? fushiModuleToneTheme(
+  BuildContext context,
+  ThemeData Function() build,
+) {
+  if (isGlassDesign(context) || isEinkTheme(context)) return null;
+  return build();
 }
 
 /// 给 [child] 子树下发块配色 [colors]（见文件头）。中性块原样返回 [child]。

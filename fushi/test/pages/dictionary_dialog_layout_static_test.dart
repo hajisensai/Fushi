@@ -223,7 +223,7 @@ void main() {
       source.indexOf('\n  }\n', start),
     );
     expect(batchDelete, contains('_showDictionaryActionConfirmDialog('));
-    expect(batchDelete, contains('appModel.deleteDictionary(dictionary)'));
+    expect(batchDelete, contains('_maintenance.deleteDictionary(dictionary)'));
   });
 
   test('dictionary folder import is not Android-only', () {
@@ -258,7 +258,7 @@ void main() {
     expect(pickerSource, contains('FilePicker.platform.getDirectoryPath'));
     expect(
       folderImportSource,
-      contains('appModel.importDictionaryFromDirectory'),
+      contains('_maintenance.importDictionaryFromDirectory'),
     );
     expect(
       folderImportSource,
@@ -320,9 +320,26 @@ void main() {
     ).readAsStringSync();
 
     // Material path empties the app bar and renders an in-page action bar.
+    // O2 后摆放收进 _DictionaryManagerLayout 样式契约：M3E 动作不进导航栏、内容层出动作条。
     expect(source, contains('_buildActionBar'));
-    expect(source, contains('if (!glass) _buildActionBar(compact: compact)'));
-    expect(source, contains('final List<Widget> actions = glass'));
+    expect(
+      source,
+      contains(
+        '?layout.contentActionBar(() => _buildActionBar(compact: compact)),',
+      ),
+    );
+    expect(
+      source,
+      contains(
+        'final List<Widget> actions = layout.navBarActions(_buildApplePageActions);',
+      ),
+    );
+    expect(
+      source,
+      contains(
+        'material: () => const _DictionaryManagerLayout(actionsInNavBar: false),',
+      ),
+    );
 
     // The four actions are labeled buttons reusing the existing i18n keys.
     for (final String label in <String>[
@@ -359,7 +376,7 @@ void main() {
     // 文件选择器与拖放共用 _importDictionaryPaths（不另起一条导入旁路）。
     expect(source, contains('Future<void> _importDictionaryPaths('));
     expect(source, contains('await _importDictionaryPaths(paths)'));
-    expect(source, contains('appModel.importDictionary('));
+    expect(source, contains('_maintenance.importDictionary('));
   });
 
   test(

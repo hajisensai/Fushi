@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/download_backend_setup_dialog.dart';
@@ -24,6 +25,42 @@ import '../helpers/memory_prefs.dart';
 ///
 /// 断言的是真实渲染：段的先后用两个标签的实际横坐标比，不是「字符串存在」——
 /// 把两段调换回去，本文件必须红。
+/// [_TestAppModel] 的下载中心：配置只记在模型上（不落盘），就绪判据与启动是替身。
+class _TestDownloadCenter extends DownloadCenterHost {
+  _TestDownloadCenter(this._owner) : super(_owner);
+
+  final _TestAppModel _owner;
+
+  @override
+  Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
+    _owner.saved = config;
+    if (config != null) _owner._config = config;
+  }
+
+  @override
+  Future<void> reloadVideoDownloadPipelineRuntime() async =>
+      _owner.pipelineReloads++;
+
+  @override
+  bool get supportsEmbeddedTorrent => true;
+
+  @override
+  bool get isEmbeddedTorrentReady => _owner.embeddedReady;
+
+  @override
+  bool get isEmbeddedTorrentRuntimeAvailable => _owner.embeddedRuntime;
+
+  @override
+  Future<void> ensureDownloadCenterRunning() async {
+    _owner.serviceStartRequests++;
+    final Completer<void>? pending = _owner.serviceStart;
+    if (pending != null) await pending.future;
+  }
+
+  @override
+  String get downloadSaveRoot => _owner.saveRoot;
+}
+
 class _TestAppModel extends AppModel {
   _TestAppModel({
     required QbConnectionConfig config,
@@ -63,32 +100,7 @@ class _TestAppModel extends AppModel {
   );
 
   @override
-  Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
-    saved = config;
-    if (config != null) _config = config;
-  }
-
-  @override
-  Future<void> reloadVideoDownloadPipelineRuntime() async => pipelineReloads++;
-
-  @override
-  bool get supportsEmbeddedTorrent => true;
-
-  @override
-  bool get isEmbeddedTorrentReady => embeddedReady;
-
-  @override
-  bool get isEmbeddedTorrentRuntimeAvailable => embeddedRuntime;
-
-  @override
-  Future<void> ensureDownloadCenterRunning() async {
-    serviceStartRequests++;
-    final Completer<void>? pending = serviceStart;
-    if (pending != null) await pending.future;
-  }
-
-  @override
-  String get downloadSaveRoot => saveRoot;
+  DownloadCenterHost createDownloadCenter() => _TestDownloadCenter(this);
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>

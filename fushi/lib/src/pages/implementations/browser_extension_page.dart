@@ -16,7 +16,7 @@ import 'package:fushi/src/models/module_id.dart'
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/sync/fushi_api_server.dart' show kFushiApiDefaultPort;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isEinkTheme, isGlassDesign;
+    show isEinkTheme;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptiveSegmentedButton;
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
@@ -164,8 +164,9 @@ class _BrowserExtensionPageState extends ConsumerState<BrowserExtensionPage> {
   }
 
   /// 时间窗见 [kBrowserExtensionSeenWindow]（与控制通道同一判据）。
-  bool _isRecentlySeen(AppModel appModel) =>
-      isBrowserExtensionRecentlySeen(appModel.browserExtensionLastSeenAt);
+  bool _isRecentlySeen(AppModel appModel) => isBrowserExtensionRecentlySeen(
+    appModel.browserExtensionHost.browserExtensionLastSeenAt,
+  );
 
   /// 准备扩展：幂等开启 yomitan-api server（token 为空才播种、绝不覆盖）→ 用当前 server
   /// 真值解压扩展到本机 → 路径复制剪贴板。与原设置里的安装动作同一流程，仅换到页面里。
@@ -202,7 +203,8 @@ class _BrowserExtensionPageState extends ConsumerState<BrowserExtensionPage> {
     if (_enablingServer) return;
     final AppModel appModel = ref.read(appProvider);
     setState(() => _enablingServer = true);
-    final bool ready = await appModel.ensureFushiApiServerForBrowserExtension();
+    final bool ready = await appModel.browserExtensionHost
+        .ensureFushiApiServerForBrowserExtension();
     if (!mounted) return;
     setState(() => _enablingServer = false);
     if (!ready) _snack(_portInUseMessage(appModel.prefsRepo.fushiApiPort));
@@ -217,7 +219,7 @@ class _BrowserExtensionPageState extends ConsumerState<BrowserExtensionPage> {
     });
     final AppModel appModel = ref.read(appProvider);
     final bool connected = await waitForBrowserExtensionConnection(
-      lastSeen: () => appModel.browserExtensionLastSeenAt,
+      lastSeen: () => appModel.browserExtensionHost.browserExtensionLastSeenAt,
       cancelled: () => !mounted,
     );
     if (!mounted) return;
@@ -230,7 +232,7 @@ class _BrowserExtensionPageState extends ConsumerState<BrowserExtensionPage> {
   Future<void> _openTestPage() async {
     final AppModel appModel = ref.read(appProvider);
     await launchUrl(
-      Uri.parse(appModel.browserExtensionTestPageUrl),
+      Uri.parse(appModel.browserExtensionHost.browserExtensionTestPageUrl),
       mode: LaunchMode.externalApplication,
     );
   }
@@ -297,21 +299,22 @@ class _BrowserExtensionPageState extends ConsumerState<BrowserExtensionPage> {
   }) {
     final bool serverOn = appModel.prefsRepo.fushiApiServerEnabled;
     final bool connected = _isRecentlySeen(appModel);
-    final String? build = appModel.browserExtensionBuild;
+    final String? build = appModel.browserExtensionHost.browserExtensionBuild;
     final bool guideExpanded = _guideExpanded ?? !connected;
     final double page = FushiDesignTokens.of(context).spacing.page;
     // 宿主 hub 的工具栏行叠在本页上：正文顶部让出它（独立页时为 0）。
     final double chromeTop = FushiFloatingChromeInset.of(context) + 8;
     final _LinkState link = connected
         ? _LinkState.connected
-        : appModel.browserExtensionLastSeenAt != null
+        : appModel.browserExtensionHost.browserExtensionLastSeenAt != null
         ? _LinkState.lost
         : _verifyConnected == false
         ? _LinkState.notDetected
         : _LinkState.setup;
 
     final Widget hero = ValueListenableBuilder<String?>(
-      valueListenable: appModel.browserExtensionReportedBuild,
+      valueListenable:
+          appModel.browserExtensionHost.browserExtensionReportedBuild,
       builder: (BuildContext context, String? reported, Widget? _) {
         return _StatusBlock(
           link: link,
@@ -494,11 +497,12 @@ class _BrowserExtensionPageState extends ConsumerState<BrowserExtensionPage> {
 
   /// 版本卡（BUG-1079 扩展为双行）：app 内置指纹 + 扩展自报的「浏览器中实际加载」指纹；
   /// 两者都有且不一致时整卡转琥珀并给出指引（扩展自更新未生效，需手动到扩展管理页
-  /// 重新加载）。浏览器侧指纹经 [AppModel.browserExtensionReportedBuild]
+  /// 重新加载）。浏览器侧指纹经 [BrowserExtensionHost.browserExtensionReportedBuild]
   /// （ValueNotifier）实时驱动。
   Widget _versionCard(AppModel appModel, String? build) {
     return ValueListenableBuilder<String?>(
-      valueListenable: appModel.browserExtensionReportedBuild,
+      valueListenable:
+          appModel.browserExtensionHost.browserExtensionReportedBuild,
       builder: (BuildContext context, String? reported, Widget? _) {
         final bool mismatch =
             build != null && reported != null && build != reported;
@@ -533,20 +537,6 @@ ButtonStyle _inverseButtonStyle(FushiCoverBlockColors colors) =>
       disabledBackgroundColor: colors.onContainer.withValues(alpha: 0.18),
       disabledForegroundColor: colors.onContainer.withValues(alpha: 0.5),
     );
-
-/// 块内 glyph 的外形：MD3 是 M3E 多边形，Apple 是圆角方块（同导入面色块）。
-ShapeBorder _glyphShape(
-  BuildContext context,
-  RoundedPolygon shape,
-  double size,
-) {
-  if (isGlassDesign(context)) {
-    return RoundedSuperellipseBorder(
-      borderRadius: BorderRadius.circular(size * 0.3),
-    );
-  }
-  return MaterialShapeBorder(shape: shape);
-}
 
 /// 两行按钮的转圈占位（检测中 / 开启中 / 准备中）。
 Widget _busyIcon() => const SizedBox(
@@ -893,7 +883,7 @@ class _StatusGlyph extends StatelessWidget {
       height: size,
       decoration: ShapeDecoration(
         color: colors.onContainer,
-        shape: _glyphShape(context, shape, size),
+        shape: fushiGlyphTileShape(context, shape, size),
       ),
       child: Center(
         child: AnimatedSwitcher(
@@ -1111,7 +1101,7 @@ class _TryItBlock extends StatelessWidget {
                   child: DecoratedBox(
                     decoration: ShapeDecoration(
                       color: colors.onContainer,
-                      shape: _glyphShape(
+                      shape: fushiGlyphTileShape(
                         context,
                         MaterialShapes.clover4Leaf,
                         glyphSize,

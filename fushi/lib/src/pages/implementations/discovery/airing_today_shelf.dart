@@ -23,7 +23,6 @@ import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable;
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
@@ -147,10 +146,9 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
   }
 
   /// 块宽：与库页拼贴横滑条同一规则（桌面 300，窄窗约七成行宽）。
-  double _itemWidth(double maxWidth) => isGlassDesign(context)
-      // Apple：海报货架档（与 [DiscoveryShelf] 的 Apple 分支同宽）。
-      ? appleDiscoveryArtworkWidth(context)
-      : FushiCoverBlockStrip.rowTileWidth(maxWidth);
+  double _itemWidth(double maxWidth) =>
+      _AiringShelfStyle.of(context).fixedItemWidth ??
+      FushiCoverBlockStrip.rowTileWidth(maxWidth);
 
   @override
   Widget build(BuildContext context) {
@@ -201,40 +199,41 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
           child: Semantics(
             button: true,
             label: t.download_airing_calendar_title,
-            child: isGlassDesign(context)
-                ? Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      appleDiscoveryPageInset(context),
-                      24,
-                      appleDiscoveryPageInset(context),
-                      4,
+            child: FushiSkinSwitch(
+              apple: (BuildContext context) => Padding(
+                padding: EdgeInsets.fromLTRB(
+                  appleDiscoveryPageInset(context),
+                  24,
+                  appleDiscoveryPageInset(context),
+                  4,
+                ),
+                child: AppleDiscoveryShelfHeader(
+                  title: t.download_airing_calendar_today_title,
+                  trailing: DiscoveryViewAllButton(
+                    key: const ValueKey<String>(
+                      'video-discovery-airing-today-view-all',
                     ),
-                    child: AppleDiscoveryShelfHeader(
-                      title: t.download_airing_calendar_today_title,
-                      trailing: DiscoveryViewAllButton(
-                        key: const ValueKey<String>(
-                          'video-discovery-airing-today-view-all',
-                        ),
-                        onPressed: () => unawaited(_openCalendar()),
-                      ),
-                    ),
-                  )
-                : FushiSectionTitle(
-                    t.download_airing_calendar_today_title,
-                    // 与 [DiscoveryShelf] 的行头同距（横滑件的悬停余量向外扩，不占行距）。
-                    padding: EdgeInsets.fromLTRB(
-                      tokens.spacing.page,
-                      tokens.spacing.section,
-                      tokens.spacing.page,
-                      tokens.spacing.gap,
-                    ),
-                    trailing: DiscoveryViewAllButton(
-                      key: const ValueKey<String>(
-                        'video-discovery-airing-today-view-all',
-                      ),
-                      onPressed: () => unawaited(_openCalendar()),
-                    ),
+                    onPressed: () => unawaited(_openCalendar()),
                   ),
+                ),
+              ),
+              material: (BuildContext context) => FushiSectionTitle(
+                t.download_airing_calendar_today_title,
+                // 与 [DiscoveryShelf] 的行头同距（横滑件的悬停余量向外扩，不占行距）。
+                padding: EdgeInsets.fromLTRB(
+                  tokens.spacing.page,
+                  tokens.spacing.section,
+                  tokens.spacing.page,
+                  tokens.spacing.gap,
+                ),
+                trailing: DiscoveryViewAllButton(
+                  key: const ValueKey<String>(
+                    'video-discovery-airing-today-view-all',
+                  ),
+                  onPressed: () => unawaited(_openCalendar()),
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -438,7 +437,7 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
       padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: isGlassDesign(context) ? null : tokens.surfaces.group,
+          color: _AiringShelfStyle.of(context).placeholderFill,
           borderRadius: BorderRadius.circular(FushiM3eShape.listActive),
         ),
         child: Padding(
@@ -465,4 +464,34 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
       ),
     );
   }
+}
+
+/// 今日放送货架的样式契约：Apple 是海报货架档（块宽与 [DiscoveryShelf] 的 Apple
+/// 分支同宽）、空态提示不铺底；M3E 块宽随行宽（与库页拼贴横滑条同一规则），空态
+/// 提示铺分组底。
+@immutable
+class _AiringShelfStyle implements FushiSkinStyle {
+  const _AiringShelfStyle({
+    required this.fixedItemWidth,
+    required this.placeholderFill,
+  });
+
+  factory _AiringShelfStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_AiringShelfStyle>(
+        context,
+        material: () => _AiringShelfStyle(
+          fixedItemWidth: null,
+          placeholderFill: FushiDesignTokens.of(context).surfaces.group,
+        ),
+        apple: () => _AiringShelfStyle(
+          fixedItemWidth: appleDiscoveryArtworkWidth(context),
+          placeholderFill: null,
+        ),
+      );
+
+  /// 固定块宽；null = 随行宽（[FushiCoverBlockStrip.rowTileWidth]）。
+  final double? fixedItemWidth;
+
+  /// 空态 / 提示块底色；null = 不铺。
+  final Color? placeholderFill;
 }

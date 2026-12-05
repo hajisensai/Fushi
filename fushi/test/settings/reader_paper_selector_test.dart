@@ -69,17 +69,13 @@ class _PaperAppModelTheme extends Fake implements ThemeNotifier {
   bool get einkMode => false;
 }
 
-SettingsContext _settingsContext(
-  BuildContext context,
-  WidgetRef ref,
-  AppModel appModel,
-) => SettingsContext(
-  context: context,
-  appModel: appModel,
-  ref: ref,
-  readerSource: ReaderFushiSource.instance,
-  refresh: () {},
-);
+SettingsContext _settingsContext(BuildContext context, WidgetRef ref) =>
+    SettingsContext(
+      context: context,
+      ref: ref,
+      readerSource: ReaderFushiSource.instance,
+      refresh: () {},
+    );
 
 Widget _host(_PaperAppModel appModel) {
   return ProviderScope(
@@ -90,11 +86,7 @@ Widget _host(_PaperAppModel appModel) {
         home: Scaffold(
           body: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
-              final SettingsContext sc = _settingsContext(
-                context,
-                ref,
-                appModel,
-              );
+              final SettingsContext sc = _settingsContext(context, ref);
               return SingleChildScrollView(
                 child: Column(
                   children: <Widget>[
@@ -167,9 +159,10 @@ void main() {
     late SettingsContext sc;
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
         child: Consumer(
           builder: (BuildContext context, WidgetRef ref, _) {
-            sc = _settingsContext(context, ref, appModel);
+            sc = _settingsContext(context, ref);
             return const SizedBox();
           },
         ),

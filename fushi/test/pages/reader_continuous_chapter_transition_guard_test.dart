@@ -29,7 +29,7 @@ void main() {
       isTrue,
     );
     expect(
-      containsCodeLine(prepare, '_chapterTransitionSnapshot = snapshot'),
+      containsCodeLine(prepare, '_pageTurn.adoptTransitionSnapshot(snapshot)'),
       isTrue,
     );
 
@@ -91,7 +91,19 @@ void main() {
       isTrue,
     );
     expect(containsCodeLine(overlay, 'gaplessPlayback: true'), isTrue);
-    expect(containsCodeLine(overlay, 'unawaited(snapshot.evict())'), isTrue);
+    // 淡出结束丢快照：释放缓存（evict）在 ReaderPageTurnController 的唯一丢弃点里。
+    expect(
+      containsCodeLine(
+        overlay,
+        '_rebuild(_pageTurn.discardTransitionSnapshot);',
+      ),
+      isTrue,
+    );
+    final String discard = methodBody(
+      source,
+      'void discardTransitionSnapshot()',
+    );
+    expect(containsCodeLine(discard, 'unawaited(snapshot.evict())'), isTrue);
     expect(
       source.contains("ValueKey<String>('fushi_chapter_transition_snapshot')"),
       isTrue,

@@ -97,11 +97,14 @@ void main() {
         ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
     final _DetailArt art = await _writeDetailArt();
     final ReaderViewMode viewModeBefore = readerSettings.viewMode;
-    final String designBefore = appModel.themeNotifier.designSystem;
+    final String designBefore =
+        appModel.themeNotifier.designSystemPreference.designSystem;
     final FocusDriver driver = FocusDriver(tester);
     try {
       for (final String design in <String>['material', 'glass']) {
-        await appModel.themeNotifier.setDesignSystem(design);
+        await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+          design,
+        );
         await _settle(tester, 2);
 
         HomePage.debugSelectTab?.call(HomeTab.books);
@@ -225,7 +228,9 @@ void main() {
       }
     } finally {
       await readerSettings.setViewMode(viewModeBefore);
-      await appModel.themeNotifier.setDesignSystem(designBefore);
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        designBefore,
+      );
     }
     debugPrint('[lp-content] DONE');
   });

@@ -7,18 +7,16 @@ import 'dart:typed_data';
 import 'dart:ui' as ui show Image;
 
 import 'package:drift/drift.dart' show Value;
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show ValueListenable, kDebugMode;
 import 'package:flutter/gestures.dart';
+import 'package:fushi/src/models/app_model.dart' show dictionaryLookupProvider;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart'
     show Consumer, WidgetRef;
-import 'package:fushi/src/lookup/lookup_match_measure.dart';
-import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:path/path.dart' as p;
-import 'package:window_manager/window_manager.dart';
 
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/models/module_registry.dart';
@@ -33,7 +31,6 @@ import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/manga/manga_module.dart';
 import 'package:fushi/src/media/manga/manga_spread_position.dart';
-import 'package:fushi/src/media/nsfw/nsfw_card_image.dart';
 import 'package:fushi/src/models/fushi_reader_palette.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
@@ -41,29 +38,14 @@ import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/manga/manga_ocr_settings_section.dart';
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
-import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
-import 'package:fushi_engine/ocr/manga_ocr_selected_service.dart'
-    show resolveMangaOcrEngineSignature;
-import 'package:fushi_engine/ocr/manga_ocr_service.dart';
-import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
-    show isMangaOcrRelayoutCandidate, isMangaOcrRelayoutPending;
 import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
-import 'package:fushi_engine/media/manga/manga_page_identity.dart';
 import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 import 'package:fushi/src/media/manga/manga_reading_stats.dart';
 import 'package:fushi/src/media/manga/manga_swipe_thresholds.dart';
 import 'package:fushi/src/media/manga/manga_view_prefs.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
-import 'package:fushi/src/media/manga/manga_mining_crop.dart';
-import 'package:fushi/src/media/manga/manga_panel_model_service.dart'
-    show downloadMangaPanelModel;
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
-import 'package:fushi/src/mining/mining_playback_volume_gain.dart'
-    show audiobookMiningClipGainDb, audiobookPlaybackVolumeCurve;
-import 'package:fushi_engine/media/manga/manga_page_crop.dart';
-import 'package:fushi_engine/media/manga/panel_model_manifest.dart'
-    show kMangaPanelModelManifest;
 import 'package:fushi/src/media/manga/manga_panel_navigation.dart';
 import 'package:fushi/src/media/manga/manga_spread_model.dart';
 import 'package:fushi/src/utils/adaptive/fushi_fold_posture.dart';
@@ -72,38 +54,26 @@ import 'package:fushi/src/media/manga/library/manga_adjacent_chapter.dart';
 import 'package:fushi/src/media/manga/mihon/online_manga_reader_session.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_list.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_storage.dart';
-import 'package:fushi/src/media/manga/library/online_manga_failure_text.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/reader/manga_chapter_navigation_guard.dart';
-import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
-import 'package:fushi_engine/media/manga/manga_pdf_text_layer.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart'
     show MangaRenderManifest;
-import 'package:fushi/src/media/manga/pdf_text_layer_backfill.dart';
-import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi_engine/media/manga/panel_detection.dart';
-import 'package:fushi/src/media/manga/ocr/manga_ocr_cache_recovery.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
-import 'package:fushi/src/media/manga/ocr/manga_ocr_run_error_text.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
-import 'package:fushi/src/media/manga/reader/manga_reader_auto_ocr.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart';
 import 'package:fushi/src/media/manga/reader/manga_read_aloud_bar.dart';
 import 'package:fushi/src/media/manga/reader/manga_read_aloud_controller.dart';
-import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/media/manga/reader/manga_lookup_pause.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_line_editor.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_mining.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_clip_export.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_delivery.dart';
-import 'package:fushi/src/utils/misc/tts_channel.dart';
-import 'package:fushi_engine/mining/immersion_mining_request.dart'
-    show immersionMiningAudioExtension;
 import 'package:fushi/src/media/manga/audio/manga_audio_playback_driver.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_session.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart'
@@ -125,7 +95,6 @@ import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi/src/media/manga/library/online_manga_chapter_updates.dart'
     show mangaChapterDisplayName;
 import 'package:fushi/src/media/manga/reader/manga_reader_chrome.dart';
-import 'package:fushi/src/media/manga/reader/manga_bubble_focus_bar.dart';
 import 'package:fushi/src/media/manga/manga_bubble_focus_js.dart';
 import 'package:fushi/src/media/manga/reader/manga_control_layout.dart';
 import 'package:fushi/src/media/manga/reader/manga_control_layout_editor.dart'
@@ -135,14 +104,13 @@ import 'package:fushi/src/media/manga/reader/manga_companion_hook.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart' show MediaItemAppLookup;
 import 'package:fushi/src/second_screen/companion/companion_cover_files.dart';
-import 'package:fushi/src/second_screen/companion/companion_lookup_routing.dart';
 import 'package:fushi/src/second_screen/input/controller_lookup_mode.dart';
 import 'package:fushi/src/second_screen/input/controller_lookup_target.dart';
 import 'package:fushi/src/media/manga/manga_controller_cursor_scripts.dart';
 import 'package:fushi/src/media/shared/controller_lookup_steps.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
-    show FushiToolbarFab, FushiToolbarItem;
+    show FushiToolbarItem;
 import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart'
     show
         FushiTitleBarColorScope,
@@ -151,15 +119,22 @@ import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart'
         fushiTitleBarColorsOn;
 import 'package:fushi/src/media/manga/reader/manga_reader_settings_sheet.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_page_grid.dart';
-import 'package:fushi/src/media/manga/manga_json_writeback.dart'
-    show parseMangaJsonOffUi;
 import 'package:fushi/src/media/manga/reader/manga_page_fit.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart'
     show MangaDownloadService;
+import 'package:fushi/src/media/manga/reader/page/manga_chapter_loader.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_chapter_prefetcher.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_page_resource_server.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_panel_navigator.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_progress_recorder.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_lookup_mining_controller.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_ocr_controller.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_input_controller.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_page_pure.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_fullscreen_controller.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_chrome_controller.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_chrome_layer.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_study_session.dart';
 import 'package:fushi/src/media/manga/reader/manga_upscale_controller.dart';
 import 'package:fushi_compute/fushi_compute.dart' show FfcUpscaleTier;
@@ -170,31 +145,15 @@ import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
 import 'package:fushi/src/reader/reader_statistics_sheet.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/tts/tts_pronunciation.dart';
-import 'package:fushi/src/media/manga/reader/manga_held_turn_gate.dart';
-import 'package:fushi/src/media/manga/reader/manga_volume_key_paging_controller.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
     show contextMenuButtonNumberMatches;
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
-    show GamepadButtonIntent, resolveSurfaceGamepadButton;
-import 'package:fushi/src/shortcuts/global_navigation.dart'
-    show
-        desktopWindowFullscreenSupported,
-        readDesktopWindowFullscreen,
-        setDesktopWindowFullscreen;
+    show GamepadButtonIntent;
 import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
     show WindowFullscreenHost;
 import 'package:fushi/src/shortcuts/input_binding.dart'
-    show
-        GamepadButton,
-        InputBinding,
-        ModifierKey,
-        MouseBinding,
-        activeModifierKeys,
-        domMouseButtonFromPointerButtons;
-import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
-    show dispatchClaimedMouseAction, resolveMouseBindingActionForButton;
-import 'package:fushi/src/shortcuts/manga_arrow_override.dart';
+    show InputBinding, MouseBinding;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
@@ -208,7 +167,6 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.da
     show DictionaryPopupInputSpec, dictionaryPopupInputSpecArrowPageTurn;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/reader/page_curl/page_curl.dart';
-import 'package:fushi/src/reader/reader_chrome_controller.dart';
 import 'package:fushi/src/media/manga/library/manga_resume_point.dart';
 import 'package:fushi/src/media/manga/reader/manga_chapter_drawer.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart'
@@ -239,19 +197,15 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
-import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart'
-    show isSystemOcrModelUnavailableFailure;
 import 'package:fushi/src/ocr/system_ocr_channel.dart'
     show MethodChannelSystemOcr, SystemOcrModelSetup;
 import 'package:fushi/src/ocr/system_ocr_setup_dialog.dart'
     show showSystemOcrSetupDialog;
 import 'package:fushi/src/utils/misc/platform_utils.dart';
-import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 import 'package:fushi/src/media/video/video_exit_flush.dart';
@@ -265,7 +219,6 @@ import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/src/pages/implementations/kavita/kavita_progress_conflict_dialog.dart';
 import 'package:fushi_engine/media/kavita/kavita_models.dart'
     show KavitaProgress;
-import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 
 part 'manga_jump_history.part.dart';
@@ -276,340 +229,11 @@ part 'manga_fushi/page_curl.part.dart';
 part 'manga_fushi/read_aloud.part.dart';
 part 'manga_fushi/upscale.part.dart';
 
-/// Manga reader implementation owned by the standalone manga module.
-///
-/// Public navigation exports this page through `pages.dart`; generic reader
-/// code does not own manga rendering, interaction, or OCR overlay behavior.
-/// 选区 payload → 弹窗锚点视口矩形。
-///
-/// 漫画 WebView 以 scale 1.0 渲染（[FushiAppUiScaleNeutralizer] 中和层），JS
-/// `getClientRects` 的视口坐标加上 WebView 左上角在屏幕上的位置 [viewportOrigin]
-/// 就是屏幕坐标。顶栏固定态让位时 WebView 顶部下移 [mangaChromeTopInset]，这里
-/// 是**唯一**把 JS 坐标换成屏幕坐标的地方（右键菜单锚点走同一个偏移）。payload
-/// 不带 `rect` 时（块级兜底命中）锚到 WebView 中心 1x1 矩形，镜像阅读器的回退。
-Rect mangaSelectionRectFromPayload(
-  ReaderSelectionData data, {
-  required Size fallbackScreen,
-  Offset viewportOrigin = Offset.zero,
-}) {
-  final Map<String, double>? rect = data.rect;
-  if (rect != null) {
-    return Rect.fromLTWH(
-      rect['x'] ?? 0,
-      rect['y'] ?? 0,
-      rect['width'] ?? 0,
-      rect['height'] ?? 0,
-    ).shift(viewportOrigin);
-  }
-  return Rect.fromCenter(
-    center: Offset(fallbackScreen.width / 2, fallbackScreen.height / 2),
-    width: 1,
-    height: 1,
-  ).shift(viewportOrigin);
-}
-
-/// 被点字形的屏幕矩形（[ReaderSelectionData.glyphRect]，与 [mangaSelectionRectFromPayload]
-/// 同一套视口→屏幕换算）。payload 不带（非分组命中 / 旧 payload）时为 null。
-Rect? mangaGlyphRectFromPayload(
-  ReaderSelectionData data, {
-  Offset viewportOrigin = Offset.zero,
-}) {
-  final Map<String, double>? rect = data.glyphRect;
-  if (rect == null) return null;
-  return Rect.fromLTWH(
-    rect['x'] ?? 0,
-    rect['y'] ?? 0,
-    rect['width'] ?? 0,
-    rect['height'] ?? 0,
-  ).shift(viewportOrigin);
-}
-
-enum MangaReaderInputAction {
-  previous,
-  next,
-  dismissDictionary,
-
-  /// 「返回上一级」在本页没有更内层可退时的落点：退出漫画（走 maybePop，页面自己的
-  /// [PopScope] 闸门照跑）。与 [dismissDictionary] 是同一个键（默认 Esc）的两级——
-  /// 弹窗可见先关弹窗，没弹窗才退出，判据在 [MangaFushiPage.inputActionForShortcut]。
-  backOrExit,
-
-  /// 键盘平移（默认 Ctrl+方向键）：在放大后的页面上把**视野**朝该方向挪一步。
-  ///
-  /// 与 [previous]/[next] 是不同语义——翻页换的是 spread，平移只动当前页的视野，
-  /// 所以不吃「webtoon 让位原生滚动」「弹窗可见让位」那两道翻页门控（见
-  /// [MangaFushiPage.inputActionForShortcut]）：webtoon 的上下平移本来就等于滚文档。
-  panUp,
-  panDown,
-  panLeft,
-  panRight,
-
-  /// BUG-1888：切换界面（顶栏页码/工具按钮 + 左上返回键）。漫画此前**没有任何**
-  /// 隐藏界面的方式，这两块恒挂在画面上遮住页图；移动端还联动系统栏沉浸，隐藏
-  /// 界面即真全屏。
-  toggleChrome,
-
-  /// Toggle the desktop window's fullscreen presentation without rebuilding
-  /// the manga WebView or losing its current OCR/selection state.
-  toggleFullscreen,
-
-  /// 打开统计侧栏（快捷键 [ShortcutAction.mangaOpenStatistics]，与控制条统计键同一
-  /// 执行体）。
-  openStatistics,
-
-  /// 停 / 续学习计时（快捷键 [ShortcutAction.mangaToggleStudyClock]，与控制条计时键、
-  /// 统计侧栏暂停键同一执行体）。
-  toggleStudyClock,
-
-  /// 当前页书签加 / 删（快捷键 [ShortcutAction.mangaToggleBookmark]，反馈
-  /// FhspOXxPl_）。与书签面板「当前页」那一行同一执行体 `_toggleBookmarkHere`。
-  toggleBookmark,
-
-  /// 逐格读（气泡聚焦）进 / 出（快捷键 [ShortcutAction.mangaToggleBubbleFocus]，
-  /// 与气泡放大浮层右上角的「⤢」同一执行体）。
-  toggleBubbleFocus,
-
-  /// 朗读 / 漫画有声的播放暂停、上一句、下一句（快捷键
-  /// [ShortcutAction.mangaAudioPlayPause] 等，只开键盘通道）。
-  readAloudPlayPause,
-  readAloudPrevious,
-  readAloudNext,
-}
-
-/// 一次键盘平移移动的视口比例。按比例而非像素，1080p 与 4K 手感一致。
-const double kMangaPanStepFraction = 0.15;
-
 /// 正文 WebView 的 `preventGestureDelay`：iOS 上触摸直接进 WKWebView，不经 Flutter
 /// 手势竞技场延后投递（反馈 P2jQzOBBag，原因见 `_buildWebViewSurface`）。页内 JS
 /// 的双击 / 长按 / 双指点按判据都按 DOM pointer 事件的时间算，投递必须实时。
 /// 守卫：test/media/manga/manga_webview_gesture_policy_test.dart。
 const bool kMangaWebViewPreventGestureDelay = true;
-
-/// 「落在末页」的起始页码：远大于任何章的页数，装载链在页数已知处把它钳到
-/// `pageCount - 1`（`_presentPayload` 与在线直读落点都是 `clamp(0, n - 1)`）。
-/// 换章往回翻时用它，让上一章**一开始**就停在末页，而不是先画第 0 页再跳。
-const int kMangaLandOnLastPage = 1 << 30;
-
-/// 长按自动重复的处理结论（[_MangaFushiPageState._heldInputVerdict]）。
-enum _MangaHeldInputVerdict { accept, throttled, notRepeatable }
-
-enum _MangaReaderInputSource {
-  flutter,
-  nativeWebView,
-  volumeKey,
-  gamepad,
-  mouse,
-  floatingBall,
-
-  /// 桌面控制通道（`fushi_cli reader next/prev`）。
-  remote,
-}
-
-/// 翻页桥（`onMangaNavigationKey`）的固定键表。抽成常量是为了让命令键桥
-/// （[MangaFushiPage.commandKeyBridgeTokens]）能剔除与之重叠的 token。
-const List<String> _kNavigationBridgeKeys = <String>[
-  'ArrowLeft',
-  'ArrowRight',
-  'Escape',
-  'Esc',
-  'F11',
-];
-
-/// 平移桥（`onMangaPanKey`）的固定键表，用途同 [_kNavigationBridgeKeys]。
-const List<String> _kPanBridgeKeys = <String>[
-  'Ctrl+ArrowUp',
-  'Ctrl+ArrowDown',
-  'Ctrl+ArrowLeft',
-  'Ctrl+ArrowRight',
-];
-
-/// 漫画打开流程里的预期失败：卡片来源没带章节身份、条目没有章节、章节解析出零页。
-///
-/// 是源站 / 条目数据的运行期状态，不是编程错误：打开流程的 `on Exception` 错误边界接住它，记日志后进
-/// 「加载失败」态 / 失败 toast。
-final class MangaOpenException implements Exception {
-  const MangaOpenException(this.message);
-
-  final String message;
-
-  @override
-  String toString() => 'MangaOpenException: $message';
-}
-
-/// Serializes burst page-turn input across asynchronous WebView window loads.
-///
-/// While one step is awaiting `loadData`, later inputs are reduced to a net
-/// delta instead of being discarded. Once the in-flight step finishes, the
-/// same drain continues until the accumulated intent reaches zero.
-class MangaTurnQueue {
-  int _pendingDelta = 0;
-  bool _draining = false;
-
-  @visibleForTesting
-  int get pendingDelta => _pendingDelta;
-
-  @visibleForTesting
-  bool get isDraining => _draining;
-
-  /// 没有在跑的 drain、也没有攒着的步数——长按连发节流（[MangaHeldTurnGate]）
-  /// 判「有没有翻页在飞」用。
-  bool get isIdle => !_draining && _pendingDelta == 0;
-
-  Future<void> enqueue(
-    int delta, {
-    required int maxMagnitude,
-    required bool Function() canApply,
-    required Future<void> Function(int step) applyStep,
-  }) async {
-    if (delta == 0 || maxMagnitude <= 0) return;
-    _pendingDelta = (_pendingDelta + delta)
-        .clamp(-maxMagnitude, maxMagnitude)
-        .toInt();
-    await drain(canApply: canApply, applyStep: applyStep);
-  }
-
-  /// 丢弃所有未消费的步数（换章：攒下的步数属于旧章）。正在执行的那一步不受
-  /// 影响，drain 循环在它返回后看到 0 就停。
-  void clear() => _pendingDelta = 0;
-
-  /// 正在跑的 drain 循环结束时完成；没在 drain 时立即完成。
-  Completer<void>? _drainDone;
-
-  /// 等到眼下这一轮 drain 跑完（[enqueue] 在已有 drain 进行中时会立刻返回，
-  /// 它排进去的那一步要等那一轮 drain 才消费）。
-  ///
-  /// 横滑跟手松手后，JS 要等 Dart「处理完这次翻页请求」才判断换没换页、没换才
-  /// 回弹（BUG-3219）。只等 [enqueue] 不够：连滑时第二下的 enqueue 撞上第一下
-  /// 还在跑的 drain 就立即返回，JS 以为没翻页先回弹，紧接着 drain 又把它翻过去，
-  /// 页面「弹回去再翻过来」。**不能**在 applyStep 内部 await 它（自己等自己）。
-  Future<void> get whenIdle => _drainDone?.future ?? Future<void>.value();
-
-  Future<void> drain({
-    required bool Function() canApply,
-    required Future<void> Function(int step) applyStep,
-  }) async {
-    if (_draining || !canApply()) return;
-    _draining = true;
-    final Completer<void> done = Completer<void>();
-    _drainDone = done;
-    try {
-      while (_pendingDelta != 0 && canApply()) {
-        final int step = _pendingDelta > 0 ? 1 : -1;
-        _pendingDelta -= step;
-        await applyStep(step);
-      }
-    } finally {
-      _draining = false;
-      _drainDone = null;
-      done.complete();
-    }
-  }
-}
-
-/// 窗口文档 generation 闸门（BUG-1153）。
-///
-/// WebView2 的 `loadData` Future 只证明导航被受理，旧文档可能还要多显示一帧、
-/// 或迟到一次 `onLoadStop`。每份窗口文档都嵌了一个单调递增的 generation
-/// （`window.__mangaDocumentGeneration`），收尾回调必须先用它证明「这份文档就是
-/// 我刚请求的那一份」，否则整套解锁/平移/记进度都会作用在错的文档上。
-///
-/// 这里是纯函数，是为了让「旧 generation 被丢弃」这条不变量能被真正断言，而不是
-/// 只断言 HTML 里写了个数字。
-class MangaWindowGeneration {
-  const MangaWindowGeneration._();
-
-  /// 把 JS 回报的 `window.__mangaDocumentGeneration` 解析成 int。
-  ///
-  /// WebView 桥在不同平台上分别回 num / String，解析不出一律 null（fail-closed，
-  /// 后续比较必然不等，回调被丢弃）。
-  static int? parse(Object? raw) => switch (raw) {
-    final num value => value.round(),
-    final String value => int.tryParse(value),
-    _ => null,
-  };
-
-  /// 回报值与 [current] 严格相等才放行。
-  ///
-  /// 严格相等而不是 `>=`：既要丢掉迟到的旧文档（更小），也要丢掉解析失败与任何
-  /// 对不上号的值。
-  static bool isCurrent(Object? rawGeneration, int current) =>
-      parse(rawGeneration) == current;
-}
-
-/// 漫画选区 payload 的纯分发核心。页面方法 `processMangaSelection` 接真实回调
-/// （setCurrentSentence / searchDictionaryResult）；这个接缝让词/句/矩形契约可以在
-/// 无 WebView、无 AppModel 的纯单测里验证。
-///
-/// 语义：[ReaderSelectionData.text] 是扫描出的查询词；[ReaderSelectionData.sentence]
-/// 是 OCR 几何重建出的完整句子，作为 Anki 句子；[ReaderSelectionData.verticalWriting]
-/// 决定根弹窗从文字左右还是上下避让；[ReaderSelectionData.mangaPageIndex] 把
-/// OCR 命中的精确页交给制卡图片解析，不能退化成双页 spread 的首页。
-/// [maxQueryGraphemes] 是手柄查词模式的选区右端上限：查询词截到这么多个字素
-/// （null = 不截，交给词典最长匹配），句子与矩形不变。
-/// text 为空是 no-op。
-Future<void> dispatchMangaSelection(
-  ReaderSelectionData data, {
-  required Size fallbackScreen,
-  int? maxQueryGraphemes,
-  Offset viewportOrigin = Offset.zero,
-  required Future<void> Function(int? pageIndex) selectPageForMining,
-  required void Function(String sentence) setSentence,
-  required Future<void> Function(
-    String term,
-    Rect selectionRect,
-    bool verticalWriting,
-  )
-  search,
-  Rect Function(Rect groupRect, Rect? glyphRect, bool verticalWriting)?
-  chooseAnchor,
-}) async {
-  if (data.text.isEmpty) {
-    return;
-  }
-  // BUG-2555：制卡页物化（在线章节要 `session.localFile` + `exists()`）只有点「+」
-  // 制卡才用得上，却串在查词前面——在线章节每次点字都先等一次磁盘/缓存往返才开始
-  // 查词典。改成与查词并行：先发起、查完再等它结束；页面侧有代次守卫，慢的旧物化
-  // 不会覆盖新点击。返回前仍等它完成，调用方语义（返回即两者都落地）不变。
-  final Future<void> miningPage = selectPageForMining(data.mangaPageIndex);
-  setSentence(data.sentence);
-  final Rect groupRect = mangaSelectionRectFromPayload(
-    data,
-    fallbackScreen: fallbackScreen,
-    viewportOrigin: viewportOrigin,
-  );
-  // BUG-3604：整句并集大到四周放不下弹窗（大段旁白 / 资料表、放大后超出屏幕）时，
-  // 按并集避让会把弹窗压成 0 高挤出屏外——由宿主按真实弹窗参数退回贴被点字形。
-  final Rect rect = chooseAnchor == null
-      ? groupRect
-      : chooseAnchor(
-          groupRect,
-          mangaGlyphRectFromPayload(data, viewportOrigin: viewportOrigin),
-          data.verticalWriting,
-        );
-  await search(
-    mangaControllerLookupQuery(data.text, maxQueryGraphemes),
-    rect,
-    data.verticalWriting,
-  );
-  await miningPage;
-}
-
-/// 保证交给 [AnkiMiningContext.coverPath] 的路径以合法图片扩展名结尾（两个 Anki
-/// 后端都用 `filePath.split('.').last` 推导媒体扩展名）。
-///
-/// - 已是 `.png` → 原样返回。
-/// - 其它图片扩展名 → 原样返回（本就合法）。
-/// - 无扩展名（裁剪输出 `.../cropped` 之类）→ 拷贝成同名 `<name>.png` 返回。
-Future<String> ensureMangaCoverPng(String sourcePath) async {
-  if (p.extension(sourcePath).isNotEmpty) {
-    return sourcePath;
-  }
-  final String dir = p.dirname(sourcePath);
-  final String stem = p.basenameWithoutExtension(sourcePath);
-  final String pngPath = p.join(dir, '$stem.png');
-  await File(sourcePath).copy(pngPath);
-  return pngPath;
-}
 
 enum _MangaContextAction {
   playFromSentence,
@@ -641,44 +265,6 @@ typedef _MangaOcrCopyTexts = ({String? sentence, String? page});
 
 /// 长按 / 右键落点那句：所在页与它的 OCR 块下标。
 typedef _MangaHitSentence = ({int pageIndex, List<int> blocks});
-
-Future<int?> showMangaPageJumpDialog(
-  BuildContext context, {
-  required int currentPage,
-  required int total,
-}) {
-  String input = '$currentPage';
-  return showAppDialog<int>(
-    context: context,
-    builder: (BuildContext dialogContext) => FushiAlertDialog(
-      title: Text(t.manga_jump_to_page),
-      content: FushiTextFormFieldControl(
-        initialValue: input,
-        autofocus: true,
-        keyboardType: TextInputType.number,
-        inputFormatters: <TextInputFormatter>[
-          FilteringTextInputFormatter.digitsOnly,
-        ],
-        decoration: InputDecoration(
-          labelText: t.manga_page_number_hint(total: total),
-        ),
-        onFieldSubmitted: (String value) =>
-            Navigator.pop(dialogContext, int.tryParse(value)),
-        onChanged: (String value) => input = value,
-      ),
-      actions: <Widget>[
-        FushiTextButton(
-          onPressed: () => Navigator.pop(dialogContext),
-          child: Text(t.dialog_cancel),
-        ),
-        FushiFilledButton(
-          onPressed: () => Navigator.pop(dialogContext, int.tryParse(input)),
-          child: Text(t.dialog_ok),
-        ),
-      ],
-    ),
-  );
-}
 
 /// 漫画阅读器页面（漫画 OCR P1：L5 媒体源路由 / L6 渲染 / L7 查词+制卡）。
 ///
@@ -751,377 +337,23 @@ class MangaFushiPage extends BaseSourcePage {
   /// Immutable card locator. Its position is applied only on the initial load.
   final CardSourceLink? sourceReview;
 
-  static String horizontalKeyTurn({
-    required String direction,
-    required bool rightKey,
-  }) {
-    final bool rtl = direction == 'rtl';
-    return rightKey == rtl ? 'prev' : 'next';
-  }
-
-  /// 逐格读里 Flutter 持焦时的 Tab / Shift+Tab：返回跳气泡的步长（+1 / -1），
-  /// 不归逐格读时返回 null（Tab 照常交给焦点遍历）。与 WebView 持焦那条
-  /// （`manga_bubble_focus_js.dart` 的 keydown 监听）同口径：固定键、只在逐格读
-  /// 开着时拦、带 Ctrl / Alt / Meta 的组合不拦。
-  static int? bubbleFocusTabStep(
-    LogicalKeyboardKey key, {
-    required bool focusActive,
-    required bool shift,
-    required bool control,
-    required bool alt,
-    required bool meta,
-  }) {
-    if (!focusActive || key != LogicalKeyboardKey.tab) return null;
-    if (control || alt || meta) return null;
-    return shift ? -1 : 1;
-  }
-
-  /// 把注册表解析出的 [ShortcutAction] 落成本页的输入动作。
-  ///
-  /// 键位本身由 [FushiShortcutRegistry]（`ShortcutScope.manga`）解析，左右方向键的朝向
-  /// 再由 [resolveMangaArrowPageTurn] 按跨页方向校正——两步都在调用侧完成，本函数
-  /// 只负责「拿到动作之后，当前上下文该不该执行它」这层门控。
-  ///
-  /// [crossPageStep] = 触发键是否为**跨页步进**语义（左/右方向键、D-pad 左右与
-  /// 手柄翻页键 RB/LB），两道门控都不适用：webtoon 的纵向滚动不影响跨页步进
-  /// （手柄没有原生滚动路径，webtoon 也用锚点跳页）；词典弹窗可见时也要「关弹窗
-  /// 并翻页」（本页与阅读器的关键差异）。其余前进/后退键则要让位——弹窗可见时空格
-  /// 归词典自己，webtoon 模式下纵向键归 WebView 原生滚动。
-  static MangaReaderInputAction? inputActionForShortcut({
-    required ShortcutAction? action,
-    required bool crossPageStep,
-    required bool dictionaryShown,
-    required MangaReadingMode mode,
-  }) {
-    if (action == null) return null;
-    if (action == ShortcutAction.globalToggleFullscreen) {
-      return MangaReaderInputAction.toggleFullscreen;
-    }
-    if (action == ShortcutAction.mangaDismissDict) {
-      return dictionaryShown ? MangaReaderInputAction.dismissDictionary : null;
-    }
-    // 「返回上一级」（universal，默认 Esc / 手柄 B）的两级阶梯：弹窗可见先关弹窗，
-    // 没弹窗才退出漫画。此前本页**根本没有退出动作**——Esc 只绑 mangaDismissDict，
-    // 无弹窗时解析成 null 就地丢弃；而正文是原生 WebView，键经 JS 桥
-    // （`stopPropagation: true`）转进 Dart，丢弃后也不会再冒泡到全局 Esc 兜底，
-    // 于是漫画里按 Esc 是**死键**、退不出去。这一支就是那个 bug 的根因修复。
-    if (action == ShortcutAction.globalBack) {
-      return dictionaryShown
-          ? MangaReaderInputAction.dismissDictionary
-          : MangaReaderInputAction.backOrExit;
-    }
-    // BUG-1888：切换界面。与平移同理排在两道翻页门控**之前**——它既不翻页也不动
-    // 视野，「webtoon 让位原生滚动」与「弹窗可见让位」对它都不适用：正在查词时
-    // 想把顶栏收掉看清页图，是完全合理的操作。
-    if (action == ShortcutAction.mangaToggleChrome) {
-      return MangaReaderInputAction.toggleChrome;
-    }
-    // 统计侧栏 / 停续计时同理排在翻页门控之前：都不翻页，查词弹窗开着、webtoon
-    // 模式下照样该能用。
-    if (action == ShortcutAction.mangaOpenStatistics) {
-      return MangaReaderInputAction.openStatistics;
-    }
-    if (action == ShortcutAction.mangaToggleStudyClock) {
-      return MangaReaderInputAction.toggleStudyClock;
-    }
-    // 书签同理：不翻页、不动视野，查词弹窗开着 / webtoon 模式下照样能给当前页
-    // 加书签。
-    if (action == ShortcutAction.mangaToggleBookmark) {
-      return MangaReaderInputAction.toggleBookmark;
-    }
-    // 逐格读同理：不翻页，弹窗开着 / webtoon 模式下照样能进出。
-    if (action == ShortcutAction.mangaToggleBubbleFocus) {
-      return MangaReaderInputAction.toggleBubbleFocus;
-    }
-    // 朗读 / 漫画有声的播放控制同理：不翻页、不动视野，任何模式下都执行。
-    final MangaReaderInputAction? readAloud = switch (action) {
-      ShortcutAction.mangaAudioPlayPause =>
-        MangaReaderInputAction.readAloudPlayPause,
-      ShortcutAction.mangaAudioPreviousLine =>
-        MangaReaderInputAction.readAloudPrevious,
-      ShortcutAction.mangaAudioNextLine => MangaReaderInputAction.readAloudNext,
-      _ => null,
-    };
-    if (readAloud != null) return readAloud;
-    // 平移排在两道翻页门控**之前**：它动的是当前页的视野、不是 spread，所以
-    // 「webtoon 让位原生滚动」与「弹窗可见让位」都不适用——webtoon 的上下平移本身
-    // 就是滚文档，弹窗开着时也该能挪画面去看被挡住的部分。
-    final MangaReaderInputAction? pan = switch (action) {
-      ShortcutAction.mangaPanUp => MangaReaderInputAction.panUp,
-      ShortcutAction.mangaPanDown => MangaReaderInputAction.panDown,
-      ShortcutAction.mangaPanLeft => MangaReaderInputAction.panLeft,
-      ShortcutAction.mangaPanRight => MangaReaderInputAction.panRight,
-      _ => null,
-    };
-    if (pan != null) return pan;
-    if (!crossPageStep) {
-      if (dictionaryShown) return null;
-      if (mode.isContinuous) return null;
-    }
-    return switch (action) {
-      ShortcutAction.mangaPageForward => MangaReaderInputAction.next,
-      ShortcutAction.mangaPageBackward => MangaReaderInputAction.previous,
-      _ => null,
-    };
-  }
-
-  static MangaReaderInputAction? wheelInputAction(Offset delta) {
-    final double dominant = delta.dy.abs() >= delta.dx.abs()
-        ? delta.dy
-        : delta.dx;
-    if (dominant.abs() < 2) return null;
-    return dominant > 0
-        ? MangaReaderInputAction.next
-        : MangaReaderInputAction.previous;
-  }
-
-  /// BUG-2553：barrier 点击转发到覆盖层 `__mangaBarrierTapAt` 后的三态结果 →
-  /// 要不要关弹窗栈。只有命中**新字**（'hit'，onTextSelected 会接着换词）才保留
-  /// 弹窗；'same'（再点同一个字）、'miss'（点空白）、eval 失败 / 返回不认识的值
-  /// 一律关栈——宁可多关一次，也不能让弹窗卡住关不掉。各平台 evaluateJavascript
-  /// 对字符串返回值有的裸给、有的带 JSON 引号，两种都认。
-  static bool barrierTapClosesPopup(Object? raw) {
-    if (raw is! String) return true;
-    final String verdict = raw.trim().replaceAll('"', '');
-    return verdict != 'hit';
-  }
-
-  /// Native WebView2 owns keyboard focus while the user is reading. Forward
-  /// navigation keys from the manga document to Dart so page turns do not
-  /// depend on the platform view bubbling key events through Flutter.
-  /// 走共享生成器而非自写一份：手写版少了「放行修饰键组合 / IME 组字 / 输入框」
-  /// 三条放行判据，会吞掉 Ctrl+方向键，以及词典搜索框里的方向键。
-  ///
-  /// 长按转发且回传 `e.repeat`（`reportRepeats`）：长按 ← / → 连发翻页，但由 Dart 侧
-  /// [_heldInputVerdict] 等上一页动画落定才放行（反馈 uz_2m0E_Eu ②），Esc / F11 的
-  /// 自动重复在那里按「不可连发」丢掉——与 Flutter 持焦路径同一判据；
-  /// `stopPropagation: true` 保留独占（这些键必须只给 Dart）。`'Esc'` 与
-  /// `'Escape'` 都列进键表，旧浏览器归一由 [_handleNativeNavigationKey] 完成。
-  @visibleForTesting
-  static final String navigationKeyBridgeScript = webViewKeyBridgeScript(
-    handlerName: 'onMangaNavigationKey',
-    keys: _kNavigationBridgeKeys,
-    forwardRepeats: true,
-    reportRepeats: true,
-    stopPropagation: true,
-  );
-
-  /// 键盘平移专用的第二座桥。
-  ///
-  /// 单独一座而不是往 [navigationKeyBridgeScript] 的键表里加：翻页那座是
-  /// `forwardRepeats: false`（本页有意「按住方向键不堆翻页风暴」），而平移恰恰要连发
-  /// ——按住 Ctrl+↓ 应该持续挪画面。生成器按 handlerName 派生独立闭包与安装守卫，
-  /// 同一 document 里多座桥共存互不干扰（见 webViewKeyBridgeScript 文档）。
-  ///
-  /// 键表是**默认键位**的 token。回传后仍走 [_handleNativeNavigationKey] →
-  /// 注册表解析，所以改键在 Flutter 持焦路径立即生效；但 WebView2 持焦时只有列在
-  /// 这张表里的键会被截获——这是翻页桥既有的同款限制（它的表同样是硬编码的
-  /// ArrowLeft/ArrowRight），不是本次新引入的，要根治得让两座桥的 token 表都从
-  /// 注册表实时生成，单独立项。
-  @visibleForTesting
-  static final String panKeyBridgeScript = webViewKeyBridgeScript(
-    handlerName: 'onMangaPanKey',
-    keys: _kPanBridgeKeys,
-    forwardRepeats: true,
-    stopPropagation: true,
-  );
-
-  /// 第三座桥：**鼠标按钮**。
-  ///
-  /// 与前两座（键盘）分开的两个理由，都不是风格问题：
-  ///   · 按钮表必须**按当前绑定实时生成**——桥只回传列在表里的按钮号，硬编码就等于
-  ///     「改了绑定，WebView 持有指针时还按老按钮响应」；
-  ///   · 复用键盘那两座的 handlerName 会连带把它们的**键表覆盖成空**（脚本每次注入
-  ///     都重写 `window[keysVar]`），翻页键当场失效。
-  ///
-  /// 只在**指针归 WebView** 的平台安装（[hostOwnsWebViewPointerInput] 为 false）。
-  /// Windows 上指针先到 Flutter，页面根 [Listener] 已经接住，再装一份 JS 监听会让
-  /// 中键/右键各触发两次（翻页会翻两页）。
-  @visibleForTesting
-  static String mouseBridgeScript(List<int> buttons) => webViewKeyBridgeScript(
-    handlerName: 'onMangaMouseButton',
-    mouseButtons: buttons,
-    installMouseListeners: true,
-    repeatMouseHold: true,
-    stopPropagation: true,
-  );
-
-  /// 第四座桥：**命令键**（不翻页、不动视野的单发动作）。
-  ///
-  /// 前两座键盘桥的键表是硬编码的默认 token，只覆盖翻页 / 平移；切换界面（M）、
-  /// 统计（I）、计时（P）、书签（B，反馈 FhspOXxPl_）这类动作在 WebView2 持有
-  /// 键盘焦点时按下去只存在于 DOM 里、到不了 Dart——Windows 上点过一下页面后快捷键
-  /// 就「按了没反应」，改键更是无从生效。这些动作在 [inputActionForShortcut] 里都
-  /// 排在两道翻页门控**之前**、任何模式下都执行，所以截获它们的键不会抢走 webtoon
-  /// 原生滚动或词典弹窗的按键——这正是它们能安全地按**当前绑定**实时生成键表、
-  /// 而翻页桥不能的理由（翻页桥若按绑定生成，会把 webtoon 让给原生滚动的
-  /// ↑/↓/Space 也截走）。
-  ///
-  /// 与 [mouseBridgeScript] 同一范式：键表随每次换窗注入时按注册表重算，生成器把
-  /// 表存在 window 槽里、listener 只装一次，改键后下一次注入即生效。
-  @visibleForTesting
-  static const List<ShortcutAction> commandKeyActions = <ShortcutAction>[
-    ShortcutAction.mangaToggleChrome,
-    ShortcutAction.mangaOpenStatistics,
-    ShortcutAction.mangaToggleStudyClock,
-    ShortcutAction.mangaToggleBookmark,
-    ShortcutAction.mangaToggleBubbleFocus,
-    ShortcutAction.mangaAudioPlayPause,
-    ShortcutAction.mangaAudioPreviousLine,
-    ShortcutAction.mangaAudioNextLine,
-  ];
-
-  /// [commandKeyActions] 当前键盘绑定的桥 token（[InputBinding.bridgeToken]）。
-  ///
-  /// 已在翻页桥 / 平移桥键表里的 token 剔除：同一次按键被两座桥各回传一次就会
-  /// 执行两遍（切换类动作连按两次 = 没按）。
-  @visibleForTesting
-  static List<String> commandKeyBridgeTokens(FushiShortcutRegistry registry) {
-    final List<String> tokens = <String>[];
-    for (final ShortcutAction action in commandKeyActions) {
-      for (final InputBinding binding
-          in registry.bindingsFor(action).keyboardBindings) {
-        final String token = binding.bridgeToken;
-        if (_kNavigationBridgeKeys.contains(token) ||
-            _kPanBridgeKeys.contains(token) ||
-            tokens.contains(token)) {
-          continue;
-        }
-        tokens.add(token);
-      }
-    }
-    return tokens;
-  }
-
-  /// 命令键桥脚本。`forwardRepeats: false`：按住 B 不该来回加删书签；
-  /// `stopPropagation: true`：与翻页桥同样独占给 Dart。
-  @visibleForTesting
-  static String commandKeyBridgeScript(List<String> tokens) =>
-      webViewKeyBridgeScript(
-        handlerName: 'onMangaCommandKey',
-        keys: tokens,
-        forwardRepeats: false,
-        stopPropagation: true,
-      );
-
-  /// [button] 这次按下归不归「跳到点击句」：绑定解析到它，且漫画页自己的分派计划
-  /// （[ShortcutSurface.manga]）没把这个键派给别的动作。
-  @visibleForTesting
-  static bool seekToClickedLineClaimsButton(
-    FushiShortcutRegistry registry,
-    int button,
-  ) =>
-      isSeekToClickedSentenceButton(registry, button) &&
-      resolveMouseBindingActionForButton(
-            registry: registry,
-            button: button,
-            surface: ShortcutSurface.manga,
-          ) ==
-          null;
-
-  /// 本页鼠标桥要拦截的按钮号：漫画页分派计划（[ShortcutSurface.manga]）自解析各层
-  /// 上**所有**已绑按钮的并集。
-  ///
-  /// 取并集而不是只取 manga：桥不做解析，它只决定「哪些按钮值得回传」，解析仍由
-  /// Dart 侧的 [_handleNativeNavigationKey] 按完整阶梯做。漏一个按钮号，那个绑定在
-  /// WebView 持有指针时就是死的。
-  @visibleForTesting
-  static List<int> mouseBridgeButtons(FushiShortcutRegistry registry) {
-    final List<int> buttons = <int>[];
-    for (final ScopeLayer layer in ShortcutSurface.manga.resolvedLayers) {
-      for (final ShortcutAction action in layer.actionsOn(
-        ShortcutChannel.mouse,
-      )) {
-        for (final MouseBinding binding
-            in registry.bindingsFor(action).mouseBindings) {
-          if (!buttons.contains(binding.button)) buttons.add(binding.button);
-        }
-      }
-    }
-    return buttons;
-  }
-
-  /// 长按 / 右键 JS payload（overlay 的 `_ocrHitPayload`）里的落点页号：整卷
-  /// 0-based，与 `data-page` 同一口径。没落在页上（页外空白 / 加载失败页，JS 报
-  /// `page: null`）或越界返回 null——作用于「那一页」的动作此时没有目标，不得回落
-  /// 到当前跨页：跨页里当前页只是两页中的一页，回落就会拿错图（反馈 NfaXdQeLyD）。
-  static int? mangaHitPageIndex(Map<dynamic, dynamic> hit, int pageCount) {
-    final Object? raw = hit['page'];
-    if (raw is! num) return null;
-    final int page = raw.toInt();
-    if (page < 0 || page >= pageCount) return null;
-    return page;
-  }
-
-  /// 纯函数：围绕 [current]、半径 [radius] 的连续 spread 窗口，clamp 到
-  /// [0, spreadCount)。驱动单文档窗口化（哪些 spread 的 <img>/OCR 节点存活）。
-  static List<int> mangaWindowRange({
-    required int spreadCount,
-    required int current,
-    required int radius,
-  }) {
-    if (spreadCount <= 0) return const <int>[];
-    final int lo = (current - radius).clamp(0, spreadCount - 1);
-    final int hi = (current + radius).clamp(0, spreadCount - 1);
-    return <int>[for (int i = lo; i <= hi; i++) i];
-  }
-
-  /// 纯函数：页内阅读模式切换（分页 ↔ 长条，各自保留用户选的变体）。
-  ///
-  /// 四值枚举下不能再写成二元 `spread ? webtoon : spread`：用户选了
-  /// `pagedVertical` / `webtoonGaps` 之后按一次顶栏切换就会被打回 spread/webtoon，
-  /// 默默丢掉他选的布局。
-  static MangaReadingMode toggleMangaMode(MangaReadingMode mode) =>
-      switch (mode) {
-        MangaReadingMode.spread => MangaReadingMode.webtoon,
-        MangaReadingMode.pagedVertical => MangaReadingMode.webtoonGaps,
-        MangaReadingMode.webtoon => MangaReadingMode.spread,
-        MangaReadingMode.webtoonGaps => MangaReadingMode.pagedVertical,
-      };
-
-  /// 纯函数：[MangaReadingMode] → 持久化的 `EpubBooks.mangaReadingMode` 字符串。
-  static String modeToDbString(MangaReadingMode mode) {
-    return mode.storageKey;
-  }
-
-  /// 纯函数：持久化字符串 → [MangaReadingMode]（未知取 spread）。
-  static MangaReadingMode modeFromDbString(String s) {
-    return MangaReadingModeSemantics.fromStorageKey(s);
-  }
-
-  /// 纯函数：`EpubBooks.mangaReadingMode` 列值 → 用户覆盖模式。null/空 = 未覆盖
-  /// （调用方回落 [detectReadingMode] 自动判定）。
-  static MangaReadingMode? modeOverrideFromDb(String? s) {
-    if (s == null || s.isEmpty) return null;
-    return modeFromDbString(s);
-  }
-
-  /// Restore and live settings use the same precedence, including after the
-  /// user removes the current book's override with Reset to defaults.
-  static MangaReadingMode resolveReaderMode({
-    required MangaReaderPreferences preferences,
-    required MokuroPayload payload,
-    required bool hasModeOverride,
-    String? legacyMode,
-  }) {
-    if (!hasModeOverride) {
-      final MangaReadingMode? legacy = modeOverrideFromDb(legacyMode);
-      if (legacy != null) return legacy;
-    }
-    return preferences.autoMode ? detectReadingMode(payload) : preferences.mode;
-  }
-
   @override
   BaseSourcePageState<MangaFushiPage> createState() => _MangaFushiPageState();
 }
 
 class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
-    with WidgetsBindingObserver, WindowListener
+    with WidgetsBindingObserver
     implements
         MangaPanelNavigatorHost,
         MangaProgressHost,
         MangaPageResourceHost,
-        MangaChapterPrefetchHost {
+        MangaChapterPrefetchHost,
+        MangaReaderOcrHost,
+        MangaLookupMiningHost,
+        MangaReaderInputHost,
+        MangaChapterLoaderHost,
+        MangaFullscreenHost,
+        MangaReaderChromeHost {
   InAppWebViewController? _controller;
 
   @override
@@ -1143,14 +375,6 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   double _barrierHoverLastDx = -1;
   double _barrierHoverLastDy = -1;
   EpubBookRow? _bookRow;
-
-  // ── 书架在线条目的「章」上下文 ──────────────────────────────────────
-  //
-  // 只在从书架打开一条在线漫画时非空。三个字段一起构成「我现在读的是这本书的
-  // 第几章」，是换章、每章进度落库和读完标记的唯一依据。
-  OnlineMangaLibraryService? _shelfLibraryService;
-  OnlineMangaLibraryEntry? _shelfEntry;
-  int _shelfChapterIndex = -1;
 
   /// 正在换章：挡住换章期间的翻页与重复触发。
   bool _switchingChapter = false;
@@ -1181,9 +405,6 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// §1.2 / §1.3 仍有效，OCR 只对下载完成的章在阅读器外起。
   bool _streamingChapter = false;
 
-  /// 「本章未下载」态下观察下载表的订阅：任务表一变就复核磁盘判据。
-  StreamSubscription<void>? _downloadWatch;
-
   /// 相邻章解析与「预下载下一话」，见 [MangaChapterPrefetcher]。
   late final MangaChapterPrefetcher _chapters = MangaChapterPrefetcher(
     host: this,
@@ -1196,17 +417,6 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// 当前 Kavita 章开章时的落点页（0 起）；落到末页（换章往回翻）或非 Kavita 为 null。
   /// 迟到的服务器进度只在用户还停在这里时才补采用（见 `_acceptKavitaLateAdopt`）。
   int? _kavitaLandingPage;
-
-  /// 当前章在书架体系里的身份；非书架在线条目为 null。
-  String? get _shelfChapterKey {
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
-    if (entry == null ||
-        _shelfChapterIndex < 0 ||
-        _shelfChapterIndex >= entry.chapters.length) {
-      return null;
-    }
-    return entry.chapters[_shelfChapterIndex].key;
-  }
 
   /// P4 写侧收敛：查词 / 制卡计数归属本书（此前漫画漏覆写，全落 '' 汇总桶）。
   /// 口径照抄 EPUB 阅读器（reader_fushi_page 的同名覆写）：[bookKey] 存书身份
@@ -1222,8 +432,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// 永远 JOIN 不上的孤儿行）。null = 无持久行/旧行空 uid → 位置读写跳过。
   String? _bookUid;
 
-  /// 书签归属的书身份（= 持久书行 uid；书行在 [_loadBook] 一拿到就定）。与
-  /// [_bookUid] 分开：在线直读章不经 [_loadLocalPayload]，[_bookUid] 可能一直为
+  /// 书签归属的书身份（= 持久书行 uid；书行在 [MangaChapterLoader.loadBook] 一拿到就定）。与
+  /// [_bookUid] 分开：在线直读章不经本地装载（[MangaChapterLoader]），[_bookUid] 可能一直为
   /// null，但书架条目本身是持久行，书签照样能记。null = 不提供书签。
   String? _bookmarkBookUid;
 
@@ -1242,23 +452,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// AI 分镜导航（检测器、会话缓存、游标、预热、开关订阅），见 [MangaPanelNavigator]。
   late final MangaPanelNavigator _panels;
 
-  /// BUG-1888：界面（顶栏 + 左上返回键）是否可见。隐藏态下右上角仍留一个半透明
-  /// 「显示界面」按钮——漫画正文是原生 WebView，空白点击手势全在注入的 JS 里且
-  /// 已被翻页占用，没有这个按钮的话触屏设备再没有第二条通道能把界面唤回来。
-  bool _chromeVisible = true;
+  /// 界面（chrome）显隐：持久显隐、顶栏形态、悬浮唤出，见
+  /// [MangaReaderChromeController]；界面件由 [MangaReaderChromeLayer] 画。
+  final MangaReaderChromeController _chrome = MangaReaderChromeController();
 
-  /// 顶栏形态偏好快照（打开书时读一次，见 [AppModel.mangaChromeFloating]）：
-  /// true = 悬浮（不占布局、默认收起、点页面中央 / 顶边悬停唤出、自动收起）；
-  /// false = 固定（常驻、占 [kMangaChromeBarHeight]，正文 WebView 让位）。
-  bool _chromeFloating = true;
-
-  /// 悬浮态的唤出 / 自动收起状态机（与 EPUB 阅读器共用同一台控制器）。固定态下
-  /// 它的 `transientVisible` 无意义，顶栏只看 [_chromeVisible]。
-  final ReaderChromeController _chrome = ReaderChromeController();
-
-  bool _isWindowFullscreen = false;
-  bool _ownsWindowFullscreen = false;
-  bool _fullscreenTransitioning = false;
+  /// 桌面窗口全屏 / 移动端全屏偏好的系统栏沉浸，见 [MangaFullscreenController]。
+  late final MangaFullscreenController _fullscreen = MangaFullscreenController(
+    host: this,
+  );
 
   /// 双页布局偏好：页内菜单运行时切换，不持久化，默认自动（横屏双页/竖屏单页）。
   MangaSpreadPreference _spreadPreference = MangaSpreadPreference.auto;
@@ -1332,7 +533,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   bool _widePageSolo = true;
 
   /// 双页配对锚点（页索引，-1 = 无；见 [buildMangaSpreads] 的 `anchorPage`）。
-  /// 会话状态、按卷：换卷 / 换章（[_loadLocalPayload]）清掉。由两处设定：
+  /// 会话状态、按卷：换卷 / 换章（[MangaChapterLoaderHost.loaderHostResetForNewVolume]）清掉。由两处设定：
   /// 单页→双页（旋转 / 切双页）时取当前聚焦页做一对的前页；在宽页之后的段里
   /// 拨「错开一页」时取当前对的前页，让偏移作用到眼前这一段（反馈 haetN22fJI）。
   int _spreadAnchorPage = -1;
@@ -1414,10 +615,6 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   bool _navigating = false;
   final MangaTurnQueue _turnQueue = MangaTurnQueue();
 
-  /// 长按 ← / → 连发翻页的节流（反馈 uz_2m0E_Eu ②）：等上一页翻页动画落定才放行
-  /// 下一次自动重复。
-  final MangaHeldTurnGate _heldTurnGate = MangaHeldTurnGate();
-
   /// 翻页 / 换窗卡顿诊断（BUG-3623）：一步超过 [_kTurnStallLogAfter] 还没返回就
   /// 记一条日志（卡在哪个 await + 闸门状态），**只记录不干预**。翻页队列是串行的，
   /// 任何一步永不返回都会让之后所有滚轮 / 点击 / 滑动翻页静默失效直到重进，
@@ -1493,7 +690,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   /// WebView 离开组件树时交还它的 controller 与在飞的加载锁（renderer 死亡、
   /// 「本章未下载」、加载失败三条路都走这里）。`_controller` 只在 WebView 挂着时
-  /// 非 null：换章重装（[_presentPayload]）据此判断是在现有文档上重装，还是等
+  /// 非 null：换章重装（[loaderHostAdoptChapter]）据此判断是在现有文档上重装，还是等
   /// 重新挂上的 WebView 由 `onWebViewCreated` 装首窗——拿已销毁的 controller
   /// 去 `loadData` 要么抛、要么空等满 10 秒超时（BUG-2884）。
   void _releaseWebView() {
@@ -1515,84 +712,18 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   }
 
   /// 旧选区 payload 的制卡卡图回退：当前 spread 首页图的绝对文件路径。新 payload
-  /// 会以 [_miningPageIndex] 精确定位 OCR 命中的页，不能用此值覆盖。
+  /// 会以 `MangaLookupMiningController` 记下的命中页精确定位 OCR 命中的页，不能用此值覆盖。
   String? _currentPageImagePath;
-
-  /// 最近一次非空 OCR 选区所在的精确页及其卡图。页码非 null 而路径为 null 表示
-  /// 精确页不可用，此时宁可不附图，也不能静默回退到双页 spread 的另一页。
-  int? _miningPageIndex;
-
-  /// 最近一次 OCR 选区那句话的文本矩形（相对原页图的 0..1，见
-  /// [mangaSentenceGroupNormalizedRect]）及其所在页。制卡裁切的预选 / 自动裁到分镜都
-  /// 从它出发；页码与 [_miningPageIndex] 对不上时视为没有。
-  ({int pageIndex, Rect rect})? _miningTextRect;
-
-  /// 最近一次 OCR 选区那句话的 OCR 块下标（同 [_miningTextRect] 的那次分组，见
-  /// [mangaSentenceGroupBlockIndices]）及其所在页。制卡取漫画有声成品的句子音频用
-  /// （[resolveMangaMiningAudioClip]）；页码与 [_miningPageIndex] 对不上时视为没有。
-  ({int pageIndex, List<int> blocks})? _miningSentenceBlocks;
-  String? _miningChapterId;
-  String? _miningPageImagePath;
-  int _miningPageGeneration = 0;
 
   /// 连续模式下 JS 报告的视口页（窗口就绪时按它补挂 OCR 框）；分页模式为 null。
   List<int>? _viewportOcrPages;
 
-  /// 进入即整卷识别（[_maybeStartVolumeOcr]）：任务本体归 app 级注册表，阅读器
-  /// 只负责「开书时排上」+ 观察（HUD 进度、逐页热替换、取消）。
-  ///
-  /// [_volumeOcrScheduledDirs]：本页实例已自动排过的目录。取消 / 失败后不再自动
-  /// 重排（否则用户点了取消，下一次设置变更又把它排回去）；换书重进页面才重来。
-  final Set<String> _volumeOcrScheduledDirs = <String>{};
-  bool _volumeOcrStarting = false;
-
-  /// 本卷的任务排在同书上一章之后、还没轮到（顶栏显示「排队中」）。
-  bool _volumeOcrQueued = false;
-
-  /// 注册表任务集合变化的订阅（[_syncVolumeOcrJob]）。
-  StreamSubscription<void>? _ocrRegistryChanges;
-
-  /// 自动排任务时没有可用引擎：顶栏挂一颗琥珀色胶囊说明原因。
-  bool _volumeOcrNoEngine = false;
-
-  /// 本进程内用户在哪个引擎偏好下拒绝过 Google Lens 自动上传：同一偏好下不再每开
-  /// 一卷都弹同意框。[_maybeStartVolumeOcr] 一旦看到偏好变了（设置面板换走引擎）就
-  /// 清掉，换回 Lens 时重新问；重启 app 也重新问。拒绝期间顶栏给「识别本卷」，用户
-  /// 不必重启就能主动识别。
-  static String? _lensAutoOcrDeclinedFor;
-
-  bool get _lensAutoOcrDeclined =>
-      _lensAutoOcrDeclinedFor != null &&
-      _lensAutoOcrDeclinedFor == appModel.prefsRepo.mangaOcrEnginePreference;
-
-  /// 本卷是否已经被整卷流程识别过（mokuro 导入 / 整卷 OCR / 下载自动 OCR）。
-  ///
-  /// 只有整卷流程**跑完**才把带文字块的结果写进 manga.json（中途取消 / 退出只留
-  /// 逐页缓存）。所以开书时磁盘上的 payload 带 OCR 元数据或任何非空文字块 = 整卷
-  /// 识别过，其中剩下的空页是真空白（扉页、纯图页），不再自动排任务——引擎是
-  /// Google Lens 时那等于把整本书的空白页上传一遍。没跑完的卷下次进入会续跑，
-  /// 已缓存的页直接命中。
-  bool _volumeOcrSettled = false;
-
-  /// 本卷已由本地引擎识别过，但结果是只缺行几何的旧版（BUG-2813：多列气泡里点字
-  /// 会命中别的列）。开书时自动排一次本地整卷任务，逐页只补几何、文字不重认；
-  /// 只交给本地引擎，偏好解析到别的引擎就不动它（不会因此上传 Lens）。只凭元数据
-  /// 判定，是**候选**：排之前还要确认当前本地模型真能原地升级
-  /// （[_localEngineCanRelayout]）。
-  bool _volumeOcrRelayoutCandidate = false;
-
   /// 裁白边读像素失败已记过日志（见 `onMangaImageTransformUnavailable`）。
   bool _imageTransformFailureLogged = false;
 
-  bool _wholeVolumeOcrRunning = false;
-  int _wholeVolumeOcrDone = 0;
-  int _wholeVolumeOcrTotal = 0;
-
-  /// 远程引擎还在上传页图（计数是已上传页数，不是已识别页数，BUG-3605）。
-  bool _wholeVolumeOcrUploading = false;
-
-  /// 在线直读章的边看边识别（[MangaStreamPageOcr]）；只在直读章、自动触发时有。
-  MangaStreamPageOcr? _streamOcr;
+  /// 整卷 / 直读 OCR（任务观察、边看边识别、Lens 闸门、重排候选），见
+  /// [MangaReaderOcrController]。
+  late final MangaReaderOcrController _ocr;
 
   /// Dual-screen companion (claim, snapshot, panel commands); idle while the
   /// companion is not up.
@@ -1603,7 +734,6 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// Controller lookup mode adapter (S6, hold L1 / Select; see
   /// `manga_fushi/controller_lookup.part.dart`).
   _MangaControllerLookupTarget? _controllerLookupTarget;
-  bool _streamOcrStarting = false;
 
   /// 漫画朗读（read_aloud.part.dart）：宿主实现、页文字等待者与会话。
   late final _MangaReadAloudSupport _readAloud = _MangaReadAloudSupport(
@@ -1612,40 +742,19 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       if (mounted) setState(() {});
     },
   );
-  bool _streamOcrBusy = false;
-
-  /// 直读识别失败只提示一次（离线 / 源坏了时逐页失败会刷屏）。
-  bool _streamOcrFailureNotified = false;
-
-  /// 本次打开阅读器已弹过系统 OCR 引导（BUG-4705）：直读逐页 / 整卷两条路径都
-  /// 可能报同一个设备级原因，弹一次就够。
-  bool _systemOcrSetupShown = false;
-
-  /// 本次整卷 OCR 实际生效的推理加速状态（BUG-1163：降级必须看得见）。
-  MangaOcrAcceleration? _wholeVolumeOcrAcceleration;
-
-  /// 降级提示只弹一次，避免逐页事件刷屏。
-  bool _wholeVolumeOcrDegradeNotified = false;
-
-  /// 整卷 OCR 任务归 app 级注册表所有（BUG-2449）；本页只观察。
-  /// [_wholeVolumeOcrSubscription] 是观察者订阅，取消它不影响底层任务。
-  late final MangaOcrJobRegistry _ocrRegistry;
-  MangaOcrRunningJob? _observedOcrJob;
-  StreamSubscription<void>? _wholeVolumeOcrSubscription;
   String? _debugOcrHitOrientation;
   String? _debugOcrHitCharacter;
   String? _debugOcrSelectedText;
 
-  /// 最近一次查词的句子与词在句中偏移，喂制卡（[AnkiMiningContext]）。
-  String _lastSentence = '';
-  int _lastSentenceOffset = 0;
+  /// 查词与制卡（L7），见 [MangaLookupMiningController]。
+  late final MangaLookupMiningController _lookup;
 
-  /// 漫画同一页会混排竖排对白、横排拟声/标题，不能像 EPUB 一样从整页设置
-  /// 推导。每次 OCR 命中都从 payload 更新，根弹窗据此左右/上下避让。
-  bool _popupVerticalWriting = false;
+  /// 键盘 / 手柄 / 鼠标 / WebView 键桥 / 音量键的输入解析与分派，以及逐格读状态，
+  /// 见 [MangaReaderInputController]。
+  late final MangaReaderInputController _input;
 
   @override
-  bool get popupVerticalWriting => _popupVerticalWriting;
+  bool get popupVerticalWriting => _lookup.popupVerticalWriting;
 
   /// 学习统计会话（阅读时钟 / 计时门 / 开始方式门 / 「读过」账本），见
   /// [MangaStudySession]。
@@ -1653,6 +762,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   /// 阅读位置的唯一写入者（章级表单一真相源），见 [MangaProgressRecorder]。
   late final MangaProgressRecorder _progress;
+
+  /// 开书 / 换章装载、书架在线条目的「章」上下文与「本章未下载」态的下载监视，
+  /// 见 [MangaChapterLoader]。
+  late final MangaChapterLoader _loader;
 
   /// 页内遮挡（非路由，[StudyCoverTracker] 看不见）的唯一喂点：「屏上没有可读正文」
   /// 的两个旗（[_loadFailed] / [_chapterNotDownloaded]）只在 `setState` 里改，所以在
@@ -1685,7 +798,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   String? get progressBookUid => _bookUid;
 
   @override
-  String? get progressShelfChapterKey => _shelfChapterKey;
+  String? get progressShelfChapterKey => _loader.shelfChapterKey;
 
   @override
   bool get progressHasContent => _bookRow != null && _payload != null;
@@ -1708,11 +821,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// （[mangaChapterCompletesSeries]，BUG-4356）。
   @override
   bool get progressPayloadEndCompletesBook {
-    final OnlineMangaLibraryEntry? shelfEntry = _shelfEntry;
+    final OnlineMangaLibraryEntry? shelfEntry = _loader.shelfEntry;
     return shelfEntry == null ||
         mangaChapterCompletesSeries(
           chapters: shelfEntry.chapters,
-          chapterIndex: _shelfChapterIndex,
+          chapterIndex: _loader.shelfChapterIndex,
         );
   }
 
@@ -1775,8 +888,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     if (owner != null && !owner.isCurrent) return false;
     switch (cause) {
       // 与阅读器**相反**：阅读器在词典弹窗可见时让位（弹窗自持焦点，BUG-136），
-      // 漫画不能让——[MangaFushiPage.inputActionForShortcut] 规定弹窗可见时左右键
-      // 仍要「关弹窗并翻页」、Escape 要关弹窗，这些键必须抵达 [_handleReaderKey]。
+      // 漫画不能让——[mangaInputActionForShortcut] 规定弹窗可见时左右键
+      // 仍要「关弹窗并翻页」、Escape 要关弹窗，这些键必须抵达 [MangaReaderInputController.handleKey]。
       // 词典弹窗是纯原生 WebView、没有 Flutter 焦点节点，不主动收回就全部落空。
       case FocusReclaimCause.popupRendered:
         return isDictionaryShown;
@@ -1799,26 +912,26 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   void initState() {
     super.initState();
-    _ocrRegistry = ref.read(mangaOcrJobRegistryProvider);
-    _ocrRegistryChanges = _ocrRegistry.changes.listen(
-      (_) => _syncVolumeOcrJob(),
+    _ocr = MangaReaderOcrController(
+      host: this,
+      registry: ref.read(mangaOcrJobRegistryProvider),
+      prefs: appModelNoUpdate.prefsRepo,
+      ocrService: () => ref.read(mangaOcrServiceProvider),
     );
     _pageNotifier.addListener(_onReaderPageChanged);
     _panels = MangaPanelNavigator(
       host: this,
       prefs: appModelNoUpdate.prefsRepo,
     );
-    _attachControllerLookup();
-    _volumeKeyPagingController = MangaVolumeKeyPagingController(
-      onPrevious: () => _executeReaderInputAction(
-        MangaReaderInputAction.previous,
-        source: _MangaReaderInputSource.volumeKey,
-      ),
-      onNext: () => _executeReaderInputAction(
-        MangaReaderInputAction.next,
-        source: _MangaReaderInputSource.volumeKey,
-      ),
+    _lookup = MangaLookupMiningController(
+      host: this,
+      prefs: appModelNoUpdate.prefsRepo,
+      database: appModelNoUpdate.database,
+      panels: _panels,
+      matchSearch: ref.read(dictionaryLookupProvider),
     );
+    _attachControllerLookup();
+    _input = MangaReaderInputController(host: this);
     _chrome.addListener(_onChromeChanged);
     _study = MangaStudySession(
       startMode: appModelNoUpdate.prefsRepo.readerStudyClockStartMode,
@@ -1829,18 +942,29 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       host: this,
       database: () => appModelNoUpdate.database,
     );
+    _loader = MangaChapterLoader(
+      host: this,
+      database: appModelNoUpdate.database,
+      prefs: appModelNoUpdate.prefsRepo,
+      libraryService:
+          appModelNoUpdate.onlineSourcesHost.onlineMangaLibraryService,
+      downloads: () => appModelNoUpdate.mangaDownloadService,
+      temporaryDirectory: () => appModelNoUpdate.temporaryDirectory,
+      progress: _progress,
+      ocr: _ocr,
+      bookKey: widget.bookKey,
+      initialPage: widget.initialPage,
+      initialChapterIndex: widget.initialChapterIndex,
+      initialChapterKey: widget.initialChapterKey,
+      sourceReview: widget.sourceReview,
+    );
     WidgetsBinding.instance.addObserver(this);
     // 桌面控制通道（`fushi_cli reader ...`）的遥控面；dispose 注销。
     readerSessionRemotes.register(_sessionRemote);
-    if (Platform.isWindows || Platform.isLinux) {
-      windowManager.addListener(this);
-    }
-    if (desktopWindowFullscreenSupported) {
-      unawaited(_readInitialFullscreenState());
-    }
+    _fullscreen.attach();
     // 进程退出兜底：把未落盘的页码 + 学习段 flush 掉（与 EPUB/PDF 阅读器同纪律）。
     ExitFlushRegistry.instance.register(_flushForExit);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadBook());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loader.loadBook());
     // TODO-2936：应用「漫画」媒体类型 / 本书 book 级的 Profile 绑定（与 EPUB/
     // 视频阅读器同范式：非致命、与开书链并行；漫画的 bookKey 就是 Profile 的
     // book 级 entryKey，见 book_format_convert.dart 的身份说明）。
@@ -1875,7 +999,6 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   SourceReviewSession? _sourceReviewSession;
   bool _reviewContinued = false;
-  bool _sourceLocatorApplied = false;
   bool _disposedDuringSourceReview = false;
   bool get _sourceReviewActive =>
       _disposedDuringSourceReview ||
@@ -1917,13 +1040,13 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// 一次导航边界（[guardMangaChapterNavigation]）：章已被源刷新移出章表时选章失败、给提示，
   /// 进度照样落。
   Future<void> _continueSourceReading() async {
-    final OnlineMangaLibraryService? service = _shelfLibraryService;
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
+    final OnlineMangaLibraryService? service = _loader.shelfService;
+    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
     if (service != null &&
         entry != null &&
-        _shelfChapterIndex >= 0 &&
-        _shelfChapterIndex < entry.chapters.length) {
-      final String chapterKey = entry.chapters[_shelfChapterIndex].key;
+        _loader.shelfChapterIndex >= 0 &&
+        _loader.shelfChapterIndex < entry.chapters.length) {
+      final String chapterKey = entry.chapters[_loader.shelfChapterIndex].key;
       await guardMangaChapterNavigation(
         'continueSourceReading',
         () => service.selectChapter(
@@ -1961,15 +1084,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _companion.dispose();
     _disposedDuringSourceReview = _sourceReviewActive;
     _sourceReviewSession?.removeListener(_onSourceReviewChanged);
-    if (Platform.isWindows || Platform.isLinux) {
-      windowManager.removeListener(this);
-    }
-    if (_ownsWindowFullscreen) {
-      _ownsWindowFullscreen = false;
-      unawaited(_restoreOwnedFullscreenAfterDispose());
-    }
+    _fullscreen.dispose();
     // 交还音量键所有权：必须早于其它拆栈，且无条件执行。
-    _volumeKeyPagingController.dispose();
+    _input.dispose();
     ExitFlushRegistry.instance.unregister(_flushForExit);
     WidgetsBinding.instance.removeObserver(this);
     // 加载中的窗口必须以明确状态收尾：否则 _loadInitialWindow 会挂满 10s 超时，
@@ -1977,22 +1094,15 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _windowGate.abandon();
     _loadedDocument.invalidate();
     _progress.dispose();
-    unawaited(_downloadWatch?.cancel());
-    _downloadWatch = null;
-    _dictionaryTurnDismissTimer?.cancel();
+    _loader.dispose();
     _jumpHistoryAutoHideOrNull?.dispose();
     _jumpHistoryPrefsOrNull?.dispose();
     // BUG-2449：这里只是不再观察；整卷 OCR 任务归注册表所有，退出页面照跑。
-    unawaited(_wholeVolumeOcrSubscription?.cancel());
-    _wholeVolumeOcrSubscription = null;
-    _observedOcrJob = null;
-    unawaited(_ocrRegistryChanges?.cancel());
-    _ocrRegistryChanges = null;
-    _closeStreamOcr();
+    _ocr.dispose();
     final MangaReaderSession? pageSession = _pageSession;
     _pageSession = null;
     // 在线 OCR 靠这个会话取页图：任务还在跑就由注册表在任务结束时关。
-    if (pageSession != null && !_sessionHeldByOcrJob(pageSession)) {
+    if (pageSession != null && !_ocr.ownsSession(pageSession)) {
       unawaited(_closePageSession(pageSession));
     }
     // 崩溃 / 异常拆栈的兜底（正常退出走 onSourcePagePop 的 await 路径）：dispose
@@ -2017,143 +1127,17 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     if (mounted) setState(() {});
   }
 
-  /// 固定态下正文 WebView 顶部让出的高度（0 = 全出血）。所有 JS→Flutter 的
-  /// 视口坐标（查词选区 / 右键菜单锚点）都加这个偏移；顶栏自己按同一个
-  /// `MediaQuery.padding.top` 画，两边同源。
-  double get _chromeTopInset => mangaChromeTopInset(
-    floating: _chromeFloating,
-    chromeVisible: _chromeVisible,
-    statusBarInset: MediaQuery.paddingOf(context).top,
-  );
-
-  /// 固定态下正文 WebView 底部让出的高度（0 = 全出血）。与 [_chromeTopInset] 同源
-  /// 同构。只有一页的书没有滑块，但底部悬浮工具栏照画，让位量不变（滑块那一行
-  /// 留空，工具栏不跳位）。
-  double get _chromeBottomInset => mangaChromeBottomInset(
-    floating: _chromeFloating,
-    chromeVisible: _chromeVisible,
-    contentReady: _chromeContentReady,
-    gestureInset: MediaQuery.paddingOf(context).bottom,
-  );
-
-  /// 悬浮态：正文中央空白点击在「唤出」与「收起」间切换（EPUB 阅读器同款，用户
-  /// 2026-09-14 拍板的统一口径：**点击是唯一的开关**，鼠标移动不唤出、唤出后也不
-  /// 自动收起，移动端单击同为开 / 关）。固定态 / 界面已隐藏（M 键）时仍是 no-op。
-  void _toggleFloatingChrome() {
-    if (!_chromeFloating || !_chromeVisible) return;
-    if (_chrome.transientVisible) {
-      _chrome.hideTransient();
-    } else {
-      _chrome.showTransient();
-    }
-  }
-
-  /// 「滚动收起界面」（JS `onMangaReaderHide`）：落点见 [mangaScrollHideEffect]——
-  /// 悬浮态只收临时底栏，不碰 M 键的持久隐藏（反馈 Yh8ukM6J_i）。
-  void _onReaderScrollHide(bool hide) {
-    switch (mangaScrollHideEffect(
-      floating: _chromeFloating,
-      chromeVisible: _chromeVisible,
-      hide: hide,
-    )) {
-      case MangaScrollHideEffect.none:
-        return;
-      case MangaScrollHideEffect.hideTransient:
-        _chrome.hideTransient();
-      case MangaScrollHideEffect.togglePersistent:
-        _toggleMangaChrome();
-    }
-  }
-
-  Future<void> _readInitialFullscreenState() async {
-    final bool? fullscreen = await readDesktopWindowFullscreen();
-    if (!mounted || fullscreen == null || fullscreen == _isWindowFullscreen) {
-      return;
-    }
-    setState(() => _isWindowFullscreen = fullscreen);
-  }
-
-  Future<void> _changeMangaFullscreen({bool? requested}) async {
-    if (!desktopWindowFullscreenSupported || _fullscreenTransitioning) return;
-    _fullscreenTransitioning = true;
-    try {
-      final bool fullscreen =
-          requested ??
-          !((await readDesktopWindowFullscreen()) ?? _isWindowFullscreen);
-      if (!mounted) return;
-      // Claim ownership before the native transition starts. If the route is
-      // removed while the platform call is in flight, dispose can still issue
-      // the matching exit instead of leaking a borderless fullscreen window.
-      if (fullscreen) {
-        _ownsWindowFullscreen = true;
-      }
-      final bool? applied = await setDesktopWindowFullscreen(fullscreen);
-      if (!mounted) {
-        if (fullscreen && _ownsWindowFullscreen) {
-          _ownsWindowFullscreen = false;
-          await _restoreOwnedFullscreenAfterDispose();
-        }
-        return;
-      }
-      if (applied == null) {
-        if (fullscreen) _ownsWindowFullscreen = false;
-        return;
-      }
-      _ownsWindowFullscreen = applied;
-      if (_isWindowFullscreen != applied) {
-        setState(() => _isWindowFullscreen = applied);
-      }
-    } finally {
-      _fullscreenTransitioning = false;
-    }
-  }
-
-  Future<void> _setMangaFullscreen(bool fullscreen) =>
-      _changeMangaFullscreen(requested: fullscreen);
-
-  Future<void> _toggleMangaFullscreen() => _changeMangaFullscreen();
-
-  /// 「返回上一级」在漫画页的一级：全屏中先退全屏，返回 true 吞掉这次返回。
-  ///
-  /// 判据不再只认 [_ownsWindowFullscreen]（「这次全屏是我进的」）：用户用快捷键
-  /// （默认 F11）进的全屏不会置那个标志，可他眼里那和按全屏按钮进的是同一个全屏，
-  /// Esc 都该先把它退掉，而不是连人带全屏一起退出漫画。所有权标志仍然保留——它管的是
-  /// 另一件事（页面在 native 往返途中被拆掉时由谁负责把全屏还回去）。
-  ///
-  /// 非全屏时只多读一次窗口状态，随后照常退页。
-  Future<bool> _exitOwnedFullscreenBeforePop() async {
-    if (!_ownsWindowFullscreen &&
-        (await readDesktopWindowFullscreen()) != true) {
-      return false;
-    }
-    if (!mounted) return false;
-    await _setMangaFullscreen(false);
-    return true;
-  }
-
-  Future<void> _restoreOwnedFullscreenAfterDispose() async {
-    await setDesktopWindowFullscreen(false);
-  }
+  // ── MangaFullscreenHost ──────────────────────────────────────────────
 
   @override
-  void onWindowEnterFullScreen() {
-    if (!mounted || _isWindowFullscreen) return;
-    setState(() => _isWindowFullscreen = true);
-  }
+  bool get fullscreenHostAlive => mounted;
 
   @override
-  void onWindowLeaveFullScreen() {
-    _ownsWindowFullscreen = false;
-    if (!mounted || !_isWindowFullscreen) return;
-    setState(() => _isWindowFullscreen = false);
-  }
+  void fullscreenHostChanged() => setState(() {});
 
   Future<void> _closePageSession(MangaReaderSession session) async {
     await session.close();
   }
-
-  bool _sessionHeldByOcrJob(MangaReaderSession session) =>
-      _ocrRegistry.running(widget.bookKey)?.ownsSession(session) ?? false;
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -2180,9 +1164,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // 有声漫画退出即停（默认）/ 后台续播（可选），与小说阅读器同一开关。放在第一个
     // await 之前：书架迷你条从首帧就见空会话，不闪播放条（TODO-831）。
     _readAloud.stopAudioUnlessBackground('MangaFushiPage.popStopAudio');
-    if (_ownsWindowFullscreen) {
-      await _setMangaFullscreen(false);
-    }
+    await _fullscreen.releaseOwnedFullscreen();
     // 关书不是翻走：站着的那页不结算（`ReadUnitLedger` 类文档），只落盘 + 停表。
     // 返回书架的正常路径：await 落盘，保证书架 recency/进度立刻正确。
     await _flushPosition();
@@ -2257,325 +1239,134 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     }
   }
 
-  // ── 加载 / 恢复 ───────────────────────────────────────────────────────
+  // ── MangaChapterLoaderHost ───────────────────────────────────────────
 
-  Future<void> _loadBook() async {
-    final FushiDatabase db = appModel.database;
-    final EpubBookRow? row = await db.getEpubBook(widget.bookKey);
-    if (!mounted) return;
-    if (row == null) {
-      // 书架行不存在：以前静默置失败，反馈里只有「打不开」而日志空白（PcMiHjNbaB）。
-      ErrorLogService.instance.log(
-        'MangaFushiPage.load',
-        StateError('manga shelf row missing: bookKey=${widget.bookKey}'),
-        StackTrace.current,
-      );
-      _presentLoadFailure();
-      return;
-    }
+  @override
+  bool get loaderHostAlive => mounted;
+
+  @override
+  bool get loaderHostSourceReviewActive => _sourceReviewActive;
+
+  @override
+  EpubBookRow? get loaderHostBookRow => _bookRow;
+
+  @override
+  MokuroPayload? get loaderHostPayload => _payload;
+
+  @override
+  MangaReaderSession? get loaderHostPageSession => _pageSession;
+
+  @override
+  bool get loaderHostStreaming => _streamingChapter;
+
+  @override
+  bool get loaderHostChapterNotDownloaded => _chapterNotDownloaded;
+
+  @override
+  bool get loaderHostSwitchingChapter => _switchingChapter;
+
+  @override
+  void loaderHostBookRowLoaded(EpubBookRow row) {
     _bookmarkBookUid = row.uid.isEmpty ? null : row.uid;
     unawaited(_reloadBookmarks());
-    final OnlineMangaLibraryEntry? onlineEntry =
-        OnlineMangaLibraryEntry.tryParse(row.sourceMetadata);
-    if (onlineEntry != null) {
-      await _loadOnlineBookFromShelf(row, onlineEntry);
-      return;
-    }
-    // 存储契约（与 PDF 同构）：extractDir/epubPath 指向 manga.json；页图在
-    // 同目录的 images/ 下（manga.json 里的 url 是 images/ 内正斜杠相对路径）。
-    await _loadLocalPayload(
-      row: row,
-      mangaJsonPath: p.join(
-        rootRegistry.localPathOrEmpty(row.extractDir),
-        row.epubPath,
-      ),
-      initialPage: widget.initialPage,
-    );
   }
 
-  /// 从一份本地 `manga.json + images/` 装载正文。
-  ///
-  /// 本地导入卷与**已下载的在线章**共用这一条：后者的章目录就是同一个形状
-  /// （设计稿 2026-09-12 §2.1），阅读器不再有第二条「在线」装载路径。[row] 是要挂到
-  /// [_bookRow] 上的行——在线章传的是 `extractDir` 改成章目录的副本，整卷 OCR
-  /// 接回、缓存恢复、卡图路径都据此定位。
-  ///
-  /// [initialPage] 非空 = 调用方已定好起始页（在线章按它那一章的进度算好）；null = 本地
-  /// 卷，按它唯一那一章（[kLocalVolumeChapterKey]）的进度恢复。
-  ///
-  /// [preparsed]：调用方已读并解析过这份 `manga.json`（已下载判据的产物），直接用，
-  /// 不再读盘解析第二遍。
-  Future<void> _loadLocalPayload({
-    required EpubBookRow row,
-    required String mangaJsonPath,
-    int? initialPage,
-    MokuroPayload? preparsed,
-  }) async {
+  @override
+  void loaderHostResetForNewVolume() {
     // 锚点是页索引，只对当前这一卷有效。
     _spreadAnchorPage = -1;
     // 朗读的页号同理：换章 / 重载正文即停。
     _readAloud._onChapterReset();
-    final File jsonFile = File(mangaJsonPath);
-    if (preparsed == null && !jsonFile.existsSync()) {
-      ErrorLogService.instance.log(
-        'MangaFushiPage.load',
-        StateError(
-          'manga.json missing: bookKey=${row.bookKey} '
-          'extractDir=${rootRegistry.tryResolveNullable(row.extractDir)} '
-          'path=$mangaJsonPath',
-        ),
-        StackTrace.current,
-      );
-      _presentLoadFailure(row: row);
-      return;
-    }
-    final String imagesDir = p.join(p.dirname(mangaJsonPath), 'images');
-
-    // 大书的 manga.json 解析下放 isolate（不卡 UI）；与 OCR 任务登记处共用同一个
-    // 顶层函数（闭包只捕获字符串，恒可发送，见 manga_json_writeback.dart）。
-    MokuroPayload payload =
-        preparsed ?? await parseMangaJsonOffUi(await jsonFile.readAsString());
-    // 由 PDF 转来、还没提取过文字层的卷（加这一步之前导入的）：开书时补一次。
-    // 判据先看内存里的版本号，只有确实要补才碰 PDFium。
-    if (payload.pdfTextLayerVersion == null &&
-        File(
-          p.join(p.dirname(mangaJsonPath), PdfImporter.kPdfFileName),
-        ).existsSync()) {
-      payload =
-          await MangaPdfTextLayer.ensure(p.dirname(mangaJsonPath)) ?? payload;
-    }
-    if (!mounted) return;
-    await _presentPayload(
-      row: row,
-      payload: payload,
-      imagesDir: imagesDir,
-      openSession: (List<String> relativePagePaths) => LocalMangaPageProvider(
-        imagesRoot: Directory(imagesDir),
-        relativePaths: relativePagePaths,
-      ).open(),
-      initialPage: initialPage,
-    );
   }
 
-  /// 把一份已解析的 [payload] 装进阅读器：偏好 / 覆盖 / 阅读模式 / 进度恢复 / 页会话
-  /// 挂接。本地卷、已下载的在线章（[_loadLocalPayload]）与在线直读章
-  /// （[_openStreamingChapter]）共用这一条，只有页会话来源不同。
-  ///
-  /// [streaming] = 在线直读：阅读器内不触发、不接回任何 OCR（设计稿 2026-09-12
-  /// §1.2 / §1.3 仍有效；OCR 只对下载完成的章在阅读器外起）。
-  Future<void> _presentPayload({
-    required EpubBookRow row,
-    required MokuroPayload payload,
-    required String imagesDir,
-    required Future<MangaReaderSession> Function(List<String> relativePagePaths)
-    openSession,
-    int? initialPage,
-    bool streaming = false,
-  }) async {
-    final FushiDatabase db = appModel.database;
-    _spreadPreference = MangaSpreadPreferenceKey.fromKey(
-      appModel.prefsRepo.mangaSpreadPreference,
-    );
-    _spreadDirection = appModel.prefsRepo.mangaReadingDirection == 'ltr'
-        ? 'ltr'
-        : 'rtl';
-    _zoomPercent = appModel.prefsRepo.mangaZoomPercent.clamp(
-      kMangaZoomMinPercent,
-      kMangaZoomMaxPercent,
-    );
-    _zoomSensitivity = appModel.prefsRepo.mangaZoomSensitivity.clamp(
-      kMangaZoomSensitivityMin,
-      kMangaZoomSensitivityMax,
-    );
+  @override
+  void loaderHostPresentLoadFailure({EpubBookRow? row}) =>
+      _presentLoadFailure(row: row);
+
+  @override
+  void loaderHostApplySettings(MangaLoadedSettings settings) {
+    final MangaReaderPreferences readerPreferences = settings.readerPreferences;
+    _spreadPreference = settings.spreadPreference;
+    _zoomSensitivity = settings.zoomSensitivity;
     _readPageTurnPreferences();
-    _widePageSolo = appModel.prefsRepo.mangaWidePageSolo;
-    _chromeFloating = appModel.prefsRepo.mangaChromeFloating;
-    _applyVolumeKeyPaging(appModel.prefsRepo.mangaVolumeKeyPaging);
-    MangaReaderPreferences readerPreferences =
-        appModel.prefsRepo.mangaReaderPreferences;
-    // 这本书的覆盖里是否**显式**定过阅读模式（含「自动」）：定过就压过旧列。
-    bool readerOverrideHasMode = false;
-    bool hasFullscreenOverride = false;
-    bool hasKeepScreenOnOverride = false;
-    if (row.uid.isNotEmpty) {
-      try {
-        final MangaReaderOverrideRow? override = await db
-            .getMangaReaderOverride(row.uid);
-        if (override != null && !override.deleted) {
-          final Object? decoded = jsonDecode(override.overridesJson);
-          if (decoded is Map) {
-            hasFullscreenOverride = decoded['fullscreen'] is bool;
-            hasKeepScreenOnOverride = decoded['keepScreenOn'] is bool;
-            readerOverrideHasMode =
-                decoded.containsKey('mode') || decoded.containsKey('autoMode');
-            readerPreferences = MangaReaderPreferences.resolve(
-              readerPreferences,
-              decoded.cast<String, Object?>(),
-            );
-          }
-        }
-      } on Object catch (error, stack) {
-        ErrorLogService.instance.log(
-          'MangaFushiPage.readerOverride',
-          error,
-          stack,
-        );
-      }
-    }
+    _widePageSolo = settings.widePageSolo;
+    _chrome.floating = settings.chromeFloating;
     _readerPreferences = readerPreferences;
     // 全局值是默认，本书覆盖（快捷设置「错开一页」）压过它。
     _spreadOffset = readerPreferences.spreadOffset >= 1 ? 1 : 0;
-    try {
-      // 没有本书覆盖时不碰 wakelock：openMedia 已按全局「保持屏幕常亮」设好，漫画
-      // 默认值（true）不能把用户全局关掉的常亮再打开。
-      if (hasKeepScreenOnOverride) {
-        // 永不抛错：wakelock 失败（Linux 无 ScreenSaver D-Bus 服务）不能连带跳过下面的全屏恢复。
-        await setScreenWakelock(
-          enable: readerPreferences.keepScreenOn,
-          source: 'manga restore',
-        );
-      }
-      if (hasFullscreenOverride && desktopWindowFullscreenSupported) {
-        await _setMangaFullscreen(readerPreferences.fullscreen);
-      }
-    } on Object catch (error, stack) {
-      ErrorLogService.instance.log(
-        'MangaFushiPage.restoreDevicePreferences',
-        error,
-        stack,
-      );
-    }
-    if (!mounted) return;
     _showOcrBoxes = readerPreferences.showOcrBoxes;
     _spreadDirection = readerPreferences.direction == 'ltr' ? 'ltr' : 'rtl';
     _zoomPercent = readerPreferences.zoomStart.clamp(
       kMangaZoomMinPercent,
       kMangaZoomMaxPercent,
     );
-    _applyVolumeKeyPaging(
+    _input.applyVolumeKeyPaging(
       readerPreferences.volumeKeys,
       invertDirection: readerPreferences.invertVolumeKeys,
     );
+  }
 
-    // 阅读模式优先级：每作品覆盖 > 旧列 `epub_books.manga_reading_mode` > 全局
-    // （autoMode 时按页图长宽比中位数自动判定）。
-    //
-    // 旧列不能排在覆盖之前：v112 迁移恰恰给「用过旧模式切换按钮」的书写了覆盖行，
-    // 若旧列压制覆盖，用户在新面板里选 pagedVertical / webtoonGaps 会写进覆盖却
-    // 仍按旧列的 spread/webtoon 渲染——设置看起来没生效。旧列保留为回退，降级回
-    // 旧版本照样能读。
-    final MangaReadingMode mode = MangaFushiPage.resolveReaderMode(
-      preferences: readerPreferences,
+  @override
+  Future<void> loaderHostSetFullscreen(bool fullscreen) =>
+      _fullscreen.setWindowFullscreen(fullscreen);
+
+  @override
+  ({MangaReadingMode mode, List<MangaSpreadEntry> spreads}) loaderHostLayoutFor(
+    MokuroPayload payload, {
+    required MangaReaderPreferences preferences,
+    required bool hasModeOverride,
+    String? legacyMode,
+  }) {
+    final MangaReadingMode mode = mangaResolveReaderMode(
+      preferences: preferences,
       payload: payload,
-      hasModeOverride: readerOverrideHasMode,
-      legacyMode: row.mangaReadingMode,
+      hasModeOverride: hasModeOverride,
+      legacyMode: legacyMode,
     );
-    final List<MangaSpreadEntry> spreads = _buildSpreadsFor(payload, mode);
-    final List<String> relativePagePaths = payload.images
-        .map((MokuroImage image) => mangaImageRelativePath(image.url))
-        .toList(growable: false);
-    final MangaReaderSession localPageSession = await openSession(
-      relativePagePaths,
-    );
-    if (!mounted) {
-      await localPageSession.close();
-      return;
-    }
+    return (mode: mode, spreads: _buildSpreadsFor(payload, mode));
+  }
 
-    // 恢复进度：sectionIndex = 0-based 页码；webtoon 的页内 fraction 从 charOffset
-    // （千分比 0..1000）换算回来。键 = 书行 uid（行在手直接取）。
-    _bookUid = row.uid.isEmpty ? null : row.uid;
-    int restoredPage = 0;
-    double restoredFraction = 0;
-    // 单章作品的书级进度（它唯一那一章的状态）既是恢复来源，也是进度会话的基线（指定
-    // 起始页时同样要读：会话得知道库里原本是什么，才能裁决之后的写入与外部落地）。
-    // 章节式作品没有书级进度，起始页由开章方按那一章的状态带来（[initialPage]）。
-    final String? bookUid = _bookUid;
-    final BookProgressShape shape = row.progressShape;
-    final bool bookLevel = bookUid != null && shape.hasBookLevel;
-    ReaderPosition? saved;
-    if (bookLevel) {
-      try {
-        saved = await ReaderProgressStore(db).findByBookUid(bookUid);
-      } catch (e, stack) {
-        ErrorLogService.instance.log('MangaFushiPage.restore', e, stack);
-      }
-      if (!mounted) return;
-    }
-    _progress.openVolumeSession(
-      bookUid: bookLevel ? bookUid : null,
-      shape: shape,
-      opened: saved,
-    );
-    if (initialPage != null) {
-      restoredPage = initialPage.clamp(
-        0,
-        math.max(0, payload.images.length - 1),
-      );
-    } else if (saved != null &&
-        saved.sectionIndex >= 0 &&
-        saved.sectionIndex < payload.images.length) {
-      restoredPage = saved.sectionIndex;
-      if (mode.isContinuous) {
-        restoredFraction = mangaCharOffsetToWebtoonFraction(saved.charOffset);
-      }
-    }
-    if (!_sourceLocatorApplied && widget.sourceReview?.pageIndex != null) {
-      restoredPage = widget.sourceReview!.pageIndex!;
-      if (restoredPage >= payload.images.length) {
-        await localPageSession.close();
-        if (!mounted) return;
-        _presentLoadFailure();
-        return;
-      }
-      restoredFraction = 0;
-      _sourceLocatorApplied = true;
-    }
+  @override
+  void loaderHostBindBookUid(String? bookUid) => _bookUid = bookUid;
 
+  @override
+  Future<void> loaderHostAdoptChapter(MangaLoadedChapter chapter) async {
     _ensureStudyClock();
     // 同一 State 内换章 = 页号坐标系重用（新章页号从 0 起）：先结算离开的旧章
     // 末页（翻走即计），再清并集；首次打开是 no-op。
     _study.settleLeavingChapter();
-
-    final int restoredSpread = mangaRestoreSpreadFromProgress(
-      spreads,
-      restoredPage,
-    );
-    final MangaReaderSession? previousLocalPageSession = _pageSession;
+    final MokuroPayload payload = chapter.payload;
+    final MangaReaderSession? previousPageSession = _pageSession;
     // 换章：上一章直读识别的页图目录随会话一起关，识别器先停。
-    _closeStreamOcr();
+    _ocr.beginChapter();
     _viewportOcrPages = null;
-    _volumeOcrQueued = false;
-    _volumeOcrNoEngine = false;
-    _pageSession = localPageSession;
+    _pageSession = chapter.pageSession;
     _pageSessionGeneration = ++_pageSessionGenerationCounter;
-    _pageScope = mangaPageScope(imagesDir);
+    _pageScope = mangaPageScope(chapter.imagesDir);
     _syncUpscale(force: true);
-    _resources.bindLocalPages(relativePagePaths);
-    if (previousLocalPageSession != null &&
-        !_sessionHeldByOcrJob(previousLocalPageSession)) {
-      unawaited(previousLocalPageSession.close());
+    _resources.bindLocalPages(chapter.relativePagePaths);
+    if (previousPageSession != null && !_ocr.ownsSession(previousPageSession)) {
+      unawaited(previousPageSession.close());
     }
-    unawaited(_downloadWatch?.cancel());
-    _downloadWatch = null;
     setState(() {
-      _bookRow = row;
-      _imagesDir = imagesDir;
+      _bookRow = chapter.row;
+      _imagesDir = chapter.imagesDir;
       _payload = payload;
-      // PDF 文字层块不算识别结果（见 mangaVolumeOcrSettled）。
-      _volumeOcrSettled = mangaVolumeOcrSettled(payload);
-      _volumeOcrRelayoutCandidate = isMangaOcrRelayoutCandidate(payload.ocr);
-      _mode = mode;
-      _spreads = spreads;
-      _currentSpread = restoredSpread;
-      _currentPage = mangaFirstPageOfSpread(spreads, restoredSpread);
-      _currentFraction = restoredFraction;
+      _ocr.adoptPayload(payload);
+      _mode = chapter.mode;
+      _spreads = chapter.spreads;
+      _currentSpread = chapter.restoredSpread;
+      _currentPage = mangaFirstPageOfSpread(
+        chapter.spreads,
+        chapter.restoredSpread,
+      );
+      _currentFraction = chapter.restoredFraction;
       _progress.restoreSaved(
-        page: saved != null ? restoredPage : null,
-        fraction: saved != null ? restoredFraction : null,
+        page: chapter.hasSavedPosition ? chapter.restoredPage : null,
+        fraction: chapter.hasSavedPosition ? chapter.restoredFraction : null,
       );
       _chapterNotDownloaded = false;
-      _streamingChapter = streaming;
+      _streamingChapter = chapter.streaming;
       _loadFailed = false;
     });
     _panels.reset();
@@ -2595,554 +1386,44 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // 第一页更新了」）。调用方（换章落末页）随后在新文档上 translate，所以要 await。
     if (_controller != null) await _loadInitialWindow();
     if (!mounted) return;
-    // 在线直读章没有章目录可供整卷 OCR 读写：缓存恢复、任务接回、整卷识别全部
-    // 跳过，改由页级识别从读者当前页起边看边识别。
-    if (streaming) {
-      unawaited(_maybeStartStreamingOcr());
-      return;
-    }
-    // A cancelled/background task intentionally does not replace manga.json,
-    // but every atomic page cache is already safe to use. Restore those pages
-    // after the first paint so opening a large book stays fast and both local
-    // ONNX and Lens results remain queryable across reader restarts.
-    unawaited(
-      _recoverIncrementalOcrCache(
-        rootRegistry.localPathOrEmpty(row.extractDir),
-        p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
-        payload,
-      ),
+    _ocr.onChapterPresented(
+      row: chapter.row,
+      payload: payload,
+      streaming: chapter.streaming,
     );
-    _reattachRunningOcrJob(rootRegistry.localPathOrEmpty(row.extractDir));
-    unawaited(_maybeStartVolumeOcr());
   }
 
-  Future<void> _loadOnlineBookFromShelf(
+  @override
+  void loaderHostShelfChapterSelected() => _edgeToastShown = false;
+
+  @override
+  Future<int?> loaderHostAttachKavita(
     EpubBookRow row,
     OnlineMangaLibraryEntry entry,
-  ) async {
-    try {
-      final OnlineMangaLibraryService service = appModel
-          .onlineMangaLibraryService(entry.runtime);
-      // 书签跳转按章键点名：章下标会随源更新漂移，按键找；找不到就当没点名，
-      // 起始页也作废（它属于那一章）。
-      final String? requestedKey = widget.initialChapterKey;
-      final int keyedIndex = requestedKey == null
-          ? -1
-          : entry.indexOfChapterKey(requestedKey);
-      final int? explicitPage = requestedKey != null && keyedIndex < 0
-          ? null
-          : widget.initialPage;
-      int chapterIndex = mangaReaderOpenChapterIndex(
-        entry,
-        await appModel.database.getMangaChapterStates(row.uid),
-        requested: keyedIndex >= 0 ? keyedIndex : widget.initialChapterIndex,
-        target: MangaResumeTargetKey.fromKey(
-          appModel.prefsRepo.mangaResumeTarget,
-        ),
-      );
-      if (!_sourceLocatorApplied &&
-          widget.sourceReview != null &&
-          widget.sourceReview!.chapterId == null) {
-        throw const MangaOpenException(
-          'The card source has no chapter identity',
-        );
-      }
-      if (!_sourceLocatorApplied && widget.sourceReview?.chapterId != null) {
-        chapterIndex = entry.chapters.indexWhere(
-          (OnlineMangaChapter chapter) =>
-              chapter.key == widget.sourceReview!.chapterId,
-        );
-      }
-      if (chapterIndex < 0) {
-        throw const MangaOpenException('The manga has no chapters');
-      }
-      // 一次性目录迁移：旧条目从 `<runtimeRoot>/library` / `fushi_books` 搬进
-      // 下载根 `<下载根>/manga/<bookKey>`，章目录才有地方落。
-      row = await service.ensureBookDirectory(row);
-      if (_sourceReviewActive) {
-        entry = entry.copyWith(currentChapterIndex: chapterIndex);
-      } else if (entry.currentChapterIndex != chapterIndex) {
-        entry = await service.selectChapter(
-          bookKey: row.bookKey,
-          entry: entry,
-          chapterKey: entry.chapters[chapterIndex].key,
-        );
-        chapterIndex = entry.currentChapterIndex!;
-      }
-      await _openShelfChapter(
-        row: row,
-        service: service,
-        entry: entry,
-        chapterIndex: chapterIndex,
-        explicitInitialPage: explicitPage,
-      );
-    } on Exception catch (error, stack) {
-      ErrorLogService.instance.log(
-        'MangaFushiPage.loadOnlineShelf',
-        error,
-        stack,
-      );
-      if (mounted) _presentLoadFailure(row: row);
-    }
+    OnlineMangaChapter chapter,
+  ) => _attachKavitaMangaSync(row, entry, chapter);
+
+  @override
+  void loaderHostNoteKavitaLanding(int? page) => _kavitaLandingPage = page;
+
+  @override
+  void loaderHostPresentNotDownloaded(EpubBookRow row) {
+    _ocr.detachVolumeObserver();
+    // 换章 = 翻走旧章末页：下面 `_payload` 置空前先结算（见 [MangaStudySession.settleLeavingChapter]）。
+    _study.settleLeavingChapter();
+    _releaseWebView();
+    setState(() {
+      _bookRow = row;
+      // 换章直读失败时这里还挂着旧章正文：清掉，免得旧页码被当成新章进度落库。
+      _payload = null;
+      _readAloud._onChapterReset();
+      _ocr.clearChapterFlags();
+      _chapterNotDownloaded = true;
+    });
   }
 
-  /// 打开书架条目的第 [chapterIndex] 章。
-  ///
-  /// 首次进入和「换章」共用这一条路径，所以换章不会走出任何首次进入没走过的
-  /// 分支——OCR 接回、进度恢复全部一致。
-  ///
-  /// 已下载的章（判据只问 [isChapterDownloaded]）从章目录按本地卷装载；未下载的章
-  /// 在线直读（[_openStreamingChapter]，2026-09-26 用户撤回设计稿 §1.1「必须先下载
-  /// 再读」）。直读失败（源不可用 / 页表为空 / 首屏页取不到）才退到「本章未下载」态，
-  /// 由用户入队或换章，下载表一变就复核。
-  ///
-  /// [landOnLastPage]：往回翻进上一章时直接以末页作为**起始页**装载（BUG-3222）。
-  /// 此前是按章级进度（多半是第 0 页）装好、首帧画出来之后再 `_jumpToPage`
-  /// 翻到末页——用户先看到上一章开头闪一下，再看到它滑到末尾。页数在装载前
-  /// 未知，所以用 [kMangaLandOnLastPage] 这个「越界即末页」的页码交给装载链，
-  /// 由已知页数的那一层（[_presentPayload] / 直读落点）钳到末页。
-  Future<void> _openShelfChapter({
-    required EpubBookRow row,
-    required OnlineMangaLibraryService service,
-    required OnlineMangaLibraryEntry entry,
-    required int chapterIndex,
-    bool landOnLastPage = false,
-    int? explicitInitialPage,
-  }) async {
-    final OnlineMangaChapter chapter = entry.chapters[chapterIndex];
-    _shelfLibraryService = service;
-    _shelfEntry = entry;
-    _shelfChapterIndex = chapterIndex;
-    _edgeToastShown = false;
-    final Directory chapterDir = mangaChapterDirectory(
-      rootRegistry.localPathOrEmpty(row.extractDir),
-      chapter.key,
-    );
-    // 判据解析出的 payload 直接交给装载（manga-4）：判「已下载」本来就要读并
-    // 解析整份 manga.json，装载再读一遍是同一份字节的第二次解析。
-    final MokuroPayload? downloadedPayload = await readDownloadedChapterPayload(
-      chapterDir,
-      parse: parseMangaJsonOffUi,
-    );
-    final bool downloaded = downloadedPayload != null;
-    // 每章进度：切回读过一半的旧章要落回原页，而不是从头开始（v88 前
-    // selectChapter 会把唯一那行 reader_positions 清零，上一章位置永久丢失）。
-    //
-    // 书架在线章**一律显式给页码**（读到一半给 lastPage，其余给 0），不能留
-    // null：`_loadLocalPayload` 在 `initialPage == null` 时会回落到整本**唯一
-    // 那行** `reader_positions`，而那一行装的是**上一章**读到哪。读完第 3 话第
-    // 20 页 → 自动换到未读的第 4 话 → 第 4 话从第 20 页开始，整章整章跳过内容。
-    // 每章进度的真相源是 `manga_chapter_states`；书级那行只服务单章 / 本地条目。
-    //
-    // Kavita 条目：读章进度前先与服务器对账（可能改写本章进度，下面照常按章进度
-    // 落页）。非 Kavita 直接返回；离线 / 超时放行，永不抛错、不卡开章。
-    final int? kavitaAdoptedPage = await _attachKavitaMangaSync(
-      row,
-      entry,
-      chapter,
-    );
-    // 章会话先于起始页的读取开：基线是开章此刻库里那一行，之后落进来的更新都按裁决
-    // 处理（先读起始页再开会话，夹在中间的落地会被当成本机翻过页）。
-    await _progress.openChapterSession(
-      bookUid: row.uid,
-      shape: row.progressShape,
-      chapterKey: chapter.key,
-    );
-    if (!mounted) return;
-    int initialPage = landOnLastPage ? kMangaLandOnLastPage : 0;
-    if (explicitInitialPage != null) {
-      // 调用方点名的页（首次装载）：不再按章级进度挑页。
-      initialPage = explicitInitialPage;
-    } else if (!landOnLastPage &&
-        kavitaAdoptedPage != null &&
-        !isKavitaChapterFinished(
-          page: kavitaAdoptedPage,
-          totalPages: switch (chapter.raw['pages']) {
-            final int pages => pages,
-            _ => 0,
-          },
-        )) {
-      // 刚采用了服务器进度（别的设备读到这一页）：就从这一页开始。本地章若标着
-      // 已读，章级续读点会算成 0（重读语义），把刚采用的页吞掉。
-      initialPage = kavitaAdoptedPage;
-    } else if (!landOnLastPage && row.uid.isNotEmpty) {
-      final MangaChapterStateRow? state = await appModel.database
-          .getMangaChapterState(bookUid: row.uid, chapterKey: chapter.key);
-      // 读完过的章怎么开由「重新打开时」偏好决定：跳过读完的章节（furthest）=
-      // 从头看（「重读」是明确意图）；最后阅读位置 = 落回上次停下的那一页，停在
-      // 末尾才从头。
-      initialPage = resolveMangaChapterResumePoint(
-        state,
-        target: MangaResumeTargetKey.fromKey(
-          appModel.prefsRepo.mangaResumeTarget,
-        ),
-      );
-    }
-    _kavitaLandingPage = initialPage == kMangaLandOnLastPage
-        ? null
-        : initialPage;
-    if (!mounted) return;
-    if (!downloaded) {
-      if (await _openStreamingChapter(
-        row: row,
-        service: service,
-        entry: entry,
-        chapter: chapter,
-        chapterDir: chapterDir,
-        initialPage: initialPage,
-      )) {
-        _progress.markChapterPresented(presented: mounted && _payload != null);
-        return;
-      }
-      if (!mounted) return;
-      _detachWholeVolumeOcrObserver();
-      // 换章 = 翻走旧章末页：下面 `_payload` 置空前先结算（见 [MangaStudySession.settleLeavingChapter]）。
-      _study.settleLeavingChapter();
-      _releaseWebView();
-      setState(() {
-        _bookRow = row;
-        // 换章直读失败时这里还挂着旧章正文：清掉，免得旧页码被当成新章进度落库。
-        _payload = null;
-        _readAloud._onChapterReset();
-        _volumeOcrQueued = false;
-        _volumeOcrNoEngine = false;
-        _chapterNotDownloaded = true;
-      });
-      _watchDownloadsForCurrentChapter();
-      return;
-    }
-    // 换章：先不再观察旧章的整卷任务（任务本身照跑），装好新章后按目录接回。
-    _detachWholeVolumeOcrObserver();
-    final File mangaJson = mangaChapterJsonFile(chapterDir);
-    await _loadLocalPayload(
-      row: row.copyWith(
-        epubPath: p.basename(mangaJson.path),
-        extractDir: Value<StoredPath?>(rootRegistry.toStored(chapterDir.path)),
-      ),
-      mangaJsonPath: mangaJson.path,
-      initialPage: initialPage,
-      preparsed: downloadedPayload,
-    );
-    _progress.markChapterPresented(presented: mounted && _payload != null);
-  }
-
-  /// 在线直读 [chapter]：解析页表 → 开 [OnlineMangaReaderSession] → 先取落点页量
-  /// 尺寸 → 占位几何的 payload 交给 [_presentPayload]。
-  ///
-  /// 返回 false = 直读不成（已记日志、已 toast），调用方退到「本章未下载」态；
-  /// 页面已卸载时返回 true（调用方什么都不用再做）。
-  Future<bool> _openStreamingChapter({
-    required EpubBookRow row,
-    required OnlineMangaLibraryService service,
-    required OnlineMangaLibraryEntry entry,
-    required OnlineMangaChapter chapter,
-    required Directory chapterDir,
-    required int initialPage,
-  }) async {
-    OnlineMangaReaderSession? pendingSession;
-    try {
-      final OnlineMangaRuntimeAdapter adapter = service.adapter;
-      final List<OnlineMangaPageRef> pages = await adapter.resolveChapterPages(
-        entry: entry,
-        chapter: chapter,
-      );
-      if (pages.isEmpty) {
-        throw const MangaOpenException('The chapter has no pages');
-      }
-      if (!mounted) return true;
-      final OnlineMangaPageCancellable? cancellable =
-          adapter is OnlineMangaPageCancellable
-          ? adapter as OnlineMangaPageCancellable
-          : null;
-      final OnlineMangaChapterPageRefs pageRefs = OnlineMangaChapterPageRefs(
-        adapter: adapter,
-        entry: entry,
-        chapter: chapter,
-        pages: pages,
-      );
-      late final OnlineMangaReaderSession session;
-      session = await OnlineMangaReaderSession.open(
-        cacheRoot: Directory(
-          AppStorageArea.mangaStreamCacheTemp.pathUnder(
-            appModel.temporaryDirectory.path,
-          ),
-        ),
-        bookKey: row.bookKey,
-        chapterKey: chapter.key,
-        pageIdentities: <String>[
-          for (int index = 0; index < pages.length; index++)
-            'online\u001f${row.bookKey}\u001f${chapter.key}\u001f$index'
-                '\u001f${pages[index].sourceUrl ?? ''}',
-        ],
-        // 取页引用可能随运行时重启整份作废（桌面 sidecar 装 / 更新 / 卸扩展即重启，
-        // BUG-4917）：经页表持有者取，失效时它重解析换新引用；身份串上面已定，不变。
-        fetchPage: pageRefs.fetch,
-        cancelPages: cancellable == null
-            ? null
-            : (Iterable<int> indices) => cancellable.cancelChapterPages(
-                <OnlineMangaPageRef>[for (final int i in indices) pageRefs[i]],
-              ),
-        onPageMeasured: (int index, int width, int height) =>
-            _onStreamingPageMeasured(session, index, width, height),
-      );
-      pendingSession = session;
-      // 先取落点页：源不可用就在这里失败、退回「本章未下载」态，不留一屏坏图；
-      // 顺带拿它的真实比例当全章占位几何（比固定竖版比例更接近，自动阅读模式的
-      // 长宽比判定也据此）。其余页的真实尺寸在取到时回写（JS 侧图片 load 时自校正）。
-      final int landing = initialPage.clamp(0, pages.length - 1);
-      final MangaPageBytes first = await session.page(landing);
-      if (!mounted) {
-        await session.close();
-        return true;
-      }
-      final MokuroSize placeholder = first.hasDimensions
-          ? MokuroSize(first.width!.toDouble(), first.height!.toDouble())
-          : const MokuroSize(1000, 1414);
-      final MokuroPayload payload = MokuroPayload(
-        images: <MokuroImage>[
-          for (int index = 0; index < pages.length; index++)
-            MokuroImage(
-              url: streamingPageUrl(p.basename(chapterDir.path), index),
-              size: placeholder,
-              blocks: const <MokuroBlock>[],
-            ),
-        ],
-      );
-      // 换章：先不再观察旧章的整卷任务（任务本身照跑）。
-      _detachWholeVolumeOcrObserver();
-      // 交出去之后会话归阅读器管（_presentPayload 挂上或自己关），这里不再关。
-      pendingSession = null;
-      await _presentPayload(
-        row: row.copyWith(
-          epubPath: p.basename(mangaChapterJsonFile(chapterDir).path),
-          extractDir: Value<StoredPath?>(
-            rootRegistry.toStored(chapterDir.path),
-          ),
-        ),
-        payload: payload,
-        imagesDir: session.directory.path,
-        openSession: (List<String> _) async => session,
-        initialPage: initialPage,
-        streaming: true,
-      );
-      return true;
-    } on Exception catch (error, stack) {
-      await pendingSession?.close();
-      ErrorLogService.instance.log(
-        'MangaFushiPage.openStreamingChapter',
-        error,
-        stack,
-      );
-      if (mounted) {
-        FushiToast.show(
-          // 原始异常已进上面的错误日志；toast 只给归一后的短句。
-          msg: onlineMangaFailureText(error),
-          severity: ToastSeverity.error,
-        );
-      }
-      return false;
-    }
-  }
-
-  /// 直读页取到真实尺寸：回写内存里的 payload，之后重建窗口 / 单双页判定按真值走。
-  /// 不重建 spread——JS 侧图片 load 时已自行校正页框比例。
-  void _onStreamingPageMeasured(
-    OnlineMangaReaderSession session,
-    int index,
-    int width,
-    int height,
-  ) {
-    final MokuroPayload? payload = _payload;
-    if (!mounted ||
-        !_streamingChapter ||
-        !identical(session, _pageSession) ||
-        payload == null ||
-        index < 0 ||
-        index >= payload.images.length) {
-      return;
-    }
-    final MokuroImage previous = payload.images[index];
-    if (previous.size.width == width && previous.size.height == height) {
-      return;
-    }
-    final List<MokuroImage> images = List<MokuroImage>.of(payload.images);
-    images[index] = MokuroImage(
-      url: previous.url,
-      size: MokuroSize(width.toDouble(), height.toDouble()),
-      blocks: previous.blocks,
-    );
-    _payload = MokuroPayload(images: images, ocr: payload.ocr);
-  }
-
-  /// 「本章未下载」态：把当前章交给下载服务。
-  Future<void> _enqueueCurrentChapterDownload() async {
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
-    if (entry == null ||
-        _shelfChapterIndex < 0 ||
-        _shelfChapterIndex >= entry.chapters.length) {
-      return;
-    }
-    try {
-      await appModel.mangaDownloadService.enqueueChapter(
-        entry: entry,
-        chapter: entry.chapters[_shelfChapterIndex],
-        autoOcr: false,
-      );
-      if (mounted) FushiToast.show(msg: t.manga_chapter_download_queued);
-    } on Object catch (error, stack) {
-      ErrorLogService.instance.log('MangaFushiPage.enqueue', error, stack);
-      if (mounted) {
-        FushiToast.show(msg: '$error', severity: ToastSeverity.error);
-      }
-    }
-  }
-
-  /// 「本章未下载」态下盯着下载表：本章下完就自动装载，用户不用退出重进。
-  void _watchDownloadsForCurrentChapter() {
-    if (_downloadWatch != null) return;
-    _downloadWatch = appModel.mangaDownloadService.watchJobs().listen(
-      (_) => unawaited(_reloadIfCurrentChapterArrived()),
-      onError: (Object error, StackTrace stack) {
-        ErrorLogService.instance.log(
-          'MangaFushiPage.watchDownloads',
-          error,
-          stack,
-        );
-      },
-    );
-  }
-
-  /// 下载表每变一次就试一次：同一章同一种失败只提示一次（[_arrivedReloadNotice]），日志每次照记。
-  Future<void> _reloadIfCurrentChapterArrived() => guardMangaChapterNavigation(
-    'reloadArrivedChapter',
-    _reloadIfCurrentChapterArrivedUnguarded,
-    mounted: () => mounted,
-    notice: _arrivedReloadNotice,
-    noticeScope: _shelfChapterKey ?? '',
-    // 这一章装上了（不再是「本章未下载」态）：之前记下的失败作废，以后它再失败照常提示。
-    succeeded: () => mounted && !_chapterNotDownloaded,
-  );
-
-  final MangaNavigationNoticeOnce _arrivedReloadNotice =
-      MangaNavigationNoticeOnce();
-
-  Future<void> _reloadIfCurrentChapterArrivedUnguarded() async {
-    final OnlineMangaLibraryService? service = _shelfLibraryService;
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
-    final EpubBookRow? row = _bookRow;
-    final String? chapterKey = _shelfChapterKey;
-    if (!mounted ||
-        !_chapterNotDownloaded ||
-        _switchingChapter ||
-        service == null ||
-        entry == null ||
-        row == null ||
-        chapterKey == null) {
-      return;
-    }
-    if (!await isChapterDownloaded(
-      rootRegistry.localPathOrEmpty(row.extractDir),
-      chapterKey,
-    )) {
-      return;
-    }
-    if (!mounted || !_chapterNotDownloaded) return;
-    await _openShelfChapter(
-      row: row,
-      service: service,
-      entry: entry,
-      chapterIndex: _shelfChapterIndex,
-    );
-  }
-
-  /// 当前本地模型能否从本卷记录的旧版逐页缓存原地只补行几何（BUG-2813）：整卷
-  /// 任务的缓存签名（与 [_recoverIncrementalOcrCache] 同一个解析入口）必须推得出
-  /// 本卷 manga.json 记录的旧签名。解析失败按「不能」处理——宁可不自动升级，也不
-  /// 能排出一次用户没要求的整卷重认。
-  Future<bool> _localEngineCanRelayout(String directory) async {
-    try {
-      final String? signature = await resolveMangaOcrEngineSignature(
-        ref.read(mangaOcrServiceProvider),
-      );
-      if (signature == null) return false;
-      return isMangaOcrRelayoutPending(
-        _payload?.ocr,
-        localEngineSignature: signature,
-      );
-    } on Exception catch (error, stack) {
-      ErrorLogService.instance.log(
-        'MangaFushiPage.relayoutCheck',
-        error,
-        stack,
-      );
-      return false;
-    }
-  }
-
-  Future<void> _recoverIncrementalOcrCache(
-    String managedDirectory,
-    String mangaJsonPath,
-    MokuroPayload loadedPayload,
-  ) async {
-    try {
-      final String? localSignature = await resolveMangaOcrEngineSignature(
-        ref.read(mangaOcrServiceProvider),
-      );
-      final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
-        managedDirectory: managedDirectory,
-        basePayload: loadedPayload,
-        mangaJsonPath: mangaJsonPath,
-        localEngineSignature: localSignature,
-      );
-      final MokuroPayload? current = _payload;
-      if (!mounted ||
-          recovery.recoveredPageIndices.isEmpty ||
-          current == null ||
-          current.images.length != recovery.payload.images.length ||
-          _bookRow?.extractDir !=
-              rootRegistry.toStoredNullable(managedDirectory)) {
-        return;
-      }
-      final List<MokuroImage> merged = List<MokuroImage>.of(current.images);
-      for (final int pageIndex in recovery.recoveredPageIndices) {
-        final MokuroImage recovered = recovery.payload.images[pageIndex];
-        final MokuroImage existing = merged[pageIndex];
-        if (existing.blocks.isNotEmpty) continue;
-        merged[pageIndex] = MokuroImage(
-          url: existing.url,
-          size: recovered.size,
-          blocks: recovered.blocks,
-        );
-      }
-      final MokuroPayload recoveredPayload = MokuroPayload(
-        images: merged,
-        ocr: recovery.payload.ocr ?? current.ocr,
-      );
-      setState(() => _payload = recoveredPayload);
-      // 补回的页改变了本卷 OCR：在播的成品对不上就停（不带错位下标高亮）。
-      _readAloud._recheckAudioAgainstOcr();
-
-      final Set<int> visiblePages = <int>{
-        for (final int spreadIndex in _loadedSpreads)
-          if (spreadIndex >= 0 && spreadIndex < _spreads.length)
-            ..._spreads[spreadIndex].pageIndices,
-      };
-      for (final int pageIndex in recovery.recoveredPageIndices) {
-        if (visiblePages.contains(pageIndex)) {
-          await _replacePageOcrOverlay(
-            pageIndex,
-            recoveredPayload.images[pageIndex],
-          );
-        }
-      }
-    } on Exception catch (error, stack) {
-      ErrorLogService.instance.log(
-        'MangaFushiPage.recoverIncrementalOcrCache',
-        error,
-        stack,
-      );
-    }
-  }
+  @override
+  void loaderHostPatchPayload(MokuroPayload payload) => _payload = payload;
 
   /// 当前视口是否横屏（宽 > 高）。自动布局的唯一判据。
   bool get _viewportIsLandscape {
@@ -3289,11 +1570,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     required MangaWindowNavigation navigation,
   }) {
     // 气泡浮层 / 逐格读状态不在这里改：落点由调用方传入，消费与复位只在真正
-    // 装载新文档的路径上做（[_resetBubbleStateForNewDocument]）。
+    // 装载新文档的路径上做（[MangaReaderInputController.resetBubbleStateForNewDocument]）。
     final MokuroPayload payload = _payload!;
     final bool isWebtoon = _mode.isContinuous;
 
-    final List<int> keptSpreads = MangaFushiPage.mangaWindowRange(
+    final List<int> keptSpreads = mangaWindowRange(
       spreadCount: _spreads.length,
       current: navigation.currentSpread,
       // Continuous mode keeps the immediately adjacent pages queryable while
@@ -3387,8 +1668,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         context,
         FushiMotion.short,
       ).inMilliseconds,
-      // 浮层角上按钮（「×」收起 / 「⤢」逐格读）跟随设计系统：Apple 毛玻璃 / MD3 容器。
-      bubbleZoomAppleStyle: isGlassDesign(context),
+      // 浮层角上按钮（「×」收起 / 「⤢」逐格读）跟随设计系统（契约给出 CSS）。
+      bubbleZoomButtonCss: MangaChromeSkin.of(context).bubbleZoomButtonCss,
       bubbleZoomCloseLabel: t.manga_bubble_zoom_close,
       textStripLayout: _textStripLayout,
       bubbleFocusLabel: t.manga_bubble_focus_enter,
@@ -3405,7 +1686,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         currentSpread: _currentSpread,
         restoreFraction: _currentFraction,
         zoomPercent: _zoomPercent,
-        bubbleFocusResume: _bubbleFocusResume ?? '',
+        bubbleFocusResume: _input.bubbleFocusResume,
       );
 
   /// 阅读器底色（[MangaBackground]）解析成一个 Flutter 颜色。
@@ -3444,7 +1725,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final Color background = _backgroundColor;
     // 固定态顶栏可见时横幅贴在让出的区域下沿，最顶一排仍是底色；其余情况横幅
     // 贴页顶（悬浮胶囊浮在它上面、不占最顶一排）。
-    if (_sourceReviewSession != null && _chromeTopInset == 0) {
+    if (_sourceReviewSession != null && _chrome.topInset(context) == 0) {
       final ColorScheme scheme = Theme.of(context).colorScheme;
       return (
         background: scheme.secondaryContainer,
@@ -3511,7 +1792,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       final String doc = built.document;
       _loadedSpreads = built.keptSpreads;
       // 要换掉的旧文档里的放大浮层 / 逐格读随之作废；落点已随导航输入交给新文档。
-      _resetBubbleStateForNewDocument(navigation.bubbleFocusResume);
+      _input.resetBubbleStateForNewDocument(navigation.bubbleFocusResume);
       await _controller!.loadData(
         data: doc,
         baseUrl: WebUri('https://$kMangaHost/'),
@@ -3608,7 +1889,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   }
 
   Future<void> _applyMangaTurnStep(int delta) async {
-    _noteHeldTurnStarted();
+    _input.noteTurnStarted();
     final Timer stall = Timer(
       _kTurnStallLogAfter,
       () => _logTurnStall('turn step (delta=$delta)', _turnStage),
@@ -3706,10 +1987,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   bool get prefetchHostAlive => mounted;
 
   @override
-  OnlineMangaLibraryEntry? get prefetchShelfEntry => _shelfEntry;
+  OnlineMangaLibraryEntry? get prefetchShelfEntry => _loader.shelfEntry;
 
   @override
-  int get prefetchChapterIndex => _shelfChapterIndex;
+  int get prefetchChapterIndex => _loader.shelfChapterIndex;
 
   @override
   EpubBookRow? get prefetchBookRow => _bookRow;
@@ -3748,7 +2029,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   );
 
   Future<void> _onReachedChapterEdgeUnguarded(int delta) async {
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
+    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
     if (entry == null || _switchingChapter) return;
     final bool forward = delta > 0;
     if (forward) {
@@ -3787,8 +2068,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     bool landOnLastPage = false,
     int? initialPage,
   }) async {
-    final OnlineMangaLibraryService? service = _shelfLibraryService;
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
+    final OnlineMangaLibraryService? service = _loader.shelfService;
+    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
     final EpubBookRow? row = _bookRow;
     if (service == null ||
         entry == null ||
@@ -3808,10 +2089,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // 换章前排队的剩余步（长按 / 连滑撞到章尾时攒下的）属于旧章，丢掉，否则
     // 新章一装好就被继续消费成「自己往后翻几页」（BUG-3221）。
     _turnQueue.clear();
-    _heldTurnGate.reset();
+    _input.resetHeldTurn();
     try {
       // 目标章下没下载都能换：已下载从章目录读，未下载在线直读（2026-09-26 用户
-      // 撤回设计稿 §1.1），分流在 [_openShelfChapter] 里只做一次。
+      // 撤回设计稿 §1.1），分流在 [MangaChapterLoader.openShelfChapter] 里只做一次。
       // 注意 [_bookRow] 在读章时指向**章目录**副本，书根要按 bookKey 从库里的行取。
       final String bookDir = await onlineMangaBookDirectory(
         appModel.database,
@@ -3827,7 +2108,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
               chapterKey: entry.chapters[index].key,
             );
       // 选章按 key 写回、交回库里最新的章表（gap-mangamisc-1）：下标以它为准。
-      await _openShelfChapter(
+      await _loader.openShelfChapter(
         row: row.copyWith(
           extractDir: Value<StoredPath?>(rootRegistry.toStored(bookDir)),
         ),
@@ -3869,7 +2150,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         spreadIndex >= _spreads.length) {
       return;
     }
-    final Set<int> spreadIndices = MangaFushiPage.mangaWindowRange(
+    final Set<int> spreadIndices = mangaWindowRange(
       spreadCount: _spreads.length,
       current: spreadIndex,
       radius: _mode.isContinuous ? 1 : _kWindowRadius,
@@ -3918,7 +2199,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         .clamp(0, _spreads.length - 1)
         .toInt();
     if (target == _currentSpread) return;
-    _noteHeldTurnStarted();
+    _input.noteTurnStarted();
     _currentSpread = target;
     _currentFraction = 0;
     await _controller?.evaluateJavascript(
@@ -3930,210 +2211,6 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     await _replaceSpreadOcr(target);
     _updateCurrentPageImagePath();
     _recordProgress();
-  }
-
-  /// 桌面键盘翻页（webtoon 交 WebView 原生竖滚，方向键一律 ignored）。
-  ///
-  /// - KeyRepeatEvent（按住）只放给可连发的动作（[_heldInputVerdict]）：翻页连发但
-  ///   等上一页动画落定（反馈 uz_2m0E_Eu ②），平移 / 切句照常连发，其余丢弃。
-  /// - 查词弹窗显示时，左右键关闭弹窗并翻页，Escape 只关闭弹窗；避免原生词典
-  ///   WebView 持焦后把翻页键吞掉或让 Escape 落到外层退书。
-  KeyEventResult _handleReaderKey(FocusNode node, KeyEvent event) {
-    // 长按连发的放行判据与 WebView 持焦那条键桥（navigationKeyBridgeScript 回传
-    // e.repeat）共用 [_heldInputVerdict]，两条输入路径手感一致。
-    final bool repeat = event is KeyRepeatEvent;
-    if (event is! KeyDownEvent && !repeat) {
-      return KeyEventResult.ignored;
-    }
-    // 逐格读的 Tab / Shift+Tab：翻页后焦点被收回 Flutter（onMangaTurn 的 reclaim），
-    // 这里不接，Tab 会落到焦点遍历把焦点挪到顶栏按钮上。
-    final HardwareKeyboard keyboard = HardwareKeyboard.instance;
-    final int? tabStep = MangaFushiPage.bubbleFocusTabStep(
-      event.logicalKey,
-      focusActive: _bubbleFocusActive,
-      shift: keyboard.isShiftPressed,
-      control: keyboard.isControlPressed,
-      alt: keyboard.isAltPressed,
-      meta: keyboard.isMetaPressed,
-    );
-    if (tabStep != null) {
-      _stepBubbleFocusClosingDictionary(tabStep);
-      return KeyEventResult.handled;
-    }
-    final MangaReaderInputAction? action = _resolveMangaKeyAction(
-      event.logicalKey,
-      activeModifierKeys(),
-      physicalKey: event.physicalKey,
-    );
-    if (action == null) return KeyEventResult.ignored;
-    if (repeat) {
-      switch (_heldInputVerdict(action)) {
-        case _MangaHeldInputVerdict.notRepeatable:
-          return KeyEventResult.ignored;
-        case _MangaHeldInputVerdict.throttled:
-          // 吞掉而不是 ignored：冒泡上去会被全局方向键焦点导航当成移焦。
-          return KeyEventResult.handled;
-        case _MangaHeldInputVerdict.accept:
-          break;
-      }
-    }
-    _executeReaderInputAction(action, source: _MangaReaderInputSource.flutter);
-    return KeyEventResult.handled;
-  }
-
-  /// 长按（OS 自动重复）的这一次 [action] 怎么处理（反馈 uz_2m0E_Eu ②，与小说
-  /// `isRepeatableReaderKeyboardShortcut` 同一份白名单语义）：
-  ///  * 平移、有声上一句 / 下一句 → 照常连发；
-  ///  * 翻页（上一页 / 下一页）→ 连发，但只在没有翻页在飞、上一页翻页动画已落定时
-  ///    放行（[MangaHeldTurnGate]），否则丢掉这一次——不进翻页队列攒步数；
-  ///  * 其余（关词典 / 返回 / 书签 / 全屏 …）→ 一次一按，不连发。
-  _MangaHeldInputVerdict _heldInputVerdict(MangaReaderInputAction action) {
-    if (_panStepFor(action) != null) return _MangaHeldInputVerdict.accept;
-    switch (action) {
-      case MangaReaderInputAction.readAloudNext:
-      case MangaReaderInputAction.readAloudPrevious:
-        return _MangaHeldInputVerdict.accept;
-      case MangaReaderInputAction.next:
-      case MangaReaderInputAction.previous:
-        return _heldTurnGate.acceptsHeldTurn(
-              now: DateTime.now(),
-              turnInFlight:
-                  !_turnQueue.isIdle || _navigating || _switchingChapter,
-            )
-            ? _MangaHeldInputVerdict.accept
-            : _MangaHeldInputVerdict.throttled;
-      default:
-        return _MangaHeldInputVerdict.notRepeatable;
-    }
-  }
-
-  /// 一步翻页开始执行：记下这一步的动画落定时刻，长按连发据此节流。
-  void _noteHeldTurnStarted() {
-    _heldTurnGate.noteTurnStarted(
-      now: DateTime.now(),
-      animation: pageTurnAnimationDuration(
-        _effectivePageAnimation,
-        _pageAnimationSpeed,
-      ),
-    );
-  }
-
-  MangaReaderInputAction? _lastReaderInputAction;
-
-  /// 页内气泡放大浮层是否开着（JS `onMangaBubbleZoom` 回报；换文档时清零）。
-  bool _bubbleZoomOpen = false;
-
-  /// 收起气泡放大浮层（Esc）。先在 Dart 侧置否：JS 的 close 回报是异步的，
-  /// 紧跟着的第二下 Esc 不能再被当成「收浮层」吞掉。
-  void _closeBubbleZoom() {
-    _bubbleZoomOpen = false;
-    unawaited(
-      _controller
-              ?.evaluateJavascript(
-                source:
-                    'window.__mangaBubbleZoomClose && '
-                    'window.__mangaBubbleZoomClose();',
-              )
-              .catchError((Object e, StackTrace stack) {
-                ErrorLogService.instance.log(
-                  'MangaFushiPage.bubbleZoomClose',
-                  e,
-                  stack,
-                );
-                return null;
-              }) ??
-          Future<void>.value(),
-    );
-  }
-
-  /// JS `onMangaBubbleZoom(state, retract)`：记下浮层开合；`retract` = 双击气泡时
-  /// 第一击已经发起的查词要撤回（[clearDictionaryResult] 推进查词代号，在途结果作废）。
-  void _onMangaBubbleZoom(List<dynamic> args) {
-    if (args.isEmpty) return;
-    _bubbleZoomOpen = args[0] == 'open';
-    final bool retract = args.length > 1 && args[1] == true;
-    if (retract && mounted) clearDictionaryResult();
-  }
-
-  /// 逐格读（气泡聚焦）是否开着、当前气泡序号与本屏总数（JS `onMangaBubbleFocus`
-  /// 回报；换文档时按 [_bubbleFocusResume] 决定是否接着聚焦）。
-  bool _bubbleFocusActive = false;
-  int _bubbleFocusIndex = -1;
-  int _bubbleFocusTotal = 0;
-
-  /// 逐格读走到跨页尽头、交给翻页时脚本记下的落点（'first' / 'last'）。翻页若是
-  /// 换窗重建文档，新文档靠它接着聚焦；同窗翻页由脚本自己接，回报后清掉。
-  String? _bubbleFocusResume;
-
-  void _runBubbleFocusJs(String source) {
-    unawaited(
-      _controller?.evaluateJavascript(source: source).catchError((
-            Object e,
-            StackTrace stack,
-          ) {
-            ErrorLogService.instance.log(
-              'MangaFushiPage.bubbleFocus',
-              e,
-              stack,
-            );
-            return null;
-          }) ??
-          Future<void>.value(),
-    );
-  }
-
-  void _stepBubbleFocus(int step) {
-    _runBubbleFocusJs(
-      'window.__mangaFocusStep && window.__mangaFocusStep($step);',
-    );
-  }
-
-  /// 键盘跳气泡（← → / Tab）：查词弹窗开着时先关掉，再换气泡。
-  void _stepBubbleFocusClosingDictionary(int step) {
-    if (isDictionaryShown) clearDictionaryResult();
-    _stepBubbleFocus(step);
-  }
-
-  /// 换文档时收尾气泡浮层与逐格读的 Dart 侧状态（只在真正装载新文档时调，
-  /// [_buildWindowDocument] 保持纯函数）：新文档里没有放大浮层；逐格读只在
-  /// 「跨页尽头交给翻页」留下落点 [focusResume] 时由新文档接着聚焦，否则退出。
-  void _resetBubbleStateForNewDocument(String focusResume) {
-    _bubbleZoomOpen = false;
-    _bubbleFocusResume = null;
-    if (focusResume.isEmpty && _bubbleFocusActive) {
-      if (mounted) {
-        setState(() => _bubbleFocusActive = false);
-      } else {
-        _bubbleFocusActive = false;
-      }
-    }
-  }
-
-  void _exitBubbleFocus() {
-    if (isDictionaryShown) clearDictionaryResult();
-    _runBubbleFocusJs('window.__mangaFocusExit && window.__mangaFocusExit();');
-  }
-
-  /// JS `onMangaBubbleFocus(state, index, total, pendingEdge)`：state 为
-  /// enter / state / turn / exit。
-  void _onMangaBubbleFocus(List<dynamic> args) {
-    if (args.isEmpty || !mounted) return;
-    final String state = '${args[0]}';
-    final int index = args.length > 1 && args[1] is num
-        ? (args[1] as num).toInt()
-        : -1;
-    final int total = args.length > 2 && args[2] is num
-        ? (args[2] as num).toInt()
-        : 0;
-    final String edge = args.length > 3 ? '${args[3]}' : '';
-    setState(() {
-      _bubbleFocusActive = state != 'exit';
-      _bubbleFocusResume = state == 'turn' && edge.isNotEmpty ? edge : null;
-      if (state != 'turn') {
-        _bubbleFocusIndex = index;
-        _bubbleFocusTotal = total;
-      }
-    });
   }
 
   /// 文字条 / 台词栏的版式：桌面右侧台词栏，触屏底部文字条。
@@ -4158,168 +2235,6 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     }
     if (!mounted) return;
     await _loadInitialWindow();
-  }
-
-  _MangaReaderInputSource? _lastReaderInputSource;
-  DateTime? _lastReaderInputAt;
-  Timer? _dictionaryTurnDismissTimer;
-
-  /// 是否已接管音量键。
-  ///
-  /// [VolumeKeyChannel] 是**进程级单例**，EPUB 阅读器也会往同一个 handler 槽里写
-  /// （`audiobook.part.dart` 的 `_setupVolumeKeyHandlers` 无条件覆盖）。漫画页接管后
-  /// 必须在 dispose 里交还——清 handler 并关掉原生拦截，否则退出漫画后音量键继续被
-  /// `MainActivity.dispatchKeyEvent` 吞掉，用户调不动系统音量（BUG-196 的老坑）。
-  late final MangaVolumeKeyPagingController _volumeKeyPagingController;
-
-  void _applyVolumeKeyPaging(bool enabled, {bool invertDirection = false}) {
-    // 只有 Android 侧 dispatchKeyEvent 会转发音量键；其它平台连通道都没有。
-    _volumeKeyPagingController.apply(
-      enabled: enabled,
-      platformSupported: Platform.isAndroid,
-      invertDirection: invertDirection,
-    );
-  }
-
-  /// 平移动作 → 传给 `window.__mangaPanBy` 的**视口比例**步长；非平移动作返回 null。
-  ///
-  /// 符号按「视野怎么动」给（与滚动条直觉一致，JS 侧再翻成内容位移）：
-  /// dx>0 视野右移，dy>0 视野下移。
-  static Offset? _panStepFor(MangaReaderInputAction action) {
-    const double s = kMangaPanStepFraction;
-    return switch (action) {
-      MangaReaderInputAction.panLeft => const Offset(-s, 0),
-      MangaReaderInputAction.panRight => const Offset(s, 0),
-      MangaReaderInputAction.panUp => const Offset(0, -s),
-      MangaReaderInputAction.panDown => const Offset(0, s),
-      _ => null,
-    };
-  }
-
-  void _executeReaderInputAction(
-    MangaReaderInputAction action, {
-    required _MangaReaderInputSource source,
-  }) {
-    if (action == MangaReaderInputAction.toggleFullscreen) {
-      unawaited(_toggleMangaFullscreen());
-      return;
-    }
-    // 平移在这里就地返回：它不翻页、不关词典、也不该被翻页的跨源去抖吃掉（按住
-    // 方向键连续挪画面是正常操作，而翻页去抖正是为了压掉连发）。
-    final Offset? panStep = _panStepFor(action);
-    if (panStep != null) {
-      _study.touch();
-      unawaited(
-        _controller?.evaluateJavascript(
-              source:
-                  'window.__mangaPanBy && '
-                  'window.__mangaPanBy(${panStep.dx}, ${panStep.dy});',
-            ) ??
-            Future<void>.value(),
-      );
-      return;
-    }
-    // BUG-1888：切换界面与平移同理就地返回——它不翻页、不关词典，也不该被翻页的
-    // 跨源去抖吃掉（那道去抖压的是「同一次翻页被 Flutter 与 WebView 桥各报一次」，
-    // 与本动作无关）。
-    if (action == MangaReaderInputAction.toggleChrome) {
-      _toggleMangaChrome();
-      return;
-    }
-    // 统计 / 计时与控制条按钮同一入口；回看态（卡片来源隔离会话）不建时钟，按钮
-    // 本就不渲染，快捷键同样不响应。
-    if (action == MangaReaderInputAction.openStatistics) {
-      if (!_sourceReviewActive) unawaited(_openMangaStatistics());
-      return;
-    }
-    if (action == MangaReaderInputAction.toggleStudyClock) {
-      if (!_sourceReviewActive) _toggleStudyClockManualPause();
-      return;
-    }
-    // 书签与书签面板「当前页」一行同一入口：屏上已有书签就删、没有就加。没有书架身份
-    // （`_bookmarkBookUid == null`）时顶栏书签键本就不渲染，`_toggleBookmarkHere`
-    // 同样直接返回。
-    if (action == MangaReaderInputAction.toggleBookmark) {
-      unawaited(_toggleBookmarkHere(_bookmarkOnScreen()));
-      return;
-    }
-    if (action == MangaReaderInputAction.toggleBubbleFocus) {
-      _runBubbleFocusJs(
-        'window.__mangaFocusToggle && window.__mangaFocusToggle();',
-      );
-      return;
-    }
-    if (action == MangaReaderInputAction.readAloudPlayPause ||
-        action == MangaReaderInputAction.readAloudPrevious ||
-        action == MangaReaderInputAction.readAloudNext) {
-      _readAloud.onShortcut(action);
-      return;
-    }
-    final DateTime now = DateTime.now();
-    if (_lastReaderInputAction == action &&
-        _lastReaderInputSource != source &&
-        _lastReaderInputAt != null &&
-        now.difference(_lastReaderInputAt!) <
-            const Duration(milliseconds: 60)) {
-      return;
-    }
-    _lastReaderInputAction = action;
-    _lastReaderInputSource = source;
-    _lastReaderInputAt = now;
-    // 气泡放大浮层开着：关词典 / 返回键（默认都是 Esc）先收浮层，不退书。
-    if (_bubbleZoomOpen &&
-        (action == MangaReaderInputAction.dismissDictionary ||
-            action == MangaReaderInputAction.backOrExit)) {
-      _dictionaryTurnDismissTimer?.cancel();
-      if (isDictionaryShown) clearDictionaryResult();
-      _closeBubbleZoom();
-      return;
-    }
-    // 逐格读中：← → 换气泡（到头自动翻页），返回键（Esc）退出逐格读而不退书。
-    // 关词典那一级（弹窗开着时的 Esc）照常先关弹窗。
-    if (_bubbleFocusActive) {
-      final int? step = switch (action) {
-        MangaReaderInputAction.next => 1,
-        MangaReaderInputAction.previous => -1,
-        _ => null,
-      };
-      if (step != null) {
-        _stepBubbleFocusClosingDictionary(step);
-        return;
-      }
-      if (action == MangaReaderInputAction.backOrExit) {
-        _exitBubbleFocus();
-        return;
-      }
-    }
-    if (action == MangaReaderInputAction.dismissDictionary) {
-      _dictionaryTurnDismissTimer?.cancel();
-      clearDictionaryResult();
-      return;
-    }
-    if (action == MangaReaderInputAction.backOrExit) {
-      // 退出漫画：走 maybePop 让本页 [PopScope] 闸门照常跑（落库 / 收尾），与顶栏
-      // 返回按钮同一条路，不直接 pop。
-      unawaited(Navigator.of(context).maybePop());
-      return;
-    }
-    if (isDictionaryShown) {
-      // Keep the native dictionary WebView focused through a key burst. Removing
-      // it on the first arrow creates a short HWND focus hand-off in which the
-      // immediately following real key can be lost. The page turn is queued
-      // now; only the visual popup dismissal waits for the burst to settle.
-      _dictionaryTurnDismissTimer?.cancel();
-      _dictionaryTurnDismissTimer = Timer(
-        const Duration(milliseconds: 180),
-        () {
-          if (mounted) clearDictionaryResult();
-        },
-      );
-    }
-    final String turn = action == MangaReaderInputAction.next ? 'next' : 'prev';
-    unawaited(
-      _mode.isContinuous ? _jumpToPageAnchor(turn) : _onMangaTurn(turn),
-    );
   }
 
   @override
@@ -4366,7 +2281,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     if (MouseBinding.deserialize(token) != null) {
       return super.onDictionaryPopupInputToken(token);
     }
-    return _handleNativeNavigationKey(token);
+    return _input.handleBridgeToken(token);
   }
 
   /// 词典弹窗渲染完成（指针唤出路径）：把 Flutter 焦点收回正文。
@@ -4398,287 +2313,12 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     unawaited(_syncAutoScrollPause());
     _readAloud.lookupClosed(MangaLookupSource.page, resume: true);
     _focusOwnership.reclaim(FocusReclaimCause.popupDismissed);
-    unawaited(_clearMangaSelectionHighlight());
-  }
-
-  Future<void> _clearMangaSelectionHighlight() async {
-    try {
-      await _controller?.evaluateJavascript(
-        source: ReaderSelectionScripts.clearInvocation(),
-      );
-    } catch (e, stack) {
-      ErrorLogService.instance.log('MangaFushiPage.clearHighlight', e, stack);
-    }
-  }
-
-  /// BUG-2554：查词后把命中的字符 Range 放进 CSS Highlight（覆盖层文档里有对应的
-  /// `::highlight(fushi-selection)` 规则）。与阅读器 `_highlightAndShowPopup` 同一
-  /// 解耦范式：弹窗先显示，高亮异步一跳后落地；count<=0（无词典结果）不画。
-  Future<void> _highlightMangaSelection(int highlightCount) async {
-    final InAppWebViewController? controller = _controller;
-    if (highlightCount <= 0 || controller == null) return;
-    try {
-      await controller.evaluateJavascript(
-        source: ReaderSelectionScripts.highlightInvocation(highlightCount),
-      );
-    } catch (e, stack) {
-      ErrorLogService.instance.log('MangaFushiPage.highlight', e, stack);
-    }
-  }
-
-  /// 注册表解析 → 跨页方向校正 → 上下文门控。键盘路径与 WebView 桥回传路径共用，
-  /// 保证「改键」对两条路径同时生效（否则改了键，WebView 持焦时又变回默认键位）。
-  ///
-  /// [physicalKey] 只由 Flutter 键盘路径传入（BUG-2948：macOS 上 Shift+/ 的逻辑键是
-  /// `question`，由注册表按物理键收拢）；WebView 桥回传的是按 DOM `code` 拼的注册表
-  /// token，本就是表内键名，不需要。
-  MangaReaderInputAction? _resolveMangaKeyAction(
-    LogicalKeyboardKey key,
-    Set<ModifierKey> modifiers, {
-    PhysicalKeyboardKey? physicalKey,
-  }) {
-    final FushiShortcutRegistry registry = appModel.shortcutRegistry;
-    // 分派计划 [ShortcutSurface.manga]：manga → 「返回上一级」（universal，默认
-    // Esc）→ global。本页专属键永远优先；跨页方向校正只作用于翻页动作，globalBack
-    // 原样穿过。
-    final ShortcutAction? bound = registry.resolve(
-      ShortcutSurface.manga,
-      KeyboardShortcutInput(
-        key,
-        modifiers: modifiers,
-        physicalKey: physicalKey,
-      ),
-    );
-    final ShortcutAction? corrected =
-        resolveMangaArrowPageTurn(
-          key: key,
-          modifiers: modifiers,
-          rtl: _spreadDirection == 'rtl',
-          boundAction: bound,
-          reverse: appModel.prefsRepo.mangaReverseArrowPageTurn,
-        ) ??
-        bound;
-    // 有声在场：裸空格 / 左右键默认改作播放暂停 / 上下句（与有声书同一惯例）。
-    final ShortcutAction? audio = resolveMangaAudioKeyTakeover(
-      key: key,
-      modifiers: modifiers,
-      pageAction: corrected,
-      audioActive: _readAloud.active,
-      dictionaryShown: isDictionaryShown,
-    );
-    return MangaFushiPage.inputActionForShortcut(
-      action: audio ?? corrected,
-      crossPageStep:
-          key == LogicalKeyboardKey.arrowLeft ||
-          key == LogicalKeyboardKey.arrowRight,
-      dictionaryShown: isDictionaryShown,
-      mode: _mode,
-    );
-  }
-
-  /// 手柄按钮 → 本页输入动作（桌面轮询 [GamepadButtonIntent] 与 Android 原生
-  /// gameButton* 键事件汇合到同一入口，与阅读器 `_handleGamepadButton` 同构）。
-  ///
-  /// 解析阶梯与键盘路径一致：manga scope 优先，未命中兜底 universal（「返回上一
-  /// 级」，默认手柄 B）——所以手柄 B 走的是与 Esc 相同的两级阶梯（弹窗可见先关
-  /// 弹窗、没弹窗才退出漫画），而不是 GamepadService 的全局 maybePop 兜底直接退页。
-  /// D-pad 左/右经 [resolveMangaDpadPageTurn] 按跨页方向（日漫默认 rtl）校正。
-  ///
-  /// 手柄翻页键一律**跨页步进**语义（crossPageStep: true）：手柄没有原生滚动路径，
-  /// webtoon 模式下也该用锚点跳页；弹窗可见时关弹窗并翻页。
-  ///
-  /// 解析经 [resolveSurfaceGamepadButton] 按分派计划（[ShortcutSurface.manga]）走：
-  /// 查词弹窗可见时覆盖层在层表里的位置由计划决定，命中弹窗动作就地在弹窗上执行完，
-  /// `ranOnPopup` 为 true（页面不再执行）。
-  ({MangaReaderInputAction? action, bool ranOnPopup})
-  _resolveMangaGamepadAction(GamepadButton button) {
-    final ({ShortcutAction action, bool ranOnPopup})? hit =
-        resolveSurfaceGamepadButton(
-          appModel.shortcutRegistry,
-          ShortcutSurface.manga,
-          button,
-        );
-    if (hit != null && hit.ranOnPopup) {
-      return (action: null, ranOnPopup: true);
-    }
-    final ShortcutAction? bound = hit?.action;
-    final ShortcutAction? corrected =
-        resolveMangaDpadPageTurn(
-          button: button,
-          rtl: _spreadDirection == 'rtl',
-          boundAction: bound,
-        ) ??
-        bound;
-    return (
-      action: MangaFushiPage.inputActionForShortcut(
-        action: corrected,
-        crossPageStep: true,
-        dictionaryShown: isDictionaryShown,
-        mode: _mode,
-      ),
-      ranOnPopup: false,
-    );
-  }
-
-  /// 消费一枚手柄按钮；false 交回 GamepadService 的兜底（A=激活、dpad=移焦）。
-  bool _handleGamepadButton(GamepadButton button) {
-    final ({MangaReaderInputAction? action, bool ranOnPopup}) resolved =
-        _resolveMangaGamepadAction(button);
-    if (resolved.ranOnPopup) return true;
-    final MangaReaderInputAction? action = resolved.action;
-    if (action == null) return false;
-    _executeReaderInputAction(action, source: _MangaReaderInputSource.gamepad);
-    return true;
-  }
-
-  /// 鼠标按钮 → 本页动作。与 [_resolveMangaKeyAction] 共用同一个上下文门控
-  /// [MangaFushiPage.inputActionForShortcut]，所以「弹窗可见时让位 / webtoon 纵向让位
-  /// 原生滚动」两条既有语义对鼠标一并成立。
-  ///
-  /// `crossPageStep: false`：跨页步进语义是**方向键专属**（左右方向键要按 rtl 校正
-  /// 朝向），鼠标按钮没有方向可言，与空格/PageDown 这类前进键同类。
-  MangaReaderInputAction? _resolveMangaMouseAction(int button) {
-    final ShortcutAction? bound = resolveMouseBindingActionForButton(
-      registry: appModel.shortcutRegistry,
-      button: button,
-      surface: ShortcutSurface.manga,
-    );
-    return MangaFushiPage.inputActionForShortcut(
-      action: bound,
-      crossPageStep: false,
-      dictionaryShown: isDictionaryShown,
-      mode: _mode,
-    );
-  }
-
-  /// 漫画页 Flutter 侧的鼠标绑定入口（挂在 build 的页面根 [Listener] 上）。
-  void _handleMangaPointerDown(PointerDownEvent event) {
-    // BUG-2031 审查②：两条腿的互斥必须是**构造性**的，不能只门控一侧。
-    //
-    // 原先只有 JS 那条腿带 [hostOwnsWebViewPointerInput] 门控，本 Flutter 腿是**无条件
-    // 挂载**的，注释却写着「两条路按平台互斥」。那个判据是从查词弹窗那边提上来的——
-    // 弹窗在 Android 上是独立 Activity，确实在 Flutter 命中树之外；但本页正文的 WebView
-    // 是**树内 platform view**，祖先 [Listener] 照样收得到指针（同一条「opaque 只排除
-    // 兄弟、不排除祖先」的事实）。于是非 Windows 上同一次按下可能被 Flutter 腿与 JS 腿
-    // 各执行一次，而 JS 腿没有 pointer id、无法参与认领协议。
-    //
-    // 补上这道门后，任一平台恒只有一条腿活着。代价是非 Windows 上**页面外壳**（正文
-    // WebView 之外）的鼠标绑定不生效——那恰是本轮之前的行为（本页当时根本没有 Flutter
-    // 侧鼠标腿），故不是回归；正文区照常由 JS 腿覆盖完整阶梯。
-    if (!hostOwnsWebViewPointerInput) return;
-    final int? button = domMouseButtonFromPointerButtons(event.buttons);
-    if (button == null) return;
-    final MangaReaderInputAction? action = _resolveMangaMouseAction(button);
-    if (action == null) return;
-    dispatchClaimedMouseAction(
-      event,
-      () {
-        _executeReaderInputAction(
-          action,
-          source: _MangaReaderInputSource.mouse,
-        );
-        return true;
-      },
-      onHeldRepeat: () =>
-          mounted &&
-          _runHeldMouseRepeat(action, source: _MangaReaderInputSource.mouse),
-    );
-  }
-
-  /// 鼠标键按住的一次连发（Flutter 指针腿与 WebView 鼠标桥共用）：与键盘长按同一个
-  /// [_heldInputVerdict]——平移 / 上一句下一句照常连发，翻页等上一页动画落定才放行，
-  /// 其余动作一次一按。返回 false = 这个动作不连发，调用方据此停掉连发。
-  bool _runHeldMouseRepeat(
-    MangaReaderInputAction action, {
-    required _MangaReaderInputSource source,
-  }) {
-    switch (_heldInputVerdict(action)) {
-      case _MangaHeldInputVerdict.notRepeatable:
-        return false;
-      case _MangaHeldInputVerdict.throttled:
-        return true;
-      case _MangaHeldInputVerdict.accept:
-        _executeReaderInputAction(action, source: source);
-        return true;
-    }
-  }
-
-  /// 返回**本次是否真的执行了**动作。BUG-2031：查词弹窗 barrier 那条路要靠这个
-  /// 回答决定要不要向 `MouseBindingDispatch` 认领这次鼠标按下。
-  ///
-  /// [repeat] = 翻页键桥回传的 `e.repeat`（长按的自动重复），按 [_heldInputVerdict]
-  /// 与 Flutter 持焦路径同一判据放行 / 节流 / 丢弃。
-  bool _handleNativeNavigationKey(String key, {bool repeat = false}) {
-    // 鼠标桥回传的是 `Mouse<n>`（与键盘 token 取值域天然不相交：
-    // `InputBinding.deserialize('Mouse3')` 与 `MouseBinding.deserialize('Escape')`
-    // 都是 null），故先试鼠标、再试键盘，不需要额外的类型标记位。与查词弹窗桥
-    // [resolveDictionaryPopupInputToken] 同一范式。
-    final MouseBinding? mouse = MouseBinding.deserialize(key);
-    if (mouse != null) {
-      final MangaReaderInputAction? mouseAction = _resolveMangaMouseAction(
-        mouse.button,
-      );
-      if (mouseAction == null) return false;
-      // 鼠标桥的按住连发（`webViewMouseHoldRepeatScript`）：返回 false 让页内停掉连发。
-      if (repeat) {
-        return _runHeldMouseRepeat(
-          mouseAction,
-          source: _MangaReaderInputSource.nativeWebView,
-        );
-      }
-      _executeReaderInputAction(
-        mouseAction,
-        source: _MangaReaderInputSource.nativeWebView,
-      );
-      return true;
-    }
-    // token 按 [InputBinding.serialize] 解析：正文 WebView 的桥发裸 `event.key`
-    // （`ArrowLeft`），弹窗桥发注册表 token（可能是任意键名、可能带修饰键前缀），
-    // 两者都能被同一个 deserialize 吃下——旧的三分支 switch 只认硬编码的方向键与
-    // Escape，用户把翻页/关词典改绑到别的键后，WebView 持焦的这条路径就整个失效。
-    // 用 [InputBinding.fromBridgeToken]（deserialize 的超集）：命令键桥按
-    // [InputBinding.bridgeToken] 生成键表，小键盘键回传的是 DOM code（`Numpad1`）
-    // 而不是持久化 token `#<keyId>`。
-    // `Esc` 是旧浏览器对 Escape 的别名，不在注册表键名表里，单独归一。
-    final InputBinding? binding = key == 'Esc'
-        ? const InputBinding(key: LogicalKeyboardKey.escape)
-        : InputBinding.fromBridgeToken(key);
-    if (binding == null) return false;
-    final MangaReaderInputAction? action = _resolveMangaKeyAction(
-      binding.key,
-      binding.modifiers,
-    );
-    if (action == null) return false;
-    if (repeat) {
-      switch (_heldInputVerdict(action)) {
-        case _MangaHeldInputVerdict.notRepeatable:
-          return false;
-        case _MangaHeldInputVerdict.throttled:
-          return true;
-        case _MangaHeldInputVerdict.accept:
-          break;
-      }
-    }
-    _executeReaderInputAction(
-      action,
-      source: _MangaReaderInputSource.nativeWebView,
-    );
-    return true;
+    unawaited(_lookup.clearHighlight());
   }
 
   @override
-  void onDismissBarrierPointerSignal(PointerSignalEvent event) {
-    if (event is! PointerScrollEvent) return;
-    final MangaReaderInputAction? action = MangaFushiPage.wheelInputAction(
-      event.scrollDelta,
-    );
-    if (action == null) return;
-    clearDictionaryResult();
-    final String turn = action == MangaReaderInputAction.next ? 'next' : 'prev';
-    unawaited(
-      _mode.isContinuous ? _jumpToPageAnchor(turn) : _onMangaTurn(turn),
-    );
-  }
+  void onDismissBarrierPointerSignal(PointerSignalEvent event) =>
+      _input.handleBarrierPointerSignal(event);
 
   /// webtoon 滚动报告：从 JS 量得的视口更新页内 fraction + 当前页/spread。
   /// 整本单文档，滚动**绝不**重载——只更新进度与制卡卡图。[fraction] 是视口顶
@@ -4745,546 +2385,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         .toList();
   }
 
-  /// 顶栏「识别本卷」：只在手动模式、本卷还没识别过、也没有任务在跑 / 排队时出现。
-  bool get _showManualVolumeOcrAction =>
-      !_noChapterOcr &&
-      (_readerPreferences.ocrTrigger == 'manual' || _lensAutoOcrDeclined) &&
-      !_volumeOcrSettled &&
-      !_wholeVolumeOcrRunning &&
-      !_volumeOcrQueued;
-
-  /// 当前章没有可供 OCR 读写的章目录：「本章未下载」态，或在线直读章（OCR 只对
-  /// 下载完成的章在阅读器外起，设计稿 2026-09-12 §1.2 / §1.3）。
-  bool get _noChapterOcr => _chapterNotDownloaded || _streamingChapter;
-
-  /// 顶栏「重新识别本卷」：本卷已识别过、也没有任务在跑 / 排队时出现。自动路径对
-  /// 已识别的卷永不重排（不重送 Lens），换引擎重跑 / 识别质量不满意只能从这里来。
-  bool get _showRerunVolumeOcrAction =>
-      !_noChapterOcr &&
-      _volumeOcrSettled &&
-      !_wholeVolumeOcrRunning &&
-      !_volumeOcrQueued;
-
-  /// 打开整卷 OCR 向导（可选引擎，含外部 mokuro / 已配对主机），整卷重跑本卷 / 本章
-  /// 并把任务交给注册表；完成后由既有的观察链（[_syncVolumeOcrJob]）热替换正文。
-  Future<void> _rerunVolumeOcr() async {
-    final EpubBookRow? row = _bookRow;
-    if (!mounted || row == null || _payload == null || _noChapterOcr) {
-      return;
-    }
-    final String directory = rootRegistry.localPathOrEmpty(row.extractDir);
-    final MangaOcrBackgroundJob? job = await MangaModule.openBookOcr(
-      context: context,
-      db: appModel.database,
-      book: row,
-      startPage: _currentPage,
-      onlyMissing: false,
-    );
-    if (job == null || !mounted) return;
-    unawaited(
-      _ocrRegistry.enqueue(
-        job: job,
-        mangaJsonPath: p.join(directory, row.epubPath),
-      ),
-    );
-    _syncVolumeOcrJob();
-  }
-
-  /// 注册表任务集合变化（起了 / 结束了 / 入队了 / 轮到了）：刷新「排队中」胶囊，
-  /// 并在本卷的任务开跑时接上观察——排在同书上一章之后的任务、作品页或下载钩子
-  /// 排的任务都从这里接回，不依赖是谁排的。
-  void _syncVolumeOcrJob() {
-    final EpubBookRow? row = _bookRow;
-    if (!mounted || row == null || _payload == null || _noChapterOcr) {
-      return;
-    }
-    final bool queued = _ocrRegistry
-        .queuedDirectories(widget.bookKey)
-        .any(
-          (String directory) => p.equals(
-            directory,
-            rootRegistry.localPathOrEmpty(row.extractDir),
-          ),
-        );
-    if (queued != _volumeOcrQueued) setState(() => _volumeOcrQueued = queued);
-    if (_observedOcrJob == null) {
-      _reattachRunningOcrJob(rootRegistry.localPathOrEmpty(row.extractDir));
-    }
-    // 排队的任务被放弃 / 结束了又没接上新任务：朗读等的页文字不会再来。
-    _readAloud._settleOrphanWaiters();
-  }
-
-  /// 进入即整卷识别：本卷 / 本章还没识别过就排一个整卷任务，从当前页开始跑。
-  ///
-  /// 开书完成、设置面板改了引擎 / 触发方式时各调一次；[userInitiated] 是手动模式
-  /// 下顶栏的「识别本卷」。自动路径在本页实例里对同一目录只排一次（用户取消 / 任务
-  /// 失败后不会被下一次设置变更悄悄排回去）；没有可用引擎不记账，下完模型再调就会排。
-  Future<void> _maybeStartVolumeOcr({bool userInitiated = false}) async {
-    // 直读章没有整卷任务可排，走页级的边看边识别（设置面板改了触发方式 / 引擎
-    // 时也经这里进来）。
-    if (_streamingChapter && !userInitiated) {
-      unawaited(_maybeStartStreamingOcr());
-      return;
-    }
-    final EpubBookRow? row = _bookRow;
-    if (!mounted ||
-        row == null ||
-        _payload == null ||
-        _loadFailed ||
-        _noChapterOcr ||
-        _sourceReviewActive ||
-        (_volumeOcrSettled && !_volumeOcrRelayoutCandidate) ||
-        _volumeOcrStarting) {
-      return;
-    }
-    // 已识别、只缺行几何的本地卷：只补几何，不是新的一次识别——不看触发方式，
-    // 也不接受除本地引擎之外的任何引擎（BUG-2813）。
-    final bool relayout = _volumeOcrSettled && _volumeOcrRelayoutCandidate;
-    final String directory = rootRegistry.localPathOrEmpty(row.extractDir);
-    if (relayout) {
-      final bool canRelayout = await _localEngineCanRelayout(directory);
-      if (!mounted) return;
-      if (!canRelayout) {
-        // 当前本地模型推不出这份旧缓存（换了本地模型或模型文件）：排下去就是一次
-        // 整卷重新识别而不是升级，自动路径什么都不做，本页也不再为它排。
-        setState(() => _volumeOcrRelayoutCandidate = false);
-        return;
-      }
-    }
-    final String enginePreference = appModel.prefsRepo.mangaOcrEnginePreference;
-    if (_lensAutoOcrDeclinedFor != null &&
-        _lensAutoOcrDeclinedFor != enginePreference) {
-      _lensAutoOcrDeclinedFor = null;
-    }
-    if (!userInitiated &&
-        ((!relayout && _readerPreferences.ocrTrigger == 'manual') ||
-            _volumeOcrScheduledDirs.contains(directory))) {
-      return;
-    }
-    _volumeOcrStarting = true;
-    try {
-      final MangaReaderVolumeOcrOutcome outcome =
-          await startMangaReaderVolumeOcr(
-            bookKey: widget.bookKey,
-            imageDirPath: directory,
-            mangaJsonPath: p.join(directory, row.epubPath),
-            volumeTitle: _volumeDisplayTitle,
-            startPage: _currentPage,
-            engines:
-                widget.ocrEnginesOverride ??
-                MangaOcrWizardEngines.resolve(
-                  context: context,
-                  db: appModel.database,
-                ),
-            registry: _ocrRegistry,
-            preference: MangaOcrEnginePreferenceKey.fromKey(enginePreference),
-            lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
-            requiredEngine: relayout ? MangaOcrEngineId.localOnnx : null,
-            confirmLensUpload: () async {
-              if (!userInitiated && _lensAutoOcrDeclined) return false;
-              if (!mounted) return false;
-              final bool accepted =
-                  await (widget.lensDisclosureOverride ??
-                      ensureGoogleLensDisclosure)(context);
-              if (!accepted && !userInitiated) {
-                _lensAutoOcrDeclinedFor = enginePreference;
-              }
-              return accepted;
-            },
-          );
-      if (!mounted ||
-          _noChapterOcr ||
-          _bookRow == null ||
-          !p.equals(
-            rootRegistry.localPathOrEmpty(_bookRow!.extractDir),
-            directory,
-          )) {
-        return;
-      }
-      switch (outcome) {
-        case MangaReaderVolumeOcrQueued():
-        case MangaReaderVolumeOcrAlreadyScheduled():
-          _volumeOcrScheduledDirs.add(directory);
-          if (_volumeOcrNoEngine) setState(() => _volumeOcrNoEngine = false);
-          _syncVolumeOcrJob();
-        case MangaReaderVolumeOcrNotApplicable():
-          // 行几何升级只交给本地引擎；偏好已换成别的引擎就保持原样。
-          _volumeOcrScheduledDirs.add(directory);
-        case MangaReaderVolumeOcrNoEngine() when relayout:
-          // 本地模型被删了：旧结果照常可用，不挂「没有引擎」胶囊。
-          _volumeOcrScheduledDirs.add(directory);
-        case MangaReaderVolumeOcrNoEngine():
-          if (userInitiated) {
-            FushiToast.show(
-              msg: t.manga_reader_ocr_unavailable,
-              severity: ToastSeverity.error,
-            );
-          }
-          setState(() => _volumeOcrNoEngine = true);
-          _readAloud._failWaiters(MangaPageTextUnavailableReason.noEngine);
-        case MangaReaderVolumeOcrLensDeclined():
-          // 刷新顶栏：拒绝后「识别本卷」要出现。
-          setState(() {});
-          _readAloud._failWaiters(MangaPageTextUnavailableReason.lensDeclined);
-      }
-    } on Exception catch (error, stack) {
-      ErrorLogService.instance.log(
-        'MangaFushiPage.autoVolumeOcr',
-        error,
-        stack,
-      );
-      _readAloud._failWaiters(MangaPageTextUnavailableReason.failed);
-    } finally {
-      _volumeOcrStarting = false;
-      // 探测引擎 / 等授权期间换了章：上面因目录不符直接返回，而新章那次调用又被
-      // _volumeOcrStarting 挡掉了——这里替新章补排一次（按目录去重，不会循环）。
-      final EpubBookRow? now = _bookRow;
-      if (mounted &&
-          now != null &&
-          !p.equals(rootRegistry.localPathOrEmpty(now.extractDir), directory)) {
-        unawaited(_maybeStartVolumeOcr());
-      }
-    }
-  }
-
-  /// 重进一本正在跑整卷 OCR 的书 / 章：接回注册表里的任务，HUD 从当前进度接着显示。
-  ///
-  /// 只接目录一致的任务：在线书按章各有章目录（`chapters/<digest>`），A 章的任务
-  /// 不能把结果热替换到 B 章的页上。
-  void _reattachRunningOcrJob(String imageRoot) {
-    final MangaOcrRunningJob? running = _ocrRegistry.running(widget.bookKey);
-    if (running == null) return;
-    if (p.equals(running.job.managedDirectory, imageRoot)) {
-      _observeWholeVolumeOcrJob(running);
-    }
-  }
-
-  void _detachWholeVolumeOcrObserver() {
-    unawaited(_wholeVolumeOcrSubscription?.cancel());
-    _wholeVolumeOcrSubscription = null;
-    _observedOcrJob = null;
-    _readAloud._failWaiters(MangaPageTextUnavailableReason.cancelled);
-    if (mounted && _wholeVolumeOcrRunning) {
-      setState(() => _wholeVolumeOcrRunning = false);
-    }
-  }
-
-  /// 让在跑的整卷任务（默认是正在观察的那个）改道到阅读器第 [pageIndex] 页。
-  ///
-  /// 交给任务的是这页的页身份（[mangaPageId]），不是页号：任务按自己枚举的目录
-  /// 编页号，与本卷页表不一定一一对应（反馈 -5BJ11GqOk）。
-  void _focusVolumeOcrOn(int pageIndex, {MangaOcrRunningJob? job}) {
-    final MangaOcrRunningJob? target = job ?? _observedOcrJob;
-    final MokuroPayload? payload = _payload;
-    if (target == null ||
-        payload == null ||
-        pageIndex < 0 ||
-        pageIndex >= payload.images.length) {
-      return;
-    }
-    target.focusPage(mangaPageId(payload.images[pageIndex].url));
-  }
-
   /// 读者翻页：在跑的整卷任务改道到这页。起点只在开跑时定一次，而手机上本地
   /// 模型一页几十秒、读者翻得比识别快，不改道的话翻到的页永远还没轮到，体感就是
   /// 「要等整卷识别完才能查词」。
   void _onReaderPageChanged() {
-    _focusVolumeOcrOn(_pageNotifier.value);
-    _streamOcr?.focus(_pageNotifier.value);
+    _ocr.onReaderPageChanged(_pageNotifier.value);
     _companion.publishNow();
     _controllerLookupTarget?.onPageChanged();
     _readAloud.onPageChanged(_pageNotifier.value);
-  }
-
-  /// 在线直读章的边看边识别：从读者当前页起识别眼前这页与后面几页，识别完一页
-  /// 热替换一页（[MangaStreamPageOcr]）。手动触发模式下不自动识别；
-  /// [userInitiated]（漫画朗读要这页的文字）不受触发方式限制。
-  Future<void> _maybeStartStreamingOcr({bool userInitiated = false}) async {
-    final MangaReaderSession? session = _pageSession;
-    if (!mounted ||
-        !_streamingChapter ||
-        session is! OnlineMangaReaderSession ||
-        _streamOcr != null ||
-        _streamOcrStarting ||
-        _sourceReviewActive ||
-        (!userInitiated && _readerPreferences.ocrTrigger == 'manual')) {
-      return;
-    }
-    final String enginePreference = appModel.prefsRepo.mangaOcrEnginePreference;
-    if (_lensAutoOcrDeclinedFor != null &&
-        _lensAutoOcrDeclinedFor != enginePreference) {
-      _lensAutoOcrDeclinedFor = null;
-    }
-    _streamOcrStarting = true;
-    MangaStreamOcrSetup? setup;
-    try {
-      setup = await prepareMangaStreamOcr(
-        imageDirPath: session.directory.path,
-        engines:
-            widget.ocrEnginesOverride ??
-            MangaOcrWizardEngines.resolve(
-              context: context,
-              db: appModel.database,
-            ),
-        preference: MangaOcrEnginePreferenceKey.fromKey(enginePreference),
-        lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
-        confirmLensUpload: () async {
-          if ((!userInitiated && _lensAutoOcrDeclined) || !mounted) {
-            return false;
-          }
-          final bool accepted =
-              await (widget.lensDisclosureOverride ??
-                  ensureGoogleLensDisclosure)(context);
-          if (!accepted && !userInitiated) {
-            _lensAutoOcrDeclinedFor = enginePreference;
-          }
-          return accepted;
-        },
-      );
-      // 引擎探测 / 等授权期间换了章或退出了：这个会话已经不是当前的。
-      if (!mounted || !identical(_pageSession, session) || session.isClosed) {
-        if (setup is MangaStreamOcrReady) {
-          unawaited(setup.recognizer.close());
-        }
-        return;
-      }
-      switch (setup) {
-        case MangaStreamOcrReady(
-          :final MangaOcrEngineId engine,
-          :final MangaStreamPageRecognizer recognizer,
-          :final MangaStreamAiRefinement? ai,
-        ):
-          if (_volumeOcrNoEngine) setState(() => _volumeOcrNoEngine = false);
-          final MangaStreamPageOcr ocr = MangaStreamPageOcr(
-            pageCount: session.pageCount,
-            pageFile: session.localFile,
-            recognizer: recognizer,
-            ai: ai,
-            onAiError: (Object error, StackTrace stack) => ErrorLogService
-                .instance
-                .log('MangaFushiPage.streamOcrAi', error, stack),
-            onPage: _applyStreamOcrPage,
-            onPageFailed: _readAloud._pageTextFailed,
-            onBusyChanged: (bool busy) {
-              if (mounted && _streamOcrBusy != busy) {
-                setState(() => _streamOcrBusy = busy);
-              }
-            },
-            onError: (Object error, StackTrace stack) =>
-                _onStreamOcrError(engine, error, stack),
-          );
-          _streamOcr = ocr;
-          ocr.focus(_currentPage);
-          // 启动期间登记的朗读等待者（当时识别器还不存在）：逐页按需识别，
-          // 保证每一页都有结局，而不是只靠读者窗口碰巧覆盖到。
-          for (final int page in _readAloud.waitingPages.toList()) {
-            ocr.request(page);
-          }
-        case MangaStreamOcrNoEngine():
-          setState(() => _volumeOcrNoEngine = true);
-          _readAloud._failWaiters(MangaPageTextUnavailableReason.noEngine);
-        case MangaStreamOcrLensDeclined():
-          _readAloud._failWaiters(MangaPageTextUnavailableReason.lensDeclined);
-        case MangaStreamOcrUnsupported():
-          _readAloud._failWaiters(MangaPageTextUnavailableReason.failed);
-      }
-    } on Exception catch (error, stack) {
-      ErrorLogService.instance.log('MangaFushiPage.streamOcr', error, stack);
-      _readAloud._failWaiters(MangaPageTextUnavailableReason.failed);
-    } finally {
-      _streamOcrStarting = false;
-      // 探测引擎 / 等授权期间换了章：新章那次调用被 _streamOcrStarting 挡掉了，
-      // 这里替它补一次（新章不是直读章时直接返回）。
-      if (mounted && !identical(_pageSession, session)) {
-        unawaited(_maybeStartStreamingOcr());
-      }
-    }
-  }
-
-  /// 直读页识别完：只换这一页的文字层，不重建 WebView 文档、不打断阅读。
-  void _applyStreamOcrPage(int pageIndex, MokuroImage page) {
-    final MokuroPayload? current = _payload;
-    if (!mounted ||
-        !_streamingChapter ||
-        current == null ||
-        pageIndex < 0 ||
-        pageIndex >= current.images.length) {
-      return;
-    }
-    _putRecognizedPage(pageIndex, page);
-  }
-
-  /// Hot-swaps one page's recognised text into the payload and its overlay
-  /// without rebuilding the WebView document (streaming page OCR, the
-  /// companion's "OCR this page").
-  void _putRecognizedPage(int pageIndex, MokuroImage page) {
-    final MokuroPayload? current = _payload;
-    if (current == null ||
-        pageIndex < 0 ||
-        pageIndex >= current.images.length) {
-      return;
-    }
-    final MokuroImage existing = current.images[pageIndex];
-    // url 保留直读占位那份（WebView 按它取图）；尺寸取识别时的真实像素，框坐标
-    // 就在这个坐标系里。
-    final MokuroImage merged = MokuroImage(
-      url: existing.url,
-      size: page.size,
-      blocks: page.blocks,
-    );
-    final List<MokuroImage> images = List<MokuroImage>.of(current.images);
-    images[pageIndex] = merged;
-    setState(() {
-      _payload = MokuroPayload(images: images, ocr: current.ocr);
-    });
-    _readAloud._pageTextArrived(pageIndex, merged);
-    unawaited(_replacePageOcrOverlay(pageIndex, merged));
-    _companion.publishNow();
-  }
-
-  void _onStreamOcrError(
-    MangaOcrEngineId engine,
-    Object error,
-    StackTrace stack,
-  ) {
-    ErrorLogService.instance.log('MangaFushiPage.streamOcrPage', error, stack);
-    if (!mounted || _streamOcrFailureNotified) return;
-    _streamOcrFailureNotified = true;
-    if (_showSystemOcrSetupFor(engine, error)) return;
-    FushiToast.show(
-      msg: '${t.manga_ocr_wizard_failed}: ${mangaOcrRunErrorMessage(error)}',
-      severity: ToastSeverity.error,
-    );
-  }
-
-  /// 系统 OCR 因「没有可用模型 / Play 服务」失败（BUG-4705）：弹本地化的引导弹窗
-  /// （说明缺什么、能修的给修复入口、修不了的指向本机模型），不把原始异常
-  /// `SystemOcrUnavailableException(model_unavailable)` 糊进 toast。返回 true = 已
-  /// 由弹窗接管提示，调用方不必再弹 toast。
-  bool _showSystemOcrSetupFor(MangaOcrEngineId engine, Object error) {
-    if (!isSystemOcrModelUnavailableFailure(engine, error)) return false;
-    if (_systemOcrSetupShown) return true;
-    _systemOcrSetupShown = true;
-    unawaited(
-      showSystemOcrSetupDialog(
-        context,
-        language: appModel.prefsRepo.mangaOcrLensLanguage,
-        setup: widget.systemOcrSetupOverride ?? const MethodChannelSystemOcr(),
-      ),
-    );
-    return true;
-  }
-
-  void _closeStreamOcr() {
-    final MangaStreamPageOcr? ocr = _streamOcr;
-    _streamOcr = null;
-    _streamOcrBusy = false;
-    if (ocr != null) unawaited(ocr.close());
-    _readAloud._failWaiters(MangaPageTextUnavailableReason.cancelled);
-  }
-
-  /// 观察注册表里的任务：进度态、逐页热替换、完成刷新都从这里来。
-  void _observeWholeVolumeOcrJob(MangaOcrRunningJob running) {
-    if (identical(_observedOcrJob, running)) return;
-    unawaited(_wholeVolumeOcrSubscription?.cancel());
-    _observedOcrJob = running;
-    // 接回的可能是下载钩子 / 作品页从第一页排的任务：先让它从读者眼前这页跑。
-    _focusVolumeOcrOn(_currentPage, job: running);
-    final MangaOcrBackgroundEvent? snapshot = running.lastEvent;
-    setState(() {
-      _wholeVolumeOcrRunning = true;
-      _wholeVolumeOcrDone = snapshot?.pagesDone ?? 0;
-      _wholeVolumeOcrTotal = snapshot?.pagesTotal ?? 0;
-      _wholeVolumeOcrUploading = snapshot?.uploading ?? false;
-      _wholeVolumeOcrAcceleration = null;
-      _wholeVolumeOcrDegradeNotified = false;
-    });
-    _wholeVolumeOcrSubscription = running.events
-        .asyncMap(_handleWholeVolumeOcrEvent)
-        .listen(
-          (_) {},
-          onError: (Object error, StackTrace stack) {
-            ErrorLogService.instance.log(
-              'MangaFushiPage.wholeVolumeOcr',
-              error,
-              stack,
-            );
-            _readAloud._failWaiters(MangaPageTextUnavailableReason.failed);
-            if (!mounted) return;
-            setState(() => _wholeVolumeOcrRunning = false);
-            if (_showSystemOcrSetupFor(running.job.engine, error)) return;
-            FushiToast.show(
-              msg:
-                  '${t.manga_ocr_wizard_failed}: '
-                  '${mangaOcrRunErrorMessage(error)}',
-              severity: ToastSeverity.error,
-            );
-          },
-          onDone: () {
-            _wholeVolumeOcrSubscription = null;
-            _observedOcrJob = null;
-            _readAloud._settleOrphanWaiters();
-            if (mounted && _wholeVolumeOcrRunning) {
-              setState(() => _wholeVolumeOcrRunning = false);
-            }
-          },
-        );
-  }
-
-  Future<void> _handleWholeVolumeOcrEvent(MangaOcrBackgroundEvent event) async {
-    if (!mounted) return;
-    _observeWholeVolumeOcrAcceleration(event.acceleration);
-    if (event.finished) {
-      await _finishWholeVolumeOcr(event);
-      return;
-    }
-    setState(() {
-      _wholeVolumeOcrDone = event.pagesDone;
-      _wholeVolumeOcrTotal = event.pagesTotal;
-      _wholeVolumeOcrUploading = event.uploading;
-    });
-    final MokuroImage? page = event.page;
-    final MokuroPayload? current = _payload;
-    if (page == null || current == null) return;
-    // 按页身份对回本卷的页：event.pageIndex 是任务自己枚举目录得到的页号，目录里
-    // 多一张不在页表里的图时与阅读器页号错开，按它写会把框挂到邻页（反馈
-    // -5BJ11GqOk）。不在页表里的图（任务多识别的那张）没有可挂的页。
-    final int? pageIndex = mangaPageIndexOf(
-      current.images.map((MokuroImage image) => image.url),
-      mangaPageId(page.url),
-    );
-    if (pageIndex == null) return;
-    final List<MokuroImage> images = List<MokuroImage>.of(current.images);
-    // 逐页进度只带 OCR 块：保留这页的 PDF 文字层（与落盘时同一合并规则）。
-    final MokuroImage merged = preservePdfTextLayerPage(
-      current.images[pageIndex],
-      page,
-    );
-    images[pageIndex] = merged;
-    setState(() {
-      _payload = MokuroPayload(images: images, ocr: current.ocr);
-    });
-    _readAloud._pageTextArrived(pageIndex, merged);
-    await _replacePageOcrOverlay(pageIndex, merged);
-  }
-
-  /// 记录并（首次）提示本次任务真正生效的执行后端。
-  ///
-  /// BUG-1163：GPU EP 被插件拒绝时实现会静默重建 CPU 会话；不提示的话用户在
-  /// 整卷 OCR 上只会觉得「怎么这么慢」，无从判断自己根本没在用 GPU。
-  void _observeWholeVolumeOcrAcceleration(MangaOcrAcceleration? acceleration) {
-    if (acceleration == null) return;
-    if (identical(acceleration, _wholeVolumeOcrAcceleration)) return;
-    setState(() => _wholeVolumeOcrAcceleration = acceleration);
-    if (!acceleration.degraded || _wholeVolumeOcrDegradeNotified) return;
-    _wholeVolumeOcrDegradeNotified = true;
-    FushiToast.show(
-      msg: t.manga_ocr_acceleration_degraded(
-        engine: acceleration.label,
-        reason: acceleration.degradeReasons.join('; '),
-      ),
-      severity: ToastSeverity.warning,
-    );
   }
 
   /// 当前 WebView 窗口文档里已挂上 OCR 框的页（[_replaceSpreadOcr] 维护的窗口）。
@@ -5306,52 +2414,202 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _upscaleAfterOcrChange(pageIndex);
   }
 
-  Future<void> _finishWholeVolumeOcr(MangaOcrBackgroundEvent event) async {
-    // 落盘已由注册表在转发 finished 之前完成（BUG-2449）；这里只刷新本页显示。
-    final MokuroPayload? payload = _observedOcrJob?.result;
-    if (payload == null || !mounted) return;
-    setState(() {
-      _payload = payload;
-      _volumeOcrSettled = true;
-      _volumeOcrRelayoutCandidate = isMangaOcrRelayoutCandidate(payload.ocr);
-      _wholeVolumeOcrDone = event.pagesTotal;
-      _wholeVolumeOcrTotal = event.pagesTotal;
-      _wholeVolumeOcrUploading = false;
-      _wholeVolumeOcrRunning = false;
-    });
-    _readAloud._volumeSettled(payload);
-    for (final int pageIndex in _loadedPageIndices()) {
-      if (pageIndex >= 0 && pageIndex < payload.images.length) {
-        await _replacePageOcrOverlay(pageIndex, payload.images[pageIndex]);
-      }
-    }
-    // 整卷 OCR 只是就地重写已入库书的 manga.json，没有发生任何导入：这里必须用
-    // OCR 语义的文案，不能复用向导的「漫画已导入」（用户在阅读器里跑完 OCR 却看到
-    // 「导入已完成」）。
-    FushiToast.show(msg: t.manga_ocr_done, severity: ToastSeverity.success);
+  // ── MangaReaderInputHost ─────────────────────────────────────────────
+
+  @override
+  bool get inputHostAlive => mounted;
+
+  @override
+  FushiShortcutRegistry get inputHostRegistry => appModel.shortcutRegistry;
+
+  @override
+  bool get inputHostReverseArrowPageTurn =>
+      appModel.prefsRepo.mangaReverseArrowPageTurn;
+
+  @override
+  bool get inputHostRtl => _spreadDirection == 'rtl';
+
+  @override
+  MangaReadingMode get inputHostMode => _mode;
+
+  @override
+  bool get inputHostDictionaryShown => isDictionaryShown;
+
+  @override
+  void inputHostClearDictionary() => clearDictionaryResult();
+
+  @override
+  bool get inputHostReadAloudActive => _readAloud.active;
+
+  @override
+  bool get inputHostTurnInFlight =>
+      !_turnQueue.isIdle || _navigating || _switchingChapter;
+
+  @override
+  Duration get inputHostTurnAnimation =>
+      pageTurnAnimationDuration(_effectivePageAnimation, _pageAnimationSpeed);
+
+  @override
+  bool get inputHostSourceReviewActive => _sourceReviewActive;
+
+  @override
+  Future<Object?>? inputHostEvaluateJavascript(String source) =>
+      _controller?.evaluateJavascript(source: source);
+
+  @override
+  void inputHostChanged() {
+    if (mounted) setState(() {});
   }
 
-  /// HUD 取消按钮：这是用户**真停**任务的入口（区别于退出页面的仅不再观察）。
-  void _cancelWholeVolumeOcr() {
-    // 用户真停了：本页实例里不再自动把这一卷排回去（重开这卷才会续跑）。
-    final String? directory = rootRegistry.tryResolveNullable(
-      _bookRow?.extractDir,
+  @override
+  void inputHostTouchStudy() => _study.touch();
+
+  @override
+  void inputHostToggleFullscreen() =>
+      unawaited(_fullscreen.toggleWindowFullscreen());
+
+  @override
+  void inputHostToggleChrome() => _chrome.toggleVisible();
+
+  @override
+  void inputHostOpenStatistics() => unawaited(_openMangaStatistics());
+
+  @override
+  void inputHostToggleStudyClock() => _toggleStudyClockManualPause();
+
+  @override
+  void inputHostToggleBookmark() =>
+      unawaited(_toggleBookmarkHere(_bookmarkOnScreen()));
+
+  @override
+  void inputHostReadAloudShortcut(MangaReaderInputAction action) =>
+      _readAloud.onShortcut(action);
+
+  @override
+  void inputHostExit() => unawaited(Navigator.of(context).maybePop());
+
+  @override
+  void inputHostTurn({required bool forward}) {
+    final String turn = forward ? 'next' : 'prev';
+    unawaited(
+      _mode.isContinuous ? _jumpToPageAnchor(turn) : _onMangaTurn(turn),
     );
-    if (directory != null) _volumeOcrScheduledDirs.add(directory);
-    unawaited(_ocrRegistry.cancel(widget.bookKey));
-    unawaited(_wholeVolumeOcrSubscription?.cancel());
-    _wholeVolumeOcrSubscription = null;
-    _observedOcrJob = null;
-    _readAloud._failWaiters(MangaPageTextUnavailableReason.cancelled);
-    if (mounted) {
-      setState(() {
-        _wholeVolumeOcrRunning = false;
-        _wholeVolumeOcrDone = 0;
-        _wholeVolumeOcrTotal = 0;
-        _wholeVolumeOcrUploading = false;
-      });
-    }
   }
+
+  // ── MangaReaderOcrHost ───────────────────────────────────────────────
+
+  @override
+  bool get ocrHostAlive => mounted;
+
+  @override
+  String get ocrHostBookKey => widget.bookKey;
+
+  @override
+  EpubBookRow? get ocrHostBookRow => _bookRow;
+
+  @override
+  MokuroPayload? get ocrHostPayload => _payload;
+
+  @override
+  MangaReaderSession? get ocrHostPageSession => _pageSession;
+
+  @override
+  int get ocrHostCurrentPage => _currentPage;
+
+  @override
+  bool get ocrHostStreamingChapter => _streamingChapter;
+
+  @override
+  bool get ocrHostChapterNotDownloaded => _chapterNotDownloaded;
+
+  @override
+  bool get ocrHostLoadFailed => _loadFailed;
+
+  @override
+  bool get ocrHostSourceReviewActive => _sourceReviewActive;
+
+  @override
+  String get ocrHostVolumeTitle => _loader.volumeDisplayTitle;
+
+  @override
+  String get ocrHostTrigger => _readerPreferences.ocrTrigger;
+
+  @override
+  MangaOcrWizardEngines ocrHostEngines() =>
+      widget.ocrEnginesOverride ??
+      MangaOcrWizardEngines.resolve(context: context, db: appModel.database);
+
+  @override
+  Future<bool> ocrHostConfirmLensUpload() =>
+      (widget.lensDisclosureOverride ?? ensureGoogleLensDisclosure)(context);
+
+  @override
+  Future<MangaOcrBackgroundJob?> ocrHostOpenRerunWizard(
+    EpubBookRow row,
+    int startPage,
+  ) => MangaModule.openBookOcr(
+    context: context,
+    db: appModel.database,
+    book: row,
+    startPage: startPage,
+    onlyMissing: false,
+  );
+
+  @override
+  void ocrHostShowSystemOcrSetup() {
+    unawaited(
+      showSystemOcrSetupDialog(
+        context,
+        language: appModel.prefsRepo.mangaOcrLensLanguage,
+        setup: widget.systemOcrSetupOverride ?? const MethodChannelSystemOcr(),
+      ),
+    );
+  }
+
+  @override
+  void ocrHostApplyPayload(MokuroPayload payload) {
+    setState(() => _payload = payload);
+  }
+
+  @override
+  Future<void> ocrHostReplacePageOverlay(int pageIndex, MokuroImage page) =>
+      _replacePageOcrOverlay(pageIndex, page);
+
+  @override
+  Set<int> ocrHostLoadedPageIndices() => _loadedPageIndices();
+
+  @override
+  void ocrHostChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void ocrHostPageRecognized() => _companion.publishNow();
+
+  @override
+  Iterable<int> get ocrPendingTextPages => _readAloud.waitingPages;
+
+  @override
+  void ocrPageTextArrived(int pageIndex, MokuroImage page) =>
+      _readAloud._pageTextArrived(pageIndex, page);
+
+  @override
+  void ocrPageTextFailed(int pageIndex) =>
+      _readAloud._pageTextFailed(pageIndex);
+
+  @override
+  void ocrPageTextUnavailable(MangaPageTextUnavailableReason reason) =>
+      _readAloud._failWaiters(reason);
+
+  @override
+  void ocrPageTextSourcesChanged() => _readAloud._settleOrphanWaiters();
+
+  @override
+  void ocrVolumeTextSettled(MokuroPayload payload) =>
+      _readAloud._volumeSettled(payload);
+
+  @override
+  void ocrVolumeTextRecovered() => _readAloud._recheckAudioAgainstOcr();
 
   // ── 查词（L7）────────────────────────────────────────────────────────
 
@@ -5385,51 +2643,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     );
   }
 
-  /// Capture the exact OCR page for subsequent mining. Local imports resolve
-  /// synchronously; online chapters materialise that one page through the
-  /// session cache. A generation guard prevents a slow old selection from
-  /// overwriting a newer click.
-  Future<void> _selectPageForMining(int? pageIndex) async {
-    final int generation = ++_miningPageGeneration;
-    _miningPageIndex = pageIndex;
-    _miningChapterId = _shelfChapterKey;
-    _miningPageImagePath = null;
-    if (pageIndex == null) return;
-
-    final MokuroPayload? payload = _payload;
-    final String? imagesDir = _imagesDir;
-    if (payload == null ||
-        imagesDir == null ||
-        pageIndex < 0 ||
-        pageIndex >= payload.images.length) {
-      return;
-    }
-
-    final String? local = resolveMangaPageImage(payload, imagesDir, pageIndex);
-    if (local != null) {
-      _miningPageImagePath = local;
-      return;
-    }
-
-    final MangaReaderSession? session = _pageSession;
-    if (session == null || pageIndex >= session.pageCount) return;
-    try {
-      final File? file = await session.localFile(pageIndex);
-      if (!mounted || generation != _miningPageGeneration) return;
-      _miningPageImagePath = file != null && await file.exists()
-          ? file.path
-          : null;
-    } on Object catch (error, stack) {
-      ErrorLogService.instance.log(
-        'MangaFushiPage.selectedCardImage',
-        error,
-        stack,
-      );
-    }
-  }
-
-  /// 处理 OCR 文字命中后的选词 payload：记录所在句子（喂制卡/收藏）并在选区矩形上开查词
-  /// 弹窗。词/句/矩形契约由纯函数 [dispatchMangaSelection] 承担（可单测）。
+  /// 处理 OCR 文字命中后的选词 payload：查词与制卡上下文由
+  /// [MangaLookupMiningController.processSelection] 处理，这里只接手柄查词模式。
   ///
   /// [controllerLookup] 是手柄查词模式盖在 payload 上的令牌（点按 / 悬停为 null）：
   /// 认领到对应请求时，查询词截到它的右端上限，查完把高亮长度（无结果 / 去了副屏
@@ -5442,7 +2657,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         ?.takeRequest(controllerLookup);
     int matched = 0;
     try {
-      matched = await _processMangaSelection(
+      matched = await _lookup.processSelection(
         data,
         maxQueryGraphemes: request?.maxGraphemes,
         measureMatch: request != null,
@@ -5452,652 +2667,106 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     }
   }
 
-  /// [processMangaSelection] 的本体；返回命中高亮长度（字素数），没查 / 无结果时为 0。
-  /// 路由去副屏（副屏不回报命中长度）时，[measureMatch]（手柄查词模式）为 true 就在
-  /// 本机按同一查询量出命中长度（[measureLookupMatchGraphemes]），否则 0。
-  Future<int> _processMangaSelection(
-    ReaderSelectionData data, {
-    int? maxQueryGraphemes,
-    bool measureMatch = false,
-  }) async {
-    if (!mounted) return 0;
-    int matched = 0;
-    _miningTextRect = _sentenceRectOf(data);
-    _miningSentenceBlocks = _sentenceBlocksOf(data);
-    // 查后从句首重播要知道查的是哪句（弹窗或副屏随后打开时认领，BUG-5024）。
-    _readAloud.noteLookupSentence(_miningSentenceBlocks);
-    final Size screen = MediaQuery.of(context).size;
-    await dispatchMangaSelection(
-      data,
-      fallbackScreen: Size(screen.width, screen.height - _chromeTopInset),
-      viewportOrigin: Offset(0, _chromeTopInset),
-      maxQueryGraphemes: maxQueryGraphemes,
-      selectPageForMining: _selectPageForMining,
-      // 弹窗栈与 WebView 同是全出血 sibling（见 build 里的「屏幕尺寸 Stack」），
-      // 坐标空间就是整屏 [screen]。
-      chooseAnchor: (Rect groupRect, Rect? glyphRect, bool verticalWriting) =>
-          choosePopupAnchor(
-            preferred: groupRect,
-            fallback: glyphRect,
-            screen: screen,
-            verticalWriting: verticalWriting,
-          ),
-      setSentence: (String sentence) {
-        // TODO-956 下限兜底：句子派生不出时退回词本身，绝不让收藏/制卡拿到空句。
-        final String resolved =
-            ReaderSelectionScripts.resolveCurrentSentenceText(
-              sentence,
-              data.text,
-            );
-        _lastSentence = resolved;
-        _lastSentenceOffset = data.sentenceOffset;
-        appModel.currentMediaSource?.setCurrentSentence(
-          selection: FushiTextSelection(text: resolved),
-        );
-      },
-      search: (String term, Rect selectionRect, bool verticalWriting) async {
-        // Dual-screen: the companion's Lookup tab shows it when it is up.
-        if (await routeCompanionLookup(text: term, sentence: _lastSentence)) {
-          if (measureMatch && mounted) {
-            matched = await measureLookupMatchGraphemes(appModel, term);
-          }
-          return;
-        }
-        if (!mounted) return;
-        // 查词时暂停在发起这一刻同步按住（与小说阅读器 `_pauseForLookup` 同一时点）：
-        // 不等弹窗报「渲染完成」——热槽复用 / 渲染超时兜底 / 无结果占位都不报或报得
-        // 很晚，播放会一直响到关弹窗（反馈 WrLFAXNkSw）。路由到副屏的查词由副屏那边
-        // 的 companion 来源按住，这里只管页内弹窗；关弹窗仍由 [onAllPopupsDismissed]
-        // 放手。
-        _readAloud.lookupOpened(MangaLookupSource.page);
-        _popupVerticalWriting = verticalWriting;
-        prunePopupStack(0);
-        final int highlightCount = await searchDictionaryResult(
-          searchTerm: term,
-          selectionRect: selectionRect,
-          // Shift 悬停扫过 OCR 字时 JS 回传 fromHover，记成悬停查词。
-          origin: data.fromHover ? LookupOrigin.hover : LookupOrigin.explicit,
-        );
-        matched = lookupMatchedGraphemes(term, highlightCount);
-        if (!mounted) return;
-        unawaited(_highlightMangaSelection(highlightCount));
-      },
-    );
-    return matched;
-  }
+  // ── 制卡（L7）：BaseSourcePageState 契约，一行转发 ─────────────────────
 
-  /// 选区那句话在原页图上的归一化矩形：组号映射回该页 OCR 块求并集（同一次分组，
-  /// 见 [mangaSentenceGroupBlockIndices]）。旧 payload / 无 OCR 时为 null。
-  ({int pageIndex, Rect rect})? _sentenceRectOf(ReaderSelectionData data) {
-    final int? pageIndex = data.mangaPageIndex;
-    final int? group = data.mangaSentenceGroup;
-    final MokuroPayload? payload = _payload;
-    if (pageIndex == null ||
-        group == null ||
-        payload == null ||
-        pageIndex < 0 ||
-        pageIndex >= payload.images.length) {
-      return null;
-    }
-    final Rect? rect = mangaSentenceGroupNormalizedRect(
-      payload.images[pageIndex],
-      group,
-    );
-    return rect == null ? null : (pageIndex: pageIndex, rect: rect);
-  }
-
-  /// 选区那句话的 OCR 块下标（与 [_sentenceRectOf] 同一次分组）。旧 payload / 无 OCR /
-  /// 组号映射不到块时为 null。
-  ({int pageIndex, List<int> blocks})? _sentenceBlocksOf(
-    ReaderSelectionData data,
-  ) {
-    final int? pageIndex = data.mangaPageIndex;
-    final int? group = data.mangaSentenceGroup;
-    final MokuroPayload? payload = _payload;
-    if (pageIndex == null ||
-        group == null ||
-        payload == null ||
-        pageIndex < 0 ||
-        pageIndex >= payload.images.length) {
-      return null;
-    }
-    final List<int> blocks = mangaSentenceGroupBlockIndices(
-      payload.images[pageIndex],
-      group,
-    );
-    return blocks.isEmpty ? null : (pageIndex: pageIndex, blocks: blocks);
-  }
-
-  /// 制卡句子音频：本卷登记过漫画有声成品、清单仍对得上本卷当前 OCR、查词句子的块落
-  /// 在某一句里时，从那一句的音频裁出（[resolveMangaMiningAudioClip]），写进新临时目录。
-  /// 其余情况（含在线直读章、裁片失败）返回 null，卡片照常做、不带句子音频——句子音频
-  /// 不做 TTS 兜底（BUG-172）。参数都是调用方在第一个 await 前定格的快照。
-  ///
-  /// 句子音频跟随播放音量（d7mXlstcv9，与有声书卡同一开关同一套换算）：[liveVolume]
-  /// 是本卷正在朗读时播放器的音量；没在朗读时取本卷记住的有声音量（下次起播就是它，
-  /// 所听即所得）。开关关 → 原始电平。
-  Future<({String path, Directory dir})?> _mangaSentenceAudio({
-    required MokuroPayload? payload,
-    required int pageIndex,
-    required List<int> blocks,
-    required double? liveVolume,
-  }) async {
-    if (payload == null) return null;
-    Directory? dir;
-    try {
-      final MangaMiningAudioClip? clip = resolveMangaMiningAudioClip(
-        registration: await loadMangaAudio(appModel.database, widget.bookKey),
-        payload: payload,
-        pageIndex: pageIndex,
-        blocks: blocks,
-        headPadMs: appModel.prefsRepo.miningAudioHeadPadMs,
-        tailPadMs: appModel.prefsRepo.miningAudioTailPadMs,
-      );
-      if (clip == null || !await File(clip.inputPath).exists()) return null;
-      dir = await createScratchTemp('fushi_manga_sentence_audio_');
-      final MiningMediaCompression compression = MiningMediaCompression.resolve(
-        imageTier: appModel.prefsRepo.miningImageQuality,
-        audioTier: appModel.prefsRepo.miningAudioQuality,
-      );
-      final bool followVolume =
-          appModel.prefsRepo.miningAudioFollowPlaybackVolume;
-      final double? gainDb = audiobookMiningClipGainDb(
-        followPlayback: followVolume,
-        volume: followVolume
-            ? liveVolume ??
-                  await AudiobookRepository(
-                    appModel.database,
-                  ).readVolume(widget.bookKey)
-            : null,
-        curve: audiobookPlaybackVolumeCurve,
-      );
-      String? failure;
-      final String? path = await TtsChannel.instance.extractAudioSegment(
-        inputPath: clip.inputPath,
-        startMs: clip.range.startMs,
-        endMs: clip.range.endMs,
-        outputPath: p.join(
-          dir.path,
-          'sentence.${immersionMiningAudioExtension()}',
-        ),
-        audioChannels: compression.audioChannels,
-        audioBitrate: compression.audioBitrate,
-        gainDb: gainDb,
-        onFailure: (String summary) => failure = summary,
-      );
-      if (path == null) {
-        ErrorLogService.instance.logDiagnostic(
-          'MangaFushiPage.miningSentenceAudio',
-          'sentence audio export failed: ${failure ?? 'unknown'}',
-        );
-        unawaited(_deleteTempDir(dir));
-        return null;
-      }
-      return (path: path, dir: dir);
-    } on Exception catch (error, stack) {
-      ErrorLogService.instance.log(
-        'MangaFushiPage.miningSentenceAudio',
-        error,
-        stack,
-      );
-      if (dir != null) unawaited(_deleteTempDir(dir));
-      return null;
-    }
-  }
-
-  // ── 制卡（L7）────────────────────────────────────────────────────────
-
-  /// 「高级制卡」对话框的漫画图片分区：原页图 + 裁切预选。漫画没有句子音频 / 视频图。
-  /// 只在知道查词命中的是哪一页时提供（旧 payload 不知道页，裁了也对不上）。
   @override
   Future<AdvancedMiningSections> buildAdvancedMiningSections({
     required String matched,
-  }) async {
-    final int? pageIndex = _miningPageIndex;
-    final MangaReaderSession? session = _pageSession;
-    if (pageIndex == null ||
-        session == null ||
-        pageIndex < 0 ||
-        pageIndex >= session.pageCount) {
-      return AdvancedMiningSections.none;
-    }
-    final ({int pageIndex, Rect rect})? text = _miningTextRect;
-    final Rect? textRect = text != null && text.pageIndex == pageIndex
-        ? text.rect
-        : null;
-    final bool panelModelAvailable = await _panels.ensureDetector() != null;
-    if (!mounted) return AdvancedMiningSections.none;
+  }) => _lookup.buildAdvancedMiningSections();
 
-    // 预览与预选共用一次取页（在线章节可能要走网络 / 会话缓存）。
-    Future<Uint8List?>? pageBytes;
-    Future<Uint8List?> loadPage() =>
-        pageBytes ??= _loadMiningPageBytes(session, pageIndex);
-
-    Future<MangaCropSuggestions?> loadSuggestions() async {
-      final Uint8List? bytes = await loadPage();
-      if (bytes == null || !mounted) return null;
-      final ({int width, int height})? size = await mangaPageOrientedSizeAsync(
-        bytes,
-      );
-      if (size == null || !mounted) return null;
-      final List<Rect> panels = await _miningPanels(pageIndex);
-      return computeMangaCropSuggestions(
-        pageIndex: pageIndex,
-        pageSize: Size(size.width.toDouble(), size.height.toDouble()),
-        panels: panels,
-        textRect: textRect,
-      );
-    }
-
-    return AdvancedMiningSections(
-      mangaImage: AdvancedMiningMangaImageSection(
-        loadPage: loadPage,
-        loadSuggestions: loadSuggestions,
-        panelModelAvailable: panelModelAvailable,
-        // 下载完成由 downloadMangaPanelModel 推进模型修订号，本页的「不可用」缓存随之
-        // 失效（见 [MangaPanelNavigator]），紧接着的预选就能用上分镜。
-        downloadPanelModel: kMangaPanelModelManifest.isVerified
-            ? () => downloadMangaPanelModel()
-            : null,
-        panelModelSizeBytes: kMangaPanelModelManifest.bytes,
-      ),
-    );
-  }
-
-  Future<Uint8List?> _loadMiningPageBytes(
-    MangaReaderSession session,
-    int pageIndex,
-  ) async {
-    try {
-      return (await session.page(pageIndex)).bytes;
-    } on Object catch (error, stack) {
-      ErrorLogService.instance.log(
-        'MangaFushiPage.advancedMiningPage',
-        error,
-        stack,
-      );
-      return null;
-    }
-  }
-
-  /// 制卡页 [pageIndex] 是否条漫长条（按 mokuro 给的原始像素尺寸，见
-  /// [isMangaStripPage]）。看的是页面形状而不是阅读模式：普通漫画用 webtoon 模式
-  /// 读时每页仍有分镜格，照样可以裁到分镜。没有 payload / 页越界 → false。
-  bool _isStripPage(int pageIndex) {
-    final MokuroPayload? payload = _payload;
-    if (payload == null || pageIndex < 0) return false;
-    if (pageIndex >= payload.images.length) return false;
-    final MokuroSize size = payload.images[pageIndex].size;
-    return isMangaStripPage(width: size.width, height: size.height);
-  }
-
-  /// 制卡用的分镜（归一化 [Rect]，阅读顺序）。条漫长条页没有分镜格；模型不可用 /
-  /// 检测失败时为空——调用方据此退回文本外扩（对话框）或整页（一键制卡）。
-  Future<List<Rect>> _miningPanels(int pageIndex) async {
-    if (_isStripPage(pageIndex)) return const <Rect>[];
-    if (await _panels.ensureDetector() == null) return const <Rect>[];
-    final PanelDetectionResult result = await _panels.detect(pageIndex);
-    if (!result.usable) return const <Rect>[];
-    return result.panels.map(mangaPanelToRect).toList(growable: false);
-  }
-
-  /// 一键制卡「默认裁到所在分镜」：这句话所在分镜；没有文本位置 / 模型不可用 /
-  /// 检测无命中一律 null（整页）。不按文本外扩去裁——自动裁错比不裁更糟。
-  Future<Rect?> _autoPanelCropRect(int pageIndex, Rect? textRect) async {
-    if (textRect == null) return null;
-    final List<Rect> panels = await _miningPanels(pageIndex);
-    return mangaContainingPanel(panels, textRect);
-  }
-
-  /// 从原页图（[pageImage] 文件，不是屏幕渲染）裁出 [crop]，按制卡图片质量档缩放编码，
-  /// 写进一个新临时目录。解码失败（如 AVIF）/ 读写失败返回 null，调用方用整页原图。
-  Future<({String path, Directory dir})?> _writeCroppedCover(
-    String pageImage,
-    Rect crop, {
-    List<MiningMosaicRegion> mosaic = const <MiningMosaicRegion>[],
-  }) async {
-    Directory? dir;
-    try {
-      final Uint8List bytes = await File(pageImage).readAsBytes();
-      final MiningMediaCompression compression = MiningMediaCompression.resolve(
-        imageTier: appModel.prefsRepo.miningImageQuality,
-        audioTier: appModel.prefsRepo.miningAudioQuality,
-      );
-      final MangaPageCropResult? cropped = await cropMangaPageAsync(
-        bytes,
-        left: crop.left,
-        top: crop.top,
-        right: crop.right,
-        bottom: crop.bottom,
-        maxLongEdge: compression.screenshotMaxLongEdge,
-        quality: compression.screenshotQuality,
-        mosaic: mosaic,
-      );
-      if (cropped == null) {
-        ErrorLogService.instance.logDiagnostic(
-          'MangaFushiPage.cropCover',
-          'page image not decodable (${p.extension(pageImage)}), '
-              'using whole page',
-        );
-        return null;
-      }
-      dir = await createScratchTemp('fushi_manga_crop_');
-      // 扩展名跟着真实编码走：两个 Anki 后端都按扩展名推导媒体类型。
-      final File out = File(p.join(dir.path, 'card.${cropped.extension}'));
-      await out.writeAsBytes(cropped.bytes, flush: true);
-      return (path: out.path, dir: dir);
-    } on Exception catch (error, stack) {
-      ErrorLogService.instance.log('MangaFushiPage.cropCover', error, stack);
-      if (dir != null) unawaited(_deleteTempDir(dir));
-      return null;
-    }
-  }
-
-  Future<void> _deleteTempDir(Directory dir) async {
-    try {
-      if (await dir.exists()) await dir.delete(recursive: true);
-    } on Object catch (error, stack) {
-      ErrorLogService.instance.log('MangaFushiPage.cropCleanup', error, stack);
-    }
-  }
-
-  /// 查词弹窗里点「+」制卡。句子 = 最近一次查词的框内句（气泡即句子）；卡图 =
-  /// **本次 OCR 命中页的文件路径**（旧 payload 才回退当前 spread 首页），直接传路径
-  /// 经 [AnkiMiningContext.coverPath] 走 `{book-cover}`/`{card-image}` 通道。句子音频
-  /// 只在本卷有漫画有声成品且命中这句时给（[_mangaSentenceAudio]），否则为 null。
   @override
   Future<MinePopupResult> onMineFromPopup(Map<String, String> fields) =>
-      _mineFromPopup(fields);
-
-  /// 新制与覆写（[overwriteNoteId] 非空，点 ✓ 选「覆盖这张」）共用这一条：句子、卡图
-  /// （裁切 / 打码 / NSFW 模糊）、句子音频、出处链接都按同一份口径算，只有最后一步
-  /// 分到 `mineEntry` / `updateMinedNote`。BUG-4933：此前覆写落到基类的空实现，点了
-  /// 「覆盖」什么也不写、也不报错。覆写不计入制卡统计 / 历史，也不给「撤销」（撤销 =
-  /// 删卡，会把被覆写的旧卡一并删掉）。
-  Future<MinePopupResult> _mineFromPopup(
-    Map<String, String> fields, {
-    int? overwriteNoteId,
-  }) async {
-    // 本次请求的「高级制卡」覆盖项、制卡页与句子矩形都在第一个 await 之前同步读齐：
-    // 制卡排队期间用户可能已经点了别的字，页面状态会被新选区改写。
-    final MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(
-      fields,
-    );
-    final int? miningPageIndex = _miningPageIndex;
-    final ({int pageIndex, Rect rect})? miningText = _miningTextRect;
-    final Rect? miningTextRect =
-        miningText != null && miningText.pageIndex == miningPageIndex
-        ? miningText.rect
-        : null;
-    final ({int pageIndex, List<int> blocks})? miningBlocks =
-        _miningSentenceBlocks;
-    final List<int>? miningSentenceBlocks =
-        miningBlocks != null && miningBlocks.pageIndex == miningPageIndex
-        ? miningBlocks.blocks
-        : null;
-    // 句子音频跟随播放音量：本卷正在朗读时的播放器音量，同样在第一个 await 前定格。
-    final MangaAudioPlaybackDriver? readAloudAudio = _readAloud.audio;
-    final double? miningAudioVolume =
-        readAloudAudio != null &&
-            !readAloudAudio.isDisposed &&
-            readAloudAudio.bookKey == widget.bookKey
-        ? readAloudAudio.volume
-        : null;
-    // 在线直读章不取成品音频（与 OCR「未下载不识别」一致）。
-    final MokuroPayload? miningPayload = _streamingChapter ? null : _payload;
-    final MangaCardImagePlan imagePlan = resolveMangaCardImagePlan(
-      overrides: overrides,
-      miningPageIndex: miningPageIndex,
-      cropToPanelByDefault: appModel.prefsRepo.mangaMiningCropToPanel,
-      stripPage: miningPageIndex != null && _isStripPage(miningPageIndex),
-    );
-    final String? planDiagnostic = imagePlan.diagnostic;
-    if (planDiagnostic != null) {
-      ErrorLogService.instance.logDiagnostic(
-        'MangaFushiPage.miningCrop',
-        planDiagnostic,
-      );
-    }
-    Directory? cropTempDir;
-    Directory? sentenceAudioTempDir;
-    final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
-    final SourceReviewSession? reviewSession = _sourceReviewSession;
-    final String? bookUid = _bookUid;
-    final String? title = _bookRow?.title;
-    final int sentenceOffset = _lastSentenceOffset;
-    final String rawPayloadJson = jsonEncode(fields);
-    final CardSourceLink? sourceLink = bookUid == null
-        ? null
-        : CardSourceLink(
-            kind: CardSourceKind.manga,
-            uid: bookUid,
-            bookKey: widget.bookKey,
-            sourceId:
-                reviewSession?.link.sourceId ?? CardSourceLink.newSourceId(),
-            pageIndex: _miningPageIndex ?? _currentPage,
-            chapterId: _miningPageIndex == null
-                ? _shelfChapterKey
-                : _miningChapterId,
-          );
-    try {
-      final String sentence = _lastSentence.isNotEmpty
-          ? _lastSentence
-          : (fields['sentence'] ?? '');
-
-      String? coverPath;
-      String? pageImage = _miningPageIndex == null
-          ? _currentPageImagePath
-          : _miningPageImagePath;
-      // 在线直读：翻页那一刻当前页可能还没落进会话缓存，制卡时现取一次。
-      if (pageImage == null && _miningPageIndex == null && _streamingChapter) {
-        pageImage = (await _currentMangaPageFile())?.path;
-      }
-      if (imagePlan.kind != MangaCardImageKind.omit &&
-          pageImage != null &&
-          File(pageImage).existsSync()) {
-        // mokuro 页图自带合法图片扩展名；仅无扩展名的裁剪输出需要补 .png（M2）。
-        coverPath = await ensureMangaCoverPng(pageImage);
-        final Rect? cropRect = switch (imagePlan.kind) {
-          MangaCardImageKind.crop => imagePlan.crop,
-          MangaCardImageKind.autoPanel => await _autoPanelCropRect(
-            miningPageIndex!,
-            miningTextRect,
-          ),
-          MangaCardImageKind.wholePage || MangaCardImageKind.omit => null,
-        };
-        if (cropRect != null) {
-          // 从原图裁；任何一步失败都保留上面的整页原图，不让裁切弄丢卡图。
-          // 例外：用户打了码——失败就不要卡图，绝不把没打码的整页送进卡片。
-          final ({String path, Directory dir})? cropped =
-              await _writeCroppedCover(
-                pageImage,
-                cropRect,
-                mosaic: imagePlan.mosaic,
-              );
-          if (cropped != null) {
-            coverPath = cropped.path;
-            cropTempDir = cropped.dir;
-          } else if (imagePlan.mosaic.isNotEmpty) {
-            coverPath = null;
-            ErrorLogService.instance.logDiagnostic(
-              'MangaFushiPage.miningMosaic',
-              'mosaic failed, card image omitted',
-            );
-          }
-        }
-      }
-
-      // NSFW 漫画 +「制卡图片也模糊」：页图 / 裁切图换成模糊副本（失败则不带图）。
-      coverPath = await resolveNsfwCardImagePath(
-        db: appModel.database,
-        path: coverPath,
-        blurCardImages: appModel.prefsRepo.blurNsfwCardImages,
-        kind: TagHostKind.epub,
-        entryKey: widget.bookKey,
-      );
-      // 句子音频：漫画有声成品里命中这句的那一句（设计 §3）；「高级制卡」选了不要音频
-      // 就不取。
-      String? sentenceAudioPath;
-      if (miningPageIndex != null &&
-          miningSentenceBlocks != null &&
-          !(overrides?.omitAudio ?? false)) {
-        final ({String path, Directory dir})? audio = await _mangaSentenceAudio(
-          payload: miningPayload,
-          pageIndex: miningPageIndex,
-          blocks: miningSentenceBlocks,
-          liveVolume: miningAudioVolume,
-        );
-        sentenceAudioPath = audio?.path;
-        sentenceAudioTempDir = audio?.dir;
-      }
-      final AnkiMiningContext miningContext = AnkiMiningContext(
-        sentence: sentence,
-        documentTitle: title,
-        coverPath: coverPath,
-        sentenceAudioPath: sentenceAudioPath,
-        sentenceOffset: sentenceOffset,
-        sourceLink: sourceLink,
-        source: AnkiMiningSource.manga,
-        bookTitleTag: appModel.prefsRepo.autoAddBookNameToTags
-            ? BaseAnkiRepository.sanitizeTitleTag(title)
-            : null,
-      );
-
-      FushiToast.showMine(
-        msg: t.card_mining_pending,
-        status: MineToastStatus.pending,
-        term: fields['expression'],
-        reading: fields['reading'],
-      );
-      final MineOutcome outcome = reviewSession != null
-          ? await runWithLookupPopupHidden(
-              () => reviewSession.mine(
-                rawPayloadJson: rawPayloadJson,
-                context: miningContext,
-              ),
-            )
-          : overwriteNoteId != null
-          ? await repo.updateMinedNote(
-              noteId: overwriteNoteId,
-              rawPayloadJson: rawPayloadJson,
-              context: miningContext,
-            )
-          : await repo.mineEntry(
-              rawPayloadJson: rawPayloadJson,
-              context: miningContext,
-            );
-      final described = describeMineOutcome(
-        outcome,
-        overwrite: reviewSession != null || overwriteNoteId != null,
-      );
-      if (described.record && reviewSession == null) {
-        unawaited(_recordMinedCount());
-        unawaited(
-          _recordMinedSentence(
-            fields: fields,
-            sentence: sentence,
-            title: title,
-            // 在线章的页码离开章身份没有意义（制卡历史没有章 key 列），只给本地卷记页。
-            pageIndex: sourceLink?.chapterId == null
-                ? sourceLink?.pageIndex
-                : null,
-            noteId: outcome.noteId,
-          ),
-        );
-      }
-      if (described.success) {
-        FushiToast.showMine(
-          msg: described.message,
-          status: described.status,
-          detail: described.detail,
-          term: fields['expression'],
-          reading: fields['reading'],
-          // 反馈 JNyykxvuY9：成功带「撤销」；进待发队列带「查看队列」；复习库要升级带「打开复习」。
-          action: reviewSession != null || overwriteNoteId != null
-              ? null
-              : mineResultToastAction(repo, outcome),
-        );
-        return MinePopupResult.mined(outcome);
-      }
-      // BUG-1908/1915：重复 ≠ 没制成，见 MinePopupResult.duplicate；
-      // 失败结局一律经 .failed(outcome) 这一个入口，别在各表面散写判据。
-      // 失败原因交给弹窗就地说，不另弹 toast（见 MinePopupResult.message）。
-      return MinePopupResult.failed(outcome, message: described.message);
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('MangaFushiPage.onMineFromPopup', e, stack);
-      return const MinePopupResult();
-    } finally {
-      // 后端在 mineEntry / 审阅草稿落地时已把卡图读走（草稿库自己拷一份），临时裁图
-      // 到这里就没人要了；与阅读器句子音频临时目录同一处理。
-      final Directory? dir = cropTempDir;
-      if (dir != null) unawaited(_deleteTempDir(dir));
-      final Directory? audioDir = sentenceAudioTempDir;
-      if (audioDir != null) unawaited(_deleteTempDir(audioDir));
-    }
-  }
-
-  /// 制卡历史（收藏夹「制卡」行，可跳回原页）。来源 `manga`，出处 = bookKey + 页码。
-  Future<void> _recordMinedSentence({
-    required Map<String, String> fields,
-    required String sentence,
-    required String? title,
-    required int? pageIndex,
-    required int? noteId,
-  }) async {
-    try {
-      await appModel.database.addMinedSentence(
-        source: kFavoriteSentenceSourceManga,
-        dateKey: FushiDatabase.statDateKeyOf(DateTime.now()),
-        expression: fields['expression'] ?? '',
-        reading: fields['reading'] ?? '',
-        glossary: fields['glossary'] ?? '',
-        sentence: sentence,
-        // 落库快照取 raw 标题（与阅读器同一身份红线），展示端按 bookKey 过门面。
-        documentTitle: title,
-        bookKey: widget.bookKey,
-        pageIndex: pageIndex,
-        noteId: noteId,
-      );
-    } catch (e, stack) {
-      ErrorLogService.instance.log(
-        'MangaFushiPage.recordMinedSentence',
-        e,
-        stack,
-      );
-    }
-  }
-
-  Future<void> _recordMinedCount() async {
-    // P4 写侧收敛：走 DB 复合入口（同事务全局汇总 + per-book 计数），并补上此前
-    // 漏写的书身份（旧代码只写全局 addMiningCount，per-book 恒漏 → 恒等式单边偏差）。
-    final ({String? bookKey, String? title})? identity = lookupBookIdentity;
-    try {
-      await appModel.database.recordMiningEvent(
-        bookKey: identity?.bookKey,
-        title: identity?.title ?? '',
-        sourceType: kStatSourceBook,
-        at: DateTime.now(),
-      );
-    } catch (e, stack) {
-      ErrorLogService.instance.log('MangaFushiPage.recordMined', e, stack);
-    }
-  }
+      _lookup.mine(fields);
 
   @override
   Future<MinePopupResult> onMinedCardActionFromPopup(
     Map<String, String> fields, {
     bool openChooser = false,
   }) => _sourceReviewSession != null
-      ? onMineFromPopup(fields)
+      ? _lookup.mine(fields)
       : super.onMinedCardActionFromPopup(fields, openChooser: openChooser);
 
   @override
   Future<MinePopupResult> onUpdateFromPopup(
     int noteId,
     Map<String, String> fields,
-  ) async {
-    if (_sourceReviewSession != null) return onMineFromPopup(fields);
-    return _mineFromPopup(fields, overwriteNoteId: noteId);
+  ) => _lookup.mine(fields, overwriteNoteId: noteId);
+
+  // ── MangaLookupMiningHost ────────────────────────────────────────────
+
+  @override
+  bool get lookupHostAlive => mounted;
+
+  @override
+  String get lookupHostBookKey => widget.bookKey;
+
+  @override
+  MokuroPayload? get lookupHostPayload => _payload;
+
+  @override
+  String? get lookupHostImagesDir => _imagesDir;
+
+  @override
+  MangaReaderSession? get lookupHostPageSession => _pageSession;
+
+  @override
+  String? get lookupHostChapterKey => _loader.shelfChapterKey;
+
+  @override
+  int get lookupHostCurrentPage => _currentPage;
+
+  @override
+  String? get lookupHostCurrentPageImagePath => _currentPageImagePath;
+
+  @override
+  Future<File?> lookupHostCurrentPageFile() => _currentMangaPageFile();
+
+  @override
+  bool get lookupHostStreamingChapter => _streamingChapter;
+
+  @override
+  String? get lookupHostBookUid => _bookUid;
+
+  @override
+  String? get lookupHostBookTitle => _bookRow?.title;
+
+  @override
+  SourceReviewSession? get lookupHostReviewSession => _sourceReviewSession;
+
+  @override
+  BaseAnkiRepository get lookupHostAnkiRepository =>
+      ref.read(ankiRepositoryProvider);
+
+  @override
+  Size get lookupHostScreenSize => MediaQuery.of(context).size;
+
+  @override
+  double get lookupHostChromeTopInset => _chrome.topInset(context);
+
+  @override
+  InAppWebViewController? get lookupHostWebView => _controller;
+
+  @override
+  void lookupHostSetCurrentSentence(String sentence) {
+    appModel.currentMediaSource?.setCurrentSentence(
+      selection: FushiTextSelection(text: sentence),
+    );
+  }
+
+  @override
+  void lookupHostNoteSentence(MangaLookupSentence? sentence) =>
+      _readAloud.noteLookupSentence(sentence);
+
+  @override
+  void lookupHostOpenedOnPage() =>
+      _readAloud.lookupOpened(MangaLookupSource.page);
+
+  @override
+  double? get lookupHostReadAloudVolume {
+    final MangaAudioPlaybackDriver? audio = _readAloud.audio;
+    return audio != null && !audio.isDisposed && audio.bookKey == widget.bookKey
+        ? audio.volume
+        : null;
   }
 
   // ── 阅读模式覆盖 ─────────────────────────────────────────────────────
@@ -6134,16 +2803,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   Future<void> _toggleReadingMode() async {
     final MokuroPayload? payload = _payload;
     if (_bookRow == null || payload == null) return;
-    final MangaReadingMode next = MangaFushiPage.toggleMangaMode(_mode);
+    final MangaReadingMode next = mangaToggleReadingMode(_mode);
     final int currentPage = mangaFirstPageOfSpread(_spreads, _currentSpread);
     final FushiDatabase db = appModel.database;
     try {
       await (db.update(
         db.epubBooks,
       )..where(($EpubBooksTable t) => t.bookKey.equals(widget.bookKey))).write(
-        EpubBooksCompanion(
-          mangaReadingMode: Value<String?>(MangaFushiPage.modeToDbString(next)),
-        ),
+        EpubBooksCompanion(mangaReadingMode: Value<String?>(next.storageKey)),
       );
       if (_bookRow!.uid.isNotEmpty) {
         // 局部改动走 patch：整行替换会把该书其余覆盖全抹掉，并经 LWW 同步给对端。
@@ -6409,7 +3076,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   );
 
   Future<void> _showChapterPickerUnguarded() async {
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
+    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
     final EpubBookRow? row = _bookRow;
     if (entry == null || row == null) return;
     final Map<String, MangaChapterStateRow> states = row.uid.isEmpty
@@ -6428,7 +3095,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       builder: (BuildContext sheetContext) => MangaChapterDrawer(
         entry: entry,
         states: states,
-        currentChapterKey: _shelfChapterKey,
+        currentChapterKey: _loader.shelfChapterKey,
         downloadedChapterKeys: downloaded,
         initialNewestFirst: appModel.prefsRepo.mangaChapterListNewestFirst,
         onNewestFirstChanged: (bool value) =>
@@ -6440,7 +3107,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       ),
     );
     if (target != null && target >= 0) {
-      if (target != _shelfChapterIndex) {
+      if (target != _loader.shelfChapterIndex) {
         _recordMangaJumpDeparture(source: JumpSource.chapter);
       }
       await _switchToChapter(target);
@@ -6542,8 +3209,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         onEditToolbarLayout: () => unawaited(_showControlLayoutEditor()),
         globalDefaults: appModel.prefsRepo.mangaReaderPreferences
             .copyWithJson(<String, Object?>{
-              if (desktopWindowFullscreenSupported)
-                'fullscreen': _isWindowFullscreen,
+              if (_fullscreen.supported)
+                'fullscreen': _fullscreen.isWindowFullscreen,
               'keepScreenOn': ReaderFushiSource.instance.keepScreenAwake,
             }),
         overrides: override,
@@ -6600,7 +3267,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
                     appModel.prefsRepo.mangaOcrEnginePreference,
                 enginePreferenceSetter: (String value) async {
                   await appModel.prefsRepo.setMangaOcrEnginePreference(value);
-                  unawaited(_maybeStartVolumeOcr());
+                  unawaited(_ocr.maybeStartVolume());
                 },
                 parallelTasksGetter: () =>
                     appModel.prefsRepo.mangaOcrParallelTasks,
@@ -6633,9 +3300,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
               ),
         ),
         supportedDeviceKeys: <String>{
-          if (Platform.isAndroid ||
-              Platform.isIOS ||
-              desktopWindowFullscreenSupported)
+          if (Platform.isAndroid || Platform.isIOS || _fullscreen.supported)
             'fullscreen',
           'keepScreenOn',
           if (Platform.isAndroid) 'invertVolumeKeys',
@@ -6645,7 +3310,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       _readerSettingsOpen = false;
       await _syncAutoScrollPause();
     }
-    if (mounted) unawaited(_maybeStartVolumeOcr());
+    if (mounted) unawaited(_ocr.maybeStartVolume());
   }
 
   /// 重新读这本书的每作品覆盖、与全局默认合并后应用到当前会话。
@@ -6684,18 +3349,20 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       }
     }
     if (!mounted) return;
-    final MangaReadingMode nextMode = MangaFushiPage.resolveReaderMode(
+    final MangaReadingMode nextMode = mangaResolveReaderMode(
       preferences: prefs,
       payload: payload,
       hasModeOverride: hasModeOverride,
       legacyMode: row.mangaReadingMode,
     );
     final int currentPage = mangaFirstPageOfSpread(_spreads, _currentSpread);
-    // 与开书（[_loadLocalPayload]）同一口径：桌面窗口全屏只听本书显式覆盖；没有
+    // 与开书（[MangaChapterLoader]）同一口径：桌面窗口全屏只听本书显式覆盖；没有
     // 覆盖（含「恢复默认」清掉覆盖）时窗口保持现状，不拿全局默认去强切全屏。
-    final bool fullscreenChanged = desktopWindowFullscreenSupported
-        ? hasFullscreenOverride && prefs.fullscreen != _isWindowFullscreen
-        : prefs.fullscreen != _readerPreferences.fullscreen;
+    final bool fullscreenChanged = _fullscreen.preferenceChanges(
+      hasOverride: hasFullscreenOverride,
+      next: prefs.fullscreen,
+      previous: _readerPreferences.fullscreen,
+    );
     // 跨页偏移（封面算不算第 0 页）改了也要重排 spread 序列：它和阅读模式一样
     // 决定页序配对（快捷设置「错开一页」立即生效）。
     final int nextSpreadOffset = prefs.spreadOffset >= 1 ? 1 : 0;
@@ -6734,7 +3401,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         _currentFraction = 0;
       }
     });
-    _applyVolumeKeyPaging(
+    _input.applyVolumeKeyPaging(
       prefs.volumeKeys,
       invertDirection: prefs.invertVolumeKeys,
     );
@@ -6748,15 +3415,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         source: 'manga settings',
       );
       if (fullscreenChanged) {
-        if (desktopWindowFullscreenSupported) {
-          await _setMangaFullscreen(prefs.fullscreen);
-        } else if (Platform.isAndroid || Platform.isIOS) {
-          await SystemChrome.setEnabledSystemUIMode(
-            prefs.fullscreen
-                ? SystemUiMode.immersiveSticky
-                : SystemUiMode.edgeToEdge,
-          );
-        }
+        await _fullscreen.applyPreference(prefs.fullscreen);
       }
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
@@ -6792,7 +3451,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _panels.prewarm();
     // 不 await：触发方式切回「进入即识别」时可能要弹 Google Lens 告知框，那不该挂
     // 在设置面板的保存链上（保存期间面板锁输入）。
-    unawaited(_maybeStartVolumeOcr());
+    unawaited(_ocr.maybeStartVolume());
     await _syncAutoScrollPause();
   }
 
@@ -6856,23 +3515,6 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       return _spreads[spreadIndex].pageIndices.toSet();
     }
     return <int>{page};
-  }
-
-  /// 换章装载中的加载指示（BUG-3221），显示正在换去的那一章的章名。
-  Widget _buildChapterSwitchingOverlay() {
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
-    final int? target = _switchingChapterTarget;
-    return MangaChapterSwitchingOverlay(
-      visible: _switchingChapter,
-      label: t.manga_chapter_switching_loading,
-      chapterName:
-          entry != null &&
-              target != null &&
-              target >= 0 &&
-              target < entry.chapters.length
-          ? mangaChapterDisplayName(entry.chapters[target])
-          : null,
-    );
   }
 
   Future<void> _showPageGrid() async {
@@ -6965,7 +3607,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       );
 
   Future<void> _goToAdjacentChapterUnguarded({required bool forward}) async {
-    if (_shelfEntry == null || _switchingChapter) return;
+    if (_loader.shelfEntry == null || _switchingChapter) return;
     final int? target = await _chapters.adjacentChapterIndex(forward: forward);
     if (!mounted) return;
     if (target == null) {
@@ -7017,10 +3659,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final MokuroPayload? payload = _payload;
     if (decoded is! Map || payload == null || !mounted) return;
     // 与右键菜单同一口径：越界页号不得被 _mangaPageFileAt 夹到首 / 末页拿错图。
-    final int? pageIndex = MangaFushiPage.mangaHitPageIndex(
-      decoded,
-      payload.images.length,
-    );
+    final int? pageIndex = mangaHitPageIndex(decoded, payload.images.length);
     if (pageIndex == null) return;
     final _MangaOcrCopyTexts texts = _ocrCopyTextsAt(decoded);
     fushiLiftHaptic(context);
@@ -7084,7 +3723,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final MokuroPayload? payload = _payload;
     final int? pageIndex = payload == null
         ? null
-        : MangaFushiPage.mangaHitPageIndex(hit, payload.images.length);
+        : mangaHitPageIndex(hit, payload.images.length);
     final Object? group = hit['group'];
     if (payload == null || pageIndex == null || group is! num) return null;
     final List<int> blocks = mangaSentenceGroupBlockIndices(
@@ -7107,10 +3746,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// 歌词页同一个绑定 [isSeekToClickedSentenceButton]）就从点中那句播。
   ///
   /// 漫画页自己的鼠标绑定优先：同一个键在 manga / universal / global 阶梯上绑了别的
-  /// 动作时（由 Flutter 侧 [_handleMangaPointerDown] 或鼠标桥执行），这里让位，不让
-  /// 一次按下既翻页又跳句（[MangaFushiPage.seekToClickedLineClaimsButton]）。
+  /// 动作时（由 Flutter 侧 [MangaReaderInputController.handlePointerDown] 或鼠标桥执行），这里让位，不让
+  /// 一次按下既翻页又跳句（[mangaSeekToClickedLineClaimsButton]）。
   void _onMangaPointerSeek(int button, String payloadJson) {
-    if (!MangaFushiPage.seekToClickedLineClaimsButton(
+    if (!mangaSeekToClickedLineClaimsButton(
       appModel.shortcutRegistry,
       button,
     )) {
@@ -7168,7 +3807,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final MokuroPayload? payload = _payload;
     final int? pageIndex = payload == null
         ? null
-        : MangaFushiPage.mangaHitPageIndex(hit, payload.images.length);
+        : mangaHitPageIndex(hit, payload.images.length);
     if (payload == null || pageIndex == null) {
       return (sentence: null, page: null);
     }
@@ -7234,14 +3873,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     if (!mounted) return;
     // 图片项（复制 / 分享 / 保存 / 设为封面）绑右键落点那一页；没落在页上就不列，
     // 不回落当前页（跨页时当前页只是两页之一）。
-    final int? hitPage = MangaFushiPage.mangaHitPageIndex(
+    final int? hitPage = mangaHitPageIndex(
       decoded,
       _payload?.images.length ?? 0,
     );
     final double x = (decoded['x'] as num?)?.toDouble() ?? 0;
     // JS clientY 是 WebView 视口坐标；固定态顶栏让位时 WebView 顶部不在屏幕 0。
     final double y =
-        ((decoded['y'] as num?)?.toDouble() ?? 0) + _chromeTopInset;
+        ((decoded['y'] as num?)?.toDouble() ?? 0) + _chrome.topInset(context);
     // BUG-1438（与 BUG-129/261/381/781 同族）：JS 报的 clientX/clientY 是 **真实屏幕
     // 坐标**——漫画页整棵子树被 FushiAppUiScaleNeutralizer 中和回净缩放=1（见
     // manga_fushi_source.dart），WebView 全出血铺满真实视口。但 showMenu 的
@@ -7412,7 +4051,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         final NavigatorState navigator = Navigator.of(context);
         // Fullscreen is a presentation layer above the reader route. Back/Esc
         // leaves that layer first and keeps the current WebView/page intact.
-        if (await _exitOwnedFullscreenBeforePop()) return;
+        if (await _fullscreen.exitOwnedFullscreenBeforePop()) return;
         if (!mounted) return;
         // 上面那次 await 期间外部导航（长按图标快捷方式 / 卡片来源回跳）可能已经
         // 经 closeActive 收页；也可能连按两次返回。退出流程只许跑一遍。
@@ -7451,13 +4090,13 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           actions: <Type, Action<Intent>>{
             GamepadButtonIntent: CallbackAction<GamepadButtonIntent>(
               onInvoke: (GamepadButtonIntent intent) =>
-                  _handleGamepadButton(intent.button),
+                  _input.handleGamepadButton(intent.button),
             ),
           },
           child: Focus(
             focusNode: _focusNode,
             autofocus: true,
-            onKeyEvent: _handleReaderKey,
+            onKeyEvent: _input.handleKey,
             // 鼠标通道与键盘/手柄挂在同一层，作用域同样是「正文 WebView + chrome +
             // 词典弹层」的共同祖先。`translucent` 让本层自己占住命中（默认
             // deferToChild 在空白区收不到按下）；[Listener] 不进手势竞技场也不消费
@@ -7468,22 +4107,28 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
             // 桥回传（见注入处）。两条路按平台互斥，不会重复触发。
             child: Listener(
               behavior: HitTestBehavior.translucent,
-              onPointerDown: _handleMangaPointerDown,
+              onPointerDown: _input.handlePointerDown,
               child: Stack(
                 fit: StackFit.expand,
                 children: <Widget>[
                   // 固定态顶栏让位：WebView 顶部下移，JS 视口坐标经
-                  // [_chromeTopInset] 换算回屏幕坐标（选区 / 右键菜单两处）。
+                  // [_chrome.topInset(context)] 换算回屏幕坐标（选区 / 右键菜单两处）。
                   Positioned.fill(
-                    top: _chromeTopInset,
-                    bottom: _chromeBottomInset,
+                    top: _chrome.topInset(context),
+                    bottom: _chrome.bottomInset(
+                      context,
+                      contentReady: _chromeContentReady,
+                    ),
                     child: _buildBody(),
                   ),
                   // 卷页覆盖层（与 WebView 同框，不吃指针）。
                   if (_mangaCurlEnabled)
                     Positioned.fill(
-                      top: _chromeTopInset,
-                      bottom: _chromeBottomInset,
+                      top: _chrome.topInset(context),
+                      bottom: _chrome.bottomInset(
+                        context,
+                        contentReady: _chromeContentReady,
+                      ),
                       child: _buildMangaCurlOverlay(),
                     ),
                   // 全局悬浮球的场景按钮（零尺寸，见 [_buildMangaFloatingBallScene]）。
@@ -7499,7 +4144,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
                     Positioned(
                       // 固定态顶栏占布局高（含状态栏），横幅贴它下沿；悬浮态
                       // 顶栏不占位，横幅自己让出状态栏。
-                      top: _chromeTopInset,
+                      top: _chrome.topInset(context),
                       left: 0,
                       right: 0,
                       // 横幅自己带 SafeArea（状态栏 + 横屏刘海），外面不能再套一层
@@ -7508,7 +4153,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
                       // 顶部 padding，免得横幅再让一遍。
                       child: MediaQuery.removePadding(
                         context: context,
-                        removeTop: _chromeTopInset > 0,
+                        removeTop: _chrome.topInset(context) > 0,
                         child: SourceReviewBanner(
                           runHidden: runWithLookupPopupHidden,
                           session: session,
@@ -7517,149 +4162,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
                         ),
                       ),
                     ),
-                  // OCR 进度浮标 + 报错提示：顶栏下沿的右上角，不随顶栏收起
-                  // （查词弹窗盖在它们上面）。
-                  _buildOcrStatusCorner(),
-                  // 顶栏 = 返回键 + 标题/页码 + 动作组。
-                  //
-                  // 返回键是本页**唯一**的出口，它的可见性只能由用户意图
-                  // （[_chromeVisible]）决定，绝不能再挂内容状态门控。
-                  //
-                  // 旧条件是 `_bookRow != null && !_loadFailed && _chromeVisible`：
-                  // 加载失败或一直没就绪时，正文区只剩一行「找不到书籍文件」，而
-                  // 这颗按钮**跟着一起消失**。漫画正文是原生 WebView、空白点击已被
-                  // 翻页占用，页内没有第二条退出通道；iOS 又没有系统返回键，
-                  // `PopScope(canPop: false)` 还顺手关掉了侧滑返回——三者叠加的结果
-                  // 是用户只能杀进程。出口不是内容的一部分，不随内容存亡。
-                  //
-                  // 所以栏本体只受 [_chromeVisible]（固定态）/ 加悬浮唤出态门控；
-                  // 内容门控只落在栏里的**动作组**上（[_buildTopChrome]）：没有正文
-                  // 时页码 / 布局 / 缩放全无意义，栏只剩返回键。
-                  //
-                  // 2026-10 重设计：栏是浮动胶囊，显隐经 [MangaChromeReveal] 做
-                  // fade + slide（顶部向上退、底部向下退），退场播完才卸载。
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    child: MangaChromeReveal(
-                      // 正文就绪前后各是一个 Reveal：悬浮态加载中无条件画栏
-                      // （出口），书一就绪就该**立即**收起，而不是对着首屏页图
-                      // 播一段退场；之后的显隐（中央点击 / M 键）才走动效。
-                      key: ValueKey<bool>(_chromeContentReady),
-                      visible: mangaChromeBarPainted(
-                        floating: _chromeFloating,
-                        chromeVisible: _chromeVisible,
-                        transientVisible: _chrome.transientVisible,
-                        contentReady: _chromeActionsEnabled,
-                      ),
-                      // 翻页只写 _pageNotifier、不 setState：书签键的实心 / 空心要跟页走，
-                      // 所以 chrome 随页码重建（动作表是轻量值对象）。
-                      child: ValueListenableBuilder<int>(
-                        valueListenable: _pageNotifier,
-                        builder: (BuildContext _, int _, Widget? _) =>
-                            _buildTopChrome(),
-                      ),
-                    ),
-                  ),
-                  // 换章装载中：正文上盖一层加载指示（BUG-3221）。章末不再弹「下一章」
-                  // 卡片——翻过末页本来就直接换章，卡片只是多余的一步（用户反馈）；
-                  // 换章真正缺的是「正在加载」的反馈，否则用户以为没翻动、会多滑。
-                  Positioned.fill(child: _buildChapterSwitchingOverlay()),
-                  // 底部 chrome = 页码滑块胶囊 + M3E 悬浮工具栏（按钮组 + FAB）。
-                  // 可见性与顶栏同判据（同一条 chrome），但额外要求有正文——没有
-                  // 页就没有可跳的页，工具栏动作也无意义。
-                  //
-                  // 滑块单独 ExcludeFocus（见 [_buildBottomChrome]）：Slider 是可
-                  // Tab 到的焦点节点，拿到焦点后左右方向键被它自己的 Shortcuts
-                  // 吃掉、到不了 _handleReaderKey（docs/agent/focus-ownership.md）；
-                  // 鼠标/触摸拖动不经焦点，功能不受影响。工具栏按钮与顶栏按钮一样
-                  // 可 Tab 遍历（Enter 确认），方向键照常冒泡到本页翻页。
-                  Positioned(
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    child: MangaChromeReveal(
-                      fromTop: false,
-                      visible:
-                          _chromeActionsEnabled &&
-                          mangaChromeBarPainted(
-                            floating: _chromeFloating,
-                            chromeVisible: _chromeVisible,
-                            transientVisible: _chrome.transientVisible,
-                            contentReady: _chromeActionsEnabled,
-                          ),
-                      child: ValueListenableBuilder<int>(
-                        valueListenable: _pageNotifier,
-                        builder: (BuildContext _, int _, Widget? _) =>
-                            _buildBottomChrome(),
-                      ),
-                    ),
-                  ),
-                  // 逐格读底部浮条（触屏）：‹ 序号 › ✕。桌面走键盘 / 滚轮，不出浮条。
-                  // 文字条开着时让到它上方。
-                  if (!isDesktopPlatform)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom:
-                          MediaQuery.paddingOf(context).bottom +
-                          mangaTextStripReserve(
-                            _readerPreferences,
-                            _textStripLayout,
-                          ).bottom +
-                          kMangaChromeBottomGap,
-                      child: MangaChromeReveal(
-                        fromTop: false,
-                        visible: _bubbleFocusActive,
-                        child: Center(
-                          child: MangaBubbleFocusBar(
-                            index: _bubbleFocusIndex,
-                            total: _bubbleFocusTotal,
-                            rtl: _spreadDirection == 'rtl',
-                            onStep: _stepBubbleFocus,
-                            onExit: _exitBubbleFocus,
-                          ),
-                        ),
-                      ),
-                    ),
-                  // 隐藏界面时角落常驻页码：全出血阅读下唯一的进度可见性。
-                  if (!_chromeVisible &&
-                      _chromeContentReady &&
-                      _readerPreferences.showPageNumber)
-                    Positioned(
-                      bottom: 8,
-                      left: 8,
-                      child: SafeArea(
-                        child: MangaHiddenPageBadge(
-                          pageListenable: _pageNotifier,
-                          label: _pageLabel,
-                        ),
-                      ),
-                    ),
-                  // BUG-1888：隐藏态唯一的唤回入口（理由见 [_chromeVisible]）。
-                  // 与返回键同理不挂内容门控——否则「隐藏界面后内容加载失败」会把
-                  // 唤回按钮一并抹掉，连带返回键再也叫不回来。
-                  if (!_chromeVisible)
-                    Positioned(
-                      top: 0,
-                      right: 0,
-                      child: SafeArea(
-                        child: Opacity(
-                          opacity: 0.35,
-                          child: FushiIconButtonControl(
-                            key: const ValueKey<String>(
-                              'manga_chrome_show_button',
-                            ),
-                            tooltip: t.manga_interface_show,
-                            iconSize: 20,
-                            color: Colors.white,
-                            icon: const FushiIcon(Icons.visibility_outlined),
-                            onPressed: _toggleMangaChrome,
-                          ),
-                        ),
-                      ),
-                    ),
+                  // 界面层：OCR 角落、顶栏、换章加载指示、底栏、逐格读浮条、隐藏态
+                  // 页码角标与唤回按钮（见 [MangaReaderChromeLayer]）。
+                  Positioned.fill(child: MangaReaderChromeLayer(host: this)),
                   // 查词弹窗层：必须在同一个键盘 Focus 子树里，否则原生词典
                   // WebView 持焦后会吞掉翻页键。
                   //
@@ -7695,204 +4200,136 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         // 点窗口按钮（BUG-4115，与视频页控制条、EPUB 阅读器同一套）；栏收起时
         // 标题行照旧隐去，页图顶端照常点。判据与顶栏的 [MangaChromeReveal] 同源。
         child: FushiTitleBarRevealScope(
-          revealed: mangaChromeBarPainted(
-            floating: _chromeFloating,
-            chromeVisible: _chromeVisible,
-            transientVisible: _chrome.transientVisible,
-            contentReady: _chromeActionsEnabled,
-          ),
+          revealed: _chrome.barPainted(contentReady: _chromeContentReady),
           child: page,
         ),
       ),
     );
   }
 
-  /// BUG-1888：切换界面可见性。移动端联动系统栏——隐藏界面即进入沉浸式全屏；
-  /// 桌面的窗口级全屏走全局 F11（[ShortcutAction.globalToggleFullscreen]），
-  /// 与本页无关，两者可叠加使用。
-  void _toggleMangaChrome() {
-    setState(() {
-      _chromeVisible = !_chromeVisible;
-    });
-    _applyMangaImmersiveMode();
-  }
-
-  /// 移动端系统栏跟随界面可见性：隐藏 → immersiveSticky（连状态栏/导航栏一起
-  /// 收掉，边缘滑动可临时唤出）；显示 → 回到 edgeToEdge，与 [AppModel.openMedia]
-  /// 打开媒体后的常规形态一致。桌面无系统栏概念，直接返回。
-  void _applyMangaImmersiveMode() {
-    if (!Platform.isAndroid && !Platform.isIOS) return;
-    SystemChrome.setEnabledSystemUIMode(
-      _chromeVisible ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky,
-      overlays: _chromeVisible
-          ? SystemUiOverlay.values
-          : const <SystemUiOverlay>[],
-    );
-  }
-
   /// 正文是否就绪（与界面可见性无关）。加载失败 / 本章未下载都算没有正文。
   ///
-  /// 单独拆出来是因为隐藏态（[_chromeVisible] == false）下仍要画页码角标，而
-  /// [_chromeActionsEnabled] 把可见性也算了进去，在隐藏态恒假。
+  /// 单独成一个判据是因为隐藏态下仍要画页码角标，而「动作组是否有意义」
+  /// （[MangaReaderChromeController.actionsEnabled]）把可见性也算了进去，在隐藏态恒假。
   bool get _chromeContentReady =>
       _bookRow != null && !_loadFailed && !_chapterNotDownloaded;
 
-  /// 顶栏动作是否有意义：没有正文（加载失败 / 本章未下载）时只剩返回键。
-  bool get _chromeActionsEnabled => _chromeContentReady && _chromeVisible;
+  // ── MangaReaderChromeHost ─────────────────────────────────────────────
 
-  /// 整卷标题（OCR 任务名等）：书架在线条目 = `作品 · 章`；本地卷 = 书名。
-  String get _volumeDisplayTitle {
-    final String? series = _chromeSubtitle;
-    return series == null ? _chromeTitle : '$series · $_chromeTitle';
-  }
+  @override
+  MangaReaderChromeController get chromeHostChrome => _chrome;
 
-  /// 栏主标题：书架在线条目 = 章节名；本地卷 = 书名。
-  String get _chromeTitle {
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
-    if (entry != null &&
-        _shelfChapterIndex >= 0 &&
-        _shelfChapterIndex < entry.chapters.length) {
-      return mangaChapterDisplayName(entry.chapters[_shelfChapterIndex]);
-    }
-    return _bookRow?.title ?? '';
-  }
+  @override
+  MangaReaderOcrController get chromeHostOcr => _ocr;
 
-  /// 栏副标题（第二行）：书架在线条目 = 作品名；本地卷没有第二行。
-  String? get _chromeSubtitle {
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
-    if (entry != null &&
-        _shelfChapterIndex >= 0 &&
-        _shelfChapterIndex < entry.chapters.length) {
-      return entry.series.title;
-    }
-    return null;
-  }
+  @override
+  MangaReaderInputController get chromeHostInput => _input;
 
-  /// 这一帧的 chrome 排布：哪些动作在顶部胶囊 / 底部工具栏 / 「更多」。顶栏与
-  /// 底栏各算一次（纯函数、动作表是轻量值对象），两边读到的是同一份结论。
-  MangaChromePlan _chromePlan() {
-    final bool ready = _chromeActionsEnabled;
-    // Apple 没有 FAB：识别框开关是布局里的一颗普通按钮（[_chromeActionGroups]），
-    // 不再另占 FAB 宽。
-    return planMangaChrome(
-      width: MediaQuery.sizeOf(context).width,
-      groups: ready ? _chromeActionGroups() : const <List<MangaChromeAction>>[],
-      hasFab: ready && !isGlassDesign(context),
+  @override
+  MangaFullscreenController get chromeHostFullscreen => _fullscreen;
+
+  @override
+  MangaStudySession get chromeHostStudy => _study;
+
+  @override
+  MangaPanelNavigator get chromeHostPanels => _panels;
+
+  @override
+  MangaChapterLoader get chromeHostLoader => _loader;
+
+  @override
+  ValueListenable<int> get chromeHostPage => _pageNotifier;
+
+  @override
+  bool get chromeHostContentReady => _chromeContentReady;
+
+  @override
+  int get chromeHostPageCount => _payload?.images.length ?? 0;
+
+  @override
+  List<MangaSpreadEntry> get chromeHostSpreads => _spreads;
+
+  @override
+  MangaReadingMode get chromeHostMode => _mode;
+
+  @override
+  String get chromeHostSpreadDirection => _spreadDirection;
+
+  @override
+  MangaSpreadPreference get chromeHostSpreadPreference => _spreadPreference;
+
+  @override
+  MangaReaderPreferences get chromeHostReaderPreferences => _readerPreferences;
+
+  @override
+  MangaTextStripLayout get chromeHostTextStripLayout => _textStripLayout;
+
+  @override
+  bool get chromeHostSwitchingChapter => _switchingChapter;
+
+  @override
+  int? get chromeHostSwitchingChapterTarget => _switchingChapterTarget;
+
+  @override
+  bool get chromeHostSourceReviewActive => _sourceReviewActive;
+
+  @override
+  bool get chromeHostShowOcrBoxes => _showOcrBoxes;
+
+  @override
+  bool get chromeHostReadAloudActive => _readAloud.active;
+
+  @override
+  bool get chromeHostBookmarksAvailable => _bookmarkBookUid != null;
+
+  @override
+  bool get chromeHostBookmarkedHere => _bookmarkOnScreen() != null;
+
+  @override
+  bool get chromeHostPanelNavigationPref =>
+      appModel.prefsRepo.mangaPanelNavigation;
+
+  @override
+  ({String orientation, String? character, String? selected, int zoom})?
+  get chromeHostDebugHit {
+    final String? orientation = _debugOcrHitOrientation;
+    if (orientation == null) return null;
+    return (
+      orientation: orientation,
+      character: _debugOcrHitCharacter,
+      selected: _debugOcrSelectedText,
+      zoom: _zoomPercent,
     );
   }
 
-  /// 识别框开关的字形（FAB 与 Apple 工具栏按钮共用）：开 = 实心。
-  IconData get _ocrBoxesIcon =>
-      _showOcrBoxes ? Icons.highlight_alt : Icons.highlight_alt_outlined;
+  /// 布局编辑器写偏好后本页 setState，下一帧即按新布局排。
+  @override
+  MangaControlLayout chromeHostControlLayout({required bool compact}) =>
+      appModel.mangaControlLayoutFor(compact: compact);
 
-  /// 识别框开关（查词的入口）作为工具栏动作：Apple 下替代 FAB。优先级最高，
-  /// 工具栏放不下时最后才降到右上角。与 FAB / 快捷键 / 悬浮球同一执行体。
-  MangaChromeAction _ocrBoxesToggleAction({
-    MangaChromeSlot slot = MangaChromeSlot.toolbar,
-  }) => MangaChromeAction(
-    key: const ValueKey<String>('manga_ocr_boxes_toggle'),
-    icon: _ocrBoxesIcon,
-    label: t.manga_ocr_boxes_toggle,
-    slot: slot,
-    priority: MangaControlItem.ocrBoxes.foldPriority,
-    active: _showOcrBoxes,
-    onPressed: () => unawaited(_toggleOcrBoxes()),
-  );
+  @override
+  List<FushiToolbarItem> chromeHostJumpToolbarItems() =>
+      _mangaJumpToolbarItems();
 
-  Widget _buildTopChrome() {
-    final bool ready = _chromeActionsEnabled;
-    final MangaChromePlan plan = _chromePlan();
-    return MangaReaderTopBar(
-      key: const ValueKey<String>('manga_reader_top_bar'),
-      title: ready ? _chromeTitle : '',
-      subtitle: ready ? _chromeSubtitle : null,
-      floating: _chromeFloating,
-      backTooltip: MaterialLocalizations.of(context).backButtonTooltip,
-      onBack: () => Navigator.of(context).maybePop(),
-      // 点标题 = 打开导航（与小说阅读器同口径）：书架在线条目是章节目录，本地卷
-      // 没有「章」，给页面一览。
-      onTitleTap: !ready
-          ? null
-          : _shelfEntry != null
-          ? (_switchingChapter ? null : () => unawaited(_showChapterPicker()))
-          : () => unawaited(_showPageGrid()),
-      titleTooltip: _shelfEntry != null
-          ? t.manga_series_chapters_action
-          : t.manga_reader_page_grid,
-      status: ready ? _buildChromeStatus() : null,
-      actions: plan.top,
-      overflowActions: <MangaChromeAction>[
-        if (_mangaJumpHistoryMenuAction() case final MangaChromeAction a) a,
-        ...plan.overflow,
-      ],
-      jumpItems: _mangaJumpToolbarItems(),
-    );
-  }
+  @override
+  MangaChromeAction? chromeHostJumpHistoryMenuAction() =>
+      _mangaJumpHistoryMenuAction();
 
-  /// 底部 chrome：页码滑块胶囊（整卷 1 页时不画）叠在悬浮工具栏 + FAB 上方。
-  Widget _buildBottomChrome() {
-    final MangaChromePlan plan = _chromePlan();
-    return MangaReaderBottomChrome(
-      key: const ValueKey<String>('manga_reader_bottom_chrome'),
-      slider: ExcludeFocus(
-        child: MangaReaderBottomBar(
-          key: const ValueKey<String>('manga_reader_bottom_bar'),
-          pageCount: _payload?.images.length ?? 0,
-          pageListenable: _pageNotifier,
-          currentPage: () => _pageNotifier.value,
-          rtl: _spreadDirection == 'rtl',
-          onPageCommitted: (int pageIndex) {
-            _recordMangaJumpDeparture(
-              source: JumpSource.progressBar,
-              targetPage: pageIndex,
-            );
-            unawaited(_jumpToPage(pageIndex + 1));
-          },
-          onPageTap: () => unawaited(_showPageJumpDialog()),
-          pageTapTooltip: t.manga_jump_to_page,
-          onPreviousChapter: _shelfEntry == null
-              ? null
-              : () => unawaited(_goToAdjacentChapter(forward: false)),
-          onNextChapter: _shelfEntry == null
-              ? null
-              : () => unawaited(_goToAdjacentChapter(forward: true)),
-          previousChapterTooltip: t.manga_series_previous_chapter,
-          nextChapterTooltip: t.manga_series_next_chapter,
-          pagePreview: _pageThumbnail,
-          bubbleLabel: _pageLabelFor,
-          jumpMarks: _mangaJumpMarks(),
-        ),
-      ),
-      toolbar:
-          _buildPlaybackBar(plan) ??
-          MangaReaderToolbar(
-            groups: plan.toolbar,
-            // FAB = 本页主操作：识别框开关（查词的入口）。开 = 圆角方、关 = 圆，按
-            // M3E 弹簧形状变形；与快捷键 / 悬浮球同一执行体。Apple 无 FAB，开关
-            // 在工具栏里（[_ocrBoxesToggleAction]）。
-            fab: isGlassDesign(context)
-                ? null
-                : KeyedSubtree(
-                    key: const ValueKey<String>('manga_ocr_boxes_toggle'),
-                    child: FushiToolbarFab(
-                      icon: _ocrBoxesIcon,
-                      tooltip: t.manga_ocr_boxes_toggle,
-                      rounded: _showOcrBoxes,
-                      morphing: true,
-                      onPressed: () => unawaited(_toggleOcrBoxes()),
-                    ),
-                  ),
-          ),
-    );
-  }
+  @override
+  ({List<double> back, List<double> forward})? chromeHostJumpMarks() =>
+      _mangaJumpMarks();
+
+  @override
+  ImageProvider? chromeHostPageThumbnail(int pageIndex) =>
+      _pageThumbnail(pageIndex);
 
   /// 朗读 / 有声播放期间替换底栏工具栏那一行的播放条（与小说阅读器的有声书播放条
   /// 同一思路，用户 2026-11-21）；没在播放时为 null（照常画工具栏）。
   ///
   /// 播放条与工具栏同高、坐在同一个槽里，所以固定态正文让位高度不变、悬浮态照旧浮在
-  /// 页图上并跟着底栏一起收起——画面不会因为开始播放被挤上去，也不会在收起界面后
-  /// 还留一块浮层。底栏原有按钮并进播放条中段（[_playbackBarMiddle]）。
-  Widget? _buildPlaybackBar(MangaChromePlan plan) {
+  /// 页图上并跟着底栏一起收起。底栏原有按钮并进播放条中段（[middle]）。
+  @override
+  Widget? chromeHostPlaybackBar(Widget? Function() middle) {
     final MangaAudioPlaybackDriver? audio = _readAloud.audio;
     if (audio != null) {
       return MangaAudioPlaybackBar(
@@ -7902,7 +4339,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         onStop: _readAloud.stopAudio,
         onExportClip: () => unawaited(_readAloud.exportClip()),
         exportingClip: _readAloud.clipExporting,
-        middle: _playbackBarMiddle(plan),
+        middle: middle(),
       );
     }
     final MangaReadAloudController? readAloud = _readAloud.controller;
@@ -7912,526 +4349,67 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         controller: readAloud,
         keyHints: _readAloudKeyHints,
         onVoice: () => unawaited(_readAloud.switchVoice()),
-        middle: _playbackBarMiddle(plan),
+        middle: middle(),
       );
     }
     return null;
   }
 
-  /// 播放条中段：底栏工具栏原有的按钮（同一份动作表、同一执行体），MD3 下再补上
-  /// 识别框开关（平时是工具栏旁的 FAB；Apple 下它本来就在动作表里）。
-  Widget? _playbackBarMiddle(MangaChromePlan plan) {
-    final List<MangaChromeAction> actions = <MangaChromeAction>[
-      for (final List<MangaChromeAction> g in plan.toolbar) ...g,
-      if (!isGlassDesign(context) && _chromeActionsEnabled)
-        _ocrBoxesToggleAction(),
-    ];
-    if (actions.isEmpty) return null;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        for (final MangaChromeAction a in actions)
-          FushiIconButton(
-            key: a.key,
-            icon: a.icon,
-            tooltip: a.label,
-            padTouchTarget: true,
-            busy: a.busy,
-            selected: a.active && !a.busy,
-            enabled: a.onPressed != null,
-            onTap: a.onPressed,
-          ),
-      ],
-    );
-  }
+  @override
+  void chromeHostShowChapterPicker() => unawaited(_showChapterPicker());
 
-  /// 页码胶囊文案：双页 spread 显示区间（如 `3-4 / 40`），单页原样。
-  String? _pageLabel() {
-    final int pageCount = _payload?.images.length ?? 0;
-    if (pageCount <= 0) return null;
-    return _pageLabelFor(_pageNotifier.value);
-  }
+  @override
+  void chromeHostShowPageGrid() => unawaited(_showPageGrid());
 
-  /// 任意 0-based 页号的读数（滑块拖动气泡用）：落在双页 spread 里时给区间。
-  String _pageLabelFor(int page) {
-    final int pageCount = _payload?.images.length ?? 0;
-    final int spreadIndex = mangaSpreadIndexForPage(_spreads, page);
-    final MangaSpreadEntry? entry =
-        (spreadIndex >= 0 && spreadIndex < _spreads.length)
-        ? _spreads[spreadIndex]
-        : null;
-    return (entry != null && entry.isSpread)
-        ? '${entry.pageIndices.first + 1}-'
-              '${entry.pageIndices.last + 1} / $pageCount'
-        : '${page + 1} / $pageCount';
-  }
+  @override
+  void chromeHostToggleReadingMode() => unawaited(_toggleReadingMode());
 
-  /// 右上角 OCR 角落：进度浮标与报错提示是两个**独立**的部件，各自进出场。
-  ///
-  /// 进度浮标按偏好 `ocrProgressBadge` 完整 / 贴边 / 隐藏（反馈 IpdWk54b_G）；报错
-  /// 提示（没有可用引擎）不看这项——隐藏的是进度，报错照样要看得见。整卷 / 边看边
-  /// 识别的失败另走 [FushiToast]，同样不经过进度浮标。
-  Widget _buildOcrStatusCorner() {
-    final MangaOcrProgressBadgeStyle style =
-        _readerPreferences.ocrProgressBadge;
-    final Widget? badge = _buildOcrProgressBadge(
-      docked: style == MangaOcrProgressBadgeStyle.edge,
-    );
-    final Widget? error = _buildOcrErrorNotice();
-    const double inset = kMangaChromeEdgeInset + 4;
-    final EdgeInsets badgePadding = style == MangaOcrProgressBadgeStyle.edge
-        ? EdgeInsets.only(right: MediaQuery.paddingOf(context).right)
-        : EdgeInsets.only(left: inset, right: inset);
-    return Positioned(
-      top: MediaQuery.paddingOf(context).top + kMangaChromeBarHeight,
-      left: 0,
-      right: 0,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: <Widget>[
-          _ocrCornerSwitcher(
-            style == MangaOcrProgressBadgeStyle.hidden ? null : badge,
-            badgePadding,
-          ),
-          _ocrCornerSwitcher(
-            error,
-            EdgeInsets.only(
-              left: inset,
-              right: inset,
-              top: badge != null && style != MangaOcrProgressBadgeStyle.hidden
-                  ? 6
-                  : 0,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  @override
+  void chromeHostCycleSpreadPreference() => unawaited(_cycleSpreadPreference());
 
-  /// 角落部件的进出场：淡入淡出 + 纵向展开（另一颗随之平滑让位），时长走动效
-  /// token（减弱动态效果 / 墨水屏归零）。
-  Widget _ocrCornerSwitcher(Widget? child, EdgeInsets padding) {
-    return AnimatedSwitcher(
-      duration: fushiMotionDuration(context, FushiMotion.medium),
-      reverseDuration: fushiMotionDuration(context, FushiMotion.short),
-      switchInCurve: FushiMotion.enter,
-      switchOutCurve: FushiMotion.exit,
-      layoutBuilder: (Widget? current, List<Widget> previous) => Stack(
-        alignment: Alignment.topRight,
-        children: <Widget>[...previous, if (current != null) current],
-      ),
-      transitionBuilder: (Widget child, Animation<double> animation) =>
-          FadeTransition(
-            opacity: animation,
-            child: SizeTransition(
-              sizeFactor: animation,
-              axisAlignment: -1,
-              child: child,
-            ),
-          ),
-      child: child == null
-          ? const SizedBox.shrink(
-              key: ValueKey<String>('manga_ocr_corner_empty'),
-            )
-          : Padding(
-              key: ValueKey<Key?>(child.key),
-              padding: padding,
-              child: child,
-            ),
-    );
-  }
-
-  /// OCR 进度浮标：整卷任务进度 `OCR 12/40 · DirectML`（BUG-1163：当前真正生效的
-  /// 推理后端常驻显示，降级时琥珀色）/ 边看边识别中 / 排队中。只管进度；报错见
-  /// [_buildOcrErrorNotice]。[docked] = 贴边形态。与顶栏可见性无关——隐藏界面时
-  /// 进度也要看得见。
-  Widget? _buildOcrProgressBadge({required bool docked}) {
-    if (!_chromeContentReady) return null;
-    if (_wholeVolumeOcrRunning) {
-      final MangaOcrAcceleration? accel = _wholeVolumeOcrAcceleration;
-      // 远程引擎先上传再识别，两段各自从 0 数到总页数：上传段换成上传文案，
-      // 免得同一条「OCR x/y」走完又从 0 再走一遍（BUG-3605）。
-      final String progress = _wholeVolumeOcrTotal <= 0
-          ? 'OCR · ${t.manga_ocr_wizard_running}'
-          : _wholeVolumeOcrUploading
-          ? 'OCR · ${t.manga_remote_ocr_uploading(done: _wholeVolumeOcrDone, total: _wholeVolumeOcrTotal)}'
-          : 'OCR $_wholeVolumeOcrDone/$_wholeVolumeOcrTotal';
-      return MangaOcrProgressBadge(
-        key: const ValueKey<String>('manga_ocr_acceleration_label'),
-        text: accel == null ? progress : '$progress · ${accel.label}',
-        shortText: _wholeVolumeOcrTotal > 0
-            ? '$_wholeVolumeOcrDone/$_wholeVolumeOcrTotal'
-            : null,
-        warning: accel?.degraded ?? false,
-        progress: _wholeVolumeOcrTotal > 0
-            ? _wholeVolumeOcrDone / _wholeVolumeOcrTotal
-            : null,
-        docked: docked,
-      );
-    }
-    if (_streamOcrBusy) {
-      return MangaOcrProgressBadge(
-        key: const ValueKey<String>('manga_stream_ocr_badge'),
-        text: 'OCR · ${t.manga_ocr_wizard_running}',
-        docked: docked,
-      );
-    }
-    if (_volumeOcrQueued) {
-      return MangaOcrProgressBadge(
-        key: const ValueKey<String>('manga_ocr_queued_badge'),
-        text: 'OCR · ${t.manga_reader_ocr_queued}',
-        shortText: 'OCR',
-        busy: false,
-        docked: docked,
-      );
-    }
-    return null;
-  }
-
-  /// OCR 报错提示：自动识别找不到可用引擎时常驻（直到改了引擎 / 排上任务）。与
-  /// 进度浮标互不依附，进度浮标隐藏 / 贴边时它照样完整显示。
-  Widget? _buildOcrErrorNotice() {
-    if (!_chromeContentReady) return null;
-    if (_volumeOcrNoEngine &&
-        !_volumeOcrSettled &&
-        _readerPreferences.ocrTrigger != 'manual') {
-      return MangaOcrErrorNotice(
-        key: const ValueKey<String>('manga_ocr_no_engine_notice'),
-        text: t.manga_reader_ocr_unavailable_short,
-      );
-    }
-    return null;
-  }
-
-  /// 页码右侧的状态胶囊：分镜导航状态；debug 下再挂一颗命中信息胶囊。
-  Widget? _buildChromeStatus() {
-    final List<Widget> chips = <Widget>[];
-    // 与 _ensurePanelDetector / _tryPanelTurn 同一判据：pagedVertical 也走分页
-    // 几何、分镜导航对它照常工作，chip 只认 spread 会让那个模式下有导航没状态。
-    if (appModel.prefsRepo.mangaPanelNavigation && _mode.isPaged) {
-      final PanelDetectionStatus? status = _panels.status;
-      if (status != null) {
-        final String label = switch (status) {
-          PanelDetectionStatus.ready =>
-            _panels.cursorIndex >= 0
-                ? t.manga_panel_index(index: '${_panels.cursorIndex + 1}')
-                : t.manga_panel_navigation,
-          PanelDetectionStatus.empty => t.manga_panel_none,
-          PanelDetectionStatus.unavailable => t.manga_panel_model_unavailable,
-          PanelDetectionStatus.failed => t.manga_panel_detect_failed,
-        };
-        chips.add(
-          MangaChromeStatusChip(
-            key: const ValueKey<String>('manga_panel_status'),
-            text: label,
-            warning:
-                status == PanelDetectionStatus.failed ||
-                status == PanelDetectionStatus.unavailable,
-          ),
-        );
-      }
-    }
-    if (kDebugMode && _debugOcrHitOrientation != null) {
-      chips.add(
-        MangaChromeStatusChip(
-          key: const ValueKey<String>('manga_ocr_hit_debug'),
-          text:
-              '${_debugOcrHitOrientation == 'vertical' ? '竖排' : '横排'}'
-              ' · ${_debugOcrHitCharacter ?? ''}'
-              ' · ${_debugOcrSelectedText ?? ''}'
-              ' · $_zoomPercent%',
-        ),
-      );
-    }
-    if (chips.isEmpty) return null;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        for (int i = 0; i < chips.length; i++) ...<Widget>[
-          if (i > 0) const SizedBox(width: 6),
-          chips[i],
-        ],
-      ],
-    );
-  }
-
-  /// 当前窗口宽度下生效的工具栏布局（< [kMangaControlCompactWidth] 用窄窗那份）。
-  /// 布局编辑器写偏好后本页 setState，下一帧即按新布局排。
-  MangaControlLayout get _controlLayout => appModel.mangaControlLayoutFor(
-    compact: MediaQuery.sizeOf(context).width < kMangaControlCompactWidth,
+  @override
+  void chromeHostToggleDirection() => unawaited(
+    _setSpreadDirection(
+      (_pendingSpreadDirection ?? _spreadDirection) == 'rtl' ? 'ltr' : 'rtl',
+    ),
   );
 
-  /// chrome 全部动作，按用户的工具栏布局（[MangaControlLayout]）声明：底部工具栏、
-  /// 右上角、「更多」三组，组内顺序 = 布局里的顺序。每颗带固定的收起优先级
-  /// [MangaControlItem.foldPriority]（越大越晚收起）：
-  ///
-  ///  * 底部纯图标工具栏放不下时按优先级从低到高降到右上角；
-  ///  * 右上角默认全部平铺，放不下才从尾部收进「⋯」；
-  ///  * 「更多」里的恒在「⋯」里。
-  ///
-  /// 出厂布局下声明顺序与优先级都与布局化之前写死的那张表一致（视觉等价）。
-  /// 对当前书不适用的按钮（本地卷的章节目录、非手动触发的识别本卷、Material 下的
-  /// 识别框开关……）在这里返回 null、不渲染，但仍留在布局里。
-  ///
-  /// Material 下识别框开关是底部 FAB（[_buildBottomChrome]），不在这张表里。
-  List<List<MangaChromeAction>> _chromeActionGroups() {
-    final MangaControlLayout layout = _controlLayout;
-    List<MangaChromeAction> group(MangaControlSlot from, MangaChromeSlot to) =>
-        <MangaChromeAction>[
-          for (final MangaControlItem item in layout.itemsIn(from))
-            if (_chromeActionFor(item, to) case final MangaChromeAction a) a,
-        ];
-    return <List<MangaChromeAction>>[
-      group(MangaControlSlot.toolbar, MangaChromeSlot.toolbar),
-      group(MangaControlSlot.top, MangaChromeSlot.top),
-      group(MangaControlSlot.overflow, MangaChromeSlot.overflow),
-    ];
+  @override
+  void chromeHostShowQuickSettings() => unawaited(_showQuickSettings());
+
+  @override
+  void chromeHostToggleReadAloud() => unawaited(_readAloud.toggle());
+
+  @override
+  void chromeHostToggleTextStrip() => unawaited(_toggleTextStrip());
+
+  @override
+  void chromeHostToggleOcrBoxes() => unawaited(_toggleOcrBoxes());
+
+  @override
+  void chromeHostShowBookmarks() => unawaited(_showBookmarks());
+
+  @override
+  void chromeHostShowReaderSettings() => unawaited(_showReaderSettings());
+
+  @override
+  void chromeHostJumpToPage(int pageIndex, {required JumpSource source}) {
+    _recordMangaJumpDeparture(source: source, targetPage: pageIndex);
+    unawaited(_jumpToPage(pageIndex + 1));
   }
 
-  /// 布局里的一颗按钮 → chrome 动作；不适用于当前书 / 运行态时返回 null。
-  MangaChromeAction? _chromeActionFor(
-    MangaControlItem item,
-    MangaChromeSlot slot,
-  ) {
-    final int priority = item.foldPriority;
-    switch (item) {
-      case MangaControlItem.chapters:
-        // 章节目录：只有书架里的在线条目才有「章」。本地卷（一卷一条目、
-        // 无章节）和源浏览预览（没有书架身份）都不显示，免得给出一个点开
-        // 必然是空的入口。
-        if (_shelfEntry == null) return null;
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_reader_chapters'),
-          icon: Icons.list_alt_outlined,
-          label: t.manga_series_chapters_action,
-          slot: slot,
-          priority: priority,
-          onPressed: _switchingChapter
-              ? null
-              : () => unawaited(_showChapterPicker()),
-        );
-      case MangaControlItem.pageGrid:
-        // 页面一览：全部页缩略图网格，点一页跳过去。
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_reader_page_grid_button'),
-          icon: Icons.grid_view_rounded,
-          label: t.manga_reader_page_grid,
-          slot: slot,
-          priority: priority,
-          onPressed: () => unawaited(_showPageGrid()),
-        );
-      case MangaControlItem.readingMode:
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_mode_toggle_button'),
-          icon: _mode.isContinuous
-              ? Icons.view_day_outlined
-              : Icons.auto_stories_outlined,
-          label: t.manga_mode_toggle,
-          slot: slot,
-          priority: priority,
-          onPressed: () => unawaited(_toggleReadingMode()),
-        );
-      case MangaControlItem.spreadPreference:
-        // 布局偏好（自动/单页/双页）循环切换：只对 spread 模式有意义，webtoon
-        // 恒单页。
-        if (_mode != MangaReadingMode.spread) return null;
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_spread_preference_button'),
-          icon: _spreadPreferenceIcon,
-          label: '${t.spread_mode}: $_spreadPreferenceLabel',
-          slot: slot,
-          priority: priority,
-          onPressed: () => unawaited(_cycleSpreadPreference()),
-        );
-      case MangaControlItem.direction:
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_reader_direction_button'),
-          icon: _spreadDirection == 'rtl'
-              ? Icons.arrow_back
-              : Icons.arrow_forward,
-          label: _spreadDirection == 'rtl'
-              ? t.manga_direction_rtl
-              : t.manga_direction_ltr,
-          slot: slot,
-          priority: priority,
-          onPressed: () => unawaited(
-            _setSpreadDirection(
-              (_pendingSpreadDirection ?? _spreadDirection) == 'rtl'
-                  ? 'ltr'
-                  : 'rtl',
-            ),
-          ),
-        );
-      case MangaControlItem.quickSettings:
-        // 快捷设置（方向 / 单双页 / 缩放 / 底色 / 亮度）；底部有「全部设置」。
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_reader_quick_settings_button'),
-          icon: Icons.tune_rounded,
-          label: t.manga_reader_quick_settings,
-          slot: slot,
-          priority: priority,
-          onPressed: () => unawaited(_showQuickSettings()),
-        );
-      case MangaControlItem.readAloud:
-        final bool reading = _readAloud.active;
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_reader_read_aloud_button'),
-          icon: reading
-              ? FushiIcons.filled(FushiIcons.voice)
-              : FushiIcons.voice,
-          label: reading ? t.manga_read_aloud_stop : t.manga_read_aloud_start,
-          slot: slot,
-          priority: priority,
-          active: reading,
-          onPressed: () => unawaited(_readAloud.toggle()),
-        );
-      case MangaControlItem.textStrip:
-        if (_sourceReviewActive) return null;
-        final bool stripOn = _readerPreferences.bubbleTextStrip;
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_reader_text_strip_button'),
-          icon: stripOn
-              ? FushiIcons.filled(FushiIcons.subtitles)
-              : FushiIcons.subtitles,
-          label: t.manga_reader_bubble_text_strip,
-          slot: slot,
-          priority: priority,
-          active: stripOn,
-          onPressed: () => unawaited(_toggleTextStrip()),
-        );
-      case MangaControlItem.ocrBoxes:
-        // Apple 没有 FAB：识别框开关是一颗普通开关按钮（开 = 强调色字形，
-        // [FushiFloatingToolbar] 的 Apple 选中态）。Material 下它是 FAB。
-        if (!isGlassDesign(context)) return null;
-        return _ocrBoxesToggleAction(slot: slot);
-      case MangaControlItem.ocrCancel:
-        // 整卷 OCR 运行时给一个取消入口（真停任务；本页不会再自动排回去）。
-        if (!_wholeVolumeOcrRunning) return null;
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_ocr_cancel_button'),
-          icon: Icons.stop_circle_outlined,
-          label: t.dialog_cancel,
-          slot: slot,
-          priority: priority,
-          onPressed: _cancelWholeVolumeOcr,
-        );
-      case MangaControlItem.fullscreen:
-        if (!desktopWindowFullscreenSupported) return null;
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_fullscreen_button'),
-          icon: _isWindowFullscreen
-              ? Icons.fullscreen_exit_rounded
-              : Icons.fullscreen_rounded,
-          label: t.shortcut_action_global_toggle_fullscreen,
-          slot: slot,
-          priority: priority,
-          // The method itself serializes native transitions. Keeping the
-          // button enabled avoids rebuilding it as permanently disabled
-          // when the final state update occurs before the transition's
-          // finally block clears its guard.
-          onPressed: () => unawaited(_toggleMangaFullscreen()),
-        );
-      case MangaControlItem.bookmarks:
-        // 书签：要有持久书行（在线源预览没有书身份）。当前屏已有书签 = 实心 +
-        // 选中底。
-        if (_bookmarkBookUid == null) return null;
-        final bool marked = _bookmarkOnScreen() != null;
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_reader_bookmarks_button'),
-          icon: marked ? FushiIcons.bookmark : FushiIcons.bookmarkAdd,
-          label: t.manga_reader_bookmarks,
-          slot: slot,
-          priority: priority,
-          active: marked,
-          onPressed: () => unawaited(_showBookmarks()),
-        );
-      case MangaControlItem.settings:
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_reader_settings_button'),
-          icon: Icons.settings_outlined,
-          label: t.manga_reader_settings,
-          slot: slot,
-          priority: priority,
-          onPressed: () => unawaited(_showReaderSettings()),
-        );
-      case MangaControlItem.ocrVolume:
-        // 默认进入即整卷识别；只有触发方式设成「手动」时才给这个入口。
-        if (!_showManualVolumeOcrAction) return null;
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_reader_ocr_volume_button'),
-          icon: Icons.document_scanner_outlined,
-          label: t.manga_reader_ocr_volume,
-          slot: slot,
-          priority: priority,
-          onPressed: () => unawaited(_maybeStartVolumeOcr(userInitiated: true)),
-        );
-      case MangaControlItem.backToStart:
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_reader_start_button'),
-          icon: _mode.isContinuous || _mode == MangaReadingMode.pagedVertical
-              ? Icons.vertical_align_top
-              : (_spreadDirection == 'rtl'
-                    ? Icons.last_page
-                    : Icons.first_page),
-          label: t.manga_reader_back_to_start,
-          slot: slot,
-          priority: priority,
-          onPressed: () {
-            _recordMangaJumpDeparture(
-              source: JumpSource.restart,
-              targetPage: 0,
-            );
-            unawaited(_jumpToPage(1));
-          },
-        );
-      case MangaControlItem.ocrRerun:
-        if (!_showRerunVolumeOcrAction) return null;
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_reader_ocr_rerun_button'),
-          icon: Icons.document_scanner_outlined,
-          label: t.manga_reader_ocr_rerun,
-          slot: slot,
-          priority: priority,
-          onPressed: () => unawaited(_rerunVolumeOcr()),
-        );
-      case MangaControlItem.hideChrome:
-        // BUG-1888：隐藏界面。与快捷键（默认 M / 手柄 Y）同一个执行体。
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_chrome_hide_button'),
-          icon: Icons.visibility_off_outlined,
-          label: t.manga_interface_hide,
-          slot: slot,
-          priority: priority,
-          onPressed: _toggleMangaChrome,
-        );
-      case MangaControlItem.statistics:
-        // 回看态（卡片来源隔离会话）不建时钟，没有可看的会话统计。
-        if (_sourceReviewActive) return null;
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_reader_statistics_button'),
-          icon: FushiIcons.statistics,
-          label: t.reading_statistics,
-          slot: slot,
-          priority: priority,
-          onPressed: () => unawaited(_openMangaStatistics()),
-        );
-      case MangaControlItem.studyTimer:
-        if (_sourceReviewActive) return null;
-        // 图标 / 文案按手动暂停旗换，文案是「按下去会怎样」（同小说计时键）。
-        final bool paused = _study.manualPause;
-        return MangaChromeAction(
-          key: const ValueKey<String>('manga_reader_study_timer_button'),
-          icon: paused ? FushiIcons.timerOff : FushiIcons.timer,
-          label: paused
-              ? t.reader_stats_clock_resume
-              : t.reader_stats_clock_pause,
-          slot: slot,
-          priority: priority,
-          onPressed: _toggleStudyClockManualPause,
-        );
-    }
-  }
+  @override
+  void chromeHostShowPageJumpDialog() => unawaited(_showPageJumpDialog());
+
+  @override
+  void chromeHostGoToAdjacentChapter({required bool forward}) =>
+      unawaited(_goToAdjacentChapter(forward: forward));
+
+  @override
+  void chromeHostOpenStatistics() => unawaited(_openMangaStatistics());
+
+  @override
+  void chromeHostToggleStudyClock() => _toggleStudyClockManualPause();
 
   // ── 学习计时 / 统计侧栏（对齐小说阅读器 chrome.part 的同名入口）──────────────
 
@@ -8444,11 +4422,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   /// 统计侧栏位置读口（见 [mangaStatsPosition]）。
   ReaderPositionSnapshot _mangaStatsPositionSnapshot() {
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
+    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
     return mangaStatsPosition(
       currentPage: _currentPage,
       pageCount: _payload?.images.length ?? 0,
-      chapterIndex: entry == null ? -1 : _shelfChapterIndex,
+      chapterIndex: entry == null ? -1 : _loader.shelfChapterIndex,
       chapterCount: entry?.chapters.length ?? 0,
     );
   }
@@ -8492,7 +4470,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         studyClockTransparentWhen: transparent,
         builder: (BuildContext sheetContext) => ReaderStatisticsSheet(
           media: ReaderStatsMedia.manga,
-          bookTitle: _shelfEntry?.series.title ?? _bookRow?.title ?? '',
+          bookTitle: _loader.shelfEntry?.series.title ?? _bookRow?.title ?? '',
           sessionTotals: _study.sessionTotals,
           sessionPages: () => _study.sessionPages,
           loadBookTotals: _loadMangaBookStatTotals,
@@ -8567,7 +4545,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final (int start, int end) = _visiblePageRange();
     return mangaBookmarkOnScreen(
       bookmarks ?? _bookmarks,
-      chapterKey: _shelfChapterKey,
+      chapterKey: _loader.shelfChapterKey,
       startPage: start,
       endPage: end,
     );
@@ -8575,7 +4553,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   /// 书签所在章的章名（在线条目按章键查；查不到 / 本地卷 null）。
   String? _bookmarkChapterName(String? chapterKey) {
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
+    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
     if (entry == null || chapterKey == null) return null;
     final int index = entry.indexOfChapterKey(chapterKey);
     if (index < 0) return null;
@@ -8593,7 +4571,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         if (id != null) await repo.removeBookmarkById(id);
         FushiToast.show(msg: t.reader_bookmark_removed);
       } else {
-        final String? chapterKey = _shelfChapterKey;
+        final String? chapterKey = _loader.shelfChapterKey;
         final int page = _currentPage;
         await repo.addBookmark(
           bookUid,
@@ -8606,7 +4584,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
             ),
             createdAt: DateTime.now(),
             bookUid: bookUid,
-            bookTitle: _shelfEntry?.series.title ?? _bookRow?.title,
+            bookTitle: _loader.shelfEntry?.series.title ?? _bookRow?.title,
             chapterKey: chapterKey,
           ),
         );
@@ -8658,7 +4636,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       ),
       // 缩略图只给当前章的书签：其它章的页图不在当前 payload 里。
       thumbnailOf: (Bookmark bookmark) =>
-          bookmark.chapterKey == _shelfChapterKey
+          bookmark.chapterKey == _loader.shelfChapterKey
           ? _pageThumbnail(bookmark.sectionIndex)
           : null,
     );
@@ -8675,10 +4653,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       );
 
   Future<void> _jumpToBookmarkUnguarded(Bookmark bookmark) async {
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
+    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
     final MangaBookmarkJump jump = resolveMangaBookmarkJump(
       bookmark,
-      currentChapterKey: _shelfChapterKey,
+      currentChapterKey: _loader.shelfChapterKey,
       chapterKeys: entry?.chapters
           .map((OnlineMangaChapter chapter) => chapter.key)
           .toList(growable: false),
@@ -8698,7 +4676,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   /// 全局悬浮球（docs/specs/2026-09-28-floating-ball.md）的漫画场景按钮：上 / 下
   /// 一页、识别框开关、整卷 OCR（手动 / 重跑，与顶栏同条件）、章节目录（仅书架在线
-  /// 条目）。翻页走与键盘 / 手柄同一个 [_executeReaderInputAction]；其余与顶栏
+  /// 条目）。翻页走与键盘 / 手柄同一个 [MangaReaderInputController.execute]；其余与顶栏
   /// 同名按钮同一执行体。正文没就绪时不给按钮（与顶栏动作组同一判据）。
   ///
   /// 键是 [kMangaFloatingBallButtons] 里的 id；显示哪几颗由 设置 → 悬浮球 → 漫画
@@ -8717,7 +4695,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   }
 
   Widget _buildMangaFloatingBallScene() {
-    if (!_chromeActionsEnabled) {
+    if (!_chrome.actionsEnabled(contentReady: _chromeContentReady)) {
       return FloatingBallScene(
         scope: FloatingBallScope.manga,
         aiContext: _mangaAiContext,
@@ -8735,18 +4713,18 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           key: const ValueKey<String>('manga_floating_ball_previous'),
           icon: Icons.chevron_left,
           label: t.shortcut_action_manga_page_backward,
-          onPressed: () => _executeReaderInputAction(
+          onPressed: () => _input.execute(
             MangaReaderInputAction.previous,
-            source: _MangaReaderInputSource.floatingBall,
+            source: MangaReaderInputSource.floatingBall,
           ),
         ),
         'next': ReaderHeaderAction(
           key: const ValueKey<String>('manga_floating_ball_next'),
           icon: Icons.chevron_right,
           label: t.shortcut_action_manga_page_forward,
-          onPressed: () => _executeReaderInputAction(
+          onPressed: () => _input.execute(
             MangaReaderInputAction.next,
-            source: _MangaReaderInputSource.floatingBall,
+            source: MangaReaderInputSource.floatingBall,
           ),
         ),
         'ocr_boxes': ReaderHeaderAction(
@@ -8757,22 +4735,22 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           label: t.manga_ocr_boxes_toggle,
           onPressed: () => unawaited(_toggleOcrBoxes()),
         ),
-        if (_showManualVolumeOcrAction)
+        if (_ocr.showManualVolumeAction)
           'ocr_volume': ReaderHeaderAction(
             key: const ValueKey<String>('manga_floating_ball_ocr_volume'),
             icon: Icons.document_scanner_outlined,
             label: t.manga_reader_ocr_volume,
             onPressed: () =>
-                unawaited(_maybeStartVolumeOcr(userInitiated: true)),
+                unawaited(_ocr.maybeStartVolume(userInitiated: true)),
           ),
-        if (_showRerunVolumeOcrAction)
+        if (_ocr.showRerunVolumeAction)
           'ocr_rerun': ReaderHeaderAction(
             key: const ValueKey<String>('manga_floating_ball_ocr_rerun'),
             icon: Icons.document_scanner_outlined,
             label: t.manga_reader_ocr_rerun,
-            onPressed: () => unawaited(_rerunVolumeOcr()),
+            onPressed: () => unawaited(_ocr.rerunVolume()),
           ),
-        if (_shelfEntry != null)
+        if (_loader.shelfEntry != null)
           'chapters': ReaderHeaderAction(
             key: const ValueKey<String>('manga_floating_ball_chapters'),
             icon: Icons.list_alt_outlined,
@@ -8783,28 +4761,6 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           ),
       },
     );
-  }
-
-  IconData get _spreadPreferenceIcon {
-    switch (_spreadPreference) {
-      case MangaSpreadPreference.auto:
-        return Icons.auto_awesome_motion_outlined;
-      case MangaSpreadPreference.single:
-        return Icons.crop_portrait_outlined;
-      case MangaSpreadPreference.double:
-        return Icons.menu_book_outlined;
-    }
-  }
-
-  String get _spreadPreferenceLabel {
-    switch (_spreadPreference) {
-      case MangaSpreadPreference.auto:
-        return t.spread_auto;
-      case MangaSpreadPreference.single:
-        return t.spread_off;
-      case MangaSpreadPreference.double:
-        return t.spread_on;
-    }
   }
 
   /// 自动 → 单页 → 双页 → 自动。三态用一颗按钮循环，比弹菜单少一次点击，
@@ -8883,7 +4839,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       ErrorLogService.instance.log('MangaFushiPage.barrierTap', e, stack);
     }
     if (!mounted) return;
-    if (MangaFushiPage.barrierTapClosesPopup(raw)) clearDictionaryResult();
+    if (mangaBarrierTapClosesPopup(raw)) clearDictionaryResult();
   }
 
   /// 桌面 Shift 悬停连查：弹窗一开 barrier 就挡住了 WebView DOM 自己的 mousemove
@@ -8928,12 +4884,12 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// 两个出口：把本章交给下载队列（下完自动装载）、换到别的章。返回键由外层
   /// 无条件提供，这里不再画第二个。
   Widget _buildChapterNotDownloaded() {
-    final OnlineMangaLibraryEntry? entry = _shelfEntry;
+    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
     final String chapterName =
         entry != null &&
-            _shelfChapterIndex >= 0 &&
-            _shelfChapterIndex < entry.chapters.length
-        ? entry.chapters[_shelfChapterIndex].name
+            _loader.shelfChapterIndex >= 0 &&
+            _loader.shelfChapterIndex < entry.chapters.length
+        ? entry.chapters[_loader.shelfChapterIndex].name
         : '';
     // 本态恒画在黑底阅读区上：Apple 浅色 app 的主按钮是黑色强调色，压在黑底上
     // 直接隐形，整块换成恒深色档主题（MD3 / 深色 app 原样，结构不变）。
@@ -8971,16 +4927,16 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
                 alignment: WrapAlignment.center,
                 children: <Widget>[
                   // 按运行时的下载合规门（Kavita 在 iOS 只直读不下载）。
-                  if (_shelfEntry == null ||
+                  if (_loader.shelfEntry == null ||
                       onlineMangaChapterDownloadsAvailable(
-                        _shelfEntry!.runtime,
+                        _loader.shelfEntry!.runtime,
                       ))
                     FushiFilledButton.icon(
                       key: const ValueKey<String>(
                         'manga_reader_enqueue_download',
                       ),
                       onPressed: () =>
-                          unawaited(_enqueueCurrentChapterDownload()),
+                          unawaited(_loader.enqueueCurrentChapterDownload()),
                       icon: const FushiIcon(Icons.download),
                       label: Text(t.manga_chapter_download_action),
                     ),
@@ -9059,16 +5015,16 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           handlerName: 'onTapEmpty',
           callback: (List<dynamic> _) {
             _focusOwnership.reclaim(FocusReclaimCause.gesture);
-            _toggleFloatingChrome();
+            _chrome.toggleFloatingChrome();
           },
         );
         controller.addJavaScriptHandler(
           handlerName: 'onMangaBubbleZoom',
-          callback: _onMangaBubbleZoom,
+          callback: _input.onBubbleZoom,
         );
         controller.addJavaScriptHandler(
           handlerName: 'onMangaBubbleFocus',
-          callback: _onMangaBubbleFocus,
+          callback: _input.onBubbleFocus,
         );
         controller.addJavaScriptHandler(
           handlerName: 'onMangaReaderHide',
@@ -9079,7 +5035,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
                 args.first is! bool) {
               return;
             }
-            _onReaderScrollHide(args.first as bool);
+            _chrome.onReaderScrollHide(args.first as bool);
           },
         );
         // 裁白边要读像素；跨域无 CORS 的页图读不了，JS 侧保持原尺寸显示（安全
@@ -9142,7 +5098,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           handlerName: 'onMangaNavigationKey',
           callback: (List<dynamic> args) {
             if (args.isEmpty || args[0] is! String) return;
-            _handleNativeNavigationKey(
+            _input.handleBridgeToken(
               args[0] as String,
               repeat: args.length > 1 && args[1] == true,
             );
@@ -9154,27 +5110,27 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           handlerName: 'onMangaPanKey',
           callback: (List<dynamic> args) {
             if (args.isEmpty || args[0] is! String) return;
-            _handleNativeNavigationKey(args[0] as String);
+            _input.handleBridgeToken(args[0] as String);
           },
         );
         // 命令键桥（第四座，键表按当前绑定生成）。回调同样汇进
-        // [_handleNativeNavigationKey]，动作由绑定决定。
+        // [MangaReaderInputController.handleBridgeToken]，动作由绑定决定。
         controller.addJavaScriptHandler(
           handlerName: 'onMangaCommandKey',
           callback: (List<dynamic> args) {
             if (args.isEmpty || args[0] is! String) return;
-            _handleNativeNavigationKey(args[0] as String);
+            _input.handleBridgeToken(args[0] as String);
           },
         );
         // 鼠标桥（第三座，只在指针归 WebView 的平台安装）。回调同样汇进
-        // [_handleNativeNavigationKey]——它按 token 先试 MouseBinding 再试
+        // [MangaReaderInputController.handleBridgeToken]——它按 token 先试 MouseBinding 再试
         // InputBinding，动作由绑定决定而不是由桥决定。
         controller.addJavaScriptHandler(
           handlerName: 'onMangaMouseButton',
           // 回传布尔值：页内鼠标桥的按住连发据此决定继续还是停（false = 不连发）。
           callback: (List<dynamic> args) {
             if (args.isEmpty || args[0] is! String) return false;
-            return _handleNativeNavigationKey(
+            return _input.handleBridgeToken(
               args[0] as String,
               repeat: args.length > 1 && args[1] == true,
             );
@@ -9355,34 +5311,30 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     InAppWebViewController controller,
     MangaWindowLoadTicket ticket,
   ) async {
-    await controller.evaluateJavascript(
-      source: MangaFushiPage.navigationKeyBridgeScript,
-    );
+    await controller.evaluateJavascript(source: mangaNavigationKeyBridgeScript);
     if (!mounted || !_windowGate.owns(ticket)) {
       return;
     }
-    await controller.evaluateJavascript(
-      source: MangaFushiPage.panKeyBridgeScript,
-    );
+    await controller.evaluateJavascript(source: mangaPanKeyBridgeScript);
     if (!mounted || !_windowGate.owns(ticket)) {
       return;
     }
     // 命令键桥：键表按当前绑定实时生成，改键后换窗即生效（与鼠标桥同理）。
     await controller.evaluateJavascript(
-      source: MangaFushiPage.commandKeyBridgeScript(
-        MangaFushiPage.commandKeyBridgeTokens(appModel.shortcutRegistry),
+      source: mangaCommandKeyBridgeScript(
+        mangaCommandKeyBridgeTokens(appModel.shortcutRegistry),
       ),
     );
     if (!mounted || !_windowGate.owns(ticket)) {
       return;
     }
     // 鼠标桥：只在**指针归 WebView** 的平台装。Windows 上指针先到 Flutter，页面根
-    // [Listener]（[_handleMangaPointerDown]）已经接住，再装一份就会双触发。
+    // [Listener]（[MangaReaderInputController.handlePointerDown]）已经接住，再装一份就会双触发。
     // 按钮表按当前绑定实时生成，改绑后换窗即生效。
     if (!hostOwnsWebViewPointerInput) {
       await controller.evaluateJavascript(
-        source: MangaFushiPage.mouseBridgeScript(
-          MangaFushiPage.mouseBridgeButtons(appModel.shortcutRegistry),
+        source: mangaMouseBridgeScript(
+          mangaMouseBridgeButtons(appModel.shortcutRegistry),
         ),
       );
       if (!mounted || !_windowGate.owns(ticket)) {
@@ -9437,7 +5389,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 }
 
 /// 漫画阅读页对桌面控制通道（`fushi_cli reader ...`）的遥控实现：翻页走
-/// [_MangaFushiPageState._executeReaderInputAction]（翻页键 / 悬浮球同一入口，含
+/// [MangaReaderInputController.execute]（翻页键 / 悬浮球同一入口，含
 /// webtoon 锚点跳页与跨话翻页），跳页走页码跳转的 `_jumpToPage`，切话走章节列表
 /// 的 `_switchToChapter`。正文没装好时快照为 null、动作为 no-op。
 class _MangaPageSessionRemote implements ReaderSessionRemote {
@@ -9451,8 +5403,8 @@ class _MangaPageSessionRemote implements ReaderSessionRemote {
   ReaderSessionSnapshot? snapshot() {
     final MokuroPayload? payload = _payload;
     if (payload == null) return null;
-    final OnlineMangaLibraryEntry? entry = _state._shelfEntry;
-    final bool online = entry != null && _state._shelfChapterIndex >= 0;
+    final OnlineMangaLibraryEntry? entry = _state._loader.shelfEntry;
+    final bool online = entry != null && _state._loader.shelfChapterIndex >= 0;
     return ReaderSessionSnapshot(
       kind: ReaderSessionKind.manga,
       bookKey: _state.widget.bookKey,
@@ -9460,7 +5412,7 @@ class _MangaPageSessionRemote implements ReaderSessionRemote {
       contentReady: !_state._switchingChapter,
       pageIndex: _state._currentPage,
       pageCount: payload.images.length,
-      chapterIndex: online ? _state._shelfChapterIndex : null,
+      chapterIndex: online ? _state._loader.shelfChapterIndex : null,
       chapterCount: online ? entry.chapters.length : null,
     );
   }
@@ -9468,9 +5420,9 @@ class _MangaPageSessionRemote implements ReaderSessionRemote {
   @override
   Future<void> turnPage({required bool forward}) async {
     if (_payload == null) return;
-    _state._executeReaderInputAction(
+    _state._input.execute(
       forward ? MangaReaderInputAction.next : MangaReaderInputAction.previous,
-      source: _MangaReaderInputSource.remote,
+      source: MangaReaderInputSource.remote,
     );
   }
 
@@ -9492,18 +5444,18 @@ class _MangaPageSessionRemote implements ReaderSessionRemote {
 
   @override
   Future<bool> goToChapter(int chapterIndex, {double progress = 0}) async {
-    final OnlineMangaLibraryEntry? entry = _state._shelfEntry;
+    final OnlineMangaLibraryEntry? entry = _state._loader.shelfEntry;
     if (_payload == null ||
         entry == null ||
         chapterIndex < 0 ||
         chapterIndex >= entry.chapters.length) {
       return false;
     }
-    if (chapterIndex != _state._shelfChapterIndex) {
+    if (chapterIndex != _state._loader.shelfChapterIndex) {
       _state._recordMangaJumpDeparture(source: JumpSource.remote);
     }
     await _state._switchToChapter(chapterIndex);
-    return _state.mounted && _state._shelfChapterIndex == chapterIndex;
+    return _state.mounted && _state._loader.shelfChapterIndex == chapterIndex;
   }
 
   @override

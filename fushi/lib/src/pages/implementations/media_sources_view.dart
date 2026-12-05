@@ -2320,7 +2320,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
         ? await autoMusicSourcesRemovalPreview(_db, row.id)
         : (sources: 0, tracks: 0);
     final List<MediaSourceRow> targets = hasDownloadRefs
-        ? (await _appModel.getManagedVideoDownloadSources())
+        ? (await _appModel.downloadCenter.getManagedVideoDownloadSources())
               .where((MediaSourceRow source) => source.id != row.id)
               .toList(growable: false)
         : const <MediaSourceRow>[];
@@ -2345,7 +2345,8 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
       migrateVideoDownloadsTo: choice.migrateVideoDownloadsTo,
       disableVideoDownloadSubscriptions:
           hasDownloadRefs && choice.migrateVideoDownloadsTo == null,
-      videoDownloadPipeline: _appModel.videoDownloadPipelineService,
+      videoDownloadPipeline:
+          _appModel.downloadCenter.videoDownloadPipelineService,
     );
     await _load();
   }

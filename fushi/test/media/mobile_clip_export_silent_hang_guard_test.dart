@@ -32,7 +32,7 @@ void main() {
     });
 
     test('防重入门必须给用户反馈，不得是裸 return', () {
-      final int gate = audiobookPart.indexOf('if (_audiobookClipExporting) {');
+      final int gate = audiobookPart.indexOf('if (_audiobook.clipExporting) {');
       expect(
         gate,
         greaterThan(-1),
@@ -48,7 +48,7 @@ void main() {
 
     test('防重入标志与 try/finally 同域：置位后不得再有可抛语句落在 try 之外', () {
       final int setFlag = audiobookPart.indexOf(
-        '_audiobookClipExporting = true;',
+        '_audiobook.beginClipExport();',
       );
       expect(setFlag, greaterThan(-1));
       final int tryStart = audiobookPart.indexOf('try {', setFlag);

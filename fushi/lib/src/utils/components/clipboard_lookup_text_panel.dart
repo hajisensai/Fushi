@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderStack;
 import 'package:flutter/services.dart';
 import 'package:fushi/src/lookup/latin_word_lookup.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/adaptive/popup_document_skin.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/misc/lookup_input_limits.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
@@ -270,7 +272,6 @@ class SourceLookupTextPanel extends StatefulWidget {
     this.dictionaryHeadwordScale = 1.0,
     this.globalCoordinates = false,
     this.highlight,
-    this.tonalHighlight = false,
     this.revealHighlight = false,
     this.initialCharIndex = -1,
   });
@@ -304,12 +305,14 @@ class SourceLookupTextPanel extends StatefulWidget {
   /// 迟到的结果就不会盖到用户后来点的那个字上。
   final SourceLookupHighlight? highlight;
 
-  /// 命中高亮走 M3E tonal 口径：`primaryContainer` 底 + `onPrimaryContainer` 字、
-  /// 整词两端收成胶囊圆角。宿主按设计系统传：Material（非玻璃 / 非墨水屏）时 WebView
-  /// 挂 `html.fushi-m3e`，popup.css 让卡内命中同样走 primaryContainer，本条必须同为
-  /// true；false 是与 `--fushi-primary-highlight`（主色 35%）同色的非 M3E 口径。
-  /// 同一次查词的源文本条与结果卡同色（用户 2026-10-10 拍板）。
-  final bool tonalHighlight;
+  /// 命中高亮是否走 M3E tonal 口径（`primaryContainer` 底 + `onPrimaryContainer` 字、
+  /// 整词两端收成胶囊圆角）：与查词结果 WebView 挂不挂 `html.fushi-m3e` 同一判据
+  /// （[popupDocumentM3eLayer]），popup.css 在该层让卡内命中同样走 primaryContainer；
+  /// 否则是与 `--fushi-primary-highlight`（主色 35%）同色的非 M3E 口径。同一次查词
+  /// 的源文本条与结果卡同色（用户 2026-10-10 拍板，BUG-3267）——由本组件按主题
+  /// 自己判，宿主不传，两个宿主不会各判各的。
+  static bool tonalHighlightOf(BuildContext context) =>
+      popupDocumentM3eLayer(Theme.of(context), eink: isEinkTheme(context));
 
   /// TODO-617: [onLookup] reports the tapped char rect in **screen (global)**
   /// coordinates instead of [coordinateSpaceKey]-local. The home dictionary tab
@@ -395,13 +398,14 @@ class _SourceLookupTextPanelState extends State<SourceLookupTextPanel> {
     // `html.fushi-m3e` 段的 primaryContainer，否则是 `--fushi-primary-highlight`
     // （`popup_theme_css.dart` 的 `cssRgba035(scheme.primary)`）。源文本条与弹窗
     // 卡片是同一次查词的两个可见面，底色不同会让用户以为是两种不同的标记。
-    final Color highlightColor = widget.tonalHighlight
+    final bool tonalHighlight = SourceLookupTextPanel.tonalHighlightOf(context);
+    final Color highlightColor = tonalHighlight
         ? theme.colorScheme.primaryContainer
         : theme.colorScheme.primary.withValues(alpha: 0.35);
-    final Radius highlightCorner = widget.tonalHighlight
+    final Radius highlightCorner = tonalHighlight
         ? const Radius.circular(10)
         : FushiDesignTokens.of(context).radii.chipCorner;
-    final TextStyle litStyle = widget.tonalHighlight
+    final TextStyle litStyle = tonalHighlight
         ? charStyle.copyWith(color: theme.colorScheme.onPrimaryContainer)
         : charStyle;
     // 逐字给底框而不是一个整块 Rect：本条是 Wrap，命中段跨行时整块 Rect 画不出来，

@@ -1,8 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_block_color_scope.dart'
-    show FushiBlockColorScope, FushiNeutralColorScope;
+    show FushiBlockColorScope, FushiNeutralColorScope, fushiModuleToneTheme;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_horizontal_edge_fade.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -223,13 +222,11 @@ class ImportDialogFrame extends StatelessWidget {
 /// [importDialogTheme] 的设计系统门：null 模块色、Apple 液态玻璃、墨水屏都
 /// 返回 null（保持主题原样）。导入流程里另开的弹层（设备端转录…）同样用它。
 ThemeData? importToneThemeOrNull(BuildContext context, ImportTone? tone) {
-  if (tone == null || isGlassDesign(context) || isEinkTheme(context)) {
-    return null;
-  }
+  if (tone == null) return null;
   // 从带色组件弹出（子树已是那块的局部配色，见 FushiBlockColorScope）：承接
   // 来源组件的配色，不再按模块色另换一套。
   if (FushiBlockColorScope.maybeColorsOf(context)?.hue != null) return null;
-  return importDialogTheme(context, tone);
+  return fushiModuleToneTheme(context, () => importDialogTheme(context, tone));
 }
 
 final Map<(double, Brightness), ColorScheme> _importDialogSchemes =

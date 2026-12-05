@@ -906,13 +906,8 @@ class MediaItemDialogFrame extends StatelessWidget {
     required double maxHeight,
     double radius = 12,
   }) {
-    final bool apple = isGlassDesign(context);
-    final bool eink = isEinkTheme(context);
-    final bool dark =
-        Theme.of(context).colorScheme.brightness == Brightness.dark;
-    final Color fill = apple
-        ? appleColorsOf(context).secondaryFill
-        : FushiDesignTokens.of(context).surfaces.overlay;
+    final _ItemCoverStyle coverStyle = _ItemCoverStyle.of(context);
+    final Color fill = coverStyle.fill;
     final ShelfCoverMaterial? material = coverMaterial;
     // 无材质旧卡的圆角（材质封面的外形归 [ShelfCoverShape]）。
     final BorderRadius borderRadius = BorderRadius.all(Radius.circular(radius));
@@ -950,18 +945,7 @@ class MediaItemDialogFrame extends StatelessWidget {
         ),
       );
     } else {
-      final List<BoxShadow>? shadows = eink
-          ? null
-          : <BoxShadow>[
-              BoxShadow(
-                color: Colors.black.withValues(
-                  alpha: apple ? (dark ? 0.45 : 0.18) : 0.28,
-                ),
-                blurRadius: apple ? 24 : 14,
-                spreadRadius: apple ? -4 : 0,
-                offset: Offset(0, apple ? 10 : 5),
-              ),
-            ];
+      final List<BoxShadow>? shadows = coverStyle.shadows;
       card = DecoratedBox(
         decoration: BoxDecoration(
           color: fill,
@@ -984,33 +968,13 @@ class MediaItemDialogFrame extends StatelessWidget {
   TextStyle _titleStyle(BuildContext context, {required bool large}) {
     final TextTheme text = Theme.of(context).textTheme;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    if (isGlassDesign(context)) {
-      return ((large ? text.titleLarge : text.titleMedium) ??
-              tokens.type.pageTitle)
-          .copyWith(
-            color: appleColorsOf(context).label,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0,
-            height: 1.25,
-          );
-    }
-    return ((large ? text.titleLarge : text.titleMedium) ??
-            tokens.type.pageTitle)
-        .copyWith(
-          color: Theme.of(context).colorScheme.onSurface,
-          fontWeight: FontWeight.w600,
-          height: 1.3,
-        );
+    return _ItemTitleStyle.of(context).resolve(
+      (large ? text.titleLarge : text.titleMedium) ?? tokens.type.pageTitle,
+    );
   }
 
-  TextStyle _authorStyle(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return FushiAppleMetrics.of(context).subtitleStyle(context);
-    }
-    final TextTheme text = Theme.of(context).textTheme;
-    return (text.bodyMedium ?? FushiDesignTokens.of(context).type.listSubtitle)
-        .copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant);
-  }
+  TextStyle _authorStyle(BuildContext context) =>
+      _ItemTitleStyle.of(context).author;
 
   /// 标题 + 作者。TODO-2490：本菜单是卡片「看全名」的兜底路径，标题不截断
   /// （外层可滚动）。
@@ -1034,10 +998,8 @@ class MediaItemDialogFrame extends StatelessWidget {
   }
 
   Widget _buildLaunchButton(BuildContext context) {
-    final bool apple = isGlassDesign(context);
-    final double height = apple
-        ? (fushiAppleCompact(context) ? 36 * fushiAppleMacScale(context) : 50)
-        : 52;
+    final _LaunchButtonStyle launchStyle = _LaunchButtonStyle.of(context);
+    final double height = launchStyle.height;
     return SizedBox(
       width: double.infinity,
       height: height,
@@ -1045,7 +1007,7 @@ class MediaItemDialogFrame extends StatelessWidget {
         onPressed: onLaunch,
         style: FilledButton.styleFrom(
           minimumSize: Size(0, height),
-          textStyle: apple ? null : Theme.of(context).textTheme.titleMedium,
+          textStyle: launchStyle.textStyle,
         ),
         child: Text(launchLabel!, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
@@ -1199,7 +1161,6 @@ class MediaItemDialogFrame extends StatelessWidget {
     required double width,
   }) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
     final double screenHeight = MediaQuery.sizeOf(context).height;
     final bool banner = aspect != null && aspect > _bannerMinAspect;
     const double leftWidth = 236;
@@ -1217,9 +1178,7 @@ class MediaItemDialogFrame extends StatelessWidget {
                 (_actionCellMinWidth + kSettingsSegmentGap))
             .floor()
             .clamp(1, _actionGridMaxColumns);
-    final Color leftColor = apple
-        ? appleColorsOf(context).tertiaryFill
-        : Theme.of(context).colorScheme.surfaceContainer;
+    final Color leftColor = _WidePaneStyle.of(context).leftFill;
     int index = 0;
     final Widget left = Padding(
       padding: EdgeInsets.all(pad),
@@ -1354,15 +1313,7 @@ class _SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
-    final TextTheme textTheme = Theme.of(context).textTheme;
-    final TextStyle style = apple
-        ? FushiAppleMetrics.of(context)
-              .footnoteStyle(context)
-              .copyWith(color: appleColorsOf(context).secondaryLabel)
-        : (textTheme.labelLarge ?? const TextStyle()).copyWith(
-            color: Theme.of(context).colorScheme.primary,
-          );
+    final TextStyle style = _WidePaneStyle.of(context).sectionHeader;
     return Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 12, 8),
       child: Semantics(header: true, child: Text(text, style: style)),
@@ -1413,37 +1364,22 @@ class _ActionGridSection extends StatelessWidget {
     ).resolve(direction);
   }
 
-  Widget _cell(BuildContext context, int i, int cols, bool apple) {
-    final DialogAction action = actions[i];
+  Widget _cell(BuildContext context, _ActionGridSkin skin, int i, int cols) {
     return FushiStaggeredEntrance(
       index: firstIndex + i,
-      child: apple
-          ? _AppleMenuRow(
-              icon: action.icon,
-              label: action.label,
-              onPressed: action.onPressed,
-              selected: action.selected,
-            )
-          : _Md3SegmentRow(
-              icon: action.icon,
-              label: action.label,
-              onPressed: action.onPressed,
-              selected: action.selected,
-              gridCell: true,
-              borderRadius: radiusFor(
-                i,
-                actions.length,
-                cols,
-                Directionality.of(context),
-              ),
-            ),
+      child: skin.cell(
+        context,
+        actions[i],
+        segmentRadius: () =>
+            radiusFor(i, actions.length, cols, Directionality.of(context)),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
-    final double gap = apple ? 0 : kSettingsSegmentGap;
+    final _ActionGridSkin skin = _ActionGridSkin.of(context);
+    final double gap = skin.gap;
     final int cols = columns < 1 ? 1 : columns;
     final List<Widget> rows = <Widget>[];
     for (int start = 0; start < actions.length; start += cols) {
@@ -1457,7 +1393,7 @@ class _ActionGridSection extends StatelessWidget {
                 if (c > 0) SizedBox(width: gap),
                 Expanded(
                   child: start + c < actions.length
-                      ? _cell(context, start + c, cols, apple)
+                      ? _cell(context, skin, start + c, cols)
                       : const SizedBox.shrink(),
                 ),
               ],
@@ -1471,14 +1407,7 @@ class _ActionGridSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: rows,
     );
-    if (!apple) return grid;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: appleColorsOf(context).secondaryGroupedBackground,
-        borderRadius: const BorderRadius.all(Radius.circular(12)),
-      ),
-      child: Padding(padding: const EdgeInsets.all(4), child: grid),
-    );
+    return skin.frame(context, grid);
   }
 }
 
@@ -1510,31 +1439,16 @@ class _ActionTileState extends State<_ActionTile> {
   @override
   Widget build(BuildContext context) {
     final DialogAction action = widget.action;
-    final bool apple = isGlassDesign(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool active = _hovered || _focused || _pressed;
-    final double extent = apple ? 52 : 56;
-    final Color background;
-    final Color foreground;
-    final double radius;
-    if (apple) {
-      final FushiAppleColors palette = appleColorsOf(context);
-      background = action.selected
-          ? palette.accent
-          : (active ? palette.fill : palette.secondaryFill);
-      foreground = action.selected ? palette.onAccent : palette.label;
-      radius = extent / 2;
-    } else {
-      background = action.selected
-          ? scheme.primary
-          : (active
-                ? scheme.secondaryContainer
-                : scheme.surfaceContainerHighest);
-      foreground = action.selected
-          ? scheme.onPrimary
-          : (active ? scheme.onSecondaryContainer : scheme.onSurfaceVariant);
-      radius = action.selected || active ? extent / 2 : 18;
-    }
+    final _ActionCellStyle cellStyle = _ActionCellStyle.of(
+      context,
+      selected: action.selected,
+      active: active,
+    );
+    final double extent = cellStyle.extent;
+    final Color background = cellStyle.background;
+    final Color foreground = cellStyle.foreground;
+    final double radius = cellStyle.radius;
     final Color labelColor = FushiRoleColors.of(context).label;
     final TextStyle labelStyle =
         (Theme.of(context).textTheme.labelMedium ?? const TextStyle()).copyWith(
@@ -1622,21 +1536,13 @@ class _HeroActionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final Color background;
-    final Color foreground;
-    if (apple) {
-      final FushiAppleColors palette = appleColorsOf(context);
-      background = action.selected ? palette.accent : palette.secondaryFill;
-      foreground = action.selected ? palette.onAccent : palette.label;
-    } else {
-      (background, foreground) = switch (tone % 3) {
-        0 => (scheme.primaryContainer, scheme.onPrimaryContainer),
-        1 => (scheme.tertiaryContainer, scheme.onTertiaryContainer),
-        _ => (scheme.secondaryContainer, scheme.onSecondaryContainer),
-      };
-    }
+    final _HeroActionStyle heroStyle = _HeroActionStyle.of(
+      context,
+      selected: action.selected,
+      tone: tone,
+    );
+    final Color background = heroStyle.background;
+    final Color foreground = heroStyle.foreground;
     final TextStyle labelStyle =
         (Theme.of(context).textTheme.titleSmall ?? const TextStyle()).copyWith(
           color: foreground,
@@ -1650,9 +1556,7 @@ class _HeroActionTile extends StatelessWidget {
       textAlign: vertical ? TextAlign.center : TextAlign.start,
       style: labelStyle,
     );
-    final BorderRadius radius = BorderRadius.all(
-      Radius.circular(apple ? 16 : 20),
-    );
+    final BorderRadius radius = heroStyle.radius;
     return FushiPressScale(
       child: Material(
         color: background,
@@ -2218,4 +2122,337 @@ class _CoverAspectResolverState extends State<_CoverAspectResolver> {
 
   @override
   Widget build(BuildContext context) => widget.builder(context, _aspect);
+}
+
+/// 菜单封面卡（无材质旧卡）的样式契约：占位底与投影。M3E overlay 底 + 14 模糊
+/// 投影（墨水屏无投影）；Apple secondaryFill 底 + 更散更柔的下沉投影（深色更重）。
+@immutable
+class _ItemCoverStyle implements FushiSkinStyle {
+  const _ItemCoverStyle({required this.fill, required this.shadows});
+
+  factory _ItemCoverStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_ItemCoverStyle>(
+        context,
+        material: () => _ItemCoverStyle(
+          fill: FushiDesignTokens.of(context).surfaces.overlay,
+          shadows: isEinkTheme(context)
+              ? null
+              : <BoxShadow>[
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.28),
+                    blurRadius: 14,
+                    offset: const Offset(0, 5),
+                  ),
+                ],
+        ),
+        apple: () {
+          final bool dark =
+              Theme.of(context).colorScheme.brightness == Brightness.dark;
+          return _ItemCoverStyle(
+            fill: appleColorsOf(context).secondaryFill,
+            shadows: <BoxShadow>[
+              BoxShadow(
+                color: Colors.black.withValues(alpha: dark ? 0.45 : 0.18),
+                blurRadius: 24,
+                spreadRadius: -4,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          );
+        },
+      );
+
+  final Color fill;
+
+  /// null = 不投影。
+  final List<BoxShadow>? shadows;
+}
+
+/// 菜单标题 / 作者字样的契约。Apple：label 粗体、紧行高，作者行是 Apple 副标题
+/// 字阶；M3E：onSurface semibold，作者行 bodyMedium onSurfaceVariant。
+@immutable
+class _ItemTitleStyle implements FushiSkinStyle {
+  const _ItemTitleStyle({
+    required this.titleColor,
+    required this.titleWeight,
+    required this.titleLetterSpacing,
+    required this.titleHeight,
+    required this.author,
+  });
+
+  factory _ItemTitleStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_ItemTitleStyle>(
+        context,
+        material: () => _ItemTitleStyle(
+          titleColor: Theme.of(context).colorScheme.onSurface,
+          titleWeight: FontWeight.w600,
+          titleLetterSpacing: null,
+          titleHeight: 1.3,
+          author:
+              (Theme.of(context).textTheme.bodyMedium ??
+                      FushiDesignTokens.of(context).type.listSubtitle)
+                  .copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+        ),
+        apple: () => _ItemTitleStyle(
+          titleColor: appleColorsOf(context).label,
+          titleWeight: FontWeight.w700,
+          titleLetterSpacing: 0,
+          titleHeight: 1.25,
+          author: FushiAppleMetrics.of(context).subtitleStyle(context),
+        ),
+      );
+
+  final Color titleColor;
+  final FontWeight titleWeight;
+
+  /// null = 沿用字阶。
+  final double? titleLetterSpacing;
+  final double titleHeight;
+  final TextStyle author;
+
+  /// 把标题字阶 [base] 套上本契约的色 / 字重 / 行高。
+  TextStyle resolve(TextStyle base) => base.copyWith(
+    color: titleColor,
+    fontWeight: titleWeight,
+    letterSpacing: titleLetterSpacing,
+    height: titleHeight,
+  );
+}
+
+/// 「启动」主按钮的契约：M3E 52 高 + titleMedium 字；Apple 桌面紧凑 36（随桌面
+/// 缩放）/ 移动 50 高、按钮默认字。
+@immutable
+class _LaunchButtonStyle implements FushiSkinStyle {
+  const _LaunchButtonStyle({required this.height, required this.textStyle});
+
+  factory _LaunchButtonStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_LaunchButtonStyle>(
+        context,
+        material: () => _LaunchButtonStyle(
+          height: 52,
+          textStyle: Theme.of(context).textTheme.titleMedium,
+        ),
+        apple: () => _LaunchButtonStyle(
+          height: fushiAppleCompact(context)
+              ? 36 * fushiAppleMacScale(context)
+              : 50,
+          textStyle: null,
+        ),
+      );
+
+  final double height;
+
+  /// null = 按钮默认字。
+  final TextStyle? textStyle;
+}
+
+/// 宽屏两栏菜单的契约：左栏底色与右栏分组标题字样。M3E surfaceContainer 左栏、
+/// primary labelLarge 组标题；Apple tertiaryFill 左栏、secondaryLabel 脚注组标题。
+@immutable
+class _WidePaneStyle implements FushiSkinStyle {
+  const _WidePaneStyle({required this.leftFill, required this.sectionHeader});
+
+  factory _WidePaneStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_WidePaneStyle>(
+        context,
+        material: () {
+          final ThemeData theme = Theme.of(context);
+          return _WidePaneStyle(
+            leftFill: theme.colorScheme.surfaceContainer,
+            sectionHeader: (theme.textTheme.labelLarge ?? const TextStyle())
+                .copyWith(color: theme.colorScheme.primary),
+          );
+        },
+        apple: () {
+          final FushiAppleColors palette = appleColorsOf(context);
+          return _WidePaneStyle(
+            leftFill: palette.tertiaryFill,
+            sectionHeader: FushiAppleMetrics.of(
+              context,
+            ).footnoteStyle(context).copyWith(color: palette.secondaryLabel),
+          );
+        },
+      );
+
+  final Color leftFill;
+  final TextStyle sectionHeader;
+}
+
+/// 动作宫格的两套实现（样式契约）：格子、格间距与整组外框出自同一套。
+sealed class _ActionGridSkin implements FushiSkinStyle {
+  const _ActionGridSkin();
+
+  static _ActionGridSkin of(BuildContext context) =>
+      fushiStyleBySkin<_ActionGridSkin>(
+        context,
+        material: () => const _ActionGridMaterialSkin(),
+        apple: () => const _ActionGridAppleSkin(),
+      );
+
+  /// 行 / 列间距。
+  double get gap;
+
+  /// 一格；[segmentRadius] 是这一格在分段网格里的圆角（[_ActionGridSection.radiusFor]）。
+  Widget cell(
+    BuildContext context,
+    DialogAction action, {
+    required BorderRadius Function() segmentRadius,
+  });
+
+  /// 整组外框。
+  Widget frame(BuildContext context, Widget grid);
+}
+
+/// M3E：分段格（外圈大圆角、内侧小圆角）按分段间距直接铺。
+final class _ActionGridMaterialSkin extends _ActionGridSkin {
+  const _ActionGridMaterialSkin();
+
+  @override
+  double get gap => kSettingsSegmentGap;
+
+  @override
+  Widget cell(
+    BuildContext context,
+    DialogAction action, {
+    required BorderRadius Function() segmentRadius,
+  }) => _Md3SegmentRow(
+    icon: action.icon,
+    label: action.label,
+    onPressed: action.onPressed,
+    selected: action.selected,
+    gridCell: true,
+    borderRadius: segmentRadius(),
+  );
+
+  @override
+  Widget frame(BuildContext context, Widget grid) => grid;
+}
+
+/// Apple：菜单行连成一组（间距 0），整组装进一块二级分组底的圆角面板（iOS 菜单组）。
+final class _ActionGridAppleSkin extends _ActionGridSkin {
+  const _ActionGridAppleSkin();
+
+  @override
+  double get gap => 0;
+
+  @override
+  Widget cell(
+    BuildContext context,
+    DialogAction action, {
+    required BorderRadius Function() segmentRadius,
+  }) => _AppleMenuRow(
+    icon: action.icon,
+    label: action.label,
+    onPressed: action.onPressed,
+    selected: action.selected,
+  );
+
+  @override
+  Widget frame(BuildContext context, Widget grid) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: appleColorsOf(context).secondaryGroupedBackground,
+      borderRadius: const BorderRadius.all(Radius.circular(12)),
+    ),
+    child: Padding(padding: const EdgeInsets.all(4), child: grid),
+  );
+}
+
+/// 宫格动作形状钮的契约。M3E：56 见方 surfaceContainerHighest、圆角 18，悬停 /
+/// 聚焦 / 按下变形成圆（secondaryContainer），开着时 primary 圆；Apple：52 圆形
+/// secondaryFill（活动态 fill），开着时 accent。
+@immutable
+class _ActionCellStyle implements FushiSkinStyle {
+  const _ActionCellStyle({
+    required this.extent,
+    required this.background,
+    required this.foreground,
+    required this.radius,
+  });
+
+  factory _ActionCellStyle.of(
+    BuildContext context, {
+    required bool selected,
+    required bool active,
+  }) => fushiStyleBySkin<_ActionCellStyle>(
+    context,
+    material: () {
+      final ColorScheme scheme = Theme.of(context).colorScheme;
+      const double extent = 56;
+      return _ActionCellStyle(
+        extent: extent,
+        background: selected
+            ? scheme.primary
+            : (active
+                  ? scheme.secondaryContainer
+                  : scheme.surfaceContainerHighest),
+        foreground: selected
+            ? scheme.onPrimary
+            : (active ? scheme.onSecondaryContainer : scheme.onSurfaceVariant),
+        radius: selected || active ? extent / 2 : 18,
+      );
+    },
+    apple: () {
+      final FushiAppleColors palette = appleColorsOf(context);
+      const double extent = 52;
+      return _ActionCellStyle(
+        extent: extent,
+        background: selected
+            ? palette.accent
+            : (active ? palette.fill : palette.secondaryFill),
+        foreground: selected ? palette.onAccent : palette.label,
+        radius: extent / 2,
+      );
+    },
+  );
+
+  final double extent;
+  final Color background;
+  final Color foreground;
+  final double radius;
+}
+
+/// 头部大块快捷动作的契约。M3E：按 [tone] 轮换 primary / tertiary / secondary
+/// 容器色、20 圆角；Apple：secondaryFill（开着时 accent）、16 圆角。
+@immutable
+class _HeroActionStyle implements FushiSkinStyle {
+  const _HeroActionStyle({
+    required this.background,
+    required this.foreground,
+    required this.radius,
+  });
+
+  factory _HeroActionStyle.of(
+    BuildContext context, {
+    required bool selected,
+    required int tone,
+  }) => fushiStyleBySkin<_HeroActionStyle>(
+    context,
+    material: () {
+      final ColorScheme scheme = Theme.of(context).colorScheme;
+      final (Color background, Color foreground) = switch (tone % 3) {
+        0 => (scheme.primaryContainer, scheme.onPrimaryContainer),
+        1 => (scheme.tertiaryContainer, scheme.onTertiaryContainer),
+        _ => (scheme.secondaryContainer, scheme.onSecondaryContainer),
+      };
+      return _HeroActionStyle(
+        background: background,
+        foreground: foreground,
+        radius: const BorderRadius.all(Radius.circular(20)),
+      );
+    },
+    apple: () {
+      final FushiAppleColors palette = appleColorsOf(context);
+      return _HeroActionStyle(
+        background: selected ? palette.accent : palette.secondaryFill,
+        foreground: selected ? palette.onAccent : palette.label,
+        radius: const BorderRadius.all(Radius.circular(16)),
+      );
+    },
+  );
+
+  final Color background;
+  final Color foreground;
+  final BorderRadius radius;
 }

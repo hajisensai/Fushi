@@ -31,13 +31,13 @@ void main() {
   Future<void> pumpList(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
         child: MaterialApp(
           home: Scaffold(
             body: Consumer(
               builder: (BuildContext context, WidgetRef ref, _) {
                 final SettingsContext sctx = SettingsContext(
                   context: context,
-                  appModel: appModel,
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () {},

@@ -210,8 +210,12 @@ void main() {
   test('阅读模式读写 EpubBooks.mangaReadingMode（null=自动判定）', () {
     final String src = read('lib/src/media/manga/reader/manga_fushi_page.dart');
     expect(src.contains('mangaReadingMode'), isTrue, reason: '打开时读列值、切换时写列值');
+    // 模式解析随 L4 第二轮收成纯函数 mangaResolveReaderMode（开书与恢复默认同一口径）。
+    expect(src.contains('mangaResolveReaderMode('), isTrue);
     expect(
-      src.contains('detectReadingMode'),
+      read(
+        'lib/src/media/manga/reader/page/manga_reader_page_pure.dart',
+      ).contains('detectReadingMode(payload)'),
       isTrue,
       reason: 'null 覆盖必须回落自动判定',
     );
@@ -219,8 +223,16 @@ void main() {
 
   // ── 查词/制卡接线 ────────────────────────────────────────────────────
 
+  // 查词与制卡归 MangaLookupMiningController（第 5 批拆漫画页 State），页面只留
+  // BaseSourcePageState 契约的一行转发；两份源码合起来判。
+  String pageWithLookup() =>
+      read('lib/src/media/manga/reader/manga_fushi_page.dart') +
+      read(
+        'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
+      );
+
   test('漫画页接在共享查词链路上（BaseSourcePage + buildDictionary + 弹窗入口）', () {
-    final String src = read('lib/src/media/manga/reader/manga_fushi_page.dart');
+    final String src = pageWithLookup();
     expect(
       src.contains('class MangaFushiPage extends BaseSourcePage'),
       isTrue,
@@ -241,7 +253,7 @@ void main() {
   });
 
   test('制卡走 onMineFromPopup + AnkiMiningContext，卡图=当前页图文件路径', () {
-    final String src = read('lib/src/media/manga/reader/manga_fushi_page.dart');
+    final String src = pageWithLookup();
     expect(src.contains('onMineFromPopup'), isTrue, reason: '制卡入口');
     expect(src.contains('AnkiMiningContext('), isTrue);
     expect(

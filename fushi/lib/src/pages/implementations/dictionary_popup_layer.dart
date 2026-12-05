@@ -44,7 +44,6 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -1268,10 +1267,69 @@ const double _kTopBarInset = 6;
 /// [DictionaryPopupToolGroup] 胶囊的左右内边距。
 const double _kToolGroupHorizontalPadding = 2;
 
-/// 查词弹窗顶栏按钮组 / 关闭圆钮的 tonal 底色；玻璃设计系统与墨水屏不铺色（null）。
-Color? dictionaryPopupToolGroupColor(BuildContext context) {
-  if (isGlassDesign(context) || isEinkTheme(context)) return null;
-  return Theme.of(context).colorScheme.surfaceContainerHigh;
+/// 查词弹窗顶栏按钮组 / 关闭圆钮的 tonal 底色（[_PopupToolGroupSkin.fill]）；
+/// null = 不铺。
+Color? dictionaryPopupToolGroupColor(BuildContext context) =>
+    _PopupToolGroupSkin.of(context).fill(context);
+
+/// 查词弹窗顶栏按钮组的两套实现（样式契约）：按钮组外观与 tonal 底色出自同一套。
+sealed class _PopupToolGroupSkin implements FushiSkinStyle {
+  const _PopupToolGroupSkin();
+
+  static _PopupToolGroupSkin of(BuildContext context) =>
+      fushiStyleBySkin<_PopupToolGroupSkin>(
+        context,
+        material: () => const _PopupToolGroupMaterialSkin(),
+        apple: () => const _PopupToolGroupAppleSkin(),
+      );
+
+  /// 按钮组胶囊 / 关闭圆钮的底色；null = 不铺。
+  Color? fill(BuildContext context);
+
+  /// 托住一组按钮（[row]）的那一层。
+  Widget group(BuildContext context, Widget row);
+}
+
+/// M3E：一枚 surfaceContainerHigh 全圆角胶囊托住一组小号图标按钮；墨水屏不铺色、
+/// 改 1px 描边胶囊（灰阶抖动下色块读不出来）。
+final class _PopupToolGroupMaterialSkin extends _PopupToolGroupSkin {
+  const _PopupToolGroupMaterialSkin();
+
+  @override
+  Color? fill(BuildContext context) => isEinkTheme(context)
+      ? null
+      : Theme.of(context).colorScheme.surfaceContainerHigh;
+
+  @override
+  Widget group(BuildContext context, Widget row) {
+    final bool eink = isEinkTheme(context);
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: fill(context),
+        shape: StadiumBorder(
+          side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: _kToolGroupHorizontalPadding,
+        ),
+        child: row,
+      ),
+    );
+  }
+}
+
+/// Apple：沿用原生玻璃按钮，不再套一层底。
+final class _PopupToolGroupAppleSkin extends _PopupToolGroupSkin {
+  const _PopupToolGroupAppleSkin();
+
+  @override
+  Color? fill(BuildContext context) => null;
+
+  @override
+  Widget group(BuildContext context, Widget row) => row;
 }
 
 /// 查词弹窗顶栏的 M3E 按钮组：一枚 surfaceContainerHigh 全圆角胶囊托住一组小号
@@ -1287,27 +1345,7 @@ class DictionaryPopupToolGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Widget row = Row(mainAxisSize: MainAxisSize.min, children: children);
-    return FushiSkinSwitch(
-      apple: (BuildContext context) => row,
-      material: (BuildContext context) {
-        final bool eink = isEinkTheme(context);
-        final ColorScheme cs = Theme.of(context).colorScheme;
-        return DecoratedBox(
-          decoration: ShapeDecoration(
-            color: dictionaryPopupToolGroupColor(context),
-            shape: StadiumBorder(
-              side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: _kToolGroupHorizontalPadding,
-            ),
-            child: row,
-          ),
-        );
-      },
-    );
+    return _PopupToolGroupSkin.of(context).group(context, row);
   }
 }
 
@@ -1718,14 +1756,11 @@ class DictionaryPopupLayer extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final fillColor = overrideFillColor ?? colorScheme.surface;
-    // Apple 设计系统：面板是玻璃（[FushiPopupSurface] 把 colorScheme.surface 换成
-    // secondarySystemGroupedBackground 材质色）。搜索中 / 空结果的不透明盖板要与
-    // 玻璃同色系，否则深色下是一块纯黑（systemGroupedBackground）压在 #1C1C1E
-    // 玻璃上，切换时闪一下。MD3 不变。
+    // 搜索中 / 空结果的不透明盖板与面板实际底色同色系（[fushiPopupPanelColor]）。
     final Color coverColor =
         coverFillColor ??
-        (overrideFillColor == null && isGlassDesign(context)
-            ? appleColorsOf(context).secondaryGroupedBackground
+        (overrideFillColor == null
+            ? fushiPopupPanelColor(context, fillColor)
             : fillColor);
 
     final Widget? topBar = _buildTopBar(context);

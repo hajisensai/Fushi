@@ -25,6 +25,7 @@ library;
 import 'dart:convert';
 
 import 'package:drift/drift.dart' show TypeConverter;
+import 'package:fushi_subtitle_ref/fushi_subtitle_ref.dart';
 import 'package:meta/meta.dart' show immutable, visibleForTesting;
 
 import '../utils/fushi_debug_print.dart';
@@ -135,41 +136,72 @@ final class StoredPathListConverter
       value == null ? null : encode(value);
 }
 
-// ── 字幕来源四态 ─────────────────────────────────────────────────────
+// ── 字幕来源 ─────────────────────────────────────────────────────────
 
-/// 字幕来源（`video_books.subtitle_source`、`video_playback_settings.secondary_subtitle`）：
-/// 用户显式关闭 [StoredSubtitleOff]、内嵌轨 [StoredSubtitleEmbedded]、本地字幕文件
-/// [StoredSubtitleFile]。列为 NULL 表示「从未选过 / 无偏好」（与关闭是两态），**只**表示这个：
-/// 本地文件那一态的文本读不出合法路径时，读成路径是 [UnreadablePathElement] 的
-/// [StoredSubtitleFile]（有来源、本机给不出文件；原文原样写回），不读成 null。
+/// 字幕来源（`video_books.subtitle_source`、`video_playback_settings.secondary_subtitle`）的
+/// 库内模型，由运行时身份 [SubtitleTrackRef]（`package:fushi_subtitle_ref`）派生，只有两态：
 ///
-/// 文本形态冻结：`off:`、`embedded:<n>`、其余是 [StoredPath] 文本（只有本地文件那一态是路径，
-/// 与 [SubtitleSourceShape] 同口径）。
+/// - [StoredSubtitleFile]：本地字幕文件，路径是逻辑路径元素（本机解析不了 / 文本坏时是保留原文
+///   的 [UnreadablePathElement]，有来源、本机给不出文件；原文原样写回）。
+/// - [StoredSubtitleNonPath]：其余一切（关闭、内嵌轨、互联 host 外挂、历史畸形值），原样持有
+///   那个 [SubtitleTrackRef]——它们不是路径，换根 / 判根不碰。
+///
+/// 列为 NULL 表示「从未选过 / 无偏好」（与关闭是两态），**只**表示这个。
+///
+/// 文本编码只由 [SubtitleTrackRefCodec] 解释（BUG-5840 / BUG-5861）：本类型与 wire 类型的
+/// 换算点只有 [StoredSubtitleSource.parse] / [StoredSubtitleSource.fromTrackRef] /
+/// [StoredSubtitleSource.toTrackRef] 三处，新增一种字幕来源只在 codec 里加一个分支。
 @immutable
 sealed class StoredSubtitleSource {
   const StoredSubtitleSource._();
 
   /// 用户显式关闭字幕。
-  static const StoredSubtitleSource off = StoredSubtitleOff._();
+  static const StoredSubtitleSource off = StoredSubtitleNonPath(
+    SubtitleTrackOff(),
+  );
 
   /// 内嵌轨（`-map 0:s:<streamIndex>`）。
   factory StoredSubtitleSource.embedded(int streamIndex) =>
-      StoredSubtitleEmbedded('$streamIndex');
+      StoredSubtitleNonPath(SubtitleTrackEmbedded(streamIndex));
 
   /// 本地字幕文件。
   factory StoredSubtitleSource.file(StoredPath path) = StoredSubtitleFile;
 
   /// 解析库内文本（不抛）：本地文件那一态不是合法的 [StoredPath] 文本时，路径是保留原文的
-  /// [UnreadablePathElement]（计一笔诊断）。
-  static StoredSubtitleSource parse(String stored) {
-    if (stored == SubtitleSourceShape.offSentinel) return off;
-    if (stored.startsWith(SubtitleSourceShape.embeddedPrefix)) {
-      return StoredSubtitleEmbedded(
-        stored.substring(SubtitleSourceShape.embeddedPrefix.length),
-      );
-    }
-    return StoredSubtitleFile(_elementOf(stored, 'subtitle source'));
-  }
+  /// [UnreadablePathElement]（计一笔诊断）。纯空白（codec 判「无偏好」，转换器只把 NULL /
+  /// 空串读成 null）读成原样保留的 [SubtitleTrackUnrecognized]。
+  static StoredSubtitleSource parse(String stored) =>
+      switch (SubtitleTrackRef.parse(stored)) {
+        null => StoredSubtitleNonPath(SubtitleTrackUnrecognized(stored)),
+        SubtitleTrackFile(:final String path) => StoredSubtitleFile(
+          _elementOf(path, 'subtitle source'),
+        ),
+        final SubtitleTrackRef ref => StoredSubtitleNonPath(ref),
+      };
+
+  /// 运行时身份 → 库内模型：文件那一态经 [toStored] 判根（引擎写入边界
+  /// `rootRegistry.toStored`），别的态原样。
+  static StoredSubtitleSource fromTrackRef(
+    SubtitleTrackRef ref,
+    StoredPath Function(String localPath) toStored,
+  ) => switch (ref) {
+    SubtitleTrackFile(:final String path) => StoredSubtitleFile(toStored(path)),
+    _ => StoredSubtitleNonPath(ref),
+  };
+
+  /// 库内模型 → 运行时身份：文件那一态经 [resolve] 解析成本机路径（`rootRegistry
+  /// .tryResolveElement`），解析不了时 null（调用方按「文件不在」处理）。
+  SubtitleTrackRef? toTrackRef(
+    String? Function(StoredPathElement path) resolve,
+  ) => switch (this) {
+    StoredSubtitleNonPath(:final SubtitleTrackRef ref) => ref,
+    StoredSubtitleFile(:final StoredPathElement path) => switch (resolve(
+      path,
+    )) {
+      final String local => SubtitleTrackFile(local),
+      null => null,
+    },
+  };
 
   /// 库内文本（[parse] 的逆）。
   String encode();
@@ -177,51 +209,33 @@ sealed class StoredSubtitleSource {
   /// 本地字幕文件那一态的路径元素；别的态 null。
   StoredPathElement? get filePath => switch (this) {
     StoredSubtitleFile(:final StoredPathElement path) => path,
-    _ => null,
+    StoredSubtitleNonPath() => null,
   };
 
   @override
   String toString() => 'StoredSubtitleSource(${encode()})';
 }
 
-/// 用户显式关闭字幕（`off:`）。
-final class StoredSubtitleOff extends StoredSubtitleSource {
-  const StoredSubtitleOff._() : super._();
+/// 不是路径的字幕来源：关闭、内嵌轨、互联 host 外挂、历史畸形值（[ref] 不会是
+/// [SubtitleTrackFile]）。
+final class StoredSubtitleNonPath extends StoredSubtitleSource {
+  /// 见 [ref]。
+  const StoredSubtitleNonPath(this.ref)
+    : assert(ref is! SubtitleTrackFile, 'a subtitle file is a StoredPath'),
+      super._();
+
+  /// 运行时身份。
+  final SubtitleTrackRef ref;
 
   @override
-  String encode() => SubtitleSourceShape.offSentinel;
-
-  @override
-  bool operator ==(Object other) => other is StoredSubtitleOff;
-
-  @override
-  int get hashCode => (StoredSubtitleOff).hashCode;
-}
-
-/// 内嵌轨（`embedded:<n>`）。[indexText] 是 `embedded:` 后面的原文：旧数据里可能不是整数
-/// （坏值原样保留、原样写回），按轨号用 [streamIndex]。
-final class StoredSubtitleEmbedded extends StoredSubtitleSource {
-  /// 见 [indexText]。
-  const StoredSubtitleEmbedded(this.indexText) : super._();
-
-  /// `embedded:` 后面的原文。
-  final String indexText;
-
-  /// 内嵌轨相对序号；原文不是非负整数时 null（坏值）。
-  int? get streamIndex {
-    final int? n = int.tryParse(indexText);
-    return n != null && n >= 0 ? n : null;
-  }
-
-  @override
-  String encode() => '${SubtitleSourceShape.embeddedPrefix}$indexText';
+  String encode() => ref.persisted;
 
   @override
   bool operator ==(Object other) =>
-      other is StoredSubtitleEmbedded && other.indexText == indexText;
+      other is StoredSubtitleNonPath && other.ref == ref;
 
   @override
-  int get hashCode => Object.hash(StoredSubtitleEmbedded, indexText);
+  int get hashCode => Object.hash(StoredSubtitleNonPath, ref);
 }
 
 /// 本地字幕文件。

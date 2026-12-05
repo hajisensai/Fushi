@@ -36,8 +36,9 @@ Future<void> _commit(
   QbConnectionConfig Function(QbConnectionConfig c) mutate,
 ) => updateTorrentConfig(_app(c), mutate);
 
-String _backend(SettingsContext c) =>
-    _cfg(c).resolveBackend(embeddedSupported: _app(c).supportsEmbeddedTorrent);
+String _backend(SettingsContext c) => _cfg(c).resolveBackend(
+  embeddedSupported: _app(c).downloadCenter.supportsEmbeddedTorrent,
+);
 
 bool _embedded(SettingsContext c) =>
     _backend(c) == QbConnectionConfig.backendEmbedded;
@@ -94,7 +95,7 @@ CtlBodyPage _commonPage() => CtlBodyPage(
       optionsBuilder: (SettingsContext c) => <SettingsSegmentOption<String>>[
         for (final SettingsSegmentOption<String> o in _backendOptions())
           if (o.value != QbConnectionConfig.backendEmbedded ||
-              _app(c).supportsEmbeddedTorrent)
+              _app(c).downloadCenter.supportsEmbeddedTorrent)
             o,
       ],
       selected: _backend,
@@ -120,7 +121,7 @@ CtlBodyPage _commonPage() => CtlBodyPage(
       searchTitle: t.download_save_root_title,
       visible: _embedded,
       cliValue: SettingsCliValue(
-        read: (SettingsContext c) => _app(c).downloadSaveRoot,
+        read: (SettingsContext c) => _app(c).downloadCenter.downloadSaveRoot,
         write: _writeSaveRoot,
         help:
             '下载目录绝对路径（只影响之后新增的任务）；恢复默认用 config run downloads.cli.save_root_reset',
@@ -130,7 +131,8 @@ CtlBodyPage _commonPage() => CtlBodyPage(
       id: _id('save_root_reset'),
       title: t.download_save_root_reset,
       visible: _embedded,
-      onTap: (SettingsContext c) => _app(c).resetDownloadSaveRoot(),
+      onTap: (SettingsContext c) =>
+          _app(c).downloadCenter.resetDownloadSaveRoot(),
       cli: const SettingsCliAction.tap(),
     ),
     SettingsStatusItem(
@@ -138,9 +140,11 @@ CtlBodyPage _commonPage() => CtlBodyPage(
       title: t.download_save_root_fallback_warning,
       visible: _embedded,
       subtitleBuilder: (SettingsContext c) {
-        final DownloadSaveRootIssue? issue = _app(c).downloadSaveRootIssue;
+        final DownloadSaveRootIssue? issue = _app(
+          c,
+        ).downloadCenter.downloadSaveRootIssue;
         if (issue == null) return '';
-        return '${_app(c).downloadSaveRootRejectedPath ?? ''} — '
+        return '${_app(c).downloadCenter.downloadSaveRootRejectedPath ?? ''} — '
             '${downloadSaveRootIssueMessage(issue)}';
       },
     ),
@@ -559,7 +563,7 @@ Future<Object?> _executionHostCandidates(
   };
 }
 
-/// 下载目录：与页面同一条 `AppModel.setDownloadSaveRoot`，校验不过不写、报原因。
+/// 下载目录：与页面同一条 `DownloadCenterHost.setDownloadSaveRoot`，校验不过不写、报原因。
 Future<void> _writeSaveRoot(SettingsContext c, String raw) async {
   final String path = raw.trim();
   if (path.isEmpty || !p.isAbsolute(path)) {
@@ -567,7 +571,9 @@ Future<void> _writeSaveRoot(SettingsContext c, String raw) async {
       downloadSaveRootIssueMessage(DownloadSaveRootIssue.notAbsolute),
     );
   }
-  final DownloadSaveRootIssue? issue = await _app(c).setDownloadSaveRoot(path);
+  final DownloadSaveRootIssue? issue = await _app(
+    c,
+  ).downloadCenter.setDownloadSaveRoot(path);
   if (issue != null) {
     throw ArgumentError(downloadSaveRootIssueMessage(issue));
   }

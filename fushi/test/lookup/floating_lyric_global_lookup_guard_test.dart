@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// TODO-872 — 桌面悬浮歌词点词必须优先走 867 app 外全局查词覆盖窗。
 ///
 /// 用户复诉「电脑上还是 app 内弹窗」：主窗最小化/被遮挡着听书时，点悬浮字幕上
@@ -81,7 +83,7 @@ void main() {
         isTrue,
         reason: '查词链必须抽成共享方法',
       );
-      // 本机用户查词（AppModel.lookup）在控制器里只允许出现在共享链 + 嵌套查词两处。
+      // 本机用户查词（DictionaryLookupService.lookup）在控制器里只允许出现在共享链 + 嵌套查词两处。
       final int calls = RegExp(
         r'\blookup\(\s*LookupQuery\(',
       ).allMatches(controller).length;
@@ -117,16 +119,16 @@ void main() {
       );
     });
 
-    test('app 级路由（app_model.dart）：覆盖窗优先，in-app 宿主回落保留', () {
-      final String src = read('lib/src/models/app_model.dart');
-      final int at = src.indexOf(
-        'onFloatingLyricLookup: (String text, int index, Rect? wordRect)',
+    test('app 级路由（AppModel.routeFloatingLyricLookup）：覆盖窗优先，in-app 宿主回落保留', () {
+      // F7 第二轮（#4918）：会话装配拆进 AudiobookSessionHost，点词闭包转给宿主上下文的
+      // routeFloatingLyricLookup（AppModel 实现，有声书 / 音乐共用）。
+      expect(
+        read('lib/src/models/audiobook_session_host.dart'),
+        contains('_context.routeFloatingLyricLookup(text, index, wordRect)'),
       );
-      expect(at, greaterThan(-1));
-      // handler 闭包体（到下一个顶层参数 controlStreams 为止）。
-      final int end = src.indexOf('controlStreams:', at);
-      expect(end, greaterThan(at));
-      final String handler = src.substring(at, end);
+      final String handler = DartSource.file(
+        'lib/src/models/app_model.dart',
+      ).bodyCode('routeFloatingLyricLookup', owner: 'AppModel');
       final int overlayAt = handler.indexOf('tryFloatingLyricGlobalLookup(');
       final int hostAt = handler.indexOf(
         'FloatingLyricLookupNotifier.instance.requestLookup(',

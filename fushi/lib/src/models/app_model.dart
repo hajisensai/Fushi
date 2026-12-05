@@ -22,21 +22,25 @@ import 'package:fushi/src/media/source_library/source_library_scanner.dart'
     show SourceLibraryScanner, appScanSubtitleLanguagePreference;
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_target.dart'
     show resolveSubtitleLanguageTarget;
-import 'package:fushi/src/media/video/bluray_disc_collection_artwork.dart';
 import 'package:fushi/src/models/app_pref_mirrors.dart';
-import 'package:fushi/src/prefs/app_pref_keys.dart' show updateFeedEnabledPref;
 import 'package:fushi/src/models/asset_licenses.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
-import 'package:fushi/src/utils/derived_value_listenable.dart';
 import 'package:fushi/src/updates/host_self_update_service.dart';
-import 'package:fushi/src/updates/local_update_notifier.dart';
-import 'package:fushi/src/updates/update_check_scheduler.dart';
 import 'package:fushi/src/updates/whats_new.dart';
 import 'package:fushi/src/utils/misc/build_version.dart'
     show resolveCurrentAppVersion;
 import 'package:fushi/src/updates/app_update_check.dart';
-import 'package:fushi/src/updates/usage_heartbeat.dart';
+import 'package:fushi/src/models/app_updates_host.dart';
+import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/models/discovery_host.dart';
+import 'package:fushi/src/models/online_sources_host.dart';
+import 'package:fushi/src/models/audiobook_session_host.dart';
+import 'package:fushi/src/models/music_host.dart';
+import 'package:fushi/src/models/browser_extension_host.dart';
+import 'package:fushi/src/sync/extension_font_api.dart';
+import 'package:fushi/src/models/dictionary_lookup_service.dart';
+import 'package:fushi/src/models/dictionary_maintenance_service.dart';
 import 'package:fushi_engine/media/metadata/books/rakuten_books.dart'
     show RakutenBooksCredentials;
 import 'package:fushi_engine/foundation/host_steps.dart';
@@ -59,25 +63,11 @@ import 'package:fushi_engine/media/video/video_local_files.dart'
 import 'package:fushi_engine/media/video/video_storage.dart' show VideoStorage;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show YoutubeManifestException;
-import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
-import 'package:fushi/src/updates/update_probes.dart';
 import 'package:fushi/src/updates/video_library_update_probe.dart';
-import 'package:fushi/src/media/online/host/online_source_kind.dart';
-import 'package:fushi/src/media/favorites/favorite_video_origin.dart'
-    show FavoriteVideoOriginSources;
-import 'package:fushi/src/sync/remote_library_cache.dart'
-    show RemoteLibraryCache;
-import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
-    show resolveSubtitleDownloadLanguage;
 import 'package:fushi/src/pages/implementations/updates_center_open.dart';
-import 'package:fushi/src/feedback/feedback_reply_alerts.dart'
-    show feedbackReplyNotificationsEnabled;
-import 'package:fushi/src/feedback/feedback_reply_state.dart'
-    show decodeFeedbackNotificationPayload;
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
     show openFeedbackTicket;
-import 'package:fushi/src/updates/update_notifier.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -152,14 +142,12 @@ import 'package:fushi/src/pages/implementations/text_segmentation_dialog_page.da
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/section_tab_order.dart'
     show
         PrefsSectionTabOrderStore,
         SectionTabOrderStore,
         sectionTabOrderAppFallback;
-import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
@@ -168,9 +156,7 @@ import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi/src/utils/misc/word_audio_resolver.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
-import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
-import 'package:fushi_engine/utils/net/app_proxy.dart';
 import 'package:fushi/src/media/collections/library_organize_runner.dart'
     show LibraryOrganizeAutoHost, installLibraryOrganizeAutomatic;
 import 'package:fushi/src/media/library_curate/library_curate_auto.dart'
@@ -178,12 +164,8 @@ import 'package:fushi/src/media/library_curate/library_curate_auto.dart'
 import 'package:fushi/src/media/collections/collection_ai_order.dart'
     show installCollectionAiOrderSettings;
 import 'package:fushi/src/media/override_thumbnail_migration.dart';
-import 'package:fushi_engine/ai/ai_video_search_assistant.dart';
 import 'package:fushi_engine/ai/ai_relay.dart' show aiRelayTransport;
 import 'package:fushi/src/ai/ai_interconnect_relay.dart';
-import 'package:fushi/src/models/dictionary_download_controller.dart';
-import 'package:fushi/src/models/dictionary_format_upgrade.dart';
-import 'package:fushi/src/models/dictionary_download_resume.dart';
 import 'package:fushi/src/onboarding/recommended_pack_download_controller.dart';
 import 'package:fushi/src/onboarding/recommended_pack_tutorial_state.dart';
 import 'package:fushi/src/ops/op_gates.dart' show OpGatesHost;
@@ -213,9 +195,7 @@ import 'package:fushi/src/storage/installer_data_root_bootstrap.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart'
     show StorageUsageService;
 import 'package:fushi/src/startup/database_session.dart';
-import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/startup/startup_timeline.dart';
-import 'package:fushi/src/utils/misc/error_details_dialog.dart';
 import 'package:fushi/src/utils/net/app_network_bindings.dart';
 import 'package:fushi/src/media/drag_drop/desktop_drop_reinitializer.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -236,13 +216,10 @@ import 'package:fushi/src/media/floating_dict_channel.dart';
 import 'package:fushi/src/models/app_font_loader.dart';
 import 'package:fushi/src/models/app_ui_font_chain.dart';
 import 'package:fushi/src/sync/browser_extension_font_catalog.dart';
-import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
-import 'package:fushi/src/dictionary/dict_resource_materializer.dart';
-import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/dictionary/dict_style_rules.dart';
 import 'package:fushi/src/dictionary/transform_description_locale.dart';
 import 'package:fushi/src/reader/dictionary_style_css.dart';
@@ -252,22 +229,17 @@ import 'package:fushi/src/media/manga/reader/manga_control_layout.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/lookup/advanced_mining_handoff.dart';
 import 'package:fushi/src/lookup/captured_context_sentences.dart';
-import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/lookup/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/lookup/lookup_ime_channel.dart';
 import 'package:fushi/src/lookup/lookup_ime_language.dart';
-import 'package:fushi/src/lookup/lookup_match_measure.dart'
-    show LookupMatchSearchHost;
 import 'package:fushi/src/media/tracking/tracking_series_card_open.dart'
     show TrackingSeriesCardHost;
-import 'package:fushi/src/lookup/overlay_stat_source.dart';
 import 'package:fushi/src/lookup/popup_ui_scale.dart';
 import 'package:fushi_engine/models/dictionary_directory.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/media_history_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
 import 'package:fushi/src/media/manga/library/manga_tracking_progress.dart';
 import 'package:fushi/src/media/tracking/book_link_hints.dart';
 import 'package:fushi/src/media/tracking/plugin/bangumi_token_migration.dart';
@@ -276,25 +248,12 @@ import 'package:fushi/src/media/tracking/plugin/tracking_plugin_engine.dart';
 import 'package:fushi/src/media/tracking/plugin/tracking_plugin_gate.dart';
 import 'package:fushi/src/media/tracking/plugin/tracking_plugin_manager.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
-import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
-import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
-import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
-import 'package:fushi/src/media/novel/online/lnreader_models.dart';
-import 'package:fushi/src/media/online/host/online_host_usage.dart';
-import 'package:fushi/src/media/online/host/online_source_host.dart';
-import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
-import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
-import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_online_manga_host_reader.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart'
     show OnlineLibraryParticipant;
 import 'package:fushi_engine/sync/online_manga_host_reader.dart'
     show OnlineMangaHostReader;
-import 'package:fushi/src/media/manga/kavita/kavita_library_adapter.dart';
-import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/library/online_manga_reshelf.dart';
-import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
-import 'package:fushi/src/media/manga/web/web_comic_runtime_adapter.dart';
 import 'package:fushi/src/media/manga/download/manga_download_auto_ocr.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
@@ -307,101 +266,25 @@ import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart'
 import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart'
     show MangaStreamOcrSetup, prepareMangaStreamOcr;
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_volume_downloader.dart';
-import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/download_timeouts.dart';
-import 'package:fushi_engine/media/torrent/download_save_root.dart';
-import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
-import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
-import 'package:fushi_engine/media/torrent/embedded_torrent_host_slot.dart';
-import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart'
-    show EmbeddedTorrentHostOpenArgs, EmbeddedTorrentWorkerClosed;
-import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
-import 'package:fushi_engine/media/torrent/torrent_backend.dart';
-import 'package:fushi_engine/media/torrent/torrent_retention.dart';
-import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
-import 'package:fushi_engine/media/torrent/torrent_network_diagnosis.dart';
-import 'package:fushi_engine/media/torrent/public_trackers.dart';
-import 'package:fushi_engine/media/torrent/torrent_backend_selection.dart';
-import 'package:fushi/src/media/downloads/app_torrent_backend_sources.dart';
-import 'package:fushi_engine/utils/net/fake_ip_dns.dart';
-import 'package:fushi_torrent/fushi_torrent.dart' show FtSessionStatus;
-import 'package:fushi_engine/media/torrent/bt_site_config.dart';
-import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart';
-import 'package:fushi_engine/media/torrent/bt_site_parser_rule.dart';
-import 'package:fushi_engine/media/torrent/bt_site_probe.dart';
-import 'package:fushi_engine/media/torrent/bt_site_providers.dart';
-import 'package:fushi_engine/media/external_provider.dart';
-import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
-import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
-import 'package:fushi_engine/media/torrent/nyaa_client.dart';
-import 'package:fushi_engine/media/torrent/torznab_client.dart';
 import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
-import 'package:fushi/src/media/video/download/video_download_target_source.dart';
-import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart'
     show AudiobookshelfApi;
-import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart'
-    show AudiobookshelfTokens;
-import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
-import 'package:fushi_engine/media/discovery/discovery_models.dart';
-import 'package:fushi/src/media/discovery/direct_link_download.dart';
-import 'package:fushi/src/media/discovery/download_gateway_challenge_gate.dart';
-import 'package:fushi_engine/media/discovery/import/discovery_import_executor.dart';
-import 'package:fushi/src/media/downloads/download_keep_alive_bindings.dart';
-import 'package:fushi/src/media/discovery/import/discovery_import_production.dart';
-import 'package:fushi/src/media/discovery/media_discovery_service.dart';
-import 'package:fushi/src/media/discovery/media_discovery_source.dart';
-import 'package:fushi/src/media/discovery/alist_site_config.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
-import 'package:fushi/src/media/audiobook/remote/audiobookshelf_api_registry.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobookshelf_remote_playback.dart';
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
-import 'package:fushi/src/media/discovery/opds_server_config.dart';
-import 'package:fushi/src/media/discovery/sources/alist_discovery_source.dart';
-import 'package:fushi/src/media/discovery/sources/audiobookshelf_discovery_source.dart';
-import 'package:fushi/src/media/discovery/sources/core_audio_discovery_source.dart';
-import 'package:fushi/src/media/discovery/sources/nyaa_discovery_source.dart';
-import 'package:fushi/src/media/discovery/sources/opds_discovery_source.dart';
-import 'package:fushi/src/media/discovery/sources/shinnku_discovery_source.dart';
-import 'package:fushi/src/media/video/browser_video_study_bridge.dart';
 import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart';
 import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart'
     show DownloadConfirmedIdentityResolver;
-import 'package:fushi/src/media/downloads/video_download_pipeline_runtime.dart';
-import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
-import 'package:fushi_engine/media/video/download/download_runtime.dart';
-import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
-import 'package:fushi_engine/media/video/download/video_download_subtitle_language.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry_source.dart'
-    show FixedVideoSubtitleRegistrySource;
-import 'package:fushi_engine/media/video/disc/disc_library_import.dart'
-    show DiscCollectionReadyHook;
-import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart';
-import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
-import 'package:fushi_engine/media/video/subtitle/scraped_work_subtitle_backfill.dart';
-import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/library/video_library_maintenance.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
-import 'package:fushi_engine/media/video/subtitle/download_subtitle_retry.dart';
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart';
-import 'package:fushi_engine/ai/ai_video_identity_assistant.dart';
-import 'package:fushi/src/media/video/scraper/tmdb_default_key.dart';
-import 'package:fushi/src/media/video/subtitle/configured_subtitle_providers.dart';
-import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
-import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart';
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
-import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/media/video/organize/video_filename_organize_service.dart'
-    show VideoFilenameOrganizeService;
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/tracking_provider.dart'
     show TrackingProvider;
@@ -422,24 +305,17 @@ import 'package:fushi/src/asr_host/asr_host.dart'
         resolveAppVideoSubtitleRecognizer;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_host_job_runner.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_pipeline.dart'
-    show isDefaultVideoSubtitlePipelineOutput, videoSubtitleJobsRootUnder;
+    show videoSubtitleJobsRootUnder;
 import 'package:fushi/src/media/audiobook/audiobook_auto_transcribe.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
 import 'package:fushi_engine/media/audiobook/book_audiobook_pairing.dart'
     show BookAudiobookTranscribePort, folderImportTranscribeEnabled;
 import 'package:fushi_engine/media/discovery/import/discovery_engine_importers.dart'
-    show
-        importDiscoveryAudiobook,
-        importDiscoverySubtitleAudiobook,
-        importTranscribedAudiobook,
-        isDuplicateDiscoveryAudiobookContent;
-import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
-import 'package:fushi/src/sync/app_download_host.dart';
+    show importTranscribedAudiobook;
 import 'package:fushi/src/sync/online_library_items.dart'
     show AppOnlineLibraryParticipant;
 import 'package:fushi/src/sync/interconnect_host_channel.dart'
     show kInterconnectConnectTimeout;
-import 'package:fushi/src/sync/app_peer_torrent_engine.dart';
 import 'package:fushi/src/ai/agent/ai_agent_assistant_host.dart'
     show createAppAssistantHost;
 import 'package:fushi/src/sync/backup_service.dart';
@@ -478,106 +354,47 @@ import 'package:fushi/src/models/theme_notifier.dart' as theme_notifier;
 import 'package:fushi/src/models/theme_notifier.dart'
     show ThemeNotifier, CustomThemeEntry;
 import 'package:fushi/src/models/audio_controller.dart';
-import 'package:fushi/src/media/music/lyrics/lrclib_client.dart';
-import 'package:fushi/src/media/music/download_release_audio_intake.dart';
 import 'package:fushi/src/media/music/music_view_style.dart'
     show MusicViewStyleStore;
-import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
-import 'package:fushi/src/media/music/lyrics/music_desktop_lyrics_surface.dart';
-import 'package:fushi/src/media/playback/playback_hold_set.dart';
-import 'package:fushi/src/media/music/lyrics/music_lyrics_live.dart';
-import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
-import 'package:fushi/src/media/music/metadata/music_scrape_service.dart';
-import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart'
-    show watchMediaNsfwSnapshot;
-import 'package:fushi/src/media/music/apple_music/apple_music_account.dart';
-import 'package:fushi/src/media/music/apple_music/apple_music_favorites.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart'
-    show
-        appleMusicTokenSource,
-        loadMusicServerBindings,
-        musicServerBitrateLimit;
+    show loadMusicServerBindings;
 import 'package:fushi/src/media/music/server/music_server_playback_reporter.dart';
-import 'package:fushi/src/media/music/server/music_server_track_ref.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart'
-    show
-        MusicServerBrowser,
-        MusicServerItemKind,
-        MusicHostLyrics,
-        MusicServerLyrics,
-        MusicServerLyricsProvider;
+    show MusicServerBrowser, MusicServerItemKind;
 import 'package:fushi/src/media/music/server/music_server_favorites.dart'
-    show MusicServerFavoriteStore, MusicServerTrackFavorites;
-import 'package:fushi/src/media/music/server/music_server_loudness_measurer.dart'
-    show MusicServerLoudnessMeasurer, musicServerMeasuredLoudness;
+    show MusicServerFavoriteStore;
 import 'package:fushi/src/media/music/server/music_server_offline_queue.dart'
     show MusicServerOfflineQueue, musicServerUnreachable;
 import 'package:fushi/src/sync/jellyfin_video_client.dart'
     show JellyfinTransportException;
-import 'package:fushi_engine/media/music/apple_music/apple_music_catalog_client.dart'
-    show AppleMusicCatalogClient;
-import 'package:fushi_engine/media/music/apple_music/apple_music_personal_client.dart'
-    show AppleMusicPersonalClient;
-import 'package:fushi/src/media/music/apple_music/apple_music_output_backend.dart'
-    show appleMusicBackendRoute;
-import 'package:fushi/src/media/music/music_crossfade.dart';
-import 'package:fushi/src/media/music/music_routing_backend.dart';
-import 'package:fushi/src/media/music/music_audio_effects.dart';
-import 'package:fushi/src/media/music/music_audio_effects_host.dart';
-import 'package:fushi/src/media/music/music_audio_effects_prefs.dart';
-import 'package:fushi/src/media/music/music_study_tracker.dart';
-import 'package:fushi/src/media/music/music_player_engine.dart';
-import 'package:fushi/src/media/music/music_plugin_quality_host.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_library_scanner.dart'
     show onMusicSourceScanned;
 import 'package:fushi/src/media/source_library/game_source_scanner.dart'
     show onGameSourceScanned;
 import 'package:fushi/src/media/music/music_audio_intake.dart';
+import 'package:fushi/src/media/music/download_release_audio_intake.dart';
 import 'package:fushi/src/media/music/video_audio_to_music_migration.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart'
     show defaultVideoSubtitleJobsRoot;
-import 'package:fushi/src/media/music/music_loudness_scanner.dart';
-import 'package:fushi/src/media/music/metadata/music_video_auto_match.dart';
-import 'package:fushi/src/media/music/music_resume.dart';
-import 'package:fushi/src/media/music/music_session.dart';
-import 'package:fushi/src/media/music/mpv_music_output_backend.dart';
-import 'package:fushi_music/fushi_music.dart'
-    show InstalledMusicPlugin, MusicPluginManager, MusicPluginQuality;
 import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_relay_client.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_relay_host.dart';
-import 'package:fushi/src/media/favorites/web_video_favorite.dart'
-    show ExtensionVideoFavoriteRequest, handleExtensionVideoFavorite;
-import 'package:fushi/src/media/music/plugin/music_plugin_favorites.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart';
 import 'package:fushi/src/media/music/music_remote_media.dart';
-import 'package:fushi/src/media/music/server/interconnect_music_client.dart'
-    show InterconnectMusicHostLyrics, InterconnectMusicHosts;
 import 'package:fushi/src/media/music/music_remote_tracks.dart'
-    show MusicServerBinding, musicServerBindingLoader;
+    show MusicServerBinding;
 import 'package:fushi/src/media/music/server/music_server_download_index.dart';
 import 'package:fushi/src/media/music/metadata/music_video_service.dart'
     show AppMusicHostVideoMatcher, MusicVideoService;
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart'
     show isYoutubeMusicSourceAvailable;
-import 'package:fushi/src/media/music/server/music_server_loudness_resolver.dart'
-    show BindingMusicServerLoudnessResolver, musicServerLoudnessResolver;
-import 'package:fushi/src/media/music/plugin/music_plugin_vault_key.dart';
 import 'package:fushi/src/media/audiobook/audiobook_material_service.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
-import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
-import 'package:fushi/src/media/audiobook/floating_lyric_context.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_lookup_host.dart';
-import 'package:fushi/src/media/audiobook/floating_lyric_style.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_lookup_routing.dart';
-import 'package:fushi/src/media/listening_reminder.dart'
-    show kListeningReminderNotificationPayload;
 import 'package:fushi/src/migration/migration_readonly.dart';
 import 'package:fushi/src/migration/migration_target_channel.dart';
 import 'package:fushi/src/models/audio_source_config.dart';
-import 'package:fushi/src/models/dictionary_import_manager.dart';
 import 'package:fushi/src/models/file_export_manager.dart';
 import 'package:fushi/src/models/local_audio_manager.dart';
 import 'package:fushi_engine/models/local_audio_content_id.dart';
@@ -623,25 +440,17 @@ import 'package:fushi_engine/sync/manga_sync_package.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
-import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/settings/settings_schema.dart'
     show resetSettingsSchemaCache;
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/sync/texthooker_ws_client_manager.dart';
-import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart'
-    show RemotePopupDictionaryCss;
-import 'package:fushi/src/onboarding/onboarding_sample_text.dart';
-import 'package:fushi/src/sync/browser_extension_test_page.dart';
 import 'package:fushi/src/sync/fushi_api_server.dart';
 import 'package:fushi/src/sync/extension_profile_api.dart'
-    show ExtensionProfileApi, ExtensionRequestServices;
+    show ExtensionRequestServices;
 import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show isRemoteFetchNetworkFailure, kMiningAnimatedPlayOnceZoneKey;
-import 'package:fushi/src/sync/fushi_api_server_manager.dart';
-import 'package:fushi/src/sync/fushi_extension_api_core.dart';
-import 'package:fushi/src/sync/extension_image_ocr_service.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart';
 import 'package:fushi/src/shortcuts/shortcut_preferences.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
@@ -653,7 +462,6 @@ import 'package:fushi/src/stats/study_goal_record.dart'
     show StudyGoalReviewsHidden, studyGoalReviewsHiddenFor;
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/import/external_storage_access.dart';
-import 'package:fushi/src/platform/host_platform.dart';
 
 export 'package:fushi/src/lookup/lookup_edge_punctuation.dart'
     show leadingPunctuationStripUnits;
@@ -664,7 +472,7 @@ export 'package:fushi/src/models/theme_notifier.dart'
 export 'package:fushi/src/stats/study_goal_period.dart' show StudyGoalPeriod;
 
 export 'package:fushi/src/models/local_audio_manager.dart'
-    show LocalAudioDbEntry, InvalidLocalAudioDbException;
+    show LocalAudioDbEntry, InvalidLocalAudioDbException, LocalAudioManager;
 export 'package:fushi_engine/models/local_audio_source_pref.dart'
     show LocalAudioSourcePref;
 export 'package:fushi/src/models/audio_source_config.dart'
@@ -770,6 +578,92 @@ final Provider<DictionaryRepository> dictionaryRepositoryProvider =
     Provider<DictionaryRepository>(
       (Ref<DictionaryRepository> ref) =>
           ref.watch(appProvider.select((AppModel m) => m.dictRepo)),
+    );
+
+/// 进程级的查词服务（[DictionaryLookupService]）。实例不换代（依赖现取），只随 [appProvider]
+/// 换模型时变。
+final Provider<DictionaryLookupService> dictionaryLookupProvider =
+    Provider<DictionaryLookupService>(
+      (Ref<DictionaryLookupService> ref) =>
+          ref.watch(appProvider.select((AppModel m) => m.dictionaryLookup)),
+    );
+
+/// 进程级的词典维护服务（[DictionaryMaintenanceService]）。
+final Provider<DictionaryMaintenanceService> dictionaryMaintenanceProvider =
+    Provider<DictionaryMaintenanceService>(
+      (Ref<DictionaryMaintenanceService> ref) => ref.watch(
+        appProvider.select((AppModel m) => m.dictionaryMaintenance),
+      ),
+    );
+
+/// 进程级的更新提醒域（[AppUpdatesHost]）。更新中心投递服务随库会话换代，经
+/// [AppUpdatesHost.feed] 现取。
+final Provider<AppUpdatesHost> appUpdatesProvider = Provider<AppUpdatesHost>(
+  (Ref<AppUpdatesHost> ref) =>
+      ref.watch(appProvider.select((AppModel m) => m.appUpdates)),
+);
+
+/// 进程级的下载中心（[DownloadCenterHost]）：下载根、下载流水线运行时、内置引擎。依赖方跟着
+/// 它的通知重建（下载根换了、运行时起来 / 重建了、下载中心启动完成）。
+final Provider<DownloadCenterHost> downloadCenterProvider =
+    Provider<DownloadCenterHost>(
+      (Ref<DownloadCenterHost> ref) => _followService(
+        ref,
+        ref.watch(appProvider.select((AppModel m) => m.downloadCenter)),
+      ),
+    );
+
+/// 进程级的发现域（[DiscoveryHost]）：发现源注册表、BT 站、停用清单、发现下载队列。依赖方
+/// 跟着它的通知重建（源注册表重建了、BT 站 / 停用清单改了）。
+final Provider<DiscoveryHost> discoveryHostProvider = Provider<DiscoveryHost>(
+  (Ref<DiscoveryHost> ref) => _followService(
+    ref,
+    ref.watch(appProvider.select((AppModel m) => m.discoveryHost)),
+  ),
+);
+
+/// 进程级的浏览器扩展域（[BrowserExtensionHost]）：Fushi API server、扩展端点核心、扩展
+/// 弹窗外观。它的可观察状态各有 [ValueNotifier]，本 provider 不跟随通知重建。
+final Provider<BrowserExtensionHost> browserExtensionHostProvider =
+    Provider<BrowserExtensionHost>(
+      (Ref<BrowserExtensionHost> ref) =>
+          ref.watch(appProvider.select((AppModel m) => m.browserExtensionHost)),
+    );
+
+/// 进程级的在线源域（[OnlineSourcesHost]）：Mihon / LNReader 扩展宿主、在线漫画书架服务、扩展
+/// 后台更新检查。原实现从不广播，本 provider 只在换模型时变。
+final Provider<OnlineSourcesHost> onlineSourcesHostProvider =
+    Provider<OnlineSourcesHost>(
+      (Ref<OnlineSourcesHost> ref) =>
+          ref.watch(appProvider.select((AppModel m) => m.onlineSourcesHost)),
+    );
+
+/// 进程级的有声书会话域（[AudiobookSessionHost]）：常驻有声书会话、后台听书、悬浮字幕开关。依赖方
+/// 跟着它的通知重建（后台听书起停、悬浮字幕开关翻转）。
+final Provider<AudiobookSessionHost> audiobookHostProvider =
+    Provider<AudiobookSessionHost>(
+      (Ref<AudiobookSessionHost> ref) => _followService(
+        ref,
+        ref.watch(appProvider.select((AppModel m) => m.audiobookHost)),
+      ),
+    );
+
+/// 进程级的音乐域（[MusicHost]）：音乐会话、插件、歌词、音效 / 输出偏好。依赖方跟着它的通知重建
+/// （续播模式、单曲音质覆盖改了）。
+final Provider<MusicHost> musicHostProvider = Provider<MusicHost>(
+  (Ref<MusicHost> ref) => _followService(
+    ref,
+    ref.watch(appProvider.select((AppModel m) => m.musicHost)),
+  ),
+);
+
+/// 本地发音库（登记、库副本导入 / 回收、子来源偏好）。随每次初始化新建（没初始化就读抛，与
+/// `AppModel.prefsRepo` 同一判据）；登记本身存在偏好里，要跟登记变化重建的界面同时订阅
+/// [preferencesRepositoryProvider]。
+final Provider<LocalAudioManager> localAudioProvider =
+    Provider<LocalAudioManager>(
+      (Ref<LocalAudioManager> ref) =>
+          ref.watch(appProvider.select((AppModel m) => m.localAudioManager)),
     );
 
 /// 进程级的音频控制（播放流、音频 handler）。
@@ -881,18 +775,6 @@ enum _InitOutlet {
   srsWriteHost,
 }
 
-/// 书架长按「悬浮字幕」启动后台听书的结果（供 UI 决定提示）。
-enum BackgroundListenResult {
-  /// 已启动后台听书会话。
-  started,
-
-  /// 该书没有可播放的有声书 / 字幕书（无记录或无音频文件）。
-  noAudio,
-
-  /// 找到了音频但加载失败。
-  loadFailed,
-}
-
 /// [normalizeLookupTerm] 在查词前用 [lookupEdgePunctuationRegex]（`^[\p{P}\p{S}]+|[\p{P}\p{S}]+$`）
 /// 剥掉查询串的**句首/句尾**标点/符号（『「"( 等），引擎才从剥离串的 0 位去屈折/前缀
 /// 匹配，`bestLength` 也以剥离串为坐标系。返回原始串**句首**被剥掉的 UTF-16 code unit
@@ -903,26 +785,6 @@ enum BackgroundListenResult {
 /// （`match.start == 0` 的命中）；只有句尾标点时命中不在句首，返回 0。
 ///
 /// 实现与正则住在 `lookup/lookup_edge_punctuation.dart`（取词层也要用），此处 re-export。
-
-/// 词典搜索结果缓存键的单一真相，逐字不变（变=缓存击穿/旧条目命中不了）。格式：
-/// `<term.length>:<term>/<maxTerms>/<maxResults>`。此前是 [AppModel.lookup]
-/// 内联插值，无法独立断言「键格式不漂移」。
-///
-/// [scanLength]：本次查词交给引擎的扫描窗口（[FushiDicts.scanLength]，反馈
-/// ezCjUoU2QM）。同一个查询串在不同窗口下最长匹配不同，键必须带它；出厂值时后缀为空，
-/// 键与此前逐字相同（[scanLengthCacheSuffix]）。
-@visibleForTesting
-String buildSearchCacheKey({
-  required String term,
-  required int maxTerms,
-  required int maxResults,
-  required int scanLength,
-  bool chineseSimpToTrad = false,
-}) {
-  return '${term.length}:$term/$maxTerms/$maxResults'
-      '${scanLengthCacheSuffix(scanLength)}'
-      '${chineseSimpToTrad ? '/zh' : ''}';
-}
 
 /// 「按中文处理（引擎双向展开简体 ↔ 繁體拼写）」的唯一判据（反馈 3FY6vTqwV-）。
 ///
@@ -949,21 +811,6 @@ bool lookupUsesChineseScriptVariants({
     return isChineseLanguageTag(lookupLanguage);
   }
   return filters.hasChineseTermDictionary;
-}
-
-/// [AppModel.lookup] 本机部分的结局。
-class _LocalDictionaryLookup {
-  const _LocalDictionaryLookup(DictionarySearchResult this.result)
-    : isTerminal = false;
-
-  /// 本机没有命中：调用方可以继续问远端。
-  const _LocalDictionaryLookup.noMatch() : result = null, isTerminal = false;
-
-  /// 引擎未就绪，或请求在后台关停时被作废：直接以空结果收尾，不再问远端。
-  const _LocalDictionaryLookup.finalEmpty() : result = null, isTerminal = true;
-
-  final DictionarySearchResult? result;
-  final bool isTerminal;
 }
 
 /// 主库开库后是否起入库后增强 worker（`AppModel._startLibraryEnrichment`）。生产恒为
@@ -1032,16 +879,22 @@ void bindTexthookerPreferenceReaders(
 class AppModel
     with ChangeNotifier
     implements
-        MusicAudioEffectsHost,
-        MusicPluginQualityHost,
         AudioProductionHost,
         ExternalStorageAccess,
-        LookupMatchSearchHost,
+        DictionaryServicesHost,
+        AppUpdatesContext,
+        DownloadCenterContext,
+        DiscoveryContext,
+        AudiobookSessionContext,
+        MusicContext,
+        BrowserExtensionContext,
+        OnlineSourcesContext,
         StudyGoalHost,
         TrackingSeriesCardHost,
         AiringCalendarHost,
         OpGatesHost {
   /// Platform-specific service implementations, injected at construction.
+  @override
   final PlatformServices platformServices;
 
   AppModel(this.platformServices);
@@ -1066,7 +919,7 @@ class AppModel
     // getOverrideThumbnailFilename 读它，未初始化会抛 LateInitializationError。测试里
     // 复用 databaseDirectory（存在且可写）即可，不读它的既有调用点不受影响。
     _thumbnailsDirectory = databaseDirectory;
-    _localAudioManager = LocalAudioManager(
+    _localAudioOrNull = LocalAudioManager(
       prefsRepo: prefsRepo,
       databaseDirectory: databaseDirectory,
     );
@@ -1131,13 +984,6 @@ class AppModel
   void forwardPreferenceChangesForTesting() =>
       prefsRepo.addListener(notifyListeners);
 
-  /// Test seam：注入插件管理器（音乐页一初始化就读插件列表；只接了数据库、没有
-  /// 数据目录的测试用它给一个临时目录下的空管理器）。
-  @visibleForTesting
-  void wireMusicPluginManagerForTesting(MusicPluginManager manager) {
-    _musicPluginManager = manager;
-  }
-
   /// Test seam：注入带假 Bangumi API 的 [MediaTrackingService]（控制通道 /
   /// 设置页测试不能打真网络）。与生产同一条路：登记在当前这一代上（先
   /// [wireDatabaseForTesting]），同一代里已有的先收掉。
@@ -1189,7 +1035,7 @@ class AppModel
     library: createVideoRemoteLibrary(
       database: () => database,
       navigatorKey: navigatorKey,
-      stopAudiobook: () => audiobookSession.stop(),
+      stopAudiobook: () => audiobookHost.audiobookSession.stop(),
     ),
   );
 
@@ -1286,14 +1132,14 @@ class AppModel
         },
       ),
       downloadsFactory: HostProvided<HostDownloadHost Function()>(
-        () => appDownloadHost,
+        () => downloadCenter.appDownloadHost,
       ),
       subscriptionsFactory: HostProvided<HostSubscriptionHost Function()>(
-        () => appDownloadHost.subscriptions,
+        () => downloadCenter.appDownloadHost.subscriptions,
       ),
       // 把本机 BT 引擎借给已配对设备（对端「下载后端 = 互联设备」）。
       torrentEngineFactory: HostProvided<HostTorrentEngine Function()>(
-        () => appPeerTorrentEngine,
+        () => downloadCenter.appPeerTorrentEngine,
       ),
       // AI 助手会话：手机经互联把「下载 xxx」交给本机，用本机的 AI 指派 / 资源
       // 搜索 / 下载管线办（装配与首页对话页入口同一份）；另有整场 AI 助手会话
@@ -1336,11 +1182,11 @@ class AppModel
       videoSubtitleBackfill: HostProvided<VideoSubtitleBackfillRunner>(
         (String videoId, {String? language}) => backfillLibraryVideoSubtitle(
           database: database,
-          service: _videoSubtitleBackfillService,
+          service: downloadCenter.videoSubtitleBackfillService,
           videoId: videoId,
           confirmedIdentities: DownloadConfirmedIdentityResolver(database),
           language: language,
-          seriesLanguage: _seriesSubtitleLanguage,
+          seriesLanguage: downloadCenter.seriesSubtitleLanguage,
         ),
       ),
       // 引擎按请求实时读的 host 偏好（「允许为对端转码视频」）：给仓库本体而不是
@@ -1402,7 +1248,7 @@ class AppModel
       pluginRelayHost: HostProvided<InterconnectPluginRelayHost? Function()>(
         () => isMusicPluginSourcesAvailable
             ? AppMusicPluginRelayHost(
-                manager: () => musicPluginManager,
+                manager: () => musicHost.musicPluginManager,
                 enabled: () => SyncRepository(
                   database,
                 ).isInterconnectSourceShareHostEnabled(),
@@ -1436,7 +1282,9 @@ class AppModel
             // 书架上的在线漫画没下载的章由本机运行时现取给对端（iPhone 没有在线源
             // 宿主，只能经互联读）。
             onlineMangaReader: HostProvided<OnlineMangaHostReader>(
-              InterconnectOnlineMangaHostReader(onlineMangaLibraryService),
+              InterconnectOnlineMangaHostReader(
+                onlineSourcesHost.onlineMangaLibraryService,
+              ),
             ),
             // 在线源条目跨设备同步（拍板台 mY5VWg1nD-）：对端交来的清单并进本机库，
             // GET 时附上本机自己的清单。
@@ -1451,11 +1299,11 @@ class AppModel
             scrapeController: () async => videoScrapeControllerResolver?.call(),
             refreshDictionaryCache: () async {
               // host 侧（互联对端上传/删除词典）直接改 DB，Dart 侧内存 cache 不会自己
-              // 跟上：不先 loadFromDb，_rebuildDictPathsCacheAsync 读的还是旧列表，刚被
+              // 跟上：不先 loadFromDb，引擎重装读的还是旧列表，刚被
               // 删掉的那本会被重新映射回引擎——幽灵词典，且它的目录再也删不掉
               // （BUG-1756）。
               await dictRepo.loadFromDb();
-              await _rebuildDictPathsCacheAsync();
+              await dictionaryLookup.reloadEngine();
               dictRepo.clearDictionaryResultsCache();
             },
             runExclusive: runExclusiveWithSync,
@@ -1491,7 +1339,7 @@ class AppModel
             // BUG-2815：现读而非快照——host 服务只在互联启动时构造一次，快照会让之后
             // 新增 / 删除的本地音频库在对端清单与导出里都看不见。
             // BUG-3702：path 是本机落点（偏好读边界按本机的根解析逻辑路径）。
-            localAudioEntries: () => localAudioDbs,
+            localAudioEntries: () => localAudioManager.entries,
             localAudioStagingDir: temporaryDirectory,
             onLocalAudioImported: importSyncedLocalAudioDb,
             audioDatabaseRoot: Directory(
@@ -1568,7 +1416,7 @@ class AppModel
                     extractVideoCover(videoPath: videoPath, bookUid: bookUid),
             // 对端「从所有设备删除」：只按内容身份删（HBK-AUDIT-022），不存在则幂等跳过。
             removeLocalAudioEntry: (String contentId) async {
-              if (await removeLocalAudioByContentId(contentId) > 0) {
+              if (await localAudioManager.removeByContentId(contentId) > 0) {
                 notifyListeners();
               }
             },
@@ -1660,7 +1508,7 @@ class AppModel
     };
     // 本地音频库：itemKey 是内容身份（HBK-AUDIT-022），展示本机这份库的显示名。
     final Map<String, String> localAudioTitles = <String, String>{};
-    for (final LocalAudioDbEntry e in localAudioDbs) {
+    for (final LocalAudioDbEntry e in localAudioManager.entries) {
       final String? id = await resolveLocalAudioContentId(e);
       if (id != null) localAudioTitles.putIfAbsent(id, () => e.displayName);
     }
@@ -1756,7 +1604,7 @@ class AppModel
           case SyncTombstoneKind.localaudio:
             // 按内容身份找到本地音频源并移除（HBK-AUDIT-022；不回写墓碑：
             // keepLocalOnly 语义）。旧版本按显示名写的墓碑不是身份，不删。
-            await removeLocalAudioByContentId(c.itemKey);
+            await localAudioManager.removeByContentId(c.itemKey);
           case SyncTombstoneKind.favoriteword:
             // 解析 itemKey → 取消收藏。removeFavoriteWord 默认 propagateDeletion=true：
             // 本设备也需 favoriteword 墓碑抑制第三设备快照的并集复活（幂等，与源墓碑同键）。
@@ -1821,7 +1669,7 @@ class AppModel
       // [prepareVideoDownloadProviders] 里按当时的 key 一次性建好，key 为空的
       // provider 干脆不进 registry。不重建 runtime，互联搬过来的字幕/索引器
       // 凭据要等到下次冷启动才生效（用户视角＝「同步了但还是搜不到字幕」）。
-      await reloadVideoDownloadPipelineRuntime();
+      await downloadCenter.reloadVideoDownloadPipelineRuntime();
       // 追番令牌可能换人：设置页与首页的状态行监听 statusRevision，不 bump 就
       // 一直显示导入前的账号/未连接。
       _mediaTrackingService?.notifyStatusChanged();
@@ -1865,6 +1713,7 @@ class AppModel
   }
 
   /// Used for showing dialogs without needing to pass around a [BuildContext].
+  @override
   GlobalKey<NavigatorState> get navigatorKey => _navigatorKey;
   late final GlobalKey<NavigatorState> _navigatorKey =
       GlobalKey<NavigatorState>();
@@ -1925,6 +1774,7 @@ class AppModel
   /// 它是装载状态（`@loadState`）：只当**库的**生命周期门用（换库窗口里不取 [database]、
   /// 不开新的库工作），每一处在 lint 账本里写明理由；不拿它门控偏好读取给默认值——偏好
   /// 直接读 [prefsRepo]（换库窗口里是上一代已装载的值）。
+  @override
   @loadState
   bool get isDatabaseReady => _session?.isOpen ?? false;
 
@@ -1988,8 +1838,7 @@ class AppModel
       syncServerController.databaseGenerationChanged();
       // 内置引擎 resume 的保留登记里，任务行 / 旧计划两类是上一代数据报的：作废它们，
       // 新一代重新报过之前登记不完整，宿主拒绝按旧集合剪枝 / 恢复。
-      _torrentRetention.startDataGeneration();
-      unawaited(_publishTorrentRetention(_torrentRetention.current));
+      downloadCenter.startDataGeneration();
     }
     // 「连接要关了」的信号，每一代关闭开始时发一次，每条关库路径都一样（不在各路径里手写）：
     // * [isInitialised] 置 false——关库前要等的写手（[addDatabaseCloseQuiescer]）据此不开
@@ -2015,7 +1864,7 @@ class AppModel
           dictionaryRepository ??
           DictionaryRepository(
             session.database,
-            onCacheRebuild: _rebuildDictPathsCache,
+            onCacheRebuild: dictionaryLookup.requestEngineReschedule,
             // 查词历史在首帧之后才落进内存（主进程 deferHistory），到了让词典页重画。
             onHistoryLoaded: notifyListeners,
             isLowMemory: () => prefsRepo.lowMemoryMode,
@@ -2103,9 +1952,9 @@ class AppModel
         platformSupportDirectory: platformSupportDirectory.path,
         animeDownloadsDirectory: animeDownloadsDirectory,
         resolveLegacyDownloadBackend: () =>
-            _legacyDownloadBackend(session.database),
+            downloadCenter.legacyDownloadBackend(session.database),
         resolveLegacySubscriptionTargetSourceId:
-            _legacySubscriptionTargetSourceId,
+            DownloadCenterHost.legacySubscriptionTargetSourceId,
         onLegacyImportIssue: (LegacyImportIssue issue) =>
             ErrorLogService.instance.log(
               'AppModel.videoDownloadLegacyImport.${issue.kind.name}',
@@ -2428,6 +2277,7 @@ class AppModel
   }
 
   /// Theme management, extracted from AppModel for testability.
+  @override
   late ThemeNotifier themeNotifier;
   bool _themeListenerAdded = false;
 
@@ -2468,248 +2318,120 @@ class AppModel
   PreferencesRepository get prefsRepo =>
       _prefsRepo ?? (throw PrefsNotLoadedError('偏好还没装载：偏好只在 AppModel 初始化完成后读'));
 
-  /// v101 统一更新提醒。懒建：四个投递方（番剧订阅检查、漫画库刷新、扩展检查、
-  /// app 版本检查）与更新页共用这一份，进程内单例。
-  ///
-  /// **不放 `initialise()`**：弹窗词典与悬浮词典是另外两个 entry point，不经
-  /// `initialise()`，而它们也可能间接走到会投递的代码路径；懒 getter 让「谁用谁
-  /// 建」，用不到的进程一分钱不花（与 `installAsrHostBindings` 那处同类教训）。
-  ///
-  /// 它握着这一代的连接与偏好仓库：随这一代丢弃，下一代按新连接懒建。
-  late final OwnedSlot<UpdateFeedService> _updateFeedServiceSlot =
-      OwnedSlot<UpdateFeedService>(
-        'updateFeedService',
-        (UpdateFeedService _) {},
-      );
-  UpdateFeedService get updateFeedService => _updateFeedServiceSlot.obtain(
-    _ownerScope,
-    () => UpdateFeedService(
-      database: database,
-      prefs: prefsRepo,
-      notifier: systemNotifier,
-      notificationText: localizedUpdateNotificationText,
+  /// 查词域（[DictionaryLookupService]）：本机 / 远端查词、词典引擎装载排期、远端词典
+  /// 服务器可达性。进程级；依赖经 [DictionaryServicesHost]（本类实现）现取。Riverpod 侧经
+  /// [dictionaryLookupProvider] 取。
+  late final DictionaryLookupService dictionaryLookup = DictionaryLookupService(
+    this,
+  );
+
+  /// 词典维护域（[DictionaryMaintenanceService]）：导入、自动更新、重下、删除、格式升级，
+  /// 以及下载 / 更新任务的互斥锁。Riverpod 侧经 [dictionaryMaintenanceProvider] 取。
+  late final DictionaryMaintenanceService dictionaryMaintenance =
+      DictionaryMaintenanceService(this, dictionaryLookup);
+
+  /// 更新提醒域（[AppUpdatesHost]）：系统通知后端、更新中心、后台更新检查、安装心跳、
+  /// 通知点击路由。进程级、懒；更新中心的投递服务随库会话换代（[_ownerScope]）。界面入口与
+  /// 在线源探针表是这里接的线。Riverpod 侧经 [appUpdatesProvider] 取。
+  @override
+  late final AppUpdatesHost appUpdates = AppUpdatesHost(
+    context: this,
+    ownerScope: () => _ownerScope,
+    probes: (UpdateFeedService feed) => onlineSourcesHost.updateProbes(feed),
+    extensionKinds: () => onlineSourcesHost.extensionUpdateKinds,
+    executableVersion: () => packageInfo.version,
+    channel: () => appUpdateChannelOf(this),
+    routes: AppUpdateNotificationRoutes(
+      navigatorContext: () => navigatorKey.currentContext,
+      bringMainWindowToFront:
+          DesktopLookupService.instance.bringMainWindowToFront,
+      openFeedbackTicket: openFeedbackTicket,
+      openUpdatesCenter: openUpdatesCenter,
+      openUpdateFeedEntry: openUpdateFeedEntry,
     ),
   );
 
-  /// 本进程唯一的系统通知后端（更新提醒与反馈回复提醒共用）。
-  ///
-  /// 必须只有一份：`flutter_local_notifications` 的插件是进程内单例，点击回调只有
-  /// 一个槽位，谁最后 `initialize` 谁赢——两个消费方各建一份，先建的那方的通知点了
-  /// 就没反应。所以点击统一进 [_onSystemNotificationResponse]，按载荷分派。
-  /// 懒建，理由同 [updateFeedService]。
-  UpdateNotifier? _systemNotifier;
-  UpdateNotifier get systemNotifier =>
-      _systemNotifier ??= LocalUpdateNotifier.isSupportedPlatform
-      ? LocalUpdateNotifier(
-          appName: 'Fushi',
-          androidChannelName: t.notification_channel_updates,
-          groupTitle: t.updates_notification_header,
-          onResponse: _onSystemNotificationResponse,
-        )
-      : const NoopUpdateNotifier();
+  /// 下载中心域（[DownloadCenterHost]）：下载根、视频下载流水线运行时、内置 libtorrent 引擎、
+  /// 下载后端落点 / 认领、互联代下载与借出引擎。进程级；依赖经 [DownloadCenterContext]
+  /// （本类实现）现取，它的通知接到本模型的全局广播。Riverpod 侧经 [downloadCenterProvider] 取。
+  @override
+  late final DownloadCenterHost downloadCenter = createDownloadCenter()
+    ..addListener(notifyListeners);
 
-  /// 用户点了系统通知。先把窗口唤到前台——Windows 的 toast 激活只是回调进程，
-  /// 不会替我们把主窗拉起来。连续收听提醒 → 到此为止。反馈回复通知 → 那条反馈的详情；其余是更新提醒：
-  /// 本体 / 「打开」→ 那条更新的落点（番剧 = 播放该集）；「查看更新」/ 载荷解不出 /
-  /// 条目已被清 → 更新中心。
-  Future<void> _onSystemNotificationResponse(
-    UpdateNotificationResponse response,
-  ) async {
-    await DesktopLookupService.instance.bringMainWindowToFront();
-    // 连续收听提醒：唤到前台就是全部（提醒本身已经在通知里说完了）。
-    if (response.payload == kListeningReminderNotificationPayload) return;
-    final BuildContext? context = navigatorKey.currentContext;
-    if (context == null || !context.mounted) return;
-    final String? feedbackId = decodeFeedbackNotificationPayload(
-      response.payload,
-    );
-    if (feedbackId != null) {
-      await openFeedbackTicket(context, feedbackId);
-      return;
-    }
-    if (!isDatabaseReady) return;
-    final UpdateNotificationPayload? payload = UpdateNotificationPayload.decode(
-      response.payload,
-    );
-    final UpdateFeedEntryRow? entry =
-        payload == null || response.actionId == kUpdateNotificationActionViewAll
-        ? null
-        : await database.getUpdateFeedEntry(payload.entryId);
-    if (!context.mounted) return;
-    if (entry == null) {
-      await openUpdatesCenter(context, updateFeedService);
-      return;
-    }
-    // 与更新中心页同序：先标已读（「点开过」不取决于跳转成败），再跳。
-    await updateFeedService.markSeen(<String>[entry.entryId]);
-    if (!context.mounted) return;
-    await openUpdateFeedEntry(context, entry);
-  }
+  /// 建 [downloadCenter] 的实例（测试替身覆写它，换成覆写了个别成员的子类）。
+  @protected
+  DownloadCenterHost createDownloadCenter() => DownloadCenterHost(this);
 
-  /// 「打开落点」按钮的文案，按域。
-  static String _openActionLabel(UpdateFeedKind kind) => switch (kind) {
-    UpdateFeedKind.videoEpisode => t.updates_notification_open_video_episode,
-    UpdateFeedKind.mangaChapter => t.updates_notification_open_manga_chapter,
-    UpdateFeedKind.mangaExtension ||
-    UpdateFeedKind.animeExtension ||
-    UpdateFeedKind.novelExtension =>
-      t.updates_notification_open_manga_extension,
-    UpdateFeedKind.appRelease => t.updates_notification_open_app_release,
-  };
+  /// 发现域（[DiscoveryHost]）：发现源注册表与自配源写回口、BT 站管理、停用清单、发现直链
+  /// 下载队列与落点、发现导入执行器、Audiobookshelf 共享协议层注册表。依赖经
+  /// [DiscoveryContext]（本类实现）现取，它的通知接到本模型的全局广播。Riverpod 侧经
+  /// [discoveryHostProvider] 取。
+  @override
+  late final DiscoveryHost discoveryHost = createDiscoveryHost()
+    ..addListener(notifyListeners);
 
-  /// 通知文案的本地化外壳。服务层默认实现只组装结构（那一层要能在纯 Dart 单测里
-  /// 跑，slang 的 `t` 需要 Flutter binding），这里补上句子与按钮。
-  ///
-  /// 正文 = 副标题 · 发布时刻（`MM-dd HH:mm`，本地化无关——toast 一行放不下
-  /// 长格式，17 种语言一致）；多条时「第一条 等 N 项」。时刻只在**单条**时进正文：
-  /// 汇总条的时刻属于谁说不清。
-  static UpdateNotificationText localizedUpdateNotificationText(
-    UpdateFeedKind kind,
-    List<UpdateFeedDraft> fresh,
-  ) {
-    final UpdateFeedDraft first = fresh.first;
-    final String openLabel = _openActionLabel(kind);
-    final String viewAllLabel = t.updates_notification_view_all;
-    if (fresh.length == 1) {
-      final int? publishedAt = first.publishedAt;
-      final String body = <String>[
-        if (first.subtitle case final String subtitle when subtitle.isNotEmpty)
-          subtitle,
-        if (publishedAt != null)
-          _shortMoment(DateTime.fromMillisecondsSinceEpoch(publishedAt)),
-      ].join(' · ');
-      return UpdateNotificationText(
-        title: first.title,
-        body: body,
-        openLabel: openLabel,
-        viewAllLabel: viewAllLabel,
-      );
-    }
-    final String firstLine = first.subtitle == null || first.subtitle!.isEmpty
-        ? first.title
-        : '${first.title} · ${first.subtitle}';
-    return UpdateNotificationText(
-      title: first.title,
-      body: t.updates_notification_summary(
-        first: firstLine,
-        count: fresh.length - 1,
-      ),
-      openLabel: openLabel,
-      viewAllLabel: viewAllLabel,
-    );
-  }
+  /// 建 [discoveryHost] 的实例（测试替身覆写它，换成覆写了个别成员的子类）。
+  @protected
+  DiscoveryHost createDiscoveryHost() => DiscoveryHost(this);
 
-  /// `MM-dd HH:mm`：[FushiTimeFormat.dayKey] 去掉年份 + [FushiTimeFormat.hourMinute]。
-  static String _shortMoment(DateTime time) =>
-      '${FushiTimeFormat.dayKey(time).substring(5)} '
-      '${FushiTimeFormat.hourMinute(time)}';
+  /// 在线源域（[OnlineSourcesHost]）：Mihon / LNReader 扩展宿主槽位与「在用」登记、共用的
+  /// Mihon 运行时、按运行时分派的在线漫画书架服务、扩展后台更新检查。依赖经
+  /// [OnlineSourcesContext]（本类实现）现取。Riverpod 侧经 [onlineSourcesHostProvider] 取。
+  late final OnlineSourcesHost onlineSourcesHost = createOnlineSources();
 
-  UpdateCheckScheduler? _updateCheckScheduler;
-  UsageHeartbeat? _usageHeartbeat;
+  /// 建 [onlineSourcesHost] 的实例（测试替身覆写它，换成覆写了个别成员的子类）。
+  @protected
+  OnlineSourcesHost createOnlineSources() => OnlineSourcesHost(this);
 
-  /// 启动后台更新检查（漫画新章 + 漫画扩展）。幂等，重复调用不再起第二个定时器。
-  ///
-  /// **番剧不在这里**：订阅服务有自己的相位学习节奏。**app 版本也不在这里**：
-  /// 启动期的 `UpdateChecker.scheduleCheck` 已经在查，那条链路顺手把结果投给更新
-  /// 中心即可（见 home_page 的 onUpdateAvailable），再排一个定时器只会重复请求。
-  ///
-  /// 扩展两个 probe（漫画 / 视频）在「后台自动更新扩展」开着时，没建 manager 也会
-  /// 为已装扩展建一个（见 [_shouldCreateMihonForUpdateCheck]）；其余情况与下面同理。
-  ///
-  /// 漫画两个 probe 都**不主动拉起 Mihon runtime**：`mihonManager` 是懒建的，为了
-  /// 后台检查而在启动时拉起一个 sidecar 进程，对没用过在线漫画的用户是纯亏。没起
-  /// 来就这一轮跳过，等用户用过一次之后的检查自然会覆盖。
-  void startUpdateChecks() {
-    if (_updateCheckScheduler != null) return;
-    final UpdateFeedService feed = updateFeedService;
-    // 通知后端在这里（HomePage 已就绪、navigator 已存在）初始化：点击回调与
-    // 冷启动回放都要有可跳转的 context。
-    // 反馈回复提醒共用同一个通知后端：更新提醒的系统通知关着、反馈回复开着时，
-    // 点击回调与冷启动回放也得挂上，否则点反馈通知拉起的 app 不会跳到那条反馈。
-    unawaited(
-      feed.warmUpNotifier(
-        otherConsumers: feedbackReplyNotificationsEnabled(prefsRepo),
-      ),
-    );
-    final UpdateCheckScheduler scheduler = UpdateCheckScheduler(
-      db: database,
-      // 番剧新集域只看 `video_library_auto_update`，不看提醒开关（见
-      // [updateCheckKindGate]）。
-      isKindEnabled: updateCheckKindGate(
-        videoLibraryAutoUpdate: () => prefsRepo.videoLibraryAutoUpdate,
-        notifyEnabled: (UpdateFeedKind kind) =>
-            prefsRepo.get(updateFeedEnabledPref(kind)),
-      ),
-      // BUG-5387 审查遗留：后台更新探针都是后台写手（联网查新集 / 新章节并写库、
-      // 投递更新中心），统一登记成当前库的后台工作——换库时关库等它们停稳，在途
-      // 请求随关库中断。
-      probes: _probesAsDatabaseWork(<UpdateFeedKind, UpdateProbe>{
-        UpdateFeedKind.videoEpisode: () => runVideoLibraryUpdateProbe(
-          database: database,
-          feed: feed,
-          loadMediaServers: SyncRepository(database).getMediaServers,
-          // 不为后台检查拉起 Mihon 宿主（与漫画探针同理）、也不标在用；平台 /
-          // 合规门外恒为 null。
-          animeManager: OnlineSourceKind.anime.isAvailable
-              ? _animeMihonManagerSlot.peekUnmarked
-              : null,
-        ),
-        UpdateFeedKind.mangaChapter: () async {
-          // 只用已建的那份、不标在用：经 [onlineMangaLibraryService] 会走用户侧
-          // 入口 [mihonManager]，后台追更就把 Mihon 运行时判成「在用」，扩展
-          // 自动更新被它自己的探针推迟（扩展探针在启动时为自动更新建过宿主时）。
-          final MihonManager? manager = _mihonManagerSlot.peekUnmarked;
-          if (manager == null) return;
-          await runOnlineMangaUpdateProbe(
-            database: database,
-            serviceFor: (OnlineMangaRuntimeKind runtime) =>
-                _onlineMangaLibraryServiceOn(runtime, mihon: () => manager),
+  /// 浏览器扩展域（[BrowserExtensionHost]）：Fushi API server 生命周期、扩展端点核心、抓图
+  /// 取词 OCR、网页视频沉浸桥、扩展弹窗主题变量与词典 CSS、扩展副本刷新与探活。依赖经
+  /// [BrowserExtensionContext]（本类实现）现取。Riverpod 侧经 [browserExtensionHostProvider] 取。
+  late final BrowserExtensionHost browserExtensionHost =
+      createBrowserExtensionHost();
+
+  /// 建 [browserExtensionHost] 的实例（测试替身覆写它，换成覆写了个别成员的子类）。
+  @protected
+  BrowserExtensionHost createBrowserExtensionHost() =>
+      BrowserExtensionHost(this);
+
+  @override
+  bool get autoReadOnLookup => ReaderFushiSource.instance.autoReadOnLookup;
+
+  @override
+  SrsExtensionApi? get currentSrsExtensionApi => SrsAppHost.current;
+
+  @override
+  ResourceScope get ownerScope => _ownerScope;
+
+  @override
+  ResourceScope get processLifetime => _processLifetime;
+
+  @override
+  DatabaseSession? get currentDatabaseSession => _session;
+
+  @override
+  DatabaseSession requireDatabaseSession() => _requireSession();
+
+  @override
+  DownloadReleaseAudioHandOff releaseAudioHandOffFor(FushiDatabase db) =>
+      (MediaSourceRow source, List<String> audio) =>
+          adoptDownloadedReleaseAudio(
+            db: db,
+            intake: MusicAudioIntake(db),
+            source: source,
+            audioPaths: audio,
           );
-        },
-        // 扩展域按宿主登记表派生（[_extensionHostsForUpdateCheck]）：新宿主
-        // 登记一行就有更新提醒与后台自动更新。
-        for (final MapEntry<UpdateFeedKind, OnlineHostRegistration> host
-            in _extensionHostsForUpdateCheck.entries)
-          host.key: () => _runExtensionProbe(feed, host.value),
-      }),
-      // 自动更新开着时：各扩展域在启动这一轮无视 24 小时间隔照查——自动安装
-      // 只在「刚启动、还没碰过在线源」时做，被推迟的更新要在下次启动兑现。
-      dueOnStart: prefsRepo.mihonExtensionAutoUpdate
-          ? _extensionHostsForUpdateCheck.keys.toSet()
-          : const <UpdateFeedKind>{},
-    );
-    _updateCheckScheduler = scheduler;
-    scheduler.start();
-    // 安装统计心跳（iOS / 关了开关时它自己不发）：与更新检查同生命周期。
-    final UsageHeartbeat heartbeat = UsageHeartbeat.forFushi(
-      prefs: prefsRepo,
-      executableVersion: packageInfo.version,
-      channel: () => appUpdateChannelOf(this).name,
-    );
-    _usageHeartbeat = heartbeat;
-    heartbeat.start();
-  }
 
-  /// 把每个更新探针包成「当前库的后台工作」（见 [FushiDatabase.runBackgroundWork]）。
-  /// 每次跑探针时才取 [_database]：换过库后跑的探针登记在新库上。
-  Map<UpdateFeedKind, UpdateProbe> _probesAsDatabaseWork(
-    Map<UpdateFeedKind, UpdateProbe> probes,
-  ) => <UpdateFeedKind, UpdateProbe>{
-    for (final MapEntry<UpdateFeedKind, UpdateProbe> entry in probes.entries)
-      entry.key: () => _database.runBackgroundWork<void>(
-        'updates.${entry.key.name}',
-        (DatabaseWorkToken _) => entry.value(),
-      ),
-  };
-
-  Future<void> stopUpdateChecks() async {
-    final UpdateCheckScheduler? scheduler = _updateCheckScheduler;
-    final UsageHeartbeat? heartbeat = _usageHeartbeat;
-    _updateCheckScheduler = null;
-    _usageHeartbeat = null;
-    await scheduler?.stop();
-    await heartbeat?.stop();
-  }
+  @override
+  DownloadReleaseCompanionsRelocated releaseCompanionsRelocatedFor(
+    FushiDatabase db,
+  ) =>
+      (List<String> movedFrom) => rescanMusicSourcesOfMovedFiles(
+        db: db,
+        movedFromPaths: movedFrom,
+        rescan: (MediaSourceRow source) =>
+            SourceLibraryScanner(db, transcribeAudiobook: null).scan(source),
+      );
 
   /// Media history and search history, extracted for testability.
   late MediaHistoryRepository mediaHistoryRepo;
@@ -2938,6 +2660,7 @@ class AppModel
   /// 本代的词典仓库。没有开着的库会话就抛（BUG-5637：以前是 late 字段 + 一个没标记的
   /// 「就绪了没有」布尔，约 20 处读成值给空表 / 默认值）；仓库自己装载前读也抛
   /// （[DictionaryRepository] 的派生数据）。
+  @override
   DictionaryRepository get dictRepo =>
       _dictRepo ??
       (throw PrefsNotLoadedError('词典仓库还没建：没有开着的库会话（AppModel 初始化前 / 关库后）'));
@@ -2959,6 +2682,7 @@ class AppModel
   ///
   /// [prefs]：按哪份偏好取全局默认内容语言；null = App 当前生效的偏好。浏览器扩展所选
   /// 配置不是激活配置时传它的只读视图（反馈 biLEesNqWb）。
+  @override
   String? effectiveLookupLanguage({
     String? requested,
     PreferencesRepository? prefs,
@@ -2979,6 +2703,7 @@ class AppModel
   /// [requestedScriptVariants]：对端请求里带的**对端用户的开关**（`zhScriptVariants`），
   /// 非 null 时代替本机开关；null（本机查词 / 浏览器扩展 / 旧客户端）用 [prefs]（缺省
   /// 本机生效偏好）的开关。语言 / 词典判据一律在本机跑。
+  @override
   bool lookupChineseSimpToTradFor(
     String? requested, {
     PreferencesRepository? prefs,
@@ -3011,751 +2736,106 @@ class AppModel
   }
 
   /// Extracted sub-managers.
+  @override
   late final AudioController audioCtrl = AudioController();
 
-  /// Apple Music 账号与本平台的 MusicKit 桥（MusicKit 方案 §3.1 / §4）：播放后端与设置页共用。
-  /// 懒建，进程级：账号持有桥订阅，网页桥还持有隐藏的 HeadlessInAppWebView（播放后端只
-  /// 借用桥），模型销毁时只拆真正建过的那一份。
-  AppleMusicAccount get appleMusicAccount => _appleMusicAccountSlot.obtain(
-    _processLifetime,
-    () => AppleMusicAccount(
-      bridge: platformServices.appleMusicBridgeFactory,
-      connected: () => prefsRepo.musicAppleMusicConnected,
-      setConnected: (bool v) => prefsRepo.setMusicAppleMusicConnected(v),
-    ),
-  );
-  late final OwnedSlot<AppleMusicAccount> _appleMusicAccountSlot =
-      OwnedSlot<AppleMusicAccount>(
-        'appleMusicAccount',
-        (AppleMusicAccount account) => account.dispose(),
-      );
-
-  /// 播放器「喜欢」用的 Apple Music 评分客户端（懒建，跨账号复用：token 每次现取）。
-  AppleMusicPersonalClient? _appleMusicRatingsClient;
   late final AnkiIntegration ankiIntegration = AnkiIntegration();
 
-  /// 进程级常驻有声书会话（TODO-291 阶段2）：唯一持有 AudiobookPlayerController +
-  /// 当前书元数据，常驻执行 cue→悬浮窗/媒体通知/位置落库同步，脱离 reader 页生命周期。
-  /// reader 在场时经 [AudiobookSession.attachReader] 注册 WebView 侧回调。
+  /// 有声书会话域（[AudiobookSessionHost]）：进程级常驻有声书会话、后台听书、悬浮字幕开关与
+  /// app 级悬浮字幕样式 / 窗口矩形。依赖经 [AudiobookSessionContext]（本类实现）现取，它的通知
+  /// 接到本模型的全局广播。Riverpod 侧经 [audiobookHostProvider] 取。
   @override
-  late final AudiobookSession audiobookSession =
-      AudiobookSession(
-          audioHandler: () => audioCtrl.audioHandler,
-          showFloatingLyric: () => prefsRepo.showFloatingLyric,
-          showMediaNotification: () => prefsRepo.showMediaNotification,
-          floatingLyricStyle: _appLevelFloatingLyricStyle,
-          floatingLyricVisibleLines: () => prefsRepo.floatingLyricVisibleLines,
-          audioJumpThresholdSec: () => prefsRepo.audiobookJumpThresholdSec,
-          floatingLyricClickLookup: () => prefsRepo.floatingLyricClickLookup,
-          onFloatingLyricLookup: (String text, int index, Rect? wordRect) {
-            // app 级（无 reader attach）桌面悬浮窗点词：Windows 优先弹 867 app 外全局
-            // 查词覆盖窗（TODO-872，主窗最小化/被遮挡也看得见）；覆盖窗不可用才回落
-            // 常驻主窗口的 in-app 查词宿主 [FloatingLyricLookupHost]（main.dart 根
-            // builder 挂载），不依赖进任何书（TODO-354 ①）。reader attach 时会换成
-            // reader 的点词处理器。
-            unawaited(() async {
-              if (await tryFloatingLyricGlobalLookup(
-                appModel: this,
-                text: text,
-                index: index,
-                wordRect: wordRect,
-              )) {
-                return;
-              }
-              FloatingLyricLookupNotifier.instance.requestLookup(
-                text,
-                index,
-                // 反馈 1Mwaro8UTC：与全局查词卡同口径（floating_lyric_lookup_routing），
-                // 制卡例句取被点的这一整行。
-                sentence: text,
-              );
-            }());
-          },
-          // 媒体会话与音乐 / 后台视频互斥（音乐模块 §7.5、拍板台 42UUu_kcwD-media）：
-          // 会话归别人时，锁屏 / 耳机键不发给有声书。
-          controlStreams: AudioControlStreams(
-            playIntentStream: audioCtrl.streamFor(
-              audioCtrl.playIntentStream,
-              MediaSessionOwner.audiobook,
-            ),
-            seekStream: audioCtrl.streamFor(
-              audioCtrl.seekStream,
-              MediaSessionOwner.audiobook,
-            ),
-            skipNextStream: audioCtrl.streamFor(
-              audioCtrl.skipNextStream,
-              MediaSessionOwner.audiobook,
-            ),
-            skipPreviousStream: audioCtrl.streamFor(
-              audioCtrl.skipPreviousStream,
-              MediaSessionOwner.audiobook,
-            ),
-            toggleFloatingLyricStream: audioCtrl.toggleFloatingLyricStream,
-          ),
-          // BUG-2558：后台听书（reader 已 dispose）期间的学习统计写入方。两个 getter 都是
-          // 闭包——本字段在 AppModel 字段初始化期构造，那时 database / 偏好都还没 ready。
-          // 库没开时给 null（会话按「不记统计 / 不监听 cue 表」降级），不去碰 late 字段。
-          database: () => isDatabaseReady ? database : null,
-          studyIdleTimeout: () => prefsRepo.readingIdleTimeout,
-          // 与音乐 / 后台视频争同一个系统媒体会话：后开播的认领，被抢的暂停。
-          mediaSeat: audioCtrl.seat(MediaSessionOwner.audiobook),
-        )
-        ..skipActionSeconds = (() =>
-            ReaderFushiSource.instance.skipActionSeconds)
-        ..onFloatingLyricClosePersist = (() =>
-            prefsRepo.setShowFloatingLyric(false))
-        ..floatingLyricWindowRect = _floatingLyricWindowRect
-        ..onFloatingLyricBoundsPersist = _persistFloatingLyricWindowRect
-        ..onToggleFloatingLyricFromNotification =
-            toggleFloatingLyricFromControls;
+  late final AudiobookSessionHost audiobookHost = createAudiobookHost()
+    ..addListener(notifyListeners);
 
-  /// 进程级音乐会话（音乐模块，docs/specs/2026-10-23-music-module-design.md §7）：独立
-  /// libmpv 实例（首次播放才建）、队列 / 无缝 / ReplayGain 编排，与有声书互斥持有
-  /// 媒体会话。
-  late final MusicSession musicSession = _createMusicSession();
+  /// 建 [audiobookHost] 的实例（测试替身覆写它，换成覆写了个别成员的子类）。
+  @protected
+  AudiobookSessionHost createAudiobookHost() => AudiobookSessionHost(this);
 
-  MusicLyricsLive? _musicLyricsLive;
+  @override
+  ReaderSettings? get readerSettings => ReaderFushiSource.readerSettings;
 
-  /// 音乐会话建好后才有（插件装卸时据此重拉收藏缓存，不为此去建会话）。
-  MusicPluginFavorites? _musicFavorites;
-  MusicStudyTracker? _musicStudy;
+  @override
+  int get readerSkipActionSeconds =>
+      ReaderFushiSource.instance.skipActionSeconds;
 
-  /// 音乐会话 + 跟着引擎走的两个常驻伴随者（歌词当前行 → 桌面歌词 / 锁屏副标题；
-  /// 学习统计写入面）。三者共用同一个引擎，所以在一处一起建。
-  MusicSession _createMusicSession() {
-    // 插件曲目在 mpv 后端打开时才取流：装配点先于任何播放装好（管理器仍按需懒建）。
-    if (isMusicPluginSourcesUsable) {
-      musicPluginPlaybackHost = MusicPluginPlaybackHost(
-        manager: () => musicPluginManager,
-        quality: musicPluginQualityFor,
-      );
+  /// 桌面悬浮字幕 / 音乐桌面歌词点词的查词路由（[AudiobookSessionContext] /
+  /// [MusicContext] 共用）：Windows 优先弹 867 app 外全局查词覆盖窗（TODO-872，主窗最小化 /
+  /// 被遮挡也看得见）；覆盖窗不可用才回落常驻主窗口的 in-app 查词宿主
+  /// [FloatingLyricLookupHost]（main.dart 根 builder 挂载），不依赖进任何书（TODO-354 ①）。
+  @override
+  Future<void> routeFloatingLyricLookup(
+    String text,
+    int index,
+    Rect? wordRect, {
+    ModuleId? hostModule,
+    VoidCallback? onShown,
+  }) async {
+    if (await tryFloatingLyricGlobalLookup(
+      appModel: this,
+      text: text,
+      index: index,
+      wordRect: wordRect,
+    )) {
+      // 全局查词卡确实弹出来了：关卡回调（onHidden）只对弹出过的卡触发。
+      onShown?.call();
+      return;
     }
-    // 网络音乐来源（SFTP / WebDAV / AList）的曲目同样在打开时取流；解析器按来源缓存在
-    // 这个进程级装配点里（交叉淡入的两个 mpv 实例共用一份连接）。
-    musicRemoteMediaResolver ??= SourceMusicRemoteMediaResolver(() => database);
-    // 曲库 / 本地歌单里的服务器曲目（v149）：起播 / 取封面的地址按当前服务器配置现算。
-    musicServerBindingLoader ??= () => loadMusicServerBindings(this);
-    // 互联共享音乐库（设计 2026-11-23）：已配对 host 的曲库按服务器接进来；host 曲目起播时才
-    // 签票取流，封面经同一条钉扎通道取。
-    final InterconnectMusicHosts musicHosts =
-        InterconnectMusicHosts.instance ??= InterconnectMusicHosts(
-          () => SyncRepository(database),
-          // 与服务器曲库同一个「码率上限」设置：设了就请 host 转码（design-imusic-q6）。
-          maxBitrateKbps: () =>
-              musicServerBitrateLimit(prefsRepo.musicServerMaxBitrate),
-        );
-    musicFushiHostTrackOpener ??= musicHosts.openTrackPath;
-    // 服务器曲目没随播放项带来的响度（音乐库 / 歌单还原的、Jellyfin 的专辑增益）起播时补查。
-    // 服务器也没有时用客户端测的（离线副本的 sidecar / v176 测量列，见
-    // music_server_loudness_measurer.dart）。
-    musicServerLoudnessResolver ??= _musicServerLoudness;
-    // 由专用后端播放的曲目（托管播放）；其余走默认链路（docs/specs/2026-10-31-apple-music-musickit.md
-    // §3.3）。Apple Music 整曲：本平台有 MusicKit 播放器才装（Linux / macOS 13 没有，这类曲目
-    // 落到 mpv 打不开、按单曲失败）。
-    final List<MusicBackendRoute> backendRoutes = <MusicBackendRoute>[
-      if (appleMusicAccount.platformSupported)
-        appleMusicBackendRoute(() => appleMusicAccount.bridge!),
-    ];
-    final MusicPlayerEngine engine = MusicPlayerEngine(
-      backendFactory: () => MusicRoutingBackend(
-        routes: backendRoutes,
-        // 交叉淡入（设计 §7.2）：关着时只有一个 mpv 实例、调用原样转发；开了在曲目真边界处
-        // 用第二个实例预加载下一首、按样本等功率淡入淡出（music_crossfade.dart）。
-        fallback: () => MusicCrossfadeBackend(
-          instanceFactory: MpvMusicOutputBackend.new,
-          platform: musicOutputPlatformOfHost(),
-        ),
-      ),
-      capabilitiesOf: (MusicPlayItem item) =>
-          musicBackendCapabilitiesFor(backendRoutes, item),
-      gaplessEnabled: () => prefsRepo.musicGapless,
-      replayGainEnabled: () => prefsRepo.musicReplayGain,
-      baseSettings: _musicBaseOutputSettings,
+    // requestLookup 对空白文本直接忽略、不会弹卡，也就不会有关卡回调。
+    if (text.trim().isEmpty) return;
+    onShown?.call();
+    FloatingLyricLookupNotifier.instance.requestLookup(
+      text,
+      index,
+      // 反馈 1Mwaro8UTC：与全局查词卡同口径（floating_lyric_lookup_routing），
+      // 制卡例句取被点的这一整行。
+      sentence: text,
+      hostModule: hostModule,
     );
-    final MusicSession session = MusicSession(
-      engine: engine,
-      audio: audioCtrl,
-      hasSystemMediaSession: platformServices.hasSystemMediaSession,
-      audiobook: audiobookSession,
-      database: () => isDatabaseReady ? database : null,
-      showMediaNotification: () => prefsRepo.showMediaNotification,
-      // NSFW 专辑的封面不进系统媒体控件 / 锁屏。
-      // 从 AppModel 自身派生：它转发当前偏好仓库的每次变化（换档案换仓库也跟得上），
-      // 开关值真的变了才通知会话重发媒体卡（HBK-AUDIT-217）。
-      watchNsfw: watchMediaNsfwSnapshot,
-      blurNsfwCovers: DerivedValueListenable<bool>(
-        this,
-        () => prefsRepo.blurNsfwCovers,
-      ),
-      resumeMode: () => prefsRepo.musicResumeMode,
-      // 歌曲收藏 = 平台账号的「喜欢」（插件 `like`）：首次被问到才拉喜欢集合。
-      favorites: _musicFavorites = isMusicPluginSourcesUsable
-          ? MusicPluginFavorites(
-              MusicPluginManagerLikeHost(() => musicPluginManager),
-              onError: (Object e, StackTrace st) =>
-                  ErrorLogService.instance.log('MusicPluginFavorites', e, st),
-            )
-          : null,
-      // Apple Music 整曲的「喜欢」= Apple Music 评分（要已连接账号）；iOS 上同样可用。
-      appleMusicFavorites: AppleMusicFavorites(
-        available: () =>
-            prefsRepo.musicAppleMusicEnabled &&
-            appleMusicAccount.canPlayFullTracks,
-        client: () => _appleMusicRatingsClient ??= AppleMusicPersonalClient(
-          credentials: appleMusicAccount.userCredentials,
-          catalog: AppleMusicCatalogClient(
-            tokens: appleMusicTokenSource,
-            fullTracks: true,
-          ),
-        ),
-        accountChanges: appleMusicAccount,
-        onError: (Object e, StackTrace st) =>
-            ErrorLogService.instance.log('AppleMusicFavorites', e, st),
-      ),
-    );
-    // 桌面歌词点词查词遵守「查词时暂停」（与歌词页同一个设置）；关卡后续播。
-    // 查词卡开着期间用户自己恢复了播放就不再欠续播（`playback: engine` 观察到的
-    // 「停 → 播」），之后用户再暂停，关卡也不替用户续播。
-    // 与歌词页、系统音频打断同一份记账（会话唯一的 [MusicSession.holds]）。
-    final PlaybackHoldSet lookupHolds = session.holds;
-    void lookupStarted() => lookupHolds.acquire(
-      PlaybackHoldReason.desktopLyricsLookup,
-      pause: prefsRepo.musicLyricsLookupPause,
-    );
-    void lookupClosed() =>
-        lookupHolds.release(PlaybackHoldReason.desktopLyricsLookup);
-    GlobalLookupController.instance.addHiddenListener(lookupClosed);
-    FloatingLyricLookupNotifier.instance.lookupClosed.addListener(lookupClosed);
-    // 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：宿主关栈前先销掉欠的续播。
+  }
+
+  @override
+  Future<AudiobookSessionStartRequest?> resolveAudiobookSessionStart(
+    String bookKey,
+  ) => newAudiobookSessionLauncher().resolve(bookKey);
+
+  /// 音乐域（[MusicHost]）：音乐会话与伴随者、Apple Music 账号、在线音源插件、歌词、服务器曲目、
+  /// 刮削 / MV / 响度扫描、音效与输出偏好。依赖经 [MusicContext]（本类实现）现取，它的通知接到
+  /// 本模型的全局广播。Riverpod 侧经 [musicHostProvider] 取。
+  late final MusicHost musicHost = createMusicHost()
+    ..addListener(notifyListeners);
+
+  /// 建 [musicHost] 的实例（测试替身覆写它，换成覆写了个别成员的子类）。
+  @protected
+  MusicHost createMusicHost() => MusicHost(this);
+
+  @override
+  Listenable get preferenceChanges => this;
+
+  @override
+  Future<Map<String, MusicServerBinding>> musicServerBindings() =>
+      loadMusicServerBindings(this);
+
+  @override
+  void listenFloatingLyricLookupEnds({
+    required VoidCallback onClosed,
+    required VoidCallback onPauseDropped,
+  }) {
+    GlobalLookupController.instance.addHiddenListener(onClosed);
+    FloatingLyricLookupNotifier.instance.lookupClosed.addListener(onClosed);
     FloatingLyricLookupNotifier.instance.lookupPauseDropped.addListener(
-      lookupHolds.surrender,
+      onPauseDropped,
     );
-    final MusicLyricsLive live = MusicLyricsLive(
-      engine: engine,
-      service: musicLyrics,
-      desktop: FloatingLyricMusicSurface(
-        style: _appLevelFloatingLyricStyle,
-        clickLookup: () => prefsRepo.floatingLyricClickLookup,
-        windowRect: _floatingLyricWindowRect,
-        onBoundsChanged: (FloatingLyricWindowRect rect) =>
-            unawaited(_persistFloatingLyricWindowRect(rect)),
-        onLookup: (String text, int index, Rect? wordRect) {
-          unawaited(() async {
-            if (await tryFloatingLyricGlobalLookup(
-              appModel: this,
-              text: text,
-              index: index,
-              wordRect: wordRect,
-            )) {
-              // 全局查词卡确实弹出来了才暂停：关卡回调（onHidden）只对弹出过的卡触发。
-              lookupStarted();
-              return;
-            }
-            // requestLookup 对空白文本直接忽略、不会弹卡，也就不会有关卡回调来续播。
-            if (text.trim().isEmpty) return;
-            lookupStarted();
-            FloatingLyricLookupNotifier.instance.requestLookup(
-              text,
-              index,
-              // 反馈 1Mwaro8UTC：与全局查词卡同口径（floating_lyric_lookup_routing），
-              // 制卡例句取被点的这一整行。
-              sentence: text,
-              hostModule: ModuleId.music,
-            );
-          }());
-        },
-        onPlayPause: () => unawaited(engine.togglePlayPause()),
-        onPrevious: () => unawaited(engine.skipPrevious()),
-        onNext: () => unawaited(engine.skipNext()),
-        onClose: () => unawaited(setMusicDesktopLyrics(false)),
-      ),
-      desktopEnabled: () => prefsRepo.musicDesktopLyrics,
-      // 与有声书悬浮字幕同一个「同时显示句数」：自动 = 填满窗口（拖高看到更多行）。
-      desktopSpan: () => floatingLyricVisibleSpan(
-        prefsRepo.floatingLyricVisibleLines,
-        autoFillsWindow: !Platform.isAndroid,
-      ),
-      mediaSessionEnabled: () => prefsRepo.musicLyricsMediaSession,
-      sessionOwnerChanged: audioCtrl.sessionOwner,
-      musicOwnsSession: () =>
-          audioCtrl.sessionOwner.value == MediaSessionOwner.music,
-      // 音乐让出窗口时，有声书若还挂着悬浮字幕就把它的窗口还回去。
-      onDesktopReleased: () {
-        if (audiobookSession.isActive && prefsRepo.showFloatingLyric) {
-          unawaited(
-            audiobookSession.showFloatingLyricOverlay().then(
-              (_) => audiobookSession.resyncFloatingLyricText(),
-            ),
-          );
-        }
-      },
-    )..addListener(session.refreshMediaSession);
-    session.mediaSessionLyricLine = () => live.mediaSessionLine;
-    _musicLyricsLive = live;
-    // 逐曲断点写穿：退出（桌面关窗 / ⌘Q / detach 都经 ExitFlushRegistry.flushAll）与进
-    // 后台（Android 后台播放时进程随时可能被杀；AppLifecycleListener 不经 main.dart 里
-    // Android 的早返回）。会话是进程级的，两处登记不注销。
-    ExitFlushRegistry.instance.register(session.flushResumePoint);
-    AppLifecycleListener(onPause: () => unawaited(session.flushResumePoint()));
-    // 服务器曲目的播放上报（播放次数 / 最近播放回写到 Jellyfin / Subsonic）；退出时把正在
-    // 播的这一首报停止。
-    final MusicServerPlaybackReporter serverReporting =
-        MusicServerPlaybackReporter(
-          engine: engine,
-          lookup: musicServerTracks.resolveItem,
-          onTargetFailure: musicServerTracks.invalidate,
-          onError: (Object e, StackTrace st) => ErrorLogService.instance.log(
-            'MusicServerPlaybackReporter',
-            e,
-            st,
-          ),
-          isUnreachable: (Object e) => musicServerUnreachable(e),
-          // 听够门槛却没送达（连不上 / 配置删了）的播放：记进离线补发队列。
-          onUndelivered: (ref, int playedAtMs) => MusicServerOfflineQueue
-              .instance
-              .enqueuePlay(ref, playedAtMs: playedAtMs),
-          // 那台服务器此刻连得通：顺带补发它积压的离线条目。
-          onDelivered: (MusicServerBrowser b) =>
-              unawaited(MusicServerOfflineQueue.instance.flushServer(b)),
-        );
-    session.serverReporting = serverReporting;
-    // 服务器没给响度的服务器曲目：播过之后在后台测一次（与本地曲库同一个「自动测量」开关）。
-    session.serverLoudnessMeasurer = MusicServerLoudnessMeasurer(
-      database: () => isDatabaseReady ? database : null,
-      serverLoudness: _musicServerLoudness.serverLoudness,
-      enabled: () => prefsRepo.musicLoudnessScan,
-    );
-    // 「正在播放」里服务器曲目的收藏。
-    session.serverFavorites = MusicServerTrackFavorites(
-      resolve: musicServerTracks.resolveItem,
-    );
-    // 下载离线副本时顺带把服务器歌词存进歌词缓存（离线照样有歌词）。
-    musicServerDownloadLyricsSaver ??=
-        ({
-          required String trackUid,
-          required int? durationMs,
-          required MusicServerLyrics? lyrics,
-        }) => musicLyrics.storeServerLyrics(
-          trackUid: trackUid,
-          durationMs: durationMs,
-          lyrics: lyrics,
-        );
-    // 互联 host 曲目的离线副本：host 上生效的那份歌词（design-imusic-q12）。
-    musicServerDownloadHostLyricsSaver ??=
-        ({
-          required String trackUid,
-          required int? durationMs,
-          required MusicHostLyrics? lyrics,
-        }) => musicLyrics.storeHostLyrics(
-          trackUid: trackUid,
-          durationMs: durationMs,
-          lyrics: lyrics,
-        );
-    ExitFlushRegistry.instance.register(serverReporting.flush);
-    _musicStudy = MusicStudyTracker(
-      engine: engine,
-      database: () => isDatabaseReady ? database : null,
-      listeningCountsAsStudy: () => prefsRepo.musicListeningCountsAsStudy,
-      idleTimeout: () => prefsRepo.readingIdleTimeout,
-      lyricsFor: live.timelineFor,
-      setLyricsWanted: live.setStudyWanted,
-    );
-    return session;
   }
 
-  /// 歌词页之外的当前行（桌面歌词 / 锁屏副标题）。
-  MusicLyricsLive get musicLyricsLive {
-    musicSession;
-    return _musicLyricsLive!;
-  }
-
-  /// 音乐学习统计写入面（决策 D4）。
-  MusicStudyTracker get musicStudy {
-    musicSession;
-    return _musicStudy!;
-  }
-
-  Future<void> setMusicDesktopLyrics(bool value) async {
-    await prefsRepo.setMusicDesktopLyrics(value);
-    musicLyricsLive.onSettingsChanged();
-  }
-
-  Future<void> setMusicLyricsMediaSession(bool value) async {
-    await prefsRepo.setMusicLyricsMediaSession(value);
-    musicLyricsLive.onSettingsChanged();
-    musicSession.refreshMediaSession();
-  }
-
-  Future<void> setMusicListeningCountsAsStudy(bool value) async {
-    await prefsRepo.setMusicListeningCountsAsStudy(value);
-    musicStudy.onSettingChanged();
-  }
-
-  Future<void> setMusicGapless(bool value) async {
-    await prefsRepo.setMusicGapless(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  Future<void> setMusicResumeMode(MusicResumeMode value) async {
-    await prefsRepo.setMusicResumeMode(value);
-    notifyListeners();
-  }
-
-  Future<void> setMusicReplayGain(bool value) async {
-    await prefsRepo.setMusicReplayGain(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  /// 服务器曲目的响度补查：服务器的优先，服务器没有曲目增益时用客户端测的。
-  late final BindingMusicServerLoudnessResolver _musicServerLoudness =
-      BindingMusicServerLoudnessResolver(
-        () => loadMusicServerBindings(this),
-        measured: (ref) => musicServerMeasuredLoudness(
-          ref,
-          db: isDatabaseReady ? database : null,
-        ),
-      );
-
-  /// 播放项 → 服务器曲目（播放上报、服务器歌词）：按当前配置的 Jellyfin / Subsonic 现建
-  /// 客户端，缓存到认不出或上报失败为止。
-  late final MusicServerTrackResolver musicServerTracks =
-      MusicServerTrackResolver(
-        () async => <MusicServerBrowser>[
-          for (final MusicServerBinding b
-              in (await (musicServerBindingLoader ??
-                      () => loadMusicServerBindings(this))())
-                  .values)
-            b.browser,
-        ],
-      );
-
-  /// 音乐歌词来源解析与落库（设计 §5.4）：sidecar → 内嵌 → 服务器歌词 / 插件自带 → LRCLIB。
-  late final MusicLyricsService musicLyrics = MusicLyricsService(
-    database: () => isDatabaseReady ? database : null,
-    lrclib: LrclibClient(),
-    // 互联 host 曲目：host 上生效的歌词为准，修改写回（design-imusic-q3）。
-    hostLyrics: InterconnectMusicHostLyrics(
-      () => InterconnectMusicHosts.instance,
-    ),
-    // 视频库字幕管线以前写在音频旁的 `<主名>.ja.srt`：有 asr 行时不当 sidecar。
-    isGeneratedSidecar: (String audioPath, String path) async =>
-        isDefaultVideoSubtitlePipelineOutput(
-          jobsRoot: await defaultVideoSubtitleJobsRoot(),
-          mediaPath: audioPath,
-          path: path,
-        ),
-    onlineEnabled: () => prefsRepo.musicLyricsOnline,
-    serverLyrics: (String trackUid, String path) async {
-      final MusicServerResolvedTrack? ref = await musicServerTracks.resolve(
-        trackUid: trackUid,
-        path: path,
-      );
-      final MusicServerBrowser? b = ref?.browser;
-      if (ref == null || b is! MusicServerLyricsProvider) return null;
-      return (
-        lyrics: await (b as MusicServerLyricsProvider).lyricsFor(ref.trackId),
-      );
-    },
-    pluginLyrics: isMusicPluginSourcesUsable
-        ? (String pluginId, String trackId) =>
-              musicPluginManager.source(pluginId).lyrics(trackId)
-        : null,
-    pluginSearch: isMusicPluginSourcesUsable
-        ? (
-            String pluginId,
-            String title, {
-            String? artist,
-            String? album,
-            int? durationMs,
-            String? query,
-          }) => musicPluginManager
-              .source(pluginId)
-              .lyricsSearch(
-                title,
-                artist: artist,
-                album: album,
-                durationMs: durationMs,
-                query: query,
-              )
-        : null,
-    pluginFetch: isMusicPluginSourcesUsable
-        ? (String pluginId, Object ref) =>
-              musicPluginManager.source(pluginId).lyricsFetch(ref)
-        : null,
-    providers: isMusicPluginSourcesUsable
-        ? () async => enabledLyricsProviderIds(
-            mergeLyricsSourceList(
-              parseLyricsProviders(prefsRepo.musicLyricsProvidersRaw),
-              <String>[
-                for (final InstalledMusicPlugin p
-                    in await musicPluginManager.list())
-                  if (p.isLyricsSource) p.id,
-              ],
-            ),
-          )
-        : null,
-  );
-
-  /// 在线音源插件管理器（docs/specs/2026-10-28-music-plugins.md）：插件包与插件存储都在
-  /// `<数据库目录>/music_plugins/`，不进 Drift。按首次访问懒建；没过
-  /// [isMusicPluginSourcesAvailable] 的平台别来取。
   /// 本机此刻能装 / 能共享插件包的插件体系（互联「来源共享」用）：音乐插件看合规门与
   /// 原生库（iOS 没有，经互联中继用对端的插件）；追踪插件看管理器建没建（门同理）。
   List<SharedPluginStore> sourceSharePluginStoresOf() => <SharedPluginStore>[
     if (isMusicPluginSourcesAvailable)
-      MusicSharedPluginStore(musicPluginManager),
+      MusicSharedPluginStore(musicHost.musicPluginManager),
     if (_trackingPluginManager case final TrackingPluginManager tracking)
       TrackingSharedPluginStore(tracking),
   ];
-
-  MusicPluginManager? _musicPluginManager;
-  MusicPluginManager get musicPluginManager =>
-      _musicPluginManager ??= _createMusicPluginManager();
-
-  /// 本机没有插件运行时时经互联用「我的设备」host 上的插件（[isMusicPluginRelayClient]）；
-  /// 随管理器懒建，其余平台为 null。
-  InterconnectMusicPluginRelay? _musicPluginRelay;
-
-  /// 插件账号登录 / 退出后调：收藏（平台「喜欢」）缓存按新账号重拉。
-  void onMusicPluginAccountChanged(String pluginId) {
-    final MusicPluginFavorites? f = _musicFavorites;
-    if (f != null && f.loaded) unawaited(f.refreshPlugin(pluginId));
-  }
-
-  MusicPluginManager _createMusicPluginManager() {
-    final Directory pluginRoot = Directory(
-      AppStorageArea.musicPlugins.pathUnder(databaseDirectory.path),
-    );
-    final MusicPluginManager manager = MusicPluginManager(
-      rootDir: pluginRoot,
-      // 插件目录是数据目录里的受管文件：与库同一道存储只读门。
-      ensureWritable: ManagedFileWrites.ensureWritable,
-      // 非 Windows：保险库数据密钥在系统安全存储里（含旧版明文密钥文件的一次性迁移）。
-      vaultKey: MusicPluginVaultKey(
-        vaultRoot: pluginRoot.path,
-        store: const FlutterMusicPluginSecretStore(),
-      ).call,
-      httpClientFactory: createAppHttpClient,
-      // 插件日志是不可信文本：只进诊断日志，不进界面。
-      log: (String id, String level, String message) =>
-          debugPrint('[music-plugin] $id $level: $message'),
-      // 插件中继（拍板台 wOMR4_Er7s 方案 b）：互联开着、「接收共享来源」开着时，问已配对
-      // host 要它们愿意代跑的插件。
-      relay: _musicPluginRelay = isMusicPluginRelayClient
-          ? InterconnectMusicPluginRelay(
-              transport: InterconnectMusicPluginRelayTransport(
-                () => SyncRepository(database),
-              ),
-              enabled: () async {
-                if (!isDatabaseReady) return false;
-                final SyncRepository repo = SyncRepository(database);
-                return await repo.isInterconnectEnabled() &&
-                    await repo.isInterconnectSourceShareEnabled();
-              },
-            )
-          : null,
-    );
-    // 装卸 / 启停插件：收藏缓存跟着重拉（还没被问到过的不拉，首次读时自己会拉）。
-    manager.changes.listen((_) {
-      final MusicPluginFavorites? f = _musicFavorites;
-      if (f != null && f.loaded) unawaited(f.refresh());
-    });
-    return manager;
-  }
-
-  /// 音乐刮削（设计 §8）：MusicBrainz 主源 + AcoustID（有应用 key 才用）+ CAA + VGMdb（开关）。
-  late final MusicScrapeService musicScrape = MusicScrapeService(
-    database: () => isDatabaseReady ? database : null,
-    acoustidApiKey: () =>
-        resolveMusicAcoustidApiKey(prefsRepo.musicAcoustidApiKey),
-    vgmdbEnabled: () => prefsRepo.musicVgmdbEnabled,
-  );
-
-  /// 本地 MV 后台自动匹配（音乐来源扫完后跑；「有 MV 时背景放 MV」关着不跑）。
-  late final MusicVideoAutoMatcher musicVideoAutoMatch = MusicVideoAutoMatcher(
-    database: () => isDatabaseReady ? database : null,
-    enabled: () => prefsRepo.musicLyricsMvBackdrop,
-  );
-
-  /// 后台响度扫描（缺 ReplayGain 标签的曲目，设计 §7.3）。
-  late final MusicLoudnessScanner musicLoudness = MusicLoudnessScanner(
-    database: () => isDatabaseReady ? database : null,
-    enabled: () => prefsRepo.musicLoudnessScan,
-  );
-
-  Future<void> setMusicLoudnessScan(bool value) async {
-    await prefsRepo.setMusicLoudnessScan(value);
-    if (value) unawaited(musicLoudness.schedule());
-  }
-
-  /// 音乐输出偏好（设计 §7.4）。直接读偏好：音乐会话首次播放才建，那时偏好早已装载；
-  /// 换库窗口里读到的是上一代已装载的值（见 [prefsRepo]），不给出厂值。
-  MusicOutputSettings _musicBaseOutputSettings() {
-    return MusicOutputSettings(
-      gapless: prefsRepo.musicGapless,
-      replayGain: MusicReplayGainMode.off,
-      replayGainPreampDb: prefsRepo.musicReplayGainPreampDb,
-      exclusive: prefsRepo.musicExclusiveOutput,
-      audioDevice: prefsRepo.musicAudioDevice,
-      speed: prefsRepo.musicSpeed,
-      volume: prefsRepo.musicVolume,
-      dsdPcmRate: MusicDsdPcmRate.values.firstWhere(
-        (MusicDsdPcmRate r) => r.hz == prefsRepo.musicDsdPcmRate,
-        orElse: () => MusicDsdPcmRate.khz176,
-      ),
-      crossfade: Duration(milliseconds: prefsRepo.musicCrossfadeMs),
-      crossfadeContinuous: prefsRepo.musicCrossfadeContinuous,
-      effects: musicAudioEffects,
-    );
-  }
-
-  @override
-  Listenable get musicAudioEffectsChanges => prefsRepo;
-
-  @override
-  bool get musicAudioEffectsSupported =>
-      musicSession.engine.capabilities.signalPath;
-
-  /// 音效设置（偏好 → 值对象；库没开时为默认 = 关）。
-  @override
-  MusicAudioEffects get musicAudioEffects =>
-      readMusicAudioEffectsPrefs(prefsRepo);
-
-  /// 当前显示的均衡预设（存的预设 + 当前增益，见 [MusicEqPreset.resolve]）。
-  @override
-  MusicEqPreset get musicEqPreset => readMusicEqPresetPref(prefsRepo);
-
-  /// 写音效设置（只写变了的偏好），然后重新下发到引擎。[preset] 给了就一并记下（选预设 /
-  /// 手动拖推子落到自定义 / 复位回平直）。
-  @override
-  Future<void> setMusicAudioEffects(
-    MusicAudioEffects next, {
-    MusicEqPreset? preset,
-  }) async {
-    await writeMusicAudioEffectsPrefs(prefsRepo, next, preset: preset);
-    await musicSession.engine.reapplySettings();
-  }
-
-  @override
-  MusicPlayerEngine get musicPlayerEngine => musicSession.engine;
-
-  /// 在线插件默认取流音质。没单独设过时沿用旧行为：由服务器码率上限反推。
-  @override
-  MusicPluginQuality get musicPluginQuality {
-    final String? wire = prefsRepo.musicPluginQualityWire;
-    return wire == null
-        ? musicPluginQualityForBitrate(prefsRepo.musicServerMaxBitrate)
-        : MusicPluginQuality.fromWire(wire);
-  }
-
-  /// 播放器里「只对这首」选的音质（插件占位路径 → 档位）。只活在本次进程里：它是一次性的
-  /// 试听选择，不是设置；改默认档时一并清掉（默认档说了算）。
-  final Map<String, MusicPluginQuality> _musicPluginQualityOverrides =
-      <String, MusicPluginQuality>{};
-
-  /// 这首插件曲目实际按哪一档取流。
-  @override
-  MusicPluginQuality musicPluginQualityFor(String path) =>
-      _musicPluginQualityOverrides[path] ?? musicPluginQuality;
-
-  /// 改默认音质；正在放的插件曲目按新档原位重取（进度、暂停态不变），当前曲不是插件曲目
-  /// 而预排的下一首是时只重排下一首。非插件的远程曲目不受影响。
-  @override
-  Future<void> setMusicPluginQuality(MusicPluginQuality quality) async {
-    _musicPluginQualityOverrides.clear();
-    await prefsRepo.setMusicPluginQualityWire(quality.wire);
-    await musicSession.engine.reopenCurrent(
-      where: (MusicPlayItem item) => isMusicPluginPath(item.path),
-    );
-  }
-
-  /// 只对 [path] 这首换档（不改默认）；它正在放就原位重取，是预排的下一首就重排下一首。
-  @override
-  Future<void> setMusicPluginQualityOverride(
-    String path,
-    MusicPluginQuality quality,
-  ) async {
-    if (quality == musicPluginQuality) {
-      _musicPluginQualityOverrides.remove(path);
-    } else {
-      _musicPluginQualityOverrides[path] = quality;
-    }
-    notifyListeners();
-    await musicSession.engine.reopenCurrent(
-      where: (MusicPlayItem item) => item.path == path,
-    );
-  }
-
-  Future<void> setMusicReplayGainPreampDb(double value) async {
-    await prefsRepo.setMusicReplayGainPreampDb(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  Future<void> setMusicExclusiveOutput(bool value) async {
-    await prefsRepo.setMusicExclusiveOutput(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  Future<void> setMusicAudioDevice(String value) async {
-    await prefsRepo.setMusicAudioDevice(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  Future<void> setMusicVolume(double value) async {
-    await prefsRepo.setMusicVolume(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  Future<void> setMusicSpeed(double value) async {
-    await prefsRepo.setMusicSpeed(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  Future<void> setMusicDsdPcmRate(int value) async {
-    await prefsRepo.setMusicDsdPcmRate(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  Future<void> setMusicCrossfadeMs(int value) async {
-    await prefsRepo.setMusicCrossfadeMs(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  Future<void> setMusicCrossfadeContinuous(bool value) async {
-    await prefsRepo.setMusicCrossfadeContinuous(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  late DictionaryImportManager _dictImportManager;
-
-  /// BUG-1499 / BUG-1500：词典下载/更新任务的所有权持有者。挂在 [AppModel] 上而不是
-  /// 词典页的 State 上，任务因此不随进度对话框的开关而生死——用户可以把进度框收起来
-  /// 回去用 app，下载照跑；也因此它能成为「手动下载」与「启动静默自动更新」两条流程
-  /// 的**唯一互斥点**（两条流程的导入共用同一个 `import_temp` 暂存目录，并发会互删）。
-  ///
-  /// BUG-2188：结果展示注入成 [_presentDictionaryOutcome]——带全文诊断的失败改走
-  /// 「错误详情」框（可滚动、可选中、一键复制），不再只发一条被系统截成两行且不可
-  /// 复制的原生 toast。
-  late final DictionaryDownloadController dictionaryDownloadController =
-      DictionaryDownloadController(showOutcome: _presentDictionaryOutcome);
-
-  /// 词典任务结果的展示。有 `details` 且拿得到全局上下文时弹「错误详情」框，
-  /// 否则退回 toast（启动早期 / 无 Navigator 时仍必须送达，不能静默丢弃）。
-  void _presentDictionaryOutcome(DictionaryDownloadOutcome outcome) {
-    final String? details = outcome.details;
-    final BuildContext? context = _ctx;
-    if (details != null && context != null) {
-      unawaited(
-        showErrorDetails(context, title: outcome.message, error: details),
-      );
-      return;
-    }
-    FushiToast.show(
-      msg: outcome.message,
-      severity: outcome.severity,
-      toastLength: outcome.toastLength,
-    );
-  }
 
   /// BUG-2097：新手引导推荐包（9.5 GB 整包）下载任务的所有权持有者。同样挂在
   /// [AppModel] 上：此前它活在向导页的 State 里，向导 `dispose()` 直接 cancel，
@@ -3768,16 +2848,18 @@ class AppModel
   );
 
   late FileExportManager _fileExportManager;
-  LocalAudioManager? _localAudioManagerOrNull;
-  LocalAudioManager get _localAudioManager => _localAudioManagerOrNull!;
-  set _localAudioManager(LocalAudioManager value) =>
-      _localAudioManagerOrNull = value;
+
+  /// 本地发音库域（方案表第 12 项 [LocalAudioManager]）：登记、库副本导入 / 回收、子来源偏好、
+  /// 原生绑定。每次初始化（主进程 / `:popup`）按刚装载的偏好仓库新建；调用方直接用它的成员，
+  /// 本类不再转发。Riverpod 侧经 [localAudioProvider] 取。
+  LocalAudioManager get localAudioManager => _localAudioOrNull!;
+  LocalAudioManager? _localAudioOrNull;
 
   /// Android 原生 `TtsChannelHandler` 新挂上本引擎时重推本地音频库配置（BUG-3439，
   /// 见 [TtsChannel.onNativeHandlerAttached]）。管理器还没建好时什么也不做：
   /// `initialise()` 随后自己会绑定，那时原生 handler 已经在了。
   Future<void> rebindLocalAudioForNativeHandler() async {
-    final LocalAudioManager? manager = _localAudioManagerOrNull;
+    final LocalAudioManager? manager = _localAudioOrNull;
     if (manager == null) return;
     await manager.bindForNativeHandler();
   }
@@ -3798,7 +2880,7 @@ class AppModel
   final ValueNotifier<bool> mediaOpenNotifier = ValueNotifier<bool>(false);
 
   /// 宽屏主导航 rail 用户手动选的展开（true）/ 收起（false）；null = 没选过，
-  /// 按窗口尺寸档走默认（见 `adaptiveNavRailExtended`）。首页 rail 与桌面自绘
+  /// 按窗口尺寸档走默认（见 `resolveAdaptiveNavLayout`）。首页 rail 与桌面自绘
   /// 标题栏（按 rail 宽缩进标题）都听它，偏好装载后在 [initialise] 里同步。
   final ValueNotifier<bool?> navRailExpandedNotifier = ValueNotifier<bool?>(
     null,
@@ -4036,6 +3118,10 @@ class AppModel
 
   /// Used to notify dictionary widgets to dictionary import additions.
   final ChangeNotifier dictionarySearchAgainNotifier = ChangeNotifier();
+
+  @override
+  void requestDictionarySearchAgain() =>
+      dictionarySearchAgainNotifier.notifyListeners();
 
   /// Used to notify dictionary widgets to dictionary menu changes.
   final ChangeNotifier dictionaryMenuNotifier = ChangeNotifier();
@@ -4335,6 +3421,7 @@ class AppModel
   late Directory _temporaryDirectory;
 
   /// Directory where data may be persisted.
+  @override
   Directory get appDirectory => _appDirectory;
   late Directory _appDirectory;
 
@@ -4375,6 +3462,7 @@ class AppModel
     isDictionaryInstalled: isDictionaryInstalledOnDisk,
   );
 
+  @override
   Directory get dictionaryResourceDirectory => _dictionaryResourceDirectory;
   late Directory _dictionaryResourceDirectory;
 
@@ -4416,6 +3504,7 @@ class AppModel
 
   /// Used to fetch a dictionary format by its unique key with constant time
   /// performance. Initialised with [populateDictionaryFormats] at startup.
+  @override
   late Map<String, DictionaryFormat> dictionaryFormats;
 
   /// Used to fetch a media type by its unique key with constant time
@@ -4491,309 +3580,6 @@ class AppModel
       WorkProfileScope.instance.lookupView?.dictionaries ??
       dictRepo.dictionaries;
 
-  bool _dictSourceBackfillStarted = false;
-
-  /// 本进程已经探过类型的词典目录（探测结果的落库是 unawaited，写回之前
-  /// [Dictionary.isTypeProbed] 还是 false，靠它防同一本被两条重建路径各探一遍）。
-  final Set<String> _dictTypeProbeAttempted = <String>{};
-
-  /// 启动期的词典类型自愈：把历史误分类的词典改回正确的桶。
-  ///
-  /// **每本词典一生只探一次**（[kDictTypeProbeKey] 标记，探测器版本变了才重探）。
-  /// 这不是省几毫秒的优化，是本函数能不能在词典多的设备上跑完的问题：kanji 分支的
-  /// [FushiDicts.probeDictContent] 会把整张 hash 表扫完、逐槽随机跳读记录文件，
-  /// 而纯 kanji 词典永远触发不了「term+kanji 都找到」的提前退出，扫的就是全表。
-  /// 旧实现只在「需要改判」时才写标记，于是「探过、无需改判」和「没探过」在数据上
-  /// 不可区分，纯 kanji 词典每次启动全表重扫一遍。
-  ///
-  /// 探测本身是词典引擎 isolate 的维护命令（[FushiDicts.probeDictContent] /
-  /// [FushiDicts.probeDictMetaType]，在维护 isolate 里读盘、登记在借用账本里），UI
-  /// isolate 上没有任何同步读盘 / FFI。探测结果无论是否导致改判都会落库，所以第二次
-  /// 启动开始，这个循环对存量词典是纯内存遍历。
-  ///
-  /// BUG-4510：只对 [_dictResources] **已证明物化**的目录探——OneDrive「按需文件」/
-  /// iCloud 驱逐成 dataless 的文件一读就在内核里等云端回填，维护 isolate 会被拖住，
-  /// 而释放映射（删 / 覆盖词典）要等它。没证明物化的本次不探、不落标记，等物化探测
-  /// 证明之后的下一次重建再探（两条重建路径都会调到这里）。
-  ///
-  /// 逐本串行发命令（每本一个维护 isolate）。原生库加载失败（kanji 分支的探测可能是
-  /// 本进程第一个碰原生库的调用）不在这里兜底：Future 以错误结束，交给调用方的
-  /// 未处理错误通道——那是硬依赖缺失，不是「这一本改判失败」。
-  Future<void> _migrateDictionaryTypes() async {
-    if (!_dictSourceBackfillStarted) {
-      _dictSourceBackfillStarted = true;
-      unawaited(_backfillDictionarySourceMetadata());
-    }
-    for (final Dictionary d in dictRepo.dictionaries) {
-      // 探过就跳过——包括「探过、结论是什么都不用改」。
-      if (d.isTypeProbed) continue;
-      final String probeDir = path.join(
-        dictionaryResourceDirectory.path,
-        d.name,
-      );
-      if (_dictTypeProbeAttempted.contains(probeDir)) continue;
-      if (!_dictResources.isReady(probeDir)) continue;
-
-      // TODO-622 self-heal: a mixed JA-JA dictionary (term + embedded kanji
-      // appendix) was misclassified as 'kanji' by the old detect_type, so its
-      // 80k+ term entries only ever reached the kanji bucket and word lookup
-      // returned nothing. Re-probe such dictionaries' on-disk records via the
-      // native single source of truth: if it actually contains term records,
-      // demote it back to 'term' and tag metadata['hasKanji'] so the bucket
-      // router also registers it as a kanji dict. A genuine KANJIDIC (kanji
-      // records only, no term) keeps type 'kanji' and is left untouched.
-      if (d.type == DictionaryType.kanji) {
-        _dictTypeProbeAttempted.add(probeDir);
-        // null = 这次没探（目录不在 / 映射释放作用域内）：不落标记，下次再探。
-        final int? mask = await FushiDicts.probeDictContent(probeDir);
-        if (mask == null) {
-          _dictTypeProbeAttempted.remove(probeDir);
-          continue;
-        }
-        const int hasTerm = 0x1;
-        const int hasKanji = 0x2;
-        final bool mixed = mask & hasTerm != 0;
-        // 纯 kanji 词典（mask 里没有 term）保持 kanji 类型不动，但**同样**要把
-        // 标记写下去——这正是旧实现漏掉的那一半，也是每次启动全表重扫的来源。
-        dictRepo.recordTypeProbe(
-          d.name,
-          logSource: 'AppModel.dictKanjiReclassify',
-          (Dictionary current) {
-            final Map<String, String> meta = Map<String, String>.of(
-              current.metadata,
-            )..[kDictTypeProbeKey] = kDictTypeProbeVersion;
-            if (mixed && mask & hasKanji != 0) {
-              meta['hasKanji'] = 'true';
-            } else if (mixed) {
-              meta.remove('hasKanji');
-            }
-            return current.copyWith(
-              type: mixed ? DictionaryType.term : current.type,
-              metadata: meta,
-            );
-          },
-        );
-        if (mixed) {
-          debugPrint('[Fushi] reclassified kanji→term (mixed dict): ${d.name}');
-        }
-        continue;
-      }
-
-      // freq/pitch 不需要探测（它们的类型来自导入时的 mode 串，没有历史误判形态），
-      // 也就不落标记：这条分支不做任何 IO，重跑的代价是零。
-      if (d.type != DictionaryType.term) continue;
-      _dictTypeProbeAttempted.add(probeDir);
-      final ({DictionaryType? type})? probe;
-      try {
-        probe = await FushiDicts.probeDictMetaType(probeDir);
-      } on FileSystemException catch (e, stack) {
-        // 读盘失败（这一本读不了；维护 isolate 里抛的原异常经回信信封原样到这里）：留痕，
-        // 本次不落标记。原生库加载失败是 Error，不在这里接，沿迁移链抛出。
-        ErrorLogService.instance.log('AppModel.dictTypeMigration', e, stack);
-        continue;
-      }
-      // null = 这次没探（记录文件不在 / 不足一个头 / 映射释放作用域内）。
-      if (probe == null) {
-        _dictTypeProbeAttempted.remove(probeDir);
-        continue;
-      }
-      final DictionaryType? detected = probe.type;
-      // 与 kanji 分支同理：探过就落标记，哪怕结论是「类型没错，不用改」。
-      dictRepo.recordTypeProbe(
-        d.name,
-        logSource: 'AppModel.dictTypeMigration',
-        (Dictionary current) => current.copyWith(
-          type: detected ?? current.type,
-          metadata: <String, String>{
-            ...current.metadata,
-            kDictTypeProbeKey: kDictTypeProbeVersion,
-          },
-        ),
-      );
-      if (detected != null) {
-        debugPrint('[Fushi] migrated dict type: ${d.name} → ${detected.name}');
-      }
-    }
-  }
-
-  /// 启动期一次性：给在线更新功能之前导入的词典从磁盘 index.json 补来源字段
-  /// （revision / isUpdatable / indexUrl / downloadUrl），见 [kDictSourceProbeKey]。
-  /// 没有这一步，这些词典的「更新」按钮只能让用户自己去下新包再选文件，
-  /// 「更新全部词典」也会漏掉它们。
-  ///
-  /// 异步读盘（不在 UI isolate 上同步 IO，OneDrive「仅云端」目录会同步卡死），
-  /// 全部读完后一次批量落库（只重载一次引擎）。落库前按名字取**当前**缓存里的
-  /// 那本再合并，不拿开头的快照覆盖读盘期间别处写下的变更（比如类型自愈标记）。
-  Future<void> _backfillDictionarySourceMetadata() async {
-    final Map<String, Map<String, String>> fromIndex =
-        <String, Map<String, String>>{};
-    for (final Dictionary d in dictRepo.dictionaries) {
-      if (!needsSourceMetadataBackfill(d.metadata)) continue;
-      final File indexFile = File(
-        path.join(dictionaryResourceDirectory.path, d.name, 'index.json'),
-      );
-      try {
-        // 文件不在不打标记：可能只是还没落盘，下次启动再读。
-        if (!await indexFile.exists()) continue;
-        fromIndex[d.name] = parseSourceMetadataFromIndexJson(
-          await indexFile.readAsString(),
-        );
-      } catch (e, stack) {
-        ErrorLogService.instance.log('AppModel.dictSourceBackfill', e, stack);
-      }
-    }
-    if (fromIndex.isEmpty) return;
-    // 调用方是 unawaited：落库失败不能漏成未捕获的 zone 错误。不打标记即下次
-    // 启动再试。
-    try {
-      await dictRepo.updateDictionaryMetadata({
-        for (final entry in fromIndex.entries)
-          entry.key: (current) => needsSourceMetadataBackfill(current.metadata)
-              ? current.copyWith(
-                  metadata: mergeBackfilledSourceMetadata(
-                    current.metadata,
-                    entry.value,
-                  ),
-                )
-              : null,
-      });
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('AppModel.dictSourceBackfill', e, stack);
-    }
-  }
-
-  /// 引擎装载用的开关状态（与 [live] 逐一对应）：激活配置 ∪ 当前作品会话视图，两条装载
-  /// 路径共用（[DictionaryRepository.engineLoadStatesOf]，反馈 r9SgiayKxa）。
-  List<({bool hidden, Map<String, String> metadata})> _engineLoadStates(
-    List<Dictionary> live,
-  ) => DictionaryRepository.engineLoadStatesOf(
-    live,
-    WorkProfileScope.instance.lookupView?.dictionaries,
-  );
-
-  /// 词典元数据写了一笔**可能影响装载**的改动（导入每本、类型自愈每本、隐藏 / 语言
-  /// 开关、删除；纯显示写入根本不会走到这里，见 [DictionaryRepository] 的
-  /// `_publishDictionaries`）：请求重新派生一次引擎装载 spec。
-  ///
-  /// **只登记请求，立刻返回**。盘点（逐本目录 exists、物化探测、内容版本）与装载
-  /// 都不在调用方这一帧里做：此前这里同步逐本 `existsSync` + `statSync`，再把整套
-  /// 重装推给下一次查词在 UI isolate 上同步做完。现在盘点走 [_scheduleDictPathsAsync]
-  /// （与启动 / 视图切换同一条），装载走 [FushiDicts.loadPendingAsync] 的后台 isolate。
-  ///
-  /// 连续写入塌成一次：已有一次盘点排着队还没开始读元数据时，它会读到这次写入，
-  /// 不再另排（批量导入 N 本不是 N 次盘点叠着跑）。查词不会跑在盘点前面——
-  /// [FushiDicts.noteSpecDerivation] 让 [FushiDicts.loadPendingAsync] 先等盘点落定。
-  ///
-  /// 隐藏的词典（四种类型）一律不进引擎（BUG-177/TODO-094/BUG-3454），全空也照样
-  /// 排期（删掉最后一本要落进空引擎，BUG-171）——都由 [_scheduleDictPathsAsync] 派生。
-  void _rebuildDictPathsCache() {
-    if (_engineRescheduleQueued) return;
-    _engineRescheduleQueued = true;
-    // 运行期失败（[Exception]）记日志；原生库加载失败等 [Error] 不在这里吞掉，交给 zone。
-    unawaited(
-      _scheduleDictPathsAsync().then<void>((bool _) {}).onError<Exception>((
-        Exception e,
-        StackTrace st,
-      ) {
-        ErrorLogService.instance.log('AppModel.engineReschedule', e, st);
-      }),
-    );
-  }
-
-  /// 已有一次由元数据写入请求的盘点排着队、还没开始读元数据（见
-  /// [_rebuildDictPathsCache]）。
-  bool _engineRescheduleQueued = false;
-
-  /// 盘点一次只跑一份、按请求顺序串行：两份并发的盘点谁后落定谁说了算，较早读的
-  /// 元数据可能把较新的排期盖掉。
-  Future<void> _engineScheduleChain = Future<void>.value();
-
-  /// 查词视图换了一份（作品会话装上 / 撤下 / 弹窗进程镜像了新会话）后的引擎重排：
-  /// 派生出的装载 spec 与引擎当前那份相等就什么都不做（返回 false，
-  /// [FushiDicts.schedule]）；变了就排期（物化探测同启动路径），返回 true。装载由
-  /// 下一条内容命令（或调用方显式的 [FushiDicts.loadPendingAsync]）在词典引擎 isolate
-  /// 里做，UI isolate 不参与（反馈 r9SgiayKxa）。
-  Future<bool> _rescheduleDictsForLookupView() => _scheduleDictPathsAsync();
-
-  /// 测试观察点：[_rescheduleDictsForLookupView]（只排期，不装载）。
-  @visibleForTesting
-  Future<bool> debugRescheduleDictsForLookupViewForTest() =>
-      _rescheduleDictsForLookupView();
-
-  /// BUG-2504 不变式「引擎装载只碰已物化的字节」：装载 spec 只有
-  /// [_scheduleDictPathsAsync] 一条派生路径，每次都经 [_dictResources] 探，预算内
-  /// 没证明可读的目录不进引擎。
-  ///
-  /// BUG-4510：物化状态只在这一个对象里，单调累积、同一目录至多一个在途探测；
-  /// 在途探测全部回报完且有新目录变可读时只重装一次引擎（[_reloadDictsAfterLateMaterialize]），
-  /// 不再「每条回报 → 重装 → 对全部目录再起 worker」地自我喂养。
-  late final DictResourceAvailability _dictResources = DictResourceAvailability(
-    onLateReport: (String dir, String? error) => debugPrint(
-      '[Fushi] dict resource materialized after budget: '
-      '${path.basename(dir)}${error == null ? '' : ' (error: $error)'}',
-    ),
-    onLateReady: () => unawaited(_reloadDictsAfterLateMaterialize()),
-  );
-
-  /// 预算后 worker 把剩余目录全部拉回本地后的一次重装：字节已到本地是确定信号，
-  /// 不该等下次冷启动才装上（被跳过的词典对用户完全不可见：列表还在、开关还开、
-  /// 查词没结果）。重装里的 [DictResourceAvailability.resolve] 不会再探已物化 /
-  /// 在途的目录。
-  Future<void> _reloadDictsAfterLateMaterialize() async {
-    try {
-      await _rebuildDictPathsCacheAsync();
-      dictRepo.clearDictionaryResultsCache();
-      dictionarySearchAgainNotifier.notifyListeners();
-    } on Exception catch (e, st) {
-      // 业务失败（读库 / 解析）只记日志；词典引擎加载失败是 Error，抛到 zone 总出口（BUG-5633）。
-      ErrorLogService.instance.log('AppModel.lateDictReload', e, st);
-    }
-  }
-
-  /// 查词管线预热：跑几次真实查询，把 native 侧的去屈折表、mmap 页、Dart 侧的
-  /// 结果构建路径都热一遍，用户第一次查词就不必等这些冷启动成本。
-  ///
-  /// 三条纪律，都是被启动卡死这件事逼出来的：
-  /// 1. **等首帧画完再开始**。`searchDictionary` 里的 FFI lookup 是同步的，放在
-  ///    初始化尾巴上就是首帧前的又一段主 isolate 阻塞。预热是优化，不该跟「让
-  ///    用户看到界面」抢时间。
-  /// 2. **串行 + 每次之间让出**，而不是 `Future.wait` 三条并发。它们本来就跑在
-  ///    同一个 isolate 上，"并发"只是把三次同步阻塞连成一段更长的阻塞，还刚好
-  ///    骗过了看起来很安全的 `unawaited`。
-  /// 3. 失败只记日志。预热失败绝不能影响 app 可用性。
-  Future<void> _warmUpSearchAfterFirstFrame() async {
-    try {
-      // 首帧还没画时等它画完；已经画过则立即返回下一帧的结束点。
-      await WidgetsBinding.instance.endOfFrame;
-      final String warmupChar = JapaneseLanguage.instance.helloWorld.substring(
-        0,
-        1,
-      );
-      final List<(String, bool)> warmups = <(String, bool)>[
-        (JapaneseLanguage.instance.helloWorld, false),
-        ('$warmupChar?', true),
-        ('$warmupChar*', true),
-      ];
-      for (final (String term, bool wildcards) in warmups) {
-        await lookup(
-          LookupQuery(
-            rawTerm: term,
-            maxTerms: maximumTerms,
-            wildcards: wildcards,
-          ),
-          useCache: false,
-        );
-        await Future<void>.delayed(Duration.zero);
-      }
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('AppModel.searchWarmup', e, stack);
-      debugPrint('[Fushi] search warmup failed (non-fatal): $e');
-    }
-  }
-
-  /// 本进程是否已经跑过一轮 [_migrateDictionaryRedirectFlags]。
-  bool _redirectFlagsMigrated = false;
-
   /// 见 [migrateAudioOnlyVideoBooksToMusic]。失败（原生库缺失、视频库正在清理刮削
   /// 资料）只记错误日志：数据原样保留，下次启动按同一判据重来。
   Future<void> _migrateLegacyDiscStreamRows() async {
@@ -4828,7 +3614,7 @@ class AppModel
             ),
             fileExists: (String path) => File(path).existsSync(),
             // 带走旧视频管线生成过 / 用户选过的字幕（音乐库「生成日语字幕」同一份歌词库）。
-            lyrics: musicLyrics,
+            lyrics: musicHost.musicLyrics,
             subtitleJobsRoot: await defaultVideoSubtitleJobsRoot(),
             importedSubtitlesDir: await VideoStorage.subtitlesDir(),
           );
@@ -4854,404 +3640,6 @@ class AppModel
         'AppModel.migrateAudioOnlyVideosToMusic',
         e,
         stack,
-      );
-    }
-  }
-
-  /// 本进程是否已经跑过启动期那一轮 [_upgradeDictionaryFormats]。
-  bool _dictFormatUpgradeStarted = false;
-
-  /// 正在跑的那一轮（启动期或词典页按钮发起的）；同一时刻只跑一轮。
-  Future<void>? _dictFormatUpgradeRunning;
-
-  /// 还停在旧格式、可以升级的词典本数（词典页据此显示升级入口；0 = 不显示）。
-  final ValueNotifier<int> dictFormatUpgradePending = ValueNotifier<int>(0);
-
-  /// 启动期（首帧之后）的词典维护：先检查存量词典的磁盘格式（有待升级的问用户），再
-  /// 补写 redirect 标记。串行：两者都逐本读词典，并发只会互相抢 IO；升级在前，补写
-  /// 标记时读到的就是升级后的记录文件。只挂在主进程 init 路径上（查词弹窗进程不跑）。
-  Future<void> _runDictionaryStartupMaintenance() async {
-    await WidgetsBinding.instance.endOfFrame;
-    if (!_dictFormatUpgradeStarted) {
-      _dictFormatUpgradeStarted = true;
-      await _upgradeDictionaryFormats(fromUser: false);
-    }
-    await _migrateDictionaryRedirectFlags();
-  }
-
-  /// 词典页「升级」按钮：用户点按钮本身就是同意，不再弹确认框。
-  Future<void> upgradeDictionaryFormatsNow() =>
-      _upgradeDictionaryFormats(fromUser: true);
-
-  /// 存量词典升级到当前磁盘格式，编排见 [DictionaryFormatUpgradeCoordinator]：先不占
-  /// 词典写锁静默检查（常态启动到此为止，不挡下载 / 自动更新，旧式词典一个字节都不
-  /// 写）；有待升级的先征得用户同意（拍板台 pr3554）——启动期弹一次确认框（点过「以后
-  /// 再说」就不再弹，只在词典页留入口），词典页按钮直接算同意；同意了才占写锁、亮状态
-  /// 行升级，升级过就异步重载引擎让新格式生效、重载后静默补跑一遍清旧文件。失败 /
-  /// 不适用只记日志（词典仍按旧格式可用）。
-  Future<void> _upgradeDictionaryFormats({required bool fromUser}) {
-    final Future<void>? running = _dictFormatUpgradeRunning;
-    if (running != null) return running;
-    final Future<void> run = _runDictionaryFormatUpgrade(
-      fromUser: fromUser,
-    ).whenComplete(() => _dictFormatUpgradeRunning = null);
-    _dictFormatUpgradeRunning = run;
-    return run;
-  }
-
-  Future<void> _runDictionaryFormatUpgrade({required bool fromUser}) async {
-    try {
-      final DictionaryFormatUpgradeRun result =
-          await DictionaryFormatUpgradeCoordinator(
-            controller: dictionaryDownloadController,
-            dictDirs: () => <String>[
-              for (final Dictionary d in dictRepo.dictionaries)
-                path.join(dictionaryResourceDirectory.path, d.name),
-            ],
-            tidy: FushiDicts.tidyDictionaryFormats,
-            upgrade: FushiDicts.upgradeDictionaryFormats,
-            confirm: fromUser ? (_) async => true : _confirmDictFormatUpgrade,
-            reload: _rebuildDictPathsCacheAsync,
-            settleOldEngine: FushiDicts.whenBackgroundBorrowsSettled,
-            message: (int done, int total) =>
-                t.dict_upgrade_format_progress(done: done, total: total),
-            log: (String tag, Object info) =>
-                ErrorLogService.instance.log(tag, info),
-          ).run();
-      final FushiDictUpgradeReport? cleanup = result.cleanup;
-      final FushiDictUpgradeReport? upgraded = result.upgrade;
-      dictFormatUpgradePending.value = cleanup != null
-          ? cleanup.pending.length
-          : upgraded != null
-          ? upgraded.failed.length
-          : result.pending.length;
-      if (upgraded != null && upgraded.anyUpgraded) {
-        debugPrint(
-          '[Fushi] dictionary format upgraded: '
-          '${upgraded.upgraded.map(path.basename).join(', ')}',
-        );
-      }
-    } on Exception catch (e, stack) {
-      // 升级的业务失败（读写词典文件）只记日志，下次启动再试；词典引擎加载失败是 Error，抛到
-      // zone 总出口（BUG-5633）。
-      ErrorLogService.instance.log(
-        DictionaryFormatUpgradeCoordinator.logTag,
-        e,
-        stack,
-      );
-    }
-  }
-
-  /// 启动期的升级确认框。点过「以后再说」的不再弹（词典页的入口照常在）；没有可用的
-  /// 界面上下文时不升级（下次启动再问）。
-  Future<bool> _confirmDictFormatUpgrade(int pendingCount) async {
-    if (prefsRepo.dictFormatUpgradePromptDismissed) return false;
-    final BuildContext? context = navigatorKey.currentContext;
-    if (context == null || !context.mounted) return false;
-    final bool accepted = await showFushiConfirmDialog(
-      context: context,
-      icon: FushiIcons.upgrade,
-      title: t.dict_upgrade_format_prompt_title,
-      message: t.dict_upgrade_format_prompt_body(count: pendingCount),
-      confirmLabel: t.dict_upgrade_format_prompt_confirm,
-      cancelLabel: t.dict_upgrade_format_prompt_later,
-      barrierDismissible: false,
-    );
-    if (!accepted) await prefsRepo.setDictFormatUpgradePromptDismissed();
-    return accepted;
-  }
-
-  /// 给存量释义词典补写 `redirect_glossary.flag`（[FushiDicts.ensureRedirectFlags]）。
-  ///
-  /// 装载只读这份标记、不扫描（扫描是整本、单本最多约 1 s）；缺标记的旧词典在查词时
-  /// 只能逐条检测纯重定向 glossary。这里在首帧之后逐本放到后台 isolate 补写，下一次
-  /// 装载词典时生效。已有有效标记的由原生侧直接返回，第二次启动起基本零成本。
-  /// 与删 / 覆盖词典的串行化在 [FushiDicts.ensureRedirectFlags] 里（借用账本 + 映射
-  /// 释放作用域内不开新扫描）；本轮被推迟的下次启动再补。失败只记日志。
-  Future<void> _migrateDictionaryRedirectFlags() async {
-    if (_redirectFlagsMigrated) return;
-    _redirectFlagsMigrated = true;
-    try {
-      final List<String> dirs = <String>[
-        for (final Dictionary d in dictRepo.dictionaries)
-          if (d.type == DictionaryType.term)
-            path.join(dictionaryResourceDirectory.path, d.name),
-      ];
-      if (dirs.isEmpty) return;
-      final FushiRedirectFlagReport report =
-          await FushiDicts.ensureRedirectFlags(dirs);
-      final List<String> unreadable = <String>[
-        for (final String dir in report.unreadable)
-          // 扫描途中被删掉的目录读不了是正常的，不记。
-          if (await Directory(dir).exists()) path.basename(dir),
-      ];
-      if (unreadable.isNotEmpty) {
-        ErrorLogService.instance.log(
-          'AppModel.redirectFlagMigration',
-          'redirect_glossary.flag 补写失败（读不了）: ${unreadable.join(', ')}',
-        );
-      }
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('AppModel.redirectFlagMigration', e, stack);
-    }
-  }
-
-  /// 启动/Profile 切换用的词典引擎装载。
-  ///
-  /// 装载本身在后台 isolate 里做（[FushiDicts.loadPendingAsync]）：词典多的设备上
-  /// 这一步可能要好几秒，放在 UI isolate 上会连带冻掉两层启动看门狗（它们都是
-  /// Timer），把「慢」变成「无逃生口地卡死」。
-  ///
-  /// BUG-2504：macOS iCloud「优化储存空间」/ Windows OneDrive「按需文件」会把
-  /// `~/Documents` 下的词典文件驱逐成 dataless（「仅云端」），读它会在内核里无限期
-  /// 等云端回填。所以装载前先做触读物化探测（[materializeDictResources]），本次只装
-  /// 预算内证明了「字节在本地」的词典。
-  Future<void> _rebuildDictPathsCacheAsync() async {
-    await _scheduleDictPathsAsync();
-    // 在这里就把它装完（而不是留给第一次查词）：装载在词典引擎 isolate 里，不占
-    // UI isolate。
-    await FushiDicts.loadPendingAsync();
-  }
-
-  /// 词典引擎的联合过滤器（派生索引，见 [FushiDicts.unionFilterCacheDirectory]）落
-  /// 平台缓存目录：不进数据根，不随「更改数据位置」搬、不在备份范围里，被清掉只是
-  /// 下次装载后重建。主进程与查词弹窗进程共用同一份文件。
-  ///
-  /// 缓存目录拿不到（平台通道不可用）不是装载词典的前提：留空，引擎改在内存里建
-  /// 同一份过滤器，查词结果不变，只是每次装载后多花一次构建。
-  Future<void> _ensureDictIndexCacheDirectory() async {
-    if (FushiDicts.unionFilterCacheDirectory != null) return;
-    try {
-      FushiDicts.unionFilterCacheDirectory = (await AppPaths.areaDirectory(
-        EngineStorageArea.dictionaryFilterCache,
-      )).path;
-    } on Exception catch (e) {
-      debugPrint(
-        '[Fushi] dict index cache dir unavailable, in-memory only: $e',
-      );
-    }
-  }
-
-  /// [_rebuildDictPathsCacheAsync] 的前半段：目录 exists + 物化探测 + 类型自愈 +
-  /// 排期，**不装载**。启动期只有这一段是「数据根 IO、可能因盘掉线永不返回」，
-  /// 套 12s 看门狗；装载本身（[FushiDicts.loadPendingAsync]，在词典引擎 isolate 里）
-  /// 耗时随词典数线性增长，不是挂死，套看门狗只会把「词典多、盘慢」误判成启动失败
-  /// （BUG-4510：121 本词典、8s 物化预算之后只剩 4s 给装载，启动直接进错误屏）。
-  ///
-  /// 返回是否真的排了期：派生出的 spec（含磁盘内容版本）与引擎当前那份相等时不排期，
-  /// 返回 false（[FushiDicts.schedule]）。
-  ///
-  /// 串行（[_engineScheduleChain]）并登记给引擎（[FushiDicts.noteSpecDerivation]）：
-  /// 盘点在飞期间发起的查词先等它落定，不会拿旧集合的结果当新集合的。
-  ///
-  /// **有界**（[kEngineSpecDerivationBudget]）：盘点里的目录 exists / stat 在掉线盘
-  /// 上可能永不返回，而这条链后面排着之后的每一次盘点、引擎那边排着之后的每一次
-  /// 查词。超出预算就以「维持原 spec」落定并留痕；迟到的那一份自己跑完后，若期间没有
-  /// 更新的盘点就照常交给引擎，否则作废、另排一次（[_deriveEngineLoadSpecAndSchedule]
-  /// 的代次检查）。
-  Future<bool> _scheduleDictPathsAsync() async {
-    final Future<void> previous = _engineScheduleChain;
-    final Completer<void> settled = Completer<void>();
-    _engineScheduleChain = settled.future;
-    FushiDicts.noteSpecDerivation(settled.future);
-    try {
-      await previous;
-      // 从这里往后读到的元数据都算数：之后的写入要另排一次盘点。
-      _engineRescheduleQueued = false;
-      final int epoch = ++_engineDerivationEpoch;
-      return await _deriveEngineLoadSpecAndSchedule(epoch).timeout(
-        kEngineSpecDerivationBudget,
-        onTimeout: () {
-          ErrorLogService.instance.log(
-            'AppModel.engineReschedule',
-            '词典盘点超出 ${kEngineSpecDerivationBudget.inSeconds}s 预算（数据根 IO '
-                '未返回），引擎维持原集合；盘点跑完后会补排一次',
-          );
-          return false;
-        },
-      );
-    } finally {
-      settled.complete();
-    }
-  }
-
-  /// 盘点的代次：每开始一次 +1。一份盘点跑完时代次已经变了，说明它超过了预算、期间
-  /// 又开始过更新的一份——它读到的元数据可能更旧，不交给引擎，另排一次。
-  int _engineDerivationEpoch = 0;
-
-  /// [_scheduleDictPathsAsync] 的本体（不串行、不登记）：只由它调用。
-  Future<bool> _deriveEngineLoadSpecAndSchedule(int epoch) async {
-    await _ensureDictIndexCacheDirectory();
-    final dictList = dictRepo.dictionaries;
-    final List<String> paths = <String>[
-      for (final d in dictList)
-        path.join(dictionaryResourceDirectory.path, d.name),
-    ];
-    final existsResults = await Future.wait([
-      for (final p in paths) Directory(p).exists(),
-    ]);
-    // BUG-2504：不变式「引擎装载只碰已物化的字节」。对存在的目录逐文件在后台
-    // isolate 触读 1 字节（File Provider / OneDrive 读任意字节就把整个文件拉回本地），
-    // 预算内确认全部可读的才进本次装载；超时 / 读失败的本次跳过（它们的探测 isolate
-    // 继续跑完把文件拉回来，下次启动就能装）。所有平台统一走这条，毫秒级代价。
-    final List<String> existingDirs = <String>[
-      for (var i = 0; i < paths.length; i++)
-        if (existsResults[i]) paths[i],
-    ];
-    final DictResourceResolution materialized = await _dictResources.resolve(
-      existingDirs,
-    );
-    final Set<String> readyDirs = materialized.ready.toSet();
-    // 类型自愈只探已证明物化的目录（见 [_migrateDictionaryTypes]）。逐本在引擎的维护
-    // isolate 里探，不挡这次派生；结论落库后照常触发下一次派生。
-    unawaited(_migrateDictionaryTypes());
-    if (materialized.pending.isNotEmpty || materialized.failed.isNotEmpty) {
-      final String summary = <String>[
-        if (materialized.pending.isNotEmpty)
-          '超时未物化（本次跳过，后台继续拉回）: '
-              '${materialized.pending.map(path.basename).join(', ')}',
-        for (final MapEntry<String, String> e in materialized.failed.entries)
-          '读失败（本次跳过）: ${path.basename(e.key)} → ${e.value}',
-      ].join('\n');
-      ErrorLogService.instance.log(
-        'AppModel.dictResourceMaterialize',
-        'BUG-2504 词典资源未全部物化，本次装载跳过 '
-            '${materialized.pending.length + materialized.failed.length} 本 / '
-            '${existingDirs.length} 本：\n$summary',
-      );
-      debugPrint(
-        '[Fushi] dict resources not materialized, skipping this load:\n'
-        '$summary',
-      );
-    }
-    final states = _engineLoadStates(dictList);
-    await _assessDictionaryFileHealth(
-      dictList: dictList,
-      states: states,
-      paths: paths,
-      exists: existsResults,
-      probeFailed: materialized.failed,
-    );
-    final List<DictPathEntry> entries = <DictPathEntry>[
-      for (var i = 0; i < dictList.length; i++)
-        dictPathEntryOf(
-          type: dictList[i].type,
-          path: paths[i],
-          // 目录存在但没在预算内证明可读 → 本次当不存在处理，不进引擎。
-          exists: existsResults[i] && readyDirs.contains(paths[i]),
-          hidden: states[i].hidden,
-          metadata: states[i].metadata,
-          order: dictList[i].order,
-          languageOverride: dictList[i].languageOverride,
-        ),
-    ];
-    final b = bucketDictPaths(entries);
-    final Map<String, String> termLanguages = termDictLanguagesOf(entries);
-    final List<String> loaded = <String>{
-      ...b.term,
-      ...b.freq,
-      ...b.pitch,
-      ...b.kanji,
-    }.toList();
-    final List<String> stamps = await Future.wait(<Future<String>>[
-      for (final String p in loaded) engineContentStampOf(p),
-    ]);
-    if (epoch != _engineDerivationEpoch) {
-      // 超过预算后才跑完，期间已有更新的盘点：这份作废，按最新元数据再排一次。
-      _rebuildDictPathsCache();
-      return false;
-    }
-    return FushiDicts.schedule(
-      EngineLoadSpec(
-        termPaths: b.term,
-        freqPaths: b.freq,
-        pitchPaths: b.pitch,
-        kanjiPaths: b.kanji,
-        termLanguages: termLanguages,
-        contentStamps: <String, String>{
-          for (int i = 0; i < loaded.length; i++) loaded[i]: stamps[i],
-        },
-      ),
-    );
-  }
-
-  /// BUG-5489：已登记词典的文件状态判定（异步装载路径，每次排期都重判一遍）。
-  ///
-  /// 装载链路对「目录不在 / 读不到」的词典只是不进引擎，界面上什么都看不出来——这里把
-  /// 同一份 exists 结果与物化探测的失败，加上资源根可读性与必需文件齐全性，判成
-  /// [DictionaryFileIssue]，发布到 [DictionaryFileHealthMonitor]。**只判定、不删除**：
-  /// 资源根列不出来（外部存储未挂载 / 没权限）时一律判「暂时读不到」，不当成删除。
-  Future<void> _assessDictionaryFileHealth({
-    required List<Dictionary> dictList,
-    required List<({bool hidden, Map<String, String> metadata})> states,
-    required List<String> paths,
-    required List<bool> exists,
-    required Map<String, String> probeFailed,
-  }) async {
-    final bool rootReadable = await dictionaryResourceRootReadable(
-      dictionaryResourceDirectory,
-    );
-    final List<bool> complete = await Future.wait(<Future<bool>>[
-      for (var i = 0; i < paths.length; i++)
-        exists[i] && !probeFailed.containsKey(paths[i])
-            ? dictionaryFilesComplete(paths[i])
-            : Future<bool>.value(false),
-    ]);
-    final Map<String, DictionaryFileIssue> issues =
-        <String, DictionaryFileIssue>{};
-    for (var i = 0; i < dictList.length; i++) {
-      final DictionaryFileIssue? issue = classifyDictionaryFiles(
-        rootReadable: rootReadable,
-        dirExists: exists[i],
-        filesComplete: complete[i],
-        probeError: probeFailed[paths[i]],
-      );
-      if (issue != null) issues[dictList[i].name] = issue;
-    }
-    _publishDictionaryFileHealth(dictList, states, issues);
-  }
-
-  void _publishDictionaryFileHealth(
-    List<Dictionary> dictList,
-    List<({bool hidden, Map<String, String> metadata})> states,
-    Map<String, DictionaryFileIssue> issues,
-  ) {
-    int total = 0;
-    int missing = 0;
-    int unreadable = 0;
-    for (var i = 0; i < dictList.length; i++) {
-      final Dictionary d = dictList[i];
-      if (states[i].hidden || d.type != DictionaryType.term) continue;
-      total++;
-      switch (issues[d.name]) {
-        case DictionaryFileIssue.missing:
-          missing++;
-        case DictionaryFileIssue.unreadable:
-          unreadable++;
-        case null:
-          break;
-      }
-    }
-    final DictionaryFileHealth health = DictionaryFileHealth(
-      issues: Map<String, DictionaryFileIssue>.unmodifiable(issues),
-      lookupTermTotal: total,
-      lookupTermMissing: missing,
-      lookupTermUnreadable: unreadable,
-    );
-    final DictionaryFileHealthMonitor monitor =
-        DictionaryFileHealthMonitor.instance;
-    if (monitor.value == health) return;
-    monitor.value = health;
-    // 进数据位置取证环（BUG-5490）：有问题、或环里记过问题而现在恢复了才记（文本没变
-    // 不占条目）；一直正常的设备一条都不写。`:popup` 进程不记：同一份环文件只由主进程
-    // 写，免得两个进程整份重写互相覆盖。
-    const String source = 'AppModel.dictionaryFiles';
-    if (!_isDictionaryPopupProcess &&
-        (!health.isHealthy ||
-            ErrorLogService.instance.lastDataLocation(source) != null)) {
-      ErrorLogService.instance.logDataLocationIfChanged(
-        source,
-        health.describe(resourceRoot: dictionaryResourceDirectory.path),
       );
     }
   }
@@ -5533,7 +3921,7 @@ class AppModel
   /// but for the bulk "the whole table just changed underneath us" case.
   Future<void> reloadDictionariesFromDb() async {
     await dictRepo.loadFromDb();
-    await _rebuildDictPathsCacheAsync();
+    await dictionaryLookup.reloadEngine();
     dictRepo.clearDictionaryResultsCache();
     dictionarySearchAgainNotifier.notifyListeners();
   }
@@ -5546,7 +3934,7 @@ class AppModel
     String? moved,
   }) async {
     // dictRepo.reorderDictionarySection persists the new order, fires
-    // _onCacheRebuild (_rebuildDictPathsCache → engine reload) and drops the
+    // _onCacheRebuild (DictionaryLookupService.requestEngineReschedule → engine reload) and drops the
     // search result caches so the next lookup re-merges in the new order. We
     // still have to nudge any already-open lookup page to re-query — otherwise
     // its current result keeps the old order until it is reopened or the app
@@ -5655,11 +4043,6 @@ class AppModel
     );
     await dictRepo.reloadRemoteDictionaries();
   }
-
-  /// 每台 host 本次运行里最近一次互联往返的结局（来源卡片的在线 / 连不上）。与查词
-  /// 路径同一份（[_remoteDictionaryReachability]，BUG-4692）。
-  Map<String, RemoteDictionaryHostReachability>
-  get remoteDictionaryHostReachability => _remoteDictionaryReachability.hosts;
 
   /// 有没有服务器词典目录服务（主进程才有；弹窗进程没有，来源卡片不给刷新钮）。
   bool get canRefreshRemoteDictionaries => _remoteDictionaryCatalog != null;
@@ -6152,7 +4535,7 @@ class AppModel
     // 上次改下载根「搬已下载内容」中途崩溃：在任何读写下载目录的服务起来之前，按库里的
     // 下载根是否已提交续完或撤回（[DownloadRootMigrator.recoverInterruptedMove]）。
     final DownloadRootMoveRecovery? downloadRootRecovery = await session
-        .whileOpen(_downloadRootMigrator().recoverInterruptedMove());
+        .whileOpen(downloadCenter.recoverInterruptedDownloadRootMove());
     if (downloadRootRecovery != null) {
       ErrorLogService.instance.log(
         'AppModel.downloadRootMoveRecovery',
@@ -6201,8 +4584,8 @@ class AppModel
     // 音乐来源扫完 → 缺 ReplayGain 标签的曲目进后台 EBU R128 测量（设计 §7.3）。
     // 同时把还没有 MV 的本机曲目和附近的视频 / 蓝光流做一轮声纹匹配（只对没对过的）。
     onMusicSourceScanned = () {
-      unawaited(musicLoudness.schedule());
-      unawaited(musicVideoAutoMatch.schedule());
+      unawaited(musicHost.musicLoudness.schedule());
+      unawaited(musicHost.musicVideoAutoMatch.schedule());
     };
     // 游戏来源扫完 → 游戏库缓存重载 + 新游戏后台补封面（反馈 9Rm_8JEkGM）。
     onGameSourceScanned = (List<String> created) =>
@@ -6356,7 +4739,7 @@ class AppModel
     _adoptLoadedPrefs(loadedPrefs);
     // 下载根的唯一取值口：在线漫画书架、音乐插件下载等不经 AppModel 的消费方
     // 都从 [DownloadRoot.current] 拿当前下载布局（「下载」设置里那一个目录）。
-    DownloadRoot.install(currentDownloadLayout);
+    DownloadRoot.install(downloadCenter.currentDownloadLayout);
     // 导入 / 归组后的合集 AI 排序（自动路径）按偏好里的 AI 指派决定发不发请求；
     // 每次现取，设置页改了立即生效。弹窗进程不装，自动路径在那边是 no-op。
     installCollectionAiOrderSettings(loadedPrefs);
@@ -6452,7 +4835,7 @@ class AppModel
     );
     // 旧内置 BT 站（#2563 删除）→ 用户 BT 站：老用户首次启动迁一次，新装不迁。
     // 必须在首页首帧写 first_time_setup 之前判、在任何消费方读 btSites 之前跑。
-    await _settleLegacyBuiltinBtSites();
+    await discoveryHost.settleLegacyBuiltinBtSites();
     // 复习默认开之后，新装用户从不经过 [setModuleEnabled] 打开复习，那里「第一次打开
     // 复习时把日界设成凌晨 4 点（与 Anki 一致）」的落点就够不着：在这里补同一条规则。
     // 只在日界从没设过时写（老用户迁移后复习是关的，走不到这里）。
@@ -6475,7 +4858,7 @@ class AppModel
     StartupTimeline.mark('pref-settles');
     await installAppNetworkBindings();
     StartupTimeline.mark('network-bindings');
-    _applyEmbeddedTorrentProxy();
+    downloadCenter.applyEmbeddedTorrentProxy();
     _applyMemoryPolicy();
     // BUG-1647：lazy getter 可能已提前建过实例；替换前先取消其重试定时器，
     // 否则旧定时器会拿着旧 repository 继续同步。
@@ -6576,13 +4959,13 @@ class AppModel
     ErrorLogService.instance.markInitStep(
       'rebuild-dict-paths（词典资源目录 exists + 物化探测）',
     );
-    await _guardInitIo('rebuild-dict-paths', _scheduleDictPathsAsync());
-    // 装载不套看门狗：在词典引擎 isolate 里、只是慢不是挂（见 [_scheduleDictPathsAsync]）。
+    await _guardInitIo('rebuild-dict-paths', dictionaryLookup.scheduleEngine());
+    // 装载不套看门狗：在词典引擎 isolate 里、只是慢不是挂（见 [DictionaryLookupService.scheduleEngine]）。
     ErrorLogService.instance.markInitStep('load-dicts（词典引擎装载）');
     await FushiDicts.loadPendingAsync();
 
     StartupTimeline.mark('dict-paths');
-    _localAudioManager = LocalAudioManager(
+    _localAudioOrNull = LocalAudioManager(
       prefsRepo: loadedPrefs,
       databaseDirectory: _databaseDirectory,
     );
@@ -6608,12 +4991,6 @@ class AppModel
     populateQuickActions();
 
     StartupTimeline.mark('populate-maps');
-    _dictImportManager = DictionaryImportManager(
-      dictRepo: dictRepo,
-      resourceDirectory: _dictionaryResourceDirectory,
-      formats: dictionaryFormats,
-    );
-
     await Future.wait(<Future<void>>[
       JapaneseLanguage.instance.initialise(),
       injectAssetLicenses(),
@@ -6728,8 +5105,8 @@ class AppModel
 
     debugPrint('[Fushi] init: search preload (deferred to after first frame)');
     StartupTimeline.mark('shortcuts');
-    unawaited(_warmUpSearchAfterFirstFrame());
-    unawaited(_runDictionaryStartupMaintenance());
+    unawaited(dictionaryLookup.warmUpAfterFirstFrame());
+    unawaited(dictionaryMaintenance.runStartupMaintenance());
     // 曲库歌词搜索的本机语料库：延后打开、清掉已下架「我库里的例句」留下的书 / 视频 /
     // 游戏文档（反馈 4S2_J80DfK），再对账歌词、订阅歌词表做增量。
     LibraryCorpusService.instance.start(
@@ -6760,8 +5137,8 @@ class AppModel
     // match_check 的配对），两者按数据幂等：启动消费一轮，不只靠偶发的来源扫描事件——
     // 上一轮被更新交接 / 退出杀掉时，没有下一次扫描就永远不会补上（MV 匹配因此停在
     // 几首整片音轨上、CD 曲目一首没对过）。
-    unawaited(musicLoudness.schedule());
-    unawaited(musicVideoAutoMatch.schedule());
+    unawaited(musicHost.musicLoudness.schedule());
+    unawaited(musicHost.musicVideoAutoMatch.schedule());
 
     StartupTimeline.mark('post-init-kicks');
     debugPrint('[Fushi] init: DONE');
@@ -6842,7 +5219,10 @@ class AppModel
       // （BUG-911），与邻居 startSyncServer / refreshBrowserExtensionCopy 一致记日志。原生库
       // 加载失败是 Error，不在这里接，抛到 zone 总出口。
       unawaited(
-        startFushiApiServer().onError<Exception>((Exception e, StackTrace s) {
+        browserExtensionHost.startFushiApiServer().onError<Exception>((
+          Exception e,
+          StackTrace s,
+        ) {
           ErrorLogService.instance.log(
             'AppModel.startFushiApiServer.autostart',
             e,
@@ -6850,7 +5230,7 @@ class AppModel
           );
           // 端口被占：开关已被复位，用户却毫不知情——交给启动提醒弹出说明。
           if (e is SyncServerPortInUseException) {
-            fushiApiStartupPortConflict.value = e.port;
+            browserExtensionHost.fushiApiStartupPortConflict.value = e.port;
           }
         }),
       );
@@ -6865,7 +5245,10 @@ class AppModel
     // 平台判据走 modules（browserExtension 仅桌面），与函数内既有的桌面早退同向。
     if (modules.isEnabled(ModuleId.web)) {
       unawaited(
-        refreshBrowserExtensionCopy().catchError((Object e, StackTrace s) {
+        browserExtensionHost.refreshBrowserExtensionCopy().catchError((
+          Object e,
+          StackTrace s,
+        ) {
           ErrorLogService.instance.log(
             'AppModel.refreshBrowserExtensionCopy',
             e,
@@ -6881,31 +5264,9 @@ class AppModel
     if (prefsRepo.texthookerEnabled) {
       TexthookerWsClientManager.instance.start(prefsRepo.texthookerUrls);
     }
-    // TODO-861③：启动 check-due 词典自动更新（前台、静默、不弹错）。fire-and-forget，
-    // 失败自吞 + 记日志，绝不阻塞 / 中断 app init（守卫见 maybeAutoUpdateDictionaries）。
-    //
-    // BUG-3887 续：先接手上一个进程留下的在途词典下载（iOS 进程被系统回收），再跑
-    // 自动更新——两者共用 controller 的互斥锁，自动更新先抢到锁会让接手白等一轮。
-    unawaited(() async {
-      try {
-        await resumeInterruptedDictionaryDownloads();
-      } catch (e, s) {
-        ErrorLogService.instance.log(
-          'AppModel.resumeInterruptedDictionaryDownloads',
-          e,
-          s,
-        );
-      }
-      try {
-        await maybeAutoUpdateDictionaries();
-      } on Exception catch (e, s) {
-        ErrorLogService.instance.log(
-          'AppModel.maybeAutoUpdateDictionaries',
-          e,
-          s,
-        );
-      }
-    }());
+    // TODO-861③ / BUG-3887 续：接手在途词典下载、check-due 自动更新（前台、静默、不弹错）。
+    // fire-and-forget，失败自吞 + 记日志，绝不阻塞 / 中断 app init。
+    unawaited(dictionaryMaintenance.resumeAndAutoUpdate());
     // 下载中心：落盘根 / resume 目录 / 续传恢复 / 下载管线（fire-and-forget，绝不
     // 阻塞/中断 init）。模块门（downloads）：关掉后不再自启，管线不跑，已交给后端的
     // 种子下完后等重开模块时由管线对账入库。
@@ -6916,7 +5277,7 @@ class AppModel
     // BUG（反馈 cliIUL82nf）：启动与「功能模块」开关走同一个入口
     // [ensureDownloadCenterRunning]，模块门也只在那里判一次——以前只有
     // 这里起服务，会话中途打开「浏览」不补跑，内置引擎就一直被判成未就绪。
-    unawaited(ensureDownloadCenterRunning());
+    unawaited(downloadCenter.ensureDownloadCenterRunning());
     // 推荐包（9.5 GB zip）的包目录进场收尾：删掉「已导入」的残包、搬改名前的旧
     // 半截文件，再把下载阶段对齐磁盘。
     //
@@ -7137,10 +5498,7 @@ class AppModel
     }
     // 本进程没有目录服务：后台再探测由查词客户端自己做（BUG-4692），判死的 host
     // 不在查词路径上重付连接超时。
-    _remoteDictionaryReachability.probe = _probeRemoteDictionaryHost;
-    await _remoteDictionaryReachability.watchPairings(
-      SyncRepository(_database),
-    );
+    await dictionaryLookup.attachPopupReachabilityProbe();
 
     mediaHistoryRepo = MediaHistoryRepository(_database);
     await mediaHistoryRepo.loadFromDb();
@@ -7169,9 +5527,9 @@ class AppModel
       dictionaryResourceDirectory.create(recursive: true),
     ]);
     await purgePendingDictionaryDeletes(dictionaryResourceDirectory);
-    await _rebuildDictPathsCacheAsync();
+    await dictionaryLookup.reloadEngine();
 
-    _localAudioManager = LocalAudioManager(
+    _localAudioOrNull = LocalAudioManager(
       prefsRepo: loadedPrefs,
       databaseDirectory: _databaseDirectory,
     );
@@ -7247,8 +5605,9 @@ class AppModel
       (_) => _prepareLocalAudioForPlayback(),
     AppPrefMirror.appFontChains => (_) async {
       await refreshAppFont();
-      if (audiobookSession.isActive && prefsRepo.showFloatingLyric) {
-        await audiobookSession.applyFloatingLyricStyle();
+      final AudiobookSession audiobook = audiobookHost.audiobookSession;
+      if (audiobook.isActive && prefsRepo.showFloatingLyric) {
+        await audiobook.applyFloatingLyricStyle();
       }
     },
     // 装载集合没变（多数情况：作品配置开着的是激活配置的子集；弹窗进程每次镜像会话写入）
@@ -7256,7 +5615,7 @@ class AppModel
     // isolate 里）；按旧集合算出的结果装完后一并作废（与词典开关切换走 `_onCacheRebuild`
     // 清缓存同口径）。
     AppPrefMirror.dictionaryLookupViewLoadSet => (_) async {
-      if (await _rescheduleDictsForLookupView()) {
+      if (await dictionaryLookup.rescheduleForLookupView()) {
         await FushiDicts.loadPendingAsync();
         dictRepo.clearDictionaryResultsCache();
       }
@@ -7277,7 +5636,7 @@ class AppModel
   Future<bool> refreshForWarmDictionaryPopup() async {
     final bool prefsChanged = await prefsRepo.refreshFromDbIfChanged();
     if (await dictRepo.reloadMetadataIfChangedInDb()) {
-      await _rebuildDictPathsCacheAsync();
+      await dictionaryLookup.reloadEngine();
       dictRepo.clearDictionaryResultsCache();
       dictionarySearchAgainNotifier.notifyListeners();
     }
@@ -7319,51 +5678,49 @@ class AppModel
         device: AndroidEinkRefresh.instance,
       );
 
-  /// BUG-1718：查词弹窗「CSS 尾段」供给器——词典包自带 CSS（`FushiDicts.dictionaryStyles`，
-  /// mdx 导入落成的词典目录 `styles.css`）+ 用户全局/单典自定义 CSS，随查词响应按 revision
-  /// 门控下发给浏览器扩展弹窗。与 in-app 弹窗注入的 `window.dictionaryStyles` /
-  /// `globalDictCSS` / `customDictCSS` 同源（popup_settings_injection 的 tail 段），
-  /// 三镜像消费方是同一份 `popup.js`，不得只喂其中一处。
-  ///
-  /// 实例按三个数据源缓存，避免在查词热路径上重复哈希数百 KB 的词典 CSS：
-  /// 词典自带样式（可达数百 KB）按 **map 身份** 判——引擎快照（`FushiDicts.snapshot`）只在
-  /// 词典集合变化时整体换新实例；用户自定义 CSS（每次读偏好都重新 jsonDecode，身份必变但
-  /// 体量极小）按 **内容** 判。任一变化即重建实例 ⇒ 新 revision ⇒ 扩展下次查词全量取一次。
-  RemotePopupDictionaryCss? _browserExtensionPopupCss;
-
-  RemotePopupDictionaryCss browserExtensionPopupDictionaryCss() {
-    final Map<String, String> styles = FushiDicts.dictionaryStyles;
+  /// BUG-1718：浏览器扩展查词弹窗「CSS 尾段」的输入
+  /// （[BrowserExtensionHost.browserExtensionPopupDictionaryCss] 按它组装、按输入复用实例）：
+  /// 词典包自带 CSS（`FushiDicts.dictionaryStyles`）+ 可视化规则的编译产物与用户全局 / 单典
+  /// 自定义 CSS + 词典改名（v95）+ 词典字体，与 in-app 弹窗注入的 `window.dictionaryStyles` /
+  /// `globalDictCSS` / `customDictCSS` 同源（popup_settings_injection 的 tail 段）。
+  @override
+  PopupDictionaryCssInputs activePopupDictionaryCssInputs() {
     // 与 in-app 注入同源：扩展也必须吃到可视化规则的编译产物，否则同一份
     // popup.js 在两个宿主里呈现不一致。
+    final Map<String, String> styles = FushiDicts.dictionaryStyles;
     final String globalCss = effectiveGlobalDictCSS;
     final Map<String, String> customCss = effectiveCustomDictCSS;
-    // 词典改名（v95）：必须一并进下面的缓存判定——否则改完名命中旧实例、
+    // 词典改名（v95）：必须一并进缓存判定——否则改完名命中旧实例、
     // revision 不变，扩展永远拉不到新名。
     final Map<String, String> displayNames = dictRepo.displayNameOverrides;
     // 词典字体：与 in-app 弹窗同一份「词典字体」设置（按指纹 memo，未变时返回同一实例）。
     final ExtensionDictionaryFont font = browserExtensionDictionaryFont(this);
-    return _browserExtensionPopupCss = _popupDictionaryCssReusing(
-      _browserExtensionPopupCss,
+    return (
       styles: styles,
       globalCss: globalCss,
       customCss: customCss,
       displayNames: displayNames,
-      font: font,
+      fontFaces: font.faces,
+      fontCss: font.css,
+      fontLanguages: font.languages,
     );
   }
 
-  /// 反馈 biLEesNqWb：[browserExtensionPopupDictionaryCss] 按浏览器扩展所选的**非激活**
-  /// 配置算：可视化样式规则 / 全局与单典自定义 CSS / 词典改名 / 词典字体都取 [view]；
-  /// 词典包自带的 styles.css 是已装词典的文件（全局事实），与 App 共用。按配置各留一份
-  /// 实例，内容不变时 revision 不变，扩展不重复拉。
-  RemotePopupDictionaryCss browserExtensionPopupDictionaryCssForView(
+  /// 反馈 biLEesNqWb：[activePopupDictionaryCssInputs] 按浏览器扩展所选的**非激活**配置算：
+  /// 可视化样式规则 / 全局与单典自定义 CSS / 词典改名 / 词典字体都取 [view]；词典包自带的
+  /// styles.css 是已装词典的文件（全局事实），与 App 共用。
+  @override
+  PopupDictionaryCssInputs popupDictionaryCssInputsForView(
     ProfileSettingsView view,
   ) {
     final List<DictStyleRule> rules = decodeDictStyleRules(
       view.prefs.dictStyleRulesRaw,
     );
-    final RemotePopupDictionaryCss css = _popupDictionaryCssReusing(
-      _browserExtensionPopupCssByProfile[view.profileId],
+    final ExtensionDictionaryFont font = browserExtensionDictionaryFontForView(
+      this,
+      view,
+    );
+    return (
       styles: FushiDicts.dictionaryStyles,
       globalCss: mergeGeneratedAndAuthoredCss(
         buildGlobalDictStyleCss(rules),
@@ -7371,77 +5728,29 @@ class AppModel
       ),
       customCss: _compileCustomDictCss(rules, view.prefs.customDictCSS),
       displayNames: dictionaryDisplayNameOverridesOf(view.dictionaries),
-      font: browserExtensionDictionaryFontForView(this, view),
-    );
-    _browserExtensionPopupCssByProfile[view.profileId] = css;
-    return css;
-  }
-
-  /// 按配置 id 留的 [browserExtensionPopupDictionaryCssForView] 实例。
-  final Map<int, RemotePopupDictionaryCss> _browserExtensionPopupCssByProfile =
-      <int, RemotePopupDictionaryCss>{};
-
-  /// 输入与 [cached] 完全相同就复用它（revision 不变），否则建新实例。
-  static RemotePopupDictionaryCss _popupDictionaryCssReusing(
-    RemotePopupDictionaryCss? cached, {
-    required Map<String, String> styles,
-    required String globalCss,
-    required Map<String, String> customCss,
-    required Map<String, String> displayNames,
-    required ExtensionDictionaryFont font,
-  }) {
-    if (cached != null &&
-        identical(cached.dictionaryStyles, styles) &&
-        cached.globalDictCss == globalCss &&
-        _sameStringMap(cached.customDictCss, customCss) &&
-        _sameStringMap(cached.dictionaryDisplayNames, displayNames) &&
-        identical(cached.dictionaryFontFaces, font.faces) &&
-        cached.dictionaryFontCss == font.css) {
-      return cached;
-    }
-    return RemotePopupDictionaryCss(
-      dictionaryStyles: styles,
-      globalDictCss: globalCss,
-      customDictCss: customCss,
-      dictionaryDisplayNames: displayNames,
-      dictionaryFontFaces: font.faces,
-      dictionaryFontCss: font.css,
-      dictionaryLanguages: font.languages,
+      fontFaces: font.faces,
+      fontCss: font.css,
+      fontLanguages: font.languages,
     );
   }
 
-  static bool _sameStringMap(Map<String, String> a, Map<String, String> b) {
-    if (identical(a, b)) return true;
-    if (a.length != b.length) return false;
-    for (final MapEntry<String, String> e in a.entries) {
-      if (b[e.key] != e.value) return false;
-    }
-    return true;
-  }
-
-  /// BUG-530：当前 app 主题（MD3 ColorScheme）的关键色 + 查词弹窗尺寸/列数/字号配置，作为
-  /// CSS 变量喂给浏览器扩展的查词弹窗（经查词响应的 `theme` 字段下发，改主题/配置即生效，无需
-  /// 重装扩展）。内容 content.js 把每一项 `setProperty` 到 `#entries-container` 上，popup.css
-  /// 用 `var(...)` 消费：`--md-*` 上色、`--fushi-popup-max-width/height` 定弹窗盒、
-  /// `--fushi-popup-zoom` 缩放内容字号、`--dict-columns` 决定词典多列布局。与 in-app 弹窗
-  /// 注入的 md 变量 / --dict-columns / zoom 同源（dictionary_popup_webview / popup_settings_injection 一致）。
-  ///
-  /// [colorScheme] 是扩展「主题：跟随 / 浅色 / 深色」设置随查词请求体带来的显式明暗
-  /// （`'dark'` / `'light'`，已由 `remoteLookupColorSchemeOf` 校验）；null = 跟随 app
-  /// 当前明暗。用户覆盖色（[_overrideDictionaryColor]）不随它变，与 in-app 弹窗同律。
-  Map<String, String> browserExtensionThemeColors(String? colorScheme) =>
-      _browserExtensionThemeColorsFrom(colorScheme, (
-        theme: themeNotifier,
-        dictionaryColumns: popupDictionaryColumns,
-        dictionaryFontSize: prefsRepo.dictionaryFontSize,
-        popupSize: extensionPopupEffectiveSize,
-        swipeToClose: ReaderFushiSource.instance.enableSwipeToClose,
-        wheelSpeed: prefsRepo.popupWheelSpeed,
-        instantScroll: prefsRepo.popupInstantScroll,
-        instantScrollWheelStep: prefsRepo.popupInstantScrollWheelStep,
-        displayPrefs: _activePopupDisplayPrefs,
-        einkMode: themeNotifier.einkMode,
-      ));
+  /// 浏览器扩展查词弹窗外观的输入（[BrowserExtensionHost.browserExtensionThemeColors] 按它
+  /// 组装 CSS 变量）：App 当前生效的主题、弹窗列数 / 字号 / 尺寸 / 滚动 / 滑动关闭 / 显示
+  /// 偏好与用户覆盖色——与 in-app 弹窗注入同源。
+  @override
+  PopupAppearanceInputs activePopupAppearance() => (
+    theme: themeNotifier,
+    dictionaryColumns: popupDictionaryColumns,
+    dictionaryFontSize: prefsRepo.dictionaryFontSize,
+    popupSize: extensionPopupEffectiveSize,
+    swipeToClose: ReaderFushiSource.instance.enableSwipeToClose,
+    wheelSpeed: prefsRepo.popupWheelSpeed,
+    instantScroll: prefsRepo.popupInstantScroll,
+    instantScrollWheelStep: prefsRepo.popupInstantScrollWheelStep,
+    displayPrefs: _activePopupDisplayPrefs,
+    einkMode: themeNotifier.einkMode,
+    overrideDictionaryColor: _overrideDictionaryColor,
+  );
 
   /// App 当前生效的查词弹窗显示偏好（与 popup_settings_injection 注入 in-app 弹窗的同一批
   /// 值同源），随 theme 下发给浏览器扩展（BUG-4935）。
@@ -7480,19 +5789,17 @@ class AppModel
           .map((Dictionary d) => d.name)
           .toList(growable: false);
 
-  /// 反馈 biLEesNqWb：[browserExtensionThemeColors] 按浏览器扩展所选的**非激活**配置算
+  /// 反馈 biLEesNqWb：[activePopupAppearance] 按浏览器扩展所选的**非激活**配置算
   /// ——主题、弹窗列数 / 字号 / 尺寸 / 滚动 / 滑动关闭 / 音调去重都取 [view]；墨水屏是设备
   /// 设置（不随配置走），视图里就是 live 值。
-  Map<String, String> browserExtensionThemeColorsForView(
-    ProfileSettingsView view,
-    String? colorScheme,
-  ) {
+  @override
+  PopupAppearanceInputs popupAppearanceForView(ProfileSettingsView view) {
     final PreferencesRepository p = view.prefs;
     final ThemeNotifier theme = ThemeNotifier.profileView(
       themeNotifier,
       view.prefsMap,
     );
-    return _browserExtensionThemeColorsFrom(colorScheme, (
+    return (
       theme: theme,
       dictionaryColumns: popupDictionaryColumnsIn(p),
       dictionaryFontSize: p.dictionaryFontSize,
@@ -7522,146 +5829,8 @@ class AppModel
         ),
       ),
       einkMode: theme.einkMode,
-    ));
-  }
-
-  Map<String, String> _browserExtensionThemeColorsFrom(
-    String? colorScheme,
-    _PopupAppearanceInputs inputs,
-  ) {
-    // 显式 'dark' / 'light' 优先；其它（null）跟随 app 当前明暗。
-    final bool dark =
-        colorScheme == 'dark' ||
-        (colorScheme != 'light' && inputs.theme.isDarkMode);
-    final ColorScheme s = inputs.theme.buildColorScheme(
-      dark ? Brightness.dark : Brightness.light,
+      overrideDictionaryColor: _overrideDictionaryColor,
     );
-    // 卡面底色跟随主题 scheme.surface（popupCardSurface 单一真源），
-    // override 优先级不变。
-    final Color bgColor = popupCardSurface(
-      scheme: s,
-      override: _overrideDictionaryColor,
-    );
-    // BUG-736：核心色/圆角/列数变量的取值统一来自 buildPopupThemeCssVars——与 in-app
-    // 弹窗注入器（popup_settings_injection / dictionary_popup_webview）同一真源，
-    // 根除「扩展漏抄一处、退化成灰高亮/白字/直角」的手抄漂移。
-    // 注：--md-surface-container-high 沿用扩展侧历史行为，override 色一并顶掉它。
-    final Map<String, String> vars = buildPopupThemeCssVars(
-      scheme: s,
-      backgroundColor: bgColor,
-      surfaceContainerHigh: _overrideDictionaryColor ?? s.surfaceContainerHigh,
-      dictionaryColumns: inputs.dictionaryColumns,
-    );
-    // BUG-688：浏览器浮动弹窗只跟「词典字号」，**不叠加** app 的「界面大小」(appUiScale)。
-    // 叠加 appUiScale 会把弹窗放大到 1.5×+ → 浮在网页上盖住大半屏、需滚动条，且大 zoom 作用于
-    // 嵌套容器时触发 Blink「CSS zoom + 振假名(rt)绝对定位错位」→ 假名与正文重叠（app 内缩放的
-    // 是页面根 documentElement，无此问题；扩展只能缩放浮层嵌套容器）。要更大在词典字号设置里调。
-    final double rawZoom = inputs.dictionaryFontSize / 16.0;
-    final double zoom = (rawZoom.isFinite && rawZoom > 0)
-        ? rawZoom.clamp(0.3, 8.0)
-        : 1.0;
-    return <String, String>{
-      // BUG-688：content.css/popup.css 的正文色/底色直接读 --text-color / --background-color
-      // （见 content.css `color: var(--text-color)` / `background-color: var(--background-color)`）。
-      // 与 in-app _themeVariablesJs 一致地下发这两个核心变量；漏了它们会导致弹窗容器色回落到
-      // data-theme 块的 #000/#fff 或宿主页继承（主题分裂：米卡 + 黑底 + 灰字）。
-      '--text-color': vars['--text-color']!,
-      '--background-color': vars['--background-color']!,
-      // BUG-736：查到词的高亮色。漏发时 popup.css 回落到灰 rgba(160,160,160,0.4)，与 app
-      // 内的主题主色高亮不一致（这是「扩展弹窗和 app 不一样」最扎眼的一处）。
-      '--fushi-primary-highlight': vars['--fushi-primary-highlight']!,
-      // BUG-736：卡片底色 alpha 合成用的 RGB 三元组（配 popup.css 的 --fushi-card-bg-alpha）。
-      // 漏发时回落到纯白 255,255,255。
-      '--fushi-card-bg-rgb': vars['--fushi-card-bg-rgb']!,
-      // BUG-688：实际采用的明暗（扩展显式要求的，否则 app 当前的），content.js 据此把
-      // #entries-container 的 data-theme 对齐本 map 的 --md-*（而非宿主网页
-      // prefers-color-scheme），根除「data-theme 跟宿主页 / --md-* 跟 app」的分裂。
-      '--fushi-color-scheme': dark ? 'dark' : 'light',
-      '--md-surface-container-high': vars['--md-surface-container-high']!,
-      '--md-surface-container': vars['--md-surface-container']!,
-      '--md-on-surface': vars['--md-on-surface']!,
-      '--md-on-surface-variant': vars['--md-on-surface-variant']!,
-      '--md-outline-variant': vars['--md-outline-variant']!,
-      '--md-primary': vars['--md-primary']!,
-      // BUG-736：主色上的文字/图标色（popup.css `color: var(--md-on-primary,#fff)`）。
-      '--md-on-primary': vars['--md-on-primary']!,
-      // M3E 视觉层 / m3e-tokens.css 的色角色（与 in-app 注入同源，扩展对齐同一套令牌）。
-      '--md-primary-container': vars['--md-primary-container']!,
-      '--md-on-primary-container': vars['--md-on-primary-container']!,
-      '--md-secondary-container': vars['--md-secondary-container']!,
-      '--md-on-secondary-container': vars['--md-on-secondary-container']!,
-      '--md-tertiary': vars['--md-tertiary']!,
-      '--md-on-tertiary': vars['--md-on-tertiary']!,
-      '--md-tertiary-container': vars['--md-tertiary-container']!,
-      '--md-on-tertiary-container': vars['--md-on-tertiary-container']!,
-      '--md-surface-container-low': vars['--md-surface-container-low']!,
-      '--md-surface-container-highest': vars['--md-surface-container-highest']!,
-      '--md-outline': vars['--md-outline']!,
-      '--md-inverse-surface': vars['--md-inverse-surface']!,
-      '--md-inverse-on-surface': vars['--md-inverse-on-surface']!,
-      '--md-error': vars['--md-error']!,
-      // 扩展「跟随 Fushi」镜像完整 ColorScheme（表面阶梯 / 反色 / 错误容器）以及生成它的种子、
-      // 变体、纯黑开关：扩展页面与 app 逐色一致，另一明暗按同一算法派生（theme-palette.js）。
-      // 只给扩展：in-app 弹窗不读这些键。
-      '--md-surface': cssRgb(s.surface),
-      '--md-surface-container-lowest': cssRgb(s.surfaceContainerLowest),
-      '--md-inverse-primary': cssRgb(s.inversePrimary),
-      '--md-secondary': cssRgb(s.secondary),
-      '--md-on-secondary': cssRgb(s.onSecondary),
-      '--md-on-error': cssRgb(s.onError),
-      '--md-error-container': cssRgb(s.errorContainer),
-      '--md-on-error-container': cssRgb(s.onErrorContainer),
-      if (inputs.theme.activeSeedColor != null)
-        '--fushi-theme-seed': cssRgb(inputs.theme.activeSeedColor!),
-      '--fushi-theme-variant': inputs.theme.activeSchemeVariant.name,
-      // 系统取色：方案直接由强调色 fromSeed 生成，不走自定义 / 预设的无彩度中性派生。
-      '--fushi-theme-system': inputs.theme.appThemeKey == 'system-theme'
-          ? '1'
-          : '0',
-      // Android 完整壁纸调色板不能从单一主色派生另一明暗；只按同源 identity
-      // 复用已下发的准确镜像，换壁纸后淘汰另一明暗的旧缓存（HBK-AUDIT-030）。
-      if (inputs.theme.activeSystemPaletteIdentity != null)
-        '--fushi-theme-palette-id': inputs.theme.activeSystemPaletteIdentity!,
-      '--fushi-theme-neutral': inputs.theme.activeCustomThemeNeutralDerived
-          ? '1'
-          : '0',
-      '--fushi-pure-black': inputs.theme.pureBlackDark ? '1' : '0',
-      // BUG-736：卡片圆角。漏发时 popup.css 回落到硬编码 10px，与 app 内用户设定的圆角
-      // （FushiRadii.cardValue，经 buildPopupThemeCssVars）不一致。与两个 in-app 注入器同源。
-      '--fushi-radius-card': vars['--fushi-radius-card']!,
-      // 弹窗尺寸精细化：扩展弹窗默认跟随 app 内 popupMaxWidth/Height，用户显式
-      // 解锁「浏览器扩展独立尺寸」后改用扩展自己的键（extensionPopupEffectiveSize）。
-      '--fushi-popup-max-width': '${inputs.popupSize.width.round()}px',
-      '--fushi-popup-max-height': '${inputs.popupSize.height.round()}px',
-      '--fushi-popup-zoom': zoom.toStringAsFixed(4),
-      '--dict-columns': '${inputs.dictionaryColumns}',
-      // 「滑动关闭查词弹窗」偏好（enableSwipeToClose）下发给扩展 content.js：非 CSS 变量、
-      // 仅 JS 消费（content.js 据此决定是否给浮动弹窗启用水平拖关手势）。走 theme 传输通道
-      // 与 --fushi-color-scheme 同法（那个也被当 data-theme 而非 CSS 值消费）。值 '1'/'0'。
-      '--fushi-swipe-close': inputs.swipeToClose ? '1' : '0',
-      // BUG-1026：查词弹窗滚轮速度倍率下发给扩展 content.js（非 CSS 变量、仅 JS 消费）。
-      // content.js fushiRender 读它设 window.__fushiPopupWheelSpeed（与 in-app 注入同名
-      // 全局），popup.js 的 wheel factor 乘它。走 theme 通道与 --fushi-swipe-close 同法。
-      '--fushi-wheel-speed': inputs.wheelSpeed.toStringAsFixed(3),
-      // BUG-2284：墨水屏「瞬时滚动」下发给扩展 content.js（非 CSS 变量、仅 JS 消费）。
-      // content.js fushiRender 读它设 window.__fushiPopupInstantScroll（与 in-app 注入
-      // 同名全局），popup.js 的 wheel 监听据此改走固定步长瞬跳。值 '1'/'0'。
-      '--fushi-instant-scroll': inputs.instantScroll ? '1' : '0',
-      // 瞬时滚动的滚轮步长（占视口比例）同通道下发；content.js 设
-      // window.__fushiPopupInstantScrollWheelStep。触摸半边扩展侧不挂监听，不下发。
-      '--fushi-instant-scroll-wheel-step': inputs.instantScrollWheelStep
-          .toStringAsFixed(3),
-      // BUG-2397 / BUG-4935：弹窗显示偏好（音调去重、词频聚合、自动展开行数、折叠开关与
-      // 逐本折叠 / 展开名单……）下发给扩展（非 CSS 变量、仅 JS 消费）。扩展弹窗与 in-app 弹窗
-      // 跑同一份 popup.js，它读的这批 `window.*` 在 in-app 由 popup_settings_injection 注入，
-      // 扩展侧只有这条通道；编码 / 解码各收口一处（buildPopupDisplayPrefsThemeVars ↔
-      // dict-media.js applyFushiPopupDisplayPrefs）。
-      ...buildPopupDisplayPrefsThemeVars(inputs.displayPrefs),
-      // 浏览器扩展的唯一材质是液态玻璃（不再跟随 app 设计系统，用户 2026-10-04 拍板）；
-      // 这条只剩墨水屏开关：墨水屏下发 '0'，content.js 让浮动弹窗保持不透明（非 CSS 变量、
-      // 仅 content.js 消费）。
-      '--fushi-glass': inputs.einkMode ? '0' : '1',
-    };
   }
 
   /// 查词弹窗**内容与弹窗 Dart 侧元素**的生效缩放 = 界面大小 × 弹窗缩放系数。所有弹窗
@@ -7694,6 +5863,7 @@ class AppModel
 
   /// Get the current app locale from persisted preferences.
   /// Defaults to system locale if supported, otherwise en-US.
+  @override
   Locale get appLocale {
     String? saved = prefsRepo.prefOrNull<String>('app_locale');
     if (saved != null && saved.isNotEmpty && locales.containsKey(saved)) {
@@ -7744,7 +5914,7 @@ class AppModel
       // 刮削资料语言默认跟随界面语言，而下载导入那条刮削链的配置在建管线时
       // 冻结（BUG-2454）：不重建，桌面端换完界面语言后新下载的作品仍按旧语言
       // 刮削，直到重启。移动端走下面的整 app 重启，不需要。
-      await reloadVideoDownloadPipelineRuntime();
+      await downloadCenter.reloadVideoDownloadPipelineRuntime();
       notifyListeners();
       return;
     }
@@ -7783,6 +5953,7 @@ class AppModel
 
   /// 各自动下载路径共用的对齐钩子（开关每次调用现读，见
   /// [gatedAutomaticSubtitleAligner]）。
+  @override
   late final AutomaticSubtitleAligner alignDownloadedSubtitle =
       gatedAutomaticSubtitleAligner(
         () => prefsRepo.subtitleReferenceSyncEnabled,
@@ -7805,12 +5976,12 @@ class AppModel
   Future<void> setJimakuApiKey(String key) async {
     if (key == prefsRepo.jimakuApiKey) return;
     await prefsRepo.setJimakuApiKey(key);
-    await reloadVideoDownloadPipelineRuntime();
+    await downloadCenter.reloadVideoDownloadPipelineRuntime();
   }
 
   Future<void> setJimakuEnabled(bool value) async {
     await prefsRepo.setJimakuEnabled(value);
-    await reloadVideoDownloadPipelineRuntime();
+    await downloadCenter.reloadVideoDownloadPipelineRuntime();
   }
 
   /// 首选字幕语言标签（`ja` / `zh-Hant` …；`''` = 未知，不猜）：字幕工作台默认语言 >
@@ -7829,7 +6000,7 @@ class AppModel
 
   Future<void> setJimakuDefaultLanguage(String langCode) async {
     await prefsRepo.setJimakuDefaultLanguage(langCode);
-    await reloadVideoDownloadPipelineRuntime();
+    await downloadCenter.reloadVideoDownloadPipelineRuntime();
   }
 
   Future<void> setVideoSubtitleBackfillAfterScrape(bool enabled) async {
@@ -7846,7 +6017,7 @@ class AppModel
   /// 按开关注册 provider），不重启即生效。
   Future<void> setVideoSubtitleAjattEnabled(bool enabled) async {
     await prefsRepo.setVideoSubtitleAjattEnabled(enabled);
-    await reloadVideoDownloadPipelineRuntime();
+    await downloadCenter.reloadVideoDownloadPipelineRuntime();
   }
 
   /// 楽天ブックス书籍检索凭据（书籍刮削弹窗 / 控制通道据此决定楽天源是否可用）。
@@ -7859,12 +6030,12 @@ class AppModel
   /// 与 [setJimakuApiKey] 同范式：落 pref 后重建下载流水线运行时。
   Future<void> setVideoSubtitleSubdlApiKey(String key) async {
     await prefsRepo.setVideoSubtitleSubdlApiKey(key);
-    await reloadVideoDownloadPipelineRuntime();
+    await downloadCenter.reloadVideoDownloadPipelineRuntime();
   }
 
   Future<void> setVideoSubtitleSubdlEnabled(bool enabled) async {
     await prefsRepo.setVideoSubtitleSubdlEnabled(enabled);
-    await reloadVideoDownloadPipelineRuntime();
+    await downloadCenter.reloadVideoDownloadPipelineRuntime();
   }
 
   /// 默认字幕语言归一成语言选择器用的 `String?`（`''`/空白 → null = 不限）。
@@ -7873,12 +6044,6 @@ class AppModel
   String? get jimakuDefaultLanguageOrNull {
     final String code = prefsRepo.jimakuDefaultLanguage.trim();
     return code.isEmpty ? null : code;
-  }
-
-  Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
-    await prefsRepo.setQbConnectionConfig(config);
-    // 内置引擎资源限制即时生效（用户在设置里改限速/连接数后不必重启）。
-    _applyEmbeddedTorrentLimits(config);
   }
 
   // galgame 窗口超分**每游戏一档**（BUG-1191），存 `galgames.upscaling_mode`，
@@ -7898,22 +6063,6 @@ class AppModel
   Future<http.Client> createDownloadHttpClient() async =>
       createAppHttpIoClient(connectionTimeout: kDownloadConnectionTimeout);
 
-  /// 把配置里的内置引擎资源限制应用到常驻宿主（宿主不存在则 no-op）。
-  ///
-  /// BUG-3577：宿主在专用工作 isolate 里，这里只是按序投递命令（工作 isolate
-  /// 逐条执行，先后依赖照旧成立），不等回执、不碰 FFI。投递一律走
-  /// [EmbeddedTorrentHostClient.post]：工作 isolate 抛错 / 已关时错误进日志，
-  /// 不变成 zone 未处理异步错误。
-  void _applyEmbeddedTorrentLimits(QbConnectionConfig? config) {
-    final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
-    if (host == null) return;
-    // 限速 / 内存预算 / 会话级设置 / 反吸血 / 上传策略：与无头服务端共用同一份
-    // 下发序列（BUG-5160），见 [EmbeddedTorrentHostClient.postConfig]。
-    host.postConfig(effectiveTorrentConfig(config));
-    // P2P 代理（默认直连；用户在系统设置里单独开启才跟全局代理）。
-    _applyEmbeddedTorrentProxy();
-  }
-
   /// 漫画下载服务（懒建，app 生命周期常驻；设计稿 2026-09-12 §4）：在线章节 +
   /// mokuro.moe 整卷共用一张任务表、一个 worker。
   ///
@@ -7931,7 +6080,7 @@ class AppModel
         _ownerScope,
         () => MangaDownloadService(
           database: database,
-          serviceFor: onlineMangaLibraryService,
+          serviceFor: onlineSourcesHost.onlineMangaLibraryService,
           onChapterDownloaded: _autoOcrDownloadedMangaChapter,
           mokuroDownloader: () => MokuroMoeVolumeDownloader(
             client: MokuroMoeClient(
@@ -8032,343 +6181,10 @@ class AppModel
     () => VideoSpecsService(database),
   );
 
-  /// Mihon 扩展生态宿主（Android 原生 / Windows、macOS 内置 Java sidecar）。
-  ///
-  /// 与 mokuro 下载队列一样按首次访问懒建：普通书架和 Mokuro 浏览不会启动 JVM，
-  /// 只有进入漫画源/漫画扩展/来源设置才读取扩展数据库；桌面 runtime 又会等到
-  /// 第一次真正调用扩展时才启动 M-Extension-Server。
-  ///
-  /// manager 握着这一代的连接（三张扩展表的读写全走它）：随这一代销毁，下一代按新连接
-  /// 懒建；共用的运行时（[_sharedMihonRuntime]）是进程级的，不跟着换。
-  ///
-  /// 槽位只在字段初始化里构造（守卫 online_source_host_guard_test 判）：不留可调用
-  /// 的槽位工厂，否则任何成员都能经工厂现建一个槽位再 obtain，多建一份宿主。
-  late final OnlineHostSlot<MihonManager> _mihonManagerSlot =
-      OnlineHostSlot<MihonManager>(
-        label: 'mihonManager',
-        runtime: OnlineHostRuntime.mihon,
-        usage: _onlineHostUsage,
-        scope: () => _ownerScope,
-        create: () => _createMihonManager(MihonMediaKind.manga),
-        close: (MihonManager manager) => manager.dispose(),
-      );
-
-  /// 用户侧取漫画扩展宿主（取即标 Mihon 运行时在用，见 [OnlineHostSlot.obtain]）。
-  MihonManager get mihonManager => _mihonManagerSlot.obtain();
-
-  /// 视频（Aniyomi）扩展的 manager：与 [mihonManager] 共用同一个运行时，只是
-  /// 三张扩展表按 `media_kind` 分片、默认仓库不同、根目录不同（`mihon_anime/`，
-  /// 扩展 APK / 暂存 / 封面缓存各自独立，删一边的缓存不波及另一边）。
-  late final OnlineHostSlot<MihonManager> _animeMihonManagerSlot =
-      OnlineHostSlot<MihonManager>(
-        label: 'animeMihonManager',
-        runtime: OnlineHostRuntime.mihon,
-        usage: _onlineHostUsage,
-        scope: () => _ownerScope,
-        create: () => _createMihonManager(MihonMediaKind.anime),
-        close: (MihonManager manager) => manager.dispose(),
-      );
-
-  /// 用户侧取视频扩展宿主（取即标 Mihon 运行时在用）。
-  MihonManager get animeMihonManager => _animeMihonManagerSlot.obtain();
-
-  /// 视频收藏「跳回原处」解析器（`resolveFavoriteVideoOrigin`）的真实来源：收藏夹 /
-  /// 首页「收藏句子」与手机遥控跳收藏（原生 / 网页播放页）共用这一处装配。在线源的
-  /// 扩展 manager 只在解析器过了 [OnlineSourceKind.anime.isAvailable] 门、真要重建在线集
-  /// 时才取（门外取会在 iOS / 没有 Mihon 宿主的平台上起宿主）；字幕语言与在线作品页
-  /// 同一条链；[cache] 是库页的远端清单缓存。
-  FavoriteVideoOriginSources favoriteVideoOriginSources({
-    RemoteLibraryCache? cache,
-  }) => FavoriteVideoOriginSources.live(
-    database: database,
-    animeManager: () => animeMihonManager,
-    subtitleLanguage: () => resolveSubtitleDownloadLanguage(
-      explicitSubtitlePreference: prefsRepo.jimakuDefaultLanguage,
-      globalDefaultContentLanguage: defaultContentLanguage,
-    ),
-    cache: cache,
-  );
-
-  /// 扩展后台自动更新的「在用」判据，按宿主运行时登记（见 [OnlineHostUsage]）。
-  ///
-  /// 宿主都装在 [OnlineHostSlot] 里：用户侧只有 [OnlineHostSlot.obtain]（公开
-  /// getter [mihonManager] / [animeMihonManager] / [lnReaderManager]，取即标在用）；
-  /// 后台检查的取法由槽位自己产出（[_extensionHostsForUpdateCheck]），AppModel 里
-  /// 没有「返回宿主但不标在用」的成员。
-  final OnlineHostUsage _onlineHostUsage = OnlineHostUsage();
-
-  /// 没建 Mihon 宿主时，这一轮值不值得为后台扩展检查建一个：只有自动更新开着、
-  /// 平台与合规门都过、且库里确有这个生态的已装扩展（建 manager 不起 sidecar，
-  /// sidecar 要等真去装时才起）。否则这一轮跳过——与自动更新关着时「没用过在线源
-  /// 就不查」的既有行为一致。
-  Future<bool> _shouldCreateMihonForUpdateCheck(MihonMediaKind kind) async {
-    if (!prefsRepo.mihonExtensionAutoUpdate ||
-        !OnlineSourceKind.ofMihon(kind).isAvailable) {
-      return false;
-    }
-    final List<MangaExtensionRow> installed = await database.getMangaExtensions(
-      mediaKind: kind.dbValue,
-    );
-    return installed.isNotEmpty;
-  }
-
-  /// 为后台检查新建的 Mihon 宿主：构造时已经起了 initialise（读库 + 拉索引），
-  /// 等它完成再比版本，否则 installed 还是空表。
-  static Future<bool> _prepareMihonForUpdateCheck(MihonManager manager) async {
-    await manager.initialise();
-    return true;
-  }
-
-  /// 扩展宿主登记表：更新域 → 后台检查怎么拿宿主 + 宿主跑在哪个运行时上
-  /// （「在用」判据按运行时取）。新增一个在线源宿主只在这里登记一行；每行由
-  /// 宿主槽位产出（[OnlineHostSlot.updateCheckRegistration]），取宿主的路径是
-  /// 槽位私有的，这里只给「没建时要不要为后台检查建」的条件。
-  Map<UpdateFeedKind, OnlineHostRegistration>
-  get _extensionHostsForUpdateCheck => <UpdateFeedKind, OnlineHostRegistration>{
-    UpdateFeedKind.mangaExtension: _mihonManagerSlot.updateCheckRegistration(
-      shouldCreate: () =>
-          _shouldCreateMihonForUpdateCheck(MihonMediaKind.manga),
-      prepareCreated: _prepareMihonForUpdateCheck,
-    ),
-    UpdateFeedKind.animeExtension: _animeMihonManagerSlot
-        .updateCheckRegistration(
-          shouldCreate: () =>
-              _shouldCreateMihonForUpdateCheck(MihonMediaKind.anime),
-          prepareCreated: _prepareMihonForUpdateCheck,
-        ),
-    // 小说插件：与 Mihon 同一口径（建 manager 不起插件运行时），建好后确有已装
-    // 插件才查。
-    UpdateFeedKind.novelExtension: _lnReaderManagerSlot.updateCheckRegistration(
-      shouldCreate: () async =>
-          prefsRepo.mihonExtensionAutoUpdate &&
-          OnlineSourceKind.novel.isAvailable,
-      prepareCreated: (LnReaderManager manager) async {
-        await manager.initialise();
-        // 导入失败（[LnReaderLoadFailed]）已落进 loadError 由扩展页画「状态读取
-        // 失败」，此时没有可信的已装列表，不查更新。
-        return switch (manager.state) {
-          LnReaderReady(:final List<LnReaderInstalledPlugin> installed) =>
-            installed.isNotEmpty,
-          LnReaderLoading() || LnReaderLoadFailed() => false,
-        };
-      },
-    ),
-  };
-
-  /// 一个扩展域的后台检查（三个扩展域同构，走宿主契约）。
-  Future<void> _runExtensionProbe(
-    UpdateFeedService feed,
-    OnlineHostRegistration registration,
-  ) async {
-    final OnlineSourceHost<Object?, Object?>? host = await registration
-        .obtainForUpdateCheck();
-    if (host == null) return;
-    await runExtensionUpdateProbe(
-      feed: feed,
-      host: host,
-      autoUpdate: prefsRepo.mihonExtensionAutoUpdate
-          ? ExtensionAutoUpdater(
-              isIdle: registration.isIdle,
-              install: (Set<String> ids, bool Function() isCancelled) {
-                // 探针登记成库的后台工作（[_probesAsDatabaseWork]）：换库 / 关库时
-                // 和「用户开始用在线源」一样在下一条之前停下，不让关库等整批
-                // 下载安装跑完（BUG-5449）。Mihon 升级从不替用户信任新签名。
-                final DatabaseWorkToken? work = DatabaseWorkToken.current;
-                return host.installUpdates(
-                  only: ids,
-                  isCancelled: () =>
-                      isCancelled() || (work?.isCancelled ?? false),
-                );
-              },
-            )
-          : null,
-    );
-  }
-
-  /// 两个生态共用的扩展宿主：桌面端一个 sidecar JVM（`-Xmx512m`，两个太贵），
-  /// Android 原生宿主本来就是进程单例。生命周期归这里管——两个 manager 都以
-  /// `ownsRuntime: false` 构造，退出时的 sidecar 关闭由 [_mihonRuntimeExitShutdown]
-  /// 登记一次，[dispose] 也只关一次。数据目录沿用漫画那份 `mihon/`（sidecar 的
-  /// 偏好 / 日志 / cookie 真值都在那下面，改路径等于让存量用户重新登录源站）。
-  MihonRuntime? _mihonRuntime;
-  ExitFlushCallback? _mihonRuntimeExitShutdown;
-  Future<void>? _mihonRuntimeShutdown;
-  MihonRuntime get _sharedMihonRuntime {
-    final MihonRuntime? existing = _mihonRuntime;
-    if (existing != null) return existing;
-    if (!MihonRuntimeFactory.isSupported) {
-      throw UnsupportedError(
-        'Mihon extensions are unavailable on this platform',
-      );
-    }
-    final MihonRuntime runtime = MihonRuntimeFactory.create(
-      Directory(AppStorageArea.mihon.pathUnder(databaseDirectory.path)),
-    );
-    _mihonRuntime = runtime;
-    if (MihonRuntimeFactory.usesDesktopSidecar) {
-      _mihonRuntimeExitShutdown = ExitFlushRegistry.instance.register(
-        _shutdownMihonRuntime,
-      );
-    }
-    return runtime;
-  }
-
-  Future<void> _shutdownMihonRuntime() => _mihonRuntimeShutdown ??=
-      _mihonRuntime?.dispose() ?? Future<void>.value();
-
-  MihonManager _createMihonManager(MihonMediaKind kind) {
-    final MihonRuntime runtime = _sharedMihonRuntime;
-    final Directory root = Directory(
-      switch (kind) {
-        MihonMediaKind.manga => AppStorageArea.mihon,
-        MihonMediaKind.anime => AppStorageArea.mihonAnime,
-      }.pathUnder(databaseDirectory.path),
-    );
-    final MihonManager manager = MihonManager(
-      database: database,
-      rootDirectory: root,
-      runtime: runtime,
-      kind: kind,
-      ownsRuntime: false,
-      coverCacheMaxAge: Duration(days: prefsRepo.mangaCoverCacheMaxAgeDays),
-      // 扩展仓库不内置（2026-10-09）：新装为空，由用户自己添加。
-      // 只有真实 app 去拉扩展的公开下载量（一次 5 MB 量级的 GitHub API
-      // 请求）；单测构造的 manager 一律不碰外网。
-      fetchDownloadCounts: true,
-    );
-    unawaited(manager.initialise());
-    return manager;
-  }
-
-  /// 小说在线源（LNReader 插件）管理器。按首次访问懒建，只有进入书的「导入」
-  /// 视图在线源三段才会碰；插件运行时（headless WebView）更要等第一次真正调用
-  /// 插件才起。平台门在 [OnlineSourceKind.novel.isAvailable]，没过门的平台别来取。
-  late final OnlineHostSlot<LnReaderManager> _lnReaderManagerSlot =
-      OnlineHostSlot<LnReaderManager>(
-        label: 'lnReaderManager',
-        runtime: OnlineHostRuntime.lnReader,
-        usage: _onlineHostUsage,
-        // 状态在主库的 `lnreader_*` 表里（第 3 批 M2b），所以与 [mihonManager] 一样跟着
-        // 库的这一代走，换代后按新库重建。
-        scope: () => _ownerScope,
-        create: _createLnReaderManager,
-        close: (LnReaderManager manager) => manager.dispose(),
-      );
-
-  /// 用户侧取小说插件宿主（取即标 LNReader 运行时在用）。
-  LnReaderManager get lnReaderManager => _lnReaderManagerSlot.obtain();
-
-  LnReaderManager _createLnReaderManager() {
-    late final LnReaderManager manager;
-    final Directory root = Directory(
-      AppStorageArea.lnreader.pathUnder(databaseDirectory.path),
-    );
-    // Cloudflare 放行 cookie 落在 LNReader 根目录下（删目录即彻底卸载）。
-    final LnReaderCloudflare cloudflare = LnReaderCloudflare(
-      MangaCookieJar(File(path.join(root.path, 'cookies.json'))),
-    );
-    final WebViewLnReaderRuntime runtime = WebViewLnReaderRuntime(
-      fetchBridge: LnReaderFetchBridge(
-        clientFactory: createAppHttpClient,
-        cloudflare: cloudflare,
-      ),
-      onStoragePersist: (String pluginId, Map<String, Object?> data) =>
-          manager.persistStorage(pluginId, data),
-    );
-    manager = LnReaderManager(
-      rootDirectory: root,
-      store: LnReaderStateStore(database),
-      // v182 旧状态导入走本代的宿主步骤执行器（与启动表同一个实例、同一份崩溃纪律）。
-      ensureImported: () => _runHostStep(V183HostStepId.m2LnreaderImport),
-      runtime: runtime,
-      cloudflare: cloudflare,
-      httpClientFactory: createAppHttpClient,
-      // 只有真实 app 进页即刷新用户添加的仓库（单测构造的 manager 不碰外网）。
-      refreshOnInitialise: true,
-      fetchDownloadCounts: true,
-    );
-    unawaited(manager.initialise());
-    return manager;
-  }
-
-  /// 在 [manager] 上的 Mihon 书架服务。用户侧经 [onlineMangaLibraryService] 取
-  /// （取宿主即标在用）；后台追更探针传已建的那份（不标在用）。
-  OnlineMangaLibraryService _mihonLibraryService(MihonManager manager) =>
-      OnlineMangaLibraryService(
-        database: manager.database,
-        rootDirectory: manager.rootDirectory,
-        adapter: MihonLibraryAdapter(manager),
-        updateFeed: updateFeedService,
-        autoDownload: _enqueueSubscribedMangaChapters,
-      );
-
-  /// 按 runtime 分派在线漫画书架服务。
-  ///
-  /// 书架条目和作品页手上只有 `bookKey` + 描述符里的 runtime，不知道该找哪个
-  /// 运行时；这里是唯一的分派点。
-  ///
-  /// **旧 Aidoku 分支刻意不碰 [mihonManager]**：Aidoku 宿主已整体移除，这一支只
-  /// 服务旧版本留下的书架条目（[LegacyAidokuLibraryAdapter] 一律回报不可用）；
-  /// 在没有 Mihon 宿主的 iOS 上去取 mihonManager 会直接抛 `UnsupportedError`，
-  /// 把「打开这本书」变成崩溃。
-  OnlineMangaLibraryService onlineMangaLibraryService(
-    OnlineMangaRuntimeKind runtime,
-  ) => _onlineMangaLibraryServiceOn(runtime, mihon: () => mihonManager);
-
-  /// [onlineMangaLibraryService] 的分派本体，Mihon 宿主由调用方给：用户侧给
-  /// [mihonManager]（取即标在用），后台追更探针给已建的那份（不标在用）。
-  /// [mihon] 只在 Mihon 分支里调，其余运行时不碰它。
-  OnlineMangaLibraryService _onlineMangaLibraryServiceOn(
-    OnlineMangaRuntimeKind runtime, {
-    required MihonManager Function() mihon,
-  }) {
-    switch (runtime) {
-      case OnlineMangaRuntimeKind.mihon:
-        return _mihonLibraryService(mihon());
-      case OnlineMangaRuntimeKind.aidoku:
-        return OnlineMangaLibraryService(
-          database: database,
-          rootDirectory: aidokuLibraryRoot,
-          adapter: const LegacyAidokuLibraryAdapter(),
-          updateFeed: updateFeedService,
-          autoDownload: _enqueueSubscribedMangaChapters,
-        );
-      // 互联对端同样不碰 [mihonManager]：它五端都可用，而 mihonManager 在
-      // 没有 Mihon 宿主的平台（iOS）上直接抛 UnsupportedError。
-      case OnlineMangaRuntimeKind.interconnect:
-        return OnlineMangaLibraryService(
-          database: database,
-          rootDirectory: interconnectMangaLibraryRoot,
-          adapter: const InterconnectLibraryAdapter(),
-          autoDownload: _enqueueSubscribedMangaChapters,
-        );
-      // 网页漫画同样不碰 [mihonManager]（不依赖任何扩展运行时）；iOS 上由
-      // 适配器的合规门回报不可用。
-      case OnlineMangaRuntimeKind.web:
-        return OnlineMangaLibraryService(
-          database: database,
-          rootDirectory: webComicLibraryRoot,
-          adapter: WebComicLibraryAdapter(
-            adFilterEnabled: () => prefsRepo.webComicAdFilter,
-          ),
-          autoDownload: _enqueueSubscribedMangaChapters,
-        );
-      // Kavita 同样五端可用，不碰 [mihonManager]；服务器配置每次现读偏好。
-      case OnlineMangaRuntimeKind.kavita:
-        return OnlineMangaLibraryService(
-          database: database,
-          rootDirectory: kavitaMangaLibraryRoot,
-          adapter: KavitaLibraryAdapter(servers: () => prefsRepo.kavitaServers),
-          updateFeed: updateFeedService,
-          autoDownload: _enqueueSubscribedMangaChapters,
-        );
-    }
-  }
-
-  /// 订阅自动下载的生产入队口（[OnlineMangaLibraryService.autoDownload]）：
-  /// 五个运行时的书架服务共用，不管新章是后台探针还是作品页刷出来的都走这里。
-  /// `auto_ocr` 取作品页 chip 的持久值。
-  Future<void> _enqueueSubscribedMangaChapters(
+  /// 订阅自动下载的生产入队口（[OnlineSourcesHost] 五个运行时的书架服务共用，不管新章是后台
+  /// 探针还是作品页刷出来的都走这里）。`auto_ocr` 取作品页 chip 的持久值。
+  @override
+  Future<void> enqueueSubscribedMangaChapters(
     OnlineMangaLibraryEntry entry,
     List<OnlineMangaChapter> chapters,
   ) => mangaDownloadService.enqueueChapters(
@@ -8377,1039 +6193,23 @@ class AppModel
     autoOcr: prefsRepo.mangaDownloadAutoOcr,
   );
 
-  /// 网页漫画书架条目的旧落盘根（只为 [OnlineMangaLibraryService] 的构造参数；
-  /// 新条目一律住 `fushi_books`，这里从不写东西）。目录名是持久化名，冻结。
-  Directory get webComicLibraryRoot =>
-      Directory(AppStorageArea.webComic.pathUnder(databaseDirectory.path));
-
-  /// Kavita 漫画书架条目的旧式落盘根（新条目住 `<fushi_books>/<bookKey>`，见
-  /// [OnlineMangaLibraryService.rootDirectory]）。
-  Directory get kavitaMangaLibraryRoot =>
-      Directory(AppStorageArea.kavitaManga.pathUnder(databaseDirectory.path));
-
-  /// 互联漫画源书架条目的本地落盘根（占位 manga.json、封面、章节页缓存）。
-  ///
-  /// 与 Aidoku 的根平级、各自独立：删一个源的缓存不该波及另一个。
-  Directory get interconnectMangaLibraryRoot => Directory(
-    AppStorageArea.interconnectManga.pathUnder(databaseDirectory.path),
-  );
-
-  /// 旧 Aidoku 书架条目的本地落盘根（占位 manga.json、封面、已下载章节）。
-  ///
-  /// Aidoku 宿主已移除，但目录名 `aidoku` 是磁盘持久化名（冻结）：旧条目的封面与
-  /// 已下载章节仍在这里，删除条目时也要按它清理。
-  Directory get aidokuLibraryRoot =>
-      Directory(AppStorageArea.aidoku.pathUnder(databaseDirectory.path));
-
-  /// schema v78 的通用视频下载闭环的整套运行时（流水线 / 订阅 / 保活 / 刮削协调 / 补字幕 /
-  /// 来源注册表 / 后端 / 缺字幕重试，见 [VideoDownloadPipelineRuntime]）。旧 JSON service
-  /// 仅继续兼容本次启动后由旧对话框新写入的计划；启动前已有 JSON 会先迁入这里并归档。
-  ///
-  /// 槽位里存的就是握着这一代连接的那些对象本身：它们只在 [OwnedSlot.obtain] 的工厂里
-  /// 构造（[_buildVideoDownloadPipelineRuntime]，工厂之前的异步准备只建不握连接的来源
-  /// client），构造即登记在这一代上、随这一代收尾，下一代拿到的一定是按新连接重建的一套。
-  /// 排空上限只由退出路径给（[DatabaseSession.drainTimeout]，见
-  /// [VideoDownloadPipelineService.stop]）：迁移导入 / 备份导入 / 数据根迁移要等到真收尾。
-  late final OwnedSlot<VideoDownloadPipelineRuntime>
-  _videoDownloadPipelineRuntimeSlot = OwnedSlot<VideoDownloadPipelineRuntime>(
-    'videoDownloadPipelineRuntime',
-    (VideoDownloadPipelineRuntime runtime) => runtime.dispose(),
-  );
-  VideoDownloadPipelineRuntime? get _videoDownloadPipelineRuntime =>
-      _videoDownloadPipelineRuntimeSlot.valueOrNull;
-
-  /// 「这一代要下载流水线运行时」（BUG-1738 的语义位）+ 这一代运行时的启动 / 重建队列。
-  ///
-  /// [reloadVideoDownloadPipelineRuntime] 曾拿 `_videoDownloadPipelineService
-  /// == null` 当门闩，把「还没到启动时机」和「重启中途失败死掉」混成一态：一旦启动抛出，
-  /// service 永久留 null，此后所有设置变更都在门闩上原地返回，管线再也救不回来。意图与
-  /// 结果分开存：[startDownloadCenter] 走到该起运行时那一步时把这一项登记在它那一代
-  /// 上（意图），运行时本身在 [_videoDownloadPipelineRuntimeSlot]（结果，可能因启动失败
-  /// 而空着，下一次设置变更再建）。这一代关闭时两者都清空；这一项的收尾等在飞的启动 /
-  /// 重建落地（它们停在各自的 await 上，见 [DatabaseSession.whileOpen]）。
-  late final OwnedSlot<_VideoDownloadPipelineLaunch>
-  _videoDownloadPipelineLaunchSlot = OwnedSlot<_VideoDownloadPipelineLaunch>(
-    'videoDownloadPipelineLaunch',
-    (_VideoDownloadPipelineLaunch launch) => launch.lane.settled(),
-  );
-  VideoDownloadPipelineService? get _videoDownloadPipelineService =>
-      _videoDownloadPipelineRuntime?.pipeline;
-  VideoDownloadPipelineService? get videoDownloadPipelineService =>
-      _videoDownloadPipelineService;
-  VideoDownloadSubscriptionService? get _videoDownloadSubscriptionService =>
-      _videoDownloadPipelineRuntime?.subscriptions;
-  VideoDownloadSubscriptionService? get videoDownloadSubscriptionService =>
-      _videoDownloadSubscriptionService;
-  VideoResourceRegistry? get _videoResourceRegistry =>
-      _videoDownloadPipelineRuntime?.providers.resources;
-  VideoResourceRegistry? get videoResourceRegistry => _videoResourceRegistry;
-  VideoSubtitleRegistry? get _videoSubtitleRegistry =>
-      _videoDownloadPipelineRuntime?.providers.subtitles;
-  VideoSubtitleRegistry? get videoSubtitleRegistry => _videoSubtitleRegistry;
-
-  // 交互式查字幕（字幕工作台 / 浏览器扩展桥）按需建的字幕来源 registry（下载管线
-  // 没起时才有值）。
-  VideoSubtitleRegistry? _onDemandSubtitleRegistry;
-
-  /// 交互式查字幕用的字幕来源 registry：视频的字幕工作台（单集 / 合集）与浏览器
-  /// 扩展的查字幕桥共用这一个入口。
-  ///
-  /// 优先复用下载管线那一套（同一批 provider 实例、同一份 AJATT 目录缓存）。但
-  /// 管线只在**浏览（下载）模块开着**、且 [startDownloadCenter] 跑完前面的
-  /// 旧任务迁移 / torrent 会话恢复之后才启动，而「给一个视频找字幕」跟下不下载种子
-  /// 毫无关系。BUG-3000：字幕工作台曾直接读 [videoSubtitleRegistry]，管线没起来
-  /// （模块关着 / 启动途中 / 启动抛错）时拿到 null，合集页就报「请先填写 Jimaku
-  /// API key」、单集页静默显示「找不到字幕」——哪怕输入框里的 key 好好的。所以管线
-  /// 不在时按同一份工厂现建一套，缓存复用；配置变更由
-  /// [reloadVideoDownloadPipelineRuntime] 统一作废。
-  ///
-  /// 返回 null = 一个来源都没配（全部关闭 / 缺 key）。
-  Future<VideoSubtitleRegistry?> subtitleSearchRegistry() async {
-    final VideoSubtitleRegistry? pipeline = _videoSubtitleRegistry;
-    if (pipeline != null) {
-      // 管线起来了就不再留第二套（多一套 = 多一份 http client + 多一份 9 MB 目录）。
-      _disposeOnDemandSubtitleRegistry();
-      return pipeline.providers.isEmpty ? null : pipeline;
-    }
-    final VideoSubtitleRegistry? cached = _onDemandSubtitleRegistry;
-    if (cached != null) return cached;
-    final List<VideoSubtitleProvider> providers =
-        await createConfiguredVideoSubtitleProviders(
-          prefs: prefsRepo,
-          httpClientFactory: createDownloadHttpClient,
-          supportRootProvider: AppPaths.supportRootDirectory,
-        );
-    if (providers.isEmpty) return null;
-    return _onDemandSubtitleRegistry = VideoSubtitleRegistry(providers);
-  }
-
-  void _disposeOnDemandSubtitleRegistry() {
-    _onDemandSubtitleRegistry?.close();
-    _onDemandSubtitleRegistry = null;
-  }
-
-  /// 刮削后自动补字幕（BUG-1698）。与 [_videoSubtitleRegistry] 同生命周期：
-  /// 用户改了字幕来源/语言后 `reloadVideoDownloadPipelineRuntime` 会一起重建。
-  VideoSubtitleBackfillService? get _videoSubtitleBackfillService =>
-      _videoDownloadPipelineRuntime?.subtitleBackfill;
-
-  /// 控制通道（`fushi_cli video sub-fetch / sub-search / sub-get`）用的同一个服务；
-  /// 下载管线运行时没起来时为 null。
-  VideoSubtitleBackfillService? get videoSubtitleBackfillService =>
-      _videoSubtitleBackfillService;
-
-  /// 每系列字幕语言记忆（[_seriesSubtitleLanguage] 的公开入口）。
-  String? seriesSubtitleLanguage(String seriesKey) =>
-      _seriesSubtitleLanguage(seriesKey);
-
-  /// 下载后缺字幕的定期重试（[retryUnavailableDownloadSubtitles]）在跑一轮。定时器本身
-  /// 属于运行时（[VideoDownloadPipelineRuntime]），与下载管线同起停；每行自带退避间隔，
-  /// 周期只决定多久看一眼有没有到期的行。
-  bool _downloadSubtitleRetryRunning = false;
-
-  /// 跑一轮下载后缺字幕重试，[database] 与 [service] 是定时器所属那套运行时的。闸门与
-  /// 刮削后补字幕相同：偏好关了 / 没配任何在线字幕来源时整轮静默跳过；上一轮还没跑完就
-  /// 不叠加。
-  Future<void> _retryDownloadSubtitles(
-    FushiDatabase database,
-    VideoSubtitleBackfillService service,
-  ) async {
-    if (_downloadSubtitleRetryRunning ||
-        !prefsRepo.videoSubtitleBackfillAfterScrape) {
-      return;
-    }
-    if (service.registry.providers.isEmpty) return;
-    _downloadSubtitleRetryRunning = true;
-    try {
-      final DownloadSubtitleRetryReport report =
-          await runDownloadSubtitleRetryRound(
-            database: database,
-            service: service,
-            seriesLanguage: _seriesSubtitleLanguage,
-            now: DateTime.now(),
-          );
-      if (report.attempted > 0) {
-        debugPrint(
-          '[subtitle-retry] attempted ${report.attempted}, '
-          'installed ${report.installed}, settled ${report.settled}',
-        );
-      }
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log(
-        'AppModel._retryDownloadSubtitles',
-        e,
-        stack,
-      );
-    } finally {
-      _downloadSubtitleRetryRunning = false;
-    }
-  }
-
-  /// 内置 libtorrent 下载宿主。**懒建**：只在第一次真的要用下载后端时才创建
-  /// （见 [_ensureEmbeddedTorrentHost]）；DLL 缺失/加载失败为 null，服务回退外接
-  /// qb。app 释放时 dispose。
-  ///
-  /// BUG-1053：以前是在 [startDownloadCenter] 里对**所有桌面用户无条件**
-  /// 创建——而创建 = 起一个 libtorrent session（绑 6881 TCP+UDP + 默认开 DHT）。
-  /// 于是没有任何下载任务的用户，只要 Fushi 开着就一直在跑全球 DHT，路由器
-  /// NAT/conntrack 被小包撑爆 → 整机网络周期性高延迟，关掉 Fushi 即恢复。
-  ///
-  /// BUG-3577：这里只持有工作 isolate 的客户端，宿主与 session 本体在工作
-  /// isolate 里——UI isolate 不碰 libtorrent 的任何同步 FFI。
-  ///
-  /// 槽位管懒建去重（同一时刻只起一个工作 isolate）、释放与懒建竞发，以及
-  /// 工作 isolate 意外退出后摘下失效客户端（下次需要时重建，见
-  /// [_onEmbeddedTorrentHostLost]）。
-  final EmbeddedTorrentHostSlot _embeddedTorrentHostSlot =
-      EmbeddedTorrentHostSlot();
-  EmbeddedTorrentHostClient? get _embeddedTorrentHost =>
-      _embeddedTorrentHostSlot.current;
-  EmbeddedTorrentHostClient? get embeddedTorrentHost => _embeddedTorrentHost;
-
-  /// 内置引擎当前会话的 resume 落盘口；没有会话时为 null（不为存 resume 去建会话）。
-  /// 投递后的 checkpoint 与周期保存只经它落盘；测试换成可观察的替身。
-  @visibleForTesting
-  EmbeddedResumeSnapshotSaver? get embeddedResumeSnapshotSaver =>
-      _embeddedTorrentHost?.saveResumeSnapshot;
-
-  /// 进程退出前把 resume 写穿（登记在 [ExitFlushRegistry]，见
-  /// [_flushEmbeddedTorrentForExit]）。
-  ExitFlushCallback? _embeddedTorrentExitFlush;
-
-  /// BUG-2950：内置引擎会话级网络诊断（fake-ip 掐断 UDP / DHT 不可达）。
-  /// 下载页横幅与种子详情的网络行照此展示；host 未建时恒为 none。
-  final ValueNotifier<TorrentNetworkIssue> torrentNetworkIssue =
-      ValueNotifier<TorrentNetworkIssue>(TorrentNetworkIssue.none);
-
-  TrackerSubscriptionService? _trackerSubscriptionService;
-  TrackerSubscriptionService get _trackers => _trackerSubscriptionService ??=
-      TrackerSubscriptionService(httpClientFactory: createDownloadHttpClient);
-
-  /// 下载后端的唯一构造工厂（选择规则与构造都在引擎
-  /// `torrent_backend_selection.dart`，与无头服务端同一份）：内置引擎走懒建的
-  /// 共享会话，互联设备借已配对 host 的引擎，三种后端挂同一份 tracker 订阅。
-  /// 每次现建（无状态）：互联来源现读当前一代的库，不在字段里绑住某一代。
-  TorrentBackendFactory get _torrentBackends => TorrentBackendFactory(
-    embedded: AppEmbeddedTorrentBackendSource(
-      supported: _supportsEmbeddedTorrent,
-      capabilities: _embeddedTorrentHostCapabilities,
-      ensure: _ensureEmbeddedTorrentHost,
-      holdsTorrents: _embeddedTorrentMayHoldTorrents,
-    ),
-    remote: AppRemoteTorrentBackendSource(() => SyncRepository(database)),
-    trackers: _trackers,
-  );
-
-  Future<List<String>> refreshTrackerSubscription({
-    String? sourceUrl,
-    bool forceRefresh = true,
-  }) {
-    final QbConnectionConfig config = effectiveTorrentConfig(
-      prefsRepo.qbConnectionConfig,
-    );
-    return _trackers.fetch(
-      sourceUrl ?? config.trackerSubscriptionUrl,
-      forceRefresh: forceRefresh,
-    );
-  }
-
-  /// 内置下载根集合（懒建 host 时需要）。[startDownloadCenter] 里算好存下，
-  /// 避免懒建路径再去 await 一次目录解析。TODO-1961：活动根 = 用户配置目录（未配置
-  /// 或不可用时 = 默认根），历史根让改过目录的旧任务在下载页仍然可见。
-  TorrentSaveRoots? _embeddedTorrentSaveRoots;
-
-  /// 默认下载根 `<documents>/anime_downloads/content`（设置页展示与「恢复默认」用）。
-  String? _downloadDefaultSaveRoot;
-
-  /// TODO-1961-a：resume data 目录 `<documents>/anime_downloads/resume`。
-  /// 与 `plans/` / `subs/` 同级 —— 它是 app 状态（哪些种子该活着），跟数据根走，
-  /// **不**跟用户配置的下载根走。
-  String? _embeddedTorrentResumeDir;
-
-  /// 数据根迁移前已经释放内置引擎（见 [releaseEmbeddedTorrentForDataRootMove]）。
-  bool _embeddedTorrentReleasedForDataRootMove = false;
-
-  /// BUG-3541：数据根迁移搬文件**之前**停下内置 torrent 引擎。
-  ///
-  /// 引擎握着下载内容的文件句柄（Windows 上目录 rename 会因此失败），也会把
-  /// resume 按**旧绝对路径**落到旧 resume 目录。这里先强制落一次 resume（让迁移器
-  /// 改写的是最新状态），再关 session，并禁止本进程再懒建——迁移成功后进程重启，
-  /// 新进程按改写过的 resume 恢复。
-  ///
-  /// 返回时 session 已关、文件句柄已放（在途的懒建也等它落地后一并关掉）。
-  Future<void> releaseEmbeddedTorrentForDataRootMove() async {
-    _embeddedTorrentReleasedForDataRootMove = true;
-    _stopTorrentNetworkMonitor();
-    final Future<EmbeddedTorrentHostClient?> releasing =
-        _embeddedTorrentHostSlot.take();
-    _unregisterEmbeddedTorrentExitFlush();
-    final EmbeddedTorrentHostClient? host = await releasing;
-    await host?.dispose();
-  }
-
-  /// 内置引擎 resume 的持有登记：还没导入下载管线的旧 JSON 计划（v183 宿主步骤
-  /// `n1/legacy_plans_final` 没提交 / 进了隔离区的，见 [pendingLegacyPlanTorrentIds]）、
-  /// Drift 下载任务、远程租约三类持有者各报各的全量，保留集合由登记派生
-  /// （[TorrentRetentionLedger]）。三类都报过之前保留集合不完整，宿主的剪枝 / 恢复一律
-  /// 拒绝——不靠启动顺序防删光。登记一变就推给宿主（[_publishTorrentRetention]），宿主的
-  /// 保存 / 关闭只读它。
-  final TorrentRetentionLedger _torrentRetention =
-      TorrentRetentionLedger(const <TorrentRetentionHolder>{
-        TorrentRetentionHolder.legacyPlans,
-        TorrentRetentionHolder.downloadJobs,
-        TorrentRetentionHolder.peerLeases,
-      });
-
-  /// 当前保留集合（不完整 = 还有持有者没报过）。
-  @visibleForTesting
-  TorrentRetention get torrentRetentionForTesting => _torrentRetention.current;
-
-  /// 已配对设备借本机引擎下载时登记的种子（`/api/torrent-engine`）。下载中心起来、
-  /// 数据根定下来后才建；作为 [TorrentRetentionHolder.peerLeases] 登记，否则 resume
-  /// 剪枝会删掉远程任务、重启后也不续传。
-  PeerTorrentLeaseStore? _peerTorrentLeases;
-
-  /// 启动时用户配置的下载目录不可用（不存在且建不出/写不进）时记下原因与路径，
-  /// 设置页据此显示警告。**不静默**：回退默认根这件事必须让用户看见。
-  DownloadSaveRootIssue? _downloadSaveRootIssue;
-  String? _downloadSaveRootRejectedPath;
-
-  /// 内置宿主**能**建出来时同步给出 DLL 能力（不建 session、不起 isolate）；
-  /// 不支持的平台 / 无保存路径 / 已为数据根迁移释放 / DLL 不可用 → null，调用方
-  /// 回退外接 qb。同步的后端工厂靠它决定交不交内置代理。
-  ///
-  /// 这是 app 里「内置引擎此刻能不能接任务」的唯一来源：后端工厂的能力快照
-  /// （[TorrentBackendFactory.availability]）读它，[isEmbeddedTorrentReady]、就绪判据、
-  /// 落点身份、可借出能力都从那份快照派生，不再各自手搭。
-  EmbeddedTorrentHostCapabilities? _embeddedTorrentHostCapabilities() {
-    // 会话已经开着：就是它的能力。
-    final EmbeddedTorrentHostClient? open = _embeddedTorrentHost;
-    if (open != null) return open.capabilities;
-    // 数据根迁移已把引擎停下、resume 交给迁移器改写（BUG-3541）：本进程随后
-    // 重启，不得再懒建一个按旧路径落盘的 session。
-    if (!isEmbeddedTorrentHostPrepared || !supportsEmbeddedTorrent) {
-      return null;
-    }
-    return probeEmbeddedTorrentCapabilities();
-  }
-
-  /// 需要真会话时才建（幂等、并发去重）。不支持的平台 / 无保存路径 / DLL 不可用
-  /// → null，调用方自然回退外接 qb。
-  ///
-  /// 完成时用户配置已经**按序投递**进工作 isolate：等这个 future 的代理随后
-  /// 发出的 add 一定排在限速/会话设置/上传策略之后执行。
-  Future<EmbeddedTorrentHostClient?> _ensureEmbeddedTorrentHost() {
-    return _embeddedTorrentHostSlot.ensure(
-      () {
-        if (_embeddedTorrentHostCapabilities() == null) return null;
-        final TorrentSaveRoots roots = _embeddedTorrentSaveRoots!;
-        final String resumeDir = _embeddedTorrentResumeDir!;
-        return _openEmbeddedTorrentHost(
-          EmbeddedTorrentHostOpenArgs(
-            baseSavePath: roots.active,
-            legacySavePaths: roots.legacy.toList(growable: false),
-            resumeDir: resumeDir,
-            retention: _torrentRetention.current,
-            // 恢复阶段先保持 DHT 静默；host 读完 torrent 状态后再按实际下载/
-            // 允许做种工作恢复用户配置，避免仅有历史 resume 时启动即广播。
-            enableDht: false,
-          ),
-        );
-      },
-      onOpened: _onEmbeddedTorrentHostOpened,
-      onLost: _onEmbeddedTorrentHostLost,
-    );
-  }
-
-  /// 起工作 isolate 并在其中打开宿主（AppModel 里唯一建 session 的调用点）。
-  Future<EmbeddedTorrentHostClient?> _openEmbeddedTorrentHost(
-    EmbeddedTorrentHostOpenArgs args,
-  ) {
-    return EmbeddedTorrentHostClient.open(args);
-  }
-
-  /// 客户端挂进槽位（仍归本 AppModel 所有）后同步调用。
-  void _onEmbeddedTorrentHostOpened(EmbeddedTorrentHostClient host) {
-    // 建好即把已保存的资源限制/会话设置铺上（不必等用户改设置）。
-    _applyEmbeddedTorrentLimits(prefsRepo.qbConnectionConfig);
-    _startTorrentNetworkMonitor();
-    _embeddedTorrentExitFlush ??= ExitFlushRegistry.instance.register(
-      _flushEmbeddedTorrentForExit,
-    );
-  }
-
-  /// 工作 isolate 意外退出（崩溃 / 未捕获错误；它在退出前已关掉 session）：
-  /// 槽位已摘下失效客户端，这里停掉只服务它的网络监视。下一次要用内置引擎时
-  /// [_ensureEmbeddedTorrentHost] 按当前保留集合重建并恢复 resume；退出 flush
-  /// 读的是槽位当前值，留着登记即可。
-  void _onEmbeddedTorrentHostLost(EmbeddedTorrentHostClient host) {
-    _stopTorrentNetworkMonitor();
-    debugPrint(
-      '[torrent] embedded torrent worker exited unexpectedly; '
-      'the session will be rebuilt on next use',
-    );
-  }
-
-  /// 退出 flush：把最新 resume 写穿（不关 session，进程随后 `exit(0)`）。
-  /// 桌面退出走 flush 后快杀、不经 [dispose]，没有这一步，「退出前最后一次保存」
-  /// 根本不会发生，只剩最多一分钟前的周期保存。
-  Future<void> _flushEmbeddedTorrentForExit() async {
-    await _embeddedTorrentHost?.flushResumeForExit();
-  }
-
-  void _unregisterEmbeddedTorrentExitFlush() {
-    final ExitFlushCallback? flush = _embeddedTorrentExitFlush;
-    _embeddedTorrentExitFlush = null;
-    if (flush != null) ExitFlushRegistry.instance.unregister(flush);
-  }
-
-  // ── BUG-2950：fake-ip 绕行 + 会话级网络诊断 ──────────────────────────────
-  //
-  // DHT 每次从停到跑（host 按有无下载/做种任务启停 DHT）时：重新判一次系统 DNS
-  // 是否 fake-ip；是就经 DoH 拿 DHT 引导点与公共 UDP tracker 的真实 IP，节点灌进
-  // 路由表、tracker 追加到所有任务。诊断按 DHT 实际运行状态算，DHT 闲置时不报。
-
-  Timer? _torrentNetworkTimer;
-  bool _torrentFakeIpDetected = false;
-  FakeIpTorrentBypass _torrentFakeIpBypass = FakeIpTorrentBypass.empty;
-  DateTime? _torrentDhtRunningSince;
-  bool _torrentBypassFed = false;
-  bool _torrentFakeIpProbing = false;
-
-  static const Duration _kTorrentNetworkTick = Duration(seconds: 20);
-
-  void _startTorrentNetworkMonitor() {
-    _torrentNetworkTimer?.cancel();
-    _torrentNetworkTimer = Timer.periodic(
-      _kTorrentNetworkTick,
-      (_) => unawaited(_torrentNetworkTick()),
-    );
-    unawaited(_torrentNetworkTick());
-  }
-
-  void _stopTorrentNetworkMonitor() {
-    _torrentNetworkTimer?.cancel();
-    _torrentNetworkTimer = null;
-    _torrentDhtRunningSince = null;
-    _torrentBypassFed = false;
-    torrentNetworkIssue.value = TorrentNetworkIssue.none;
-  }
-
-  Future<void> _torrentNetworkTick() async {
-    final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
-    if (host == null) {
-      torrentNetworkIssue.value = TorrentNetworkIssue.none;
-      return;
-    }
-    final FtSessionStatus? status;
-    try {
-      status = await host.sessionStatus();
-    } on EmbeddedTorrentWorkerClosed {
-      return; // 宿主在这次查询途中被释放。
-    } on Exception catch (e, stack) {
-      // 业务失败（工作 isolate 里命令抛出的原 Exception）：记日志、这一轮不判。定时器里
-      // unawaited 跑的，不接住就是 zone 未处理异步错误；Error（加载失败 / 程序错误）照常抛。
-      ErrorLogService.instance.log('AppModel.torrentNetworkTick', e, stack);
-      return;
-    }
-    // 等回执期间 AppModel 可能已 dispose / host 被换掉：通知器不再归本轮所有。
-    if (status == null || !identical(host, _embeddedTorrentHost)) return;
-    if (!status.dhtRunning) {
-      _torrentDhtRunningSince = null;
-      _torrentBypassFed = false;
-    } else if (_torrentDhtRunningSince == null) {
-      _torrentDhtRunningSince = DateTime.now();
-      await _refreshTorrentFakeIpBypass(host);
-      // DoH 探测期间 AppModel 可能已 dispose（host 置 null、notifier 已释放）
-      // 或 host 被换掉：此时 host 与通知器都不再归本轮所有，不得再写。
-      if (!identical(host, _embeddedTorrentHost)) return;
-    }
-    if (status.dhtRunning &&
-        !_torrentBypassFed &&
-        _torrentFakeIpBypass.dhtNodes.isNotEmpty) {
-      host.post('addDhtNodes', host.addDhtNodes(_torrentFakeIpBypass.dhtNodes));
-      _torrentBypassFed = true;
-    }
-    final DateTime? since = _torrentDhtRunningSince;
-    torrentNetworkIssue.value = diagnoseTorrentNetwork(
-      dhtEnabled: status.dhtRunning,
-      dhtNodes: status.dhtNodes,
-      sessionAge: since == null
-          ? Duration.zero
-          : DateTime.now().difference(since),
-      fakeIpDetected: _torrentFakeIpDetected,
-    );
-  }
-
-  Future<void> _refreshTorrentFakeIpBypass(
-    EmbeddedTorrentHostClient host,
-  ) async {
-    if (_torrentFakeIpProbing) return;
-    _torrentFakeIpProbing = true;
-    try {
-      _torrentFakeIpDetected = await isFakeIpDnsActive();
-      if (!_torrentFakeIpDetected) {
-        _torrentFakeIpBypass = FakeIpTorrentBypass.empty;
-        return;
-      }
-      final http.Client client = createAppHttpIoClient();
-      try {
-        _torrentFakeIpBypass = await resolveFakeIpTorrentBypass(
-          doh: DohResolver(client: client),
-          udpTrackers: kPublicTrackers,
-        );
-      } finally {
-        client.close();
-      }
-      _torrentBypassFed = false;
-      if (identical(host, _embeddedTorrentHost)) {
-        host.post(
-          'setExtraTrackers',
-          host.setExtraTrackers(_torrentFakeIpBypass.trackers),
-        );
-      }
-      debugPrint(
-        '[torrent] fake-ip DNS detected; real-IP bypass: '
-        '${_torrentFakeIpBypass.dhtNodes.length} DHT nodes, '
-        '${_torrentFakeIpBypass.trackers.length} UDP trackers',
-      );
-    } catch (e, stack) {
-      ErrorLogService.instance.log('AppModel.torrentFakeIpBypass', e, stack);
-    } finally {
-      _torrentFakeIpProbing = false;
-    }
-  }
-
-  /// 默认下载根（未解析完成前为空串）。
-  String get downloadDefaultSaveRoot => _downloadDefaultSaveRoot ?? '';
-
-  /// 解析并记下默认下载根 `<documents>/anime_downloads/content`。幂等。
-  ///
-  /// 与下载中心（[startDownloadCenter]）解耦：那条服务只在「浏览」模块启用时
-  /// 才起（iOS 上恒不可用），而 iOS 照样能从用户自配服务器「下载到本机」，
-  /// 落点不能依赖它有没有跑过（[discoveryDownloadDirFor]）。
-  Future<String> _resolveDownloadDefaultSaveRoot() async {
-    final String? known = _downloadDefaultSaveRoot;
-    if (known != null) return known;
-    return _downloadDefaultSaveRoot = await DownloadRoot.defaultRoot();
-  }
-
-  /// 本会话已经探测过可用性的配置下载根（[_effectiveDownloadSaveRoot] 只探一次）。
-  String? _downloadSaveRootProbed;
-
-  /// 当前生效的下载根：用户配置的目录（可用时）→ 默认根。
-  ///
-  /// 配置目录不可用（拔掉的 SD 卡 / 外置盘）时回退默认根并记下原因，设置页显示
-  /// 警告——与下载中心启动时的判据同一个（[checkDownloadSaveRoot]），但不依赖下载
-  /// 中心起没起：在线漫画、音乐插件、发现页下载在 iOS / 「浏览」关闭时也要落盘。
-  Future<String> _effectiveDownloadSaveRoot() async {
-    final String? active = _embeddedTorrentSaveRoots?.active;
-    if (active != null && active.isNotEmpty) return active;
-    final String configured = prefsRepo.downloadSaveRoot.trim();
-    if (configured.isEmpty) return _resolveDownloadDefaultSaveRoot();
-    if (_downloadSaveRootProbed != configured) {
-      final DownloadSaveRootIssue? issue = await checkDownloadSaveRoot(
-        configured,
-      );
-      _downloadSaveRootProbed = configured;
-      if (issue != null) {
-        _downloadSaveRootIssue = issue;
-        _downloadSaveRootRejectedPath = configured;
-        notifyListeners();
-      }
-    }
-    if (_downloadSaveRootRejectedPath == configured) {
-      return _resolveDownloadDefaultSaveRoot();
-    }
-    return configured;
-  }
-
-  /// 当前下载布局：生效根 + 历史根（默认根与改目录前用过的根）。
-  ///
-  /// 所有下载域的落点都从这里派生（[DownloadRoot.install] 装的就是它）。
-  Future<DownloadLayout> currentDownloadLayout() async {
-    final String root = await _effectiveDownloadSaveRoot();
-    final String defaultRoot = await _resolveDownloadDefaultSaveRoot();
-    final List<String> history = decodeSaveRootHistory(
-      prefsRepo.downloadSaveRootHistory,
-    );
-    return DownloadLayout(
-      root: root,
-      legacyRoots: <String>[defaultRoot, ...history],
-    );
-  }
-
-  /// 当前生效的下载根（新任务落点）。未解析完成时回退到已保存的配置值/空串。
-  String get downloadSaveRoot =>
-      _embeddedTorrentSaveRoots?.active ??
-      (prefsRepo.downloadSaveRoot.trim().isNotEmpty
-          ? prefsRepo.downloadSaveRoot.trim()
-          : downloadDefaultSaveRoot);
-
-  /// 启动时配置目录不可用而回退默认根的原因（null = 没发生过回退）。
-  DownloadSaveRootIssue? get downloadSaveRootIssue => _downloadSaveRootIssue;
-
-  /// 被拒绝的配置目录（配合 [downloadSaveRootIssue] 提示用户具体是哪个目录）。
-  String? get downloadSaveRootRejectedPath => _downloadSaveRootRejectedPath;
-
-  /// TODO-1961：改下载目录。校验通过才落盘，**只影响之后新增的任务**——旧根进历史
-  /// 根列表（下载页仍认得旧任务），已在跑的种子不动（不 move_storage）。
-  /// 返回 null = 成功；非 null = 目录不可用的原因，调用方必须反馈给用户。
-  Future<DownloadSaveRootIssue?> setDownloadSaveRoot(String newRoot) async {
-    final String trimmed = newRoot.trim();
-    if (trimmed.isEmpty) return DownloadSaveRootIssue.notAbsolute;
-    final DownloadSaveRootIssue? issue = await checkDownloadSaveRoot(trimmed);
-    if (issue != null) return issue;
-    await _applyDownloadSaveRoot(trimmed, contentMoved: false);
-    return null;
-  }
-
-  /// 恢复默认下载根（清空配置 key）。旧根同样降级为历史根，不丢任务。
-  Future<void> resetDownloadSaveRoot() =>
-      _applyDownloadSaveRoot('', contentMoved: false);
-
-  /// 旧下载根里有没有可以搬的已下载内容（在线漫画 / 音乐插件曲目）。设置页据此
-  /// 决定改目录时要不要问「把已下载的内容一起搬过去吗」。
-  Future<bool> downloadRootHasMovableContent() async => _downloadRootMigrator()
-      .hasMovableContent(await _effectiveDownloadSaveRoot());
-
-  DownloadRootMigrator _downloadRootMigrator() => DownloadRootMigrator(
+  /// 视频库新集的后台探针（[OnlineSourcesHost.updateProbes] 的 videoEpisode 一行）。
+  @override
+  Future<void> probeVideoLibraryUpdates(
+    UpdateFeedService feed, {
+    required MihonManager? animeManager,
+  }) => runVideoLibraryUpdateProbe(
     database: database,
-    journal: File(
-      AppStorageArea.downloadRootMoveJournal.pathUnder(_databaseDirectory.path),
-    ),
+    feed: feed,
+    loadMediaServers: SyncRepository(database).getMediaServers,
+    animeManager: animeManager,
   );
 
-  /// 设置页的改下载根入口：[newRoot] 空串 = 恢复默认根。
-  ///
-  /// [moveContent]=true 时先把旧根里可搬的域（[kMigratableDownloadDomains]）落到新根，
-  /// 落好后由迁移器在删旧目录**之前**提交新下载根（[_commitDownloadSaveRoot]，库里的行不动，
-  /// 提交后按新根解析）；落文件或提交失败旧根原样生效、返回原因（不静默）。不搬时这些域
-  /// 留在旧根，库里归下载根的行与新下载根在一个事务里提交（行按旧位置重新判根）。
-  /// torrent 与发现页下载从不搬（见 [kMigratableDownloadDomains]）。[busyReason] 由
-  /// 调用方给出（还有在写这些目录的下载任务时非空），非空则拒绝搬移。
-  Future<({DownloadSaveRootIssue? issue, DownloadRootMoveReport? move})>
-  changeDownloadSaveRoot(
-    String newRoot, {
-    required bool moveContent,
-    String? busyReason,
-  }) async {
-    final String trimmed = newRoot.trim();
-    if (trimmed.isNotEmpty) {
-      final DownloadSaveRootIssue? issue = await checkDownloadSaveRoot(trimmed);
-      if (issue != null) return (issue: issue, move: null);
-    }
-    if (!moveContent) {
-      await _applyDownloadSaveRoot(trimmed, contentMoved: false);
-      OnlineMangaReshelf.notifyChanged();
-      return (issue: null, move: null);
-    }
-    final String previousActive = _activeDownloadSaveRootForHistory;
-    final String oldRoot = await _effectiveDownloadSaveRoot();
-    final String newActive = trimmed.isEmpty
-        ? await _resolveDownloadDefaultSaveRoot()
-        : trimmed;
-    final DownloadRootMoveReport report = await _downloadRootMigrator().move(
-      oldRoot: oldRoot,
-      newRoot: newActive,
-      busyReason: busyReason,
-      commitRoot: () => _commitDownloadSaveRoot(
-        trimmed,
-        previousActive: previousActive,
-        detachRows: false,
-      ),
-    );
-    if (!report.succeeded) return (issue: null, move: report);
-    _activateDownloadSaveRoot(trimmed, previousActive: previousActive);
-    OnlineMangaReshelf.notifyChanged();
-    return (issue: null, move: report);
-  }
+  @override
+  ResourceScope get databaseOwnerScope => _ownerScope;
 
-  /// 换根前的活动根（进历史根列表）。
-  String get _activeDownloadSaveRootForHistory =>
-      _embeddedTorrentSaveRoots?.active ?? prefsRepo.downloadSaveRoot.trim();
-
-  /// 落盘 + 就地换活动根。[newRoot] 空串 = 恢复默认根。
-  ///
-  /// [contentMoved]=false：旧下载根里可搬域的产物留在原处，库里归下载根的行与新根在同一个
-  /// 事务里提交（[DownloadRootMigrator.detach] 按旧位置重新判根）——否则它们会跟着下载根
-  /// 解析到新根下不存在的位置。
-  Future<void> _applyDownloadSaveRoot(
-    String newRoot, {
-    required bool contentMoved,
-  }) async {
-    final String previousActive = _activeDownloadSaveRootForHistory;
-    await _commitDownloadSaveRoot(
-      newRoot,
-      previousActive: previousActive,
-      detachRows: !contentMoved,
-    );
-    _activateDownloadSaveRoot(newRoot, previousActive: previousActive);
-  }
-
-  /// 提交新下载根（一个库事务）：[detachRows] 时先把归旧下载根的行改判根，再写根与历史根
-  /// 偏好。下载根就是库里的偏好，行与根一起提交或一起回滚。
-  Future<void> _commitDownloadSaveRoot(
-    String newRoot, {
-    required String previousActive,
-    required bool detachRows,
-  }) => database.transaction(() async {
-    if (detachRows) {
-      await _downloadRootMigrator().detach(newRootPref: newRoot);
-    }
-    final List<String> history = decodeSaveRootHistory(
-      prefsRepo.downloadSaveRootHistory,
-    );
-    await prefsRepo.setDownloadSaveRootWithHistory(
-      root: newRoot,
-      history: previousActive.isEmpty
-          ? prefsRepo.downloadSaveRootHistory
-          : encodeSaveRootHistory(<String>[previousActive, ...history]),
-    );
-  });
-
-  /// 新下载根已提交后，就地换活动根（内存状态与下载会话，不碰库）。
-  void _activateDownloadSaveRoot(
-    String newRoot, {
-    required String previousActive,
-  }) {
-    final String active = newRoot.trim().isEmpty
-        ? downloadDefaultSaveRoot
-        : newRoot.trim();
-    final TorrentSaveRoots? existing = _embeddedTorrentSaveRoots;
-    if (existing != null) {
-      _embeddedTorrentSaveRoots = existing.withActive(active);
-    } else if (active.isNotEmpty) {
-      _embeddedTorrentSaveRoots = TorrentSaveRoots(
-        active: active,
-        legacy: <String>[
-          if (previousActive.isNotEmpty) previousActive,
-          ...decodeSaveRootHistory(prefsRepo.downloadSaveRootHistory),
-        ],
-      );
-    }
-    // 会话已在跑：就地换根，绝不重建 session（重建 = 掐断当前下载与做种）。
-    final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
-    if (active.isNotEmpty && host != null) {
-      host.post('setActiveSaveRoot', host.setActiveSaveRoot(active));
-    }
-    // 用户显式改过目录，之前的启动回退警告作废。
-    _downloadSaveRootProbed = null;
-    _downloadSaveRootIssue = null;
-    _downloadSaveRootRejectedPath = null;
-    notifyListeners();
-  }
-
-  /// 在飞的 [startDownloadCenter]（并发去重用；落地后清空）。
-  Future<void>? _downloadCenterStarting;
-
-  /// 下载中心（内置引擎落盘路径 + 续传恢复 + 下载管线）的**唯一**启动入口：启动时
-  /// 与「功能模块」开关打开「浏览」时都走这里，模块门也只在这里判。
-  ///
-  /// 反馈 cliIUL82nf：以前只有 init 在「浏览」开着时起一次服务，会话中途从
-  /// [setModuleEnabled] 打开模块不补跑，[_embeddedTorrentSaveRoots] 一直是 null，
-  /// 内置引擎被判未就绪，下载后端引导还把它说成「缺少运行库」。
-  ///
-  /// 并发调用共享同一个在飞 future（init 与模块开关可能撞在一起），完成后清空，
-  /// 下次调用由 [startDownloadCenter] 自身的幂等判断兜住。失败只记日志、
-  /// 不抛：调用方都是 fire-and-forget，或（下载后端引导）随后按就绪判据重读状态。
-  Future<void> ensureDownloadCenterRunning() {
-    // 在飞的启动只对它所属的那一代算数：上一代一开始关闭，它的启动就停在当时那个 await 上
-    // （[DatabaseSession.whileOpen]），不能让新一代的调用搭它的车。
-    final DatabaseSession? session = _session;
-    final Future<void>? inFlight = _downloadCenterStarting;
-    if (inFlight != null &&
-        identical(_downloadCenterStartingSession, session)) {
-      return inFlight;
-    }
-    if (!moduleVisibility.isEnabled(ModuleId.browse)) {
-      return Future<void>.value();
-    }
-    late final Future<void> starting;
-    starting = () async {
-      try {
-        await startDownloadCenter();
-      } on Exception catch (e, s) {
-        // 启动所属的那一代在途中开始关闭：启动按设计停在那一步，不是失败，不记错误日志
-        // （与 DatabaseWorkCancelledException 同一口径）。其余一律照记。
-        final bool endedWithItsSession =
-            e is DatabaseSessionClosedException &&
-            session != null &&
-            !session.isOpen;
-        if (!endedWithItsSession) {
-          ErrorLogService.instance.log('AppModel.startDownloadCenter', e, s);
-        }
-      } finally {
-        if (identical(_downloadCenterStarting, starting)) {
-          _downloadCenterStarting = null;
-          _downloadCenterStartingSession = null;
-        }
-      }
-      // 就绪判据（[isEmbeddedTorrentReady]）随服务启动而变：让读它的 UI 重算。
-      notifyListeners();
-    }();
-    _downloadCenterStartingSession = session;
-    return _downloadCenterStarting = starting;
-  }
-
-  /// [_downloadCenterStarting] 是替哪一代启动的。
-  DatabaseSession? _downloadCenterStartingSession;
-
-  /// 启动下载中心。幂等（这一代已起过就不重起）；失败由调用方记日志，不破坏 init。
-  /// 生产代码不要直接调：走 [ensureDownloadCenterRunning]（模块门 + 并发去重）。
-  Future<void> startDownloadCenter() async {
-    // 幂等：这一代已登记过下载管线运行时（下载中心启动的最后一步）就不重起。
-    if (_videoDownloadPipelineLaunchSlot.valueOrNull != null) return;
-    // 整个启动只认它开始时的这一代：连接只取 `session.database`，偏好仓库只用这里取的
-    // 这一份，每个 await 都经 `session.whileOpen`——这一代一开始关闭，启动就停在当时那个
-    // await 上，后面的步骤（旧任务迁移、写进程级字段、建服务）不会跑到下一代的库上。已
-    // 登记的服务由这一代的关闭收掉。`test/models/download_start_generation_guard_test.dart`
-    // 守着这条写法。
-    final DatabaseSession session = _requireSession();
-    final PreferencesRepository prefs = prefsRepo;
-    final Directory baseDir = await session.whileOpen(
-      AppPaths.areaDirectory(AppStorageArea.animeDownloads),
-    );
-
-    // 内置引擎宿主：桌面 + Android（iOS 无内置引擎）。默认下载根就在下载数据根下的
-    // `content/` 子目录（分类再往下分）；TODO-1961 起用户可在设置里改成任意目录。
-    //
-    // BUG-1053：这里**只记路径，不建 session**。真正的 libtorrent session 会绑
-    // 6881 并起 DHT，对没有下载任务的用户是纯粹的网络噪声（整机延迟）。改由
-    // [_ensureEmbeddedTorrentHost] 在第一次真要用后端时懒建；管线没有任务就不
-    // 取后端，所以空闲用户永远不会走到那一步。
-    //
-    // TODO-1961：配置目录不可写/建不出时**回退默认根并记下原因**（设置页显示警告），
-    // 绝不静默把下载丢进一个写不进去的目录。默认根本身不预检——它是既有行为，
-    // 首次 add 时 prepareCategory 会建，失败路径与改动前逐字节一致。
-    final String defaultSaveRoot = await session.whileOpen(
-      _resolveDownloadDefaultSaveRoot(),
-    );
-    String configuredRoot = prefs.downloadSaveRoot.trim();
-    if (configuredRoot.isNotEmpty) {
-      final DownloadSaveRootIssue? issue = await session.whileOpen(
-        checkDownloadSaveRoot(configuredRoot),
-      );
-      if (issue != null) {
-        _downloadSaveRootIssue = issue;
-        _downloadSaveRootRejectedPath = configuredRoot;
-        configuredRoot = '';
-      }
-    }
-    _embeddedTorrentSaveRoots = resolveTorrentSaveRoots(
-      defaultRoot: defaultSaveRoot,
-      configuredRoot: configuredRoot,
-      history: decodeSaveRootHistory(prefs.downloadSaveRootHistory),
-    );
-    _embeddedTorrentResumeDir = (await session.whileOpen(
-      AppPaths.areaDirectory(EngineStorageArea.torrentFastResume),
-    )).path;
-    // 租约跟 resume 同在下载数据根下（数据根迁移时一起搬）；在下面第一次登记
-    // 之前建好，那次登记才含远程任务（没建好时 peerLeases 未报，登记不完整）。
-    final String leaseFile = path.join(baseDir.path, kPeerTorrentLeaseFileName);
-    if (_peerTorrentLeases?.file.path != leaseFile) {
-      _peerTorrentLeases = PeerTorrentLeaseStore(
-        File(leaseFile),
-        onChanged: _onPeerTorrentLeasesChanged,
-      );
-    }
-
-    // 下面的续传恢复与下载管线都可能建出内置宿主。先把两类持有者（下载任务、远程
-    // 租约）登记齐，宿主一建出来就能按完整保留集合恢复；顺序真被调乱也只是推迟恢复
-    // （登记不完整时宿主拒绝剪枝 / 恢复，登记完整时自己补做），不会删 resume。维护
-    // 扫描与 resume 周期落盘是内置引擎宿主自己的时钟（EmbeddedTorrentHost.runMaintenance），
-    // 这里不另起节拍。
-    await session.whileOpen(_refreshTorrentRetention(session));
-
-    // TODO-1961-a：上次会话留下的种子在这里接回来（续传 + 继续做种）。
-    //
-    // BUG-1053 的边界必须守住：**只有真的有种子要恢复时才建 session**。
-    // 判据是「resume 目录里有属于保留集合的 .resume 文件」——从没下载过东西的
-    // 用户永远没有这种文件，于是永远不建 session、不绑端口、不起 DHT，与
-    // BUG-1053 修复后的行为逐字节一致。
-    await session.whileOpen(_restoreEmbeddedTorrentSession(session));
-    await session.whileOpen(_launchVideoDownloadPipeline(session, prefs));
-  }
-
-  /// [session] 这一代要下载流水线运行时：先把意图登记在这一代上（见
-  /// [_videoDownloadPipelineLaunchSlot]），再经它的队列起第一套。
-  Future<void> _launchVideoDownloadPipeline(
-    DatabaseSession session,
-    PreferencesRepository prefs,
-  ) {
-    final _VideoDownloadPipelineLaunch launch = _videoDownloadPipelineLaunchSlot
-        .obtain(session, () => _VideoDownloadPipelineLaunch(session, prefs));
-    return launch.lane.run(() => _startVideoDownloadPipelineRuntime(launch));
-  }
-
-  /// 把这一代标成「要下载流水线运行时」并起第一套，不跑下载中心启动的其余步骤。
-  @visibleForTesting
-  Future<void> launchVideoDownloadPipelineForTesting() =>
-      _launchVideoDownloadPipeline(_requireSession(), prefsRepo);
-
-  /// 宿主步骤 `n1/legacy_plans_final` 这一跳的下载后端（[db] 是刚升级完的主库）。
-  ///
-  /// 这一刻偏好仓库还没加载：下载配置直接从库里读（只读）。内置引擎不现连核对——引擎
-  /// 宿主此刻还没起，懒建出来的宿主会跳过恢复、什么都列不出（旧计划因此全部绑不上，
-  /// 随后 resume 被剪掉）；旧计划的 id 就是 infohash，按安装身份直接绑定。外接后端
-  /// （qBittorrent / 下载设备）建**一个**后端实例、每个分类列一次种子，所有旧计划在这
-  /// 份快照里核对（总时长由步骤封顶，见 [kLegacyExternalSnapshotTimeout]）。
-  Future<LegacyDownloadBackend> _legacyDownloadBackend(FushiDatabase db) async {
-    final String? raw = await db.getPref(kQbConnectionConfigPrefKey);
-    final QbConnectionConfig config = effectiveTorrentConfig(
-      decodeQbConnectionConfig(
-        raw == null ? '' : PrefCodec.decode<String>(raw, ''),
-      ),
-    );
-    // 内置引擎与否按「本平台支不支持」判（不看宿主此刻就没就绪）：这一刻下载中心还没
-    // 起、内置宿主的落盘根也还没登记，按就绪判据的落点规则（[TorrentBackendFactory.placement]）
-    // 会把 `auto` 的内置用户误判成外接或「没落点」。
-    final String resolved = config.resolveBackend(
-      embeddedSupported: _supportsEmbeddedTorrent(),
-    );
-    if (resolved == QbConnectionConfig.backendEmbedded) {
-      return LegacyEmbeddedDownloadBackend(config: config);
-    }
-    final VideoDownloadBackendIdentity identity;
-    try {
-      identity = buildVideoDownloadBackendIdentity(
-        config: config,
-        resolvedBackend: resolved,
-        // 外接后端的身份不含安装 id。
-        embeddedInstallationId: '',
-      );
-    } on ArgumentError {
-      // 没配可用的外接后端（地址空 / 没选下载设备）：旧计划与订阅照样导入，标
-      // needsAttention，等用户配好后端后在面板里处理。
-      return const LegacyUnavailableDownloadBackend();
-    }
-    // 外接后端按配置精确取（[TorrentBackendFactory.exact]，与身份同一台），不走落点规则。
-    return LegacyExternalDownloadBackend(
-      config: config,
-      identity: identity,
-      snapshotCategories: legacyBackendTorrentLister(
-        () =>
-            _torrentBackends.exact(config) ??
-            (throw TorrentBackendUnreachable(
-              'no ${identity.kind} backend instance for the configured '
-              'download backend',
-            )),
-      ),
-    );
-  }
-
-  /// 宿主步骤 `n1/legacy_plans_final` 里旧订阅的落地来源：与新建订阅同一条规则
-  /// （[pickDefaultVideoDownloadSource]）。这一刻偏好仓库还没加载，默认来源偏好直接从
-  /// [db] 读。
-  static Future<int?> _legacySubscriptionTargetSourceId(
-    FushiDatabase db,
-  ) async {
-    final String? raw = await db.getPref(kVideoDownloadTargetSourceIdPrefKey);
-    final int preferred = raw == null ? 0 : PrefCodec.decode<int>(raw, 0);
-    return pickDefaultVideoDownloadSource(
-      await managedVideoDownloadSourcesIn(db),
-      preferred: preferred > 0 ? preferred : null,
-    )?.id;
-  }
-
-  /// 本机当前的落点后端（[TorrentBackendFactory.placement]，与就绪判据
-  /// [readyVideoDownloadBackend]、服务端启动解析同一条规则）及按它建的身份。新任务落点
-  /// 身份、旧任务迁移的认领、下载路径映射都从这**一个**值派生：配置已定成具体后端，
-  /// `auto` 不会原样流到别处再按另一条规则解析（BUG-5731 复审：落点按落点规则、取后端
-  /// 按 exact 规则时，`auto` + 内置不可用 + 配了 qB 的任务按 qB 身份落库、管线却取不到
-  /// 后端而卡死）。管线认领已有任务走同形状的 [TorrentBackendFactory.claim]
-  /// （[_resolveVideoDownloadBackend]）。没有落点时如实抛出「内置引擎不可用」/「后端没配好」。
-  Future<_VideoDownloadPlacement> _videoDownloadPlacement(
-    QbConnectionConfig config,
-    PreferencesRepository prefs,
-  ) async {
-    final TorrentBackendFactory backends = _torrentBackends;
-    final TorrentBackendPlacement? placement = backends.placement(config);
-    final String installationId = await prefs
-        .ensureVideoDownloadEmbeddedInstallationId();
-    if (placement == null) {
-      throwNoVideoDownloadPlacement(
-        config,
-        embeddedSupported: backends.embedded.supported,
-      );
-    }
-    return (
-      placement: placement,
-      identity: buildVideoDownloadBackendIdentity(
-        config: placement.config,
-        resolvedBackend: placement.backend,
-        embeddedInstallationId: installationId,
-      ),
-    );
-  }
-
-  /// 新任务的落点身份（[_videoDownloadPlacement] 的身份部分）。
-  Future<VideoDownloadBackendIdentity> _currentVideoDownloadBackendIdentity(
-    QbConnectionConfig config,
-    PreferencesRepository prefs,
-  ) async => (await _videoDownloadPlacement(config, prefs)).identity;
-
-  /// 当前新任务的落点：后端实例身份 + 此刻设置里的投放分类。UI 只保存此快照，
-  /// 流水线执行时还会再次对比 kind/profile/fingerprint，配置切换后不会被另一
-  /// 实例隐式接管；分类则被快照进任务行，之后该任务始终用自己那一份，不再与
-  /// 当前设置比较（BUG-1879）。
-  ///
-  /// 这里**只暴露落点**：裸身份没有「往哪投」，曾经的
-  /// `currentVideoDownloadBackendIdentity()` 让调用方能拿到一个缺分类的落点，
-  /// 已随 BUG-1879 一并删除，别再加回来。
-  Future<VideoDownloadBackendTarget> currentVideoDownloadBackendTarget() async {
-    final QbConnectionConfig config = effectiveTorrentConfig(
-      prefsRepo.qbConnectionConfig,
-    );
-    return VideoDownloadBackendTarget(
-      identity: await _currentVideoDownloadBackendIdentity(config, prefsRepo),
-      category: config.category,
-    );
-  }
-
-  /// 就绪的下载后端名（`embedded` / `qbittorrent`），null = 本机没配好。
-  ///
-  /// 下载页「添加任务」、发现页推送与互联 host 的代下载能力位共用这一个判据
-  /// （`torrentBackendReady` 只是它的 bool 视图）。「地址非空」不够：
-  /// [buildVideoDownloadBackendIdentity] 用 [normalizeQbBackendAddress] 解析身份，
-  /// 它要求 http/https scheme + 非空 host，而 qb 用户最常见的手输形式恰恰是
-  /// `127.0.0.1:8080`；两套判据一松一严时「非空」会放行 → 落库 → 身份解析抛
-  /// ArgumentError → 调用方当「未配置」再弹一次配置引导，用户出不去。
-  ///
-  /// 规则本身是引擎的落点规则（[TorrentBackendFactory.placement]，与新任务落点身份、
-  /// 管线取后端、服务端启动解析同一份解析结果）。
-  String? get readyVideoDownloadBackend => _torrentBackends
-      .placement(effectiveTorrentConfig(prefsRepo.qbConnectionConfig))
-      ?.backend;
-
-  /// 互联 host 的代下载 / 订阅面（设计 §3.3）：对端交来的任务投进本机管线。
-  /// 全部按闭包现取——管线是 fire-and-forget 起来的，host 可能先绑上端口。
-  late final AppDownloadHost appDownloadHost = AppDownloadHost(
-    database: () => database,
-    pipeline: () => _videoDownloadPipelineService,
-    backendTarget: currentVideoDownloadBackendTarget,
-    readyBackend: () => readyVideoDownloadBackend,
-    targetSourceId: _defaultVideoDownloadSourceId,
-    resourceRegistry: () => _videoResourceRegistry,
-    subscriptionService: () => _videoDownloadSubscriptionService,
-    isManagedVideoSource: (int sourceId) async =>
-        (await getManagedVideoDownloadSources()).any(
-          (MediaSourceRow s) => s.id == sourceId,
-        ),
-    pathMappings: downloadPathMappingsForProfile,
-  );
-
-  /// 视频下载默认落地的受管来源：用户选的默认来源（还可用时），否则第一个可用的；
-  /// 一个都没有 → null。对端代下载、番剧选种、`dl` 命令共用这一条规则。
-  Future<MediaSourceRow?> defaultVideoDownloadSource() async =>
-      pickDefaultVideoDownloadSource(
-        await getManagedVideoDownloadSources(),
-        preferred: prefsRepo.videoDownloadTargetSourceId,
-      );
-
-  /// [defaultVideoDownloadSource] 的 id（对端代下载 / 订阅面要的形态）。
-  Future<int?> _defaultVideoDownloadSourceId() async =>
-      (await defaultVideoDownloadSource())?.id;
+  @override
+  Future<void> runHostStep(V183HostStepId id) => _runHostStep(id);
 
   /// `/api/jobs` ASR / 字幕任务的 `videoId`（+ 播放列表集下标 [episodeIndex]）→ 本机
   /// 视频文件（host 库）。按集取文件与播放端点同一判据（[videoBookEpisodePath]）。
@@ -9450,654 +6250,9 @@ class AppModel
     return await hasLocalMediaFile(path) ? path : null;
   }
 
-  /// 只暴露当前设备可访问的本地受管视频来源，供发现页新任务/订阅选择。
-  Future<List<MediaSourceRow>> getManagedVideoDownloadSources() =>
-      managedVideoDownloadSourcesIn(database);
-
-  /// 起 [launch] 那一代的下载流水线运行时（已有一套就什么都不做）。只经
-  /// `launch.lane` 调用：同一代里的启动与重建一次只跑一个。
-  ///
-  /// 两段：先异步准备不握连接的来源 client（[prepareVideoDownloadProviders]），再在
-  /// [OwnedSlot.obtain] 的工厂里**同步**构造握连接的全部对象——登记被拒（准备途中这一代
-  /// 开始关闭）时工厂不会执行，准备好的 client 当场关掉，什么都不留。
-  Future<void> _startVideoDownloadPipelineRuntime(
-    _VideoDownloadPipelineLaunch launch,
-  ) async {
-    if (_videoDownloadPipelineRuntime != null) return;
-    final DatabaseSession session = launch.session;
-    final PreferencesRepository prefs = launch.prefs;
-    final Future<VideoDownloadProviderSet> preparing =
-        prepareVideoDownloadProviders(prefs);
-    final VideoDownloadProviderSet providers;
-    try {
-      providers = await session.whileOpen(preparing);
-    } on DatabaseSessionClosedException {
-      // 这一代在准备途中开始关闭：还在路上的那批 client 没人要了，落地后当场关。
-      unawaited(
-        preparing.then<void>(
-          (VideoDownloadProviderSet abandoned) => abandoned.close(),
-          onError: (Object _, StackTrace _) {},
-        ),
-      );
-      rethrow;
-    }
-    bool adopted = false;
-    final VideoDownloadPipelineRuntime runtime;
-    try {
-      runtime = _videoDownloadPipelineRuntimeSlot.obtain(session, () {
-        final VideoDownloadPipelineRuntime built =
-            _buildVideoDownloadPipelineRuntime(session, prefs, providers);
-        adopted = true;
-        return built;
-      });
-    } finally {
-      if (!adopted) providers.close();
-    }
-    // 钩子之前入库的任务里的 CD 从没交过：启动补交一遍（幂等，已覆盖的目录不再登记）。
-    unawaited(_replayReleaseAudioHandOff(runtime.pipeline));
-    // 上次没跑完的「转录后入库」任务从断点续跑（转录进度落在 ASR 服务自己的
-    // 任务目录里）。没有 ASR 的平台不建队列。
-    if (isAsrSupported) unawaited(audiobookTranscribeImportQueue.load());
-    // BrowsePage may have rendered while this fire-and-forget runtime was
-    // still starting. Publish the new service identity so its cached resource
-    // dependencies are rebuilt instead of remaining permanently unavailable.
-    notifyListeners();
-  }
-
-  /// 下载流水线运行时的外部来源 client（资源站 + 字幕站），按 [prefs] 当时的配置建。
-  /// 不碰数据库。中途失败时已建好的那一半当场关掉。
-  @protected
-  @visibleForTesting
-  Future<VideoDownloadProviderSet> prepareVideoDownloadProviders(
-    PreferencesRepository prefs,
-  ) async {
-    final List<TorznabIndexerConfig> torznabIndexers =
-        prefs.videoResourceTorznabConfigs;
-    // 没有内置 BT 站：资源来源只有用户添加的 BT 站（每个启用站点一个 provider，
-    // 装配点在引擎 createBtSiteResourceProviders，与无头服务端同一份）和 Torznab。
-    // 改站点配置走 [setBtSites]，它会重建整条运行时。Torznab 没有启用的索引器
-    // 就不是一个源，判据见 [torznabHasEnabledIndexer]（BUG-2818）。
-    final List<VideoResourceProvider> resourceProviders =
-        <VideoResourceProvider>[];
-    try {
-      resourceProviders.addAll(
-        await createBtSiteResourceProviders(
-          prefs.btSites,
-          createDownloadHttpClient,
-        ),
-      );
-      if (torznabHasEnabledIndexer(torznabIndexers)) {
-        resourceProviders.add(
-          TorznabClient(
-            indexers: torznabIndexers,
-            client: await createDownloadHttpClient(),
-            closesClient: true,
-          ),
-        );
-      }
-      // 字幕来源的装配判据在 [createConfiguredVideoSubtitleProviders] 一处（浏览器
-      // 扩展的查字幕桥用的是同一份工厂，不再自己判「哪家算配好了」）。
-      final List<VideoSubtitleProvider> subtitleProviders =
-          await createConfiguredVideoSubtitleProviders(
-            prefs: prefs,
-            httpClientFactory: createDownloadHttpClient,
-            supportRootProvider: AppPaths.supportRootDirectory,
-          );
-      return VideoDownloadProviderSet(
-        resources: VideoResourceRegistry(resourceProviders),
-        subtitles: VideoSubtitleRegistry(subtitleProviders),
-      );
-    } catch (_) {
-      VideoResourceRegistry(resourceProviders).close();
-      rethrow;
-    }
-  }
-
-  /// 构造 [session] 这一代的整套下载流水线运行时。**同步**，只在
-  /// [_videoDownloadPipelineRuntimeSlot] 的 `obtain` 工厂里调用；连接只取
-  /// `session.database`、偏好只用 [prefs]。中途抛错时已建好的部分逆序收掉，不留半套。
-  VideoDownloadPipelineRuntime _buildVideoDownloadPipelineRuntime(
-    DatabaseSession session,
-    PreferencesRepository prefs,
-    VideoDownloadProviderSet providers,
-  ) {
-    final FushiDatabase db = session.database;
-    // 已建好、还没交给运行时对象的部分：后面的构造抛错时逆序收掉。
-    final List<void Function()> undo = <void Function()>[];
-    try {
-      return _assembleVideoDownloadPipelineRuntime(
-        session,
-        db,
-        prefs,
-        providers,
-        undo,
-      );
-    } catch (_) {
-      for (final void Function() step in undo.reversed) {
-        step();
-      }
-      rethrow;
-    }
-  }
-
-  /// [_buildVideoDownloadPipelineRuntime] 的构造本体；每建好一个要收尾的对象就把它的收尾
-  /// 记进 [undo]。
-  VideoDownloadPipelineRuntime _assembleVideoDownloadPipelineRuntime(
-    DatabaseSession session,
-    FushiDatabase db,
-    PreferencesRepository prefs,
-    VideoDownloadProviderSet providers,
-    List<void Function()> undo,
-  ) {
-    final VideoResourceRegistry resources = providers.resources;
-    final VideoSubtitleRegistry subtitles = providers.subtitles;
-    final String configuredTmdbKey = prefs.prefOf<String>(
-      kVideoScraperTmdbApiKeyPref,
-      '',
-    );
-    final String preferredLanguage = prefs.jimakuDefaultLanguage.trim();
-    final VideoSubtitleBackfillService backfill = VideoSubtitleBackfillService(
-      registry: subtitles,
-      subtitleAligner: alignDownloadedSubtitle,
-      preferredLanguages: <String>[
-        if (preferredLanguage.isNotEmpty) preferredLanguage,
-      ],
-      defaultContentLanguage: prefs.defaultContentLanguage,
-      // 真下载前由 AI 在候选里挑先下哪几条；提供商每次调用时现解析，未指派 / 失败
-      // 都退回本地顺序（见 aiSubtitleBackfillReorder）。
-      aiReorder: aiSubtitleBackfillReorder(
-        resolveProvider: () => resolveVideoSearchAiProvider(prefs),
-      ),
-    );
-    final VideoSourceScrapeCoordinator scrape = VideoSourceScrapeCoordinator(
-      database: db,
-      config: VideoSourceScrapeGlobalConfig.fromPreferences(
-        prefs,
-        resolvedTmdbApiKey: resolveTmdbApiKey(configuredTmdbKey),
-        uiLocaleTag: appLocale.toLanguageTag(),
-      ),
-      // 下载导入后的刮削同样走离线标题索引 + Fribb id 接力（默认关是为了单测不联网）。
-      enableOfflineTitleIndex: true,
-      // 歧义 / 查无交 AI 协助；顾问每次现取指派，未指派时完全不问 AI。判定缓存
-      // 按能力键分，这个协调器终身持有也不会沿用换提供商之前的结论。
-      aiIdentityAdvisor: PreferencesAiVideoIdentityAdvisor(prefs),
-      // 刮削完成 → 给仍缺字幕的视频补字幕。刮削是全仓唯一解析出规范身份
-      // （AniDB 主身份 + TMDB/AniList crossref + 原名）的地方，而字幕准确率几乎完全取决于身份准不准
-      // ——不接这一刀，播放页只能拿文件名里的中文译名去 AniList 现猜。
-      onWorkScraped: _backfillSubtitlesForScrapedWork,
-    );
-    undo.add(scrape.close);
-    final VideoDownloadBackendCache backend = VideoDownloadBackendCache();
-    undo.add(backend.close);
-    final List<String> preferredSubtitleLanguages = <String>[
-      if (preferredLanguage.isNotEmpty) preferredLanguage,
-    ];
-    final VideoDownloadSubtitleLanguages subtitleLanguages =
-        VideoDownloadSubtitleLanguages(
-          preferred: preferredSubtitleLanguages,
-          defaultContentLanguage: prefs.defaultContentLanguage,
-        );
-    // 管线 + 订阅由引擎的下载运行时组装（与无头服务端同一个 [DownloadRuntime]）；这里
-    // 只交依赖。app 的字幕来源与全局字幕语言是这一代固定的一份（改设置整套重建）。
-    final DownloadRuntime downloads = DownloadRuntime.start(
-      DownloadRuntimeAssembly(
-        database: db,
-        prefs: prefs,
-        resourceRegistry: resources,
-        pipelineWorkerId: 'video-${generateVideoDownloadInstallationId()}',
-        subscriptionWorkerId:
-            'video-sub-${generateVideoDownloadInstallationId()}',
-        pollInterval: const Duration(seconds: 5),
-        backendResolver: (VideoDownloadJobRow job) =>
-            _resolveVideoDownloadBackend(job.backendKind, prefs, backend),
-        scrapeCoordinator: scrape,
-        subtitleSource: FixedVideoSubtitleRegistrySource(subtitles),
-        subtitleLanguages: () => subtitleLanguages,
-        // 按作品的字幕语言：读字幕工作台 / AI 下载写的每系列记忆，键与导入落库的
-        // 合集名同源；没记过就走上面的全局默认语言链。
-        subtitleLanguageResolver: _resolveVideoDownloadSubtitleLanguage,
-        subtitleAligner: alignDownloadedSubtitle,
-        // 手动添加任务（下载页「添加任务」）：非视频内容整包交发现导入执行器
-        // 按域入库；.torrent 元数据落 app 目录随任务持久化。
-        discoveryImporter: (DiscoveryMediaKind kind, List<String> paths) =>
-            discoveryImportExecutor.importPaths(kind, paths),
-        manualTorrentDirectory: Directory(
-          EngineStorageArea.manualTorrents.pathUnder(appDirectory.path),
-        ),
-        // 目标来源被删的任务重试时改绑到默认下载来源（BUG-2755）。
-        defaultTargetSourceId: _defaultVideoDownloadSourceId,
-        // 保留集合本身变了才报（引擎运行时从任务表 / 来源表观察派生，与服务端同一个
-        // 信号源）：只报 downloadJobs 这一类持有者，不顺带重读旧计划与租约。
-        downloadJobRetention: HostProvided<DownloadJobRetentionReport>(
-          (Set<String> hashes) => session.runResourceCallback<void>(
-            (SessionCallback callback) =>
-                _reportDownloadJobRetention(hashes, callback),
-          ),
-        ),
-        pipelineHooks: VideoDownloadPipelineHooks(
-          embeddedCheckpoint: HostProvided<DownloadEmbeddedCheckpoint>(
-            (VideoDownloadJobRow job) => session.runResourceCallback<void>(
-              (SessionCallback callback) =>
-                  _checkpointEmbeddedVideoDownload(job, callback),
-            ),
-          ),
-          // 「只下载」有声书（CoreAudio/TMW 合集单卷）下完：同样交执行器分类——
-          // 只有音频 → 转录后入库队列（开关关 / 本机无 ASR 时什么也不做，任务
-          // 面板的「配对」入口照旧）。
-          downloadOnlyCompleted: HostProvided<DownloadOnlyCompletedHandler>(
-            _onDownloadOnlyCompleted,
-          ),
-          updateFeed: HostProvided<UpdateFeedPublisher>(updateFeedService),
-          // 下载的原盘入库后补盘面图，与扫描导入同一份（BUG-4245）。
-          discArtwork: HostProvided<DiscCollectionReadyHook>(
-            (int collectionId, String discRootPath) =>
-                applyBlurayDiscCollectionArtwork(
-                  db,
-                  collectionId,
-                  discRootPath,
-                ),
-          ),
-          // 发布里随附的 CD / OST 交给音乐库（下载入库不走来源扫描，否则视频来源没开
-          // 自动扫描时这些音频永远进不了音乐库）。
-          releaseAudio: HostProvided<DownloadReleaseAudioHandOff>(
-            (MediaSourceRow source, List<String> audio) =>
-                adoptDownloadedReleaseAudio(
-                  db: db,
-                  intake: MusicAudioIntake(db),
-                  source: source,
-                  audioPaths: audio,
-                ),
-          ),
-          // 补搬走的外挂件里，早先被误收成「歌」的整片外挂音轨：重扫所在音乐来源对账掉。
-          releaseCompanionsRelocated:
-              HostProvided<DownloadReleaseCompanionsRelocated>(
-                (List<String> movedFrom) => rescanMusicSourcesOfMovedFiles(
-                  db: db,
-                  movedFromPaths: movedFrom,
-                  rescan: (MediaSourceRow source) => SourceLibraryScanner(
-                    db,
-                    transcribeAudiobook: null,
-                  ).scan(source),
-                ),
-              ),
-        ),
-      ),
-    );
-    undo.add(() => unawaited(downloads.dispose()));
-    final VideoDownloadJobsKeepAliveBinding keepAlive =
-        VideoDownloadJobsKeepAliveBinding(db.watchVideoDownloadJobs());
-    undo.add(() => unawaited(keepAlive.dispose()));
-    // 下载那一刻没搜到字幕的分集，过几小时再找（连载番字幕常晚一两天上传）。
-    // 起管线时立刻看一轮：移动端很少连续前台 30 分钟，只靠周期首轮基本触发不到。
-    final Timer subtitleRetryTimer = startDownloadSubtitleRetryLoop(
-      () => unawaited(_retryDownloadSubtitles(db, backfill)),
-    );
-    return VideoDownloadPipelineRuntime(
-      downloads: downloads,
-      keepAlive: keepAlive,
-      subtitleBackfill: backfill,
-      providers: providers,
-      scrape: scrape,
-      backend: backend,
-      subtitleRetryTimer: subtitleRetryTimer,
-      drainTimeout: () => session.drainTimeout,
-    );
-  }
-
-  Future<void> _replayReleaseAudioHandOff(
-    VideoDownloadPipelineService pipeline,
-  ) async {
-    try {
-      await pipeline.replayReleaseAudioHandOff();
-    } catch (e, stack) {
-      ErrorLogService.instance.log(
-        'AppModel.replayReleaseAudioHandOff',
-        e,
-        stack,
-      );
-    }
-  }
-
-  /// 每系列字幕语言记忆（`jimaku_pref_langs`）按键查；空串 / 没记过 → null。
-  ///
-  /// 键的两个来源必须同源：刮削后补字幕用合集行的名字，下载管线用
-  /// [VideoDownloadSubtitleLanguageQuery.seriesKey]（= 导入阶段将要落库的合集名）。
-  String? _seriesSubtitleLanguage(String seriesKey) {
-    final String code =
-        prefsRepo.jimakuPreferredLanguages[seriesKey]?.trim() ?? '';
-    return code.isEmpty ? null : code;
-  }
-
-  /// 下载管线字幕阶段的按作品语言解析器（见 [VideoDownloadPipelineService]）。
-  ///
-  /// 记忆键有两套写入方：字幕工作台按**合集名**写（= [VideoDownloadSubtitleLanguageQuery.seriesKey]），
-  /// 播放页单集字幕对话框按**搜索词**写（`subtitle.part.dart`，下载导入的系列
-  /// 通常就是裸标题）。两把钥匙都试，先合集名再裸标题；都没记过才回 null。
-  String? _resolveVideoDownloadSubtitleLanguage(
-    VideoDownloadSubtitleLanguageQuery query,
-  ) =>
-      _seriesSubtitleLanguage(query.seriesKey) ??
-      _seriesSubtitleLanguage(query.title.trim().toLowerCase());
-
-  /// 刮完一个作品 → 给它仍缺字幕的成员各补一条（BUG-1698）。
-  ///
-  /// 三道自然闸门，任何一道不满足就整个静默跳过（这是刮削的下游增值，不该有
-  /// 存在感）：偏好关了 / 没配任何在线字幕来源 / 该视频已经有字幕。
-  ///
-  /// 逐条串行而不是并发：一次刮削可能带来整季十几集，并发打同一个字幕站是滥用；
-  /// 而且这条路径本来就跑在刮削的后台任务里，没人在等它。
-  Future<void> _backfillSubtitlesForScrapedWork(
-    VideoScrapedWorkNotice notice,
-  ) async {
-    if (!prefsRepo.videoSubtitleBackfillAfterScrape) return;
-    final VideoSubtitleBackfillService? service = _videoSubtitleBackfillService;
-    // provider 一个都没配时 registry 是空的，搜了也只会得到空结果——别为此
-    // 探一堆视频时长。
-    if (service == null || service.registry.providers.isEmpty) return;
-
-    await backfillScrapedWorkSubtitles(
-      database: database,
-      service: service,
-      notice: notice,
-      seriesLanguage: _seriesSubtitleLanguage,
-    );
-  }
-
-  /// 外部来源、凭据、字幕语言或网络代理变化后重建 provider runtime。持久任务
-  /// 和订阅均留在 Drift；旧 worker 先释放 lease/连接，再由新配置立即对账恢复。
-  ///
-  /// BUG-1738：门闩看「这一代要不要运行时」（意图，[_videoDownloadPipelineLaunchSlot]）
-  /// 而不是 service 是否存在（结果）——后者会把「上次重启失败」冻结成永久死亡。重启失败
-  /// 记日志后返回，运行时槽位空着，但意图还在，下一次设置变更就能救活。
-  ///
-  /// 重建排在这一代的队列里（[SessionLane]）：并发的两次设置变更先后各重建一次，后一次
-  /// 一定用上最新配置，不会各建一套。这一代在重建途中开始关闭时，重建停在当时那个 await
-  /// 上，不会在正在关的连接上再建一套。
-  Future<void> reloadVideoDownloadPipelineRuntime() async {
-    // 查字幕（工作台 / 扩展桥）那套按需建的 registry 必须先作废，且**在 wanted
-    // 门闩之前**：关掉下载模块的用户永远不满足门闩，但他改 Jimaku key /
-    // OpenSubtitles 配置时同样得立刻用上新凭据（这里是所有字幕来源设置项的共同
-    // 汇合点）。
-    _disposeOnDemandSubtitleRegistry();
-    final _VideoDownloadPipelineLaunch? launch =
-        _videoDownloadPipelineLaunchSlot.valueOrNull;
-    if (launch == null) return;
-    final DatabaseSession session = launch.session;
-    await launch.lane.run(() async {
-      // 旧 worker 的收尾不受这一代关闭打断：必须等它真的放掉 lease / 连接。
-      await _videoDownloadPipelineRuntimeSlot.release();
-      if (!session.isOpen) return;
-      notifyListeners();
-      try {
-        await _startVideoDownloadPipelineRuntime(launch);
-      } on Exception catch (e, stack) {
-        // 这一代在重建途中开始关闭：不是失败（见 [ensureDownloadCenterRunning]）。
-        if (e is DatabaseSessionClosedException && !session.isOpen) return;
-        ErrorLogService.instance.log(
-          'AppModel.reloadVideoDownloadPipelineRuntime',
-          e,
-          stack,
-        );
-      }
-      notifyListeners();
-    });
-  }
-
-  /// 管线的后端解析（[_resolveVideoDownloadBackend]）的测试入口。
-  @visibleForTesting
-  Future<VideoDownloadBackendBinding?> resolveVideoDownloadBackendForTesting(
-    String jobBackendKind,
-    VideoDownloadBackendCache cache,
-  ) => _resolveVideoDownloadBackend(jobBackendKind, prefsRepo, cache);
-
-  /// 管线认领落在 [jobBackendKind] 上的任务时取的后端（[TorrentBackendFactory.claim]）：
-  /// 任务落在哪个后端就问哪个，配置定成那个具体后端、与落点同一份能力快照构造。`auto` 的
-  /// 新任务落点随内置引擎可用性翻转时，已有任务不跟着翻。是不是同一台后端由管线按身份
-  /// 指纹核对；配置已容不下它（换了后端 / 没配好）→ null，管线如实报「原后端没配置」，
-  /// 内置引擎此刻不可用则报运行库不可用。
-  Future<VideoDownloadBackendBinding?> _resolveVideoDownloadBackend(
-    String jobBackendKind,
-    PreferencesRepository prefs,
-    VideoDownloadBackendCache cache,
-  ) async {
-    final QbConnectionConfig config = effectiveTorrentConfig(
-      prefs.qbConnectionConfig,
-    );
-    final TorrentBackendFactory backends = _torrentBackends;
-    // 配置已容不下的那几种后端的连接先关掉，不留到运行时收尾。
-    cache.retainOnly(backends.admittedKinds(config));
-    final TorrentBackendPlacement claimed;
-    switch (backends.claim(config, jobBackendKind)) {
-      case TorrentBackendClaimed(:final TorrentBackendPlacement placement):
-        claimed = placement;
-      case TorrentBackendClaimEmbeddedUnavailable():
-        throw const VideoDownloadPipelineActionRequired(
-          videoDownloadEmbeddedBackendUnavailableMessage,
-        );
-      case TorrentBackendClaimUnconfigured():
-        return null;
-    }
-    final VideoDownloadBackendIdentity identity =
-        buildVideoDownloadBackendIdentity(
-          config: claimed.config,
-          resolvedBackend: claimed.backend,
-          embeddedInstallationId: await prefs
-              .ensureVideoDownloadEmbeddedInstallationId(),
-        );
-    final String cacheKey =
-        '${encodeQbConnectionConfig(claimed.config)}\u0000'
-        '${identity.fingerprint}';
-    final TorrentBackend? backend = cache.resolve(
-      claimed.backend,
-      cacheKey,
-      claimed.open,
-    );
-    if (backend == null) return null;
-    final List<VideoDownloadPathMapping> mappings =
-        downloadPathMappingsForProfile(identity.profileId);
-    return VideoDownloadBackendBinding(
-      backend: backend,
-      identity: identity,
-      pathMappings: mappings,
-    );
-  }
-
-  /// 视频库「整理文件名」（反馈 ZDYNkAP3Ln）：按刮削资料改文件名，做种的文件在
-  /// 引擎侧改名。种子可能在配置容得下的任何一台后端上（`auto` 落点翻转），所以核对
-  /// 与改名走已有内容视图（[TorrentBackendFactory.routed]）：全部持有者合并核对、每台
-  /// 按它自己配置档的路径映射换坐标、改名分派到种子所在那台；没有一台可能有种子时
-  /// 不问（内置引擎一个种子都没有时不为改名去建会话，BUG-1053）。商店合规无下载中心
-  /// 时不接后端。
-  VideoFilenameOrganizeService get videoFilenameOrganizeService =>
-      VideoFilenameOrganizeService(
-        database: database,
-        backendFactory: StoreRestrictedCapability.downloads.isAvailable
-            ? () => _torrentBackends.routed(
-                effectiveTorrentConfig(prefsRepo.qbConnectionConfig),
-              )
-            : null,
-        pathMappings: _downloadPathMappingsForBackend,
-      );
-
-  /// 某台后端（具体后端名，配置定成它）配置档的显式下载路径映射：种子的坐标只能用
-  /// 它所在那台的映射解释，不按当前落点取。
-  Future<List<VideoDownloadPathMapping>> _downloadPathMappingsForBackend(
-    String backend,
-  ) async {
-    final QbConnectionConfig config = effectiveTorrentConfig(
-      prefsRepo.qbConnectionConfig,
-    ).copyWith(backend: backend);
-    return downloadPathMappingsForProfile(
-      buildVideoDownloadBackendIdentity(
-        config: config,
-        resolvedBackend: backend,
-        embeddedInstallationId: await prefsRepo
-            .ensureVideoDownloadEmbeddedInstallationId(),
-      ).profileId,
-    );
-  }
-
-  /// 内置引擎里可能有种子（[EmbeddedTorrentBackendSource.holdsTorrents]）：会话开着、
-  /// fast-resume 目录里有种子，或下载服务还没备好 resume 目录（说不清）。
-  bool _embeddedTorrentMayHoldTorrents() {
-    final String? resumeDir = _embeddedTorrentResumeDir;
-    return _embeddedTorrentHost != null ||
-        resumeDir == null ||
-        embeddedTorrentResumeDirMayHoldTorrents(resumeDir);
-  }
-
-  /// 后端配置档 [profileId]（任务行 `backendProfileId`）的显式下载路径映射。
-  /// 任务的后端坐标只能用它**自己那台后端**的映射解释，不能用当前设置的。
-  List<VideoDownloadPathMapping> downloadPathMappingsForProfile(
-    String? profileId,
-  ) => videoDownloadPathMappingsForProfile(
-    prefsRepo.videoDownloadBackendPathMappings,
-    profileId,
-  );
-
-  /// 按 [db] 这一代读三类持有者各自的全量。只读、不写任何字段：写登记的是两类
-  /// 调用方各自的那一层——启动流程的 [_refreshTorrentRetention]、资源回调的
-  /// [_refreshTorrentRetentionInCallback]。[db] 由调用方按自己握的那一代给，这里不读
-  /// 「当前的库」。
-  Future<Map<TorrentRetentionHolder, Set<String>>> _loadTorrentRetentionReports(
-    FushiDatabase db,
-  ) async {
-    final PeerTorrentLeaseStore? leases = _peerTorrentLeases;
-    return <TorrentRetentionHolder, Set<String>>{
-      // 宿主步骤 `n1/legacy_plans_final` 还没提交时（导入失败，下次启动重做），`plans/`
-      // 里的旧计划仍是它们种子的所有者；提交后内容坏、进了隔离区的计划没有任务行认领，
-      // 同样保留（见 [pendingLegacyPlanTorrentIds]）。
-      TorrentRetentionHolder.legacyPlans: await pendingLegacyPlanTorrentIds(
-        await AppPaths.areaDirectory(AppStorageArea.animeDownloads),
-      ),
-      TorrentRetentionHolder.downloadJobs: await loadEmbeddedTorrentResumeIds(
-        db,
-      ),
-      if (leases != null)
-        TorrentRetentionHolder.peerLeases: await leases.hashes(),
-    };
-  }
-
-  /// 把一组持有者报告记进登记表，并把派生出的保留集合推给宿主。
-  Future<TorrentRetention> _recordTorrentRetention(
-    Map<TorrentRetentionHolder, Set<String>> reports,
-  ) async {
-    reports.forEach(_torrentRetention.report);
-    final TorrentRetention retention = _torrentRetention.current;
-    await _publishTorrentRetention(retention);
-    return retention;
-  }
-
-  /// 保留集合推给在跑的宿主（[EmbeddedTorrentHostClient.publishRetention]，与服务端
-  /// 同一处）。没有宿主：没有要推的对象，下一次打开按当时的登记恢复。
-  Future<void> _publishTorrentRetention(TorrentRetention retention) async =>
-      _embeddedTorrentHost?.publishRetention(retention);
-
-  /// 启动 / 恢复流程里刷新登记并返回保留集合。
-  ///
-  /// [session] 这一代在读的途中开始关闭就抛 [DatabaseSessionClosedException]、不写登记
-  /// ——上一代读到一半的报告不会晚到一步盖掉下一代刚报的那份（盖掉 = 下一次剪枝按旧
-  /// 集合删 resume）。
-  Future<TorrentRetention> _refreshTorrentRetention(
-    DatabaseSession session,
-  ) async {
-    final Future<Map<TorrentRetentionHolder, Set<String>>> load =
-        _loadTorrentRetentionReports(session.database);
-    return _recordTorrentRetention(await session.whileOpen(load));
-  }
-
-  /// 这一代的资源在存活期内发出的回调里刷新登记：读 [callback] 那一代的库、跑到底，
-  /// 这一代关闭途中也照常提交——紧接着的数据根迁移 / 退出落盘按这份集合剪枝，少刷
-  /// 一次就会把刚投递的任务的 resume 剪掉。那一代的关闭等它落地之后才算关完，下一代
-  /// 在那之后才打开，所以不会盖掉下一代的登记；万一那一代已经关完（排空超过了退出
-  /// 上限），只返回、不写登记。
-  Future<TorrentRetention> _refreshTorrentRetentionInCallback(
-    SessionCallback callback,
-  ) async {
-    final Map<TorrentRetentionHolder, Set<String>> reports =
-        await _loadTorrentRetentionReports(callback.database);
-    if (callback.sessionClosed) return _torrentRetention.current;
-    return _recordTorrentRetention(reports);
-  }
-
-  /// 租约一变就同步重报 [TorrentRetentionHolder.peerLeases]（报的是租约全量：新增
-  /// 与撤销同一条路径），并推给宿主——其间的周期 resume 快照不会剪掉刚交来的远程
-  /// 任务。租约表是进程级的、不读库，不归任何一代。
-  void _onPeerTorrentLeasesChanged(Set<String> hashes) {
-    _torrentRetention.report(TorrentRetentionHolder.peerLeases, hashes);
-    unawaited(_publishTorrentRetention(_torrentRetention.current));
-  }
-
-  /// 借给已配对设备的 BT 引擎（互联 host 的 `/api/torrent-engine`）。
-  late final AppPeerTorrentEngine appPeerTorrentEngine = AppPeerTorrentEngine(
-    leases: () => _peerTorrentLeases,
-    roots: _peerTorrentRoots,
-    backend: _peerLendableTorrentBackend,
-    traits: _peerLendableTorrentTraits,
-  );
-
-  /// 可借出的本机下载配置：本机自己借别人的引擎（`fushi_host`）时不转借，不做
-  /// 多跳链（对端绕一圈回到这里，租约、路径白名单都对不上）。
-  QbConnectionConfig? _peerLendableTorrentConfig() {
-    final QbConnectionConfig config = effectiveTorrentConfig(
-      prefsRepo.qbConnectionConfig,
-    );
-    final String resolved = config.resolveBackend(
-      embeddedSupported: _supportsEmbeddedTorrent(),
-    );
-    return resolved == QbConnectionConfig.backendFushiHost ? null : config;
-  }
-
-  TorrentBackend? _peerLendableTorrentBackend() {
-    final QbConnectionConfig? config = _peerLendableTorrentConfig();
-    return config == null ? null : _torrentBackends.exact(config);
-  }
-
-  /// 可借出后端的只读能力（`/api/pairing` 每次探测都问）：**不建 session**。
-  /// 内置引擎的运行期能力位来自 DLL 符号探测，本就不需要 session。
-  ({String backend, TorrentBackendCapabilities? capabilities})?
-  _peerLendableTorrentTraits() {
-    final QbConnectionConfig? config = _peerLendableTorrentConfig();
-    return config == null ? null : _torrentBackends.exactTraits(config);
-  }
-
-  /// 远程任务允许落盘的根：本机下载根（当前 + 历史）与本地受管视频来源根——对端
-  /// 把这些目录挂过去、配一条路径映射，下载就直接进本机的库。
-  Future<List<String>> _peerTorrentRoots() async {
-    final TorrentSaveRoots? saveRoots = _embeddedTorrentSaveRoots;
-    return <String>[
-      if (saveRoots != null) ...<String>[saveRoots.active, ...saveRoots.legacy],
-      for (final MediaSourceRow source
-          in await getManagedVideoDownloadSources())
-        source.rootPath,
-    ];
-  }
-
-  /// 发现页自动导入执行器（懒建；域导入器全接生产原语）。
-  /// 域导入器握着这一代的连接与游戏库仓储：随这一代丢弃。
-  DiscoveryImportExecutor get discoveryImportExecutor =>
-      _discoveryImportExecutorSlot.obtain(
-        _ownerScope,
-        () => DiscoveryImportExecutor(
-          // 包里有几份字幕时挑学习语言的那份（全 app 只有日语，与视频 sidecar 同源）。
-          subtitleLangCode: kLearningLanguageCode,
-          importers: buildProductionDiscoveryImporters(
-            db: database,
-            srtBookRepo: SrtBookRepository(database),
-            audiobookRepo: AudiobookRepository(database),
-            galgameRepo: galgameRepo,
-            transcribeAudiobook: _transcribeDiscoveryAudiobook,
-          ),
-        ),
-      );
-  late final OwnedSlot<DiscoveryImportExecutor> _discoveryImportExecutorSlot =
-      OwnedSlot<DiscoveryImportExecutor>(
-        'discoveryImportExecutor',
-        (DiscoveryImportExecutor _) {},
-      );
-
   /// 有声书「转录后入库」队列（懒建，app 生命周期常驻；落盘在数据库目录旁，
   /// 重启后未完成的任务从断点续跑）。
+  @override
   AudiobookTranscribeImportQueue get audiobookTranscribeImportQueue =>
       _audiobookTranscribeImportQueueSlot.obtain(
         _ownerScope,
@@ -10140,227 +6295,15 @@ class AppModel
         (AudiobookTranscribeImportQueue queue) => queue.close(),
       );
 
-  /// 导入执行器的 `transcribeAudiobook` 端口：素材库 → 转录队列 → 挡下。
-  Future<DiscoveryImportOutcome> _transcribeDiscoveryAudiobook(
-    TranscribeAudiobookPlan plan,
-  ) {
-    final SrtBookRepository srtBookRepo = SrtBookRepository(database);
-    return routeTranscribeAudiobookPlan(
-      plan,
-      asrSupported: isAsrSupported,
-      autoTranscribe: prefsRepo.audiobookAutoTranscribe,
-      transcribeWithoutContent: prefsRepo.audiobookAutoTranscribeWithoutText,
-      contentAlreadyInLibrary: (String contentPath) =>
-          isDuplicateDiscoveryAudiobookContent(database, contentPath),
-      matchMaterials: (List<String> audioPaths, String title) =>
-          matchAudiobookMaterialsForAudio(
-            audiobookMaterialService,
-            audioPaths,
-            title,
-          ),
-      importNow: (DiscoveryImportPlan matched) => switch (matched) {
-        AlignAudiobookPlan() => importDiscoveryAudiobook(
-          db: database,
-          srtBookRepo: srtBookRepo,
-          audiobookRepo: AudiobookRepository(database),
-          plan: matched,
-        ),
-        SubtitleAudiobookPlan() => importDiscoverySubtitleAudiobook(
-          db: database,
-          srtBookRepo: srtBookRepo,
-          plan: matched,
-        ),
-        _ => throw ArgumentError.value(matched, 'matched'),
-      },
-      enqueue:
-          ({
-            required List<String> audioPaths,
-            String? contentPath,
-            required String title,
-          }) => audiobookTranscribeImportQueue.enqueue(
-            audioPaths: audioPaths,
-            contentPath: contentPath,
-            title: title,
-          ),
-    );
-  }
-
-  Future<void> _onDownloadOnlyCompleted(
-    DiscoveryMediaKind kind,
-    List<String> paths,
-  ) async {
-    if (kind != DiscoveryMediaKind.audiobook) return;
-    try {
-      await discoveryImportExecutor.importPaths(kind, paths);
-    } on DiscoveryImportBlockedException catch (blocked) {
-      // 预期结果而非故障：不自动转录（开关关 / 无 ASR）且素材库也配不到字幕。
-      // 任务已正常完成，面板对这类任务给「配对」入口，与改前一致。
-      debugPrint(
-        '[audiobook-auto] download-only job left for pairing: '
-        '${blocked.blocker.name}',
-      );
-    }
-  }
-
   /// 有声书素材库（懒建）。目录由用户在设置里指定，扫描结果缓存在服务内；
   /// 改目录后调 [AudiobookMaterialService.refresh] 重扫。
+  @override
   AudiobookMaterialService get audiobookMaterialService =>
       _audiobookMaterialService ??= AudiobookMaterialService(
         readDirs: () =>
             decodeAudiobookMaterialDirs(prefsRepo.audiobookMaterialDirs),
       );
   AudiobookMaterialService? _audiobookMaterialService;
-
-  /// 发现页源注册表（懒建，app 生命周期常驻）。内置源在此登记；加源 = 加一个
-  /// adapter 实例。Sukebei（18+）默认不进「全部源」聚合，见
-  /// [discoveryDisabledSourceIds]。
-  ///
-  /// 用户自配源来自偏好：发现页与「发现来源」设置区只在初始化完成后的界面里构建，偏好
-  /// 此时已装载；没装载就建 = 读偏好直接抛（不再先建一份缺用户源的注册表、装载后再换）。
-  MediaDiscoveryService get mediaDiscoveryService => _mediaDiscoveryServiceSlot
-      .obtain(_ownerScope, _buildMediaDiscoveryService);
-
-  MediaDiscoveryService _buildMediaDiscoveryService() {
-    // 两道判据分开登记（判据本身只写在 store_compliance.dart）：
-    //  * 内置 / 预置源与用户添加的 BT 站（种子索引，落地只有 torrent）过
-    //    [StoreRestrictedCapability.externalDiscovery]——iOS 上一个都不登记；
-    //  * 用户自己填地址的服务器（OPDS / AList 站点 / Audiobookshelf）过
-    //    [userConfiguredServersAvailable]——iOS 也登记（2026-10-27 用户拍板：
-    //    App Store 5.2.3 限制的是未授权第三方来源，连接用户自己的服务器不在此列）。
-    //
-    // iOS 上没有用户服务器时注册表就是空的，而不是返回 null：设置页的「发现来源」
-    // 开关区、停用清单、发现页自身都无条件解引用本 getter，把合规边界做成一条
-    // 空指针路径只会换来一批 iOS 专属崩溃。空注册表让这些消费端自然渲染成「没有源」。
-    final bool builtInSources =
-        StoreRestrictedCapability.externalDiscovery.isAvailable;
-    final bool userServerSources = userConfiguredServersAvailable;
-    return MediaDiscoveryService(
-      sources: <MediaDiscoverySource>[
-        if (builtInSources) ..._builtInDiscoverySources(),
-        if (userServerSources) ..._userServerDiscoverySources(),
-      ],
-    );
-  }
-
-  /// 内置 / 预置发现源与用户添加的 BT 站（iOS 不登记，见 [mediaDiscoveryService]）。
-  List<MediaDiscoverySource> _builtInDiscoverySources() =>
-      <MediaDiscoverySource>[
-        CoreAudioDiscoverySource(httpClientFactory: createDownloadHttpClient),
-        // 用户添加的 BT 站：Nyaa 式站点按各自生效的发现域展开成发现源（一条
-        // 配置 = 一个源实例，停用的不登记，同 OPDS / AList 自配源）。没有内置站。
-        ...nyaaDiscoverySourcesForBtSites(
-          prefsRepo.btSites,
-          // 每次请求按当前偏好取：源实例常驻，偏好可随时改。
-          qualityFilter: () =>
-              NyaaQualityFilter.fromIndex(prefsRepo.discoveryNyaaQualityFilter),
-        ),
-        AListDiscoverySource(
-          id: 'alist-erogame',
-          displayName: 'erogame.space',
-          priority: 20,
-          baseUrl: 'https://alist.erogame.space',
-          kinds: const <DiscoveryMediaKind>{DiscoveryMediaKind.game},
-        ),
-        ShinnkuDiscoverySource(),
-      ];
-
-  /// 用户自己填地址的服务器展开成的发现源（iOS 也登记，见 [mediaDiscoveryService]）。
-  /// 只在偏好就绪后调用。
-  List<MediaDiscoverySource> _userServerDiscoverySources() =>
-      <MediaDiscoverySource>[
-        // 用户自配的 OPDS 服务器：**运行期**由偏好展开，一条配置 = 一个源
-        // 实例。停用的条目直接不进注册表（而不是进了再靠停用清单挡）——
-        // 源开关列表遍历的就是本注册表，两套「关掉」的语义并存只会让设置页
-        // 出现一个既在清单里又被排除的幽灵条目。
-        for (final OpdsServerConfig server in prefsRepo.discoveryOpdsServers)
-          if (server.enabled)
-            OpdsDiscoverySource(
-              config: server,
-              // 用户填的是服务端根 / 网页地址、探测打通了真正的目录端点时
-              // 写回（BUG-3525）。只落偏好不重建注册表：本实例已在内存里记住
-              // 打通的地址，重建只会打断正在进行的浏览。
-              onCatalogUrlResolved: (Uri resolved) => unawaited(
-                prefsRepo.setDiscoveryOpdsCatalogUrl(server.id, resolved),
-              ),
-            ),
-        // 用户自配的 AList / OpenList 站点：同上，一条配置 = 一个源实例。
-        for (final AListSiteConfig site in prefsRepo.discoveryAListSites)
-          if (site.enabled) AListDiscoverySource.fromConfig(site),
-        // 用户自配的 Audiobookshelf 服务器：同上。未登录的不登记——那样的源每次
-        // 浏览都必然以「未登录」失败，挂在来源下拉里只是一个必红的徽标。
-        for (final AudiobookshelfServerConfig server
-            in prefsRepo.discoveryAudiobookshelfServers)
-          if (server.enabled && server.isSignedIn)
-            AudiobookshelfDiscoverySource(
-              config: server,
-              // 共享实例：与书库里的 ABS 标签页、流式播放共用同一份轮换中的令牌。
-              sharedApi: audiobookshelfApis.apiFor(server),
-            ),
-      ];
-
-  /// 注册表的源按这一代的偏好装配，自己还有 HTTP client：本代关闭或配置变更重建时
-  /// close 并清槽（不 close 的话每改一次配置就漏一个 client）。它不握连接，库还没开
-  /// （偏好未就绪）时也要能建，见 [_ownerScope]。
-  late final OwnedSlot<MediaDiscoveryService> _mediaDiscoveryServiceSlot =
-      OwnedSlot<MediaDiscoveryService>(
-        'mediaDiscoveryService',
-        (MediaDiscoveryService service) => service.close(),
-      );
-
-  /// 重建发现源注册表：用户增删改 OPDS 服务器后必须调。
-  ///
-  /// 注册表是**构造期快照**（懒建后 app 生命周期常驻），不重建的话新加的服务器
-  /// 要等下次冷启动才出现——与视频域资源 provider 同一个坑（[setBtSites] 改完必须
-  /// 重建下载流水线运行时）。
-  ///
-  /// 旧实例先 close 再丢弃，否则每改一次配置就漏一个 HTTP client。
-  Future<void> reloadDiscoverySources() async {
-    await _mediaDiscoveryServiceSlot.release();
-    notifyListeners();
-  }
-
-  /// 增删改一台 OPDS 服务器后的统一写回口：落偏好 → 重建注册表。
-  ///
-  /// 只经这一个入口，免得每个调用点各写一遍「写完别忘了重建」——忘了的那次
-  /// 表现为「我明明保存了，发现页里却没有」。
-  Future<void> setDiscoveryOpdsServers(
-    Iterable<OpdsServerConfig> servers,
-  ) async {
-    await prefsRepo.setDiscoveryOpdsServers(servers);
-    await reloadDiscoverySources();
-  }
-
-  /// 增删改一个 AList / OpenList 站点后的统一写回口（同 [setDiscoveryOpdsServers]）。
-  Future<void> setDiscoveryAListSites(Iterable<AListSiteConfig> sites) async {
-    await prefsRepo.setDiscoveryAListSites(sites);
-    await reloadDiscoverySources();
-  }
-
-  /// 增删改 Audiobookshelf 服务器后的统一写回口（同 [setDiscoveryOpdsServers]）。
-  Future<void> setDiscoveryAudiobookshelfServers(
-    Iterable<AudiobookshelfServerConfig> servers,
-  ) async {
-    await prefsRepo.setDiscoveryAudiobookshelfServers(servers);
-    audiobookshelfApis.retainOnly(prefsRepo.discoveryAudiobookshelfServers);
-    await reloadDiscoverySources();
-  }
-
-  /// 每台 Audiobookshelf 服务器一个共享协议层实例（令牌轮换不能被多个实例踩）。
-  /// 其它地方要访问 ABS 一律经它借，见 [AudiobookshelfApiRegistry]。
-  AudiobookshelfApiRegistry get audiobookshelfApis =>
-      _audiobookshelfApisSlot.obtain(
-        _processLifetime,
-        () => AudiobookshelfApiRegistry(
-          // 调用时现取这一代的偏好仓库（注册表活过换库）。
-          persistTokens: (String configId, AudiobookshelfTokens tokens) =>
-              prefsRepo.setDiscoveryAudiobookshelfTokens(configId, tokens),
-        ),
-      );
-  late final OwnedSlot<AudiobookshelfApiRegistry> _audiobookshelfApisSlot =
-      OwnedSlot<AudiobookshelfApiRegistry>(
-        'audiobookshelfApis',
-        (AudiobookshelfApiRegistry registry) => registry.close(),
-      );
 
   /// 字幕书的远端音频绑定 → 可播放的流式接缝；服务器配置已删 / 已登出 / 不是
   /// Audiobookshelf 时返回 null（调用方当作「没有可播放的音频」）。
@@ -10396,7 +6339,7 @@ class AppModel
     for (final AudiobookshelfServerConfig server
         in prefsRepo.discoveryAudiobookshelfServers) {
       if (server.id == binding.serverConfigId) {
-        return audiobookshelfApis.apiFor(server);
+        return discoveryHost.audiobookshelfApis.apiFor(server);
       }
     }
     return null;
@@ -10405,342 +6348,6 @@ class AppModel
   /// 起会话用的解析器：本机书照旧，绑在服务器上的字幕书走流式。
   AudiobookSessionLauncher newAudiobookSessionLauncher() =>
       AudiobookSessionLauncher(database, remoteResolver: remotePlaybackFor);
-
-  /// 「全部源」聚合排除的源 id（用户显式单选某源时不受限）。
-  Set<String> get discoveryDisabledSourceIds => <String>{
-    for (final String id in prefsRepo.discoveryDisabledSources.split(','))
-      if (id.trim().isNotEmpty) id.trim(),
-  };
-
-  /// 旧内置 BT 站的一次性升级迁移（判据与规则见引擎 `bt_site_legacy_migration.dart`）。
-  ///
-  /// 老用户信号：首页首帧写的 `first_time_setup` / 新手引导写的 `onboarding_completed`
-  /// 已落过盘（与 [PreferencesRepository.settleSrsMiningTargetInstallDefault] 同一判据；
-  /// 本方法先于首页跑，全新安装此时两者都不存在），或旧内置源的启停偏好、订阅 / 任务
-  /// 上引用旧内置 provider id 的数据。iOS 上旧版从没有发现源 / 下载中心，对应的站点不迁。
-  Future<void> _settleLegacyBuiltinBtSites() async {
-    // 偏好在 try 外读：下面的 catch 只兜迁移本身的失败，不兜「偏好没装载」。
-    final PreferencesRepository prefs = prefsRepo;
-    bool stored(String key) => prefs.getPref(key, defaultValue: null) != null;
-    final bool existingInstall =
-        stored('first_time_setup') || stored('onboarding_completed');
-    try {
-      await runLegacyBuiltinBtSitesMigration(
-        prefs,
-        existingInstall: existingInstall,
-        usage: await scanLegacyBtSourceUsage(_database),
-        hostHadDiscoverySources:
-            StoreRestrictedCapability.externalDiscovery.isAvailable,
-        hostHadResourceSearch: StoreRestrictedCapability.downloads.isAvailable,
-        onDecodeError: (Object error, StackTrace stack) => ErrorLogService
-            .instance
-            .log('AppModel.settleLegacyBuiltinBtSites.decode', error, stack),
-      );
-    } on Object catch (error, stack) {
-      // 迁移失败不能拖垮启动；标记没写，下次启动重试。
-      ErrorLogService.instance.log(
-        'AppModel.settleLegacyBuiltinBtSites',
-        error,
-        stack,
-      );
-    }
-  }
-
-  /// 增删改 / 启停 / 重新检测 BT 站后的统一写回口：落偏好 → 重建下载流水线
-  /// 运行时（资源 provider 是构造期快照）→ 重建发现源注册表 → 唤醒因「没有
-  /// 可用 BT 站」暂停的订阅（新站点下一次检查立刻接上，不等节流间隔）。
-  Future<void> setBtSites(Iterable<BtSiteConfig> sites) async {
-    await prefsRepo.setBtSites(sites);
-    await reloadVideoDownloadPipelineRuntime();
-    await reloadDiscoverySources();
-    final VideoDownloadSubscriptionService? subscriptions =
-        _videoDownloadSubscriptionService;
-    if (subscriptions != null) {
-      unawaited(
-        subscriptions.wakeBtSiteMissingSubscriptions().catchError(
-          (Object error, StackTrace stack) => ErrorLogService.instance.log(
-            'AppModel.setBtSites.wake',
-            error,
-            stack,
-          ),
-        ),
-      );
-    }
-    notifyListeners();
-  }
-
-  /// 自动识别一个 BT 站地址是哪种站点（添加 / 重新检测）。失败抛
-  /// [BtSiteProbeException]，界面只显示中性提示。给了 [parser]（用户导入的解析
-  /// 规则）就不自动识别，改为按规则验证，[cookie] 随请求发给站点。
-  Future<BtSiteProbeResult> detectBtSite(
-    String url, {
-    bool allowInsecureHttp = false,
-    BtSiteParserRule? parser,
-    String cookie = '',
-  }) async {
-    final http.Client client = await createDownloadHttpClient();
-    try {
-      return await probeBtSite(
-        url,
-        client: client,
-        allowInsecureHttp: allowInsecureHttp,
-        parser: parser,
-        cookie: cookie,
-      );
-    } finally {
-      client.close();
-    }
-  }
-
-  /// 设置页「测试搜索」：用 [query] 在 [site] 上搜一次它生效的第一个视频域，返回
-  /// 条数；失败抛 [ExternalProviderFailure]（或底层异常）。站点没有生效的视频域
-  /// 时返回 null（只用于发现页的站点没有资源搜索可测）。
-  Future<int?> testBtSiteSearch(
-    BtSiteConfig site, {
-    String query = 'test',
-  }) async {
-    final http.Client client = await createDownloadHttpClient();
-    final VideoResourceProvider? provider = createBtSiteResourceProvider(
-      site.copyWith(enabled: true),
-      client,
-    );
-    if (provider == null) {
-      // 没有 provider 接手 client，就没人会关它。
-      client.close();
-      return null;
-    }
-    try {
-      final VideoDiscoveryCategory category = provider.categories.first;
-      final ProviderBatchResult<VideoResourceCandidate> result = await provider
-          .search(
-            VideoResourceSearchRequest(
-              query: query,
-              media: VideoMediaReference(
-                providerId: 'bt-site-test',
-                mediaId: 'bt-site-test',
-                mediaKind: category == VideoDiscoveryCategory.movie
-                    ? VideoMetadataMediaKind.movie
-                    : VideoMetadataMediaKind.tv,
-                discoveryCategory: category,
-                title: query,
-              ),
-              limit: 100,
-            ),
-          );
-      if (result.isTotalFailure) throw result.failures.first;
-      return result.items.length;
-    } finally {
-      provider.close();
-    }
-  }
-
-  /// 开/关一个发现源。停用清单是逗号分隔的字符串，读写都只经这一个入口，
-  /// 免得每个调用点各写一份 split/join。
-  Future<void> setDiscoverySourceEnabled(String sourceId, bool enabled) async {
-    await prefsRepo.setDiscoveryDisabledSources(
-      _toggleDisabledId(discoveryDisabledSourceIds, sourceId, enabled),
-    );
-    notifyListeners();
-  }
-
-  static String _toggleDisabledId(
-    Set<String> current,
-    String sourceId,
-    bool enabled,
-  ) {
-    final Set<String> next = <String>{...current};
-    if (enabled) {
-      next.remove(sourceId);
-    } else {
-      next.add(sourceId);
-    }
-    final List<String> sorted = next.toList()..sort();
-    return sorted.join(',');
-  }
-
-  /// 发现页直链下载队列（懒建，app 生命周期常驻——关闭发现页不中断下载，
-  /// 语义同 [mangaDownloadService]）。
-  DiscoveryDownloadQueue get discoveryDownloadQueue {
-    final ResourceScope scope = _ownerScope;
-    final DiscoveryDownloadQueue queue = _discoveryDownloadQueueSlot.obtain(
-      scope,
-      _buildDiscoveryDownloadQueue,
-    );
-    // BUG-2714：队列有未结束任务时挂下载保活（后登记先收：保活先于队列撤）。
-    _discoveryDownloadKeepAliveSlot.obtain(
-      scope,
-      () => DiscoveryDownloadKeepAliveBinding(queue),
-    );
-    return queue;
-  }
-
-  DiscoveryDownloadQueue _buildDiscoveryDownloadQueue() =>
-      DiscoveryDownloadQueue(
-        resolvePayload: (DiscoveryResourceItem item) {
-          // 直链条目（控制通道 `dl add <url>`）没有发现源，payload 入队时已物化。
-          final DiscoveryHttpPayload? direct = directLinkPayloadOf(item);
-          if (direct != null) return Future<DiscoveryPayload>.value(direct);
-          final MediaDiscoverySource? source = mediaDiscoveryService.sourceById(
-            item.sourceId,
-          );
-          if (source == null) {
-            throw StateError('unknown discovery source: ${item.sourceId}');
-          }
-          return source.resolvePayload(item);
-        },
-        importer: (DiscoveryDownloadTask task, File file) =>
-            discoveryImportExecutor.importDownload(task, file),
-        // BUG-4354：下载网关回人机验证挑战时弹 WebView 解题（UI 装好解题器前为 null）。
-        challengeSolver: DownloadGatewayChallengeGate.solve,
-      );
-
-  late final OwnedSlot<DiscoveryDownloadQueue> _discoveryDownloadQueueSlot =
-      OwnedSlot<DiscoveryDownloadQueue>(
-        'discoveryDownloadQueue',
-        (DiscoveryDownloadQueue queue) => queue.dispose(),
-      );
-  late final OwnedSlot<DiscoveryDownloadKeepAliveBinding>
-  _discoveryDownloadKeepAliveSlot =
-      OwnedSlot<DiscoveryDownloadKeepAliveBinding>(
-        'discoveryDownloadKeepAlive',
-        (DiscoveryDownloadKeepAliveBinding binding) => binding.dispose(),
-      );
-
-  /// 发现页下载的落盘目录（与 torrent 同根：用户配置的下载根 → 默认根
-  /// [downloadDefaultSaveRoot]，再按媒体域分子目录）。
-  ///
-  /// 默认根与下载中心共用 [_resolveDownloadDefaultSaveRoot] 这一个派生点，但**不**
-  /// 依赖下载中心已启动：iOS 没有下载中心却可以从用户自配服务器下载，「浏览」模块
-  /// 关掉的桌面 / Android 同理；以前读的是只在下载中心启动时才赋值的字段，这些情况下
-  /// 根是空串，落点退化成相对路径 `discovery/<kind>`，任务永远失败。
-  Future<String> discoveryDownloadDirFor(DiscoveryMediaKind kind) async =>
-      (await currentDownloadLayout()).discoveryPath(kind.name);
-
-  /// The pipeline persists `stage=download` only after this checkpoint. This
-  /// closes the one-minute periodic-save gap where an unclean app exit could
-  /// leave Drift tracking a torrent that the embedded engine cannot restore.
-  ///
-  /// [callback] 指向发起这次投递的流水线所属的那一代。这是那一代的资源发出的回调，不是
-  /// 启动流程：那一代关闭途中（流水线正在排空）也必须完整跑完——保留集合刷新、resume
-  /// 落盘，然后流水线才把 `stage=download` 写进库。
-  Future<void> _checkpointEmbeddedVideoDownload(
-    VideoDownloadJobRow job,
-    SessionCallback callback,
-  ) async {
-    if (job.backendKind != QbConnectionConfig.backendEmbedded) return;
-    final EmbeddedResumeSnapshotSaver? save = embeddedResumeSnapshotSaver;
-    if (save == null) return;
-    try {
-      await _refreshTorrentRetentionInCallback(callback);
-      await save(force: true);
-    } catch (e) {
-      debugPrint('[torrent] post-enqueue resume checkpoint failed: $e');
-    }
-  }
-
-  /// TODO-1961-a：启动时按需恢复上次的内置引擎会话。
-  /// 没有可恢复的种子就**不建 session**（见 BUG-1053）。
-  ///
-  /// 保留集合读自 [session] 这一代的库；这一代在途中开始关闭就停下（见
-  /// [DatabaseSession.whileOpen]），不拿上一代的集合去恢复 / 剪枝。
-  Future<void> _restoreEmbeddedTorrentSession(DatabaseSession session) async {
-    final String? resumeDir = _embeddedTorrentResumeDir;
-    if (resumeDir == null || !_supportsEmbeddedTorrent()) return;
-    final TorrentRetention retention = await session.whileOpen(
-      _refreshTorrentRetention(session),
-    );
-    final Set<String> planIds = retention.keep ?? const <String>{};
-    if (planIds.isEmpty) return;
-    bool hasRestorable = false;
-    try {
-      final Directory dir = Directory(resumeDir);
-      if (!await session.whileOpen(dir.exists())) return;
-      final List<FileSystemEntity> entries = await session.whileOpen(
-        dir.list().toList(),
-      );
-      for (final FileSystemEntity entity in entries) {
-        if (entity is! File || !entity.path.endsWith('.resume')) continue;
-        final String id = path
-            .basenameWithoutExtension(entity.path)
-            .toLowerCase();
-        if (planIds.contains(id)) {
-          hasRestorable = true;
-          break;
-        }
-      }
-    } on FileSystemException {
-      return;
-    }
-    if (!hasRestorable) return;
-    // 宿主按当前保留集合打开（完整即恢复）；别处先建出来、当时登记还不完整而
-    // 跳过了恢复的宿主，在上面那次登记推送里已经补做过。
-    await session.whileOpen(_ensureEmbeddedTorrentHost());
-  }
-
-  /// 下载运行时报来 downloadJobs 这一类持有者的新全量（保留集合本身变了才报）：记进登记
-  /// 并推给宿主。[callback] 那一代已关完时不写——上一代的报告不能盖掉下一代刚报的那份。
-  Future<void> _reportDownloadJobRetention(
-    Set<String> hashes,
-    SessionCallback callback,
-  ) async {
-    if (callback.sessionClosed) return;
-    await _recordTorrentRetention(<TorrentRetentionHolder, Set<String>>{
-      TorrentRetentionHolder.downloadJobs: hashes,
-    });
-  }
-
-  /// 本次安装的内置引擎运行库能否加载（本平台支持 + DLL 能加载）。**只看运行库**，
-  /// 与下载服务起没起无关——下载后端引导的「缺少运行库」只能据此判断。
-  ///
-  /// 反馈 cliIUL82nf：以前只有 [isEmbeddedTorrentReady] 一个判据，它把「DLL 能否
-  /// 加载」与「下载服务已备好落盘路径」用 `&&` 合在一起，服务没起时短路、根本不
-  /// 探测 DLL，引导就把「服务未启动」误报成「本次安装缺少内置引擎运行库」。
-  ///
-  /// BUG-1053：这是**能力探测**，不代表已经开了 session。探测只加载 DLL、不碰网络，
-  /// 真会话由 [_ensureEmbeddedTorrentHost] 在要下载时才建。
-  bool get isEmbeddedTorrentRuntimeAvailable =>
-      _embeddedTorrentHost != null ||
-      (supportsEmbeddedTorrent && probeEmbeddedTorrentCapabilities() != null);
-
-  /// DLL 探测本体（只加载引擎、不建 session、结果由宿主缓存）：可加载时带回能力位，
-  /// 不可加载 → null。「运行库在不在」与「能力快照」都只从这一处来，单独成方法只为让
-  /// 测试在没有原生库的环境里替换掉它（两者不会一真一假）。
-  @protected
-  EmbeddedTorrentHostCapabilities? probeEmbeddedTorrentCapabilities() =>
-      EmbeddedTorrentHost.probeCapabilities();
-
-  /// 下载服务是否已为内置引擎备好落盘路径（下载根 + resume 目录），且本进程没有
-  /// 为数据根迁移把引擎释放掉。与 [_embeddedTorrentHostCapabilities] 同一判据：
-  /// 这一位为假时懒建入口必然交不出内置后端。
-  bool get isEmbeddedTorrentHostPrepared =>
-      !_embeddedTorrentReleasedForDataRootMove &&
-      _embeddedTorrentSaveRoots != null &&
-      _embeddedTorrentResumeDir != null;
-
-  /// 内置引擎此刻能不能接任务：运行库可用 **且** 下载服务已备好路径（或 session
-  /// 已经开着）。新任务的后端选择、上传同意弹窗、后端身份都看这一位；要回答
-  /// 「运行库在不在」用 [isEmbeddedTorrentRuntimeAvailable]。
-  bool get isEmbeddedTorrentReady =>
-      _torrentBackends.availability.embeddedReady;
-
-  /// 下载对话框、任务面板、种子详情、下载设置用的后端（[TorrentBackendFactory.routed]）：
-  /// 投递新任务 / 探测 / 顶层的投递类能力位问落点那一台（与
-  /// [TorrentBackendFactory.forEnqueue] 同一条规则），列表合并配置容得下的全部后端、对单个种子的操作分派到它所在的那台
-  /// （`auto` 落点翻转后旧任务仍在原来那台，面板照样看得到、动得了）。针对某一颗种子
-  /// 的能力判定与会话读数走 [RoutedTorrentBackend.capabilitiesOf] /
-  /// [RoutedTorrentBackend.backendFor]，所以静态类型就是 [RoutedTorrentBackend]。调用方
-  /// 用完须 `close()`（内置引擎的视图 close 不连累常驻 session）。
-  RoutedTorrentBackend createTorrentBackend(QbConnectionConfig config) =>
-      _torrentBackends.routed(config);
-
-  /// 本平台是否具备内置 libtorrent 引擎。UI（后端选择器 / 配置引导）与运行时
-  /// 后端解析共用同一判据，别再各处手抄一份 `Platform.isXxx` 串。
-  bool get supportsEmbeddedTorrent => _supportsEmbeddedTorrent();
-
-  /// 内置 libtorrent 支持的平台：桌面 + Android（`libfushi_torrent_ffi.so`
-  /// 经 jniLibs 随包）。iOS 不支持：从不构建也从不打包内置引擎产物。
-  bool _supportsEmbeddedTorrent() =>
-      hostPlatform.isDesktop || hostPlatform.isAndroid;
 
   // 注：远端视频播放偏好（调轴/音轨/副字幕源/副字幕调轴）不再走本层门面——统一
   // 落 `video_remote_*_` prefs 键对（播放偏好同步泛化批，键定义在
@@ -10795,260 +6402,6 @@ class AppModel
     notifyListeners();
   }
 
-  // ── dictionary import (delegated to DictionaryImportManager) ────────
-
-  Future<void> importDictionaryFromDirectory({
-    required Directory directory,
-    required ValueNotifier<String> progressNotifier,
-    required ValueNotifier<int?> countNotifier,
-    required ValueNotifier<int?> totalNotifier,
-    required Function() onImportSuccess,
-    VoidCallback? onMemoryError,
-  }) => _dictImportManager.importFromDirectory(
-    directory: directory,
-    progressNotifier: progressNotifier,
-    countNotifier: countNotifier,
-    totalNotifier: totalNotifier,
-    onImportSuccess: onImportSuccess,
-    lowMemoryMode: prefsRepo.lowMemoryMode,
-    onMemoryError: onMemoryError,
-  );
-
-  Future<void> importDictionary({
-    required File file,
-    required ValueNotifier<String> progressNotifier,
-    required Function() onImportSuccess,
-    List<File> cssFiles = const [],
-    List<Directory> fontDirs = const [],
-    VoidCallback? onMemoryError,
-    // TODO-609：在线更新走 force=true（同名直接重导）+ sourceOverride（catalog 的
-    // 下载/index URL 回填来源）。默认 null/false，本地导入向后兼容、行为不变。
-    bool forceReplaceExisting = false,
-    Map<String, String>? sourceOverride,
-    // BUG-1595：更新入口传入被点击的词典作显式替换目标——新包标题变化（如标题
-    // 携带版本号）时仍替换该目标而非按 title 误判成新增。普通导入不传，行为不变。
-    Dictionary? replaceTarget,
-  }) async {
-    try {
-      await _dictImportManager.importFromFile(
-        file: file,
-        progressNotifier: progressNotifier,
-        onImportSuccess: onImportSuccess,
-        lowMemoryMode: prefsRepo.lowMemoryMode,
-        cssFiles: cssFiles,
-        fontDirs: fontDirs,
-        onMemoryError: onMemoryError,
-        forceReplaceExisting: forceReplaceExisting,
-        sourceOverride: sourceOverride,
-        replaceTarget: replaceTarget,
-      );
-    } finally {
-      // BUG-1492：词典集合变了，已经渲染在屏上的查词结果还停在旧集合上。缓存失效由
-      // dictRepo 的写/删路径负责，这里只负责把「重查一次」推给已打开的查词页/弹窗，
-      // 与 delete / reorder 路径对称（BUG-355）。放 finally：覆盖导入失败时旧词典可能
-      // 已被删掉，那种半状态同样必须让 UI 重查，不能停在更旧的结果上。
-      dictionarySearchAgainNotifier.notifyListeners();
-    }
-  }
-
-  // ── dictionary auto-update (TODO-861③, ported from Hoshi 94d0c41) ────
-
-  /// TODO-861③：启动时 check-due 自动更新词典（前台、静默、不弹错）。先用纯函数
-  /// [shouldAutoUpdateDictionaries] 守门（未开 / 未到期 / 无可更新 / 正忙 → 直接
-  /// 返回），再逐本拉远端 index 比 revision、有新版才下载 force 重导。**失败不中断
-  /// 整批**（逐本 try/catch 收集失败）；整批检查完成（无新版也算完成）才写
-  /// `lastDictionaryUpdateAt`，任一本检查/重导失败则不推进时间，留待下次启动重试。
-  /// 复用手动更新同款「下载→force 重导（保留 order/hidden/collapsed）」链路。
-  ///
-  /// BUG-1500：整批跑在 [dictionaryDownloadController] 的互斥 `run` 里。此前的再入
-  /// 守卫是本类私有的 `_autoUpdateInProgress`，而手动下载用的是词典页私有的
-  /// `_isDownloading`——两个 bool 互不感知，用户在词典页点「更新」的同时启动 hook 正
-  /// 在静默更新同一本词典时，两条流程会同时使用**同一个** `<资源目录>/import_temp`
-  /// 暂存目录，后者的 `deleteSync(recursive: true)` 直接把前者正在写的暂存删掉；更糟
-  /// 的是两边都会「删旧目录 + 删 meta 再 publish」，交错执行能落成「旧的已删、新的没
-  /// 落地」。收进同一把锁后，谁先谁独占，另一条直接跳过（自动更新本就是 check-due，
-  /// 跳过一轮下次启动重来，零损失）。
-  Future<void> maybeAutoUpdateDictionaries() async {
-    if (!prefsRepo.autoUpdateDictionaries) return;
-    final List<Dictionary> updatable = dictRepo.dictionaries
-        .where((Dictionary d) => d.isUpdatable)
-        .toList();
-    if (!shouldAutoUpdateDictionaries(
-      now: DateTime.now(),
-      lastUpdate: prefsRepo.lastDictionaryUpdateAt,
-      interval: prefsRepo.dictionaryUpdateInterval,
-      hasUpdatable: updatable.isNotEmpty,
-      isBusy: dictionaryDownloadController.isBusy,
-    )) {
-      return;
-    }
-    await dictionaryDownloadController.run(
-      initialMessage: t.dict_update_checking,
-      body: (DictionaryDownloadJob job) async {
-        int completedCount = 0;
-        for (final Dictionary dictionary in updatable) {
-          // 用户在状态行/进度框里按了取消 → 本间边界停整批（当前这本已完整发布）。
-          if (job.isCancelled) break;
-          try {
-            job.markDownloadPhase();
-            job.message.value = t.dict_update_checking;
-            final DictionaryRemoteIndexResult remote =
-                await DictionaryUpdateService.fetchRemoteIndexResult(
-                  dictionary.indexUrl,
-                );
-            if (!remote.succeeded) {
-              debugPrint(
-                '[Fushi] auto dict update could not check '
-                '${dictionary.name}',
-              );
-              continue;
-            }
-            if (!DictionaryUpdateService.needsUpdate(
-              dictionary.revision,
-              remote.revision,
-            )) {
-              completedCount++;
-              continue;
-            }
-            await redownloadAndReimportDictionary(dictionary, remote, job);
-            completedCount++;
-          } on Exception catch (e, stack) {
-            if (DictionaryDownloadController.isCancellation(e)) break;
-            // 单本失败不中断其余（移植 Hoshi 的 failures-collect 语义）。
-            ErrorLogService.instance.log(
-              'AppModel.autoUpdateDictionary',
-              e,
-              stack,
-            );
-            debugPrint(
-              '[Fushi] auto dict update failed for '
-              '${dictionary.name}: $e',
-            );
-          }
-        }
-        // BUG-1281：检查成功且无需更新也是完整成功；旧逻辑只在真正重导过词典时写
-        // 时间，导致长期没有新版的用户永远显示“从未”并在每次启动重复联网。
-        if (didCompleteDictionaryAutoUpdateBatch(
-          totalCount: updatable.length,
-          completedCount: completedCount,
-        )) {
-          await prefsRepo.setLastDictionaryUpdateAt(DateTime.now());
-        }
-        // 静默路径：不弹结果 toast（TODO-861③ 的原语义，失败也不打扰）。
-        return null;
-      },
-    );
-  }
-
-  /// 静默下载 + force 重导单本词典（复用手动链路语义：保留 order/hidden/collapsed，
-  /// 回填 isUpdatable/URL 来源）。进度写进 [job] 的 notifier，让「后台正在更新什么」
-  /// 在词典页状态行 / 进度框里可见且可取消（下载阶段）。
-  ///
-  /// BUG-2707：下载地址与回写来源都取自 [remote]（远端 index 声明的新版地址），
-  /// 本地记录的旧 downloadUrl 可能钉在旧版本目录，拿它下载等于重导旧包。
-  ///
-  /// 公开给桌面 CLI 的 `dict update`（`ctl_dictionary_routes.dart`）复用，与启动期
-  /// 自动更新同一条「下载 → 显式替换目标重导」链路，不另写一套。
-  Future<void> redownloadAndReimportDictionary(
-    Dictionary dictionary,
-    DictionaryRemoteIndexResult remote,
-    DictionaryDownloadJob job,
-  ) async {
-    final Directory tempDir = Directory(
-      path.join(dictionaryResourceDirectory.path, 'auto_update_temp'),
-    );
-    try {
-      job.markDownloadPhase();
-      job.progress.value = 0;
-      job.message.value = t.dict_update_updating(name: dictionary.name);
-      final Map<String, String> sourceOverride = remote.updatedSourceMetadata(
-        localDownloadUrl: dictionary.downloadUrl,
-        localIndexUrl: dictionary.indexUrl,
-      );
-      final File zipFile = await DictionaryDownloader.download(
-        url: remote.resolveDownloadUrl(dictionary.downloadUrl),
-        tempDir: tempDir,
-        progressNotifier: job.progress,
-        cancelToken: job.cancelToken,
-        // BUG-3887 续：iOS 进程被回收后新进程据此接着下、按同一配方重导。
-        handoffPayload: DictionaryImportRecipe.update(
-          name: dictionary.effectiveDisplayName,
-          replaceTargetName: dictionary.name,
-          sourceOverride: sourceOverride,
-          forceReplaceExisting: true,
-        ).toPayload(),
-      );
-      job.markImportPhase();
-      job.progress.value = 0;
-      await importDictionary(
-        file: zipFile,
-        progressNotifier: job.message,
-        onImportSuccess: () {},
-        forceReplaceExisting: true,
-        // BUG-1595：自动更新替换的就是这本——远端包哪怕改了标题（title 携带版本
-        // 号等）也不允许按 title 误判成新增、旧本残留。
-        replaceTarget: dictionary,
-        sourceOverride: sourceOverride,
-      );
-    } finally {
-      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
-    }
-  }
-
-  /// BUG-3887 续：接手上一个进程留下的在途词典下载（iOS 系统后台会话；其余平台没有
-  /// [dictionaryDownloadRecovery]，直接返回）。
-  ///
-  /// 进程是被系统回收的，传输却还在守护进程里跑（或已经下完落盘）：在这里接回来，
-  /// 按随下载持久化的 [DictionaryImportRecipe] 走与原流程同一条 [importDictionary]。
-  /// 导入要等 app 回到前台再跑——系统把 app 唤醒到后台只给几十秒，导入「导新 → 删旧
-  /// → publish」中途被杀会把旧词典删掉。
-  Future<void> resumeInterruptedDictionaryDownloads() async {
-    final DictionaryDownloadRecovery? recovery = dictionaryDownloadRecovery;
-    if (recovery == null) return;
-    final List<AdoptedDictionaryDownload> adopted = await recovery();
-    if (adopted.isEmpty) return;
-    await _untilAppResumed();
-    await dictionaryDownloadController.resumeAdoptedDownloads(
-      adopted: adopted,
-      resolve: (DictionaryDownloadHandoff handoff) =>
-          resumableDictionaryImportFor(
-            handoff: handoff,
-            installed: dictRepo.dictionaries,
-            importer:
-                ({
-                  required File file,
-                  required ValueNotifier<String> progressNotifier,
-                  required DictionaryImportRecipe recipe,
-                  required Dictionary? replaceTarget,
-                }) => importDictionary(
-                  file: file,
-                  progressNotifier: progressNotifier,
-                  onImportSuccess: () {},
-                  forceReplaceExisting: recipe.forceReplaceExisting,
-                  sourceOverride: recipe.sourceOverride,
-                  replaceTarget: replaceTarget,
-                ),
-          ),
-    );
-  }
-
-  /// 等 app 处于前台（已在前台立即返回）。
-  static Future<void> _untilAppResumed() {
-    final AppLifecycleState? state = WidgetsBinding.instance.lifecycleState;
-    if (state == null || state == AppLifecycleState.resumed) {
-      return Future<void>.value();
-    }
-    final Completer<void> resumed = Completer<void>();
-    late final AppLifecycleListener listener;
-    listener = AppLifecycleListener(
-      onResume: () {
-        listener.dispose();
-        if (!resumed.isCompleted) resumed.complete();
-      },
-    );
-    return resumed.future;
-  }
-
   /// 汉字卡的折叠三态（拍板台 6uasoIUvSR，「汉字」分区里的折叠控件）：混合词典写它
   /// 汉字部分自己的键，纯 kanji 词典就是它自己的三态（它没有术语部分）。
   Future<void> setDictionaryKanjiCardCollapseState(
@@ -11068,426 +6421,12 @@ class AppModel
       JapaneseLanguage.instance.languageCode,
     );
     // toggleDictionaryHidden persists the dict, which fires _onCacheRebuild
-    // (_rebuildDictPathsCache) and reloads the engine WITHOUT the now-hidden
+    // (DictionaryLookupService.requestEngineReschedule) and reloads the engine WITHOUT the now-hidden
     // dictionary (any type, BUG-3454). But a popupJson cached while the dict was still
     // enabled would keep showing its values on the next (cache-hit) lookup, so
     // drop the search caches too — mirrors the delete paths (BUG-171/BUG-177).
     dictRepo.clearDictionaryResultsCache();
   }
-
-  Future<void> deleteDictionaries() async {
-    try {
-      await clearDictionaryHistory();
-
-      // 删本机行之前取它们的位置与开关，交给同名的服务器目录行接手。
-      final List<({String name, int order, bool hidden})> released =
-          <({String name, int order, bool hidden})>[
-            for (final Dictionary d in dictRepo.dictionaries)
-              DictionaryRepository.catalogHandoverOf(d),
-          ];
-      // Commit the deletion before publishing an empty dictionary set and
-      // rebuilding the engine. This must precede directory removal so native
-      // mmap views are released first (BUG-171 / BUG-1756).
-      await dictRepo.clearDictionaryMetadata();
-      // 同 [deleteDictionary]：被删的本机词典遮住的目录行——host 上已没有的忘掉，
-      // 还在的接手本机行的位置与开关。
-      await dictRepo.releaseCatalogRowsOf(released);
-
-      // 逐个条目删而不是删掉资源根本身：隔离区（删不掉时的落脚点）建在被删目录的
-      // 父级，只有这样它才落在资源根下、被启动清理扫到。根目录保留，省掉 recreate。
-      if (dictionaryResourceDirectory.existsSync()) {
-        for (final FileSystemEntity entity
-            in dictionaryResourceDirectory.listSync()) {
-          if (entity is Directory) {
-            await deleteDictionaryDirectory(
-              entity,
-              reloadEngine: _rebuildDictPathsCache,
-            );
-          } else {
-            try {
-              entity.deleteSync();
-            } catch (e, stack) {
-              ErrorLogService.instance.log(
-                'deleteDictionaries.entry',
-                e,
-                stack,
-              );
-            }
-          }
-        }
-      } else {
-        dictionaryResourceDirectory.createSync(recursive: true);
-      }
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('deleteDictionaries', e, stack);
-      FushiToast.show(
-        msg: t.dictionaries_delete_failed,
-        severity: ToastSeverity.error,
-      );
-    } finally {
-      dictionarySearchAgainNotifier.notifyListeners();
-    }
-  }
-
-  Future<void> deleteDictionary(Dictionary dictionary) async {
-    try {
-      await clearDictionaryHistory();
-      // 删本机行之前取它此刻的位置与开关（[dictionary] 可能是旧快照），交给同名的
-      // 服务器目录行接手。
-      final ({String name, int order, bool hidden}) released =
-          DictionaryRepository.catalogHandoverOf(
-            dictRepo.dictionaries.firstWhere(
-              (Dictionary d) => d.name == dictionary.name,
-              orElse: () => dictionary,
-            ),
-          );
-      // 顺序不可交换（BUG-1756）：撤 meta 必须先于删目录。
-      // [DictionaryRepository.deleteDictionaryMeta] 是「移除内存 cache + 触发
-      // _onCacheRebuild（= _rebuildDictPathsCache，引擎重载到不含这本的集合，
-      // 连带释放它的 mmap view）+ 清查词缓存 + 删 DB 行」的原子动作。
-      //
-      // 旧实现绕开它直打 `_database.deleteDictionaryMeta`：DB 行没了、引擎却还
-      // 攥着这本词典的文件映射，紧接着的 deleteSync 在 Windows 上必抛
-      // ERROR_USER_MAPPED_FILE → catch 弹「删除失败」，而 cache 移除与引擎重载
-      // 全在抛出点之后、永不执行。用户看到的就是「提示删除失败，重启后词典却没了」。
-      await dictRepo.deleteDictionaryMeta(dictionary.name);
-      // 本机那本遮住的同名目录行（各 host，含不查词的）：host 上也已经没有的忘掉，
-      // 否则删完冒出一条开着开关、只能「忘掉」的「服务器上已没有」残行；host 上还在
-      // 的留着（这本词典就此只在服务器上），并接手本机行的位置与开关——遮住期间它们
-      // 不参与重编号，序号早已过时（[DictionaryRepository.releaseCatalogRowsOf]）。
-      await dictRepo.releaseCatalogRowsOf(
-        <({String name, int order, bool hidden})>[released],
-      );
-
-      await deleteDictionaryDirectory(
-        Directory(path.join(dictionaryResourceDirectory.path, dictionary.name)),
-        // 删完把剩下的词典装回引擎（释放映射时整个引擎被清空了）。
-        reloadEngine: _rebuildDictPathsCache,
-      );
-      // 不再把删除传播到远端（BUG-086 / BUG-1566 那套已退役，BUG-2762）：两条同步
-      // 通道都不再自动并集同步词典，远端那份不会被下一轮拉回来；它是用户经设置页
-      // 「词典 · 传输」显式放上去的备份，本地删一本不该连坐删掉它。
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('deleteDictionary', e, stack);
-      FushiToast.show(
-        msg: t.dictionary_delete_failed,
-        severity: ToastSeverity.error,
-      );
-    } finally {
-      dictionarySearchAgainNotifier.notifyListeners();
-    }
-  }
-
-  /// **本机用户查词的唯一入口**：查词页、弹窗、悬浮词典、批量制卡、控制通道
-  /// （fushi_cli / AI 助手的 `dict search`、`anki mine`、`video mine`、`game mine`，
-  /// BUG-4321）都是这一次调用。远端（已配对电脑 / 服务器）与本机并发、两边都有结果
-  /// 就合并；本机这一路按打开的作品的作品级配置过滤词典（反馈 kEFPY4cuKZ）。
-  ///
-  /// 维度全在 [query] 上（与替对端查词的 [FushiRemoteLookupService.lookup] 同一个请求
-  /// 类型，加维度只加字段、不再长出新的入口）：
-  /// * [LookupQuery.rubySpans]：原文自带的振假名（以 [LookupQuery.rawTerm] 为坐标系）。
-  ///   同匹配长度的候选里读音与原文 ruby 吻合的排前面（`<ruby>忙<rt>せわ</rt></ruby>しい`
-  ///   先出「せわしい」而不是高频的「いそがしい」）；只用来源自带的读音，不推断读音。
-  ///   远端那一路把对齐后的区间随请求带给对端（`ruby` 字段）。
-  /// * [LookupQuery.language]：调用方声明的查词语言；null = 本机当前查词语言。
-  /// * [LookupQuery.chineseScriptVariants]：null = 本机用户自己的简繁互查开关。
-  /// * [LookupQuery.dictionaryConfig] / [LookupQuery.popupOnly] / [LookupQuery.timing]
-  ///   是「替别人查」才有的维度，这里不读：本机用户的词典选择就是本机的设置。
-  ///
-  /// 替**对端 / 浏览器扩展 / Yomitan API** 查词不走这里，走 [createRemoteLookupService]
-  /// （只查本机词典、不再转问已配对的电脑——否则两台互为 host 的设备会互相转发；也不
-  /// 叠本机打开作品的作品级配置）。反过来控制通道也不能用那个服务：瘦客户端（本机
-  /// 没有词典、开着「远端查词」）经它查词永远是空的。
-  @override
-  Future<DictionarySearchResult> lookup(
-    LookupQuery query, {
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-  }) => _searchDictionaryInLanguage(
-    searchTerm: query.rawTerm,
-    searchWithWildcards: query.wildcards,
-    maximumTerms: query.maxTerms,
-    useCache: useCache,
-    allowRemoteLookup: allowRemoteLookup,
-    lookupLanguage: query.language,
-    requestedScriptVariants: query.chineseScriptVariants,
-    rubySpans: query.rubySpans,
-    profileView: WorkProfileScope.instance.lookupView,
-  );
-
-  /// [lookup] 的本体，多出「替谁查」的两个维度：[profileView]（本机用户 = 打开的作品的
-  /// 配置视图；替对端 = 请求方所选配置的视图）与 [filtersOverride]（请求方带来的词典
-  /// 选择）。只有 [lookup] 与同库的 [_AppModelRemoteLookupService] 调它。
-  Future<DictionarySearchResult> _searchDictionaryInLanguage({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    required int maximumTerms,
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-    String? lookupLanguage,
-    bool? requestedScriptVariants,
-    List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-    ProfileSettingsView? profileView,
-    DictionarySelection? filtersOverride,
-  }) async {
-    // 清洗 + 振假名对齐只在本机查词管线的入口做一次（与服务端 host 同一份）。
-    final PreparedLookupText prepared = prepareLookupText(
-      searchTerm,
-      rubySpans: rubySpans,
-    );
-    searchTerm = prepared.term;
-    rubySpans = prepared.rubySpans;
-
-    if (prepared.isBlank) {
-      return DictionarySearchResult(searchTerm: searchTerm);
-    }
-
-    final int effectiveMaxTerms = maximumTerms;
-    // 全部查词 host 都已判为不可达（BUG-4692）：远端这一路根本不发起，本机结果不等它。
-    // 恢复由后台探测 / 目录刷新发现，下一次查词立刻重新并发远端。
-    final bool tryRemoteFirst =
-        allowRemoteLookup &&
-        dictRepo.remoteLookupEnabled &&
-        !_remoteDictionaryLookupKnownDead;
-    // 远端（已配对电脑 / 服务器）与本地**并发**发起，两边都有结果时**合并**成一份
-    // （用户 2026-11-09 拍板，[mergeDictionarySearchResults]）：以前远端一给结果就只用
-    // 远端，本机装的词典（Jitendex、频率词典…）随之从弹窗里消失。以前是先等远端（最坏
-    // 3s × 候选数的传输超时）再开始本地，两段时间串起来。
-    final Future<DictionarySearchResult?>? remote = tryRemoteFirst
-        ? _searchRemoteDictionary(
-            searchTerm: searchTerm,
-            searchWithWildcards: searchWithWildcards,
-            maximumTerms: effectiveMaxTerms,
-            lookupLanguage: lookupLanguage,
-            rubySpans: rubySpans,
-            profileView: profileView,
-          )
-        : null;
-    final Future<_LocalDictionaryLookup> local = _searchLocalDictionary(
-      text: prepared,
-      effectiveMaxTerms: effectiveMaxTerms,
-      useCache: useCache,
-      lookupLanguage: lookupLanguage,
-      requestedScriptVariants: requestedScriptVariants,
-      profileView: profileView,
-      filtersOverride: filtersOverride,
-    );
-    if (remote != null) {
-      final DictionarySearchResult? remoteResult = await remote;
-      if (remoteResult != null) {
-        final _LocalDictionaryLookup localLookup;
-        try {
-          localLookup = await local;
-        } on Exception catch (e, stack) {
-          // 本机这份失败不拖垮远端已给出的结果（与以前「远端命中就不看本地」同口径），
-          // 但要留痕。
-          ErrorLogService.instance.log('localDictionaryLookup', e, stack);
-          return markRemoteDictionarySearchResultAsync(remoteResult);
-        }
-        final DictionarySearchResult? localResult = localLookup.result;
-        // 本机未命中 / 引擎未就绪：只有远端那份——弹窗释义照样打上服务器来源标记
-        // （与合并结果同一口径，popup.js 画服务器小图标）。
-        if (localResult == null) {
-          return markRemoteDictionarySearchResultAsync(remoteResult);
-        }
-        // 合并结果不进缓存（远端结果本来就不缓存）；本机那份已在
-        // [_searchLocalDictionary] 里照旧写进本机缓存。
-        final DictionarySelection filters =
-            filtersOverride ??
-            profileView?.lookupFilters ??
-            dictRepo.lookupFilters;
-        // 去重名单 = 本机这次**真能查出来**的词典：引擎此刻装着的术语词典（引擎快照，
-        // 跟引擎代次走：本机这次查词的回信之前快照就已换到它用的那一代；引擎只装激活
-        // 配置或当前作品会话视图开着、目录在且已物化的）∩ 这次查词视图开着的。只按视图
-        // 开关算会把「工作配置开着、激活配置关着」或目录缺失 / 未物化的词典也当成本机
-        // 已有，服务器那份被去重丢掉，整本消失。
-        final Set<String> engineNames = <String>{
-          for (final String dir in FushiDicts.snapshot.termDictionaryPaths)
-            path.basename(dir),
-        };
-        final Set<String> localDictionaryNames = <String>{
-          for (final Dictionary d
-              in profileView?.dictionaries ?? dictRepo.dictionaries)
-            if (!d.isTermHidden && engineNames.contains(d.name)) d.name,
-        };
-        // 大结果的合并（两份弹窗文档整份编解码）在后台 isolate 里做，见
-        // [mergeDictionarySearchResultsAsync]。
-        return (await mergeDictionarySearchResultsAsync(
-          local: localResult,
-          remote: remoteResult,
-          dictionaryOrder: filters.termDictionaryOrder,
-          localDictionaryNames: localDictionaryNames,
-          maximumTerms: effectiveMaxTerms,
-          localDictionaryStyles: FushiDicts.dictionaryStyles,
-        ))!;
-      }
-    }
-
-    final _LocalDictionaryLookup localLookup = await local;
-    final DictionarySearchResult? localResult = localLookup.result;
-    if (localResult != null) return localResult;
-    // 引擎未就绪：与旧实现「引擎未初始化直接返回空结果」同口径，不再去问远端。
-    if (localLookup.isTerminal) {
-      return DictionarySearchResult(searchTerm: searchTerm);
-    }
-    if (allowRemoteLookup && !tryRemoteFirst) {
-      final DictionarySearchResult? remoteResult =
-          await _searchRemoteDictionary(
-            searchTerm: searchTerm,
-            searchWithWildcards: searchWithWildcards,
-            maximumTerms: effectiveMaxTerms,
-            lookupLanguage: lookupLanguage,
-            rubySpans: rubySpans,
-            profileView: profileView,
-          );
-      if (remoteResult != null) {
-        return remoteResult;
-      }
-    }
-    return DictionarySearchResult(searchTerm: searchTerm);
-  }
-
-  /// [lookup] 的本机部分：结果缓存 → 词典引擎 isolate。
-  ///
-  /// 原生 lookup、FFI 结构转 Dart、结果文档与两个投影、汉字桶查询整段在常驻后台
-  /// isolate 里跑（本机查词管线 [runLocalLookup]，与服务端 host 同一条），UI isolate
-  /// 只发请求、收成品。
-  ///
-  /// 🔴 引擎上限 == 本次真正要消费的词头预算（[effectiveMaxTerms]，BUG-1307）：
-  /// `lookup.cpp` 在 `partial_sort` + `resize(max_results)` **之后**才逐条解压
-  /// glossary，传大于预算的上限就是在整条链路最贵的一段上白解压。后台原始结果缓存
-  /// 的键（[buildFfiLookupCacheKey]）同样带这个上限，load-more 才不会命中短结果集。
-  ///
-  /// 汉字桶与 term 索引正交（TODO-094 S4）：单个汉字（`isSingleKanji`）时后台顺带
-  /// 查汉字桶，结果经 `withKanjiResults(...)` 挂在词条结果上；没有词条命中时返回
-  /// 带 `kanjiResults: kanjiResults` 的纯汉字结果，照常缓存。
-  ///
-  /// [profileView]（反馈 biLEesNqWb）：按某个非激活配置查——词典过滤 / 顺序、简繁回落
-  /// 的默认内容语言都取它，缓存键带它的命名空间；null = App 当前生效的设置（键不变）。
-  ///
-  /// [filtersOverride]：替对端查词时按**请求方**的词典选择改写过的过滤
-  /// （[DictionarySelection.forRequester]）。给了就用它查，缓存键另加它的
-  /// 指纹命名空间（[_requesterFiltersNamespace]），不与本机 / 配置视图的结果串键。
-  Future<_LocalDictionaryLookup> _searchLocalDictionary({
-    required PreparedLookupText text,
-    required int effectiveMaxTerms,
-    required bool useCache,
-    String? lookupLanguage,
-    bool? requestedScriptVariants,
-    ProfileSettingsView? profileView,
-    DictionarySelection? filtersOverride,
-  }) async {
-    // maxTerms 与 maxResults 现在恒等（引擎上限已对齐词头预算），键格式保持不变以免
-    // 旧键格式守卫漂移。
-    final bool simpToTrad = lookupChineseSimpToTradFor(
-      lookupLanguage,
-      prefs: profileView?.prefs,
-      filters: filtersOverride ?? profileView?.lookupFilters,
-      requestedScriptVariants: requestedScriptVariants,
-    );
-    // 扫描窗口只取一次：缓存键与交给引擎的是同一个值（反馈 ezCjUoU2QM）。
-    final int scanLength = FushiDicts.scanLength;
-    // 原文振假名改变同长度候选的先后：带 ruby 的查询单独成键（无 ruby 时后缀为空，
-    // 键与此前逐字相同）。
-    final String cacheKey =
-        (profileView?.lookupCacheNamespace ?? '') +
-        _requesterFiltersNamespace(filtersOverride) +
-        buildSearchCacheKey(
-          term: text.term,
-          maxTerms: effectiveMaxTerms,
-          maxResults: effectiveMaxTerms,
-          scanLength: scanLength,
-          chineseSimpToTrad: simpToTrad,
-        ) +
-        rubySpansCacheSuffix(text.rubySpans);
-    final DictionarySearchResult? cached = dictRepo.getCachedSearch(cacheKey);
-    if (useCache && cached != null) {
-      return _LocalDictionaryLookup(cached);
-    }
-
-    final DictionarySelection filters =
-        filtersOverride ?? profileView?.lookupFilters ?? dictRepo.lookupFilters;
-    // 查询在飞期间词典集合可能变了、缓存已清：回来时代次不同就不写缓存。
-    final int cacheEpoch = dictRepo.resultsCacheEpoch;
-    final FushiLookupOutcome? outcome = await runLocalLookup(
-      text: text,
-      maxTerms: effectiveMaxTerms,
-      selection: filters,
-      chineseSimpToTrad: simpToTrad,
-      scanLength: scanLength,
-      ffiCacheMaxBytes: dictRepo.ffiLookupCacheBudgetBytes,
-    );
-    // 引擎里没有装任何集合（outcome 为 null），或引擎关停时还没开始的请求以
-    // superseded 结束：都没有结果，也不得当成「查不到」写缓存。
-    if (outcome == null || outcome.superseded) {
-      return const _LocalDictionaryLookup.finalEmpty();
-    }
-    final DictionarySearchResult? result = outcome.result;
-    if (result == null) return const _LocalDictionaryLookup.noMatch();
-    if (dictRepo.resultsCacheEpoch == cacheEpoch) {
-      dictRepo.cacheSearchResult(cacheKey, result);
-    }
-    return _LocalDictionaryLookup(result);
-  }
-
-  /// [_searchLocalDictionary] 的 `filtersOverride` 缓存键命名空间；没有覆盖时为空串
-  /// （键与此前逐字相同）。
-  static String _requesterFiltersNamespace(DictionarySelection? filters) =>
-      filters == null ? '' : 'xrequester:${filters.fingerprint}|';
-
-  /// 词典服务器可达性的唯一真相源（BUG-4692）：查词客户端按它跳过判死的 host、把
-  /// 每次往返的结局写回去；目录服务（[_remoteDictionaryCatalog]）拉清单的结局也写进
-  /// 同一份，并挂上后台再探测。弹窗进程没有目录服务，后台再探测由查词客户端承担
-  /// （[_probeRemoteDictionaryHost]），两个进程的查词路径都不在已知死掉的 host 上等。
-  final RemoteDictionaryReachability _remoteDictionaryReachability =
-      RemoteDictionaryReachability();
-
-  /// 开着查词的 host 全部判为不可达：远端这一路已知是死的。
-  bool get _remoteDictionaryLookupKnownDead =>
-      _remoteDictionaryReachability.allSkipped(dictRepo.remoteLookupHostIds);
-
-  /// 测试可见：查词此刻是否因可达性追踪而整路跳过远端。
-  @visibleForTesting
-  bool get isRemoteDictionaryInFailureCooldown =>
-      _remoteDictionaryLookupKnownDead;
-
-  /// 测试可见：与目录服务共用的可达性追踪（测试拿它构造目录服务，验证两边同一份）。
-  @visibleForTesting
-  RemoteDictionaryReachability get remoteDictionaryReachabilityForTesting =>
-      _remoteDictionaryReachability;
-
-  /// 远端查词客户端：跨查词复用同一个实例，host 词典样式按 `stylesRevision` 指纹
-  /// 只整表下发一次（BUG-3612，复用 BUG-3425 的门控）。每次查词新建实例的话指纹
-  /// 缓存随实例丢掉，等于每次都整表重下。数据库换了（恢复备份）就跟着重建。连接由
-  /// 互联通道层的共享明文 client 复用（TODO-744），这里不持有任何 http client。
-  FushiRemoteLookupClient? _remoteDictionaryLookupClient;
-  FushiDatabase? _remoteDictionaryLookupDatabase;
-
-  FushiRemoteLookupClient get _remoteDictionaryLookup {
-    final FushiRemoteLookupClient? cached = _remoteDictionaryLookupClient;
-    if (cached != null &&
-        identical(_remoteDictionaryLookupDatabase, _database)) {
-      return cached;
-    }
-    _remoteDictionaryLookupDatabase = _database;
-    return _remoteDictionaryLookupClient = FushiRemoteLookupClient(
-      repo: SyncRepository(_database),
-      trackDictionaryStyles: true,
-      skipDictionaryHost: _remoteDictionaryReachability.shouldSkip,
-    );
-  }
-
-  /// 没有目录服务的进程（`:popup` / 悬浮词典 engine）挂给 [_remoteDictionaryReachability]
-  /// 的后台再探测：查词客户端用短预算拉一次目录清单，结局照常记回追踪器。主进程由
-  /// 目录服务的 [RemoteDictionaryCatalogService.probeHost] 承担（探通顺带对账）。
-  Future<void> _probeRemoteDictionaryHost(String hostId) =>
-      _remoteDictionaryLookup.probeDictionaryHost(hostId);
-
-  /// 每台 host 最近一次是否套用了本端发去的词典选择（见
-  /// [FushiRemoteLookupClient.dictionaryConfigAppliedByHost]），UI 据此提示老 host。
-  Map<String, bool> get remoteDictionaryConfigAppliedByHost =>
-      _remoteDictionaryLookupClient?.dictionaryConfigAppliedByHost ??
-      const <String, bool>{};
 
   /// 服务器托管词典目录的刷新者（主进程初始化后才有；弹窗进程没有）。
   RemoteDictionaryCatalogService? get remoteDictionaryCatalog =>
@@ -11527,7 +6466,7 @@ class AppModel
             syncRepository: syncRepository,
             transport: InterconnectHostFanout(repo: syncRepository),
             dictionaries: dictRepo,
-            reachability: _remoteDictionaryReachability,
+            reachability: dictionaryLookup.remoteDictionaryReachability,
           )..start();
         });
     _remoteDictionaryCatalogLifecycle ??= AppLifecycleListener(
@@ -11546,78 +6485,6 @@ class AppModel
   ) => unawaited(
     catalog.refreshOnResume().then<void>((_) {}, onError: (Object _) {}),
   );
-
-  /// 本端生效配置对 [candidate] 这台 host 的词典选择，随远端查词请求的 `dictionaries`
-  /// 字段发出；host 只按它排除与排序，不需要知道配置是什么。[profileView] 非 null 时用
-  /// 作品 / 扩展所选的配置视图，否则用激活配置。null = 没有可说的（请求体与旧版相同）。
-  ///
-  /// 普通远端查词、游戏串流与视频遥控查词共用这一份：用户在词典管理里对这台 host 做的
-  /// 隐藏与排序在三条路径上一致生效（拍板台 pr3602：尊重接收端的选择）。
-  ///
-  /// 词典仓库没装载就抛（BUG-5637）：不把「没装载」当成「没有选择」按旧版形状发。
-  ///
-  /// [hostId] 是那台 host 的 [HostIdentity.key]（查词客户端按候选算好传进来）。
-  RemoteLookupDictionaryConfig? remoteLookupDictionaryConfigFor(
-    String hostId, {
-    ProfileSettingsView? profileView,
-  }) {
-    if (profileView != null) return profileView.filtersForHost(hostId);
-    return dictRepo.filtersForHost(hostId);
-  }
-
-  Future<DictionarySearchResult?> _searchRemoteDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    required int maximumTerms,
-    String? lookupLanguage,
-    List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-    ProfileSettingsView? profileView,
-  }) async {
-    if (!dictRepo.remoteLookupEnabled) return null;
-    // 全部查词 host 都已判为不可达时直接短路（BUG-1302 / BUG-4692）：不短路的话设备
-    // 离线/换网/休眠时每次查词都要重付一遍「3s × 候选数」的传输层超时。只有部分 host
-    // 判死时由客户端逐 host 跳过（[RemoteDictionaryReachability.shouldSkip]）。
-    if (_remoteDictionaryLookupKnownDead) return null;
-    try {
-      // await 必须收进 try：原实现直接 return 未 await 的 Future，catch 只能抓
-      // 同步 throw，异步错误全部漏出成 uncaught（音频路径 lookupRemoteAudio 已
-      // 修过同一处写法，词典路径此前遗留）。
-      // BUG-3612：结果由电脑查出，弹窗却在本机渲染、Glossary 也在本机导出——
-      // 客户端开着 `trackDictionaryStyles`，结果随附电脑的词典样式
-      // （[DictionarySearchResult.remoteDictionaryStyles]）。
-      // 带上本机这次查词的语言：对端按它（而不是对端自己正在读的内容）决定是否开
-      // 简体 → 繁體回落。语言未知时不带，对端按旧行为。
-      final DictionarySearchResult? result = await _remoteDictionaryLookup
-          .searchDictionary(
-            term: searchTerm,
-            wildcards: searchWithWildcards,
-            maximumTerms: maximumTerms,
-            language: effectiveLookupLanguage(requested: lookupLanguage),
-            // 本机用户的简繁互查开关（不是最终结论）：对端用它代替自己的开关，语言未知时
-            // 看对端的词典——瘦客户端本机可能一本中文词典都没有。
-            chineseScriptVariants:
-                (profileView?.prefs ?? prefsRepo).lookupChineseScriptVariants,
-            // 原文振假名（已对齐到清洗后的 searchTerm）；空时不发字段。
-            rubySpans: rubySpans,
-            // 本端生效配置（作品 / 扩展所选配置视图，否则激活配置）对每台 host 的词典
-            // 选择：host 只按它排除与排序，不需要知道配置是什么。
-            dictionaryConfigFor: (String hostKey) =>
-                remoteLookupDictionaryConfigFor(
-                  hostKey,
-                  profileView: profileView,
-                ),
-          );
-      // 每台 host 的可达 / 不可达已由传输层经全局上报点逐候选记进 [_remoteDictionaryReachability]。
-      return result;
-    } on RemoteLookupUnreachableError catch (e, stack) {
-      // 首次发现全部不可达（之后的查词直接跳过，见上）。
-      ErrorLogService.instance.log('remoteDictionaryLookup', e, stack);
-      return null;
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('remoteDictionaryLookup', e, stack);
-      return null;
-    }
-  }
 
   /// Requests for full external storage permissions. Required to handle video
   /// files and their subtitle files in the same directory.
@@ -11976,6 +6843,7 @@ class AppModel
     dictionaryEntriesNotifier.notifyListeners();
   }
 
+  @override
   Future<void> clearDictionaryHistory() async {
     await dictRepo.clearDictionaryHistory();
     dictionaryEntriesNotifier.notifyListeners();
@@ -12049,6 +6917,9 @@ class AppModel
   /// 本实例跑在 Android `:popup` 进程 / 悬浮词典 engine（[initialiseForDictionaryPopup]）里。
   bool _isDictionaryPopupProcess = false;
 
+  @override
+  bool get isDictionaryPopupProcess => _isDictionaryPopupProcess;
+
   /// 主进程：最近一次发布的作品会话（[kWorkProfileSessionPrefKey] 的值）。
   String? _publishedWorkSession;
 
@@ -12096,149 +6967,6 @@ class AppModel
     await prefsRepo.core.settled;
   }
 
-  // ── 进程级常驻有声书会话编排（TODO-291 阶段2） ─────────────────────────
-
-  /// app 级（无 reader）悬浮窗样式：M3E 配色取当前 app 明暗下的配色方案。reader
-  /// attach 时会用 reader 明暗的同一套构造覆盖（`_readerFloatingLyricStyle`）。
-  FloatingLyricStyle _appLevelFloatingLyricStyle() {
-    return buildFloatingLyricStyle(
-      theme: themeNotifier.themeMode == ThemeMode.dark
-          ? themeNotifier.darkTheme
-          : themeNotifier.theme,
-      settings: floatingLyricStyleSettings(),
-    );
-  }
-
-  /// 悬浮字幕设置快照（两个样式构造点共用；[fontSize] 供快捷设置即时预览覆盖）。
-  FloatingLyricStyleSettings floatingLyricStyleSettings({double? fontSize}) =>
-      FloatingLyricStyleSettings.fromPreferences(
-        prefsRepo,
-        fontSize: fontSize,
-        font: _floatingLyricNativeFont(),
-      );
-
-  /// 悬浮字幕字体（`FontTarget.floatingLyric` 第一条可用 ttf/otf/ttc）。只有
-  /// 桌面原生窗（Windows / macOS / Linux）吃字体；阅读器设置尚未加载时返回 null（原生用
-  /// 默认字族）。
-  ({String family, String? path})? _floatingLyricNativeFont() {
-    if (!isFontTargetAvailableOnPlatform(FontTarget.floatingLyric)) return null;
-    final ReaderSettings? settings = ReaderFushiSource.readerSettings;
-    if (settings == null) return null;
-    return AppFontLoader.resolveForNativeOverlay(
-      settings.floatingLyricFonts,
-      allowedDirectories: <String>[
-        AppStorageArea.customFonts.pathUnder(appDirectory.path),
-      ],
-    );
-  }
-
-  FloatingLyricWindowRect? _floatingLyricWindowRect() {
-    final String raw = prefsRepo.floatingLyricWindowRect;
-    if (raw.isEmpty) return null;
-    try {
-      final Object? decoded = jsonDecode(raw);
-      if (decoded is! Map<Object?, Object?>) return null;
-      return FloatingLyricWindowRect.fromMap(decoded);
-    } on FormatException {
-      return null;
-    }
-  }
-
-  /// 用户拖动 / 拖角缩放后记住矩形。拖出来的宽度就是用户要的宽度，所以「宽度」
-  /// 偏好回到 0（= 不再强制改窗宽），否则下一次样式推送会把窗宽弹回旧值。
-  Future<void> _persistFloatingLyricWindowRect(
-    FloatingLyricWindowRect rect,
-  ) async {
-    await prefsRepo.setFloatingLyricWindowRect(jsonEncode(rect.toMap()));
-    if (prefsRepo.floatingLyricWidth != 0) {
-      await prefsRepo.setFloatingLyricWidth(0);
-    }
-  }
-
-  /// 通知栏「悬浮字幕」custom action / 设置开关翻转悬浮窗（含偏好读写）。返回 false
-  /// 表示开启失败（如缺 overlay 权限）。
-  Future<bool> toggleFloatingLyricFromControls() async {
-    final bool currentlyOn = prefsRepo.showFloatingLyric;
-    final bool ok = await audiobookSession.toggleFloatingLyric(
-      currentlyOn: currentlyOn,
-    );
-    if (!ok) return false;
-    await prefsRepo.setShowFloatingLyric(!currentlyOn);
-    notifyListeners();
-    return true;
-  }
-
-  /// 书架长按「悬浮字幕」入口：启动该书的后台听书会话（无正在播则用该书启动；已有
-  /// 别的书在播则顶掉切到该书）。同时打开悬浮窗偏好并拉起悬浮窗。返回结果供 UI 提示。
-  Future<BackgroundListenResult> startBackgroundListening(
-    String bookKey,
-  ) async {
-    await audioCtrl.initialiseHandler();
-    final AudiobookSessionLauncher launcher = newAudiobookSessionLauncher();
-    final AudiobookSessionStartRequest? req = await launcher.resolve(bookKey);
-    if (req == null) {
-      return BackgroundListenResult.noAudio;
-    }
-    // 开启悬浮窗偏好，让 session.start 的 _startBackgroundSurfaces 自动拉起悬浮窗。
-    if (!prefsRepo.showFloatingLyric) {
-      await prefsRepo.setShowFloatingLyric(true);
-    }
-    try {
-      final controller = await audiobookSession.start(
-        info: req.info,
-        audioFiles: req.audioFiles,
-        prefs: req.prefs,
-        persist: req.persist,
-        // 灌全书 cue：后台听书无 reader 喂 cue，否则悬浮窗推空串（TODO-354 根因②）。
-        cues: req.cues,
-        remote: req.remote,
-        companion: req.companion,
-      );
-      if (controller == null) return BackgroundListenResult.loadFailed;
-    } catch (e, stack) {
-      ErrorLogService.instance.log(
-        'AppModel.startBackgroundListening',
-        e,
-        stack,
-      );
-      return BackgroundListenResult.loadFailed;
-    }
-    // 无正在播则用该书开播（用户决策④：无正在播 → 用该书启动）。
-    final controller = audiobookSession.controller;
-    if (controller != null && !controller.isPlaying) {
-      await controller.play();
-    }
-    notifyListeners();
-    return BackgroundListenResult.started;
-  }
-
-  /// 停止后台听书会话（迷你条 / 悬浮窗关闭 → 完全停止）。
-  Future<void> stopBackgroundListening() async {
-    await audiobookSession.stop();
-    if (prefsRepo.showFloatingLyric) {
-      await prefsRepo.setShowFloatingLyric(false);
-    }
-    notifyListeners();
-  }
-
-  /// 首页「正在听书」迷你条「回到书」：打开当前后台会话所属书的 reader 页。
-  /// 重建 MediaItem（迷你条手头无现成 item）；解析不到（如 standalone SRT 无 EPUB 行）
-  /// 时静默不导航（迷你条仍可用 stop / 状态显示）。
-  Future<void> openBackgroundListeningBook(WidgetRef ref) async {
-    final SessionBookInfo? info = audiobookSession.book;
-    if (info == null) return;
-    final MediaItem? item = await ReaderFushiSource.instance
-        .mediaItemForBookKey(info.bookKey);
-    if (item == null) return;
-    // 源必须跟着 item 自己的 mediaSourceIdentifier 走（它已按当前 format 现算）：
-    // 写死 ReaderFushiSource 会让漫画 / PDF 书用 EPUB 阅读器打开。
-    await openMedia(
-      ref: ref,
-      mediaSource: item.getMediaSource(appModel: this),
-      item: item,
-    );
-  }
-
   // ── search & dictionary display (delegated to PreferencesRepository) ─
 
   /// 游戏内查词卡的「有效最大宽高」（跟随 app 内 / 解锁后独立）。
@@ -12283,24 +7011,6 @@ class AppModel
     sharedHeight: prefs.popupMaxHeight,
   );
 
-  /// 弹窗尺寸精细化 Phase D：浏览器扩展弹窗被拖右下角把手调整尺寸后，content.js 经
-  /// 扩展 ↔ app bridge（POST `/api/extension/popup-size`）回写最终基准最大宽高，由
-  /// [FushiApiServer] 的 `onExtensionPopupSize` sink 调到这里。先 clamp 到与设置页两滑杆
-  /// 同一 250-2000/200-1600（[resolveExtensionPopupSize]，任何异常/越界客户端都写不穿），
-  /// 再按「拖即解锁」好品味写真值：一动手定制扩展尺寸就脱钩「跟随 app 内」——置
-  /// [setExtensionPopupIndependentSize]`(true)` + 写 extension 宽/高键。滑杆与拖拽写同一真
-  /// 值，下次查词 [extensionPopupEffectiveSize] 以新值下发（预期行为）。**只写扩展键**，
-  /// 绝不碰 overlay / popupMax（app 内 / app 外覆盖窗各自的真值，串台即破坏它们）。
-  void _applyExtensionPopupSize(double maxWidth, double maxHeight) {
-    final LookupSize size = resolveExtensionPopupSize(
-      maxWidth: maxWidth,
-      maxHeight: maxHeight,
-    );
-    unawaited(prefsRepo.setExtensionPopupIndependentSize(true));
-    prefsRepo.setExtensionPopupMaxWidth(size.width);
-    prefsRepo.setExtensionPopupMaxHeight(size.height);
-  }
-
   /// 查词弹窗宿主实际是否走底部停靠：宿主所属模块自己的开关。[module] 为 `null`
   /// （查词页 / 外部弹窗 / 悬浮歌词等不属于四个媒体模块的宿主）时听
   /// [popupBottomDocked]。弹窗宿主一律经它判定，不再直读 [popupBottomDocked]。
@@ -12327,7 +7037,7 @@ class AppModel
     // 关掉时沿用既有规则——不在会话中途停服务（已推给引擎的种子照常下完），只是
     // 下次启动不再拉起。
     if (module == ModuleId.browse && value) {
-      unawaited(ensureDownloadCenterRunning());
+      unawaited(downloadCenter.ensureDownloadCenterRunning());
     }
     // Media tracking back on: the first sync catches up what happened while it
     // was off (reconcile watermarks did not move); the screens re-read status.
@@ -12445,6 +7155,7 @@ class AppModel
       <Future<void> Function()>[];
 
   /// 登记一个关库前要等的写手（幂等按身份）。
+  @override
   void addDatabaseCloseQuiescer(Future<void> Function() quiesce) {
     if (!_databaseCloseQuiescers.contains(quiesce)) {
       _databaseCloseQuiescers.add(quiesce);
@@ -12494,29 +7205,19 @@ class AppModel
     }
     // 其余三个 stop 都 null 安全 / 单例安全，未启动也可调，无需 _isInitialised 守卫。
     unawaited(TexthookerWsClientManager.instance.stop());
-    unawaited(stopFushiApiServer());
-    // 查字幕按需建的那套 registry 不属于下载管线（管线关着时它才存在），得单独收。
-    _disposeOnDemandSubtitleRegistry();
-    unawaited(_musicPluginManager?.dispose());
-    _musicPluginManager = null;
-    _musicPluginRelay?.dispose();
-    _musicPluginRelay = null;
+    unawaited(browserExtensionHost.stopFushiApiServer());
+    musicHost.dispose();
     _trackingPluginManager?.changes.removeListener(_applyTrackingProviders);
     unawaited(_trackingPluginManager?.dispose());
     _trackingPluginManager = null;
     _trackingPluginProviders = null;
-    final ExitFlushCallback? mihonExitShutdown = _mihonRuntimeExitShutdown;
-    _mihonRuntimeExitShutdown = null;
-    if (mihonExitShutdown != null) {
-      ExitFlushRegistry.instance.unregister(mihonExitShutdown);
-    }
-    unawaited(_shutdownMihonRuntime());
-    _mihonRuntime = null;
+    onlineSourcesHost.dispose();
     if (_themeListenerAdded) {
       // [_themeListenerAdded] = themeNotifier 已赋值。订阅由 session 撤（removeListener 允许在 dispose 之后调用）；notifier 对象到此为止。
       themeNotifier.dispose();
     }
-    dictionaryDownloadController.dispose();
+    appUpdates.dispose();
+    dictionaryMaintenance.dispose();
     recommendedPackDownloadController.dispose();
     dictionaryEntriesNotifier.dispose();
     dictionarySearchAgainNotifier.dispose();
@@ -12526,7 +7227,7 @@ class AppModel
     homeDictionaryTabRequest.dispose();
     mediaOpenNotifier.dispose();
     // session 的控制流订阅引用 audioCtrl 的 stream，须在 audioCtrl.dispose 前拆。
-    audiobookSession.dispose();
+    audiobookHost.dispose();
     audioCtrl.dispose();
     gamepadService.dispose();
     // Dispose the extracted repository notifiers (all ChangeNotifiers). Only
@@ -12536,24 +7237,13 @@ class AppModel
     if (_isInitialised) {
       mediaHistoryRepo.dispose();
     }
-    // 弹窗进程挂的后台再探测（[_probeRemoteDictionaryHost]）随实例停掉。
-    _remoteDictionaryReachability.dispose();
+    // 弹窗进程挂的后台再探测随实例停掉。
+    dictionaryLookup.dispose();
     _remoteDictionaryCatalogLifecycle?.dispose();
     _remoteDictionaryCatalogLifecycle = null;
-    // TODO-1961-a：退出前强制存一次 resume（下次启动据此续传/继续做种）。
-    // 宿主按它持有的最近一次登记剪枝 —— dispose 是同步的，不能在这里重读登记；
-    // 最多落后一个 tick（20s），代价只是某个刚删掉的任务多留一轮 resume 文件，
-    // 下次启动的剪枝会立刻清掉它。
-    _stopTorrentNetworkMonitor();
-    _unregisterEmbeddedTorrentExitFlush();
-    // dispose 是同步的：关宿主（存 resume + 关 session + 退工作 isolate）只能
-    // 投递出去。生产桌面退出不经这里（见 [_flushEmbeddedTorrentForExit]）。
-    unawaited(
-      _embeddedTorrentHostSlot.take().then(
-        (EmbeddedTorrentHostClient? host) => host?.dispose(),
-      ),
-    );
-    torrentNetworkIssue.dispose();
+    // 下载中心：停网络监视、撤退出 flush、投递内置引擎宿主的关闭（存 resume）、收掉查字幕
+    // 按需建的 registry（见 [DownloadCenterHost.dispose]）。
+    downloadCenter.dispose();
     super.dispose();
   }
 
@@ -12861,85 +7551,13 @@ class AppModel
   void _onPairedFushiClientUrlsChanged() =>
       unawaited(refreshPairedFushiClientUrls());
 
-  /// 端口 / 密钥 / 访问范围变更后的统一收尾：服务开着就按新配置重启，并把新的
-  /// host/port/token 写进本机已解压的浏览器扩展副本（扩展靠它自动配置；此前只在
-  /// 扩展内容指纹变化时才重写，改密钥后扩展永远拿着旧 token → 「API 密钥不匹配」）。
-  ///
-  /// 端口被占时抛 [SyncServerPortInUseException]（此时开关已被复位为 false）。
-  Future<void> applyFushiApiServerConfigChange() async {
-    try {
-      if (prefsRepo.fushiApiServerEnabled) {
-        await stopFushiApiServer();
-        await startFushiApiServer();
-      }
-    } finally {
-      await syncBrowserExtensionServerConfig();
-    }
-  }
-
-  /// 改端口：新端口被占时**回滚到旧端口**并在旧端口上重新拉起服务，返回 false；
-  /// 成功返回 true。服务关着时只落偏好。
-  Future<bool> changeFushiApiPort(int port) async {
-    final int previous = prefsRepo.fushiApiPort;
-    if (port == previous) return true;
-    final bool wasEnabled = prefsRepo.fushiApiServerEnabled;
-    await prefsRepo.setFushiApiPort(port);
-    try {
-      await applyFushiApiServerConfigChange();
-      return true;
-    } on SyncServerPortInUseException {
-      await prefsRepo.setFushiApiPort(previous);
-      if (wasEnabled) await prefsRepo.setFushiApiServerEnabled(true);
-      try {
-        await applyFushiApiServerConfigChange();
-      } on SyncServerPortInUseException catch (e) {
-        // 旧端口在这期间也被别的进程占了：start 已把开关复位为 false，服务如实
-        // 停着；端口仍回滚到旧值，结果同样是「没改成」。
-        debugPrint('Fushi API rollback to port $previous failed: $e');
-      }
-      return false;
-    }
-  }
-
-  /// 把当前 server 真值写进本机已解压的浏览器扩展副本（没装过不落盘）。
-  Future<void> syncBrowserExtensionServerConfig() async {
-    if (!browserExtensionInstallAvailableOn(defaultTargetPlatform)) return;
-    if (!moduleVisibility.isEnabled(ModuleId.web)) return;
-    await rewriteBrowserExtensionServerConfig(
-      BrowserExtensionServerConfig(
-        host: '127.0.0.1',
-        port: prefsRepo.fushiApiPort,
-        token: prefsRepo.fushiApiKey,
-      ),
-    );
-  }
-
-  /// [fushiApiKey] 为空时播种一枚随机 key（与 sync server 同款密码学安全随机源），
-  /// 返回是否真的播种了。**绝不覆盖**非空值：主 Fushi API 一旦有 key，本机回环请求
-  /// 也必须带 key，覆盖会让已配好的客户端（Yomitan / 浏览器扩展 / 另一台设备）401。
-  Future<bool> seedFushiApiKeyIfEmpty() async {
-    if (prefsRepo.fushiApiKey.isNotEmpty) return false;
-    await prefsRepo.setFushiApiKey(FushiSyncServer.generateToken());
-    return true;
-  }
-
-  /// 用户在设置里拨动「Fushi API 服务器」开关。与 [setFushiApiServerEnabled] 的区别：
-  /// **从关到开**那一刻若 key 为空就先播种一枚（复习模块的 AnkiConnect 兼容端点没
-  /// key 时只收回环请求，别的设备连它必须带 key）。已开着 + 空 key 的存量用户不走
-  /// 这里（启动只读偏好），他们不带 key 的本机客户端不会突然 401。
-  Future<void> setFushiApiServerEnabledByUser(bool value) async {
-    if (value && !prefsRepo.fushiApiServerEnabled) {
-      await seedFushiApiKeyIfEmpty();
-    }
-    await prefsRepo.setFushiApiServerEnabled(value);
-  }
-
   /// galgame 游戏库仓储（v55 起真相源是 Drift 表 `galgames`，不再是偏好 JSON）。
   ///
   /// 懒建：绑的是 [database]，只有真正用到游戏库的路径才会碰它，冷启动不多跑查询。
   /// 库页/详情页直接用这个仓储做增删改与会话查询。
   ///
   /// 仓储绑的是这一代连接：本代关闭时丢掉，下一代懒建新的。
+  @override
   GalgameRepository get galgameRepo =>
       _galgameRepoSlot.obtain(_ownerScope, _buildGalgameRepository);
   late final OwnedSlot<GalgameRepository> _galgameRepoSlot =
@@ -13104,7 +7722,8 @@ class AppModel
   ) {
     final Map<String, LocalAudioDbEntry> localByPath =
         <String, LocalAudioDbEntry>{
-          for (final LocalAudioDbEntry db in localAudioDbs) db.path: db,
+          for (final LocalAudioDbEntry db in localAudioManager.entries)
+            db.path: db,
         };
     final Set<String> savedLocalPaths = saved
         .where(
@@ -13125,7 +7744,7 @@ class AppModel
             path: source.path!,
             enabled: localByPath[source.path]!.enabled,
           ),
-      for (final LocalAudioDbEntry db in localAudioDbs)
+      for (final LocalAudioDbEntry db in localAudioManager.entries)
         if (!savedLocalPaths.contains(db.path))
           AudioSourceConfig.localAudio(
             label: db.displayName,
@@ -13139,6 +7758,7 @@ class AppModel
       .where((AudioSourceConfig source) => source.enabled)
       .toList(growable: false);
 
+  @override
   List<String> get enabledAudioSources => enabledAudioSourcesFrom(
     enabledAudioSourceConfigs,
     prefsRepo.audioSources,
@@ -13170,7 +7790,9 @@ class AppModel
         .toList(growable: false);
     // 删了 master 总开关后，本地音频是否参与 legacy 回退路径，
     // 由「是否存在已启用的本地库」决定（与 typed-config 路径语义一致）。
-    if (!localAudioDbs.any((LocalAudioDbEntry e) => e.enabled)) return sources;
+    if (!localAudioManager.entries.any((LocalAudioDbEntry e) => e.enabled)) {
+      return sources;
+    }
 
     return <String>[WordAudioResolver.localAudioUrl, ...sources];
   }
@@ -13187,7 +7809,7 @@ class AppModel
   }) async {
     await prefsRepo.setAudioSourceConfigs(sources);
     final Map<String, LocalAudioDbEntry> current = <String, LocalAudioDbEntry>{
-      for (final LocalAudioDbEntry db in localAudioDbs) db.path: db,
+      for (final LocalAudioDbEntry db in localAudioManager.entries) db.path: db,
     };
     // 删除传播：本地音频源的跨设备身份是内容身份 contentId（拍板 pr3481），删除墓碑
     // 的 itemKey 也用它（HBK-AUDIT-022）——同一份库各端可以叫不同的名字，按显示名
@@ -13202,7 +7824,7 @@ class AppModel
     if (scope == DeleteScope.syncEverywhere) {
       for (final MapEntry<String, LocalAudioDbEntry> e in current.entries) {
         if (nextLocalPaths.contains(e.key)) continue;
-        final String? id = await _localAudioContentIdOf(e.value);
+        final String? id = await resolveLocalAudioContentId(e.value);
         if (id == null) {
           ErrorLogService.instance.log(
             'AppModel.setAudioSourceConfigs',
@@ -13237,11 +7859,11 @@ class AppModel
                 enabled: source.enabled,
               ),
     ];
-    await _localAudioManager.setEntries(nextDbs);
+    await localAudioManager.setEntries(nextDbs);
     // 新增 / 仍在的源清墓碑（防「删了又加、墓碑还在」）：按内容身份清
     // （HBK-AUDIT-022）；升级前按显示名写下的旧墓碑也一并清掉。setEntries 已从
     // 进程内缓存补上新库的身份，读登记即可。
-    for (final LocalAudioDbEntry db in _localAudioManager.entries) {
+    for (final LocalAudioDbEntry db in localAudioManager.entries) {
       if (!nextLocalPaths.contains(db.path)) continue;
       for (final String key in <String>{
         db.displayName,
@@ -13254,27 +7876,9 @@ class AppModel
       }
     }
     // 回收所有不再被引用的本地音频副本（含曾持久化已移除 + 拷贝但从未持久化的孤儿）。
-    await _localAudioManager.pruneOrphans(
+    await localAudioManager.pruneOrphans(
       nextDbs.map((LocalAudioDbEntry db) => db.path),
     );
-  }
-
-  /// 登记条目 [e] 的内容身份：登记里存了就用，否则按本机落点现算（后台 isolate，带
-  /// 进程内缓存）。文件不在本机也没存身份返回 null。
-  Future<String?> _localAudioContentIdOf(LocalAudioDbEntry e) =>
-      resolveLocalAudioContentId(e);
-
-  /// 删掉内容身份为 [contentId] 的所有本地音频登记（含内部副本文件），返回删掉的
-  /// 条数。删除墓碑与互联删除端点只认内容身份（HBK-AUDIT-022）：显示名在各端可以
-  /// 不同，同名的可能是另一份库。[contentId] 不是合格身份时什么都不删。
-  Future<int> removeLocalAudioByContentId(String contentId) async {
-    if (!isLocalAudioContentId(contentId)) return 0;
-    final Set<String> paths = <String>{
-      for (final LocalAudioDbEntry e in _localAudioManager.entries)
-        if (await _localAudioContentIdOf(e) == contentId) e.path,
-    };
-    if (paths.isEmpty) return 0;
-    return _localAudioManager.removeByStoredPaths(paths);
   }
 
   // 下载远程发音源字节（Forvo / jpod / 远端查词解析出的 http(s) URL）用的 keep-alive
@@ -13312,10 +7916,12 @@ class AppModel
     }
   }
 
+  @override
   FushiRemoteLookupService createRemoteLookupService() {
     return _AppModelRemoteLookupService(this);
   }
 
+  @override
   FushiRemoteMiningService createRemoteMiningService() {
     return _AppModelRemoteLookupService(this);
   }
@@ -13366,6 +7972,7 @@ class AppModel
     );
   }
 
+  @override
   FushiRemoteHistoryService createRemoteHistoryService() {
     return _AppModelRemoteLookupService(this);
   }
@@ -13392,132 +7999,11 @@ class AppModel
     );
   }
 
-  // ── 浏览器扩展「试一试」页 ───────────────────────────────────────────
-  /// 新手引导装完扩展后给用户验的那张页面的地址。必须是 http（`file://` 在 Chrome 下
-  /// 默认不给扩展权限，证明不了任何事），由本机 yomitan-api server 提供，所以 app 在跑
-  /// 就一定打得开。
-  String get browserExtensionTestPageUrl =>
-      'http://127.0.0.1:${prefsRepo.fushiApiPort}$kBrowserExtensionTestPagePath';
-
-  /// 试用页 HTML：请求到达时才生成——例句按用户**已装词典**的词头语言挑（与引导内查词
-  /// 教程同一真相源 [onboardingSampleLanguage]），文案随当前 app 语言。
-  String buildBrowserExtensionTestPageHtml() {
-    final String language = onboardingSampleLanguage(
-      dictionarySourceLanguages: dictRepo.dictionaries.map(
-        (Dictionary dictionary) => dictionary.effectiveSourceLanguage,
-      ),
-      // 这里读的是**已装词典**（引导早已走完），不是引导里的推荐包勾选状态。
-      recommendedPackSelected: false,
-    );
-    return buildBrowserExtensionTestPage(
-      sentence: kOnboardingSampleSentences[language]!,
-      languageTag: language,
-      strings: BrowserExtensionTestPageStrings(
-        title: t.browser_extension_test_page_title,
-        intro: t.browser_extension_test_page_intro,
-        probeChecking: t.browser_extension_test_page_probe_checking,
-        probeOk: t.browser_extension_test_page_probe_ok,
-        probeMissing: t.browser_extension_test_page_probe_missing,
-        stepPopupTitle: t.browser_extension_test_page_step_popup_title,
-        stepPopupBody: t.browser_extension_test_page_step_popup_body,
-        stepLookupTitle: t.browser_extension_test_page_step_lookup_title,
-        stepLookupBody: t.browser_extension_test_page_step_lookup_body,
-        sampleLabel: t.browser_extension_test_page_sample_label,
-      ),
-    );
-  }
-
-  // ── yomitan-api server (lifecycle) ──────────────────────────────────
-  FushiApiServerManager? _yomitanServerManager;
-
-  /// 启动时自启 Fushi API 服务器（yomitan-api server）撞上的端口；没冲突为 null。
-  /// 自启在 `runApp` 之前、且 fire-and-forget，失败时还没有 UI——冲突留在这里，
-  /// 由 `installFushiApiPortConflictNotice` 等 Navigator 就绪后弹窗并清回 null。
-  final ValueNotifier<int?> fushiApiStartupPortConflict = ValueNotifier<int?>(
-    null,
-  );
-
-  /// 浏览器扩展网页视频沉浸时间 → 学习统计的桥（POST `/api/extension/study` 的
-  /// sink）。与 server manager 同寿命：懒建于 [_ensureYomitanManager]，
-  /// [stopFushiApiServer] / 每一代关库前（[addDatabaseCloseQuiescer]）封段等落库。
-  BrowserVideoStudyBridge? _browserVideoStudyBridge;
-
-  BrowserVideoStudyBridge _ensureBrowserVideoStudyBridge() {
-    final BrowserVideoStudyBridge? existing = _browserVideoStudyBridge;
-    if (existing != null) return existing;
-    final BrowserVideoStudyBridge bridge = BrowserVideoStudyBridge(
-      database: () => database,
-      // 暂停且在场时的空闲门：与阅读面 / app 内视频同一设置。
-      studyIdleTimeout: () => prefsRepo.readingIdleTimeout,
-    );
-    // 桥本身跟 server manager 同寿命（进程级），但它持 StudyClock 写链：每一代关库前
-    // 封段并等写完，否则最后一段丢、或 stop 落在已关闭连接上。幂等，可与
-    // stopFushiApiServer 重复调。
-    addDatabaseCloseQuiescer(bridge.stopAll);
-    return _browserVideoStudyBridge = bridge;
-  }
-
-  /// 复习模块（SRS）的 AnkiConnect v6 兼容端点：模块开着时由 `srs_app_runtime.dart`
-  /// 注入，关着时为 null（Fushi API 根路径 404，不暴露）。运行中切换立即作用到在跑的
-  /// server，下次启动也带上。
-  SrsAnkiConnectEndpoint? _srsAnkiConnectEndpoint;
-
-  SrsAnkiConnectEndpoint? get srsAnkiConnectEndpoint => _srsAnkiConnectEndpoint;
-
-  set srsAnkiConnectEndpoint(SrsAnkiConnectEndpoint? endpoint) {
-    _srsAnkiConnectEndpoint = endpoint;
-    _yomitanServerManager?.ankiConnectEndpoint = endpoint;
-  }
-
-  FushiExtensionApiCore? _extensionApiCore;
-
   // 扩展字体端点的真源（带下载去重 / 串行提交状态）：核心与 server 的字节 / 下载两路
-  // 共用一个实例。
-  late final BrowserExtensionFontCatalog _browserExtensionFontCatalog =
+  // 共用一个实例。目录读写要 AppModel（字体目录偏好 / 自定义字体页同一份），由本类给出。
+  @override
+  late final ExtensionFontApi browserExtensionFontApi =
       BrowserExtensionFontCatalog(this);
-
-  /// 浏览器扩展端点（YouTube 字幕 / 外挂字幕解析 / 在线字幕搜索下载 / 字体列表 /
-  /// 弹窗尺寸回写 / 视频沉浸时间）与 HTTP 无关的核心，懒建。Fushi API server 与
-  /// app 内浏览器共用这一个实例（在线字幕候选缓存挂在实例上，search→fetch 必须同一个）；
-  /// HTTP 服务没开时 app 内浏览器也直接 `extensionApiCore.handle(path, body)`。
-  FushiExtensionApiCore get extensionApiCore =>
-      _extensionApiCore ??= FushiExtensionApiCore(
-        // 「查字幕」：复用用户在 app 设置里配好的全部在线字幕来源，与视频页「找字幕」同一批。
-        subtitleRegistryProvider: subtitleSearchRegistry,
-        // 字体真源是 app 字体目录（与「自定义字体」页同一份）。
-        fontApi: _browserExtensionFontCatalog,
-        onExtensionPopupSize: _applyExtensionPopupSize,
-        onExtensionStudy: _ensureBrowserVideoStudyBridge().onSample,
-        // 反馈 KGC1ifR1a3：扩展 / app 内浏览器看网页视频时收藏当前句 / 视频本身，写 App
-        // 收藏夹同一份收藏句（FavoriteSentenceRepository，来源 web）。
-        onVideoFavorite: (ExtensionVideoFavoriteRequest request) =>
-            handleExtensionVideoFavorite(
-              repository: FavoriteSentenceRepository(database),
-              request: request,
-            ),
-        // canvas 渲染的网页阅读器（BookWalker 等）抓图取词：与漫画 / 视频暂停帧同一套 OCR。
-        imageOcr: (Uint8List image) =>
-            _ensureExtensionImageOcr().recognize(image),
-      );
-
-  /// 浏览器扩展 / app 内浏览器抓图取词的识别会话（懒建，设置变了自动换会话；
-  /// [dispose] 时关掉，释放模型 isolate 与临时目录）。
-  late final OwnedSlot<ExtensionImageOcrService> _extensionImageOcrSlot =
-      OwnedSlot<ExtensionImageOcrService>(
-        'extensionImageOcr',
-        (ExtensionImageOcrService service) => service.close(),
-      );
-
-  ExtensionImageOcrService
-  _ensureExtensionImageOcr() => _extensionImageOcrSlot.obtain(
-    _processLifetime,
-    () => ExtensionImageOcrService(
-      prepare: _prepareExtensionImageOcr,
-      configKey: () =>
-          '${prefsRepo.mangaOcrEnginePreference}|${prefsRepo.mangaOcrLocalModel}|'
-          '${prefsRepo.mangaOcrLensLanguage}|${prefsRepo.mangaOcrIgnoreFurigana}',
-    ),
-  );
 
   /// 抓图取词的引擎解析：与漫画在线直读同一口径（引擎偏好 / 本机模型），但用户此刻
   /// 在浏览器里、不在 app 里——不弹任何框：Lens 只在本机已同意过上传漫画页面时才用
@@ -13525,7 +8011,8 @@ class AppModel
   ///
   /// 引擎装配要一个能拿到 `ProviderContainer` 的 context（同
   /// [_autoOcrDownloadedMangaChapter]）；app 还没起完时抛错，这次请求失败、下次重探。
-  Future<MangaStreamOcrSetup> _prepareExtensionImageOcr(String workDirPath) {
+  @override
+  Future<MangaStreamOcrSetup> prepareExtensionImageOcr(String workDirPath) {
     final BuildContext? context = navigatorKey.currentContext;
     if (context == null) {
       throw StateError('No navigator context to assemble OCR engines');
@@ -13545,102 +8032,6 @@ class AppModel
     );
   }
 
-  FushiApiServerManager _ensureYomitanManager() {
-    final FushiApiServerManager? existing = _yomitanServerManager;
-    if (existing != null) return existing;
-    return _yomitanServerManager = FushiApiServerManager(
-      lookupService: createRemoteLookupService(),
-      // BUG-530：注入挖词/历史，让浏览器扩展在 yomitan-api server 上查词+制卡真正可用
-      // （扩展被安装助手自动配置指向本 server 的 port/token）。
-      miningService: createRemoteMiningService(),
-      historyService: createRemoteHistoryService(),
-      // BUG-530：主题色随查词响应下发，扩展弹窗实时跟随用户主题色（改主题即生效）。
-      themeColorsProvider: browserExtensionThemeColors,
-      // 单词音频（1139②）：已启用音频源随查词响应下发，扩展弹窗据此渲染 ♪ 按钮
-      // （点击 → /api/lookup/audio 解析 → HTML5 Audio 播放）。
-      audioSourcesProvider: () => enabledAudioSources,
-      // 查词后自动朗读：与 app 内弹窗/app 外浮窗/剪贴板面板同一个全局偏好（读同一个
-      // ReaderFushiSource 真相源），扩展弹窗渲染后自动播首条词发音，不再只能手动点 ♪。
-      autoReadOnLookupProvider: () =>
-          ReaderFushiSource.instance.autoReadOnLookup,
-      // 「统一词典样式」：与 app 内弹窗 / 桌面查词窗同一个偏好（popup_settings_injection
-      // 注入的 window.__fushiDictUnifiedStyle），扩展弹窗据此决定是否统一词典配色。
-      dictionaryUnifiedStyleProvider: () => prefsRepo.dictionaryUnifiedStyle,
-      // BUG-726：内置扩展内容指纹随查词响应下发（`extensionBuild`），扩展 background
-      // 与自身 FUSHI_DEFAULTS.build 比对，不一致即 chrome.runtime.reload() 从磁盘拉新。
-      // 指纹由 refreshBrowserExtensionCopy 在启动时算好缓存；算好前返回 null（字段省略）。
-      extensionBuildProvider: () => _browserExtensionBuild,
-      // app 当前 UI 语言（Slang languageTag：'en' / 'zh-CN' / 'ja' / 'pt-BR' …）随
-      // status 探活的 `locale` 与查词响应的 `appLocale` 下发，扩展弹窗 / 面板文案跟随
-      // app 语言；扩展收不到时回落浏览器语言。
-      appLocaleProvider: () => LocaleSettings.currentLocale.languageTag,
-      // BUG-1718：词典自带 CSS + 用户自定义 CSS 随查词响应按 revision 门控下发，
-      // 扩展弹窗才能和 app 内弹窗渲染出同一套词典样式（mdx 词典尤其依赖它）。
-      popupDictionaryCssProvider: browserExtensionPopupDictionaryCss,
-      // 弹窗尺寸精细化 Phase D：扩展弹窗被拖角调整尺寸后经 bridge 回写的 sink——clamp + 拖即
-      // 解锁 + 只写扩展键（下次查词 browserExtensionThemeColors 读新 extensionPopupEffectiveSize
-      // 即以新尺寸下发，闭环）。
-      onExtensionPopupSize: _applyExtensionPopupSize,
-      // 扩展网页视频沉浸时间：每条播放样本喂给桥 → 每个 mediaKey 一个
-      // VideoWatchTracker + StudyClock（只计首次覆盖，与视频页同口径）。
-      onExtensionStudy: _ensureBrowserVideoStudyBridge().onSample,
-      // 反馈 PtsjrnVmH9：扩展在统计中的网页视频页上查词 / 制卡，记到该视频名下
-      // （查词 / 制卡计数与 app 内视频页同一张表、同一来源 video）。
-      onExtensionStudyActivity: _ensureBrowserVideoStudyBridge().onActivity,
-      // BUG-3141：扩展查词弹窗 ☆/★ 收藏。浏览器同属「app 外查词表面」，与 app 外浮窗 /
-      // 剪贴板面板的 favoriteEntry / favoriteCheck 走同一份读写（跨源判 / 跨源删 / 单源写）。
-      onExtensionFavorite: _browserExtensionFavorite,
-      // 浏览器扩展连接探活：扩展任一端点命中即刷新 last-seen 时间戳，供扩展管理页
-      // 的「验证插件已正常启用」连接检测显示（扩展 SW 启动时主动打 /api/extension/status，
-      // 故装完扩展即刷新，无需用户先划词）。
-      onExtensionSeen: () => _browserExtensionLastSeenAt = DateTime.now(),
-      // BUG-1079：扩展经 /api/extension/status 请求体自报「浏览器中实际加载的 build」。
-      // 记到 ValueNotifier 供扩展管理页与内置指纹比对：不一致 = 扩展自更新未生效
-      // （用户从别的目录加载 / reload 失败），页面显示更新警示条。
-      onExtensionReport: (String build, String? version) {
-        _browserExtensionReportedAt = DateTime.now();
-        browserExtensionReportedBuild.value = build;
-      },
-      // 「查字幕」扩展桥：Side Panel 搜索/下载字幕经 /api/subtitle/{search,fetch}
-      // 复用**用户在 app 设置里配好的全部在线字幕来源**（Jimaku / OpenSubtitles /
-      // AJATT），与视频页的「找字幕」同一批 provider；一个都没配时端点回 no-provider。
-      subtitleRegistryProvider: subtitleSearchRegistry,
-      // 新手引导「试一试」页：GET /onboarding/extension-test 到达时才生成 HTML。
-      extensionTestPageProvider: buildBrowserExtensionTestPageHtml,
-      // 扩展字幕外观「字体」下拉框：字体真源是 app 字体目录（与「自定义字体」页
-      // 同一份 font_catalog 偏好 + custom_fonts 目录），推荐字体下载也走页面同一套
-      // FontDownloadService，扩展装的字体在 app 里立刻可用。
-      fontApi: _browserExtensionFontCatalog,
-      // 复习（SRS）扩展端点：模块开着时 SrsAppHost.current 非 null；关着时 404。
-      srsApiProvider: () => SrsAppHost.current,
-      // 反馈 biLEesNqWb：扩展手动选配置 + 「浏览器」媒体类型绑定——按解析出的配置的只读
-      // 设置视图处理扩展请求，不切换 App 的激活配置。
-      profileApi: browserExtensionProfileApi,
-      // 上面四个扩展端点依赖的同一份核心：server 与 app 内浏览器共用一个实例。
-      extensionApiCore: extensionApiCore,
-      tokenizer: JapaneseLanguage.instance.textsToWordsWithReadings,
-    )..ankiConnectEndpoint = _srsAnkiConnectEndpoint;
-  }
-
-  /// BUG-3141：浏览器扩展查词弹窗收藏的 app 侧实现（`/api/extension/favorite`）。
-  Future<bool> _browserExtensionFavorite(ExtensionFavoriteRequest request) =>
-      overlayToggleOrCheckFavoriteWord(
-        db: database,
-        toggle: request.toggle,
-        expression: request.expression,
-        reading: request.reading,
-        addSourceType: overlayStatSourceType(),
-        dateKey: FushiDatabase.statDateKeyOf(DateTime.now()),
-        glossary: request.glossary,
-        sentence: request.sentence,
-      );
-
-  /// 反馈 biLEesNqWb：浏览器扩展选配置的 app 侧实现（列配置 + 解析扩展请求按哪份配置
-  /// 处理：扩展所选 > 「浏览器」媒体类型绑定 > 跟随 App，都不切换 App）。由 main.dart 在
-  /// initialise() 之前注入（server 在 initialise 内启动）；未注入时扩展的配置列表端点
-  /// 404、请求头被忽略，所有扩展请求按 App 当前生效的设置处理。
-  ExtensionProfileApi? browserExtensionProfileApi;
-
   /// 反馈 biLEesNqWb：按 [view]（某个**非激活**配置的只读设置视图）处理一次浏览器扩展
   /// 请求的服务组。查词 / 制卡 / 查重 / 单词音频 / 在 Anki 中打开，以及随查词响应下发的
   /// 弹窗设置（主题 / 列数 / 字号 / 尺寸 / 自动朗读 / 统一样式 / 词典 CSS 与字体 / 音频源）
@@ -13655,8 +8046,8 @@ class AppModel
     return ExtensionRequestServices(
       lookup: service,
       mining: service,
-      themeColorsProvider: (String? colorScheme) =>
-          browserExtensionThemeColorsForView(view, colorScheme),
+      themeColorsProvider: (String? colorScheme) => browserExtensionHost
+          .browserExtensionThemeColorsForView(view, colorScheme),
       audioSourcesProvider: () => enabledAudioSourcesFrom(
         audioSourceConfigsFrom(view.prefs.audioSourceConfigs)
             .where((AudioSourceConfig source) => source.enabled)
@@ -13667,7 +8058,7 @@ class AppModel
           ReaderFushiSource.instance.autoReadOnLookupIn(view.prefsMap),
       dictionaryUnifiedStyleProvider: () => view.prefs.dictionaryUnifiedStyle,
       popupDictionaryCssProvider: () =>
-          browserExtensionPopupDictionaryCssForView(view),
+          browserExtensionHost.browserExtensionPopupDictionaryCssForView(view),
       srsApiProvider: () => extensionSrsApiForView(view),
     );
   }
@@ -13896,149 +8287,15 @@ class AppModel
   BaseAnkiRepository get hostMiningAnkiRepository =>
       hostMiningRepositoryReader();
 
-  // BUG-726：内置扩展指纹缓存（refreshBrowserExtensionCopy 启动时填充）。
-  String? _browserExtensionBuild;
-
-  /// BUG-726：当前 app 内置浏览器扩展的内容指纹（build）。扩展管理页显示版本、
-  /// 判断磁盘副本是否最新。启动时由 [refreshBrowserExtensionCopy] 异步算好，算好前为 null。
-  String? get browserExtensionBuild => _browserExtensionBuild;
-
-  // 浏览器扩展连接探活：last-seen 时间戳。yomitan-api server 收到任一扩展端点请求即
-  // 刷新（见 [_ensureYomitanManager] 的 onExtensionSeen）。扩展管理页据此判断「插件是否
-  // 已正常启用并连上本机」。null = 从未收到过扩展请求。
-  DateTime? _browserExtensionLastSeenAt;
-
-  /// 浏览器扩展最近一次访问本机 yomitan-api server 的时间（null = 从未连上）。
-  /// 扩展管理页「验证插件已正常启用」据此判断连接状态。
-  DateTime? get browserExtensionLastSeenAt => _browserExtensionLastSeenAt;
-
-  /// BUG-1079：扩展自报的「浏览器中实际加载的 build」（/api/extension/status 请求体）。
-  /// null = 从未上报（旧扩展发 '{}' / 从未连接）。扩展管理页用 ValueListenableBuilder
-  /// 订阅，与 [browserExtensionBuild] 比对：不一致即显示「扩展需手动重新加载」警示。
-  final ValueNotifier<String?> browserExtensionReportedBuild =
-      ValueNotifier<String?>(null);
-
-  // BUG-1079：最近一次扩展自报版本的时间戳（内存态，与 last-seen 同生命周期）。
-  DateTime? _browserExtensionReportedAt;
-
-  /// BUG-1079：扩展最近一次自报版本的时间（null = 从未上报）。
-  DateTime? get browserExtensionReportedAt => _browserExtensionReportedAt;
-
-  /// BUG-726：把已解压的浏览器扩展副本刷新到当前 app 内置版本（详见
-  /// [refreshBundledBrowserExtensionIfStale]），并缓存内置指纹供查词响应下发。
-  /// 只在有扩展安装引导的平台跑（[browserExtensionInstallAvailableOn]）；iOS no-op。
-  Future<void> refreshBrowserExtensionCopy() async {
-    if (!browserExtensionInstallAvailableOn(defaultTargetPlatform)) return;
-    _browserExtensionBuild = await bundledBrowserExtensionFingerprint();
-    await refreshBundledBrowserExtensionIfStale(
-      serverConfig: BrowserExtensionServerConfig(
-        host: '127.0.0.1',
-        port: prefsRepo.fushiApiPort,
-        token: prefsRepo.fushiApiKey,
-      ),
-    );
-  }
-
-  Future<void> startFushiApiServer() async {
-    try {
-      await _ensureYomitanManager().start(
-        port: prefsRepo.fushiApiPort,
-        apiKey: prefsRepo.fushiApiKey,
-        accessPolicy: prefsRepo.fushiApiAccessPolicy,
-      );
-      // 用户在提醒弹出前已从别处把服务器开起来：过时的冲突不再弹。
-      fushiApiStartupPortConflict.value = null;
-    } on SyncServerPortInUseException {
-      await prefsRepo.setFushiApiServerEnabled(false);
-      rethrow;
-    }
-  }
-
-  Future<void> stopFushiApiServer() async {
-    await _yomitanServerManager?.stop();
-    // server 停了就不会再来样本：把扩展视频正在统计的段封掉、等最后一笔落库。
-    await _browserVideoStudyBridge?.stopAll();
-  }
-
-  /// TODO-1266：浏览器扩展「安装助手」调用——「装完即用」。确保 yomitan-api server 就绪，
-  /// 让扩展装完即可连上本机 app，不必用户再手动去设置里开 server（省掉装完 401 连不上）。
-  ///
-  /// 幂等 + 不覆盖既有真值（安全 + 向后兼容）：
-  /// - token：仅当 [fushiApiKey] 为空时才生成一枚随机 token 并落盘；**绝不覆盖**用户手填
-  ///   或此前已配对的非空 token（覆盖会踢掉扩展已保存的 token 造成 401）。播种在启动/注入前
-  ///   完成，保证 server 实际使用的 token 与随后注入扩展 `fushi-defaults.js` 的 token 一致。
-  /// - server：仅当当前未启用时才置位并启动；已启用则**跳过不重启**（不打断在跑的 server、
-  ///   不干扰活动连接）。[startFushiApiServer] 本身也幂等（管理器 `if (_server != null)`）。
-  ///
-  /// 返回 true 表示 server 现在已启用（且预期在运行）；false 表示因端口占用启动失败
-  /// （此时 [startFushiApiServer] 已把 [fushiApiServerEnabled] 复位为 false，
-  /// 调用方据此提示用户端口冲突）。
-  Future<bool> ensureFushiApiServerForBrowserExtension() async {
-    // token 就绪：空才播种，非空保留（不覆盖）。用与 sync server 同款的密码学安全随机源。
-    if (prefsRepo.fushiApiKey.isEmpty) {
-      await prefsRepo.setFushiApiKey(FushiSyncServer.generateToken());
-    }
-    // 已启用：按「跳过不重启」要求直接返回；token 已就绪且与注入值一致。
-    if (prefsRepo.fushiApiServerEnabled) {
-      return true;
-    }
-    await prefsRepo.setFushiApiServerEnabled(true);
-    try {
-      await startFushiApiServer();
-    } on SyncServerPortInUseException {
-      // startFushiApiServer 已在抛前把开关复位为 false。
-      return false;
-    }
-    return true;
-  }
-
-  // ── local audio DB (delegated to LocalAudioManager) ─────────────────
-
-  /// 本地发音库登记（`path` 是本机路径：库里存逻辑路径，偏好读边界按本机的根解析）。
-  List<LocalAudioDbEntry> get localAudioDbs => _localAudioManager.entries;
-
-  /// 把外部音频库文件拷进库目录，返回内部副本 entry（不写 prefs、不通知 native）。
-  /// 持久化交给后续 [setAudioSourceConfigs]。
-  ///
-  /// [reference]=true（仅桌面）时跳过复制、直接引用用户原路径（BUG-483），不在
-  /// AppData 留副本；临时副本不可引用，调用方按选择结果的实际出处决定。
-  Future<LocalAudioDbEntry> importLocalAudioDbFile(
-    String sourcePath, {
-    required String displayName,
-    bool reference = false,
-  }) => _localAudioManager.importFile(
-    sourcePath,
-    displayName: displayName,
-    reference: reference,
-  );
-
-  Future<void> setLocalAudioDbs(List<LocalAudioDbEntry> dbs) =>
-      _localAudioManager.setEntries(dbs);
-
   /// 修复旧版本保存的临时缓存引用后再绑定，主入口与弹窗入口共用。
   Future<void> _prepareLocalAudioForPlayback() async {
     try {
-      await _localAudioManager.migrateTemporaryReferences(temporaryDirectory);
+      await localAudioManager.migrateTemporaryReferences(temporaryDirectory);
     } on Exception catch (error, stack) {
       // 迁移事务失败已恢复旧配置；发音库故障不能阻止用户打开书籍和诊断页。
       ErrorLogService.instance.log('AppModel.migrateLocalAudio', error, stack);
     }
-    await _localAudioManager.bindForNativeHandler();
-  }
-
-  /// 登记里的 [path]（偏好读边界已解析成本机路径）在本机有没有文件。
-  Future<bool> isLocalAudioDbAvailable(String path) => File(path).exists();
-
-  /// 枚举一个本地音频库内的全部子来源名（用于「编辑来源」对话框）。
-  Future<List<String>> listLocalAudioSources(String path) =>
-      TtsChannel.instance.listLocalAudioSources(path);
-
-  /// 该库当前已存的子来源偏好（优先级序 + 逐源启用）；未配置返回空。
-  List<LocalAudioSourcePref> sourcePrefsForLocalDb(String path) {
-    for (final LocalAudioDbEntry e in _localAudioManager.entries) {
-      if (e.path == path) return e.sources;
-    }
-    return const <LocalAudioSourcePref>[];
+    await localAudioManager.bindForNativeHandler();
   }
 
   /// 设置某库的子来源偏好，立即持久化并重推 native。
@@ -14046,7 +8303,7 @@ class AppModel
     String path,
     List<LocalAudioSourcePref> prefs,
   ) async {
-    await _localAudioManager.setSourcesFor(path, prefs);
+    await localAudioManager.setSourcesFor(path, prefs);
     notifyListeners();
   }
 
@@ -14074,7 +8331,7 @@ class AppModel
         : await computeLocalAudioContentIdInBackground(c.dbFile.path);
     final Map<String, LocalAudioDbEntry> entryByPath =
         <String, LocalAudioDbEntry>{
-          for (final LocalAudioDbEntry e in _localAudioManager.entries)
+          for (final LocalAudioDbEntry e in localAudioManager.entries)
             e.path: e,
         };
     int existingIndex = -1;
@@ -14082,7 +8339,7 @@ class AppModel
       final AudioSourceConfig s = configs[i];
       if (s.kind != AudioSourceKind.localAudio) continue;
       final String stored = s.path ?? '';
-      final bool available = await isLocalAudioDbAvailable(stored);
+      final bool available = await localAudioManager.isAvailable(stored);
       final String? storedId = entryByPath[stored]?.contentId;
       final String? id = available
           ? await resolveLocalAudioContentId(
@@ -14114,14 +8371,13 @@ class AppModel
           for (final AudioSourceConfig s in configs)
             if (s.kind == AudioSourceKind.localAudio) s.displayLabel,
         ]);
-    final LocalAudioDbEntry entry = await importLocalAudioDbFile(
+    final LocalAudioDbEntry entry = await localAudioManager.importFile(
       c.dbFile.path,
       displayName: label,
     );
     if (existing != null) {
-      final List<LocalAudioSourcePref> keptSources = sourcePrefsForLocalDb(
-        existing.path ?? '',
-      );
+      final List<LocalAudioSourcePref> keptSources = localAudioManager
+          .sourcesFor(existing.path ?? '');
       final List<LocalAudioSourcePref> sources = keptSources.isNotEmpty
           ? keptSources
           : c.sources;
@@ -14177,9 +8433,9 @@ class AppModel
   /// 重复的来源：身份改成按内容之前，同步按显示名去重，新旧设备 / 新旧推荐包
   /// 混用时同一份 GB 级库会以两个名字各落一份。返回收掉的条数。
   Future<int> normalizeLocalAudioLibraries() async {
-    await _localAudioManager.backfillContentIds();
+    await localAudioManager.backfillContentIds();
     final Map<String, String> idByPath = <String, String>{
-      for (final LocalAudioDbEntry e in _localAudioManager.entries)
+      for (final LocalAudioDbEntry e in localAudioManager.entries)
         if (isLocalAudioContentId(e.contentId)) e.path: e.contentId!,
     };
     final List<AudioSourceConfig> configs = audioSourceConfigs;
@@ -14191,7 +8447,7 @@ class AppModel
           ? idByPath[s.path ?? '']
           : null;
       // 只收两边文件都在本机的重复：悬空引用的身份来自别的设备，留给同步修。
-      if (id == null || !await isLocalAudioDbAvailable(s.path ?? '')) {
+      if (id == null || !await localAudioManager.isAvailable(s.path ?? '')) {
         next.add(s);
         continue;
       }
@@ -14214,49 +8470,10 @@ class AppModel
 
   // ── UI visibility (delegated) ────────────────────────────────────────
 
-  /// TODO-1069/1070：悬浮字幕「用户意图」开关的唯一语义入口（设置页开关委托此处）。
-  ///
-  /// 历史 bug：设置页开关只裸写 [setShowFloatingLyric] 旁路，不真正拉起/隐藏原生
-  /// 悬浮窗——「意图 pref」与「窗实际可见」两语义混用，导致设置页置位与书内翻转
-  /// （[toggleFloatingLyricFromControls]）显隐反相、开关不即时。此方法把两语义收成
-  /// 一个「置位（非翻转）+ 有会话时原子拉/隐窗 + 写意图 pref」的入口：
-  /// - 有活动会话：先按 [value] 拉起/隐藏原生窗（拉起可能因缺 overlay 权限失败，此
-  ///   时不写 pref、返回 false，由调用方提示）。窗与 pref 保持同步。
-  /// - 无活动会话：仅置意图 pref；下次进书 `_startBackgroundSurfaces` 以同一 pref 为
-  ///   唯一门控自动拉起，退书 `stop()` 隐窗时不改意图 pref（保持用户意图）。
-  ///
-  /// 返回 false 表示开启失败（缺 overlay 权限等），pref 维持原值。
-  Future<bool> setFloatingLyricEnabled(bool value) async {
-    if (value == prefsRepo.showFloatingLyric && !audiobookSession.isActive) {
-      // 无会话且意图未变：幂等 no-op。
-      return true;
-    }
-    if (audiobookSession.isActive) {
-      // 有活动会话：拉/隐窗要与 pref 原子同步。toggleFloatingLyric 按「当前显隐」
-      // 翻转，这里以意图 pref 当作「当前显隐」的真值（二者已同步），把翻转转成置位。
-      final bool currentlyShown = prefsRepo.showFloatingLyric;
-      if (value != currentlyShown) {
-        final bool ok = await audiobookSession.toggleFloatingLyric(
-          currentlyOn: currentlyShown,
-        );
-        if (!ok) return false;
-      }
-    }
-    await prefsRepo.setShowFloatingLyric(value);
-    notifyListeners();
-    return true;
-  }
-
-  Future<void> setFloatingLyricVisibleLines(int value) async {
-    await prefsRepo.setFloatingLyricVisibleLines(value);
-    // 音乐桌面歌词共用这个设置：改完立即按新行数重推（有声书由设置页 resync）。
-    _musicLyricsLive?.onSettingsChanged();
-  }
-
   void _setupFloatingDictHandlers() {
     FloatingDictChannel.setEventHandlers(
       onSearch: (String term) async {
-        final DictionarySearchResult result = await lookup(
+        final DictionarySearchResult result = await dictionaryLookup.lookup(
           LookupQuery(rawTerm: term, maxTerms: maximumTerms),
         );
         return result;
@@ -14315,32 +8532,17 @@ class AppModel
     await prefsRepo.setUpdateCustomProxy(value);
     // HttpClient 侧的 findProxy 请求时现读，不用通知；libtorrent 是把值
     // 固化进 session 的，改了就得重新下发。
-    _applyEmbeddedTorrentProxy();
+    downloadCenter.applyEmbeddedTorrentProxy();
   }
 
   Future<void> setNetworkProxyMode(String value) async {
     await prefsRepo.setNetworkProxyMode(value);
-    _applyEmbeddedTorrentProxy();
+    downloadCenter.applyEmbeddedTorrentProxy();
   }
 
   Future<void> setP2pProxyMode(String mode) async {
     await prefsRepo.setP2pProxyMode(mode);
-    _applyEmbeddedTorrentProxy();
-  }
-
-  /// 把「P2P 该不该走代理、走哪个、哪一档」下发给内置引擎（宿主不存在则
-  /// no-op；宿主建好时 [_applyEmbeddedTorrentLimits] 会再调一次）。
-  void _applyEmbeddedTorrentProxy() {
-    final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
-    if (host == null) return;
-    final String mode = prefsRepo.p2pProxyMode;
-    host.post(
-      'applyProxy',
-      host.applyProxy(
-        resolveP2pProxyHostPort(enabled: mode != 'direct'),
-        mixed: mode == 'mixed',
-      ),
-    );
+    downloadCenter.applyEmbeddedTorrentProxy();
   }
 
   /// 当前真正生效的查词输入法语言；未设置时为 null。没装载就读抛：弹窗词典与悬浮词典
@@ -14353,20 +8555,6 @@ class AppModel
   /// 查词输入框希望输入法切到哪种语言（Android `EditorInfo.hintLocales`）。
   List<Locale>? get lookupImeHintLocales =>
       lookupImeHintLocalesOf(effectiveLookupImeLanguage);
-
-  Future<void> setMangaCoverCacheMaxAgeDays(int value) async {
-    await prefsRepo.setMangaCoverCacheMaxAgeDays(value);
-    // 只改已建的实例、不建不标在用（改偏好不算在用在线源）。
-    for (final OnlineHostSlot<MihonManager> slot
-        in <OnlineHostSlot<MihonManager>>[
-          _mihonManagerSlot,
-          _animeMihonManagerSlot,
-        ]) {
-      slot.peekUnmarked?.coverCache.maxAge = Duration(
-        days: prefsRepo.mangaCoverCacheMaxAgeDays,
-      );
-    }
-  }
 
   /// 漫画阅读器工具栏按钮布局：按窗口宽度取生效的那份（< [kMangaControlCompactWidth]
   /// 用窄窗布局）。
@@ -14504,25 +8692,6 @@ String youtubeMineAbortMessage(String? abortReason) {
         '\n原因：$reason';
   }
   return 'YouTube 制卡失败：$reason';
-}
-
-/// 本机当前落点后端与按它建的身份（[AppModel._videoDownloadPlacement]）。
-typedef _VideoDownloadPlacement = ({
-  TorrentBackendPlacement placement,
-  VideoDownloadBackendIdentity identity,
-});
-
-/// 内置引擎会话的 resume 落盘口（[EmbeddedTorrentHostClient.saveResumeSnapshot] 的形状）。
-typedef EmbeddedResumeSnapshotSaver = Future<int?> Function({bool force});
-
-/// 「某一代要下载流水线运行时」的登记项：那一代、它开始时的偏好仓库、它的启动 / 重建队列。
-final class _VideoDownloadPipelineLaunch {
-  _VideoDownloadPipelineLaunch(this.session, this.prefs)
-    : lane = SessionLane(session);
-
-  final DatabaseSession session;
-  final PreferencesRepository prefs;
-  final SessionLane lane;
 }
 
 class _AppModelRemoteLookupService
@@ -15230,25 +9399,18 @@ class _AppModelRemoteLookupService
 
   /// 完整结果。[LookupQuery.language] / `chineseScriptVariants` / `rubySpans` /
   /// `dictionaryConfig` 为缺省值时按本机当前设置；清洗、对齐与缓存键由
-  /// [AppModel._searchDictionaryInLanguage] 负责。
+  /// [DictionaryLookupService.lookupForRequester] 负责。
   Future<DictionarySearchResult?> _searchDictionary(LookupQuery query) async {
     // 浏览器 Shift 与 Side Panel 都会在同一词上反复落点。禁用结果缓存会在 FFI
     // 原始结果已命中时仍重复构造 DictionaryEntry 和 popupJson（冷后每次仍需数十
     // 毫秒）；词典/排序/隐藏项设置的所有写路径都会统一清该缓存，因此这里安全复用。
-    // 一律走 [_searchDictionaryInLanguage]，不走公开的 [AppModel.lookup]：后者
+    // 一律走 [DictionaryLookupService.lookupForRequester]，不走 [DictionaryLookupService.lookup]：后者
     // 是本机查词入口，会叠上本机打开作品的作品级配置（[WorkProfileScope.lookupView]，
     // 反馈 kEFPY4cuKZ）。替对端查词只按请求方所选配置的视图（反馈 biLEesNqWb）查，
     // 没选配置（[_view] 为 null）就按 App 的 live 设置——带不带 language 都是同一套词典。
-    final DictionarySearchResult source = await _appModel
-        ._searchDictionaryInLanguage(
-          searchTerm: query.rawTerm,
-          searchWithWildcards: query.wildcards,
-          maximumTerms: query.maxTerms,
-          useCache: true,
-          allowRemoteLookup: false,
-          lookupLanguage: query.language,
-          requestedScriptVariants: query.chineseScriptVariants,
-          rubySpans: query.rubySpans,
+    final DictionarySearchResult source = await _appModel.dictionaryLookup
+        .lookupForRequester(
+          query,
           profileView: _view,
           filtersOverride: _requesterFilters(query.dictionaryConfig),
         );
@@ -15280,7 +9442,7 @@ class _AppModelRemoteLookupService
     }
 
     try {
-      // 与 AppModel.lookup 完全相同的规范化与缓存键；wildcards 当前在本地 FFI
+      // 与 DictionaryLookupService.lookup 完全相同的规范化与缓存键；wildcards 当前在本地 FFI
       // 路径没有不同语义，未来若实现本地通配符，须将它纳入两种缓存键。
       final Stopwatch? normalizeWatch = startPhase();
       final PreparedLookupText text = prepareLookupText(
@@ -15309,7 +9471,7 @@ class _AppModelRemoteLookupService
       final int scanLength = FushiDicts.scanLength;
       final String searchCacheKey =
           (view?.lookupCacheNamespace ?? '') +
-          AppModel._requesterFiltersNamespace(requesterFilters) +
+          DictionaryLookupService.requesterFiltersNamespace(requesterFilters) +
           buildSearchCacheKey(
             term: searchTerm,
             maxTerms: maximumTerms,
@@ -15485,18 +9647,3 @@ class _AppModelRemoteLookupService
     }
   }
 }
-
-/// [AppModel.browserExtensionThemeColors] 的全部设置输入：App 当前生效的一份，或浏览器
-/// 扩展所选配置的只读视图（反馈 biLEesNqWb）。两条路走同一个变量表构造，不各写一份。
-typedef _PopupAppearanceInputs = ({
-  ThemeNotifier theme,
-  int dictionaryColumns,
-  double dictionaryFontSize,
-  LookupSize popupSize,
-  bool swipeToClose,
-  double wheelSpeed,
-  bool instantScroll,
-  double instantScrollWheelStep,
-  PopupDisplayPrefs displayPrefs,
-  bool einkMode,
-});

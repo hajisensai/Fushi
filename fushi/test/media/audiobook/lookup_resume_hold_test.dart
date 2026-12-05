@@ -144,8 +144,8 @@ void main() {
         ).then((_) => held = false),
       );
       await settleUntil(() => !held);
-      expect(c.isPlaying, isFalse);
       expect(held, isFalse, reason: '不会起播的恢复不能让按住悬着');
+      expect(c.isPlaying, isFalse);
     },
     timeout: const Timeout(Duration(seconds: 15)),
   );

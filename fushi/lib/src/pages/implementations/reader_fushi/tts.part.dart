@@ -8,13 +8,13 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
 
   /// 当前挂着的是不是 TTS 朗读会话。
   TtsReadAlong? get _ttsReadAlong =>
-      TtsReadAlong.forController(_audiobookController);
+      TtsReadAlong.forController(_audiobook.controller);
 
   /// 本书朗读的作品身份（书键 + 系列 + 本书语言），声音按它记（[TtsMediaVoices]）。
   Future<TtsMediaVoiceScope> _ttsMediaVoiceScope() => resolveTtsMediaVoiceScope(
     appModel,
     widget.bookKey,
-    language: _contentLanguage,
+    language: _session.contentLanguage,
   );
 
   /// 本书朗读用的默认声音：本书 → 系列 + 语言 → 全局使用中。
@@ -185,7 +185,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
       return;
     }
     // 重起时保持原来的播放 / 暂停状态；位置取换声音那一刻的当前句。
-    final bool wasPlaying = _audiobookController?.isPlaying ?? false;
+    final bool wasPlaying = _audiobook.controller?.isPlaying ?? false;
     final TtsPlanSentence? sentence = readAlong.currentSentence;
     final TtsVoiceSwitchOutcome outcome;
     try {
@@ -236,11 +236,11 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     bool autoplay = true,
   }) async {
     if (!_moduleVisibility.isEnabled(ModuleId.listening)) return;
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     if (book == null) return;
     await appModel.audioCtrl.initialiseHandler();
     if (!mounted) return;
-    final AudiobookSession session = appModel.audiobookSession;
+    final AudiobookSession session = appModel.audiobookHost.audiobookSession;
     _detachAudioSlotFromReader(session);
 
     final TtsStartAtReader here = TtsStartAtReader(
@@ -259,7 +259,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
       mediaIdentifier: 'fushi://book/${widget.bookKey}',
       isTtsSource: true,
       author: book.author,
-      coverPath: _bookCoverFilePath,
+      coverPath: _session.coverFilePath,
       statsMediaKey: widget.bookKey,
     );
 
@@ -337,14 +337,10 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     TtsReadAlong readAlong,
     AudiobookPlayerController controller,
   ) async {
-    _ttsCues = readAlong.cues;
-    _audiobookBookKey = widget.bookKey;
+    _audioCues.bindTts(cues: readAlong.cues, bookKey: widget.bookKey);
     _installReaderSessionSurfaces(session);
     session.attachReader(this);
-    _rebuild(() {
-      _audiobookController = controller;
-      _syncChromePlaybackListener();
-    });
+    _rebuild(() => _audiobook.bind(controller));
     _reapplyLyricsReaderDetached();
     await _primeAudioCuesForCurrentBook();
     // 朗读是在章节已经加载之后开始的：本章的句子区间要现在交给 WebView，
@@ -366,12 +362,12 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
 
   /// 停止朗读（面板「停止朗读」）：停会话，本页回到无有声书状态。
   Future<void> _stopTtsReading() async {
-    final AudiobookSession session = appModel.audiobookSession;
+    final AudiobookSession session = appModel.audiobookHost.audiobookSession;
     if (_ttsReadAlong == null) return;
     _detachAudioSlotFromReader(session);
     await session.stop();
-    if (_lyricsMode) {
-      _lyricsMode = false;
+    if (_lyrics.mode) {
+      _lyrics.leave();
       await ReaderFushiSource.instance.setLyricsMode(false);
     }
     final InAppWebViewController? web = _controller;

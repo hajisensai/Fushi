@@ -2415,7 +2415,8 @@ class BackupService {
       // → media_sources` is `onDelete: setNull` and those content rows are
       // already stripped when the category is excluded, so this is FK-safe.
       //
-      // 删来源与运行期 [FushiDatabase.deleteMediaSource] 同一语义：删之前先把库里
+      // 删来源走运行期同一个写入口 [FushiDatabase.deleteMediaSource]（来源表的根只经写入口
+      // 改，`fushi_source_root_via_registry`），传这次操作的根表：删之前先把库里
       // `fushi-src://<这条来源>/…` 改判到剩下的根（[rehomeStoredPathsOfSource]：别的来源、
       // 受管根或 `fushi-ext:`），同一事务。不跟这两个类目走、照样留在包里的行（跟设置走的
       // `video_playback_settings.secondary_subtitle`、跟音乐走的 `music_videos.ref`、恒随包的
@@ -2454,10 +2455,7 @@ class BackupService {
           // 逐条改判再删：改判按库里当下还在的来源判根，先删的来源名下的值落到后删的
           // 来源时，轮到后者再改判一次，删完不剩任何指向已删来源的值。
           for (final MediaSourceRow source in dropped) {
-            await rehomeStoredPathsOfSource(db, source, hostRoots: hostRoots);
-            await (db.delete(
-              db.mediaSources,
-            )..where((t) => t.id.equals(source.id))).go();
+            await db.deleteMediaSource(source.id, hostRoots: hostRoots);
           }
         });
       }

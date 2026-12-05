@@ -44,6 +44,9 @@ import 'package:fushi/src/utils/misc/notice_placement.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
     show ShelfCoverFrame;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/media/manga/manga_bubble_zoom_js.dart'
+    show mangaBubbleZoomButtonCss;
 
 /// 胶囊离屏幕左 / 右边的距离（M3E floating toolbar 规格离窗口边 16，手机上收到
 /// 12 给标题胶囊多留一点字宽）。
@@ -174,15 +177,17 @@ MangaScrollHideEffect mangaScrollHideEffect({
       : MangaScrollHideEffect.none;
 }
 
-/// 漫画 chrome（工具栏 / 胶囊 / 气泡 / 角标）的配色。
+/// 漫画 chrome（工具栏 / 胶囊 / 气泡 / 角标）的设计系统契约：配色取值 + 两套结构
+/// 不同处的行为。按设计系统只建一套（[MangaChromeSkin.of]），调用方只读取值、调
+/// 行为，不拿「是哪套皮肤」去分支（O2；契约不对外给布尔，BUG-5867）。
 ///
 ///  * MD3：跟随 app 主题的 surfaceContainer 族（浮动工具栏本就是一块独立的
-///    表面，压在任何底色的页图上都读得清）；
+///    表面，压在任何底色的页图上都读得清）；墨水屏实色 + 描边、无阴影；
 ///  * Apple：chrome 恒压在页图上，取**深色档**系统色（[appleDarkColorsOf]），
 ///    不跟随 app 亮暗——浅色主题下的单色强调色是黑，画在深色玻璃上等于隐形。
 @immutable
-class MangaChromePalette {
-  const MangaChromePalette({
+sealed class MangaChromeSkin implements FushiSkinContract {
+  const MangaChromeSkin({
     required this.foreground,
     required this.secondaryForeground,
     required this.accent,
@@ -197,62 +202,21 @@ class MangaChromePalette {
     required this.badgeFill,
     required this.hiddenBadgeFill,
     required this.sliderInactive,
-    required this.apple,
-    required this.eink,
+    required this.sliderActive,
+    required this.statusChipForeground,
+    required this.badgeForeground,
+    required this.hiddenBadgeForeground,
+    required this.bubbleFill,
+    required this.bubbleForeground,
   });
 
-  /// 当前设计系统下的配色。
-  static MangaChromePalette of(BuildContext context) {
-    final bool eink = isEinkTheme(context);
-    if (!isGlassDesign(context)) {
-      final ColorScheme cs = Theme.of(context).colorScheme;
-      return MangaChromePalette(
-        foreground: cs.onSurface,
-        secondaryForeground: cs.onSurfaceVariant,
-        accent: cs.primary,
-        onAccent: cs.onPrimary,
-        // BUG-1163：推理后端降级必须看得见——MD3 用 error 角色，墨水屏同样
-        // 是高对比的深色字。
-        warning: cs.error,
-        container: eink ? cs.surface : cs.surfaceContainer,
-        tonal: eink ? cs.surface : cs.secondaryContainer,
-        onTonal: eink ? cs.onSurface : cs.onSecondaryContainer,
-        outline: cs.outline,
-        groupDivider: cs.outlineVariant,
-        chipFill: eink ? cs.surface : cs.secondaryContainer,
-        badgeFill: eink ? cs.surface : cs.secondaryContainer,
-        hiddenBadgeFill: eink
-            ? cs.surface
-            : cs.surfaceContainer.withValues(alpha: 0.88),
-        sliderInactive: null,
-        apple: false,
-        eink: eink,
+  /// 当前设计系统下的契约实现。
+  static MangaChromeSkin of(BuildContext context) =>
+      fushiContractBySkin<MangaChromeSkin>(
+        context,
+        material: () => _MaterialMangaChromeSkin.resolve(context),
+        apple: () => _AppleMangaChromeSkin.resolve(context),
       );
-    }
-    // 漫画 chrome 恒压在页图上：取恒深色档色板（单色强调色在深色档取白、
-    // 有彩强调色按深色档重建明度，见 [appleDarkColorsOf]）。
-    final FushiAppleColors dark = appleDarkColorsOf(context);
-    return MangaChromePalette(
-      foreground: dark.label,
-      secondaryForeground: dark.secondaryLabel,
-      accent: dark.accent,
-      onAccent: appleOnAccent(dark.accent),
-      warning: dark.warning,
-      container: const Color(0xFF1C1C1E),
-      tonal: dark.fill,
-      onTonal: dark.label,
-      outline: dark.separator,
-      groupDivider: dark.separator,
-      // 工具栏里的项不带 bezel：页码 / 状态胶囊不铺 systemFill 灰底，悬停由
-      // FushiPlainButton 给。
-      chipFill: Colors.transparent,
-      badgeFill: dark.fill,
-      hiddenBadgeFill: const Color(0x991C1C1E),
-      sliderInactive: dark.fill,
-      apple: true,
-      eink: false,
-    );
-  }
 
   final Color foreground;
   final Color secondaryForeground;
@@ -289,11 +253,375 @@ class MangaChromePalette {
   /// 底栏 slider 未填段；null = 跟主题（MD3 原样）。
   final Color? sliderInactive;
 
-  /// 是否 Apple 设计系统（决定开启态画法与胶囊是否玻璃）。
-  final bool apple;
+  /// 底栏 slider 已填段；null = 跟主题（MD3 原样；Apple 压在深色玻璃上换深色档强调色）。
+  final Color? sliderActive;
 
-  /// 墨水屏：实色 + 描边、无阴影、无动效。
+  /// 顶栏状态胶囊（非告警时）的字色。
+  final Color statusChipForeground;
+
+  /// OCR 进度浮标（非告警时）的字色。
+  final Color badgeForeground;
+
+  /// 隐藏界面时页码角标的字色。
+  final Color hiddenBadgeForeground;
+
+  /// 滑块拖动气泡的底色与字色。
+  final Color bubbleFill;
+  final Color bubbleForeground;
+
+  /// 浮动胶囊的表面背景（[MangaChromeSurface] 画在子树背后的那一层）。
+  Widget surfaceBackground(
+    BuildContext context, {
+    required double radius,
+    required bool elevated,
+  });
+
+  /// OCR 进度浮标的胶囊表面（[warning] = 加速降级的告警态）。
+  Widget badgeSurface({
+    required double radius,
+    required bool warning,
+    required Widget child,
+  });
+
+  /// OCR 报错提示的表面。
+  Widget errorSurface(Widget child);
+
+  /// 底栏当前页读数的可点小胶囊（点开跳页框）。
+  Widget pageReadoutChip({required VoidCallback onTap, required Widget child});
+
+  /// 底栏页码滑块的外层装饰（尺寸档 / 刻度点 / 系统气泡）。
+  Widget decorateSlider(BuildContext context, Widget slider);
+
+  /// 滑块两侧的上 / 下一章按钮。
+  Widget chapterButton({
+    required Key key,
+    required IconData icon,
+    required String? tooltip,
+    required VoidCallback onPressed,
+  });
+
+  /// 本页主操作（识别框开关）画成底栏 FAB 时返回它；没有 FAB 的设计系统返回 null。
+  MangaChromeAction? primaryAsFab(MangaChromeAction primary);
+
+  /// 本页主操作作为工具栏里一颗普通开关按钮时返回它；画成 FAB 的设计系统返回 null。
+  MangaChromeAction? primaryInToolbar(MangaChromeAction primary);
+
+  /// 气泡放大浮层角上按钮（「×」收起 / 「⤢」逐格读）的 CSS。
+  String bubbleZoomButtonCss({required bool einkMode, required int motionMs});
+}
+
+/// M3E（含墨水屏）实现。
+final class _MaterialMangaChromeSkin extends MangaChromeSkin {
+  const _MaterialMangaChromeSkin({
+    required this.scheme,
+    required this.eink,
+    required super.foreground,
+    required super.secondaryForeground,
+    required super.accent,
+    required super.onAccent,
+    required super.warning,
+    required super.container,
+    required super.tonal,
+    required super.onTonal,
+    required super.outline,
+    required super.groupDivider,
+    required super.chipFill,
+    required super.badgeFill,
+    required super.hiddenBadgeFill,
+    required super.sliderInactive,
+    required super.sliderActive,
+    required super.statusChipForeground,
+    required super.badgeForeground,
+    required super.hiddenBadgeForeground,
+    required super.bubbleFill,
+    required super.bubbleForeground,
+  });
+
+  factory _MaterialMangaChromeSkin.resolve(BuildContext context) {
+    final bool eink = isEinkTheme(context);
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final Color onTonal = eink ? cs.onSurface : cs.onSecondaryContainer;
+    return _MaterialMangaChromeSkin(
+      scheme: cs,
+      eink: eink,
+      foreground: cs.onSurface,
+      secondaryForeground: cs.onSurfaceVariant,
+      accent: cs.primary,
+      onAccent: cs.onPrimary,
+      // BUG-1163：推理后端降级必须看得见——MD3 用 error 角色，墨水屏同样
+      // 是高对比的深色字。
+      warning: cs.error,
+      container: eink ? cs.surface : cs.surfaceContainer,
+      tonal: eink ? cs.surface : cs.secondaryContainer,
+      onTonal: onTonal,
+      outline: cs.outline,
+      groupDivider: cs.outlineVariant,
+      chipFill: eink ? cs.surface : cs.secondaryContainer,
+      badgeFill: eink ? cs.surface : cs.secondaryContainer,
+      hiddenBadgeFill: eink
+          ? cs.surface
+          : cs.surfaceContainer.withValues(alpha: 0.88),
+      sliderInactive: null,
+      sliderActive: null,
+      statusChipForeground: onTonal,
+      badgeForeground: onTonal,
+      hiddenBadgeForeground: cs.onSurface,
+      bubbleFill: eink ? cs.surface : cs.inverseSurface,
+      bubbleForeground: eink ? cs.onSurface : cs.onInverseSurface,
+    );
+  }
+
+  final ColorScheme scheme;
+
+  /// 墨水屏：实色 + 描边、无阴影、无动效。只在本实现内部用。
   final bool eink;
+
+  @override
+  Widget surfaceBackground(
+    BuildContext context, {
+    required double radius,
+    required bool elevated,
+  }) => Material(
+    color: container,
+    elevation: eink || !elevated ? 0 : 3,
+    shadowColor: scheme.shadow,
+    surfaceTintColor: Colors.transparent,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.all(Radius.circular(radius)),
+      side: eink ? BorderSide(color: outline) : BorderSide.none,
+    ),
+    child: const SizedBox.expand(),
+  );
+
+  @override
+  Widget badgeSurface({
+    required double radius,
+    required bool warning,
+    required Widget child,
+  }) => DecoratedBox(
+    decoration: ShapeDecoration(
+      color: warning
+          ? Color.alphaBlend(this.warning.withValues(alpha: 0.14), container)
+          : badgeFill,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(radius)),
+        side: eink || warning
+            ? BorderSide(color: warning ? this.warning : outline)
+            : BorderSide.none,
+      ),
+      shadows: eink ? const <BoxShadow>[] : kElevationToShadow[2],
+    ),
+    child: child,
+  );
+
+  @override
+  Widget errorSurface(Widget child) => DecoratedBox(
+    decoration: ShapeDecoration(
+      color: Color.alphaBlend(warning.withValues(alpha: 0.14), container),
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.all(Radius.circular(20)),
+        side: BorderSide(color: warning),
+      ),
+      shadows: eink ? const <BoxShadow>[] : kElevationToShadow[2],
+    ),
+    child: child,
+  );
+
+  /// Material：secondaryContainer 底 + 按压水波。
+  @override
+  Widget pageReadoutChip({
+    required VoidCallback onTap,
+    required Widget child,
+  }) => Material(
+    color: chipFill,
+    shape: StadiumBorder(
+      side: eink ? BorderSide(color: outline) : BorderSide.none,
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      key: const ValueKey<String>('manga_page_jump_button'),
+      onTap: onTap,
+      child: child,
+    ),
+  );
+
+  /// 一页一格的离散滑块在 40 页上会画出 40 颗刻度点：数值气泡由本栏自己画，
+  /// 刻度点与系统气泡都关掉。共享 M3E 滑块尺寸档 xs（16 粗轨道 + 4×44 竖条把手，
+  /// 按下 / 拖动时把手收窄到 2——与视频进度条、有声书进度同一套控件规格）。
+  @override
+  Widget decorateSlider(BuildContext context, Widget slider) => SliderTheme(
+    data: fushiSliderSizeTheme(SliderTheme.of(context), FushiSliderSize.xs)
+        .copyWith(
+          tickMarkShape: SliderTickMarkShape.noTickMark,
+          showValueIndicator: ShowValueIndicator.never,
+        ),
+    child: slider,
+  );
+
+  /// MD3：tonal 圆钮（M3 Expressive filled tonal icon button，按压形变）。
+  @override
+  Widget chapterButton({
+    required Key key,
+    required IconData icon,
+    required String? tooltip,
+    required VoidCallback onPressed,
+  }) => FushiIconButtonControl.filledTonal(
+    key: key,
+    tooltip: tooltip,
+    icon: FushiIcon(icon, size: 24),
+    onPressed: onPressed,
+  );
+
+  /// M3E 的本页主操作是底栏 FAB（开 = 圆角方、关 = 圆，弹簧形变）。
+  @override
+  MangaChromeAction? primaryAsFab(MangaChromeAction primary) => primary;
+
+  @override
+  MangaChromeAction? primaryInToolbar(MangaChromeAction primary) => null;
+
+  @override
+  String bubbleZoomButtonCss({required bool einkMode, required int motionMs}) =>
+      mangaBubbleZoomButtonCss(
+        einkMode: einkMode,
+        appleStyle: false,
+        motionMs: motionMs,
+      );
+}
+
+/// Apple（深色档液态玻璃）实现。
+final class _AppleMangaChromeSkin extends MangaChromeSkin {
+  const _AppleMangaChromeSkin({
+    required super.foreground,
+    required super.secondaryForeground,
+    required super.accent,
+    required super.onAccent,
+    required super.warning,
+    required super.container,
+    required super.tonal,
+    required super.onTonal,
+    required super.outline,
+    required super.groupDivider,
+    required super.chipFill,
+    required super.badgeFill,
+    required super.hiddenBadgeFill,
+    required super.sliderInactive,
+    required super.sliderActive,
+    required super.statusChipForeground,
+    required super.badgeForeground,
+    required super.hiddenBadgeForeground,
+    required super.bubbleFill,
+    required super.bubbleForeground,
+  });
+
+  factory _AppleMangaChromeSkin.resolve(BuildContext context) {
+    // 漫画 chrome 恒压在页图上：取恒深色档色板（单色强调色在深色档取白、
+    // 有彩强调色按深色档重建明度，见 [appleDarkColorsOf]）。
+    final FushiAppleColors dark = appleDarkColorsOf(context);
+    return _AppleMangaChromeSkin(
+      foreground: dark.label,
+      secondaryForeground: dark.secondaryLabel,
+      accent: dark.accent,
+      onAccent: appleOnAccent(dark.accent),
+      warning: dark.warning,
+      container: const Color(0xFF1C1C1E),
+      tonal: dark.fill,
+      onTonal: dark.label,
+      outline: dark.separator,
+      groupDivider: dark.separator,
+      // 工具栏里的项不带 bezel：页码 / 状态胶囊不铺 systemFill 灰底，悬停由
+      // FushiPlainButton 给。
+      chipFill: Colors.transparent,
+      badgeFill: dark.fill,
+      hiddenBadgeFill: const Color(0x991C1C1E),
+      sliderInactive: dark.fill,
+      // Apple 滑块默认取主题强调色，压在深色玻璃上换成深色档的强调色。
+      sliderActive: dark.accent,
+      statusChipForeground: dark.secondaryLabel,
+      badgeForeground: dark.label,
+      hiddenBadgeForeground: dark.secondaryLabel,
+      bubbleFill: const Color(0xF21C1C1E),
+      bubbleForeground: dark.label,
+    );
+  }
+
+  /// 深色档液态玻璃（iOS / macOS 上页图是原生平台视图，着色器采不到像素，走
+  /// BackdropFilter 回退 + 实色兜底）。
+  @override
+  Widget surfaceBackground(
+    BuildContext context, {
+    required double radius,
+    required bool elevated,
+  }) {
+    final bool overPlatformView = fushiGlassOverPlatformView(context);
+    return GlassContainer(
+      useOwnLayer: true,
+      quality: fushiGlassQuality(context, prominent: true),
+      settings: overPlatformView
+          ? fushiGlassSettingsOverPlatformView(context)
+          : fushiGlassSettings(context),
+      shape: LiquidRoundedSuperellipse(borderRadius: radius),
+      platformViewBackdrop: overPlatformView,
+      child: const SizedBox.expand(),
+    );
+  }
+
+  @override
+  Widget badgeSurface({
+    required double radius,
+    required bool warning,
+    required Widget child,
+  }) => MangaChromeSurface(radius: radius, child: child);
+
+  @override
+  Widget errorSurface(Widget child) =>
+      MangaChromeSurface(radius: 20, child: child);
+
+  /// Apple：无底、按下变淡。
+  @override
+  Widget pageReadoutChip({
+    required VoidCallback onTap,
+    required Widget child,
+  }) => FushiPlainButton(
+    key: const ValueKey<String>('manga_page_jump_button'),
+    onPressed: onTap,
+    borderRadius: const BorderRadius.all(Radius.circular(999)),
+    child: child,
+  );
+
+  @override
+  Widget decorateSlider(BuildContext context, Widget slider) => slider;
+
+  /// 玻璃胶囊里的按钮不带底（玻璃叠玻璃会出两圈折射边）。
+  @override
+  Widget chapterButton({
+    required Key key,
+    required IconData icon,
+    required String? tooltip,
+    required VoidCallback onPressed,
+  }) => FushiIconButtonControl(
+    key: key,
+    tooltip: tooltip,
+    color: foreground,
+    icon: FushiIcon(icon, size: 24),
+    onPressed: onPressed,
+  );
+
+  /// Apple 没有 FAB。
+  @override
+  MangaChromeAction? primaryAsFab(MangaChromeAction primary) => null;
+
+  /// 识别框开关是工具栏里一颗普通开关按钮（开 = 强调色字形，悬浮工具栏的 Apple
+  /// 选中态），位置按用户的工具栏布局。
+  @override
+  MangaChromeAction? primaryInToolbar(MangaChromeAction primary) => primary;
+
+  @override
+  String bubbleZoomButtonCss({required bool einkMode, required int motionMs}) =>
+      mangaBubbleZoomButtonCss(
+        einkMode: einkMode,
+        appleStyle: true,
+        motionMs: motionMs,
+      );
 }
 
 /// 浮在页图上的一块胶囊表面：MD3 = surfaceContainer + elevation 3（墨水屏实色 +
@@ -319,36 +647,9 @@ class MangaChromeSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final Widget background;
-    if (colors.apple) {
-      final bool overPlatformView = fushiGlassOverPlatformView(context);
-      background = GlassContainer(
-        useOwnLayer: true,
-        quality: fushiGlassQuality(context, prominent: true),
-        settings: overPlatformView
-            ? fushiGlassSettingsOverPlatformView(context)
-            : fushiGlassSettings(context),
-        shape: LiquidRoundedSuperellipse(borderRadius: radius),
-        platformViewBackdrop: overPlatformView,
-        child: const SizedBox.expand(),
-      );
-    } else {
-      background = Material(
-        color: colors.container,
-        elevation: colors.eink || !elevated ? 0 : 3,
-        shadowColor: cs.shadow,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(radius)),
-          side: colors.eink
-              ? BorderSide(color: colors.outline)
-              : BorderSide.none,
-        ),
-        child: const SizedBox.expand(),
-      );
-    }
+    final Widget background = MangaChromeSkin.of(
+      context,
+    ).surfaceBackground(context, radius: radius, elevated: elevated);
     return Stack(
       fit: StackFit.passthrough,
       clipBehavior: Clip.none,
@@ -886,16 +1187,14 @@ class MangaChromeStatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
-    final Color fg = warning
-        ? colors.warning
-        : (colors.apple ? colors.secondaryForeground : colors.onTonal);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
+    final Color fg = warning ? colors.warning : colors.statusChipForeground;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: ShapeDecoration(
         color: warning ? fg.withValues(alpha: 0.16) : colors.tonal,
         shape: StadiumBorder(
-          side: colors.eink ? BorderSide(color: fg) : BorderSide.none,
+          side: isEinkTheme(context) ? BorderSide(color: fg) : BorderSide.none,
         ),
       ),
       child: Text(
@@ -958,10 +1257,8 @@ class MangaOcrProgressBadge extends StatelessWidget {
       child: FushiAppleDarkTier(
         child: Builder(
           builder: (BuildContext context) {
-            final MangaChromePalette colors = MangaChromePalette.of(context);
-            final Color fg = warning
-                ? colors.warning
-                : (colors.apple ? colors.foreground : colors.onTonal);
+            final MangaChromeSkin colors = MangaChromeSkin.of(context);
+            final Color fg = warning ? colors.warning : colors.badgeForeground;
             return docked
                 ? _buildDocked(context, colors, fg)
                 : _buildFull(context, colors, fg);
@@ -971,31 +1268,10 @@ class MangaOcrProgressBadge extends StatelessWidget {
     );
   }
 
-  Widget _surface(MangaChromePalette colors, double radius, Widget content) {
-    if (colors.apple) {
-      return MangaChromeSurface(radius: radius, child: content);
-    }
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: warning
-            ? Color.alphaBlend(
-                colors.warning.withValues(alpha: 0.14),
-                colors.container,
-              )
-            : colors.badgeFill,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(radius)),
-          side: colors.eink || warning
-              ? BorderSide(color: warning ? colors.warning : colors.outline)
-              : BorderSide.none,
-        ),
-        shadows: colors.eink ? const <BoxShadow>[] : kElevationToShadow[2],
-      ),
-      child: content,
-    );
-  }
+  Widget _surface(MangaChromeSkin colors, double radius, Widget content) =>
+      colors.badgeSurface(radius: radius, warning: warning, child: content);
 
-  Widget _buildFull(BuildContext context, MangaChromePalette colors, Color fg) {
+  Widget _buildFull(BuildContext context, MangaChromeSkin colors, Color fg) {
     final double? value = progress;
     final Widget content = Padding(
       padding: EdgeInsets.fromLTRB(busy ? 6 : 14, 6, 14, value == null ? 6 : 8),
@@ -1049,11 +1325,7 @@ class MangaOcrProgressBadge extends StatelessWidget {
     );
   }
 
-  Widget _buildDocked(
-    BuildContext context,
-    MangaChromePalette colors,
-    Color fg,
-  ) {
+  Widget _buildDocked(BuildContext context, MangaChromeSkin colors, Color fg) {
     final double? value = progress;
     final String? label = shortText;
     final Widget content = Padding(
@@ -1132,7 +1404,7 @@ class MangaOcrErrorNotice extends StatelessWidget {
       child: FushiAppleDarkTier(
         child: Builder(
           builder: (BuildContext context) {
-            final MangaChromePalette colors = MangaChromePalette.of(context);
+            final MangaChromeSkin colors = MangaChromeSkin.of(context);
             final Color fg = colors.warning;
             final Widget content = Padding(
               padding: const EdgeInsets.fromLTRB(10, 6, 14, 6),
@@ -1159,26 +1431,7 @@ class MangaOcrErrorNotice extends StatelessWidget {
               liveRegion: true,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 360),
-                child: colors.apple
-                    ? MangaChromeSurface(radius: 20, child: content)
-                    : DecoratedBox(
-                        decoration: ShapeDecoration(
-                          color: Color.alphaBlend(
-                            colors.warning.withValues(alpha: 0.14),
-                            colors.container,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: const BorderRadius.all(
-                              Radius.circular(20),
-                            ),
-                            side: BorderSide(color: colors.warning),
-                          ),
-                          shadows: colors.eink
-                              ? const <BoxShadow>[]
-                              : kElevationToShadow[2],
-                        ),
-                        child: content,
-                      ),
+                child: colors.errorSurface(content),
               ),
             );
           },
@@ -1321,7 +1574,7 @@ class _MangaReaderBottomBarState extends State<MangaReaderBottomBar> {
     return FushiAppleDarkTier(
       child: Builder(
         builder: (BuildContext context) {
-          final MangaChromePalette colors = MangaChromePalette.of(context);
+          final MangaChromeSkin colors = MangaChromeSkin.of(context);
           return FushiFloatingPill(
             key: const ValueKey<String>('manga_reader_slider_pill'),
             color: fushiFloatingToolbarPalette(context).container,
@@ -1340,7 +1593,7 @@ class _MangaReaderBottomBarState extends State<MangaReaderBottomBar> {
     );
   }
 
-  Widget _buildRow(BuildContext context, MangaChromePalette colors) {
+  Widget _buildRow(BuildContext context, MangaChromeSkin colors) {
     final TextTheme text = Theme.of(context).textTheme;
     final int pageCount = widget.pageCount;
     final double maxPosition = (pageCount - 1).toDouble();
@@ -1476,41 +1729,21 @@ class _MangaReaderBottomBarState extends State<MangaReaderBottomBar> {
 
   /// 当前页读数：可点时是一枚 tonal 小胶囊（Material：secondaryContainer 底 +
   /// 按压水波；Apple：无底、按下变淡），点开跳页框。
-  Widget _pageReadout(MangaChromePalette colors, Widget label) {
+  Widget _pageReadout(MangaChromeSkin colors, Widget label) {
     final VoidCallback? onTap = widget.onPageTap;
     if (onTap == null) return label;
     final Widget padded = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       child: label,
     );
-    final Widget chip = colors.apple
-        ? FushiPlainButton(
-            key: const ValueKey<String>('manga_page_jump_button'),
-            onPressed: onTap,
-            borderRadius: const BorderRadius.all(Radius.circular(999)),
-            child: padded,
-          )
-        : Material(
-            color: colors.chipFill,
-            shape: StadiumBorder(
-              side: colors.eink
-                  ? BorderSide(color: colors.outline)
-                  : BorderSide.none,
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              key: const ValueKey<String>('manga_page_jump_button'),
-              onTap: onTap,
-              child: padded,
-            ),
-          );
+    final Widget chip = colors.pageReadoutChip(onTap: onTap, child: padded);
     final String? tooltip = widget.pageTapTooltip;
     return tooltip == null ? chip : FushiTooltip(message: tooltip, child: chip);
   }
 
   Widget _slider(
     BuildContext context,
-    MangaChromePalette colors,
+    MangaChromeSkin colors,
     double position,
     double maxPosition,
   ) {
@@ -1525,9 +1758,8 @@ class _MangaReaderBottomBarState extends State<MangaReaderBottomBar> {
       key: const ValueKey<String>('manga_page_slider'),
       value: toPhysical(position.clamp(0, maxPosition)),
       max: maxPosition,
-      // Apple 滑块默认取主题强调色，压在深色玻璃上换成深色档的强调色 / 填充色；
-      // MD3 跟主题（primary / secondaryContainer）。
-      activeColor: colors.apple ? colors.accent : null,
+      // 已填 / 未填段颜色由契约给（MD3 跟主题；压在深色玻璃上换深色档色）。
+      activeColor: colors.sliderActive,
       inactiveColor: colors.sliderInactive,
       // M3 Expressive（2024）滑块：粗轨道 + 竖条手柄。
       year2023: false,
@@ -1552,44 +1784,20 @@ class _MangaReaderBottomBarState extends State<MangaReaderBottomBar> {
     if (rtl) {
       slider = Directionality(textDirection: TextDirection.rtl, child: slider);
     }
-    if (colors.apple) return slider;
-    // 一页一格的离散滑块在 40 页上会画出 40 颗刻度点：数值气泡由本栏自己画，
-    // 刻度点与系统气泡都关掉。
-    return SliderTheme(
-      // 共享 M3E 滑块尺寸档 xs（16 粗轨道 + 4×44 竖条把手，按下 / 拖动时把手
-      // 收窄到 2——与视频进度条、有声书进度同一套控件规格）。
-      data: fushiSliderSizeTheme(SliderTheme.of(context), FushiSliderSize.xs)
-          .copyWith(
-            tickMarkShape: SliderTickMarkShape.noTickMark,
-            showValueIndicator: ShowValueIndicator.never,
-          ),
-      child: slider,
-    );
+    return colors.decorateSlider(context, slider);
   }
 
   Widget _chapterButton(
-    MangaChromePalette colors, {
+    MangaChromeSkin colors, {
     required Key key,
     required IconData icon,
     required String? tooltip,
     required VoidCallback onPressed,
   }) {
-    final Widget glyph = FushiIcon(icon, size: 24);
-    if (colors.apple) {
-      // 玻璃胶囊里的按钮不带底（玻璃叠玻璃会出两圈折射边）。
-      return FushiIconButtonControl(
-        key: key,
-        tooltip: tooltip,
-        color: colors.foreground,
-        icon: glyph,
-        onPressed: onPressed,
-      );
-    }
-    // MD3：tonal 圆钮（M3 Expressive filled tonal icon button，按压形变）。
-    return FushiIconButtonControl.filledTonal(
+    return colors.chapterButton(
       key: key,
+      icon: icon,
       tooltip: tooltip,
-      icon: glyph,
       onPressed: onPressed,
     );
   }
@@ -1597,7 +1805,7 @@ class _MangaReaderBottomBarState extends State<MangaReaderBottomBar> {
   /// 拖动中的数值气泡：手柄正上方，`页 / 总页` + 可选缩略图。纯读数、不吃指针。
   Widget _bubble(
     BuildContext context,
-    MangaChromePalette colors, {
+    MangaChromeSkin colors, {
     required double width,
     required double height,
     required double fraction,
@@ -1607,13 +1815,9 @@ class _MangaReaderBottomBarState extends State<MangaReaderBottomBar> {
     const double bubbleWidth = 104;
     final double usable = math.max(0, width - 2 * _sliderInset);
     final double centerX = _sliderInset + usable * fraction;
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final Color fill = colors.apple
-        ? const Color(0xF21C1C1E)
-        : (colors.eink ? cs.surface : cs.inverseSurface);
-    final Color fg = colors.apple
-        ? colors.foreground
-        : (colors.eink ? cs.onSurface : cs.onInverseSurface);
+    final bool eink = isEinkTheme(context);
+    final Color fill = colors.bubbleFill;
+    final Color fg = colors.bubbleForeground;
     return Positioned(
       left: centerX - bubbleWidth / 2,
       bottom: height + 14,
@@ -1626,13 +1830,11 @@ class _MangaReaderBottomBarState extends State<MangaReaderBottomBar> {
               color: fill,
               shape: RoundedRectangleBorder(
                 borderRadius: const BorderRadius.all(Radius.circular(16)),
-                side: colors.eink
+                side: eink
                     ? BorderSide(color: colors.outline)
                     : BorderSide.none,
               ),
-              shadows: colors.eink
-                  ? const <BoxShadow>[]
-                  : kElevationToShadow[3],
+              shadows: eink ? const <BoxShadow>[] : kElevationToShadow[3],
             ),
             child: Padding(
               padding: const EdgeInsets.all(6),
@@ -1832,13 +2034,13 @@ class MangaHiddenPageBadge extends StatelessWidget {
         builder: (BuildContext context, Widget? _) {
           final String? shown = label();
           if (shown == null) return const SizedBox.shrink();
-          final MangaChromePalette colors = MangaChromePalette.of(context);
+          final MangaChromeSkin colors = MangaChromeSkin.of(context);
           return Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: ShapeDecoration(
               color: colors.hiddenBadgeFill,
               shape: StadiumBorder(
-                side: colors.eink
+                side: isEinkTheme(context)
                     ? BorderSide(color: colors.outline)
                     : BorderSide.none,
               ),
@@ -1847,9 +2049,7 @@ class MangaHiddenPageBadge extends StatelessWidget {
               shown,
               key: const ValueKey<String>('manga_hidden_page_badge'),
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: colors.apple
-                    ? colors.secondaryForeground
-                    : colors.foreground,
+                color: colors.hiddenBadgeForeground,
                 fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
               ),
             ),

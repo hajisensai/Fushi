@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/reader/manga_chapter_navigation_guard.dart';
-import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_page_pure.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -132,14 +132,17 @@ void main() {
   test('页面的自动装载按「已不是本章未下载态」判装上了', () {
     final String body = methodBody(
       File(
-        'lib/src/media/manga/reader/manga_fushi_page.dart',
+        'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
       ).readAsStringSync(),
       'Future<void> _reloadIfCurrentChapterArrived()',
     );
     expect(body, contains('notice: _arrivedReloadNotice'));
     expect(
       body,
-      contains('succeeded: () => mounted && !_chapterNotDownloaded'),
+      contains(
+        'succeeded: () =>\n'
+        '        _host.loaderHostAlive && !_host.loaderHostChapterNotDownloaded,',
+      ),
     );
   });
 }

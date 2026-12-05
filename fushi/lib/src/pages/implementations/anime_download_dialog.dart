@@ -65,6 +65,7 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/components/header_scroll_split.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -1078,7 +1079,8 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   /// （[deriveStrictVideoSubscriptionFilter]：Nyaa 要字幕组 + 分辨率）、订阅服务不在。
   StrictVideoSubscriptionFilter? _subscriptionFilterFor(NyaaTorrent torrent) {
     if (torrent.isBatch || torrent.episode == null) return null;
-    if (ref.read(appProvider).videoDownloadSubscriptionService == null) {
+    if (ref.read(appProvider).downloadCenter.videoDownloadSubscriptionService ==
+        null) {
       return null;
     }
     return deriveStrictVideoSubscriptionFilter(_resourceFor(torrent));
@@ -1099,7 +1101,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     if (!_backendReady) return;
     if (torrent == null || media == null || _pushing) return;
     final VideoDownloadPipelineService? pipeline =
-        appModel.videoDownloadPipelineService;
+        appModel.downloadCenter.videoDownloadPipelineService;
     if (pipeline == null) {
       _snack(t.download_backend_embedded_service_unavailable);
       return;
@@ -1136,7 +1138,8 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
         : null;
     final VideoDownloadBackendTarget target;
     try {
-      target = await appModel.currentVideoDownloadBackendTarget();
+      target = await appModel.downloadCenter
+          .currentVideoDownloadBackendTarget();
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log('AnimeDownloadDialog.enqueue', error, stack);
       if (mounted) {
@@ -1172,7 +1175,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     }
     // 判据与按钮可用性同源（[_subscriptionFilterFor]）：按钮能点，这里就一定建。
     final VideoDownloadSubscriptionService? subscriptionService =
-        appModel.videoDownloadSubscriptionService;
+        appModel.downloadCenter.videoDownloadSubscriptionService;
     if (filter != null && subscriptionService != null) {
       try {
         await createLocalVideoDownloadSubscription(
@@ -1218,15 +1221,16 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     Navigator.pop(context);
   }
 
-  /// 视频落地的受管来源（[AppModel.defaultVideoDownloadSource]）；一个都没有时
+  /// 视频落地的受管来源（[DownloadCenterHost.defaultVideoDownloadSource]）；一个都没有时
   /// 引导新建，仍没有就提示并返回 null。
   Future<MediaSourceRow?> _targetVideoSource(AppModel appModel) async {
-    final MediaSourceRow? existing = await appModel
+    final MediaSourceRow? existing = await appModel.downloadCenter
         .defaultVideoDownloadSource();
     if (existing != null) return existing;
     if (!mounted) return null;
     if (!await promptManagedVideoSourceSetup(context: context)) return null;
-    final MediaSourceRow? created = await appModel.defaultVideoDownloadSource();
+    final MediaSourceRow? created = await appModel.downloadCenter
+        .defaultVideoDownloadSource();
     if (created == null && mounted) _snack(t.download_no_managed_video_source);
     return created;
   }
@@ -1304,9 +1308,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
         color: neutral.background,
-        // Apple：不可交互小标签是 systemFill 灰胶囊（与 FushiTag 同口径）；
-        // M3E 小件圆角 8（corner-small）。
-        borderRadius: BorderRadius.circular(isGlassDesign(context) ? 999 : 8),
+        borderRadius: fushiNeutralTagRadius(context),
         // eink：底色随 surface 塌缩成背景色，无边即隐形——补 1px 描边。
         border: isEinkTheme(context)
             ? Border.all(color: theme.colorScheme.outline)
@@ -2248,8 +2250,8 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     // 按内容撑高（否则嵌套两层滚动，且高度不足时条目根本不构建 → 用户看不见）。
     // M3E：分段卡（首尾大圆角、行间 2）；行首集号放进 secondaryContainer 圆底。
     final ColorScheme scheme = theme.colorScheme;
-    final bool glass = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
+    final _EpisodeBadgeColors badge = _EpisodeBadgeColors.of(context);
     return FushiEntranceScope(
       replayKey: _chosenSubs,
       child: FushiGroupedList(
@@ -2270,18 +2272,14 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: glass || eink ? null : scheme.secondaryContainer,
+                        color: badge.background,
                         border: eink ? Border.all(color: scheme.outline) : null,
                       ),
                       child: Text(
                         episode == null ? '—' : '$episode',
                         textAlign: TextAlign.center,
                         style: context.fushiType.labelMediumEmphasized.tabular
-                            .copyWith(
-                              color: glass || eink
-                                  ? scheme.onSurfaceVariant
-                                  : scheme.onSecondaryContainer,
-                            ),
+                            .copyWith(color: badge.foreground),
                       ),
                     ),
                     title: Text(file.name, style: theme.textTheme.bodySmall),
@@ -2355,4 +2353,35 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
       child: frame,
     );
   }
+}
+
+/// 字幕清单行首集号圆底的色（样式契约）：M3E secondaryContainer 圆底；Apple 与
+/// 墨水屏不铺底，只给 onSurfaceVariant 前景（墨水屏另描边）。
+@immutable
+class _EpisodeBadgeColors implements FushiSkinStyle {
+  const _EpisodeBadgeColors({
+    required this.background,
+    required this.foreground,
+  });
+
+  factory _EpisodeBadgeColors.of(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final _EpisodeBadgeColors plain = _EpisodeBadgeColors(
+      background: null,
+      foreground: scheme.onSurfaceVariant,
+    );
+    return fushiStyleBySkin<_EpisodeBadgeColors>(
+      context,
+      material: () => isEinkTheme(context)
+          ? plain
+          : _EpisodeBadgeColors(
+              background: scheme.secondaryContainer,
+              foreground: scheme.onSecondaryContainer,
+            ),
+      apple: () => plain,
+    );
+  }
+
+  final Color? background;
+  final Color foreground;
 }

@@ -39,7 +39,6 @@ SettingsContext withActiveVideoHost(SettingsContext c) {
   if (host is! VideoSettingsHost) return c;
   return SettingsContext(
     context: c.context,
-    appModel: c.appModel,
     ref: c.ref,
     readerSource: c.readerSource,
     refresh: c.refresh,

@@ -5,17 +5,15 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart'
     show lyricsPlayerIsWide;
 import 'package:fushi/src/media/video/video_remote_control_layout.dart';
-import 'package:fushi/src/models/theme_notifier.dart'
-    show rethemeFushiWithScheme;
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/video_remote/video_remote_control_card.dart';
 import 'package:fushi/src/pages/implementations/video_remote/video_remote_favorites_view.dart';
 import 'package:fushi/src/pages/implementations/video_remote/video_remote_models.dart';
 import 'package:fushi/src/pages/implementations/video_remote/video_remote_transcript_view.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_haptics.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -240,9 +238,12 @@ class _VideoRemoteScaffoldState extends State<VideoRemoteScaffold> {
     super.dispose();
   }
 
-  /// 封面取色（MD3）：异步取到前先用应用主题。与歌词模式同一做法。
-  void _resolveCoverScheme() {
-    if (isGlassDesign(context)) return;
+  /// 封面取色（MD3）：异步取到前先用应用主题。与歌词模式同一做法。Apple 不按
+  /// 封面换色，不取。
+  void _resolveCoverScheme() =>
+      _RemoteSkin.of(context).followCover(_resolveCoverSchemeNow);
+
+  void _resolveCoverSchemeNow() {
     final ImageProvider? cover = widget.nowPlaying.cover;
     final Brightness brightness = Theme.of(context).brightness;
     if (cover == _schemeSource && brightness == _schemeBrightness) return;
@@ -265,7 +266,13 @@ class _VideoRemoteScaffoldState extends State<VideoRemoteScaffold> {
 
   ThemeData _themeFor(ThemeData base) {
     final ColorScheme? scheme = _coverScheme;
-    if (scheme == null || isGlassDesign(context)) return base;
+    if (scheme == null) return base;
+    return _RemoteSkin.of(
+      context,
+    ).themeFor(base, () => _coverTheme(base, scheme));
+  }
+
+  ThemeData _coverTheme(ThemeData base, ColorScheme scheme) {
     final ThemeData? cached = _themed;
     if (cached != null &&
         identical(base, _themedBase) &&
@@ -743,7 +750,7 @@ class _VideoRemoteScaffoldState extends State<VideoRemoteScaffold> {
       data: themed,
       child: Builder(
         builder: (BuildContext context) {
-          final bool glass = isGlassDesign(context);
+          final _RemoteSkin skin = _RemoteSkin.of(context);
           return Material(
             type: MaterialType.transparency,
             child: LayoutBuilder(
@@ -754,10 +761,7 @@ class _VideoRemoteScaffoldState extends State<VideoRemoteScaffold> {
                 return Stack(
                   fit: StackFit.expand,
                   children: <Widget>[
-                    if (glass)
-                      ColoredBox(color: Theme.of(context).colorScheme.surface)
-                    else
-                      FushiMeshBackdrop(animate: widget.animateBackdrop),
+                    skin.backdrop(context, animate: widget.animateBackdrop),
                     FushiEntranceScope(
                       child: wide ? _wide(size, safe) : _portrait(safe),
                     ),
@@ -800,4 +804,55 @@ class _VideoRemoteKeepAliveState extends State<_VideoRemoteKeepAlive>
     super.build(context);
     return widget.child;
   }
+}
+
+/// 遥控页按设计系统的整页外观：M3E 按封面取色重配主题、铺流动网格底；Apple 保持
+/// 应用主题、页底是 surface 实色。
+sealed class _RemoteSkin implements FushiSkinContract {
+  const _RemoteSkin();
+
+  static _RemoteSkin of(BuildContext context) =>
+      fushiContractBySkin<_RemoteSkin>(
+        context,
+        material: () => const _MaterialRemoteSkin(),
+        apple: () => const _AppleRemoteSkin(),
+      );
+
+  /// 跟随封面取色：要按封面换色的外观才去取（[resolve] 发起异步取色）。
+  void followCover(VoidCallback resolve);
+
+  /// 页面主题：要按封面换色的外观用 [coverTheme]，否则原样 [base]。
+  ThemeData themeFor(ThemeData base, ThemeData Function() coverTheme);
+
+  /// 整页底。
+  Widget backdrop(BuildContext context, {required bool animate});
+}
+
+final class _MaterialRemoteSkin extends _RemoteSkin {
+  const _MaterialRemoteSkin();
+
+  @override
+  void followCover(VoidCallback resolve) => resolve();
+
+  @override
+  ThemeData themeFor(ThemeData base, ThemeData Function() coverTheme) =>
+      coverTheme();
+
+  @override
+  Widget backdrop(BuildContext context, {required bool animate}) =>
+      FushiMeshBackdrop(animate: animate);
+}
+
+final class _AppleRemoteSkin extends _RemoteSkin {
+  const _AppleRemoteSkin();
+
+  @override
+  void followCover(VoidCallback resolve) {}
+
+  @override
+  ThemeData themeFor(ThemeData base, ThemeData Function() coverTheme) => base;
+
+  @override
+  Widget backdrop(BuildContext context, {required bool animate}) =>
+      ColoredBox(color: Theme.of(context).colorScheme.surface);
 }

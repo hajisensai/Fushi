@@ -128,10 +128,13 @@ void main() {
   });
 
   group('接线守卫：查词请求与结果缓存键用同一个扫描窗口', () {
-    test('app_model 两条引擎入口都把同一个 scanLength 交给查词管线与缓存键', () {
-      final String source = File(
-        'lib/src/models/app_model.dart',
-      ).readAsStringSync();
+    test('app 两条引擎入口都把同一个 scanLength 交给查词管线与缓存键', () {
+      // 本机查词在 DictionaryLookupService，替对端 / 扩展查词在 app_model 的远端查词服务。
+      final String source =
+          File('lib/src/models/app_model.dart').readAsStringSync() +
+          File(
+            'lib/src/models/dictionary_lookup_service.dart',
+          ).readAsStringSync();
       // 引擎请求只在管线（local_lookup.dart 的 runLocalLookup）里拼；app 这边是两处
       // 调用（本机查词、替对端 / 扩展查词）。
       expect(

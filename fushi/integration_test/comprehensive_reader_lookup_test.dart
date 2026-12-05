@@ -84,7 +84,7 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
 
       final lookupModel = await readyAppModel(tester);
-      final lookup = await lookupModel.lookup(
+      final lookup = await lookupModel.dictionaryLookup.lookup(
         LookupQuery(rawTerm: 'testword', maxTerms: lookupModel.maximumTerms),
         useCache: false,
         allowRemoteLookup: false,

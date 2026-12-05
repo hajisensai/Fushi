@@ -60,6 +60,7 @@ Future<_Fixture> _pump(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        appProvider.overrideWith((Ref ref) => _TestAppModel()),
         secondScreenControllerProvider.overrideWith((Ref ref) => controller),
       ],
       child: MaterialApp(
@@ -67,7 +68,6 @@ Future<_Fixture> _pump(
           builder: (BuildContext context, WidgetRef ref, Widget? _) {
             ctx = SettingsContext(
               context: context,
-              appModel: _TestAppModel(),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},

@@ -882,7 +882,8 @@ Future<_PhaseResult> _runVariant(
   AudiobookPlayerController? ctrl;
   for (int i = 0; i < 80; i++) {
     await tester.pump(const Duration(milliseconds: 500));
-    final AudiobookPlayerController? c = appModel.audiobookSession.controller;
+    final AudiobookPlayerController? c =
+        appModel.audiobookHost.audiobookSession.controller;
     if (c != null && c.chapterCueCount > 0) {
       ctrl = c;
       break;
@@ -912,7 +913,7 @@ Future<_PhaseResult> _runVariant(
       '$tag setup: 探针没找到阅读器或目标插图 $basename（$setup）——开书没落在插图所在章？',
     );
     await _closeReader(tester);
-    await appModel.audiobookSession.stop();
+    await appModel.audiobookHost.audiobookSession.stop();
     return result;
   }
   expect(
@@ -948,7 +949,7 @@ Future<_PhaseResult> _runVariant(
   }
   if (result.failures.isNotEmpty) {
     await _closeReader(tester);
-    await appModel.audiobookSession.stop();
+    await appModel.audiobookHost.audiobookSession.stop();
     return result;
   }
 
@@ -1146,7 +1147,7 @@ Future<_PhaseResult> _runVariant(
 
   await _closeReader(tester);
   // 显式停掉常驻有声书会话（否则下一变体复用同一控制器与其当前位置）。
-  await appModel.audiobookSession.stop();
+  await appModel.audiobookHost.audiobookSession.stop();
   await tester.pump(const Duration(milliseconds: 500));
   return result;
 }
@@ -1192,7 +1193,7 @@ void main() {
             }
           } finally {
             await _closeReader(tester);
-            await appModel.audiobookSession.stop();
+            await appModel.audiobookHost.audiobookSession.stop();
           }
 
           debugPrint('[$_kLabel] ===== VERDICT =====');

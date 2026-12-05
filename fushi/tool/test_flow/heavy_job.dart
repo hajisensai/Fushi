@@ -82,6 +82,17 @@ int? heavyBudgetMb(MemorySnapshot? memory, [Map<String, String>? environment]) {
   return memory == null ? null : defaultHeavyBudgetMb(memory.totalPhysMb);
 }
 
+/// The Job ceiling of a heavy run of a kind with ceiling [kindCapMb] on
+/// this machine, by its limit read now ([heavyLocalCeilingMb] of
+/// [heavyBudgetMb]): what every tool that joins a Job here holds its tree
+/// to (heavy.dart, pre_push_check.dart, flutter_test_failures.dart, the
+/// scheduler job's local batches in sched_dist_job.dart).
+int heavyLocalJobCapMb(int kindCapMb, [Map<String, String>? environment]) =>
+    heavyLocalCeilingMb(
+      kindCapMb: kindCapMb,
+      limitMb: heavyBudgetMb(readMemorySnapshot(), environment),
+    );
+
 /// This machine's memory, or null where it cannot be read (macOS: slots
 /// alone then pace the runs).
 MemorySnapshot? readMemorySnapshot() {

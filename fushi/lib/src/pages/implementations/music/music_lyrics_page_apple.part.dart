@@ -2,7 +2,7 @@ part of 'music_lyrics_page.dart';
 
 // ---------------------------------------------------------------------------
 // Apple 设计系统下的歌词 / 正在播放页（用户 2026-11-24：「看看布局抄一下」，参考
-// macOS Apple Music 全屏歌词）。只在 isGlassDesign 下由 build 分派进来；M3E 的
+// macOS Apple Music 全屏歌词）。只在 Apple 下由 build 经 FushiSkinSwitch 分派进来；M3E 的
 // 分栏 / 舞台 / 唱片三种布局不经过这里。
 //
 // 宽窗：左列（约三分之一宽，竖直居中）= 大封面 → 标题 + 「艺人 — 专辑」与右侧 ☆ ⋯
@@ -210,7 +210,7 @@ class _AppleVolumeRowState extends State<_AppleVolumeRow> {
                     inactiveColor: apple.fill,
                     onChanged: (double next) {
                       setState(() => _dragging = next);
-                      unawaited(widget.appModel.setMusicVolume(next));
+                      unawaited(widget.appModel.musicHost.setMusicVolume(next));
                     },
                     onChangeEnd: (_) => setState(() => _dragging = null),
                   ),
@@ -430,7 +430,7 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
 
   /// ☆ / ★：在线平台的「喜欢」（原 ♥），只有声明了收藏能力的插件曲目才出现。
   Widget _buildAppleStarButton() {
-    final MusicSession session = appModelNoUpdate.musicSession;
+    final MusicSession session = appModelNoUpdate.musicHost.musicSession;
     return ListenableBuilder(
       listenable: session,
       builder: (BuildContext context, _) {
@@ -462,12 +462,13 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
     final MusicPlayItem? item = _engine.current;
     final String? quality = item != null && musicItemQualitySelectable(item)
         ? musicPluginQualityLabel(
-            appModelNoUpdate.musicPluginQualityFor(item.path),
+            appModelNoUpdate.musicHost.musicPluginQualityFor(item.path),
           )
         : null;
-    final bool effectsOn = appModelNoUpdate.musicAudioEffects.isActive;
-    final String effects = appModelNoUpdate.musicAudioEffects.enabled
-        ? musicEqPresetLabel(appModelNoUpdate.musicEqPreset)
+    final bool effectsOn =
+        appModelNoUpdate.musicHost.musicAudioEffects.isActive;
+    final String effects = appModelNoUpdate.musicHost.musicAudioEffects.enabled
+        ? musicEqPresetLabel(appModelNoUpdate.musicHost.musicEqPreset)
         : t.music_eq_off;
     Widget value(String text) => Text(
       text,
@@ -543,7 +544,7 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
           FushiIcons.highQuality,
           t.music_quality_title,
           () => unawaited(
-            showMusicQualitySheet(_themedContext, appModelNoUpdate),
+            showMusicQualitySheet(_themedContext, appModelNoUpdate.musicHost),
           ),
           trailing: quality,
         ),

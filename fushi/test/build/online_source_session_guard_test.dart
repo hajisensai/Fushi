@@ -48,7 +48,8 @@ void main() {
     'media/novel/online/lnreader_runtime.dart': '类型定义与 WebView 实现',
     'media/novel/online/lnreader_manager.dart': '持有完整运行时，对外只给窄类型',
     'media/novel/online/lnreader_source_session.dart': 'manager 的 part，唯一取目录处',
-    'models/app_model.dart': '装配：造共享运行时交给 manager（_sharedMihonRuntime）',
+    'models/online_sources_host.dart':
+        '装配：造共享运行时交给 manager（_sharedMihonRuntime；F7 第二轮从 AppModel 拆出）',
   };
 
   test('完整类型集合自动含（间接）实现类', () {

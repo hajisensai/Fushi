@@ -2448,7 +2448,7 @@ class _MemberListRow extends StatelessWidget {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    final bool apple = isGlassDesign(context);
+    final _MemberRowStyle rowStyle = _MemberRowStyle.of(context);
     final CollectionMemberInfo? info = entry.info;
     final double? progress = info == null
         ? null
@@ -2461,7 +2461,7 @@ class _MemberListRow extends StatelessWidget {
             ShelfReadStatus.finished => t.shelf_filter_read_status_finished,
           };
     final Widget thumb = ClipRRect(
-      borderRadius: BorderRadius.circular(apple ? 6 : 10),
+      borderRadius: rowStyle.thumbRadius,
       child: SizedBox(
         width: 44,
         height: 66,
@@ -2483,14 +2483,8 @@ class _MemberListRow extends StatelessWidget {
       child: Padding(
         padding: EdgeInsets.only(bottom: tokens.spacing.gap),
         child: Material(
-          color: selected
-              ? scheme.secondaryContainer
-              : apple
-              ? Colors.transparent
-              : scheme.surfaceContainerLow,
-          borderRadius: apple
-              ? FushiM3eShape.smallRadius
-              : FushiM3eShape.cardRadius,
+          color: selected ? scheme.secondaryContainer : rowStyle.restFill,
+          borderRadius: rowStyle.rowRadius,
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap,
@@ -2539,9 +2533,7 @@ class _MemberListRow extends StatelessWidget {
                                   info?.readStatus == ShelfReadStatus.finished
                                   ? (FushiRoleColors.of(context).success)
                                   : (FushiRoleColors.of(context).accent),
-                              backgroundColor: apple
-                                  ? appleColorsOf(context).tertiaryFill
-                                  : scheme.secondaryContainer,
+                              backgroundColor: rowStyle.progressTrack,
                             ),
                           ),
                         ],
@@ -2627,9 +2619,10 @@ class _EmptyCollection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
+    final _EmptyCollectionBadgeStyle badge = _EmptyCollectionBadgeStyle.of(
+      context,
+    );
     return Center(
       child: Padding(
         padding: EdgeInsets.all(tokens.spacing.card * 2),
@@ -2642,17 +2635,13 @@ class _EmptyCollection extends StatelessWidget {
                 width: 112,
                 height: 112,
                 decoration: BoxDecoration(
-                  color: apple
-                      ? appleColorsOf(context).secondaryFill
-                      : scheme.tertiaryContainer,
-                  borderRadius: BorderRadius.circular(apple ? 56 : 36),
+                  color: badge.fill,
+                  borderRadius: badge.radius,
                 ),
                 child: FushiIcon(
                   FushiIcons.collection,
                   size: 52,
-                  color: apple
-                      ? appleColorsOf(context).secondaryLabel
-                      : scheme.onTertiaryContainer,
+                  color: badge.foreground,
                 ),
               ),
               SizedBox(height: tokens.spacing.card),
@@ -2735,3 +2724,77 @@ class _HoverableMemberCard extends StatelessWidget {
 
 /// 成员卡上下文菜单动作。
 enum _MemberMenuAction { open, remove }
+
+/// 合集成员行的样式契约。M3E：surfaceContainerLow 底的 20 圆角卡、封面 10 圆角、
+/// 进度条轨道 secondaryContainer；Apple：无底的小圆角行、封面 6 圆角、进度条轨道
+/// tertiaryFill。选中态两套都是 secondaryContainer（不在契约里）。
+@immutable
+class _MemberRowStyle implements FushiSkinStyle {
+  const _MemberRowStyle({
+    required this.thumbRadius,
+    required this.restFill,
+    required this.rowRadius,
+    required this.progressTrack,
+  });
+
+  factory _MemberRowStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_MemberRowStyle>(
+        context,
+        material: () {
+          final ColorScheme scheme = Theme.of(context).colorScheme;
+          return _MemberRowStyle(
+            thumbRadius: const BorderRadius.all(Radius.circular(10)),
+            restFill: scheme.surfaceContainerLow,
+            rowRadius: FushiM3eShape.cardRadius,
+            progressTrack: scheme.secondaryContainer,
+          );
+        },
+        apple: () => _MemberRowStyle(
+          thumbRadius: const BorderRadius.all(Radius.circular(6)),
+          restFill: Colors.transparent,
+          rowRadius: FushiM3eShape.smallRadius,
+          progressTrack: appleColorsOf(context).tertiaryFill,
+        ),
+      );
+
+  final BorderRadius thumbRadius;
+  final Color restFill;
+  final BorderRadius rowRadius;
+  final Color progressTrack;
+}
+
+/// 空合集插画徽记的样式契约：M3E tertiaryContainer 36 圆角方块；Apple
+/// secondaryFill 圆形 + secondaryLabel 字形。
+@immutable
+class _EmptyCollectionBadgeStyle implements FushiSkinStyle {
+  const _EmptyCollectionBadgeStyle({
+    required this.fill,
+    required this.radius,
+    required this.foreground,
+  });
+
+  factory _EmptyCollectionBadgeStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_EmptyCollectionBadgeStyle>(
+        context,
+        material: () {
+          final ColorScheme scheme = Theme.of(context).colorScheme;
+          return _EmptyCollectionBadgeStyle(
+            fill: scheme.tertiaryContainer,
+            radius: const BorderRadius.all(Radius.circular(36)),
+            foreground: scheme.onTertiaryContainer,
+          );
+        },
+        apple: () {
+          final FushiAppleColors apple = appleColorsOf(context);
+          return _EmptyCollectionBadgeStyle(
+            fill: apple.secondaryFill,
+            radius: const BorderRadius.all(Radius.circular(56)),
+            foreground: apple.secondaryLabel,
+          );
+        },
+      );
+
+  final Color fill;
+  final BorderRadius radius;
+  final Color foreground;
+}

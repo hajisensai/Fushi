@@ -11,8 +11,8 @@ part of '../video_fushi_page.dart';
 ///
 /// 状态都在 [_themeSongTracker]（纯状态机）里；本扩展只做装配。
 extension _VideoThemeSong on _VideoFushiPageState {
-  /// 换了视频源后调：清掉上一集的段，按新源重新读 / 识别。远端 / 网页 / 原盘导航会话
-  /// 没有可解码的本地文件，直接清空。
+  /// 换了视频源后调（本机播放器起播路径；网页档不经这里）：清掉上一集的段，按新源重新
+  /// 读 / 识别。远端 / 原盘导航会话没有可解码的本地文件，直接清空。
   void _refreshThemeSongSpans(
     VideoPlayerController controller,
     String? videoPath,
@@ -25,7 +25,6 @@ extension _VideoThemeSong on _VideoFushiPageState {
       ..attach(controller.positionMsListenable);
     if (videoPath == null ||
         _backend.remote != null ||
-        _backend.rendersInWebPage ||
         controller.isBlurayNavigationSession ||
         !isLocalVideoFilePath(videoPath)) {
       return;

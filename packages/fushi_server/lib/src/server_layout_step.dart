@@ -361,10 +361,7 @@ final class ServerLayoutStep extends FileHostStep {
       if (row.transport != 'local' || row.rootPath.isEmpty) continue;
       final String? moved = _relocated(row.rootPath);
       if (moved == null) continue;
-      await db.customStatement(
-        'UPDATE media_sources SET root_path = ? WHERE id = ?',
-        <Object?>[moved, row.id],
-      );
+      await db.relocateMediaSourceRoot(row.id, moved);
       changed.add(<String, Object?>{
         'id': row.id,
         'from': row.rootPath,
