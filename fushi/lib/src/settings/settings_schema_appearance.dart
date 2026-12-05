@@ -871,7 +871,8 @@ SettingsItem buildDefaultContentLanguageItem() {
     },
     cliValue: SettingsCliValue.coded(
       codec: ctlContentLanguageCodec,
-      read: (SettingsContext c) => c.appModel.prefsRepo.defaultContentLanguage,
+      read: (SettingsContext c) =>
+          c.ref.read(preferencesRepositoryProvider).defaultContentLanguage,
       write: _setDefaultContentLanguage,
     ),
   );
@@ -883,7 +884,9 @@ Future<void> _setDefaultContentLanguage(
   SettingsContext settingsContext,
   String tag,
 ) async {
-  await settingsContext.appModel.prefsRepo.setDefaultContentLanguage(tag);
+  await settingsContext.ref
+      .read(preferencesRepositoryProvider)
+      .setDefaultContentLanguage(tag);
   notifyReaderSettingsChanged(settingsContext);
 }
 

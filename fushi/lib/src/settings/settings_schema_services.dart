@@ -16,6 +16,8 @@ import 'package:fushi/src/pages/implementations/kavita/kavita_server_settings_se
 import 'package:fushi/src/pages/implementations/music/music_server_settings.dart';
 import 'package:fushi/src/pages/implementations/opds_server_settings_section.dart';
 import 'package:fushi/src/pages/implementations/video_external_provider_settings_section.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show preferencesRepositoryProvider;
 import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart'
     show kMusicServerBitrateChoices;
@@ -262,10 +264,12 @@ SettingsDestination buildServicesDestination() {
                       subtitle: t.video_anidb_hash_hint,
                       icon: FushiIcons.fingerprint,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.prefOf<bool>(
-                            kVideoAniDbHashEnabledPref,
-                            kVideoAniDbHashEnabledDefault,
-                          ),
+                          settingsContext.ref
+                              .read(preferencesRepositoryProvider)
+                              .prefOf<bool>(
+                                kVideoAniDbHashEnabledPref,
+                                kVideoAniDbHashEnabledDefault,
+                              ),
                       onChanged:
                           (SettingsContext settingsContext, bool value) async {
                             await settingsContext.appModel.prefsRepo.setPref(
@@ -281,10 +285,9 @@ SettingsDestination buildServicesDestination() {
                       title: t.video_anidb_username,
                       icon: FushiIcons.person,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.prefOf<String>(
-                            kVideoAniDbUsernamePref,
-                            '',
-                          ),
+                          settingsContext.ref
+                              .read(preferencesRepositoryProvider)
+                              .prefOf<String>(kVideoAniDbUsernamePref, ''),
                       onChanged:
                           (SettingsContext settingsContext, String value) =>
                               commitVideoMetadataRuntimePreference(
@@ -299,10 +302,9 @@ SettingsDestination buildServicesDestination() {
                       icon: FushiIcons.lock,
                       secret: true,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.prefOf<String>(
-                            kVideoAniDbPasswordPref,
-                            '',
-                          ),
+                          settingsContext.ref
+                              .read(preferencesRepositoryProvider)
+                              .prefOf<String>(kVideoAniDbPasswordPref, ''),
                       onChanged:
                           (SettingsContext settingsContext, String value) =>
                               commitVideoMetadataRuntimePreference(
@@ -319,10 +321,9 @@ SettingsDestination buildServicesDestination() {
                       icon: FushiIcons.lock,
                       secret: true,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.prefOf<String>(
-                            kVideoAniDbUdpApiKeyPref,
-                            '',
-                          ),
+                          settingsContext.ref
+                              .read(preferencesRepositoryProvider)
+                              .prefOf<String>(kVideoAniDbUdpApiKeyPref, ''),
                       onChanged:
                           (SettingsContext settingsContext, String value) =>
                               commitVideoMetadataRuntimePreference(
@@ -338,10 +339,12 @@ SettingsDestination buildServicesDestination() {
                       subtitle: t.video_source_scrape_anidb_client_hint,
                       icon: Icons.badge_outlined,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.prefOf<String>(
-                            kVideoMetadataAniDbClientNamePref,
-                            '',
-                          ),
+                          settingsContext.ref
+                              .read(preferencesRepositoryProvider)
+                              .prefOf<String>(
+                                kVideoMetadataAniDbClientNamePref,
+                                '',
+                              ),
                       onChanged:
                           (
                             SettingsContext settingsContext,
@@ -361,10 +364,12 @@ SettingsDestination buildServicesDestination() {
                       icon: Icons.numbers_outlined,
                       placeholder: '1',
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.prefOf<String>(
-                            kVideoMetadataAniDbClientVersionPref,
-                            '',
-                          ),
+                          settingsContext.ref
+                              .read(preferencesRepositoryProvider)
+                              .prefOf<String>(
+                                kVideoMetadataAniDbClientVersionPref,
+                                '',
+                              ),
                       onChanged:
                           (
                             SettingsContext settingsContext,
@@ -424,10 +429,11 @@ SettingsDestination buildServicesDestination() {
             id: 'services.metadata.tmdb',
             title: 'TMDB',
             subtitleBuilder: (SettingsContext c) =>
-                (c.appModel.prefsRepo.prefOf<String>(
-                  kVideoScraperTmdbApiKeyPref,
-                  '',
-                )).trim().isEmpty
+                (c.ref
+                        .read(preferencesRepositoryProvider)
+                        .prefOf<String>(kVideoScraperTmdbApiKeyPref, ''))
+                    .trim()
+                    .isEmpty
                 ? t.settings_service_builtin
                 : t.settings_service_configured,
             child: () => SettingsDestination(
@@ -452,10 +458,9 @@ SettingsDestination buildServicesDestination() {
                       icon: FushiIcons.key,
                       secret: true,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.prefOf<String>(
-                            kVideoScraperTmdbApiKeyPref,
-                            '',
-                          ),
+                          settingsContext.ref
+                              .read(preferencesRepositoryProvider)
+                              .prefOf<String>(kVideoScraperTmdbApiKeyPref, ''),
                       onChanged:
                           (SettingsContext settingsContext, String value) =>
                               commitVideoMetadataRuntimePreference(
@@ -842,9 +847,11 @@ SettingsDestination buildJellyfinSettingsDestination() => SettingsDestination(
           title: t.jellyfin_show_in_library_title,
           subtitle: t.jellyfin_show_in_library_hint,
           value: (SettingsContext c) =>
-              c.appModel.prefsRepo.jellyfinShowInLibrary,
+              c.ref.read(preferencesRepositoryProvider).jellyfinShowInLibrary,
           onChanged: (SettingsContext c, bool value) async {
-            await c.appModel.prefsRepo.setJellyfinShowInLibrary(value);
+            await c.ref
+                .read(preferencesRepositoryProvider)
+                .setJellyfinShowInLibrary(value);
             c.refresh();
           },
           defaultValue: false,
@@ -858,11 +865,13 @@ SettingsDestination buildJellyfinSettingsDestination() => SettingsDestination(
           title: t.jellyfin_auto_list_title,
           subtitle: t.jellyfin_auto_list_hint,
           value: (SettingsContext c) =>
-              c.appModel.prefsRepo.jellyfinAutoListVideos,
+              c.ref.read(preferencesRepositoryProvider).jellyfinAutoListVideos,
           enabled: (SettingsContext c) =>
-              c.appModel.prefsRepo.jellyfinShowInLibrary,
+              c.ref.read(preferencesRepositoryProvider).jellyfinShowInLibrary,
           onChanged: (SettingsContext c, bool value) async {
-            await c.appModel.prefsRepo.setJellyfinAutoListVideos(value);
+            await c.ref
+                .read(preferencesRepositoryProvider)
+                .setJellyfinAutoListVideos(value);
             c.refresh();
           },
           defaultValue: true,

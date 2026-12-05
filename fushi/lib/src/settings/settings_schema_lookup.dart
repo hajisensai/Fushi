@@ -838,7 +838,7 @@ SettingsDestination buildLookupDestination() {
             cliValue: SettingsCliValue.coded(
               codec: ctlContentLanguageCodec,
               read: (SettingsContext c) =>
-                  c.appModel.prefsRepo.lookupImeLanguage,
+                  c.ref.read(preferencesRepositoryProvider).lookupImeLanguage,
               write: _setLookupImeLanguage,
             ),
           ),
@@ -1617,7 +1617,9 @@ Future<void> _setLookupImeLanguage(
   SettingsContext settingsContext,
   String tag,
 ) async {
-  await settingsContext.appModel.prefsRepo.setLookupImeLanguage(tag);
+  await settingsContext.ref
+      .read(preferencesRepositoryProvider)
+      .setLookupImeLanguage(tag);
   await LookupImeChannel.persistForNativeSurfaces(tag.isEmpty ? null : tag);
   settingsContext.refresh();
 }

@@ -40,6 +40,8 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/models/preference_keys.dart'
     show kSrsLapisMigrationReminderPrefKey;
 import 'package:fushi/src/profile/profile_view_model.dart';
@@ -70,6 +72,14 @@ final Provider<bool> srsModuleEnabledProvider = Provider<bool>(
   ),
 );
 
+/// 读一项偏好并随 [AppModel] 的变更通知重算：偏好仓库经 [preferencesRepositoryProvider] 取
+/// （不经 `AppModel` 直取域服务，见 app_model_domain_access_ratchet_test），偏好改动由
+/// AppModel 转发的通知驱动 `select` 重读。
+T _watchPref<T>(Ref ref, T Function(PreferencesRepository prefs) read) {
+  final PreferencesRepository prefs = ref.watch(preferencesRepositoryProvider);
+  return ref.watch(appProvider.select((AppModel _) => read(prefs)));
+}
+
 /// 本机制卡此刻落到哪里（唯一解析函数 [resolveMiningDestination]；与
 /// [AppModel.miningDestination] 同一组输入，这里模块开关读 [srsModuleEnabledProvider]——Riverpod
 /// 图里模块可见性的唯一来源）。
@@ -82,11 +92,13 @@ final Provider<MiningDestination> miningDestinationProvider =
       (Ref ref) => resolveMiningDestination(
         MiningInputs(
           srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
-          target: ref.watch(
-            appProvider.select((AppModel app) => app.prefsRepo.srsMiningTarget),
+          target: _watchPref(
+            ref,
+            (PreferencesRepository p) => p.srsMiningTarget,
           ),
-          forwardToPairedHost: ref.watch(
-            appProvider.select((AppModel app) => app.prefsRepo.mineToServer),
+          forwardToPairedHost: _watchPref(
+            ref,
+            (PreferencesRepository p) => p.mineToServer,
           ),
         ),
       ),
@@ -101,8 +113,9 @@ final Provider<MiningDestination> localMiningDestinationProvider =
       (Ref ref) => resolveMiningDestination(
         MiningInputs(
           srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
-          target: ref.watch(
-            appProvider.select((AppModel app) => app.prefsRepo.srsMiningTarget),
+          target: _watchPref(
+            ref,
+            (PreferencesRepository p) => p.srsMiningTarget,
           ),
           forwardToPairedHost: false,
         ),
