@@ -290,10 +290,15 @@ void main() {
         'VideoPlayerShortcutActions _buildVideoShortcutActions(',
         'ocrFrame:',
       );
-      expect(
-        actions,
-        contains('videoWebBackendSupportsShortcutAction(action)'),
+      // 页面只问来源 driver；网页档控制器的回答就是那一个判据（不看档位）。
+      expect(actions, contains('_driver.supportsShortcutAction(action)'));
+      final String gate = _slice(
+        webSource,
+        'bool supportsShortcutAction(ShortcutAction action)',
+        'double? miningClipGainDb(',
       );
+      expect(gate, contains('videoWebBackendSupportsShortcutAction(action)'));
+      expect(gate, isNot(contains('_webHosting')));
       expect(actions, isNot(contains('_webHosting')));
       for (final String gated in <String>[
         'ShortcutAction.videoScreenshot,',
@@ -330,13 +335,13 @@ void main() {
         'VideoPlayerShortcutActions _buildVideoShortcutActions(',
         'ocrFrame:',
       );
-      // 不再一刀切 `screenshot: web ? unsupported : …`；只过单一门控 webGated。
+      // 不再一刀切 `screenshot: web ? unsupported : …`；只过单一门控 sourceGated。
       expect(
         actions,
         isNot(matches(RegExp(r'screenshot(Subtitled)?: web\s*\?'))),
       );
-      expect(actions, contains('screenshot: webGated('));
-      expect(actions, contains('screenshotSubtitled: webGated('));
+      expect(actions, contains('screenshot: sourceGated('));
+      expect(actions, contains('screenshotSubtitled: sourceGated('));
       expect(actions, contains('_saveScreenshot(withSubtitles: false)'));
       expect(actions, contains('_saveScreenshot(withSubtitles: true)'));
       final String save = _slice(

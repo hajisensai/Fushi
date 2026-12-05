@@ -18,6 +18,7 @@ void main() {
   );
 
   late String switchBody;
+  late String remoteSwitchBody;
 
   setUpAll(() {
     expect(episodePart.existsSync(), isTrue);
@@ -28,6 +29,19 @@ void main() {
     final int end = src.indexOf('\n  /// ', start);
     expect(end, greaterThan(start), reason: '找不到 _switchEpisode 方法体终点');
     switchBody = src.substring(start, end);
+    // 远端单条目多集的原地换流（[_RemoteStreamPlayerDriver.switchEpisodeInPage] 调它）。
+    final int remoteStart = src.indexOf(
+      'Future<void> _switchRemoteEpisodeInPage(',
+    );
+    expect(
+      remoteStart,
+      isNonNegative,
+      reason: '找不到 _switchRemoteEpisodeInPage',
+    );
+    remoteSwitchBody = src.substring(
+      remoteStart,
+      src.indexOf('\n  }\n', remoteStart),
+    );
   });
 
   test('local episode switch pauses old controller before pushReplacement', () {
@@ -52,24 +66,24 @@ void main() {
       // BUG-2609：远端分支也要先 pause——视频源扩展取流是秒到几十秒级，这段时间旧集
       // 不能继续响着播（此前「远端靠 open() 顶替天然不双开」的前提只对互联 / 媒体
       // 服务器的亚秒级建流成立）。本地分支的 pause 仍须落在远端早退之后，两处各一份。
-      final int remoteReturnIdx = switchBody.indexOf(
+      final int remoteOpenIdx = remoteSwitchBody.indexOf(
         '_openRemoteEpisode(remote, index, startIntent: intent, exit: exit)',
       );
-      final int remotePauseIdx = switchBody.indexOf(
+      final int remotePauseIdx = remoteSwitchBody.indexOf(
         'await _controller?.pause();',
+      );
+      final int remoteReturnIdx = switchBody.indexOf(
+        'if (await _driver.switchEpisodeInPage(index, intent: intent)) return;',
       );
       final int localPauseIdx = switchBody.lastIndexOf(
         'await _controller?.pause();',
       );
-      expect(
-        remoteReturnIdx,
-        isNonNegative,
-        reason: '远端分支应走 _openRemoteEpisode',
-      );
+      expect(remoteOpenIdx, isNonNegative, reason: '远端分支应走 _openRemoteEpisode');
+      expect(remoteReturnIdx, isNonNegative, reason: '原地换集经 driver 早退');
       expect(remotePauseIdx, isNonNegative);
       expect(
         remotePauseIdx,
-        lessThan(remoteReturnIdx),
+        lessThan(remoteOpenIdx),
         reason: '远端换集必须先 pause 旧集再取流（BUG-2609）',
       );
       expect(

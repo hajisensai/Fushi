@@ -7,16 +7,27 @@ part of '../video_fushi_page.dart';
 /// 媒体裁还是进重放队列、字幕轨面板列什么」这些要动页面状态（setState / OSD / 控制条）
 /// 的分流，原先在页面里写成几十处 `if (_backend.rendersInWebPage) … else …`。
 ///
-/// 现在每种画面来源一个实现：本机播放器（libmpv：本地 / 远端流 / 流式原盘）是
-/// [_PlayerVideoPlaybackDriver]，网页档是 [_WebVideoPlaybackController]（持站点会话与网页档
-/// 的全部状态）。页面只问 [_VideoFushiPageState._driver]，不问「现在是不是网页档」；新加
-/// 一种画面来源时每一项都要回答（抽象成员不给默认）。
+/// 现在每种来源一个实现：本机播放器（libmpv）按后端再分三份——本机库书
+/// [_LocalPlayerDriver]、远端流 [_RemoteStreamPlayerDriver]、流式原盘
+/// [_RemoteDiscPlayerDriver]（共用 [_PlayerVideoPlaybackDriver]），网页档是
+/// [_WebVideoPlaybackController]（持站点会话与网页档的全部状态）。driver 持有它对应的
+/// 后端（[backend]），页面的 [_VideoFushiPageState._backend] 就是 `_driver.backend`——
+/// 两者同一刻换、不会错配。页面只问 driver，不问「现在是不是网页档 / 远端流 / 原盘」；
+/// 新加一种来源时每一项都要回答（抽象成员不给默认；没有远端条目的三种来源共用的回答
+/// 收在 [_NoRemoteItemDriver]，按类显式混入）。
+///
+/// 第三步（第 6 批 h7-s3）：本机播放器 driver 按后端拆三份，页面里 `_backend.remote` /
+/// `_backend.remoteDisc` 的非字幕决策与 `controller.isWebBackend` 都收进这里；字幕路线
+/// （`subtitle.part.dart` / 遥控字幕命令）随远端字幕来源对象另做。
 ///
 /// 守卫：`test/pages/video_page_backend_branching_guard_test.dart`。
 abstract class _VideoPlaybackDriver {
   _VideoPlaybackDriver(this._state);
 
   final _VideoFushiPageState _state;
+
+  /// 本 driver 服务的来源后端（页面的 [_VideoFushiPageState._backend]）。
+  VideoPlaybackBackend get backend;
 
   // ── 呈现 ──
 
@@ -69,6 +80,17 @@ abstract class _VideoPlaybackDriver {
   /// 侧栏有没有「音频」页签。
   bool get offersAudioPanel;
 
+  /// 右键菜单里要 libmpv 帧 / 本地媒体的条目（音轨、截图、片段导出）给不给。
+  bool get offersPlayerContextItems;
+
+  // ── 输入 ──
+
+  /// 拖动进度条时边拖边 seek（网页档每次 seek 都是一次站点导航，只在松手时 seek）。
+  bool get seeksWhileDragging;
+
+  /// 快捷键 [action] 这一来源能不能服务；不能的诚实 no-op。
+  bool supportsShortcutAction(ShortcutAction action);
+
   /// 换集前能不能预热下一集的内嵌字幕（要本机文件）。
   bool get prewarmsEpisodeSubtitles;
 
@@ -80,9 +102,88 @@ abstract class _VideoPlaybackDriver {
 
   // ── 换集 ──
 
-  /// 第 [index] 集能在本页原地换（网页档：同一个 WebView 导航过去）就换并回 true；
-  /// 回 false 由页面照常换集 / 换页。
-  bool switchEpisodeInPage(int index);
+  /// 第 [index] 集能在本页原地换（网页档：同一个 WebView 导航过去；远端流的单条目多集：
+  /// 按 host 集序号重新取流）就换并回 true；回 false 由页面照常换页。
+  Future<bool> switchEpisodeInPage(
+    int index, {
+    required EpisodeStartIntent intent,
+  });
+
+  /// 多集共用同一个条目身份（远端单条目多集：收藏 / 制卡按集下标区分）；否则每集是
+  /// 独立的书，书 uid 已定位到集。
+  bool get episodesShareOneEntry;
+
+  /// 收藏 [favorite] 落在本条目的另一集上：能在本页原地开那一集就开、回 true。
+  Future<bool> openFavoriteEpisodeInPage(FavoriteSentence favorite);
+
+  /// 测试钩子：本页原地开第 [index] 集（只有远端流能这样开）。
+  Future<void> debugOpenEpisode(int index);
+
+  /// 同一集按 [positionMs] 重新取流（换线路 / 换档）；没有可重取的流回 false。
+  Future<bool> reloadStream(
+    VideoEpisodeSession session, {
+    required int positionMs,
+  });
+
+  // ── 起播 ──
+
+  /// 流式原盘的盘源（交给 [VideoPlayerController.load]）；不是原盘会话为 null。
+  RemoteDiscMenuSource? get discSource;
+
+  /// 按卡片来源链接的指纹核验字节（远端字节在 host 上，回跳前已由 host 核验过）。
+  bool get verifiesSourceFingerprint;
+
+  /// [session] 这条流需要杜比视界重整形提示。
+  bool requiresDolbyVisionReshape(VideoEpisodeSession session);
+
+  /// 载入后按来源挂的播放器监听（远端流：暂停 / 继续即时上报；原盘：反复缓冲提示）。
+  void attachPlaybackListeners(VideoPlayerController controller);
+
+  /// 这集没记住过副字幕时按语言偏好挑一条本地可选源挂上。
+  bool get appliesDefaultSecondarySubtitle;
+
+  /// 进度条悬停缩略图能从视频文件取帧。
+  bool get grabsThumbnailsFromFile;
+
+  /// 识别主题曲区间（要可解码的本机文件）。
+  bool get detectsThemeSongs;
+
+  /// 资源缺失时能修库行（删除条目 / 重新指定文件）。
+  bool get offersLibraryRepair;
+
+  /// 画面字节是本机文件（遥控对轴 / 片段导出这类按本机文件做的命令能服务）。
+  bool get hasDeviceVideoFile;
+
+  /// 遥控在线字幕检索 / 下载按哪个本机视频对齐内嵌轨；没有本机文件为 null。
+  String? get onlineSubtitleVideoPath;
+
+  /// 原盘反复缓冲提示条（不是原盘会话时是空占位）。
+  Widget bufferingNoticeOverlay();
+
+  // ── 身份 / 标题 ──
+
+  /// 来源给的标题（加载 / 失败页在本页还没标题时用）；没有为 null。
+  String? get sourceTitle;
+
+  /// 来源上的条目 id（媒体追踪完结上报、弹幕指纹、host 裁音频段）；没有为 null。
+  String? get sourceItemId;
+
+  /// 弹幕手动匹配的初始关键词（本页没有本机路径时）。
+  String get danmakuMatchKeyword;
+
+  /// 外部链接接管本页时登记的视频书 uid（调用方交进来的远端条目没有本机书，为 null）。
+  String? get externalNavigationVideoUid;
+
+  /// 截图文件名的来源（路径取文件名主干，或标题）。
+  String screenshotSourcePathOrTitle();
+
+  // ── 播放选择 ──
+
+  /// 记下音轨 / 主字幕调轴 / 副字幕调轴（远端流：按远端 uid 落带戳偏好并上报 host；其余：
+  /// 合集写系列级、单视频写逐条设置）。
+  Future<void> saveAudioTrack(String trackId, _PlaybackChoiceKey key);
+  Future<void> savePrimaryDelay(int delayMs, _PlaybackChoiceKey key);
+  Future<void> saveSecondaryDelay(int? delayMs, _PlaybackChoiceKey key);
 
   // ── 音轨 ──
 
@@ -108,6 +209,12 @@ abstract class _VideoPlaybackDriver {
 
   /// 高级制卡分区（要可抽帧 / 裁音的本地媒体）。
   Future<AdvancedMiningSections> advancedMiningSections();
+
+  /// 句子音频跟随播放音量的增益（[volume] 是播放器此刻的音量刻度）。
+  double? miningClipGainDb({
+    required bool followPlayback,
+    required double? volume,
+  });
 
   /// 刷新待制卡角标数。
   Future<void> refreshStagedMineCount();
@@ -175,6 +282,28 @@ abstract class _VideoPlaybackDriver {
     required bool secondary,
   });
 
+  // ── 片段导出 ──
+
+  /// 片段导出的源身份（起点与终点必须落在同一个源上）；null = 要先下载到本机。
+  String? get clipExportSourceKey;
+
+  /// 标起点前确认来源能导出（远端问 host 认不认端点，不认当场说明）。
+  Future<bool> confirmClipExportSupported();
+
+  /// 导出默认文件名取自哪（[startPath] 是起点时的源身份）。
+  String clipExportNameSource(String startPath);
+
+  /// 导出 [startPath] 上 `startMs..endMs` 这一段到 [outputPath]。
+  Future<VideoClipExportResult> exportClip({
+    required VideoPlayerController controller,
+    required String startPath,
+    required int startMs,
+    required int endMs,
+    required String outputPath,
+    required int? audioStreamIndex,
+    required int? audioStreamCount,
+  });
+
   // ── 手机遥控 ──
 
   /// 遥控会话身份里按来源追加的那一段（网页档：站点视频 key）。
@@ -213,9 +342,117 @@ abstract class _VideoPlaybackDriver {
   void dispose();
 }
 
-/// 本机播放器（libmpv）的画面：本地文件、远端流、流式原盘。按后端不同的地方（远端 /
-/// 本机 / 原盘）交给 [VideoPlaybackBackend] 与页面里各自的执行体。
-final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
+/// 播放选择（音轨 / 调轴）落点的键，在切换那一刻捕获（卡片片段回看中暂存、继续观看时
+/// 补存，BUG-3490）：[progressUid] 是这一集的进度键 uid（远端：成员 id），[bookUid] 是
+/// 本页的书，[collectionId] 是合集（有则写系列级）。
+typedef _PlaybackChoiceKey = ({
+  String progressUid,
+  String bookUid,
+  int? collectionId,
+});
+
+/// 没有远端条目的来源（本机库书、流式原盘会话、网页档）共用的回答：身份是本页的书
+/// uid，播放选择写库行 / 系列级，片段导出 / 缩略图 / 主题曲按本机路径判（路径不是本机
+/// 文件时各入口自己的路径判据兜住），没有来源条目 id，也没有在本页原地重新取流这回事。
+mixin _NoRemoteItemDriver on _VideoPlaybackDriver {
+  @override
+  bool get episodesShareOneEntry => false;
+
+  @override
+  Future<bool> openFavoriteEpisodeInPage(FavoriteSentence favorite) async =>
+      false;
+
+  @override
+  Future<void> debugOpenEpisode(int index) =>
+      throw StateError('only a remote stream opens episodes in page');
+
+  @override
+  Future<bool> reloadStream(
+    VideoEpisodeSession session, {
+    required int positionMs,
+  }) async => false;
+
+  @override
+  bool get verifiesSourceFingerprint => true;
+
+  @override
+  bool requiresDolbyVisionReshape(VideoEpisodeSession session) => false;
+
+  @override
+  bool get appliesDefaultSecondarySubtitle => true;
+
+  @override
+  bool get grabsThumbnailsFromFile => true;
+
+  @override
+  bool get detectsThemeSongs => true;
+
+  @override
+  bool get offersLibraryRepair => true;
+
+  @override
+  bool get hasDeviceVideoFile => true;
+
+  @override
+  String? get onlineSubtitleVideoPath => _state._currentVideoPath;
+
+  @override
+  String? get sourceTitle => null;
+
+  @override
+  String? get sourceItemId => null;
+
+  @override
+  String get danmakuMatchKeyword => '';
+
+  @override
+  String? get externalNavigationVideoUid => _state._activeBookUid;
+
+  @override
+  Future<void> saveAudioTrack(String trackId, _PlaybackChoiceKey key) =>
+      _state._saveLibraryAudioTrack(trackId, key);
+
+  @override
+  Future<void> savePrimaryDelay(int delayMs, _PlaybackChoiceKey key) =>
+      _state._saveLibraryPrimaryDelay(delayMs, key);
+
+  @override
+  Future<void> saveSecondaryDelay(int? delayMs, _PlaybackChoiceKey key) =>
+      _state._saveLibrarySecondaryDelay(delayMs, key);
+
+  @override
+  String? get clipExportSourceKey => _state._currentVideoPath;
+
+  @override
+  Future<bool> confirmClipExportSupported() async => true;
+
+  @override
+  String clipExportNameSource(String startPath) => startPath;
+
+  @override
+  Future<VideoClipExportResult> exportClip({
+    required VideoPlayerController controller,
+    required String startPath,
+    required int startMs,
+    required int endMs,
+    required String outputPath,
+    required int? audioStreamIndex,
+    required int? audioStreamCount,
+  }) => _state._exportClipFile(
+    controller: controller,
+    inputPath: startPath,
+    startMs: startMs,
+    endMs: endMs,
+    outputPath: outputPath,
+    audioStreamIndex: audioStreamIndex,
+    audioStreamCount: audioStreamCount,
+  );
+}
+
+/// 本机播放器（libmpv）的画面：本地文件、远端流、流式原盘三份共用的呈现与路由。按后端
+/// 不同的回答在三个子类（[_LocalPlayerDriver] / [_RemoteStreamPlayerDriver] /
+/// [_RemoteDiscPlayerDriver]）。
+abstract final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
   _PlayerVideoPlaybackDriver(super._state);
 
   @override
@@ -268,6 +505,15 @@ final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
   bool get offersAudioPanel => true;
 
   @override
+  bool get offersPlayerContextItems => true;
+
+  @override
+  bool get seeksWhileDragging => true;
+
+  @override
+  bool supportsShortcutAction(ShortcutAction action) => true;
+
+  @override
   bool get prewarmsEpisodeSubtitles => true;
 
   @override
@@ -275,9 +521,6 @@ final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
 
   @override
   String? get episodeBookUid => null;
-
-  @override
-  bool switchEpisodeInPage(int index) => false;
 
   @override
   Future<void> rememberAudioTrack(
@@ -305,6 +548,17 @@ final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
   @override
   Future<AdvancedMiningSections> advancedMiningSections() =>
       _state._buildAdvancedMiningSectionsImpl();
+
+  /// libmpv 的音量刻度（0..volumeMax，按 mpv 立方曲线）。
+  @override
+  double? miningClipGainDb({
+    required bool followPlayback,
+    required double? volume,
+  }) => videoMiningClipGainDb(
+    followPlayback: followPlayback,
+    volume: volume,
+    webBackend: false,
+  );
 
   @override
   Future<void> refreshStagedMineCount() =>
@@ -347,9 +601,6 @@ final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
     session: session,
     inApp: inApp,
   );
-
-  @override
-  bool get namesSubtitleFilesByTitle => _state._backend.remote != null;
 
   @override
   Future<void> adoptSplitSubtitle(
@@ -422,4 +673,240 @@ final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
 
   @override
   void dispose() {}
+}
+
+/// 本机库书（本地文件 / 每集一本书的列表）。换集是换页（新页按兄弟集的书起播）。
+final class _LocalPlayerDriver extends _PlayerVideoPlaybackDriver
+    with _NoRemoteItemDriver {
+  _LocalPlayerDriver(super._state);
+
+  @override
+  final LocalVideoPlaybackBackend backend = const LocalVideoPlaybackBackend();
+
+  @override
+  Future<bool> switchEpisodeInPage(
+    int index, {
+    required EpisodeStartIntent intent,
+  }) async => false;
+
+  @override
+  bool get namesSubtitleFilesByTitle => false;
+
+  @override
+  RemoteDiscMenuSource? get discSource => null;
+
+  @override
+  void attachPlaybackListeners(VideoPlayerController controller) {}
+
+  @override
+  Widget bufferingNoticeOverlay() => const SizedBox.shrink();
+
+  @override
+  String screenshotSourcePathOrTitle() =>
+      _state._screenshotSourceOf(title: _state._title, preferTitle: false);
+}
+
+/// 流式原盘会话：盘在已配对 host 上，libmpv 经 HTTP 读它；本机没有这张盘的库行。按集的
+/// 原盘标题由盘菜单在本页导航，不按集取流。
+final class _RemoteDiscPlayerDriver extends _PlayerVideoPlaybackDriver
+    with _NoRemoteItemDriver {
+  _RemoteDiscPlayerDriver(super._state, this.backend);
+
+  @override
+  final RemoteDiscVideoPlaybackBackend backend;
+
+  @override
+  Future<bool> switchEpisodeInPage(
+    int index, {
+    required EpisodeStartIntent intent,
+  }) async => false;
+
+  @override
+  bool get namesSubtitleFilesByTitle => false;
+
+  @override
+  RemoteDiscMenuSource get discSource => backend.disc;
+
+  /// 经网络读盘会反复缓冲：喂给 [RemoteDiscBufferingMonitor]，必要时提示下载到本机。
+  @override
+  void attachPlaybackListeners(VideoPlayerController controller) {
+    controller.addListener(_state._onRemoteDiscBufferingChanged);
+  }
+
+  @override
+  Widget bufferingNoticeOverlay() =>
+      _state._buildRemoteDiscBufferingNoticeOverlay(backend.disc);
+
+  @override
+  String screenshotSourcePathOrTitle() =>
+      _state._screenshotSourceOf(title: _state._title, preferTitle: false);
+}
+
+/// 远端流（互联 host、媒体服务器、书架流媒体书、在线视频源）：字节在来源上，本机没有
+/// 文件；身份是来源上的条目 id，播放选择落本机偏好并上报来源。
+final class _RemoteStreamPlayerDriver extends _PlayerVideoPlaybackDriver {
+  _RemoteStreamPlayerDriver(super._state, this.backend);
+
+  @override
+  final RemoteVideoPlaybackBackend backend;
+
+  /// 单条目多集（host 一个 id、按集序号取流）：本页按集重新取流；每集一本流媒体书的
+  /// 列表（[_VideoFushiPageState._streamBookEpisodes]）和本地合集一样换页。
+  @override
+  Future<bool> switchEpisodeInPage(
+    int index, {
+    required EpisodeStartIntent intent,
+  }) async {
+    if (_state._streamBookEpisodes) return false;
+    await _state._switchRemoteEpisodeInPage(backend, index, intent: intent);
+    return true;
+  }
+
+  @override
+  bool get episodesShareOneEntry => !_state._streamBookEpisodes;
+
+  @override
+  Future<bool> openFavoriteEpisodeInPage(FavoriteSentence favorite) async {
+    await _state._openRemoteFavoriteEpisode(backend, favorite);
+    return true;
+  }
+
+  @override
+  Future<void> debugOpenEpisode(int index) => _state._openRemoteEpisode(
+    backend,
+    index,
+    startIntent: EpisodeStartIntent.listSelect,
+    exit: _state._remoteEpisodeExit(backend),
+  );
+
+  @override
+  Future<bool> reloadStream(
+    VideoEpisodeSession session, {
+    required int positionMs,
+  }) async {
+    await _state._loadRemoteStream(
+      backend,
+      session,
+      // 必须是 explicitCue，否则 near-end 判据会把「快看完时换档 / 换线路」直接
+      // 归零回片头。
+      startIntent: EpisodeStartIntent.explicitCue,
+      initialPositionMsOverride: positionMs,
+    );
+    return true;
+  }
+
+  /// 生成的字幕文件以片名为档名（本机没有视频文件名可借）。
+  @override
+  bool get namesSubtitleFilesByTitle => true;
+
+  @override
+  RemoteDiscMenuSource? get discSource => null;
+
+  /// 远端字节在 host 上，本机没有文件可比指纹：回跳前已由 host 对原文件算指纹核验过
+  /// （见 card_source_router 的 resolveRemoteCardSourceVideo）。
+  @override
+  bool get verifiesSourceFingerprint => false;
+
+  @override
+  bool requiresDolbyVisionReshape(VideoEpisodeSession session) =>
+      session.state.remoteSourceRequiresDolbyVisionReshape;
+
+  /// 播放态翻转即时上报暂停 / 继续。
+  @override
+  void attachPlaybackListeners(VideoPlayerController controller) {
+    controller.addListener(_state._syncRemotePlaybackPausedState);
+  }
+
+  /// 远端的副字幕默认只来自记住的选择（没有本地可选源可按偏好挑）。
+  @override
+  bool get appliesDefaultSecondarySubtitle => false;
+
+  @override
+  bool get grabsThumbnailsFromFile => false;
+
+  @override
+  bool get detectsThemeSongs => false;
+
+  @override
+  bool get offersLibraryRepair => false;
+
+  @override
+  bool get hasDeviceVideoFile => false;
+
+  @override
+  String? get onlineSubtitleVideoPath => null;
+
+  @override
+  Widget bufferingNoticeOverlay() => const SizedBox.shrink();
+
+  @override
+  String? get sourceTitle => backend.info.title;
+
+  @override
+  String? get sourceItemId => backend.info.id;
+
+  /// 流播没有本地路径：用 host 下发的文件名（旧 host 没有就用标题——标题不是文件名，
+  /// 不去「扩展名」）。
+  @override
+  String get danmakuMatchKeyword {
+    final RemoteVideoInfo info = backend.info;
+    final String? fileName = info.fileName;
+    return fileName != null && fileName.isNotEmpty
+        ? p.basenameWithoutExtension(fileName)
+        : info.title;
+  }
+
+  /// 调用方交进来的条目（互联 host / 媒体服务器浏览器 / 收藏跳转）没有本机书。
+  @override
+  String? get externalNavigationVideoUid =>
+      backend.handedOverInfo == null ? _state._activeBookUid : null;
+
+  @override
+  String screenshotSourcePathOrTitle() => _state._screenshotSourceOf(
+    title: _state._title ?? backend.handedOverInfo?.title,
+    preferTitle: false,
+  );
+
+  @override
+  Future<void> saveAudioTrack(String trackId, _PlaybackChoiceKey key) =>
+      _state._saveRemoteAudioTrack(trackId, key.progressUid);
+
+  @override
+  Future<void> savePrimaryDelay(int delayMs, _PlaybackChoiceKey key) =>
+      _state._saveRemotePrimaryDelay(delayMs, key.progressUid);
+
+  @override
+  Future<void> saveSecondaryDelay(int? delayMs, _PlaybackChoiceKey key) =>
+      _state._saveRemoteSecondaryDelay(delayMs, key.progressUid);
+
+  /// 互联 host：`host 视频 id + host 集下标`；其它远端（媒体服务器 / 在线源 / 直链，没有
+  /// host 端裁切）为 null，入口据此要求先下载到本机。
+  @override
+  String? get clipExportSourceKey => _state._remoteClipExportSourceKey();
+
+  @override
+  Future<bool> confirmClipExportSupported() =>
+      _state._remoteHostSupportsClipExport();
+
+  /// 远端没有本机路径：用作品标题当文件名主干（扩展名随后恒换成 .mp4）。
+  @override
+  String clipExportNameSource(String startPath) => '${backend.info.title}.mp4';
+
+  @override
+  Future<VideoClipExportResult> exportClip({
+    required VideoPlayerController controller,
+    required String startPath,
+    required int startMs,
+    required int endMs,
+    required String outputPath,
+    required int? audioStreamIndex,
+    required int? audioStreamCount,
+  }) => _state._exportRemoteClipFile(
+    controller: controller,
+    startMs: startMs,
+    endMs: endMs,
+    outputPath: outputPath,
+    audioStreamIndex: audioStreamIndex,
+    audioStreamCount: audioStreamCount,
+  );
 }

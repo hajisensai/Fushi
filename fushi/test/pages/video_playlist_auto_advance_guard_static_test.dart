@@ -162,7 +162,8 @@ void main() {
       );
 
       expect(fn, contains('required EpisodeStartIntent intent'));
-      expect(fn, contains('startIntent: intent'));
+      // 原地换集（远端单条目多集 / 网页档）带着同一个起播意图交给 driver。
+      expect(fn, contains('switchEpisodeInPage(index, intent: intent)'));
 
       final String pageWithoutDefinition = pageSource.replaceFirst(fn, '');
       final Iterable<String> calls = RegExp(
