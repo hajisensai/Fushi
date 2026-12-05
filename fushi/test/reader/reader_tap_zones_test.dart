@@ -277,7 +277,7 @@ void main() {
         'bool _turnPageByTapZone(',
         'void _handleVnBlankTap() {',
       );
-      expect(body, contains('if (_lyricsMode) return false;'));
+      expect(body, contains('if (_lyrics.mode) return false;'));
       expect(body, contains('ReaderFushiSource.instance.tapZoneLayout'));
       expect(body, contains('rtl: _isRtlReading'));
       expect(body, contains('_paginate(direction)'));

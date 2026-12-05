@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_core/src/database/migrations/v183/f5b_state.dart';
+import 'package:fushi_subtitle_ref/fushi_subtitle_ref.dart';
 import 'package:test/test.dart';
 
 /// BUG-5780：F5b 搬出偏好表的状态族里，v182 随设置同步跨设备的那些搬表后照样经设置同步
@@ -32,7 +33,7 @@ Future<void> _seedEverything(FushiDatabase db) async {
       audioTrackId: Value<String?>('2'),
       audioTrackAt: Value<int>(102),
       secondarySubtitle: Value<StoredSubtitleSource?>(
-        StoredSubtitleEmbedded('3'),
+        StoredSubtitleNonPath(SubtitleTrackEmbedded(3)),
       ),
       secondarySubtitleAt: Value<int>(103),
       secondaryDelayMs: Value<int?>(-40),

@@ -32,8 +32,6 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_browse_widgets.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_recommend_widgets.dart';
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/pages/implementations/music/music_preview_badge.dart';
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart';
@@ -190,48 +188,47 @@ class AppleMusicStationCard extends StatelessWidget {
   final AppleMusicStation station;
 
   @override
-  Widget build(BuildContext context) => isGlassDesign(context)
-      ? AppleMusicAutoCoverTile(
-          key: ValueKey<String>('apple-music-station-meta-${station.id}'),
-          title: station.name,
-          subtitle: <String>[
-            if (station.isLive) t.music_apple_music_station_live,
-            ?station.subtitle,
-          ].join(' · '),
-          cover: catalog.coverUri(station.coverRef)?.toString(),
-          onTap: () => playAppleMusicStation(context, catalog, station),
-        )
-      : FushiHoverLift(
-          scale: kMusicHoverLiftScale,
-          builder: (BuildContext context, bool _) => shelfCoverCard(
-            onTap: () => playAppleMusicStation(context, catalog, station),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                AspectRatio(
-                  aspectRatio: kShelfAlbumAspectRatio,
-                  child: ShelfCoverFrame(
-                    child: MusicCover(
-                      coverPath: catalog.coverUri(station.coverRef)?.toString(),
-                    ),
-                  ),
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) => AppleMusicAutoCoverTile(
+      key: ValueKey<String>('apple-music-station-meta-${station.id}'),
+      title: station.name,
+      subtitle: <String>[
+        if (station.isLive) t.music_apple_music_station_live,
+        ?station.subtitle,
+      ].join(' · '),
+      cover: catalog.coverUri(station.coverRef)?.toString(),
+      onTap: () => playAppleMusicStation(context, catalog, station),
+    ),
+    material: (BuildContext context) => FushiHoverLift(
+      scale: kMusicHoverLiftScale,
+      builder: (BuildContext context, bool _) => shelfCoverCard(
+        onTap: () => playAppleMusicStation(context, catalog, station),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            AspectRatio(
+              aspectRatio: kShelfAlbumAspectRatio,
+              child: ShelfCoverFrame(
+                child: MusicCover(
+                  coverPath: catalog.coverUri(station.coverRef)?.toString(),
                 ),
-                ShelfCardMeta(
-                  key: ValueKey<String>(
-                    'apple-music-station-meta-${station.id}',
-                  ),
-                  title: station.name,
-                  leadingIcon: FushiIcons.cast,
-                  subtitle: <String>[
-                    if (station.isLive) t.music_apple_music_station_live,
-                    ?station.subtitle,
-                  ].join(' · '),
-                ),
-              ],
+              ),
             ),
-          ),
-        );
+            ShelfCardMeta(
+              key: ValueKey<String>('apple-music-station-meta-${station.id}'),
+              title: station.name,
+              leadingIcon: FushiIcons.cast,
+              subtitle: <String>[
+                if (station.isLive) t.music_apple_music_station_live,
+                ?station.subtitle,
+              ].join(' · '),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 /// 推荐 / 最近播放里的单曲卡：点了从这首开始放整行歌曲。
@@ -248,46 +245,43 @@ class _SongCard extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => isGlassDesign(context)
-      ? AppleMusicAutoCoverTile(
-          key: ValueKey<String>('apple-music-song-meta-${track.id}'),
-          title: track.title,
-          subtitle: track.artist ?? t.music_artist_unknown,
-          cover: catalog.coverUri(track.coverRef)?.toString(),
-          subtitleTrailing: catalog.previewOnly
-              ? const MusicPreviewBadge()
-              : null,
-          onTap: onTap,
-        )
-      : FushiHoverLift(
-          scale: kMusicHoverLiftScale,
-          builder: (BuildContext context, bool _) => shelfCoverCard(
-            onTap: onTap,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                AspectRatio(
-                  aspectRatio: kShelfAlbumAspectRatio,
-                  child: ShelfCoverFrame(
-                    child: MusicCover(
-                      coverPath: catalog.coverUri(track.coverRef)?.toString(),
-                    ),
-                  ),
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) => AppleMusicAutoCoverTile(
+      key: ValueKey<String>('apple-music-song-meta-${track.id}'),
+      title: track.title,
+      subtitle: track.artist ?? t.music_artist_unknown,
+      cover: catalog.coverUri(track.coverRef)?.toString(),
+      subtitleTrailing: catalog.previewOnly ? const MusicPreviewBadge() : null,
+      onTap: onTap,
+    ),
+    material: (BuildContext context) => FushiHoverLift(
+      scale: kMusicHoverLiftScale,
+      builder: (BuildContext context, bool _) => shelfCoverCard(
+        onTap: onTap,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            AspectRatio(
+              aspectRatio: kShelfAlbumAspectRatio,
+              child: ShelfCoverFrame(
+                child: MusicCover(
+                  coverPath: catalog.coverUri(track.coverRef)?.toString(),
                 ),
-                ShelfCardMeta(
-                  key: ValueKey<String>('apple-music-song-meta-${track.id}'),
-                  title: track.title,
-                  leadingIcon: FushiIcons.music,
-                  subtitle: track.artist ?? t.music_artist_unknown,
-                  trailing: catalog.previewOnly
-                      ? const MusicPreviewBadge()
-                      : null,
-                ),
-              ],
+              ),
             ),
-          ),
-        );
+            ShelfCardMeta(
+              key: ValueKey<String>('apple-music-song-meta-${track.id}'),
+              title: track.title,
+              leadingIcon: FushiIcons.music,
+              subtitle: track.artist ?? t.music_artist_unknown,
+              trailing: catalog.previewOnly ? const MusicPreviewBadge() : null,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 /// 一行横排卡片（标题 + 横向滚动的卡片）。
@@ -356,46 +350,50 @@ Widget _styledSection(
   IndexedWidgetBuilder? card,
 }) {
   if (count == 0) return const SizedBox.shrink();
-  if (isGlassDesign(context)) {
-    // Cupertino：有横排卡的段一律是平封面货架，其余是 Apple 段头 + 列表行。
-    if (card != null) {
-      return MusicShelfRow(
-        title: title,
-        children: <Widget>[for (int i = 0; i < count; i++) card(context, i)],
+  return FushiSkinSwitch(
+    apple: (BuildContext context) {
+      // Cupertino：有横排卡的段一律是平封面货架，其余是 Apple 段头 + 列表行。
+      if (card != null) {
+        return MusicShelfRow(
+          title: title,
+          children: <Widget>[for (int i = 0; i < count; i++) card(context, i)],
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          appleMusicFitShelf(context, AppleMusicSectionHeader(title: title)),
+          for (int i = 0; i < count; i++) _fitInset(context, row(context, i)),
+        ],
       );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        appleMusicFitShelf(context, AppleMusicSectionHeader(title: title)),
-        for (int i = 0; i < count; i++) _fitInset(context, row(context, i)),
-      ],
-    );
-  }
-  final bool gridLayout =
-      shellContentLayoutOf(context) == ShellContentLayout.grid;
-  if (style == MusicViewStyle.blocks && gridLayout && card != null) {
-    return MusicShelfRow(
-      title: title,
-      children: <Widget>[for (int i = 0; i < count; i++) card(context, i)],
-    );
-  }
-  return Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    mainAxisSize: MainAxisSize.min,
-    children: <Widget>[
-      FushiSectionTitle(title),
-      if (musicCoverBlocksActive(context, style))
-        FushiCoverBlocks(
-          layout: shellContentLayoutOf(context),
-          staggerEntrance: false,
-          itemCount: count,
-          itemBuilder: block,
-        )
-      else
-        for (int i = 0; i < count; i++) row(context, i),
-    ],
+    },
+    material: (BuildContext context) {
+      final bool gridLayout =
+          shellContentLayoutOf(context) == ShellContentLayout.grid;
+      if (style == MusicViewStyle.blocks && gridLayout && card != null) {
+        return MusicShelfRow(
+          title: title,
+          children: <Widget>[for (int i = 0; i < count; i++) card(context, i)],
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          FushiSectionTitle(title),
+          if (musicCoverBlocksActive(context, style))
+            FushiCoverBlocks(
+              layout: shellContentLayoutOf(context),
+              staggerEntrance: false,
+              itemCount: count,
+              itemBuilder: block,
+            )
+          else
+            for (int i = 0; i < count; i++) row(context, i),
+        ],
+      );
+    },
   );
 }
 
@@ -837,18 +835,21 @@ class _AppleMusicHomeViewState extends State<AppleMusicHomeView> {
 /// 放 Apple 货架的分区列表：Cupertino 下左右不留页边（[AppleMusicFullBleed]，段头 /
 /// 货架自带页边、横滑到屏幕边），M3E 照旧 [musicBrowsePagePadding]。
 Widget _shelfList(BuildContext context, List<Widget> sections) {
-  final Widget list = FushiEntranceScope(
+  Widget list(EdgeInsets padding) => FushiEntranceScope(
     child: ListView.builder(
-      padding: isGlassDesign(context)
-          ? musicBrowsePagePadding(context).copyWith(left: 0, right: 0)
-          : musicBrowsePagePadding(context),
+      padding: padding,
       itemCount: sections.length,
       itemBuilder: fushiStaggeredItemBuilder(
         (BuildContext context, int i) => sections[i],
       ),
     ),
   );
-  return isGlassDesign(context) ? AppleMusicFullBleed(child: list) : list;
+  return FushiSkinSwitch(
+    apple: (BuildContext context) => AppleMusicFullBleed(
+      child: list(musicBrowsePagePadding(context).copyWith(left: 0, right: 0)),
+    ),
+    material: (BuildContext context) => list(musicBrowsePagePadding(context)),
+  );
 }
 
 /// 非 Apple 段（提示行）在 [AppleMusicFullBleed] 列表里补回页边，其余原样。
@@ -910,60 +911,68 @@ class _GenreChips extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (genres.isEmpty) return const SizedBox.shrink();
-    if (isGlassDesign(context)) {
-      // Cupertino：彩色渐变流派块横滑（Apple Music「按类别浏览」）。
-      final double k = FushiAppleMetrics.of(context).scale;
-      return appleMusicFitShelf(
-        context,
-        Column(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) {
+        // Cupertino：彩色渐变流派块横滑（Apple Music「按类别浏览」）。
+        final double k = FushiAppleMetrics.of(context).scale;
+        return appleMusicFitShelf(
+          context,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              AppleMusicSectionHeader(
+                title: t.music_apple_music_section_genres,
+              ),
+              AppleMusicCarousel(
+                itemCount: genres.length,
+                itemExtent: 150 * k,
+                height: 96 * k,
+                itemBuilder: (BuildContext context, int i) =>
+                    AppleMusicCategoryTile(
+                      key: ValueKey<String>(
+                        'apple-music-genre-${genres[i].id}',
+                      ),
+                      label: genres[i].name,
+                      seed: genres[i].id,
+                      icon: FushiIcons.tag,
+                      onTap: () => _push(
+                        context,
+                        AppleMusicGenrePage(catalog: catalog, genre: genres[i]),
+                      ),
+                    ),
+              ),
+            ],
+          ),
+        );
+      },
+      material: (BuildContext context) {
+        final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+        return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            AppleMusicSectionHeader(title: t.music_apple_music_section_genres),
-            AppleMusicCarousel(
-              itemCount: genres.length,
-              itemExtent: 150 * k,
-              height: 96 * k,
-              itemBuilder: (BuildContext context, int i) =>
-                  AppleMusicCategoryTile(
-                    key: ValueKey<String>('apple-music-genre-${genres[i].id}'),
-                    label: genres[i].name,
-                    seed: genres[i].id,
-                    icon: FushiIcons.tag,
-                    onTap: () => _push(
-                      context,
-                      AppleMusicGenrePage(catalog: catalog, genre: genres[i]),
+            FushiSectionTitle(t.music_apple_music_section_genres),
+            Wrap(
+              spacing: tokens.spacing.gap,
+              runSpacing: tokens.spacing.gap,
+              children: <Widget>[
+                for (final AppleMusicGenre g in genres)
+                  FushiPressScale(
+                    child: FushiFilledButton.tonal(
+                      key: ValueKey<String>('apple-music-genre-${g.id}'),
+                      onPressed: () => _push(
+                        context,
+                        AppleMusicGenrePage(catalog: catalog, genre: g),
+                      ),
+                      child: Text(g.name),
                     ),
                   ),
+              ],
             ),
           ],
-        ),
-      );
-    }
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        FushiSectionTitle(t.music_apple_music_section_genres),
-        Wrap(
-          spacing: tokens.spacing.gap,
-          runSpacing: tokens.spacing.gap,
-          children: <Widget>[
-            for (final AppleMusicGenre g in genres)
-              FushiPressScale(
-                child: FushiFilledButton.tonal(
-                  key: ValueKey<String>('apple-music-genre-${g.id}'),
-                  onPressed: () => _push(
-                    context,
-                    AppleMusicGenrePage(catalog: catalog, genre: g),
-                  ),
-                  child: Text(g.name),
-                ),
-              ),
-          ],
-        ),
-      ],
+        );
+      },
     );
   }
 }

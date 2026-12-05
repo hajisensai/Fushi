@@ -34,7 +34,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
@@ -601,12 +600,7 @@ class _SrsBrowseTableState extends State<SrsBrowseTable> {
     final String id = widget.idOf(r);
     final bool selected =
         widget.selected.contains(id) || id == widget.currentId;
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
-    final Color highlight = apple
-        ? appleColorsOf(context).accent.withValues(alpha: 0.14)
-        : scheme.secondaryContainer;
-    final Widget line = AnimatedContainer(
+    Widget line(Color highlight) => AnimatedContainer(
       duration: fushiMotionDuration(context, FushiMotion.micro),
       curve: FushiMotion.standard,
       decoration: BoxDecoration(
@@ -646,7 +640,13 @@ class _SrsBrowseTableState extends State<SrsBrowseTable> {
           key: ValueKey<String>('srs-browse-row-$id'),
           behavior: HitTestBehavior.opaque,
           onTap: () => widget.onRowTap(id, index),
-          child: line,
+          // 选中底两套设计系统不成对：Apple 强调色 14% 着色 / MD3 次容器色。
+          child: FushiSkinSwitch(
+            material: (BuildContext context) =>
+                line(Theme.of(context).colorScheme.secondaryContainer),
+            apple: (BuildContext context) =>
+                line(appleColorsOf(context).accent.withValues(alpha: 0.14)),
+          ),
         ),
       ),
     );

@@ -5310,6 +5310,7 @@ Future<void> _showHeaderOverflowMenu(
 class FushiShellHeaderActions extends StatefulWidget {
   const FushiShellHeaderActions({
     required this.actions,
+    this.appleDesktopActions = const <Widget>[],
     this.appleFloating = false,
     this.search,
     this.menuAnchor,
@@ -5317,6 +5318,11 @@ class FushiShellHeaderActions extends StatefulWidget {
   });
 
   final List<Widget> actions;
+
+  /// 只在 Apple macOS 档（Apple 设计系统且 [fushiAppleUsesMacMetrics]）排在
+  /// [actions] 最前的动作：macOS 工具栏惯例放进工具栏的动作（如推荐页「刷新」），
+  /// iOS 走下拉刷新、M3E 放在内容段头，那两处不出现。
+  final List<Widget> appleDesktopActions;
 
   /// 这份动作所属页头的菜单锚点（见 [FushiPageHeader.menuAnchor]）：铺满本
   /// 动作组，菜单从外壳浮动工具栏胶囊里的触发按钮下方弹出。
@@ -5329,6 +5335,16 @@ class FushiShellHeaderActions extends StatefulWidget {
   /// Apple 设计系统下画成悬浮工具栏胶囊（库页外壳的浮动工具栏行：
   /// `FushiToolbar(floating: true)`，横滑视口不裁投影）。MD3 不受影响。
   final bool appleFloating;
+
+  /// 这一档实际排出的动作列表（唯一实现）：Apple macOS 档把
+  /// [appleDesktopActions] 排在 [actions] 最前，其余档只有 [actions]。
+  /// 排版（[_FushiShellHeaderActionsState]）与换组身份
+  /// （[FushiFloatingActionsPill]）都从这里取，两处看到的是同一组按钮。
+  List<Widget> resolvedActions(BuildContext context) => <Widget>[
+    if (isGlassDesign(context) && fushiAppleUsesMacMetrics(context))
+      ...appleDesktopActions,
+    ...actions,
+  ];
 
   @override
   State<FushiShellHeaderActions> createState() =>
@@ -5348,6 +5364,7 @@ class _FushiShellHeaderActionsState extends State<FushiShellHeaderActions> {
   }
 
   Widget _buildActions(BuildContext context, bool apple) {
+    final List<Widget> actions = widget.resolvedActions(context);
     // 库页「页头大字」顶栏（重设计外壳，MD3 与 Apple 都生效）：每个动作一枚
     // 连体按钮。收进「⋯」的判定照旧，只是每颗按钮更宽（48 + 间隙 3，估算口径
     // 一颗约 44），预算按比例收紧，免得估算放得下、实际排不下。
@@ -5360,12 +5377,12 @@ class _FushiShellHeaderActionsState extends State<FushiShellHeaderActions> {
           context,
           actions: masthead && apple && widget.search != null
               ? <Widget>[
-                  for (final Widget action in widget.actions)
+                  for (final Widget action in actions)
                     if (action.key !=
                         const ValueKey<String>('fushi-header-search-button'))
                       action,
                 ]
-              : widget.actions,
+              : actions,
           budget: masthead
               ? (constraints.maxWidth - 16) *
                     (44 /

@@ -20,6 +20,7 @@ import 'dart:async';
 import 'dart:isolate';
 
 import 'package:fushi_failures/fushi_failures.dart' show InvariantError;
+import 'package:fushi_subtitle_ref/fushi_subtitle_ref.dart';
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart'
     show runIsolateJob;
 import 'package:meta/meta.dart' show visibleForTesting;
@@ -279,41 +280,41 @@ String storedPathNamingText(StoredPathElement? path) => switch (path) {
         },
 };
 
-/// 字幕来源 [source] 在本机的文本形态（播放器的选择状态、互联 / 状态同步的 wire 值）：关闭与
-/// 内嵌轨是它们的编码（`off:` / `embedded:<n>`），本地字幕文件是本机路径；本地文件读不出
-/// （[UnreadablePathElement]）或本机解析不了（宿主没有该根 / 来源）时 null——调用方按「文件
-/// 不在」处理，出 wire 时不发该值。没有来源（[source] 为 null）同样 null：要区分「无偏好」与
-/// 「有来源但本机给不出文本」（同步导出就要），看 [source] 本身是不是 null。
+/// 字幕来源 [source] 在本机的运行时身份（播放器的选择状态、互联 / 状态同步的 wire 值）：
+/// 不是路径的态原样，本地字幕文件是本机路径；本地文件读不出（[UnreadablePathElement]）或本机
+/// 解析不了（宿主没有该根 / 来源）时 null——调用方按「文件不在」处理，出 wire 时不发该值。没有
+/// 来源（[source] 为 null）同样 null：要区分「无偏好」与「有来源但本机给不出」（同步导出就要），
+/// 看 [source] 本身是不是 null。
 ///
 /// 写回库**不得**把这里的结果再经 [storedSubtitleSourceOf] 绕一圈：没改的值传库里原来的
 /// [StoredSubtitleSource]。
-String? localSubtitleSourceText(StoredSubtitleSource? source) =>
-    switch (source) {
-      null => null,
-      StoredSubtitleFile(:final StoredPathElement path) =>
-        rootRegistry.tryResolveElement(path),
-      StoredSubtitleOff() || StoredSubtitleEmbedded() => source.encode(),
-    };
+SubtitleTrackRef? localSubtitleTrackOf(StoredSubtitleSource? source) =>
+    source?.toTrackRef(rootRegistry.tryResolveElement);
 
-/// 字幕来源里字幕文件在本机的路径；不是文件（关闭 / 内嵌轨）、没有来源、文件读不出或本机
-/// 解析不了时 null。
+/// [localSubtitleTrackOf] 的 wire 编码（[SubtitleTrackRef.persisted]）；null 同上。
+String? localSubtitleSourceText(StoredSubtitleSource? source) =>
+    localSubtitleTrackOf(source)?.persisted;
+
+/// 字幕来源里字幕文件在本机的路径；不是文件（关闭 / 内嵌轨 / host 外挂）、没有来源、文件读不出
+/// 或本机解析不了时 null。
 String? localSubtitleFileOf(StoredSubtitleSource? source) => switch (source) {
   StoredSubtitleFile(:final StoredPathElement path) =>
     rootRegistry.tryResolveElement(path),
   _ => null,
 };
 
-/// [localSubtitleSourceText] 的逆：本机文本形态（播放器 / 对端交来的选择）→ 库内模型，本地文件
-/// 经写入边界判根（[RootRegistry.toStored]）。[local] 不得为空。
-StoredSubtitleSource storedSubtitleSourceOf(String local) {
-  if (local == SubtitleSourceShape.offSentinel) return StoredSubtitleSource.off;
-  if (local.startsWith(SubtitleSourceShape.embeddedPrefix)) {
-    return StoredSubtitleEmbedded(
-      local.substring(SubtitleSourceShape.embeddedPrefix.length),
+/// [localSubtitleTrackOf] 的逆：本机运行时身份（播放器 / 对端交来的选择）→ 库内模型，本地文件
+/// 经写入边界判根（[RootRegistry.toStored]）。
+StoredSubtitleSource storedSubtitleSourceOfTrack(SubtitleTrackRef ref) =>
+    StoredSubtitleSource.fromTrackRef(ref, rootRegistry.toStored);
+
+/// [storedSubtitleSourceOfTrack] 的 wire 文本版：[local] 是 [SubtitleTrackRefCodec] 编码。空 /
+/// 纯空白是「无偏好」，要可空结果用 [storedSubtitleSourceOrNull]；这里与 [StoredSubtitleSource
+/// .parse] 同口径，读成原样保留的 [SubtitleTrackUnrecognized]（不抛）。
+StoredSubtitleSource storedSubtitleSourceOf(String local) =>
+    storedSubtitleSourceOfTrack(
+      SubtitleTrackRef.parse(local) ?? SubtitleTrackUnrecognized(local),
     );
-  }
-  return StoredSubtitleFile(rootRegistry.toStored(local));
-}
 
 /// 打开历史快照封面（[MediaOpenSnapshot.image]）的本机文本形态（`MediaItem.imageUrl`）：
 /// 远端地址原样，本地封面是本机路径的 `file://` URI；封面读不出（[UnreadablePathElement]）或
@@ -332,9 +333,12 @@ String? localImageUrlOf(StoredPathElement image) => switch (image) {
 StoredPath storedImageUrlOf(String local) =>
     rootRegistry.toStored(FileUriPathCodec.filePathOf(local) ?? local);
 
-/// [storedSubtitleSourceOf] 的可空版：[local] 为 null / 空（没有选择）时 null。
+/// [storedSubtitleSourceOf] 的可空版：[local] 为 null / 空白（没有选择）时 null。
 StoredSubtitleSource? storedSubtitleSourceOrNull(String? local) =>
-    local == null || local.isEmpty ? null : storedSubtitleSourceOf(local);
+    switch (SubtitleTrackRef.parse(local)) {
+      null => null,
+      final SubtitleTrackRef ref => storedSubtitleSourceOfTrack(ref),
+    };
 
 /// [bindDatabaseDefinedRoots] 的绑定；这一代连接关闭时 [cancel]。
 final class DatabaseRootsBinding {

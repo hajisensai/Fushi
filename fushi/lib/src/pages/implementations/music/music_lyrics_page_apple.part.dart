@@ -2,7 +2,7 @@ part of 'music_lyrics_page.dart';
 
 // ---------------------------------------------------------------------------
 // Apple 设计系统下的歌词 / 正在播放页（用户 2026-11-24：「看看布局抄一下」，参考
-// macOS Apple Music 全屏歌词）。只在 isGlassDesign 下由 build 分派进来；M3E 的
+// macOS Apple Music 全屏歌词）。只在 Apple 下由 build 经 FushiSkinSwitch 分派进来；M3E 的
 // 分栏 / 舞台 / 唱片三种布局不经过这里。
 //
 // 宽窗：左列（约三分之一宽，竖直居中）= 大封面 → 标题 + 「艺人 — 专辑」与右侧 ☆ ⋯

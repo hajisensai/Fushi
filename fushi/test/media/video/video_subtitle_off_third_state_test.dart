@@ -137,14 +137,14 @@ void main() {
       // 按花括号配对取方法体（注释已掩掉），不靠后继方法当终点锚。
       final String body = methodBody(src, 'Future<void> _loadSingle(');
       // 第 3 批起行上的字幕源是类型化的 [StoredSubtitleSource]，关闭哨兵是
-      // [StoredSubtitleOff]（库内文本仍是 `off:`，见上面的往返用例）。
+      // [StoredSubtitleSource.off]（库内文本仍是 `off:`，见上面的往返用例）。
       expect(
-        body.contains('row.subtitleSource is StoredSubtitleOff'),
+        body.contains('row.subtitleSource == StoredSubtitleSource.off'),
         isTrue,
         reason: '单视频恢复必须先识别显式关闭哨兵',
       );
       // 哨兵分支必须先于 sidecar 探测，且 isOff 判据在 _detectSidecar 之前出现。
-      final int offIdx = body.indexOf('is StoredSubtitleOff');
+      final int offIdx = body.indexOf('== StoredSubtitleSource.off');
       final int sidecarIdx = body.indexOf('_detectSidecar');
       expect(offIdx, greaterThanOrEqualTo(0));
       expect(sidecarIdx, greaterThan(offIdx), reason: '关闭判据必须在 sidecar 探测之前短路');

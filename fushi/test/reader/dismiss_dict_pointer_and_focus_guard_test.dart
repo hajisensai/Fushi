@@ -174,7 +174,7 @@ void main() {
         reason: '必须把焦点收回正文 _focusNode，否则 Esc 到不了 _handleKeyEvent',
       );
       // 歌词态也以 _focusNode 为唯一键盘入口（PHs18V7U3K）：判据要拿到歌词态与弹窗态。
-      expect(body.contains('lyricsMode: _lyricsMode'), isTrue);
+      expect(body.contains('lyricsMode: _lyrics.mode'), isTrue);
       expect(
         body.contains('dictionaryShown: isDictionaryShown'),
         isTrue,

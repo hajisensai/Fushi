@@ -77,7 +77,7 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
   /// 正文跳转入口在动手**之前** await 它。歌词模式下的「跳章 / 跳收藏」实际是音频
   /// 跳转，由 [_recordAudioJumpDeparture] 记，这里不重复记。
   Future<void> _recordTextJumpDeparture({required JumpSource source}) async {
-    if (_jumpWalker.busy || _lyricsMode) return;
+    if (_jumpWalker.busy || _lyrics.mode) return;
     final ({int chapter, double progress, int charOffset})? at =
         await _sampleTextPosition();
     if (at == null || !mounted) return;
@@ -160,7 +160,7 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
   /// 视口，一律记成音频点。
   Future<ReaderJumpPoint?> _currentJumpPoint(ReaderJumpKind kind) async {
     final AudiobookPlayerController? ctrl = _audiobook.controller;
-    if (kind == ReaderJumpKind.audio || _lyricsMode) {
+    if (kind == ReaderJumpKind.audio || _lyrics.mode) {
       if (ctrl == null) return null;
       // 汇点：跳转历史记下的音频点（持久化）。
       return _audioJumpPointAt(ctrl.globalPosition.sinkMs);
@@ -180,7 +180,7 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
   /// 否则取最近一次正文采样缓存。
   ReaderJumpPoint _currentJumpPointSnapshot() {
     final AudiobookPlayerController? ctrl = _audiobook.controller;
-    if (_lyricsMode && ctrl != null) {
+    if (_lyrics.mode && ctrl != null) {
       // 汇点：跳转历史面板「当前位置」行（显示）。
       return _audioJumpPointAt(ctrl.globalPosition.sinkMs);
     }
@@ -223,7 +223,7 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
     }
     if (_book == null) return;
     if (point.chapter < 0 || point.chapter >= _book!.chapters.length) return;
-    if (_lyricsMode) {
+    if (_lyrics.mode) {
       // 歌词模式里没有正文视口可恢复：正文点落到覆盖它的那句（与歌词模式跳收藏
       // 同一条 skipToCue 路）；该处没有对齐到句子就落该章首句。
       final AudioCue? cue =

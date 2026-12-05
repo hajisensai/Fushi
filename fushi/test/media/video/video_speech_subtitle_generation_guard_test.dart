@@ -369,15 +369,13 @@ void main() {
       contains('_remoteDiscHostTitle() != null'),
     );
 
-    // 取回的字幕在远端原盘会话里只进内存（会话不写库）；Fushi 字幕接管原盘字幕选择。
+    // 取回的字幕在远端原盘会话里只进内存（会话不写库：原盘后端的字幕存取策略是
+    // InMemoryVideoSubtitleStore，见 video_subtitle_store_test）；Fushi 字幕接管原盘字幕选择。
     final String apply = source
         .split('Future<bool> _applyRemoteSubtitle(')[1]
         .split('String _remoteEmbeddedSubtitleSource(')[0];
     expect(apply, contains('controller.claimDiscTrackOwnership();'));
-    expect(
-      apply.indexOf('_backend.remoteDisc != null'),
-      lessThan(apply.indexOf('_rememberRemoteSubtitleSource(')),
-    );
+    expect(apply, contains('_rememberPrimarySubtitle('));
     final String select = source
         .split('Future<bool> _selectSubtitleSource(')[1]
         .split('final String bookUid = _activeBookUid;')[0];
@@ -468,7 +466,7 @@ void main() {
       target,
       matches(
         RegExp(
-          r'model\s*\.\s*prefsRepo\s*\.\s*setRemoteSubtitleSource\(\s*subUid,\s*subEp',
+          r'subtitleStore\s*\.\s*savePrimary\(\s*subKey,\s*SubtitleTrackFile\(subtitlePath\)',
         ),
       ),
     );
