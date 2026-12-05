@@ -223,7 +223,8 @@ void main() {
       'lib/src/pages/implementations/video_fushi_page.dart',
       'lib/src/pages/implementations/web_video_fushi_page.dart',
       'lib/src/media/music/music_session.dart',
-      'lib/src/pages/implementations/reader_fushi_page.dart',
+      // 阅读器的查词暂停归有声书绑定子域（G6）。
+      'lib/src/pages/implementations/reader_fushi/controllers/reader_audiobook_binding.dart',
       'lib/src/media/manga/reader/manga_lookup_pause.dart',
     ]) {
       expect(code[path], contains('PlaybackHoldSet('), reason: path);

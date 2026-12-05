@@ -102,7 +102,7 @@ final class ReaderAudiobookBinding {
     CallbackPlaybackHoldTarget(
       isPlaying: () => _controller?.isPlaying ?? false,
       pause: () => _controller?.pause(),
-      resume: _resumeAfterLookup,
+      resume: _resumeAudiobookAfterLookup,
     ),
   );
 
@@ -135,7 +135,7 @@ final class ReaderAudiobookBinding {
   }
 
   /// [reason] 放手。最后一个持有者放手时 [resume] 为 true 就续播（见
-  /// [_resumeAfterLookup]）；否则只销掉欠的续播、保持暂停。
+  /// [_resumeAudiobookAfterLookup]）；否则只销掉欠的续播、保持暂停。
   void releaseLookupPause(PlaybackHoldReason reason, {required bool resume}) {
     final bool owed = _lookupHolds.resumeOwed;
     final bool resumed = _lookupHolds.release(reason, resume: resume);
@@ -156,7 +156,7 @@ final class ReaderAudiobookBinding {
   }
 
   /// [PlaybackHoldTarget.resume]：查词持有者全部放手，且暂停是它们造成的。
-  void _resumeAfterLookup() {
+  void _resumeAudiobookAfterLookup() {
     final AudiobookPlayerController? ctrl = _controller;
     if (ctrl == null) return;
     // 恢复是异步的（激活链 + 等播放器真正起播）：在途期间仍算查词「按住」，否则歌词

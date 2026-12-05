@@ -81,7 +81,10 @@ void main() {
       );
       expect(release, contains('_lookupHolds.release(reason, resume: resume)'));
       // The resume keeps the in-flight hold the lyrics overlay reads.
-      final String resume = methodBody(src, 'void _resumeAfterLookup() {');
+      final String resume = methodBody(
+        src,
+        'void _resumeAudiobookAfterLookup() {',
+      );
       expect(resume, contains('_lookupResumeInFlight = true'));
       expect(resume, contains('lookupResumeHoldReleased('));
     });

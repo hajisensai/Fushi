@@ -11,15 +11,15 @@ import 'package:fushi_compute/fushi_compute.dart' show MatchableOffset;
 /// 页面怎么把它们接起来（解绑时 clear、prime 时 adopt、查词时 cueForOffset……）由
 /// 阅读器页合并语料的源码守卫钉住；这里钉对象自身的语义。
 
-/// 每条 200 秒：CuesToEpub.splitChapters 按 10 分钟切，0..1 一章、2..3 一章。
+/// 相邻两条隔 400 秒：CuesToEpub.splitChapters 按 10 分钟切，0..1 一章、2..3 一章。
 AudioCue _cue(int i, {String fragment = '', String? text}) => AudioCue()
   ..bookKey = 'book'
   ..chapterHref = 'c.xhtml'
   ..sentenceIndex = i
   ..textFragmentId = fragment
   ..text = text ?? 'sentence number $i'
-  ..startMs = i * 200000
-  ..endMs = i * 200000 + 900
+  ..startMs = i * 400000
+  ..endMs = i * 400000 + 900
   ..audioFileIndex = 0;
 
 String _hit(int section, int start, int end) => SubtitleRematchCodec.encodeHit(

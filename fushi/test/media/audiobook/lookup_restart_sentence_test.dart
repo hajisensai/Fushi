@@ -98,9 +98,9 @@ void main() {
     test('popup close decides the resume point through lookupRestartCue', () {
       // 页内弹窗关闭（onAllPopupsDismissed）与副屏伴侣查词关闭（lookupClosed）
       // 共用 ReaderAudiobookBinding.releaseLookupPause 恢复播放；最后一个持有者
-      // 放手时 hold set 回调 _resumeAfterLookup。
+      // 放手时 hold set 回调 _resumeAudiobookAfterLookup。
       final String body = maskComments(
-        methodBody(binding, 'void _resumeAfterLookup()'),
+        methodBody(binding, 'void _resumeAudiobookAfterLookup()'),
       );
       expect(body, contains('lookupRestartCue('));
       expect(body, contains('_restartSentenceAfterLookup()'));
@@ -109,7 +109,7 @@ void main() {
       expect(body, contains('lookupResumeHoldReleased('));
       expect(
         maskComments(binding),
-        contains('resume: _resumeAfterLookup,'),
+        contains('resume: _resumeAudiobookAfterLookup,'),
         reason: '续播挂在查词 hold set 的 resume 出口上',
       );
     });
