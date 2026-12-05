@@ -203,7 +203,7 @@ lib/src/pages/implementations/popup_dictionary_page.dart	5
 lib/src/pages/implementations/popup_settings_injection.dart	39
 lib/src/pages/implementations/reader_fushi/audiobook.part.dart	5
 lib/src/pages/implementations/reader_fushi/caret.part.dart	1
-lib/src/pages/implementations/reader_fushi/chrome.part.dart	46
+lib/src/pages/implementations/reader_fushi/chrome.part.dart	45
 lib/src/pages/implementations/reader_fushi/controller_lookup.part.dart	1
 lib/src/pages/implementations/reader_fushi/kavita.part.dart	1
 lib/src/pages/implementations/reader_fushi/lyrics.part.dart	6
