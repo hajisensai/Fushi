@@ -68,7 +68,6 @@ class WhatsNewHomeCard extends StatelessWidget {
     FushiDesignTokens tokens,
     WhatsNewStatus status,
   ) {
-    final ThemeData theme = Theme.of(context);
     final bool eink = isEinkTheme(context);
     final ({Color fill, Color onFill, Color icon, double radius}) look =
         fushiStyleBySkin<_WhatsNewCardSkin>(

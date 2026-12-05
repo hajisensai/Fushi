@@ -573,7 +573,7 @@ SettingsDestination buildAppearanceDestination() {
             subtitle: t.glass_quality_hint,
             icon: Icons.blur_on_outlined,
             visible: (SettingsContext settingsContext) =>
-                _AppearanceSkin.of(settingsContext.context).offersGlassQuality,
+                _AppearanceSkin.of(settingsContext.context).offersBlurQuality,
             options: <SettingsSegmentOption<FushiGlassMaterial>>[
               SettingsSegmentOption<FushiGlassMaterial>(
                 value: FushiGlassMaterial.off,
@@ -1244,7 +1244,7 @@ String einkFullRefreshIntervalLabel(int interval) => switch (interval) {
 final class _AppearanceSkin implements FushiSkinStyle {
   const _AppearanceSkin({
     required this.offersRailStyle,
-    required this.offersGlassQuality,
+    required this.offersBlurQuality,
   });
 
   static _AppearanceSkin of(
@@ -1252,15 +1252,16 @@ final class _AppearanceSkin implements FushiSkinStyle {
   ) => fushiStyleBySkin<_AppearanceSkin>(
     context,
     material: () =>
-        const _AppearanceSkin(offersRailStyle: true, offersGlassQuality: false),
+        const _AppearanceSkin(offersRailStyle: true, offersBlurQuality: false),
     apple: () =>
-        const _AppearanceSkin(offersRailStyle: false, offersGlassQuality: true),
+        const _AppearanceSkin(offersRailStyle: false, offersBlurQuality: true),
   );
 
   /// 「侧栏样式」（镂空脊 / 色脊）：只有 MD3 的重设计外壳有；Apple 的侧栏是系统
   /// 风格的 `AppleSidebarTabsShell`（墨水屏另由 [shellRedesignActive] 排除）。
   final bool offersRailStyle;
 
-  /// 「玻璃画质」：只在 Apple（Cupertino）设计系统下出现，M3E 不显示。
-  final bool offersGlassQuality;
+  /// 「玻璃画质」（背景模糊 / 半透明的画质档）：只在 Apple（Cupertino）设计系统下
+  /// 出现，M3E 不显示。
+  final bool offersBlurQuality;
 }
