@@ -96,7 +96,7 @@ void main() {
       );
       expect(
         src,
-        contains('? _audiobookController?.speed'),
+        contains('? _audiobook.controller?.speed'),
         reason:
             '读的必须是控制器当前实时倍速（用户刚拨的倍速就是这次制卡的倍速），'
             '不是落库偏好',

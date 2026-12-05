@@ -858,7 +858,7 @@ abstract final class PlaybackPlaySites {
         '副屏伴侣的显式播放命令',
       ),
       Allowance(
-        'fushi/lib/src/pages/implementations/reader_fushi/lookup.part.dart',
+        'fushi/lib/src/pages/implementations/reader_fushi/controllers/reader_audiobook_binding.dart',
         audiobookPlay,
         2,
         'PlaybackHoldSet 适配：查词按住全部放手后的续播',

@@ -55,7 +55,7 @@ void main() {
       expect(
         chrome,
         contains(
-          '    final bool audio = _audiobookController != null;\n'
+          '    final bool audio = _audiobook.controller != null;\n'
           '    final bool dock = _bottomSlotsHaveButtons;\n'
           '    if (!audio && !dock) return 0;\n'
           '    if (!_floatingToolbars) return _readerChromeHeight;',

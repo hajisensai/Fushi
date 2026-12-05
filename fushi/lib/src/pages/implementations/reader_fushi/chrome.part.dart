@@ -268,8 +268,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
       final Offset anchor = overlay.globalToLocal(globalPosition);
 
       final bool hasAudio =
-          _audiobookController != null &&
-          _audiobookController!.chapterCueCount > 0;
+          _audiobook.controller != null &&
+          _audiobook.controller!.chapterCueCount > 0;
 
       final List<PopupMenuEntry<String>> items = <PopupMenuEntry<String>>[
         PopupMenuItem<String>(
@@ -515,8 +515,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
         Rect.fromLTWH(0, overlaySize.height / 2, 0, 0);
 
     final bool hasAudio =
-        _audiobookController != null &&
-        _audiobookController!.chapterCueCount > 0;
+        _audiobook.controller != null &&
+        _audiobook.controller!.chapterCueCount > 0;
     final ThemeData theme = Theme.of(overlayContext);
     final bool glass = isGlassDesign(overlayContext);
     // 工具条高度：MD3 条与 Apple 玻璃胶囊同高。定位由
@@ -699,7 +699,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   // TODO-954 / BUG-455：把当前**原生选区**（`window.getSelection()`）解析成与 tap 查词
   // （onTextSelected → [_handleTextSelected]）等价的查词状态——currentSentence /
-  // [_lookupCue] / [_cachedSelectionRange] / [_cachedSentenceRange] /
+  // [_audiobook.lookupCue] / [_cachedSelectionRange] / [_cachedSentenceRange] /
   // [_cachedSentenceOffset]，但**不**触发 highlight / 弹窗 / 暂停。右键「查词」「导出片段」
   // 与移动端原生菜单「查词」都不经 tap 查词，必须显式补这套状态，否则：导出读不到 cue 区间；
   // 查词弹窗顶栏「收藏句子」读 currentSentence 为空 → 误报「未选择句子」(BUG-455)。
@@ -756,16 +756,21 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 的注释；查词状态填充与选区操作条「从此句播放」共用这一份解析，两条路径对同一处
   /// 选区永远认同一句。纯查询，不改任何查词状态。
   AudioCue? _cueForSelectionData(ReaderSelectionData data) {
-    final List<AudioCue>? allCues = _cachedAllCues;
+    final List<AudioCue>? allCues = _audioCues.allCues;
     AudioCue? cue = data.audioCuePayload != null && allCues != null
         ? cueForPointerPayload(data.audioCuePayload!, allCues)
         : null;
-    cue ??= data.matchableOffset != null
-        ? _findCueForOffset(MatchableOffset(data.matchableOffset!))
+    // 查词卡顿（P2）：音频坐标反查走 [ReaderAudioCueSet.cueForOffset] 的预解码索引，
+    // 本章解码一次，播放器 cue 列表实例或章号变了才重建。
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
+    cue ??= data.matchableOffset != null && ctrl != null
+        ? _audioCues.cueForOffset(
+            ctrl.chapterCuesSnapshot,
+            _currentChapter,
+            MatchableOffset(data.matchableOffset!),
+          )
         : null;
-    if (cue == null && _srtBookUid != null) {
-      cue = _findCueForSentence(data.sentence);
-    }
+    cue ??= _audioCues.srtCueForSentence(data.sentence, _currentChapter);
     return cue;
   }
 
@@ -774,10 +779,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 中键，于是由「长按句子 → 操作条 → 从此句播放」承担；两种书走同一条路。解析不到
   /// 句子（选区落在无音频的段落）时提示，不静默无反应。
   Future<void> _playFromSelectionSentence(ReaderSelectionData data) async {
-    final AudiobookPlayerController? controller = _audiobookController;
+    final AudiobookPlayerController? controller = _audiobook.controller;
     await _clearReaderAppSelection();
     if (!mounted || controller == null) return;
-    if (!identical(_audiobookController, controller)) return;
+    if (!identical(_audiobook.controller, controller)) return;
     final AudioCue? cue = _cueForSelectionData(data);
     if (cue == null) {
       FushiToast.show(
@@ -791,7 +796,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// TODO-1366：把一个已解析的 [ReaderSelectionData]（tap 查词 / 移动端拖选菜单 payload /
   /// 原生选区解析结果同构）填进导出/查词所需的选区状态——currentSentence（非空契约）、
-  /// [_lookupCue]、[_cachedSelectionRange]、[_cachedSentenceRange]、[_cachedSentenceOffset]、
+  /// [_audiobook.lookupCue]、[_cachedSelectionRange]、[_cachedSentenceRange]、[_cachedSentenceOffset]、
   /// [_cachedSelectionSectionIndex]——但**不**触发 highlight / 弹窗 / 暂停。
   /// [extractNativeImages] 为 true 时（右键 / 原生 ActionMode 菜单，选区仍是原生选区）额外
   /// 抽取选区夹带的 EPUB 插图；移动端自绘拖选无原生选区，传 false → 插图列表清空（不泄漏
@@ -820,7 +825,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   }
 
   /// [_fillLookupStateFromSelectionData] 的同步段，也是「选区 → 查词 / 导出状态」的
-  /// **唯一写点**：一次写齐 currentSentence、句偏移、音频坐标选区、[_lookupCue]、
+  /// **唯一写点**：一次写齐 currentSentence、句偏移、音频坐标选区、[_audiobook.lookupCue]、
   /// 学习单位坐标的选区 / 句子范围与所属章号，并清空上一次选区抽出的插图。
   ///
   /// 同步是契约（BUG-4824）：点词查词要在 `await` 词典查询**之前**调它，这一组字段
@@ -844,8 +849,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
     //    运算，对本轮修的「学习单位 / 音频 UTF-16 两套坐标混用」天然免疫；
     // ② 没有 payload 的书（DOM 里不带 cue id）退到按**音频坐标** matchableOffset
     //    在本章 cue 的 fragment 区间里反查——比原先按句子文本找精确；
-    // ③ 仍无命中再退到句子文本匹配（见下方 _findCueForSentence）。
-    _lookupCue = _cueForSelectionData(data);
+    // ③ 仍无命中再退到句子文本匹配（[ReaderAudioCueSet.srtCueForSentence]）。
+    _audiobook.lookupCue = _cueForSelectionData(data);
     _cachedSelectionRange =
         (data.normalizedOffset != null && data.normalizedLength != null)
         ? (
@@ -973,7 +978,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   // TODO-954：从当前**原生选区**解析句级 cue 区间后走既有导出链 [_exportAudiobookClip]。
   // 右键导出没经过 tap 查词（onTextSelected），故先经 [_fillLookupStateFromNativeSelection]
-  // 把 _lookupCue / _cachedSelectionRange / _cachedSentenceRange / currentSentence 填成与
+  // 把 _audiobook.lookupCue / _cachedSelectionRange / _cachedSentenceRange / currentSentence 填成与
   // tap 路径同样的状态（不含 highlight / popup / 暂停）——导出与查词解耦正是本 TODO 的诉求——
   // 让 [_exportAudiobookClip] 的四类边界兜底（空选区 / 无音频 / 跨章跨文件 / 可导出）原样生效。
   Future<void> _exportAudiobookClipFromSelection() async {
@@ -1689,7 +1694,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         // 提交与它相隔的帧数没有上界——App 在后台时帧被冻结，提交积压到回前台才执行，
         // 此时音频早已走远，提交把跟随音频的视口拽回旧句。重锚落定后视口归属交还给
         // 跟随音频：正在跟随播放时重新投影到当前 cue（暂停 / 手动翻页 / 未跟随时不动）。
-        _audiobookController?.resyncReaderToAudio();
+        _audiobook.controller?.resyncReaderToAudio();
         await _refreshProgress();
       },
     );
@@ -1818,7 +1823,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     if (_lyricsMode || !_bottomBarShouldPaint) {
       return const SizedBox.shrink();
     }
-    if (_audiobookController != null) {
+    if (_audiobook.controller != null) {
       return _buildAudiobookBar();
     }
     // 底栏三个槽位（用户在布局编辑器里拖进来的按钮）有货才画；默认布局底栏为空，
@@ -1849,7 +1854,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 样式：迷你播放条（64）与底部悬浮工具栏（64）按需叠放，中间 8，再加离状态行
   /// 的外边距 [kReaderFloatingBarMargin]。
   double get _bottomChromeExtent {
-    final bool audio = _audiobookController != null;
+    final bool audio = _audiobook.controller != null;
     final bool dock = _bottomSlotsHaveButtons;
     if (!audio && !dock) return 0;
     if (!_floatingToolbars) return _readerChromeHeight;
@@ -1959,7 +1964,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       // 歌词模式必须挂着有声书控制器（[_toggleLyricsMode] 进入分支的前置），没有
       // 控制器就没有可切的歌词，这颗键整个不出现。
       case ReaderControlItem.modeToggle:
-        return _audiobookController != null;
+        return _audiobook.controller != null;
       // 章节导航在歌词模式也要在：歌词文档是全书 cue 的连续列表，「跳章」在这里
       // 是把音频定位到该章首句（[_jumpToChapterAnchor] 的歌词分支），不是换文档。
       // 用户反馈「歌词模式没有跳章节按钮」（BUG-2596）——旧码把它和图集一起藏掉。
@@ -1990,7 +1995,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       case ReaderControlItem.audiobookSeekBack:
       case ReaderControlItem.audiobookSeekForward:
       case ReaderControlItem.audiobookFollow:
-        return _audiobookController != null;
+        return _audiobook.controller != null;
     }
   }
 
@@ -2120,7 +2125,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
           ),
           semanticsId: 'fushi.reader.header.audiobook',
           // 已挂有声书（含 TTS 朗读）→ 侧栏面板；没有 → 听书入口（朗读 / 导入）。
-          onPressed: _audiobookController != null
+          onPressed: _audiobook.controller != null
               ? () =>
                     unawaited(_showAppearanceSheet(initialSubPage: 'audiobook'))
               : _openListenEntry,
@@ -2162,7 +2167,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         );
       // ── 有声书传输键：语义与底栏播放条 [AudiobookPlayBar] 逐颗对齐——上一句 /
       // 下一句跟随「跳转方式」偏好（0 = 按句，N = 按 N 秒），播放键按运行态换图标
-      // （页面经 [_syncChromePlaybackListener] 在播放态翻转时重建）。渲染门保证
+      // （页面经 [ReaderAudiobookBinding] 的 chrome 监听在播放态翻转时重建）。渲染门保证
       // 这里的控制器非空。
       case ReaderControlItem.audiobookPrev:
         final int skip = ReaderFushiSource.instance.skipActionSeconds;
@@ -2172,8 +2177,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
           semanticsId: 'fushi.reader.control.audiobook_prev',
           onPressed: () => unawaited(
             skip == 0
-                ? _audiobookController!.skipToPrevCue()
-                : _audiobookController!.seekRelative(-skip),
+                ? _audiobook.controller!.skipToPrevCue()
+                : _audiobook.controller!.seekRelative(-skip),
           ),
         );
       case ReaderControlItem.audiobookNext:
@@ -2184,78 +2189,41 @@ extension _ReaderChrome on _ReaderFushiPageState {
           semanticsId: 'fushi.reader.control.audiobook_next',
           onPressed: () => unawaited(
             skip == 0
-                ? _audiobookController!.skipToNextCue()
-                : _audiobookController!.seekRelative(skip),
+                ? _audiobook.controller!.skipToNextCue()
+                : _audiobook.controller!.seekRelative(skip),
           ),
         );
       case ReaderControlItem.audiobookPlayPause:
-        final bool playing = _audiobookController!.isPlaying;
+        final bool playing = _audiobook.controller!.isPlaying;
         return ReaderHeaderAction(
           icon: playing ? FushiIcons.pause : FushiIcons.play,
           label: playing ? t.pause : t.play,
           semanticsId: 'fushi.reader.control.audiobook_play_pause',
-          onPressed: () => unawaited(_audiobookController!.togglePlayPause()),
+          onPressed: () => unawaited(_audiobook.controller!.togglePlayPause()),
         );
       case ReaderControlItem.audiobookSeekBack:
         return ReaderHeaderAction(
           icon: FushiIcons.replay10,
           label: '-10s',
           semanticsId: 'fushi.reader.control.audiobook_seek_back',
-          onPressed: () => unawaited(_audiobookController!.seekRelative(-10)),
+          onPressed: () => unawaited(_audiobook.controller!.seekRelative(-10)),
         );
       case ReaderControlItem.audiobookSeekForward:
         return ReaderHeaderAction(
           icon: FushiIcons.forward10,
           label: '+10s',
           semanticsId: 'fushi.reader.control.audiobook_seek_forward',
-          onPressed: () => unawaited(_audiobookController!.seekRelative(10)),
+          onPressed: () => unawaited(_audiobook.controller!.seekRelative(10)),
         );
       case ReaderControlItem.audiobookFollow:
-        final bool on = _audiobookController!.followAudio.value;
+        final bool on = _audiobook.controller!.followAudio.value;
         return ReaderHeaderAction(
           icon: on ? FushiIcons.link : FushiIcons.linkOff,
           label: on ? t.follow_audio_on_tooltip : t.follow_audio_off_tooltip,
           semanticsId: 'fushi.reader.control.audiobook_follow',
-          onPressed: () => _audiobookController!.setFollowAudio(!on),
+          onPressed: () => _audiobook.controller!.setFollowAudio(!on),
         );
     }
-  }
-
-  // ── 播放态 → chrome 重建 ───────────────────────────────────────────────
-  //
-  // 播放 / 暂停、跟随两颗键的图标取自控制器运行态，而顶栏 / 悬浮球拿到的是构建
-  // 时算好的 [ReaderHeaderAction]；控制器只 notify 自己的监听者，页面不重建图标
-  // 就会撒谎。这里挂一个只在「播放态 / 跟随态翻转」时才 setState 的监听（位置
-  // tick 不触发），控制器换绑 / 解绑时跟着换。
-  // 三个状态字段在 [_ReaderFushiPageState] 本体（part 是 extension，放不了字段）。
-  void _syncChromePlaybackListener() {
-    final AudiobookPlayerController? ctrl = _audiobookController;
-    if (identical(ctrl, _chromePlaybackListened)) return;
-    final AudiobookPlayerController? old = _chromePlaybackListened;
-    if (old != null) {
-      old.removeListener(_onChromePlaybackChanged);
-      old.followAudio.removeListener(_onChromePlaybackChanged);
-      _detachAudiobookTextLeads(old);
-    }
-    _chromePlaybackListened = ctrl;
-    if (ctrl != null) {
-      ctrl.addListener(_onChromePlaybackChanged);
-      ctrl.followAudio.addListener(_onChromePlaybackChanged);
-      _chromeLastPlaying = ctrl.isPlaying;
-      _chromeLastFollow = ctrl.followAudio.value;
-      _syncAudiobookTextLeads();
-    }
-  }
-
-  void _onChromePlaybackChanged() {
-    final AudiobookPlayerController? ctrl = _chromePlaybackListened;
-    if (ctrl == null || !mounted) return;
-    final bool playing = ctrl.isPlaying;
-    final bool follow = ctrl.followAudio.value;
-    if (playing == _chromeLastPlaying && follow == _chromeLastFollow) return;
-    _chromeLastPlaying = playing;
-    _chromeLastFollow = follow;
-    _rebuild(() {});
   }
 
   List<ReaderHeaderAction> _readerControlActionsIn(ReaderControlSlot slot) =>
@@ -2297,7 +2265,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   }
 
   Widget _buildAudiobookBar() {
-    final AudiobookPlayerController ctrl = _audiobookController!;
+    final AudiobookPlayerController ctrl = _audiobook.controller!;
     return ListenableBuilder(
       listenable: ctrl,
       builder: (context, _) {
@@ -2386,7 +2354,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// AI 助手的阅读器上下文（当前书和位置，spec §6.4）：悬浮球场景与顶栏「问 AI」
   /// 共用这一份。
   Map<String, Object?> _readerAiContext() {
-    final AudiobookPlayerController? audio = _audiobookController;
+    final AudiobookPlayerController? audio = _audiobook.controller;
     final int pct =
         ((_position.state.committed?.progress ?? 0).clamp(0.0, 1.0) * 100)
             .round();
@@ -2555,7 +2523,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final String kind = switch (initialSubPage) {
       'location' => _kReaderPanelNavigation,
       _kReaderNavSubPageBookmarks => _kReaderPanelNavigation,
-      'audiobook' when _audiobookController != null => _kReaderPanelAudiobook,
+      'audiobook' when _audiobook.controller != null => _kReaderPanelAudiobook,
       _ => _kReaderPanelSettings,
     };
     await _openReaderPanel(
@@ -2705,7 +2673,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 侧板旁的面板切换工具栏（宽 / 平板档）：导航 /（有声书）/ 阅读设置 / 统计。
   ReaderPanelSwitcher _readerPanelSwitcher(ValueNotifier<String> notifier) {
     final bool audiobook =
-        _audiobookController != null &&
+        _audiobook.controller != null &&
         _moduleVisibility.isEnabled(ModuleId.listening);
     return ReaderPanelSwitcher(
       current: notifier,
@@ -2760,7 +2728,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
           presentation: ReaderQuickSettingsPresentation.sideSheetNavigation,
           initialSubPage: 'location',
         );
-      case _kReaderPanelAudiobook when _audiobookController != null:
+      case _kReaderPanelAudiobook when _audiobook.controller != null:
         return _buildQuickSettingsSheet(
           favorites: favorites,
           favRepo: favRepo,
@@ -2867,7 +2835,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       ModuleId.listening,
     );
     return ReaderQuickSettingsSheet(
-      controller: _audiobookController,
+      controller: _audiobook.controller,
       toc: toc,
       nsfw: MediaNsfwTarget.book(widget.bookKey),
       coverPath: _bookCoverFilePath,
@@ -2904,7 +2872,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       onLyricsReload: _loadLyricsPage,
       // 「听书」关掉时三个有声书回调一律传 null——面板侧已有「回调为空就不渲染
       // 该行」的既有契约，用同一条通道关掉「导入音频 / 换对齐文件 / 设备端转录」。
-      onAudioImport: listeningEnabled && _srtBookUid != null
+      onAudioImport: listeningEnabled && _audioCues.srtBookUid != null
           ? _openAudioImportDialog
           : null,
       // 有声书面板「资源」页：对齐文件 / 转录只对 EPUB 有声书开放（standalone
@@ -2920,16 +2888,16 @@ extension _ReaderChrome on _ReaderFushiPageState {
           : null,
       onPickAlignment:
           listeningEnabled &&
-              _srtBookUid == null &&
+              _audioCues.srtBookUid == null &&
               _ttsReadAlong == null &&
-              _audiobookController != null
+              _audiobook.controller != null
           ? () => unawaited(_openAlignmentImportDialog())
           : null,
       onTranscribe:
           listeningEnabled &&
-              _srtBookUid == null &&
+              _audioCues.srtBookUid == null &&
               _ttsReadAlong == null &&
-              _audiobookController != null &&
+              _audiobook.controller != null &&
               isAsrSupported
           ? () => unawaited(_transcribeFromAudiobookPanel())
           : null,
@@ -3016,12 +2984,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
         bm.sectionIndex,
         charOffset: bm.charOffset >= 0 ? bm.charOffset : null,
       ),
-      onPlayFavorite: _audiobookController == null
+      onPlayFavorite: _audiobook.controller == null
           ? null
           : (fav) async {
               final AudioCue? target = _favoriteAudioCue(fav);
               if (target != null) {
-                await _audiobookController!.playRange(
+                await _audiobook.controller!.playRange(
                   AudioPlaybackRange(
                     audioFileIndex: target.audioFileIndex,
                     startMs: target.startMs,
@@ -3063,7 +3031,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 没有整书 cue 的书用当前章 cue，与 [LyricsCueWindow.select] 同一取舍）。cue
   /// 文本只在第一次搜索时抽出一次，搜索本身在后台 isolate 跑。
   ReaderLyricsCueSearch? _lyricsCueSearch() {
-    final AudiobookPlayerController? controller = _audiobookController;
+    final AudiobookPlayerController? controller = _audiobook.controller;
     if (controller == null) return null;
     final List<AudioCue> all = controller.allBookCuesSnapshot;
     final List<AudioCue> cues = all.isNotEmpty
@@ -3098,7 +3066,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 「跟随音频」关着时 cue 推进不滚，不强制就停在原处；目标在已载窗口外时
   /// [_syncLyricsOverlayCue] 会以它为中心重开窗口。
   Future<void> _jumpToLyricsCue(AudioCue cue) async {
-    final AudiobookPlayerController? controller = _audiobookController;
+    final AudiobookPlayerController? controller = _audiobook.controller;
     if (controller == null || !_lyricsMode) return;
     if (isDictionaryShown) clearDictionaryResult();
     await controller.playCueAndContinue(cue);
@@ -3568,7 +3536,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 纯指针面（ExcludeFocus，TODO-700 不变式）；BUG-1692 自带 RepaintBoundary。
   Widget _buildFloatingBottomChrome() {
     if (!_hasEverLoaded) return const SizedBox.shrink();
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     final List<List<FushiToolbarItem>> dock = <List<FushiToolbarItem>>[
       for (final ReaderControlSlot slot in <ReaderControlSlot>[
         ReaderControlSlot.bottomLeft,
@@ -3712,7 +3680,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   Future<void> _openAlignmentImportDialog({
     String? initialAlignmentPath,
   }) async {
-    final Audiobook? audiobook = _audiobookController?.audiobook;
+    final Audiobook? audiobook = _audiobook.controller?.audiobook;
     final AudiobookRepository repo = AudiobookRepository(appModel.database);
     // BUG-2208：导入 / 对齐对话框压着正文期间停表。
     await _studyClock.whilePaused(
@@ -3736,7 +3704,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     if (!mounted) return;
     _rebuild(() {});
     // 导入 / 对齐完成后回到有声书面板，「资源」页立刻显示新的对齐文件名。
-    if (_audiobookController != null) {
+    if (_audiobook.controller != null) {
       unawaited(_showAppearanceSheet(initialSubPage: 'audiobook'));
     }
   }
@@ -3744,7 +3712,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 有声书面板「转录生成字幕」：对当前音频跑设备端 ASR，产物 SRT 作为对齐文件
   /// 预填进导入对话框由用户确认导入（与导入对话框里的转录入口同一条链路）。
   Future<void> _transcribeFromAudiobookPanel() async {
-    final List<String>? audio = _audiobookController?.audiobook?.audioPaths;
+    final List<String>? audio = _audiobook.controller?.audiobook?.audioPaths;
     if (audio == null || audio.isEmpty) {
       FushiToast.show(
         msg: t.audiobook_transcribe_needs_audio,
@@ -4373,7 +4341,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 章 [section] 内覆盖字符偏移 [offset]（`getNormalizedOffset` 口径）的句子 cue；
   /// 没挂有声书 / 对齐没覆盖到时 null。收藏句与书签（歌词模式）共用。
   AudioCue? _audioCueAtCharOffset(int section, int offset) {
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (ctrl == null) return null;
     for (final AudioCue cue in ctrl.sentenceAudioCuesForSection(section)) {
       final SubtitleRematchFragment? frag = SubtitleRematchCodec.tryDecode(
@@ -4450,7 +4418,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     if (_lyricsMode) {
       final AudioCue? target = _favoriteAudioCue(fav);
       if (target != null) {
-        await _audiobookController?.skipToCue(
+        await _audiobook.controller?.skipToCue(
           target,
           jumpSource: JumpSource.favorite,
         );
@@ -4719,7 +4687,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
           ? null
           : _audioCueAtCharOffset(jump.section, offset);
       if (cue != null) {
-        await _audiobookController?.skipToCue(
+        await _audiobook.controller?.skipToCue(
           cue,
           jumpSource: JumpSource.favorite,
         );

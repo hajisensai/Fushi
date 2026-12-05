@@ -8,8 +8,8 @@ import '../../helpers/source_guard.dart';
 
 /// 「查词后从句首重播」：查词暂停后关弹窗，从被查词所在句的句首重播，而不是原地续播。
 ///
-/// 判据 [lookupRestartCue] 是纯函数，直接测；阅读器接线（`_releaseLookupPause`）是
-/// 整页 WebView 状态机，用源码守卫咬住两条不能退化的约束：
+/// 判据 [lookupRestartCue] 是纯函数，直接测；阅读器接线（有声书绑定子域
+/// `ReaderAudiobookBinding` 的查词暂停）用源码守卫咬住两条不能退化的约束：
 /// 1. 恢复必须经 [lookupRestartCue] 决定，关掉开关时仍是原地 `play()`；
 /// 2. 重播走「`skipToCue` 再 `play()`」，不走 `playCueAndContinue`——后者的 Future
 ///    在起播前就完成，会让查词按住（`lookupResumeHoldReleased`）提前撤掉。
@@ -91,45 +91,32 @@ void main() {
     final String lookup = File(
       'lib/src/pages/implementations/reader_fushi/lookup.part.dart',
     ).readAsStringSync();
+    final String binding = File(
+      'lib/src/pages/implementations/reader_fushi/controllers/reader_audiobook_binding.dart',
+    ).readAsStringSync();
 
     test('popup close decides the resume point through lookupRestartCue', () {
-      // 页内弹窗关闭（_clearLookupState）与副屏伴侣查词关闭
-      // （_companionLookupClosed）共用 _releaseLookupPause 恢复播放。
-      final String clear = maskComments(
-        methodBody(lookup, 'void _clearLookupState()'),
-      );
-      expect(
-        clear,
-        contains(
-          '_releaseLookupPause(PlaybackHoldReason.lookup, resume: true)',
-        ),
-      );
-      final String companion = maskComments(
-        methodBody(
-          lookup,
-          'void _companionLookupClosed({required bool resume})',
-        ),
-      );
-      expect(
-        companion,
-        contains(
-          '_releaseLookupPause(PlaybackHoldReason.companionLookup, '
-          'resume: resume)',
-        ),
-      );
+      // 页内弹窗关闭（onAllPopupsDismissed）与副屏伴侣查词关闭（lookupClosed）
+      // 共用 ReaderAudiobookBinding.releaseLookupPause 恢复播放；最后一个持有者
+      // 放手时 hold set 回调 _resumeAfterLookup。
       final String body = maskComments(
-        methodBody(lookup, 'void _resumeAudiobookAfterLookup()'),
+        methodBody(binding, 'void _resumeAfterLookup()'),
       );
       expect(body, contains('lookupRestartCue('));
-      expect(body, contains('restartSentenceAfterLookup'));
+      expect(body, contains('_restartSentenceAfterLookup()'));
       expect(body, contains('ctrl.play()'), reason: '开关关闭时仍原地续播');
-      expect(body, contains('_resumeLookupFromSentence('));
+      expect(body, contains('_resumeFromSentence('));
       expect(body, contains('lookupResumeHoldReleased('));
+      expect(
+        maskComments(binding),
+        contains('resume: _resumeAfterLookup,'),
+        reason: '续播挂在查词 hold set 的 resume 出口上',
+      );
     });
 
     test('restart seeks then calls play(), not playCueAndContinue', () {
       final String body = maskComments(
-        methodBody(lookup, 'Future<void> _resumeLookupFromSentence('),
+        methodBody(binding, 'Future<void> _resumeFromSentence('),
       );
       final int seek = body.indexOf('ctrl.skipToCue(');
       final int play = body.indexOf('ctrl.play()');
@@ -145,10 +132,17 @@ void main() {
           methodBody(lookup, 'Future<void> _handleTextSelected('),
         );
         final RegExp remember = RegExp(
-          r'if \(_lookupHolds\.resumeOwed\) _lookupRestartCue = _lookupCue;',
+          r'_audiobook\.rememberLookupRestartCue\(\);',
         );
         // 正文与歌词两条分支各记一次。
         expect(remember.allMatches(body).length, 2);
+        // 只在查词欠着续播时才记（没暂停过就没有「从句首重播」可言）。
+        expect(
+          maskComments(methodBody(binding, 'void rememberLookupRestartCue()')),
+          contains(
+            'if (_lookupHolds.resumeOwed) _lookupRestartCue = lookupCue;',
+          ),
+        );
       },
     );
   });

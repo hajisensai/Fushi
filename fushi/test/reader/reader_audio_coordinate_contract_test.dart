@@ -66,7 +66,7 @@ void main() {
         final String source = File('$directory$file').readAsStringSync();
         expect(
           source,
-          isNot(contains('_findCueForOffset(data.normalizedOffset!')),
+          isNot(contains('MatchableOffset(data.normalizedOffset!')),
         );
         // 音频坐标选区在两个文件里都要写：歌词分支在 lookup.part 自己写，正文
         // 选区在 chrome.part 的共用写点里写。
@@ -94,10 +94,8 @@ void main() {
         helperAt,
         chrome.indexOf('\n  }\n', helperAt),
       );
-      expect(
-        helper,
-        contains('_findCueForOffset(MatchableOffset(data.matchableOffset!)'),
-      );
+      expect(helper, contains('_audioCues.cueForOffset('));
+      expect(helper, contains('MatchableOffset(data.matchableOffset!)'));
       expect(helper, isNot(contains('normalizedOffset')));
       final String audio = File(
         '${directory}audiobook.part.dart',

@@ -158,7 +158,7 @@ void main() {
       final String block = src.substring(t, t + 320);
       expect(block, contains('if (!_pendingLyricsRestore) return;'));
       expect(block, contains('_pendingLyricsRestore = false;'));
-      expect(block, contains('_audiobookController != null'));
+      expect(block, contains('_audiobook.controller != null'));
       expect(block, contains('_toggleLyricsMode()'));
     },
   );

@@ -288,7 +288,7 @@ void main() {
         // 「无缝衔接换章」）。
         '_dispatchPosition(SeamlessSectionEntered(section: to));',
         'final int generation = _navigateGeneration;',
-        '_audiobookController?.noteManualReaderNavigation();',
+        '_audiobook.controller?.noteManualReaderNavigation();',
       ]) {
         expect(syncPart, contains(needle), reason: needle);
       }

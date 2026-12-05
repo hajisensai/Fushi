@@ -33,7 +33,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
       s._readingChapter,
       s._readingTocCharOffset,
     );
-    final AudiobookPlayerController? audio = s._audiobookController;
+    final AudiobookPlayerController? audio = s._audiobook.controller;
     return <String, Object?>{
       ReaderCompanionKeys.chapterTitle: s._currentChapterLabel(),
       ReaderCompanionKeys.chapterIndex: s._readingChapter,
@@ -55,7 +55,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
   @override
   Map<String, Object?> audiobookState() {
     final _ReaderFushiPageState s = _state;
-    final AudiobookPlayerController? audio = s._audiobookController;
+    final AudiobookPlayerController? audio = s._audiobook.controller;
     final List<AudioCue> cues =
         audio?.chapterCuesSnapshot ?? const <AudioCue>[];
     final int current = audio?.currentCueIdx ?? -1;
@@ -162,7 +162,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
           );
         }
       case ReaderCompanionActions.playPause:
-        await s._audiobookController?.togglePlayPause();
+        await s._audiobook.controller?.togglePlayPause();
       case ReaderCompanionActions.addBookmark:
         if (s._bookUid == null) return;
         final Bookmark? added = await s._addBookmarkAtCurrentPosition();
@@ -188,7 +188,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
     Map<String, Object?> args,
   ) async {
     final _ReaderFushiPageState s = _state;
-    final AudiobookPlayerController? audio = s._audiobookController;
+    final AudiobookPlayerController? audio = s._audiobook.controller;
     if (audio == null) return;
     await runAudiobookCompanionCommand(
       audio,
@@ -210,11 +210,22 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
   @override
   void lookupOpened() {
     if (_state.mounted) {
-      _state._pauseForLookup(PlaybackHoldReason.companionLookup);
+      _state._audiobook.pauseForLookup(
+        PlaybackHoldReason.companionLookup,
+        pause: ReaderFushiSource.instance.pauseOnLookup,
+      );
     }
   }
 
+  /// The companion's lookup for this page closed ([resume]: the user closed
+  /// it) or went away with it ([resume] false). An in-page popup still open
+  /// keeps the pause: its close resumes.
   @override
-  void lookupClosed({required bool resume}) =>
-      _state._companionLookupClosed(resume: resume);
+  void lookupClosed({required bool resume}) {
+    if (!_state.mounted) return;
+    _state._audiobook.releaseLookupPause(
+      PlaybackHoldReason.companionLookup,
+      resume: resume,
+    );
+  }
 }

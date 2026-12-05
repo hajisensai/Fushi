@@ -108,11 +108,11 @@ extension _ReaderMining on _ReaderFushiPageState {
       }
     }
 
-    final AudioCue? cue = _lookupCue;
-    final List<File>? audioFiles = _audiobookController?.audioFiles;
+    final AudioCue? cue = _audiobook.lookupCue;
+    final List<File>? audioFiles = _audiobook.controller?.audioFiles;
     // BUG-172 / TODO-104a: do not gate on `cue != null`. Audiobook cue alignment
     // leaves gaps (titles, captions, alignment misses, chapter edges); a word can
-    // land in covered-but-uncued text so `_lookupCue` is null, yet the sentence
+    // land in covered-but-uncued text so `_audiobook.lookupCue` is null, yet the sentence
     // is still spanned by surrounding cues. As long as audio files exist, resolve
     // the range by the sentence span (cue-by-range) instead of silently dropping
     // sentence audio. `miningSentenceAudioRange` returns null when nothing can be
@@ -136,7 +136,7 @@ extension _ReaderMining on _ReaderFushiPageState {
         // 卡片照常做出来，而不是整张卡一起抛掉。
         AudiobookTrackInput? audioInput;
         try {
-          audioInput = await _audiobookController!.trackInputFor(
+          audioInput = await _audiobook.controller!.trackInputFor(
             clip.audioFileIndex,
           );
         } catch (e, stack) {
@@ -172,13 +172,13 @@ extension _ReaderMining on _ReaderFushiPageState {
           // 读的是控制器当前实时倍速而非落库偏好：用户刚拨的倍速就是这次制卡的倍速。
           final double? sentenceAudioTempo =
               appModel.prefsRepo.miningAudioFollowPlaybackSpeed
-              ? _audiobookController?.speed
+              ? _audiobook.controller?.speed
               : null;
           // 句子音频跟随播放音量（d7mXlstcv9）：开关开着时片段整体加上有声书播放器当前
           // 音量滑块的增益（按本平台播放后端的真实音量曲线换算）；关 → null（原始电平）。
           final double? sentenceAudioGainDb = audiobookMiningClipGainDb(
             followPlayback: appModel.prefsRepo.miningAudioFollowPlaybackVolume,
-            volume: _audiobookController?.volume,
+            volume: _audiobook.controller?.volume,
             curve: audiobookPlaybackVolumeCurve,
           );
           sentenceAudioPath = await TtsChannel.instance.extractAudioSegment(
@@ -338,7 +338,7 @@ extension _ReaderMining on _ReaderFushiPageState {
   /// - EPUB / 普通 EPUB-有声书 → `'epub|<uid>'`（v83：成员表 epub entryKey =
   ///   `epub_books.uid`；页面手里的 [bookKey] 经 resolveEpubBookUid 换算，换算
   ///   不上——书行已删的边缘竞态——沿用 bookKey，与旧行为同样查不中即 null）。
-  /// - 纯 SRT 有声书（[_srtBookUid] 非空）→ `'srt|<uid>'`；srt-backed 有声书两身份都试
+  /// - 纯 SRT 有声书（[_audioCues.srtBookUid] 非空）→ `'srt|<uid>'`；srt-backed 有声书两身份都试
   ///   （BUG-812：可能存成 `srt|uid`，先 epub 键 miss 再回退，与 host service 同策略）。
   /// 不属任何合集 / 合集已删（孤儿）→ `null`，[buildNoteTags] 不追加。
   Future<String?> _resolveCollectionName() async {
@@ -348,7 +348,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     if (primaryByEntry.isEmpty) return null;
     final String epubEntryKey =
         await db.resolveEpubBookUid(widget.bookKey) ?? widget.bookKey;
-    final String? srtUid = _srtBookUid;
+    final String? srtUid = _audioCues.srtBookUid;
     final int? collectionId = srtUid != null
         ? (primaryByEntry[MediaKind.srt.compositeKey(srtUid)] ??
               primaryByEntry[MediaKind.epub.compositeKey(epubEntryKey)])
@@ -637,23 +637,23 @@ extension _ReaderMining on _ReaderFushiPageState {
 
   Future<String?> _prepareSentenceAudioCuesJson() async {
     // BUG-395：逐句高亮策略判据归一到「cue 是否 sasayaki 编码」（与 playback 端
-    // SasayakiMatchCodec.tryDecode 同一判据），不再用 _srtBookUid（音频格式=srt）
-    // 当代理。旧代码在 _srtBookUid!=null 时**无条件 return null**：但「普通 EPUB +
+    // SasayakiMatchCodec.tryDecode 同一判据），不再用 _audioCues.srtBookUid（音频格式=srt）
+    // 当代理。旧代码在 _audioCues.srtBookUid!=null 时**无条件 return null**：但「普通 EPUB +
     // SRT 音频」被 matcher 匹配进真 EPUB 后 cue 是 sasayaki://，playback 走 sasayaki
     // 高亮却取不到 range（setup 早退 → applySasayakiCues 永不调用 → cueRangesMap
     // 恒空）→ 每次 highlightSasayakiCue 都 RETURN_NULL_no_segments，正文无任何跟随
     // 高亮（章节级跟随仍正常，因其走 cue 解码的 sectionIndex，不依赖 DOM range）。
-    // SRT 与普通有声书两源在 _loadHighlightCues 之后判据完全一致。
+    // SRT 与普通有声书两源在 ReaderAudioCueSet.loadAll 之后判据完全一致。
     //
     // 性能（首帧路径）：全书 cue 在 _resolveAudioSlot → _primeAudioCuesForCurrentBook
-    // 已查过并缓存进 _cachedAllCues；本方法此前每次章节加载都先清缓存再重查一遍
+    // 已查过并缓存进 _audioCues.allCues；本方法此前每次章节加载都先清缓存再重查一遍
     // 全书 cue（纯重复 DB 往返，串行挡在引擎注入之前），且清缓存后若加载失败会让
     // _prepareAudiobookBridge 静默拿到 null 跳过 cue 装载。缓存生命周期 = 音频槽绑定
     // （_resolveAudioSlot 的 detach 块清、prime 重灌），这里直接复用，仅缓存缺失时
     // 兜底加载。
-    List<AudioCue>? allCues = _cachedAllCues;
+    List<AudioCue>? allCues = _audioCues.allCues;
     if (allCues == null) {
-      allCues = await _loadHighlightCues();
+      allCues = await _audioCues.loadAll(appModel.database);
       if (allCues == null) {
         debugPrint(
           '[sentence-audio-hl] prepareCues path=NONE '
@@ -661,19 +661,16 @@ extension _ReaderMining on _ReaderFushiPageState {
         );
         return null;
       }
-      _cachedAllCues = allCues;
-      _cachedSentenceAudio = allCues.any(
-        (c) => SubtitleRematchCodec.tryDecode(c.textFragmentId) != null,
-      );
+      _audioCues.adoptAllCues(allCues);
     }
 
-    final String pathTag = _srtBookUid != null ? 'SRT' : 'AUDIOBOOK';
-    if (!_cachedSentenceAudio) {
+    final String pathTag = _audioCues.srtBookUid != null ? 'SRT' : 'AUDIOBOOK';
+    if (!_audioCues.sentenceAudio) {
       // 真正非 sasayaki 的书：纯 [data-cue-id] 字幕（合成书走 __fushiHighlight 选择器）
       // 或 matcher 全失败（无锚点）。逐句高亮不走 sasayaki range，保持早退。
       debugPrint(
         '[sentence-audio-hl] prepareCues path=$pathTag '
-        'srtUid=$_srtBookUid audiobookKey=$_audiobookBookKey '
+        'srtUid=${_audioCues.srtBookUid} audiobookKey=${_audioCues.audiobookBookKey} '
         'allCues=${allCues.length} cachedSentenceAudio=false '
         '-> SKIPPED (no sentenceAudioHighlight cues)',
       );
@@ -684,7 +681,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     // 同一份必含 cue 原文 text 的 payload 契约 —— JS collectSasayakiCueRanges 靠
     // cue.text 在实时 DOM 就近重定位高亮（BUG-060/300），缺 text 会落空。
     // 取本章 payload 走挂在整书 cue 列表上的派生索引：整书只解码一次，不再每装一章
-    // 把全书 cue 逐条解码再按章过滤；索引随 _cachedAllCues 那个列表对象一起失效。
+    // 把全书 cue 逐条解码再按章过滤；索引随 _audioCues.allCues 那个列表对象一起失效。
     final List<Map<String, dynamic>> payload =
         AudiobookBridge.sentenceAudioCueIndexFor(
           allCues,
@@ -693,28 +690,11 @@ extension _ReaderMining on _ReaderFushiPageState {
     // payloadLen=0 表示当前章无命中 cue（applySasayakiCues 不会被调用）。
     debugPrint(
       '[sentence-audio-hl] prepareCues path=$pathTag-SENTENCE-AUDIO '
-      'srtUid=$_srtBookUid chapter=$_currentChapter '
+      'srtUid=${_audioCues.srtBookUid} chapter=$_currentChapter '
       'allCues=${allCues.length} payloadLen=${payload.length}',
     );
     if (payload.isEmpty) return null;
     return jsonEncode(payload);
-  }
-
-  /// reader 逐句高亮的全书 cue 来源。SRT 字幕书走 [SrtBookRepository]、普通有声书走
-  /// [AudiobookRepository]；两源加载后 sasayaki 判据完全一致（BUG-395），setup 不再
-  /// 按书源分叉出不同的高亮策略。返回 null = 本书无任何音频 cue 源。
-  Future<List<AudioCue>?> _loadHighlightCues() async {
-    final List<AudioCue>? ttsCues = _ttsCues;
-    if (ttsCues != null) return ttsCues;
-    if (_srtBookUid != null) {
-      return SrtBookRepository(appModel.database).cuesFor(_srtBookUid!);
-    }
-    if (_audiobookBookKey != null) {
-      return AudiobookRepository(
-        appModel.database,
-      ).cuesForBook(_audiobookBookKey!);
-    }
-    return null;
   }
 
   /// 装章时有声书桥的两半：要注入的脚本（样式 + 桥函数，本章无 cue 时再加 annotate），
@@ -724,38 +704,33 @@ extension _ReaderMining on _ReaderFushiPageState {
   /// 要查库的部分（按章 cue）在这里先查完，注入与提交之间不再有异步空档。
   Future<({String script, void Function() commit})?>
   _prepareAudiobookBridge() async {
-    final AudiobookPlayerController? controller = _audiobookController;
+    final AudiobookPlayerController? controller = _audiobook.controller;
     if (_controller == null || controller == null) return null;
     final String bridgeScript = AudiobookBridge.buildInjectScript(
       _themeSentenceAudioHighlightColor(),
     );
 
-    final List<AudioCue>? allCues = _cachedAllCues;
+    final List<AudioCue>? allCues = _audioCues.allCues;
     if (allCues == null) {
       return (script: bridgeScript, commit: () {});
     }
 
-    if (_srtBookUid != null) {
+    if (_audioCues.srtBookUid != null) {
       return (
         script: bridgeScript,
         commit: () {
           controller.setChapterCues(allCues);
           controller.setAllBookCues(allCues);
-          if (_srtCueChapterMap == null) {
-            final (Map<int, int> m, List<(int, int)> r) = _buildSrtChapterMap(
-              allCues,
-            );
-            _srtCueChapterMap = m;
-            _srtChapterRanges = r;
-          }
+          _audioCues.ensureSrtChapterMap(allCues);
           _onCueChanged();
         },
       );
     }
-    if (_audiobookBookKey == null) {
+    if (_audioCues.audiobookBookKey == null) {
       return (script: bridgeScript, commit: _onCueChanged);
     }
-    if (_cachedSentenceAudio || audiobookCuesUseWholeBookForChapter(allCues)) {
+    if (_audioCues.sentenceAudio ||
+        audiobookCuesUseWholeBookForChapter(allCues)) {
       return (
         script: bridgeScript,
         commit: () {
@@ -768,7 +743,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     final String chapterHref = _book!.chapters[_currentChapter].href;
     final AudiobookRepository repo = AudiobookRepository(appModel.database);
     final List<AudioCue> cues = await repo.cuesForChapter(
-      bookKey: _audiobookBookKey!,
+      bookKey: _audioCues.audiobookBookKey!,
       chapterHref: chapterHref,
     );
     return (

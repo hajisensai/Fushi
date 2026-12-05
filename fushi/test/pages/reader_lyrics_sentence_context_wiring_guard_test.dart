@@ -62,7 +62,7 @@ void main() {
         'int _setLyricsSentenceContextToDraft(int prevCount, int nextCount) {',
         'return _miningDraft.length;',
       );
-      expect(full, contains('final AudioCue? anchor = _lookupCue;'));
+      expect(full, contains('final AudioCue? anchor = _audiobook.lookupCue;'));
       expect(full, contains('_lyricsCueList.indexOf(anchor)'));
       // 切法 + 每句取自己 cue 的音频坐标，都在纯函数里（行为由
       // mining_sentence_draft_test.dart 的 cueContextDraftSentences 组钉死）。

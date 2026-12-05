@@ -7,7 +7,7 @@ import '../../helpers/dart_decl_ast.dart';
 
 /// 源码守卫（BUG-032）：退到后台时必须**连同音频播放位置一起 flush**。
 ///
-/// dispose 经 `_audiobookController.dispose()` 会 force-save 音频位置，但硬杀
+/// dispose 经 `_audiobook.controller.dispose()` 会 force-save 音频位置，但硬杀
 /// 场景 dispose 不执行。后台生命周期共享的 `_syncAndFlushPosition` 必须调用
 /// 控制器的 `flushPosition()`，否则歌词模式被杀后音频进度归零。同时钉住两条
 /// 控制器初始化路径的 `onPositionWrite` 仍把写库 Future 交回去（用 `=>` 转发，
@@ -21,7 +21,7 @@ void main() {
       ).bodyCode('_syncAndFlushPosition');
       expect(
         body,
-        contains('_audiobookController?.flushPosition()'),
+        contains('_audiobook.controller?.flushPosition()'),
         reason: '后台 flush 必须把音频位置一并写穿（BUG-032）',
       );
     },

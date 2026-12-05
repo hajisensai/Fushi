@@ -278,7 +278,7 @@ void main() {
           'followPlayback: appModel.prefsRepo.miningAudioFollowPlaybackVolume',
         ),
       );
-      expect(src, contains('volume: _audiobookController?.volume'));
+      expect(src, contains('volume: _audiobook.controller?.volume'));
       expect(src, contains('gainDb: sentenceAudioGainDb,'));
     });
 

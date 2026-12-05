@@ -144,15 +144,15 @@ void main() {
       final String dispose = slice(
         read(pagePath),
         'void dispose() {',
-        '_syncChromePlaybackListener();',
+        '_audiobook.dispose();',
       );
       final int revert = dispose.indexOf('setReaderDetached(false)');
-      final int unbind = dispose.indexOf('_audiobookController = null;');
+      final int unbind = dispose.indexOf('_audiobook.unbind();');
       expect(revert, greaterThanOrEqualTo(0), reason: 'dispose 必须撤脱开');
       expect(
         unbind,
         greaterThan(revert),
-        reason: '撤脱开必须发生在 `_audiobookController = null` 之前',
+        reason: '撤脱开必须发生在 `_audiobook.unbind()` 之前',
       );
     });
 

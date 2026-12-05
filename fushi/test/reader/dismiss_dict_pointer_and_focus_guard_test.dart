@@ -96,18 +96,18 @@ void main() {
       );
     });
 
-    test('关词典判定独立于 _audiobookController（纯 EPUB 无有声书也能关）', () {
+    test('关词典判定独立于 _audiobook.controller（纯 EPUB 无有声书也能关）', () {
       // 结构性断言而不是「谁在前」：controller 门控必须**关在位置型动作分支里面**
       // （seek 才需要 controller），通用派发在分支之外，故纯 EPUB（controller 恒 null）
       // 也能走到关词典。原守卫用下标先后表达这件事，重构后已不适用。
       expect(
-        seekBranch.contains('_audiobookController == null'),
+        seekBranch.contains('_audiobook.controller == null'),
         isTrue,
         reason: 'controller 门控属于 seek 分支自己的前提',
       );
       final String outside = seekBody.replaceFirst(seekBranch, '');
       expect(
-        outside.contains('_audiobookController'),
+        outside.contains('_audiobook.controller'),
         isFalse,
         reason: '通用派发路径一旦碰 controller，纯 EPUB 就再也关不掉词典',
       );

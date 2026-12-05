@@ -8,7 +8,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
 
   /// 当前挂着的是不是 TTS 朗读会话。
   TtsReadAlong? get _ttsReadAlong =>
-      TtsReadAlong.forController(_audiobookController);
+      TtsReadAlong.forController(_audiobook.controller);
 
   /// 本书朗读的作品身份（书键 + 系列 + 本书语言），声音按它记（[TtsMediaVoices]）。
   Future<TtsMediaVoiceScope> _ttsMediaVoiceScope() => resolveTtsMediaVoiceScope(
@@ -185,7 +185,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
       return;
     }
     // 重起时保持原来的播放 / 暂停状态；位置取换声音那一刻的当前句。
-    final bool wasPlaying = _audiobookController?.isPlaying ?? false;
+    final bool wasPlaying = _audiobook.controller?.isPlaying ?? false;
     final TtsPlanSentence? sentence = readAlong.currentSentence;
     final TtsVoiceSwitchOutcome outcome;
     try {
@@ -337,14 +337,10 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     TtsReadAlong readAlong,
     AudiobookPlayerController controller,
   ) async {
-    _ttsCues = readAlong.cues;
-    _audiobookBookKey = widget.bookKey;
+    _audioCues.bindTts(cues: readAlong.cues, bookKey: widget.bookKey);
     _installReaderSessionSurfaces(session);
     session.attachReader(this);
-    _rebuild(() {
-      _audiobookController = controller;
-      _syncChromePlaybackListener();
-    });
+    _rebuild(() => _audiobook.bind(controller));
     _reapplyLyricsReaderDetached();
     await _primeAudioCuesForCurrentBook();
     // 朗读是在章节已经加载之后开始的：本章的句子区间要现在交给 WebView，

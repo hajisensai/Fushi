@@ -276,7 +276,7 @@ void main() {
       // controller 门控只属于 seek 分支：无有声书控制器时也要能派发关词典等动作。
       expect(
         body.substring(0, seek),
-        isNot(contains('_audiobookController')),
+        isNot(contains('_audiobook.controller')),
         reason: '入口不得因 controller 为 null 早退',
       );
     });

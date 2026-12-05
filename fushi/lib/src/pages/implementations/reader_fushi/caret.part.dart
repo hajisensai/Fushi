@@ -746,7 +746,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
           clearDictionaryResult();
           return KeyEventResult.handled;
         }
-        if (_audiobookController != null) {
+        if (_audiobook.controller != null) {
           unawaited(_showAppearanceSheet(initialSubPage: 'audiobook'));
         } else {
           unawaited(_openListenEntry());
@@ -801,19 +801,19 @@ extension _ReaderCaret on _ReaderFushiPageState {
         if (!_moduleVisibility.isEnabled(ModuleId.listening)) {
           return KeyEventResult.ignored;
         }
-        _audiobookController?.togglePlayPause();
+        _audiobook.controller?.togglePlayPause();
         return KeyEventResult.handled;
       case ShortcutAction.audiobookNextSentence:
         if (!_moduleVisibility.isEnabled(ModuleId.listening)) {
           return KeyEventResult.ignored;
         }
-        _audiobookController?.skipToNextCue();
+        _audiobook.controller?.skipToNextCue();
         return KeyEventResult.handled;
       case ShortcutAction.audiobookPrevSentence:
         if (!_moduleVisibility.isEnabled(ModuleId.listening)) {
           return KeyEventResult.ignored;
         }
-        _audiobookController?.skipToPrevCue();
+        _audiobook.controller?.skipToPrevCue();
         return KeyEventResult.handled;
       // 歌词模式按钮的快捷键（默认不绑，用户自绑）：与歌词页按钮同一执行体，正文态
       // 同样生效。没有有声书 / 「听书」模块关掉时不消费，让键冒泡给别的动作。
@@ -824,7 +824,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
       case ShortcutAction.audiobookSpeedDown:
       case ShortcutAction.audiobookToggleLyricsMode:
       case ShortcutAction.audiobookToggleLyricsMask:
-        final AudiobookPlayerController? ctrl = _audiobookController;
+        final AudiobookPlayerController? ctrl = _audiobook.controller;
         if (ctrl == null || !_moduleVisibility.isEnabled(ModuleId.listening)) {
           return KeyEventResult.ignored;
         }

@@ -159,7 +159,7 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
   /// （音频点要带当前全书毫秒，正文点只要正文锚）。歌词模式没有可采样的正文
   /// 视口，一律记成音频点。
   Future<ReaderJumpPoint?> _currentJumpPoint(ReaderJumpKind kind) async {
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (kind == ReaderJumpKind.audio || _lyricsMode) {
       if (ctrl == null) return null;
       // 汇点：跳转历史记下的音频点（持久化）。
@@ -179,7 +179,7 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
   /// 面板「当前位置」那一行用的同步快照（不读 WebView）：歌词模式取音频位置，
   /// 否则取最近一次正文采样缓存。
   ReaderJumpPoint _currentJumpPointSnapshot() {
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (_lyricsMode && ctrl != null) {
       // 汇点：跳转历史面板「当前位置」行（显示）。
       return _audioJumpPointAt(ctrl.globalPosition.sinkMs);
@@ -211,7 +211,7 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
   );
 
   Future<void> _restoreJumpPoint(ReaderJumpPoint point) async {
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     final int? audioMs = point.audioGlobalMs;
     if (point.kind == ReaderJumpKind.audio && ctrl != null && audioMs != null) {
       // 音频点：回到那一刻的播放位置，正文强制跟随到那句（覆盖期间用户手翻的
@@ -258,7 +258,7 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
 
   /// 覆盖正文点的那句 cue（章内偏移落在 cue 的正文区间里，或之后最近的一句）。
   AudioCue? _cueCoveringTextPoint(ReaderJumpPoint point) {
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (ctrl == null) return null;
     final int chapterLen =
         point.chapter >= 0 && point.chapter < _chapterCharCounts.length
@@ -381,7 +381,7 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
   /// 有声书全书时间轴上的落点（迷你播放条、有声书面板整书进度条）：只有音频点
   /// 有时间；正文点不在这条轴上，不画。刻度关掉 / 时长未知返回 null。
   ({List<double> back, List<double> forward})? _audioJumpMarks() {
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (!_jumpMarksEnabled || ctrl == null) return null;
     final int totalMs = ctrl.totalDuration.inMilliseconds;
     if (totalMs <= 0) return null;

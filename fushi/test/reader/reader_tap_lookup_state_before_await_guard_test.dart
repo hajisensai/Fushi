@@ -29,7 +29,7 @@ void main() {
   /// 选区状态里由 `_applyLookupStateFromSelectionData` 负责的字段。
   const List<String> stateFields = <String>[
     '_cachedSentenceOffset',
-    '_lookupCue',
+    '_audiobook.lookupCue',
     '_cachedSelectionRange',
     '_cachedSentenceRange',
     '_cachedSelectionSectionIndex',
@@ -61,14 +61,19 @@ void main() {
         contains('ReaderSelectionScripts.resolveCurrentSentenceText('),
       );
       expect(code, contains('_cacheMatchableSelection(data);'));
-      expect(code, contains('_lookupCue = _cueForSelectionData(data);'));
+      expect(
+        code,
+        contains('_audiobook.lookupCue = _cueForSelectionData(data);'),
+      );
       for (final String field in stateFields) {
         expect(assigns(code, field), isTrue, reason: '$field 必须在写点里赋值');
       }
       // 章号快照取自 cue 定下之后的 _lookupSectionIndex。
       expect(
         code.indexOf('_cachedSelectionSectionIndex = _lookupSectionIndex;'),
-        greaterThan(code.indexOf('_lookupCue = _cueForSelectionData(data);')),
+        greaterThan(
+          code.indexOf('_audiobook.lookupCue = _cueForSelectionData(data);'),
+        ),
       );
     });
 
@@ -186,7 +191,7 @@ void main() {
       );
       // 顺序：写点 → 续播 cue → cue 文本覆盖 currentSentence → 查词。
       final int restart = body.indexOf(
-        'if (_lookupHolds.resumeOwed) _lookupRestartCue = _lookupCue;',
+        '_audiobook.rememberLookupRestartCue();',
       );
       final int sync = body.indexOf('_syncCueSentence();');
       expect(restart, greaterThan(apply));
