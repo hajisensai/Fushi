@@ -146,7 +146,7 @@ void main() {
         src,
         contains(
           '_lyrics.pendingRestore =\n'
-          '        _sourceReviewSession == null &&\n'
+          '        _mining.review == null &&\n'
           '        ReaderFushiSource.instance'
           '.lyricsModeForBook(widget.bookKey);',
         ),

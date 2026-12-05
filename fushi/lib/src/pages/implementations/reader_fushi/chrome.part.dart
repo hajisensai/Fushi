@@ -211,12 +211,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
   // 界面大小缩放这件事由它所在的缩放画布负责，代码不再手动乘 scale，而鼠标锚点与
   // WebView 命中测试不受影响。导出项仅在本书有音频 cue 时出现；其它两项恒在。
   Future<void> _showReaderTextContextMenu(Offset globalPosition) async {
-    if (!mounted || !isWindowsPlatform || _readerTextContextMenuActive) {
-      return;
-    }
+    if (!mounted || !isWindowsPlatform) return;
     // onSecondaryTapDown does not await this Future. Gate before the first JS
     // await so repeated right-clicks cannot stack multiple PopupMenuRoutes.
-    _readerTextContextMenuActive = true;
+    if (!_selection.beginTextContextMenu()) return;
     try {
       // 没有原生选区文本就不弹菜单（右键空白处不打扰）。
       // 本方法从 onSecondaryTapDown fire-and-forget 调用，异常会逃出当前 zone 被记为
@@ -399,7 +397,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
           return;
       }
     } finally {
-      _readerTextContextMenuActive = false;
+      _selection.endTextContextMenu();
     }
   }
 
@@ -429,33 +427,16 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
     // BUG-1236：这里必须是非模态 OverlayEntry。showMenu 会 push 带全屏
     // ModalBarrier 的 PopupRoute，菜单在场时 WebView 里的选区手柄收不到触摸。
-    _selectionActionData = data;
-    _selectionActionSectionIndex = _lookupSectionIndex;
-    if (_selectionActionBarEntry != null) {
-      _selectionActionBarEntry!.markNeedsBuild();
-      return;
-    }
-    final OverlayState? overlay = Overlay.maybeOf(context);
-    if (overlay == null) return;
-    final OverlayEntry entry = OverlayEntry(
-      builder: (BuildContext overlayContext) =>
-          _buildSelectionActionBar(overlayContext),
+    _selection.showActionBar(
+      data,
+      sectionIndex: _lookupSectionIndex,
+      overlay: () => Overlay.maybeOf(context),
+      builder: _buildSelectionActionBar,
     );
-    _selectionActionBarEntry = entry;
-    overlay.insert(entry);
-  }
-
-  void _removeSelectionActionBar() {
-    _selectionActionBarEntry
-      ?..remove()
-      ..dispose();
-    _selectionActionBarEntry = null;
-    _selectionActionData = null;
-    _selectionActionSectionIndex = null;
   }
 
   Widget _buildSelectionActionBar(BuildContext overlayContext) {
-    final ReaderSelectionData? data = _selectionActionData;
+    final ReaderSelectionData? data = _selection.actionBarData;
     if (data == null) return const SizedBox.shrink();
 
     final RenderBox? overlayBox =
@@ -598,10 +579,11 @@ extension _ReaderChrome on _ReaderFushiPageState {
   }
 
   Future<void> _runSelectionAction(String action) async {
-    final ReaderSelectionData? data = _selectionActionData;
-    final int? selectionSection = _selectionActionSectionIndex;
-    if (data == null) return;
-    _removeSelectionActionBar();
+    final ({ReaderSelectionData data, int? sectionIndex})? taken = _selection
+        .takeActionBar();
+    if (taken == null) return;
+    final ReaderSelectionData data = taken.data;
+    final int? selectionSection = taken.sectionIndex;
     if (!mounted) return;
     switch (action) {
       case 'search':
@@ -676,7 +658,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   // Best-effort: a half-torn-down WebView throws MissingPluginException on eval;
   // swallow it (nothing to clear).
   Future<void> _clearReaderAppSelection() async {
-    _removeSelectionActionBar();
+    _selection.removeActionBar();
     try {
       await _surfaceController?.evaluateJavascript(
         source: ReaderSelectionScripts.clearInvocation(),
@@ -692,8 +674,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   // TODO-954 / BUG-455：把当前**原生选区**（`window.getSelection()`）解析成与 tap 查词
   // （onTextSelected → [_handleTextSelected]）等价的查词状态——currentSentence /
-  // [_audiobook.lookupCue] / [_cachedSelectionRange] / [_cachedSentenceRange] /
-  // [_cachedSentenceOffset]，但**不**触发 highlight / 弹窗 / 暂停。右键「查词」「导出片段」
+  // [_audiobook.lookupCue] / 选区快照（[ReaderSelectionController.adoptSelectionData]），但**不**触发 highlight / 弹窗 / 暂停。右键「查词」「导出片段」
   // 与移动端原生菜单「查词」都不经 tap 查词，必须显式补这套状态，否则：导出读不到 cue 区间；
   // 查词弹窗顶栏「收藏句子」读 currentSentence 为空 → 误报「未选择句子」(BUG-455)。
   // 用 [ReaderSelectionScripts.nativeSelectionSentenceRangeInvocation] 从原生选区端点算句级
@@ -789,8 +770,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// TODO-1366：把一个已解析的 [ReaderSelectionData]（tap 查词 / 移动端拖选菜单 payload /
   /// 原生选区解析结果同构）填进导出/查词所需的选区状态——currentSentence（非空契约）、
-  /// [_audiobook.lookupCue]、[_cachedSelectionRange]、[_cachedSentenceRange]、[_cachedSentenceOffset]、
-  /// [_cachedSelectionSectionIndex]——但**不**触发 highlight / 弹窗 / 暂停。
+  /// [_audiobook.lookupCue]、选区快照（[ReaderSelectionController.adoptSelectionData]：选区 /
+  /// 句范围、句偏移、所属章号）——但**不**触发 highlight / 弹窗 / 暂停。
   /// [extractNativeImages] 为 true 时（右键 / 原生 ActionMode 菜单，选区仍是原生选区）额外
   /// 抽取选区夹带的 EPUB 插图；移动端自绘拖选无原生选区，传 false → 插图列表清空（不泄漏
   /// 上一次原生选区抽出的图）。
@@ -802,19 +783,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
     if (!extractNativeImages) return;
     // TODO-1127：与选区状态同批抽取选区里夹带的 EPUB 插图（供片段导出把图渲进卡片）。
     // 抽图要 eval + 读文件 + 降采样；这期间选区状态可能已被点词 / 关弹窗 / 另一次
-    // 选区换掉（它们都经 [_resetSelectionImages] 换令牌），那就不是这次选区的图了。
-    final Object owner = _selectionImagesOwner;
+    // 选区换掉（每个选区写点都换令牌，见 [ReaderSelectionController.imagesOwner]），那就
+    // 不是这次选区的图了。
+    final Object owner = _selection.imagesOwner;
     final List<({int normOffset, Uint8List bytes})> images =
         await _extractSelectionClipImages();
-    if (!identical(owner, _selectionImagesOwner)) return;
-    _cachedSelectionImages = images;
-  }
-
-  /// 清空上一次选区抽出的插图，并作废还在途的抽图（见 [_selectionImagesOwner]）。
-  /// 凡是重写或清空选区状态的地方都调它：正文写点、歌词点词、关弹窗。
-  void _resetSelectionImages() {
-    _selectionImagesOwner = Object();
-    _cachedSelectionImages = const <({int normOffset, Uint8List bytes})>[];
+    _selection.adoptImages(owner, images);
   }
 
   /// [_fillLookupStateFromSelectionData] 的同步段，也是「选区 → 查词 / 导出状态」的
@@ -834,8 +808,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
         ),
       ),
     );
-    _cachedSentenceOffset = data.sentenceOffset;
-    _cacheMatchableSelection(data);
     // cue 解析三级回退，从最强的判据开始：
     // ① `audioCuePayload` 是 JS 在点击处直接回传的 **cue 身份**
     //    （`fushiReader.cueIdAtPoint` 的 `{type:'sid'|'frag', id}`），不做任何坐标
@@ -844,27 +816,11 @@ extension _ReaderChrome on _ReaderFushiPageState {
     //    在本章 cue 的 fragment 区间里反查——比原先按句子文本找精确；
     // ③ 仍无命中再退到句子文本匹配（[ReaderAudioCueSet.srtCueForSentence]）。
     _audiobook.lookupCue = _cueForSelectionData(data);
-    _cachedSelectionRange =
-        (data.normalizedOffset != null && data.normalizedLength != null)
-        ? (
-            offset: data.normalizedOffset!,
-            length: data.normalizedLength!,
-            text: data.text,
-          )
-        : null;
-    _cachedSentenceRange =
-        (data.sentenceNormalizedOffset != null &&
-            data.sentenceNormalizedLength != null)
-        ? (
-            offset: data.sentenceNormalizedOffset!,
-            length: data.sentenceNormalizedLength!,
-          )
-        : null;
-    // BUG-492：选区路径同样锁定所属章号（详见 _cachedSelectionSectionIndex）。
-    _cachedSelectionSectionIndex = _lookupSectionIndex;
-    // 插图只属于抽出它的那次原生选区：换了选区就清空，不泄漏给下一次查词 / 导出。
-    // 原生选区路径随后由 [_fillLookupStateFromSelectionData] 重新抽取。
-    _resetSelectionImages();
+    // 选区快照一次写齐（句偏移、音频 / 学习单位坐标的选区与句范围、所属章号），并清空
+    // 上一次选区抽出的插图——插图只属于抽出它的那次原生选区，原生选区路径随后由
+    // [_fillLookupStateFromSelectionData] 重新抽取。BUG-492：章号快照在 lookupCue 写入
+    // 之后取（歌词模式下 [_lookupSectionIndex] 读 lookupCue 的 fragment）。
+    _selection.adoptSelectionData(data, sectionIndex: _lookupSectionIndex);
   }
 
   /// TODO-1366：移动端拖选菜单「导出片段」。拖选是 app 自绘选区（无原生选区），故从菜单
@@ -890,7 +846,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 整段拖选区间，隐藏它们但保留收敛后的查词高亮供弹窗用。半销毁 WebView 上 eval 抛异常，
   /// 吞掉（无手柄可隐藏）。
   Future<void> _hideReaderSelectionHandles() async {
-    _removeSelectionActionBar();
+    _selection.removeActionBar();
     try {
       await _surfaceController?.evaluateJavascript(
         source: 'window.fushiSelection.hideSelectionHandles()',
@@ -971,7 +927,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   // TODO-954：从当前**原生选区**解析句级 cue 区间后走既有导出链 [_exportAudiobookClip]。
   // 右键导出没经过 tap 查词（onTextSelected），故先经 [_fillLookupStateFromNativeSelection]
-  // 把 _audiobook.lookupCue / _cachedSelectionRange / _cachedSentenceRange / currentSentence 填成与
+  // 把 _audiobook.lookupCue / 选区快照 / currentSentence 填成与
   // tap 路径同样的状态（不含 highlight / popup / 暂停）——导出与查词解耦正是本 TODO 的诉求——
   // 让 [_exportAudiobookClip] 的四类边界兜底（空选区 / 无音频 / 跨章跨文件 / 可导出）原样生效。
   Future<void> _exportAudiobookClipFromSelection() async {
@@ -2583,8 +2539,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       final FavoriteSentenceRepository favRepo = FavoriteSentenceRepository(
         appModel.database,
       );
-      final List<FavoriteSentence> favorites =
-          await _favoriteSentencesForBook();
+      final List<FavoriteSentence> favorites = await _mining.favoritesForBook();
       // 书签列表归整个面板会话所有（可变）：面板内容按种类 key 重建时 sheet 从这份
       // 重新初始化，所以加 / 删必须同步写回这里（见 [_buildQuickSettingsSheet] 的
       // 包装回调），否则切走再切回导航会退回打开时的旧列表。「当前页区间」不在这里
@@ -2937,7 +2892,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       favoritePositionLabel: _favoritePositionLabel,
       onDeleteFavorite: (fav) async {
         await favRepo.removeById(fav.id);
-        _invalidateFavoriteSentenceCache();
+        _mining.invalidateFavorites();
         if (fav.sectionIndex == _currentChapter || _lyrics.mode) {
           await _refreshSectionHighlights(fav.sectionIndex ?? _currentChapter);
         }
@@ -2946,7 +2901,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       // 正文按新颜色重新上色。
       onRecolorFavorite: (FavoriteSentence fav, String color) async {
         await favRepo.setColor(fav.id, color);
-        _invalidateFavoriteSentenceCache();
+        _mining.invalidateFavorites();
         if (fav.sectionIndex == _currentChapter || _lyrics.mode) {
           await _refreshSectionHighlights(fav.sectionIndex ?? _currentChapter);
         }
@@ -4221,8 +4176,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
   Future<void> _refreshSectionHighlights(int section, {String? freshId}) async {
     if (_controller == null) return;
     if (_lyrics.mode) await _applyLyricsFavorites();
-    final List<FavoriteSentence> chapterFavs =
-        await _favoriteSentencesForSection(section);
+    final List<FavoriteSentence> chapterFavs = await _mining
+        .favoritesForSection(section);
     if (!mounted || _controller == null || section != _lookupSectionIndex) {
       return;
     }
@@ -4264,13 +4219,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
                   length: selection.normalizedLength!,
                 )
               : null)
-        : _cachedSentenceRange ??
-              (_cachedSelectionRange != null
-                  ? (
-                      offset: _cachedSelectionRange!.offset,
-                      length: _cachedSelectionRange!.length,
-                    )
-                  : null);
+        : _selection.studySpan;
     final FavoriteSentenceRepository repo = FavoriteSentenceRepository(
       appModel.database,
     );
@@ -4285,8 +4234,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
     if (matchedId != null) {
       await repo.removeById(matchedId);
-      _invalidateFavoriteSentenceCache();
-      _rebuild(() => _currentSentenceIsFavorited = false);
+      _mining.invalidateFavorites();
+      _rebuild(() => _mining.currentSentenceFavorited = false);
       if (mounted) {
         await _refreshSectionHighlights(section);
       }
@@ -4320,8 +4269,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
       color: ReaderFushiSource.instance.favoriteHighlightColor,
     );
     await repo.add(fav);
-    _invalidateFavoriteSentenceCache();
-    _rebuild(() => _currentSentenceIsFavorited = true);
+    _mining.invalidateFavorites();
+    _rebuild(() => _mining.currentSentenceFavorited = true);
     if (mounted) {
       await _refreshSectionHighlights(section, freshId: fav.id);
     }

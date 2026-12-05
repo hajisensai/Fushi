@@ -1149,7 +1149,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       onWebViewCreated: (controller) {
         _controller = controller;
         notifyPopupBodyWebViewChanged();
-        _bodyMenuDismiss.attach(controller);
+        _selection.menuDismiss.attach(controller);
         _openTrace.mark('webViewCreated');
         assert(() {
           // TODO-2603：调试钩子的生命周期属于**本页 State**，不属于单个 WebView
@@ -1459,7 +1459,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
         final List<FavoriteSentence>? chapterFavs =
             await _prepareInjectionSideData(
               'chapterHighlights',
-              () => _favoriteSentencesForSection(chapterSnapshot),
+              () => _mining.favoritesForSection(chapterSnapshot),
             );
         ReaderChapterPerfTrace.mark('chapterData');
         if (_currentChapter != chapterSnapshot || _navigateGeneration != gen) {
@@ -1594,12 +1594,12 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // drag no longer forces an immediate lookup (BUG-609 regression).
       // While a grip is moving, the old action bar must not cover its path.
       case ReaderSelectionDragStarted():
-        if (mounted) _removeSelectionActionBar();
+        if (mounted) _selection.removeActionBar();
         return null;
 
       // Mirror JS selection teardown without calling JS again (no clear loop).
       case ReaderSelectionCleared():
-        if (mounted) _removeSelectionActionBar();
+        if (mounted) _selection.removeActionBar();
         return null;
 
       case ReaderSelectionMenu():

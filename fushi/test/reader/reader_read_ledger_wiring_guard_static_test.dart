@@ -393,7 +393,9 @@ void main() {
         methodBody(corpus, 'void _switchOnlineChapterCharCounts('),
         contains('_readLedger.reset();'),
       );
-      final int review = masked.indexOf('void _onSourceReviewChanged() {');
+      final int review = masked.indexOf(
+        'void _onSourceReviewChanged(bool ended) {',
+      );
       expect(review, isNonNegative);
       final String body = masked.substring(
         review,

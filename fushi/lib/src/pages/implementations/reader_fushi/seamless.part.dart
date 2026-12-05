@@ -112,8 +112,8 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
           _audiobook.controller != null
           ? await _prepareAudiobookBridge()
           : null;
-      final List<FavoriteSentence> chapterFavs =
-          await _favoriteSentencesForSection(to);
+      final List<FavoriteSentence> chapterFavs = await _mining
+          .favoritesForSection(to);
       if (stale()) return;
       final ReaderInjectionResult injected = ReaderInjectionResult.parse(
         await controller.evaluateJavascript(

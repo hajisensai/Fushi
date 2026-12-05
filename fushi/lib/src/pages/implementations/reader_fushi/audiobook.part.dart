@@ -374,7 +374,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       controller = await session.start(
         info: req.info,
         audioFiles: req.audioFiles,
-        prefs: _sourceReviewActive
+        prefs: _mining.reviewActive
             ? SessionPrefs(
                 followAudio: false,
                 delayMs: req.prefs.delayMs,
@@ -386,7 +386,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
             : req.prefs,
         persist: SessionPersistCallbacks(
           onPositionWrite: (String key, int positionMs) async {
-            if (!_sourceReviewActive) {
+            if (!_mining.reviewActive) {
               await req.persist.onPositionWrite(key, positionMs);
             }
           },
@@ -414,13 +414,12 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     }
     if (controller == null) return;
     if (!mounted) {
-      if (_sourceReviewSession != null &&
-          identical(session.controller, controller)) {
+      if (_mining.review != null && identical(session.controller, controller)) {
         await session.stop();
       }
       return;
     }
-    final CardSourceLink? source = _sourceReviewSession?.link;
+    final CardSourceLink? source = _mining.review?.link;
     if (source?.startMs != null && source?.audioFileIndex != null) {
       try {
         await controller.restoreToFileOffset(
@@ -439,8 +438,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       }
     }
     if (!mounted) {
-      if (_sourceReviewSession != null &&
-          identical(session.controller, controller)) {
+      if (_mining.review != null && identical(session.controller, controller)) {
         await session.stop();
       }
       return;
@@ -1251,25 +1249,6 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     return _currentChapter;
   }
 
-  void _cacheMatchableSelection(ReaderSelectionData data) {
-    _cachedMatchableSelectionRange =
-        data.matchableOffset != null && data.matchableLength != null
-        ? (
-            offset: data.matchableOffset!,
-            length: data.matchableLength!,
-            text: data.text,
-          )
-        : null;
-    _cachedMatchableSentenceRange =
-        data.sentenceMatchableOffset != null &&
-            data.sentenceMatchableLength != null
-        ? (
-            offset: data.sentenceMatchableOffset!,
-            length: data.sentenceMatchableLength!,
-          )
-        : null;
-  }
-
   List<AudioCue> _sentenceAudioMiningCues(AudioCue? cue) {
     if (_lyrics.mode && _lyrics.cueList.isNotEmpty) {
       return _lyrics.cueList;
@@ -1320,30 +1299,13 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   AudioPlaybackRange? _currentSentenceAudioRange() {
     final String sentence =
         appModel.currentMediaSource?.currentSentence.text ?? '';
-    final ({int offset, int length})? span = _miningSpanRange();
+    final ({int offset, int length})? span = _selection.matchableSpan;
     return _sentenceAudioRangeFor(
       sentence: sentence,
       cue: _audiobook.lookupCue,
       normOffset: span?.offset,
       normLength: span?.length,
     );
-  }
-
-  /// 音频使用匹配字符坐标：优先整句，缺失时用选区。学习单位范围不能
-  /// 与字幕的 normCharStart/End 比较；旧 payload 没有匹配坐标时保留 null，
-  /// 由音频匹配器使用 cue 身份或文本。
-  ({int offset, int length})? _miningSpanRange() {
-    final ({int offset, int length})? sentenceRange =
-        _cachedMatchableSentenceRange;
-    if (sentenceRange != null) {
-      return sentenceRange;
-    }
-    final ({int offset, int length, String text})? selectionRange =
-        _cachedMatchableSelectionRange;
-    if (selectionRange != null) {
-      return (offset: selectionRange.offset, length: selectionRange.length);
-    }
-    return null;
   }
 
   /// TODO-393：把任意一句（当前句或上下文句）按其整书归一化偏移解析成句子音频区间
@@ -1385,14 +1347,14 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// {文本, startMs, endMs, audioFileIndex, 文件路径} 供 M2 起步。
   ///
   /// 边界与数据流事实（实测，见 audiobook_clip_export_test.dart）：
-  /// - 纯外字选区：JS 端选区文本剔除 gaiji 图 → [_cachedSelectionRange] 文本为空 →
+  /// - 纯外字选区：JS 端选区文本剔除 gaiji 图 → [ReaderSelectionController.selectionRange] 文本为空 →
   ///   走 emptySelection 分支（与「无选区」同一兜底）。
   /// - 跨章 / 跨音频文件：[_sentenceAudioRangeFor] 天生只返回**单个** [AudioPlaybackRange]
   ///   （单 audioFileIndex）；跨文件时只会落在它命中的那一段或返回 null，永不拼跨文件 →
   ///   null / 越界 → unsupportedRange 兜底。D-RANGE 限单 cue/单文件即由此事实兜底。
   void _exportAudiobookClip() {
     final String selectedText =
-        _cachedSelectionRange?.text ??
+        _selection.selectionRange?.text ??
         appModel.currentMediaSource?.currentSentence.text ??
         '';
     final AudiobookPlayerController? ctrl = _audiobook.controller;
@@ -1606,14 +1568,14 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (ctrl == null) return (plan: null, range: null);
     final ({int offset, int length, String text})? selection =
-        _cachedMatchableSelectionRange;
+        _selection.matchableSelectionRange;
     // BUG-1243：导出入口的主锚是用户真实选区；只有没有原生选区（普通点词导出）时
-    // 才回退 currentSentence。不能复用 _miningSpanRange 的「句级优先」规则——那是
+    // 才回退 currentSentence。不能复用 matchableSpan 的「句级优先」规则——那是
     // 单句制卡语义，会把跨多句 selection 收窄回当前句。
-    final ({int offset, int length})? fallbackRange = _miningSpanRange();
+    final ({int offset, int length})? fallbackRange = _selection.matchableSpan;
     final AudiobookClipSelectionSpan resolvedSelection =
         resolveAudiobookClipSelectionSpan(
-          selectedText: _cachedSelectionRange?.text,
+          selectedText: _selection.selectionRange?.text,
           selectedOffset: selection?.offset,
           selectedLength: selection?.length,
           fallbackText: appModel.currentMediaSource?.currentSentence.text ?? '',
@@ -1622,7 +1584,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         );
     final String sentence = resolvedSelection.text;
     // TODO-1115 review M2：分类文本与静态路径（[_exportAudiobookClip] 的 selectedText）
-    // 同源——`_cachedSelectionRange?.text ?? currentSentence.text`。此前动态侧只用
+    // 同源——`_selection.selectionRange?.text ?? currentSentence.text`。此前动态侧只用
     // currentSentence.text，与静态侧 emptySelection 判据不同调（纯外字/无选区时可能一条
     // 判空、另一条判非空）。归一到同一真相源，消除两条路径的边界分歧。
     final String classifyText = resolvedSelection.text;
@@ -1682,7 +1644,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // TODO-1127：把选区里抽取到的插图按归一化文档位置分配到各 cue 段之后。cue 的
     // normCharStart 从 sasayaki 编码的 textFragmentId 解出（解不出的 cue 传 null，不作
     // 归属锚点）；`span` 与 result.cueSpans 同序等长（classify 只包一层不可变拷贝），故
-    // 下标对齐。选区无夹图时 _cachedSelectionImages 为空 → 分配结果全空列表，零差异。
+    // 下标对齐。选区无夹图时 _selection.images 为空 → 分配结果全空列表，零差异。
     final List<int?> cueNormStarts = span
         .map((AudioCue c) {
           final SubtitleRematchFragment? frag = SubtitleRematchCodec.tryDecode(
@@ -1695,7 +1657,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         .toList(growable: false);
     final List<List<Uint8List>> imagesByCueIndex = assignClipImagesToCues(
       cueNormStarts: cueNormStarts,
-      images: _cachedSelectionImages,
+      images: _selection.images,
     );
     return (
       plan: _AudiobookClipDynamicPlan(

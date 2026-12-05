@@ -1833,8 +1833,8 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       headPadMs: appModel.prefsRepo.miningAudioHeadPadMs,
       tailPadMs: appModel.prefsRepo.miningAudioTailPadMs,
     );
-    _miningDraft.setContext(prev: context.prev, next: context.next);
-    return _miningDraft.length;
+    _mining.draft.setContext(prev: context.prev, next: context.next);
+    return _mining.draft.length;
   }
 
   /// 歌词 WebView 事件的落地点：[ReaderLyricsController.jsRouter] 剥完信封、丢掉过期文档（含已退出歌词

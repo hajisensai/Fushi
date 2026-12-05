@@ -43,12 +43,12 @@ void main() {
       mining,
       'AudioPlaybackRange? _miningSentenceAudioClip({',
     );
-    expect(helper, contains('_miningDraft.composeAudioRange('));
+    expect(helper, contains('_mining.draft.composeAudioRange('));
     expect(helper, contains('applyMiningAudioEdgeAdjust('));
     // 整个阅读器（主文件 + 全部 part）里 composeAudioRange 只剩这一个调用点——
     // 再多一处就是又长出了一份不带偏移的区间。
     expect(
-      RegExp(r'_miningDraft\.composeAudioRange\(').allMatches(corpus).length,
+      RegExp(r'_mining.draft\.composeAudioRange\(').allMatches(corpus).length,
       1,
       reason: '句子音频区间必须只经 _miningSentenceAudioClip 求值',
     );

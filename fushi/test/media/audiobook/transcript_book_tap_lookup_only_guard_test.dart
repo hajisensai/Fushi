@@ -132,7 +132,7 @@ void main() {
       final String apply = slice(
         chrome,
         'void _applyLookupStateFromSelectionData(ReaderSelectionData data) {',
-        '_cachedSelectionRange =',
+        '_selection.adoptSelectionData(',
       );
       expect(
         apply,

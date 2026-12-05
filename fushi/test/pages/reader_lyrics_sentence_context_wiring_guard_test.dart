@@ -60,7 +60,7 @@ void main() {
       final String full = region(
         reader,
         'int _setLyricsSentenceContextToDraft(int prevCount, int nextCount) {',
-        'return _miningDraft.length;',
+        'return _mining.draft.length;',
       );
       expect(full, contains('final AudioCue? anchor = _audiobook.lookupCue;'));
       expect(full, contains('_lyrics.cueList.indexOf(anchor)'));
@@ -71,7 +71,7 @@ void main() {
       // 不得再走按查词句章节号换算位置的 _sentenceAudioRangeFor：相邻句跨章时会被
       // 换算进本章、合并成整章区间（BUG-3434 复核）。
       expect(full, isNot(contains('_sentenceAudioRangeFor(')));
-      expect(full, contains('_miningDraft.setContext('));
+      expect(full, contains('_mining.draft.setContext('));
     },
   );
 
