@@ -222,25 +222,17 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     if (_audiobook.controller != null && src.volumeKeySentenceNavEnabled) {
       // 句子导航分支自带节流：沿用时间戳语义（HBK-AUDIT-120），与翻页节流不混。
       // speedMs<=0 关闭节流；读 speedMs 即生效，无残留 timer。
-      if (speedMs > 0 && _lastVolumeKeyTime != null) {
-        final int elapsedMs = DateTime.now()
-            .difference(_lastVolumeKeyTime!)
-            .inMilliseconds;
-        if (elapsedMs < speedMs) return;
-      }
+      if (!_pageTurn.acceptVolumeSentenceStep(speedMs)) return;
       if (goForward) {
         _audiobook.controller!.skipToNextCue();
       } else {
         _audiobook.controller!.skipToPrevCue();
       }
-      if (speedMs > 0) {
-        _lastVolumeKeyTime = DateTime.now();
-      }
       return;
     }
 
     // TODO-737: 翻页分支的节流归一到 _paginate 入口时间戳闸门（固定 throttleMs =
-    // defaultScrollingSpeed），与滚轮共用 _lastPaginateTime，删音量键自有翻页节流。
+    // defaultScrollingSpeed），与滚轮共用同一个翻页节流时间戳，删音量键自有翻页节流。
     _paginate(
       goForward
           ? ReaderNavigationDirection.forward

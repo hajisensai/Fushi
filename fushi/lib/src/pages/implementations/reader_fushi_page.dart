@@ -170,6 +170,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_audiobook_binding.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_chapter_content_cache.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_lyrics_controller.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_page_turn_controller.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_study_clock_controller.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_viewport_controller.dart';
 import 'package:fushi_compute/fushi_compute.dart'
@@ -1813,17 +1814,17 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   // 即作废 _ttuTocCache 让目录项带上偏移；只对 _tocAnchorOffsetsBook 那本有效。
   Map<String, int>? _tocAnchorCharOffsets;
   EpubBook? _tocAnchorOffsetsBook;
-  // BUG-2015：连续模式跨章前捕获旧视口，加载期间继续展示，目标章就绪后淡出。
-  // 这张图只跨一次章节导航存活；不用于分页/手动跳转，也不落盘。
-  MemoryImage? _chapterTransitionSnapshot;
-  bool _chapterTransitionCaptureInFlight = false;
-  // 卷页翻页（page_curl.part.dart）：首次用到时创建，覆盖层按这个 key 量视口尺寸。
-  PageCurlController? _pageCurl;
 
-  /// 当前这次 JS 转发的卷页手势（`onPageCurlDrag` start → end / cancel）。
-  PageCurlDrag? _pageCurlDrag;
-  final GlobalKey _pageCurlOverlayKey = GlobalKey(
-    debugLabel: 'reader_page_curl_overlay',
+  /// 翻页输入与动画（节流、在飞翻页意图队列、导航来源与跨章收尾、连续模式跨章快照、
+  /// 手柄 A 长按、仿真翻页）的唯一持有者；卷页控制器首次用到时经 [_ReaderPageCurlHost]
+  /// 创建。
+  late final ReaderPageTurnController _pageTurn = ReaderPageTurnController(
+    createCurl: () => PageCurlController(
+      host: _ReaderPageCurlHost(this),
+      duration: () =>
+          (_settings?.pageTurnAnimationSpeed ?? PageTurnAnimationSpeed.normal)
+              .curlDuration,
+    ),
   );
   bool _readerTextContextMenuActive = false;
   // BUG-1236：移动端长按拖选后的非模态选区操作条。旧 showMenu 的全屏
@@ -1994,11 +1995,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   static const int _kImagePrefetchMaxCount = 4;
   static const int _kImagePrefetchMaxBytes = 8 * 1024 * 1024;
 
-  /// TODO-perf（跨章·图片）阅读方向（PR#469 审查）：预热必须跟着用户读的方向走，写死
-  /// `+1` 会在倒着翻章时预热**刚离开的那一章**（纯反效果）。每次 [_beginNavigation]
-  /// 按目标章与当前章的相对位置更新；同章重恢复（换字号/重排版）不改方向。
-  int _chapterAdvanceDirection = 1;
-
   /// 本书的内容语言（BCP-47）。来自 EpubBooks.language：导入时由 OPF 的
   /// dc:language 回填，或用户在书籍设置里手动指定。null = 未知，正文字体退回
   /// 浏览器默认（不猜，见 content_font_chain.dart）。
@@ -2057,43 +2053,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 先关，见 [resolveReaderBackStep]）只针对用户的路由返回；面板「退出」、
   /// 重导入后正文作废这类显式退书路径不能被它截成「关弹窗」。
   bool _exitBookRequested = false;
-  Timer? _gamepadAHoldTimer;
-  // HBK-AUDIT-120: volume-key throttle uses a last-fire timestamp instead of an
-  // empty-callback Timer. The old timer-as-flag pattern obscured intent and left
-  // a stale timer gating the next press after a speed-setting change.
-  DateTime? _lastVolumeKeyTime;
-  // TODO-737: 翻页输入节流闸门的统一时间戳——滚轮(onWheelPaginate→_paginate)、音量键
-  // (_onVolumeKey→_paginate)、连续滚轮跨章(onBoundarySwipe handler)共用此一字段，
-  // 时间戳语义（读 throttleMs 即生效，无残留 timer）。删了 JS _wheelTimer 双处后，
-  // 这是滚轮/音量键翻页的唯一节流真相源。
-  DateTime? _lastPaginateTime;
-  // BUG-1342：macOS 横向触控板的一次物理滑动会产生持续 1s+ 的 wheel tick。
-  // 此 gate 活在 reader State，跨 WebView 文档/章节导航持续存在；只作用于横向主轴，
-  // 纵向鼠标滚轮仍保留既有的固定窗口节流手感。
-  final ReaderWheelGestureGate _pagedWheelGestureGate =
-      ReaderWheelGestureGate();
-  // BUG-2424：换章加载 / 恢复在飞期间到达的翻页输入的暂存处。旧实现在
-  // `_paginationInFlight` 为真时直接 return 丢弃，用户拨的滚轮石沉大海（「按了没反应，
-  // 要再按一次」）。改为存下意图、等 JS 就绪后重放——顺带根除原始「跳两章」的第二个
-  // 成因：在飞时 `evaluateJavascript` 返 null 被 `_didScroll` 误读成页边界。
-  // 存的是「翻页意图」而非「跨章意图」，重放走完整 `_paginate`，故刚落地新章的章首
-  // 插图页会被正常翻过去而不是被越过。
-  final ReaderPageTurnQueue _pageTurnQueue = ReaderPageTurnQueue();
-  // BUG-2424：本次 _beginNavigation 是否由翻页（_handlePageTurnLimit）触发。翻页导航
-  // 保留积压意图（排队正发生在它开启的在飞窗口里）；目录 / 书签 / 搜索 / 内链跳转等
-  // 非翻页导航作废积压——用户已显式换了目的地。由 _handlePageTurnLimit 置位、
-  // _beginNavigation 消费并复位。
-  bool _navigationFromPageTurn = false;
-  // 墨水屏「每 N 页全刷」：翻页触发的跨章要等新章恢复完（正文画上屏）才计这一页，
-  // 否则全刷刷的是加载中的旧画面。由 _beginNavigation 按 _navigationFromPageTurn 置位、
-  // _onRestoreComplete 消费。
-  bool _einkTurnPendingOnContentReady = false;
-  // 翻页动画（跨章）：本次导航落定后正文是否整体淡入（[readerChapterFadeInEnabled]）。
-  // _beginNavigation 写、淡入结束（AnimatedOpacity.onEnd）清。
-  bool _chapterFadeInPending = false;
-  // BUG-2424：_replayPendingPageTurn 的重入闸。它在 await _paginate 期间可能被另一个
-  // content-ready 完成点再次调用，两个循环同时消费同一个队列会让意图乱序落到不同章上。
-  bool _replayingPageTurns = false;
 
   /// BUG-4807：追踪进度上报口。只发起、不让位置落库（返回键等的那条链）等它，
   /// 同一份「完成章数 + 是否读完」只报一次；判据与失败处理见类文档。
@@ -2178,7 +2137,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   List<FavoriteSentence>? _favoriteSentencesForBookCache;
   Future<List<FavoriteSentence>>? _favoriteSentencesForBookFuture;
 
-  bool _gamepadALongFired = false;
   // 重入守卫：「调整」面板从点击到 show 之间有 DB 读 await，快速连点会二次进入并
   // 弹出两个面板（BUG-026）。打开期间置 true、关闭后于 finally 复位。
   // BUG-2276：当前压在正文之上的是**透明遮罩**侧抽屉（showReaderSideSheet 的
@@ -3438,9 +3396,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     WorkProfileScope.instance.leave(this);
     // 离开这本书 = 撤掉它登记的书本排版（全局设置从未被改写）。
     _settings?.leaveBookLayout(this);
-    _pageCurlDrag = null;
-    _pageCurl?.dispose();
-    _pageCurl = null;
+    _pageTurn.dispose();
     _stopFollowingScrollDismissPointer();
     _sourceReviewClosed = _sourceReviewActive;
     _sourceReviewSession?.removeListener(_onSourceReviewChanged);
@@ -3519,17 +3475,11 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _jumpPrefsOrNull?.dispose();
     _revealProgressRefreshTimer?.cancel();
     _position.dispose();
-    final MemoryImage? chapterTransitionSnapshot = _chapterTransitionSnapshot;
-    _chapterTransitionSnapshot = null;
-    if (chapterTransitionSnapshot != null) {
-      unawaited(chapterTransitionSnapshot.evict());
-    }
     _viewport.dispose();
     _chromeAutoHideTimer?.cancel();
     _chrome.removeListener(_onChromeControllerChanged);
     appModelNoUpdate.prefsRepo.removeListener(_onPrefsRepoChanged);
     _chrome.dispose();
-    _clearGamepadAHold();
     VolumeKeyChannel.instance.setHandlers();
     VolumeKeyChannel.instance.setInterceptEnabled(false);
     _lyrics.themeHost?.themeChanges.removeListener(_onLyricsThemeHostChanged);
@@ -3853,17 +3803,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 系统「减弱动态效果」/ 墨水屏主题切换：翻页效果按 [effectivePageTurnAnimation]
     // 降级成「无」或恢复，必须立即热下发——否则已加载的正文仍按旧效果播动画。
     // 首次（null）只记录，install 时的完整配置已带当前值。
-    final bool pageTurnMotion = _pageTurnMotionEnabled;
-    final bool? previousPageTurnMotion = _lastPageTurnMotionEnabled;
-    _lastPageTurnMotionEnabled = pageTurnMotion;
-    if (previousPageTurnMotion != null &&
-        previousPageTurnMotion != pageTurnMotion) {
+    if (_pageTurn.adoptPageTurnMotion(_pageTurnMotionEnabled)) {
       unawaited(_pushPageTurnMotionLive());
     }
   }
-
-  /// [didChangeDependencies] 上一次看到的 [_pageTurnMotionEnabled]；null = 尚未记录。
-  bool? _lastPageTurnMotionEnabled;
 
   // ── UI Build ──────────────────────────────────────────────────────
 
@@ -4022,14 +3965,14 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                               ),
                             ),
                           if (!_readerContentReady ||
-                              _chapterTransitionSnapshot != null ||
-                              _chapterFadeInPending)
+                              _pageTurn.transitionSnapshot != null ||
+                              _pageTurn.chapterFadeInPending)
                             _coveredByLyricsOverlay(
                               'chapter_transition',
                               Positioned.fill(
                                 child:
-                                    _chapterFadeInPending &&
-                                        _chapterTransitionSnapshot == null
+                                    _pageTurn.chapterFadeInPending &&
+                                        _pageTurn.transitionSnapshot == null
                                     ? _buildChapterFadeInOverlay(bgColor)
                                     : _buildChapterTransitionOverlay(bgColor),
                               ),
@@ -4273,7 +4216,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   /// 翻页触发的跨章（翻页模式 + 有翻页动画，[readerChapterFadeInEnabled]）：加载期照旧
   /// 整块底色遮住，内容就绪（位置已恢复）后这块底色在 [FushiMotion.micro]
-  /// （经 [fushiMotionDuration]，墨水屏 / 减弱动态效果归零）内淡出 = 新章正文整体淡入。歌词模式切换 / 换字号重排不置 [_chapterFadeInPending]，
+  /// （经 [fushiMotionDuration]，墨水屏 / 减弱动态效果归零）内淡出 = 新章正文整体淡入。歌词模式切换 / 换字号重排不置
+  /// [ReaderPageTurnController.chapterFadeInPending]，
   /// 仍走 [_buildChapterTransitionOverlay] 的瞬时纯色遮罩。
   Widget _buildChapterFadeInOverlay(Color backgroundColor) {
     return IgnorePointer(
@@ -4284,8 +4228,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
         duration: fushiMotionDuration(context, FushiMotion.micro),
         curve: FushiMotion.exit,
         onEnd: () {
-          if (!_readerContentReady || !_chapterFadeInPending) return;
-          _rebuild(() => _chapterFadeInPending = false);
+          if (!_readerContentReady || !_pageTurn.chapterFadeInPending) return;
+          _rebuild(_pageTurn.endChapterFadeIn);
         },
         child: ColoredBox(color: backgroundColor),
       ),
@@ -4293,7 +4237,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   }
 
   Widget _buildChapterTransitionOverlay(Color backgroundColor) {
-    final MemoryImage? snapshot = _chapterTransitionSnapshot;
+    final MemoryImage? snapshot = _pageTurn.transitionSnapshot;
     if (snapshot == null) return ColoredBox(color: backgroundColor);
     final Duration fadeDuration = fushiMotionDuration(
       context,
@@ -4309,11 +4253,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
           curve: Curves.easeOut,
           onEnd: () {
             if (!_readerContentReady ||
-                !identical(_chapterTransitionSnapshot, snapshot)) {
+                !identical(_pageTurn.transitionSnapshot, snapshot)) {
               return;
             }
-            _rebuild(() => _chapterTransitionSnapshot = null);
-            unawaited(snapshot.evict());
+            _rebuild(_pageTurn.discardTransitionSnapshot);
           },
           child: Image(
             image: snapshot,

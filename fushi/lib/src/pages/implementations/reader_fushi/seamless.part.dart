@@ -83,10 +83,9 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
     // 代际 +1、章号换成 to、恢复目标与可信位置落在新章章首（位置机一次写齐）。
     _dispatchPosition(SeamlessSectionEntered(section: to));
     final int generation = _navigateGeneration;
-    _chapterAdvanceDirection = to > from ? 1 : -1;
+    _pageTurn.enterSeamlessSection(fromChapter: from, toChapter: to);
     if (_jumpTargetSpan?.chapter != to) _jumpTargetSpan = null;
     _preciseLocateQueue.clear();
-    _pageTurnQueue.clear();
     _onlineMissingImages?.show(to);
     _rebuild(() {});
 
@@ -157,6 +156,6 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
     _startProgressPoll();
     final int? prefetchTarget = _htmlPrefetchTarget(to);
     if (prefetchTarget != null) _prefetchAdjacentChapter(prefetchTarget);
-    _prefetchAdjacentChapterImages(to + _chapterAdvanceDirection);
+    _prefetchAdjacentChapterImages(to + _pageTurn.advanceDirection);
   }
 }

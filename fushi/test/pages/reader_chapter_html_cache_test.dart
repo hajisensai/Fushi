@@ -148,7 +148,7 @@ void main() {
       );
       final String targetBody = methodBody(src, 'int? _htmlPrefetchTarget(');
       expect(
-        containsCodeLine(targetBody, '_chapterAdvanceDirection'),
+        containsCodeLine(targetBody, '_pageTurn.advanceDirection'),
         isTrue,
         reason: '预取方向跟随阅读方向',
       );

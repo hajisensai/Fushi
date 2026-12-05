@@ -614,7 +614,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // 异步 IO：当前帧先收尾，IO 让出主 isolate，净化（单章 ms 级 sync CPU）保留；
   // 真异步后按样式代际（styleEpoch）丢弃跨样式失效的过期结果（styleTag 烤进缓存条目），
   // 在飞守卫此时才真正有防重入意义。
-  /// novel-17f：从 [fromChapter] 沿阅读方向（[_chapterAdvanceDirection]，导航 /
+  /// novel-17f：从 [fromChapter] 沿阅读方向（[ReaderPageTurnController.advanceDirection]，导航 /
   /// 无缝换章时采样）翻过章界后真正会加载的章。原先固定取 `+1`：倒着读时预取的是刚
   /// 离开的下一章，翻上一章照样冷读盘；「插图并入正文」时 `+1` 可能是被吸收的单图章
   /// ——它从不单独加载（导航经 [_resolveNavChapter] 重定向到宿主），预取白做。这里与
@@ -623,7 +623,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   int? _htmlPrefetchTarget(int fromChapter) {
     final EpubBook? book = _book;
     if (book == null) return null;
-    final int direction = _chapterAdvanceDirection;
+    final int direction = _pageTurn.advanceDirection;
     final EpubSpreadMap? map = _spreadMap;
     if (map != null) return map.pageTurnTargetChapter(fromChapter, direction);
     final int target = fromChapter + direction;
@@ -1977,7 +1977,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // 纵向，一次滑动的惯性流持续 1~1.5 秒；真正要区分的是「离散 tick（鼠标，一格一页）」
     // 与「连续惯性流（触摸板，一次滑动一页）」。
     if (event.pointerKind == 'trackpad' &&
-        !_pagedWheelGestureGate.shouldStartNewGesture(
+        !_pageTurn.wheelGate.shouldStartNewGesture(
           now: DateTime.now(),
           settleInterval: Duration(milliseconds: throttleMs),
           canTurnPage: !_paginationInFlight,
@@ -2009,23 +2009,15 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // BUG-2424：闸门顺序与 _paginate 入口保持**完全一致**——先节流、再 stamp、最后才是
     // 在飞排队。跨章和章内翻页受同一个用户设置管，两种模式一视同仁。
     final int throttleMs = ReaderFushiSource.instance.wheelPageTurnInterval;
-    if (throttleMs > 0 && _lastPaginateTime != null) {
-      final int elapsedMs = DateTime.now()
-          .difference(_lastPaginateTime!)
-          .inMilliseconds;
-      if (elapsedMs < throttleMs) return;
-    }
     // 过了节流 = 这一次输入被**接受**，占掉一个翻页配额，此刻就 stamp（哪怕它接着要进
     // 队列等重放），否则加载期内每个 tick 都会被接受入队。
-    if (throttleMs > 0) {
-      _lastPaginateTime = DateTime.now();
-    }
+    if (!_pageTurn.acceptPageTurnInput(throttleMs)) return;
     final String dir = event.direction;
     // BUG-2424：导航/恢复在飞时**排队**而不是丢弃。此刻不能就地执行（前一次章加载未
     // 落定时再次跨章 = 跳两章），但意图必须留下：由 [_replayPendingPageTurn] 在新章
     // content-ready 之后重放，走完整 _paginate（章内还有页就翻页，真到边界才跨章）。
     if (_paginationInFlight) {
-      _pageTurnQueue.push(
+      _pageTurn.enqueue(
         dir == 'backward'
             ? ReaderNavigationDirection.backward
             : ReaderNavigationDirection.forward,
@@ -2044,7 +2036,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // （BUG-1342 同一实例）来兜。鼠标滚轮不经这道 gate：一格就是一次明确的翻页意图，
     // 速率由上面那道用户可配的节流管。
     if (pointerKind == 'trackpad' &&
-        !_pagedWheelGestureGate.shouldStartNewGesture(
+        !_pageTurn.wheelGate.shouldStartNewGesture(
           now: DateTime.now(),
           settleInterval: Duration(milliseconds: throttleMs),
           canTurnPage: true,

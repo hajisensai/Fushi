@@ -50,23 +50,24 @@ extension _ReaderChrome on _ReaderFushiPageState {
   ///   * 重放只是**章内翻页**（新章还有下一页）→ 不会再有 content-ready 把我们叫醒，
   ///     必须就地继续消费，否则剩余意图一直压到下一次跨章才突然连翻。
   ///
-  /// 重放**不过 [_lastPaginateTime] 节流**——该节流限的是「用户新输入的速率」，
+  /// 重放**不过翻页输入节流**（[ReaderPageTurnController.acceptPageTurnInput]）——该节流
+  /// 限的是「用户新输入的速率」，
   /// 而积压意图早已是用户按下过的、被延后执行的输入，再节流一次就等于又丢一遍。
   ///
-  /// `_replayingPageTurns` 防重入：本方法在 await 期间可能被另一个 content-ready
+  /// 防重入闸（[ReaderPageTurnController.beginReplay]）：本方法在 await 期间可能被另一个
+  /// content-ready
   /// 完成点再次调用（spreadReady / 兜底超时与 onRestoreComplete 并非互斥），两个
   /// 循环同时消费同一个队列会让意图乱序落到不同章上。
   Future<void> _replayPendingPageTurn() async {
-    if (_replayingPageTurns) return;
-    _replayingPageTurns = true;
+    if (!_pageTurn.beginReplay()) return;
     try {
       while (mounted && _controller != null && !_paginationInFlight) {
-        final ReaderNavigationDirection? next = _pageTurnQueue.consume();
+        final ReaderNavigationDirection? next = _pageTurn.takeQueued();
         if (next == null) return;
         await _paginate(next);
       }
     } finally {
-      _replayingPageTurns = false;
+      _pageTurn.endReplay();
     }
   }
 
@@ -79,24 +80,16 @@ extension _ReaderChrome on _ReaderFushiPageState {
     }
     // TODO-737: 翻页输入节流闸门归一到此唯一入口。各源传不同 throttleMs：滚轮
     // wheelPageTurnInterval(450)、音量键固定 defaultScrollingSpeed(100)、键盘/手柄 0。
-    // 时间戳语义（与音量键旧 _lastVolumeKeyTime / HBK-AUDIT-120 一致）：读 throttleMs
-    // 时即生效，无残留 timer。
+    // 时间戳语义（与音量键句子导航节流 / HBK-AUDIT-120 一致）：读 throttleMs 时即生效，
+    // 无残留 timer。
     //
     // BUG-2424：节流必须排在在飞判定**之前**。它是用户在设置里配的「滚轮翻页间隔」，
     // 语义是「每隔这么久接受一次翻页输入」——**统一管所有滚轮翻页，含跨章**，与分页/
     // 连续模式无关。放在在飞判定之后的话，换章加载期到达的输入会绕过限速直接入队，
     // 落定后一次性连翻，等于用户配的速率对跨章不生效。
-    if (throttleMs > 0 && _lastPaginateTime != null) {
-      final int elapsedMs = DateTime.now()
-          .difference(_lastPaginateTime!)
-          .inMilliseconds;
-      if (elapsedMs < throttleMs) return;
-    }
     // 过了节流 = 这一次输入被**接受**，占掉一个翻页配额，所以此刻就 stamp——哪怕它
     // 接着要进队列等重放。不 stamp 的话，加载期内的每一个 tick 都会被接受入队。
-    if (throttleMs > 0) {
-      _lastPaginateTime = DateTime.now();
-    }
+    if (!_pageTurn.acceptPageTurnInput(throttleMs)) return;
     if (_paginationInFlight) {
       // BUG-2424：换章加载期到达的输入**排队**而不是丢弃。旧实现在这里直接 return，
       // 用户在换章那几百毫秒里拨的滚轮石沉大海（「按了没反应，要再按一次」）。
@@ -104,7 +97,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       // `_didScroll` 误读成页边界而多跨一章（原始「跳两章」的成因之一）——所以存下
       // 意图，由 [_replayPendingPageTurn] 在 content-ready 之后重放，那时判定是在
       // 已就绪状态上做的。重放不再过节流：这一格在**入队前**就已经过了。
-      _pageTurnQueue.push(direction);
+      _pageTurn.enqueue(direction);
       return;
     }
     // Lyrics mode renders LyricsModeHtml — a vertical cue list with no

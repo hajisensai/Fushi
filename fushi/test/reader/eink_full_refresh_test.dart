@@ -278,17 +278,30 @@ void main() {
         'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
       );
       // 限定在真实所在的方法里：挪进一个不会被调用的函数不算数。
+      // 翻页跨章的墨水屏计页挂起在 ReaderPageTurnController.beginNavigation 里置位，
+      // _beginNavigation 必须调它。
+      expect(
+        callsNamed(nav.body('_beginNavigation'), 'beginNavigation'),
+        hasLength(1),
+      );
+      final DartSource pageTurn = dart(
+        'lib/src/pages/implementations/reader_fushi/controllers/reader_page_turn_controller.dart',
+      );
       expect(
         hasAssignment(
-          nav.body('_beginNavigation'),
-          '_einkTurnPendingOnContentReady',
-          '_navigationFromPageTurn',
+          pageTurn.body('beginNavigation'),
+          '_einkTurnPending',
+          'fromPageTurn',
         ),
         isTrue,
       );
       expect(
         hasStatement(nav.body('_onRestoreComplete'), '_noteEinkPageTurn();'),
         isTrue,
+      );
+      expect(
+        callsNamed(nav.body('_onRestoreComplete'), 'takeEinkTurnPending'),
+        hasLength(1),
       );
       expect(
         hasStatement(

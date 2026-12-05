@@ -29,7 +29,7 @@ void main() {
       isTrue,
     );
     expect(
-      containsCodeLine(prepare, '_chapterTransitionSnapshot = snapshot'),
+      containsCodeLine(prepare, '_pageTurn.adoptTransitionSnapshot(snapshot)'),
       isTrue,
     );
 
