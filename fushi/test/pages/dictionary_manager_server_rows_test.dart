@@ -193,7 +193,9 @@ class _FakeAppModel extends AppModel {
 /// [_FakeAppModel] 覆写的 [DictionaryRepository] 成员。
 /// 查词服务替身：来源卡片读的可达性与「host 有没有套用词典选择」。
 class _FakeLookup extends DictionaryLookupService {
-  _FakeLookup(this._app) : super(_app);
+  _FakeLookup(this._app) : super(_app, isDictionaryPopupProcess: _mainProcess);
+
+  static bool _mainProcess() => false;
 
   final _FakeAppModel _app;
 

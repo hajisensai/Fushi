@@ -158,7 +158,9 @@ class _PopupDictAppState extends ConsumerState<PopupDictApp> {
                 // 偏好真变过（主 app 改了牌组 / Anki 后端 / 切了 Profile）时，本进程里由
                 // Anki 设置派生的 Riverpod 状态订阅着「偏好快照替换」，自己失效
                 // （fiwDIpFep7）。
-                await appModel.refreshForWarmDictionaryPopup();
+                await ref
+                    .read(popupDictionaryEntryProvider)
+                    .refreshForWarmDictionaryPopup();
               } on Exception catch (e, stack) {
                 ErrorLogService.instance.log(
                   'popupMain.refreshForWarmDictionaryPopup',

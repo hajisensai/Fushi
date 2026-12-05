@@ -766,7 +766,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   /// 弹窗盒子尺寸的缩放 = 界面大小（[AppModel.appUiScale]）。本页整树在
   /// [FushiAppUiScaleNeutralizer] 下（净缩放 = 1），基准常量 / 设置值必须由宿主自己乘，
   /// 与 base_source_page、global_lookup_controller 同一约定；弹窗缩放系数只放大内容与
-  /// 顶栏（[AppModel.popupUiScale]），不进盒子尺寸。
+  /// 顶栏（`PopupDictionaryEntry.popupUiScale`），不进盒子尺寸。
   double get _popupBoxScale => appModel.themeNotifier.appUiScale;
 
   /// 驱动卡片高度的层：栈里最上面一个可见层（嵌套层与基础层一样满卡渲染、盖住下层，
@@ -1241,7 +1241,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       hasChildPopup: index < _popup.entries.length - 1,
       isDark: isDark,
       topBarScale: dictionaryPopupTopBarScale(
-        appUiScale: appModel.popupUiScale,
+        appUiScale: appModel.popupDictionary.popupUiScale,
         dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
       ),
       showBorder: false,

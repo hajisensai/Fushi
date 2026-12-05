@@ -46,7 +46,7 @@ void main() {
   }
 
   /// 轻量 AppModel：不跑 initialise()，但用真实 PreferencesRepository 接上
-  /// prefsRepo，让 appModel.popupDictionaryColumns 读到真实偏好。TODO-1357 起未设过
+  /// prefsRepo，让 appModel.popupDictionary.popupDictionaryColumns 读到真实偏好。TODO-1357 起未设过
   /// 时按平台三态解析——flutter test 跑在桌面 host（isDesktopPlatform=true），故默认 2。
   Future<AppModel> prefsBackedAppModel(FushiDatabase db) async {
     final PreferencesRepository prefsRepo = PreferencesRepository(db);
@@ -210,7 +210,10 @@ void main() {
         expect(item.titleReadout, isTrue);
         expect(item.label?.call(2), '2');
         // value bridges the int preference into the slider's double space.
-        expect(item.value(probe), appModel.popupDictionaryColumns.toDouble());
+        expect(
+          item.value(probe),
+          appModel.popupDictionary.popupDictionaryColumns.toDouble(),
+        );
       },
     );
   });

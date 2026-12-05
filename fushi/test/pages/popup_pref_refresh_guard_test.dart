@@ -36,18 +36,19 @@ void main() {
 
     // The conditional path must be present (it is the fix; deleting it would
     // make warm-reuse popups blind to profile/pref changes). BUG-3662: the
-    // popup now calls the umbrella AppModel.refreshForWarmDictionaryPopup(),
+    // popup now calls the umbrella PopupDictionaryEntry.refreshForWarmDictionaryPopup(),
     // which must still gate prefs through refreshPrefCacheIfChanged() and also
     // reconcile dictionary metadata.
     expect(
-      src.contains('await appModel.refreshForWarmDictionaryPopup()'),
+      src.contains('.read(popupDictionaryEntryProvider)') &&
+          src.contains('.refreshForWarmDictionaryPopup();'),
       isTrue,
       reason:
           'popup_main 必须调用 refreshForWarmDictionaryPopup() —— 否则 warm-reuse '
           '弹窗看不到主 app 的 profile 切换 / 偏好 / 词典设置变化（功能回归）。',
     );
     final String model = File(
-      'lib/src/models/app_model.dart',
+      'lib/src/lookup/popup_dictionary_entry.dart',
     ).readAsStringSync();
     final int at = model.indexOf(
       'Future<bool> refreshForWarmDictionaryPopup() async {',
@@ -55,17 +56,17 @@ void main() {
     expect(at, greaterThan(0), reason: 'refreshForWarmDictionaryPopup 锚点不在了');
     final String body = model.substring(at, model.indexOf('\n  }\n', at));
     expect(
-      body.contains('await prefsRepo.refreshFromDbIfChanged();'),
+      body.contains('await _prefs.refreshFromDbIfChanged();'),
       isTrue,
       reason: 'TODO-855：偏好仍须经 prefs_version 门控，不得改成无条件全量刷新',
     );
     expect(
-      body.contains('await prefsRepo.refreshFromDb()'),
+      body.contains('await _prefs.refreshFromDb()'),
       isFalse,
       reason: 'TODO-855 回归：热路径不得无条件 refreshPrefCache()',
     );
     expect(
-      body.contains('await dictRepo.reloadMetadataIfChangedInDb()'),
+      body.contains('await _dictionaries.reloadMetadataIfChangedInDb()'),
       isTrue,
       reason: 'BUG-3662：热路径必须对账词典元数据（顺序 / 启用 / 折叠）',
     );

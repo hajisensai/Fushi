@@ -13,8 +13,10 @@ import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/fixed_popup_dictionary_entry.dart';
 
 /// BUG-2588：热槽（`keepWebViewWarm`）的 WebView 在**真实空结果**时也必须留在树上。
 ///
@@ -56,9 +58,8 @@ class _WarmSlotAppModel extends AppModel {
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
-  int get popupDictionaryColumns => 1;
-  @override
-  int get popupAutoExpandDictionaries => 0;
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      FixedPopupDictionaryEntry(this);
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>

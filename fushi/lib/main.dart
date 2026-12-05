@@ -1658,7 +1658,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     if (!Platform.isAndroid) return;
     unawaited(
       ref
-          .read(appProvider)
+          .read(popupDictionaryEntryProvider)
           .reloadPopupWrittenPrefs()
           .catchError(
             (Object e, StackTrace s) => ErrorLogService.instance.log(

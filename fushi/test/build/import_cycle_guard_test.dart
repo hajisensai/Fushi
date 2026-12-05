@@ -198,9 +198,16 @@ import 'package:test/test.dart';
 /// 进度」挪进只碰库的 `kavita_book_binding_store.dart`，同步会话与书会话两件出环，降到 616，
 /// 上限随之下调。
 ///
+/// 2026-12-06 integration/batch6 F7 第三轮（弹窗入口 / 窄接口）：互联 host 自更新
+/// `host_self_update_service`、手动检查更新 `app_update_check`、AI 下视频组合根
+/// `app_video_acquisition_assembly` 原来以整个 AppModel 为参数，改收窄接口
+/// `AppHostSelfUpdaterContext` / `AppUpdateCheckHost` / `VideoAcquisitionHostContext`（AppModel
+/// 实现）后连同只依赖它们的件出环（-4）；新抽出的弹窗入口域 `popup_dictionary_entry` 要开
+/// in-app 查词弹窗页、读词典字体（经 popup_settings_injection），在环里（+1）。降到 613，上限随之下调。
+///
 /// 红了：新加的 import 把底层模块接到了 UI / AppModel 上。把用到的东西挪到
 /// 更底层的文件，或改用参数 / 回调注入，不要调大上限、不要把文件从目录里豁免。
-const int kMaxCycleFiles = 616;
+const int kMaxCycleFiles = 613;
 
 const String kAppModel = 'lib/src/models/app_model.dart';
 
@@ -263,6 +270,10 @@ const List<String> kLeafEntries = <String>[
   'lib/src/ops/op_gates.dart',
   'lib/src/settings/content_language_cli.dart',
   'lib/src/media/video/bluray_disc_collection_artwork.dart',
+  // 2026-12-06 F7 第三轮：互联 host 自更新、手动检查更新、AI 下视频组合根只经窄接口读宿主。
+  'lib/src/updates/host_self_update_service.dart',
+  'lib/src/updates/app_update_check.dart',
+  'lib/src/media/video/acquisition/app_video_acquisition_assembly.dart',
 ];
 
 const List<String> kBarrels = <String>[

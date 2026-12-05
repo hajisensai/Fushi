@@ -24,7 +24,10 @@ typedef FakeLookup =
 ///     FakeDictionaryLookup(this, fakeLookup);
 /// ```
 class FakeDictionaryLookup extends DictionaryLookupService {
-  FakeDictionaryLookup(super.host, this._lookup);
+  FakeDictionaryLookup(super.host, this._lookup)
+    : super(isDictionaryPopupProcess: _mainProcess);
+
+  static bool _mainProcess() => false;
 
   final FakeLookup _lookup;
 

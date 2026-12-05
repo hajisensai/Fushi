@@ -3123,7 +3123,7 @@ class _HomePageState extends BasePageState<HomePage>
         await _managedVideoDownloadSourcesOrPrompt(context);
     if (!context.mounted || sources.isEmpty) return;
     final VideoAcquisitionService service = createAppVideoAcquisitionService(
-      appModel: appModelNoUpdate,
+      host: appModelNoUpdate,
       searchWorks: _productionVideoDiscoveryController.load,
       discoveryService: _videoDiscoveryService,
       registry: registry,
