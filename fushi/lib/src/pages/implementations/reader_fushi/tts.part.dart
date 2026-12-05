@@ -14,7 +14,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
   Future<TtsMediaVoiceScope> _ttsMediaVoiceScope() => resolveTtsMediaVoiceScope(
     appModel,
     widget.bookKey,
-    language: _contentLanguage,
+    language: _session.contentLanguage,
   );
 
   /// 本书朗读用的默认声音：本书 → 系列 + 语言 → 全局使用中。
@@ -236,7 +236,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     bool autoplay = true,
   }) async {
     if (!_moduleVisibility.isEnabled(ModuleId.listening)) return;
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     if (book == null) return;
     await appModel.audioCtrl.initialiseHandler();
     if (!mounted) return;
@@ -259,7 +259,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
       mediaIdentifier: 'fushi://book/${widget.bookKey}',
       isTtsSource: true,
       author: book.author,
-      coverPath: _bookCoverFilePath,
+      coverPath: _session.coverFilePath,
       statsMediaKey: widget.bookKey,
     );
 

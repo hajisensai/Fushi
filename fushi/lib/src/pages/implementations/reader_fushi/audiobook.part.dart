@@ -60,7 +60,7 @@ bool audiobookTextImagePauseEnabled({
 /// TODO-807　SRT 被动跨章导航目标决策（纯函数）。
 ///
 /// SRT 切章映射（[ReaderAudioCueSet.srtChapterOf]）的 value 是 [CuesToEpub.splitChapters] 的人工切章序号，
-/// 与 EPUB `_book!.chapters` 的真实 spine index **零映射**。把序号直接当 index
+/// 与 EPUB `_session.book!.chapters` 的真实 spine index **零映射**。把序号直接当 index
 /// 导航会滑到错误章——常是目录/nav 页（日文 EPUB spine 首项常是目录）。本函数
 /// 收口决策：
 ///   * [resolvedChapter] < 0（按 chapterHref / 正文都反查不到真实章）→ 返回 -1
@@ -467,14 +467,12 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     if (uid.isEmpty) return;
     final SrtBookRow? row = await appModel.database.getSrtBookByUid(uid);
     if (!mounted) return;
-    _explicitContentLanguage = row?.language;
-    final String? resolved = resolveContentLanguage(
-      explicit: _explicitContentLanguage,
+    final bool changed = _session.setExplicitContentLanguage(
+      row?.language,
       globalDefault: appModel.prefsRepo.defaultContentLanguage,
     );
-    appModel.currentLookupLanguage = resolved;
-    if (resolved == _contentLanguage) return;
-    _contentLanguage = resolved;
+    appModel.currentLookupLanguage = _session.contentLanguage;
+    if (!changed) return;
     _chapterContent.invalidateStyle();
   }
 
@@ -513,7 +511,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     }
 
     final String? bookKey = _audioCues.audiobookBookKey;
-    if (bookKey == null || _book == null) return;
+    if (bookKey == null || _session.book == null) return;
 
     final AudiobookRepository repo = AudiobookRepository(appModel.database);
     final List<AudioCue> allCues = await repo.cuesForBook(bookKey);
@@ -535,7 +533,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       controller.setChapterCues(allCues);
       return;
     }
-    final String chapterHref = _book!.chapters[_currentChapter].href;
+    final String chapterHref = _session.book!.chapters[_currentChapter].href;
     final List<AudioCue> chapterCues = await repo.cuesForChapter(
       bookKey: bookKey,
       chapterHref: chapterHref,
@@ -547,7 +545,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// 换算（BUG-2333：可匹配偏移不能直接当学习单位用）。章不在 / 映射表建不出 / 区间
   /// 不合法时返回 null。
   StudySpan? _studyRangeForAudioFragment(SubtitleRematchFragment frag) {
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     if (book == null ||
         frag.sectionIndex < 0 ||
         frag.sectionIndex >= book.chapters.length) {
@@ -571,7 +569,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         ? null
         : _chapterContent.servedHtml(filePath);
     if (served != null) return served.textMap;
-    final String html = _book!.chapters[section].html;
+    final String html = _session.book!.chapters[section].html;
     final ({String html, ChapterTextMap? map})? cached = _chapterTextMaps
         .remove(section);
     final ChapterTextMap? map = cached != null && identical(cached.html, html)
@@ -597,14 +595,14 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// 唯一匹配正文来取得字符锚，SRT 切章表仍使用章内分数。
   bool _restoreFromCurrentAudioCue() {
     final AudioCue? cue = _audiobook.controller?.cueAtCurrentPositionInBook();
-    if (cue == null || _book == null) return false;
+    if (cue == null || _session.book == null) return false;
 
     final SubtitleRematchFragment? frag = SubtitleRematchCodec.tryDecode(
       cue.textFragmentId,
     );
     if (frag != null &&
         frag.sectionIndex >= 0 &&
-        frag.sectionIndex < _book!.chapters.length) {
+        frag.sectionIndex < _session.book!.chapters.length) {
       // TODO-746: reuse the shared in-chapter progress helper (DRY). On initial
       // open a null (unknown char count) falls back to 0.0 = chapter start,
       // which is a sane initial anchor and preserves the original behaviour.
@@ -635,7 +633,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final int? srtChapter = _audioCues.srtChapterOf(cue.sentenceIndex);
     if (srtChapter != null) {
       final (int, int)? srtRange = _audioCues.srtChapterRange(srtChapter);
-      if (srtRange != null && srtChapter < _book!.chapters.length) {
+      if (srtRange != null && srtChapter < _session.book!.chapters.length) {
         final (int first, int last) = srtRange;
         // TODO-746: reuse the shared in-chapter progress helper (DRY). On
         // initial open a null (single-cue chapter) falls back to 0.0 =
@@ -681,11 +679,11 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   }
 
   int _chapterIndexForCue(AudioCue cue) {
-    if (_book == null) return -1;
+    if (_session.book == null) return -1;
     final String chapterHref = cue.chapterHref.trim();
     if (chapterHref.isEmpty) return -1;
-    for (int i = 0; i < _book!.chapters.length; i++) {
-      if (_book!.chapters[i].href == chapterHref) {
+    for (int i = 0; i < _session.book!.chapters.length; i++) {
+      if (_session.book!.chapters[i].href == chapterHref) {
         return i;
       }
     }
@@ -693,11 +691,11 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   }
 
   int _chapterIndexForText(String text) {
-    if (_book == null) return -1;
+    if (_session.book == null) return -1;
     final String needle = text.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (needle.length < 6) return -1;
-    for (int i = 0; i < _book!.chapters.length; i++) {
-      final String chapterText = _book!.chapterPlainText(i);
+    for (int i = 0; i < _session.book!.chapters.length; i++) {
+      final String chapterText = _session.book!.chapterPlainText(i);
       if (chapterText.contains(needle)) {
         return i;
       }
@@ -705,7 +703,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     return -1;
   }
 
-  /// TODO-807：把一条 SRT cue 反查回 `_book!.chapters` 的**真实** index。
+  /// TODO-807：把一条 SRT cue 反查回 `_session.book!.chapters` 的**真实** index。
   ///
   /// SRT 切章映射（[ReaderAudioCueSet.srtChapterOf]）的 value 是 [CuesToEpub.splitChapters] 的人工切章
   /// 序号，与 EPUB spine 无映射；直接当 chapters index 用会滑到错误章（常是
@@ -772,7 +770,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       if (frag == null && _audioCues.hasSrtChapterMap) {
         final int? cueChapter = _audioCues.srtChapterOf(cue.sentenceIndex);
         // TODO-807 根因：SRT 切章映射的 value 是 CuesToEpub.splitChapters
-        // 的「人工切章序号」（≤500cue/≤10min 切），与 _book!.chapters 的真实
+        // 的「人工切章序号」（≤500cue/≤10min 切），与 _session.book!.chapters 的真实
         // spine index 零映射。以前把 cueChapter 直接当 chapters index 喂给
         // _navigateToChapter → 跨章时滑到 chapters[cueChapter]，常命中目录/nav
         // 页（日文 EPUB spine 首项常是目录）。必须先把 cue 反查回真实章节
@@ -782,7 +780,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         final int navTarget = audiobookSrtCrossChapterTarget(
           resolvedChapter: realChapter,
           currentChapter: _currentChapter,
-          resolvedIsNav: _book?.isChapterNav(realChapter) ?? false,
+          resolvedIsNav: _session.book?.isChapterNav(realChapter) ?? false,
         );
         if (cueChapter != null && navTarget >= 0) {
           if (reveal && !_restoreInFlight) {
@@ -884,9 +882,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // （回调已排队）——正文不换章，放掉守卫。
     if (_lyrics.mode ||
         _restoreInFlight ||
-        _book == null ||
+        _session.book == null ||
         newSection < 0 ||
-        newSection >= _book!.chapters.length) {
+        newSection >= _session.book!.chapters.length) {
       _audiobook.controller?.cancelChapterTransition();
       return;
     }
@@ -894,7 +892,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // 但若该 index 指向 EPUB 目录/nav 页（spine 含目录页时），导航过去就把用户
     // 甩到目录。命中 nav 页则保位不跳（取消跳章守卫、保留当前章），与「反查不到
     // 不跳」语义一致，绝不归零到 index 0。
-    if (_book!.isChapterNav(newSection)) {
+    if (_session.book!.isChapterNav(newSection)) {
       _audiobook.controller?.cancelChapterTransition();
       return;
     }
@@ -977,7 +975,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   Future<bool> _pauseThroughImageOnlyChapters(int targetSection) async {
     final AudiobookPlayerController? controller = _audiobook.controller;
     if (controller == null ||
-        _book == null ||
+        _session.book == null ||
         _audiobook.imageChapterPauseInFlight) {
       return false;
     }
@@ -985,9 +983,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       fromChapter: _currentChapter,
       toChapter: targetSection,
       pauseSec: controller.imagePauseSec.value,
-      chapterCount: _book!.chapters.length,
-      isImageOnly: _book!.isImageOnlyChapter,
-      isNav: _book!.isChapterNav,
+      chapterCount: _session.book!.chapters.length,
+      isImageOnly: _session.book!.isImageOnlyChapter,
+      isNav: _session.book!.isChapterNav,
     );
     if (imageChapters.isEmpty) return false;
     _audiobook.beginImageChapterPause();
@@ -1041,7 +1039,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // （`_currentChapter` 不再跟随音频），越界目标要从当前句所在章算，否则在全书
     // 首 / 末句按上一句 / 下一句会把音频甩到正文停着的那一章旁边。
     final int targetSec = _readingChapter + delta;
-    if (_book == null || targetSec < 0 || targetSec >= _book!.chapters.length) {
+    if (_session.book == null ||
+        targetSec < 0 ||
+        targetSec >= _session.book!.chapters.length) {
       return;
     }
     final List<AudioCue> targetCues = controller.sentenceAudioCuesForSection(
@@ -1278,7 +1278,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
   void _syncCueSentence() {
     final AudioCue? cue = _audiobook.lookupCue;
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     final String cueText = cue == null
         ? ''
         : _lyrics.mode && book != null
@@ -2168,7 +2168,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
           prefs: appModel.prefsRepo,
           bookKey: widget.bookKey,
           repo: repo,
-          extractDir: _extractDir,
+          extractDir: _session.extractDir,
         ),
       ),
     );
@@ -2206,7 +2206,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
     if (outcome == null || !mounted) return;
 
-    // 正文被重建 = 本页持有的解析树（_book / 章节 / WebView 里那份 HTML）整体作废。
+    // 正文被重建 = 本页持有的解析树（_session.book / 章节 / WebView 里那份 HTML）整体作废。
     // 就地热换正文要重跑开书全流程（解析 -> 分页 -> 恢复位置），而恢复锚点本身也
     // 已经失效；退回书架让用户重开是唯一不会读到半新半旧内容的做法。
     if (outcome.bodyRebuilt) {

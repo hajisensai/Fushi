@@ -232,7 +232,9 @@ void main() {
     );
     expect(
       compactCode(methodBody(code, 'bool get _acceptsPositionWrites =>')),
-      contains(compactCode('!_suppressPositionPersist && _bookUid != null;')),
+      contains(
+        compactCode('!_suppressPositionPersist && _session.uid != null;'),
+      ),
       reason: 'BUG-459 临时浏览不落盘、缺 uid 不写：驱动器在发 PersistIssued 前问它',
     );
     expect(

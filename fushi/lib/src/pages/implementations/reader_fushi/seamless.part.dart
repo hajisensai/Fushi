@@ -13,7 +13,7 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
   ({bool active, int index, List<ReaderSeamlessChapterEntry> order})
   _seamlessEngineConfig({required bool continuousMode}) {
     final ReaderSettings s = _settings!;
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     final bool active =
         book != null &&
         readerSeamlessChaptersActive(
@@ -28,7 +28,7 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
         order: const <ReaderSeamlessChapterEntry>[],
       );
     }
-    final EpubSpreadMap? map = _spreadMap;
+    final EpubSpreadMap? map = _session.spreadMap;
     return (
       active: true,
       index: _currentChapter,
@@ -45,7 +45,7 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
     required int from,
     required int seq,
   }) async {
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     final InAppWebViewController? controller = _controller;
     if (!mounted || book == null || controller == null) return;
     final bool valid =
@@ -86,7 +86,7 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
     _pageTurn.enterSeamlessSection(fromChapter: from, toChapter: to);
     if (_jumpTargetSpan?.chapter != to) _jumpTargetSpan = null;
     _preciseLocateQueue.clear();
-    _onlineMissingImages?.show(to);
+    _session.missingImages?.show(to);
     _rebuild(() {});
 
     bool stale() =>

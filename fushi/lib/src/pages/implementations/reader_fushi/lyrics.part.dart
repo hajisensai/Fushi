@@ -255,7 +255,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
 
     final String html = LyricsModeHtml.generate(
       cues: _lyrics.cueList,
-      book: _book,
+      book: _session.book,
       currentIndex: cueWindow.currentIndex,
       loadGeneration: loadGeneration,
       documentId: documentId,
@@ -285,7 +285,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       followLabel: t.audiobook_follow_audio,
       // 标点字形 / 竖排朝向与正文同源（BUG-3281）：同一份内容语言字体链、同一个
       // 竖排字形朝向设置。
-      contentLanguage: _contentLanguage,
+      contentLanguage: _session.contentLanguage,
       verticalTextOrientation:
           ReaderFushiSource.readerSettings?.verticalTextOrientation ?? 'mixed',
       keyBridgeScript: webViewKeyBridgeScript(
@@ -590,7 +590,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         length: range.length,
       );
     }
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     if (book == null) return null;
     int chapter = _audioCues.srtChapterOf(cue.sentenceIndex) ?? -1;
     if (chapter < 0) chapter = _chapterIndexForCue(cue);
@@ -688,12 +688,12 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   }
 
   LyricsPlayerData _lyricsPlayerData(AudiobookPlayerController ctrl) {
-    final String? coverPath = _bookCoverFilePath;
+    final String? coverPath = _session.coverFilePath;
     final ImageProvider? cover = coverPath == null
         ? null
         : FileImage(File(coverPath));
     return LyricsPlayerData(
-      title: _book?.title ?? '',
+      title: _session.book?.title ?? '',
       cover: cover,
       isPlaying: ctrl.isPlaying,
       // 查词临时暂停 + 关弹窗后恢复在途（播放器异步起播）都算「按住」：这期间覆盖层
@@ -707,7 +707,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       // 同一份跳转记录在全书音频时间轴上的刻度（与迷你播放条 / 有声书面板同源）。
       jumpMarks: _audioJumpMarks(),
       // 章名跟当前句走（正文停在进歌词时的章，不代表音频所在章）。
-      chapterLabel: _book == null ? null : _currentChapterLabel(),
+      chapterLabel: _session.book == null ? null : _currentChapterLabel(),
       statsTimerPaused: _studyClock.manualPause,
       illustrations: _lyrics.illustrations
         // 提示方式随设置面板实时生效（只影响之后的自动弹出，不通知监听者）。
@@ -991,7 +991,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       () => runAudiobookSubtitleExport(
         cues: cues,
         audioPaths: audioPaths,
-        title: _book?.title ?? '',
+        title: _session.book?.title ?? '',
       ),
     );
   }
@@ -1177,12 +1177,12 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     final String rows = forward
         ? LyricsModeHtml.cueRowsHtml(
             cues: all.sublist(end, newEnd),
-            book: _book,
+            book: _session.book,
             before: all[end - 1],
           )
         : LyricsModeHtml.cueRowsHtml(
             cues: all.sublist(newStart, start),
-            book: _book,
+            book: _session.book,
             after: all[start],
           );
     final int keptStart = newStart + trimHead;
@@ -1356,7 +1356,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 当前播放位置定好「已听到」的基线（基线之前的插图不弹出）。
   Future<void> _prepareLyricsIllustrations() async {
     final int generation = _lyrics.beginIllustrationProbe();
-    final OpenedEpubBook? opened = _openedBook;
+    final OpenedEpubBook? opened = _session.opened;
     if (opened == null) return;
     final EpubBook book = opened.book;
     final String extractDir = opened.root.directory;
@@ -1819,7 +1819,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         ? -1
         : _lyrics.cueList.indexOf(anchor);
     final AudiobookPlayerController? audioController = _audiobook.controller;
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     final ({List<MiningDraftSentence> prev, List<MiningDraftSentence> next})
     context = cueContextDraftSentences(
       cues: _lyrics.cueList,

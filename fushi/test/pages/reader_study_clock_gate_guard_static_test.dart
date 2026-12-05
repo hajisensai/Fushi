@@ -369,25 +369,41 @@ void main() {
         contains('onTogglePause: _studyClock.toggleManualPause,'),
       );
       expect(statistics, isNot(contains('_studyClock.whilePaused(')));
+      // 面板会话的停表在 ReaderPanelController（G6）：按种类判、去重、执行；页面
+      // 注入「统计不停表」与「执行 = 阅读时钟的一层停表」。
       final String hold = compactCode(
-        methodBody(corpus, 'void _syncPanelClockHold('),
+        methodBody(corpus, 'void _syncClockHold('),
       );
-      expect(hold, contains('kind!=null&&kind!=_kReaderPanelStatistics'));
-      expect(hold, contains('if(want==_panelHoldsClock)return;'));
-      expect(hold, contains('_studyClock.holdModal(want);'));
+      expect(hold, contains('kind!=null&&_kindHoldsClock(kind)'));
+      expect(hold, contains('if(want==_holdsClock)return;'));
+      expect(hold, contains('_holdModal(want);'));
+      expect(
+        compactCode(corpus),
+        contains('kindHoldsClock:(Stringkind)=>kind!=_kReaderPanelStatistics,'),
+      );
+      expect(compactCode(corpus), contains('holdModal:_studyClock.holdModal,'));
+      final String attach = compactCode(methodBody(corpus, 'void attach('));
+      expect(attach, contains('_syncClockHold(kind.value);'));
+      expect(attach, contains('kind.addListener(_onKindChanged);'));
+      expect(
+        compactCode(methodBody(corpus, 'void _onKindChanged(')),
+        contains('_syncClockHold(kind.value);'),
+      );
+      final String end = compactCode(methodBody(corpus, 'void endSession('));
+      expect(end, contains('kind.removeListener(_onKindChanged);'));
+      expect(end, contains('_syncClockHold(null);'));
       final String holdModal = compactCode(
         methodBody(corpus, 'void holdModal('),
       );
       expect(holdModal, contains('_modalDepth+=hold?1:-1;'));
       expect(holdModal, contains('sync()'));
       final String panel = methodBody(corpus, 'Future<void> _openReaderPanel(');
-      expect(panel, contains('_syncPanelClockHold(kind)'));
-      expect(panel, contains('_syncPanelClockHold(notifier.value)'));
+      expect(panel, contains('_panel.attach(notifier)'));
       expect(panel, contains('notifier.addListener(onKindChanged)'));
       expect(panel, contains('notifier.removeListener(onKindChanged)'));
       expect(
         panel.substring(panel.indexOf('finally')),
-        contains('_syncPanelClockHold(null)'),
+        contains('_panel.endSession(notifier)'),
       );
       // 侧板路由本身也是盖住阅读器的模态路由：切到统计页时必须豁免，否则统一判据
       // 照样把表停住（BUG-3994）。豁免随路由构造带上（开关在事件里切），推路由当帧

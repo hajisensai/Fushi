@@ -33,7 +33,9 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
   /// 读不到退回最近一次采样缓存。
   Future<({int chapter, double progress, int charOffset})?>
   _sampleTextPosition() async {
-    if (_book == null || _restoreInFlight || !_readerContentReady) return null;
+    if (_session.book == null || _restoreInFlight || !_readerContentReady) {
+      return null;
+    }
     if (_cueOwnsReadingPosition) {
       final ({int section, double progress, int charOffset})? cue =
           _readingPositionFromCurrentCue();
@@ -221,8 +223,10 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
       ctrl.snapReaderToAudio();
       return;
     }
-    if (_book == null) return;
-    if (point.chapter < 0 || point.chapter >= _book!.chapters.length) return;
+    if (_session.book == null) return;
+    if (point.chapter < 0 || point.chapter >= _session.book!.chapters.length) {
+      return;
+    }
     if (_lyrics.mode) {
       // 歌词模式里没有正文视口可恢复：正文点落到覆盖它的那句（与歌词模式跳收藏
       // 同一条 skipToCue 路）；该处没有对齐到句子就落该章首句。

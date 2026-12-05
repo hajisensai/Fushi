@@ -82,7 +82,7 @@ void main() {
       reason: '补算落定后必须清账本（并集 + 当前单元），杜绝统计 spike / 旧坐标残留',
     );
     expect(
-      containsCodeLine(body, 'identical(_book, book)'),
+      containsCodeLine(body, 'identical(_session.book, book)'),
       isTrue,
       reason: '只在仍是同一本书时采用补算结果（防换书竞态）',
     );

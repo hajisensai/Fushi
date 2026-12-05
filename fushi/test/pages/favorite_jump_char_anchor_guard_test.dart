@@ -120,7 +120,7 @@ void main() {
       contains(
         compactCode(
           'bool get _acceptsPositionWrites => '
-          '!_suppressPositionPersist && _bookUid != null;',
+          '!_suppressPositionPersist && _session.uid != null;',
         ),
       ),
       reason: '临时浏览跳转（_suppressPositionPersist）必须挡在落库之前',

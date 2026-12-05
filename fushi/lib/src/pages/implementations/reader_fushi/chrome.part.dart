@@ -161,7 +161,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   File? _readerImageFileForUrl(String imgUrl) {
     final Uri? uri = Uri.tryParse(imgUrl);
-    final EpubExtractRoot? root = _extractRoot;
+    final EpubExtractRoot? root = _session.root;
     if (uri == null || root == null) return null;
     if (uri.host != ReaderFushiSource.kHost) return null;
     if (!uri.path.startsWith('/epub/')) return null;
@@ -412,8 +412,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
   Future<void> _handleSelectionMenu(ReaderSelectionData data) async {
     if (!mounted) return;
     final ModalRoute<Object?>? owner = ModalRoute.of(context);
-    if (_sideSheetOpen ||
-        _appearanceSheetOpen ||
+    if (_panel.sideSheetOpen ||
+        _panel.sessionOpen ||
         _studyClock.modalHeld ||
         (owner != null && !owner.isCurrent)) {
       // A delayed WebView message must not recreate controls over another route.
@@ -1042,7 +1042,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 歌词模式插图大图浏览「点一下揭开」共用这一条，揭开状态在各表面之间一致。
   void _markReaderImageRevealed(String key) {
     if (!_revealedImageKeys.add(key)) return;
-    final String? bookUid = _bookUid;
+    final String? bookUid = _session.uid;
     if (bookUid != null) {
       unawaited(
         appModel.database.markImageRevealed(
@@ -1072,13 +1072,13 @@ extension _ReaderChrome on _ReaderFushiPageState {
   }
 
   Future<void> _openGallery() async {
-    final OpenedEpubBook? opened = _openedBook;
+    final OpenedEpubBook? opened = _session.opened;
     if (opened == null) return;
     final EpubBook book = opened.book;
     await _clearReaderAppSelection();
     if (!mounted) return;
     final List<EpubImageRef> images = await opened.images();
-    if (!mounted || !identical(_book, book)) return;
+    if (!mounted || !identical(_session.book, book)) return;
     final int currentChapter = _currentChapter;
     final List<TtuTocEntry> toc = _buildTtuToc();
     // 章内位置也要带过去：插图册与书架端插图库用同一把尺判「读到没读到」
@@ -1115,7 +1115,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
               onRevealImage: _markReaderImageRevealed,
               onUnrevealImage: (String key) {
                 if (!_revealedImageKeys.remove(key)) return;
-                final String? bookUid = _bookUid;
+                final String? bookUid = _session.uid;
                 if (bookUid != null) {
                   unawaited(
                     appModel.database.unmarkImageRevealed(bookUid, key),
@@ -1921,7 +1921,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       // 用户反馈「歌词模式没有跳章节按钮」（BUG-2596）——旧码把它和图集一起藏掉。
       case ReaderControlItem.navigation:
         return true;
-      // 书签与收藏句：书签需要书的稳定 uid（[_bookUid]），收藏句不需要——uid 缺失时
+      // 书签与收藏句：书签需要书的稳定 uid（[_session.uid]），收藏句不需要——uid 缺失时
       // 面板只显示收藏句，按钮照样有用，故恒渲染（歌词模式书签按当前句定位）。
       case ReaderControlItem.bookmarks:
         return true;
@@ -2063,7 +2063,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         // 书名不是按钮：顶栏由 showsTitle 决定画不画，底栏槽位不接受它。
         return ReaderHeaderAction(
           icon: FushiIcons.title,
-          label: _book?.title ?? '',
+          label: _session.book?.title ?? '',
           onPressed: null,
         );
       case ReaderControlItem.audiobook:
@@ -2311,8 +2311,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
             .round();
     return <String, Object?>{
       'itemKind': 'book',
-      'itemId': _bookUid ?? widget.bookKey,
-      'itemTitle': _book?.title,
+      'itemId': _session.uid ?? widget.bookKey,
+      'itemTitle': _session.book?.title,
       'position': 'chapter ${_currentChapter + 1} · $pct%',
       if (audio != null && audio.isPlaying)
         // 汇点：AI 上下文里的播放位置文本（显示）。
@@ -2464,8 +2464,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
   // dropped, which used to shove the real first chapter into row 0 and make a
   // "Cover" tap jump to chapter 1).
   int _tocHrefToChapterIndex(String? href) {
-    if (_book == null) return -1;
-    return _book!.chapterIndexForHref(href);
+    if (_session.book == null) return -1;
+    return _session.book!.chapterIndexForHref(href);
   }
 
   Future<void> _showAppearanceSheet({
@@ -2491,13 +2491,13 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 打开（或原地切换到）[kind] 面板。
   ///
-  /// 面板已开着 → 只改 [_panelKind]，路由不动、内容交叉淡入（约定「从一个切到
+  /// 面板已开着 → 只改种类（[ReaderPanelController.switchTo]），路由不动、内容交叉淡入（约定「从一个切到
   /// 另一个不关再开」）。否则开一条侧板路由（宽窗贴边 / 窄窗底部 sheet，各平台
   /// 共用；停靠边是用户在设置页头换过的那一侧，默认右）。
   ///
   /// 停表：导航 / 有声书 / 设置压着正文期间停表（BUG-2208），统计侧板不停表
   /// （它自己画实时秒表）——按当前种类实时持有 / 释放阅读时钟的一层停表
-  /// （[_syncPanelClockHold]），切换种类时跟着变。
+  /// （[ReaderPanelController.attach]），切换种类时跟着变。
   ///
   /// [navLanding]：导航面板直接落在哪一页（工具栏「书签」键 → 书签段；歌词模式
   /// 「进度跳转」键 → 「按字数跳转」所在的搜索页）。只作用于本次会话里**第一次**
@@ -2508,18 +2508,16 @@ extension _ReaderChrome on _ReaderFushiPageState {
     String? initialSettingsTab,
     _ReaderNavLanding navLanding = _ReaderNavLanding.contents,
   }) async {
-    if (_settings == null || _controller == null || _book == null) return;
-    final ValueNotifier<String>? live = _panelKind;
-    if (live != null) {
-      live.value = kind;
+    if (_settings == null || _controller == null || _session.book == null) {
       return;
     }
+    if (_panel.switchTo(kind)) return;
     // 重入守卫：快速连点时按钮按下到 show 之间的 DB 读 await 期间会二次进入、弹出
-    // 两个面板。标志置位必须在第一个 await 之前，复位放 finally（异常也复位）。
-    if (_appearanceSheetOpen) return;
-    // BUG-969：_rebuild 让顶部进度 pill 在抽屉打开期间摘掉 BackdropFilter blur
+    // 两个面板。会话置位必须在第一个 await 之前，复位放 finally（异常也复位）。
+    // BUG-969：置位后重建，让顶部进度 pill 在抽屉打开期间摘掉 BackdropFilter blur
     // （见 _buildTopProgressBar / topProgressPillShowsBlur），关闭后再挂回。
-    _rebuild(() => _appearanceSheetOpen = true);
+    if (!_panel.tryBeginSession()) return;
+    _rebuild(() {});
     final ValueNotifier<String> notifier = ValueNotifier<String>(kind);
     // 侧板路由本身也是盖住阅读器的模态路由：原地切到统计页（它自己画实时秒表）时
     // 豁免学习计时。豁免随路由构造带上（StudyClockTransparentSettings.when），推路由
@@ -2529,7 +2527,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
     void onKindChanged() {
       statisticsShown.value = notifier.value == _kReaderPanelStatistics;
-      _syncPanelClockHold(notifier.value);
     }
 
     try {
@@ -2544,14 +2541,15 @@ extension _ReaderChrome on _ReaderFushiPageState {
       // 重新初始化，所以加 / 删必须同步写回这里（见 [_buildQuickSettingsSheet] 的
       // 包装回调），否则切走再切回导航会退回打开时的旧列表。「当前页区间」不在这里
       // 取快照：有声书跟读 / 改排版都会在面板开着时挪页，由 sheet 用到时现取。
-      final List<Bookmark> bookmarks = _bookUid == null
+      final List<Bookmark> bookmarks = _session.uid == null
           ? <Bookmark>[]
           : List<Bookmark>.of(await _bookmarksForBook());
       if (!mounted) return;
       _ReaderNavLanding landingPending = navLanding;
-      _panelKind = notifier;
-      _syncPanelClockHold(kind);
+      // 先挂豁免监听再交给面板 controller：换种类时先改豁免、再改停表（与合并前
+      // 同一监听里的顺序一致）。
       notifier.addListener(onKindChanged);
+      _panel.attach(notifier);
       await _presentSideSheet(
         side: ReaderSideSheetSide.right,
         movableSettings: true,
@@ -2603,24 +2601,13 @@ extension _ReaderChrome on _ReaderFushiPageState {
       _studyClock.refreshIdleTimeout();
     } finally {
       notifier.removeListener(onKindChanged);
-      if (identical(_panelKind, notifier)) _panelKind = null;
-      _syncPanelClockHold(null);
       // notifier / statisticsShown 不 dispose：路由 Future 在反向转场之前完成，内容
       // （及其 ValueListenableBuilder 监听）在转场期间仍挂着，提前 dispose 会断言；
       // studyCoverTracker 在路由出栈（didPop）时已退订 statisticsShown。
-      _appearanceSheetOpen = false;
+      _panel.endSession(notifier);
       // 复位后重建把 blur 挂回 pill（dispose 后不能 setState，纯赋值已够）。
       if (mounted) _rebuild(() {});
     }
-  }
-
-  /// 面板会话按当前种类持有 / 释放一层停表（统计侧板不停表）。[kind] 为 null
-  /// = 会话结束。
-  void _syncPanelClockHold(String? kind) {
-    final bool want = kind != null && kind != _kReaderPanelStatistics;
-    if (want == _panelHoldsClock) return;
-    _panelHoldsClock = want;
-    _studyClock.holdModal(want);
   }
 
   /// 侧板旁的面板切换工具栏（宽 / 平板档）：导航 /（有声书）/ 阅读设置 / 统计。
@@ -2713,13 +2700,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
     ValueListenable<bool>? studyClockTransparentWhen,
   }) async {
     _cancelChromeAutoHide();
-    // BUG-2276：透明遮罩形态开始 / 结束的唯一两点。旗只在这里翻，
-    // [_closeSideSheetForWebViewPointer] 只读，不存在第二个所有者。
+    // BUG-2276：透明遮罩形态开始 / 结束的唯一两点在
+    // [ReaderPanelController.whileSideSheet]，[_closeSideSheetForWebViewPointer] 只读。
     // 面板关闭（任何退出路径）后把键盘焦点还给正文 / WebView 键盘桥
     // （focus-ownership.md：覆盖层一律经 guardOverlay 归还）。窄窗（手机竖屏）
     // 面板从底部升起，宽窗贴边（readerPanelPresentationFor）。
-    _sideSheetOpen = true;
-    try {
+    await _panel.whileSideSheet(() async {
       // BUG-3059: DOM grips and the host action bar share this route boundary.
       await _clearReaderAppSelection();
       if (!mounted) return;
@@ -2744,9 +2730,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
           builder: builder,
         );
       });
-    } finally {
-      _sideSheetOpen = false;
-    }
+    });
   }
 
   /// BUG-2276：正文 WebView 上报的一次点击落在「侧抽屉正压着正文」的状态里时，
@@ -2761,7 +2745,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     if (!mounted) return false;
     final ModalRoute<Object?>? owner = ModalRoute.of(context);
     if (!readerWebViewPointerClosesSideSheet(
-      sideSheetOpen: _sideSheetOpen,
+      sideSheetOpen: _panel.sideSheetOpen,
       readerRouteIsCurrent: owner == null || owner.isCurrent,
     )) {
       return false;
@@ -2791,8 +2775,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
       controller: _audiobook.controller,
       toc: toc,
       nsfw: MediaNsfwTarget.book(widget.bookKey),
-      coverPath: _bookCoverFilePath,
-      readerProgress: (_readingChapter, _book!.chapters.length),
+      coverPath: _session.coverFilePath,
+      readerProgress: (_readingChapter, _session.book!.chapters.length),
       readerCharOffset: _readingTocCharOffset,
       onJumpSection: (int index, String? fragment) async {
         await _jumpToChapterAnchor(
@@ -2820,7 +2804,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       initialSubPage: initialSubPage,
       onStyleChanged: _applyStylesLive,
       onThemeChanged: _onThemeChanged,
-      extractDir: _extractDir,
+      extractDir: _session.extractDir,
       onReloadChapter: _reloadWithCurrentSettings,
       onLyricsReload: _loadLyricsPage,
       // 「听书」关掉时三个有声书回调一律传 null——面板侧已有「回调为空就不渲染
@@ -2885,7 +2869,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       // 文档。书内搜索仍只在正文接（歌词模式的「搜索」页搜字幕 cue，见下）。
       onJumpToCharOffset: (int globalOffset) =>
           _jumpToGlobalCharOffset(globalOffset),
-      epubBook: _book,
+      epubBook: _session.book,
       chapterLabel: _currentChapterLabel(),
       onSearchJump: _lyrics.mode ? null : _jumpToSearchResult,
       favoriteSentences: favorites,
@@ -2912,17 +2896,17 @@ extension _ReaderChrome on _ReaderFushiPageState {
       bookmarks: bookmarks,
       openBookmarks: navLanding == _ReaderNavLanding.bookmarks,
       openPositionJump: navLanding == _ReaderNavLanding.positionJump,
-      resolveBookmarkPage: _bookUid == null
+      resolveBookmarkPage: _session.uid == null
           ? null
           : () async => (await _bookmarkPagePosition())?.range,
-      onAddBookmark: _bookUid == null
+      onAddBookmark: _session.uid == null
           ? null
           : () async {
               final Bookmark? added = await _addBookmarkAtCurrentPosition();
               if (added != null) bookmarks.insert(0, added);
               return added;
             },
-      onDeleteBookmark: _bookUid == null
+      onDeleteBookmark: _session.uid == null
           ? null
           : (Bookmark bookmark) async {
               await _deleteBookmark(bookmark);
@@ -2932,7 +2916,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
                     (b.id != null && b.id == bookmark.id),
               );
             },
-      onJumpToBookmark: _bookUid == null ? null : _jumpToBookmark,
+      onJumpToBookmark: _session.uid == null ? null : _jumpToBookmark,
       bookmarkChapterLabel: (Bookmark bm) => _currentChapterLabelFor(
         bm.sectionIndex,
         charOffset: bm.charOffset >= 0 ? bm.charOffset : null,
@@ -3002,7 +2986,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
       ),
       locationLabel: (AudioCue cue) {
         final String chapter = chapterLabels.putIfAbsent(cue.chapterHref, () {
-          final int section = _book?.chapterIndexForHref(cue.chapterHref) ?? -1;
+          final int section =
+              _session.book?.chapterIndexForHref(cue.chapterHref) ?? -1;
           return section < 0 ? '' : _currentChapterLabelFor(section);
         });
         final String time = FushiTimeFormat.clockPadded(
@@ -3031,8 +3016,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 开书后装载同合集卷上下文；当前书的已解析结构 seed 进缓存（不重复解析）。
   Future<void> _loadVolumeContext(FushiDatabase db) async {
-    final String? uid = _bookUid;
-    final OpenedEpubBook? opened = _openedBook;
+    final String? uid = _session.uid;
+    final OpenedEpubBook? opened = _session.opened;
     if (uid == null || opened == null) return;
     try {
       final ReaderVolumeContext? ctx = await loadReaderVolumeContext(
@@ -3040,8 +3025,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         bookUid: uid,
       );
       if (!mounted || ctx == null) return;
-      _volumeBooks.seed(ctx.current, opened);
-      _volumeContext = ctx;
+      _session.adoptVolumeContext(ctx, opened);
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.loadVolumeContext', e, stack);
     }
@@ -3049,9 +3033,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 兄弟卷目录（不可查看的 PDF / 漫画卷给空表 → 面板只剩「打开本卷」）。
   Future<List<TtuTocEntry>> _volumeTocOf(int volume) async {
-    final ReaderVolume v = _volumeContext!.volumes[volume];
+    final ReaderVolume v = _session.volumeContext!.volumes[volume];
     if (!v.canPeek) return const <TtuTocEntry>[];
-    final OpenedEpubBook opened = await _volumeBooks.bookFor(v);
+    final OpenedEpubBook opened = await _session.volumeBooks.bookFor(v);
     return buildTtuTocForBook(
       opened.book,
       autoLabel: (int n) => t.auto_chapter(n: n),
@@ -3059,7 +3043,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   }
 
   ReaderTocVolumeSwitch? _tocVolumeSwitch() {
-    final ReaderVolumeContext? ctx = _volumeContext;
+    final ReaderVolumeContext? ctx = _session.volumeContext;
     if (ctx == null) return null;
     return ReaderTocVolumeSwitch(
       labels: <String>[for (final ReaderVolume v in ctx.volumes) v.title],
@@ -3071,7 +3055,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   }
 
   ReaderGalleryVolumeSwitch? _galleryVolumeSwitch(BuildContext routeContext) {
-    final ReaderVolumeContext? ctx = _volumeContext;
+    final ReaderVolumeContext? ctx = _session.volumeContext;
     if (ctx == null) return null;
     return ReaderGalleryVolumeSwitch(
       labels: <String>[for (final ReaderVolume v in ctx.volumes) v.title],
@@ -3084,7 +3068,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             fileForRef: _noVolumeImage,
           );
         }
-        final OpenedEpubBook opened = await _volumeBooks.bookFor(v);
+        final OpenedEpubBook opened = await _session.volumeBooks.bookFor(v);
         return ReaderGalleryVolumeImages(
           images: await opened.images(),
           fileForRef: (EpubImageRef ref) => volumeImageFile(v, ref),
@@ -3117,7 +3101,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 无章内锚，跨卷只能到章首）。调用方须先 pop 自己的面板 / 画廊路由，让阅读器
   /// 路由回到栈顶。与返回键共用 [_popInProgress] 单飞门（只上不下：跑完本页就没了）。
   Future<void> _switchToVolume(int volume, {int? chapterIndex}) async {
-    final ReaderVolumeContext? ctx = _volumeContext;
+    final ReaderVolumeContext? ctx = _session.volumeContext;
     if (ctx == null || volume == ctx.currentIndex || !mounted) return;
     if (_popInProgress) return;
     _popInProgress = true;
@@ -3198,7 +3182,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 只给章号会落到该章的**第一话**，要分清第几话必须带章内位置——旧实现从目录
   /// 末尾往前找第一个 `index <= 章号` 的条目，同章多条时永远命中最后一话。
   String _currentChapterLabelFor(int chapterIndex, {int? charOffset}) {
-    if (_book == null) return '';
+    if (_session.book == null) return '';
     final List<TtuTocEntry> toc = _buildTtuToc();
     final int? entry = resolveCurrentTocEntry(toc, chapterIndex, charOffset);
     if (entry != null) return toc[entry].label;
@@ -3215,7 +3199,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     if (committed.charOffset >= 0) return committed.charOffset;
     final String? fragment = _position.state.target.fragment;
     if (fragment != null) {
-      final int? anchor = _tocAnchorCharOffsetFor(chapter, fragment);
+      final int? anchor = _session.tocAnchorCharOffsetFor(chapter, fragment);
       if (anchor != null) return anchor;
     }
     if (chapter >= 0 &&
@@ -3227,30 +3211,17 @@ extension _ReaderChrome on _ReaderFushiPageState {
     return null;
   }
 
-  /// 目录锚点 `fragment` 在章 [chapter] 内的字符偏移（后台算好的
-  /// [_tocAnchorCharOffsets]）；没算好 / 不是这本书 / 锚点找不到时 null。
-  int? _tocAnchorCharOffsetFor(int chapter, String fragment) {
-    if (!identical(_tocAnchorOffsetsBook, _book)) return null;
-    return _tocAnchorCharOffsets?[tocAnchorKey(chapter, fragment)];
-  }
-
   /// 压平后的目录。顶栏章名每帧都要查它（[_currentChapterLabelFor]），而压平要走
-  /// 整棵 TOC 树并逐条解析 href → 章号，故按书缓存：它只依赖 [_book]（`toc` 与
-  /// `chapterIndexForHref` 都是书自身的只读数据），换书才失效，重排版/换样式不影响。
-  List<TtuTocEntry> _buildTtuToc() {
-    final List<TtuTocEntry>? cached = _ttuTocCache;
-    if (cached != null && identical(_ttuTocCacheBook, _book)) return cached;
-    final List<TtuTocEntry> built = _flattenTtuToc();
-    _ttuTocCache = built;
-    _ttuTocCacheBook = _book;
-    return built;
-  }
+  /// 整棵 TOC 树并逐条解析 href → 章号，故按书缓存在会话里
+  /// （[ReaderBookSession.flatToc]）：它只依赖书（`toc` 与 `chapterIndexForHref` 都是
+  /// 书自身的只读数据）与锚点偏移，换书才失效，重排版/换样式不影响。
+  List<TtuTocEntry> _buildTtuToc() => _session.flatToc(_flattenTtuToc);
 
-  List<TtuTocEntry> _flattenTtuToc() {
-    final List<EpubTocItem> toc = _book!.toc;
+  List<TtuTocEntry> _flattenTtuToc(EpubBook book) {
+    final List<EpubTocItem> toc = book.toc;
     if (toc.isEmpty) {
       return List<TtuTocEntry>.generate(
-        _book!.chapters.length,
+        book.chapters.length,
         (i) => TtuTocEntry(
           index: i,
           label: t.auto_chapter(n: i + 1),
@@ -3263,7 +3234,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     return flattenTtuTocEntries(
       toc,
       _tocHrefToChapterIndex,
-      anchorCharOffset: _tocAnchorCharOffsetFor,
+      anchorCharOffset: _session.tocAnchorCharOffsetFor,
     );
   }
 
@@ -3386,7 +3357,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       child: RepaintBoundary(
         child: ReaderDesktopHeader(
           key: const ValueKey<String>('fushi_desktop_header'),
-          title: layout.showsTitle ? (_book?.title ?? '') : '',
+          title: layout.showsTitle ? (_session.book?.title ?? '') : '',
           // 章名跟着书名这颗槽位开关一起开合（同一个标题槽），歌词模式下没有「当前
           // 章」可言（文档换成了歌词）——那时只留书名。
           chapter: layout.showsTitle && !_lyrics.mode
@@ -3450,7 +3421,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             // 标题压在正文上：Apple 也垫底（反馈 -JpWlEuH5N）。
             titleBacking: true,
             leading: leading,
-            title: layout.showsTitle ? (_book?.title ?? '') : '',
+            title: layout.showsTitle ? (_session.book?.title ?? '') : '',
             // 章名跟着书名这颗槽位开关一起开合；歌词模式下没有「当前章」可言。
             subtitle: layout.showsTitle && !_lyrics.mode
                 ? _currentChapterLabel()
@@ -3514,7 +3485,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             key: const ValueKey<String>('fushi_play_bar'),
             controller: ctrl,
             showPlayButton: true,
-            coverPath: _bookCoverFilePath,
+            coverPath: _session.coverFilePath,
             chapterLabel: _lyrics.mode ? null : _currentChapterLabel(),
             skipActionSeconds: ReaderFushiSource.instance.skipActionSeconds,
             invertSkip: ReaderFushiSource.instance.invertAudiobookSkipDirection,
@@ -3595,7 +3566,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 统计侧板内容（[_openReaderPanel] 的 statistics 种类）。
   Widget _buildStatisticsSheet() {
     return ReaderStatisticsSheet(
-      bookTitle: _book?.title ?? '',
+      bookTitle: _session.book?.title ?? '',
       sessionTotals: _studyClock.sessionTotals,
       loadBookTotals: _loadReaderBookStatTotals,
       progress: () => (
@@ -3643,7 +3614,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
           prefs: appModel.prefsRepo,
           bookKey: widget.bookKey,
           repo: repo,
-          extractDir: _extractDir,
+          extractDir: _session.extractDir,
           initialAudioPaths: audiobook?.audioPaths,
           initialAlignmentPath: initialAlignmentPath,
         ),
@@ -3700,14 +3671,14 @@ extension _ReaderChrome on _ReaderFushiPageState {
       scope: StatFactsScope.media(
         mediaKind: kActivityMediaBook,
         mediaKey: widget.bookKey,
-        title: _book?.title,
+        title: _session.book?.title,
       ),
     );
     return summarizeReaderBookStats(
       facts.dailyBooks,
       counters: facts.counters.lookupCounters,
       bookKey: widget.bookKey,
-      title: _book?.title,
+      title: _session.book?.title,
       now: DateTime.now(),
     );
   }
@@ -3932,7 +3903,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             child:
                 topProgressPillShowsBlur(
                   floating: _topProgressFloating,
-                  obscured: _appearanceSheetOpen,
+                  obscured: _panel.sessionOpen,
                 )
                 ? BackdropFilter(
                     filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
@@ -4197,7 +4168,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     ReaderSelectionData? selection,
     int? selectionSection,
   }) async {
-    if (_controller == null || _book == null) return;
+    if (_controller == null || _session.book == null) return;
     final String sentence =
         selection?.text ??
         appModel.currentMediaSource?.currentSentence.text ??
@@ -4250,7 +4221,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         : null;
     final FavoriteSentence fav = FavoriteSentence(
       text: sentence,
-      bookTitle: _book!.title,
+      bookTitle: _session.book!.title,
       chapterLabel: _currentChapterLabelFor(
         section,
         charOffset: sentenceRange?.offset,
@@ -4309,7 +4280,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     BookSearchResult result,
     String query,
   ) async {
-    if (!mounted || _book == null || _controller == null) return;
+    if (!mounted || _session.book == null || _controller == null) return;
     await _recordTextJumpDeparture(source: JumpSource.search);
     if (!mounted) return;
     // 搜索跳转是跳转不是阅读：字数账本（ReadUnitLedger）不需要播种——跳走前那页
@@ -4450,7 +4421,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 本书全部书签（新的在上）；书的稳定 uid 缺失或读库失败时为空表。
   Future<List<Bookmark>> _bookmarksForBook() async {
-    final String? uid = _bookUid;
+    final String? uid = _session.uid;
     if (uid == null) return const <Bookmark>[];
     try {
       final List<Bookmark> rows = await BookmarkRepository(
@@ -4567,8 +4538,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 位置以字符偏移为准（[Bookmark.charOffset] = 页首字符），`normCharOffset` 仍写
   /// 0-10000 页首分数，兼容只认分数的旧端（备份 / 同步 / 桌面 CLI）。
   Future<Bookmark?> _addBookmarkAtCurrentPosition() async {
-    final String? uid = _bookUid;
-    if (uid == null || _book == null) return null;
+    final String? uid = _session.uid;
+    if (uid == null || _session.book == null) return null;
     final ({ReaderBookmarkPageRange range, double progress})? page =
         await _bookmarkPagePosition();
     if (page == null || !mounted) return null;
@@ -4584,7 +4555,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       ),
       createdAt: DateTime.now(),
       bookUid: uid,
-      bookTitle: _book?.title,
+      bookTitle: _session.book?.title,
       pageInChapter: pageInfo?.$1,
       totalPagesInChapter: pageInfo?.$2,
       charOffset: range.charStart,
@@ -4619,7 +4590,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 这里 `leave()` 结算（BUG-2225）。歌词模式把音频定位到书签所在句，找不到句子时
   /// 退到该章首句（与跳章同一条路）。
   Future<void> _jumpToBookmark(Bookmark bookmark) async {
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     if (book == null) return;
     final ReaderBookmarkJump jump = readerBookmarkJumpFor(bookmark);
     if (jump.section < 0 || jump.section >= book.chapters.length) return;

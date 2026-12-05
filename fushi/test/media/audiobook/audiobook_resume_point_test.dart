@@ -174,7 +174,10 @@ void main() {
         );
         expect(
           source,
-          contains('if (!_audioCues.slotResolved || _book == null ||'),
+          contains(
+            'if (!_audioCues.slotResolved ||\n'
+            '        _session.book == null ||',
+          ),
           reason:
               'the WebView body must not exist before the audio slot and '
               'audio-first anchor have settled',

@@ -63,11 +63,16 @@ class _ReaderControllerLookupTarget extends ControllerLookupTarget {
   @override
   bool get isAvailable {
     final _ReaderFushiPageState s = _s;
-    if (_detached || !s.mounted || s._book == null || !s._readerContentReady) {
+    if (_detached ||
+        !s.mounted ||
+        s._session.book == null ||
+        !s._readerContentReady) {
       return false;
     }
     if (s._lyrics.mode && !s._lyrics.pageReady) return false;
-    if (s._sideSheetOpen || s._appearanceSheetOpen || s._studyClock.modalHeld) {
+    if (s._panel.sideSheetOpen ||
+        s._panel.sessionOpen ||
+        s._studyClock.modalHeld) {
       return false;
     }
     final ModalRoute<Object?>? route = ModalRoute.of(s.context);
