@@ -682,7 +682,7 @@ mixin DictionaryPageMixin {
 
   /// 弹窗查词的数据源注入点：首查（[pushNestedPopup]）、加载更多（[loadMoreForEntry]）
   /// 与原地跳转（[navigatePopupInPlace]）三处都只走这里。默认走本机
-  /// [AppModel.lookup]（含它自己的远端优先分支），行为与从前一致；手机字幕
+  /// [DictionaryLookupService.lookup]（含它自己的远端优先分支），行为与从前一致；手机字幕
   /// 遥控器覆写成「只问钉住的那台电脑」，嵌套查词 / 原地跳转 / 加载更多随之同源。
   @protected
   ///
@@ -692,14 +692,16 @@ mixin DictionaryPageMixin {
     required String term,
     required int maximumTerms,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-  }) => mixinAppModel.lookup(
-    LookupQuery(
-      rawTerm: term,
-      maxTerms: maximumTerms,
-      wildcards: true,
-      rubySpans: rubySpans,
-    ),
-  );
+  }) => ref
+      .read(dictionaryLookupProvider)
+      .lookup(
+        LookupQuery(
+          rawTerm: term,
+          maxTerms: maximumTerms,
+          wildcards: true,
+          rubySpans: rubySpans,
+        ),
+      );
 
   /// 自动发音的播放注入点（[autoReadWord] 解析 + 播放的那一步）。默认走本机音频源
   /// [autoReadWordUnified]；查词结果来自别的设备时覆写成问那台设备要发音。返回是否

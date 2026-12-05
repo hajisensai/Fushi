@@ -67,7 +67,8 @@ import 'package:fushi/src/media/music/analysis/music_audio_analysis_service.dart
         MusicAudioAnalysisTarget;
 import 'package:fushi/src/media/music/music_remote_media.dart'
     show musicItemResolvesStream;
-import 'package:fushi/src/models/app_model.dart' show AppModel;
+import 'package:fushi/src/models/app_model.dart'
+    show AppModel, dictionaryLookupProvider;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
@@ -982,7 +983,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       )) {
         if (!measureMatch || !mounted) return 0;
         return measureLookupMatchGraphemes(
-          appModel,
+          ref.read(dictionaryLookupProvider),
           term,
           rubySpans: rubySpans,
         );

@@ -300,12 +300,18 @@ void main() {
   });
 
   test('app 的元数据写入不同步盘点磁盘，装载 spec 只在一处派生', () {
-    final String app = File(
-      p.join(root, 'fushi', 'lib', 'src', 'models', 'app_model.dart'),
-    ).readAsStringSync();
+    // 装载排期在查词服务里；AppModel 只是装配（两份一起算「app 里只在一处派生」）。
+    final String app =
+        <String>['app_model.dart', 'dictionary_lookup_service.dart']
+            .map(
+              (String name) => File(
+                p.join(root, 'fushi', 'lib', 'src', 'models', name),
+              ).readAsStringSync(),
+            )
+            .join('\n');
     final String code = codeOf(app);
     // 元数据写入的回调体里不许出现任何同步盘点（`*Sync(`）：它只登记一次异步派生。
-    final int rebuild = code.indexOf('void _rebuildDictPathsCache() {');
+    final int rebuild = code.indexOf('void requestEngineReschedule() {');
     expect(rebuild, greaterThan(0));
     final String rebuildBody = code.substring(
       rebuild,
@@ -314,14 +320,12 @@ void main() {
     expect(
       RegExp(r'\w+Sync\(').allMatches(rebuildBody).map((m) => m.group(0)),
       isEmpty,
-      reason: '_rebuildDictPathsCache 在元数据写入那一帧里跑，不得读盘',
+      reason: 'requestEngineReschedule 在元数据写入那一帧里跑，不得读盘',
     );
-    expect(rebuildBody, contains('_scheduleDictPathsAsync()'));
+    expect(rebuildBody, contains('scheduleEngine()'));
     // 派生有界（F7）：盘点套预算，且无论超时 / 抛异常都让登记给引擎的那份落定——
     // 否则之后的每一次查词都跟着挂起。
-    final int derive = code.indexOf(
-      'Future<bool> _scheduleDictPathsAsync() async {',
-    );
+    final int derive = code.indexOf('Future<bool> scheduleEngine() async {');
     expect(derive, greaterThan(0));
     final String deriveBody = code.substring(
       derive,
@@ -351,49 +355,75 @@ void main() {
     );
   });
 
-  group('本机用户查词只有 AppModel.lookup(LookupQuery) 一个入口', () {
-    test('AppModel 不再有 searchDictionary 一族；公开的查词入口恰好一个', () {
-      // 按语法树取 AppModel 的方法声明：返回类型是 `Future<DictionarySearchResult>`（可空也算）的
-      // 就是查词入口。
-      final CompilationUnit unit = DartSource.file(
-        'lib/src/models/app_model.dart',
-      ).unit;
-      final List<MethodDeclaration> entries = <MethodDeclaration>[
-        for (final MethodDeclaration m in nodesOf<MethodDeclaration>(unit))
-          if (ownerOf(m) == 'AppModel' &&
-              !m.isGetter &&
-              !m.isSetter &&
-              _isLookupResultFuture(m.returnType))
-            m,
-      ];
+  group('本机用户查词只有 DictionaryLookupService.lookup(LookupQuery) 一个入口', () {
+    test('查词入口只在查词服务上：本机用户一个、替对端一个，都只收 LookupQuery', () {
+      // 按语法树取方法声明：返回类型是 `Future<DictionarySearchResult>`（可空也算）的就是
+      // 查词入口。
+      List<MethodDeclaration> entriesOf(String path, String owner) =>
+          <MethodDeclaration>[
+            for (final MethodDeclaration m in nodesOf<MethodDeclaration>(
+              DartSource.file(path).unit,
+            ))
+              if (ownerOf(m) == owner &&
+                  !m.isGetter &&
+                  !m.isSetter &&
+                  _isLookupResultFuture(m.returnType))
+                m,
+          ];
+      expect(
+        entriesOf('lib/src/models/app_model.dart', 'AppModel'),
+        isEmpty,
+        reason: '查词入口归查词服务（F7），AppModel 上不再有查词方法',
+      );
+      final List<MethodDeclaration> entries = entriesOf(
+        'lib/src/models/dictionary_lookup_service.dart',
+        'DictionaryLookupService',
+      );
       expect(
         <String>[
           for (final MethodDeclaration m in entries)
             if (!m.name.lexeme.startsWith('_')) m.name.lexeme,
         ],
-        <String>['lookup'],
+        <String>['lookup', 'lookupForRequester'],
         reason:
-            '多一个维度就给 LookupQuery 加字段，不给 AppModel 加第二个查词入口'
+            '多一个维度就给 LookupQuery 加字段，不加第三个查词入口'
             '（此前是 searchDictionary / searchDictionaryWithRuby / '
-            'searchDictionaryForUser 三个，各带一截参数）',
+            'searchDictionaryForUser 三个，各带一截参数）。lookup = 本机用户，'
+            'lookupForRequester = 替对端 / 浏览器扩展（只查本机词典、不叠作品配置）',
       );
-      final MethodDeclaration lookup = entries.singleWhere(
-        (MethodDeclaration m) => m.name.lexeme == 'lookup',
-      );
-      final TypeArgumentList? resultType =
-          (lookup.returnType! as NamedType).typeArguments;
-      expect(
-        (resultType!.arguments.single as NamedType).question,
-        isNull,
-        reason: '唯一入口的结果不可空',
-      );
-      final FormalParameter first = lookup.parameters!.parameters.first;
-      expect(first.isPositional, isTrue);
-      expect(first.name?.lexeme, 'query');
-      expect(
-        nodesOf<NamedType>(first).map((NamedType t) => t.name.lexeme),
-        contains('LookupQuery'),
-      );
+      for (final String name in <String>['lookup', 'lookupForRequester']) {
+        final MethodDeclaration entry = entries.singleWhere(
+          (MethodDeclaration m) => m.name.lexeme == name,
+        );
+        final TypeArgumentList? resultType =
+            (entry.returnType! as NamedType).typeArguments;
+        expect(
+          (resultType!.arguments.single as NamedType).question,
+          isNull,
+          reason: '$name 的结果不可空',
+        );
+        final FormalParameter first = entry.parameters!.parameters.first;
+        expect(first.isPositional, isTrue, reason: name);
+        expect(first.name?.lexeme, 'query', reason: name);
+        expect(
+          nodesOf<NamedType>(first).map((NamedType t) => t.name.lexeme),
+          contains('LookupQuery'),
+          reason: name,
+        );
+      }
+    });
+
+    test('lookupForRequester 只由 AppModel 的远端查词服务调', () {
+      final List<String> callers = <String>[
+        for (final FileSystemEntity e in Directory(
+          'lib',
+        ).listSync(recursive: true))
+          if (e is File &&
+              e.path.endsWith('.dart') &&
+              codeOf(e.readAsStringSync()).contains('.lookupForRequester('))
+            e.path.replaceAll(r'\', '/'),
+      ];
+      expect(callers, <String>['lib/src/models/app_model.dart']);
     });
 
     test('lib 里没有按旧入口名发起的本机查词', () {

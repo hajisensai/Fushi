@@ -1949,13 +1949,15 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     // （否则 _buildQueryBody 永久转圈、_loadMore 永久阻塞）。finally 始终复位，
     // 但只对仍是当前 generation 的请求 setState，避免污染已被新请求覆盖的状态。
     try {
-      final DictionarySearchResult result = await appModel.lookup(
-        LookupQuery(
-          rawTerm: trimmed,
-          maxTerms: overrideMaximumTerms,
-          wildcards: true,
-        ),
-      );
+      final DictionarySearchResult result = await ref
+          .read(dictionaryLookupProvider)
+          .lookup(
+            LookupQuery(
+              rawTerm: trimmed,
+              maxTerms: overrideMaximumTerms,
+              wildcards: true,
+            ),
+          );
       if (!mounted ||
           searchGeneration != _searchGeneration ||
           _controller.text != inputTextAtDispatch) {

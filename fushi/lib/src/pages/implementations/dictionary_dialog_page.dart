@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:fushi_platform/fushi_channels.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show dictionaryLookupProvider, dictionaryMaintenanceProvider;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart'
     show
@@ -13,6 +15,8 @@ import 'package:flutter/services.dart'
         KeyRepeatEvent,
         LogicalKeyboardKey,
         PlatformException;
+import 'package:fushi/src/models/dictionary_maintenance_service.dart';
+import 'package:fushi/src/models/dictionary_lookup_service.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:path/path.dart' as path;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -396,6 +400,10 @@ class DictionaryDialogPage extends BasePage {
 }
 
 class _DictionaryDialogPageState extends BasePageState {
+  DictionaryMaintenanceService get _maintenance =>
+      ref.read(dictionaryMaintenanceProvider);
+  DictionaryLookupService get _lookup => ref.read(dictionaryLookupProvider);
+
   DictionaryType _selectedType = DictionaryType.term;
 
   /// 多选态：行首换成复选框，底部钉批量操作栏（启用 / 停用 / 删除）。
@@ -473,7 +481,7 @@ class _DictionaryDialogPageState extends BasePageState {
 
   /// BUG-1500：判「是否已有下载在跑」的唯一真相源是 app 级 controller，不再是页面
   /// 私有的 bool——页面 bool 挡不住启动时的静默自动更新，两条流程能并发写同一本词典。
-  bool get _isDownloading => appModel.dictionaryDownloadController.isBusy;
+  bool get _isDownloading => _maintenance.dictionaryDownloadController.isBusy;
 
   @override
   void initState() {
@@ -636,7 +644,7 @@ class _DictionaryDialogPageState extends BasePageState {
 
   /// [hostId] 上次查词没有套用本端发去的词典选择（老版本 host）。
   bool _olderHost(String hostId) =>
-      appModel.remoteDictionaryConfigAppliedByHost[hostId] == false;
+      _lookup.remoteDictionaryConfigAppliedByHost[hostId] == false;
 
   /// 参与查词、目录里也有 [name]（没缺席）的服务器词典，按管理页顺序。「两者」行
   /// 详情与版本对比用排在最前的那份（查词名单里同名只认一份）。
@@ -823,7 +831,7 @@ class _DictionaryDialogPageState extends BasePageState {
     RemoteDictionaryHostSource host,
   ) {
     final RemoteDictionaryHostReachability? reach =
-        appModel.remoteDictionaryHostReachability[host.hostId];
+        _lookup.remoteDictionaryHostReachability[host.hostId];
     final int? failing = reach?.failingSince;
     if (failing != null) {
       return (
@@ -1377,7 +1385,7 @@ class _DictionaryDialogPageState extends BasePageState {
       title: t.dialog_title_dictionary_clear,
       content: t.dialog_content_dictionary_clear,
       confirmLabel: t.dialog_clear,
-      run: () => appModel.deleteDictionaries(),
+      run: () => _maintenance.deleteDictionaries(),
     );
   }
 
@@ -1452,7 +1460,7 @@ class _DictionaryDialogPageState extends BasePageState {
       ),
       content: _deleteConfirmContent(<Dictionary>[dictionary]),
       confirmLabel: t.dialog_delete,
-      run: () => appModel.deleteDictionary(dictionary),
+      run: () => _maintenance.deleteDictionary(dictionary),
       progressName: dictionary.effectiveDisplayName,
     );
   }
@@ -1561,7 +1569,7 @@ class _DictionaryDialogPageState extends BasePageState {
 
   /// 把一组词典文件路径导入。文件选择器与桌面拖放共用这一条路径（与「导入词典」
   /// 按钮完全同源，不另起炉灶）：把 `.css` 拆成随词典的样式附件，其余按词典包逐个
-  /// 经 [AppModel.importDictionary] 导入，复用同一进度对话框 / 失败汇总 / 内存不足
+  /// 经 [DictionaryMaintenanceService.importDictionary] 导入，复用同一进度对话框 / 失败汇总 / 内存不足
   /// 提示。无任何可导入的词典包时直接返回（不弹空进度框）。
   Future<void> _importDictionaryPaths(List<String> paths) async {
     final List<File> cssFiles = paths
@@ -1607,7 +1615,7 @@ class _DictionaryDialogPageState extends BasePageState {
       // BUG-082: collect per-file failures (no 3s block each) and show one
       // summary after the loop instead of dwelling on every failed import.
       try {
-        await appModel.importDictionary(
+        await _maintenance.importDictionary(
           progressNotifier: progressNotifier,
           file: file,
           cssFiles: cssFiles,
@@ -2054,7 +2062,7 @@ class _DictionaryDialogPageState extends BasePageState {
     body,
   }) async {
     final DictionaryDownloadController controller =
-        appModel.dictionaryDownloadController;
+        _maintenance.dictionaryDownloadController;
     if (controller.isBusy) {
       // 忙的原因可能是启动时的静默自动更新（BUG-1500），不是只有本页会占用它，
       // 所以要明确告诉用户「已有下载在跑」而不是静默 return。
@@ -2070,7 +2078,7 @@ class _DictionaryDialogPageState extends BasePageState {
   /// 同一份进度。
   void _showDownloadProgressDialog() {
     final DictionaryDownloadController controller =
-        appModel.dictionaryDownloadController;
+        _maintenance.dictionaryDownloadController;
     showAppDialog<void>(
       barrierDismissible: false,
       context: context,
@@ -2106,7 +2114,7 @@ class _DictionaryDialogPageState extends BasePageState {
   /// 用户收起来就再也看不到进度了。任务结束（phase 回 idle）自动消失。
   Widget _buildDownloadStatusRow() {
     final DictionaryDownloadController controller =
-        appModel.dictionaryDownloadController;
+        _maintenance.dictionaryDownloadController;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return ValueListenableBuilder<DictionaryDownloadPhase>(
       valueListenable: controller.phase,
@@ -2170,13 +2178,13 @@ class _DictionaryDialogPageState extends BasePageState {
   }
 
   /// 「N 本词典可以升级到新格式」+「升级」。点按钮本身就是同意（说明见启动期确认框），
-  /// 升级经 [AppModel.upgradeDictionaryFormatsNow]，进度走上面那条状态行。
+  /// 升级经 [DictionaryMaintenanceService.upgradeDictionaryFormatsNow]，进度走上面那条状态行。
   Widget _buildFormatUpgradeRow() {
     final DictionaryDownloadController controller =
-        appModel.dictionaryDownloadController;
+        _maintenance.dictionaryDownloadController;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return ValueListenableBuilder<int>(
-      valueListenable: appModel.dictFormatUpgradePending,
+      valueListenable: _maintenance.dictFormatUpgradePending,
       builder: (_, int pending, __) =>
           ValueListenableBuilder<DictionaryDownloadPhase>(
             valueListenable: controller.phase,
@@ -2208,7 +2216,7 @@ class _DictionaryDialogPageState extends BasePageState {
                             titleMaxLines: 2,
                             trailing: FushiTextButton(
                               onPressed: () => unawaited(
-                                appModel.upgradeDictionaryFormatsNow(),
+                                _maintenance.upgradeDictionaryFormatsNow(),
                               ),
                               child: Text(t.dict_upgrade_format_prompt_confirm),
                             ),
@@ -2334,7 +2342,7 @@ class _DictionaryDialogPageState extends BasePageState {
     String? folderImportError;
 
     try {
-      await appModel.importDictionaryFromDirectory(
+      await _maintenance.importDictionaryFromDirectory(
         directory: pickedDirectory.directory,
         progressNotifier: progressNotifier,
         countNotifier: countNotifier,
@@ -4039,7 +4047,7 @@ class _DictionaryDialogPageState extends BasePageState {
             '${t.dict_mixed_kanji_part_delete_note}'
       : t.dialog_content_dictionary_delete;
 
-  /// 批量删除：一次确认，逐本走与单本删除同一条 [AppModel.deleteDictionary]
+  /// 批量删除：一次确认，逐本走与单本删除同一条 [DictionaryMaintenanceService.deleteDictionary]
   /// （同一进度页 / 失败提示），删完退出多选。
   Future<void> _batchDelete() {
     final List<Dictionary> targets = _selectedDictionaries;
@@ -4050,7 +4058,7 @@ class _DictionaryDialogPageState extends BasePageState {
       confirmLabel: t.dialog_delete,
       run: () async {
         for (final Dictionary dictionary in targets) {
-          await appModel.deleteDictionary(dictionary);
+          await _maintenance.deleteDictionary(dictionary);
         }
         _selectedNames.clear();
         _selecting = false;
@@ -4215,7 +4223,7 @@ class _DictionaryDialogPageState extends BasePageState {
         downloadProgress: downloadProgress,
         job: job,
       );
-      await appModel.importDictionary(
+      await _maintenance.importDictionary(
         file: zipFile,
         progressNotifier: progressNotifier,
         onImportSuccess: () {},
@@ -4359,7 +4367,7 @@ class _DictionaryDialogPageState extends BasePageState {
         // 进入 body 就切 importing，取消按钮从头到尾是灰的（BUG-1499）。
         job.markImportPhase();
         try {
-          await appModel.importDictionary(
+          await _maintenance.importDictionary(
             file: file,
             progressNotifier: job.message,
             onImportSuccess: () {},

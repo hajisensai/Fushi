@@ -128,7 +128,7 @@ void main() {
 
   test('BUG-1281 自动更新按完整检查结果写时间，而非只认实际重导数量', () {
     final String source = File(
-      'lib/src/models/app_model.dart',
+      'lib/src/models/dictionary_maintenance_service.dart',
     ).readAsStringSync();
     expect(source, contains('DictionaryUpdateService.fetchRemoteIndexResult'));
     expect(source, contains('didCompleteDictionaryAutoUpdateBatch('));
@@ -147,7 +147,7 @@ void main() {
 
   test('自动更新下载远端 index 声明的新包地址', () {
     final String source = File(
-      'lib/src/models/app_model.dart',
+      'lib/src/models/dictionary_maintenance_service.dart',
     ).readAsStringSync();
     expect(
       source,
@@ -180,7 +180,7 @@ void main() {
 
   test('启动期回填旧词典来源字段：接在类型自愈里、批量落库', () {
     final String source = File(
-      'lib/src/models/app_model.dart',
+      'lib/src/models/dictionary_lookup_service.dart',
     ).readAsStringSync();
     expect(source, contains('unawaited(_backfillDictionarySourceMetadata());'));
     final int fn = source.indexOf(

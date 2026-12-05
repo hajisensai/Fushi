@@ -33,6 +33,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../helpers/fushi_icon_fonts.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/no_background_update_checks.dart';
 
 class _ModulesAppModel extends AppModel {
   _ModulesAppModel(this._dir, {required this.disabled})
@@ -69,7 +70,10 @@ class _ModulesAppModel extends AppModel {
   // 更新检查调度器是 30 分钟的周期定时器；预览模式里真实时间流过让它被拉起，
   // 留到测试结束会撞 `!timersPending`。与本测试主题无关，直接不起。
   @override
-  void startUpdateChecks() {}
+  AppUpdatesHost get appUpdates => _appUpdates;
+  late final AppUpdatesHost _appUpdates = NoBackgroundUpdateChecks(
+    super.appUpdates,
+  );
 
   @override
   bool get isDatabaseOpen => true;

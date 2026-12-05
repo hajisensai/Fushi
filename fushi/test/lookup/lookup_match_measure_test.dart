@@ -7,6 +7,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// 手柄查词模式在查词交给副屏查词页时（页内不弹窗、副屏不回报命中长度）由本机量命中
 /// 长度：四页（阅读器、视频、漫画、歌词）共用 [measureLookupMatchGraphemes]，右摇杆
@@ -23,7 +24,13 @@ class _MeasureAppModel extends AppModel {
   int get maximumTerms => 7;
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
@@ -72,7 +79,7 @@ void main() {
         '𠮟られる': 3,
       });
       final int n = await measureLookupMatchGraphemes(
-        model,
+        model.dictionaryLookup,
         '𠮟られる',
         rubySpans: const <FushiRubySpan>[
           FushiRubySpan(start: 0, end: 2, reading: 'しか'),
@@ -86,8 +93,11 @@ void main() {
 
     test('查不到 / 空词 = 0（空词不查）', () async {
       final _MeasureAppModel model = _MeasureAppModel(<String, int>{});
-      expect(await measureLookupMatchGraphemes(model, 'xyz'), 0);
-      expect(await measureLookupMatchGraphemes(model, ''), 0);
+      expect(
+        await measureLookupMatchGraphemes(model.dictionaryLookup, 'xyz'),
+        0,
+      );
+      expect(await measureLookupMatchGraphemes(model.dictionaryLookup, ''), 0);
       expect(model.queries.map((q) => q.term), <String>['xyz']);
     });
   });
@@ -122,7 +132,8 @@ void main() {
         route,
         src.indexOf('_lastLookupPositionMs', route),
       );
-      expect(branch, contains('measureLookupMatchGraphemes(appModel, term)'));
+      expect(branch, contains('measureLookupMatchGraphemes('));
+      expect(branch, contains('ref.read(dictionaryLookupProvider)'));
       expect(branch, isNot(contains('return 0;\n    }')));
     });
 
@@ -136,7 +147,8 @@ void main() {
       );
       expect(route, greaterThan(0));
       final String branch = src.substring(route, src.indexOf('return;', route));
-      expect(branch, contains('measureLookupMatchGraphemes(appModel, term)'));
+      expect(branch, contains('measureLookupMatchGraphemes('));
+      expect(branch, contains('ref.read(dictionaryLookupProvider)'));
       expect(src, contains('lookupMatchedGraphemes(term, highlightCount)'));
     });
 

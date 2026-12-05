@@ -35,6 +35,7 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
 import '../helpers/pump_real_until.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// 弹框布局读到的那几项偏好；本机词典查询在遥控页里必须一次都不发生。
 class _RemotePageAppModel extends AppModel {
@@ -61,7 +62,13 @@ class _RemotePageAppModel extends AppModel {
   MediaHistoryRepository get mediaHistoryRepo =>
       NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,

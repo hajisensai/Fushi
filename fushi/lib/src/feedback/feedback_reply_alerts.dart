@@ -17,6 +17,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/models/app_updates_host.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/feedback/feedback_push.dart';
 import 'package:fushi/src/feedback/feedback_reply_background.dart';
@@ -188,12 +189,13 @@ bool get feedbackReplyDesktopPolling =>
 final Provider<FeedbackReplyAlerts>
 feedbackReplyAlertsProvider = Provider<FeedbackReplyAlerts>((Ref ref) {
   final AppModel app = ref.read(appProvider);
+  final AppUpdatesHost updates = ref.read(appUpdatesProvider);
   final FeedbackReplyNotifier checker = ref.read(feedbackReplyNotifierProvider);
   bool readEnabled() => feedbackReplyNotificationsEnabled(app.prefsRepo);
   final RemotePushPlatform pushPlatform = ref.read(remotePushPlatformProvider);
   return FeedbackReplyAlerts(
     checker: checker,
-    systemNotifier: app.systemNotifier,
+    systemNotifier: updates.systemNotifier,
     scheduler: createFeedbackReplyBackgroundScheduler(),
     push: pushPlatform.supported
         ? FeedbackPushRegistrar(
@@ -207,8 +209,8 @@ feedbackReplyAlertsProvider = Provider<FeedbackReplyAlerts>((Ref ref) {
             stateStore: checker.stateStore,
             enabled: readEnabled,
             permitted: () async =>
-                await app.systemNotifier.ensureReady() &&
-                await app.systemNotifier.hasPermission(),
+                await updates.systemNotifier.ensureReady() &&
+                await updates.systemNotifier.hasPermission(),
             lang: () => LocaleSettings.currentLocale.languageTag,
           )
         : null,

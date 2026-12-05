@@ -12,7 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
-import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/app_updates_host.dart';
 import 'package:fushi/src/updates/local_update_notifier.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi/src/updates/update_notifier.dart';
@@ -222,7 +222,7 @@ void main() {
     test('单条：副标题 · MM-dd HH:mm，两个按钮', () {
       final DateTime published = DateTime(2026, 9, 10, 18, 30);
       final UpdateNotificationText text =
-          AppModel.localizedUpdateNotificationText(
+          AppUpdatesHost.localizedUpdateNotificationText(
             UpdateFeedKind.videoEpisode,
             <UpdateFeedDraft>[
               UpdateFeedDraft(
@@ -242,7 +242,7 @@ void main() {
 
     test('单条无副标题无时刻：正文只剩空串，不留孤零零的分隔符', () {
       final UpdateNotificationText text =
-          AppModel.localizedUpdateNotificationText(
+          AppUpdatesHost.localizedUpdateNotificationText(
             UpdateFeedKind.appRelease,
             const <UpdateFeedDraft>[
               UpdateFeedDraft(
@@ -257,7 +257,7 @@ void main() {
 
     test('多条：汇总句不带时刻（时刻属于谁说不清）', () {
       final UpdateNotificationText text =
-          AppModel.localizedUpdateNotificationText(
+          AppUpdatesHost.localizedUpdateNotificationText(
             UpdateFeedKind.videoEpisode,
             <UpdateFeedDraft>[
               for (int i = 1; i <= 3; i++)

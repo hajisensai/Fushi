@@ -178,9 +178,11 @@ void main() {
     expect(popupInitBody, contains('settleRemoteLookupHostSwitches('));
     expect(
       popupInitBody,
-      contains(
-        '_remoteDictionaryReachability.probe = _probeRemoteDictionaryHost',
-      ),
+      contains('dictionaryLookup.attachPopupReachabilityProbe()'),
+    );
+    expect(
+      File('lib/src/models/dictionary_lookup_service.dart').readAsStringSync(),
+      contains('_reachability.probe = _probeRemoteDictionaryHost'),
     );
   });
 

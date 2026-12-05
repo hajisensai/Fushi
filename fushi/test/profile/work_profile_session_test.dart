@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/dictionary_lookup_service.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
@@ -271,7 +272,7 @@ void main() {
     dictRepo.cacheSearchResult(globalKey, resultOf('global'));
     dictRepo.cacheSearchResult('$namespace$globalKey', resultOf('bound'));
 
-    final DictionarySearchResult local = await app.lookup(
+    final DictionarySearchResult local = await app.dictionaryLookup.lookup(
       LookupQuery(rawTerm: term, maxTerms: maxTerms),
       allowRemoteLookup: false,
     );
@@ -298,7 +299,7 @@ void main() {
     expect(withLanguage?.entries.single.meaning, 'global');
 
     vm.leaveWorkSession(reader);
-    final DictionarySearchResult afterLeave = await app.lookup(
+    final DictionarySearchResult afterLeave = await app.dictionaryLookup.lookup(
       LookupQuery(rawTerm: term, maxTerms: maxTerms),
       allowRemoteLookup: false,
     );
@@ -323,21 +324,26 @@ void main() {
     final String appModel = File(
       'lib/src/models/app_model.dart',
     ).readAsStringSync();
+    final String lookupService = File(
+      'lib/src/models/dictionary_lookup_service.dart',
+    ).readAsStringSync();
     expect(
       'profileView: WorkProfileScope.instance.lookupView'
-          .allMatches(appModel)
+          .allMatches(lookupService + appModel)
           .length,
       1,
       reason:
-          '本机用户查词只有 AppModel.lookup 一个入口（查词页 / 弹窗 / 控制通道都经它），'
-          '它按作品会话的词典查',
+          '本机用户查词只有 DictionaryLookupService.lookup 一个入口（查词页 / 弹窗 / '
+          '控制通道都经它），它按作品会话的词典查',
     );
     final int remoteStart = appModel.indexOf(
       'class _AppModelRemoteLookupService',
     );
     expect(remoteStart, greaterThan(0));
     expect(
-      appModel.substring(remoteStart).contains('_appModel.lookup('),
+      appModel
+          .substring(remoteStart)
+          .contains('_appModel.dictionaryLookup.lookup('),
       isFalse,
       reason: '替对端查词不得经本机查词入口（会叠上本机作品会话）',
     );

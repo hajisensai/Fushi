@@ -28,13 +28,12 @@ void main() {
   late String src;
 
   setUpAll(() {
-    final File f = File('lib/src/models/app_model.dart');
-    expect(
-      f.existsSync(),
-      isTrue,
-      reason: 'app_model.dart not found at ${f.absolute.path}',
-    );
-    src = f.readAsStringSync();
+    // 引擎排期 / 类型自愈在查词服务，导入删除在词典维护服务，装配在 AppModel。
+    src = <String>[
+      'lib/src/models/app_model.dart',
+      'lib/src/models/dictionary_lookup_service.dart',
+      'lib/src/models/dictionary_maintenance_service.dart',
+    ].map((String path) => File(path).readAsStringSync()).join('\n');
   });
 
   String dictImportBranch() {
@@ -88,7 +87,7 @@ void main() {
         methodBody(src, 'Future<void> reloadDictionariesFromDb()'),
       );
       final int load = body.indexOf('dictRepo.loadFromDb(');
-      final int rebuild = body.indexOf('_rebuildDictPathsCacheAsync(');
+      final int rebuild = body.indexOf('dictionaryLookup.reloadEngine(');
       expect(load, greaterThanOrEqualTo(0));
       expect(
         rebuild,
