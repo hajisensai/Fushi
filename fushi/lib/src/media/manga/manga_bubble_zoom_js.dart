@@ -596,6 +596,11 @@ String mangaBubbleZoomJs({
 /// 视觉尺寸不足 48px 的部分由透明 `::before` 补足命中区（`_bzOnCloseButton` 同口径）。
 /// [motionMs] 来自 Dart 的 `fushiMotionDuration(FushiMotion.short)`：减弱动态效果时为 0，
 /// 此时不写过渡、不做缩放；墨水屏一律不做动效与半透明。
+/// 浮层按钮样式的出处：按墨水屏与收起时长给出整段 CSS。由设计系统契约
+/// （`MangaChromeSkin.bubbleZoomButtonCss`）提供，文档生成器只拼进去。
+typedef MangaBubbleZoomButtonCss =
+    String Function({required bool einkMode, required int motionMs});
+
 String mangaBubbleZoomButtonCss({
   required bool einkMode,
   required bool appleStyle,

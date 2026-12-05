@@ -140,15 +140,17 @@ void main() {
   });
 
   test('滚动收起界面经 mangaScrollHideEffect 分流，悬浮态不碰持久隐藏', () {
-    expect(page, contains('_onReaderScrollHide(args.first as bool)'));
+    expect(page, contains('_chrome.onReaderScrollHide(args.first as bool)'));
+    final String chrome = _read(<String>[
+      'reader',
+      'page',
+      'manga_reader_chrome_controller.dart',
+    ]);
     final String handler = _methodBody(
-      page,
-      'void _onReaderScrollHide(bool hide) {',
+      chrome,
+      'void onReaderScrollHide(bool hide) {',
     );
     expect(handler, contains('mangaScrollHideEffect('));
-    expect(
-      page,
-      isNot(contains('if (_chromeVisible == hide) _toggleMangaChrome();')),
-    );
+    expect(chrome, isNot(contains('if (_visible == hide) toggleVisible();')));
   });
 }

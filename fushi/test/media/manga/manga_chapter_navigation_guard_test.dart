@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/reader/manga_chapter_navigation_guard.dart';
-import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_page_pure.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:material_ui/material_ui.dart';
 

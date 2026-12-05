@@ -460,14 +460,15 @@ void main() {
     test('漫画页的返回阶梯不再只认「自己进的」全屏', () {
       // 用户用 F11 进的全屏不会置所有权标志，但在他眼里那和按钮进的是同一个全屏，
       // Esc 都该先退它，而不是连人带全屏一起退出漫画。
+      // 漫画页全屏归 MangaFullscreenController（L4 拆漫画页 State 第 6 批）。
       final String manga = maskComments(
         File(
-          'lib/src/media/manga/reader/manga_fushi_page.dart',
+          'lib/src/media/manga/reader/page/manga_fullscreen_controller.dart',
         ).readAsStringSync(),
       );
       final String exitBeforePop = methodBody(
         manga,
-        'Future<bool> _exitOwnedFullscreenBeforePop() async {',
+        'Future<bool> exitOwnedFullscreenBeforePop() async {',
       );
       expect(exitBeforePop, contains('readDesktopWindowFullscreen()'));
     });

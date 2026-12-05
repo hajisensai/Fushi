@@ -369,7 +369,7 @@ void main() {
     test('漫画阅读页：与顶栏 MangaChromeReveal 同一判据驱动标题行', () {
       expect(
         code('lib/src/media/manga/reader/manga_fushi_page.dart'),
-        contains('FushiTitleBarRevealScope(revealed:mangaChromeBarPainted('),
+        contains('FushiTitleBarRevealScope(revealed:_chrome.barPainted('),
       );
     });
 

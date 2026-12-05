@@ -55,7 +55,7 @@ void main() {
     expect(menu, contains('imageActionLabel(imageAction)'));
     // BUG-4717（反馈 NfaXdQeLyD）：双页跨页右键左页却复制出右页。图片项与「设为封面」
     // 绑 payload 的落点页号，没落在页上就不列，不回落当前页。
-    expect(menu, contains('MangaFushiPage.mangaHitPageIndex('));
+    expect(menu, contains('mangaHitPageIndex('));
     expect(menu, contains('if (hitPage != null) ...<PopupMenuEntry'));
     expect(
       menu,
@@ -95,7 +95,7 @@ void main() {
     );
     expect(
       handler,
-      contains('MangaFushiPage.mangaHitPageIndex('),
+      contains('mangaHitPageIndex('),
       reason: '与右键菜单同一落点页号口径：越界页号不得被夹到首 / 末页',
     );
     expect(

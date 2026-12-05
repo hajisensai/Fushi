@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
-import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_page_pure.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_chapter_loader.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
@@ -128,11 +128,23 @@ void main() {
     });
 
     test('换章装载中有可见的加载指示（接线）', () {
+      // 界面层拆到 MangaReaderChromeLayer（L4 第 6 批），加载指示在那里画。
+      final String layer = File(
+        'lib/src/media/manga/reader/page/manga_reader_chrome_layer.dart',
+      ).readAsStringSync();
       expect(
         source,
+        contains('Positioned.fill(child: MangaReaderChromeLayer(host: this))'),
+      );
+      expect(
+        layer,
         contains('Positioned.fill(child: _buildChapterSwitchingOverlay())'),
       );
-      expect(source, contains('visible: _switchingChapter,'));
+      expect(layer, contains('visible: host.chromeHostSwitchingChapter,'));
+      expect(
+        source,
+        contains('bool get chromeHostSwitchingChapter => _switchingChapter;'),
+      );
     });
 
     test('章末不再弹「下一章」卡片', () {
