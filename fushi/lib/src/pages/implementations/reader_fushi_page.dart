@@ -2681,7 +2681,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
             row: bookRow,
             extractDir: extractDir,
             database: db,
-            manager: () => appModelNoUpdate.lnReaderManager,
+            manager: () => appModelNoUpdate.onlineSourcesHost.lnReaderManager,
           ) ??
           webNovelChapterLoaderFor(
             row: bookRow,
@@ -2698,7 +2698,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                 row: bookRow,
                 extractDir: extractDir,
                 database: db,
-                manager: () => appModelNoUpdate.lnReaderManager,
+                manager: () => appModelNoUpdate.onlineSourcesHost.lnReaderManager,
               ),
             );
         return retrier == null ? null : _createOnlineMissingImages(retrier);
@@ -3301,19 +3301,22 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     //   `_controller`（audiobook_session.dart），秒重进的竞态窗口收敛到微任务级。
     // - 开启（=true）：只 detachReader，控制器留在 [AudiobookSession] 进程级常驻
     //   持有者里继续后台播放（保 TODO-291 阶段2 的后台续播）。
-    appModel.audiobookSession.detachReader(this);
+    appModel.audiobookHost.audiobookSession.detachReader(this);
     if ((_mining.review != null ||
             !appModel.prefsRepo.audiobookBackgroundPlay) &&
         _audiobook.controller != null &&
         identical(
-          appModel.audiobookSession.controller,
+          appModel.audiobookHost.audiobookSession.controller,
           _audiobook.controller,
         )) {
       // fire-and-forget 必须 catchError：dispose 同步签名无法 await，stop 内
       // stopPlayback 在 await 边界后若抛平台异常（native 解码器半销毁），会逃进
       // 当前 zone 成未捕获异步错误。与本文件其它 unawaited future 惯例对齐。
       unawaited(
-        appModel.audiobookSession.stop().catchError((Object e, StackTrace s) {
+        appModel.audiobookHost.audiobookSession.stop().catchError((
+          Object e,
+          StackTrace s,
+        ) {
           ErrorLogService.instance.log(
             'ReaderFushi.disposeStopAudiobook',
             e,
@@ -3373,11 +3376,14 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
             !appModel.prefsRepo.audiobookBackgroundPlay) &&
         _audiobook.controller != null &&
         identical(
-          appModel.audiobookSession.controller,
+          appModel.audiobookHost.audiobookSession.controller,
           _audiobook.controller,
         )) {
       unawaited(
-        appModel.audiobookSession.stop().catchError((Object e, StackTrace s) {
+        appModel.audiobookHost.audiobookSession.stop().catchError((
+          Object e,
+          StackTrace s,
+        ) {
           ErrorLogService.instance.log('ReaderFushi.popStopAudiobook', e, s);
         }),
       );

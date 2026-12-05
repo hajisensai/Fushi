@@ -82,7 +82,7 @@ Future<void> _pump(
   final AppModel app = AppModel(testPlatformServices())
     ..wireDatabaseForTesting(db)
     ..wirePreferencesForTesting(prefs)
-    ..wireMusicPluginManagerForTesting(_FakeManager(plugins));
+    ..musicHost.wireMusicPluginManagerForTesting(_FakeManager(plugins));
   await tester.pumpWidget(
     TranslationProvider(
       child: MaterialApp(

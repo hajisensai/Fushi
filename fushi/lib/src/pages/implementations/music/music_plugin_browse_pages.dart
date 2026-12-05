@@ -21,7 +21,7 @@ Future<MusicPluginBrowseSchema> _browseSchemaOf(
   final String key = '${manifest.id}@${manifest.version}';
   final MusicPluginBrowseSchema? cached = _browseSchemaCache[key];
   if (cached != null) return cached;
-  final MusicPluginBrowseSchema schema = await app.musicPluginManager
+  final MusicPluginBrowseSchema schema = await app.musicHost.musicPluginManager
       .source(manifest.id)
       .browseSchema();
   return _browseSchemaCache[key] = schema;
@@ -275,7 +275,7 @@ class _MusicPluginBrowseListPageState
   int _queryRevision = 0;
 
   MusicPluginSource get _source =>
-      ref.read(appProvider).musicPluginManager.source(widget.manifest.id);
+      ref.read(musicHostProvider).musicPluginManager.source(widget.manifest.id);
 
   @override
   void initState() {
@@ -734,7 +734,7 @@ class _MusicPluginCatalogPageState
     });
     try {
       final MusicPluginPage<MusicPluginCatalogEntry> p = await ref
-          .read(appProvider)
+          .read(musicHostProvider)
           .musicPluginManager
           .source(widget.manifest.id)
           .browseCatalog(

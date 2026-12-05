@@ -535,7 +535,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     unawaited(_reloadOnlineSources());
     // 「在线 › 插件」/ 来源页拖放装上、卸掉、启停的插件：推荐页签与搜索来源跟着变。
     if (widget.snapshotLoader == null && isMusicPluginSourcesUsable) {
-      _pluginSub = _app.musicPluginManager.changes.listen(
+      _pluginSub = _app.musicHost.musicPluginManager.changes.listen(
         (_) => unawaited(_reloadOnlineSources()),
       );
     }
@@ -642,7 +642,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
   /// 不重建队列、不从头重播，暂停着就接着放；否则从它所在专辑、那一首起播（散曲只播
   /// 它自己）。两种情况都进播放页，与专辑页「播放全部」、迷你条点按一致。
   void _continueListening(MusicTrackRow track, MusicLibrarySnapshot snap) {
-    final MusicPlayerEngine engine = _app.musicSession.engine;
+    final MusicPlayerEngine engine = _app.musicHost.musicSession.engine;
     if (engine.current?.trackUid == track.trackUid) {
       if (!engine.playIntent) unawaited(engine.play());
     } else {
@@ -1208,7 +1208,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
       handleMusicShortcutKey(
         event,
         registry: _app.shortcutRegistry,
-        engine: _app.musicSession.engine,
+        engine: _app.musicHost.musicSession.engine,
         // 曲库：裸方向键留给网格焦点移动（播放页才有裸 ←/→ ±5 秒）。
         surface: ShortcutSurface.musicLibrary,
       );

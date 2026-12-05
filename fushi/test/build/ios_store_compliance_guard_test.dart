@@ -890,7 +890,7 @@ void main() {
         sources,
         contains(
           'MihonManager?get_animeManager=>'
-          'OnlineSourceKind.anime.isAvailable?_appModel.animeMihonManager:null;',
+          'OnlineSourceKind.anime.isAvailable?_appModel.onlineSourcesHost.animeMihonManager:null;',
         ),
         reason: '浏览页取 animeMihonManager（仓库 / 扩展 / 在线源）必须挂在这个门后。',
       );
@@ -924,7 +924,8 @@ void main() {
       const String gate =
           'if(!OnlineSourceKind.anime.isAvailable){'
           'throwconstAnimeSourceLaunchUnavailable(';
-      const String use = 'manager:appModel.animeMihonManager,';
+      const String use =
+          'manager:appModel.onlineSourcesHost.animeMihonManager,';
       expect(page, contains(gate));
       expect(page, contains(use));
       expect(
@@ -1020,7 +1021,7 @@ void main() {
         sources,
         contains(
           'LnReaderManager?get_novelManager=>'
-          'OnlineSourceKind.novel.isAvailable?_appModel.lnReaderManager:null;',
+          'OnlineSourceKind.novel.isAvailable?_appModel.onlineSourcesHost.lnReaderManager:null;',
         ),
         reason: '浏览页取 lnReaderManager（仓库 / 扩展 / 在线源）必须挂在这个门后。',
       );
@@ -1288,7 +1289,7 @@ void main() {
         ),
         contains(
           'if(isMusicPluginSourcesUsable){'
-          'for(finalInstalledMusicPluginpinawaitapp.musicPluginManager.list()){',
+          'for(finalInstalledMusicPluginpinawaitapp.musicHost.musicPluginManager.list()){',
         ),
       );
       expect(
@@ -1302,15 +1303,16 @@ void main() {
       );
       // 插件曲目的播放项会随队列 / 历史恢复到 iOS：取流装配点与歌词来源都挂在门后，没装配时
       // resolveMusicPluginStream 按不可播放处理。
+      final String music = compactCode(read('lib/src/models/music_host.dart'));
       final String app = compactCode(read('lib/src/models/app_model.dart'));
       expect(
-        app,
+        music,
         contains('if(isMusicPluginSourcesUsable){musicPluginPlaybackHost='),
       );
-      expect(app, contains('pluginLyrics:isMusicPluginSourcesUsable?'));
+      expect(music, contains('pluginLyrics:isMusicPluginSourcesUsable?'));
       // 中继只在本机跑不了插件时装配；替别人代跑只在本机自己能跑时接线。
       expect(
-        app,
+        music,
         contains('relay:_musicPluginRelay=isMusicPluginRelayClient?'),
       );
       expect(

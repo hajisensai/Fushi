@@ -88,7 +88,7 @@ void main() {
     final AppModel app = AppModel(testPlatformServices())
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: tmp)
       ..wireDatabaseForTesting(db)
-      ..wireMusicPluginManagerForTesting(_FakeManager(plugins));
+      ..musicHost.wireMusicPluginManagerForTesting(_FakeManager(plugins));
     await tester.pumpWidget(
       TranslationProvider(
         child: MaterialApp(

@@ -26,6 +26,7 @@ import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi/src/media/music/apple_music/apple_music_favorites.dart';
 import 'package:fushi/src/media/music/apple_music/apple_music_station_item.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
+import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart';
 import 'package:fushi/src/media/music/server/music_server_play_item.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -112,7 +113,7 @@ void playMusicServerTracks(
     app.prefsRepo.musicServerMaxBitrate,
   );
   unawaited(
-    app.musicSession.engine.playQueue(
+    app.musicHost.musicSession.engine.playQueue(
       <MusicPlayItem>[
         for (final MusicServerTrack t in tracks)
           musicServerPlayItem(browser, t, maxBitrateKbps: limit),
@@ -130,7 +131,7 @@ void playAppleMusicStation(
   AppleMusicStation station,
 ) {
   final AppModel app = _app(context);
-  if (!app.appleMusicAccount.canPlayFullTracks) {
+  if (!app.musicHost.appleMusicAccount.canPlayFullTracks) {
     FushiToast.show(
       msg: t.music_apple_music_station_needs_account,
       severity: ToastSeverity.warning,
@@ -138,7 +139,7 @@ void playAppleMusicStation(
     return;
   }
   unawaited(
-    app.musicSession.engine.playQueue(<MusicPlayItem>[
+    app.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[
       appleMusicStationPlayItem(
         stationId: station.id,
         storefront: catalog.storefront,
@@ -1635,7 +1636,8 @@ Future<void> _showTrackMenu(
   bool catalogHandedOff = false;
   try {
     final String? songId = sources.catalogSongIdOf(browser, track);
-    final AppleMusicFavorites? favs = app.musicSession.appleMusicFavorites;
+    final AppleMusicFavorites? favs =
+        app.musicHost.musicSession.appleMusicFavorites;
     final bool write = sources.signedIn && songId != null;
     final AppleMusicRating? rating = write && favs != null
         ? favs.ratingOf(songId)
@@ -1650,7 +1652,7 @@ Future<void> _showTrackMenu(
       errorText: _appleErrorText,
       actions: <MusicMenuAction>[
         ...musicQueueMenuActions(
-          app.musicSession.engine,
+          app.musicHost.musicSession.engine,
           () => musicServerPlayItem(
             browser,
             track,

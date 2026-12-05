@@ -7,7 +7,11 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
+import 'package:fushi/src/media/media_item.dart';
+import 'package:fushi/src/media/media_source.dart' show MediaItemAppLookup;
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/audiobook_session_host.dart';
 import 'package:fushi/src/models/audio_controller.dart' show MediaSessionOwner;
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show FushiPlaybackClock;
@@ -72,7 +76,7 @@ class _NowListeningMiniBarState extends ConsumerState<NowListeningMiniBar> {
   @override
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
-    final AudiobookSession session = appModel.audiobookSession;
+    final AudiobookSession session = appModel.audiobookHost.audiobookSession;
     _bindSession(session);
 
     final SessionBookInfo? book = session.book;
@@ -81,7 +85,7 @@ class _NowListeningMiniBarState extends ConsumerState<NowListeningMiniBar> {
       return const SizedBox.shrink();
     }
     // 与音乐迷你条互斥（音乐模块 §7.5）：音乐持有媒体会话时让位给音乐条。
-    if (appModel.musicSession.isActive &&
+    if (appModel.musicHost.musicSession.isActive &&
         appModel.audioCtrl.sessionOwner.value == MediaSessionOwner.music) {
       return const SizedBox.shrink();
     }
@@ -128,18 +132,39 @@ class _NowListeningMiniBarState extends ConsumerState<NowListeningMiniBar> {
           icon: FushiIcons.stop,
           tooltip: t.stop,
           secondary: false,
-          onPressed: () => appModel.stopBackgroundListening(),
+          onPressed: () => appModel.audiobookHost.stopBackgroundListening(),
         ),
       ],
-      onTap: () => appModel.openBackgroundListeningBook(ref),
+      onTap: () => _openBackgroundListeningBook(appModel, session),
     );
   }
 
-  /// 翻转 app 外悬浮字幕窗口（委托 [AppModel.toggleFloatingLyricFromControls]：
+  /// 「回到书」：打开当前后台会话所属书的 reader 页。重建 MediaItem（迷你条手头无现成 item）；
+  /// 解析不到（如 standalone SRT 无 EPUB 行）时静默不导航（迷你条仍可用 stop / 状态显示）。
+  Future<void> _openBackgroundListeningBook(
+    AppModel appModel,
+    AudiobookSession session,
+  ) async {
+    final SessionBookInfo? info = session.book;
+    if (info == null) return;
+    final MediaItem? item = await ReaderFushiSource.instance
+        .mediaItemForBookKey(info.bookKey);
+    if (item == null || !mounted) return;
+    // 源必须跟着 item 自己的 mediaSourceIdentifier 走（它已按当前 format 现算）：
+    // 写死 ReaderFushiSource 会让漫画 / PDF 书用 EPUB 阅读器打开。
+    await appModel.openMedia(
+      ref: ref,
+      mediaSource: item.getMediaSource(appModel: appModel),
+      item: item,
+    );
+  }
+
+  /// 翻转 app 外悬浮字幕窗口（委托 [AudiobookSessionHost.toggleFloatingLyricFromControls]：
   /// session 拉起/隐藏 + 偏好读写）。失败（缺 overlay 权限 / 窗口创建失败）按平台
   /// 提示，与 reader 的同名开关一致。
   Future<void> _toggleFloatingLyric(AppModel appModel) async {
-    final bool ok = await appModel.toggleFloatingLyricFromControls();
+    final bool ok = await appModel.audiobookHost
+        .toggleFloatingLyricFromControls();
     if (!ok) {
       // TODO-1227: ColorOS OEMs may refuse the overlay permission outright —
       // OPPO-family devices get workaround guidance instead of the plain

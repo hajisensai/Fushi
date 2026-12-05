@@ -278,7 +278,7 @@ class _AudiobookHandlers {
         standaloneSrt.uid,
     ];
     Future<void> stopPlayback() =>
-        _app.audiobookSession.stopIfPlayingAny(playingKeys);
+        _app.audiobookHost.audiobookSession.stopIfPlayingAny(playingKeys);
 
     if (standaloneSrt != null) {
       // 独立字幕书：交给字幕书重新导入（换字幕连带重建正文）。

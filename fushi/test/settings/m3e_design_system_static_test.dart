@@ -997,13 +997,19 @@ class AnotherPopupPart {
           'inline (same reviewed exception class as app_model / '
           'audiobook_session). The overlay exists only on Android / Windows, '
           'so there is no Apple branch to handle.',
-      'lib/src/models/app_model.dart':
-          'AppModel builds the FloatingLyricStyle data object (overlay font '
-          'size is user content passed to the platform overlay), not an '
-          'ordinary page-chrome TextStyle. Its surfaceContainerHigh / '
+      // F7：两处命中随域服务从 AppModel 搬出（悬浮字幕样式 → 有声书会话域，CSS 变量表 → 浏览器扩展域）。
+      'lib/src/models/audiobook_session_host.dart':
+          'AudiobookSessionHost builds the app-level FloatingLyricStyle data '
+          'object (overlay font size is user content passed to the platform '
+          'overlay), not an ordinary page-chrome TextStyle — moved verbatim '
+          'out of AppModel, same reviewed exception class as '
+          'floating_lyric_style.',
+      'lib/src/models/browser_extension_host.dart':
+          'BrowserExtensionHost: its surfaceContainerHigh / '
           'surfaceContainerLowest hits feed the popup / browser-extension CSS '
           'variable map (the full ColorScheme mirrored to WebView), a token '
-          'bridge like popup_theme_css, not page chrome.',
+          'bridge like popup_theme_css, not page chrome — moved verbatim out '
+          'of AppModel.',
       'lib/src/media/audiobook/lyrics_player/lyrics_typography_panel.dart':
           'The fontSize: hit is the LyricsTypographyPanel constructor '
           'argument (the user-chosen lyric size the panel edits), not a '
@@ -1729,10 +1735,10 @@ class AnotherPopupPart {
         'BorderRadius.circular(',
         'fontSize:',
       },
-      'lib/src/models/app_model.dart': <String>{
+      'lib/src/models/audiobook_session_host.dart': <String>{'fontSize:'},
+      'lib/src/models/browser_extension_host.dart': <String>{
         'surfaceContainerHigh',
         'surfaceContainerLowest',
-        'fontSize:',
       },
       'lib/src/utils/adaptive/fushi_m3e_misc_themes.dart': <String>{
         'surfaceContainerHigh',

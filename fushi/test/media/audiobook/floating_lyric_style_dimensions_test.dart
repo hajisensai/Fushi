@@ -156,7 +156,7 @@ void main() {
   group('source guards: 两个样式构造点都喂入圆角/宽度偏好', () {
     test('app 级 + reader 级样式都读圆角/宽度偏好', () {
       final String appModel = File(
-        'lib/src/models/app_model.dart',
+        'lib/src/models/audiobook_session_host.dart',
       ).readAsStringSync();
       final String reader = readReaderPageSource();
 

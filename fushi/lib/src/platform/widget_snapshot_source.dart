@@ -173,8 +173,8 @@ class WidgetSnapshotSource {
       srsRevisionProvider,
       (int? _, int __) => requestRefresh(),
     );
-    appModel.musicSession.addListener(_onPlaybackChanged);
-    appModel.audiobookSession.addListener(_onPlaybackChanged);
+    appModel.musicHost.musicSession.addListener(_onPlaybackChanged);
+    appModel.audiobookHost.audiobookSession.addListener(_onPlaybackChanged);
     _playbackModel = appModel;
     _playbackKeyLast = _playbackKey(appModel);
     _startProgressFeeds(appModel);
@@ -207,8 +207,8 @@ class WidgetSnapshotSource {
   void dispose() {
     final AppModel? model = _playbackModel;
     if (model != null) {
-      model.musicSession.removeListener(_onPlaybackChanged);
-      model.audiobookSession.removeListener(_onPlaybackChanged);
+      model.musicHost.musicSession.removeListener(_onPlaybackChanged);
+      model.audiobookHost.audiobookSession.removeListener(_onPlaybackChanged);
     }
     _playbackModel = null;
     _debounceTimer?.cancel();
@@ -403,9 +403,9 @@ class WidgetSnapshotSource {
   /// 当前「谁在出声」。优先级：正在播的音乐 > 正在播的有声书 > 暂停着的音乐 / 有声书
   /// （音乐在前：它与有声书互斥，同时有会话时音乐是后认领的）> 无（退回最近播放）。
   _LivePlayback? _livePlayback(AppModel appModel) {
-    final MusicPlayerEngine engine = appModel.musicSession.engine;
+    final MusicPlayerEngine engine = appModel.musicHost.musicSession.engine;
     final AudiobookPlayerController? book =
-        appModel.audiobookSession.controller;
+        appModel.audiobookHost.audiobookSession.controller;
     final MusicPlayItem? track = engine.current;
     if (track != null && engine.isPlaying) {
       return _LivePlayback.music(track, true);
@@ -414,7 +414,7 @@ class WidgetSnapshotSource {
       return _LivePlayback.audiobook(book, true);
     }
     if (track != null) return _LivePlayback.music(track, false);
-    if (book != null && appModel.audiobookSession.book != null) {
+    if (book != null && appModel.audiobookHost.audiobookSession.book != null) {
       return _LivePlayback.audiobook(book, false);
     }
     return null;
@@ -425,10 +425,10 @@ class WidgetSnapshotSource {
     final _LivePlayback? live = _livePlayback(appModel);
     if (live == null) return 'idle';
     if (live.track != null) {
-      final MusicPlayerEngine engine = appModel.musicSession.engine;
+      final MusicPlayerEngine engine = appModel.musicHost.musicSession.engine;
       return 'music|${live.track!.trackUid}|${live.playing}|${engine.queue.length > 1}';
     }
-    return 'audiobook|${appModel.audiobookSession.book?.bookKey}|${live.playing}';
+    return 'audiobook|${appModel.audiobookHost.audiobookSession.book?.bookKey}|${live.playing}';
   }
 
   void _onPlaybackChanged() {
@@ -500,7 +500,7 @@ class WidgetSnapshotSource {
     final _LivePlayback? live = _livePlayback(appModel);
     try {
       if (live != null && live.track != null) {
-        final MusicPlayerEngine engine = appModel.musicSession.engine;
+        final MusicPlayerEngine engine = appModel.musicHost.musicSession.engine;
         final MusicPlayItem item = live.track!;
         return WidgetNowPlayingInput(
           kind: WidgetNowPlayingKind.music,
@@ -516,7 +516,8 @@ class WidgetSnapshotSource {
         );
       }
       if (live != null && live.book != null) {
-        final SessionBookInfo? info = appModel.audiobookSession.book;
+        final SessionBookInfo? info =
+            appModel.audiobookHost.audiobookSession.book;
         if (info != null) {
           final AudiobookPlayerController controller = live.book!;
           return WidgetNowPlayingInput(
@@ -534,12 +535,15 @@ class WidgetSnapshotSource {
               id: info.mediaIdentifier,
             ).toUri(),
             canSkipTrack: true,
-            skipSeconds: appModel.audiobookSession.skipActionSeconds(),
+            skipSeconds: appModel.audiobookHost.audiobookSession
+                .skipActionSeconds(),
           );
         }
       }
       // 没有活动会话：显示最近播放的一首歌（暂停态，按钮点按会拉起 app）。
-      final List<MusicRecentTrack> recent = await appModel.musicSession
+      final List<MusicRecentTrack> recent = await appModel
+          .musicHost
+          .musicSession
           .recentTracks(limit: 1);
       if (recent.isEmpty) return null;
       final MusicPlayItem item = recent.first.item;

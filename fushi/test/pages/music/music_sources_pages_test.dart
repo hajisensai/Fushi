@@ -156,7 +156,7 @@ Future<_Env> _env(WidgetTester tester, {bool gatedPrefs = false}) async {
   final AppModel app = AppModel(testPlatformServices())
     ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir)
     ..wireDatabaseForTesting(db)
-    ..wireMusicPluginManagerForTesting(_noPlugins());
+    ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
   return (app: app, prefs: prefs);
 }
 

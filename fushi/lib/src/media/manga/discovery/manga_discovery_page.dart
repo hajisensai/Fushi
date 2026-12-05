@@ -84,7 +84,7 @@ part 'apple/apple_manga_discovery.part.dart';
 /// 用户点进去多半是「没有找到可读来源」。现在页面上的每一张卡片都来自真实来源，
 /// 点开即可读。
 ///
-/// 注意 `AppModel.mihonManager` 在不支持的平台上会抛 [UnsupportedError]，所以任何
+/// 注意 `OnlineSourcesHost.mihonManager` 在不支持的平台上会抛 [UnsupportedError]，所以任何
 /// 读它的路径都必须先过 [OnlineSourceKind.manga] 的 [OnlineSourceKind.isAvailable] 这道门。
 ///
 /// 首次切到本视图才发请求（库页壳惰性构建），结果保活在各行 State 里（壳
@@ -172,7 +172,9 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage> {
     // 监听 manager：来源装载/启停后热门行与来源清单跟着变。
     if (_injected) return;
     if (!OnlineSourceKind.manga.isAvailable) return;
-    final MihonManager manager = ref.read(appProvider).mihonManager;
+    final MihonManager manager = ref
+        .read(onlineSourcesHostProvider)
+        .mihonManager;
     if (identical(manager, _mihonManager)) return;
     _mihonManager?.removeListener(_managerChanged);
     _mihonManager = manager..addListener(_managerChanged);

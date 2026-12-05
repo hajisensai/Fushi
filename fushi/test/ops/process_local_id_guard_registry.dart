@@ -145,7 +145,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'hook line id from the hook session',
   'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._lineVoiceCache':
       'hook line id from the hook session',
-  'lib/src/models/app_model.dart#AppModel._musicPluginQualityOverrides':
+  'lib/src/models/music_host.dart#MusicHost._musicPluginQualityOverrides':
       'track path',
   'lib/src/models/browser_extension_host.dart#BrowserExtensionHost._popupCssByProfile':
       'profile primary key (database)',
@@ -157,7 +157,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'control bar item names (UI layout)',
   'lib/src/pages/implementations/video_fushi_page.dart#_VideoFushiPageState._controlPopoverTargetKeys':
       'control bar item names (UI layout)',
-  'lib/src/pages/implementations/video_fushi_page.dart#_VideoFushiPageState._webNetflixMeta':
+  'lib/src/pages/implementations/video_fushi/web_source.part.dart#_WebVideoPlaybackController._webNetflixMeta':
       'Netflix title id from the page',
   'lib/src/pages/implementations/video_fushi_page.dart#_VideoFushiPageState._playlistCoverMeta':
       'playlist file path',

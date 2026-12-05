@@ -192,11 +192,12 @@ void main() {
         for (int i = 0; i < 80; i++) {
           await tester.pump(const Duration(milliseconds: 500));
           final AudiobookPlayerController? c =
-              appModel.audiobookSession.controller;
+              appModel.audiobookHost.audiobookSession.controller;
           if (c != null && c.chapterCueCount > 0) break;
         }
         expect(
-          appModel.audiobookSession.controller?.chapterCueCount ?? 0,
+          appModel.audiobookHost.audiobookSession.controller?.chapterCueCount ??
+              0,
           greaterThan(0),
           reason: 'audiobook controller must attach with cues',
         );

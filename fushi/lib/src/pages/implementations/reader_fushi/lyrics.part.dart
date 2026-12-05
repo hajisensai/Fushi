@@ -1703,15 +1703,18 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       theme: _isReaderThemeDark
           ? appModel.themeNotifier.darkTheme
           : appModel.themeNotifier.theme,
-      settings: appModel.floatingLyricStyleSettings(fontSize: fontSize),
+      settings: appModel.audiobookHost.floatingLyricStyleSettings(
+        fontSize: fontSize,
+      ),
     );
   }
 
-  /// 设置 / 通知 custom action 翻转悬浮窗。委托 [AppModel.toggleFloatingLyricFromControls]
+  /// 设置 / 通知 custom action 翻转悬浮窗。委托 [AudiobookSessionHost.toggleFloatingLyricFromControls]
   /// （session 拉起/隐藏 + 偏好读写），失败时按平台显示提示。
   Future<bool> _toggleFloatingLyric() async {
     final bool wasOn = appModel.prefsRepo.showFloatingLyric;
-    final bool ok = await appModel.toggleFloatingLyricFromControls();
+    final bool ok = await appModel.audiobookHost
+        .toggleFloatingLyricFromControls();
     if (!ok) {
       // Android needs the OS "draw over other apps" permission, so its
       // failure is a permission prompt; ColorOS OEMs (OPPO / realme /
@@ -1741,7 +1744,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     // 刚开启：让悬浮窗用 reader 主题样式（session 默认已是 app 级；attach 期 install 过
     // reader 样式，但若 toggle 在 attach 之前发生则补一次）。
     if (!wasOn) {
-      await appModel.audiobookSession.applyFloatingLyricStyle();
+      await appModel.audiobookHost.audiobookSession.applyFloatingLyricStyle();
     }
     return true;
   }

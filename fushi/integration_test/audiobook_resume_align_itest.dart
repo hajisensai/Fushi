@@ -249,7 +249,8 @@ void main() {
               reason: 'BUG-3430：开书落在阅读存档（5%），不被音频位置盖掉',
             );
             expect(
-              appModel.audiobookSession.controller?.isPlaying ?? false,
+              appModel.audiobookHost.audiobookSession.controller?.isPlaying ??
+                  false,
               isFalse,
               reason: '起点解析不触发播放',
             );
@@ -267,7 +268,7 @@ void main() {
             );
             // 首次按播放：跟读把正文带到音频那句（≈ 90%），对齐 Hoshi。
             final AudiobookPlayerController playing =
-                appModel.audiobookSession.controller!;
+                appModel.audiobookHost.audiobookSession.controller!;
             await playing.setVolume(0);
             await playing.play();
             ReaderPosition? afterPlay;

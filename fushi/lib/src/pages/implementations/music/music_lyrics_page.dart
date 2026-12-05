@@ -427,8 +427,9 @@ typedef _LyricsTopBarStyle = ({
 class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   // 进程级单例，不随 provider 变：用缓存的 AppModel 取（initState 里就要挂监听，那时
   // 还不能经 ref.watch 读 inherited widget——之前这里在 debug 下开页即断言）。
-  MusicPlayerEngine get _engine => appModelNoUpdate.musicSession.engine;
-  MusicLyricsService get _service => appModelNoUpdate.musicLyrics;
+  MusicPlayerEngine get _engine =>
+      appModelNoUpdate.musicHost.musicSession.engine;
+  MusicLyricsService get _service => appModelNoUpdate.musicHost.musicLyrics;
 
   late final MusicLyricsClock _clock = MusicLyricsClock(_engine);
 
@@ -485,7 +486,8 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
 
   /// 「查词时暂停」的记账：音乐会话唯一的那份（页内弹窗、副屏查词页、对话框各是一个
   /// 持有者，与系统音频打断、桌面歌词查词同在一份里）。
-  PlaybackHoldSet get _lookupHolds => appModelNoUpdate.musicSession.holds;
+  PlaybackHoldSet get _lookupHolds =>
+      appModelNoUpdate.musicHost.musicSession.holds;
 
   /// 本页可能按着的来源：离页时只销账、不续播。
   static const List<PlaybackHoldReason> _pageHoldReasons = <PlaybackHoldReason>[
@@ -939,7 +941,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     unawaited(
       _service
           .setOffset(_loadedUid!, r.source, _offsetMs)
-          .then((_) => appModel.musicLyricsLive.reload()),
+          .then((_) => appModel.musicHost.musicLyricsLive.reload()),
     );
     // 循环区间跟着偏移走（循环点是曲目时间，偏移改的是歌词 ↔ 曲目的对应）。
     final (int, int)? loop = _loopLines;
@@ -961,7 +963,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     _lookupCharIndex = lookupStart;
     // 换词查询：上下文从零开始，不带上一个词选的前后文（与阅读器 / 视频同语义）。
     _miningDraft.clear();
-    appModel.musicStudy.noteLearningAction();
+    appModel.musicHost.musicStudy.noteLearningAction();
     final String term = musicLyricsLookupTerm(hit, maxGraphemes: maxGraphemes);
     final LyricTimeline? timeline = _timeline;
     final LyricLine? line =
@@ -1318,7 +1320,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         : (fields['sentence'] ?? '');
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
     final String rawPayloadJson = jsonEncode(fields);
-    appModel.musicStudy.noteLearningAction();
+    appModel.musicHost.musicStudy.noteLearningAction();
     Directory? tempDir;
     try {
       String? audioPath;
@@ -1589,7 +1591,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     }
     final int line = _anchorLine;
     if (line < 0) return;
-    appModel.musicStudy.noteLearningAction();
+    appModel.musicHost.musicStudy.noteLearningAction();
     await _applyLoop(line, line);
   }
 
@@ -1599,7 +1601,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     if (loop == null || t == null) return;
     final int next = musicLyricNextMainLine(t, loop.$2);
     if (next < 0) return;
-    appModel.musicStudy.noteLearningAction();
+    appModel.musicHost.musicStudy.noteLearningAction();
     await _applyLoop(loop.$1, next);
   }
 
@@ -1718,7 +1720,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   Future<void> _afterSourceChanged(MusicPlayItem item) async {
     // 换了歌词，原来的循环行号对不上了。
     if (_loopLines != null) await _engine.setAbLoop(null);
-    unawaited(appModel.musicLyricsLive.reload());
+    unawaited(appModel.musicHost.musicLyricsLive.reload());
     if (mounted) await _load(item);
   }
 
@@ -1922,7 +1924,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       startMs,
     );
     if (!changed || !mounted) return;
-    unawaited(appModel.musicLyricsLive.reload());
+    unawaited(appModel.musicHost.musicLyricsLive.reload());
     await _load(item);
   }
 
@@ -1953,7 +1955,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   Future<void> _toggleDesktopLyrics() async {
-    await appModel.setMusicDesktopLyrics(
+    await appModel.musicHost.setMusicDesktopLyrics(
       !appModel.prefsRepo.musicDesktopLyrics,
     );
     if (mounted) setState(() {});
@@ -2734,7 +2736,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   Future<void> _openEffects() async {
-    await showMusicAudioEffectsPanel(_themedContext, appModelNoUpdate);
+    await showMusicAudioEffectsPanel(
+      _themedContext,
+      appModelNoUpdate.musicHost,
+    );
     // 关掉后功能图标的高亮 / 预设名跟着刷新。
     if (mounted) setState(() {});
   }
@@ -2763,12 +2768,13 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       final MusicPlayItem? item = _engine.current;
       final String? quality = item != null && musicItemQualitySelectable(item)
           ? musicPluginQualityLabel(
-              appModelNoUpdate.musicPluginQualityFor(item.path),
+              appModelNoUpdate.musicHost.musicPluginQualityFor(item.path),
             )
           : null;
-      final String effects = appModelNoUpdate.musicAudioEffects.enabled
+      final String effects =
+          appModelNoUpdate.musicHost.musicAudioEffects.enabled
           ? '${t.music_effects_title} · '
-                '${musicEqPresetLabel(appModelNoUpdate.musicEqPreset)}'
+                '${musicEqPresetLabel(appModelNoUpdate.musicHost.musicEqPreset)}'
           : '${t.music_effects_title} · ${t.music_eq_off}';
       return FushiSkinSwitch(
         apple: (BuildContext context) {
@@ -2789,7 +2795,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
                   icon: const FushiIcon(FushiIcons.highQuality),
                   tooltip: t.music_quality_chip_semantics(quality: quality),
                   onPressed: () => unawaited(
-                    showMusicQualitySheet(_themedContext, appModelNoUpdate),
+                    showMusicQualitySheet(
+                      _themedContext,
+                      appModelNoUpdate.musicHost,
+                    ),
                   ),
                 ),
               // 音效（能处理信号的后端才有）：处理中时高亮。
@@ -2797,7 +2806,8 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
                 FushiIconButtonControl(
                   key: const ValueKey<String>('music_lyrics_effects'),
                   icon: const FushiIcon(FushiIcons.barChart),
-                  isSelected: appModelNoUpdate.musicAudioEffects.isActive,
+                  isSelected:
+                      appModelNoUpdate.musicHost.musicAudioEffects.isActive,
                   tooltip: effects,
                   onPressed: () => unawaited(_openEffects()),
                 ),
@@ -2839,14 +2849,14 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             tooltip: t.music_quality_chip_semantics(quality: quality),
             extent: _kAppleToolExtent,
             onPressed: () => unawaited(
-              showMusicQualitySheet(_themedContext, appModelNoUpdate),
+              showMusicQualitySheet(_themedContext, appModelNoUpdate.musicHost),
             ),
           ),
         if (_engine.capabilities.signalPath)
           FushiAppleGlyphButton(
             key: const ValueKey<String>('music_lyrics_effects'),
             icon: FushiIcons.barChart,
-            selected: appModelNoUpdate.musicAudioEffects.isActive,
+            selected: appModelNoUpdate.musicHost.musicAudioEffects.isActive,
             tooltip: effects,
             extent: _kAppleToolExtent,
             onPressed: () => unawaited(_openEffects()),
@@ -2867,7 +2877,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   /// 迷你条同一枚按钮，点开弹滑杆（用户 2026-10-30「做成和底栏一样点击打开的，
   /// 按钮都在同一行」）。
   Widget _buildTransport(BuildContext context) {
-    final MusicSession session = appModelNoUpdate.musicSession;
+    final MusicSession session = appModelNoUpdate.musicHost.musicSession;
     final MusicPlayerEngine engine = session.engine;
     final ColorScheme cs = Theme.of(context).colorScheme;
     return FushiSkinSwitch(

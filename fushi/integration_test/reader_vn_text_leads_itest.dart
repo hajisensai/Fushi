@@ -296,7 +296,7 @@ void main() {
           for (int i = 0; i < 80; i++) {
             await tester.pump(const Duration(milliseconds: 500));
             final AudiobookPlayerController? c =
-                appModel.audiobookSession.controller;
+                appModel.audiobookHost.audiobookSession.controller;
             if (c != null && c.chapterCueCount > 0) {
               found = c;
               break;

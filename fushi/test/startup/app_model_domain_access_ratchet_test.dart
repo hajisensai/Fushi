@@ -25,7 +25,8 @@ const Set<String> _kExempt = <String>{'lib/src/models/app_model.dart'};
 final RegExp _kAccess = RegExp(
   r'\.(?:prefsRepo|themeNotifier|dictRepo|mediaHistoryRepo|audioCtrl'
   r'|appUpdates|dictionaryLookup|dictionaryMaintenance|downloadCenter'
-  r'|discoveryHost|browserExtensionHost)\b',
+  r'|discoveryHost|browserExtensionHost|onlineSourcesHost|musicHost'
+  r'|audiobookHost)\b',
 );
 
 /// 一个文件里直取的次数（注释不算：行尾 / 块 / 文档注释一律掩成空白）。
@@ -77,7 +78,9 @@ void main() {
           '新写了 appModel.prefsRepo / .themeNotifier / .dictRepo / '
           '.mediaHistoryRepo / .audioCtrl / .appUpdates / .dictionaryLookup / '
           '.dictionaryMaintenance / .downloadCenter / .discoveryHost / '
-          '.browserExtensionHost：改用 app_model.dart 里对应的 '
+          '.browserExtensionHost / .onlineSourcesHost / .musicHost / '
+          '.audiobookHost：'
+          '改用 app_model.dart 里对应的 '
           'Provider（ref.watch / ref.read），或由调用方把服务本身传进来。',
     );
     expect(
@@ -110,5 +113,11 @@ void main() {
     expect(countDomainAccess('ref.read(discoveryHostProvider).x'), 0);
     expect(countDomainAccess('app.browserExtensionHost.extensionApiCore'), 1);
     expect(countDomainAccess('ref.read(browserExtensionHostProvider).x'), 0);
+    expect(countDomainAccess('appModel.onlineSourcesHost.mihonManager'), 1);
+    expect(countDomainAccess('ref.read(onlineSourcesHostProvider).x'), 0);
+    expect(countDomainAccess('appModel.musicHost.musicSession'), 1);
+    expect(countDomainAccess('ref.read(musicHostProvider).x'), 0);
+    expect(countDomainAccess('appModel.audiobookHost.audiobookSession'), 1);
+    expect(countDomainAccess('ref.read(audiobookHostProvider).x'), 0);
   });
 }

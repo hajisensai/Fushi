@@ -200,8 +200,8 @@ class _AiDownloadCtl {
     final Object payload = candidate.payload;
     if (payload is LnReaderAcquisitionHit) {
       final LnReaderNovel novel;
-      await appModel.lnReaderManager.load(payload.plugin);
-      novel = await appModel.lnReaderManager.runtime.novel(
+      await appModel.onlineSourcesHost.lnReaderManager.load(payload.plugin);
+      novel = await appModel.onlineSourcesHost.lnReaderManager.runtime.novel(
         payload.plugin.id,
         payload.item.path,
       );
@@ -210,7 +210,7 @@ class _AiDownloadCtl {
       }
       final CtlOnlineTask task = startCtlNovelDownloadTask(
         download: LnReaderBookDownload(
-          manager: appModel.lnReaderManager,
+          manager: appModel.onlineSourcesHost.lnReaderManager,
           database: appModel.database,
           httpClientFactory: createAppHttpClient,
         ),

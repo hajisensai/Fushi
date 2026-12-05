@@ -176,7 +176,7 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
         ?i.entry.playItem(d.albums, trackPathOf: trackPathOf),
     ];
     unawaited(
-      _app.musicSession.engine.playQueue(
+      _app.musicHost.musicSession.engine.playQueue(
         items,
         shuffle: shuffle,
         source: _source(p),

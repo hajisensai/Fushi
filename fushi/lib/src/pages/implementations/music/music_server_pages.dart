@@ -23,7 +23,7 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_remote_tracks.dart'
     show musicServerKindStorable;
 import 'package:fushi/src/media/music/music_player_engine.dart';
-import 'package:fushi/src/media/music/server/music_servers.dart';
+import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/media/music/server/music_server_play_item.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_browse_widgets.dart';
@@ -1413,7 +1413,10 @@ class _MusicServerAlbumPageState extends ConsumerState<MusicServerAlbumPage> {
     int? start,
     bool shuffle = false,
   }) {
-    final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
+    final MusicPlayerEngine engine = ref
+        .read(musicHostProvider)
+        .musicSession
+        .engine;
     unawaited(
       engine.playQueue(
         musicServerPlayItems(ref, widget.browser, tracks, album: widget.album),
@@ -1810,7 +1813,7 @@ class _MusicServerSearchPageState extends ConsumerState<MusicServerSearchPage> {
                                 showAlbum: true,
                                 onPlay: (int i) => unawaited(
                                   ref
-                                      .read(appProvider)
+                                      .read(musicHostProvider)
                                       .musicSession
                                       .engine
                                       .playQueue(
@@ -2588,7 +2591,10 @@ class _MusicServerPlaylistPageState
     int? start,
     bool shuffle = false,
   }) {
-    final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
+    final MusicPlayerEngine engine = ref
+        .read(musicHostProvider)
+        .musicSession
+        .engine;
     final MusicServerPlaylist p = widget.playlist;
     unawaited(
       engine.playQueue(

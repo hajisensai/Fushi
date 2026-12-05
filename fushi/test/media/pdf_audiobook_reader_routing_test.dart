@@ -236,7 +236,7 @@ void main() {
       'implements ReaderAudiobookView',
       'newAudiobookSessionLauncher()',
       'session.attachReader(this)',
-      'appModel.audiobookSession.detachReader(this)',
+      'appModel.audiobookHost.audiobookSession.detachReader(this)',
       'notifySectionRestoreCompleted(',
       'abortChapterTransition()',
       'pagePaintCallbacks: _pagePaintCallbacks',

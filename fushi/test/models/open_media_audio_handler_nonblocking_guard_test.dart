@@ -58,7 +58,7 @@ void main() {
       'Future<void> _resolveAudioSlot({bool forceReload = false})',
     );
     final int sessionUse = readerSrc.indexOf(
-      'final AudiobookSession session = appModel.audiobookSession;',
+      'final AudiobookSession session = appModel.audiobookHost.audiobookSession;',
       slotStart,
     );
     expect(slotStart, greaterThanOrEqualTo(0));
@@ -74,11 +74,14 @@ void main() {
   });
 
   test('③ 书架后台听书入口仍 await handler 就绪', () {
-    final int start = appModelSrc.indexOf(
+    final String hostSrc = File(
+      'lib/src/models/audiobook_session_host.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n');
+    final int start = hostSrc.indexOf(
       'Future<BackgroundListenResult> startBackgroundListening(',
     );
     expect(start, greaterThanOrEqualTo(0));
-    final String body = appModelSrc.substring(start, start + 800);
-    expect(body.contains('await audioCtrl.initialiseHandler();'), isTrue);
+    final String body = hostSrc.substring(start, start + 800);
+    expect(body.contains('await _audioCtrl.initialiseHandler();'), isTrue);
   });
 }

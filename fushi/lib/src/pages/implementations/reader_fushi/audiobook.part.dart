@@ -270,7 +270,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // 是 handler 的真正消费点（session attach/start 挂媒体通知与控制流）——await
     // 同一份记忆化 future 补齐时序契约；已就绪时立即返回，零额外开销。
     await appModel.audioCtrl.initialiseHandler();
-    final AudiobookSession session = appModel.audiobookSession;
+    final AudiobookSession session = appModel.audiobookHost.audiobookSession;
     // 旧引用是 session 控制器：先 detach（不 dispose）。reader 字段清掉等下面重接。
     _detachAudioSlotFromReader(session);
     if (forceReload && session.isActive) {

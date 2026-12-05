@@ -26,9 +26,7 @@ import 'package:fushi/src/models/app_pref_mirrors.dart';
 import 'package:fushi/src/models/asset_licenses.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
-import 'package:fushi/src/utils/derived_value_listenable.dart';
 import 'package:fushi/src/updates/host_self_update_service.dart';
-import 'package:fushi/src/updates/update_check_scheduler.dart';
 import 'package:fushi/src/updates/whats_new.dart';
 import 'package:fushi/src/utils/misc/build_version.dart'
     show resolveCurrentAppVersion;
@@ -36,6 +34,9 @@ import 'package:fushi/src/updates/app_update_check.dart';
 import 'package:fushi/src/models/app_updates_host.dart';
 import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/models/discovery_host.dart';
+import 'package:fushi/src/models/online_sources_host.dart';
+import 'package:fushi/src/models/audiobook_session_host.dart';
+import 'package:fushi/src/models/music_host.dart';
 import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/sync/extension_font_api.dart';
 import 'package:fushi/src/models/dictionary_lookup_service.dart';
@@ -62,17 +63,8 @@ import 'package:fushi_engine/media/video/video_local_files.dart'
 import 'package:fushi_engine/media/video/video_storage.dart' show VideoStorage;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show YoutubeManifestException;
-import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
-import 'package:fushi/src/updates/update_probes.dart';
 import 'package:fushi/src/updates/video_library_update_probe.dart';
-import 'package:fushi/src/media/online/host/online_source_kind.dart';
-import 'package:fushi/src/media/favorites/favorite_video_origin.dart'
-    show FavoriteVideoOriginSources;
-import 'package:fushi/src/sync/remote_library_cache.dart'
-    show RemoteLibraryCache;
-import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
-    show resolveSubtitleDownloadLanguage;
 import 'package:fushi/src/pages/implementations/updates_center_open.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
     show openFeedbackTicket;
@@ -203,7 +195,6 @@ import 'package:fushi/src/storage/installer_data_root_bootstrap.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart'
     show StorageUsageService;
 import 'package:fushi/src/startup/database_session.dart';
-import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/startup/startup_timeline.dart';
 import 'package:fushi/src/utils/net/app_network_bindings.dart';
 import 'package:fushi/src/media/drag_drop/desktop_drop_reinitializer.dart';
@@ -249,7 +240,6 @@ import 'package:fushi_engine/models/dictionary_directory.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/media_history_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
 import 'package:fushi/src/media/manga/library/manga_tracking_progress.dart';
 import 'package:fushi/src/media/tracking/book_link_hints.dart';
 import 'package:fushi/src/media/tracking/plugin/bangumi_token_migration.dart';
@@ -258,25 +248,12 @@ import 'package:fushi/src/media/tracking/plugin/tracking_plugin_engine.dart';
 import 'package:fushi/src/media/tracking/plugin/tracking_plugin_gate.dart';
 import 'package:fushi/src/media/tracking/plugin/tracking_plugin_manager.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
-import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
-import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
-import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
-import 'package:fushi/src/media/novel/online/lnreader_models.dart';
-import 'package:fushi/src/media/online/host/online_host_usage.dart';
-import 'package:fushi/src/media/online/host/online_source_host.dart';
-import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
-import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
-import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_online_manga_host_reader.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart'
     show OnlineLibraryParticipant;
 import 'package:fushi_engine/sync/online_manga_host_reader.dart'
     show OnlineMangaHostReader;
-import 'package:fushi/src/media/manga/kavita/kavita_library_adapter.dart';
-import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/library/online_manga_reshelf.dart';
-import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
-import 'package:fushi/src/media/manga/web/web_comic_runtime_adapter.dart';
 import 'package:fushi/src/media/manga/download/manga_download_auto_ocr.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
@@ -289,9 +266,6 @@ import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart'
 import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart'
     show MangaStreamOcrSetup, prepareMangaStreamOcr;
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_volume_downloader.dart';
 import 'package:fushi_engine/media/torrent/download_timeouts.dart';
@@ -331,7 +305,7 @@ import 'package:fushi/src/asr_host/asr_host.dart'
         resolveAppVideoSubtitleRecognizer;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_host_job_runner.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_pipeline.dart'
-    show isDefaultVideoSubtitlePipelineOutput, videoSubtitleJobsRootUnder;
+    show videoSubtitleJobsRootUnder;
 import 'package:fushi/src/media/audiobook/audiobook_auto_transcribe.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
 import 'package:fushi_engine/media/audiobook/book_audiobook_pairing.dart'
@@ -380,55 +354,19 @@ import 'package:fushi/src/models/theme_notifier.dart' as theme_notifier;
 import 'package:fushi/src/models/theme_notifier.dart'
     show ThemeNotifier, CustomThemeEntry;
 import 'package:fushi/src/models/audio_controller.dart';
-import 'package:fushi/src/media/music/lyrics/lrclib_client.dart';
 import 'package:fushi/src/media/music/music_view_style.dart'
     show MusicViewStyleStore;
-import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
-import 'package:fushi/src/media/music/lyrics/music_desktop_lyrics_surface.dart';
-import 'package:fushi/src/media/playback/playback_hold_set.dart';
-import 'package:fushi/src/media/music/lyrics/music_lyrics_live.dart';
-import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
-import 'package:fushi/src/media/music/metadata/music_scrape_service.dart';
-import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart'
-    show watchMediaNsfwSnapshot;
-import 'package:fushi/src/media/music/apple_music/apple_music_account.dart';
-import 'package:fushi/src/media/music/apple_music/apple_music_favorites.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart'
-    show
-        appleMusicTokenSource,
-        loadMusicServerBindings,
-        musicServerBitrateLimit;
+    show loadMusicServerBindings;
 import 'package:fushi/src/media/music/server/music_server_playback_reporter.dart';
-import 'package:fushi/src/media/music/server/music_server_track_ref.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart'
-    show
-        MusicServerBrowser,
-        MusicServerItemKind,
-        MusicHostLyrics,
-        MusicServerLyrics,
-        MusicServerLyricsProvider;
+    show MusicServerBrowser, MusicServerItemKind;
 import 'package:fushi/src/media/music/server/music_server_favorites.dart'
-    show MusicServerFavoriteStore, MusicServerTrackFavorites;
-import 'package:fushi/src/media/music/server/music_server_loudness_measurer.dart'
-    show MusicServerLoudnessMeasurer, musicServerMeasuredLoudness;
+    show MusicServerFavoriteStore;
 import 'package:fushi/src/media/music/server/music_server_offline_queue.dart'
     show MusicServerOfflineQueue, musicServerUnreachable;
 import 'package:fushi/src/sync/jellyfin_video_client.dart'
     show JellyfinTransportException;
-import 'package:fushi_engine/media/music/apple_music/apple_music_catalog_client.dart'
-    show AppleMusicCatalogClient;
-import 'package:fushi_engine/media/music/apple_music/apple_music_personal_client.dart'
-    show AppleMusicPersonalClient;
-import 'package:fushi/src/media/music/apple_music/apple_music_output_backend.dart'
-    show appleMusicBackendRoute;
-import 'package:fushi/src/media/music/music_crossfade.dart';
-import 'package:fushi/src/media/music/music_routing_backend.dart';
-import 'package:fushi/src/media/music/music_audio_effects.dart';
-import 'package:fushi/src/media/music/music_audio_effects_host.dart';
-import 'package:fushi/src/media/music/music_audio_effects_prefs.dart';
-import 'package:fushi/src/media/music/music_study_tracker.dart';
-import 'package:fushi/src/media/music/music_player_engine.dart';
-import 'package:fushi/src/media/music/music_plugin_quality_host.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_library_scanner.dart'
     show onMusicSourceScanned;
@@ -439,38 +377,20 @@ import 'package:fushi/src/media/music/download_release_audio_intake.dart';
 import 'package:fushi/src/media/music/video_audio_to_music_migration.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart'
     show defaultVideoSubtitleJobsRoot;
-import 'package:fushi/src/media/music/music_loudness_scanner.dart';
-import 'package:fushi/src/media/music/metadata/music_video_auto_match.dart';
-import 'package:fushi/src/media/music/music_resume.dart';
-import 'package:fushi/src/media/music/music_session.dart';
-import 'package:fushi/src/media/music/mpv_music_output_backend.dart';
-import 'package:fushi_music/fushi_music.dart'
-    show InstalledMusicPlugin, MusicPluginManager, MusicPluginQuality;
 import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_relay_client.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_relay_host.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_favorites.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart';
 import 'package:fushi/src/media/music/music_remote_media.dart';
-import 'package:fushi/src/media/music/server/interconnect_music_client.dart'
-    show InterconnectMusicHostLyrics, InterconnectMusicHosts;
 import 'package:fushi/src/media/music/music_remote_tracks.dart'
-    show MusicServerBinding, musicServerBindingLoader;
+    show MusicServerBinding;
 import 'package:fushi/src/media/music/server/music_server_download_index.dart';
 import 'package:fushi/src/media/music/metadata/music_video_service.dart'
     show AppMusicHostVideoMatcher, MusicVideoService;
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart'
     show isYoutubeMusicSourceAvailable;
-import 'package:fushi/src/media/music/server/music_server_loudness_resolver.dart'
-    show BindingMusicServerLoudnessResolver, musicServerLoudnessResolver;
-import 'package:fushi/src/media/music/plugin/music_plugin_vault_key.dart';
 import 'package:fushi/src/media/audiobook/audiobook_material_service.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
-import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
-import 'package:fushi/src/media/audiobook/floating_lyric_context.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_lookup_host.dart';
-import 'package:fushi/src/media/audiobook/floating_lyric_style.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_lookup_routing.dart';
 import 'package:fushi/src/migration/migration_readonly.dart';
 import 'package:fushi/src/migration/migration_target_channel.dart';
@@ -710,6 +630,33 @@ final Provider<BrowserExtensionHost> browserExtensionHostProvider =
           ref.watch(appProvider.select((AppModel m) => m.browserExtensionHost)),
     );
 
+/// 进程级的在线源域（[OnlineSourcesHost]）：Mihon / LNReader 扩展宿主、在线漫画书架服务、扩展
+/// 后台更新检查。原实现从不广播，本 provider 只在换模型时变。
+final Provider<OnlineSourcesHost> onlineSourcesHostProvider =
+    Provider<OnlineSourcesHost>(
+      (Ref<OnlineSourcesHost> ref) =>
+          ref.watch(appProvider.select((AppModel m) => m.onlineSourcesHost)),
+    );
+
+/// 进程级的有声书会话域（[AudiobookSessionHost]）：常驻有声书会话、后台听书、悬浮字幕开关。依赖方
+/// 跟着它的通知重建（后台听书起停、悬浮字幕开关翻转）。
+final Provider<AudiobookSessionHost> audiobookHostProvider =
+    Provider<AudiobookSessionHost>(
+      (Ref<AudiobookSessionHost> ref) => _followService(
+        ref,
+        ref.watch(appProvider.select((AppModel m) => m.audiobookHost)),
+      ),
+    );
+
+/// 进程级的音乐域（[MusicHost]）：音乐会话、插件、歌词、音效 / 输出偏好。依赖方跟着它的通知重建
+/// （续播模式、单曲音质覆盖改了）。
+final Provider<MusicHost> musicHostProvider = Provider<MusicHost>(
+  (Ref<MusicHost> ref) => _followService(
+    ref,
+    ref.watch(appProvider.select((AppModel m) => m.musicHost)),
+  ),
+);
+
 /// 进程级的音频控制（播放流、音频 handler）。
 final Provider<AudioController> audioControllerProvider =
     Provider<AudioController>(
@@ -819,18 +766,6 @@ enum _InitOutlet {
   srsWriteHost,
 }
 
-/// 书架长按「悬浮字幕」启动后台听书的结果（供 UI 决定提示）。
-enum BackgroundListenResult {
-  /// 已启动后台听书会话。
-  started,
-
-  /// 该书没有可播放的有声书 / 字幕书（无记录或无音频文件）。
-  noAudio,
-
-  /// 找到了音频但加载失败。
-  loadFailed,
-}
-
 /// [normalizeLookupTerm] 在查词前用 [lookupEdgePunctuationRegex]（`^[\p{P}\p{S}]+|[\p{P}\p{S}]+$`）
 /// 剥掉查询串的**句首/句尾**标点/符号（『「"( 等），引擎才从剥离串的 0 位去屈折/前缀
 /// 匹配，`bestLength` 也以剥离串为坐标系。返回原始串**句首**被剥掉的 UTF-16 code unit
@@ -935,20 +870,22 @@ void bindTexthookerPreferenceReaders(
 class AppModel
     with ChangeNotifier
     implements
-        MusicAudioEffectsHost,
-        MusicPluginQualityHost,
         AudioProductionHost,
         ExternalStorageAccess,
         DictionaryServicesHost,
         AppUpdatesContext,
         DownloadCenterContext,
         DiscoveryContext,
+        AudiobookSessionContext,
+        MusicContext,
         BrowserExtensionContext,
+        OnlineSourcesContext,
         StudyGoalHost,
         TrackingSeriesCardHost,
         AiringCalendarHost,
         OpGatesHost {
   /// Platform-specific service implementations, injected at construction.
+  @override
   final PlatformServices platformServices;
 
   AppModel(this.platformServices);
@@ -1038,13 +975,6 @@ class AppModel
   void forwardPreferenceChangesForTesting() =>
       prefsRepo.addListener(notifyListeners);
 
-  /// Test seam：注入插件管理器（音乐页一初始化就读插件列表；只接了数据库、没有
-  /// 数据目录的测试用它给一个临时目录下的空管理器）。
-  @visibleForTesting
-  void wireMusicPluginManagerForTesting(MusicPluginManager manager) {
-    _musicPluginManager = manager;
-  }
-
   /// Test seam：注入带假 Bangumi API 的 [MediaTrackingService]（控制通道 /
   /// 设置页测试不能打真网络）。与生产同一条路：登记在当前这一代上（先
   /// [wireDatabaseForTesting]），同一代里已有的先收掉。
@@ -1096,7 +1026,7 @@ class AppModel
     library: createVideoRemoteLibrary(
       database: () => database,
       navigatorKey: navigatorKey,
-      stopAudiobook: () => audiobookSession.stop(),
+      stopAudiobook: () => audiobookHost.audiobookSession.stop(),
     ),
   );
 
@@ -1309,7 +1239,7 @@ class AppModel
       pluginRelayHost: HostProvided<InterconnectPluginRelayHost? Function()>(
         () => isMusicPluginSourcesAvailable
             ? AppMusicPluginRelayHost(
-                manager: () => musicPluginManager,
+                manager: () => musicHost.musicPluginManager,
                 enabled: () => SyncRepository(
                   database,
                 ).isInterconnectSourceShareHostEnabled(),
@@ -1343,7 +1273,9 @@ class AppModel
             // 书架上的在线漫画没下载的章由本机运行时现取给对端（iPhone 没有在线源
             // 宿主，只能经互联读）。
             onlineMangaReader: HostProvided<OnlineMangaHostReader>(
-              InterconnectOnlineMangaHostReader(onlineMangaLibraryService),
+              InterconnectOnlineMangaHostReader(
+                onlineSourcesHost.onlineMangaLibraryService,
+              ),
             ),
             // 在线源条目跨设备同步（拍板台 mY5VWg1nD-）：对端交来的清单并进本机库，
             // GET 时附上本机自己的清单。
@@ -2336,6 +2268,7 @@ class AppModel
   }
 
   /// Theme management, extracted from AppModel for testability.
+  @override
   late ThemeNotifier themeNotifier;
   bool _themeListenerAdded = false;
 
@@ -2395,8 +2328,8 @@ class AppModel
   late final AppUpdatesHost appUpdates = AppUpdatesHost(
     context: this,
     ownerScope: () => _ownerScope,
-    probes: _updateProbes,
-    extensionKinds: () => _extensionHostsForUpdateCheck.keys.toSet(),
+    probes: (UpdateFeedService feed) => onlineSourcesHost.updateProbes(feed),
+    extensionKinds: () => onlineSourcesHost.extensionUpdateKinds,
     executableVersion: () => packageInfo.version,
     channel: () => appUpdateChannelOf(this),
     routes: AppUpdateNotificationRoutes(
@@ -2431,6 +2364,15 @@ class AppModel
   /// 建 [discoveryHost] 的实例（测试替身覆写它，换成覆写了个别成员的子类）。
   @protected
   DiscoveryHost createDiscoveryHost() => DiscoveryHost(this);
+
+  /// 在线源域（[OnlineSourcesHost]）：Mihon / LNReader 扩展宿主槽位与「在用」登记、共用的
+  /// Mihon 运行时、按运行时分派的在线漫画书架服务、扩展后台更新检查。依赖经
+  /// [OnlineSourcesContext]（本类实现）现取。Riverpod 侧经 [onlineSourcesHostProvider] 取。
+  late final OnlineSourcesHost onlineSourcesHost = createOnlineSources();
+
+  /// 建 [onlineSourcesHost] 的实例（测试替身覆写它，换成覆写了个别成员的子类）。
+  @protected
+  OnlineSourcesHost createOnlineSources() => OnlineSourcesHost(this);
 
   /// 浏览器扩展域（[BrowserExtensionHost]）：Fushi API server 生命周期、扩展端点核心、抓图
   /// 取词 OCR、网页视频沉浸桥、扩展弹窗主题变量与词典 CSS、扩展副本刷新与探活。依赖经
@@ -2481,46 +2423,6 @@ class AppModel
         rescan: (MediaSourceRow source) =>
             SourceLibraryScanner(db, transcribeAudiobook: null).scan(source),
       );
-
-  /// 后台更新检查的探针表（[AppUpdatesHost.startUpdateChecks] 排期）。这里只是在线源宿主的
-  /// 接线：各探针要不要、怎样借用已建的 Mihon / 扩展宿主。
-  ///
-  /// 扩展两个 probe（漫画 / 视频）在「后台自动更新扩展」开着时，没建 manager 也会
-  /// 为已装扩展建一个（见 [_shouldCreateMihonForUpdateCheck]）。
-  ///
-  /// 漫画两个 probe 都**不主动拉起 Mihon runtime**：`mihonManager` 是懒建的，为了
-  /// 后台检查而在启动时拉起一个 sidecar 进程，对没用过在线漫画的用户是纯亏。没起
-  /// 来就这一轮跳过，等用户用过一次之后的检查自然会覆盖。
-  Map<UpdateFeedKind, UpdateProbe> _updateProbes(UpdateFeedService feed) =>
-      <UpdateFeedKind, UpdateProbe>{
-        UpdateFeedKind.videoEpisode: () => runVideoLibraryUpdateProbe(
-          database: database,
-          feed: feed,
-          loadMediaServers: SyncRepository(database).getMediaServers,
-          // 不为后台检查拉起 Mihon 宿主（与漫画探针同理）、也不标在用；平台 /
-          // 合规门外恒为 null。
-          animeManager: OnlineSourceKind.anime.isAvailable
-              ? _animeMihonManagerSlot.peekUnmarked
-              : null,
-        ),
-        UpdateFeedKind.mangaChapter: () async {
-          // 只用已建的那份、不标在用：经 [onlineMangaLibraryService] 会走用户侧
-          // 入口 [mihonManager]，后台追更就把 Mihon 运行时判成「在用」，扩展
-          // 自动更新被它自己的探针推迟（扩展探针在启动时为自动更新建过宿主时）。
-          final MihonManager? manager = _mihonManagerSlot.peekUnmarked;
-          if (manager == null) return;
-          await runOnlineMangaUpdateProbe(
-            database: database,
-            serviceFor: (OnlineMangaRuntimeKind runtime) =>
-                _onlineMangaLibraryServiceOn(runtime, mihon: () => manager),
-          );
-        },
-        // 扩展域按宿主登记表派生（[_extensionHostsForUpdateCheck]）：新宿主
-        // 登记一行就有更新提醒与后台自动更新。
-        for (final MapEntry<UpdateFeedKind, OnlineHostRegistration> host
-            in _extensionHostsForUpdateCheck.entries)
-          host.key: () => _runExtensionProbe(feed, host.value),
-      };
 
   /// Media history and search history, extracted for testability.
   late MediaHistoryRepository mediaHistoryRepo;
@@ -2825,720 +2727,106 @@ class AppModel
   }
 
   /// Extracted sub-managers.
+  @override
   late final AudioController audioCtrl = AudioController();
 
-  /// Apple Music 账号与本平台的 MusicKit 桥（MusicKit 方案 §3.1 / §4）：播放后端与设置页共用。
-  /// 懒建，进程级：账号持有桥订阅，网页桥还持有隐藏的 HeadlessInAppWebView（播放后端只
-  /// 借用桥），模型销毁时只拆真正建过的那一份。
-  AppleMusicAccount get appleMusicAccount => _appleMusicAccountSlot.obtain(
-    _processLifetime,
-    () => AppleMusicAccount(
-      bridge: platformServices.appleMusicBridgeFactory,
-      connected: () => prefsRepo.musicAppleMusicConnected,
-      setConnected: (bool v) => prefsRepo.setMusicAppleMusicConnected(v),
-    ),
-  );
-  late final OwnedSlot<AppleMusicAccount> _appleMusicAccountSlot =
-      OwnedSlot<AppleMusicAccount>(
-        'appleMusicAccount',
-        (AppleMusicAccount account) => account.dispose(),
-      );
-
-  /// 播放器「喜欢」用的 Apple Music 评分客户端（懒建，跨账号复用：token 每次现取）。
-  AppleMusicPersonalClient? _appleMusicRatingsClient;
   late final AnkiIntegration ankiIntegration = AnkiIntegration();
 
-  /// 进程级常驻有声书会话（TODO-291 阶段2）：唯一持有 AudiobookPlayerController +
-  /// 当前书元数据，常驻执行 cue→悬浮窗/媒体通知/位置落库同步，脱离 reader 页生命周期。
-  /// reader 在场时经 [AudiobookSession.attachReader] 注册 WebView 侧回调。
+  /// 有声书会话域（[AudiobookSessionHost]）：进程级常驻有声书会话、后台听书、悬浮字幕开关与
+  /// app 级悬浮字幕样式 / 窗口矩形。依赖经 [AudiobookSessionContext]（本类实现）现取，它的通知
+  /// 接到本模型的全局广播。Riverpod 侧经 [audiobookHostProvider] 取。
   @override
-  late final AudiobookSession audiobookSession =
-      AudiobookSession(
-          audioHandler: () => audioCtrl.audioHandler,
-          showFloatingLyric: () => prefsRepo.showFloatingLyric,
-          showMediaNotification: () => prefsRepo.showMediaNotification,
-          floatingLyricStyle: _appLevelFloatingLyricStyle,
-          floatingLyricVisibleLines: () => prefsRepo.floatingLyricVisibleLines,
-          audioJumpThresholdSec: () => prefsRepo.audiobookJumpThresholdSec,
-          floatingLyricClickLookup: () => prefsRepo.floatingLyricClickLookup,
-          onFloatingLyricLookup: (String text, int index, Rect? wordRect) {
-            // app 级（无 reader attach）桌面悬浮窗点词：Windows 优先弹 867 app 外全局
-            // 查词覆盖窗（TODO-872，主窗最小化/被遮挡也看得见）；覆盖窗不可用才回落
-            // 常驻主窗口的 in-app 查词宿主 [FloatingLyricLookupHost]（main.dart 根
-            // builder 挂载），不依赖进任何书（TODO-354 ①）。reader attach 时会换成
-            // reader 的点词处理器。
-            unawaited(() async {
-              if (await tryFloatingLyricGlobalLookup(
-                appModel: this,
-                text: text,
-                index: index,
-                wordRect: wordRect,
-              )) {
-                return;
-              }
-              FloatingLyricLookupNotifier.instance.requestLookup(
-                text,
-                index,
-                // 反馈 1Mwaro8UTC：与全局查词卡同口径（floating_lyric_lookup_routing），
-                // 制卡例句取被点的这一整行。
-                sentence: text,
-              );
-            }());
-          },
-          // 媒体会话与音乐 / 后台视频互斥（音乐模块 §7.5、拍板台 42UUu_kcwD-media）：
-          // 会话归别人时，锁屏 / 耳机键不发给有声书。
-          controlStreams: AudioControlStreams(
-            playIntentStream: audioCtrl.streamFor(
-              audioCtrl.playIntentStream,
-              MediaSessionOwner.audiobook,
-            ),
-            seekStream: audioCtrl.streamFor(
-              audioCtrl.seekStream,
-              MediaSessionOwner.audiobook,
-            ),
-            skipNextStream: audioCtrl.streamFor(
-              audioCtrl.skipNextStream,
-              MediaSessionOwner.audiobook,
-            ),
-            skipPreviousStream: audioCtrl.streamFor(
-              audioCtrl.skipPreviousStream,
-              MediaSessionOwner.audiobook,
-            ),
-            toggleFloatingLyricStream: audioCtrl.toggleFloatingLyricStream,
-          ),
-          // BUG-2558：后台听书（reader 已 dispose）期间的学习统计写入方。两个 getter 都是
-          // 闭包——本字段在 AppModel 字段初始化期构造，那时 database / 偏好都还没 ready。
-          // 库没开时给 null（会话按「不记统计 / 不监听 cue 表」降级），不去碰 late 字段。
-          database: () => isDatabaseReady ? database : null,
-          studyIdleTimeout: () => prefsRepo.readingIdleTimeout,
-          // 与音乐 / 后台视频争同一个系统媒体会话：后开播的认领，被抢的暂停。
-          mediaSeat: audioCtrl.seat(MediaSessionOwner.audiobook),
-        )
-        ..skipActionSeconds = (() =>
-            ReaderFushiSource.instance.skipActionSeconds)
-        ..onFloatingLyricClosePersist = (() =>
-            prefsRepo.setShowFloatingLyric(false))
-        ..floatingLyricWindowRect = _floatingLyricWindowRect
-        ..onFloatingLyricBoundsPersist = _persistFloatingLyricWindowRect
-        ..onToggleFloatingLyricFromNotification =
-            toggleFloatingLyricFromControls;
+  late final AudiobookSessionHost audiobookHost = createAudiobookHost()
+    ..addListener(notifyListeners);
 
-  /// 进程级音乐会话（音乐模块，docs/specs/2026-10-23-music-module-design.md §7）：独立
-  /// libmpv 实例（首次播放才建）、队列 / 无缝 / ReplayGain 编排，与有声书互斥持有
-  /// 媒体会话。
-  late final MusicSession musicSession = _createMusicSession();
+  /// 建 [audiobookHost] 的实例（测试替身覆写它，换成覆写了个别成员的子类）。
+  @protected
+  AudiobookSessionHost createAudiobookHost() => AudiobookSessionHost(this);
 
-  MusicLyricsLive? _musicLyricsLive;
+  @override
+  ReaderSettings? get readerSettings => ReaderFushiSource.readerSettings;
 
-  /// 音乐会话建好后才有（插件装卸时据此重拉收藏缓存，不为此去建会话）。
-  MusicPluginFavorites? _musicFavorites;
-  MusicStudyTracker? _musicStudy;
+  @override
+  int get readerSkipActionSeconds =>
+      ReaderFushiSource.instance.skipActionSeconds;
 
-  /// 音乐会话 + 跟着引擎走的两个常驻伴随者（歌词当前行 → 桌面歌词 / 锁屏副标题；
-  /// 学习统计写入面）。三者共用同一个引擎，所以在一处一起建。
-  MusicSession _createMusicSession() {
-    // 插件曲目在 mpv 后端打开时才取流：装配点先于任何播放装好（管理器仍按需懒建）。
-    if (isMusicPluginSourcesUsable) {
-      musicPluginPlaybackHost = MusicPluginPlaybackHost(
-        manager: () => musicPluginManager,
-        quality: musicPluginQualityFor,
-      );
+  /// 桌面悬浮字幕 / 音乐桌面歌词点词的查词路由（[AudiobookSessionContext] /
+  /// [MusicContext] 共用）：Windows 优先弹 867 app 外全局查词覆盖窗（TODO-872，主窗最小化 /
+  /// 被遮挡也看得见）；覆盖窗不可用才回落常驻主窗口的 in-app 查词宿主
+  /// [FloatingLyricLookupHost]（main.dart 根 builder 挂载），不依赖进任何书（TODO-354 ①）。
+  @override
+  Future<void> routeFloatingLyricLookup(
+    String text,
+    int index,
+    Rect? wordRect, {
+    ModuleId? hostModule,
+    VoidCallback? onShown,
+  }) async {
+    if (await tryFloatingLyricGlobalLookup(
+      appModel: this,
+      text: text,
+      index: index,
+      wordRect: wordRect,
+    )) {
+      // 全局查词卡确实弹出来了：关卡回调（onHidden）只对弹出过的卡触发。
+      onShown?.call();
+      return;
     }
-    // 网络音乐来源（SFTP / WebDAV / AList）的曲目同样在打开时取流；解析器按来源缓存在
-    // 这个进程级装配点里（交叉淡入的两个 mpv 实例共用一份连接）。
-    musicRemoteMediaResolver ??= SourceMusicRemoteMediaResolver(() => database);
-    // 曲库 / 本地歌单里的服务器曲目（v149）：起播 / 取封面的地址按当前服务器配置现算。
-    musicServerBindingLoader ??= () => loadMusicServerBindings(this);
-    // 互联共享音乐库（设计 2026-11-23）：已配对 host 的曲库按服务器接进来；host 曲目起播时才
-    // 签票取流，封面经同一条钉扎通道取。
-    final InterconnectMusicHosts musicHosts =
-        InterconnectMusicHosts.instance ??= InterconnectMusicHosts(
-          () => SyncRepository(database),
-          // 与服务器曲库同一个「码率上限」设置：设了就请 host 转码（design-imusic-q6）。
-          maxBitrateKbps: () =>
-              musicServerBitrateLimit(prefsRepo.musicServerMaxBitrate),
-        );
-    musicFushiHostTrackOpener ??= musicHosts.openTrackPath;
-    // 服务器曲目没随播放项带来的响度（音乐库 / 歌单还原的、Jellyfin 的专辑增益）起播时补查。
-    // 服务器也没有时用客户端测的（离线副本的 sidecar / v176 测量列，见
-    // music_server_loudness_measurer.dart）。
-    musicServerLoudnessResolver ??= _musicServerLoudness;
-    // 由专用后端播放的曲目（托管播放）；其余走默认链路（docs/specs/2026-10-31-apple-music-musickit.md
-    // §3.3）。Apple Music 整曲：本平台有 MusicKit 播放器才装（Linux / macOS 13 没有，这类曲目
-    // 落到 mpv 打不开、按单曲失败）。
-    final List<MusicBackendRoute> backendRoutes = <MusicBackendRoute>[
-      if (appleMusicAccount.platformSupported)
-        appleMusicBackendRoute(() => appleMusicAccount.bridge!),
-    ];
-    final MusicPlayerEngine engine = MusicPlayerEngine(
-      backendFactory: () => MusicRoutingBackend(
-        routes: backendRoutes,
-        // 交叉淡入（设计 §7.2）：关着时只有一个 mpv 实例、调用原样转发；开了在曲目真边界处
-        // 用第二个实例预加载下一首、按样本等功率淡入淡出（music_crossfade.dart）。
-        fallback: () => MusicCrossfadeBackend(
-          instanceFactory: MpvMusicOutputBackend.new,
-          platform: musicOutputPlatformOfHost(),
-        ),
-      ),
-      capabilitiesOf: (MusicPlayItem item) =>
-          musicBackendCapabilitiesFor(backendRoutes, item),
-      gaplessEnabled: () => prefsRepo.musicGapless,
-      replayGainEnabled: () => prefsRepo.musicReplayGain,
-      baseSettings: _musicBaseOutputSettings,
+    // requestLookup 对空白文本直接忽略、不会弹卡，也就不会有关卡回调。
+    if (text.trim().isEmpty) return;
+    onShown?.call();
+    FloatingLyricLookupNotifier.instance.requestLookup(
+      text,
+      index,
+      // 反馈 1Mwaro8UTC：与全局查词卡同口径（floating_lyric_lookup_routing），
+      // 制卡例句取被点的这一整行。
+      sentence: text,
+      hostModule: hostModule,
     );
-    final MusicSession session = MusicSession(
-      engine: engine,
-      audio: audioCtrl,
-      hasSystemMediaSession: platformServices.hasSystemMediaSession,
-      audiobook: audiobookSession,
-      database: () => isDatabaseReady ? database : null,
-      showMediaNotification: () => prefsRepo.showMediaNotification,
-      // NSFW 专辑的封面不进系统媒体控件 / 锁屏。
-      // 从 AppModel 自身派生：它转发当前偏好仓库的每次变化（换档案换仓库也跟得上），
-      // 开关值真的变了才通知会话重发媒体卡（HBK-AUDIT-217）。
-      watchNsfw: watchMediaNsfwSnapshot,
-      blurNsfwCovers: DerivedValueListenable<bool>(
-        this,
-        () => prefsRepo.blurNsfwCovers,
-      ),
-      resumeMode: () => prefsRepo.musicResumeMode,
-      // 歌曲收藏 = 平台账号的「喜欢」（插件 `like`）：首次被问到才拉喜欢集合。
-      favorites: _musicFavorites = isMusicPluginSourcesUsable
-          ? MusicPluginFavorites(
-              MusicPluginManagerLikeHost(() => musicPluginManager),
-              onError: (Object e, StackTrace st) =>
-                  ErrorLogService.instance.log('MusicPluginFavorites', e, st),
-            )
-          : null,
-      // Apple Music 整曲的「喜欢」= Apple Music 评分（要已连接账号）；iOS 上同样可用。
-      appleMusicFavorites: AppleMusicFavorites(
-        available: () =>
-            prefsRepo.musicAppleMusicEnabled &&
-            appleMusicAccount.canPlayFullTracks,
-        client: () => _appleMusicRatingsClient ??= AppleMusicPersonalClient(
-          credentials: appleMusicAccount.userCredentials,
-          catalog: AppleMusicCatalogClient(
-            tokens: appleMusicTokenSource,
-            fullTracks: true,
-          ),
-        ),
-        accountChanges: appleMusicAccount,
-        onError: (Object e, StackTrace st) =>
-            ErrorLogService.instance.log('AppleMusicFavorites', e, st),
-      ),
-    );
-    // 桌面歌词点词查词遵守「查词时暂停」（与歌词页同一个设置）；关卡后续播。
-    // 查词卡开着期间用户自己恢复了播放就不再欠续播（`playback: engine` 观察到的
-    // 「停 → 播」），之后用户再暂停，关卡也不替用户续播。
-    // 与歌词页、系统音频打断同一份记账（会话唯一的 [MusicSession.holds]）。
-    final PlaybackHoldSet lookupHolds = session.holds;
-    void lookupStarted() => lookupHolds.acquire(
-      PlaybackHoldReason.desktopLyricsLookup,
-      pause: prefsRepo.musicLyricsLookupPause,
-    );
-    void lookupClosed() =>
-        lookupHolds.release(PlaybackHoldReason.desktopLyricsLookup);
-    GlobalLookupController.instance.addHiddenListener(lookupClosed);
-    FloatingLyricLookupNotifier.instance.lookupClosed.addListener(lookupClosed);
-    // 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：宿主关栈前先销掉欠的续播。
+  }
+
+  @override
+  Future<AudiobookSessionStartRequest?> resolveAudiobookSessionStart(
+    String bookKey,
+  ) => newAudiobookSessionLauncher().resolve(bookKey);
+
+  /// 音乐域（[MusicHost]）：音乐会话与伴随者、Apple Music 账号、在线音源插件、歌词、服务器曲目、
+  /// 刮削 / MV / 响度扫描、音效与输出偏好。依赖经 [MusicContext]（本类实现）现取，它的通知接到
+  /// 本模型的全局广播。Riverpod 侧经 [musicHostProvider] 取。
+  late final MusicHost musicHost = createMusicHost()
+    ..addListener(notifyListeners);
+
+  /// 建 [musicHost] 的实例（测试替身覆写它，换成覆写了个别成员的子类）。
+  @protected
+  MusicHost createMusicHost() => MusicHost(this);
+
+  @override
+  Listenable get preferenceChanges => this;
+
+  @override
+  Future<Map<String, MusicServerBinding>> musicServerBindings() =>
+      loadMusicServerBindings(this);
+
+  @override
+  void listenFloatingLyricLookupEnds({
+    required VoidCallback onClosed,
+    required VoidCallback onPauseDropped,
+  }) {
+    GlobalLookupController.instance.addHiddenListener(onClosed);
+    FloatingLyricLookupNotifier.instance.lookupClosed.addListener(onClosed);
     FloatingLyricLookupNotifier.instance.lookupPauseDropped.addListener(
-      lookupHolds.surrender,
+      onPauseDropped,
     );
-    final MusicLyricsLive live = MusicLyricsLive(
-      engine: engine,
-      service: musicLyrics,
-      desktop: FloatingLyricMusicSurface(
-        style: _appLevelFloatingLyricStyle,
-        clickLookup: () => prefsRepo.floatingLyricClickLookup,
-        windowRect: _floatingLyricWindowRect,
-        onBoundsChanged: (FloatingLyricWindowRect rect) =>
-            unawaited(_persistFloatingLyricWindowRect(rect)),
-        onLookup: (String text, int index, Rect? wordRect) {
-          unawaited(() async {
-            if (await tryFloatingLyricGlobalLookup(
-              appModel: this,
-              text: text,
-              index: index,
-              wordRect: wordRect,
-            )) {
-              // 全局查词卡确实弹出来了才暂停：关卡回调（onHidden）只对弹出过的卡触发。
-              lookupStarted();
-              return;
-            }
-            // requestLookup 对空白文本直接忽略、不会弹卡，也就不会有关卡回调来续播。
-            if (text.trim().isEmpty) return;
-            lookupStarted();
-            FloatingLyricLookupNotifier.instance.requestLookup(
-              text,
-              index,
-              // 反馈 1Mwaro8UTC：与全局查词卡同口径（floating_lyric_lookup_routing），
-              // 制卡例句取被点的这一整行。
-              sentence: text,
-              hostModule: ModuleId.music,
-            );
-          }());
-        },
-        onPlayPause: () => unawaited(engine.togglePlayPause()),
-        onPrevious: () => unawaited(engine.skipPrevious()),
-        onNext: () => unawaited(engine.skipNext()),
-        onClose: () => unawaited(setMusicDesktopLyrics(false)),
-      ),
-      desktopEnabled: () => prefsRepo.musicDesktopLyrics,
-      // 与有声书悬浮字幕同一个「同时显示句数」：自动 = 填满窗口（拖高看到更多行）。
-      desktopSpan: () => floatingLyricVisibleSpan(
-        prefsRepo.floatingLyricVisibleLines,
-        autoFillsWindow: !Platform.isAndroid,
-      ),
-      mediaSessionEnabled: () => prefsRepo.musicLyricsMediaSession,
-      sessionOwnerChanged: audioCtrl.sessionOwner,
-      musicOwnsSession: () =>
-          audioCtrl.sessionOwner.value == MediaSessionOwner.music,
-      // 音乐让出窗口时，有声书若还挂着悬浮字幕就把它的窗口还回去。
-      onDesktopReleased: () {
-        if (audiobookSession.isActive && prefsRepo.showFloatingLyric) {
-          unawaited(
-            audiobookSession.showFloatingLyricOverlay().then(
-              (_) => audiobookSession.resyncFloatingLyricText(),
-            ),
-          );
-        }
-      },
-    )..addListener(session.refreshMediaSession);
-    session.mediaSessionLyricLine = () => live.mediaSessionLine;
-    _musicLyricsLive = live;
-    // 逐曲断点写穿：退出（桌面关窗 / ⌘Q / detach 都经 ExitFlushRegistry.flushAll）与进
-    // 后台（Android 后台播放时进程随时可能被杀；AppLifecycleListener 不经 main.dart 里
-    // Android 的早返回）。会话是进程级的，两处登记不注销。
-    ExitFlushRegistry.instance.register(session.flushResumePoint);
-    AppLifecycleListener(onPause: () => unawaited(session.flushResumePoint()));
-    // 服务器曲目的播放上报（播放次数 / 最近播放回写到 Jellyfin / Subsonic）；退出时把正在
-    // 播的这一首报停止。
-    final MusicServerPlaybackReporter serverReporting =
-        MusicServerPlaybackReporter(
-          engine: engine,
-          lookup: musicServerTracks.resolveItem,
-          onTargetFailure: musicServerTracks.invalidate,
-          onError: (Object e, StackTrace st) => ErrorLogService.instance.log(
-            'MusicServerPlaybackReporter',
-            e,
-            st,
-          ),
-          isUnreachable: (Object e) => musicServerUnreachable(e),
-          // 听够门槛却没送达（连不上 / 配置删了）的播放：记进离线补发队列。
-          onUndelivered: (ref, int playedAtMs) => MusicServerOfflineQueue
-              .instance
-              .enqueuePlay(ref, playedAtMs: playedAtMs),
-          // 那台服务器此刻连得通：顺带补发它积压的离线条目。
-          onDelivered: (MusicServerBrowser b) =>
-              unawaited(MusicServerOfflineQueue.instance.flushServer(b)),
-        );
-    session.serverReporting = serverReporting;
-    // 服务器没给响度的服务器曲目：播过之后在后台测一次（与本地曲库同一个「自动测量」开关）。
-    session.serverLoudnessMeasurer = MusicServerLoudnessMeasurer(
-      database: () => isDatabaseReady ? database : null,
-      serverLoudness: _musicServerLoudness.serverLoudness,
-      enabled: () => prefsRepo.musicLoudnessScan,
-    );
-    // 「正在播放」里服务器曲目的收藏。
-    session.serverFavorites = MusicServerTrackFavorites(
-      resolve: musicServerTracks.resolveItem,
-    );
-    // 下载离线副本时顺带把服务器歌词存进歌词缓存（离线照样有歌词）。
-    musicServerDownloadLyricsSaver ??=
-        ({
-          required String trackUid,
-          required int? durationMs,
-          required MusicServerLyrics? lyrics,
-        }) => musicLyrics.storeServerLyrics(
-          trackUid: trackUid,
-          durationMs: durationMs,
-          lyrics: lyrics,
-        );
-    // 互联 host 曲目的离线副本：host 上生效的那份歌词（design-imusic-q12）。
-    musicServerDownloadHostLyricsSaver ??=
-        ({
-          required String trackUid,
-          required int? durationMs,
-          required MusicHostLyrics? lyrics,
-        }) => musicLyrics.storeHostLyrics(
-          trackUid: trackUid,
-          durationMs: durationMs,
-          lyrics: lyrics,
-        );
-    ExitFlushRegistry.instance.register(serverReporting.flush);
-    _musicStudy = MusicStudyTracker(
-      engine: engine,
-      database: () => isDatabaseReady ? database : null,
-      listeningCountsAsStudy: () => prefsRepo.musicListeningCountsAsStudy,
-      idleTimeout: () => prefsRepo.readingIdleTimeout,
-      lyricsFor: live.timelineFor,
-      setLyricsWanted: live.setStudyWanted,
-    );
-    return session;
   }
 
-  /// 歌词页之外的当前行（桌面歌词 / 锁屏副标题）。
-  MusicLyricsLive get musicLyricsLive {
-    musicSession;
-    return _musicLyricsLive!;
-  }
-
-  /// 音乐学习统计写入面（决策 D4）。
-  MusicStudyTracker get musicStudy {
-    musicSession;
-    return _musicStudy!;
-  }
-
-  Future<void> setMusicDesktopLyrics(bool value) async {
-    await prefsRepo.setMusicDesktopLyrics(value);
-    musicLyricsLive.onSettingsChanged();
-  }
-
-  Future<void> setMusicLyricsMediaSession(bool value) async {
-    await prefsRepo.setMusicLyricsMediaSession(value);
-    musicLyricsLive.onSettingsChanged();
-    musicSession.refreshMediaSession();
-  }
-
-  Future<void> setMusicListeningCountsAsStudy(bool value) async {
-    await prefsRepo.setMusicListeningCountsAsStudy(value);
-    musicStudy.onSettingChanged();
-  }
-
-  Future<void> setMusicGapless(bool value) async {
-    await prefsRepo.setMusicGapless(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  Future<void> setMusicResumeMode(MusicResumeMode value) async {
-    await prefsRepo.setMusicResumeMode(value);
-    notifyListeners();
-  }
-
-  Future<void> setMusicReplayGain(bool value) async {
-    await prefsRepo.setMusicReplayGain(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  /// 服务器曲目的响度补查：服务器的优先，服务器没有曲目增益时用客户端测的。
-  late final BindingMusicServerLoudnessResolver _musicServerLoudness =
-      BindingMusicServerLoudnessResolver(
-        () => loadMusicServerBindings(this),
-        measured: (ref) => musicServerMeasuredLoudness(
-          ref,
-          db: isDatabaseReady ? database : null,
-        ),
-      );
-
-  /// 播放项 → 服务器曲目（播放上报、服务器歌词）：按当前配置的 Jellyfin / Subsonic 现建
-  /// 客户端，缓存到认不出或上报失败为止。
-  late final MusicServerTrackResolver musicServerTracks =
-      MusicServerTrackResolver(
-        () async => <MusicServerBrowser>[
-          for (final MusicServerBinding b
-              in (await (musicServerBindingLoader ??
-                      () => loadMusicServerBindings(this))())
-                  .values)
-            b.browser,
-        ],
-      );
-
-  /// 音乐歌词来源解析与落库（设计 §5.4）：sidecar → 内嵌 → 服务器歌词 / 插件自带 → LRCLIB。
-  late final MusicLyricsService musicLyrics = MusicLyricsService(
-    database: () => isDatabaseReady ? database : null,
-    lrclib: LrclibClient(),
-    // 互联 host 曲目：host 上生效的歌词为准，修改写回（design-imusic-q3）。
-    hostLyrics: InterconnectMusicHostLyrics(
-      () => InterconnectMusicHosts.instance,
-    ),
-    // 视频库字幕管线以前写在音频旁的 `<主名>.ja.srt`：有 asr 行时不当 sidecar。
-    isGeneratedSidecar: (String audioPath, String path) async =>
-        isDefaultVideoSubtitlePipelineOutput(
-          jobsRoot: await defaultVideoSubtitleJobsRoot(),
-          mediaPath: audioPath,
-          path: path,
-        ),
-    onlineEnabled: () => prefsRepo.musicLyricsOnline,
-    serverLyrics: (String trackUid, String path) async {
-      final MusicServerResolvedTrack? ref = await musicServerTracks.resolve(
-        trackUid: trackUid,
-        path: path,
-      );
-      final MusicServerBrowser? b = ref?.browser;
-      if (ref == null || b is! MusicServerLyricsProvider) return null;
-      return (
-        lyrics: await (b as MusicServerLyricsProvider).lyricsFor(ref.trackId),
-      );
-    },
-    pluginLyrics: isMusicPluginSourcesUsable
-        ? (String pluginId, String trackId) =>
-              musicPluginManager.source(pluginId).lyrics(trackId)
-        : null,
-    pluginSearch: isMusicPluginSourcesUsable
-        ? (
-            String pluginId,
-            String title, {
-            String? artist,
-            String? album,
-            int? durationMs,
-            String? query,
-          }) => musicPluginManager
-              .source(pluginId)
-              .lyricsSearch(
-                title,
-                artist: artist,
-                album: album,
-                durationMs: durationMs,
-                query: query,
-              )
-        : null,
-    pluginFetch: isMusicPluginSourcesUsable
-        ? (String pluginId, Object ref) =>
-              musicPluginManager.source(pluginId).lyricsFetch(ref)
-        : null,
-    providers: isMusicPluginSourcesUsable
-        ? () async => enabledLyricsProviderIds(
-            mergeLyricsSourceList(
-              parseLyricsProviders(prefsRepo.musicLyricsProvidersRaw),
-              <String>[
-                for (final InstalledMusicPlugin p
-                    in await musicPluginManager.list())
-                  if (p.isLyricsSource) p.id,
-              ],
-            ),
-          )
-        : null,
-  );
-
-  /// 在线音源插件管理器（docs/specs/2026-10-28-music-plugins.md）：插件包与插件存储都在
-  /// `<数据库目录>/music_plugins/`，不进 Drift。按首次访问懒建；没过
-  /// [isMusicPluginSourcesAvailable] 的平台别来取。
   /// 本机此刻能装 / 能共享插件包的插件体系（互联「来源共享」用）：音乐插件看合规门与
   /// 原生库（iOS 没有，经互联中继用对端的插件）；追踪插件看管理器建没建（门同理）。
   List<SharedPluginStore> sourceSharePluginStoresOf() => <SharedPluginStore>[
     if (isMusicPluginSourcesAvailable)
-      MusicSharedPluginStore(musicPluginManager),
+      MusicSharedPluginStore(musicHost.musicPluginManager),
     if (_trackingPluginManager case final TrackingPluginManager tracking)
       TrackingSharedPluginStore(tracking),
   ];
-
-  MusicPluginManager? _musicPluginManager;
-  MusicPluginManager get musicPluginManager =>
-      _musicPluginManager ??= _createMusicPluginManager();
-
-  /// 本机没有插件运行时时经互联用「我的设备」host 上的插件（[isMusicPluginRelayClient]）；
-  /// 随管理器懒建，其余平台为 null。
-  InterconnectMusicPluginRelay? _musicPluginRelay;
-
-  /// 插件账号登录 / 退出后调：收藏（平台「喜欢」）缓存按新账号重拉。
-  void onMusicPluginAccountChanged(String pluginId) {
-    final MusicPluginFavorites? f = _musicFavorites;
-    if (f != null && f.loaded) unawaited(f.refreshPlugin(pluginId));
-  }
-
-  MusicPluginManager _createMusicPluginManager() {
-    final Directory pluginRoot = Directory(
-      AppStorageArea.musicPlugins.pathUnder(databaseDirectory.path),
-    );
-    final MusicPluginManager manager = MusicPluginManager(
-      rootDir: pluginRoot,
-      // 插件目录是数据目录里的受管文件：与库同一道存储只读门。
-      ensureWritable: ManagedFileWrites.ensureWritable,
-      // 非 Windows：保险库数据密钥在系统安全存储里（含旧版明文密钥文件的一次性迁移）。
-      vaultKey: MusicPluginVaultKey(
-        vaultRoot: pluginRoot.path,
-        store: const FlutterMusicPluginSecretStore(),
-      ).call,
-      httpClientFactory: createAppHttpClient,
-      // 插件日志是不可信文本：只进诊断日志，不进界面。
-      log: (String id, String level, String message) =>
-          debugPrint('[music-plugin] $id $level: $message'),
-      // 插件中继（拍板台 wOMR4_Er7s 方案 b）：互联开着、「接收共享来源」开着时，问已配对
-      // host 要它们愿意代跑的插件。
-      relay: _musicPluginRelay = isMusicPluginRelayClient
-          ? InterconnectMusicPluginRelay(
-              transport: InterconnectMusicPluginRelayTransport(
-                () => SyncRepository(database),
-              ),
-              enabled: () async {
-                if (!isDatabaseReady) return false;
-                final SyncRepository repo = SyncRepository(database);
-                return await repo.isInterconnectEnabled() &&
-                    await repo.isInterconnectSourceShareEnabled();
-              },
-            )
-          : null,
-    );
-    // 装卸 / 启停插件：收藏缓存跟着重拉（还没被问到过的不拉，首次读时自己会拉）。
-    manager.changes.listen((_) {
-      final MusicPluginFavorites? f = _musicFavorites;
-      if (f != null && f.loaded) unawaited(f.refresh());
-    });
-    return manager;
-  }
-
-  /// 音乐刮削（设计 §8）：MusicBrainz 主源 + AcoustID（有应用 key 才用）+ CAA + VGMdb（开关）。
-  late final MusicScrapeService musicScrape = MusicScrapeService(
-    database: () => isDatabaseReady ? database : null,
-    acoustidApiKey: () =>
-        resolveMusicAcoustidApiKey(prefsRepo.musicAcoustidApiKey),
-    vgmdbEnabled: () => prefsRepo.musicVgmdbEnabled,
-  );
-
-  /// 本地 MV 后台自动匹配（音乐来源扫完后跑；「有 MV 时背景放 MV」关着不跑）。
-  late final MusicVideoAutoMatcher musicVideoAutoMatch = MusicVideoAutoMatcher(
-    database: () => isDatabaseReady ? database : null,
-    enabled: () => prefsRepo.musicLyricsMvBackdrop,
-  );
-
-  /// 后台响度扫描（缺 ReplayGain 标签的曲目，设计 §7.3）。
-  late final MusicLoudnessScanner musicLoudness = MusicLoudnessScanner(
-    database: () => isDatabaseReady ? database : null,
-    enabled: () => prefsRepo.musicLoudnessScan,
-  );
-
-  Future<void> setMusicLoudnessScan(bool value) async {
-    await prefsRepo.setMusicLoudnessScan(value);
-    if (value) unawaited(musicLoudness.schedule());
-  }
-
-  /// 音乐输出偏好（设计 §7.4）。直接读偏好：音乐会话首次播放才建，那时偏好早已装载；
-  /// 换库窗口里读到的是上一代已装载的值（见 [prefsRepo]），不给出厂值。
-  MusicOutputSettings _musicBaseOutputSettings() {
-    return MusicOutputSettings(
-      gapless: prefsRepo.musicGapless,
-      replayGain: MusicReplayGainMode.off,
-      replayGainPreampDb: prefsRepo.musicReplayGainPreampDb,
-      exclusive: prefsRepo.musicExclusiveOutput,
-      audioDevice: prefsRepo.musicAudioDevice,
-      speed: prefsRepo.musicSpeed,
-      volume: prefsRepo.musicVolume,
-      dsdPcmRate: MusicDsdPcmRate.values.firstWhere(
-        (MusicDsdPcmRate r) => r.hz == prefsRepo.musicDsdPcmRate,
-        orElse: () => MusicDsdPcmRate.khz176,
-      ),
-      crossfade: Duration(milliseconds: prefsRepo.musicCrossfadeMs),
-      crossfadeContinuous: prefsRepo.musicCrossfadeContinuous,
-      effects: musicAudioEffects,
-    );
-  }
-
-  @override
-  Listenable get musicAudioEffectsChanges => prefsRepo;
-
-  @override
-  bool get musicAudioEffectsSupported =>
-      musicSession.engine.capabilities.signalPath;
-
-  /// 音效设置（偏好 → 值对象；库没开时为默认 = 关）。
-  @override
-  MusicAudioEffects get musicAudioEffects =>
-      readMusicAudioEffectsPrefs(prefsRepo);
-
-  /// 当前显示的均衡预设（存的预设 + 当前增益，见 [MusicEqPreset.resolve]）。
-  @override
-  MusicEqPreset get musicEqPreset => readMusicEqPresetPref(prefsRepo);
-
-  /// 写音效设置（只写变了的偏好），然后重新下发到引擎。[preset] 给了就一并记下（选预设 /
-  /// 手动拖推子落到自定义 / 复位回平直）。
-  @override
-  Future<void> setMusicAudioEffects(
-    MusicAudioEffects next, {
-    MusicEqPreset? preset,
-  }) async {
-    await writeMusicAudioEffectsPrefs(prefsRepo, next, preset: preset);
-    await musicSession.engine.reapplySettings();
-  }
-
-  @override
-  MusicPlayerEngine get musicPlayerEngine => musicSession.engine;
-
-  /// 在线插件默认取流音质。没单独设过时沿用旧行为：由服务器码率上限反推。
-  @override
-  MusicPluginQuality get musicPluginQuality {
-    final String? wire = prefsRepo.musicPluginQualityWire;
-    return wire == null
-        ? musicPluginQualityForBitrate(prefsRepo.musicServerMaxBitrate)
-        : MusicPluginQuality.fromWire(wire);
-  }
-
-  /// 播放器里「只对这首」选的音质（插件占位路径 → 档位）。只活在本次进程里：它是一次性的
-  /// 试听选择，不是设置；改默认档时一并清掉（默认档说了算）。
-  final Map<String, MusicPluginQuality> _musicPluginQualityOverrides =
-      <String, MusicPluginQuality>{};
-
-  /// 这首插件曲目实际按哪一档取流。
-  @override
-  MusicPluginQuality musicPluginQualityFor(String path) =>
-      _musicPluginQualityOverrides[path] ?? musicPluginQuality;
-
-  /// 改默认音质；正在放的插件曲目按新档原位重取（进度、暂停态不变），当前曲不是插件曲目
-  /// 而预排的下一首是时只重排下一首。非插件的远程曲目不受影响。
-  @override
-  Future<void> setMusicPluginQuality(MusicPluginQuality quality) async {
-    _musicPluginQualityOverrides.clear();
-    await prefsRepo.setMusicPluginQualityWire(quality.wire);
-    await musicSession.engine.reopenCurrent(
-      where: (MusicPlayItem item) => isMusicPluginPath(item.path),
-    );
-  }
-
-  /// 只对 [path] 这首换档（不改默认）；它正在放就原位重取，是预排的下一首就重排下一首。
-  @override
-  Future<void> setMusicPluginQualityOverride(
-    String path,
-    MusicPluginQuality quality,
-  ) async {
-    if (quality == musicPluginQuality) {
-      _musicPluginQualityOverrides.remove(path);
-    } else {
-      _musicPluginQualityOverrides[path] = quality;
-    }
-    notifyListeners();
-    await musicSession.engine.reopenCurrent(
-      where: (MusicPlayItem item) => item.path == path,
-    );
-  }
-
-  Future<void> setMusicReplayGainPreampDb(double value) async {
-    await prefsRepo.setMusicReplayGainPreampDb(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  Future<void> setMusicExclusiveOutput(bool value) async {
-    await prefsRepo.setMusicExclusiveOutput(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  Future<void> setMusicAudioDevice(String value) async {
-    await prefsRepo.setMusicAudioDevice(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  Future<void> setMusicVolume(double value) async {
-    await prefsRepo.setMusicVolume(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  Future<void> setMusicSpeed(double value) async {
-    await prefsRepo.setMusicSpeed(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  Future<void> setMusicDsdPcmRate(int value) async {
-    await prefsRepo.setMusicDsdPcmRate(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  Future<void> setMusicCrossfadeMs(int value) async {
-    await prefsRepo.setMusicCrossfadeMs(value);
-    await musicSession.engine.reapplySettings();
-  }
-
-  Future<void> setMusicCrossfadeContinuous(bool value) async {
-    await prefsRepo.setMusicCrossfadeContinuous(value);
-    await musicSession.engine.reapplySettings();
-  }
 
   /// BUG-2097：新手引导推荐包（9.5 GB 整包）下载任务的所有权持有者。同样挂在
   /// [AppModel] 上：此前它活在向导页的 State 里，向导 `dispose()` 直接 cancel，
@@ -4315,7 +3603,7 @@ class AppModel
             ),
             fileExists: (String path) => File(path).existsSync(),
             // 带走旧视频管线生成过 / 用户选过的字幕（音乐库「生成日语字幕」同一份歌词库）。
-            lyrics: musicLyrics,
+            lyrics: musicHost.musicLyrics,
             subtitleJobsRoot: await defaultVideoSubtitleJobsRoot(),
             importedSubtitlesDir: await VideoStorage.subtitlesDir(),
           );
@@ -5285,8 +4573,8 @@ class AppModel
     // 音乐来源扫完 → 缺 ReplayGain 标签的曲目进后台 EBU R128 测量（设计 §7.3）。
     // 同时把还没有 MV 的本机曲目和附近的视频 / 蓝光流做一轮声纹匹配（只对没对过的）。
     onMusicSourceScanned = () {
-      unawaited(musicLoudness.schedule());
-      unawaited(musicVideoAutoMatch.schedule());
+      unawaited(musicHost.musicLoudness.schedule());
+      unawaited(musicHost.musicVideoAutoMatch.schedule());
     };
     // 游戏来源扫完 → 游戏库缓存重载 + 新游戏后台补封面（反馈 9Rm_8JEkGM）。
     onGameSourceScanned = (List<String> created) =>
@@ -5838,8 +5126,8 @@ class AppModel
     // match_check 的配对），两者按数据幂等：启动消费一轮，不只靠偶发的来源扫描事件——
     // 上一轮被更新交接 / 退出杀掉时，没有下一次扫描就永远不会补上（MV 匹配因此停在
     // 几首整片音轨上、CD 曲目一首没对过）。
-    unawaited(musicLoudness.schedule());
-    unawaited(musicVideoAutoMatch.schedule());
+    unawaited(musicHost.musicLoudness.schedule());
+    unawaited(musicHost.musicVideoAutoMatch.schedule());
 
     StartupTimeline.mark('post-init-kicks');
     debugPrint('[Fushi] init: DONE');
@@ -6306,8 +5594,9 @@ class AppModel
       (_) => _prepareLocalAudioForPlayback(),
     AppPrefMirror.appFontChains => (_) async {
       await refreshAppFont();
-      if (audiobookSession.isActive && prefsRepo.showFloatingLyric) {
-        await audiobookSession.applyFloatingLyricStyle();
+      final AudiobookSession audiobook = audiobookHost.audiobookSession;
+      if (audiobook.isActive && prefsRepo.showFloatingLyric) {
+        await audiobook.applyFloatingLyricStyle();
       }
     },
     // 装载集合没变（多数情况：作品配置开着的是激活配置的子集；弹窗进程每次镜像会话写入）
@@ -6780,7 +6069,7 @@ class AppModel
         _ownerScope,
         () => MangaDownloadService(
           database: database,
-          serviceFor: onlineMangaLibraryService,
+          serviceFor: onlineSourcesHost.onlineMangaLibraryService,
           onChapterDownloaded: _autoOcrDownloadedMangaChapter,
           mokuroDownloader: () => MokuroMoeVolumeDownloader(
             client: MokuroMoeClient(
@@ -6881,343 +6170,10 @@ class AppModel
     () => VideoSpecsService(database),
   );
 
-  /// Mihon 扩展生态宿主（Android 原生 / Windows、macOS 内置 Java sidecar）。
-  ///
-  /// 与 mokuro 下载队列一样按首次访问懒建：普通书架和 Mokuro 浏览不会启动 JVM，
-  /// 只有进入漫画源/漫画扩展/来源设置才读取扩展数据库；桌面 runtime 又会等到
-  /// 第一次真正调用扩展时才启动 M-Extension-Server。
-  ///
-  /// manager 握着这一代的连接（三张扩展表的读写全走它）：随这一代销毁，下一代按新连接
-  /// 懒建；共用的运行时（[_sharedMihonRuntime]）是进程级的，不跟着换。
-  ///
-  /// 槽位只在字段初始化里构造（守卫 online_source_host_guard_test 判）：不留可调用
-  /// 的槽位工厂，否则任何成员都能经工厂现建一个槽位再 obtain，多建一份宿主。
-  late final OnlineHostSlot<MihonManager> _mihonManagerSlot =
-      OnlineHostSlot<MihonManager>(
-        label: 'mihonManager',
-        runtime: OnlineHostRuntime.mihon,
-        usage: _onlineHostUsage,
-        scope: () => _ownerScope,
-        create: () => _createMihonManager(MihonMediaKind.manga),
-        close: (MihonManager manager) => manager.dispose(),
-      );
-
-  /// 用户侧取漫画扩展宿主（取即标 Mihon 运行时在用，见 [OnlineHostSlot.obtain]）。
-  MihonManager get mihonManager => _mihonManagerSlot.obtain();
-
-  /// 视频（Aniyomi）扩展的 manager：与 [mihonManager] 共用同一个运行时，只是
-  /// 三张扩展表按 `media_kind` 分片、默认仓库不同、根目录不同（`mihon_anime/`，
-  /// 扩展 APK / 暂存 / 封面缓存各自独立，删一边的缓存不波及另一边）。
-  late final OnlineHostSlot<MihonManager> _animeMihonManagerSlot =
-      OnlineHostSlot<MihonManager>(
-        label: 'animeMihonManager',
-        runtime: OnlineHostRuntime.mihon,
-        usage: _onlineHostUsage,
-        scope: () => _ownerScope,
-        create: () => _createMihonManager(MihonMediaKind.anime),
-        close: (MihonManager manager) => manager.dispose(),
-      );
-
-  /// 用户侧取视频扩展宿主（取即标 Mihon 运行时在用）。
-  MihonManager get animeMihonManager => _animeMihonManagerSlot.obtain();
-
-  /// 视频收藏「跳回原处」解析器（`resolveFavoriteVideoOrigin`）的真实来源：收藏夹 /
-  /// 首页「收藏句子」与手机遥控跳收藏（原生 / 网页播放页）共用这一处装配。在线源的
-  /// 扩展 manager 只在解析器过了 [OnlineSourceKind.anime.isAvailable] 门、真要重建在线集
-  /// 时才取（门外取会在 iOS / 没有 Mihon 宿主的平台上起宿主）；字幕语言与在线作品页
-  /// 同一条链；[cache] 是库页的远端清单缓存。
-  FavoriteVideoOriginSources favoriteVideoOriginSources({
-    RemoteLibraryCache? cache,
-  }) => FavoriteVideoOriginSources.live(
-    database: database,
-    animeManager: () => animeMihonManager,
-    subtitleLanguage: () => resolveSubtitleDownloadLanguage(
-      explicitSubtitlePreference: prefsRepo.jimakuDefaultLanguage,
-      globalDefaultContentLanguage: defaultContentLanguage,
-    ),
-    cache: cache,
-  );
-
-  /// 扩展后台自动更新的「在用」判据，按宿主运行时登记（见 [OnlineHostUsage]）。
-  ///
-  /// 宿主都装在 [OnlineHostSlot] 里：用户侧只有 [OnlineHostSlot.obtain]（公开
-  /// getter [mihonManager] / [animeMihonManager] / [lnReaderManager]，取即标在用）；
-  /// 后台检查的取法由槽位自己产出（[_extensionHostsForUpdateCheck]），AppModel 里
-  /// 没有「返回宿主但不标在用」的成员。
-  final OnlineHostUsage _onlineHostUsage = OnlineHostUsage();
-
-  /// 没建 Mihon 宿主时，这一轮值不值得为后台扩展检查建一个：只有自动更新开着、
-  /// 平台与合规门都过、且库里确有这个生态的已装扩展（建 manager 不起 sidecar，
-  /// sidecar 要等真去装时才起）。否则这一轮跳过——与自动更新关着时「没用过在线源
-  /// 就不查」的既有行为一致。
-  Future<bool> _shouldCreateMihonForUpdateCheck(MihonMediaKind kind) async {
-    if (!prefsRepo.mihonExtensionAutoUpdate ||
-        !OnlineSourceKind.ofMihon(kind).isAvailable) {
-      return false;
-    }
-    final List<MangaExtensionRow> installed = await database.getMangaExtensions(
-      mediaKind: kind.dbValue,
-    );
-    return installed.isNotEmpty;
-  }
-
-  /// 为后台检查新建的 Mihon 宿主：构造时已经起了 initialise（读库 + 拉索引），
-  /// 等它完成再比版本，否则 installed 还是空表。
-  static Future<bool> _prepareMihonForUpdateCheck(MihonManager manager) async {
-    await manager.initialise();
-    return true;
-  }
-
-  /// 扩展宿主登记表：更新域 → 后台检查怎么拿宿主 + 宿主跑在哪个运行时上
-  /// （「在用」判据按运行时取）。新增一个在线源宿主只在这里登记一行；每行由
-  /// 宿主槽位产出（[OnlineHostSlot.updateCheckRegistration]），取宿主的路径是
-  /// 槽位私有的，这里只给「没建时要不要为后台检查建」的条件。
-  Map<UpdateFeedKind, OnlineHostRegistration>
-  get _extensionHostsForUpdateCheck => <UpdateFeedKind, OnlineHostRegistration>{
-    UpdateFeedKind.mangaExtension: _mihonManagerSlot.updateCheckRegistration(
-      shouldCreate: () =>
-          _shouldCreateMihonForUpdateCheck(MihonMediaKind.manga),
-      prepareCreated: _prepareMihonForUpdateCheck,
-    ),
-    UpdateFeedKind.animeExtension: _animeMihonManagerSlot
-        .updateCheckRegistration(
-          shouldCreate: () =>
-              _shouldCreateMihonForUpdateCheck(MihonMediaKind.anime),
-          prepareCreated: _prepareMihonForUpdateCheck,
-        ),
-    // 小说插件：与 Mihon 同一口径（建 manager 不起插件运行时），建好后确有已装
-    // 插件才查。
-    UpdateFeedKind.novelExtension: _lnReaderManagerSlot.updateCheckRegistration(
-      shouldCreate: () async =>
-          prefsRepo.mihonExtensionAutoUpdate &&
-          OnlineSourceKind.novel.isAvailable,
-      prepareCreated: (LnReaderManager manager) async {
-        await manager.initialise();
-        // 导入失败（[LnReaderLoadFailed]）已落进 loadError 由扩展页画「状态读取
-        // 失败」，此时没有可信的已装列表，不查更新。
-        return switch (manager.state) {
-          LnReaderReady(:final List<LnReaderInstalledPlugin> installed) =>
-            installed.isNotEmpty,
-          LnReaderLoading() || LnReaderLoadFailed() => false,
-        };
-      },
-    ),
-  };
-
-  /// 一个扩展域的后台检查（三个扩展域同构，走宿主契约）。
-  Future<void> _runExtensionProbe(
-    UpdateFeedService feed,
-    OnlineHostRegistration registration,
-  ) async {
-    final OnlineSourceHost<Object?, Object?>? host = await registration
-        .obtainForUpdateCheck();
-    if (host == null) return;
-    await runExtensionUpdateProbe(
-      feed: feed,
-      host: host,
-      autoUpdate: prefsRepo.mihonExtensionAutoUpdate
-          ? ExtensionAutoUpdater(
-              isIdle: registration.isIdle,
-              install: (Set<String> ids, bool Function() isCancelled) {
-                // 探针登记成库的后台工作（[_probesAsDatabaseWork]）：换库 / 关库时
-                // 和「用户开始用在线源」一样在下一条之前停下，不让关库等整批
-                // 下载安装跑完（BUG-5449）。Mihon 升级从不替用户信任新签名。
-                final DatabaseWorkToken? work = DatabaseWorkToken.current;
-                return host.installUpdates(
-                  only: ids,
-                  isCancelled: () =>
-                      isCancelled() || (work?.isCancelled ?? false),
-                );
-              },
-            )
-          : null,
-    );
-  }
-
-  /// 两个生态共用的扩展宿主：桌面端一个 sidecar JVM（`-Xmx512m`，两个太贵），
-  /// Android 原生宿主本来就是进程单例。生命周期归这里管——两个 manager 都以
-  /// `ownsRuntime: false` 构造，退出时的 sidecar 关闭由 [_mihonRuntimeExitShutdown]
-  /// 登记一次，[dispose] 也只关一次。数据目录沿用漫画那份 `mihon/`（sidecar 的
-  /// 偏好 / 日志 / cookie 真值都在那下面，改路径等于让存量用户重新登录源站）。
-  MihonRuntime? _mihonRuntime;
-  ExitFlushCallback? _mihonRuntimeExitShutdown;
-  Future<void>? _mihonRuntimeShutdown;
-  MihonRuntime get _sharedMihonRuntime {
-    final MihonRuntime? existing = _mihonRuntime;
-    if (existing != null) return existing;
-    if (!MihonRuntimeFactory.isSupported) {
-      throw UnsupportedError(
-        'Mihon extensions are unavailable on this platform',
-      );
-    }
-    final MihonRuntime runtime = MihonRuntimeFactory.create(
-      Directory(AppStorageArea.mihon.pathUnder(databaseDirectory.path)),
-    );
-    _mihonRuntime = runtime;
-    if (MihonRuntimeFactory.usesDesktopSidecar) {
-      _mihonRuntimeExitShutdown = ExitFlushRegistry.instance.register(
-        _shutdownMihonRuntime,
-      );
-    }
-    return runtime;
-  }
-
-  Future<void> _shutdownMihonRuntime() => _mihonRuntimeShutdown ??=
-      _mihonRuntime?.dispose() ?? Future<void>.value();
-
-  MihonManager _createMihonManager(MihonMediaKind kind) {
-    final MihonRuntime runtime = _sharedMihonRuntime;
-    final Directory root = Directory(
-      switch (kind) {
-        MihonMediaKind.manga => AppStorageArea.mihon,
-        MihonMediaKind.anime => AppStorageArea.mihonAnime,
-      }.pathUnder(databaseDirectory.path),
-    );
-    final MihonManager manager = MihonManager(
-      database: database,
-      rootDirectory: root,
-      runtime: runtime,
-      kind: kind,
-      ownsRuntime: false,
-      coverCacheMaxAge: Duration(days: prefsRepo.mangaCoverCacheMaxAgeDays),
-      // 扩展仓库不内置（2026-10-09）：新装为空，由用户自己添加。
-      // 只有真实 app 去拉扩展的公开下载量（一次 5 MB 量级的 GitHub API
-      // 请求）；单测构造的 manager 一律不碰外网。
-      fetchDownloadCounts: true,
-    );
-    unawaited(manager.initialise());
-    return manager;
-  }
-
-  /// 小说在线源（LNReader 插件）管理器。按首次访问懒建，只有进入书的「导入」
-  /// 视图在线源三段才会碰；插件运行时（headless WebView）更要等第一次真正调用
-  /// 插件才起。平台门在 [OnlineSourceKind.novel.isAvailable]，没过门的平台别来取。
-  late final OnlineHostSlot<LnReaderManager> _lnReaderManagerSlot =
-      OnlineHostSlot<LnReaderManager>(
-        label: 'lnReaderManager',
-        runtime: OnlineHostRuntime.lnReader,
-        usage: _onlineHostUsage,
-        // 状态在主库的 `lnreader_*` 表里（第 3 批 M2b），所以与 [mihonManager] 一样跟着
-        // 库的这一代走，换代后按新库重建。
-        scope: () => _ownerScope,
-        create: _createLnReaderManager,
-        close: (LnReaderManager manager) => manager.dispose(),
-      );
-
-  /// 用户侧取小说插件宿主（取即标 LNReader 运行时在用）。
-  LnReaderManager get lnReaderManager => _lnReaderManagerSlot.obtain();
-
-  LnReaderManager _createLnReaderManager() {
-    late final LnReaderManager manager;
-    final Directory root = Directory(
-      AppStorageArea.lnreader.pathUnder(databaseDirectory.path),
-    );
-    // Cloudflare 放行 cookie 落在 LNReader 根目录下（删目录即彻底卸载）。
-    final LnReaderCloudflare cloudflare = LnReaderCloudflare(
-      MangaCookieJar(File(path.join(root.path, 'cookies.json'))),
-    );
-    final WebViewLnReaderRuntime runtime = WebViewLnReaderRuntime(
-      fetchBridge: LnReaderFetchBridge(
-        clientFactory: createAppHttpClient,
-        cloudflare: cloudflare,
-      ),
-      onStoragePersist: (String pluginId, Map<String, Object?> data) =>
-          manager.persistStorage(pluginId, data),
-    );
-    manager = LnReaderManager(
-      rootDirectory: root,
-      store: LnReaderStateStore(database),
-      // v182 旧状态导入走本代的宿主步骤执行器（与启动表同一个实例、同一份崩溃纪律）。
-      ensureImported: () => _runHostStep(V183HostStepId.m2LnreaderImport),
-      runtime: runtime,
-      cloudflare: cloudflare,
-      httpClientFactory: createAppHttpClient,
-      // 只有真实 app 进页即刷新用户添加的仓库（单测构造的 manager 不碰外网）。
-      refreshOnInitialise: true,
-      fetchDownloadCounts: true,
-    );
-    unawaited(manager.initialise());
-    return manager;
-  }
-
-  /// 在 [manager] 上的 Mihon 书架服务。用户侧经 [onlineMangaLibraryService] 取
-  /// （取宿主即标在用）；后台追更探针传已建的那份（不标在用）。
-  OnlineMangaLibraryService _mihonLibraryService(MihonManager manager) =>
-      OnlineMangaLibraryService(
-        database: manager.database,
-        rootDirectory: manager.rootDirectory,
-        adapter: MihonLibraryAdapter(manager),
-        updateFeed: appUpdates.feed,
-        autoDownload: _enqueueSubscribedMangaChapters,
-      );
-
-  /// 按 runtime 分派在线漫画书架服务。
-  ///
-  /// 书架条目和作品页手上只有 `bookKey` + 描述符里的 runtime，不知道该找哪个
-  /// 运行时；这里是唯一的分派点。
-  ///
-  /// **旧 Aidoku 分支刻意不碰 [mihonManager]**：Aidoku 宿主已整体移除，这一支只
-  /// 服务旧版本留下的书架条目（[LegacyAidokuLibraryAdapter] 一律回报不可用）；
-  /// 在没有 Mihon 宿主的 iOS 上去取 mihonManager 会直接抛 `UnsupportedError`，
-  /// 把「打开这本书」变成崩溃。
-  OnlineMangaLibraryService onlineMangaLibraryService(
-    OnlineMangaRuntimeKind runtime,
-  ) => _onlineMangaLibraryServiceOn(runtime, mihon: () => mihonManager);
-
-  /// [onlineMangaLibraryService] 的分派本体，Mihon 宿主由调用方给：用户侧给
-  /// [mihonManager]（取即标在用），后台追更探针给已建的那份（不标在用）。
-  /// [mihon] 只在 Mihon 分支里调，其余运行时不碰它。
-  OnlineMangaLibraryService _onlineMangaLibraryServiceOn(
-    OnlineMangaRuntimeKind runtime, {
-    required MihonManager Function() mihon,
-  }) {
-    switch (runtime) {
-      case OnlineMangaRuntimeKind.mihon:
-        return _mihonLibraryService(mihon());
-      case OnlineMangaRuntimeKind.aidoku:
-        return OnlineMangaLibraryService(
-          database: database,
-          rootDirectory: aidokuLibraryRoot,
-          adapter: const LegacyAidokuLibraryAdapter(),
-          updateFeed: appUpdates.feed,
-          autoDownload: _enqueueSubscribedMangaChapters,
-        );
-      // 互联对端同样不碰 [mihonManager]：它五端都可用，而 mihonManager 在
-      // 没有 Mihon 宿主的平台（iOS）上直接抛 UnsupportedError。
-      case OnlineMangaRuntimeKind.interconnect:
-        return OnlineMangaLibraryService(
-          database: database,
-          rootDirectory: interconnectMangaLibraryRoot,
-          adapter: const InterconnectLibraryAdapter(),
-          autoDownload: _enqueueSubscribedMangaChapters,
-        );
-      // 网页漫画同样不碰 [mihonManager]（不依赖任何扩展运行时）；iOS 上由
-      // 适配器的合规门回报不可用。
-      case OnlineMangaRuntimeKind.web:
-        return OnlineMangaLibraryService(
-          database: database,
-          rootDirectory: webComicLibraryRoot,
-          adapter: WebComicLibraryAdapter(
-            adFilterEnabled: () => prefsRepo.webComicAdFilter,
-          ),
-          autoDownload: _enqueueSubscribedMangaChapters,
-        );
-      // Kavita 同样五端可用，不碰 [mihonManager]；服务器配置每次现读偏好。
-      case OnlineMangaRuntimeKind.kavita:
-        return OnlineMangaLibraryService(
-          database: database,
-          rootDirectory: kavitaMangaLibraryRoot,
-          adapter: KavitaLibraryAdapter(servers: () => prefsRepo.kavitaServers),
-          updateFeed: appUpdates.feed,
-          autoDownload: _enqueueSubscribedMangaChapters,
-        );
-    }
-  }
-
-  /// 订阅自动下载的生产入队口（[OnlineMangaLibraryService.autoDownload]）：
-  /// 五个运行时的书架服务共用，不管新章是后台探针还是作品页刷出来的都走这里。
-  /// `auto_ocr` 取作品页 chip 的持久值。
-  Future<void> _enqueueSubscribedMangaChapters(
+  /// 订阅自动下载的生产入队口（[OnlineSourcesHost] 五个运行时的书架服务共用，不管新章是后台
+  /// 探针还是作品页刷出来的都走这里）。`auto_ocr` 取作品页 chip 的持久值。
+  @override
+  Future<void> enqueueSubscribedMangaChapters(
     OnlineMangaLibraryEntry entry,
     List<OnlineMangaChapter> chapters,
   ) => mangaDownloadService.enqueueChapters(
@@ -7226,29 +6182,23 @@ class AppModel
     autoOcr: prefsRepo.mangaDownloadAutoOcr,
   );
 
-  /// 网页漫画书架条目的旧落盘根（只为 [OnlineMangaLibraryService] 的构造参数；
-  /// 新条目一律住 `fushi_books`，这里从不写东西）。目录名是持久化名，冻结。
-  Directory get webComicLibraryRoot =>
-      Directory(AppStorageArea.webComic.pathUnder(databaseDirectory.path));
-
-  /// Kavita 漫画书架条目的旧式落盘根（新条目住 `<fushi_books>/<bookKey>`，见
-  /// [OnlineMangaLibraryService.rootDirectory]）。
-  Directory get kavitaMangaLibraryRoot =>
-      Directory(AppStorageArea.kavitaManga.pathUnder(databaseDirectory.path));
-
-  /// 互联漫画源书架条目的本地落盘根（占位 manga.json、封面、章节页缓存）。
-  ///
-  /// 与 Aidoku 的根平级、各自独立：删一个源的缓存不该波及另一个。
-  Directory get interconnectMangaLibraryRoot => Directory(
-    AppStorageArea.interconnectManga.pathUnder(databaseDirectory.path),
+  /// 视频库新集的后台探针（[OnlineSourcesHost.updateProbes] 的 videoEpisode 一行）。
+  @override
+  Future<void> probeVideoLibraryUpdates(
+    UpdateFeedService feed, {
+    required MihonManager? animeManager,
+  }) => runVideoLibraryUpdateProbe(
+    database: database,
+    feed: feed,
+    loadMediaServers: SyncRepository(database).getMediaServers,
+    animeManager: animeManager,
   );
 
-  /// 旧 Aidoku 书架条目的本地落盘根（占位 manga.json、封面、已下载章节）。
-  ///
-  /// Aidoku 宿主已移除，但目录名 `aidoku` 是磁盘持久化名（冻结）：旧条目的封面与
-  /// 已下载章节仍在这里，删除条目时也要按它清理。
-  Directory get aidokuLibraryRoot =>
-      Directory(AppStorageArea.aidoku.pathUnder(databaseDirectory.path));
+  @override
+  ResourceScope get databaseOwnerScope => _ownerScope;
+
+  @override
+  Future<void> runHostStep(V183HostStepId id) => _runHostStep(id);
 
   /// `/api/jobs` ASR / 字幕任务的 `videoId`（+ 播放列表集下标 [episodeIndex]）→ 本机
   /// 视频文件（host 库）。按集取文件与播放端点同一判据（[videoBookEpisodePath]）。
@@ -8006,149 +6956,6 @@ class AppModel
     await prefsRepo.core.settled;
   }
 
-  // ── 进程级常驻有声书会话编排（TODO-291 阶段2） ─────────────────────────
-
-  /// app 级（无 reader）悬浮窗样式：M3E 配色取当前 app 明暗下的配色方案。reader
-  /// attach 时会用 reader 明暗的同一套构造覆盖（`_readerFloatingLyricStyle`）。
-  FloatingLyricStyle _appLevelFloatingLyricStyle() {
-    return buildFloatingLyricStyle(
-      theme: themeNotifier.themeMode == ThemeMode.dark
-          ? themeNotifier.darkTheme
-          : themeNotifier.theme,
-      settings: floatingLyricStyleSettings(),
-    );
-  }
-
-  /// 悬浮字幕设置快照（两个样式构造点共用；[fontSize] 供快捷设置即时预览覆盖）。
-  FloatingLyricStyleSettings floatingLyricStyleSettings({double? fontSize}) =>
-      FloatingLyricStyleSettings.fromPreferences(
-        prefsRepo,
-        fontSize: fontSize,
-        font: _floatingLyricNativeFont(),
-      );
-
-  /// 悬浮字幕字体（`FontTarget.floatingLyric` 第一条可用 ttf/otf/ttc）。只有
-  /// 桌面原生窗（Windows / macOS / Linux）吃字体；阅读器设置尚未加载时返回 null（原生用
-  /// 默认字族）。
-  ({String family, String? path})? _floatingLyricNativeFont() {
-    if (!isFontTargetAvailableOnPlatform(FontTarget.floatingLyric)) return null;
-    final ReaderSettings? settings = ReaderFushiSource.readerSettings;
-    if (settings == null) return null;
-    return AppFontLoader.resolveForNativeOverlay(
-      settings.floatingLyricFonts,
-      allowedDirectories: <String>[
-        AppStorageArea.customFonts.pathUnder(appDirectory.path),
-      ],
-    );
-  }
-
-  FloatingLyricWindowRect? _floatingLyricWindowRect() {
-    final String raw = prefsRepo.floatingLyricWindowRect;
-    if (raw.isEmpty) return null;
-    try {
-      final Object? decoded = jsonDecode(raw);
-      if (decoded is! Map<Object?, Object?>) return null;
-      return FloatingLyricWindowRect.fromMap(decoded);
-    } on FormatException {
-      return null;
-    }
-  }
-
-  /// 用户拖动 / 拖角缩放后记住矩形。拖出来的宽度就是用户要的宽度，所以「宽度」
-  /// 偏好回到 0（= 不再强制改窗宽），否则下一次样式推送会把窗宽弹回旧值。
-  Future<void> _persistFloatingLyricWindowRect(
-    FloatingLyricWindowRect rect,
-  ) async {
-    await prefsRepo.setFloatingLyricWindowRect(jsonEncode(rect.toMap()));
-    if (prefsRepo.floatingLyricWidth != 0) {
-      await prefsRepo.setFloatingLyricWidth(0);
-    }
-  }
-
-  /// 通知栏「悬浮字幕」custom action / 设置开关翻转悬浮窗（含偏好读写）。返回 false
-  /// 表示开启失败（如缺 overlay 权限）。
-  Future<bool> toggleFloatingLyricFromControls() async {
-    final bool currentlyOn = prefsRepo.showFloatingLyric;
-    final bool ok = await audiobookSession.toggleFloatingLyric(
-      currentlyOn: currentlyOn,
-    );
-    if (!ok) return false;
-    await prefsRepo.setShowFloatingLyric(!currentlyOn);
-    notifyListeners();
-    return true;
-  }
-
-  /// 书架长按「悬浮字幕」入口：启动该书的后台听书会话（无正在播则用该书启动；已有
-  /// 别的书在播则顶掉切到该书）。同时打开悬浮窗偏好并拉起悬浮窗。返回结果供 UI 提示。
-  Future<BackgroundListenResult> startBackgroundListening(
-    String bookKey,
-  ) async {
-    await audioCtrl.initialiseHandler();
-    final AudiobookSessionLauncher launcher = newAudiobookSessionLauncher();
-    final AudiobookSessionStartRequest? req = await launcher.resolve(bookKey);
-    if (req == null) {
-      return BackgroundListenResult.noAudio;
-    }
-    // 开启悬浮窗偏好，让 session.start 的 _startBackgroundSurfaces 自动拉起悬浮窗。
-    if (!prefsRepo.showFloatingLyric) {
-      await prefsRepo.setShowFloatingLyric(true);
-    }
-    try {
-      final controller = await audiobookSession.start(
-        info: req.info,
-        audioFiles: req.audioFiles,
-        prefs: req.prefs,
-        persist: req.persist,
-        // 灌全书 cue：后台听书无 reader 喂 cue，否则悬浮窗推空串（TODO-354 根因②）。
-        cues: req.cues,
-        remote: req.remote,
-        companion: req.companion,
-      );
-      if (controller == null) return BackgroundListenResult.loadFailed;
-    } catch (e, stack) {
-      ErrorLogService.instance.log(
-        'AppModel.startBackgroundListening',
-        e,
-        stack,
-      );
-      return BackgroundListenResult.loadFailed;
-    }
-    // 无正在播则用该书开播（用户决策④：无正在播 → 用该书启动）。
-    final controller = audiobookSession.controller;
-    if (controller != null && !controller.isPlaying) {
-      await controller.play();
-    }
-    notifyListeners();
-    return BackgroundListenResult.started;
-  }
-
-  /// 停止后台听书会话（迷你条 / 悬浮窗关闭 → 完全停止）。
-  Future<void> stopBackgroundListening() async {
-    await audiobookSession.stop();
-    if (prefsRepo.showFloatingLyric) {
-      await prefsRepo.setShowFloatingLyric(false);
-    }
-    notifyListeners();
-  }
-
-  /// 首页「正在听书」迷你条「回到书」：打开当前后台会话所属书的 reader 页。
-  /// 重建 MediaItem（迷你条手头无现成 item）；解析不到（如 standalone SRT 无 EPUB 行）
-  /// 时静默不导航（迷你条仍可用 stop / 状态显示）。
-  Future<void> openBackgroundListeningBook(WidgetRef ref) async {
-    final SessionBookInfo? info = audiobookSession.book;
-    if (info == null) return;
-    final MediaItem? item = await ReaderFushiSource.instance
-        .mediaItemForBookKey(info.bookKey);
-    if (item == null) return;
-    // 源必须跟着 item 自己的 mediaSourceIdentifier 走（它已按当前 format 现算）：
-    // 写死 ReaderFushiSource 会让漫画 / PDF 书用 EPUB 阅读器打开。
-    await openMedia(
-      ref: ref,
-      mediaSource: item.getMediaSource(appModel: this),
-      item: item,
-    );
-  }
-
   // ── search & dictionary display (delegated to PreferencesRepository) ─
 
   /// 游戏内查词卡的「有效最大宽高」（跟随 app 内 / 解锁后独立）。
@@ -8388,21 +7195,12 @@ class AppModel
     // 其余三个 stop 都 null 安全 / 单例安全，未启动也可调，无需 _isInitialised 守卫。
     unawaited(TexthookerWsClientManager.instance.stop());
     unawaited(browserExtensionHost.stopFushiApiServer());
-    unawaited(_musicPluginManager?.dispose());
-    _musicPluginManager = null;
-    _musicPluginRelay?.dispose();
-    _musicPluginRelay = null;
+    musicHost.dispose();
     _trackingPluginManager?.changes.removeListener(_applyTrackingProviders);
     unawaited(_trackingPluginManager?.dispose());
     _trackingPluginManager = null;
     _trackingPluginProviders = null;
-    final ExitFlushCallback? mihonExitShutdown = _mihonRuntimeExitShutdown;
-    _mihonRuntimeExitShutdown = null;
-    if (mihonExitShutdown != null) {
-      ExitFlushRegistry.instance.unregister(mihonExitShutdown);
-    }
-    unawaited(_shutdownMihonRuntime());
-    _mihonRuntime = null;
+    onlineSourcesHost.dispose();
     if (_themeListenerAdded) {
       // [_themeListenerAdded] = themeNotifier 已赋值。订阅由 session 撤（removeListener 允许在 dispose 之后调用）；notifier 对象到此为止。
       themeNotifier.dispose();
@@ -8418,7 +7216,7 @@ class AppModel
     homeDictionaryTabRequest.dispose();
     mediaOpenNotifier.dispose();
     // session 的控制流订阅引用 audioCtrl 的 stream，须在 audioCtrl.dispose 前拆。
-    audiobookSession.dispose();
+    audiobookHost.dispose();
     audioCtrl.dispose();
     gamepadService.dispose();
     // Dispose the extracted repository notifiers (all ChangeNotifiers). Only
@@ -9715,45 +8513,6 @@ class AppModel
 
   // ── UI visibility (delegated) ────────────────────────────────────────
 
-  /// TODO-1069/1070：悬浮字幕「用户意图」开关的唯一语义入口（设置页开关委托此处）。
-  ///
-  /// 历史 bug：设置页开关只裸写 [setShowFloatingLyric] 旁路，不真正拉起/隐藏原生
-  /// 悬浮窗——「意图 pref」与「窗实际可见」两语义混用，导致设置页置位与书内翻转
-  /// （[toggleFloatingLyricFromControls]）显隐反相、开关不即时。此方法把两语义收成
-  /// 一个「置位（非翻转）+ 有会话时原子拉/隐窗 + 写意图 pref」的入口：
-  /// - 有活动会话：先按 [value] 拉起/隐藏原生窗（拉起可能因缺 overlay 权限失败，此
-  ///   时不写 pref、返回 false，由调用方提示）。窗与 pref 保持同步。
-  /// - 无活动会话：仅置意图 pref；下次进书 `_startBackgroundSurfaces` 以同一 pref 为
-  ///   唯一门控自动拉起，退书 `stop()` 隐窗时不改意图 pref（保持用户意图）。
-  ///
-  /// 返回 false 表示开启失败（缺 overlay 权限等），pref 维持原值。
-  Future<bool> setFloatingLyricEnabled(bool value) async {
-    if (value == prefsRepo.showFloatingLyric && !audiobookSession.isActive) {
-      // 无会话且意图未变：幂等 no-op。
-      return true;
-    }
-    if (audiobookSession.isActive) {
-      // 有活动会话：拉/隐窗要与 pref 原子同步。toggleFloatingLyric 按「当前显隐」
-      // 翻转，这里以意图 pref 当作「当前显隐」的真值（二者已同步），把翻转转成置位。
-      final bool currentlyShown = prefsRepo.showFloatingLyric;
-      if (value != currentlyShown) {
-        final bool ok = await audiobookSession.toggleFloatingLyric(
-          currentlyOn: currentlyShown,
-        );
-        if (!ok) return false;
-      }
-    }
-    await prefsRepo.setShowFloatingLyric(value);
-    notifyListeners();
-    return true;
-  }
-
-  Future<void> setFloatingLyricVisibleLines(int value) async {
-    await prefsRepo.setFloatingLyricVisibleLines(value);
-    // 音乐桌面歌词共用这个设置：改完立即按新行数重推（有声书由设置页 resync）。
-    _musicLyricsLive?.onSettingsChanged();
-  }
-
   void _setupFloatingDictHandlers() {
     FloatingDictChannel.setEventHandlers(
       onSearch: (String term) async {
@@ -9839,20 +8598,6 @@ class AppModel
   /// 查词输入框希望输入法切到哪种语言（Android `EditorInfo.hintLocales`）。
   List<Locale>? get lookupImeHintLocales =>
       lookupImeHintLocalesOf(effectiveLookupImeLanguage);
-
-  Future<void> setMangaCoverCacheMaxAgeDays(int value) async {
-    await prefsRepo.setMangaCoverCacheMaxAgeDays(value);
-    // 只改已建的实例、不建不标在用（改偏好不算在用在线源）。
-    for (final OnlineHostSlot<MihonManager> slot
-        in <OnlineHostSlot<MihonManager>>[
-          _mihonManagerSlot,
-          _animeMihonManagerSlot,
-        ]) {
-      slot.peekUnmarked?.coverCache.maxAge = Duration(
-        days: prefsRepo.mangaCoverCacheMaxAgeDays,
-      );
-    }
-  }
 
   /// 漫画阅读器工具栏按钮布局：按窗口宽度取生效的那份（< [kMangaControlCompactWidth]
   /// 用窄窗布局）。

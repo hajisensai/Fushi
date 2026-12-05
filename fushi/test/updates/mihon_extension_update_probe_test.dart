@@ -194,7 +194,7 @@ void main() {
 
     usage.markInUse(
       OnlineHostRuntime.lnReader,
-    ); // = 取了 AppModel.lnReaderManager
+    ); // = 取了 OnlineSourcesHost.lnReaderManager
     await probe(
       kind: UpdateFeedKind.novelExtension,
       autoUpdate: updaterFor(OnlineHostRuntime.lnReader),

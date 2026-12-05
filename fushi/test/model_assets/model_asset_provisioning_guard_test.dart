@@ -77,7 +77,7 @@ final RegExp _writesFile = RegExp(
 const ({int wrapped, int pending, int nonModel}) _registryCounts = (
   wrapped: 4,
   pending: 9,
-  nonModel: 53,
+  nonModel: 52,
 );
 
 /// 只定义下载流、由 provider 包成 `ModelAsset` 的文件 → (包它的 provider 文件,
@@ -140,7 +140,6 @@ const Map<String, String> _nonModelDownloads = <String, String>{
   'lib/src/media/video/online/anime_source_video_client.dart': '视频源扩展整集',
   'lib/src/media/video/url_stream_video.dart': '串流视频的字幕 / 附件',
   'lib/src/media/video/video_shader_downloader.dart': 'mpv 着色器',
-  'lib/src/models/app_model.dart': '媒体 / 种子下载的出站客户端',
   'lib/src/onboarding/recommended_pack.dart': '新手推荐字典包',
   'lib/src/onboarding/recommended_pack_download_controller.dart':
       '新手推荐字典包（下载控制器，Dio）',

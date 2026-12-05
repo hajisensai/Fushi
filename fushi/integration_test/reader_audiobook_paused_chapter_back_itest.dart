@@ -298,7 +298,8 @@ Future<List<String>> _runPhase(
     AudiobookPlayerController? ctrl;
     for (int i = 0; i < 80; i++) {
       await tester.pump(const Duration(milliseconds: 500));
-      final AudiobookPlayerController? c = appModel.audiobookSession.controller;
+      final AudiobookPlayerController? c =
+          appModel.audiobookHost.audiobookSession.controller;
       if (c != null && c.chapterCueCount > 0) {
         ctrl = c;
         break;
