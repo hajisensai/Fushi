@@ -600,8 +600,7 @@ import 'package:fushi_engine/mining/sentence_audio_source.dart';
 import 'package:fushi/src/mining/sentence_audio_source_text.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptivePageRoute;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isEinkTheme;
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
@@ -1751,9 +1750,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   static const double _videoAppleControlIconSizeBase = 24;
   static const double _videoApplePlayPauseIconSizeBase = 32;
 
-  /// Apple（iOS / macOS 26）设计系统下的播放器 chrome（[videoAppleChrome]，墨水屏
+  /// Apple（iOS / macOS 26）设计系统下的播放器 chrome（[isGlassDesign]，墨水屏
   /// 恒 false）。只换几何参数与叶子，控制条结构不随它增删。
-  bool get _appleChrome => videoAppleChrome(context);
+  bool get _appleChrome => isGlassDesign(context);
 
   /// Apple：底栏玻璃胶囊把按钮行与进度条整体抬离播放区底边的量（胶囊离底
   /// [kVideoAppleChromeEdgeInset]，按钮行下沿再高出胶囊下沿

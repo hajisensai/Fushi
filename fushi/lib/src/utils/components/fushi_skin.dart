@@ -63,11 +63,6 @@ Future<T> fushiPresentBySkin<T>(
   required Future<T> Function() apple,
 }) => isGlassDesign(context) ? apple() : material();
 
-/// 「更多」菜单钮的字形：Apple 横向 ⋯（iOS / macOS 导航栏与列表行口径），M3E
-/// 竖向 ⋮。
-IconData fushiMoreIcon(BuildContext context) =>
-    isGlassDesign(context) ? FushiIcons.moreHoriz : FushiIcons.more;
-
 /// 可导航行的行尾 chevron：Apple 是 [FushiAppleChevron]（chevron_forward、
 /// tertiaryLabel、随度量缩放）；M3E 是 onSurfaceVariant 的 chevron_right，尺寸
 /// [materialSize]。
@@ -178,13 +173,29 @@ BorderRadius fushiButtonRadius(BuildContext context) => isGlassDesign(context)
 /// 约束（`test/widgets/glass/skin_style_contract_guard_test.dart` 锁）：实现类不许
 /// 带 `apple` / `glass` / `material` / `cupertino` / `m3e` 这类皮肤旗字段——带出旗
 /// 就等于把判据换名转手，调用方又会拿它分支。要区分的每一处差异都写成一个有语义
-/// 的字段（`panelRadius`、`showsHeaderDivider`……）。
+/// 的取值（`panelRadius`、`hintStyle`……）或行为（返回 widget 的方法，如
+/// `Widget? headerSeparator()`）。`bool` 成员即使名字有语义，调用方拿去分支也等于
+/// 皮肤判据：`skin_branch_leak_ratchet_test.dart` 把组件层之外对它们的读取计入基线
+/// （与 [FushiSkinContract] 同一规则）。
 abstract interface class FushiSkinStyle {}
 
 /// 按设计系统选样式契约 [T] 的一套实现。只收 [FushiSkinStyle]：单个色 / 数的三元
 /// 不许走这里（会把 `isGlassDesign ? a : b` 原样换个名字），要么读语义角色
 /// （[FushiRoleColors] / 设计令牌），要么归进该功能块的样式契约。
 T fushiStyleBySkin<T extends FushiSkinStyle>(
+  BuildContext context, {
+  required T Function() material,
+  required T Function() apple,
+}) => isGlassDesign(context) ? apple() : material();
+
+/// 页面级契约的非 widget 实现（设计对象 / 布局策略 / 主题装配这类「一整套」）：
+/// 实现了它的类型才能经 [fushiContractBySkin] 按设计系统选一套。颜色、圆角、
+/// 字号这类单值不实现它——单值差异读 [FushiRoleColors] 或进公共组件本身。
+abstract interface class FushiSkinContract {}
+
+/// [FushiSkinSwitch] 的对象版：[material] / [apple] 是同一份契约 [T] 的两套完整
+/// 实现，按当前设计系统只建其中一个。只收 [FushiSkinContract]，不当取值三元用。
+T fushiContractBySkin<T extends FushiSkinContract>(
   BuildContext context, {
   required T Function() material,
   required T Function() apple,
@@ -208,6 +219,23 @@ class FushiRoleColors {
     required this.onAccent,
     required this.separator,
     required this.groupedSurface,
+    required this.outline,
+    required this.completion,
+    required this.chipSurface,
+    required this.onChipSurface,
+    required this.raisedSurface,
+    required this.raisedSurfaceHighest,
+    required this.shadow,
+    required this.highlightContainer,
+    required this.highlightTint,
+    required this.onHighlight,
+    required this.onHighlightVariant,
+    required this.badgeFill,
+    required this.imageBadgeFill,
+    required this.onBadge,
+    required this.heroGlow,
+    required this.groupedSurfaceLow,
+    required this.controlGlyph,
   });
 
   /// 主文字：Apple label / MD3 onSurface。
@@ -248,6 +276,72 @@ class FushiRoleColors {
   /// / MD3 surfaceContainer。
   final Color groupedSurface;
 
+  /// 空心 / 未到的轮廓字形（阶段轨的未到格、空心圆点）：Apple tertiaryLabel /
+  /// MD3 outline。
+  final Color outline;
+
+  /// 「已看完 / 已完成」标记（列表行尾的实心对勾）：Apple 主题强调色
+  /// （ColorScheme.primary）/ MD3 tertiary。
+  final Color completion;
+
+  /// 成组面上的可拖小片 / 次级胶囊底（布局编辑器的控件片）：Apple
+  /// tertiaryGroupedBackground / MD3 secondaryContainer。
+  final Color chipSurface;
+
+  /// [chipSurface] 上的前景：Apple label / MD3 onSecondaryContainer。
+  final Color onChipSurface;
+
+  /// 模拟画面 / 舞台的上层底（渐变顶端）：Apple tertiaryGroupedBackground / MD3
+  /// surfaceContainerHigh。
+  final Color raisedSurface;
+
+  /// 模拟画面 / 舞台的下层底（渐变底端）：Apple secondaryGroupedBackground / MD3
+  /// surfaceContainerHighest。
+  final Color raisedSurfaceHighest;
+
+  /// 投影色（不含透明度，调用方按层级叠 alpha）：Apple 纯黑 / MD3 shadow。
+  final Color shadow;
+
+  /// 「当前 / 续播」那一项的整卡底：Apple 高一阶的实色 raised 底
+  /// （surfaceContainerHigh，iOS 选中行同款——单色强调色下 primaryContainer 是灰
+  /// 填充、认不出来）/ MD3 primaryContainer 饱和色块。
+  final Color highlightContainer;
+
+  /// 「当前」那一行的列表行着色底：Apple 强调色 14% 淡染 / MD3 primaryContainer。
+  final Color highlightTint;
+
+  /// [highlightContainer] / [highlightTint] 上的主文字：Apple onSurface / MD3
+  /// onPrimaryContainer。
+  final Color onHighlight;
+
+  /// [highlightContainer] / [highlightTint] 上的次要文字：Apple onSurfaceVariant /
+  /// MD3 onPrimaryContainer 78%。
+  final Color onHighlightVariant;
+
+  /// 列表里的中性数字胶囊（集号、计数）底：Apple tertiaryFill / MD3
+  /// secondaryContainer。
+  final Color badgeFill;
+
+  /// 压在缩略图上的数字胶囊底：Apple 86% 不透明的 surface / MD3
+  /// secondaryContainer。
+  final Color imageBadgeFill;
+
+  /// [badgeFill] / [imageBadgeFill] 上的数字：Apple onSurface / MD3
+  /// onSecondaryContainer。
+  final Color onBadge;
+
+  /// 没图时 hero 起始侧上角的色晕（不透明端，渐到同色 0 透明）：Apple 强调色 22% /
+  /// MD3 primaryContainer 55%。
+  final Color heroGlow;
+
+  /// 预览框 / 示意图外框底：Apple secondaryGroupedBackground / MD3
+  /// surfaceContainerLow。
+  final Color groupedSurfaceLow;
+
+  /// 播放控件浮层里的图标：Apple 与文字同一 label（AVKit 播放控件不上强调色）/
+  /// MD3 primary。
+  final Color controlGlyph;
+
   static FushiRoleColors of(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     if (isGlassDesign(context)) {
@@ -265,6 +359,23 @@ class FushiRoleColors {
         onAccent: apple.onAccent,
         separator: apple.separator,
         groupedSurface: apple.secondaryGroupedBackground,
+        outline: apple.tertiaryLabel,
+        completion: scheme.primary,
+        chipSurface: apple.tertiaryGroupedBackground,
+        onChipSurface: apple.label,
+        raisedSurface: apple.tertiaryGroupedBackground,
+        raisedSurfaceHighest: apple.secondaryGroupedBackground,
+        shadow: Colors.black,
+        highlightContainer: scheme.surfaceContainerHigh,
+        highlightTint: scheme.primary.withValues(alpha: 0.14),
+        onHighlight: scheme.onSurface,
+        onHighlightVariant: scheme.onSurfaceVariant,
+        badgeFill: apple.tertiaryFill,
+        imageBadgeFill: scheme.surface.withValues(alpha: 0.86),
+        onBadge: scheme.onSurface,
+        heroGlow: scheme.primary.withValues(alpha: 0.22),
+        groupedSurfaceLow: apple.secondaryGroupedBackground,
+        controlGlyph: apple.label,
       );
     }
     return FushiRoleColors(
@@ -280,8 +391,71 @@ class FushiRoleColors {
       onAccent: scheme.onPrimary,
       separator: scheme.outlineVariant,
       groupedSurface: scheme.surfaceContainer,
+      outline: scheme.outline,
+      completion: scheme.tertiary,
+      chipSurface: scheme.secondaryContainer,
+      onChipSurface: scheme.onSecondaryContainer,
+      raisedSurface: scheme.surfaceContainerHigh,
+      raisedSurfaceHighest: scheme.surfaceContainerHighest,
+      shadow: scheme.shadow,
+      highlightContainer: scheme.primaryContainer,
+      highlightTint: scheme.primaryContainer,
+      onHighlight: scheme.onPrimaryContainer,
+      onHighlightVariant: scheme.onPrimaryContainer.withValues(alpha: 0.78),
+      badgeFill: scheme.secondaryContainer,
+      imageBadgeFill: scheme.secondaryContainer,
+      onBadge: scheme.onSecondaryContainer,
+      heroGlow: scheme.primaryContainer.withValues(alpha: 0.55),
+      groupedSurfaceLow: scheme.surfaceContainerLow,
+      controlGlyph: scheme.primary,
     );
   }
+}
+
+/// 叠在图片 / hero 背景上的白字胶囊的描边：M3E 是 [alpha] 透明度的白色描边
+/// （outlined chip 的语言）；Apple 的元信息胶囊是无描边的半透明胶囊（null）。
+Border? fushiOnImageChipBorder(BuildContext context, double alpha) =>
+    isGlassDesign(context)
+    ? null
+    : Border.all(color: Colors.white.withValues(alpha: alpha));
+
+/// 面板内的局部配色：M3E 原样返回 [cs]（tonal 容器色，像素不变）；Apple 下把
+/// 面板常用的容器 / 前景角色换成 Apple 语义色——分区 / 读数底 = tertiaryFill，
+/// 波形与列表底 = secondaryFill，当前项 / 非零读数 = 强调色 18% 淡底，前景 =
+/// label / secondaryLabel / accent，面板里不再出现 secondaryContainer /
+/// surfaceContainer 这类 M3E tonal 色块。只作局部配色，不改主题。
+ColorScheme fushiPanelLocalScheme(BuildContext context, ColorScheme cs) {
+  if (!isGlassDesign(context)) return cs;
+  final FushiAppleColors apple = appleColorsOf(context);
+  final Color tint = apple.accent.withValues(alpha: 0.18);
+  return cs.copyWith(
+    primary: apple.accent,
+    onPrimary: apple.onAccent,
+    error: apple.destructive,
+    surfaceContainer: apple.tertiaryFill,
+    surfaceContainerHighest: apple.secondaryFill,
+    secondaryContainer: tint,
+    onSecondaryContainer: apple.label,
+    onSurface: apple.label,
+    onSurfaceVariant: apple.secondaryLabel,
+    outlineVariant: apple.separator,
+  );
+}
+
+/// 卡片抬升（当前 / 悬停 / 焦点）的投影：只有 M3E 有（[fushiM3eCardShadow]，[t]
+/// 0..1 是抬升档）；Apple 与墨水屏不画投影（null）。
+List<BoxShadow>? fushiCardLiftShadow(BuildContext context, double t) {
+  if (isGlassDesign(context) || isEinkTheme(context)) return null;
+  return fushiM3eCardShadow(context, t);
+}
+
+/// 拖放目标悬停时的罩色（配强调色描边 [hoverColor] 用）：墨水屏不画罩（null）；
+/// Apple 是中性 systemFill 灰罩（单色强调色下黑 / 白半透明罩是一块脏色）；M3E
+/// 是 [hoverColor] 12%。
+Color? fushiDropHoverFill(BuildContext context, Color hoverColor) {
+  if (isEinkTheme(context)) return null;
+  if (isGlassDesign(context)) return appleColorsOf(context).fill;
+  return hoverColor.withValues(alpha: 0.12);
 }
 
 /// 语义色调 [tone] 的「着色底 + 前景」一对：M3E 是色调容器
@@ -297,4 +471,46 @@ class FushiRoleColors {
     return (background: accent.withValues(alpha: 0.16), foreground: accent);
   }
   return (background: cs.containerOf(tone), foreground: cs.onContainerOf(tone));
+}
+
+/// 随设计系统换字形的语义图标：同一个意思 Apple 与 M3E 各用自己的字形。功能页要
+/// 「拖动把手 / 更多 / 速度」时读这里，不自己按皮肤挑字形。
+@immutable
+class FushiRoleIcons {
+  const FushiRoleIcons._({
+    required this.dragHandle,
+    required this.more,
+    required this.speed,
+    required this.unlinked,
+  });
+
+  /// 拖动排序把手：Apple 三横线（dragHandle）/ M3E 六点（dragIndicator）。
+  final IconData dragHandle;
+
+  /// 更多菜单：Apple 横排三点（moreHoriz）/ M3E 竖排三点（more）。
+  final IconData more;
+
+  /// 播放速度：Apple 速度表（CupertinoIcons.speedometer）/ M3E 速度（FushiIcons.speed）。
+  final IconData speed;
+
+  /// 「没关联上」：M3E 断开的链接（linkOff）；Apple 没有断链字形（它映射成与旁边
+  /// 链接钮同一个普通链接），用问号表示「是哪一条？」。
+  final IconData unlinked;
+
+  static const FushiRoleIcons _apple = FushiRoleIcons._(
+    dragHandle: FushiIcons.dragHandle,
+    more: FushiIcons.moreHoriz,
+    speed: CupertinoIcons.speedometer,
+    unlinked: FushiIcons.help,
+  );
+
+  static const FushiRoleIcons _material = FushiRoleIcons._(
+    dragHandle: FushiIcons.dragIndicator,
+    more: FushiIcons.more,
+    speed: FushiIcons.speed,
+    unlinked: FushiIcons.linkOff,
+  );
+
+  static FushiRoleIcons of(BuildContext context) =>
+      isGlassDesign(context) ? _apple : _material;
 }

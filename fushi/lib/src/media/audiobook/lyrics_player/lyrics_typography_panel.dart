@@ -18,7 +18,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_speed_panel.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -122,7 +121,6 @@ class _LyricsTypographyPanelState extends State<LyricsTypographyPanel> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
     final Color fg = FushiRoleColors.of(context).label;
     final Color secondary = FushiRoleColors.of(context).secondaryLabel;
     final Widget body = Padding(
@@ -243,10 +241,7 @@ class _LyricsTypographyPanelState extends State<LyricsTypographyPanel> {
     }
     return Material(
       type: MaterialType.transparency,
-      child: FushiGlassSurface(
-        borderRadius: BorderRadius.all(Radius.circular(glass ? 22 : 28)),
-        child: body,
-      ),
+      child: FushiFloatingPanelSurface(child: body),
     );
   }
 }

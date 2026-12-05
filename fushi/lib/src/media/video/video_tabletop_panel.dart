@@ -1,6 +1,5 @@
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/video_apple_seek_glyph.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -14,6 +13,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 桌面姿态（折叠屏半开平放、横向折痕）下视频页**下半屏**的播放控制面板。
 ///
@@ -77,9 +77,10 @@ class VideoTabletopPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: listenable,
-      builder: (BuildContext context, _) => isGlassDesign(context)
-          ? _AppleTabletopPanel(panel: this)
-          : _MaterialTabletopPanel(panel: this),
+      builder: (BuildContext context, _) => FushiSkinSwitch(
+        apple: (BuildContext _) => _AppleTabletopPanel(panel: this),
+        material: (BuildContext _) => _MaterialTabletopPanel(panel: this),
+      ),
     );
   }
 }

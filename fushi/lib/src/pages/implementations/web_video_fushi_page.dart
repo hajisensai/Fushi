@@ -132,6 +132,8 @@ import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
+    show isGlassDesign;
 
 /// 内置网页播放器（Windows）：**网页视频制卡队列重放的后台宿主**（可捕获档，软件 DRM，帧可截）。
 /// 用户看网页视频只用原生播放器页（「制卡优先」/「画质优先」两档同一套控件，拍板
@@ -3002,13 +3004,11 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   Widget build(BuildContext context) {
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncPopupOverlay());
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool m3e = videoM3eChrome(context);
+    final bool m3e = !isGlassDesign(context);
     // 失败 / 加载态的页底：M3E（非墨水屏）深色模式与播放页同一块黑底、日间模式是
     // 面板方案的浅色 surface（[videoM3ePanelBackdrop]），正文进面板主题；
     // Apple / 墨水屏保持主题页底（墨水屏不铺大面积黑）。
-    final Color? stateBackground = videoM3ePanelNeutral(context)
-        ? videoM3ePanelBackdrop(cs)
-        : null;
+    final Color? stateBackground = VideoPanelSkin.of(context).stateBackdrop(cs);
     final String? fail = _failReason;
     if (fail != null) {
       return Scaffold(
@@ -3135,7 +3135,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     VideoBookRow? row,
     required ColorScheme cs,
   }) {
-    if (!videoM3eChrome(context)) {
+    if (isGlassDesign(context)) {
       return row == null ? FushiAppBar() : _buildAppBar(row, cs);
     }
     return PreferredSize(

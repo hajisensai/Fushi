@@ -11,12 +11,12 @@ import 'package:fushi/src/reader/reader_desktop_chrome.dart'
         kReaderPanelCompactWidth,
         ReaderPanelSwitcher,
         ReaderPanelSwitcherRail;
-import 'package:fushi/src/reader/reader_panel_kit.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 // 面板内容（视频页各 part 的字幕轨 / 音轨 / 画质 / 章节）经本文件拿到面板中性
 // 主题的判据与配色 helper。
@@ -30,7 +30,7 @@ export 'package:fushi/src/media/video/video_m3e_panel_theme.dart';
 ///   小控件才用清透玻璃（用户 2026-11-24「视频栏太透了看不清」）。
 ///   圆角桌面 18、触屏 28（超椭圆）；[glassRadius] 给定时
 ///   （小药丸取半高）用普通圆角矩形，保证矮表面仍是胶囊。面板里的分组卡用
-///   [videoPanelAppleColors] 的上一级实色，在实色面上浮起。
+///   [fushiFloatingPanelAppleColors] 的上一级实色，在实色面上浮起。
 /// - MD3（M3 Expressive）：以 app 主色为种子、与 app 同亮度的着色方案
 ///   surfaceContainerLow（[videoM3ePanelSurfaceColor]，半透明档与播放器悬浮
 ///   胶囊同一不透明度），圆角 28、轻阴影；面板内部读面板主题
@@ -66,12 +66,8 @@ class VideoFloatingPanelSurface extends StatelessWidget {
   final Key? surfaceKey;
 
   /// 当前设计系统下的面板圆角。
-  static double radiusOf(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return fushiAppleCompact(context) ? 18 * fushiAppleMacScale(context) : 28;
-    }
-    return 28;
-  }
+  static double radiusOf(BuildContext context) =>
+      VideoPanelSkin.of(context).panelRadius(context);
 
   /// Apple 实色悬浮面的形状：[glassRadius] 给定时是普通圆角矩形（取半高即
   /// 精确胶囊），否则是 [radiusOf] 的超椭圆。
@@ -89,37 +85,41 @@ class VideoFloatingPanelSurface extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final double radius = radiusOf(context);
-    if (isGlassDesign(context)) {
-      final ThemeData theme = Theme.of(context);
-      final FushiAppleColors apple = videoPanelAppleColors(context);
-      final OutlinedBorder shape = appleShapeOf(
-        context,
-        glassRadius: glassRadius,
-      );
-      return FushiAppleFloatingSurface(
-        key: surfaceKey,
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(apple: _buildApple, material: _buildMaterial);
+
+  Widget _buildApple(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final FushiAppleColors apple = fushiFloatingPanelAppleColors(context);
+    final OutlinedBorder shape = appleShapeOf(
+      context,
+      glassRadius: glassRadius,
+    );
+    return FushiAppleFloatingSurface(
+      key: surfaceKey,
+      shape: shape,
+      thick: true,
+      child: Material(
+        type: MaterialType.transparency,
         shape: shape,
-        thick: true,
-        child: Material(
-          type: MaterialType.transparency,
-          shape: shape,
-          clipBehavior: Clip.antiAlias,
-          child: Theme(
-            data: theme.copyWith(
-              // 只换掉 Apple 色板这一项，其余主题扩展原样保留。不写元素类型
-              // 注解：前端编译器把 `ThemeExtension<dynamic>` 按上界展开，与
-              // analyzer 的推断不一致，显式注解会在热重载时报类型不符。
-              extensions: theme.extensions.values
-                  .where((Object e) => e is! FushiAppleColors)
-                  .followedBy(<FushiAppleColors>[apple]),
-            ),
-            child: child,
+        clipBehavior: Clip.antiAlias,
+        child: Theme(
+          data: theme.copyWith(
+            // 只换掉 Apple 色板这一项，其余主题扩展原样保留。不写元素类型
+            // 注解：前端编译器把 `ThemeExtension<dynamic>` 按上界展开，与
+            // analyzer 的推断不一致，显式注解会在热重载时报类型不符。
+            extensions: theme.extensions.values
+                .where((Object e) => e is! FushiAppleColors)
+                .followedBy(<FushiAppleColors>[apple]),
           ),
+          child: child,
         ),
-      );
-    }
+      ),
+    );
+  }
+
+  Widget _buildMaterial(BuildContext context) {
+    final double radius = radiusOf(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
     if (isEinkTheme(context)) {
       return Material(
@@ -159,58 +159,13 @@ class VideoFloatingPanelSurface extends StatelessWidget {
   }
 }
 
-/// 浮层面板内的 Apple 色板：分组卡底（secondaryGroupedBackground）换成半透明
-/// 系统灰，其余照旧。降低透明度时面板是实色 #1C1C1E / #F9F9F9，卡片随之用
-/// 实色的上一级（#2C2C2E / 白）。
-FushiAppleColors videoPanelAppleColors(BuildContext context) {
-  final FushiAppleColors a = appleColorsOf(context);
-  final bool dark = Theme.of(context).colorScheme.brightness == Brightness.dark;
-  final bool solid = glassMaterialOf(context) == FushiGlassMaterial.off;
-  final Color card = solid
-      ? (dark ? const Color(0xFF2C2C2E) : const Color(0xFFFFFFFF))
-      : (dark
-            ? Colors.white.withValues(alpha: 0.08)
-            : Colors.white.withValues(alpha: 0.72));
-  return FushiAppleColors(
-    accent: a.accent,
-    onAccent: a.onAccent,
-    groupedBackground: a.groupedBackground,
-    secondaryGroupedBackground: card,
-    tertiaryGroupedBackground: a.tertiaryGroupedBackground,
-    label: a.label,
-    secondaryLabel: a.secondaryLabel,
-    tertiaryLabel: a.tertiaryLabel,
-    separator: a.separator,
-    opaqueSeparator: a.opaqueSeparator,
-    fill: a.fill,
-    secondaryFill: a.secondaryFill,
-    tertiaryFill: a.tertiaryFill,
-    destructive: a.destructive,
-    success: a.success,
-    warning: a.warning,
-  );
-}
-
 /// 浮层面板的标题：Apple = 17 / 15 号 semibold（iOS sheet 导航标题 / macOS
 /// 检查器标题），MD3 = titleLarge 加粗（M3E 侧边面板标题，强调层级）。
 ///
 /// 读的是 [context] 的主题——M3E 面板内容在 [VideoFloatingPanelSurface] 的中性
 /// 主题里，所以调用点要用表面**内部**的 context（否则浅色主题下标题是黑字）。
-TextStyle? videoPanelTitleStyle(BuildContext context) {
-  if (isGlassDesign(context)) {
-    return TextStyle(
-      fontSize: fushiAppleCompact(context)
-          ? 15 * fushiAppleMacScale(context)
-          : 17,
-      fontWeight: FontWeight.w600,
-      height: 1.25,
-      color: appleColorsOf(context).label,
-    );
-  }
-  return Theme.of(
-    context,
-  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700);
-}
+TextStyle? videoPanelTitleStyle(BuildContext context) =>
+    VideoPanelSkin.of(context).titleStyle(context);
 
 /// 底部半透明**抽屉**：与 [VideoTranslucentSidePanel] 同一套配色/圆角/焦点纪律，只是
 /// 贴底而不是贴边——视频全幅可见、继续播放，字幕在真实位置实时预览（字幕调整专用，
@@ -272,7 +227,7 @@ class _VideoTranslucentBottomDrawerState
         .clamp(0.0, screen.height - margin * 2)
         .toDouble();
     const BorderRadius borderRadius = BorderRadius.all(Radius.circular(12));
-    final bool glass = isGlassDesign(context);
+    final VideoPanelSkin skin = VideoPanelSkin.of(context);
 
     return Align(
       alignment: Alignment.bottomCenter,
@@ -310,11 +265,9 @@ class _VideoTranslucentBottomDrawerState
                                       width: 36,
                                       height: 4,
                                       decoration: BoxDecoration(
-                                        color: glass
-                                            ? appleColorsOf(inner).tertiaryLabel
-                                            : Theme.of(
-                                                inner,
-                                              ).colorScheme.outline,
+                                        color: VideoPanelSkin.of(
+                                          inner,
+                                        ).grabberColor(inner),
                                         borderRadius: borderRadius,
                                       ),
                                     ),
@@ -356,8 +309,7 @@ class _VideoTranslucentBottomDrawerState
                     // 头部与内容之间不压分隔线：Apple（iOS 26 sheet）与 M3E
                     // （侧边面板标题直接坐在表面上）都靠留白分区；只有墨水屏
                     // （表面层次塌成同色）保留一条细线。
-                    if (!glass && isEinkTheme(context))
-                      const FushiDividerControl(height: 1),
+                    ?skin.headerSeparator(),
                     Expanded(child: widget.child),
                   ],
                 ],
@@ -447,16 +399,9 @@ class VideoTranslucentSidePanel extends StatelessWidget {
   Widget? _buildHeader(BuildContext context, {required bool compact}) {
     final String? text = title;
     if (text == null) return null;
-    final bool glass = isGlassDesign(context);
-    final EdgeInsets headerPadding = glass
-        ? (fushiAppleCompact(context) || compact
-              ? const EdgeInsets.fromLTRB(18, 14, 18, 4)
-              : const EdgeInsets.fromLTRB(20, 18, 20, 6))
-        // MD3：左右 28 = 面板内容的 page + gap 水平缩进，标题与下方内容同一左缘；
-        // 贴底面板顶上已有把手，页头收紧。
-        : (compact
-              ? const EdgeInsets.fromLTRB(20, 4, 20, 4)
-              : const EdgeInsets.fromLTRB(28, 20, 28, 8));
+    final EdgeInsets headerPadding = VideoPanelSkin.of(
+      context,
+    ).headerPadding(context, compact: compact);
     return Padding(
       padding: headerPadding,
       // 页头读表面内部的主题（M3E 中性深色面板上是白字）。
@@ -468,25 +413,9 @@ class VideoTranslucentSidePanel extends StatelessWidget {
             softWrap: true,
             style: videoPanelTitleStyle(inner),
           );
-          final IconData? headerIcon = icon;
-          if (headerIcon == null || !videoM3ePanelNeutral(inner)) {
-            return label;
-          }
-          final ColorScheme cs = Theme.of(inner).colorScheme;
-          return Row(
-            children: <Widget>[
-              ReaderShapeBadge(
-                icon: headerIcon,
-                size: compact ? 32 : 40,
-                shape: ReaderBadgeShape.cookie9,
-                color: cs.primaryContainer,
-                iconColor: cs.onPrimaryContainer,
-                iconSize: compact ? 18 : 22,
-              ),
-              const SizedBox(width: 14),
-              Expanded(child: label),
-            ],
-          );
+          return VideoPanelSkin.of(
+            inner,
+          ).headerLabel(inner, label: label, icon: icon, compact: compact);
         },
       ),
     );
@@ -926,9 +855,7 @@ class _VideoPanelDragHandle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color color = isGlassDesign(context)
-        ? appleColorsOf(context).tertiaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.4);
+    final Color color = VideoPanelSkin.of(context).dragHandleColor(context);
     return ExcludeFocus(
       child: Semantics(
         button: true,

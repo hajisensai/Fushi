@@ -9,6 +9,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 视频内封章节（chapter）列表面板（TODO-424）。复用 [VideoTranslucentSidePanel]
 /// 的侧栏外壳，本 widget 只负责列出 [VideoPlayerController.chapters]：每行「序号 +
@@ -114,7 +115,20 @@ class _VideoChapterPanelState extends State<VideoChapterPanel> {
     // 落在一枚小圆徽标里，当前章的徽标填主色并变形成四瓣饼干（形状即状态）；
     // 选中行前景是 onSecondaryContainer（压在 secondaryContainer 色块上）。
     // Apple / 墨水屏保持原来的平铺行 + 主色字。
-    final bool m3e = !isGlassDesign(context) && !isEinkTheme(context);
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _list(context, cs, chapters, m3e: false),
+      material: (BuildContext context) =>
+          _list(context, cs, chapters, m3e: !isEinkTheme(context)),
+    );
+  }
+
+  /// [m3e] 为 true 是 M3 Expressive 的内缩选中块行，否则平铺行 + 主色字。
+  Widget _list(
+    BuildContext context,
+    ColorScheme cs,
+    List<VideoChapter> chapters, {
+    required bool m3e,
+  }) {
     return ListView.builder(
       controller: _autoScroller.controller,
       padding: m3e

@@ -357,12 +357,7 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
   Widget _buildPageHint(String selectedId) {
     final VideoGroup? group = _groupFor(selectedId);
     if (group == null) return const SizedBox.shrink();
-    final ThemeData theme = Theme.of(context);
-    final TextStyle? style = isGlassDesign(context)
-        ? FushiAppleMetrics.of(context).footnoteStyle(context)
-        : theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          );
+    final TextStyle? style = settingsHintTextStyle(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Text(

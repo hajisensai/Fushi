@@ -1650,6 +1650,18 @@ double settingsDetailHorizontalInset(BuildContext context) =>
     ? settingsGlassDetailHorizontalInset(context)
     : FushiDesignTokens.of(context).spacing.page;
 
+/// 设置式面板里的说明 / 提示小字：Apple 是脚注字阶（[FushiAppleMetrics.footnoteStyle]）；
+/// M3E 是 bodySmall + onSurfaceVariant。
+TextStyle? settingsHintTextStyle(BuildContext context) {
+  if (isGlassDesign(context)) {
+    return FushiAppleMetrics.of(context).footnoteStyle(context);
+  }
+  final ThemeData theme = Theme.of(context);
+  return theme.textTheme.bodySmall?.copyWith(
+    color: theme.colorScheme.onSurfaceVariant,
+  );
+}
+
 /// 设置行同款开关（两套设计系统）：Apple 是 [glassSettingsSwitch]（iOS 27 设置页开关），
 /// M3E 是 [adaptiveSwitch]。设置行以外、要与设置行同一枚开关的地方（行内列表开关）也用它，
 /// 不在页面里自己按皮肤挑。
