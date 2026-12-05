@@ -375,8 +375,8 @@ class _OnlineCtl {
   /// 扩展页对同一失败也只是在页头显示错误，不挡已装源。
   Future<MihonManager> _mihon(OnlineSourceKind kind) async {
     final MihonManager manager = kind == OnlineSourceKind.anime
-        ? appModel.animeMihonManager
-        : appModel.mihonManager;
+        ? appModel.onlineSourcesHost.animeMihonManager
+        : appModel.onlineSourcesHost.mihonManager;
     try {
       await manager.initialise();
     } on Object {
@@ -387,7 +387,7 @@ class _OnlineCtl {
 
   /// 取 LNReader 的就绪视图（见 [lnReaderReadyForCtl]）。
   Future<LnReaderReady> _lnReader() =>
-      lnReaderReadyForCtl(appModel.lnReaderManager);
+      lnReaderReadyForCtl(appModel.onlineSourcesHost.lnReaderManager);
 
   bool _confirmed(CtlCall call) => call.optBool('confirm') == true;
 
@@ -934,7 +934,7 @@ class _OnlineCtl {
           ctx,
           url,
         );
-        final EpubBookRow? shelf = await appModel
+        final EpubBookRow? shelf = await appModel.onlineSourcesHost
             .onlineMangaLibraryService(OnlineMangaRuntimeKind.mihon)
             .find(entry);
         final List<OnlineMangaChapter> chapters = _mangaReadingOrder(entry);
@@ -1051,7 +1051,7 @@ class _OnlineCtl {
           ctx,
           url,
         );
-        final EpubBookRow row = await appModel
+        final EpubBookRow row = await appModel.onlineSourcesHost
             .onlineMangaLibraryService(OnlineMangaRuntimeKind.mihon)
             .add(fetched);
         return <String, Object?>{
@@ -1103,7 +1103,7 @@ class _OnlineCtl {
         );
         // 与「AI 下载」/作品页「下载全部」同一服务：先进书架，再把选中的未锁章节入
         // 漫画下载队列（任务在「浏览 › 下载」可见可控）。
-        final EpubBookRow row = await appModel
+        final EpubBookRow row = await appModel.onlineSourcesHost
             .onlineMangaLibraryService(OnlineMangaRuntimeKind.mihon)
             .add(fetched);
         final OnlineMangaLibraryEntry entry =

@@ -114,7 +114,7 @@ void main() {
     expect(await waitForHome(tester), isTrue, reason: '主页应在 90s 内出现');
     await tester.pump(const Duration(seconds: 2));
     final AppModel appModel = await readyAppModel(tester);
-    final LnReaderManager manager = appModel.lnReaderManager;
+    final LnReaderManager manager = appModel.onlineSourcesHost.lnReaderManager;
     await settle(tester, manager.initialise());
     await settle(tester, manager.refreshStores());
 

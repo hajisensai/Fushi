@@ -890,7 +890,7 @@ void main() {
         sources,
         contains(
           'MihonManager?get_animeManager=>'
-          'OnlineSourceKind.anime.isAvailable?_appModel.animeMihonManager:null;',
+          'OnlineSourceKind.anime.isAvailable?_appModel.onlineSourcesHost.animeMihonManager:null;',
         ),
         reason: '浏览页取 animeMihonManager（仓库 / 扩展 / 在线源）必须挂在这个门后。',
       );
@@ -924,7 +924,8 @@ void main() {
       const String gate =
           'if(!OnlineSourceKind.anime.isAvailable){'
           'throwconstAnimeSourceLaunchUnavailable(';
-      const String use = 'manager:appModel.animeMihonManager,';
+      const String use =
+          'manager:appModel.onlineSourcesHost.animeMihonManager,';
       expect(page, contains(gate));
       expect(page, contains(use));
       expect(
@@ -1020,7 +1021,7 @@ void main() {
         sources,
         contains(
           'LnReaderManager?get_novelManager=>'
-          'OnlineSourceKind.novel.isAvailable?_appModel.lnReaderManager:null;',
+          'OnlineSourceKind.novel.isAvailable?_appModel.onlineSourcesHost.lnReaderManager:null;',
         ),
         reason: '浏览页取 lnReaderManager（仓库 / 扩展 / 在线源）必须挂在这个门后。',
       );

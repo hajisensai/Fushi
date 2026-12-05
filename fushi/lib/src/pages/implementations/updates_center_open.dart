@@ -161,8 +161,9 @@ Future<void> openUpdateFeedEntry(
       await Navigator.of(context).push(
         adaptivePageRoute<void>(
           context: context,
-          builder: (_) =>
-              MihonExtensionsPage(manager: animeAppModel.animeMihonManager),
+          builder: (_) => MihonExtensionsPage(
+            manager: animeAppModel.onlineSourcesHost.animeMihonManager,
+          ),
         ),
       );
     case UpdateFeedKind.novelExtension:

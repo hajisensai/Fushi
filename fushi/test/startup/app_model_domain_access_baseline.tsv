@@ -1,7 +1,7 @@
 # app_model_domain_access_ratchet_test 的基线：lib 里每个文件经 AppModel 直取域服务
 # （.prefsRepo / .themeNotifier / .dictRepo / .mediaHistoryRepo / .audioCtrl；F7 第二轮起加
 # .appUpdates / .dictionaryLookup / .dictionaryMaintenance / .downloadCenter / .discoveryHost /
-# .browserExtensionHost）的次数。
+# .browserExtensionHost / .onlineSourcesHost / .musicHost / .audiobookHost）的次数。
 # 只减不增：改成 ref.watch / ref.read 对应的 Provider（preferencesRepositoryProvider 等）
 # 或由调用方注入服务后，把这里的数字同步调低（数字比实际高也会红）。
 lib/main.dart	15
@@ -28,7 +28,7 @@ lib/src/lookup/gal_ingame_lookup_controller.dart	1
 lib/src/lookup/global_lookup_controller.dart	22
 lib/src/lookup/lookup_audio_playback.dart	1
 lib/src/lookup/overlay_bridge_handlers.dart	5
-lib/src/media/acquisition/media_acquisition_backends.dart	3
+lib/src/media/acquisition/media_acquisition_backends.dart	6
 lib/src/media/audiobook/asr_transcribe_sheet.dart	4
 lib/src/media/audiobook/audiobook_material_library_dialog.dart	4
 lib/src/media/audiobook/floating_lyric_lookup_host.dart	1
@@ -55,8 +55,9 @@ lib/src/media/manga/audio/manga_audio_package_page.dart	1
 lib/src/media/manga/audio/manga_audio_render_service.dart	1
 lib/src/media/manga/audio/manga_audio_studio_page.dart	2
 lib/src/media/manga/audio/manga_drama_track_service.dart	1
+lib/src/media/manga/interconnect/interconnect_manga_browse_page.dart	1
 lib/src/media/manga/library/manga_book_ocr.dart	2
-lib/src/media/manga/library/manga_series_page.dart	12
+lib/src/media/manga/library/manga_series_page.dart	13
 lib/src/media/manga/manga_library_page.dart	1
 lib/src/media/manga/manga_ocr_provider.dart	3
 lib/src/media/manga/manga_ocr_settings_page.dart	14
@@ -68,7 +69,8 @@ lib/src/media/manga/reader/manga_fushi/companion.part.dart	2
 lib/src/media/manga/reader/manga_fushi/controller_lookup.part.dart	1
 lib/src/media/manga/reader/manga_fushi/kavita.part.dart	3
 lib/src/media/manga/reader/manga_fushi/read_aloud.part.dart	6
-lib/src/media/manga/reader/manga_fushi_page.dart	40
+lib/src/media/manga/reader/manga_fushi_page.dart	41
+lib/src/media/manga/web/web_comic_reader_launch.dart	1
 lib/src/media/music/server/music_servers.dart	9
 lib/src/media/nsfw/media_nsfw_providers.dart	1
 lib/src/media/sources/reader_fushi_source.dart	2
@@ -90,7 +92,8 @@ lib/src/models/dictionary_lookup_service.dart	2
 lib/src/models/dictionary_maintenance_service.dart	2
 lib/src/models/discovery_host.dart	4
 lib/src/models/download_center_host.dart	4
-lib/src/ops/ctl_ai_download_routes.dart	2
+lib/src/models/online_sources_host.dart	4
+lib/src/ops/ctl_ai_download_routes.dart	5
 lib/src/ops/ctl_collection_routes.dart	1
 lib/src/ops/ctl_data_routes.dart	1
 lib/src/ops/ctl_dictionary_routes.dart	37
@@ -105,7 +108,7 @@ lib/src/ops/ctl_library_routes.dart	1
 lib/src/ops/ctl_media_links_routes.dart	1
 lib/src/ops/ctl_music_import_routes.dart	1
 lib/src/ops/ctl_music_routes.dart	1
-lib/src/ops/ctl_online_routes.dart	7
+lib/src/ops/ctl_online_routes.dart	13
 lib/src/ops/ctl_page_backdrop_routes.dart	1
 lib/src/ops/ctl_settings_ai_routes.dart	3
 lib/src/ops/ctl_settings_body_anki.dart	54
@@ -140,9 +143,11 @@ lib/src/pages/implementations/anki_settings_page.dart	56
 lib/src/pages/implementations/audiobookshelf_server_settings_section.dart	3
 lib/src/pages/implementations/book_import_page.dart	1
 lib/src/pages/implementations/browse_moved_notice.dart	3
+lib/src/pages/implementations/browse_online_sources_view.dart	2
 lib/src/pages/implementations/browse_page.dart	16
 lib/src/pages/implementations/browser_extension_page.dart	11
 lib/src/pages/implementations/bt_site_settings_section.dart	4
+lib/src/pages/implementations/collections_page.dart	1
 lib/src/pages/implementations/custom_fonts_page.dart	1
 lib/src/pages/implementations/custom_theme_page.dart	22
 lib/src/pages/implementations/dictionary_dialog_page.dart	35
@@ -165,11 +170,12 @@ lib/src/pages/implementations/home_dashboard_page.dart	25
 lib/src/pages/implementations/home_dashboard_widget_cells.part.dart	3
 lib/src/pages/implementations/home_dictionary_page.dart	20
 lib/src/pages/implementations/home_nav_peek.dart	11
-lib/src/pages/implementations/home_page.dart	49
+lib/src/pages/implementations/home_page.dart	51
 lib/src/pages/implementations/home_reader_page.dart	1
 lib/src/pages/implementations/home_video_page.dart	20
 lib/src/pages/implementations/interconnect_download_tasks_section.dart	1
 lib/src/pages/implementations/kavita/kavita_book_series_page.dart	1
+lib/src/pages/implementations/kavita/kavita_browse_page.dart	1
 lib/src/pages/implementations/kavita/kavita_server_settings_section.dart	3
 lib/src/pages/implementations/library_organize_history_page.dart	1
 lib/src/pages/implementations/manual_download_task_dialog.dart	6
@@ -211,9 +217,9 @@ lib/src/pages/implementations/reader_fushi/mining.part.dart	8
 lib/src/pages/implementations/reader_fushi/tts.part.dart	2
 lib/src/pages/implementations/reader_fushi/webview.part.dart	3
 lib/src/pages/implementations/reader_fushi_history_page.dart	20
-lib/src/pages/implementations/reader_fushi_page.dart	18
+lib/src/pages/implementations/reader_fushi_page.dart	20
 lib/src/pages/implementations/reader_history/books.part.dart	2
-lib/src/pages/implementations/reader_history/remote.part.dart	3
+lib/src/pages/implementations/reader_history/remote.part.dart	4
 lib/src/pages/implementations/reader_pdf_page.dart	7
 lib/src/pages/implementations/reading_statistics_page.dart	5
 lib/src/pages/implementations/remote_download_tasks_section.dart	1
@@ -237,7 +243,7 @@ lib/src/pages/implementations/study_goal_visuals.dart	3
 lib/src/pages/implementations/subtitle_workbench_page.dart	6
 lib/src/pages/implementations/texthooker_page.dart	10
 lib/src/pages/implementations/torrent_settings_section.dart	8
-lib/src/pages/implementations/updates_center_open.dart	1
+lib/src/pages/implementations/updates_center_open.dart	2
 lib/src/pages/implementations/video_download_subscriptions_panel.dart	2
 lib/src/pages/implementations/video_external_provider_settings_section.dart	17
 lib/src/pages/implementations/video_fushi/advanced_mining.part.dart	3
@@ -254,12 +260,12 @@ lib/src/pages/implementations/video_fushi/mini_window.part.dart	1
 lib/src/pages/implementations/video_fushi/playback_remote.part.dart	1
 lib/src/pages/implementations/video_fushi/portrait.part.dart	3
 lib/src/pages/implementations/video_fushi/quality.part.dart	4
-lib/src/pages/implementations/video_fushi/remote_control.part.dart	2
+lib/src/pages/implementations/video_fushi/remote_control.part.dart	3
 lib/src/pages/implementations/video_fushi/remote_disc_buffering.part.dart	2
 lib/src/pages/implementations/video_fushi/sentence_audio_source.part.dart	2
 lib/src/pages/implementations/video_fushi/subtitle.part.dart	34
 lib/src/pages/implementations/video_fushi/web_source.part.dart	14
-lib/src/pages/implementations/video_fushi_page.dart	88
+lib/src/pages/implementations/video_fushi_page.dart	89
 lib/src/pages/implementations/video_remote/video_remote_control_editor.dart	1
 lib/src/pages/implementations/video_remote_page.dart	2
 lib/src/pages/implementations/web_video_fushi_page.dart	31
@@ -282,7 +288,7 @@ lib/src/settings/settings_schema_listening.dart	56
 lib/src/settings/settings_schema_local_services.dart	28
 lib/src/settings/settings_schema_lookup.dart	92
 lib/src/settings/settings_schema_manga.dart	45
-lib/src/settings/settings_schema_manga_ocr.dart	17
+lib/src/settings/settings_schema_manga_ocr.dart	18
 lib/src/settings/settings_schema_media_privacy.dart	4
 lib/src/settings/settings_schema_models.dart	10
 lib/src/settings/settings_schema_music.dart	63

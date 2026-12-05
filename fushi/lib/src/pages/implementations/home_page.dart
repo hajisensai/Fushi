@@ -2586,14 +2586,16 @@ class _HomePageState extends BasePageState<HomePage>
       ),
       if (OnlineSourceKind.anime.isAvailable)
         OnlineSourceAcquisitionBackend(
-          targets: () =>
-              mihonAnimeAcquisitionTargets(appModelNoUpdate.animeMihonManager),
+          targets: () => mihonAnimeAcquisitionTargets(
+            appModelNoUpdate.onlineSourcesHost.animeMihonManager,
+          ),
           configure: (BuildContext context) =>
               Navigator.of(context, rootNavigator: true).push<void>(
                 adaptivePageRoute<void>(
                   context: context,
                   builder: (_) => MihonExtensionsPage(
-                    manager: appModelNoUpdate.animeMihonManager,
+                    manager:
+                        appModelNoUpdate.onlineSourcesHost.animeMihonManager,
                   ),
                 ),
               ),

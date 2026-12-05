@@ -2459,7 +2459,7 @@ class FavoriteOriginNavigator {
         originSourceId: item.originSourceId,
         originLocator: item.originLocator,
         expectedTitle: item.bookTitle ?? '',
-        sources: appModel.favoriteVideoOriginSources(
+        sources: appModel.onlineSourcesHost.favoriteVideoOriginSources(
           cache: ref.read(remoteLibraryCacheProvider),
         ),
       );

@@ -637,7 +637,7 @@ Future<RemoteFavoriteVideoPage> resolveRemoteFavoriteVideoPage({
     originSourceId: favorite.originSourceId,
     originLocator: favorite.originLocator,
     expectedTitle: favorite.bookTitle,
-    sources: appModel.favoriteVideoOriginSources(
+    sources: appModel.onlineSourcesHost.favoriteVideoOriginSources(
       cache: ref.read(remoteLibraryCacheProvider),
     ),
   );

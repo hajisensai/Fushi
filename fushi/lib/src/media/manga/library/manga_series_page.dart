@@ -354,7 +354,9 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     final AppModel? appModel = _appModelOrNull;
     if (appModel == null) return null;
     try {
-      return _service = appModel.onlineMangaLibraryService(entry.runtime);
+      return _service = appModel.onlineSourcesHost.onlineMangaLibraryService(
+        entry.runtime,
+      );
     } on Object catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaSeriesPage.resolveService',

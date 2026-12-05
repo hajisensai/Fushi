@@ -2873,7 +2873,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
           row: bookRow,
           extractDir: extractDir,
           database: db,
-          manager: () => appModelNoUpdate.lnReaderManager,
+          manager: () => appModelNoUpdate.onlineSourcesHost.lnReaderManager,
         ) ??
         webNovelChapterLoaderFor(
           row: bookRow,
@@ -2889,7 +2889,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
             row: bookRow,
             extractDir: extractDir,
             database: db,
-            manager: () => appModelNoUpdate.lnReaderManager,
+            manager: () => appModelNoUpdate.onlineSourcesHost.lnReaderManager,
           ),
         );
     if (missingImagesRetrier != null) {

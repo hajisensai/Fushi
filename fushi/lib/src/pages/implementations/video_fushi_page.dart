@@ -5038,7 +5038,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             row: row,
             database: appModel.database,
             repository: widget.repo,
-            manager: appModel.animeMihonManager,
+            manager: appModel.onlineSourcesHost.animeMihonManager,
             playlistCollectionId: widget.playlistCollectionId,
             subtitleLanguageResolver: () => resolveSubtitleDownloadLanguage(
               explicitSubtitlePreference:

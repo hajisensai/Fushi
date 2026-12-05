@@ -946,7 +946,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       host: this,
       database: appModelNoUpdate.database,
       prefs: appModelNoUpdate.prefsRepo,
-      libraryService: appModelNoUpdate.onlineMangaLibraryService,
+      libraryService:
+          appModelNoUpdate.onlineSourcesHost.onlineMangaLibraryService,
       downloads: () => appModelNoUpdate.mangaDownloadService,
       temporaryDirectory: () => appModelNoUpdate.temporaryDirectory,
       progress: _progress,

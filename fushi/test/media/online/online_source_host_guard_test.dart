@@ -119,7 +119,7 @@ void main() {
 
   test('每个扩展更新域都登记了宿主（更新提醒 / 自动更新从登记表派生）', () {
     final String appModel = File(
-      'lib/src/models/app_model.dart',
+      'lib/src/models/online_sources_host.dart',
     ).readAsStringSync();
     final int start = appModel.indexOf('get _extensionHostsForUpdateCheck');
     expect(start, isNot(-1), reason: '宿主登记表不见了');
@@ -218,21 +218,21 @@ void main() {
     ];
   }
 
-  /// 不标在用的取法 → 只许出现在哪些 AppModel 成员里。
+  /// 不标在用的取法 → 只许出现在哪些 OnlineSourcesHost 成员里。
   const Map<String, Set<String>> unmarkedAccess = <String, Set<String>>{
     // 只读已建的宿主：后台探针（视频新集 / 漫画新章）与把偏好同步到已建实例。
-    '.peekUnmarked': <String>{'_updateProbes', 'setMangaCoverCacheMaxAgeDays'},
+    '.peekUnmarked': <String>{'updateProbes', 'setMangaCoverCacheMaxAgeDays'},
     // 后台更新检查的登记行只在登记表里产出。
     '.updateCheckRegistration(': <String>{'_extensionHostsForUpdateCheck'},
     // 登记行的取宿主只在后台探针里调。
     '.obtainForUpdateCheck(': <String>{'_runExtensionProbe'},
   };
 
-  /// 后台检查的根成员：扩展宿主登记表与装整张探针表的 _updateProbes（追更、
+  /// 后台检查的根成员：扩展宿主登记表与装整张探针表的 updateProbes（追更、
   /// 新集、扩展三类探针都在里面）。从它们出发的引用闭包里不许有用户侧取宿主。
   const Set<String> backgroundRoots = <String>{
     '_extensionHostsForUpdateCheck',
-    '_updateProbes',
+    'updateProbes',
   };
 
   /// 闭包到此为止的成员：它们自己的工作就是真实地在运行时上跑会话，取宿主时
@@ -241,7 +241,7 @@ void main() {
   ///   起来就是在用扩展取页，此时自动更新重启运行时会打断下载。
   const Set<String> realUseBoundaries = <String>{'mangaDownloadService'};
 
-  /// 违规项。[source] 是去掉注释的 AppModel，[hosts] 是宿主类名。
+  /// 违规项。[source] 是去掉注释的 OnlineSourcesHost，[hosts] 是宿主类名。
   List<String> hostAccessOffenders(String source, Set<String> hosts) {
     final List<String> offenders = <String>[
       for (final String host in hosts)
@@ -425,7 +425,7 @@ void main() {
   Future<void> _enqueue(Entry entry) => mangaDownloadService.enqueue(entry);
   DownloadService get mangaDownloadService =>
       DownloadService(serviceFor: service);
-  void _updateProbes() {
+  void updateProbes() {
     final LnReaderManager? built = _lnSlot.peekUnmarked;
     schedule(<Kind, Probe>{
       Kind.chapter: () async {
@@ -539,7 +539,7 @@ void main() {
     };
     expect(hosts, isNotEmpty, reason: '没找到实现宿主契约的类');
     final String appModel = stripComments(
-      File('lib/src/models/app_model.dart').readAsStringSync(),
+      File('lib/src/models/online_sources_host.dart').readAsStringSync(),
     );
     expect(hostAccessOffenders(appModel, hosts), isEmpty);
     // 白名单里的成员都还在（删掉 / 改名时一起收白名单，不留空条目）。
@@ -549,10 +549,11 @@ void main() {
     for (final Set<String> allowed in unmarkedAccess.values) {
       expect(names.containsAll(allowed), isTrue, reason: '$allowed 有成员不在了');
     }
-    // AppModel 与定义处之外：宿主不另开槽位，也不用不标在用的取法。
+    // 在线源域服务（OnlineSourcesHost，F7 从 AppModel 拆出）与定义处之外：宿主不另开槽位，
+    // 也不用不标在用的取法。
     for (final File file in dartFiles(lib)) {
       final String path = rel(file);
-      if (path.endsWith('src/models/app_model.dart') ||
+      if (path.endsWith('src/models/online_sources_host.dart') ||
           path.endsWith('src/media/online/host/online_host_usage.dart')) {
         continue;
       }
@@ -571,7 +572,7 @@ void main() {
         expect(
           source.contains(token),
           isFalse,
-          reason: '$path 用了 $token；宿主槽位与后台取法只在 AppModel',
+          reason: '$path 用了 $token；宿主槽位与后台取法只在 OnlineSourcesHost',
         );
       }
     }
@@ -676,7 +677,7 @@ class _OnlineCtl {
       // 认具体宿主类型（不看 kind 也是两支）。
       '  String? _error(Object host) =>\n'
           '      host is MihonManager ? host.error : null;\n',
-      '  Object _direct() => appModel.lnReaderManager;\n',
+      '  Object _direct() => appModel.onlineSourcesHost.lnReaderManager;\n',
     ]) {
       expect(
         opsBranchOffenders(
