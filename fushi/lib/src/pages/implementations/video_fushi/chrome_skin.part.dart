@@ -366,13 +366,13 @@ final class _VideoM3eChromeSkin extends _VideoChromeSkin {
   ) => overlay();
 
   @override
-  IconData get overflowIcon => Icons.more_vert;
+  IconData get overflowIcon => FushiIcons.more;
 
   @override
-  IconData get previousCueIcon => Icons.keyboard_double_arrow_left_rounded;
+  IconData get previousCueIcon => FushiIcons.doubleChevronLeft;
 
   @override
-  IconData get nextCueIcon => Icons.keyboard_double_arrow_right_rounded;
+  IconData get nextCueIcon => FushiIcons.doubleChevronRight;
 
   /// 恒亮 tone 的 primary（[videoChromeAccentColor]）。
   @override
@@ -777,13 +777,13 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
   ) => s._appleInlineSeekLane ? const SizedBox.shrink() : overlay();
 
   @override
-  IconData get overflowIcon => Icons.more_horiz;
+  IconData get overflowIcon => FushiIcons.moreHoriz;
 
   @override
-  IconData get previousCueIcon => Icons.skip_previous;
+  IconData get previousCueIcon => FushiIcons.filled(FushiIcons.skipPrevious);
 
   @override
-  IconData get nextCueIcon => Icons.skip_next;
+  IconData get nextCueIcon => FushiIcons.filled(FushiIcons.skipNext);
 
   /// AVKit：按钮字形、已播放进度、时间都是白色 label，强调色不上播放器 chrome。
   @override
@@ -1010,7 +1010,12 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
     required String label,
     required Offset origin,
   }) {
-    s._showOsd(label, icon: forward ? Icons.fast_forward : Icons.fast_rewind);
+    s._showOsd(
+      label,
+      icon: forward
+          ? FushiIcons.filled(FushiIcons.fastForward)
+          : FushiIcons.filled(FushiIcons.fastRewind),
+    );
   }
 
   /// 控制条里有液态玻璃，整层 Opacity 会让玻璃采不到画面、淡出时剩灰色空胶囊
