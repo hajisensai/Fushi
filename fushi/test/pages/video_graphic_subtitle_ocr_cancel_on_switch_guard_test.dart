@@ -200,16 +200,31 @@ void main() {
     // 兄弟语句，都会让取消变成有条件的，判红。
     expect(remoteSwitchViolation(bodyNamed('_loadRemoteStream')), isNull);
     // 远端开新一程的入口都把那一程交给 _loadRemoteStream（没有绕开它直接起播的远端开程）。
-    for (final String opener in <String>[
-      'Future<void> _openRemoteEpisode(',
-      'Future<bool> _reloadRemoteEpisode(',
-    ]) {
-      expect(
-        containsIdentifierCall(methodBody(src, opener), '_loadRemoteStream'),
-        isTrue,
-        reason: '$opener 开的新一程必须经 _loadRemoteStream 起播（取消钉在那里）',
-      );
-    }
+    expect(
+      containsIdentifierCall(
+        methodBody(src, 'Future<void> _openRemoteEpisode('),
+        '_loadRemoteStream',
+      ),
+      isTrue,
+      reason: '_openRemoteEpisode 开的新一程必须经 _loadRemoteStream 起播（取消钉在那里）',
+    );
+    // 同一集重载经来源 driver 重新取流：远端流 driver 的 reloadStream 进同一个入口。
+    expect(
+      methodBody(src, 'Future<bool> _reloadRemoteEpisode('),
+      contains('_driver.reloadStream('),
+    );
+    final int remoteDriver = src.indexOf(
+      'final class _RemoteStreamPlayerDriver',
+    );
+    expect(remoteDriver, isNot(-1));
+    expect(
+      containsIdentifierCall(
+        methodBody(src.substring(remoteDriver), 'Future<bool> reloadStream('),
+        '_loadRemoteStream',
+      ),
+      isTrue,
+      reason: '远端流的同一集重载必须经 _loadRemoteStream 起播（取消钉在那里）',
+    );
   });
 
   group('判据自检：变异写法都判红', () {

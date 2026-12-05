@@ -226,10 +226,7 @@ void main() {
     final String mining = File(
       'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
     ).readAsStringSync();
-    expect(
-      mining,
-      contains('.capability<RemoteVideoFingerprintSource>()'),
-    );
+    expect(mining, contains('.capability<RemoteVideoFingerprintSource>()'));
     expect(mining, contains('hostFingerprints.fetchRemoteVideoFingerprint('));
     final String router = File(
       'lib/src/anki/card_source_router.dart',
@@ -472,7 +469,19 @@ void main() {
     ).readAsStringSync();
     expect(
       page.replaceAll(RegExp(r'\s+'), ' '),
-      contains('_backend.remote != null ? null : widget.sourceReview'),
+      contains(
+        '_driver.verifiesSourceFingerprint ? widget.sourceReview : null',
+      ),
+    );
+    // 远端流的字节在 host 上，指纹由 host 核验：远端流 driver 不在本机核验。
+    final String driver = File(
+      'lib/src/pages/implementations/video_fushi/playback_driver.part.dart',
+    ).readAsStringSync();
+    final int remote = driver.indexOf('final class _RemoteStreamPlayerDriver');
+    expect(remote, greaterThan(-1));
+    expect(
+      driver.indexOf('bool get verifiesSourceFingerprint => false;', remote),
+      greaterThan(remote),
     );
   });
 }

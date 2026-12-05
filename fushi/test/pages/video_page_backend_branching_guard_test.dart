@@ -21,7 +21,7 @@ import '../helpers/dart_decl_ast.dart';
 void main() {
   const String pageDir = 'lib/src/pages/implementations';
 
-  DartSource page() {
+  List<String> pageFiles() {
     final List<String> files = <String>[
       '$pageDir/video_fushi_page.dart',
       for (final File f in Directory(
@@ -30,8 +30,10 @@ void main() {
         if (f.path.endsWith('.part.dart')) f.path,
     ];
     expect(files.length, greaterThan(20), reason: '播放页 part 文件没找到');
-    return DartSource.files(files);
+    return files;
   }
+
+  DartSource page() => DartSource.files(pageFiles());
 
   List<T> all<T extends AstNode>(DartSource src) => <T>[
     for (final CompilationUnit unit in src.units) ...nodesOf<T>(unit),
@@ -134,16 +136,43 @@ void main() {
     }
   });
 
+  test('页面不问播放器是不是网页档（H7 第三步：并入 driver）', () {
+    // 网页档控制器自己（web_source.part.dart）核对页面播放器是不是它那只，不算页面分支；
+    // 测试钩子 debugIsWebBackend 如实报告播放器状态，也不算。
+    final DartSource src = DartSource.files(<String>[
+      for (final String f in pageFiles())
+        if (!f.replaceAll(r'\', '/').endsWith('/web_source.part.dart')) f,
+    ]);
+    final List<String> hits = <String>[
+      for (final SimpleIdentifier id in all<SimpleIdentifier>(src))
+        if (id.name == 'isWebBackend' &&
+            (id.parent is PropertyAccess || id.parent is PrefixedIdentifier) &&
+            id.thisOrAncestorOfType<MethodDeclaration>()?.name.lexeme !=
+                'debugIsWebBackend')
+          id.parent!.toSource(),
+    ];
+    expect(
+      hits,
+      isEmpty,
+      reason:
+          '按来源不同的门控（快捷键、右键菜单、拖动即 seek、制卡音量刻度、截图文件名……）'
+          '问 _driver（_VideoPlaybackDriver），不问 controller.isWebBackend',
+    );
+  });
+
   test('按后端类型分支的存量只减不增（H7 第二步清零）', () {
     final DartSource src = page();
     // 基线（2026-12-04，PR #4878）。收掉一处就把对应数字调低；新增一处不许调高。
     // H7 第二步网页档（第 5 批 h7-s2）：「是不是网页档」的 38 处与伸手拿站点会话的 30 处
     // 收进画面来源 driver（`_VideoPlaybackDriver`：本机播放器 / `_WebVideoPlaybackController`），
     // 后端上的 `rendersInWebPage` / `webSession` 一并删掉——再写就编不过，不必再数。
+    // H7 第三步（第 6 批 h7-s3）：本机播放器 driver 按后端拆成本地 / 远端流 / 流式原盘
+    // 三份，字幕路线以外的远端 / 原盘决策收进 driver；剩下的在 `subtitle.part.dart` 与遥控
+    // 字幕命令（`playback_remote.part.dart`），随远端字幕来源对象收。
     const Map<String, int> baseline = <String, int>{
-      'remoteNullCheck': 56,
-      'remoteHandle': 34,
-      'remoteDiscHandle': 10,
+      'remoteNullCheck': 35,
+      'remoteHandle': 25,
+      'remoteDiscHandle': 5,
     };
     final Map<String, int> actual = <String, int>{
       'remoteNullCheck': all<BinaryExpression>(src)

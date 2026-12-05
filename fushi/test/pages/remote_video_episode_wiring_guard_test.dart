@@ -93,7 +93,7 @@ void main() {
       );
       // _switchEpisode 远端分支接通 _loadRemoteEpisode。
       expect(
-        episodeSrc.contains('if (remote != null && !_streamBookEpisodes) {') &&
+        episodeSrc.contains('Future<void> _switchRemoteEpisodeInPage(') &&
             episodeSrc.contains(
               '_openRemoteEpisode(remote, index, startIntent: intent, exit: exit)',
             ),

@@ -102,7 +102,8 @@ class _VideoPagePlaybackRemote
   }
 
   void _requireLocalVideo(String what) {
-    if (_state._backend.remote != null || _state._currentVideoPath == null) {
+    if (!_state._driver.hasDeviceVideoFile ||
+        _state._currentVideoPath == null) {
       throw VideoRemoteFailure('unsupported', '$what只支持本机视频文件');
     }
   }

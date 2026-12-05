@@ -24,7 +24,7 @@ void main() {
     );
     // 每集一本流媒体书的列表（拍板台 zGXhhMAglH）换页、不进远端分支。
     final int remoteBranch = src.indexOf(
-      'if (remote != null && !_streamBookEpisodes) {',
+      'Future<void> _switchRemoteEpisodeInPage(',
     );
     final int pause = src.indexOf('await _controller?.pause();', remoteBranch);
     final int load = src.indexOf(
