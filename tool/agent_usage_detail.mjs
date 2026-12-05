@@ -1,5 +1,5 @@
 // 处理台 /dev/usage 的明细汇总：把本机 Claude Code / Codex 的会话日志按
-// 「UTC 日 × harness × 模型 × 项目 × 主会话 / 子任务」汇总，另出每日「会话 × 模型」明细（费用、冷启动、主会话上下文）与模型单价。
+// 「UTC 日 × harness × 模型 × 项目 × 身份（主会话 / 子代理类型）」汇总，另出每日「会话 × 模型」明细（费用、冷启动、主会话上下文）与模型单价。
 // 由 tool/claude_usage_upload.mjs 调用并上传到 POST /v1/ci/usage/detail（服务端 services/leaderboard/src/ai_usage_detail.js）。
 //
 // 口径参照 NekroAI/kitestring 的用量页（只照口径重写，没有搬它的代码）：
@@ -7,6 +7,8 @@
 //   - 冷启动：一次回复重建的缓存 > COLD_THRESHOLD，且读到的缓存不到上一次回复上下文的一半。
 //     原因按顺序判：会话第一条 start（不上报）→ 中间压缩过 compact → 换了模型 model → 距上次回复超过缓存档位 idle → other。
 //   - 主会话 / 子任务：Claude Code 的 <会话>/subagents/agent-*.jsonl 与 isSidechain 行是子任务；Codex 看 session_meta 的 subagent 来源。
+//   - 身份（agent）：主会话是 main；Claude Code 子代理取旁边 agent-*.meta.json 的 agentType（scout / worker / reviewer …），
+//     workflow 里的代理加 wf: 前缀；读不到类型的子任务记 unknown。
 // 比公开页 /usage 多发的内容：会话 id 前 12 位与项目目录名。项目名只有白名单前缀（默认 fushi）的原样发，
 // 其余在本机换成「项目 #xxxx」（名字哈希的前 4 位，同一个项目始终同一个代号）再发，真名不出这台机器。
 // 不发提示词、回复或文件路径。
@@ -22,6 +24,8 @@ export const COLD_THRESHOLD = 15000;
 export const MAX_DETAIL_ROWS = 600;
 export const MAX_SESSION_ROWS = 400;
 export const MODEL_RE = /^[A-Za-z0-9._:@/-]{1,128}$/;
+/** 身份（子代理类型）允许的字符，与服务端 AGENT_RE 对齐。 */
+export const AGENT_RE = /^[A-Za-z0-9._:-]{1,64}$/;
 const PRICE_URL = 'https://models.dev/api.json';
 const PRICE_TTL_MS = DAY_MS;
 
@@ -88,8 +92,28 @@ function* jsonlFiles(dir, sinceMs) {
 /**
  * @typedef {{key: string, at: number, model: string, input: number, output: number, cacheRead: number,
  *   cacheWrite: number, cacheWrite1h: number, ttl: number, compactedBefore: boolean}} Call
- * @typedef {{harness: string, sid: string, project: string, sub: boolean, calls: Call[]}} Lane
+ * @typedef {{harness: string, sid: string, project: string, sub: boolean, agent: string, calls: Call[]}} Lane
  */
+
+/**
+ * 子代理文件的身份：读同名 .meta.json 的 agentType；workflow 目录下（或 meta 标了 inWorkflowRun）的加 wf: 前缀。
+ * @param {string} path  agent-*.jsonl 的路径
+ * @returns {string}
+ */
+export function subagentIdentity(path) {
+  const parts = path.split(/[\\/]+/);
+  let wf = parts.includes('workflows');
+  let type = 'unknown';
+  try {
+    const meta = JSON.parse(readFileSync(path.replace(/\.jsonl$/, '.meta.json'), 'utf8'));
+    if (typeof meta.agentType === 'string' && AGENT_RE.test(meta.agentType)) type = meta.agentType;
+    if (meta.inWorkflowRun === true) wf = true;
+  } catch {
+    // 老版本没有 meta 文件：类型未知。
+  }
+  const id = wf ? `wf:${type}` : type;
+  return AGENT_RE.test(id) ? id : 'unknown';
+}
 
 /**
  * 解析一个 Claude Code 会话文件。同一次 API 响应（message.id + requestId）会因流式落盘写多行，取 output 最大的一条。
@@ -152,6 +176,7 @@ export function parseClaudeFile(path) {
     sid: (sid || basename(path, '.jsonl')).slice(0, 12),
     project: projectName(cwd),
     sub: subFile || list.every((c) => c.sub),
+    agent: subFile ? subagentIdentity(path) : 'unknown',
     calls: list,
   };
 }
@@ -168,6 +193,7 @@ export function parseCodexFile(path) {
   let sid = '';
   let cwd = '';
   let sub = false;
+  let agent = 'subagent';
   let model = '';
   let compacted = false;
   let hasRecords = false;
@@ -194,9 +220,13 @@ export function parseCodexFile(path) {
     }
     const p = d.payload || {};
     if (d.type === 'session_meta') {
-      if (!sid) sid = String(p.id || p.session_id || '');
-      if (!cwd && typeof p.cwd === 'string') cwd = p.cwd;
       if (p.parent_thread_id || p.source?.subagent || p.thread_source === 'subagent') sub = true;
+      // 子代理算进发起它的会话：session_id / parent_thread_id 是父会话，id 是子代理自己的线程。
+      if (!sid) sid = String((sub && (p.session_id || p.parent_thread_id)) || p.id || p.session_id || '');
+      if (!cwd && typeof p.cwd === 'string') cwd = p.cwd;
+      // agent_path 是具体任务名（每次不同），不当身份；只认 role。
+      const role = p.source?.subagent?.thread_spawn?.agent_role || p.agent_role || p.agent_type;
+      if (typeof role === 'string' && AGENT_RE.test(role) && role !== 'main') agent = role;
       continue;
     }
     if (d.type === 'turn_context') {
@@ -228,7 +258,7 @@ export function parseCodexFile(path) {
     }
   }
   if (!calls.length) return null;
-  return { harness: 'codex', sid: (sid || basename(path, '.jsonl')).slice(0, 12), project: projectName(cwd), sub, calls };
+  return { harness: 'codex', sid: (sid || basename(path, '.jsonl')).slice(0, 12), project: projectName(cwd), sub, agent, calls };
 }
 
 const emptyRow = () => ({
@@ -293,19 +323,21 @@ export function aggregateDetail(dirs, days, now = Date.now(), { showProjects = D
       if (day < firstDay) continue;
       const sub = lane.sub || c.sub === true;
       const kind = sub ? 'sub' : 'main';
+      // 主会话文件里夹的 isSidechain 行（老版本的子任务）不知道类型。
+      const agent = !sub ? 'main' : lane.sub ? lane.agent : 'unknown';
       let rows = rowsByDay.get(day);
       if (!rows) rowsByDay.set(day, (rows = new Map()));
-      const rk = `${lane.harness}|${c.model}|${lane.project}|${kind}`;
+      const rk = `${lane.harness}|${c.model}|${lane.project}|${agent}`;
       let r = rows.get(rk);
-      if (!r) rows.set(rk, (r = { harness: lane.harness, model: c.model, project: lane.project, kind, ...emptyRow() }));
+      if (!r) rows.set(rk, (r = { harness: lane.harness, model: c.model, project: lane.project, kind, agent, ...emptyRow() }));
       let sess = sessByDay.get(day);
       if (!sess) sessByDay.set(day, (sess = new Map()));
-      // 会话行按模型分开：一个会话混用几个模型时费用才能各按各的单价算。
-      const sk = `${lane.harness}|${lane.sid}|${c.model}`;
+      // 会话行按模型与身份分开：混用几个模型时费用各按各的单价算；子代理按类型分开，页面才能看出每个会话里谁花的。
+      const sk = `${lane.harness}|${lane.sid}|${c.model}|${agent}`;
       let s = sess.get(sk);
       if (!s) {
         sess.set(sk, (s = {
-          sid: lane.sid, harness: lane.harness, project: lane.project, model: c.model,
+          sid: lane.sid, harness: lane.harness, project: lane.project, model: c.model, agent,
           requests: 0, mainN: 0, mainCtx: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0,
           coldN: 0, coldTokens: 0, causes: new Map(),
         }));
@@ -336,15 +368,15 @@ export function aggregateDetail(dirs, days, now = Date.now(), { showProjects = D
   for (const day of [...rowsByDay.keys()].sort()) {
     let rows = [...rowsByDay.get(day).values()];
     if (rows.length > MAX_DETAIL_ROWS) {
-      // 行数超限：留新计算最多的，其余按 harness × 模型 × 主 / 子并到项目「(其它)」。
+      // 行数超限：留新计算最多的，其余按 harness × 模型 × 身份并到项目「(其它)」。
       const fresh = (r) => r.input + r.cacheWrite + r.output;
       rows.sort((a, b) => fresh(b) - fresh(a));
       const keep = rows.slice(0, MAX_DETAIL_ROWS - 100);
       const folded = new Map();
       for (const r of rows.slice(MAX_DETAIL_ROWS - 100)) {
-        const k = `${r.harness}|${r.model}|${r.kind}`;
+        const k = `${r.harness}|${r.model}|${r.agent}`;
         let t = folded.get(k);
-        if (!t) folded.set(k, (t = { harness: r.harness, model: r.model, project: '(其它)', kind: r.kind, ...emptyRow() }));
+        if (!t) folded.set(k, (t = { harness: r.harness, model: r.model, project: '(其它)', kind: r.kind, agent: r.agent, ...emptyRow() }));
         for (const f of Object.keys(emptyRow())) t[f] += r[f];
       }
       rows = [...keep, ...[...folded.values()].slice(0, 100)];

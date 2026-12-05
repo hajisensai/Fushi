@@ -185,7 +185,7 @@ describe('/dev/usage', () => {
     // 只看 pc 的 opus：10 + 5 次请求；新计算 = 1000 + 97000 + 2000 + 1000。
     const one = (await get('?src=pc&m=claude-opus-5-5&dim=project')).data;
     expect(one).toContain('总请求 15 次');
-    expect(one).toContain('<b>101k</b>');
+    expect(one).toContain('<td class="num">101k');
     expect(one).toContain('清除筛选');
     // 表单的「全部项目」哨兵值不当成项目名。
     expect((await get('?p=*')).data).toContain('总请求 26 次');
@@ -234,6 +234,70 @@ describe('/dev/usage', () => {
     expect(parseUsageQuery(new URLSearchParams('r=all'), NOW, null)).toMatchObject({ r: 'all', from: '2026-12-01' });
   });
 
+  it('身份：子代理按类型上传、筛选、归因；会话里列出子代理；旧会话行标「旧数据」', async () => {
+    const env = makeEnv({ USAGE_UPLOAD_TOKEN: TOKEN });
+    const Cookie = await devCookie(env);
+    const sub = { kind: 'sub', requests: 4, input: 0, output: 4000, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, coldN: 0, coldIdle: 0, coldCompact: 0 };
+    const ssub = { requests: 4, mainN: 0, mainCtx: 0, input: 0, output: 4000, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, coldN: 0, coldTokens: 0, coldCause: '' };
+    expect((await post(env, body({
+      rows: [row({ agent: 'main' }), row({ ...sub, agent: 'reviewer' }), row({ ...sub, agent: 'wf:general', requests: 2 })],
+      sessions: [session({ agent: 'main' }), session({ ...ssub, agent: 'reviewer' }), session({ ...ssub, agent: 'wf:general', requests: 2 })],
+    }))).status).toBe(200);
+    // 老上传端不带 agent：明细按 kind 补，会话行记成 *。
+    await post(env, body({ day: '2026-11-30', rows: [row({ kind: 'sub' })], sessions: [session({ sid: 'oldsess' })] }));
+    const stored = env.DB.raw.prepare('SELECT day, agent, kind FROM ai_usage_detail ORDER BY day, agent').all();
+    expect(stored.map((r) => `${r.day} ${r.agent} ${r.kind}`)).toEqual([
+      '2026-11-30 unknown sub', '2026-12-01 main main', '2026-12-01 reviewer sub', '2026-12-01 wf:general sub',
+    ]);
+    expect(env.DB.raw.prepare("SELECT agent FROM ai_usage_sessions WHERE sid = 'oldsess'").get().agent).toBe('*');
+    // 身份和 kind 对不上、字符不对：拒。
+    expect(() => normalizeDetail(body({ rows: [row({ agent: 'reviewer' })] }), NOW)).toThrow();
+    expect(() => normalizeDetail(body({ rows: [row({ kind: 'sub', agent: 'main' })] }), NOW)).toThrow();
+    expect(() => normalizeDetail(body({ rows: [row({ kind: 'sub', agent: 'a b' })] }), NOW)).toThrow();
+    // 同一 (会话, 模型) 不同身份收得下。
+    expect(() => normalizeDetail(body({ sessions: [session({ agent: 'main' }), session({ agent: 'scout' })] }), NOW)).not.toThrow();
+
+    const get = async (qs = '') => (await call(env, 'GET', `/dev/usage${qs}`, { headers: { Cookie }, now: NOW })).data;
+    const page = await get();
+    expect(page).toContain('总请求 26 次');
+    expect(page).toContain('仅子任务');
+    expect(page).toContain('<option value="wf:general">general（workflow）</option>');
+    expect(page).toContain('旧数据');
+    expect(page).toContain('身份功能上线前上传的会话');
+    // 会话行里列出子代理，链接到身份筛选。
+    expect(page).toContain('href="/dev/usage?a=reviewer"');
+    expect(await get('?k=sub')).toContain('总请求 16 次');
+    expect(await get('?k=main')).toContain('总请求 10 次');
+    expect(await get('?a=reviewer')).toContain('总请求 4 次');
+    const byAgent = await get('?dim=agent');
+    expect(byAgent).toContain('>主会话</a>');
+    expect(byAgent).toContain('>子任务（类型未知）</a>');
+    expect(byAgent).toContain('href="/dev/usage?dim=agent&#38;a=wf%3Ageneral"');
+    // Token 构成、近 90 天、排序链接。
+    const comp = await get('?group=tokens&metric=total&r=90d');
+    expect(comp).toContain('class="on" href="/dev/usage?r=90d&#38;metric=total&#38;group=tokens"');
+    expect(comp).toContain('读缓存');
+    expect(page).toContain('href="/dev/usage?sort=req"');
+    expect(await get('?sort=req')).toContain('href="/dev/usage?sort=req&#38;dir=asc"');
+  });
+
+  it('buildUsageView：归因排序、设备 × Harness、Token 构成趋势', () => {
+    const db = (o) => ({
+      day: '2026-12-01', source: 'pc', harness: 'claude', model: 'm0', project: 'a', kind: 'main', agent: 'main', requests: 1,
+      input: 100, output: 100, cache_read: 800, cache_write: 100, cache_write_1h: 0,
+      cold_n: 0, cold_idle: 0, cold_compact: 0, cold_model: 0, cold_other: 0, updated_at: NOW, ...o,
+    });
+    const rows = [db({}), db({ harness: 'codex', requests: 5 }), db({ source: 'mac', input: 5000 })];
+    const v = (qs) => buildUsageView(rows, [], new Map(), parseUsageQuery(new URLSearchParams(qs), NOW));
+    expect(v('dim=sh&sort=req').table.map((a) => a.key)).toEqual(['pc|codex', 'mac|claude', 'pc|claude']);
+    expect(v('dim=sh&sort=req&dir=asc').table[0].key).not.toBe('pc|codex');
+    expect(v('dim=source&sort=input').table[0]).toMatchObject({ key: 'mac', input: 5000, total: 6000 });
+    const t = v('group=tokens&metric=fresh');
+    expect(t.series.map((s) => s.key)).toEqual(['input', 'output', 'cw']);
+    expect(t.series[0].total).toBe(5200);
+    expect(v('group=tokens&metric=total').series.at(-1)).toMatchObject({ key: 'cr', total: 2400 });
+  });
+
   it('buildUsageView：命中率、主 / 子比例、趋势补零与「其它」', () => {
     const db = (o) => ({
       day: '2026-12-01', source: 'pc', harness: 'claude', model: 'm0', project: 'a', kind: 'main', requests: 1,
@@ -278,6 +342,14 @@ describe('上传端汇总（tool/agent_usage_detail.mjs）', () => {
     ].join('\n'));
     writeFileSync(join(proj, 'sess-0001', 'subagents', 'agent-a1.jsonl'),
       line('s1', '2026-12-01T03:04:00Z', { cache_creation_input_tokens: big }, { isSidechain: true }));
+    writeFileSync(join(proj, 'sess-0001', 'subagents', 'agent-a1.meta.json'), JSON.stringify({ agentType: 'reviewer' }));
+    // workflow 里的代理：带 wf: 前缀；没有 meta 文件的类型未知。
+    mkdirSync(join(proj, 'sess-0001', 'subagents', 'workflows', 'wf_1'), { recursive: true });
+    writeFileSync(join(proj, 'sess-0001', 'subagents', 'workflows', 'wf_1', 'agent-w1.jsonl'),
+      line('w1', '2026-12-01T03:05:00Z', {}, { isSidechain: true }));
+    writeFileSync(join(proj, 'sess-0001', 'subagents', 'workflows', 'wf_1', 'agent-w1.meta.json'), JSON.stringify({ agentType: 'general', inWorkflowRun: true }));
+    writeFileSync(join(proj, 'sess-0001', 'subagents', 'agent-a2.jsonl'),
+      line('s2', '2026-12-01T03:06:00Z', {}, { isSidechain: true }));
     // fork：把 m1 抄进新文件再接着聊。抄来的行不重复计数。
     writeFileSync(join(proj, 'sess-0002.jsonl'), [
       line('m1', '2026-12-01T01:00:00Z', { cache_creation_input_tokens: big, ...h1 }, { sessionId: 'sess-0002-cccc' }),
@@ -288,7 +360,10 @@ describe('上传端汇总（tool/agent_usage_detail.mjs）', () => {
     expect(out).toHaveLength(1);
     const [d] = out;
     const main = d.rows.find((r) => r.kind === 'main');
-    const sub = d.rows.find((r) => r.kind === 'sub');
+    const sub = d.rows.find((r) => r.agent === 'reviewer');
+    expect(d.rows.filter((r) => r.kind === 'sub').map((r) => r.agent).sort()).toEqual(['reviewer', 'unknown', 'wf:general']);
+    expect(main.agent).toBe('main');
+    expect(d.sessions.filter((x) => x.sid === 'sess-0001-aa').map((x) => x.agent).sort()).toEqual(['main', 'reviewer', 'unknown', 'wf:general']);
     expect(main).toMatchObject({ harness: 'claude', project: 'demo', requests: 7, coldN: 2, coldIdle: big, coldCompact: big, coldModel: 0, coldOther: 0 });
     expect(main.output).toBe(100 * 6 + 50);
     expect(main.cacheWrite1h).toBe(big * 3);
@@ -315,6 +390,15 @@ describe('上传端汇总（tool/agent_usage_detail.mjs）', () => {
     const [d] = aggregateDetail({ claude: join(root, 'nope'), codex: join(root, 'codex') }, 3, NOW);
     expect(d.rows).toHaveLength(1);
     expect(d.rows[0]).toMatchObject({ harness: 'codex', model: 'gpt-6.2-sol', project: 'fushi', kind: 'main', requests: 2, input: 31000, cacheRead: 30000, output: 120, coldN: 0 });
+    // 子代理：算进父会话，身份取 agent_role（没有就是 subagent）。
+    writeFileSync(join(dir, 'rollout-sub.jsonl'), [
+      JSON.stringify({ timestamp: '2026-12-01T03:00:00Z', type: 'session_meta', payload: { id: 'child-thread-9', session_id: 'codex-sess-0001', thread_source: 'subagent', cwd: 'D:/APP/fushi', source: { subagent: { thread_spawn: { agent_role: 'explorer', agent_path: '/root/x' } } } } }),
+      JSON.stringify({ timestamp: '2026-12-01T03:00:01Z', type: 'turn_context', payload: { model: 'gpt-6.2-sol' } }),
+      rec('c1', '2026-12-01T03:00:02Z', { input_tokens: 100, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 5 }),
+    ].join('\n'));
+    const [d2] = aggregateDetail({ claude: join(root, 'nope'), codex: join(root, 'codex') }, 3, NOW);
+    expect(d2.rows.find((r) => r.kind === 'sub')).toMatchObject({ agent: 'explorer', requests: 1 });
+    expect(d2.sessions.find((x) => x.agent === 'explorer').sid).toBe('codex-sess-0001'.slice(0, 12));
   });
 
   it('白名单之外的项目名在本机换成代号', () => {
