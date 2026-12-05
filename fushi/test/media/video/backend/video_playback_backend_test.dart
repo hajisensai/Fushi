@@ -223,30 +223,6 @@ void main() {
     });
   });
 
-  group('远端：互联 host 定位', () {
-    test('互联 host：后端 + 当前条目 id + 这一集', () {
-      final _HostClient host = _HostClient();
-      final RemoteVideoPlaybackBackend remote = _remote(
-        client: host,
-        members: const <RemoteVideoInfo>[_a, _b],
-      );
-      remote.activateMember(0);
-      final InterconnectHostVideoTarget? target = remote.hostTarget(
-        HostEpisodeIndex.single,
-      );
-      expect(target, isNotNull);
-      final (InterconnectSyncBackend backend, String id, HostEpisodeIndex ep) =
-          target!;
-      expect(backend, same(host));
-      expect(id, 'a', reason: '合集换成员后定位跟着当前成员');
-      expect(ep, HostEpisodeIndex.single);
-    });
-
-    test('非互联远端没有 host 端点', () {
-      expect(_remote().hostTarget(HostEpisodeIndex.single), isNull);
-    });
-  });
-
   group('远端：调用方交进来的句柄', () {
     test('交进来的条目 / 客户端可取，本页解析出来的为 null', () {
       final _PlainClient client = _PlainClient();

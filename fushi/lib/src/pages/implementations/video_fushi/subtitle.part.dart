@@ -1984,7 +1984,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// host 集序号只有一处来源：这一程的身份（与取流同一份）。
   InterconnectHostVideoTarget? _remoteHostVideoTargetOf(
     VideoEpisodeSession session,
-  ) => _backend.remote?.hostTarget(_hostEpisodeIndexOf(session));
+  ) => _backend.remote?.subtitleSources.hostTarget(session.identity);
 
   /// 远端原盘会话（盘在互联 host 上，本机没有文件）里当前 title 在 host 上的定位
   /// （[RemoteDiscMenuSource.hostTitleFor]：host 库里有这条 title 的行就是它，没有就用
