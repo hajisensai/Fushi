@@ -110,7 +110,6 @@ import 'package:fushi/src/media/audiobook/audiobook_speed_slider.dart'
     show AudiobookSpeedSlider;
 import 'package:fushi/src/media/audiobook/lyrics_cue_window_slide.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
-import 'package:fushi/src/media/audiobook/lookup_resume_hold.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout_editor.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustration_view.dart';
@@ -168,11 +167,12 @@ import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_controller_word_step_scripts.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_audio_cue_set.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_audiobook_binding.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_chapter_content_cache.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_study_clock_controller.dart';
 import 'package:fushi_compute/fushi_compute.dart'
     show ChapterTextMap, MatchableOffset, StudyOffset, StudySpan;
-import 'package:fushi/src/reader/reader_audio_cue_offset_index.dart';
 import 'package:fushi/src/reader/reader_chapter_perf_trace.dart';
 import 'package:fushi/src/reader/reader_chapter_install.dart';
 import 'package:fushi/src/reader/reading_position_driver.dart';
@@ -1892,12 +1892,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   OverlayEntry? _selectionActionBarEntry;
   ReaderSelectionData? _selectionActionData;
   int? _selectionActionSectionIndex;
-  // TODO-1037：跨章推进经过的「纯图片章逐个停留」序列在途时为真，防重入跨章导航。
-  bool _imageChapterPauseInFlight = false;
-  // 音频跨章驱动的到达章（-1 = 无）：落地后第一次真实 cue 高亮把文档开头当作上一句
-  // 锚点，让章首插图也走图片等待 + 揭遮罩（见 _handleCueCrossChapter /
-  // _consumeAudioChapterArrival）。
-  int _audioChapterArrivalSection = -1;
   // BUG-782 加固：PopScope 退出链（onWillPop 异步 flush + closeMedia）在途为真，
   // 并发退出触发（ESC 连按/退出按钮后再 ESC）合并为一次，防连退两级。
   bool _popInProgress = false;
@@ -2083,10 +2077,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 分页「读到页边就翻」（反馈 tUJsiLpL9d）：已翻到后半截的那句与翻页时刻（cue 时间域）。
   /// 音频仍在这句、且没回到翻页时刻之前，再次揭示就停在后半截所在页。
   ({AudioCue cue, int fromMs})? _audioCueTail;
-
-  /// 句内翻页观察的代际：每次 cue 通知 / 每次到点翻页 +1，迟到的异步分界结果代际
-  /// 不符就丢掉，不覆盖更新的观察。
-  int _audioCueEdgeGen = 0;
 
   /// 统计诊断流水上次记过的单元（`_traceArrive` 去重用）。
   (int, int)? _lastTracedUnit;
@@ -2286,23 +2276,22 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   // 重载章节时嵌回分页脚本让这些图片跳过重新遮罩。JS 侧经 onImageRevealed 回传。
   final Set<String> _revealedImageKeys = <String>{};
 
-  AudiobookPlayerController? _audiobookController;
+  /// 有声书绑定子域（G6）：本页当前绑定的会话控制器、播放态 → chrome 重建监听、
+  /// 查词暂停与续播、cue 推进的会话标记（句内翻页代际 / 跨章到达章 / 纯图片章停留 /
+  /// 片段导出在途）都归它；页面只调 [ReaderAudiobookBinding.bind] / `unbind` 换绑。
+  late final ReaderAudiobookBinding _audiobook = ReaderAudiobookBinding(
+    onChromePlaybackChanged: () => _rebuild(() {}),
+    onChromeAttached: (_) => _syncAudiobookTextLeads(),
+    onChromeDetached: _detachAudiobookTextLeads,
+    restartSentenceAfterLookup: () =>
+        ReaderFushiSource.instance.restartSentenceAfterLookup,
+    onLookupHoldChanged: () => _rebuild(() {}),
+  );
 
-  /// 播放态 → chrome 重建的监听状态（见 chrome.part 的 `_syncChromePlaybackListener`）。
-  AudiobookPlayerController? _chromePlaybackListened;
-  bool _chromeLastPlaying = false;
-  bool _chromeLastFollow = false;
-  String? _audiobookBookKey;
-
-  /// 当前挂着的是 TTS 朗读会话时，它的全书 cue（只在会话内存里，不在库里）。
-  List<AudioCue>? _ttsCues;
-  String? _srtBookUid;
-  Map<int, int>? _srtCueChapterMap;
-  List<(int firstIdx, int lastIdx)>? _srtChapterRanges;
-
-  bool _audioSlotResolved = false;
-  // TODO-945：有声书片段导出进行中标志（防重入），管线在 audiobook.part.dart。
-  bool _audiobookClipExporting = false;
+  /// 有声书 cue 子域（G6）：cue 来源身份（SRT uid / 有声书 bookKey / TTS 会话 cue）、
+  /// 全书 cue 缓存与逐句音频判据、SRT 切章映射、查词坐标索引、音频槽已落定。
+  /// 生命周期 = 音频槽绑定（解绑时 [ReaderAudioCueSet.clear]）。
+  final ReaderAudioCueSet _audioCues = ReaderAudioCueSet();
   List<FavoriteSentence>? _favoriteSentencesForBookCache;
   Future<List<FavoriteSentence>>? _favoriteSentencesForBookFuture;
 
@@ -2468,18 +2457,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 与 [_surfaceController] 配对的 RenderBox 钥匙。
   GlobalKey get _surfaceWebViewKey =>
       _lyricsMode ? _lyricsWebViewKey : _webViewKey;
-
-  /// 有声书「查词时暂停」的记账（页内弹窗与副屏查词页各是一个持有者）。
-  late final PlaybackHoldSet _lookupHolds = PlaybackHoldSet(
-    CallbackPlaybackHoldTarget(
-      isPlaying: () => _audiobookController?.isPlaying ?? false,
-      pause: () => _audiobookController?.pause(),
-      resume: _resumeAudiobookAfterLookup,
-    ),
-  );
-
-  /// 关查词弹窗后的「恢复播放」还在途、播放器尚未起播（见 `_clearLookupState`）。
-  bool _lookupResumeInFlight = false;
 
   /// 阅读计时子域（G6）：本页唯一的阅读时钟、开始方式门、停表旗与「被路由盖住」
   /// 观察都归它；页面只把生命周期 / 面板 / 有声书播放态喂进去。打开书这一刻按设置
@@ -2666,7 +2643,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     floatingBarPainted:
         _bottomBarFloating &&
         _bottomBarShouldPaint &&
-        _audiobookController != null,
+        _audiobook.controller != null,
   );
 
   /// 状态行此刻是否绘制（单一真相源 [readerStatusFooterVisible]）。
@@ -2809,7 +2786,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       _separatePlaybackStatus &&
       _statusFooterShouldPaint &&
       _bottomBarShouldPaint &&
-      (_audiobookController != null || _bottomSlotsHaveButtons);
+      (_audiobook.controller != null || _bottomSlotsHaveButtons);
 
   /// 底部带高：状态行坐进系统底部安全区，带高 = max(状态行预留, 系统底 inset)
   /// （单一真相源 [readerStatusFooterBandHeight]，BUG-2470）。状态行不在场时就是
@@ -2948,7 +2925,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       startMode: appModelNoUpdate.prefsRepo.readerStudyClockStartMode,
       idleTimeout: () => appModel.prefsRepo.readingIdleTimeout,
       sourceReviewActive: () => _sourceReviewActive,
-      audiobookPlaying: () => _audiobookController?.isPlaying ?? false,
+      audiobookPlaying: () => _audiobook.controller?.isPlaying ?? false,
       isMounted: () => mounted,
       onPauseStateChanged: () => _rebuild(() {}),
       beforeCover: _clearReaderAppSelection,
@@ -3055,7 +3032,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // BUG-437: 整个 init 链里多处 DB await（_resolveProfileAndSettings /
     // db.getEpubBook / _resolveAudioSlot / repo.findByBookUid）此前无任何 top-level
     // 错误兜底。任一抛异常（双实例共享 WAL DB 写锁超 busy_timeout 抛 SQLITE_BUSY、
-    // 磁盘/解析故障等）就逃逸出这个 async 链 → _book / _audioSlotResolved 永不置好 →
+    // 磁盘/解析故障等）就逃逸出这个 async 链 → _book / 音频槽落定（_audioCues.slotResolved）永不置好 →
     // 尾部 setState 永不执行 → _buildBody 永远返回 spinner → WebView 从不构造 →
     // 唯一兜底的恢复看门狗（只在 onWebViewCreated 武装）从不触发 →
     // 永久卡加载、无任何恢复路径。这里加 top-level try/catch：捕获任何异常后确定性归还
@@ -3276,7 +3253,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _computeTocAnchorOffsetsInBackground();
 
     // TODO-131: spread map 与 audio slot 互不依赖（前者写 _spreadMap/_edgeMatchResults，
-    // 后者写 _audiobookController，都只读已就绪的 _book），并行等待两组 DB 往返。
+    // 后者写 _audiobook.controller，都只读已就绪的 _book），并行等待两组 DB 往返。
     _openTrace.mark('charCounts');
 
     // 有声书槽（音频服务初始化 + 会话附着 + 全书 cue 预热）与书/spread 并行起跑。
@@ -3402,7 +3379,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
         _sourceReviewSession == null &&
         ReaderFushiSource.instance.lyricsModeForBook(widget.bookKey);
 
-    _audioSlotResolved = true;
+    _audioCues.markSlotResolved();
 
     setState(() {});
 
@@ -3706,14 +3683,14 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 必须随页面一起撤：控制器是会话对象，开着后台播放时会比页面活得久，不撤的话
     // 再开书时正文不跟随音频、也不跨章。只在本页确实还在歌词模式时撤——退出歌词时
     // [_exitLyricsMode] 已经撤过。
-    if (_lyricsMode) _audiobookController?.setReaderDetached(false);
+    if (_lyricsMode) _audiobook.controller?.setReaderDetached(false);
     // 可见性是本页喂的；会话比本页活得久，撤掉本页的「后台」判断（BUG-3777 D）。
-    _audiobookController?.setReaderVisible(true);
+    _audiobook.controller?.setReaderVisible(true);
     // 歌词模式插图「弹出停留」挂在控制器上的监听随页面一起摘（控制器比本页活得久）。
     _endLyricsIllustrationStay();
-    // 控制器是会话对象、可能比页面活得久：解绑前把播放态监听摘掉。
-    _audiobookController = null;
-    _syncChromePlaybackListener();
+    // 控制器是会话对象、可能比页面活得久：解绑（连同播放态监听）。
+    _audiobook.unbind();
+    _audiobook.dispose();
     // 关书不是翻走：站着的那页不结算（`ReadUnitLedger` 类文档），只停表。
     //
     // 全程零 DB IO：dispose 是同步的，在这里发起的事务没有任何人持有它的 future，
@@ -3816,8 +3793,11 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     appModel.audiobookSession.detachReader(this);
     if ((_sourceReviewSession != null ||
             !appModel.prefsRepo.audiobookBackgroundPlay) &&
-        _audiobookController != null &&
-        identical(appModel.audiobookSession.controller, _audiobookController)) {
+        _audiobook.controller != null &&
+        identical(
+          appModel.audiobookSession.controller,
+          _audiobook.controller,
+        )) {
       // fire-and-forget 必须 catchError：dispose 同步签名无法 await，stop 内
       // stopPlayback 在 await 边界后若抛平台异常（native 解码器半销毁），会逃进
       // 当前 zone 成未捕获异步错误。与本文件其它 unawaited future 惯例对齐。
@@ -3880,8 +3860,11 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 平台异常，语义与 dispose 路径一致）。
     if ((_sourceReviewSession != null ||
             !appModel.prefsRepo.audiobookBackgroundPlay) &&
-        _audiobookController != null &&
-        identical(appModel.audiobookSession.controller, _audiobookController)) {
+        _audiobook.controller != null &&
+        identical(
+          appModel.audiobookSession.controller,
+          _audiobook.controller,
+        )) {
       unawaited(
         appModel.audiobookSession.stop().catchError((Object e, StackTrace s) {
           ErrorLogService.instance.log('ReaderFushi.popStopAudiobook', e, s);
@@ -3969,7 +3952,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // BUG-3777 D：图片停留只在用户看得见阅读器时才有意义；后台（hidden / paused）
     // 发起的停留会在 App 被挂起后永远等不到恢复。
-    _audiobookController?.setReaderVisible(
+    _audiobook.controller?.setReaderVisible(
       readerVisibleForLifecycleState(state),
     );
     if (state == AppLifecycleState.paused ||
@@ -4004,7 +3987,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       // 之后（积压回调之后）按跟随意图重新投影一次。
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        _audiobookController?.resyncReaderToAudio();
+        _audiobook.controller?.resyncReaderToAudio();
         // BUG-3777 R2：歌词层不吃正文的 reveal / 跨章门控，按当前播放位置无条件重推
         // 当前行 / 播放态 / 扫过进度（滚不滚仍看跟随开关与浏览态）。
         _resyncLyricsOverlayToAudio();
@@ -4553,7 +4536,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   }
 
   Widget _buildBody() {
-    if (!_audioSlotResolved || _book == null || _extractDir == null) {
+    if (!_audioCues.slotResolved || _book == null || _extractDir == null) {
       return Center(child: adaptiveIndicator(context: context));
     }
     final Widget webView = _buildWebView();
@@ -4962,12 +4945,6 @@ $liveConfigJs
   void onBeforeAudioJump(int fromGlobalMs, JumpSource source) =>
       _recordAudioJumpDeparture(fromGlobalMs, source);
 
-  AudioCue? _lookupCue;
-
-  /// 查词暂停期间最近一次在正文 / 歌词里点中的句，关弹窗「从句首重播」用。
-  /// 与 [_lookupCue] 分开存：弹窗收尾的 [clearDictionaryResult] 会先清掉 [_lookupCue]。
-  AudioCue? _lookupRestartCue;
-
   /// 还没下发过的章节的坐标映射表（按章 LRU，见 [_chapterTextMapFor]）。已下发的章直接用
   /// [_chapterContent] 里随 HTML 一起建的那份。
   final LinkedHashMap<int, ({String html, ChapterTextMap? map})>
@@ -5030,7 +5007,7 @@ $liveConfigJs
 
   @override
   void clearDictionaryResult() {
-    _lookupCue = null;
+    _audiobook.lookupCue = null;
     _cachedSelectionRange = null;
     _cachedSentenceRange = null;
     _cachedMatchableSelectionRange = null;
@@ -5158,7 +5135,7 @@ $liveConfigJs
     int startDeltaMs = 0,
     int endDeltaMs = 0,
   }) async {
-    final AudiobookPlayerController? controller = _audiobookController;
+    final AudiobookPlayerController? controller = _audiobook.controller;
     if (controller == null) return null;
     final AudioPlaybackRange? clip = _miningSentenceAudioClip(
       startDeltaMs: startDeltaMs,
@@ -5171,7 +5148,7 @@ $liveConfigJs
   @override
   Future<void> onStopSentenceAudioPreview() async {
     // resumeMain: false —— 用户是在制卡对话框里点的试听，不该顺手把正文朗读接着放。
-    await _audiobookController?.stopClip(resumeMain: false);
+    await _audiobook.controller?.stopClip(resumeMain: false);
   }
 
   /// 「高级制卡」对话框里阅读器 / 有声书提供的分区：
@@ -5184,7 +5161,7 @@ $liveConfigJs
   Future<AdvancedMiningSections> buildAdvancedMiningSections({
     required String matched,
   }) async {
-    final bool hasAudiobook = _audiobookController != null;
+    final bool hasAudiobook = _audiobook.controller != null;
     return AdvancedMiningSections(
       sentence: AdvancedMiningSentenceSection(
         fetchPreview: onSentenceContextPreviewFromDraft,
@@ -5238,13 +5215,6 @@ $liveConfigJs
     return _miningQueue.enqueue(() => _onUpdateFromPopupInner(noteId, fields));
   }
 
-  List<AudioCue>? _cachedAllCues;
-  bool _cachedSentenceAudio = false;
-
-  /// 查词时「音频坐标 → cue」反查的预解码索引（[_findCueForOffset]）；按播放器 cue 列表
-  /// 身份 + 章号自检失效，换书 / 换章 / 重设 cue 后首次查词重建。
-  AudioCueOffsetIndex? _cueOffsetIndex;
-
   // ── Spread (two-page) support ──────────────────────────────────────
 
   Map<int, bool>? _edgeMatchResults;
@@ -5277,9 +5247,9 @@ $liveConfigJs
   }
 
   /// 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：撤掉有声书的查词暂停标记，
-  /// 随后的 [onAllPopupsDismissed] → `_clearLookupState` 就不续播。
+  /// 随后的 [onAllPopupsDismissed] 放手查词暂停时就不续播。
   @override
-  void dropLookupPauseMark() => _dropLookupPauseDebt();
+  void dropLookupPauseMark() => _audiobook.dropLookupPauseDebt();
 
   @override
   void onAllPopupsDismissed() {
@@ -5289,7 +5259,8 @@ $liveConfigJs
     // 草稿（避免下次查词带着上次没用掉的累积句）。制卡成功已在 onMineFromPopup
     // 清过，这里兜住「攒了几句但没制卡就关掉」的情况。
     _miningDraft.clear();
-    _clearLookupState();
+    // 页内弹窗栈关了：放手页内查词暂停。副屏查词仍开着时它继续按住，由它关闭时续播。
+    _audiobook.releaseLookupPause(PlaybackHoldReason.lookup, resume: true);
     final int dismissedGeneration = activeLookupGeneration;
     unawaited(_finishLookupSessionAfterPopupsDismissed(dismissedGeneration));
   }
@@ -5348,17 +5319,17 @@ $liveConfigJs
   /// 正文（Sasayaki 原生 EPUB / 合成书）中键点击 → 经 JS `cueIdAtPoint` 反查所在
   /// cue → 跳到该句并播放。点空白/无命中静默忽略。
   Future<void> _seekToClickedSentence(double x, double y) async {
-    final AudiobookPlayerController? controller = _audiobookController;
+    final AudiobookPlayerController? controller = _audiobook.controller;
     if (controller == null) return;
     final Object? raw = await _controller?.evaluateJavascript(
       source:
           'window.fushiReader ? window.fushiReader.cueIdAtPoint($x, $y) : null',
     );
-    // await 期间用户可能退出有声书（_audiobookController 被置空并 dispose）。
+    // await 期间用户可能退出有声书（_audiobook.controller 被置空并 dispose）。
     // 用快照同一性校验，避免对已 dispose 的旧 controller 调 playCueAndContinue。
-    if (!mounted || !identical(_audiobookController, controller)) return;
+    if (!mounted || !identical(_audiobook.controller, controller)) return;
     if (raw is! String) return;
-    final List<AudioCue>? allCues = _cachedAllCues;
+    final List<AudioCue>? allCues = _audioCues.allCues;
     if (allCues == null) return;
     final AudioCue? cue = cueForPointerPayload(raw, allCues);
     if (cue != null) controller.playCueAndContinue(cue);
@@ -5802,11 +5773,11 @@ $liveConfigJs
 
   @override
   Widget? buildPopupAudioControls() {
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     final bool hasAudio = ctrl != null && ctrl.chapterCueCount > 0;
 
     Widget buildRow(ThemeData theme) {
-      final AudioCue? cue = _lookupCue;
+      final AudioCue? cue = _audiobook.lookupCue;
       final bool hasCue = cue != null;
       // 用户 10-09：顶栏按钮统一尺寸——每颗都用 [dictionaryPopupTopActionConstraints]
       // （与左簇 A−/A+、右簇关闭同一个命中盒、同一个 [kDictionaryPopupTopActionIconSize]
@@ -5841,7 +5812,7 @@ $liveConfigJs
                 size: kDictionaryPopupTopActionIconSize,
                 onTap: hasCue
                     ? () {
-                        final AudioCue? cue = _lookupCue;
+                        final AudioCue? cue = _audiobook.lookupCue;
                         if (cue == null) return;
                         ctrl.playCueOnce(cue);
                       }
@@ -5865,7 +5836,7 @@ $liveConfigJs
                 size: kDictionaryPopupTopActionIconSize,
                 onTap: hasCue
                     ? () {
-                        final AudioCue? cue = _lookupCue;
+                        final AudioCue? cue = _audiobook.lookupCue;
                         if (cue == null) return;
                         ctrl.playCueAndContinue(cue);
                         clearDictionaryResult();

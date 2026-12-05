@@ -63,7 +63,7 @@ void main() {
     final String gate = source.substring(start, end);
     expect(
       gate,
-      contains('_audiobookController?.shouldRevealCurrentCue == true'),
+      contains('_audiobook.controller?.shouldRevealCurrentCue == true'),
       reason: 'only while following does the cue drive the viewport',
     );
     expect(

@@ -162,12 +162,12 @@ class _ReaderLyricsClock implements LyricsPlayerClock {
   @override
   Duration get position => Duration(
     // 汇点：歌词模式播放时钟（进度显示）。
-    milliseconds: _state._audiobookController?.globalPosition.sinkMs ?? 0,
+    milliseconds: _state._audiobook.controller?.globalPosition.sinkMs ?? 0,
   );
 
   @override
   Duration get duration =>
-      _state._audiobookController?.totalDuration ?? Duration.zero;
+      _state._audiobook.controller?.totalDuration ?? Duration.zero;
 
   @override
   LyricsPlayerStats get stats {
@@ -192,14 +192,14 @@ extension _ReaderLyrics on _ReaderFushiPageState {
 
   Future<void> _toggleLyricsMode() async {
     if (_lyricsModeTransition) return;
-    if (_controller == null || _audiobookController == null) return;
+    if (_controller == null || _audiobook.controller == null) return;
     final bool entering = !_lyricsMode;
 
     if (entering) {
       final List<AudioCue> cues =
-          _audiobookController!.allBookCuesSnapshot.isNotEmpty
-          ? _audiobookController!.allBookCuesSnapshot
-          : _audiobookController!.chapterCuesSnapshot;
+          _audiobook.controller!.allBookCuesSnapshot.isNotEmpty
+          ? _audiobook.controller!.allBookCuesSnapshot
+          : _audiobook.controller!.chapterCuesSnapshot;
       if (cues.isEmpty) return;
     }
 
@@ -225,9 +225,9 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         // 重开书暂停态下 _currentCue 尚未被播放 tick 填充，allBookCueIdx==-1 会
         // 把入场高亮 clamp 回第一句；按已恢复的播放器位置取正确 cue。
         _lyricsEntryCueIndex =
-            _audiobookController!.allBookCuesSnapshot.isNotEmpty
-            ? _audiobookController!.allBookCueIdxAtPosition
-            : _audiobookController!.currentCueIdx;
+            _audiobook.controller!.allBookCuesSnapshot.isNotEmpty
+            ? _audiobook.controller!.allBookCueIdxAtPosition
+            : _audiobook.controller!.currentCueIdx;
         // 首次进入提示改挂「歌词文档就绪」事件（_onLyricsDocumentReady 消费此旗）。
         _pendingLyricsHintOnReady = true;
         // 离开正文这一页：账本在离开那一刻结算它（与正文任何一次跳走同律），之后
@@ -236,9 +236,9 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         _readLedger.leave();
         // 正文面脱开：控制器不再拽正文视口、不再请正文跨章。「跟随音频」开关在歌词
         // 模式只管歌词列表自己滚不滚。
-        _audiobookController!.setReaderDetached(true);
+        _audiobook.controller!.setReaderDetached(true);
         // 按章装 cue 的书：控制器的当前句改在整书 cue 上解析。
-        _useWholeBookCuesForLyrics(_audiobookController!);
+        _useWholeBookCuesForLyrics(_audiobook.controller!);
         // 挂上覆盖层。第一次进入：歌词 WebView 在 onWebViewCreated 里装载歌词文档；
         // 之后（BUG-3913）同一个实例从屏外停放位搬回覆盖层，这里直接重装文档。
         // 就绪前透明（_lyricsPageReady），上一轮的旧文档不会露出来。两个字段随下面
@@ -253,7 +253,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         _syncDictionaryTheme();
         // 当前句成为歌词模式的第一个阅读单元（此刻不入账，翻走才计）；阅读位置 /
         // 进度读数随即归它所有。
-        _settleLyricsCue(_audiobookController!);
+        _settleLyricsCue(_audiobook.controller!);
         if (_lyricsWebViewController != null) unawaited(_loadLyricsPage());
         // 书中插图：后台探测尺寸、筛掉外字 / 装饰小图，装好后封面位才开始换图。
         unawaited(_prepareLyricsIllustrations());
@@ -291,7 +291,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
 
   Future<void> _loadLyricsPageBody() async {
     final InAppWebViewController? lyricsController = _lyricsController;
-    if (lyricsController == null || _audiobookController == null) return;
+    if (lyricsController == null || _audiobook.controller == null) return;
     final int loadGeneration = ++_lyricsLoadGeneration;
     // 新歌词文档的 id：上一份文档的事件从这一刻起一律丢弃（与 [_lyricsLoadGeneration] 同时
     // 作废）。
@@ -299,7 +299,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     _lyricsPageReady = false;
     // 新文档的 JS 从跟随态起步（_lyBrowsing = false）。
     _lyricsJsBrowsing = false;
-    final AudiobookPlayerController ctrl = _audiobookController!;
+    final AudiobookPlayerController ctrl = _audiobook.controller!;
     final LyricsCueWindow cueWindow = LyricsCueWindow.select(
       allBookCues: ctrl.allBookCuesSnapshot,
       chapterCues: ctrl.chapterCuesSnapshot,
@@ -560,7 +560,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     final ({int chapter, int offset})? readingPoint = _lyricsReadingPoint;
     _lyricsReadingPoint = null;
     _lyricsSettledCue = null;
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (ctrl == null) return;
     final AudioCue? cue = _lyricsReadingCue(ctrl);
     if (readingPoint != null && readingPoint.chapter != _currentChapter) {
@@ -664,7 +664,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 一句 cue 在正文里的学习单位区间（章号 + 章内偏移 + 长度）。
   /// - `fushi-cue://`：持久化的 matchable 坐标经 [_studyRangeForAudioFragment] 映射
   ///   （音频 UTF-16 坐标不能直接当学习单位用，BUG-2333）；
-  /// - 独立 SRT 书 / SMIL：章号取 [_srtCueChapterMap] 分桶（与恢复路径同口径）或
+  /// - 独立 SRT 书 / SMIL：章号取 SRT 切章映射（[ReaderAudioCueSet.srtChapterOf]）分桶（与恢复路径同口径）或
   ///   cue 自带 `chapterHref`，区间按句文本在该章**唯一**命中取
   ///   （[ChapterTextMap.studySpanOfUniqueText]，多处命中不猜）。
   /// 两条都解不出 → null（不计）。
@@ -685,7 +685,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     }
     final EpubBook? book = _book;
     if (book == null) return null;
-    int chapter = _srtCueChapterMap?[cue.sentenceIndex] ?? -1;
+    int chapter = _audioCues.srtChapterOf(cue.sentenceIndex) ?? -1;
     if (chapter < 0) chapter = _chapterIndexForCue(cue);
     if (chapter < 0 || chapter >= book.chapters.length) return null;
     final StudySpan? range = _chapterTextMapFor(
@@ -726,7 +726,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 否则是一个零尺寸占位——两者都占主 Stack 同一个孩子位，保持孩子数恒定。
   /// 歌词覆盖层此刻在场（[_buildLyricsOverlay] 挂覆盖层的唯一判据）。在场时它不透明、
   /// 铺满整页，盖住它下面的整个阅读器层。
-  bool get _lyricsOverlayShown => _lyricsMode && _audiobookController != null;
+  bool get _lyricsOverlayShown => _lyricsMode && _audiobook.controller != null;
 
   /// 被歌词覆盖层盖住的阅读器层（正文、页面遮罩、顶 / 底 chrome、状态行、悬浮球
   /// 场景）的统一 [TickerMode]：覆盖层在场时这一层看不见，它的 Ticker 与跟随
@@ -747,7 +747,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   );
 
   Widget _buildLyricsOverlay() {
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (!_lyricsOverlayShown || ctrl == null) {
       if (!_lyricsWebViewRetained) return const SizedBox.shrink();
       // 同一个 [_lyricsWebViewKey]：进出覆盖层时 Flutter 把整棵 WebView 子树（含
@@ -791,7 +791,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       isPlaying: ctrl.isPlaying,
       // 查词临时暂停 + 关弹窗后恢复在途（播放器异步起播）都算「按住」：这期间覆盖层
       // 布局冻结（awLXfD49Ep / M8YDOqJ5Bm）。
-      playbackHeldForLookup: _lookupHolds.resumeOwed || _lookupResumeInFlight,
+      playbackHeldForLookup: _audiobook.playbackHeldForLookup,
       speed: ctrl.speed,
       lyricsMasked: ReaderFushiSource.instance.lyricsBlur,
       clock: _ReaderLyricsClock(this),
@@ -1071,7 +1071,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
 
   /// 歌词模式能否「导出当前字幕」：TTS 朗读的 cue 只在会话内存里、没有对应的音频
   /// 文件可配，不给这个入口。
-  bool get _canExportLyricsSubtitle => _ttsCues == null;
+  bool get _canExportLyricsSubtitle => _audioCues.ttsCues == null;
 
   /// 导出当前字幕（反馈 iUtGmIlZiD）：播放器手上的整本 cue 写成单时间轴 SRT，桌面
   /// 存盘、移动端分享。保存框 / 分享面板压着歌词页期间停表（BUG-2208 同一口径）。
@@ -1152,7 +1152,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     final Rect anchor = menuAnchor.rect;
     final BuildContext menuContext = menuAnchor.context;
     // 布局「更多」区的歌词按钮排在前面，其后是阅读器的完整操作。
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     final bool wide = lyricsPlayerIsWide(MediaQuery.sizeOf(menuContext));
     final List<ReaderHeaderAction> actions = <ReaderHeaderAction>[
       // 新版宽屏右岛放不下、收进 ⋯ 的按钮排最前（顺序 = 岛上的显示顺序）。
@@ -1237,7 +1237,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 返回 false = 这次什么也没下发（JS 的同向补装请求要由调用方复位）。
   bool _slideLyricsWindow({required bool forward, required int anchor}) {
     final InAppWebViewController? lyrics = _lyricsController;
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (lyrics == null ||
         ctrl == null ||
         !_lyricsPageReady ||
@@ -1434,7 +1434,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// JS 看浏览态。
   void _resyncLyricsOverlayToAudio() {
     if (!_lyricsMode) return;
-    final AudiobookPlayerController? controller = _audiobookController;
+    final AudiobookPlayerController? controller = _audiobook.controller;
     if (controller == null) return;
     _syncLyricsOverlayCue(controller, forceReveal: false);
   }
@@ -1494,7 +1494,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       coverPath: coverPath,
     ).items;
     if (items.isEmpty) return;
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     final AudioCue? cue = ctrl == null ? null : _lyricsCurrentAudioCue(ctrl);
     final ReaderFushiSource src = ReaderFushiSource.instance;
     final LyricsIllustrationController illustrations =
@@ -1559,7 +1559,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     if (illustrations == null) return;
     final LyricsBookPosition? position = _lyricsBookPositionOfCue(cue);
     if (position == null) return;
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     final ({int jumpSerial, int audioMs})? last =
         _lyricsIllustrationLastObservation;
     _lyricsIllustrationLastObservation = ctrl == null
@@ -1696,7 +1696,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       ),
     );
     if (!currentLyricsLoad()) return;
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (ctrl != null) _syncLyricsOverlayCue(ctrl, forceReveal: false);
     await _applyLyricsFavorites();
     if (!currentLyricsLoad()) return;
@@ -1957,7 +1957,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
 
   /// 歌词模式的「上 N 句 / 下 N 句」制卡上下文（BUG-3434）。
   ///
-  /// 歌词视图一行就是一条 cue，查词锚点是 [_lookupCue]（歌词查词时取自
+  /// 歌词视图一行就是一条 cue，查词锚点是 [_audiobook.lookupCue]（歌词查词时取自
   /// `__lyricsCueContext.cueIndex`，见 lookup.part.dart）。上下文直接取它在
   /// [_lyricsCueList] 里的相邻 cue——与视频字幕同一个切法 [cueContextNeighbors]，
   /// 不再去正文 WebView 按 DOM 选区切句（歌词模式下正文没有选区，恒为空）。
@@ -1967,11 +1967,11 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 合并成整章区间；无位置的普通字幕还会按文本回落到更早的同文句。
   /// 锚点不在歌词列表里时清空上下文，不拿错位的句子凑数。
   int _setLyricsSentenceContextToDraft(int prevCount, int nextCount) {
-    final AudioCue? anchor = _lookupCue;
+    final AudioCue? anchor = _audiobook.lookupCue;
     final int anchorIndex = anchor == null
         ? -1
         : _lyricsCueList.indexOf(anchor);
-    final AudiobookPlayerController? audioController = _audiobookController;
+    final AudiobookPlayerController? audioController = _audiobook.controller;
     final EpubBook? book = _book;
     final ({List<MiningDraftSentence> prev, List<MiningDraftSentence> next})
     context = cueContextDraftSentences(
@@ -2060,7 +2060,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       // 点在行的字形之外 = 跳到这一句播放（Apple Music / Niratan 点行跳转）。
       case LyricsCueTap():
         final int idx = event.cueIndex;
-        if (_audiobookController == null) return null;
+        if (_audiobook.controller == null) return null;
         if (idx < 0 || idx >= _lyricsCueList.length) return null;
         // BUG-2276：抽屉压着歌词时，这一下是「点遮罩关抽屉」，不是跳播。
         if (_closeSideSheetForWebViewPointer()) return null;
@@ -2069,7 +2069,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         // 重推）：窗口锚点回到播放句，跳到的这句就在窗口里。
         _lyricsJsBrowsing = false;
         unawaited(
-          _audiobookController!.playCueAndContinue(_lyricsCueList[idx]),
+          _audiobook.controller!.playCueAndContinue(_lyricsCueList[idx]),
         );
         _focusOwnership.reclaim(FocusReclaimCause.gesture);
         return null;
@@ -2093,7 +2093,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         if (!_lyricsMode || controller == null) return null;
         // 手动浏览中翻到窗口边缘 = 用户在读歌词。
         if (_lyricsJsBrowsing) _noteLyricsUserActivity();
-        final AudiobookPlayerController? ctrl = _audiobookController;
+        final AudiobookPlayerController? ctrl = _audiobook.controller;
         if (ctrl == null) return null;
         final int viewRel = event.viewIndex;
         final int viewAnchor = viewRel >= 0 && viewRel < _lyricsCueList.length
@@ -2196,7 +2196,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     final FushiShortcutRegistry registry = appModel.shortcutRegistry;
     // ① 位置型：seek 到点击的那一行（只有页内 JS 知道点在哪行）。
     if (isSeekToClickedSentenceButton(registry, button)) {
-      final AudiobookPlayerController? ctrl = _audiobookController;
+      final AudiobookPlayerController? ctrl = _audiobook.controller;
       if (ctrl == null) return;
       final AudioCue? cue = cueForLyricsPointer(
         registry,

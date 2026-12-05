@@ -60,7 +60,7 @@ void main() {
         reason: 'fushi-cue:// 家族与有声书面板「章节」tab 同一口径',
       );
       expect(
-        containsIdentifier(first, '_srtChapterRanges'),
+        containsIdentifierCall(first, 'srtChapterRange'),
         isTrue,
         reason: '独立 SRT 书按分桶首句序号',
       );

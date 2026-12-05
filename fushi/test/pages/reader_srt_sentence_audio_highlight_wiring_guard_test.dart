@@ -48,9 +48,9 @@ void main() {
     );
   });
 
-  test('cue 来源经统一 _loadHighlightCues 取得（SRT/Audiobook 同源判据）', () {
+  test('cue 来源经统一 ReaderAudioCueSet.loadAll 取得（SRT/Audiobook 同源判据）', () {
     expect(
-      prepBody.contains('_loadHighlightCues('),
+      prepBody.contains('_audioCues.loadAll('),
       isTrue,
       reason:
           'SRT 与 Audiobook 两源必须先经统一加载，再走同一 sentenceAudioHighlight 判据，'
@@ -68,8 +68,10 @@ void main() {
     expect(prepBody.contains('payload.add(<String, dynamic>{'), isFalse);
   });
 
-  test('_loadHighlightCues 同时覆盖 SRT 与 Audiobook 两个 cue 源', () {
-    final int loadStart = readerSrc.indexOf('_loadHighlightCues() async {');
+  test('ReaderAudioCueSet.loadAll 同时覆盖 SRT 与 Audiobook 两个 cue 源', () {
+    final int loadStart = readerSrc.indexOf(
+      'Future<List<AudioCue>?> loadAll(FushiDatabase db) async {',
+    );
     expect(loadStart, greaterThanOrEqualTo(0), reason: '统一 cue 加载器必须存在');
     final String loadBody = readerSrc.substring(loadStart, loadStart + 600);
     expect(

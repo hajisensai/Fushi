@@ -1462,7 +1462,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       isCurrent: () => mounted && _navigateGeneration == gen,
       installEngine: () async {
         String? sentenceAudioCuesJson;
-        if (_audiobookController != null) {
+        if (_audiobook.controller != null) {
           sentenceAudioCuesJson = await _prepareSentenceAudioCuesJson();
         }
         ReaderChapterPerfTrace.mark('sentenceAudioCues');
@@ -1477,7 +1477,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
         final ({String script, void Function() commit})? audiobookBridge =
             await _prepareInjectionSideData(
               'audiobookBridge',
-              () async => _audiobookController != null
+              () async => _audiobook.controller != null
                   ? await _prepareAudiobookBridge()
                   : null,
             );
@@ -1571,7 +1571,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
         ReaderChapterSideStep('lyricsRestore', () {
           if (!_pendingLyricsRestore) return;
           _pendingLyricsRestore = false;
-          if (_audiobookController != null && !_lyricsMode) {
+          if (_audiobook.controller != null && !_lyricsMode) {
             unawaited(_toggleLyricsMode());
           }
         }),
@@ -1839,7 +1839,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // WebView 的跨图信号不再重复触发。
       case ReaderImageDetected():
         if (_lyricsMode) return null;
-        _audiobookController?.triggerImagePause();
+        _audiobook.controller?.triggerImagePause();
         return null;
 
       // 文字领读：VN 引擎每次换屏回传当前屏的有声书句子首尾。
@@ -2119,7 +2119,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // [isSeekToClickedSentenceButton] 两侧共用）。仅有声书表面有意义，故仍需
     // controller。
     if (isSeekToClickedSentenceButton(registry, button)) {
-      if (_audiobookController == null) return;
+      if (_audiobook.controller == null) return;
       await _seekToClickedSentence(event.x, event.y);
       return;
     }

@@ -104,7 +104,7 @@ void main() {
       expect(
         corpus,
         contains(
-          'audiobookPlaying: () => _audiobookController?.isPlaying ?? false,',
+          'audiobookPlaying: () => _audiobook.controller?.isPlaying ?? false,',
         ),
         reason: '页面喂进来的必须是控制器的现读播放态',
       );
