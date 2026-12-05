@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/settings/glass_settings_renderer.dart';
 import 'package:fushi/src/settings/material_settings_renderer.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -116,10 +115,7 @@ class _WebBrowserSettingsPageState extends ConsumerState<WebBrowserSettingsPage>
 
   @override
   Widget build(BuildContext context) {
-    final SettingsContext settingsContext = createSettingsContext(
-      appModel: ref.read(appProvider),
-      ref: ref,
-    );
+    final SettingsContext settingsContext = createSettingsContext(ref: ref);
     final SettingsRenderer renderer = resolveSettingsRenderer(context);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {

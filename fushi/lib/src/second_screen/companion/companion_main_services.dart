@@ -263,7 +263,7 @@ companionBridgeProvider = Provider<CompanionBridge>((Ref ref) {
         if (op == null) {
           throw const CtlFailure.conflict('the main screen is not ready');
         }
-        return settingsIndexContext(appModel, op.ref);
+        return settingsIndexContext(op.ref);
       },
       currentContext: () => companionContexts.current,
     ),

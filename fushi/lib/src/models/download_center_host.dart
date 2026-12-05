@@ -924,8 +924,9 @@ class DownloadCenterHost extends ChangeNotifier {
           _downloadCenterStartingSession = null;
         }
       }
-      // 就绪判据（[isEmbeddedTorrentReady]）随服务启动而变：让读它的 UI 重算。
-      notifyListeners();
+      // 就绪判据（[isEmbeddedTorrentReady]）随服务启动而变：让读它的 UI 重算。宿主在启动
+      // 途中已被销毁（进程收尾 / ProviderScope 卸载）时没有要重算的 UI，这次启动随宿主结束。
+      if (!_disposed) notifyListeners();
     }();
     _downloadCenterStartingSession = session;
     return _downloadCenterStarting = starting;
@@ -1987,8 +1988,12 @@ class DownloadCenterHost extends ChangeNotifier {
   /// TODO-1961-a：退出前强制存一次 resume（下次启动据此续传/继续做种）。宿主按它持有的最近
   /// 一次登记剪枝 —— dispose 是同步的，不能在这里重读登记；最多落后一个 tick（20s），代价只是
   /// 某个刚删掉的任务多留一轮 resume 文件，下次启动的剪枝会立刻清掉它。
+  /// [dispose] 过了：在飞的启动收尾时不再通知（[ensureDownloadCenterRunning]）。
+  bool _disposed = false;
+
   @override
   void dispose() {
+    _disposed = true;
     // 查字幕按需建的那套 registry 不属于下载管线（管线关着时它才存在），得单独收。
     _disposeOnDemandSubtitleRegistry();
     _stopTorrentNetworkMonitor();

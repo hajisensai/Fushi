@@ -146,7 +146,6 @@ void main() {
             ref.watch(appProvider);
             ctx = SettingsContext(
               context: context,
-              appModel: app,
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},
@@ -222,7 +221,6 @@ void main() {
           builder: (BuildContext context, WidgetRef ref, Widget? _) {
             ctx = SettingsContext(
               context: context,
-              appModel: app,
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},
@@ -262,7 +260,6 @@ void main() {
               ref.watch(pendingMineCountProvider);
               ctx = SettingsContext(
                 context: context,
-                appModel: app,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},

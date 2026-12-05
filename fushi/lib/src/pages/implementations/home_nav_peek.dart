@@ -1918,7 +1918,6 @@ Future<AdaptiveNavPeekData> _loadSettings({
   if (!context.mounted) return const AdaptiveNavPeekData();
   final SettingsContext settingsContext = SettingsContext(
     context: context,
-    appModel: appModel,
     ref: ref,
     readerSource: ReaderFushiSource.instance,
     refresh: () {},

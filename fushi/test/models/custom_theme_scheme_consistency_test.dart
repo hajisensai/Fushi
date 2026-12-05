@@ -158,6 +158,7 @@ void main() {
       ..themeNotifier = notifier;
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => model)],
         child: MaterialApp(
           theme: notifier.darkTheme,
           home: Scaffold(
@@ -167,7 +168,6 @@ void main() {
                   return buildThemeSelector(
                     SettingsContext(
                       context: context,
-                      appModel: model,
                       ref: ref,
                       readerSource: ReaderFushiSource.instance,
                       refresh: () {},

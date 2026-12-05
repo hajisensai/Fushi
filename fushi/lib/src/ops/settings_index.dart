@@ -33,14 +33,16 @@ import 'package:fushi/src/utils/fushi_localisations.dart';
 
 /// 全局设置上下文（不在任何播放页里）：BuildContext 取主导航器的。主窗口还没
 /// 起来时抛 409。
-SettingsContext settingsIndexContext(AppModel appModel, WidgetRef ref) {
-  final BuildContext? buildContext = appModel.navigatorKey.currentContext;
+SettingsContext settingsIndexContext(WidgetRef ref) {
+  final BuildContext? buildContext = ref
+      .read(appProvider)
+      .navigatorKey
+      .currentContext;
   if (buildContext == null) {
     throw const CtlFailure.conflict('主窗口尚未就绪，稍后再试');
   }
   return SettingsContext(
     context: buildContext,
-    appModel: appModel,
     ref: ref,
     readerSource: ReaderFushiSource.instance,
     refresh: () {},

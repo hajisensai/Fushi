@@ -131,10 +131,7 @@ class _SettingsSearchPageState extends BasePageState<SettingsSearchPage>
 
   @override
   Widget build(BuildContext context) {
-    final SettingsContext settingsContext = createSettingsContext(
-      appModel: appModel,
-      ref: ref,
-    );
+    final SettingsContext settingsContext = createSettingsContext(ref: ref);
     final List<SettingsDestination> destinations =
         buildSettingsSchema(settingsContext)
             .where((SettingsDestination d) => d.isVisible(settingsContext))

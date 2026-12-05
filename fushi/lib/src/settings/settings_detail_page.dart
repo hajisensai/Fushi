@@ -81,10 +81,7 @@ class _SettingsDetailPageState extends BasePageState<SettingsDetailPage>
 
   @override
   Widget build(BuildContext context) {
-    final SettingsContext settingsContext = createSettingsContext(
-      appModel: appModel,
-      ref: ref,
-    );
+    final SettingsContext settingsContext = createSettingsContext(ref: ref);
     final SettingsDestination destination = _freshDestination(settingsContext);
     if (!destination.isVisible(settingsContext)) {
       _popInvisibleDestination();

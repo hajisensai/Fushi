@@ -1714,10 +1714,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
 
   Widget _buildWelcomeStep() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final SettingsContext settingsContext = createSettingsContext(
-      appModel: appModel,
-      ref: ref,
-    );
+    final SettingsContext settingsContext = createSettingsContext(ref: ref);
     return _OnboardingStepList(
       children: <Widget>[
         OnboardingStepHero(

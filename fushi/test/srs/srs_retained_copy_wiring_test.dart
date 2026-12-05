@@ -287,7 +287,6 @@ void main() {
           builder: (BuildContext context, WidgetRef ref, Widget? _) {
             ctx = SettingsContext(
               context: context,
-              appModel: ref.read(appProvider),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},
@@ -353,7 +352,6 @@ void main() {
           builder: (BuildContext context, WidgetRef ref, Widget? _) {
             final SettingsContext ctx = SettingsContext(
               context: context,
-              appModel: ref.read(appProvider),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},
@@ -379,7 +377,6 @@ void main() {
           builder: (BuildContext context, WidgetRef ref, Widget? _) {
             final SettingsContext ctx = SettingsContext(
               context: context,
-              appModel: ref.read(appProvider),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},
