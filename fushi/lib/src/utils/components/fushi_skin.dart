@@ -371,7 +371,7 @@ class FushiRoleIcons {
   /// 更多菜单：Apple 横排三点（moreHoriz）/ M3E 竖排三点（more）。
   final IconData more;
 
-  /// 播放速度：Apple 速度表（CupertinoIcons.speedometer）/ M3E speed_rounded。
+  /// 播放速度：Apple 速度表（CupertinoIcons.speedometer）/ M3E 速度（FushiIcons.speed）。
   final IconData speed;
 
   /// 「没关联上」：M3E 断开的链接（linkOff）；Apple 没有断链字形（它映射成与旁边
@@ -388,7 +388,7 @@ class FushiRoleIcons {
   static const FushiRoleIcons _material = FushiRoleIcons._(
     dragHandle: FushiIcons.dragIndicator,
     more: FushiIcons.more,
-    speed: Icons.speed_rounded,
+    speed: FushiIcons.speed,
     unlinked: FushiIcons.linkOff,
   );
 

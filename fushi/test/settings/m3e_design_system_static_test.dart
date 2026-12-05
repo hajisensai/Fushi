@@ -1473,12 +1473,14 @@ class AnotherPopupPart {
           'Cover decode-failure tile background (surfaceContainerHighest, caller '
           'may override) is cover art — same reviewed exception class as '
           'series_shelf_card.',
-      'lib/src/media/video/video_side_panel.dart':
-          'Shared floating side panel of the video player (subtitle / audio / '
-          'chapter panels): the e-ink side-panel surface (surfaceContainerLow '
-          '+ panel radius; M3E uses the neutral player chrome surface) and the '
-          'Apple sheet title (17 / 15 semibold) are the player overlay chrome, '
-          'drawn over video, not ordinary page chrome.',
+      'lib/src/media/video/video_m3e_panel_theme.dart':
+          'Video player floating-panel contract (VideoPanelSkin, moved out of '
+          'video_side_panel): the Apple sheet title (17 / 15 semibold) is the '
+          'player overlay chrome drawn over video, not ordinary page chrome.',
+      'lib/src/media/audiobook/lyrics_player/lyrics_illustration_view.dart':
+          'Lyrics illustration image decode-failure placeholder '
+          '(surfaceContainerHigh behind the broken-image glyph) is cover art — '
+          'same reviewed exception class as manga_cover_failure.',
       'lib/src/onboarding/recommended_pack_download_mini_bar.dart':
           'Recommended-pack download mini-bar mirrors the now-listening mini-bar '
           'tone-for-tone (MD3 floating surfaceContainerHigh card, Apple 28 clear '
@@ -1658,9 +1660,11 @@ class AnotherPopupPart {
         'fontSize:',
       },
       'lib/src/media/video/graphic_subtitle_ocr.dart': <String>{'fontSize:'},
-      // 面板已带 Apple 分支（_alignPanelScheme），色调容器按判据不再计入。
+      // 波形画布框的 tonal 底读的是面板局部方案（fushiPanelLocalScheme，组件层
+      // 按设计系统给出），属上面理由里的图表内容。
       'lib/src/media/video/subtitle_waveform_align_panel.dart': <String>{
         'BorderRadius.circular(',
+        'surfaceContainerHighest',
       },
       'lib/src/media/video/video_chapter_panel.dart': <String>{'fontSize:'},
       'lib/src/media/video/video_danmaku_text_metrics.dart': <String>{
@@ -1669,9 +1673,15 @@ class AnotherPopupPart {
       'lib/src/media/video/video_episode_panel.dart': <String>{'fontSize:'},
       'lib/src/media/video/video_episode_rail.dart': <String>{'fontSize:'},
       'lib/src/media/video/web_video_mode_chip.dart': <String>{'fontSize:'},
+      // 本文件只是 M3E 分支（Apple 播放器 chrome 在 video_apple_chrome.dart），
+      // 色调容器是半透明深色 chrome 方案的容器，见上面理由。
       'lib/src/media/video/video_m3e_chrome.dart': <String>{
         'BorderRadius.circular(',
         'fontSize:',
+        'surfaceContainerLow',
+        'surfaceContainerLowest',
+        'surfaceContainerHigh',
+        'surfaceContainerHighest',
       },
       'lib/src/media/video/video_quick_settings_sheet.dart': <String>{
         'fontSize:',
@@ -1834,7 +1844,9 @@ class AnotherPopupPart {
       'lib/src/media/manga/manga_cover_failure.dart': <String>{
         'surfaceContainerHighest',
       },
-      'lib/src/media/video/video_side_panel.dart': <String>{'fontSize:'},
+      'lib/src/media/video/video_m3e_panel_theme.dart': <String>{'fontSize:'},
+      'lib/src/media/audiobook/lyrics_player/lyrics_illustration_view.dart':
+          <String>{'surfaceContainerHigh'},
       'lib/src/onboarding/recommended_pack_download_mini_bar.dart': <String>{
         'BorderRadius.circular(',
       },
@@ -1914,6 +1926,7 @@ class AnotherPopupPart {
       },
       'lib/src/media/import/import_source_blocks.dart': <String>{
         'BorderRadius.circular(',
+        'surfaceContainerHighest',
       },
       'lib/src/utils/components/fushi_page_masthead.dart': <String>{
         'fontSize:',
@@ -4444,7 +4457,8 @@ String _withoutTransparentInkHosts(String source) {
 ///   M3E 组件直接读它们是规范用法。但 Apple 设计系统不认这套色调——读它们的文件
 ///   必须同时处理 Apple 分支（`isGlassDesign(` / `appleColorsOf(` /
 ///   `FushiAppleColors`，或经组件层的结构性分派：`FushiSkinSwitch(` /
-///   `fushiPresentBySkin(`），否则 Apple 下会漏出 Material 色调，这类仍判违规。
+///   `fushiPresentBySkin(` / `fushiContractBySkin<`——后者是页面契约的两套整体
+///   实现，Apple 实现与 M3E 实现分写在各自的类里），否则 Apple 下会漏出 Material 色调，这类仍判违规。
 ///   语义色入口 `FushiRoleColors` / `fushiTintedColors(` 不算证据：文件里取一次
 ///   次要文字色，说明不了同文件别处的 `surfaceContainer*` 直读也分了 Apple 外观。
 ///
@@ -4453,7 +4467,7 @@ String _withoutTransparentInkHosts(String source) {
 List<String> _m3eChromeHits(String source, List<String> forbidden) {
   final bool appleAware = RegExp(
     r'isGlassDesign\(|appleColorsOf\(|FushiAppleColors|FushiSkinSwitch\('
-    r'|fushiPresentBySkin\(',
+    r'|fushiPresentBySkin\(|fushiContractBySkin<',
   ).hasMatch(source);
   return _forbiddenChromeHits(source, forbidden)
       .where((String token) {

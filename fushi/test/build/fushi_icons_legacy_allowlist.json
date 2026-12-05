@@ -39,7 +39,7 @@
  "lib/src/creator/fields/term_field.dart": 1,
  "lib/src/floating_ball/app_floating_ball_host.dart": 8,
  "lib/src/media/audiobook/lyrics_player/lyrics_player_md3.dart": 1,
- "lib/src/media/audiobook/lyrics_player/lyrics_speed_panel.dart": 2,
+ "lib/src/media/audiobook/lyrics_player/lyrics_speed_panel.dart": 1,
  "lib/src/media/audiobook/subtitle_rematch.dart": 3,
  "lib/src/media/collections/add_to_collection_dialog.dart": 4,
  "lib/src/media/collections/collection_context_dialog.dart": 5,
