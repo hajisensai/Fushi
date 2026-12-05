@@ -103,7 +103,7 @@ void main() {
       final ReaderPositionRow? pos = await db.getReaderPosition(row.uid);
       expect(pos!.sectionIndex, 0);
       expect(pos.updatedAt, greaterThan(10));
-      final KavitaBookBinding b = (await service.bindingFor('B'))!;
+      final KavitaBookBinding b = (await service.bindings.bindingFor('B'))!;
       expect(b.lastPushedPage, 0);
       // 下次打开：服务器 0 页、本地 0 页 = 不推旧进度。
       expect(
@@ -128,7 +128,7 @@ void main() {
         totalPages: 12,
       );
       expect(await db.getReaderPosition(row.uid), isNull);
-      expect((await service.bindingFor('B'))!.lastPushedPage, 0);
+      expect((await service.bindings.bindingFor('B'))!.lastPushedPage, 0);
     });
 
     test('mark read moves local position and baseline to last page', () async {
@@ -141,7 +141,7 @@ void main() {
       );
       final ReaderPositionRow? pos = await db.getReaderPosition(row.uid);
       expect(pos!.sectionIndex, 11);
-      expect((await service.bindingFor('B'))!.lastPushedPage, 11);
+      expect((await service.bindings.bindingFor('B'))!.lastPushedPage, 11);
     });
 
     test('chapter without a local copy is a no-op', () async {
@@ -152,7 +152,7 @@ void main() {
         read: false,
         totalPages: 12,
       );
-      expect((await service.bindingFor('B'))!.lastPushedPage, 4);
+      expect((await service.bindings.bindingFor('B'))!.lastPushedPage, 4);
     });
   });
 }
