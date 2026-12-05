@@ -5,6 +5,7 @@ lib/src/floating_ball/screen_ocr_picker.dart: 1
 lib/src/lookup/gal_line_tts_settings_page.dart: 1
 lib/src/lookup/lookup_popup_size_preview.dart: 2
 lib/src/media/manga/reader/manga_fushi_page.dart: 5
+lib/src/media/manga/reader/manga_reader_chrome.dart: 24
 lib/src/mining/advanced_mining/advanced_mining_sections.dart: 1
 lib/src/models/fushi_m3e_misc_themes.dart: 2
 lib/src/models/preference_keys.dart: 1

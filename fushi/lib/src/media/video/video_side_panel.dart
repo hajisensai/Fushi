@@ -11,7 +11,6 @@ import 'package:fushi/src/reader/reader_desktop_chrome.dart'
         kReaderPanelCompactWidth,
         ReaderPanelSwitcher,
         ReaderPanelSwitcherRail;
-import 'package:fushi/src/reader/reader_panel_kit.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
@@ -310,8 +309,7 @@ class _VideoTranslucentBottomDrawerState
                     // 头部与内容之间不压分隔线：Apple（iOS 26 sheet）与 M3E
                     // （侧边面板标题直接坐在表面上）都靠留白分区；只有墨水屏
                     // （表面层次塌成同色）保留一条细线。
-                    if (skin.headerDivider)
-                      const FushiDividerControl(height: 1),
+                    ?skin.headerSeparator(),
                     Expanded(child: widget.child),
                   ],
                 ],
@@ -415,25 +413,9 @@ class VideoTranslucentSidePanel extends StatelessWidget {
             softWrap: true,
             style: videoPanelTitleStyle(inner),
           );
-          final IconData? headerIcon = icon;
-          if (headerIcon == null || !VideoPanelSkin.of(inner).tintedPanel) {
-            return label;
-          }
-          final ColorScheme cs = Theme.of(inner).colorScheme;
-          return Row(
-            children: <Widget>[
-              ReaderShapeBadge(
-                icon: headerIcon,
-                size: compact ? 32 : 40,
-                shape: ReaderBadgeShape.cookie9,
-                color: cs.primaryContainer,
-                iconColor: cs.onPrimaryContainer,
-                iconSize: compact ? 18 : 22,
-              ),
-              const SizedBox(width: 14),
-              Expanded(child: label),
-            ],
-          );
+          return VideoPanelSkin.of(
+            inner,
+          ).headerLabel(inner, label: label, icon: icon, compact: compact);
         },
       ),
     );
