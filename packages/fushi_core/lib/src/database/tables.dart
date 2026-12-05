@@ -3059,6 +3059,12 @@ class RemoteAudioBindings extends Table {
   name: 'idx_video_download_jobs_target_source',
   columns: {#targetSourceId},
 )
+// v184：按元数据身份（provider + 外部 id，去空白、大小写不敏感）定向找任务——订阅 / 发现
+// 页的在场判定、发现页字幕搜索与在库状态、首页「已更新未看」都按它查，不再全表扫描
+// （BUG-5873）。表达式与 `getVideoDownloadJobsByMetadataIdentities` 发出的比较逐字相同。
+@TableIndex.sql(
+  'CREATE INDEX idx_video_download_jobs_metadata_identity ON video_download_jobs (lower(trim(metadata_provider)), lower(trim(external_id)))',
+)
 class VideoDownloadJobs extends Table {
   /// 调用方生成的稳定任务 id；不能用自增 id 充当跨崩溃幂等键。
   TextColumn get jobId => text()();

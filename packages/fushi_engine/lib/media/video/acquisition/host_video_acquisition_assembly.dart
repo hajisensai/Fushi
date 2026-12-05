@@ -26,7 +26,56 @@ import 'package:fushi_engine/media/video/download/video_download_subtitle_langua
 import 'package:fushi_engine/media/video/download/video_library_presence.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 
-/// 发现条目的身份与一对 (provider, externalId) 是否是同一部作品。
+/// 有专门 id 字段的跨源身份：这几家只认 [VideoMediaReference] 上的那个字段，
+/// `externalIds` 里同名的条目不算。AniDB 例外：专门字段与 `externalIds['anidb']`
+/// 都认（两条旧匹配器各认其一，合并后取并集，不让任何一处少认）。
+const Set<String> _typedDiscoveryIdentityProviders = <String>{
+  'tmdb',
+  'anilist',
+  'bangumi',
+  'imdb',
+  'tvdb',
+};
+
+/// 发现条目 [reference] 认作「同一部作品」的全部 (provider, externalId) 身份，两边都
+/// 去首尾空白、小写：主身份 `providerId:mediaId`、有专门字段的跨源 id（tmdb / anidb /
+/// anilist / bangumi / imdb / tvdb）、其余 `externalIds` 条目。
+///
+/// 「按发现条目找任务 / 订阅」的唯一口径：[videoDiscoveryIdentityMatches] 就是对它的
+/// 成员判断，按身份查库（`getVideoDownloadJobsByMetadataIdentities`）直接把它当参数，
+/// 不再拿全表在内存里逐行比。
+Set<({String provider, String externalId})> videoDiscoveryIdentityKeys(
+  VideoMediaReference reference,
+) {
+  final Set<({String provider, String externalId})> keys =
+      <({String provider, String externalId})>{};
+  void add(String provider, String? externalId) {
+    final String p = provider.trim().toLowerCase();
+    final String id = externalId?.trim().toLowerCase() ?? '';
+    if (p.isEmpty || id.isEmpty) return;
+    keys.add((provider: p, externalId: id));
+  }
+
+  add(reference.providerId, reference.mediaId);
+  add('tmdb', reference.tmdbId?.toString());
+  add('anidb', reference.anidbId?.toString());
+  add('anilist', reference.anilistId?.toString());
+  add('bangumi', reference.bangumiId?.toString());
+  add('imdb', reference.imdbId);
+  add('tvdb', reference.tvdbId?.toString());
+  for (final MapEntry<String, String> entry in reference.externalIds.entries) {
+    if (_typedDiscoveryIdentityProviders.contains(
+      entry.key.trim().toLowerCase(),
+    )) {
+      continue;
+    }
+    add(entry.key, entry.value);
+  }
+  return keys;
+}
+
+/// 发现条目的身份与一对 (provider, externalId) 是否是同一部作品（[videoDiscoveryIdentityKeys]
+/// 的成员判断）。
 bool videoDiscoveryIdentityMatches(
   VideoMediaReference reference,
   String? provider,
@@ -35,22 +84,9 @@ bool videoDiscoveryIdentityMatches(
   final String normalizedProvider = provider?.trim().toLowerCase() ?? '';
   final String normalizedId = externalId?.trim().toLowerCase() ?? '';
   if (normalizedProvider.isEmpty || normalizedId.isEmpty) return false;
-  if (normalizedProvider == reference.providerId.trim().toLowerCase() &&
-      normalizedId == reference.mediaId.trim().toLowerCase()) {
-    return true;
-  }
-  return switch (normalizedProvider) {
-    'tmdb' => normalizedId == reference.tmdbId?.toString(),
-    'anilist' => normalizedId == reference.anilistId?.toString(),
-    'bangumi' => normalizedId == reference.bangumiId?.toString(),
-    'imdb' => normalizedId == reference.imdbId?.trim().toLowerCase(),
-    'tvdb' => normalizedId == reference.tvdbId?.toString(),
-    _ => reference.externalIds.entries.any(
-      (MapEntry<String, String> entry) =>
-          entry.key.trim().toLowerCase() == normalizedProvider &&
-          entry.value.trim().toLowerCase() == normalizedId,
-    ),
-  };
+  return videoDiscoveryIdentityKeys(
+    reference,
+  ).contains((provider: normalizedProvider, externalId: normalizedId));
 }
 
 /// 宿主上与这部作品同一身份的订阅（启用与否都算）。

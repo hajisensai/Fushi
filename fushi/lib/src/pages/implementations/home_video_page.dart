@@ -1978,9 +1978,34 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         collectionIdByProviderIdentity[key] = cid;
       }
     }
-    final List<VideoDownloadJobRow> jobs = subscriptions.isEmpty
-        ? const <VideoDownloadJobRow>[]
-        : await db.getVideoDownloadJobs();
+    // 只取解析用得到的任务：订阅条目指向的（主键）+ 与订阅同一元数据身份的（v184
+    // 身份索引），不拿全表（BUG-5873）。身份查询是大小写不敏感的候选，精确比对在
+    // [subscribedVideoCollectionIds] 里照旧做。
+    final Map<String, VideoDownloadJobRow> jobsById =
+        <String, VideoDownloadJobRow>{
+          for (final VideoDownloadJobRow job in <VideoDownloadJobRow>[
+            ...await db.getVideoDownloadJobsByIds(<String>[
+              for (final List<VideoDownloadSubscriptionItemRow> items
+                  in itemsBySubscription.values)
+                for (final VideoDownloadSubscriptionItemRow item in items)
+                  ?item.jobId,
+            ]),
+            ...await db.getVideoDownloadJobsByMetadataIdentities(
+              <({String provider, String externalId})>[
+                for (final VideoDownloadSubscriptionRow sub in subscriptions)
+                  if ((sub.metadataProvider, sub.externalId) case (
+                    final String provider,
+                    final String externalId,
+                  ))
+                    (provider: provider, externalId: externalId),
+              ],
+            ),
+          ])
+            job.jobId: job,
+        };
+    final List<VideoDownloadJobRow> jobs = jobsById.values.toList(
+      growable: false,
+    );
     return subscribedVideoCollectionIds(
       subscriptions: subscriptions,
       itemsBySubscription: itemsBySubscription,

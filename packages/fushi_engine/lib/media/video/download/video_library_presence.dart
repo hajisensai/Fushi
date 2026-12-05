@@ -113,10 +113,16 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
     );
   }
   final Set<String> result = <String>{};
+  // 索引查出的是大小写不敏感的候选；外部 id 在这里区分大小写，逐行再判一次。
   bool sameIdentity(VideoDownloadJobRow job) =>
       job.metadataProvider?.trim().toLowerCase() == provider &&
       job.externalId?.trim() == normalizedExternalId;
-  for (final VideoDownloadJobRow job in await database.getVideoDownloadJobs()) {
+  for (final VideoDownloadJobRow job
+      in await database.getVideoDownloadJobsByMetadataIdentities(
+        <({String provider, String externalId})>[
+          (provider: provider, externalId: normalizedExternalId),
+        ],
+      )) {
     // 只有 active / completed 的任务才算「这一集的文件已经有人管」。
     //
     // 这份判据与订阅侧的 `subscriptionItemStillClaimed` **不同**且有意不同：

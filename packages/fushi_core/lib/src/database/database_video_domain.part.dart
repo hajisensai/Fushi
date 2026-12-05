@@ -2011,6 +2011,50 @@ mixin _FushiDbVideoDomain
     return out;
   }
 
+  /// 元数据身份（`metadata_provider` + `external_id`）命中 [identities] 任一的任务，两边
+  /// 都去首尾空格、大小写不敏感比较；走 v184 的 `idx_video_download_jobs_metadata_identity`
+  /// 表达式索引（`lower(trim(…))`，与这里发出的比较逐字相同，改一边必须改另一边）。
+  ///
+  /// 这是「按身份找」的**候选集**：SQLite 的 `trim` / `lower` 只认 ASCII 空格与字母，调用方
+  /// 自己的身份口径（比如外部 id 区分大小写）在返回的行上再判一次。空 provider / 空 id 的
+  /// 身份忽略。顺序同 [getVideoDownloadJobs]。
+  Future<List<VideoDownloadJobRow>> getVideoDownloadJobsByMetadataIdentities(
+    Iterable<({String provider, String externalId})> identities,
+  ) async {
+    final List<({String provider, String externalId})> keys =
+        <({String provider, String externalId})>{
+          for (final ({String provider, String externalId}) identity
+              in identities)
+            if (identity.provider.trim().isNotEmpty &&
+                identity.externalId.trim().isNotEmpty)
+              (
+                provider: identity.provider.trim().toLowerCase(),
+                externalId: identity.externalId.trim().toLowerCase(),
+              ),
+        }.toList();
+    if (keys.isEmpty) return const <VideoDownloadJobRow>[];
+    final List<VideoDownloadJobRow> out = <VideoDownloadJobRow>[];
+    // 每个身份两个绑定参数，SQLite 绑定参数上限按 900 一批。
+    for (int start = 0; start < keys.length; start += 450) {
+      final List<({String provider, String externalId})> chunk = keys.sublist(
+        start,
+        (start + 450).clamp(0, keys.length),
+      );
+      out.addAll(
+        await (select(videoDownloadJobs)..where(
+              ($VideoDownloadJobsTable t) => Expression.or(<Expression<bool>>[
+                for (final ({String provider, String externalId}) key in chunk)
+                  t.metadataProvider.trim().lower().equals(key.provider) &
+                      t.externalId.trim().lower().equals(key.externalId),
+              ]),
+            ))
+            .get(),
+      );
+    }
+    out.sort(_compareVideoDownloadJobs);
+    return out;
+  }
+
   /// 目标来源已解除绑定（来源被删，外键置空）或不在 [liveSourceIds] 里的已完成任务。
   Future<List<VideoDownloadJobRow>> getCompletedVideoDownloadJobsOutsideSources(
     Set<int> liveSourceIds,

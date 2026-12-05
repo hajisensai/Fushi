@@ -241,6 +241,43 @@ void main() {
     expect(presence.managedEpisodeKeys, isEmpty);
   });
 
+  test(
+    'identity padding / provider case still match; external id stays case-sensitive',
+    () async {
+      // BUG-5873：任务改按身份索引查（大小写不敏感候选），判据口径不变。
+      final FushiDatabase database = await _openDatabase();
+      await _insertJob(
+        database,
+        jobId: 'job-padded',
+        lifecycle: VideoDownloadJobLifecycle.completed,
+        provider: ' ${_provider.toUpperCase()} ',
+        externalId: ' $_externalId ',
+      );
+      await _insertJobFile(
+        database,
+        jobId: 'job-padded',
+        season: 1,
+        episode: 2,
+      );
+      await _insertJob(
+        database,
+        jobId: 'job-upper-id',
+        lifecycle: VideoDownloadJobLifecycle.completed,
+        externalId: _externalId.toUpperCase(),
+      );
+      await _insertJobFile(
+        database,
+        jobId: 'job-upper-id',
+        season: 1,
+        episode: 3,
+      );
+
+      final VideoLibraryPresence presence = await _resolve(database);
+
+      expect(presence.managedEpisodeKeys, <String>{'S01E02'});
+    },
+  );
+
   test('library collection episodes are parsed from file names', () async {
     final FushiDatabase database = await _openDatabase();
     final ({int workId, int collectionId}) ids = await _insertLibraryWork(

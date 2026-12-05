@@ -43,7 +43,7 @@
 |---|:--:|:--:|---|
 | [BUG-5875](bugs/BUG-5875-surface-scope-form-probe-skin-branch.md) | 🚧 | 🚧 | surface-scope-form-probe-skin-branch |
 | [BUG-5874](bugs/BUG-5874-reader-panel-kit-duplicate.md) | 🚧 | 🚧 | reader-panel-kit-duplicate |
-| [BUG-5873](bugs/BUG-5873-download-jobs-identity-full-scan.md) | 🚧 | 🚧 | download-jobs-identity-full-scan |
+| [BUG-5873](bugs/BUG-5873-download-jobs-identity-full-scan.md) | ✅ | ✅ | download-jobs-identity-full-scan |
 | [BUG-5872](bugs/BUG-5872-app-model-local-audio-owned-slot.md) | 🚧 | 🚧 | app-model-local-audio-owned-slot |
 | [BUG-5871](bugs/BUG-5871-skin-ratchet-misses-ctor-param-and-trait-set.md) | ✅ | ✅ | skin-ratchet-misses-ctor-param-and-trait-set |
 | [BUG-5870](bugs/BUG-5870-app-icon-probe-sync-notify-in-build.md) | ✅ | ✅ | 应用图标网格 initState 在 Windows 上同步改全局 appIconCustomSupported，构建期触发 ListenableBuilder 重建（settings_schema_coverage 本机红） |

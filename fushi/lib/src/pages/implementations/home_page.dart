@@ -3300,7 +3300,10 @@ class _HomePageState extends BasePageState<HomePage>
     final VideoDownloadPipelineService? pipeline =
         appModelNoUpdate.downloadCenter.videoDownloadPipelineService;
     final List<VideoDownloadJobRow> attachableJobs =
-        (await appModelNoUpdate.database.getVideoDownloadJobs())
+        (await appModelNoUpdate.database
+                .getVideoDownloadJobsByMetadataIdentities(
+                  videoDiscoveryIdentityKeys(item.reference),
+                ))
             .where(
               (VideoDownloadJobRow job) =>
                   isAttachableVideoDownloadJob(job, item.reference),
@@ -3488,7 +3491,10 @@ class _HomePageState extends BasePageState<HomePage>
     VideoMediaReference reference,
   ) async {
     final List<VideoDownloadJobRow> jobs =
-        (await appModelNoUpdate.database.getVideoDownloadJobs())
+        (await appModelNoUpdate.database
+                .getVideoDownloadJobsByMetadataIdentities(
+                  videoDiscoveryIdentityKeys(reference),
+                ))
             .where(
               (VideoDownloadJobRow row) => _discoveryIdentityMatches(
                 reference,
