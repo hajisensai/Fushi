@@ -62,6 +62,26 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     },
   );
 
+  /// 把来源 [id] 的根（`media_sources.root_path`，本地来源根的定义）改成 [rootPath]：
+  /// 来源目录整体搬了家（服务端数据目录换机恢复、布局步骤搬目录）。来源下的文件存的是相对
+  /// 来源根的 `fushi-src://<id>/…`，不用动；返回时根注册表已按新根解析（同一事务里接着
+  /// 写的路径按新根判），跨进程水位同时抬一次，别的进程按水位重读。
+  ///
+  /// 根由来源行的 `transport` / `root_path` 定义，改它们只经这里与 [insertMediaSource]（lint
+  /// `fushi_source_root_via_registry`）：绕过写入口的改行不通知根注册表，进程内已解析的路径
+  /// 仍按旧根解析，直到重开库（BUG-5857）。来源不存在时什么都不写，返回 false。
+  Future<bool> relocateMediaSourceRoot(int id, String rootPath) => transaction(
+    () async {
+      final int changed =
+          await (update(mediaSources)..where((t) => t.id.equals(id))).write(
+            MediaSourcesCompanion(rootPath: Value<String>(rootPath)),
+          );
+      if (changed == 0) return false;
+      await (this as FushiDatabase)._noteDefinedRootsChanged(bumpVersion: true);
+      return true;
+    },
+  );
+
   /// 全部来源，按 sortOrder 升序、id 升序（列表稳定排序）。
   Future<List<MediaSourceRow>> getAllMediaSources() =>
       (select(mediaSources)..orderBy([

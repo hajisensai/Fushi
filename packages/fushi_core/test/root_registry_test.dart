@@ -464,6 +464,25 @@ void main() {
       );
     });
 
+    // BUG-5857：服务端恢复 / 布局步骤搬来源目录后改根，以前用裸 SQL 改 root_path，注册表要
+    // 到重开库才知道。改根写入口返回时注册表已按新根解析，并抬跨进程水位。
+    test('relocateMediaSourceRoot 返回时注册表已按新根解析，并抬跨进程水位', () async {
+      final int id = await db.insertMediaSource(local('/old/anime'));
+      final StoredPath file = StoredPath.inSource(id, 's1/e1.mkv');
+      expect(rootRegistry.resolve(file), '/old/anime/s1/e1.mkv');
+      final String? before = await db.getPref(FushiDatabase.prefsVersionKey);
+
+      expect(await db.relocateMediaSourceRoot(id, '/new/anime'), isTrue);
+      expect(rootRegistry.resolve(file), '/new/anime/s1/e1.mkv');
+      expect(
+        rootRegistry.toStored('/new/anime/s2/e1.mkv'),
+        StoredPath.inSource(id, 's2/e1.mkv'),
+      );
+      expect(await db.getPref(FushiDatabase.prefsVersionKey), isNot(before));
+      // 不存在的来源：什么都不写。
+      expect(await db.relocateMediaSourceRoot(id + 100, '/x'), isFalse);
+    });
+
     test('事务里插来源：同一事务接着写的路径按新根判；回滚后注册表退回库里的真值', () async {
       await expectLater(
         db.transaction(() async {

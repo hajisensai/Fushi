@@ -637,10 +637,7 @@ Future<void> _rebaseSourceRoots(
     if (row.transport != 'local' || row.rootPath.isEmpty) continue;
     final String rebased = _rebaseIntoDataDir(row.rootPath, from: from, to: to);
     if (rebased == row.rootPath) continue;
-    await db.customStatement(
-      'UPDATE media_sources SET root_path = ? WHERE id = ?',
-      <Object?>[rebased, row.id],
-    );
+    await db.relocateMediaSourceRoot(row.id, rebased);
   }
 }
 
