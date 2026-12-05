@@ -55,6 +55,12 @@ String videoEpisodeToken(int season, int episode, {int? lastEpisode}) {
   return '$first-E${videoNumberToken(lastEpisode)}';
 }
 
+/// 展示用的简短集记号（不补零）：有季号 `S1E2`，没有季号 `E2`。媒体服务器（Jellyfin /
+/// Plex）与在线源条目的书名 / 标题用；磁盘命名与持久键不用它（那两处要补零，见
+/// [videoEpisodeToken] 与 `videoEpisodeKey`）。
+String videoEpisodeShortLabel({required int episode, int? season}) =>
+    season == null ? 'E$episode' : 'S${season}E$episode';
+
 /// 分集文件名主干（不含扩展名）：`作品目录名 - S01E02`。
 String videoEpisodeFileStem(
   String workDirectoryName,
