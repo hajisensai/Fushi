@@ -2851,6 +2851,16 @@ abstract final class VideoDownloadJobStage {
   static const String subtitle = 'subtitle';
   static const String import = 'import';
   static const String scrape = 'scrape';
+
+  /// 全部取值（与表上 `stage` 的 CHECK 同一组）；管线的阶段处理器登记表按它核对覆盖。
+  static const List<String> values = <String>[
+    enqueue,
+    download,
+    organize,
+    subtitle,
+    import,
+    scrape,
+  ];
 }
 
 /// 文件还没进受管来源的阶段：种子排队中或下载中（BUG-2755）。改订阅目标来源时
@@ -3037,6 +3047,18 @@ class RemoteAudioBindings extends Table {
 @TableIndex.sql(
   'CREATE UNIQUE INDEX idx_video_download_jobs_fingerprint_torrent ON video_download_jobs (fingerprint, torrent_hash) WHERE torrent_hash IS NOT NULL',
 )
+// v184：按种子身份（hash / 后端任务 id，大小写不敏感）定向找任务，不再全表扫描；目标来源
+// 索引服务按来源改绑 / 清理的语句与删来源时外键 SET NULL 的子表查找。
+@TableIndex.sql(
+  'CREATE INDEX idx_video_download_jobs_torrent_hash ON video_download_jobs (lower(torrent_hash)) WHERE torrent_hash IS NOT NULL',
+)
+@TableIndex.sql(
+  'CREATE INDEX idx_video_download_jobs_backend_task_id ON video_download_jobs (lower(backend_task_id)) WHERE backend_task_id IS NOT NULL',
+)
+@TableIndex(
+  name: 'idx_video_download_jobs_target_source',
+  columns: {#targetSourceId},
+)
 class VideoDownloadJobs extends Table {
   /// 调用方生成的稳定任务 id；不能用自增 id 充当跨崩溃幂等键。
   TextColumn get jobId => text()();
@@ -3091,6 +3113,12 @@ class VideoDownloadJobs extends Table {
       text().withDefault(const Constant('library'))();
   TextColumn get subtitlePolicy =>
       text().withDefault(const Constant('bestEffort'))();
+
+  /// v184：整理阶段认出的发布载荷形态（引擎 `ReleasePayload` 的 `.stored`：`loose` /
+  /// `disc` / `siblingWorks` / `collectionPack`）。NULL = 还没整理（入队 / 下载阶段），或
+  /// 不落视频库的形态（发现导入 / 只下载）。整理之后的入库、字幕、删除、补救只读它，
+  /// 不再从文件行反推形态。
+  TextColumn get releasePayload => text().nullable()();
 
   /// 下载后端观察到的保存根与最终应落到 source library 下的相对根。
   TextColumn get observedSavePath =>

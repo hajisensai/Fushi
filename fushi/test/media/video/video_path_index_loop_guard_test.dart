@@ -32,6 +32,9 @@ void main() {
     final String src =
         <String>[
               'video_download_pipeline_service.dart',
+              'video_download_pipeline/stages.part.dart',
+              'video_download_pipeline/stage_enqueue.part.dart',
+              'video_download_pipeline/stage_download.part.dart',
               'video_download_pipeline/library_video_stages.part.dart',
               'video_download_pipeline/legacy_video_stages.part.dart',
               'video_download_pipeline/discovery_pack_stages.part.dart',

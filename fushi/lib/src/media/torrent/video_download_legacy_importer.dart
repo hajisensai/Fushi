@@ -47,6 +47,8 @@ import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart'
     show DiscoveryMediaKind;
+import 'package:fushi_engine/media/video/download/release_payload.dart'
+    show LooseReleasePayload;
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart'
@@ -864,6 +866,14 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
         ),
         observedSavePath: Value<StoredPath?>(
           rootRegistry.toStoredNullable(_nonEmpty(binding?.observedSavePath)),
+        ),
+        // 已入库的旧计划直接停在终点阶段，不再经过整理：发布载荷按散装记（旧计划
+        // 不认原盘、不分并列作品），与 v184 对存量旧计划的回填同一口径。
+        releasePayload: Value<String?>(
+          discoveryKind == null &&
+                  _legacyPlanStage(plan) == VideoDownloadJobStage.scrape
+              ? const LooseReleasePayload().stored
+              : null,
         ),
         lifecycle: Value<String>(lifecycle),
         stage: Value<String>(_legacyPlanStage(plan)),

@@ -182,6 +182,8 @@ void main() {
         subtitlePolicy: const Value<String>('bestEffort'),
         lifecycle: const Value<String>(VideoDownloadJobLifecycle.active),
         stage: const Value<String>(VideoDownloadJobStage.subtitle),
+        // 整理阶段落库的发布载荷（v184）：散装。
+        releasePayload: const Value<String?>('loose'),
         createdAt: now,
         updatedAt: now,
       ),
