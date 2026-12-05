@@ -143,9 +143,10 @@ void main() {
       expect(keepAlive.events, isNot(contains('stop')));
 
       gate.complete();
-      await _waitFor(() => queue.tasks.single.isFinished);
-      expect(keepAlive.events.last, 'stop');
+      // 等被测的那件事本身（撤保活），再看它撤在任务结束之后、且只撤一次。
+      await _waitFor(() => keepAlive.events.last == 'stop');
       expect(keepAlive.events.where((String e) => e == 'stop'), hasLength(1));
+      expect(queue.tasks.single.isFinished, isTrue);
     });
 
     test('多个任务：标题报汇总，全部结束才撤', () async {
@@ -164,11 +165,13 @@ void main() {
       expect(keepAlive.events.last, startsWith('update:'));
 
       gate.complete();
-      await _waitFor(
-        () => queue.tasks.every((DiscoveryDownloadTask t) => t.isFinished),
-      );
+      // 等被测的那件事本身（撤保活），再看它撤在全部任务结束之后、且只撤一次。
+      await _waitFor(() => keepAlive.events.last == 'stop');
       expect(keepAlive.events.where((String e) => e == 'stop'), hasLength(1));
-      expect(keepAlive.events.last, 'stop');
+      expect(
+        queue.tasks.every((DiscoveryDownloadTask t) => t.isFinished),
+        isTrue,
+      );
     });
 
     test('dispose 时有未结束任务 → 撤保活', () async {

@@ -45,7 +45,7 @@
 | [BUG-5858](bugs/BUG-5858-drift-zone-key-root-registry.md) | 🚧 | 🚧 | drift-zone-key-root-registry |
 | [BUG-5857](bugs/BUG-5857-server-root-path-raw-update-bypasses-root-registry.md) | 🚧 | 🚧 | server-root-path-raw-update-bypasses-root-registry |
 | [BUG-5856](bugs/BUG-5856-dist-worker-prepare-python-missing.md) | ✅ | ✅ | dist-worker-prepare-python-missing |
-| [BUG-5855](bugs/BUG-5855-test-wait-wrong-condition-inventory.md) | 🚧 | 🚧 | test-wait-wrong-condition-inventory |
+| [BUG-5855](bugs/BUG-5855-test-wait-wrong-condition-inventory.md) | ✅ | ✅ | 测试等待的条件与紧随断言读的状态错位、testWidgets 里调 untilReal* 挂死 |
 | [BUG-5854](bugs/BUG-5854-download-ops-guard-backend-unavailable.md) | 🚧 | 🚧 | download-ops-guard-backend-unavailable |
 | [BUG-5853](bugs/BUG-5853-widget-test-db-close-hangs-on-drift-opening-lock-in-dead-fakeasync.md) | 🚧 | 🚧 | widget-test-db-close-hangs-on-drift-opening-lock-in-dead-fakeasync |
 | [BUG-5852](bugs/BUG-5852-reader-test-harness-hand-listed-engine-modules.md) | 🚧 | ✅ | 阅读器 JS 测试夹具各自手写引擎模块装配表，与 install.js 脱节（selection.js 委托判据后整批红） |

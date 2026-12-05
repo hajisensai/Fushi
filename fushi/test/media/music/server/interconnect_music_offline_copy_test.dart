@@ -172,6 +172,7 @@ void main() {
       MusicServerDownloadStart.started,
     );
     // 等索引发出变化信号再判，不按墙钟预算轮询（满载时 1 秒预算会伪红）。
+    // 屏障：下载先向 host 签票取流、写完才落进索引。
     await untilListenable(
       Listenable.merge(<Listenable>[index, downloads]),
       () => index.isDownloaded('host-uid'),

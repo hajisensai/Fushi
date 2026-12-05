@@ -76,7 +76,7 @@ void main() {
     );
     await controller.selectTextThread(5);
     await waitUntil(() => service.entries.isNotEmpty);
-    // 让几轮 poll 走完：同一句还没有后续台词，状态必须停在「匹配中」。
+    // 屏障：让几轮 poll 走完——同一句还没有后续台词，状态必须停在「匹配中」。
     await waitUntil(() => engine.pollCalls > 5);
 
     TexthookerLineEntry first = service.entries.single;

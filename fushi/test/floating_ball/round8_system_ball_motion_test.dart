@@ -179,6 +179,7 @@ void main() {
         },
       ),
     );
+    // 屏障：failure 与 finished 在同一个回调里同步写下。
     await pumpRealUntil(
       tester,
       () => finished,
@@ -262,6 +263,7 @@ void main() {
         await tester.runAsync(
           () async => setting.onChanged(settingsContext, shown),
         );
+        // 屏障：这次原生 start 由上面的设置改动触发，start 到了设置值必已落定。
         await expectStarts(tester, count + 1);
         expect(setting.value(settingsContext), shown);
         expect(
@@ -313,6 +315,7 @@ void main() {
       await tester.runAsync(
         () async => setting.onChanged(settingsContext, value),
       );
+      // 屏障：这次原生 start 由上面的设置改动触发，start 到了设置值必已落定。
       await expectStarts(tester, count + 1);
       expect(setting.selected(settingsContext), value);
       expect(prefs.floatingBallTapAction, value);
@@ -353,6 +356,7 @@ void main() {
     for (final bool on in <bool>[false, true]) {
       final int count = starts.length;
       await tester.runAsync(() async => setting.onChanged(settingsContext, on));
+      // 屏障：这次原生 start 由上面的设置改动触发，start 到了偏好必已落定。
       await expectStarts(tester, count + 1);
       expect(prefs.floatingBallSystemOpenApp, on);
       expect(starts.last['showOpenApp'], on);

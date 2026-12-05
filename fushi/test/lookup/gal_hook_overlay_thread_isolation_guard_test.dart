@@ -160,6 +160,7 @@ void main() {
       textThreadKey: 'luna:first',
       nativeTextThreadId: 11,
     )!;
+    // 屏障：行按追加顺序消费，屏障行上屏时无身份行已处理完（见上）。
     await waitUntil(() => controller.displayedLineId == barrier.id);
 
     expect(
