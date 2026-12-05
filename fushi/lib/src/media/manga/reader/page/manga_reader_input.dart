@@ -57,7 +57,8 @@ enum MangaReaderInputAction {
   toggleStudyClock,
 
   /// 当前页书签加 / 删（快捷键 [ShortcutAction.mangaToggleBookmark]，反馈
-  /// FhspOXxPl_）。与书签面板「当前页」那一行同一执行体 `_toggleBookmarkHere`。
+  /// FhspOXxPl_）。与书签面板「当前页」那一行同一执行体
+  /// `MangaBookmarksController.toggle`。
   toggleBookmark,
 
   /// 逐格读（气泡聚焦）进 / 出（快捷键 [ShortcutAction.mangaToggleBubbleFocus]，

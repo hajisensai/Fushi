@@ -102,11 +102,14 @@ void main() {
       final String activity = methodBody(study, '  void touch() =>');
       expect(activity, contains('_clock?.touch();'));
       expect(activity, isNot(contains('_ledger')), reason: '缩放 / 平移不改位置，不碰账本');
+      // 页内 JS 消息归 MangaWebViewBridge（L4 第三轮）。
       expect(
-        src,
+        File(
+          'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
+        ).readAsStringSync().replaceAll('\r\n', '\n'),
         contains(
           "handlerName: 'onMangaUserActivity',\n"
-          '          callback: (List<dynamic> _) => _study.touch(),',
+          '      callback: (List<dynamic> _) => _study.touch(),',
         ),
       );
       final String exec = methodBody(input, '  void execute(');
