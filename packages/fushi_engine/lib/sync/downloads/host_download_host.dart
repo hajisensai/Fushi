@@ -82,7 +82,9 @@ abstract interface class HostDownloadHost {
   /// 删除任务，返回实际是否连已下载数据一起删了。[deleteFiles] 是调用方的显式选择
   /// （`DELETE …?deleteFiles=`）：给了就按它删 / 留；null = 调用方没表态（旧客户端、
   /// WebUI），各 host 保持各自的历史缺省（app 当 host 只移出列表，无头服务端连数据
-  /// 一起删，BUG-3437）。
+  /// 一起删，BUG-3437）。任务行已删、但有已下载文件被占用没删掉时抛管线的
+  /// `VideoDownloadJobFilesNotDeleted`；操作门面（`HostDownloadOpFacade.delete`）把它收成
+  /// `deletedFiles: false` + 没删掉的文件清单的 200 回包（BUG-5864），不当错误。
   Future<bool> deleteJob(String jobId, {bool? deleteFiles});
 }
 
