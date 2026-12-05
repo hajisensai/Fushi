@@ -7,8 +7,6 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show configuredDictionaryFontPaths;
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show isValidFontData;
 import 'package:fushi/src/reader/font_catalog.dart';
 import 'package:fushi/src/reader/font_download_service.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
