@@ -144,7 +144,10 @@ void main() {
         isFalse,
       );
       expect(
-        dolbyVisionColorsUnsupported(isApple: true, sourceDolbyVision: true),
+        dolbyVisionColorsUnsupported(
+          isApplePlatform: true,
+          sourceDolbyVision: true,
+        ),
         isFalse,
       );
       expect(

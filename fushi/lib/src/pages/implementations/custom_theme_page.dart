@@ -816,7 +816,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
         key: const ValueKey<String>('custom-theme-ai-card'),
         pressScale: false,
         borderRadius: BorderRadius.circular(
-          SettingsKitRadii.card(SettingsKitStyle.of(context)),
+          SettingsKitStyle.of(context).cardRadius,
         ),
         padding: EdgeInsets.all(gap + gap / 2),
         child: Column(
@@ -1326,7 +1326,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
       key: const ValueKey<String>('custom-theme-header'),
       tone: FushiCardTone.primary,
       pressScale: false,
-      borderRadius: BorderRadius.circular(SettingsKitRadii.container(style)),
+      borderRadius: BorderRadius.circular(style.containerRadius),
       padding: EdgeInsets.all(tokens.spacing.card),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1565,7 +1565,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
           selected: _selectedRole == _ThemeRole.accent,
           color: _selectedRole == _ThemeRole.accent ? null : style.tileFill,
           borderRadius: BorderRadius.circular(
-            SettingsKitRadii.card(SettingsKitStyle.of(context)),
+            SettingsKitStyle.of(context).cardRadius,
           ),
           padding: EdgeInsets.all(gap + gap / 2),
           onTap: locked ? null : () => unawaited(_openRole(_ThemeRole.accent)),
@@ -1830,7 +1830,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
           selected: selected,
           color: selected ? null : style.tileFill,
           borderRadius: BorderRadius.circular(
-            SettingsKitRadii.card(SettingsKitStyle.of(context)),
+            SettingsKitStyle.of(context).cardRadius,
           ),
           padding: EdgeInsets.all(gap + gap / 2),
           onTap: () => unawaited(_openRole(role)),
@@ -2114,7 +2114,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
       decoration: BoxDecoration(
         color: cs.surface,
         borderRadius: BorderRadius.circular(
-          SettingsKitRadii.container(SettingsKitStyle.of(context)),
+          SettingsKitStyle.of(context).containerRadius,
         ),
         border: Border.all(color: cs.outlineVariant),
       ),
@@ -2676,7 +2676,7 @@ class _ThemeColorPickerState extends State<_ThemeColorPicker> {
       children: <Widget>[
         ClipRRect(
           borderRadius: BorderRadius.circular(
-            SettingsKitRadii.small(SettingsKitStyle.of(context)),
+            SettingsKitStyle.of(context).smallRadius,
           ),
           child: SizedBox(
             height: 160,

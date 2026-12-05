@@ -1092,8 +1092,8 @@ String mangaWindowDocument(
       '.manga-zoom-page{overflow:hidden;}'
       '$reserveCss'
       // 浮层角上的按钮：左上「×」收起（manga_bubble_zoom_js.dart）、右上「⤢ 逐格读」
-      // （manga_bubble_focus_js.dart）。外观按设计系统分 MD3 / Apple，见 [mangaBubbleZoomButtonCss]。
-      '${(bubbleZoomButtonCss ?? _mangaMaterialBubbleZoomButtonCss)(einkMode: preferences.einkMode, motionMs: bubbleZoomCloseMs)}'
+      // （manga_bubble_focus_js.dart）。外观按设计系统分 MD3 / Apple，见 [mangaMaterialBubbleZoomButtonCss]。
+      '${(bubbleZoomButtonCss ?? mangaMaterialBubbleZoomButtonCss)(einkMode: preferences.einkMode, motionMs: bubbleZoomCloseMs)}'
       // 逐格读压暗：一个与当前气泡同大的透明洞，四周用超大 box-shadow 压暗。
       '.manga-focus-dim{position:fixed;pointer-events:none;z-index:5;border-radius:12px;'
       'outline:2px solid rgba(255,196,0,.9);}'
@@ -4012,13 +4012,3 @@ String _fitQualityQuery(MangaReaderPreferences preferences) {
   ).urlValue;
   return value == null ? '' : '&$kMangaFitEnhancedQueryParam=$value';
 }
-
-/// 没给外观时的浮层按钮样式（MD3）。
-String _mangaMaterialBubbleZoomButtonCss({
-  required bool einkMode,
-  required int motionMs,
-}) => mangaBubbleZoomButtonCss(
-  einkMode: einkMode,
-  appleStyle: false,
-  motionMs: motionMs,
-);

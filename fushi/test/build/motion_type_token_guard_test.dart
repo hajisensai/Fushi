@@ -1100,7 +1100,7 @@ _registeredUngatedMotion = <String, ({int count, String why})>{
   ),
   'lib/src/pages/implementations/home_widget_grid.dart': (
     count: 1,
-    why: '编辑态抖动只在 fushiMotionEnabled 时 repeat（_syncJiggle）',
+    why: '编辑态抖动只在 fushiMotionEnabled 时 repeat（_WidgetGridSkin.driveEditJiggle）',
   ),
   'lib/src/pages/implementations/music/music_cd_detail.dart': (
     count: 1,

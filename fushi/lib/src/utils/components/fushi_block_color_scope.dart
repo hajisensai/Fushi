@@ -109,6 +109,21 @@ FushiAppleColors fushiBlockAppleColors(
   );
 }
 
+/// 块配色 [colors] 下要追加进 [base] 主题扩展表的 Apple 色板：主题挂了 Apple 色板
+/// （Apple 设计系统）时是一份块配色版（[fushiBlockAppleColors]），没挂时为空。
+/// ThemeData 按扩展类型建表、后者覆盖前者，调用方
+/// `base.extensions.values.followedBy(...)` 即替换。挂没挂只在组件层判：功能页读
+/// `extension<FushiAppleColors>()` 判 null 等于判皮肤（皮肤分支外泄守卫计数）。
+List<FushiAppleColors> fushiBlockAppleColorsOverride(
+  ThemeData base,
+  FushiCoverBlockColors colors,
+) {
+  final FushiAppleColors? apple = base.extension<FushiAppleColors>();
+  return <FushiAppleColors>[
+    if (apple != null) fushiBlockAppleColors(apple, colors),
+  ];
+}
+
 final Expando<Map<(int, int, int), ThemeData>> _blockThemes =
     Expando<Map<(int, int, int), ThemeData>>('fushiBlockThemes');
 

@@ -808,15 +808,14 @@ class _VideoRemoteKeepAliveState extends State<_VideoRemoteKeepAlive>
 
 /// 遥控页按设计系统的整页外观：M3E 按封面取色重配主题、铺流动网格底；Apple 保持
 /// 应用主题、页底是 surface 实色。
-sealed class _RemoteSkin implements FushiSkinContract {
+sealed class _RemoteSkin implements FushiSkinStyle {
   const _RemoteSkin();
 
-  static _RemoteSkin of(BuildContext context) =>
-      fushiContractBySkin<_RemoteSkin>(
-        context,
-        material: () => const _MaterialRemoteSkin(),
-        apple: () => const _AppleRemoteSkin(),
-      );
+  static _RemoteSkin of(BuildContext context) => fushiStyleBySkin<_RemoteSkin>(
+    context,
+    material: () => const _MaterialRemoteSkin(),
+    apple: () => const _AppleRemoteSkin(),
+  );
 
   /// 跟随封面取色：要按封面换色的外观才去取（[resolve] 发起异步取色）。
   void followCover(VoidCallback resolve);

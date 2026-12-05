@@ -260,18 +260,21 @@ BorderRadius fushiButtonRadius(BuildContext context) => isGlassDesign(context)
     ? const BorderRadius.all(Radius.circular(999))
     : BorderRadius.circular(FushiRadii.chipValue);
 
-/// 页面级**样式契约**的标记：一个功能块在两套设计系统下的全部取值（色、圆角、
-/// 间距、字形尺寸……）收成一个实现本接口的不可变类，类上给 M3E 与 Apple 两个完整
-/// 的构造（工厂），由 [fushiStyleBySkin] 按设计系统只建其中一个。它是
-/// [FushiSkinSwitch] 的取值版：功能页拿到的是**解析好的取值**，不是皮肤布尔。
+/// 页面级**皮肤契约**的唯一标记：一个功能块在两套设计系统下的全部取值（色、圆角、
+/// 间距、字形尺寸……）与行为（设计对象 / 布局策略 / 主题装配、返回 widget 的方法）
+/// 收成一个实现本接口的类型，M3E 与 Apple 各一套完整实现（构造 / 子类 / 枚举值），
+/// 由 [fushiStyleBySkin] 按设计系统只建其中一个。它是 [FushiSkinSwitch] 的对象版：
+/// 功能页拿到的是**解析好的取值与行为**，不是皮肤布尔。
 ///
 /// 约束（`test/widgets/glass/skin_style_contract_guard_test.dart` 锁）：实现类不许
 /// 带 `apple` / `glass` / `material` / `cupertino` / `m3e` 这类皮肤旗字段——带出旗
 /// 就等于把判据换名转手，调用方又会拿它分支。要区分的每一处差异都写成一个有语义
 /// 的取值（`panelRadius`、`hintStyle`……）或行为（返回 widget 的方法，如
 /// `Widget? headerSeparator()`）。`bool` 成员即使名字有语义，调用方拿去分支也等于
-/// 皮肤判据：`skin_branch_leak_ratchet_test.dart` 把组件层之外对它们的读取计入基线
-/// （与 [FushiSkinContract] 同一规则）。
+/// 皮肤判据：`skin_branch_leak_ratchet_test.dart` 把组件层之外对它们的读取判红（零
+/// 容忍）；契约若是枚举，它的值（`X.apple` / `X.material`）在契约体外（除
+/// [fushiStyleBySkin] 的 `material:` / `apple:` 两个构造回调）被引用同样判红——那就是
+/// `== X.apple` 判皮肤。
 abstract interface class FushiSkinStyle {}
 
 /// 按设计系统选样式契约 [T] 的一套实现。只收 [FushiSkinStyle]：单个色 / 数的三元
@@ -310,19 +313,6 @@ bool fushiSkinHas(BuildContext context, FushiSkinOnly only) => switch (only) {
   FushiSkinOnly.material => !isGlassDesign(context),
   FushiSkinOnly.apple => isGlassDesign(context),
 };
-
-/// 页面级契约的非 widget 实现（设计对象 / 布局策略 / 主题装配这类「一整套」）：
-/// 实现了它的类型才能经 [fushiContractBySkin] 按设计系统选一套。颜色、圆角、
-/// 字号这类单值不实现它——单值差异读 [FushiRoleColors] 或进公共组件本身。
-abstract interface class FushiSkinContract {}
-
-/// [FushiSkinSwitch] 的对象版：[material] / [apple] 是同一份契约 [T] 的两套完整
-/// 实现，按当前设计系统只建其中一个。只收 [FushiSkinContract]，不当取值三元用。
-T fushiContractBySkin<T extends FushiSkinContract>(
-  BuildContext context, {
-  required T Function() material,
-  required T Function() apple,
-}) => isGlassDesign(context) ? apple() : material();
 
 /// 随设计系统解析的语义内容色：Apple 取系统色板（[appleColorsOf]），M3E（含墨水屏）
 /// 取 [ColorScheme] 的对应角色。功能页要「次要文字色 / 强调色 / 危险色」时读这里，

@@ -8,7 +8,7 @@ import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 
 /// 下载中心按设计系统分的页面契约（O2：页面不读皮肤，两套实现经
-/// [fushiContractBySkin] 选一套）。
+/// [fushiStyleBySkin] 选一套）。
 ///
 /// - M3E：默认按合集分组，状态色取 ColorScheme；
 /// - Apple：默认按状态分组（方案 A 的「需要处理 / 进行中 / 已完成」），状态色取
@@ -17,12 +17,12 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 /// 只放两套页面**共用**的部件要的差异（任务行 / 海报状态点 / 默认分组）。只在
 /// 一套页面里出现的东西（M3E 的「添加」FAB、工具胶囊、汇总色块；Apple 栏内
 /// 「+」）各自写在自己那套实现里（[FushiSkinSwitch] 已分派），不进契约。
-sealed class DownloadPageSkin implements FushiSkinContract {
+sealed class DownloadPageSkin implements FushiSkinStyle {
   const DownloadPageSkin();
 
   /// 当前设计系统的下载中心契约。
   static DownloadPageSkin of(BuildContext context) =>
-      fushiContractBySkin<DownloadPageSkin>(
+      fushiStyleBySkin<DownloadPageSkin>(
         context,
         material: () => const _MaterialDownloadPageSkin(),
         apple: () => const _AppleDownloadPageSkin(),

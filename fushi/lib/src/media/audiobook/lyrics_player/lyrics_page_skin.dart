@@ -10,18 +10,18 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart'
     show FushiAppleDarkTier;
 
 /// 歌词页按设计系统分的整页契约（O2：页面不读皮肤，两套实现经
-/// [fushiContractBySkin] 选一套）：选哪套播放器外观、封面取色怎么用、整页主题
+/// [fushiStyleBySkin] 选一套）：选哪套播放器外观、封面取色怎么用、整页主题
 /// 与桌面标题栏接缝的顶边色。
 ///
 /// - MD3：按封面动态取色（跟随 app 明暗）重走主题工厂，整页换成封面配色；
 /// - Apple：歌词页恒深底（Apple Music 口径），整页用深色档主题、不吃封面色，
 ///   封面取色（恒深色）只用来定顶边色。
-sealed class LyricsPageSkin implements FushiSkinContract {
+sealed class LyricsPageSkin implements FushiSkinStyle {
   const LyricsPageSkin();
 
   /// 当前设计系统的歌词页契约。
   static LyricsPageSkin of(BuildContext context) =>
-      fushiContractBySkin<LyricsPageSkin>(
+      fushiStyleBySkin<LyricsPageSkin>(
         context,
         material: () => const _Md3LyricsPageSkin(),
         apple: () => const _AppleLyricsPageSkin(),

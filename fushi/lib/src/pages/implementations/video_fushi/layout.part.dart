@@ -1381,12 +1381,12 @@ extension _VideoLayout on _VideoFushiPageState {
     );
   }
 
-  /// 控制条背后的顶 / 底暗化层（[_VideoChromeSkin.chromeBackdrop]）：[glass] =
-  /// Apple 很淡的顶 / 底暗化；MD3 / 墨水屏下是零尺寸盒。显隐跟控制条同一个
+  /// 控制条背后的顶 / 底暗化层（[_VideoChromeSkin.chromeBackdrop]）：[dimmed] =
+  /// 很淡的顶 / 底暗化（Apple）；否则是零尺寸盒（MD3 / 墨水屏）。显隐跟控制条同一个
   /// notifier、同速淡入淡出。
-  Widget _videoChromeBackdrop({required bool glass}) =>
+  Widget _videoChromeBackdrop({required bool dimmed}) =>
       VideoAppleChromeBackdrop(
-        enabled: glass,
+        enabled: dimmed,
         visible: _videoControlsVisible,
         duration: _videoControlsTransitionDuration,
         // 方案 C：底部玻璃挂在控制条子树里（与按钮同一条淡入淡出进度），这一层只剩
