@@ -553,17 +553,7 @@ extension _VideoLayout on _VideoFushiPageState {
                         Positioned.fill(
                           child: Padding(
                             padding: _videoControlsChromeInsets(),
-                            child: VideoAppleChromeBackdrop(
-                              enabled: _appleChrome,
-                              visible: _videoControlsVisible,
-                              duration: _videoControlsTransitionDuration,
-                              // 方案 C：底部玻璃挂在控制条子树里（与按钮同一条
-                              // 淡入淡出进度），这一层只剩很淡的顶 / 底暗化。
-                              capsule: null,
-                              showTopScrim: _controlsDensity.showTopBar,
-                              showBottomScrim:
-                                  _controlsDensity.showBottomButtonBar,
-                            ),
+                            child: _chromeSkin.chromeBackdrop(this),
                           ),
                         ),
                         // M3E：控件显示时画面最下方一条很矮的暗角（同样排在控制条之前、
@@ -630,7 +620,10 @@ extension _VideoLayout on _VideoFushiPageState {
                         ),
                         // 进度条章节刻度层（TODO-432）：叠在 seek bar 同一几何上画每章一条竖线。
                         // IgnorePointer 纯视觉、不拦 seek bar 拖动；随控制条显隐、仅有章节时画。
-                        _buildChapterMarkersOverlay(controller),
+                        _chromeSkin.onStandaloneSeekBar(
+                          this,
+                          () => _buildChapterMarkersOverlay(controller),
+                        ),
                         // 视频最下方那条主题色细进度条（开关 + 小窗档的唯一进度
                         // 指示）。排在控制条之后 = 画在 scrim 之上；纯装饰、
                         // IgnorePointer，不抢 seek bar 的命中区。
@@ -884,7 +877,10 @@ extension _VideoLayout on _VideoFushiPageState {
                         // 用户正在 hover 进度条找画面，预览是此刻的焦点；排在字幕前面时
                         // 底部字幕（控制条可见时恰好抬到进度条上方）把缩略图压在下面。
                         // IgnorePointer，挪层不改任何命中。
-                        _buildThumbnailPreviewOverlay(controller),
+                        _chromeSkin.onStandaloneSeekBar(
+                          this,
+                          () => _buildThumbnailPreviewOverlay(controller),
+                        ),
                         _buildOsdOverlay(),
                         // 在线视频后台制卡 / 看完再制卡的右上角角标（无任务时零尺寸）。
                         _buildMineQueueBadgeOverlay(),
@@ -1146,15 +1142,8 @@ extension _VideoLayout on _VideoFushiPageState {
     // transport keys here never collides / doubles with the bottom bar.
     // 沉浸锁定态由调用方传入沉浸布局的按钮（[items]），不读普通布局。
     // Apple（方案 C）：被挪进底部条 / 右上胶囊的出厂项（字幕列表）不在侧栏重复画。
-    final Set<VideoControlItem> appleMoved = _appleChrome && items == null
-        ? _appleChromePlan(_controlLayout).railsExclude
-        : const <VideoControlItem>{};
     final List<VideoControlItem> railItems =
-        items ??
-        <VideoControlItem>[
-          for (final VideoControlItem item in _slotChipItems(slot))
-            if (!appleMoved.contains(item)) item,
-        ];
+        items ?? _chromeSkin.railItems(this, slot);
     if (railItems.isEmpty) return const SizedBox.shrink();
 
     Widget buttonFor(VideoControlItem item) {
@@ -1172,8 +1161,7 @@ extension _VideoLayout on _VideoFushiPageState {
       // cs.primary + iconSize 走 _videoControlIconSize（吃 appUiScale，TODO-388/604 不变）。
       // Apple：浮在画面上的单钮是一枚透明液态玻璃圆钮（iOS 26 悬浮控件），
       // 玻璃垫在按钮背后；MD3 下玻璃层为空，仍是 TODO-635 的裸图标。
-      final Widget button = VideoGlassSurface(
-        enabled: _appleChrome,
+      final Widget button = _chromeSkin.glassSurface(
         child: FushiIconButtonControl(
           tooltip: _videoControlItemTooltip(item),
           iconSize: _videoControlIconSize,
@@ -1393,6 +1381,21 @@ extension _VideoLayout on _VideoFushiPageState {
     );
   }
 
+  /// 控制条背后的顶 / 底暗化层（[_VideoChromeSkin.chromeBackdrop]）：[glass] =
+  /// Apple 很淡的顶 / 底暗化；MD3 / 墨水屏下是零尺寸盒。显隐跟控制条同一个
+  /// notifier、同速淡入淡出。
+  Widget _videoChromeBackdrop({required bool glass}) =>
+      VideoAppleChromeBackdrop(
+        enabled: glass,
+        visible: _videoControlsVisible,
+        duration: _videoControlsTransitionDuration,
+        // 方案 C：底部玻璃挂在控制条子树里（与按钮同一条淡入淡出进度），这一层只剩
+        // 很淡的顶 / 底暗化。
+        capsule: null,
+        showTopScrim: _controlsDensity.showTopBar,
+        showBottomScrim: _controlsDensity.showBottomButtonBar,
+      );
+
   /// 锁 / 解锁按钮本体（带圆底，TODO-126 起的侧边锁样式）。沉浸锁定态侧栏里的锁按钮
   /// 走这里（[_buildVideoSideRailFor]）——它是沉浸态唯一常驻可点的退出口，比裸图标醒目。
   ///
@@ -1406,24 +1409,20 @@ extension _VideoLayout on _VideoFushiPageState {
   /// 已钉）——故淡出不会让用户失去退出口。
   Widget _buildLockToggleButton({required bool locked}) {
     final ColorScheme cs = _videoChromeColorScheme(context);
-    final bool apple = _appleChrome;
+    final _VideoChromeSkin skin = _chromeSkin;
     // Apple：锁钮是一枚透明液态玻璃圆钮 + 白色字形（玻璃垫在背后，Material 圆底换成
-    // 透明只留裁切）；MD3 不变。
-    return VideoGlassSurface(
-      enabled: apple,
+    // 透明只留裁切）；MD3 带自有 surface 圆底（[_VideoChromeSkin.lockButtonColors]）。
+    final ({Color fill, Color glyph}) colors = skin.lockButtonColors(cs);
+    return skin.glassSurface(
       child: Material(
-        // 锁按钮带自有 surface 圆底（非裸压 scrim），底色 / 图标仍按主题自配对；alpha
-        // 收敛进两档制的半透明档（UI 巡检 PR-4，此前 0.55 独立一档）。
-        color: apple
-            ? Colors.transparent
-            : cs.surface.withValues(alpha: kVideoOverlayTranslucentAlpha),
+        color: colors.fill,
         shape: const CircleBorder(),
         clipBehavior: Clip.antiAlias,
         child: FushiIconButtonControl(
           tooltip: locked ? t.video_immersive_unlock : t.video_menu_lock,
           iconSize: _videoControlIconSize,
           // TODO-604：与左 / 右侧浮条按钮、底 / 顶栏按钮统一用主题强调色 cs.primary。
-          color: apple ? videoChromeNeutralForeground : cs.primary,
+          color: colors.glyph,
           // 状态语义（TODO-153/BUG-216）：锁住=闭锁图标、未锁=开锁图标。
           icon: FushiIcon(
             locked ? Icons.lock_outline : Icons.lock_open_outlined,

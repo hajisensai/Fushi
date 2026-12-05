@@ -56,17 +56,23 @@ void main() {
     final String src = File(
       'lib/src/pages/implementations/home_page.dart',
     ).readAsStringSync();
+    // 是否收走右下 FAB 由外壳契约（`_HomeShellSkin.bodyTasksFab`）决定，两套实现
+    // 都经同一判据。
     expect(
       RegExp(
-        r'_shellFabHostedByBar = _backgroundTasksHostedByChrome\(\);',
+        r'if \(!homeBackgroundTasksHostedByChrome\(',
       ).allMatches(src).length,
       2,
-      reason: '桌面与移动布局各赋值一次',
+      reason: 'M3E 与 Apple 两套外壳各经判据一次',
     );
     expect(
       src,
-      contains('shellTitleVisible: _shellBarTitleFor(_visibleTab) != null'),
+      contains('titleRowShown: _shellBarTitleFor(_visibleTab) != null'),
       reason: '「标题行可见」必须取外壳标题条判「有标题」的同一份数据',
+    );
+    expect(
+      RegExp(r'shellTitleVisible: titleRowShown').allMatches(src).length,
+      2,
     );
     expect(
       src,
@@ -75,14 +81,18 @@ void main() {
     );
     expect(
       src,
-      isNot(contains('_shellFabHostedByBar = isGlassDesign(context);')),
+      isNot(contains('isGlassDesign(context)')),
       reason: '按设计系统一刀切收走 FAB 就是本条回归本身',
     );
-    // 右下 FAB 仍由这一位门控，且同步任务也能点亮它（不只补刮）。按「同一个 &&
-    // 链里先后出现」认，不按单行字面量认（格式化可能折行）。
+    // 右下 FAB 仍由这一位门控，且同步任务也能点亮它（不只补刮）。
     expect(
       src,
-      matches(RegExp(r'_hasBackgroundTasks &&\s+!_shellFabHostedByBar')),
+      matches(
+        RegExp(
+          r'if \(_hasBackgroundTasks\)\s+\.\.\._HomeShellSkin\.of\(context\)'
+          r'\.bodyTasksFab\(',
+        ),
+      ),
     );
     expect(src, contains('_syncTasksActive ||'));
     // 跑完但有失败、用户还没看过的同步也点亮它（拍板台
@@ -122,8 +132,14 @@ void main() {
       isNot(contains('FloatingActionButton')),
       reason: '裸 FAB 拿不到 M3E 尺寸档 / 按压形变，Apple 下也不是原生玻璃圆钮',
     );
+    // 叠放（M3E 手机：底栏 FAB 正上方）由外壳契约的 `placeTasksFab` 摆。
+    final int place = src.indexOf(
+      'Widget placeTasksFab(',
+      src.indexOf('final class _HomeShellMaterialSkin'),
+    );
+    expect(place, isNonNegative, reason: 'M3E 外壳的入口摆放成员不能改名丢失');
     expect(
-      body,
+      src.substring(place, src.indexOf('\n  }\n', place)),
       contains('fushiFabMetrics('),
       reason: '叠放对齐用的边长必须取 FushiFab 自己的尺寸档，不另写死数字',
     );

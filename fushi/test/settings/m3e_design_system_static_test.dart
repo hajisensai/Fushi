@@ -1232,10 +1232,18 @@ class AnotherPopupPart {
           'semantic notice bar over the video controls; same reviewed '
           'media-page exception class as the parent video player page '
           'allowlist entry.',
+      'lib/src/pages/implementations/video_fushi/chrome_skin.part.dart':
+          'Video player chrome design-system contract (_VideoChromeSkin, BUG-5868): '
+          'the M3E and Apple values of the player chrome moved here verbatim '
+          'from video_fushi_page.dart / controls_theme.part.dart — the Apple '
+          'top-bar title (15pt semibold, fontSize scales with appUiScale) and '
+          'the M3E horizontal-seek HUD frame (BorderRadius.circular(12)); same '
+          'reviewed media-page exception class as the parent video player page '
+          'allowlist entry.',
       'lib/src/pages/implementations/video_fushi/controls_theme.part.dart':
           'Mobile/desktop media-controls theme + horizontal-seek absolute-time '
-          'HUD indicator chrome (BorderRadius.circular frame, fontSize '
-          'target/delta time labels in _buildSeekIndicator) extracted from '
+          'HUD indicator chrome (fontSize target/delta time labels in '
+          '_buildSeekIndicator; the HUD frame lives in chrome_skin.part) extracted from '
           'video_fushi_page.dart (TODO-590) and extended by TODO-916; the '
           'seek HUD typography scales with appUiScale and is the same '
           'reviewed media-page exception class as the parent video player '
@@ -1822,8 +1830,10 @@ class AnotherPopupPart {
       'lib/src/pages/implementations/reader_fushi_page.dart': <String>{
         'BorderRadius.circular(',
       },
-      'lib/src/pages/implementations/video_fushi/controls_theme.part.dart':
+      'lib/src/pages/implementations/video_fushi/chrome_skin.part.dart':
           <String>{'BorderRadius.circular(', 'fontSize:'},
+      'lib/src/pages/implementations/video_fushi/controls_theme.part.dart':
+          <String>{'fontSize:'},
       'lib/src/pages/implementations/video_fushi/episode.part.dart': <String>{
         'BorderRadius.circular(',
         'VisualDensity.compact',
@@ -2626,7 +2636,7 @@ class AnotherPopupPart {
     expect(frame, contains('_Md3SegmentRow('));
     expect(frame, contains('kSettingsSegmentOuterRadius'));
     expect(frame, contains('kSettingsSegmentInnerRadius'));
-    expect(frame, contains('_ActionGridStyle(rowGap: kSettingsSegmentGap)'));
+    expect(frame, contains('double get gap => kSettingsSegmentGap;'));
     expect(frame, contains('FushiFilledButton.tonalIcon('));
     // E（2026-11-20 #4b 统一骨架）：右键菜单与手机底部面板共用 _ItemMenuPanel，
     // 低频项收进「更多 ›」二级菜单（_ItemSubmenuRow），右键里浮出、面板里下钻。
