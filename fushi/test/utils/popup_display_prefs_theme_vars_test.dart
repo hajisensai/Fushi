@@ -99,7 +99,7 @@ void main() {
         File('lib/src/lookup/popup_dictionary_entry.dart').readAsStringSync() +
         File('lib/src/models/browser_extension_host.dart').readAsStringSync();
     expect(
-      appModel,
+      File('lib/src/models/browser_extension_host.dart').readAsStringSync(),
       contains('...buildPopupDisplayPrefsThemeVars(inputs.displayPrefs),'),
     );
     // App 当前设置一路 + 扩展所选配置的只读视图一路（反馈 biLEesNqWb）。

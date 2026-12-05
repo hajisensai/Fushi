@@ -1203,7 +1203,6 @@ class _GroupHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ThemeData theme = Theme.of(context);
-    final _ShortcutSkin skin = _ShortcutSkin.of(context);
     final FushiRoleColors roles = FushiRoleColors.of(context);
     // 与页面底色一致才能「盖住」滚到它下面的行；页面底是半透明（玻璃）时退回
     // 不透明的分组底色，免得标题下面透出行文字。
@@ -1298,7 +1297,6 @@ class _DomainNavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ThemeData theme = Theme.of(context);
     final _ShortcutSkin skin = _ShortcutSkin.of(context);
     final FushiRoleColors roles = FushiRoleColors.of(context);
     final Color muted = roles.secondaryLabel;
@@ -1407,7 +1405,6 @@ class _KeyFilterBar extends StatelessWidget {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ThemeData theme = Theme.of(context);
     final _ShortcutSkin skin = _ShortcutSkin.of(context);
-    final FushiRoleColors roles = FushiRoleColors.of(context);
     return Container(
       constraints: const BoxConstraints(minHeight: 48),
       padding: EdgeInsets.symmetric(horizontal: tokens.spacing.card),
@@ -1823,8 +1820,6 @@ class _BindingKeycap extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ThemeData theme = Theme.of(context);
-    final _ShortcutSkin skin = _ShortcutSkin.of(context);
     final FushiRoleColors roles = FushiRoleColors.of(context);
     final Color conflictColor = roles.destructive;
     final Widget face = switch (binding) {
@@ -1924,10 +1919,8 @@ class _KeyFace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final _ShortcutSkin skin = _ShortcutSkin.of(context);
-    final FushiRoleColors roles = FushiRoleColors.of(context);
     final ({Color fill, Color foreground, Color secondary}) chip = skin.chip(
       context,
     );

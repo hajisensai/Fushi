@@ -7,6 +7,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/lookup/browser_extension_setup.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/pages/implementations/browser_extension_page.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -24,8 +25,11 @@ class _DeniedStorageAppModel extends AppModel {
 
   int permissionRequests = 0;
 
+  /// 查词服务的启停归 [BrowserExtensionHost]（F7 第二轮 #4915）：替身经工厂换成
+  /// 「服务已就绪」的宿主，测试不去真开本机端口。
   @override
-  Future<bool> ensureFushiApiServerForBrowserExtension() async => true;
+  BrowserExtensionHost createBrowserExtensionHost() =>
+      _ServerReadyBrowserExtensionHost(this);
 
   @override
   Future<bool> hasExternalStoragePermission() async => false;
@@ -42,6 +46,14 @@ class _DeniedStorageAppModel extends AppModel {
             ? prefsRepo
             : _DeniedStorageAppModelPrefs(prefsRepo),
       );
+}
+
+/// 查词服务恒就绪的扩展宿主（只换服务启停这一处）。
+class _ServerReadyBrowserExtensionHost extends BrowserExtensionHost {
+  _ServerReadyBrowserExtensionHost(super.context);
+
+  @override
+  Future<bool> ensureFushiApiServerForBrowserExtension() async => true;
 }
 
 /// [_DeniedStorageAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。

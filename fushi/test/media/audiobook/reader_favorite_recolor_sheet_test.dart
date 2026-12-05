@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -64,6 +65,11 @@ void main() {
     final List<(String, String)> recolored = <(String, String)>[];
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => _testAppModel()),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -75,7 +81,6 @@ void main() {
                     readerProgress: const (1, 2),
                     onJumpSection: (_, __) async {},
                     onExitReader: () {},
-                    appModel: _testAppModel(),
                     ref: ref,
                     favoriteSentences: <FavoriteSentence>[fav],
                     onJumpToFavorite: (_) async {},
@@ -124,6 +129,11 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => _testAppModel()),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -135,7 +145,6 @@ void main() {
                     readerProgress: const (1, 2),
                     onJumpSection: (_, __) async {},
                     onExitReader: () {},
-                    appModel: _testAppModel(),
                     ref: ref,
                     favoriteSentences: <FavoriteSentence>[
                       FavoriteSentence(

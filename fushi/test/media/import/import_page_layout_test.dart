@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -32,6 +33,8 @@ import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import '../../helpers/ast_receiver.dart';
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 /// Cupertino 导入页独立布局（2026-11-24 用户拍板方案 A）守卫：
@@ -588,16 +591,49 @@ void main() {
       }
     });
 
-    test('book / manga headers ask isGlassDesign, not the platform', () {
-      for (final String path in <String>[
-        'lib/src/pages/implementations/book_import_page.dart',
-        'lib/src/media/manga/manga_sources_page.dart',
-      ]) {
-        final String source = maskComments(File(path).readAsStringSync());
-        expect(source, contains('if (!isGlassDesign(context)) _buildHeader()'));
-        expect(source, isNot(contains('isCupertinoPlatform(context)')));
-      }
-    });
+    test(
+      'book / manga headers switch on the design system, not the platform',
+      () {
+        // O2 后页面不再自己问 isGlassDesign：自绘页头只挂在 FushiSkinSwitch 的 M3E 分支，
+        // Apple 分支为空（走标准导航栏）。
+        for (final String path in <String>[
+          'lib/src/pages/implementations/book_import_page.dart',
+          'lib/src/media/manga/manga_sources_page.dart',
+        ]) {
+          final String source = maskComments(File(path).readAsStringSync());
+          // 按语法树找 FushiSkinSwitch 的实参（两页 material / apple 顺序不同）。未解析的
+          // 语法树里不带 new / const 的构造调用是 MethodInvocation。
+          final List<Map<String, String>> switches = <Map<String, String>>[
+            for (final CompilationUnit unit in DartSource.file(path).units)
+              for (final MethodInvocation call in nodesOf<MethodInvocation>(
+                unit,
+              ))
+                if (isBareCall(call) &&
+                    call.methodName.name == 'FushiSkinSwitch')
+                  <String, String>{
+                    for (final Argument a in call.argumentList.arguments)
+                      if (a is NamedArgument &&
+                          a.argumentExpression is FunctionExpression)
+                        a.name.lexeme:
+                            (a.argumentExpression as FunctionExpression).body
+                                .toSource()
+                                .replaceAll(';', ''),
+                  },
+          ];
+          expect(
+            switches,
+            anyElement(
+              equals(<String, String>{
+                'material': '=> _buildHeader()',
+                'apple': '=> const SizedBox.shrink()',
+              }),
+            ),
+            reason: path,
+          );
+          expect(source, isNot(contains('isCupertinoPlatform(context)')));
+        }
+      },
+    );
 
     test('Apple layout never reads the M3E module tones', () {
       final Directory dir = Directory('lib/src/media/import/apple');

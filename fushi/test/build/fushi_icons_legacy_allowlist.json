@@ -152,6 +152,7 @@
  "lib/src/pages/implementations/video_discovery_page.dart": 12,
  "lib/src/pages/implementations/video_download_jobs_panel.dart": 23,
  "lib/src/pages/implementations/video_fushi/audio_track.part.dart": 3,
+ "lib/src/pages/implementations/video_fushi/chrome_skin.part.dart": 8,
  "lib/src/pages/implementations/video_fushi/controls_popover.part.dart": 1,
  "lib/src/pages/implementations/video_fushi/danmaku.part.dart": 3,
  "lib/src/pages/implementations/video_fushi/episode.part.dart": 1,

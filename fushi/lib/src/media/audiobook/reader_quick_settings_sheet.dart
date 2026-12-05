@@ -116,7 +116,6 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
     required this.onJumpSection,
     required this.onExitReader,
     this.readerCharOffset,
-    required this.appModel,
     required this.ref,
     this.pageProgress,
     this.onThemeChanged,
@@ -199,10 +198,11 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
   /// 同一 spine 章下的多个目录项只有它能区分，为 null 时就是跳到章首。
   final Future<void> Function(int sectionIndex, String? fragment) onJumpSection;
   final VoidCallback onExitReader;
-  final AppModel appModel;
 
   /// Riverpod ref from the reader page, forwarded to the schema-projected
-  /// settings so [SettingsContext] always has a real [WidgetRef].
+  /// settings so [SettingsContext] always has a real [WidgetRef]. 面板的
+  /// [AppModel] 也只从它派生（[appProvider]），与 [SettingsContext.appModel]
+  /// 同源，不另传第二个入参。
   final WidgetRef ref;
   final Future<void> Function()? onThemeChanged;
   final List<FavoriteSentence> favoriteSentences;
@@ -378,6 +378,9 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
         TickerProviderStateMixin {
   ReaderFushiSource get _src => ReaderFushiSource.instance;
 
+  /// 与 [SettingsContext.appModel] 同源：读宿主 ref 所在 ProviderScope 的 [appProvider]。
+  AppModel get _appModel => widget.ref.read(appProvider);
+
   final TextEditingController _searchController = TextEditingController();
   final TextEditingController _charJumpController = TextEditingController();
   List<BookSearchResult> _searchResults = const [];
@@ -399,7 +402,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   /// 「听书」模块是否可见。关掉时本面板不再渲染「有声书」分类（设置抽屉标签栏 +
   /// 窄窗导航行两处），即便宿主还持有一个控制器也一样——模块关掉 = 入口消失。
   bool get _listeningEnabled =>
-      widget.appModel.moduleVisibility.isEnabled(ModuleId.listening);
+      _appModel.moduleVisibility.isEnabled(ModuleId.listening);
 
   /// 桌面端右侧「设置」抽屉当前展开的分组 id（初值来自页面记忆）。
   late String _sideSheetTab = widget.initialSideSheetTab;
@@ -1675,7 +1678,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   }
 
   Future<void> _syncThemeSelection() async {
-    await _updateSetting('theme', widget.appModel.themeNotifier.readerThemeKey);
+    await _updateSetting('theme', _appModel.themeNotifier.readerThemeKey);
     await widget.onThemeChanged?.call();
   }
 
@@ -3049,7 +3052,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     final int stored = _src.audioHighlightTextColor;
     final bool custom = stored != 0;
     final Color seedFallback =
-        widget.appModel.themeNotifier.audioHighlightColor ??
+        _appModel.themeNotifier.audioHighlightColor ??
         Theme.of(context).colorScheme.primary;
     final Color current = custom ? Color(stored) : seedFallback;
     return AdaptiveSettingsSwitchActionRow(

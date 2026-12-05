@@ -190,10 +190,14 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   ///   该来源（必须是另一个视频来源，否则抛 [ArgumentError]，什么都不删）；
   /// - 否则 [disableVideoDownloadSubscriptions] 为 true 时停用这些订阅（FK 随后把
   ///   目标清空），免得它们每轮检查都报「目标来源不可用」。
+  ///
+  /// [hostRoots] 是改判时用的受管根，缺省取本进程登记的；在库副本上删来源（备份导出裁剪）
+  /// 时传那次操作的根表（同 [rehomeStoredPathsOfSource]）。
   Future<int> deleteMediaSource(
     int id, {
     int? migrateVideoDownloadsTo,
     bool disableVideoDownloadSubscriptions = false,
+    StorageRootTable? hostRoots,
   }) => transaction(() async {
     final MediaSourceRow? source = await getMediaSourceById(id);
     final int nowAt = DateTime.now().millisecondsSinceEpoch;
@@ -273,7 +277,11 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       );
     }
     if (source != null) {
-      await rehomeStoredPathsOfSource(this as FushiDatabase, source);
+      await rehomeStoredPathsOfSource(
+        this as FushiDatabase,
+        source,
+        hostRoots: hostRoots,
+      );
     }
     final int deleted = await (delete(
       mediaSources,

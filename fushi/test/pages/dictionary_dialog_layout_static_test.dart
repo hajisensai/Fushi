@@ -320,12 +320,26 @@ void main() {
     ).readAsStringSync();
 
     // Material path empties the app bar and renders an in-page action bar.
+    // O2 后摆放收进 _DictionaryManagerLayout 样式契约：M3E 动作不进导航栏、内容层出动作条。
     expect(source, contains('_buildActionBar'));
     expect(
       source,
-      contains('if (!actionsInNavBar) _buildActionBar(compact: compact)'),
+      contains(
+        '?layout.contentActionBar(() => _buildActionBar(compact: compact)),',
+      ),
     );
-    expect(source, contains('final List<Widget> actions = actionsInNavBar'));
+    expect(
+      source,
+      contains(
+        'final List<Widget> actions = layout.navBarActions(_buildApplePageActions);',
+      ),
+    );
+    expect(
+      source,
+      contains(
+        'material: () => const _DictionaryManagerLayout(actionsInNavBar: false),',
+      ),
+    );
 
     // The four actions are labeled buttons reusing the existing i18n keys.
     for (final String label in <String>[

@@ -1,3 +1,8 @@
+// tests-for-changes: fushi/lib/src/ops/**
+// tests-for-changes: fushi/lib/src/sync/**
+// tests-for-changes: packages/fushi_engine/lib/sync/**
+// tests-for-changes: packages/fushi_server/lib/src/**
+
 import 'dart:io';
 
 import 'package:analyzer/dart/ast/ast.dart';

@@ -4,8 +4,9 @@
 // `onMineFromPopup`，却没覆写覆写入口，于是「覆盖」静默无效。
 //
 // 本守卫按目录枚举 lib/ 下所有 `extends BaseSourcePageState<` 的宿主（连同它的
-// `part` 文件）：只要宿主自己实现了制卡，就必须同时实现覆写，并且覆写真的落到
-// `updateMinedNote`——新加的宿主漏接时这里先红。
+// `part` 文件，以及它从自己目录树里 import 的 controller——拆上帝对象后制卡 / 覆写
+// 由页面持有的 controller 执行）：只要宿主自己实现了制卡，就必须同时实现覆写，并且
+// 覆写真的落到 `updateMinedNote`——新加的宿主漏接时这里先红。
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -13,7 +14,8 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/source_guard.dart';
 
-/// 宿主主文件 + 它 `part` 进来的文件，掩掉注释后折叠空白。
+/// 宿主主文件 + 它 `part` 进来的文件 + 它从自己目录树里 import 的文件（页面持有的
+/// controller），掩掉注释后折叠空白。
 String _hostCorpus(File host) {
   final String source = host.readAsStringSync();
   final StringBuffer corpus = StringBuffer(compactCode(source));
@@ -24,6 +26,18 @@ String _hostCorpus(File host) {
   for (final RegExpMatch m in partRe.allMatches(source)) {
     final File part = File(p.join(host.parent.path, m.group(1)!));
     corpus.write(compactCode(part.readAsStringSync()));
+  }
+  final String hostDir = p.posix.normalize(
+    p.relative(host.parent.path, from: 'lib').replaceAll(r'\', '/'),
+  );
+  final RegExp importRe = RegExp(
+    r"^import\s+'package:fushi/([^']+)'",
+    multiLine: true,
+  );
+  for (final RegExpMatch m in importRe.allMatches(source)) {
+    final String rel = m.group(1)!;
+    if (!p.posix.isWithin(hostDir, rel)) continue;
+    corpus.write(compactCode(File('lib/$rel').readAsStringSync()));
   }
   return corpus.toString();
 }

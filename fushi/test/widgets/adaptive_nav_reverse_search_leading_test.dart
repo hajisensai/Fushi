@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
@@ -11,6 +9,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 // 2026-10-07 用户：「反转底栏方向要查词模块在左侧 移动端这个」。
 //
@@ -413,14 +413,10 @@ void main() {
   });
 
   test('首页手机布局把「反转底栏方向」传给底栏的 searchLeading', () {
-    final String source = File(
+    // 按语法树取方法体，不靠「下一个成员」的字面量当终点（那个成员一删就红）。
+    final String body = DartSource.file(
       'lib/src/pages/implementations/home_page.dart',
-    ).readAsStringSync();
-    final int start = source.indexOf('Widget _buildMobileLayout()');
-    expect(start, isNonNegative);
-    final int end = source.indexOf('bool _shellFabHostedByBar = false;', start);
-    expect(end, greaterThan(start));
-    final String body = source.substring(start, end);
+    ).bodyCode('_buildMobileLayout');
     expect(
       body,
       contains(

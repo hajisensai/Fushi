@@ -300,7 +300,8 @@ void main() {
         generateStart,
         lyrics.indexOf('\n    );', generateStart),
       );
-      expect(generate, contains('book: _book'));
+      // 书归 ReaderBookSession 持有（G6 第二轮 #4917）。
+      expect(generate, contains('book: _session.book,'));
       final String audio = File(
         'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
       ).readAsStringSync();
@@ -310,7 +311,7 @@ void main() {
         audio.indexOf('\n  ///', syncStart),
       );
       expect(sync, contains('_lyrics.mode && book != null'));
-      // 解析器按 _book 持有（自带章缓存），不能每次查词 new 一个——那等于每次
+      // 解析器按书持有（自带章缓存），不能每次查词 new 一个——那等于每次
       // 查词整章重解析 DOM。
       expect(
         sync,

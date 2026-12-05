@@ -93,13 +93,14 @@ void main() {
     });
 
     test('app 侧接线：app_model → manager → server → handler 读同一个偏好', () {
+      // 扩展 API 服务的装配随 F7 第二轮拆进 BrowserExtensionHost（#4915）。
       final String appModel = File(
-        'lib/src/sync/sync_host_assembly.dart',
+        'lib/src/models/browser_extension_host.dart',
       ).readAsStringSync();
       expect(
         appModel,
         contains(
-          'dictionaryUnifiedStyleProvider: () => view.prefs.dictionaryUnifiedStyle',
+          'dictionaryUnifiedStyleProvider: () => _prefs.dictionaryUnifiedStyle',
         ),
         reason: '必须读 app 内弹窗注入用的同一个偏好，不得另存一份',
       );

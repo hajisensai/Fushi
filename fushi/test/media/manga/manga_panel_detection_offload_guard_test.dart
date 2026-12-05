@@ -103,7 +103,14 @@ void main() {
       ),
       isTrue,
     );
-    for (final String flat in <String>[nav, page]) {
+    expect(
+      page,
+      contains(
+        'boolgetchromeHostPanelNavigationPref=>'
+        'appModel.prefsRepo.mangaPanelNavigation;',
+      ),
+    );
+    for (final String flat in <String>[nav, page, chrome]) {
       expect(
         flat.contains('mangaPanelNavigation||_mode==MangaReadingMode.webtoon'),
         isFalse,
