@@ -68,9 +68,12 @@ void main() {
     final AppModel appModel = container.read(appProvider);
     final VideoControlLayout originalLayout =
         appModel.prefsRepo.videoControlLayout;
-    final String originalDesign = appModel.themeNotifier.designSystem;
+    final String originalDesign =
+        appModel.themeNotifier.designSystemPreference.designSystem;
     if (_kDesign.isNotEmpty) {
-      await appModel.themeNotifier.setDesignSystem(_kDesign);
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        _kDesign,
+      );
       await tester.pump(const Duration(seconds: 1));
     }
     final VideoBookRepository repo = VideoBookRepository(appModel.database);
@@ -320,7 +323,9 @@ void main() {
     } finally {
       if (!_kKeepLayout) {
         await appModel.prefsRepo.setVideoControlLayout(originalLayout);
-        await appModel.themeNotifier.setDesignSystem(originalDesign);
+        await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+          originalDesign,
+        );
       }
     }
   });

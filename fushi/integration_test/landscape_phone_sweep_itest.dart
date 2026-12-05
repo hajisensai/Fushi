@@ -53,14 +53,17 @@ void main() {
     debugPrint(
       '[landscape-sweep] logical=${logical.width}x${logical.height} '
       'padding=${tester.view.padding} '
-      'design=${appModel.themeNotifier.designSystem}',
+      'design=${appModel.themeNotifier.designSystemPreference.designSystem}',
     );
 
     int index = 0;
-    final String designBefore = appModel.themeNotifier.designSystem;
+    final String designBefore =
+        appModel.themeNotifier.designSystemPreference.designSystem;
     try {
       for (final String design in <String>['material', 'glass']) {
-        await appModel.themeNotifier.setDesignSystem(design);
+        await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+          design,
+        );
         await _settle(tester, 2);
         final List<HomeTab> tabs = homeActiveTabs(appModel.moduleVisibility);
         for (final HomeTab tab in tabs) {
@@ -145,7 +148,9 @@ void main() {
         await _settle(tester, 1);
       }
     } finally {
-      await appModel.themeNotifier.setDesignSystem(designBefore);
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        designBefore,
+      );
     }
     debugPrint('[landscape-sweep] done shots=$index');
   });

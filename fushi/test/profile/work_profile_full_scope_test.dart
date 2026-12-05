@@ -156,7 +156,11 @@ void main() {
 
     await openBook();
     await appPrefsCore(db).settled;
-    expect(theme.designSystemPreference.designSystem, 'glass', reason: '进书主题跟作品配置');
+    expect(
+      theme.designSystemPreference.designSystem,
+      'glass',
+      reason: '进书主题跟作品配置',
+    );
 
     await theme.designSystemPreference.setDesignSystem('auto');
     expect(theme.designSystemPreference.designSystem, 'auto');
@@ -171,7 +175,11 @@ void main() {
     );
 
     vm.leaveWorkSession(reader);
-    expect(theme.designSystemPreference.designSystem, 'material', reason: '退出会话恢复全局');
+    expect(
+      theme.designSystemPreference.designSystem,
+      'material',
+      reason: '退出会话恢复全局',
+    );
     theme.dispose();
   });
 

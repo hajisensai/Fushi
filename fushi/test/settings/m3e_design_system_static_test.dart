@@ -1731,7 +1731,12 @@ class AnotherPopupPart {
       'lib/src/utils/fushi_color_roles.dart': <String>{
         'surfaceContainerHighest',
       },
-      'lib/src/models/theme_notifier.dart': <String>{'surfaceContainerHigh'},
+      'lib/src/models/theme_notifier.dart': <String>{
+        'surfaceContainerLow',
+        'surfaceContainerLowest',
+        'surfaceContainerHigh',
+        'surfaceContainerHighest',
+      },
       'lib/src/utils/adaptive/fushi_theme_factory.dart': <String>{'fontSize:'},
       'lib/src/pages/implementations/anime_download_dialog.dart': <String>{
         'VisualDensity.compact',

@@ -457,8 +457,12 @@ void main() {
       )) {
         final String p = look.name;
         await _step('$p-apply', () async {
-          await appModel.themeNotifier.setDesignSystem(look.design);
-          await appModel.themeNotifier.setGlassMaterial(look.glass);
+          await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+            look.design,
+          );
+          await appModel.themeNotifier.designSystemPreference.setGlassMaterial(
+            look.glass,
+          );
           await appModel.themeNotifier.setBrightnessMode(look.brightness);
           await appModel.themeNotifier.setEinkMode(look.eink);
           await appModel.prefsRepo.setHomeWidgetLayout(_layoutA());
@@ -802,8 +806,12 @@ void main() {
         return;
       }
       // 复原外观（runner 每次是隔离库，复原只为保险）。
-      await appModel.themeNotifier.setDesignSystem('auto');
-      await appModel.themeNotifier.setGlassMaterial(FushiGlassMaterial.off);
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        'auto',
+      );
+      await appModel.themeNotifier.designSystemPreference.setGlassMaterial(
+        FushiGlassMaterial.off,
+      );
       await appModel.themeNotifier.setBrightnessMode('system');
       await appModel.themeNotifier.setEinkMode(false);
 
