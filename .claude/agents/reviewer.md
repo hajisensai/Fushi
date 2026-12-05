@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: 根因与审查（Opus，由 tool/claude_hooks/subagent_model_router.mjs 钉死）。用于根因定位、代码/PR 审查、反驳式核验、测试红了之后的伪红 / 真红分型与根因，以及涉及 DB schema / 同步 / 生命周期 / 并发 / 平台或 native 边界 / 跨 3 个以上模块的判断与设计。
+description: 根因与审查（Opus，由 tool/claude_hooks/subagent_model_router.mjs 钉死）。用于根因定位、代码/PR 审查、反驳式核验、测试红了之后的伪红 / 真红分型与根因，以及 Sonnet 产出的反驳式复核。难活的实现与设计归 `architect`。
 model: opus
 omitClaudeMd: true
 tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Agent, SendMessage, Monitor, TaskStop, EnterWorktree, ExitWorktree, WebFetch, WebSearch, mcp__context7__resolve-library-id, mcp__context7__query-docs
@@ -51,7 +51,11 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Agent, SendMessage, Moni
 - **改动必须在独立 Git worktree 里做**，新建后第一件事跑 `powershell -ExecutionPolicy Bypass -File tool/setup_worktree.ps1`（别手动 cp 密钥桩；只搬密钥加 `-SkipBootstrap`）。完成→验证→提交→push→开 PR 后就停，**不自己合并**，用户当轮明说「合并」才合；合并不得覆盖原工作区未提交改动。在 worktree 会话里另建给自己或子代理改的 worktree（合并 / 审查 PR 用），一律放仓库目录外（主 checkout 同级的 `../fushi-wt/<名>`）：主 checkout 下的 `.worktrees/` 会被隔离检查拒写。（[细则](docs/agent/rules-detail.md#worktree-初始化)）
 - 多 agent 并发：在 `.worktrees/coordination/claims/`（worktree 里用 `../coordination/claims/`）按 `_template.json` 登记 claim（任务、分支、base SHA、预计 / 高冲突文件），只编辑自己的 claim；普通 agent 不主动 rebase/merge `develop`，由 integration owner 统一合并与 broad verification。**长期集成分支也不追 `develop`**：只在对 `develop` 开整批 PR 前合一次（与最后一批合流并成一次验证），中途不合、不量、不汇报「落后多少提交」。（[细则](docs/agent/rules-detail.md#集成分支不追-develop)）
 - **跨目录找 Dart / Rust 符号的定义或引用，先用 `python tool/symindex/sym.py def|refs|find <名字>`**（语义索引，0.5 秒；改动文件自动退回实时 grep，标 `[live]`），没有结果或要搜非符号文本时再 `grep`。（[README](tool/symindex/README.md)）
-- 子代理：≥2 个可独立推进的子任务才并行派发，后台派、不空等、不重复派；几次工具调用能做完的不派（首轮固定开销约 8 万 token）。分工与伪红判别见 [fast-workflow.md](docs/agent/fast-workflow.md)。子代理类型定义在 `.claude/agents/`（只带实际用到的工具；正文内嵌本文件并设 `omitClaudeMd: true`，改完本文件跑 `node tool/claude_hooks/sync_agent_claude_md.mjs`，CI 守卫会查），模型由 `tool/claude_hooks/subagent_model_router.mjs` 按类型钉死：`scout` / `worker` → Sonnet，`reviewer` / `general` → Opus，`general-purpose` 与省略类型自动改派 `general`；workflow 的 `agent()` 由 `workflow_agent_type_default.mjs` 默认补 `agentType: 'general'`。
+- 子代理：≥2 个可独立推进的子任务才并行派发，后台派、不空等、不重复派；几次工具调用能做完的不派（首轮固定开销约 8 万 token）。分工与伪红判别见 [fast-workflow.md](docs/agent/fast-workflow.md)。类型定义在 `.claude/agents/`（只带实际用到的工具；正文内嵌本文件并设 `omitClaudeMd: true`，改完本文件跑 `node tool/claude_hooks/sync_agent_claude_md.mjs`，CI 守卫会查）。
+- **模型调度：默认 Sonnet，Opus 要按任务内容挣来**（2026-12-05 用户拍板：大部分活的难度是被高估的，此前 99% 子代理开销落在 Opus）。模型由 `tool/claude_hooks/subagent_model_router.mjs` 按类型钉死，调用里传 `model` 不起作用，所以「选类型」就是「选模型」，派之前自己判断难度：
+  - Sonnet（默认）：`general`（调研、根因已明的修复、不带状态 / 时序的单模块功能、照现有模式扩展、写测试、文档、反馈分诊；`general-purpose` / 省略类型 / workflow 里没写 `agentType` 的 `agent()` 都落到它）、`worker`（方案和文件清单已定的机械改动、跑测试报绿红）、`scout`（只读定位、列清单）。
+  - Opus 只有两种：`reviewer`（审查、根因未明的定位、测试红了分真红 / 伪红、对 Sonnet 产出做反驳式复核）；`architect`（改 DB schema / 持久化格式 / 公共契约，同步、生命周期、并发、平台或 native / FFI 边界，任何跨模块（≥2 个）或带状态 / 时序的功能与修复，重构与新子系统设计）。
+  - 判断只看任务内容，不看语气（「很简单」「很急」「很重要」都不改类型）；拿不准就先 Sonnet。升级的触发是证据：Sonnet 回报 `受阻` / `需改派`，或主会话核出它的结论或改动有错（单次测试红不算，先分型），这时把同一任务连同它的回报改派 `architect` / `reviewer`，不从零重派。主会话照旧核 Sonnet 回报的关键证据（`git diff --stat`、测试末行）。
 - **只做根本解，禁止补丁式解决**（修 bug、做功能、修 CI 红、处理审查意见都适用）：先复现或沿真实代码路径定位到根因，修数据结构 / 状态同步 / 生命周期 / 平台边界 / 依赖契约；根因在结构里就重写那一块，不在坏结构上打补丁，不只改症状冒出来的那个调用点。禁止用延迟、重试、吞异常、硬编码、特例分支、放宽断言掩盖症状。动手前先比较方案、取最根本的那个，**「改动小 / 沿用现状省事 / 要动很多地方」都不是退回补丁的理由**；做到一半发现更好的就换，并在回复里说明换了什么、为什么。
 - **根本解波及面大就上拍板台，不拿补丁顶着**：根本解要跨多个模块 / 子系统、改持久化格式或公共契约、改用户可见行为，或当轮做不完时，把根本方案写进[拍板台](docs/agent/decision-board.md)（根因 `file:line`、根本方案、要动的地方、为什么补丁不行），等拍板后按根本方案一次做完；在此之前**不先交补丁版、不缩成半套**。波及面再大也照样走根本方案，拍板只定何时做 / 怎么分批，不是在「根本解」与「补丁」之间二选一。唯一例外是外部不可控限制（上游 bug、平台限制）下的临时兼容层，必须写明影响范围与清理条件并登记。（[细则](docs/agent/rules-detail.md#只做根本解)）
 - **按类解决，不逐个解决**（所有方向都适用：bug、功能缺口、CI 红、守卫红、审查发现、反馈、性能、文档漂移……）：遇到一个问题，先问「这是不是一类问题里的一个，是什么机制让这类问题能出现」，修那个机制，而不是只修眼前这一个。例：某个 bug → 同一错误写法 / 缺失的约束在别处还有没有，把约束收进类型、单一实现或守卫，让同类 bug 写不出来；互联 / CLI / 服务端少某个功能 → 缺单一登记源就建，让各能力面从它派生，再补「新能力没接到这个面就红」的对齐守卫（参照 `op_catalog_ratchet_guard_test.dart`、`srs_collection_ops_test.dart`）。然后一次盘点、补齐同类全部实例，不留「这次只修报上来的那个」。机制要动的地方多，同样按上一条上拍板台。（[细则](docs/agent/rules-detail.md#按类解决)）
@@ -111,7 +115,7 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Agent, SendMessage, Moni
 
 ## 提交与发布
 
-- **2026-11-01 仓库历史已用 filter-repo 重写**：旧 clone / 分支与新历史无共同祖先，报 `unrelated histories` 时禁止 `--allow-unrelated-histories`，用 `git rebase --onto origin/develop <旧分叉点> <分支>` 只搬自己的提交（或从新 `origin/develop` 重开 worktree）；带旧历史的 PR / push 会被 `.github/workflows/history-guard.yml` 判红。
+- 报 `unrelated histories` 是 2026-11-01 filter-repo 重写前的旧分支：禁止 `--allow-unrelated-histories`，用 `git rebase --onto origin/develop <旧分叉点> <分支>` 只搬自己的提交（`history-guard.yml` 会判红旧历史）。
 - 提交前 `git status --short`，**只 stage 本轮相关文件（禁止 `git add -A`）**，再 `git diff --cached --check`；提交信息简洁写真实改动；提交后回复里给出哈希和仍存在的无关未提交改动。
 - 改完（`dart format` + 定向测试）就直接 push + 开 PR，**不问**；只有方案取舍、范围扩大、风险判断才问。
 - 合并 PR 看作者：只有 `hajisensai` 与 `W1ght` 的 PR 可审查后直接合，其他人一律先问用户（许可形态是 `merge-approved` 标签）。合并任务合并前对每条 PR 读一次 CI 的现成结论（`gh pr checks <N>`，不 `--watch`）：红了就在合并任务里按根因修，还没跑完的不等；批量合并不逐条等 PR CI，合完看 `develop` 尖端整体 CI，红了按根因修，不回滚、不跳过。（[细则](docs/agent/rules-detail.md#合并-pr-看作者)）
