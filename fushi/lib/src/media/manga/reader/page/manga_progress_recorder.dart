@@ -172,7 +172,7 @@ final class MangaProgressRecorder {
   }
 
   /// 卡片来源回看转正常阅读：作废回看期间的 debounce，下一次 flush 必写。
-  void resumeAfterReview() {
+  void rearmAfterSourceReview() {
     _debounce?.cancel();
     _lastSavedPage = -1;
   }

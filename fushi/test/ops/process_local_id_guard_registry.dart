@@ -263,11 +263,11 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'page url of the volume',
   'lib/src/media/manga/reader/manga_fushi/controller_lookup.part.dart#_MangaControllerLookupTarget._requests':
       'in-process lookup request token',
-  'lib/src/media/manga/reader/manga_fushi_page.dart#_MangaFushiPageState._panelResults':
-      'page index of the open volume',
   'lib/src/media/manga/reader/manga_read_aloud_controller.dart#MangaReadAloudController._plans':
       'page index of the open volume',
   'lib/src/media/manga/reader/manga_reader_stream_ocr.dart#MangaStreamPageOcr._results':
+      'page index of the open volume',
+  'lib/src/media/manga/reader/page/manga_panel_navigator.dart#MangaPanelNavigator._results':
       'page index of the open volume',
   'lib/src/media/manga/web/web_comic_runtime_adapter.dart#WebComicLibraryAdapter._prefetched':
       'chapter key from the web source',

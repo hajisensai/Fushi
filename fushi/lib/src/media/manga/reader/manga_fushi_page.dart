@@ -1903,7 +1903,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   void _onSourceReviewChanged() {
     if (!mounted || _sourceReviewActive || _reviewContinued) return;
     _reviewContinued = true;
-    _progress.resumeAfterReview();
+    _progress.rearmAfterSourceReview();
     _study.resetLedger();
     if (_bookRow != null && _payload != null) {
       _ensureStudyClock();
