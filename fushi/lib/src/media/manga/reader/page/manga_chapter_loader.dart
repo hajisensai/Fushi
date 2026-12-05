@@ -26,6 +26,8 @@ import 'package:fushi/src/media/manga/mihon/online_manga_reader_session.dart';
 import 'package:fushi/src/media/manga/pdf_text_layer_backfill.dart';
 import 'package:fushi/src/media/manga/reader/manga_chapter_navigation_guard.dart';
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_bookmarks_controller.dart'
+    show MangaBookmarkChapterContext;
 import 'package:fushi/src/media/manga/reader/page/manga_progress_recorder.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_ocr_controller.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart'
@@ -188,7 +190,7 @@ abstract interface class MangaChapterLoaderHost {
 /// 态下的下载监视与到货自动装载。书架在线条目的「章」上下文（服务、条目、当前章）
 /// 只在这里写。产出不可变的 [MangaLoadedChapter] 交给页面换正文。与设计系统无关
 /// （纯逻辑）。
-final class MangaChapterLoader {
+final class MangaChapterLoader implements MangaBookmarkChapterContext {
   MangaChapterLoader({
     required MangaChapterLoaderHost host,
     required FushiDatabase database,
@@ -247,10 +249,12 @@ final class MangaChapterLoader {
   int _shelfChapterIndex = -1;
 
   OnlineMangaLibraryService? get shelfService => _shelfService;
+  @override
   OnlineMangaLibraryEntry? get shelfEntry => _shelfEntry;
   int get shelfChapterIndex => _shelfChapterIndex;
 
   /// 当前章在书架体系里的身份；非书架在线条目为 null。
+  @override
   String? get shelfChapterKey {
     final OnlineMangaLibraryEntry? entry = _shelfEntry;
     if (entry == null ||

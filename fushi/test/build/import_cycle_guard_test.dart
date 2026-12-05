@@ -210,7 +210,10 @@ import 'package:test/test.dart';
 /// `ReaderFushiSource` 与阅读器页面，改用 `ReaderCustomFontCss` 与挪进 `reader_settings` 的
 /// `isValidFontData` 后出环，连带 `gal_hook_mining_coordinator` → `game_stream_mining` →
 /// `fushi_server_controller` 一起出环（-4）；新抽出的互联域装配 `sync_host_assembly` 要装配
-/// 删书 / 查词音频 / 制卡链等在环里的件，在环里（+1）。降到 610，上限随之下调。
+/// 删书 / 查词音频 / 制卡链等在环里的件，在环里（+1）。降到 610，上限随之下调。合流时 L4 第三轮
+/// 拆出的 `manga_bookmarks_controller` 只为书架条目 / 当前章键两项 import 了整个
+/// `manga_chapter_loader`（在环里），一起入环（+1）；改成依赖它自己声明的窄接口
+/// `MangaBookmarkChapterContext`（装载器实现）后出环，仍是 610。
 ///
 /// 红了：新加的 import 把底层模块接到了 UI / AppModel 上。把用到的东西挪到
 /// 更底层的文件，或改用参数 / 回调注入，不要调大上限、不要把文件从目录里豁免。
@@ -289,6 +292,8 @@ const List<String> kLeafEntries = <String>[
   'lib/src/sync/fushi_server_controller.dart',
   'lib/src/sync/remote_mine_result.dart',
   'lib/src/sync/host_remote_service_factory.dart',
+  // 合流 L4 第三轮：漫画书签控制器只依赖章上下文窄接口，不经装载器入环。
+  'lib/src/media/manga/reader/page/manga_bookmarks_controller.dart',
 ];
 
 const List<String> kBarrels = <String>[
