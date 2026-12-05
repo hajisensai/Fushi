@@ -1300,7 +1300,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
     final ColorScheme colors = theme.colorScheme;
     final Color statusColor =
         job.lifecycle == VideoDownloadJobLifecycle.completed
-        ? _CompletedStatusStyle.of(context, _statusColor(colors)).color
+        ? FushiRoleColors.of(context).completedStatus
         : _statusColor(colors);
     final Widget content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2372,22 +2372,4 @@ final class _VideoJobToggleBatchGroup
       }
     }
   }
-}
-
-/// 「已完成」状态字形的颜色：M3E 沿用生命周期色（[base]）；Apple 是语义绿（单色
-/// 强调色在 Apple 下是黑 / 白，不表达成功）。
-@immutable
-final class _CompletedStatusStyle implements FushiSkinStyle {
-  const _CompletedStatusStyle(this.color);
-
-  static _CompletedStatusStyle of(BuildContext context, Color base) =>
-      fushiStyleBySkin<_CompletedStatusStyle>(
-        context,
-        material: () => _CompletedStatusStyle(base),
-        apple: () => _CompletedStatusStyle(
-          fushiStatusColor(context, FushiStatusTone.success),
-        ),
-      );
-
-  final Color color;
 }

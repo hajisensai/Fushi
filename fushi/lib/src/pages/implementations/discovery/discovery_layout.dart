@@ -96,6 +96,7 @@ class _DiscoverySkin implements FushiSkinStyle {
     required this.heroRadius,
     required this.placeholderBackground,
     required this.placeholderForeground,
+    required this.tileExtent,
   });
 
   factory _DiscoverySkin.of(BuildContext context) =>
@@ -110,6 +111,14 @@ class _DiscoverySkin implements FushiSkinStyle {
             heroRadius: BorderRadius.circular(28),
             placeholderBackground: surfaces.group,
             placeholderForeground: surfaces.onVariant,
+            // MD3 是色块卡的固定高。
+            tileExtent:
+                (
+                  BuildContext context, {
+                  required double width,
+                  required DiscoveryCoverShape shape,
+                  required int titleMaxLines,
+                }) => discoveryTileHeight(context),
           );
         },
         apple: () {
@@ -121,6 +130,8 @@ class _DiscoverySkin implements FushiSkinStyle {
             heroRadius: BorderRadius.circular(desktop ? 16 * mac : 24),
             placeholderBackground: apple.tertiaryFill,
             placeholderForeground: apple.tertiaryLabel,
+            // Apple 是海报卡（封面 + 标题 + 副行），高随卡宽与封面比例。
+            tileExtent: appleDiscoveryTileHeight,
           );
         },
       );
@@ -129,6 +140,15 @@ class _DiscoverySkin implements FushiSkinStyle {
   final BorderRadius heroRadius;
   final Color placeholderBackground;
   final Color placeholderForeground;
+
+  /// 给定卡宽时卡片整块的高度。
+  final double Function(
+    BuildContext context, {
+    required double width,
+    required DiscoveryCoverShape shape,
+    required int titleMaxLines,
+  })
+  tileExtent;
 }
 
 /// 统一的封面占位：分组底色 + 居中单色图标（加载失败 / 骨架共用）。
@@ -407,12 +427,12 @@ class DiscoveryCoverCard extends StatelessWidget {
     required double width,
     DiscoveryCoverShape shape = DiscoveryCoverShape.portrait,
     int titleMaxLines = kShelfCardMetaTitleLines,
-  }) => _DiscoveryTileExtent.of(
+  }) => _DiscoverySkin.of(context).tileExtent(
     context,
     width: width,
     shape: shape,
     titleMaxLines: titleMaxLines,
-  ).height;
+  );
   ImageProvider? get _resolvedTint {
     final ImageProvider? explicit = tintImage;
     if (explicit != null) return explicit;
@@ -1147,31 +1167,4 @@ class DiscoveryViewAllButton extends StatelessWidget {
       },
     );
   }
-}
-
-/// 发现页卡片整块高度（样式契约）：Apple 是海报卡（封面 + 标题 + 副行），高随卡宽
-/// 与封面比例；MD3 是色块卡的固定高（[discoveryTileHeight]）。
-@immutable
-class _DiscoveryTileExtent implements FushiSkinStyle {
-  const _DiscoveryTileExtent(this.height);
-
-  factory _DiscoveryTileExtent.of(
-    BuildContext context, {
-    required double width,
-    required DiscoveryCoverShape shape,
-    required int titleMaxLines,
-  }) => fushiStyleBySkin<_DiscoveryTileExtent>(
-    context,
-    material: () => _DiscoveryTileExtent(discoveryTileHeight(context)),
-    apple: () => _DiscoveryTileExtent(
-      appleDiscoveryTileHeight(
-        context,
-        width: width,
-        shape: shape,
-        titleMaxLines: titleMaxLines,
-      ),
-    ),
-  );
-
-  final double height;
 }

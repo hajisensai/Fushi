@@ -1267,29 +1267,69 @@ const double _kTopBarInset = 6;
 /// [DictionaryPopupToolGroup] 胶囊的左右内边距。
 const double _kToolGroupHorizontalPadding = 2;
 
-/// 查词弹窗顶栏按钮组 / 关闭圆钮的 tonal 底色；玻璃设计系统与墨水屏不铺色（null）。
+/// 查词弹窗顶栏按钮组 / 关闭圆钮的 tonal 底色（[_PopupToolGroupSkin.fill]）；
+/// null = 不铺。
 Color? dictionaryPopupToolGroupColor(BuildContext context) =>
-    _PopupToolGroupStyle.of(context).fill;
+    _PopupToolGroupSkin.of(context).fill(context);
 
-/// 顶栏按钮组底色的样式契约：M3E surfaceContainerHigh 胶囊（墨水屏不铺）；Apple
-/// 沿用原生玻璃按钮、不再套一层底。
-@immutable
-class _PopupToolGroupStyle implements FushiSkinStyle {
-  const _PopupToolGroupStyle({required this.fill});
+/// 查词弹窗顶栏按钮组的两套实现（样式契约）：按钮组外观与 tonal 底色出自同一套。
+sealed class _PopupToolGroupSkin implements FushiSkinStyle {
+  const _PopupToolGroupSkin();
 
-  factory _PopupToolGroupStyle.of(BuildContext context) =>
-      fushiStyleBySkin<_PopupToolGroupStyle>(
+  static _PopupToolGroupSkin of(BuildContext context) =>
+      fushiStyleBySkin<_PopupToolGroupSkin>(
         context,
-        material: () => _PopupToolGroupStyle(
-          fill: isEinkTheme(context)
-              ? null
-              : Theme.of(context).colorScheme.surfaceContainerHigh,
-        ),
-        apple: () => const _PopupToolGroupStyle(fill: null),
+        material: () => const _PopupToolGroupMaterialSkin(),
+        apple: () => const _PopupToolGroupAppleSkin(),
       );
 
-  /// 按钮组胶囊底色；null = 不铺。
-  final Color? fill;
+  /// 按钮组胶囊 / 关闭圆钮的底色；null = 不铺。
+  Color? fill(BuildContext context);
+
+  /// 托住一组按钮（[row]）的那一层。
+  Widget group(BuildContext context, Widget row);
+}
+
+/// M3E：一枚 surfaceContainerHigh 全圆角胶囊托住一组小号图标按钮；墨水屏不铺色、
+/// 改 1px 描边胶囊（灰阶抖动下色块读不出来）。
+final class _PopupToolGroupMaterialSkin extends _PopupToolGroupSkin {
+  const _PopupToolGroupMaterialSkin();
+
+  @override
+  Color? fill(BuildContext context) => isEinkTheme(context)
+      ? null
+      : Theme.of(context).colorScheme.surfaceContainerHigh;
+
+  @override
+  Widget group(BuildContext context, Widget row) {
+    final bool eink = isEinkTheme(context);
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: fill(context),
+        shape: StadiumBorder(
+          side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: _kToolGroupHorizontalPadding,
+        ),
+        child: row,
+      ),
+    );
+  }
+}
+
+/// Apple：沿用原生玻璃按钮，不再套一层底。
+final class _PopupToolGroupAppleSkin extends _PopupToolGroupSkin {
+  const _PopupToolGroupAppleSkin();
+
+  @override
+  Color? fill(BuildContext context) => null;
+
+  @override
+  Widget group(BuildContext context, Widget row) => row;
 }
 
 /// 查词弹窗顶栏的 M3E 按钮组：一枚 surfaceContainerHigh 全圆角胶囊托住一组小号
@@ -1305,27 +1345,7 @@ class DictionaryPopupToolGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Widget row = Row(mainAxisSize: MainAxisSize.min, children: children);
-    return FushiSkinSwitch(
-      apple: (BuildContext context) => row,
-      material: (BuildContext context) {
-        final bool eink = isEinkTheme(context);
-        final ColorScheme cs = Theme.of(context).colorScheme;
-        return DecoratedBox(
-          decoration: ShapeDecoration(
-            color: dictionaryPopupToolGroupColor(context),
-            shape: StadiumBorder(
-              side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: _kToolGroupHorizontalPadding,
-            ),
-            child: row,
-          ),
-        );
-      },
-    );
+    return _PopupToolGroupSkin.of(context).group(context, row);
   }
 }
 

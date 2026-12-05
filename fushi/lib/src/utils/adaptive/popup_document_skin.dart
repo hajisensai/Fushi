@@ -3,6 +3,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_native_material.dart';
 
+/// 查词弹窗 WebView 文档挂不挂 M3 Expressive 视觉层 `html.fushi-m3e`：Material 设计
+/// 系统（主题上没挂 Apple 色板扩展 [FushiAppleColors]）且不是墨水屏。源文本条
+/// （`SourceLookupTextPanel`）的命中高亮口径也只按这一份判，与卡内命中同色（BUG-3267）。
+bool popupDocumentM3eLayer(ThemeData theme, {required bool eink}) =>
+    !eink && theme.extension<FushiAppleColors>() == null;
+
 /// 查词弹窗 WebView 文档上随设计系统挂的 class（`popup.css` 吃它们）：
 /// `fushi-glass-host`（压在玻璃材质上）、`fushi-solid-backdrop`（背后采不到、文档
 /// 浮层用实底）、`fushi-apple`（Apple 外观层）、`fushi-m3e`（M3 Expressive 视觉层）。
@@ -56,7 +62,7 @@ String popupDocumentSkinClassJs(
   // 只看设计系统本身（不随玻璃宿主）：桌面全局查词窗与 app 外窗同样是 Material。
   // 墨水屏与 Apple 设计系统不挂。减弱动态效果（系统无障碍「关闭动画」）挂
   // fushi-reduced-motion，CSS 侧归零按压位移与过渡（CSS 不能写 @media，见生成器）。
-  final bool m3e = !eink && theme.extension<FushiAppleColors>() == null;
+  final bool m3e = popupDocumentM3eLayer(theme, eink: eink);
   return "document.documentElement.classList.toggle('fushi-glass-host', $glassHost);\n"
       "document.documentElement.classList.toggle('fushi-solid-backdrop', $solidBackdrop);\n"
       "document.documentElement.classList.toggle('fushi-apple', $appleDesign);\n"

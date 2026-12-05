@@ -2378,13 +2378,7 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
       borderColor: !isConflict
           ? null
-          : fushiStyleBySkin<_ConflictBorderStyle>(
-              context,
-              material: () => _ConflictBorderStyle(cs.errorContainer),
-              apple: () => _ConflictBorderStyle(
-                appleColorsOf(context).destructive.withValues(alpha: 0.45),
-              ),
-            ).border,
+          : FushiRoleColors.of(context).conflictOutline,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2976,15 +2970,6 @@ class _CompareSectionHeaderDelegate extends SliverPersistentHeaderDelegate {
   @override
   bool shouldRebuild(_CompareSectionHeaderDelegate oldDelegate) =>
       oldDelegate.child != child || oldDelegate.height != height;
-}
-
-/// 冲突条目卡的描边：M3E errorContainer；Apple 不铺粉色错误底块，只用 destructive
-/// 45% 细描边。
-@immutable
-final class _ConflictBorderStyle implements FushiSkinStyle {
-  const _ConflictBorderStyle(this.border);
-
-  final Color border;
 }
 
 /// 行首方向徽标的字形色（上传 / 下载）。

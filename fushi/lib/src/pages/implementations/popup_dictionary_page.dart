@@ -997,7 +997,6 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
                             (widget.embedded
                                 ? kInAppSourceViewportFraction
                                 : kExternalSourceViewportFraction),
-                        tonalHighlight: tonalChrome,
                       ),
                     Expanded(
                       child: _buildStack(
@@ -1069,16 +1068,12 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     );
   }
 
-  Widget _buildSourceRegion({
-    required double maxHeight,
-    required bool tonalHighlight,
-  }) {
+  Widget _buildSourceRegion({required double maxHeight}) {
     // key 只随请求代数变：同一原文的新请求（热复用）重建本条以重新露出被点的字；窗口
     // 尺寸变化不重建（本条订阅窗口尺寸自己重排 reveal），免得缩放窗口时逐帧重建整条。
     final Widget source = SourceLookupTextPanel(
       key: ValueKey<int>(widget.searchGeneration),
       text: _sourceLookupText,
-      tonalHighlight: tonalHighlight,
       coordinateSpaceKey: _resultStackKey,
       dictionaryHeadwordScale: _dictionaryHeadwordScale,
       highlight: _sourceHighlight,

@@ -1063,7 +1063,7 @@ class _ItemSubmenuRowState extends State<_ItemSubmenuRow> {
 
   @override
   Widget build(BuildContext context) {
-    final Color chevron = _ItemRowChevronStyle.of(context).color;
+    final Color chevron = FushiRoleColors.of(context).menuChevron;
     final Widget row = widget.workbench
         ? _ItemWorkbenchTile(
             icon: widget.icon,
@@ -1393,21 +1393,4 @@ class _QuickActionStyle implements FushiSkinStyle {
 
   /// 水波；null = 主题默认。
   final InteractiveInkFeatureFactory? splashFactory;
-}
-
-/// 工作台行尾 chevron 色的契约：Apple label，M3E onSurfaceVariant。
-@immutable
-class _ItemRowChevronStyle implements FushiSkinStyle {
-  const _ItemRowChevronStyle({required this.color});
-
-  factory _ItemRowChevronStyle.of(BuildContext context) =>
-      fushiStyleBySkin<_ItemRowChevronStyle>(
-        context,
-        material: () => _ItemRowChevronStyle(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
-        apple: () => _ItemRowChevronStyle(color: appleColorsOf(context).label),
-      );
-
-  final Color color;
 }

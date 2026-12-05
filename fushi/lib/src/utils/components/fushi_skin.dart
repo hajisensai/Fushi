@@ -292,6 +292,25 @@ T fushiStyleBySkinTheme<T extends FushiSkinStyle>(
   required T Function() apple,
 }) => isGlassDesignTheme(theme) ? apple() : material();
 
+/// 只在一套设计系统下存在的东西（[fushiSkinHas]）。
+enum FushiSkinOnly {
+  /// 只在 M3E（含墨水屏）下存在。
+  material,
+
+  /// 只在 Apple（Cupertino / liquid glass）下存在。
+  apple,
+}
+
+/// 声明式能力：[only] 声明的那套设计系统是不是当前这套。只给「某一项只在一套设计
+/// 系统下**存在**」的声明式可见性用——设置 schema 是不带 BuildContext 的常量树，
+/// 项的有无只能在 `visible` 回调里声明。版式 / 取值差异一律走公共组件或契约，不许
+/// 拿它分支：皮肤分支外泄守卫把组件层之外的每一处读取都计为违规，只有登记在
+/// `_declaredExceptions` 里的声明式能力表放行。
+bool fushiSkinHas(BuildContext context, FushiSkinOnly only) => switch (only) {
+  FushiSkinOnly.material => !isGlassDesign(context),
+  FushiSkinOnly.apple => isGlassDesign(context),
+};
+
 /// 页面级契约的非 widget 实现（设计对象 / 布局策略 / 主题装配这类「一整套」）：
 /// 实现了它的类型才能经 [fushiContractBySkin] 按设计系统选一套。颜色、圆角、
 /// 字号这类单值不实现它——单值差异读 [FushiRoleColors] 或进公共组件本身。
@@ -340,6 +359,14 @@ class FushiRoleColors {
     required this.heroGlow,
     required this.groupedSurfaceLow,
     required this.controlGlyph,
+    required this.menuChevron,
+    required this.completedStatus,
+    required this.neutralFill,
+    required this.placeholderFill,
+    required this.inputFill,
+    required this.barDivider,
+    required this.conflictOutline,
+    required this.playerPageBackground,
   });
 
   /// 主文字：Apple label / MD3 onSurface。
@@ -446,6 +473,37 @@ class FushiRoleColors {
   /// MD3 primary。
   final Color controlGlyph;
 
+  /// 打开下一层的菜单行 / 工作台行行尾 chevron：Apple label / MD3
+  /// onSurfaceVariant。
+  final Color menuChevron;
+
+  /// 「已完成」状态字形（下载任务等的生命周期图标）：Apple 语义绿 success（单色
+  /// 强调色在 Apple 下是黑 / 白，不表达成功）/ MD3 primary。
+  final Color completedStatus;
+
+  /// 无色调的中性小胶囊底：Apple systemFill / MD3 surfaceContainerHigh。
+  final Color neutralFill;
+
+  /// 缺图占位（无头像首字等）的中性底：Apple systemFill / MD3 搜索面色阶
+  /// （[FushiSurfaceColors.search]）。
+  final Color placeholderFill;
+
+  /// 未编辑态输入框 / 地址栏的底：Apple tertiarySystemFill（Safari 地址栏）/ MD3
+  /// surfaceContainerHighest。
+  final Color inputFill;
+
+  /// 工具条 / 标签栏底边的分隔线：Apple 系统 separator（本身带 alpha 的发丝线色）/
+  /// MD3 30% outline（墨水屏实心 outline：30% alpha 合成抖动灰）。
+  final Color barDivider;
+
+  /// 冲突条目卡的描边：Apple destructive 45% 细描边（不铺粉色错误底块）/ MD3
+  /// errorContainer。
+  final Color conflictOutline;
+
+  /// 播放页整页底：Apple 页面底 surface（顶栏恒透明，整页黑底会让它变成黑条）/
+  /// MD3 黑底（深色浮动胶囊浮在画面上方的黑带里，与原生播放器同一套）。
+  final Color playerPageBackground;
+
   static FushiRoleColors of(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     if (isGlassDesign(context)) {
@@ -480,8 +538,17 @@ class FushiRoleColors {
         heroGlow: scheme.primary.withValues(alpha: 0.22),
         groupedSurfaceLow: apple.secondaryGroupedBackground,
         controlGlyph: apple.label,
+        menuChevron: apple.label,
+        completedStatus: apple.success,
+        neutralFill: apple.fill,
+        placeholderFill: apple.fill,
+        inputFill: apple.tertiaryFill,
+        barDivider: apple.separator,
+        conflictOutline: apple.destructive.withValues(alpha: 0.45),
+        playerPageBackground: scheme.surface,
       );
     }
+    final FushiSurfaceColors surfaces = FushiDesignTokens.of(context).surfaces;
     return FushiRoleColors(
       label: scheme.onSurface,
       secondaryLabel: scheme.onSurfaceVariant,
@@ -512,6 +579,16 @@ class FushiRoleColors {
       heroGlow: scheme.primaryContainer.withValues(alpha: 0.55),
       groupedSurfaceLow: scheme.surfaceContainerLow,
       controlGlyph: scheme.primary,
+      menuChevron: scheme.onSurfaceVariant,
+      completedStatus: scheme.primary,
+      neutralFill: scheme.surfaceContainerHigh,
+      placeholderFill: surfaces.search,
+      inputFill: scheme.surfaceContainerHighest,
+      barDivider: isEinkTheme(context)
+          ? surfaces.outline
+          : surfaces.outline.withValues(alpha: 0.3),
+      conflictOutline: scheme.errorContainer,
+      playerPageBackground: Colors.black,
     );
   }
 }

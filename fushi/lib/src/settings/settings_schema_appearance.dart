@@ -386,9 +386,9 @@ SettingsCustomItem _shellRailStyleItem() => SettingsCustomItem(
   ],
   icon: FushiIcons.widgets,
   visible: (SettingsContext c) =>
-      _AppearanceSkin.of(
-        c.context,
-      ).options.contains(_AppearanceOption.railStyle) &&
+      // 只有 MD3 的重设计外壳有；Apple 的侧栏是系统风格的 `AppleSidebarTabsShell`
+      // （墨水屏另由 [shellRedesignActive] 排除）。
+      fushiSkinHas(c.context, FushiSkinOnly.material) &&
       shellRedesignActive(c.context),
   reset: SettingsCustomReset(
     isModified: (SettingsContext c) =>
@@ -578,9 +578,8 @@ SettingsDestination buildAppearanceDestination() {
             title: t.glass_quality,
             subtitle: t.glass_quality_hint,
             icon: Icons.blur_on_outlined,
-            visible: (SettingsContext settingsContext) => _AppearanceSkin.of(
-              settingsContext.context,
-            ).options.contains(_AppearanceOption.blurQuality),
+            visible: (SettingsContext settingsContext) =>
+                fushiSkinHas(settingsContext.context, FushiSkinOnly.apple),
             options: <SettingsSegmentOption<FushiGlassMaterial>>[
               SettingsSegmentOption<FushiGlassMaterial>(
                 value: FushiGlassMaterial.off,
@@ -1250,34 +1249,3 @@ String einkFullRefreshIntervalLabel(int interval) => switch (interval) {
   1 => t.eink_full_refresh_interval_every_page,
   _ => t.eink_full_refresh_interval_every_n_pages(n: interval),
 };
-
-/// 外观设置在两套设计系统下各自提供哪些项（页面级皮肤契约，
-/// [fushiStyleBySkin]）。
-final class _AppearanceSkin implements FushiSkinStyle {
-  const _AppearanceSkin(this.options);
-
-  static _AppearanceSkin of(BuildContext context) =>
-      fushiStyleBySkin<_AppearanceSkin>(
-        context,
-        material: () => const _AppearanceSkin(<_AppearanceOption>{
-          _AppearanceOption.railStyle,
-        }),
-        apple: () => const _AppearanceSkin(<_AppearanceOption>{
-          _AppearanceOption.blurQuality,
-        }),
-      );
-
-  /// 本外观提供的外观项。
-  final Set<_AppearanceOption> options;
-}
-
-/// 只在一套设计系统下出现的外观项。
-enum _AppearanceOption {
-  /// 「侧栏样式」（镂空脊 / 色脊）：只有 MD3 的重设计外壳有；Apple 的侧栏是系统
-  /// 风格的 `AppleSidebarTabsShell`（墨水屏另由 [shellRedesignActive] 排除）。
-  railStyle,
-
-  /// 「玻璃画质」（背景模糊 / 半透明的画质档）：只在 Apple（Cupertino）设计系统下
-  /// 出现，M3E 不显示。
-  blurQuality,
-}

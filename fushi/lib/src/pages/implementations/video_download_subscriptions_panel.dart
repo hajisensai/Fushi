@@ -785,7 +785,7 @@ class _SubscriptionChip extends StatelessWidget {
         ? null
         : fushiCardToneColors(context, tone!);
     final Color background =
-        toned?.container ?? _NeutralChipStyle.of(context).fill;
+        toned?.container ?? FushiRoleColors.of(context).neutralFill;
     final Color foreground = toned?.onContainer ?? cs.onSurfaceVariant;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -1603,21 +1603,4 @@ List<String> videoDownloadSubscriptionFilterSummary(String rawJson) {
   } on FormatException {
     return const <String>[];
   }
-}
-
-/// 中性小胶囊（无色调时）的底：M3E surfaceContainerHigh，Apple systemFill。
-@immutable
-final class _NeutralChipStyle implements FushiSkinStyle {
-  const _NeutralChipStyle({required this.fill});
-
-  static _NeutralChipStyle of(BuildContext context) =>
-      fushiStyleBySkin<_NeutralChipStyle>(
-        context,
-        material: () => _NeutralChipStyle(
-          fill: Theme.of(context).colorScheme.surfaceContainerHigh,
-        ),
-        apple: () => _NeutralChipStyle(fill: appleColorsOf(context).fill),
-      );
-
-  final Color fill;
 }

@@ -480,19 +480,7 @@ class _FushiTagFilterBarState extends ConsumerState<FushiTagFilterBar> {
       height: widget.pinActions ? 48 : 36 + tokens.spacing.gap * 1.5,
       decoration: BoxDecoration(
         border: Border(
-          bottom: BorderSide(
-            // eink：30% alpha 分隔线合成抖动灰 → 实心 outline（巡检 PR-3）。
-            // Apple：系统 separator（本身带 alpha 的发丝线色）。
-            color: fushiStyleBySkin<_BarDividerStyle>(
-              context,
-              material: () => _BarDividerStyle(
-                isEinkTheme(context)
-                    ? tokens.surfaces.outline
-                    : tokens.surfaces.outline.withValues(alpha: 0.3),
-              ),
-              apple: () => _BarDividerStyle(appleColorsOf(context).separator),
-            ).color,
-          ),
+          bottom: BorderSide(color: FushiRoleColors.of(context).barDivider),
         ),
       ),
       // 标签多了必须横向拖动才够用，而桌面默认 dragDevices 不含鼠标（拖不动，
@@ -1352,13 +1340,4 @@ class _AppleTagCapsule extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 标签栏底边分隔线色：M3E 30% outline（墨水屏实心 outline：30% alpha 合成抖动
-/// 灰）；Apple 系统 separator（本身带 alpha 的发丝线色）。
-@immutable
-final class _BarDividerStyle implements FushiSkinStyle {
-  const _BarDividerStyle(this.color);
-
-  final Color color;
 }

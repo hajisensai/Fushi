@@ -1501,7 +1501,8 @@ class FushiIconButtonControl extends StatelessWidget {
     this.width = IconButtonWidthVariant.standard,
     this.shape = ButtonShapeVariant.round,
     required this.icon,
-  }) : _variant = _IconButtonVariant.standard;
+  }) : _variant = _IconButtonVariant.standard,
+       toggleKeepsTonalFill = false;
 
   const FushiIconButtonControl.filled({
     super.key,
@@ -1533,7 +1534,8 @@ class FushiIconButtonControl extends StatelessWidget {
     this.width = IconButtonWidthVariant.standard,
     this.shape = ButtonShapeVariant.round,
     required this.icon,
-  }) : _variant = _IconButtonVariant.filled;
+  }) : _variant = _IconButtonVariant.filled,
+       toggleKeepsTonalFill = false;
 
   const FushiIconButtonControl.filledTonal({
     super.key,
@@ -1564,6 +1566,7 @@ class FushiIconButtonControl extends StatelessWidget {
     this.size,
     this.width = IconButtonWidthVariant.standard,
     this.shape = ButtonShapeVariant.round,
+    this.toggleKeepsTonalFill = false,
     required this.icon,
   }) : _variant = _IconButtonVariant.filledTonal;
 
@@ -1597,7 +1600,8 @@ class FushiIconButtonControl extends StatelessWidget {
     this.width = IconButtonWidthVariant.standard,
     this.shape = ButtonShapeVariant.round,
     required this.icon,
-  }) : _variant = _IconButtonVariant.outlined;
+  }) : _variant = _IconButtonVariant.outlined,
+       toggleKeepsTonalFill = false;
 
   final double? iconSize;
   final VisualDensity? visualDensity;
@@ -1624,6 +1628,13 @@ class FushiIconButtonControl extends StatelessWidget {
   final Widget? selectedIcon;
   final Widget icon;
   final _IconButtonVariant _variant;
+
+  /// tonal 开关钮（[isSelected] 非 null）无论开关都铺 secondaryContainer：M3E tonal
+  /// 图标按钮的 toggle 未选态默认退成 surfaceContainer，放在同为 surfaceContainer
+  /// 的容器里（遥控卡主控制行）就只剩一个裸图标、和旁边的 tonal 钮不成组
+  /// （BUG-3495）；开 / 关改由图标与 M3E 选中形状区分。只对 M3E 生效：Apple 的
+  /// tonal 是中性灰底圆钮，未选与已选本就同色；墨水屏不套 Expressive 配色。
+  final bool toggleKeepsTonalFill;
 
   /// 小按钮也给满 48 的命中区（列表行内、卡片角上的紧凑图标钮）：
   /// - MD3：`tapTargetSize: padded` 只扩命中区、不改视觉（不经 [constraints]——那会
@@ -1681,6 +1692,11 @@ class FushiIconButtonControl extends StatelessWidget {
             Theme.of(context).colorScheme,
             foreground: color == null,
           ),
+        );
+      }
+      if (toggleKeepsTonalFill && isSelected != null) {
+        variants = variants.merge(
+          _tonalToggleFillStyle(Theme.of(context).colorScheme),
         );
       }
       effective = style?.merge(variants) ?? variants;
@@ -1980,4 +1996,34 @@ class FushiIconButtonControl extends StatelessWidget {
     }
     return button;
   }
+}
+
+/// [FushiIconButtonControl.toggleKeepsTonalFill] 的 M3E 配色：secondaryContainer 底 +
+/// onSecondaryContainer 前景，按压 / 聚焦 / 悬停叠同色状态层。
+ButtonStyle _tonalToggleFillStyle(ColorScheme cs) {
+  Color foreground(Set<WidgetState> states) =>
+      states.contains(WidgetState.disabled)
+      ? cs.onSurface.withValues(alpha: 0.38)
+      : cs.onSecondaryContainer;
+  return ButtonStyle(
+    backgroundColor: WidgetStateProperty.resolveWith<Color?>(
+      (Set<WidgetState> states) => states.contains(WidgetState.disabled)
+          ? cs.onSurface.withValues(alpha: 0.12)
+          : cs.secondaryContainer,
+    ),
+    foregroundColor: WidgetStateProperty.resolveWith<Color?>(foreground),
+    overlayColor: WidgetStateProperty.resolveWith<Color?>((
+      Set<WidgetState> states,
+    ) {
+      final Color fg = foreground(states);
+      if (states.contains(WidgetState.pressed) ||
+          states.contains(WidgetState.focused)) {
+        return fg.withValues(alpha: 0.1);
+      }
+      if (states.contains(WidgetState.hovered)) {
+        return fg.withValues(alpha: 0.08);
+      }
+      return null;
+    }),
+  );
 }

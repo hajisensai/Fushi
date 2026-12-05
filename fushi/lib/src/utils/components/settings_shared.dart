@@ -875,6 +875,7 @@ class AdaptiveSettingsRow extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.controlBelow = false,
+    this.actionBelowOnTouch = false,
     this.trailingFlexible = false,
     this.trailingWidth,
     this.titleMaxLines,
@@ -961,6 +962,11 @@ class AdaptiveSettingsRow extends StatelessWidget {
   final VoidCallback? onTap;
   final bool controlBelow;
 
+  /// [trailing] 是状态行的动作按钮：iOS「设置」触屏档把它换到标题下方；macOS 系统
+  /// 设置（Apple 桌面档）与 MD3（Android 16 设置）留在行右侧（窄到放不下时行照常
+  /// 自己堆叠）。按设计系统换位由本组件定，调用方只声明「这是动作按钮」。
+  final bool actionBelowOnTouch;
+
   /// When true (and [controlBelow] is false), [trailing] is hosted as a
   /// `Flexible(fit: loose)` child of the inline Row instead of a non-flex one,
   /// so it receives BOUNDED main-axis constraints. Use this for an intrinsically
@@ -983,6 +989,11 @@ class AdaptiveSettingsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool controlBelow =
+        this.controlBelow ||
+        (actionBelowOnTouch &&
+            isGlassDesign(context) &&
+            !FushiAppleMetrics.of(context).desktop);
     // 「玻璃」：分组里一行「标题 + 输入框」的设置行就是 iOS / macOS 的表单行——
     // 标题交给字段（iOS 写法① 当占位 / 写法② 左标题；macOS 左标题 + 右输入框），
     // 说明排在行内下方，不再是「标题在上 + 下面一个填充框」的 M3E 表单写法。

@@ -253,10 +253,10 @@ class _GalCaptureSetupDialogState extends State<GalCaptureSetupDialog> {
     final Map<String, String> labels = assignThreadDisplayLabels(threads);
     // M3E：外框是 surface 底的描边卡，候选线程是一组分段行（组首尾大圆角、
     // 内侧小圆角、悬停 / 按下形变）；外框若是填充卡，分段与外框同色看不出缝。
-    // Apple：填充卡。
     return FushiCard(
       padding: EdgeInsets.zero,
-      variant: _ThreadPaneStyle.of(context).cardVariant,
+      // Apple 的 FushiCard 是玻璃分组卡，不看 variant。
+      variant: FushiCardVariant.outlined,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -504,22 +504,4 @@ class _PaneHeader extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 候选线程栏外框的样式契约：M3E 描边卡（分段行与外框同色时才看得出缝），Apple
-/// 填充卡。
-@immutable
-class _ThreadPaneStyle implements FushiSkinStyle {
-  const _ThreadPaneStyle({required this.cardVariant});
-
-  factory _ThreadPaneStyle.of(BuildContext context) =>
-      fushiStyleBySkin<_ThreadPaneStyle>(
-        context,
-        material: () =>
-            const _ThreadPaneStyle(cardVariant: FushiCardVariant.outlined),
-        apple: () =>
-            const _ThreadPaneStyle(cardVariant: FushiCardVariant.filled),
-      );
-
-  final FushiCardVariant cardVariant;
 }

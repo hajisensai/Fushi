@@ -2766,11 +2766,9 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     // 原来的分组卡（inset grouped 由各行自己的卡片承担）。
     return FushiCard(
       padding: EdgeInsets.zero,
-      variant: fushiStyleBySkin<_CardVariantStyle>(
-        context,
-        material: () => const _CardVariantStyle(FushiCardVariant.outlined),
-        apple: () => const _CardVariantStyle(FushiCardVariant.filled),
-      ).variant,
+      // M3E 描边卡：分段在框内各自成卡，填充外框会吃掉段间缝。Apple 的 FushiCard
+      // 是玻璃分组卡，不看 variant。
+      variant: FushiCardVariant.outlined,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -3960,13 +3958,7 @@ class _SessionOverviewCard extends StatelessWidget {
       key: const ValueKey<String>('game-session-overview'),
       tone: heroTone,
       padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
-      // M3E 概览卡用 28 大圆角；Apple 与其他卡片同一圆角。
-      borderRadius: fushiStyleBySkin<_HeroRadiusStyle>(
-        context,
-        material: () =>
-            const _HeroRadiusStyle(BorderRadius.all(Radius.circular(28))),
-        apple: () => _HeroRadiusStyle(fushiCardBorderRadius(context)),
-      ).radius,
+      borderRadius: fushiHeroCardBorderRadius(context),
       child: heroBody,
     );
     final List<_SessionTool> regular = <_SessionTool>[
@@ -6168,23 +6160,6 @@ String? _ocrIssueText(GalOcrSourceIssue issue) => switch (issue) {
   GalOcrSourceIssue.recognizeFailed => t.game_ocr_issue_recognize_failed,
   GalOcrSourceIssue.recognizerUnavailable => t.game_ocr_issue_unavailable,
 };
-
-/// 台词列表外框的卡片变体：M3E 描边卡（分段在框内各自成卡，填充外框会吃掉段间
-/// 缝）；Apple 填充分组卡。
-@immutable
-final class _CardVariantStyle implements FushiSkinStyle {
-  const _CardVariantStyle(this.variant);
-
-  final FushiCardVariant variant;
-}
-
-/// 会话概览卡圆角。
-@immutable
-final class _HeroRadiusStyle implements FushiSkinStyle {
-  const _HeroRadiusStyle(this.radius);
-
-  final BorderRadius radius;
-}
 
 /// 健康检查行首图标色（就绪 / 未就绪）。
 @immutable

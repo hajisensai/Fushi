@@ -3050,11 +3050,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           // 画在 Scaffold 底色上，整页黑底会让它变成黑条（标题按 onSurface 取色，
           // 浅色主题下黑字压黑底看不见）。M3E：顶栏是与原生播放器同一套深色浮动
           // 胶囊，整页黑底，胶囊浮在画面上方的黑带里。
-          backgroundColor: fushiStyleBySkin<_WebVideoPageStyle>(
-            context,
-            material: () => const _WebVideoPageStyle(Colors.black),
-            apple: () => _WebVideoPageStyle(cs.surface),
-          ).pageBackground,
+          backgroundColor: FushiRoleColors.of(context).playerPageBackground,
           appBar: _fullscreen.chromeHidden
               ? null
               : _buildChromeBar(row: row, cs: cs),
@@ -3713,14 +3709,4 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       ),
     );
   }
-}
-
-/// 网页视频页的整页底：M3E 顶栏是与原生播放器同一套深色浮动胶囊、整页黑底；
-/// Apple 页面底是 surface、只有画面区垫黑（顶栏 FushiAppBar 恒透明，整页黑底会让
-/// 它变成黑条）。
-@immutable
-final class _WebVideoPageStyle implements FushiSkinStyle {
-  const _WebVideoPageStyle(this.pageBackground);
-
-  final Color pageBackground;
 }

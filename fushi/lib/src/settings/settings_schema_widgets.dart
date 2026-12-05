@@ -14,7 +14,6 @@ import 'package:fushi/src/settings/settings_section_footer.dart';
 // 脚注件挪到了不碰 SettingsContext / AppModel 的叶子文件（守卫
 // `import_cycle_guard_test.dart`）；这里转出，原有 import 不用改。
 export 'package:fushi/src/settings/settings_section_footer.dart';
-import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
@@ -77,12 +76,7 @@ class SettingsSchemaSection extends StatelessWidget {
     final bool hasFooter = footerText != null && footerText.isNotEmpty;
     // macOS 27 grouped form：组尾说明贴在卡下 6、再隔组间距到下一组（由分组
     // 排间距）；其余形态仍排在整个分组之后。
-    final bool attachFooter =
-        hasFooter &&
-        _SchemaSkin.of(
-          context,
-        ).traits.contains(_SchemaTrait.footerAttachesInGroupedForm) &&
-        FushiAppleMetrics.of(context).form;
+    final bool attachFooter = hasFooter && FushiAppleMetrics.of(context).form;
     final List<Widget> rows = <Widget>[
       for (final SettingsItem item in section.items)
         if (item case SettingsCustomItem(
@@ -313,12 +307,7 @@ class SettingsSchemaItem extends StatefulWidget
       // 「Apple」桌面（macOS 系统设置）与 MD3（Android 16 设置）：动作按钮是
       // 行右侧的胶囊，不换到标题下方；窄到放不下时行自己会堆叠。Apple 触屏
       // 维持按钮在下。
-      controlBelow:
-          onAction != null &&
-          _SchemaSkin.of(
-            context,
-          ).traits.contains(_SchemaTrait.statusActionBelowOnTouch) &&
-          !FushiAppleMetrics.of(context).desktop,
+      actionBelowOnTouch: onAction != null,
       onTap: onAction == null ? null : runAction,
       trailing: onAction == null
           ? null
@@ -691,32 +680,4 @@ class _CommitOnReleaseSliderState extends State<_CommitOnReleaseSlider> {
       },
     );
   }
-}
-
-/// schema 渲染在两套设计系统下的版式取舍（页面级皮肤契约，[fushiStyleBySkin]）。
-final class _SchemaSkin implements FushiSkinStyle {
-  const _SchemaSkin(this.traits);
-
-  static _SchemaSkin of(BuildContext context) => fushiStyleBySkin<_SchemaSkin>(
-    context,
-    material: () => const _SchemaSkin(<_SchemaTrait>{}),
-    apple: () => const _SchemaSkin(<_SchemaTrait>{
-      _SchemaTrait.footerAttachesInGroupedForm,
-      _SchemaTrait.statusActionBelowOnTouch,
-    }),
-  );
-
-  /// 本外观的版式取舍。
-  final Set<_SchemaTrait> traits;
-}
-
-/// schema 渲染只在一套设计系统下成立的版式取舍。
-enum _SchemaTrait {
-  /// macOS 27 grouped form 下组尾说明贴在分组卡下（由分组排间距）；其余形态排在
-  /// 整个分组之后。
-  footerAttachesInGroupedForm,
-
-  /// 状态行的动作按钮在触屏上换到标题下方（iOS「设置」）；桌面（macOS 系统设置）
-  /// 与 MD3（Android 16 设置）是行右侧的胶囊。
-  statusActionBelowOnTouch,
 }
