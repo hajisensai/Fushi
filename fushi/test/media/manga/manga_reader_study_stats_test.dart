@@ -127,9 +127,19 @@ void main() {
         contains('onTogglePause: _toggleStudyClockManualPause'),
         reason: '统计侧栏 hero 的暂停键与控制条计时键必须是同一执行体',
       );
+      // 控制条随 L4 第二轮拆进 MangaReaderChromeLayer（#4912），经宿主回调回到同一执行体。
       expect(
         src,
-        contains('onPressed: _toggleStudyClockManualPause'),
+        contains(
+          'void chromeHostToggleStudyClock() => _toggleStudyClockManualPause();',
+        ),
+        reason: '控制条 studyTimer 键',
+      );
+      expect(
+        File(
+          'lib/src/media/manga/reader/page/manga_reader_chrome_layer.dart',
+        ).readAsStringSync(),
+        contains('onPressed: host.chromeHostToggleStudyClock,'),
         reason: '控制条 studyTimer 键',
       );
       // 页面不许绕过门直接起停表（关书 onSourcePagePop 的 stop 除外：那是退出）。

@@ -97,8 +97,9 @@ void main() {
     final String appModel = File(
       'lib/src/models/app_model.dart',
     ).readAsStringSync();
+    // theme 表本体随 F7 第二轮拆进 BrowserExtensionHost（#4915），输入两路仍在 app_model 填。
     expect(
-      appModel,
+      File('lib/src/models/browser_extension_host.dart').readAsStringSync(),
       contains('...buildPopupDisplayPrefsThemeVars(inputs.displayPrefs),'),
     );
     // App 当前设置一路 + 扩展所选配置的只读视图一路（反馈 biLEesNqWb）。
