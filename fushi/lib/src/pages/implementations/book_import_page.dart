@@ -23,8 +23,8 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_server_list_view.dart'
     show openMediaServerSettings;
 import 'package:fushi/src/pages/implementations/media_sources_view.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
@@ -243,7 +243,11 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
       kind: DesktopContentKind.readerShelf,
       child: Column(
         children: <Widget>[
-          if (!isGlassDesign(context)) _buildHeader(),
+          // 自绘页头只在 M3E；Apple 走标准导航栏。
+          FushiSkinSwitch(
+            material: (_) => _buildHeader(),
+            apple: (_) => const SizedBox.shrink(),
+          ),
           Expanded(
             child: ImportPageLayout(
               spec: spec,

@@ -61,6 +61,7 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -721,18 +722,16 @@ class AiAgentSidePanelFrame extends StatelessWidget {
       height: double.infinity,
       child: child,
     );
-    final Widget surface;
-    if (isGlassDesign(context)) {
-      surface = FushiAppleDialogPanel(radius: 24, child: sized);
-    } else {
-      surface = Material(
+    final Widget surface = FushiSkinSwitch(
+      apple: (_) => FushiAppleDialogPanel(radius: 24, child: sized),
+      material: (BuildContext context) => Material(
         color: Theme.of(context).colorScheme.surfaceContainerLow,
         elevation: 6,
         borderRadius: FushiBorderRadius.dialog,
         clipBehavior: Clip.antiAlias,
         child: sized,
-      );
-    }
+      ),
+    );
     return Align(
       alignment: AlignmentDirectional.centerEnd,
       child: AnimatedPadding(
@@ -1349,19 +1348,12 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
     bool withImage = false,
   }) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
-    final FushiAppleColors apple = appleColorsOf(context);
-    final Color fill = eink
-        ? scheme.surface
-        : glass
-        ? (fromUser ? apple.accent : apple.secondaryFill)
-        : (fromUser ? scheme.primaryContainer : scheme.surfaceContainerHigh);
-    final Color foreground = eink
-        ? scheme.onSurface
-        : glass
-        ? (fromUser ? apple.onAccent : apple.label)
-        : (fromUser ? scheme.onPrimaryContainer : scheme.onSurface);
+    final FushiChatColors colors = FushiChatColors.of(context);
+    final Color fill = fromUser ? colors.userBubble : colors.neutralFill;
+    final Color foreground = fromUser
+        ? colors.onUserBubble
+        : colors.onNeutralFill;
     const Radius big = Radius.circular(22);
     const Radius tail = Radius.circular(6);
     return FushiStaggeredEntrance(
@@ -1765,9 +1757,9 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
   Widget _composer(BuildContext context, {bool tight = false}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
+    final _ComposerStyle composerStyle = _ComposerStyle.of(context);
+    final bool panel = composerStyle.floatingPanel;
     final bool eink = isEinkTheme(context);
-    final bool panel = !glass && !eink;
     final bool busy = _controller.busy;
     final bool acceptsImages = _controller.acceptsImages;
     final AgentUiContext? uiContext = _activeContext;
@@ -1884,9 +1876,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
             key: const ValueKey<String>('ai-agent-send'),
             tooltip: t.ai_agent_send,
             onPressed: _send,
-            icon: FushiIcon(
-              glass ? CupertinoIcons.arrow_up : FushiIcons.forward,
-            ),
+            icon: FushiIcon(fushiSendIcon(context)),
           ),
       ],
     );
@@ -2044,14 +2034,9 @@ class _AgentChoiceOptionTile extends StatelessWidget {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final TextTheme text = Theme.of(context).textTheme;
     final bool eink = isEinkTheme(context);
-    final bool glass = isGlassDesign(context);
-    final FushiAppleColors apple = appleColorsOf(context);
-    final Color fill = eink
-        ? scheme.surface
-        : glass
-        ? apple.secondaryFill
-        : scheme.surfaceContainerHigh;
-    final Color foreground = glass && !eink ? apple.label : scheme.onSurface;
+    final FushiChatColors colors = FushiChatColors.of(context);
+    final Color fill = colors.neutralFill;
+    final Color foreground = colors.onNeutralFill;
     final String? detail = option.detail;
     const BorderRadius radius = FushiM3eShape.cardRadius;
     return FushiPressScale(
@@ -2083,9 +2068,7 @@ class _AgentChoiceOptionTile extends StatelessWidget {
                     Text(
                       detail,
                       style: text.labelSmall?.copyWith(
-                        color: glass && !eink
-                            ? apple.secondaryLabel
-                            : scheme.onSurfaceVariant,
+                        color: FushiRoleColors.of(context).secondaryLabel,
                       ),
                     ),
                 ],
@@ -2096,4 +2079,21 @@ class _AgentChoiceOptionTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 输入栏的样式契约：MD3（非墨水屏）是一层悬浮面板；Apple / 墨水屏没有外层面板
+/// （输入框自己带底色 / 描边）。
+@immutable
+class _ComposerStyle implements FushiSkinStyle {
+  const _ComposerStyle({required this.floatingPanel});
+
+  factory _ComposerStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_ComposerStyle>(
+        context,
+        material: () => _ComposerStyle(floatingPanel: !isEinkTheme(context)),
+        apple: () => const _ComposerStyle(floatingPanel: false),
+      );
+
+  /// 输入栏外有一层悬浮面板（chip、输入框、按钮都直接放在面板上）。
+  final bool floatingPanel;
 }

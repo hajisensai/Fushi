@@ -39,8 +39,10 @@ import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_primary_action.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -1389,14 +1391,14 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
     await adaptiveModalSheet<void>(
       context: context,
       builder: (BuildContext sheetContext) {
-        final bool apple = isGlassDesign(sheetContext);
+        final _FontDetailSheetStyle style = _FontDetailSheetStyle.of(
+          sheetContext,
+        );
         return Material(
-          color: apple
-              ? appleColorsOf(sheetContext).secondaryGroupedBackground
-              : Theme.of(sheetContext).colorScheme.surfaceContainerLow,
+          color: style.background,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.vertical(
-              top: Radius.circular(apple ? 12 : 28),
+              top: Radius.circular(style.topRadius),
             ),
           ),
           clipBehavior: Clip.antiAlias,
@@ -1889,7 +1891,16 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
   @override
   Widget build(BuildContext context) {
     _ensureResolved();
-    final bool apple = isGlassDesign(context);
+    // 「导入字体文件」是主操作：MD3 挂扩展 FAB；Apple 没有 FAB，它已是页头「+」
+    // 菜单的首项（iOS / macOS 的添加动作在导航栏），不另挂导航栏钮。
+    final FushiPrimaryAction importFile = FushiPrimaryAction(
+      icon: FushiIcons.importFile,
+      label: t.font_library_import_fab,
+      tooltip: t.custom_fonts_import_file,
+      fabKey: const ValueKey<String>('font-library-import-fab'),
+      onPressed: _fontsLoading ? null : _importFontFile,
+      inNavBar: false,
+    );
     return SettingsKitScaffold(
       // 带作用域进来时把用途写进标题：用户从「设置·游戏·Hook 文本字体」点进来，
       // 看到的是同一个全量字体库，不说明的话没法知道自己新导入的字体会挂到哪。
@@ -1931,17 +1942,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
           ),
         ),
       ],
-      // Apple 没有 FAB：「导入字体文件」已是页头「+」菜单的首项（iOS / macOS
-      // 的添加动作在导航栏），MD3 才另挂扩展 FAB。
-      floatingActionButton: apple
-          ? null
-          : FushiFab(
-              key: const ValueKey<String>('font-library-import-fab'),
-              icon: const FushiIcon(FushiIcons.importFile),
-              label: Text(t.font_library_import_fab),
-              tooltip: t.custom_fonts_import_file,
-              onPressed: _fontsLoading ? null : _importFontFile,
-            ),
+      floatingActionButton: importFile.fab(context),
       // 字体库正文（CustomScrollView）首个 sliver 吃页头让位，滚到页头底下。
       bodyConsumesTopPadding: true,
       bodyBuilder:
@@ -2006,19 +2007,13 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
                                 child: SizedBox(
                                   width: _detailPanelWidth,
                                   child: Material(
-                                    color: apple
-                                        ? appleColorsOf(
-                                            context,
-                                          ).secondaryGroupedBackground
-                                        : Theme.of(
-                                            context,
-                                          ).colorScheme.surfaceContainerLow,
+                                    color: _FontDetailSheetStyle.of(
+                                      context,
+                                    ).background,
                                     shape: RoundedRectangleBorder(
-                                      borderRadius: apple
-                                          ? const BorderRadius.all(
-                                              Radius.circular(12),
-                                            )
-                                          : FushiM3eShape.containerLargeRadius,
+                                      borderRadius: _FontDetailSheetStyle.of(
+                                        context,
+                                      ).sideRadius,
                                     ),
                                     clipBehavior: Clip.antiAlias,
                                     child: _detailPanelFor(
@@ -2271,4 +2266,39 @@ class _RecommendedFontsPageState extends State<RecommendedFontsPage> {
       ],
     );
   }
+}
+
+/// 窄屏字体详情 sheet 的样式契约：MD3 surfaceContainerLow + 28 顶圆角；Apple
+/// secondaryGroupedBackground + 12 顶圆角。
+@immutable
+class _FontDetailSheetStyle implements FushiSkinStyle {
+  const _FontDetailSheetStyle({
+    required this.background,
+    required this.topRadius,
+    required this.sideRadius,
+  });
+
+  factory _FontDetailSheetStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_FontDetailSheetStyle>(
+        context,
+        material: () => _FontDetailSheetStyle(
+          background: Theme.of(context).colorScheme.surfaceContainerLow,
+          topRadius: 28,
+          sideRadius: FushiM3eShape.containerLargeRadius,
+        ),
+        apple: () => _FontDetailSheetStyle(
+          background: appleColorsOf(context).secondaryGroupedBackground,
+          topRadius: 12,
+          sideRadius: const BorderRadius.all(Radius.circular(12)),
+        ),
+      );
+
+  /// sheet 底色。
+  final Color background;
+
+  /// sheet 顶部圆角。
+  final double topRadius;
+
+  /// 宽屏侧栏面板圆角。
+  final BorderRadius sideRadius;
 }

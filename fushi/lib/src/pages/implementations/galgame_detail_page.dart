@@ -77,6 +77,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -638,7 +639,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
     // 从左上角散开的径向色块（无封面时它就是 hero 的底色）；Apple / 墨水屏透明。
     // 只换颜色不增删层，树结构恒定。
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool tint = !isEinkTheme(context) && !isGlassDesign(context);
+    final bool tint = _HeroTintStyle.of(context).tinted;
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
@@ -2075,4 +2076,21 @@ String? _displaySummary(String? s) {
 String? _nonBlank(String? s) {
   final String? v = s?.trim();
   return v == null || v.isEmpty ? null : v;
+}
+
+/// 详情页 hero 色晕的样式契约：M3E（非墨水屏）在模糊 key art 上叠饱和色晕；
+/// Apple / 墨水屏透明。
+@immutable
+class _HeroTintStyle implements FushiSkinStyle {
+  const _HeroTintStyle({required this.tinted});
+
+  factory _HeroTintStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_HeroTintStyle>(
+        context,
+        material: () => _HeroTintStyle(tinted: !isEinkTheme(context)),
+        apple: () => const _HeroTintStyle(tinted: false),
+      );
+
+  /// 叠 primaryContainer / tertiaryContainer 径向色晕。
+  final bool tinted;
 }

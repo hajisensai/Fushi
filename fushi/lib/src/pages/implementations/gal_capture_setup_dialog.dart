@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/pages/implementations/gal_workbench_chrome.dart';
 
 import 'package:fushi/src/lookup/gal_attached_text_controller.dart';
 import 'package:fushi/src/mining/gal_audio_tracks_panel.dart';
@@ -187,9 +188,7 @@ class _GalCaptureSetupDialogState extends State<GalCaptureSetupDialog> {
           children: <Widget>[
             Text(
               t.game_capture_setup_hint,
-              style: isGlassDesign(context)
-                  ? FushiAppleMetrics.of(context).subtitleStyle(context)
-                  : Theme.of(context).textTheme.bodyMedium,
+              style: GalWorkbenchSkin.of(context).hintStyle,
             ),
             const SizedBox(height: 16),
             Expanded(
@@ -254,12 +253,12 @@ class _GalCaptureSetupDialogState extends State<GalCaptureSetupDialog> {
   Widget _buildThreadPane(BuildContext context) {
     final List<TexthookerTextThread> threads = widget.session.textThreads;
     final Map<String, String> labels = assignThreadDisplayLabels(threads);
-    final bool glass = isGlassDesign(context);
     // M3E：外框是 surface 底的描边卡，候选线程是一组分段行（组首尾大圆角、
     // 内侧小圆角、悬停 / 按下形变）；外框若是填充卡，分段与外框同色看不出缝。
+    // Apple：填充卡。
     return FushiCard(
       padding: EdgeInsets.zero,
-      variant: glass ? FushiCardVariant.filled : FushiCardVariant.outlined,
+      variant: _ThreadPaneStyle.of(context).cardVariant,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -270,13 +269,7 @@ class _GalCaptureSetupDialogState extends State<GalCaptureSetupDialog> {
                 ? null
                 : Text(
                     '${threads.length}',
-                    style:
-                        (glass
-                                ? FushiAppleMetrics.of(
-                                    context,
-                                  ).subtitleStyle(context)
-                                : context.fushiType.labelLarge)
-                            .tabular,
+                    style: GalWorkbenchSkin.of(context).countStyle.tabular,
                   ),
           ),
           Expanded(
@@ -505,13 +498,7 @@ class _PaneHeader extends StatelessWidget {
           Expanded(
             child: Text(
               title,
-              style: isGlassDesign(context)
-                  ? appleTextStyle(
-                      context,
-                      size: FushiAppleMetrics.of(context).titleSize,
-                      weight: FontWeight.w600,
-                    )
-                  : context.fushiType.titleMediumEmphasized,
+              style: GalWorkbenchSkin.of(context).paneTitleStyle,
             ),
           ),
           if (trailing != null) trailing!,
@@ -519,4 +506,22 @@ class _PaneHeader extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 候选线程栏外框的样式契约：M3E 描边卡（分段行与外框同色时才看得出缝），Apple
+/// 填充卡。
+@immutable
+class _ThreadPaneStyle implements FushiSkinStyle {
+  const _ThreadPaneStyle({required this.cardVariant});
+
+  factory _ThreadPaneStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_ThreadPaneStyle>(
+        context,
+        material: () =>
+            const _ThreadPaneStyle(cardVariant: FushiCardVariant.outlined),
+        apple: () =>
+            const _ThreadPaneStyle(cardVariant: FushiCardVariant.filled),
+      );
+
+  final FushiCardVariant cardVariant;
 }

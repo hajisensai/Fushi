@@ -287,8 +287,7 @@ class FontUsageBadges extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final bool apple = isGlassDesign(context);
+    final _FontLibrarySkin skin = _FontLibrarySkin.of(context);
     final List<FontTarget> enabled = <FontTarget>[
       for (final FontTarget target in visibleFontTargets)
         if (targets.contains(target)) target,
@@ -334,12 +333,8 @@ class FontUsageBadges extends StatelessWidget {
         border: FushiRoleColors.of(context).separator,
       );
     }
-    final Color background = apple
-        ? appleColorsOf(context).accent.withValues(alpha: 0.15)
-        : scheme.secondaryContainer;
-    final Color foreground = apple
-        ? appleColorsOf(context).accent
-        : scheme.onSecondaryContainer;
+    final Color background = skin.targetPillBackground;
+    final Color foreground = skin.targetPillForeground;
     return Wrap(
       spacing: 4,
       runSpacing: 4,
@@ -407,8 +402,7 @@ class _FontSpecimenCardState extends State<FontSpecimenCard> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final bool apple = isGlassDesign(context);
+    final _FontLibrarySkin skin = _FontLibrarySkin.of(context);
     final FontLibraryEntryView entry = widget.entry;
     final bool grid = widget.layout == FontLibraryLayout.grid;
 
@@ -440,7 +434,11 @@ class _FontSpecimenCardState extends State<FontSpecimenCard> {
           const SizedBox(width: 4),
           FushiTooltip(
             message: t.custom_fonts_system_not_found,
-            child: FushiIcon(FushiIcons.warning, size: 18, color: scheme.error),
+            child: FushiIcon(
+              FushiIcons.warning,
+              size: 18,
+              color: Theme.of(context).colorScheme.error,
+            ),
           ),
         ],
       ],
@@ -473,12 +471,8 @@ class _FontSpecimenCardState extends State<FontSpecimenCard> {
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: apple
-                      ? appleColorsOf(context).tertiaryFill
-                      : scheme.surfaceContainerLowest,
-                  borderRadius: apple
-                      ? const BorderRadius.all(Radius.circular(8))
-                      : FushiM3eShape.smallRadius,
+                  color: skin.gridSpecimenFill,
+                  borderRadius: skin.gridSpecimenRadius,
                 ),
                 // 网格单元等高：样张区放不下 3 行时裁掉而不是溢出到信息区。
                 child: ClipRect(
@@ -588,20 +582,15 @@ class _GlyphTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
-    final Color background = apple
-        ? appleColorsOf(context).tertiaryFill
-        : scheme.tertiaryContainer;
-    final Color foreground = apple
-        ? appleColorsOf(context).label
-        : scheme.onTertiaryContainer;
+    final _FontLibrarySkin skin = _FontLibrarySkin.of(context);
+    final Color background = skin.glyphTileBackground;
+    final Color foreground = skin.glyphTileForeground;
     return SizedBox.square(
       dimension: 64,
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: background,
-          borderRadius: BorderRadius.all(Radius.circular(apple ? 12 : 18)),
+          borderRadius: BorderRadius.all(Radius.circular(skin.glyphTileRadius)),
         ),
         child: Center(
           child: entry.state == FontSpecimenState.ready
@@ -805,19 +794,9 @@ class _FontLibraryDetailPanelState extends State<FontLibraryDetailPanel> {
   bool _vertical = false;
 
   Widget _sectionTitle(BuildContext context, String text) {
-    final ThemeData theme = Theme.of(context);
-    final bool apple = isGlassDesign(context);
     return Padding(
       padding: const EdgeInsets.only(top: 20, bottom: 8),
-      child: Text(
-        text,
-        style: apple
-            ? FushiDesignTokens.of(context).type.sectionLabel
-            : theme.textTheme.labelLarge?.copyWith(
-                color: theme.colorScheme.primary,
-                fontWeight: FontWeight.w700,
-              ),
-      ),
+      child: Text(text, style: _FontLibrarySkin.of(context).sectionTitleStyle),
     );
   }
 
@@ -826,7 +805,7 @@ class _FontLibraryDetailPanelState extends State<FontLibraryDetailPanel> {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
+    final _FontLibrarySkin skin = _FontLibrarySkin.of(context);
     final FontLibraryEntryView entry = widget.entry;
     final bool ready = entry.state == FontSpecimenState.ready;
 
@@ -839,9 +818,10 @@ class _FontLibraryDetailPanelState extends State<FontLibraryDetailPanel> {
           ];
     // 样张卡是 secondary 饱和色块（Apple 为中性卡）：样张字与字号读数跟随卡片
     // 配对前景，_specimenStyle / labelLarge 自带的页面 onSurface 会盖掉它。
-    final Color? onSpecimen = apple
-        ? null
-        : fushiCardToneColors(context, FushiCardTone.secondary)?.onContainer;
+    final Color? onSpecimen = fushiCardToneColors(
+      context,
+      skin.specimenTone,
+    )?.onContainer;
     final TextStyle body = _specimenStyle(
       context,
       family: entry.family,
@@ -859,11 +839,9 @@ class _FontLibraryDetailPanelState extends State<FontLibraryDetailPanel> {
             children: <Widget>[
               Text(
                 entry.name,
-                style:
-                    (apple
-                            ? theme.textTheme.headlineMedium
-                            : theme.textTheme.headlineSmall)
-                        ?.copyWith(fontWeight: FontWeight.w700),
+                style: skin.detailTitleStyle?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               const SizedBox(height: 4),
               Text(
@@ -885,7 +863,7 @@ class _FontLibraryDetailPanelState extends State<FontLibraryDetailPanel> {
     );
 
     final Widget specimen = FushiCard(
-      tone: apple ? FushiCardTone.neutral : FushiCardTone.secondary,
+      tone: skin.specimenTone,
       pressScale: false,
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -1190,4 +1168,76 @@ class FontLibrarySourceRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 字体库的样式契约。
+///
+/// - 用途标签胶囊：M3E secondaryContainer；Apple 强调色 15% 淡染 + 强调色字。
+/// - 网格样张区：M3E surfaceContainerLowest 小圆角；Apple tertiaryFill 圆角 8。
+/// - 字形方块：M3E tertiaryContainer 圆角 18；Apple tertiaryFill + label 圆角 12。
+/// - 分节标题：M3E labelLarge 主色粗体；Apple 分组标题（13 号 secondaryLabel）。
+/// - 详情样张卡：M3E secondary 饱和色块（样张字跟随卡片配对前景）；Apple 中性卡。
+@immutable
+class _FontLibrarySkin implements FushiSkinStyle {
+  const _FontLibrarySkin({
+    required this.targetPillBackground,
+    required this.targetPillForeground,
+    required this.gridSpecimenFill,
+    required this.gridSpecimenRadius,
+    required this.glyphTileBackground,
+    required this.glyphTileForeground,
+    required this.glyphTileRadius,
+    required this.sectionTitleStyle,
+    required this.specimenTone,
+    required this.detailTitleStyle,
+  });
+
+  factory _FontLibrarySkin.of(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    return fushiStyleBySkin<_FontLibrarySkin>(
+      context,
+      material: () => _FontLibrarySkin(
+        targetPillBackground: scheme.secondaryContainer,
+        targetPillForeground: scheme.onSecondaryContainer,
+        gridSpecimenFill: scheme.surfaceContainerLowest,
+        gridSpecimenRadius: FushiM3eShape.smallRadius,
+        glyphTileBackground: scheme.tertiaryContainer,
+        glyphTileForeground: scheme.onTertiaryContainer,
+        glyphTileRadius: 18,
+        sectionTitleStyle: theme.textTheme.labelLarge?.copyWith(
+          color: scheme.primary,
+          fontWeight: FontWeight.w700,
+        ),
+        specimenTone: FushiCardTone.secondary,
+        detailTitleStyle: theme.textTheme.headlineSmall,
+      ),
+      apple: () {
+        final FushiAppleColors apple = appleColorsOf(context);
+        return _FontLibrarySkin(
+          targetPillBackground: apple.accent.withValues(alpha: 0.15),
+          targetPillForeground: apple.accent,
+          gridSpecimenFill: apple.tertiaryFill,
+          gridSpecimenRadius: const BorderRadius.all(Radius.circular(8)),
+          glyphTileBackground: apple.tertiaryFill,
+          glyphTileForeground: apple.label,
+          glyphTileRadius: 12,
+          sectionTitleStyle: FushiDesignTokens.of(context).type.sectionLabel,
+          specimenTone: FushiCardTone.neutral,
+          detailTitleStyle: theme.textTheme.headlineMedium,
+        );
+      },
+    );
+  }
+
+  final Color targetPillBackground;
+  final Color targetPillForeground;
+  final Color gridSpecimenFill;
+  final BorderRadius gridSpecimenRadius;
+  final Color glyphTileBackground;
+  final Color glyphTileForeground;
+  final double glyphTileRadius;
+  final TextStyle? sectionTitleStyle;
+  final FushiCardTone specimenTone;
+  final TextStyle? detailTitleStyle;
 }

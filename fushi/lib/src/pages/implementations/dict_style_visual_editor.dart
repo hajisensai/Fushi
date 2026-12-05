@@ -635,14 +635,9 @@ class _ScopeIgnoredNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colors = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
-    final Color background = glass
-        ? fushiNeutralBlockColor(context)
-        : colors.secondaryContainer;
-    final Color foreground = glass
-        ? tokens.surfaces.onVariant
-        : colors.onSecondaryContainer;
+    final _NoticeColors notice = _NoticeColors.of(context);
+    final Color background = notice.background;
+    final Color foreground = notice.foreground;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: background,
@@ -669,4 +664,30 @@ class _ScopeIgnoredNotice extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 「只按全局生效」提示块的色（样式契约）：M3E secondaryContainer 色调块；Apple
+/// 中性灰块 + 次要前景。
+@immutable
+class _NoticeColors implements FushiSkinStyle {
+  const _NoticeColors({required this.background, required this.foreground});
+
+  factory _NoticeColors.of(BuildContext context) =>
+      fushiStyleBySkin<_NoticeColors>(
+        context,
+        material: () {
+          final ColorScheme colors = Theme.of(context).colorScheme;
+          return _NoticeColors(
+            background: colors.secondaryContainer,
+            foreground: colors.onSecondaryContainer,
+          );
+        },
+        apple: () => _NoticeColors(
+          background: fushiNeutralBlockColor(context),
+          foreground: FushiDesignTokens.of(context).surfaces.onVariant,
+        ),
+      );
+
+  final Color background;
+  final Color foreground;
 }

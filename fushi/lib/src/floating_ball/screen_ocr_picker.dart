@@ -288,17 +288,9 @@ class ScreenOcrPickerPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colors = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
-    // 行框：MD3 主题色描边 + 浅主题色底。Apple 单色强调色（浅色黑 / 深色白）压在
-    // 任意截图上不保证看得见，行框改成「实况文本」那样的白色半透明底 + 白描边——
-    // 截图已压暗 18%，白框在亮暗两种画面上都分得出来。
-    final Color lineFill = glass
-        ? Colors.white.withValues(alpha: 0.16)
-        : colors.primary.withValues(alpha: 0.12);
-    final Color lineStroke = glass
-        ? Colors.white.withValues(alpha: 0.9)
-        : colors.primary;
+    final _OcrLineFrameStyle frame = _OcrLineFrameStyle.of(context);
+    final Color lineFill = frame.fill;
+    final Color lineStroke = frame.stroke;
     return Scaffold(
       backgroundColor: Colors.black,
       body: LayoutBuilder(
@@ -402,11 +394,7 @@ class ScreenOcrPickerPage extends StatelessWidget {
                                 child: Text(
                                   t.floating_ball_ocr_pick_hint,
                                   style: context.fushiType.labelLarge.copyWith(
-                                    color: glass
-                                        ? appleColorsOf(context).label
-                                        : fushiFloatingToolbarPalette(
-                                            context,
-                                          ).foreground,
+                                    color: frame.hintColor,
                                   ),
                                 ),
                               ),
@@ -447,4 +435,39 @@ class ScreenOcrPickerPage extends StatelessWidget {
       },
     );
   }
+}
+
+/// 识别行框的样式契约：MD3 主题色描边 + 浅主题色底。Apple 单色强调色（浅色黑 /
+/// 深色白）压在任意截图上不保证看得见，行框改成「实况文本」那样的白色半透明底 +
+/// 白描边——截图已压暗 18%，白框在亮暗两种画面上都分得出来。
+@immutable
+class _OcrLineFrameStyle implements FushiSkinStyle {
+  const _OcrLineFrameStyle({
+    required this.fill,
+    required this.stroke,
+    required this.hintColor,
+  });
+
+  factory _OcrLineFrameStyle.of(BuildContext context) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    return fushiStyleBySkin<_OcrLineFrameStyle>(
+      context,
+      material: () => _OcrLineFrameStyle(
+        fill: colors.primary.withValues(alpha: 0.12),
+        stroke: colors.primary,
+        hintColor: fushiFloatingToolbarPalette(context).foreground,
+      ),
+      apple: () => _OcrLineFrameStyle(
+        fill: Colors.white.withValues(alpha: 0.16),
+        stroke: Colors.white.withValues(alpha: 0.9),
+        hintColor: appleColorsOf(context).label,
+      ),
+    );
+  }
+
+  final Color fill;
+  final Color stroke;
+
+  /// 顶部提示文字色。
+  final Color hintColor;
 }

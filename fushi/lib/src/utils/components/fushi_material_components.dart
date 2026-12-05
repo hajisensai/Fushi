@@ -6,6 +6,7 @@ import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 // SelectedContent 住在 rendering 层（selection.dart），material 不转出它。
 import 'package:flutter/rendering.dart'
     show BoxHitTestResult, BoxParentData, RenderShiftedBox, SelectedContent;
@@ -5239,9 +5240,7 @@ Widget _headerOverflowMenuButton(List<FushiIconButton> collapsed) {
     key: kFushiHeaderOverflowMenuKey,
     builder: (BuildContext anchorContext) => FushiIconButton(
       // Apple：iOS 导航栏的「更多」是横向 ⋯。
-      icon: isGlassDesign(anchorContext)
-          ? FushiIcons.moreHoriz
-          : FushiIcons.more,
+      icon: fushiMoreIcon(anchorContext),
       tooltip: t.common_more_actions,
       // Apple：收进来的动作带角标（如待确认身份数）时 ⋯ 也亮红点，不让提醒随
       // 收起消失（设计稿 v5）。M3E 不变。
@@ -7416,6 +7415,15 @@ class FushiEditorPanel extends StatelessWidget {
     );
   }
 }
+
+/// 浮层面板（[FushiPopupSurface]）实际呈现的底色：Apple 下面板是系统材质
+/// （secondarySystemGroupedBackground 色系），M3E 下就是调用方给的 [material]。浮层
+/// 里要与面板同色的不透明盖板、WebView 首帧底色取它，深色下才不会一块纯黑
+/// （systemGroupedBackground）压在面板上闪一下。
+Color fushiPopupPanelColor(BuildContext context, Color material) =>
+    isGlassDesign(context)
+    ? appleColorsOf(context).secondaryGroupedBackground
+    : material;
 
 class FushiPopupSurface extends StatelessWidget {
   const FushiPopupSurface({

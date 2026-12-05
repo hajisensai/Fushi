@@ -65,6 +65,7 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/components/header_scroll_split.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -1304,9 +1305,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
         color: neutral.background,
-        // Apple：不可交互小标签是 systemFill 灰胶囊（与 FushiTag 同口径）；
-        // M3E 小件圆角 8（corner-small）。
-        borderRadius: BorderRadius.circular(isGlassDesign(context) ? 999 : 8),
+        borderRadius: fushiNeutralTagRadius(context),
         // eink：底色随 surface 塌缩成背景色，无边即隐形——补 1px 描边。
         border: isEinkTheme(context)
             ? Border.all(color: theme.colorScheme.outline)
@@ -2248,8 +2247,8 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     // 按内容撑高（否则嵌套两层滚动，且高度不足时条目根本不构建 → 用户看不见）。
     // M3E：分段卡（首尾大圆角、行间 2）；行首集号放进 secondaryContainer 圆底。
     final ColorScheme scheme = theme.colorScheme;
-    final bool glass = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
+    final _EpisodeBadgeColors badge = _EpisodeBadgeColors.of(context);
     return FushiEntranceScope(
       replayKey: _chosenSubs,
       child: FushiGroupedList(
@@ -2270,18 +2269,14 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: glass || eink ? null : scheme.secondaryContainer,
+                        color: badge.background,
                         border: eink ? Border.all(color: scheme.outline) : null,
                       ),
                       child: Text(
                         episode == null ? '—' : '$episode',
                         textAlign: TextAlign.center,
                         style: context.fushiType.labelMediumEmphasized.tabular
-                            .copyWith(
-                              color: glass || eink
-                                  ? scheme.onSurfaceVariant
-                                  : scheme.onSecondaryContainer,
-                            ),
+                            .copyWith(color: badge.foreground),
                       ),
                     ),
                     title: Text(file.name, style: theme.textTheme.bodySmall),
@@ -2355,4 +2350,35 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
       child: frame,
     );
   }
+}
+
+/// 字幕清单行首集号圆底的色（样式契约）：M3E secondaryContainer 圆底；Apple 与
+/// 墨水屏不铺底，只给 onSurfaceVariant 前景（墨水屏另描边）。
+@immutable
+class _EpisodeBadgeColors implements FushiSkinStyle {
+  const _EpisodeBadgeColors({
+    required this.background,
+    required this.foreground,
+  });
+
+  factory _EpisodeBadgeColors.of(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final _EpisodeBadgeColors plain = _EpisodeBadgeColors(
+      background: null,
+      foreground: scheme.onSurfaceVariant,
+    );
+    return fushiStyleBySkin<_EpisodeBadgeColors>(
+      context,
+      material: () => isEinkTheme(context)
+          ? plain
+          : _EpisodeBadgeColors(
+              background: scheme.secondaryContainer,
+              foreground: scheme.onSecondaryContainer,
+            ),
+      apple: () => plain,
+    );
+  }
+
+  final Color? background;
+  final Color foreground;
 }

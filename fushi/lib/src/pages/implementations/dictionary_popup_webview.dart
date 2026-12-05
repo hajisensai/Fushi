@@ -62,6 +62,7 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/webview_asset_url.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart';
 
 export 'package:fushi/src/pages/implementations/dictionary_popup_queued_overwrite.dart'
     show QueuedOverwriteReply, QueuedOverwriteSettled;
@@ -2847,17 +2848,14 @@ JSON.stringify((function(){
     // 初始 HTML 底色与主题注入器同源（popupCardSurface），
     // 避免两路底色不一致造成的一帧闪变。
     // Apple 设计系统：注入后文档背景透明（html.fushi-glass-host），卡面是 Flutter
-    // 画的材质面板；注入前的首帧先用同色系的面板色（secondarySystemGroupedBackground），
-    // 别让深色下纯黑的 systemGroupedBackground 闪一帧。
-    final Color bgColor =
-        appModel.overrideDictionaryColor == null &&
-            isGlassDesign(context) &&
-            !isEinkTheme(context)
-        ? appleColorsOf(context).secondaryGroupedBackground
-        : popupCardSurface(
-            scheme: Theme.of(context).colorScheme,
-            override: appModel.overrideDictionaryColor,
-          );
+    // 画的材质面板；注入前的首帧先用面板实际底色（[fushiPopupPanelColor]）。
+    final Color cardSurface = popupCardSurface(
+      scheme: Theme.of(context).colorScheme,
+      override: appModel.overrideDictionaryColor,
+    );
+    final Color bgColor = appModel.overrideDictionaryColor == null
+        ? fushiPopupPanelColor(context, cardSurface)
+        : cardSurface;
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
     final String bgHex = _colorToHex(bgColor);
     final String themeAttr = isDark ? 'dark' : 'light';

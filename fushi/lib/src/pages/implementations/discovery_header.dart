@@ -20,6 +20,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 
@@ -106,29 +107,33 @@ class DiscoveryHeaderControls extends StatelessWidget {
   static const double kCompactSourceMenuWidth = 128;
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      String? token;
-      if (selectedSourceId != kDiscoveryAllSourcesId) {
-        token = selectedSourceId;
-        for (final DiscoverySourceOption source in sources) {
-          if (source.id == selectedSourceId) token = source.label;
-        }
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(apple: _buildApple, material: _buildMaterial);
+
+  Widget _buildApple(BuildContext context) {
+    String? token;
+    if (selectedSourceId != kDiscoveryAllSourcesId) {
+      token = selectedSourceId;
+      for (final DiscoverySourceOption source in sources) {
+        if (source.id == selectedSourceId) token = source.label;
       }
-      return AppleDiscoveryHeaderControls(
-        selectedSourceLabel: token,
-        onClearSource: () => onSourceSelected(kDiscoveryAllSourcesId),
-        searchController: searchController,
-        searchFocusNode: searchFocusNode,
-        searchHintText: searchHintText,
-        onSearchSubmitted: onSearchSubmitted,
-        onSearchChanged: onSearchChanged,
-        onSearchCleared: onSearchCleared,
-        searchFocusId: searchFocusId,
-        filters: appleFilters,
-        trailing: trailing,
-      );
     }
+    return AppleDiscoveryHeaderControls(
+      selectedSourceLabel: token,
+      onClearSource: () => onSourceSelected(kDiscoveryAllSourcesId),
+      searchController: searchController,
+      searchFocusNode: searchFocusNode,
+      searchHintText: searchHintText,
+      onSearchSubmitted: onSearchSubmitted,
+      onSearchChanged: onSearchChanged,
+      onSearchCleared: onSearchCleared,
+      searchFocusId: searchFocusId,
+      filters: appleFilters,
+      trailing: trailing,
+    );
+  }
+
+  Widget _buildMaterial(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Widget? filterRow = leading;
     return Padding(

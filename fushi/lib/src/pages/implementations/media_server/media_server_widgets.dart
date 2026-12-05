@@ -214,7 +214,6 @@ class MediaServerStatusDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool eink = isEinkTheme(context);
     final Color color = switch (status) {
       MediaServerConnectionStatus.online => fushiStatusColor(
@@ -225,10 +224,9 @@ class MediaServerStatusDot extends StatelessWidget {
         context,
         FushiStatusTone.error,
       ),
-      MediaServerConnectionStatus.connecting =>
-        isGlassDesign(context)
-            ? appleColorsOf(context).tertiaryLabel
-            : tokens.surfaces.onVariant,
+      MediaServerConnectionStatus.connecting => FushiRoleColors.of(
+        context,
+      ).tertiaryLabel,
     };
     final String label = switch (status) {
       MediaServerConnectionStatus.online => t.sync_client_connected,
@@ -686,8 +684,7 @@ class MediaServerLibraryCard extends StatelessWidget {
     final ImageProvider? image = mediaServerLibraryCoverImage(browser, library);
     final IconData icon = iconFor(library.kind);
     final bool eink = isEinkTheme(context);
-    final bool apple = isGlassDesign(context);
-    final FushiTypography type = context.fushiType;
+    final _LibraryTileStyle tileStyle = _LibraryTileStyle.of(context);
     final Widget fallback = MediaServerLibraryCollage(
       browser: browser,
       items: fallbackItems,
@@ -697,16 +694,12 @@ class MediaServerLibraryCard extends StatelessWidget {
     final Color labelColor = eink
         ? Theme.of(context).colorScheme.onSurface
         : Colors.white;
-    final TextStyle labelStyle =
-        (apple ? type.titleMediumEmphasized : type.titleSmallEmphasized)
-            .copyWith(
-              color: labelColor,
-              shadows: eink
-                  ? null
-                  : const <Shadow>[
-                      Shadow(color: Color(0x66000000), blurRadius: 6),
-                    ],
-            );
+    final TextStyle labelStyle = tileStyle.labelStyle.copyWith(
+      color: labelColor,
+      shadows: eink
+          ? null
+          : const <Shadow>[Shadow(color: Color(0x66000000), blurRadius: 6)],
+    );
     // M3E 分区卡：20 圆角的抬升卡（悬停弹到 level2、按下回弹，焦点环跟卡形），
     // 封面贴边铺满整张卡、由卡的圆角裁切，不留内缩边框（用户 2026-10-20）。
     // Apple 由 [FushiCard] 自己换玻璃卡。
@@ -1622,4 +1615,22 @@ class MediaServerLibraryBlock extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 媒体库卡片库名的字阶契约：Apple titleMedium emphasized，M3E titleSmall
+/// emphasized。
+@immutable
+class _LibraryTileStyle implements FushiSkinStyle {
+  const _LibraryTileStyle({required this.labelStyle});
+
+  factory _LibraryTileStyle.of(BuildContext context) {
+    final FushiTypography type = context.fushiType;
+    return fushiStyleBySkin<_LibraryTileStyle>(
+      context,
+      material: () => _LibraryTileStyle(labelStyle: type.titleSmallEmphasized),
+      apple: () => _LibraryTileStyle(labelStyle: type.titleMediumEmphasized),
+    );
+  }
+
+  final TextStyle labelStyle;
 }

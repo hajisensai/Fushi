@@ -1153,23 +1153,12 @@ class _GalLookupSamplesDialogState extends State<GalLookupSamplesDialog> {
     );
   }
 
-  Widget _secondaryText(String value) => Text(
-    value,
-    style: isGlassDesign(context)
-        ? FushiAppleMetrics.of(context).subtitleStyle(context)
-        : Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-  );
+  Widget _secondaryText(String value) =>
+      Text(value, style: GalWorkbenchSkin.of(context).secondaryStyle);
 
   /// 步骤 / 「高级」的小节标题：M3E titleSmall emphasized，Apple 行标题字号 semibold。
-  TextStyle _sectionTitleStyle() => isGlassDesign(context)
-      ? appleTextStyle(
-          context,
-          size: FushiAppleMetrics.of(context).titleSize,
-          weight: FontWeight.w600,
-        )
-      : context.fushiType.titleSmallEmphasized;
+  TextStyle _sectionTitleStyle() =>
+      GalWorkbenchSkin.of(context).sectionTitleStyle;
 
   bool get _canSwitchSlot =>
       widget.slot != null &&

@@ -3592,6 +3592,28 @@ class SettingsFormField extends StatelessWidget
   }
 }
 
+/// 设置分组里一整行的输入框（字段本身就是分组的一行，不挂行标题）：Apple 下不加
+/// 内边距——直接作分组一行时由分组排成表单行（[FushiAppleFormRowScope]，无填充框、
+/// 行间分隔线）；M3E 按设置行内边距排。
+class SettingsGroupField extends StatelessWidget
+    implements FushiAppleFormRowField {
+  const SettingsGroupField({
+    required this.field,
+    this.padding = const EdgeInsets.fromLTRB(16, 8, 16, 8),
+    super.key,
+  });
+
+  /// 输入框（通常是 [FushiTextField]）。
+  final Widget field;
+
+  /// M3E 下的行内边距。
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) =>
+      isGlassDesign(context) ? field : Padding(padding: padding, child: field);
+}
+
 class AdaptiveSettingsStepperRow extends StatelessWidget {
   const AdaptiveSettingsStepperRow({
     required this.title,

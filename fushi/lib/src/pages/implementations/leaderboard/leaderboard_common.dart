@@ -28,6 +28,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -360,18 +361,15 @@ class LeaderboardAvatar extends ConsumerWidget {
         : String.fromCharCodes(account.nickname.runes.take(1));
     // 无头像时的首字占位：中性底（MD3 surfaceContainerHigh / Apple fill），
     // 不再是 primaryContainer 彩色圆。
-    final bool glass = isGlassDesign(context);
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final _AvatarFallbackStyle fallbackStyle = _AvatarFallbackStyle.of(context);
     final Widget initialText = Text(
       initial,
       style: Theme.of(context).textTheme.titleSmall?.copyWith(
-        color: glass
-            ? appleColorsOf(context).secondaryLabel
-            : colors.onSurfaceVariant,
+        color: FushiRoleColors.of(context).secondaryLabel,
       ),
     );
     final Widget fallback = ColoredBox(
-      color: glass ? appleColorsOf(context).fill : tokens.surfaces.search,
+      color: fallbackStyle.fill,
       // 大头像（大西瓜的球）首字按比例放大：仍是 titleSmall 字阶，只由
       // FittedBox 等比缩放；常规尺寸原样居中。
       child: size > 48
@@ -837,4 +835,21 @@ class _RecoveryImportDialogState extends ConsumerState<_RecoveryImportDialog> {
       ),
     );
   }
+}
+
+/// 无头像首字占位的底色契约：中性底（MD3 搜索面色阶 / Apple fill），不用彩色圆。
+@immutable
+class _AvatarFallbackStyle implements FushiSkinStyle {
+  const _AvatarFallbackStyle({required this.fill});
+
+  factory _AvatarFallbackStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_AvatarFallbackStyle>(
+        context,
+        material: () => _AvatarFallbackStyle(
+          fill: FushiDesignTokens.of(context).surfaces.search,
+        ),
+        apple: () => _AvatarFallbackStyle(fill: appleColorsOf(context).fill),
+      );
+
+  final Color fill;
 }

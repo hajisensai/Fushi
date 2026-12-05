@@ -62,7 +62,6 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart'
     show fushiNotificationDrivesPageChrome;
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
@@ -983,15 +982,16 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
               : EdgeInsets.fromLTRB(page, page / 2, page, 4),
           leading: !showBackButton
               ? null
-              : isGlassDesign(context)
-              ? FushiRouteBackButton(
-                  onPressed: () => Navigator.of(context).maybePop(),
-                )
-              : fushiFloatingLeading(
-                  FushiIconButton(
-                    icon: Icons.arrow_back,
-                    tooltip: t.back,
-                    onTap: () => Navigator.of(context).maybePop(),
+              : FushiSkinSwitch(
+                  apple: (BuildContext context) => FushiRouteBackButton(
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                  material: (BuildContext context) => FushiPageChromeCircle(
+                    child: FushiIconButton(
+                      icon: Icons.arrow_back,
+                      tooltip: t.back,
+                      onTap: () => Navigator.of(context).maybePop(),
+                    ),
                   ),
                 ),
           // 在线源的「来源 / 扩展」切换放在顶栏右上角的胶囊里（2026-10-30

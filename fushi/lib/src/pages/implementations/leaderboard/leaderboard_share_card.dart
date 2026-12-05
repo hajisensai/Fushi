@@ -28,6 +28,7 @@ import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -209,14 +210,10 @@ class LeaderboardShareCard extends StatelessWidget {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     // 分享卡底用中性卡片面（MD3 surfaceContainerHigh / Apple 二级分组底），
     // 不再整卡 primaryContainer：封面本身已经够彩，彩底只会和封面打架。
-    final bool glass = isGlassDesign(context);
     final ColorScheme colors = Theme.of(context).colorScheme;
-    final Color background = glass
-        ? appleColorsOf(context).secondaryGroupedBackground
-        : tokens.surfaces.search;
-    final Color foreground = glass
-        ? appleColorsOf(context).label
-        : colors.onSurface;
+    final _ShareCardSurface surface = _ShareCardSurface.of(context);
+    final Color background = surface.background;
+    final Color foreground = FushiRoleColors.of(context).label;
     final TextTheme text = Theme.of(context).textTheme;
     const double gap = 6;
     const double coverWidth = (kLeaderboardShareCardWidth - 32 - gap * 2) / 3;
@@ -226,9 +223,7 @@ class LeaderboardShareCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: background,
         // M3E 整卡 20 圆角；Apple 沿用分组卡圆角。
-        borderRadius: glass
-            ? tokens.radii.cardRadius
-            : FushiM3eShape.cardRadius,
+        borderRadius: surface.radius,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -535,4 +530,29 @@ class _LeaderboardShareDialogState
       ),
     );
   }
+}
+
+/// 分享卡底面契约：中性卡片面（MD3 搜索面色阶 + 20 圆角 / Apple 二级分组底 +
+/// 分组卡圆角）。
+@immutable
+class _ShareCardSurface implements FushiSkinStyle {
+  const _ShareCardSurface({required this.background, required this.radius});
+
+  factory _ShareCardSurface.of(BuildContext context) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    return fushiStyleBySkin<_ShareCardSurface>(
+      context,
+      material: () => _ShareCardSurface(
+        background: tokens.surfaces.search,
+        radius: FushiM3eShape.cardRadius,
+      ),
+      apple: () => _ShareCardSurface(
+        background: appleColorsOf(context).secondaryGroupedBackground,
+        radius: tokens.radii.cardRadius,
+      ),
+    );
+  }
+
+  final Color background;
+  final BorderRadius radius;
 }

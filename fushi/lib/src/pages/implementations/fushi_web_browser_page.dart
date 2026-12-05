@@ -410,18 +410,15 @@ class _FushiWebBrowserHomePageState
   }
 
   Widget _buildEnterButton(BuildContext context) {
-    final bool plain = isGlassDesign(context) || isEinkTheme(context);
-    final ColorScheme cs = Theme.of(context).colorScheme;
+    final _BrowserHomeStyle style = _BrowserHomeStyle.of(context);
     return FushiPressScale(
       child: FushiIconButton(
         key: const ValueKey<String>('web-browser-enter'),
         icon: FushiIcons.tab,
         tooltip: t.web_browser_enter,
-        backgroundColor: plain ? null : cs.secondaryContainer,
-        enabledColor: plain ? null : cs.onSecondaryContainer,
-        constraints: plain
-            ? null
-            : const BoxConstraints.tightFor(width: 40, height: 40),
+        backgroundColor: style.enterButtonFill,
+        enabledColor: style.onEnterButtonFill,
+        constraints: style.enterButtonConstraints,
         padTouchTarget: true,
         onTap: () => unawaited(_enterBrowser()),
       ),
@@ -471,9 +468,9 @@ class _FushiWebBrowserHomePageState
                             letterSpacing: -0.5,
                           )
                         : theme.textTheme.titleSmall?.copyWith(
-                            color: isGlassDesign(context)
-                                ? appleColorsOf(context).secondaryLabel
-                                : theme.colorScheme.primary,
+                            color: _BrowserHomeStyle.of(
+                              context,
+                            ).sectionTitleColor,
                             fontWeight: FontWeight.w600,
                           ),
                   ),
@@ -550,9 +547,8 @@ class _FushiWebBrowserHomePageState
       masthead: false,
       // 作 hub 子页时页头由宿主画；独立挂载时 MD3 整条页头不画（见类注释），
       // Apple 走默认大标题。
-      header: widget.hostedByHub || !isGlassDesign(context)
-          ? const SizedBox.shrink()
-          : null,
+      header: widget.hostedByHub ? const SizedBox.shrink() : null,
+      materialHeader: const SizedBox.shrink(),
       // Builder：正文必须用脚手架内部的 context 读 MediaQuery——脚手架在那里
       // 把「状态栏 + 页头」写进 padding.top。直接用本页 context 读到的是脚手架
       // 上层的 0，地址栏会被悬浮页头盖住（2026-10-20 用户截图）。
@@ -755,7 +751,7 @@ class _WebBrowserSiteTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool glass = isGlassDesign(context);
+    final _BrowserHomeStyle style = _BrowserHomeStyle.of(context);
     final String trimmed = site.name.trim();
     final String name = trimmed.isEmpty ? site.url.host : trimmed;
     final String initial = _siteInitial(name);
@@ -780,12 +776,8 @@ class _WebBrowserSiteTile extends StatelessWidget {
           // favicon——入口页不为几个字节去联网。
           CircleAvatar(
             radius: 20,
-            backgroundColor: glass
-                ? appleColorsOf(context).accent.withValues(alpha: 0.16)
-                : theme.colorScheme.secondaryContainer,
-            foregroundColor: glass
-                ? appleColorsOf(context).accent
-                : theme.colorScheme.onSecondaryContainer,
+            backgroundColor: style.avatarFill,
+            foregroundColor: style.onAvatarFill,
             child: Text(
               initial,
               style: theme.textTheme.titleMedium?.copyWith(
@@ -3074,4 +3066,60 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
       ),
     );
   }
+}
+
+/// 浏览器入口页的样式契约。
+///
+/// - 「进入浏览器」尾部钮：MD3 是 40 的 secondaryContainer tonal 圆钮（与词典页
+///   搜索栏尾部钮同形）；Apple / 墨水屏不铺底。
+/// - 分节标题色：MD3 primary；Apple secondaryLabel。
+/// - 站点头像：MD3 secondaryContainer tonal 圆；Apple 强调色 16% 淡底 + 强调色字。
+@immutable
+class _BrowserHomeStyle implements FushiSkinStyle {
+  const _BrowserHomeStyle({
+    required this.enterButtonFill,
+    required this.onEnterButtonFill,
+    required this.enterButtonConstraints,
+    required this.sectionTitleColor,
+    required this.avatarFill,
+    required this.onAvatarFill,
+  });
+
+  factory _BrowserHomeStyle.of(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return fushiStyleBySkin<_BrowserHomeStyle>(
+      context,
+      material: () {
+        final bool eink = isEinkTheme(context);
+        return _BrowserHomeStyle(
+          enterButtonFill: eink ? null : cs.secondaryContainer,
+          onEnterButtonFill: eink ? null : cs.onSecondaryContainer,
+          enterButtonConstraints: eink
+              ? null
+              : const BoxConstraints.tightFor(width: 40, height: 40),
+          sectionTitleColor: cs.primary,
+          avatarFill: cs.secondaryContainer,
+          onAvatarFill: cs.onSecondaryContainer,
+        );
+      },
+      apple: () {
+        final FushiAppleColors apple = appleColorsOf(context);
+        return _BrowserHomeStyle(
+          enterButtonFill: null,
+          onEnterButtonFill: null,
+          enterButtonConstraints: null,
+          sectionTitleColor: apple.secondaryLabel,
+          avatarFill: apple.accent.withValues(alpha: 0.16),
+          onAvatarFill: apple.accent,
+        );
+      },
+    );
+  }
+
+  final Color? enterButtonFill;
+  final Color? onEnterButtonFill;
+  final BoxConstraints? enterButtonConstraints;
+  final Color sectionTitleColor;
+  final Color avatarFill;
+  final Color onAvatarFill;
 }

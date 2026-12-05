@@ -1269,9 +1269,28 @@ const double _kTopBarInset = 6;
 const double _kToolGroupHorizontalPadding = 2;
 
 /// 查词弹窗顶栏按钮组 / 关闭圆钮的 tonal 底色；玻璃设计系统与墨水屏不铺色（null）。
-Color? dictionaryPopupToolGroupColor(BuildContext context) {
-  if (isGlassDesign(context) || isEinkTheme(context)) return null;
-  return Theme.of(context).colorScheme.surfaceContainerHigh;
+Color? dictionaryPopupToolGroupColor(BuildContext context) =>
+    _PopupToolGroupStyle.of(context).fill;
+
+/// 顶栏按钮组底色的样式契约：M3E surfaceContainerHigh 胶囊（墨水屏不铺）；Apple
+/// 沿用原生玻璃按钮、不再套一层底。
+@immutable
+class _PopupToolGroupStyle implements FushiSkinStyle {
+  const _PopupToolGroupStyle({required this.fill});
+
+  factory _PopupToolGroupStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_PopupToolGroupStyle>(
+        context,
+        material: () => _PopupToolGroupStyle(
+          fill: isEinkTheme(context)
+              ? null
+              : Theme.of(context).colorScheme.surfaceContainerHigh,
+        ),
+        apple: () => const _PopupToolGroupStyle(fill: null),
+      );
+
+  /// 按钮组胶囊底色；null = 不铺。
+  final Color? fill;
 }
 
 /// 查词弹窗顶栏的 M3E 按钮组：一枚 surfaceContainerHigh 全圆角胶囊托住一组小号
@@ -1718,14 +1737,11 @@ class DictionaryPopupLayer extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final fillColor = overrideFillColor ?? colorScheme.surface;
-    // Apple 设计系统：面板是玻璃（[FushiPopupSurface] 把 colorScheme.surface 换成
-    // secondarySystemGroupedBackground 材质色）。搜索中 / 空结果的不透明盖板要与
-    // 玻璃同色系，否则深色下是一块纯黑（systemGroupedBackground）压在 #1C1C1E
-    // 玻璃上，切换时闪一下。MD3 不变。
+    // 搜索中 / 空结果的不透明盖板与面板实际底色同色系（[fushiPopupPanelColor]）。
     final Color coverColor =
         coverFillColor ??
-        (overrideFillColor == null && isGlassDesign(context)
-            ? appleColorsOf(context).secondaryGroupedBackground
+        (overrideFillColor == null
+            ? fushiPopupPanelColor(context, fillColor)
             : fillColor);
 
     final Widget? topBar = _buildTopBar(context);
