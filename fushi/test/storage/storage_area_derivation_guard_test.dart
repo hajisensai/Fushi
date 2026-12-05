@@ -1346,9 +1346,10 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
         'CloudWhisperRunningTranscription._transcribeChunk（表达式）': 1,
         'CloudWhisperRunningTranscription._transcribeChunk（固定名 chunk.webm）': 1,
       },
-  'lib/src/pages/implementations/video_fushi/subtitle.part.dart': <String, int>{
-    'buildRemoteGraphicSubtitleTimingInput（拼名 fushi_remote_graphic_…）': 1,
-  },
+  'lib/src/media/video/backend/video_subtitle_source_provider.dart':
+      <String, int>{
+        'buildRemoteGraphicSubtitleTimingInput（拼名 fushi_remote_graphic_…）': 1,
+      },
   'lib/src/sync/font_sync.dart': <String, int>{
     'FontSyncService._downloadFont（拼名 font-sync-…）': 1,
   },

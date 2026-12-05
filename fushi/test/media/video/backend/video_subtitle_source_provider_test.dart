@@ -159,13 +159,12 @@ void main() {
       final VideoSubtitleSourceProvider sources = sourcesOf(
         _remote(_HostClient()),
       );
-      final VideoSubtitleWholeAudioFetch? fetch = sources
-          .hostWholeEpisodeAudio(
-            _identity(1, host: const HostEpisodeIndex(1)),
-            durationMs: 1000,
-            audioStreamIndex: 2,
-            audioStreamCount: 3,
-          );
+      final VideoSubtitleWholeAudioFetch? fetch = sources.hostWholeEpisodeAudio(
+        _identity(1, host: const HostEpisodeIndex(1)),
+        durationMs: 1000,
+        audioStreamIndex: 2,
+        audioStreamCount: 3,
+      );
       expect(fetch?.key, 'b|1|2');
       expect(
         sources.hostWholeEpisodeAudio(
@@ -217,10 +216,7 @@ void main() {
       id = sourcesOf(
         _remote(_PlainClient()),
       ).streamWholeAudioIdentity(_identity(0));
-      expect(
-        (id.sourceId, id.videoId, id.title),
-        ('plain', 'b', 'B'),
-      );
+      expect((id.sourceId, id.videoId, id.title), ('plain', 'b', 'B'));
     });
   });
 

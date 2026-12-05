@@ -17,7 +17,7 @@ part of '../video_fushi_page.dart';
 /// `_subtitleSourcesForMenu` / `_firstMatching` / `_detectSidecar` /
 /// `_loadExternalSubtitleCues`), the episode-path helpers
 /// (`_handleEmbeddedSubtitleAutoLoad` / `_prewarmNextEpisodeSubtitleCache` /
-/// `_remoteSubtitleTempFileName`), the audio-domain `_trackLabel`, the drag-target
+/// `remoteSubtitleTempFileName`), the audio-domain `_trackLabel`, the drag-target
 /// dispatcher `_handlePlaybackDrop`, the lookup-domain `_handleSubtitleLookupTap`,
 /// the subtitle-style helpers (`_persistSubtitleStyle` / `_toggleSubtitleBlur`),
 /// and the parent build subtrees (`_buildVideoSidePanelChild` /
@@ -232,15 +232,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
         onTap: _subtitleLoadingShown
             ? null
             : () => unawaited(
-                _backend.remote != null
-                    ? _pickAndImportRemoteSubtitle(controller)
-                    : _pickAndImportSubtitle(controller),
+                _driver.subtitleRoute.pickAndImportPrimary(controller),
               ),
       ),
       // 反馈 0PZAhFd1RO：本系列的字幕文件夹（整季字幕放在单独文件夹时，之后各集按集号
       // 自动挂）。远端流没有本机文件夹可匹配，不显示；iOS 选出的文件夹 `dart:io` 读不了
       // （BUG-2786），露出来只会每次报「读不到」，也不显示。
-      if (_backend.remote == null &&
+      if (_driver.hasDeviceVideoFile &&
           _currentVideoPath != null &&
           canRelistPickedDirectoryInPlace)
         _subtitleFolderTile(controller),
@@ -269,149 +267,19 @@ extension _VideoSubtitle on _VideoFushiPageState {
         selected:
             SubtitleTrackRef.parse(_currentSubtitleSource)
                 is SubtitleTrackOff ||
-            (_backend.remote != null && _currentSubtitleSource == null),
+            (_driver.subtitleRoute.unsetPrimaryMeansOff &&
+                _currentSubtitleSource == null),
         selectedColor: selectedFg,
         enabled: !_subtitleLoadingShown,
         onTap: _subtitleLoadingShown
             ? null
-            : () => unawaited(
-                _backend.remote != null
-                    ? _clearRemoteSubtitle(controller)
-                    : _selectSubtitleOff(controller),
-              ),
+            : () => unawaited(_driver.subtitleRoute.turnOffPrimary(controller)),
       ),
-      // TODO-1302 track-list-first：每条 YouTube 字幕轨一行（元数据先来、cue 懒下载 on-select）。
-      // 轨列表由 [_resolveDeferredYoutubeCaptionTracks] 起播后回填 client（不依赖 cue 就绪 →
-      // 修「字幕整个消失」），点某行经 [_applyYoutubeCaptionTrack] 懒下载那一轨 cue 挂 overlay，
-      // 选中态由 [YoutubeCaptionTrack.trackKey] 判定；A3：人工>ASR 已在轨表排序，含母语对照变体。
-      if (_backend.remote != null)
-        for (final YoutubeCaptionTrack track in _youtubeCaptionTracks)
-          FushiListTileControl(
-            leading: const FushiIcon(Icons.closed_caption_outlined),
-            title: Text(_youtubeCaptionTrackLabel(track)),
-            selected: _currentSubtitleSource == track.trackKey,
-            selectedColor: selectedFg,
-            enabled: !_subtitleLoadingShown,
-            onTap: _subtitleLoadingShown
-                ? null
-                : () => unawaited(_applyYoutubeCaptionTrack(controller, track)),
-          ),
-      // Xt3RCTPKhX：后端默认字幕 + 本机字幕档，与副字幕菜单 / 手机遥控字幕列表同一份
-      // 行模型（[_remoteSubtitleFileRows]）；本机档可长按删除。
-      if (_backend.remote != null)
-        for (final RemoteSubtitleFileEntry entry in _remoteSubtitleFileRows)
-          _remoteSubtitleFileTile(
-            context,
-            controller,
-            entry,
-            selected: entry.isSelectedBy(_currentSubtitleSource),
-            selectedColor: selectedFg,
-            onTap: _subtitleLoadingShown
-                ? null
-                : () => unawaited(
-                    _applyRemoteSubtitleFileEntry(controller, entry),
-                  ),
-          ),
-      if (_backend.remote != null)
-        for (final RemoteVideoEmbeddedSubtitleTrack track
-            in _episode.remoteEmbeddedSubtitleTracks) ...<Widget>[
-          FushiListTileControl(
-            leading: FushiIcon(
-              !track.isText
-                  ? (_remoteGraphicTrackSelectable(track)
-                        ? FushiIcons.image
-                        : Icons.image_not_supported_outlined)
-                  : track.isExternalFile
-                  ? Icons.closed_caption_outlined
-                  : Icons.movie_filter_outlined,
-            ),
-            title: Text(_remoteEmbeddedSubtitleLabel(track)),
-            subtitle: Text(
-              track.isText
-                  ? (track.fileName ?? track.codec)
-                  : _remoteGraphicTrackSelectable(track)
-                  ? t.video_subtitle_graphic_learning_hint
-                  : t.video_subtitle_import_unsupported,
-            ),
-            enabled:
-                _remoteEmbeddedTrackSelectable(track) && !_subtitleLoadingShown,
-            selected:
-                _currentSubtitleSource == _remoteEmbeddedSubtitleSource(track),
-            selectedColor: selectedFg,
-            onTap:
-                _remoteEmbeddedTrackSelectable(track) && !_subtitleLoadingShown
-                ? () =>
-                      unawaited(_applyRemoteEmbeddedSubtitle(controller, track))
-                : null,
-          ),
-          // 远端图形轨同样能整轨 OCR：互联下 host 回传整轨（client 不读整片），媒体
-          // 服务器 / URL 流按流地址 + 播放会话请求头抽（[_remoteGraphicTrackOcrInput]）。
-          if (_remoteGraphicTrackOcrInput(controller, track) != null)
-            FushiListTileControl(
-              leading: const Icon(FushiIcons.ocr),
-              title: Text(t.video_subtitle_graphic_ocr_track),
-              subtitle: Text(t.video_subtitle_graphic_ocr_track_hint),
-              contentPadding: const EdgeInsetsDirectional.only(
-                start: 56,
-                end: 16,
-              ),
-              enabled: !_subtitleLoadingShown && !_graphicSubtitleOcrRunning,
-              onTap: _subtitleLoadingShown || _graphicSubtitleOcrRunning
-                  ? null
-                  : () => unawaited(
-                      _generateSubtitleFromRemoteGraphicTrack(
-                        controller,
-                        track,
-                      ),
-                    ),
-            ),
-        ],
-      if (_backend.remote == null)
-        for (final SubtitleSource source in _menuSubtitleSources) ...<Widget>[
-          _withSubtitleFileMenu(
-            context,
-            controller,
-            source,
-            FushiListTileControl(
-              leading: FushiIcon(
-                source.isGraphicEmbedded
-                    ? FushiIcons.image
-                    : (source.isEmbedded ? Icons.movie : Icons.subtitles),
-              ),
-              title: Text(source.label),
-              subtitle: source.isGraphicEmbedded
-                  ? Text(t.video_subtitle_graphic_learning_hint)
-                  : null,
-              selected: subtitleSourceMatchesPersistedForMenu(
-                source,
-                _currentSubtitleSource,
-              ),
-              selectedColor: selectedFg,
-              enabled: !_subtitleLoadingShown,
-              onTap: _subtitleLoadingShown
-                  ? null
-                  : () => unawaited(_selectSubtitleSource(controller, source)),
-            ),
-          ),
-          // 图形轨（PGS / VobSub / DVB）整轨 OCR 成文字字幕：生成后播放中就能直接点字
-          // 查词，不必暂停。取数与逐句时间表同一口径（本地读盘 / 网络流带请求头）。
-          if (_graphicTrackOcrInput(controller, source) != null)
-            FushiListTileControl(
-              leading: const Icon(FushiIcons.ocr),
-              title: Text(t.video_subtitle_graphic_ocr_track),
-              subtitle: Text(t.video_subtitle_graphic_ocr_track_hint),
-              contentPadding: const EdgeInsetsDirectional.only(
-                start: 56,
-                end: 16,
-              ),
-              enabled: !_subtitleLoadingShown && !_graphicSubtitleOcrRunning,
-              onTap: _subtitleLoadingShown || _graphicSubtitleOcrRunning
-                  ? null
-                  : () => unawaited(
-                      _generateSubtitleFromGraphicTrack(controller, source),
-                    ),
-            ),
-        ],
+      ..._driver.subtitleRoute.primarySourceRows(
+        context,
+        controller,
+        selectedFg,
+      ),
       // TODO-857 / TODO-1312 视频双字幕：副字幕入口。副字幕走 Flutter overlay 副层
       // cue 流（可逐字符查词）。TODO-2837：远端也支持（host sidecar / host 内嵌轨
       // 抽取 / 本地文件，见 [_buildSecondarySubtitleRows] 远端分支）。
@@ -435,6 +303,149 @@ extension _VideoSubtitle on _VideoFushiPageState {
     return Column(mainAxisSize: MainAxisSize.min, children: rows);
   }
 
+  /// 远端流主字幕轨行「关闭」之后的字幕源行（[_RemoteSubtitleRoute.primarySourceRows]）：
+  /// YouTube 字幕轨、后端默认字幕与本机字幕档、host / 流内封轨（图形轨带整轨 OCR 行）。
+  List<Widget> _remotePrimarySubtitleRows(
+    VideoSubtitleSourceProvider sources,
+    BuildContext context,
+    VideoPlayerController controller,
+    Color? selectedFg,
+  ) => <Widget>[
+    // TODO-1302 track-list-first：每条 YouTube 字幕轨一行（元数据先来、cue 懒下载 on-select）。
+    // 轨列表由 [_resolveDeferredYoutubeCaptionTracks] 起播后回填 client（不依赖 cue 就绪 →
+    // 修「字幕整个消失」），点某行经 [_applyYoutubeCaptionTrack] 懒下载那一轨 cue 挂 overlay，
+    // 选中态由 [YoutubeCaptionTrack.trackKey] 判定；A3：人工>ASR 已在轨表排序，含母语对照变体。
+    for (final YoutubeCaptionTrack track in _youtubeCaptionTracks)
+      FushiListTileControl(
+        leading: const FushiIcon(Icons.closed_caption_outlined),
+        title: Text(_youtubeCaptionTrackLabel(track)),
+        selected: _currentSubtitleSource == track.trackKey,
+        selectedColor: selectedFg,
+        enabled: !_subtitleLoadingShown,
+        onTap: _subtitleLoadingShown
+            ? null
+            : () => unawaited(_applyYoutubeCaptionTrack(controller, track)),
+      ),
+    // Xt3RCTPKhX：后端默认字幕 + 本机字幕档，与副字幕菜单 / 手机遥控字幕列表同一份
+    // 行模型（[_remoteSubtitleFileRows]）；本机档可长按删除。
+    for (final RemoteSubtitleFileEntry entry in _remoteSubtitleFileRows)
+      _remoteSubtitleFileTile(
+        context,
+        controller,
+        entry,
+        selected: entry.isSelectedBy(_currentSubtitleSource),
+        selectedColor: selectedFg,
+        onTap: _subtitleLoadingShown
+            ? null
+            : () => unawaited(
+                _applyRemoteSubtitleFileEntry(sources, controller, entry),
+              ),
+      ),
+    for (final RemoteVideoEmbeddedSubtitleTrack track
+        in _episode.remoteEmbeddedSubtitleTracks) ...<Widget>[
+      FushiListTileControl(
+        leading: FushiIcon(
+          !track.isText
+              ? (_remoteGraphicTrackSelectable(track)
+                    ? FushiIcons.image
+                    : Icons.image_not_supported_outlined)
+              : track.isExternalFile
+              ? Icons.closed_caption_outlined
+              : Icons.movie_filter_outlined,
+        ),
+        title: Text(_remoteEmbeddedSubtitleLabel(track)),
+        subtitle: Text(
+          track.isText
+              ? (track.fileName ?? track.codec)
+              : _remoteGraphicTrackSelectable(track)
+              ? t.video_subtitle_graphic_learning_hint
+              : t.video_subtitle_import_unsupported,
+        ),
+        enabled:
+            _remoteEmbeddedTrackSelectable(track) && !_subtitleLoadingShown,
+        selected:
+            _currentSubtitleSource == _remoteEmbeddedSubtitleSource(track),
+        selectedColor: selectedFg,
+        onTap: _remoteEmbeddedTrackSelectable(track) && !_subtitleLoadingShown
+            ? () => unawaited(
+                _applyRemoteEmbeddedSubtitle(sources, controller, track),
+              )
+            : null,
+      ),
+      // 远端图形轨同样能整轨 OCR：互联下 host 回传整轨（client 不读整片），媒体
+      // 服务器 / URL 流按流地址 + 播放会话请求头抽（[_remoteGraphicTrackOcrInput]）。
+      if (_remoteGraphicTrackOcrInput(sources, controller, track) != null)
+        FushiListTileControl(
+          leading: const Icon(FushiIcons.ocr),
+          title: Text(t.video_subtitle_graphic_ocr_track),
+          subtitle: Text(t.video_subtitle_graphic_ocr_track_hint),
+          contentPadding: const EdgeInsetsDirectional.only(start: 56, end: 16),
+          enabled: !_subtitleLoadingShown && !_graphicSubtitleOcrRunning,
+          onTap: _subtitleLoadingShown || _graphicSubtitleOcrRunning
+              ? null
+              : () => unawaited(
+                  _generateSubtitleFromRemoteGraphicTrack(
+                    sources,
+                    controller,
+                    track,
+                  ),
+                ),
+        ),
+    ],
+  ];
+
+  /// 本机库书 / 原盘会话 / 网页档主字幕轨行「关闭」之后的字幕源行
+  /// （[_LibrarySubtitleRoute.primarySourceRows]）：枚举出的内嵌轨 + 外挂文件 + 导入档案
+  /// （图形轨带整轨 OCR 行）。
+  List<Widget> _libraryPrimarySubtitleRows(
+    BuildContext context,
+    VideoPlayerController controller,
+    Color? selectedFg,
+  ) => <Widget>[
+    for (final SubtitleSource source in _menuSubtitleSources) ...<Widget>[
+      _withSubtitleFileMenu(
+        context,
+        controller,
+        source,
+        FushiListTileControl(
+          leading: FushiIcon(
+            source.isGraphicEmbedded
+                ? FushiIcons.image
+                : (source.isEmbedded ? Icons.movie : Icons.subtitles),
+          ),
+          title: Text(source.label),
+          subtitle: source.isGraphicEmbedded
+              ? Text(t.video_subtitle_graphic_learning_hint)
+              : null,
+          selected: subtitleSourceMatchesPersistedForMenu(
+            source,
+            _currentSubtitleSource,
+          ),
+          selectedColor: selectedFg,
+          enabled: !_subtitleLoadingShown,
+          onTap: _subtitleLoadingShown
+              ? null
+              : () => unawaited(_selectSubtitleSource(controller, source)),
+        ),
+      ),
+      // 图形轨（PGS / VobSub / DVB）整轨 OCR 成文字字幕：生成后播放中就能直接点字
+      // 查词，不必暂停。取数与逐句时间表同一口径（本地读盘 / 网络流带请求头）。
+      if (_graphicTrackOcrInput(controller, source) != null)
+        FushiListTileControl(
+          leading: const Icon(FushiIcons.ocr),
+          title: Text(t.video_subtitle_graphic_ocr_track),
+          subtitle: Text(t.video_subtitle_graphic_ocr_track_hint),
+          contentPadding: const EdgeInsetsDirectional.only(start: 56, end: 16),
+          enabled: !_subtitleLoadingShown && !_graphicSubtitleOcrRunning,
+          onTap: _subtitleLoadingShown || _graphicSubtitleOcrRunning
+              ? null
+              : () => unawaited(
+                  _generateSubtitleFromGraphicTrack(controller, source),
+                ),
+        ),
+    ],
+  ];
+
   /// 副字幕源行（TODO-857 / TODO-1312 视频双字幕）：顶部「关闭」项 + 与主字幕**同一份**
   /// 可用字幕列表 [_subtitleMenuSources]（内嵌轨 + 同目录外挂文件；BUG-900：此前只取
   /// 内嵌轨，用户下载的外挂字幕没法选为副字幕——「副字幕没办法添加」）。选择链路
@@ -447,6 +458,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
   List<Widget> _buildSecondarySubtitleRows(
     BuildContext context,
     VideoPlayerController controller,
+  ) => _driver.subtitleRoute.secondaryRows(context, controller);
+
+  /// 远端流的副字幕行（[_RemoteSubtitleRoute.secondaryRows]）。
+  List<Widget> _buildRemoteSecondarySubtitleRows(
+    VideoSubtitleSourceProvider sources,
+    BuildContext context,
+    VideoPlayerController controller,
   ) {
     // 选中行前景：M3E 交给面板列表主题（secondaryContainer 色块 +
     // onSecondaryContainer），Apple 照旧强调色。
@@ -454,89 +472,104 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // TODO-2837 远端分支：可用源 = YouTube 字幕轨（在线 YouTube 视频，懒下载 cue）+
     // host sidecar（已下载在 [_episode.remoteSubtitlePath]）+ host 内嵌文本轨（抽取下载）+
     // 本地字幕文件导入；全部归一成 cue → setSecondaryCues。选中高亮按持久化编码（文件路径 / `embedded:<n>`）比对。
-    if (_backend.remote != null) {
-      return <Widget>[
+    return <Widget>[
+      FushiListTileControl(
+        leading: const FushiIcon(Icons.subtitles_off),
+        title: Text(t.video_subtitle_off),
+        selected:
+            _currentSecondarySubtitleSource == null ||
+            SubtitleTrackRef.parse(_currentSecondarySubtitleSource)
+                is SubtitleTrackOff,
+        selectedColor: selectedFg,
+        enabled: !_subtitleLoadingShown,
+        onTap: _subtitleLoadingShown
+            ? null
+            : () => unawaited(_clearRemoteSecondarySubtitle(controller)),
+      ),
+      const FushiDividerControl(height: 1),
+      FushiListTileControl(
+        leading: const FushiIcon(Icons.file_open_outlined),
+        title: Text(t.video_subtitle_import_file),
+        enabled: !_subtitleLoadingShown,
+        onTap: _subtitleLoadingShown
+            ? null
+            : () =>
+                  unawaited(_pickAndImportRemoteSecondarySubtitle(controller)),
+      ),
+      // 反馈 A41_cyNKcc：与主字幕轨行同一份 YouTube 字幕轨表（[_youtubeCaptionTracks]），
+      // 同一标签；选中态按 trackKey 比对副字幕源，点选懒下载 cue 挂副层。
+      for (final YoutubeCaptionTrack track in _youtubeCaptionTracks)
         FushiListTileControl(
-          leading: const FushiIcon(Icons.subtitles_off),
-          title: Text(t.video_subtitle_off),
-          selected:
-              _currentSecondarySubtitleSource == null ||
-              SubtitleTrackRef.parse(_currentSecondarySubtitleSource)
-                  is SubtitleTrackOff,
+          leading: const FushiIcon(Icons.closed_caption_outlined),
+          title: Text(_youtubeCaptionTrackLabel(track)),
+          selected: _currentSecondarySubtitleSource == track.trackKey,
           selectedColor: selectedFg,
           enabled: !_subtitleLoadingShown,
           onTap: _subtitleLoadingShown
               ? null
-              : () => unawaited(_clearRemoteSecondarySubtitle(controller)),
+              : () => unawaited(
+                  _applyYoutubeSecondaryCaptionTrack(controller, track),
+                ),
         ),
-        const FushiDividerControl(height: 1),
-        FushiListTileControl(
-          leading: const FushiIcon(Icons.file_open_outlined),
-          title: Text(t.video_subtitle_import_file),
-          enabled: !_subtitleLoadingShown,
+      // Xt3RCTPKhX：与主字幕菜单 / 手机遥控字幕列表同一份行模型
+      // （[_remoteSubtitleFileRows]）：后端默认字幕 + 本机字幕档（可长按删除）。
+      for (final RemoteSubtitleFileEntry entry in _remoteSubtitleFileRows)
+        _remoteSubtitleFileTile(
+          context,
+          controller,
+          entry,
+          selected: entry.isSelectedBy(_currentSecondarySubtitleSource),
+          selectedColor: selectedFg,
           onTap: _subtitleLoadingShown
               ? null
               : () => unawaited(
-                  _pickAndImportRemoteSecondarySubtitle(controller),
+                  _applyRemoteSecondarySubtitleFileEntry(
+                    sources,
+                    controller,
+                    entry,
+                  ),
                 ),
         ),
-        // 反馈 A41_cyNKcc：与主字幕轨行同一份 YouTube 字幕轨表（[_youtubeCaptionTracks]），
-        // 同一标签；选中态按 trackKey 比对副字幕源，点选懒下载 cue 挂副层。
-        for (final YoutubeCaptionTrack track in _youtubeCaptionTracks)
-          FushiListTileControl(
-            leading: const FushiIcon(Icons.closed_caption_outlined),
-            title: Text(_youtubeCaptionTrackLabel(track)),
-            selected: _currentSecondarySubtitleSource == track.trackKey,
-            selectedColor: selectedFg,
-            enabled: !_subtitleLoadingShown,
-            onTap: _subtitleLoadingShown
-                ? null
-                : () => unawaited(
-                    _applyYoutubeSecondaryCaptionTrack(controller, track),
+      for (final RemoteVideoEmbeddedSubtitleTrack track
+          in _episode.remoteEmbeddedSubtitleTracks)
+        FushiListTileControl(
+          leading: FushiIcon(
+            track.isText
+                ? Icons.movie_filter_outlined
+                : Icons.image_not_supported_outlined,
+          ),
+          title: Text(_remoteEmbeddedSubtitleLabel(track)),
+          subtitle: Text(
+            track.isText
+                ? (track.fileName ?? track.codec)
+                : t.video_subtitle_import_unsupported,
+          ),
+          enabled: track.isText && !_subtitleLoadingShown,
+          selected:
+              _currentSecondarySubtitleSource ==
+              _remoteEmbeddedSubtitleSource(track),
+          selectedColor: selectedFg,
+          onTap: track.isText && !_subtitleLoadingShown
+              ? () => unawaited(
+                  _applyRemoteEmbeddedSecondarySubtitle(
+                    sources,
+                    controller,
+                    track,
                   ),
-          ),
-        // Xt3RCTPKhX：与主字幕菜单 / 手机遥控字幕列表同一份行模型
-        // （[_remoteSubtitleFileRows]）：后端默认字幕 + 本机字幕档（可长按删除）。
-        for (final RemoteSubtitleFileEntry entry in _remoteSubtitleFileRows)
-          _remoteSubtitleFileTile(
-            context,
-            controller,
-            entry,
-            selected: entry.isSelectedBy(_currentSecondarySubtitleSource),
-            selectedColor: selectedFg,
-            onTap: _subtitleLoadingShown
-                ? null
-                : () => unawaited(
-                    _applyRemoteSecondarySubtitleFileEntry(controller, entry),
-                  ),
-          ),
-        for (final RemoteVideoEmbeddedSubtitleTrack track
-            in _episode.remoteEmbeddedSubtitleTracks)
-          FushiListTileControl(
-            leading: FushiIcon(
-              track.isText
-                  ? Icons.movie_filter_outlined
-                  : Icons.image_not_supported_outlined,
-            ),
-            title: Text(_remoteEmbeddedSubtitleLabel(track)),
-            subtitle: Text(
-              track.isText
-                  ? (track.fileName ?? track.codec)
-                  : t.video_subtitle_import_unsupported,
-            ),
-            enabled: track.isText && !_subtitleLoadingShown,
-            selected:
-                _currentSecondarySubtitleSource ==
-                _remoteEmbeddedSubtitleSource(track),
-            selectedColor: selectedFg,
-            onTap: track.isText && !_subtitleLoadingShown
-                ? () => unawaited(
-                    _applyRemoteEmbeddedSecondarySubtitle(controller, track),
-                  )
-                : null,
-          ),
-      ];
-    }
+                )
+              : null,
+        ),
+    ];
+  }
+
+  /// 本机库书 / 原盘会话 / 网页档的副字幕行（[_LibrarySubtitleRoute.secondaryRows]）。
+  List<Widget> _buildLibrarySecondarySubtitleRows(
+    BuildContext context,
+    VideoPlayerController controller,
+  ) {
+    // 选中行前景：M3E 交给面板列表主题（secondaryContainer 色块 +
+    // onSecondaryContainer），Apple 照旧强调色。
+    final Color? selectedFg = videoPanelSelectedForeground(context);
     return <Widget>[
       if (_subtitleMenuLoading) const FushiLinearProgressIndicator(),
       FushiListTileControl(
@@ -718,9 +751,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final String? secondary = _currentSecondarySubtitleSource;
     if (secondary != null &&
         sameExternalSubtitlePathForMenu(source, secondary)) {
-      await (_backend.remote != null
-          ? _clearRemoteSecondarySubtitle(controller)
-          : _selectSecondarySubtitleOff(controller));
+      await _driver.subtitleRoute.turnOffSecondary(controller);
     }
     if (!mounted) return;
     try {
@@ -793,7 +824,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // 手动切分类三条路径都会触发），并按视频路径缓存。此前这里额外清空 `_subtitleMenuSources`
     // 再重跑 ffprobe，导致每次点按钮已枚举的字幕轨先消失、且与面板回调重复枚举显加载条。
     // 现在退化为纯粹打开面板即可；无本地路径时顺手清掉可能残留的旧枚举缓存。
-    if (_backend.remote != null || _currentVideoPath == null) {
+    if (!_driver.hasDeviceVideoFile || _currentVideoPath == null) {
       if (_subtitleMenuSources.isNotEmpty ||
           _subtitleMenuLoading ||
           _subtitleMenuSourcesPath != null) {
@@ -825,7 +856,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final VideoEpisodeSession generation = _episodeSlot.current;
     final int tracksRevision = _discSubtitleTracksRevision;
     final String? videoPath = _currentVideoPath;
-    if (_backend.remote != null || videoPath == null) {
+    if (!_driver.hasDeviceVideoFile || videoPath == null) {
       if (_subtitleMenuSources.isNotEmpty ||
           _subtitleMenuLoading ||
           _subtitleMenuSourcesPath != null) {
@@ -997,6 +1028,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 主字幕选中远端字幕文件行：host 外挂字幕行（反馈 -CaVsioFhG）按文件名懒下载，
   /// 其余行（已下好的后端默认字幕 / 本机档）直接按路径挂。主字幕菜单与手机遥控共用。
   Future<void> _applyRemoteSubtitleFileEntry(
+    VideoSubtitleSourceProvider sources,
     VideoPlayerController controller,
     RemoteSubtitleFileEntry entry, {
     VideoSubtitlePickOrigin origin = VideoSubtitlePickOrigin.player,
@@ -1007,6 +1039,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         : null;
     if (sidecar != null) {
       await _applyRemoteHostSidecarSubtitle(
+        sources,
         controller,
         sidecar,
         origin: origin,
@@ -1023,6 +1056,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
 
   /// [_applyRemoteSubtitleFileEntry] 的副字幕版。
   Future<void> _applyRemoteSecondarySubtitleFileEntry(
+    VideoSubtitleSourceProvider sources,
     VideoPlayerController controller,
     RemoteSubtitleFileEntry entry,
   ) async {
@@ -1031,7 +1065,11 @@ extension _VideoSubtitle on _VideoFushiPageState {
         ? entry.hostSidecar
         : null;
     if (sidecar != null) {
-      await _applyRemoteHostSidecarSecondarySubtitle(controller, sidecar);
+      await _applyRemoteHostSidecarSecondarySubtitle(
+        sources,
+        controller,
+        sidecar,
+      );
       return;
     }
     await _applyRemoteSecondarySubtitle(
@@ -1044,20 +1082,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 按文件名下载当前集 host 上的外挂字幕 [sidecar]（失败记日志并提示），返回本地档；
   /// 失败 / 页面已卸载返回 null。
   Future<File?> _fetchRemoteHostSidecarSubtitle(
+    VideoSubtitleSourceProvider sources,
     RemoteVideoSidecarSubtitle sidecar,
   ) async {
-    final RemoteVideoClient? client = _backend.remote?.client;
-    final RemoteVideoInfo? info = _backend.remote?.info;
-    if (client == null || info == null) return null;
     // 用户在菜单里点了这一条：下载属于此刻这一程（host 集序号取这一程的身份）。
     final VideoEpisodeSession session = _episodeSlot.current;
     try {
-      return await _downloadRemoteHostSidecarSubtitle(
-        client,
-        info,
-        sidecar,
-        session: session,
-      );
+      return await sources.downloadHostSidecar(sidecar, session: session);
     } catch (e, stack) {
       ErrorLogService.instance.log('VideoFushi.remoteSubtitle', e, stack);
       if (mounted) {
@@ -1073,12 +1104,16 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 主字幕选中互联 host 上的某一条外挂字幕（反馈 -CaVsioFhG）：按需下载后与其它远端
   /// 字幕文件同一条挂载链路，选择按 `hostsidecar:<文件名>` 持久化（重进按名重下）。
   Future<void> _applyRemoteHostSidecarSubtitle(
+    VideoSubtitleSourceProvider sources,
     VideoPlayerController controller,
     RemoteVideoSidecarSubtitle sidecar, {
     VideoSubtitlePickOrigin origin = VideoSubtitlePickOrigin.player,
   }) async {
     final VideoEpisodeSession seq = _episodeSlot.current;
-    final File? subtitle = await _fetchRemoteHostSidecarSubtitle(sidecar);
+    final File? subtitle = await _fetchRemoteHostSidecarSubtitle(
+      sources,
+      sidecar,
+    );
     if (subtitle == null || !mounted || !seq.isCurrent) return;
     await _applyRemoteSubtitle(
       controller,
@@ -1091,11 +1126,15 @@ extension _VideoSubtitle on _VideoFushiPageState {
 
   /// [_applyRemoteHostSidecarSubtitle] 的副字幕版。
   Future<void> _applyRemoteHostSidecarSecondarySubtitle(
+    VideoSubtitleSourceProvider sources,
     VideoPlayerController controller,
     RemoteVideoSidecarSubtitle sidecar,
   ) async {
     final VideoEpisodeSession seq = _episodeSlot.current;
-    final File? subtitle = await _fetchRemoteHostSidecarSubtitle(sidecar);
+    final File? subtitle = await _fetchRemoteHostSidecarSubtitle(
+      sources,
+      sidecar,
+    );
     if (subtitle == null || !mounted || !seq.isCurrent) return;
     await _applyRemoteSecondarySubtitle(
       controller,
@@ -1319,21 +1358,27 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoEpisodeSession generation,
   ) async {
     if (controller.isBlurayNavigationSession) return;
-    final String bookUid = _activeBookUid;
     final String? persisted = _currentSecondarySubtitleSource;
     final SubtitleTrackRef? ref = SubtitleTrackRef.parse(persisted);
     if (persisted == null || ref == null || ref is SubtitleTrackOff) return;
-    if (_backend.remote != null) {
-      // TODO-2837 远端副字幕：远端无本地视频文件，来源按远端编码解析——本地字幕
-      // 文件路径直接读；`embedded:<n>` 向 host 重新抽取（与主字幕内嵌轨重放同端点）。
-      await _restoreRemoteSecondarySubtitle(
-        controller,
-        persisted,
-        generation,
-        ref,
-      );
-      return;
-    }
+    // 来源按路线解析：远端无本地视频文件，`embedded:<n>` 向 host 重新抽取（TODO-2837）；
+    // 本机按枚举结果 / 外挂路径读。
+    await _driver.subtitleRoute.restoreSecondary(
+      controller,
+      generation,
+      persisted: persisted,
+      ref: ref,
+    );
+  }
+
+  /// 本机库书 / 原盘会话 / 网页档的副字幕恢复（[_LibrarySubtitleRoute.restoreSecondary]）。
+  Future<void> _restoreLibrarySecondarySubtitle(
+    VideoPlayerController controller,
+    VideoEpisodeSession generation, {
+    required String persisted,
+    required SubtitleTrackRef ref,
+  }) async {
+    final String bookUid = _activeBookUid;
     final String? videoPath = _currentVideoPath;
     if (videoPath == null) return;
     final SubtitleSource? source;
@@ -1391,7 +1436,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// ffmpeg/无附件/解析失败一律返回空集，overlay 继续走 [_kSubtitleCjkFallback]，不崩不阻塞
   /// 播放（fire-and-forget）。
   Future<void> _maybeLoadEmbeddedSubtitleFonts(String videoPath) async {
-    if (_backend.remote != null) return;
+    if (!_driver.hasDeviceVideoFile) return;
     if (!appModel.prefsRepo.videoRespectAssStyle) return;
     final Set<String> families = await _embeddedFontLoader.loadForVideo(
       videoPath,
@@ -1408,7 +1453,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// - 远端视频（[VideoPlaybackBackend.remote]，无本地文件名）：用 host 下发的标题
   ///   `_title ?? remoteInfo.title`（= host 库里的 VideoBook.title，本身就是番名/
   ///   系列名）。再过一道 [parseVideoFilename]，标题里带集数/扩展名时也能收敛成 series。
-  String? _jimakuQuery() {
+  String? _jimakuQuery() => _driver.subtitleRoute.searchQuery();
+
+  /// 本机视频的 [_jimakuQuery]：文件名解析出的 series（番名）。
+  String? _librarySubtitleSearchQuery() {
     final String? videoPath = _currentVideoPath;
     if (videoPath != null && videoPath.trim().isNotEmpty) {
       final String series = parseVideoFilename(
@@ -1416,29 +1464,31 @@ extension _VideoSubtitle on _VideoFushiPageState {
       ).series.trim();
       return series.isEmpty ? null : series;
     }
-    if (_backend.remote != null) {
-      // BUG-2626：远端**合集**里的一集，标题是**分集**标题——在线视频源扩展给的就是
-      // `Episode 1`（`AnimeSourceVideoClient._infoFor` 用 `episode.name`），番名在合集
-      // 名里。之前一律拿标题去 [parseVideoFilename]，而它的裸集号规则只认两位数字，
-      // `Episode 1` 收敛不掉就被整串当成番名搜，Jimaku 必然空手；`Episode 12` 更糟，
-      // 会变成番名 `Episode`。
-      //
-      // 合集名只在来源声明「合集 = 作品」（[RemoteVideoCollectionIsWork]：在线源 /
-      // 媒体服务器）时参与；互联 host 的合集是用户库里的任意合集（「待看」），host
-      // 那边 `VideoBook.title` 本身就是番名，仍走标题路径。选词规则本身是纯函数
-      // [remoteSubtitleSeriesQuery]（可单测）。
-      //
-      // 标题用后端的当前条目（[RemoteVideoPlaybackBackend.info]）而非 `widget.remoteInfo`——后者是首播那一集，
-      // 换集后已陈旧。
-      return remoteSubtitleSeriesQuery(
-        collectionName: _backend.remote?.info.collection?.collectionName,
-        collectionIsWork:
-            _backend.capability<RemoteVideoCollectionIsWork>() != null,
-        title: _title ?? _backend.remote?.info.title,
-        parseFallbackSeries: (String title) => parseVideoFilename(title).series,
-      );
-    }
     return null;
+  }
+
+  /// 远端视频的 [_jimakuQuery]（无本地文件名）：host 下发的标题。
+  String? _remoteSubtitleSearchQuery(RemoteVideoPlaybackBackend remote) {
+    // BUG-2626：远端**合集**里的一集，标题是**分集**标题——在线视频源扩展给的就是
+    // `Episode 1`（`AnimeSourceVideoClient._infoFor` 用 `episode.name`），番名在合集
+    // 名里。之前一律拿标题去 [parseVideoFilename]，而它的裸集号规则只认两位数字，
+    // `Episode 1` 收敛不掉就被整串当成番名搜，Jimaku 必然空手；`Episode 12` 更糟，
+    // 会变成番名 `Episode`。
+    //
+    // 合集名只在来源声明「合集 = 作品」（[RemoteVideoCollectionIsWork]：在线源 /
+    // 媒体服务器）时参与；互联 host 的合集是用户库里的任意合集（「待看」），host
+    // 那边 `VideoBook.title` 本身就是番名，仍走标题路径。选词规则本身是纯函数
+    // [remoteSubtitleSeriesQuery]（可单测）。
+    //
+    // 标题用后端的当前条目（[RemoteVideoPlaybackBackend.info]）而非 `widget.remoteInfo`——后者是首播那一集，
+    // 换集后已陈旧。
+    return remoteSubtitleSeriesQuery(
+      collectionName: remote.info.collection?.collectionName,
+      collectionIsWork:
+          _backend.capability<RemoteVideoCollectionIsWork>() != null,
+      title: _title ?? remote.info.title,
+      parseFallbackSeries: (String title) => parseVideoFilename(title).series,
+    );
   }
 
   /// 字幕检索要预填的集号；算不出来返回 null（= 输入框留空 = 列出全部版本，旧行为）。
@@ -1455,16 +1505,16 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 刻意**不**拿合集内的播放序（`sortIndex` / `_currentEpisode`）兜底：有特别篇/OVA
   /// 或不从第 1 集开始的季度时它与集号不等，填错的集号比留空更坏——留空只是多几条
   /// 候选，填错会把用户引到另一集的字幕上去。
-  int? _jimakuEpisodeNumber() {
-    if (_backend.remote != null) {
-      final RemoteVideoEpisodeNumber? client = _backend
-          .capability<RemoteVideoEpisodeNumber>();
-      final String? id = _backend.remote?.info.id;
-      if (client != null && id != null) {
-        return client.remoteVideoEpisodeNumber(id);
-      }
-      return null;
-    }
+  int? _jimakuEpisodeNumber() => _driver.subtitleRoute.searchEpisodeNumber();
+
+  /// 远端视频的 [_jimakuEpisodeNumber]：来源自己报的集号，没有就不猜。
+  int? _remoteSubtitleSearchEpisode(RemoteVideoPlaybackBackend remote) =>
+      _backend.capability<RemoteVideoEpisodeNumber>()?.remoteVideoEpisodeNumber(
+        remote.info.id,
+      );
+
+  /// 本机视频的 [_jimakuEpisodeNumber]：文件名解析。
+  int? _librarySubtitleSearchEpisode() {
     final String? videoPath = _currentVideoPath;
     if (videoPath == null || videoPath.trim().isEmpty) return null;
     final int? episode = parseVideoFilename(p.basename(videoPath)).episode;
@@ -1474,10 +1524,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 当前视频的季号：本地看文件名（`S04E18` / `4th season - 18`），远端看来源给的
   /// 标题（Jellyfin/Emby 单集标题拼了 `剧名 S04E18 集名`）。解析不出 null——面板会再从
   /// 番名/合集名里的季度记号推断，这里不猜。
-  int? _jimakuSeasonNumber() {
-    if (_backend.remote != null) {
-      return subtitleSeasonFromName(_backend.remote?.info.title);
-    }
+  int? _jimakuSeasonNumber() => _driver.subtitleRoute.searchSeasonNumber();
+
+  /// 本机视频的 [_jimakuSeasonNumber]：看文件名。
+  int? _librarySubtitleSearchSeason() {
     final String? videoPath = _currentVideoPath;
     if (videoPath == null || videoPath.trim().isEmpty) return null;
     return subtitleSeasonFromName(p.basename(videoPath));
@@ -1499,7 +1549,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // 没有本地 DB 作品行，身份向服务器要。
     final RemoteVideoTitleIdentityFetch? remoteClient = _backend
         .capability<RemoteVideoTitleIdentityFetch>();
-    final String? remoteId = _backend.remote?.info.id;
+    final String? remoteId = _driver.sourceItemId;
     if (remoteClient != null && remoteId != null) {
       try {
         final RemoteVideoTitleIdentity? identity = await remoteClient
@@ -1666,7 +1716,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         episode: seed.isMovie ? null : _jimakuEpisodeNumber(),
         season: _jimakuSeasonNumber(),
         // 本地视频才有指纹可算（远端流恒 null），OpenSubtitles 据此按文件哈希精确匹配。
-        videoPath: _backend.remote != null ? null : _currentVideoPath,
+        videoPath: _driver.onlineSubtitleVideoPath,
       ),
       collection: collection,
       onCollectionSubtitlePersisted: collectionRouter.onPersisted,
@@ -1694,17 +1744,31 @@ extension _VideoSubtitle on _VideoFushiPageState {
     for (final String extra in downloadedPaths.skip(1)) {
       _registerImportedSubtitleSource(extra);
     }
-    final String downloaded = downloadedPaths.first;
-    if (_backend.remote != null) {
-      // 远端：内存应用，不写本地 DB（_applyRemoteSubtitle 自带 cue 为空时的失败提示
-      // + 成功 OSD），不叠加额外提示。
-      // BUG-1861：先登记再应用——远端字幕轨列表原本没有承载本机档案的行，下完只改了
-      // `_currentSubtitleSource`，用户看到字幕生效却在列表里找不到它（也就切不回来）。
-      // 与本地分支一样**不**按应用成功门控：文件已经在盘上了，坏档也该列出来。
-      _registerImportedSubtitleSource(downloaded);
-      await _applyRemoteSubtitle(controller, downloaded);
-      return;
-    }
+    await _driver.subtitleRoute.applyDownloaded(
+      controller,
+      downloadedPaths.first,
+    );
+  }
+
+  /// 远端：在线下载的字幕档 [downloaded] 内存应用成主字幕（[_applyDownloadedSubtitles]）。
+  Future<void> _applyDownloadedRemoteSubtitle(
+    VideoPlayerController controller,
+    String downloaded,
+  ) async {
+    // 远端：内存应用，不写本地 DB（_applyRemoteSubtitle 自带 cue 为空时的失败提示
+    // + 成功 OSD），不叠加额外提示。
+    // BUG-1861：先登记再应用——远端字幕轨列表原本没有承载本机档案的行，下完只改了
+    // `_currentSubtitleSource`，用户看到字幕生效却在列表里找不到它（也就切不回来）。
+    // 与本地分支一样**不**按应用成功门控：文件已经在盘上了，坏档也该列出来。
+    _registerImportedSubtitleSource(downloaded);
+    await _applyRemoteSubtitle(controller, downloaded);
+  }
+
+  /// 本机：在线下载的字幕档 [downloaded] 选成主字幕（[_applyDownloadedSubtitles]）。
+  Future<void> _applyDownloadedLibrarySubtitle(
+    VideoPlayerController controller,
+    String downloaded,
+  ) async {
     final SubtitleSource source = SubtitleSource.external(
       externalPath: downloaded,
       label: p.basename(downloaded),
@@ -1984,7 +2048,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// host 集序号只有一处来源：这一程的身份（与取流同一份）。
   InterconnectHostVideoTarget? _remoteHostVideoTargetOf(
     VideoEpisodeSession session,
-  ) => _backend.remote?.subtitleSources.hostTarget(session.identity);
+  ) => _driver.hostVideoTargetOf(session);
 
   /// 远端原盘会话（盘在互联 host 上，本机没有文件）里当前 title 在 host 上的定位
   /// （[RemoteDiscMenuSource.hostTitleFor]：host 库里有这条 title 的行就是它，没有就用
@@ -1992,7 +2056,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 在前台 / 还没绑定）、或定位不到（共享里没有同类行可当锚点）时为 null。DVD title 也走
   /// 这里：host 经 `dvdvideo` demuxer 按 title 读（[RemoteDiscHostTitle.readsDvd]）。
   RemoteDiscHostTitle? _remoteDiscHostTitle() {
-    final RemoteDiscMenuSource? source = _backend.remoteDisc;
+    final RemoteDiscMenuSource? source = _driver.discSource;
     final VideoPlayerController? controller = _controller;
     if (source == null ||
         controller == null ||
@@ -2154,6 +2218,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       track.isText || _remoteGraphicTrackSelectable(track);
 
   Future<void> _applyRemoteEmbeddedSubtitle(
+    VideoSubtitleSourceProvider sources,
     VideoPlayerController controller,
     RemoteVideoEmbeddedSubtitleTrack track, {
     VideoSubtitlePickOrigin origin = VideoSubtitlePickOrigin.player,
@@ -2162,6 +2227,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (!track.isText) {
       // 图形轨没有文字可下：直接交给 libmpv 渲染（流里就有这条轨）。
       final bool shown = await _showRemoteGraphicTrackViaPlayer(
+        sources,
         controller,
         track,
         source: _remoteEmbeddedSubtitleSource(track),
@@ -2178,30 +2244,17 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // 此前这里用 widget.remoteInfo，切到第 2 集再选内嵌轨，下载的是第 1 集的同号轨
     // ——字幕与画面对不上，用户看到的就是「选了 srt 轨没反应 / 不对」。副字幕的同款
     // 函数早已按当前集取，主字幕漏改。
-    final RemoteVideoClient? client = _backend.remote?.client;
-    final RemoteVideoInfo? info = _backend.remote?.info;
-    if (client == null || info == null) return;
-    final HostEpisodeIndex ep = _hostEpisodeIndexOf(session);
     final String label = _remoteEmbeddedSubtitleLabel(track);
     final String source = _remoteEmbeddedSubtitleSource(track);
-    final Directory temp = await AppPaths.sessionTempDirectory();
-    final File subtitle = File(
-      p.join(
-        temp.path,
-        _remoteSubtitleTempFileName(
-          info.id,
-          track.fileName ?? 'embedded_${track.streamIndex}.srt',
-        ),
-      ),
-    );
     // 下载失败（服务器 404 / 500、兼容层不支持字幕端点、断网）此前直接从
     // `unawaited` 里逃逸：没有 OSD、没有日志，用户只看到「点了没反应」。
+    final File subtitle;
     try {
-      await client.getRemoteVideoSubtitle(
-        info.id,
-        subtitle,
-        embeddedStreamIndex: track.streamIndex,
-        episodeIndex: ep,
+      subtitle = await sources.extractEmbeddedTrack(
+        session.identity,
+        streamIndex: track.streamIndex,
+        tag: '',
+        fileName: track.fileName,
       );
     } catch (e, stack) {
       ErrorLogService.instance.log('VideoFushi.remoteSubtitle', e, stack);
@@ -2320,6 +2373,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   ///
   /// 返回 false = 轨不可选（[_remoteGraphicTrackSelectable]）/ 轨未就绪 / 序号越界。
   Future<bool> _showRemoteGraphicTrackViaPlayer(
+    VideoSubtitleSourceProvider sources,
     VideoPlayerController controller,
     RemoteVideoEmbeddedSubtitleTrack track, {
     required String source,
@@ -2328,22 +2382,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (!_remoteGraphicTrackSelectable(track)) return false;
     final VideoEpisodeSession seq = _episodeSlot.current;
     final int ordinal = track.containerTrackOrdinal ?? track.streamIndex;
-    final RemoteVideoClient? client = _backend.remote?.client;
-    final RemoteVideoInfo? info = _backend.remote?.info;
     final EpisodeProgressKey subKey = _currentProgressKey;
-    final HostEpisodeIndex hostEpisode = _currentHostEpisodeIndex;
     final bool shown = await controller.selectEmbeddedGraphicTrack(
       ordinal,
-      timingInput: client == null || info == null
-          ? null
-          : buildRemoteGraphicSubtitleTimingInput(
-              client: client,
-              videoId: info.id,
-              track: track,
-              containerOrdinal: ordinal,
-              episodeIndex: hostEpisode,
-              tempDirectory: AppPaths.sessionTempDirectory,
-            ),
+      timingInput: sources.graphicTrackTiming(
+        seq.identity,
+        track,
+        containerOrdinal: ordinal,
+      ),
     );
     if (!shown || !mounted || !seq.isCurrent) return shown;
     _rebuild(() => _currentSubtitleSource = source);
@@ -2418,6 +2464,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 远端模式：host 内嵌轨作**副字幕**——向 host 抽取下载后挂副层（与主字幕
   /// [_applyRemoteEmbeddedSubtitle] 同端点）。
   Future<void> _applyRemoteEmbeddedSecondarySubtitle(
+    VideoSubtitleSourceProvider sources,
     VideoPlayerController controller,
     RemoteVideoEmbeddedSubtitleTrack track,
   ) async {
@@ -2428,27 +2475,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
       );
       return;
     }
-    final RemoteVideoClient? client = _backend.remote?.client;
-    final RemoteVideoInfo? info = _backend.remote?.info;
-    if (client == null || info == null) return;
-    final HostEpisodeIndex ep = _currentHostEpisodeIndex;
-    final Directory temp = await AppPaths.sessionTempDirectory();
-    final File subtitle = File(
-      p.join(
-        temp.path,
-        _remoteSubtitleTempFileName(
-          '${info.id}_sec${track.streamIndex}',
-          track.fileName ?? 'embedded_${track.streamIndex}.srt',
-        ),
-      ),
-    );
     final String label = _remoteEmbeddedSubtitleLabel(track);
+    final File subtitle;
     try {
-      await client.getRemoteVideoSubtitle(
-        info.id,
-        subtitle,
-        embeddedStreamIndex: track.streamIndex,
-        episodeIndex: ep,
+      subtitle = await sources.extractEmbeddedTrack(
+        _episodeSlot.current.identity,
+        streamIndex: track.streamIndex,
+        tag: '_sec${track.streamIndex}',
+        fileName: track.fileName,
       );
     } catch (e, stack) {
       ErrorLogService.instance.log('VideoFushi.remoteSubtitle', e, stack);
@@ -2571,6 +2605,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 远端模式：恢复远端副字幕来源（[_restoreSecondarySubtitle] 远端分支）。
   /// 静默 best-effort：文件已删 / 抽取失败 / 空 cue 都不打扰用户（恢复是后台行为）。
   Future<void> _restoreRemoteSecondarySubtitle(
+    VideoSubtitleSourceProvider sources,
     VideoPlayerController controller,
     String persisted,
     VideoEpisodeSession session,
@@ -2579,27 +2614,11 @@ extension _VideoSubtitle on _VideoFushiPageState {
     List<AudioCue> cues = const <AudioCue>[];
     if (ref is SubtitleTrackEmbedded) {
       final int streamIndex = ref.streamIndex;
-      final RemoteVideoClient? client = _backend.remote?.client;
-      final RemoteVideoInfo? info = _backend.remote?.info;
-      if (client == null || info == null) return;
-      final HostEpisodeIndex ep =
-          session.identity.hostEpisodeIndex ?? HostEpisodeIndex.single;
       try {
-        final Directory temp = await AppPaths.sessionTempDirectory();
-        final File subtitle = File(
-          p.join(
-            temp.path,
-            _remoteSubtitleTempFileName(
-              '${info.id}_sec$streamIndex',
-              'embedded_$streamIndex.srt',
-            ),
-          ),
-        );
-        await client.getRemoteVideoSubtitle(
-          info.id,
-          subtitle,
-          embeddedStreamIndex: streamIndex,
-          episodeIndex: ep,
+        final File subtitle = await sources.extractEmbeddedTrack(
+          session.identity,
+          streamIndex: streamIndex,
+          tag: '_sec$streamIndex',
         );
         cues = await _loadExternalSubtitleCues(subtitle.path, _activeBookUid);
       } catch (e) {
@@ -2623,17 +2642,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
     } else if (ref is SubtitleTrackHostSidecar) {
       // 互联 host 上的某一条外挂字幕（反馈 -CaVsioFhG）：按文件名重新下载；host
       // 这一集已没有它 / 下载失败 → 静默保持无副字幕。
-      final RemoteVideoClient? client = _backend.remote?.client;
-      final RemoteVideoInfo? info = _backend.remote?.info;
       final RemoteVideoSidecarSubtitle? sidecar = remoteHostSidecarForSource(
         persisted,
         session.state.remoteSidecarSubtitles,
       );
-      if (client == null || info == null || sidecar == null) return;
+      if (sidecar == null) return;
       try {
-        final File subtitle = await _downloadRemoteHostSidecarSubtitle(
-          client,
-          info,
+        final File subtitle = await sources.downloadHostSidecar(
           sidecar,
           session: session,
         );
@@ -2793,31 +2808,24 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 会话请求头抽（与控制器的逐句时间表同一口径）。轨不在 libmpv 正 demux 的原始容器里
   /// （[_remoteGraphicTrackSelectable]）/ 编码解不了 / 推导不出返回 null。
   GraphicSubtitleTimingInput? _remoteGraphicTrackOcrInput(
+    VideoSubtitleSourceProvider sources,
     VideoPlayerController controller,
     RemoteVideoEmbeddedSubtitleTrack track,
   ) {
     if (!_remoteGraphicTrackSelectable(track)) return null;
     if (!graphicSubtitleTrackOcrSupportsCodec(track.codec)) return null;
     final int ordinal = track.containerTrackOrdinal ?? track.streamIndex;
-    final RemoteVideoClient? client = _backend.remote?.client;
-    final RemoteVideoInfo? info = _backend.remote?.info;
-    if (client != null &&
-        info != null &&
-        client is RemoteVideoGraphicSubtitleTrackFetch) {
+    if (sources.fetchesGraphicTracksFromHost) {
       final GraphicSubtitleTimingInput? active = controller
           .graphicSubtitleTimingInputForTrack(
             streamIndex: ordinal,
             codec: track.codec,
           );
       if (active is GraphicSubtitleTimingHostTrack) return active;
-      final HostEpisodeIndex episode = _currentHostEpisodeIndex;
-      return buildRemoteGraphicSubtitleTimingInput(
-        client: client,
-        videoId: info.id,
-        track: track,
+      return sources.graphicTrackTiming(
+        _episodeSlot.current.identity,
+        track,
         containerOrdinal: ordinal,
-        episodeIndex: episode,
-        tempDirectory: AppPaths.sessionTempDirectory,
       );
     }
     return controller.graphicSubtitleTimingInputForTrack(
@@ -2855,12 +2863,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 远端图形轨整轨 OCR（取数见 [_remoteGraphicTrackOcrInput]：互联下 host 整轨、
   /// 媒体服务器 / URL 流按流地址 + 请求头）。产物落本机字幕目录，按远端字幕选择持久化。
   Future<void> _generateSubtitleFromRemoteGraphicTrack(
+    VideoSubtitleSourceProvider sources,
     VideoPlayerController controller,
     RemoteVideoEmbeddedSubtitleTrack track, {
     bool startConfirmed = false,
     _GraphicOcrConsentGates? consent,
   }) async {
     final GraphicSubtitleTimingInput? input = _remoteGraphicTrackOcrInput(
+      sources,
       controller,
       track,
     );
@@ -2875,6 +2885,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         await _applyRemoteSubtitle(controller, target);
       },
       restoreGraphic: () => _showRemoteGraphicTrackViaPlayer(
+        sources,
         controller,
         track,
         source: _remoteEmbeddedSubtitleSource(track),
@@ -3392,14 +3403,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
   bool get _canRunSubtitlePipeline =>
       canRunLocalVideoSubtitlePipeline(
         videoPath: _localPipelineMediaPath,
-        isRemote: _backend.remote != null,
+        isRemote: !_driver.hasDeviceVideoFile,
         asrSupported: isAsrSupported,
         discSession: _controller?.isBlurayNavigationSession ?? false,
         discExtractionAvailable:
             (_controller?.discMiningAvailable ?? false) &&
             !_discLearningBlocked,
       ) ||
-      (_backend.remote != null && _remoteHostVideoTarget() != null) ||
+      _remoteHostVideoTarget() != null ||
       _remoteDiscHostTitle() != null ||
       _canRunStreamSubtitlePipeline ||
       _driver.canRunPageSubtitlePipeline;
@@ -3436,7 +3447,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final bool stream = _canRunStreamSubtitlePipeline;
     final bool web = _driver.canRunPageSubtitlePipeline;
     if (!_canRunSubtitlePipeline) return null;
-    if (!stream && !web && (videoPath == null || _backend.remote != null)) {
+    if (!stream && !web && (videoPath == null || !_driver.hasDeviceVideoFile)) {
       return null;
     }
     final PrefsRepoVideoSubtitleGeneratePrefs prefs =
@@ -3515,8 +3526,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
     return _driver.subtitleStudioPanel(controller, inApp: inApp);
   }
 
-  /// 本机播放器的「生成字幕」面板（远端原盘 / 互联 host / 在线流 / 本机）。
-  Future<WidgetBuilder?> _playerSubtitleStudioPanel(
+  /// 本机库书 / 原盘会话的「生成字幕」面板（[_LibrarySubtitleRoute.studioPanel]）：远端
+  /// 原盘 title 由放盘的 host 跑，其余在本机跑。
+  Future<WidgetBuilder?> _librarySubtitleStudioPanel(
     VideoPlayerController controller, {
     required VideoSubtitleInAppTranscribe? inApp,
   }) async {
@@ -3537,38 +3549,6 @@ extension _VideoSubtitle on _VideoFushiPageState {
         prefs: PrefsRepoVideoSubtitleGeneratePrefs(appModel.prefsRepo),
         onJobStarted: (RemoteVideoSubtitleJob job) => unawaited(
           _applyRemoteDiscPipelineSubtitleWhenDone(controller, job, discTitle),
-        ),
-        onTranscribeInApp: inApp,
-      );
-    }
-    if (_backend.remote != null) {
-      final InterconnectHostVideoTarget? host = _remoteHostVideoTarget();
-      if (host == null) return _streamSubtitleStudioPanel(controller, inApp);
-      final (
-        InterconnectSyncBackend _,
-        String videoId,
-        HostEpisodeIndex episode,
-      ) = host;
-      final RemoteVideoSubtitleTarget remoteTarget = _remoteHostSubtitleTarget(
-        videoId,
-        episode,
-        audioTrack: controller.currentAudioStreamIndex,
-        audioLanguages: _audioTrackLanguagesOf(controller),
-      );
-      final RemoteVideoSubtitleService remoteService =
-          appRemoteVideoSubtitleService(appModel.database);
-      return (BuildContext context) => RemoteVideoSubtitleSheet(
-        embedded: true,
-        service: remoteService,
-        target: remoteTarget,
-        prefs: PrefsRepoVideoSubtitleGeneratePrefs(appModel.prefsRepo),
-        onJobStarted: (RemoteVideoSubtitleJob job) => unawaited(
-          _applyRemotePipelineSubtitleWhenDone(
-            controller,
-            job,
-            videoId,
-            episode,
-          ),
         ),
         onTranscribeInApp: inApp,
       );
@@ -3604,6 +3584,43 @@ extension _VideoSubtitle on _VideoFushiPageState {
           unawaited(_applyPipelineSubtitleWhenDone(controller, job, videoPath)),
       onTranscribeInApp: inApp,
       pinnedEvidence: pinnedEvidence,
+    );
+  }
+
+  /// 远端流的「生成字幕」面板（[_RemoteSubtitleRoute.studioPanel]）：互联 host 上的视频
+  /// （含 host 播放列表的任意一集）在 host 上跑，其它在线流先拉整集音频再在本机跑。
+  Future<WidgetBuilder?> _remoteSubtitleStudioPanel(
+    RemoteVideoPlaybackBackend remote,
+    VideoPlayerController controller, {
+    required VideoSubtitleInAppTranscribe? inApp,
+  }) async {
+    final InterconnectHostVideoTarget? host = _remoteHostVideoTarget();
+    if (host == null) {
+      return _streamSubtitleStudioPanel(remote, controller, inApp);
+    }
+    final (
+      InterconnectSyncBackend _,
+      String videoId,
+      HostEpisodeIndex episode,
+    ) = host;
+    final RemoteVideoSubtitleTarget remoteTarget = _remoteHostSubtitleTarget(
+      remote,
+      videoId,
+      episode,
+      audioTrack: controller.currentAudioStreamIndex,
+      audioLanguages: _audioTrackLanguagesOf(controller),
+    );
+    final RemoteVideoSubtitleService remoteService =
+        appRemoteVideoSubtitleService(appModel.database);
+    return (BuildContext context) => RemoteVideoSubtitleSheet(
+      embedded: true,
+      service: remoteService,
+      target: remoteTarget,
+      prefs: PrefsRepoVideoSubtitleGeneratePrefs(appModel.prefsRepo),
+      onJobStarted: (RemoteVideoSubtitleJob job) => unawaited(
+        _applyRemotePipelineSubtitleWhenDone(controller, job, videoId, episode),
+      ),
+      onTranscribeInApp: inApp,
     );
   }
 
@@ -3724,7 +3741,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // 远端片名直接拼进档名：「Re:Zero」这类带 `:` / `/` 的标题在 Windows 上写不出
     // 文件（或被当成子目录），先按全仓唯一的文件名安全化规则清洗。
     final String rawBaseName = _driver.namesSubtitleFilesByTitle
-        ? (_title ?? _backend.remote?.info.title ?? '')
+        ? (_title ?? _driver.sourceTitle ?? '')
         : p.basenameWithoutExtension(videoPath ?? '');
     final String safeBaseName = safeWindowsFileName(rawBaseName).trim();
     final String baseName = safeBaseName.isEmpty ? 'subtitle' : safeBaseName;
@@ -3817,10 +3834,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
     );
   }
 
-  /// 本机播放器的字幕生成管线：远端原盘 / 在线流 / 互联 host / 本机。
-  Future<void> _openPlayerSubtitlePipeline(
+  /// 本机库书 / 原盘会话的字幕生成管线（[_LibrarySubtitleRoute.openPipeline]）：远端原盘
+  /// title 由放盘的 host 跑，其余在本机跑。
+  Future<void> _openLibrarySubtitlePipeline(
     VideoPlayerController controller, {
-    required VideoEpisodeSession session,
     required VideoSubtitleInAppTranscribe? inApp,
   }) async {
     final RemoteDiscHostTitle? discTitle = _remoteDiscHostTitle();
@@ -3830,16 +3847,31 @@ extension _VideoSubtitle on _VideoFushiPageState {
         discTitle,
         onTranscribeInApp: inApp,
       );
-    } else if (_backend.remote != null &&
-        _remoteHostVideoTargetOf(session) == null) {
-      await _openStreamSubtitlePipeline(controller, onTranscribeInApp: inApp);
-    } else if (_backend.remote != null) {
-      await _openRemoteJapaneseSubtitlePipeline(
+    } else {
+      await _openJapaneseSubtitlePipeline(controller, onTranscribeInApp: inApp);
+    }
+  }
+
+  /// 远端流的字幕生成管线（[_RemoteSubtitleRoute.openPipeline]）：互联 host 上的视频在
+  /// host 上跑，其它在线流先拉整集音频再在本机跑。
+  Future<void> _openRemoteSubtitlePipeline(
+    RemoteVideoPlaybackBackend remote,
+    VideoPlayerController controller, {
+    required VideoEpisodeSession session,
+    required VideoSubtitleInAppTranscribe? inApp,
+  }) async {
+    if (_remoteHostVideoTargetOf(session) == null) {
+      await _openStreamSubtitlePipeline(
+        remote,
         controller,
         onTranscribeInApp: inApp,
       );
     } else {
-      await _openJapaneseSubtitlePipeline(controller, onTranscribeInApp: inApp);
+      await _openRemoteJapaneseSubtitlePipeline(
+        remote,
+        controller,
+        onTranscribeInApp: inApp,
+      );
     }
   }
 
@@ -3917,7 +3949,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   }) async {
     // 原盘多角度 title 是带当前角度的抽取路径（[_localPipelineMediaPath]）。
     final String? videoPath = _localPipelineMediaPath;
-    if (videoPath == null || _backend.remote != null) return;
+    if (videoPath == null || !_driver.hasDeviceVideoFile) return;
     final AppVideoSubtitleService service = appVideoSubtitleService(appModel);
     final AppVideoSubtitleTarget target;
     try {
@@ -3960,6 +3992,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// AI 用 host 自己的指派；结束后取回的 SRT 走「远端视频加外挂字幕」同一条路加载。
   /// host 播放列表的第 N 集带集下标交给 host（host 按集解析那一集的文件）。
   Future<void> _openRemoteJapaneseSubtitlePipeline(
+    RemoteVideoPlaybackBackend remote,
     VideoPlayerController controller, {
     VideoSubtitleInAppTranscribe? onTranscribeInApp,
   }) async {
@@ -3974,6 +4007,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       context: context,
       service: appRemoteVideoSubtitleService(appModel.database),
       target: _remoteHostSubtitleTarget(
+        remote,
         videoId,
         episode,
         audioTrack: controller.currentAudioStreamIndex,
@@ -4004,6 +4038,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// ffmpeg 的 `0:a:N` 同口径（转码流只有一条音轨，[VideoPlayerController.currentAudioStreamIndex]
   /// 为 null，host 按语言挑）。
   RemoteVideoSubtitleTarget _remoteHostSubtitleTarget(
+    RemoteVideoPlaybackBackend remote,
     String videoId,
     HostEpisodeIndex episode, {
     int? audioTrack,
@@ -4011,7 +4046,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   }) {
     // host 播放列表时选集列表与 host 集序号一一对应；合集 / 流媒体书每个成员 host 侧恒 0。
     final _PlaylistEpisodeRef? ref =
-        !(_backend.remote?.isCollection ?? false) &&
+        !remote.isCollection &&
             !_streamBookEpisodes &&
             _isPlaylist &&
             episode.value < _episodes.length
@@ -4020,8 +4055,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final String title =
         (ref == null ? null : ref.displayTitle ?? ref.title) ??
         _title ??
-        _backend.remote?.info.title ??
-        videoId;
+        remote.info.title;
     return RemoteVideoSubtitleTarget(
       title: title,
       audioLanguages: audioLanguages,
@@ -4066,7 +4100,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     int? audioTrack,
     List<String> audioLanguages = const <String>[],
   }) {
-    final String disc = _backend.remoteDisc?.title ?? _title ?? '';
+    final String disc = _driver.discSource?.title ?? _title ?? '';
     final String name = p.basenameWithoutExtension(title.memberPath);
     final String label = disc.isEmpty ? name : '$disc · $name';
     return RemoteVideoSubtitleTarget(
@@ -4216,16 +4250,18 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// [videoStreamSubtitleAudioKey]）与标题（副本 / 导出字幕的文件名用）。不是可拉的
   /// 在线流时 null。
   ({String key, String title, String videoId, RemoteVideoClient client})?
-  _streamWholeAudioIdentity() {
+  _streamWholeAudioIdentity(RemoteVideoPlaybackBackend remote) {
     final VideoPlayerController? controller = _controller;
-    final RemoteVideoClient? client = _backend.remote?.client;
-    final RemoteVideoInfo? info = _backend.remote?.info;
-    if (controller == null ||
-        client == null ||
-        info == null ||
-        !_streamWholeAudioAvailable) {
-      return null;
-    }
+    if (controller == null || !_streamWholeAudioAvailable) return null;
+    final ({
+      String sourceId,
+      String videoId,
+      String title,
+      RemoteVideoClient client,
+    })
+    source = remote.subtitleSources.streamWholeAudioIdentity(
+      _episodeSlot.current.identity,
+    );
     final ({String url, bool audioOnly})? audio =
         currentVideoStreamSubtitleAudio(
           miningSource: controller.miningSource,
@@ -4234,18 +4270,18 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (audio == null) return null;
     return (
       key: videoStreamSubtitleAudioKey(
-        sourceId: client.remoteLibrarySourceId,
-        videoId: info.id,
-        episode: (_backend.remote?.isCollection ?? false) || _streamBookEpisodes
+        sourceId: source.sourceId,
+        videoId: source.videoId,
+        episode: remote.isCollection || _streamBookEpisodes
             ? 0
             : _currentEpisode,
         audioTrack:
             '${audio.audioOnly ? 'ext' : 'a'}:'
             '${controller.currentAudioStreamIndex ?? '-'}',
       ),
-      title: _title ?? info.title,
-      videoId: info.id,
-      client: client,
+      title: _title ?? source.title,
+      videoId: source.videoId,
+      client: source.client,
     );
   }
 
@@ -4308,7 +4344,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
   }
 
   /// 开拉这一集的整集音频（同一集已在拉就接上那一次）；不是可拉的在线流时 null。
-  VideoStreamSubtitleAudioStaging? _startStreamWholeAudio() {
+  VideoStreamSubtitleAudioStaging? _startStreamWholeAudio(
+    RemoteVideoPlaybackBackend remote,
+  ) {
     final VideoPlayerController? controller = _controller;
     final ({
       String key,
@@ -4316,7 +4354,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       String videoId,
       RemoteVideoClient client,
     })?
-    id = _streamWholeAudioIdentity();
+    id = _streamWholeAudioIdentity(remote);
     if (controller == null || id == null) return null;
     return appVideoStreamSubtitleAudioStager.start(
       key: id.key,
@@ -4329,19 +4367,21 @@ extension _VideoSubtitle on _VideoFushiPageState {
 
   /// 这一集的整集音频副本：已拉好直接用；否则在进度对话框里拉（可取消）。取消返回
   /// null；失败记日志、提示原因后返回 null。
-  Future<File?> _stageStreamWholeAudioWithDialog() async {
+  Future<File?> _stageStreamWholeAudioWithDialog(
+    RemoteVideoPlaybackBackend remote,
+  ) async {
     final ({
       String key,
       String title,
       String videoId,
       RemoteVideoClient client,
     })?
-    id = _streamWholeAudioIdentity();
+    id = _streamWholeAudioIdentity(remote);
     if (id == null) return null;
     return _stageWholeAudioWithDialog(
       key: id.key,
       title: id.title,
-      start: _startStreamWholeAudio,
+      start: () => _startStreamWholeAudio(remote),
       logTag: 'video.streamSubtitleAudio',
     );
   }
@@ -4371,6 +4411,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 的字幕选择（按集的 prefs，页面关了也生效），参考画面从播放中的流里抽。副本已被
   /// 清掉（存储页清理）时 null。
   Future<AppVideoSubtitleTarget?> _streamSubtitleTarget(
+    RemoteVideoPlaybackBackend remote,
     VideoPlayerController controller,
     File audio,
   ) async {
@@ -4380,9 +4421,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
       String videoId,
       RemoteVideoClient client,
     })?
-    id = _streamWholeAudioIdentity();
-    final RemoteVideoInfo? info = _backend.remote?.info;
-    if (id == null || info == null) return null;
+    id = _streamWholeAudioIdentity(remote);
+    if (id == null) return null;
+    final RemoteVideoInfo info = remote.info;
     final AppModel model = appModel;
     final EpisodeProgressKey subKey = _currentProgressKey;
     final VideoSubtitleStore subtitleStore = _subtitleStore;
@@ -4434,20 +4475,22 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 面板；任务结束后把产物切成当前字幕（面板关掉了也照样切）。
   /// [onTranscribeInApp] 见 [_openSubtitleGeneration]。
   Future<void> _openStreamSubtitlePipeline(
+    RemoteVideoPlaybackBackend remote,
     VideoPlayerController controller, {
     VideoSubtitleInAppTranscribe? onTranscribeInApp,
   }) async {
     final VideoEpisodeSession loadSeq = _episodeSlot.current;
-    final String? key = _streamWholeAudioIdentity()?.key;
+    final String? key = _streamWholeAudioIdentity(remote)?.key;
     if (key == null) return;
     bool isCurrent() =>
         mounted &&
         identical(_controller, controller) &&
         loadSeq.isCurrent &&
-        _streamWholeAudioIdentity()?.key == key;
-    final File? audio = await _stageStreamWholeAudioWithDialog();
+        _streamWholeAudioIdentity(remote)?.key == key;
+    final File? audio = await _stageStreamWholeAudioWithDialog(remote);
     if (audio == null || !isCurrent()) return;
     final AppVideoSubtitleTarget? target = await _streamSubtitleTarget(
+      remote,
       controller,
       audio,
     );
@@ -4459,7 +4502,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
       prefs: PrefsRepoVideoSubtitleGeneratePrefs(appModel.prefsRepo),
       openAiSettings: pushAiSettingsPage,
       onJobStarted: (AppVideoSubtitleJob job) => unawaited(
-        _applyStreamPipelineSubtitleWhenDone(controller, job, audio.path, key),
+        _applyStreamPipelineSubtitleWhenDone(
+          remote,
+          controller,
+          job,
+          audio.path,
+          key,
+        ),
       ),
       onTranscribeInApp: onTranscribeInApp,
       // 播放器里正对照着的其它语言字幕交给 AI 校对当参考（按副本路径对上这一集）。
@@ -4471,6 +4520,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 可取消，已拉好 / 正在拉时直接接上），拉好后原地换成本机管线面板。换了集 / 播放器
   /// 重建之后不再开拉、不再出面板。
   WidgetBuilder? _streamSubtitleStudioPanel(
+    RemoteVideoPlaybackBackend remote,
     VideoPlayerController controller,
     VideoSubtitleInAppTranscribe? inApp,
   ) {
@@ -4480,14 +4530,14 @@ extension _VideoSubtitle on _VideoFushiPageState {
       String videoId,
       RemoteVideoClient client,
     })?
-    id = _streamWholeAudioIdentity();
+    id = _streamWholeAudioIdentity(remote);
     if (id == null) return null;
     final VideoEpisodeSession loadSeq = _episodeSlot.current;
     bool isCurrent() =>
         mounted &&
         identical(_controller, controller) &&
         loadSeq.isCurrent &&
-        _streamWholeAudioIdentity()?.key == id.key;
+        _streamWholeAudioIdentity(remote)?.key == id.key;
     final AppVideoSubtitleService service = appVideoSubtitleService(appModel);
     return (BuildContext context) => VideoStreamSubtitleAudioPanel(
       existing: () => appVideoStreamSubtitleAudioStager.existing(
@@ -4495,12 +4545,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
         title: id.title,
       ),
       inflight: () => appVideoStreamSubtitleAudioStager.inflight(id.key),
-      start: () => isCurrent() ? _startStreamWholeAudio() : null,
+      start: () => isCurrent() ? _startStreamWholeAudio(remote) : null,
       onFailed: (Object error, StackTrace stack) => ErrorLogService.instance
           .log('video.streamSubtitleAudio', error, stack),
       ready: (File audio) async {
         if (!isCurrent()) return null;
         final AppVideoSubtitleTarget? target = await _streamSubtitleTarget(
+          remote,
           controller,
           audio,
         );
@@ -4516,6 +4567,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
           openAiSettings: pushAiSettingsPage,
           onJobStarted: (AppVideoSubtitleJob job) => unawaited(
             _applyStreamPipelineSubtitleWhenDone(
+              remote,
               controller,
               job,
               audio.path,
@@ -4533,6 +4585,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 音频身份 [streamKey] 都没变）就加载产物（并入字幕轨列表、记住选择、调轴归零），
   /// 与远端「加外挂字幕」同一条路；跳过了就说明原因。
   Future<void> _applyStreamPipelineSubtitleWhenDone(
+    RemoteVideoPlaybackBackend remote,
     VideoPlayerController controller,
     AppVideoSubtitleJob job,
     String audioPath,
@@ -4543,7 +4596,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (!mounted ||
         !identical(_controller, controller) ||
         !loadSeq.isCurrent ||
-        _streamWholeAudioIdentity()?.key != streamKey ||
+        _streamWholeAudioIdentity(remote)?.key != streamKey ||
         job.status != AppVideoSubtitleJobStatus.succeeded) {
       return;
     }
@@ -4676,12 +4729,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
       return;
     }
     final VideoEpisodeSession loadSeq = _episodeSlot.current;
-    // 远端视频的音轨是 host 裁好的临时文件，名字没有意义；新档按片名命名。
     bool isCurrent() =>
         mounted && identical(_controller, controller) && loadSeq.isCurrent;
-    final String baseName = _backend.remote != null
-        ? (_title ?? _backend.remote?.info.title ?? 'subtitle')
-        : p.basename(_currentVideoPath ?? 'subtitle');
+    final String baseName = _driver.subtitleRoute.retimedSubtitleBaseName();
     final String? transcriptSrt = await _transcribeVideoSpeech(
       controller,
       transcribe: transcribe,
@@ -4981,7 +5031,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       VideoEpisodeTaskKind.subtitleAlignmentCheck,
     );
     final bool candidate =
-        _backend.remote == null &&
+        _driver.hasDeviceVideoFile &&
         source != null &&
         SubtitleTrackRef.parse(source) is SubtitleTrackFile;
     final ({String path, Future<bool> aligned})? hint = _loadAlignmentHint;
@@ -5142,7 +5192,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     }
     // 远端原盘会话：本机没有这张盘的库行，列表里登记的外挂字幕（生成 / 转录 / 重定时
     // 取回的）只在内存里切换，与它们登记时同一条路。
-    final String? remoteDiscExternal = _backend.remoteDisc != null
+    final String? remoteDiscExternal = _backend.subtitleAppliesInMemory
         ? source.externalPath
         : null;
     if (remoteDiscExternal != null) {
@@ -5652,7 +5702,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   bool _hasLocalOrHostTimingAudioOf(VideoEpisodeSession session) =>
       (_controller?.videoPath?.isNotEmpty ?? false) ||
       _remoteHostVideoTargetOf(session) != null ||
-      (_backend.remoteDisc?.fetchTitleAudio != null &&
+      (_driver.discSource?.fetchTitleAudio != null &&
           _remoteDiscHostTitle() != null);
 
   /// 非互联的远端流能不能把整集音频拉到本机（[videoStreamSubtitleAudioAvailable]）。
@@ -5661,12 +5711,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
 
   /// [session] 这一程的 [_streamWholeAudioAvailable]（异步路径 await 之后用）。
   bool _streamWholeAudioAvailableOf(VideoEpisodeSession session) =>
-      videoStreamSubtitleAudioAvailable(
-        isRemote: _backend.remote != null,
-        hasHostTarget: _remoteHostVideoTargetOf(session) != null,
-        miningSource: _controller?.miningSource,
-        miningAudioSource: _controller?.miningAudioSource,
-      );
+      _driver.subtitleRoute.streamsWholeAudio(session);
 
   /// 转录 / 重定时有没有整集音源可用（同步判据，决定入口显不显示）：本机 / host 现成的
   /// （[_hasLocalOrHostTimingAudio]），或在线流能把整集音频拉到本机。
@@ -5698,11 +5743,19 @@ extension _VideoSubtitle on _VideoFushiPageState {
         audioStreamCount: controller.realAudioStreamCount,
       );
     }
+    return _driver.subtitleRoute.wholeTimingAudio(controller, session);
+  }
+
+  /// 本机没有视频文件的原盘会话：请 host 在它本地裁出当前 title 的整集当前音轨
+  /// （[_LibrarySubtitleRoute.wholeTimingAudio]）；不是远端原盘会话 / title 定位不到时 null。
+  Future<_SubtitleTimingAudio?> _discTitleTimingAudio(
+    VideoPlayerController controller,
+  ) async {
     // 远端原盘会话：请 host 在它本地裁出当前 title 的整集当前音轨（库里没有行的 title
     // 带 discTitle，见 [RemoteDiscMenuSource.hostTitleFor]）。
     final RemoteDiscHostTitle? discTitle = _remoteDiscHostTitle();
     final RemoteDiscTitleAudioFetch? discFetch =
-        _backend.remoteDisc?.fetchTitleAudio;
+        _driver.discSource?.fetchTitleAudio;
     if (discTitle != null && discFetch != null) {
       final int durationMs = controller.durationMs ?? 0;
       if (durationMs <= 0) return null;
@@ -5720,9 +5773,19 @@ extension _VideoSubtitle on _VideoFushiPageState {
         ),
       );
     }
+    return null;
+  }
+
+  /// 远端流的整集音频（[_RemoteSubtitleRoute.wholeTimingAudio]）：在线流拉到本机稳定副本，
+  /// 互联 host 请它在本地裁整集当前音轨。
+  Future<_SubtitleTimingAudio?> _remoteWholeTimingAudio(
+    RemoteVideoPlaybackBackend remote,
+    VideoPlayerController controller,
+    VideoEpisodeSession session,
+  ) async {
     if (_remoteHostVideoTargetOf(session) == null &&
         _streamWholeAudioAvailableOf(session)) {
-      final File? staged = await _stageStreamWholeAudioWithDialog();
+      final File? staged = await _stageStreamWholeAudioWithDialog(remote);
       if (staged == null) return null;
       return (
         path: staged.path,
@@ -5730,30 +5793,15 @@ extension _VideoSubtitle on _VideoFushiPageState {
         audioStreamCount: null,
       );
     }
-    final InterconnectHostVideoTarget? target = _remoteHostVideoTargetOf(
-      session,
-    );
-    final int durationMs = controller.durationMs ?? 0;
-    if (target == null || durationMs <= 0) return null;
-    final (
-      InterconnectSyncBackend backend,
-      String id,
-      HostEpisodeIndex episode,
-    ) = target;
-    final int? audioStreamIndex = controller.currentAudioStreamIndex;
-    final int audioStreamCount = controller.realAudioStreamCount;
-    return _cachedRemoteTimingAudio(
-      '$id|${episode.value}|${audioStreamIndex ?? '-'}',
-      (File dest) => backend.getRemoteVideoAudioClip(
-        id,
-        dest,
-        startMs: 0,
-        endMs: durationMs,
-        episodeIndex: episode,
-        audioStreamIndex: audioStreamIndex,
-        audioStreamCount: audioStreamCount,
-      ),
-    );
+    final VideoSubtitleWholeAudioFetch? fetch = remote.subtitleSources
+        .hostWholeEpisodeAudio(
+          session.identity,
+          durationMs: controller.durationMs ?? 0,
+          audioStreamIndex: controller.currentAudioStreamIndex,
+          audioStreamCount: controller.realAudioStreamCount,
+        );
+    if (fetch == null) return null;
+    return _cachedRemoteTimingAudio(fetch.key, fetch.download);
   }
 
   /// host 裁好的整集音轨（[download] 把它落到给定文件），按 [key]（来源 + 音轨）缓存在
@@ -6219,75 +6267,6 @@ typedef _SubtitleTimingAudio = ({
   int? audioStreamIndex,
   int? audioStreamCount,
 });
-
-/// 远端图形轨的整轨时间表来源：[client] 能回传 host 抽好的整轨
-/// （[RemoteVideoGraphicSubtitleTrackFetch]，互联 host 有原文件）时给出
-/// [GraphicSubtitleTimingHostTrack]——client 只下几百 KB，**绝不**退回按流地址整片读；
-/// 其它来源（媒体服务器 / URL 流 / 在线源直链）返回 null，由播放器按当前流地址 + 请求头
-/// 推导网络流抽取（[graphicSubtitleTimingInputForSource]）。
-///
-/// [track] 是 host 清单里的轨（下载按 host 的 [RemoteVideoEmbeddedSubtitleTrack.streamIndex]），
-/// [containerOrdinal] 是它在容器内字幕轨里的序号（播放器选轨用的那个）。下载失败只记
-/// 日志、返回 null：时间表退回边播边记，不打扰播放。
-GraphicSubtitleTimingInput? buildRemoteGraphicSubtitleTimingInput({
-  required RemoteVideoClient client,
-  required String videoId,
-  required RemoteVideoEmbeddedSubtitleTrack track,
-  required int containerOrdinal,
-  required HostEpisodeIndex episodeIndex,
-  required Future<Directory> Function() tempDirectory,
-}) {
-  if (client is! RemoteVideoGraphicSubtitleTrackFetch) return null;
-  final RemoteVideoGraphicSubtitleTrackFetch fetcher =
-      client as RemoteVideoGraphicSubtitleTrackFetch;
-  return GraphicSubtitleTimingHostTrack(
-    streamIndex: containerOrdinal,
-    codec: track.codec,
-    download: () async {
-      final Directory temp = await tempDirectory();
-      final String safeId = videoId.replaceAll(
-        RegExp(r'[^A-Za-z0-9._-]+'),
-        '_',
-      );
-      // 每次下载独占一组文件名：逐句时间表与整轨 OCR 可能同时下同一条轨，各自解析完
-      // 即删，共用文件名会互相截断 / 删掉对方的载荷。
-      final String stem = p.join(
-        temp.path,
-        'fushi_remote_graphic_${safeId}_e${episodeIndex.value}_s${track.streamIndex}'
-        '_${DateTime.now().microsecondsSinceEpoch}',
-      );
-      final File payload = File('$stem.bin');
-      try {
-        await fetcher.getRemoteVideoGraphicSubtitleTrack(
-          videoId,
-          payload,
-          embeddedStreamIndex: track.streamIndex,
-          episodeIndex: episodeIndex,
-        );
-      } catch (error) {
-        debugPrint('[VideoFushiPage] remote graphic subtitle track: $error');
-        return null;
-      }
-      if (!await payload.exists()) return null;
-      // 轨头：VobSub / DVB 的 extradata 不在载荷里；PGS 没有也能解（host 404 即无）。
-      final File header = File('$stem.header.download.json');
-      bool hasHeader = true;
-      try {
-        await fetcher.getRemoteVideoGraphicSubtitleTrackHeader(
-          videoId,
-          header,
-          embeddedStreamIndex: track.streamIndex,
-          episodeIndex: episodeIndex,
-        );
-      } catch (error) {
-        debugPrint('[VideoFushiPage] remote graphic subtitle header: $error');
-        hasHeader = false;
-      }
-      final bool headerWritten = hasHeader && await header.exists();
-      return (payload: payload, header: headerWritten ? header : null);
-    },
-  );
-}
 
 /// [_VideoFushiPageState._transcribeVideoSpeech] 的「转录这一步」：单音轨文件 → SRT
 /// 路径；取消返回 null。

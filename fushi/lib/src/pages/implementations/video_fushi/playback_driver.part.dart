@@ -17,8 +17,10 @@ part of '../video_fushi_page.dart';
 /// 收在 [_NoRemoteItemDriver]，按类显式混入）。
 ///
 /// 第三步（第 6 批 h7-s3）：本机播放器 driver 按后端拆三份，页面里 `_backend.remote` /
-/// `_backend.remoteDisc` 的非字幕决策与 `controller.isWebBackend` 都收进这里；字幕路线
-/// （`subtitle.part.dart` / 遥控字幕命令）随远端字幕来源对象另做。
+/// `_backend.remoteDisc` 的非字幕决策与 `controller.isWebBackend` 都收进这里。
+/// 第三步 2/2（h7-s4）：字幕路线（`subtitle.part.dart` / 遥控字幕命令）也由 driver 给出
+/// （[subtitleRoute]，见 `subtitle_route.part.dart`），远端 host 字幕端点是后端的
+/// [VideoSubtitleSourceProvider]；页面里不再有任何按后端类型的分支。
 ///
 /// 守卫：`test/pages/video_page_backend_branching_guard_test.dart`。
 abstract class _VideoPlaybackDriver {
@@ -258,6 +260,14 @@ abstract class _VideoPlaybackDriver {
   /// 生成的字幕文件以什么为档名：网页档 / 远端用片名，本机用视频文件名。
   bool get namesSubtitleFilesByTitle;
 
+  /// 字幕路线（H7 第三步 2/2）：挑哪一套例程去拿 / 应用字幕——本机库书、原盘会话、网页档
+  /// 走 [_LibrarySubtitleRoute]，远端流走 [_RemoteSubtitleRoute]（经后端的字幕来源端点）。
+  _VideoSubtitleRoute get subtitleRoute;
+
+  /// [session] 这一程在互联 host 上的定位（host 裁音频、收字幕、跑管线、导出片段的端点）；
+  /// 来源不是互联 host 上的视频时 null。
+  InterconnectHostVideoTarget? hostVideoTargetOf(VideoEpisodeSession session);
+
   /// 拆出来的日文字幕 [target] 落盘后接进播放器。
   Future<void> adoptSplitSubtitle(
     VideoPlayerController controller,
@@ -357,6 +367,13 @@ typedef _PlaybackChoiceKey = ({
 mixin _NoRemoteItemDriver on _VideoPlaybackDriver {
   @override
   bool get episodesShareOneEntry => false;
+
+  @override
+  _VideoSubtitleRoute get subtitleRoute => _LibrarySubtitleRoute(_state);
+
+  @override
+  InterconnectHostVideoTarget? hostVideoTargetOf(VideoEpisodeSession session) =>
+      null;
 
   @override
   Future<bool> openFavoriteEpisodeInPage(FavoriteSentence favorite) async =>
@@ -589,18 +606,14 @@ abstract final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
   Future<WidgetBuilder?> subtitleStudioPanel(
     VideoPlayerController controller, {
     required VideoSubtitleInAppTranscribe? inApp,
-  }) => _state._playerSubtitleStudioPanel(controller, inApp: inApp);
+  }) => subtitleRoute.studioPanel(controller, inApp: inApp);
 
   @override
   Future<void> openSubtitlePipeline(
     VideoPlayerController controller, {
     required VideoEpisodeSession session,
     required VideoSubtitleInAppTranscribe? inApp,
-  }) => _state._openPlayerSubtitlePipeline(
-    controller,
-    session: session,
-    inApp: inApp,
-  );
+  }) => subtitleRoute.openPipeline(controller, session: session, inApp: inApp);
 
   @override
   Future<void> adoptSplitSubtitle(
@@ -749,6 +762,16 @@ final class _RemoteStreamPlayerDriver extends _PlayerVideoPlaybackDriver {
 
   @override
   final RemoteVideoPlaybackBackend backend;
+
+  @override
+  late final _RemoteSubtitleRoute subtitleRoute = _RemoteSubtitleRoute(
+    _state,
+    backend,
+  );
+
+  @override
+  InterconnectHostVideoTarget? hostVideoTargetOf(VideoEpisodeSession session) =>
+      backend.subtitleSources.hostTarget(session.identity);
 
   /// 单条目多集（host 一个 id、按集序号取流）：本页按集重新取流；每集一本流媒体书的
   /// 列表（[_VideoFushiPageState._streamBookEpisodes]）和本地合集一样换页。

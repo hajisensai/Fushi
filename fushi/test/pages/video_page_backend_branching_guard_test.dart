@@ -12,9 +12,9 @@ import '../helpers/dart_decl_ast.dart';
 /// - **清零的写法**（出现即红）：伸手拿来源客户端做能力类型判断、按「客户端是不是调用方
 ///   交进来的」判断后端子形态。能力一律经 `_backend.capability<T>()` 取，按后端不同的
 ///   决策（收藏来源身份、入库流判定、封面取图器……）是后端上的方法。
-/// - **只减不增的存量**（H7 第二步，BUG-5839）：页面里仍按后端类型
-///   分支的几类写法。每类的数目必须恰好等于下面的基线：新增一处就红（新代码不许再问后端
-///   类型）；收掉一处也红，提醒把基线一起调低，最终各类都到 0 后改成清零守卫。
+/// - **按后端类型分支**（H7 第二 / 三步，BUG-5839 结案后零容忍）：问 `_backend.remote`
+///   是不是 null、伸手拿 `_backend.remote` 的客户端 / 条目、伸手拿 `_backend.remote` /
+///   `_backend.remoteDisc` 句柄，出现即红，按 `文件:行` 报。
 ///
 /// 判据按语法树（`package:analyzer` 解析页面主壳与各 `part`）：注释不是 AST 节点，字符串里
 /// 的同名文本也不是成员访问，都不会被数进来。
@@ -79,11 +79,6 @@ void main() {
                 isBackend(receiverOf(a), 'remote'),
           )
           .length;
-
-  /// `_backend.<member>` 出现的次数。
-  int backendMember(DartSource src, Set<String> members) => all<Expression>(
-    src,
-  ).where((Expression e) => isBackendMember(e, members)).length;
 
   test('页面不伸手拿来源客户端做能力判断，不问客户端是不是交进来的', () {
     final DartSource src = page();
@@ -160,42 +155,52 @@ void main() {
     );
   });
 
-  test('按后端类型分支的存量只减不增（H7 第二步清零）', () {
-    final DartSource src = page();
-    // 基线（2026-12-04，PR #4878）。收掉一处就把对应数字调低；新增一处不许调高。
-    // H7 第二步网页档（第 5 批 h7-s2）：「是不是网页档」的 38 处与伸手拿站点会话的 30 处
-    // 收进画面来源 driver（`_VideoPlaybackDriver`：本机播放器 / `_WebVideoPlaybackController`），
-    // 后端上的 `rendersInWebPage` / `webSession` 一并删掉——再写就编不过，不必再数。
-    // H7 第三步（第 6 批 h7-s3）：本机播放器 driver 按后端拆成本地 / 远端流 / 流式原盘
-    // 三份，字幕路线以外的远端 / 原盘决策收进 driver；剩下的在 `subtitle.part.dart` 与遥控
-    // 字幕命令（`playback_remote.part.dart`），随远端字幕来源对象收。
-    const Map<String, int> baseline = <String, int>{
-      'remoteNullCheck': 35,
-      'remoteHandle': 25,
-      'remoteDiscHandle': 5,
-    };
-    final Map<String, int> actual = <String, int>{
-      'remoteNullCheck': all<BinaryExpression>(src)
-          .where(
-            (BinaryExpression b) =>
-                (b.operator.lexeme == '==' || b.operator.lexeme == '!=') &&
-                isBackend(b.leftOperand, 'remote') &&
-                b.rightOperand is NullLiteral,
-          )
-          .length,
-      'remoteHandle': remoteMember(src, <String>{
-        'client',
-        'info',
-        'handedOverInfo',
-      }),
-      'remoteDiscHandle': backendMember(src, <String>{'remoteDisc'}),
-    };
+  test('页面不按后端类型分支（H7 清零：字幕路线 / 画面来源 driver 回答）', () {
+    // 第 4 批（PR #4878）起按基线只减不增：`remoteNullCheck` 59、`remoteHandle` 34、
+    // 网页档 / 原盘句柄 41。第 5 批 h7-s2 把网页档收进画面来源 driver（后端上的
+    // `rendersInWebPage` / `webSession` 删除），第 6 批 h7-s3 把本机播放器 driver 按后端
+    // 拆三份，h7-s4 把字幕路线收成 `_VideoSubtitleRoute`、远端 host 字幕端点收成后端的
+    // `VideoSubtitleSourceProvider`——三类全部到 0，改成出现即红（BUG-5839 结案）。
+    final List<String> hits = <String>[];
+    for (final String path in pageFiles()) {
+      final DartSource src = DartSource.file(path);
+      final String file = path.replaceAll(r'\', '/').split('/').last;
+      void report(String kind, AstNode node) {
+        final CompilationUnit unit = node.root as CompilationUnit;
+        final int line = unit.lineInfo.getLocation(node.offset).lineNumber;
+        hits.add('$file:$line $kind `${node.toSource()}`');
+      }
+
+      for (final BinaryExpression b in all<BinaryExpression>(src)) {
+        if ((b.operator.lexeme == '==' || b.operator.lexeme == '!=') &&
+            isBackend(b.leftOperand, 'remote') &&
+            b.rightOperand is NullLiteral) {
+          report('remoteNullCheck', b);
+        }
+      }
+      for (final PropertyAccess a in all<PropertyAccess>(src)) {
+        if (<String>{
+              'client',
+              'info',
+              'handedOverInfo',
+            }.contains(a.propertyName.name) &&
+            isBackend(receiverOf(a), 'remote')) {
+          report('remoteHandle', a);
+        }
+      }
+      for (final Expression e in all<Expression>(src)) {
+        if (isBackendMember(e, <String>{'remote', 'remoteDisc'})) {
+          report('backendHandle', e);
+        }
+      }
+    }
     expect(
-      actual,
-      baseline,
+      hits,
+      isEmpty,
       reason:
-          '多了：新代码不许再问「现在是哪种后端」，把决策写进 VideoPlaybackBackend；'
-          '少了：把本测试的基线调到实际值（只许调低）。',
+          '播放页不问「现在是哪种后端」：画面来源的决策问 _driver（_VideoPlaybackDriver），'
+          '字幕路线问 _driver.subtitleRoute（_VideoSubtitleRoute），远端 host 字幕端点经后端的 '
+          'VideoSubtitleSourceProvider，能力经 _backend.capability<T>()。',
     );
   });
 }
