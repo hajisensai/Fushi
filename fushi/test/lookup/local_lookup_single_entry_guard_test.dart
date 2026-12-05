@@ -413,7 +413,7 @@ void main() {
       }
     });
 
-    test('lookupForRequester 只由 AppModel 的远端查词服务调', () {
+    test('lookupForRequester 只由互联域装配的远端查词服务调', () {
       final List<String> callers = <String>[
         for (final FileSystemEntity e in Directory(
           'lib',
@@ -423,7 +423,9 @@ void main() {
               codeOf(e.readAsStringSync()).contains('.lookupForRequester('))
             e.path.replaceAll(r'\', '/'),
       ];
-      expect(callers, <String>['lib/src/models/app_model.dart']);
+      expect(callers, <String>[
+        'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
+      ]);
     });
 
     test('lib 里没有按旧入口名发起的本机查词', () {

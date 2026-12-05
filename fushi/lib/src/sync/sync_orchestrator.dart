@@ -580,7 +580,7 @@ class SyncRunReport {
 
   /// 本轮消费远端删除标记算出的 deleteLocal 候选（远端已删 ∧ 本地仍在库，且
   /// deletedAt > 本设备删除墓碑消费基线）。orchestrator 无 BuildContext 不直接删，
-  /// 塞进本列表经 onReport 回调（[AppModel.presentDeletionCandidates]）弹逐条确认框，
+  /// 塞进本列表经 onReport 回调（`SyncHostAssembly.presentDeletionCandidates`）弹逐条确认框，
   /// 用户勾选后才删本地。与 [conflicts] 同律：既非导入也非失败，不进任何计数。
   final List<DeletionPropagationCandidate> deletionCandidates =
       <DeletionPropagationCandidate>[];

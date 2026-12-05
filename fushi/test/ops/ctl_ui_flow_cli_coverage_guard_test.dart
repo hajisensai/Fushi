@@ -87,7 +87,10 @@ const Map<String, String> _notRouted = <String, String>{
       'internal: 互联共享源 / 插件时的打包端口',
   'exportPresetIconToFile': 'internal: 应用图标换肤的平台管线（main.dart / app_icon_apply）',
   'importLogin': 'internal: Bangumi 旧 token 迁移到插件追踪器',
-  'importSyncedLocalAudioDb': 'internal: 同步拉下本地音频库后的落地',
+  'lib/src/models/app_model.dart#importSyncedLocalAudioDb':
+      'internal: 同步拉下本地音频库后的落地',
+  'lib/src/sync/sync_host_assembly.dart#importSyncedLocalAudioDb':
+      'internal: SyncHostContext 窄接口上的同一个落地钩子（实现是 AppModel 那一份）',
   'importMediaServerProgress':
       'internal: 媒体服务器作品入库（MediaServerVideoLibrary.addToLibrary）里把服务器观看状态补进新入库行的一步（BUG-5455），不是单独的用户动作',
   'lib/src/media/music/music_audio_intake_port.dart#importAudioFiles':

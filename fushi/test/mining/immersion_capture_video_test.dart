@@ -13,7 +13,7 @@ void main() {
     'browser sources without a video stream degrade instead of rejecting',
     () {
       final String source = File(
-        'lib/src/models/app_model.dart',
+        'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
       ).readAsStringSync();
       final int youtubeStart = source.indexOf(
         'if (payload.youtubeVideoId != null',
@@ -56,7 +56,7 @@ void main() {
 
   test('only a recorded clip that failed to export is a hard error', () {
     final String source = File(
-      'lib/src/models/app_model.dart',
+      'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
     ).readAsStringSync();
     final int guard = source.indexOf("'同步视频制卡失败：录制片段未能导出为音画同步视频");
     expect(guard, greaterThan(0));
@@ -73,7 +73,7 @@ void main() {
       source,
       isNot(
         contains(
-          '_appModel.prefsRepo.videoMiningImageMode != VideoMiningImageMode.videoClip &&',
+          '_assembly._prefs.videoMiningImageMode != VideoMiningImageMode.videoClip &&',
         ),
       ),
     );

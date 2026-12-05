@@ -222,7 +222,7 @@ void main() {
 
     test('AppModel 的 host 服务接了这条清理', () {
       final String src = File(
-        'lib/src/models/app_model.dart',
+        'lib/src/sync/sync_host_assembly.dart',
       ).readAsStringSync();
       // 宿主依赖在 AppLibraryHost 的 `LibraryHostDependencies(...)` 里给（库服务由 build 拿这一份装），
       // 钩子表与库服务读的是同一份。

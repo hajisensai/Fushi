@@ -1484,7 +1484,7 @@ class HostDictionaryTransferNotPaired implements Exception {
 /// 只连这一台，连不上就失败，绝不改投别的 host。
 ///
 /// 包代码、导入、目录对账都在 [SyncOrchestrator.runSingleDictionaryTransfer]；
-/// 导入了词典时 [onPostRun] 收到报告（AppModel 的 `refreshAfterSyncRun`：从库重载
+/// 导入了词典时 [onPostRun] 收到报告（`SyncHostAssembly.refreshAfterSyncRun`：从库重载
 /// 词典 + 重建引擎）。传输失败原样抛出（[SyncAuthError] / [SyncPeerUnreachableError] /
 /// 文件系统错误 …），没配对抛 [HostDictionaryTransferNotPaired]。
 Future<HostDictionaryTransferResult?> runHostDictionaryTransfer({

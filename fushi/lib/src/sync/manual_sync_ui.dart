@@ -287,11 +287,6 @@ Future<ManualSyncOutcome> runManualSyncWithFeedback({
   Set<SyncAssetChannelScope>? onlyChannels,
   SyncConflictDecider? conflictDecider,
 }) {
-  // 本地发音库（进程内这一代的登记）在进外壳前取好：外壳里有 await，之后不再碰 context。
-  final LocalAudioManager localAudio = ProviderScope.containerOf(
-    context,
-    listen: false,
-  ).read(localAudioProvider);
   return _runWithSyncFeedback(
     context: context,
     appModel: appModel,
@@ -309,7 +304,11 @@ Future<ManualSyncOutcome> runManualSyncWithFeedback({
         ),
       ),
       tempDir: appModel.temporaryDirectory,
-      localAudioEntries: localAudio.entries,
+      // [run] 在外壳的模块门 / 在飞 guard 之后、第一个 await 之前同步调用，这时 context 还有效。
+      localAudioEntries: ProviderScope.containerOf(
+        context,
+        listen: false,
+      ).read(localAudioProvider).entries,
       onLocalAudioImported: appModel.importSyncedLocalAudioDb,
       onPostRun: appModel.syncHost.refreshAfterSyncRun,
     ),
@@ -349,11 +348,6 @@ Future<ManualSyncOutcome> runAssetTransferWithFeedback({
   required SyncAssetDirection direction,
   SyncAssetChannelScope scope = SyncAssetChannelScope.cloud,
 }) {
-  // 本地发音库（进程内这一代的登记）在进外壳前取好：外壳里有 await，之后不再碰 context。
-  final LocalAudioManager localAudio = ProviderScope.containerOf(
-    context,
-    listen: false,
-  ).read(localAudioProvider);
   return _runWithSyncFeedback(
     context: context,
     appModel: appModel,
@@ -372,7 +366,11 @@ Future<ManualSyncOutcome> runAssetTransferWithFeedback({
         ),
       ),
       tempDir: appModel.temporaryDirectory,
-      localAudioEntries: localAudio.entries,
+      // [run] 在外壳的模块门 / 在飞 guard 之后、第一个 await 之前同步调用，这时 context 还有效。
+      localAudioEntries: ProviderScope.containerOf(
+        context,
+        listen: false,
+      ).read(localAudioProvider).entries,
       onLocalAudioImported: appModel.importSyncedLocalAudioDb,
       fontSync: AppFontSyncLocal(appModel),
       onPostRun: appModel.syncHost.refreshAfterSyncRun,

@@ -336,7 +336,7 @@ ExtensionDictionaryFont browserExtensionDictionaryFont(AppModel appModel) =>
 
 /// 反馈 biLEesNqWb：[browserExtensionDictionaryFont] 按浏览器扩展所选的**非激活**配置
 /// 算——词典字体列表取 [view] 合成的阅读器设置，语言分流取 [view] 的词典与默认内容
-/// 语言。该配置用到的字体路径登记进 [AppModel.extensionProfileViewDictionaryFontPaths]，
+/// 语言。该配置用到的字体路径登记进 `SyncHostAssembly.extensionProfileViewDictionaryFontPaths`，
 /// 扩展随后按路径取字体字节时（`/api/extension/fonts/dictionary`）白名单认得它们。
 ExtensionDictionaryFont browserExtensionDictionaryFontForView(
   AppModel appModel,

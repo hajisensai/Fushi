@@ -276,7 +276,7 @@ class _HostRemoteLookupService
   }) async {
     // TODO-1176：与 app 内 dictionary_page_mixin.checkDuplicate 走同一 repo.isDuplicate
     // 路径（AnkiConnect findNotes / AnkiDroid findDuplicateNotes），repo 内部已 fail-soft。
-    // 按视图处理、挖词目标 = Fushi 复习时查的是那份配置的复习（[AppModel.hostMiningRepositoryForView]）。
+    // 按视图处理、挖词目标 = Fushi 复习时查的是那份配置的复习（[SyncHostAssembly.hostMiningRepositoryForView]）。
     final BaseAnkiRepository repo = _miningRepository;
     return repo.isDuplicate(expression, reading);
   }
