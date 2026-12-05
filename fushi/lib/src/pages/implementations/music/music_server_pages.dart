@@ -254,35 +254,30 @@ Widget musicBrowseScaffold(
   }
   final FushiDesignTokens tokens = FushiDesignTokens.of(context);
   final NavigatorState? navigator = Navigator.maybeOf(context);
+  // 走到这里是墨水屏（重设计外壳已在上面返回），墨水屏恒为 M3E。
   return MusicFloatingBarHost(
     child: FushiPageScaffold(
       title: title,
-      header: isGlassDesign(context)
-          ? null
-          : Padding(
-              padding: EdgeInsets.fromLTRB(
-                tokens.spacing.page,
-                tokens.spacing.gap,
-                tokens.spacing.page,
-                tokens.spacing.gap,
+      header: Padding(
+        padding: EdgeInsets.fromLTRB(
+          tokens.spacing.page,
+          tokens.spacing.gap,
+          tokens.spacing.page,
+          tokens.spacing.gap,
+        ),
+        child: FushiFloatingTopBar(
+          title: title,
+          leading: <FushiToolbarItem>[
+            if (navigator != null && navigator.canPop())
+              FushiToolbarItem(
+                icon: FushiIcons.back,
+                label: MaterialLocalizations.of(context).backButtonTooltip,
+                onPressed: () => unawaited(navigator.maybePop()),
               ),
-              child: FushiFloatingTopBar(
-                title: title,
-                leading: <FushiToolbarItem>[
-                  if (navigator != null && navigator.canPop())
-                    FushiToolbarItem(
-                      icon: FushiIcons.back,
-                      label: MaterialLocalizations.of(
-                        context,
-                      ).backButtonTooltip,
-                      onPressed: () => unawaited(navigator.maybePop()),
-                    ),
-                ],
-                actions: <List<FushiToolbarItem>>[
-                  if (actions.isNotEmpty) actions,
-                ],
-              ),
-            ),
+          ],
+          actions: <List<FushiToolbarItem>>[if (actions.isNotEmpty) actions],
+        ),
+      ),
       body: Builder(builder: body),
     ),
   );
@@ -703,7 +698,7 @@ class _MusicServerBrowsePageState extends ConsumerState<MusicServerBrowsePage> {
 
   /// Cupertino 版（设计稿方案 A ③）：分区是 Apple 胶囊行（与推荐页来源胶囊同一
   /// 组件，选中反白、整排一个焦点停靠点），尾部跟 [MusicServerBrowsePage.trailing]
-  /// （Apple Music 地区 pull-down）与搜索；各分区内容自己按 `isGlassDesign` 画 Apple
+  /// （Apple Music 地区 pull-down）与搜索；各分区内容经 [FushiSkinSwitch] 画 Apple
   /// 版（艺人圆形头像、平封面网格、Apple 曲目行、彩色流派块）。Apple 版只有平封面
   /// 网格一种排法，不出「色块 / 列表」样式切换。
   Widget _buildApple(
@@ -947,7 +942,10 @@ class MusicServerAlbumCard extends StatelessWidget {
         browser,
         album,
       ),
-      isGlassDesign(context) ? _buildApple(context) : _buildCard(context),
+      FushiSkinSwitch(
+        apple: (BuildContext context) => _buildApple(context),
+        material: (BuildContext context) => _buildCard(context),
+      ),
     );
   }
 
@@ -1946,149 +1944,165 @@ class MusicServerTrackTile extends StatelessWidget {
         musicServerTrackMenu(context, browser, track) ??
         musicServerTrackLibraryMenu(context, browser, track);
     final FushiCoverBlockSize? blockSize = block;
-    if (blockSize == null && isGlassDesign(context)) {
-      return musicWithContextMenu(
-        menu,
-        MusicNowPlayingTrack(
-          trackUid: musicServerTrackUid(browser.serverId, track.id),
-          builder: (BuildContext context, bool playing) => AppleMusicSongRow(
-            key: ValueKey<String>('music-server-track-${track.id}'),
-            title: track.title,
-            subtitle: subtitle,
-            cover: browser.coverUri(track.coverRef)?.toString(),
-            playing: playing,
-            separator: separator ?? index < tracks.length - 1,
-            ordinal: switch (leading) {
-              MusicServerTrackLeading.icon => null,
-              MusicServerTrackLeading.position => '${index + 1}',
-              MusicServerTrackLeading.trackNo =>
-                track.trackNo?.toString() ?? '',
-            },
-            badges: <Widget>[
-              if (musicServerPreviewOnly(browser)) const MusicPreviewBadge(),
-              MusicServerTrackDownloadBadge(browser: browser, track: track),
-              MusicServerFavoriteBadge(browser: browser, track: track),
-            ],
-            durationText: formatMusicDuration(track.durationMs),
-            onTap: () => onPlay(index),
-            trailing: <Widget>[?menu?.button()],
-          ),
-        ),
-      );
-    }
-    if (blockSize != null && musicTrackRowSurfaceActive(context)) {
-      return musicWithContextMenu(
-        menu,
-        MusicNowPlayingTrack(
-          trackUid: musicServerTrackUid(browser.serverId, track.id),
-          builder: (BuildContext context, bool playing) => MusicTrackBlock(
-            size: blockSize,
-            title: track.title,
-            subtitle: subtitle,
-            coverPath: browser.coverUri(track.coverRef)?.toString(),
-            durationText: formatMusicDuration(track.durationMs),
-            playing: playing,
-            onTap: () => onPlay(index),
-            menu: menu,
-          ),
-        ),
-      );
-    }
-    if (musicTrackRowSurfaceActive(context)) {
-      return musicWithContextMenu(
-        menu,
-        MusicNowPlayingTrack(
-          trackUid: musicServerTrackUid(browser.serverId, track.id),
-          builder: (BuildContext context, bool playing) => MusicTrackRowSurface(
-            title: track.title,
-            subtitle: subtitle,
-            ordinal: switch (leading) {
-              MusicServerTrackLeading.icon => null,
-              MusicServerTrackLeading.position => '${index + 1}',
-              MusicServerTrackLeading.trackNo =>
-                track.trackNo?.toString() ?? '',
-            },
-            leading: leading == MusicServerTrackLeading.icon
-                ? const FushiListLeadingIcon(FushiIcons.music)
-                : null,
-            coverPath: browser.coverUri(track.coverRef)?.toString(),
-            badges: <Widget>[
-              if (musicServerPreviewOnly(browser)) const MusicPreviewBadge(),
-              MusicServerTrackDownloadBadge(browser: browser, track: track),
-              MusicServerFavoriteBadge(browser: browser, track: track),
-            ],
-            durationText: formatMusicDuration(track.durationMs),
-            playing: playing,
-            onTap: () => onPlay(index),
-            trailing: <Widget>[?menu?.button()],
-          ),
-        ),
-      );
-    }
-    return musicWithContextMenu(
-      menu,
-      FushiPressScale(
-        child: FushiGroupedListItem(
-          index: index,
-          count: tracks.length,
-          onTap: () => onPlay(index),
-          child: FushiListItem(
-            leading: switch (leading) {
-              MusicServerTrackLeading.icon => const FushiListLeadingIcon(
-                FushiIcons.music,
-              ),
-              MusicServerTrackLeading.trackNo ||
-              MusicServerTrackLeading.position => SizedBox(
-                width: 28,
-                child: Text(
-                  leading == MusicServerTrackLeading.position
-                      ? '${index + 1}'
-                      : track.trackNo?.toString() ?? '',
-                  textAlign: TextAlign.end,
-                  style: context.fushiType.bodySmall,
-                ),
-              ),
-            },
-            title: Text(
-              track.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+    Widget buildMaterial(BuildContext context) {
+      if (blockSize != null && musicTrackRowSurfaceActive(context)) {
+        return musicWithContextMenu(
+          menu,
+          MusicNowPlayingTrack(
+            trackUid: musicServerTrackUid(browser.serverId, track.id),
+            builder: (BuildContext context, bool playing) => MusicTrackBlock(
+              size: blockSize,
+              title: track.title,
+              subtitle: subtitle,
+              coverPath: browser.coverUri(track.coverRef)?.toString(),
+              durationText: formatMusicDuration(track.durationMs),
+              playing: playing,
+              onTap: () => onPlay(index),
+              menu: menu,
             ),
-            subtitle: subtitle.isEmpty
-                ? null
-                : Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                if (musicServerPreviewOnly(browser))
-                  const Padding(
-                    padding: EdgeInsetsDirectional.only(end: 8),
-                    child: MusicPreviewBadge(),
-                  ),
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: MusicServerTrackDownloadBadge(
-                    browser: browser,
-                    track: track,
+          ),
+        );
+      }
+      if (musicTrackRowSurfaceActive(context)) {
+        return musicWithContextMenu(
+          menu,
+          MusicNowPlayingTrack(
+            trackUid: musicServerTrackUid(browser.serverId, track.id),
+            builder: (BuildContext context, bool playing) =>
+                MusicTrackRowSurface(
+                  title: track.title,
+                  subtitle: subtitle,
+                  ordinal: switch (leading) {
+                    MusicServerTrackLeading.icon => null,
+                    MusicServerTrackLeading.position => '${index + 1}',
+                    MusicServerTrackLeading.trackNo =>
+                      track.trackNo?.toString() ?? '',
+                  },
+                  leading: leading == MusicServerTrackLeading.icon
+                      ? const FushiListLeadingIcon(FushiIcons.music)
+                      : null,
+                  coverPath: browser.coverUri(track.coverRef)?.toString(),
+                  badges: <Widget>[
+                    if (musicServerPreviewOnly(browser))
+                      const MusicPreviewBadge(),
+                    MusicServerTrackDownloadBadge(
+                      browser: browser,
+                      track: track,
+                    ),
+                    MusicServerFavoriteBadge(browser: browser, track: track),
+                  ],
+                  durationText: formatMusicDuration(track.durationMs),
+                  playing: playing,
+                  onTap: () => onPlay(index),
+                  trailing: <Widget>[?menu?.button()],
+                ),
+          ),
+        );
+      }
+      return musicWithContextMenu(
+        menu,
+        FushiPressScale(
+          child: FushiGroupedListItem(
+            index: index,
+            count: tracks.length,
+            onTap: () => onPlay(index),
+            child: FushiListItem(
+              leading: switch (leading) {
+                MusicServerTrackLeading.icon => const FushiListLeadingIcon(
+                  FushiIcons.music,
+                ),
+                MusicServerTrackLeading.trackNo ||
+                MusicServerTrackLeading.position => SizedBox(
+                  width: 28,
+                  child: Text(
+                    leading == MusicServerTrackLeading.position
+                        ? '${index + 1}'
+                        : track.trackNo?.toString() ?? '',
+                    textAlign: TextAlign.end,
+                    style: context.fushiType.bodySmall,
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: MusicServerFavoriteBadge(
-                    browser: browser,
-                    track: track,
+              },
+              title: Text(
+                track.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: subtitle.isEmpty
+                  ? null
+                  : Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (musicServerPreviewOnly(browser))
+                    const Padding(
+                      padding: EdgeInsetsDirectional.only(end: 8),
+                      child: MusicPreviewBadge(),
+                    ),
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 8),
+                    child: MusicServerTrackDownloadBadge(
+                      browser: browser,
+                      track: track,
+                    ),
                   ),
-                ),
-                Text(
-                  formatMusicDuration(track.durationMs),
-                  style: context.fushiType.bodySmall,
-                ),
-                ?menu?.button(),
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 8),
+                    child: MusicServerFavoriteBadge(
+                      browser: browser,
+                      track: track,
+                    ),
+                  ),
+                  Text(
+                    formatMusicDuration(track.durationMs),
+                    style: context.fushiType.bodySmall,
+                  ),
+                  ?menu?.button(),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (blockSize != null) return buildMaterial(context);
+    return FushiSkinSwitch(
+      apple: (BuildContext context) {
+        return musicWithContextMenu(
+          menu,
+          MusicNowPlayingTrack(
+            trackUid: musicServerTrackUid(browser.serverId, track.id),
+            builder: (BuildContext context, bool playing) => AppleMusicSongRow(
+              key: ValueKey<String>('music-server-track-${track.id}'),
+              title: track.title,
+              subtitle: subtitle,
+              cover: browser.coverUri(track.coverRef)?.toString(),
+              playing: playing,
+              separator: separator ?? index < tracks.length - 1,
+              ordinal: switch (leading) {
+                MusicServerTrackLeading.icon => null,
+                MusicServerTrackLeading.position => '${index + 1}',
+                MusicServerTrackLeading.trackNo =>
+                  track.trackNo?.toString() ?? '',
+              },
+              badges: <Widget>[
+                if (musicServerPreviewOnly(browser)) const MusicPreviewBadge(),
+                MusicServerTrackDownloadBadge(browser: browser, track: track),
+                MusicServerFavoriteBadge(browser: browser, track: track),
               ],
+              durationText: formatMusicDuration(track.durationMs),
+              onTap: () => onPlay(index),
+              trailing: <Widget>[?menu?.button()],
             ),
           ),
-        ),
-      ),
+        );
+      },
+      material: buildMaterial,
     );
   }
 }
@@ -2179,96 +2193,103 @@ class MusicServerPlaylistCard extends StatelessWidget {
     ].join(' · ');
     final String? cover = browser.coverUri(playlist.coverRef)?.toString();
     final FushiCoverBlockSize? blockSize = block;
-    if (blockSize == null && isGlassDesign(context)) {
-      return Semantics(
-        label: browser.displayName,
-        child: row
-            ? AppleMusicEntityRow(
-                title: playlist.title,
-                subtitle: subtitle,
-                cover: cover,
-                badges: <Widget>[
-                  if (musicServerPreviewOnly(browser))
-                    const MusicPreviewBadge(),
-                ],
-                onTap: () => _open(context),
-              )
-            : AppleMusicAutoCoverTile(
-                key: ValueKey<String>(
-                  'music-server-playlist-meta-${playlist.id}',
-                ),
-                title: playlist.title,
-                subtitle: subtitle,
-                cover: cover,
-                subtitleTrailing: musicServerPreviewOnly(browser)
-                    ? const MusicPreviewBadge()
-                    : null,
-                onTap: () => _open(context),
-              ),
-      );
-    }
-    if (row) {
-      return Semantics(
-        label: browser.displayName,
-        child: MusicCollectionRow(
-          title: playlist.title,
-          subtitle: subtitle,
-          coverPath: cover,
-          badges: <Widget>[
-            if (musicServerPreviewOnly(browser)) const MusicPreviewBadge(),
-          ],
-          onTap: () => _open(context),
-        ),
-      );
-    }
-    if (blockSize != null) {
-      return Semantics(
-        label: browser.displayName,
-        child: MusicCollectionBlock(
-          size: blockSize,
-          metaKey: ValueKey<String>(
-            'music-server-playlist-meta-${playlist.id}',
+    Widget buildMaterial(BuildContext context) {
+      if (row) {
+        return Semantics(
+          label: browser.displayName,
+          child: MusicCollectionRow(
+            title: playlist.title,
+            subtitle: subtitle,
+            coverPath: cover,
+            badges: <Widget>[
+              if (musicServerPreviewOnly(browser)) const MusicPreviewBadge(),
+            ],
+            onTap: () => _open(context),
           ),
-          title: playlist.title,
-          subtitle: subtitle,
-          coverPath: cover,
-          leadingIcon: FushiIcons.playlist,
-          trailing: musicServerPreviewOnly(browser)
-              ? const MusicPreviewBadge()
-              : null,
+        );
+      }
+      if (blockSize != null) {
+        return Semantics(
+          label: browser.displayName,
+          child: MusicCollectionBlock(
+            size: blockSize,
+            metaKey: ValueKey<String>(
+              'music-server-playlist-meta-${playlist.id}',
+            ),
+            title: playlist.title,
+            subtitle: subtitle,
+            coverPath: cover,
+            leadingIcon: FushiIcons.playlist,
+            trailing: musicServerPreviewOnly(browser)
+                ? const MusicPreviewBadge()
+                : null,
+            onTap: () => _open(context),
+          ),
+        );
+      }
+      return FushiHoverLift(
+        scale: kMusicHoverLiftScale,
+        builder: (BuildContext context, bool _) => shelfCoverCard(
           onTap: () => _open(context),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              AspectRatio(
+                aspectRatio: kShelfAlbumAspectRatio,
+                child: ShelfCoverFrame(child: MusicCover(coverPath: cover)),
+              ),
+              Semantics(
+                label: browser.displayName,
+                child: ShelfCardMeta(
+                  key: ValueKey<String>(
+                    'music-server-playlist-meta-${playlist.id}',
+                  ),
+                  title: playlist.title,
+                  leadingIcon: FushiIcons.playlist,
+                  subtitle: subtitle,
+                  trailing: musicServerPreviewOnly(browser)
+                      ? const MusicPreviewBadge()
+                      : null,
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
-    return FushiHoverLift(
-      scale: kMusicHoverLiftScale,
-      builder: (BuildContext context, bool _) => shelfCoverCard(
-        onTap: () => _open(context),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            AspectRatio(
-              aspectRatio: kShelfAlbumAspectRatio,
-              child: ShelfCoverFrame(child: MusicCover(coverPath: cover)),
-            ),
-            Semantics(
-              label: browser.displayName,
-              child: ShelfCardMeta(
-                key: ValueKey<String>(
-                  'music-server-playlist-meta-${playlist.id}',
+
+    if (blockSize != null) return buildMaterial(context);
+    return FushiSkinSwitch(
+      apple: (BuildContext context) {
+        return Semantics(
+          label: browser.displayName,
+          child: row
+              ? AppleMusicEntityRow(
+                  title: playlist.title,
+                  subtitle: subtitle,
+                  cover: cover,
+                  badges: <Widget>[
+                    if (musicServerPreviewOnly(browser))
+                      const MusicPreviewBadge(),
+                  ],
+                  onTap: () => _open(context),
+                )
+              : AppleMusicAutoCoverTile(
+                  key: ValueKey<String>(
+                    'music-server-playlist-meta-${playlist.id}',
+                  ),
+                  title: playlist.title,
+                  subtitle: subtitle,
+                  cover: cover,
+                  subtitleTrailing: musicServerPreviewOnly(browser)
+                      ? const MusicPreviewBadge()
+                      : null,
+                  onTap: () => _open(context),
                 ),
-                title: playlist.title,
-                leadingIcon: FushiIcons.playlist,
-                subtitle: subtitle,
-                trailing: musicServerPreviewOnly(browser)
-                    ? const MusicPreviewBadge()
-                    : null,
-              ),
-            ),
-          ],
-        ),
-      ),
+        );
+      },
+      material: buildMaterial,
     );
   }
 }
@@ -2390,28 +2411,29 @@ class _MusicServerPlaylistsViewState extends State<MusicServerPlaylistsView> {
         if (n.metrics.extentAfter < 600) unawaited(_loadMore());
         return false;
       },
-      child: isGlassDesign(context)
-          // Cupertino：平封面网格（卡片自己画 Apple 版）。
-          ? AppleMusicCollectionView(
-              itemCount: _items.length,
-              header: header,
-              tileBuilder: (BuildContext context, int i) => card(i),
-              rowBuilder: (BuildContext context, int i) => card(i, row: true),
-            )
-          : MusicStyledCollection(
-              style: widget.style,
-              itemCount: _items.length,
-              padding: musicBrowsePagePadding(context),
-              header: header,
-              headerGap: tokens.spacing.gap,
-              gridMaterial: ShelfCoverMaterial.glossyAlbum,
-              gridDelegate: musicAlbumGridDelegate,
-              gridCardBuilder: (BuildContext context, int i) => card(i),
-              blockBuilder:
-                  (BuildContext context, int i, FushiCoverBlockSize size) =>
-                      card(i, block: size),
-              rowBuilder: (BuildContext context, int i) => card(i, row: true),
-            ),
+      child: FushiSkinSwitch(
+        // Cupertino：平封面网格（卡片自己画 Apple 版）。
+        apple: (BuildContext context) => AppleMusicCollectionView(
+          itemCount: _items.length,
+          header: header,
+          tileBuilder: (BuildContext context, int i) => card(i),
+          rowBuilder: (BuildContext context, int i) => card(i, row: true),
+        ),
+        material: (BuildContext context) => MusicStyledCollection(
+          style: widget.style,
+          itemCount: _items.length,
+          padding: musicBrowsePagePadding(context),
+          header: header,
+          headerGap: tokens.spacing.gap,
+          gridMaterial: ShelfCoverMaterial.glossyAlbum,
+          gridDelegate: musicAlbumGridDelegate,
+          gridCardBuilder: (BuildContext context, int i) => card(i),
+          blockBuilder:
+              (BuildContext context, int i, FushiCoverBlockSize size) =>
+                  card(i, block: size),
+          rowBuilder: (BuildContext context, int i) => card(i, row: true),
+        ),
+      ),
     );
   }
 }

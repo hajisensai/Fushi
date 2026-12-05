@@ -1661,6 +1661,7 @@ class _FloatingActionsBody extends StatelessWidget {
           actions as FushiShellHeaderActions;
       return FushiShellHeaderActions(
         actions: shellActions.actions,
+        appleDesktopActions: shellActions.appleDesktopActions,
         appleFloating: true,
         search: shellActions.search,
         menuAnchor: shellActions.menuAnchor,

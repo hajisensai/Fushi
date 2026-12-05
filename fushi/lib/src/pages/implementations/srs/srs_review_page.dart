@@ -2948,9 +2948,16 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 「显示答案」：设计系统主按钮（MD3 = M3E 中号胶囊 + 按压变形，Apple = 强调色胶囊），
   /// 不再通栏铺满——居中、宽度封顶，与评分按钮同高，翻面时两者原地交替。
   Widget _buildShowAnswer(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     // 首张卡还在读时（卡面已先建着）不可按。
     final bool enabled = !_busy && _detail != null;
+    Widget button({ButtonStyle? style}) => FushiFilledButton.icon(
+      key: const ValueKey<String>('srs-show-answer'),
+      onPressed: enabled ? _showAnswer : null,
+      size: FushiButtonSize.m,
+      style: style,
+      icon: const FushiIcon(FushiIcons.visibility),
+      label: Text(t.srs_review_show_answer),
+    );
     return Center(
       key: const ValueKey<String>('srs-show-answer-row'),
       child: ConstrainedBox(
@@ -2963,19 +2970,16 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
           // 按钮自带文字，悬停不再弹重复的文字 + 快捷键提示（用户 11-20）。
           child: SizedBox(
             width: double.infinity,
-            child: FushiFilledButton.icon(
-              key: const ValueKey<String>('srs-show-answer'),
-              onPressed: enabled ? _showAnswer : null,
-              size: FushiButtonSize.m,
-              style: apple
-                  ? const ButtonStyle(
-                      minimumSize: WidgetStatePropertyAll<Size>(
-                        Size(_kBarButtonHeightApple, _kBarButtonHeightApple),
-                      ),
-                    )
-                  : null,
-              icon: const FushiIcon(FushiIcons.visibility),
-              label: Text(t.srs_review_show_answer),
+            // Apple 版与评分按钮同高（[_kBarButtonHeightApple]）；M3E 取中号胶囊本身的高度。
+            child: FushiSkinSwitch(
+              material: (BuildContext context) => button(),
+              apple: (BuildContext context) => button(
+                style: const ButtonStyle(
+                  minimumSize: WidgetStatePropertyAll<Size>(
+                    Size(_kBarButtonHeightApple, _kBarButtonHeightApple),
+                  ),
+                ),
+              ),
             ),
           ),
         ),
