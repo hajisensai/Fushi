@@ -1033,7 +1033,13 @@ void main() {
       expect(at, greaterThanOrEqualTo(0), reason: page.key);
       final String head = page.value.substring(at - 1500, at);
       expect(
-        head.substring(head.lastIndexOf('if (_sourceReviewSession')),
+        head.substring(
+          head.lastIndexOf(
+            page.key == 'manga'
+                ? 'if (_review.session'
+                : 'if (_sourceReviewSession',
+          ),
+        ),
         isNot(contains('SafeArea(')),
         reason: '${page.key}：外层 SafeArea 会把刘海一侧让成横幅底色外的空白条',
       );

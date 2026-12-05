@@ -53,8 +53,8 @@ import 'package:fushi/src/pages/implementations/stat_charts.dart'
         statCountAxisScale,
         statDurationAxisScale,
         statMsValue;
-import 'package:fushi/src/pages/implementations/stat_shared.dart'
-    show StatChartEntrance, formatStatTime;
+import 'package:fushi/src/pages/implementations/stat_chart_entrance.dart';
+import 'package:fushi/src/stats/stat_format.dart' show formatStatTime;
 import 'package:fushi/src/pages/implementations/stat_trends.dart'
     show computeCph, kMinCphSampleMs;
 import 'package:fushi/src/reader/reader_status_footer.dart'

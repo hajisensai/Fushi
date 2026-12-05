@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_controller_cursor_scripts.dart';
-import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart'
+import 'package:fushi/src/media/manga/reader/page/manga_controller_lookup_target.dart'
     show
         mangaControllerBlockText,
         mangaControllerFirstTextBlock,
@@ -302,11 +302,14 @@ void main() {
 
     test('every page attaches its target in initState and detaches it in '
         'dispose', () {
-      for (final String page in <String>[reader, video, manga]) {
+      for (final String page in <String>[reader, video]) {
         final String src = _read(page);
         expect(src, contains('_attachControllerLookup();'), reason: page);
         expect(src, contains('_detachControllerLookup();'), reason: page);
       }
+      final String mangaSrc = _read(manga);
+      expect(mangaSrc, contains(')..attach();'));
+      expect(mangaSrc, contains('_controllerLookup.detach();'));
       final String src = _read(music);
       expect(
         src,
@@ -335,23 +338,27 @@ void main() {
         contains('onLookupCounted: _reader.countLookup'),
       );
       expect(_read(music), contains('onLookupCounted: recordCompanionLookup'));
-      for (final String part in <String>[
-        'lib/src/pages/implementations/reader_fushi/companion.part.dart',
-        'lib/src/media/manga/reader/manga_fushi/companion.part.dart',
-      ]) {
-        expect(
-          _read(part),
-          contains('_state.recordCompanionLookup()'),
-          reason: part,
-        );
-      }
+      expect(
+        _read('lib/src/pages/implementations/reader_fushi/companion.part.dart'),
+        contains('_state.recordCompanionLookup()'),
+      );
+      expect(
+        _read(
+          'lib/src/media/manga/reader/page/manga_companion_controller.dart',
+        ),
+        contains('_host.companionHostCountLookup()'),
+      );
+      expect(
+        _read(manga),
+        contains('void companionHostCountLookup() => recordCompanionLookup();'),
+      );
     });
 
     test('targets stay out of focus requests and the gamepad channel', () {
       for (final String part in <String>[
         'lib/src/pages/implementations/reader_fushi/controller_lookup.part.dart',
         'lib/src/pages/implementations/video_fushi/controller_lookup.part.dart',
-        'lib/src/media/manga/reader/manga_fushi/controller_lookup.part.dart',
+        'lib/src/media/manga/reader/page/manga_controller_lookup_target.dart',
         'lib/src/pages/implementations/music/music_lyrics_controller_lookup.part.dart',
       ]) {
         final String src = _read(part);

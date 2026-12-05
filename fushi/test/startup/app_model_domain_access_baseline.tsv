@@ -69,16 +69,11 @@ lib/src/media/manga/library/manga_book_ocr.dart	2
 lib/src/media/manga/library/manga_series_page.dart	13
 lib/src/media/manga/manga_library_page.dart	1
 lib/src/media/manga/manga_ocr_provider.dart	3
-lib/src/media/manga/manga_ocr_settings_page.dart	14
-lib/src/media/manga/manga_ocr_wizard_engines.dart	12
+lib/src/media/manga/manga_ocr_wizard_engines_assembly.dart	12
 lib/src/media/manga/ocr/ocr_llm_default_consent.dart	4
 lib/src/media/manga/online/mokuro_moe_catalog_page.dart	1
 lib/src/media/manga/online/mokuro_moe_source_row.dart	3
-lib/src/media/manga/reader/manga_fushi/companion.part.dart	2
-lib/src/media/manga/reader/manga_fushi/controller_lookup.part.dart	1
-lib/src/media/manga/reader/manga_fushi/kavita.part.dart	3
-lib/src/media/manga/reader/manga_fushi/read_aloud.part.dart	7
-lib/src/media/manga/reader/manga_fushi_page.dart	41
+lib/src/media/manga/reader/manga_fushi_page.dart	6
 lib/src/media/manga/web/web_comic_reader_launch.dart	1
 lib/src/media/music/server/music_servers.dart	11
 lib/src/media/nsfw/media_nsfw_providers.dart	1
@@ -312,7 +307,7 @@ lib/src/settings/settings_schema_listening.dart	65
 lib/src/settings/settings_schema_local_services.dart	28
 lib/src/settings/settings_schema_lookup.dart	94
 lib/src/settings/settings_schema_manga.dart	45
-lib/src/settings/settings_schema_manga_ocr.dart	18
+lib/src/settings/settings_schema_manga_ocr.dart	4
 lib/src/settings/settings_schema_media_privacy.dart	4
 lib/src/settings/settings_schema_models.dart	10
 lib/src/settings/settings_schema_music.dart	90

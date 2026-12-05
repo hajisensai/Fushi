@@ -345,19 +345,19 @@ abstract final class PlaybackPlaySites {
         '漫画配音工作室试听（用户点）',
       ),
       Allowance(
-        'fushi/lib/src/media/manga/reader/manga_fushi/read_aloud.part.dart',
+        'fushi/lib/src/media/manga/reader/page/manga_read_aloud_support.dart',
         mangaPlay,
         2,
         '漫画朗读：用户点播放 / 点行播放、PlaybackHoldSet 适配续播',
       ),
       Allowance(
-        'fushi/lib/src/media/manga/reader/manga_fushi/read_aloud.part.dart',
+        'fushi/lib/src/media/manga/reader/page/manga_read_aloud_support.dart',
         mangaPlayFromLine,
         2,
         '漫画朗读：用户点播放 / 点行播放、PlaybackHoldSet 适配续播',
       ),
       Allowance(
-        'fushi/lib/src/media/manga/reader/manga_fushi/read_aloud.part.dart',
+        'fushi/lib/src/media/manga/reader/page/manga_read_aloud_support.dart',
         mangaToggle,
         1,
         '漫画朗读：用户点播放 / 点行播放、PlaybackHoldSet 适配续播',

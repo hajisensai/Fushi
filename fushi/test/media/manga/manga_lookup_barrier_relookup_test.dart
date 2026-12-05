@@ -145,50 +145,35 @@ void main() {
       ).readAsStringSync().replaceAll('\r\n', '\n'),
     );
 
-    test('BUG-2553：覆写 onDismissBarrierTap，逆映坐标后转发覆盖层，miss 才关栈', () {
-      final String body = methodBody(
-        code,
-        'void onDismissBarrierTap(Offset globalPos)',
-      );
-      expect(body, contains('_webViewLocalFromGlobal(globalPos)'));
+    // 换算与转发本体归 MangaBarrierForwarder（行为测试见
+    // reader/manga_barrier_forwarder_test.dart），页面只转交、提供宿主口。
+    test('BUG-2553：barrier 点按 / 悬停转交 MangaBarrierForwarder', () {
       expect(
-        body,
-        contains('clearDictionaryResult();'),
-        reason: 'WebView 不可用时必须退回默认关栈，不能让弹窗卡死',
-      );
-      expect(body, contains('_forwardBarrierTap(controller, local)'));
-
-      final String forward = methodBody(
         code,
-        'Future<void> _forwardBarrierTap(',
+        contains(
+          'void onDismissBarrierTap(Offset globalPos) => _barrier.tap(globalPos);',
+        ),
       );
-      expect(forward, contains('window.__mangaBarrierTapAt('));
-      expect(forward, contains('mangaBarrierTapClosesPopup(raw)'));
-      expect(forward, contains('clearDictionaryResult()'));
-    });
-
-    test('BUG-2553：坐标逆映走 WebView 宿主 RenderBox 的 globalToLocal', () {
-      final String body = methodBody(
+      expect(
         code,
-        'Offset? _webViewLocalFromGlobal(Offset globalPos)',
+        contains(
+          'void onDismissBarrierHover(PointerHoverEvent event) => _barrier.hover(event);',
+        ),
       );
-      expect(body, contains('_webViewHostKey.currentContext'));
-      expect(body, contains('obj.globalToLocal(globalPos)'));
+      // 门控键跟设置「悬停查词按键」走（默认 Shift）。
+      expect(
+        methodBody(code, 'bool get barrierHostHoverModifierPressed =>'),
+        contains('hoverLookupModifier.isPressed()'),
+      );
+      expect(
+        methodBody(code, 'void barrierHostClearPopups() =>'),
+        contains('clearDictionaryResult()'),
+      );
       // 宿主 key 必须包在死亡守卫重建子树外面（否则重建时 GlobalKey 被 reparent）。
       expect(
         code,
-        contains('KeyedSubtree(key: _webViewHostKey, child: _buildWebView())'),
+        contains('KeyedSubtree(key: _barrier.hostKey, child: _buildWebView())'),
       );
-    });
-
-    test('BUG-2553：覆写 onDismissBarrierHover（Shift 悬停连查）', () {
-      final String body = methodBody(
-        code,
-        'void onDismissBarrierHover(PointerHoverEvent event)',
-      );
-      // 门控键跟设置「悬停查词按键」走（默认 Shift）。
-      expect(body, contains('hoverLookupModifier.isPressed()'));
-      expect(body, contains('window.__mangaBarrierHoverAt('));
     });
 
     test('BUG-2554：查词返回的 highlightCount 必须喂给高亮 eval', () {

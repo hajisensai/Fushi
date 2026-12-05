@@ -8,6 +8,7 @@ import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_engine_probe.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
+import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart'
     show hasGoogleLensDisclosure, recordGoogleLensDisclosureAccepted;
@@ -190,7 +191,7 @@ class _MangaOcrHandlers {
     if (navigator == null || !navigator.mounted) {
       throw const CtlFailure.conflict('主界面还没就绪');
     }
-    final MangaOcrWizardEngines engines = MangaOcrWizardEngines.resolve(
+    final MangaOcrWizardEngines engines = resolveMangaOcrWizardEngines(
       context: navigator.context,
       db: _app.database,
     );

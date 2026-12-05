@@ -342,7 +342,7 @@ void main() {
         'lib/src/media/manga/reader/manga_fushi_page.dart',
       ).readAsStringSync();
       final String readAloud = File(
-        'lib/src/media/manga/reader/manga_fushi/read_aloud.part.dart',
+        'lib/src/media/manga/reader/page/manga_read_aloud_support.dart',
       ).readAsStringSync();
       expect(
         page,

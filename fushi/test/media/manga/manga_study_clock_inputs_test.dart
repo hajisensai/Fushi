@@ -231,7 +231,14 @@ void main() {
         init,
         contains(
           '_study = MangaStudySession(\n'
-          '      startMode: appModelNoUpdate.prefsRepo.readerStudyClockStartMode,',
+          '      startMode: prefs.readerStudyClockStartMode,',
+        ),
+      );
+      // 装配点只取一次偏好仓库（经 Provider），开始方式读的就是它。
+      expect(
+        init,
+        contains(
+          'final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);',
         ),
       );
       expect(
@@ -363,9 +370,7 @@ void main() {
       expect(stats?.group(0), contains('_host.inputHostOpenStatistics();'));
       expect(
         src,
-        contains(
-          'void inputHostOpenStatistics() => unawaited(_openMangaStatistics());',
-        ),
+        contains('void inputHostOpenStatistics() => unawaited(_stats.open());'),
       );
       final RegExpMatch? timer = RegExp(
         r'if \(action == MangaReaderInputAction\.toggleStudyClock\) \{[\s\S]*?return;',
@@ -374,7 +379,7 @@ void main() {
       expect(
         src,
         contains(
-          'void inputHostToggleStudyClock() => _toggleStudyClockManualPause();',
+          'void inputHostToggleStudyClock() => _stats.toggleManualPause();',
         ),
       );
       // 纯状态切换：不先关查词弹窗。
