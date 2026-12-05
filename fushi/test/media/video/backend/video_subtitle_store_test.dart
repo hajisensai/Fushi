@@ -1,3 +1,4 @@
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/backend/video_playback_backend.dart';
 import 'package:fushi/src/media/video/backend/video_subtitle_store.dart';
@@ -31,22 +32,6 @@ class _Library implements VideoBookRepository {
     String bookUid,
     StoredSubtitleSource? subtitleSource,
   ) async => _calls.add('update $bookUid ${subtitleSource?.encode()}');
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnsupportedError('unexpected ${invocation.memberName}');
-}
-
-class _Settings implements VideoPlaybackSettingsStore {
-  @override
-  Future<int> stampSecondarySubtitle(
-    String videoUid,
-    StoredSubtitleSource? source, {
-    int? atMs,
-  }) async {
-    _calls.add('stamp $videoUid ${source?.encode()}');
-    return 42;
-  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -109,13 +94,19 @@ class _FakeDisc implements RemoteDiscMenuSource {
       throw UnsupportedError('unexpected ${invocation.memberName}');
 }
 
+late FushiDatabase _db;
+late VideoPlaybackSettingsStore _settings;
+
 VideoSubtitleStoreDeps _deps(_Prefs prefs, {bool singleVideo = true}) =>
     VideoSubtitleStoreDeps(
       library: _Library(),
-      playbackSettings: _Settings(),
+      playbackSettings: _settings,
       prefs: prefs,
       singleVideo: singleVideo,
     );
+
+Future<StoredSubtitleSource?> _secondary(String uid) async =>
+    (await _settings.row(uid))?.secondarySubtitle;
 
 RemoteVideoPlaybackBackend _remote(RemoteVideoClient client) =>
     RemoteVideoPlaybackBackend(
@@ -139,7 +130,12 @@ final List<AudioCue> _cues = <AudioCue>[
 ];
 
 void main() {
-  setUp(_calls.clear);
+  setUp(() {
+    _calls.clear();
+    _db = FushiDatabase.forTesting(NativeDatabase.memory());
+    _settings = VideoPlaybackSettingsStore(_db);
+  });
+  tearDown(() => _db.close());
 
   test('每种后端回答字幕存哪：本机库书 / 网页档写库，远端写偏好，原盘只在内存', () {
     final _Prefs prefs = _Prefs();
@@ -204,7 +200,8 @@ void main() {
       await store.rememberLocalFile(_key, '/x/a.srt', add: true);
       expect(await store.restoreLocalFiles(_key), isEmpty);
       expect(prefs.files, isEmpty);
-      expect(_calls, <String>['stamp book off:']);
+      expect(await _secondary('book'), StoredSubtitleSource.off);
+      expect(_calls, isEmpty);
     });
   });
 
@@ -233,18 +230,22 @@ void main() {
         client,
       ).subtitleStore(_deps(_Prefs()));
       await store.saveSecondary(_key, const SubtitleTrackEmbedded(2));
+      await pumpEventQueue();
+      expect(await _secondary('book'), StoredSubtitleSource.embedded(2));
+      final int firstAt = (await _settings.row('book'))!.secondarySubtitleAt;
       await store.saveSecondary(_key, null);
       await pumpEventQueue();
-      expect(_calls, <String>[
-        'stamp book embedded:2',
-        'push book',
-        'stamp book null',
-        'push book',
-      ]);
+      expect(await _secondary('book'), isNull);
+      expect(_calls, <String>['push book', 'push book']);
       expect(client.pushed.first.secondarySubtitleSource, 'embedded:2');
-      expect(client.pushed.first.secondarySubtitleAt, 42);
+      expect(client.pushed.first.secondarySubtitleAt, firstAt);
+      expect(firstAt, greaterThan(0));
       expect(client.pushed.last.secondarySubtitleSource, isNull);
-      expect(client.pushed.last.secondarySubtitleAt, 42);
+      expect(
+        client.pushed.last.secondarySubtitleAt,
+        (await _settings.row('book'))!.secondarySubtitleAt,
+        reason: '清除也带戳，对端 LWW 采纳「已关」',
+      );
     });
 
     test('本机字幕档按集登记 / 移除', () async {
@@ -269,5 +270,6 @@ void main() {
     await store.rememberLocalFile(_key, '/x/a.srt', add: true);
     expect(await store.restoreLocalFiles(_key), isEmpty);
     expect(_calls, isEmpty);
+    expect(await _settings.row('book'), isNull);
   });
 }
