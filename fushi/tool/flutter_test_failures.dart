@@ -27,9 +27,12 @@ Future<void> main(List<String> args) async {
   // output directory to itself -- two runs in one checkout used to fight over
   // sqlite3.dll and flutter_test.jsonl.
   final HeavyNeed need = heavyNeedFor(HeavyKind.test);
+  // Each test process is held to this machine's limit in a job of its own
+  // (_runFlutterTest); this tool, which records the run, is outside that
+  // ceiling (test_flow/heavy_job.dart joinHeavyJob, BUG-5877).
   final int jobCapMb = heavyLocalJobCapMb(need.capMb);
-  final HeavyJob? job = joinHeavyJob(jobCapMb, log: stderr.writeln);
-  _job = job;
+  _commandCapMb = jobCapMb;
+  _job = joinHeavyJob(log: stderr.writeln);
   final String label = 'flutter_test_failures -> ${options.outputDir}';
   final String? checkout = locateCheckoutRoot();
   // The prebuilt native libraries the suites load must be what this source
@@ -132,7 +135,7 @@ Future<void> main(List<String> args) async {
   }
   await logSink.close();
   await stderrSink.close();
-  final int? peak = job?.peakMb();
+  final int? peak = _peakMb;
   await lease.release(exitCode: exitCode, peakMb: peak, ran: held.elapsed);
   await entry.close();
   // A holder of the machine-wide queue like a heavy.dart run: one history
@@ -200,6 +203,12 @@ Future<void> main(List<String> args) async {
 /// the load-stall watch reads the test tree's CPU time from.
 HeavyJob? _job;
 
+/// The ceiling of each test process's own job (heavy_job.dart HeavyStepJob).
+int? _commandCapMb;
+
+/// The highest of those jobs' peaks so far: the run's peak.
+int? _peakMb;
+
 typedef _TestRun = ({
   int exitCode,
   List<String> lines,
@@ -233,7 +242,7 @@ Future<_TestRun> _runFlutterTest(
   }
   // Tied to all it starts (test_flow/step_processes.dart): a flutter_tester
   // the flutter tool outlived ends with it.
-  return inStepProcesses((StepProcesses steps) async {
+  return inStepProcesses(capMb: _commandCapMb, (StepProcesses steps) async {
     final Process process = await steps.start(
       command.first,
       command.skip(1).toList(),
@@ -285,6 +294,9 @@ Future<_TestRun> _runFlutterTest(
     await steps.end(process);
     await Future.wait(<Future<void>>[stdoutDone.future, stderrDone.future]);
     guard.stop();
+    final int? peak = steps.peakMb();
+    final int? most = _peakMb;
+    if (peak != null && (most == null || peak > most)) _peakMb = peak;
     return (
       exitCode: exitCode,
       lines: jsonLines,

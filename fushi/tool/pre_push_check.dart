@@ -31,15 +31,17 @@
 //     --gate-timeout-min=N fails a step not admitted in time. The old
 //     process-counting gate ran "anyway" and raced, which is how the machine
 //     ran out of memory. --gate=0 turns the lease off;
-//   * the tool runs in a Windows Job Object: below-normal priority, a memory
-//     ceiling, and its whole process tree dies with it. --gate=0 drops the job
-//     too; --no-lease (for a caller that schedules runs itself, such as
-//     mac-offload's slots) drops the lease and the memory ceiling but keeps
+//   * the tool runs in a Windows Job Object: below-normal priority, and its
+//     whole process tree dies with it -- no memory ceiling on the tool
+//     itself (heavy_job.dart joinHeavyJob, BUG-5877: inside its steps'
+//     ceiling it was starved by them). --gate=0 drops the job too;
+//     --no-lease (for a caller that schedules runs itself, such as
+//     mac-offload's slots) drops the lease and the steps' ceilings but keeps
 //     the priority and the kill-on-exit;
 //   * every step's processes are its own (test_flow/step_processes.dart: a
-//     nested Job Object on Windows, with the ceiling of the step's kind --
-//     analyze 16 GB, a test batch 12 GB -- under the tool's ceiling; a
-//     process group on macOS / Linux), and whatever they leave behind is
+//     nested Job Object on Windows with the step's ceiling -- this machine's
+//     limit, heavy_job.dart heavyLocalJobCapMb; a process group on
+//     macOS / Linux), and whatever they leave behind is
 //     ended when they exit and before the next step starts (2026-11-29: the
 //     full analyze ran under the test ceiling, died on it, and its orphaned
 //     analysis server sat in the job through the next two analyzes).
@@ -142,9 +144,6 @@ class _Leases {
   final String root;
   final List<String> notes = <String>[];
 
-  /// The tool's Job Object (null where unsupported), for the cap report.
-  HeavyJob? job;
-
   /// Set when a step was not admitted: the machine is busy, so the remaining
   /// steps are not queued for another --gate-timeout-min each (that is hours).
   bool _refused = false;
@@ -233,11 +232,12 @@ class _Leases {
       notes.add('$what waited ${lease.waited.inMinutes} min for the machine');
     }
     final Stopwatch held = Stopwatch()..start();
-    // The step's ceiling only under the tool's own: without one (a nested
-    // lease, CI) nothing here is capped. This machine's limit, not the
-    // kind's number (heavy_job.dart heavyLocalJobCapMb, BUG-5862).
+    // The step's ceiling, on the step's own job: this machine's limit, not
+    // the kind's number (heavy_job.dart heavyLocalJobCapMb, BUG-5862). This
+    // tool is never under it (heavy_job.dart joinHeavyJob, BUG-5877); CI /
+    // FUSHI_HEAVY=off get no ceiling (HeavyStepJob.open).
     final StepProcesses steps = StepProcesses(
-      capMb: job?.capMb == null ? null : heavyLocalJobCapMb(need.capMb),
+      capMb: heavyLocalJobCapMb(need.capMb),
     );
     // A step that throws counts as failed in the history line.
     int exitCode = 1;
@@ -268,7 +268,7 @@ class _Leases {
       await steps.close();
       // The step's own peak; the tool-wide one is a high-water mark over
       // every step so far and said nothing about this one.
-      final int? peak = steps.peakMb() ?? job?.peakMb();
+      final int? peak = steps.peakMb();
       await lease.release(exitCode: exitCode, peakMb: peak, ran: held.elapsed);
       await entry.close();
       // A holder of the machine-wide queue like a heavy.dart run: one
@@ -288,7 +288,7 @@ class _Leases {
           ),
         );
       }
-      final int? cap = steps.capMb ?? job?.capMb;
+      final int? cap = steps.capMb;
       if (peak != null && cap != null && heavyCapHit(peak, cap)) {
         notes.add(
           'MEMORY CAP HIT during $what ($peak of $cap MB): its '
@@ -643,17 +643,11 @@ Future<void> main(List<String> args) async {
   }
 
   // ---- run ----------------------------------------------------------------
-  // Below-normal priority, a memory ceiling (not with --no-lease), and no
-  // flutter_tester outliving this tool (one held
-  // build/native_assets/windows/sqlite3.dll for the next run).
+  // Below-normal priority and no flutter_tester outliving this tool (one
+  // held build/native_assets/windows/sqlite3.dll for the next run). No
+  // memory ceiling on the tool: each step has its own (_Gate.run).
   if (gate.enabled || noLease) {
-    gate.job = joinHeavyJob(
-      noLease
-          ? null
-          : heavyLocalJobCapMb(prePushCheckCapMb(parallel: parallel)),
-      log: stdout.writeln,
-    );
-    _toolJob = gate.job;
+    _toolJob = joinHeavyJob(log: stdout.writeln);
   }
   final String flutter = FlutterSdkExecutables.current().flutter();
   final String dart = Platform.resolvedExecutable;

@@ -37,10 +37,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5135 条。点号进各自文件。
+> 共 5136 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5877](bugs/BUG-5877-heavy-tool-starved-in-own-job-ceiling.md) | ✅ | ✅ | heavy-tool-starved-in-own-job-ceiling |
 | [BUG-5875](bugs/BUG-5875-surface-scope-form-probe-skin-branch.md) | 🚧 | 🚧 | surface-scope-form-probe-skin-branch |
 | [BUG-5874](bugs/BUG-5874-reader-panel-kit-duplicate.md) | 🚧 | 🚧 | reader-panel-kit-duplicate |
 | [BUG-5873](bugs/BUG-5873-download-jobs-identity-full-scan.md) | 🚧 | 🚧 | download-jobs-identity-full-scan |

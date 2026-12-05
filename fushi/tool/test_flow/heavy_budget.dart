@@ -33,6 +33,7 @@ class HeavyNeed {
     required this.worktreeExclusive,
     this.bookMb,
     this.light = false,
+    this.capsItsOwnCommands = false,
   });
 
   final HeavyKind kind;
@@ -58,6 +59,13 @@ class HeavyNeed {
   /// budget, so it never makes a test or build wait for a slot and never
   /// waits behind one.
   final bool light;
+
+  /// A repo tool that holds each command it runs to the ceiling itself
+  /// (pre_push_check.dart, flutter_test_failures.dart: their own
+  /// HeavyStepJob per step / batch). heavy.dart wrapping one runs it in a
+  /// job without a ceiling: the tool watches its commands and records them,
+  /// and inside their ceiling it would be starved by them (BUG-5877).
+  final bool capsItsOwnCommands;
 
   /// What this run books against the budget.
   int get bookedMb => bookMb ?? capMb;
@@ -252,8 +260,9 @@ const List<HeavyKind> kPrePushStepKinds = <HeavyKind>[
 /// in heavy.dart ([_leasedDartTool]): what the steps' own kind ceilings
 /// allow at one moment -- the largest step when they run one after
 /// another, a test batch plus an analyze when `--parallel` overlaps the
-/// two lanes. Its Job on this machine is held to the machine's limit
-/// ([heavyLocalCeilingMb]) like every heavy run's.
+/// two lanes. Only a booking: on this machine each step is held to the
+/// machine's limit in its own job ([heavyLocalCeilingMb]) and the tool
+/// itself to none ([HeavyNeed.capsItsOwnCommands]).
 int prePushCheckCapMb({required bool parallel}) {
   final List<int> caps = <int>[
     for (final HeavyKind kind in kPrePushStepKinds) heavyNeedFor(kind).capMb,
@@ -269,11 +278,13 @@ int prePushCheckCapMb({required bool parallel}) {
 /// dart command.
 ///
 /// Wrapped in tool/heavy.dart such a tool sees the wrapper's lease and takes
-/// none of its own, and its own Job Object nests inside the wrapper's, whose
-/// ceiling then binds the whole tree. So the wrapper must book and cap
-/// exactly what the tool would have: classifying it as "other" (16 GB)
-/// over-booked flutter_test_failures (12 GB) and under-capped
-/// `pre_push_check --parallel` (20 GB).
+/// none of its own. So the wrapper must book exactly what the tool would
+/// have: classifying it as "other" (16 GB) over-booked
+/// flutter_test_failures (12 GB) and under-booked
+/// `pre_push_check --parallel` (20 GB). It does not cap it: the tool holds
+/// each of its commands to the ceiling itself, and a ceiling around the tool
+/// too would starve the tool when one of them reached it
+/// ([HeavyNeed.capsItsOwnCommands], BUG-5877).
 HeavyNeed? _leasedDartTool(List<String> rest) {
   final List<String> positional = rest
       .where((String a) => !a.startsWith('-'))
@@ -289,9 +300,15 @@ HeavyNeed? _leasedDartTool(List<String> rest) {
         kind: HeavyKind.test,
         capMb: prePushCheckCapMb(parallel: rest.contains('--parallel')),
         worktreeExclusive: true,
+        capsItsOwnCommands: true,
       );
     case 'flutter_test_failures':
-      return _test;
+      return HeavyNeed(
+        kind: _test.kind,
+        capMb: _test.capMb,
+        worktreeExclusive: _test.worktreeExclusive,
+        capsItsOwnCommands: true,
+      );
   }
   return null;
 }
