@@ -145,7 +145,7 @@ extension _MangaCompanion on _MangaFushiPageState {
         for (final MokuroBlock block in payload.images[page].blocks)
           mangaBlockTextLayout(block).text,
       ],
-      readerOcrBusy: _wholeVolumeOcrRunning || _streamOcrBusy,
+      readerOcrBusy: _ocr.busy,
     );
   }
 
@@ -200,14 +200,7 @@ extension _MangaCompanion on _MangaFushiPageState {
         blocks: existing,
       );
     }
-    final MangaOcrRunningJob? job = _observedOcrJob;
-    if (job != null) {
-      _focusVolumeOcrOn(page, job: job);
-      return const MangaCompanionOcrOutcome(MangaCompanionOcrResult.delegated);
-    }
-    final MangaStreamPageOcr? stream = _streamOcr;
-    if (stream != null) {
-      stream.focus(page);
+    if (_ocr.delegatePage(page)) {
       return const MangaCompanionOcrOutcome(MangaCompanionOcrResult.delegated);
     }
     final int generation = _pageSessionGeneration;
@@ -227,22 +220,14 @@ extension _MangaCompanion on _MangaFushiPageState {
       }
       final MangaStreamOcrSetup setup = await prepareMangaStreamOcr(
         imageDirPath: imagesDir,
-        engines:
-            (widget.ocrEnginesOverride ??
-                    MangaOcrWizardEngines.resolve(
-                      context: context,
-                      db: appModel.database,
-                    ))
-                .withoutAiRefinement(),
+        engines: ocrHostEngines().withoutAiRefinement(),
         preference: MangaOcrEnginePreferenceKey.fromKey(
           appModel.prefsRepo.mangaOcrEnginePreference,
         ),
         lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
         confirmLensUpload: () async {
           if (!mounted) return false;
-          return (widget.lensDisclosureOverride ?? ensureGoogleLensDisclosure)(
-            context,
-          );
+          return ocrHostConfirmLensUpload();
         },
       );
       switch (setup) {
@@ -254,7 +239,7 @@ extension _MangaCompanion on _MangaFushiPageState {
             await recognizer.close();
           }
           if (mounted && generation == _pageSessionGeneration) {
-            _putRecognizedPage(page, image);
+            _ocr.putRecognizedPage(page, image);
           }
           return MangaCompanionOcrOutcome(
             MangaCompanionOcrResult.recognized,

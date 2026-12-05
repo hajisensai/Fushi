@@ -63,7 +63,7 @@ lib/src/media/manga/reader/manga_fushi/companion.part.dart	2
 lib/src/media/manga/reader/manga_fushi/controller_lookup.part.dart	1
 lib/src/media/manga/reader/manga_fushi/kavita.part.dart	3
 lib/src/media/manga/reader/manga_fushi/read_aloud.part.dart	6
-lib/src/media/manga/reader/manga_fushi_page.dart	62
+lib/src/media/manga/reader/manga_fushi_page.dart	49
 lib/src/media/music/server/music_servers.dart	9
 lib/src/media/nsfw/media_nsfw_providers.dart	1
 lib/src/media/sources/reader_fushi_source.dart	2

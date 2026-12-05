@@ -34,12 +34,18 @@ void main() {
 
   test('查词暂停在发起查词时同步按住，不等弹窗渲染信号（与小说 _pauseForLookup 同一时点）', () {
     final String select = _methodBody(
+      _read(<String>['reader', 'page', 'manga_lookup_mining_controller.dart']),
+      'Future<int> processSelection(',
+    );
+    // 查词制卡 controller 经宿主方法按住，页面的宿主实现就是页内来源的 lookupOpened。
+    expect(
       page,
-      'Future<int> _processMangaSelection(',
+      contains(
+        'void lookupHostOpenedOnPage() =>\n'
+        '      _readAloud.lookupOpened(MangaLookupSource.page);',
+      ),
     );
-    final int opened = select.indexOf(
-      '_readAloud.lookupOpened(MangaLookupSource.page)',
-    );
+    final int opened = select.indexOf('_host.lookupHostOpenedOnPage()');
     expect(opened, greaterThanOrEqualTo(0), reason: '发起查词处必须按住播放');
     // 路由到副屏的查词由 companion 来源按住：页内来源只在没路由走时登记，否则页内
     // 来源一直挂着，副屏关掉也放不了手。
@@ -50,7 +56,7 @@ void main() {
     );
     expect(
       opened,
-      lessThan(select.indexOf('await searchDictionaryResult(')),
+      lessThan(select.indexOf('await _host.searchDictionaryResult(')),
       reason: '必须在等查词结果之前同步暂停',
     );
     expect(

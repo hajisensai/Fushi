@@ -303,11 +303,11 @@ void main() {
 
     test('有声漫画制卡：朗读中的播放器音量，否则本卷记住的有声音量', () {
       final String src = File(
-        'lib/src/media/manga/reader/manga_fushi_page.dart',
+        'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
       ).readAsStringSync();
       expect(src, contains('audiobookMiningClipGainDb('));
       expect(src, contains('liveVolume: miningAudioVolume,'));
-      expect(src, contains(').readVolume(widget.bookKey)'));
+      expect(src, contains(').readVolume(bookKey)'));
       expect(src, contains('curve: audiobookPlaybackVolumeCurve,'));
       expect(src, contains('gainDb: gainDb,'));
     });

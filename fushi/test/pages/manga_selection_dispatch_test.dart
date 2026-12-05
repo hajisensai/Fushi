@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
     show calcPopupPosition, choosePopupAnchorRect;
-import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_selection_dispatch.dart';
 import 'package:fushi/src/reader/reader_selection_data.dart';
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 
@@ -356,8 +356,17 @@ void main() {
     });
 
     test('漫画页按本次 OCR 命中的书写方向驱动根弹窗布局', () {
-      final String src = File(
+      final String page = File(
         'lib/src/media/manga/reader/manga_fushi_page.dart',
+      ).readAsStringSync();
+      expect(
+        page.contains(
+          'bool get popupVerticalWriting => _lookup.popupVerticalWriting;',
+        ),
+        isTrue,
+      );
+      final String src = File(
+        'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
       ).readAsStringSync();
       expect(
         src.contains('bool get popupVerticalWriting => _popupVerticalWriting;'),
@@ -372,13 +381,13 @@ void main() {
 
     test('制卡只在旧 payload 回退当前 spread，新 payload 使用精确命中页', () {
       final String src = File(
-        'lib/src/media/manga/reader/manga_fushi_page.dart',
+        'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
       ).readAsStringSync();
       expect(src.contains('selectPageForMining: _selectPageForMining'), isTrue);
       expect(
         src.contains(
           '_miningPageIndex == null\n'
-          '          ? _currentPageImagePath\n'
+          '          ? _host.lookupHostCurrentPageImagePath\n'
           '          : _miningPageImagePath',
         ),
         isTrue,

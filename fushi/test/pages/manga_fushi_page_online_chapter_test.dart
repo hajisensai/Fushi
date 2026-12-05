@@ -712,25 +712,26 @@ void main() {
   // 菜单、widget 层断言不稳，所以在源码层钉住每个入口的门。
   test('在线直读章：阅读器内每个整卷 OCR 入口都过 _noChapterOcr 门', () {
     final String source = File(
-      'lib/src/media/manga/reader/manga_fushi_page.dart',
+      'lib/src/media/manga/reader/page/manga_reader_ocr_controller.dart',
     ).readAsStringSync();
     expect(
       source,
       contains(
-        'bool get _noChapterOcr => _chapterNotDownloaded || _streamingChapter;',
+        'bool get _noChapterOcr =>\n'
+        '      _host.ocrHostChapterNotDownloaded || _host.ocrHostStreamingChapter;',
       ),
     );
     for (final String head in <String>[
-      'bool get _showManualVolumeOcrAction =>',
-      'bool get _showRerunVolumeOcrAction =>',
-      'Future<void> _rerunVolumeOcr() async {',
-      'void _syncVolumeOcrJob() {',
-      'Future<void> _maybeStartVolumeOcr({bool userInitiated = false}) async {',
+      'bool get showManualVolumeAction =>',
+      'bool get showRerunVolumeAction =>',
+      'Future<void> rerunVolume() async {',
+      'void _syncVolumeJob() {',
+      'Future<void> maybeStartVolume({bool userInitiated = false}) async {',
     ]) {
       final int start = source.indexOf(head);
       expect(start, isNonNegative, reason: head);
       expect(
-        source.substring(start, start + 400),
+        source.substring(start, start + 600),
         contains('_noChapterOcr'),
         reason: '$head 必须挡住在线直读章',
       );
@@ -739,22 +740,28 @@ void main() {
     // （BUG-2822）。
     final int tail = source.indexOf('    if (streaming) {');
     expect(tail, isNonNegative);
-    final String rest = source.substring(tail, tail + 900);
+    final String rest = source.substring(tail, tail + 1200);
     final int streamingReturn = rest.indexOf('return;');
     expect(streamingReturn, isNonNegative);
     expect(
       rest.substring(0, streamingReturn),
-      contains('_maybeStartStreamingOcr()'),
+      contains('maybeStartStreaming()'),
       reason: '直读章就绪时要起边看边识别',
     );
     expect(
-      rest.indexOf('_recoverIncrementalOcrCache('),
+      rest.indexOf('_recoverIncrementalCache('),
       greaterThan(streamingReturn),
       reason: '整卷缓存恢复必须在直读分支 return 之后',
     );
+    expect(rest.indexOf('maybeStartVolume()'), greaterThan(streamingReturn));
+    // 页面装载尾部把这一段整体交给 OCR controller。
     expect(
-      rest.indexOf('_maybeStartVolumeOcr()'),
-      greaterThan(streamingReturn),
+      File(
+        'lib/src/media/manga/reader/manga_fushi_page.dart',
+      ).readAsStringSync(),
+      contains(
+        '_ocr.onChapterPresented(row: row, payload: payload, streaming: streaming);',
+      ),
     );
   });
 }
