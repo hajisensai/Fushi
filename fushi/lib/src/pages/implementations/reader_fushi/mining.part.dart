@@ -32,19 +32,19 @@ extension _ReaderMining on _ReaderFushiPageState {
     final String sentence = _mining.draft.composeText(currentSentence);
 
     // TODO-1388 / BUG-703：制卡封面解析必须与书架网格 (_resolveCoverUrl) 对称。
-    // 旧逻辑只有裸 File(p.join(_extractDir!, coverHref)).existsSync()，对大小写不
+    // 旧逻辑只有裸 File(p.join(_session.extractDir!, coverHref)).existsSync()，对大小写不
     // 敏感。coverHref 在大小写不敏感宿主 (Windows/macOS) 导入时被 p.canonicalize
     // 小写化 (epub_parser _itemRelHref)，解压文件却保留真实大小写 (TODO-739)；书到
     // Android/Linux (大小写敏感 FS) 后裸探测按小写落空 → coverPath=null → 制出的卡
     // 无封面（书架却因 case-insensitive 兜底正常显示）。复用书架同一个兜底
     // (ReaderFushiSource.resolveCoverFilePath) 命中真实文件，让制卡与显示一致。
     // 「高级制卡」选了不要图片：书封就是阅读器卡片唯一的图，整个跳过。
-    // BUG-5045：封面与书架字幕书 / 有声书卡同源（[_bookCoverFilePath]）——字幕 + 音频
+    // BUG-5045：封面与书架字幕书 / 有声书卡同源（[_session.coverFilePath]）——字幕 + 音频
     // 导入的乐曲正文 EPUB 没有 cover-image，封面只在配对 srt_books.cover_path，
     // 以前只看 EPUB，Lapis 的 Picture 一律空。
     String? coverPath = (overrides?.omitImage ?? false)
         ? null
-        : _bookCoverFilePath;
+        : _session.coverFilePath;
 
     // TODO-644 / BUG-357：在第一个 await（句子音频裁剪，可让出事件循环数百 ms）之前，
     // 把所有「制卡上下文要用」的共享可变成员快照成局部 final。否则在 await 悬挂期间，
@@ -70,7 +70,7 @@ extension _ReaderMining on _ReaderFushiPageState {
       startDeltaMs: overrides?.audioStartDeltaMs ?? 0,
       endDeltaMs: overrides?.audioEndDeltaMs ?? 0,
     );
-    final String? sourceUid = _bookUid;
+    final String? sourceUid = _session.uid;
     final int sourceOffset =
         sourceRange?.offset ?? _position.state.committed?.charOffset ?? -1;
     final CardSourceLink? sourceLink = sourceUid == null || sourceOffset < 0
@@ -250,11 +250,14 @@ extension _ReaderMining on _ReaderFushiPageState {
     // 含互联转发端），是**写到卡片上给人看的显示语境**——过 display-title 门面；
     // Anki 查重身份用 expression，不经此值。统计聚合键（[_recordMined] 的
     // addMineCountPerBook.title）与制卡历史快照（[_recordMinedSentence] 的
-    // documentTitle 落库列）是身份语境，**各自直取 raw `_book?.title`**，刻意不
+    // documentTitle 落库列）是身份语境，**各自直取 raw `_session.book?.title`**，刻意不
     // 复用本变量——两个用途两个变量，见下方两处注释。
-    final String? displayDocumentTitle = _book == null
+    final String? displayDocumentTitle = _session.book == null
         ? null
-        : displayTitleForBook(bookKey: widget.bookKey, rawTitle: _book!.title);
+        : displayTitleForBook(
+            bookKey: widget.bookKey,
+            rawTitle: _session.book!.title,
+          );
     // NSFW 书 +「制卡图片也模糊」：书封换成模糊副本（失败则不带图，绝不退回原图）。
     coverPath = await resolveNsfwCardImagePath(
       db: appModel.database,
@@ -575,12 +578,12 @@ extension _ReaderMining on _ReaderFushiPageState {
   Future<void> _recordMined() async {
     // P4 写侧收敛：全局汇总 + per-book 计数走 DB 复合入口
     // [FushiDatabase.recordMiningEvent]（同事务，dateKey 由 DB 层从 at 派生）。
-    // P4 身份红线：这里的 title 是统计聚合键，**恒 raw**（`_book?.title`）——
+    // P4 身份红线：这里的 title 是统计聚合键，**恒 raw**（`_session.book?.title`）——
     // 过 override 门面会让改名前后的计数分叉成两个桶。
     try {
       await appModel.database.recordMiningEvent(
         bookKey: widget.bookKey,
-        title: _book?.title ?? '',
+        title: _session.book?.title ?? '',
         sourceType: kStatSourceBook,
         at: DateTime.now(),
       );
@@ -608,10 +611,10 @@ extension _ReaderMining on _ReaderFushiPageState {
         glossary: fields['glossary'] ?? '',
         sentence: context.sentence,
         // P4 身份红线：`mined_sentences.document_title` 是落库快照（与收藏句
-        // chrome.part.dart 的 `bookTitle: _book!.title` 同款 raw 身份快照）——
+        // chrome.part.dart 的 `bookTitle: _session.book!.title` 同款 raw 身份快照）——
         // context.documentTitle 已过显示门面，这里**必须直取 raw**；收藏页
         // 渲染端按 bookKey 再过门面显示新名。
-        documentTitle: _book?.title,
+        documentTitle: _session.book?.title,
         chapterLabel: _currentChapterLabelFor(
           section,
           charOffset: context.sourceLink?.charOffset ?? sentenceRange?.offset,
@@ -732,7 +735,7 @@ extension _ReaderMining on _ReaderFushiPageState {
         },
       );
     }
-    final String chapterHref = _book!.chapters[_currentChapter].href;
+    final String chapterHref = _session.book!.chapters[_currentChapter].href;
     final AudiobookRepository repo = AudiobookRepository(appModel.database);
     final List<AudioCue> cues = await repo.cuesForChapter(
       bookKey: _audioCues.audiobookBookKey!,

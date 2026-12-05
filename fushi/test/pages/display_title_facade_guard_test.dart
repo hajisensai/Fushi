@@ -257,7 +257,7 @@ void main() {
         'startMode:',
         where: 'createClock',
       );
-      expect(fn, contains('title: _book?.title ?? widget.bookKey,'));
+      expect(fn, contains('title: _session.book?.title ?? widget.bookKey,'));
       expect(fn, contains('mediaKey: widget.bookKey,'));
       expect(
         fn,
@@ -273,7 +273,7 @@ void main() {
         'Future<void> _recordMinedSentence(',
         where: '_recordMined',
       );
-      expect(fn, contains("title: _book?.title ?? '',"));
+      expect(fn, contains("title: _session.book?.title ?? '',"));
       expect(
         fn,
         isNot(contains('displayTitleFor')),
@@ -293,7 +293,7 @@ void main() {
         'Future<String?> _prepareSentenceAudioCuesJson()',
         where: '_recordMinedSentence',
       );
-      expect(fn, contains('documentTitle: _book?.title,'));
+      expect(fn, contains('documentTitle: _session.book?.title,'));
       expect(
         fn,
         isNot(contains('documentTitle: context.documentTitle')),
@@ -302,14 +302,14 @@ void main() {
     });
 
     test('收藏句落库快照（chrome.part.dart）bookTitle 恒 raw', () {
-      expect(chromePart, contains('bookTitle: _book!.title,'));
+      expect(chromePart, contains('bookTitle: _session.book!.title,'));
       expect(chromePart, isNot(contains('displayTitleFor')));
     });
 
     test('查词计数身份（reader_fushi_page.dart lookupBookIdentity）恒 raw', () {
       expect(
         readerPage,
-        contains('(bookKey: widget.bookKey, title: _book?.title);'),
+        contains('(bookKey: widget.bookKey, title: _session.book?.title);'),
       );
     });
   });

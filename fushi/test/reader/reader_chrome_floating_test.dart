@@ -535,9 +535,9 @@ void main() {
           reason: 'pill 的 blur 分支必须走纯函数门控（真值表可测），不得裸挂 BackdropFilter',
         );
         expect(
-          src.contains('obscured: _appearanceSheetOpen'),
+          src.contains('obscured: _panel.sessionOpen'),
           isTrue,
-          reason: '遮挡信号必须取自快速设置抽屉的重入守卫旗 _appearanceSheetOpen',
+          reason: '遮挡信号必须取自面板会话的重入守卫旗 _panel.sessionOpen',
         );
       },
     );

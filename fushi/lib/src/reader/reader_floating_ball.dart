@@ -23,6 +23,8 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart'
+    show FushiSkinSwitch;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 /// 悬浮球停靠的屏幕边。
@@ -870,66 +872,93 @@ class _BallFace extends StatelessWidget {
   /// 底层合成档：只许画不透明像素（玻璃半透明会透出洞底的黑）。
   final bool opaque;
 
-  @override
-  Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
-    final bool einkMode = eink || isEinkTheme(context);
-    // 形变走 spatial 弹簧（可轻微过冲）；颜色 / 透明度截在 0..1。
-    final double s = FushiSpringCurve.spatial.transform(
-      progress.clamp(0.0, 1.0).toDouble(),
-    );
-    final double c = s.clamp(0.0, 1.0).toDouble();
+  /// 形变走 spatial 弹簧（可轻微过冲）。
+  double get _spring =>
+      FushiSpringCurve.spatial.transform(progress.clamp(0.0, 1.0).toDouble());
 
+  @override
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(material: _buildMaterial, apple: _buildApple);
+
+  /// Apple：玻璃球面（底层合成档换不透明实色），关闭字形 label，光晕取强调色。
+  Widget _buildApple(BuildContext context) {
+    final FushiAppleColors colors = appleColorsOf(context);
+    final Widget surface = opaque
+        ? DecoratedBox(
+            decoration: BoxDecoration(
+              color: readerFloatingBallOpaqueGlassFill(colors),
+              shape: BoxShape.circle,
+            ),
+            child: SizedBox.square(dimension: size),
+          )
+        : GlassContainer(
+            useOwnLayer: true,
+            quality: fushiGlassQuality(context),
+            settings: fushiGlassSettingsOverPlatformView(context),
+            shape: const LiquidOval(),
+            platformViewBackdrop: fushiGlassOverPlatformView(context),
+            child: SizedBox.square(dimension: size),
+          );
+    return _compose(
+      context,
+      closeColor: colors.label,
+      surface: surface,
+      glow: colors.accent,
+    );
+  }
+
+  /// M3E：primaryContainer → primary 随展开插值、形状圆角随弹簧收放、elevation 1→3。
+  Widget _buildMaterial(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final bool einkMode = eink || isEinkTheme(context);
+    final double s = _spring;
+    final double c = s.clamp(0.0, 1.0).toDouble();
     final Color closeColor;
     final Widget surface;
-    if (apple && opaque) {
-      final FushiAppleColors colors = appleColorsOf(context);
-      closeColor = colors.label;
-      surface = DecoratedBox(
-        decoration: BoxDecoration(
-          color: readerFloatingBallOpaqueGlassFill(colors),
-          shape: BoxShape.circle,
-        ),
-        child: SizedBox.square(dimension: size),
-      );
-    } else if (apple) {
-      closeColor = appleColorsOf(context).label;
-      surface = GlassContainer(
-        useOwnLayer: true,
-        quality: fushiGlassQuality(context),
-        settings: fushiGlassSettingsOverPlatformView(context),
-        shape: const LiquidOval(),
-        platformViewBackdrop: fushiGlassOverPlatformView(context),
-        child: SizedBox.square(dimension: size),
-      );
-    } else {
-      final Color container = einkMode
-          ? cs.surface
-          : Color.lerp(cs.primaryContainer, cs.primary, c)!;
-      closeColor = einkMode
-          ? cs.onSurface
-          : Color.lerp(cs.onPrimaryContainer, cs.onPrimary, c)!;
-      final double radius =
-          (kReaderFloatingBallCollapsedRadius +
-                  (size / 2 - kReaderFloatingBallCollapsedRadius) * s)
-              .clamp(0.0, size / 2)
-              .toDouble();
-      surface = Material(
-        color: container,
-        shadowColor: cs.shadow,
-        // M3E elevation：收起 level 1、展开 / 拖动 level 3。
-        elevation: einkMode ? 0 : (dragging ? 6 : 1 + 5 * c),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(radius),
-          side: einkMode
-              ? BorderSide(color: cs.onSurface, width: 1.5)
-              : BorderSide.none,
-        ),
-        child: SizedBox.square(dimension: size),
-      );
-    }
+    final Color container = einkMode
+        ? cs.surface
+        : Color.lerp(cs.primaryContainer, cs.primary, c)!;
+    closeColor = einkMode
+        ? cs.onSurface
+        : Color.lerp(cs.onPrimaryContainer, cs.onPrimary, c)!;
+    final double radius =
+        (kReaderFloatingBallCollapsedRadius +
+                (size / 2 - kReaderFloatingBallCollapsedRadius) * s)
+            .clamp(0.0, size / 2)
+            .toDouble();
+    surface = Material(
+      color: container,
+      shadowColor: cs.shadow,
+      // M3E elevation：收起 level 1、展开 / 拖动 level 3。
+      elevation: einkMode ? 0 : (dragging ? 6 : 1 + 5 * c),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(radius),
+        side: einkMode
+            ? BorderSide(color: cs.onSurface, width: 1.5)
+            : BorderSide.none,
+      ),
+      child: SizedBox.square(dimension: size),
+    );
+    return _compose(
+      context,
+      closeColor: closeColor,
+      surface: surface,
+      glow: null,
+    );
+  }
 
+  /// 表面之上的吉祥物 / 关闭字形叠层（两套设计系统共用）。[glow] 是吉祥物光晕色
+  /// （null = 跟主题）。
+  Widget _compose(
+    BuildContext context, {
+    required Color closeColor,
+    required Widget surface,
+    required Color? glow,
+  }) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final bool einkMode = eink || isEinkTheme(context);
+    // 颜色 / 透明度截在 0..1。
+    final double c = _spring.clamp(0.0, 1.0).toDouble();
     return SizedBox.square(
       key: const ValueKey<String>('fushi_reader_floating_ball_icon'),
       dimension: size,
@@ -952,7 +981,7 @@ class _BallFace extends StatelessWidget {
                       // 关着 / 墨水屏原样返回吉祥物。
                       builder: (BuildContext context, LogoAccentTint tint) =>
                           MascotGlow(
-                            color: apple ? appleColorsOf(context).accent : null,
+                            color: glow,
                             child: Image(
                               image: readerFloatingBallMascotImage(tint),
                               fit: BoxFit.contain,
@@ -1009,8 +1038,10 @@ class _ColumnButton extends StatelessWidget {
   final bool opaque;
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) return _buildGlass(context);
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(material: _buildMaterial, apple: _buildGlass);
+
+  Widget _buildMaterial(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
     final Color bg = eink ? cs.surface : cs.secondaryContainer;
@@ -1129,8 +1160,12 @@ class _LabelCapsule extends StatelessWidget {
   );
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context) && opaque) {
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(material: _buildMaterial, apple: _buildApple);
+
+  /// Apple：玻璃胶囊（底层合成档换不透明实色）。
+  Widget _buildApple(BuildContext context) {
+    if (opaque) {
       final FushiAppleColors apple = appleColorsOf(context);
       return DecoratedBox(
         decoration: ShapeDecoration(
@@ -1144,21 +1179,23 @@ class _LabelCapsule extends StatelessWidget {
         ),
       );
     }
-    if (isGlassDesign(context)) {
-      final FushiAppleColors apple = appleColorsOf(context);
-      return GlassContainer(
-        useOwnLayer: true,
-        quality: fushiGlassQuality(context),
-        settings: fushiGlassSettingsOverPlatformView(context),
-        shape: const LiquidRoundedSuperellipse(borderRadius: 999),
-        platformViewBackdrop: fushiGlassOverPlatformView(context),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onPressed,
-          child: _text(apple.label),
-        ),
-      );
-    }
+    final FushiAppleColors apple = appleColorsOf(context);
+    return GlassContainer(
+      useOwnLayer: true,
+      quality: fushiGlassQuality(context),
+      settings: fushiGlassSettingsOverPlatformView(context),
+      shape: const LiquidRoundedSuperellipse(borderRadius: 999),
+      platformViewBackdrop: fushiGlassOverPlatformView(context),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onPressed,
+        child: _text(apple.label),
+      ),
+    );
+  }
+
+  /// M3E：secondaryContainer 胶囊（墨水屏纸色 + 描边）。
+  Widget _buildMaterial(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
     return Material(

@@ -296,8 +296,10 @@ void main() {
           readerDark: false,
           buildColorScheme: (Brightness b) => root.colorScheme,
           textTheme: root.textTheme,
-          glassDesign: true,
-          glass: FushiGlassMaterial.minimal,
+          designSystemInputs: FushiDesignSystemInputs(
+            glassDesign: true,
+            glass: FushiGlassMaterial.minimal,
+          ),
           lyricsMode: lyricsMode,
         );
     final DictionaryPopupTheme original = resolve(lyricsMode: false);

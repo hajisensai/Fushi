@@ -330,8 +330,10 @@ void main() {
       buildColorScheme: (Brightness b) =>
           ColorScheme.fromSeed(seedColor: Colors.teal, brightness: b),
       textTheme: Typography.material2021().black,
-      glassDesign: glassDesign,
-      glass: FushiGlassMaterial.minimal,
+      designSystemInputs: FushiDesignSystemInputs(
+        glassDesign: glassDesign,
+        glass: FushiGlassMaterial.minimal,
+      ),
     );
 
     for (final bool glassDesign in <bool>[false, true]) {

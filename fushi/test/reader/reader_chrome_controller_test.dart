@@ -38,15 +38,14 @@ void main() {
     });
   });
 
-  test('同值写入不通知；showChrome / appearanceSheetOpen 变更通知', () {
+  test('同值写入不通知；showChrome 变更通知', () {
     final ReaderChromeController c = ReaderChromeController();
     int notified = 0;
     c.addListener(() => notified++);
     c.showChrome = true; // 默认已是 true
     expect(notified, 0);
     c.showChrome = false;
-    c.appearanceSheetOpen = true;
-    expect(notified, 2);
+    expect(notified, 1);
     c.dispose();
   });
 

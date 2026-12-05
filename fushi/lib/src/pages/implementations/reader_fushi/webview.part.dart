@@ -39,10 +39,12 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // ── URL & Resource Serving (mirrors Hoshi Android's fushi.local scheme) ──
 
   String _chapterUrl(int index) {
-    if (_book == null || index < 0 || index >= _book!.chapters.length) {
+    if (_session.book == null ||
+        index < 0 ||
+        index >= _session.book!.chapters.length) {
       return 'about:blank';
     }
-    return ReaderFushiSource.epubUrl(_book!.chapters[index].href);
+    return ReaderFushiSource.epubUrl(_session.book!.chapters[index].href);
   }
 
   Future<void> _loadChapterDirectly(int index) async {
@@ -191,7 +193,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     }
 
     if (!path.startsWith('/epub/')) return _notFound('unknown path: $path');
-    final EpubExtractRoot? root = _extractRoot;
+    final EpubExtractRoot? root = _session.root;
     if (root == null) return _notFound('extractDir not ready: $path');
 
     final String epubPath = Uri.decodeComponent(
@@ -209,8 +211,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // 直接交给缺图接线（见 [prepareReaderChapterFile]）。
     await prepareReaderChapterFile(
       filePath: filePath,
-      chapterLoader: _onlineChapterLoader,
-      missingImages: _onlineMissingImages,
+      chapterLoader: _session.onlineChapterLoader,
+      missingImages: _session.missingImages,
       ensureOnlineChapter: (OnlineNovelChapterLoader loader) =>
           _ensureOnlineChapter(loader, resolved),
     );
@@ -236,7 +238,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
     final String extMime = fallbackMimeType(filePath);
     // [EpubBook.mediaType] 自带「manifest 未声明就按扩展名兜底」，故 book 未就绪 /
     // 资源不在 manifest / OPF 缺 media-type 三种情况都自然退回 extMime。
-    final String declaredMime = _book?.mediaType(declaredHref) ?? extMime;
+    final String declaredMime =
+        _session.book?.mediaType(declaredHref) ?? extMime;
     // 两个真相源任一认它是 HTML 就当 HTML：只放宽不收紧，OPF 声明畸形（例如把 xhtml
     // 标成 text/plain）时仍由扩展名兜住，不会比改动前更差。
     final bool isHtmlDocument =
@@ -344,10 +347,10 @@ extension _ReaderWebView on _ReaderFushiPageState {
       final OnlineNovelChapterLoaded? loaded = await loader.ensureLoaded(
         filePath,
       );
-      _onlineMissingImages?.chapterServed(chapterIndex);
+      _session.missingImages?.chapterServed(chapterIndex);
       if (loaded == null) return;
       _chapterContent.dropHtml(chapterFile);
-      final EpubBook? book = _book;
+      final EpubBook? book = _session.book;
       if (book == null || loaded.index >= book.chapters.length) return;
       book.chapters[loaded.index].discardCachedHtml();
       if (!mounted) return;
@@ -413,7 +416,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     int index,
     bool Function(String filePath) inChapter,
   ) {
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     if (book == null || index >= book.chapters.length) return false;
     _chapterContent.dropHtmlWhere(
       (EpubResolvedPath path) => inChapter(path.path),
@@ -486,8 +489,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // 路线图 m1 / novel-17e：查表而不是逐章重算路径（每章两次 canonicalize）。表按书建一次，
   // 章节列表换了（网文追加章节）或解包目录变了才重建，见 [ReaderChapterPathIndex]。
   int _chapterIndexForFilePath(EpubResolvedPath filePath) {
-    final EpubBook? book = _book;
-    final String? dir = _extractDir;
+    final EpubBook? book = _session.book;
+    final String? dir = _session.extractDir;
     if (book == null || dir == null) return -1;
     final List<EpubChapter> chapters = book.chapters;
     return _chapterContent.chapterIndexOf(
@@ -561,8 +564,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // merge is on and the chapter absorbs images.
   String _mergedChapterImagesHtml(int chapterIndex) {
     if (chapterIndex < 0) return '';
-    final EpubBook? book = _book;
-    final EpubSpreadMap? map = _spreadMap;
+    final EpubBook? book = _session.book;
+    final EpubSpreadMap? map = _session.spreadMap;
     if (book == null || map == null) return '';
     final List<int> merged = map.mergedImagesForChapter(chapterIndex);
     if (merged.isEmpty) return '';
@@ -595,8 +598,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // （[_readerResourcePayload]）是同一个 [EpubExtractRoot.resolve]，LRU 缓存键
   // 不可能一边折小写一边原样。
   EpubResolvedPath? _chapterFilePath(int index) {
-    final EpubBook? book = _book;
-    final EpubExtractRoot? root = _extractRoot;
+    final EpubBook? book = _session.book;
+    final EpubExtractRoot? root = _session.root;
     if (book == null || root == null) return null;
     if (index < 0 || index >= book.chapters.length) return null;
     return root.resolve(normalizeHref(book.chapters[index].href));
@@ -621,10 +624,10 @@ extension _ReaderWebView on _ReaderFushiPageState {
   /// 翻页走同一张虚拟页表（[EpubSpreadMap.pageTurnTargetChapter]）；表未就绪时退回
   /// 裸章号 ± 1（与翻页兜底分支一致）。
   int? _htmlPrefetchTarget(int fromChapter) {
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     if (book == null) return null;
     final int direction = _pageTurn.advanceDirection;
-    final EpubSpreadMap? map = _spreadMap;
+    final EpubSpreadMap? map = _session.spreadMap;
     if (map != null) return map.pageTurnTargetChapter(fromChapter, direction);
     final int target = fromChapter + direction;
     if (target < 0 || target >= book.chapters.length) return null;
@@ -649,7 +652,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
           if (!mounted || _settings == null) return;
           // 在线小说书还没取正文的章：占位页不进缓存。正文随后由拦截层 /
           // 后台预取写盘，占位页若进了缓存，翻到这一章时会被原样下发。
-          if (_onlineChapterLoader != null &&
+          if (_session.onlineChapterLoader != null &&
               utf8
                   .decode(raw, allowMalformed: true)
                   .contains(kLnReaderPendingChapterAttribute)) {
@@ -695,13 +698,13 @@ extension _ReaderWebView on _ReaderFushiPageState {
   /// [_ReaderFushiPageState._kImagePrefetchMaxBytes]（按磁盘文件大小计，读 stat 不读内容），
   /// 超出即停——预热本就是尽力而为，少热几张只是少省一点，不影响正确性。
   void _prefetchAdjacentChapterImages(int index) {
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     final InAppWebViewController? controller = _controller;
     if (book == null || controller == null) return;
     if (index < 0 || index >= book.chapters.length) return;
     final List<String> srcs = book.chapterImageSrcs(index);
     if (srcs.isEmpty) return;
-    final EpubExtractRoot? root = _extractRoot;
+    final EpubExtractRoot? root = _session.root;
     final String chapterDir = p.posix.dirname(
       normalizeHref(book.chapters[index].href),
     );
@@ -1827,10 +1830,10 @@ extension _ReaderWebView on _ReaderFushiPageState {
         final String? key = ImageRevealKey.normalize(event.key);
         if (key == null) return null;
         // 仅新揭开才写库（省重复写）；DB 失败不阻塞 UI（内存集已生效）。
-        // v82：revealed_images 键 = 书 uid（[_bookUid]）；uid 缺失只留内存集（本次会话
+        // v82：revealed_images 键 = 书 uid（[_session.uid]）；uid 缺失只留内存集（本次会话
         // 有效），不拿 bookKey 兜底写孤儿行。
         if (_revealedImageKeys.add(key)) {
-          final String? bookUid = _bookUid;
+          final String? bookUid = _session.uid;
           if (bookUid == null) return null;
           unawaited(
             appModel.database.markImageRevealed(

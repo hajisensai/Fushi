@@ -995,6 +995,32 @@ TooltipThemeData fushiAppleTooltipTheme({
   );
 }
 
+/// 主题工厂里由设计系统偏好决定的两项输入（是否 Apple 设计系统、生效玻璃画质），
+/// 由 `DesignSystemPreference.designSystemInputs` 唯一派生。需要「按 app 当前设计
+/// 系统另建一份主题」的地方（书内查词弹窗）整份传它，不在消费端重判设计系统。
+@immutable
+final class FushiDesignSystemInputs {
+  const FushiDesignSystemInputs({
+    this.glassDesign = false,
+    this.glass = FushiGlassMaterial.off,
+  });
+
+  /// MD3（M3E）设计系统、玻璃关。
+  static const FushiDesignSystemInputs material = FushiDesignSystemInputs();
+
+  final bool glassDesign;
+  final FushiGlassMaterial glass;
+
+  @override
+  bool operator ==(Object other) =>
+      other is FushiDesignSystemInputs &&
+      other.glassDesign == glassDesign &&
+      other.glass == glass;
+
+  @override
+  int get hashCode => Object.hash(glassDesign, glass);
+}
+
 /// [buildFushiThemeData] 的全部输入；值相等即可复用同一份 ThemeData。
 ///
 /// [platform] 不是工厂参数：`ThemeData` 构造时自己读 [defaultTargetPlatform]

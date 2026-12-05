@@ -15,7 +15,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
   bool get mounted => _state.mounted;
 
   @override
-  String? get bookTitle => _state.mounted ? _state._book?.title : null;
+  String? get bookTitle => _state.mounted ? _state._session.book?.title : null;
 
   @override
   bool get audiobookView => _state._lyrics.mode && _state._hasActiveAudiobook;
@@ -23,7 +23,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
   @override
   Map<String, Object?> readerState() {
     final _ReaderFushiPageState s = _state;
-    final EpubBook book = s._book!;
+    final EpubBook book = s._session.book!;
     final ReaderSessionSnapshot? snap = s._sessionRemote.snapshot();
     final List<TtuTocEntry> toc = s._buildTtuToc();
     // 章号 / 目录当前项与章名同源（[_readingChapter]：歌词模式 = 当前句所在章，
@@ -66,7 +66,8 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
     return <String, Object?>{
       AudiobookCompanionKeys.chapterTitle: s._currentChapterLabel(),
       AudiobookCompanionKeys.chapterIndex: s._readingChapter,
-      AudiobookCompanionKeys.chapterCount: s._book?.chapters.length ?? 0,
+      AudiobookCompanionKeys.chapterCount:
+          s._session.book?.chapters.length ?? 0,
       AudiobookCompanionKeys.playing: audio?.isPlaying ?? false,
       AudiobookCompanionKeys.speed: audio?.speed ?? 1.0,
       // 汇点：伴屏快照（wire）。
@@ -86,7 +87,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
 
   @override
   Future<ReaderCompanionBookInfo> loadBookInfo() async {
-    final EpubBook? book = _state._book;
+    final EpubBook? book = _state._session.book;
     final String? author = book?.author?.trim();
     final String? series = book?.series?.name.trim();
     return ReaderCompanionBookInfo(
@@ -95,12 +96,12 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
       seriesIndex: series == null || series.isEmpty
           ? null
           : book?.series?.index,
-      cover: _state._bookCoverFilePath,
+      cover: _state._session.coverFilePath,
     );
   }
 
   @override
-  bool get bookmarksEnabled => _state._bookUid != null;
+  bool get bookmarksEnabled => _state._session.uid != null;
 
   @override
   Future<List<ReaderCompanionBookmark>> loadBookmarks() async {
@@ -140,7 +141,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
     Map<String, Object?> args,
   ) async {
     final _ReaderFushiPageState s = _state;
-    if (s._book == null) return;
+    if (s._session.book == null) return;
     switch (action) {
       case ReaderCompanionActions.turnPage:
         await s._sessionRemote.turnPage(
@@ -164,7 +165,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
       case ReaderCompanionActions.playPause:
         await s._audiobook.controller?.togglePlayPause();
       case ReaderCompanionActions.addBookmark:
-        if (s._bookUid == null) return;
+        if (s._session.uid == null) return;
         final Bookmark? added = await s._addBookmarkAtCurrentPosition();
         if (added != null) {
           FushiToast.show(msg: t.second_screen_reader_bookmark_added);

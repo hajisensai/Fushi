@@ -104,8 +104,10 @@ void main() {
             brightness: b,
           ),
           textTheme: Typography.material2021().black,
-          glassDesign: apple,
-          glass: apple ? FushiGlassMaterial.minimal : FushiGlassMaterial.off,
+          designSystemInputs: FushiDesignSystemInputs(
+            glassDesign: apple,
+            glass: apple ? FushiGlassMaterial.minimal : FushiGlassMaterial.off,
+          ),
           shell: custom,
           lyricsMode: lyricsMode,
         );

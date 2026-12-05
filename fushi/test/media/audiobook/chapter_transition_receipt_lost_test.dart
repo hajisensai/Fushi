@@ -49,7 +49,7 @@ void main() {
       expect(
         containsCodeLine(
           prelude,
-          'if (!manual && _book!.isChapterNav(index)) {',
+          'if (!manual && _session.book!.isChapterNav(index)) {',
         ),
         isTrue,
         reason: '被动导航落目录页的拒绝在重定向之后判定——正是调用方事先挡不住的那条',

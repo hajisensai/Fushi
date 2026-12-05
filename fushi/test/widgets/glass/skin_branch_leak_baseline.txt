@@ -4,7 +4,7 @@ lib/src/onboarding/recommended_pack_download_mini_bar.dart: 1
 lib/src/pages/implementations/ai_agent_page.dart: 1
 lib/src/pages/implementations/custom_theme_page.dart: 3
 lib/src/pages/implementations/dictionary_dialog_page.dart: 2
-lib/src/pages/implementations/dictionary_popup_theme.dart: 4
+lib/src/pages/implementations/dictionary_popup_theme.dart: 3
 lib/src/pages/implementations/galgame_detail_page.dart: 1
 lib/src/pages/implementations/home_dashboard_page.dart: 6
 lib/src/pages/implementations/home_dashboard_widget_cells.part.dart: 1
@@ -16,9 +16,7 @@ lib/src/pages/implementations/media_item_context_menu.part.dart: 1
 lib/src/pages/implementations/onboarding_wizard_page.dart: 4
 lib/src/pages/implementations/popup_dictionary_page.dart: 1
 lib/src/pages/implementations/popup_settings_injection.dart: 1
-lib/src/pages/implementations/reader_fushi/chrome.part.dart: 8
 lib/src/pages/implementations/reader_fushi_history_page.dart: 1
-lib/src/pages/implementations/reader_fushi_page.dart: 1
 lib/src/pages/implementations/reader_history/dialogs.part.dart: 1
 lib/src/pages/implementations/reading_statistics_page.dart: 2
 lib/src/pages/implementations/series_shelf_card.dart: 1
@@ -48,15 +46,6 @@ lib/src/pages/implementations/web_video_fushi_page.dart: 3
 lib/src/pages/implementations/whats_new_page.dart: 2
 lib/src/pages/shared/library_section_tabs.dart: 10
 lib/src/pdf/pdf_search_sheet.dart: 1
-lib/src/reader/illustration_zoom_viewer.dart: 2
-lib/src/reader/reader_audiobook_panel.dart: 5
-lib/src/reader/reader_control_layout_editor.dart: 5
-lib/src/reader/reader_desktop_chrome.dart: 2
-lib/src/reader/reader_floating_ball.dart: 4
-lib/src/reader/reader_navigation_widgets.dart: 2
-lib/src/reader/reader_panel_chrome_kit.dart: 10
-lib/src/reader/reader_panel_kit.dart: 12
-lib/src/reader/reader_statistics_sheet.dart: 6
 lib/src/settings/settings_schema_appearance.dart: 2
 lib/src/settings/settings_schema_widgets.dart: 2
 lib/src/shortcuts/visual/key_cap_widget.dart: 1

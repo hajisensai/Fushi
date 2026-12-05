@@ -529,7 +529,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 本 helper 把这类目标重定向到其宿主文本章（该章虚拟页拥有那张内联图）；其余章号原样
   /// 返回（幂等——宿主本身绝不会被吸收）。spread map 未就绪或合并关闭时 no-op。
   int _resolveNavChapter(int index) {
-    final EpubSpreadMap? map = _spreadMap;
+    final EpubSpreadMap? map = _session.spreadMap;
     if (map == null) return index;
     if (!map.isAbsorbedImageChapter(index)) return index;
     final int virtual = map.virtualPageForChapter(index);
@@ -553,9 +553,9 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     String? preciseLocateJs,
   }) async {
     if (!mounted ||
-        _book == null ||
+        _session.book == null ||
         index < 0 ||
-        index >= _book!.chapters.length) {
+        index >= _session.book!.chapters.length) {
       return false;
     }
     if (_controller == null) {
@@ -574,7 +574,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // TODO-807（纵深防御）：被动（有声书跟随）导航绝不落到 EPUB 目录/nav 页——
     // 否则跨章会把用户甩到目录。manual=true 是用户显式跳章（TOC 点击 / 翻章
     // 按钮），保留其自由不拦。被动命中 nav 页直接保位（不加载、不归零）。
-    if (!manual && _book!.isChapterNav(index)) {
+    if (!manual && _session.book!.isChapterNav(index)) {
       return false;
     }
 
@@ -684,7 +684,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   // put (never pops a blank OS browser — see _openExternalUrl / BUG-097).
   Future<void> _handleInternalLinkUrl(String url) async {
     if (url.isEmpty) return;
-    final ({int chapterIndex, String? fragment})? link = _book
+    final ({int chapterIndex, String? fragment})? link = _session.book
         ?.resolveInternalLink(url);
     if (link != null) {
       // HBK-AUDIT-038: a same-document anchor (e.g. href="#note1") resolves to
@@ -815,8 +815,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// - SMIL / JSON 对齐：cue 自带的 `chapterHref` 精确等于该章 href。
   AudioCue? _firstCueOfSection(int index) {
     final AudiobookPlayerController? ctrl = _audiobook.controller;
-    if (ctrl == null || _book == null) return null;
-    if (index < 0 || index >= _book!.chapters.length) return null;
+    if (ctrl == null || _session.book == null) return null;
+    if (index < 0 || index >= _session.book!.chapters.length) return null;
     final AudioCue? byFragment = ctrl.sectionFirstCue(index);
     if (byFragment != null) return byFragment;
     final List<AudioCue> cues = ctrl.allBookCuesSnapshot;
@@ -827,7 +827,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         if (cue.sentenceIndex == firstSentence) return cue;
       }
     }
-    final String href = _book!.chapters[index].href;
+    final String href = _session.book!.chapters[index].href;
     for (final AudioCue cue in cues) {
       if (cue.chapterHref.trim() == href) return cue;
     }
@@ -839,7 +839,11 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     String? fragment, {
     bool manual = false,
   }) async {
-    if (_book == null || index < 0 || index >= _book!.chapters.length) return;
+    if (_session.book == null ||
+        index < 0 ||
+        index >= _session.book!.chapters.length) {
+      return;
+    }
     if (_controller == null) return;
 
     // TODO-1128：EPUB 内链目标是被吸收单图片章时重定向到宿主文本章章首（消除重复）。
@@ -923,36 +927,40 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     }
   }
 
+  /// 按当前排版设置重建会话的双页拼合表（设置没就绪时不动）。
   void _rebuildSpreadMap() {
-    if (_book == null || _settings == null) return;
-    _spreadMap = EpubSpreadMap.build(
-      book: _book!,
-      spreadMode: _settings!.spreadMode,
-      spreadDirection: _settings!.spreadDirection,
-      edgeMatchResults: _edgeMatchResults,
-      mergeImagePages: _settings!.mergeImagePages,
+    final ReaderSettings? settings = _settings;
+    if (settings == null) return;
+    _session.rebuildSpreadMap(
+      spreadMode: settings.spreadMode,
+      spreadDirection: settings.spreadDirection,
+      mergeImagePages: settings.mergeImagePages,
     );
   }
 
   Future<void> _initSpreadMap(FushiDatabase db) async {
-    if (_book == null || _settings == null) return;
+    if (_session.book == null || _settings == null) return;
     final String bookKey = widget.bookKey;
     if (_settings!.spreadMode == 'auto') {
-      _edgeMatchResults = await EpubSpreadAnalyzer.loadCached(db, bookKey);
+      _session.adoptEdgeMatchResults(
+        await EpubSpreadAnalyzer.loadCached(db, bookKey),
+      );
     }
     _rebuildSpreadMap();
 
-    if (_settings!.spreadMode == 'auto' && _edgeMatchResults == null) {
+    if (_settings!.spreadMode == 'auto' && _session.edgeMatchResults == null) {
       _runEdgeAnalysis(db, bookKey);
     }
   }
 
   Future<void> _runEdgeAnalysis(FushiDatabase db, String bookKey) async {
-    if (_book == null) return;
+    if (_session.book == null) return;
     try {
-      final Map<int, bool> results = await EpubSpreadAnalyzer.analyze(_book!);
+      final Map<int, bool> results = await EpubSpreadAnalyzer.analyze(
+        _session.book!,
+      );
       await EpubSpreadAnalyzer.saveCache(db, bookKey, results);
-      _edgeMatchResults = results;
+      _session.adoptEdgeMatchResults(results);
       _rebuildSpreadMap();
       if (mounted) _rebuild(() {});
     } catch (e, stack) {
@@ -965,9 +973,9 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     double progress = 0.0,
     bool manual = false,
   }) async {
-    if (_spreadMap == null) return;
-    if (virtualIndex < 0 || virtualIndex >= _spreadMap!.length) return;
-    final SpreadEntry entry = _spreadMap!.entryAt(virtualIndex);
+    if (_session.spreadMap == null) return;
+    if (virtualIndex < 0 || virtualIndex >= _session.spreadMap!.length) return;
+    final SpreadEntry entry = _session.spreadMap!.entryAt(virtualIndex);
     if (entry.isSpread) {
       await _navigateToSpread(entry);
     } else {
@@ -980,7 +988,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   }
 
   Future<void> _navigateToSpread(SpreadEntry entry) async {
-    if (_book == null || _controller == null || !entry.isSpread) return;
+    if (_session.book == null || _controller == null || !entry.isSpread) return;
 
     _progressPollTimer?.cancel();
     _studyClock.flush();
@@ -1001,21 +1009,23 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   }
 
   Future<void> _loadSpreadPage(SpreadEntry entry) async {
-    if (_book == null || !entry.isSpread) return;
+    if (_session.book == null || !entry.isSpread) return;
 
-    final String? srcA = _book!.chapterImageSrc(entry.chapterIndex);
-    final String? srcB = _book!.chapterImageSrc(entry.secondChapterIndex!);
+    final String? srcA = _session.book!.chapterImageSrc(entry.chapterIndex);
+    final String? srcB = _session.book!.chapterImageSrc(
+      entry.secondChapterIndex!,
+    );
     if (srcA == null || srcB == null) {
       await _loadChapterDirectly(entry.chapterIndex);
       return;
     }
 
     final String urlA = _resolveSpreadImageUrl(
-      _book!.chapters[entry.chapterIndex].href,
+      _session.book!.chapters[entry.chapterIndex].href,
       srcA,
     );
     final String urlB = _resolveSpreadImageUrl(
-      _book!.chapters[entry.secondChapterIndex!].href,
+      _session.book!.chapters[entry.secondChapterIndex!].href,
       srcB,
     );
 
@@ -1065,7 +1075,9 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         mimeType: 'text/html',
         encoding: 'utf-8',
         baseUrl: WebUri(
-          ReaderFushiSource.epubUrl(_book!.chapters[entry.chapterIndex].href),
+          ReaderFushiSource.epubUrl(
+            _session.book!.chapters[entry.chapterIndex].href,
+          ),
         ),
       );
     } catch (e) {
@@ -1081,9 +1093,9 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   }
 
   bool _hasChapterTurnTarget(String direction) {
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     if (book == null) return false;
-    final EpubSpreadMap? spreadMap = _spreadMap;
+    final EpubSpreadMap? spreadMap = _session.spreadMap;
     if (spreadMap != null) {
       final int currentVirtual = spreadMap.virtualPageForChapter(
         _currentChapter,
@@ -1158,7 +1170,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   }
 
   void _handlePageTurnLimit(String direction) {
-    if (_book == null) {
+    if (_session.book == null) {
       return;
     }
     // BUG-2424：本次导航由翻页触发。[_beginNavigation] 读它来决定要不要作废积压的
@@ -1168,7 +1180,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // BUG-369/TODO-656 诊断：跨章真正落子前记录方向与当前章号，便于对照「跳早了」。
     debugPrint(
       '[xchapter] handlePageTurnLimit dir=$direction '
-      'chapter=$_currentChapter spread=${_spreadMap != null}',
+      'chapter=$_currentChapter spread=${_session.spreadMap != null}',
     );
     _audiobook.controller?.noteManualReaderNavigation();
 
@@ -1177,13 +1189,13 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // 虚拟页，虚拟页翻页天然跳过它（前进落宿主正文顶部内联图，后退越过整段被吸收 run 到
     // 前一页），从源头消除「被吸收章被当独立页翻到 → 重复」。off 模式保留 manual=true 语义
     // （与旧裸 _navigateToChapter(manual:true) 一致）；spread 模式沿用 manual=false。
-    if (_spreadMap != null) {
-      final int currentVirtual = _spreadMap!.virtualPageForChapter(
+    if (_session.spreadMap != null) {
+      final int currentVirtual = _session.spreadMap!.virtualPageForChapter(
         _currentChapter,
       );
       final bool manual = _settings?.spreadMode == 'off';
       if (direction == 'forward') {
-        if (currentVirtual + 1 < _spreadMap!.length) {
+        if (currentVirtual + 1 < _session.spreadMap!.length) {
           _navigateToVirtualPage(currentVirtual + 1, manual: manual);
         }
       } else {
@@ -1200,7 +1212,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
 
     // 兜底：spread map 尚未构建（book/settings 未就绪，翻页前罕见）时退回裸翻章。
     if (direction == 'forward') {
-      if (_currentChapter < _book!.chapters.length - 1) {
+      if (_currentChapter < _session.book!.chapters.length - 1) {
         _navigateToChapter(_currentChapter + 1, manual: true);
       }
     } else {
@@ -1397,8 +1409,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 拉到该章在全书中的章首位置（封面≈全书 0%），而不是沿用上一章旧百分比。只动进度
   /// 显示字段，不碰 DB 落库 / session 字数累计（图片页无章内文本进度可言）。
   void _applyImagePageProgressFallback() {
-    if (!mounted || _book == null) return;
-    if (!_book!.isImageOnlyChapter(_currentChapter)) return;
+    if (!mounted || _session.book == null) return;
+    if (!_session.book!.isImageOnlyChapter(_currentChapter)) return;
     final ({int currentChars, int totalChars})? anchor =
         imagePageProgressAnchor(
           chapterIndex: _currentChapter,
@@ -1458,28 +1470,26 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 这一刻允许写 `reader_positions`（[ReadingPositionHost.acceptsPositionWrites]）。
   ///
   /// BUG-459: 临时浏览跳转（收藏句 / 制卡历史跳回原文）整页生命周期内不落盘——保住
-  /// 用户真实阅读进度，不被跳转锚覆盖。v82：位置键 = EpubBooks.uid（[_bookUid]，开书
+  /// 用户真实阅读进度，不被跳转锚覆盖。v82：位置键 = EpubBooks.uid（[_session.uid]，开书
   /// 定位时解析）。uid 缺失（书行不在库——正常路径 init 早已 pop，此处仅防御）时跳过
   /// 写入，不拿 bookKey 兜底造永远 JOIN 不上的孤儿行。防抖落库与退出 flush 都经
   /// [ReadingPositionDriver] 汇聚到这一处判断。
   bool get _acceptsPositionWrites =>
-      !_suppressPositionPersist && _bookUid != null;
+      !_suppressPositionPersist && _session.uid != null;
 
-  /// 开书读到存档 [opened] 后为本书开进度会话（[_bookUid] 缺失时不开，位置读写跳过）。
+  /// 开书读到存档 [opened] 后为本书开进度会话（[_session.uid] 缺失时不开，位置读写跳过）。
   void _openProgressSession(FushiDatabase db, ReaderPosition? opened) {
-    unawaited(_progressSession?.close());
-    final String? bookUid = _bookUid;
-    if (bookUid == null) {
-      _progressSession = null;
-      return;
-    }
-    final ReaderProgressSession session = ReaderProgressStore(db).openSession(
-      bookUid,
-      opened: opened,
-      anchorOf: (ReaderPosition row) => _charAnchorOf(row.charOffset),
-      onExternalLanding: _onExternalLanding,
+    final String? bookUid = _session.uid;
+    _session.replaceProgress(
+      bookUid == null
+          ? null
+          : ReaderProgressStore(db).openSession(
+              bookUid,
+              opened: opened,
+              anchorOf: (ReaderPosition row) => _charAnchorOf(row.charOffset),
+              onExternalLanding: _onExternalLanding,
+            ),
     );
-    _progressSession = session;
   }
 
   /// 别的写者（互联 / 云同步 / Kavita）落到本书的位置。按进度仓的同一条裁决：本页
@@ -1487,8 +1497,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 规则胜出。此刻位置不归视口管（有声书跟读 / 歌词模式、临时浏览、恢复在飞、正文
   /// 没就绪）时不跳，基线也不动——没动过的位置照样不会在关书时盖掉外部落地。
   void _onExternalLanding(ReaderPosition landed) {
-    final ReaderProgressSession? session = _progressSession;
-    final EpubBook? book = _book;
+    final ReaderProgressSession? session = _session.progress;
+    final EpubBook? book = _session.book;
     if (session == null || book == null || !mounted) return;
     final ReadingAnchor? here = _position.state.committed;
     if (here == null) return;
@@ -1545,7 +1555,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     final int section = anchor.section;
     final double progress = anchor.progress;
     final int charOffset = anchor.charOffset;
-    final String? bookUid = _bookUid;
+    final String? bookUid = _session.uid;
     if (bookUid == null) return;
 
     // BUG-162/BUG-285：量化 + 精确锚取舍已凿进纯函数 readerPositionSaveArgs
@@ -1557,7 +1567,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       'section=$section normOffset=${saveArgs.normCharOffset} '
       'charOffset=$charOffset',
     );
-    final ReaderProgressSession? session = _progressSession;
+    final ReaderProgressSession? session = _session.progress;
     if (session == null) return;
     try {
       final ReaderProgressOutcome outcome = await session.commit(
@@ -1569,7 +1579,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       // 本来就是（[ReaderProgressAligned]）照常往下走——位置在位。
       if (!outcome.inPlace) return;
       // Kavita 绑定书：位置落库后转发给进度同步（防抖上报；非绑定书为 null）。
-      _kavitaSync?.onPositionSaved(section);
+      _session.kavitaSync?.onPositionSaved(section);
     } catch (e, stack) {
       // fail-open：本次位置未落盘（后续 debounce/flush 会重试），补日志便于诊断。
       ErrorLogService.instance.log('ReaderFushi._persistPosition', e, stack);
@@ -1580,7 +1590,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // 绝不覆盖用户手动标记/取消的状态。手动翻页与有声书自动推进到末章末句都汇聚
     // _persistPosition，故两条路径统一由此接线；临时跳转已被上方 _suppressPositionPersist
     // 提前返回，不会误触发。widget.bookKey 即当前书（有声书会话为其配对 EpubBooks 行）。
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     final bool completed =
         book != null &&
         book.chapters.isNotEmpty &&

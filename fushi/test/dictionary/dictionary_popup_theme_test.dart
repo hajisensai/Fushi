@@ -134,7 +134,7 @@ void main() {
       readerDark: false,
       buildColorScheme: eink ? buildEinkColorScheme : purple,
       textTheme: const TextTheme(),
-      glassDesign: glassDesign,
+      designSystemInputs: FushiDesignSystemInputs(glassDesign: glassDesign),
       lyricsCoverScheme: cover,
     );
 
@@ -217,8 +217,10 @@ void main() {
       readerDark: readerDark,
       buildColorScheme: eink ? buildEinkColorScheme : blue,
       textTheme: const TextTheme(),
-      glassDesign: true,
-      glass: FushiGlassMaterial.minimal,
+      designSystemInputs: FushiDesignSystemInputs(
+        glassDesign: true,
+        glass: FushiGlassMaterial.minimal,
+      ),
       lyricsMode: lyricsMode,
     );
 
@@ -267,8 +269,10 @@ void main() {
         readerDark: false,
         buildColorScheme: blue,
         textTheme: const TextTheme(),
-        glassDesign: true,
-        glass: FushiGlassMaterial.minimal,
+        designSystemInputs: FushiDesignSystemInputs(
+          glassDesign: true,
+          glass: FushiGlassMaterial.minimal,
+        ),
       );
       expect(off.theme.colorScheme, baseline.theme.colorScheme);
       expect(off.theme.colorScheme.brightness, Brightness.light);

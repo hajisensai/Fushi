@@ -65,12 +65,12 @@ import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/reader/reader_panel_skin.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 export 'package:fushi/src/reader/reader_stats_position.dart';
 
@@ -768,7 +768,8 @@ Widget _cardHeading(
   ReaderPanelCardTone tone, {
   EdgeInsets padding = EdgeInsets.zero,
 }) {
-  if (tone == ReaderPanelCardTone.neutral || isGlassDesign(context)) {
+  if (ReaderPanelSkin.of(context).resolveTone(tone) ==
+      ReaderPanelCardTone.neutral) {
     return ReaderPanelSectionLabel(label, padding: padding);
   }
   final ThemeData theme = Theme.of(context);
@@ -811,15 +812,17 @@ class _SessionHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
     final ColorScheme cs = theme.colorScheme;
     const ReaderPanelCardTone tone = ReaderPanelCardTone.emphasis;
     final Color onSurface = ReaderPanelCard.foregroundFor(context, tone);
-    final Color subtle = glass
-        ? appleColorsOf(context).secondaryLabel
+    // 有色卡上取卡面前景的淡色；Apple 不画彩色卡（按中性卡取次要文字色）。
+    final Color subtle =
+        ReaderPanelSkin.of(context).resolveTone(tone) ==
+            ReaderPanelCardTone.neutral
+        ? FushiRoleColors.of(context).secondaryLabel
         : cs.onPrimaryContainer.withValues(alpha: 0.72);
     final Color dot = session.active
-        ? (glass ? appleColorsOf(context).accent : cs.primary)
+        ? FushiRoleColors.of(context).accent
         : subtle;
     final Duration fade = fushiMotionDuration(context, FushiMotion.short);
     // 单位取自带数字的现有文案（17 种语言都是「$n 单位」形态），不新增 i18n key。
@@ -920,23 +923,26 @@ class _SessionPauseButton extends StatelessWidget {
   final bool active;
   final VoidCallback onPressed;
 
+  String get _tooltip =>
+      active ? t.reader_stats_clock_pause : t.reader_stats_clock_resume;
+
+  IconData get _icon => active ? Icons.pause_rounded : Icons.play_arrow_rounded;
+
   @override
-  Widget build(BuildContext context) {
-    final String tooltip = active
-        ? t.reader_stats_clock_pause
-        : t.reader_stats_clock_resume;
-    final IconData icon = active
-        ? Icons.pause_rounded
-        : Icons.play_arrow_rounded;
-    if (isGlassDesign(context)) {
-      return FushiPressScale(
-        child: FushiIconButtonControl.filled(
-          icon: FushiIcon(icon),
-          tooltip: tooltip,
-          onPressed: onPressed,
-        ),
-      );
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    material: _buildMaterial,
+    apple: (_) => FushiPressScale(
+      child: FushiIconButtonControl.filled(
+        icon: FushiIcon(_icon),
+        tooltip: _tooltip,
+        onPressed: onPressed,
+      ),
+    ),
+  );
+
+  Widget _buildMaterial(BuildContext context) {
+    final String tooltip = _tooltip;
+    final IconData icon = _icon;
     final ColorScheme cs = Theme.of(context).colorScheme;
     final Widget glyph = AnimatedSwitcher(
       duration: fushiMotionDuration(context, FushiMotion.short),
@@ -1128,17 +1134,15 @@ class _MetricTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
+    final FushiRoleColors roles = FushiRoleColors.of(context);
     final Color fg = ReaderPanelCard.foregroundFor(context, tone);
-    final bool tinted = !glass && tone != ReaderPanelCardTone.neutral;
-    final Color accent = glass
-        ? appleColorsOf(context).accent
-        : (tinted ? fg : theme.colorScheme.primary);
-    final Color label = glass
-        ? appleColorsOf(context).secondaryLabel
-        : (tinted
-              ? fg.withValues(alpha: 0.75)
-              : theme.colorScheme.onSurfaceVariant);
+    final bool tinted =
+        ReaderPanelSkin.of(context).resolveTone(tone) !=
+        ReaderPanelCardTone.neutral;
+    final Color accent = tinted ? fg : roles.accent;
+    final Color label = tinted
+        ? fg.withValues(alpha: 0.75)
+        : roles.secondaryLabel;
     return ReaderPanelCard(
       tone: tone,
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -1189,7 +1193,6 @@ class _WeekChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
     final bool empty = days.every(
       (ReaderBookDayStat d) => (byTime ? d.ms : d.chars) <= 0,
     );
@@ -1231,10 +1234,10 @@ class _WeekChart extends StatelessWidget {
             labelEvery: 2,
             valueOf: byTime ? statMsValue : statCharsValue,
             axisScaleOf: byTime ? statDurationAxisScale : statCountAxisScale,
-            barColor: glass
-                ? appleColorsOf(context).accent
-                : theme.colorScheme.primary,
-            barRadius: Radius.circular(glass ? 4 : 8),
+            barColor: FushiRoleColors.of(context).accent,
+            barRadius: Radius.circular(
+              ReaderPanelSkin.of(context).chartBarRadius,
+            ),
             labelColor: theme.colorScheme.onSurfaceVariant,
             labelStyle: labelStyle,
           ),
@@ -1268,13 +1271,12 @@ class _PositionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
+    final ReaderPanelSkin skin = ReaderPanelSkin.of(context);
     final double? ratio = readerProgressRatio(current: current, total: total);
     final Color fg = ReaderPanelCard.foregroundFor(context, tone);
-    final Color secondary = glass
-        ? appleColorsOf(context).secondaryLabel
-        : fg.withValues(alpha: 0.75);
-    final bool tertiaryCard = !glass && tone == ReaderPanelCardTone.tertiary;
+    final Color secondary = skin.toneSecondary(fg);
+    final bool tertiaryCard =
+        skin.resolveTone(tone) == ReaderPanelCardTone.tertiary;
     final Color? progressColor = tertiaryCard
         ? theme.colorScheme.tertiary
         : null;

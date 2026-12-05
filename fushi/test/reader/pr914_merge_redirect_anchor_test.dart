@@ -43,7 +43,7 @@ void main() {
     final String navBlock = _slice(
       nav,
       'final int resolvedChapter = _resolveNavChapter(index);',
-      'if (!manual && _book!.isChapterNav(index))',
+      'if (!manual && _session.book!.isChapterNav(index))',
     );
     expect(navBlock, contains('progress = 0.0;'));
     expect(navBlock, contains('charOffset = null;'));
