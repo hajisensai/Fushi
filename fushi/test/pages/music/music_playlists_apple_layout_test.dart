@@ -13,7 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_browse_widgets.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_list_layout.dart';
 import 'package:fushi/src/pages/implementations/music/music_library_page.dart';

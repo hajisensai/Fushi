@@ -30,6 +30,7 @@ import 'package:fushi/src/media/video/video_subtitle_sync_row.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart'
     show readerSideSheetWidth;
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/settings/settings_destination.dart' show VideoGroup;
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';

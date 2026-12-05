@@ -1,7 +1,7 @@
 // 窗口级系统材质（Windows 11 Mica / macOS vibrancy）与组件悬浮面材质解耦的守卫。
 //
 // 所有者 2026-10-13 拍板：Apple（Cupertino）设计系统组件悬浮面去玻璃改实色
-// （`ThemeNotifier.glassMaterialTier` 钉成 off），但窗口级 Mica / vibrancy 保留。
+// （`DesignSystemPreference.glassMaterialTier` 钉成 off），但窗口级 Mica / vibrancy 保留。
 // 回归原样：`main.dart` 曾按 `glassMaterialOf(context) != off` 决定要不要开 Mica，
 // 材质档钉成 off 之后 Apple 用户的 Mica / vibrancy 被整体静默关掉——没有报错，
 // 只有窗口背景从系统材质变成了实色。
@@ -11,7 +11,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/system_transparency.dart';
 import 'package:material_ui/material_ui.dart';

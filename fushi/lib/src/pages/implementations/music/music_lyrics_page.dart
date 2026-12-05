@@ -100,8 +100,7 @@ import 'package:fushi/src/mining/immersion_mining_engine.dart'
 import 'package:fushi/src/mining/mining_playback_volume_gain.dart'
     show musicMiningClipGainDb;
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/theme_notifier.dart'
-    show rethemeFushiWithScheme;
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/second_screen/companion/companion_context.dart'

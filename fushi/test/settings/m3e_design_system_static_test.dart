@@ -879,18 +879,21 @@ class AnotherPopupPart {
       'lib/src/pages/implementations/music/music_lyric_visualizer_view.dart':
           kLyricVisualizerSceneContent,
       'lib/src/models/theme_notifier.dart':
-          'Theme preview content intentionally displays generated surface '
-          'roles. buildFushiThemeData is also the ThemeData source for both '
-          'design systems: the component themes it builds (input decoration '
-          'radius MD3 12 / Apple 10, Apple HIG text sizes for buttons, tabs, '
-          'list tiles, app bars) ARE the shared tokens pages read through '
-          'Theme.of — same reviewed exception class as fushi_design_tokens.',
-      'lib/src/models/fushi_m3e_misc_themes.dart':
+          'Color-scheme source: buildFushiColorScheme / the surface ladders '
+          'generate the ColorScheme surface roles themselves (and the theme '
+          'preview displays them) — the roles are the output, not page chrome.',
+      'lib/src/utils/adaptive/fushi_theme_factory.dart':
+          'buildFushiThemeData is the ThemeData source for both design '
+          'systems: the component themes it builds (input decoration radius '
+          'MD3 12 / Apple 10, Apple HIG text sizes for buttons, tabs, list '
+          'tiles, app bars) ARE the shared tokens pages read through Theme.of '
+          '— same reviewed exception class as fushi_design_tokens.',
+      'lib/src/utils/adaptive/fushi_m3e_misc_themes.dart':
           'M3E component-theme source split out of buildFushiThemeData '
           '(snackbar / tooltip / badge / scrollbar / date-time picker): the '
           'surface roles and the badge label size (M3E label-small 11) it '
           'writes ARE the component themes pages consume through Theme.of — '
-          'same reviewed exception class as theme_notifier.',
+          'same reviewed exception class as fushi_theme_factory.',
       'lib/src/utils/fushi_color_roles.dart':
           'M3E color-role helper (ColorScheme extension): containerOf maps '
           'FushiTone.neutral to surfaceContainerHighest — it is the shared '
@@ -1731,14 +1734,20 @@ class AnotherPopupPart {
         'surfaceContainerLowest',
         'fontSize:',
       },
-      'lib/src/models/fushi_m3e_misc_themes.dart': <String>{
+      'lib/src/utils/adaptive/fushi_m3e_misc_themes.dart': <String>{
         'surfaceContainerHigh',
         'surfaceContainerHighest',
       },
       'lib/src/utils/fushi_color_roles.dart': <String>{
         'surfaceContainerHighest',
       },
-      'lib/src/models/theme_notifier.dart': <String>{'fontSize:'},
+      'lib/src/models/theme_notifier.dart': <String>{
+        'surfaceContainerLow',
+        'surfaceContainerLowest',
+        'surfaceContainerHigh',
+        'surfaceContainerHighest',
+      },
+      'lib/src/utils/adaptive/fushi_theme_factory.dart': <String>{'fontSize:'},
       'lib/src/pages/implementations/anime_download_dialog.dart': <String>{
         'VisualDensity.compact',
       },

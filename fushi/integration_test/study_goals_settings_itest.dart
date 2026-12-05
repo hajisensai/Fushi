@@ -213,8 +213,12 @@ void main() {
       for (final _Look look in _looks) {
         final String p = look.name;
         await _step('$p-apply', () async {
-          await appModel.themeNotifier.setDesignSystem(look.design);
-          await appModel.themeNotifier.setGlassMaterial(look.glass);
+          await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+            look.design,
+          );
+          await appModel.themeNotifier.designSystemPreference.setGlassMaterial(
+            look.glass,
+          );
           await appModel.themeNotifier.setEinkMode(look.eink);
           await _settle(tester, 10);
         });
@@ -260,8 +264,12 @@ void main() {
           await _settle(tester);
         });
       }
-      await appModel.themeNotifier.setDesignSystem('auto');
-      await appModel.themeNotifier.setGlassMaterial(FushiGlassMaterial.off);
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        'auto',
+      );
+      await appModel.themeNotifier.designSystemPreference.setGlassMaterial(
+        FushiGlassMaterial.off,
+      );
       await appModel.themeNotifier.setEinkMode(false);
       _log('errors: ${errors.length}');
       for (final String e in errors.take(10)) {

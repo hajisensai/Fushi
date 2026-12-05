@@ -204,9 +204,10 @@ Future<void> applyUpdateChannel(AppModel appModel, String value) async {
 }
 
 Widget buildDesignSystemSelector(SettingsContext settingsContext) {
-  // 选项与读写同出 design_system_preference.dart（设置索引共用）；读到的值已由
-  // ThemeNotifier 归一，恒落在选项内。
-  final ThemeNotifier notifier = settingsContext.appModel.themeNotifier;
+  // 选项出自 design_system_preference.dart（设置索引共用），读写经设计系统偏好的
+  // 持有方；读到的值已归一，恒落在选项内。
+  final DesignSystemPreference preference =
+      settingsContext.appModel.themeNotifier.designSystemPreference;
   return AdaptiveSettingsSegmentedRow<String>(
     title: t.design_system_label,
     subtitle: t.design_system_hint,
@@ -219,9 +220,9 @@ Widget buildDesignSystemSelector(SettingsContext settingsContext) {
           tooltip: choice.label,
         ),
     ],
-    selected: designSystemPreferenceOf(notifier),
+    selected: designSystemPreferenceOf(preference),
     onChanged: (String value) async {
-      await setDesignSystemPreference(notifier, value);
+      await setDesignSystemPreference(preference, value);
       settingsContext.refresh();
     },
   );

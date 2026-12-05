@@ -5,8 +5,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart'
     show lyricsPlayerIsWide;
 import 'package:fushi/src/media/video/video_remote_control_layout.dart';
-import 'package:fushi/src/models/theme_notifier.dart'
-    show rethemeFushiWithScheme;
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/video_remote/video_remote_control_card.dart';
 import 'package:fushi/src/pages/implementations/video_remote/video_remote_favorites_view.dart';
 import 'package:fushi/src/pages/implementations/video_remote/video_remote_models.dart';

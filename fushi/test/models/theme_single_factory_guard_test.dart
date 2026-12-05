@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_theme.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -25,7 +26,8 @@ void main() {
       r'(?<![A-Za-z0-9_])ThemeData(\.(light|dark))?\(',
     );
     final RegExp seedShortcut = RegExp(r'colorSchemeSeed\s*:');
-    const String factoryFile = 'lib/src/models/theme_notifier.dart';
+    const String factoryFile =
+        'lib/src/utils/adaptive/fushi_theme_factory.dart';
 
     test('除 $factoryFile 外不得手写 ThemeData( / colorSchemeSeed', () {
       final List<String> offenders = <String>[];

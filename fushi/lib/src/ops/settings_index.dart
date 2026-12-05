@@ -83,14 +83,18 @@ final Map<String, SettingsIndexVirtual> settingsIndexVirtuals =
       // buildDesignSystemSelector（settings_actions.dart）：选项与读写同出
       // design_system_preference.dart。
       'appearance.design_system': SettingsIndexVirtual(
-        read: (AppModel appModel) =>
-            designSystemPreferenceOf(appModel.themeNotifier),
+        read: (AppModel appModel) => designSystemPreferenceOf(
+          appModel.themeNotifier.designSystemPreference,
+        ),
         options: (AppModel _) => <(String, String)>[
           for (final DesignSystemChoice choice in designSystemChoices())
             (choice.value, choice.label),
         ],
         write: (SettingsContext context, String value) =>
-            setDesignSystemPreference(context.appModel.themeNotifier, value),
+            setDesignSystemPreference(
+              context.appModel.themeNotifier.designSystemPreference,
+              value,
+            ),
       ),
       // buildBrightnessSelector（settings_actions.dart）。
       'appearance.brightness': SettingsIndexVirtual(

@@ -1,7 +1,7 @@
 // 复习卡面的设计系统令牌（SrsCardTokens）与它生成的卡面注入变量：MD3 与 Apple 两套各自
 // 映射（表面色阶 / 圆角 / 字阶倍率 / 间距），切换设计系统时注入值跟着变。
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_card_tokens.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';

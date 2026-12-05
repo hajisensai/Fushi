@@ -14,7 +14,7 @@ import 'package:fushi/src/media/import/import_collage_page.dart';
 import 'package:fushi/src/media/import/import_page_layout.dart';
 import 'package:fushi/src/media/import/import_source_blocks.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/dictionary_import_surface.dart';
 import 'package:fushi/src/pages/implementations/library_layout/apple/apple_sidebar_library_section.dart';
 import 'package:fushi/src/pages/implementations/library_layout/library_chrome_spec.dart';

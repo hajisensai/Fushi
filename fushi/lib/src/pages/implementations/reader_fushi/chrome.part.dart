@@ -4175,8 +4175,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
       readerDark: _isReaderThemeDark,
       buildColorScheme: appModel.themeNotifier.buildColorScheme,
       textTheme: appModel.textTheme,
-      glassDesign: appModel.themeNotifier.designSystem == 'glass',
-      glass: appModel.themeNotifier.glassMaterial,
+      glassDesign:
+          appModel.themeNotifier.designSystemPreference.designSystem == 'glass',
+      glass: appModel.themeNotifier.designSystemPreference.glassMaterial,
       monochromeAccent: appModel.themeNotifier.appThemeKey == 'system-theme',
       shell: appModel.themeNotifier.shellTheme,
       // 歌词模式：弹窗跟歌词页同一份封面取色 scheme（MD3）；退出后这里回到 null，
