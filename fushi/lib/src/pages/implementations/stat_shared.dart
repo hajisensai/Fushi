@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
+import 'package:fushi/src/pages/implementations/stat_chart_entrance.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_day_reset_hour_dialog.dart';
 import 'package:fushi/src/pages/implementations/stat_hourly_breakdown.dart';
@@ -611,34 +612,6 @@ Object statDayDataSignature(List<StatDayData> data) {
     ms,
     chars,
   );
-}
-
-/// 图表进场动画（2026-10 统计中心重设计）：把 0→1 的进度喂给 [builder]，柱高 /
-/// 环弧随之长满。时长取 [FushiMotion.long]、曲线 [FushiMotion.enter]——两套设计
-/// 系统共用；墨水屏 / 系统「减弱动态效果」下 [fushiMotionDuration] 归零，图表
-/// 直接画满。[replayKey] 变化时重播一次。
-class StatChartEntrance extends StatelessWidget {
-  const StatChartEntrance({
-    required this.replayKey,
-    required this.builder,
-    super.key,
-  });
-
-  final Object replayKey;
-  final Widget Function(BuildContext context, double progress) builder;
-
-  @override
-  Widget build(BuildContext context) {
-    final Duration duration = fushiMotionDuration(context, FushiMotion.long);
-    return TweenAnimationBuilder<double>(
-      key: ValueKey<Object>(replayKey),
-      tween: Tween<double>(begin: duration == Duration.zero ? 1 : 0, end: 1),
-      duration: duration,
-      curve: FushiMotion.enter,
-      builder: (BuildContext context, double value, Widget? _) =>
-          builder(context, value),
-    );
-  }
 }
 
 /// v76 读取端身份分组（v39「读取端按 title 回退」的成文契约）：把带可空身份的

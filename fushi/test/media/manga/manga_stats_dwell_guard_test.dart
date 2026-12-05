@@ -40,6 +40,12 @@ void main() {
       'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n'),
   );
+  // 来源回看转正常阅读归 MangaSourceReviewController（第 6 批）。
+  final String review = maskComments(
+    File(
+      'lib/src/media/manga/reader/page/manga_source_review_controller.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n'),
+  );
   final String study = maskComments(
     File(
       'lib/src/media/manga/reader/page/manga_study_session.dart',
@@ -102,11 +108,11 @@ void main() {
     expect('_study.arrive('.allMatches(src).length, 0);
     // 装载（本地卷 / 已下载的在线章 / 在线直读章共用 _presentPayload，阅读器
     // 只有这一条装载路径）/ recordProgress / spread↔webtoon 切换 / 卡片来源
-    // 回看转正常阅读（_onSourceReviewChanged：回看态不计统计，用户点「继续阅读」
+    // 回看转正常阅读（MangaSourceReviewController：回看态不计统计，用户点「继续阅读」
     // 那一刻才建时钟并把当前页交给账本）。
     // 第五个入口（2026-09-22）：阅读器设置面板改完阅读模式后的重新应用
     // （`MangaReaderSettingsController.reapply`）——与顶栏切换同一语义，同样是位置落定。
-    // 页面：装载（loaderHostAdoptChapter）+ 回看转正常阅读；导航：recordProgress /
+    // 页面：装载（loaderHostAdoptChapter）+ 回看转正常阅读（reviewHostStartReading）；导航：recordProgress /
     // spread↔webtoon 切换 / 设置重应用后的重排（reloadAfterPreferences）。
     expect(
       '_nav.noteVisiblePages();'.allMatches(src).length +
@@ -126,7 +132,11 @@ void main() {
       );
     }
     expect(
-      _functionSource(src, '  void _onSourceReviewChanged() {', '\n  }\n'),
+      _functionSource(review, '  void _onSessionChanged() {', '\n  }\n'),
+      contains('_host.reviewHostStartReading();'),
+    );
+    expect(
+      _functionSource(src, '  void reviewHostStartReading() {', '\n  }\n'),
       contains('_nav.noteVisiblePages();'),
     );
   });

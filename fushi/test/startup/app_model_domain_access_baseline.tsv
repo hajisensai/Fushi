@@ -69,7 +69,7 @@ lib/src/media/manga/library/manga_book_ocr.dart	2
 lib/src/media/manga/library/manga_series_page.dart	13
 lib/src/media/manga/manga_library_page.dart	1
 lib/src/media/manga/manga_ocr_provider.dart	3
-lib/src/media/manga/manga_ocr_wizard_engines.dart	12
+lib/src/media/manga/manga_ocr_wizard_engines_assembly.dart	12
 lib/src/media/manga/ocr/ocr_llm_default_consent.dart	4
 lib/src/media/manga/online/mokuro_moe_catalog_page.dart	1
 lib/src/media/manga/online/mokuro_moe_source_row.dart	3

@@ -15,7 +15,6 @@ import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart'
     show Consumer, WidgetRef;
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/source_review_session.dart';
@@ -48,8 +47,6 @@ import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart';
 import 'package:fushi/src/media/manga/library/manga_adjacent_chapter.dart';
 import 'package:fushi/src/media/manga/mihon/online_manga_reader_session.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
-import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
-import 'package:fushi/src/media/manga/reader/manga_chapter_navigation_guard.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/media/manga/panel_detection.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
@@ -74,6 +71,12 @@ import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart'
         fushiTitleBarColorsOn;
 import 'package:fushi/src/media/manga/download/manga_download_service.dart'
     show MangaDownloadService;
+import 'package:fushi/src/media/manga/reader/page/manga_barrier_forwarder.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_chapter_not_downloaded_view.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_floating_ball_scene.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_profile_resolver.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_source_review_controller.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_statistics_controller.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_chapter_loader.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_chapter_prefetcher.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_page_resource_server.dart';
@@ -103,8 +106,6 @@ import 'package:fushi/src/media/manga/reader/page/manga_controller_lookup_target
 import 'package:fushi/src/media/manga/manga_ocr_settings_wiring.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_study_stats.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
-import 'package:fushi/src/reader/reader_statistics_sheet.dart';
-import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show GamepadButtonIntent;
@@ -120,10 +121,6 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.da
     show DictionaryPopupInputSpec, dictionaryPopupInputSpecArrowPageTurn;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/media/manga/library/manga_resume_point.dart';
-import 'package:fushi/src/reader/reader_desktop_chrome.dart'
-    show ReaderHeaderAction, ReaderSideSheetSide, showReaderSideSheet;
-import 'package:fushi/src/floating_ball/floating_ball_config.dart';
-import 'package:fushi/src/floating_ball/floating_ball_scene.dart';
 import 'package:fushi/src/reader/reader_selection_data.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
@@ -132,8 +129,6 @@ import 'package:fushi/src/stats/study_clock_run_gate.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart'
     show MethodChannelSystemOcr, SystemOcrModelSetup;
@@ -144,7 +139,6 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 import 'package:fushi/src/media/video/video_exit_flush.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart';
-import 'package:fushi/src/media/manga/download/online_manga_download_gate.dart';
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 
 /// 正文 WebView 的 `preventGestureDelay`：iOS 上触摸直接进 WKWebView，不经 Flutter
@@ -252,7 +246,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         MangaUpscaleGlueHost,
         MangaReadAloudPageHost,
         MangaCompanionHost,
-        MangaControllerLookupHost {
+        MangaControllerLookupHost,
+        MangaSourceReviewHost,
+        MangaStatisticsHost,
+        MangaBarrierHost {
   InAppWebViewController? _controller;
 
   @override
@@ -261,14 +258,19 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   ModuleId? get lookupHostModule => ModuleId.manga;
 
-  /// BUG-2553：查词弹窗开着时全屏 dismiss barrier 盖在 WebView 之上，barrier 收到的
-  /// 是**全局**指针坐标；要转发给覆盖层选字，必须用 WebView 自己的 RenderBox 逆映成
-  /// WebView 局部（CSS）坐标——WebView 在页面 Stack 里可能被 chrome/安全区挤过，
-  /// 原点 ≠ barrier 原点。挂在死亡守卫 [WebViewDeathGuard] 的重建子树**外面**：
-  /// GlobalKey 若挂在重建子树里，重建时元素会被 reparent 复用，WebView 就不是新的了。
-  final GlobalKey _webViewHostKey = GlobalKey(debugLabel: 'manga_webview_host');
-  double _barrierHoverLastDx = -1;
-  double _barrierHoverLastDy = -1;
+  /// 查词弹窗开着时 barrier 上的点按 / 悬停转发到 WebView 覆盖层，见
+  /// [MangaBarrierForwarder]。
+  late final MangaBarrierForwarder _barrier;
+
+  /// 来源回看会话监听与「转为正常阅读」续读，见 [MangaSourceReviewController]。
+  late final MangaSourceReviewController _review;
+
+  /// 学习计时手动暂停与统计侧栏，见 [MangaStatisticsController]。
+  late final MangaStatisticsController _stats;
+
+  /// Profile 绑定（作品 > 媒体类型 > 语言 > 默认），见 [MangaProfileResolver]。
+  late final MangaProfileResolver _profile;
+
   EpubBookRow? _bookRow;
 
   /// 桌面控制通道遥控面（见 [_MangaPageSessionRemote]）。
@@ -472,7 +474,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   // ── MangaProgressHost ───────────────────────────────────────────────
 
   @override
-  bool get progressSuspended => _sourceReviewActive;
+  bool get progressSuspended => _review.active;
 
   @override
   String? get progressBookUid => _bookUid;
@@ -594,17 +596,12 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       panels: _panels,
       matchSearch: ref.read(dictionaryLookupProvider),
     );
-    _controllerLookup = MangaControllerLookupTarget(
-      host: this,
-      navigator: _nav,
-      prefs: prefs,
-    )..attach();
     _input = MangaReaderInputController(host: this);
     _chrome.addListener(_onChromeChanged);
     _study = MangaStudySession(
       startMode: prefs.readerStudyClockStartMode,
       payload: () => _payload,
-      suspended: () => _sourceReviewActive,
+      suspended: () => _review.active,
     );
     _progress = MangaProgressRecorder(
       host: this,
@@ -654,6 +651,41 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       bookKey: widget.bookKey,
     );
     _nav.page.addListener(_onReaderPageChanged);
+    _controllerLookup = MangaControllerLookupTarget(
+      host: this,
+      navigator: _nav,
+      prefs: prefs,
+    )..attach();
+    _review = MangaSourceReviewController(
+      host: this,
+      loader: _loader,
+      progress: _progress,
+      study: _study,
+      bookKey: widget.bookKey,
+      openedForReview: widget.sourceReview != null,
+    );
+    _stats = MangaStatisticsController(
+      host: this,
+      study: _study,
+      loader: _loader,
+      navigator: _nav,
+      review: _review,
+      database: appModelNoUpdate.database,
+      bookKey: widget.bookKey,
+    );
+    _barrier = MangaBarrierForwarder(host: this);
+    _profile = MangaProfileResolver(
+      database: appModelNoUpdate.database,
+      bookKey: widget.bookKey,
+      enterWorkSession: (String? languageTag) => ref
+          .read(profileViewModelProvider.notifier)
+          .enterWorkSession(
+            owner: this,
+            bookUid: widget.bookKey,
+            languageTag: languageTag,
+            mediaType: ProfileMediaKind.manga,
+          ),
+    );
     _readAloud = MangaReadAloudSupport(
       host: this,
       navigator: _nav,
@@ -739,42 +771,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // TODO-2936：应用「漫画」媒体类型 / 本书 book 级的 Profile 绑定（与 EPUB/
     // 视频阅读器同范式：非致命、与开书链并行；漫画的 bookKey 就是 Profile 的
     // book 级 entryKey，见 book_format_convert.dart 的身份说明）。
-    unawaited(_resolveAndApplyMangaProfile());
+    unawaited(_profile.resolveAndApply());
   }
-
-  /// 解析并应用 Profile 绑定（逐叶子：作品 > 'manga' 媒体类型 > 语言 > 默认组合）。
-  ///
-  /// 漫画与 EPUB 共用 `epub_books` 表，语言取该行的 `language` 列。**注意当前它
-  /// 对漫画基本恒为 NULL**：`manga_importer` 的插入不带 language（CBZ / 图片包
-  /// 没有任何语言声明可读，PDF 也没有稳定的 `dc:language` 对应物），只有用户手动
-  /// 指定过的行才有值。通道在此接通，值有没有是数据侧的事——恒 NULL 时语言级整级
-  /// 跳过，行为与接通前逐字节一致。
-  Future<void> _resolveAndApplyMangaProfile() async {
-    String? languageTag;
-    try {
-      languageTag = (await appModel.database.getEpubBook(
-        widget.bookKey,
-      ))?.language;
-    } catch (e, st) {
-      debugPrint('[MangaFushi] 读内容语言失败（非致命，退回媒体类型绑定）: $e\n$st');
-    }
-    await ref
-        .read(profileViewModelProvider.notifier)
-        .enterWorkSession(
-          owner: this,
-          bookUid: widget.bookKey,
-          languageTag: languageTag,
-          mediaType: ProfileMediaKind.manga,
-        );
-  }
-
-  SourceReviewSession? _sourceReviewSession;
-  bool _reviewContinued = false;
-  bool _disposedDuringSourceReview = false;
-  bool get _sourceReviewActive =>
-      _disposedDuringSourceReview ||
-      (_sourceReviewSession?.isReview ??
-          (widget.sourceReview != null && !_reviewContinued));
 
   @override
   void didChangeDependencies() {
@@ -785,52 +783,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _settings.updateMotionEnabled(
       pageTurnMotionEnabledOf(context, eink: false),
     );
-    final SourceReviewSession? session = SourceReviewScope.maybeOf(context);
-    if (identical(session, _sourceReviewSession)) return;
-    _sourceReviewSession?.removeListener(_onSourceReviewChanged);
-    _sourceReviewSession = session;
-    session?.addListener(_onSourceReviewChanged);
-  }
-
-  void _onSourceReviewChanged() {
-    if (!mounted || _sourceReviewActive || _reviewContinued) return;
-    _reviewContinued = true;
-    _progress.rearmAfterSourceReview();
-    _study.resetLedger();
-    if (_bookRow != null && _payload != null) {
-      _ensureStudyClock();
-      _nav.noteVisiblePages();
-    }
-    unawaited(_continueSourceReading());
-    setState(() {});
-  }
-
-  /// 来源回看结束、转为正常阅读：把正在看的这一章记成书架的当前章，再落一次进度。两步各自是
-  /// 一次导航边界（[guardMangaChapterNavigation]）：章已被源刷新移出章表时选章失败、给提示，
-  /// 进度照样落。
-  Future<void> _continueSourceReading() async {
-    final OnlineMangaLibraryService? service = _loader.shelfService;
-    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
-    if (service != null &&
-        entry != null &&
-        _loader.shelfChapterIndex >= 0 &&
-        _loader.shelfChapterIndex < entry.chapters.length) {
-      final String chapterKey = entry.chapters[_loader.shelfChapterIndex].key;
-      await guardMangaChapterNavigation(
-        'continueSourceReading',
-        () => service.selectChapter(
-          bookKey: widget.bookKey,
-          entry: entry,
-          chapterKey: chapterKey,
-        ),
-        mounted: () => mounted,
-      );
-    }
-    await guardMangaChapterNavigation(
-      'continueSourceReading.flush',
-      _flushPosition,
-      mounted: () => mounted,
-    );
+    _review.attach(SourceReviewScope.maybeOf(context));
   }
 
   @override
@@ -848,8 +801,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     readerSessionRemotes.unregister(_sessionRemote);
     _controllerLookup.detach();
     _companion.dispose();
-    _disposedDuringSourceReview = _sourceReviewActive;
-    _sourceReviewSession?.removeListener(_onSourceReviewChanged);
+    _review.dispose();
     _fullscreen.dispose();
     // 交还音量键所有权：必须早于其它拆栈，且无条件执行。
     _input.dispose();
@@ -953,7 +905,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   bool get loaderHostAlive => mounted;
 
   @override
-  bool get loaderHostSourceReviewActive => _sourceReviewActive;
+  bool get loaderHostSourceReviewActive => _review.active;
 
   @override
   EpubBookRow? get loaderHostBookRow => _bookRow;
@@ -1231,7 +1183,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   bool get navHostChapterNotDownloaded => _chapterNotDownloaded;
 
   @override
-  bool get navHostSourceReviewActive => _sourceReviewActive;
+  bool get navHostSourceReviewActive => _review.active;
 
   @override
   void navHostChanged() {
@@ -1301,7 +1253,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   BuildContext get kavitaHostContext => context;
 
   @override
-  bool get kavitaHostSourceReviewActive => _sourceReviewActive;
+  bool get kavitaHostSourceReviewActive => _review.active;
 
   @override
   MokuroPayload? get kavitaHostPayload => _payload;
@@ -1416,6 +1368,69 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   String get navHostHoverLookupKeyFlag =>
       ReaderFushiSource.instance.hoverLookupModifier.jsEventFlag;
 
+  // ── 来源回看 / 统计侧栏 / barrier 宿主口 ─────────────────────────────
+
+  @override
+  bool get reviewHostAlive => mounted;
+
+  @override
+  bool get reviewHostContentLoaded => _bookRow != null && _payload != null;
+
+  @override
+  void reviewHostStartReading() {
+    _ensureStudyClock();
+    _nav.noteVisiblePages();
+  }
+
+  @override
+  Future<void> reviewHostFlushPosition() => _flushPosition();
+
+  @override
+  void reviewHostChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  bool get statsHostAlive => mounted;
+
+  @override
+  BuildContext get statsHostContext => context;
+
+  @override
+  int get statsHostPageCount => _payload?.images.length ?? 0;
+
+  @override
+  String? get statsHostBookTitle => _bookRow?.title;
+
+  @override
+  void statsHostChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Future<void> statsHostOpenStatisticsCenter() => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) =>
+          const StatisticsCenterPage(initialTab: StatsCenterTab.reading),
+    ),
+  );
+
+  @override
+  bool get barrierHostAlive => mounted;
+
+  @override
+  InAppWebViewController? get barrierHostWebView => _controller;
+
+  @override
+  bool get barrierHostLookupOnHover => _settings.preferences.lookupOnHover;
+
+  @override
+  bool get barrierHostHoverModifierPressed =>
+      ReaderFushiSource.instance.hoverLookupModifier.isPressed();
+
+  @override
+  void barrierHostClearPopups() => clearDictionaryResult();
+
   // ── MangaPageResourceHost ────────────────────────────────────────────
 
   @override
@@ -1454,7 +1469,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final Color background = _settings.backgroundColor(context);
     // 固定态顶栏可见时横幅贴在让出的区域下沿，最顶一排仍是底色；其余情况横幅
     // 贴页顶（悬浮胶囊浮在它上面、不占最顶一排）。
-    if (_sourceReviewSession != null && _chrome.topInset(context) == 0) {
+    if (_review.session != null && _chrome.topInset(context) == 0) {
       final ColorScheme scheme = Theme.of(context).colorScheme;
       return (
         background: scheme.secondaryContainer,
@@ -1520,7 +1535,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       _chapterNotDownloaded ||
       _streamingChapter ||
       _nav.switchingChapter ||
-      _sourceReviewActive;
+      _review.active;
 
   @override
   FushiDatabase get prefetchDatabase => appModel.database;
@@ -1654,7 +1669,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   Duration get inputHostTurnAnimation => _settings.turnAnimation;
 
   @override
-  bool get inputHostSourceReviewActive => _sourceReviewActive;
+  bool get inputHostSourceReviewActive => _review.active;
 
   @override
   Future<Object?>? inputHostEvaluateJavascript(String source) =>
@@ -1676,10 +1691,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   void inputHostToggleChrome() => _chrome.toggleVisible();
 
   @override
-  void inputHostOpenStatistics() => unawaited(_openMangaStatistics());
+  void inputHostOpenStatistics() => unawaited(_stats.open());
 
   @override
-  void inputHostToggleStudyClock() => _toggleStudyClockManualPause();
+  void inputHostToggleStudyClock() => _stats.toggleManualPause();
 
   @override
   void inputHostToggleBookmark() => unawaited(_bookmarks.toggleHere());
@@ -1725,7 +1740,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   bool get ocrHostLoadFailed => _loadFailed;
 
   @override
-  bool get ocrHostSourceReviewActive => _sourceReviewActive;
+  bool get ocrHostSourceReviewActive => _review.active;
 
   @override
   String get ocrHostVolumeTitle => _loader.volumeDisplayTitle;
@@ -1851,7 +1866,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   Future<MinePopupResult> onMinedCardActionFromPopup(
     Map<String, String> fields, {
     bool openChooser = false,
-  }) => _sourceReviewSession != null
+  }) => _review.session != null
       ? _lookup.mine(fields)
       : super.onMinedCardActionFromPopup(fields, openChooser: openChooser);
 
@@ -1900,7 +1915,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   String? get lookupHostBookTitle => _bookRow?.title;
 
   @override
-  SourceReviewSession? get lookupHostReviewSession => _sourceReviewSession;
+  SourceReviewSession? get lookupHostReviewSession => _review.session;
 
   @override
   BaseAnkiRepository get lookupHostAnkiRepository =>
@@ -2112,16 +2127,27 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
                       ),
                       child: _curl.buildOverlay(),
                     ),
-                  // 全局悬浮球的场景按钮（零尺寸，见 [_buildMangaFloatingBallScene]）。
+                  // 全局悬浮球的场景按钮（零尺寸，见 [MangaFloatingBallSceneView]）。
                   Positioned(
                     left: 0,
                     top: 0,
                     width: 0,
                     height: 0,
-                    child: _buildMangaFloatingBallScene(),
+                    child: MangaFloatingBallSceneView(
+                      actionsEnabled: _chrome.actionsEnabled(
+                        contentReady: _chromeContentReady,
+                      ),
+                      itemId: () =>
+                          _bookUid ?? _bookmarks.bookUid ?? widget.bookKey,
+                      itemTitle: () => _bookRow?.title,
+                      input: _input,
+                      navigator: _nav,
+                      settings: _settings,
+                      ocr: _ocr,
+                      loader: _loader,
+                    ),
                   ),
-                  if (_sourceReviewSession
-                      case final SourceReviewSession session)
+                  if (_review.session case final SourceReviewSession session)
                     Positioned(
                       // 固定态顶栏占布局高（含状态栏），横幅贴它下沿；悬浮态
                       // 顶栏不占位，横幅自己让出状态栏。
@@ -2255,7 +2281,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   int? get chromeHostSwitchingChapterTarget => _nav.switchingChapterTarget;
 
   @override
-  bool get chromeHostSourceReviewActive => _sourceReviewActive;
+  bool get chromeHostSourceReviewActive => _review.active;
 
   @override
   bool get chromeHostShowOcrBoxes => _settings.showOcrBoxes;
@@ -2387,10 +2413,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       unawaited(_nav.goToAdjacentChapter(forward: forward));
 
   @override
-  void chromeHostOpenStatistics() => unawaited(_openMangaStatistics());
+  void chromeHostOpenStatistics() => unawaited(_stats.open());
 
   @override
-  void chromeHostToggleStudyClock() => _toggleStudyClockManualPause();
+  void chromeHostToggleStudyClock() => _stats.toggleManualPause();
 
   // ── 书签宿主（MangaBookmarksHost）──────────────────────────────────────
 
@@ -2533,185 +2559,6 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     await _settings.syncAutoScrollPause();
   }
 
-  // ── 学习计时 / 统计侧栏（对齐小说阅读器 chrome.part 的同名入口）──────────────
-
-  /// 手动暂停 / 继续学习计时（[MangaStudySession.toggleManualPause]，切后台期间点
-  /// 「继续」只清旗、回前台再起表）。setState 让控制条计时键换图标；统计侧栏按秒
-  /// 采样 `sessionTotals().active` 自己跟上。
-  void _toggleStudyClockManualPause() {
-    setState(_study.toggleManualPause);
-  }
-
-  /// 统计侧栏位置读口（见 [mangaStatsPosition]）。
-  ReaderPositionSnapshot _mangaStatsPositionSnapshot() {
-    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
-    return mangaStatsPosition(
-      currentPage: _nav.currentPage,
-      pageCount: _payload?.images.length ?? 0,
-      chapterIndex: entry == null ? -1 : _loader.shelfChapterIndex,
-      chapterCount: entry?.chapters.length ?? 0,
-    );
-  }
-
-  /// 本书今日 / 累计：只经统一事实面 `loadStatFacts`（统计域 v92 读取纪律），身份
-  /// 与时钟的 `mediaKey` 同为 `widget.bookKey`。
-  Future<ReaderBookStatTotals> _loadMangaBookStatTotals() async {
-    final StatFacts facts = await loadStatFacts(
-      appModel.database,
-      activityLimit: 0,
-      includeCounters: true,
-      scope: StatFactsScope.media(
-        mediaKind: kActivityMediaBook,
-        mediaKey: widget.bookKey,
-        title: _bookRow?.title,
-      ),
-    );
-    return summarizeReaderBookStats(
-      facts.dailyBooks,
-      counters: facts.counters.lookupCounters,
-      bookKey: widget.bookKey,
-      title: _bookRow?.title,
-      now: DateTime.now(),
-    );
-  }
-
-  /// 控制条「统计」：右侧侧栏（窄屏底部升起）——实时秒表 + 暂停键 / 本次页数与页时 /
-  /// 本章页与章序 / 今日 / 本书累计 / 预计读完 / 打开完整记录。
-  ///
-  /// 侧栏不遮正文（小说同款），路由构造时就声明豁免学习计时，开着照常计时；其余
-  /// 侧板 / 对话框仍由 [StudyCoverTracker] 判成「被盖住」停表。
-  Future<void> _openMangaStatistics() async {
-    if (!mounted || _sourceReviewActive) return;
-    final ValueNotifier<bool> transparent = ValueNotifier<bool>(true);
-    bool openFullRecords = false;
-    try {
-      await showReaderSideSheet<void>(
-        context: context,
-        side: ReaderSideSheetSide.right,
-        bottomSheetWhenCompact: true,
-        studyClockTransparentWhen: transparent,
-        builder: (BuildContext sheetContext) => ReaderStatisticsSheet(
-          media: ReaderStatsMedia.manga,
-          bookTitle: _loader.shelfEntry?.series.title ?? _bookRow?.title ?? '',
-          sessionTotals: _study.sessionTotals,
-          sessionPages: () => _study.sessionPages,
-          loadBookTotals: _loadMangaBookStatTotals,
-          progress: _mangaStatsPositionSnapshot,
-          onTogglePause: _toggleStudyClockManualPause,
-          onOpenFullRecords: () {
-            openFullRecords = true;
-            Navigator.of(sheetContext).maybePop();
-          },
-        ),
-      );
-    } finally {
-      // 路由出栈时观察器已同步退订（didPop 先于这里的 await 恢复）。
-      transparent.dispose();
-    }
-    if (openFullRecords && mounted) await _openStatisticsCenter();
-  }
-
-  /// 统计侧栏「打开完整记录」→ 统计中心（阅读 tab）。全页路由压住正文，由
-  /// [StudyCoverTracker] 自动停表，回来续表。
-  Future<void> _openStatisticsCenter() async {
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) =>
-            const StatisticsCenterPage(initialTab: StatsCenterTab.reading),
-      ),
-    );
-  }
-
-  /// 全局悬浮球（docs/specs/2026-09-28-floating-ball.md）的漫画场景按钮：上 / 下
-  /// 一页、识别框开关、整卷 OCR（手动 / 重跑，与顶栏同条件）、章节目录（仅书架在线
-  /// 条目）。翻页走与键盘 / 手柄同一个 [MangaReaderInputController.execute]；其余与顶栏
-  /// 同名按钮同一执行体。正文没就绪时不给按钮（与顶栏动作组同一判据）。
-  ///
-  /// 键是 [kMangaFloatingBallButtons] 里的 id；显示哪几颗由 设置 → 悬浮球 → 漫画
-  /// 决定。应用内悬浮球关闭时宿主不渲染，这里无条件挂载也无副作用。
-  /// 悬浮球「AI」取的当前页面上下文（漫画页）。
-  Map<String, Object?> _mangaAiContext() {
-    final int total = _nav.spreads.length;
-    return <String, Object?>{
-      'itemKind': 'manga',
-      'itemId': _bookUid ?? _bookmarks.bookUid ?? widget.bookKey,
-      'itemTitle': _bookRow?.title,
-      'position': total > 0
-          ? 'page ${_nav.currentPage + 1} · spread ${_nav.currentSpread + 1}/$total'
-          : 'page ${_nav.currentPage + 1}',
-    };
-  }
-
-  Widget _buildMangaFloatingBallScene() {
-    if (!_chrome.actionsEnabled(contentReady: _chromeContentReady)) {
-      return FloatingBallScene(
-        scope: FloatingBallScope.manga,
-        aiContext: _mangaAiContext,
-        actions: const <String, ReaderHeaderAction>{},
-      );
-    }
-    // 图标跟文字走（上一页 ‹ / 下一页 ›），不按右→左翻页镜像：球是一列竖排的
-    // 「图标 + 文字」，与页面左右没有空间对应，镜像后成了「上一页 ›」，用户
-    // 当成画反了（BUG-3365 截图）。
-    return FloatingBallScene(
-      scope: FloatingBallScope.manga,
-      aiContext: _mangaAiContext,
-      actions: <String, ReaderHeaderAction>{
-        'previous': ReaderHeaderAction(
-          key: const ValueKey<String>('manga_floating_ball_previous'),
-          icon: Icons.chevron_left,
-          label: t.shortcut_action_manga_page_backward,
-          onPressed: () => _input.execute(
-            MangaReaderInputAction.previous,
-            source: MangaReaderInputSource.floatingBall,
-          ),
-        ),
-        'next': ReaderHeaderAction(
-          key: const ValueKey<String>('manga_floating_ball_next'),
-          icon: Icons.chevron_right,
-          label: t.shortcut_action_manga_page_forward,
-          onPressed: () => _input.execute(
-            MangaReaderInputAction.next,
-            source: MangaReaderInputSource.floatingBall,
-          ),
-        ),
-        'ocr_boxes': ReaderHeaderAction(
-          key: const ValueKey<String>('manga_floating_ball_ocr_boxes'),
-          icon: _settings.showOcrBoxes
-              ? Icons.highlight_alt
-              : Icons.highlight_alt_outlined,
-          label: t.manga_ocr_boxes_toggle,
-          onPressed: () => unawaited(_settings.toggleOcrBoxes()),
-        ),
-        if (_ocr.showManualVolumeAction)
-          'ocr_volume': ReaderHeaderAction(
-            key: const ValueKey<String>('manga_floating_ball_ocr_volume'),
-            icon: Icons.document_scanner_outlined,
-            label: t.manga_reader_ocr_volume,
-            onPressed: () =>
-                unawaited(_ocr.maybeStartVolume(userInitiated: true)),
-          ),
-        if (_ocr.showRerunVolumeAction)
-          'ocr_rerun': ReaderHeaderAction(
-            key: const ValueKey<String>('manga_floating_ball_ocr_rerun'),
-            icon: Icons.document_scanner_outlined,
-            label: t.manga_reader_ocr_rerun,
-            onPressed: () => unawaited(_ocr.rerunVolume()),
-          ),
-        if (_loader.shelfEntry != null)
-          'chapters': ReaderHeaderAction(
-            key: const ValueKey<String>('manga_floating_ball_chapters'),
-            icon: Icons.list_alt_outlined,
-            label: t.manga_series_chapters_action,
-            onPressed: _nav.switchingChapter
-                ? null
-                : () => unawaited(_nav.showChapterPicker()),
-          ),
-      },
-    );
-  }
-
   Widget _buildBody() {
     if (_loadFailed) {
       return Center(
@@ -2721,7 +2568,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         ),
       );
     }
-    if (_chapterNotDownloaded) return _buildChapterNotDownloaded();
+    if (_chapterNotDownloaded) {
+      return MangaChapterNotDownloadedView(loader: _loader, navigator: _nav);
+    }
     if (_bookRow == null || _imagesDir == null || _payload == null) {
       return const FushiLoadingView();
     }
@@ -2731,169 +2580,15 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // WebView key。
     return KeyedSubtree(
       key: const ValueKey<String>('manga_content_ready'),
-      child: KeyedSubtree(key: _webViewHostKey, child: _buildWebView()),
+      child: KeyedSubtree(key: _barrier.hostKey, child: _buildWebView()),
     );
   }
 
-  /// barrier 全局坐标 → WebView 局部（CSS）坐标；WebView 不在树上 / 未布局时返回
-  /// null（调用方退回默认「点空白关栈」）。逻辑像素与 CSS 像素同尺度，不乘 DPR，
-  /// 与阅读器 `onDismissBarrierTap` 同口径。
-  Offset? _webViewLocalFromGlobal(Offset globalPos) {
-    final RenderObject? obj = _webViewHostKey.currentContext
-        ?.findRenderObject();
-    if (obj is! RenderBox || !obj.attached || !obj.hasSize) return null;
-    return obj.globalToLocal(globalPos);
-  }
-
-  /// BUG-2553：弹窗开着时点 barrier 不再一律清栈，而是把点击转发到覆盖层选字：
-  ///   • 命中新字（'hit'）→ JS fire onTextSelected → [processMangaSelection] 里
-  ///     `prunePopupStack(0)` 复用热槽无缝换词，与阅读器/fushi.moe 同交互；
-  ///   • 再点同一个字（'same'，JS 已按开关语义清掉选区）或点空白（'miss'）→ 关栈。
-  /// WebView 不可用时退回默认清栈（不应发生：barrier 在屏说明 WebView 也在树上）。
   @override
-  void onDismissBarrierTap(Offset globalPos) {
-    final Offset? local = _webViewLocalFromGlobal(globalPos);
-    final InAppWebViewController? controller = _controller;
-    if (local == null || controller == null) {
-      clearDictionaryResult();
-      return;
-    }
-    unawaited(_forwardBarrierTap(controller, local));
-  }
+  void onDismissBarrierTap(Offset globalPos) => _barrier.tap(globalPos);
 
-  Future<void> _forwardBarrierTap(
-    InAppWebViewController controller,
-    Offset local,
-  ) async {
-    Object? raw;
-    try {
-      raw = await controller.evaluateJavascript(
-        source:
-            'window.__mangaBarrierTapAt ? '
-            'window.__mangaBarrierTapAt(${local.dx}, ${local.dy}) : "miss"',
-      );
-    } catch (e, stack) {
-      // 半销毁 WebView 上 evaluateJavascript 会抛（BUG-005 同根因）：按旧语义关栈。
-      ErrorLogService.instance.log('MangaFushiPage.barrierTap', e, stack);
-    }
-    if (!mounted) return;
-    if (mangaBarrierTapClosesPopup(raw)) clearDictionaryResult();
-  }
-
-  /// 桌面 Shift 悬停连查：弹窗一开 barrier 就挡住了 WebView DOM 自己的 mousemove
-  /// 监听，这里是唯一还能接 hover 的入口。8px 平方阈值与阅读器一致，避免每像素抖动
-  /// 都 eval 一次。悬停路径命中同一个字由 JS 短路（不重复 fire）。
   @override
-  void onDismissBarrierHover(PointerHoverEvent event) {
-    if (!_settings.preferences.lookupOnHover &&
-        !ReaderFushiSource.instance.hoverLookupModifier.isPressed()) {
-      _barrierHoverLastDx = -1;
-      _barrierHoverLastDy = -1;
-      return;
-    }
-    final double dx = event.position.dx - _barrierHoverLastDx;
-    final double dy = event.position.dy - _barrierHoverLastDy;
-    if (_barrierHoverLastDx >= 0 && dx * dx + dy * dy < 16) return;
-    _barrierHoverLastDx = event.position.dx;
-    _barrierHoverLastDy = event.position.dy;
-    final Offset? local = _webViewLocalFromGlobal(event.position);
-    final InAppWebViewController? controller = _controller;
-    if (local == null || controller == null) return;
-    unawaited(
-      controller
-          .evaluateJavascript(
-            source:
-                'window.__mangaBarrierHoverAt && '
-                'window.__mangaBarrierHoverAt(${local.dx}, ${local.dy});',
-          )
-          .catchError((Object e, StackTrace stack) {
-            ErrorLogService.instance.log(
-              'MangaFushiPage.barrierHover',
-              e,
-              stack,
-            );
-            return null;
-          }),
-    );
-  }
-
-  /// 「本章未下载」态：未下载的章在线直读失败时的退路（入队 / 换章）。
-  ///
-  /// 两个出口：把本章交给下载队列（下完自动装载）、换到别的章。返回键由外层
-  /// 无条件提供，这里不再画第二个。
-  Widget _buildChapterNotDownloaded() {
-    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
-    final String chapterName =
-        entry != null &&
-            _loader.shelfChapterIndex >= 0 &&
-            _loader.shelfChapterIndex < entry.chapters.length
-        ? entry.chapters[_loader.shelfChapterIndex].name
-        : '';
-    // 本态恒画在黑底阅读区上：Apple 浅色 app 的主按钮是黑色强调色，压在黑底上
-    // 直接隐形，整块换成恒深色档主题（MD3 / 深色 app 原样，结构不变）。
-    return FushiAppleDarkTier(
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              const FushiIcon(
-                Icons.cloud_download_outlined,
-                size: 48,
-                color: Colors.white70,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                t.manga_chapter_not_downloaded,
-                key: const ValueKey<String>('manga_chapter_not_downloaded'),
-                style: const TextStyle(color: Colors.white70),
-                textAlign: TextAlign.center,
-              ),
-              if (chapterName.isNotEmpty) ...<Widget>[
-                const SizedBox(height: 4),
-                Text(
-                  chapterName,
-                  style: const TextStyle(color: Colors.white54),
-                  textAlign: TextAlign.center,
-                ),
-              ],
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                alignment: WrapAlignment.center,
-                children: <Widget>[
-                  // 按运行时的下载合规门（Kavita 在 iOS 只直读不下载）。
-                  if (_loader.shelfEntry == null ||
-                      onlineMangaChapterDownloadsAvailable(
-                        _loader.shelfEntry!.runtime,
-                      ))
-                    FushiFilledButton.icon(
-                      key: const ValueKey<String>(
-                        'manga_reader_enqueue_download',
-                      ),
-                      onPressed: () =>
-                          unawaited(_loader.enqueueCurrentChapterDownload()),
-                      icon: const FushiIcon(Icons.download),
-                      label: Text(t.manga_chapter_download_action),
-                    ),
-                  FushiOutlinedButton.icon(
-                    key: const ValueKey<String>('manga_reader_pick_chapter'),
-                    onPressed: _nav.switchingChapter
-                        ? null
-                        : () => unawaited(_nav.showChapterPicker()),
-                    icon: const FushiIcon(Icons.list_alt_outlined),
-                    label: Text(t.manga_series_chapters_action),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  void onDismissBarrierHover(PointerHoverEvent event) => _barrier.hover(event);
 
   /// 构造原生 WebView（widget 测试宿主的加载早退路径永不触达这里）。
   Widget _buildWebView() {

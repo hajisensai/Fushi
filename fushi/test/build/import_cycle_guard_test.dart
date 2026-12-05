@@ -224,11 +224,14 @@ import 'package:test/test.dart';
 /// `manga_ocr_wizard_engines_assembly.dart`（`resolveMangaOcrWizardEngines`），阅读页各对象读
 /// 全局阅读偏好 / 打开声音设置改走各自宿主口，取页图 / 收临时目录的两个小工具挪到叶子
 /// `manga_page_scratch_io.dart`。这些件连同原在环里的装载器 / OCR 控制器 / 顶栏一起出环，
-/// 降到 603，上限随之下调。
+/// 降到 603。同一轮把页面上剩下的统计侧栏 / 来源回看 / 配置档解析 / barrier 转发 / 悬浮球场景 /
+/// 本章未下载视图也拆成 `page/` 下的对象与 widget；统计侧栏本体 `reader_statistics_sheet` 只为图表
+/// 进场动画 `StatChartEntrance`（纯动效 widget）import 了整个 `stat_shared`（读 AppModel / Profile），
+/// 动效挪进叶子 `stat_chart_entrance.dart` 后侧栏出环，降到 602，上限随之下调。
 ///
 /// 红了：新加的 import 把底层模块接到了 UI / AppModel 上。把用到的东西挪到
 /// 更底层的文件，或改用参数 / 回调注入，不要调大上限、不要把文件从目录里豁免。
-const int kMaxCycleFiles = 603;
+const int kMaxCycleFiles = 602;
 
 const String kAppModel = 'lib/src/models/app_model.dart';
 
@@ -321,6 +324,14 @@ const List<String> kLeafEntries = <String>[
   'lib/src/media/manga/reader/page/manga_companion_controller.dart',
   'lib/src/media/manga/reader/page/manga_controller_lookup_target.dart',
   'lib/src/media/manga/reader/page/manga_page_scratch_io.dart',
+  'lib/src/media/manga/reader/page/manga_source_review_controller.dart',
+  'lib/src/media/manga/reader/page/manga_statistics_controller.dart',
+  'lib/src/media/manga/reader/page/manga_profile_resolver.dart',
+  'lib/src/media/manga/reader/page/manga_barrier_forwarder.dart',
+  'lib/src/media/manga/reader/page/manga_floating_ball_scene.dart',
+  'lib/src/media/manga/reader/page/manga_chapter_not_downloaded_view.dart',
+  'lib/src/reader/reader_statistics_sheet.dart',
+  'lib/src/pages/implementations/stat_chart_entrance.dart',
 ];
 
 const List<String> kBarrels = <String>[
