@@ -13,12 +13,15 @@ import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_search.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
 
 /// Appearance values without a ThemeNotifier behind them.
 class _AppearanceAppModel extends AppModel {
-  _AppearanceAppModel() : super(testPlatformServices());
+  _AppearanceAppModel() : super(testPlatformServices()) {
+    themeNotifier = _AppearanceAppModelTheme(this);
+  }
 
   String themeKey = 'm3-teal';
   String brightness = 'dark';
@@ -28,19 +31,26 @@ class _AppearanceAppModel extends AppModel {
   ];
 
   @override
-  String get appThemeKey => themeKey;
-
-  @override
-  List<CustomThemeEntry> get customThemes => themes;
-
-  @override
-  CustomThemeEntry? get activeCustomThemeEntry => themes.last;
-
-  @override
-  String get brightnessMode => brightness;
-
-  @override
   Locale get appLocale => const Locale('ja');
+}
+
+/// [_AppearanceAppModel] 覆写的 [ThemeNotifier] 成员。
+class _AppearanceAppModelTheme extends Fake implements ThemeNotifier {
+  _AppearanceAppModelTheme(this._app);
+
+  final _AppearanceAppModel _app;
+
+  @override
+  String get appThemeKey => _app.themeKey;
+
+  @override
+  List<CustomThemeEntry> get customThemes => _app.themes;
+
+  @override
+  CustomThemeEntry? get activeCustomThemeEntry => _app.themes.last;
+
+  @override
+  String get brightnessMode => _app.brightness;
 }
 
 /// The drawn appearance rows the index reads as choices (their ids pick the

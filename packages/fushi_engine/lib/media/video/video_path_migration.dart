@@ -15,28 +15,30 @@
 /// 出错也最该被单测钉死的部分。IO 留给仓库层。
 library;
 
-import 'dart:convert';
-
+import 'package:fushi_core/fushi_core.dart'
+    show StoredPlaylistEntry, rootRegistry;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/subtitle_text_override_keys.dart';
-
-/// 内嵌字幕轨哨兵前缀（`embedded:<n>`）——不是路径，绝不能当路径重写。
-const String kEmbeddedSubtitlePrefix = 'embedded:';
-
-/// 「用户显式关闭字幕」哨兵前缀（`off:`）——同样不是路径。
-const String kOffSubtitlePrefix = 'off:';
+import 'package:fushi_cli/subtitle_track_ref.dart';
 
 /// 一个值是否是本地绝对路径（而不是哨兵 / 流媒体 URL / 相对路径）。
 ///
-/// 字幕源列是四态编码（绝对路径 / `embedded:<n>` / `off:` / null），
-/// `videoPath` 还可能是 http(s) 流媒体。只有真·本地绝对路径才参与重映射。
+/// 字幕源列的编码由 [SubtitleTrackRefCodec] 唯一解释：只有 [SubtitleTrackFile] 可能
+/// 是路径，内封轨 / 关闭 / host 外挂 / 畸形值都不是。`videoPath` 还可能是 http(s)
+/// 流媒体。只有真·本地绝对路径才参与重映射。
 bool isRemappableMediaPath(String? value) {
-  if (value == null) return false;
-  final String trimmed = value.trim();
-  if (trimmed.isEmpty) return false;
-  if (trimmed.startsWith(kEmbeddedSubtitlePrefix)) return false;
-  if (trimmed.startsWith(kOffSubtitlePrefix)) return false;
+  final String trimmed;
+  switch (SubtitleTrackRef.parse(value)) {
+    case SubtitleTrackFile(:final String path):
+      trimmed = path;
+    case SubtitleTrackOff() ||
+        SubtitleTrackEmbedded() ||
+        SubtitleTrackHostSidecar() ||
+        SubtitleTrackUnrecognized() ||
+        null:
+      return false;
+  }
   // 流媒体书：videoPath 是 http/https，磁盘上没有对应文件。
   final Uri? uri = Uri.tryParse(trimmed);
   if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
@@ -130,38 +132,31 @@ VideoPathRemap remapVideoBookPaths({
   );
 }
 
-/// 多集播放列表书（`playlistJson` = `[{title,path,positionMs}]`）在 [moved] 下的
-/// 新 JSON；没有任何一集被搬走（或 JSON 读不懂）返回 null = 这列不动。
+/// 多集播放列表书（`playlistJson`）在 [moved] 下的新播放列表；没有任何一集被搬走返回
+/// null = 这列不动。
 ///
-/// 只改命中集的 `path`，其余键（`positionMs` 各集进度、将来新增的字段）原样
-/// 保留——播放列表的进度就存在这里，重写整条会把它们抹掉。
-String? remapPlaylistJson(String? playlistJson, MovedMediaFiles moved) {
-  if (playlistJson == null || playlistJson.trim().isEmpty || moved.isEmpty) {
-    return null;
-  }
-  final Object? decoded;
-  try {
-    decoded = jsonDecode(playlistJson);
-  } on FormatException {
-    return null;
-  }
-  if (decoded is! List<Object?>) return null;
+/// 只改命中集的路径（新路径经写入边界判根），其余集的路径原样是库里原来的元素（读不出 /
+/// 本机解析不了的那几集照样保留）；命中集只换路径
+/// （[StoredPlaylistEntry.withPath]），条目里别的字段原样。
+List<StoredPlaylistEntry>? remapPlaylist(
+  List<StoredPlaylistEntry>? playlist,
+  MovedMediaFiles moved,
+) {
+  if (playlist == null || playlist.isEmpty || moved.isEmpty) return null;
   bool changed = false;
-  final List<Object?> next = <Object?>[];
-  for (final Object? entry in decoded) {
-    final Object? path = entry is Map<String, Object?> ? entry['path'] : null;
-    final String? newPath = path is String ? moved.newPathFor(path) : null;
+  final List<StoredPlaylistEntry> next = <StoredPlaylistEntry>[];
+  for (final StoredPlaylistEntry entry in playlist) {
+    final String? newPath = moved.newPathFor(
+      rootRegistry.tryResolveElement(entry.path),
+    );
     if (newPath == null) {
       next.add(entry);
       continue;
     }
     changed = true;
-    next.add(<String, Object?>{
-      ...entry! as Map<String, Object?>,
-      'path': newPath,
-    });
+    next.add(entry.withPath(rootRegistry.toStored(newPath)));
   }
-  return changed ? jsonEncode(next) : null;
+  return changed ? next : null;
 }
 
 /// 字幕文本覆盖层（`video_subtitle_text_overrides`）在 [moved] 下要换的源键：
@@ -179,7 +174,7 @@ String? remapPlaylistJson(String? playlistJson, MovedMediaFiles moved) {
 Map<String, Map<String, String>> remapSubtitleOverrideSourceKeys({
   required String bookUid,
   required String? videoPath,
-  required String? playlistJson,
+  required List<StoredPlaylistEntry>? playlist,
   required String? subtitleSource,
   required String? secondarySubtitleSource,
   required MovedMediaFiles moved,
@@ -191,23 +186,13 @@ Map<String, Map<String, String>> remapSubtitleOverrideSourceKeys({
   final Map<int, List<String>> episodeVideos = <int, List<String>>{
     0: <String>[if (isRemappableMediaPath(videoPath)) videoPath!],
   };
-  if (playlistJson != null && playlistJson.trim().isNotEmpty) {
-    Object? decoded;
-    try {
-      decoded = jsonDecode(playlistJson);
-    } on FormatException {
-      decoded = null;
-    }
-    if (decoded is List<Object?>) {
-      for (int i = 0; i < decoded.length; i++) {
-        final Object? entry = decoded[i];
-        final Object? path = entry is Map<String, Object?>
-            ? entry['path']
-            : null;
-        if (path is String && isRemappableMediaPath(path)) {
-          (episodeVideos[i] ??= <String>[]).add(path);
-        }
-      }
+  final List<StoredPlaylistEntry> entries =
+      playlist ?? const <StoredPlaylistEntry>[];
+  for (int i = 0; i < entries.length; i++) {
+    // 读不出 / 本机解析不了的那一集不可能被本机的改名 / 移动搬走。
+    final String? path = rootRegistry.tryResolveElement(entries[i].path);
+    if (isRemappableMediaPath(path)) {
+      (episodeVideos[i] ??= <String>[]).add(path!);
     }
   }
   final Set<String> pickedSources = <String>{

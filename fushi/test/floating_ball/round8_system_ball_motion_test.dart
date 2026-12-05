@@ -21,19 +21,30 @@ import 'package:fushi/src/settings/settings_schema_floating_ball.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/pump_real_until.dart';
 
 class _MotionAppModel extends AppModel {
-  _MotionAppModel() : super(testPlatformServices());
+  _MotionAppModel() : super(testPlatformServices()) {
+    themeNotifier = _MotionAppModelTheme(this);
+  }
 
   bool eink = false;
 
   @override
   bool get isInitialised => true;
+}
+
+/// [_MotionAppModel] 覆写的 [ThemeNotifier] 成员。
+class _MotionAppModelTheme extends Fake implements ThemeNotifier {
+  _MotionAppModelTheme(this._app);
+
+  final _MotionAppModel _app;
 
   @override
-  bool get einkMode => eink;
+  bool get einkMode => _app.eink;
 }
 
 void main() {
@@ -142,12 +153,11 @@ void main() {
   // Native assets use real async PNG rendering. Alternate real work with
   // fake-clock pumps so neither async zone can strand the host's continuation.
   Future<void> expectStarts(WidgetTester tester, int count) async {
-    for (int i = 0; i < 200 && starts.length < count; ++i) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => !(starts.length < count),
+      what: '!(starts.length < count)',
+    );
     expect(starts, hasLength(count));
     await tester.pump();
   }
@@ -169,13 +179,11 @@ void main() {
         },
       ),
     );
-    for (int i = 0; i < 200 && !finished; ++i) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
-    expect(finished, isTrue, reason: 'Every gated host sync must finish');
+    await pumpRealUntil(
+      tester,
+      () => finished,
+      what: 'Every gated host sync must finish',
+    );
     expect(failure, isNull);
   }
 

@@ -13,8 +13,8 @@ const String kLyricsKeyBridgeSpaceToken = ' ';
 /// `_focusNode` 仍是唯一键盘入口，但 WebView 抢走 OS 焦点后按键只到歌词 DOM：这些动作
 /// 的键必须经桥回 Dart，否则 Space 播放 / 暂停、Esc 关查词弹窗 / 退出歌词全部失灵。
 ///
-/// 顺序决定反解析的 scope 次序（[spreadKeyBridgeScopes] 从本表导出）：reader →
-/// audiobook → universal，与 `_handleKeyEvent` 的「页面专属键优先、返回上一级兜底」同构。
+/// 回传的 token 按阅读器分派计划（[ShortcutSurface.reader]：reader → audiobook →
+/// universal）解析，与 `_handleKeyEvent` 同一张表。
 const List<ShortcutAction> kLyricsBridgedActions = <ShortcutAction>[
   ShortcutAction.readerDismissDict,
   ShortcutAction.audiobookPlayPause,
@@ -160,8 +160,10 @@ class _ReaderLyricsClock implements LyricsPlayerClock {
   final _ReaderFushiPageState _state;
 
   @override
-  Duration get position =>
-      _state._audiobookController?.globalPosition ?? Duration.zero;
+  Duration get position => Duration(
+    // 汇点：歌词模式播放时钟（进度显示）。
+    milliseconds: _state._audiobookController?.globalPosition.sinkMs ?? 0,
+  );
 
   @override
   Duration get duration =>
@@ -170,7 +172,7 @@ class _ReaderLyricsClock implements LyricsPlayerClock {
   @override
   LyricsPlayerStats get stats {
     if (!_state.mounted) return LyricsPlayerStats.empty;
-    final StudySessionTotals totals = _state._readingSessionTotals();
+    final StudySessionTotals totals = _state._studyClock.sessionTotals();
     return LyricsPlayerStats(
       sessionDurationMs: totals.durationMs,
       sessionChars: totals.chars,
@@ -281,16 +283,19 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 照常能退出歌词模式，下一次触发会重装。
   Future<void> _loadLyricsPage() async {
     try {
-      await _loadLyricsPageUnguarded();
-    } catch (e, stack) {
+      await _loadLyricsPageBody();
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.loadLyricsPage', e, stack);
     }
   }
 
-  Future<void> _loadLyricsPageUnguarded() async {
+  Future<void> _loadLyricsPageBody() async {
     final InAppWebViewController? lyricsController = _lyricsController;
     if (lyricsController == null || _audiobookController == null) return;
     final int loadGeneration = ++_lyricsLoadGeneration;
+    // 新歌词文档的 id：上一份文档的事件从这一刻起一律丢弃（与 [_lyricsLoadGeneration] 同时
+    // 作废）。
+    final int documentId = _lyricsJsRouter.beginDocument();
     _lyricsPageReady = false;
     // 新文档的 JS 从跟随态起步（_lyBrowsing = false）。
     _lyricsJsBrowsing = false;
@@ -331,6 +336,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       book: _book,
       currentIndex: cueWindow.currentIndex,
       loadGeneration: loadGeneration,
+      documentId: documentId,
       hasCuesBefore: cueWindow.usesAllBookCues && cueWindow.indexOffset > 0,
       hasCuesAfter:
           cueWindow.usesAllBookCues &&
@@ -363,6 +369,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       keyBridgeScript: webViewKeyBridgeScript(
         handlerName: 'onLyricsKey',
         keys: lyricsKeyBridgeTokens(appModel.shortcutRegistry),
+        viaEventBridge: true,
       ),
     );
 
@@ -433,7 +440,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// ThemeData 的 ColorScheme 完全一致，颜色不变），明暗按 [_isReaderThemeDark] 派生，
   /// 彻底去掉对 reader State.context 的脆弱依赖。
   Color _readerLyricAccentColor() {
-    return appModel
+    return appModel.themeNotifier
         .buildColorScheme(
           _isReaderThemeDark ? Brightness.dark : Brightness.light,
         )
@@ -487,7 +494,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
           ),
         );
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // 与 _applyStylesLive/_reloadWithCurrentSettings 对称：半销毁 WebView 上
       // eval 抛 PlatformException，安全 no-op（lyrics 路径也不再裸露孤儿 await）。
       ErrorLogService.instance.log(
@@ -511,7 +518,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     if (shown || !mounted) return;
     src.setPreference<bool>(key: kLyricsModeHintShownPrefShortKey, value: true);
     unawaited(
-      _withStudyClockPaused(
+      _studyClock.whilePaused(
         () => showAppDialog<void>(
           context: context,
           builder: (BuildContext ctx) => ReaderLyricsModeHintDialog(
@@ -529,6 +536,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 位置（没匹配上正文的句子）时正文留在原地。
   Future<void> _exitLyricsMode() async {
     ++_lyricsLoadGeneration;
+    _lyricsJsRouter.retireDocument();
     ++_lyricsIllustrationGeneration;
     _endLyricsIllustrationStay();
     _lyricsIllustrations = null;
@@ -557,7 +565,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     final AudioCue? cue = _lyricsReadingCue(ctrl);
     if (readingPoint != null && readingPoint.chapter != _currentChapter) {
       // 正文不在音频所在章：按学习单位锚落到那一句。章装载完成时
-      // [_injectAudiobookBridge] 会按新章重灌控制器的章 cue。脱开保持到这次导航
+      // [_prepareAudiobookBridge] 会按新章重灌控制器的章 cue。脱开保持到这次导航
       // 落定——否则控制器一接回正文面，下一个播放 tick 就会自己再发一次同目标的
       // 跨章，两条导航抢同一章。
       try {
@@ -577,7 +585,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     if (!mounted || _lyricsMode) return;
     final InAppWebViewController? controller = _controller;
     if (controller == null || !_readerContentReady || cue == null) return;
-    _reanchorClearedAt = DateTime.now();
+    _dispatchPosition(ProgrammaticScrollIssued(now: DateTime.now()));
     // 放飞的高亮必须接住错误：WebView 正在销毁 / 换文档时 evaluateJavascript 会抛，
     // 裸调就是一条未处理的异步错误（BUG-4811 的第四处，c04 没收的那一处）。
     unawaited(
@@ -642,11 +650,11 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     if (range != null) {
       _traceArrive(range.$1, range.$2);
       arriveReadUnitThroughStartGate(
-        gate: _studyClockStartGate,
+        gate: _studyClock.startGate,
         ledger: _readLedger,
         start: range.$1,
         end: range.$2,
-        onAutoStart: _onStudyClockAutoStartOnTurn,
+        onAutoStart: _studyClock.autoStartOnTurn,
       );
       _progressCurrentChars = range.$1;
     }
@@ -658,7 +666,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   ///   （音频 UTF-16 坐标不能直接当学习单位用，BUG-2333）；
   /// - 独立 SRT 书 / SMIL：章号取 [_srtCueChapterMap] 分桶（与恢复路径同口径）或
   ///   cue 自带 `chapterHref`，区间按句文本在该章**唯一**命中取
-  ///   （[ReaderAudioPositionIndex.studyRangeForUniqueText]，多处命中不猜）。
+  ///   （[ChapterTextMap.studySpanOfUniqueText]，多处命中不猜）。
   /// 两条都解不出 → null（不计）。
   ({int chapter, int offset, int length})? _studyUnitForLyricsCue(
     AudioCue cue,
@@ -667,13 +675,11 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       cue.textFragmentId,
     );
     if (frag != null) {
-      final ({int offset, int length})? range = _studyRangeForAudioFragment(
-        frag,
-      );
+      final StudySpan? range = _studyRangeForAudioFragment(frag);
       if (range == null || range.length <= 0) return null;
       return (
         chapter: frag.sectionIndex,
-        offset: range.offset,
+        offset: range.offset.value,
         length: range.length,
       );
     }
@@ -682,11 +688,11 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     int chapter = _srtCueChapterMap?[cue.sentenceIndex] ?? -1;
     if (chapter < 0) chapter = _chapterIndexForCue(cue);
     if (chapter < 0 || chapter >= book.chapters.length) return null;
-    final ({int offset, int length})? range = _audioPositionIndexFor(
+    final StudySpan? range = _chapterTextMapFor(
       chapter,
-    ).studyRangeForUniqueText(cue.text);
+    )?.studySpanOfUniqueText(AudioTextNormalizer.normalize(cue.text));
     if (range == null || range.length <= 0) return null;
-    return (chapter: chapter, offset: range.offset, length: range.length);
+    return (chapter: chapter, offset: range.offset.value, length: range.length);
   }
 
   /// 歌词模式下用户在歌词文档上的输入（手动翻看歌词）：喂时钟的空闲门，与正文滚动
@@ -694,7 +700,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 正文一致）。
   void _noteLyricsUserActivity() {
     if (!_lyricsMode) return;
-    _studyClock?.touch();
+    _studyClock.touch();
   }
 
   /// 进歌词时：按章装 cue 的书（SMIL 等非整书家族）把控制器的章 cue 换成整书 cue。
@@ -785,7 +791,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       isPlaying: ctrl.isPlaying,
       // 查词临时暂停 + 关弹窗后恢复在途（播放器异步起播）都算「按住」：这期间覆盖层
       // 布局冻结（awLXfD49Ep / M8YDOqJ5Bm）。
-      playbackHeldForLookup: _pausedForLookup || _lookupResumeInFlight,
+      playbackHeldForLookup: _lookupHolds.resumeOwed || _lookupResumeInFlight,
       speed: ctrl.speed,
       lyricsMasked: ReaderFushiSource.instance.lyricsBlur,
       clock: _ReaderLyricsClock(this),
@@ -795,7 +801,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       jumpMarks: _audioJumpMarks(),
       // 章名跟当前句走（正文停在进歌词时的章，不代表音频所在章）。
       chapterLabel: _book == null ? null : _currentChapterLabel(),
-      statsTimerPaused: _studyClockManualPause,
+      statsTimerPaused: _studyClock.manualPause,
       illustrations: _lyricsIllustrations
         // 提示方式随设置面板实时生效（只影响之后的自动弹出，不通知监听者）。
         ?..autoOpenCard =
@@ -840,7 +846,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       // ±10 秒与有声书侧栏同一条 seekRelative 漏斗。
       onSeekRelative: (int seconds) => unawaited(ctrl.seekRelative(seconds)),
       // 计时键：阅读器手动暂停旗（与顶栏计时键、快捷键 P 同一入口）。
-      onToggleStatsTimer: _toggleStudyClockManualPause,
+      onToggleStatsTimer: _studyClock.toggleManualPause,
       onSpeedPanel: (LyricsMenuAnchor anchor) =>
           unawaited(_showLyricsSpeedPanel(ctrl, anchor)),
       // 音画同步面板：整本偏移，与设置 › 有声书「音画同步」同一个偏好（反馈
@@ -880,7 +886,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 面板压着歌词页期间停表（BUG-2208，与阅读器的面板同一口径）。
   Future<void> _showLyricsTypographyPanel(LyricsMenuAnchor anchor) async {
     final ReaderFushiSource src = ReaderFushiSource.instance;
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => showLyricsTypographyPanel(
         anchorContext: anchor.context,
         fontSize: src.lyricsFontSize,
@@ -912,7 +918,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     LyricsMenuAnchor anchor,
   ) async {
     if (!mounted || !anchor.context.mounted) return;
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => showLyricsSpeedPanel(
         anchorContext: anchor.context,
         speed: ctrl.speed,
@@ -931,7 +937,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     LyricsMenuAnchor anchor,
   ) async {
     if (!mounted || !anchor.context.mounted) return;
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => showLyricsAvSyncPanel(
         anchorContext: anchor.context,
         delayMs: ctrl.delayMs,
@@ -954,7 +960,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   Future<void> _showLyricsControlLayoutEditor() async {
     if (!mounted) return;
     final ReaderFushiSource src = ReaderFushiSource.instance;
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => showLyricsControlLayoutEditorSheet(
         context: context,
         read: (bool compact) => src.lyricsControlLayoutFor(compact: compact),
@@ -985,13 +991,13 @@ extension _ReaderLyrics on _ReaderFushiPageState {
           onPressed: () => unawaited(_showLyricsSpeedPanel(ctrl, anchor)),
         );
       case LyricsControlItem.studyTimer:
-        final bool paused = _studyClockManualPause;
+        final bool paused = _studyClock.manualPause;
         return ReaderHeaderAction(
           icon: paused ? FushiIcons.timerOff : FushiIcons.timer,
           label: paused
               ? t.reader_stats_clock_resume
               : t.reader_stats_clock_pause,
-          onPressed: _toggleStudyClockManualPause,
+          onPressed: _studyClock.toggleManualPause,
         );
       case LyricsControlItem.replayCue:
         return ReaderHeaderAction(
@@ -1074,7 +1080,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     final List<String> audioPaths = <String>[
       for (final File f in ctrl.audioFiles) f.path,
     ];
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => runAudiobookSubtitleExport(
         cues: cues,
         audioPaths: audioPaths,
@@ -1324,7 +1330,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       return;
     }
     // 整书 cue 窗口：已装的那段必须仍是控制器**当前**整书 cue 的同一段（元素身份）。
-    // reader 每装一章都重灌整书 cue（`_injectAudiobookBridge`），歌词模式下正文跟着
+    // reader 每装一章都重灌整书 cue（`_prepareAudiobookBridge`），歌词模式下正文跟着
     // 音频跨章——元素没换 → 窗口照常用，跨章不重载（BUG-4202，旧码装章后无条件整页
     // 重载）；元素换了（重新对齐 / SRT 重建）→ 窗口下标已对不上，先重载，不下发错位
     // 的 setCue。
@@ -1396,13 +1402,13 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     // 歌词）。forceReveal（切「跟随音频」ON 触发的 snap 回中）也放行滚动。
     final bool scroll = controller.followAudio.value || forceReveal;
     final AudioCue cue = _lyricsCueList[idx];
-    _observeLyricsIllustrations(cue, controller.globalPosition);
+    // 汇点：歌词行进度（显示）与插图按位置弹出。
+    final int globalMs = controller.globalPosition.sinkMs;
+    _observeLyricsIllustrations(cue, Duration(milliseconds: globalMs));
     final int rawDurMs = cue.endMs - cue.startMs;
     final int durMs = rawDurMs > 0 ? rawDurMs : 1;
     final int posMs =
-        controller.globalPosition.inMilliseconds -
-        controller.delayMs.value -
-        controller.globalMsOfCue(cue);
+        globalMs - controller.delayMs.value - controller.globalMsOfCue(cue);
     final double fraction = (posMs / durMs).clamp(0.0, 1.0);
     final double ratePerSec = playing ? controller.speed * 1000 / durMs : 0;
     _evalLyrics(
@@ -1447,13 +1453,11 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     final int generation = ++_lyricsIllustrationGeneration;
     _endLyricsIllustrationStay();
     _lyricsIllustrations = null;
-    final EpubBook? book = _book;
-    final String? extractDir = _extractDir;
-    if (book == null || extractDir == null) return;
-    final List<EpubImageRef> refs = await _loadBookImagesOffUiIsolate(
-      book,
-      extractDir,
-    );
+    final OpenedEpubBook? opened = _openedBook;
+    if (opened == null) return;
+    final EpubBook book = opened.book;
+    final String extractDir = opened.root.directory;
+    final List<EpubImageRef> refs = await opened.images();
     if (!mounted ||
         !_lyricsMode ||
         generation != _lyricsIllustrationGeneration) {
@@ -1470,10 +1474,14 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       extractDir: extractDir,
       coverPath: book.coverHref,
     );
-    final Map<String, LyricsIllustrationFileProbe> probes = await compute(
-      probeLyricsIllustrationFiles,
-      <String>{...pathByKey.values, if (coverPath != null) coverPath}.toList(),
-    );
+    final Map<String, LyricsIllustrationFileProbe> probes =
+        await computeWithRoots(
+          probeLyricsIllustrationFiles,
+          <String>{
+            ...pathByKey.values,
+            if (coverPath != null) coverPath,
+          }.toList(),
+        );
     if (!mounted ||
         !_lyricsMode ||
         generation != _lyricsIllustrationGeneration) {
@@ -1502,7 +1510,10 @@ extension _ReaderLyrics on _ReaderFushiPageState {
           ..load(
             items,
             position: cue == null ? null : _lyricsBookPositionOfCue(cue),
-            audioPosition: ctrl?.globalPosition,
+            // 汇点：插图表按位置标记已听到的插图。
+            audioPosition: ctrl == null
+                ? null
+                : Duration(milliseconds: ctrl.globalPosition.sinkMs),
             revealed: _revealedImageKeys,
           );
     _rebuild(() => _lyricsIllustrations = illustrations);
@@ -1526,9 +1537,9 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       cue.textFragmentId,
     );
     if (frag != null && frag.sectionIndex >= 0) {
-      final int? offset = _studyRangeForAudioFragment(frag)?.offset;
+      final StudyOffset? offset = _studyRangeForAudioFragment(frag)?.offset;
       if (offset == null) return null;
-      return LyricsBookPosition(frag.sectionIndex, offset);
+      return LyricsBookPosition(frag.sectionIndex, offset.value);
     }
     final int chapter = _chapterIndexForCue(cue);
     return chapter >= 0 ? LyricsBookPosition(chapter, 0) : null;
@@ -1660,9 +1671,9 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       _pendingLyricsHintOnReady = false;
       _showLyricsModeHintIfNeeded();
     }
-    // 动画开关（系统「减少动态效果」/ 墨水屏）：弹簧滚动改为直接落位。
-    final bool reduceMotion =
-        MediaQuery.disableAnimationsOf(context) || appModel.einkMode;
+    // 动画开关（系统「减弱动态效果」/ 墨水屏，判据唯一来源 fushiMotionEnabled）：
+    // 弹簧滚动改为直接落位。
+    final bool reduceMotion = !fushiMotionEnabled(context);
     final LyricsHtmlTheme? theme = _lyricsHtmlTheme;
     await controller.evaluateJavascript(
       source:
@@ -1739,287 +1750,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         _lyricsWebViewController = controller;
         notifyPopupBodyWebViewChanged();
         _lyricsMenuDismiss.attach(controller);
-        controller.addJavaScriptHandler(
-          handlerName: 'onTextSelected',
-          callback: (List<dynamic> args) async {
-            if (args.isEmpty || !_lyricsMode) return;
-            try {
-              final Map<String, dynamic> payload =
-                  jsonDecode(args[0] as String) as Map<String, dynamic>;
-              await _handleTextSelected(
-                ReaderSelectionData.fromJson(payload),
-                controllerLookup: payload['controllerLookup'],
-              );
-            } catch (e, stack) {
-              ErrorLogService.instance.log(
-                'ReaderFushi.lyrics.onTextSelected',
-                e,
-                stack,
-              );
-            }
-          },
-        );
-        controller.addJavaScriptHandler(
-          handlerName: 'onSelectionMenu',
-          callback: (List<dynamic> args) async {
-            if (args.isEmpty || !_lyricsMode) return;
-            try {
-              final Map<String, dynamic> payload =
-                  jsonDecode(args[0] as String) as Map<String, dynamic>;
-              await _handleSelectionMenu(ReaderSelectionData.fromJson(payload));
-            } catch (e, stack) {
-              ErrorLogService.instance.log(
-                'ReaderFushi.lyrics.onSelectionMenu',
-                e,
-                stack,
-              );
-            }
-          },
-        );
-        controller.addJavaScriptHandler(
-          handlerName: 'onShiftHover',
-          callback: (List<dynamic> args) {
-            if (args.length < 2 || !_lyricsMode) return;
-            final double x = _ReaderFushiPageState._toDouble(args[0]) ?? 0;
-            final double y = _ReaderFushiPageState._toDouble(args[1]) ?? 0;
-            _selectTextAt(x, y, fromHover: true);
-          },
-        );
-        // 歌词里点到空白（选词脚本命中空白回 onTapEmpty，歌词页自身命中容器外回
-        // onLyricsTapEmpty）：有查词弹窗就关栈；否则只清残留选区。覆盖层自带播放
-        // 控件，不再像旧歌词页那样靠点空白唤出底栏。收尾 reclaim 阅读焦点：本次
-        // pointer 手势把 OS 焦点交给了 WebView，不夺回就收不到 ESC（BUG-136/756）。
-        // 返回 true = 这一下已被就地消费（关抽屉 / 关查词弹窗），不再 reclaim——
-        // 那两种情况各自的收尾会归还焦点。
-        bool lyricsTapEmptyConsumed() {
-          if (!_lyricsMode) return true;
-          if (_closeSideSheetForWebViewPointer()) return true;
-          if (isDictionaryShown) {
-            clearDictionaryResult();
-            return true;
-          }
-          unawaited(_clearReaderAppSelection());
-          return false;
-        }
-
-        controller.addJavaScriptHandler(
-          handlerName: 'onTapEmpty',
-          callback: (List<dynamic> _) {
-            if (lyricsTapEmptyConsumed()) return;
-            _focusOwnership.reclaim(FocusReclaimCause.gesture);
-          },
-        );
-        controller.addJavaScriptHandler(
-          handlerName: 'onLyricsTapEmpty',
-          callback: (List<dynamic> _) {
-            if (lyricsTapEmptyConsumed()) return;
-            _focusOwnership.reclaim(FocusReclaimCause.gesture);
-          },
-        );
-        // 歌词文档的鼠标按住连发：与正文同一个落地点，只多一道「仍在歌词模式」。
-        controller.addJavaScriptHandler(
-          handlerName: 'onReaderMouseHoldRepeat',
-          callback: (List<dynamic> args) {
-            if (!_lyricsMode || args.isEmpty) return false;
-            return _handleReaderWebViewMouseHoldRepeat(
-              (args[0] as num?)?.toInt() ?? -1,
-            );
-          },
-        );
-        // 歌词文档的非左键 `mousedown`（idx = 所在行的 data-cue-index，行外为 -1）。与正文
-        // `onPointerSeek` 同一条三级阶梯（HBK-AUDIT-221：此前只认「seek 到点击句」，非
-        // Windows 上绑到侧键的关词典 / 其余动作在歌词视图里全是死项）。
-        controller.addJavaScriptHandler(
-          handlerName: 'onLyricsPointerSeek',
-          callback: (List<dynamic> args) {
-            if (args.length < 2 || !_lyricsMode) return;
-            final int button = (args[0] as num?)?.toInt() ?? -1;
-            if (button < 0) return;
-            final int idx = (args[1] as num?)?.toInt() ?? -1;
-            // 中键 / 侧键按下同样是把 OS 焦点交给 WebView 的指针手势（NmpRV-amTY），
-            // 在任何按动作分流的早退之前收回一次。
-            _focusOwnership.reclaim(FocusReclaimCause.gesture);
-            final FushiShortcutRegistry registry = appModel.shortcutRegistry;
-            // ① 位置型：seek 到点击的那一行（只有页内 JS 知道点在哪行）。
-            if (isSeekToClickedSentenceButton(registry, button)) {
-              final AudiobookPlayerController? ctrl = _audiobookController;
-              if (ctrl == null) return;
-              final AudioCue? cue = cueForLyricsPointer(
-                registry,
-                button,
-                idx,
-                _lyricsCueList,
-              );
-              if (cue != null) ctrl.playCueAndContinue(cue);
-              return;
-            }
-            // ② 指针归宿主的平台（Windows）上其余绑定由页面根 Listener
-            // （[_handleReaderPointerDown]）派发，这里再派一次就是同一次按下触发两回。
-            if (hostOwnsWebViewPointerInput) return;
-            // ③ 其余一律走与键盘 / 手柄完全相同的执行体。
-            final ShortcutAction? action = resolveMouseBindingActionForButton(
-              registry: registry,
-              button: button,
-              ladder: kReaderMouseLadder,
-            );
-            if (action == null) return;
-            _executeShortcutAction(action);
-          },
-        );
-        // 「↺ 跟随音频」胶囊：纯 JS 恢复跟随，回 Dart 只为收回焦点（NmpRV-amTY：点完
-        // 胶囊后 Space / Esc 只到 DOM）。
-        controller.addJavaScriptHandler(
-          handlerName: 'onLyricsFollowResume',
-          callback: (List<dynamic> _) {
-            if (!_lyricsMode) return;
-            _focusOwnership.reclaim(FocusReclaimCause.gesture);
-          },
-        );
-        // 歌词文档键桥落地点（NmpRV-amTY / PHs18V7U3K）：token 由
-        // [lyricsKeyBridgeTokens] 按注册表当前绑定导出，这里只做反解析——裸 Space 走与
-        // 正文 onSpaceKey 同一个 [_resolveWebViewSpaceAction]，其余走与 spread 桥同一个
-        // [resolveSpreadKeyBridgeAction]（scope 次序由动作集导出）。执行后收回焦点，让后续
-        // 按键直接回到 `_handleKeyEvent`。
-        controller.addJavaScriptHandler(
-          handlerName: 'onLyricsKey',
-          callback: (List<dynamic> args) {
-            if (args.isEmpty || !_lyricsMode) return;
-            final ({bool space, InputBinding? binding})? parsed =
-                parseLyricsKeyBridgeToken('${args[0]}');
-            if (parsed == null) return;
-            final ShortcutAction? action = parsed.space
-                ? _resolveWebViewSpaceAction()
-                : resolveSpreadKeyBridgeAction(
-                    appModel.shortcutRegistry,
-                    parsed.binding!,
-                    actions: kLyricsBridgedActions,
-                  );
-            if (action != null) _executeShortcutAction(action);
-            _focusOwnership.reclaim(FocusReclaimCause.gesture);
-          },
-        );
-        // 点在行的字形之外 = 跳到这一句播放（Apple Music / Niratan 点行跳转）。
-        controller.addJavaScriptHandler(
-          handlerName: 'onLyricsCueTap',
-          callback: (List<dynamic> args) {
-            if (args.isEmpty || _audiobookController == null) return;
-            final int idx = (args[0] as num?)?.toInt() ?? -1;
-            if (idx < 0 || idx >= _lyricsCueList.length) return;
-            // BUG-2276：抽屉压着歌词时，这一下是「点遮罩关抽屉」，不是跳播。
-            if (_closeSideSheetForWebViewPointer()) return;
-            if (isDictionaryShown) clearDictionaryResult();
-            // 点句跳播 = 退出手动浏览（JS 随后补发 onLyricsBrowse(false)，届时已是
-            // 同态、不再重推）：窗口锚点回到播放句，跳到的这句就在窗口里。
-            _lyricsJsBrowsing = false;
-            unawaited(
-              _audiobookController!.playCueAndContinue(_lyricsCueList[idx]),
-            );
-            _focusOwnership.reclaim(FocusReclaimCause.gesture);
-          },
-        );
-        // BUG-1809：iOS WKWebView 的 loadData() 可返回却不发 onLoadStop。
-        // LyricsModeHtml 在 DOM API 全部就绪后主动回传；与 onLoadStop 共用幂等
-        // finalize，谁先到谁完成，另一条只读到 ready 后早返回。
-        controller.addJavaScriptHandler(
-          handlerName: 'onLyricsReady',
-          callback: (List<dynamic> args) {
-            final dynamic raw = args.isEmpty ? null : args.first;
-            final int? generation = raw is num
-                ? raw.toInt()
-                : int.tryParse(raw?.toString() ?? '');
-            if (generation == null) return false;
-            return _finalizeLyricsDocumentIfReady(
-              controller,
-              generation: generation,
-            );
-          },
-        );
-        // 滑动窗口：窗口首 / 末句进入视口外扩一屏 → 原地补装那一侧
-        // （args = [方向, 文档代号, 视口中线句的窗口内下标]）。锚点：跟随中是播放句，
-        // 手动浏览中是视口中线句（BUG-4004 复审：只按播放句裁，暂停后一路往后滑窗口
-        // 会无上限变大）。这次没下发拼接时复位 JS 的同向请求位，否则该方向从此不再请求。
-        controller.addJavaScriptHandler(
-          handlerName: 'onLyricsEdge',
-          callback: (List<dynamic> args) {
-            if (args.length < 3 ||
-                !_lyricsMode ||
-                !identical(controller, _lyricsController)) {
-              return;
-            }
-            final num? dir = args[0] is num ? args[0] as num : null;
-            final num? gen = args[1] is num ? args[1] as num : null;
-            final num? view = args[2] is num ? args[2] as num : null;
-            if (dir == null || gen == null || view == null) return;
-            if (gen.toInt() != _lyricsLoadGeneration) return;
-            // 手动浏览中翻到窗口边缘 = 用户在读歌词。
-            if (_lyricsJsBrowsing) _noteLyricsUserActivity();
-            final AudiobookPlayerController? ctrl = _audiobookController;
-            if (ctrl == null) return;
-            final int viewRel = view.toInt();
-            final int viewAnchor =
-                viewRel >= 0 && viewRel < _lyricsCueList.length
-                ? _lyricsCueIndexOffset + viewRel
-                : -1;
-            final int anchor = _lyricsFollowsPlayback(ctrl) || viewAnchor < 0
-                ? ctrl.lyricsCueAllBookIdx
-                : viewAnchor;
-            final bool forward = dir > 0;
-            if (!_slideLyricsWindow(forward: forward, anchor: anchor)) {
-              _evalLyrics(
-                controller,
-                'if(window.__lyricsEdgeIdle)'
-                    'window.__lyricsEdgeIdle(${forward ? 1 : -1});',
-                'edgeIdle',
-              );
-            }
-          },
-        );
-        // JS 手动浏览态的进出（args = [是否浏览中, 文档代号]）。退出浏览 = 回到跟随：
-        // 按播放位置重推一次快照——播放句已不在窗口里就以它为锚重开窗口、走近边缘就滑。
-        controller.addJavaScriptHandler(
-          handlerName: 'onLyricsBrowse',
-          callback: (List<dynamic> args) {
-            if (args.length < 2 ||
-                !_lyricsMode ||
-                !identical(controller, _lyricsController)) {
-              return;
-            }
-            final num? gen = args[1] is num ? args[1] as num : null;
-            if (gen == null || gen.toInt() != _lyricsLoadGeneration) return;
-            final bool browsing = args[0] == true;
-            if (browsing == _lyricsJsBrowsing) return;
-            _lyricsJsBrowsing = browsing;
-            // 进入手动浏览 = 用户自己在翻歌词（喂空闲门）；自动回到跟随不算。
-            if (browsing) _noteLyricsUserActivity();
-            if (!browsing) _resyncLyricsOverlayToAudio();
-          },
-        );
-        // BUG-3777 R2：歌词文档变回可见（visibilitychange）→ 重推快照。
-        controller.addJavaScriptHandler(
-          handlerName: 'onLyricsVisible',
-          callback: (_) {
-            if (identical(controller, _lyricsController)) {
-              _resyncLyricsOverlayToAudio();
-            }
-          },
-        );
-        // 反馈 0rvPl6s6tR：歌词「手动滚动脱离跟随」的判据诊断（JS 侧每类 30 秒最多一次）。
-        // user-scroll = 有用户输入的 scroll 让歌词进了浏览态；ignored-scroll = 没有用户输入的
-        // scroll（迟到的程序化滚动 / 重排钳位），已不再打断跟随。随反馈日志上传，下次能看出跟随
-        // 中断时到底有没有用户输入、同时 app 在做什么（同步等在错误日志里有各自的记录）。
-        controller.addJavaScriptHandler(
-          handlerName: 'onLyricsBrowseDiag',
-          callback: (List<dynamic> args) {
-            ErrorLogService.instance.logDiagnostic(
-              'ReaderFushi.lyrics.browse',
-              lyricsBrowseDiagLine(
-                args,
-                regularSyncRunning: syncInProgress.value,
-                srsSyncRunning: srsSyncProgress.value != null,
-              ),
-            );
-          },
-        );
+        _lyricsJsRouter.attach(controller);
         unawaited(_loadLyricsPage());
       },
       shouldInterceptRequest:
@@ -2078,7 +1809,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     // transparentBackground），就绪后淡入。
     final Widget faded = AnimatedOpacity(
       opacity: _lyricsPageReady ? 1 : 0,
-      duration: const Duration(milliseconds: 180),
+      duration: fushiMotionDuration(context, FushiMotion.short),
       // renderer 死亡后换代重建（[_lyricsWebViewDeathGuard.rebuildKey]），挂在
       // WebView 之上，不动 `fushi_lyrics_webview` 这个 finder 锚点。
       child: KeyedSubtree(
@@ -2103,7 +1834,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     if (!isWindowsPlatform) return keyed;
     return ContextMenuTrigger(
       onInvoke: (Offset position) => _showReaderTextContextMenu(position),
-      ladder: kReaderMouseLadder,
+      surface: ShortcutSurface.reader,
       child: keyed,
     );
   }
@@ -2118,11 +1849,13 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   // ③ 设置开关 [_toggleFloatingLyric] / [_toggleMediaNotification]（薄壳，委托 session）。
 
   /// reader 主题悬浮窗样式（attach 期注入 session）。M3E 配色取阅读器当前明暗下的
-  /// app 主题（context-free：`appModel.theme` / `darkTheme`，不碰 State.context），
+  /// app 主题（context-free：`appModel.themeNotifier.theme` / `darkTheme`，不碰 State.context），
   /// 设置快照与 app 级构造点共用同一份（[buildFloatingLyricStyle]）。
   FloatingLyricStyle _readerFloatingLyricStyle({double? fontSize}) {
     return buildFloatingLyricStyle(
-      theme: _isReaderThemeDark ? appModel.darkTheme : appModel.theme,
+      theme: _isReaderThemeDark
+          ? appModel.themeNotifier.darkTheme
+          : appModel.themeNotifier.theme,
       settings: appModel.floatingLyricStyleSettings(fontSize: fontSize),
     );
   }
@@ -2130,7 +1863,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 设置 / 通知 custom action 翻转悬浮窗。委托 [AppModel.toggleFloatingLyricFromControls]
   /// （session 拉起/隐藏 + 偏好读写），失败时按平台显示提示。
   Future<bool> _toggleFloatingLyric() async {
-    final bool wasOn = appModel.showFloatingLyric;
+    final bool wasOn = appModel.prefsRepo.showFloatingLyric;
     final bool ok = await appModel.toggleFloatingLyricFromControls();
     if (!ok) {
       // Android needs the OS "draw over other apps" permission, so its
@@ -2207,7 +1940,10 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     final String searchTerm = floatingLyricSearchTerm(
       text: text,
       index: index,
-      word: JapaneseLanguage.instance.wordFromIndex(text: text, index: index),
+      word: await JapaneseLanguage.instance.wordFromIndex(
+        text: text,
+        index: index,
+      ),
     );
     if (searchTerm.isEmpty) return;
     if (!DesktopLookupService.isDesktop) return;
@@ -2247,10 +1983,240 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       // 与当前句（_syncCueSentence）同源：歌词行展示的是正文文本。
       textOf: book == null ? null : _lyricsCueTextResolverFor(book).textForCue,
       delayMs: audioController?.delayMs.value ?? 0,
-      headPadMs: appModel.miningAudioHeadPadMs,
-      tailPadMs: appModel.miningAudioTailPadMs,
+      headPadMs: appModel.prefsRepo.miningAudioHeadPadMs,
+      tailPadMs: appModel.prefsRepo.miningAudioTailPadMs,
     );
     _miningDraft.setContext(prev: context.prev, next: context.next);
     return _miningDraft.length;
+  }
+
+  /// 歌词 WebView 事件的落地点：[_lyricsJsRouter] 剥完信封、丢掉过期文档（含已退出歌词
+  /// 模式时作废的文档）的事件、解码后交到这里。返回值原样交回 JS。
+  FutureOr<Object?> _onLyricsJsEvent(ReaderJsEvent event) {
+    switch (event) {
+      case ReaderTextSelected():
+        if (!_lyricsMode) return null;
+        // 悬停查词背压的显式释放由 router 在这之后统一做（与正文同一份）。
+        return _handleTextSelected(
+          event.selection,
+          controllerLookup: event.controllerLookup,
+        );
+
+      case ReaderSelectionMenu():
+        if (!_lyricsMode) return null;
+        return _handleSelectionMenu(event.selection);
+
+      case ReaderShiftHover():
+        if (!_lyricsMode) return null;
+        _selectTextAt(event.x, event.y, fromHover: true);
+        return null;
+
+      // 歌词里点到空白（选词脚本命中空白回 onTapEmpty，歌词页自身命中容器外回
+      // onLyricsTapEmpty）：有查词弹窗就关栈；否则只清残留选区。覆盖层自带播放控件，
+      // 不再像旧歌词页那样靠点空白唤出底栏。收尾 reclaim 阅读焦点：本次 pointer 手势把
+      // OS 焦点交给了 WebView，不夺回就收不到 ESC（BUG-136/756）。
+      case ReaderTapEmpty() || LyricsTapEmpty():
+        if (_lyricsTapEmptyConsumed()) return null;
+        _focusOwnership.reclaim(FocusReclaimCause.gesture);
+        return null;
+
+      // 歌词文档的鼠标按住连发：与正文同一个落地点，只多一道「仍在歌词模式」。
+      case ReaderMouseHoldRepeat():
+        if (!_lyricsMode) return false;
+        return _handleReaderWebViewMouseHoldRepeat(event.button);
+
+      // 歌词文档的非左键 `mousedown`（cueIndex = 所在行的 data-cue-index，行外为 -1）。与
+      // 正文 `onPointerSeek` 同一条三级阶梯（HBK-AUDIT-221）。
+      case LyricsPointerSeek():
+        _onLyricsPointerSeek(event);
+        return null;
+
+      // 「↺ 跟随音频」胶囊：纯 JS 恢复跟随，回 Dart 只为收回焦点（NmpRV-amTY：点完胶囊
+      // 后 Space / Esc 只到 DOM）。
+      case LyricsFollowResume():
+        if (!_lyricsMode) return null;
+        _focusOwnership.reclaim(FocusReclaimCause.gesture);
+        return null;
+
+      // 歌词文档键桥落地点（NmpRV-amTY / PHs18V7U3K）：token 由 [lyricsKeyBridgeTokens]
+      // 按注册表当前绑定导出，这里只做反解析——裸 Space 走与正文 onSpaceKey 同一个
+      // [_resolveWebViewSpaceAction]，其余走与 spread 桥同一个
+      // [resolveSpreadKeyBridgeAction]（阅读器分派计划）。执行后收回焦点。
+      case LyricsKey():
+        if (!_lyricsMode) return null;
+        final ({bool space, InputBinding? binding})? parsed =
+            parseLyricsKeyBridgeToken(event.token);
+        if (parsed == null) return null;
+        final ShortcutAction? action = parsed.space
+            ? _resolveWebViewSpaceAction()
+            : resolveSpreadKeyBridgeAction(
+                appModel.shortcutRegistry,
+                parsed.binding!,
+              );
+        if (action != null) _executeShortcutAction(action);
+        _focusOwnership.reclaim(FocusReclaimCause.gesture);
+        return null;
+
+      // 点在行的字形之外 = 跳到这一句播放（Apple Music / Niratan 点行跳转）。
+      case LyricsCueTap():
+        final int idx = event.cueIndex;
+        if (_audiobookController == null) return null;
+        if (idx < 0 || idx >= _lyricsCueList.length) return null;
+        // BUG-2276：抽屉压着歌词时，这一下是「点遮罩关抽屉」，不是跳播。
+        if (_closeSideSheetForWebViewPointer()) return null;
+        if (isDictionaryShown) clearDictionaryResult();
+        // 点句跳播 = 退出手动浏览（JS 随后补发 onLyricsBrowse(false)，届时已是同态、不再
+        // 重推）：窗口锚点回到播放句，跳到的这句就在窗口里。
+        _lyricsJsBrowsing = false;
+        unawaited(
+          _audiobookController!.playCueAndContinue(_lyricsCueList[idx]),
+        );
+        _focusOwnership.reclaim(FocusReclaimCause.gesture);
+        return null;
+
+      // BUG-1809：iOS WKWebView 的 loadData() 可返回却不发 onLoadStop。LyricsModeHtml 在
+      // DOM API 全部就绪后主动回传；与 onLoadStop 共用幂等 finalize，谁先到谁完成。
+      case LyricsReady():
+        final InAppWebViewController? controller = _lyricsController;
+        if (controller == null) return false;
+        return _finalizeLyricsDocumentIfReady(
+          controller,
+          generation: event.generation,
+        );
+
+      // 滑动窗口：窗口首 / 末句进入视口外扩一屏 → 原地补装那一侧。锚点：跟随中是播放
+      // 句，手动浏览中是视口中线句（BUG-4004 复审：只按播放句裁，暂停后一路往后滑窗口
+      // 会无上限变大）。这次没下发拼接时复位 JS 的同向请求位，否则该方向从此不再请求。
+      // 文档代号的比对由 router 的信封完成（退出歌词 / 换文档即作废）。
+      case LyricsEdge():
+        final InAppWebViewController? controller = _lyricsController;
+        if (!_lyricsMode || controller == null) return null;
+        // 手动浏览中翻到窗口边缘 = 用户在读歌词。
+        if (_lyricsJsBrowsing) _noteLyricsUserActivity();
+        final AudiobookPlayerController? ctrl = _audiobookController;
+        if (ctrl == null) return null;
+        final int viewRel = event.viewIndex;
+        final int viewAnchor = viewRel >= 0 && viewRel < _lyricsCueList.length
+            ? _lyricsCueIndexOffset + viewRel
+            : -1;
+        final int anchor = _lyricsFollowsPlayback(ctrl) || viewAnchor < 0
+            ? ctrl.lyricsCueAllBookIdx
+            : viewAnchor;
+        if (!_slideLyricsWindow(forward: event.forward, anchor: anchor)) {
+          _evalLyrics(
+            controller,
+            'if(window.__lyricsEdgeIdle)'
+                'window.__lyricsEdgeIdle(${event.forward ? 1 : -1});',
+            'edgeIdle',
+          );
+        }
+        return null;
+
+      // JS 手动浏览态的进出。退出浏览 = 回到跟随：按播放位置重推一次快照——播放句已不在
+      // 窗口里就以它为锚重开窗口、走近边缘就滑。
+      case LyricsBrowse():
+        if (!_lyricsMode || _lyricsController == null) return null;
+        if (event.browsing == _lyricsJsBrowsing) return null;
+        _lyricsJsBrowsing = event.browsing;
+        // 进入手动浏览 = 用户自己在翻歌词（喂空闲门）；自动回到跟随不算。
+        if (event.browsing) _noteLyricsUserActivity();
+        if (!event.browsing) _resyncLyricsOverlayToAudio();
+        return null;
+
+      // BUG-3777 R2：歌词文档变回可见（visibilitychange）→ 重推快照。
+      case LyricsVisible():
+        if (_lyricsController != null) _resyncLyricsOverlayToAudio();
+        return null;
+
+      // 反馈 0rvPl6s6tR：歌词「手动滚动脱离跟随」的判据诊断（JS 侧每类 30 秒最多一次）。
+      case LyricsBrowseDiag():
+        ErrorLogService.instance.logDiagnostic(
+          'ReaderFushi.lyrics.browse',
+          lyricsBrowseDiagLine(
+            event.fields,
+            regularSyncRunning: syncInProgress.value,
+            srsSyncRunning: srsSyncProgress.value != null,
+          ),
+        );
+        return null;
+
+      // 正文表面的事件：歌词 router 不注册（[ReaderJsEvent.specsFor]），到不了这里。
+      case ReaderSelectionDragStarted() ||
+          ReaderSelectionCleared() ||
+          ReaderInjectionSegmentFailed() ||
+          ReaderTextMapMismatch() ||
+          ReaderRestoreComplete() ||
+          ReaderRestoreFailed() ||
+          ReaderSeamlessChapterActivated() ||
+          ReaderReanchorSettled() ||
+          ReaderScrolled() ||
+          ReaderEinkScrollPage() ||
+          ReaderInternalLink() ||
+          ReaderTap() ||
+          ReaderVnBlankTap() ||
+          ReaderSpreadTapEmpty() ||
+          ReaderSpreadKey() ||
+          ReaderPageCurlDrag() ||
+          ReaderSwipe() ||
+          ReaderWheelPaginate() ||
+          ReaderSpaceKey() ||
+          ReaderBoundarySwipe() ||
+          ReaderImageDetected() ||
+          ReaderTextLeadsScreenCues() ||
+          ReaderImageRevealed() ||
+          ReaderImageTap() ||
+          ReaderImageContextMenu() ||
+          ReaderImageLongPress() ||
+          ReaderSpreadReady() ||
+          ReaderPointerSeek():
+        return null;
+    }
+  }
+
+  /// 歌词点空白：返回 true = 这一下已被就地消费（关抽屉 / 关查词弹窗），不再 reclaim——
+  /// 那两种情况各自的收尾会归还焦点。
+  bool _lyricsTapEmptyConsumed() {
+    if (!_lyricsMode) return true;
+    if (_closeSideSheetForWebViewPointer()) return true;
+    if (isDictionaryShown) {
+      clearDictionaryResult();
+      return true;
+    }
+    unawaited(_clearReaderAppSelection());
+    return false;
+  }
+
+  void _onLyricsPointerSeek(LyricsPointerSeek event) {
+    if (!_lyricsMode) return;
+    final int button = event.button;
+    final int idx = event.cueIndex;
+    // 中键 / 侧键按下同样是把 OS 焦点交给 WebView 的指针手势（NmpRV-amTY），在任何按
+    // 动作分流的早退之前收回一次。
+    _focusOwnership.reclaim(FocusReclaimCause.gesture);
+    final FushiShortcutRegistry registry = appModel.shortcutRegistry;
+    // ① 位置型：seek 到点击的那一行（只有页内 JS 知道点在哪行）。
+    if (isSeekToClickedSentenceButton(registry, button)) {
+      final AudiobookPlayerController? ctrl = _audiobookController;
+      if (ctrl == null) return;
+      final AudioCue? cue = cueForLyricsPointer(
+        registry,
+        button,
+        idx,
+        _lyricsCueList,
+      );
+      if (cue != null) ctrl.playCueAndContinue(cue);
+      return;
+    }
+    // ② 指针归宿主的平台（Windows）上其余绑定由页面根 Listener
+    // （[_handleReaderPointerDown]）派发，这里再派一次就是同一次按下触发两回。
+    if (hostOwnsWebViewPointerInput) return;
+    // ③ 其余一律走与键盘 / 手柄完全相同的执行体。
+    final ShortcutAction? action = resolveMouseBindingActionForButton(
+      registry: registry,
+      button: button,
+      surface: ShortcutSurface.reader,
+    );
+    if (action == null) return;
+    _executeShortcutAction(action);
   }
 }

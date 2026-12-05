@@ -2,8 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show ReaderFushiSource;
 import 'package:fushi/src/models/app_model.dart' show AppModel;
@@ -11,6 +9,7 @@ import 'package:fushi/src/pages/implementations/home_page.dart' show HomeTab;
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show ReaderFushiPage;
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/library_fixture.dart'
     show openBookViaProductionPath, readyAppModel, seedAudiobook;
@@ -76,7 +75,7 @@ void main() {
         );
 
         final AppModel appModel = await readyAppModel(tester);
-        await appModel.setExperimentalFocusNavigationEnabled(true);
+        await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
         for (int i = 0; i < 8; i++) {
           await tester.pump(const Duration(milliseconds: 250));
         }
@@ -235,7 +234,7 @@ void main() {
         // （lyrics_mode_html.dart 里就是这么调的）。顶栏与底栏是同一台状态机，
         // 所以两者一起断言——只出一个才说明顶栏那半边被漏掉了。
         await ReaderFushiPage.debugEvaluateJavascript?.call(
-          "window.flutter_inappwebview.callHandler('onLyricsTapEmpty');true",
+          "window.fushiBridge.emit('onLyricsTapEmpty');true",
         );
         final Finder header = find.byKey(
           const ValueKey<String>('fushi_desktop_header'),

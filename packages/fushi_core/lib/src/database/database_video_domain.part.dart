@@ -347,7 +347,7 @@ mixin _FushiDbVideoDomain
   Future<void> setCollectionDiscImage(
     int collectionId,
     MediaImageKind kind,
-    String path,
+    StoredPath path,
   ) {
     if (kind != MediaImageKind.discArt && kind != MediaImageKind.discCover) {
       throw ArgumentError.value(kind, 'kind', 'not a disc image kind');
@@ -1069,14 +1069,14 @@ mixin _FushiDbVideoDomain
   /// 人物照片落地后回写本地路径（Shoko `AutoDownloadStaffImages`）；行不存在不写。
   Future<void> updateVideoMetadataPersonProfilePath(
     String personKey,
-    String? profilePath,
+    StoredPath? profilePath,
   ) =>
       (update(videoMetadataPeople)..where(
             ($VideoMetadataPeopleTable t) => t.personKey.equals(personKey),
           ))
           .write(
             VideoMetadataPeopleCompanion(
-              profilePath: Value<String?>(profilePath),
+              profilePath: Value<StoredPath?>(profilePath),
             ),
           );
 
@@ -1693,8 +1693,14 @@ mixin _FushiDbVideoDomain
           .getSingleOrNull() !=
       null;
 
-  /// 进程异常退出不会经过 Flutter dispose；下次启动把遗留 running 任务诚实标成
-  /// interrupted，避免任务面板永久显示正在运行。
+  /// 上一个进程留下的 `running` 刮削 run 一律收成 `interrupted`，返回收了几条。
+  ///
+  /// 硬退出跑不到 HomePage.dispose，`running` 行否则永远挂着「进行中」；真在跑的任务
+  /// 活不过进程边界，终态行不动。由**宿主进程**在发起本进程任何刮削批次之前调一次：
+  /// app 主进程开好主库会话后（`AppModel.initialise`）、服务端开库后
+  /// （`runWithServerRuntime`）。F8 之前它挂在开库的 beforeOpen 里按 `isMainProcess`
+  /// 跑——开库层替业务表做事，且任何一次主进程侧开库（备份恢复 / 路径改写 / 数据根迁移
+  /// 临时开的库）都会把同进程里正在跑的 run 误收成中断。
   Future<int> interruptStaleVideoSourceScrapeRuns({int? finishedAt}) {
     final int now = finishedAt ?? DateTime.now().millisecondsSinceEpoch;
     return (update(
@@ -1703,17 +1709,22 @@ mixin _FushiDbVideoDomain
         .write(
           VideoSourceScrapeRunsCompanion(
             status: const Value<String>('interrupted'),
-            phase: const Value<String>('interrupted'),
-            lastError: const Value<String>('应用在任务完成前退出'),
+            phase: const Value<String?>('interrupted'),
+            lastError: const Value<String?>(
+              'Application ended before the scrape completed',
+            ),
             updatedAt: Value<int>(now),
             finishedAt: Value<int?>(now),
           ),
         );
   }
 
-  Future<VideoSidecarArtifactRow?> getVideoSidecarArtifactByPath(String path) =>
-      (select(videoSidecarArtifacts)
-            ..where(($VideoSidecarArtifactsTable t) => t.path.equals(path)))
+  Future<VideoSidecarArtifactRow?> getVideoSidecarArtifactByPath(
+    StoredPath path,
+  ) =>
+      (select(
+            videoSidecarArtifacts,
+          )..where(($VideoSidecarArtifactsTable t) => t.path.equalsValue(path)))
           .getSingleOrNull();
 
   Future<int> upsertVideoSidecarArtifact(
@@ -1732,7 +1743,7 @@ mixin _FushiDbVideoDomain
     final VideoSidecarArtifactRow row =
         await (select(videoSidecarArtifacts)..where(
               ($VideoSidecarArtifactsTable t) =>
-                  t.path.equals(artifact.path.value),
+                  t.path.equalsValue(artifact.path.value),
             ))
             .getSingle();
     return row.id;
@@ -1774,30 +1785,37 @@ mixin _FushiDbVideoDomain
   /// 生成物的「当前路径」传进来，本方法只在路径仍与快照一致时原子清引用；其间
   /// 用户若换过封面，条件更新不会覆盖新选择。
   Future<void> clearAllVideoScrapeRecords({
-    Map<String, String> clearBookCoverPaths = const <String, String>{},
-    Map<int, String> clearCollectionCoverPaths = const <int, String>{},
-    Map<int, String> clearLegacyScrapedMediaImagePaths = const <int, String>{},
+    Map<String, StoredPath> clearBookCoverPaths = const <String, StoredPath>{},
+    Map<int, StoredPath> clearCollectionCoverPaths = const <int, StoredPath>{},
+    Map<int, StoredPath> clearLegacyScrapedMediaImagePaths =
+        const <int, StoredPath>{},
     bool preserveAllSidecarArtifacts = false,
     Set<int>? clearSidecarArtifactIds,
   }) => transaction(() async {
     if (await hasRunningVideoSourceScrapeRun()) {
       throw const VideoScrapeRecordsBusyException();
     }
-    for (final MapEntry<String, String> entry in clearBookCoverPaths.entries) {
+    for (final MapEntry<String, StoredPath> entry
+        in clearBookCoverPaths.entries) {
       await (update(videoBooks)..where(
             ($VideoBooksTable t) =>
-                t.bookUid.equals(entry.key) & t.coverPath.equals(entry.value),
+                t.bookUid.equals(entry.key) &
+                t.coverPath.equalsValue(entry.value),
           ))
-          .write(const VideoBooksCompanion(coverPath: Value<String?>(null)));
+          .write(
+            const VideoBooksCompanion(coverPath: Value<StoredPath?>(null)),
+          );
     }
-    for (final MapEntry<int, String> entry
+    for (final MapEntry<int, StoredPath> entry
         in clearCollectionCoverPaths.entries) {
       await (update(mediaCollections)..where(
             ($MediaCollectionsTable t) =>
-                t.id.equals(entry.key) & t.coverPath.equals(entry.value),
+                t.id.equals(entry.key) & t.coverPath.equalsValue(entry.value),
           ))
           .write(
-            const MediaCollectionsCompanion(coverPath: Value<String?>(null)),
+            const MediaCollectionsCompanion(
+              coverPath: Value<StoredPath?>(null),
+            ),
           );
     }
 
@@ -1836,12 +1854,12 @@ mixin _FushiDbVideoDomain
     // v68 会把旧 collection_scrape_meta.backdrop_path 搬入 media_images，
     // 但迁移行没有 sourceUrl。调用方携带清理前 meta 快照作精确 CAS，避免把
     // 这类遗留刮削投影误认成手工附加图；其余 sourceUrl=null 仍全部保留。
-    for (final MapEntry<int, String> entry
+    for (final MapEntry<int, StoredPath> entry
         in clearLegacyScrapedMediaImagePaths.entries) {
       await (delete(mediaImages)..where(
             ($MediaImagesTable t) =>
                 t.collectionId.equals(entry.key) &
-                t.path.equals(entry.value) &
+                t.path.equalsValue(entry.value) &
                 t.kind.equals('backdrop') &
                 t.sourceUrl.isNull(),
           ))
@@ -2139,7 +2157,7 @@ mixin _FushiDbVideoDomain
     double? progress,
     String? backendTaskId,
     String? torrentHash,
-    String? observedSavePath,
+    StoredPath? observedSavePath,
     String? targetRelativeRoot,
     bool resetAttempts = true,
   }) async {
@@ -2163,8 +2181,8 @@ mixin _FushiDbVideoDomain
                     ? const Value<String?>.absent()
                     : Value<String?>(torrentHash),
                 observedSavePath: observedSavePath == null
-                    ? const Value<String?>.absent()
-                    : Value<String?>(observedSavePath),
+                    ? const Value<StoredPath?>.absent()
+                    : Value<StoredPath?>(observedSavePath),
                 targetRelativeRoot: targetRelativeRoot == null
                     ? const Value<String?>.absent()
                     : Value<String?>(targetRelativeRoot),
@@ -2631,7 +2649,7 @@ mixin _FushiDbVideoDomain
     VideoDownloadJobSubtitlesCompanion subtitle,
   ) async {
     if (!subtitle.subtitleId.present) {
-      throw ArgumentError('download job subtitle requires subtitleId');
+      throw ContractError('download job subtitle requires subtitleId');
     }
     await into(videoDownloadJobSubtitles).insert(
       subtitle,
@@ -2756,7 +2774,7 @@ mixin _FushiDbVideoDomain
     VideoDownloadSubscriptionsCompanion subscription,
   ) async {
     if (!subscription.subscriptionId.present) {
-      throw ArgumentError('video download subscription requires id');
+      throw ContractError('video download subscription requires id');
     }
     await into(videoDownloadSubscriptions).insert(
       subscription,
@@ -3394,325 +3412,61 @@ mixin _FushiDbVideoDomain
     videoDownloadSubscriptionItems,
   )..where(($VideoDownloadSubscriptionItemsTable t) => t.id.equals(id))).go();
 
-  /// 监听视频库 uid 集合。插入/删除行时发出更新后的 uid 列表；库页据此在任意
-  /// 导入路径（页内 / 拖拽 / 外部「用 Fushi 打开」/ 远端下载）落库后自动重查，
-  /// 无需每个调用点各自记得刷新（BUG-793）。注意 Drift 的表级失效会让纯列更新
-  /// （封面回写、播放进度）也触发本流，故消费方按集合是否变化去重，避免自愈
-  /// 写回引发的重刷环。
-  /// BUG-793/BUG-834：监听 videoBooks 集合变化改用 [tableUpdates] 手动重查，而非 drift
-  /// keyed `.watch()`。keyed 查询流在最后一个订阅取消时会安排一个缓存保留 `Timer.run`
-  /// （drift 内部「多留一会缓存」优化）；真机上它下一拍即触发无害，但在 widget 测试里页面
-  /// dispose 取消订阅后该 Timer 仍 pending，触发 flutter_test `!timersPending` 断言并让
-  /// flutter_tester isolate 永不退出（BUG-834：所有挂载 HomeVideoPage 的 suite 挂死、
-  /// CI 全量单测卡 60min）。[tableUpdates] 流不是 QueryStream、取消时不走 markAsClosed、
-  /// 不安排该 Timer，故切走视频页不再遗留孤儿 async。消费方（`_onVideoUidsChanged`）按
-  /// 集合去重，表内非集合变更（进度/封面回写）触发的额外重查无害。
+  /// 仅发出 video_books 表级更新通知，不改任何业务列。
   ///
-  /// gap-scanner-4：首次扫描逐条提交，每条都发一次表级通知。重查只选 `book_uid`
-  /// 一列（不再整行读 `video_books`），且同一时刻最多一条在途：在途期间来的通知只记
-  /// 一笔，在途那条回来后再补查一次，N 条连发的通知收敛成至多两次查询，结果也按
-  /// 查询顺序发出、不会乱序。
-  Stream<List<String>> watchVideoBookUids() {
-    Future<List<String>> currentUids() async {
-      final JoinedSelectStatement<$VideoBooksTable, VideoBookRow> query =
-          selectOnly(videoBooks)
-            ..addColumns(<Expression<Object>>[videoBooks.bookUid]);
-      return <String>[
-        for (final TypedResult row in await query.get())
-          row.read(videoBooks.bookUid)!,
-      ];
-    }
-
-    late final StreamController<List<String>> controller;
-    StreamSubscription<void>? updatesSub;
-    bool inFlight = false;
-    bool dirty = false;
-    Future<void> refresh() async {
-      if (inFlight) {
-        dirty = true;
-        return;
-      }
-      inFlight = true;
-      try {
-        do {
-          dirty = false;
-          final List<String> uids = await currentUids();
-          if (controller.isClosed) return;
-          controller.add(uids);
-        } while (dirty);
-      } catch (error, stack) {
-        if (!controller.isClosed) controller.addError(error, stack);
-      } finally {
-        inFlight = false;
-      }
-    }
-
-    controller = StreamController<List<String>>(
-      onListen: () {
-        // 初始 emit：等同旧 drift keyed `.watch()` 首发，库页首次加载不回归。
-        unawaited(refresh());
-        // 表级变更重查：BUG-793 自动刷新保留。
-        updatesSub = tableUpdates(
-          TableUpdateQuery.onTable(videoBooks),
-        ).listen((_) => unawaited(refresh()));
-      },
-      // BUG-834 follow-up：async* + `await for` 广播流的订阅 cancel() 永不完成，
-      // 让 flutter_test 的 awaited tearDown 挂死超时。改为手动 StreamController，
-      // onCancel 里 await 内层 listen 订阅的 cancel()（会正常完成），使取消收敛。
-      onCancel: () async {
-        await updatesSub?.cancel();
-      },
-    );
-    return controller.stream;
-  }
-
-  /// 监听视频库**观看进度**变化（BUG-3610）：video_books 任一行的断点
-  /// （`lastPositionMs`）、断点时刻（`lastPlayedAt`）、看完标记（`completedAt`）、
-  /// 集指针（`currentEpisode`）或逐集进度（`playlistJson`）变了才 emit（不带数据，
-  /// 消费方自行重读列表）。行增删也算变化（uid 集合本身就在签名里）。
-  ///
-  /// 库页列表是一次性快照，[watchVideoBookUids] 的消费方按 uid 集合去重、刻意忽略
-  /// 纯列更新——于是播放页（不论从库页、合集详情页、首页还是别的入口进入）写下的
-  /// 进度、同步回灌的对端进度都不会让库页重读，要下拉刷新或重启才看得到。这里在
-  /// 数据层把「进度变了」单独做成信号，与「集合变了」分开：封面回写、字幕源 /
-  /// 延迟等其余列的写入不改签名、不 emit，消费方不会因自愈回写陷入重刷环。
-  ///
-  /// 首次查询只登记基线、不 emit（消费方进页时已首载）。同 [watchVideoBookUids]
-  /// 用 [tableUpdates] + 手动 [StreamController]，不用 drift keyed `.watch()`
-  /// （BUG-834：取消订阅遗留 `Timer.run` 挂死 widget 测试）。
-  Stream<void> watchVideoWatchProgressChanged() {
-    Future<String> currentSignature() async {
-      final List<VideoBookRow> rows = await (select(
-        videoBooks,
-      )..orderBy([(t) => OrderingTerm(expression: t.bookUid)])).get();
-      final StringBuffer buffer = StringBuffer();
-      for (final VideoBookRow row in rows) {
-        buffer
-          ..write(row.bookUid)
-          ..write('\u0001')
-          ..write(row.lastPositionMs)
-          ..write('\u0001')
-          ..write(row.lastPlayedAt)
-          ..write('\u0001')
-          ..write(row.completedAt?.millisecondsSinceEpoch)
-          ..write('\u0001')
-          ..write(row.currentEpisode)
-          ..write('\u0001')
-          ..write(row.playlistJson?.hashCode)
-          ..write('\u0002');
-      }
-      return buffer.toString();
-    }
-
-    late final StreamController<void> controller;
-    StreamSubscription<void>? updatesSub;
-    String? lastSignature;
-    // 串行化：连发的表级通知各查一次，按到达顺序比较，避免乱序落地把旧签名
-    // 当成「最新」而漏发一次变化。
-    Future<void> pending = Future<void>.value();
-    void check() {
-      pending = pending
-          .then((_) async {
-            final String signature = await currentSignature();
-            if (controller.isClosed) return;
-            final String? previous = lastSignature;
-            lastSignature = signature;
-            if (previous != null && previous != signature) controller.add(null);
-          })
-          .catchError((Object error, StackTrace stack) {
-            if (!controller.isClosed) controller.addError(error, stack);
-          });
-    }
-
-    controller = StreamController<void>(
-      onListen: () {
-        check();
-        updatesSub = tableUpdates(TableUpdateQuery.onTable(videoBooks)).listen((
-          _,
-        ) {
-          check();
-        });
-      },
-      onCancel: () async {
-        await updatesSub?.cancel();
-      },
-    );
-    return controller.stream;
-  }
-
-  /// 仅发出 video_books 表级更新通知，不改任何业务列。导入事务和 metadata apply
-  /// 在写入多个关联表后可显式调用，让当前视频页统一重查；消费方仍按 uid 集合去重。
+  /// 架构重构 H5 之后已没有听众：`video_books` 的表级监听只剩书库行读缓存
+  /// （`VideoLibraryProjection`），它只认逐行变更日志，这一声对它是一次空增量；首页
+  /// 等汇总视图改为按数据订阅（行变化走读缓存、合集走合集两表）。调用点随
+  /// BUG-5701 一次删掉（其中下载管线三处在 arch/video-intake 的地盘里，等它合入）。
   void notifyVideoLibraryChanged() {
     notifyUpdates(<TableUpdate>{
       TableUpdate.onTable(videoBooks, kind: UpdateKind.update),
     });
   }
 
-  /// 写播放断点。[playedAt] = 这个断点是**什么时候**留下的毫秒时刻（本机播放传
-  /// now；远端进度回灌传对端的 `positionUpdatedAtMs`，别传 now——那会把「对方三天
-  /// 前看的」冒充成「本机刚看的」，直接污染合集续播锚点）。
-  ///
-  /// 位置与时刻同一条 UPDATE 落库：不存在「有进度但没时刻」的中间态，
-  /// [VideoBooks.lastPlayedAt] 的不变量由这里唯一保证（BUG-1542）。
-  Future<void> updateVideoBookPosition(
-    String bookUid,
-    int positionMs, {
-    required int playedAt,
-  }) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-    VideoBooksCompanion(
-      lastPositionMs: Value(positionMs),
-      lastPlayedAt: Value<int?>(playedAt > 0 ? playedAt : null),
-    ),
-  );
-
-  /// 清除一行视频的观看进度（用户显式操作：卡菜单「清除观看进度」）。
-  ///
-  /// 一条 UPDATE 同时归零 [VideoBooks.lastPositionMs] / [VideoBooks.lastPlayedAt] /
-  /// [VideoBooks.completedAt] / [VideoBooks.currentEpisode]——这四列合起来才是
-  /// 「这一集有没有看过的痕迹」（`CollectionMemberProgress.hasTrace` 三判据 +
-  /// 单行多集形态的集指针）。只清位置不清时刻会留下「位置 0 但有时刻」的痕迹，
-  /// 合集续播锚点照样钉在这一集上（BUG-1542 的时刻口径），用户看到的还是
-  /// 「继续看这一集」而不是回到上一集看完后的下一集。
-  ///
-  /// 不动观看时长统计（`video_watch_statistics` / `study_segments`）：那是
-  /// 「看了多久」的历史事实，不是「看到哪」的进度。互联 LWW 镜像键由仓库层
-  /// `VideoBookRepository.clearWatchProgress` 负责，这里只管行。
-  Future<void> clearVideoBookWatchProgress(String bookUid) =>
-      (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-        const VideoBooksCompanion(
-          lastPositionMs: Value(0),
-          lastPlayedAt: Value<int?>(null),
-          completedAt: Value<DateTime?>(null),
-          currentEpisode: Value(0),
-        ),
-      );
-
-  /// 手动「标记已看 / 未看」的行级部分：写 [VideoBooks.completedAt]（null = 取消
-  /// 已看）并把 [VideoBooks.lastPositionMs] 归零，一个事务。
-  ///
-  /// 位置必须一起收：已打勾但断点停在中途会被判成「重看到一半」
-  /// （`CollectionMemberProgress.isRewatching`），「下一集」不推进；取消已看时位置
-  /// 若还在片尾区也仍会被算成看完。已看过的再标已看保留原完成时刻。统计与最近
-  /// 播放时刻不动（完整重置走 [clearVideoBookWatchProgress]）。
-  ///
-  /// 互联 LWW 镜像键（位置 / 看完标记的 `_at_` 戳）由仓库层
-  /// `VideoBookRepository.setWatched` 在同一事务里盖，这里只管行。返回
-  /// completedAt 实际变了的条数与写后的行（不存在的 uid 不在其中）。
-  Future<({int changed, List<VideoBookRow> rows})> setVideoBooksWatched(
-    List<String> bookUids,
-    DateTime? completedAt,
-  ) {
-    if (bookUids.isEmpty) {
-      return Future<({int changed, List<VideoBookRow> rows})>.value((
-        changed: 0,
-        rows: const <VideoBookRow>[],
-      ));
-    }
-    return transaction(() async {
-      final int changed;
-      if (completedAt == null) {
-        changed =
-            await (update(videoBooks)..where(
-                  (t) => t.bookUid.isIn(bookUids) & t.completedAt.isNotNull(),
-                ))
-                .write(const VideoBooksCompanion(completedAt: Value(null)));
-      } else {
-        changed =
-            await (update(videoBooks)..where(
-                  (t) => t.bookUid.isIn(bookUids) & t.completedAt.isNull(),
-                ))
-                .write(VideoBooksCompanion(completedAt: Value(completedAt)));
-      }
-      await (update(videoBooks)..where((t) => t.bookUid.isIn(bookUids))).write(
-        const VideoBooksCompanion(lastPositionMs: Value(0)),
-      );
-      final List<VideoBookRow> rows = await (select(
-        videoBooks,
-      )..where((t) => t.bookUid.isIn(bookUids))).get();
-      return (changed: changed, rows: rows);
-    });
-  }
-
-  /// 原样写回一行的「看完标记 + 断点」（撤销「标记已看 / 未看」用）。只动这两列；
-  /// 互联镜像键由仓库层 `VideoBookRepository.restoreWatchState` 负责。
-  Future<void> restoreVideoBookWatchState(
-    String bookUid, {
-    required DateTime? completedAt,
-    required int positionMs,
-  }) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-    VideoBooksCompanion(
-      completedAt: Value<DateTime?>(completedAt),
-      lastPositionMs: Value(positionMs),
-    ),
-  );
-
-  /// 只写 [VideoBooks.completedAt]（互联把对端较新的看完标记落到本行时用）。
-  Future<void> updateVideoBookCompletedAt(
-    String bookUid,
-    DateTime? completedAt,
-  ) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-    VideoBooksCompanion(completedAt: Value<DateTime?>(completedAt)),
-  );
-
   Future<void> updateVideoBookEpisode(String bookUid, int episodeIndex) =>
       (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
         VideoBooksCompanion(currentEpisode: Value(episodeIndex)),
       );
 
-  /// 回写整段播放列表 JSON（各集 positionMs 改变时持久化每集进度）。
-  Future<void> updateVideoBookPlaylistJson(
-    String bookUid,
-    String playlistJson,
-  ) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-    VideoBooksCompanion(playlistJson: Value(playlistJson)),
-  );
-
-  /// 更新音画延迟（毫秒）：字幕 cue 同步偏移，跨重启保留。
-  Future<void> updateVideoBookDelayMs(String bookUid, int delayMs) =>
-      (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-        VideoBooksCompanion(delayMs: Value(delayMs)),
-      );
-
-  /// 更新副字幕独立调轴（毫秒，schema v86，TODO-2837）。[secondaryDelayMs] 为
-  /// null = 清除独立值（副字幕回到跟随主字幕 [VideoBooks.delayMs]）。
-  Future<void> updateVideoBookSecondaryDelayMs(
-    String bookUid,
-    int? secondaryDelayMs,
-  ) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-    VideoBooksCompanion(secondaryDelayMs: Value<int?>(secondaryDelayMs)),
-  );
-
-  /// 更新用户选中的字幕源（外挂存路径；内嵌存 `embedded:<n>`；关闭存 null）。
+  /// 更新用户选中的字幕源（null = 无偏好，按默认自动选）。
   Future<void> updateVideoBookSubtitleSource(
     String bookUid,
-    String? subtitleSource,
+    StoredSubtitleSource? subtitleSource,
   ) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
     VideoBooksCompanion(subtitleSource: Value(subtitleSource)),
   );
 
-  /// 更新用户选中的副字幕源（TODO-857）：与 [updateVideoBookSubtitleSource] 同款
-  /// 四态编码（外挂路径 / `embedded:<n>` / `off:` / null）。
-  Future<void> updateVideoBookSecondarySubtitleSource(
-    String bookUid,
-    String? secondarySubtitleSource,
-  ) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
+  /// 换掉主字幕的落库三列（外挂源 / 格式 / 内嵌轨），行不存在就什么都不做——不是
+  /// 入库：只改已在库的行（互联 host 收字幕 / 清字幕）。[embeddedSubtitleTrack] 不给
+  /// 时不动该列。
+  Future<void> updateVideoBookPrimarySubtitle(
+    String bookUid, {
+    required StoredSubtitleSource? subtitleSource,
+    required String? subtitleFormat,
+    Value<int?> embeddedSubtitleTrack = const Value<int?>.absent(),
+  }) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
     VideoBooksCompanion(
-      secondarySubtitleSource: Value(secondarySubtitleSource),
+      subtitleSource: Value<StoredSubtitleSource?>(subtitleSource),
+      subtitleFormat: Value<String?>(subtitleFormat),
+      embeddedSubtitleTrack: embeddedSubtitleTrack,
     ),
   );
 
-  /// 更新用户选中的音轨 id（libmpv `AudioTrack.id`；清除存 null）。
-  Future<void> updateVideoBookAudioTrackId(
+  /// 换掉一行的流规格（`stream_spec_json`），行不存在就什么都不做——不是入库：只改已在
+  /// 库的行（同一地址再次「从 URL 导入」时把这次填的字幕 / 请求头并进原行，撤销时还原）。
+  /// 返回改到的行数。
+  Future<int> updateVideoBookStreamSpec(
     String bookUid,
-    String? audioTrackId,
+    String? streamSpecJson,
   ) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-    VideoBooksCompanion(audioTrackId: Value(audioTrackId)),
+    VideoBooksCompanion(streamSpecJson: Value<String?>(streamSpecJson)),
   );
 
   /// 更新视频封面图绝对路径（用户在书架/视频库长按菜单手动设置）。
-  Future<void> updateVideoBookCover(String bookUid, String coverPath) =>
+  Future<void> updateVideoBookCover(String bookUid, StoredPath coverPath) =>
       (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-        VideoBooksCompanion(coverPath: Value(coverPath)),
+        VideoBooksCompanion(coverPath: Value<StoredPath?>(coverPath)),
       );
 
   /// 清空视频封面图路径（回落到「无封面」占位）。
@@ -3722,7 +3476,7 @@ mixin _FushiDbVideoDomain
   /// 和「有意清空」在类型上无法区分。
   Future<void> clearVideoBookCover(String bookUid) =>
       (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-        const VideoBooksCompanion(coverPath: Value<String?>(null)),
+        const VideoBooksCompanion(coverPath: Value<StoredPath?>(null)),
       );
 
   /// 更新视频/播放列表标题（用户在视频库长按菜单「重命名」）。title 列已存在，
@@ -3745,7 +3499,7 @@ mixin _FushiDbVideoDomain
   /// 不在返回值里）。
   ///
   /// 覆盖单条删的全部清理：audio_cues、shelf_entry、标签映射、规格缓存
-  /// （v95，按主视频 + 播放列表各集路径）、**本地花絮行**、行本身；
+  /// （v95，按主视频 + 播放列表各集路径）、**本地花絮行**、逐条播放设置（v183）、行本身；
   /// [removeFromCollections] 为真时再同事务清合集成员（等价
   /// [removeEntriesFromAllCollections]，被清空的合集随之删除）。
   ///
@@ -3774,7 +3528,9 @@ mixin _FushiDbVideoDomain
       final List<VideoBookRow> rows = <VideoBookRow>[];
       for (final List<String> chunk in uidChunks) {
         rows.addAll(
-          await (select(videoBooks)..where((t) => t.bookUid.isIn(chunk))).get(),
+          await (select(
+            videoBookEntries,
+          )..where((t) => t.bookUid.isIn(chunk))).get(),
         );
       }
       for (final List<String> chunk in uidChunks) {
@@ -3805,17 +3561,21 @@ mixin _FushiDbVideoDomain
         await (delete(
           videoContentFingerprints,
         )..where((t) => t.bookUid.isIn(chunk))).go();
+        // v183 F5b：逐条播放设置（`video_uid` 也承载远端 id，不挂外键）。
+        await (delete(
+          videoPlaybackSettings,
+        )..where((t) => t.videoUid.isIn(chunk))).go();
       }
-      final List<String> filePaths = <String>{
+      final List<StoredPath> filePaths = <StoredPath>{
         for (final VideoBookRow row in rows) ...videoBookFilePaths(row),
       }.toList(growable: false);
-      for (final List<String> chunk in _chunkForSqlVariables<String>(
+      for (final List<StoredPath> chunk in _chunkForSqlVariables<StoredPath>(
         filePaths,
         _kVideoDeleteChunkSize,
       )) {
         await (delete(
           videoFileSpecs,
-        )..where((t) => t.filePath.isIn(chunk))).go();
+        )..where((t) => t.filePath.isInValues(chunk))).go();
       }
       if (removeFromCollections) {
         await removeEntriesFromAllCollections(MediaKind.video, uids);
@@ -3903,24 +3663,24 @@ mixin _FushiDbVideoDomain
   // ── video_file_specs（v95 规格探测缓存）────────────────────────────
 
   /// 读一个文件的规格；没探过返回 null。
-  Future<VideoFileSpecRow?> videoFileSpec(String filePath) => (select(
+  Future<VideoFileSpecRow?> videoFileSpec(StoredPath filePath) => (select(
     videoFileSpecs,
-  )..where((t) => t.filePath.equals(filePath))).getSingleOrNull();
+  )..where((t) => t.filePath.equalsValue(filePath))).getSingleOrNull();
 
   /// 批量读一屏卡片的规格。
   ///
   /// 库页一次要渲染几十张卡，逐张 `videoFileSpec` 会打出几十条查询；这里一条
   /// `IN` 拿全。返回 **map 而不是 list**：调用方要按路径查，返回 list 会逼每个
   /// 调用方自己再 build 一次 map（还容易写成 O(n²) 的 firstWhere）。
-  Future<Map<String, VideoFileSpecRow>> videoFileSpecsByPath(
-    Iterable<String> filePaths,
+  Future<Map<StoredPath, VideoFileSpecRow>> videoFileSpecsByPath(
+    Iterable<StoredPath> filePaths,
   ) async {
-    final List<String> paths = filePaths.toSet().toList();
-    if (paths.isEmpty) return const <String, VideoFileSpecRow>{};
+    final List<StoredPath> paths = filePaths.toSet().toList();
+    if (paths.isEmpty) return const <StoredPath, VideoFileSpecRow>{};
     final List<VideoFileSpecRow> rows = await (select(
       videoFileSpecs,
-    )..where((t) => t.filePath.isIn(paths))).get();
-    return <String, VideoFileSpecRow>{
+    )..where((t) => t.filePath.isInValues(paths))).get();
+    return <StoredPath, VideoFileSpecRow>{
       for (final VideoFileSpecRow row in rows) row.filePath: row,
     };
   }
@@ -3935,8 +3695,9 @@ mixin _FushiDbVideoDomain
       into(videoFileSpecs).insert(spec, mode: InsertMode.insertOrReplace);
 
   /// 删一个文件的规格缓存（文件被删/被移出库时）。
-  Future<void> deleteVideoFileSpec(String filePath) =>
-      (delete(videoFileSpecs)..where((t) => t.filePath.equals(filePath))).go();
+  Future<void> deleteVideoFileSpec(StoredPath filePath) => (delete(
+    videoFileSpecs,
+  )..where((t) => t.filePath.equalsValue(filePath))).go();
 
   // ── anidb_file_identities（v106 AniDB 文件级身份）────────────────────
 
@@ -3954,25 +3715,29 @@ mixin _FushiDbVideoDomain
   /// 按「路径 + 大小」取最近一次记下的身份（免重算哈希的快路径）；调用方
   /// 还要再比 `fileModifiedAt`——同名同大小但内容换过的文件靠这个判出来。
   Future<AnidbFileIdentityRow?> anidbFileIdentityByPath({
-    required String filePath,
+    required StoredPath filePath,
     required int fileSize,
   }) =>
       (select(anidbFileIdentities)
             ..where(
-              (t) => t.filePath.equals(filePath) & t.fileSize.equals(fileSize),
+              (t) =>
+                  t.filePath.equalsValue(filePath) &
+                  t.fileSize.equals(fileSize),
             )
             ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])
             ..limit(1))
           .getSingleOrNull();
 
   /// 一批路径里哪些已经有身份行（补刮排队用）：返回有行的路径集合。
-  Future<Set<String>> anidbFileIdentityPaths(Iterable<String> filePaths) async {
-    final List<String> paths = filePaths.toSet().toList();
-    if (paths.isEmpty) return const <String>{};
+  Future<Set<StoredPath>> anidbFileIdentityPaths(
+    Iterable<StoredPath> filePaths,
+  ) async {
+    final List<StoredPath> paths = filePaths.toSet().toList();
+    if (paths.isEmpty) return const <StoredPath>{};
     final List<AnidbFileIdentityRow> rows = await (select(
       anidbFileIdentities,
-    )..where((t) => t.filePath.isIn(paths))).get();
-    return <String>{
+    )..where((t) => t.filePath.isInValues(paths))).get();
+    return <StoredPath>{
       for (final AnidbFileIdentityRow row in rows)
         if (row.filePath != null) row.filePath!,
     };
@@ -4042,28 +3807,17 @@ mixin _FushiDbVideoDomain
 /// 见 `video_file_specs` 表注释），所以删书时必须由调用方按这份清单去清，否则那些行
 /// 永远没人回收。
 ///
-/// `playlistJson` 是 `[{title, path}]` 数组，其中 `path` 与 `videoPath` 同语义。
-/// **坏 JSON 只当作「没有播放列表」**：删书事务绝不能因为一条脏缓存键而整个回滚。
-List<String> videoBookFilePaths(VideoBookRow row) {
-  final Set<String> out = <String>{};
-  if (row.videoPath.isNotEmpty) out.add(row.videoPath);
-  final String? playlist = row.playlistJson;
-  if (playlist != null && playlist.isNotEmpty) {
-    try {
-      final Object? decoded = jsonDecode(playlist);
-      if (decoded is List) {
-        for (final Object? item in decoded) {
-          if (item is! Map) continue;
-          final Object? path = item['path'];
-          if (path is String && path.isNotEmpty) out.add(path);
-        }
-      }
-    } catch (_) {
-      // 见上：只清主视频，不抛。
-    }
-  }
-  return List<String>.unmodifiable(out);
-}
+/// 播放列表各集的 `path` 与 `videoPath` 同语义，都是库里的 [StoredPath]（缓存表的键形态）。
+/// 只收可读的集：读不出路径的集（[UnreadablePathElement]）不指向任何文件、也不可能是缓存表的
+/// 键，类型上就进不了这份清单；整份坏掉的播放列表在读出时已读成 null
+/// （[StoredPlaylistConverter]），只清主视频。删书事务绝不能因为一条脏缓存键而整个回滚。
+List<StoredPath> videoBookFilePaths(VideoBookRow row) =>
+    List<StoredPath>.unmodifiable(<StoredPath>{
+      ?row.videoPath,
+      for (final StoredPlaylistEntry e
+          in row.playlistJson ?? const <StoredPlaylistEntry>[])
+        if (e.path case final StoredPath path) path,
+    });
 
 /// 批量删除类 `IN (...)` 每块的绑定变量数。低于旧 SQLite（Android 老系统库）
 /// 999 的上限并给同条语句里其余谓词留余量，与 sidecar ledger 清理同一口径。

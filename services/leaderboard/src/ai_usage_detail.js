@@ -1,6 +1,6 @@
 // AI 用量明细与处理台「用量」页（GET /dev/usage，devconsole.js 挂路由）。表结构见 migrations/0030_ai_usage_detail.sql。
 //
-//   POST /v1/ci/usage/detail  [Bearer USAGE_UPLOAD_TOKEN]
+//   POST /v1/ci/usage/detail  [Bearer USAGE_UPLOAD_TOKEN，路由表声明、分发器先验（credentials.js usageToken）]
 //     {source, days: [{day, rows: [...], sessions: [...]}], prices: [...]}   一台机器若干天的完整明细，每天整天覆盖。
 //     一次请求不管带多少天都只跑固定几条语句（json_each 展开）：Workers Free 每次调用最多 50 条 D1 查询。
 //
@@ -13,7 +13,7 @@
 // 身份（agent，迁移 0031）：main 主会话；子代理是它的类型（scout / worker / reviewer …），workflow 里的带 wf: 前缀；
 //   unknown 子任务但不知道类型；* 是 0031 之前上传的会话行（主 / 子混在一行，重传后消失）。
 
-import { HttpError, timingSafeEqual, utcDateKey } from './util.js';
+import { HttpError, utcDateKey } from './util.js';
 import { spend } from './budget.js';
 import { MODEL_RE } from './ai_usage.js';
 import { esc } from './pages.js';
@@ -50,14 +50,6 @@ const KINDS = ['main', 'sub'];
 const CAUSES = ['idle', 'compact', 'model', 'other'];
 const HARNESS_LABEL = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', other: '其它' };
 const CAUSE_LABEL = { idle: '空闲过期', compact: '压缩重建', model: '切换模型', other: '其他原因' };
-
-function requireUploadToken(request, env) {
-  const token = typeof env.USAGE_UPLOAD_TOKEN === 'string' ? env.USAGE_UPLOAD_TOKEN : '';
-  if (!token) throw new HttpError(404, 'not_found');
-  const auth = request.headers.get('Authorization') || '';
-  const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  if (!given || !timingSafeEqual(given, token)) throw new HttpError(401, 'unauthorized');
-}
 
 function count(v, what) {
   if (!Number.isInteger(v) || v < 0 || v > DETAIL_LIMITS.maxCount) throw new HttpError(400, 'bad_usage', what);
@@ -197,13 +189,11 @@ export function normalizeDetail(body, now) {
  * 接收一台机器若干天的明细：每天先删该（day, source）再整批写入（重传幂等）；单价按模型覆盖。
  * 语句数固定（最多 5 条），与天数无关。
  * @param {any} env
- * @param {Request} request
  * @param {unknown} body
  * @param {number} now
  * @returns {Promise<{days: number, accepted: number, sessions: number, prices: number}>}
  */
-export async function recordUsageDetail(env, request, body, now) {
-  requireUploadToken(request, env);
+export async function recordUsageDetail(env, body, now) {
   const d = normalizeDetail(body, now);
   const rows = d.days.flatMap((x) => x.rows.map((r) => ({ day: x.day, ...r })));
   const sessions = d.days.flatMap((x) => x.sessions.map((r) => ({ day: x.day, ...r })));

@@ -39,8 +39,6 @@ import 'package:fushi/src/sync/video_remote_targets.dart'
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/store_compliance.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart'
-    show GlassSettingsRenderer;
 import 'package:fushi/src/settings/settings_destination.dart'
     show SettingsSectionPresentation;
 import 'package:fushi/src/settings/settings_section_container.dart';
@@ -62,6 +60,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 // 历史上 aiFailureText 住在这里，五处调用方按 `show aiFailureText` 从本文件引；
 // 搬到 lib/src/ai/ 后保留这条再导出，不逐个改调用方。
 export 'package:fushi/src/ai/ai_failure_text.dart' show aiFailureText;
@@ -253,7 +252,6 @@ class _AiProviderSettingsSectionState
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
     _appModel = appModel;
-    if (!appModel.isPreferencesReady) return const SizedBox.shrink();
     if (!identical(_listenedPrefs, appModel.prefsRepo)) {
       _listenedPrefs?.removeListener(_onPrefsChanged);
       _listenedPrefs = appModel.prefsRepo..addListener(_onPrefsChanged);
@@ -437,9 +435,7 @@ class _AiProviderSettingsSectionState
     if (index < 0) return const SizedBox.shrink();
     final _AiProviderDraft draft = _drafts[index];
     final FushiDesignTokens tokens = FushiDesignTokens.of(pageContext);
-    final double inset = isGlassDesign(pageContext)
-        ? GlassSettingsRenderer.detailHorizontalInset(pageContext)
-        : tokens.spacing.page;
+    final double inset = settingsDetailHorizontalInset(pageContext);
     // 设置子页统一壳（settings kit）：浮动页头 + 分组跳转条（编辑表单的
     // 连接 / 请求方式 / 自检等分组 ≥ 2 时自动出现）。
     return SettingsKitScaffold(
@@ -678,7 +674,7 @@ class _AiProviderSettingsSectionState
                 subtitle: protocolLocked ? t.ai_provider_protocol_locked : null,
                 trailing: protocolLocked
                     ? Text(
-                        _protocolLabel(draft.protocol),
+                        draft.protocol.displayName,
                         style: Theme.of(pageContext).textTheme.bodyMedium
                             ?.copyWith(
                               color: fushiNeutralSecondaryForeground(
@@ -691,7 +687,7 @@ class _AiProviderSettingsSectionState
                         labels: <String>[
                           for (final AiWireProtocol protocol
                               in AiWireProtocol.values)
-                            _protocolLabel(protocol),
+                            protocol.displayName,
                         ],
                         selectedIndex: draft.protocol.index,
                         onChanged: (int value) => _update(
@@ -1927,13 +1923,6 @@ class _AiProviderSettingsSectionState
     AiFeature.agent => t.ai_feature_agent_summary,
   };
 
-  /// 协议名是 wire 事实（各家 API 文档里的原名），不翻译。
-  String _protocolLabel(AiWireProtocol protocol) => switch (protocol) {
-    AiWireProtocol.openAiCompatible => 'OpenAI Compatible',
-    AiWireProtocol.anthropicMessages => 'Anthropic Messages',
-    AiWireProtocol.geminiGenerateContent => 'Gemini generateContent',
-  };
-
   /// 非 none 的档位显示的就是**发到 wire 上的那个值**（`reasoning_effort`），
   /// 翻译它反而会让用户对不上厂商文档。
   String _reasoningLabel(AiReasoningEffort effort) =>
@@ -2314,16 +2303,18 @@ class _AiChoiceButtonState extends State<_AiChoiceButton> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return GlassSettingsPopUpButton(
-        semanticLabel: widget.semanticLabel,
-        labels: widget.labels,
-        selectedIndex: widget.selectedIndex,
-        onChanged: widget.onChanged,
-        maxLabelWidth: _kAiChoiceLabelMaxWidth,
-      );
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) => GlassSettingsPopUpButton(
+      semanticLabel: widget.semanticLabel,
+      labels: widget.labels,
+      selectedIndex: widget.selectedIndex,
+      onChanged: widget.onChanged,
+      maxLabelWidth: _kAiChoiceLabelMaxWidth,
+    ),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     final int? selected = widget.selectedIndex;
     final String value =
         selected != null && selected >= 0 && selected < widget.labels.length

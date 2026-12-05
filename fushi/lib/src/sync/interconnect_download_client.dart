@@ -2,6 +2,7 @@
 /// 由 host 下到它自己的库里；之后经既有远程库路径流播。
 library;
 
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -27,7 +28,7 @@ class HostDownloadTarget {
 
   /// 请求按它选路 / 取凭据 / 钉扎，而不是按 [baseUrl] 那一条地址。
   InterconnectHostRef get hostRef =>
-      host ?? InterconnectHostRef.legacyUrl(interconnectPersistedUrl(baseUrl));
+      host ?? InterconnectHostRef.anchor(baseUrl);
 
   /// host 的 `DELETE /api/downloads/<id>` 认不认 `deleteFiles` 参数（能力位
   /// `downloads.deleteFilesParam`，BUG-3437）。false = 老 host：删不删文件由它的
@@ -134,11 +135,9 @@ class InterconnectDownloadClient {
 
   final SyncRepository _repo;
 
-  /// 借用的明文 client（测试缝 / 调用方共享）：本 client 不关它。
+  /// 测试缝：换掉通道的明文 client（本 client 不关它）。null（生产）→ 通道租用进程级
+  /// 共享的明文 client，本 client 不自带。
   final http.Client? _borrowedPlain;
-
-  /// 没借到时自建、各通道共用，[close] 时关。
-  http.Client? _ownedPlain;
   final http.Client Function(String expectedFingerprint)? _pinnedClientFactory;
   final Duration _probeTimeout;
   final Duration _requestTimeout;
@@ -157,7 +156,7 @@ class InterconnectDownloadClient {
       () => InterconnectHostChannel(
         repo: _repo,
         host: host,
-        plainClient: _borrowedPlain ?? (_ownedPlain ??= http.Client()),
+        plainClientFactory: interconnectTestPlainClientFactory(_borrowedPlain),
         pinnedClientFactory: _pinnedClientFactory,
       ),
     );
@@ -172,8 +171,6 @@ class InterconnectDownloadClient {
       c.close();
     }
     _channels.clear();
-    _ownedPlain?.close();
-    _ownedPlain = null;
   }
 
   /// 第一台宣告 `downloads.supported` 的已配对 host（按配对清单顺序，各台并发探）。
@@ -196,7 +193,7 @@ class InterconnectDownloadClient {
   /// 由通道在组内选路。
   Future<HostDownloadTarget?> probeUrl(String baseUrl) async {
     final InterconnectHostRef? host = interconnectHostRefForUrl(
-      await _repo.getFushiClientUrls(),
+      await _repo.getHostIdentityBook(),
       baseUrl,
     );
     if (host == null) return null;
@@ -219,7 +216,7 @@ class InterconnectDownloadClient {
   Future<List<InterconnectCapabilityOutcome<HostDownloadTarget>>>
   probeAllOutcomes() async {
     final List<InterconnectHostRef> hosts = interconnectPairedHostRefs(
-      await _repo.getFushiClientUrls(),
+      await _repo.getHostIdentityBook(),
     );
     return Future.wait(
       <Future<InterconnectCapabilityOutcome<HostDownloadTarget>>>[
@@ -232,11 +229,13 @@ class InterconnectDownloadClient {
   Future<InterconnectCapabilityOutcome<HostDownloadTarget>> probeHost(
     InterconnectHostRef host,
   ) async {
-    final List<FushiClientUrl> rows = await _repo.getFushiClientUrls();
+    final HostIdentityBook<FushiClientUrl> book = await _repo
+        .getHostIdentityBook();
+    final List<FushiClientUrl> rows = book.rows;
     String? pin;
     String? rawName;
     for (final FushiClientUrl u in rows) {
-      if (!host.matches(u)) continue;
+      if (!host.matches(u, book)) continue;
       final String? fp = u.fingerprintSha256;
       if (pin == null && fp != null && fp.isNotEmpty) pin = fp;
       final String? name = u.deviceName;
@@ -246,7 +245,7 @@ class InterconnectDownloadClient {
     final String? groupName = rawName;
     return probeInterconnectCapability<HostDownloadTarget>(
       _channel(host),
-      label: interconnectHostLabel(rows, host),
+      label: interconnectHostLabel(book, host),
       timeout: _probeTimeout,
       parse: (Map<String, dynamic> caps, FushiClientUrl via) {
         final Object? downloads = caps['downloads'];
@@ -264,7 +263,7 @@ class InterconnectDownloadClient {
           deleteFilesParam: downloads['deleteFilesParam'] == true,
           peerUrls: <String>{
             for (final FushiClientUrl u in interconnectPeerAddressesOf(
-              rows,
+              book,
               host.anchorUrl,
             ))
               u.url,
@@ -309,6 +308,24 @@ class InterconnectDownloadClient {
         .whereType<Map>()
         .map((Map e) => HostDownloadJob.fromJson(Map<String, dynamic>.from(e)))
         .toList(growable: false);
+  }
+
+  /// 任务的字幕清单（`GET /api/downloads/<id>/subtitles`，与 host 任务详情同一份）。
+  Future<List<Map<String, Object?>>> subtitles(
+    HostDownloadTarget target,
+    String jobId,
+  ) async {
+    final Map<String, dynamic> body = await _call(
+      target,
+      'GET',
+      '/api/downloads/${Uri.encodeComponent(jobId)}/subtitles',
+    );
+    final List<dynamic> rows =
+        body['subtitles'] as List<dynamic>? ?? const <dynamic>[];
+    return <Map<String, Object?>>[
+      for (final Object? row in rows)
+        if (row is Map) Map<String, Object?>.from(row),
+    ];
   }
 
   Future<void> cancel(HostDownloadTarget target, String jobId) => _call(

@@ -222,7 +222,8 @@ extension _VideoSidePanel on _VideoFushiPageState {
     return <_VideoSidePanelKind>[
       _VideoSidePanelKind.subtitle,
       // 网页档的音轨只有站点上报了才有（目前只有 Netflix）。
-      if (!_webMode || (_controller?.audioTracks.isNotEmpty ?? false))
+      if (!_backend.rendersInWebPage ||
+          (_controller?.audioTracks.isNotEmpty ?? false))
         _VideoSidePanelKind.audio,
       if (_hasChapters) _VideoSidePanelKind.chapters,
       if (_qualityCurrentLabel != null || _isYoutubeStream)
@@ -240,8 +241,8 @@ extension _VideoSidePanel on _VideoFushiPageState {
     if (current == null || current.kind == kind) return;
     if (kind == _VideoSidePanelKind.quality &&
         _isYoutubeStream &&
-        !_youtubeVariantsResolved &&
-        !_youtubeVariantsLoading) {
+        !_episode.youtubeVariantsResolved &&
+        !_episode.youtubeVariantsLoading) {
       unawaited(_ensureYoutubeVariantsLoaded());
     }
     _videoSidePanel.value = _VideoSidePanelState(

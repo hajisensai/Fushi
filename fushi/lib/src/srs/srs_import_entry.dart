@@ -234,7 +234,7 @@ Future<SrsAnkiExport> buildSrsAnkiExport({
 Future<SrsMediaStore?> _readMedia(WidgetRef ref) async {
   try {
     return await ref.read(srsMediaStoreProvider.future);
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log('srsImportEntry.media', e, stack);
     return null;
   }
@@ -262,7 +262,7 @@ Future<void> openSrsImport(BuildContext context, WidgetRef ref) async {
     await _openSrsTextImport(context, ref, store, path);
     return;
   }
-  final PrefStore prefs = ref.read(appProvider).prefsRepo;
+  final PrefStore prefs = ref.read(preferencesRepositoryProvider);
   final SrsAnkiImportOptions? options = await showSrsImportOptionsDialog(
     context: context,
     fileName: File(path).uri.pathSegments.last,
@@ -301,7 +301,7 @@ Future<void> _openSrsTextImport(
     preview = await parseSrsTextFile(path, limit: kSrsTextImportPreviewRows);
     noteTypes = await store.noteTypes();
     decks = await store.deckTree();
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log('srsTextImport.parse', e, stack);
     FushiToast.show(
       msg: srsImportFailureMessage(e),
@@ -503,7 +503,7 @@ Future<void> openSrsExport(
   final SrsMediaStore? media = await _readMedia(ref);
   final bool usesFsrs7 = await srsExportScopeUsesFsrs7(store, deckId: deckId);
   if (!context.mounted) return;
-  final PrefStore prefs = ref.read(appProvider).prefsRepo;
+  final PrefStore prefs = ref.read(preferencesRepositoryProvider);
   final SrsAnkiExportOptions? options = await showSrsExportOptionsDialog(
     context: context,
     initial: readSrsExportOptions(prefs),

@@ -7,17 +7,18 @@ import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/remote_dictionary_catalog_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/test_platform_services.dart';
 
 /// BUG-4692：查词与服务器词典目录服务共用一份可达性。
 ///
-/// 走真实的 `AppModel.searchDictionary` 与真实的目录服务：服务器是回环地址上的假
+/// 走真实的 `AppModel.lookup` 与真实的目录服务：服务器是回环地址上的假
 /// host，「掉线」时收到请求就直接掐断连接（客户端拿不到任何 HTTP 响应 = 传输层失败）。
 /// 本机结果经查词结果缓存命中。
 void main() {
@@ -67,15 +68,9 @@ void main() {
 
   DictionarySearchResult resultOf(String dict, String side) {
     final List<FushiLookupResult> rows = <FushiLookupResult>[row(dict, side)];
-    final DictionarySearchResult result = buildResultFromLookup(
+    final DictionarySearchResult result = DictionarySearchResult.ofDocument(
       searchTerm: term,
-      results: rows,
-      maximumTerms: maxTerms,
-    );
-    result.popupJson = buildPopupJsonFromLookup(
-      results: rows,
-      maximumTerms: maxTerms,
-      hiddenDictionaries: const <String>{},
+      document: buildLookupDocument(results: rows, maximumTerms: maxTerms),
     );
     return result;
   }
@@ -106,7 +101,7 @@ void main() {
             : jsonEncode(<String, dynamic>{
                 'type': 'dictionaryResult',
                 'result': jsonDecode(remote.toJson()),
-                'popupJson': remote.popupJson,
+                'popupJson': remote.document.toPopupJson(),
               }),
       );
       await request.response.close();
@@ -155,10 +150,8 @@ void main() {
   });
 
   Future<List<String>> searchDictionaries() async {
-    final DictionarySearchResult r = await app.searchDictionary(
-      searchTerm: term,
-      searchWithWildcards: false,
-      overrideMaximumTerms: maxTerms,
+    final DictionarySearchResult r = await app.lookup(
+      LookupQuery(rawTerm: term, maxTerms: maxTerms),
     );
     return r.entries.map((DictionaryEntry e) => e.dictionaryName).toList();
   }
@@ -166,9 +159,8 @@ void main() {
   RemoteDictionaryCatalogService catalogSharingAppReachability() {
     final SyncRepository repo = SyncRepository(db);
     return RemoteDictionaryCatalogService(
-      db: db,
       syncRepository: repo,
-      transport: InterconnectPostTransport(repo: repo),
+      transport: InterconnectHostFanout(repo: repo),
       reachability: app.remoteDictionaryReachabilityForTesting,
     );
   }

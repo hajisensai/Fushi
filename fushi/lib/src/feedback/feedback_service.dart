@@ -38,6 +38,7 @@ import 'package:fushi_engine/leaderboard/install_identity.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 
 /// 用户在提交页填写 / 勾选的内容。
 class FeedbackDraft {
@@ -516,7 +517,7 @@ class FeedbackService extends ChangeNotifier {
     await run;
   }
 
-  /// 账户列表最多拉几页（每页 [FeedbackLimits.minePage] 条）。
+  /// 账户列表最多拉几页（每页 [FeedbackLimits.minePageMax] 条）。
   static const int _kMinePages = 5;
 
   /// 已登录排行榜账户时拉 GET /v1/feedback/mine，替换账户列表（保留各条的已读时刻）。
@@ -533,7 +534,7 @@ class FeedbackService extends ChangeNotifier {
     for (int page = 0; page < _kMinePages; page++) {
       final FeedbackInboxPage got = await client.myFeedback(
         cursor: cursor,
-        limit: FeedbackLimits.minePage,
+        limit: FeedbackLimits.minePageMax,
       );
       items.addAll(got.items);
       cursor = got.next;
@@ -713,20 +714,20 @@ class FeedbackService extends ChangeNotifier {
         await client.uploadFeedbackAttachment(
           receipt.id,
           receipt.ticket,
-          's$i',
+          FeedbackLimits.screenshotSlot(i),
           shots[i],
         );
       } on Object catch (e, st) {
         failed++;
         ErrorLogService.instance.log('feedback.upload_screenshot', e, st);
-        await _stash(receipt.id, 's$i', shots[i]);
+        await _stash(receipt.id, FeedbackLimits.screenshotSlot(i), shots[i]);
       }
     }
     if (draft.includeLogs) {
       onStage?.call(FeedbackSubmitStage.logs);
       Uint8List? gz;
       try {
-        final Uint8List encoded = await compute(
+        final Uint8List encoded = await computeWithRoots(
           _logEncoder,
           _logText(includeDebugLog: draft.includeDebugLog),
         );
@@ -734,13 +735,13 @@ class FeedbackService extends ChangeNotifier {
         await client.uploadFeedbackAttachment(
           receipt.id,
           receipt.ticket,
-          'log',
+          FeedbackLimits.logSlot,
           encoded,
         );
       } on Object catch (e, st) {
         failed++;
         ErrorLogService.instance.log('feedback.upload_log', e, st);
-        if (gz != null) await _stash(receipt.id, 'log', gz);
+        if (gz != null) await _stash(receipt.id, FeedbackLimits.logSlot, gz);
       }
     }
     // 视频先于样本文件传：录屏是复现过程的主证据。服务端按上传 IP 每天给视频与样本文件
@@ -1128,8 +1129,8 @@ class FeedbackService extends ChangeNotifier {
   ) async {
     final Set<String> taken = <String>{...takenAtCall, ...pendingSlots(id)};
     final List<String> free = <String>[
-      for (int i = 0; i < FeedbackLimits.screenshots; i++)
-        if (!taken.contains('s$i')) 's$i',
+      for (final String slot in FeedbackLimits.screenshotSlots)
+        if (!taken.contains(slot)) slot,
     ];
     for (int i = 0; i < shots.length && i < free.length; i++) {
       await _stash(id, free[i], shots[i]);

@@ -93,6 +93,7 @@ import 'package:fushi/src/utils/components/fushi_cover_block.dart'
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
     show SliverFushiCoverBlocks;
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 // 详情页头部色块 / 页头大字外壳与 [musicBrowseScaffold] 同属「音乐二级页外壳」：
 // 一并导出，插件详情页（`music_plugin_pages.dart` 的 part）经本文件拿到。
 export 'package:fushi/src/pages/implementations/music/music_detail_chrome.dart'
@@ -185,7 +186,7 @@ List<MusicPlayItem> musicServerPlayItems(
 }) {
   final AppModel app = ref.read(appProvider);
   final int? limit = musicServerBitrateLimit(
-    app.isPreferencesReady ? app.prefsRepo.musicServerMaxBitrate : 0,
+    app.prefsRepo.musicServerMaxBitrate,
   );
   final String? cover = album == null
       ? null
@@ -559,141 +560,144 @@ class _MusicServerBrowsePageState extends ConsumerState<MusicServerBrowsePage> {
         child: content,
       ),
     );
-    if (isGlassDesign(context)) {
-      return _buildApple(context, animated, openSearch);
-    }
-    final bool masthead = shellRedesignActive(context);
-    final List<_BrowseSection> sections = _sectionsOf(widget.browser);
-    // 重设计外壳：分区页签与库页二级页签同一组件（[LibrarySectionTabs] 在
-    // secondary 页头作用域里画成连体按钮组）；墨水屏照旧分段条。
-    final Widget? sectionTabs = masthead && sections.length > 1
-        ? LibrarySectionTabs<_BrowseSection>(
-            tabs: <LibrarySectionTab<_BrowseSection>>[
-              for (final _BrowseSection s in sections)
-                LibrarySectionTab<_BrowseSection>(
-                  value: s,
-                  label: _sectionLabel(s),
-                ),
-            ],
-            selected: _section,
-            onChanged: _selectSection,
-            focusIdPrefix: 'music-server-section',
-          )
-        : null;
-    if (widget.embedded) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: tokens.spacing.page,
-              vertical: tokens.spacing.gap / 2,
-            ),
-            child: Row(
-              spacing: tokens.spacing.gap,
-              children: <Widget>[
-                Expanded(
-                  // 嵌在音乐库内容区、没有自己的页头：就地挂 secondary 页头
-                  // 作用域画成同款连体按钮组（按钮组自带横滑）。
-                  child: masthead
-                      ? FushiMastheadScope(
-                          role: FushiMastheadRole.secondary,
-                          child: Align(
-                            alignment: AlignmentDirectional.centerStart,
-                            child: sectionTabs ?? const SizedBox.shrink(),
-                          ),
-                        )
-                      : Align(
-                          alignment: Alignment.centerLeft,
-                          child: HorizontalDragScrollable(
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: segmented,
-                            ),
-                          ),
-                        ),
-                ),
-                ?widget.trailing,
-                if (view != null)
-                  musicViewStyleToggleButton(
-                    view.$1,
-                    _sectionStyle(context, _section),
-                    padTouchTarget: true,
-                  ),
-                FushiIconButton(
-                  key: const ValueKey<String>('music_server_search'),
-                  icon: FushiIcons.search,
-                  tooltip: t.music_server_search,
-                  padTouchTarget: true,
-                  onTap: openSearch,
-                ),
-              ],
-            ),
-          ),
-          Expanded(child: animated),
-        ],
-      );
-    }
-    final List<FushiToolbarItem> actions = <FushiToolbarItem>[
-      FushiToolbarItem(
-        key: const ValueKey<String>('music_server_search'),
-        icon: FushiIcons.search,
-        label: t.music_server_search,
-        onPressed: openSearch,
-      ),
-      if (view != null)
-        musicViewStyleToggle(view.$1, _sectionStyle(context, _section)),
-    ];
-    // 重设计外壳（页头大字）：分区页签进页名下一行，与库页二级页签同一组件
-    // （[LibrarySectionTabs] 在页头下方一行里画成连体按钮组）；正文只剩内容。
-    if (masthead) {
-      return musicBrowseScaffold(
-        context,
-        title: widget.browser.displayName,
-        actions: actions,
-        mastheadBottom: sectionTabs,
-        body: (BuildContext context) => Padding(
-          padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
-          child: MediaQuery.removePadding(
-            context: context,
-            removeTop: true,
-            child: animated,
-          ),
-        ),
-      );
-    }
-    return musicBrowseScaffold(
-      context,
-      title: widget.browser.displayName,
-      actions: actions,
-      body: (BuildContext context) => Padding(
-        padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
-        child: MediaQuery.removePadding(
-          context: context,
-          removeTop: true,
-          child: Column(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) =>
+          _buildApple(context, animated, openSearch),
+      material: (BuildContext context) {
+        final bool masthead = shellRedesignActive(context);
+        final List<_BrowseSection> sections = _sectionsOf(widget.browser);
+        // 重设计外壳：分区页签与库页二级页签同一组件（[LibrarySectionTabs] 在
+        // secondary 页头作用域里画成连体按钮组）；墨水屏照旧分段条。
+        final Widget? sectionTabs = masthead && sections.length > 1
+            ? LibrarySectionTabs<_BrowseSection>(
+                tabs: <LibrarySectionTab<_BrowseSection>>[
+                  for (final _BrowseSection s in sections)
+                    LibrarySectionTab<_BrowseSection>(
+                      value: s,
+                      label: _sectionLabel(s),
+                    ),
+                ],
+                selected: _section,
+                onChanged: _selectSection,
+                focusIdPrefix: 'music-server-section',
+              )
+            : null;
+        if (widget.embedded) {
+          return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               Padding(
                 padding: EdgeInsets.symmetric(
                   horizontal: tokens.spacing.page,
-                  vertical: tokens.spacing.gap,
+                  vertical: tokens.spacing.gap / 2,
                 ),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: HorizontalDragScrollable(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: segmented,
+                child: Row(
+                  spacing: tokens.spacing.gap,
+                  children: <Widget>[
+                    Expanded(
+                      // 嵌在音乐库内容区、没有自己的页头：就地挂 secondary 页头
+                      // 作用域画成同款连体按钮组（按钮组自带横滑）。
+                      child: masthead
+                          ? FushiMastheadScope(
+                              role: FushiMastheadRole.secondary,
+                              child: Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: sectionTabs ?? const SizedBox.shrink(),
+                              ),
+                            )
+                          : Align(
+                              alignment: Alignment.centerLeft,
+                              child: HorizontalDragScrollable(
+                                child: SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: segmented,
+                                ),
+                              ),
+                            ),
                     ),
-                  ),
+                    ?widget.trailing,
+                    if (view != null)
+                      musicViewStyleToggleButton(
+                        view.$1,
+                        _sectionStyle(context, _section),
+                        padTouchTarget: true,
+                      ),
+                    FushiIconButton(
+                      key: const ValueKey<String>('music_server_search'),
+                      icon: FushiIcons.search,
+                      tooltip: t.music_server_search,
+                      padTouchTarget: true,
+                      onTap: openSearch,
+                    ),
+                  ],
                 ),
               ),
               Expanded(child: animated),
             ],
+          );
+        }
+        final List<FushiToolbarItem> actions = <FushiToolbarItem>[
+          FushiToolbarItem(
+            key: const ValueKey<String>('music_server_search'),
+            icon: FushiIcons.search,
+            label: t.music_server_search,
+            onPressed: openSearch,
           ),
-        ),
-      ),
+          if (view != null)
+            musicViewStyleToggle(view.$1, _sectionStyle(context, _section)),
+        ];
+        // 重设计外壳（页头大字）：分区页签进页名下一行，与库页二级页签同一组件
+        // （[LibrarySectionTabs] 在页头下方一行里画成连体按钮组）；正文只剩内容。
+        if (masthead) {
+          return musicBrowseScaffold(
+            context,
+            title: widget.browser.displayName,
+            actions: actions,
+            mastheadBottom: sectionTabs,
+            body: (BuildContext context) => Padding(
+              padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+              child: MediaQuery.removePadding(
+                context: context,
+                removeTop: true,
+                child: animated,
+              ),
+            ),
+          );
+        }
+        return musicBrowseScaffold(
+          context,
+          title: widget.browser.displayName,
+          actions: actions,
+          body: (BuildContext context) => Padding(
+            padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+            child: MediaQuery.removePadding(
+              context: context,
+              removeTop: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: tokens.spacing.page,
+                      vertical: tokens.spacing.gap,
+                    ),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: HorizontalDragScrollable(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: segmented,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Expanded(child: animated),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -846,9 +850,9 @@ class _AlbumGrid extends StatelessWidget {
     }
     ValueKey<String> keyOf(int i) =>
         ValueKey<String>('music-server-album-${albums[i].id}');
-    if (isGlassDesign(context)) {
+    return FushiSkinSwitch(
       // Cupertino：平封面网格（卡片自己画 Apple 版，见 [MusicServerAlbumCard]）。
-      return AppleMusicCollectionView(
+      apple: (BuildContext context) => AppleMusicCollectionView(
         itemCount: albums.length,
         header: header,
         tileBuilder: (BuildContext context, int i) => MusicServerAlbumCard(
@@ -861,42 +865,46 @@ class _AlbumGrid extends StatelessWidget {
           browser: browser,
           album: albums[i],
         ),
-      );
-    }
-    // 专辑一律是方形「唱片」材质（用户 2026-10-26 拍板）。
-    return MusicStyledCollection(
-      style: style,
-      itemCount: albums.length,
-      padding: withBottomSafeInset(
-        context,
-        EdgeInsets.fromLTRB(
-          tokens.spacing.page,
-          MediaQuery.paddingOf(context).top + tokens.spacing.gap,
-          tokens.spacing.page,
-          tokens.spacing.section,
-        ),
       ),
-      header: header,
-      headerGap: header == null ? 0 : tokens.spacing.gap,
-      gridMaterial: ShelfCoverMaterial.glossyAlbum,
-      gridDelegate: musicAlbumGridDelegate,
-      gridCardBuilder: (BuildContext context, int i) => MusicServerAlbumCard(
-        key: keyOf(i),
-        browser: browser,
-        album: albums[i],
-      ),
-      blockBuilder: (BuildContext context, int i, FushiCoverBlockSize size) =>
-          MusicServerAlbumBlockCard(
+      material: (BuildContext context) {
+        // 专辑一律是方形「唱片」材质（用户 2026-10-26 拍板）。
+        return MusicStyledCollection(
+          style: style,
+          itemCount: albums.length,
+          padding: withBottomSafeInset(
+            context,
+            EdgeInsets.fromLTRB(
+              tokens.spacing.page,
+              MediaQuery.paddingOf(context).top + tokens.spacing.gap,
+              tokens.spacing.page,
+              tokens.spacing.section,
+            ),
+          ),
+          header: header,
+          headerGap: header == null ? 0 : tokens.spacing.gap,
+          gridMaterial: ShelfCoverMaterial.glossyAlbum,
+          gridDelegate: musicAlbumGridDelegate,
+          gridCardBuilder: (BuildContext context, int i) =>
+              MusicServerAlbumCard(
+                key: keyOf(i),
+                browser: browser,
+                album: albums[i],
+              ),
+          blockBuilder:
+              (BuildContext context, int i, FushiCoverBlockSize size) =>
+                  MusicServerAlbumBlockCard(
+                    key: keyOf(i),
+                    browser: browser,
+                    album: albums[i],
+                    size: size,
+                  ),
+          rowBuilder: (BuildContext context, int i) => MusicServerAlbumListRow(
             key: keyOf(i),
             browser: browser,
             album: albums[i],
-            size: size,
           ),
-      rowBuilder: (BuildContext context, int i) => MusicServerAlbumListRow(
-        key: keyOf(i),
-        browser: browser,
-        album: albums[i],
-      ),
+        );
+      },
     );
   }
 }
@@ -1130,9 +1138,9 @@ class _ArtistList extends StatelessWidget {
         : t.music_server_album_count(count: a.albumCount!);
     String? coverOf(MusicServerArtist a) =>
         browser.coverUri(a.coverRef)?.toString();
-    if (isGlassDesign(context)) {
+    return FushiSkinSwitch(
       // Cupertino：圆形头像网格（Apple Music「艺人」）。
-      return AppleMusicCollectionView(
+      apple: (BuildContext context) => AppleMusicCollectionView(
         itemCount: artists.length,
         tileBuilder: (BuildContext context, int i) => AppleMusicAutoCoverTile(
           key: keyOf(artists[i]),
@@ -1150,57 +1158,63 @@ class _ArtistList extends StatelessWidget {
           circular: true,
           onTap: () => _open(context, artists[i]),
         ),
-      );
-    }
-    if (musicTrackRowSurfaceActive(context)) {
-      return MusicStyledCollection(
-        style: style,
-        itemCount: artists.length,
-        padding: musicBrowsePagePadding(context),
-        blockBuilder: (BuildContext context, int i, FushiCoverBlockSize size) =>
-            MusicCollectionBlock(
+      ),
+      material: (BuildContext context) {
+        if (musicTrackRowSurfaceActive(context)) {
+          return MusicStyledCollection(
+            style: style,
+            itemCount: artists.length,
+            padding: musicBrowsePagePadding(context),
+            blockBuilder:
+                (BuildContext context, int i, FushiCoverBlockSize size) =>
+                    MusicCollectionBlock(
+                      key: keyOf(artists[i]),
+                      size: size,
+                      title: artists[i].name,
+                      subtitle: countOf(artists[i]),
+                      coverPath: coverOf(artists[i]),
+                      circular: true,
+                      onTap: () => _open(context, artists[i]),
+                    ),
+            rowBuilder: (BuildContext context, int i) => MusicCollectionRow(
               key: keyOf(artists[i]),
-              size: size,
               title: artists[i].name,
               subtitle: countOf(artists[i]),
               coverPath: coverOf(artists[i]),
               circular: true,
               onTap: () => _open(context, artists[i]),
             ),
-        rowBuilder: (BuildContext context, int i) => MusicCollectionRow(
-          key: keyOf(artists[i]),
-          title: artists[i].name,
-          subtitle: countOf(artists[i]),
-          coverPath: coverOf(artists[i]),
-          circular: true,
-          onTap: () => _open(context, artists[i]),
-        ),
-      );
-    }
-    // 墨水屏：原有的分组列表。
-    return FushiEntranceScope(
-      child: ListView.builder(
-        padding: musicBrowsePagePadding(context),
-        itemCount: artists.length,
-        itemBuilder: fushiStaggeredItemBuilder((BuildContext context, int i) {
-          final MusicServerArtist a = artists[i];
-          final String? count = countOf(a);
-          return FushiPressScale(
-            child: FushiGroupedListItem(
-              key: keyOf(a),
-              index: i,
-              count: artists.length,
-              onTap: () => _open(context, a),
-              child: FushiListItem(
-                leading: const FushiListLeadingIcon(FushiIcons.person),
-                title: Text(a.name),
-                subtitle: count == null ? null : Text(count),
-                trailing: const FushiIcon(FushiIcons.chevronRight),
-              ),
-            ),
           );
-        }),
-      ),
+        }
+        // 墨水屏：原有的分组列表。
+        return FushiEntranceScope(
+          child: ListView.builder(
+            padding: musicBrowsePagePadding(context),
+            itemCount: artists.length,
+            itemBuilder: fushiStaggeredItemBuilder((
+              BuildContext context,
+              int i,
+            ) {
+              final MusicServerArtist a = artists[i];
+              final String? count = countOf(a);
+              return FushiPressScale(
+                child: FushiGroupedListItem(
+                  key: keyOf(a),
+                  index: i,
+                  count: artists.length,
+                  onTap: () => _open(context, a),
+                  child: FushiListItem(
+                    leading: const FushiListLeadingIcon(FushiIcons.person),
+                    title: Text(a.name),
+                    subtitle: count == null ? null : Text(count),
+                    trailing: const FushiIcon(FushiIcons.chevronRight),
+                  ),
+                ),
+              );
+            }),
+          ),
+        );
+      },
     );
   }
 }

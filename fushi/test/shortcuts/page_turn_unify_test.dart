@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_core/fushi_core.dart' show PrefsNotLoadedError;
 import 'package:fushi/src/focus/webview_key_bridge.dart';
 import 'package:fushi/src/media/manga/reader/manga_held_turn_gate.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
@@ -11,6 +12,7 @@ import 'package:fushi/src/shortcuts/directional_page_turn.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/manga_arrow_override.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
@@ -284,7 +286,7 @@ void main() {
       final DictionaryPopupInputSpec spec = withPopupArrowPageTurnKeys(
         const DictionaryPopupInputSpec(keyTokens: <String>['Escape']),
         registry: registry(),
-        scope: ShortcutScope.reader,
+        surface: ShortcutSurface.reader,
         pageTurnActions: const <ShortcutAction>{
           ShortcutAction.readerPageForward,
           ShortcutAction.readerPageBackward,
@@ -328,7 +330,7 @@ void main() {
       final DictionaryPopupInputSpec spec =
           dictionaryPopupInputSpecArrowPageTurn(
             registry: r,
-            scope: ShortcutScope.manga,
+            surface: ShortcutSurface.manga,
             forwardedActions: forwarded,
             pageTurnActions: turn,
           );
@@ -367,7 +369,7 @@ void main() {
       final DictionaryPopupInputSpec spec = withPopupArrowPageTurnKeys(
         const DictionaryPopupInputSpec(),
         registry: r,
-        scope: ShortcutScope.reader,
+        surface: ShortcutSurface.reader,
         pageTurnActions: const <ShortcutAction>{
           ShortcutAction.readerPageForward,
           ShortcutAction.readerPageBackward,
@@ -376,20 +378,20 @@ void main() {
       expect(spec.keyTokens, <String>['ArrowRight']);
     });
 
-    test('注册表未装载时原样返回', () {
+    test('注册表未装载时读就抛（不原样返回、不当成用户没绑）', () {
       const DictionaryPopupInputSpec base = DictionaryPopupInputSpec(
         keyTokens: <String>['Escape'],
       );
       expect(
-        withPopupArrowPageTurnKeys(
+        () => withPopupArrowPageTurnKeys(
           base,
           registry: FushiShortcutRegistry(),
-          scope: ShortcutScope.reader,
+          surface: ShortcutSurface.reader,
           pageTurnActions: const <ShortcutAction>{
             ShortcutAction.readerPageForward,
           },
         ),
-        base,
+        throwsA(isA<PrefsNotLoadedError>()),
       );
     });
 
@@ -437,7 +439,10 @@ void main() {
       final String manga = File(
         'lib/src/media/manga/reader/manga_fushi_page.dart',
       ).readAsStringSync();
-      expect(manga, contains('reverse: appModel.mangaReverseArrowPageTurn'));
+      expect(
+        manga,
+        contains('reverse: appModel.prefsRepo.mangaReverseArrowPageTurn'),
+      );
       final String prefs = File(
         'lib/src/models/preferences_repository.dart',
       ).readAsStringSync();

@@ -26,11 +26,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:collection/collection.dart' show mergeSort;
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:http/http.dart' as http;
-
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart';
@@ -908,7 +908,7 @@ class PlexVideoClient
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     // 每一集都是独立条目，episodeIndex 恒 0。
     final PlexMetadata m = await _launchMetadata(id);
@@ -956,7 +956,7 @@ class PlexVideoClient
     String id,
     File dest, {
     int? embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   }) async {
     final PlexMetadata m = await _launchMetadata(id);
@@ -991,7 +991,7 @@ class PlexVideoClient
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     final PlexMetadata m = await api.metadata(id);
     return (positionMs: m.viewOffsetMs, updatedAtMs: m.lastViewedAtMs);
@@ -1025,7 +1025,7 @@ class PlexVideoClient
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
     if (id == _lastReportItemId &&

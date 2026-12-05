@@ -7,13 +7,13 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart'
     show DiscoveryDownloadQueue, DiscoveryDownloadStatus, DiscoveryDownloadTask;
 import 'package:fushi_engine/media/torrent/torrent_backend.dart'
     show TorrentSnapshot;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
-import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDbStore;
 import 'package:fushi_engine/srs/srs_stats.dart' show SrsStatsReport;
 import 'package:fushi_engine/srs/srs_stats_loader.dart'
@@ -23,6 +23,7 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 
+import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -52,7 +53,6 @@ import 'package:fushi/src/platform/widget_progress.dart';
 import 'package:fushi/src/platform/widget_snapshot.dart';
 import 'package:fushi/src/platform/widget_snapshot_labels.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
-import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goal_language_scope.dart'
@@ -78,6 +78,8 @@ import 'package:fushi/src/media/video/media_server/media_server_config.dart'
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
+    show videoFileSpecsByLocalPath;
 
 /// 快照里每个封面最多探测的候选数 = 书架上限，封面文件探测只对入选的几条做。
 const int _kCoverProbeLimit = kWidgetShelfLimit;
@@ -89,7 +91,7 @@ const int _kCoverProbeLimit = kWidgetShelfLimit;
 ///   「继续」同口径混排：
 ///   - 书 / 漫画：`fushiBooksProvider` + [isDashboardContinueBook]，最近阅读时刻取
 ///     `bookLastReadAtProvider`。
-///   - 视频：`VideoBookRepository.listForShelf()` 里有断点且没看完的，进度
+///   - 视频：书库行读缓存（`VideoLibraryProjection`）里有断点且没看完的，进度
 ///     [dashboardVideoContinueProgress]，封面 [dashboardVideoCoverPath]。
 ///   - 游戏：`GalgameRepository` 里玩过的（`lastPlayedMs > 0`，与首页同判据），点卡
 ///     落到游戏 tab。
@@ -164,9 +166,9 @@ class WidgetSnapshotSource {
     if (!enabled || _started || !_isActive()) return;
     _started = true;
     final AppModel appModel = _ref.read(appProvider);
-    _dataSubscription = appModel.database.watchDashboardDataChanges().listen(
-      (_) => requestRefresh(),
-    );
+    _dataSubscription = watchHomeDataChanges(
+      appModel.database,
+    ).listen((_) => requestRefresh());
     _srsSubscription = _ref.listenManual<int>(
       srsRevisionProvider,
       (int? _, int __) => requestRefresh(),
@@ -240,16 +242,16 @@ class WidgetSnapshotSource {
     final String signature = <Object?>[
       LocaleSettings.currentLocale.languageTag,
       for (final ModuleId id in ModuleId.values) modules.isEnabled(id) ? 1 : 0,
-      appModel.srsMiningTarget.wire,
+      '${appModel.miningDestination}',
       // 目标记录（含迁移态）+ 全局文字单位 + 默认内容语言（语言目标的兜底）。
-      encodeStudyGoals(appModel.studyGoals),
+      encodeStudyGoals(appModel.prefsRepo.studyGoals),
       // 一周从星期几开始：每周目标的窗口与热力图的星期对齐都跟着它。
-      appModel.statWeekStart,
-      appModel.readingGoalTextUnit.wire,
+      appModel.prefsRepo.statWeekStart,
+      appModel.prefsRepo.readingGoalTextUnit.wire,
       appModel.defaultContentLanguage,
-      appModel.widgetPrivacyHideTitles ? 1 : 0,
-      appModel.widgetPrivacyHideDefinitions ? 1 : 0,
-      appModel.widgetPrivacyHideProfile ? 1 : 0,
+      appModel.prefsRepo.widgetPrivacyHideTitles ? 1 : 0,
+      appModel.prefsRepo.widgetPrivacyHideDefinitions ? 1 : 0,
+      appModel.prefsRepo.widgetPrivacyHideProfile ? 1 : 0,
       profile.activeProfile?.id,
       profile.activeProfile?.name,
       profile.profiles.length > 1 ? 1 : 0,
@@ -292,7 +294,7 @@ class WidgetSnapshotSource {
           _downloadsPublishedAt = DateTime.now();
           await _publisher.publish(snapshot);
           _afterPublish(snapshot);
-        } on Object catch (error, stack) {
+        } on Exception catch (error, stack) {
           debugPrint('WidgetSnapshotSource: collect failed: $error\n$stack');
         }
       } while (_rerun);
@@ -311,7 +313,7 @@ class WidgetSnapshotSource {
     final StatWindow window = StatWindow(now);
 
     final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
-    final List<StudyGoal> goals = appModel.studyGoals;
+    final List<StudyGoal> goals = appModel.prefsRepo.studyGoals;
     final Map<String, String> goalMediaLanguages =
         await loadStudyGoalMediaLanguagesFor(db, goals);
     final WidgetOnDeckInput onDeck = await _collectOnDeck(appModel);
@@ -365,9 +367,9 @@ class WidgetSnapshotSource {
       vocab: await _collectVocab(db),
       profileName: profile.activeProfile?.name ?? '',
       multiProfile: profile.profiles.length > 1,
-      hideTitles: appModel.widgetPrivacyHideTitles,
-      hideDefinitions: appModel.widgetPrivacyHideDefinitions,
-      hideProfile: appModel.widgetPrivacyHideProfile,
+      hideTitles: appModel.prefsRepo.widgetPrivacyHideTitles,
+      hideDefinitions: appModel.prefsRepo.widgetPrivacyHideDefinitions,
+      hideProfile: appModel.prefsRepo.widgetPrivacyHideProfile,
       formatTime: formatStatTime,
       formatChars: formatStatChars,
       formatCount: _formatCount,
@@ -468,7 +470,7 @@ class WidgetSnapshotSource {
         _lastSnapshot = next;
         await _publisher.publish(next);
       } while (_nowPlayingRerun);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       debugPrint('WidgetSnapshotSource: nowPlaying failed: $error\n$stack');
     } finally {
       _nowPlayingRunning = false;
@@ -522,7 +524,8 @@ class WidgetSnapshotSource {
             title: info.title,
             subtitle: info.author ?? '',
             coverPath: await _widgetCoverFile(info.coverPath),
-            positionMs: controller.globalPosition.inMilliseconds,
+            // 汇点：桌面小组件的播放快照（显示）。
+            positionMs: controller.globalPosition.sinkMs,
             durationMs: controller.totalDuration.inMilliseconds,
             playing: live.playing,
             updatedAt: now,
@@ -619,17 +622,16 @@ class WidgetSnapshotSource {
     }
   }
 
-  /// provider 规则（不另设开关，见 docs/agent/android-widgets.md）：制卡去向是 Anki
-  /// → `anki`；去向是 Fushi 复习且复习模块开着 → `fushi`；其余 → `none`。
+  /// provider 规则（不另设开关，见 docs/agent/android-widgets.md）：只读制卡目标
+  /// （[miningDestinationProvider]）的 [MiningDestination.reviewsInFushi]——复习在 Fushi
+  /// 复习里 → `fushi`，否则 → `anki`（复习模块关着时制卡恒发 Anki）。
   Future<WidgetSrsInput> _collectSrs(AppModel appModel, DateTime now) async {
-    if (appModel.srsMiningTarget == SrsMiningTarget.anki) {
+    if (widgetSrsProviderFor(_ref.read(miningDestinationProvider)) ==
+        WidgetSrsProvider.anki) {
       return WidgetSrsInput(
         provider: WidgetSrsProvider.anki,
         label: t.widget_label_provider_anki,
       );
-    }
-    if (!_ref.read(srsMiningToReviewProvider)) {
-      return const WidgetSrsInput();
     }
     final SrsDeckListData? decks = await _ref.read(srsDeckListProvider.future);
     final _SrsStatsDigest? digest = await _srsStatsDigest();
@@ -705,7 +707,7 @@ class WidgetSnapshotSource {
         reviewsNextDay: data.reviewsNextDay,
         dayIndexOf: load.day.dayIndexOf,
       );
-    } on Object catch (error) {
+    } on Exception catch (error) {
       debugPrint('WidgetSnapshotSource: srs stats failed: $error');
       return null;
     }
@@ -756,7 +758,10 @@ class WidgetSnapshotSource {
   void _afterPublish(Map<String, Object?> snapshot) {
     final Object? block = snapshot['downloads'];
     if (block is Map<String, Object?> &&
-        ((block['running'] as int?) ?? 0) > 0) {
+        switch (block['running']) {
+          final int running => running > 0,
+          _ => false,
+        }) {
       _scheduleDownloadsTick();
     }
   }
@@ -803,7 +808,7 @@ class WidgetSnapshotSource {
       _downloadsPublishedAt = DateTime.now();
       await _publisher.publish(next);
       if (input.hasActive) _scheduleDownloadsTick();
-    } on Object catch (error) {
+    } on Exception catch (error) {
       debugPrint('WidgetSnapshotSource: downloads tick failed: $error');
     }
   }
@@ -845,7 +850,7 @@ class WidgetSnapshotSource {
       final TorrentSnapshot? snap = snapshots[job.jobId];
       final WidgetDownloadState? state = widgetDownloadStateForJob(
         lifecycle: job.lifecycle,
-        backendState: snap?.state,
+        backendPhase: snap?.phase,
       );
       if (state == null) continue;
       if (state == WidgetDownloadState.failed &&
@@ -905,7 +910,7 @@ class WidgetSnapshotSource {
     final ModuleVisibility modules = appModel.moduleVisibility;
     final ({bool mediaServers, bool audiobookshelf, String signature}) gates =
         serverContinueGates(
-          prefs: appModel.isPreferencesReady ? appModel.prefsRepo : null,
+          prefs: appModel.prefsRepo,
           visibility: appModel.moduleVisibility,
         );
     bool hasMedia = false;
@@ -1158,9 +1163,9 @@ class WidgetSnapshotSource {
     FushiDatabase db,
     StatFacts facts,
   ) async {
-    final List<VideoBookRow> videos = await VideoBookRepository(
+    final List<VideoBookRow> videos = await VideoLibraryProjection.of(
       db,
-    ).listForShelf();
+    ).rows();
     final List<VideoBookRow> watching = <VideoBookRow>[
       for (final VideoBookRow v in videos)
         if (v.lastPositionMs > 0 && v.completedAt == null) v,
@@ -1172,9 +1177,11 @@ class WidgetSnapshotSource {
       if (uid.isEmpty) continue;
       if (w.lastActiveMs > (watchAt[uid] ?? 0)) watchAt[uid] = w.lastActiveMs;
     }
-    final Map<String, VideoFileSpecRow> specs = await db.videoFileSpecsByPath(
-      <String>[for (final VideoBookRow v in watching) v.videoPath],
-    );
+    final Map<String, VideoFileSpecRow> specs =
+        await videoFileSpecsByLocalPath(db, <String>[
+          for (final VideoBookRow v in watching)
+            rootRegistry.localPathOrEmpty(v.videoPath),
+        ]);
     return <WidgetMediaInput>[
       for (final VideoBookRow v in watching)
         WidgetMediaInput(
@@ -1185,20 +1192,22 @@ class WidgetSnapshotSource {
               dashboardVideoContinueProgress(
                 completed: false,
                 positionMs: v.lastPositionMs,
-                durationMs: specs[v.videoPath]?.durationMs,
+                durationMs: specs[rootRegistry.localPathOrEmpty(v.videoPath)]
+                    ?.durationMs,
                 currentEpisode: v.currentEpisode,
                 playlistEpisodeCount: playlistEpisodeCount(v.playlistJson),
               ).fraction ??
               0,
           recentAt: watchAt[v.bookUid] ?? v.importedAt ?? 0,
           // 视频封面候选先放在 coverPath，真正是否存在在 [_withCovers] 里探测。
-          coverPath: v.coverPath ?? '',
+          coverPath: rootRegistry.localPathOrEmpty(v.coverPath),
           // Real playback time: duration - position of the single file. Playlists
           // (several episodes in one row) have no whole-playlist duration: omitted.
           remainingMs: playlistEpisodeCount(v.playlistJson) >= 2
               ? null
               : widgetRemainingPlaybackMs(
-                  durationMs: specs[v.videoPath]?.durationMs,
+                  durationMs: specs[rootRegistry.localPathOrEmpty(v.videoPath)]
+                      ?.durationMs,
                   positionMs: v.lastPositionMs,
                 ),
         ),

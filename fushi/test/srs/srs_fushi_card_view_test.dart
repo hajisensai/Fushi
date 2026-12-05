@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_fushi_card_view.dart';
@@ -34,14 +35,31 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/pump_real_until.dart';
 
 class _App extends AppModel {
-  _App() : super(testPlatformServices());
+  _App() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   SrsCardAppearance value = const SrsCardAppearance();
 
   @override
-  SrsCardAppearance get srsCardAppearance => value;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _AppPrefs ? prefsRepo : _AppPrefs(prefsRepo, this),
+      );
+}
+
+/// [_App] 覆写的偏好成员，其余读写落到当下接着的那份偏好上。
+class _AppPrefs extends PreferencesRepository {
+  _AppPrefs(super.base, this._app) : super.sharing();
+
+  final _App _app;
+
+  @override
+  SrsCardAppearance get srsCardAppearance => _app.value;
 }
 
 /// 每个区块在原生卡面里的 key（释义区是 WebView 占位）。
@@ -90,6 +108,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final _App app = _App()..value = appearance;
+    await ensureMemoryDictionaries(app, tester: tester);
     final List<SrsCardFace> faces = <SrsCardFace>[];
     Widget host(bool showingAnswer) => ProviderScope(
       overrides: <Override>[
@@ -1384,14 +1403,12 @@ void main() {
     // 只能「让出真实时间 + pump」交替推进。以前固定 20 轮 × 50 ms：整批并发跑、机器忙时
     // 1 秒内走不完这几步，垫底层还没撤就断言，成了看机器负载的伪红。改成按真实时间截止
     // （与断言无关，只放宽等真实 IO 的预算），解出来就立即停。
-    final Stopwatch waited = Stopwatch()..start();
-    while (images.evaluate().length > 1 &&
-        waited.elapsed < const Duration(seconds: 15)) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => images.evaluate().length <= 1,
+      what: '垫底层撤掉、只剩新图',
+      realStep: const Duration(milliseconds: 20),
+    );
     expect(images, findsOneWidget);
     expect(identical(tester.state(images), fresh), isTrue);
   });

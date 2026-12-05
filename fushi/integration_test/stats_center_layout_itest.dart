@@ -112,13 +112,10 @@ Future<void> _seedThreeDomains(AppModel appModel) async {
     final DateTime start = DateTime(now.year, now.month, now.day - d, 21);
     final DateTime end = start.add(Duration(minutes: 40 + d * 11));
     await db.insertGalgameSession(
-      GalgameSessionsCompanion.insert(
-        gameId: gameId,
-        startMs: start.millisecondsSinceEpoch,
-        endMs: end.millisecondsSinceEpoch,
-        durationSeconds: end.difference(start).inSeconds,
-        dateKey: FushiDatabase.statDateKeyOf(end),
-      ),
+      gameId: gameId,
+      startMs: start.millisecondsSinceEpoch,
+      endMs: end.millisecondsSinceEpoch,
+      durationSeconds: end.difference(start).inSeconds,
     );
     await segment(
       kind: kActivityMediaGame,

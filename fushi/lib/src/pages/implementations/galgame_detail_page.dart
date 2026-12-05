@@ -1,18 +1,17 @@
-import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
-import 'package:fushi/src/focus/fushi_focus_controller.dart';
-import 'package:fushi/src/focus/fushi_focus_scroll.dart';
-import 'package:fushi/src/media/tags/tag_picker_sheet.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
+import 'package:fushi/src/focus/fushi_focus_controller.dart';
+import 'package:fushi/src/focus/fushi_focus_scroll.dart';
+import 'package:fushi/src/media/tags/tag_picker_sheet.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:url_launcher/url_launcher.dart';
-
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/collections/add_to_collection_dialog.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail.dart';
@@ -45,6 +44,7 @@ import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_detail_route.dart'
     show galgameCoverFlightShuttle, galgameCoverHeroTag;
 import 'package:fushi/src/pages/implementations/galgame_mining_overrides_section.dart';
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart'
     show
@@ -207,7 +207,8 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
       ItemScrapeKey(MediaKind.game, game.id),
     );
     final Map<String, int> daily = await _loadRange(game.id, _rangeDays);
-    final String todayKey = formatGalgameDate(DateTime.now());
+    // 会话行的 dateKey 是统计日（BUG-5700），「今日」也按统计日取。
+    final String todayKey = StatWindow(DateTime.now()).todayKey;
     final Map<String, int> today = await _repo.dailySeconds(
       game.id,
       fromDateKey: todayKey,
@@ -226,18 +227,13 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
     });
   }
 
-  /// 查最近 [days] 天（含当天）的每日秒数。
+  /// 查最近 [days] 个统计日（含今日）的每日秒数。
   Future<Map<String, int>> _loadRange(String gameId, int days) {
-    final DateTime today = DateTime.now();
-    final DateTime start = DateTime(
-      today.year,
-      today.month,
-      today.day,
-    ).subtract(Duration(days: days - 1));
+    final List<String> keys = StatWindow(DateTime.now()).lastDayKeys(days);
     return _repo.dailySeconds(
       gameId,
-      fromDateKey: formatGalgameDate(start),
-      toDateKey: formatGalgameDate(today),
+      fromDateKey: keys.first,
+      toDateKey: keys.last,
     );
   }
 
@@ -1708,25 +1704,18 @@ class _GalgameHookStatusCard extends StatelessWidget {
   }
 }
 
-/// 纯函数：把最近 [days] 天（以 [end] 当天为最后一天，含当天）的每日秒数铺成每日
-/// 时长柱的数据点（缺省天为 0，保证整段区间都有点位）。值落 [StatDayData.ms]（秒 ×
-/// 1000），与视频统计同款走时长纵轴。返回顺序按日期升序（旧 → 新）。
+/// 纯函数：把最近 [days] 个统计日（以 [end] 所属统计日为最后一天，含当天；
+/// [StatWindow.lastDayKeys]，与会话行 dateKey 同一语义，BUG-5700）的每日秒数铺成
+/// 每日时长柱的数据点（缺省天为 0，保证整段区间都有点位）。值落 [StatDayData.ms]
+/// （秒 × 1000），与视频统计同款走时长纵轴。返回顺序按日期升序（旧 → 新）。
 List<StatDayData> buildGalgameRangeChartData(
   DateTime end,
   int days,
   Map<String, int> secondsByDay,
-) {
-  final DateTime endDay = DateTime(end.year, end.month, end.day);
-  return <StatDayData>[
-    for (int i = days - 1; i >= 0; i--)
-      () {
-        final String key = formatGalgameDate(
-          endDay.subtract(Duration(days: i)),
-        );
-        return StatDayData(dateKey: key)..ms = (secondsByDay[key] ?? 0) * 1000;
-      }(),
-  ];
-}
+) => <StatDayData>[
+  for (final String key in StatWindow(end).lastDayKeys(days))
+    StatDayData(dateKey: key)..ms = (secondsByDay[key] ?? 0) * 1000,
+];
 
 /// 一条会话的时间范围文案：`2026-07-24 21:03 → 22:41`（与统计页会话流同一口径，
 /// [formatStatSessionRange]）。
@@ -1741,7 +1730,7 @@ typedef GalgameSessionDay = ({
   int totalSeconds,
 });
 
-/// 纯函数：按 `dateKey`（`galgame_sessions.dateKey`：会话结束所在的本地日期）
+/// 纯函数：按 `dateKey`（`galgame_sessions.dateKey`：会话结束时刻所属的统计日）
 /// 把会话分组。组按日期新 → 旧，组内按开始时刻新 → 旧；输入顺序无关。
 List<GalgameSessionDay> groupGalgameSessionsByDay(
   List<GalgameSessionRow> sessions,
@@ -2026,7 +2015,9 @@ class _GalgameMiningOverridesHost extends ConsumerStatefulWidget {
 class _GalgameMiningOverridesHostState
     extends ConsumerState<_GalgameMiningOverridesHost> {
   Future<void> _save(GalGameMiningOverrides next) async {
-    await ref.read(appProvider).setGalMiningOverrides(widget.gameId, next);
+    await ref
+        .read(preferencesRepositoryProvider)
+        .setGalMiningOverrides(widget.gameId, next);
     // 覆盖层落在偏好表，AppModel 不一定为它发通知：写完自己重建一次。
     if (mounted) setState(() {});
   }
@@ -2035,7 +2026,7 @@ class _GalgameMiningOverridesHostState
   Widget build(BuildContext context) {
     final AppModel app = ref.watch(appProvider);
     return GalgameMiningOverridesSection(
-      overrides: app.galMiningOverrides(widget.gameId),
+      overrides: app.prefsRepo.galMiningOverrides(widget.gameId),
       global: app.galMiningGlobalSettings,
       onChanged: (GalGameMiningOverrides next) => unawaited(_save(next)),
     );

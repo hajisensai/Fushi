@@ -187,7 +187,9 @@ class _FushiGlassPressHighlightState extends State<FushiGlassPressHighlight> {
       onPointerUp: (_) => _set(false),
       onPointerCancel: (_) => _set(false),
       child: AnimatedContainer(
-        duration: _pressed ? Duration.zero : const Duration(milliseconds: 150),
+        duration: _pressed
+            ? Duration.zero
+            : fushiMotionDuration(context, Durations.short3),
         curve: Curves.easeOutCubic,
         decoration: BoxDecoration(
           color: _pressed ? pressedColor : Colors.transparent,
@@ -321,12 +323,12 @@ class _FushiCardState extends State<FushiCard>
   );
 
   void _retarget() {
-    if (!mounted || !_animated || !fushiExpressiveMotionEnabled(context)) {
+    if (!mounted || !_animated || !fushiMotionEnabled(context)) {
       return;
     }
     _ensureSpring().animateTo(
       _stateLevel,
-      animate: fushiExpressiveMotionEnabled(context),
+      animate: fushiMotionEnabled(context),
     );
   }
 
@@ -483,8 +485,7 @@ class _FushiCardState extends State<FushiCard>
     // 弹簧在首次需要时以「当前状态」为初值建好，之后的悬停 / 按下才有过渡。
     if (_animated) _ensureSpring();
     // 动效关（墨水屏 / 减弱动态效果）或未首次交互时直接取状态值，不建弹簧。
-    final Animation<double> level =
-        _animated && fushiExpressiveMotionEnabled(context)
+    final Animation<double> level = _animated && fushiMotionEnabled(context)
         ? _spring!.animation
         : AlwaysStoppedAnimation<double>(_animated ? _stateLevel : 0);
     return AnimatedBuilder(
@@ -500,7 +501,7 @@ class _FushiCardState extends State<FushiCard>
         // 颜色走状态时长渐变（AnimatedContainer）；圆角 / 投影由弹簧逐帧给值，
         // AnimatedContainer 只在两帧之间补间，弹簧仍是形变节奏的唯一来源。
         return AnimatedContainer(
-          duration: einkSafeDuration(context, fushiMd3StateDuration),
+          duration: fushiMotionDuration(context, fushiMd3StateDuration),
           curve: fushiMd3StateCurve,
           decoration: ShapeDecoration(
             color: color,
@@ -887,7 +888,7 @@ class _FushiListItemState extends State<FushiListItem> {
           : Colors.transparent,
     );
     final Widget material = AnimatedContainer(
-      duration: einkSafeDuration(context, FushiMotion.short),
+      duration: fushiMotionDuration(context, FushiMotion.short),
       curve: FushiMotion.standard,
       margin: EdgeInsets.symmetric(horizontal: inset),
       decoration: BoxDecoration(
@@ -2637,7 +2638,7 @@ class _FushiTagChipState extends State<FushiTagChip> {
       children: contentChildren,
     );
     final Widget chip = AnimatedContainer(
-      duration: einkSafeDuration(context, fushiMd3StateDuration),
+      duration: fushiMotionDuration(context, fushiMd3StateDuration),
       curve: fushiMd3StateCurve,
       padding: EdgeInsets.symmetric(
         horizontal: tokens.spacing.gap,
@@ -3294,7 +3295,7 @@ class FushiColorSwatch extends StatelessWidget {
       width: resolvedWidth,
       height: resolvedHeight,
       child: AnimatedContainer(
-        duration: fushiMd3StateDuration,
+        duration: fushiMotionDuration(context, fushiMd3StateDuration),
         curve: fushiMd3StateCurve,
         decoration: BoxDecoration(
           color: color,
@@ -3437,7 +3438,7 @@ class _AppleSwatchPressDimState extends State<_AppleSwatchPressDim> {
             opacity: _pressed ? 0.5 : 1,
             duration: _pressed
                 ? Duration.zero
-                : einkSafeDuration(context, const Duration(milliseconds: 150)),
+                : fushiMotionDuration(context, Durations.short3),
             child: widget.child,
           ),
         ),
@@ -3695,7 +3696,7 @@ class FushiSchemeSwatch extends StatelessWidget {
         children: <Widget>[
           Positioned.fill(
             child: AnimatedContainer(
-              duration: fushiMd3StateDuration,
+              duration: fushiMotionDuration(context, fushiMd3StateDuration),
               curve: fushiMd3StateCurve,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(radius + ring + gap),
@@ -5494,6 +5495,7 @@ class FushiPageScaffold extends StatefulWidget {
     this.headerCompact,
     this.extendBodyBehindHeader = true,
     this.header,
+    this.materialHeader,
     this.headerTitle,
     this.revealTitleAfterScroll,
     this.masthead,
@@ -5533,6 +5535,16 @@ class FushiPageScaffold extends StatefulWidget {
   /// [headerBottom] 不再生效，返回键由 [header] 自己画。[title] 仍作页面名
   /// 进无障碍语义。
   final Widget? header;
+
+  /// 只在 M3E（含墨水屏）下生效的 [header]：Apple 设计系统的二级页走标准导航栏
+  /// （由 [title] / [actions] / [headerBottom] 组成），不画页面自绘的整条页头。
+  /// 「M3E 是自绘悬浮顶栏、Apple 是系统导航栏」的页面传它，不在页面里按皮肤
+  /// 挑 [header]。[header] 非 null 时以 [header] 为准。
+  final Widget? materialHeader;
+
+  /// 当前设计系统下实际生效的整条页头（[header]，否则 M3E 下的 [materialHeader]）。
+  Widget? headerOf(BuildContext context) =>
+      header ?? (isGlassDesign(context) ? null : materialHeader);
   final String? subtitle;
   final Widget body;
 
@@ -5692,12 +5704,13 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
     // Apple（Cupertino）的二级页默认是 iOS 27 / macOS 27 导航栏（下面的
     // [FushiPageHeader] 导航行），不走页头大字；显式 `masthead: true`（库页等）
     // 照旧。
+    final Widget? pageHeader = widget.headerOf(context);
     final bool masthead =
-        widget.masthead ?? (widget.header == null && !isGlassDesign(context));
+        widget.masthead ?? (pageHeader == null && !isGlassDesign(context));
     if (masthead && shellRedesignActive(context)) {
       return _buildMasthead(context);
     }
-    if (widget.header is FushiStaticMasthead && shellRedesignActive(context)) {
+    if (pageHeader is FushiStaticMasthead && shellRedesignActive(context)) {
       return _buildModuleMasthead(context);
     }
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -5709,12 +5722,12 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
     Widget buildHeader(bool? titleRevealed) => FushiScrollAwayChrome(
       controller: _chrome,
       enabled: floatingChrome,
-      child: widget.header != null
+      child: pageHeader != null
           ? Semantics(
               label: widget.title,
               container: true,
               explicitChildNodes: true,
-              child: widget.header,
+              child: pageHeader,
             )
           : widget.headerTitle != null
           ? FushiPageHeader.customTitle(
@@ -5887,7 +5900,7 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
                 label: widget.title,
                 container: true,
                 explicitChildNodes: true,
-                child: widget.header,
+                child: widget.headerOf(context),
               ),
               child: NotificationListener<ScrollNotification>(
                 onNotification: (ScrollNotification notification) {

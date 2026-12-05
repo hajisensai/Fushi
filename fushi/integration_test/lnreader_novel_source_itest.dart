@@ -14,10 +14,11 @@ import 'package:fushi/src/media/novel/online/lnreader_extensions_section.dart';
 import 'package:fushi/src/media/novel/online/lnreader_installed_sources_section.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
+import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/novel/online/lnreader_novel_detail_page.dart';
 import 'package:fushi/src/media/novel/online/lnreader_online_book.dart';
 import 'package:fushi/src/media/novel/online/lnreader_source_browse_page.dart';
-import 'package:fushi/src/media/novel/online/novel_online_sources_gate.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
@@ -102,14 +103,14 @@ void main() {
     expect(await waitForHome(tester), isTrue, reason: '主页应在 90s 内出现');
     await tester.pump(const Duration(seconds: 2));
     final AppModel appModel = await readyAppModel(tester);
-    expect(isNovelOnlineSourcesAvailable, isTrue);
+    expect(OnlineSourceKind.novel.isAvailable, isTrue);
 
     // ① 「浏览」里小说域的扩展目录（书导入页的在线段已统一搬进「浏览」）。
     await push(
       appModel,
       const Scaffold(
         body: BrowseOnlineSourcesView(
-          domain: OnlineSourcesDomain.novel,
+          domain: OnlineSourceKind.novel,
           section: OnlineSourcesSection.extensions,
         ),
       ),
@@ -132,10 +133,10 @@ void main() {
 
     // ② 内置官方仓库真刷新出目录。
     final LnReaderManager manager = appModel.lnReaderManager;
-    await settle(tester, manager.initialise());
+    final LnReaderReady ready = await settle(tester, manager.requireReady());
     await settle(tester, manager.refreshStores());
     debugPrint(
-      '[lnreader-itest] stores=${manager.stores.map((LnReaderStore s) => '${s.indexUrl} err=${s.lastError}').toList()} '
+      '[lnreader-itest] stores=${ready.stores.map((LnReaderStore s) => '${s.indexUrl} err=${s.lastError}').toList()} '
       'available=${manager.available.length}',
     );
     final LnReaderRepoPlugin syosetu = manager.available.firstWhere(
@@ -169,7 +170,7 @@ void main() {
 
     // ③ 安装真插件。
     await settle(tester, manager.install(syosetu));
-    final LnReaderInstalledPlugin installed = manager.installedById(
+    final LnReaderInstalledPlugin installed = ready.installedById(
       'yomou.syosetu',
     )!;
     await push(
@@ -214,7 +215,7 @@ void main() {
     );
     final List<LnReaderNovelItem> popular = await settle(
       tester,
-      manager.runtime.popular(installed.id, page: 1, latest: false),
+      _popularPage(manager, installed),
     );
     debugPrint(
       '[lnreader-itest] popular=${popular.length} first=${popular.first.name} filters=${info.filters.length}',
@@ -311,8 +312,10 @@ void main() {
       appModel.database.getEpubBook(onlineKey),
     ))!;
     expect(onlineRow.chapterCount, novel.chapters.length);
-    File chapterFile(int index) =>
-        lnReaderOnlineChapterFile(onlineRow.extractDir, index);
+    File chapterFile(int index) => lnReaderOnlineChapterFile(
+      rootRegistry.localPathOrEmpty(onlineRow.extractDir),
+      index,
+    );
     bool pending(int index) => chapterFile(
       index,
     ).readAsStringSync().contains(kLnReaderPendingChapterAttribute);
@@ -411,4 +414,21 @@ void main() {
     );
     await popAll(tester, appModel);
   });
+}
+
+/// 热门第一页，经取数会话取（`LnReaderManager.runtime` 对外不带取目录）。
+Future<List<LnReaderNovelItem>> _popularPage(
+  LnReaderManager manager,
+  LnReaderInstalledPlugin plugin,
+) async {
+  final LnReaderSourceSession session = LnReaderSourceSession(
+    manager: manager,
+    plugin: plugin,
+  );
+  await session.prepare();
+  final OnlineBrowsePageResult<LnReaderNovelItem> page = await session.fetch(
+    const OnlineBrowseQuery.listing(LnReaderSourceSession.popularListing),
+    1,
+  );
+  return page.items;
 }

@@ -589,7 +589,7 @@ Map<String, Object?> _moduleJson(AppModel appModel, ModuleId module) =>
       'id': module.name,
       'prefKey': module.prefKey,
       'available': _moduleAvailable(appModel, module),
-      'enabled': appModel.moduleEnabled(module),
+      'enabled': appModel.prefsRepo.moduleEnabled(module),
       'visible': appModel.moduleVisibility.isEnabled(module),
     };
 
@@ -651,7 +651,7 @@ Future<Object?> _setModuleOrder(OpContext context, CtlCall call) async {
     ...head,
     for (final ModuleId module in appModel.moduleVisibility.ordered)
       if (!head.contains(module)) module,
-  ], settingsSlot: appModel.moduleSettingsSlot);
+  ], settingsSlot: appModel.prefsRepo.moduleSettingsSlot);
   return _listModules(context);
 }
 
@@ -1061,8 +1061,8 @@ Future<Object?> _statsExport(OpContext context, CtlCall call) async {
   final String content = await buildStudyDiagExport(
     appModel.database,
     appVersion: resolveCurrentAppVersion(appModel.packageInfo.version),
-    readingIdleTimeoutMinutes: appModel.readingIdleTimeoutMinutes,
-    statDayResetHour: appModel.statDayResetHour,
+    readingIdleTimeoutMinutes: appModel.prefsRepo.readingIdleTimeoutMinutes,
+    statDayResetHour: appModel.prefsRepo.statDayResetHour,
   );
   return _writeExport(call, path, content);
 }
@@ -1114,38 +1114,15 @@ Future<void> _saveShortcuts(OpContext context) => saveShortcutRegistry(
   ReaderFushiSource.instance,
 );
 
-/// 新绑定在同时生效的作用域里撞上的别的动作（检测与设置页编辑对话框同一组
-/// `has*Conflict`，含 app 外热键对页面键的单向抢占）。
+/// 新绑定撞上的别的动作（与设置页同一个 [FushiShortcutRegistry.findConflict]，从分派
+/// 计划推出，含 app 外热键的 OS 级抢占与页面键遮蔽「返回上一级」）。
 List<({Object binding, ShortcutAction owner})> _shortcutConflicts(
   FushiShortcutRegistry registry,
   ShortcutAction action,
   List<Object> bindings,
 ) => <({Object binding, ShortcutAction owner})>[
   for (final Object binding in bindings)
-    if (switch (binding) {
-          InputBinding() => registry.hasKeyboardConflict(
-            action.scope,
-            binding,
-            exclude: action,
-          ),
-          GamepadBinding() => registry.hasGamepadConflict(
-            action.scope,
-            binding,
-            exclude: action,
-          ),
-          MouseBinding() => registry.hasMouseConflict(
-            action.scope,
-            binding,
-            exclude: action,
-          ),
-          WheelBinding() => registry.hasWheelConflict(
-            action.scope,
-            binding,
-            exclude: action,
-          ),
-          _ => null,
-        }
-        case final ShortcutAction owner)
+    if (registry.findConflict(action, binding) case final ShortcutAction owner)
       (binding: binding, owner: owner),
 ];
 

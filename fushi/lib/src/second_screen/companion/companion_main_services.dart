@@ -1,12 +1,12 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdateQuery;
+import 'package:drift/drift.dart' show ResultSetImplementation;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
+import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart'
     show AudiobookPlayerController;
 import 'package:fushi/src/media/audiobook/audiobook_session.dart'
@@ -84,7 +84,7 @@ Future<CompanionDailySummary> collectCompanionDailySummary(Ref ref) async {
   final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
 
   CompanionSrsDue? srsDue;
-  if (ref.read(srsMiningToReviewProvider)) {
+  if (ref.read(miningDestinationProvider).reviewsInFushi) {
     final SrsDeckListData? decks = await readCompanionProviderFuture(
       ref,
       srsDeckListProvider.future,
@@ -232,105 +232,95 @@ class AppCompanionNowPlayingSource extends ChangeNotifier
 /// App-wide companion bridge (main engine). Inert where there is no
 /// second-screen host; elsewhere it starts once the AppModel is up and
 /// listens to preference, library and review changes.
-final Provider<CompanionBridge> companionBridgeProvider =
-    Provider<CompanionBridge>((Ref ref) {
-      final AppModel appModel = ref.read(appProvider);
-      final SecondScreenHost? host = SecondScreenHost.forCurrentPlatform();
-      final AppCompanionNowPlayingSource nowPlaying =
-          AppCompanionNowPlayingSource(appModel);
-      final CompanionBridge bridge = CompanionBridge(
-        host: host,
-        controller: ref.read(secondScreenControllerProvider),
-        contexts: companionContexts,
-        collectSummary: () => collectCompanionDailySummary(ref),
-        nowPlaying: nowPlaying,
-        untilNextDay: StatWindow.untilNextStatDayBoundary,
-        countUnclaimedLookup: () => _countUnclaimedCompanionLookup(appModel),
-        onMined: _showCompanionMinedOnTop,
-      );
-      ref.onDispose(() {
-        bridge.dispose();
-        nowPlaying.dispose();
-      });
-      if (host == null) return bridge;
-      registerCompanionSettingsHandlers(
-        bridge,
-        CompanionSettingsService(
-          settingsContext: () {
-            final OpContext? op = appOpContext;
-            if (op == null) {
-              throw const CtlFailure.conflict('the main screen is not ready');
-            }
-            return settingsIndexContext(appModel, op.ref);
-          },
-          currentContext: () => companionContexts.current,
-        ),
-      );
-      registerCompanionLibraryHandlers(
-        bridge,
-        CompanionLibraryService(AppCompanionLibraryData(ref)),
-      );
-
-      final List<StreamSubscription<Object?>> subscriptions =
-          <StreamSubscription<Object?>>[];
-      ref.onDispose(() {
-        for (final StreamSubscription<Object?> s in subscriptions) {
-          unawaited(s.cancel());
+final Provider<CompanionBridge>
+companionBridgeProvider = Provider<CompanionBridge>((Ref ref) {
+  final AppModel appModel = ref.read(appProvider);
+  final SecondScreenHost? host = SecondScreenHost.forCurrentPlatform();
+  final AppCompanionNowPlayingSource nowPlaying = AppCompanionNowPlayingSource(
+    appModel,
+  );
+  final CompanionBridge bridge = CompanionBridge(
+    host: host,
+    controller: ref.read(secondScreenControllerProvider),
+    contexts: companionContexts,
+    collectSummary: () => collectCompanionDailySummary(ref),
+    nowPlaying: nowPlaying,
+    untilNextDay: StatWindow.untilNextStatDayBoundary,
+    countUnclaimedLookup: () => _countUnclaimedCompanionLookup(appModel),
+    onMined: _showCompanionMinedOnTop,
+  );
+  ref.onDispose(() {
+    bridge.dispose();
+    nowPlaying.dispose();
+  });
+  if (host == null) return bridge;
+  registerCompanionSettingsHandlers(
+    bridge,
+    CompanionSettingsService(
+      settingsContext: () {
+        final OpContext? op = appOpContext;
+        if (op == null) {
+          throw const CtlFailure.conflict('the main screen is not ready');
         }
-      });
-      ref.listen<int>(
-        srsRevisionProvider,
-        (int? _, int _) => bridge.notifyReviewsChanged(),
-      );
-      ref.listen<int>(
-        srsLocalWriteProvider,
-        (int? _, int _) => bridge.notifyReviewsChanged(),
-      );
-      bool started = false;
-      void maybeStart() {
-        if (started || !appModel.isInitialised) return;
-        started = true;
-        nowPlaying.attach();
-        final FushiDatabase db = appModel.database;
-        // Every preference write (theme, locale, popup and dictionary
-        // settings, a profile switch) and dictionary order / toggles: the
-        // panel reloads with the popup's warm-refresh path.
-        subscriptions
-          ..add(
-            db
-                .tableUpdates(
-                  TableUpdateQuery.onAllTables(
-                    <ResultSetImplementation<dynamic, dynamic>>[
-                      db.preferences,
-                      db.dictionaryMetadata,
-                    ],
-                  ),
-                )
-                .listen((_) => bridge.notifyPrefsChanged()),
-          )
-          ..add(
-            // Settings values live in preferences: the Settings tab reloads.
-            db
-                .tableUpdates(
-                  TableUpdateQuery.onAllTables(
-                    <ResultSetImplementation<dynamic, dynamic>>[db.preferences],
-                  ),
-                )
-                .listen((_) => bridge.notifySettingsChanged()),
-          )
-          ..add(
-            db.watchDashboardDataChanges().listen(
-              (_) => bridge.notifyLibraryChanged(),
-            ),
-          );
-        bridge.start();
-      }
+        return settingsIndexContext(appModel, op.ref);
+      },
+      currentContext: () => companionContexts.current,
+    ),
+  );
+  registerCompanionLibraryHandlers(
+    bridge,
+    CompanionLibraryService(AppCompanionLibraryData(ref)),
+  );
 
-      appModel.addListener(maybeStart);
-      ref.onDispose(() => appModel.removeListener(maybeStart));
-      maybeStart();
-      return bridge;
-    });
+  final List<StreamSubscription<Object?>> subscriptions =
+      <StreamSubscription<Object?>>[];
+  ref.onDispose(() {
+    for (final StreamSubscription<Object?> s in subscriptions) {
+      unawaited(s.cancel());
+    }
+  });
+  ref.listen<int>(
+    srsRevisionProvider,
+    (int? _, int _) => bridge.notifyReviewsChanged(),
+  );
+  ref.listen<int>(
+    srsLocalWriteProvider,
+    (int? _, int _) => bridge.notifyReviewsChanged(),
+  );
+  bool started = false;
+  void maybeStart() {
+    if (started || !appModel.isInitialised) return;
+    started = true;
+    nowPlaying.attach();
+    final FushiDatabase db = appModel.database;
+    // Every preference write (theme, locale, popup and dictionary
+    // settings, a profile switch) and dictionary order / toggles: the
+    // panel reloads with the popup's warm-refresh path.
+    subscriptions
+      ..add(
+        db
+            .watchPrefRowsOrTablesChanged(
+              <ResultSetImplementation<dynamic, dynamic>>[
+                db.dictionaryMetadata,
+              ],
+            )
+            .listen((_) => bridge.notifyPrefsChanged()),
+      )
+      ..add(
+        // Settings values live in preferences: the Settings tab reloads.
+        db.watchPrefRowsChanged().listen((_) => bridge.notifySettingsChanged()),
+      )
+      ..add(
+        watchHomeDataChanges(db).listen((_) => bridge.notifyLibraryChanged()),
+      );
+    bridge.start();
+  }
+
+  appModel.addListener(maybeStart);
+  ref.onDispose(() => appModel.removeListener(maybeStart));
+  maybeStart();
+  return bridge;
+});
 
 /// A companion lookup no page on top claimed (home, a library, settings):
 /// the same identity-less count the panel's own popup wrote before S6

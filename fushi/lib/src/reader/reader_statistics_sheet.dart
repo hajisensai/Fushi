@@ -8,7 +8,7 @@
 ///  1. 标题「书内统计」+ 书名；
 ///  2. 「本次阅读」hero 卡（2026-10 M3 Expressive 重设计）：大号实时秒表 + 计时态 +
 ///     暂停 / 继续键（[onTogglePause]，与状态行计时块同一入口
-///     `_toggleStudyClockManualPause`）；本次字数 / 字时；
+///     `ReaderStudyClockController.toggleManualPause`）；本次字数 / 字时；
 ///  3. 阅读位置卡：本章 / 全书 `已读 / 总字数` + 百分比 + 进度条（读口
 ///     [ReaderStatisticsSheet.progress]，与状态行同源）；
 ///  4. 今天（本书）指标卡：时长 / 字数 / 查词 / 制卡；
@@ -31,7 +31,7 @@
 /// 切片（统计域 v92 纪律：展示只从 `StatFacts` 派生）。
 ///
 /// 侧栏**不停表**：它不遮正文，正文照常可读；此前的居中对话框经
-/// `_withStudyClockPaused` 停表（BUG-2208），那条纪律只对压着正文的弹层成立。
+/// `ReaderStudyClockController.whilePaused` 停表（BUG-2208），那条纪律只对压着正文的弹层成立。
 library;
 
 import 'dart:async';

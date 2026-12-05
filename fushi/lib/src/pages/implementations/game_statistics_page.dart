@@ -8,7 +8,6 @@ import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/media/media_cover_source.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/pages/implementations/galgame_detail_page.dart';
-import 'package:fushi/src/pages/implementations/game_stat_aggregates.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/pages/implementations/stat_delete_confirm_dialog.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
@@ -57,9 +56,8 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
 
   bool _loading = true;
   String? _error;
-  GameStatsAggregate _aggregate = GameStatsAggregate();
 
-  /// **本轮加载时**的统计窗口：聚合（[computeGameStats]）与时段卡谓词同一个
+  /// **本轮加载时**的统计窗口：日历 / 范围卡与时段卡谓词同一个
   /// （BUG-2219）；跨午夜由 [_midnightReload] 整页重聚合。
   StatWindow _window = StatWindow(DateTime.now());
   Timer? _midnightReload;
@@ -173,16 +171,9 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
     try {
       final List<GalgameEntry> games = await _repo.load();
       final FushiDatabase db = appModelNoUpdate.database;
-      final Map<String, (int totalSeconds, int sessionCount)> dailyTotals =
-          await db.getAllGalgameDailyTotals();
       final DateTime now = DateTime.now();
       _window = StatWindow(now);
       _armMidnightReload(now);
-      _aggregate = computeGameStats(
-        games: games,
-        dailyTotals: dailyTotals,
-        now: now,
-      );
       // 时段明细要 per-game × per-day 事实行：统一事实面是唯一读取入口
       // （legacy hook 字数行 + galgame_sessions 段都在里面归一）。计数面与事实面
       // 同一次加载：总览的跨域数字必须恰好等于三个域 tab 之和，各页各查一遍就会
@@ -264,8 +255,10 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
     );
     // counters 也算有数据（与视频页 review4-6 同一个坑）：只在游戏域查过词 /
     // 制过卡而还没玩满一次会话时，四个计数明明有数却显示空状态。
+    // 有没有游玩只看事实面（与本页其余数字同一个已过可见性过滤的来源）。
     final bool empty =
-        _aggregate.allSessions == 0 &&
+        _gameFacts.isEmpty &&
+        _sessions.isEmpty &&
         _lookupEvents.isEmpty &&
         _minedEvents.isEmpty &&
         _favoritedEvents.isEmpty &&

@@ -355,24 +355,24 @@ void main() {
       );
       final String onState = body(page, 'void _onState(', 'void _onKeyToken(');
       expect(onState, contains('if (_playheadIsUsers) {'));
-      // dispose / 切宿主档的 flush 与每秒一次的写入都经 [_persistPosition]，门在它开头。
+      // dispose / 切宿主档的 flush 与每秒一次的写入都经 [_recordProgress]，门在它开头。
       final String persist = body(
         page,
-        'Future<void> _persistPosition(int posMs) async {',
+        'Future<void> _recordProgress(int posMs) async {',
         'Future<void> _flushPosition() async {',
       );
-      final int gate = persist.indexOf('if (!_playheadIsUsers) return;');
+      final int gate = persist.indexOf(
+        'if (!_playheadIsUsers || _row == null) return;',
+      );
       expect(gate, greaterThanOrEqualTo(0));
-      expect(gate, lessThan(persist.indexOf('setPref(')));
-      expect(gate, lessThan(persist.indexOf('updatePosition(')));
+      expect(gate, lessThan(persist.indexOf('.record(')));
       final String flush = body(
         page,
         'Future<void> _flushPosition() async {',
         '/// 每条站点播放快照都过一次',
       );
-      expect(flush, contains('await _persistPosition(pos);'));
-      expect(flush, isNot(contains('setPref(')));
-      expect(flush, isNot(contains('updatePosition(')));
+      expect(flush, contains('await _recordProgress(pos);'));
+      expect(flush, isNot(contains('.record(')));
     });
 
     test('background mining page closes its own route', () {

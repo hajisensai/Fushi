@@ -28,8 +28,10 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     await tts.seedBuiltinVoiceIfUnset();
     final TtsMediaVoice? voice = await _ttsMediaVoice();
     if (!mounted) return;
-    final bool hasResume = tts.store.resumeFor(widget.bookKey) != null;
-    final _ListenEntryChoice? choice = await _withStudyClockPaused(
+    final bool hasResume =
+        await TtsResumeStore(appModel.database).load(widget.bookKey) != null;
+    if (!mounted) return;
+    final _ListenEntryChoice? choice = await _studyClock.whilePaused(
       () => showFushiChoiceDialog<_ListenEntryChoice>(
         context: context,
         title: t.audiobook_tts_entry_title,
@@ -94,7 +96,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     final TtsRenderJob? before = queue.latestFor(widget.bookKey);
     final bool wasDone =
         before != null && before.status == TtsRenderJobStatus.done;
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => openTtsStudioPage(
         context,
         appModel: appModel,
@@ -110,7 +112,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     if (!completed) return;
     try {
       await _resolveAudioSlot(forceReload: true);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.openTtsStudio', e, stack);
     }
     if (mounted) _rebuild(() {});
@@ -122,7 +124,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
   /// 朗读声音设置页。朗读进行中时，回来后把本书该用的声音应用到正在进行的
   /// 朗读（在设置页里换了声音 / 改了参数，回来就生效，不必停掉重开）。
   Future<void> _openTtsVoiceSettings() async {
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => openTtsVoiceSettingsPage(context, _ttsServices),
     );
     if (!mounted || _ttsReadAlong == null) return;
@@ -137,7 +139,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     final TtsServices tts = _ttsServices;
     final TtsMediaVoiceScope scope = await _ttsMediaVoiceScope();
     if (!mounted) return;
-    final TtsVoiceQuickSwitchChoice? choice = await _withStudyClockPaused(
+    final TtsVoiceQuickSwitchChoice? choice = await _studyClock.whilePaused(
       () => showTtsVoiceQuickSwitch(context, tts, scope: scope),
     );
     if (choice == null || !mounted) return;
@@ -236,7 +238,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     if (!_moduleVisibility.isEnabled(ModuleId.listening)) return;
     final EpubBook? book = _book;
     if (book == null) return;
-    await appModel.initialiseAudioHandler();
+    await appModel.audioCtrl.initialiseHandler();
     if (!mounted) return;
     final AudiobookSession session = appModel.audiobookSession;
     _detachAudioSlotFromReader(session);
@@ -275,6 +277,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
             ? null
             : (preset: voice.preset, descriptor: voice.descriptor),
         autoplay: autoplay,
+        resume: TtsResumeStore(appModel.database),
         // 制作台给角色配过声音的书（含系列里记住的声音）：朗读也按角色换声音。
         cast: (await loadTtsCastBundle(appModel, widget.bookKey)).cast,
       );
@@ -301,7 +304,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
           await _openTtsVoiceSettings();
       }
       return;
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.startTts', e, stack);
       if (mounted) {
         FushiToast.show(

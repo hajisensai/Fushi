@@ -141,8 +141,8 @@ class _DownloadLocationSectionState
             t.download_location_move_failed_nested,
           DownloadRootMoveFailure.copyFailed =>
             t.download_location_move_failed_copy(reason: detail),
-          DownloadRootMoveFailure.databaseFailed =>
-            t.download_location_move_failed_db(reason: detail),
+          DownloadRootMoveFailure.commitFailed =>
+            t.download_location_move_failed_commit(reason: detail),
         },
         severity: ToastSeverity.error,
       );
@@ -172,7 +172,7 @@ class _DownloadLocationSectionState
     DownloadLayout layout,
   ) {
     final QbConnectionConfig config = effectiveTorrentConfig(
-      app.qbConnectionConfig,
+      app.prefsRepo.qbConnectionConfig,
     );
     final bool embedded =
         config.resolveBackend(embeddedSupported: app.supportsEmbeddedTorrent) ==
@@ -222,7 +222,7 @@ class _DownloadLocationSectionState
                   ),
                 ),
               ),
-              if (!app.downloadSaveRootIsDefault)
+              if (!app.prefsRepo.downloadSaveRootIsDefault)
                 AdaptiveSettingsRow(
                   key: const ValueKey<String>('downloads.save_root_reset'),
                   title: t.download_save_root_reset,

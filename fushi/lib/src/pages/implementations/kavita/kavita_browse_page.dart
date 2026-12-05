@@ -55,7 +55,7 @@ class KavitaBrowsePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final List<KavitaServerConfig> usable = usableKavitaServers(
-      servers ?? ref.read(appProvider).prefsRepo.kavitaServers,
+      servers ?? ref.read(preferencesRepositoryProvider).kavitaServers,
     );
     if (usable.length == 1) {
       return KavitaLibrariesPage(server: usable.single, apiFor: apiFor);

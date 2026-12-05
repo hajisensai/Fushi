@@ -27,6 +27,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 曲目列表多选（拍板台 IDeN5PYaI7，反馈 IDeN5PYaI7）：菜单「多选」进入、点行勾选、底部
 /// 动作条的批量动作真落库；本地曲目「从音乐库移除」写墓碑并可撤销。
@@ -108,7 +109,7 @@ class _AppModel extends AppModel {
 
 MusicTracksCompanion _track(String uid) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: '/music/$uid.flac',
+  path: rootRegistry.toStored('/music/$uid.flac'),
   title: 'Song $uid',
   artistCredit: const Value<String?>('Singer'),
   fileMtimeAt: 1,
@@ -157,16 +158,18 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
-            theme: ThemeData(
-              useMaterial3: true,
-              extensions: <ThemeExtension<dynamic>>[FushiEinkTheme(eink)],
+          child: withShortcutScope(
+            MaterialApp(
+              theme: ThemeData(
+                useMaterial3: true,
+                extensions: <ThemeExtension<dynamic>>[FushiEinkTheme(eink)],
+              ),
+              builder: (BuildContext context, Widget? child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(disableAnimations: true),
+                child: child!,
+              ),
+              home: Scaffold(body: list),
             ),
-            builder: (BuildContext context, Widget? child) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(disableAnimations: true),
-              child: child!,
-            ),
-            home: Scaffold(body: list),
           ),
         ),
       ),

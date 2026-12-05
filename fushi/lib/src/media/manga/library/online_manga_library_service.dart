@@ -15,6 +15,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/media/cover_file_writer.dart'
     show CoverImageInvalidException, writeCoverBytesAtomically;
+import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
@@ -55,16 +56,38 @@ typedef OnlineMangaAutoDownload =
 /// **不要**再按 bookKey 推导书目录：下载根可以改，用户改根时选「只用于新下载」的
 /// 旧条目留在旧根，还没访问过的旧条目也可能仍在 `fushi_books`——按 bookKey 推导
 /// 出来的路径对它们都是错的（BUG：改了下载目录，漫画仍下到默认目录的同一根因）。
-/// 行不存在时抛 [StateError]：调用方拿着空路径去删章会删到相对路径上。
+/// 行不存在时抛 [OnlineMangaNotInLibrary]：调用方拿着空路径去删章会删到相对路径上。
 Future<String> onlineMangaBookDirectory(
   FushiDatabase database,
   String bookKey,
 ) async {
   final EpubBookRow? row = await database.getEpubBook(bookKey);
-  if (row == null || row.extractDir.isEmpty) {
-    throw StateError('The manga is not in the library: $bookKey');
+  if (row == null || rootRegistry.localPathOrEmpty(row.extractDir).isEmpty) {
+    throw OnlineMangaNotInLibrary(bookKey);
   }
-  return row.extractDir;
+  return rootRegistry.localPathOrEmpty(row.extractDir);
+}
+
+/// 要选的章已不在条目的章节表里（源站下架 / 换了章节身份）：源站数据的运行期状态，不是编程错误，
+/// 所以是 [Exception]——阅读器打开流程的 `on Exception` 错误边界接住它进「加载失败」态。
+/// 条目不在书架里（或书架行没有目录）：库数据的运行期状态，阅读器 / 系列页的 `on Exception`
+/// 错误边界接住它进失败态。
+final class OnlineMangaNotInLibrary implements Exception {
+  const OnlineMangaNotInLibrary(this.bookKey);
+
+  final String bookKey;
+
+  @override
+  String toString() => 'The manga is not in the library: $bookKey';
+}
+
+final class OnlineMangaChapterNotListed implements Exception {
+  const OnlineMangaChapterNotListed(this.chapterKey);
+
+  final String chapterKey;
+
+  @override
+  String toString() => 'The chapter is no longer listed: $chapterKey';
 }
 
 /// 在线漫画书架条目的读写口，**与运行时无关**。
@@ -215,9 +238,9 @@ class OnlineMangaLibraryService {
   ) async {
     final EpubBookRow? row = await database.getEpubBook(bookKey);
     if (row == null || (row.coverPath?.isNotEmpty ?? false)) return;
-    if (row.extractDir.isEmpty) return;
+    if (rootRegistry.localPathOrEmpty(row.extractDir).isEmpty) return;
     final String? cover = await _fetchCoverInto(
-      Directory(row.extractDir),
+      Directory(rootRegistry.localPathOrEmpty(row.extractDir)),
       entry,
     );
     if (cover == null) return;
@@ -416,7 +439,7 @@ class OnlineMangaLibraryService {
   }) => _rewriteEntry(bookKey, entry, (OnlineMangaLibraryEntry current) {
     final int index = current.indexOfChapterKey(chapterKey);
     if (index < 0) {
-      throw StateError('The chapter is no longer listed: $chapterKey');
+      throw OnlineMangaChapterNotListed(chapterKey);
     }
     return current.copyWith(currentChapterIndex: index);
   });
@@ -479,7 +502,7 @@ class OnlineMangaLibraryService {
   /// 「只用于新下载」，旧根里的漫画就该留在旧根，不能在打开时被偷偷搬走。
   Future<EpubBookRow> ensureBookDirectory(EpubBookRow row) async {
     final bool alreadyInLayout = DownloadLayout.isMangaBookDirectory(
-      row.extractDir,
+      rootRegistry.localPathOrEmpty(row.extractDir),
       row.bookKey,
     );
     final EpubBookRow current = await relocateBookDirectory(
@@ -512,8 +535,13 @@ class OnlineMangaLibraryService {
     required DownloadLayout layout,
   }) async {
     final String target = layout.mangaBookPath(row.bookKey);
-    if (DownloadLayout.isMangaBookDirectory(row.extractDir, row.bookKey)) {
-      if (await Directory(row.extractDir).exists() ||
+    if (DownloadLayout.isMangaBookDirectory(
+      rootRegistry.localPathOrEmpty(row.extractDir),
+      row.bookKey,
+    )) {
+      if (await Directory(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+          ).exists() ||
           !await Directory(target).exists()) {
         await _ensureSidecar(row);
         return row;
@@ -522,14 +550,19 @@ class OnlineMangaLibraryService {
       // 「目录已改名、库还没改写」之间被打断过。按目录事实把行指回来。
       await database.updateEpubBookContentPaths(
         row.bookKey,
-        extractDir: target,
+        extractDir: rootRegistry.toStored(target),
       );
       return (await database.getEpubBook(row.bookKey)) ??
-          row.copyWith(extractDir: target);
+          row.copyWith(
+            extractDir: Value<StoredPath?>(rootRegistry.toStored(target)),
+          );
     }
-    final Directory source = Directory(row.extractDir);
+    final Directory source = Directory(
+      rootRegistry.localPathOrEmpty(row.extractDir),
+    );
     final Directory destination = Directory(target);
-    if (row.extractDir.isNotEmpty && await source.exists()) {
+    if (rootRegistry.localPathOrEmpty(row.extractDir).isNotEmpty &&
+        await source.exists()) {
       await moveDirectoryMerging(source, destination);
     } else {
       await destination.create(recursive: true);
@@ -541,17 +574,45 @@ class OnlineMangaLibraryService {
     if (!await placeholder.exists()) {
       await _writeAtomic(placeholder, '{"pages":[]}');
     }
-    await database.updateEpubBookContentPaths(row.bookKey, extractDir: target);
+    await database.updateEpubBookContentPaths(
+      row.bookKey,
+      extractDir: rootRegistry.toStored(target),
+    );
     final EpubBookRow current =
         (await database.getEpubBook(row.bookKey)) ??
-        row.copyWith(extractDir: target);
+        row.copyWith(
+          extractDir: Value<StoredPath?>(rootRegistry.toStored(target)),
+        );
     await _writeSidecarLogged(current);
     return current;
   }
 
+  /// 删书「不保留已下载章节」时删这部在线漫画在下载根里的书目录（`ReaderFushiSource
+  /// .deleteBook`，在属主行删掉之后调）。
+  ///
+  /// 下载根（`StorageRootId.downloads`，及用户换根前留在旧根里的书）不是受管根
+  /// （[kManagedFileRoots]：下载根里是用户自己的东西，账本不登记、回收器不回收），删属主行
+  /// 不会带走它——删除动作本身是它唯一的删除者，与「重新入库」页丢弃
+  /// （`OnlineMangaReshelf.discard`）同走 [EpubStorage.deleteBookDir]。书目录落在受管根上的
+  /// （存量 `fushi_books/<bookKey>`）是 `epub_books` 行的受管文件，由删行触发器释放、回收器
+  /// 删，这里不碰。只删规范下载布局 `<下载根>/manga/<bookKey>`
+  /// （[DownloadLayout.isMangaBookDirectory]），别的形状一概不删。
+  static Future<void> deleteDownloadedBookDirectory(EpubBookRow row) async {
+    final StoredPath? stored = row.extractDir;
+    if (stored == null) return;
+    if (stored is RootedPath && kManagedFileRoots.contains(stored.root)) return;
+    final String directory = rootRegistry.localPathOrEmpty(stored);
+    if (!DownloadLayout.isMangaBookDirectory(directory, row.bookKey)) return;
+    await EpubStorage.deleteBookDir(directory);
+  }
+
   /// 侧车缺失时补写（下载根里每部在线漫画都要能被「重新入库」认出来）。
   static Future<void> _ensureSidecar(EpubBookRow row) async {
-    if (await onlineMangaShelfSidecarFile(row.extractDir).exists()) return;
+    if (await onlineMangaShelfSidecarFile(
+      rootRegistry.localPathOrEmpty(row.extractDir),
+    ).exists()) {
+      return;
+    }
     await _writeSidecarLogged(row);
   }
 

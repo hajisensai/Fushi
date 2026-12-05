@@ -74,7 +74,7 @@ void main() {
       );
       expect(
         dart,
-        contains('appModel.popupWheelSpeed'),
+        contains('appModel.prefsRepo.popupWheelSpeed'),
         reason: '注入值必须来自偏好真值，而不是写死常量',
       );
     });

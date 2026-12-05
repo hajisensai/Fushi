@@ -28,6 +28,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 FushiDatabase _testDb() {
   return FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -718,7 +720,7 @@ void main() {
     final _YomitanRendererTestAppModel appModel =
         _YomitanRendererTestAppModel();
     await _prefsBackedAppModel(db, instance: appModel);
-    await appModel.setFushiApiServerEnabled(true);
+    await appModel.prefsRepo.setFushiApiServerEnabled(true);
 
     await tester.pumpWidget(
       _harness(
@@ -753,7 +755,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpAndSettle();
 
-    expect(appModel.fushiApiKey, 'mpv-token');
+    expect(appModel.prefsRepo.fushiApiKey, 'mpv-token');
     final PreferencesRepository reloaded = PreferencesRepository(db);
     await reloaded.loadFromDb();
     expect(reloaded.fushiApiKey, 'mpv-token');
@@ -880,20 +882,20 @@ void main() {
       find.byType(AdaptiveSettingsSliderRow),
     );
 
-    expect(appModel.appUiScale, 1.0);
+    expect(appModel.themeNotifier.appUiScale, 1.0);
 
     // 拖动中：onChanged 只更新本地显示值，绝不提交真实缩放——否则全局
     // FushiAppUiScale 的 Transform 会实时重排，滑块在手指下被缩放位移导致
     // 拖动断裂（本次修复的根因）。
     row().onChanged(2.0);
     await tester.pump();
-    expect(appModel.appUiScale, 1.0, reason: '拖动期间不得提交真实缩放');
+    expect(appModel.themeNotifier.appUiScale, 1.0, reason: '拖动期间不得提交真实缩放');
     expect(row().value, 2.0, reason: '滑条显示跟手到本地拖动值');
 
     // 松手：onChangeEnd 一次性提交真实缩放并回落到已提交值。
     row().onChangeEnd!(2.0);
     await tester.pump();
-    expect(appModel.appUiScale, 2.0, reason: '松手提交真实缩放');
+    expect(appModel.themeNotifier.appUiScale, 2.0, reason: '松手提交真实缩放');
     expect(row().value, 2.0);
   });
   test('settings renderers route schema rows through shared component', () {
@@ -1309,10 +1311,12 @@ void main() {
 }
 
 /// 渲染器测试用的轻量 AppModel：未跑 initialise()、prefsRepo 为空。阅读设置里
-/// 「反转阅读器底栏」开关读 appModel.reverseReaderBottomBar（→ prefsRepo），故显式
+/// 「反转阅读器底栏」开关读 appModel.prefsRepo.reverseReaderBottomBar（→ prefsRepo），故显式
 /// 后备，避免渲染该开关时 _prefsRepo! 空指针（同 _SettingsDialogTestAppModel）。
 class _RendererTestAppModel extends AppModel {
-  _RendererTestAppModel() : super(testPlatformServices());
+  _RendererTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   @override
   Locale get appLocale => const Locale('en', 'US');
@@ -1324,6 +1328,19 @@ class _RendererTestAppModel extends AppModel {
     version: '1.0.0',
     buildNumber: '1',
   );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _RendererTestAppModelPrefs
+            ? prefsRepo
+            : _RendererTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_RendererTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _RendererTestAppModelPrefs extends PreferencesRepository {
+  _RendererTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get reverseReaderBottomBar => false;

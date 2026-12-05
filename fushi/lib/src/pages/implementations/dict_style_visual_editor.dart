@@ -26,6 +26,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// 词典查词结果的可视化样式面板：选部位 → 调属性。
 ///
 /// 不持有真相源。规则表由外层对话框的草稿会话拥有（与手写 CSS 同一个「保存 /
@@ -534,34 +536,37 @@ class _ColorChoice extends StatelessWidget {
               : (selected
                     ? FushiIcon(FushiIcons.check, size: 16, color: glyphColor)
                     : null));
-    if (isGlassDesign(context)) {
-      return _buildApple(context, spring: spring, swatch: swatch, glyph: glyph);
-    }
-    return FushiTooltip(
-      message: tooltip,
-      child: FushiPressScale(
-        child: InkWell(
-          onTap: onTap,
-          customBorder: RoundedRectangleBorder(borderRadius: radius),
-          child: AnimatedContainer(
-            duration: spring.duration,
-            curve: spring.curve,
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: swatch ?? tokens.surfaces.card,
-              borderRadius: radius,
-              border: Border.all(
-                color: selected
-                    ? tokens.surfaces.primary
-                    : tokens.surfaces.outline,
-                width: selected ? 3 : 1,
+    return FushiSkinSwitch(
+      apple: (BuildContext context) =>
+          _buildApple(context, spring: spring, swatch: swatch, glyph: glyph),
+      material: (BuildContext context) {
+        return FushiTooltip(
+          message: tooltip,
+          child: FushiPressScale(
+            child: InkWell(
+              onTap: onTap,
+              customBorder: RoundedRectangleBorder(borderRadius: radius),
+              child: AnimatedContainer(
+                duration: spring.duration,
+                curve: spring.curve,
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: swatch ?? tokens.surfaces.card,
+                  borderRadius: radius,
+                  border: Border.all(
+                    color: selected
+                        ? tokens.surfaces.primary
+                        : tokens.surfaces.outline,
+                    width: selected ? 3 : 1,
+                  ),
+                ),
+                child: glyph,
               ),
             ),
-            child: glyph,
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -586,7 +591,7 @@ class _ColorChoice extends StatelessWidget {
             behavior: HitTestBehavior.opaque,
             onTap: onTap,
             child: AnimatedContainer(
-              duration: spring.duration,
+              duration: fushiMotionDuration(context, spring.duration),
               curve: spring.curve,
               width: 32,
               height: 32,

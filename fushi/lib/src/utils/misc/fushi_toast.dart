@@ -39,7 +39,7 @@ abstract final class FushiToast {
       _toastNavigatorKey = key;
 
   /// 制卡结果通知的用户开关（[mineToastShown] 的接线点）。各 entry point 在拿到
-  /// `AppModel` 后装上读偏好的闭包（`AppModel.mineNoticeShown`）；没装时一律弹
+  /// `AppModel` 后装上读偏好的闭包（`AppModel.mineNoticeFilter`）；没装时一律弹
   /// （存量行为）。闭包每次现读偏好，设置页改完立即生效。
   ///
   /// 真值住在 [MineNotices.filter]——toast 之外还有弹窗就地提示与视频 OSD 两个出口，
@@ -65,6 +65,19 @@ abstract final class FushiToast {
     Color? textColor,
     ToastSeverity severity = ToastSeverity.neutral,
   }) {
+    // 前台宿主（视频页）接管时落它的 OSD（BUG-931）；调用点自带的配色随提示一起交过去。
+    final MineNoticeHost? host = MineNoticeHost.foreground;
+    if (host != null) {
+      host.show(
+        HostedNotice(
+          message: msg,
+          severity: severity,
+          backgroundColor: backgroundColor,
+          textColor: textColor,
+        ),
+      );
+      return;
+    }
     final ({Color background, Color foreground, IconData icon})? palette =
         toastSeverityPalette(severity);
     final int durationMs =
@@ -127,19 +140,23 @@ abstract final class FushiToast {
     String? detail,
   }) {
     if (!mineNoticeFilter(status)) return;
+    final MineNotice notice = MineNotice(
+      status: status,
+      message: msg,
+      term: term,
+      reading: reading,
+      detail: detail,
+      action: action,
+    );
+    // 前台宿主（视频页）接管时进它的制卡结果队列（左上角 OSD，BUG-931）。
+    final MineNoticeHost? host = MineNoticeHost.foreground;
+    if (host != null) {
+      host.showMine(notice);
+      return;
+    }
     final overlay = _toastNavigatorKey?.currentState?.overlay;
     if (overlay != null) {
-      _showMineOverlay(
-        overlay: overlay,
-        notice: MineNotice(
-          status: status,
-          message: msg,
-          term: term,
-          reading: reading,
-          detail: detail,
-          action: action,
-        ),
-      );
+      _showMineOverlay(overlay: overlay, notice: notice);
       return;
     }
     // pending 是过渡态（只有能被结果原地替换时才有意义）。无 overlay 的降级路径

@@ -43,7 +43,9 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
     // ── 词典仓库 ────────────────────────────────────────────────────────
     CtlRoute.get('/api/admin/dictionaries', (CtlCall call) async {
       final String? type = call.optString('type');
-      final List<Dictionary> sorted = ctlSortedDictionaries(app().dictionaries);
+      final List<Dictionary> sorted = ctlSortedDictionaries(
+        app().dictRepo.dictionaries,
+      );
       return <String, Object?>{
         'dictionaries': <Map<String, Object?>>[
           for (final Dictionary d in sorted)
@@ -54,7 +56,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
     CtlRoute.put('/api/admin/dictionaries/:name', (CtlCall call) async {
       final AppModel model = app();
       final Dictionary target = resolveCtlDictionary(
-        model.dictionaries,
+        model.dictRepo.dictionaries,
         call.params['name']!,
       );
       final bool? enabled = call.optBool('enabled');
@@ -89,20 +91,19 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
       }
       if (displayName != null || resetDisplayName) {
         // 词典管理页「重命名」同一入口（空 / 等于真名 = 清掉覆盖；同时清查词缓存）。
-        await model.setDictionaryDisplayName(
-          resolveCtlDictionary(model.dictionaries, target.name),
+        await model.dictRepo.setDictionaryDisplayName(
+          resolveCtlDictionary(model.dictRepo.dictionaries, target.name),
           resetDisplayName ? null : displayName,
         );
       }
       if (language != null) {
         // 词典管理页「内容语言」同一入口；null = 恢复自动（读包内 index.json 声明）。
-        await model.setDictionaryLanguageOverride(
-          resolveCtlDictionary(model.dictionaries, target.name),
+        await model.dictRepo.setDictionaryLanguageOverride(
+          resolveCtlDictionary(model.dictRepo.dictionaries, target.name),
           ctlParseLanguageOverride(language),
         );
       }
-      if (enabled != null &&
-          enabled == target.isHidden(JapaneseLanguage.instance)) {
+      if (enabled != null && enabled == target.isTermHidden) {
         // 词典管理页的开关同一入口：toggle 内部持久化 + 引擎重载 + 清查词缓存。
         // 必须 await：写入失败要回给 HTTP 调用方，而不是漏成没人接的异步错误。
         await model.toggleDictionaryHidden(target);
@@ -129,8 +130,8 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
       }
       if (kanjiEnabled != null) {
         // 词典管理页「汉字」分区开关同一入口（只写 kanjiHidden，术语部分不动）。
-        await model.setDictionaryKanjiPartHidden(
-          resolveCtlDictionary(model.dictionaries, target.name),
+        await model.dictRepo.setDictionaryKanjiPartHidden(
+          resolveCtlDictionary(model.dictRepo.dictionaries, target.name),
           !kanjiEnabled,
         );
       }
@@ -138,12 +139,12 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
         // 「汉字」分区重排同一入口：混合词典只写 kanjiOrder，纯 kanji 词典写 order。
         // 位置按整个「汉字」分区算。
         final Dictionary current = resolveCtlDictionary(
-          model.dictionaries,
+          model.dictRepo.dictionaries,
           target.name,
         );
         await model.updateKanjiSectionOrder(
           ctlReorderDictionaries(
-            model.kanjiSectionDictionaries,
+            model.dictRepo.kanjiSectionDictionaries,
             current,
             kanjiPosition,
             section: DictionaryType.kanji,
@@ -153,7 +154,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
       // `model.dictionaries` 借出的是拷贝、提交成功后才发布新状态：回的必须是
       // 提交后重新取的那本，而不是改之前借出的 [target]。
       return ctlDictionaryJson(
-        resolveCtlDictionary(model.dictionaries, target.name),
+        resolveCtlDictionary(model.dictRepo.dictionaries, target.name),
       );
     }),
     CtlRoute.delete('/api/admin/dictionaries/:name', (CtlCall call) async {
@@ -162,7 +163,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
       }
       final AppModel model = app();
       final Dictionary target = resolveCtlDictionary(
-        model.dictionaries,
+        model.dictRepo.dictionaries,
         call.params['name']!,
       );
       if (model.dictionaryDownloadController.isBusy) {
@@ -170,7 +171,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
       }
       // deleteDictionary 内部吞异常并弹 toast，这里按删后状态判定成败。
       await model.deleteDictionary(target);
-      final bool stillThere = model.dictionaries.any(
+      final bool stillThere = model.dictRepo.dictionaries.any(
         (Dictionary d) => d.name == target.name,
       );
       if (stillThere) {
@@ -202,7 +203,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
               view.catalog[i],
               index: i,
               installed: isRecommendedDictionaryInstalled(
-                model.dictionaries,
+                model.dictRepo.dictionaries,
                 view.catalog[i],
                 fileHealth: DictionaryFileHealthMonitor.instance.value,
               ),
@@ -258,15 +259,17 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
       final String term = call.requireString('term');
       final int limit = call.optInt('limit') ?? 10;
       if (limit < 1) throw const CtlFailure.badRequest('limit 必须 ≥ 1');
-      // 与查词页同一条查词链（AppModel.searchDictionaryForUser：同一套清洗 / 缓存 /
+      // 与查词页同一条查词链（AppModel.lookup：同一套清洗 / 缓存 /
       // 隐藏词典过滤，开着「远端查词」时远端优先），只是不要 popupJson。不走替对端
       // 查词的 createRemoteLookupService：它只查本机词典，瘦客户端上永远是空的
       // （BUG-4321）。`language`（可选）：调用方的查词语言；缺省按本机当前查词语言。
-      final DictionarySearchResult result = await app().searchDictionaryForUser(
-        searchTerm: term,
-        searchWithWildcards: call.optBool('wildcards') ?? false,
-        maximumTerms: limit,
-        lookupLanguage: _ctlLookupLanguage(call),
+      final DictionarySearchResult result = await app().lookup(
+        LookupQuery(
+          rawTerm: term,
+          maxTerms: limit,
+          wildcards: call.optBool('wildcards') ?? false,
+          language: _ctlLookupLanguage(call),
+        ),
       );
       return ctlSearchResultJson(
         term,
@@ -291,7 +294,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
           : null;
       return <String, Object?>{
         'backend': backend,
-        'mineToServer': model.mineToServerEnabled,
+        'mineToServer': model.prefsRepo.mineToServer,
         'configured': settings.isConfigured,
         'deck': settings.selectedDeckName,
         'model': settings.selectedNoteTypeName,
@@ -383,10 +386,12 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
       DictionarySearchResult? found;
       if (lookup && (reading == null || glossary == null)) {
         // 与查词页同一条查词链（远端优先，BUG-4321）：瘦客户端靠电脑的词典补释义。
-        found = await app().searchDictionaryForUser(
-          searchTerm: word,
-          maximumTerms: 10,
-          lookupLanguage: _ctlLookupLanguage(call),
+        found = await app().lookup(
+          LookupQuery(
+            rawTerm: word,
+            maxTerms: 10,
+            language: _ctlLookupLanguage(call),
+          ),
         );
       }
       final Map<String, String> fields = buildCtlMineFields(
@@ -576,7 +581,7 @@ Future<Map<String, Object?>> _importDictionaries(
   if (controller.isBusy) {
     throw const CtlFailure.conflict('已有词典下载 / 导入任务在进行（fushi_cli dict job 查看）');
   }
-  final Set<String> before = model.dictionaries
+  final Set<String> before = model.dictRepo.dictionaries
       .map((Dictionary d) => d.name)
       .toSet();
   final List<Map<String, Object?>> results = <Map<String, Object?>>[];
@@ -586,7 +591,7 @@ Future<Map<String, Object?>> _importDictionaries(
     body: (DictionaryDownloadJob job) async {
       job.markImportPhase();
       for (final FileSystemEntity entity in packages) {
-        final Set<String> namesBefore = model.dictionaries
+        final Set<String> namesBefore = model.dictRepo.dictionaries
             .map((Dictionary d) => d.name)
             .toSet();
         try {
@@ -608,7 +613,7 @@ Future<Map<String, Object?>> _importDictionaries(
               onMemoryError: () => memoryError = true,
             );
           }
-          final List<String> added = model.dictionaries
+          final List<String> added = model.dictRepo.dictionaries
               .map((Dictionary d) => d.name)
               .where((String n) => !namesBefore.contains(n))
               .toList();
@@ -619,7 +624,7 @@ Future<Map<String, Object?>> _importDictionaries(
             // 同名已存在时导入管理器按「已是最新」跳过，不算失败。
             if (added.isEmpty) 'message': job.message.value,
           });
-        } catch (e, stack) {
+        } on Exception catch (e, stack) {
           ErrorLogService.instance.log('CtlDictionaryImport', e, stack);
           results.add(<String, Object?>{
             'path': entity.path,
@@ -635,7 +640,7 @@ Future<Map<String, Object?>> _importDictionaries(
   if (!ran) {
     throw const CtlFailure.conflict('已有词典下载 / 导入任务在进行（fushi_cli dict job 查看）');
   }
-  final List<String> added = model.dictionaries
+  final List<String> added = model.dictRepo.dictionaries
       .map((Dictionary d) => d.name)
       .where((String n) => !before.contains(n))
       .toList();
@@ -670,13 +675,13 @@ class _CtlDictionaryUpdateJobs {
   }) async {
     final List<Dictionary> targets;
     if (names.isEmpty) {
-      targets = model.dictionaries
+      targets = model.dictRepo.dictionaries
           .where((Dictionary d) => d.isUpdatable)
           .toList();
     } else {
       targets = <Dictionary>[
         for (final String n in names)
-          resolveCtlDictionary(model.dictionaries, n),
+          resolveCtlDictionary(model.dictRepo.dictionaries, n),
       ];
       final List<String> offline = targets
           .where((Dictionary d) => !d.isUpdatable)
@@ -742,7 +747,7 @@ class _CtlDictionaryUpdateJobs {
                   continue;
                 }
                 if (isRecommendedDictionaryInstalled(
-                  model.dictionaries,
+                  model.dictRepo.dictionaries,
                   rec,
                   fileHealth: DictionaryFileHealthMonitor.instance.value,
                 )) {
@@ -844,7 +849,7 @@ class _CtlDictionaryUpdateJobs {
         },
       );
       return _installResult(rec, 'installed');
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       if (DictionaryDownloadController.isCancellation(e)) {
         return _installResult(rec, 'cancelled');
       }
@@ -895,7 +900,7 @@ class _CtlDictionaryUpdateJobs {
       }
       await model.redownloadAndReimportDictionary(dictionary, remote, job);
       return _updateResult(dictionary, 'updated', revision: remote.revision);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       if (DictionaryDownloadController.isCancellation(e)) {
         return _updateResult(dictionary, 'cancelled');
       }
@@ -986,10 +991,10 @@ PendingMiningAnkiRepository _pendingRepo(BaseAnkiRepository repo) {
 
 List<Dictionary> _dictionariesOfType(AppModel model, DictionaryType type) =>
     switch (type) {
-      DictionaryType.term => model.termDictionaries,
-      DictionaryType.kanji => model.kanjiSectionDictionaries,
-      DictionaryType.frequency => model.freqDictionaries,
-      DictionaryType.pitch => model.pitchDictionaries,
+      DictionaryType.term => model.dictRepo.termDictionaries,
+      DictionaryType.kanji => model.dictRepo.kanjiSectionDictionaries,
+      DictionaryType.frequency => model.dictRepo.freqDictionaries,
+      DictionaryType.pitch => model.dictRepo.pitchDictionaries,
     };
 
 String _ankiBackendName(PlatformServices services) {

@@ -1,7 +1,18 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AstNode,
+        AwaitExpression,
+        Block,
+        CompilationUnit,
+        ExpressionStatement,
+        FunctionBody,
+        MethodDeclaration,
+        MethodInvocation;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/control_dependence_scan.dart';
 import '../../pages/video_fushi_page_source_corpus.dart';
 import '../../helpers/source_guard.dart' show compactCode;
 
@@ -9,10 +20,12 @@ import '../../helpers/source_guard.dart' show compactCode;
 ///
 /// media_kit Player cannot be constructed in the host unit-test environment, so
 /// this locks the persistence wiring at source level. Behavior covered here:
-/// - inside a playlist collection the key is the series key (cehHSgF04K: since
-///   unified collections Phase 3 every episode is its own bookUid, so the old
-///   video_volume_<bookUid> key silently became per-episode); single videos keep
-///   video_volume_<bookUid>; reads fall back to the per-title key;
+/// - inside a playlist collection the value is the series value (cehHSgF04K: since
+///   unified collections Phase 3 every episode is its own bookUid, so a per-title
+///   value silently became per-episode); single videos keep a per-title value;
+///   reads fall back to the per-title value. Since F5b both live in tables
+///   (`video_collection_playback_settings` / `video_playback_settings`) behind
+///   `VideoPlaybackSettingsStore`;
 /// - local and remote loads read the value before controller.load;
 /// - controller.load receives and applies initialVolume before open / autoPlay;
 /// - real volume changes persist, but temporary M mute does not;
@@ -67,9 +80,8 @@ void main() {
         _flat(page),
         contains(
           _flat(
-            'String get _volumePrefKey => videoVolumeWriteKey('
-            'bookUid: _activeBookUid, '
-            'collectionId: widget.playlistCollectionId)',
+            '_playbackSettings.setVolume(videoUid: _activeBookUid, '
+            'collectionId: widget.playlistCollectionId, value: pending)',
           ),
         ),
         reason:
@@ -91,10 +103,9 @@ void main() {
         contains('_discBookUid=selected.bookUid;'),
         reason: 'disc volume keys must use the selected library row identity',
       );
-      final String keyRegion = region(
+      final String keyRegion = methodBody(
         page,
-        'String get _volumePrefKey',
-        'double _readPersistedVolume',
+        'Future<double> _readPersistedVolume() async',
       );
       expect(
         keyRegion,
@@ -114,18 +125,21 @@ void main() {
         contains('double _playbackVolume = 100.0'),
         reason: 'new videos default to 100 volume',
       );
-      final String read = methodBody(page, 'double _readPersistedVolume()');
+      final String read = methodBody(
+        page,
+        'Future<double> _readPersistedVolume() async',
+      );
       // dart format 的 tall style 会把这个调用拆成多行并补尾随逗号，逐字
       // contains 会假红（接线没动）。归一化后钉调用形态本身。
       expect(
         _flat(read),
         contains(
           _flat(
-            'videoVolumeReadKeys(bookUid: _activeBookUid, '
+            '_playbackSettings.volume(videoUid: _activeBookUid, '
             'collectionId: widget.playlistCollectionId)',
           ),
         ),
-        reason: 'series key first, then the per-title key (pre-fix values)',
+        reason: 'series value first, then the per-title value',
       );
       expect(_flat(read), contains(_flat('?? 100.0')));
       // 上限随 mpv 配置的「音量上限」（W-qZRr3lwK：100 / 150 / 200）。
@@ -133,32 +147,99 @@ void main() {
       expect(_flat(read), contains(_flat('clamp(0.0, max)')));
     });
 
-    test('local and remote init read volume before loading media', () {
-      final String localInit = region(
-        page,
-        'Future<void> _init() async {',
-        'Future<void> _initRemote() async {',
-      );
-      // 统一合集 Phase 3：单视频与播放列表某一集都照 _loadSingle 加载（每集是独立
-      // VideoBooks 行），故只需保证持久化音量在 _loadSingle 前读到。
-      expect(
-        localInit.indexOf('_playbackVolume = _readPersistedVolume()'),
-        lessThan(localInit.indexOf('_loadSingle(row)')),
-        reason: 'single-video / playlist-episode load must see volume first',
-      );
+    test('every playback start entry restores per-title prefs through the '
+        'single read entry before loading media', () {
+      // BUG-5755：远端光盘（_initRemoteDisc）起播不读按 bookUid 记的音量 / 倍速。
+      // 根因是四个起播入口各抄一段读取、各漏一块；现在只有一个读取入口
+      // `_restorePagePlaybackPreferences()`，按 AST 钉两条：
+      // ① `_readPersistedVolume` / `_readPersistedSpeed` 只在这个入口里调（不许再抄一份）；
+      // ② 起播入口（`_initVideo` 及它分流出去的每个 `_init*`，加网页的 `_initWebSource`）
+      //    里每一处起播调用之前，都有一句支配它的读取入口调用（同一个块里、排在前面）。
+      const String restoreName = '_restorePagePlaybackPreferences';
+      final List<String> files = videoFushiPageFiles();
+      final List<CompilationUnit> units = <CompilationUnit>[
+        for (final String f in files) parseDartUnit(File(f).readAsStringSync()),
+      ];
+      for (final String read in <String>[
+        '_readPersistedVolume',
+        '_readPersistedSpeed',
+      ]) {
+        final List<String> callers = <String>[
+          for (final CompilationUnit u in units)
+            for (final MethodInvocation m in invocationsNamed(u, read))
+              m.thisOrAncestorOfType<MethodDeclaration>()?.name.lexeme ?? '?',
+        ];
+        expect(callers, <String>[
+          restoreName,
+        ], reason: '$read 只许在 $restoreName 里调（起播入口共用这一处）');
+      }
 
-      final String remoteInit = region(
-        page,
-        'Future<void> _initRemote() async {',
-        'String get _speedPrefKey',
-      );
+      FunctionBody bodyOf(String name) {
+        final FunctionBody? body = functionBodyInFiles(files, name);
+        expect(body, isNotNull, reason: '找不到 $name');
+        return body!;
+      }
+
+      final FunctionBody initVideo = bodyOf('_initVideo');
+      final List<String> entries = <String>[
+        '_initVideo',
+        for (final MethodInvocation m in invocationsWhere(
+          initVideo,
+          (String n) => n.startsWith('_init') && n != '_initVideo',
+        ))
+          m.methodName.name,
+        '_initWebSource',
+      ];
       expect(
-        remoteInit.indexOf('_playbackVolume = _readPersistedVolume()'),
-        lessThan(remoteInit.indexOf('_applyLoad(')),
-        reason: 'remote load must also apply the saved bookUid volume',
+        entries,
+        containsAll(<String>['_initRemoteDisc', '_initRemote']),
+        reason: '_initVideo 应分流到远端光盘与远端入口',
       );
+      const Set<String> loads = <String>{
+        '_applyLoad',
+        '_loadSingle',
+        '_openRemoteEpisode',
+        'loadWeb',
+      };
+      for (final String entry in entries.toSet()) {
+        final FunctionBody body = bodyOf(entry);
+        final List<MethodInvocation> restores = invocationsNamed(
+          body,
+          restoreName,
+        );
+        final List<MethodInvocation> starts = invocationsWhere(
+          body,
+          loads.contains,
+        );
+        expect(starts, isNotEmpty, reason: '$entry 应有起播调用');
+        for (final MethodInvocation start in starts) {
+          final bool dominated = restores.any((MethodInvocation r) {
+            // F5b 起读取入口读状态表、是异步的：必须是 `await _restore…();` 这一句
+            // （不 await 就和起播赛跑，正是 BUG-5755 那类「起播没读到」），语句是
+            // AwaitExpression 的父节点。
+            final AstNode? awaited = r.parent;
+            final AstNode? statement = awaited is AwaitExpression
+                ? awaited.parent
+                : null;
+            final AstNode? block = statement?.parent;
+            return statement is ExpressionStatement &&
+                block is Block &&
+                statement.end <= start.offset &&
+                start.thisOrAncestorMatching(
+                      (AstNode n) => identical(n, block),
+                    ) !=
+                    null;
+          });
+          expect(
+            dominated,
+            isTrue,
+            reason:
+                '$entry 的 ${start.methodName.name} 起播之前必须先 $restoreName()'
+                '（同一块里排在前面的一条语句）',
+          );
+        }
+      }
     });
-
     test(
       '_applyLoad passes initialVolume and syncs display from controller',
       () {
@@ -322,8 +403,8 @@ void main() {
         page,
         'Future<void> _flushPersistedVideoVolume() async',
       );
-      expect(flush, contains('appModel.prefsRepo.setPref('));
-      expect(flush, contains('_volumePrefKey'));
+      expect(flush, contains('_playbackSettings.setVolume('));
+      expect(flush, contains('collectionId: widget.playlistCollectionId'));
       expect(flush, contains('_pendingVolumePersist'));
     });
 

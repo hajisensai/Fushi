@@ -3,16 +3,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 
 /// TODO-058: the SECOND (nested) dictionary popup must not flash white. The
 /// first lookup reuses the pre-warmed WebView (warm slot) so it shows instantly
@@ -27,7 +32,10 @@ import '../helpers/popup_mining_target_overrides.dart';
 /// fake test WebView never fires real lifecycle callbacks).
 class NestedFlashAppModel extends AppModel {
   NestedFlashAppModel({this.results = const <DictionaryEntry>[]})
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _NestedFlashAppModelTheme();
+  }
 
   /// Entries every searchDictionary returns. Non-empty -> the nested cold layer
   /// must wait for render; empty -> the "no results" Flutter placeholder shows
@@ -36,6 +44,39 @@ class NestedFlashAppModel extends AppModel {
 
   @override
   int get maximumTerms => 10;
+
+  @override
+  List<String> get enabledAudioSources => const <String>[];
+
+  // 该 fake 不跑 initialise()，prefsRepo 是未初始化 late；autoRead 路径读它会抛
+  // （被 _autoReadWord 的 try/catch 吞掉，但污染测试日志）→ 直接断空。
+  @override
+  List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
+
+  @override
+  void addToDictionaryHistory({required DictionarySearchResult result}) {}
+
+  @override
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
+    bool useCache = true,
+    bool allowRemoteLookup = true,
+  }) async {
+    return DictionarySearchResult(searchTerm: query.rawTerm, entries: results);
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _NestedFlashAppModelPrefs
+            ? prefsRepo
+            : _NestedFlashAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [NestedFlashAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _NestedFlashAppModelPrefs extends PreferencesRepository {
+  _NestedFlashAppModelPrefs(super.base) : super.sharing();
 
   @override
   double get popupMaxWidth => 360;
@@ -50,33 +91,15 @@ class NestedFlashAppModel extends AppModel {
   // popupMaxWidth/Height 同属弹窗布局路径，照例覆写避免 prefsRepo 空指针。
   @override
   bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-
-  @override
-  List<String> get enabledAudioSources => const <String>[];
-
-  // 该 fake 不跑 initialise()，prefsRepo 是未初始化 late；autoRead 路径读它会抛
-  // （被 _autoReadWord 的 try/catch 吞掉，但污染测试日志）→ 直接断空。
-  @override
-  List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
 
   @override
   bool get lowMemoryMode => false;
+}
 
+/// [NestedFlashAppModel] 覆写的 [ThemeNotifier] 成员。
+class _NestedFlashAppModelTheme extends Fake implements ThemeNotifier {
   @override
-  void addToDictionaryHistory({required DictionarySearchResult result}) {}
-
-  @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-  }) async {
-    return DictionarySearchResult(searchTerm: searchTerm, entries: results);
-  }
+  double get appUiScale => 1.0;
 }
 
 class NestedFlashHostPage extends BaseSourcePage {
@@ -89,6 +112,14 @@ class NestedFlashHostPage extends BaseSourcePage {
 
 class NestedFlashHostPageState
     extends BaseSourcePageState<NestedFlashHostPage> {
+  // 测试宿主不属于任何功能模块：停靠与制卡后行为都听查词那一行。
+  @override
+  ModuleId? get lookupHostModule => null;
+
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   Future<void> topSearch(String term) {
     // Top-level lookup mirrors the reader: prune to the warm slot first.
     prunePopupStack(0);
@@ -164,10 +195,13 @@ DictionaryEntry _entry() => DictionaryEntry(
 void main() {
   setUpAll(installFakeInAppWebViewPlatform);
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
+  // 弹窗层读来源偏好（滑关、查词自动朗读）：接一份内存库。
+  declareMemoryMediaSourceDb();
 
   testWidgets('nested cold popup stays hidden until its WebView renders, '
       'parent stays visible (no white flash)', (WidgetTester tester) async {
     final appModel = NestedFlashAppModel(results: <DictionaryEntry>[_entry()]);
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<NestedFlashHostPageState>();
 
     await tester.pumpWidget(
@@ -219,6 +253,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final appModel = NestedFlashAppModel(results: const <DictionaryEntry>[]);
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<NestedFlashHostPageState>();
 
     await tester.pumpWidget(
@@ -247,6 +282,7 @@ void main() {
       final appModel = NestedFlashAppModel(
         results: <DictionaryEntry>[_entry()],
       );
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<NestedFlashHostPageState>();
 
       await tester.pumpWidget(
@@ -297,6 +333,7 @@ void main() {
       final appModel = NestedFlashAppModel(
         results: <DictionaryEntry>[_entry()],
       );
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<NestedFlashHostPageState>();
 
       await tester.pumpWidget(
@@ -338,6 +375,7 @@ void main() {
   testWidgets('P1-D: reader content metrics resize the shell locally '
       '(no whole-page setState)', (WidgetTester tester) async {
     final appModel = NestedFlashAppModel(results: <DictionaryEntry>[_entry()]);
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<NestedFlashHostPageState>();
 
     await tester.pumpWidget(
@@ -383,6 +421,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final appModel = NestedFlashAppModel(results: const <DictionaryEntry>[]);
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<NestedFlashHostPageState>();
 
     await tester.pumpWidget(
@@ -420,6 +459,7 @@ void main() {
       final appModel = NestedFlashAppModel(
         results: <DictionaryEntry>[_entry()],
       );
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<NestedFlashHostPageState>();
 
       await tester.pumpWidget(
@@ -463,6 +503,7 @@ void main() {
       final appModel = NestedFlashAppModel(
         results: <DictionaryEntry>[_entry()],
       );
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<NestedFlashHostPageState>();
 
       await tester.pumpWidget(

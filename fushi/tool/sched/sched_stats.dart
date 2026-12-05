@@ -29,7 +29,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../test_flow/heavy_budget.dart' show kLightSlotBase;
-import '../test_flow/heavy_history.dart' show heavyPercentile;
+import '../test_flow/heavy_history.dart'
+    show
+        heavyBookFromPeaks,
+        heavyPercentile,
+        kHeavyMeasuredMaxSamples,
+        kHeavyMeasuredMinSamples;
 
 /// What became of one task (one batch / lease on one node slot).
 enum SchedTaskOutcome {
@@ -96,7 +101,11 @@ class SchedTaskRecord {
     this.exitCode,
     this.infra,
     this.speculative = false,
-  });
+    this.peakMb,
+    this.peakNone,
+    String? memKey,
+    this.overCapMb,
+  }) : memKey = memKey ?? kind;
 
   final String node;
   final String kind;
@@ -111,6 +120,25 @@ class SchedTaskRecord {
   final int? exitCode;
   final String? infra;
   final bool speculative;
+
+  /// The batch's peak memory: this machine's Job peak, or what a remote
+  /// worker's sampler saw its process group take (worker_proc.sh
+  /// wp_mem_watch). Null when nothing measured it.
+  final int? peakMb;
+
+  /// Why a remote worker measured no peak, when it said so (journal
+  /// `peakNone`, kDistPeakNoneMarker): not sampled -- no measurement, and
+  /// never read as a peak of 0.
+  final String? peakNone;
+
+  /// What [peakMb] is a sample of (sched_model.dart schedMemKey): the
+  /// kind, or kind and scope (journal `memKey`, absent for the kind alone
+  /// and in lines before generation 21).
+  final String memKey;
+
+  /// Set when the node's worker ended the batch at this ceiling
+  /// (over-cap): [peakMb] is then what it had reached by then.
+  final int? overCapMb;
 
   Duration get ran => Duration(microseconds: endedUs - startedUs);
   Duration get waited => Duration(microseconds: startedUs - queuedUs);
@@ -152,6 +180,14 @@ class SchedTaskRecord {
       exitCode: exitCode,
       infra: why,
       speculative: speculative,
+      // A peak of 0 or less measured nothing (a sampler that never looked
+      // twice): it is no sample.
+      peakMb: j['peakMb'] is int && (j['peakMb']! as int) > 0
+          ? j['peakMb']! as int
+          : null,
+      peakNone: j['peakNone'] is String ? j['peakNone']! as String : null,
+      memKey: j['memKey'] is String ? j['memKey']! as String : null,
+      overCapMb: j['overCapMb'] is int ? j['overCapMb']! as int : null,
     );
   }
 
@@ -174,6 +210,24 @@ class SchedTaskRecord {
     exitCode: exitCode,
   );
 }
+
+/// How many measured batches of a memory key a node needs before it books
+/// by them ([schedMeasuredBookMb]); fewer book the key's prior. The same
+/// number as this machine's (heavy_history kHeavyMeasuredMinSamples).
+const int kSchedMeasuredMinSamples = kHeavyMeasuredMinSamples;
+
+/// The most recent peaks per node and key that count.
+const int kSchedMeasuredMaxSamples = kHeavyMeasuredMaxSamples;
+
+/// How far back the daemon reads peaks from the journal at start.
+const Duration kSchedMeasuredWindow = Duration(days: 14);
+
+/// What one batch books by the [peaks] measured for its node and memory key
+/// (oldest first): p95 + 10% of the newest, rounded up to 256 MB, null with
+/// too few -- the one rule for a measured booking, this machine's included
+/// (heavy_history heavyBookFromPeaks). 2026-12-02: the p90 it was booked a
+/// tail the batches reached one run in ten.
+int? schedMeasuredBookMb(List<int> peaks) => heavyBookFromPeaks(peaks);
 
 /// The tasks of [journal] that ended at or after [since]; unreadable lines
 /// are skipped, a missing journal is none.

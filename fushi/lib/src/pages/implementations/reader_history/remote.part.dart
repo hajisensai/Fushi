@@ -95,7 +95,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
             in await appModel.database.getAllAudiobooks()) {
           if (await audiobookAudioIsIntact(
             audioPathsJson: ab.audioPathsJson,
-            audioRoot: ab.audioRoot,
+            audioRoot: rootRegistry.tryResolveNullable(ab.audioRoot),
           )) {
             localAudiobookKeys.add(ab.bookKey);
           }
@@ -206,7 +206,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
           ),
         ),
       );
-    } catch (e) {
+    } on Exception catch (e) {
       // spec §2.4 离线语义：拉取失败 → 占位卡不出现（failed 门控），只剩本地库。
       debugPrint('[reader-shelf] remote book list failed: $e');
       return _RemoteBookState(books: const <RemoteBookInfo>[], failed: true);
@@ -524,8 +524,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     VoidCallback? removeFromCollection,
   }) {
     final RemoteBookClient? client = _remoteBookClient;
-    final InterconnectSyncBackend? hostDeleter =
-        client is InterconnectSyncBackend ? client : null;
+    final InterconnectSyncBackend? hostDeleter = interconnectHostOf(client);
     // 云盘备份来源也能从远端删（反馈 R8duEiqRuy 那本书来自云盘，所有者 2026-10-31
     // 追加）：六种云盘后端都支持递归删书文件夹，删除走云墓碑（见
     // [CloudRemoteBookClient.deleteRemoteBook]）。
@@ -609,35 +608,30 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     RemoteBookClient client,
   ) async {
     final PreferencesRepository prefs = appModelNoUpdate.prefsRepo;
-    final ({String? identity, String label})? host =
-        client is InterconnectSyncBackend
-        ? await _describeInterconnectHost(client)
+    final InterconnectSyncBackend? liveHost = interconnectHostOf(client);
+    final ({String? identity, String label})? host = liveHost != null
+        ? await _describeInterconnectHost(liveHost)
         : null;
-    final HiddenRemoteBook hidden = HiddenRemoteBook.of(
+    // 写偏好即可：书架订阅了偏好变更（[_onPrefsChangedForRemoteGate]），隐藏清单
+    // 一变就重取远端列表——找回列表里「恢复」也走同一条路。互联来源按 host 记账，
+    // [PreferencesRepository.hideRemoteBook] 在库事务里规范化 host 键再记；这台 host
+    // 刚被忘记就不记（书也不会再出现在书架上）。
+    final HiddenRemoteBook? hidden = await prefs.hideRemoteBook(
       sourceId: client.remoteLibrarySourceId,
       book: book,
-      sourceHost: host?.identity,
       sourceLabel: host?.label,
+      hostKey: host?.identity,
     );
-    // 写偏好即可：书架订阅了偏好变更（[_onPrefsChangedForRemoteGate]），隐藏清单
-    // 一变就重取远端列表——找回列表里「恢复」也走同一条路。
-    await prefs.setHiddenRemoteBooks(<HiddenRemoteBook>[
-      for (final HiddenRemoteBook h in prefs.hiddenRemoteBooks)
-        if (h.key != hidden.key) h,
-      hidden,
-    ]);
-    if (!mounted) return;
+    if (hidden == null || !mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       FushiSnackBar(
         content: Text(t.remote_book_hidden_message),
         action: SnackBarAction(
           label: t.undo,
-          onPressed: () async {
-            await prefs.setHiddenRemoteBooks(<HiddenRemoteBook>[
-              for (final HiddenRemoteBook h in prefs.hiddenRemoteBooks)
-                if (h.key != hidden.key) h,
-            ]);
-          },
+          // 按条目删（removeHiddenRemoteBooks 在库事务里规范化 host 键再比对）：提示
+          // 显示期间配对写口可能已把这台 host 的键并走。
+          onPressed: () =>
+              prefs.removeHiddenRemoteBooks(<HiddenRemoteBook>[hidden]),
         ),
       ),
     );
@@ -648,9 +642,12 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   Future<({String? identity, String label})> _describeInterconnectHost(
     InterconnectSyncBackend backend,
   ) async {
-    List<FushiClientUrl> urls = const <FushiClientUrl>[];
+    HostIdentityBook<FushiClientUrl> book = HostIdentityBook<FushiClientUrl>(
+      const <FushiClientUrl>[],
+      fallbackToken: null,
+    );
     try {
-      urls = await SyncRepository(appModel.database).getFushiClientUrls();
+      book = await SyncRepository(appModel.database).getHostIdentityBook();
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.interconnectHostLabel',
@@ -658,7 +655,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         stack,
       );
     }
-    return describeInterconnectHost(urls, backend.resolvedHostBaseUrl);
+    return describeInterconnectHost(book, backend);
   }
 
   /// 合集详情页成员语境下菜单末尾的「移出合集」（本地书卡 / SRT 卡 / 远端占位卡
@@ -946,7 +943,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     RemoteBookInfo book,
     RemoteBookClient client,
   ) async {
-    if (client is! InterconnectSyncBackend) {
+    if (interconnectHostOf(client) == null) {
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
@@ -971,7 +968,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
           chapters: refreshed.chapters,
         ),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.adoptRemoteChapteredManga',
         e,
@@ -1023,11 +1020,14 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         existingBook != null &&
         switch (BookFormat.parseOrEpub(existingBook.format)) {
           BookFormat.manga => hasExportableMangaContent(
-            existingBook.extractDir,
+            rootRegistry.localPathOrEmpty(existingBook.extractDir),
           ),
           BookFormat.pdf => hasExportablePdfContent(existingBook),
           BookFormat.epub =>
-            resolveExtractedEpubRoot(existingBook.extractDir) != null,
+            resolveExtractedEpubRoot(
+                  rootRegistry.localPathOrEmpty(existingBook.extractDir),
+                ) !=
+                null,
         };
     final String? localBookKey =
         (hasExistingContent ? existingBook.bookKey : null) ??
@@ -1090,8 +1090,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     }
     if (localBookKey != null &&
         book.format == BookFormat.manga.dbValue &&
-        (book.mangaReaderOverrides.isNotEmpty ||
-            book.mangaReaderOverrideDeleted) &&
+        (book.hasMangaReaderOverrides || book.mangaReaderOverrideDeleted) &&
         book.mangaReaderOverrideUpdatedAt >= 0) {
       try {
         final EpubBookRow? localBook = await appModel.database.getEpubBook(
@@ -1100,7 +1099,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         if (localBook != null && localBook.uid.isNotEmpty) {
           await appModel.database.mergeMangaReaderOverride(
             localBook.uid,
-            overrides: book.mangaReaderOverrides,
+            overridesJson: book.mangaReaderOverridesJson,
             updatedAt: book.mangaReaderOverrideUpdatedAt,
             deleted: book.mangaReaderOverrideDeleted,
           );
@@ -1173,7 +1172,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   ) {
     final bool audiobook =
         book.hasAudiobook &&
-        (client is InterconnectSyncBackend ||
+        (interconnectHostOf(client) != null ||
             _pageWidget.remoteAudiobookFetcher != null ||
             _pageWidget.remoteAudiobookImporter != null);
     return <InterconnectDownloadStage>[
@@ -1248,7 +1247,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         title: remoteTitle,
         updatedAt: book.displayTitleAt,
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.adoptRemoteBookDisplayTitle',
         e,
@@ -1274,7 +1273,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   ) async {
     if (localBookKey == null) return;
 
-    // 书阅读进度 → reader_positions（新书本地无行，host 有记录即落）。
+    // 书阅读进度 → 本地书级进度（新书本地无记录，host 有记录即落）。
     // `remoteBookProgress` 是 [RemoteBookClient] 接口方法（互联 + 云盘后端都实现），
     // 故不按后端类型门控——两种远端来源下载都能带回阅读进度。
     try {
@@ -1285,16 +1284,25 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
       final String? localUid = await appModel.database.resolveEpubBookUid(
         localBookKey,
       );
+      // 书级进度经书级进度仓落（BUG-5655；存放处按形态由数据层分派：文字书一行、单卷漫画
+      // 那一章的状态）；章节式漫画没有书级进度。一次性回填，没有基线可比：host 的进度
+      // 严格新于本地（或本地没有）才落。
       if (remote.updatedAtMs > 0 && localUid != null) {
-        await appModel.database.upsertReaderPosition(
-          ReaderPositionsCompanion(
-            bookUid: Value(localUid),
-            sectionIndex: Value(remote.sectionIndex),
-            normCharOffset: Value(remote.normCharOffset),
-            charOffset: Value(remote.charOffset),
-            updatedAt: Value(remote.updatedAtMs),
-          ),
-        );
+        final FushiDatabase db = appModel.database;
+        if ((await db.bookProgressShapeOf(localUid)).hasBookLevel) {
+          await ReaderProgressStore(db).commit(
+            AdoptedProgressWrite(
+              bookUid: localUid,
+              sectionIndex: remote.sectionIndex,
+              normCharOffset: remote.normCharOffset,
+              charAnchor: remote.charOffset >= 0
+                  ? ReaderCharAnchor.exact(remote.charOffset)
+                  : ReaderCharAnchor.none,
+              sourceStamp: remote.updatedAtMs,
+              guard: const SourceNewer(),
+            ),
+          );
+        }
       }
     } catch (e, stack) {
       ErrorLogService.instance.log(
@@ -1306,9 +1314,12 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
 
     // 有声书播放断点 → prefs（与 resume/播放写键空间同源，见 sync sweep）。
     // `remoteAudiobookPosition` 仅互联后端具备（live API），故此段按类型门控。
-    if (book.hasAudiobook && client is InterconnectSyncBackend) {
+    final InterconnectSyncBackend? liveHost = book.hasAudiobook
+        ? interconnectHostOf(client)
+        : null;
+    if (liveHost != null) {
       await backfillRemoteAudiobookPosition(
-        client: client,
+        client: liveHost,
         database: appModel.database,
         remoteKey: book.downloadId,
         localKey: localBookKey,
@@ -1353,7 +1364,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     // 跳过（真实能力边界）。注入钩子缺省时才据此门控。
     if (injectedFetch == null &&
         injectedImport == null &&
-        client is! InterconnectSyncBackend) {
+        interconnectHostOf(client) == null) {
       return;
     }
 
@@ -1367,7 +1378,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         audioTmp = await injectedFetch(remoteBookKey);
       } else {
         audioTmp = await _remoteAudiobookDestination(book);
-        await (client as InterconnectSyncBackend).getRemoteAudiobook(
+        await interconnectHostOf(client)!.getRemoteAudiobook(
           remoteBookKey,
           audioTmp,
           // 原始 0..1 = 有声书阶段的进度（整书任务此时已切到有声书阶段；只补
@@ -1505,9 +1516,10 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
       return;
     } finally {}
     // 与整书下载同样把 host 端听书断点拉回来（best-effort，独立吞错）。
-    if (client is InterconnectSyncBackend) {
+    final InterconnectSyncBackend? liveHost = interconnectHostOf(client);
+    if (liveHost != null) {
       await backfillRemoteAudiobookPosition(
-        client: client,
+        client: liveHost,
         database: appModel.database,
         remoteKey: book.downloadId,
         localKey: localBookKey,
@@ -1572,7 +1584,8 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     required bool subtitlesOnly,
   }) async {
     final RemoteBookClient? client = _remoteBookClient;
-    if (client is! InterconnectSyncBackend) {
+    final InterconnectSyncBackend? liveHost = interconnectHostOf(client);
+    if (liveHost == null) {
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
@@ -1606,14 +1619,14 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
             subtitlesOnly
             ? _runRemoteAudiobookSubtitleRefetch(
                 book,
-                client,
+                liveHost,
                 localBookKey,
                 target,
                 onProgress: onProgress,
               )
             : _downloadRemoteAudiobook(
                 book,
-                client,
+                liveHost,
                 localBookKey,
                 onProgress: onProgress,
                 onBytes: (int received, int? total) =>
@@ -1708,7 +1721,8 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     RemoteBookClient client, {
     bool forceRefresh = false,
   }) async {
-    if (client is! InterconnectSyncBackend) {
+    final InterconnectSyncBackend? liveHost = interconnectHostOf(client);
+    if (liveHost == null) {
       return (
         audiobooks: const <RemoteAudiobookInfo>[],
         refetch: const <String, RemoteAudiobookInfo>{},
@@ -1723,7 +1737,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         sourceId: client.remoteLibrarySourceId,
         key: RemoteLibraryCacheKeys.audiobooks,
         forceRefresh: forceRefresh,
-        fetch: client.listRemoteAudiobooks,
+        fetch: liveHost.listRemoteAudiobooks,
       );
     } catch (e) {
       debugPrint('[reader-shelf] remote audiobook list failed: $e');
@@ -1754,7 +1768,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
       if (local == null) continue;
       if (!await audiobookAudioIsIntact(
         audioPathsJson: local.audioPathsJson,
-        audioRoot: local.audioRoot,
+        audioRoot: rootRegistry.tryResolveNullable(local.audioRoot),
       )) {
         needsAudio.add(ab.identity);
       }
@@ -1840,9 +1854,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   }) {
     final String title = book.title ?? book.identity;
     final RemoteBookClient? client = _remoteBookClient;
-    final InterconnectSyncBackend? deleter = client is InterconnectSyncBackend
-        ? client
-        : null;
+    final InterconnectSyncBackend? deleter = interconnectHostOf(client);
     showMediaItemActions<void>(
       context: context,
       // 与远端 EPUB 卡同一条可用性规则：对端此刻在线、可达才可删（R8duEiqRuy）。
@@ -1966,7 +1978,8 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 照样推进，失败态由占位卡副行「下载失败」恒定可见。
   Future<void> _downloadRemoteSrtAudiobook(RemoteAudiobookInfo book) async {
     final RemoteBookClient? client = _remoteBookClient;
-    if (client is! InterconnectSyncBackend) {
+    final InterconnectSyncBackend? liveHost = interconnectHostOf(client);
+    if (liveHost == null) {
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
@@ -1990,7 +2003,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         run: (File target, {void Function(double progress)? onProgress}) =>
             _runRemoteSrtAudiobookDownload(
               book,
-              client,
+              liveHost,
               target,
               onProgress: onProgress,
             ),
@@ -2010,9 +2023,9 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     // BUG-1637：下载后回填 host 端听书断点（与 srt-backed 路径的
     // [_downloadRemoteBookProgress] 有声书段对称——此前纯 SRT 下载完从 0 开始，
     // 且 sweep 交集键 bug 让它之后也永远同步不上）。standalone 的 identity=uid
-    // 恰为本地 `audiobook_pos_<uid>` 进度键，写穿即正确命名空间。best-effort。
+    // 恰为本地进度行的 progress key，写穿即正确的行。best-effort。
     await backfillRemoteAudiobookPosition(
-      client: client,
+      client: liveHost,
       database: appModel.database,
       remoteKey: book.identity,
       localKey: book.identity,
@@ -2084,7 +2097,8 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     required bool subtitlesOnly,
   }) async {
     final RemoteBookClient? client = _remoteBookClient;
-    if (client is! InterconnectSyncBackend) {
+    final InterconnectSyncBackend? liveHost = interconnectHostOf(client);
+    if (liveHost == null) {
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
@@ -2109,13 +2123,13 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
             subtitlesOnly
             ? _runRemoteSrtSubtitleRefetch(
                 book,
-                client,
+                liveHost,
                 target,
                 onProgress: onProgress,
               )
             : _runRemoteSrtAudiobookDownload(
                 book,
-                client,
+                liveHost,
                 target,
                 onProgress: onProgress,
                 fresh: true,
@@ -2385,9 +2399,10 @@ class _RemoteAudiobookException implements Exception {
 /// 互联下载编排里「把 host 端听书断点拉回本机」的唯一实现（gap-novelmisc-6：整书下载、
 /// 补拉有声书、纯 SRT 有声书下载三处原先各抄一份）。
 ///
-/// 用 host 端真实 key [remoteKey] 拉，写本机键空间 [localKey]（`audiobook_pos_*` 与
-/// 时间戳两键，与 resume / 播放 / sync sweep 同源）。host 没有记录（updatedAtMs == 0）
-/// 不写；拉取或落库出错记进 [logSource] 后吞掉——best-effort，绝不阻断主下载。
+/// 用 host 端真实 key [remoteKey] 拉，写本机进度行 [localKey]（`audiobook_progress`，
+/// 与 resume / 播放 / sync sweep 同源）。host 没有记录（updatedAtMs == 0）不写；按 LWW
+/// 落地（[AudiobookStateStore.applyPositionIfNewer]：本机已有更新的断点就不盖）；拉取或
+/// 落库出错记进 [logSource] 后吞掉——best-effort，绝不阻断主下载。
 Future<void> backfillRemoteAudiobookPosition({
   required InterconnectSyncBackend client,
   required FushiDatabase database,
@@ -2399,13 +2414,10 @@ Future<void> backfillRemoteAudiobookPosition({
     final ({int positionMs, int updatedAtMs}) pos = await client
         .remoteAudiobookPosition(remoteKey);
     if (pos.updatedAtMs <= 0) return;
-    await database.setPrefTyped<int>(
-      audiobookPositionPrefKey(localKey),
-      pos.positionMs,
-    );
-    await database.setPrefTyped<int>(
-      audiobookPositionAtPrefKey(localKey),
-      pos.updatedAtMs,
+    await AudiobookStateStore(database).applyPositionIfNewer(
+      localKey,
+      positionMs: pos.positionMs,
+      stampMs: pos.updatedAtMs,
     );
   } catch (e, stack) {
     ErrorLogService.instance.log(logSource, e, stack);

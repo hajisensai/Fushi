@@ -13,6 +13,8 @@ license = "AGPL-3.0-or-later"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
+# 全库共用的返回码（fushi_ffi_core::status 与本库号段）。
+fushi_ffi_core = { path = "../fushi_ffi_core" }
 # f16 shifts in the int8/int4 compact card/note states (upstream precision.rs).
 half = "2.7.1"
 # The upstream replay and query paths are written against rayon. Fushi caps the

@@ -8,8 +8,7 @@ import 'package:fushi/src/media/tracking/page/tracking_row_facts.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/ops/ctl_settings_body_items.dart';
-import 'package:fushi/src/ops/ctl_settings_body_tracking.dart';
+import 'package:fushi/src/ops/settings_flow_ops_media_tracking.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -181,8 +180,7 @@ void main() {
   late _FakeBangumiApi api;
   late MediaTrackingService service;
 
-  List<SettingsItem> items() =>
-      buildCtlTrackingBodyPages().expand((CtlBodyPage p) => p.items).toList();
+  List<SettingsItem> items() => mediaTrackingFlowOps();
 
   SettingsCliAction action(String name) =>
       (items().singleWhere(
@@ -223,8 +221,8 @@ void main() {
       GalgamesCompanion.insert(
         id: 'g1',
         name: 'Local Game',
-        exePath: '/g/1.exe',
-        workdir: '/g',
+        exePath: rootRegistry.toStored('/g/1.exe'),
+        workdir: rootRegistry.toStored('/g'),
         addedAt: 0,
       ),
     );

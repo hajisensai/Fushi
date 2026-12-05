@@ -13,8 +13,10 @@ import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/audiobook/now_listening_mini_bar.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/memory_prefs.dart';
 
 /// TODO-831 行为守卫：关「退出后续播」(audiobookBackgroundPlay=false) 退出有声书时，
 /// 书架 [NowListeningMiniBar] 不得「先显一帧播放条再收起」。
@@ -30,7 +32,22 @@ import '../../helpers/test_platform_services.dart';
 /// pop 动画期间下层可见的完整跨页竞态需要真 WebView reader 栈（host 跑不起），
 /// 那条原始路径留真机复测；这里覆盖时序契约里可落地的最强一层。
 class _MiniBarAppModel extends AppModel {
-  _MiniBarAppModel() : super(testPlatformServices());
+  _MiniBarAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _MiniBarAppModelPrefs
+            ? prefsRepo
+            : _MiniBarAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_MiniBarAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _MiniBarAppModelPrefs extends PreferencesRepository {
+  _MiniBarAppModelPrefs(super.base) : super.sharing();
 
   // 迷你条 build 在 Windows host 上会进入 `Platform.isWindows` 分支读
   // showFloatingLyric（走 prefsRepo，本未 wire），覆写成关，避免空指针。
@@ -103,6 +120,7 @@ void main() {
     (tester) async {
       installPlatform();
       final _MiniBarAppModel appModel = _MiniBarAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       // ProviderScope 拥有该 appModel 的生命周期，scope 拆除时会 dispose 它；这里
       // 不再额外 addTearDown(dispose)，否则二次 dispose 触发 ChangeNotifier 断言。
 
@@ -181,6 +199,7 @@ void main() {
     (tester) async {
       installPlatform();
       final _MiniBarAppModel appModel = _MiniBarAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final AudiobookSession session = appModel.audiobookSession;
       await session.start(
         info: SessionBookInfo(
@@ -233,6 +252,7 @@ void main() {
   ) async {
     installPlatform();
     final _MiniBarAppModel appModel = _MiniBarAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final AudiobookSession session = appModel.audiobookSession;
     await session.start(
       info: SessionBookInfo(

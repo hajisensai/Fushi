@@ -79,11 +79,15 @@ void main() {
 
     test('本地视频页 / 网页档：空闲门取阅读面同一设置、退出拆栈的写交给 ExitFlushRegistry', () {
       expect(
-        _read(_videoPage).contains('idleTimeout: appModel.readingIdleTimeout,'),
+        _read(
+          _videoPage,
+        ).contains('idleTimeout: appModel.prefsRepo.readingIdleTimeout,'),
         isTrue,
       );
       expect(
-        _read(_webPage).contains('idleTimeout: _appModel.readingIdleTimeout,'),
+        _read(
+          _webPage,
+        ).contains('idleTimeout: _appModel.prefsRepo.readingIdleTimeout,'),
         isTrue,
       );
       for (final String path in <String>[_videoPage, _webPage]) {

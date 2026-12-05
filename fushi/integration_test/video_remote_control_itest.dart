@@ -21,7 +21,8 @@ import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
 import 'package:fushi/src/utils/window_caption_channel.dart'
     show WindowCaptionChannel;
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBooksCompanion, rootRegistry;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
@@ -124,11 +125,11 @@ Future<String> _seedVideoWithSrt(
     '2\n00:00:04,000 --> 00:00:08,000\n猫が寝ている\n',
   );
   final String uid = singleVideoBookUid(video.path);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: const Value('remote-control'),
-      videoPath: Value(video.absolute.path),
+      videoPath: Value(rootRegistry.toStored(video.absolute.path)),
     ),
   );
   return uid;

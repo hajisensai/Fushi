@@ -187,6 +187,7 @@ void main() {
           (MethodCall call) async => p.join(root.path, call.method),
         );
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     MediaSource.setDatabase(db);
     library = OnlineMangaLibraryService(
       database: db,
@@ -221,8 +222,11 @@ void main() {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
       bookUid = row.uid;
-      extractDir = row.extractDir;
-      await _writeDownloadedChapter(row.extractDir, '/chapter/1');
+      extractDir = rootRegistry.localPathOrEmpty(row.extractDir);
+      await _writeDownloadedChapter(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        '/chapter/1',
+      );
       await db.saveMangaChapterState(
         bookUid: row.uid,
         chapterKey: '/chapter/1',
@@ -317,8 +321,11 @@ void main() {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
       bookUid = row.uid;
-      extractDir = row.extractDir;
-      await _writeDownloadedChapter(row.extractDir, '/chapter/1');
+      extractDir = rootRegistry.localPathOrEmpty(row.extractDir);
+      await _writeDownloadedChapter(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        '/chapter/1',
+      );
       await tester.pumpWidget(_harness(appModel, bookKey));
       await _pumpUntil(
         tester,
@@ -366,7 +373,7 @@ void main() {
       final EpubBookRow back = await reshelf.reshelve(scan.recoverable.single);
       expect(back.bookKey, bookKey, reason: 'bookKey 不变');
       expect(back.uid, bookUid, reason: 'uid 不变：卡片来源先按 uid 找书');
-      expect(back.extractDir, extractDir);
+      expect(rootRegistry.resolveNullable(back.extractDir), extractDir);
       expect((await reshelf.scan()).recoverable, isEmpty);
     });
   });

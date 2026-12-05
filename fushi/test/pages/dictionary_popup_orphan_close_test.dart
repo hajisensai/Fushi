@@ -15,13 +15,21 @@ import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
 
 class _OrphanCloseAppModel extends AppModel {
-  _OrphanCloseAppModel(this.directory) : super(testPlatformServices());
+  _OrphanCloseAppModel(this.directory) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _OrphanCloseAppModelTheme();
+  }
 
   final Directory directory;
 
@@ -33,55 +41,110 @@ class _OrphanCloseAppModel extends AppModel {
   Directory get dictionaryResourceDirectory => directory;
 
   @override
-  List<DictionarySearchResult> get dictionaryHistory =>
-      <DictionarySearchResult>[];
-  @override
-  List<Dictionary> get dictionaries => <Dictionary>[
-    Dictionary(name: 'Test', formatKey: 'test', order: 0),
-  ];
-  @override
   int get maximumTerms => 10;
-  @override
-  bool get autoSearchEnabled => false;
-  @override
-  bool get lowMemoryMode => true;
-  @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get defaultDictionaryFontSize => 26;
-  @override
-  double get dictionaryFontSize => 26;
-  @override
-  double get appUiScale => 1;
   @override
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async => DictionarySearchResult(
-    searchTerm: searchTerm,
-    entries: searchTerm == 'main'
+    searchTerm: query.rawTerm,
+    entries: query.rawTerm == 'main'
         ? <DictionaryEntry>[DictionaryEntry(word: 'main')]
         : <DictionaryEntry>[],
   );
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _OrphanCloseAppModelDict _unwiredDict = _OrphanCloseAppModelDict(
+    unwiredTestDatabase(),
+  );
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _OrphanCloseAppModelDict(
+          db,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _OrphanCloseAppModelPrefs
+            ? prefsRepo
+            : _OrphanCloseAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_OrphanCloseAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _OrphanCloseAppModelDict extends DictionaryRepository {
+  _OrphanCloseAppModelDict(
+    super.db, {
+    super.onHistoryLoaded,
+    super.isLowMemory,
+  });
+
+  @override
+  List<DictionarySearchResult> get dictionaryHistory =>
+      <DictionarySearchResult>[];
+
+  @override
+  List<Dictionary> get dictionaries => <Dictionary>[
+    Dictionary(name: 'Test', formatKey: 'test', order: 0),
+  ];
+}
+
+/// [_OrphanCloseAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _OrphanCloseAppModelPrefs extends PreferencesRepository {
+  _OrphanCloseAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  bool get autoSearchEnabled => false;
+
+  @override
+  bool get lowMemoryMode => true;
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  double get defaultDictionaryFontSize => 26;
+
+  @override
+  double get dictionaryFontSize => 26;
+}
+
+/// [_OrphanCloseAppModel] 覆写的 [ThemeNotifier] 成员。
+class _OrphanCloseAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1;
 }
 
 Future<void> _pumpFrames(WidgetTester tester) async {

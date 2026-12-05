@@ -107,7 +107,10 @@ void main() {
       appModel,
       contains('autoExpandRows: p.popupAutoExpandDictionaries,'),
     );
-    expect(appModel, contains('harmonicFrequency: harmonicFrequency,'));
+    expect(
+      appModel,
+      contains('harmonicFrequency: prefsRepo.harmonicFrequency,'),
+    );
     expect(appModel, contains('harmonicFrequency: p.harmonicFrequency,'));
   });
 }

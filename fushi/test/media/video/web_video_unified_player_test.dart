@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // 拍板 cbKi3PN0G7-r2：网页视频两档（「制卡优先」/「画质优先」）都在原生播放器页里播、同一套
 // 控件；当前档位在播放器顶栏常驻可见、一点就切；内置网页播放器页（WebVideoFushiPage）不再给
 // 用户当播放器打开，只当制卡重放的后台宿主。
@@ -125,7 +126,7 @@ void main() {
       final String init = _slice(
         webSource,
         'Future<void> _initWebSource(',
-        'Future<void> _persistWebPosition(',
+        'Future<void> _recordWebProgress(',
       );
       expect(
         init,
@@ -213,10 +214,13 @@ void main() {
       );
       final int load = player.indexOf('await _loadStreamBookEpisodes();');
       expect(load, greaterThan(-1));
-      expect(
-        player.indexOf('shouldOpenInWebVideoPlayer(row.videoPath)'),
-        greaterThan(load),
-      );
+      // 第 3 批起 `row.videoPath` 是逻辑路径，分流判据吃的是它在本机解析出的路径。
+      final int split =
+          RegExp(
+            r'shouldOpenInWebVideoPlayer\(\s*rootRegistry\.localPathOrEmpty\(row\.videoPath\),?\s*\)',
+          ).firstMatch(player)?.start ??
+          -1;
+      expect(split, greaterThan(load));
       expect(hostPage, isNot(contains('VideoEpisodePanel(')));
       expect(hostPage, isNot(contains('_switchEpisode(')));
       expect(hostPage, isNot(contains('ensureStreamBookEpisode(')));
@@ -264,7 +268,7 @@ void main() {
       final String init = _slice(
         webSource,
         'Future<void> _initWebSource(',
-        'Future<void> _persistWebPosition(',
+        'Future<void> _recordWebProgress(',
       );
       expect(init, contains('onKeyToken: _onWebKeyToken,'));
       final String token = _slice(

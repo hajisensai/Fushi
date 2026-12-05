@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/galgame_japanese_locale.dart';
@@ -6,14 +8,16 @@ import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart';
 import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 
-import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/real_until.dart';
 
 /// 浮窗语音控件（「重播」/「重播并录音」）：native 按钮 → Dart 分发 → 状态回推。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   TestWidgetsFlutterBinding.ensureInitialized();
 
   const MethodChannel channel = MethodChannel('app.fushi.reader/gal_hook_text');
@@ -82,23 +86,25 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
+  /// 模拟 native 按钮：等 Dart 侧的分发回调**答复完**才返回（答复在处理函数整个 await
+  /// 完之后才发），之后断言「没进入某状态」时不用再等一会儿。
   Future<void> invokeNative(String method) async {
+    final Completer<void> replied = Completer<void>();
     await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .handlePlatformMessage(
           channel.name,
           const StandardMethodCodec().encodeMethodCall(MethodCall(method)),
-          (_) {},
+          (_) => replied.complete(),
         );
+    await replied.future;
   }
 
   Future<void> waitUntil(bool Function() done) async {
-    for (int i = 0; i < 100 && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(done, what: 'done()');
   }
 
   Future<TexthookerLineEntry> showFirstLine() async {
-    await controller.start(appModel: AppModel(testPlatformServices()));
+    await controller.start(appModel: await memoryPrefsAppModel());
     await session.startAttachedCapture(
       const ExternalWindowInfo(hwnd: 77, pid: 1234, title: 'Game'),
     );
@@ -139,7 +145,6 @@ void main() {
     await showFirstLine();
 
     await invokeNative('replayVoice');
-    await waitUntil(() => false);
 
     expect(controller.isReplaying, isFalse);
     expect(

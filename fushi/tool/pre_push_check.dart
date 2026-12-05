@@ -36,12 +36,14 @@
 //     too; --no-lease (for a caller that schedules runs itself, such as
 //     mac-offload's slots) drops the lease and the memory ceiling but keeps
 //     the priority and the kill-on-exit;
-//   * every leased step also runs in its own nested job (HeavyStepJob) with
-//     the ceiling of its kind -- analyze 16 GB, a test batch 12 GB -- and
-//     whatever it leaves behind is ended before the next step starts
-//     (2026-11-29: the full analyze ran under the test ceiling, died on it,
-//     and its orphaned analysis server sat in the job through the next two
-//     analyzes). Every subprocess starts through _spawn, which puts it there;
+//   * every step's processes are its own (test_flow/step_processes.dart: a
+//     nested Job Object on Windows, with the ceiling of the step's kind --
+//     analyze 16 GB, a test batch 12 GB -- under the tool's ceiling; a
+//     process group on macOS / Linux), and whatever they leave behind is
+//     ended when they exit and before the next step starts (2026-11-29: the
+//     full analyze ran under the test ceiling, died on it, and its orphaned
+//     analysis server sat in the job through the next two analyzes).
+//     Every subprocess starts through _spawn, which puts it there;
 //   * --max-minutes (0 disables) caps the time the tool's own subprocesses run
 //     (gate waits excluded): past it the running subprocess trees are killed and
 //     the verdict is FAILED. A session that dies mid-run leaves this tool behind;
@@ -52,10 +54,12 @@
 // whose CI caught a regression they introduced, 15 were red only on source-scan
 // guards and 3 on guards plus other tests. Those guards name the files they
 // scan by path literal (tool/tests_for_changes.dart derives them), or scan whole
-// trees (the enumeration batch in docs/agent/fast-workflow.md, which the rules
-// only ran AFTER merging). This tool runs, in order:
+// trees (each declares its scan scope with `// tests-for-changes: <glob>`; the
+// rules used to run a hand-kept batch of them only AFTER merging). This tool
+// runs, in order:
 //   0. toolchain: the local Flutter must be the version CI pins (main.yml);
-//   1. app tests: the enumeration guard batch + path-literal-triggered tests
+//   1. app tests: the tests whose declared scan scope the change touches +
+//      path-literal-triggered tests
 //      (tests_for_changes, Dart trees included) + tests importing a changed
 //      library / helper + changed test files -- first, because the guards are
 //      where the regressions were caught;
@@ -101,6 +105,7 @@ import 'test_flow/host_native_libs.dart';
 import 'test_flow/pre_push_ci_gates.dart';
 import 'test_flow/pre_push_gate_plan.dart';
 import 'test_flow/pre_push_selection.dart';
+import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
 import 'test_flow/test_entry.dart';
 import 'tests_for_changes.dart'
@@ -152,8 +157,8 @@ class _Leases {
   /// Records [waited] (an earlier wait of this run) against the next lease.
   void carryWait(Duration waited) => _carried += waited;
 
-  /// Runs one step under the lease of its [kind] and in a job of its own
-  /// (heavy_job.dart HeavyStepJob), which [body] hands to every process it
+  /// Runs one step under the lease of its [kind] with processes of its own
+  /// (test_flow/step_processes.dart), which [body] hands to every process it
   /// starts ([_spawn]): the step has its kind's memory ceiling -- an analyze
   /// 16 GB, a test batch 12 GB -- and whatever it leaves behind (an analysis
   /// server orphaned by a crashed `flutter analyze`, a lingering
@@ -163,9 +168,9 @@ class _Leases {
   Future<(bool, String)> run(
     HeavyKind kind,
     String what,
-    Future<(bool, String)> Function(HeavyStepJob? step) body,
+    Future<(bool, String)> Function(StepProcesses steps) body,
   ) async {
-    if (!enabled) return body(null);
+    if (!enabled) return inStepProcesses(body);
     if (_refused) {
       return (false, 'not run: an earlier step was not admitted');
     }
@@ -228,11 +233,11 @@ class _Leases {
       notes.add('$what waited ${lease.waited.inMinutes} min for the machine');
     }
     final Stopwatch held = Stopwatch()..start();
-    // Only under the tool's own ceiling: without one (a nested lease, CI)
-    // nothing here is capped.
-    final HeavyStepJob? step = job?.capMb == null
-        ? null
-        : HeavyStepJob.open(need.capMb);
+    // The step's ceiling only under the tool's own: without one (a nested
+    // lease, CI) nothing here is capped.
+    final StepProcesses steps = StepProcesses(
+      capMb: job?.capMb == null ? null : need.capMb,
+    );
     // A step that throws counts as failed in the history line.
     int exitCode = 1;
     try {
@@ -254,14 +259,15 @@ class _Leases {
           notes.add('$what: ${native.message}');
         }
       }
-      final (bool, String) result = await body(step);
+      final (bool, String) result = await body(steps);
       exitCode = result.$1 ? 0 : 1;
       return result;
     } finally {
+      // What the step left behind ends before the next step starts.
+      await steps.close();
       // The step's own peak; the tool-wide one is a high-water mark over
       // every step so far and said nothing about this one.
-      final int? peak = step?.peakMb() ?? job?.peakMb();
-      step?.close();
+      final int? peak = steps.peakMb() ?? job?.peakMb();
       await lease.release(exitCode: exitCode, peakMb: peak, ran: held.elapsed);
       await entry.close();
       // A holder of the machine-wide queue like a heavy.dart run: one
@@ -281,7 +287,7 @@ class _Leases {
           ),
         );
       }
-      final int? cap = step?.capMb ?? job?.capMb;
+      final int? cap = steps.capMb ?? job?.capMb;
       if (peak != null && cap != null && heavyCapHit(peak, cap)) {
         notes.add(
           'MEMORY CAP HIT during $what ($peak of $cap MB): its '
@@ -293,21 +299,22 @@ class _Leases {
 }
 
 /// --max-minutes: the time the tool's own subprocesses run, gate waits
-/// excluded. Past the limit the running subprocess trees are killed and no
-/// further step starts.
+/// excluded. Past the limit the running subprocesses are ended with all they
+/// started ([StepProcesses.end]) and no further step starts.
 class _Budget {
   _Budget(this.limit);
 
   final Duration limit;
   final Stopwatch _active = Stopwatch();
-  final Set<Process> _running = <Process>{};
+  final Map<Process, StepProcesses> _running = <Process, StepProcesses>{};
   Timer? _timer;
   bool exceeded = false;
   int killed = 0;
 
-  /// Registers a started subprocess and waits for its exit code.
-  Future<int> run(Process p) async {
-    _running.add(p);
+  /// Registers [p], started through [steps], waits for its exit code and
+  /// ends what it left behind.
+  Future<int> run(StepProcesses steps, Process p) async {
+    _running[p] = steps;
     if (_running.length == 1) _active.start();
     if (limit > Duration.zero) {
       _timer ??= Timer.periodic(const Duration(seconds: 15), (_) => _check());
@@ -317,6 +324,7 @@ class _Budget {
     } finally {
       _running.remove(p);
       if (_running.isEmpty) _active.stop();
+      await steps.end(p);
     }
   }
 
@@ -327,8 +335,10 @@ class _Budget {
       '   budget: subprocesses have run '
       '${_active.elapsed.inMinutes} min > ${limit.inMinutes}; killing them',
     );
-    for (final Process p in _running.toList()) {
-      killed += killProcessTreeCounted(p.pid);
+    for (final MapEntry<Process, StepProcesses> r
+        in _running.entries.toList()) {
+      killed++;
+      unawaited(r.value.end(r.key));
     }
   }
 
@@ -407,23 +417,11 @@ Future<void> main(List<String> args) async {
     for (final String t in listAppTestFiles(fs))
       t: File('$root/$t').readAsStringSync(),
   };
-  final String fastWorkflow = File(
-    '$root/docs/agent/fast-workflow.md',
-  ).readAsStringSync();
-  final List<String> guards = parseEnumerationGuards(
-    fastWorkflow,
-  ).map((String t) => 'fushi/$t').where(testSources.containsKey).toList();
-  if (guards.length < 40) {
-    _fail(
-      'enumeration guard list in docs/agent/fast-workflow.md parsed to '
-      '${guards.length} entries (expected ~50): the table format changed?',
-    );
-  }
   // Budget mode (default) keeps the local run to a few minutes; --wide uses
   // tests_for_changes' full rule (siblings + any-size directories, all import
   // hubs), which on real PRs selected 600-1500 test files.
   final bool wide = args.contains('--wide');
-  // --quick: guards only (batch + exact path + via-helper + changed tests), no
+  // --quick: guards only (scan scope + exact path + via-helper + changed tests), no
   // import expansion -- for iterating; run the default mode before pushing.
   final bool quick = args.contains('--quick');
   final int maxDirFiles = _intArg(args, '--max-dir-files=', 60);
@@ -444,10 +442,18 @@ Future<void> main(List<String> args) async {
           dirFileCount: dirFileCount,
           maxDirFiles: maxDirFiles,
         );
+  // Path literals go through the budget rule; a declared scan scope
+  // (`// tests-for-changes: <glob>` in the test or a helper it imports
+  // relatively) always triggers: that is how a directory-enumerating guard is
+  // selected whatever tree it scans. Which guards must declare is enforced by
+  // test/tools/scan_scope_declaration_guard_test.dart (2026-12-02: the
+  // hand-kept batch table in docs/agent/fast-workflow.md missed
+  // regex_declaration_body_guard_test, which scans test/, so a PR that only
+  // added a test file did not select it).
   final Map<String, Set<String>> byPath = <String, Set<String>>{};
-  for (final MapEntry<String, TestTriggerFace> e in buildReferenceIndex(
-    fs,
-  ).entries) {
+  final Map<String, Set<String>> byScope = <String, Set<String>>{};
+  final Map<String, TestTriggerFace> index = buildReferenceIndex(fs);
+  for (final MapEntry<String, TestTriggerFace> e in index.entries) {
     for (final String c in changed) {
       for (final String ref in e.value.triggeringPaths) {
         if (triggers(c, ref)) {
@@ -456,10 +462,20 @@ Future<void> main(List<String> args) async {
       }
       for (final String g in e.value.declaredGlobs) {
         if (globToRegExp(g).hasMatch(c)) {
-          byPath.putIfAbsent(e.key, () => <String>{}).add('glob:$g');
+          byScope.putIfAbsent(e.key, () => <String>{}).add(g);
         }
       }
     }
+  }
+  final int scopeDeclared = index.values
+      .where((TestTriggerFace f) => f.declaredGlobs.isNotEmpty)
+      .length;
+  if (scopeDeclared < 100) {
+    _fail(
+      'only $scopeDeclared test files declare a scan scope '
+      '(`// tests-for-changes:`, expected several hundred): the declaration '
+      'parser or the import closure broke',
+    );
   }
   final Map<String, String> packageNames = _packageNames(root);
   final Set<String> importKeys = <String>{
@@ -511,7 +527,6 @@ Future<void> main(List<String> args) async {
         t.key,
   };
 
-  final bool runBatch = touchesDartTrees(changed);
   // ci-config-gate's guard tests: the app tests its step greps for (the
   // pattern is read from the step, so there is one copy of it).
   final Set<String> byCiConfig = <String>{};
@@ -532,7 +547,7 @@ Future<void> main(List<String> args) async {
     }
   }
   final List<String> appTests = <String>{
-    if (runBatch) ...guards,
+    ...byScope.keys.where(testSources.containsKey),
     ...byPath.keys.where(testSources.containsKey),
     ...byHelper,
     ...byImport,
@@ -576,8 +591,8 @@ Future<void> main(List<String> args) async {
     )
     ..writeln(
       '  app tests: ${appTests.length} = '
-      '${runBatch ? '${guards.length} enumeration guards' : 'no enumeration batch (no Dart tree changed)'}'
-      ' + ${byPath.length} path-literal + ${byHelper.length} via-helper'
+      '${byScope.length} scan-scope + ${byPath.length} path-literal'
+      ' + ${byHelper.length} via-helper'
       ' + ${byImport.length} import-impact'
       ' + ${byCiConfig.length} ci-config guards '
       '(deduplicated)',
@@ -615,7 +630,7 @@ Future<void> main(List<String> args) async {
   if (listOnly) {
     for (final String t in appTests) {
       final List<String> why = <String>[
-        if (runBatch && guards.contains(t)) 'batch',
+        if (byScope.containsKey(t)) 'scope',
         if (byPath.containsKey(t)) 'path',
         if (byHelper.contains(t)) 'helper',
         if (byImport.contains(t)) 'import',
@@ -733,7 +748,7 @@ Future<void> main(List<String> args) async {
     final HeavyKind? leased = leaseKindOf(g);
     final List<_Step> out = <_Step>[];
     for (final CiGateStep s in ci) {
-      Future<(bool, String)> body(HeavyStepJob? job) async {
+      Future<(bool, String)> body(StepProcesses steps) async {
         final String? no = ciStepNotReproducible(
           s.step,
           provided: providedEnvOf(g),
@@ -762,7 +777,7 @@ Future<void> main(List<String> args) async {
             argv.sublist(1),
             cwd,
             env: env,
-            step: job,
+            steps: steps,
           );
           if (code != 0) return (false, 'exit $code: $line');
         }
@@ -774,8 +789,8 @@ Future<void> main(List<String> args) async {
         await _timed(
           name,
           () => leased == null
-              ? body(null)
-              : gate.run(leased, name, (HeavyStepJob? step) => body(step)),
+              ? inStepProcesses(body)
+              : gate.run(leased, name, (StepProcesses steps) => body(steps)),
         ),
       );
     }
@@ -827,13 +842,13 @@ Future<void> main(List<String> args) async {
           // workspace again on every run only costs time.
           if (analyze != null) {
             return gate.run(HeavyKind.analyze, name, (
-              HeavyStepJob? step,
+              StepProcesses steps,
             ) async {
               final int code = await _stream(
                 flutter,
                 <String>['analyze', '--no-pub', ...analyze],
                 cwd,
-                step: step,
+                steps: steps,
               );
               return (code == 0, 'exit $code');
             });
@@ -841,14 +856,14 @@ Future<void> main(List<String> args) async {
           return gate.run(
             HeavyKind.test,
             name,
-            (HeavyStepJob? step) => _flutterTests(
+            (StepProcesses steps) => _flutterTests(
               flutter,
               cwd,
               const <String>[],
               '$root/.codex-test/pre-push/${g.name}',
               concurrency,
               ciArgs: test!.where((String a) => a != '--no-pub').toList(),
-              step: step,
+              steps: steps,
             ),
           );
         }),
@@ -870,13 +885,13 @@ Future<void> main(List<String> args) async {
           () => gate.run(
             HeavyKind.test,
             'app test batch ${i + 1}/${batches.length}',
-            (HeavyStepJob? step) => _flutterTests(
+            (StepProcesses steps) => _flutterTests(
               flutter,
               '$root/fushi',
               batches[i],
               '$root/.codex-test/pre-push/app-$i',
               concurrency,
-              step: step,
+              steps: steps,
             ),
           ),
         ),
@@ -893,34 +908,38 @@ Future<void> main(List<String> args) async {
     for (final CiGateStep s in ciStepsOf(LocalGate.packageTests, workflows)) {
       if (!s.coverage.provisionsPackageTests) continue;
       out.add(
-        await _timed('${s.step.name} [${s.workflow}]', () async {
-          final String? no = ciStepNotReproducible(
-            s.step,
-            conditionIsLocalSelection: true,
-          );
-          if (no != null) return (false, 'cannot run this CI step here: $no');
-          final String cwd = localDirOfCiStep(s.step, root);
-          final Map<String, String> env = localEnvOfCiStep(s.step);
-          for (final String line in s.step.commands) {
-            stdout.writeln('   \$ $line');
-            final List<String>? argv = localArgvOfCiCommand(
-              line,
-              cwd,
-              env: env,
+        await _timed(
+          '${s.step.name} [${s.workflow}]',
+          () => inStepProcesses((StepProcesses steps) async {
+            final String? no = ciStepNotReproducible(
+              s.step,
+              conditionIsLocalSelection: true,
             );
-            if (argv == null) {
-              return (false, 'cannot run this CI command here: $line');
+            if (no != null) return (false, 'cannot run this CI step here: $no');
+            final String cwd = localDirOfCiStep(s.step, root);
+            final Map<String, String> env = localEnvOfCiStep(s.step);
+            for (final String line in s.step.commands) {
+              stdout.writeln('   \$ $line');
+              final List<String>? argv = localArgvOfCiCommand(
+                line,
+                cwd,
+                env: env,
+              );
+              if (argv == null) {
+                return (false, 'cannot run this CI command here: $line');
+              }
+              final int code = await _stream(
+                argv.first,
+                argv.sublist(1),
+                cwd,
+                env: env,
+                steps: steps,
+              );
+              if (code != 0) return (false, 'exit $code: $line');
             }
-            final int code = await _stream(
-              argv.first,
-              argv.sublist(1),
-              cwd,
-              env: env,
-            );
-            if (code != 0) return (false, 'exit $code: $line');
-          }
-          return (true, '${s.step.commands.length} command(s)');
-        }),
+            return (true, '${s.step.commands.length} command(s)');
+          }),
+        ),
       );
     }
     return out;
@@ -937,13 +956,13 @@ Future<void> main(List<String> args) async {
           () => gate.run(
             HeavyKind.test,
             'packages/$p tests',
-            (HeavyStepJob? step) => _flutterTests(
+            (StepProcesses steps) => _flutterTests(
               flutter,
               '$root/packages/$p',
               const <String>[],
               '$root/.codex-test/pre-push/pkg-$p',
               concurrency,
-              step: step,
+              steps: steps,
             ),
           ),
         ),
@@ -957,13 +976,13 @@ Future<void> main(List<String> args) async {
       await _timed(
         'dart analyze (packages/$p)',
         () => gate.run(HeavyKind.analyze, 'packages/$p analyze', (
-          HeavyStepJob? step,
+          StepProcesses steps,
         ) async {
           final int code = await _stream(
             dart,
             <String>['analyze'],
             '$root/packages/$p',
-            step: step,
+            steps: steps,
           );
           return (code == 0, 'exit $code');
         }),
@@ -1034,15 +1053,15 @@ Future<_TestAttempt> _testAttempt(
   String cwd,
   List<String> argv,
   String logBase,
-  HeavyStepJob? step,
+  StepProcesses steps,
 ) async {
   final List<String> command = testCommandFor(cwd, argv);
-  final Process p = await _spawn(command.first, command.sublist(1), cwd, step);
+  final Process p = await _spawn(command.first, command.sublist(1), cwd, steps);
   final SuiteLoadGuard guard = SuiteLoadGuard(
-    onStall: (List<String> suites) => killProcessTree(p.pid),
+    onStall: (List<String> suites) => unawaited(steps.end(p)),
     // The step's own tree where it has a job (with --parallel the tool's
     // also holds the analyze lane, whose CPU would pass for the load's).
-    cpuTime: step?.cpuTime ?? _toolJob?.cpuTime,
+    cpuTime: steps.cpuTime ?? _toolJob?.cpuTime,
   );
   final List<String> lines = <String>[];
   final IOSink log = File('$logBase.jsonl').openWrite();
@@ -1060,7 +1079,9 @@ Future<_TestAttempt> _testAttempt(
     err.write(c);
     stderr.write(c);
   });
-  final int code = await _budget.run(p);
+  // Ended with what it left behind first: a leftover holding the pipes
+  // would keep them open.
+  final int code = await _budget.run(steps, p);
   await Future.wait(<Future<void>>[out, errDone]);
   guard.stop();
   await log.close();
@@ -1085,7 +1106,7 @@ Future<(bool, String)> _flutterTests(
   String logBase,
   int concurrency, {
   List<String>? ciArgs,
-  HeavyStepJob? step,
+  required StepProcesses steps,
 }) async {
   Directory(File(logBase).parent.path).createSync(recursive: true);
   List<String> argvFor(List<String> targets) => <String>[
@@ -1107,7 +1128,7 @@ Future<(bool, String)> _flutterTests(
   _TestAttempt last;
   FlutterTestRunSummary summary;
   try {
-    first = await _testAttempt(cwd, argvFor(files), log, step);
+    first = await _testAttempt(cwd, argvFor(files), log, steps);
     last = first;
     summary = parseFlutterTestJsonEvents(first.lines);
     if (first.stalled != null && !_budget.exceeded) {
@@ -1119,7 +1140,7 @@ Future<(bool, String)> _flutterTests(
         first.watch.finished,
       );
       log = '$logBase.retry';
-      last = await _testAttempt(cwd, argvFor(rerun ?? files), log, step);
+      last = await _testAttempt(cwd, argvFor(rerun ?? files), log, steps);
       if (last.stalled != null) {
         return (
           false,
@@ -1165,41 +1186,38 @@ Future<(bool, String)> _flutterTests(
   );
 }
 
-/// The one place this tool starts a process: inside [step]'s job when the
-/// step has one, so the step's memory ceiling covers it and nothing it
-/// starts outlives the step.
+/// The one place this tool starts a process: one of [steps]
+/// (test_flow/step_processes.dart), so the step's memory ceiling covers it
+/// and nothing it starts outlives the step.
 Future<Process> _spawn(
   String exe,
   List<String> args,
   String cwd,
-  HeavyStepJob? step, {
+  StepProcesses steps, {
   ProcessStartMode mode = ProcessStartMode.normal,
   Map<String, String>? env,
-}) async {
-  final Process p = await Process.start(
-    exe,
-    args,
-    workingDirectory: cwd,
-    environment: env,
-    runInShell: Platform.isWindows,
-    mode: mode,
-  );
-  step?.adopt(p.pid);
-  return p;
-}
+}) => steps.start(
+  exe,
+  args,
+  workingDirectory: cwd,
+  environment: env,
+  shellOnWindows: true,
+  mode: mode,
+);
 
 Future<int> _stream(
   String exe,
   List<String> args,
   String cwd, {
-  HeavyStepJob? step,
+  required StepProcesses steps,
   Map<String, String>? env,
 }) async => _budget.run(
+  steps,
   await _spawn(
     exe,
     args,
     cwd,
-    step,
+    steps,
     mode: ProcessStartMode.inheritStdio,
     env: env,
   ),
@@ -1252,7 +1270,7 @@ void _report(List<_Step> steps, {List<String> gateNotes = const <String>[]}) {
     stdout.writeln(
       '  budget: subprocess time exceeded '
       '${_budget.limit.inMinutes} min (--max-minutes); killed '
-      '${_budget.killed} process(es)',
+      '${_budget.killed} process tree(s)',
     );
   }
   stdout.writeln(

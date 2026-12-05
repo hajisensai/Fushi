@@ -178,7 +178,7 @@ Future<void> importGameStreamTestDictionary(
     progress.dispose();
   }
   if (!imported ||
-      !app.dictionaries.any(
+      !app.dictRepo.dictionaries.any(
         (dictionary) => dictionary.name == gameStreamTestDictionary,
       )) {
     throw StateError('The isolated dictionary was not imported');

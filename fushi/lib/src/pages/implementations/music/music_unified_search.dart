@@ -14,7 +14,12 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show MusicAlbumRow, MusicArtistRow, MusicPlaylistRow, MusicTrackRow;
+    show
+        MusicAlbumRow,
+        MusicArtistRow,
+        MusicPlaylistRow,
+        MusicTrackRow,
+        rootRegistry;
 import 'package:fushi_music/fushi_music.dart'
     show
         MusicPluginAlbum,
@@ -301,9 +306,9 @@ void _playSongs(
   int start,
 ) {
   final AppModel app = ref.read(appProvider);
-  // 服务器曲目按设置的码率上限请转码（偏好没装好时原样直出）。
+  // 服务器曲目按设置的码率上限请转码。
   final int? serverBitrate = musicServerBitrateLimit(
-    app.isPreferencesReady ? app.prefsRepo.musicServerMaxBitrate : 0,
+    app.prefsRepo.musicServerMaxBitrate,
   );
   final MusicTrackPathOf trackPathOf = musicTrackPathsOf(<MusicTrackRow>[
     for (final _Song s in songs)
@@ -1887,11 +1892,13 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview> {
       MusicPluginPlaylist p => p.coverUrl,
       MusicPluginAlbum a => a.coverUrl,
       MusicPluginTrack p => p.coverUrl,
-      MusicAlbumRow a => a.coverPath,
+      MusicAlbumRow a => rootRegistry.tryResolveNullable(a.coverPath),
       MusicTrackRow r =>
         r.albumUid == null
             ? null
-            : widget.local.albumByUid[r.albumUid!]?.coverPath,
+            : rootRegistry.tryResolveNullable(
+                widget.local.albumByUid[r.albumUid!]?.coverPath,
+              ),
       _ => null,
     };
     final String kind = switch (item) {

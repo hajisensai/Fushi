@@ -1,8 +1,8 @@
-import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:archive/archive.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
@@ -10,7 +10,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider/path_provider.dart';
-
 import 'package:fushi/main.dart' show FushiReaderApp;
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi/src/media/media_item.dart' show MediaItem;
@@ -26,7 +25,8 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/tag_filter_sheet.dart'
     show filteredVideoBookUidsProvider;
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBooksCompanion, rootRegistry;
 
 import 'generate_test_epub.dart' show EpubGenerator;
 import 'media_fixtures.dart';
@@ -258,7 +258,7 @@ Future<File?> _findExternalDictionaryFixture() async {
 }
 
 bool _hasGeneratedDictionary(AppModel appModel) {
-  return appModel.dictionaries.any((dictionary) {
+  return appModel.dictRepo.dictionaries.any((dictionary) {
     return dictionary.name == 'FushiGeneratedTestDict' ||
         dictionary.name == 'FushiComprehensiveTestDictionary';
   });
@@ -336,7 +336,11 @@ Future<String> seedAudiobook(
 
   final AudiobookRepository repo = AudiobookRepository(appModel.database);
   // 窄写入：repository 没有「写一整行」的入口（BUG-1678），播种也按动作拆开。
-  await repo.replaceAlignment(bookKey: bookKey, format: 'srt', path: audioPath);
+  await repo.replaceAlignment(
+    bookKey: bookKey,
+    format: 'srt',
+    path: rootRegistry.toStored(audioPath),
+  );
   await repo.replaceAudio(
     bookKey: bookKey,
     audioPaths: <String>[audioFile.path],
@@ -368,7 +372,7 @@ Future<String> seedAudiobook(
 /// 程序化播种一个视频（ffmpeg 造 mp4），返回 bookUid。
 ///
 /// 流程：[generateTestVideo] 落 fixtures → [singleVideoBookUid] 算 uid →
-/// [VideoBookRepository.saveVideoBook] 写元数据 → invalidate（best-effort）→
+/// [FushiDatabase.upsertVideoBook] 写元数据 → invalidate（best-effort）→
 /// 轮询视频卡出现（与 [seedReaderBook] 一致：轮询失败不抛、打 warning）。
 ///
 /// 视频库列表是 [home_video_page] 页内 `repo.listAll()` 的 FutureBuilder（非
@@ -391,11 +395,11 @@ Future<String> seedVideo(
   debugPrint('[fixture] Seeded video uid=$bookUid ($title)');
 
   final VideoBookRepository repo = VideoBookRepository(appModel.database);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: Value(title),
-      videoPath: Value(videoFile.absolute.path),
+      videoPath: Value(rootRegistry.toStored(videoFile.absolute.path)),
     ),
   );
 

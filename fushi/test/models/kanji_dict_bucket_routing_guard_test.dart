@@ -94,28 +94,11 @@ void main() {
       );
     });
 
-    test('_rebuildDictPathsCache passes the kanji bucket to initializeTyped '
-        '(not folded into termPaths)', () {
-      final String body = bodyOf(appModel, 'void _rebuildDictPathsCache(');
-      expect(
-        body.contains('bucketDictPaths('),
-        isTrue,
-        reason: 'sync rebuild must bucket via bucketDictPaths',
-      );
-      expect(
-        body.contains('kanjiPaths: b.kanji'),
-        isTrue,
-        reason:
-            'initializeTyped must receive the kanji bucket so kanji dicts '
-            'load into the kanji index (TODO-094 S4)',
-      );
-    });
-
     test('_scheduleDictPathsAsync (async rebuild) passes the kanji bucket to '
         'scheduleTyped', () {
       final String body = bodyOf(
         appModel,
-        'Future<bool> _scheduleDictPathsAsync(',
+        'Future<bool> _deriveEngineLoadSpecAndSchedule(',
       );
       expect(
         body.contains('bucketDictPaths('),
@@ -129,18 +112,6 @@ void main() {
       );
     });
   });
-
-  /// Slices the source between the [start] signature and the next method
-  /// signature [end]. Used for `searchDictionary`, whose named-parameter `{...}`
-  /// block defeats simple brace-balance body extraction (the param list closes
-  /// the first brace pair before the function body even opens).
-  String regionBetween(String src, String start, String end) {
-    final int s = src.indexOf(start);
-    expect(s, greaterThanOrEqualTo(0), reason: '$start not found');
-    final int e = src.indexOf(end, s);
-    expect(e, greaterThan(s), reason: '$end not found after $start');
-    return src.substring(s, e);
-  }
 
   group('searchDictionary wires the kanji query', () {
     // 查词整段（含汉字桶）在后台查词 isolate 里跑：app 侧只判定「是不是单个汉字」
@@ -156,19 +127,23 @@ void main() {
     test(
       'searchDictionary asks for the kanji bucket only for a single kanji',
       () {
-        // `_searchRemoteDictionary` is the method immediately after
-        // `searchDictionary` (+ its local helper), bounding its source region.
-        final String body = regionBetween(
-          appModel,
-          'Future<DictionarySearchResult> searchDictionary(',
-          'Future<DictionarySearchResult?> _searchRemoteDictionary(',
-        );
+        // 引擎请求只在本机查词管线里拼（app 与服务端共用）：单汉字判定也在那里。
+        final String pipeline = File(
+          '../packages/fushi_dictionary/lib/src/lookup/local_lookup.dart',
+        ).readAsStringSync();
         expect(
-          body.contains('includeKanji: isSingleKanji(searchTerm),'),
+          pipeline.contains(
+            'includeKanji: !popupOnly && isSingleKanji(text.term),',
+          ),
           isTrue,
           reason:
               'must gate the kanji query on isSingleKanji so multi-char '
               'terms and kana/latin singletons skip it',
+        );
+        expect(
+          appModel.contains('await runLocalLookup('),
+          isTrue,
+          reason: 'app 的本机查词必须走共用管线',
         );
       },
     );
@@ -181,19 +156,22 @@ void main() {
       final String body = worker.substring(start);
       expect(
         body.contains('request.includeKanji') &&
-            body.contains('FushiDicts._queryKanjiWith('),
+            body.contains('FushiDictsEngine._queryKanjiWith('),
         isTrue,
         reason: 'must call the FFI queryKanji for a real single kanji',
       );
+      // 汉字结果进同一份 LookupDocument（架构重构 J1：不再事后往词条结果上挂）。
       expect(
-        body.contains('withKanjiResults('),
+        RegExp(
+          r'buildLookupDocument\([^;]*kanji:\s*kanjiResults,',
+        ).hasMatch(body),
         isTrue,
         reason:
-            'kanji results must be attached to the term result so the '
-            'popup data layer carries them (TODO-094 S4)',
+            'kanji results must go into the same document as the term '
+            'result so the popup data layer carries them (TODO-094 S4)',
       );
       expect(
-        body.contains('kanjiResults: kanjiResults'),
+        body.contains('ffiResults.isNotEmpty || kanjiResults.isNotEmpty'),
         isTrue,
         reason:
             'a kanji-only lookup (no term match) must still return a '

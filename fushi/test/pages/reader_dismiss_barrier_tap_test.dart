@@ -5,19 +5,58 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import 'reader_fushi_page_source_corpus.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 
 class _BarrierTapAppModel extends AppModel {
-  _BarrierTapAppModel() : super(testPlatformServices());
+  _BarrierTapAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _BarrierTapAppModelTheme();
+  }
 
   @override
   int get maximumTerms => 10;
+
+  @override
+  List<String> get enabledAudioSources => const <String>[];
+
+  @override
+  List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
+
+  @override
+  void addToDictionaryHistory({required DictionarySearchResult result}) {}
+
+  @override
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
+    bool useCache = true,
+    bool allowRemoteLookup = true,
+  }) async {
+    return DictionarySearchResult(searchTerm: query.rawTerm);
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _BarrierTapAppModelPrefs
+            ? prefsRepo
+            : _BarrierTapAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_BarrierTapAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _BarrierTapAppModelPrefs extends PreferencesRepository {
+  _BarrierTapAppModelPrefs(super.base) : super.sharing();
 
   @override
   double get popupMaxWidth => 360;
@@ -30,31 +69,15 @@ class _BarrierTapAppModel extends AppModel {
 
   @override
   bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-
-  @override
-  List<String> get enabledAudioSources => const <String>[];
-
-  @override
-  List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
 
   @override
   bool get lowMemoryMode => false;
+}
 
+/// [_BarrierTapAppModel] 覆写的 [ThemeNotifier] 成员。
+class _BarrierTapAppModelTheme extends Fake implements ThemeNotifier {
   @override
-  void addToDictionaryHistory({required DictionarySearchResult result}) {}
-
-  @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-  }) async {
-    return DictionarySearchResult(searchTerm: searchTerm);
-  }
+  double get appUiScale => 1.0;
 }
 
 class _RecordingHostPage extends BaseSourcePage {
@@ -66,6 +89,14 @@ class _RecordingHostPage extends BaseSourcePage {
 }
 
 class _RecordingHostPageState extends BaseSourcePageState<_RecordingHostPage> {
+  // 测试宿主不属于任何功能模块：停靠与制卡后行为都听查词那一行。
+  @override
+  ModuleId? get lookupHostModule => null;
+
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   final List<Offset> barrierTaps = <Offset>[];
 
   @override
@@ -102,6 +133,14 @@ class _DefaultHostPage extends BaseSourcePage {
 }
 
 class _DefaultHostPageState extends BaseSourcePageState<_DefaultHostPage> {
+  // 测试宿主不属于任何功能模块：停靠与制卡后行为都听查词那一行。
+  @override
+  ModuleId? get lookupHostModule => null;
+
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   Future<void> topSearch(String term) {
     prunePopupStack(0);
     return searchDictionaryResult(
@@ -139,6 +178,8 @@ Widget _wrap({required AppModel appModel, required Widget child}) {
 const Offset _bareBarrierPoint = Offset(740, 560);
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUpAll(installFakeInAppWebViewPlatform);
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
@@ -147,6 +188,7 @@ void main() {
       WidgetTester tester,
     ) async {
       final appModel = _BarrierTapAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<_RecordingHostPageState>();
       await tester.pumpWidget(
         _wrap(
@@ -185,6 +227,7 @@ void main() {
       'stack, hidden warm slot survives',
       (WidgetTester tester) async {
         final appModel = _BarrierTapAppModel();
+        await ensureMemoryPrefs(appModel, tester: tester);
         final hostKey = GlobalKey<_DefaultHostPageState>();
         await tester.pumpWidget(
           _wrap(
@@ -336,18 +379,18 @@ void main() {
     });
 
     test('reader onTapEmpty clears the stack when a popup is visible', () {
-      // 正文 WebView 与歌词覆盖层 WebView 各注册一个 onTapEmpty：两个都必须在有
-      // 可见弹窗时关栈。歌词那个经 lyricsTapEmptyConsumed() 收口。
+      // 正文 WebView 与歌词覆盖层 WebView 各落地一个 onTapEmpty（各自 router 的 switch）：
+      // 两个都必须在有可见弹窗时关栈。歌词那个经 _lyricsTapEmptyConsumed() 收口。
       final List<int> handlers = <int>[];
       for (
-        int i = corpus.indexOf("handlerName: 'onTapEmpty'");
+        int i = corpus.indexOf('case ReaderTapEmpty()');
         i >= 0;
-        i = corpus.indexOf("handlerName: 'onTapEmpty'", i + 1)
+        i = corpus.indexOf('case ReaderTapEmpty()', i + 1)
       ) {
         handlers.add(i);
       }
       expect(handlers, isNotEmpty);
-      final int helperIdx = corpus.indexOf('bool lyricsTapEmptyConsumed() {');
+      final int helperIdx = corpus.indexOf('bool _lyricsTapEmptyConsumed() {');
       final String helper = helperIdx < 0
           ? ''
           : corpus.substring(helperIdx, helperIdx + 400);

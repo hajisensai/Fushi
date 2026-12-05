@@ -10,6 +10,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show ReaderFushiPage;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
@@ -32,7 +33,7 @@ import 'test_helpers.dart';
 ///     flutter test integration_test/popup_compact_glass_visual_itest.dart \
 ///     -d macos --no-pub --dart-define=FUSHI_TEST_ROOT=$HOME/dev/fushi-test-root-compact
 ///   —— 弹窗 WKWebView 是原生平台视图，用 `screencapture -l` 抓合成后的窗口像素。
-const MethodChannel _input = MethodChannel('app.fushi.test/input');
+const MethodChannel _input = FushiChannels.testInput;
 const Key _kWebViewKey = ValueKey<String>('fushi_webview');
 const Key _kContentReadyKey = ValueKey<String>('fushi_content_ready');
 
@@ -79,7 +80,7 @@ Future<void> _seedDictionaries(AppModel appModel) async {
   final Directory dir = await getTemporaryDirectory();
   for (int i = 0; i < _dictTitles.length; i++) {
     final String title = _dictTitles[i];
-    if (appModel.dictionaries.any((d) => d.name == title)) continue;
+    if (appModel.dictRepo.dictionaries.any((d) => d.name == title)) continue;
     final File f = await _writeDict(
       File('${dir.path}/compact_visual_$i.zip'),
       title,
@@ -181,7 +182,9 @@ void main() {
     final AppModel appModel = await readyAppModel(tester);
     await _seedDictionaries(appModel);
     expect(
-      _dictTitles.every((t) => appModel.dictionaries.any((d) => d.name == t)),
+      _dictTitles.every(
+        (t) => appModel.dictRepo.dictionaries.any((d) => d.name == t),
+      ),
       isTrue,
       reason: '6 本生成词典都要导入成功',
     );

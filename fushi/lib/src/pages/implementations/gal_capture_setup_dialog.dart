@@ -9,7 +9,6 @@ import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/pages/implementations/game_shared.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
@@ -25,6 +24,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 typedef GalTextThreadSelector =
     Future<bool> Function(TexthookerTextThread thread);
@@ -390,9 +391,7 @@ class _GalCaptureSetupDialogState extends State<GalCaptureSetupDialog> {
                   Text(
                     t.game_audio_requires_thread,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: isGlassDesign(context)
-                          ? appleColorsOf(context).secondaryLabel
-                          : Theme.of(context).colorScheme.onSurfaceVariant,
+                      color: FushiRoleColors.of(context).secondaryLabel,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -420,27 +419,29 @@ class _AudioSourceSummary extends StatelessWidget {
   final String? format;
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      // Apple：一行 inset grouped 单元格（系统色图标方块 + 标题 / 灰色副标题），
-      // 不铺 M3E 饱和色块。
-      return FushiGroupedListItem(
-        index: 0,
-        count: 1,
-        child: FushiListItem(
-          leading: const FushiListLeadingIcon(FushiIcons.audio),
-          title: Text(source),
-          subtitle: format == null
-              ? null
-              : Text(
-                  format!,
-                  style: FushiAppleMetrics.of(
-                    context,
-                  ).subtitleStyle(context).tabular,
-                ),
-        ),
-      );
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    // Apple：一行 inset grouped 单元格（系统色图标方块 + 标题 / 灰色副标题），
+    // 不铺 M3E 饱和色块。
+    apple: (BuildContext context) => FushiGroupedListItem(
+      index: 0,
+      count: 1,
+      child: FushiListItem(
+        leading: const FushiListLeadingIcon(FushiIcons.audio),
+        title: Text(source),
+        subtitle: format == null
+            ? null
+            : Text(
+                format!,
+                style: FushiAppleMetrics.of(
+                  context,
+                ).subtitleStyle(context).tabular,
+              ),
+      ),
+    ),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     // M3E 饱和色块：音频采集源是这一栏的「结论」，与下面的逐轨列表分开。
     final Color? foreground = fushiCardToneColors(
       context,

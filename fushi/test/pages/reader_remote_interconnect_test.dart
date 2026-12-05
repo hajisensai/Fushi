@@ -34,6 +34,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
+import '../helpers/real_until.dart';
 
 void main() {
   final TestWidgetsFlutterBinding binding =
@@ -136,15 +138,17 @@ void main() {
       ),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        theme: ThemeData(
-          extensions: <ThemeExtension<dynamic>>[
-            FushiShellTheme(contentLayout: shelfLayout),
-          ],
+      child: withShortcutScope(
+        MaterialApp(
+          theme: ThemeData(
+            extensions: <ThemeExtension<dynamic>>[
+              FushiShellTheme(contentLayout: shelfLayout),
+            ],
+          ),
+          builder: (BuildContext context, Widget? child) =>
+              child ?? const SizedBox.shrink(),
+          home: Scaffold(body: body),
         ),
-        builder: (BuildContext context, Widget? child) =>
-            child ?? const SizedBox.shrink(),
-        home: Scaffold(body: body),
       ),
     ),
   );
@@ -176,7 +180,7 @@ void main() {
                       bookKey: key,
                       title: key,
                       epubPath: file.path,
-                      extractDir: pathProviderDir.path,
+                      extractDir: rootRegistry.toStored(pathProviderDir.path),
                       chapterCount: 1,
                       chaptersJson: '["a"]',
                       importedAt: 0,
@@ -280,19 +284,17 @@ void main() {
         // 详情页成员卡包在 IgnorePointer 里，点击由外层格子接管（命中点不在卡本体上，
         // 属预期，故关掉「未命中」告警）。
         await tester.tap(remoteMember, warnIfMissed: false);
-        final Stopwatch watch = Stopwatch()..start();
-        while (watch.elapsed < const Duration(seconds: 15)) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-          final InterconnectDownloadTask? task =
-              manager.tasks[InterconnectDownloadManager.bookTaskId(
-                'host-download-key',
-              )];
-          if (task != null &&
-              task.status != InterconnectDownloadStatus.running) {
-            expect(task.status, InterconnectDownloadStatus.failed);
-            break;
-          }
-        }
+        InterconnectDownloadTask? task() =>
+            manager.tasks[InterconnectDownloadManager.bookTaskId(
+              'host-download-key',
+            )];
+        await untilReal(
+          () =>
+              task() != null &&
+              task()!.status != InterconnectDownloadStatus.running,
+          what: '首次下载结束',
+        );
+        expect(task()!.status, InterconnectDownloadStatus.failed);
       });
       await tester.pump();
       final List<EpubBookRow> rows = await db.getAllEpubBooks();
@@ -309,18 +311,16 @@ void main() {
       expect(members.single.entryKey, isNot('Download fixture'));
       await tester.runAsync(() async {
         retryDownload();
-        final Stopwatch watch = Stopwatch()..start();
-        while (watch.elapsed < const Duration(seconds: 15)) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-          if (manager
+        await untilReal(
+          () =>
+              manager
                   .tasks[InterconnectDownloadManager.bookTaskId(
                     'host-download-key',
                   )]
                   ?.status ==
-              InterconnectDownloadStatus.completed) {
-            break;
-          }
-        }
+              InterconnectDownloadStatus.completed,
+          what: '重试的下载完成',
+        );
       });
       await tester.pump();
       expect(importedAudiobooks, hasLength(1), reason: '重试必须继续下载有声书');
@@ -528,13 +528,13 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('remote_book_card_Remote_Book')),
       );
-      for (int i = 0; i < 30; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        if (remoteClient.downloadedTitles.isNotEmpty &&
-            importedFiles.isNotEmpty) {
-          break;
-        }
-      }
+      await untilReal(
+        () =>
+            remoteClient.downloadedTitles.isNotEmpty &&
+            importedFiles.isNotEmpty,
+        what: 'remote book downloaded and imported',
+        interval: const Duration(milliseconds: 50),
+      );
     });
     await tester.pump();
 
@@ -565,13 +565,13 @@ void main() {
 
     await tester.runAsync(() async {
       await tester.tap(card);
-      for (int i = 0; i < 30; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        if (remoteClient.downloadedTitles.isNotEmpty &&
-            importedFiles.isNotEmpty) {
-          break;
-        }
-      }
+      await untilReal(
+        () =>
+            remoteClient.downloadedTitles.isNotEmpty &&
+            importedFiles.isNotEmpty,
+        what: 'remote book downloaded and imported',
+        interval: const Duration(milliseconds: 50),
+      );
     });
     await tester.pump();
 
@@ -592,13 +592,13 @@ void main() {
 
     await tester.runAsync(() async {
       await tester.tap(find.byTooltip(t.remote_book_download));
-      for (int i = 0; i < 30; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        if (remoteClient.downloadedTitles.isNotEmpty &&
-            importedFiles.isNotEmpty) {
-          break;
-        }
-      }
+      await untilReal(
+        () =>
+            remoteClient.downloadedTitles.isNotEmpty &&
+            importedFiles.isNotEmpty,
+        what: 'remote book downloaded and imported',
+        interval: const Duration(milliseconds: 50),
+      );
     });
     await tester.pump();
 
@@ -630,10 +630,11 @@ void main() {
 
       await tester.runAsync(() async {
         await tester.tap(find.byTooltip(t.remote_book_download));
-        for (int i = 0; i < 40; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          if (importedAudiobooks.isNotEmpty) break;
-        }
+        await untilReal(
+          () => importedAudiobooks.isNotEmpty,
+          what: 'remote audiobook imported',
+          interval: const Duration(milliseconds: 50),
+        );
       });
       await tester.pump();
 
@@ -675,11 +676,14 @@ void main() {
       );
       // 轮询直到进度回填落库（下载 → 导入 → 拉进度 upsert 是异步链）。
       // v82：reader_positions 的键是导入后书行的稳定 uid，不是 bookKey。
-      for (int i = 0; i < 60; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        final String? uid = await db.resolveEpubBookUid('local-book-key');
-        if (uid != null && await db.getReaderPosition(uid) != null) break;
-      }
+      await untilRealAsync(
+        () async {
+          final String? uid = await db.resolveEpubBookUid('local-book-key');
+          return uid != null && await db.getReaderPosition(uid) != null;
+        },
+        what: 'host reading position backfilled into reader_positions',
+        interval: const Duration(milliseconds: 50),
+      );
     });
     await tester.pump();
 
@@ -731,10 +735,11 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('remote_book_card_Remote_Book')),
       );
-      for (int i = 0; i < 60; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 25));
-        if (fetchedAudiobookKeys.isNotEmpty) break;
-      }
+      await untilReal(
+        () => fetchedAudiobookKeys.isNotEmpty,
+        what: 'audiobook fetch started',
+        interval: const Duration(milliseconds: 25),
+      );
     });
     await tester.pump();
 
@@ -764,18 +769,14 @@ void main() {
     ).read(interconnectDownloadManagerProvider);
     await tester.runAsync(() async {
       audiobookDownloadGate!.complete();
-      final Stopwatch watch = Stopwatch()..start();
-      while (watch.elapsed < const Duration(seconds: 15)) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
+      await untilReal(() {
         final Iterable<InterconnectDownloadTask> tasks = manager.tasks.values;
-        if (tasks.isNotEmpty &&
+        return tasks.isNotEmpty &&
             tasks.every(
               (InterconnectDownloadTask task) =>
                   task.status != InterconnectDownloadStatus.running,
-            )) {
-          break;
-        }
-      }
+            );
+      }, what: '有声书下载全部结束');
     });
     expect(importedAudiobooks, hasLength(1));
     await tester.pump();
@@ -1003,7 +1004,7 @@ void main() {
       bookKey: sanitizeTtuFilename(remoteTitle),
       title: remoteTitle,
       epubPath: '${pathProviderDir.path}/twin.epub',
-      extractDir: pathProviderDir.path,
+      extractDir: rootRegistry.toStored(pathProviderDir.path),
       chapterCount: 1,
       chaptersJson: '["a"]',
       importedAt: 0,
@@ -1098,13 +1099,11 @@ void main() {
     final int before = booksProviderLoads;
 
     await tester.runAsync(() async {
-      await db.upsertReaderPosition(
-        ReaderPositionsCompanion.insert(
-          bookUid: 'some-manga',
-          sectionIndex: 0,
-          normCharOffset: 0,
-          updatedAt: 1,
-        ),
+      // 漫画的进度只写章状态（设计 §3.9），书架经同一条书级进度信号失效。
+      await db.saveMangaChapterState(
+        bookUid: 'some-manga',
+        chapterKey: kLocalVolumeChapterKey,
+        lastPage: 0,
       );
       // 表级变更信号经 drift 的流异步送达。
       await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -1259,10 +1258,11 @@ void main() {
 
       await tester.runAsync(() async {
         await tester.tap(find.byTooltip(t.remote_book_download));
-        for (int i = 0; i < 30; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          if (importedFiles.isNotEmpty) break;
-        }
+        await untilReal(
+          () => importedFiles.isNotEmpty,
+          what: 'remote book imported',
+          interval: const Duration(milliseconds: 50),
+        );
       });
       await tester.pump();
 
@@ -1285,7 +1285,7 @@ void main() {
         bookKey: localKey,
         title: title,
         epubPath: '${pathProviderDir.path}/remote_book.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -1320,10 +1320,12 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
-            builder: (BuildContext context, Widget? child) =>
-                child ?? const SizedBox.shrink(),
-            home: Scaffold(body: buildPage()),
+          child: withShortcutScope(
+            MaterialApp(
+              builder: (BuildContext context, Widget? child) =>
+                  child ?? const SizedBox.shrink(),
+              home: Scaffold(body: buildPage()),
+            ),
           ),
         ),
       ),
@@ -1374,10 +1376,11 @@ void main() {
 
     await tester.runAsync(() async {
       await tester.tap(action);
-      for (int i = 0; i < 40; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        if (importedAudiobooks.isNotEmpty) break;
-      }
+      await untilReal(
+        () => importedAudiobooks.isNotEmpty,
+        what: 'remote audiobook imported',
+        interval: const Duration(milliseconds: 50),
+      );
     });
     await tester.pump();
 
@@ -1399,7 +1402,7 @@ void main() {
         bookKey: localKey,
         title: title,
         epubPath: '${pathProviderDir.path}/remote_book2.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -1413,10 +1416,12 @@ void main() {
     await db.upsertAudiobook(
       AudiobooksCompanion.insert(
         bookKey: localKey,
-        audioRoot: Value(pathProviderDir.path),
-        audioPathsJson: Value(jsonEncode(<String>[localTrack.path])),
+        audioRoot: Value(rootRegistry.toStored(pathProviderDir.path)),
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(<String>[localTrack.path]),
+        ),
         alignmentFormat: 'srt',
-        alignmentPath: '${pathProviderDir.path}/a.srt',
+        alignmentPath: rootRegistry.toStored('${pathProviderDir.path}/a.srt'),
       ),
     );
     remoteClient = _FakeRemoteBookClient(
@@ -1447,10 +1452,12 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
-            builder: (BuildContext context, Widget? child) =>
-                child ?? const SizedBox.shrink(),
-            home: Scaffold(body: buildPage()),
+          child: withShortcutScope(
+            MaterialApp(
+              builder: (BuildContext context, Widget? child) =>
+                  child ?? const SizedBox.shrink(),
+              home: Scaffold(body: buildPage()),
+            ),
           ),
         ),
       ),
@@ -1480,7 +1487,7 @@ void main() {
         bookKey: localKey,
         title: title,
         epubPath: '${pathProviderDir.path}/remote_book3.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -1491,9 +1498,9 @@ void main() {
     await db.upsertAudiobook(
       AudiobooksCompanion.insert(
         bookKey: localKey,
-        audioPathsJson: const Value('[]'),
+        audioPathsJson: const Value<List<StoredPath>?>(<StoredPath>[]),
         alignmentFormat: 'srt',
-        alignmentPath: '${pathProviderDir.path}/a.srt',
+        alignmentPath: rootRegistry.toStored('${pathProviderDir.path}/a.srt'),
       ),
     );
     remoteClient = _FakeRemoteBookClient(
@@ -1524,10 +1531,12 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
-            builder: (BuildContext context, Widget? child) =>
-                child ?? const SizedBox.shrink(),
-            home: Scaffold(body: buildPage()),
+          child: withShortcutScope(
+            MaterialApp(
+              builder: (BuildContext context, Widget? child) =>
+                  child ?? const SizedBox.shrink(),
+              home: Scaffold(body: buildPage()),
+            ),
           ),
         ),
       ),

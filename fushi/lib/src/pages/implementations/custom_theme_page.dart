@@ -48,6 +48,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:material_color_utilities/material_color_utilities.dart' as mcu;
 
 /// 自定义主题编辑页里可改的颜色「角色」——按用户看得见的用途命名，不按 Material
@@ -221,7 +222,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     // fresh blank entry with the brand default seed and no role overrides that
     // exists only in this State until apply upserts it.
     final CustomThemeEntry? persisted = widget.themeId != null
-        ? appModelNoUpdate.customThemeById(widget.themeId!)
+        ? appModelNoUpdate.themeNotifier.customThemeById(widget.themeId!)
         : null;
     _isDraft = persisted == null;
     final CustomThemeEntry entry =
@@ -235,10 +236,13 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
         );
     _entryId = entry.id;
     _nameController = TextEditingController(text: entry.name);
-    _previewBrightness = appModelNoUpdate.isDarkMode
+    _previewBrightness = appModelNoUpdate.themeNotifier.isDarkMode
         ? Brightness.dark
         : Brightness.light;
-    _loadEntry(entry, audioHighlight: appModelNoUpdate.audioHighlightColor);
+    _loadEntry(
+      entry,
+      audioHighlight: appModelNoUpdate.themeNotifier.audioHighlightColor,
+    );
     _nameFocus.addListener(_onNameFocusChanged);
   }
 
@@ -281,7 +285,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
   // ── 派生：ColorScheme / 阅读器色 / 各角色实际显示色 ──
 
   /// 系统是否提供取色（Android 壁纸 / 桌面强调色）。
-  Color? get _systemAccent => appModelNoUpdate.systemPrimaryColor;
+  Color? get _systemAccent => appModelNoUpdate.themeNotifier.systemPrimaryColor;
 
   /// 实际参与派生的主题色：跟随系统时是系统色（系统没有则回落所选色）。
   Color get _resolvedAccent =>
@@ -295,8 +299,8 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     _overrides[_ThemeRole.tertiary]?.toARGB32(),
     _overrides[_ThemeRole.container]?.toARGB32(),
     _overrides[_ThemeRole.surface]?.toARGB32(),
-    appModelNoUpdate.einkMode,
-    appModelNoUpdate.pureBlackDark,
+    appModelNoUpdate.themeNotifier.einkMode,
+    appModelNoUpdate.themeNotifier.pureBlackDark,
   );
 
   ColorScheme _schemeFor(Brightness brightness) {
@@ -511,14 +515,14 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
       }
     });
     if (role == _ThemeRole.audioHighlight) {
-      appModel.setAudioHighlightColor(color);
+      appModel.themeNotifier.setAudioHighlightColor(color);
     }
   }
 
   void _resetRole(_ThemeRole role) {
     setState(() => _overrides[role] = null);
     if (role == _ThemeRole.audioHighlight) {
-      appModel.setAudioHighlightColor(null);
+      appModel.themeNotifier.setAudioHighlightColor(null);
     }
   }
 
@@ -551,10 +555,12 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
   /// hint (`Custom N`). Falls back to list length + 1 for a not-yet-persisted
   /// new entry.
   int get _defaultNameIndex {
-    final int idx = appModelNoUpdate.customThemes.indexWhere(
+    final int idx = appModelNoUpdate.themeNotifier.customThemes.indexWhere(
       (CustomThemeEntry e) => e.id == _entryId,
     );
-    return idx >= 0 ? idx + 1 : appModelNoUpdate.customThemes.length + 1;
+    return idx >= 0
+        ? idx + 1
+        : appModelNoUpdate.themeNotifier.customThemes.length + 1;
   }
 
   // ── 分享码（wire 格式不变：hibiki-theme:<seed>:<brightness>[:xx<argb>...]）──
@@ -562,10 +568,12 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
   String _encodeTheme() {
     String hex(int argb) => argb.toRadixString(16).padLeft(8, '0');
     final CustomThemeEntry entry = _buildEntry();
-    final String mode = appModelNoUpdate.brightnessMode;
-    var code = 'hibiki-theme:${hex(entry.seed)}:$mode';
+    final String mode = appModelNoUpdate.themeNotifier.brightnessMode;
+    final StringBuffer code = StringBuffer(
+      'hibiki-theme:${hex(entry.seed)}:$mode',
+    );
     void segment(String tag, int? argb) {
-      if (argb != null) code += ':$tag${hex(argb)}';
+      if (argb != null) code.write(':$tag${hex(argb)}');
     }
 
     segment('fc', entry.fontColor);
@@ -579,9 +587,9 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     segment('sk', entry.sentenceAudioHighlightColor);
     segment('lk', entry.linkColor);
     segment('sf', entry.surfaceColor);
-    if (entry.followSystemAccent) code += ':sa1';
-    if (entry.neutralDerived) code += ':nd1';
-    return code;
+    if (entry.followSystemAccent) code.write(':sa1');
+    if (entry.neutralDerived) code.write(':nd1');
+    return code.toString();
   }
 
   /// 解析分享码成条目（id/name 用当前编辑中的）。格式不合法返回 null。
@@ -633,7 +641,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
   }) {
     setState(() => _loadEntry(imported, audioHighlight: audioHighlight));
     // TODO-977：导入的音频高亮色也写穿全局偏好（与主题解耦），保持与手动改色一致。
-    appModel.setAudioHighlightColor(audioHighlight);
+    appModel.themeNotifier.setAudioHighlightColor(audioHighlight);
   }
 
   Future<void> _importTheme() async {
@@ -1066,12 +1074,13 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     final double card = tokens.spacing.card;
     final bool lowLight = _accentLowContrast(Brightness.light);
     final bool lowDark = _accentLowContrast(Brightness.dark);
-    final String? overrideNote = switch (appModel.activeAccentOverrideSource) {
-      ThemeAccentOverrideSource.pageBackdrop =>
-        t.theme_accent_override_page_backdrop,
-      ThemeAccentOverrideSource.appIcon => t.theme_accent_override_app_icon,
-      null => null,
-    };
+    final String? overrideNote =
+        switch (appModel.themeNotifier.activeAccentOverrideSource) {
+          ThemeAccentOverrideSource.pageBackdrop =>
+            t.theme_accent_override_page_backdrop,
+          ThemeAccentOverrideSource.appIcon => t.theme_accent_override_app_icon,
+          null => null,
+        };
     return <Widget>[
       // ── hero：名称 + 导入 / 分享 / 更多 + 预览明暗 ──
       _buildHeaderCard(),
@@ -1230,10 +1239,10 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
   Future<void> _applyAndClose() async {
     final NavigatorState navigator = Navigator.of(context);
     final CustomThemeEntry entry = _buildEntry();
-    await appModel.upsertCustomTheme(entry);
-    await appModel.selectCustomTheme(entry.id);
+    await appModel.themeNotifier.upsertCustomTheme(entry);
+    await appModel.themeNotifier.selectCustomTheme(entry.id);
     // 「应用」= 用户明确要这个主题：与主题选择色卡同一入口，先关掉背景图 / 图标取色覆盖。
-    await appModel.pickAppThemeKey('custom-theme:${entry.id}');
+    await appModel.themeNotifier.pickAppThemeKey('custom-theme:${entry.id}');
     if (!mounted) return;
     navigator.pop();
   }
@@ -1298,8 +1307,8 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     if (!confirmed) return;
 
     final String nextKey = _resolveThemeKeyAfterDelete(_entryId);
-    await appModel.deleteCustomTheme(_entryId);
-    await appModel.setAppThemeKey(nextKey);
+    await appModel.themeNotifier.deleteCustomTheme(_entryId);
+    await appModel.themeNotifier.setAppThemeKey(nextKey);
     if (!mounted) return;
     navigator.pop();
   }
@@ -1308,7 +1317,9 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
   /// should point at the first remaining custom theme (`custom-theme:<id>`), or
   /// fall back to `system-theme` when the list becomes empty. Pure for testing.
   String _resolveThemeKeyAfterDelete(String deletedId) {
-    final List<CustomThemeEntry> remaining = appModelNoUpdate.customThemes
+    final List<CustomThemeEntry> remaining = appModelNoUpdate
+        .themeNotifier
+        .customThemes
         .where((CustomThemeEntry e) => e.id != deletedId)
         .toList();
     if (remaining.isEmpty) return 'system-theme';
@@ -1384,9 +1395,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
   /// 色调；点击先走 [_confirmDelete] 的确认弹窗。草稿不渲染（BUG-1841：草稿还
   /// 没进列表，也不该借删除去改全局主题键）。宽度不够时由外层 Wrap 整体换行。
   Widget _buildDeleteButton() {
-    final Color destructive = isGlassDesign(context)
-        ? appleColorsOf(context).destructive
-        : Theme.of(context).colorScheme.error;
+    final Color destructive = FushiRoleColors.of(context).destructive;
     return FushiFilledButton.tonalIcon(
       key: const ValueKey<String>('custom-theme-delete'),
       onPressed: () => unawaited(_confirmDelete()),
@@ -1656,7 +1665,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
                   ),
           ),
           // 墨水屏下整套配色被黑白顶掉，色阶没有意义。
-          if (!appModelNoUpdate.einkMode) ...<Widget>[
+          if (!appModelNoUpdate.themeNotifier.einkMode) ...<Widget>[
             SizedBox(height: gap * 2),
             _buildTonalPalette(),
           ],

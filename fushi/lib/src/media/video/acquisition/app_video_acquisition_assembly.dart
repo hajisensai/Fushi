@@ -42,8 +42,10 @@ VideoSourceScrapeGlobalConfig videoDiscoveryScrapeConfig(
   PreferencesRepository prefs, {
   required String uiLocaleTag,
 }) {
-  final String configuredTmdbKey =
-      prefs.getPref(kVideoScraperTmdbApiKeyPref, defaultValue: '') as String;
+  final String configuredTmdbKey = prefs.prefOf<String>(
+    kVideoScraperTmdbApiKeyPref,
+    '',
+  );
   return VideoSourceScrapeGlobalConfig.fromPreferences(
     prefs,
     resolvedTmdbApiKey: resolveTmdbApiKey(configuredTmdbKey),
@@ -90,7 +92,7 @@ VideoAcquisitionService createAppVideoAcquisitionService({
           VideoAcquisitionPreference.subtitleLanguage =>
             prefs.setAiVideoDownloadSubtitleLanguage(value),
         },
-    setSeriesSubtitleLanguage: appModel.setJimakuPreferredLanguage,
+    setSeriesSubtitleLanguage: appModel.prefsRepo.setJimakuPreferredLanguage,
     checkSubscriptionsNow: () async =>
         appModel.videoDownloadSubscriptionService?.checkNow(),
   );

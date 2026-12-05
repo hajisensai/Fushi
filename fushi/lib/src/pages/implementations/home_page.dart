@@ -1,11 +1,11 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/pages/implementations/home_nav_peek.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'dart:async';
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show BoxParentData, RenderShiftedBox;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
@@ -43,20 +43,23 @@ import 'package:fushi/src/anki/lapis_template_service.dart';
 import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi/src/media/source_library/source_auto_scan.dart';
+import 'package:fushi/src/media/source_library/source_kind_ui.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/source_library/source_scan_temp.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/media/collections/collection_continue.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/sync/interconnect_assistant_client.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_host_failure_text.dart';
 import 'package:fushi/src/sync/interconnect_subscription_client.dart';
+import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart'
+    show HostSubscriptionCreateRequest;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/assistant/video_acquisition_assistant_host.dart';
 import 'package:fushi/src/media/downloads/download_execution_target.dart';
@@ -130,8 +133,7 @@ import 'package:fushi/src/pages/implementations/media_server/media_server_sessio
     show MediaServerSession, MediaServerPlayRequest;
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_backends.dart';
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_controller.dart';
-import 'package:fushi/src/media/video/online/video_online_sources_gate.dart'
-    show isVideoOnlineSourcesAvailable;
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart'
     show MihonExtensionsPage;
 import 'package:fushi/src/pages/implementations/media_server/media_server_server_list_view.dart'
@@ -200,12 +202,14 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
         arrowKeyClaimedByFocus,
         arrowTraversalDirection,
         dispatchNativeGamepadButtonIntent,
-        focusedEditableText;
+        focusedEditableText,
+        resolveSurfaceGamepadButton;
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
     show dispatchClaimedMouseAction, resolveMouseBindingAction;
 import 'package:fushi/src/shortcuts/page_scroll_shortcuts.dart'
     show pageScrollRequestFor;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/text_field_key_ownership.dart'
     show keyTypesIntoFocusedTextField;
 import 'package:fushi_core/fushi_core.dart'
@@ -215,6 +219,7 @@ import 'package:fushi_core/fushi_core.dart'
         MediaCollectionRow,
         MediaKind,
         MediaSourceRow,
+        SourceContentMode,
         SourceLibraryKind,
         VideoBookRow,
         VideoDownloadJobLifecycle,
@@ -224,7 +229,9 @@ import 'package:fushi_core/fushi_core.dart'
         VideoMetadataProviderIdentityRow,
         VideoMetadataWorkRow,
         VideoSourceScrapeRunRow,
-        VideoSourceScrapeSettingRow;
+        VideoSourceScrapeSettingRow,
+        rootRegistry;
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 export 'package:fushi/src/models/home_tab.dart';
 
@@ -552,7 +559,10 @@ class _HomePageState extends BasePageState<HomePage>
         final List<String> eligible = <String>[];
         for (final String uid in await store.pendingBookUids()) {
           final VideoBookRow? row = await repo.getByBookUid(uid);
-          if (row != null && shouldOpenInWebVideoPlayer(row.videoPath)) {
+          if (row != null &&
+              shouldOpenInWebVideoPlayer(
+                rootRegistry.localPathOrEmpty(row.videoPath),
+              )) {
             eligible.add(uid);
           }
         }
@@ -610,7 +620,7 @@ class _HomePageState extends BasePageState<HomePage>
       appModelNoUpdate.moduleVisibility,
     );
     _currentTab = homeInitialTab(
-      startupModule: appModelNoUpdate.startupModule,
+      startupModule: appModelNoUpdate.prefsRepo.startupModule,
       tabs: initialTabs,
     );
     _previousTab = homeLandingTab(initialTabs);
@@ -650,14 +660,14 @@ class _HomePageState extends BasePageState<HomePage>
       if (!mounted) return;
       // 在下面任何分支改写 first_time_setup 之前取：「下载 → 浏览」搬迁提示要据此
       // 区分全新安装与升级（见 browse_moved_notice.dart）。
-      final bool freshInstall = appModelNoUpdate.isFirstTimeSetup;
+      final bool freshInstall = appModelNoUpdate.prefsRepo.isFirstTimeSetup;
       final RecommendedPackTutorialState tutorialState =
           RecommendedPackTutorialState(appModelNoUpdate.appDirectory);
       if (await tutorialState.shouldPrompt) {
         // Persist before the prompt can consume its receipt or open a tutorial.
         // Killing the app in the tutorial must not replay the setup wizard.
-        appModelNoUpdate.setFirstTimeSetupFlag();
-        await appModelNoUpdate.setOnboardingCompleted(value: true);
+        appModelNoUpdate.prefsRepo.setFirstTimeSetupFlag();
+        await appModelNoUpdate.prefsRepo.setOnboardingCompleted(value: true);
       }
       if (!mounted) return;
       // Serialize follow-up with ordinary onboarding and update dialogs.
@@ -676,22 +686,24 @@ class _HomePageState extends BasePageState<HomePage>
       );
       if (!mounted) return;
 
-      if (!tutorialOffered && appModel.isFirstTimeSetup) {
+      if (!tutorialOffered && appModel.prefsRepo.isFirstTimeSetup) {
         appModel.setLastSelectedDictionaryFormat(
           JapaneseLanguage.instance.standardFormat,
         );
-        appModel.setFirstTimeSetupFlag();
+        appModel.prefsRepo.setFirstTimeSetupFlag();
         // 全新安装：把新手引导标成「待完成」再进下面的弹出分支。既有安装升级
         // 上来时该键缺省即 true（不弹）；中途杀进程下次启动值仍是 false，会
         // 重新弹出（缺省语义见 PreferencesRepository.onboardingCompleted）。
-        await appModel.setOnboardingCompleted(value: false);
+        await appModel.prefsRepo.setOnboardingCompleted(value: false);
         // 「走完」与「弹过」分开记：跳过向导后首页常驻一张引导卡，走完才收。
-        await appModel.setOnboardingFinished(value: false);
+        await appModel.prefsRepo.setOnboardingFinished(value: false);
       }
 
       // 新手引导在更新弹窗之前弹（避免两个模态抢同一帧）；向导关闭（完成/
       // 跳过/返回）后统一标记完成，之后可从「设置 → 系统」随时重新打开。
-      if (mounted && !tutorialOffered && !appModel.onboardingCompleted) {
+      if (mounted &&
+          !tutorialOffered &&
+          !appModel.prefsRepo.onboardingCompleted) {
         await Navigator.of(context).push(
           adaptivePageRoute<void>(
             context: context,
@@ -699,7 +711,7 @@ class _HomePageState extends BasePageState<HomePage>
             fullscreenDialog: true,
           ),
         );
-        await appModel.setOnboardingCompleted(value: true);
+        await appModel.prefsRepo.setOnboardingCompleted(value: true);
       }
 
       // 「选一种库页布局」（G1）：升级上来、从没选过库页布局的老用户弹一次（新安装
@@ -767,14 +779,14 @@ class _HomePageState extends BasePageState<HomePage>
           // BUG-457：beta/debug 通道用 buildNumber 还原本机已安装 release sequence，
           // 避免无后缀 `X.Y.Z` release 包永判「已是最新」。
           currentBuildNumber: appModel.packageInfo.buildNumber,
-          neverRemind: appModel.updateNeverRemind,
-          autoInstall: appModel.updateAutoInstall,
-          betaChannel: appModel.updateBetaChannel,
-          debugChannel: appModel.updateDebugChannel,
-          customProxy: appModel.updateCustomProxy,
+          neverRemind: appModel.prefsRepo.updateNeverRemind,
+          autoInstall: appModel.prefsRepo.updateAutoInstall,
+          betaChannel: appModel.prefsRepo.updateBetaChannel,
+          debugChannel: appModel.prefsRepo.updateDebugChannel,
+          customProxy: appModel.prefsRepo.updateCustomProxy,
           // TODO-1024 / BUG-479：启动期后台检查跑完即把结果写回缓存，下次「检查更新」
           // 直接读缓存乐观反馈（恒快）。auto 路径不读缓存（仍后台静默刷新）。
-          cacheWriter: appModel.setUpdateCheckCache,
+          cacheWriter: appModel.prefsRepo.setUpdateCheckCache,
           // v101：把「确实有新版」这条事实同时投进更新中心。既有对话框照旧——
           // 用户点掉对话框之后，红点与更新页仍留着这条，不再是「弹过一次就没了」。
           // 回调是同步的（投递不该挡住更新流程），所以这里 unawaited 出去。
@@ -805,19 +817,8 @@ class _HomePageState extends BasePageState<HomePage>
         _triggerFullAutoSync();
       }
       if (startupModules.isEnabled(ModuleId.video)) {
-        unawaited(
-          appModel.database.interruptStaleVideoSourceScrapeRuns().catchError((
-            Object error,
-            StackTrace stackTrace,
-          ) {
-            ErrorLogService.instance.log(
-              'HomePage.interruptStaleVideoScrapeRuns',
-              error,
-              stackTrace,
-            );
-            return 0;
-          }),
-        );
+        // 上一进程遗留的 running 刮削 run 已在 AppModel.initialise 里收成中断（与模块
+        // 开关无关：那是数据对账，不是后台任务），这里不再重复。
         // v77 之前已经存在于库中的来源不会自动重触发扫描。启动时做一次纯本地、
         // 幂等的作品索引，把旧合集/独立电影补成规范 VideoMetadataWork；否则系列页
         // 能看到临时卡片，点进详情却永远只能落到无资料的旧合集视图。
@@ -1011,7 +1012,7 @@ class _HomePageState extends BasePageState<HomePage>
         ),
       ),
       tempDir: appModel.temporaryDirectory,
-      localAudioEntries: appModel.localAudioDbsOnThisDevice,
+      localAudioEntries: appModel.localAudioDbs,
       onLocalAudioImported: appModel.importSyncedLocalAudioDb,
       onPostRun: appModel.refreshAfterSyncRun,
       onReport: appModel.presentSyncPrompts,
@@ -1136,9 +1137,11 @@ class _HomePageState extends BasePageState<HomePage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     if (AppLifecycleState.resumed == state) {
-      appModel.searchDictionary(
-        searchTerm: JapaneseLanguage.instance.helloWorld,
-        searchWithWildcards: false,
+      appModel.lookup(
+        LookupQuery(
+          rawTerm: JapaneseLanguage.instance.helloWorld,
+          maxTerms: appModel.maximumTerms,
+        ),
         useCache: false,
       );
       // TODO-900: OS 层失焦（Alt+Tab 切窗）后 Flutter 不保证把 primaryFocus 归还到
@@ -1150,7 +1153,7 @@ class _HomePageState extends BasePageState<HomePage>
     } else if (AppLifecycleState.detached == state) {
       _videoScrapeRuntime.currentController?.markInterrupted();
     } else if (AppLifecycleState.paused == state) {
-      if (appModel.lowMemoryMode) {
+      if (appModel.prefsRepo.lowMemoryMode) {
         PaintingBinding.instance.imageCache.clear();
       }
       final item = appModel.currentMediaItem;
@@ -1246,44 +1249,31 @@ class _HomePageState extends BasePageState<HomePage>
     // 回退，避免搜索框打字误触 Ctrl+数字等快捷键。
     final PhysicalKeyboardKey? imeFallbackPhysicalKey =
         focusedEditableText() == null ? event.physicalKey : null;
-    ShortcutAction? action =
-        appModel.shortcutRegistry.resolveKeyboard(
-          event.logicalKey,
-          modifiers: modifiers,
-          scope: ShortcutScope.home,
-          physicalKey: imeFallbackPhysicalKey,
-        ) ??
-        appModel.shortcutRegistry.resolveKeyboard(
-          event.logicalKey,
-          modifiers: modifiers,
-          scope: ShortcutScope.global,
-          physicalKey: imeFallbackPhysicalKey,
-        ) ??
-        // 兜底「返回上一级」（universal，默认 Esc / Alt+← / 手柄 B）。首页自解析它
-        // 后不再冒泡到最外层 wrapper，与阅读器/漫画/视频三页同一范式。
-        appModel.shortcutRegistry.resolveKeyboard(
-          event.logicalKey,
-          modifiers: modifiers,
-          scope: ShortcutScope.universal,
-          physicalKey: imeFallbackPhysicalKey,
-        );
+    // 首页分派计划 [ShortcutSurface.home]：home → 「返回上一级」（universal，默认
+    // Esc / Alt+← / 手柄 B；首页自解析它后不再冒泡到最外层 wrapper，与阅读器 / 漫画 /
+    // 视频三页同一范式）→ global。
+    ShortcutAction? action = appModel.shortcutRegistry.resolve(
+      ShortcutSurface.home,
+      KeyboardShortcutInput(
+        event.logicalKey,
+        modifiers: modifiers,
+        physicalKey: imeFallbackPhysicalKey,
+      ),
+    );
 
     if (action == null) {
       final GamepadButton? gamepad = GamepadButton.fromKeyEvent(event);
       if (gamepad != null) {
-        action =
-            appModel.shortcutRegistry.resolveGamepad(
+        // 手柄键事件与 [_handleGamepadButton] 同一入口：经分派计划解析，查词弹窗可见
+        // 时覆盖层按层表位置参与，命中弹窗动作已在弹窗上执行完。
+        final ({ShortcutAction action, bool ranOnPopup})? hit =
+            resolveSurfaceGamepadButton(
+              appModel.shortcutRegistry,
+              ShortcutSurface.home,
               gamepad,
-              scope: ShortcutScope.home,
-            ) ??
-            appModel.shortcutRegistry.resolveGamepad(
-              gamepad,
-              scope: ShortcutScope.global,
-            ) ??
-            appModel.shortcutRegistry.resolveGamepad(
-              gamepad,
-              scope: ShortcutScope.universal,
             );
+        if (hit != null && hit.ranOnPopup) return KeyEventResult.handled;
+        action = hit?.action;
       }
     }
 
@@ -1515,22 +1505,6 @@ class _HomePageState extends BasePageState<HomePage>
     _selectTab(tabs[(next + tabs.length) % tabs.length]);
   }
 
-  /// 首页鼠标通道的解析阶梯：**只有 home 自己的 scope**。
-  ///
-  /// 键盘在页内解析 home → global → universal，但 global / universal 那两段的执行体
-  /// 其实并不在本页——`_executeShortcutAction` 对它们（除 globalBack 外）返回 ignored，
-  /// 让事件冒泡到 [wrapWithGlobalNavigation] 去执行。鼠标没有冒泡，那一层改由 app 根的
-  /// `onPointerDown` 兜底（互斥见 [MouseBindingDispatch]），**执行体仍只有那一份**。
-  /// BUG-2031：阶梯必须与本页**键盘阶梯逐字相同**。第一版只放了本页 scope，于是
-  /// `globalBack`（universal）在页内解析不到，只能落到 app 根那份平铺的
-  /// `Navigator.maybePop()`——而键盘 / 手柄的 `globalBack` 走的是本页的**逐级退出**
-  /// （先关面板 / 退全屏，最后才退页）。同一个动作两条通道两种行为，正是要禁的形态。
-  static const List<ShortcutScope> _kHomeMouseLadder = <ShortcutScope>[
-    ShortcutScope.home,
-    ShortcutScope.global,
-    ShortcutScope.universal,
-  ];
-
   /// 首页的**鼠标绑定通道**：与 [_handleKeyEvent] 挂在同一层、同一份注册表、同一个
   /// 执行体 [_executeShortcutAction]，只是触发器换成了鼠标非主键。
   ///
@@ -1541,7 +1515,7 @@ class _HomePageState extends BasePageState<HomePage>
     final ShortcutAction? action = resolveMouseBindingAction(
       registry: appModel.shortcutRegistry,
       buttons: event.buttons,
-      ladder: _kHomeMouseLadder,
+      surface: ShortcutSurface.home,
     );
     if (action == null) return;
     // 执行体返回 ignored 说明本页没接（等价于键盘的 ignored 冒泡），此时**不认领**，
@@ -1601,23 +1575,19 @@ class _HomePageState extends BasePageState<HomePage>
   /// polled path), routing it through the same actions as the key-event path.
   /// Returns true when consumed; false lets the GamepadService fall back to
   /// directional focus / activate / global back.
+  /// Resolution goes through [resolveSurfaceGamepadButton] (the dispatch plan
+  /// decides where the dictionary-popup overlay sits); a popup action that hit
+  /// has already run on the visible popup.
   bool _handleGamepadButton(GamepadButton button) {
-    final ShortcutAction? action =
-        appModel.shortcutRegistry.resolveGamepad(
+    final ({ShortcutAction action, bool ranOnPopup})? hit =
+        resolveSurfaceGamepadButton(
+          appModel.shortcutRegistry,
+          ShortcutSurface.home,
           button,
-          scope: ShortcutScope.home,
-        ) ??
-        appModel.shortcutRegistry.resolveGamepad(
-          button,
-          scope: ShortcutScope.global,
-        ) ??
-        // 兜底「返回上一级」（universal，默认手柄 B）。
-        appModel.shortcutRegistry.resolveGamepad(
-          button,
-          scope: ShortcutScope.universal,
         );
-    if (action == null) return false;
-    return _executeShortcutAction(action) == KeyEventResult.handled;
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
+    return _executeShortcutAction(hit.action) == KeyEventResult.handled;
   }
 
   @override
@@ -1631,8 +1601,10 @@ class _HomePageState extends BasePageState<HomePage>
       child: Actions(
         // Desktop gamepad path: the GamepadService dispatches
         // GamepadButtonIntent here (no gameButton* key events on desktop).
-        // Resolving it against home/global routes polled controller input
-        // through the same actions as the key-event path.
+        // Resolving it against the home plan (home → universal on the gamepad
+        // channel; gamepad global actions bubble to the app root, after the
+        // dictionary-popup overlay) routes polled controller input through the
+        // same actions as the key-event path.
         actions: <Type, Action<Intent>>{
           GamepadButtonIntent: CallbackAction<GamepadButtonIntent>(
             onInvoke: (GamepadButtonIntent intent) =>
@@ -2094,7 +2066,7 @@ class _HomePageState extends BasePageState<HomePage>
     // 『设置』大标题」的二级界面，统一成 Windows / macOS 的样子）。切走靠 rail，
     // 系统返回键由 [HomeSettingsTabContent] 的 PopScope 切回来源 tab。
     final List<HomeTab> tabs = _activeTabs();
-    final bool reversed = appModel.reverseNavigationBar;
+    final bool reversed = appModel.prefsRepo.reverseNavigationBar;
     final List<AdaptiveNavItem> items = _navItems(tabs);
     final List<AdaptiveNavItem> displayItems = reversed
         ? items.reversed.toList()
@@ -2352,7 +2324,7 @@ class _HomePageState extends BasePageState<HomePage>
       homeModuleSwipeTarget(
         tabs: _activeTabs(),
         current: _visibleTab,
-        reversed: appModel.reverseNavigationBar,
+        reversed: appModel.prefsRepo.reverseNavigationBar,
         fingerTowardStart: fingerTowardStart,
         textDirection: Directionality.of(context),
       );
@@ -2364,7 +2336,7 @@ class _HomePageState extends BasePageState<HomePage>
     // FAB（同桌面，见 [_backgroundTasksHostedByChrome]）。
     _shellFabHostedByBar = _backgroundTasksHostedByChrome();
     final List<HomeTab> tabs = _activeTabs();
-    final bool reversed = appModel.reverseNavigationBar;
+    final bool reversed = appModel.prefsRepo.reverseNavigationBar;
     final List<AdaptiveNavItem> items = _navItems(tabs);
     final List<AdaptiveNavItem> displayItems = reversed
         ? items.reversed.toList()
@@ -2432,8 +2404,8 @@ class _HomePageState extends BasePageState<HomePage>
             onGlassExpand: _appleChrome.expand,
             glassContentUnder: _appleChrome.contentUnderBottom,
             glassSearchIndex: glassSearchIndex,
-            showLabels: appModel.navBarLabelsVisible,
-            barStyle: appModel.navBarStyle,
+            showLabels: appModel.prefsRepo.navBarLabelsVisible,
+            barStyle: appModel.prefsRepo.navBarStyle,
             // 反转底栏方向：查词钮 / FAB 跟着翻到左侧，整条底栏镜像。
             searchLeading: reversed,
             // 按下横拖（或长按后拖）选中指示器到目标模块（MD3 悬浮底栏）：落地
@@ -2600,7 +2572,7 @@ class _HomePageState extends BasePageState<HomePage>
   }
 
   /// 作品详情页「获取途径」的生产装配。合规门在这里决定传不传某个渠道：
-  /// 在线源过 [isVideoOnlineSourcesAvailable]（onlineVideoSource + Mihon 宿主），
+  /// 在线源过 [OnlineSourceKind.anime.isAvailable]（onlineVideoSource + Mihon 宿主），
   /// BT 搜索过 [StoreRestrictedCapability.downloads]，关掉的渠道整组不出现。
   List<VideoAcquisitionChannelBackend> _videoWorkAcquisitionBackends(
     VideoDiscoveryItem item,
@@ -2610,7 +2582,7 @@ class _HomePageState extends BasePageState<HomePage>
         find: (VideoMediaReference reference) =>
             _findLibraryAcquisitionHit(item),
       ),
-      if (isVideoOnlineSourcesAvailable)
+      if (OnlineSourceKind.anime.isAvailable)
         OnlineSourceAcquisitionBackend(
           targets: () =>
               mihonAnimeAcquisitionTargets(appModelNoUpdate.animeMihonManager),
@@ -3100,7 +3072,7 @@ class _HomePageState extends BasePageState<HomePage>
                   final VideoMediaReference reference = selection.media;
                   await remoteClient.create(
                     selection.target,
-                    HostSubscriptionCreate(
+                    HostSubscriptionCreateRequest(
                       // 与本地订阅同一个稳定 id：同一作品在同一台 host 上重复订阅只 upsert。
                       subscriptionId: videoDiscoverySubscriptionId(reference),
                       title: reference.title,
@@ -3166,7 +3138,6 @@ class _HomePageState extends BasePageState<HomePage>
   /// 去 AI 设置指派」（用户 2026-09-26 反馈 Windows / Mac 都找不到）。缺什么改由
   /// [_openAiVideoAcquisition] 在点击时直接弹对应的配置引导。
   bool get _canAiAcquire =>
-      appModelNoUpdate.isPreferencesReady &&
       StoreRestrictedCapability.downloads.isAvailable &&
       StoreRestrictedCapability.externalDiscovery.isAvailable;
 
@@ -3351,7 +3322,7 @@ class _HomePageState extends BasePageState<HomePage>
         );
       }
       return;
-    } on Object {
+    } on Exception {
       client.dispose();
       if (context.mounted) {
         _showVideoDiscoveryMessage(
@@ -3572,10 +3543,13 @@ class _HomePageState extends BasePageState<HomePage>
             (_) => unawaited(emit()),
           ),
         );
+        // 库里多了 / 少了视频（任意入库路径）才重算；断点等列更新不影响获取状态。
+        // 读缓存加载失败由它自己记日志、下次写入再试，这里只收变化。
         subscriptions.add(
-          _videoRepository.watchVideoBookUids().listen(
-            (_) => unawaited(emit()),
-          ),
+          VideoLibraryProjection.of(appModelNoUpdate.database)
+              .changes()
+              .where((VideoLibrarySnapshot s) => s.uidSetChanged)
+              .listen((_) => unawaited(emit())),
         );
         _videoLibraryRefreshSignal.addListener(onLibraryRefresh);
         unawaited(emit());
@@ -3689,8 +3663,8 @@ class _HomePageState extends BasePageState<HomePage>
   ///
   /// 在库判据与播放入口必须共用它。此前是两套真相源：日历徽章读
   /// `media_collections.anilistId`，详情页的 isInLibrary / 播放读
-  /// `video_metadata_works` + provider identities。而番剧下载的自动入库
-  /// （[AnimeDownloadImporter]）只写前者、从不写 metadata work —— 于是用户下好的番
+  /// `video_metadata_works` + provider identities。而早年番剧下载的自动入库（已删的
+  /// 旧 JSON 计划系统）只写前者、从不写 metadata work —— 于是用户下好的番
   /// 在日历上标着「在库」，点进去却没有播放按钮，从日历完全打不开自己下好的番。
   ///
   /// 回落只按 anilistId 走：那正是番剧下载入库唯一写入的身份列，也是日历徽章用的同
@@ -3781,11 +3755,7 @@ class _HomePageState extends BasePageState<HomePage>
               completed: book.completedAt != null,
               lastPlayedAt: book.lastPlayedAt,
               // BUG-3491：片长用来分辨「已打勾的集正在重看」。
-              durationMs: videoDurationMsFromPref(
-                appModelNoUpdate.prefsRepo.getPref(
-                  videoDurationPrefKey(book.bookUid),
-                ),
-              ),
+              durationMs: book.durationMs,
             ),
           )
           .toList(growable: false),
@@ -4115,29 +4085,34 @@ class _HomePageState extends BasePageState<HomePage>
 
   /// 自动扫描的候选：开着开关、所属模块开着；库处于「已迁移只读」时一个都不扫。
   Future<List<SourceLibraryRow>> _loadAutoScanSources() async {
-    if (appModelNoUpdate.isMigrationReadonly) return const <SourceLibraryRow>[];
+    if (appModelNoUpdate.storageReadonly.isReadonly) {
+      return const <SourceLibraryRow>[];
+    }
     final ModuleVisibility visibility = appModelNoUpdate.moduleVisibility;
     return autoScanEligibleSources(
       await appModelNoUpdate.database.getAutoScanMediaSources(),
-      readonly: appModelNoUpdate.isMigrationReadonly,
+      readonly: appModelNoUpdate.storageReadonly.isReadonly,
       isModuleEnabled: visibility.isEnabled,
     );
   }
 
-  /// BUG-5570：书库内容成片缺失时可重扫的来源：书 / 漫画来源（扫描会对照原件重建）。
-  /// 视频 / 音乐是原地播放，不在受管书库里，不在此列。库处于「已迁移只读」时一个都不扫。
+  /// BUG-5570：书库内容成片缺失时可重扫的来源：内容拷进受管库的种类
+  /// （[SourceContentMode.copiedIntoLibrary]，书 / 漫画；扫描会对照原件重建）。原地引用
+  /// 源文件的种类不在受管书库里，不在此列。库处于「已迁移只读」时一个都不扫。
   Future<List<SourceLibraryRow>> _loadLibraryRescanSources() async {
-    if (appModelNoUpdate.isMigrationReadonly) return const <SourceLibraryRow>[];
+    if (appModelNoUpdate.storageReadonly.isReadonly) {
+      return const <SourceLibraryRow>[];
+    }
     final ModuleVisibility visibility = appModelNoUpdate.moduleVisibility;
     return <SourceLibraryRow>[
       for (final SourceLibraryRow source
           in await appModelNoUpdate.database.getAllMediaSources())
-        if (switch (SourceLibraryKind.tryParse(source.mediaKind)) {
-          SourceLibraryKind.book => visibility.isEnabled(ModuleId.books),
-          SourceLibraryKind.manga => visibility.isEnabled(ModuleId.manga),
-          _ => false,
-        })
-          source,
+        if (SourceLibraryKind.tryParse(source.mediaKind)
+            case final SourceLibraryKind kind
+            when kind.contentMode == SourceContentMode.copiedIntoLibrary)
+          if (sourceKindUiOf(kind) case final SourceKindUi ui
+              when visibility.isEnabled(ui.module))
+            source,
     ];
   }
 
@@ -4155,7 +4130,8 @@ class _HomePageState extends BasePageState<HomePage>
   Future<SourceAutoScanOutcome> _runAutoSourceScan(SourceLibraryRow source) {
     final SourceLibraryScanner scanner = SourceLibraryScanner(
       appModelNoUpdate.database,
-      transcribeAudiobook: source.mediaKind == SourceLibraryKind.book.dbValue
+      transcribeAudiobook:
+          sourceKindUiOfDbValue(source.mediaKind)?.bookAudiobooks == true
           ? appModelNoUpdate.folderImportTranscribePort
           : null,
     );
@@ -4338,11 +4314,11 @@ class _HomePageState extends BasePageState<HomePage>
             ).extent;
             final double navFabExtent = materialNavBarFabExtent(
               context,
-              showLabels: appModel.navBarLabelsVisible,
+              showLabels: appModel.prefsRepo.navBarLabelsVisible,
             );
             final double sideInset =
                 kAdaptiveNavFloatingMargin + (navFabExtent - fabExtent) / 2;
-            final bool leading = appModel.reverseNavigationBar;
+            final bool leading = appModel.prefsRepo.reverseNavigationBar;
             return Align(
               alignment: leading
                   ? AlignmentDirectional.bottomStart

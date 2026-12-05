@@ -57,6 +57,6 @@ void main() {
     final VideoSubtitleRegistry? second = await app.subtitleSearchRegistry();
     expect(second, isNotNull);
     expect(identical(first, second), isFalse);
-    expect(app.jimakuApiKey, 'key-2');
+    expect(app.prefsRepo.jimakuApiKey, 'key-2');
   });
 }

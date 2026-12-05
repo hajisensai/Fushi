@@ -28,7 +28,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   final LibraryOverrideTitleAdopter _adoptOverrideTitle;
 
   /// 书籍磁盘清理（槽位没接时只执行 DB 删除，跳过 AudiobookStorage / SrtBook 清理）。
-  /// 删行成功后才调；`pairedSrtUid` 是删行前取到的配对字幕书 uid（没有为 null）。
+  /// 删行成功后才调；`srtUids` 是删行前取到的这本书名下全部字幕书行的 uid。
   /// app 传 `ReaderFushiSource.cleanupBookFilesForHostDelete`。
   final HostSlot<LibraryBookDiskCleanup> _bookDiskCleanup;
   LibraryBookDiskCleanup? get _cleanupBookOnDisk =>
@@ -90,7 +90,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     final Map<String, OverrideTitleEntry> overrideTitles =
         await _overrideTitleByBookKey();
     // 阅读进度内联（首页仪表盘「继续」的互联数据源）：percent 与本地首页同源同算
-    // （MediaItems.position/duration），最近阅读时刻取 reader_positions.updatedAt。
+    // （MediaItems.position/duration），最近阅读时刻取书的最近阅读时刻（getBookLastReadAt）。
     // 各一趟批查；旧 client 忽略这两个 additive 字段。
     final Map<String, ({int percent, int updatedAtMs})> progressByKey =
         await _bookProgressByKey();
@@ -190,7 +190,9 @@ final class LocalBookLibraryHost extends _LibraryHostModule
           (probe.hasMangaChapterDirs ||
               _servesOnlineMangaChapters(_onlineMangaReader, r)),
       mangaReadingMode: r.mangaReadingMode,
-      mangaReaderOverrides: _readerOverrideMap(readerOverridesByUid[r.uid]),
+      mangaReaderOverridesJson: _readerOverridesJson(
+        readerOverridesByUid[r.uid],
+      ),
       mangaReaderOverrideUpdatedAt: readerOverridesByUid[r.uid]?.updatedAt ?? 0,
       mangaReaderOverrideDeleted: readerOverridesByUid[r.uid]?.deleted ?? false,
       hasEmbeddedCover: coverPath != null,
@@ -229,19 +231,13 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     );
   }
 
-  Map<String, Object?> _readerOverrideMap(MangaReaderOverrideRow? row) {
-    if (row == null || row.deleted || row.overridesJson.isEmpty) {
-      return const <String, Object?>{};
-    }
+  /// 库行覆写文本 → 书目下发的规范化 JSON 对象文本（墓碑 / 空 / 坏文本 = `'{}'`）。
+  String _readerOverridesJson(MangaReaderOverrideRow? row) {
+    if (row == null || row.deleted || row.overridesJson.isEmpty) return '{}';
     try {
-      final Object? decoded = jsonDecode(row.overridesJson);
-      if (decoded is! Map) return const <String, Object?>{};
-      return <String, Object?>{
-        for (final MapEntry<Object?, Object?> e in decoded.entries)
-          e.key.toString(): e.value,
-      };
-    } catch (_) {
-      return const <String, Object?>{};
+      return canonicalMangaReaderOverridesJson(jsonDecode(row.overridesJson));
+    } on FormatException {
+      return '{}';
     }
   }
 
@@ -268,19 +264,20 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   /// 批查全库书籍阅读进度「bookKey → (percent 0..100, 最近阅读毫秒戳)」。
   ///
   /// percent 与本地首页仪表盘「继续」完全同算：`MediaItems.position/duration`
-  /// （书的 MediaItem.mediaIdentifier = `hoshi://book/<bookKey>`）；时刻取
-  /// `reader_positions.updatedAt`。两趟全表读，无逐书查询。
+  /// （书的 MediaItem.mediaIdentifier = `hoshi://book/<bookKey>`）；时刻取书的最近阅读
+  /// 时刻（[FushiDatabase.getBookLastReadAt]，漫画的进度只在章状态上）。全表读，无逐书查询。
   Future<Map<String, ({int percent, int updatedAtMs})>>
   _bookProgressByKey() async {
-    // v82：reader_positions 键 = 书 uid，wire/mediaId 面貌仍是 bookKey——
+    // v82：进度键 = 书 uid，wire/mediaId 面貌仍是 bookKey——
     // 经 epub_books 反查（uid → bookKey）后出 wire。
     final Map<String, String> bookKeyByUid = <String, String>{
       for (final EpubBookRow b in await _db.getAllEpubBooks())
         if (b.uid.isNotEmpty) b.uid: b.bookKey,
     };
     final Map<String, int> updatedAtByKey = <String, int>{
-      for (final ReaderPositionRow r in await _db.getAllReaderPositions())
-        if (bookKeyByUid[r.bookUid] case final String key) key: r.updatedAt,
+      for (final MapEntry<String, int> e
+          in (await _db.getBookLastReadAt()).entries)
+        if (bookKeyByUid[e.key] case final String key) key: e.value,
     };
     final Map<String, ({int percent, int updatedAtMs})> out =
         <String, ({int percent, int updatedAtMs})>{};
@@ -316,7 +313,10 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     if (format == BookFormat.manga) {
       final Directory tmpDir = await createScratchTemp('fushi_book_export');
       final File out = File(p.join(tmpDir.path, '${row.bookKey}.epub'));
-      final bool ok = await repackageMangaBook(row.extractDir, out.path);
+      final bool ok = await repackageMangaBook(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        out.path,
+      );
       if (!ok) {
         await _deleteTempDir(tmpDir);
         throw StateError('manga book has no exportable content: $title');
@@ -348,7 +348,10 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     final File out = File(p.join(tmpDir.path, safeBasename));
     // EPUB 根目录的判定与打包在同一个后台 isolate 里（repackageExtractedEpub）：
     // 找不到根 = 没有可导出的 EPUB 树，与旧行为一致抛 StateError → 404。
-    final bool ok = await repackageExtractedEpub(row.extractDir, out.path);
+    final bool ok = await repackageExtractedEpub(
+      rootRegistry.localPathOrEmpty(row.extractDir),
+      out.path,
+    );
     if (!ok) {
       await _deleteTempDir(tmpDir);
       throw StateError('book has no exportable EPUB root: $title');
@@ -430,12 +433,9 @@ final class LocalBookLibraryHost extends _LibraryHostModule
       final EpubBookRow? row = _findBookByTitleOrKey(rows, title);
       if (row == null) return; // 幂等：不存在则静默跳过
 
-      // 配对字幕书的 uid 住在即将被级联删掉的 srt_books 行上：删行前先取，DB 行外
-      // 的清理（[_cleanupBookOnDisk]）放到删行**成功之后**——先删有声书持久目录 /
-      // override 封面、再删行失败，书留着而它的有声书副本已经没了。
-      final String? pairedSrtUid = (await _db.getSrtBookByBookKey(
-        row.bookKey,
-      ))?.uid;
+      // DB 行外的清理（[_cleanupBookOnDisk]：override 书名与封面）放到删行**成功之后**——
+      // 先清再删行失败，书留着而它的封面已经没了。解压目录、有声书 / 配对字幕书持久目录
+      // 是这些行的受管文件，删行触发器释放引用、由回收器删（BUG-5825）。
 
       // DB 事务：删除 EpubBooks 行及其所有关联行（readerPositions / bookmarks /
       // srtBooks / audioCues / audiobooks）。见 HBK-AUDIT-041。
@@ -444,7 +444,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
         row.bookKey,
         tombstone: true,
       );
-      if (deleted > 0) await _cleanupBookOnDisk?.call(row, pairedSrtUid);
+      if (deleted > 0) await _cleanupBookOnDisk?.call(row);
       // BUG-2945：再记同步删除墓碑。上面的 tombstone 只防旧备份复活，其它设备
       // 拉 /api/tombstones 读的是 sync_deletion_tombstones——host 不写，「从所有
       // 设备删除」就只删掉了发起端与 host 两份。
@@ -456,36 +456,44 @@ final class LocalBookLibraryHost extends _LibraryHostModule
         );
       }
 
-      // extractDir 磁盘目录：DB 删除后再清理（与 reader_fushi_source 同顺序）。
-      if (row.extractDir.isNotEmpty) {
-        final Directory dir = Directory(row.extractDir);
-        if (await dir.exists()) await dir.delete(recursive: true);
-      }
+      // 解压目录是这一行的受管文件：删行触发器已释放引用，由唯一回收器
+      // `ManagedFileKeeper` 删（BUG-5825），这里不碰磁盘。
     });
   }
 
-  /// 读 host 端书 [bookKey] 的阅读进度（TODO-767）。直读 host 自己的
-  /// `reader_positions` 表（与 host 本地阅读该书时同一真相源）；无记录返回
-  /// [RemoteBookProgress.empty]。
+  /// 读 host 端书 [bookKey] 的阅读进度（TODO-767）。直读 host 自己的书级进度
+  /// （[FushiDatabase.getBookPosition]，与 host 本地阅读该书时同一真相源；单卷漫画是它那
+  /// 一章状态的投影，设计 §3.9）；无记录 / 章节式漫画返回 [RemoteBookProgress.empty]。
   @override
   Future<RemoteBookProgress> getBookProgress(String bookKey) async {
     // v82：wire 键 bookKey → 本地子表键 uid 换算；书不在库视同无记录。
     final EpubBookRow? book = await _db.getEpubBook(bookKey);
     if (book == null || book.uid.isEmpty) return RemoteBookProgress.empty;
-    final ReaderPositionRow? row = await _db.getReaderPosition(book.uid);
-    if (row == null) return RemoteBookProgress.empty;
-    return RemoteBookProgress(
-      sectionIndex: row.sectionIndex,
-      normCharOffset: row.normCharOffset,
-      charOffset: row.charOffset,
-      updatedAtMs: row.updatedAt,
-    );
+    return _remoteProgressOf(await _db.getBookPosition(book.uid));
   }
+
+  static RemoteBookProgress _remoteProgressOf(BookPosition? p) => p == null
+      ? RemoteBookProgress.empty
+      : RemoteBookProgress(
+          sectionIndex: p.sectionIndex,
+          normCharOffset: p.normCharOffset,
+          charOffset: p.charOffset,
+          updatedAtMs: p.updatedAt,
+        );
+
+  /// 进度仓的落库位置 → wire 面貌（无精确锚为 -1，与 [getBookProgress] 读行同口径）。
+  static RemoteBookProgress _remoteBookProgressOf(ReaderPosition p) =>
+      RemoteBookProgress(
+        sectionIndex: p.sectionIndex,
+        normCharOffset: p.normCharOffset,
+        charOffset: p.charOffset ?? -1,
+        updatedAtMs: p.updatedAt,
+      );
 
   /// 全库书籍进度一次读齐（[BookProgressBatchHost]，反馈 kM-Gb_Xnu-）。
   ///
   /// 与 [getBookProgress] 同口径：wire 键 bookKey 经 epub_books 换算成本地 uid，
-  /// 书不在库 / uid 为空 / 无 `reader_positions` 行的书不进结果。两趟全表读，无逐书查询。
+  /// 书不在库 / uid 为空 / 无书级进度的书不进结果。全表读，无逐书查询。
   @override
   Future<Map<String, RemoteBookProgress>> getAllBookProgress() async {
     final Map<String, String> bookKeyByUid = <String, String>{
@@ -493,19 +501,13 @@ final class LocalBookLibraryHost extends _LibraryHostModule
         if (b.uid.isNotEmpty) b.uid: b.bookKey,
     };
     return <String, RemoteBookProgress>{
-      for (final ReaderPositionRow r in await _db.getAllReaderPositions())
-        if (bookKeyByUid[r.bookUid] case final String key)
-          key: RemoteBookProgress(
-            sectionIndex: r.sectionIndex,
-            normCharOffset: r.normCharOffset,
-            charOffset: r.charOffset,
-            updatedAtMs: r.updatedAt,
-          ),
+      for (final BookPosition p in (await _db.getAllBookPositions()).values)
+        if (bookKeyByUid[p.bookUid] case final String key)
+          key: _remoteProgressOf(p),
     };
   }
 
-  /// 把 client 上报的书 [bookKey] 进度写入 host 自己的 `reader_positions`
-  /// （TODO-767）。旧口径（无前置条件、丢弃回执），等价于
+  /// 把 client 上报的书 [bookKey] 进度写入 host 自己的书级进度（TODO-767）。旧口径（无前置条件、丢弃回执），等价于
   /// [putBookProgressChecked]`(expected: null)`。
   @override
   Future<void> putBookProgress(
@@ -516,7 +518,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   }
 
   /// 带回执与可选前置条件的书进度写入（BUG-4431，[LivePositionWriteHost]）。判定口径
-  /// 只在 [resolveLiveBookProgressWrite] 一处。
+  /// 只在 [resolveRegisterWrite] 一处。
   Future<LiveBookProgressWriteOutcome> putBookProgressChecked(
     String bookKey,
     RemoteBookProgress progress, {
@@ -525,11 +527,13 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     // host 书库不存在该 bookKey → missing，不写孤儿 `reader_positions` 行。
     // （reader_positions 无外键也无 GC，任意 client 上报任意 bookKey 都会落库；
     // 之后 host 若导入同名 sanitize bookKey 的书，恢复时会取到来自别处设备、host
-    // 从没读过的陈旧位置 = 进度污染。与视频 `updateVideoBookPosition`「UPDATE
-    // 不存在即 no-op」语义对齐。syncContent 开时 client 独有书已先经
+    // 从没读过的陈旧位置 = 进度污染。syncContent 开时 client 独有书已先经
     // `_syncBooksContentLive` importBook 推成 host 书，故正常同步不被此闸门误挡。）
     final EpubBookRow? hostBook = await _db.getEpubBook(bookKey);
-    if (hostBook == null || hostBook.uid.isEmpty) {
+    // 章节式漫画没有书级进度（设计 §3.9）：与「不在库」同一个回执，不落任何一行。
+    if (hostBook == null ||
+        hostBook.uid.isEmpty ||
+        !hostBook.progressShape.hasBookLevel) {
       return const LiveBookProgressWriteOutcome(
         result: LiveWriteResult.missing,
         current: RemoteBookProgress.empty,
@@ -541,7 +545,8 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     // 锁内，两个对端并发上报不会互相用旧值盖掉对方。
     //
     // 锁只串住对端之间；本机出站同步（云导入 / 互联 client 落地）与本机阅读器不拿
-    // 这把锁，前者改用 `upsertReaderPositionIfUnchanged` 在事务里比较后写入
+    // 这把锁，前者经书级进度仓（`ReaderProgressStore` 的 `DecidedAgainst`）在事务里比较后
+    // 写入
     // （BUG-3537）。这里的读-比较-写也放进同一个 DB 事务，两边才互不插队：否则
     // 出站落地正好写在本端「读 current」与「写 winner」之间时，会被这里按旧的
     // current 算出的 winner 盖掉。前置条件也在同一事务里比较，才是原子的。
@@ -552,28 +557,56 @@ final class LocalBookLibraryHost extends _LibraryHostModule
         // 未来时间戳防护在判定函数里：上报戳截到 host 当前时刻 + 余量，已存的
         // 超限毒戳按 0 比较。
         final ({LiveWriteResult result, RemoteBookProgress next}) decision =
-            resolveLiveBookProgressWrite(
+            resolveRegisterWrite(
+              kBookProgressRegister,
               current: current,
               incoming: progress,
               expected: expected,
               nowMs: DateTime.now().millisecondsSinceEpoch,
             );
-        if (decision.result == LiveWriteResult.applied) {
-          final RemoteBookProgress next = decision.next;
-          await _db.upsertReaderPosition(
-            ReaderPositionsCompanion(
-              bookUid: Value(hostBook.uid),
-              sectionIndex: Value(next.sectionIndex),
-              normCharOffset: Value(next.normCharOffset),
-              charOffset: Value(next.charOffset),
-              updatedAt: Value(next.updatedAtMs),
-            ),
+        if (decision.result != LiveWriteResult.applied) {
+          outcome = LiveBookProgressWriteOutcome(
+            result: decision.result,
+            current: decision.next,
           );
+          return;
         }
-        outcome = LiveBookProgressWriteOutcome(
-          result: decision.result,
-          current: decision.next,
-        );
+        final RemoteBookProgress next = decision.next;
+        // 裁决（寄存器语义）对着同一事务里刚读到的 current 做出，落地经书级进度仓的比较后
+        // 写入（文字书一行、单卷漫画那一章的章状态由数据层按形态分派），写入与广播走同一个
+        // 写口。回给对端的是进度仓的结论：写进去了就回落库后的那一行；被挡下（本端在判定后
+        // 变了）就回前置条件不符与现行行，绝不在没落库时告诉对端「已落地」。
+        final ReaderProgressOutcome landed = await ReaderProgressStore(_db)
+            .commit(
+              AdoptedProgressWrite(
+                bookUid: hostBook.uid,
+                sectionIndex: next.sectionIndex,
+                normCharOffset: next.normCharOffset,
+                charAnchor: next.charOffset >= 0
+                    ? ReaderCharAnchor.exact(next.charOffset)
+                    : ReaderCharAnchor.none,
+                sourceStamp: next.updatedAtMs,
+                guard: DecidedAgainst(current.updatedAtMs),
+              ),
+            );
+        outcome = switch (landed) {
+          ReaderProgressWritten(:final ReaderPosition position) =>
+            LiveBookProgressWriteOutcome(
+              result: LiveWriteResult.applied,
+              current: _remoteBookProgressOf(position),
+            ),
+          ReaderProgressKept(current: final ReaderPosition? now) =>
+            LiveBookProgressWriteOutcome(
+              result: LiveWriteResult.preconditionFailed,
+              current: now == null
+                  ? RemoteBookProgress.empty
+                  : _remoteBookProgressOf(now),
+            ),
+          // 只有会话写入会判「已在位」，外来写入不会。
+          ReaderProgressAligned() => throw StateError(
+            'adopted progress write reported aligned',
+          ),
+        };
       }),
     );
     return outcome;
@@ -589,7 +622,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     row ??= _findBookByTitleOrKey(await _db.getAllEpubBooks(), id);
     if (row == null) return null;
     return resolveEpubCoverFilePathAsync(
-      extractDir: row.extractDir,
+      extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
       coverPath: row.coverPath,
     );
   }

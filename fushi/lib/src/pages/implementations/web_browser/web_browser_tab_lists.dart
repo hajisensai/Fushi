@@ -24,6 +24,7 @@ import 'package:fushi/src/web_browser/data/web_browser_store.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_favicon.dart';
 import 'package:fushi/src/web_browser/tabs/web_browser_tab.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:window_manager/window_manager.dart' show DragToMoveArea;
 
 /// 侧边栏 / 顶部标签栏 / 标签页网格共用的标签操作。
@@ -60,17 +61,15 @@ class WebBrowserTabCallbacks {
 /// [WebBrowserTabCallbacks.onReorder] 的 `ReorderableList` 口径（移除前插入点）。
 int _reorderToListIndex(int from, int to) => to > from ? to + 1 : to;
 
-Color _chromeColor(BuildContext context) => isGlassDesign(context)
-    ? appleColorsOf(context).secondaryGroupedBackground
-    : Theme.of(context).colorScheme.surfaceContainer;
+Color _chromeColor(BuildContext context) =>
+    FushiRoleColors.of(context).groupedSurface;
 
 Color _selectedColor(BuildContext context) => isGlassDesign(context)
     ? appleColorsOf(context).accent.withValues(alpha: 0.16)
     : Theme.of(context).colorScheme.secondaryContainer;
 
-Color _dimColor(BuildContext context) => isGlassDesign(context)
-    ? appleColorsOf(context).secondaryLabel
-    : Theme.of(context).colorScheme.onSurfaceVariant;
+Color _dimColor(BuildContext context) =>
+    FushiRoleColors.of(context).secondaryLabel;
 
 Widget _favicon(WebBrowserTab tab, {double size = 20}) => tab.incognito
     ? SizedBox.square(
@@ -180,9 +179,7 @@ class WebBrowserTabStrip extends StatelessWidget {
     return Container(
       key: const ValueKey<String>('web-browser-tab-strip'),
       height: kWebBrowserTabStripHeight,
-      color: isGlassDesign(context)
-          ? appleColorsOf(context).groupedBackground
-          : Theme.of(context).colorScheme.surface,
+      color: FushiRoleColors.of(context).pageBackground,
       padding: const EdgeInsets.symmetric(horizontal: 8).add(captionInsets),
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints box) {
@@ -771,10 +768,7 @@ class WebBrowserTabGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final Color bg = glass
-        ? appleColorsOf(context).groupedBackground
-        : theme.colorScheme.surface;
+    final Color bg = FushiRoleColors.of(context).pageBackground;
     return Material(
       key: const ValueKey<String>('web-browser-tab-grid'),
       color: bg,
@@ -889,9 +883,7 @@ class _GridCard extends StatelessWidget {
                   ? appleColorsOf(context).secondaryGroupedBackground
                   : theme.colorScheme.surfaceContainerHigh);
         final Color fg = dark ? Colors.white : theme.colorScheme.onSurface;
-        final Color accent = isGlassDesign(context)
-            ? appleColorsOf(context).accent
-            : theme.colorScheme.primary;
+        final Color accent = FushiRoleColors.of(context).accent;
         final Uint8List? shot = thumbnail;
         return _tabGestures(
           tab: tab,

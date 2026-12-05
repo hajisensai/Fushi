@@ -1,18 +1,18 @@
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show ReaderFushiSource;
 import 'package:fushi/src/models/app_model.dart' show AppModel;
 import 'package:fushi/src/shortcuts/input_binding.dart'
     show InputBinding, ModifierKey, ShortcutBindingSet;
-import 'package:fushi/src/shortcuts/shortcut_action.dart'
-    show ShortcutAction, ShortcutScope;
+import 'package:fushi/src/shortcuts/shortcut_action.dart' show ShortcutAction;
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/library_fixture.dart' show readyAppModel, seedAudiobook;
 import 'support/itest_startup_guard.dart';
@@ -32,7 +32,7 @@ import 'test_helpers.dart';
 ///   1. 播种一本带 cue 的有声书 EPUB（`seedAudiobook`，纯 Dart cue），焦点驱动打开它，
 ///      等到 `AudiobookSession.controller` attach 且本章 cue 就绪（== reader 的
 ///      `_hasActiveAudiobook` 为真的产品条件，audiobook.part.dart:1197）。
-///   2. 强制进入「连续滚动」阅读模式（`setViewMode('continuous')`，正是报告里的场景）。
+///   2. 强制进入「连续滚动」阅读模式（`setViewMode(ReaderViewMode.continuous)`，正是报告里的场景）。
 ///   3. 经注册表把裸 ArrowRight/ArrowLeft **真实改绑**成
 ///      `audiobookNextSentence`/`audiobookPrevSentence`（用户改键走的同一 API
 ///      `updateBindingWithReassignments`，并从翻页 action 上摘掉这两个键）。
@@ -77,7 +77,7 @@ Future<AudiobookPlayerController?> _waitForActiveAudiobook(
   return appModel.audiobookSession.controller;
 }
 
-/// 把裸 [key] 改绑成 [action]，并从同一 co-active 组（reader+audiobook）其它 action
+/// 把裸 [key] 改绑成 [action]，并从同一 界面（reader+audiobook）其它 action
 /// 上摘掉该键（模拟用户改键时的冲突清理，走产品同一 API）。
 void _remapBareKey(
   AppModel appModel,
@@ -112,7 +112,7 @@ void main() {
 
         // 焦点驱动需要 FushiFocusRoot（默认 OFF；开关后 main.dart 重建装上壳）。
         final AppModel appModel = await readyAppModel(tester);
-        await appModel.setExperimentalFocusNavigationEnabled(true);
+        await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
         for (int i = 0; i < 8; i++) {
           await tester.pump(const Duration(milliseconds: 250));
         }
@@ -189,7 +189,9 @@ void main() {
         );
 
         // 强制连续滚动模式（报告里的精确场景）。
-        await ReaderFushiSource.instance.setReaderViewMode('continuous');
+        await ReaderFushiSource.instance.setReaderViewMode(
+          ReaderViewMode.continuous,
+        );
         for (int i = 0; i < 6; i++) {
           await tester.pump(const Duration(milliseconds: 200));
         }
@@ -242,15 +244,19 @@ void main() {
 
         // 健全性：注册表现在把裸 →/← 解析成有声书上/下句（reader+audiobook 组）。
         expect(
-          appModel.shortcutRegistry.resolveKeyboard(
-                LogicalKeyboardKey.arrowRight,
-                modifiers: const <ModifierKey>{},
-                scope: ShortcutScope.reader,
+          appModel.shortcutRegistry.resolve(
+                ShortcutSurface.reader,
+                KeyboardShortcutInput(
+                  LogicalKeyboardKey.arrowRight,
+                  modifiers: const <ModifierKey>{},
+                ),
               ) ??
-              appModel.shortcutRegistry.resolveKeyboard(
-                LogicalKeyboardKey.arrowRight,
-                modifiers: const <ModifierKey>{},
-                scope: ShortcutScope.audiobook,
+              appModel.shortcutRegistry.resolve(
+                ShortcutSurface.reader,
+                KeyboardShortcutInput(
+                  LogicalKeyboardKey.arrowRight,
+                  modifiers: const <ModifierKey>{},
+                ),
               ),
           ShortcutAction.audiobookNextSentence,
           reason: 'after remap, bare ArrowRight must resolve to next-sentence',

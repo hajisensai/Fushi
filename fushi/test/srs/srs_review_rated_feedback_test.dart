@@ -27,6 +27,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import '../helpers/memory_prefs.dart';
 
 class _SilentAudio implements SrsCardAudioOutput {
   @override
@@ -72,6 +73,7 @@ Future<void> _pumpReview(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final AppModel app = AppModel(testPlatformServices());
+  await ensureMemoryPrefs(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -176,14 +178,7 @@ void main() {
       final BuildContext ctx = tester.element(_chip(3));
       final ShapeDecoration deco =
           tester.widget<DecoratedBox>(_chip(3)).decoration as ShapeDecoration;
-      expect(
-        deco.color,
-        srsRatingColors(
-          SrsRatingTone.good,
-          Theme.of(ctx).colorScheme,
-          apple: isGlassDesign(ctx),
-        ).background,
-      );
+      expect(deco.color, srsRatingColors(ctx, SrsRatingTone.good).background);
       expect(isGlassDesign(ctx), apple);
 
       // 翻面：提示收起（走完退场动画）。

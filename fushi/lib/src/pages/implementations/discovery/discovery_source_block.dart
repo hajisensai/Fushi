@@ -37,6 +37,8 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// 来源块的固定高度：glyph + 两行名称 + 一行 chip（封面条与失败态都排在同一高度
 /// 里，有没有封面块高都不变）。
 const double kDiscoverySourceBlockHeight = 140;
@@ -295,11 +297,14 @@ class DiscoverySourceGlyph extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiSkinSwitch(
     // Apple：中性灰圆角方块（拍板点 6，不按来源 id 取色）。
-    if (isGlassDesign(context)) {
-      return AppleDiscoverySourceGlyph(name: name, icon: icon, size: size);
-    }
+    apple: (BuildContext context) =>
+        AppleDiscoverySourceGlyph(name: name, icon: icon, size: size),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     final FushiCoverBlockColors? given = colors;
     if (given == null) {
       return DiscoverySourceColorsBuilder(
@@ -490,20 +495,22 @@ class DiscoverySourceBlock extends StatelessWidget {
   final double? height;
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return AppleDiscoverySourceCard(
-        name: name,
-        onTap: onTap,
-        chips: chips,
-        covers: covers,
-        failed: failed,
-        height: height,
-        icon: icon,
-        onRetry: onRetry,
-        focusId: focusId,
-      );
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) => AppleDiscoverySourceCard(
+      name: name,
+      onTap: onTap,
+      chips: chips,
+      covers: covers,
+      failed: failed,
+      height: height,
+      icon: icon,
+      onRetry: onRetry,
+      focusId: focusId,
+    ),
+    material: _buildMaterialSkin,
+  );
+
+  Widget _buildMaterialSkin(BuildContext context) {
     final List<Widget> strip = covers.take(4).toList(growable: false);
     final ImageProvider? coverImage = strip.isEmpty
         ? null
@@ -723,77 +730,78 @@ class DiscoveryAddSourceBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return AppleDiscoveryAddSourceCard(
-        onTap: onTap,
-        hint: hint,
-        height: height,
-      );
-    }
-    final FushiCoverBlockColors colors = FushiCoverBlockColors.resolve(
-      Theme.of(context),
-      null,
-    );
-    final double radius = fushiCoverBlockRadius(
-      FushiCoverBlockSize.regular,
-      height ?? kDiscoverySourceBlockHeight,
-    );
-    final Widget body = Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          SizedBox.square(
-            dimension: kDiscoverySourceGlyphSize,
-            child: DecoratedBox(
-              decoration: ShapeDecoration(
-                shape: _glyphShape(
-                  context,
-                  'discovery-add-source',
-                  kDiscoverySourceGlyphSize,
-                  side: BorderSide(color: colors.onContainer),
+    return FushiSkinSwitch(
+      apple: (BuildContext context) =>
+          AppleDiscoveryAddSourceCard(onTap: onTap, hint: hint, height: height),
+      material: (BuildContext context) {
+        final FushiCoverBlockColors colors = FushiCoverBlockColors.resolve(
+          Theme.of(context),
+          null,
+        );
+        final double radius = fushiCoverBlockRadius(
+          FushiCoverBlockSize.regular,
+          height ?? kDiscoverySourceBlockHeight,
+        );
+        final Widget body = Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              SizedBox.square(
+                dimension: kDiscoverySourceGlyphSize,
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    shape: _glyphShape(
+                      context,
+                      'discovery-add-source',
+                      kDiscoverySourceGlyphSize,
+                      side: BorderSide(color: colors.onContainer),
+                    ),
+                  ),
+                  child: FushiIcon(
+                    FushiIcons.add,
+                    size: 22,
+                    color: colors.onContainer,
+                  ),
                 ),
               ),
-              child: FushiIcon(
-                FushiIcons.add,
-                size: 22,
-                color: colors.onContainer,
+              const Spacer(),
+              Text(
+                t.discovery_source_add_title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.fushiType.titleSmall.copyWith(
+                  height: 1.2,
+                  fontWeight: FontWeight.w700,
+                  color: colors.onContainer,
+                ),
               ),
-            ),
+              const SizedBox(height: 4),
+              Text(
+                hint,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.fushiType.bodySmall.copyWith(
+                  color: colors.onContainer,
+                ),
+              ),
+            ],
           ),
-          const Spacer(),
-          Text(
-            t.discovery_source_add_title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.fushiType.titleSmall.copyWith(
-              height: 1.2,
-              fontWeight: FontWeight.w700,
-              color: colors.onContainer,
-            ),
+        );
+        return FushiHoverLift(
+          builder: (BuildContext context, bool _) => FushiCard(
+            focusId: const FushiFocusId('discovery-add-source'),
+            onTap: onTap,
+            color: colors.container,
+            shape: fushiCoverBlockShape(context, FushiCoverBlockSize.regular),
+            borderRadius: BorderRadius.circular(radius),
+            padding: EdgeInsets.zero,
+            child: height == null
+                ? body
+                : SizedBox(height: height, child: body),
           ),
-          const SizedBox(height: 4),
-          Text(
-            hint,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.fushiType.bodySmall.copyWith(
-              color: colors.onContainer,
-            ),
-          ),
-        ],
-      ),
-    );
-    return FushiHoverLift(
-      builder: (BuildContext context, bool _) => FushiCard(
-        focusId: const FushiFocusId('discovery-add-source'),
-        onTap: onTap,
-        color: colors.container,
-        shape: fushiCoverBlockShape(context, FushiCoverBlockSize.regular),
-        borderRadius: BorderRadius.circular(radius),
-        padding: EdgeInsets.zero,
-        child: height == null ? body : SizedBox(height: height, child: body),
-      ),
+        );
+      },
     );
   }
 }
@@ -869,79 +877,83 @@ class DiscoverySourceSelectedHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return AppleDiscoverySourceSelectedHeader(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => AppleDiscoverySourceSelectedHeader(
         name: name,
         onBack: onBack,
         chips: chips,
         icon: icon,
         trailing: trailing,
-      );
-    }
-    return DiscoverySourceColorsBuilder(
-      sourceId: sourceId,
-      name: name,
-      icon: icon,
-      builder: (BuildContext context, FushiCoverBlockColors colors) {
-        final Widget? tail = trailing;
-        return DecoratedBox(
-          decoration: ShapeDecoration(
-            color: colors.container,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(
-                fushiCoverBlockRadius(FushiCoverBlockSize.half, 72),
+      ),
+      material: (BuildContext context) {
+        return DiscoverySourceColorsBuilder(
+          sourceId: sourceId,
+          name: name,
+          icon: icon,
+          builder: (BuildContext context, FushiCoverBlockColors colors) {
+            final Widget? tail = trailing;
+            return DecoratedBox(
+              decoration: ShapeDecoration(
+                color: colors.container,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(
+                    fushiCoverBlockRadius(FushiCoverBlockSize.half, 72),
+                  ),
+                ),
               ),
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(4, 12, 16, 12),
-            child: Row(
-              children: <Widget>[
-                FushiTextButton.icon(
-                  key: const ValueKey<String>('discovery_source_back_to_all'),
-                  onPressed: onBack,
-                  style: TextButton.styleFrom(
-                    foregroundColor: colors.onContainer,
-                    minimumSize: const Size(48, 48),
-                  ),
-                  icon: const FushiIcon(FushiIcons.back),
-                  label: Text(t.discovery_all_sources),
-                ),
-                const SizedBox(width: 8),
-                DiscoverySourceGlyph(
-                  sourceId: sourceId,
-                  name: name,
-                  icon: icon,
-                  colors: colors,
-                  size: 36,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.fushiType.titleMedium.copyWith(
-                          height: 1.2,
-                          fontWeight: FontWeight.w700,
-                          color: colors.onContainer,
-                        ),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(4, 12, 16, 12),
+                child: Row(
+                  children: <Widget>[
+                    FushiTextButton.icon(
+                      key: const ValueKey<String>(
+                        'discovery_source_back_to_all',
                       ),
-                      if (chips.isNotEmpty) ...<Widget>[
-                        const SizedBox(height: 4),
-                        _ChipLine(chips: chips, colors: colors),
-                      ],
-                    ],
-                  ),
+                      onPressed: onBack,
+                      style: TextButton.styleFrom(
+                        foregroundColor: colors.onContainer,
+                        minimumSize: const Size(48, 48),
+                      ),
+                      icon: const FushiIcon(FushiIcons.back),
+                      label: Text(t.discovery_all_sources),
+                    ),
+                    const SizedBox(width: 8),
+                    DiscoverySourceGlyph(
+                      sourceId: sourceId,
+                      name: name,
+                      icon: icon,
+                      colors: colors,
+                      size: 36,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.fushiType.titleMedium.copyWith(
+                              height: 1.2,
+                              fontWeight: FontWeight.w700,
+                              color: colors.onContainer,
+                            ),
+                          ),
+                          if (chips.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 4),
+                            _ChipLine(chips: chips, colors: colors),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (tail != null) tail,
+                  ],
                 ),
-                if (tail != null) tail,
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );

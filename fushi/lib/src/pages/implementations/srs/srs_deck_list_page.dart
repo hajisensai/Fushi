@@ -134,6 +134,7 @@ import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
     show kFushiCoverBlockSpacing;
 import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'srs_deck_home.dart';
 part 'srs_deck_home_paired.dart';
 part 'srs_deck_home_rwkv.dart';
@@ -270,7 +271,7 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
   /// 页面卸载得比确认框弹出还早（框根本没弹）时撤回「本次启动已问过」，下次进复习页再问。
   Future<bool> _confirmFirstSync({required bool sync}) async {
     final AppModel app = ref.read(appProvider);
-    if (app.srsSync2MergeConfirmed) return true;
+    if (app.prefsRepo.srsSync2MergeConfirmed) return true;
     final SrsAppRuntime? runtime = sync
         ? ref.read(srsAppRuntimeProvider)
         : null;
@@ -282,7 +283,9 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
     final bool ok = await ensureSrsFirstSyncConfirmed(context, app, store);
     if (ok) {
       if (runtime != null) await runtime.syncNow();
-    } else if (sync && !app.srsSync2MergeConfirmed && !context.mounted) {
+    } else if (sync &&
+        !app.prefsRepo.srsSync2MergeConfirmed &&
+        !context.mounted) {
       _askedFirstSync = false;
     }
     return ok;
@@ -780,10 +783,21 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
     );
     final AsyncValue<SrsDeckListData?> data = ref.watch(srsDeckListProvider);
     final int conflicts = ref.watch(srsConflictCountProvider).valueOrNull ?? 0;
-    final bool apple = isGlassDesign(context);
     // 设计系统先分派（2026-11-24 用户拍板 Cupertino 方案 A）：Apple 走 srs/apple/ 的独立
-    // 布局，业务动作仍是本 State 这一份（[_AppleSrsHome] 直接调）；M3E 往下原样不动。
-    if (apple) return _buildAppleHome(context, data, conflicts);
+    // 布局，业务动作仍是本 State 这一份（[_AppleSrsHome] 直接调）。
+    return FushiSkinSwitch(
+      apple: (BuildContext context) =>
+          _buildAppleHome(context, data, conflicts),
+      material: (BuildContext context) =>
+          _buildMaterialHome(context, data, conflicts),
+    );
+  }
+
+  Widget _buildMaterialHome(
+    BuildContext context,
+    AsyncValue<SrsDeckListData?> data,
+    int conflicts,
+  ) {
     final SrsDeckListData? list = data.valueOrNull;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
@@ -800,16 +814,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
           onIntercept: () => _back(list),
           child: FushiPageScaffold(
             title: title,
-            leading: apple && nested
-                ? FushiIconButton(
-                    key: const ValueKey<String>('srs_home_back'),
-                    icon: FushiIcons.back,
-                    tooltip: MaterialLocalizations.of(
-                      context,
-                    ).backButtonTooltip,
-                    onTap: () => _back(list),
-                  )
-                : null,
             header: masthead
                 ? _buildMasthead(
                     context,
@@ -819,8 +823,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
                     nested: nested,
                     onBack: () => _back(list),
                   )
-                : apple
-                ? null
                 : _buildTopBar(
                     context,
                     conflicts,
@@ -828,9 +830,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
                     nested: nested,
                     onBack: () => _back(list),
                   ),
-            actions: apple && !masthead
-                ? _buildAppleActions(conflicts)
-                : const <Widget>[],
             body: Builder(
               builder: (BuildContext context) => AnimatedSwitcher(
                 duration: fushiMotionDuration(context, FushiMotion.short),

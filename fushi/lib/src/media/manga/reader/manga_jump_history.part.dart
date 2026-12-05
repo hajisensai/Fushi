@@ -47,8 +47,7 @@ extension _MangaJumpBack on _MangaFushiPageState {
   }) {
     if (_jumpHistoryRestoring || _switchingChapter || !mounted) return;
     if (targetPage != null &&
-        MangaFushiPage.spreadIndexForPage(_spreads, targetPage) ==
-            _currentSpread) {
+        mangaSpreadIndexForPage(_spreads, targetPage) == _currentSpread) {
       return;
     }
     final MangaJumpPoint? here = _currentMangaJumpPoint();
@@ -90,7 +89,15 @@ extension _MangaJumpBack on _MangaFushiPageState {
     }
   }
 
-  Future<void> _restoreMangaJumpPoint(MangaJumpPoint point) async {
+  /// 跳回历史里的一个落点（可能跨章）：一次导航边界（[guardMangaChapterNavigation]）。
+  Future<void> _restoreMangaJumpPoint(MangaJumpPoint point) =>
+      guardMangaChapterNavigation(
+        'restoreJumpPoint',
+        () => _restoreMangaJumpPointUnguarded(point),
+        mounted: () => mounted,
+      );
+
+  Future<void> _restoreMangaJumpPointUnguarded(MangaJumpPoint point) async {
     final String? chapterKey = point.chapterKey;
     if (chapterKey != null && chapterKey != _shelfChapterKey) {
       final OnlineMangaLibraryEntry? entry = _shelfEntry;

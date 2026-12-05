@@ -37,6 +37,8 @@ import 'package:fushi/src/pages/implementations/music/music_cover.dart'
 
 import '../helpers/cover_block_title_finder.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
 
 MusicTracksCompanion _track(
   String uid,
@@ -47,7 +49,7 @@ MusicTracksCompanion _track(
   int bitDepth = 24,
 }) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: '/m/$uid.flac',
+  path: rootRegistry.toStored('/m/$uid.flac'),
   title: 'Song $uid',
   albumUid: Value<String?>(album),
   artistCredit: const Value<String?>('Singer'),
@@ -101,18 +103,21 @@ Future<FushiDatabase> _seed() async {
 }
 
 Future<void> _pump(WidgetTester tester, AppModel app, Widget home) async {
+  await ensureMemoryPrefs(app, tester: tester);
   LocaleSettings.setLocale(AppLocale.en);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [appProvider.overrideWith((Ref ref) => app)],
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: ThemeData(useMaterial3: true),
-          builder: (BuildContext context, Widget? child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(disableAnimations: true),
-            child: child!,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: ThemeData(useMaterial3: true),
+            builder: (BuildContext context, Widget? child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            ),
+            home: Scaffold(body: home),
           ),
-          home: Scaffold(body: home),
         ),
       ),
     ),
@@ -122,6 +127,7 @@ Future<void> _pump(WidgetTester tester, AppModel app, Widget home) async {
 
 /// 没装任何插件的插件管理器：根目录不存在，列表恒空，不碰磁盘。
 MusicPluginManager _noPlugins() => MusicPluginManager(
+  ensureWritable: (String _) {},
   rootDir: Directory(
     '${Directory.systemTemp.path}/fushi-music-library-test-no-plugins',
   ),
@@ -533,7 +539,7 @@ void main() {
         tracks: <MusicTracksCompanion>[
           MusicTracksCompanion.insert(
             trackUid: 'drama',
-            path: '/m/drama.flac',
+            path: rootRegistry.toStored('/m/drama.flac'),
             title: 'Drama 1',
             durationMs: const Value<int?>(40 * 60000),
             fileMtimeAt: 1,
@@ -700,10 +706,12 @@ void main() {
       final List<MusicTrackRow> tracks = <MusicTrackRow>[
         for (final MusicTrackRow r in snap.tracksOfAlbum(album.albumUid))
           r.copyWith(
-            path: localFiles
-                ? '${Directory.systemTemp.path}${Platform.pathSeparator}'
-                      '${r.trackUid}.flac'
-                : 'https://example.invalid/${r.trackUid}.flac',
+            path: rootRegistry.toStored(
+              localFiles
+                  ? '${Directory.systemTemp.path}${Platform.pathSeparator}'
+                        '${r.trackUid}.flac'
+                  : 'https://example.invalid/${r.trackUid}.flac',
+            ),
           ),
       ];
       await _pump(tester, app, MusicAlbumPage(album: album, tracks: tracks));

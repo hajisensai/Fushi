@@ -6,12 +6,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/pages/implementations/home_dictionary_page.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/library_fixture.dart';
 import 'test_helpers.dart';
@@ -198,9 +197,11 @@ void main() {
 
       // ── Phase 4: Exercise the real in-app nested popup host ──
 
-      final bool originalBottomDocked = appModel.popupBottomDocked;
-      await appModel.setPopupBottomDocked(false);
-      addTearDown(() => appModel.setPopupBottomDocked(originalBottomDocked));
+      final bool originalBottomDocked = appModel.prefsRepo.popupBottomDocked;
+      await appModel.prefsRepo.setPopupBottomDocked(false);
+      addTearDown(
+        () => appModel.prefsRepo.setPopupBottomDocked(originalBottomDocked),
+      );
       final int popupMatches = await popupDebug.debugOpenPopup('testword');
       expect(popupMatches, greaterThan(0));
 
@@ -240,7 +241,9 @@ void main() {
       );
       expect(
         popupDebug.debugTopPopupAutoFitHeight!,
-        lessThan(appModel.popupMaxHeight * appModel.appUiScale),
+        lessThan(
+          appModel.prefsRepo.popupMaxHeight * appModel.themeNotifier.appUiScale,
+        ),
         reason:
             'single generated entry must shrink below the configured max '
             'instead of leaving the reported blank lower half',

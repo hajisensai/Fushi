@@ -84,9 +84,11 @@ void main() {
       );
       // 派生自真实客户端的 youtubeCaptionTracks，无独立可失步状态。
       expect(
-        subtitleSrc.contains('client.youtubeCaptionTracks'),
+        subtitleSrc.contains(
+          '_backend.capability<UrlStreamVideoClient>()?.youtubeCaptionTracks',
+        ),
         isTrue,
-        reason: '列表必须派生自 client.youtubeCaptionTracks',
+        reason: '列表必须派生自来源客户端的 youtubeCaptionTracks',
       );
     });
 
@@ -106,10 +108,10 @@ void main() {
     test('「关闭」高亮判据保持 isOff 或 remote-null（trackKey 非空 → 关闭不被误选）', () {
       expect(
         subtitleSrc.contains(
-              'SubtitleSource.isOff(_currentSubtitleSource) ||',
+              'SubtitleTrackRef.parse(_currentSubtitleSource)',
             ) &&
             subtitleSrc.contains(
-              '(_isRemote && _currentSubtitleSource == null)',
+              '(_backend.remote != null && _currentSubtitleSource == null)',
             ),
         isTrue,
         reason:
@@ -132,7 +134,10 @@ void main() {
         'List<Widget> _buildSecondarySubtitleRows(',
       );
       expect(start, greaterThanOrEqualTo(0));
-      final int remote = subtitleSrc.indexOf('if (_isRemote) {', start);
+      final int remote = subtitleSrc.indexOf(
+        'if (_backend.remote != null) {',
+        start,
+      );
       final int local = subtitleSrc.indexOf(
         'if (_subtitleMenuLoading)',
         remote,
@@ -322,10 +327,18 @@ void main() {
       expect(translated.cueDownloadUrl.contains('tlang=zh'), isTrue);
     });
 
-    test('合成 trackKey 不被 SubtitleSource.isOff 误判为「关闭」', () {
-      expect(SubtitleSource.isOff('youtube:captions:ja:human'), isFalse);
-      expect(SubtitleSource.isOff(SubtitleSource.offSentinel), isTrue);
-      expect(SubtitleSource.isOff(null), isFalse);
+    test('合成 trackKey 不被解码成 SubtitleTrackOff（误判为「关闭」）', () {
+      expect(
+        (SubtitleTrackRef.parse('youtube:captions:ja:human')
+            is SubtitleTrackOff),
+        isFalse,
+      );
+      expect(
+        (SubtitleTrackRef.parse(const SubtitleTrackOff().persisted)
+            is SubtitleTrackOff),
+        isTrue,
+      );
+      expect((SubtitleTrackRef.parse(null) is SubtitleTrackOff), isFalse);
     });
   });
 }

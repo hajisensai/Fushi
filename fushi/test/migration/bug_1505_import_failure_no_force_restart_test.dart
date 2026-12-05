@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-1505 守卫：迁移导入失败时，**页面不许被强制重启带走**，失败原因必须落盘，
 /// 且关库之前必须把后台写手停掉。
 ///
@@ -114,10 +116,23 @@ void main() {
       final String runtime = File(
         'lib/src/media/downloads/video_download_pipeline_runtime.dart',
       ).readAsStringSync();
+      // 管线 + 订阅已收成引擎的 DownloadRuntime（7d7cf3d930）：宿主运行时把上界交给它，
+      // 它再原样交给管线。两跳都钉住。
       expect(
         runtime,
-        contains('await pipeline.dispose(drainTimeout: _drainTimeout());'),
-        reason: '上界原样传给管线，不在运行时里写死',
+        contains('await downloads.dispose(drainTimeout: _drainTimeout());'),
+        reason: '上界原样传给下载运行时，不在宿主运行时里写死',
+      );
+      final String downloadRuntime = File(
+        '../packages/fushi_engine/lib/media/video/download/download_runtime.dart',
+      ).readAsStringSync();
+      expect(
+        methodBody(
+          downloadRuntime,
+          'Future<void> dispose({Duration? drainTimeout}) async',
+        ),
+        contains('await pipeline.dispose(drainTimeout: drainTimeout);'),
+        reason: '上界原样传给管线，不在引擎运行时里写死',
       );
     });
   });

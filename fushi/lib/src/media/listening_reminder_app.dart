@@ -41,7 +41,7 @@ class ListeningReminderPlayers {
         video ?? companionVideoPlayback;
     return ListeningReminderPlayers(<ListeningReminderPlayer>[
       ListeningReminderPlayer(
-        isPlaying: () => app.musicSession.engine.isPlaying,
+        isPlaying: () => app.musicSession.engine.playIntent,
         pause: () => app.musicSession.engine.pause(),
       ),
       ListeningReminderPlayer(
@@ -78,8 +78,9 @@ final Provider<ListeningReminderService> listeningReminderProvider =
       final AppModel app = ref.read(appProvider);
       final ListeningReminderPlayers players = ListeningReminderPlayers.of(app);
       final ListeningReminderService service = ListeningReminderService(
-        enabled: () => app.listeningReminderEnabled,
-        threshold: () => Duration(minutes: app.listeningReminderMinutes),
+        enabled: () => app.prefsRepo.listeningReminderEnabled,
+        threshold: () =>
+            Duration(minutes: app.prefsRepo.listeningReminderMinutes),
         isPlaying: () => players.anyPlaying,
         onReminder: () => _deliverListeningReminder(app, players),
         settings: app.prefsRepo,
@@ -94,7 +95,7 @@ Future<void> _deliverListeningReminder(
   AppModel app,
   ListeningReminderPlayers players,
 ) async {
-  final int minutes = app.listeningReminderMinutes;
+  final int minutes = app.prefsRepo.listeningReminderMinutes;
   final bool foreground =
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
   final BuildContext? context = app.navigatorKey.currentContext;
@@ -110,7 +111,7 @@ Future<void> _deliverListeningReminder(
       await applyListeningReminderChoice(
         choice,
         players: players,
-        turnOff: () => app.setListeningReminderEnabled(value: false),
+        turnOff: () => app.prefsRepo.setListeningReminderEnabled(value: false),
       );
     } finally {
       _dialogOpen = false;
@@ -200,7 +201,7 @@ Future<void> enableListeningReminder(
   AppModel app, {
   required bool value,
 }) async {
-  await app.setListeningReminderEnabled(value: value);
+  await app.prefsRepo.setListeningReminderEnabled(value: value);
   if (!value) return;
   final UpdateNotifier notifier = app.systemNotifier;
   if (!await notifier.ensureReady()) return;

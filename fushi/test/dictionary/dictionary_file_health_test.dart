@@ -130,7 +130,6 @@ void main() {
       final String full = p.join(tmp.path, 'full');
       _writeDictFiles(full);
       expect(await dictionaryFilesComplete(full), isTrue);
-      expect(dictionaryFilesCompleteSync(full), isTrue);
 
       final String legacy = p.join(tmp.path, 'legacy');
       Directory(legacy).createSync();
@@ -142,7 +141,6 @@ void main() {
       final String noBlobs = p.join(tmp.path, 'noBlobs');
       _writeDictFiles(noBlobs, blobs: false);
       expect(await dictionaryFilesComplete(noBlobs), isFalse);
-      expect(dictionaryFilesCompleteSync(noBlobs), isFalse);
 
       final String empty = p.join(tmp.path, 'empty');
       Directory(empty).createSync();
@@ -269,7 +267,7 @@ void main() {
         ..wireLocalAudioForTesting(prefsRepo: prefsRepo, databaseDirectory: tmp)
         ..wireDatabaseForTesting(db, dictionaryRepository: dictRepo)
         ..wireDictionaryResourceDirectoryForTesting(resourceRoot);
-      FushiDicts.dropPendingForTest();
+      await FushiDicts.shutdown();
     }
 
     setUp(() async {
@@ -284,8 +282,8 @@ void main() {
       await dictRepo.loadFromDb();
       final String? prevCacheDir = FushiDicts.unionFilterCacheDirectory;
       FushiDicts.unionFilterCacheDirectory = p.join(tmp.path, 'cache');
-      addTearDown(() {
-        FushiDicts.dropPendingForTest();
+      addTearDown(() async {
+        await FushiDicts.shutdown();
         FushiDicts.unionFilterCacheDirectory = prevCacheDir;
       });
     });

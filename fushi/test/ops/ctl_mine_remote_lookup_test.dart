@@ -31,6 +31,15 @@ class _HostLookup implements FushiRemoteLookupService {
   final List<String> terms = <String>[];
 
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,
@@ -169,7 +178,7 @@ void main() {
       if (route.method != method) continue;
       final Map<String, String>? params = route.match(path);
       if (params == null) continue;
-      return route.handler(
+      return route.invoke(
         CtlCall(
           method: method,
           path: path,

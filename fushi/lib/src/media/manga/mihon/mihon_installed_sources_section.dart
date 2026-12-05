@@ -8,17 +8,14 @@ import 'package:fushi/src/media/manga/mihon/mihon_extension_uninstall.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_preferences_dialog.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
-import 'package:fushi/src/media/media_search_text.dart';
+import 'package:fushi/src/media/online/host/online_installed_sources_section.dart';
 import 'package:fushi/src/media/online/installed_online_source_row.dart';
 import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
-import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
-import 'package:fushi/src/utils/components/fushi_search.dart';
-import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 /// 同一扩展、同名的一组源——一般是同一站点的多个语言版本（E-Hentai 一个扩展
@@ -130,46 +127,6 @@ class MihonInstalledSourcesSection extends StatefulWidget {
 
 class _MihonInstalledSourcesSectionState
     extends State<MihonInstalledSourcesSection> {
-  /// 已安装在线源列表的搜索（BUG-2479）：源一多，找「要登录的那一个」得翻半天。
-  final TextEditingController _searchController = TextEditingController();
-  String _searchQuery = '';
-
-  /// 状态 / 语言筛选（只影响显示）。
-  OnlineSourceStatusFilter _status = OnlineSourceStatusFilter.all;
-  String? _language;
-
-  /// 拖拽落点后、回写完成前的乐观顺序（行身份 [_keyOf]）；null = 用 manager 的。
-  List<String>? _pendingOrder;
-
-  /// 每次提交排序意图 +1：只有最新一次意图结束时才撤掉乐观顺序
-  /// （HBK-AUDIT-016：先前的保存先完成时不能把显示弹回中间态）。
-  int _reorderGeneration = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.manager.addListener(_changed);
-  }
-
-  @override
-  void didUpdateWidget(covariant MihonInstalledSourcesSection oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (identical(oldWidget.manager, widget.manager)) return;
-    oldWidget.manager.removeListener(_changed);
-    widget.manager.addListener(_changed);
-  }
-
-  @override
-  void dispose() {
-    widget.manager.removeListener(_changed);
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  void _changed() {
-    if (mounted) setState(() {});
-  }
-
   Future<void> _clearSourceData(MangaOnlineSourceRow source) async {
     final bool confirmed = await showFushiConfirmDialog(
       context: context,
@@ -274,88 +231,6 @@ class _MihonInstalledSourcesSectionState
   /// 行身份：同一扩展包可提供多个源。
   static String _keyOf(MangaOnlineSourceRow source) =>
       '${source.extensionPackage}#${source.sourceId}';
-
-  /// 当前显示用的完整顺序：拖拽落点后、manager 回写完成前先按用户排出的顺序
-  /// 显示（避免松手后先弹回旧序再跳到新序）。
-  List<MangaOnlineSourceRow> _orderedSources() {
-    final List<MangaOnlineSourceRow> rows = widget.manager.sources;
-    final List<String>? pending = _pendingOrder;
-    if (pending == null) return rows;
-    final Map<String, MangaOnlineSourceRow> byKey =
-        <String, MangaOnlineSourceRow>{
-          for (final MangaOnlineSourceRow row in rows) _keyOf(row): row,
-        };
-    final Set<String> listed = pending.toSet();
-    return <MangaOnlineSourceRow>[
-      for (final String key in pending)
-        if (byKey[key] case final MangaOnlineSourceRow row) row,
-      for (final MangaOnlineSourceRow row in rows)
-        if (!listed.contains(_keyOf(row))) row,
-    ];
-  }
-
-  /// 把一组（置顶组 / 其余组）的新顺序拼回完整列表（置顶组在前），批量回写
-  /// `sort_order`。合组的行按成员原顺序整体挪动。
-  Future<void> _reorderGroup(
-    List<MihonSourceGroup> groups, {
-    required bool pinned,
-  }) async {
-    final List<MangaOnlineSourceRow> group = <MangaOnlineSourceRow>[
-      for (final MihonSourceGroup g in groups) ...g.members,
-    ];
-    final List<MangaOnlineSourceRow> all = _orderedSources();
-    final List<MangaOnlineSourceRow> otherGroup = <MangaOnlineSourceRow>[
-      for (final MangaOnlineSourceRow row in all)
-        if (row.pinned != pinned) row,
-    ];
-    final List<MangaOnlineSourceRow> full = pinned
-        ? <MangaOnlineSourceRow>[...group, ...otherGroup]
-        : <MangaOnlineSourceRow>[...otherGroup, ...group];
-    final int generation = ++_reorderGeneration;
-    setState(() {
-      _pendingOrder = <String>[
-        for (final MangaOnlineSourceRow row in full) _keyOf(row),
-      ];
-    });
-    try {
-      await widget.manager.reorderSources(full);
-    } on Object catch (error, stack) {
-      if (mounted) {
-        FushiToast.show(
-          msg: describeOnlineSourceError(
-            error,
-            logTag: 'MihonInstalledSources.reorder',
-            stackTrace: stack,
-          ),
-          severity: ToastSeverity.error,
-        );
-      }
-    } finally {
-      if (mounted && generation == _reorderGeneration) {
-        setState(() => _pendingOrder = null);
-      }
-    }
-  }
-
-  /// 菜单里的「上移 / 下移」：与拖拽同一条回写路径，只在本组内挪一格。
-  Future<void> _moveWithinGroup(
-    MihonSourceGroup source,
-    List<MihonSourceGroup> group,
-    int delta,
-  ) async {
-    final int index = group.indexWhere(
-      (MihonSourceGroup row) => _groupKeyOf(row) == _groupKeyOf(source),
-    );
-    final int target = index + delta;
-    if (index < 0 || target < 0 || target >= group.length) return;
-    final List<MihonSourceGroup> reordered = List<MihonSourceGroup>.of(group);
-    final MihonSourceGroup moved = reordered.removeAt(index);
-    reordered.insert(target, moved);
-    await _reorderGroup(reordered, pinned: source.pinned);
-  }
-
-  /// 合组行的身份：代表行的身份（单源组与旧行 key 完全一致）。
-  static String _groupKeyOf(MihonSourceGroup group) => _keyOf(group.lead);
 
   /// 组开关：把每个与目标不同的成员逐个写成 [value]。
   Future<void> _setGroupEnabled(MihonSourceGroup group, bool value) async {
@@ -469,193 +344,6 @@ class _MihonInstalledSourcesSectionState
     }
   }
 
-  bool get _searching => _searchQuery.trim().isNotEmpty;
-
-  bool get _filtering =>
-      _status != OnlineSourceStatusFilter.all || _language != null;
-
-  /// 搜索按名称 / 语言 / 扩展名 / 扩展包名匹配，走全应用统一的归一化（不用裸 contains）；
-  /// 再叠状态 / 语言筛选。只影响显示。
-  List<MangaOnlineSourceRow> _visible(List<MangaOnlineSourceRow> rows) =>
-      filterByMediaSearch<MangaOnlineSourceRow>(
-            rows,
-            _searchQuery,
-            (MangaOnlineSourceRow source) => <String>[
-              source.name,
-              source.language,
-              _extensionOf(source)?.name ?? '',
-              source.extensionPackage,
-            ],
-          )
-          .where(
-            (MangaOnlineSourceRow source) => matchesOnlineSourceFilter(
-              enabled: source.enabled,
-              language: source.language,
-              status: _status,
-              languageFilter: _language,
-            ),
-          )
-          .toList();
-
-  Widget _buildSearchRow() => Row(
-    children: <Widget>[
-      Expanded(
-        child: FushiSearchBar(
-          fieldKey: const ValueKey<String>('mihon_sources_search_field'),
-          controller: _searchController,
-          hintText: t.mihon_sources_search_hint,
-          onQueryChanged: (String value) =>
-              setState(() => _searchQuery = value),
-        ),
-      ),
-      const SizedBox(width: 8),
-      // 「按下载量排序」（BUG-2481）：M3E tonal 图标按钮。
-      FushiIconButtonControl.filledTonal(
-        key: const ValueKey<String>('mihon_sources_sort_by_downloads'),
-        tooltip: t.mihon_sources_sort_by_downloads,
-        onPressed: () => unawaited(_sortSourcesByDownloads()),
-        icon: const FushiIcon(FushiIcons.sort),
-      ),
-    ],
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final List<MangaOnlineSourceRow> all = _orderedSources();
-    final List<MangaOnlineSourceRow> pinnedAll = <MangaOnlineSourceRow>[
-      for (final MangaOnlineSourceRow row in all)
-        if (row.pinned) row,
-    ];
-    final List<MangaOnlineSourceRow> restAll = <MangaOnlineSourceRow>[
-      for (final MangaOnlineSourceRow row in all)
-        if (!row.pinned) row,
-    ];
-    final bool narrowed = _searching || _filtering;
-    // 同扩展同名的语言版本合成一行（先筛后合：语言筛选只留匹配的语言版本）。
-    final List<MihonSourceGroup> pinned = groupMihonSources(
-      narrowed ? _visible(pinnedAll) : pinnedAll,
-    );
-    final List<MihonSourceGroup> rest = groupMihonSources(
-      narrowed ? _visible(restAll) : restAll,
-    );
-    // 筛选后的顺序不是真实顺序：不可拖、菜单里不出上移 / 下移。
-    final bool reorderable = !narrowed;
-    final String? emptyLabel = widget.emptyLabel;
-    final List<String> languages = onlineSourceLanguages(
-      all.map((MangaOnlineSourceRow row) => row.language),
-    );
-    // 无置顶且没有内置行时整段只有一组，不必再挂「全部来源」小标题。
-    final bool showAllHeader = pinned.isNotEmpty || widget.leading.isNotEmpty;
-    return FushiEntranceScope(
-      replayKey: '${_status.name}|$_language',
-      child: SliverMainAxisGroup(
-        slivers: <Widget>[
-          SliverToBoxAdapter(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                _buildSearchRow(),
-                if (all.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 8),
-                  OnlineSourcesFilterBar(
-                    status: _status,
-                    language: _language,
-                    languages: languages,
-                    onChanged:
-                        (OnlineSourceStatusFilter status, String? language) =>
-                            setState(() {
-                              _status = status;
-                              _language = language;
-                            }),
-                  ),
-                  if (narrowed && all.length > 1)
-                    const OnlineSourcesReorderDisabledHint(),
-                ],
-                const SizedBox(height: 12),
-                ...widget.leading,
-              ],
-            ),
-          ),
-          if (all.isEmpty && emptyLabel != null)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                child: FushiPlaceholderMessage(
-                  icon: FushiIcons.browserExtension,
-                  message: emptyLabel,
-                  action: switch (widget.onBrowseExtensions) {
-                    final VoidCallback onTap => FushiFilledButton.icon(
-                      key: const ValueKey<String>(
-                        'mihon_sources_browse_extensions',
-                      ),
-                      onPressed: onTap,
-                      icon: const FushiIcon(FushiIcons.browserExtension),
-                      label: Text(t.online_sources_browse_extensions),
-                    ),
-                    null => null,
-                  },
-                ),
-              ),
-            )
-          else if (narrowed && all.isNotEmpty && pinned.isEmpty && rest.isEmpty)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                child: FushiPlaceholderMessage(
-                  icon: FushiIcons.searchOff,
-                  message: t.no_search_results,
-                ),
-              ),
-            )
-          else ...<Widget>[
-            if (pinned.isNotEmpty)
-              InstalledSourcesGroup<MihonSourceGroup>(
-                key: const ValueKey<String>('mihon_sources_pinned_group'),
-                header: t.online_sources_pinned_header,
-                items: pinned,
-                keyOf: _groupKeyOf,
-                reorderable: reorderable,
-                onReorder: (List<MihonSourceGroup> reordered) =>
-                    unawaited(_reorderGroup(reordered, pinned: true)),
-                rowBuilder: _rowBuilder(pinned, reorderable: reorderable),
-              ),
-            if (rest.isNotEmpty)
-              InstalledSourcesGroup<MihonSourceGroup>(
-                key: const ValueKey<String>('mihon_sources_all_group'),
-                header: showAllHeader ? t.online_sources_all_header : null,
-                items: rest,
-                keyOf: _groupKeyOf,
-                reorderable: reorderable,
-                entranceOffset: pinned.length,
-                onReorder: (List<MihonSourceGroup> reordered) =>
-                    unawaited(_reorderGroup(reordered, pinned: false)),
-                rowBuilder: _rowBuilder(rest, reorderable: reorderable),
-              ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  InstalledSourceRowBuilder<MihonSourceGroup> _rowBuilder(
-    List<MihonSourceGroup> group, {
-    required bool reorderable,
-  }) =>
-      (
-        BuildContext context,
-        MihonSourceGroup source,
-        int index,
-        int count,
-        bool dragEnabled,
-      ) => _buildRow(
-        source,
-        group,
-        index: index,
-        count: count,
-        reorderable: reorderable,
-        dragEnabled: dragEnabled,
-      );
-
   /// 一行：开关 + 名称 + 语言 tag · 扩展名（与源名不同时；包名截断没有信息量，
   /// 包名改放在「卸载扩展」的确认框里）；行尾「来源偏好」+「⋯」菜单，宽窄同形
   /// （此前宽行铺开六个图标按钮、窄行才收菜单，两种形态各有一套 bug）。
@@ -667,13 +355,10 @@ class _MihonInstalledSourcesSectionState
   /// 先选语言、「来源偏好」先选语言、菜单多一项「语言」逐语言启停；置顶 / 排序 /
   /// 清数据作用于整组。
   Widget _buildRow(
+    BuildContext context,
     MihonSourceGroup group,
-    List<MihonSourceGroup> siblings, {
-    required int index,
-    required int count,
-    required bool reorderable,
-    required bool dragEnabled,
-  }) {
+    InstalledSourceRowSlot slot,
+  ) {
     final MangaOnlineSourceRow source = group.lead;
     final void Function(MangaOnlineSourceRow source)? open =
         widget.onOpenSource;
@@ -708,22 +393,7 @@ class _MihonInstalledSourcesSectionState
         icon: group.pinned ? FushiIcons.filled(FushiIcons.pin) : FushiIcons.pin,
         onTap: () => unawaited(_setGroupPinned(group, !group.pinned)),
       ),
-      if (reorderable) ...<OnlineSourceMenuAction>[
-        OnlineSourceMenuAction(
-          label: t.mihon_source_move_up,
-          icon: FushiIcons.expandLess,
-          onTap: index == 0
-              ? null
-              : () => unawaited(_moveWithinGroup(group, siblings, -1)),
-        ),
-        OnlineSourceMenuAction(
-          label: t.mihon_source_move_down,
-          icon: FushiIcons.expandMore,
-          onTap: index == count - 1
-              ? null
-              : () => unawaited(_moveWithinGroup(group, siblings, 1)),
-        ),
-      ],
+      ...slot.moveActions,
       OnlineSourceMenuAction(
         label: t.mihon_source_clear_data,
         icon: FushiIcons.deleteSweep,
@@ -743,8 +413,8 @@ class _MihonInstalledSourcesSectionState
         ),
     ];
     return InstalledOnlineSourceRow(
-      index: index,
-      count: count,
+      index: slot.index,
+      count: slot.count,
       rowKey: ValueKey<String>(
         'mihon_source_row_${source.extensionPackage}_${source.sourceId}',
       ),
@@ -776,7 +446,48 @@ class _MihonInstalledSourcesSectionState
         'mihon_source_menu_${source.extensionPackage}_${source.sourceId}',
       ),
       menuActions: actions,
-      dragEnabled: dragEnabled,
+      dragEnabled: slot.dragEnabled,
     );
   }
+
+  /// 「按下载量排序」（BUG-2481）：M3E tonal 图标按钮，挂在搜索框行尾。
+  Widget _sortByDownloadsButton() => FushiIconButtonControl.filledTonal(
+    key: const ValueKey<String>('mihon_sources_sort_by_downloads'),
+    tooltip: t.mihon_sources_sort_by_downloads,
+    onPressed: () => unawaited(_sortSourcesByDownloads()),
+    icon: const FushiIcon(FushiIcons.sort),
+  );
+
+  /// 列表机制（搜索 / 筛选 / 置顶分组 / 乐观拖拽重排 / 空态）全在共用的
+  /// [OnlineInstalledSourcesSection]；这里只提供 Mihon 的合组、行与菜单。
+  @override
+  Widget build(BuildContext context) =>
+      OnlineInstalledSourcesSection<MangaOnlineSourceRow, MihonSourceGroup>(
+        host: widget.manager,
+        leading: widget.leading,
+        searchTrailing: <Widget>[_sortByDownloadsButton()],
+        onBrowseExtensions: widget.onBrowseExtensions,
+        spec: InstalledSourcesSpec<MangaOnlineSourceRow, MihonSourceGroup>(
+          keyPrefix: 'mihon',
+          rows: () => widget.manager.sources,
+          keyOf: _keyOf,
+          isPinned: (MangaOnlineSourceRow source) => source.pinned,
+          isEnabled: (MangaOnlineSourceRow source) => source.enabled,
+          languageOf: (MangaOnlineSourceRow source) => source.language,
+          // 搜索按名称 / 语言 / 扩展名 / 扩展包名匹配。
+          searchTermsOf: (MangaOnlineSourceRow source) => <String>[
+            source.name,
+            source.language,
+            _extensionOf(source)?.name ?? '',
+            source.extensionPackage,
+          ],
+          // 同扩展同名的语言版本合成一行。
+          group: groupMihonSources,
+          membersOf: (MihonSourceGroup group) => group.members,
+          reorder: widget.manager.reorderSources,
+          rowBuilder: _buildRow,
+          emptyIcon: FushiIcons.browserExtension,
+          emptyLabel: widget.emptyLabel,
+        ),
+      );
 }

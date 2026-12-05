@@ -1107,7 +1107,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList> {
               coverPath: entries[i]
                   .playItem(widget.albums, trackPathOf: _trackPathOf)
                   ?.coverPath,
-              embeddedFromPath: track.path,
+              embeddedFromPath: rootRegistry.localPathOrEmpty(track.path),
               durationText: musicTrackTimeLabel(track.durationMs, resume),
               playing: playing,
               onTap: tap,
@@ -1199,7 +1199,7 @@ Map<String, String> musicLocalTrackPathsOf(List<MusicLibraryEntry> entries) =>
     <String, String>{
       for (final MusicLibraryEntry e in entries)
         if (e case MusicLocalEntry(:final MusicTrackRow track))
-          track.trackUid: track.path,
+          track.trackUid: rootRegistry.localPathOrEmpty(track.path),
     };
 
 /// 本地曲目行用哪张封面：与专辑网格 / 「继续收听」同一来源——专辑的目录封面
@@ -1217,12 +1217,8 @@ MusicTrackCoverSource musicLocalTrackCoverOf(
 );
 
 /// 当前的断点续播模式（设置 `music_resume_mode`）；设置里切档时调用方跟着重建。
-MusicResumeMode watchMusicResumeMode(WidgetRef ref) => ref.watch(
-  appProvider.select(
-    (AppModel a) =>
-        a.isPreferencesReady ? a.musicResumeMode : MusicResumeMode.longTracks,
-  ),
-);
+MusicResumeMode watchMusicResumeMode(WidgetRef ref) =>
+    ref.watch(appProvider.select((AppModel a) => a.prefsRepo.musicResumeMode));
 
 /// [track] 点开会从哪接着放（与打开时同一判据）；null = 从头（不显示进度）。
 Duration? musicTrackResumeOf(

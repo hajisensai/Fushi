@@ -1,3 +1,5 @@
+// tests-for-changes: ci/patches/git/**
+// tests-for-changes: ci/patches/hosted/**
 // Patched third-party pub packages, isolated per checkout.
 //
 //   dart fushi/tool/patched_pub.dart sync    # heal the pub cache + link (bootstrap / prepare / CI)
@@ -16,9 +18,11 @@
 //
 // How: the root pubspec.yaml overrides every patched package with a path
 // dependency on `.dart_tool/fushi_patched/<name>` (a git repository's packages:
-// `.dart_tool/fushi_patched/<repo>/<subdir>`). That path is a link this tool
-// points at an immutable, content-addressed copy in a machine-wide store
-// outside the pub cache: `<store>/<name>-<version>-<hash>` = the verified
+// `.dart_tool/fushi_patched/<repo>/<subdir>`). That path is this checkout's
+// view of an immutable, content-addressed copy in a machine-wide store
+// outside the pub cache -- a symlink to it on macOS / Linux, a full copy of
+// it on Windows ([placeEntry]: Windows' RedirectionGuard refuses junctions a
+// standard account made, BUG-5805): `<store>/<name>-<version>-<hash>` = the verified
 // upstream archive (git: the pinned commit) + the overlay in ci/patches, where
 // <hash> covers the upstream identity and every overlay file. An entry is
 // built in a temp dir and renamed into place, so it exists only complete and
@@ -137,7 +141,8 @@ class PatchedPubEnv {
     required this.hostedUrl,
     this.log = _stdoutLog,
     this.httpStall = const Duration(seconds: 60),
-  }) {
+    bool? copyEntries,
+  }) : copyEntries = copyEntries ?? Platform.isWindows {
     if (_isWithin(pubCache, store) || _samePath(pubCache, store)) {
       throw PatchedPubException(
         'the patched-package store ($store) must not be inside the pub cache ($pubCache)',
@@ -168,6 +173,11 @@ class PatchedPubEnv {
   /// A download with no progress for this long fails (instead of hanging
   /// while it holds its temp build and the store's shared lock).
   final Duration httpStall;
+
+  /// Whether a checkout gets a full copy of each store entry instead of a
+  /// symlink to it ([placeEntry]). Windows always copies; tests set it to
+  /// cover both layouts on any host.
+  final bool copyEntries;
 }
 
 void _stdoutLog(String line) => stdout.writeln(line);
@@ -271,15 +281,15 @@ List<PatchTarget> readTargets(String repoRoot) {
       '$repoRoot/ci/patches/hosted',
       '$link-',
     );
-    final List<Directory> git = _dirsWithPrefix(
+    final List<Directory> gitDirs = _dirsWithPrefix(
       '$repoRoot/ci/patches/git',
       '$link-',
     );
-    if (hosted.length + git.length != 1) {
+    if (hosted.length + gitDirs.length != 1) {
       throw PatchedPubException(
         'pubspec.yaml overrides a package with path $kLinkDir/$link, which needs exactly one '
         'ci/patches/hosted/$link-<version>/ or ci/patches/git/$link-<sha>/ (found '
-        '${<Directory>[...hosted, ...git].map(_baseName).join(', ')})',
+        '${<Directory>[...hosted, ...gitDirs].map(_baseName).join(', ')})',
       );
     }
     if (hosted.isNotEmpty) {
@@ -295,41 +305,46 @@ List<PatchTarget> readTargets(String repoRoot) {
         HostedTarget(link, hosted.single, id.substring(link.length + 1), sha),
       );
     } else {
-      final String sha = _baseName(git.single).substring(link.length + 1);
+      final String sha = _baseName(gitDirs.single).substring(link.length + 1);
       targets.add(
-        GitTarget(link, git.single, sha, gitUrlFor(repoRoot, link, sha)),
+        GitTarget(link, gitDirs.single, sha, gitUrlFor(repoRoot, link)),
       );
     }
   }
   return targets;
 }
 
-/// The git URL of [repo] at [sha], taken from the workspace pubspecs' `git:` blocks.
-String gitUrlFor(String repoRoot, String repo, String sha) {
-  final List<File> pubspecs = <File>[
-    File('$repoRoot/pubspec.yaml'),
-    File('$repoRoot/fushi/pubspec.yaml'),
-    ...?_listDirs(
-      '$repoRoot/packages',
-    )?.map((Directory d) => File('${d.path}/pubspec.yaml')),
-  ];
-  final RegExp url = RegExp(
-    r'''^\s+url:\s*["']?(\S+?)["']?\s*$''',
-    multiLine: true,
-  );
-  for (final File f in pubspecs) {
-    if (!f.existsSync()) continue;
-    final String text = f.readAsStringSync();
-    if (!text.contains(sha)) continue;
-    for (final RegExpMatch m in url.allMatches(text)) {
-      final String u = m.group(1)!;
-      final String base = u.split('/').last.replaceAll(RegExp(r'\.git$'), '');
-      if (base == repo) return u;
+/// `<repo>` -> upstream git URL, from ci/patches/git.urls.
+///
+/// The Dart side writes a git dependency's sha in exactly one place (the
+/// `ci/patches/git/<repo>-<sha>/` dir name) and its URL in exactly one place
+/// (this file): workspace members depend on the overridden packages with
+/// `any`, so no pubspec carries a `git:` block for them.
+Map<String, String> readGitUrls(String repoRoot) {
+  final File f = File('$repoRoot/ci/patches/git.urls');
+  if (!f.existsSync()) return <String, String>{};
+  final Map<String, String> urls = <String, String>{};
+  for (final String raw in f.readAsLinesSync()) {
+    final String line = raw.trim();
+    if (line.isEmpty || line.startsWith('#')) continue;
+    final List<String> parts = line.split(RegExp(r'\s+'));
+    if (parts.length != 2 || !parts[0].contains('://')) {
+      throw PatchedPubException('ci/patches/git.urls: bad line "$line"');
     }
+    urls[parts[1]] = parts[0];
   }
-  throw PatchedPubException(
-    'ci/patches/git/$repo-$sha/ has no matching `git: url: .../$repo.git` + `ref: $sha` in the workspace pubspecs',
-  );
+  return urls;
+}
+
+/// The git URL of [repo], from ci/patches/git.urls.
+String gitUrlFor(String repoRoot, String repo) {
+  final String? url = readGitUrls(repoRoot)[repo];
+  if (url == null) {
+    throw PatchedPubException(
+      'ci/patches/git/$repo-<sha>/ has no `<url> $repo` line in ci/patches/git.urls',
+    );
+  }
+  return url;
 }
 
 List<Directory> _dirsWithPrefix(String parent, String prefix) {
@@ -582,11 +597,11 @@ void deleteTree(Directory dir) {
 // ---------------------------------------------------------------------------
 // Links.
 
-/// Points every override link at its store entry; reports what changed.
+/// Places every override's store entry ([placeEntry]); reports what changed.
 ///
 /// Serialized per checkout: two runs in the same checkout (two `heavy.dart`
 /// commands, a git hook next to a heavy run) would otherwise interleave the
-/// remove + create of one link, which is not atomic (a junction cannot be
+/// remove + create of one link / copy, which is not atomic (neither can be
 /// renamed over another), and fail on each other's half-done swap. The OS
 /// file lock goes away with the process, so a killed run leaves none behind.
 /// Store entries are built under unique temp names; the store's GC lock, held
@@ -618,9 +633,19 @@ Future<void> _linkAllLocked(
 ) async {
   final Set<String> wanted = <String>{};
   for (final PatchTarget t in targets) {
-    final Directory entry = await ensureStoreEntry(env, t);
     wanted.add(t.link);
-    ensureLink('${linkDir.path}/${t.link}', entry.path, env.log);
+    final String path = '${linkDir.path}/${t.link}';
+    // A complete copy of this key IS the entry ([placeEntry]): it needs
+    // nothing from the store, which may have collected the entry since
+    // (gcStore counts only links) or be out of reach (offline).
+    if (env.copyEntries &&
+        !FileSystemEntity.isLinkSync(path) &&
+        FileSystemEntity.isDirectorySync(path) &&
+        entryComplete(Directory(path), storeKey(t))) {
+      continue;
+    }
+    final Directory entry = await ensureStoreEntry(env, t);
+    placeEntry(path, entry.path, env.log, copy: env.copyEntries);
   }
   // Links of packages this checkout no longer patches.
   for (final FileSystemEntity e in linkDir.listSync(followLinks: false)) {
@@ -635,19 +660,88 @@ Future<void> _linkAllLocked(
   );
 }
 
-/// [path] -> [target]; replaces a link to anything else.
-void ensureLink(String path, String target, void Function(String) log) {
-  final Link link = Link(path);
-  if (FileSystemEntity.isLinkSync(path)) {
-    if (_samePath(link.targetSync(), target)) return;
-    _removeLinkOrDir(path);
-  } else if (FileSystemEntity.typeSync(path, followLinks: false) !=
+/// Makes [path] this checkout's view of store entry [target]: a symlink to
+/// it, or -- [copy], always on Windows -- a full copy of it.
+///
+/// Why Windows copies (BUG-5805): a directory link made there without the
+/// symlink privilege is a junction, and RedirectionGuard
+/// (PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY) makes every process that
+/// enforces it refuse junctions a non-admin account made, with errno 448
+/// ERROR_UNTRUSTED_MOUNT_POINT. Enforcement is a property of each consumer
+/// process (inherited by the processes it starts), not of the junction or of
+/// whoever made it: pub, the analyzer, the IDE, CMake each have their own, so
+/// nothing this process checks says whether they will go through it. On
+/// wight-win (an OpenSSH logon of a standard account) every prepare failed on
+/// these junctions (BUG-5745). A copy has no reparse point to refuse.
+///
+/// An entry is immutable and carries its key in [kEntryManifest], so a copy
+/// with that manifest IS the entry: reused as is while the key stays,
+/// replaced when it changes. The copy is built under a temp name, manifest
+/// last, and renamed into place: it exists only complete. Whatever else is
+/// at [path] (a junction an older version made, a copy of another key, a
+/// link to another entry) is replaced.
+void placeEntry(
+  String path,
+  String target,
+  void Function(String) log, {
+  required bool copy,
+}) {
+  final String key = target.replaceAll(r'\', '/').split('/').last;
+  final bool isLink = FileSystemEntity.isLinkSync(path);
+  if (copy) {
+    if (!isLink &&
+        FileSystemEntity.isDirectorySync(path) &&
+        entryComplete(Directory(path), key)) {
+      return;
+    }
+  } else if (isLink && _samePath(Link(path).targetSync(), target)) {
+    return;
+  }
+  if (FileSystemEntity.typeSync(path, followLinks: false) !=
       FileSystemEntityType.notFound) {
+    // A copy is first made no longer an entry (its manifest goes), then
+    // removed: a removal cut short leaves a directory nothing takes for one.
+    final File manifest = File('$path/$kEntryManifest');
+    if (!isLink && manifest.existsSync()) manifest.deleteSync();
     _removeLinkOrDir(path);
   }
-  // On Windows a directory link is created as a junction: no privilege needed.
-  link.createSync(Platform.isWindows ? target.replaceAll('/', r'\') : target);
-  log('patched_pub: $kLinkDir/${_baseName(link)} -> $target');
+  final String name = '$kLinkDir/${_baseName(Directory(path))}';
+  if (copy) {
+    _copyEntry(Directory(target), path);
+    log('patched_pub: $name = a copy of $target');
+    return;
+  }
+  Link(path).createSync(target);
+  log('patched_pub: $name -> $target');
+}
+
+/// Copies store entry [entry] to [path] (absent): every file under a temp
+/// name next to it, [kEntryManifest] last, then one rename.
+void _copyEntry(Directory entry, String path) {
+  final Directory tmp = Directory('$path.copy-$pid');
+  if (tmp.existsSync()) deleteTree(tmp);
+  tmp.createSync(recursive: true);
+  final String from = entry.path;
+  File? manifest;
+  for (final FileSystemEntity e in entry.listSync(recursive: true)) {
+    final String rel = e.path.substring(from.length + 1);
+    if (e is Directory) {
+      Directory('${tmp.path}/$rel').createSync(recursive: true);
+    } else if (e is File) {
+      if (rel == kEntryManifest) {
+        manifest = e;
+        continue;
+      }
+      File('${tmp.path}/$rel').parent.createSync(recursive: true);
+      e.copySync('${tmp.path}/$rel');
+    }
+  }
+  if (manifest == null) {
+    deleteTree(tmp);
+    throw FileSystemException('store entry has no $kEntryManifest', from);
+  }
+  manifest.copySync('${tmp.path}/$kEntryManifest');
+  tmp.renameSync(path);
 }
 
 void _removeLinkOrDir(String path) {
@@ -660,13 +754,32 @@ void _removeLinkOrDir(String path) {
   }
 }
 
-/// Problems with the current links, without touching the network or the disk.
+/// Problems with the current links / copies ([placeEntry]), without touching
+/// the network or the disk.
 List<String> checkLinks(PatchedPubEnv env) {
   final List<String> problems = <String>[];
   for (final PatchTarget t in readTargets(env.repoRoot)) {
     final String path = '${env.repoRoot}/$kLinkDir/${t.link}';
-    final String want = '${env.store}/${storeKey(t)}';
-    if (!FileSystemEntity.isLinkSync(path)) {
+    final String key = storeKey(t);
+    final String want = '${env.store}/$key';
+    final bool isLink = FileSystemEntity.isLinkSync(path);
+    if (env.copyEntries) {
+      if (isLink) {
+        problems.add(
+          '$kLinkDir/${t.link} is a link; this platform uses a copy of $want '
+          '(processes under RedirectionGuard refuse a junction, BUG-5805)',
+        );
+      } else if (!FileSystemEntity.isDirectorySync(path)) {
+        problems.add('$kLinkDir/${t.link} is missing (want a copy of $want)');
+      } else if (!entryComplete(Directory(path), key)) {
+        problems.add(
+          '$kLinkDir/${t.link} is not a complete copy of $want '
+          '(another patch set, or an interrupted copy)',
+        );
+      }
+      continue;
+    }
+    if (!isLink) {
       problems.add('$kLinkDir/${t.link} is missing (want $want)');
     } else if (!_samePath(Link(path).targetSync(), want)) {
       problems.add(
@@ -674,7 +787,7 @@ List<String> checkLinks(PatchedPubEnv env) {
       );
     } else if (!Directory(want).existsSync()) {
       problems.add('store entry $want is gone');
-    } else if (!entryComplete(Directory(want), storeKey(t))) {
+    } else if (!entryComplete(Directory(want), key)) {
       problems.add('store entry $want is incomplete (no $kEntryManifest)');
     }
   }
@@ -718,7 +831,11 @@ List<String> pubCacheResidue(PatchedPubEnv env) {
 // (`refs/<hash of its path>`) on every link and is forgotten once its link
 // directory is gone. A collected entry that some unregistered checkout still
 // needed is rebuilt by its next `link` (heavy.dart, the git hooks and every
-// bootstrap run it), from the archive cache or the network.
+// bootstrap run it), from the archive cache or the network. A checkout that
+// holds copies (Windows, [placeEntry]) pins nothing here: `link` takes a
+// complete copy of the wanted key as it is and never reads the store for it
+// ([_linkAllLocked]), so its entry being collected costs nothing until the
+// patch set changes (then a new entry is built anyway).
 
 const String _gcLockName = '.gc.lock';
 
@@ -746,13 +863,16 @@ void _writeLinkDirReadme(Directory linkDir) {
   const String text =
       '''Patched third-party packages of this checkout (fushi/tool/patched_pub.dart).
 
-Every directory here is a link into the machine-wide store of patched copies
-(outside the pub cache). The root pubspec.yaml overrides these packages with
+Every directory here is a symlink into the machine-wide store of patched copies
+(outside the pub cache) on macOS / Linux, and a full copy of a store entry on
+Windows (junctions are refused by processes under RedirectionGuard, BUG-5805).
+The root pubspec.yaml overrides these packages with
 `path: .dart_tool/fushi_patched/<name>`, so pub, `flutter run|test|build` and the
-IDE all need the links to exist BEFORE the first pub get.
+IDE all need them to exist BEFORE the first pub get.
 
 If pub says "could not find package <name> at .dart_tool/fushi_patched/...":
-the link is missing or points at a store entry that is gone. Run, at the repo root:
+the link / copy is missing or points at a store entry that is gone. Run, at the
+repo root:
 
     bash ci/apply-patches.sh
 

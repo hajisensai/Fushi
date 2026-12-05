@@ -91,7 +91,7 @@ FushiCardSideSpec _sideSpec(
   return FushiCardSideSpec.fixed(fushiCardSha256(u));
 }
 
-ProcessResult _run(List<String> args) {
+ProcessResult _gitRun(List<String> args) {
   final ProcessResult r = Process.runSync(
     'git',
     args,
@@ -105,7 +105,7 @@ ProcessResult _run(List<String> args) {
 }
 
 String _gitText(List<String> args) =>
-    utf8.decode(_run(args).stdout as List<int>);
+    utf8.decode(_gitRun(args).stdout as List<int>);
 
 String _key(FushiCardTemplateVersion v) =>
     '${v.cssSha256}|${v.front.kind.name}:${v.front.sha256}|'

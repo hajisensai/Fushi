@@ -9,9 +9,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:flutter/services.dart' show EventChannel;
-import 'package:fushi/src/media/music/apple_music/apple_music_native_bridge.dart'
-    show kAppleMusicNativeEventChannel;
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
 import 'package:fushi/src/media/music/music_online_sources.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -43,6 +40,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/cover_block_title_finder.dart';
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 假服务器：记 [listAlbums] 调了几次，专辑名带 serverId 以区分数据源。
 class _FakeBrowser implements MusicServerBrowser {
@@ -122,6 +120,7 @@ class _FakeBrowser implements MusicServerBrowser {
 }
 
 MusicPluginManager _noPlugins() => MusicPluginManager(
+  ensureWritable: (String _) {},
   rootDir: Directory(
     '${Directory.systemTemp.path}/fushi-music-sources-test-no-plugins',
   ),
@@ -166,21 +165,23 @@ Widget _host(AppModel app, Widget home, {bool glass = false}) {
   return ProviderScope(
     overrides: [appProvider.overrideWith((Ref ref) => app)],
     child: TranslationProvider(
-      child: MaterialApp(
-        theme: glass
-            ? buildFushiThemeData(
-                scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-                textTheme: Typography.material2021().black,
-                glassDesign: true,
-              ).copyWith(platform: TargetPlatform.macOS)
-            : ThemeData(useMaterial3: true),
-        builder: (BuildContext context, Widget? child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(disableAnimations: true),
-          child: child!,
+      child: withShortcutScope(
+        MaterialApp(
+          theme: glass
+              ? buildFushiThemeData(
+                  scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+                  textTheme: Typography.material2021().black,
+                  glassDesign: true,
+                ).copyWith(platform: TargetPlatform.macOS)
+              : ThemeData(useMaterial3: true),
+          builder: (BuildContext context, Widget? child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: child!,
+          ),
+          home: glass
+              ? FushiGlassScope(child: Scaffold(body: home))
+              : Scaffold(body: home),
         ),
-        home: glass
-            ? FushiGlassScope(child: Scaffold(body: home))
-            : Scaffold(body: home),
       ),
     ),
   );
@@ -217,26 +218,6 @@ Future<void> _teardown(WidgetTester tester) async {
 }
 
 void main() {
-  setUp(() {
-    // 宿主是 macOS 14+ 时 createAppleMusicBridge 给的是原生桥，flutter test 里没有插件，
-    // 订阅事件通道会报 MissingPluginException（Windows / Linux 宿主走网页桥 / null，不受影响）。
-    // 给一个不发事件的桩：页面只读「本平台能不能整曲播」，不靠原生事件。
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockStreamHandler(
-          const EventChannel(kAppleMusicNativeEventChannel),
-          MockStreamHandler.inline(
-            onListen: (Object? _, MockStreamHandlerEventSink __) {},
-          ),
-        );
-  });
-  tearDown(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockStreamHandler(
-          const EventChannel(kAppleMusicNativeEventChannel),
-          null,
-        );
-  });
-
   testWidgets('来源页「添加 › 服务器」推的是 设置 › 在线服务 › 媒体服务器 里那一页（同一棵树）', (
     WidgetTester tester,
   ) async {

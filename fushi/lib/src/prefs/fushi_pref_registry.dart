@@ -2,7 +2,7 @@
 /// [PrefKeyRegistry]。
 ///
 /// Profile 快照（`ProfileKeys.isExcludedPref`）、出境打码（`PrefRedactionPolicy`）、
-/// 备份（`settingsPrefPredicate` / `progressPrefPredicate` / 设备本地剔除）、设置同步
+/// 备份（`settingsPrefPredicate` / 设备本地剔除）、设置同步
 /// （`PortableSettingsPolicy`）、同步域的设备本地清单都从这一张表派生，而且只走两个入口：
 /// `kFushiPrefRegistry.has(key, trait)`（逐键判定）与 `kFushiPrefRegistry.select(trait)`
 /// （同一条性质的枚举形态）——两者出自同一份生效策略。新增一个有特殊归属的键：在它所属
@@ -35,6 +35,8 @@ final PrefKeyRegistry kFushiPrefRegistry = PrefKeyRegistry(
     ...kPageBackdropPrefKeyDefs,
     ...backupContentPrefKeyDefs,
     ...kAppPrefKeyDefs,
+    // 第 3 批搬出偏好表的键族（fushi_core，服务端登记表同样展开）。
+    ...kV183RetiredPrefKeyFamilies,
   ],
   shapeRules: const <PrefShapeRule>[
     PrefKeyRegistry.credentialShapeRule,

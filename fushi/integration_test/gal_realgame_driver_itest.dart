@@ -70,7 +70,6 @@ import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:fushi/src/pages/implementations/download_actions.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
@@ -350,14 +349,14 @@ void main() {
             fields: <String, String>{'Sentence': entry.text},
             sentenceOverride: entry.text,
             compression: MiningMediaCompression.resolve(
-              imageTier: appModel.miningImageQuality,
-              audioTier: appModel.miningAudioQuality,
-              format: appModel.galMiningAnimatedFormat,
+              imageTier: appModel.prefsRepo.miningImageQuality,
+              audioTier: appModel.prefsRepo.miningAudioQuality,
+              format: appModel.prefsRepo.galMiningAnimatedFormat,
             ),
             repo: repo,
-            imageMode: appModel.galMiningImageMode,
-            animatedFormat: appModel.galMiningAnimatedFormat,
-            stillFormat: appModel.galMiningStillFormat,
+            imageMode: appModel.prefsRepo.galMiningImageMode,
+            animatedFormat: appModel.prefsRepo.galMiningAnimatedFormat,
+            stillFormat: appModel.prefsRepo.galMiningStillFormat,
           );
       return (entry, result);
     }
@@ -823,27 +822,27 @@ void main() {
                 out('#$seq dlt unsupported payload ${tPayload.runtimeType}');
                 break;
               }
-              if (!tModel.torrentUploadIntroShown) {
-                await tModel.setTorrentUploadIntroShown();
+              if (!tModel.prefsRepo.torrentUploadIntroShown) {
+                await tModel.prefsRepo.setTorrentUploadIntroShown();
               }
               final GenericPushOutcome tOutcome = await pushGenericMagnet(
                 context: tester.element(find.byType(Navigator).first),
                 appModel: tModel,
                 magnet: tPayload.magnetUri,
-                contentKind: AnimeDownloadPlan.kindGame,
                 discoveryKind: DiscoveryMediaKind.game,
+                title: tItem.title,
               );
               out('#$seq dlt outcome=${tOutcome.name} title=${tItem.title}');
             case 'tstat':
               final AppModel sModel = readAppModel();
               final TorrentBackend sBackend = sModel.createTorrentBackend(
-                effectiveTorrentConfig(sModel.qbConnectionConfig),
+                effectiveTorrentConfig(sModel.prefsRepo.qbConnectionConfig),
               );
               try {
                 final List<TorrentSnapshot> list = await sBackend
                     .listTorrents();
                 out(
-                  '#$seq tstat n=${list.length}\n    ${list.map((TorrentSnapshot t) => '${t.state} ${(t.progress * 100).toStringAsFixed(1)}% '
+                  '#$seq tstat n=${list.length}\n    ${list.map((TorrentSnapshot t) => '${t.phase.name} ${(t.progress * 100).toStringAsFixed(1)}% '
                       'down=${t.downRateBps} left=${t.amountLeft} '
                       'path=${t.contentPath} name=${t.name}').join('\n    ')}',
                 );

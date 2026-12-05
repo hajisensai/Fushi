@@ -45,7 +45,9 @@ void main() {
         'String? _clipExportSourceKey()',
       );
       expect(
-        keyBody.contains('if (!_isRemote) return _currentVideoPath;'),
+        keyBody.contains(
+          'if (_backend.remote == null) return _currentVideoPath;',
+        ),
         isTrue,
         reason: '本地视频的源键就是本机路径',
       );
@@ -98,7 +100,7 @@ void main() {
       );
       // 源比对用片段源键（本地 = 路径，互联远端 = host 条目键），见 7eba730dbf。
       final int preStartGuard = body.indexOf(
-        'generation != _clipExportGeneration || '
+        '!generation.isCurrent || '
         '_clipExportSourceKey() != startPath',
         outputPathAwait,
       );

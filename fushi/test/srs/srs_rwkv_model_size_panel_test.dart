@@ -14,6 +14,7 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_engine/srs/srs_rwkv_attach.dart';
 import 'package:fushi_engine/srs/srs_rwkv_models.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/pump_real_until.dart';
 
 void main() {
   late Directory support;
@@ -102,16 +103,12 @@ void main() {
     // 分段条的段标签不一定是可点的独立 Text（自适应分段组件自己画），直接走行的回调：测的是选了之后的接线。
     row(tester).onChanged(SrsRwkvModelSize.small);
     // 写设置文件是真 IO：假时钟里 pump 推进 Dart 侧，runAsync 让出真实事件循环给文件写入，交替直到写完。
-    for (
-      int i = 0;
-      i < 200 && readSrsRwkvModelSize(support) != SrsRwkvModelSize.small;
-      i++
-    ) {
-      await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-    }
+    await pumpRealUntil(
+      tester,
+      () => readSrsRwkvModelSize(support) == SrsRwkvModelSize.small,
+      what: 'readSrsRwkvModelSize(support) == SrsRwkvModelSize.small',
+      realStep: const Duration(milliseconds: 10),
+    );
     await tester.pumpAndSettle();
 
     expect(srsRwkvModelSizeFile(support).readAsStringSync(), 'small');

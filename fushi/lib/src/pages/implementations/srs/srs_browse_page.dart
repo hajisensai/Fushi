@@ -36,7 +36,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/focus/focus_activation.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_card_tile.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_dialogs.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_inspector.dart';
@@ -58,9 +57,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -72,6 +69,9 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/srs/srs_navigation.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
+import 'package:fushi/src/models/app_model.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 「更改笔记类型」的入口（由别的模块提供）：传入要改的笔记 ID。
 typedef SrsChangeNoteTypeFlow =
@@ -218,7 +218,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     super.initState();
     _savedViews = decodeSrsBrowseSavedViews(_readSavedViewsPref());
     _columns = decodeSrsBrowseColumns(
-      ref.read(appProvider).srsBrowseTableColumns,
+      ref.read(preferencesRepositoryProvider).srsBrowseTableColumns,
     );
     // 组字结束时常常只有 composing 区间变、文本不变（日文输入法回车确认），TextField 的 onChanged 不报；
     // 草稿的提交值只能跟着控制器的整份 value 走。
@@ -319,7 +319,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       }
       session = s;
       result = await _compute(session, reuse: reuse);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowse.refresh', e, stack);
       if (!mounted || generation != _queryGeneration) return;
       setState(() {
@@ -757,7 +757,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       () => _columns = decodeSrsBrowseColumns(encodeSrsBrowseColumns(picked)),
     );
     await ref
-        .read(appProvider)
+        .read(preferencesRepositoryProvider)
         .setSrsBrowseTableColumns(encodeSrsBrowseColumns(_columns));
   }
 
@@ -843,12 +843,13 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     ];
   }
 
-  String _readSavedViewsPref() => ref.read(appProvider).srsBrowseSavedViews;
+  String _readSavedViewsPref() =>
+      ref.read(preferencesRepositoryProvider).srsBrowseSavedViews;
 
   Future<void> _writeSavedViews(List<SrsBrowseSavedView> views) async {
     setState(() => _savedViews = views);
     await ref
-        .read(appProvider)
+        .read(preferencesRepositoryProvider)
         .setSrsBrowseSavedViews(encodeSrsBrowseSavedViews(views));
     if (_session != null) unawaited(_refreshMeta(_session!, first: false));
   }
@@ -969,7 +970,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       if (store == null) return null;
       final SrsNoteView? note = await store.note(row.noteId);
       return note?.field(field.id);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowse.loadCell', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),
@@ -993,7 +994,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       final SrsFieldDef? field = _cellField(row, column);
       if (field == null) return;
       await _saveField(row.noteId, field.name, value);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowse.cellEdit', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),
@@ -1368,7 +1369,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     final SrsCollection? opened;
     try {
       opened = await readSrsCollection(ref);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowse.batch.openStore', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),
@@ -1593,7 +1594,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       _revision++;
       // 原生会话按 id 重读这次写过的行（增量），再按同样的条件重算。
       await _refresh();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowse.batch.${action.name}', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),
@@ -1869,8 +1870,8 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
                 onTap: _clearSelection,
               )
             : null,
-        header: apple ? null : _buildTopBar(context, wide: wide),
-        actions: apple || masthead
+        header: _buildTopBar(context, wide: wide),
+        actions: masthead
             ? <Widget>[
                 for (final FushiToolbarItem item in <FushiToolbarItem>[
                   ..._toolbarItems(),
@@ -1887,24 +1888,9 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
                   ),
               ]
             : const <Widget>[],
-        headerBottom: apple && !masthead
-            ? Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: FushiDesignTokens.of(context).spacing.gap,
-                children: <Widget>[
-                  _buildLayoutSegments(context, wide: wide),
-                  controls,
-                ],
-              )
-            : null,
         body: Builder(
           builder: (BuildContext context) {
-            final Widget main = _buildMain(
-              context,
-              apple && !masthead ? null : controls,
-              wide: wide,
-            );
+            final Widget main = _buildMain(context, controls, wide: wide);
             if (!wide) return main;
             return _buildSplit(context, main);
           },
@@ -1912,25 +1898,6 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       ),
     );
   }
-
-  /// Apple 版顶栏下的视图切换（MD3 版在浮动顶栏里平铺）。
-  Widget _buildLayoutSegments(BuildContext context, {required bool wide}) =>
-      adaptiveSegmentedButton<_SrsBrowseLayout>(
-        context: context,
-        segments: <ButtonSegment<_SrsBrowseLayout>>[
-          for (final FushiToolbarItem i in _layoutItems(wide))
-            ButtonSegment<_SrsBrowseLayout>(
-              value: _SrsBrowseLayout.values.byName(
-                (i.key! as ValueKey<String>).value.substring(
-                  'srs-browse-layout-'.length,
-                ),
-              ),
-              label: Text(i.label),
-            ),
-        ],
-        selected: <_SrsBrowseLayout>{_layoutFor(wide)},
-        onSelectionChanged: (Set<_SrsBrowseLayout> v) => _setLayout(v.first),
-      );
 
   Widget _buildTopBar(BuildContext context, {required bool wide}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -1971,10 +1938,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
   /// 搜索积木栏 + 快捷视图条 + （宽屏）健康条 + 「N 张 · 按 X」排序行。
   Widget _buildControls(BuildContext context, {required bool wide}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
-    final Color muted = apple
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final SrsBrowseHealthCounts? health = _health;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

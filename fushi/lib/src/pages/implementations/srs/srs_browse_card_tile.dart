@@ -25,6 +25,7 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 保持率的状态色：≥ 80% 绿、≥ 60% 橙、其余红。
 FushiStatusTone srsBrowseRetentionTone(double retention) => retention >= 0.8
@@ -181,11 +182,7 @@ class SrsBrowseCardTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
-    final Color muted = apple
-        ? appleColorsOf(context).secondaryLabel
-        : scheme.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final SrsBrowseRow c = row;
     final Color? flag = srsFlagColor(c.flag);
     final double? retention = c.retention;

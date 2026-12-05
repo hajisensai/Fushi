@@ -49,7 +49,7 @@ void main() {
       profileUid: _uid,
       deviceId: 'dev',
       engine: const SrsTestEngine(),
-      fallbackRolloverHour: () => app.statDayResetHour,
+      fallbackRolloverHour: () => app.prefsRepo.statDayResetHour,
     ),
   );
 
@@ -130,7 +130,7 @@ void main() {
 
   test('用户改日界：本机统计日界 + 复习翻日时刻字段都写上，并通知复习界面重读', () async {
     await app.setStatDayResetHourByUser(6);
-    expect(app.statDayResetHour, 6);
+    expect(app.prefsRepo.statDayResetHour, 6);
     expect(FushiDatabase.statDayResetHour, 6);
     expect((await store.syncedDayRollover())?.hour, 6);
     expect((await store.dayContext()).rolloverHour, 6);
@@ -140,8 +140,8 @@ void main() {
   });
 
   test('只有默认值（首次开复习补 4 点）：只改本机，复习字段一直为空', () async {
-    await app.setStatDayResetHour(4);
-    expect(app.statDayResetHour, 4);
+    await app.prefsRepo.setStatDayResetHour(4);
+    expect(app.prefsRepo.statDayResetHour, 4);
     expect(pendingOf(), isNull, reason: '默认值不记待写标记');
     await turnSrsOff();
     await turnSrsOn();
@@ -160,12 +160,12 @@ void main() {
 
     await turnSrsOff();
     await app.setStatDayResetHourByUser(2);
-    expect(app.statDayResetHour, 2);
+    expect(app.prefsRepo.statDayResetHour, 2);
     expect(pendingOf(), 2, reason: '写不进复习：记下待写标记');
 
     // 模块还关着时来了一次「拉入」，profile 里仍是旧的 6：不能改回去。
     await app.adoptSyncedDayRollover(_uid, () async => old);
-    expect(app.statDayResetHour, 2);
+    expect(app.prefsRepo.statDayResetHour, 2);
 
     await turnSrsOn();
     expect((await store.syncedDayRollover())?.hour, 2, reason: '激活时补写了');
@@ -173,7 +173,7 @@ void main() {
 
     // 开启后的同步拉入：生效的就是刚补写的那条，本机不动。
     await app.adoptSyncedDayRollover(_uid, store.syncedDayRollover);
-    expect(app.statDayResetHour, 2);
+    expect(app.prefsRepo.statDayResetHour, 2);
     expect((await store.dayContext()).rolloverHour, 2);
   });
 
@@ -188,7 +188,7 @@ void main() {
     );
     final int ops = (await store.sync2Status())['ops']! as int;
     await app.adoptSyncedDayRollover(_uid, store.syncedDayRollover);
-    expect(app.statDayResetHour, 3);
+    expect(app.prefsRepo.statDayResetHour, 3);
     expect(FushiDatabase.statDayResetHour, 3);
     expect(
       (await store.sync2Status())['ops'],
@@ -197,9 +197,9 @@ void main() {
     );
 
     // 本机之后只动了本机偏好（比如首次开复习补默认值），下一轮拉入里还是那条修改：不覆盖。
-    await app.setStatDayResetHour(5);
+    await app.prefsRepo.setStatDayResetHour(5);
     await app.adoptSyncedDayRollover(_uid, store.syncedDayRollover);
-    expect(app.statDayResetHour, 5);
+    expect(app.prefsRepo.statDayResetHour, 5);
   });
 
   test('用户改日界与同步拉入后的采纳同时发生：采纳排在用户写完之后、现读生效值，本机与复习不分叉', () async {
@@ -221,13 +221,16 @@ void main() {
     await Future.wait(<Future<void>>[user, pulled]);
 
     expect((await store.syncedDayRollover())?.hour, 6, reason: '复习字段是用户的新值');
-    expect(app.statDayResetHour, 6, reason: '采纳没有拿用户改之前的那条修改把本机改回 3');
+    expect(app.prefsRepo.statDayResetHour, 6, reason: '采纳没有拿用户改之前的那条修改把本机改回 3');
     expect(FushiDatabase.statDayResetHour, 6);
-    expect((await store.dayContext()).rolloverHour, app.statDayResetHour);
+    expect(
+      (await store.dayContext()).rolloverHour,
+      app.prefsRepo.statDayResetHour,
+    );
 
     // 之后的拉入里生效的仍是用户那条（本机写下、已见）：不再变。
     await app.adoptSyncedDayRollover(_uid, store.syncedDayRollover);
-    expect(app.statDayResetHour, 6);
+    expect(app.prefsRepo.statDayResetHour, 6);
   });
 
   // 翻日时刻是本机设置的同步那一份，只由本机激活副本读写；远程库（主机的数据）不读也不改它。以前远程库冒充

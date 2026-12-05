@@ -5,8 +5,6 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/media/audiobook/now_listening_mini_bar.dart'
     show NowListeningMiniBar;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
@@ -16,6 +14,7 @@ import 'package:fushi/src/pages/implementations/home_page.dart' show HomeTab;
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show ReaderFushiPage;
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/library_fixture.dart' show readyAppModel, seedAudiobook;
 import 'support/itest_startup_guard.dart';
@@ -114,17 +113,18 @@ void main() {
             reason: 'home must render before seeding the audiobook',
           );
           final AppModel appModel = await readyAppModel(tester);
-          await appModel.setExperimentalFocusNavigationEnabled(true);
-          final bool originalBackgroundPlay = appModel.audiobookBackgroundPlay;
+          await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
+          final bool originalBackgroundPlay =
+              appModel.prefsRepo.audiobookBackgroundPlay;
           final bool originalLyricsMode = ReaderFushiSource.instance.lyricsMode;
           addTearDown(() async {
             await appModel.audiobookSession.stop();
-            await appModel.setAudiobookBackgroundPlay(
+            await appModel.prefsRepo.setAudiobookBackgroundPlay(
               value: originalBackgroundPlay,
             );
             await ReaderFushiSource.instance.setLyricsMode(originalLyricsMode);
           });
-          await appModel.setAudiobookBackgroundPlay(value: false);
+          await appModel.prefsRepo.setAudiobookBackgroundPlay(value: false);
           await ReaderFushiSource.instance.setLyricsMode(false);
           for (int i = 0; i < 8; i++) {
             await tester.pump(const Duration(milliseconds: 250));
@@ -211,7 +211,7 @@ void main() {
             tester,
             appModel,
           );
-          await appModel.setAudiobookBackgroundPlay(value: true);
+          await appModel.prefsRepo.setAudiobookBackgroundPlay(value: true);
           unawaited(second.play());
           await _pumpUntil(
             tester,

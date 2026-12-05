@@ -12,9 +12,13 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart'
     show FushiDividerControl;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
 
 /// BUG-3225 同一 PR 的顶部区域 M3E 化（app 外查词窗 popup_dictionary_page）：
 /// - MD3：关闭钮并进搜索栏同一枚 tonal 胶囊（仍在横滑包装之外、点它直接关）、
@@ -22,36 +26,48 @@ import '../helpers/popup_mining_target_overrides.dart';
 ///   移动端整卡是投影托起的浮动表面、不画发丝描边，桌面仍画描边（窗边裁投影）。
 /// - Apple 设计系统：维持原布局（独立 × + 搜索胶囊 + 分隔线）。
 class _TopBarAppModel extends AppModel {
-  _TopBarAppModel() : super(testPlatformServices());
+  _TopBarAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    wireMemoryHost(this, _testHost);
+  }
 
   @override
   int get maximumTerms => 10;
 
   @override
-  double get popupMaxWidth => 400;
-
-  @override
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    return DictionarySearchResult(searchTerm: searchTerm);
+    return DictionarySearchResult(searchTerm: query.rawTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TopBarAppModelPrefs
+            ? prefsRepo
+            : _TopBarAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_TopBarAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TopBarAppModelPrefs extends PreferencesRepository {
+  _TopBarAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 400;
 }
 
 ThemeData _theme({
@@ -72,6 +88,7 @@ Future<void> _pump(
   VoidCallback? onClose,
 }) async {
   final _TopBarAppModel appModel = _TopBarAppModel();
+  await ensureMemoryPrefs(appModel, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -106,7 +123,14 @@ FushiPopupSurface _outerCard(WidgetTester tester) => tester
     .widgetList<FushiPopupSurface>(find.byType(FushiPopupSurface))
     .firstWhere((FushiPopupSurface s) => s.standaloneWindow);
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
   testWidgets('MD3: close sits inside the search pill and still closes', (

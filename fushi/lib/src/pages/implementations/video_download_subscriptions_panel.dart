@@ -21,10 +21,11 @@ import 'package:fushi_core/fushi_core.dart'
         VideoDownloadSubscriptionItemRow,
         VideoDownloadSubscriptionItemStatus,
         VideoDownloadSubscriptionRow;
-import 'package:fushi_engine/sync/subscriptions/host_subscription_routes.dart'
-    show HostSubscriptionRejected;
-import 'package:fushi_engine/sync/subscriptions/pipeline_subscription_host.dart'
-    show PipelineSubscriptionHost, VideoDownloadSubscriptionRuleEdit;
+import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart'
+    show
+        HostSubscriptionHost,
+        HostSubscriptionRejected,
+        VideoDownloadSubscriptionRuleEdit;
 
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
@@ -73,6 +74,7 @@ import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
     show ContextMenuTrigger;
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 part '../../media/downloads/apple/apple_download_subscriptions.dart';
 
 typedef VideoDownloadSubscriptionAction =
@@ -208,12 +210,12 @@ class _VideoDownloadSubscriptionsPanelState
   }
 
   int get _autoDisableDays => readVideoDownloadSubscriptionAutoDisableDays(
-    ref.read(appProvider).prefsRepo,
+    ref.read(preferencesRepositoryProvider),
   );
 
   Future<void> _setAutoDisableDays(int days) async {
     await writeVideoDownloadSubscriptionAutoDisableDays(
-      ref.read(appProvider).prefsRepo,
+      ref.read(preferencesRepositoryProvider),
       days,
     );
     if (mounted) setState(() {});
@@ -254,7 +256,7 @@ class _VideoDownloadSubscriptionsPanelState
     await _guard(() => _host.delete(subscription.subscriptionId));
   }
 
-  /// 编辑订阅（窄合并，见 [PipelineSubscriptionHost.update]）：只写白名单列（搜索词 /
+  /// 编辑订阅（窄合并，见 [HostSubscriptionHost.update]）：只写白名单列（搜索词 /
   /// 起始集 / 字幕策略 / 目标来源 / 版本规则），items 历史与其余调度状态一概不动——
   /// 「改规则不清历史」。
   Future<void> _edit(VideoDownloadSubscriptionRow subscription) async {
@@ -690,72 +692,77 @@ class _VideoDownloadSubscriptionsViewState
           filterVideoDownloadSubscriptions(widget.subscriptions, _searchQuery),
           _sort,
         );
-    if (isGlassDesign(context)) return _buildApple(context, visible);
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double page = tokens.spacing.page;
-    final double gap = tokens.spacing.gap;
-    // 叠放的浮动头部（浏览页一二级页签行）让出的高度：整页是一个滚动视图，
-    // 顶部自己占位，汇总 / 搜索 / 卡片都滚到头部之下（BUG-2975）。
-    final double chromeInset = FushiFloatingChromeInset.of(context);
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final double width = constraints.maxWidth;
-        final int columns = width >= _kGridBreakpoint3
-            ? 3
-            : width >= _kGridBreakpoint
-            ? 2
-            : 1;
-        final Widget body;
-        if (widget.subscriptions.isEmpty || visible.isEmpty) {
-          body = SliverFillRemaining(
-            hasScrollBody: false,
-            child: widget.subscriptions.isEmpty
-                ? _VideoDownloadSubscriptionMessage(
-                    icon: FushiIcons.notifications,
-                    title: t.download_subscription_empty_title,
-                    body: t.download_subscription_empty_body,
-                  )
-                : _VideoDownloadSubscriptionMessage(
-                    icon: FushiIcons.searchOff,
-                    title: t.subscription_no_match,
-                  ),
-          );
-        } else {
-          // 卡片 builder 恒返回非空，错峰进场包装后也恒非空。
-          final NullableIndexedWidgetBuilder entrance =
-              fushiStaggeredItemBuilder(
-                (BuildContext context, int index) => _buildCard(visible[index]),
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildApple(context, visible),
+      material: (BuildContext context) {
+        final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+        final double page = tokens.spacing.page;
+        final double gap = tokens.spacing.gap;
+        // 叠放的浮动头部（浏览页一二级页签行）让出的高度：整页是一个滚动视图，
+        // 顶部自己占位，汇总 / 搜索 / 卡片都滚到头部之下（BUG-2975）。
+        final double chromeInset = FushiFloatingChromeInset.of(context);
+        return LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final double width = constraints.maxWidth;
+            final int columns = width >= _kGridBreakpoint3
+                ? 3
+                : width >= _kGridBreakpoint
+                ? 2
+                : 1;
+            final Widget body;
+            if (widget.subscriptions.isEmpty || visible.isEmpty) {
+              body = SliverFillRemaining(
+                hasScrollBody: false,
+                child: widget.subscriptions.isEmpty
+                    ? _VideoDownloadSubscriptionMessage(
+                        icon: FushiIcons.notifications,
+                        title: t.download_subscription_empty_title,
+                        body: t.download_subscription_empty_body,
+                      )
+                    : _VideoDownloadSubscriptionMessage(
+                        icon: FushiIcons.searchOff,
+                        title: t.subscription_no_match,
+                      ),
               );
-          body = SliverPadding(
-            padding: EdgeInsets.fromLTRB(page, gap, page, 24),
-            // 两列时按瀑布流排：每张卡落进当前较短的一列，卡高不一（规则多、
-            // 展开逐集状态）时不再按行顶对齐留出大块空白（2026-10-20 用户截图）。
-            sliver: SliverMasonryGrid.count(
-              crossAxisCount: columns,
-              mainAxisSpacing: gap + 4,
-              crossAxisSpacing: gap + 4,
-              childCount: visible.length,
-              itemBuilder: (BuildContext context, int index) =>
-                  entrance(context, index)!,
-            ),
-          );
-        }
-        return FushiEntranceScope(
-          replayKey: _sort,
-          child: FushiRefreshIndicator(
-            onRefresh: widget.onCheckAll,
-            child: CustomScrollView(
-              slivers: <Widget>[
-                SliverToBoxAdapter(child: SizedBox(height: chromeInset)),
-                SliverToBoxAdapter(child: _buildHeader()),
-                if (widget.remoteSection != null)
-                  SliverToBoxAdapter(child: widget.remoteSection),
-                if (widget.subscriptions.isNotEmpty)
-                  SliverToBoxAdapter(child: _buildToolbar()),
-                body,
-              ],
-            ),
-          ),
+            } else {
+              // 卡片 builder 恒返回非空，错峰进场包装后也恒非空。
+              final NullableIndexedWidgetBuilder entrance =
+                  fushiStaggeredItemBuilder(
+                    (BuildContext context, int index) =>
+                        _buildCard(visible[index]),
+                  );
+              body = SliverPadding(
+                padding: EdgeInsets.fromLTRB(page, gap, page, 24),
+                // 两列时按瀑布流排：每张卡落进当前较短的一列，卡高不一（规则多、
+                // 展开逐集状态）时不再按行顶对齐留出大块空白（2026-10-20 用户截图）。
+                sliver: SliverMasonryGrid.count(
+                  crossAxisCount: columns,
+                  mainAxisSpacing: gap + 4,
+                  crossAxisSpacing: gap + 4,
+                  childCount: visible.length,
+                  itemBuilder: (BuildContext context, int index) =>
+                      entrance(context, index)!,
+                ),
+              );
+            }
+            return FushiEntranceScope(
+              replayKey: _sort,
+              child: FushiRefreshIndicator(
+                onRefresh: widget.onCheckAll,
+                child: CustomScrollView(
+                  slivers: <Widget>[
+                    SliverToBoxAdapter(child: SizedBox(height: chromeInset)),
+                    SliverToBoxAdapter(child: _buildHeader()),
+                    if (widget.remoteSection != null)
+                      SliverToBoxAdapter(child: widget.remoteSection),
+                    if (widget.subscriptions.isNotEmpty)
+                      SliverToBoxAdapter(child: _buildToolbar()),
+                    body,
+                  ],
+                ),
+              ),
+            );
+          },
         );
       },
     );
@@ -821,7 +828,10 @@ String videoDownloadSubscriptionErrorLabel(String lastError) {
   }
   return switch (VideoDownloadSubscriptionConfigIssue.fromLastError(raw)) {
     null => raw,
+    // 旧版（legacy 整理策略）订阅已由宿主步骤 `n1/legacy_plans_final` 全部并入
+    // `library` 形态；还报这一类说明行被写坏了。
     VideoDownloadSubscriptionConfigIssue.invalidMode ||
+    VideoDownloadSubscriptionConfigIssue.legacyOrganization ||
     VideoDownloadSubscriptionConfigIssue.invalidMediaKind ||
     VideoDownloadSubscriptionConfigIssue.invalidSubtitlePolicy =>
       t.download_subscription_error_corrupted,
@@ -829,8 +839,6 @@ String videoDownloadSubscriptionErrorLabel(String lastError) {
       t.download_subscription_error_target_source,
     VideoDownloadSubscriptionConfigIssue.backendBindingIncomplete =>
       t.download_subscription_error_backend,
-    VideoDownloadSubscriptionConfigIssue.legacyOrganization =>
-      t.subscription_legacy_hint,
     VideoDownloadSubscriptionConfigIssue.providerNotConfigured =>
       t.download_subscription_error_provider,
     VideoDownloadSubscriptionConfigIssue.invalidVersionFilter ||
@@ -936,8 +944,6 @@ class _VideoDownloadSubscriptionCard extends StatelessWidget {
   final bool expanded;
   final VideoDownloadSubscriptionItemsWatcher? itemsWatcher;
   final VoidCallback? onToggleExpanded;
-
-  bool get _isLegacy => subscription.organizationPolicy == 'legacy';
 
   /// 过去的时刻（上次检查 / 最近命中）用相对时间：一眼看出「多久没动了」。
   static String _pastTime(int? milliseconds, DateTime now) {
@@ -1087,13 +1093,6 @@ class _VideoDownloadSubscriptionCard extends StatelessWidget {
 
   /// 状态行：legacy 说明 / BT 站缺失（带入口）/ 其它错误（本地化 + 原文 tooltip）。
   Widget? _buildStatus(BuildContext context) {
-    if (_isLegacy) {
-      return _SubscriptionStatusLine(
-        tone: FushiStatusTone.warning,
-        icon: FushiIcons.info,
-        message: t.subscription_legacy_hint,
-      );
-    }
     final String lastError = subscription.lastError?.trim() ?? '';
     if (lastError.isEmpty) return null;
     if (isVideoSubscriptionBtSiteMissingError(lastError)) {
@@ -1249,10 +1248,7 @@ class _VideoDownloadSubscriptionCard extends StatelessWidget {
               ),
             ],
           ),
-          if (strictParts.isNotEmpty ||
-              _isLegacy ||
-              fulfilled ||
-              stale) ...<Widget>[
+          if (strictParts.isNotEmpty || fulfilled || stale) ...<Widget>[
             const SizedBox(height: 8),
             Semantics(
               container: true,
@@ -1278,13 +1274,6 @@ class _VideoDownloadSubscriptionCard extends StatelessWidget {
                             ),
                       ),
                       tone: FushiCardTone.error,
-                    ),
-                  if (_isLegacy)
-                    FushiTagChip(
-                      label: t.subscription_legacy_badge,
-                      color: cs.tertiary,
-                      selected: true,
-                      tone: FushiTagChipTone.surface,
                     ),
                   for (final String part in strictParts)
                     FushiTagChip(label: part, tone: FushiTagChipTone.surface),
@@ -1350,7 +1339,7 @@ class _VideoDownloadSubscriptionCard extends StatelessWidget {
                     onTap: onToggleExpanded,
                   ),
                 ),
-              if (onEdit != null && !_isLegacy)
+              if (onEdit != null)
                 FushiIconButton(
                   key: ValueKey<String>(
                     'video-subscription-edit-${subscription.subscriptionId}',
@@ -1359,17 +1348,14 @@ class _VideoDownloadSubscriptionCard extends StatelessWidget {
                   icon: FushiIcons.edit,
                   onTap: busy ? null : onEdit,
                 ),
-              // legacy 行不给「立即检查」：新调度器对它恒报配置错误，按钮只会
-              // 制造一条新的红字。
-              if (!_isLegacy)
-                FushiIconButton(
-                  key: ValueKey<String>(
-                    'video-subscription-check-${subscription.subscriptionId}',
-                  ),
-                  tooltip: t.download_subscription_check_now,
-                  icon: FushiIcons.refresh,
-                  onTap: busy ? null : onCheck,
+              FushiIconButton(
+                key: ValueKey<String>(
+                  'video-subscription-check-${subscription.subscriptionId}',
                 ),
+                tooltip: t.download_subscription_check_now,
+                icon: FushiIcons.refresh,
+                onTap: busy ? null : onCheck,
+              ),
               FushiIconButton(
                 key: ValueKey<String>(
                   'video-subscription-delete-${subscription.subscriptionId}',

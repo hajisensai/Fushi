@@ -1,16 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 void main() {
   final String pageSource = readVideoFushiSource();
 
   test('_applyLoad binds completed callback before controller.load', () {
-    final String fn = _functionSource(
-      pageSource,
-      '  Future<void> _applyLoad({',
-      '  /// 位置持久化',
-    );
+    final String fn = methodBody(pageSource, '  Future<void> _applyLoad({');
     final int bindAt = fn.indexOf(
       'controller.setOnCompleted(_handlePlaybackCompleted);',
     );
@@ -42,22 +39,22 @@ void main() {
       '  /// 播放器报 EOF',
     );
     expect(entry, contains('_handlePlaybackEnded('));
-    final String ended = _functionSource(
-      pageSource,
-      '  void _handlePlaybackEnded({',
-      '  /// 流断了之后换线路重载',
+    // 窗口按花括号配对取（H2 起这几层多带了一个「EOF 所属那一程」参数，签名尾巴
+    // 不再是固定文本，只锚方法名）。
+    final String ended = methodBody(pageSource, '  void _handlePlaybackEnded(');
+    // 转发给门控时带上 EOF 那一刻捕获的那一程与位置，不现读「当前一程」。
+    expect(
+      compactCode(ended),
+      contains('_finishPlaybackCompleted(session,positionMs);'),
     );
-    expect(ended, contains('_finishPlaybackCompleted(positionMs);'));
     expect(
       ended,
       isNot(contains('_startAutoAdvanceCountdown(')),
       reason: '连播只能经 _finishPlaybackCompleted 的门控进倒计时',
     );
-    final String fn = _functionSource(
-      pageSource,
-      '  void _finishPlaybackCompleted(int? positionMs) {',
-      '  /// 启动自动连播倒计时',
-    );
+    final String fn =
+        methodBody(pageSource, '  void _finishPlaybackCompleted(') +
+        methodBody(pageSource, '  int? _autoAdvanceTargetEpisode()');
 
     expect(fn, contains('if (!mounted) return'));
     // 拍板台 QHbRRctQdW：目标集由连播顺序决定——顺序模式走纯函数
@@ -67,8 +64,10 @@ void main() {
       contains('final int? nextEpisode = _autoAdvanceTargetEpisode();'),
     );
     expect(
-      fn,
-      contains('appModel.videoPlaylistOrder == VideoPlaylistOrder.sequential'),
+      compactCode(fn),
+      contains(
+        'appModel.prefsRepo.videoPlaylistOrder==VideoPlaylistOrder.sequential',
+      ),
     );
     expect(
       fn,
@@ -80,7 +79,7 @@ void main() {
     expect(fn, contains('shouldAutoPlayNextOnCompletion('));
     expect(
       fn,
-      contains('autoPlayNextEnabled: appModel.videoAutoPlayNext'),
+      contains('autoPlayNextEnabled: appModel.prefsRepo.videoAutoPlayNext'),
       reason: 'EOF advance must honour the auto-play-next toggle',
     );
     expect(fn, contains('hasNextEpisode: nextEpisode != null'));
@@ -188,16 +187,11 @@ void main() {
   test('initial open uses explicit start policy before autoplay', () {
     // 统一合集 Phase 3：每集（含播放列表某一集）都照单视频路径 _loadSingle 加载，显式
     // 起播策略（initialOpen / explicitCue）落在 _loadSingle。
-    final String loadSingleFn = _functionSource(
+    final String loadSingleFn = methodBody(
       pageSource,
-      '  Future<void> _loadSingle(VideoBookRow row) async {',
-      '  Future<({String videoPath, String? subtitleSource})>',
+      '  Future<void> _loadSingle(',
     );
-    final String loadFn = _functionSource(
-      pageSource,
-      '  Future<void> _applyLoad({',
-      '  /// 位置持久化',
-    );
+    final String loadFn = methodBody(pageSource, '  Future<void> _applyLoad({');
 
     expect(loadSingleFn, contains('EpisodeStartIntent.initialOpen'));
     expect(

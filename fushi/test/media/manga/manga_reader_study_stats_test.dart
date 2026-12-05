@@ -91,14 +91,21 @@ void main() {
         'lib/src/media/manga/reader/manga_fushi_page.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n'),
     );
+    // 计时门 / 开始方式门 / 时钟归 MangaStudySession（第 4 批拆漫画页 State）。
+    final String study = maskComments(
+      File(
+        'lib/src/media/manga/reader/page/manga_study_session.dart',
+      ).readAsStringSync().replaceAll('\r\n', '\n'),
+    );
 
     test('页内遮挡唯一喂点在 setState 覆写里，按 mangaStudyContentAbsent 判', () {
       final String body = methodBody(src, '  void setState(VoidCallback fn) {');
       expect(body, contains('super.setState(fn);'));
-      expect(body, contains('_studyClockGate.setLocallyCovered('));
+      expect(body, contains('_study.setContentAbsent('));
       expect(body, contains('mangaStudyContentAbsent('));
       expect(
-        '.setLocallyCovered('.allMatches(src).length,
+        '.setContentAbsent('.allMatches(src).length +
+            '.setLocallyCovered('.allMatches(src).length,
         1,
         reason: '页内遮挡只许一个喂点，散落各处必有漏喂',
       );
@@ -110,8 +117,11 @@ void main() {
         '  void _toggleStudyClockManualPause() {',
       );
       // 暂停旗唯一持有者是开始方式门：先翻它（同时结束「等首次翻页」），再推进运行门。
-      expect(toggle, contains('_studyClockStartGate.toggleManualPause()'));
-      expect(toggle, contains('_studyClockGate.setManualPause('));
+      expect(toggle, contains('_study.toggleManualPause'));
+      expect(
+        methodBody(study, '  void toggleManualPause() =>'),
+        contains('_runGate.setManualPause(_startGate.toggleManualPause())'),
+      );
       expect(
         src,
         contains('onTogglePause: _toggleStudyClockManualPause'),
@@ -123,11 +133,13 @@ void main() {
         reason: '控制条 studyTimer 键',
       );
       // 页面不许绕过门直接起停表（关书 onSourcePagePop 的 stop 除外：那是退出）。
-      expect(
-        '_studyClock?.start()'.allMatches(src),
-        isEmpty,
-        reason: '起表只经 _studyClockGate 的判据',
-      );
+      for (final String source in <String>[src, study]) {
+        expect(
+          RegExp(r'_c\w*lock\?\.start\(\)').allMatches(source),
+          isEmpty,
+          reason: '起表只经 StudyClockRunGate 的判据',
+        );
+      }
     });
 
     test('统计侧栏：漫画口径 + 路由构造时声明豁免（侧栏不遮正文，开着照常计时）', () {
@@ -138,7 +150,7 @@ void main() {
       expect(open, contains('showReaderSideSheet<void>('));
       expect(open, contains('studyClockTransparentWhen: transparent'));
       expect(open, contains('media: ReaderStatsMedia.manga'));
-      expect(open, contains('sessionPages: () => _studyClock?.sessionPages'));
+      expect(open, contains('sessionPages: () => _study.sessionPages'));
       // 「打开完整记录」先关侧栏再 push 统计中心（被路由盖住自动停表）。
       expect(open, contains('_openStatisticsCenter()'));
       expect(

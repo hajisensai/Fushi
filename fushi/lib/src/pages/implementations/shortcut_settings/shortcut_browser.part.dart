@@ -41,27 +41,6 @@ extension ShortcutInputDeviceChannels on ShortcutInputDevice {
   };
 }
 
-/// 一条绑定（[InputBinding] / [GamepadBinding] / [MouseBinding] / [WheelBinding]）
-/// 落在哪条通道。
-ShortcutChannel shortcutBindingChannel(Object binding) => switch (binding) {
-  InputBinding() => ShortcutChannel.keyboard,
-  GamepadBinding() => ShortcutChannel.gamepad,
-  MouseBinding() => ShortcutChannel.mouse,
-  WheelBinding() => ShortcutChannel.wheel,
-  _ => throw ArgumentError.value(binding, 'binding', 'unknown binding'),
-};
-
-/// [set] 在 [channel] 上的绑定（类型擦成 Object，便于通道无关的增删）。
-List<Object> shortcutBindingsInChannel(
-  ShortcutBindingSet set,
-  ShortcutChannel channel,
-) => switch (channel) {
-  ShortcutChannel.keyboard => List<Object>.of(set.keyboardBindings),
-  ShortcutChannel.gamepad => List<Object>.of(set.gamepadBindings),
-  ShortcutChannel.mouse => List<Object>.of(set.mouseBindings),
-  ShortcutChannel.wheel => List<Object>.of(set.wheelBindings),
-};
-
 /// [set] 在 [device] 覆盖的全部通道上的绑定。
 List<Object> shortcutBindingsForDevice(
   ShortcutBindingSet set,
@@ -70,34 +49,6 @@ List<Object> shortcutBindingsForDevice(
   for (final ShortcutChannel channel in device.channels)
     ...shortcutBindingsInChannel(set, channel),
 ];
-
-/// 把 [set] 的 [channel] 通道整体换成 [bindings]，其余通道原样保留。
-ShortcutBindingSet shortcutBindingSetWithChannel(
-  ShortcutBindingSet set,
-  ShortcutChannel channel,
-  List<Object> bindings,
-) => switch (channel) {
-  ShortcutChannel.keyboard => set.copyWith(
-    keyboardBindings: List<InputBinding>.unmodifiable(
-      bindings.whereType<InputBinding>(),
-    ),
-  ),
-  ShortcutChannel.gamepad => set.copyWith(
-    gamepadBindings: List<GamepadBinding>.unmodifiable(
-      bindings.whereType<GamepadBinding>(),
-    ),
-  ),
-  ShortcutChannel.mouse => set.copyWith(
-    mouseBindings: List<MouseBinding>.unmodifiable(
-      bindings.whereType<MouseBinding>(),
-    ),
-  ),
-  ShortcutChannel.wheel => set.copyWith(
-    wheelBindings: List<WheelBinding>.unmodifiable(
-      bindings.whereType<WheelBinding>(),
-    ),
-  ),
-};
 
 /// 两组绑定是否等价（各通道按集合比，顺序无关）——「已自定义」标记的判据。
 bool shortcutBindingSetsEquivalent(ShortcutBindingSet a, ShortcutBindingSet b) {
@@ -607,31 +558,8 @@ class _ShortcutBindingsBrowserState extends State<ShortcutBindingsBrowser> {
     );
   }
 
-  ShortcutAction? _conflictFor(ShortcutAction action, Object binding) {
-    return switch (binding) {
-      final InputBinding b => _registry.hasKeyboardConflict(
-        action.scope,
-        b,
-        exclude: action,
-      ),
-      final GamepadBinding b => _registry.hasGamepadConflict(
-        action.scope,
-        b,
-        exclude: action,
-      ),
-      final MouseBinding b => _registry.hasMouseConflict(
-        action.scope,
-        b,
-        exclude: action,
-      ),
-      final WheelBinding b => _registry.hasWheelConflict(
-        action.scope,
-        b,
-        exclude: action,
-      ),
-      _ => null,
-    };
-  }
+  ShortcutAction? _conflictFor(ShortcutAction action, Object binding) =>
+      _registry.findConflict(action, binding);
 
   /// 录到一条绑定：草稿内重复 → 撞键 → 直接写回，三段与编辑对话框同口径。
   void _captured(Object binding) {
@@ -695,9 +623,8 @@ class _ShortcutBindingsBrowserState extends State<ShortcutBindingsBrowser> {
 
   /// 写回：本动作该通道换成 / 追加 [binding]；撞键时按 [choice] 处置冲突动作。
   ///
-  /// 「替换」直接从冲突动作上剥走这条绑定——不只靠
-  /// `updateBindingWithReassignments` 的 co-active 扫描，因为冲突检测还会额外扫
-  /// `globalExternal`（OS 级热键抢占），那一侧不在任何 co-active 组里。
+  /// 「替换」直接从冲突动作上剥走这条绑定（冲突动作由 [FushiShortcutRegistry.findConflict]
+  /// 从分派计划推出，含 app 外热键的 OS 级抢占）。
   Future<void> _commit(
     ShortcutAction action,
     Object binding, {
@@ -1340,9 +1267,7 @@ class _ModifiedDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color color = isGlassDesign(context)
-        ? appleColorsOf(context).accent
-        : Theme.of(context).colorScheme.primary;
+    final Color color = FushiRoleColors.of(context).accent;
     return FushiTooltip(
       message: t.shortcut_modified,
       child: Container(

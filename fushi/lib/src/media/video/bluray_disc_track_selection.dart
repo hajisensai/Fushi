@@ -20,10 +20,10 @@ BlurayDiscTrackSelection resolveBlurayDiscTrackSelection({
   audioId: nativeAudioId,
   subtitleSource: discOwnsTracks
       ? nativeSubtitleId == 'no'
-            ? SubtitleSource.offSentinel
+            ? const SubtitleTrackOff().persisted
             : nativeSubtitleStreamIndex != null &&
                   nativeSubtitleStreamIndex >= 0
-            ? '${SubtitleSource.embeddedPrefix}$nativeSubtitleStreamIndex'
+            ? SubtitleTrackEmbedded(nativeSubtitleStreamIndex).persisted
             : null
       : currentSubtitleSource,
   secondarySubtitleSource: discOwnsTracks

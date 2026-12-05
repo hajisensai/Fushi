@@ -20,9 +20,9 @@ library;
 import 'dart:async';
 import 'dart:io' show Platform;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
-
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/updates/app_update_check.dart';
@@ -235,7 +235,7 @@ AppHostSelfUpdater createAppHostSelfUpdater(AppModel appModel) {
       currentVersion: currentVersion(),
       currentBuildNumber: appModel.packageInfo.buildNumber,
       channel: appUpdateChannelOf(appModel),
-      customProxy: appModel.updateCustomProxy,
+      customProxy: appModel.prefsRepo.updateCustomProxy,
       updater: updater,
     ),
     install:
@@ -248,7 +248,7 @@ AppHostSelfUpdater createAppHostSelfUpdater(AppModel appModel) {
           asset: asset,
           version: version,
           updater: updater,
-          customProxy: appModel.updateCustomProxy,
+          customProxy: appModel.prefsRepo.updateCustomProxy,
           // 与本机「检查更新」同一个下载浮层（进度 / 取消 / 隐藏），挂在根 Navigator 的
           // Overlay 上：任意界面都看得见。app 还没有界面（无根 Navigator）时为 null，
           // 照常下载。

@@ -7,7 +7,7 @@
 // is Esc / click-outside, handled natively).
 //
 // The main Dart engine owns the dictionary, so this controller does the lookup
-// (AppModel.searchDictionary -> popupJson), pushes it to the native overlay
+// (AppModel.lookup -> popupJson), pushes it to the native overlay
 // (GlobalLookupChannel), resolves gaiji bytes (image:// via FushiDicts) and the
 // deferred audio bridge calls (resolveWordAudio / queryLocalAudio).
 
@@ -74,6 +74,7 @@ import 'package:fushi_core/fushi_core.dart'
     show kStatSourceBook, kStatSourceGame, mimeTypeForFilePath;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// Per-lookup placement facts supplied by a native hit surface.
 ///
@@ -501,8 +502,10 @@ class GlobalLookupController {
     // 覆盖此后每次弹出；pref 变更时设置页经 [applyBlockCapture] 即时重推。
     // best-effort：失败不打断启动链（热键注册等）。
     try {
-      await GlobalLookupChannel.setBlockCapture(appModel.lookupBlockCapture);
-    } catch (e) {
+      await GlobalLookupChannel.setBlockCapture(
+        appModel.prefsRepo.lookupBlockCapture,
+      );
+    } on Exception catch (e) {
       glog('start: setBlockCapture FAILED (non-fatal): $e');
     }
   }
@@ -527,11 +530,13 @@ class GlobalLookupController {
         model,
         dpr,
       );
-      final int w = (overlaySize.width * model.appUiScale * dpr).round();
-      final int h = (overlaySize.height * model.appUiScale * dpr).round();
+      final int w = (overlaySize.width * model.themeNotifier.appUiScale * dpr)
+          .round();
+      final int h = (overlaySize.height * model.themeNotifier.appUiScale * dpr)
+          .round();
       await GlobalLookupChannel.prewarmWebView(width: w, height: h);
       glog('start: overlay prewarm requested w=$w h=$h');
-    } catch (e) {
+    } on Exception catch (e) {
       glog('start: overlay prewarm FAILED (non-fatal): $e');
     }
   }
@@ -605,7 +610,7 @@ class GlobalLookupController {
   }
 
   /// globalExternal scope 每个动作的**执行体登记处**——这个 scope 的动作不经
-  /// resolveKeyboard / 页面派发，全部由本控制器读绑定注册进 OS 级 hotkey_manager，
+  /// resolve / 页面派发，全部由本控制器读绑定注册进 OS 级 hotkey_manager，
   /// 于是「谁执行」在别处无处可查，只能在这里登记。
   ///
   /// ⚠️ 新增 globalExternal 动作必须在此登记一条，否则设置页照样渲染出可改键行、
@@ -694,7 +699,7 @@ class GlobalLookupController {
       glog('audiobookHotKey: floatingLyric — no active audiobook session');
       return;
     }
-    final bool target = !model.showFloatingLyric;
+    final bool target = !model.prefsRepo.showFloatingLyric;
     final bool ok = await model.setFloatingLyricEnabled(target);
     if (!ok) {
       ErrorLogService.instance.log(
@@ -752,7 +757,7 @@ class GlobalLookupController {
   /// OS 热键、鼠标侧键 RawInput 监听、手柄触发三条 app 外触发源全部撤掉；
   /// 查词卡覆盖窗本身（galgame 点词、系统悬浮球要用）不受影响。
   bool get _appExternalTriggersEnabled =>
-      _appModel?.appExternalHotkeysEnabled ?? true;
+      _appModel?.prefsRepo.appExternalHotkeysEnabled ?? true;
 
   /// 设置页切换总开关后调用：按当前 pref 装上 / 撤掉全部 app 外触发源。
   /// 未 start（移动端 / 平台不支持）时什么都不做。
@@ -1158,7 +1163,7 @@ class GlobalLookupController {
       // the foreground window's ACTIVE / FOCUSED state, which raising Fushi
       // takes away. Reading it needs no focus and touches no selection.
       final bool contextFirst =
-          Platform.isLinux && model.globalContextCaptureEnabled;
+          Platform.isLinux && model.prefsRepo.globalContextCaptureEnabled;
       ForegroundSelectionContext? earlyContext;
       if (contextFirst) {
         earlyContext = await SelectionCapture.captureForegroundContext();
@@ -1180,7 +1185,7 @@ class GlobalLookupController {
       String text = '';
       String sentence = '';
       CapturedSentenceContext? sentences;
-      if (model.globalContextCaptureEnabled) {
+      if (model.prefsRepo.globalContextCaptureEnabled) {
         final ForegroundSelectionContext? ctx = contextFirst
             ? earlyContext
             : await SelectionCapture.captureForegroundContext();
@@ -1240,7 +1245,7 @@ class GlobalLookupController {
         // 卡上「高级制卡」转交主窗时带过去的前后句（拍板台 rf--UcsGta-overlay）。
         capturedContext: sentences,
       );
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       glog('hotkey: EXCEPTION $e\n$st');
     } finally {
       if (!shown) _endAbortedRoute(route);
@@ -1410,7 +1415,7 @@ class GlobalLookupController {
         ? _physicalCap
         : null;
     if (cap == null) return size;
-    final double factor = model.appUiScale * dpr;
+    final double factor = model.themeNotifier.appUiScale * dpr;
     if (factor <= 0) return size;
     final double physW = size.width * factor;
     final double physH = size.height * factor;
@@ -1536,8 +1541,13 @@ class GlobalLookupController {
     String text,
     List<FushiRubySpan> rubySpans,
   ) {
-    final Future<DictionarySearchResult> search = _appModel!
-        .searchDictionaryWithRuby(searchTerm: text, rubySpans: rubySpans);
+    final Future<DictionarySearchResult> search = _appModel!.lookup(
+      LookupQuery(
+        rawTerm: text,
+        maxTerms: _appModel!.maximumTerms,
+        rubySpans: rubySpans,
+      ),
+    );
     search.ignore();
     return search;
   }
@@ -1652,7 +1662,7 @@ class GlobalLookupController {
     }
     // 与 hide 往返重叠的搜索（见 [_lookupTextRouted]）；热键入口在这里发起。
     // 原文自带振假名（texthooker 行的 ruby 等）随查词带进引擎；查询串是 [text] 原样，
-    // AppModel 清洗查询串时会把区间对齐（alignRubySpansToSearchTerm）。
+    // AppModel 清洗查询串时会把区间对齐（alignLookupRubySpans）。
     final Future<DictionarySearchResult> search =
         pendingSearch ?? _startSearch(text, rubySpans);
     try {
@@ -1699,7 +1709,7 @@ class GlobalLookupController {
         GalLookupLatencyStage.search,
         detail:
             'entries=${result.entries.length} '
-            'json=${((result.popupJson?.length ?? 0) / 1024).toStringAsFixed(0)}K',
+            'json=${((result.document.popupJsonIfBuilt?.length ?? 0) / 1024).toStringAsFixed(0)}K',
       );
       // New card: forget the previous size + reveal state so the overlay
       // re-measures and reveals from scratch.
@@ -1749,8 +1759,8 @@ class GlobalLookupController {
         model,
         dpr,
       );
-      final double cardW = overlaySize.width * model.appUiScale;
-      final double cardH = overlaySize.height * model.appUiScale;
+      final double cardW = overlaySize.width * model.themeNotifier.appUiScale;
+      final double cardH = overlaySize.height * model.themeNotifier.appUiScale;
       _layoutBoundsW = cardW * kGlobalLookupLayoutBoundsWidthFactor;
       _layoutBoundsH = cardH * kGlobalLookupLayoutBoundsHeightFactor;
       final int w0 = (_layoutBoundsW * dpr).round();
@@ -1831,7 +1841,7 @@ class GlobalLookupController {
                   '${effectiveAnchor.left},${effectiveAnchor.top},'
                   '${effectiveAnchor.width}x${effectiveAnchor.height})'} '
         'anchorSpace=${usePhysicalAnchor ? 'physical' : 'logical'} '
-        'dpr=$dpr appUiScale=${model.appUiScale} '
+        'dpr=$dpr appUiScale=${model.themeNotifier.appUiScale} '
         'showAt=(${effectiveAnchor == null ? 'cursor' : '$showX,$showY'}) '
         'cardCss=${overlaySize.width}x${overlaySize.height} '
         'cap=(${capW}x$capH @$capX,$capY) '
@@ -1927,17 +1937,27 @@ class GlobalLookupController {
       final int safeH = (cardH * dpr).round();
       _scheduleReadyDrivenSafety(safeW, safeH, attempt: 0);
       return true;
-    } catch (e, st) {
-      glog('lookup: EXCEPTION $e\n$st');
-      if (_isCurrentRoute) {
-        try {
-          await GlobalLookupChannel.hide(notify: false);
-        } catch (_) {
-          // The original failure remains authoritative. Cleanup is best effort
-          // and must not turn a rejected lookup into an unhandled exception.
-        }
-      }
+    } on Exception catch (e, st) {
+      // 业务失败（查词 / 渲染 / 窗口通道）：收起卡片，这次查词算没成。
+      await _abandonFailedLookup(e, st);
       return false;
+    } catch (e, st) {
+      // 原生库加载失败等 Error（BUG-5633）：卡片照样收起，然后抛到调用方 / zone 总出口，
+      // 不折成「这次没查到」。
+      await _abandonFailedLookup(e, st);
+      rethrow;
+    }
+  }
+
+  /// 查词中途失败：留痕并收起还挂着的卡片。
+  Future<void> _abandonFailedLookup(Object e, StackTrace st) async {
+    glog('lookup: EXCEPTION $e\n$st');
+    if (!_isCurrentRoute) return;
+    try {
+      await GlobalLookupChannel.hide(notify: false);
+    } on Exception {
+      // The original failure remains authoritative. Cleanup is best effort
+      // and must not turn a rejected lookup into an unhandled exception.
     }
   }
 
@@ -2051,22 +2071,19 @@ class GlobalLookupController {
       final Uint8List? entries = store.bytesFor(url);
       if (entries != null) return entries;
     }
-    if (!FushiDicts.isInitialized) return Uint8List(0);
-    // 取引擎放在 try 之外：结算待办时会加载 fushidicts，加载不了不是「这张图取不到」。
-    final FushiDicts dicts = FushiDicts.instance;
+    final GlobalLookupMediaRequest? request;
     try {
-      final GlobalLookupMediaRequest? request = resolveGlobalLookupMedia(url);
-      if (request == null) {
-        return Uint8List(0);
-      }
-      final Uint8List? bytes = dicts.getMediaFile(
-        request.dictionary,
-        request.path,
-      );
-      return bytes ?? Uint8List(0);
+      request = resolveGlobalLookupMedia(url);
     } catch (_) {
       return Uint8List(0);
     }
+    if (request == null) return Uint8List(0);
+    // 引擎命令不包进 try：装不了词典（待装集合在这条命令里结算）不是「这张图取不到」。
+    final Uint8List? bytes = await FushiDicts.mediaFile(
+      request.dictionary,
+      request.path,
+    );
+    return bytes ?? Uint8List(0);
   }
 
   bool _acceptsRoute(GlobalLookupRoute route) {
@@ -2194,14 +2211,14 @@ class GlobalLookupController {
       deltaPhysWidth: physW - startW,
       deltaPhysHeight: physH - startH,
       dpr: dpr,
-      uiScale: model.appUiScale,
+      uiScale: model.themeNotifier.appUiScale,
     );
-    unawaited(model.setOverlayLookupIndependentSize(true));
-    model.setOverlayLookupMaxWidth(size.width);
-    model.setOverlayLookupMaxHeight(size.height);
+    unawaited(model.prefsRepo.setOverlayLookupIndependentSize(true));
+    model.prefsRepo.setOverlayLookupMaxWidth(size.width);
+    model.prefsRepo.setOverlayLookupMaxHeight(size.height);
     glog(
       'overlay resized -> unlock independent, ${size.width}x${size.height} '
-      '(phys=${physW}x$physH dpr=$dpr uiScale=${model.appUiScale})',
+      '(phys=${physW}x$physH dpr=$dpr uiScale=${model.themeNotifier.appUiScale})',
     );
     // 松手即时填充（2026-07-13）— setPref 同步更新 prefCache，故此刻
     // [AppModel.overlayLookupEffectiveSize] 已是新尺寸；立即重排当前卡，复用嵌套卡
@@ -2736,9 +2753,8 @@ class GlobalLookupController {
     }
     try {
       _recordLookupCount();
-      final Future<DictionarySearchResult> search = model.searchDictionary(
-        searchTerm: query,
-        searchWithWildcards: false,
+      final Future<DictionarySearchResult> search = model.lookup(
+        LookupQuery(rawTerm: query, maxTerms: model.maximumTerms),
       );
       // Keep the old physical descendants mounted while the dictionary Future
       // is in flight, although the authoritative Dart stack is already pruned.
@@ -2820,7 +2836,7 @@ class GlobalLookupController {
       // (The parent-card highlight already ran above, together with the
       // whole-word anchor round-trip it shares — BUG-2054.)
       _autoReadFirstEntry(model, result);
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       // The ancestor-replacement fast path keeps old physical descendants only
       // while its search is in flight. If that search fails, converge the host
       // to the already-authoritative pruned Dart prefix instead of leaving
@@ -3003,8 +3019,8 @@ class GlobalLookupController {
       model,
       dpr,
     );
-    final double cardW = overlaySize.width * model.appUiScale;
-    final double cardH = overlaySize.height * model.appUiScale;
+    final double cardW = overlaySize.width * model.themeNotifier.appUiScale;
+    final double cardH = overlaySize.height * model.themeNotifier.appUiScale;
     // TODO-893 — screenWidth/screenHeight MUST be the real monitor work area
     // (CSS px), NOT the off-screen measurement canvas (_layoutBounds*). The
     // canvas is only ~2x the card, so computeFrameRect's showBelow (spaceBelow
@@ -3459,8 +3475,10 @@ class GlobalLookupController {
   /// somehow reports the scalar form still sizes correctly.
   void _applyOverlayScalar(AppModel model, double dpr, double physH) {
     final LookupSize overlaySize = _effectiveLookupSizeForCurrentRoute(model);
-    final int width = (overlaySize.width * model.appUiScale * dpr).round();
-    final double maxHeight = overlaySize.height * model.appUiScale * dpr;
+    final int width = (overlaySize.width * model.themeNotifier.appUiScale * dpr)
+        .round();
+    final double maxHeight =
+        overlaySize.height * model.themeNotifier.appUiScale * dpr;
     final int height = (physH > maxHeight ? maxHeight : physH).round();
     final int geometryEpoch = _fallbackGeometryEpochForCurrentRoute();
     if (!_revealed) {

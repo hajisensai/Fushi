@@ -5,15 +5,23 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi/src/pages/implementations/home_dictionary_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/utils/components/clipboard_lookup_text_panel.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
 
 /// 源文本条点字 = Yomitan 式**扫描**：整句留在条上、留在搜索框里，变的只有下方那份
 /// 查词结果和条上的高亮跨度。
@@ -23,34 +31,23 @@ import '../helpers/test_platform_services.dart';
 /// 另起一套结果，而页面本体那份结果还停在上一个词上；再点一个字又是一张卡。本组
 /// 测试钉住改回同一份结果之后的不变量：**引擎吃后缀、条与框吃整句、栈不长高**。
 class _ScanAppModel extends AppModel {
-  _ScanAppModel() : super(testPlatformServices());
+  _ScanAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    wireMemoryHost(this, _testHost);
+  }
+
+  @override
+  void wireThemeForTesting(ThemeNotifier theme) => super.wireThemeForTesting(
+    theme is _ScanAppModelTheme
+        ? theme
+        : (_ScanAppModelTheme(theme)..onPreferencesLoaded()),
+  );
 
   final List<String> searchedTerms = <String>[];
   final List<int?> searchedLimits = <int?>[];
 
   @override
-  List<DictionarySearchResult> get dictionaryHistory =>
-      <DictionarySearchResult>[];
-
-  @override
-  List<Dictionary> get dictionaries => <Dictionary>[
-    Dictionary(name: 'Test', formatKey: 'test', order: 0),
-  ];
-
-  @override
   int get maximumTerms => 10;
-
-  @override
-  bool get autoSearchEnabled => false;
-
-  @override
-  double get defaultDictionaryFontSize => 26;
-
-  @override
-  double get dictionaryFontSize => 26;
-
-  @override
-  double get appUiScale => 1.0;
 
   @override
   List<String> get enabledAudioSources => const <String>[];
@@ -62,39 +59,106 @@ class _ScanAppModel extends AppModel {
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    searchedTerms.add(searchTerm);
-    searchedLimits.add(overrideMaximumTerms);
+    searchedTerms.add(query.rawTerm);
+    searchedLimits.add(query.maxTerms);
     return DictionarySearchResult(
-      searchTerm: searchTerm,
+      searchTerm: query.rawTerm,
       entries: List<DictionaryEntry>.generate(
         10,
-        (int i) => DictionaryEntry(word: '$searchTerm$i'),
+        (int i) => DictionaryEntry(word: '${query.rawTerm}$i'),
       ),
       headwordCount: 10,
       truncated: true,
     );
   }
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _ScanAppModelDict _unwiredDict = _ScanAppModelDict(
+    unwiredTestDatabase(),
+  );
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _ScanAppModelDict(
+          db,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _ScanAppModelPrefs
+            ? prefsRepo
+            : _ScanAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_ScanAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _ScanAppModelDict extends DictionaryRepository {
+  _ScanAppModelDict(super.db, {super.onHistoryLoaded, super.isLowMemory});
+
+  @override
+  List<DictionarySearchResult> get dictionaryHistory =>
+      <DictionarySearchResult>[];
+
+  @override
+  List<Dictionary> get dictionaries => <Dictionary>[
+    Dictionary(name: 'Test', formatKey: 'test', order: 0),
+  ];
+}
+
+/// [_ScanAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _ScanAppModelPrefs extends PreferencesRepository {
+  _ScanAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  bool get autoSearchEnabled => false;
+
+  @override
+  double get defaultDictionaryFontSize => 26;
+
+  @override
+  double get dictionaryFontSize => 26;
+}
+
+/// [_ScanAppModel] 覆写的 [ThemeNotifier] 成员。
+class _ScanAppModelTheme extends ThemeNotifier {
+  _ScanAppModelTheme(super.base) : super.sharing();
+
+  @override
+  double get appUiScale => 1.0;
 }
 
 Widget _wrap(_ScanAppModel appModel) {
   return ProviderScope(
-    overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
+    overrides: <Override>[
+      appProvider.overrideWith((ref) => appModel),
+      platformServicesProvider.overrideWithValue(testPlatformServices()),
+    ],
     child: TranslationProvider(
       child: MaterialApp(
         navigatorKey: appModel.navigatorKey,
@@ -125,7 +189,14 @@ Future<void> _settle(WidgetTester tester, [Future<void>? dispatched]) async {
   await tester.pump();
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(installFakeInAppWebViewPlatform);
@@ -144,6 +215,7 @@ void main() {
     'a fixed size',
     (tester) async {
       final _ScanAppModel appModel = _ScanAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final String text = List<String>.generate(
         1600,
         (int i) => String.fromCharCode(0x4e00 + i),
@@ -232,6 +304,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final _ScanAppModel appModel = _ScanAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     await tester.pumpWidget(_wrap(appModel));
     await tester.pump();
 
@@ -272,6 +345,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final _ScanAppModel appModel = _ScanAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     await tester.pumpWidget(_wrap(appModel));
     await tester.pump();
 
@@ -304,6 +378,7 @@ void main() {
 
   testWidgets('点回条首那个字：整句与搜索框仍不动，高亮回到 0', (WidgetTester tester) async {
     final _ScanAppModel appModel = _ScanAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     await tester.pumpWidget(_wrap(appModel));
     await tester.pump();
 

@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-1307 守卫：交给 C++ 引擎的结果上限必须**等于**本次真正要消费的词头预算
 /// （`effectiveMaxTerms`），不得再是硬编码常量。
@@ -14,8 +17,8 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 /// 白解压 20 倍。
 ///
 /// 本文件三组断言各守一件事：
-/// 1. **输出不变性**：把结果集截到词头预算长度，`buildResultFromLookup` /
-///    `buildPopupJsonFromLookup` 的输出（含 `bestLength`）逐字不变——这是「可以
+/// 1. **输出不变性**：把结果集截到词头预算长度，`buildLookupDocument` 的
+///    投影（`entries` / `popupJson`，含 `bestLength`）逐字不变——这是「可以
 ///    降上限」的全部依据。
 /// 2. **load-more 不被缓存击穿**：引擎原始结果缓存的键必须带上限。
 /// 3. **接线守卫**：`app_model.dart` 真的把 `effectiveMaxTerms` 传给了引擎
@@ -76,16 +79,22 @@ void main() {
         final List<FushiLookupResult> full = engineResults(count: 200);
         final List<FushiLookupResult> capped = full.take(maxTerms).toList();
 
-        final DictionarySearchResult fromFull = buildResultFromLookup(
-          searchTerm: '図書館',
-          results: full,
-          maximumTerms: maxTerms,
-        );
-        final DictionarySearchResult fromCapped = buildResultFromLookup(
-          searchTerm: '図書館',
-          results: capped,
-          maximumTerms: maxTerms,
-        );
+        final DictionarySearchResult fromFull =
+            DictionarySearchResult.ofDocument(
+              searchTerm: '図書館',
+              document: buildLookupDocument(
+                results: full,
+                maximumTerms: maxTerms,
+              ),
+            );
+        final DictionarySearchResult fromCapped =
+            DictionarySearchResult.ofDocument(
+              searchTerm: '図書館',
+              document: buildLookupDocument(
+                results: capped,
+                maximumTerms: maxTerms,
+              ),
+            );
 
         expect(
           fromCapped.entries.length,
@@ -112,16 +121,14 @@ void main() {
       test('maxTerms=$maxTerms：popupJson 逐字节一致', () {
         final List<FushiLookupResult> full = engineResults(count: 200);
         expect(
-          buildPopupJsonFromLookup(
+          buildLookupDocument(
             results: full.take(maxTerms).toList(),
             maximumTerms: maxTerms,
-            hiddenDictionaries: const <String>{},
-          ),
-          buildPopupJsonFromLookup(
+          ).toPopupJson(),
+          buildLookupDocument(
             results: full,
             maximumTerms: maxTerms,
-            hiddenDictionaries: const <String>{},
-          ),
+          ).toPopupJson(),
         );
       });
     }
@@ -133,10 +140,12 @@ void main() {
       // 旧断言 `entries.length == 10` 其实是在断言 5 个词头——正是那条 bug 的本体
       // （引擎按词头发 10 条，Dart 只消费得下 5 条，另 5 条白解压且用户看不到）。
       // 现在 10 个结果 ↔ 10 条词头预算恰好对齐，BUG-1307 的前提比以前更紧。
-      final DictionarySearchResult r = buildResultFromLookup(
+      final DictionarySearchResult r = DictionarySearchResult.ofDocument(
         searchTerm: '図書館',
-        results: engineResults(count: 10),
-        maximumTerms: 10,
+        document: buildLookupDocument(
+          results: engineResults(count: 10),
+          maximumTerms: 10,
+        ),
       );
       final Set<String> headwords = r.entries
           .map((DictionaryEntry e) => '${e.word}\n${e.reading}')
@@ -200,6 +209,7 @@ void main() {
   group('BUG-1307 ③ 接线守卫：app_model 真的把词头预算传给引擎', () {
     late String source;
     late String worker;
+    late String pipeline;
 
     setUpAll(() {
       final File f = File('lib/src/models/app_model.dart');
@@ -211,31 +221,50 @@ void main() {
       );
       expect(w.existsSync(), isTrue, reason: '守卫目标文件必须存在：${w.path}');
       worker = w.readAsStringSync();
+      // 引擎请求只在共用的本机查词管线里拼（架构重构 J2）。
+      final File l = File(
+        '../packages/fushi_dictionary/lib/src/lookup/local_lookup.dart',
+      );
+      expect(l.existsSync(), isTrue, reason: '守卫目标文件必须存在：${l.path}');
+      pipeline = l.readAsStringSync();
     });
 
-    /// 引擎入口现在有两条（源码出现顺序）：
-    ///  1. `AppModel.searchDictionary`（app 内完整查词）→ 预算变量 `effectiveMaxTerms`；
+    /// app 进管线的入口有两条（源码出现顺序）：
+    ///  1. `AppModel.lookup`（app 内完整查词）→ 预算变量 `effectiveMaxTerms`；
     ///  2. `_searchDictionaryPopup`（BUG-1525 加的扩展/远端 popupOnly 窄快路径）
     ///     → 预算变量 `maximumTerms`。
     ///
     /// 变量名不同是因为两条路径的预算来源不同（前者还要过 `overrideMaximumTerms`
-    /// 覆盖），但**单位相同**：都是词头数（`buildResultFromLookup` /
-    /// `buildPopupJsonFromLookup` 里按 `lookupHeadwordKey` 计数的那个预算），
-    /// 也都是本次真正会被消费掉的那个数。
+    /// 覆盖），但**单位相同**：都是词头数（`buildLookupDocument` 里按
+    /// `lookupHeadwordKey` 计数的那个预算），也都是本次真正会被消费掉的那个数。
     const List<String> engineBudgets = <String>[
       'effectiveMaxTerms',
       'maximumTerms',
     ];
 
     test('每个引擎调用点的 maxResults 都是该路径本次消费的词头预算', () {
-      final RegExp call = RegExp(
-        r'FushiLookupRequest\(\s*text:\s*searchTerm,\s*maxResults:\s*([A-Za-z0-9_]+)\s*,',
-        multiLine: true,
+      // 按语法树取：管线把调用方给的预算原样交给引擎……
+      final List<Expression> engineCalls = callsNamed(
+        DartSource(pipeline).unit,
+        'FushiLookupRequest',
+      ).toList(growable: false);
+      expect(
+        <String>[
+          for (final Expression call in engineCalls)
+            '${namedArgumentOf(call, 'text')?.toSource()}'
+                '/${namedArgumentOf(call, 'maxResults')?.toSource()}',
+        ],
+        <String>['text.term/maxTerms'],
+        reason: '管线里只有一处拼引擎请求，上限就是调用方的 maxTerms',
       );
-      final List<String> budgets = call
-          .allMatches(source)
-          .map((RegExpMatch m) => m.group(1)!)
-          .toList(growable: false);
+      // ……调用方（每个 `runLocalLookup(…)`）给的 `maxTerms:` 就是本次消费的词头预算。
+      final List<String> budgets = <String>[
+        for (final Expression call in callsNamed(
+          DartSource(source).unit,
+          'runLocalLookup',
+        ))
+          namedArgumentOf(call, 'maxTerms')?.toSource() ?? '（没传）',
+      ];
       // 逐点列名（而不是「至少一个」）：新增第三条查词路径必须来这里登记，顺带把
       // 「传硬编码 200」挡在门外——数字字面量虽然也能被 `[A-Za-z0-9_]+` 捕获，
       // 但绝不会等于登记表里的任何一个变量名。

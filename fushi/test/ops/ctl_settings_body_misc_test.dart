@@ -10,21 +10,52 @@ import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/lookup/browser_extension_setup.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/ops/ctl_settings_body_browser_extension.dart';
-import 'package:fushi/src/ops/ctl_settings_body_dict_style.dart';
-import 'package:fushi/src/ops/ctl_settings_body_items.dart';
-import 'package:fushi/src/ops/ctl_settings_body_misc.dart';
+import 'package:fushi/src/ops/settings_flow_ops_browser_extension.dart';
+import 'package:fushi/src/ops/settings_flow_ops_dialogs.dart';
+import 'package:fushi/src/ops/settings_flow_ops_dict_style.dart';
+import 'package:fushi/src/pages/implementations/miscellaneous_settings_page.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/utils/misc/app_icon_preferences.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
 
+import '../helpers/memory_prefs.dart' show unwiredTestDatabase;
 import '../helpers/test_platform_services.dart';
 
 class _DictAppModel extends AppModel {
   _DictAppModel() : super(testPlatformServices());
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _DictAppModelDict _unwiredDict = _DictAppModelDict(
+    unwiredTestDatabase(),
+  );
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _DictAppModelDict(
+          db,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+}
+
+/// [_DictAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _DictAppModelDict extends DictionaryRepository {
+  _DictAppModelDict(super.db, {super.onHistoryLoaded, super.isLowMemory});
 
   @override
   List<Dictionary> get dictionaries => <Dictionary>[
@@ -40,11 +71,8 @@ void main() {
   late AppModel appModel;
   late SettingsContext sc;
 
-  T itemOf<T extends SettingsItem>(List<CtlBodyPage> pages, String id) =>
-      pages
-              .expand((CtlBodyPage p) => p.items)
-              .singleWhere((SettingsItem i) => i.id == id)
-          as T;
+  T itemOf<T extends SettingsItem>(List<SettingsItem> items, String id) =>
+      items.singleWhere((SettingsItem i) => i.id == id) as T;
 
   setUp(() async {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -89,11 +117,10 @@ void main() {
       WidgetTester tester,
     ) async {
       await pumpContext(tester);
-      final List<CtlBodyPage> pages = buildCtlMiscBodyPages();
-      final SettingsCustomItem icon = itemOf<SettingsCustomItem>(
-        pages,
-        '${kCtlAppIconIdPrefix}icon',
-      );
+      final SettingsCustomItem icon =
+          buildAppIconSettingsDestination().sections.single.items.single
+              as SettingsCustomItem;
+      expect(icon.id, '${kAppIconIdPrefix}icon');
       expect(icon.cliValue!.read(sc), currentAppIconSelection.value.presetKey);
       expect(icon.cliValue!.options!(sc), presetIconAssets.keys.toList());
       await expectLater(
@@ -102,8 +129,8 @@ void main() {
       );
 
       final SettingsActionItem custom = itemOf<SettingsActionItem>(
-        pages,
-        '${kCtlAppIconIdPrefix}set_custom',
+        appIconFlowOps(),
+        '${kAppIconIdPrefix}set_custom',
       );
       final SettingsCliAction cli = custom.cli!;
       expect(cli.params.single.path, isTrue);
@@ -162,8 +189,8 @@ void main() {
     ) async {
       await pumpContext(tester);
       await tester.runAsync(() async {
-        await appModel.setFushiApiKey('SECRET-KEY-123');
-        await appModel.setFushiApiServerEnabled(true);
+        await appModel.prefsRepo.setFushiApiKey('SECRET-KEY-123');
+        await appModel.prefsRepo.setFushiApiServerEnabled(true);
 
         final Map<String, Object?> status =
             (await browserExtensionStatusForCli(sc, const <String, String>{}))!
@@ -171,7 +198,7 @@ void main() {
         expect(status['serverEnabled'], isTrue);
         expect(status['hasToken'], isTrue);
         expect(status['connected'], isFalse);
-        expect(status['port'], appModel.fushiApiPort);
+        expect(status['port'], appModel.prefsRepo.fushiApiPort);
         expect(jsonEncode(status), isNot(contains('SECRET-KEY-123')));
 
         BrowserExtensionServerConfig? injected;
@@ -188,10 +215,10 @@ void main() {
         expect(result.serverEnabled, isTrue);
         expect(result.portConflict, isFalse);
         expect(injected!.token, 'SECRET-KEY-123', reason: '已有 token 不覆盖');
-        expect(injected!.port, appModel.fushiApiPort);
+        expect(injected!.port, appModel.prefsRepo.fushiApiPort);
 
         final SettingsActionItem verify = itemOf<SettingsActionItem>(
-          buildCtlBrowserExtensionBodyPages(),
+          browserExtensionFlowOps(),
           '${kCtlBrowserExtensionIdPrefix}verify',
         );
         await expectLater(
@@ -204,7 +231,7 @@ void main() {
         expect(verified['connected'], isFalse);
 
         final SettingsActionItem open = itemOf<SettingsActionItem>(
-          buildCtlBrowserExtensionBodyPages(),
+          browserExtensionFlowOps(),
           '${kCtlBrowserExtensionIdPrefix}open_extensions_page',
         );
         await expectLater(
@@ -219,7 +246,7 @@ void main() {
     testWidgets('add / set / rm 真写穿规则表与 CSS 编译缓存', (WidgetTester tester) async {
       await pumpContext(tester);
       final SettingsCliList cli = itemOf<SettingsCustomItem>(
-        buildCtlDictStyleBodyPages(),
+        dictStyleFlowOps(),
         kCtlDictStyleRulesId,
       ).cliList!;
       await tester.runAsync(() async {

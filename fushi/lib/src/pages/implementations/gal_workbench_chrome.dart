@@ -13,6 +13,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// 捕获工作台（游戏 › 工作台）的布局骨架件：会话状态条里的语义状态 chip、
 /// 选中台词才出现的详情侧板、带下一步操作的空状态。
 ///
@@ -506,9 +508,7 @@ class GalWorkbenchSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color color = isGlassDesign(context)
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color color = FushiRoleColors.of(context).secondaryLabel;
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 36),
       child: Row(
@@ -573,14 +573,11 @@ class GalWorkbenchCapabilityFace extends StatelessWidget
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
-    final Color muted = glass
-        ? appleColorsOf(context).secondaryLabel
-        : cs.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final Color accent = warning
-        ? (glass ? appleColorsOf(context).warning : cs.tertiary)
-        : (glass ? appleColorsOf(context).accent : cs.primary);
+        ? (FushiRoleColors.of(context).warning)
+        : (FushiRoleColors.of(context).accent);
     final Widget content = Opacity(
       opacity: enabled ? 1 : 0.5,
       child: Padding(

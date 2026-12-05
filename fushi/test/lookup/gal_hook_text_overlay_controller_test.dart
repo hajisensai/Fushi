@@ -11,12 +11,12 @@ import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart';
 import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 
-import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/real_until.dart';
 
 class _OverlayTestEngine extends EngineHookGalAudioSource {
   _OverlayTestEngine()
@@ -51,13 +51,12 @@ class _OverlayTestEngine extends EngineHookGalAudioSource {
 }
 
 Future<void> _waitUntil(bool Function() done) async {
-  for (int i = 0; i < 100 && !done(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  expect(done(), isTrue, reason: 'asynchronous overlay state did not settle');
+  await untilReal(done, what: 'asynchronous overlay state did not settle');
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   TestWidgetsFlutterBinding.ensureInitialized();
 
   const MethodChannel channel = MethodChannel('app.fushi.reader/gal_hook_text');
@@ -200,7 +199,7 @@ void main() {
                 true,
           )
           .toList();
-      await controller.start(appModel: AppModel(testPlatformServices()));
+      await controller.start(appModel: await memoryPrefsAppModel());
       await startSession();
       textService.appendLine('テスト', source: TexthookerLineSource.websocket);
       await _waitUntil(
@@ -256,7 +255,7 @@ void main() {
     // 都不显示，只有 0.5→8s 指数退避在空转」——因为退役的失败分支早退在浮窗
     // updateText/show 之前，`_sessionKey` 永不提交。
     geometryAdmissionOverride = <String, Object?>{'error': 'control_rejected'};
-    await controller.start(appModel: AppModel(testPlatformServices()));
+    await controller.start(appModel: await memoryPrefsAppModel());
     await startSession();
     final TexthookerLineEntry first = textService.appendLine(
       '退役失败也要显示的台词',
@@ -281,7 +280,7 @@ void main() {
   });
 
   test('first line auto-shows, pause freezes, and resume catches up', () async {
-    await controller.start(appModel: AppModel(testPlatformServices()));
+    await controller.start(appModel: await memoryPrefsAppModel());
     await startSession();
     final TexthookerLineEntry first = textService.appendLine(
       '最初の台詞',
@@ -318,7 +317,7 @@ void main() {
   test(
     'close suppresses one session, manual reopen and next session reset',
     () async {
-      await controller.start(appModel: AppModel(testPlatformServices()));
+      await controller.start(appModel: await memoryPrefsAppModel());
       await startSession();
       final TexthookerLineEntry first = textService.appendLine(
         '会话一',
@@ -368,7 +367,7 @@ void main() {
     await controller.toggleVisibility();
     expect(nativeCalls, isEmpty);
 
-    await controller.start(appModel: AppModel(testPlatformServices()));
+    await controller.start(appModel: await memoryPrefsAppModel());
     await startSession();
     final TexthookerLineEntry first = textService.appendLine(
       '热键显隐',
@@ -399,7 +398,7 @@ void main() {
   });
 
   test('native 推 overlayDestroyed 后镜像被动复位，下一条台词重建窗口', () async {
-    await controller.start(appModel: AppModel(testPlatformServices()));
+    await controller.start(appModel: await memoryPrefsAppModel());
     await startSession();
     final TexthookerLineEntry first = textService.appendLine(
       '最初の台詞',
@@ -433,7 +432,7 @@ void main() {
   });
 
   test('可见性是派生状态：每条台词都不再往 native 打 isShowing 轮询', () async {
-    await controller.start(appModel: AppModel(testPlatformServices()));
+    await controller.start(appModel: await memoryPrefsAppModel());
     await startSession();
     final TexthookerLineEntry first = textService.appendLine(
       '一行目',
@@ -462,7 +461,7 @@ void main() {
   });
 
   test('兜底对账仍在：会话开始时发现窗口已不在就复位镜像', () async {
-    await controller.start(appModel: AppModel(testPlatformServices()));
+    await controller.start(appModel: await memoryPrefsAppModel());
     await startSession();
     final TexthookerLineEntry first = textService.appendLine(
       '会话一',
@@ -484,7 +483,7 @@ void main() {
   });
 
   test('selected text thread alone drives the floating line', () async {
-    await controller.start(appModel: AppModel(testPlatformServices()));
+    await controller.start(appModel: await memoryPrefsAppModel());
     await startSession();
     expect(await session.selectTextThread(11, threadKey: 'luna:first'), isTrue);
     final TexthookerLineEntry firstThread = textService.appendLine(
@@ -522,7 +521,7 @@ void main() {
         heightPx: 1,
         dpi: 96,
       );
-      preferences[GalLookupSurfaceProfileV1.preferenceKeyForExePath(
+      preferences[GalLookupSurfaceProfileV1.storeKeyForExePath(
         exe,
       )] = jsonEncode(
         const GalLookupSurfaceProfileV1(
@@ -579,7 +578,7 @@ void main() {
         };
       });
       try {
-        await controller.start(appModel: AppModel(testPlatformServices()));
+        await controller.start(appModel: await memoryPrefsAppModel());
         await startSession();
         await session.selectTextThread(11, threadKey: 'luna:first');
         final TexthookerLineEntry line = textService.appendLine(
@@ -625,7 +624,7 @@ void main() {
       const String exe = r'C:\Synthetic\Game.exe';
       const String sha =
           '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
-      preferences[GalLookupSurfaceProfileV1.preferenceKeyForExePath(
+      preferences[GalLookupSurfaceProfileV1.storeKeyForExePath(
         exe,
       )] = jsonEncode(
         const GalLookupSurfaceProfileV1(
@@ -646,7 +645,7 @@ void main() {
           dpi: 96,
         ).toJson(),
       };
-      await controller.start(appModel: AppModel(testPlatformServices()));
+      await controller.start(appModel: await memoryPrefsAppModel());
       await startSession();
       await session.selectTextThread(11, threadKey: 'luna:first');
       textService.appendLine(
@@ -691,7 +690,7 @@ void main() {
     () async {
       preferences['gal_hook_text_window_rect'] =
           '{"left":12,"top":34,"width":800,"height":180}';
-      await controller.start(appModel: AppModel(testPlatformServices()));
+      await controller.start(appModel: await memoryPrefsAppModel());
       await startSession();
       textService.appendLine('位置を復元する', source: TexthookerLineSource.websocket);
       await _waitUntil(() => controller.isVisible);
@@ -737,7 +736,7 @@ void main() {
     preferences['gal_hook_text_font_size'] = 48.0;
     preferences['gal_hook_text_window_rect'] =
         '{"left":12,"top":34,"width":800,"height":180}';
-    await controller.start(appModel: AppModel(testPlatformServices()));
+    await controller.start(appModel: await memoryPrefsAppModel());
     await startSession();
     textService.appendLine('フォントサイズ', source: TexthookerLineSource.websocket);
     await _waitUntil(() => controller.isVisible);
@@ -753,7 +752,7 @@ void main() {
 
   test('越界的历史脏字号被收敛到合法区间', () async {
     preferences['gal_hook_text_font_size'] = 9999.0;
-    await controller.start(appModel: AppModel(testPlatformServices()));
+    await controller.start(appModel: await memoryPrefsAppModel());
     expect(controller.fontSize, PreferencesRepository.galHookTextFontSizeMax);
   });
 
@@ -771,7 +770,7 @@ void main() {
       'gal_hook_text_padding': 28.0,
       'gal_hook_text_corner_radius': 16.0,
     });
-    await controller.start(appModel: AppModel(testPlatformServices()));
+    await controller.start(appModel: await memoryPrefsAppModel());
     await startSession();
     textService.appendLine('外観設定', source: TexthookerLineSource.websocket);
     await _waitUntil(() => controller.isVisible);
@@ -793,7 +792,7 @@ void main() {
   });
 
   test('applyAppearanceFromPreferences 立即把整支样式推给 native', () async {
-    await controller.start(appModel: AppModel(testPlatformServices()));
+    await controller.start(appModel: await memoryPrefsAppModel());
     preferences.addAll(<String, Object?>{
       'gal_hook_text_color': 0xFFABCDEF,
       'gal_hook_text_letter_spacing': 3.5,
@@ -812,7 +811,7 @@ void main() {
   });
 
   test('applyFontSizeFromPreferences 立刻把新字号经 updateStyle 推给 native', () async {
-    await controller.start(appModel: AppModel(testPlatformServices()));
+    await controller.start(appModel: await memoryPrefsAppModel());
     await startSession();
     textService.appendLine('設定から変更', source: TexthookerLineSource.websocket);
     await _waitUntil(() => controller.isVisible);

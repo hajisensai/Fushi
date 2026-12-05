@@ -35,6 +35,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/section_tab_order.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// MD3 tab 的左右内边距（逻辑像素，单侧）。
 ///
@@ -579,9 +580,11 @@ class _FushiSectionTabBarState<T extends Object>
     setState(() {});
   }
 
-  /// 自持 controller 的指示条滑动时长：eink / 系统减弱动态效果下归零，
-  /// 首帧 initState 里读不到 Theme，先按默认建，didChangeDependencies 再对齐。
-  Duration _animationDuration = kTabScrollDuration;
+  /// 指示条滑动时长：eink / 系统减弱动态效果下归零。依赖 Theme / MediaQuery，
+  /// 只在 didChangeDependencies 里定（首帧 build 之前必然跑过一次），自持
+  /// controller 也在那里按它建——不先用未门控的默认时长建一个再改。
+  late Duration _animationDuration;
+  bool _animationDurationResolved = false;
 
   TabController _createController() => TabController(
     length: widget.tabs.length,
@@ -589,12 +592,6 @@ class _FushiSectionTabBarState<T extends Object>
     animationDuration: _animationDuration,
     vsync: this,
   );
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.controller == null) _owned = _createController();
-  }
 
   @override
   void didChangeDependencies() {
@@ -607,10 +604,11 @@ class _FushiSectionTabBarState<T extends Object>
       _follow = follow?..addListener(_onFollowChanged);
     }
     final Duration duration = fushiMotionDuration(context, kTabScrollDuration);
-    if (duration == _animationDuration) return;
+    if (_animationDurationResolved && duration == _animationDuration) return;
+    _animationDurationResolved = true;
     _animationDuration = duration;
-    if (_owned == null) return;
-    _owned!.dispose();
+    if (widget.controller != null) return;
+    _owned?.dispose();
     _owned = _createController();
   }
 
@@ -1496,9 +1494,7 @@ class _SectionTabMoreButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool apple = isGlassDesign(context);
-    final Color color = apple
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color color = FushiRoleColors.of(context).secondaryLabel;
     return FushiTooltip(
       message: t.common_more_actions,
       child: Semantics(

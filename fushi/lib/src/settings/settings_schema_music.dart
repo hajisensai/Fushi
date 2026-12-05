@@ -69,7 +69,7 @@ SettingsDestination buildMusicDestination() {
             icon: FushiIcons.playlist,
             defaultValue: true,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.musicGapless,
+                settingsContext.appModel.prefsRepo.musicGapless,
             onChanged: (SettingsContext settingsContext, bool value) async {
               await settingsContext.appModel.setMusicGapless(value);
             },
@@ -95,7 +95,8 @@ SettingsDestination buildMusicDestination() {
               ),
             ],
             defaultValue: MusicResumeMode.longTracks,
-            selected: (SettingsContext c) => c.appModel.musicResumeMode,
+            selected: (SettingsContext c) =>
+                c.appModel.prefsRepo.musicResumeMode,
             onChanged: (SettingsContext c, MusicResumeMode v) =>
                 c.appModel.setMusicResumeMode(v),
           ),
@@ -114,7 +115,8 @@ SettingsDestination buildMusicDestination() {
             commitOnRelease: true,
             label: (double v) =>
                 v.round() == 0 ? t.music_crossfade_off : '${v.round()} s',
-            value: (SettingsContext c) => c.appModel.musicCrossfadeMs / 1000,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.musicCrossfadeMs / 1000,
             onChanged: (SettingsContext c, double v) =>
                 c.appModel.setMusicCrossfadeMs(v.round() * 1000),
           ),
@@ -143,7 +145,8 @@ SettingsDestination buildMusicDestination() {
                   platform: musicOutputPlatformOfHost(),
                 ) ==
                 MusicCrossfadeAvailability.available,
-            value: (SettingsContext c) => c.appModel.musicCrossfadeContinuous,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.musicCrossfadeContinuous,
             onChanged: (SettingsContext c, bool value) =>
                 c.appModel.setMusicCrossfadeContinuous(value),
           ),
@@ -182,7 +185,7 @@ SettingsDestination buildMusicDestination() {
             icon: FushiIcons.volumeUp,
             defaultValue: true,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.musicReplayGain,
+                settingsContext.appModel.prefsRepo.musicReplayGain,
             onChanged: (SettingsContext settingsContext, bool value) async {
               await settingsContext.appModel.setMusicReplayGain(value);
             },
@@ -199,7 +202,8 @@ SettingsDestination buildMusicDestination() {
             titleReadout: true,
             commitOnRelease: true,
             label: (double v) => '${v >= 0 ? '+' : ''}${v.round()} dB',
-            value: (SettingsContext c) => c.appModel.musicReplayGainPreampDb,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.musicReplayGainPreampDb,
             onChanged: (SettingsContext c, double v) =>
                 c.appModel.setMusicReplayGainPreampDb(v.roundToDouble()),
           ),
@@ -209,7 +213,8 @@ SettingsDestination buildMusicDestination() {
             subtitle: t.music_loudness_scan_hint,
             icon: FushiIcons.highQuality,
             defaultValue: true,
-            value: (SettingsContext c) => c.appModel.musicLoudnessScan,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.musicLoudnessScan,
             onChanged: (SettingsContext c, bool value) =>
                 c.appModel.setMusicLoudnessScan(value),
           ),
@@ -233,7 +238,8 @@ SettingsDestination buildMusicDestination() {
             subtitle: t.music_exclusive_hint,
             icon: FushiIcons.verified,
             defaultValue: false,
-            value: (SettingsContext c) => c.appModel.musicExclusiveOutput,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.musicExclusiveOutput,
             onChanged: (SettingsContext c, bool value) =>
                 c.appModel.setMusicExclusiveOutput(value),
           ),
@@ -242,9 +248,9 @@ SettingsDestination buildMusicDestination() {
             title: t.music_audio_device_title,
             icon: FushiIcons.volumeUp,
             subtitleBuilder: (SettingsContext c) =>
-                c.appModel.musicAudioDevice == 'auto'
+                c.appModel.prefsRepo.musicAudioDevice == 'auto'
                 ? t.music_audio_device_auto
-                : c.appModel.musicAudioDevice,
+                : c.appModel.prefsRepo.musicAudioDevice,
             cli: SettingsCliAction(
               params: const <SettingsCliParam>[
                 SettingsCliParam(
@@ -288,7 +294,8 @@ SettingsDestination buildMusicDestination() {
                   label: '${(r.hz / 1000).toStringAsFixed(1)} kHz',
                 ),
             ],
-            selected: (SettingsContext c) => c.appModel.musicDsdPcmRate,
+            selected: (SettingsContext c) =>
+                c.appModel.prefsRepo.musicDsdPcmRate,
             onChanged: (SettingsContext c, int v) =>
                 c.appModel.setMusicDsdPcmRate(v),
           ),
@@ -309,9 +316,10 @@ SettingsDestination buildMusicDestination() {
                 : t.music_setting_acoustid_key_hint,
             icon: FushiIcons.key,
             secret: true,
-            value: (SettingsContext c) => c.appModel.musicAcoustidApiKey,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.musicAcoustidApiKey,
             onChanged: (SettingsContext c, String v) =>
-                c.appModel.setMusicAcoustidApiKey(v),
+                c.appModel.prefsRepo.setMusicAcoustidApiKey(v),
           ),
           SettingsSwitchItem(
             id: 'music.vgmdb',
@@ -319,9 +327,10 @@ SettingsDestination buildMusicDestination() {
             subtitle: t.music_setting_vgmdb_hint,
             icon: FushiIcons.cloud,
             defaultValue: false,
-            value: (SettingsContext c) => c.appModel.musicVgmdbEnabled,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.musicVgmdbEnabled,
             onChanged: (SettingsContext c, bool v) =>
-                c.appModel.setMusicVgmdbEnabled(v),
+                c.appModel.prefsRepo.setMusicVgmdbEnabled(v),
           ),
           SettingsActionItem(
             id: 'music.identify_library',
@@ -358,9 +367,11 @@ SettingsDestination buildMusicDestination() {
             icon: FushiIcons.cloud,
             defaultValue: true,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.musicLyricsOnline,
+                settingsContext.appModel.prefsRepo.musicLyricsOnline,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setMusicLyricsOnline(value);
+              await settingsContext.appModel.prefsRepo.setMusicLyricsOnline(
+                value,
+              );
             },
           ),
           SettingsNavigationItem(
@@ -396,9 +407,10 @@ SettingsDestination buildMusicDestination() {
             icon: FushiIcons.pause,
             defaultValue: true,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.musicLyricsLookupPause,
+                settingsContext.appModel.prefsRepo.musicLyricsLookupPause,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setMusicLyricsLookupPause(value);
+              await settingsContext.appModel.prefsRepo
+                  .setMusicLyricsLookupPause(value);
             },
           ),
           // 非当前行轻模糊（GitHub #3354：学日语要看清上一句 / 下一句）。高对比度 /
@@ -409,9 +421,10 @@ SettingsDestination buildMusicDestination() {
             subtitle: t.music_lyrics_blur_inactive_hint,
             icon: FushiIcons.lyrics,
             defaultValue: true,
-            value: (SettingsContext c) => c.appModel.musicLyricsBlurInactive,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.musicLyricsBlurInactive,
             onChanged: (SettingsContext c, bool value) =>
-                c.appModel.setMusicLyricsBlurInactive(value),
+                c.appModel.prefsRepo.setMusicLyricsBlurInactive(value),
           ),
           // 歌词副行：翻译（关 = 单语）/ 罗马音 / 注音（只显示歌词源自带的 ruby，不现算）。
           // 播放页顶栏「歌词显示」是同一组开关的快切。
@@ -421,9 +434,10 @@ SettingsDestination buildMusicDestination() {
             subtitle: t.music_lyrics_show_translation_hint,
             icon: FushiIcons.language,
             defaultValue: true,
-            value: (SettingsContext c) => c.appModel.musicLyricsShowTranslation,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.musicLyricsShowTranslation,
             onChanged: (SettingsContext c, bool value) =>
-                c.appModel.setMusicLyricsShowTranslation(value),
+                c.appModel.prefsRepo.setMusicLyricsShowTranslation(value),
           ),
           SettingsSwitchItem(
             id: 'music.lyrics_show_romanization',
@@ -432,9 +446,9 @@ SettingsDestination buildMusicDestination() {
             icon: FushiIcons.textFields,
             defaultValue: true,
             value: (SettingsContext c) =>
-                c.appModel.musicLyricsShowRomanization,
+                c.appModel.prefsRepo.musicLyricsShowRomanization,
             onChanged: (SettingsContext c, bool value) =>
-                c.appModel.setMusicLyricsShowRomanization(value),
+                c.appModel.prefsRepo.setMusicLyricsShowRomanization(value),
           ),
           SettingsSwitchItem(
             id: 'music.lyrics_show_ruby',
@@ -442,9 +456,10 @@ SettingsDestination buildMusicDestination() {
             subtitle: t.music_lyrics_show_ruby_hint,
             icon: FushiIcons.title,
             defaultValue: true,
-            value: (SettingsContext c) => c.appModel.musicLyricsShowRuby,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.musicLyricsShowRuby,
             onChanged: (SettingsContext c, bool value) =>
-                c.appModel.setMusicLyricsShowRuby(value),
+                c.appModel.prefsRepo.setMusicLyricsShowRuby(value),
           ),
           SettingsSwitchItem(
             id: 'music.desktop_lyrics',
@@ -455,7 +470,8 @@ SettingsDestination buildMusicDestination() {
             // 原生悬浮字幕窗只有 Android / Windows / macOS（与有声书悬浮字幕同一个
             // 窗口）。
             visible: (SettingsContext c) => FloatingLyricChannel.supported,
-            value: (SettingsContext c) => c.appModel.musicDesktopLyrics,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.musicDesktopLyrics,
             onChanged: (SettingsContext c, bool value) =>
                 c.appModel.setMusicDesktopLyrics(value),
           ),
@@ -465,7 +481,8 @@ SettingsDestination buildMusicDestination() {
             subtitle: t.music_lyrics_media_session_hint,
             icon: FushiIcons.lyrics,
             defaultValue: true,
-            value: (SettingsContext c) => c.appModel.musicLyricsMediaSession,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.musicLyricsMediaSession,
             onChanged: (SettingsContext c, bool value) =>
                 c.appModel.setMusicLyricsMediaSession(value),
           ),
@@ -491,9 +508,10 @@ SettingsDestination buildMusicDestination() {
                   },
                 ),
             ],
-            selected: (SettingsContext c) => c.appModel.musicKaraokeAssRender,
+            selected: (SettingsContext c) =>
+                c.appModel.prefsRepo.musicKaraokeAssRender,
             onChanged: (SettingsContext c, MusicAssRenderPreference value) =>
-                c.appModel.setMusicKaraokeAssRender(value),
+                c.appModel.prefsRepo.setMusicKaraokeAssRender(value),
             defaultValue: MusicAssRenderPreference.auto,
           ),
         ],
@@ -819,7 +837,8 @@ SettingsItem buildMusicListeningCountsAsStudyItem() {
     subtitle: t.music_listening_study_hint,
     icon: FushiIcons.timer,
     defaultValue: false,
-    value: (SettingsContext c) => c.appModel.musicListeningCountsAsStudy,
+    value: (SettingsContext c) =>
+        c.appModel.prefsRepo.musicListeningCountsAsStudy,
     onChanged: (SettingsContext c, bool value) =>
         c.appModel.setMusicListeningCountsAsStudy(value),
   );
@@ -917,7 +936,7 @@ Future<void> _pickAudioDevice(SettingsContext c) async {
   final String? picked = await showFushiChoiceDialog<String>(
     context: c.context,
     title: t.music_audio_device_title,
-    selected: c.appModel.musicAudioDevice,
+    selected: c.appModel.prefsRepo.musicAudioDevice,
     options: <FushiChoiceOption<String>>[
       for (final MusicAudioDevice d in devices)
         FushiChoiceOption<String>(

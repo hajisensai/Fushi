@@ -90,12 +90,6 @@ abstract final class PlatformDirs {
       _legacy,
     ),
     Allowance(
-      'fushi/lib/src/sync/sync_settings_schema/data_root.part.dart',
-      'getApplicationDocumentsDirectory',
-      2,
-      _legacy,
-    ),
-    Allowance(
       'fushi/lib/src/web_browser/tab_view/web_browser_downloader.dart',
       'getDownloadsDirectory',
       1,

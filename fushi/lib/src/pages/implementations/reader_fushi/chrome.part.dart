@@ -12,12 +12,10 @@ part of '../reader_fushi_page.dart';
 /// `setState(` calls (`_toggleChrome`, `_reloadWithCurrentSettings`,
 /// `_onThemeChanged`, and the two in `_toggleFavoriteSentence`) forwarded
 /// through the main-shell `_rebuild(` helper (extensions cannot call the
-/// @protected `State.setState` directly), and (2) the two class statics that
-/// stay in the shell because their other call sites live in the still-in-shell
-/// WebView region — `_colorToCssRgba` (called from `_customThemeTextCss`) and
-/// `_toDouble` (called from `_addBookmarkAtCurrentPosition`) — referenced here
-/// fully qualified as `_ReaderFushiPageState._colorToCssRgba` /
-/// `_ReaderFushiPageState._toDouble`.
+/// @protected `State.setState` directly), and (2) the class static that stays
+/// in the shell because its other call sites live in the still-in-shell WebView
+/// region — `_colorToCssRgba` (called from `_customThemeTextCss`) — referenced
+/// here fully qualified as `_ReaderFushiPageState._colorToCssRgba`.
 ///
 /// The two class statics whose only call sites moved with this domain
 /// (`_themeMap`, used by `_readerThemeColors`; `_didScroll`, used by
@@ -32,12 +30,13 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// （数百 ms restore），跨章那一下之后排队的翻页 tick 会在新章 restore 未落定时
   /// 立即再翻——章首插图页/首页整页被越过；更糟 fushiReader 尚未就绪时
   /// evaluateJavascript 返 null → _didScroll(null)=false → 又 _handlePageTurnLimit →
-  /// **跳两章**。本 getter 只在「导航在飞（_isNavigatingToChapter）/ 恢复在飞
-  /// （_restoreInFlight）/ 内容未就绪（!_readerContentReady）」这三个瞬态窗口为真；
-  /// 正常连续翻页三者皆稳态（false/false/true），不受影响。内容就绪有 8s 兜底超时
-  /// （_startContentReadyTimeout）强制置真，故绝不会永久卡死翻页。
+  /// **跳两章**。本 getter 只在「自己发起的装载在飞 / 恢复在飞 / 内容未就绪」这三个
+  /// 瞬态窗口为真（全由位置机持有）；正常连续翻页三者皆稳态，不受影响。恢复的每一种
+  /// 失败（含看门狗）都把位置机收回空闲并撤遮罩，故绝不会永久卡死翻页。
   bool get _paginationInFlight =>
-      _restoreInFlight || !_readerContentReady || _isNavigatingToChapter;
+      _restoreInFlight ||
+      !_readerContentReady ||
+      _position.state.awaitingDocument;
 
   /// BUG-2424：消费一次积压的翻页意图并重放。
   ///
@@ -169,21 +168,17 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   File? _readerImageFileForUrl(String imgUrl) {
     final Uri? uri = Uri.tryParse(imgUrl);
-    if (uri == null || _extractDir == null) return null;
+    final EpubExtractRoot? root = _extractRoot;
+    if (uri == null || root == null) return null;
     if (uri.host != ReaderFushiSource.kHost) return null;
     if (!uri.path.startsWith('/epub/')) return null;
     final String epubPath = Uri.decodeComponent(
       uri.path.substring('/epub/'.length),
     );
-    // BUG-1218：真实路径保留大小写（越界判据仍走 canonicalize），否则大小写敏感
-    // 平台上图片查看器/分享取不到 EPUB 内插图。
-    final String joined = p.join(_extractDir!, epubPath);
-    if (!p.isWithin(p.canonicalize(_extractDir!), p.canonicalize(joined))) {
-      return null;
-    }
-    final String filePath = p.normalize(joined);
-    final File file = File(filePath);
-    if (!file.existsSync()) return null;
+    // BUG-1218：与资源服务同一个越界解析器（真实路径保留大小写），否则大小写敏感
+    // 平台上图片查看器 / 分享取不到 EPUB 内插图。
+    final File? file = root.resolve(epubPath)?.file;
+    if (file == null || !file.existsSync()) return null;
     return file;
   }
 
@@ -428,7 +423,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final ModalRoute<Object?>? owner = ModalRoute.of(context);
     if (_sideSheetOpen ||
         _appearanceSheetOpen ||
-        _studyClockModalDepth > 0 ||
+        _studyClock.modalHeld ||
         (owner != null && !owner.isCurrent)) {
       // A delayed WebView message must not recreate controls over another route.
       await _clearReaderAppSelection();
@@ -766,7 +761,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         ? cueForPointerPayload(data.audioCuePayload!, allCues)
         : null;
     cue ??= data.matchableOffset != null
-        ? _findCueForOffset(data.matchableOffset!)
+        ? _findCueForOffset(MatchableOffset(data.matchableOffset!))
         : null;
     if (cue == null && _srtBookUid != null) {
       cue = _findCueForSentence(data.sentence);
@@ -1046,7 +1041,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final bool contextMenu = resolvedFile == null;
     // BUG-2208：全屏看图期间停表（路由 pop 后按判据续表）。
     unawaited(
-      _withStudyClockPaused(
+      _studyClock.whilePaused(
         () => Navigator.push(
           context,
           illustrationZoomRoute(
@@ -1062,7 +1057,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
                       ),
                     )
                   : null,
-              ladder: kReaderMouseLadder,
+              surface: ShortcutSurface.reader,
               // 缩放查看本体与书架端插图册同一份（illustration_zoom_viewer.dart）。
               // 长按（移动端）= 全局图片动作面板；兄弟卷插图也有文件，同样可存。
               child: IllustrationZoomViewer(
@@ -1123,26 +1118,25 @@ extension _ReaderChrome on _ReaderFushiPageState {
   }
 
   Future<void> _openGallery() async {
-    final EpubBook? book = _book;
-    if (book == null) return;
+    final OpenedEpubBook? opened = _openedBook;
+    if (opened == null) return;
+    final EpubBook book = opened.book;
     await _clearReaderAppSelection();
     if (!mounted) return;
-    final List<EpubImageRef> images = await _loadBookImagesOffUiIsolate(
-      book,
-      _extractDir,
-    );
+    final List<EpubImageRef> images = await opened.images();
     if (!mounted || !identical(_book, book)) return;
     final int currentChapter = _currentChapter;
     final List<TtuTocEntry> toc = _buildTtuToc();
     // 章内位置也要带过去：插图册与书架端插图库用同一把尺判「读到没读到」
     // （BUG-2559）。缓存的分数属于别的章时（刚跳章、还没回报进度）退到章首 0，
     // 与落库时的同款判据一致。
-    final int currentNormCharOffset = _lastProgressSection == currentChapter
-        ? (_lastProgressValue.clamp(0.0, 1.0) * 10000).round()
-        : 0;
+    final int currentNormCharOffset =
+        (_position.state.committedIn(currentChapter).progress.clamp(0.0, 1.0) *
+                10000)
+            .round();
     // BUG-2208：插图画廊是从阅读器 push 出去的全页路由，压住期间停表。
     unawaited(
-      _withStudyClockPaused(
+      _studyClock.whilePaused(
         () => Navigator.push(
           context,
           MaterialPageRoute<void>(
@@ -1215,8 +1209,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
   // reader 只保留设置开关，翻转后委托 session 装/清通知卡片。
 
   Future<void> _toggleMediaNotification() async {
-    final bool newValue = !appModel.showMediaNotification;
-    await appModel.setShowMediaNotification(newValue);
+    final bool newValue = !appModel.prefsRepo.showMediaNotification;
+    await appModel.prefsRepo.setShowMediaNotification(newValue);
     appModel.audiobookSession.onMediaNotificationToggled(enabled: newValue);
   }
 
@@ -1468,23 +1462,24 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 丢掉当前句属于双重副作用；底栏已经可见时，下一次空白点击才推进。
   /// indZkg2A0I：按「点击翻页区域」模板分发一次**没有点到文字**的点击。
   ///
-  /// [args] 是 JS 回传的参数表：`args[xIndex]` / `args[xIndex + 1]` 为视口 CSS
-  /// 坐标，`args[sizeIndex]` / `args[sizeIndex + 1]` 为 `innerWidth` /
-  /// `innerHeight`（缺省紧跟在 onTap 的 shift 旗之后，即下标 3）。命中翻页区就
-  /// 翻页、夺回焦点并返回 true；未命中（模板关闭 / 点在中间 / 坐标缺失）返回
-  /// false，调用方照旧走工具栏分支。三种 view mode 共用 [_paginate]，含义见
+  /// 坐标是视口 CSS 坐标，[viewportWidth] / [viewportHeight] 为 `innerWidth` /
+  /// `innerHeight`。命中翻页区就翻页、夺回焦点并返回 true；未命中（模板关闭 / 点在中间 /
+  /// 坐标缺失）返回 false，调用方照旧走工具栏分支。三种 view mode 共用 [_paginate]，含义见
   /// reader_tap_zones.dart；歌词覆盖层有自己的桥，不经这里。
-  bool _turnPageByTapZone(List<dynamic> args, int xIndex, {int sizeIndex = 3}) {
+  bool _turnPageByTapZone({
+    required double? x,
+    required double? y,
+    required double? viewportWidth,
+    required double? viewportHeight,
+  }) {
     if (_lyricsMode) return false;
     final ReaderTapZoneLayout layout = ReaderFushiSource.instance.tapZoneLayout;
     if (layout == ReaderTapZoneLayout.disabled) return false;
-    double? at(int i) =>
-        i < args.length ? _ReaderFushiPageState._toDouble(args[i]) : null;
     final ({double x, double y})? point = normalizeReaderTapPoint(
-      x: at(xIndex),
-      y: at(xIndex + 1),
-      viewportWidth: at(sizeIndex),
-      viewportHeight: at(sizeIndex + 1),
+      x: x,
+      y: y,
+      viewportWidth: viewportWidth,
+      viewportHeight: viewportHeight,
     );
     if (point == null) return false;
     final ReaderNavigationDirection? direction = readerTapZoneTurn(
@@ -1500,11 +1495,15 @@ extension _ReaderChrome on _ReaderFushiPageState {
     return true;
   }
 
-  /// 正文「空白单击」的唯一语义：JS 选词判空白回传的 `onTapEmpty`
-  /// （`args` = x, y, 视口宽, 视口高 → [sizeIndex] 2），以及「单击查词」关闭时
-  /// 落到正文上的 `onTap`（`args` = x, y, shift, 视口宽, 视口高 → [sizeIndex] 3，
-  /// GitHub #3088：关掉单击查词后点正文就是点空白，不能被吞掉）。
-  void _handleReaderBlankTap(List<dynamic> args, {required int sizeIndex}) {
+  /// 正文「空白单击」的唯一语义：JS 选词判空白回传的 `onTapEmpty`，以及「单击查词」
+  /// 关闭时落到正文上的 `onTap`（GitHub #3088：关掉单击查词后点正文就是点空白，不能被
+  /// 吞掉）。坐标与视口尺寸缺省 ⇒ 不参与点击翻页区域模板（标题行单击）。
+  void _handleReaderBlankTap({
+    double? x,
+    double? y,
+    double? viewportWidth,
+    double? viewportHeight,
+  }) {
     // TODO-1027：有可见查词弹窗时，这一击是 dismiss barrier 转发的真点击命中空白
     // （onDismissBarrierTap → _selectTextAt 命中真空白才 fire onTapEmpty）。此时按
     // barrier 旧语义清整栈（clearDictionaryResult → onAllPopupsDismissed 续播
@@ -1520,8 +1519,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // indZkg2A0I：点击翻页区域模板认领两侧（或上下）三分之一；中间三分之一与
     // 关闭模板时落到下面原来的工具栏分支。查词弹窗在场时上面已经 return，
     // 所以「点空白关弹窗」永远先于翻页。
-    if (args.length >= sizeIndex + 2 &&
-        _turnPageByTapZone(args, 0, sizeIndex: sizeIndex)) {
+    if (_turnPageByTapZone(
+      x: x,
+      y: y,
+      viewportWidth: viewportWidth,
+      viewportHeight: viewportHeight,
+    )) {
       return;
     }
     // TODO-975 决策#3：开启「点空白处隐藏控制栏」即底栏悬浮模式。此时点空白
@@ -1579,7 +1582,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 1. 在缩放重建那一帧**同步**采样首个可见字符偏移并置 `_reanchorPending`
   ///    （[ReaderPaginationScripts.beginUiScaleReanchorInvocation]）——置旗挡住 reflow
   ///    自发的归零 scroll 经 webview.part.dart 的 `_reanchorPending` 守卫不再回传，
-  ///    污染不到 `_lastProgressValue`/落库。
+  ///    污染不到可信位置 / 落库。
   /// 2. 等过渡帧 settle（box.size 是 FittedBox 逐帧过渡，单帧 rAF 不保证稳定，沿用
   ///    [_syncPageSize] 的 `addPostFrameCallback` settle 时机）后把锚滚回视口首边并清旗
   ///    （[ReaderPaginationScripts.commitUiScaleReanchorInvocation]）。
@@ -1594,13 +1597,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // 存活复检 / 错误上报，使其能在 headless 单测下真执行（TODO-697）。这里只负责把本
     // State 的实例字段绑进那些回调，行为与原内联实现逐句等价。
     return runUiScaleReanchorOrchestration(
-      // 运行中改缩放：门控含 !restoreInFlight 早返回（恢复期程序化滚动中不重锚）。
-      gateAllowed: readerUiScaleReanchorAllowed(
+      // 运行中改缩放：恢复期程序化滚动中不重锚（门控真值表在位置机里）。
+      gateAllowed: _position.state.mayReanchor(
+        ReanchorKind.uiScale,
         controllerAvailable: _controller != null,
-        readerContentReady: _readerContentReady,
-        // 覆盖层架构：歌词不再替换正文文档，正文重锚不看歌词态。
-        lyricsMode: false,
-        restoreInFlight: _restoreInFlight,
         continuousMode: _settings?.isContinuousMode == true,
       ),
       // 阶段 1：同步采样锚 + 置旗。必须先于过渡帧落地，使后续 reflow 归零 scroll 被
@@ -1608,15 +1608,16 @@ extension _ReaderChrome on _ReaderFushiPageState {
       evalBegin: () => _controller!.evaluateJavascript(
         source: ReaderPaginationScripts.beginUiScaleReanchorInvocation(),
       ),
-      // 阶段 2：等过渡帧 settle 后提交滚动并清旗，并打 _reanchorClearedAt 武装 B-3 窗。
+      // 阶段 2：等过渡帧 settle 后提交滚动并清旗，并开 settle 窗（B-3）。
       evalCommit: () async {
         await _controller!.evaluateJavascript(
           source: ReaderPaginationScripts.commitUiScaleReanchorInvocation(),
         );
-        // TODO-797 同根因 sibling：appUiScale 缩放（TODO-693）重锚 commit 清旗后的 settle 尾沿与
-        // 恢复重锚同样会被 reflow 归零落库 progress≈0 → 弹回章首；删 B-4 后此路径同样裸奔。对齐
-        // 样式/恢复路径打点 _reanchorClearedAt，让 B-3 窗一并覆盖缩放 settle 尾沿。
-        if (mounted) _reanchorClearedAt = DateTime.now();
+        // TODO-797 同根因 sibling：缩放重锚 commit 清旗后的 settle 尾沿与恢复重锚一样会被
+        // reflow 归零落库 progress≈0 → 弹回章首，三条重锚 commit 一律开 settle 窗。
+        if (mounted) {
+          _dispatchPosition(ProgrammaticScrollIssued(now: DateTime.now()));
+        }
       },
       schedulePostFrame: (void Function() commit) =>
           WidgetsBinding.instance.addPostFrameCallback((_) => commit()),
@@ -1638,15 +1639,13 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// `_reanchorPending` 串行旗（[runUiScaleReanchorOrchestration]）：阶段1 同步采样恢复后
   /// 落定的首个可见字符锚 + 置旗（webview.part.dart 的 `_reanchorPending` 守卫挡住归零
   /// scroll 不回传落库），阶段2 等过渡帧 settle 后把锚滚回视口首边并清旗。差异只在门控：
-  /// 走 [readerRestoreReanchorAllowed]（不含 restoreInFlight 早返回——本路径下它必为 false）。
+  /// 走 [ReanchorKind.restore]（不看恢复在飞——本路径恰在恢复刚落定那一刻）。
   Future<void> _reanchorContinuousAfterRestore() {
     return runUiScaleReanchorOrchestration(
-      // 恢复完成路径专用门控：调用点已置 _restoreInFlight=false，故不复用含 !restoreInFlight
-      // 早返回的 readerUiScaleReanchorAllowed（要求②：避开会早返回的那个门控）。
-      gateAllowed: readerRestoreReanchorAllowed(
+      // 恢复完成路径专用门控：调用点恰在恢复刚落定那一刻。
+      gateAllowed: _position.state.mayReanchor(
+        ReanchorKind.restore,
         controllerAvailable: _controller != null,
-        readerContentReady: _readerContentReady,
-        lyricsMode: false,
         continuousMode: _settings?.isContinuousMode == true,
       ),
       // 阶段 1：取恢复自己的精确字符锚 + 置旗。BUG-2652：不能现场采样——iOS 上同一个
@@ -1655,18 +1654,17 @@ extension _ReaderChrome on _ReaderFushiPageState {
       evalBegin: () => _controller!.evaluateJavascript(
         source: ReaderPaginationScripts.beginRestoreReanchorInvocation(),
       ),
-      // 阶段 2：等过渡帧 settle 后提交滚动并清旗，并打 _reanchorClearedAt 武装 B-3 窗。
+      // 阶段 2：等过渡帧 settle 后提交滚动并清旗，并开 settle 窗（B-3）。
       evalCommit: () async {
         await _controller!.evaluateJavascript(
           source: ReaderPaginationScripts.commitUiScaleReanchorInvocation(),
         );
-        // TODO-797 回归根因：commit 清旗后，连续模式 WebView settle reflow 仍会在随后几帧把裸
-        // window.scrollY 瞬时归 0，归零 scroll 经 _handleReaderScroll 落库 progress≈0 → 退出再进恒
-        // 章首。ea096d866 删 B-4 伪归零守卫时论证「commit 清旗后的 settle 尾沿由 B-3 250ms 窗拦掉」
-        // 只对样式重锚成立（_reanchorForStyleChange 的 commit 打 _reanchorClearedAt）——本恢复重锚
-        // （TODO-718）路径从未打点 B-3，故归零裸奔落库 → 滚动模式历史记录恒回章首。对齐样式路径
-        // 打点，让既有 B-3 窗覆盖恢复 settle 尾沿（根因式，复用已测机制，不复用被证伪的「无输入=伪」）。
-        if (mounted) _reanchorClearedAt = DateTime.now();
+        // TODO-797：commit 清旗后，连续模式 WebView settle reflow 仍会在随后几帧把裸
+        // window.scrollY 瞬时归 0，归零 scroll 落库 → 退出再进恒章首。三条重锚 commit 一律
+        // 开同一个 settle 窗（以前三处各自手打时间戳，恢复路径漏打过一次）。
+        if (mounted) {
+          _dispatchPosition(ProgrammaticScrollIssued(now: DateTime.now()));
+        }
       },
       schedulePostFrame: (void Function() commit) =>
           WidgetsBinding.instance.addPostFrameCallback((_) => commit()),
@@ -1705,32 +1703,34 @@ extension _ReaderChrome on _ReaderFushiPageState {
   ///   ① 用样式专用入口 [ReaderPaginationScripts.beginStyleReanchorInvocation]（同步换 CSS
   ///      + 采精确锚 + 失效 metrics + 置旗）/ [commitStyleReanchorInvocation]（settle 后滚回
   ///      + 清旗），**不复用** appUiScale 那对（那对只采锚滚回不换 CSS，改字号会坏）。
-  ///   ② 门控走 [readerStyleReanchorAllowed]（两种排版模式都放行，不限连续）。
-  ///   ③ commit 完成（无论成败）写 `_reanchorClearedAt`（B-3）：清旗那一刻打点，
-  ///      [_handleReaderScroll] 进门若距此 250ms 内则尾沿 scroll 直接 return 不落库，
+  ///   ② 门控走 [ReanchorKind.style]（两种排版模式都放行，不限连续）。
+  ///   ③ commit 完成（无论成败）开 settle 窗（[ProgrammaticScrollIssued]，B-3）：窗内
+  ///      [_handleReaderScroll] 回传的尾沿 scroll 不采样不落库，
   ///      治 reflow settle 尾沿把瞬态归零 scroll 当真实滚动落库 → 翻页多次改字号跳章首。
   ///
   /// settle 检测沿用 [_syncPageSize] 的单帧 `addPostFrameCallback`（与 TODO-718 编排一致·
   /// 保守首版）。真机若改字号锚偏一点再加多帧探测（follow-up，本次不做）。
   Future<void> _reanchorForStyleChange(String jsonCss) {
     return runUiScaleReanchorOrchestration(
-      gateAllowed: readerStyleReanchorAllowed(
+      gateAllowed: _position.state.mayReanchor(
+        ReanchorKind.style,
         controllerAvailable: _controller != null,
-        readerContentReady: _readerContentReady,
-        lyricsMode: false,
+        continuousMode: _settings?.isContinuousMode == true,
       ),
       // 阶段 1：同步换 CSS + 采精确锚 + 置旗（必须先于 reflow 落地，挡住归零 scroll 污染落库）。
       evalBegin: () => _controller!.evaluateJavascript(
         source: ReaderPaginationScripts.beginStyleReanchorInvocation(jsonCss),
       ),
-      // 阶段 2：等过渡帧 settle 后滚回 + 清旗 + 打 _reanchorClearedAt（B-3 去抖打点）。
+      // 阶段 2：等过渡帧 settle 后滚回 + 清旗 + 开 settle 窗（B-3）。
       evalCommit: () async {
         await _controller!.evaluateJavascript(
           source: ReaderPaginationScripts.commitStyleReanchorInvocation(),
         );
-        // B-3：清旗那一刻打点（commit 即清 _reanchorPending）。距此 250ms 内的尾沿 scroll
-        // 由 _handleReaderScroll 抑制落库。无论 JS 是否真有锚可滚，settle 都已发生。
-        if (mounted) _reanchorClearedAt = DateTime.now();
+        // B-3：清旗那一刻开窗（commit 即清 _reanchorPending）。无论 JS 是否真有锚可滚，
+        // settle 都已发生。
+        if (mounted) {
+          _dispatchPosition(ProgrammaticScrollIssued(now: DateTime.now()));
+        }
       },
       schedulePostFrame: (void Function() commit) =>
           WidgetsBinding.instance.addPostFrameCallback((_) => commit()),
@@ -1841,7 +1841,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 工具栏样式：悬浮（默认，M3E floating toolbar）/ 贴边（整宽实体条）。
   bool get _floatingToolbars =>
-      readerToolbarsFloating(appModel.readerToolbarStyle);
+      readerToolbarsFloating(appModel.prefsRepo.readerToolbarStyle);
 
   /// 底部 chrome 的内容高（不含系统底 inset / 状态行带），挤压态据此预留。
   ///
@@ -2087,9 +2087,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
         );
       case ReaderControlItem.studyTimer:
         // 与状态行计时键 [ReaderStudyClockButton]、快捷键同一入口；图标按手动暂停
-        // 旗换（[_toggleStudyClockManualPause] 经 _rebuild 翻旗，顶栏 / 悬浮球
+        // 旗换（[_studyClock.toggleManualPause] 经 _rebuild 翻旗，顶栏 / 悬浮球
         // 随之重建），文案是「按下去会怎样」。
-        final bool paused = _studyClockManualPause;
+        final bool paused = _studyClock.manualPause;
         return ReaderHeaderAction(
           key: const ValueKey<String>('fushi_reader_study_timer_button'),
           icon: paused ? FushiIcons.timerOff : FushiIcons.timer,
@@ -2101,7 +2101,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             ShortcutAction.readerToggleStudyClock,
           ),
           semanticsId: 'fushi.reader.control.study_timer',
-          onPressed: _toggleStudyClockManualPause,
+          onPressed: _studyClock.toggleManualPause,
         );
       case ReaderControlItem.title:
         // 书名不是按钮：顶栏由 showsTitle 决定画不画，底栏槽位不接受它。
@@ -2310,7 +2310,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
                 unawaited(_showAppearanceSheet(initialSubPage: 'audiobook')),
             backgroundColor: _chromeSurfaceColor(),
             foregroundColor: _themeTextColor(),
-            reversed: appModel.reverseReaderBottomBar,
+            reversed: appModel.prefsRepo.reverseReaderBottomBar,
             // TODO-830: per-reader 功能反转（getter 内部走 readerSettings?
             // 分层，否则退化全局）；与 reversed 的位置镜像维度正交。
             invertSkip: ReaderFushiSource.instance.invertAudiobookSkipDirection,
@@ -2387,14 +2387,19 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 共用这一份。
   Map<String, Object?> _readerAiContext() {
     final AudiobookPlayerController? audio = _audiobookController;
-    final int pct = (_lastProgressValue.clamp(0.0, 1.0) * 100).round();
+    final int pct =
+        ((_position.state.committed?.progress ?? 0).clamp(0.0, 1.0) * 100)
+            .round();
     return <String, Object?>{
       'itemKind': 'book',
       'itemId': _bookUid ?? widget.bookKey,
       'itemTitle': _book?.title,
       'position': 'chapter ${_currentChapter + 1} · $pct%',
       if (audio != null && audio.isPlaying)
-        'audiobookPosition': _formatAiContextDuration(audio.globalPosition),
+        // 汇点：AI 上下文里的播放位置文本（显示）。
+        'audiobookPosition': _formatAiContextDuration(
+          Duration(milliseconds: audio.globalPosition.sinkMs),
+        ),
     };
   }
 
@@ -2512,7 +2517,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 「反转底栏」（reverseReaderBottomBar）仍是整体镜像。
   Widget _buildSettingsBar() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool reversed = appModel.reverseReaderBottomBar;
+    final bool reversed = appModel.prefsRepo.reverseReaderBottomBar;
     final List<Widget> barItems = _bottomSlotButtons();
     return _wrapBottomChromeBar(
       key: const ValueKey<String>('fushi_reader_bottom_slots_bar'),
@@ -2569,7 +2574,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 共用；停靠边是用户在设置页头换过的那一侧，默认右）。
   ///
   /// 停表：导航 / 有声书 / 设置压着正文期间停表（BUG-2208），统计侧板不停表
-  /// （它自己画实时秒表）——按当前种类实时增减 [_studyClockModalDepth] 的一层
+  /// （它自己画实时秒表）——按当前种类实时持有 / 释放阅读时钟的一层停表
   /// （[_syncPanelClockHold]），切换种类时跟着变。
   ///
   /// [navLanding]：导航面板直接落在哪一页（工具栏「书签」键 → 书签段；歌词模式
@@ -2673,8 +2678,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
       );
 
       _syncDictionaryTheme();
-      // BUG-2213：面板里可能改了空闲门分钟数，关掉即生效（不必等下次 _ensureStudyClock）。
-      _studyClock?.idleTimeout = appModel.readingIdleTimeout;
+      // BUG-2213：面板里可能改了空闲门分钟数，关掉即生效（不必等下次起表）。
+      _studyClock.refreshIdleTimeout();
     } finally {
       notifier.removeListener(onKindChanged);
       if (identical(_panelKind, notifier)) _panelKind = null;
@@ -2694,8 +2699,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final bool want = kind != null && kind != _kReaderPanelStatistics;
     if (want == _panelHoldsClock) return;
     _panelHoldsClock = want;
-    _studyClockModalDepth += want ? 1 : -1;
-    if (mounted) _syncStudyClockRunState();
+    _studyClock.holdModal(want);
   }
 
   /// 侧板旁的面板切换工具栏（宽 / 平板档）：导航 /（有声书）/ 阅读设置 / 统计。
@@ -2936,21 +2940,21 @@ extension _ReaderChrome on _ReaderFushiPageState {
       onToggleLyricsMode: _toggleLyricsMode,
       onOpenLyricsControlLayout: () =>
           unawaited(_showLyricsControlLayoutEditor()),
-      showFloatingLyric: appModel.showFloatingLyric,
+      showFloatingLyric: appModel.prefsRepo.showFloatingLyric,
       onToggleFloatingLyric: _toggleFloatingLyric,
-      floatingLyricFontSize: appModel.floatingLyricFontSize,
+      floatingLyricFontSize: appModel.prefsRepo.floatingLyricFontSize,
       onFloatingLyricFontSizeChanged: (v) async {
-        await appModel.setFloatingLyricFontSize(v);
+        await appModel.prefsRepo.setFloatingLyricFontSize(v);
         // 整份样式重推（与设置页同一条链路）：只推几项会把圆角 / 窗宽 / 字体等
         // 未传字段打回原生默认值（快捷设置改一次字号圆角就没了）。
         await appModel.audiobookSession.applyFloatingLyricStyle();
       },
-      floatingLyricClickLookup: appModel.floatingLyricClickLookup,
+      floatingLyricClickLookup: appModel.prefsRepo.floatingLyricClickLookup,
       onFloatingLyricClickLookupChanged: (bool value) async {
-        await appModel.setFloatingLyricClickLookup(value);
+        await appModel.prefsRepo.setFloatingLyricClickLookup(value);
         await FloatingLyricChannel.setClickLookupEnabled(value);
       },
-      showMediaNotification: appModel.showMediaNotification,
+      showMediaNotification: appModel.prefsRepo.showMediaNotification,
       onToggleMediaNotification: _toggleMediaNotification,
       charProgress: _progressCurrentChars != null && _progressTotalChars != null
           ? (_progressCurrentChars!, _progressTotalChars!)
@@ -3107,15 +3111,15 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 开书后装载同合集卷上下文；当前书的已解析结构 seed 进缓存（不重复解析）。
   Future<void> _loadVolumeContext(FushiDatabase db) async {
     final String? uid = _bookUid;
-    final EpubBook? book = _book;
-    if (uid == null || book == null) return;
+    final OpenedEpubBook? opened = _openedBook;
+    if (uid == null || opened == null) return;
     try {
       final ReaderVolumeContext? ctx = await loadReaderVolumeContext(
         db,
         bookUid: uid,
       );
       if (!mounted || ctx == null) return;
-      _volumeBooks.seed(ctx.current, book);
+      _volumeBooks.seed(ctx.current, opened);
       _volumeContext = ctx;
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.loadVolumeContext', e, stack);
@@ -3126,8 +3130,11 @@ extension _ReaderChrome on _ReaderFushiPageState {
   Future<List<TtuTocEntry>> _volumeTocOf(int volume) async {
     final ReaderVolume v = _volumeContext!.volumes[volume];
     if (!v.canPeek) return const <TtuTocEntry>[];
-    final EpubBook book = await _volumeBooks.bookFor(v);
-    return buildTtuTocForBook(book, autoLabel: (int n) => t.auto_chapter(n: n));
+    final OpenedEpubBook opened = await _volumeBooks.bookFor(v);
+    return buildTtuTocForBook(
+      opened.book,
+      autoLabel: (int n) => t.auto_chapter(n: n),
+    );
   }
 
   ReaderTocVolumeSwitch? _tocVolumeSwitch() {
@@ -3156,9 +3163,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
             fileForRef: _noVolumeImage,
           );
         }
-        final EpubBook book = await _volumeBooks.bookFor(v);
+        final OpenedEpubBook opened = await _volumeBooks.bookFor(v);
         return ReaderGalleryVolumeImages(
-          images: book.images,
+          images: await opened.images(),
           fileForRef: (EpubImageRef ref) => volumeImageFile(v, ref),
         );
       },
@@ -3282,9 +3289,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 分数折算的估计值；都没有返回 null（按章首处理）。位置缓存属于别的章时同样
   /// 返回 null。
   int? _tocCharOffsetFor(int chapter) {
-    if (_lastProgressSection != chapter) return null;
-    if (_lastProgressCharOffset >= 0) return _lastProgressCharOffset;
-    final String? fragment = _initialFragment;
+    final ReadingAnchor? committed = _position.state.committed;
+    if (committed == null || committed.section != chapter) return null;
+    if (committed.charOffset >= 0) return committed.charOffset;
+    final String? fragment = _position.state.target.fragment;
     if (fragment != null) {
       final int? anchor = _tocAnchorCharOffsetFor(chapter, fragment);
       if (anchor != null) return anchor;
@@ -3292,7 +3300,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     if (chapter >= 0 &&
         chapter < _chapterCharCounts.length &&
         _chapterCharCounts[chapter] > 0) {
-      return (_lastProgressValue.clamp(0.0, 1.0) * _chapterCharCounts[chapter])
+      return (committed.progress.clamp(0.0, 1.0) * _chapterCharCounts[chapter])
           .round();
     }
     return null;
@@ -3340,8 +3348,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   Future<void> _reloadWithCurrentSettings() async {
     if (_controller == null) return;
-    _sanitizedCssCache.clear();
-    _invalidateStyleCache();
+    _chapterContent.invalidateAll();
     // TODO-1128: structural layout changes routed through onLayoutReloadLive
     // (spread mode/direction, merge-image toggle) may change the virtual-page
     // map, so rebuild it from the current settings before reloading. Cheap and
@@ -3352,10 +3359,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // （图片内联在顶部）而非独立单图页，避免重复。非吸收章 no-op。
     final int hostChapter = _resolveNavChapter(_currentChapter);
     if (hostChapter != _currentChapter) {
-      _currentChapter = hostChapter;
-      _lastProgressSection = _currentChapter;
-      _lastProgressValue = 0.0;
-      _lastProgressCharOffset = -1;
+      _dispatchPosition(SectionRedirected(section: hostChapter));
     }
     if (_lyricsMode) unawaited(_loadLyricsPage());
     final InAppWebViewController controller = _controller!;
@@ -3384,35 +3388,25 @@ extension _ReaderChrome on _ReaderFushiPageState {
     }
     final ReaderStableProgressDetails? snapshot =
         parseReaderStableProgressDetails(result);
-    final bool hasSameChapterCache = _lastProgressSection == _currentChapter;
-    _initialProgress =
-        snapshot?.progress ?? (hasSameChapterCache ? _lastProgressValue : 0.0);
     // BUG-162 / TODO-219: reload 是同章程序化重建，优先沿用稳定精确锚；
-    // stable gate 暂时不给快照时保留同章缓存，避免把瞬态章首 0 当新位置。
-    _initialCharOffset =
-        snapshot?.charOffset ??
-        (hasSameChapterCache ? _lastProgressCharOffset : -1);
-    _lastProgressSection = _currentChapter;
-    _lastProgressValue = _initialProgress;
-    _lastProgressCharOffset = _initialCharOffset;
-
-    final int gen = ++_navigateGeneration;
-    _restoreExpectedGeneration = gen;
-    if (_restoreCompleter != null && !_restoreCompleter!.isCompleted) {
-      _restoreCompleter!.complete(false);
-    }
-    _restoreCompleter = Completer<bool>();
-    _restoreInFlight = true;
+    // stable gate 暂时不给快照时保留同章的可信位置，避免把瞬态章首 0 当新位置。
+    final ReadingAnchor cached = _position.state.committedIn(_currentChapter);
+    _dispatchPosition(
+      NavigationStarted(
+        section: _currentChapter,
+        target: ReaderRestoreAnchor(
+          progress: snapshot?.progress ?? cached.progress,
+          charOffset: snapshot?.charOffset ?? cached.charOffset,
+        ),
+        now: DateTime.now(),
+      ),
+    );
     debugPrint(
       '[ReaderFushi] reloadWithCurrentSettings: '
-      'chapter=$_currentChapter progress=$_initialProgress '
-      'generation=$gen continuous=${_settings?.isContinuousMode}',
+      'chapter=$_currentChapter target=${_position.state.target} '
+      'generation=$_navigateGeneration '
+      'continuous=${_settings?.isContinuousMode}',
     );
-
-    _rebuild(() {
-      _readerContentReady = false;
-    });
-    _startContentReadyTimeout();
 
     try {
       await _loadChapterDirectly(_currentChapter);
@@ -3424,9 +3418,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
       );
       debugPrint('[ReaderFushi] reloadWithCurrentSettings failed: $e');
       // BUG-3798：重载已经递增了导航代际（上一代在飞导航的回执此后一律判旧丢弃），
-      // 装载又失败 = 这一代的回执也永远不会来。走统一中止收尾，连同有声书跨章守卫
-      // 一起释放；旧的手写收尾只解开 restore 态，守卫要白等 8s 兜底计时器。
-      _failNavigation();
+      // 装载又失败 = 这一代的回执也永远不会来。走统一失败收尾，连同有声书跨章守卫
+      // 一起释放。
+      _abandonNavigation(RestoreAbandonCause.documentLoadFailed);
     }
   }
 
@@ -3669,9 +3663,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 字时 / 阅读位置（本章、全书进度条）/ 今天（时长、字数、查词、制卡）/ 本书累计 /
   /// 预计读完 / 打开完整记录。
   ///
-  /// 此前是 640px 居中对话框并经 `_withStudyClockPaused` 停表（BUG-2208：弹层压着
+  /// 此前是 640px 居中对话框并经 `_studyClock.whilePaused` 停表（BUG-2208：弹层压着
   /// 正文不算阅读）。侧栏不遮正文、正文照常可读，故**不停表**——样稿要的就是一块
-  /// 实时走的秒表加一颗暂停键（[_toggleStudyClockManualPause]，与状态行计时块
+  /// 实时走的秒表加一颗暂停键（[_studyClock.toggleManualPause]，与状态行计时块
   /// 同一入口）。
   void _openReadingStatistics() {
     unawaited(_openReaderPanel(_kReaderPanelStatistics));
@@ -3681,7 +3675,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   Widget _buildStatisticsSheet() {
     return ReaderStatisticsSheet(
       bookTitle: _book?.title ?? '',
-      sessionTotals: _readingSessionTotals,
+      sessionTotals: _studyClock.sessionTotals,
       loadBookTotals: _loadReaderBookStatTotals,
       progress: () => (
         chapterCurrent: _footerChapterCurrentChars,
@@ -3689,7 +3683,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         bookCurrent: _progressCurrentChars,
         bookTotal: _progressTotalChars,
       ),
-      onTogglePause: _toggleStudyClockManualPause,
+      onTogglePause: _studyClock.toggleManualPause,
       onOpenFullRecords: () {
         Navigator.of(context).maybePop();
         unawaited(_openStatisticsCenter());
@@ -3698,12 +3692,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
   }
 
   /// 统计侧栏「打开完整记录」→ 统计中心（阅读 tab）。侧栏本身不停表，但这是
-  /// 压住正文的全页路由（BUG-2208），与画廊同款经 [_withStudyClockPaused]。
+  /// 压住正文的全页路由（BUG-2208），与画廊同款经 [ReaderStudyClockController.whilePaused]。
   Future<void> _openStatisticsCenter() async {
     if (!mounted) return;
     await _clearReaderAppSelection();
     if (!mounted) return;
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) =>
@@ -3711,22 +3705,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
         ),
       ),
     );
-  }
-
-  /// 手动计时开关：暂停 → `stop()` 结算并封段；继续 → `start()` 重锚 tick 起点开
-  /// 新段。旗标同时门住 [_ensureStudyClock] 与生命周期 resumed 的自动起表。
-  ///
-  /// 入口是**正文里那颗计时开关键**（[ReaderStudyClockButton]）：状态行形态在
-  /// [ReaderStatusFooter.onTapTracker]（连同整块读数的命中区），播放条唤出、状态行
-  /// 让位（BUG-2467）后在 [ReaderStatusInline.onToggleTimer]——两种底部形态下那颗键
-  /// 都在场且都真的可点，停 / 续当场生效。统计侧栏里还有一颗同源的暂停键
-  /// （`_SessionClock`，侧栏不遮正文故不停表）。
-  void _toggleStudyClockManualPause() {
-    _ensureStudyClock();
-    // 开始方式门持有暂停旗：手动停 / 续同时结束「翻页后开始」的等待（用户已亲手决定）。
-    _rebuild(() => _studyClockStartGate.toggleManualPause());
-    // 统一判据（BUG-2209）：切后台期间点「继续」只是清旗、回前台再起表。
-    _syncStudyClockRunState();
   }
 
   /// 有声书面板「对齐文件」：打开导入对话框并预填当前音频（对话框内可选文件 /
@@ -3737,7 +3715,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final Audiobook? audiobook = _audiobookController?.audiobook;
     final AudiobookRepository repo = AudiobookRepository(appModel.database);
     // BUG-2208：导入 / 对齐对话框压着正文期间停表。
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => showAppDialog<void>(
         context: context,
         builder: (ctx) => AudiobookImportDialog(
@@ -3752,7 +3730,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
     try {
       await _resolveAudioSlot(forceReload: true);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.openAlignmentImport', e, stack);
     }
     if (!mounted) return;
@@ -3778,7 +3756,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       widget.bookKey,
     );
     if (!mounted) return;
-    final String? srtPath = await _withStudyClockPaused(
+    final String? srtPath = await _studyClock.whilePaused(
       () => showAsrTranscribeSheet(
         tone: ImportTone.coral,
         context: context,
@@ -3853,7 +3831,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     key: const ValueKey<String>('fushi_status_footer'),
     bottomInset: _stableBottomInset,
     centered: centered,
-    sessionTotals: _readingSessionTotals,
+    sessionTotals: _studyClock.sessionTotals,
     currentChars: _progressCurrentChars,
     totalChars: _progressTotalChars,
     showTimer: ReaderFushiSource.instance.showReadingTimer,
@@ -3876,7 +3854,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         ? () => _handleFloatingChromeReveal()
         : _toggleChrome,
     // 计时段 = 手动暂停 / 继续；字数 / 字每时 / 进度 = 打开统计浮层。
-    onTapTracker: _toggleStudyClockManualPause,
+    onTapTracker: _studyClock.toggleManualPause,
     onTapProgress: _openReadingStatistics,
   );
 
@@ -3948,7 +3926,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 播放条右端的状态文字（与状态行同一套文案 / 同一读口），只在桌面端播放条可见时用。
   Widget _buildBarStatusText() => ReaderStatusInline(
-    sessionTotals: _readingSessionTotals,
+    sessionTotals: _studyClock.sessionTotals,
     currentChars: _progressCurrentChars,
     totalChars: _progressTotalChars,
     showTimer: ReaderFushiSource.instance.showReadingTimer,
@@ -3956,14 +3934,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
     showChars: ReaderFushiSource.instance.showSessionChars,
     showSpeed: ReaderFushiSource.instance.showCharsPerHour,
     textColor: _themeTextColor(),
-    onToggleTimer: _toggleStudyClockManualPause,
+    onToggleTimer: _studyClock.toggleManualPause,
     onOpenStats: _openReadingStatistics,
   );
-
-  /// 状态行左侧的会话累计读口：账只在 [StudyClock] 一本（v92 纪律），时钟未建
-  /// （首屏未就绪）时给零值 + 未计时。
-  StudySessionTotals _readingSessionTotals() =>
-      _studyClock?.sessionTotals() ?? (durationMs: 0, chars: 0, active: false);
 
   // ── Top Progress Bar ──────────────────────────────────────────────
 
@@ -4087,11 +4060,11 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// `activeCustomTheme*` getter 解析——条目优先、旧扁平偏好兜底、非自定义 key
   /// 恒 null；null 的角色由 [resolveReaderThemeColors] 按真实 ColorScheme 派生。
   ReaderThemeOverrides get _customReaderThemeOverrides => (
-    bg: appModel.activeCustomThemeBackgroundColor,
-    fg: appModel.activeCustomThemeFontColor,
-    selection: appModel.activeCustomThemeSelectionColor,
-    selectionText: appModel.activeCustomThemeSelectionTextColor,
-    link: appModel.activeCustomThemeLinkColor,
+    bg: appModel.themeNotifier.activeCustomThemeBackgroundColor,
+    fg: appModel.themeNotifier.activeCustomThemeFontColor,
+    selection: appModel.themeNotifier.activeCustomThemeSelectionColor,
+    selectionText: appModel.themeNotifier.activeCustomThemeSelectionTextColor,
+    link: appModel.themeNotifier.activeCustomThemeLinkColor,
   );
 
   /// 当前主题 key 解析出的阅读器角色色，统一经 [resolveReaderThemeColors]：
@@ -4102,28 +4075,28 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // einkMode 分支，黑白方向跟 app 明暗）。Dart 侧若仍按预设纸色（ecru 等）
     // 画 Scaffold / 桌面顶栏 / 工具栏，正文四周与顶上就切出一条异色带——两边
     // 必须同源。高亮色角色照旧走主题（CSS 侧墨水屏另行线式化）。
-    if (appModel.einkMode) {
-      final bool dark = appModel.isDarkMode;
+    if (appModel.themeNotifier.einkMode) {
+      final bool dark = appModel.themeNotifier.isDarkMode;
       final ReaderThemeColors themed = resolveReaderThemeColors(
-        themeKey: appModel.readerThemeKey,
+        themeKey: appModel.themeNotifier.readerThemeKey,
         presetMap: _themeMap,
-        scheme: appModel.buildColorScheme(
+        scheme: appModel.themeNotifier.buildColorScheme(
           dark ? Brightness.dark : Brightness.light,
         ),
         customOverrides: _customReaderThemeOverrides,
-        audioHighlightOverride: appModel.audioHighlightColor,
+        audioHighlightOverride: appModel.themeNotifier.audioHighlightColor,
       );
       return einkReaderThemeColors(themed, dark: dark);
     }
     return resolveReaderThemeColors(
-      themeKey: appModel.readerThemeKey,
+      themeKey: appModel.themeNotifier.readerThemeKey,
       presetMap: _themeMap,
-      scheme: appModel.buildColorScheme(
-        appModel.isDarkMode ? Brightness.dark : Brightness.light,
+      scheme: appModel.themeNotifier.buildColorScheme(
+        appModel.themeNotifier.isDarkMode ? Brightness.dark : Brightness.light,
       ),
       customOverrides: _customReaderThemeOverrides,
       // TODO-977：全局音频高亮色覆盖（与主题解耦），对所有主题生效。
-      audioHighlightOverride: appModel.audioHighlightColor,
+      audioHighlightOverride: appModel.themeNotifier.audioHighlightColor,
     );
   }
 
@@ -4131,12 +4104,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 选区、工具栏底色这些五角色之外的槽位从这里取。预设纸色 / 自定义钉了纸色 /
   /// 墨水屏时为 null，各调用点保持旧行为。
   FushiReaderPalette? get _followThemePalette {
-    if (appModel.einkMode) return null;
+    if (appModel.themeNotifier.einkMode) return null;
     return readerFollowThemePalette(
-      themeKey: appModel.readerThemeKey,
+      themeKey: appModel.themeNotifier.readerThemeKey,
       presetMap: _themeMap,
-      scheme: appModel.buildColorScheme(
-        appModel.isDarkMode ? Brightness.dark : Brightness.light,
+      scheme: appModel.themeNotifier.buildColorScheme(
+        appModel.themeNotifier.isDarkMode ? Brightness.dark : Brightness.light,
       ),
       customOverrides: _customReaderThemeOverrides,
     );
@@ -4146,10 +4119,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// [readerPresetFor]）；墨水屏下 CSS 另走纯黑白，这里只管非墨水屏。
   bool get _readerPresetApplies =>
       readerPresetFor(
-        themeKey: appModel.readerThemeKey,
+        themeKey: appModel.themeNotifier.readerThemeKey,
         presetMap: _themeMap,
-        scheme: appModel.buildColorScheme(
-          appModel.isDarkMode ? Brightness.dark : Brightness.light,
+        scheme: appModel.themeNotifier.buildColorScheme(
+          appModel.themeNotifier.isDarkMode
+              ? Brightness.dark
+              : Brightness.light,
         ),
       ) !=
       null;
@@ -4163,8 +4138,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
       palette?.rubyText,
       palette?.nativeSelection,
       _readerPresetApplies,
-      appModel.einkMode,
-      appModel.isDarkMode,
+      appModel.themeNotifier.einkMode,
+      appModel.themeNotifier.isDarkMode,
     );
   }
 
@@ -4173,7 +4148,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   void _onAppThemeMaybeChanged() {
     if (!mounted || _settings == null) return;
     if (_readerThemeSignature() == _cssThemeSignature) return;
-    _invalidateStyleCache();
+    _chapterContent.invalidateStyle();
     unawaited(_onThemeChanged());
     unawaited(_applyStylesLive());
   }
@@ -4201,9 +4176,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // HBK-AUDIT-117: persist the reader theme here, in the theme-change flow,
     // instead of as a hidden side effect of _applyChapterHighlights (which only
     // ran when the chapter had favorites).
-    await _settings?.setTheme(appModel.readerThemeKey);
+    await _settings?.setTheme(appModel.themeNotifier.readerThemeKey);
     _syncDictionaryTheme();
-    if (appModel.showFloatingLyric) {
+    if (appModel.prefsRepo.showFloatingLyric) {
       // reader 主题变了：让 session 用新的 reader 样式重刷悬浮窗
       // （reader 样式已在 attach 时 install 进 session）。
       await appModel.audiobookSession.applyFloatingLyricStyle();
@@ -4227,10 +4202,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // 主题带上 FushiEinkTheme 扩展、配色取 app ColorScheme。这里只负责把
     // AppModel / 阅读器主题的当前取值喂进去。
     final DictionaryPopupTheme resolved = resolveDictionaryPopupTheme(
-      eink: appModel.einkMode,
-      einkDark: appModel.isDarkMode,
+      eink: appModel.themeNotifier.einkMode,
+      einkDark: appModel.themeNotifier.isDarkMode,
       readerDark: _isReaderThemeDark,
-      buildColorScheme: appModel.buildColorScheme,
+      buildColorScheme: appModel.themeNotifier.buildColorScheme,
       textTheme: appModel.textTheme,
       glassDesign: appModel.themeNotifier.designSystem == 'glass',
       glass: appModel.themeNotifier.glassMaterial,
@@ -4564,7 +4539,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     try {
       final List<Bookmark> rows = await BookmarkRepository(
         appModel.database,
-      ).getBookmarks(uid, legacyBookKey: widget.bookKey);
+      ).getBookmarks(uid);
       return readerBookmarksNewestFirst(rows);
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi._bookmarksForBook', e, stack);
@@ -4630,15 +4605,18 @@ extension _ReaderChrome on _ReaderFushiPageState {
         progress: details.progress,
       );
     }
-    if (_lastProgressSection == section && _lastProgressCharOffset >= 0) {
+    final ReadingAnchor? committed = _position.state.committed;
+    if (committed != null &&
+        committed.section == section &&
+        committed.charOffset >= 0) {
       return (
         range: (
           section: section,
-          charStart: _lastProgressCharOffset,
+          charStart: committed.charOffset,
           charEnd: -1,
           chapterCharCount: _bookmarkChapterCharCount(section),
         ),
-        progress: _lastProgressValue,
+        progress: committed.progress,
       );
     }
     return null;

@@ -64,8 +64,8 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
 
   @override
   bool isSameSpread(int a, int b) =>
-      MangaFushiPage.spreadIndexForPage(_s._spreads, a) ==
-      MangaFushiPage.spreadIndexForPage(_s._spreads, b);
+      mangaSpreadIndexForPage(_s._spreads, a) ==
+      mangaSpreadIndexForPage(_s._spreads, b);
 
   bool _pageHasText(MokuroPayload payload, int pageIndex) =>
       _s._volumeOcrSettled ||
@@ -129,7 +129,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   }
 
   @override
-  void markStudyActivity() => _s._studyClock?.touch();
+  void markStudyActivity() => _s._study.touch();
 
   // ── OCR 出口 ──────────────────────────────────────────────────────────
 
@@ -338,7 +338,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
     try {
       MangaAudioPlaybackDriver? driver = _activeDriver();
       if (driver == null) {
-        await _s.appModel.initialiseAudioHandler();
+        await _s.appModel.audioCtrl.initialiseHandler();
         final AudiobookSessionStartRequest req =
             await resolveMangaAudioSessionRequest(
               db,
@@ -470,8 +470,8 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
         registration: await loadMangaAudio(_s.appModel.database, bookKey),
         lineIndex: lineIndex,
         lineId: lineId,
-        headPadMs: _s.appModel.miningAudioHeadPadMs,
-        tailPadMs: _s.appModel.miningAudioTailPadMs,
+        headPadMs: _s.appModel.prefsRepo.miningAudioHeadPadMs,
+        tailPadMs: _s.appModel.prefsRepo.miningAudioTailPadMs,
       );
       if (clip == null || !await File(clip.inputPath).exists()) {
         ErrorLogService.instance.log(
@@ -522,7 +522,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
             isDesktop: isDesktop,
           );
       if (_s.mounted) toastAudiobookClipDelivery(delivered);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaReadAloud.exportClip', error, stack);
       if (_s.mounted) {
         FushiToast.show(
@@ -570,6 +570,11 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
         resume: resume,
         restartSentence: ReaderFushiSource.instance.restartSentenceAfterLookup,
       );
+
+  /// 制卡后「关闭弹窗、不续播」：撤掉查词按住的标记、保持暂停，随后关栈时的
+  /// [lookupClosed] 就不会恢复朗读 / 漫画有声。与视频页一样整份放手（含副屏那份）：
+  /// 用户这次明确选了不续播，副屏查词随后关掉也不该替他播起来。
+  void dropLookupPauseMark() => _lookupPause.drop();
 
   /// 停掉成品音频的会话（不是暂停：播放条的「停止」与工具栏再点一次）。
   void stopAudio() {
@@ -716,7 +721,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
       }
       c.start(fromPage: _s._currentPage);
       _rebuild();
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaFushiPage.readAloud', error, stack);
       FushiToast.show(
         msg: t.audiobook_tts_start_failed,
@@ -807,7 +812,10 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
   void stopAudioUnlessBackground(String logTag) {
     _leaving = true;
     final MangaAudioPlaybackDriver? driver = audio;
-    if (driver == null || _s.appModelNoUpdate.audiobookBackgroundPlay) return;
+    if (driver == null ||
+        _s.appModelNoUpdate.prefsRepo.audiobookBackgroundPlay) {
+      return;
+    }
     if (!identical(_session.companion, driver)) return;
     _detachAudio();
     unawaited(

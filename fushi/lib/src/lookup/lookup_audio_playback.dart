@@ -132,10 +132,7 @@ Future<String?> _synthesizeLookupTtsFallback(
   ProfileSettingsView? profileView,
   String matched = '',
 }) async {
-  // 兜底只认用户显式选过的声音，而那个选择存在偏好里：偏好还没装载（AppModel
-  // 尚未 initialise，或只装了数据库的轻量进程）时不知道用户选了什么，按「没选」
-  // 处理——与 [lookupTtsFallbackVoiceOf] 对空串的口径一致，不去读空的 prefsRepo。
-  if (!appModel.isPreferencesReady) return null;
+  // 兜底只认用户显式选过的声音，那个选择存在偏好里（查词界面只在偏好装载后出现）。
   final PreferencesRepository prefs = profileView?.prefs ?? appModel.prefsRepo;
   final MiningTtsFallbackVoice? choice = lookupTtsFallbackVoiceOf(prefs);
   if (choice == null) return null;
@@ -461,12 +458,7 @@ Future<bool> playWordAudioUrlNatively(String url) async {
 
 /// 读一条词典媒体的字节（与弹窗 `image://` scheme 拦截器同一字节源）。
 typedef DictionaryMediaBytesLoader =
-    Uint8List? Function(String dictionary, String path);
-
-Uint8List? _loadDictionaryMediaBytes(String dictionary, String path) {
-  if (!FushiDicts.isInitialized) return null;
-  return FushiDicts.instance.getMediaFile(dictionary, path);
-}
+    FutureOr<Uint8List?> Function(String dictionary, String path);
 
 /// [audioRefToWebViewUrl] 的逆向：`http(s)://` 原样返回；`data:` URL 解码、
 /// `image://?dictionary=&path=` 词典媒体 URL 取出字节，落到缓存目录下按内容寻址的
@@ -476,11 +468,11 @@ Uint8List? _loadDictionaryMediaBytes(String dictionary, String path) {
 Future<String?> webViewWordAudioUrlToPlayableRef(
   String url, {
   Directory? cacheDir,
-  DictionaryMediaBytesLoader loadDictionaryMedia = _loadDictionaryMediaBytes,
+  DictionaryMediaBytesLoader loadDictionaryMedia = FushiDicts.mediaFile,
   int maxCacheFiles = kWordAudioCacheMaxFiles,
 }) async {
   if (url.startsWith('http://') || url.startsWith('https://')) return url;
-  final (Uint8List, String)? payload = _decodeWordAudioPayload(
+  final (Uint8List, String)? payload = await _decodeWordAudioPayload(
     url,
     loadDictionaryMedia,
   );
@@ -495,10 +487,10 @@ Future<String?> webViewWordAudioUrlToPlayableRef(
 }
 
 /// 把 popup 交来的非 http URL 解成「字节 + 落盘扩展名」；认不出 / 空载荷回 null。
-(Uint8List, String)? _decodeWordAudioPayload(
+Future<(Uint8List, String)?> _decodeWordAudioPayload(
   String url,
   DictionaryMediaBytesLoader loadDictionaryMedia,
-) {
+) async {
   if (url.startsWith('data:')) {
     final UriData data;
     try {
@@ -520,7 +512,7 @@ Future<String?> webViewWordAudioUrlToPlayableRef(
       uri.queryParameters['path'] ?? '',
     );
     if (dictionary.isEmpty || path.isEmpty) return null;
-    final Uint8List? bytes = loadDictionaryMedia(dictionary, path);
+    final Uint8List? bytes = await loadDictionaryMedia(dictionary, path);
     if (bytes == null || bytes.isEmpty) return null;
     return (bytes, _audioExtensionForMediaPath(path));
   }

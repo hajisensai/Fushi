@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -9,6 +8,7 @@ import 'package:fushi/src/media/links/theme_song/theme_song_detector.dart';
 import 'package:fushi/src/media/links/theme_song/theme_song_plan.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart';
+import '../../helpers/stored_playlist_fixture.dart';
 
 /// 作品图谱 L2 的识别编排（docs/specs/2026-10-24-cross-media-links.md §2）。
 ///
@@ -40,14 +40,9 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: 'title-$uid',
-          videoPath: path,
-          playlistJson: Value<String?>(
-            playlist == null
-                ? null
-                : jsonEncode(<Map<String, Object?>>[
-                    for (final String p in playlist)
-                      <String, Object?>{'title': p, 'path': p},
-                  ]),
+          videoPath: rootRegistry.toStored(path),
+          playlistJson: Value<List<StoredPlaylistEntry>?>(
+            playlist == null ? null : storedPlaylistOfPaths(playlist),
           ),
         ),
       );
@@ -62,7 +57,7 @@ void main() {
       tracks: <MusicTracksCompanion>[
         MusicTracksCompanion.insert(
           trackUid: uid,
-          path: '/music/$uid.flac',
+          path: rootRegistry.toStored('/music/$uid.flac'),
           title: title ?? 'song-$uid',
           albumUid: Value<String?>(album),
           durationMs: Value<int?>(durationMs),

@@ -14,6 +14,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/source_library/source_entry_store.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:path/path.dart' as p;
 
@@ -87,7 +88,7 @@ MusicScanBatchWrite musicScanBatchWriteOf(
       MusicTracksCompanion.insert(
         trackUid: t.trackUid,
         sourceId: Value<int?>(sourceId),
-        path: t.path,
+        path: rootRegistry.toStored(t.path),
         cueStartMs: Value<int?>(t.cueStartMs),
         cueEndMs: Value<int?>(t.cueEndMs),
         durationMs: Value<int?>(t.durationMs),
@@ -147,8 +148,8 @@ MusicScanBatchWrite musicScanBatchWriteOf(
         coverPath: hasCover
             ? prev.coverPath
             : (cover != null
-                  ? Value<String?>(cover)
-                  : const Value<String?>.absent()),
+                  ? Value<StoredPath?>(rootRegistry.toStored(cover))
+                  : const Value<StoredPath?>.absent()),
         coverTrackUid: prev != null && prev.coverTrackUid.present
             ? prev.coverTrackUid
             : (t.hasEmbeddedCover && embeddedCoverReadable
@@ -254,6 +255,38 @@ String _imageExtensionOf(Uint8List b) {
   return '.img';
 }
 
+/// 远程扫描同时在途的整文件读取数（CUE / 播放列表）。
+const int kMusicRemoteFileReadConcurrency = 4;
+
+/// 有界并发读 [paths] 的全部字节（至多 [concurrency] 个同时在途）。任一读取失败后不再领新
+/// 路径，等已在途的结束后整体抛出第一个错误（与串行时一样：取字节失败整次扫描失败，不据此
+/// 软删曲目；也不在已经失败的扫描上继续发远程往返）。
+Future<Map<String, Uint8List>> readMusicRemoteFiles(
+  List<String> paths,
+  SourceByteReader reader, {
+  int concurrency = kMusicRemoteFileReadConcurrency,
+}) async {
+  final Map<String, Uint8List> out = <String, Uint8List>{};
+  int next = 0;
+  bool failed = false;
+  Future<void> worker() async {
+    while (!failed && next < paths.length) {
+      final String path = paths[next++];
+      try {
+        out[path] = await reader.readBytes(path);
+      } on Object {
+        failed = true;
+        rethrow;
+      }
+    }
+  }
+
+  await Future.wait(<Future<void>>[
+    for (int i = 0; i < concurrency && i < paths.length; i++) worker(),
+  ]);
+  return out;
+}
+
 /// 来源扫描顺带登记目录树里的光盘（演唱会 / MV 合集 DVD·BD，音乐方案 §9.2）：返回登记
 /// 失败的盘（路径 → 原因）。
 ///
@@ -308,23 +341,38 @@ class MusicLibraryScanner {
         if (!e.isDirectory)
           (path: e.path, mtimeMs: e.modifiedAt, size: e.sizeBytes),
     ];
+    // 播放列表文件：Rust 远程游标不认它们，这里读字节、解析、按远程路径拼相对条目。
+    // 不需要自动导入的（[musicPlaylistFileNeedsAutoImport]）连字节都不取——每个远程文件
+    // 一次往返；筛过的结果经 extraPlaylists 交给 [_importPlaylists]，那里不再筛。
+    final List<MusicListedFile> playlistFiles = <MusicListedFile>[
+      for (final MusicListedFile f in files)
+        if (_isPlaylistFile(f.path) &&
+            await musicPlaylistFileNeedsAutoImport(_db, f.path))
+          f,
+    ];
+    // CUE 与待导入的播放列表有界并发地取（远程每个文件一次往返，串行时扫描时延随文件数
+    // 线性放大）。CUE 每次都要：库里没记 CUE 文件本身的修改时刻 / 大小与它覆盖了哪些整轨，
+    // 在那之前跳过会把分轨曲目当成消失。落库与 Rust 游标「CUE 没变就沿用分轨」的契约见
+    // BUG-5707（第 3 批迁移）。
+    final Map<String, Uint8List> fetched = await readMusicRemoteFiles(<String>[
+      for (final MusicListedFile f in files)
+        if (f.path.toLowerCase().endsWith('.cue')) f.path,
+      for (final MusicListedFile f in playlistFiles) f.path,
+    ], bytes);
     final Map<String, Uint8List> cueBytes = <String, Uint8List>{
       for (final MusicListedFile f in files)
-        if (f.path.toLowerCase().endsWith('.cue'))
-          f.path: await bytes.readBytes(f.path),
+        if (f.path.toLowerCase().endsWith('.cue')) f.path: fetched[f.path]!,
     };
-    // 播放列表文件：Rust 远程游标不认它们，这里读字节、解析、按远程路径拼相对条目。
     final List<MusicScanPlaylist> playlists = <MusicScanPlaylist>[
-      for (final MusicListedFile f in files)
-        if (_isPlaylistFile(f.path))
-          MusicScanPlaylist(
+      for (final MusicListedFile f in playlistFiles)
+        MusicScanPlaylist(
+          f.path,
+          mtimeMs: f.mtimeMs ?? 0,
+          playlist: resolveRemoteMusicPlaylistEntries(
             f.path,
-            mtimeMs: f.mtimeMs ?? 0,
-            playlist: resolveRemoteMusicPlaylistEntries(
-              f.path,
-              _playlistParser(await bytes.readBytes(f.path)),
-            ),
+            _playlistParser(fetched[f.path]!),
           ),
+        ),
     ];
     final Map<String, String> coverCache = <String, String>{};
     Directory? coverDir;
@@ -349,6 +397,8 @@ class MusicLibraryScanner {
 
     return _ingest(
       sourceId: sourceId,
+      rootPath: rootPath,
+      isLocal: false,
       open: (Map<String, ({int mtimeMs, int size})> known) => _listingScanner(
         root: rootPath,
         files: files,
@@ -379,6 +429,8 @@ class MusicLibraryScanner {
   /// 没变的文件只记「还在」，扫完软删本来源下没再出现的曲目。
   Future<MusicScanSummary> _ingest({
     required int sourceId,
+    required String rootPath,
+    required bool isLocal,
     required Stream<MusicScanBatch> Function(
       Map<String, ({int mtimeMs, int size})> known,
     )
@@ -387,6 +439,7 @@ class MusicLibraryScanner {
     Future<void> Function(List<MusicScannedTrack> tracks)? prepareBatch,
     String? Function(MusicScannedTrack track)? coverPathOf,
     bool embeddedCoverReadable = true,
+    // 调用方已按 [musicPlaylistFileNeedsAutoImport] 筛过的列表（远程扫描）。
     List<MusicScanPlaylist> extraPlaylists = const <MusicScanPlaylist>[],
   }) async {
     final List<({String path, int mtimeAt, int size, String trackUid})> known =
@@ -439,8 +492,11 @@ class MusicLibraryScanner {
           case MusicScanCover():
             // 远程曲目的内嵌封面：本地扫描不会产出这种记录（封面之后按路径现读）。
             await onCover?.call(r);
-          case MusicScanPlaylist():
-            playlists.add(r);
+          case MusicScanPlaylist(:final String path):
+            // 本地扫描每次都报回目录里的全部列表文件：只留需要自动导入的。
+            if (await musicPlaylistFileNeedsAutoImport(_db, path)) {
+              playlists.add(r);
+            }
         }
       }
       if (tracks.isNotEmpty) {
@@ -466,6 +522,12 @@ class MusicLibraryScanner {
       seenTrackUids: seen,
       deletedAt: DateTime.now().millisecondsSinceEpoch,
     );
+    await _syncSourceEntries(
+      sourceId: sourceId,
+      rootPath: rootPath,
+      isLocal: isLocal,
+      seenTrackUids: seen,
+    );
     // 同一张 CD 只有部分曲目写了专辑艺人时的「同目录同名」并回一张（BUG-5164）不在这里
     // 整源再做：writeMusicScanBatch / softDeleteMissingMusicTracks 各自在同一事务里只对
     // 改动到的目录重算（HBK-AUDIT-027），零变化的增量扫描不读任何归组数据。
@@ -481,6 +543,54 @@ class MusicLibraryScanner {
     );
   }
 
+  /// 来源成员表（`source_entries`，引擎 [SourceEntryStore]）对齐成本来源的曲目：每个文件
+  /// 一行（CUE 整轨的多首共用一个文件，代表曲目按 [musicSourceMemberPrefers] 挑，与 v183
+  /// 回填同一个选法），本轮见到的在场、其余（含软删的）标缺失。曲目的软删 / 隐藏仍由 `music_tracks` 自己记（缺失策略 softDelete）。
+  Future<void> _syncSourceEntries({
+    required int sourceId,
+    required String rootPath,
+    required bool isLocal,
+    required Set<String> seenTrackUids,
+  }) async {
+    final List<MusicTrackRow> tracks = await (_db.select(
+      _db.musicTracks,
+    )..where(($MusicTracksTable t) => t.sourceId.equals(sourceId))).get();
+    final Map<String, MusicTrackRow> byRel = <String, MusicTrackRow>{};
+    final Set<String> seenRels = <String>{};
+    MusicSourceMemberCandidate candidateOf(MusicTrackRow t) =>
+        (trackUid: t.trackUid, softDeleted: t.deletedAt != null);
+    for (final MusicTrackRow track in tracks) {
+      final String? rel = sourceEntryRelPath(
+        sourceId: sourceId,
+        rootPath: rootPath,
+        path: rootRegistry.localPathOrEmpty(track.path),
+        isLocal: isLocal,
+      );
+      if (rel == null) continue;
+      final MusicTrackRow? have = byRel[rel];
+      if (have == null ||
+          musicSourceMemberPrefers(candidateOf(track), candidateOf(have))) {
+        byRel[rel] = track;
+      }
+      if (seenTrackUids.contains(track.trackUid)) seenRels.add(rel);
+    }
+    final Map<String, SourceMember> members = <String, SourceMember>{
+      for (final MapEntry<String, MusicTrackRow> e in byRel.entries)
+        e.key: (
+          uid: e.value.trackUid,
+          sizeBytes: e.value.fileSize,
+          mtimeMs: e.value.fileMtimeAt,
+        ),
+    };
+    await SourceEntryStore(_db).syncMembers(
+      sourceId,
+      mediaType: SourceLibraryKind.music.dbValue,
+      members: members,
+      seenRels: seenRels,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+
   static bool _isPlaylistFile(String path) {
     final int dot = path.lastIndexOf('.');
     return dot >= 0 &&
@@ -489,17 +599,19 @@ class MusicLibraryScanner {
         );
   }
 
-  /// 曲目落库之后再导入本次见到的播放列表文件（条目要对上刚扫进来的曲目）。导入过的文件
-  /// 跳过；一条都没对上的不建歌单，下次扫描再试。单份列表出错记进 [errors]，不影响其余。
+  /// 曲目落库之后再导入本次见到的、需要自动导入的播放列表文件（条目要对上刚扫进来的
+  /// 曲目）；一条都没对上的不建歌单，下次扫描再试。单份列表出错记进 [errors]，不影响其余。
   Future<int> _importPlaylists(
-    List<MusicScanPlaylist> playlists,
+    List<MusicScanPlaylist> pending,
     List<MusicScanError> errors,
   ) async {
-    if (playlists.isEmpty) return 0;
+    // [pending] 已按 [musicPlaylistFileNeedsAutoImport] 筛过（远程在取字节前、本地在
+    // 收扫描记录时）：一份待导入的都没有就不读曲库全表。
+    if (pending.isEmpty) return 0;
     final List<MusicTrackRow> library = await _db.listMusicTracks();
     final int now = DateTime.now().millisecondsSinceEpoch;
     int imported = 0;
-    for (final MusicScanPlaylist pl in playlists) {
+    for (final MusicScanPlaylist pl in pending) {
       try {
         final ({
           MusicPlaylistImportOutcome outcome,
@@ -521,7 +633,7 @@ class MusicLibraryScanner {
     return imported;
   }
 
-  /// 扫一个音乐来源（本地目录）。原生库缺失（[FushiMusicUnavailableError]）与根不可读
+  /// 扫一个音乐来源（本地目录）。原生库缺失（[NativeLibraryUnavailableError]）与根不可读
   /// （[MusicScanRootError]）照常抛给调用方：前者是部署缺陷，后者由来源行记录错误。
   Future<MusicScanSummary> scanSource({
     required int sourceId,
@@ -530,6 +642,8 @@ class MusicLibraryScanner {
   }) async {
     final MusicScanSummary summary = await _ingest(
       sourceId: sourceId,
+      rootPath: rootPath,
+      isLocal: true,
       open: (Map<String, ({int mtimeMs, int size})> known) =>
           _scanner(rootPath, recursive: recursive, known: known),
     );

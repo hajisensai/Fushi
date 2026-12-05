@@ -23,13 +23,13 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 更新中心（v101）：四个域的更新事件汇成一页。
 ///
@@ -455,11 +455,12 @@ String updateFeedKindLabel(UpdateFeedKind kind) => switch (kind) {
   UpdateFeedKind.mangaChapter => t.updates_kind_manga_chapter,
   UpdateFeedKind.mangaExtension => t.updates_kind_manga_extension,
   UpdateFeedKind.animeExtension => t.updates_kind_anime_extension,
+  UpdateFeedKind.novelExtension => t.updates_kind_novel_extension,
   UpdateFeedKind.appRelease => t.updates_kind_app_release,
 };
 
 /// 扩展后台自动更新结果条目的状态句（detailJson 的 `autoUpdate`，见
-/// `runMihonExtensionUpdateProbe`）；普通「有新版」条目返回 null。
+/// `runExtensionUpdateProbe`）；普通「有新版」条目返回 null。
 ///
 /// 在渲染时本地化而不是投递时写死进 subtitle：用户之后换界面语言，旧条目也跟着换。
 String? extensionAutoUpdateStatusLabel(Map<String, Object?> detail) {
@@ -484,6 +485,7 @@ IconData updateFeedKindIcon(UpdateFeedKind kind) => switch (kind) {
   UpdateFeedKind.mangaChapter => FushiIcons.manga,
   UpdateFeedKind.mangaExtension => FushiIcons.browserExtension,
   UpdateFeedKind.animeExtension => FushiIcons.browserExtension,
+  UpdateFeedKind.novelExtension => FushiIcons.browserExtension,
   UpdateFeedKind.appRelease => FushiIcons.downloading,
 };
 
@@ -497,7 +499,6 @@ class _UpdateEntryTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
     final UpdateFeedKind? kind = UpdateFeedKind.fromDbValue(entry.kind);
     final bool unseen = fresh;
     final Map<String, Object?> detail = decodeUpdateFeedDetail(
@@ -563,9 +564,7 @@ class _UpdateEntryTile extends StatelessWidget {
       trailing: unseen
           ? DecoratedBox(
               decoration: BoxDecoration(
-                color: isGlassDesign(context)
-                    ? appleColorsOf(context).accent
-                    : theme.colorScheme.primary,
+                color: FushiRoleColors.of(context).accent,
                 shape: BoxShape.circle,
               ),
               child: const SizedBox.square(dimension: 8),

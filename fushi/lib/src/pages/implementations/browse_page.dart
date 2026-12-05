@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/downloads/download_task_entry.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
@@ -21,6 +22,9 @@ import 'package:fushi/src/media/manga/discovery/manga_discovery_page.dart';
 import 'package:fushi/src/media/torrent/torrent_network_issue_banner.dart';
 import 'package:fushi/src/media/downloads/manga_download_tasks_section.dart';
 import 'package:fushi/src/pages/implementations/discovery_manage_sources_action.dart';
+import 'package:fushi/src/pages/implementations/download_relocate_dialog.dart';
+import 'package:fushi_engine/media/torrent/download_relocate_service.dart'
+    show RelocateOutcome, RelocateStatus;
 import 'package:fushi/src/pages/implementations/download_task_sources.dart';
 import 'package:fushi/src/pages/implementations/interconnect_download_tasks_section.dart';
 import 'package:fushi/src/pages/implementations/remote_download_tasks_section.dart';
@@ -30,7 +34,6 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart'
     show AiMediaAcquisitionDomain;
-import 'package:fushi/src/pages/implementations/anime_download_dialog.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart';
 import 'package:fushi/src/pages/implementations/discovery_ai_acquire_action.dart';
 import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart';
@@ -77,7 +80,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_schema_services.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show VideoDownloadJobFileRow, VideoDownloadJobRow;
+    show VideoDownloadJobFileRow, VideoDownloadJobRow, rootRegistry;
 import 'package:fushi/src/pages/implementations/library_layout/apple/apple_library_layout.dart'
     show appleSidebarHostsLibrarySections;
 import 'package:fushi/src/pages/implementations/library_layout/apple/apple_library_title_menu.dart';
@@ -87,6 +90,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show fushiAppleMacScale, fushiAppleUsesMacMetrics;
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'browse/apple/apple_browse_layout.part.dart';
 
 /// 「浏览」页签（Mihon 的 Browse 形态）：来源 / 扩展 / 发现 / 下载。
@@ -207,7 +211,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   );
 
   /// 来源 / 扩展共用的内容域选择（在两者之间来回切不丢选择）。
-  OnlineSourcesDomain _onlineDomain = OnlineSourcesDomain.novel;
+  OnlineSourceKind _onlineDomain = OnlineSourceKind.novel;
 
   /// 「在线源」页签里此刻显示来源还是扩展（2026-10-14 用户：库页顶栏把来源 /
   /// 扩展并成「在线源」后，「浏览模块也可以做」）。两者共用一个顶层页签
@@ -262,7 +266,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     String? label;
     if (url.isNotEmpty) {
       final FushiClientUrl? paired = interconnectPeerRepresentativeOf(
-        await SyncRepository(appModel.database).getFushiClientUrls(),
+        await SyncRepository(appModel.database).getHostIdentityBook(),
         url,
       );
       if (paired != null) {
@@ -299,7 +303,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       gamesForm: initialAppModel.gamesModuleForm,
     );
     if (domains.isNotEmpty) _resourceDomain = domains.first;
-    final List<OnlineSourcesDomain> onlineDomains = visibleOnlineSourcesDomains(
+    final List<OnlineSourceKind> onlineDomains = visibleOnlineSourceKinds(
       initialAppModel.moduleVisibility,
     );
     if (onlineDomains.isNotEmpty) _onlineDomain = onlineDomains.first;
@@ -353,7 +357,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       length: tabs.length,
       initialIndex: index,
       // eink：TabBarView 的 300ms 横滑 = 整页一串局部刷新的残影，归零。
-      animationDuration: einkSafeDuration(context, kTabScrollDuration),
+      animationDuration: fushiMotionDuration(context, kTabScrollDuration),
       vsync: this,
     );
     next.addListener(() {
@@ -380,7 +384,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   /// 不依赖扩展宿主；三个库模块全关时就只剩发现与下载）；发现页签跟四个库模块
   /// 走；下载恒在。
   List<BrowseTab> _visibleTabs(AppModel appModel) {
-    final bool online = visibleOnlineSourcesDomains(
+    final bool online = visibleOnlineSourceKinds(
       appModel.moduleVisibility,
     ).isNotEmpty;
     // 发现页签自己再问一次合规门，不只靠整个模块委托的 downloads 能力：两种能力
@@ -408,7 +412,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     BrowseTab.downloads => t.nav_downloads,
   };
 
-  void _selectOnlineDomain(OnlineSourcesDomain domain) {
+  void _selectOnlineDomain(OnlineSourceKind domain) {
     if (domain == _onlineDomain) return;
     _chrome.resetToTop();
     setState(() => _onlineDomain = domain);
@@ -427,19 +431,19 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   /// 在线来源面。
   Widget _buildOnlineTab() {
     final AppModel appModel = ref.watch(appProvider);
-    final List<OnlineSourcesDomain> domains = visibleOnlineSourcesDomains(
+    final List<OnlineSourceKind> domains = visibleOnlineSourceKinds(
       appModel.moduleVisibility,
     );
     if (domains.isEmpty) return const SizedBox.shrink();
-    final OnlineSourcesDomain selected = domains.contains(_onlineDomain)
+    final OnlineSourceKind selected = domains.contains(_onlineDomain)
         ? _onlineDomain
         : domains.first;
     const BrowseTab tab = BrowseTab.sources;
-    return _BrowseSwipeSections<OnlineSourcesDomain>(
+    return _BrowseSwipeSections<OnlineSourceKind>(
       pickerKey: ValueKey<String>('browse-${tab.name}-domain-picker'),
-      tabs: <LibrarySectionTab<OnlineSourcesDomain>>[
-        for (final OnlineSourcesDomain domain in domains)
-          LibrarySectionTab<OnlineSourcesDomain>(
+      tabs: <LibrarySectionTab<OnlineSourceKind>>[
+        for (final OnlineSourceKind domain in domains)
+          LibrarySectionTab<OnlineSourceKind>(
             value: domain,
             label: onlineSourcesDomainLabel(domain),
           ),
@@ -461,7 +465,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   }
 
   /// 在线源一个内容域的页面：来源 / 扩展两个分区各自惰性构建、保活。
-  Widget _buildOnlineDomainPage(OnlineSourcesDomain domain) => Stack(
+  Widget _buildOnlineDomainPage(OnlineSourceKind domain) => Stack(
     children: <Widget>[
       for (final OnlineSourcesSection section in OnlineSourcesSection.values)
         if (_onlineVisited.contains(section))
@@ -514,7 +518,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     setState(() {
       switch (_controllerTabs[target]) {
         case BrowseTab.sources || BrowseTab.extensions:
-          final List<OnlineSourcesDomain> domains = visibleOnlineSourcesDomains(
+          final List<OnlineSourceKind> domains = visibleOnlineSourceKinds(
             appModel.moduleVisibility,
           );
           if (domains.isNotEmpty) {
@@ -538,6 +542,53 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     controller.animateTo(target);
   }
 
+  /// 下载任务「改名 / 移动」（TODO-1961-c+d）：从任务绑定的后端现取保存位置与
+  /// 文件列表 → 用户在对话框里选 → 交给管线 [VideoDownloadPipelineService.relocateJob]
+  /// （引擎先动、成了再迁库）。三种结局分开提示：引擎失败什么都没变；库失败是
+  /// 磁盘已动、库还指着旧路径，用户必须知道。
+  Future<void> _relocateDownloadJob(VideoDownloadJobRow job) async {
+    final VideoDownloadPipelineService? pipeline = ref
+        .read(appProvider)
+        .videoDownloadPipelineService;
+    if (pipeline == null) return;
+    final VideoDownloadJobDetails details = await pipeline.loadJobDetails(
+      job.jobId,
+    );
+    if (!mounted) return;
+    final String savePath = details.snapshot.savePath.trim();
+    if (details.backend == null || savePath.isEmpty) {
+      _showDownloadSnack(t.download_task_relocate_unavailable);
+      return;
+    }
+    final VideoDownloadJobRelocation? choice = await showDownloadRelocateDialog(
+      context: context,
+      savePath: savePath,
+      files: details.files,
+    );
+    if (choice == null || !mounted) return;
+    final RelocateOutcome outcome = await pipeline.relocateJob(
+      job.jobId,
+      choice,
+    );
+    if (!mounted) return;
+    switch (outcome.status) {
+      case RelocateStatus.success:
+        _showDownloadSnack(
+          t.download_task_relocate_ok(rows: '${outcome.rowsMigrated}'),
+        );
+      case RelocateStatus.unchanged:
+        break;
+      case RelocateStatus.engineFailed:
+        _showDownloadSnack(
+          t.download_task_relocate_engine_failed(reason: outcome.error ?? ''),
+        );
+      case RelocateStatus.libraryFailed:
+        _showDownloadSnack(
+          t.download_task_relocate_library_failed(reason: outcome.error ?? ''),
+        );
+    }
+  }
+
   /// 「补对齐文件」：把已下完的孤立音频直接喂进统一导入对话框。
   ///
   /// 本仓有声书是字幕对齐驱动的，`download-only-audiobook` 任务落地的只有音频
@@ -549,6 +600,12 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   ///
   /// 素材库里配得到字幕/正文时一并预填：身份键取任务记的 [externalId]（发现页
   /// 下载时写的作品主键），没有就退到音频文件名里的键。
+  void _showDownloadSnack(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(FushiSnackBar(content: Text(message)));
+  }
+
   Future<void> _pairDownloadedAudiobook(VideoDownloadJobRow job) async {
     final AppModel appModel = ref.read(appProvider);
     final List<VideoDownloadJobFileRow> rows = await appModel.database
@@ -556,11 +613,19 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     final List<String> audioPaths = <String>[
       for (final VideoDownloadJobFileRow row in rows)
         if (row.selected &&
-            (row.finalAbsolutePath?.trim().isNotEmpty ?? false) &&
+            (rootRegistry
+                    .tryResolveNullable(row.finalAbsolutePath)
+                    ?.trim()
+                    .isNotEmpty ??
+                false) &&
             AudiobookStorage.audioExtensions.contains(
-              p.extension(row.finalAbsolutePath!).toLowerCase(),
+              p
+                  .extension(
+                    rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
+                  )
+                  .toLowerCase(),
             ))
-          row.finalAbsolutePath!,
+          rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
     ]..sort();
     final AudiobookMaterialMatch match = await _matchAudiobookMaterials(
       appModel,
@@ -628,7 +693,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   /// 以本页自己的路由为界弹掉上面压着的路由（全源搜索页、详情页），与压了几层
   /// 无关——与库页壳 `MediaLibraryShell` 的「回到壳」同一口径。
   VoidCallback? _mangaSourcesAction() =>
-      _onlineSourcesAction(OnlineSourcesDomain.manga);
+      _onlineSourcesAction(OnlineSourceKind.manga);
 
   /// 书 / 游戏发现页（[MediaDiscoveryPage]）「⋯ › 管理来源」与无来源引导块的
   /// 去处：「设置 › 在线服务」。这两域的来源是内置发现源（启停在「发现来源」）
@@ -641,8 +706,8 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
 
   /// 「回到本页并切到『在线源 › [domain]』」。该域此刻不可见时为 null（不给
   /// 点了没反应的入口）。
-  VoidCallback? _onlineSourcesAction(OnlineSourcesDomain domain) {
-    final List<OnlineSourcesDomain> domains = visibleOnlineSourcesDomains(
+  VoidCallback? _onlineSourcesAction(OnlineSourceKind domain) {
+    final List<OnlineSourceKind> domains = visibleOnlineSourceKinds(
       ref.read(appProvider).moduleVisibility,
     );
     if (!domains.contains(domain)) return null;
@@ -687,15 +752,15 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   ///
   /// 门与点击行为在 [discoveryAiAcquireAction]（库页「发现」子标签共用）。
   ValueChanged<String>? _aiAcquireAction(_DownloadsResourceDomain domain) {
-    final (AiMediaAcquisitionDomain, OnlineSourcesDomain?)? target =
+    final (AiMediaAcquisitionDomain, OnlineSourceKind?)? target =
         switch (domain) {
           _DownloadsResourceDomain.books => (
             AiMediaAcquisitionDomain.novel,
-            OnlineSourcesDomain.novel,
+            OnlineSourceKind.novel,
           ),
           _DownloadsResourceDomain.manga => (
             AiMediaAcquisitionDomain.manga,
-            OnlineSourcesDomain.manga,
+            OnlineSourceKind.manga,
           ),
           _DownloadsResourceDomain.games => (
             AiMediaAcquisitionDomain.game,
@@ -704,7 +769,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
           _DownloadsResourceDomain.video => null,
         };
     if (target == null) return null;
-    final (AiMediaAcquisitionDomain aiDomain, OnlineSourcesDomain? online) =
+    final (AiMediaAcquisitionDomain aiDomain, OnlineSourceKind? online) =
         target;
     return discoveryAiAcquireAction(
       context: context,
@@ -1004,13 +1069,6 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
             DownloadTaskSource.transcribe => AudiobookTranscribeTasksSection(
               tasksBuilder: tasks,
             ),
-            DownloadTaskSource.legacy => AnimeDownloadDialog(
-              embedded: true,
-              tasksOnly: true,
-              showTasks: false,
-              onOpenSettings: _openDownloadSettings,
-              tasksBuilder: tasks,
-            ),
             DownloadTaskSource.direct => DiscoveryDownloadTasksSection(
               tasksBuilder: tasks,
             ),
@@ -1045,10 +1103,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       onAddTask: _openManualTaskDialog,
       executionDeviceLabel: _executionDeviceLabel,
       onOpenExecutionSettings: _openDownloadSettings,
-      metricsLoader: ref
-          .read(appProvider)
-          .videoDownloadPipelineService
-          ?.loadTaskSnapshots,
+      snapshotSource: ref.read(appProvider).videoDownloadPipelineService,
       onRetry: (VideoDownloadJobRow job) async {
         await ref
             .read(appProvider)
@@ -1086,6 +1141,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       onPairAudiobook: (VideoDownloadJobRow job) async {
         await _pairDownloadedAudiobook(job);
       },
+      onRelocate: _relocateDownloadJob,
       onOpenDetails: (VideoDownloadJobRow job) async {
         final appModel = ref.read(appProvider);
         final pipeline = appModel.videoDownloadPipelineService;
@@ -1150,79 +1206,83 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     // 页签（见 [_syncTabController]）。
     final TabController controller = _syncTabController(tabs);
     // Cupertino：Apple 外壳（大标题菜单 / 侧栏一级 + scope bar），M3E 原样在下面。
-    if (isGlassDesign(context)) return _buildApple(tabs, controller);
-    // 整页是 .torrent 的落点（桌面拖放）；移动端 FushiFileDropTarget 直接透传。
-    return FushiFileDropTarget(
-      debugLabel: 'downloads',
-      onDrop: _handleDownloadsDrop,
-      // 2026-10 体验优化：BUG-1003 的 inset 关闭原先对整页生效，来源 / 扩展 /
-      // 发现页签里的搜索框在手机上会被软键盘直接盖住、列表也滚不到底。只在
-      // 「下载」页签（贴底任务区）关 inset，其它页签恢复默认让键盘顶起 body。
-      child: AnimatedBuilder(
-        animation: controller,
-        builder: (BuildContext context, Widget? body) {
-          final bool onDownloads =
-              tabs[controller.index.clamp(0, tabs.length - 1)] ==
-              BrowseTab.downloads;
-          return Scaffold(
-            // BUG-1003：下载页签把输入框放在上半部、任务折叠区贴底、中段列表是
-            // 唯一的 Expanded。默认 resizeToAvoidBottomInset:true 时，手机软键盘
-            // 弹出会压掉 body 高度、顶掉贴底任务区。在该页签关掉 inset 让键盘
-            // 只覆盖下半部（打字时本就不看），顶部输入框保持可见、布局不反流。
-            resizeToAvoidBottomInset: !onDownloads,
-            body: body,
-          );
-        },
-        // 作为 home tab 时外层已有 SafeArea，这里的 SafeArea 兜的是独立 push
-        // 进来（设置入口）时的状态栏避让，双层无副作用。
-        child: SafeArea(
-          bottom: false,
-          // 头部（一级页签行）叠在正文上、随滚动收放（与库页同一套，见
-          // [FushiFloatingChromeOverlay]）；各页签的二级页签行在 [_BrowseSwipeSections]
-          // 里同样叠放，排在这一行下面、一起收。
-          child: FushiFloatingChromeScope(
-            controller: _chrome,
-            child: FushiFloatingChromeOverlay(
-              // 重设计外壳下一级页签行画成页头大字（`fushi_page_masthead.dart`）：
-              // 页名 + 徽标 + 一级切换大字；各页签的内容域二级行仍由
-              // [_BrowseSwipeSections] 叠在下面。两套设计系统（MD3 / Apple 玻璃）
-              // 都画，与库页外壳（[MediaLibraryShell]）同一份顶栏。
-              masthead: true,
-              chrome: _buildHeader(controller, tabs),
-              child: NotificationListener<ScrollNotification>(
-                onNotification: _onScroll,
-                // 只在选中页签变化时重建（controller 的 notifyListeners 只在下标
-                // 变化时触发），用来给隐藏页签关焦点。
-                child: AnimatedBuilder(
-                  animation: controller,
-                  builder: (BuildContext context, Widget? _) => TabBarView(
-                    // 页签序列一变就整个换新：旧 TabBarView 的 PageController 停在
-                    // 旧下标上，换绑新控制器的那一帧会先把旧下标处（多半是新插进来
-                    // 的「来源」）建出来再跳走——白建一个页签还被保活。
-                    key: ValueKey<String>(
-                      tabs.map((BrowseTab tab) => tab.name).join(','),
-                    ),
-                    controller: controller,
-                    children: <Widget>[
-                      for (final BrowseTab tab in tabs)
-                        _BrowseTabKeepAlive(
-                          key: ValueKey<BrowseTab>(tab),
-                          active: tabs[controller.index] == tab,
-                          child: switch (tab) {
-                            BrowseTab.sources ||
-                            BrowseTab.extensions => _buildOnlineTab(),
-                            BrowseTab.discover => _buildResourceHub(),
-                            BrowseTab.downloads => _buildDownloadsTab(),
-                          },
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildApple(tabs, controller),
+      material: (BuildContext context) {
+        // 整页是 .torrent 的落点（桌面拖放）；移动端 FushiFileDropTarget 直接透传。
+        return FushiFileDropTarget(
+          debugLabel: 'downloads',
+          onDrop: _handleDownloadsDrop,
+          // 2026-10 体验优化：BUG-1003 的 inset 关闭原先对整页生效，来源 / 扩展 /
+          // 发现页签里的搜索框在手机上会被软键盘直接盖住、列表也滚不到底。只在
+          // 「下载」页签（贴底任务区）关 inset，其它页签恢复默认让键盘顶起 body。
+          child: AnimatedBuilder(
+            animation: controller,
+            builder: (BuildContext context, Widget? body) {
+              final bool onDownloads =
+                  tabs[controller.index.clamp(0, tabs.length - 1)] ==
+                  BrowseTab.downloads;
+              return Scaffold(
+                // BUG-1003：下载页签把输入框放在上半部、任务折叠区贴底、中段列表是
+                // 唯一的 Expanded。默认 resizeToAvoidBottomInset:true 时，手机软键盘
+                // 弹出会压掉 body 高度、顶掉贴底任务区。在该页签关掉 inset 让键盘
+                // 只覆盖下半部（打字时本就不看），顶部输入框保持可见、布局不反流。
+                resizeToAvoidBottomInset: !onDownloads,
+                body: body,
+              );
+            },
+            // 作为 home tab 时外层已有 SafeArea，这里的 SafeArea 兜的是独立 push
+            // 进来（设置入口）时的状态栏避让，双层无副作用。
+            child: SafeArea(
+              bottom: false,
+              // 头部（一级页签行）叠在正文上、随滚动收放（与库页同一套，见
+              // [FushiFloatingChromeOverlay]）；各页签的二级页签行在 [_BrowseSwipeSections]
+              // 里同样叠放，排在这一行下面、一起收。
+              child: FushiFloatingChromeScope(
+                controller: _chrome,
+                child: FushiFloatingChromeOverlay(
+                  // 重设计外壳下一级页签行画成页头大字（`fushi_page_masthead.dart`）：
+                  // 页名 + 徽标 + 一级切换大字；各页签的内容域二级行仍由
+                  // [_BrowseSwipeSections] 叠在下面。两套设计系统（MD3 / Apple 玻璃）
+                  // 都画，与库页外壳（[MediaLibraryShell]）同一份顶栏。
+                  masthead: true,
+                  chrome: _buildHeader(controller, tabs),
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: _onScroll,
+                    // 只在选中页签变化时重建（controller 的 notifyListeners 只在下标
+                    // 变化时触发），用来给隐藏页签关焦点。
+                    child: AnimatedBuilder(
+                      animation: controller,
+                      builder: (BuildContext context, Widget? _) => TabBarView(
+                        // 页签序列一变就整个换新：旧 TabBarView 的 PageController 停在
+                        // 旧下标上，换绑新控制器的那一帧会先把旧下标处（多半是新插进来
+                        // 的「来源」）建出来再跳走——白建一个页签还被保活。
+                        key: ValueKey<String>(
+                          tabs.map((BrowseTab tab) => tab.name).join(','),
                         ),
-                    ],
+                        controller: controller,
+                        children: <Widget>[
+                          for (final BrowseTab tab in tabs)
+                            _BrowseTabKeepAlive(
+                              key: ValueKey<BrowseTab>(tab),
+                              active: tabs[controller.index] == tab,
+                              child: switch (tab) {
+                                BrowseTab.sources ||
+                                BrowseTab.extensions => _buildOnlineTab(),
+                                BrowseTab.discover => _buildResourceHub(),
+                                BrowseTab.downloads => _buildDownloadsTab(),
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -1318,7 +1378,7 @@ class _BrowseSwipeSectionsState<T extends Object>
       length: values.length,
       initialIndex: _selectedIndex,
       // eink：横滑动画 = 一串局部刷新的残影，归零。
-      animationDuration: einkSafeDuration(context, kTabScrollDuration),
+      animationDuration: fushiMotionDuration(context, kTabScrollDuration),
       vsync: this,
     );
     next.addListener(() {

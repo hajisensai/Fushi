@@ -66,7 +66,8 @@ void main() {
       tester.element(find.byType(MaterialApp).first),
     );
     final AppModel appModel = container.read(appProvider);
-    final VideoControlLayout originalLayout = appModel.videoControlLayout;
+    final VideoControlLayout originalLayout =
+        appModel.prefsRepo.videoControlLayout;
     final String originalDesign = appModel.themeNotifier.designSystem;
     if (_kDesign.isNotEmpty) {
       await appModel.themeNotifier.setDesignSystem(_kDesign);
@@ -74,11 +75,13 @@ void main() {
     }
     final VideoBookRepository repo = VideoBookRepository(appModel.database);
     expect(File(_kVideoFixture).existsSync(), isTrue);
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value(_kVideoBookUid),
         title: const Value('long seek itest'),
-        videoPath: Value(File(_kVideoFixture).absolute.path),
+        videoPath: Value(
+          rootRegistry.toStored(File(_kVideoFixture).absolute.path),
+        ),
       ),
     );
 
@@ -180,7 +183,9 @@ void main() {
 
     try {
       // ── ① 出厂布局：四颗步进都在右下「⋯」───────────────────────────────
-      await appModel.setVideoControlLayout(VideoControlLayout.currentChrome);
+      await appModel.prefsRepo.setVideoControlLayout(
+        VideoControlLayout.currentChrome,
+      );
       await openPage();
       await wake();
       final List<String> foldedLabels = <String>[
@@ -258,7 +263,7 @@ void main() {
       ]) {
         placed = placed.moveItem(item, VideoControlSlot.bottomCenter);
       }
-      await appModel.setVideoControlLayout(placed);
+      await appModel.prefsRepo.setVideoControlLayout(placed);
       await openPage();
       await wake();
       final List<String> tips = <String>[
@@ -314,7 +319,7 @@ void main() {
       await pumpFor(const Duration(seconds: 1));
     } finally {
       if (!_kKeepLayout) {
-        await appModel.setVideoControlLayout(originalLayout);
+        await appModel.prefsRepo.setVideoControlLayout(originalLayout);
         await appModel.themeNotifier.setDesignSystem(originalDesign);
       }
     }

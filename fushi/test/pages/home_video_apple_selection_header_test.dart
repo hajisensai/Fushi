@@ -104,7 +104,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/alpha'),
         title: const Value('Alpha'),
-        videoPath: const Value('/abs/alpha.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/alpha.mp4')),
         importedAt: Value(DateTime(2026, 1, 1).millisecondsSinceEpoch),
       ),
     );

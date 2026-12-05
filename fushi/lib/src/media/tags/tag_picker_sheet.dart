@@ -36,6 +36,8 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// 选择器从底部 sheet 换成居中弹层的窗口宽度。
 const double kTagPickerWideBreakpoint = 600;
 
@@ -822,10 +824,13 @@ class _CreateChip extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return FushiTagChip(label: '+ $label', onTap: onTap);
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) =>
+        FushiTagChip(label: '+ $label', onTap: onTap),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
     final Color fill = eink ? scheme.surface : scheme.tertiaryContainer;

@@ -101,7 +101,7 @@ void main() {
     expect(after['position'], 180.0);
     expect(after['anchor'], 'top');
     final VideoSubtitleStyle saved = VideoSubtitleStyle.decode(
-      harness.appModel.videoSubtitleStyle,
+      harness.appModel.prefsRepo.videoSubtitleStyle,
     );
     expect(saved.mainAnchor, SubtitleLayerVAnchor.top);
     expect(saved.bottomPadding, 180);
@@ -167,7 +167,9 @@ void main() {
     expect(low['enabled'], isEmpty);
     expect(low['appliedToPlayer'], isFalse);
     expect(
-      VideoMpvConfig.decode(harness.appModel.videoMpvConfig).highQuality,
+      VideoMpvConfig.decode(
+        harness.appModel.prefsRepo.videoMpvConfig,
+      ).highQuality,
       isTrue,
     );
     expect(videoShaderTierNameFromPrefs(settings), 'low');

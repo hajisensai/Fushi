@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,11 +26,13 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/media/discovery/sources/nyaa_discovery_source.dart';
+import 'package:fushi_engine/media/torrent/nyaa_client.dart';
+
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 import '../torrent/nyaa_html_fixture.dart';
-import 'package:fushi/src/media/discovery/sources/nyaa_discovery_source.dart';
-import 'package:fushi_engine/media/torrent/nyaa_client.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 统一发现页的「不发请求」契约（BUG-1711）。
 ///
@@ -112,7 +115,10 @@ class _FakeSource extends MediaDiscoverySource {
 }
 
 class _FakeAppModel extends AppModel {
-  _FakeAppModel(this._service) : super(testPlatformServices());
+  _FakeAppModel(this._service) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    wireMemoryHost(this, _testHost);
+  }
 
   final MediaDiscoveryService _service;
 
@@ -131,22 +137,37 @@ class _FakeAppModel extends AppModel {
 
   bool gameNoticeDismissed = false;
 
-  @override
-  bool get gameResourceNoticeDismissed => gameNoticeDismissed;
-
-  @override
-  Future<void> setGameResourceNoticeDismissed() async =>
-      gameNoticeDismissed = true;
-
-  @override
-  bool get p2pDownloadNoticeDismissed => true;
-
   late final DiscoveryDownloadQueue _queue = DiscoveryDownloadQueue(
     resolvePayload: (DiscoveryResourceItem item) async =>
         throw UnimplementedError(),
     importer: (DiscoveryDownloadTask task, File file) async =>
         const DiscoveryImportOutcome(),
   );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _FakeAppModelPrefs
+            ? prefsRepo
+            : _FakeAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeAppModelPrefs extends PreferencesRepository {
+  _FakeAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _FakeAppModel _app;
+
+  @override
+  bool get gameResourceNoticeDismissed => _app.gameNoticeDismissed;
+
+  @override
+  Future<void> setGameResourceNoticeDismissed() async =>
+      _app.gameNoticeDismissed = true;
+
+  @override
+  bool get p2pDownloadNoticeDismissed => true;
 }
 
 /// Nyaa 小说域一页结果：做种数 / 内容形态 / 行 class 交错，专供排序与过滤用例。
@@ -199,7 +220,12 @@ const List<NyaaHtmlRow> _novelRows = <NyaaHtmlRow>[
   ),
 ];
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   late _FakeSource searchOnly;
   late _FakeSource browsable;
   late MediaDiscoveryService service;
@@ -1280,9 +1306,10 @@ void main() {
     });
 
     test('app_model 装配：nyaa.si 源按当前偏好现读过滤三态', () {
+      // 按空白归一后比：断行随格式化变，不是装配变了。
       final String source = File(
         'lib/src/models/app_model.dart',
-      ).readAsStringSync();
+      ).readAsStringSync().replaceAll(RegExp(r'\s+'), ' ');
       expect(
         source.contains('qualityFilter: () => NyaaQualityFilter.fromIndex('),
         isTrue,

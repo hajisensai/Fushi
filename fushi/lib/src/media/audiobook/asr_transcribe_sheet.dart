@@ -15,8 +15,6 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi/src/asr_host/shared_model_downloads.dart'
-    show asrDownloadKeyFor, sharedModelDownloads;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
@@ -31,13 +29,17 @@ import 'package:fushi_engine/media/audiobook/audiobook_text_coverage.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart'
     show SubtitleAiRequestFailure;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipeline_cancel.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/asr_host/asr_ai_hosts.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/asr_host/apple_speech_transcription_service.dart';
 import 'package:fushi/src/asr_host/asr_engine_options.dart';
+import 'package:fushi/src/asr_host/asr_model_assets.dart'
+    show AsrPackAsset, asrAssetIdFor;
 import 'package:fushi/src/asr_host/asr_model_catalog.dart';
 import 'package:fushi/src/asr_host/gpu_acceleration.dart';
+import 'package:fushi/src/model_assets/app_model_assets.dart';
 import 'package:fushi/src/asr_host/gpu_runtime_pack.dart';
 import 'package:fushi/src/media/audiobook/asr_local_model_dialog.dart';
 import 'package:fushi/src/media/audiobook/asr_pipeline_progress.dart';
@@ -116,19 +118,17 @@ Future<String?> showAsrTranscribeSheet({
       remoteClient == null ||
       cloudService == null ||
       proofreadHost == null) {
-    try {
-      appModel = ProviderScope.containerOf(
-        context,
-        listen: false,
-      ).read(appProvider);
-    } catch (_) {
-      // 测试/无 ProviderScope 的宿主：没有 app 模型就没有远程 host 与语言记忆。
-    }
+    // 有哪一项没注入就从宿主的 AppModel 取（宿主必有 ProviderScope，取不到就抛）；
+    // 全部注入时（测试）不碰 AppModel。
+    appModel = ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(appProvider);
   }
   if (appModel != null) {
     final AppModel model = appModel;
-    getter = languageGetter ?? () => model.asrTranscribeLanguage;
-    setter = languageSetter ?? model.setAsrTranscribeLanguage;
+    getter = languageGetter ?? () => model.prefsRepo.asrTranscribeLanguage;
+    setter = languageSetter ?? model.prefsRepo.setAsrTranscribeLanguage;
   }
   // 「在互联 host 上运行」：已配对 host 宣告 jobs.kinds 含 asr 时面板多一个运行位置。
   final InterconnectJobClient? remote =
@@ -141,10 +141,8 @@ Future<String?> showAsrTranscribeSheet({
               hashCache: appModel.contentHashCache,
             ));
   // 云端转录 / AI 校对：提供商按 AI 设置里的功能指派现取（见 asr_ai_hosts.dart）。
-  // 没有 app 模型或偏好仓库还没就绪（测试宿主 / 启动早期）就两样都不提供。
-  final AppModel? model = appModel != null && appModel.isPreferencesReady
-      ? appModel
-      : null;
+  // 没有 app 模型（调用方注入了两样服务的宿主）就两样都不提供；有就读它已装载的偏好。
+  final AppModel? model = appModel;
   final AsrTranscriptionService Function()? cloud =
       cloudService ??
       (model == null
@@ -552,7 +550,7 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
   int _downloadReceived = 0;
   int _downloadTotal = 0;
   String _downloadFile = '';
-  StreamSubscription<ModelDownloadEvent>? _downloadSub;
+  StreamSubscription<ModelAssetProgress>? _downloadSub;
 
   /// 模型已就绪、但这台机器该用的 GPU 环境还没装（Windows；老用户的模型是在
   /// GPU 环境改为按需下载之前下的）。null = 没有要补的。
@@ -783,6 +781,9 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
         }
       });
       if (finished != null) _maybeAutoProofread(fresh: false);
+      if (finished == null && !plan.modelReady) {
+        _attachRunningDownload(plan);
+      }
     } catch (e) {
       if (!mounted) return;
       _failWith(e);
@@ -838,59 +839,77 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
   Future<void> _startDownload() async {
     final AsrTranscribePlan? plan = _plan;
     if (plan == null) return;
-    // 下模型阶段顺带把这台机器显卡对应的 GPU 环境一起下（Windows；已装 / 显卡
-    // 不行 / 偏好关时为 null）。
-    final GpuRuntimeStore? gpu = await gpuRuntimeToDownloadForUi();
-    if (!mounted) return;
+    // 单飞（kZZmXQBv7E）：同一个包在设置页 / 视频字幕弹层 / 另一次弹层里已在下时
+    // 只挂上去，不另起写者；关弹层只摘监听，下载继续。模型真的下了东西时随行装
+    // 这台机器显卡对应的 GPU 环境（Windows；已装 / 显卡不行 / 偏好关时没有）。
+    _followDownload(
+      modelAssets.ensure(
+        AsrPackAsset.forService(
+          _service,
+          language: plan.language,
+          variant: plan.variant,
+          preference: _preference,
+          gpuRuntime: gpuRuntimeToDownloadForUi,
+        ),
+        onCompanionError: _toastGpuFailed,
+      ),
+    );
+  }
+
+  /// 本弹层的包在别处（设置页 / 另一次弹层 / 自动转录）已在下：接回它的进度，
+  /// 不亮下载按钮——再点一次只会挂到同一份上，但看着像还没开始。
+  void _attachRunningDownload(AsrTranscribePlan plan) {
+    final Stream<ModelAssetProgress>? running = modelAssets.attach(
+      asrAssetIdFor(plan.language, _service.audioProfile),
+    );
+    if (running != null) _followDownload(running);
+  }
+
+  void _toastGpuFailed(Object error) => FushiToast.show(
+    msg: t.audiobook_transcribe_gpu_failed(reason: '$error'),
+    severity: ToastSeverity.warning,
+  );
+
+  /// 跟一份安装的归并进度（下载归全应用 `modelAssets`，关弹层只摘本监听）。
+  /// [gpuOnly]：只补 GPU 环境那条——它失败只提示、不把弹层拖进错误态（模型
+  /// 本来就绪，CPU 照样能转录）。
+  void _followDownload(
+    Stream<ModelAssetProgress> download, {
+    bool gpuOnly = false,
+  }) {
+    unawaited(_downloadSub?.cancel());
     setState(() {
       _phase = _Phase.downloading;
-      _downloadedModelHere = true;
-      _downloadTotal = plan.totalModelBytes + (gpu?.pendingDownloadBytes ?? 0);
-      _downloadReceived = plan.obtainedModelBytes;
+      _gpuDownloading = gpuOnly;
+      if (!gpuOnly) _downloadedModelHere = true;
+      _downloadTotal = 0;
+      _downloadReceived = 0;
       _downloadFile = '';
     });
-    // 逐文件事件：把「之前文件」的字节累计起来展示总进度。
-    int completedBytes = 0;
-    String lastFile = '';
-    int lastFileTotal = 0;
-    _downloadSub =
-        withGpuRuntimeDownload(
-          // 单飞（kZZmXQBv7E）：同一个包在设置页 / 视频字幕弹层 / 另一次弹层里已在
-          // 下时只挂上去，不另起写者；关弹层只摘监听，下载继续。
-          sharedModelDownloads.join(
-            asrDownloadKeyFor(plan.language, _service.audioProfile),
-            () => _service.downloadModel(
-              language: plan.language,
-              variant: plan.variant,
-            ),
-          ),
-          gpu,
-          onGpuRuntimeError: (Object error) => FushiToast.show(
-            msg: t.audiobook_transcribe_gpu_failed(reason: '$error'),
-            severity: ToastSeverity.warning,
-          ),
-        ).listen(
-          (ModelDownloadEvent e) {
-            if (e.fileName != lastFile) {
-              completedBytes += lastFileTotal;
-              lastFile = e.fileName;
-              lastFileTotal = e.totalBytes;
-            }
-            if (!mounted) return;
-            setState(() {
-              _downloadFile = e.fileName;
-              _downloadReceived = completedBytes + e.receivedBytes;
-            });
-          },
-          onError: (Object e, StackTrace _) {
-            if (!mounted) return;
-            _failWith(e);
-          },
-          onDone: () {
-            if (!mounted) return;
-            _refreshPlan();
-          },
-        );
+    _downloadSub = download.listen(
+      (ModelAssetProgress p) {
+        if (!mounted) return;
+        setState(() {
+          _downloadFile = p.currentItem ?? '';
+          _downloadReceived = p.receivedBytes;
+          _downloadTotal = p.totalBytes ?? 0;
+        });
+      },
+      onError: (Object e, StackTrace _) {
+        if (!mounted) return;
+        if (gpuOnly && e is! ModelAssetCancelled) _toastGpuFailed(e);
+        if (gpuOnly || e is ModelAssetCancelled) {
+          // 别处（设置页按包）取消了 / GPU 环境没装上：都不算本弹层失败，重查状态。
+          _refreshPlan();
+          return;
+        }
+        _failWith(e);
+      },
+      onDone: () {
+        if (!mounted) return;
+        _refreshPlan();
+      },
+    );
   }
 
   /// 模型已就绪时问一下有没有该补的 GPU 环境。只在 Windows（按
@@ -946,44 +965,10 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
   void _startGpuDownload() {
     final GpuRuntimeOffer? offer = _gpuOffer;
     if (offer == null) return;
-    setState(() {
-      _phase = _Phase.downloading;
-      _gpuDownloading = true;
-      _downloadTotal = offer.store.pendingDownloadBytes;
-      _downloadReceived = 0;
-      _downloadFile = '';
-    });
-    int completedBytes = 0;
-    String lastFile = '';
-    int lastFileTotal = 0;
-    _downloadSub =
-        withGpuRuntimeDownload(
-          const Stream<ModelDownloadEvent>.empty(),
-          offer.store,
-          onGpuRuntimeError: (Object error) => FushiToast.show(
-            msg: t.audiobook_transcribe_gpu_failed(reason: '$error'),
-            severity: ToastSeverity.warning,
-          ),
-        ).listen(
-          (ModelDownloadEvent e) {
-            if (e.done) return;
-            if (e.fileName != lastFile) {
-              completedBytes += lastFileTotal;
-              lastFile = e.fileName;
-              lastFileTotal = e.totalBytes;
-            }
-            if (!mounted) return;
-            setState(() {
-              _downloadFile = e.fileName;
-              _downloadReceived = completedBytes + e.receivedBytes;
-            });
-          },
-          onDone: () {
-            if (!mounted) return;
-            setState(() => _gpuDownloading = false);
-            _refreshPlan();
-          },
-        );
+    _followDownload(
+      modelAssets.ensure(GpuRuntimeAsset(offer.store)),
+      gpuOnly: true,
+    );
   }
 
   String _gpuKindLabel(GpuRuntimeKind kind) => switch (kind) {

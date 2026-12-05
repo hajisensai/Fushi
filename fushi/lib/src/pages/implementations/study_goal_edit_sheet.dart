@@ -138,7 +138,7 @@ enum StudyGoalSheetResult { saved, deleted }
 /// 关掉返回 null。
 ///
 /// 删除立即生效，随后弹「已删除目标 · 撤销」提示条：撤销把这条记录放回原来的位置
-/// （[StudyGoalHost.insertStudyGoal]），之后调 [onRestored]（设置页借它重建行）。
+/// （[PreferencesRepository.insertStudyGoal]），之后调 [onRestored]（设置页借它重建行）。
 Future<StudyGoalSheetResult?> showStudyGoalEditSheet(
   BuildContext context,
   StudyGoalHost appModel, {
@@ -165,10 +165,10 @@ Future<StudyGoalSheetResult?> showStudyGoalEditSheet(
     ),
   );
   if (outcome == _SheetOutcome.delete && goal != null) {
-    final int index = appModel.studyGoals.indexWhere(
+    final int index = appModel.prefsRepo.studyGoals.indexWhere(
       (StudyGoal g) => g.id == goal.id,
     );
-    await appModel.removeStudyGoal(goal.id);
+    await appModel.prefsRepo.removeStudyGoal(goal.id);
     messenger
       ?..hideCurrentSnackBar()
       ..showSnackBar(
@@ -182,7 +182,10 @@ Future<StudyGoalSheetResult?> showStudyGoalEditSheet(
             key: const ValueKey<String>('study-goal-undo-delete'),
             label: t.undo,
             onPressed: () => unawaited(() async {
-              await appModel.insertStudyGoal(goal, index < 0 ? 0 : index);
+              await appModel.prefsRepo.insertStudyGoal(
+                goal,
+                index < 0 ? 0 : index,
+              );
               onRestored?.call();
             }()),
           ),
@@ -192,9 +195,9 @@ Future<StudyGoalSheetResult?> showStudyGoalEditSheet(
   }
   if (outcome is! StudyGoal) return null;
   if (goal != null) {
-    await appModel.updateStudyGoal(outcome);
+    await appModel.prefsRepo.updateStudyGoal(outcome);
   } else {
-    await appModel.addStudyGoal(outcome);
+    await appModel.prefsRepo.addStudyGoal(outcome);
   }
   return StudyGoalSheetResult.saved;
 }
@@ -264,7 +267,8 @@ class _StudyGoalEditSheetState extends State<StudyGoalEditSheet> {
   }
 
   StudyGoalUnit get _unit =>
-      widget.appModel.readingGoalTextUnit.fixed ?? studyGoalUnitFor(_language);
+      widget.appModel.prefsRepo.readingGoalTextUnit.fixed ??
+      studyGoalUnitFor(_language);
 
   List<int> get _presets =>
       studyGoalPresetsFor(_metric, _period, language: _language, unit: _unit);

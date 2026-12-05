@@ -149,7 +149,14 @@ extension _MangaCompanion on _MangaFushiPageState {
     );
   }
 
-  Future<void> _companionGoToChapter(int index) async {
+  /// 伴屏点章（fire-and-forget）：一次导航边界（[guardMangaChapterNavigation]）。
+  Future<void> _companionGoToChapter(int index) => guardMangaChapterNavigation(
+    'companionGoToChapter',
+    () => _companionGoToChapterUnguarded(index),
+    mounted: () => mounted,
+  );
+
+  Future<void> _companionGoToChapterUnguarded(int index) async {
     final OnlineMangaLibraryEntry? entry = _shelfEntry;
     if (!mounted ||
         entry == null ||
@@ -228,9 +235,9 @@ extension _MangaCompanion on _MangaFushiPageState {
                     ))
                 .withoutAiRefinement(),
         preference: MangaOcrEnginePreferenceKey.fromKey(
-          appModel.mangaOcrEnginePreference,
+          appModel.prefsRepo.mangaOcrEnginePreference,
         ),
-        lensLanguage: appModel.mangaOcrLensLanguage,
+        lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
         confirmLensUpload: () async {
           if (!mounted) return false;
           return (widget.lensDisclosureOverride ?? ensureGoogleLensDisclosure)(
@@ -266,7 +273,7 @@ extension _MangaCompanion on _MangaFushiPageState {
             MangaCompanionOcrResult.unsupported,
           );
       }
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaFushiPage.companionOcr', error, stack);
       return MangaCompanionOcrOutcome(
         MangaCompanionOcrResult.failed,

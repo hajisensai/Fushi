@@ -65,6 +65,8 @@ import 'package:fushi_dictionary/fushi_dictionary.dart'
     show Dictionary, DictionaryEntry, DictionarySearchResult, DictionaryType;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show RemoteLookupDictionaryConfig;
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
+import 'package:fushi_engine/sync/lookup_query.dart' show LookupQuery;
 import 'package:fushi_engine/sync/interconnect_device_name.dart'
     show resolveInterconnectDeviceName;
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
@@ -512,7 +514,7 @@ class _Lookup {
 
   bool get hasFreqJa =>
       result.entries.any((DictionaryEntry e) => e.extra.contains(_kFreq)) ||
-      (result.popupJson ?? '').contains(_kFreq);
+      result.document.toPopupJson().contains(_kFreq);
 
   int count(String meaningPart) =>
       meanings.where((String m) => m.contains(meaningPart)).length;
@@ -527,9 +529,8 @@ Future<_Lookup> _lookup(
   final Stopwatch sw = Stopwatch()..start();
   final DictionarySearchResult r = await _awaitPumping(
     tester,
-    appModel.searchDictionary(
-      searchTerm: term,
-      searchWithWildcards: false,
+    appModel.lookup(
+      LookupQuery(rawTerm: term, maxTerms: appModel.maximumTerms),
       useCache: false,
     ),
     timeout: const Duration(seconds: 60),
@@ -747,13 +748,14 @@ Future<String> _pair(WidgetTester tester, AppModel appModel) async {
 }
 
 Future<void> _unpair(AppModel appModel, String hostId) async {
-  await SyncRepository(appModel.database).updateFushiClientUrls((
-    List<FushiClientUrl> current,
-  ) {
+  final SyncRepository repo = SyncRepository(appModel.database);
+  final HostIdentityBook<FushiClientUrl> book = await repo
+      .getHostIdentityBook();
+  await repo.updateFushiClientUrls((List<FushiClientUrl> current) {
     List<FushiClientUrl> next = current;
     for (final FushiClientUrl u in current) {
-      if (remoteDictionaryHostIdOf(u) == hostId) {
-        next = withoutInterconnectHost(next, url: u.url, hostId: u.hostId);
+      if (book.identityOf(u)?.key == hostId) {
+        next = withoutInterconnectHost(next, url: u.url);
       }
     }
     return next;
@@ -761,10 +763,11 @@ Future<void> _unpair(AppModel appModel, String hostId) async {
 }
 
 Future<FushiClientUrl?> _pairedUrl(AppModel appModel, String hostId) async {
-  for (final FushiClientUrl u in await SyncRepository(
+  final HostIdentityBook<FushiClientUrl> book = await SyncRepository(
     appModel.database,
-  ).getFushiClientUrls()) {
-    if (remoteDictionaryHostIdOf(u) == hostId) return u;
+  ).getHostIdentityBook();
+  for (final FushiClientUrl u in book.rows) {
+    if (book.identityOf(u)?.key == hostId) return u;
   }
   return null;
 }
@@ -886,7 +889,10 @@ void main() {
               appModel.dictRepo.dictionaries.map((Dictionary d) => d.name),
             );
             hostName = await _pair(tester, appModel);
-            await _pumpUntil(tester, () => appModel.remoteLookupEnabled);
+            await _pumpUntil(
+              tester,
+              () => appModel.dictRepo.remoteLookupEnabled,
+            );
             final bool filled = await _pumpUntil(
               tester,
               () => appModel.dictRepo.remoteDictionaries.length >= 7,
@@ -1824,11 +1830,10 @@ void main() {
 
           // ═══ 5. 离线 ═════════════════════════════════════════════════════
           await _scenario('5 offline', () async {
-            final List<FushiClientUrl> paired = await SyncRepository(
-              appModel.database,
-            ).getFushiClientUrls();
+            final HostIdentityBook<FushiClientUrl> paired =
+                await SyncRepository(appModel.database).getHostIdentityBook();
             _log(
-              '5 paired addresses for the host: ${paired.where((FushiClientUrl u) => remoteDictionaryHostIdOf(u) == hostId).map((FushiClientUrl u) => '${u.url}(enabled=${u.enabled},lookup=${u.lookupEnabled},learned=${u.learned})').toList()}',
+              '5 paired addresses for the host: ${paired.rows.where((FushiClientUrl u) => paired.identityOf(u)?.key == hostId).map((FushiClientUrl u) => '${u.url}(enabled=${u.enabled},lookup=${u.lookupEnabled},learned=${u.learned})').toList()}',
             );
             bool? reachable() =>
                 appModel.remoteDictionaryHostReachability[hostId]?.reachable;
@@ -2082,7 +2087,7 @@ void main() {
               'before=$dbBefore after=$dbKept',
             );
             _check(
-              !appModel.remoteLookupEnabled,
+              !appModel.dictRepo.remoteLookupEnabled,
               '6 unpaired: remote lookup derived off',
             );
             await _shot(tester, '22-unpaired-keep');
@@ -2122,7 +2127,7 @@ void main() {
             await _closeManager(tester);
 
             await _unpair(appModel, hostId);
-            await appModel.forgetRemoteDictionaryHost(hostId);
+            await appModel.dictRepo.forgetRemoteDictionaryHost(hostId);
             await _pumpFor(tester, const Duration(seconds: 1));
             final List<RemoteDictionaryMetaRow> left = (await _dbRows(appModel))
                 .where((RemoteDictionaryMetaRow r) => r.hostId == hostId)
@@ -2300,7 +2305,7 @@ void main() {
           } catch (e) {
             _log('restore: admin list failed: $e');
           }
-          await appModel.setExperimentalFocusNavigationEnabled(false);
+          await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(false);
         }
 
         _log('════ RESULT ════');

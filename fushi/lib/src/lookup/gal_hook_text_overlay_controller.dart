@@ -1,14 +1,14 @@
-import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' show Rect;
 
+import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/fushi_core.dart' show rawPrefAccess;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart'
     show BuildContext, Color, ColorScheme, Theme, ThemeData;
 import 'package:fushi_anki/fushi_anki.dart';
-
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/anki/mined_state_signal.dart';
 import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
@@ -315,8 +315,14 @@ class GalHookTextOverlayController extends ChangeNotifier {
     _attachedText =
         attachedText ??
         GalAttachedTextController(
-          preferenceReader: (String key) => _readPreference(key, ''),
-          preferenceWriter: _writeAttachedPreference,
+          profileReader: (String exePath) => _readAttachedProfile(
+            GalLookupSurfaceProfileV1.storeKeyForExePath(exePath),
+          ),
+          profileWriter: (String exePath, Object? value) =>
+              _writeAttachedProfile(
+                GalLookupSurfaceProfileV1.storeKeyForExePath(exePath),
+                value,
+              ),
           onBeforeAttachedActivation: _beforeAttachedActivation,
           onLookup: _onAttachedLookupText,
         );
@@ -464,10 +470,8 @@ class GalHookTextOverlayController extends ChangeNotifier {
   /// 库条目拿 `galgames.id` 与它声明的内容语言；没声明 / 不在库里时语言落全局默认
   /// 内容语言——与 [AppModel.enterGameLookupLanguage] 同一套解析。
   GalLineTtsVoiceContext _lineTtsVoiceContext() {
-    final AppModel? appModel = _appModel;
-    if (appModel == null || !appModel.isInitialised) {
-      return const GalLineTtsVoiceContext();
-    }
+    // 台词只在 [start]（初始化完成后）之后的会话里来。
+    final AppModel appModel = _appModel!;
     final String exe = _session.currentCaptureExecutable?.trim() ?? '';
     final GalgameEntry? game = exe.isEmpty
         ? null
@@ -567,17 +571,20 @@ class GalHookTextOverlayController extends ChangeNotifier {
       modeReader: () => _upscalingModeForCurrentSession(appModel),
     );
     _session.attachMagpieUpscaling(magpie);
-    // 每游戏捕获选择记忆（文本线程 / 语音轨 / BGM 排除集）：真值落偏好表，每游戏
-    // 一个 key，值是 [GalCaptureMemory] 的 JSON。会话内 id（source_ptr、native
-    // thread_id）跨启动全都会变，能持久化的只有弱指纹——错恢复可在工作台一键改，
-    // 且用户一改就同步覆盖记忆，见 session 侧注释。
+    // 每游戏捕获选择记忆（文本线程 / 语音轨 / BGM 排除集）：真值落
+    // `galgame_capture_memories` 表，每游戏一行，值是 [GalCaptureMemory] 的 JSON。会话
+    // 读记忆是同步热路径，所以启动时整表读进内存（一款游戏一行，量很小），写入同时
+    // 落表。会话内 id（source_ptr、native thread_id）跨启动全都会变，能持久化的只有
+    // 弱指纹——错恢复可在工作台一键改，且用户一改就同步覆盖记忆，见 session 侧注释。
+    final Map<String, String> captureMemories = await appModel.database
+        .getAllGalgameCaptureMemories();
+    _lookupSurfaces
+      ..clear()
+      ..addAll(await appModel.database.getAllGalgameLookupSurfaces());
     _session.attachCaptureMemory(
       load: (String gameKey) {
-        final Object? stored = appModel.prefsRepo.getPref(
-          'gal_capture_memory::$gameKey',
-          defaultValue: '',
-        );
-        if (stored is! String || stored.isEmpty) {
+        final String? stored = captureMemories[gameKey];
+        if (stored == null || stored.isEmpty) {
           return const GalCaptureMemory();
         }
         try {
@@ -589,12 +596,9 @@ class GalHookTextOverlayController extends ChangeNotifier {
         return const GalCaptureMemory();
       },
       save: (String gameKey, GalCaptureMemory memory) {
-        unawaited(
-          appModel.prefsRepo.setPref(
-            'gal_capture_memory::$gameKey',
-            jsonEncode(memory.toJson()),
-          ),
-        );
+        final String json = jsonEncode(memory.toJson());
+        captureMemories[gameKey] = json;
+        unawaited(appModel.database.setGalgameCaptureMemory(gameKey, json));
       },
     );
     // 启动期对账：上次崩溃 / 被任务管理器结束时，退出清理根本没跑过，配置里会留着
@@ -696,11 +700,10 @@ class GalHookTextOverlayController extends ChangeNotifier {
   ///
   /// 三条边界都落到「关闭」（裁决本身是纯函数 [resolveSessionUpscalingMode]）：
   /// ① 窗口附着捕获（没走启动路径）→ `launchExe` 为空 → 没有稳定游戏身份，不猜；
-  /// ② 游戏不在库里（用户从别处拉起的）→ 没有那一行可读；
-  /// ③ App 还没初始化完 → 没有 DB。
-  /// 任何一条都不该替用户默默打开一个吃 GPU 的东西。
+  /// ② 游戏不在库里（用户从别处拉起的）→ 没有那一行可读。
+  /// 任何一条都不该替用户默默打开一个吃 GPU 的东西。会话只在 [start]（初始化完成后）
+  /// 之后起。
   MagpieUpscalingMode _upscalingModeForCurrentSession(AppModel appModel) {
-    if (!appModel.isInitialised) return kMagpieDefaultUpscalingMode;
     final String? exe = _session.state.launchExe;
     final GalgameEntry? game = (exe == null || exe.isEmpty)
         ? null
@@ -738,6 +741,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     }
   }
 
+  @rawPrefAccess
   Object? _readPreference(String key, Object? fallback) {
     final GalHookPreferenceReader? reader = _preferenceReader;
     if (reader != null) return reader(key, defaultValue: fallback);
@@ -745,13 +749,30 @@ class GalHookTextOverlayController extends ChangeNotifier {
         fallback;
   }
 
-  Future<void> _writeAttachedPreference(String key, Object? value) async {
+  /// 每个游戏的查词浮层方案（`galgame_lookup_surfaces`，键 = 规范化 exe 路径）：附着
+  /// 控制器同步读，所以启动时整表读进内存（一款游戏一行），写入同时落表。
+  final Map<String, String> _lookupSurfaces = <String, String>{};
+
+  Object? _readAttachedProfile(String exeKey) {
+    final GalHookPreferenceReader? reader = _preferenceReader;
+    if (reader != null) return reader(exeKey, defaultValue: '');
+    return _lookupSurfaces[exeKey] ?? '';
+  }
+
+  /// 写一个游戏的方案；空串 / null = 删掉。
+  Future<void> _writeAttachedProfile(String exeKey, Object? value) async {
     final GalHookPreferenceWriter? writer = _preferenceWriter;
     if (writer != null) {
-      await writer(key, value);
+      await writer(exeKey, value);
       return;
     }
-    await _appModel?.prefsRepo.setPref(key, value);
+    final String? json = value is String && value.isNotEmpty ? value : null;
+    if (json == null) {
+      _lookupSurfaces.remove(exeKey);
+    } else {
+      _lookupSurfaces[exeKey] = json;
+    }
+    await _appModel?.database.setGalgameLookupSurface(exeKey, json);
   }
 
   GalLookupTextLayoutV1 _attachedLayoutFor(
@@ -769,6 +790,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     );
   }
 
+  @rawPrefAccess
   double _readDouble(
     String key, {
     required double fallback,
@@ -780,6 +802,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     return value.clamp(min, max);
   }
 
+  @rawPrefAccess
   int _readColor(String key, int fallback) {
     final Object? stored = _readPreference(key, fallback);
     return ((stored is num ? stored.toInt() : fallback) & 0xFFFFFFFF).toInt();
@@ -1193,7 +1216,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
         _scheduleSyncRetry();
       }
       return acknowledged;
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
       // The controller records the desired lifecycle edge before awaiting the
       // platform reply, so a later central sync can retry it. A transient
       // channel failure must not also suppress the independent text overlay.
@@ -1212,7 +1235,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
         admitted,
         stillCurrent: stillCurrent,
       );
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
       // setProviderAdmission closes its local gate before retiring an existing
       // route. The caller must not cross a provider/session handoff after a
       // failed retirement; a later sync can retry the same false edge.
@@ -2633,9 +2656,10 @@ class GalHookTextOverlayController extends ChangeNotifier {
       );
       return;
     }
-    final String term = JapaneseLanguage.instance
-        .wordFromIndex(text: entry.text, index: index)
-        .trim();
+    final String term = (await JapaneseLanguage.instance.wordFromIndex(
+      text: entry.text,
+      index: index,
+    )).trim();
     if (term.isEmpty) return;
     await GlobalLookupController.instance.lookupText(
       term,
@@ -2964,13 +2988,13 @@ class GalHookTextOverlayController extends ChangeNotifier {
           : null,
       occurrence: occurrence,
       compression: MiningMediaCompression.resolve(
-        imageTier: model.miningImageQuality,
-        audioTier: model.miningAudioQuality,
+        imageTier: model.prefsRepo.miningImageQuality,
+        audioTier: model.prefsRepo.miningAudioQuality,
         format: mining.animatedFormat,
       ),
       repo: repo,
       updateNoteId: updateNoteId,
-      addTitleTag: model.autoAddBookNameToTags,
+      addTitleTag: model.prefsRepo.autoAddBookNameToTags,
       // gal 制卡有两个入口：本浮窗与 texthooker 页。两处必须逐字同形地透传同一组
       // 偏好，否则同一个设置在一个入口生效、另一个入口静默用默认值（协调器的
       // `imageMode`/`animatedFormat` 默认 gif 会把漏传吞成「看着正常的旧行为」）。

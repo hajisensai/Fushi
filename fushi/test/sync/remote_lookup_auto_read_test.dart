@@ -14,6 +14,15 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 /// 了就等于自动朗读在扩展里整个不存在。
 class _StubLookup implements FushiRemoteLookupService {
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,

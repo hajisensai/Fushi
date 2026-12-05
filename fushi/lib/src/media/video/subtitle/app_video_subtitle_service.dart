@@ -33,8 +33,12 @@ import 'package:fushi_core/fushi_core.dart'
         FushiDatabase,
         MediaCollectionItemRow,
         MediaCollectionRow,
+        StoredSubtitleSource,
         VideoBookRow,
-        platformPathKey;
+        localSubtitleFileOf,
+        platformPathKey,
+        rootRegistry,
+        storedSubtitleSourceOf;
 import 'package:fushi_engine/media/video/disc/disc_angle.dart'
     show DiscAngleRef, discAnglePath, parseDiscAnglePath;
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
@@ -58,7 +62,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_frame_r
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_song_lyrics.dart'
     show SubtitleLyricsFinder, buildSubtitleLyricsFinder;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show isImportedExternalSubtitlePath;
+    show SubtitleTrackFile, SubtitleTrackFileFormat, SubtitleTrackRef;
 import 'package:fushi_asr_core/asr_core.dart' show AsrAudioProfile;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/moss_video_subtitle_recognizer.dart'
     show kMossSongVideoSubtitleRecognizerId;
@@ -206,10 +210,13 @@ class VideoBookSubtitleSink implements AppSubtitleOutputSink {
     final String? bookUid = episode.bookUid;
     if (bookUid == null) return const <String>[];
     final VideoBookRow? row = await database.getVideoBookByBookUid(bookUid);
-    final String? source = row?.subtitleSource;
-    return source != null && isImportedExternalSubtitlePath(source)
-        ? <String>[source]
-        : const <String>[];
+    return switch (SubtitleTrackRef.parse(
+      localSubtitleFileOf(row?.subtitleSource),
+    )) {
+      SubtitleTrackFile(:final String path, hasParseableExtension: true) =>
+        <String>[path],
+      _ => const <String>[],
+    };
   }
 
   @override
@@ -255,19 +262,21 @@ class VideoBookSubtitleSink implements AppSubtitleOutputSink {
   }) async {
     final VideoBookRow? row = await database.getVideoBookByBookUid(bookUid);
     if (row == null) return false;
-    final String? current = row.subtitleSource;
+    final StoredSubtitleSource? currentSource = row.subtitleSource;
+    // 当前选的字幕文件在本机的路径；本机解析不了的仍是用户的选择（下面照样不覆盖）。
+    final String? current = localSubtitleFileOf(currentSource);
     final VideoBookRepository repo = VideoBookRepository(database);
     if (replace || (current != null && supersedes.contains(current))) {
       if (current == output) return false;
       await repo.saveSubtitleSelection(
         bookUid: bookUid,
-        subtitleSource: output,
+        subtitleSource: storedSubtitleSourceOf(output),
         cues: const <AudioCue>[],
       );
       return true;
     }
-    if (current != null && current.trim().isNotEmpty) return false;
-    await repo.updateSubtitleSource(bookUid, output);
+    if (currentSource != null) return false;
+    await repo.updateSubtitleSource(bookUid, storedSubtitleSourceOf(output));
     return true;
   }
 }
@@ -816,7 +825,7 @@ class AppVideoSubtitleService {
         _fallbackWork(
           title: row.title,
           videoPath: episodes.isEmpty
-              ? row.videoPath
+              ? rootRegistry.localPathOrEmpty(row.videoPath)
               : episodes.first.videoPath,
         );
     return AppVideoSubtitleTarget(
@@ -986,7 +995,8 @@ class AppVideoSubtitleService {
         AppVideoSubtitleUnavailable(
           bookUid: row.bookUid,
           title: row.title,
-          reason: isLocalVideoFilePath(row.videoPath)
+          reason:
+              isLocalVideoFilePath(rootRegistry.localPathOrEmpty(row.videoPath))
               ? AppVideoSubtitleUnavailableReason.missingFile
               : AppVideoSubtitleUnavailableReason.remote,
         ),
@@ -1028,7 +1038,9 @@ class AppVideoSubtitleService {
           bookUid: row.bookUid,
           videoPath: mediaPath,
           title: playlist ? p.basenameWithoutExtension(path) : row.title,
-          registersSubtitleSource: p.equals(path, row.videoPath) && !playlist,
+          registersSubtitleSource:
+              p.equals(path, rootRegistry.localPathOrEmpty(row.videoPath)) &&
+              !playlist,
           replacesSubtitleSelection: replaceSelection,
           contentLanguage: row.language,
           audioTrack: audioTrack,
@@ -1045,7 +1057,7 @@ class AppVideoSubtitleService {
   static List<String> _pipelineMediaCandidates(VideoBookRow row) {
     final Set<String> files = <String>{
       for (final String path in localVideoFileCandidates(
-        videoPath: row.videoPath,
+        videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
         playlistJson: row.playlistJson,
       ))
         platformPathKey(path),
@@ -1053,7 +1065,7 @@ class AppVideoSubtitleService {
     final Set<String> seen = <String>{};
     final List<String> out = <String>[];
     for (final String raw in <String>[
-      row.videoPath,
+      rootRegistry.localPathOrEmpty(row.videoPath),
       ...playlistEntryPaths(row.playlistJson),
     ]) {
       final String path = raw.trim();

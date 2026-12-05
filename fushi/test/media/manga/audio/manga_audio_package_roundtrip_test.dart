@@ -118,7 +118,7 @@ Future<void> _seedSource(_Host host, Directory root) async {
       bookKey: _bookKey,
       title: _title,
       epubPath: 'manga.json',
-      extractDir: volDir.path,
+      extractDir: rootRegistry.toStored(volDir.path),
       // 漫画卷的 chapterCount 是页数（MangaImporter 落库约定）。
       chapterCount: 3,
       chaptersJson: '[]',
@@ -287,7 +287,7 @@ void main() {
     expect(row.format, 'manga');
     final List<String> pages = <String>[
       for (final FileSystemEntity e in Directory(
-        row.extractDir,
+        rootRegistry.localPathOrEmpty(row.extractDir),
       ).listSync(recursive: true))
         if (e.path.endsWith('.jpg')) p.basename(e.path),
     ]..sort();
@@ -303,13 +303,18 @@ void main() {
     expect(audiobook, isNotNull);
     expect(await targetDb.getCuesForBook(newKey), hasLength(3));
     final MangaRenderManifest? rendered = await MangaRenderManifest.load(
-      File(audiobook!.alignmentPath),
+      File(rootRegistry.localPathOrEmpty(audiobook!.alignmentPath)),
     );
     expect(rendered!.lines, hasLength(3));
     for (final MangaRenderedLine line in rendered.lines) {
       expect(
         await File(
-          p.join(File(audiobook.alignmentPath).parent.path, line.file),
+          p.join(
+            File(
+              rootRegistry.localPathOrEmpty(audiobook.alignmentPath),
+            ).parent.path,
+            line.file,
+          ),
         ).readAsString(),
         'audio-${line.lineId}',
       );
@@ -401,7 +406,11 @@ void main() {
     // 导入之后登记又被改过（重新生成 / 补句之类）。
     await targetDb.patchAudiobook(
       newKey,
-      const AudiobooksCompanion(audioRoot: Value<String?>('changed-later')),
+      AudiobooksCompanion(
+        audioRoot: Value<StoredPath?>(
+          rootRegistry.toStoredNullable('changed-later'),
+        ),
+      ),
     );
 
     final MangaPackageUndoResult undo = await revertMangaAudioPackageImport(

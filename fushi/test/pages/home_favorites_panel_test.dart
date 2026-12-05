@@ -281,7 +281,7 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: 'vid-1',
               title: 'Library title',
-              videoPath: '/v/vid-1.mkv',
+              videoPath: rootRegistry.toStored('/v/vid-1.mkv'),
               importedAt: const Value<int?>(0),
             ),
           );

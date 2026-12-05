@@ -282,10 +282,14 @@ class HomeWidgetLiveActivities {
       if (line.isNotEmpty) unawaited(_refreshFavorited(book, line));
     }
     final Duration total = c.totalDuration;
-    final Duration global = c.globalPosition;
+    // 汇点：实时活动的进度显示（全书轴的剩余时长、文件内的墙钟与进度）。
+    final Duration global = Duration(milliseconds: c.globalPosition.sinkMs);
+    final Duration position = Duration(
+      milliseconds: c.currentFilePosition.sinkMs,
+    );
     final ({double startedAt, double endsAt})? clock = c.isPlaying
         ? playbackWallClock(
-            position: c.position,
+            position: position,
             duration: c.duration,
             speed: c.speed,
             now: DateTime.now(),
@@ -306,8 +310,8 @@ class HomeWidgetLiveActivities {
         endsAt: clock?.endsAt,
         progress: c.duration.inMilliseconds <= 0
             ? 0
-            : c.position.inMilliseconds / c.duration.inMilliseconds,
-        elapsedLabel: formatPlaybackClock(c.position),
+            : position.inMilliseconds / c.duration.inMilliseconds,
+        elapsedLabel: formatPlaybackClock(position),
         remainingLabel: '-${formatPlaybackClock(remaining)}',
         detail: count > 0 && index >= 0
             ? t.widget_activity_sentence_of(index: index + 1, total: count)

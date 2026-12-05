@@ -6,9 +6,9 @@
 // 等待一律按信号：[_settle] 推进到内核往返（读命令 / 写命令）都落地为止，不数固定轮数。
 //
 // 内存库 + 确定性假排程内核；数据库读写一律放 tester.runAsync。
-import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'dart:async';
 
+import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -33,6 +33,7 @@ import 'package:fushi_srs/fushi_srs.dart' show FushiFsrs, SrsNoteView;
 import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
+import '../helpers/memory_prefs.dart';
 
 SrsTestClock _clock = SrsTestClock();
 
@@ -114,12 +115,10 @@ Future<void> _pump(
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
+  final SrsTestAppModel hostApp = SrsTestAppModel();
+  await ensureMemoryPrefs(hostApp, tester: tester);
   await tester.pumpWidget(
-    _app(
-      store: store,
-      appModel: SrsTestAppModel(),
-      home: const SrsBrowsePage(),
-    ),
+    _app(store: store, appModel: hostApp, home: const SrsBrowsePage()),
   );
   await _settle(tester);
 }
@@ -341,6 +340,7 @@ void main() {
       find.byType(SrsBrowseInspector),
     );
     final AppModel appModel = SrsTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final Completer<void> gate = Completer<void>();
     final List<String> saves = <String>[];
     Future<void> onSaveField(String id, String field, String value) async {
@@ -420,6 +420,7 @@ void main() {
       find.byType(SrsBrowseInspector),
     );
     final AppModel appModel = SrsTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     // 第 i 次保存先等 gates[i] 放行再写库，写完 persisted[i] 完成。
     final List<Completer<void>> gates = <Completer<void>>[
       Completer<void>(),
@@ -507,6 +508,7 @@ void main() {
       find.byType(SrsBrowseInspector),
     );
     final AppModel appModel = SrsTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final Completer<void> gate = Completer<void>();
     final List<List<String>> saves = <List<String>>[];
     // 标签框排在全部字段之后：视口拉高到整列都建出来（不靠拖动滚动）。

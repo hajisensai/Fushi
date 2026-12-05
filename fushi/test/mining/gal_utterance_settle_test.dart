@@ -10,6 +10,7 @@ import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
+import '../helpers/real_until.dart';
 
 /// BUG-1109 守卫：「抓到音频了，但莫名少一截」。
 ///
@@ -93,9 +94,10 @@ void main() {
     // v13：采集期不再按选定线程丢行，过滤挪到消费期，
     // 「选了哪条线程」因此成了本用例的显式前提。
     await controller.selectTextThread(5);
-    for (int i = 0; i < 40 && service.entries.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => service.entries.isNotEmpty,
+      what: 'service.entries.isNotEmpty',
+    );
     final String lineId = service.entries.single.id;
     // 首取就是被截断的那半句——这正是修复前卡里落下的内容。
     expect(
@@ -104,13 +106,10 @@ void main() {
       reason: '台词到达时窗口的前向部分还是空的，首取只能拿到开头',
     );
 
-    for (
-      int i = 0;
-      i < 200 && service.entries.single.audioDurationMs != 500;
-      i++
-    ) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => service.entries.single.audioDurationMs == 500,
+      what: 'service.entries.single.audioDurationMs == 500',
+    );
     expect(
       service.entries.single.audioDurationMs,
       500,
@@ -168,9 +167,10 @@ void main() {
     // v13：采集期不再按选定线程丢行，过滤挪到消费期，
     // 「选了哪条线程」因此成了本用例的显式前提。
     await controller.selectTextThread(5);
-    for (int i = 0; i < 40 && service.entries.length < 2; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => !(service.entries.length < 2),
+      what: '!(service.entries.length < 2)',
+    );
     // 给足收敛时间，再断言旧句没有被继续重取。
     await Future<void>.delayed(const Duration(milliseconds: 120));
 
@@ -239,15 +239,13 @@ void main() {
       const ExternalWindowInfo(hwnd: 13, pid: 777, title: 'SGRE'),
     );
     await controller.selectTextThread(5);
-    for (
-      int i = 0;
-      i < 100 &&
-          (service.entries.isEmpty ||
-              service.entries.first.audioDurationMs != 500);
-      i++
-    ) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () =>
+          !(service.entries.isEmpty ||
+              service.entries.first.audioDurationMs != 500),
+      what:
+          '!(service.entries.isEmpty || service.entries.first.audioDurationMs != 500)',
+    );
 
     expect(
       service.entries.first.audioDurationMs,
@@ -312,9 +310,10 @@ void main() {
     // v13：采集期不再按选定线程丢行，过滤挪到消费期，
     // 「选了哪条线程」因此成了本用例的显式前提。
     await controller.selectTextThread(5);
-    for (int i = 0; i < 200 && service.entries.length < 2; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => !(service.entries.length < 2),
+      what: '!(service.entries.length < 2)',
+    );
     expect(service.entries.length, 2, reason: '第二句必须在收敛 delay 期间就已到达');
     // 越过旧句的第一个 delay 边界，让被漏查的那一轮有机会发生。
     await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -380,9 +379,10 @@ void main() {
     // v13：采集期不再按选定线程丢行，过滤挪到消费期，
     // 「选了哪条线程」因此成了本用例的显式前提。
     await controller.selectTextThread(5);
-    for (int i = 0; i < 200 && service.entries.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => service.entries.isNotEmpty,
+      what: 'service.entries.isNotEmpty',
+    );
     final String lineId = service.entries.single.id;
 
     // 延迟资源匹配（`_refreshPendingResourceMatches` / `_promoteLateResourceAudio`）落地：
@@ -445,9 +445,10 @@ void main() {
     // v13：采集期不再按选定线程丢行，过滤挪到消费期，
     // 「选了哪条线程」因此成了本用例的显式前提。
     await controller.selectTextThread(5);
-    for (int i = 0; i < 200 && service.entries.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => service.entries.isNotEmpty,
+      what: 'service.entries.isNotEmpty',
+    );
     final String lineId = service.entries.single.id;
 
     // 用户点「重播并录音」：窗口期内 `_manualRecaptureLines` 还没写（只有
@@ -507,9 +508,10 @@ void main() {
       const ExternalWindowInfo(hwnd: 13, pid: 777, title: 'Engine game'),
     );
     await controller.selectTextThread(5);
-    for (int i = 0; i < 40 && service.entries.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => service.entries.isNotEmpty,
+      what: 'service.entries.isNotEmpty',
+    );
     final String lineId = service.entries.single.id;
 
     final Stopwatch settled = Stopwatch()..start();
@@ -563,9 +565,10 @@ void main() {
       const ExternalWindowInfo(hwnd: 13, pid: 777, title: 'Engine game'),
     );
     await controller.selectTextThread(5);
-    for (int i = 0; i < 40 && service.entries.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => service.entries.isNotEmpty,
+      what: 'service.entries.isNotEmpty',
+    );
     final TexthookerLineEntry line = service.entries.single;
     await controller.awaitLineAudioSettledForTest(line.id);
     expect(

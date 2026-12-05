@@ -296,7 +296,7 @@ Future<_AiAgentResolution?> _resolveAiAgentConversation(
     // 解绑 / 停用了那台设备：偏好停在死地址上，按「没设执行设备」处理（与下载
     // 入口 resolveDownloadExecution 同一判据）。
     paired = interconnectPeerRepresentativeOf(
-      await repo.getFushiClientUrls(),
+      await repo.getHostIdentityBook(),
       url,
     );
   }
@@ -374,7 +374,7 @@ Future<RemoteAiAgentSession?> _openRemoteAiAgent(
   if (existing != null &&
       existing.isUsable &&
       existing.target.hostRef ==
-          interconnectHostRefForUrl(await repo.getFushiClientUrls(), url)) {
+          interconnectHostRefForUrl(await repo.getHostIdentityBook(), url)) {
     return existing;
   }
   existing?.dispose();

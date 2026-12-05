@@ -52,7 +52,9 @@ Future<void> _insertEpisode(FushiDatabase db, String watchId) => db
       VideoBooksCompanion.insert(
         bookUid: _uid(watchId),
         title: 'Netflix · $watchId',
-        videoPath: 'https://www.netflix.com/watch/$watchId',
+        videoPath: rootRegistry.toStored(
+          'https://www.netflix.com/watch/$watchId',
+        ),
       ),
     );
 
@@ -189,7 +191,9 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: _uid('70000001'),
               title: 'Movie',
-              videoPath: 'https://www.netflix.com/watch/70000001',
+              videoPath: rootRegistry.toStored(
+                'https://www.netflix.com/watch/70000001',
+              ),
             ),
           );
       expect(

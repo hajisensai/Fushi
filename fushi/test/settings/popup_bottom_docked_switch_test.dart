@@ -22,6 +22,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/fake_platform_services.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// TODO-108 / BUG-4713：底部停靠开关的专项 widget 测试——验证 lookup 设置页渲染
 /// 每个模块各一条独立开关 + 非模块宿主一条，默认 OFF，切换后真写穿偏好且互不牵连。
@@ -114,7 +115,11 @@ void main() {
       await tester.pumpWidget(_harness(db, appModel));
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(appModel.popupBottomDocked, isFalse, reason: '默认跟随被查词位置（OFF）');
+      expect(
+        appModel.prefsRepo.popupBottomDocked,
+        isFalse,
+        reason: '默认跟随被查词位置（OFF）',
+      );
       expect(otherRow(), findsOneWidget, reason: '查词页等非模块宿主的停靠开关须渲染');
       final AdaptiveSettingsSwitchRow row = tester
           .widget<AdaptiveSettingsSwitchRow>(otherRow());
@@ -133,11 +138,15 @@ void main() {
       await tester.pumpWidget(_harness(db, appModel));
       await tester.pump(const Duration(milliseconds: 100));
 
-      // 切到 ON：onChanged 走 appModel.setPopupBottomDocked → prefsRepo → DB。
+      // 切到 ON：onChanged 走 appModel.prefsRepo.setPopupBottomDocked → prefsRepo → DB。
       tester.widget<AdaptiveSettingsSwitchRow>(otherRow()).onChanged!(true);
       await tester.pump(const Duration(milliseconds: 50));
 
-      expect(appModel.popupBottomDocked, isTrue, reason: '切 ON 后内存值翻转');
+      expect(
+        appModel.prefsRepo.popupBottomDocked,
+        isTrue,
+        reason: '切 ON 后内存值翻转',
+      );
       expect(appModel.popupBottomDockedFor(null), isTrue);
       final dynamic stored = await db.getPref('popup_bottom_docked');
       expect(stored, isNotNull, reason: 'ON 写穿到偏好 DB');
@@ -153,7 +162,7 @@ void main() {
       // 再切回 OFF：可逆，且写穿。
       tester.widget<AdaptiveSettingsSwitchRow>(otherRow()).onChanged!(false);
       await tester.pump(const Duration(milliseconds: 50));
-      expect(appModel.popupBottomDocked, isFalse, reason: '可切回 OFF');
+      expect(appModel.prefsRepo.popupBottomDocked, isFalse, reason: '可切回 OFF');
     },
   );
 
@@ -194,7 +203,7 @@ void main() {
       await tester.pumpWidget(_harness(db, appModel));
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(appModel.popupBottomDocked, isFalse);
+      expect(appModel.prefsRepo.popupBottomDocked, isFalse);
       for (final ModuleId module
           in PreferencesRepository.kPopupBottomDockedModules) {
         expect(moduleRow(module), findsOneWidget, reason: '$module 开关始终可见');
@@ -236,7 +245,7 @@ void main() {
               in PreferencesRepository.kPopupBottomDockedModules) {
             final bool expected = module == selected && enabled;
             expect(
-              appModel.popupBottomDockedIn(module),
+              appModel.prefsRepo.popupBottomDockedIn(module),
               expected,
               reason: '$selected must change only its own preference',
             );
@@ -246,7 +255,7 @@ void main() {
               reason: 'the popup consumer must use the effective $module value',
             );
           }
-          expect(appModel.popupBottomDocked, isFalse);
+          expect(appModel.prefsRepo.popupBottomDocked, isFalse);
           expect(
             appModel.popupBottomDockedFor(null),
             isFalse,

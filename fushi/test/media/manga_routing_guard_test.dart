@@ -99,26 +99,47 @@ void main() {
     expect(page.contains('manga://'), isFalse, reason: '页面也不得引入 manga:// 身份');
   });
 
-  // ── 进度：ReaderPositions 页码口径 ──────────────────────────────────
+  // ── 进度：章状态单表（设计 §3.9 L1） ─────────────────────────────────
 
-  test('页码进度落 ReaderPositions.sectionIndex，且显式传 charOffset', () {
-    final String src = read('lib/src/media/manga/reader/manga_fushi_page.dart');
-    expect(src.contains('ReaderPositionRepository('), isTrue);
-    expect(
-      src.contains('sectionIndex: page'),
-      isTrue,
-      reason: '漫画用 sectionIndex 存 0-based 页码',
+  test('页码进度每本书一条写路径：单章作品经书级进度仓会话、章节式经章状态仓的章会话', () {
+    // 进度唯一写入者是 MangaProgressRecorder（第 4 批拆漫画页 State）。
+    final String page = read(
+      'lib/src/media/manga/reader/manga_fushi_page.dart',
     );
-    // charOffset 传 null 会掉进 EPUB 专用的「跨 section 精确锚失效」启发式；
-    // spread 传 0，webtoon 存页内滚动千分比。
-    expect(
-      src.contains('charOffset: isWebtoon'),
-      isTrue,
-      reason: '必须显式传 charOffset（spread 0 / webtoon 千分比），不能传 null',
+    final String src = read(
+      'lib/src/media/manga/reader/page/manga_progress_recorder.dart',
     );
-    expect(src.contains('webtoonFractionToCharOffset'), isTrue);
+    // 单章作品（本地卷、互联单卷）的书级进度归书级进度仓：会话裁决写入、跟随外部落地
+    // （BUG-5655）。
     expect(
-      src.contains('markEpubBookCompletedIfUnset'),
+      src.contains('ReaderProgressStore(_database()).openSession('),
+      isTrue,
+    );
+    expect(src.contains('onExternalLanding: _onVolumeLanding'), isTrue);
+    expect(src.contains('session.commit('), isTrue);
+    // 章节式作品各章进度归 MangaProgressStore 的章会话：同一条裁决、跟随外部落地。
+    expect(src.contains('store.openChapterSession('), isTrue);
+    expect(src.contains('onExternalLanding: _onChapterLanding'), isTrue);
+    expect(src.contains('chapterSession.commit('), isTrue);
+    expect('MangaProgressStore('.allMatches(src).length, 1);
+    expect(
+      page.contains('MangaProgressStore(appModel.database).save(') ||
+          page.contains('.save(\n          bookUid:'),
+      isFalse,
+      reason: '页面不再自己写进度，只经 MangaProgressRecorder',
+    );
+    for (final String s in <String>[src, page]) {
+      expect(
+        s.contains('ReaderPositionRepository('),
+        isFalse,
+        reason: '漫画没有第二份书级位置，reader_positions 拒收漫画书',
+      );
+    }
+    expect(src.contains('page: page,'), isTrue, reason: '章状态存 0-based 页码');
+    // 翻页 / 双页存 0，webtoon 存页内滚动千分比；-1 只留给「重置阅读状态」。
+    expect(src.contains('mangaWebtoonFractionToCharOffset'), isTrue);
+    expect(
+      page.contains('markEpubBookCompletedIfUnset'),
       isTrue,
       reason: '翻到末页写已读完',
     );
@@ -141,7 +162,10 @@ void main() {
   });
 
   test('漫画阅读统计：字数走 OCR 记账、页数走独立列，两个量纲不交叉', () {
-    final String src = read('lib/src/media/manga/reader/manga_fushi_page.dart');
+    // 时钟与账本归 MangaStudySession（第 4 批拆漫画页 State）。
+    final String src = read(
+      'lib/src/media/manga/reader/page/manga_study_session.dart',
+    );
     // 旧守卫钉的是字面量 `charsRead: 0`，理由写「漫画无字数」+「页数塞进 charsRead
     // 会污染字数口径」。前半句在 schema v60 起**不再成立**：统计口径已按产品决策纳入
     // 漫画，漫画的字来自 mokuro / 内置 OCR 的实义字符（口径与 EPUB 同源的
@@ -158,12 +182,12 @@ void main() {
     // v92：字数 / 页数直接记进 StudyClock 的当前段（`study_segments.chars` /
     // `.pages` 两列），页面不再持有会话累计器。
     expect(
-      src.contains('_studyClock?.addChars(added.chars)'),
+      src.contains('_clock?.addChars(added.chars)'),
       isTrue,
       reason: 'OCR 字符数经 addChars 落段的 chars 列',
     );
     expect(
-      src.contains('_studyClock?.addPages(added.pages)'),
+      src.contains('_clock?.addPages(added.pages)'),
       isTrue,
       reason: '页数经 addPages 落段的 pages 独立列，不与字数混流',
     );

@@ -20,9 +20,13 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:image/image.dart' as img;
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
 
 /// 截屏识字制卡带图的接线（反馈 Gz7z6Y6Mbr / mOe5HjBtuG）：真 [PopupDictionaryPage]
 /// （[DictionaryPageMixin] 的截屏识字宿主）+ 假 Anki 仓库，锁住
@@ -31,7 +35,10 @@ import '../helpers/test_platform_services.dart';
 ///   - 偏好「截屏识字制卡带截图」关着 / 没有卡图来源时，高级制卡不出图片分区、卡上不带图；
 ///   - Android 定格帧文件在查词窗打开后被下一次截屏删掉，这张卡照样带图。
 class _CardImageAppModel extends AppModel {
-  _CardImageAppModel() : super(testPlatformServices());
+  _CardImageAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _CardImageAppModelTheme();
+  }
 
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
@@ -40,11 +47,43 @@ class _CardImageAppModel extends AppModel {
   bool get isInitialised => true;
 
   @override
-  Future<bool> refreshPrefCacheIfChanged() async => false;
-
-  @override
   Future<bool> refreshForWarmDictionaryPopup() async => false;
 
+  @override
+  int get maximumTerms => 10;
+
+  @override
+  LookupSize get overlayLookupEffectiveSize =>
+      LookupSize(prefsRepo.popupMaxWidth, kLookupPopupDefaultHeight);
+
+  @override
+  List<String> get enabledAudioSources => const <String>[];
+
+  @override
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
+
+  @override
+  void addToDictionaryHistory({required DictionarySearchResult result}) {}
+
+  @override
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
+    bool useCache = true,
+    bool allowRemoteLookup = true,
+  }) async => DictionarySearchResult(searchTerm: query.rawTerm);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _CardImageAppModelPrefs
+            ? prefsRepo
+            : _CardImageAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_CardImageAppModel] 覆写的 [ThemeNotifier] 成员。
+class _CardImageAppModelTheme extends Fake implements ThemeNotifier {
   @override
   ThemeData get theme => ThemeData.light();
 
@@ -55,44 +94,21 @@ class _CardImageAppModel extends AppModel {
   ThemeMode get themeMode => ThemeMode.light;
 
   @override
-  bool get lowMemoryMode => false;
+  double get appUiScale => 1.0;
+}
+
+/// [_CardImageAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _CardImageAppModelPrefs extends PreferencesRepository {
+  _CardImageAppModelPrefs(super.base) : super.sharing();
 
   @override
-  int get maximumTerms => 10;
+  bool get lowMemoryMode => false;
 
   @override
   double get popupMaxWidth => 400;
 
   @override
-  LookupSize get overlayLookupEffectiveSize =>
-      LookupSize(popupMaxWidth, kLookupPopupDefaultHeight);
-
-  @override
   double get dictionaryFontSize => 16;
-
-  @override
-  double get appUiScale => 1.0;
-
-  @override
-  List<String> get enabledAudioSources => const <String>[];
-
-  @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
-
-  @override
-  void addToDictionaryHistory({required DictionarySearchResult result}) {}
-
-  @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-  }) async => DictionarySearchResult(searchTerm: searchTerm);
 }
 
 /// 制卡时卡图（[AnkiMiningContext.coverPath]）的像素尺寸；没带图为 null。制卡一结束
@@ -173,6 +189,8 @@ const MiningImageCrop _quarterCrop = MiningImageCrop(
 double _aspect(_Cover cover) => cover!.width / cover.height;
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   late FushiDatabase db;
   late PreferencesRepository prefs;
   late _CardImageAppModel appModel;

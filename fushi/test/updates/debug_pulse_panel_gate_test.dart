@@ -1,11 +1,10 @@
 // BUG-4987：调试版流水线面板要对「本机跑的就是调试包」的人可见，不只看通道设置。
 import 'dart:io';
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:fushi/src/pages/implementations/updates_center_open.dart'
     show debugPulseUpdateChannel, showsDebugPulsePanel;
-import 'package:fushi/src/utils/misc/platform_updater.dart' show UpdateChannel;
 
 void main() {
   test('TestFlight / 调试 APK：通道没改（stable）但跑的是调试包 → 显示', () {
@@ -91,6 +90,9 @@ void main() {
       contains('debugChannel: effectiveChannel == UpdateChannel.debug'),
       reason: '显式通道必须一路传到 scheduleCheck，不能又读回设置',
     );
-    expect(check, isNot(contains('debugChannel: appModel.updateDebugChannel')));
+    expect(
+      check,
+      isNot(contains('debugChannel: appModel.prefsRepo.updateDebugChannel')),
+    );
   });
 }

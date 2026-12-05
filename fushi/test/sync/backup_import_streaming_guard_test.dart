@@ -26,8 +26,8 @@ void main() {
       // B1 分家：恢复 / 合并路径搬进了 restore.part.dart。两类断言的数据源**不同**，
       // 不能像最初那样拼成一个串喂给两边：
       //   · 正向（「流式基础设施在场」）只认恢复侧那一个文件。拼起来扫等于把锁松成
-      //     「库里某处有流式就行」——今天导出侧用的是 `Isolate.run(` 而不是
-      //     `Isolate.spawn(`，所以还没假绿，但那是巧合不是保证。
+      //     「库里某处有流式就行」——今天导出侧用的是 `runIsolateWithRoots(` 而不是
+      //     `spawnJobScopedIsolate(`，所以还没假绿，但那是巧合不是保证。
       //   · 负向（「不得 materialize 整条目」）要扫**整份合并语料**（主壳 + 全部
       //     part），否则谁把裸 writeAsBytes 写进新加的 part，这几条就真空通过。
       final String restoreSrc = read(
@@ -53,8 +53,9 @@ void main() {
       );
       // 流式 + 后台 isolate 基础设施必须在**恢复侧**在场。
       expect(restoreSrc.contains('_extractEntriesStreaming'), isTrue);
+      // 后台 isolate 走共享包一次性任务的带根入口（进度消息 + 失败带回原错误对象，BUG-5640；带根见 BUG-5814）。
       expect(
-        restoreSrc.contains('Isolate.spawn('),
+        restoreSrc.contains('runIsolateJobWithRoots<'),
         isTrue,
         reason: '重解压/落盘必须在后台 isolate，避免冻结 UI isolate（进度卡死）',
       );
@@ -64,7 +65,7 @@ void main() {
       // backup_restore_deflate_entry_test 按行为钉住。
       expect(
         restoreSrc.contains(
-          'extractZipEntryToFile(file, destPath, onBytes: port.send)',
+          'extractZipEntryToFile(file, destPath, onBytes: onBytes)',
         ),
         isTrue,
         reason: '恢复必须走 extractZipEntryToFile 分块流式并逐块回报进度',

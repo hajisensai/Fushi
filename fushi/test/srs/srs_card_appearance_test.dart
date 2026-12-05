@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_appearance_page.dart';
@@ -26,6 +27,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import '../helpers/memory_prefs.dart';
 
 const SrsCardLabels _labels = SrsCardLabels(
   allDefinitions: '全部"释义"',
@@ -57,17 +59,37 @@ String _css(
 
 /// 外观定制页测试用的 AppModel：外观偏好放内存里（不碰数据库）。
 class _AppearanceApp extends AppModel {
-  _AppearanceApp() : super(testPlatformServices());
+  _AppearanceApp() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   SrsCardAppearance value = const SrsCardAppearance();
 
   @override
-  SrsCardAppearance get srsCardAppearance => value;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _AppearanceAppPrefs
+            ? prefsRepo
+            : _AppearanceAppPrefs(prefsRepo, this),
+      );
+
+  /// 覆写版服务改了状态：像生产里的变更转发那样通知本模型的监听者。
+  void fakeChanged() => notifyListeners();
+}
+
+/// [_AppearanceApp] 覆写的偏好成员，其余读写落到当下接着的那份偏好上。
+class _AppearanceAppPrefs extends PreferencesRepository {
+  _AppearanceAppPrefs(super.base, this._app) : super.sharing();
+
+  final _AppearanceApp _app;
+
+  @override
+  SrsCardAppearance get srsCardAppearance => _app.value;
 
   @override
   Future<void> setSrsCardAppearance(SrsCardAppearance appearance) async {
-    value = appearance;
-    notifyListeners();
+    _app.value = appearance;
+    _app.fakeChanged();
   }
 }
 
@@ -620,6 +642,7 @@ void main() {
           ))!;
           addTearDown(() => tester.runAsync(db.close));
           final _AppearanceApp app = _AppearanceApp();
+          await ensureMemoryDictionaries(app, tester: tester);
           await tester.pumpWidget(
             ProviderScope(
               overrides: <Override>[

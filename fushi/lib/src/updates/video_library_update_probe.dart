@@ -61,7 +61,11 @@ Future<int> _refreshAnimeSourceWorks(
   // 一部作品取一份规格（同扩展、同源、同作品 URL 即同一部）。
   final List<AnimeSourceBookSpec> works = <AnimeSourceBookSpec>[];
   for (final VideoBookRow row in await database.allVideoBooks()) {
-    if (!isAnimeSourceVideoPath(row.videoPath)) continue;
+    if (!isAnimeSourceVideoPath(
+      rootRegistry.tryResolveNullable(row.videoPath),
+    )) {
+      continue;
+    }
     final AnimeSourceBookSpec? spec = AnimeSourceBookSpec.tryParse(
       row.streamSpecJson,
     );
@@ -76,15 +80,11 @@ Future<int> _refreshAnimeSourceWorks(
   for (final AnimeSourceBookSpec spec in works) {
     AnimeSourceVideoClient? client;
     try {
-      MangaOnlineSourceRow? sourceRow;
-      for (final MangaOnlineSourceRow candidate in manager.sources) {
-        if (candidate.extensionPackage == spec.extensionPackage &&
-            candidate.sourceId == spec.sourceId &&
-            candidate.enabled) {
-          sourceRow = candidate;
-          break;
-        }
-      }
+      final MangaOnlineSourceRow? sourceRow = findEnabledMihonSource(
+        manager,
+        extensionPackage: spec.extensionPackage,
+        sourceId: spec.sourceId,
+      );
       // 扩展卸载 / 停用：这一部查不了，跳过（重开时播放页会给明确提示）。
       if (sourceRow == null) continue;
       final MihonSourceContext context = await manager.contextForSource(
@@ -179,7 +179,9 @@ Future<void> _publish(
           );
     final int collectionId = collection?.id ?? 0;
     final VideoBookRow? row = await database.getVideoBookByBookUid(info.id);
-    final String? imagePath = row?.coverPath ?? collection?.coverPath;
+    final String? imagePath = rootRegistry.tryResolveNullable(
+      row?.coverPath ?? collection?.coverPath,
+    );
     drafts.add(
       UpdateFeedDraft(
         kind: UpdateFeedKind.videoEpisode,

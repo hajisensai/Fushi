@@ -1,13 +1,15 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:async';
+
+import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiShellHeaderActions;
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'dart:async';
-import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdate, TableUpdateQuery;
+import 'package:drift/drift.dart' show ResultSetImplementation;
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
 import 'package:fushi_engine/media/collections/collection_cover.dart'
@@ -51,7 +53,6 @@ import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show shelfReadFraction;
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_refresher.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/media/media_cover_source.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
@@ -65,7 +66,6 @@ import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/pages/base_module_tab_page.dart';
 import 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
-export 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
 import 'package:fushi/src/pages/implementations/home_continue_compose.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_widgets.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_derived.dart';
@@ -232,6 +232,11 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart';
 import 'package:fushi/src/utils/components/apple/apple_radii.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
+    show videoFileSpecsByLocalPath;
+
+export 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
 
 part 'home_dashboard_widget_cells.part.dart';
 
@@ -328,7 +333,7 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill> {
   bool _selfRequested = false;
 
   /// `profiles` / `preferences` 表的写入通知（改名、切换激活 Profile）。
-  StreamSubscription<Set<TableUpdate>>? _profileChanges;
+  StreamSubscription<void>? _profileChanges;
 
   /// 名字读取的代次：写入通知可能连发，只认最后一次发起的读取结果。
   int _loadGeneration = 0;
@@ -338,15 +343,10 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill> {
     super.initState();
     final FushiDatabase db = ref.read(appProvider).database;
     _profileChanges = db
-        .tableUpdates(
-          TableUpdateQuery.onAllTables(
-            <ResultSetImplementation<dynamic, dynamic>>[
-              db.profiles,
-              db.preferences,
-            ],
-          ),
+        .watchPrefRowsOrTablesChanged(
+          <ResultSetImplementation<dynamic, dynamic>>[db.profiles],
         )
-        .listen((Set<TableUpdate> _) => unawaited(_loadProfileName()));
+        .listen((void _) => unawaited(_loadProfileName()));
     unawaited(_loadProfileName());
   }
 
@@ -617,7 +617,7 @@ class HomeDashboardPage extends BaseModuleTabPage with SectionDeferredBuild {
   /// Jellyfin / Emby / Plex 与 Audiobookshelf 真取）；生产恒 null。
   final Future<List<ServerContinueCandidate>> Function()? serverContinueLoader;
 
-  /// 视频库仓库：仪表盘「继续观看」与视频计数的数据源（[VideoBookRepository.listForShelf]）。
+  /// 视频库仓库：仪表盘「继续观看」与视频计数的数据源（行经 `VideoLibraryProjection` 读缓存）。
   final VideoBookRepository videoRepo;
 
   /// 测试缝：打开本地视频播放页的实现覆盖（默认走共享 [openLocalVideoBook] 真实
@@ -1036,7 +1036,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 信号。统计按 Profile 隔离，但这两张表不在 `watchDashboardDataChanges` 的表集里，
   /// 首页在屏 / 保活时切配置就一直停在上一个配置的统计（反馈 FH1toxJJxz）。
   /// 偏好写入很频繁，所以信号到达只防抖后核对一次激活 Profile，真变了才重载。
-  StreamSubscription<Set<TableUpdate>>? _profileChangeSub;
+  StreamSubscription<void>? _profileChangeSub;
   Timer? _profileCheckDebounce;
 
   /// 最近一次发起的整批载入所针对的 Profile（[_loadDashboardDataUnsafe] 开头解析）；
@@ -1129,26 +1129,19 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     unawaited(_loadServerContinue());
     // 阅读/观看/导入写库 → 表级变更 → 防抖后重查聚合，首页自动刷新（竞态无关：
     // 信号在写入 commit 后才发，重查读到的是已落库数据）。
-    _dataChangeSub = ref
-        .read(appProvider)
-        .database
-        .watchDashboardDataChanges()
-        .listen((_) => _scheduleReload());
+    _dataChangeSub = watchHomeDataChanges(
+      ref.read(appProvider).database,
+    ).listen((_) => _scheduleReload());
     final FushiDatabase db = ref.read(appProvider).database;
     _profileChangeSub = db
-        .tableUpdates(
-          TableUpdateQuery.onAllTables(
-            <ResultSetImplementation<dynamic, dynamic>>[
-              db.profiles,
-              db.preferences,
-            ],
-          ),
+        .watchPrefRowsOrTablesChanged(
+          <ResultSetImplementation<dynamic, dynamic>>[db.profiles],
         )
-        .listen((Set<TableUpdate> _) => _scheduleActiveProfileCheck());
+        .listen((void _) => _scheduleActiveProfileCheck());
     // P4：游戏改名/刮削（库页写穿 galgames 表后 GalgameRepository.load() 通知）
     // 也要刷新日明细/时间轴的游戏显示名——galgames 表不在
     // watchDashboardDataChanges 的表集里，走仓储 ChangeNotifier 这条既有通道
-    // 与视频（videoBooks 表级信号）对齐失效语义。
+    // 与视频（书库行读缓存的展示变化，见 watchHomeDataChanges）对齐失效语义。
     _galgameRepo = ref.read(appProvider).galgameRepo
       ..addListener(_scheduleReload);
     // Bangumi 同步状态：outbox 与偏好都不在 watchDashboardDataChanges 的表集里，
@@ -1158,8 +1151,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           ..addListener(_scheduleReload);
     // 「显示远端条目」门控翻转（BUG-1182 同款，视频页已修、本页此前漏了）：
     // 翻开 → 立即补拉远端；关掉 → 立即清掉已混排进「继续」/时间轴的远端条目。
-    _prefsRepoForRemoteGate = ref.read(appProvider).prefsRepo
-      ..addListener(_onPrefsChangedForRemoteGate);
+    final PreferencesRepository prefsForRemoteGate = ref.read(
+      preferencesRepositoryProvider,
+    )..addListener(_onPrefsChangedForRemoteGate);
+    _prefsRepoForRemoteGate = prefsForRemoteGate;
     _updateCount = HomeUpdateCount(ref.read(appProvider).updateFeedService);
   }
 
@@ -1354,7 +1349,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final int generation = ++_loadGeneration;
     try {
       await _loadDashboardDataUnsafe(generation);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('HomeDashboardPage.load', e, stack);
     } finally {
       // 只有最新一轮能宣告「已载入」：被取代的旧轮次（切配置前发出的）晚到时，
@@ -1389,7 +1384,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     _armMidnightReload(loadedAt);
     // 视频书架、统计事实面、合集/附加图四张表互不依赖：一次全部发出，让 Drift
     // 后台执行器流水线化（首页首绘被这串 await 串行 gate）。
-    final Future<List<VideoBookRow>> videosF = widget.videoRepo.listForShelf();
+    final Future<List<VideoBookRow>> videosF = VideoLibraryProjection.of(
+      db,
+    ).rows();
     // v92：学习统计只经统一事实面读取（study_segments + 冻结的 legacy 投影表，
     // 游戏时长来自 galgame_sessions、游戏 hook 字数来自 legacy game 行 + 段），
     // 首页不再自己读六张表各自累加——与阅读/视频/游戏统计页同一份事实。
@@ -1486,16 +1483,17 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     };
 
     // 每个视频的最近观看时刻（首页速览用同一份派生）。
-    final Map<String, int> watchAt = homeContinueVideoWatchAtByUid(watch);
+    final Map<String, int> watchAt = statRecencyOf(watch).byKey;
 
     final MediaTrackingHomeSnapshot tracking = await trackingF;
 
     // 在看视频的总时长（「继续」卡进度条 / 百分比角标）：只查有断点的本地文件，
     // 一条 IN 查询拿全；探测缓存里没有的（流媒体 / 没探测过）不进表。
-    final Map<String, VideoFileSpecRow> specs = await db
-        .videoFileSpecsByPath(<String>[
+    final Map<String, VideoFileSpecRow> specs =
+        await videoFileSpecsByLocalPath(db, <String>[
           for (final VideoBookRow v in videos)
-            if (v.lastPositionMs > 0 && v.completedAt == null) v.videoPath,
+            if (v.lastPositionMs > 0 && v.completedAt == null)
+              rootRegistry.localPathOrEmpty(v.videoPath),
         ]);
     final Map<String, int> durationByPath = <String, int>{
       for (final MapEntry<String, VideoFileSpecRow> e in specs.entries)
@@ -1714,7 +1712,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 各自还要所属模块开着（视频模块关着不问媒体服务器，书模块关着不问 ABS）。
   ({bool mediaServers, bool audiobookshelf, String signature})
   _serverContinueGates(AppModel appModel) => serverContinueGates(
-    prefs: appModel.isPreferencesReady ? appModel.prefsRepo : null,
+    prefs: appModel.prefsRepo,
     visibility: appModel.moduleVisibility,
   );
 
@@ -1987,7 +1985,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         // 自定义过的完全按存档尺寸（用户 2026-11-17）。补出来的尺寸回写进完整列表，
         // 首次编辑以填满后的样子为起点，进编辑态不会缩回去露出空洞。
         if (_widgetSessions[grid] == null &&
-            appModel.homeWidgetLayout.itemsFor(grid) == null) {
+            appModel.prefsRepo.homeWidgetLayout.itemsFor(grid) == null) {
           visible = fillHomeWidgetGaps(visible, grid);
           final Map<String, HomeWidgetSize> filled = <String, HomeWidgetSize>{
             for (final HomeWidgetItem e in visible) e.slot: e.size,
@@ -2004,8 +2002,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
             _initialLoadDone &&
                 !_editingWidgets &&
                 homeOnboardingCardVisible(
-                  dismissed: appModel.onboardingHomeCardDismissed,
-                  onboardingFinished: appModel.onboardingFinished,
+                  dismissed: appModel.prefsRepo.onboardingHomeCardDismissed,
+                  onboardingFinished: appModel.prefsRepo.onboardingFinished,
                   libraryEmpty:
                       books.isEmpty &&
                       _videos.isEmpty &&
@@ -2099,7 +2097,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                 ),
               UpdatesDashboardBanner(service: appModel.updateFeedService),
               // 已迁移只读态（Fushi 迁移 P1-4，仅老包生效）：首屏常驻引导。
-              if (appModel.isMigrationReadonly) ...<Widget>[
+              if (appModel.storageReadonly.isReadonly) ...<Widget>[
                 _MigrationReadonlyBanner(appModel: appModel),
                 SizedBox(height: tokens.spacing.card),
               ],
@@ -2179,13 +2177,12 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   List<HomeWidgetItem> _widgetItemsFor(AppModel appModel, HomeGridKind grid) {
     final HomeWidgetEditSession? session = _widgetSessions[grid];
     if (session != null) return session.items;
-    final List<HomeWidgetItem>? stored = appModel.homeWidgetLayout.itemsFor(
-      grid,
-    );
+    final List<HomeWidgetItem>? stored = appModel.prefsRepo.homeWidgetLayout
+        .itemsFor(grid);
     if (stored != null) return stored;
     return migrateHomeWidgetLayout(
       grid: grid,
-      modes: appModel.homeDashboardPanelModes,
+      modes: appModel.prefsRepo.homeDashboardPanelModes,
       auto: _widgetAutoFacts(watch: true),
     );
   }
@@ -2241,7 +2238,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final AppModel appModel = ref.read(appProvider);
     final List<HomeWidgetItem> defaults = migrateHomeWidgetLayout(
       grid: _widgetGrid,
-      modes: appModel.homeDashboardPanelModes,
+      modes: appModel.prefsRepo.homeDashboardPanelModes,
       auto: _widgetAutoFacts(watch: false),
     );
     _editWidgets((List<HomeWidgetItem> _) => defaults);
@@ -2252,7 +2249,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   Future<void> _finishWidgetEdit() async {
     if (!_editingWidgets) return;
     final AppModel appModel = ref.read(appProvider);
-    HomeWidgetLayout layout = appModel.homeWidgetLayout;
+    HomeWidgetLayout layout = appModel.prefsRepo.homeWidgetLayout;
     bool changed = false;
     for (final MapEntry<HomeGridKind, HomeWidgetEditSession> e
         in _widgetSessions.entries) {
@@ -2260,7 +2257,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       layout = layout.withItems(e.key, e.value.items);
       changed = true;
     }
-    if (changed) await appModel.setHomeWidgetLayout(layout);
+    if (changed) await appModel.prefsRepo.setHomeWidgetLayout(layout);
     if (!mounted) return;
     setState(() {
       _editingWidgets = false;
@@ -2459,7 +2456,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                     onOpen: () => unawaited(_openWhatsNew(whatsNew, appModel)),
                   ),
                 UpdatesDashboardBanner(service: appModel.updateFeedService),
-                if (appModel.isMigrationReadonly) ...<Widget>[
+                if (appModel.storageReadonly.isReadonly) ...<Widget>[
                   _MigrationReadonlyBanner(appModel: appModel),
                   SizedBox(height: tokens.spacing.card),
                 ],
@@ -2746,8 +2743,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           ? const <String>[]
           : _collectionCoverById[cid] ?? const <String>[];
       final Set<String> present = await existing(<String?>[
-        for (final MediaImageRow row in images) row.path,
-        for (final VideoMetadataImageRow row in workImages) row.localPath,
+        for (final MediaImageRow row in images)
+          rootRegistry.localPathOrEmpty(row.path),
+        for (final VideoMetadataImageRow row in workImages)
+          rootRegistry.tryResolveNullable(row.localPath),
         ...ownCovers,
       ]);
       final ImageProvider? Function(String? path) local = fileOf(present);
@@ -2815,7 +2814,11 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
             for (final MediaImageRow r in await db.getMediaImagesForCollection(
               cid,
             ))
-              (kind: r.kind, position: r.position, path: r.path),
+              (
+                kind: r.kind,
+                position: r.position,
+                path: rootRegistry.localPathOrEmpty(r.path),
+              ),
           ]);
       final FushiSeriesMeta? own = collectionSeriesMeta(
         scrape: scrape,
@@ -2831,7 +2834,11 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final ({ImageProvider? backdrop, ImageProvider? logo}) art =
         await firstImages(<({String kind, int position, String path})>[
           for (final ItemImageRow r in await db.getItemImages(kind, entryKey))
-            (kind: r.kind, position: r.position, path: r.path),
+            (
+              kind: r.kind,
+              position: r.position,
+              path: rootRegistry.localPathOrEmpty(r.path),
+            ),
         ]);
     return itemSeriesMeta(
       scrape: scrape,
@@ -3101,7 +3108,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           fromSeq: status.fromSeq,
           toVersion: status.toVersion,
           toSeq: status.toSeq,
-          customProxy: appModel.updateCustomProxy,
+          customProxy: appModel.prefsRepo.updateCustomProxy,
         ),
       ),
     );
@@ -3197,7 +3204,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     // 侧栏首页速览用同一个函数（BUG-5331）；这里只把单元映射成卡片条目。
     final ({bool mediaServers, bool audiobookshelf, String signature}) gates =
         _serverContinueGates(appModel);
-    final PreferencesRepository prefs = appModel.prefsRepo;
     final List<HomeContinueUnit> units = composeHomeContinue(
       HomeContinueInputs(
         books: books,
@@ -3210,9 +3216,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         collectionNamesById: _collectionNamesById,
         videoIndex: _videoIndex,
         videoWatchAtByUid: _videoWatchAtByUid,
-        videoDurationMsOf: (String bookUid) => videoDurationMsFromPref(
-          prefs.getPref(videoDurationPrefKey(bookUid)),
-        ),
         videoResumeTargetOf: _collectionResumeTarget,
         localMediaServerItemKeyOf: localMediaServerItemKeyOfVideo,
         games: _games,
@@ -3394,7 +3397,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           icon: FushiIcons.close,
           tooltip: t.home_onboarding_card_dismiss,
           onTap: () async {
-            await appModel.setOnboardingHomeCardDismissed(value: true);
+            await appModel.prefsRepo.setOnboardingHomeCardDismissed(
+              value: true,
+            );
             if (mounted) setState(() {});
           },
         ),
@@ -4081,7 +4086,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final DashboardVideoProgress p = dashboardVideoContinueProgress(
       completed: v.completedAt != null,
       positionMs: v.lastPositionMs,
-      durationMs: _videoDurationMsByPath[v.videoPath],
+      durationMs:
+          _videoDurationMsByPath[rootRegistry.localPathOrEmpty(v.videoPath)],
       currentEpisode: v.currentEpisode,
       playlistEpisodeCount: playlistEpisodeCount(v.playlistJson),
       collectionEpisode: collectionEpisode,
@@ -4150,12 +4156,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   ({VideoBookRow row, int index, int count})? _computeResumeTarget(
     List<VideoBookRow> sorted,
   ) {
-    final PreferencesRepository prefs = ref.read(appProvider).prefsRepo;
-    return homeContinueVideoResumeTarget(
-      sorted,
-      durationMsOf: (String bookUid) =>
-          videoDurationMsFromPref(prefs.getPref(videoDurationPrefKey(bookUid))),
-    );
+    return homeContinueVideoResumeTarget(sorted);
   }
 
   /// 「继续」卡封面本体（远端 / 视频 / 游戏 / 书四路）。封面行不再挂标题文字，
@@ -4263,7 +4264,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// 书封面：正常主题 700ms 淡入；eink 下直接出图——淡入是一串灰阶中间帧，
   /// 墨水屏上每帧都是一次局部刷新（残影）。`FadeInImage` 不接受零时长
-  /// （TweenSequence 权重断言 > 0），所以不能靠 einkSafeDuration，只能换 widget。
+  /// （TweenSequence 权重断言 > 0），所以不能靠 fushiMotionDuration，只能换 widget。
   Widget _bookCoverImage(
     FushiDesignTokens tokens,
     ImageProvider image, {
@@ -4409,7 +4410,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final String cacheKey = '${cid ?? ''}|${video.bookUid}';
     final _VideoCoverCandidates? cached =
         _videoCoverCandidatesByEntry[cacheKey];
-    if (cached != null && cached.own == video.coverPath) return cached;
+    final String? ownCover = rootRegistry.tryResolveNullable(video.coverPath);
+    if (cached != null && cached.own == ownCover) return cached;
     final List<String> collectionCovers = cid == null
         ? const <String>[]
         : _collectionCoverById[cid] ?? const <String>[];
@@ -4419,12 +4421,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     return _videoCoverCandidatesByEntry[cacheKey] = (
       collection: collectionCovers,
       members: memberCovers,
-      own: video.coverPath,
-      key: _videoCoverCandidateKey(
-        collectionCovers,
-        video.coverPath,
-        memberCovers,
-      ),
+      own: ownCover,
+      key: _videoCoverCandidateKey(collectionCovers, ownCover, memberCovers),
     );
   }
 
@@ -4667,7 +4665,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 目标 → 它。其余情况（别的目标 / 多条 / 限定语言 / 周月目标）走目标翻页
   /// （[_todayClassic] 为 false）。
   StudyGoal? get _classicCharsGoal {
-    final List<StudyGoal> goals = ref.read(appProvider).studyGoals;
+    final List<StudyGoal> goals = ref
+        .read(preferencesRepositoryProvider)
+        .studyGoals;
     if (goals.length != 1) return null;
     final StudyGoal g = goals.single;
     return g.metric == StudyGoalId.chars &&
@@ -4679,7 +4679,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// 「今日」格是不是经典外观（今日字数大字 + 时长 + 字数目标环）。
   bool get _todayClassic =>
-      ref.read(appProvider).studyGoals.isEmpty || _classicCharsGoal != null;
+      ref.read(preferencesRepositoryProvider).studyGoals.isEmpty ||
+      _classicCharsGoal != null;
 
   /// 学习头部行（[HomeStudyHeader]）：学习域（书 + 视频字幕 + 游戏 hook 文本）今日
   /// 字数 vs 经典字数目标（[_classicCharsGoal]，与小组件同一条记录、同一分子函数，
@@ -4704,7 +4705,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       value: goal == null
           ? formatStatChars(todayChars)
           : statGoalProgressLabel(
-              unit: studyGoalUnitOf(goal, appModel.readingGoalTextUnit),
+              unit: studyGoalUnitOf(
+                goal,
+                appModel.prefsRepo.readingGoalTextUnit,
+              ),
               read: todayChars,
               goal: goal.target,
             ),
@@ -4772,7 +4776,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final AppModel appModel = ref.read(appProvider);
     return buildStudyGoalsInput(
       prefs: appModel.prefsRepo,
-      goals: appModel.studyGoals,
+      goals: appModel.prefsRepo.studyGoals,
       mediaLanguages: _goalMediaLanguages,
       daily: _dailyRows,
       window: _statWindow,
@@ -4783,13 +4787,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 复习日表（统计日 → 复习数）：只在有复习目标且走内置 SRS 时读（与复习首页共用
   /// 一份统计）；null = 复习数不可得（复习目标不出现）。
   Map<String, int>? _studyGoalReviews(WidgetGoalsInput input) {
-    final AppModel appModel = ref.read(appProvider);
     final bool wantsReviews =
         input.goals.any((StudyGoal g) => g.metric == StudyGoalId.reviews) &&
-        studyGoalsUseBuiltInSrs(
-          appModel.prefsRepo,
-          miningToReview: ref.watch(srsMiningToReviewProvider),
-        );
+        ref.watch(miningDestinationProvider).reviewsInFushi;
     if (!wantsReviews) return null;
     final SrsHomeStats? stats = ref.watch(srsHomeStatsProvider).value;
     return stats == null
@@ -4820,8 +4820,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     return studyGoalTodayPageIndex<StudyGoalProgress>(
       goals,
       goalOf: (StudyGoalProgress g) => g.goal,
-      mainGoalId: appModel.homeTodayMainGoal,
-      pageGoalId: appModel.homeTodayPageGoal,
+      mainGoalId: appModel.prefsRepo.homeTodayMainGoal,
+      pageGoalId: appModel.prefsRepo.homeTodayPageGoal,
     );
   }
 
@@ -4832,8 +4832,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     return studyGoalTodayPages<StudyGoalProgress>(
       _studyGoalProgress(input),
       goalOf: (StudyGoalProgress g) => g.goal,
-      mainGoalId: appModel.homeTodayMainGoal,
-      scope: appModel.homeTodaySwipeGoals,
+      mainGoalId: appModel.prefsRepo.homeTodayMainGoal,
+      scope: appModel.prefsRepo.homeTodaySwipeGoals,
     );
   }
 
@@ -4922,7 +4922,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
               return _localCover(
                 tokens,
                 kind: MediaKind.video,
-                path: v.coverPath,
+                path: rootRegistry.tryResolveNullable(v.coverPath),
                 title: item.mediaTitle,
               );
             }

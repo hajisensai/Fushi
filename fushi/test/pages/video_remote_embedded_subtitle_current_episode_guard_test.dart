@@ -18,7 +18,7 @@ void main() {
       'Future<void> _applyRemoteEmbeddedSubtitle(',
       'Future<void> _applyRemoteEmbeddedSecondarySubtitle(',
     ]) {
-      test('$method 用 _effectiveRemoteInfo / _effectiveRemoteClient', () {
+      test('$method 用 _backend.remote?.info / _backend.remote?.client', () {
         final String body = maskComments(
           methodBody(readVideoFushiSource(), method),
         );
@@ -28,8 +28,8 @@ void main() {
           reason: '打开播放页时那一集不是当前集：\n$body',
         );
         expect(body.contains('widget.remoteClient'), isFalse);
-        expect(body.contains('_effectiveRemoteInfo'), isTrue);
-        expect(body.contains('_effectiveRemoteClient'), isTrue);
+        expect(body.contains('_backend.remote?.info'), isTrue);
+        expect(body.contains('_backend.remote?.client'), isTrue);
         expect(
           body.contains('episodeIndex: ep'),
           isTrue,

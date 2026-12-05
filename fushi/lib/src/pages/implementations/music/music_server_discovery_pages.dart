@@ -95,9 +95,9 @@ Widget _sectionList(
     );
   }
   final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-  if (isGlassDesign(context)) {
+  return FushiSkinSwitch(
     // Cupertino：段头 / 货架自带页边与段距，列表左右不留页边。
-    return AppleMusicFullBleed(
+    apple: (BuildContext context) => AppleMusicFullBleed(
       child: FushiEntranceScope(
         child: ListView.builder(
           padding: musicBrowsePagePadding(context).copyWith(left: 0, right: 0),
@@ -107,17 +107,19 @@ Widget _sectionList(
           ),
         ),
       ),
-    );
-  }
-  return FushiEntranceScope(
-    child: ListView.separated(
-      padding: musicBrowsePagePadding(context),
-      itemCount: sections.length,
-      separatorBuilder: (_, _) => SizedBox(height: tokens.spacing.section),
-      itemBuilder: fushiStaggeredItemBuilder(
-        (BuildContext context, int i) => sections[i],
-      ),
     ),
+    material: (BuildContext context) {
+      return FushiEntranceScope(
+        child: ListView.separated(
+          padding: musicBrowsePagePadding(context),
+          itemCount: sections.length,
+          separatorBuilder: (_, _) => SizedBox(height: tokens.spacing.section),
+          itemBuilder: fushiStaggeredItemBuilder(
+            (BuildContext context, int i) => sections[i],
+          ),
+        ),
+      );
+    },
   );
 }
 
@@ -270,9 +272,9 @@ class _MusicServerGenresViewState extends State<MusicServerGenresView> {
     ].join(' · ').nullIfEmpty;
     String? coverOf(MusicServerGenre g) =>
         widget.browser.coverUri(g.coverRef)?.toString();
-    if (isGlassDesign(context)) {
+    return FushiSkinSwitch(
       // Cupertino：彩色渐变流派块网格（Apple Music「按类别浏览」）。
-      return AppleMusicCategoryGrid(
+      apple: (BuildContext context) => AppleMusicCategoryGrid(
         itemCount: genres.length,
         itemBuilder: (BuildContext context, int i) => AppleMusicCategoryTile(
           key: keyOf(genres[i]),
@@ -282,56 +284,62 @@ class _MusicServerGenresViewState extends State<MusicServerGenresView> {
           icon: FushiIcons.tag,
           onTap: () => _open(context, genres[i]),
         ),
-      );
-    }
-    if (musicTrackRowSurfaceActive(context)) {
-      return MusicStyledCollection(
-        style: MusicViewStyle.blocks,
-        itemCount: genres.length,
-        padding: musicBrowsePagePadding(context),
-        blockBuilder: (BuildContext context, int i, FushiCoverBlockSize size) =>
-            MusicCollectionBlock(
+      ),
+      material: (BuildContext context) {
+        if (musicTrackRowSurfaceActive(context)) {
+          return MusicStyledCollection(
+            style: MusicViewStyle.blocks,
+            itemCount: genres.length,
+            padding: musicBrowsePagePadding(context),
+            blockBuilder:
+                (BuildContext context, int i, FushiCoverBlockSize size) =>
+                    MusicCollectionBlock(
+                      key: keyOf(genres[i]),
+                      size: size,
+                      title: genres[i].name,
+                      subtitle: subtitleOf(genres[i]),
+                      coverPath: coverOf(genres[i]),
+                      leadingIcon: FushiIcons.tag,
+                      onTap: () => _open(context, genres[i]),
+                    ),
+            rowBuilder: (BuildContext context, int i) => MusicCollectionRow(
               key: keyOf(genres[i]),
-              size: size,
               title: genres[i].name,
               subtitle: subtitleOf(genres[i]),
               coverPath: coverOf(genres[i]),
-              leadingIcon: FushiIcons.tag,
               onTap: () => _open(context, genres[i]),
             ),
-        rowBuilder: (BuildContext context, int i) => MusicCollectionRow(
-          key: keyOf(genres[i]),
-          title: genres[i].name,
-          subtitle: subtitleOf(genres[i]),
-          coverPath: coverOf(genres[i]),
-          onTap: () => _open(context, genres[i]),
-        ),
-      );
-    }
-    // 墨水屏：分组列表。
-    return FushiEntranceScope(
-      child: ListView.builder(
-        padding: musicBrowsePagePadding(context),
-        itemCount: genres.length,
-        itemBuilder: fushiStaggeredItemBuilder((BuildContext context, int i) {
-          final MusicServerGenre g = genres[i];
-          final String? sub = subtitleOf(g);
-          return FushiPressScale(
-            child: FushiGroupedListItem(
-              key: keyOf(g),
-              index: i,
-              count: genres.length,
-              onTap: () => _open(context, g),
-              child: FushiListItem(
-                leading: const FushiListLeadingIcon(FushiIcons.tag),
-                title: Text(g.name),
-                subtitle: sub == null ? null : Text(sub),
-                trailing: const FushiIcon(FushiIcons.chevronRight),
-              ),
-            ),
           );
-        }),
-      ),
+        }
+        // 墨水屏：分组列表。
+        return FushiEntranceScope(
+          child: ListView.builder(
+            padding: musicBrowsePagePadding(context),
+            itemCount: genres.length,
+            itemBuilder: fushiStaggeredItemBuilder((
+              BuildContext context,
+              int i,
+            ) {
+              final MusicServerGenre g = genres[i];
+              final String? sub = subtitleOf(g);
+              return FushiPressScale(
+                child: FushiGroupedListItem(
+                  key: keyOf(g),
+                  index: i,
+                  count: genres.length,
+                  onTap: () => _open(context, g),
+                  child: FushiListItem(
+                    leading: const FushiListLeadingIcon(FushiIcons.tag),
+                    title: Text(g.name),
+                    subtitle: sub == null ? null : Text(sub),
+                    trailing: const FushiIcon(FushiIcons.chevronRight),
+                  ),
+                ),
+              );
+            }),
+          ),
+        );
+      },
     );
   }
 }

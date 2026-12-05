@@ -6,13 +6,13 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 
 import 'package:fushi_engine/epub/epub_book.dart' show fallbackMimeType;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -104,10 +104,7 @@ class ImageZoomFrame extends StatelessWidget {
     // M3E 图片查看器：图从 0.92 弹到原尺寸（expressive spatial），右上角一枚
     // 浮在 scrim 上的 tonal 关闭圆钮（点图 / 点遮罩关闭照旧，这枚给鼠标与
     // 不知道「点图关闭」的人一个明确出口）。减弱动态效果 / 墨水屏不弹。
-    final Duration enter = fushiMotionDuration(
-      context,
-      const Duration(milliseconds: 420),
-    );
+    final Duration enter = fushiMotionDuration(context, FushiMotion.long);
     final ColorScheme cs = Theme.of(context).colorScheme;
     return Stack(
       fit: StackFit.expand,
@@ -214,7 +211,7 @@ Future<void> showImageCopyContextMenu(
   // 界面大小≠100% 时菜单会偏离图片 factor≈scale（BUG-261 同型，视频右键已修）。
   //
   // 修法与 BUG-129/261 同范式：不读 scale 数值逆算（自动模式下生效 scale ≠
-  // appModel.appUiScale），而用 Overlay 的 RenderBox 把锚点从真实屏幕坐标沿真实渲染
+  // appModel.themeNotifier.appUiScale），而用 Overlay 的 RenderBox 把锚点从真实屏幕坐标沿真实渲染
   // 变换链映射到 Overlay 本地坐标系——其间的 FittedBox 缩放被 render transform 自动
   // 吸收，对任意 scale（含自动模式）自洽无残差；scale=1 时变换为单位阵，逐像素等价
   // （向后兼容）。

@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // BUG-4933：查词弹窗点 ✓ 选「覆盖这张」走 [BaseSourcePageState.onUpdateFromPopup]，
 // 基类默认是空实现（不写卡、不报错）。漫画 / PDF / 音乐歌词页都覆写了制卡
 // `onMineFromPopup`，却没覆写覆写入口，于是「覆盖」静默无效。

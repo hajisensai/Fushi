@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'dart:io';
 
+import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -274,7 +274,9 @@ void main() {
       ).readAsStringSync();
       expect(
         src,
-        contains('followPlayback: appModel.miningAudioFollowPlaybackVolume'),
+        contains(
+          'followPlayback: appModel.prefsRepo.miningAudioFollowPlaybackVolume',
+        ),
       );
       expect(src, contains('volume: _audiobookController?.volume'));
       expect(src, contains('gainDb: sentenceAudioGainDb,'));
@@ -287,7 +289,9 @@ void main() {
       expect(src, contains('videoMiningClipGainDb('));
       expect(
         src,
-        contains('followPlayback: appModel.miningAudioFollowPlaybackVolume'),
+        contains(
+          'followPlayback: appModel.prefsRepo.miningAudioFollowPlaybackVolume',
+        ),
       );
       expect(
         src,
@@ -323,10 +327,13 @@ void main() {
         'lib/src/pages/implementations/anki_settings_page.dart',
       ).readAsStringSync();
       expect(page, contains("id: '$id'"));
-      expect(page, contains('value: appModel.miningAudioFollowPlaybackVolume'));
       expect(
         page,
-        contains('appModel.toggleMiningAudioFollowPlaybackVolume()'),
+        contains('value: appModel.prefsRepo.miningAudioFollowPlaybackVolume'),
+      );
+      expect(
+        page,
+        contains('appModel.prefsRepo.toggleMiningAudioFollowPlaybackVolume()'),
       );
       final String schema = File(
         'lib/src/settings/settings_schema_card_creation.dart',

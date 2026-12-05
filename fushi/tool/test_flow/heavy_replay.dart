@@ -131,7 +131,8 @@ HeavyReplay replayHeavyHistory(
                     pending: <SchedUnit>[
                       SchedUnit(id: 0, path: j.kind, weightMs: j.ranMs),
                     ],
-                    localMemMb: j.bookMb,
+                    memMb: j.bookMb,
+                    capMb: j.bookMb,
                     light: j.light,
                     worktreeExclusive: j.worktree,
                   ),
@@ -197,7 +198,8 @@ List<int> heavyReplayMeasuredBooks(List<HeavyHistoryEntry> entries) => <int>[
         : heavyMeasuredBookMb(
                 entries,
                 kind: e.kind,
-                staticMb: e.bookingClassMb!,
+                scope: e.scope,
+                staticMb: heavyClassStaticMb(e.kind, e.bookingClassMb),
                 capMb: _capOf(e.kind),
                 now: e.at.subtract(e.ran + e.queued),
               ) ??

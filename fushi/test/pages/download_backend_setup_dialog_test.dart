@@ -13,9 +13,12 @@ import 'package:fushi/src/pages/implementations/torrent_settings_section.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 下载后端的**呈现顺序**与**配置引导**。
 ///
@@ -27,7 +30,9 @@ class _TestAppModel extends AppModel {
     this.embeddedReady = true,
     this.embeddedRuntime = true,
   }) : _config = config,
-       super(testPlatformServices());
+       super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   QbConnectionConfig _config;
 
@@ -58,9 +63,6 @@ class _TestAppModel extends AppModel {
   );
 
   @override
-  QbConnectionConfig? get qbConnectionConfig => _config;
-
-  @override
   Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
     saved = config;
     if (config != null) _config = config;
@@ -79,7 +81,7 @@ class _TestAppModel extends AppModel {
   bool get isEmbeddedTorrentRuntimeAvailable => embeddedRuntime;
 
   @override
-  Future<void> ensureAnimeDownloadServiceRunning() async {
+  Future<void> ensureDownloadCenterRunning() async {
     serviceStartRequests++;
     final Completer<void>? pending = serviceStart;
     if (pending != null) await pending.future;
@@ -87,13 +89,34 @@ class _TestAppModel extends AppModel {
 
   @override
   String get downloadSaveRoot => saveRoot;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo, this),
+      );
 }
 
-Widget _harness(
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _TestAppModel _app;
+
+  @override
+  QbConnectionConfig? get qbConnectionConfig => _app._config;
+}
+
+Future<Widget> _harness(
+  WidgetTester tester,
   _TestAppModel appModel,
   Widget child, {
   bool scrollable = true,
-}) {
+}) async {
+  // 页面读模块可见性等偏好：生产只在初始化完成后可达，那时偏好已装载。
+  await ensureMemoryPrefs(appModel, tester: tester);
   final FushiDatabase db = FushiDatabase.forTesting(
     DatabaseConnection(NativeDatabase.memory()),
   );
@@ -154,7 +177,8 @@ void main() {
       config: const QbConnectionConfig(),
     );
     await tester.pumpWidget(
-      _harness(
+      await _harness(
+        tester,
         appModel,
         const TorrentSettingsSection(embeddedSupportedOverride: true),
       ),
@@ -168,7 +192,8 @@ void main() {
       config: const QbConnectionConfig(),
     );
     await tester.pumpWidget(
-      _harness(
+      await _harness(
+        tester,
         appModel,
         DownloadBackendSetupDialog(
           appModel: appModel,
@@ -191,7 +216,8 @@ void main() {
       config: const QbConnectionConfig(),
     );
     await tester.pumpWidget(
-      _harness(
+      await _harness(
+        tester,
         appModel,
         DownloadBackendSetupDialog(
           appModel: appModel,
@@ -220,7 +246,8 @@ void main() {
       embeddedRuntime: false,
     );
     await tester.pumpWidget(
-      _harness(
+      await _harness(
+        tester,
         appModel,
         DownloadBackendSetupDialog(
           appModel: appModel,
@@ -247,7 +274,8 @@ void main() {
       embeddedReady: false,
     )..serviceStart = Completer<void>();
     await tester.pumpWidget(
-      _harness(
+      await _harness(
+        tester,
         appModel,
         DownloadBackendSetupDialog(
           appModel: appModel,
@@ -289,7 +317,8 @@ void main() {
       embeddedReady: false,
     );
     await tester.pumpWidget(
-      _harness(
+      await _harness(
+        tester,
         appModel,
         DownloadBackendSetupDialog(
           appModel: appModel,
@@ -312,7 +341,8 @@ void main() {
       config: const QbConnectionConfig(),
     );
     await tester.pumpWidget(
-      _harness(
+      await _harness(
+        tester,
         appModel,
         DownloadBackendSetupDialog(
           appModel: appModel,
@@ -331,7 +361,8 @@ void main() {
       config: const QbConnectionConfig(),
     );
     await tester.pumpWidget(
-      _harness(
+      await _harness(
+        tester,
         appModel,
         DownloadBackendSetupDialog(
           appModel: appModel,
@@ -376,7 +407,8 @@ void main() {
       config: const QbConnectionConfig(),
     );
     await tester.pumpWidget(
-      _harness(
+      await _harness(
+        tester,
         appModel,
         DownloadBackendSetupDialog(
           appModel: appModel,

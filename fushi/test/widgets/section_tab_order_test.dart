@@ -6,6 +6,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/pages/shared/library_section_tabs.dart';
 import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/section_tab_order.dart';
+import '../helpers/shortcut_scope.dart';
 
 // 反馈 ndQ5eXLcqp：库页顶部页签可自定义顺序。组件层统一实现：存的是页签 id，
 // 新增 / 未知页签追加在末尾；长按页签栏弹排序面板，调整即时重排、即时落库；
@@ -87,25 +88,27 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      MaterialApp(
-        theme: buildFushiThemeData(
-          scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-          textTheme: Typography.material2021().black,
-          glass: FushiGlassMaterial.off,
-          glassDesign: glass,
-        ),
-        home: FushiGlassScope(
-          child: SectionTabOrderScope(
-            store: store,
-            child: Scaffold(
-              body: Align(
-                alignment: Alignment.topLeft,
-                child: LibrarySectionTabs<String>(
-                  tabs: _tabs,
-                  selected: 'a',
-                  onChanged: (_) {},
-                  focusIdPrefix: 'test-tabs',
-                  orderKey: 'test',
+      withShortcutScope(
+        MaterialApp(
+          theme: buildFushiThemeData(
+            scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+            textTheme: Typography.material2021().black,
+            glass: FushiGlassMaterial.off,
+            glassDesign: glass,
+          ),
+          home: FushiGlassScope(
+            child: SectionTabOrderScope(
+              store: store,
+              child: Scaffold(
+                body: Align(
+                  alignment: Alignment.topLeft,
+                  child: LibrarySectionTabs<String>(
+                    tabs: _tabs,
+                    selected: 'a',
+                    onChanged: (_) {},
+                    focusIdPrefix: 'test-tabs',
+                    orderKey: 'test',
+                  ),
                 ),
               ),
             ),

@@ -9,8 +9,12 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-2588：热槽（`keepWebViewWarm`）的 WebView 在**真实空结果**时也必须留在树上。
 ///
@@ -40,56 +44,100 @@ DictionaryPopupLayer _layer({
 /// [DictionaryPopupWebView.build] 读 appProvider 的几组弹窗注入 getter；本 fake 的
 /// prefsRepo 未 wire，照 `dictionary_popup_push_dedup_test.dart` 的清单给常量。
 class _WarmSlotAppModel extends AppModel {
-  _WarmSlotAppModel() : super(testPlatformServices());
+  _WarmSlotAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _WarmSlotAppModelTheme();
+  }
 
   @override
   int get maximumTerms => 10;
-  @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
-  bool get lowMemoryMode => false;
   @override
   List<String> get enabledAudioSources => const <String>[];
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
-  double get dictionaryFontSize => 16;
-  @override
-  double get popupWheelSpeed => 1.0;
-  @override
-  bool get popupInstantScroll => false;
-  @override
-  double get popupInstantScrollWheelStep => 0.5;
-  @override
-  double get popupInstantScrollTouchStep => 0.25;
-  @override
-  bool get compactGlossaries => false;
-  @override
-  bool get dictionaryUnifiedStyle => true;
-  @override
   int get popupDictionaryColumns => 1;
   @override
   int get popupAutoExpandDictionaries => 0;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _WarmSlotAppModelPrefs
+            ? prefsRepo
+            : _WarmSlotAppModelPrefs(prefsRepo),
+      );
+
+  @override
+  late final DictionaryRepository dictRepo = _WarmSlotAppModelDict();
+}
+
+/// [_WarmSlotAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _WarmSlotAppModelPrefs extends PreferencesRepository {
+  _WarmSlotAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  double get popupWheelSpeed => 1.0;
+
+  @override
+  bool get popupInstantScroll => false;
+
+  @override
+  double get popupInstantScrollWheelStep => 0.5;
+
+  @override
+  double get popupInstantScrollTouchStep => 0.25;
+
+  @override
+  bool get compactGlossaries => false;
+
+  @override
+  bool get dictionaryUnifiedStyle => true;
+
   @override
   bool get deduplicatePitchAccents => false;
+
   @override
   bool get harmonicFrequency => false;
+
   @override
   bool get showExpressionTags => false;
+
   @override
   bool get collapseDictionaries => false;
-  @override
-  List<Dictionary> get dictionaries => const <Dictionary>[];
+
   @override
   Map<String, String> get customDictCSS => const <String, String>{};
+
   @override
   String get globalDictCSS => '';
+}
+
+/// [_WarmSlotAppModel] 覆写的 [ThemeNotifier] 成员。
+class _WarmSlotAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
+}
+
+/// [_WarmSlotAppModel] 覆写的 [DictionaryRepository] 成员。
+class _WarmSlotAppModelDict extends Fake implements DictionaryRepository {
+  @override
+  List<Dictionary> get dictionaries => const <Dictionary>[];
 }
 
 Widget _host(Widget layer) {
@@ -109,6 +157,8 @@ Widget _host(Widget layer) {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() {
     LocaleSettings.setLocale(AppLocale.en);
   });

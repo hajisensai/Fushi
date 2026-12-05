@@ -49,7 +49,7 @@ Future<void> _seedFacts(AppModel appModel) async {
     VideoBooksCompanion.insert(
       bookUid: 'goals-video-zh',
       title: '中文剧 测试',
-      videoPath: 'C:/fixtures/zh.mp4',
+      videoPath: rootRegistry.toStored('C:/fixtures/zh.mp4'),
       language: const Value<String>('zh'),
     ),
   );
@@ -57,7 +57,7 @@ Future<void> _seedFacts(AppModel appModel) async {
     VideoBooksCompanion.insert(
       bookUid: 'goals-video-ja',
       title: 'アニメ テスト',
-      videoPath: 'C:/fixtures/ja.mp4',
+      videoPath: rootRegistry.toStored('C:/fixtures/ja.mp4'),
       language: const Value<String>('ja'),
     ),
   );
@@ -405,11 +405,15 @@ void main() {
       final AppModel appModel = await readyAppModel(tester);
       final NavigatorState nav = appModel.navigatorKey.currentState!;
 
-      _log('fresh goals: ${appModel.studyGoals}');
+      _log('fresh goals: ${appModel.prefsRepo.studyGoals}');
       await _seedFacts(appModel);
       // 新装（没编辑过目标）= 没有目标，「今日」格经典外观（字数 +「设定目标」）。
-      await appModel.setHomeWidgetLayout(_layoutB(const HomeWidgetSize(2, 1)));
-      await appModel.setShellContentLayout(ShellContentLayout.grid);
+      await appModel.prefsRepo.setHomeWidgetLayout(
+        _layoutB(const HomeWidgetSize(2, 1)),
+      );
+      await appModel.themeNotifier.setShellContentLayout(
+        ShellContentLayout.grid,
+      );
       HomePage.debugSelectTab?.call(HomeTab.settings);
       await _settle(tester);
       HomePage.debugSelectTab?.call(HomeTab.home);
@@ -420,9 +424,9 @@ void main() {
         '${_texts(find.byKey(const ValueKey<String>('home-study-card')))}',
       );
 
-      await appModel.setSrsMiningTarget(SrsMiningTarget.anki);
-      await appModel.setStudyGoals(_seedGoals());
-      await appModel.setHomeTodaySwipeGoals(StudyGoalSwipeScope.all);
+      await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.anki);
+      await appModel.prefsRepo.setStudyGoals(_seedGoals());
+      await appModel.prefsRepo.setHomeTodaySwipeGoals(StudyGoalSwipeScope.all);
       _log('reviews hidden: ${appModel.studyGoalReviewsHidden}');
 
       Future<void> tapKey(String key) async {
@@ -454,11 +458,13 @@ void main() {
         final String p = look.name;
         await _step('$p-apply', () async {
           await appModel.themeNotifier.setDesignSystem(look.design);
-          await appModel.setGlassMaterial(look.glass);
-          await appModel.setBrightnessMode(look.brightness);
-          await appModel.setEinkMode(look.eink);
-          await appModel.setHomeWidgetLayout(_layoutA());
-          await appModel.setShellContentLayout(ShellContentLayout.grid);
+          await appModel.themeNotifier.setGlassMaterial(look.glass);
+          await appModel.themeNotifier.setBrightnessMode(look.brightness);
+          await appModel.themeNotifier.setEinkMode(look.eink);
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutA());
+          await appModel.themeNotifier.setShellContentLayout(
+            ShellContentLayout.grid,
+          );
           HomePage.debugSelectTab?.call(HomeTab.home);
           await _settle(tester, 30);
         });
@@ -482,23 +488,27 @@ void main() {
             tester.widget<PageView>(pager).controller!.jumpToPage(0);
             await _settle(tester);
           }
-          await appModel.setShellContentLayout(ShellContentLayout.collage);
+          await appModel.themeNotifier.setShellContentLayout(
+            ShellContentLayout.collage,
+          );
           await _settle(tester, 20);
           await _shot(tester, '$p-03-home-poster');
-          await appModel.setHomeWidgetLayout(
+          await appModel.prefsRepo.setHomeWidgetLayout(
             _layoutB(const HomeWidgetSize(2, 1)),
           );
           await _settle(tester, 20);
           await _shot(tester, '$p-04-home-poster-small');
-          await appModel.setShellContentLayout(ShellContentLayout.grid);
+          await appModel.themeNotifier.setShellContentLayout(
+            ShellContentLayout.grid,
+          );
           await _settle(tester, 20);
           await _shot(tester, '$p-05-home-card-small');
-          await appModel.setHomeWidgetLayout(
+          await appModel.prefsRepo.setHomeWidgetLayout(
             _layoutB(const HomeWidgetSize(1, 1)),
           );
           await _settle(tester, 20);
           await _shot(tester, '$p-06-home-card-1x1');
-          await appModel.setHomeWidgetLayout(_layoutC());
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutC());
           await _settle(tester, 20);
           await _shot(tester, '$p-13-home-picked-card');
           for (final String lang in <String>['ja', 'zh', 'ko']) {
@@ -519,11 +529,15 @@ void main() {
             await _settle(tester);
             await _shot(tester, '$p-14-home-picked-pager-page2');
           }
-          await appModel.setShellContentLayout(ShellContentLayout.collage);
+          await appModel.themeNotifier.setShellContentLayout(
+            ShellContentLayout.collage,
+          );
           await _settle(tester, 20);
           await _shot(tester, '$p-15-home-picked-poster');
-          await appModel.setShellContentLayout(ShellContentLayout.grid);
-          await appModel.setHomeWidgetLayout(_layoutA());
+          await appModel.themeNotifier.setShellContentLayout(
+            ShellContentLayout.grid,
+          );
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutA());
           await _settle(tester, 20);
         });
 
@@ -580,7 +594,7 @@ void main() {
           await _settle(tester, 4);
           await _shot(tester, '$p-11-undo-snackbar');
           _log(
-            '$p after delete: goals=${appModel.studyGoals.length} '
+            '$p after delete: goals=${appModel.prefsRepo.studyGoals.length} '
             'snackbars=${find.byType(SnackBar, skipOffstage: false).evaluate().length} '
             'deletedText=${find.text(t.study_goal_deleted, skipOffstage: false).evaluate().length} '
             'undo=${find.byKey(const ValueKey<String>('study-goal-undo-delete'), skipOffstage: false).evaluate().length}',
@@ -592,9 +606,9 @@ void main() {
             (tester.widget(undo) as dynamic).onPressed();
             await _settle(tester, 12);
           }
-          _log('$p goals after undo: ${appModel.studyGoals.length}');
+          _log('$p goals after undo: ${appModel.prefsRepo.studyGoals.length}');
           // 撤销没生效时也把目标表复原，后面的外观照同一批目标截图。
-          await appModel.setStudyGoals(_seedGoals());
+          await appModel.prefsRepo.setStudyGoals(_seedGoals());
           nav.pop();
           await _settle(tester);
         });
@@ -603,13 +617,16 @@ void main() {
         // scriptExact / lx 标记）→ 解析时归一成「中文」；一行格写「已完成 / 目标」+ 度量；
         // 挑了三条的宽一行格并排三条。普通态 + 编辑态各一张。
         await _step('$p-wide-1row', () async {
-          final List<StudyGoal> keep = appModel.studyGoals;
+          final List<StudyGoal> keep = appModel.prefsRepo.studyGoals;
           final List<StudyGoal> legacy = decodeStudyGoals(
             '[{"id":"g-zh-hant-listen","metric":"listening","period":"daily",'
             '"target":30,"language":"zh-Hant"}]',
           )!;
-          await appModel.setStudyGoals(<StudyGoal>[...keep, ...legacy]);
-          await appModel.setHomeWidgetLayout(
+          await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
+            ...keep,
+            ...legacy,
+          ]);
+          await appModel.prefsRepo.setHomeWidgetLayout(
             decodeHomeWidgetLayout(
               '{"v":1,"compact":[{"k":"language_goals","c":2,"r":1,"l":"zh-Hant"},'
               '{"k":"language_goals","c":2,"r":1,"l":"ja",'
@@ -621,7 +638,7 @@ void main() {
           );
           await _settle(tester, 20);
           _log(
-            '$p legacy zh goal language: ${appModel.studyGoals.last.language}',
+            '$p legacy zh goal language: ${appModel.prefsRepo.studyGoals.last.language}',
           );
           _log(
             '$p wide-1row zh texts: '
@@ -637,8 +654,8 @@ void main() {
           await _settle(tester, 20);
           await _shot(tester, '$p-18-wide-1row-edit');
           await tapKey('home-widget-edit-done');
-          await appModel.setStudyGoals(keep);
-          await appModel.setHomeWidgetLayout(_layoutA());
+          await appModel.prefsRepo.setStudyGoals(keep);
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutA());
           await _settle(tester, 20);
         });
 
@@ -694,34 +711,42 @@ void main() {
         // 第五轮：完成状态（超出 / 完成 / 休息日 / 没开始）与「今日」格总览版式
         // （大 / 小格、分区卡 / 色块），聚焦版式同一批目标，设置行的状态环。
         await _step('$p-round5', () async {
-          final List<StudyGoal> keep = appModel.studyGoals;
-          await appModel.setSrsMiningTarget(SrsMiningTarget.srs);
-          await appModel.setStudyGoals(_round5Goals());
-          await appModel.setHomeTodayLayout(StudyGoalTodayLayout.overview);
-          await appModel.setHomeWidgetLayout(_layoutA());
+          final List<StudyGoal> keep = appModel.prefsRepo.studyGoals;
+          await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.srs);
+          await appModel.prefsRepo.setStudyGoals(_round5Goals());
+          await appModel.prefsRepo.setHomeTodayLayout(
+            StudyGoalTodayLayout.overview,
+          );
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutA());
           await _settle(tester, 30);
           await _shot(tester, '$p-19-overview-card');
           _log(
             '$p overview texts: '
             '${_texts(find.byKey(const ValueKey<String>('home-study-card')))}',
           );
-          await appModel.setShellContentLayout(ShellContentLayout.collage);
+          await appModel.themeNotifier.setShellContentLayout(
+            ShellContentLayout.collage,
+          );
           await _settle(tester, 20);
           await _shot(tester, '$p-20-overview-poster');
-          await appModel.setHomeWidgetLayout(
+          await appModel.prefsRepo.setHomeWidgetLayout(
             _layoutB(const HomeWidgetSize(2, 1)),
           );
           await _settle(tester, 20);
           await _shot(tester, '$p-21-overview-poster-small');
-          await appModel.setShellContentLayout(ShellContentLayout.grid);
+          await appModel.themeNotifier.setShellContentLayout(
+            ShellContentLayout.grid,
+          );
           await _settle(tester, 20);
           await _shot(tester, '$p-22-overview-card-small');
           _log(
             '$p overview small texts: '
             '${_texts(find.byKey(const ValueKey<String>('home-study-card')))}',
           );
-          await appModel.setHomeTodayLayout(StudyGoalTodayLayout.focus);
-          await appModel.setHomeWidgetLayout(_layoutA());
+          await appModel.prefsRepo.setHomeTodayLayout(
+            StudyGoalTodayLayout.focus,
+          );
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutA());
           await _settle(tester, 20);
           await _shot(tester, '$p-23-focus-states');
           for (final String lang in <String>['ja', 'zh', 'all']) {
@@ -730,10 +755,14 @@ void main() {
               '${_texts(find.byKey(ValueKey<String>('home-language-goals-card/$lang')))}',
             );
           }
-          await appModel.setShellContentLayout(ShellContentLayout.collage);
+          await appModel.themeNotifier.setShellContentLayout(
+            ShellContentLayout.collage,
+          );
           await _settle(tester, 20);
           await _shot(tester, '$p-24-focus-states-poster');
-          await appModel.setShellContentLayout(ShellContentLayout.grid);
+          await appModel.themeNotifier.setShellContentLayout(
+            ShellContentLayout.grid,
+          );
           unawaited(
             nav.push(
               MaterialPageRoute<void>(
@@ -758,25 +787,25 @@ void main() {
           await _shot(tester, '$p-26-settings-today-layout');
           nav.pop();
           await _settle(tester);
-          await appModel.setSrsMiningTarget(SrsMiningTarget.anki);
-          await appModel.setStudyGoals(keep);
+          await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.anki);
+          await appModel.prefsRepo.setStudyGoals(keep);
           await _settle(tester, 10);
         });
       }
 
       if (_keepForWidgets) {
         // 小组件：周从周日开始（热力图的行起始日跟着变），目标留着。
-        await appModel.setStatWeekStart(DateTime.sunday);
-        await appModel.setHomeWidgetLayout(_layoutA());
+        await appModel.prefsRepo.setStatWeekStart(DateTime.sunday);
+        await appModel.prefsRepo.setHomeWidgetLayout(_layoutA());
         await _settle(tester, 40);
-        _log('kept goals for widgets: ${appModel.studyGoals.length}');
+        _log('kept goals for widgets: ${appModel.prefsRepo.studyGoals.length}');
         return;
       }
       // 复原外观（runner 每次是隔离库，复原只为保险）。
       await appModel.themeNotifier.setDesignSystem('auto');
-      await appModel.setGlassMaterial(FushiGlassMaterial.off);
-      await appModel.setBrightnessMode('system');
-      await appModel.setEinkMode(false);
+      await appModel.themeNotifier.setGlassMaterial(FushiGlassMaterial.off);
+      await appModel.themeNotifier.setBrightnessMode('system');
+      await appModel.themeNotifier.setEinkMode(false);
 
       _log('errors: ${errors.length}');
       for (final String e in errors.take(10)) {

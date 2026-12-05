@@ -15,9 +15,9 @@ library;
 
 import 'dart:async' show unawaited;
 
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audio_cd/audio_cd_import.dart'
     show audioCdRipAvailableOnHost;
@@ -29,6 +29,8 @@ import 'package:fushi/src/media/import/import_page_layout.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/media/import/import_inbox_text.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
+import 'package:fushi/src/media/import/real_path_directory_picker.dart'
+    show PickedFilePath;
 import 'package:fushi/src/media/video/iptv_playlist_import_dialog.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -96,7 +98,7 @@ ImportSurfaceSpec buildVideoImportSpec({
         icon: FushiIcons.folderOpen,
         label: t.media_import_inbox,
         description: importInboxHintText(
-          folder: ImportInbox.folderNameFor('video') ?? '',
+          folder: ImportInbox.folderNameFor(SourceLibraryKind.video) ?? '',
         ),
         destination: ImportDestination.dialog,
         enabled: !busy,
@@ -117,7 +119,7 @@ ImportSurfaceSpec buildVideoImportSpec({
       icon: FushiIcons.cloud,
       label: t.media_source_add_network,
       description: t.import_method_video_network_desc(
-        transports: importNetworkTransportsSummary('video'),
+        transports: importNetworkTransportsSummary(SourceLibraryKind.video),
       ),
       destination: ImportDestination.source,
       enabled: !busy,
@@ -295,14 +297,14 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
         widget.onLibraryChanged?.call();
       case IptvPlaylistIsHlsStream(
         :final String? url,
-        :final String? localPath,
+        :final PickedFilePath? localFile,
       ):
         final String? bookUid = await showAppDialog<String>(
           context: context,
           builder: (_) => VideoImportDialog(
             repo: repo,
             initialStreamUrl: url,
-            initialVideoPath: localPath,
+            initialVideo: localFile,
           ),
         );
         if (bookUid != null && mounted) widget.onLibraryChanged?.call();
@@ -338,7 +340,7 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
               addSourceEnabled: !busy,
               sources: MediaSourcesView(
                 key: _viewKey,
-                mediaKind: 'video',
+                kind: SourceLibraryKind.video,
                 presentation: MediaSourcesPresentation.blocks,
                 entranceIndexOffset: spec.sourceEntranceIndex,
                 onScrapeSource: widget.onScrapeSource,

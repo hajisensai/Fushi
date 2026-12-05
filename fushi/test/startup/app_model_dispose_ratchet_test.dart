@@ -71,14 +71,11 @@ const List<String> _disposeBaseline = <String>[
   '_remoteDictionaryReachability.dispose();',
   '_remoteDictionaryCatalogLifecycle?.dispose();',
   '_remoteDictionaryCatalogLifecycle = null;',
-  '_remoteLookupHttpClient?.close();',
-  '_remoteLookupHttpClient = null;',
   '_stopTorrentNetworkMonitor();',
   '_unregisterEmbeddedTorrentExitFlush();',
-  'final Set<String>? keepIds = _animeDownloadPlanIds;',
   'unawaited(',
   '_embeddedTorrentHostSlot.take().then(',
-  '(EmbeddedTorrentHostClient? host) => host?.dispose(keepIds: keepIds),',
+  '(EmbeddedTorrentHostClient? host) => host?.dispose(),',
   '),',
   ');',
   'torrentNetworkIssue.dispose();',
@@ -93,7 +90,9 @@ const Map<String, List<String>> _closePaths = <String, List<String>>{
   'Future<void> closeDatabase(': <String>[],
   'Future<void> closeForSrsWriteHost(': <String>[],
   // 词典引擎实例是进程级的（不绑这一代连接）：弹窗进程随后结束，在这里一并释放。
-  'Future<void> closeForPopup(': <String>['FushiDicts.disposeInstance();'],
+  'Future<void> closeForPopup(': <String>[
+    'await FushiDicts.disposeInstance();',
+  ],
   'Future<void> retryInitialise(': <String>[],
 };
 
@@ -121,7 +120,6 @@ const Map<String, int> _lazyCacheBaseline = <String, int>{
   'musicServerDownloadHostLyricsSaver': 1,
   '_musicPluginManager': 1,
   '_cacheManager': 1,
-  '_emojiRegexInstance': 1,
   '_mihonRuntimeShutdown': 1,
   '_trackerSubscriptionService': 1,
   '_embeddedTorrentExitFlush': 1,
@@ -129,7 +127,6 @@ const Map<String, int> _lazyCacheBaseline = <String, int>{
   '_remoteDictionaryCatalogLifecycle': 1,
   'segmentedText': 1,
   'all[noteTypeId]': 1,
-  '_remoteLookupHttpClient': 1,
   '_extensionApiCore': 1,
 };
 
@@ -165,7 +162,6 @@ const List<String> _mutableFieldBaseline = <String>[
   '_legacySchemaError',
   '_dataRootUnavailable',
   '_cacheManager',
-  '_emojiRegexInstance',
   '_dataRootMigrationFailure',
   '_dataRootMigrationFailureHint',
   '_backupImportPhase',
@@ -191,8 +187,6 @@ const List<String> _mutableFieldBaseline = <String>[
   '_overrideDictionaryColor',
   '_overrideDictionaryTheme',
   '_browserExtensionPopupCss',
-  '_animeDownloadPlanStore',
-  '_animeDownloadSubscriptionStore',
   '_mihonRuntime',
   '_mihonRuntimeExitShutdown',
   '_mihonRuntimeShutdown',
@@ -202,23 +196,20 @@ const List<String> _mutableFieldBaseline = <String>[
   '_embeddedTorrentSaveRoots',
   '_downloadDefaultSaveRoot',
   '_embeddedTorrentResumeDir',
-  '_animeDownloadPlanIds',
   '_peerTorrentLeases',
   '_downloadSaveRootIssue',
   '_downloadSaveRootRejectedPath',
   '_torrentNetworkTimer',
   '_torrentDhtRunningSince',
   '_downloadSaveRootProbed',
-  '_animeDownloadServiceStarting',
-  '_animeDownloadServiceStartingSession',
+  '_downloadCenterStarting',
+  '_downloadCenterStartingSession',
   '_audiobookMaterialService',
   '_remoteDictionaryLookupClient',
   '_remoteDictionaryLookupDatabase',
-  '_remoteDictionaryLookupHttpClient',
   '_remoteDictionaryCatalogLifecycle',
   '_publishedWorkSession',
   '_mirroredWorkSession',
-  '_remoteLookupHttpClient',
   '_yomitanServerManager',
   '_browserVideoStudyBridge',
   '_srsAnkiConnectEndpoint',
@@ -230,7 +221,6 @@ const List<String> _mutableFieldBaseline = <String>[
   'videoScrapeRuntime',
   'themeNotifier',
   'mediaHistoryRepo',
-  'dictRepo',
   'currentLookupLanguage',
   'languages',
   'locales',
@@ -243,13 +233,10 @@ const List<String> _mutableFieldBaseline = <String>[
   'browserExtensionProfileApi',
   'srsProfileStoresReader',
   'srsProfileNoteOpener',
-  'ankiRepositoryReader',
-  'hostMiningRepositoryReader',
   // 以下 6 个是按行匹配时认不出的存量（类型被 dart format 折行 / 记录类型），按声明解析
   // 之后才进基线；都不握连接。
   'videoScrapeControllerResolver',
   '_dataRootMigrationProgress',
-  '_lastScheduledDictBuckets',
   '_dictStyleRulesMemo',
   '_effectiveGlobalDictCssMemo',
   '_effectiveCustomDictCssMemo',
@@ -258,9 +245,18 @@ const List<String> _mutableFieldBaseline = <String>[
 /// `late final` 字段的初始化式里现存的「读当前一代」次数（字段名 → 次数）。存量都是进程级
 /// 服务的初始化式里的闭包（每次调用现读当前的库 / 偏好仓库，不绑定某一代）；新的一律
 /// 不许加，握连接的缓存用 `OwnedSlot`。
+///
+/// F7：`AppModel` 的偏好纯转发 getter 删掉后，闭包从 `() => showFloatingLyric` 改写成
+/// `() => prefsRepo.showFloatingLyric`——读取本来就发生（经转发 getter 现读当前仓库），
+/// 只是现在字面可见，`audiobookSession` / `gamepadService` / `einkFullRefresh` 与
+/// `syncServerController` 的 +2 是这样来的（`audiobookSession` 的 `studyIdleTimeout` 由
+/// `readingIdleTimeout` 改成 `prefsRepo.readingIdleTimeout` 同理），不是新绑的一代。
 const Map<String, int> _lateFinalGenerationReadBaseline = <String, int>{
   'videoRemoteHost': 3,
-  'syncServerController': 24,
+  'syncServerController': 26,
+  'audiobookSession': 7,
+  'gamepadService': 1,
+  'einkFullRefresh': 2,
   'musicLyrics': 2,
   'musicScrape': 2,
   'musicVideoAutoMatch': 1,
@@ -544,7 +540,7 @@ void main() {
       '_prefsRepo?.removeListener(notifyListeners);',
       'uninstallCollectionsSyncWatcher();',
       'await _database.close();',
-      '_animeDownloadService?.stop();',
+      '_embeddedTorrentHost?.stop();',
       'await _browserVideoStudyBridge?.stopAll();',
       'await database.quiesceBackgroundWork();',
       'drainTimeout: VideoDownloadPipelineService.stopDrainTimeout,',

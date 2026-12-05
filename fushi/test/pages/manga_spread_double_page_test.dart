@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/media/media_source.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,30 +15,51 @@ import 'package:fushi/src/media/manga/manga_view_prefs.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
-import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_audio/fushi_audio.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/real_until.dart';
 
 /// 与 manga_fushi_page_test 同款测试 AppModel（内存库 + 弹窗布局 getter）。
 class _MangaTestAppModel extends AppModel {
-  _MangaTestAppModel(this._db) : super(testPlatformServices());
+  _MangaTestAppModel(this._db) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _MangaTestAppModelTheme();
+    // 偏好与来源偏好（覆盖标题、阅读器设置）落在同一份内存库上；调用方先装载
+    // `db.prefsCore`。生产里两者由初始化接好（偏好装载 + 库会话接来源）。
+    wirePreferencesForTesting(PreferencesRepository(_db));
+    MediaSource.setDatabase(_db);
+    addTearDown(() => MediaSource.clearDatabase(_db));
+  }
 
   final FushiDatabase _db;
 
   @override
   FushiDatabase get database => _db;
 
-  /// 跳转记录顶栏图标订阅的是 [PreferencesRepository] 本身
-  /// （`JumpHistoryPrefsListenable.fromRepository`），不经可覆写的 AppModel getter：
-  /// 给一份建在同一内存库上的真实偏好仓库（未加载 = 全部出厂默认）。
-  late final PreferencesRepository _prefs = PreferencesRepository(_db);
+  // 工具栏布局走 prefsRepo（测试里为 null）：给出厂布局。
+  @override
+  MangaControlLayout mangaControlLayoutFor({required bool compact}) =>
+      MangaControlLayout.defaults;
 
   @override
-  PreferencesRepository get prefsRepo => _prefs;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _MangaTestAppModelPrefs
+            ? prefsRepo
+            : _MangaTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_MangaTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _MangaTestAppModelPrefs extends PreferencesRepository {
+  _MangaTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get lowMemoryMode => false;
@@ -53,8 +75,6 @@ class _MangaTestAppModel extends AppModel {
 
   @override
   bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
 
   // PR#474 把跨页偏好/阅读方向/缩放从运行时常量改成 AppModel 持久化偏好，
   // 这三个 getter 会走 `prefsRepo`；测试 AppModel 从不跑 initialise()，不覆写
@@ -96,11 +116,6 @@ class _MangaTestAppModel extends AppModel {
   @override
   bool get mangaChromeFloating => false;
 
-  // 工具栏布局走 prefsRepo（测试里为 null）：给出厂布局。
-  @override
-  MangaControlLayout mangaControlLayoutFor({required bool compact}) =>
-      MangaControlLayout.defaults;
-
   @override
   bool get mangaVolumeKeyPaging => false;
 
@@ -116,6 +131,12 @@ class _MangaTestAppModel extends AppModel {
 
   @override
   String get mangaOcrLensLanguage => 'ja';
+}
+
+/// [_MangaTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _MangaTestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 Widget _harness(AppModel appModel, String bookKey) {
@@ -177,7 +198,7 @@ Future<void> _pumpBook(
         bookKey: bookKey,
         title: bookKey,
         epubPath: 'manga.json',
-        extractDir: bookDir.path,
+        extractDir: rootRegistry.toStored(bookDir.path),
         chapterCount: 4,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -185,25 +206,28 @@ Future<void> _pumpBook(
       ),
     );
     if (savedPage > 0) {
-      // v82：进度键 = epub_books.uid（insertEpubBook 自动生成，取回换算）。
-      await ReaderPositionRepository(db).save(
-        bookUid: (await db.resolveEpubBookUid(bookKey))!,
-        sectionIndex: savedPage,
-        normCharOffset: 0,
-        charOffset: 0,
+      // 进度落本地卷那一章的状态（设计 §3.9）。
+      await ReaderProgressStore(db).commit(
+        LocalProgressWrite(
+          bookUid: (await db.resolveEpubBookUid(bookKey))!,
+          sectionIndex: savedPage,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(0),
+        ),
       );
     }
     await tester.pumpWidget(_harness(appModel, bookKey));
-    for (int i = 0; i < 50; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      await tester.pump();
-      if (find
-          .byKey(const ValueKey<String>('manga_content_ready'))
-          .evaluate()
-          .isNotEmpty) {
-        break;
-      }
-    }
+    await untilRealAsync(
+      () async {
+        await tester.pump();
+        return find
+            .byKey(const ValueKey<String>('manga_content_ready'))
+            .evaluate()
+            .isNotEmpty;
+      },
+      what: 'manga_content_ready shown (book row + manga.json loaded)',
+      interval: const Duration(milliseconds: 50),
+    );
   });
   await tester.pump();
 }
@@ -264,6 +288,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
     final Directory bookDir = _bookDir();
@@ -297,6 +322,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
     final Directory bookDir = _bookDir();

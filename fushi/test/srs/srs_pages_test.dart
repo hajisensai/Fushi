@@ -75,21 +75,26 @@ import 'package:fushi_engine/srs/srs_browse.dart' show srsDeckQuery;
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_note_type_store.dart';
-import 'srs_test_support.dart'
-    show
-        SrsTestAppModel,
-        openSrsTestStorage,
-        srsSettle,
-        srsTestDonationOverrides;
-import 'support/srs_write_settle.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/srs_rwkv_scheduling.dart';
 import 'package:fushi_engine/srs/srs_stats.dart' show SrsRwkvNow;
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'srs_test_support.dart'
+    show
+        SrsTestAppModel,
+        SrsTestAppModelPrefs,
+        openSrsTestStorage,
+        srsSettle,
+        srsTestDonationOverrides,
+        srsTestRatingGuideSeenOverrides;
+import 'support/srs_write_settle.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
+import '../helpers/noop_search_history.dart';
 
 /// 确定性假引擎（同 packages/fushi_engine/test/srs/srs_db_store_test.dart）。
 class _FakeEngine implements FsrsEngine {
@@ -137,12 +142,30 @@ class _HideHardEasyApp extends SrsTestAppModel {
   bool hidden = false;
 
   @override
-  bool get srsReviewHideHardEasy => hidden;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _HideHardEasyAppPrefs
+            ? prefsRepo
+            : _HideHardEasyAppPrefs(prefsRepo, this),
+      );
+
+  /// 覆写版服务改了状态：像生产里的变更转发那样通知本模型的监听者。
+  void fakeChanged() => notifyListeners();
+}
+
+/// [_HideHardEasyApp] 在 [SrsTestAppModelPrefs] 之上再覆写的成员。
+class _HideHardEasyAppPrefs extends SrsTestAppModelPrefs {
+  _HideHardEasyAppPrefs(super.base, this._app);
+
+  final _HideHardEasyApp _app;
+
+  @override
+  bool get srsReviewHideHardEasy => _app.hidden;
 
   @override
   Future<void> setSrsReviewHideHardEasy(bool value) async {
-    hidden = value;
-    notifyListeners();
+    _app.hidden = value;
+    _app.fakeChanged();
   }
 }
 
@@ -155,83 +178,115 @@ class _LayoutApp extends SrsTestAppModel {
   bool counts = true;
   double volume = 1.0;
 
-  @override
-  double get srsReviewVolume => volume;
-
-  @override
-  Future<void> setSrsReviewVolume(double value) async {
-    volume = value;
-    notifyListeners();
-  }
-
-  @override
-  bool get srsReviewShowCounts => counts;
-
-  @override
-  Future<void> setSrsReviewShowCounts(bool value) async {
-    counts = value;
-    notifyListeners();
-  }
-
-  @override
-  SrsReviewReplayButton get srsReviewReplayButton => replay;
-
-  @override
-  Future<void> setSrsReviewReplayButton(SrsReviewReplayButton value) async {
-    replay = value;
-    notifyListeners();
-  }
-
-  @override
-  bool get srsReviewShowIntervals => intervals;
-
-  @override
-  Future<void> setSrsReviewShowIntervals(bool value) async {
-    intervals = value;
-    notifyListeners();
-  }
-
   SrsReviewImageSize imageSize = SrsReviewImageSize.original;
 
   @override
-  SrsReviewImageSize get srsReviewImageSize => imageSize;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _LayoutAppPrefs
+            ? prefsRepo
+            : _LayoutAppPrefs(prefsRepo, this),
+      );
+
+  /// 覆写版服务改了状态：像生产里的变更转发那样通知本模型的监听者。
+  void fakeChanged() => notifyListeners();
+}
+
+/// [_LayoutApp] 在 [SrsTestAppModelPrefs] 之上再覆写的成员。
+class _LayoutAppPrefs extends SrsTestAppModelPrefs {
+  _LayoutAppPrefs(super.base, this._app);
+
+  final _LayoutApp _app;
+
+  @override
+  double get srsReviewVolume => _app.volume;
+
+  @override
+  Future<void> setSrsReviewVolume(double value) async {
+    _app.volume = value;
+    _app.fakeChanged();
+  }
+
+  @override
+  bool get srsReviewShowCounts => _app.counts;
+
+  @override
+  Future<void> setSrsReviewShowCounts(bool value) async {
+    _app.counts = value;
+    _app.fakeChanged();
+  }
+
+  @override
+  bool get srsReviewShowIntervals => _app.intervals;
+
+  @override
+  Future<void> setSrsReviewShowIntervals(bool value) async {
+    _app.intervals = value;
+    _app.fakeChanged();
+  }
+
+  @override
+  SrsReviewReplayButton get srsReviewReplayButton => _app.replay;
+
+  @override
+  Future<void> setSrsReviewReplayButton(SrsReviewReplayButton value) async {
+    _app.replay = value;
+    _app.fakeChanged();
+  }
+
+  @override
+  SrsReviewImageSize get srsReviewImageSize => _app.imageSize;
 
   @override
   Future<void> setSrsReviewImageSize(SrsReviewImageSize value) async {
-    imageSize = value;
-    notifyListeners();
+    _app.imageSize = value;
+    _app.fakeChanged();
   }
 }
 
 /// 卡面查词：弹窗几何 / 历史读偏好的那几项钉成常量（测试里偏好层没初始化）。
 class _LookupApp extends SrsTestAppModel {
-  _LookupApp();
+  _LookupApp() {
+    themeNotifier = _LookupAppTheme();
+  }
 
   @override
   int get maximumTerms => 10;
   @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  double get dictionaryFontSize => 16;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
   List<String> get enabledAudioSources => const <String>[];
-  @override
-  bool get lowMemoryMode => false;
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _LookupAppPrefs ? prefsRepo : _LookupAppPrefs(prefsRepo),
+      );
+}
+
+/// [_LookupApp] 在 [SrsTestAppModelPrefs] 之上再覆写的成员。
+class _LookupAppPrefs extends SrsTestAppModelPrefs {
+  _LookupAppPrefs(super.base);
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
 }
 
 const String _kProfile = '01928c3e-0000-7000-8000-0000000000aa';
@@ -325,6 +380,7 @@ Future<void> _pumpPage(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final AppModel appModel = app ?? SrsTestAppModel();
+  await ensureMemoryPrefs(appModel, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -341,19 +397,24 @@ Future<void> _pumpPage(
         // 这里的用例按固定页头断言顶栏按钮；悬浮顶栏（默认）见
         // srs_review_floating_chrome_test.dart。
         srsReviewChromeFloatingProvider.overrideWithValue(false),
+        ...srsTestRatingGuideSeenOverrides,
         ...overrides,
       ],
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: buildFushiThemeData(
-            scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-            textTheme: Typography.material2021().black,
-            glass: FushiGlassMaterial.off,
-            glassDesign: apple,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+              textTheme: Typography.material2021().black,
+              glass: FushiGlassMaterial.off,
+              glassDesign: apple,
+            ),
+            builder: (BuildContext context, Widget? child) =>
+                FushiGlassScope(child: child!),
+            home: page,
           ),
-          builder: (BuildContext context, Widget? child) =>
-              FushiGlassScope(child: child!),
-          home: page,
+          // 生产根部挂的就是 AppModel 的注册表：用例改的键在页面上生效。
+          registry: appModel.shortcutRegistry,
         ),
       ),
     ),
@@ -2072,6 +2133,8 @@ void main() {
 
     testWidgets('把「良好」改绑到 G：答案面按 G 评分，原来的 3 不再评分', (WidgetTester tester) async {
       final SrsTestAppModel app = SrsTestAppModel();
+      // 先接偏好（生产先装载偏好、注册表随之从偏好装好），再改键：接偏好会按偏好重装注册表。
+      await ensureMemoryPrefs(app, tester: tester);
       app.shortcutRegistry.updateBinding(
         ShortcutAction.srsReviewGood,
         const ShortcutBindingSet(
@@ -2118,6 +2181,7 @@ void main() {
 
     testWidgets('卡面键盘桥回传改过的键与小键盘 token 也按注册表执行', (WidgetTester tester) async {
       final SrsTestAppModel app = SrsTestAppModel();
+      await ensureMemoryPrefs(app, tester: tester);
       app.shortcutRegistry.updateBinding(
         ShortcutAction.srsReviewPrimary,
         const ShortcutBindingSet(
@@ -4177,18 +4241,20 @@ void main() {
     expect(items, hasLength(4));
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: Column(
-                children: <Widget>[
-                  for (int i = 0; i < items.length; i++)
-                    OnboardingTutorialStep(
-                      number: i + 1,
-                      item: items[i],
-                      isLast: i == items.length - 1,
-                    ),
-                ],
+        child: withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: Column(
+                  children: <Widget>[
+                    for (int i = 0; i < items.length; i++)
+                      OnboardingTutorialStep(
+                        number: i + 1,
+                        item: items[i],
+                        isLast: i == items.length - 1,
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -4719,27 +4785,29 @@ void _appleHomeTests() {
       addTearDown(tester.view.reset);
       const int today = 20000;
       await tester.pumpWidget(
-        MaterialApp(
-          theme: buildFushiThemeData(
-            scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-            textTheme: Typography.material2021().black,
-            glass: FushiGlassMaterial.off,
-            glassDesign: true,
-          ),
-          home: Align(
-            alignment: Alignment.topLeft,
-            child: SizedBox(
-              width: 200,
-              child: AppleSrsHeatmap(
-                countsByDay: const <int, int>{today: 5},
-                today: today,
-                weeks: 4,
-                dateOf: srsDayToDate,
-                dayLabel: (int day) => 'D$day',
-                monthLabel: (int day) => 'M',
-                countLabel: (int n) => '$n reviews',
-                lessLabel: 'Less',
-                moreLabel: 'More',
+        withShortcutScope(
+          MaterialApp(
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+              textTheme: Typography.material2021().black,
+              glass: FushiGlassMaterial.off,
+              glassDesign: true,
+            ),
+            home: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 200,
+                child: AppleSrsHeatmap(
+                  countsByDay: const <int, int>{today: 5},
+                  today: today,
+                  weeks: 4,
+                  dateOf: srsDayToDate,
+                  dayLabel: (int day) => 'D$day',
+                  monthLabel: (int day) => 'M',
+                  countLabel: (int n) => '$n reviews',
+                  lessLabel: 'Less',
+                  moreLabel: 'More',
+                ),
               ),
             ),
           ),
@@ -4764,4 +4832,10 @@ void _appleHomeTests() {
       expect(i, inInclusiveRange(0, 7));
     });
   });
+}
+
+/// [_LookupApp] 覆写的 [ThemeNotifier] 成员。
+class _LookupAppTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }

@@ -10,11 +10,12 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/test_platform_services.dart';
 
 /// 用户拍板（2026-11-09）：本机与服务器查词结果**合并**，不再远端优先独占。
-/// 走真实的 `AppModel.searchDictionary`：本机那份经查词结果缓存命中，服务器那份由
+/// 走真实的 `AppModel.lookup`：本机那份经查词结果缓存命中，服务器那份由
 /// 回环地址上的假 host 应答（真 HTTP、真远端查词客户端）。
 void main() {
   // V-B4：带 hostId 的明文地址拿凭据前要当场 ping 核对；这里的对端是 MockClient / 本机
@@ -67,15 +68,9 @@ void main() {
   );
 
   DictionarySearchResult resultOf(List<FushiLookupResult> rows) {
-    final DictionarySearchResult result = buildResultFromLookup(
+    final DictionarySearchResult result = DictionarySearchResult.ofDocument(
       searchTerm: term,
-      results: rows,
-      maximumTerms: maxTerms,
-    );
-    result.popupJson = buildPopupJsonFromLookup(
-      results: rows,
-      maximumTerms: maxTerms,
-      hiddenDictionaries: const <String>{},
+      document: buildLookupDocument(results: rows, maximumTerms: maxTerms),
     );
     return result;
   }
@@ -124,11 +119,17 @@ void main() {
         databaseDirectory: tmpDir,
       )
       ..wireDatabaseForTesting(db, dictionaryRepository: dictRepo);
-    // 引擎装载（分桶后登记术语桶成员）在单测里不跑：直接登记两本都已装进引擎。
-    dictRepo.noteEngineTermDictionaries(<String>['Jitendex', 'JMdict-local']);
+    // 引擎装载在单测里不跑：直接给一份两本都已装进引擎的快照。
+    FushiDicts.debugSnapshot = const EngineSnapshot(
+      serial: 1,
+      termDictionaryPaths: <String>['/dicts/Jitendex', '/dicts/JMdict-local'],
+      styles: <String, String>{},
+      dictionaryCount: 2,
+    );
   });
 
   tearDown(() async {
+    FushiDicts.debugSnapshot = EngineSnapshot.empty;
     await host.close(force: true);
     dictRepo.dispose();
     await db.close();
@@ -151,18 +152,16 @@ void main() {
     hostReply = <String, dynamic>{
       'type': 'dictionaryResult',
       'result': jsonDecode(remote.toJson()),
-      'popupJson': remote.popupJson,
+      'popupJson': remote.document.toPopupJson(),
     };
   }
 
-  Future<DictionarySearchResult> search() => app.searchDictionary(
-    searchTerm: term,
-    searchWithWildcards: false,
-    overrideMaximumTerms: maxTerms,
-  );
+  Future<DictionarySearchResult> search() =>
+      app.lookup(LookupQuery(rawTerm: term, maxTerms: maxTerms));
 
   List<String> popupDictionaries(DictionarySearchResult r) => <String>[
-    for (final dynamic group in jsonDecode(r.popupJson!) as List<dynamic>)
+    for (final dynamic group
+        in jsonDecode(r.document.toPopupJson()) as List<dynamic>)
       for (final dynamic g in (group as Map<String, dynamic>)['glossaries'])
         (g as Map<String, dynamic>)['dictionary'] as String,
   ];
@@ -208,10 +207,8 @@ void main() {
     expect(merged.headwordCount, 1);
 
     // 合并结果不进缓存：本机缓存里仍是本机那份。
-    final DictionarySearchResult localOnly = await app.searchDictionary(
-      searchTerm: term,
-      searchWithWildcards: false,
-      overrideMaximumTerms: maxTerms,
+    final DictionarySearchResult localOnly = await app.lookup(
+      LookupQuery(rawTerm: term, maxTerms: maxTerms),
       allowRemoteLookup: false,
     );
     expect(identical(localOnly, local), isTrue);
@@ -221,8 +218,13 @@ void main() {
   // 已物化的词典。工作配置开着而激活配置关着（或目录缺失 / 未物化）的词典本机查不
   // 出来，服务器那份却被当成「本机已有」丢掉——整本从弹窗里消失。
   test('视图开着但本机引擎没装的词典 ⇒ 留服务器那份', () async {
-    // Jitendex 元数据上开着，但不在引擎术语桶里（目录未物化 / 激活配置关着）。
-    dictRepo.noteEngineTermDictionaries(<String>['JMdict-local']);
+    // Jitendex 元数据上开着，但引擎快照里没有它（目录未物化 / 激活配置关着）。
+    FushiDicts.debugSnapshot = const EngineSnapshot(
+      serial: 2,
+      termDictionaryPaths: <String>['/dicts/JMdict-local'],
+      styles: <String, String>{},
+      dictionaryCount: 1,
+    );
     cacheLocal(
       resultOf(<FushiLookupResult>[
         row('たべる', <String>['JMdict-local'], side: 'local'),
@@ -257,15 +259,19 @@ void main() {
   // 用户拍板（2026-11-09）：没有全局「远程查词」开关了，总闸由配对 host 的「用这台
   // 服务器查词典」派生；拨 host 开关（词典管理页卡片的写入口）立刻反映到总闸。
   test('remoteLookupEnabled 由 host 开关派生：关掉唯一一台 ⇒ 关，再打开 ⇒ 开', () async {
-    expect(app.remoteLookupEnabled, isTrue, reason: '配对了一台默认开着查词的 host');
+    expect(
+      app.dictRepo.remoteLookupEnabled,
+      isTrue,
+      reason: '配对了一台默认开着查词的 host',
+    );
     await app.setRemoteDictionaryHostLookupEnabled('srv', false);
-    expect(app.remoteLookupEnabled, isFalse);
+    expect(app.dictRepo.remoteLookupEnabled, isFalse);
     expect(
       (await SyncRepository(db).getFushiClientUrls()).single.lookupEnabled,
       isFalse,
     );
     await app.setRemoteDictionaryHostLookupEnabled('srv', true);
-    expect(app.remoteLookupEnabled, isTrue);
+    expect(app.dictRepo.remoteLookupEnabled, isTrue);
     // 停用这条地址同样让它退出查词（isDictionaryLookupCandidate = enabled && lookupEnabled）。
     await SyncRepository(db).updateFushiClientUrls(
       (List<FushiClientUrl> urls) => <FushiClientUrl>[
@@ -273,7 +279,7 @@ void main() {
       ],
     );
     await dictRepo.reloadRemoteDictionaries();
-    expect(app.remoteLookupEnabled, isFalse);
+    expect(app.dictRepo.remoteLookupEnabled, isFalse);
   });
 
   test('服务器没有结果 ⇒ 原样返回本机那份', () async {

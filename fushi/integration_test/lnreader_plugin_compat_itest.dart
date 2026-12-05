@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
+import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/novel/online/lnreader_source_browse_page.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -70,7 +71,7 @@ void main() {
       (LnReaderRepoPlugin p) => p.id == id,
     );
     await settle(tester, manager.install(plugin));
-    return manager.installedById(id)!;
+    return (await manager.requireReady()).installedById(id)!;
   }
 
   /// 热门 → 首部详情 → 首个正文章节，全部经真 WebView 运行时。
@@ -83,7 +84,7 @@ void main() {
     await settle(tester, manager.load(plugin));
     final List<LnReaderNovelItem> popular = await settle(
       tester,
-      manager.runtime.popular(plugin.id, page: 1, latest: false),
+      _popularPage(manager, plugin),
     );
     expect(popular, isNotEmpty, reason: '${plugin.id} 热门不应为空');
     final LnReaderNovel novel = await settle(
@@ -173,4 +174,21 @@ void main() {
     expect(releases, isNot(contains('LL')));
     expect(releases, isNot(contains('LLL')));
   });
+}
+
+/// 热门第一页，经取数会话取（`LnReaderManager.runtime` 对外不带取目录）。
+Future<List<LnReaderNovelItem>> _popularPage(
+  LnReaderManager manager,
+  LnReaderInstalledPlugin plugin,
+) async {
+  final LnReaderSourceSession session = LnReaderSourceSession(
+    manager: manager,
+    plugin: plugin,
+  );
+  await session.prepare();
+  final OnlineBrowsePageResult<LnReaderNovelItem> page = await session.fetch(
+    const OnlineBrowseQuery.listing(LnReaderSourceSession.popularListing),
+    1,
+  );
+  return page.items;
 }

@@ -52,8 +52,6 @@ import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart'
-    show GlassSettingsRenderer;
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/settings/settings_schema_widgets.dart'
     show SettingsSectionFooter;
@@ -278,7 +276,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     );
     final Audiobook? existing = await AudiobookRepository(
       db,
-    ).findByBookKey(widget.bookKey);
+    ).registrationForBook(widget.bookKey);
     final TtsCastBundle bundle = await _loadCastBundle();
     final int unvoiced = await _loadUnvoicedCount();
     if (!mounted) return;
@@ -320,7 +318,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
             : sections;
         _planning = false;
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.buildPlan', e, stack);
       if (!mounted || generation != _planGeneration) return;
       setState(() {
@@ -642,7 +640,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     } on TtsCastAnnotateFailure catch (failure) {
       _annotateFailureCode = failure.code;
       _annotateFailureText = ttsCastAnnotateFailureText(failure);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.annotate', e, stack);
       _annotateFailureCode = 'internal';
       _annotateFailureText = t.audiobook_studio_cast_failed(
@@ -962,7 +960,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
             ? t.audiobook_studio_no_voice
             : ttsRenderFailureText(e.code),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.backfill', e, stack);
       FushiToast.show(msg: t.audiobook_studio_failure_internal);
     }
@@ -1207,7 +1205,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
       if (failure.code != TtsFailureCode.cancelled) {
         FushiToast.show(msg: ttsFailureText(failure));
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.preview', e, stack);
       FushiToast.show(msg: t.audiobook_studio_failure_internal);
     } finally {
@@ -1376,9 +1374,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-        final double inset = isGlassDesign(context)
-            ? GlassSettingsRenderer.detailHorizontalInset(context)
-            : tokens.spacing.page;
+        final double inset = settingsDetailHorizontalInset(context);
         final bool roomy = constraints.maxWidth >= 600;
         final List<Widget> slivers = switch (_step) {
           TtsStudioStep.content => _contentSlivers(context),

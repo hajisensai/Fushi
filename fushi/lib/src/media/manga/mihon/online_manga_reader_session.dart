@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
@@ -257,7 +258,11 @@ class OnlineMangaReaderSession implements MangaReaderSession {
   @override
   String cacheIdentity(int index) {
     if (index < 0 || index >= _pageIdentities.length) {
-      throw RangeError.index(index, _pageIdentities, 'index');
+      throw ContractError.value(
+        index,
+        'index',
+        'out of range for ${_pageIdentities.length} pages',
+      );
     }
     return _pageIdentities[index];
   }
@@ -373,7 +378,11 @@ class OnlineMangaReaderSession implements MangaReaderSession {
   void _validateIndex(int index) {
     _throwIfClosed();
     if (index < 0 || index >= _pageIdentities.length) {
-      throw RangeError.index(index, _pageIdentities, 'index');
+      throw ContractError.value(
+        index,
+        'index',
+        'out of range for ${_pageIdentities.length} pages',
+      );
     }
   }
 

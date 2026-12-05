@@ -104,15 +104,15 @@ Future<BrowserExtensionPrepareResult> prepareBrowserExtensionForInstall(
   final String dir = await extract(
     serverConfig: BrowserExtensionServerConfig(
       host: '127.0.0.1',
-      port: appModel.fushiApiPort,
-      token: appModel.fushiApiKey,
+      port: appModel.prefsRepo.fushiApiPort,
+      token: appModel.prefsRepo.fushiApiKey,
     ),
   );
   return BrowserExtensionPrepareResult(
     directory: dir,
     serverReady: serverReady,
-    serverEnabled: serverReady && appModel.fushiApiServerEnabled,
-    hasToken: appModel.fushiApiKey.isNotEmpty,
-    port: appModel.fushiApiPort,
+    serverEnabled: serverReady && appModel.prefsRepo.fushiApiServerEnabled,
+    hasToken: appModel.prefsRepo.fushiApiKey.isNotEmpty,
+    port: appModel.prefsRepo.fushiApiPort,
   );
 }

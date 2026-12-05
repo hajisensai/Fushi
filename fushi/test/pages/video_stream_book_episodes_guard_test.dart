@@ -23,24 +23,20 @@ void main() {
     return src.substring(start, end);
   }
 
-  test('远端键：每集一本书的列表恒用本书自己的 (bookUid, 0)', () {
-    final String body = bodyOf(
-      '(String uid, int episodeIndex) _remotePositionKeyForIndex(int index) {',
-    );
-    final int streamBook = body.indexOf(
-      'if (_streamBookEpisodes) return (_activeBookUid, 0);',
-    );
-    expect(streamBook, greaterThan(-1));
-    expect(
-      streamBook,
-      lessThan(body.indexOf('if (_isRemoteCollection)')),
-      reason: '先于合集 / host 播放列表分支判定',
-    );
+  test('远端键：每集一本书的列表交给后端按本书自己的 (bookUid, 0) 定', () {
+    // 三种「第几集」的换算在 RemoteVideoPlaybackBackend.episodeIdentity（行为测试见
+    // test/media/video/backend/video_playback_backend_test.dart）；页面只负责把「是不是
+    // 每集一本书的列表」交进去。
+    final String body = bodyOf('Future<void> _openRemoteEpisode(');
+    expect(body.contains('streamBookEpisodes: _streamBookEpisodes,'), isTrue);
   });
 
   test('换集：每集一本书的列表不走远端原地换流，按本地合集换页', () {
     final String body = bodyOf('Future<void> _switchEpisode(');
-    expect(body.contains('if (_isRemote && !_streamBookEpisodes) {'), isTrue);
+    expect(
+      body.contains('if (remote != null && !_streamBookEpisodes) {'),
+      isTrue,
+    );
     expect(
       body.contains('await _episodeTargetBookUid(index)'),
       isTrue,
@@ -84,18 +80,20 @@ void main() {
       reason: '制卡排队 / 覆盖 / 重试的换集判据走 _playingEpisodeScope',
     );
     expect(src.contains("'\$_activeBookUid#\$_currentEpisode'"), isFalse);
-    expect(
-      bodyOf(
-        'Future<bool> _reloadRemoteEpisodeInSession(',
-      ).contains('_playingEpisodeIndex'),
-      isTrue,
-      reason: '换档 / 换线路重载的是本书自己的流，不是选集位置那一集',
-    );
+    // 换档 / 换线路重载的是发起时那一程的身份（本书自己的流），不现读选集位置。
+    final String reload = bodyOf('Future<bool> _reloadRemoteEpisode(');
+    expect(reload, contains('_episodeSlot.reload('));
+    expect(reload, isNot(contains('_currentEpisode')));
   });
 
   test('列表在网页档 / 内置网页播放器 / 内核播放分流之前建', () {
     final int load = src.indexOf('await _loadStreamBookEpisodes();');
-    final int split = src.indexOf('shouldOpenInWebVideoPlayer(row.videoPath)');
+    // 第 3 批起 videoPath 是 StoredPath，分流判据吃的是它在本机的路径文本。
+    final int split = src.indexOf(
+      RegExp(
+        r'shouldOpenInWebVideoPlayer\(\s*rootRegistry\.localPathOrEmpty\(row\.videoPath\),?\s*\)',
+      ),
+    );
     expect(load, greaterThan(-1));
     expect(split, greaterThan(load));
   });

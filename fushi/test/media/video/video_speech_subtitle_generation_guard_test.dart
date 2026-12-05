@@ -22,7 +22,7 @@ void main() {
     expect(generation, contains('_importExternalSubtitle(controller, target)'));
     expect(generation, contains('_applyRemoteSubtitle(controller, target)'));
     expect(generation, contains('await _setDelayMs(0)'));
-    expect(generation, contains('_episodeLoadSeq == loadSeq'));
+    expect(generation, contains('loadSeq.isCurrent'));
     expect(generation, contains('identical(_controller, controller)'));
     expect(generation, contains('transcriptSrt == null || !isCurrent()'));
     expect(generation, contains('catch (error, stack)'));
@@ -56,7 +56,9 @@ void main() {
         .split('Future<void> _extractJapaneseFromBilingualSubtitle(')[0];
     expect(
       studio,
-      contains('_canTranscribeVideoSpeech || _canRunSubtitlePipeline'),
+      contains(
+        '_canTranscribeVideoSpeechOf(session) || _canRunSubtitlePipeline',
+      ),
     );
     expect(studio, contains('_openSubtitleGeneration(controller)'));
     expect(studio, contains('_retimeSubtitleWithSpeechModel(controller)'));
@@ -77,7 +79,7 @@ void main() {
     expect(split, contains('_importExternalSubtitle(controller, target)'));
     expect(split, contains('_applyRemoteSubtitle(controller, target)'));
     expect(split, contains('identical(_controller, controller)'));
-    expect(split, contains('_episodeLoadSeq == loadSeq'));
+    expect(split, contains('loadSeq.isCurrent'));
     expect(split, contains("'video.subtitleBilingualSplit'"));
     // 远端片名（「Re:Zero」）拼档名前必须清洗，否则 Windows 上写不出文件。
     expect(split, contains('safeWindowsFileName(rawBaseName)'));
@@ -168,7 +170,7 @@ void main() {
         .split('Future<void> _alignSubtitleToEmbeddedTracks(')[0];
     expect(retiming, isNot(contains('if (!mounted) return;')));
     expect(retiming, contains('identical(_controller, controller)'));
-    expect(retiming, contains('_episodeLoadSeq == loadSeq'));
+    expect(retiming, contains('loadSeq.isCurrent'));
     expect('if (!isCurrent()) return;'.allMatches(retiming), hasLength(3));
 
     // 完整管线与「仅本机转录」同口径：两个入口（工作台内嵌面板、菜单里的管线面板）
@@ -282,7 +284,7 @@ void main() {
 
     final String locate = source
         .split('RemoteDiscHostTitle? _remoteDiscHostTitle() {')[1]
-        .split('bool get _subtitleAppliesInMemory')[0];
+        .split('Future<void> _uploadRemoteSubtitleToHost(')[0];
     expect(locate, contains('controller.isRemoteDiscSession'));
     expect(locate, contains('_discLearningBlocked'));
     // 多角度 title 按正在播的角度交给 host（角度成员路径）。
@@ -298,7 +300,12 @@ void main() {
     expect(router, contains('_openRemoteDiscSubtitlePipeline('));
     expect(
       router.indexOf('discTitle != null'),
-      lessThan(router.indexOf('_isRemote && _remoteHostVideoTarget() == null')),
+      lessThan(
+        router.indexOf(
+          '_backend.remote != null &&\n'
+          '        _remoteHostVideoTargetOf(session) == null',
+        ),
+      ),
     );
 
     final String studioPanel = source
@@ -328,7 +335,7 @@ void main() {
     );
     expect(
       studioPanel.indexOf('_remoteDiscHostTitle()'),
-      lessThan(studioPanel.indexOf('if (_isRemote)')),
+      lessThan(studioPanel.indexOf('if (_backend.remote != null)')),
     );
 
     final String target = source
@@ -340,7 +347,7 @@ void main() {
     final String done = source
         .split('Future<void> _applyRemoteDiscPipelineSubtitleWhenDone(')[1]
         .split('Future<void> _applyRemotePipelineSubtitleWhenDone(')[0];
-    expect(done, contains('_episodeLoadSeq != loadSeq'));
+    expect(done, contains('!loadSeq.isCurrent'));
     expect(done, contains('controller.discTitleGeneration != generation'));
     expect(done, contains('_remoteDiscHostTitle() != title'));
     expect(done, contains('matchesDiscTitle(title.videoId, title.discTitle)'));
@@ -351,10 +358,14 @@ void main() {
     final String timing = source
         .split('Future<_SubtitleTimingAudio?> _resolveSubtitleTimingAudio()')[1]
         .split('Future<_SubtitleTimingAudio?> _cachedRemoteTimingAudio(')[0];
-    expect(timing, contains('widget.remoteDisc?.fetchTitleAudio'));
+    expect(timing, contains('_backend.remoteDisc?.fetchTitleAudio'));
     expect(timing, contains("'disc|\${discTitle.key}|"));
     expect(
-      source.split('bool get _hasLocalOrHostTimingAudio =>')[1].split(';')[0],
+      source
+          .split(
+            'bool _hasLocalOrHostTimingAudioOf(VideoEpisodeSession session) =>',
+          )[1]
+          .split(';')[0],
       contains('_remoteDiscHostTitle() != null'),
     );
 
@@ -364,13 +375,13 @@ void main() {
         .split('String _remoteEmbeddedSubtitleSource(')[0];
     expect(apply, contains('controller.claimDiscTrackOwnership();'));
     expect(
-      apply.indexOf('widget.remoteDisc != null'),
+      apply.indexOf('_backend.remoteDisc != null'),
       lessThan(apply.indexOf('_rememberRemoteSubtitleSource(')),
     );
     final String select = source
         .split('Future<bool> _selectSubtitleSource(')[1]
         .split('final String bookUid = _activeBookUid;')[0];
-    expect(select, contains('widget.remoteDisc != null'));
+    expect(select, contains('_backend.remoteDisc != null'));
     expect(select, contains('_applyRemoteSubtitle('));
   });
 
@@ -387,7 +398,13 @@ void main() {
     final String router = source
         .split('Future<void> _openSubtitleGeneration(')[1]
         .split('Future<void> _generateSubtitleWithSpeechModel(')[0];
-    expect(router, contains('_isRemote && _remoteHostVideoTarget() == null'));
+    expect(
+      router,
+      contains(
+        '_backend.remote != null &&\n'
+        '        _remoteHostVideoTargetOf(session) == null',
+      ),
+    );
     expect(
       router,
       contains(
@@ -447,13 +464,20 @@ void main() {
         .split('Future<void> _openStreamSubtitlePipeline(')[0];
     expect(target, contains('.resolveStream('));
     expect(target, contains('workTitle: remoteVideoWorkTitle(info)'));
-    expect(target, contains('model.setRemoteSubtitleSource(subUid, subEp'));
+    expect(
+      target,
+      matches(
+        RegExp(
+          r'model\s*\.\s*prefsRepo\s*\.\s*setRemoteSubtitleSource\(\s*subUid,\s*subEp',
+        ),
+      ),
+    );
     expect(target, contains('videoStreamSubtitleFrameSource('));
 
     final String done = source
         .split('Future<void> _applyStreamPipelineSubtitleWhenDone(')[1]
         .split('/// ASR 只接单音轨文件')[0];
-    expect(done, contains('_episodeLoadSeq != loadSeq'));
+    expect(done, contains('!loadSeq.isCurrent'));
     expect(done, contains('identical(_controller, controller)'));
     expect(done, contains('_streamWholeAudioIdentity()?.key != streamKey'));
     expect(done, contains('_registerImportedSubtitleSource(output)'));
@@ -493,7 +517,7 @@ void main() {
     expect(gate, contains('_canRunWebSubtitlePipeline'));
     expect(
       web.split('bool get _canRunWebSubtitlePipeline =>')[1],
-      contains('encrypted: _webSession?.lastState?.encrypted ?? false'),
+      contains('encrypted: _backend.webSession?.lastState?.encrypted ?? false'),
     );
 
     final String router = source
@@ -501,8 +525,8 @@ void main() {
         .split('Future<void> _generateSubtitleWithSpeechModel(')[0];
     expect(router, contains('await _openWebSubtitlePipeline(controller)'));
     expect(
-      router.indexOf('if (_webMode)'),
-      lessThan(router.indexOf('_remoteHostVideoTarget() == null')),
+      router.indexOf('if (_backend.rendersInWebPage)'),
+      lessThan(router.indexOf('_remoteHostVideoTargetOf(session) == null')),
     );
 
     final String studioPanel = source
@@ -510,7 +534,9 @@ void main() {
         .split('final String? videoPath = _localPipelineMediaPath;')[0];
     expect(
       studioPanel,
-      contains('if (_webMode) return _webSubtitleStudioPanel(controller);'),
+      contains(
+        'if (_backend.rendersInWebPage) return _webSubtitleStudioPanel(controller);',
+      ),
     );
 
     final String aiReference = source
@@ -566,9 +592,14 @@ void main() {
         .split('Future<AppVideoSubtitleTarget?> webVideoSubtitleTarget(')[1]
         .split('VideoSubtitleEpisodeResult? webVideoSubtitleJobEpisode(')[0];
     expect(target, contains('.resolveStream('));
+    // 第 3 批起字幕来源列是类型化的 StoredSubtitleSource：本机路径经
+    // storedSubtitleSourceOf 换成库内形态再写。按去空白比，不怕 dart format 折行。
     expect(
-      target,
-      contains('repo.updateSubtitleSource(bookUid, subtitlePath)'),
+      target.replaceAll(RegExp(r'\s+'), ''),
+      contains(
+        'remember:(StringsubtitlePath)=>repo.updateSubtitleSource('
+        'bookUid,storedSubtitleSourceOf(subtitlePath),)',
+      ),
     );
     expect(target, contains('videoStreamSubtitleFrameSource('));
     expect(

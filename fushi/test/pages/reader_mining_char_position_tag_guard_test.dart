@@ -9,7 +9,7 @@ import 'reader_fushi_page_source_corpus.dart';
 /// 为什么只能守源码：注入点 `_prepareMiningContext` / `_miningCharPosition()` 是
 /// `reader_fushi/mining.part.dart` 里 `extension _ReaderMining on
 /// _ReaderFushiPageState` 的**私有**成员，读的又是页面 state 上的锚点字段
-/// （`_cachedSentenceRange` / `_lastProgressCharOffset` / `_chapterCumulativeChars`）。
+/// （`_cachedSentenceRange` / `阅读位置机的可信位置（committed）` / `_chapterCumulativeChars`）。
 /// 这个页面 headless 起不来（WebView + 真 EPUB + 真 Anki），行为层拿不到这条线，
 /// 只能在结构上把三条不变式钉死。
 ///
@@ -47,11 +47,11 @@ void main() {
       );
       final String value = values.single;
 
-      // ② 开关门控：撤掉 `appModel.autoAddCharPositionToTags && ... ? ... : null`，
+      // ② 开关门控：撤掉 `appModel.prefsRepo.autoAddCharPositionToTags && ... ? ... : null`，
       //    偏好开关就成了摆设（关掉照样写位置）→ 本条红。
       expect(
         value,
-        contains('appModel.autoAddCharPositionToTags'),
+        contains('appModel.prefsRepo.autoAddCharPositionToTags'),
         reason:
             '注入必须被「制卡位置写入 MiscInfo」偏好（冻结键 '
             'auto_add_char_position_to_tags）门控；开关关掉时这个值必须是 null',
@@ -78,7 +78,7 @@ void main() {
 
       // 制卡链路在 `AnkiMiningContext(...)` 之前有一串 await（截图 / 句子音频 /
       // 合集反查）。悬挂期间用户可以再查一个词、甚至翻一页，把 _cachedSentenceRange
-      // 与 _lastProgressCharOffset 改写。同 snapshotSentenceOffset 的既有纪律：
+      // 与 阅读位置机的可信位置（committed） 改写。同 snapshotSentenceOffset 的既有纪律：
       // 位置必须在第一个 await 前定格。
       final String? snapshot = initializerExpression(
         src,
@@ -149,7 +149,7 @@ void main() {
         reason: '无句级 span 时退到选区偏移',
       );
       expect(
-        containsIdentifier(body, '_lastProgressCharOffset'),
+        body.contains('_position.state.committed?.charOffset'),
         isTrue,
         reason: '句锚取不到时退到视口锚（当前页首字符），而不是退到章首',
       );
@@ -172,7 +172,7 @@ void main() {
       );
 
       // 方法体里不许出现任何「兜底成 0」的形态。两条都要禁，缺一条就漏：
-      // - `?? 0` 会吃掉 `sentenceRange?.offset ?? _lastProgressCharOffset`
+      // - `?? 0` 会吃掉 `sentenceRange?.offset ?? 阅读位置机的可信位置（committed）`
       //   那一级视口锚兜底，句锚取不到时直接变成「章首」；
       // - 三元退化 `absolute < 0 ? 0 : absolute` 把 0 写在 `?` 分支上——
       //   只盯 `: 0` 的正则漏得掉（实测：变异探针当场抓到），故两个分支都禁。

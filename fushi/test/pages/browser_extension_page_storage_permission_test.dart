@@ -9,25 +9,20 @@ import 'package:fushi/src/lookup/browser_extension_setup.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/browser_extension_page.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 安卓「准备扩展文件」要往公共 Download/Fushi 写，用户拒绝全文件访问时：
 /// ① 不去解压（否则抛 FileSystemException）；② 页面复位「准备中」，按钮可再点，
 /// 并提示去授权。此前 `_prepare` 没有 finally，异常后按钮永远转圈。
 class _DeniedStorageAppModel extends AppModel {
-  _DeniedStorageAppModel() : super(testPlatformServices());
+  _DeniedStorageAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   int permissionRequests = 0;
-
-  @override
-  bool get fushiApiServerEnabled => true;
-
-  @override
-  int get fushiApiPort => 19323;
-
-  @override
-  String get fushiApiKey => 'token';
 
   @override
   Future<bool> ensureFushiApiServerForBrowserExtension() async => true;
@@ -39,6 +34,28 @@ class _DeniedStorageAppModel extends AppModel {
   Future<void> requestExternalStoragePermissions() async {
     permissionRequests++;
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _DeniedStorageAppModelPrefs
+            ? prefsRepo
+            : _DeniedStorageAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_DeniedStorageAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _DeniedStorageAppModelPrefs extends PreferencesRepository {
+  _DeniedStorageAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  bool get fushiApiServerEnabled => true;
+
+  @override
+  int get fushiApiPort => 19323;
+
+  @override
+  String get fushiApiKey => 'token';
 }
 
 Future<BrowserKind?> _noDefaultBrowser() async => null;

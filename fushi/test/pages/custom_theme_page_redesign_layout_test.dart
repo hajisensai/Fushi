@@ -11,6 +11,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 自定义主题编辑页 2026-10 M3E 重设计（Apple 共用骨架）的布局契约：
 /// - 窄屏：紧凑预览吸顶——不在编辑列表里、列表滚动时不被滚走；
@@ -20,6 +21,18 @@ import '../helpers/test_platform_services.dart';
 /// - 编辑列表首屏错峰进场（FushiEntranceScope + FushiStaggeredEntrance）。
 class _FakeAppModel extends AppModel {
   _FakeAppModel() : super(testPlatformServices());
+
+  @override
+  void wireThemeForTesting(ThemeNotifier theme) => super.wireThemeForTesting(
+    theme is _FakeAppModelTheme
+        ? theme
+        : (_FakeAppModelTheme(theme)..onPreferencesLoaded()),
+  );
+}
+
+/// [_FakeAppModel] 覆写的 [ThemeNotifier] 成员。
+class _FakeAppModelTheme extends ThemeNotifier {
+  _FakeAppModelTheme(super.base) : super.sharing();
 
   @override
   List<CustomThemeEntry> get customThemes => const <CustomThemeEntry>[];
@@ -68,9 +81,12 @@ Future<void> _pumpPage(
     glass: apple ? FushiGlassMaterial.premium : FushiGlassMaterial.off,
     glassDesign: apple,
   );
+  // 页面读模块可见性等偏好：生产只在初始化完成后可达，那时偏好已装载。
+  final _FakeAppModel app = _FakeAppModel();
+  wireMemoryHost(app, await openMemoryHost(tester: tester));
   await tester.pumpWidget(
     ProviderScope(
-      overrides: <Override>[appProvider.overrideWith((ref) => _FakeAppModel())],
+      overrides: <Override>[appProvider.overrideWith((ref) => app)],
       child: TranslationProvider(
         child: MaterialApp(
           // 与生产根同构：取色器（flutter_colorpicker）的 hex 输入框仍是 SDK 旧

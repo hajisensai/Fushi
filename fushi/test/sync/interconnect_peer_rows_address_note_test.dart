@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +25,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// BUG-4691：「配对与设备 → 已添加的设备」逐地址成行（排序 = 组内选路优先级，开关 /
 /// 测试结果 / 重新配对都按地址）。配对一台服务器后 host 公布的第二条地址被学进来，
@@ -177,6 +179,9 @@ bool _focusOn(WidgetTester tester, Finder button) {
 String _textOf(WidgetTester tester, String key) =>
     tester.widget<Text>(find.byKey(ValueKey<String>(key))).data!;
 
+HostIdentityBook<FushiClientUrl> _book(List<FushiClientUrl> rows) =>
+    HostIdentityBook<FushiClientUrl>(rows, fallbackToken: null);
+
 void main() {
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
@@ -205,38 +210,38 @@ void main() {
 
   group('interconnectPeerAddressSlotOf / interconnectPeerAddressNote', () {
     test('multi-address host: index follows list order, learned flagged', () {
-      expect(interconnectPeerAddressSlotOf(_seed, _seed[0]), (
+      expect(interconnectPeerAddressSlotOf(_book(_seed), _seed[0]), (
         index: 1,
         count: 2,
         rank: 0,
         learned: false,
       ));
-      expect(interconnectPeerAddressSlotOf(_seed, _seed[1]), (
+      expect(interconnectPeerAddressSlotOf(_book(_seed), _seed[1]), (
         index: 2,
         count: 2,
         rank: 0,
         learned: true,
       ));
       expect(
-        interconnectPeerAddressNote(_seed, _seed[0]),
+        interconnectPeerAddressNote(_book(_seed), _seed[0]),
         'Address 1 of 2 for this device · Local network',
       );
       expect(
-        interconnectPeerAddressNote(_seed, _seed[1]),
+        interconnectPeerAddressNote(_book(_seed), _seed[1]),
         'Address 2 of 2 for this device · Local network · Found automatically',
       );
     });
 
     test('single-address host and entries without hostId get no note', () {
-      expect(interconnectPeerAddressSlotOf(_seed, _seed[2]), isNull);
-      expect(interconnectPeerAddressNote(_seed, _seed[2]), isNull);
+      expect(interconnectPeerAddressSlotOf(_book(_seed), _seed[2]), isNull);
+      expect(interconnectPeerAddressNote(_book(_seed), _seed[2]), isNull);
       // 两条手输、都没有 hostId → 各自一台，不互相注记。
       const List<FushiClientUrl> legacy = <FushiClientUrl>[
         FushiClientUrl(url: 'http://192.168.1.2:38765', deviceName: 'X'),
         FushiClientUrl(url: 'http://192.168.1.3:38765', deviceName: 'X'),
       ];
-      expect(interconnectPeerAddressNote(legacy, legacy[0]), isNull);
-      expect(interconnectPeerAddressNote(legacy, legacy[1]), isNull);
+      expect(interconnectPeerAddressNote(_book(legacy), legacy[0]), isNull);
+      expect(interconnectPeerAddressNote(_book(legacy), legacy[1]), isNull);
     });
 
     test('network kind comes from the host label, else from the URL', () {
@@ -254,7 +259,7 @@ void main() {
       expect(
         <String?>[
           for (final FushiClientUrl u in kinds)
-            interconnectPeerAddressNote(kinds, u),
+            interconnectPeerAddressNote(_book(kinds), u),
         ],
         <String>[
           'Address 1 of 4 for this device · Virtual network',

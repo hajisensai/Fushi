@@ -46,10 +46,9 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
       }
     }
     final int chapter = _currentChapter;
-    double progress = _lastProgressSection == chapter ? _lastProgressValue : 0;
-    int charOffset = _lastProgressSection == chapter
-        ? _lastProgressCharOffset
-        : -1;
+    final ReadingAnchor cached = _position.state.committedIn(chapter);
+    double progress = cached.progress;
+    int charOffset = cached.charOffset;
     final InAppWebViewController? controller = _controller;
     if (controller != null) {
       try {
@@ -139,12 +138,12 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
     final ({int section, double progress, int charOffset})? cue =
         _readingPositionFromCurrentCue();
     final int chapter = cue?.section ?? _currentChapter;
-    final bool cached = _lastProgressSection == chapter;
+    final ReadingAnchor cached = _position.state.committedIn(chapter);
     return ReaderJumpPoint(
       kind: ReaderJumpKind.audio,
       chapter: chapter,
-      progress: cue?.progress ?? (cached ? _lastProgressValue : 0),
-      charOffset: cue?.charOffset ?? (cached ? _lastProgressCharOffset : -1),
+      progress: cue?.progress ?? cached.progress,
+      charOffset: cue?.charOffset ?? cached.charOffset,
       audioGlobalMs: globalMs,
     );
   }
@@ -163,7 +162,8 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
     final AudiobookPlayerController? ctrl = _audiobookController;
     if (kind == ReaderJumpKind.audio || _lyricsMode) {
       if (ctrl == null) return null;
-      return _audioJumpPointAt(ctrl.globalPosition.inMilliseconds);
+      // 汇点：跳转历史记下的音频点（持久化）。
+      return _audioJumpPointAt(ctrl.globalPosition.sinkMs);
     }
     final ({int chapter, double progress, int charOffset})? at =
         await _sampleTextPosition();
@@ -181,15 +181,15 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
   ReaderJumpPoint _currentJumpPointSnapshot() {
     final AudiobookPlayerController? ctrl = _audiobookController;
     if (_lyricsMode && ctrl != null) {
-      return _audioJumpPointAt(ctrl.globalPosition.inMilliseconds);
+      // 汇点：跳转历史面板「当前位置」行（显示）。
+      return _audioJumpPointAt(ctrl.globalPosition.sinkMs);
     }
-    final int chapter = _currentChapter;
-    final bool cached = _lastProgressSection == chapter;
+    final ReadingAnchor cached = _position.state.committedIn(_currentChapter);
     return ReaderJumpPoint(
       kind: ReaderJumpKind.text,
-      chapter: chapter,
-      progress: cached ? _lastProgressValue : 0,
-      charOffset: cached ? _lastProgressCharOffset : -1,
+      chapter: cached.section,
+      progress: cached.progress,
+      charOffset: cached.charOffset,
     );
   }
 

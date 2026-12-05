@@ -106,7 +106,7 @@ void main() {
             }
             await _settle(tester, 2000);
             final String tag =
-                'r$round/${config.name} resolved=${appModel.glassMaterial.name}';
+                'r$round/${config.name} resolved=${appModel.themeNotifier.glassMaterial.name}';
 
             // 阅读器快捷键 T = readerOpenMenu（与用户点齿轮同一 _showAppearanceSheet）。
             // Android 的键码表在 flutter_test 里缺物理键映射，用 windows 键格式模拟。

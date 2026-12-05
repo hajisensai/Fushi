@@ -2,9 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show readerFushiEngineSource;
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-2471：阅读器设置改完不实时生效——边距 / 滑动灵敏度 / 滚轮静默窗 / 扫描非日文
 /// 只在引擎 install 时从 `C` 读一次。修复后 `_applyStylesLive` 先经
@@ -58,8 +59,7 @@ void main() {
         'dartPageHeight',
         'initialProgress',
         'chromeBottomInset',
-        'continuousMode',
-        'vnMode',
+        'viewMode',
       ]) {
         expect(patch.containsKey(frozen), isFalse, reason: frozen);
       }
@@ -67,13 +67,16 @@ void main() {
   });
 
   group('source guards', () {
-    final String engine = readerFushiEngineSource();
+    final String engine = ReaderEngineBundle.source(ReaderViewMode.paginated);
     final String page = File(
       'lib/src/pages/implementations/reader_fushi_page.dart',
     ).readAsStringSync();
-    final String webview = File(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    ).readAsStringSync();
+    final String webview = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged'],
+    );
 
     test('engine exposes updateLive and remembers the margin viewport', () {
       expect('updateLive: function(patch) {'.allMatches(engine).length, 1);
@@ -132,7 +135,7 @@ void main() {
       );
       expect(
         body,
-        contains('scanNonJapaneseText: appModel.scanNonJapaneseText'),
+        contains('scanNonJapaneseText: appModel.prefsRepo.scanNonJapaneseText'),
       );
       expect(body, contains('ReaderEngineConfig.liveUpdateInvocation('));
       // install 那份用同一套派生（两处一起改，别漂）。

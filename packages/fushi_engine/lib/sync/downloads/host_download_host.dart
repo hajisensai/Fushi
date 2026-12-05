@@ -17,8 +17,16 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart'
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart'
     show VideoDownloadBackendTarget;
+import 'package:fushi_engine/media/torrent/torrent_backend.dart'
+    show TorrentFileEntry, TorrentSnapshot, torrentLegacyStateWord;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show VideoDownloadManualEnqueueRequest, VideoDownloadSubtitlePolicy;
+    show
+        VideoDownloadJobDetails,
+        VideoDownloadManualEnqueueRequest,
+        VideoDownloadPipelineActionRequired,
+        VideoDownloadPipelineService,
+        VideoDownloadSubtitlePolicy,
+        buildPersistedVideoDownloadJobDetails;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataMediaKind;
 
@@ -45,22 +53,124 @@ abstract interface class HostDownloadHost {
 
   Future<List<VideoDownloadJobRow>> listJobs();
 
+  /// 一个任务；不存在返回 null（操作层回 404）。
+  Future<VideoDownloadJobRow?> getJob(String jobId);
+
   /// 投一条下载，返回 jobId。字段语义见 [HostDownloadAddRequest]。host 不收
-  /// [HostDownloadAddRequest.discoveryKind] 那个域时抛 [ArgumentError]（路由映射成 400）。
+  /// [HostDownloadAddRequest.discoveryKind] 那个域、或不认 [HostDownloadAddRequest.targetSourceId]
+  /// 那个目标库时抛 [ArgumentError]（操作层映射成 400）。
   Future<String> add(HostDownloadAddRequest request);
 
   /// 任务的字幕行（`video_download_job_subtitles`）；任务不存在返回 null（路由 404）。
   Future<List<VideoDownloadJobSubtitleRow>?> listJobSubtitles(String jobId);
 
+  /// 种子详情（文件清单、种子快照、落盘位置）；任务不存在返回 null。没有管线时退回
+  /// 持久化的那一半（与下载页任务详情对话框同一份数据）。
+  Future<HostDownloadJobDetails?> jobDetails(String jobId);
+
+  /// 暂停（管线里名为 cancel：已下数据保留，[resumeJob] 续传）。
   Future<void> cancelJob(String jobId);
 
   Future<void> retryJob(String jobId);
 
-  /// 删除任务。[deleteFiles] 是对端的显式选择（`DELETE /api/downloads/<id>?deleteFiles=`）：
-  /// 给了就按它删 / 留已下载数据；null = 旧客户端没带这个参数，各 host 保持各自的
-  /// 历史缺省（app 当 host 只移出列表，无头服务端连数据一起删，BUG-3437）。
-  Future<void> deleteJob(String jobId, {bool? deleteFiles});
+  /// 恢复一个已暂停（`cancelled`）的任务。
+  Future<void> resumeJob(String jobId);
+
+  /// 排队优先级（数值越大越先取）。
+  Future<void> setJobPriority(String jobId, int priority);
+
+  /// 删除任务，返回实际是否连已下载数据一起删了。[deleteFiles] 是调用方的显式选择
+  /// （`DELETE …?deleteFiles=`）：给了就按它删 / 留；null = 调用方没表态（旧客户端、
+  /// WebUI），各 host 保持各自的历史缺省（app 当 host 只移出列表，无头服务端连数据
+  /// 一起删，BUG-3437）。
+  Future<bool> deleteJob(String jobId, {bool? deleteFiles});
 }
+
+/// [HostDownloadHost.jobDetails] 的结果。
+typedef HostDownloadJobDetails = ({
+  VideoDownloadJobDetails details,
+  String? location,
+});
+
+/// 两个 host 实现（app 当 host 的 `AppDownloadHost`、无头服务端的 `ServerDownloadHost`）
+/// 共用的任务操作：两边都是「一张 `video_download_jobs` 表 + 一条下载管线」，只差管线
+/// 与后端落点从哪来。读任务、字幕、详情、暂停 / 重试 / 恢复 / 优先级只在这里写一份；
+/// 新建（目标库与能收的域）和删除（文件去留的缺省）是各 host 自己的语义。
+mixin PipelineHostDownloadJobs implements HostDownloadHost {
+  /// 任务表所在的库。
+  FushiDatabase get jobsDatabase;
+
+  /// 现取的下载管线；null = 这台机器此刻没有可用的下载后端。
+  VideoDownloadPipelineService? get jobsPipeline;
+
+  /// 要动后端的操作必须有管线；没有就是要用户先配好下载后端（409 `action_required`）。
+  VideoDownloadPipelineService get requireJobsPipeline =>
+      jobsPipeline ??
+      (throw const VideoDownloadPipelineActionRequired(
+        'downloads are not configured on this host',
+      ));
+
+  @override
+  Future<List<VideoDownloadJobRow>> listJobs() =>
+      jobsDatabase.getVideoDownloadJobs();
+
+  @override
+  Future<VideoDownloadJobRow?> getJob(String jobId) =>
+      jobsDatabase.getVideoDownloadJob(jobId);
+
+  @override
+  Future<List<VideoDownloadJobSubtitleRow>?> listJobSubtitles(
+    String jobId,
+  ) async {
+    if (await getJob(jobId) == null) return null;
+    return jobsDatabase.getVideoDownloadJobSubtitles(jobId);
+  }
+
+  @override
+  Future<HostDownloadJobDetails?> jobDetails(String jobId) async {
+    final VideoDownloadJobRow? job = await getJob(jobId);
+    if (job == null) return null;
+    final VideoDownloadPipelineService? pipeline = jobsPipeline;
+    if (pipeline == null) {
+      return (
+        details: buildPersistedVideoDownloadJobDetails(
+          job,
+          await jobsDatabase.getVideoDownloadJobFiles(jobId),
+        ),
+        location: null,
+      );
+    }
+    return (
+      details: await pipeline.loadJobDetails(jobId),
+      location: await pipeline.resolveJobLocation(jobId),
+    );
+  }
+
+  @override
+  Future<void> cancelJob(String jobId) => requireJobsPipeline.cancelJob(jobId);
+
+  @override
+  Future<void> retryJob(String jobId) => requireJobsPipeline.retryJob(jobId);
+
+  @override
+  Future<void> resumeJob(String jobId) => requireJobsPipeline.resumeJob(jobId);
+
+  @override
+  Future<void> setJobPriority(String jobId, int priority) =>
+      requireJobsPipeline.setJobPriority(jobId, priority);
+}
+
+/// 能否恢复：`cancelled` 是**用户暂停**这一生命周期的冻结 DB 值（见
+/// `VideoDownloadPipelineService.cancelJob`：它不删已下载数据、底层调 pauseTorrent），
+/// 所以「已暂停」才是它的真实语义。下载页任务卡与下载操作同一条判据。
+bool videoDownloadJobCanResume(VideoDownloadJobRow job) =>
+    job.lifecycle == VideoDownloadJobLifecycle.cancelled;
+
+/// 优先级只对「还会被取走」的任务有意义。已完成 / 已暂停的任务调了也不会重新
+/// 排队，露出来只会让人以为能插队。下载页任务卡与下载操作同一条判据。
+bool videoDownloadJobCanSetPriority(VideoDownloadJobRow job) =>
+    job.lifecycle == VideoDownloadJobLifecycle.active ||
+    job.lifecycle == VideoDownloadJobLifecycle.needsAttention;
 
 /// `/api/capabilities` 的 downloads 段里声明「DELETE 认 deleteFiles 参数」的键。
 /// 老 host 没有这个键 → 客户端不能让用户选，删除语义按 host 历史缺省。
@@ -81,6 +191,7 @@ class HostDownloadAddRequest {
     this.metadataProvider,
     this.externalId,
     this.subtitlePolicy,
+    this.targetSourceId,
   });
 
   /// 只有磁链的最简形状。
@@ -94,19 +205,26 @@ class HostDownloadAddRequest {
        year = null,
        metadataProvider = null,
        externalId = null,
-       subtitlePolicy = null;
+       subtitlePolicy = null,
+       targetSourceId = null;
 
   /// 解析并校验 wire JSON；不合法抛 [FormatException]（路由映射成 400，消息即原因）：
   ///
   /// * `magnet` 与 `torrent`（.torrent 文件字节的 base64）恰好给一个；
-  /// * `files`（旧名 `fileIndexes` 照认）：只下载这些 metainfo 文件下标（要求
-  ///   `torrent`，下标必须存在）；选中全部文件 = 整颗 torrent（管线
+  /// * `files`（旧名 `fileIndexes` 由参数声明归一，`OpParam.legacyNames`）：只下载这些
+  ///   metainfo 文件下标（要求 `torrent`，下标必须存在）；选中全部文件 = 整颗 torrent（管线
   ///   `enqueueManual` 统一降级，单文件种子传 `[0]` 同理）；
   /// * `year`：作品年份；
   /// * `metadataProvider` + `externalId`：成对给出，`anidb` | `mal` | `tmdb` + 正整数
   ///   id；入库后按这个身份直接刮削，不再按标题搜。只用于视频任务；
-  /// * `subtitlePolicy`：`none` | `bestEffort` | `required`（缺省 none）。
-  factory HostDownloadAddRequest.fromJson(Map<Object?, Object?> json) {
+  /// * `subtitlePolicy`：`none` | `bestEffort` | `required`（缺省 none）；
+  /// * `title` 缺省取磁链的显示名（`dn`）或种子名，都没有才 400。
+  ///
+  /// [targetSourceId] 不在 wire 上，见 [HostDownloadAddRequest.targetSourceId]。
+  factory HostDownloadAddRequest.fromJson(
+    Map<Object?, Object?> json, {
+    int? targetSourceId,
+  }) {
     String? str(String key) {
       final Object? v = json[key];
       if (v == null) return null;
@@ -122,8 +240,6 @@ class HostDownloadAddRequest {
     if (magnet != null && torrent != null) {
       throw const FormatException('give either magnet or torrent, not both');
     }
-    final String? title = str('title');
-    if (title == null) throw const FormatException('Missing title');
     InspectedTorrentMetainfo? metainfo;
     if (torrent != null) {
       final Uint8List bytes;
@@ -136,6 +252,15 @@ class HostDownloadAddRequest {
       }
       metainfo = inspectTorrentMetainfo(bytes);
     }
+    final String title =
+        str('title') ??
+        (magnet == null
+            ? metainfo?.suggestedName?.trim()
+            : magnetDisplayName(magnet)) ??
+        (throw const FormatException(
+          'Missing title (the magnet has no dn / the torrent has no name)',
+        ));
+    if (title.isEmpty) throw const FormatException('Missing title');
     final String mediaKind = str('mediaKind') ?? 'movie';
     if (mediaKind != 'movie' && mediaKind != 'tv') {
       throw const FormatException('mediaKind must be movie or tv');
@@ -147,17 +272,7 @@ class HostDownloadAddRequest {
         'discoveryKind must be one of ${kHostDownloadDiscoveryKinds.join(', ')}',
       );
     }
-    // `fileIndexes` 是 #2015 先上线的同义字段名（develop 预发布版的对端可能在发），
-    // 照样认；两个都给时不猜哪个算数。
-    if (json['files'] != null && json['fileIndexes'] != null) {
-      throw const FormatException(
-        'give either files or fileIndexes (legacy alias), not both',
-      );
-    }
-    final Set<int>? files = _parseFileIndexes(
-      json['files'] ?? json['fileIndexes'],
-      metainfo,
-    );
+    final Set<int>? files = _parseFileIndexes(json['files'], metainfo);
     final int? year = _parseYear(json['year']);
     final String? provider = str('metadataProvider')?.toLowerCase();
     final String? rawExternalId = str('externalId');
@@ -198,6 +313,7 @@ class HostDownloadAddRequest {
       metadataProvider: provider,
       externalId: externalId,
       subtitlePolicy: _parseSubtitlePolicy(str('subtitlePolicy')),
+      targetSourceId: targetSourceId,
     );
   }
 
@@ -219,6 +335,11 @@ class HostDownloadAddRequest {
 
   /// null = 管线缺省（none）。
   final VideoDownloadSubtitlePolicy? subtitlePolicy;
+
+  /// 视频任务的目标库（受管视频来源 id）；null = host 按自己的缺省落地。不在 wire 上：
+  /// 只有 app 控制通道（`dl add --source`）给，由操作层按名字取出后带进来
+  /// （[hostDownloadAddRequestOf]）。
+  final int? targetSourceId;
 
   /// 交给 `VideoDownloadPipelineService.enqueueManual` 的请求（两个 host 实现共用）。
   VideoDownloadManualEnqueueRequest toEnqueueRequest({
@@ -263,7 +384,12 @@ Set<int>? _parseFileIndexes(Object? raw, InspectedTorrentMetainfo? metainfo) {
   }
   final Set<int> indexes = <int>{};
   for (final Object? value in raw) {
-    final int? index = value is int ? value : null;
+    // 操作层按字符串数组收（CLI `--files 0,2`、JSON 整数都行），这里统一成整数。
+    final int? index = value is int
+        ? value
+        : value is String
+        ? int.tryParse(value.trim())
+        : null;
     if (index == null || index < 0 || index >= count) {
       throw FormatException(
         'file index $value is out of range 0..${count - 1}',
@@ -330,8 +456,88 @@ Map<String, Object?> videoDownloadJobSubtitleToWire(
   if (row.season != null) 'season': row.season,
   if (row.episode != null) 'episode': row.episode,
   if (row.originalFileName != null) 'originalFileName': row.originalFileName,
-  if (row.finalPath != null) 'finalPath': row.finalPath,
+  if (row.finalPath != null)
+    'finalPath': rootRegistry.tryResolveNullable(row.finalPath),
   if (row.error != null) 'error': row.error,
   'createdAt': row.createdAt,
   'updatedAt': row.updatedAt,
 };
+
+/// 磁链里的显示名（`dn`）；没有返回 null。
+String? magnetDisplayName(String magnet) {
+  final Uri? uri = Uri.tryParse(magnet.trim());
+  final String? dn = uri?.queryParameters['dn']?.trim();
+  return (dn == null || dn.isEmpty) ? null : dn;
+}
+
+/// 操作层（三个宿主共用的 `buildDownloadOps`）收到的新建字段 → [HostDownloadAddRequest]：
+/// 与互联 wire 同一份解析（[HostDownloadAddRequest.fromJson]），外加两处操作层的写法：
+///
+/// * `mediaKind` 直接给发现页类型（`dl add --kind novel`）= `discoveryKind`；
+/// * `files` 可以是 `"0,2"` 这样逗号分隔的字符串（CLI 的多值选项原样转发）；
+/// * `source`（app `dl add --source`）= 视频任务的目标库。
+HostDownloadAddRequest hostDownloadAddRequestOf(Map<String, Object?> values) {
+  final Map<String, Object?> wire = <String, Object?>{...values}
+    ..remove('source');
+  final Object? kind = wire['mediaKind'];
+  if (kind is String &&
+      wire['discoveryKind'] == null &&
+      kHostDownloadDiscoveryKinds.contains(kind)) {
+    wire['discoveryKind'] = kind;
+    wire['mediaKind'] = 'movie';
+  }
+  final Object? files = wire['files'];
+  if (files is List) wire['files'] = _splitCommaItems(files);
+  final Object? source = values['source'];
+  return HostDownloadAddRequest.fromJson(
+    wire,
+    targetSourceId: source is int ? source : null,
+  );
+}
+
+List<Object?> _splitCommaItems(List<Object?> raw) {
+  final List<Object?> out = <Object?>[];
+  for (final Object? item in raw) {
+    if (item is! String) {
+      out.add(item);
+      continue;
+    }
+    for (final String part in item.split(',')) {
+      if (part.trim().isNotEmpty) out.add(part.trim());
+    }
+  }
+  return out;
+}
+
+/// 下载任务详情：种子快照 + 文件清单 + 落盘位置（与下载页任务详情对话框同一份数据）。
+Map<String, Object?> downloadJobDetailsToWire(HostDownloadJobDetails job) {
+  final VideoDownloadJobDetails details = job.details;
+  final TorrentSnapshot s = details.snapshot;
+  return <String, Object?>{
+    'backendOnline': details.backendOnline,
+    'liveData': details.liveDataAbsence.name,
+    'torrent': <String, Object?>{
+      'hash': s.hash,
+      'name': s.name,
+      // 旧调用方只认 `state` 并按词表解读：继续发它能懂的词，新调用方读 `phase`。
+      'state': torrentLegacyStateWord(s),
+      'phase': s.phase.name,
+      'progress': s.progress,
+      if (s.totalSizeBytes >= 0) 'totalBytes': s.totalSizeBytes,
+      if (s.amountLeft >= 0) 'leftBytes': s.amountLeft,
+      'downRateBps': s.downRateBps,
+      'upRateBps': s.upRateBps,
+      if (s.savePath.isNotEmpty) 'savePath': s.savePath,
+    },
+    'location': ?job.location,
+    'files': <Map<String, Object?>>[
+      for (final TorrentFileEntry f in details.files)
+        <String, Object?>{
+          'index': f.index,
+          'name': f.name,
+          'bytes': f.size,
+          'progress': f.progress,
+        },
+    ],
+  };
+}

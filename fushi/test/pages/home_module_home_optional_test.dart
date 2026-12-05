@@ -32,19 +32,18 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/fushi_icon_fonts.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 class _ModulesAppModel extends AppModel {
   _ModulesAppModel(this._dir, {required this.disabled})
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final Directory _dir;
 
   /// 用户关掉的模块（「功能模块」用户意愿的唯一读取点只桩这一个方法）。
   final Set<ModuleId> disabled;
-
-  @override
-  bool moduleEnabled(ModuleId module) =>
-      !disabled.contains(module) && super.moduleEnabled(module);
 
   @override
   PackageInfo get packageInfo => PackageInfo(
@@ -74,6 +73,25 @@ class _ModulesAppModel extends AppModel {
 
   @override
   bool get isDatabaseOpen => true;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _ModulesAppModelPrefs
+            ? prefsRepo
+            : _ModulesAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_ModulesAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _ModulesAppModelPrefs extends PreferencesRepository {
+  _ModulesAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _ModulesAppModel _app;
+
+  @override
+  bool moduleEnabled(ModuleId module) =>
+      !_app.disabled.contains(module) && super.moduleEnabled(module);
 
   @override
   bool get isFirstTimeSetup => false;

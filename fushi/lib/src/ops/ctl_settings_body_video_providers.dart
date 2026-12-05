@@ -66,7 +66,7 @@ CtlBodyPage _jimakuPage() => CtlBodyPage(
       id: 'services.jimaku.cli.enabled',
       title: 'Jimaku · ${t.video_external_enabled}',
       subtitle: t.video_jimaku_enabled_hint,
-      value: (SettingsContext c) => c.appModel.jimakuEnabled,
+      value: (SettingsContext c) => c.appModel.prefsRepo.jimakuEnabled,
       onChanged: (SettingsContext c, bool v) => _store(c).saveJimakuEnabled(v),
       defaultValue: true,
     ),
@@ -75,7 +75,7 @@ CtlBodyPage _jimakuPage() => CtlBodyPage(
       title: t.video_jimaku_api_key,
       subtitle: t.video_jimaku_api_key_hint,
       secret: true,
-      value: (SettingsContext c) => c.appModel.jimakuApiKey,
+      value: (SettingsContext c) => c.appModel.prefsRepo.jimakuApiKey,
       onChanged: (SettingsContext c, String v) => _store(c).saveJimakuApiKey(v),
     ),
   ],
@@ -89,7 +89,8 @@ CtlBodyPage _subdlPage() => CtlBodyPage(
       id: 'services.subdl.cli.enabled',
       title: 'SubDL · ${t.video_external_enabled}',
       subtitle: t.video_subdl_enabled_hint,
-      value: (SettingsContext c) => c.appModel.videoSubtitleSubdlEnabled,
+      value: (SettingsContext c) =>
+          c.appModel.prefsRepo.videoSubtitleSubdlEnabled,
       onChanged: (SettingsContext c, bool v) => _store(c).saveSubdlEnabled(v),
       defaultValue: true,
     ),
@@ -98,7 +99,8 @@ CtlBodyPage _subdlPage() => CtlBodyPage(
       title: 'SubDL · ${t.video_external_api_key}',
       subtitle: t.video_subdl_api_key_hint,
       secret: true,
-      value: (SettingsContext c) => c.appModel.videoSubtitleSubdlApiKey,
+      value: (SettingsContext c) =>
+          c.appModel.prefsRepo.videoSubtitleSubdlApiKey,
       onChanged: (SettingsContext c, String v) => _store(c).saveSubdlApiKey(v),
     ),
   ],
@@ -346,7 +348,7 @@ BtSiteParserRule? _parseBtSiteParserField(String raw) {
 }
 
 BtSiteConfig _requireBtSite(SettingsContext c, String id) {
-  for (final BtSiteConfig site in c.appModel.btSites) {
+  for (final BtSiteConfig site in c.appModel.prefsRepo.btSites) {
     if (site.id == id) return site;
   }
   throw ArgumentError('没有 id 为「$id」的 BT 站');
@@ -436,7 +438,7 @@ CtlBodyPage _btSitesPage() => CtlBodyPage(
       cliList: SettingsCliList(
         fields: _btSiteFields,
         list: (SettingsContext c) async => <Map<String, Object?>>[
-          for (final BtSiteConfig site in c.appModel.btSites)
+          for (final BtSiteConfig site in c.appModel.prefsRepo.btSites)
             _btSiteRecord(site),
         ],
         add: (SettingsContext c, Map<String, String> fields) async {
@@ -470,7 +472,7 @@ CtlBodyPage _btSitesPage() => CtlBodyPage(
             cookie: cookie,
           );
           await c.appModel.setBtSites(<BtSiteConfig>[
-            ...c.appModel.btSites,
+            ...c.appModel.prefsRepo.btSites,
             site,
           ]);
           return _btSiteRecord(site);
@@ -525,7 +527,7 @@ CtlBodyPage _btSitesPage() => CtlBodyPage(
                 );
               }
               await c.appModel.setBtSites(<BtSiteConfig>[
-                for (final BtSiteConfig site in c.appModel.btSites)
+                for (final BtSiteConfig site in c.appModel.prefsRepo.btSites)
                   site.id == id ? next : site,
               ]);
               return _btSiteRecord(next);
@@ -533,7 +535,7 @@ CtlBodyPage _btSitesPage() => CtlBodyPage(
         remove: (SettingsContext c, String id) async {
           _requireBtSite(c, id);
           await c.appModel.setBtSites(<BtSiteConfig>[
-            for (final BtSiteConfig site in c.appModel.btSites)
+            for (final BtSiteConfig site in c.appModel.prefsRepo.btSites)
               if (site.id != id) site,
           ]);
         },

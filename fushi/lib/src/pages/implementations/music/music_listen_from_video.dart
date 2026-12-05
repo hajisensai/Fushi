@@ -78,7 +78,10 @@ List<String> musicListenablePaths(Iterable<String> paths) {
       <String, List<MusicTrackRow>>{};
   for (final MusicTrackRow t in library) {
     byKey
-        .putIfAbsent(musicTrackPathKey(t.path), () => <MusicTrackRow>[])
+        .putIfAbsent(
+          musicTrackPathKey(rootRegistry.localPathOrEmpty(t.path)),
+          () => <MusicTrackRow>[],
+        )
         .add(t);
   }
   final List<MusicTrackRow> tracks = <MusicTrackRow>[];
@@ -105,7 +108,7 @@ bool musicListenAvailableFor(Iterable<String> videoPaths) =>
 
 /// 音乐模块没开时提示一键开启；用户拒绝回 false。
 Future<bool> _ensureMusicModule(BuildContext context, AppModel appModel) async {
-  if (appModel.moduleEnabled(ModuleId.music)) return true;
+  if (appModel.prefsRepo.moduleEnabled(ModuleId.music)) return true;
   final bool ok = await showFushiConfirmDialog(
     context: context,
     title: t.video_listen_enable_music_title,

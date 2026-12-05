@@ -228,7 +228,7 @@ void main() {
       expect(web, contains('_applyWebResumeSeek(state);'));
       // 两处都带用户续播开关（IVRHvZ3pmd）。
       expect(
-        'mode: appModel.videoResumeMode,'.allMatches(web).length,
+        'mode: appModel.prefsRepo.videoResumeMode,'.allMatches(web).length,
         greaterThanOrEqualTo(2),
       );
     });

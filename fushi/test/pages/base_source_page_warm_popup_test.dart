@@ -5,10 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// Tests BUG-092: the reader/video/audiobook (base_source_page) dictionary popup
 /// keeps ONE persistent warm WebView seeded on open and reused for every lookup,
@@ -22,12 +27,45 @@ import '../helpers/test_platform_services.dart';
 /// A source-scan guard locks the WebView-mount wiring that rendering can't.
 class WarmPopupTestAppModel extends AppModel {
   WarmPopupTestAppModel({this.lowMemory = false})
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _WarmPopupTestAppModelTheme();
+  }
 
   final bool lowMemory;
 
   @override
   int get maximumTerms => 10;
+
+  @override
+  List<String> get enabledAudioSources => const <String>[];
+
+  @override
+  void addToDictionaryHistory({required DictionarySearchResult result}) {}
+
+  @override
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
+    bool useCache = true,
+    bool allowRemoteLookup = true,
+  }) async {
+    return DictionarySearchResult(searchTerm: query.rawTerm);
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _WarmPopupTestAppModelPrefs
+            ? prefsRepo
+            : _WarmPopupTestAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [WarmPopupTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _WarmPopupTestAppModelPrefs extends PreferencesRepository {
+  _WarmPopupTestAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final WarmPopupTestAppModel _app;
 
   @override
   double get popupMaxWidth => 360;
@@ -42,28 +80,15 @@ class WarmPopupTestAppModel extends AppModel {
   // popupMaxWidth/Height 同属弹窗布局路径，照例覆写避免 prefsRepo 空指针。
   @override
   bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => _app.lowMemory;
+}
+
+/// [WarmPopupTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _WarmPopupTestAppModelTheme extends Fake implements ThemeNotifier {
   @override
   double get appUiScale => 1.0;
-
-  @override
-  List<String> get enabledAudioSources => const <String>[];
-
-  @override
-  bool get lowMemoryMode => lowMemory;
-
-  @override
-  void addToDictionaryHistory({required DictionarySearchResult result}) {}
-
-  @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-  }) async {
-    return DictionarySearchResult(searchTerm: searchTerm);
-  }
 }
 
 class WarmPopupHostPage extends BaseSourcePage {
@@ -75,6 +100,14 @@ class WarmPopupHostPage extends BaseSourcePage {
 }
 
 class WarmPopupHostPageState extends BaseSourcePageState<WarmPopupHostPage> {
+  // 测试宿主不属于任何功能模块：停靠与制卡后行为都听查词那一行。
+  @override
+  ModuleId? get lookupHostModule => null;
+
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   Future<void> search(String term) {
     return searchDictionaryResult(
       searchTerm: term,
@@ -120,6 +153,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final appModel = WarmPopupTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<WarmPopupHostPageState>();
 
     await tester.pumpWidget(
@@ -140,6 +174,7 @@ void main() {
     'reader-style lookup reuses the warm slot key across prunePopupStack(0)',
     (WidgetTester tester) async {
       final appModel = WarmPopupTestAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<WarmPopupHostPageState>();
 
       await tester.pumpWidget(
@@ -169,6 +204,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final appModel = WarmPopupTestAppModel(lowMemory: true);
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<WarmPopupHostPageState>();
 
     await tester.pumpWidget(

@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
-import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -50,7 +49,7 @@ class DownloadBackendSetupDialog extends StatefulWidget {
 class _DownloadBackendSetupDialogState
     extends State<DownloadBackendSetupDialog> {
   late final QbConnectionConfig _initial = effectiveTorrentConfig(
-    widget.appModel.qbConnectionConfig,
+    widget.appModel.prefsRepo.qbConnectionConfig,
   );
 
   late final bool _embeddedSupported =
@@ -97,7 +96,7 @@ class _DownloadBackendSetupDialogState
       return;
     }
     _serviceStarting = true;
-    appModel.ensureAnimeDownloadServiceRunning().whenComplete(() {
+    appModel.ensureDownloadCenterRunning().whenComplete(() {
       if (mounted) setState(() => _serviceStarting = false);
     });
   }
@@ -152,16 +151,14 @@ class _DownloadBackendSetupDialogState
     final TorrentBackend backend = widget.appModel.createTorrentBackend(
       _composed(),
     );
-    String? version;
-    String? failure;
+    final TorrentProbeOutcome probe;
     try {
-      version = await backend.probeConnection();
+      probe = await backend.probeConnection();
     } finally {
-      if (version == null && backend is QbTorrentBackend) {
-        failure = backend.lastProbeFailure;
-      }
       backend.close();
     }
+    final String? version = probe.version;
+    final String? failure = probe.failure;
     if (!mounted) return;
     setState(() => _probing = false);
     final String message;

@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:async';
 import 'dart:io';
 
@@ -6,12 +8,16 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import '../helpers/lookup_pause_host_scan.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 拍板台 8ldy3d8XFA（取代用户建议 q16Apecgbg 的全局开关）：「制卡后行为」按模块
 /// 单选——留弹窗 / 关弹窗不续播 / 关弹窗并续播，视频默认关弹窗并续播。
 /// [closePopupAfterAcceptedMine] 是两条弹窗车道（阅读器 base_source_page / 视频等
 /// DictionaryPageMixin）唯一的关窗判据。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   group('closePopupAfterAcceptedMine', () {
     /// 返回宿主收到的调用序列（'drop' = 撤查词暂停标记，'close' = 关栈；没动 = 空表）。
     Future<List<String>> run(
@@ -276,48 +282,78 @@ void main() {
       }
     });
 
-    test('会因查词暂停播放的查词宿主都覆写 dropLookupPauseMark（目录枚举）', () {
-      // 宿主 = 混入 DictionaryPageMixin / 继承 BaseSourcePageState 的文件（连同它的
-      // part 文件）；「会因查词暂停播放」= 持有查词暂停标记（pausedForLookup）或发出
-      // 悬浮歌词查词的关卡续播信号（notifyLookupClosed）。漏覆写 = 「关闭、不续播」
-      // 照样续播（审查发现的悬浮歌词漏洞即此类）。
-      final RegExp hostDecl = RegExp(
-        r'with DictionaryPageMixin|extends BaseSourcePageState<',
-      );
-      final RegExp pauses = RegExp(r'pausedForLookup|notifyLookupClosed\(\)');
-      final RegExp override = RegExp(
-        r'@override\s+void dropLookupPauseMark\(\)',
-      );
-      final List<String> checked = <String>[];
+    test('每个查词宿主都显式声明 dropLookupPauseMark，空实现只许不暂停的宿主（目录枚举）', () {
+      // 「漏覆写」由编译期堵住：BaseSourcePageState / DictionaryPageMixin 上这个方法
+      // 是抽象的，宿主不写就编不过（此前给了默认空实现，漫画阅读器把持有集合包进
+      // MangaLookupPause 后漏写，「关闭、不续播」照样续朗读）。这里守剩下那半：写成
+      // 空实现的宿主必须是已知不按住播放的那几个——新宿主照抄空实现会红，逼着回答
+      // 「查词时有没有按住播放」。
+      // 宿主按类头、方法体按语法树判（test/helpers/lookup_pause_host_scan.dart）：
+      // 只写注释的空体、`=> null`、多个注解都不影响判断。
+      final List<String> hosts = <String>[];
+      final List<String> emptyBodied = <String>[];
       for (final FileSystemEntity entity in Directory(
         'lib',
       ).listSync(recursive: true)) {
         if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String src = entity.readAsStringSync();
-        if (!hostDecl.hasMatch(src)) continue;
-        final StringBuffer all = StringBuffer(src);
-        for (final RegExpMatch m in RegExp(
-          r"^part '([^']+)';",
-          multiLine: true,
-        ).allMatches(src)) {
-          final File part = File('${entity.parent.path}/${m.group(1)}');
-          if (part.existsSync()) all.write(part.readAsStringSync());
+        final List<LookupPauseHost> found = scanLookupPauseHosts(
+          entity.readAsStringSync(),
+        );
+        if (found.isEmpty) continue;
+        final String path = entity.path.replaceAll(r'\', '/');
+        hosts.add(path);
+        for (final LookupPauseHost host in found) {
+          expect(
+            host.declared,
+            isTrue,
+            reason: '$path 的 ${host.className} 要显式实现 dropLookupPauseMark',
+          );
+          if (host.empty) emptyBodied.add(path);
         }
-        final String text = all.toString();
-        if (!pauses.hasMatch(text)) continue;
-        checked.add(entity.path.replaceAll(r'\', '/'));
-        expect(override.hasMatch(text), isTrue, reason: entity.path);
       }
-      // 枚举本身别空转：已知会暂停的宿主必须都被扫到。
-      for (final String known in <String>[
-        'lib/src/pages/implementations/video_fushi_page.dart',
-        'lib/src/pages/implementations/web_video_fushi_page.dart',
-        'lib/src/pages/implementations/reader_fushi_page.dart',
-        'lib/src/pages/implementations/music/music_lyrics_page.dart',
+      hosts.sort();
+      emptyBodied.sort();
+      // 枚举本身别空转：已知宿主都要被扫到。
+      expect(hosts, <String>[
         'lib/src/media/audiobook/floating_lyric_lookup_host.dart',
-      ]) {
-        expect(checked, contains(known));
-      }
+        'lib/src/media/manga/reader/manga_fushi_page.dart',
+        'lib/src/pages/implementations/home_dictionary_page.dart',
+        'lib/src/pages/implementations/music/music_lyrics_page.dart',
+        'lib/src/pages/implementations/popup_dictionary_page.dart',
+        'lib/src/pages/implementations/reader_fushi_page.dart',
+        'lib/src/pages/implementations/reader_pdf_page.dart',
+        'lib/src/pages/implementations/srs/srs_card_lookup.dart',
+        'lib/src/pages/implementations/texthooker_page.dart',
+        'lib/src/pages/implementations/video_fushi_page.dart',
+        'lib/src/pages/implementations/video_remote_page.dart',
+        'lib/src/pages/implementations/web_video_fushi_page.dart',
+      ]);
+      expect(emptyBodied, <String>[
+        'lib/src/pages/implementations/home_dictionary_page.dart',
+        'lib/src/pages/implementations/popup_dictionary_page.dart',
+        'lib/src/pages/implementations/reader_pdf_page.dart',
+        'lib/src/pages/implementations/srs/srs_card_lookup.dart',
+        'lib/src/pages/implementations/texthooker_page.dart',
+      ], reason: '空实现 = 声明「本宿主查词不按住播放」；会按住的宿主要撤掉自己那份标记');
+    });
+
+    test('漫画阅读器：撤查词暂停标记接到朗读的查词按住上', () {
+      final String page = File(
+        'lib/src/media/manga/reader/manga_fushi_page.dart',
+      ).readAsStringSync();
+      final String readAloud = File(
+        'lib/src/media/manga/reader/manga_fushi/read_aloud.part.dart',
+      ).readAsStringSync();
+      expect(
+        page,
+        contains(
+          'void dropLookupPauseMark() => _readAloud.dropLookupPauseMark();',
+        ),
+      );
+      expect(
+        readAloud,
+        contains('void dropLookupPauseMark() => _lookupPause.drop();'),
+      );
     });
 
     test('悬浮歌词查词请求带来源模块：音乐桌面歌词归音乐', () {
@@ -326,7 +362,7 @@ void main() {
       ).readAsStringSync();
       expect(
         RegExp(
-          r'lookupPause\.lookupStarted\(\);\s*'
+          r'lookupStarted\(\);\s*'
           r'FloatingLyricLookupNotifier\.instance\.requestLookup\([\s\S]{0,300}?'
           r'hostModule: ModuleId\.music,',
         ).hasMatch(model),
@@ -334,7 +370,7 @@ void main() {
       );
       expect(
         RegExp(
-          r'lookupPauseDropped\.addListener\(\s*lookupPause\.dropPauseMark,',
+          r'lookupPauseDropped\.addListener\(\s*lookupHolds\.surrender,',
         ).hasMatch(model),
         isTrue,
         reason: '音乐查词暂停方要订阅「撤暂停标记」信号',

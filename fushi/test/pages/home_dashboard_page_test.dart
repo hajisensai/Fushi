@@ -23,6 +23,7 @@ import 'package:fushi/src/media/media_cover_source.dart'
     show mediaCoverFallbackIcon;
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnitChoice;
@@ -77,13 +78,16 @@ import 'package:flutter/rendering.dart'
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
-import '../helpers/fake_anki_repository.dart';
-import '../helpers/test_platform_services.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/sync/sync_activity.dart' show SyncActivityKind;
 import 'package:fushi/src/sync/sync_task_board.dart'
     show SyncTaskHandle, beginSyncTask, resetSyncTasksForTest;
+import '../helpers/pump_real_until.dart';
+
+import '../helpers/fake_anki_repository.dart';
+import '../helpers/test_platform_services.dart';
+
+import '../helpers/video_progress_seed.dart';
 
 /// 首页仪表盘布局回归：**宽屏（PC/横屏）曾因把 stretch/Expanded 的 Row 直接放进纵向
 /// ListView（高度无界）而在 layout 阶段抛「BoxConstraints forces an infinite height」，
@@ -276,13 +280,12 @@ void main() {
       return false;
     }
 
-    for (int i = 0; i < 200 && await fileImagePending(); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump();
-    }
-    expect(await fileImagePending(), isFalse, reason: '封面读取没有收尾');
+    await pumpRealUntilAsync(
+      tester,
+      () async => !await fileImagePending(),
+      what: '封面读取没有收尾',
+      realStep: const Duration(milliseconds: 10),
+    );
   }
 
   /// v92 起阅读只写 `study_segments`，`reading_statistics` 冻结为 legacy 只读投影
@@ -316,19 +319,18 @@ void main() {
       eventType: kActivityRead,
       mediaType: kActivityMediaBook,
       title: '活动书名',
-      dateKey: todayKey,
       timestampMs: now.millisecondsSinceEpoch,
       durationMs: 600000,
       charsDelta: 800,
     );
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/keep-watching'),
         title: Value('继续看的视频'),
-        videoPath: Value('/abs/keep.mp4'),
-        lastPositionMs: Value(754000),
+        videoPath: Value(rootRegistry.toStored('/abs/keep.mp4')),
       ),
     );
+    await seedVideoProgress(db, 'video/keep-watching', positionMs: 754000);
   }
 
   void useSize(WidgetTester tester, Size size) {
@@ -343,7 +345,7 @@ void main() {
   Future<void> storeHomeLayout({
     List<HomeWidgetItem>? compact,
     List<HomeWidgetItem>? wide,
-  }) => appModel.setHomeWidgetLayout(
+  }) => appModel.prefsRepo.setHomeWidgetLayout(
     HomeWidgetLayout(compact: compact, wide: wide),
   );
 
@@ -411,9 +413,25 @@ void main() {
   Future<int> seedCollectionTwoEpisodes({
     required VideoBooksCompanion e1,
     required VideoBooksCompanion e2,
+    int e1PositionMs = 0,
+    DateTime? e1CompletedAt,
+    int e2PositionMs = 0,
+    DateTime? e2CompletedAt,
   }) async {
     await db.upsertVideoBook(e1);
     await db.upsertVideoBook(e2);
+    await seedVideoProgress(
+      db,
+      'e1',
+      positionMs: e1PositionMs,
+      completedAt: e1CompletedAt,
+    );
+    await seedVideoProgress(
+      db,
+      'e2',
+      positionMs: e2PositionMs,
+      completedAt: e2CompletedAt,
+    );
     final int cid = await db.createMediaCollection('进击的巨人');
     await db.addToCollection(cid, MediaKind.video, 'e1');
     await db.addToCollection(cid, MediaKind.video, 'e2');
@@ -558,7 +576,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('recent-only'),
           title: const Value('刚导入的视频'),
-          videoPath: const Value('/abs/recent-only.mp4'),
+          videoPath: Value(rootRegistry.toStored('/abs/recent-only.mp4')),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ),
       );
@@ -693,7 +711,7 @@ void main() {
           bookKey: b.$1,
           title: b.$1,
           epubPath: '/abs/${b.$1}.epub',
-          extractDir: '/abs/${b.$1}',
+          extractDir: rootRegistry.toStored('/abs/${b.$1}'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: now - b.$2,
@@ -705,7 +723,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('fresh-video'),
         title: const Value('刚导入的视频'),
-        videoPath: const Value('/abs/fresh.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/fresh.mp4')),
         importedAt: Value(now - 1500),
         localAddedAt: Value<int?>(now - 1500),
       ),
@@ -775,7 +793,7 @@ void main() {
           bookKey: '新书${_seriesFreeSuffix(i)}',
           title: '新书${_seriesFreeSuffix(i)}',
           epubPath: '/abs/$i.epub',
-          extractDir: '/abs/$i',
+          extractDir: rootRegistry.toStored('/abs/$i'),
           chapterCount: 1,
           chaptersJson: '[]',
           // 新书6 最新。
@@ -819,7 +837,7 @@ void main() {
           bookKey: key,
           title: key,
           epubPath: '/abs/$i.epub',
-          extractDir: '/abs/$i',
+          extractDir: rootRegistry.toStored('/abs/$i'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: now - (10 - i) * 1000,
@@ -874,7 +892,7 @@ void main() {
           bookKey: key,
           title: key,
           epubPath: '/abs/$i.epub',
-          extractDir: '/abs/$i',
+          extractDir: rootRegistry.toStored('/abs/$i'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: now - (10 - i) * 1000,
@@ -948,23 +966,23 @@ void main() {
     final File logo = File('${storeDir.path}/logo.png')
       ..writeAsBytesSync(_kLandscapePng);
     final int cid = await seedCollectionTwoEpisodes(
-      e1: const VideoBooksCompanion(
+      e1: VideoBooksCompanion(
         bookUid: Value('e1'),
         title: Value('S01E01'),
-        videoPath: Value('/abs/e1.mp4'),
-        lastPositionMs: Value(60000),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
       ),
-      e2: const VideoBooksCompanion(
+      e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
-        videoPath: Value('/abs/e2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
+      e1PositionMs: 60000,
     );
     await db.replaceMediaImagesForCollection(cid, <MediaImagesCompanion>[
       MediaImagesCompanion.insert(
         collectionId: Value<int?>(cid),
         kind: MediaImageKind.logo.dbValue,
-        path: logo.path,
+        path: rootRegistry.toStored(logo.path),
       ),
     ]);
     await tester.pumpWidget(buildApp());
@@ -978,12 +996,11 @@ void main() {
       matching: find.byType(FushiLogoTitle),
     );
     // 元数据是画到时后台单查（DB + 文件存在性），给真实事件循环几跳。
-    for (int i = 0; i < 20 && logoTitle.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => logoTitle.evaluate().isNotEmpty,
+      what: 'logoTitle.evaluate().isNotEmpty',
+    );
     await settleCoverProbes(tester);
     expect(tester.takeException(), isNull);
     expect(logoTitle, findsOneWidget);
@@ -1027,14 +1044,14 @@ void main() {
       e1: VideoBooksCompanion(
         bookUid: const Value('e1'),
         title: const Value('S01E01'),
-        videoPath: const Value('/abs/e1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
         importedAt: Value(now - 2000),
         localAddedAt: Value<int?>(now - 2000),
       ),
       e2: VideoBooksCompanion(
         bookUid: const Value('e2'),
         title: const Value('S01E02'),
-        videoPath: const Value('/abs/e2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
         importedAt: Value(now - 1000),
         localAddedAt: Value<int?>(now - 1000),
       ),
@@ -1043,7 +1060,7 @@ void main() {
       MediaImagesCompanion.insert(
         collectionId: Value<int?>(cid),
         kind: MediaImageKind.logo.dbValue,
-        path: logo.path,
+        path: rootRegistry.toStored(logo.path),
       ),
     ]);
     await tester.pumpWidget(buildApp());
@@ -1057,12 +1074,11 @@ void main() {
       matching: find.byType(FushiLogoTitle),
     );
     // 元数据是画到时后台单查（DB + 文件存在性），给真实事件循环几跳。
-    for (int i = 0; i < 20 && logoTitle.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => logoTitle.evaluate().isNotEmpty,
+      what: 'logoTitle.evaluate().isNotEmpty',
+    );
     await settleCoverProbes(tester);
     expect(tester.takeException(), isNull);
     final double height = tester.getSize(block).height;
@@ -1102,7 +1118,7 @@ void main() {
           bookKey: key,
           title: key,
           epubPath: '/abs/v$i.epub',
-          extractDir: '/abs/v$i',
+          extractDir: rootRegistry.toStored('/abs/v$i'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: now - (10 - i) * 1000,
@@ -1153,7 +1169,7 @@ void main() {
           bookKey: '本地${_seriesFreeSuffix(i)}',
           title: '本地${_seriesFreeSuffix(i)}',
           epubPath: '/abs/local$i.epub',
-          extractDir: '/abs/local$i',
+          extractDir: rootRegistry.toStored('/abs/local$i'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: now - (10 - i) * 1000,
@@ -1175,7 +1191,7 @@ void main() {
         bookKey: '对端旧书',
         title: '对端旧书',
         epubPath: '/abs/peer.epub',
-        extractDir: '/abs/peer',
+        extractDir: rootRegistry.toStored('/abs/peer'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: yearsAgo,
@@ -1183,10 +1199,10 @@ void main() {
     );
     books.add(readingBook('对端旧书', '对端旧书', position: 0));
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('peer-video'),
         title: Value('对端旧视频'),
-        videoPath: Value('/abs/peer.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/peer.mp4')),
         importedAt: Value(yearsAgo),
       ),
     );
@@ -1215,7 +1231,7 @@ void main() {
         bookKey: '新书A',
         title: '新书A',
         epubPath: '/abs/a.epub',
-        extractDir: '/abs/a',
+        extractDir: rootRegistry.toStored('/abs/a'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: now,
@@ -1292,7 +1308,7 @@ void main() {
       WidgetTester tester,
     ) async {
       useSize(tester, Size(width, 800));
-      await appModel.setReadingGoalDailyChars(30000);
+      await appModel.prefsRepo.setReadingGoalDailyChars(30000);
       // 窄网格里学习头部行挂在「今日」2×1（满宽一行高）。
       await storeHomeLayout(
         compact: const <HomeWidgetItem>[
@@ -1556,27 +1572,25 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 900));
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('v-known'),
         title: Value('知道时长的视频'),
-        videoPath: Value('/abs/known.mp4'),
-        lastPositionMs: Value(600000),
-        lastPlayedAt: Value(2),
+        videoPath: Value(rootRegistry.toStored('/abs/known.mp4')),
       ),
     );
+    await seedVideoProgress(db, 'v-known', positionMs: 600000, playedAt: 2);
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('v-unknown'),
         title: Value('不知道时长的视频'),
-        videoPath: Value('/abs/unknown.mp4'),
-        lastPositionMs: Value(754000),
-        lastPlayedAt: Value(1),
+        videoPath: Value(rootRegistry.toStored('/abs/unknown.mp4')),
       ),
     );
+    await seedVideoProgress(db, 'v-unknown', positionMs: 754000, playedAt: 1);
     final int now = DateTime.now().millisecondsSinceEpoch;
     await db.upsertVideoFileSpec(
       VideoFileSpecsCompanion.insert(
-        filePath: '/abs/known.mp4',
+        filePath: rootRegistry.toStored('/abs/known.mp4'),
         fileSizeBytes: 1,
         fileModifiedAt: now,
         probedAt: now,
@@ -1768,11 +1782,11 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('continue-landscape'),
         title: const Value('在看的横版视频'),
-        videoPath: const Value('/abs/continue-landscape.mp4'),
-        coverPath: Value(cover.path),
-        lastPositionMs: const Value(60000),
+        videoPath: Value(rootRegistry.toStored('/abs/continue-landscape.mp4')),
+        coverPath: Value(rootRegistry.toStored(cover.path)),
       ),
     );
+    await seedVideoProgress(db, 'continue-landscape', positionMs: 60000);
     // 书A 最近读 → 主角卡；横版视频与书B 进横滑行。
     final MediaItem book = readingBook('书A', '书A', position: 30);
     final MediaItem other = readingBook('书B', '书B', position: 60);
@@ -1850,17 +1864,20 @@ void main() {
       e1: VideoBooksCompanion(
         bookUid: const Value('e1'),
         title: const Value('S01E01'),
-        videoPath: const Value('/abs/e1.mp4'),
-        coverPath: Value(frame.path),
-        lastPositionMs: const Value(60000),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
+        coverPath: Value(rootRegistry.toStored(frame.path)),
       ),
-      e2: const VideoBooksCompanion(
+      e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
-        videoPath: Value('/abs/e2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
+      e1PositionMs: 60000,
     );
-    await db.updateMediaCollectionCoverPath(cid, poster.path);
+    await db.updateMediaCollectionCoverPath(
+      cid,
+      rootRegistry.toStored(poster.path),
+    );
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
     await settleCoverProbes(tester);
@@ -1892,19 +1909,19 @@ void main() {
       e1: VideoBooksCompanion(
         bookUid: const Value('e1'),
         title: const Value('S01E01'),
-        videoPath: const Value('/abs/e1.mp4'),
-        coverPath: Value(frame.path),
-        lastPositionMs: const Value(60000),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
+        coverPath: Value(rootRegistry.toStored(frame.path)),
       ),
-      e2: const VideoBooksCompanion(
+      e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
-        videoPath: Value('/abs/e2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
+      e1PositionMs: 60000,
     );
     await db.updateMediaCollectionCoverPath(
       cid,
-      '${storeDir.path}/gone/poster.png',
+      rootRegistry.toStored('${storeDir.path}/gone/poster.png'),
     );
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
@@ -1967,11 +1984,11 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('hero-landscape'),
         title: const Value('横版主角'),
-        videoPath: const Value('/abs/hero-landscape.mp4'),
-        coverPath: Value(frame.path),
-        lastPositionMs: const Value(60000),
+        videoPath: Value(rootRegistry.toStored('/abs/hero-landscape.mp4')),
+        coverPath: Value(rootRegistry.toStored(frame.path)),
       ),
     );
+    await seedVideoProgress(db, 'hero-landscape', positionMs: 60000);
     await pumpDecoded(tester, buildApp());
 
     expect(tester.takeException(), isNull);
@@ -2006,17 +2023,20 @@ void main() {
       e1: VideoBooksCompanion(
         bookUid: const Value('e1'),
         title: const Value('S01E01'),
-        videoPath: const Value('/abs/e1.mp4'),
-        coverPath: Value(frame.path),
-        lastPositionMs: const Value(60000),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
+        coverPath: Value(rootRegistry.toStored(frame.path)),
       ),
-      e2: const VideoBooksCompanion(
+      e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
-        videoPath: Value('/abs/e2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
+      e1PositionMs: 60000,
     );
-    await db.updateMediaCollectionCoverPath(cid, poster.path);
+    await db.updateMediaCollectionCoverPath(
+      cid,
+      rootRegistry.toStored(poster.path),
+    );
     await pumpDecoded(tester, buildApp());
 
     expect(tester.takeException(), isNull);
@@ -2035,19 +2055,22 @@ void main() {
     final List<String> syncCalls = <String>[];
     final List<String> asyncProbes = <String>[];
     final int cid = await seedCollectionTwoEpisodes(
-      e1: const VideoBooksCompanion(
+      e1: VideoBooksCompanion(
         bookUid: Value('e1'),
         title: Value('S01E01'),
-        videoPath: Value('/abs/e1.mp4'),
-        lastPositionMs: Value(60000),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
       ),
-      e2: const VideoBooksCompanion(
+      e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
-        videoPath: Value('/abs/e2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
+      e1PositionMs: 60000,
     );
-    await db.updateMediaCollectionCoverPath(cid, netPoster);
+    await db.updateMediaCollectionCoverPath(
+      cid,
+      rootRegistry.toStored(netPoster),
+    );
 
     final Zone outer = Zone.current;
     await IOOverrides.runZoned<Future<void>>(
@@ -2151,10 +2174,14 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value('ep$i'),
           title: Value('E$i'),
-          videoPath: Value('/abs/ep$i.mp4'),
-          lastPositionMs: Value(i == 12 ? 60000 : 1400000),
-          completedAt: i < 12 ? Value(DateTime.now()) : const Value(null),
+          videoPath: Value(rootRegistry.toStored('/abs/ep$i.mp4')),
         ),
+      );
+      await seedVideoProgress(
+        db,
+        'ep$i',
+        positionMs: i == 12 ? 60000 : 1400000,
+        completedAt: i < 12 ? DateTime.now() : null,
       );
       await db.addToCollection(cid, MediaKind.video, 'ep$i');
     }
@@ -2204,17 +2231,17 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 900));
     final int cid = await seedCollectionTwoEpisodes(
-      e1: const VideoBooksCompanion(
+      e1: VideoBooksCompanion(
         bookUid: Value('e1'),
         title: Value('S01E01'),
-        videoPath: Value('/abs/e1.mp4'),
-        lastPositionMs: Value(60000),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
       ),
-      e2: const VideoBooksCompanion(
+      e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
-        videoPath: Value('/abs/e2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
+      e1PositionMs: 60000,
     );
     final List<(String, int?)> opened = <(String, int?)>[];
     await tester.pumpWidget(
@@ -2281,11 +2308,11 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('local'),
           title: const Value('本地视频'),
-          videoPath: const Value('/abs/local.mp4'),
-          lastPositionMs: const Value(1000),
+          videoPath: Value(rootRegistry.toStored('/abs/local.mp4')),
           importedAt: Value(now - 100000),
         ),
       );
+      await seedVideoProgress(db, 'local', positionMs: 1000);
       final List<String> opened = <String>[];
       await tester.pumpWidget(
         buildApp(
@@ -2493,21 +2520,18 @@ void main() {
       GalgamesCompanion(
         id: Value(id),
         name: Value(name),
-        exePath: Value('/abs/$id.exe'),
-        workdir: const Value('/abs'),
+        exePath: Value(rootRegistry.toStored('/abs/$id.exe')),
+        workdir: Value(rootRegistry.toStored('/abs')),
         addedAt: Value(addedAt.millisecondsSinceEpoch),
-        coverPath: Value(coverPath),
+        coverPath: Value(rootRegistry.toStoredNullable(coverPath)),
       ),
     );
     if (playedAt != null) {
       await db.insertGalgameSession(
-        GalgameSessionsCompanion(
-          gameId: Value(id),
-          startMs: Value(playedAt.millisecondsSinceEpoch - 60000),
-          endMs: Value(playedAt.millisecondsSinceEpoch),
-          durationSeconds: const Value(60),
-          dateKey: Value(FushiTimeFormat.dayKey(playedAt)),
-        ),
+        gameId: id,
+        startMs: playedAt.millisecondsSinceEpoch - 60000,
+        endMs: playedAt.millisecondsSinceEpoch,
+        durationSeconds: 60,
       );
     }
   }
@@ -2517,13 +2541,13 @@ void main() {
     useSize(tester, const Size(1280, 900));
     final DateTime now = DateTime.now();
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('v-1'),
         title: Value('某视频'),
-        videoPath: Value('/abs/v1.mp4'),
-        lastPositionMs: Value(5000),
+        videoPath: Value(rootRegistry.toStored('/abs/v1.mp4')),
       ),
     );
+    await seedVideoProgress(db, 'v-1', positionMs: 5000);
     await seedGame(
       id: 'g-1',
       name: '某游戏',
@@ -2586,15 +2610,15 @@ void main() {
       e1: VideoBooksCompanion(
         bookUid: const Value('e1'),
         title: const Value('S01E01'),
-        videoPath: const Value('/abs/e1.mp4'),
-        lastPositionMs: const Value(1200000),
-        completedAt: Value(DateTime.now()),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
       ),
-      e2: const VideoBooksCompanion(
+      e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
-        videoPath: Value('/abs/e2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
+      e1CompletedAt: DateTime.now(),
+      e1PositionMs: 1200000,
     );
 
     final List<(String, int?)> opened = <(String, int?)>[];
@@ -2642,7 +2666,7 @@ void main() {
           bookKey: k,
           title: k,
           epubPath: '/abs/$k.epub',
-          extractDir: '/abs/$k',
+          extractDir: rootRegistry.toStored('/abs/$k'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: now - 60000,
@@ -2741,17 +2765,17 @@ void main() {
       e1: VideoBooksCompanion(
         bookUid: const Value('e1'),
         title: const Value('S01E01'),
-        videoPath: const Value('/abs/e1.mp4'),
-        lastPositionMs: const Value(1200000),
-        completedAt: Value(DateTime.now()),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
       ),
       e2: VideoBooksCompanion(
         bookUid: const Value('e2'),
         title: const Value('S01E02'),
-        videoPath: const Value('/abs/e2.mp4'),
-        lastPositionMs: const Value(1300000),
-        completedAt: Value(DateTime.now()),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
+      e1CompletedAt: DateTime.now(),
+      e1PositionMs: 1200000,
+      e2CompletedAt: DateTime.now(),
+      e2PositionMs: 1300000,
     );
 
     await tester.pumpWidget(buildApp());
@@ -2892,7 +2916,7 @@ void main() {
   ) async {
     dashboardLayout = ShellContentLayout.collage;
     useSize(tester, const Size(1280, 900));
-    await appModel.setReadingGoalDailyChars(1000);
+    await appModel.prefsRepo.setReadingGoalDailyChars(1000);
     // 今天读 800 字 / 10 分钟（seedSampleData）。
     await seedSampleData();
     await tester.pumpWidget(buildApp());
@@ -2972,7 +2996,7 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('t', StudyGoalId.total, 20),
       goalRecord('c', StudyGoalId.chars, 500),
       goalRecord('m', StudyGoalId.mined, 5),
@@ -2985,7 +3009,7 @@ void main() {
       ),
       goalRecord('w', StudyGoalId.chars, 5000, period: StudyGoalPeriod.weekly),
     ]);
-    await appModel.setHomeTodayLayout(StudyGoalTodayLayout.overview);
+    await appModel.prefsRepo.setHomeTodayLayout(StudyGoalTodayLayout.overview);
     await storeHomeLayout(
       wide: const <HomeWidgetItem>[
         HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(3, 3)),
@@ -3072,11 +3096,11 @@ void main() {
   testWidgets('今日格总览版式：格子矮时只列放得下的几条 + 「还有 N 个」', (WidgetTester tester) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       for (int i = 0; i < 6; i++)
         goalRecord('g$i', StudyGoalId.total, 20 + i * 10),
     ]);
-    await appModel.setHomeTodayLayout(StudyGoalTodayLayout.overview);
+    await appModel.prefsRepo.setHomeTodayLayout(StudyGoalTodayLayout.overview);
     await storeHomeLayout(
       wide: const <HomeWidgetItem>[
         HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(2, 1)),
@@ -3121,11 +3145,11 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('c', StudyGoalId.chars, 500),
       goalRecord('t', StudyGoalId.total, 20),
     ]);
-    await appModel.setHomeTodayMainGoal('c');
+    await appModel.prefsRepo.setHomeTodayMainGoal('c');
     await storeHomeLayout(
       wide: const <HomeWidgetItem>[
         HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(3, 2)),
@@ -3177,7 +3201,7 @@ void main() {
     useSize(tester, const Size(1280, 900));
     await prefs.setDefaultContentLanguage('ja');
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('jd', StudyGoalId.chars, 500, language: 'ja'),
       goalRecord(
         'jw',
@@ -3253,7 +3277,7 @@ void main() {
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
     expect(tester.takeException(), isNull);
-    expect(appModel.studyGoals, isEmpty);
+    expect(appModel.prefsRepo.studyGoals, isEmpty);
     expect(
       find.byKey(const ValueKey<String>('home-today-goal-pager')),
       findsNothing,
@@ -3268,7 +3292,7 @@ void main() {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
     // 删光目标 = 写入空表：与新装同一个空状态。
-    await appModel.setStudyGoals(const <StudyGoal>[]);
+    await appModel.prefsRepo.setStudyGoals(const <StudyGoal>[]);
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
     expect(find.text(t.stat_goal_set), findsOneWidget);
@@ -3304,7 +3328,7 @@ void main() {
     await pumpSheet(tester);
 
     expect(tester.takeException(), isNull);
-    final StudyGoal saved = appModel.studyGoals.single;
+    final StudyGoal saved = appModel.prefsRepo.studyGoals.single;
     expect(saved.metric, StudyGoalId.chars);
     expect(saved.period, StudyGoalPeriod.daily);
     expect(saved.language, isNull);
@@ -3325,12 +3349,12 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('t', StudyGoalId.total, 20),
       goalRecord('m', StudyGoalId.mined, 5),
       goalRecord('c', StudyGoalId.chars, 1000),
     ]);
-    await appModel.setHomeTodayMainGoal('t');
+    await appModel.prefsRepo.setHomeTodayMainGoal('t');
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
 
@@ -3364,14 +3388,14 @@ void main() {
       tester.widget<Semantics>(page('m')).properties.label,
       contains('0 / 5'),
     );
-    expect(appModel.homeTodayPageGoal, 'm');
-    expect(appModel.homeTodayMainGoal, 't');
+    expect(appModel.prefsRepo.homeTodayPageGoal, 'm');
+    expect(appModel.prefsRepo.homeTodayMainGoal, 't');
   });
 
   testWidgets('今日格「左右滑动」：缺省只翻每日目标，选「全部目标」后周目标也进来', (WidgetTester tester) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('d', StudyGoalId.total, 20),
       goalRecord('w', StudyGoalId.chars, 5000, period: StudyGoalPeriod.weekly),
     ]);
@@ -3392,7 +3416,7 @@ void main() {
       findsNothing,
     );
 
-    await appModel.setHomeTodaySwipeGoals(StudyGoalSwipeScope.all);
+    await appModel.prefsRepo.setHomeTodaySwipeGoals(StudyGoalSwipeScope.all);
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
     expect(tester.takeException(), isNull);
@@ -3407,7 +3431,7 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('d', StudyGoalId.total, 20),
       goalRecord('w', StudyGoalId.chars, 5000, period: StudyGoalPeriod.weekly),
       goalRecord(
@@ -3417,8 +3441,8 @@ void main() {
         period: StudyGoalPeriod.monthly,
       ),
     ]);
-    await appModel.setHomeTodayMainGoal('w');
-    expect(appModel.homeTodaySwipeGoals, StudyGoalSwipeScope.daily);
+    await appModel.prefsRepo.setHomeTodayMainGoal('w');
+    expect(appModel.prefsRepo.homeTodaySwipeGoals, StudyGoalSwipeScope.daily);
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
     expect(tester.takeException(), isNull);
@@ -3445,8 +3469,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     expect(page('d'), findsOneWidget);
     // 拍板 pr3980-today-main-goal-vs-swipe-page：滑动只记当前页，不改主目标。
-    expect(appModel.homeTodayPageGoal, 'd');
-    expect(appModel.homeTodayMainGoal, 'w');
+    expect(appModel.prefsRepo.homeTodayPageGoal, 'd');
+    expect(appModel.prefsRepo.homeTodayMainGoal, 'w');
 
     // 重建（重开首页）后停在滑到的每日目标，周主目标仍在页里、滑得回去。
     await tester.pumpWidget(buildApp());
@@ -3463,17 +3487,17 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
     expect(page('w'), findsOneWidget);
-    expect(appModel.homeTodayPageGoal, 'w');
-    expect(appModel.homeTodayMainGoal, 'w');
+    expect(appModel.prefsRepo.homeTodayPageGoal, 'w');
+    expect(appModel.prefsRepo.homeTodayMainGoal, 'w');
   });
 
   testWidgets('今日格目标翻页：点按格子进「目标」设置子页', (WidgetTester tester) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('r', StudyGoalId.reading, 20),
     ]);
-    await appModel.setHomeTodayMainGoal('r');
+    await appModel.prefsRepo.setHomeTodayMainGoal('r');
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
 
@@ -3525,11 +3549,11 @@ void main() {
     // 与真实 app 一样：偏好变更转发成 AppModel 通知（首页 ref.watch 靠它重建）。
     appModel.forwardPreferenceChangesForTesting();
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('t', StudyGoalId.total, 20),
       goalRecord('c', StudyGoalId.chars, 1000),
     ]);
-    await appModel.setHomeTodayMainGoal('t');
+    await appModel.prefsRepo.setHomeTodayMainGoal('t');
     await storeHomeLayout(
       wide: const <HomeWidgetItem>[
         HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(3, 2)),
@@ -3558,7 +3582,7 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
-    expect(appModel.homeTodayPageGoal, 'c');
+    expect(appModel.prefsRepo.homeTodayPageGoal, 'c');
     // 当前页写穿偏好（真 DB isolate）后才通知：真实事件循环里等写完，再走一帧
     // 让首页按新当前页重建。
     await tester.runAsync(
@@ -3582,10 +3606,10 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('w', StudyGoalId.chars, 5000, period: StudyGoalPeriod.weekly),
     ]);
-    await appModel.setHomeTodayMainGoal('w');
+    await appModel.prefsRepo.setHomeTodayMainGoal('w');
     await storeHomeLayout(
       wide: const <HomeWidgetItem>[
         HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(3, 2)),
@@ -3651,7 +3675,7 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord(
         'w',
         StudyGoalId.chars,
@@ -3660,7 +3684,7 @@ void main() {
         language: 'ja',
       ),
     ]);
-    await appModel.setHomeTodayMainGoal('w');
+    await appModel.prefsRepo.setHomeTodayMainGoal('w');
     await prefs.setDefaultContentLanguage('ja');
     await storeHomeLayout(
       wide: const <HomeWidgetItem>[
@@ -3719,7 +3743,7 @@ void main() {
   testWidgets('今日格周目标今天休息：内环淡下去写「休息日」，大字回到本周数值', (WidgetTester tester) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       StudyGoal(
         id: 'w',
         metric: StudyGoalId.chars,
@@ -3728,7 +3752,7 @@ void main() {
         activeWeekdays: notToday(),
       ),
     ]);
-    await appModel.setHomeTodayMainGoal('w');
+    await appModel.prefsRepo.setHomeTodayMainGoal('w');
     await storeHomeLayout(
       wide: const <HomeWidgetItem>[
         HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(3, 2)),
@@ -3768,12 +3792,12 @@ void main() {
     // 与真实 app 一样：偏好变更转发成 AppModel 通知（首页 ref.watch 靠它重建）。
     appModel.forwardPreferenceChangesForTesting();
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('t', StudyGoalId.total, 20),
       goalRecord('m', StudyGoalId.mined, 5),
       goalRecord('c', StudyGoalId.chars, 1000),
     ]);
-    await appModel.setHomeTodayMainGoal('t');
+    await appModel.prefsRepo.setHomeTodayMainGoal('t');
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
     Finder page(String id) =>
@@ -3781,7 +3805,7 @@ void main() {
     expect(page('t'), findsOneWidget);
 
     // 别处（设置页）改主目标：不重开首页，翻页直接跳过去。
-    await appModel.setHomeTodayMainGoal('c');
+    await appModel.prefsRepo.setHomeTodayMainGoal('c');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
     expect(tester.takeException(), isNull);
@@ -3789,12 +3813,12 @@ void main() {
     expect(page('t'), findsNothing);
 
     // 删掉排在前面的目标：页号变了，显示的仍是同一条主目标。
-    await appModel.removeStudyGoal('t');
+    await appModel.prefsRepo.removeStudyGoal('t');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
     expect(tester.takeException(), isNull);
     expect(page('c'), findsOneWidget);
-    expect(appModel.homeTodayMainGoal, 'c');
+    expect(appModel.prefsRepo.homeTodayMainGoal, 'c');
   });
 
   testWidgets('设置「你的目标」：删除立即生效，提示条「撤销」把目标放回原位', (WidgetTester tester) async {
@@ -3802,12 +3826,12 @@ void main() {
     // 与真实 app 一样：偏好变更转发成 AppModel 通知（首页 ref.watch 靠它重建）。
     appModel.forwardPreferenceChangesForTesting();
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('t', StudyGoalId.total, 20),
       goalRecord('m', StudyGoalId.mined, 5),
       goalRecord('c', StudyGoalId.chars, 1000),
     ]);
-    await appModel.setHomeTodayMainGoal('t');
+    await appModel.prefsRepo.setHomeTodayMainGoal('t');
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
     await tester.tap(find.byKey(const ValueKey<String>('home-today-goal-t')));
@@ -3833,7 +3857,10 @@ void main() {
     await pumpSheet(tester);
 
     expect(tester.takeException(), isNull);
-    expect(appModel.studyGoals.map((StudyGoal g) => g.id), <String>['t', 'c']);
+    expect(appModel.prefsRepo.studyGoals.map((StudyGoal g) => g.id), <String>[
+      't',
+      'c',
+    ]);
     expect(
       find.byKey(const ValueKey<String>('study-goal-row-m')),
       findsNothing,
@@ -3848,7 +3875,7 @@ void main() {
     );
     await pumpSheet(tester);
     expect(tester.takeException(), isNull);
-    expect(appModel.studyGoals.map((StudyGoal g) => g.id), <String>[
+    expect(appModel.prefsRepo.studyGoals.map((StudyGoal g) => g.id), <String>[
       't',
       'm',
       'c',
@@ -3863,8 +3890,8 @@ void main() {
     useSize(tester, const Size(1280, 900));
     appModel.forwardPreferenceChangesForTesting();
     await seedSampleData();
-    await appModel.setSrsMiningTarget(SrsMiningTarget.anki);
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.anki);
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('t', StudyGoalId.total, 20),
       goalRecord('r', StudyGoalId.reviews, 50),
     ]);
@@ -3920,19 +3947,45 @@ void main() {
 
   test('复习目标隐藏原因：复习模块关着优先，其次卡发往 Anki', () {
     expect(
-      studyGoalReviewsHiddenFor(srsModuleEnabled: false, miningToAnki: false),
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: false,
+        destination: const ReviewDestination(),
+      ),
       StudyGoalReviewsHidden.srsModuleOff,
     );
     expect(
-      studyGoalReviewsHiddenFor(srsModuleEnabled: false, miningToAnki: true),
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: false,
+        destination: const AnkiDestination(),
+      ),
       StudyGoalReviewsHidden.srsModuleOff,
     );
     expect(
-      studyGoalReviewsHiddenFor(srsModuleEnabled: true, miningToAnki: true),
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: true,
+        destination: const AnkiDestination(),
+      ),
       StudyGoalReviewsHidden.cardsGoToAnki,
     );
     expect(
-      studyGoalReviewsHiddenFor(srsModuleEnabled: true, miningToAnki: false),
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: true,
+        destination: const ReviewDestination(),
+      ),
+      isNull,
+    );
+    expect(
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: true,
+        destination: const PairedHostDestination(reviewsInFushi: false),
+      ),
+      StudyGoalReviewsHidden.cardsGoToAnki,
+    );
+    expect(
+      studyGoalReviewsHiddenFor(
+        srsModuleEnabled: true,
+        destination: const PairedHostDestination(reviewsInFushi: true),
+      ),
       isNull,
     );
   });
@@ -3941,7 +3994,7 @@ void main() {
     // 高窗口：趋势栏（含「分析」折叠区）整列都建出来。
     useSize(tester, const Size(1280, 3200));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('c', StudyGoalId.chars, 1000),
     ]);
     await tester.pumpWidget(buildApp());
@@ -3956,12 +4009,13 @@ void main() {
     await pumpSheet(tester);
     // 统计页经 DB isolate 载入：真实事件循环里等到「分析」折叠头出现。
     final Finder fold = find.text(t.stat_analysis);
-    for (int i = 0; i < 30 && fold.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-    }
+    await pumpRealUntil(
+      tester,
+      () => fold.evaluate().isNotEmpty,
+      what: 'fold.evaluate().isNotEmpty',
+      realStep: const Duration(milliseconds: 100),
+      pumpStep: const Duration(milliseconds: 100),
+    );
     // 「今天」面板在「分析」折叠区里，先展开。
     await tester.ensureVisible(fold);
     await tester.pump();
@@ -3991,7 +4045,7 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 3200));
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord(
         'm',
         StudyGoalId.chars,
@@ -4024,12 +4078,13 @@ void main() {
     );
     await pumpSheet(tester);
     final Finder fold = find.text(t.stat_analysis);
-    for (int i = 0; i < 30 && fold.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-    }
+    await pumpRealUntil(
+      tester,
+      () => fold.evaluate().isNotEmpty,
+      what: 'fold.evaluate().isNotEmpty',
+      realStep: const Duration(milliseconds: 100),
+      pumpStep: const Duration(milliseconds: 100),
+    );
     await tester.ensureVisible(fold);
     await tester.pump();
     await tester.tap(fold);
@@ -4052,7 +4107,7 @@ void main() {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
     // 从没有目标开始（删光过）：经典外观的「设定目标」入口。
-    await appModel.setStudyGoals(const <StudyGoal>[]);
+    await appModel.prefsRepo.setStudyGoals(const <StudyGoal>[]);
     // 本周一（若今天不是周一）再读 500 字：周目标分子要把它算进去，日目标不算。
     final StatWindow w = StatWindow(DateTime.now());
     final int weekChars = w.weekFromKey == w.todayKey ? 800 : 800 + 500;
@@ -4109,7 +4164,7 @@ void main() {
     await pumpSheet(tester);
 
     expect(tester.takeException(), isNull);
-    final StudyGoal saved = appModel.studyGoals.single;
+    final StudyGoal saved = appModel.prefsRepo.studyGoals.single;
     expect(saved.period, StudyGoalPeriod.weekly);
     expect(saved.target, 2000);
     // 周目标不是经典外观 → 今日格换成目标页，进度按本周字数。
@@ -4129,7 +4184,7 @@ void main() {
     useSize(tester, const Size(1280, 900));
     await prefs.setDefaultContentLanguage('ja');
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord(
         'jw',
         StudyGoalId.chars,
@@ -4246,7 +4301,7 @@ void main() {
     useSize(tester, const Size(1280, 900));
     await prefs.setDefaultContentLanguage('ja');
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       // 日语：两条每日 + 一条每周 + 一条每月（多于三条只画前三条）。
       goalRecord(
         'jm',
@@ -4335,7 +4390,7 @@ void main() {
     useSize(tester, const Size(1280, 900));
     await prefs.setDefaultContentLanguage('ja');
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('jd', StudyGoalId.chars, 1000, language: 'ja'),
       goalRecord('jl', StudyGoalId.listening, 60, language: 'ja'),
       goalRecord('zd', StudyGoalId.chars, 2000, language: 'zh'),
@@ -4532,7 +4587,7 @@ void main() {
     useSize(tester, const Size(1280, 900));
     await prefs.setDefaultContentLanguage('ja');
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('jd', StudyGoalId.chars, 1000, language: 'ja'),
       goalRecord('jl', StudyGoalId.listening, 30, language: 'ja'),
       goalRecord('zd', StudyGoalId.chars, 2000, language: 'zh'),
@@ -4590,7 +4645,10 @@ void main() {
     );
     await pumpDashboard(tester);
     expect(tester.takeException(), isNull);
-    expect(appModel.homeWidgetLayout.wide!.single.goals, <String>['zd', 'jl']);
+    expect(appModel.prefsRepo.homeWidgetLayout.wide!.single.goals, <String>[
+      'zd',
+      'jl',
+    ]);
 
     final Finder card = find.byKey(
       const ValueKey<String>('home-language-goals-card/ja'),
@@ -4631,7 +4689,7 @@ void main() {
     useSize(tester, const Size(1280, 900));
     await prefs.setDefaultContentLanguage('ja');
     await seedSampleData();
-    await appModel.setStudyGoals(<StudyGoal>[
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
       goalRecord('jd', StudyGoalId.chars, 1000, language: 'ja'),
       goalRecord('jl', StudyGoalId.listening, 30, language: 'ja'),
     ]);
@@ -4788,7 +4846,7 @@ void main() {
     );
     await pumpDashboard(tester);
     expect(tester.takeException(), isNull);
-    final List<HomeWidgetItem> wide = appModel.homeWidgetLayout.wide!;
+    final List<HomeWidgetItem> wide = appModel.prefsRepo.homeWidgetLayout.wide!;
     expect(
       wide
           .where((HomeWidgetItem e) => e.kind == HomeWidgetKind.languageGoals)
@@ -4840,20 +4898,20 @@ void main() {
       findsNothing,
     );
     expect(enter, findsOneWidget);
-    expect(appModel.homeWidgetLayout.wide, custom);
+    expect(appModel.prefsRepo.homeWidgetLayout.wide, custom);
   });
 
   testWidgets('焦点可遍历：Tab 能落到主角卡（整卡是唯一停靠点）与横滑行封面卡', (WidgetTester tester) async {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/second'),
         title: Value('第二个在看的视频'),
-        videoPath: Value('/abs/second.mp4'),
-        lastPositionMs: Value(30000),
+        videoPath: Value(rootRegistry.toStored('/abs/second.mp4')),
       ),
     );
+    await seedVideoProgress(db, 'video/second', positionMs: 30000);
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
     expect(rowCards(), findsOneWidget);
@@ -5421,7 +5479,7 @@ void main() {
                 bookKey: '新书$i',
                 title: '新书$i',
                 epubPath: '/abs/$i.epub',
-                extractDir: '/abs/$i',
+                extractDir: rootRegistry.toStored('/abs/$i'),
                 chapterCount: 1,
                 chaptersJson: '[]',
                 importedAt: now - i * 1000,
@@ -5507,7 +5565,7 @@ void main() {
           bookKey: '新书${_seriesFreeSuffix(i)}',
           title: '新书${_seriesFreeSuffix(i)}',
           epubPath: '/abs/$i.epub',
-          extractDir: '/abs/$i',
+          extractDir: rootRegistry.toStored('/abs/$i'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: now - i * 1000,

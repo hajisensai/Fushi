@@ -16,6 +16,7 @@
 #include "gamescope_overlay.h"
 #include "screen_capture.h"
 #include "screen_ocr_overlay.h"
+#include "fushi_channel_names.h"
 
 struct _FushiFloatingBall {
   FlMethodChannel* channel = nullptr;
@@ -465,7 +466,7 @@ FushiFloatingBall* fushi_floating_ball_new(FlBinaryMessenger* messenger,
   self->screen_ocr = std::make_unique<ScreenOcrOverlay>();
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   self->channel = fl_method_channel_new(
-      messenger, "app.fushi.reader/floating_ball", FL_METHOD_CODEC(codec));
+      messenger, fushi_channels::kFloatingBall, FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(self->channel, MethodCallCb, self,
                                             nullptr);
 

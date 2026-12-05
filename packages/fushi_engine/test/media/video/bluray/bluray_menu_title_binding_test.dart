@@ -52,7 +52,9 @@ void main() {
 
     expect(binding.row, isNull);
     expect(
-      binding.episodes.map((BlurayMenuEpisode e) => e.row.videoPath),
+      binding.episodes.map(
+        (BlurayMenuEpisode e) => rootRegistry.resolveNullable(e.row.videoPath),
+      ),
       <String>[episodePath(disc, 1), episodePath(disc, 2)],
     );
     expect(
@@ -62,7 +64,10 @@ void main() {
     final List<VideoBookRow> after = await VideoBookRepository(db).listAll();
     expect(after.map((VideoBookRow r) => r.bookUid).toSet(), before.toSet());
     expect(
-      after.where((VideoBookRow r) => p.equals(r.videoPath, mpls('00001'))),
+      after.where(
+        (VideoBookRow r) =>
+            p.equals(rootRegistry.localPathOrEmpty(r.videoPath), mpls('00001')),
+      ),
       isEmpty,
     );
   });
@@ -113,7 +118,7 @@ void main() {
     final BlurayMenuTitleBinding binding =
         (await ensureBlurayMenuTitleInLibrary(db, mpls('00002')))!;
     expect(binding.episodes, isEmpty);
-    expect(binding.row!.videoPath, mpls('00002'));
+    expect(rootRegistry.resolveNullable(binding.row!.videoPath), mpls('00002'));
     expect(binding.progressAt(5000), isNull);
     expect(binding.anchorAt(5000), isNull);
     expect(binding.playlistMsOf(binding.row!.bookUid, 5000), isNull);

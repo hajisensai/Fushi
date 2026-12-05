@@ -1,6 +1,6 @@
 // 发现页 / 用户自配服务器的「下载到本机」落点不依赖下载中心已启动。
 //
-// 回归：默认下载根以前只在 `startAnimeDownloadService()` 里赋值，而那条服务只在
+// 回归：默认下载根以前只在 `startDownloadCenter()` 里赋值，而那条服务只在
 // 「浏览」模块启用时才起——iOS 上它恒不可用（App Store 合规），却照样能从自己的
 // Audiobookshelf / OPDS / AList 下载。根是空串 → 落点退化成相对路径
 // `discovery/<kind>`，任务永远失败。

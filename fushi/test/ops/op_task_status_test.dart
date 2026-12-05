@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
-
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -13,6 +12,9 @@ import 'package:fushi/src/ops/ctl_video_player_support.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+
+import '../helpers/memory_prefs.dart';
 
 /// longRunning 操作的状态读数（spec §6.1）：真实描述 + 真实目录装配，状态路由换成
 /// 内存替身（同 METHOD + pattern）。每种状态来源验「进行中 → 非终态」「完成 →
@@ -21,11 +23,19 @@ import 'package:fushi/src/ops/op_routes.dart';
 
 class _FakeApp implements AppModel {
   @override
-  bool moduleEnabled(ModuleId module) => true;
-
-  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('状态测试不应访问 AppModel.${invocation.memberName}');
+
+  @override
+  late final PreferencesRepository prefsRepo = _FakeAppPrefs(fixedTestPrefs());
+}
+
+/// [_FakeApp] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeAppPrefs extends PreferencesRepository {
+  _FakeAppPrefs(super.base) : super.sharing();
+
+  @override
+  bool moduleEnabled(ModuleId module) => true;
 }
 
 class _FakeRef implements WidgetRef {
@@ -53,11 +63,16 @@ class _World {
 
   static Never _missing(String what) => throw CtlFailure.notFound(what);
 
+  /// 下载任务的读数走已迁到 OpSpec 的 `downloads.job.get`（kit.invoke 按声明对象找），
+  /// 替身同样按声明绑。
+  FushiOp downloadGet() => AppDownloadOps.getOne.bind(
+    handler: (OpArgs args) async =>
+        downloads[args.requiredText(DownloadOps.id)] ?? _missing('download'),
+  );
+
   Map<String, _Handler> handlers() => <String, _Handler>{
     'GET /api/admin/video/jobs/:id': (CtlCall c) async =>
         ctlVideoJobJson(videoJobs[c.params['id']!] ?? _missing('job')),
-    'GET /api/admin/downloads/:id': (CtlCall c) async =>
-        downloads[c.params['id']] ?? _missing('download'),
     'GET /api/admin/library/audiobook/tasks/:id': (CtlCall c) async =>
         (libraryTasks.byId(c.params['id']!) ?? _missing('task')).toJson(),
     'GET /api/admin/library/audiobook/jobs/:id': (CtlCall c) async =>
@@ -88,6 +103,8 @@ void main() {
       for (final CtlRoute route in buildDomainOpRoutes(context))
         if (fakes['${route.method} ${route.pattern}'] case final _Handler fake)
           CtlRoute(route.method, route.pattern, fake)
+        else if (identical(route.op?.decl, AppDownloadOps.getOne))
+          world.downloadGet().route
         else
           route,
     ];
@@ -154,7 +171,7 @@ void main() {
     }
   });
 
-  group('下载中心任务（GET /api/admin/downloads/:id）', () {
+  group('下载中心任务（downloads.job.get）', () {
     const String id = 'video.discovery.acquire';
 
     test('入队结果顶层 jobId；active → 非终态，completed → 成功', () async {

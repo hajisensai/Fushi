@@ -36,7 +36,9 @@ workspace:
   - packages/fushi_corpus
   - packages/fushi_dictionary
   - packages/fushi_engine
+  - packages/fushi_failures
   - packages/fushi_ffi_view
+  - packages/fushi_isolate_reply
   - packages/fushi_launch_presence
   - packages/fushi_music
   - packages/fushi_server
@@ -201,6 +203,8 @@ dependency_overrides:
     path: .dart_tool/fushi_patched/gamepads_linux
   image_picker_android:
     path: .dart_tool/fushi_patched/image_picker_android
+  just_audio_media_kit:
+    path: .dart_tool/fushi_patched/just_audio_media_kit
   media_kit:
     path: .dart_tool/fushi_patched/media_kit
   package_info_plus:
@@ -211,11 +215,12 @@ dependency_overrides:
     path: .dart_tool/fushi_patched/permission_handler_android
   url_launcher_android:
     path: .dart_tool/fushi_patched/url_launcher_android
-  # fushi-subtitles 同仓同 sha 的三个包一起指向打过补丁的那份仓库副本（只钉一份，
-  # 否则同一份算法会被解析成两个副本）。sha 以 ci/patches/git/fushi-subtitles-<sha>/
-  # 的目录名为准，必须与 fushi/pubspec.yaml、packages/fushi_engine/pubspec.yaml、
-  # packages/fushi_server/pubspec.yaml 里 git 依赖的 ref 逐字一致
-  # （git_dep_sha_single_source_guard_test.dart）。fushi_asr_subtitles 的 pubspec 把
+  # fushi-subtitles 同仓同 sha 的三个包一起指向打过补丁的那份仓库副本——这里就是
+  # Dart 侧唯一的版本来源：sha 是 ci/patches/git/fushi-subtitles-<sha>/ 的目录名，
+  # 仓库地址在 ci/patches/git.urls；成员 pubspec 只写 `fushi_asr_*: any`，不得再写
+  # git 源（否则同一份算法会被解析成两个副本）。Rust 侧 native/*/Cargo.toml 的 rev 与
+  # 两份 Cargo.lock 必须是同一 sha（git_dep_sha_single_source_guard_test.dart）。
+  # 升级只跑一条命令：`dart fushi/tool/bump_git_dep.dart fushi-subtitles <sha>`。fushi_asr_subtitles 的 pubspec 把
   # fushi_asr_core 写成 `^0.1.0`（上游 workspace 里靠 workspace 解析），单包引进来时
   # pub 会去 pub.dev 找（那儿没有，publish_to: none）——这里的 override 同时解决它。
   fushi_asr_core:

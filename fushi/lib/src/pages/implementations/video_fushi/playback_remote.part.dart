@@ -102,7 +102,7 @@ class _VideoPagePlaybackRemote
   }
 
   void _requireLocalVideo(String what) {
-    if (_state._isRemote || _state._currentVideoPath == null) {
+    if (_state._backend.remote != null || _state._currentVideoPath == null) {
       throw VideoRemoteFailure('unsupported', '$what只支持本机视频文件');
     }
   }
@@ -190,7 +190,8 @@ class _VideoPagePlaybackRemote
   @override
   Future<VideoRemoteSubtitleState> subtitleState() async {
     final VideoPlayerController controller = _requireController();
-    final bool remote = _state._isRemote;
+    final bool remote = _state._backend.remote != null;
+    final VideoEpisodeSession session = _state._episodeSlot.current;
     if (!remote) {
       // 打开设置面板「字幕」分类时的同一条枚举（按视频路径缓存，只跑一次）。
       await _state._ensureSubtitleMenuSourcesLoaded();
@@ -204,7 +205,9 @@ class _VideoPagePlaybackRemote
                 row.track,
             ]
           : <VideoRemoteSubtitleTrack>[
-              for (final SubtitleSource source in _state._menuSubtitleSources)
+              for (final SubtitleSource source in _state._menuSubtitleSourcesOf(
+                session,
+              ))
                 VideoRemoteSubtitleTrack(
                   source: source.toPersistedValue(),
                   label: source.label,
@@ -229,7 +232,8 @@ class _VideoPagePlaybackRemote
       primarySource: primary,
       secondarySource: secondary,
       remote: remote,
-      asrAvailable: _state._canResolveSubtitleTimingAudio && isAsrSupported,
+      asrAvailable:
+          _state._canResolveSubtitleTimingAudioOf(session) && isAsrSupported,
       alignAvailable: _state._currentVideoPath != null,
       clipAvailable: !remote && _state._currentVideoPath != null,
     );
@@ -291,7 +295,7 @@ class _VideoPagePlaybackRemote
       );
     }
     for (final RemoteVideoEmbeddedSubtitleTrack track
-        in _state._remoteEmbeddedSubtitleTracks) {
+        in _state._episode.remoteEmbeddedSubtitleTracks) {
       final String source = _state._remoteEmbeddedSubtitleSource(track);
       final bool selectable = _state._remoteEmbeddedTrackSelectable(track);
       rows.add(
@@ -345,10 +349,11 @@ class _VideoPagePlaybackRemote
 
   /// 本地视频的可选字幕源里找 [source]（持久化值）。
   Future<SubtitleSource> _menuSource(String source) async {
+    final VideoEpisodeSession session = _state._episodeSlot.current;
     await _state._ensureSubtitleMenuSourcesLoaded();
-    final SubtitleSource? found = _state._menuSubtitleSources.firstWhereOrNull(
-      (SubtitleSource s) => s.toPersistedValue() == source,
-    );
+    final SubtitleSource? found = _state
+        ._menuSubtitleSourcesOf(session)
+        .firstWhereOrNull((SubtitleSource s) => s.toPersistedValue() == source);
     if (found == null) {
       throw VideoRemoteFailure('not_found', '没有字幕轨 $source（video subs 查看）');
     }
@@ -375,7 +380,7 @@ class _VideoPagePlaybackRemote
     if (_state._subtitleLoadingShown) {
       throw const VideoRemoteFailure('busy', '字幕正在加载，稍后再试');
     }
-    if (_state._isRemote) {
+    if (_state._backend.remote != null) {
       await _selectRemoteSubtitle(
         controller,
         source,
@@ -445,12 +450,12 @@ class _VideoPagePlaybackRemote
       throw const VideoRemoteFailure('unsupported', '光盘菜单阶段不能切字幕');
     }
     if (secondary) {
-      await (_state._isRemote
+      await (_state._backend.remote != null
           ? _state._clearRemoteSecondarySubtitle(controller)
           : _state._selectSecondarySubtitleOff(controller));
     } else {
       // 字幕面板「关闭」行同一入口（远端只清内存，本地持久化关闭哨兵）。
-      await (_state._isRemote
+      await (_state._backend.remote != null
           ? _state._clearRemoteSubtitle(controller)
           : _state._selectSubtitleOff(controller));
     }
@@ -465,7 +470,7 @@ class _VideoPagePlaybackRemote
     if (subtitleFormatForPath(path) == null) {
       throw VideoRemoteFailure('unsupported', '不支持的字幕格式：${p.extension(path)}');
     }
-    if (_state._webMode) {
+    if (_state._backend.rendersInWebPage) {
       // 网页档：登记成站点视频的一条轨（主 / 副字幕都可），与面板「导入字幕文件」同一条链路。
       final List<_VideoOsdMessage> osd = <_VideoOsdMessage>[];
       final String? done = await _collectingOsd(
@@ -477,7 +482,7 @@ class _VideoPagePlaybackRemote
       }
       return done;
     }
-    final bool remote = _state._isRemote;
+    final bool remote = _state._backend.remote != null;
     if (!remote && _state._currentVideoPath == null) {
       throw const VideoRemoteFailure('unsupported', '当前视频没有可挂字幕的本机文件');
     }
@@ -503,10 +508,8 @@ class _VideoPagePlaybackRemote
     final String? current = secondary
         ? _state._currentSecondarySubtitleSource
         : _state._currentSubtitleSource;
-    if (current == null ||
-        SubtitleSource.isOff(current) ||
-        SubtitleSource.isEmbeddedPersisted(current) ||
-        p.basename(current) != p.basename(path)) {
+    if (SubtitleTrackRef.parse(current) is! SubtitleTrackFile ||
+        p.basename(current!) != p.basename(path)) {
       throw VideoRemoteFailure('failed', _failureText(osd, '字幕没有导入'));
     }
     return current;
@@ -572,7 +575,9 @@ class _VideoPagePlaybackRemote
     if (job.cancelRequested) {
       throw const VideoRemoteFailure('cancelled', '已取消');
     }
-    if (after != null && after != before && !SubtitleSource.isOff(after)) {
+    if (after != null &&
+        after != before &&
+        SubtitleTrackRef.parse(after) is! SubtitleTrackOff) {
       return <String, Object?>{'subtitle': after, 'label': p.basename(after)};
     }
     throw VideoRemoteFailure('failed', _failureText(osd, fallback));
@@ -588,7 +593,7 @@ class _VideoPagePlaybackRemote
     // 本地：枚举出的图形轨；远端：可整轨取数的远端图形轨（host 整轨 / 流地址抽取）。
     final Future<void> Function(_GraphicOcrConsentGates consent) run;
     final String label;
-    if (_state._isRemote) {
+    if (_state._backend.remote != null) {
       final _RemoteSubtitleRow row = _remoteRow(controller, source);
       final RemoteVideoEmbeddedSubtitleTrack? track = row.remoteTrack;
       label = row.track.label;
@@ -733,7 +738,7 @@ class _VideoPagePlaybackRemote
         final AppAudiobookTranscriber transcriber = AppAudiobookTranscriber(
           serviceFactory: createAsrTranscriptionService,
           preferredLanguageTag: () =>
-              language ?? _state.appModel.asrTranscribeLanguage,
+              language ?? _state.appModel.prefsRepo.asrTranscribeLanguage,
         );
         final int now = DateTime.now().millisecondsSinceEpoch;
         try {
@@ -922,7 +927,7 @@ class _VideoPagePlaybackRemote
     final AudioCue? cue = resolveVideoLookupAnchorCue(
       currentCue: controller.currentCue,
       cues: controller.miningCues,
-      positionMs: controller.miningPositionMs ?? 0,
+      positionMs: controller.miningPositionMs?.sinkMs ?? 0,
       delayMs: controller.miningDelayMs,
     );
     _state._lastLookupCue = cue;

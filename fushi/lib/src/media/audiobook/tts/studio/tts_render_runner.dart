@@ -162,6 +162,12 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       job.bookKey,
     );
     if (loaded == null) throw const TtsRenderFailure('book_missing');
+    // 独立字幕书由字幕生成的正文不能另配有声书：合成前就拒，不白跑整本再在落库时被拒。
+    try {
+      await AudiobookRepository(appModel.database).requireBodyBook(job.bookKey);
+    } on AudiobookOnGeneratedBodyException {
+      throw const TtsRenderFailure('generated_body');
+    }
     // 选角表 + 系列档案先读：系列用词替换表要改写这次实际念的文字与 cue 文本（文字
     // 变了缓存键 / 章清单键跟着变，受影响的章自然重做）。
     final TtsCastBundle bundle = await loadTtsCastBundle(appModel, job.bookKey);
@@ -290,7 +296,9 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       );
     }
 
-    final Directory persistDir = await AudiobookStorage.ensurePersistDir(
+    // 只取路径不建目录：渲染可能跑好几个小时，书的有声书行要到入库才落库，空的持久目录
+    // 先建出来会被对账当成未登记的孤儿收走（BUG-5825 复审）；入库（[_import]）时才建。
+    final Directory persistDir = await AudiobookStorage.persistDirOf(
       job.bookKey,
     );
     final TtsAudioCache cache = await tts.cache();
@@ -956,7 +964,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
         await service.discard(<String>[audioPath], language);
       } on TtsRenderCancelled {
         rethrow;
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log(
           'TtsRender.verify(${job.bookKey}#${chapter.section})',
           e,
@@ -1027,8 +1035,11 @@ class AppTtsRenderRunner implements TtsRenderRunner {
 
     // 先停掉这本书的播放：句柄不放，持久目录里的旧音频删不掉 / 换不掉。
     await appModel.audiobookSession.stopIfPlayingAny(<String>[job.bookKey]);
+    // 持久目录到这一步才建（见渲染开头）：之后马上写成品、落库。
+    await AudiobookStorage.ensurePersistDir(job.bookKey);
     // 同步语义：持久目录里不在这组里的音频（这本书之前的有声书）一并清掉。
     final List<String> persistedAudio = await AudiobookStorage.syncAudioFiles(
+      contentSink: ManagedLedgerContentSink(db),
       persistDir,
       <String>[
         for (final TtsRenderChapter c in chapters)
@@ -1078,7 +1089,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     await repo.replaceAlignment(
       bookKey: job.bookKey,
       format: 'srt',
-      path: srtPath,
+      path: rootRegistry.toStored(srtPath),
     );
     await repo.replaceAudio(bookKey: job.bookKey, audioPaths: persistedAudio);
     await repo.writeHealth(bookKey: job.bookKey, health: health);
@@ -1091,6 +1102,5 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       audioPaths: persistedAudio,
     );
     await repo.saveCues(bookKey: job.bookKey, cues: cues);
-    await repo.updateHealthOverlay(bookKey: job.bookKey, health: health);
   }
 }

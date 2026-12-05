@@ -120,7 +120,7 @@ void main() {
       expect(body.contains('await _controller?.setSpeed(clamped);'), isTrue);
       expect(body.contains('_queuePersistVideoSpeed(clamped);'), isTrue);
       expect(
-        body.contains('appModel.prefsRepo.setPref(_speedPrefKey, clamped)'),
+        body.contains('value: clamped'),
         isFalse,
         reason: '_setSpeed must not synchronously wait for DB persistence',
       );

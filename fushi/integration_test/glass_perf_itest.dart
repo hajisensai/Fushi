@@ -4,13 +4,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'test_helpers.dart';
 
@@ -29,7 +28,7 @@ void main() {
       tester.element(find.byType(MaterialApp).first),
     );
     final AppModel appModel = container.read(appProvider);
-    await appModel.setExperimentalFocusNavigationEnabled(true);
+    await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
     await _settle(tester, 2000);
     final FocusDriver driver = FocusDriver(tester);
     final double refresh = tester.view.display.refreshRate > 0
@@ -56,7 +55,7 @@ void main() {
         await _settle(tester, 1500);
         final String tag =
             'r$round/${config.name} '
-            'resolved=${appModel.glassMaterial.name}';
+            'resolved=${appModel.themeNotifier.glassMaterial.name}';
 
         await _measure(tester, '$tag nav', budgetMs, () async {
           final List<Finder> targets = findPrimaryNavigationTargets();

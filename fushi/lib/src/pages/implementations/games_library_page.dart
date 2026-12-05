@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
+
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_continue_blocks.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart';
@@ -16,10 +20,6 @@ import 'package:fushi_engine/media/identity/pending_identity.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
-import 'dart:async';
-import 'dart:io';
-import 'dart:math' as math;
-
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_grid.dart';
 import 'package:fushi/src/utils/components/library_reorder.dart';
@@ -32,7 +32,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/implementations/collection_management_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
-
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/shortcuts/gamepad_forwarding_action.dart';
@@ -72,10 +71,6 @@ import 'package:fushi/src/mining/galgame_helper_installer.dart';
 import 'package:fushi/src/mining/galgame_japanese_locale.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_play_status_style.dart';
-// 游玩状态文案挪到叶子文件（首页 Apple 版面要用、本文件在大 import 环里），
-// 详情 / 条目菜单等既有调用点照旧从这里拿。
-export 'package:fushi/src/pages/implementations/games/galgame_play_status_style.dart'
-    show galgamePlayStatusLabel;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/mining/galgame_library_query.dart';
@@ -150,6 +145,11 @@ import 'package:fushi/src/utils/components/fushi_divider.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable, WindowSizeClass;
 
+// 游玩状态文案挪到叶子文件（首页 Apple 版面要用、本文件在大 import 环里），
+// 详情 / 条目菜单等既有调用点照旧从这里拿。
+export 'package:fushi/src/pages/implementations/games/galgame_play_status_style.dart'
+    show galgamePlayStatusLabel;
+
 // 游戏进合集（统一媒体库）：mediaType 用 [MediaKind.game]（P5 枚举地基，取代旧
 // 常量 kGameCollectionMediaType）。entryKey = `galgames.id`（添加时刻微秒时间戳
 // 字符串）——**游戏本机局域身份**：与 exe 路径同为本机事实，跨端同步时对端无
@@ -216,7 +216,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
 
   /// 搜索 / 排序 / 筛选视图状态（除搜索词外持久化）。
   late GalgameLibraryView _view = GalgameLibraryView.decode(
-    _appModel.galgameLibraryView,
+    _appModel.prefsRepo.galgameLibraryView,
   );
 
   final TextEditingController _searchController = TextEditingController();
@@ -580,7 +580,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 改视图状态并持久化（搜索词不落库，见 [GalgameLibraryView]）。
   void _setView(GalgameLibraryView next) {
     setState(() => _view = next);
-    unawaited(_appModel.setGalgameLibraryView(next.encode()));
+    unawaited(_appModel.prefsRepo.setGalgameLibraryView(next.encode()));
   }
 
   /// 当前要渲染的列表（筛选 + 搜索 + 排序，纯函数）。上锁（未解锁）的游戏先拿掉
@@ -2160,7 +2160,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     MediaCollectionRow collection,
   ) {
     final List<String?> candidates = <String?>[
-      collection.coverPath,
+      rootRegistry.tryResolveNullable(collection.coverPath),
       for (final CollectionOrderingItem<GalgameEntry> it in group.items)
         it.payload.coverPath,
     ];
@@ -2223,7 +2223,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
       for (final CollectionOrderingItem<GalgameEntry> it in group.items)
         it.payload,
     ];
-    final String? own = collection.coverPath;
+    final String? own = rootRegistry.tryResolveNullable(collection.coverPath);
     final bool hasOwnCover =
         own != null && own.isNotEmpty && File(own).existsSync();
     // NSFW 逐张判定（拍板台 w04vrhUAaX）：合集自设封面按合集，成员封面按成员
@@ -2445,9 +2445,8 @@ List<DiscoveryDownloadTask> pendingGameDownloads(
 /// 不是**存**出来的：下载完成走既有的入库路径落成真条目；失败的留在块里标「下载
 /// 失败」（在下载页重试 / 清除），取消的自然消失。
 ///
-/// 只覆盖发现页的 HTTP 直链队列（shinnku / AList）——torrent 通道的游戏计划落 JSON
-/// 文件、无变更通知，且 `AnimeDownloadPlan.coverUrl` 对游戏恒为 null，没有可占位的
-/// 名称+封面。见本条 bug 档的备注。
+/// 只覆盖发现页的 HTTP 直链队列（shinnku / AList）——torrent 通道的游戏任务在下载
+/// 管线表里（`discovery-game`），手动磁力没有可占位的名称+封面。见本条 bug 档的备注。
 ///
 /// 库页下载块逐项列的任务：游戏域里还在队列中（排队 / 下载中 / 等待重试）的，
 /// 加上**失败**的——失败是用户得知道的真实状态（重试 / 清除在下载页）；已完成
@@ -2839,7 +2838,9 @@ class GameItemScrapeArt {
       final List<ItemImageRow> rows =
           (await db.getItemImagesOfKind(kind))
               .where(
-                (ItemImageRow r) => r.mediaType == game && r.path.isNotEmpty,
+                (ItemImageRow r) =>
+                    r.mediaType == game &&
+                    rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
               )
               .toList()
             ..sort(
@@ -2849,7 +2850,9 @@ class GameItemScrapeArt {
       final Map<String, String> out = <String, String>{};
       for (final ItemImageRow row in rows) {
         if (out.containsKey(row.entryKey)) continue;
-        if (await File(row.path).exists()) out[row.entryKey] = row.path;
+        if (await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
+          out[row.entryKey] = rootRegistry.localPathOrEmpty(row.path);
+        }
       }
       return out;
     }
@@ -2897,7 +2900,8 @@ Future<Map<int, String>> _firstExistingGameCollectionImages(
       (await db.getMediaImagesOfKind(kind))
           .where(
             (MediaImageRow r) =>
-                collectionIds.contains(r.collectionId) && r.path.isNotEmpty,
+                collectionIds.contains(r.collectionId) &&
+                rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
           )
           .toList()
         ..sort(
@@ -2908,7 +2912,9 @@ Future<Map<int, String>> _firstExistingGameCollectionImages(
   for (final MediaImageRow row in rows) {
     final int cid = row.collectionId!;
     if (out.containsKey(cid)) continue;
-    if (await File(row.path).exists()) out[cid] = row.path;
+    if (await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
+      out[cid] = rootRegistry.localPathOrEmpty(row.path);
+    }
   }
   return out;
 }
@@ -3056,7 +3062,7 @@ class _GameCard extends StatelessWidget {
     // Actions.maybeInvoke 的上溯停止条件是「本层注册了这个 Intent 类型没有」，
     // 与 enabled 无关，详见 [GamepadButtonForwardingAction] 的类文档。
     //
-    // 用 X 不用 Y：游戏库是 home tab，与 home scope 同 co-active 组，而 Y 在那里
+    // 用 X 不用 Y：游戏库是 home tab，与 home scope 同一界面，而 Y 在那里
     // 已经绑给了注册表动作 homeFocusSearch（shortcut_defaults）。卡片聚焦时抢 Y
     // 就是把一个**可配置、设置页里看得见**的动作静默吞掉——而游戏库里焦点几乎总
     // 在某张卡上，等于该 tab 里 Y=搜索永久失效。home 组的手柄默认只占 LT/RT/Y，
@@ -3683,7 +3689,7 @@ class GamesLibraryLayoutToggle extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final PreferencesRepository prefs = ref.read(appProvider).prefsRepo;
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     return ListenableBuilder(
       listenable: prefs,
       builder: (BuildContext context, Widget? _) {

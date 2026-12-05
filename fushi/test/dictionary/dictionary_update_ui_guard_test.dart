@@ -80,7 +80,7 @@ void main() {
   test('action bar「更新全部词典」常驻，桌面/移动动作栏同样有', () {
     expect(
       src.contains(
-        'appModel.dictionaries.any((Dictionary d) => d.isUpdatable)',
+        'appModel.dictRepo.dictionaries.any((Dictionary d) => d.isUpdatable)',
       ),
       isFalse,
       reason: '更新全部词典按钮不得再按可更新词典存在性隐藏',

@@ -8,7 +8,7 @@ void main() {
   // -1 during reflow / vertical edge sampling does NOT clobber the precise
   // same-section anchor. Clobbering it degrades restore + cross-chapter audio
   // follow back to chapter-start granularity (symptom 1: "音频跟随只能到章节").
-  // ReaderPositionRepository.save owns the same-section-keep / cross-section-clear
+  // ReaderProgressStore.save owns the same-section-keep / cross-section-clear
   // decision when charOffset is null.
   test('position save preserves the precise same-section anchor when the '
       'current char offset is unavailable (-1 → null, not raw -1)', () {
@@ -32,8 +32,13 @@ void main() {
     );
     expect(
       persist,
-      contains('charOffset: saveArgs.charOffset'),
-      reason: 'repo.save 的精确锚必须来自纯函数结果（-1 已映射 null）。',
+      contains('charAnchor: _charAnchorOf(saveArgs.charOffset)'),
+      reason: '会话提交的精确锚必须来自纯函数结果（-1 已映射 null → unmeasured）。',
+    );
+    expect(
+      persist,
+      isNot(contains('_charAnchorOf(charOffset)')),
+      reason: '原始 charOffset（可能是 -1）不得直接当精确锚提交——BUG-285 的回归入口。',
     );
     expect(
       persist,

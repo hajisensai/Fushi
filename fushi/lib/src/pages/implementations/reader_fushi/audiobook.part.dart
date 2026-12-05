@@ -20,15 +20,16 @@ double? audiobookSrtCrossChapterProgress({
 /// TODO-746　sasayaki cue cross-chapter in-chapter progress (0..1). When
 /// `chapterChars <= 0` (chapter char count unknown / empty chapter) returns
 /// null — callers must then preserve the current scroll and never zero.
-/// Both values use learning units; audio character positions must be converted
-/// with ReaderAudioPositionIndex before calling this helper.
+/// Both values use learning units: audio fragment positions are
+/// [MatchableOffset]s and must go through the chapter's [ChapterTextMap] first
+/// (the type makes passing one here a compile error, BUG-2333).
 @visibleForTesting
 double? audiobookSentenceAudioCrossChapterProgress({
-  required int studyCharOffset,
+  required StudyOffset studyCharOffset,
   required int chapterChars,
 }) {
   if (chapterChars <= 0) return null;
-  return (studyCharOffset / chapterChars).clamp(0.0, 1.0);
+  return (studyCharOffset.value / chapterChars).clamp(0.0, 1.0);
 }
 
 /// 普通 EPUB + SRT 音频在 matcher 未能落到 EPUB 章节时，cue 仍保留
@@ -152,32 +153,31 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
       final String bookKey = widget.bookKey;
 
-      // 两张内容表都查一次：媒体类型判定只需要知道「有没有」，但语言级绑定要读
-      // 它们的 language 列。`audiobooks` 表自身**没有** language 列——有声书的
-      // 语言跟着它配对的 srt_books / epub_books 行走，所以这里不按 mediaType
-      // 分支去取，两张都取、SRT 优先（有声书多数配 SRT）。
-      final srtRow = await db.getSrtBookByBookKey(bookKey);
+      // 有声书按单一身份取（v183 I1）：种类看正文绑定，不看「哪张表有行」；语言级绑定
+      // 读同一身份字幕书行的 language（`audiobooks` 表自身没有 language 列），没有时取
+      // 正文书的。
+      final AudiobookSessionRecord? record = await AudiobookRepository(
+        db,
+      ).resolveReaderBook(bookKey);
       final epubRow = await db.getEpubBook(bookKey);
 
-      ProfileMediaKind mediaType;
-      if (mediaTypeOverride != null) {
-        mediaType = mediaTypeOverride;
-      } else {
-        mediaType = ProfileMediaKind.epub;
-        final abRow = await db.getAudiobookByBookKey(bookKey);
-        if (abRow != null) {
-          mediaType = ProfileMediaKind.audiobook;
-        } else if (srtRow != null) {
-          mediaType = ProfileMediaKind.srtbook;
-        }
-      }
+      // 只剩配对行的 EPUB 有声书 v182 按 srtbook 种类套作品配置（配对行在 uid 命名空间
+      // 驱动会话）；v183 起它与有 audiobooks 行的同一本书同绑定、同命名空间，统一按
+      // audiobook 种类（PR #4798 说明）。
+      final ProfileMediaKind mediaType =
+          mediaTypeOverride ??
+          switch (record?.identity.binding) {
+            null => ProfileMediaKind.epub,
+            StandaloneSrtTextBinding() => ProfileMediaKind.srtbook,
+            BookTextBinding() => ProfileMediaKind.audiobook,
+          };
 
       // 反馈 kEFPY4cuKZ：作品级配置只在这本书的会话里生效（会话覆盖层），不切 App 的
       // 激活配置；页面 dispose 时离开会话。
       await profileVm.enterWorkSession(
         owner: this,
         bookUid: bookKey,
-        languageTag: srtRow?.language ?? epubRow?.language,
+        languageTag: record?.srtBook?.language ?? epubRow?.language,
         mediaType: mediaType,
       );
     } catch (e, st) {
@@ -194,7 +194,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     if (!mounted) return;
     if (ReaderFushiSource.readerSettings == null) {
       final ReaderSettings rs = ReaderSettings(db);
-      await rs.refreshFromDb();
+      await rs.initialise();
       ReaderFushiSource.readerSettings = rs;
     }
   }
@@ -277,7 +277,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // TODO-perf（开媒体反馈）：openMedia 已改为不阻塞等 audio_service 冷启，这里
     // 是 handler 的真正消费点（session attach/start 挂媒体通知与控制流）——await
     // 同一份记忆化 future 补齐时序契约；已就绪时立即返回，零额外开销。
-    await appModel.initialiseAudioHandler();
+    await appModel.audioCtrl.initialiseHandler();
     final AudiobookSession session = appModel.audiobookSession;
     // 旧引用是 session 控制器：先 detach（不 dispose）。reader 字段清掉等下面重接。
     _detachAudioSlotFromReader(session);
@@ -498,7 +498,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     appModel.currentLookupLanguage = resolved;
     if (resolved == _contentLanguage) return;
     _contentLanguage = resolved;
-    _invalidateStyleCache();
+    _chapterContent.invalidateStyle();
   }
 
   /// 把 reader 主题样式 + reader 弹窗查词装进 session（attach 期悬浮窗用 reader 主题）。
@@ -590,36 +590,45 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     return (map, ranges);
   }
 
-  ({int offset, int length})? _studyRangeForAudioFragment(
-    SubtitleRematchFragment frag,
-  ) {
+  /// 有声书 fragment（可匹配坐标）在正文里的学习单位区间：只经本章 [ChapterTextMap]
+  /// 换算（BUG-2333：可匹配偏移不能直接当学习单位用）。章不在 / 映射表建不出 / 区间
+  /// 不合法时返回 null。
+  StudySpan? _studyRangeForAudioFragment(SubtitleRematchFragment frag) {
     final EpubBook? book = _book;
     if (book == null ||
         frag.sectionIndex < 0 ||
         frag.sectionIndex >= book.chapters.length) {
       return null;
     }
-    return _audioPositionIndexFor(frag.sectionIndex).studyRangeForFragment(
-      matchableStart: frag.normCharStart,
-      matchableEnd: frag.normCharEnd,
+    return _chapterTextMapFor(frag.sectionIndex)?.studySpanOfMatchable(
+      MatchableOffset(frag.normCharStart),
+      MatchableOffset(frag.normCharEnd),
     );
   }
 
-  /// 某章的音频位置索引（按章 LRU 缓存 3 章）。调用方保证 [section] 在范围内。
-  ReaderAudioPositionIndex _audioPositionIndexFor(int section) {
+  /// 某章的坐标映射表。调用方保证 [section] 在范围内。
+  ///
+  /// 已下发给 WebView 的章直接取 [_chapterContent] 里随 HTML 一起建的那份（与运行时
+  /// DOM 同源）；还没下发的章（有声书跨章、开书前按 cue 定起点）经
+  /// [ReaderResourceSanitizer.chapterTextMap] 走同一条清洗链建，按章 LRU 缓存 3 章——当前章
+  /// 与相邻章就够，长有声书一路播下去不该攒下整本书的逐字表。
+  ChapterTextMap? _chapterTextMapFor(int section) {
+    final EpubResolvedPath? filePath = _chapterFilePath(section);
+    final SanitizedChapterHtml? served = filePath == null
+        ? null
+        : _chapterContent.servedHtml(filePath);
+    if (served != null) return served.textMap;
     final String html = _book!.chapters[section].html;
-    final ({String html, ReaderAudioPositionIndex index})? cached =
-        _audioPositionIndices.remove(section);
-    final ReaderAudioPositionIndex index = cached?.html == html
-        ? cached!.index
-        : ReaderAudioPositionIndex.fromChapterHtml(html);
-    _audioPositionIndices[section] = (html: html, index: index);
-    // The current and adjacent chapters suffice; avoid retaining a whole-book
-    // per-character index when playback moves through a long audiobook.
-    while (_audioPositionIndices.length > 3) {
-      _audioPositionIndices.remove(_audioPositionIndices.keys.first);
+    final ({String html, ChapterTextMap? map})? cached = _chapterTextMaps
+        .remove(section);
+    final ChapterTextMap? map = cached != null && identical(cached.html, html)
+        ? cached.map
+        : ReaderResourceSanitizer.chapterTextMap(html);
+    _chapterTextMaps[section] = (html: html, map: map);
+    while (_chapterTextMaps.length > 3) {
+      _chapterTextMaps.remove(_chapterTextMaps.keys.first);
     }
-    return index;
+    return map;
   }
 
   /// 以播放器**当前位置**对应的 cue 作开书起点。返回 false = 算不出（无控制器 /
@@ -650,7 +659,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       // BUG-2333：`frag.normCharStart` 是**音频 UTF-16 坐标**，不能直接当章内学习
       // 单位偏移用（那正是本轮修的混用）。先经 [_studyRangeForAudioFragment] 映射
       // 成学习范围，映射不出就不动起点、让调用方回退阅读进度。
-      final int? studyOffset = _studyRangeForAudioFragment(frag)?.offset;
+      final StudyOffset? studyOffset = _studyRangeForAudioFragment(
+        frag,
+      )?.offset;
       if (studyOffset == null) return false;
       _setOpenResumePoint(
         chapter: frag.sectionIndex,
@@ -662,7 +673,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
             0.0,
         // 有了上面的映射，cue 派生的起点也有精确字符锚了（旧注释说的「没有锚、
         // charOffset 取 -1」是映射存在之前的事实）。
-        charOffset: studyOffset,
+        charOffset: studyOffset.value,
         source: 'audio cue',
       );
       return true;
@@ -700,10 +711,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     if (fallbackChapter < 0) return false;
     // 章节命中只完成了第一步。无持久化字符坐标的 cue 需继续在正文中唯一定位，
     // 在创建 WebView 前直接给出字符锚；找不到/重复时保留阅读存档。
-    final ({int offset, int length})? range =
-        ReaderAudioPositionIndex.fromChapterHtml(
-          _book!.chapters[fallbackChapter].html,
-        ).studyRangeForUniqueText(cue.text);
+    final StudySpan? range = _chapterTextMapFor(
+      fallbackChapter,
+    )?.studySpanOfUniqueText(AudioTextNormalizer.normalize(cue.text));
     if (range == null || range.length <= 0) return false;
     _setOpenResumePoint(
       chapter: fallbackChapter,
@@ -713,7 +723,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
             chapterChars: _chapterCharCounts[fallbackChapter],
           ) ??
           0.0,
-      charOffset: range.offset,
+      charOffset: range.offset.value,
       source: 'audio cue text href=${cue.chapterHref}',
     );
     return true;
@@ -762,31 +772,39 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final AudiobookPlayerController? controller = _audiobookController;
     if (controller == null) return;
     // BUG-2212：听书播放态是阅读输入——每次 cue 推进喂一次空闲门。歌词模式没有
-    // 滚动回传（不经 _refreshProgressFromScroll），听一小时只计到空闲门 10 分钟；
+    // 滚动回传（不经滚动采样 `_runScrollSample`），听一小时只计到空闲门 10 分钟；
     // 非歌词模式的跟随也顺带经过（无害，与滚动回传的 touch 幂等）。暂停态的被动
     // 高亮（重开 / 手动跳句）不算播放，不喂。
-    if (controller.isPlaying) _studyClock?.touch();
+    if (controller.isPlaying) _studyClock.touch();
     // BUG-2558：播放态翻转（媒体中心暂停键 / 耳机键 / 播完 / 拔耳机）要立刻把时钟运行
     // 态对齐回判据——后台听书时它是唯一能豁免生命周期停表的输入，而暂停之后没有新的
     // cue 会再来叫醒这里。
-    _noteAudiobookPlayingForStudyClock(controller.isPlaying);
+    _studyClock.noteAudiobookPlaying(controller.isPlaying);
+
+    // 这一次通知要不要把当前句滚进视口：状态机随通知给出唯一答案。显式跳句落定的
+    // 那一次（反馈 yk2XDOGh-H，暂停中也 reveal）与强制对齐只随它发出的那一次通知生效，
+    // 不留到之后某次通知迟到生效；被动更新不受影响（BUG-2961）。
+    final RevealDecision revealDecision = controller.revealDecision;
 
     // 歌词模式是独立模式（2026-11-10 所有者拍板，取代 10-04 的「覆盖层 + 正文在
     // 下面跟随」）：正文面脱开、停在进歌词那一刻的位置；这里只同步歌词层，并把当前
     // 句落定成歌词模式自己的阅读位置 / 阅读单元（[_settleLyricsCue]），随即返回——
-    // 下面整段是正文跟随（翻页 / 高亮 / 跨章），歌词模式不走。两枚一次性 reveal 旗
-    // 照常消费掉，不留到退出歌词之后迟到生效。
+    // 下面整段是正文跟随（翻页 / 高亮 / 跨章），歌词模式不走。强制对齐让歌词层把当前
+    // 行滚回居中（BUG-757）；正文脱开时状态机不发显式跳句 / 被动跟读的 reveal。
     if (_lyricsMode) {
-      final bool lyricsForceReveal = controller.consumeForceReveal();
-      controller.consumeExplicitNavigationReveal();
+      final bool lyricsForceReveal = switch (revealDecision) {
+        ForceReveal() => true,
+        NoReveal() || PassiveReveal() || NavigationReveal() => false,
+      };
       _syncLyricsOverlayCue(controller, forceReveal: lyricsForceReveal);
       _settleLyricsCue(controller);
       return;
     }
 
-    // 反馈 yk2XDOGh-H：显式跳句（上一句 / 下一句 / 快捷键 / 音量键）落定的那一次通知，
-    // 暂停中也 reveal。一次性：每次通知都读并清掉，被动更新不受影响（BUG-2961）。
-    final bool navigationReveal = controller.consumeExplicitNavigationReveal();
+    final bool reveal = switch (revealDecision) {
+      NoReveal() => false,
+      PassiveReveal() || NavigationReveal() || ForceReveal() => true,
+    };
     final AudioCue? cue = controller.currentCue;
     if (cue != null) {
       final SubtitleRematchFragment? frag = SubtitleRematchCodec.tryDecode(
@@ -816,8 +834,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
           resolvedIsNav: _book?.isChapterNav(realChapter) ?? false,
         );
         if (cueChapter != null && navTarget >= 0) {
-          if ((controller.shouldRevealCurrentCue || navigationReveal) &&
-              !_restoreInFlight) {
+          if (reveal && !_restoreInFlight) {
             // TODO-746: land on the cue's real in-chapter position instead of
             // the default progress=0.0 → restoreProgress(0) → scrollToChapterStart
             // six-fold clear (the "slides to chapter 1" symptom). cueChapter is a
@@ -853,9 +870,6 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         // highlight 收尾（保位只高亮、不归零）。
       }
     }
-    final bool forceReveal = controller.consumeForceReveal();
-    final bool reveal =
-        forceReveal || navigationReveal || controller.shouldRevealCurrentCue;
     // TODO-724：仅当图片暂停开启（imagePauseSec>0）时，cue 推进跨过插图才把视口
     // 滚到插图（配合 Dart 的 triggerImagePause 暂停让用户看见）。imagePauseSec=0
     // 时图片暂停关闭，绝不滚图，否则视口会无预兆跳到不知哪张图（用户报告症状）。
@@ -869,11 +883,11 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // settle 保护窗（与 恢复/缩放/换样式 三条 reanchor commit 同机制，见 eaa151581）：smooth
     // 动画跨多帧落定，落定那帧 WebView 回弹的 scroll 经 _handleReaderScroll 回传 → 若不抑制就
     // 触发 _refreshProgress setState 重绘 + 可能命中 TODO-798 非自愿归零判据被反手二次滚动 =
-    // 「停下→被拽回」闪屏。在发起跟随滚动前打点 _reanchorClearedAt，使 readerScrollWithinReanchorSettle
-    // 在落定尾沿 250ms 内一律 return 不落库/不复位，从源头消除二次反弹——动画保留，闪烁治住。
+    // 「停下→被拽回」闪屏。在发起跟随滚动前开 settle 窗（[ProgrammaticScrollIssued]），落定
+    // 尾沿的 scroll 一律不采样不落库，从源头消除二次反弹——动画保留，闪烁治住。
     // reveal=false（被动高亮/暂停态）不滚视口，不打点，不影响用户自控滚动落库。
     if (reveal) {
-      _reanchorClearedAt = DateTime.now();
+      _dispatchPosition(ProgrammaticScrollIssued(now: DateTime.now()));
     }
     // 分页「读到页边就翻」（反馈 tUJsiLpL9d）：旧的句内观察作废，揭示后按新量的分界重挂；
     // 「已翻到后半截」只在音频仍在那句后半截时保留（JS 揭示同一句时据此停在后半截页）。
@@ -937,12 +951,13 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final SubtitleRematchFragment? frag = cue == null
         ? null
         : SubtitleRematchCodec.tryDecode(cue.textFragmentId);
+    // 阅读位置的字符锚是 DB `char_offset`（学习单位）的冻结口径，在这里离开类型。
     final int? studyOffset = cue != null && frag?.sectionIndex == newSection
-        ? _studyRangeForAudioFragment(frag!)?.offset
+        ? _studyRangeForAudioFragment(frag!)?.offset.value
         : null;
     // 章尾未匹配 cue（frag == null）：本章最后一句已播完、正在播的这条没匹配上正文，
     // 控制器按播放邻居判定把目标定为下一章（见
-    // AudiobookPlayerController.unmatchedCueCrossChapterTargetForTesting）。它没有
+    // AudiobookCueIndex.unmatchedCueCrossChapterTarget）。它没有
     // 字符锚可落，落到目标章章首即可（音频此刻就在那一章的开头）；只有匹配 cue 才
     // 要求解得出学习单元锚。
     final bool unmatchedChapterEnd = cue != null && frag == null;
@@ -1124,7 +1139,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// 分页模式且「跨页句子」选了「读到页边就翻」（默认）。歌词模式正文脱开，不算。
   bool get _audiobookPageEdgeFollowActive =>
       !_lyricsMode &&
-      _settings?.viewMode == 'paginated' &&
+      _settings?.viewMode == ReaderViewMode.paginated &&
       ReaderFushiSource.instance.audiobookPageSplitFollow ==
           kAudiobookPageSplitPageEdge;
 
@@ -1133,11 +1148,12 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   void _syncAudioCueTail(AudiobookPlayerController controller, AudioCue? cue) {
     final ({AudioCue cue, int fromMs})? tail = _audioCueTail;
     if (tail == null) return;
-    final ({int fileIndex, int cueMs}) clock = controller.cueClock;
+    final BestKnownPositionMs clock = controller.cueClock;
     if (cue != null &&
         sameTextLeadsCue(tail.cue, cue) &&
         clock.fileIndex == cue.audioFileIndex &&
-        clock.cueMs >= tail.fromMs) {
+        // 汇点：按 cue 时钟判是否回到翻页时刻之前（同一句内按位置取页）。
+        clock.sinkMs >= tail.fromMs) {
       return;
     }
     _audioCueTail = null;
@@ -1218,7 +1234,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     }
     final int gen = ++_audioCueEdgeGen;
     // 与 cue 跟随同一套 B-3 settle 窗（TODO-825）：翻页落定的 scroll 回传不触发二次复位。
-    _reanchorClearedAt = DateTime.now();
+    _dispatchPosition(ProgrammaticScrollIssued(now: DateTime.now()));
     _audioCueTail = (cue: cue, fromMs: atMs);
     final ({int before, int total})? next =
         await AudiobookBridge.revealAudioCueTail(web, cue.textFragmentId);
@@ -1241,7 +1257,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     }
     final int gen = ++_audioCueEdgeGen;
     _audioCueTail = null;
-    _reanchorClearedAt = DateTime.now();
+    _dispatchPosition(ProgrammaticScrollIssued(now: DateTime.now()));
     await AudiobookBridge.dropAudioCueTail(web);
     if (!mounted || gen != _audioCueEdgeGen) return;
     // 同一句重揭：上一句锚点就是这句，跨图判定天然为空，pauseEnabled 无从生效。
@@ -1259,19 +1275,19 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
   /// 听书跟随 reveal（`AudiobookBridge.highlight(reveal: true)`）落定后补刷一次进度。
   ///
-  /// reveal 前打点 `_reanchorClearedAt` 武装了 B-3 settle 窗（TODO-825 治闪屏）：分页 /
+  /// reveal 前开了 B-3 settle 窗（[ProgrammaticScrollIssued]）（TODO-825 治闪屏）：分页 /
   /// VN 的 reveal 是瞬时翻页（JS 调用内落定），连续模式是 smooth 动画（多帧）——两者
   /// 落定那几帧的 scroll 回传都落在窗内被 `_handleReaderScroll` 直接 return，新页不会
   /// 经 scroll 通道 arrive，只能等 10s 轮询；`ReadUnitLedger` 是翻走即计，晚 arrive 就
   /// 晚结算上一页（且期间若关书 / 跳句，新页整页漏计）。这里按同一个窗常量
-  /// [kReaderReanchorSettleMs] 排在窗关之后补刷一次：瞬时 reveal 此刻早已落定；smooth
+  /// [ReadingPositionMachine.settleWindow] 排在窗关之后补刷一次：瞬时 reveal 此刻早已落定；smooth
   /// 动画若还没停，窗关后的尾沿 scroll 回传本就会照常再刷（同单元重复采样是 no-op）。
   /// 单 Timer 复位：连续 cue 推进只保留最后一次。BUG-2227 起 `_handleReaderScroll`
   /// 在 B-3 窗内丢弃 scroll 回传时也排这一个 Timer（同一个窗、同一个补刷语义）。
   void _scheduleReanchorSettleProgressRefresh() {
     _revealProgressRefreshTimer?.cancel();
     _revealProgressRefreshTimer = Timer(
-      const Duration(milliseconds: kReaderReanchorSettleMs),
+      ReadingPositionMachine.settleWindow,
       () {
         _revealProgressRefreshTimer = null;
         if (!mounted) return;
@@ -1312,7 +1328,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// 查词卡顿（P2）：旧实现每次查词把全书 cue 解码两轮（先按章过滤、再比区间）。现在
   /// 用 [AudioCueOffsetIndex] 缓存本章解码结果，cue 列表实例或章号变了才重建；与
   /// `sentenceAudioCuesForSection` + 顺序首个命中的旧语义逐位相同。
-  AudioCue? _findCueForOffset(int matchableOffset) {
+  AudioCue? _findCueForOffset(MatchableOffset matchableOffset) {
     final AudiobookPlayerController? ctrl = _audiobookController;
     if (ctrl == null) return null;
     final List<AudioCue> cues = ctrl.chapterCuesSnapshot;
@@ -1471,8 +1487,8 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       sentenceNormCharOffset: normOffset,
       sentenceNormCharLength: normLength,
       delayMs: audioController?.delayMs.value ?? 0,
-      headPadMs: appModel.miningAudioHeadPadMs,
-      tailPadMs: appModel.miningAudioTailPadMs,
+      headPadMs: appModel.prefsRepo.miningAudioHeadPadMs,
+      tailPadMs: appModel.prefsRepo.miningAudioTailPadMs,
     );
     if (clip == null ||
         clip.audioFileIndex < 0 ||
@@ -2081,7 +2097,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
             isDesktop: isDesktop,
           );
       if (mounted) toastAudiobookClipDelivery(delivered);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.exportClip.pipeline', e, stack);
       debugPrint('[ReaderFushi] export-clip pipeline error: $e');
       if (mounted) {
@@ -2300,7 +2316,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final AudiobookRepository repo = AudiobookRepository(appModel.database);
 
     // BUG-2208：导入对话框压着正文期间停表。
-    await _withStudyClockPaused(
+    await _studyClock.whilePaused(
       () => showAppDialog<void>(
         context: context,
         builder: (ctx) => AudiobookImportDialog(
@@ -2315,7 +2331,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     try {
       // 导入了新音频：强制重 load（停旧会话再起新），否则同书会复用旧控制器不换源。
       await _resolveAudioSlot(forceReload: true);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.openAudioImport', e, stack);
       debugPrint('[ReaderFushi] resolveAudioSlot after import failed: $e');
     }
@@ -2332,7 +2348,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final SrtBook? book = await repo.findByUid(_srtBookUid!);
     if (book == null || !mounted) return;
 
-    final SrtBookReimportOutcome? outcome = await _withStudyClockPaused(
+    final SrtBookReimportOutcome? outcome = await _studyClock.whilePaused(
       () => showAppDialog<SrtBookReimportOutcome>(
         context: context,
         builder: (_) => SrtBookReimportDialog(
@@ -2368,7 +2384,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         await _primeAudioCuesForCurrentBook();
       }
       if (mounted) _rebuild(() {});
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.srtBookReimport', e, stack);
       debugPrint('[ReaderFushi] srtBookReimport failed: $e');
       if (mounted) {
@@ -2406,7 +2422,8 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// 文字领读刚生效：补报当前屏，只登记范围（屏幕不是用户翻到的，不挪音频）。
   void _adoptTextLeadsScreen() => _requestTextLeadsScreenReport(adopt: true);
 
-  /// 让 VN 引擎强制补报一次当前屏。[adopt] = 只登记范围（见
+  /// 让引擎强制补报一次当前屏（宿主契约方法，只有 VN 有「屏」；分页 / 连续显式不报，
+  /// 见 core.js `R.wholeDocumentSemantics`）。[adopt] = 只登记范围（见
   /// [AudiobookPlayerController.onReaderPageBounds] 的 `adoptOnly`）；恢复 / 跨章落定
   /// 的补报不是 adopt——那一屏是用户翻章 / 跳章落到的，音频要跟过去。
   void _requestTextLeadsScreenReport({required bool adopt}) {
@@ -2416,8 +2433,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       controller
           .evaluateJavascript(
             source:
-                'if(window.fushiReader&&typeof window.fushiReader'
-                '.reportTextLeadsScreenCues==="function")'
+                'if(window.fushiReader)'
                 'window.fushiReader.reportTextLeadsScreenCues(true,$adopt);',
           )
           .catchError((Object e, StackTrace s) {
@@ -2428,18 +2444,17 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   }
 
   /// VN 引擎 `onTextLeadsScreenCues` 回调：当前屏句子首尾 → 控制器。
-  void _onTextLeadsScreenCues(List<dynamic> args) {
+  void _onTextLeadsScreenCues(ReaderTextLeadsScreenCues event) {
     final AudiobookPlayerController? ctrl = _audiobookController;
-    if (ctrl == null || !ctrl.textLeads || args.isEmpty) return;
+    if (ctrl == null || !ctrl.textLeads) return;
     // 进章 / 恢复位置期间 VN 可能先渲一屏过渡屏再落到目标屏：只认落定后的那一屏
     // （_onRestoreComplete 会强制补报），否则音频会先跳到过渡屏再跳回来。
     if (_restoreInFlight) return;
     final TextLeadsPageBounds? bounds = textLeadsBoundsFromPayload(
-      args[0]?.toString() ?? '',
+      event.payload,
       _cachedAllCues ?? const <AudioCue>[],
     );
-    final bool adoptOnly = args.length > 1 && args[1] == 'adopt';
-    unawaited(ctrl.onReaderPageBounds(bounds, adoptOnly: adoptOnly));
+    unawaited(ctrl.onReaderPageBounds(bounds, adoptOnly: event.adoptOnly));
   }
 }
 

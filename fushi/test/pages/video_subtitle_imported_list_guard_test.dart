@@ -13,9 +13,19 @@ import 'video_fushi_page_source_corpus.dart';
 /// YouTube 轨 / host sidecar / host 内封轨，本机下载的档案根本没有能承载它的行。
 ///
 /// 修法是把两件事拆成两份独立真相：`_subtitleMenuSources` 只装枚举结果，
-/// `_importedSubtitleSources` 装本会话落盘的档案，渲染时由
+/// `.importedSubtitleSources` 装本会话落盘的档案，渲染时由
 /// [mergeImportedSubtitleSourcesForMenu] 合并。下面一半是纯函数行为测试，一半是调用点
 /// 静态守卫（media_kit 跑不了 headless，字幕轨行渲染进不了 widget 测试）。
+
+/// 「持久化值能否按路径直接重放」（原 `isImportedExternalSubtitlePath`）：
+/// [SubtitleTrackFile] 且扩展名可解析。
+bool replayableSubtitleFile(String? persisted) =>
+    switch (SubtitleTrackRef.parse(persisted)) {
+      SubtitleTrackFile(:final bool hasParseableExtension) =>
+        hasParseableExtension,
+      _ => false,
+    };
+
 void main() {
   group('mergeImportedSubtitleSourcesForMenu', () {
     SubtitleSource ext(String path) =>
@@ -99,7 +109,7 @@ void main() {
     });
   });
 
-  group('isExternalSubtitleFilePathForMenu', () {
+  group('登记判据：SubtitleTrackFile（不看扩展名）', () {
     test('普通档案路径收下——含 provider 可能给出的非白名单扩展名', () {
       // BUG-1861：Jimaku / OpenSubtitles 的 fileName 只经 safeSubtitleFileName 防路径
       // 逃逸，不做扩展名白名单。拿扩展名当登记门 = 这些档下完之后在列表里彻底消失。
@@ -112,22 +122,29 @@ void main() {
         '/docs/video_subtitles/A.SRT',
         '/docs/video_subtitles/no-extension-at-all',
       ]) {
-        expect(isExternalSubtitleFilePathForMenu(path), isTrue, reason: path);
+        expect(
+          (SubtitleTrackRef.parse(path) is SubtitleTrackFile),
+          isTrue,
+          reason: path,
+        );
       }
     });
 
     test('源指针 / 哨兵 / 空串不收', () {
-      expect(isExternalSubtitleFilePathForMenu('embedded:2'), isFalse);
-      expect(isExternalSubtitleFilePathForMenu('off:'), isFalse);
-      expect(isExternalSubtitleFilePathForMenu(''), isFalse);
-      expect(isExternalSubtitleFilePathForMenu('   '), isFalse);
+      expect(
+        (SubtitleTrackRef.parse('embedded:2') is SubtitleTrackFile),
+        isFalse,
+      );
+      expect((SubtitleTrackRef.parse('off:') is SubtitleTrackFile), isFalse);
+      expect((SubtitleTrackRef.parse('') is SubtitleTrackFile), isFalse);
+      expect((SubtitleTrackRef.parse('   ') is SubtitleTrackFile), isFalse);
     });
 
-    test('与 isImportedExternalSubtitlePath 是两件事，不得互相取代', () {
+    test('与「可按路径重放」（hasParseableExtension）是两件事，不得互相取代', () {
       // 后者判的是「一条**持久化值**能不能按路径直接重放」，扩展名是它的必要条件；
       // 它在换集恢复链路上还有消费方，这条测试钉住两者的行为差异不被合并掉。
-      expect(isImportedExternalSubtitlePath('/d/a.sup'), isFalse);
-      expect(isExternalSubtitleFilePathForMenu('/d/a.sup'), isTrue);
+      expect(replayableSubtitleFile('/d/a.sup'), isFalse);
+      expect((SubtitleTrackRef.parse('/d/a.sup') is SubtitleTrackFile), isTrue);
     });
   });
 
@@ -155,7 +172,7 @@ void main() {
       // BUG-3984：登记**之后**远端要把本机档按集持久化（`if (_isRemote)` 包着
       // `_persistRemoteLocalSubtitleFile`），那是登记成功后的副作用，不是前置门。
       // 所以前置门只在「写进列表」之前那段里找。
-      const String listWrite = '_importedSubtitleSources = <SubtitleSource>[';
+      const String listWrite = '.importedSubtitleSources = <SubtitleSource>[';
       final int writeAt = body.indexOf(listWrite);
       expect(
         writeAt,
@@ -170,7 +187,7 @@ void main() {
       for (final String gate in <String>[
         '_subtitleMenuSourcesPath',
         '_currentVideoPath',
-        '_isRemote',
+        '_backend.remote != null',
       ]) {
         expect(
           gates.contains(gate),
@@ -182,9 +199,9 @@ void main() {
       }
       // 远端分支只许出现在写入之后，且只做持久化（BUG-3984）。
       final String after = body.substring(writeAt);
-      if (after.contains('_isRemote')) {
+      if (after.contains('_backend.remote != null')) {
         expect(
-          after.substring(after.indexOf('_isRemote')),
+          after.substring(after.indexOf('_backend.remote != null')),
           contains('_persistRemoteLocalSubtitleFile('),
           reason: '登记后的远端分支只做按集持久化',
         );
@@ -193,14 +210,14 @@ void main() {
       // `.sup` / `.smi` / `.ttml` 一样落进 video_subtitles/，被扩展名门吃掉就等于
       // 「下完之后列表里连名字都看不到」，与两个调用点「坏档也该列出来」的约定矛盾。
       expect(
-        gates.contains('isImportedExternalSubtitlePath'),
+        gates.contains('hasParseableExtension'),
         isFalse,
         reason:
             '登记不按扩展名门控（BUG-1861）；那条判据是给「持久化值能否按路径'
             '重放」用的，两者不得互相取代',
       );
       expect(
-        gates.contains('isExternalSubtitleFilePathForMenu(path)'),
+        gates.contains('SubtitleTrackRef.parse(path) is! SubtitleTrackFile'),
         isTrue,
         reason: '登记只滤掉源指针 / 哨兵 / 空串（BUG-1861）',
       );
@@ -216,7 +233,7 @@ void main() {
         mountedGate,
         greaterThanOrEqualTo(0),
         reason:
-            '_rebuild 是裸 setState；BUG-1861 去掉 _isRemote 早退后，远端两条导入'
+            '_rebuild 是裸 setState；BUG-1861 去掉 _backend.remote != null 早退后，远端两条导入'
             '路径首次成为可达的 setState 路径，await 期间退页即 setState-after-dispose',
       );
       final int firstRebuild = body.indexOf('_rebuild(');
@@ -247,7 +264,7 @@ void main() {
     });
 
     test('远端主 / 副字幕轨列表都给本机导入档留了行', () {
-      // BUG-3984：远端两处不再各自遍历 `_importedSubtitleSources`，而是遍历共享行模型
+      // BUG-3984：远端两处不再各自遍历 `.importedSubtitleSources`，而是遍历共享行模型
       // `_remoteSubtitleFileRows`（= remoteSubtitleFileEntries(后端默认, 本机档)，本机档
       // 总是成行——纯函数单测见 video_remote_subtitle_catalog_test）。不变量不变：
       // 主、副两处都要有承载本机导入档的行。只断「语料里有这一行」不够：主字幕那半修了、
@@ -265,7 +282,7 @@ void main() {
       );
       expect(
         getter,
-        contains('localFiles: _importedSubtitleSources,'),
+        contains('localFiles: _episode.importedSubtitleSources,'),
         reason: '行模型的本机档必须来自导入档列表，否则新下载的档仍然没有行（BUG-1861）',
       );
       final String primary = region(
@@ -336,14 +353,16 @@ void main() {
 
     test('换视频源时导入档一并清空（本地换源 + 远端换集 + 原盘换标题）', () {
       const String clear =
-          '_importedSubtitleSources = const <SubtitleSource>[]';
-      // 计数必须**排除字段声明**：`List<SubtitleSource> _importedSubtitleSources =
+          '.importedSubtitleSources = const <SubtitleSource>[]';
+      // 计数必须**排除字段声明**：`List<SubtitleSource> .importedSubtitleSources =
       // const <SubtitleSource>[];` 也含这个子串。不排除的话声明本身就占掉一个名额，
       // `>= 2` 在「本地那处清空被整段删掉」时照样成立——这条断言就成了空转
       // （审查变异实测：删掉本地清空，全组依旧全绿）。
       const String decl = 'List<SubtitleSource> $clear';
+      // 换行不算数（格式化器会把长赋值折到下一行）。
+      final String flat = code.replaceAll(RegExp(r'\s*\n\s*'), ' ');
       final int clears =
-          clear.allMatches(code).length - decl.allMatches(code).length;
+          clear.allMatches(flat).length - decl.allMatches(flat).length;
       expect(
         clears,
         3,
@@ -374,27 +393,25 @@ void main() {
             '源的档案会继续挂在列表上（BUG-1861）',
       );
 
-      // 取整个 _loadRemoteEpisode：`_remoteSubtitleUserDismissed = false;` 也是字段声明
-      // 的子串（indexOf 先命中声明），而赋值自 BUG-4304 起排在起播位置解析之后
-      // （先过 `_episodeLoadSeq` 作废检查再落），按两句锚点切窗口会把它切掉。
-      final String remote = methodBody(
-        code,
-        'Future<void> _loadRemoteEpisode(',
-      );
+      // 取整个 _loadRemoteEpisode：导入档的赋值自 BUG-4304 起排在起播位置解析之后
+      // （先问这一程起播还是不是当前的再落），按两句锚点切窗口会把它切掉。
+      final String remote = methodBody(code, 'Future<void> _loadRemoteStream(');
       // 远端换集：整体替换成本集持久化列表（不是追加），上一集的档因此出局。
       expect(
-        remote.contains('_importedSubtitleSources = restoredLocalSubtitles;'),
+        remote.contains('.importedSubtitleSources = restoredLocalSubtitles;'),
         isTrue,
         reason:
             '远端换集必须整体替换导入档（远端 _currentVideoPath 恒 null，走不到本地'
             '换源分支的那次清空；BUG-3984 起按集重建而不是清空）',
       );
-      // 本集起播字幕重放会把那条档前插进列表（`..._importedSubtitleSources`），那时列表
+      // 本集起播字幕重放会把那条档前插进列表（`...seq.state.importedSubtitleSources`），那时列表
       // 已是本集的；只要求替换先于任何展开——展开出现在替换之前才是把上一集的档并进来。
       final int replaced = remote.indexOf(
-        '_importedSubtitleSources = restoredLocalSubtitles;',
+        '.importedSubtitleSources = restoredLocalSubtitles;',
       );
-      final int firstSpread = remote.indexOf('..._importedSubtitleSources');
+      final int firstSpread = remote.indexOf(
+        '...seq.state.importedSubtitleSources',
+      );
       expect(
         firstSpread < 0 || firstSpread > replaced,
         isTrue,

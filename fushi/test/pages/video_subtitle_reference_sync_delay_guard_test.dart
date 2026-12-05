@@ -44,12 +44,9 @@ void main() {
       'Future<void> _refreshPrimarySubtitleAlignment(String? source)',
       'Future<void> _importSubtitleVariant(',
     );
-    expect(body, contains('++_subtitleAlignmentCheckGeneration'));
+    expect(body, contains('VideoEpisodeTaskKind.subtitleAlignmentCheck'));
     expect(body, contains('isSubtitleAlignmentProduct(source)'));
-    expect(
-      body,
-      contains('check.generation != _subtitleAlignmentCheckGeneration'),
-    );
+    expect(body, contains('!check.task.isCurrent'));
     expect(body, contains('_delayBeforeAlignedSubtitleMs = _delayMs;'));
     expect(body, contains('_delayMs = 0;'));
     expect(body, contains('_delayMs = _delayBeforeAlignedSubtitleMs;'));
@@ -74,11 +71,16 @@ void main() {
     expect(apply, greaterThan(refresh));
     // 按持久化值重设调轴前作废旧结论与在途检查。
     final String reset = region(
-      '_currentAudioTrackId = row.audioTrackId;',
-      '_delayMs = row.delayMs;',
+      '_currentAudioTrackId = playbackRow?.audioTrackId;',
+      '_delayMs = playbackRow?.delayMs ?? 0;',
     );
     expect(reset, contains('_primarySubtitleAligned = false;'));
-    expect(reset, contains('_subtitleAlignmentCheckGeneration++;'));
+    expect(
+      reset,
+      contains(
+        '_episodeSlot.cancelTask(VideoEpisodeTaskKind.subtitleAlignmentCheck);',
+      ),
+    );
   });
 
   test('对齐产物生效期间的微调不落盘（不写系列级 / 本集）', () {
@@ -89,8 +91,10 @@ void main() {
     final int guard = body.indexOf('if (_primarySubtitleAligned) {');
     expect(guard, greaterThan(0));
     expect(body.indexOf('updateCollectionSubtitleDelayMs'), greaterThan(guard));
-    expect(body.indexOf('updateDelayMs(bookUid'), greaterThan(guard));
-    expect(body.indexOf('videoRemoteDelayPrefKey'), greaterThan(guard));
+    expect(
+      body.indexOf('_playbackSettings.stampDelay(bookUid'),
+      greaterThan(guard),
+    );
   });
 
   test('手动入口：登记对齐产物后导入并重算；抽轨 / 确认后换了集就不落结果', () {

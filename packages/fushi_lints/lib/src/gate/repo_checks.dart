@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
@@ -8,6 +7,7 @@ import 'package:glob/glob.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
+import '../generated_source.dart';
 import '../ratchet.dart';
 import '../sentinel.dart';
 
@@ -20,8 +20,8 @@ const String pluginDir = 'packages/fushi_lints';
 /// 被 `analyzer: exclude:` 挡在分析器之外、却落在规则作用域里的文件，凭什么可以
 /// 不看。
 enum ExcludeProof {
-  /// 机器生成的：文件头几行必须带「generated」字样。只按文件名放行的话，把手写
-  /// 文件起名 `foo.g.dart` 就能整份躲开全部规则。
+  /// 机器生成的（判据见 `generated_source.dart`）：文件头几行必须带「generated」字样。只按文件名
+  /// 放行的话，把手写文件起名 `foo.g.dart` 就能整份躲开全部规则。
   generated,
 
   /// 只有常量的桩文件（构建期烘入的密钥）：没有任何 import / export / part，
@@ -35,24 +35,17 @@ enum ExcludeProof {
 /// `lib/src/foo/**`，那一片的全部不变式静默失效。所以凡是真的挡住了作用域内
 /// 文件的模式，都必须在这里登记；别的模式挡住作用域内文件就红。登记了的模式
 /// 挡住的每个文件还要过 [ExcludeProof]。
-const Map<String, ExcludeProof> allowedScopeExcludes = <String, ExcludeProof>{
-  '**.g.dart': ExcludeProof.generated,
-  '**.freezed.dart': ExcludeProof.generated,
-  '**/generated_plugin_registrant.dart': ExcludeProof.generated,
+final Map<String, ExcludeProof> allowedScopeExcludes = <String, ExcludeProof>{
+  for (final String pattern in generatedSourcePatterns)
+    pattern: ExcludeProof.generated,
   '**/google_oauth_secret.dart': ExcludeProof.constantsOnly,
-  '**/log_upload_secret.dart': ExcludeProof.constantsOnly,
 };
 
 /// [content] 过不了 [proof] 时返回原因，过了返回 null。
 String? excludeProofFailure(ExcludeProof proof, String content) {
   switch (proof) {
     case ExcludeProof.generated:
-      final String head = const LineSplitter()
-          .convert(content)
-          .take(5)
-          .join(' ')
-          .toLowerCase();
-      return head.contains('generated')
+      return hasGeneratedMarker(content)
           ? null
           : '文件头却没有生成标记（generated）——手写文件不许起生成文件的名字躲规则';
     case ExcludeProof.constantsOnly:
@@ -271,8 +264,15 @@ List<String> tableProblems(
     }
     if (ledger.scope.isEmpty) problems.add('${ledger.name}: 作用域为空');
     for (final String prefix in ledger.scope) {
-      if (!prefix.endsWith('/')) {
-        problems.add('${ledger.name}: 作用域前缀必须以 / 结尾：$prefix');
+      if (prefix.endsWith('.dart')) {
+        if (!File(p.join(repoRoot.path, prefix)).existsSync()) {
+          problems.add('${ledger.name}: 作用域里的文件已不存在：$prefix');
+        }
+      } else if (!prefix.endsWith('/')) {
+        problems.add(
+          '${ledger.name}: 作用域必须是以 / 结尾的目录，或一个 .dart 文件的完整路径：'
+          '$prefix',
+        );
       }
       // 包改名 / 挪走之后账本还写着旧名字的话，规则在新位置上整条静默失效
       // （只减不增对「目录已不存在」的作用域放行）。逼着在账本里显式改。
@@ -356,6 +356,9 @@ final class MountSurvey {
   /// 规则作用域内、分析器真的会看的全部文件（仓库相对）。
   final List<String> analyzed = <String>[];
 
+  /// 挂了插件的全部包目录（仓库相对，不论有没有文件在规则作用域内）。
+  final List<String> mounted = <String>[];
+
   List<String> get mountDirs =>
       <String>{for (final MountProbe probe in probes) probe.mount.dir}.toList();
 }
@@ -373,6 +376,10 @@ final class MountSurvey {
 /// 4. 作用域内的文件被 `analyzer: exclude:` 挡住，且那条模式不在
 ///    [allowedScopeExcludes] 里，或文件过不了登记的 [ExcludeProof]；
 /// 5. 挂载点的 `analysis_options.yaml` 里把规则关掉 / 降级（[optionsProblems]）。
+///
+/// 声明了 [RuleLedger.coversEveryMount] 的规则「作用域与真实挂载点一致」由调用方
+/// 拿 [MountSurvey.mounted] 交给 [everyMountScopeProblems] 对账（门与
+/// `allowance_table_test` 都做）。
 MountSurvey surveyMounts(Directory repoRoot, List<RatchetedRule> rules) {
   final MountSurvey survey = MountSurvey();
   final List<String> problems = survey.problems;
@@ -404,6 +411,7 @@ MountSurvey surveyMounts(Directory repoRoot, List<RatchetedRule> rules) {
       }
       continue;
     }
+    survey.mounted.add(dir);
     problems.addAll(
       optionsProblems(
         dir,
@@ -496,4 +504,36 @@ MountSurvey surveyMounts(Directory repoRoot, List<RatchetedRule> rules) {
     }
   }
   return survey;
+}
+
+/// 声明 [RuleLedger.coversEveryMount] 的账本，作用域必须恰好是 [mounted] 里每个
+/// 包目录加 `/`——作用域是手写数据，挂载点是各包 `analysis_options.yaml`，两边
+/// 漂移时这里报出来，新挂插件的包才不会静默落在规则之外。
+List<String> everyMountScopeProblems(
+  List<String> mounted,
+  List<RuleLedger> ledgers,
+) {
+  final Set<String> expected = <String>{
+    for (final String dir in mounted) '$dir/',
+  };
+  final List<String> problems = <String>[];
+  for (final RuleLedger ledger in ledgers) {
+    if (!ledger.coversEveryMount) continue;
+    final Set<String> scope = ledger.scope.toSet();
+    final List<String> missing = expected.difference(scope).toList()..sort();
+    final List<String> stale = scope.difference(expected).toList()..sort();
+    if (missing.isNotEmpty) {
+      problems.add(
+        '${ledger.name}: 账本声明管全部挂载点，但作用域缺挂了插件的 '
+        '${missing.join(', ')}；把它们加进账本的 scope',
+      );
+    }
+    if (stale.isNotEmpty) {
+      problems.add(
+        '${ledger.name}: 账本声明管全部挂载点，但作用域里的 ${stale.join(', ')} '
+        '不是挂了插件的包目录；从账本的 scope 删掉',
+      );
+    }
+  }
+  return problems;
 }

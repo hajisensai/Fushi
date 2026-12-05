@@ -26,7 +26,7 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_pill_segmented_button.dart';
 import 'package:fushi/src/utils/components/settings_section_anchor.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart'
-    show SettingsKitScaffold;
+    show settingsGlassDetailHorizontalInset;
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
@@ -166,90 +166,14 @@ const double kSettingsPickerMinInlineWidth = 120;
 /// the screen edge. Short option sets keep the inline control.
 const int kSettingsPickerInlineLimit = 8;
 
-class AdaptiveSettingsScaffold extends StatelessWidget {
-  const AdaptiveSettingsScaffold({
-    required this.title,
-    required this.children,
-    super.key,
-    this.actions,
-    this.padding,
-    this.bottom,
-    this.subtitle,
-  });
+enum SettingsSectionTitlePlacement {
+  outside,
+  inside,
 
-  final Widget title;
-
-  /// 页名下一行（可交互，如词典管理页的「配置 · 名字」按钮）。与 [title] 分开
-  /// 传：[title] 保持纯 [Text] 才走统一的页头大字；把副标题拼进标题组件会让整页
-  /// 退回旧胶囊顶栏（BUG-5410）。
-  final Widget? subtitle;
-  final List<Widget> children;
-  final List<Widget>? actions;
-  final EdgeInsetsGeometry? padding;
-
-  /// 钉在列表下方、不随内容滚动的一条（多选态的批量操作栏用）。为空时布局与
-  /// 加它之前逐字相同。
-  final Widget? bottom;
-
-  @override
-  Widget build(BuildContext context) {
-    final EdgeInsets mediaPadding = MediaQuery.of(context).padding;
-    final EdgeInsetsGeometry listPadding =
-        padding ?? EdgeInsets.fromLTRB(16, 8, 16, 8 + mediaPadding.bottom);
-
-    // 设置类子页统一壳（settings kit）：标题是纯文字时走 SettingsKitScaffold——
-    // 浮动页头（返回 + 标题胶囊 + 动作组，随滚动收缩）+ 页内 ≥ 2 个带标题分组时
-    // 的分组跳转条，与 schema 详情页同一套外观。标题是自定义组件时保持原工具栏。
-    final Widget titleWidget = title;
-    if (titleWidget is Text && titleWidget.data != null) {
-      return SettingsKitScaffold(
-        title: titleWidget.data!,
-        subtitle: subtitle,
-        actions: actions ?? const <Widget>[],
-        // 列表滚到叠放的页头底下：顶部内边距加上壳的页头让位。
-        bodyConsumesTopPadding: true,
-        bodyBuilder:
-            (
-              BuildContext context,
-              ScrollController controller,
-              SettingsSectionSpy spy,
-            ) {
-              final Widget list = ListView(
-                controller: controller,
-                padding: listPadding.add(
-                  EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
-                ),
-                children: children,
-              );
-              return bottom == null
-                  ? list
-                  : Column(
-                      children: <Widget>[
-                        Expanded(child: list),
-                        bottom!,
-                      ],
-                    );
-            },
-      );
-    }
-    final Widget list = ListView(padding: listPadding, children: children);
-    return FushiToolScaffold.customTitle(
-      title: title,
-      subtitle: subtitle,
-      actions: actions ?? const <Widget>[],
-      body: bottom == null
-          ? list
-          : Column(
-              children: <Widget>[
-                Expanded(child: list),
-                bottom!,
-              ],
-            ),
-    );
-  }
+  /// 按设计系统：Apple 的不可折叠分组标题在卡片上方（iOS inset grouped / macOS
+  /// 系统设置的分组标题），可折叠分组与 MD3 把标题（披露头）放在卡片里。
+  adaptive,
 }
-
-enum SettingsSectionTitlePlacement { outside, inside }
 
 class AdaptiveSettingsSurface extends StatelessWidget {
   const AdaptiveSettingsSurface({
@@ -513,8 +437,12 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
   Widget _buildSection(BuildContext context) {
     final bool glassDesign = isGlassDesign(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool titleInside =
-        widget.titlePlacement == SettingsSectionTitlePlacement.inside;
+    final bool titleInside = switch (widget.titlePlacement) {
+      SettingsSectionTitlePlacement.inside => true,
+      SettingsSectionTitlePlacement.outside => false,
+      SettingsSectionTitlePlacement.adaptive =>
+        !glassDesign || widget.collapsible,
+    };
     final bool collapsible =
         widget.collapsible &&
         titleInside &&
@@ -562,10 +490,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
               // 玻璃：iOS 披露箭头 chevron_forward 展开时转到朝下（1/4 圈）。
               turns: expanded ? (glassDesign ? 0.25 : 0.5) : 0.0,
               // eink 下动画归零（连续重绘=残影），箭头直接跳到目标朝向。
-              duration: einkSafeDuration(
-                context,
-                const Duration(milliseconds: 180),
-              ),
+              duration: fushiMotionDuration(context, FushiMotion.short),
               child: glassDesign
                   ? const FushiAppleChevron()
                   : FushiIcon(
@@ -580,10 +505,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
         // 平滑高度过渡，ClipRect 防过渡帧溢出。eink 下高度过渡同样归零。
         child: ClipRect(
           child: FushiAnimatedSize(
-            duration: einkSafeDuration(
-              context,
-              const Duration(milliseconds: 180),
-            ),
+            duration: fushiMotionDuration(context, FushiMotion.short),
             curve: Curves.easeInOut,
             alignment: Alignment.topCenter,
             child: expanded
@@ -736,10 +658,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
             AnimatedRotation(
               turns: expanded ? 0.5 : 0.0,
               // eink 下动画归零（连续重绘=残影）。
-              duration: einkSafeDuration(
-                context,
-                const Duration(milliseconds: 180),
-              ),
+              duration: fushiMotionDuration(context, FushiMotion.short),
               child: FushiIcon(
                 Icons.expand_more,
                 size: 22,
@@ -758,10 +677,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
           // 收起时行不入树（不可聚焦、不参与焦点驱动）。
           ClipRect(
             child: FushiAnimatedSize(
-              duration: einkSafeDuration(
-                context,
-                const Duration(milliseconds: 180),
-              ),
+              duration: fushiMotionDuration(context, FushiMotion.short),
               curve: Curves.easeInOut,
               alignment: Alignment.topCenter,
               child: expanded
@@ -1716,21 +1632,34 @@ class AdaptiveSettingsSwitchRow extends StatelessWidget {
       showIcon: showIcon,
       horizontalPadding: horizontalPadding,
       trailingWidth: trailingWidth,
-      trailing: isGlassDesign(context)
-          ? glassSettingsSwitch(
-              context: context,
-              value: value,
-              onChanged: onChanged,
-            )
-          : adaptiveSwitch(
-              context: context,
-              value: value,
-              onChanged: onChanged,
-            ),
+      trailing: adaptiveSettingsSwitch(
+        context: context,
+        value: value,
+        onChanged: onChanged,
+      ),
       onTap: onChanged == null ? null : () => onChanged!(!value),
     );
   }
 }
+
+/// 设置详情类页面（含手写的设置式子页）正文的水平内边距，两套设计系统：Apple =
+/// macOS 详情窗格 / iOS inset grouped 的留白（[settingsGlassDetailHorizontalInset]），
+/// M3E = 页面边距 [FushiSpacingTokens.page]。
+double settingsDetailHorizontalInset(BuildContext context) =>
+    isGlassDesign(context)
+    ? settingsGlassDetailHorizontalInset(context)
+    : FushiDesignTokens.of(context).spacing.page;
+
+/// 设置行同款开关（两套设计系统）：Apple 是 [glassSettingsSwitch]（iOS 27 设置页开关），
+/// M3E 是 [adaptiveSwitch]。设置行以外、要与设置行同一枚开关的地方（行内列表开关）也用它，
+/// 不在页面里自己按皮肤挑。
+Widget adaptiveSettingsSwitch({
+  required BuildContext context,
+  required bool value,
+  required ValueChanged<bool>? onChanged,
+}) => isGlassDesign(context)
+    ? glassSettingsSwitch(context: context, value: value, onChanged: onChanged)
+    : adaptiveSwitch(context: context, value: value, onChanged: onChanged);
 
 /// 「玻璃」设计系统设置行的开关：与 [FushiSwitch] 的 Apple 分支同一枚
 /// [FushiAppleSwitch]（库 `GlassSwitch`，iOS 27 的 63×28 全胶囊轨 + 横向白色
@@ -3089,7 +3018,7 @@ class _SegmentedStripScrollerState extends State<_SegmentedStripScroller> {
     if (animate) {
       _controller.animateTo(
         clamped,
-        duration: const Duration(milliseconds: 200),
+        duration: fushiMotionDuration(context, Durations.short4),
         curve: Curves.easeOutCubic,
       );
     } else {

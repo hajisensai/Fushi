@@ -35,9 +35,9 @@ void main() {
     final String body = src.substring(menuIdx, bodyEnd);
     // 远端被考虑（与本地 videoPath==null 合并处理，不再各自早返回）。
     expect(
-      body.contains('_isRemote'),
+      body.contains('_backend.remote != null'),
       isTrue,
-      reason: '_showSubtitleSourceMenu 必须仍考虑 _isRemote（远端不被卡死）',
+      reason: '_showSubtitleSourceMenu 必须仍考虑 _backend.remote != null（远端不被卡死）',
     );
     // 无条件把设置面板开在「字幕」分类（远端也能到达，不被 videoPath==null 卡死）。
     expect(
@@ -67,13 +67,13 @@ void main() {
     expect(src.contains('_clearRemoteSubtitle('), isTrue);
     expect(src.contains('_pickAndImportRemoteSubtitle('), isTrue);
     expect(src.contains('t.video_subtitle_remote_host'), isTrue);
-    expect(src.contains('_remoteSubtitlePath'), isTrue);
+    expect(src.contains('_episode.remoteSubtitlePath'), isTrue);
   });
 
   test(
     'remote menu enumerates embedded text tracks from streamurl and downloads by stream index',
     () {
-      expect(src.contains('_remoteEmbeddedSubtitleTracks'), isTrue);
+      expect(src.contains('.remoteEmbeddedSubtitleTracks'), isTrue);
       expect(src.contains('urls.embeddedSubtitleTracks'), isTrue);
       expect(src.contains('_applyRemoteEmbeddedSubtitle('), isTrue);
       expect(src.contains('embeddedStreamIndex:'), isTrue);

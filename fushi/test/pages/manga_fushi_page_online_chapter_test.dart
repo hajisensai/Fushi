@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/media/media_source.dart';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,15 +22,21 @@ import 'package:fushi/src/media/manga/manga_view_prefs.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
+import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/media/manga/manga_progress_store.dart';
+import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/real_until.dart';
 
 /// 在线书架条目在阅读器里的三条路（设计稿 2026-09-12 §5「阅读器」+ 2026-09-26
 /// 补记）：当前章**已下载** → 章目录当本地卷装载、不打源；**未下载** → 在线直读
@@ -67,7 +74,7 @@ class _FakeAdapter implements OnlineMangaRuntimeAdapter {
     required OnlineMangaChapter chapter,
   }) async {
     resolveCalls++;
-    if (!serve) throw StateError('source unavailable');
+    if (!serve) throw const SocketException('source unavailable');
     return <OnlineMangaPageRef>[
       for (int index = 0; index < 3; index++)
         HttpMangaPageRef(
@@ -80,7 +87,7 @@ class _FakeAdapter implements OnlineMangaRuntimeAdapter {
 
   @override
   Future<Uint8List> fetchChapterPage(OnlineMangaPageRef page) async {
-    if (!serve) throw StateError('source unavailable');
+    if (!serve) throw const SocketException('source unavailable');
     fetchedPages.add(page.index);
     return png;
   }
@@ -94,7 +101,15 @@ class _FakeAdapter implements OnlineMangaRuntimeAdapter {
 
 class _MangaTestAppModel extends AppModel {
   _MangaTestAppModel(this._db, this._library, this._temp)
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _MangaTestAppModelTheme();
+    // 偏好与来源偏好（覆盖标题、阅读器设置）落在同一份内存库上；调用方先装载
+    // `db.prefsCore`。生产里两者由初始化接好（偏好装载 + 库会话接来源）。
+    wirePreferencesForTesting(PreferencesRepository(_db));
+    MediaSource.setDatabase(_db);
+    addTearDown(() => MediaSource.clearDatabase(_db));
+  }
 
   final FushiDatabase _db;
   final OnlineMangaLibraryService _library;
@@ -112,40 +127,56 @@ class _MangaTestAppModel extends AppModel {
   @override
   FushiDatabase get database => _db;
 
-  /// 跳转记录顶栏图标订阅的是 [PreferencesRepository] 本身
-  /// （`JumpHistoryPrefsListenable.fromRepository`），不经可覆写的 AppModel getter：
-  /// 给一份建在同一内存库上的真实偏好仓库（未加载 = 全部出厂默认）。
-  late final PreferencesRepository _prefs = PreferencesRepository(_db);
-
-  @override
-  PreferencesRepository get prefsRepo => _prefs;
-
   @override
   OnlineMangaLibraryService onlineMangaLibraryService(
     OnlineMangaRuntimeKind runtime,
   ) => _library;
 
+  // 工具栏布局走 prefsRepo（测试里为 null）：给出厂布局。
+  @override
+  MangaControlLayout mangaControlLayoutFor({required bool compact}) =>
+      MangaControlLayout.defaults;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _MangaTestAppModelPrefs
+            ? prefsRepo
+            : _MangaTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_MangaTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _MangaTestAppModelPrefs extends PreferencesRepository {
+  _MangaTestAppModelPrefs(super.base) : super.sharing();
+
   @override
   bool get lowMemoryMode => false;
+
   @override
   double get popupMaxWidth => 360;
 
   @override
   double get dictionaryFontSize => 16;
+
   @override
   double get popupMaxHeight => 360;
+
   @override
   bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
+
   @override
   String get mangaSpreadPreference => 'auto';
+
   @override
   String get mangaReadingDirection => 'rtl';
+
   @override
   int get mangaZoomPercent => 100;
+
   @override
   int get mangaZoomSensitivity => kMangaZoomSensitivityDefault;
+
   @override
   String get mangaPageAnimation => MangaPageAnimation.slide.key;
 
@@ -158,6 +189,7 @@ class _MangaTestAppModel extends AppModel {
   @override
   double get mangaSwipePageTurnSensitivity =>
       kMangaSwipePageTurnSensitivityDefault;
+
   @override
   bool get mangaTapZonePaging => true;
 
@@ -165,10 +197,6 @@ class _MangaTestAppModel extends AppModel {
   @override
   bool get mangaChromeFloating => false;
 
-  // 工具栏布局走 prefsRepo（测试里为 null）：给出厂布局。
-  @override
-  MangaControlLayout mangaControlLayoutFor({required bool compact}) =>
-      MangaControlLayout.defaults;
   @override
   bool get mangaVolumeKeyPaging => false;
 
@@ -184,6 +212,12 @@ class _MangaTestAppModel extends AppModel {
 
   @override
   String get mangaOcrLensLanguage => 'ja';
+}
+
+/// [_MangaTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _MangaTestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 /// 本平台没有内置 OCR：任何识别入口探测下来都是「没有可用引擎」。
@@ -319,6 +353,7 @@ void main() {
     root = await Directory.systemTemp.createTemp('manga_reader_online_');
     EpubStorage.debugBaseDirectoryOverride = root.path;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     adapter = _FakeAdapter();
     library = OnlineMangaLibraryService(
       database: db,
@@ -344,7 +379,10 @@ void main() {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
       // 新读者从最旧一话（列表末尾 = Chapter 1）开始。
-      await _writeDownloadedChapter(row.extractDir, '/chapter/1');
+      await _writeDownloadedChapter(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        '/chapter/1',
+      );
 
       await tester.pumpWidget(_harness(appModel, bookKey));
       await _pumpUntil(
@@ -411,6 +449,71 @@ void main() {
       )!.currentChapter?.key,
       '/chapter/1',
     );
+  });
+
+  // BUG-5655 的章级等价物：章节式作品的当前章开着时，互联按章 LWW 落进来的更新章状态——
+  // 阅读器没翻过就跟过去，关书 flush 不把它盖回去（各章进度归章状态仓的章会话）。
+  testWidgets('章节式作品开着某章时外部落地：没翻过就跟过去，关书不盖回', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(600, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final _MangaTestAppModel appModel = _MangaTestAppModel(db, library, root);
+    const String chapterKey = '/chapter/1';
+    final Finder currentPage = find.byKey(
+      const ValueKey<String>('manga_slider_current_page'),
+    );
+
+    await tester.runAsync(() async {
+      final EpubBookRow row = await library.add(_entry());
+      await _writeDownloadedChapter(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        chapterKey,
+      );
+      final int opened = DateTime.now().millisecondsSinceEpoch - 60000;
+      Future<void> land(int page, int stamp) async => expect(
+        await landMangaChapterStates(
+          db,
+          bookUid: row.uid,
+          incoming: <String, RemoteMangaChapterState>{
+            chapterKey: RemoteMangaChapterState(
+              lastPage: page,
+              lastFraction: 0,
+              pageCount: 2,
+              readAt: null,
+              updatedAtMs: stamp,
+            ),
+          },
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        ),
+        <String>[chapterKey],
+      );
+      // 本机上次读到这一章第 2 页。
+      await land(1, opened);
+
+      await tester.pumpWidget(_harness(appModel, row.bookKey));
+      await _pumpUntil(
+        tester,
+        find.byKey(const ValueKey<String>('manga_content_ready')),
+      );
+      await tester.pump();
+      expect(tester.widget<Text>(currentPage).data, '2');
+
+      // 另一台设备把这一章读回第 1 页，经互联按章 LWW 落到本机。
+      await land(0, DateTime.now().millisecondsSinceEpoch + 1000);
+      await untilRealAsync(() async {
+        await tester.pump();
+        return tester.widget<Text>(currentPage).data == '1';
+      }, what: 'reader followed the external chapter landing to page 1');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await ExitFlushRegistry.instance.flushAll();
+      expect(
+        (await MangaProgressStore(
+          db,
+        ).chapter(bookUid: row.uid, chapterKey: chapterKey))?.page,
+        0,
+      );
+    });
   });
 
   testWidgets('在线条目 + 当前章未下载且直读失败 → 「本章未下载」态：入队按钮在、返回键在', (
@@ -483,7 +586,7 @@ void main() {
     await tester.runAsync(() async {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
-      bookDir = row.extractDir;
+      bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
       await tester.pumpWidget(_harness(appModel, bookKey));
       await _pumpUntil(
         tester,
@@ -506,7 +609,10 @@ void main() {
     // runAsync 里跑，FakeAsync 区里 await 它会永远挂住。
     final EpubBookRow after = (await db.getEpubBook(bookKey))!;
     final bool downloaded = (await tester.runAsync(
-      () => isChapterDownloaded(after.extractDir, '/chapter/1'),
+      () => isChapterDownloaded(
+        rootRegistry.localPathOrEmpty(after.extractDir),
+        '/chapter/1',
+      ),
     ))!;
     expect(downloaded, isFalse);
     expect(
@@ -585,15 +691,16 @@ void main() {
       matching: find.byType(Text),
     );
     await tester.runAsync(() async {
-      for (int i = 0; i < 80; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-        final Iterable<Text> texts = tester.widgetList<Text>(status);
-        if (texts.isNotEmpty &&
-            texts.first.data != t.manga_read_aloud_waiting_ocr) {
-          break;
-        }
-      }
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          final Iterable<Text> texts = tester.widgetList<Text>(status);
+          return texts.isNotEmpty &&
+              texts.first.data != t.manga_read_aloud_waiting_ocr;
+        },
+        what: 'read-aloud status left "waiting for OCR"',
+        interval: const Duration(milliseconds: 50),
+      );
     });
     await tester.pump();
     expect(status, findsOneWidget);

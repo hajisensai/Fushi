@@ -20,6 +20,7 @@ import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_compute/fushi_compute.dart' show StudyOffset;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -57,7 +58,6 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -71,6 +71,8 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 /// 面板的呈现形态。
 enum ReaderQuickSettingsPresentation {
@@ -296,8 +298,8 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
   /// TTS 朗读中快速切换声音（[ReaderAudiobookPanel.onSwitchTtsVoice]）。
   final VoidCallback? onSwitchTtsVoice;
 
-  /// cue 音频坐标 → 章内学习单位偏移（[ReaderAudiobookPanel.cueStudyOffset]）。
-  final int? Function(SubtitleRematchFragment fragment)? cueStudyOffset;
+  /// cue 可匹配坐标 → 章内学习单位偏移（[ReaderAudiobookPanel.cueStudyOffset]）。
+  final StudyOffset? Function(SubtitleRematchFragment fragment)? cueStudyOffset;
 
   /// 导航抽屉打开即把焦点放进书内搜索框（Ctrl+F 的语义就是要搜）。
   final bool autofocusSearch;
@@ -618,7 +620,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
         await src.setReaderWritingMode(value as String);
         widget.onPageMarginChanged?.call();
       case 'viewMode':
-        await src.setReaderViewMode(value as String);
+        await src.setReaderViewMode(value as ReaderViewMode);
       case 'theme':
         await src.setReaderTheme(value as String);
       case 'hideFurigana':
@@ -1675,7 +1677,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   }
 
   Future<void> _syncThemeSelection() async {
-    await _updateSetting('theme', widget.appModel.readerThemeKey);
+    await _updateSetting('theme', widget.appModel.themeNotifier.readerThemeKey);
     await widget.onThemeChanged?.call();
   }
 
@@ -1854,7 +1856,8 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     return ListenableBuilder(
       listenable: ctrl,
       builder: (BuildContext context, _) {
-        final Duration pos = ctrl.globalPosition;
+        // 汇点：快捷设置里的播放进度行显示。
+        final Duration pos = Duration(milliseconds: ctrl.globalPosition.sinkMs);
         final Duration dur = ctrl.totalDuration;
         final double fraction = dur.inMilliseconds > 0
             ? (pos.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0)
@@ -1985,12 +1988,8 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                         size: 22,
                         // M3E：主操作用强调色实心圆角方块（形状对比于胶囊输入框）；
                         // Apple：强调色实心圆。
-                        backgroundColor: glass
-                            ? appleColorsOf(context).accent
-                            : theme.colorScheme.primary,
-                        enabledColor: glass
-                            ? appleColorsOf(context).onAccent
-                            : theme.colorScheme.onPrimary,
+                        backgroundColor: FushiRoleColors.of(context).accent,
+                        enabledColor: FushiRoleColors.of(context).onAccent,
                         shapeBorder: glass
                             ? const CircleBorder()
                             : const RoundedRectangleBorder(
@@ -3063,7 +3062,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     final int stored = _src.audioHighlightTextColor;
     final bool custom = stored != 0;
     final Color seedFallback =
-        widget.appModel.audioHighlightColor ??
+        widget.appModel.themeNotifier.audioHighlightColor ??
         Theme.of(context).colorScheme.primary;
     final Color current = custom ? Color(stored) : seedFallback;
     return AdaptiveSettingsSwitchActionRow(

@@ -35,7 +35,7 @@ import 'package:fushi/i18n/strings.g.dart';
 export 'package:fushi/src/settings/storage_owners.dart';
 
 /// 设置 →「存储」页的取数与删除原语接线：页面（`StorageUsageView`）与控制通道
-/// （`ctl_settings_body_storage.dart`）共用同一份。各域既有的删除链（书
+/// （`ops/settings_flow_ops_storage.dart`）共用同一份。各域既有的删除链（书
 /// `ReaderFushiSource.deleteBook`、纯字幕书 `SrtBookRepository.delete`、词典
 /// `AppModel.deleteDictionary`、主库快照 `deleteDatabaseSnapshotFiles`…）在这里接成
 /// 所有者（[owners]，见 `storage_owners.dart`）：扫描器向它们要条目，页面与控制通道
@@ -79,11 +79,11 @@ class StorageUsageActions {
         ),
         booksProvider: () => loadStorageBookRefs(appModel.database),
         dictionaryNamesProvider: () async => <String>[
-          for (final Dictionary d in appModel.dictionaries) d.name,
+          for (final Dictionary d in appModel.dictRepo.dictionaries) d.name,
         ],
         // 只翻译明细行的 label；真名列表照旧驱动目录扫描与删除路由。
         dictionaryDisplayNamesProvider: () async =>
-            appModel.dictionaryDisplayNameOverrides,
+            appModel.dictRepo.displayNameOverrides,
         deleteBook: (String bookKey) async {
           final DeleteBookResult result = await ReaderFushiSource.instance
               .deleteBook(
@@ -137,10 +137,10 @@ class StorageUsageActions {
           // AppModel.deleteDictionary 内部 catch-all 不上抛，「无异常」不等于成功——
           // 以「删除后该名是否仍在词典表」为准回报（审查 M1）。找不到该名 = 目标
           // 状态已达成，按成功处理。
-          for (final Dictionary d in appModel.dictionaries) {
+          for (final Dictionary d in appModel.dictRepo.dictionaries) {
             if (d.name == name) {
               await appModel.deleteDictionary(d);
-              final bool stillPresent = appModel.dictionaries.any(
+              final bool stillPresent = appModel.dictRepo.dictionaries.any(
                 (Dictionary x) => x.name == name,
               );
               return stillPresent

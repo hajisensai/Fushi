@@ -14,6 +14,15 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 /// 扩展的 dict-media.js `applyFushiPopupCss` 只认 `true` 落到同名全局；popup.js 未注入即关。
 class _StubLookup implements FushiRemoteLookupService {
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,
@@ -90,7 +99,7 @@ void main() {
       expect(
         appModel,
         contains(
-          'dictionaryUnifiedStyleProvider: () => dictionaryUnifiedStyle',
+          'dictionaryUnifiedStyleProvider: () => prefsRepo.dictionaryUnifiedStyle',
         ),
         reason: '必须读 app 内弹窗注入用的同一个偏好，不得另存一份',
       );

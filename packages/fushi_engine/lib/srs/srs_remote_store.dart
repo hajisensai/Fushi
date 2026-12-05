@@ -23,7 +23,8 @@ import 'dart:typed_data';
 
 import 'package:fushi_anki/fushi_anki_core.dart'
     show FushiCardItem, kFushiCardDefaultBackItems, kFushiCardDefaultFrontItems;
-import 'package:fushi_core/fushi_core.dart' show SrsCardCacheRow;
+import 'package:fushi_core/fushi_core.dart'
+    show InvariantError, SrsCardCacheRow;
 import 'package:fushi_engine/srs/srs_canonical_ids.dart'
     show srsCanonicalIdIn, srsCanonicalIdMap;
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -1284,7 +1285,13 @@ class SrsRemoteStoreService {
     } on SrsRemoteWireError catch (e) {
       throw SrsRemoteStoreError(400, SrsRemoteStoreError.badRequest, '$e');
     } on ArgumentError catch (e) {
+      // 只接 store 的参数校验（找不到 / 越界）。复习内核加载不了抛的是 `NativeLibraryUnavailableError`
+      // （`Error`，不是 `ArgumentError`；开库 / 查符号的 `ArgumentError` 在加载器与绑定层就换掉了），
+      // 不落进这里，原样抛给 host 的总出口。
       throw SrsRemoteStoreError(400, SrsRemoteStoreError.failed, '$e');
+    } on SrsCoreClosedException catch (e) {
+      // 执行途中主机关了这份库（换库 / 切 profile）：Dart 侧已关与内核报 `CLOSED` 是同一个类型，同一个回包。
+      throw SrsRemoteStoreError(409, SrsRemoteStoreError.failed, '$e');
     } on StateError catch (e) {
       throw SrsRemoteStoreError(409, SrsRemoteStoreError.failed, '$e');
     }
@@ -1768,7 +1775,7 @@ class SrsRemoteStoreService {
     for (final SrsCollectionOp<Object?, Object?> op in SrsCollectionOp.values)
       op: debugHandlerOpOf(op) == op
           ? _handlerOf(op)
-          : throw StateError(
+          : throw InvariantError(
               'SrsRemoteStoreService: ${op.name} is bound to '
               '${debugHandlerOpOf(op).name}',
             ),

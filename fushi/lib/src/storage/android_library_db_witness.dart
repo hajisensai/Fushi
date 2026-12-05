@@ -1,9 +1,17 @@
 import 'dart:io';
-import 'dart:isolate';
 
+import 'package:fushi_core/fushi_core.dart'
+    show
+        ExternalPath,
+        PathPrefixAlias,
+        RootedPath,
+        StorageRootId,
+        StoredPath,
+        runIsolateWithRoots;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 
@@ -16,7 +24,8 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 ///
 /// 只认「只在一边存在」的样本：中断的跨盘迁移会让同一尾段两边都在（复制阶段不删源），
 /// 那不说明书库在哪；两边都不在的是早已删掉的书。按尾段而非整条绝对路径比较，所以与
-/// 库里记的是哪个根的前缀无关（台账重基前后结论一致，重复启动不会来回翻）。
+/// 库里记的是哪个根无关（重复启动不会来回翻）。尾段直接取逻辑路径的 rel（[libraryRelativeTail]），
+/// 不在绝对路径里倒推。
 ///
 /// 时序：这一步在 [AppPaths.resolve] 里跑，早于 app 打开主库，所以这里只读、轻量地
 /// 另开一条 SQLite 只读连接（[readStoredLibraryPaths]），读完即关，不跑迁移、不建表；
@@ -64,7 +73,7 @@ class AndroidLibraryDbWitness {
     final String? path = await databasePathIn(supportRoot);
     if (path == null) return null;
     try {
-      return await Isolate.run<List<String>?>(
+      return await runIsolateWithRoots<List<String>?>(
         () => readStoredLibraryPathsSync(path),
       ).timeout(timeout, onTimeout: () => null);
     } catch (_) {
@@ -111,38 +120,112 @@ class AndroidLibraryDbWitness {
     }
   }
 
-  /// 存量绝对路径在数据根内的相对尾段（`fushi_books/<key>/...`，`/` 分隔）；不是数据根
-  /// 内路径（相对路径、外部媒体库、不计证据的运行目录）返回 null。
+  /// 库里一条路径值在书库根内的相对尾段（`fushi_books/<key>/...`，`/` 分隔）；不是书库
+  /// 内容（外部媒体库、用户来源、URI、不计证据的运行目录、只有顶层目录本身）返回 null。
   ///
-  /// 从右往左找 [AppPaths.fushiOwnedDocumentsEntries] 段（同 `SandboxRelocation` 反推旧根的
-  /// 判据：根自己的路径里也可能出现同名段，靠右那个才是数据根首段）。
-  static String? libraryRelativeTail(String storedPath) {
+  /// [storedPath] 是裸 SQL 读出的**库内文本**。这一步跑在 [AppPaths.resolve] 里、早于开库
+  /// 跑迁移，所以两种形态都可能读到，都**按根取 rel，不倒推**：
+  ///  - v183 起的逻辑路径（第 3 批 D2）：归 documents / 落选书库根（`androidAltDocuments`）的
+  ///    `fushi-root://<根>/<rel>` 直接取 rel（[managedRelativeTail]）；
+  ///  - v182 的裸绝对路径与 `fushi-ext:`：只认落在某个候选根 [roots] 之下的，取它相对那个根
+  ///    （最长前缀）的 rel。不在任何候选根下的不是书库证据。同一处的别名写法按 [aliases]
+  ///    归一（缺省是本宿主的 [AppDatabaseHostContexts.pathAliases]，与开库根表同一份）。
+  static String? libraryRelativeTail(
+    String storedPath,
+    List<String> roots, {
+    List<PathPrefixAlias>? aliases,
+  }) {
     if (storedPath.isEmpty) return null;
-    final String normalized = storedPath.replaceAll('\\', '/');
-    final bool absolute =
-        normalized.startsWith('/') ||
-        RegExp(r'^[A-Za-z]:/').hasMatch(normalized);
-    if (!absolute) return null;
-    final List<String> segments = normalized
+    final String? absolute;
+    if (StoredPath.isFushiForm(storedPath)) {
+      final StoredPath parsed;
+      try {
+        parsed = StoredPath.parse(storedPath);
+      } on FormatException {
+        return null;
+      }
+      if (parsed is! ExternalPath) {
+        return _rootedTail(parsed, includeStrayRoot: true);
+      }
+      absolute = parsed.absolute;
+    } else {
+      absolute = storedPath;
+    }
+    String? best;
+    String? bestRel;
+    final List<PathPrefixAlias> sameDirectory =
+        aliases ?? AppDatabaseHostContexts.pathAliases;
+    final String target = _canon(absolute, sameDirectory);
+    for (final String root in roots) {
+      final String base = _canon(root, sameDirectory);
+      if (base.isEmpty || !target.startsWith('$base/')) continue;
+      if (best != null && best.length >= base.length) continue;
+      best = base;
+      bestRel = target.substring(base.length + 1);
+    }
+    return bestRel == null ? null : _evidenceTail(bestRel);
+  }
+
+  /// v183 库内文本里归书库根（documents）的逻辑路径的尾段；别的形态（外部路径、来源、URI、
+  /// v182 裸路径、别的根——包括散书合并放弃时还留在落选根的行）返回 null。开库后（库已是
+  /// v183）的对账（`LibraryContentAudit`）只认这一种。
+  static String? managedRelativeTail(String storedPath) {
+    if (!StoredPath.isFushiForm(storedPath)) return null;
+    try {
+      return _rootedTail(StoredPath.parse(storedPath), includeStrayRoot: false);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static String? _rootedTail(
+    StoredPath stored, {
+    required bool includeStrayRoot,
+  }) => switch (stored) {
+    RootedPath(root: StorageRootId.documents, :final String rel) =>
+      _evidenceTail(rel),
+    RootedPath(root: StorageRootId.androidAltDocuments, :final String rel)
+        when includeStrayRoot =>
+      _evidenceTail(rel),
+    _ => null,
+  };
+
+  /// 书库根下的 rel 作为证据的尾段：首段必须是自有顶层项（规范大小写）、不是不计证据的运行
+  /// 目录，且不只是顶层目录本身（它不指向任何一本书）。
+  static String? _evidenceTail(String rel) {
+    final List<String> segments = rel
         .split('/')
         .where((String s) => s.isNotEmpty)
         .toList();
-    for (int i = segments.length - 1; i > 0; i--) {
-      final String segment = segments[i];
-      String? owned;
-      for (final String name in AppPaths.fushiOwnedDocumentsEntries) {
-        if (name.toLowerCase() == segment.toLowerCase()) {
-          owned = name;
-          break;
-        }
+    if (segments.length < 2) return null;
+    final String first = segments.first.toLowerCase();
+    String? owned;
+    for (final String name in AppPaths.fushiOwnedDocumentsEntries) {
+      if (name.toLowerCase() == first) {
+        owned = name;
+        break;
       }
-      if (owned == null) continue;
-      if (AppPaths.libraryEvidenceIgnoredEntries.contains(owned)) return null;
-      // 只有首段本身（整个目录）不指向任何一本书，不作证。
-      if (i == segments.length - 1) return null;
-      return <String>[owned, ...segments.sublist(i + 1)].join('/');
     }
-    return null;
+    if (owned == null) return null;
+    if (AppPaths.libraryEvidenceIgnoredEntries.contains(owned)) return null;
+    return <String>[owned, ...segments.sublist(1)].join('/');
+  }
+
+  /// 比较用的规范形：`/` 分隔、去尾 `/`；同一处的别名写法（Android 内部存储
+  /// `/data/data/<包名>` 与 `/data/user/0/<包名>`）按 [aliases] 换成规范前缀——别名知识只在
+  /// 宿主根表那一份（[AppDatabaseHostContexts.pathAliases]）。
+  static String _canon(String path, List<PathPrefixAlias> aliases) {
+    String text = path.replaceAll(r'\', '/');
+    while (text.length > 1 && text.endsWith('/')) {
+      text = text.substring(0, text.length - 1);
+    }
+    for (final PathPrefixAlias alias in aliases) {
+      if (text == alias.alias || text.startsWith('${alias.alias}/')) {
+        text = '${alias.canonical}${text.substring(alias.alias.length)}';
+        break;
+      }
+    }
+    return text;
   }
 
   /// 纯计票（[exists] 注入以便单测）：每条样本取尾段，看它在 [anchoredRoot] /
@@ -171,12 +254,13 @@ class AndroidLibraryDbWitness {
     required Iterable<String> storedPaths,
     required List<String> roots,
     required bool Function(String path) exists,
+    List<PathPrefixAlias>? aliases,
   }) {
     int sampled = 0;
     final List<int> onlyIn = List<int>.filled(roots.length, 0);
     final Set<String> seen = <String>{};
     for (final String stored in storedPaths) {
-      final String? tail = libraryRelativeTail(stored);
+      final String? tail = libraryRelativeTail(stored, roots, aliases: aliases);
       if (tail == null || !seen.add(tail)) continue;
       sampled++;
       final List<String> parts = tail.split('/');
@@ -206,7 +290,7 @@ class AndroidLibraryDbWitness {
       for (final Directory d in roots) d.path,
     ];
     try {
-      return await Isolate.run<List<int>?>(() {
+      return await runIsolateWithRoots<List<int>?>(() {
         final List<String>? paths = readStoredLibraryPathsSync(path);
         if (paths == null) return null;
         return tallyRoots(
@@ -240,7 +324,7 @@ class AndroidLibraryDbWitness {
     final String anchored = anchoredRoot.path;
     final String other = otherRoot.path;
     try {
-      return await Isolate.run<AndroidLibraryDbWitness?>(() {
+      return await runIsolateWithRoots<AndroidLibraryDbWitness?>(() {
         final List<String>? paths = readStoredLibraryPathsSync(path);
         if (paths == null) return null;
         return tally(
