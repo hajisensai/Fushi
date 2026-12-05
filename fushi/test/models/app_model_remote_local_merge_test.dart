@@ -16,7 +16,7 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 import '../helpers/test_platform_services.dart';
 
 /// 用户拍板（2026-11-09）：本机与服务器查词结果**合并**，不再远端优先独占。
-/// 走真实的 `AppModel.lookup`：本机那份经查词结果缓存命中，服务器那份由
+/// 走真实的 `DictionaryLookupService.lookup`：本机那份经查词结果缓存命中，服务器那份由
 /// 回环地址上的假 host 应答（真 HTTP、真远端查词客户端）。
 void main() {
   // V-B4：带 hostId 的明文地址拿凭据前要当场 ping 核对；这里的对端是 MockClient / 本机

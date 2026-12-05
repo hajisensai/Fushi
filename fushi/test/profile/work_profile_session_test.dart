@@ -229,7 +229,7 @@ void main() {
   });
 
   // 审查 blocker：替对端 / 浏览器扩展 / Yomitan API 查词（[FushiRemoteLookupService]）
-  // 不带 language 的旧请求曾经走公开的 AppModel.lookup，把本机作品会话的
+  // 不带 language 的旧请求曾经走公开的 DictionaryLookupService.lookup，把本机作品会话的
   // 绑定配置词典漏给了对端；带 language 的同类请求却按全局词典——同一个对端两套词典。
   test('本机作品会话只影响本机查词；替对端查词（带不带 language）都按全局词典', () async {
     final PreferencesRepository prefsRepo = PreferencesRepository(db);
