@@ -848,9 +848,12 @@ class AppModel
     // getOverrideThumbnailFilename 读它，未初始化会抛 LateInitializationError。测试里
     // 复用 databaseDirectory（存在且可写）即可，不读它的既有调用点不受影响。
     _thumbnailsDirectory = databaseDirectory;
-    _localAudioOrNull = LocalAudioManager(
-      prefsRepo: prefsRepo,
-      databaseDirectory: databaseDirectory,
+    _localAudioSlot.replace(
+      _ownerScope,
+      () => LocalAudioManager(
+        prefsRepo: prefsRepo,
+        databaseDirectory: databaseDirectory,
+      ),
     );
   }
 
@@ -2124,17 +2127,21 @@ class AppModel
   late FileExportManager _fileExportManager;
 
   /// 本地发音库域（方案表第 12 项 [LocalAudioManager]）：登记、库副本导入 / 回收、子来源偏好、
-  /// 原生绑定。每次初始化（主进程 / `:popup`）按刚装载的偏好仓库新建；调用方直接用它的成员，
-  /// 本类不再转发。Riverpod 侧经 [localAudioProvider] 取。
+  /// 原生绑定。每次初始化（主进程 / `:popup`）按刚装载的偏好仓库在这一代上新建；调用方直接用
+  /// 它的成员，本类不再转发。Riverpod 侧经 [localAudioProvider] 取。
   @override
-  LocalAudioManager get localAudioManager => _localAudioOrNull!;
-  LocalAudioManager? _localAudioOrNull;
+  LocalAudioManager get localAudioManager => _localAudioSlot.valueOrNull!;
+
+  /// 本地发音库管理器槽位：它握着这一代的偏好仓库，写入即登记到这一代、随这一代清空
+  /// （[OwnedSlot]）；管理器本身没有要收尾的资源（BUG-5872）。
+  final OwnedSlot<LocalAudioManager> _localAudioSlot =
+      OwnedSlot<LocalAudioManager>('localAudio', (LocalAudioManager _) {});
 
   /// Android 原生 `TtsChannelHandler` 新挂上本引擎时重推本地音频库配置（BUG-3439，
   /// 见 [TtsChannel.onNativeHandlerAttached]）。管理器还没建好时什么也不做：
   /// `initialise()` 随后自己会绑定，那时原生 handler 已经在了。
   Future<void> rebindLocalAudioForNativeHandler() async {
-    final LocalAudioManager? manager = _localAudioOrNull;
+    final LocalAudioManager? manager = _localAudioSlot.valueOrNull;
     if (manager == null) return;
     await manager.bindForNativeHandler();
   }
@@ -4249,9 +4256,12 @@ class AppModel
     await FushiDicts.loadPendingAsync();
 
     StartupTimeline.mark('dict-paths');
-    _localAudioOrNull = LocalAudioManager(
-      prefsRepo: loadedPrefs,
-      databaseDirectory: _databaseDirectory,
+    _localAudioSlot.replace(
+      session,
+      () => LocalAudioManager(
+        prefsRepo: loadedPrefs,
+        databaseDirectory: _databaseDirectory,
+      ),
     );
     _fileExportManager = FileExportManager(
       exportDirectory: _exportDirectory,
@@ -4815,9 +4825,12 @@ class AppModel
     await purgePendingDictionaryDeletes(dictionaryResourceDirectory);
     await dictionaryLookup.reloadEngine();
 
-    _localAudioOrNull = LocalAudioManager(
-      prefsRepo: loadedPrefs,
-      databaseDirectory: _databaseDirectory,
+    _localAudioSlot.replace(
+      session,
+      () => LocalAudioManager(
+        prefsRepo: loadedPrefs,
+        databaseDirectory: _databaseDirectory,
+      ),
     );
     _fileExportManager = FileExportManager(
       exportDirectory: _exportDirectory,

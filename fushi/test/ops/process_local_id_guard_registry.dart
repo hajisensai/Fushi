@@ -814,6 +814,10 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'tracking item key (media type + library key)',
   '../packages/fushi_engine/lib/media/video/disc/disc_format.dart#DiscFormatResolver._byRoot':
       'disc root path',
+  // 下载管线的阶段处理器表：键是任务行 `stage` 列的取值（代码里固定的
+  // VideoDownloadJobStage 清单，落库的），构造时校验恰好覆盖、之后不可变。
+  '../packages/fushi_engine/lib/media/video/download/video_download_pipeline_service.dart#VideoDownloadPipelineService._stageRegistry':
+      'static VideoDownloadJobStage catalog (persisted stage column)',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_task.dart#VideoSourceScrapeBatchContext.resolvedWorks':
       'work stable key within one scrape batch',
   '../packages/fushi_engine/lib/media/video/organize/video_placement_audit.dart#_WorkSpecials.specials':
