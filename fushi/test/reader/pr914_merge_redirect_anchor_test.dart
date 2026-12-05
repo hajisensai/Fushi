@@ -55,7 +55,7 @@ void main() {
     final String chromeBlock = _slice(
       chrome,
       'final int hostChapter = _resolveNavChapter(_currentChapter);',
-      'if (_lyricsMode)',
+      'if (_lyrics.mode)',
     );
     expect(
       chromeBlock,

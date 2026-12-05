@@ -429,7 +429,7 @@ void main() {
       );
       // 2026-11-10 歌词模式是独立模式：正文在歌词模式期间不采样，同一条门挡。
       const String gate =
-          'if (_controller == null || _restoreInFlight || _lyricsMode) return;';
+          'if (_controller == null || _restoreInFlight || _lyrics.mode) return;';
       final int gateIdx = body.indexOf(gate);
       expect(gateIdx, isNonNegative, reason: '重载在飞时瞬态 atEnd 会把本章剩余计入');
       // 采样收在共用取样口 `_takeStableProgressSnapshot`（evaluateJavascript 在它里面）。
@@ -449,7 +449,7 @@ void main() {
       const String touch = 'if (controller.isPlaying) _studyClock.touch();';
       final int touchIdx = body.indexOf(touch);
       expect(touchIdx, isNonNegative, reason: '歌词模式没有滚动回传，听一小时只计 10 分钟');
-      expect(touchIdx, lessThan(body.indexOf('if (_lyricsMode) {')));
+      expect(touchIdx, lessThan(body.indexOf('if (_lyrics.mode) {')));
     });
   });
 

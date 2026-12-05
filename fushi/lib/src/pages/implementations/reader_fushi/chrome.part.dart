@@ -115,7 +115,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // text vanishes). Swipe paths already guard this (onSwipe/onBoundarySwipe);
     // the keyboard/gamepad/volume shortcut path funnels through here, so this is
     // the single choke point that must bail in lyrics mode.
-    if (_lyricsMode) {
+    if (_lyrics.mode) {
       return;
     }
     if (_settings?.isContinuousMode == true) {
@@ -1370,7 +1370,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// [_applyChromeInsets]，把此刻已正确的 [_readerBottomReserve]（含底栏高）下发给
   /// WebView。幂等且零行为变化于 975 语义——悬浮态仍预留 0、关进度仍 0，因为读的还是
   /// 同一组派生 getter；只是把「内容就绪后从未补发」这个漏洞补上。歌词模式由
-  /// [_applyChromeInsets] 自身的 `_lyricsMode` 早返回挡掉（歌词走 Flutter 侧 padding）。
+  /// [_applyChromeInsets] 自身的 `_lyrics.mode` 早返回挡掉（歌词走 Flutter 侧 padding）。
   void _reapplyChromeInsetsAfterFirstLoad() {
     unawaited(
       _applyChromeInsets().catchError((Object e, StackTrace s) {
@@ -1477,7 +1477,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     required double? viewportWidth,
     required double? viewportHeight,
   }) {
-    if (_lyricsMode) return false;
+    if (_lyrics.mode) return false;
     final ReaderTapZoneLayout layout = ReaderFushiSource.instance.tapZoneLayout;
     if (layout == ReaderTapZoneLayout.disabled) return false;
     final ({double x, double y})? point = normalizeReaderTapPoint(
@@ -1547,7 +1547,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   }
 
   void _handleVnBlankTap() {
-    if (_lyricsMode) return;
+    if (_lyrics.mode) return;
     // 与 onTapEmpty 同语义：有可见查词弹窗时，本次点击只清弹窗栈（BUG-072 续播 /
     // BUG-092 热槽），既不翻页也不动控制栏。
     if (isDictionaryShown) {
@@ -1820,7 +1820,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // 覆盖层自带全套播放控件，⋯ 菜单里是底栏 / 顶栏的全部操作。这里只停画，
     // 预留高不受影响（正文版面不随进出歌词变化）。
     if (_floatingToolbars) return _buildFloatingBottomChrome();
-    if (_lyricsMode || !_bottomBarShouldPaint) {
+    if (_lyrics.mode || !_bottomBarShouldPaint) {
       return const SizedBox.shrink();
     }
     if (_audiobook.controller != null) {
@@ -1871,7 +1871,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 歌词模式下「歌词 ⇄ 阅读」键被布局放进了「更多」：它是歌词页回正文最直接的
   /// 入口，顶栏强制把它提到常驻位（与旧版窄窗不许折进 ⋮ 同一口径）。
   bool get _modeTogglePromoted =>
-      _lyricsMode &&
+      _lyrics.mode &&
       _controlLayout
           .itemsIn(ReaderControlSlot.overflow)
           .contains(ReaderControlItem.modeToggle);
@@ -1979,7 +1979,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       case ReaderControlItem.jumpHistory:
         return true;
       case ReaderControlItem.gallery:
-        return !_lyricsMode;
+        return !_lyrics.mode;
       // 「听书」模块关掉时整颗不渲染（不是画一个点了没反应的按钮）。
       case ReaderControlItem.audiobook:
         return _moduleVisibility.isEnabled(ModuleId.listening);
@@ -2012,7 +2012,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 一颗按钮的动作描述（图标按运行态、文案带快捷键、pinned 决定窄窗是否折进 ⋮）。
   /// 布局只决定它在哪个槽；这里是「按下去干什么」的唯一真相源。
   ReaderHeaderAction _readerControlAction(ReaderControlItem item) {
-    final bool lyrics = _lyricsMode;
+    final bool lyrics = _lyrics.mode;
     switch (item) {
       case ReaderControlItem.back:
         return ReaderHeaderAction(
@@ -2379,7 +2379,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         if (_hasEverLoaded && _toolbarsHidden) ...<String>[
           for (final ReaderControlItem item in kReaderToolbarsTakeoverItems)
             item.storageValue,
-          if (_lyricsMode) ReaderControlItem.modeToggle.storageValue,
+          if (_lyrics.mode) ReaderControlItem.modeToggle.storageValue,
         ],
       ],
       actions: <String, ReaderHeaderAction>{
@@ -2904,7 +2904,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       // 带锚点的子章节按锚点定位音频（HBK040）：与开书 / 跨章恢复同一条换算。
       cueStudyOffset: (SubtitleRematchFragment f) =>
           _studyRangeForAudioFragment(f)?.offset,
-      lyricsMode: _lyricsMode,
+      lyricsMode: _lyrics.mode,
       onToggleLyricsMode: _toggleLyricsMode,
       onOpenLyricsControlLayout: () =>
           unawaited(_showLyricsControlLayoutEditor()),
@@ -2934,13 +2934,13 @@ extension _ReaderChrome on _ReaderFushiPageState {
           _jumpToGlobalCharOffset(globalOffset),
       epubBook: _book,
       chapterLabel: _currentChapterLabel(),
-      onSearchJump: _lyricsMode ? null : _jumpToSearchResult,
+      onSearchJump: _lyrics.mode ? null : _jumpToSearchResult,
       favoriteSentences: favorites,
       favoritePositionLabel: _favoritePositionLabel,
       onDeleteFavorite: (fav) async {
         await favRepo.removeById(fav.id);
         _invalidateFavoriteSentenceCache();
-        if (fav.sectionIndex == _currentChapter || _lyricsMode) {
+        if (fav.sectionIndex == _currentChapter || _lyrics.mode) {
           await _refreshSectionHighlights(fav.sectionIndex ?? _currentChapter);
         }
       },
@@ -2949,7 +2949,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       onRecolorFavorite: (FavoriteSentence fav, String color) async {
         await favRepo.setColor(fav.id, color);
         _invalidateFavoriteSentenceCache();
-        if (fav.sectionIndex == _currentChapter || _lyricsMode) {
+        if (fav.sectionIndex == _currentChapter || _lyrics.mode) {
           await _refreshSectionHighlights(fav.sectionIndex ?? _currentChapter);
         }
       },
@@ -3014,7 +3014,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       volumeSwitch: _tocVolumeSwitch(),
       // 歌词模式的「搜索」页搜字幕（音频 cue）：正文搜索在歌词页里没有目标，字幕
       // 才是歌词页上看得见的东西。
-      lyricsCueSearch: _lyricsMode ? _lyricsCueSearch() : null,
+      lyricsCueSearch: _lyrics.mode ? _lyricsCueSearch() : null,
       audioJumpMarks: () => _audioJumpMarks() ?? _kNoJumpMarks,
       bookJumpMarks: () => _bookJumpMarks() ?? _kNoJumpMarks,
       onOpenJumpHistory: _jumpHistory.isEmpty
@@ -3067,10 +3067,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// [_syncLyricsOverlayCue] 会以它为中心重开窗口。
   Future<void> _jumpToLyricsCue(AudioCue cue) async {
     final AudiobookPlayerController? controller = _audiobook.controller;
-    if (controller == null || !_lyricsMode) return;
+    if (controller == null || !_lyrics.mode) return;
     if (isDictionaryShown) clearDictionaryResult();
     await controller.playCueAndContinue(cue);
-    if (!mounted || !_lyricsMode) return;
+    if (!mounted || !_lyrics.mode) return;
     _syncLyricsOverlayCue(controller, forceReveal: true);
   }
 
@@ -3228,14 +3228,14 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 「现在读到哪一章」：正文模式是正文挂载的章；歌词模式是当前句所在章（正文停在
   /// 进歌词那一刻的章，不代表音频走到哪）。
-  int get _readingChapter => _lyricsMode
-      ? (_lyricsReadingPoint?.chapter ?? _currentChapter)
+  int get _readingChapter => _lyrics.mode
+      ? (_lyrics.readingPoint?.chapter ?? _currentChapter)
       : _currentChapter;
 
   /// 与 [_readingChapter] 配对的章内位置（学习单位，判目录项用）。
   int? get _readingTocCharOffset {
-    if (!_lyricsMode) return _tocCharOffsetFor(_currentChapter);
-    final ({int chapter, int offset})? point = _lyricsReadingPoint;
+    if (!_lyrics.mode) return _tocCharOffsetFor(_currentChapter);
+    final ({int chapter, int offset})? point = _lyrics.readingPoint;
     if (point == null) return _tocCharOffsetFor(_currentChapter);
     return point.offset >= 0 ? point.offset : null;
   }
@@ -3329,7 +3329,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     if (hostChapter != _currentChapter) {
       _dispatchPosition(SectionRedirected(section: hostChapter));
     }
-    if (_lyricsMode) unawaited(_loadLyricsPage());
+    if (_lyrics.mode) unawaited(_loadLyricsPage());
     final InAppWebViewController controller = _controller!;
     final int generation = _navigateGeneration;
     final int chapter = _currentChapter;
@@ -3436,7 +3436,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
           title: layout.showsTitle ? (_book?.title ?? '') : '',
           // 章名跟着书名这颗槽位开关一起开合（同一个标题槽），歌词模式下没有「当前
           // 章」可言（文档换成了歌词）——那时只留书名。
-          chapter: layout.showsTitle && !_lyricsMode
+          chapter: layout.showsTitle && !_lyrics.mode
               ? _currentChapterLabel()
               : '',
           textColor: fg,
@@ -3499,7 +3499,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             leading: leading,
             title: layout.showsTitle ? (_book?.title ?? '') : '',
             // 章名跟着书名这颗槽位开关一起开合；歌词模式下没有「当前章」可言。
-            subtitle: layout.showsTitle && !_lyricsMode
+            subtitle: layout.showsTitle && !_lyrics.mode
                 ? _currentChapterLabel()
                 : '',
             titleTooltip: t.section_navigation,
@@ -3562,7 +3562,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             controller: ctrl,
             showPlayButton: true,
             coverPath: _bookCoverFilePath,
-            chapterLabel: _lyricsMode ? null : _currentChapterLabel(),
+            chapterLabel: _lyrics.mode ? null : _currentChapterLabel(),
             skipActionSeconds: ReaderFushiSource.instance.skipActionSeconds,
             invertSkip: ReaderFushiSource.instance.invertAudiobookSkipDirection,
             colors: colors,
@@ -3610,7 +3610,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
           child: FocusScope(
             node: _chromeFocusScope,
             child: FushiChromeReveal(
-              visible: !_lyricsMode && _bottomBarShouldPaint,
+              visible: !_lyrics.mode && _bottomBarShouldPaint,
               from: AxisDirection.down,
               child: Center(
                 child: ConstrainedBox(
@@ -3911,7 +3911,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   Widget _buildTopProgressBar() {
     // TODO-975：悬浮模式额外受 _chromeTransientVisible 门控（_topProgressShouldPaint）；
     // 挤压模式恒随 _showTopProgress（旧行为）。
-    if (_lyricsMode || !_topProgressShouldPaint) {
+    if (_lyrics.mode || !_topProgressShouldPaint) {
       return const SizedBox.shrink();
     }
 
@@ -4151,7 +4151,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       // （reader 样式已在 attach 时 install 进 session）。
       await appModel.audiobookSession.applyFloatingLyricStyle();
     }
-    if (_lyricsMode) {
+    if (_lyrics.mode) {
       await _updateLyricsStyleLive();
     }
     if (mounted) _rebuild(() {});
@@ -4181,9 +4181,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
       shell: appModel.themeNotifier.shellTheme,
       // 歌词模式：弹窗跟歌词页同一份封面取色 scheme（MD3）；退出后这里回到 null，
       // 弹窗恢复 app ColorScheme。
-      lyricsCoverScheme: _lyricsMode ? _lyricsThemeHost?.coverScheme : null,
+      lyricsCoverScheme: _lyrics.mode ? _lyrics.themeHost?.coverScheme : null,
       // Apple：歌词页恒深色档，弹窗同一配方（见 resolveDictionaryPopupTheme）。
-      lyricsMode: _lyricsMode,
+      lyricsMode: _lyrics.mode,
     );
     appModel.setOverrideDictionaryColor(resolved.fillColor);
     appModel.setOverrideDictionaryTheme(resolved.theme);
@@ -4221,7 +4221,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// [freshId]：刚收藏的那条，笔触样式下给它放一次落笔动画（只有收藏动作传）。
   Future<void> _refreshSectionHighlights(int section, {String? freshId}) async {
     if (_controller == null) return;
-    if (_lyricsMode) await _applyLyricsFavorites();
+    if (_lyrics.mode) await _applyLyricsFavorites();
     final List<FavoriteSentence> chapterFavs =
         await _favoriteSentencesForSection(section);
     if (!mounted || _controller == null || section != _lookupSectionIndex) {
@@ -4415,7 +4415,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // BUG-2596：歌词模式下「跳到收藏」= 把音频定位到那句 cue（歌词页随 cue 推进
     // 高亮/滚过去），与跳章同一条路；正文导航会把歌词文档换成 EPUB 章。找不到
     // 对应 cue（收藏落在对齐没覆盖的正文）就什么都不做——歌词里没有它。
-    if (_lyricsMode) {
+    if (_lyrics.mode) {
       final AudioCue? target = _favoriteAudioCue(fav);
       if (target != null) {
         await _audiobook.controller?.skipToCue(
@@ -4531,7 +4531,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 都拿不到时 null（不加书签、也不判当前页）。
   Future<({ReaderBookmarkPageRange range, double progress})?>
   _bookmarkPagePosition() async {
-    if (_lyricsMode) {
+    if (_lyrics.mode) {
       final ({int section, double progress, int charOffset})? cue =
           _readingPositionFromCurrentCue();
       if (cue == null || cue.charOffset < 0) return null;
@@ -4594,7 +4594,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 未落定时 null。
   Future<(int, int)?> _bookmarkPageInfo() async {
     final InAppWebViewController? controller = _controller;
-    if (controller == null || _lyricsMode) return null;
+    if (controller == null || _lyrics.mode) return null;
     try {
       final Object? raw = await controller.evaluateJavascript(
         source: ReaderPaginationScripts.pageInfoInvocation(),
@@ -4678,7 +4678,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // 书签跳转同属「收藏」来源；歌词模式下这里不记（音频跳转由控制器漏斗报）。
     await _recordTextJumpDeparture(source: JumpSource.favorite);
     if (!mounted) return;
-    if (_lyricsMode) {
+    if (_lyrics.mode) {
       final int? offset = readerBookmarkEffectiveOffset(
         bookmark,
         _bookmarkChapterCharCount(jump.section),

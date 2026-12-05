@@ -126,7 +126,7 @@ extension _ReaderPageCurl on _ReaderFushiPageState {
   /// 当前是否用卷页翻页：翻页模式（不含滚动 / VN / 歌词）且实际效果为卷页（墨水屏 /
   /// 减弱动态效果已在 [_effectivePageTurnAnimation] 降级）。
   bool get _pageCurlEnabled =>
-      !_lyricsMode &&
+      !_lyrics.mode &&
       (_settings?.viewMode ?? ReaderViewMode.paginated) ==
           ReaderViewMode.paginated &&
       _effectivePageTurnAnimation == PageTurnAnimation.curl;

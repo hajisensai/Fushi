@@ -211,14 +211,14 @@ void main() {
         expect(
           page,
           contains(
-            '_bottomBarFloating && !_lyricsMode && _bottomBarShouldPaint',
+            '_bottomBarFloating && !_lyrics.mode && _bottomBarShouldPaint',
           ),
         );
         expect(
           page,
           isNot(
             contains(
-              '_floatingToolbars && !_lyricsMode && _bottomBarShouldPaint',
+              '_floatingToolbars && !_lyrics.mode && _bottomBarShouldPaint',
             ),
           ),
         );
