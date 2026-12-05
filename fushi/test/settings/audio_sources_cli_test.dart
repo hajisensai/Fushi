@@ -37,31 +37,7 @@ class _AppModel extends AppModel {
   }
 
   @override
-  Future<LocalAudioDbEntry> importLocalAudioDbFile(
-    String sourcePath, {
-    required String displayName,
-    bool reference = false,
-  }) async {
-    if (sourcePath.endsWith('.zip')) {
-      throw InvalidLocalAudioDbException(sourcePath);
-    }
-    imported.add('$sourcePath|$reference');
-    return LocalAudioDbEntry(
-      path: 'local_audio/${displayName}_${imported.length}.db',
-      displayName: displayName,
-    );
-  }
-
-  @override
-  List<LocalAudioSourcePref> sourcePrefsForLocalDb(String path) =>
-      subSources[path] ?? const <LocalAudioSourcePref>[];
-
-  @override
-  Future<List<String>> listLocalAudioSources(String path) async => <String>[
-    'nhk16',
-    'jpod',
-    'forvo',
-  ];
+  late final LocalAudioManager localAudioManager = _FakeLocalAudio(this);
 
   @override
   Future<void> setLocalAudioDbSources(
@@ -70,6 +46,43 @@ class _AppModel extends AppModel {
   ) async {
     subSources[path] = prefs;
   }
+}
+
+/// 本地发音库替身：导入只记参数、`.zip` 当无效库拒掉；子来源偏好读宿主替身的内存表。
+class _FakeLocalAudio implements LocalAudioManager {
+  _FakeLocalAudio(this._host);
+
+  final _AppModel _host;
+
+  @override
+  Future<LocalAudioDbEntry> importFile(
+    String sourcePath, {
+    required String displayName,
+    bool reference = false,
+  }) async {
+    if (sourcePath.endsWith('.zip')) {
+      throw InvalidLocalAudioDbException(sourcePath);
+    }
+    _host.imported.add('$sourcePath|$reference');
+    return LocalAudioDbEntry(
+      path: 'local_audio/${displayName}_${_host.imported.length}.db',
+      displayName: displayName,
+    );
+  }
+
+  @override
+  List<LocalAudioSourcePref> sourcesFor(String path) =>
+      _host.subSources[path] ?? const <LocalAudioSourcePref>[];
+
+  @override
+  Future<List<String>> listSources(String path) async => <String>[
+    'nhk16',
+    'jpod',
+    'forvo',
+  ];
+
+  @override
+  Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// 当前宿主平台上的绝对路径（CI 跑 Linux、本机跑 Windows）。CLI 的 `path`

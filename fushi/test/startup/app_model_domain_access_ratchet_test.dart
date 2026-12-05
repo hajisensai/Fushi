@@ -26,7 +26,7 @@ final RegExp _kAccess = RegExp(
   r'\.(?:prefsRepo|themeNotifier|dictRepo|mediaHistoryRepo|audioCtrl'
   r'|appUpdates|dictionaryLookup|dictionaryMaintenance|downloadCenter'
   r'|discoveryHost|browserExtensionHost|onlineSourcesHost|musicHost'
-  r'|audiobookHost)\b',
+  r'|audiobookHost|localAudioManager)\b',
 );
 
 /// 一个文件里直取的次数（注释不算：行尾 / 块 / 文档注释一律掩成空白）。
@@ -79,7 +79,7 @@ void main() {
           '.mediaHistoryRepo / .audioCtrl / .appUpdates / .dictionaryLookup / '
           '.dictionaryMaintenance / .downloadCenter / .discoveryHost / '
           '.browserExtensionHost / .onlineSourcesHost / .musicHost / '
-          '.audiobookHost：'
+          '.audiobookHost / .localAudioManager：'
           '改用 app_model.dart 里对应的 '
           'Provider（ref.watch / ref.read），或由调用方把服务本身传进来。',
     );
@@ -119,5 +119,7 @@ void main() {
     expect(countDomainAccess('ref.read(musicHostProvider).x'), 0);
     expect(countDomainAccess('appModel.audiobookHost.audiobookSession'), 1);
     expect(countDomainAccess('ref.read(audiobookHostProvider).x'), 0);
+    expect(countDomainAccess('appModel.localAudioManager.entries'), 1);
+    expect(countDomainAccess('ref.read(localAudioProvider).entries'), 0);
   });
 }

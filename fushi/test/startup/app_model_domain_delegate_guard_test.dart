@@ -45,6 +45,7 @@ const Set<String> _kDomainServices = <String>{
   'onlineSourcesHost',
   'musicHost',
   'audiobookHost',
+  'localAudioManager',
   'PreferencesRepository',
   'ThemeNotifier',
   'DictionaryRepository',
@@ -59,6 +60,7 @@ const Set<String> _kDomainServices = <String>{
   'OnlineSourcesHost',
   'MusicHost',
   'AudiobookSessionHost',
+  'LocalAudioManager',
 };
 
 /// 放行名单（只减不增）：成员名 → 为什么它不是域服务的第二个入口。
