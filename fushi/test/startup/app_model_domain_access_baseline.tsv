@@ -72,9 +72,8 @@ lib/src/media/manga/online/mokuro_moe_catalog_page.dart	1
 lib/src/media/manga/online/mokuro_moe_source_row.dart	3
 lib/src/media/manga/reader/manga_fushi/companion.part.dart	2
 lib/src/media/manga/reader/manga_fushi/controller_lookup.part.dart	1
-lib/src/media/manga/reader/manga_fushi/kavita.part.dart	3
 lib/src/media/manga/reader/manga_fushi/read_aloud.part.dart	7
-lib/src/media/manga/reader/manga_fushi_page.dart	14
+lib/src/media/manga/reader/manga_fushi_page.dart	6
 lib/src/media/manga/web/web_comic_reader_launch.dart	1
 lib/src/media/music/server/music_servers.dart	11
 lib/src/media/nsfw/media_nsfw_providers.dart	1

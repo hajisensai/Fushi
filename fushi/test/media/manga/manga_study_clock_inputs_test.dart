@@ -231,7 +231,14 @@ void main() {
         init,
         contains(
           '_study = MangaStudySession(\n'
-          '      startMode: appModelNoUpdate.prefsRepo.readerStudyClockStartMode,',
+          '      startMode: prefs.readerStudyClockStartMode,',
+        ),
+      );
+      // 装配点只取一次偏好仓库（经 Provider），开始方式读的就是它。
+      expect(
+        init,
+        contains(
+          'final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);',
         ),
       );
       expect(

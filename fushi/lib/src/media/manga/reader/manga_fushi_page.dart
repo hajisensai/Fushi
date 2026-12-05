@@ -2,13 +2,11 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
-import 'dart:typed_data';
-import 'dart:ui' as ui show Image;
 
 import 'package:flutter/foundation.dart' show ValueListenable, kDebugMode;
 import 'package:flutter/gestures.dart';
-import 'package:fushi/src/models/app_model.dart' show dictionaryLookupProvider;
+import 'package:fushi/src/models/app_model.dart'
+    show dictionaryLookupProvider, preferencesRepositoryProvider;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -17,8 +15,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart'
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 
 import 'package:fushi_anki/fushi_anki.dart';
-import 'package:fushi/src/models/preferences_repository.dart'
-    show TypedPrefRead;
 import 'package:fushi/src/anki/source_review_session.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -29,6 +25,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/manga/manga_module.dart';
 import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/manga/manga_ocr_settings_section.dart';
@@ -36,7 +33,6 @@ import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 import 'package:fushi/src/media/manga/manga_reading_stats.dart';
-import 'package:fushi/src/media/manga/manga_swipe_thresholds.dart';
 import 'package:fushi/src/media/manga/manga_view_prefs.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
@@ -101,7 +97,6 @@ import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart'
         FushiTitleBarColors,
         FushiTitleBarRevealScope,
         fushiTitleBarColorsOn;
-import 'package:fushi/src/media/manga/reader/manga_page_fit.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart'
     show MangaDownloadService;
 import 'package:fushi/src/media/manga/reader/page/manga_chapter_loader.dart';
@@ -123,9 +118,11 @@ import 'package:fushi/src/media/manga/reader/page/manga_page_actions_controller.
 import 'package:fushi/src/media/manga/reader/page/manga_webview_bridge.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_settings_controller.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_navigator.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_jump_history_controller.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_kavita_sync_controller.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_page_curl_controller.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_upscale_glue.dart';
 import 'package:fushi/src/media/manga/manga_ocr_settings_wiring.dart';
-import 'package:fushi/src/media/manga/reader/manga_upscale_controller.dart';
-import 'package:fushi_compute/fushi_compute.dart' show FfcUpscaleTier;
 import 'package:fushi/src/media/manga/reader/manga_reader_study_stats.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
 import 'package:fushi/src/reader/reader_statistics_sheet.dart';
@@ -145,7 +142,6 @@ import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart'
     show DictionaryPopupInputSpec, dictionaryPopupInputSpecArrowPageTurn;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
-import 'package:fushi/src/reader/page_curl/page_curl.dart';
 import 'package:fushi/src/media/manga/library/manga_resume_point.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart'
     show ReaderHeaderAction, ReaderSideSheetSide, showReaderSideSheet;
@@ -171,25 +167,13 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 import 'package:fushi/src/media/video/video_exit_flush.dart';
-import 'package:fushi/src/media/manga/reader/manga_jump_point.dart';
-import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart';
 import 'package:fushi/src/media/manga/download/online_manga_download_gate.dart';
-import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
-import 'package:fushi/src/media/kavita/kavita_manga_sync.dart';
-import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
-import 'package:fushi/src/pages/implementations/kavita/kavita_progress_conflict_dialog.dart';
-import 'package:fushi_engine/media/kavita/kavita_models.dart'
-    show KavitaProgress;
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 
-part 'manga_jump_history.part.dart';
 part 'manga_fushi/companion.part.dart';
 part 'manga_fushi/controller_lookup.part.dart';
-part 'manga_fushi/kavita.part.dart';
-part 'manga_fushi/page_curl.part.dart';
 part 'manga_fushi/read_aloud.part.dart';
-part 'manga_fushi/upscale.part.dart';
 
 /// 正文 WebView 的 `preventGestureDelay`：iOS 上触摸直接进 WKWebView，不经 Flutter
 /// 手势竞技场延后投递（反馈 P2jQzOBBag，原因见 `_buildWebViewSurface`）。页内 JS
@@ -289,7 +273,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         MangaPageActionsHost,
         MangaWebViewBridgeHost,
         MangaReaderSettingsHost,
-        MangaReaderNavigatorHost {
+        MangaReaderNavigatorHost,
+        MangaJumpHistoryHost,
+        MangaPageCurlHost,
+        MangaKavitaSyncHost,
+        MangaUpscaleGlueHost {
   InAppWebViewController? _controller;
 
   @override
@@ -329,14 +317,6 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     host: this,
   );
 
-  /// Kavita 条目当前章的进度同步会话（开章拉取 + 阅读中推送）；非 Kavita 恒 null。
-  /// 逻辑全在 `media/kavita/kavita_manga_sync.dart`，接线见 `manga_fushi/kavita.part.dart`。
-  KavitaMangaSyncSession? _kavitaMangaSync;
-
-  /// 当前 Kavita 章开章时的落点页（0 起）；落到末页（换章往回翻）或非 Kavita 为 null。
-  /// 迟到的服务器进度只在用户还停在这里时才补采用（见 `_acceptKavitaLateAdopt`）。
-  int? _kavitaLandingPage;
-
   /// P4 写侧收敛：查词 / 制卡计数归属本书（此前漫画漏覆写，全落 '' 汇总桶）。
   /// 口径照抄 EPUB 阅读器（reader_fushi_page 的同名覆写）：[bookKey] 存书身份
   /// （在线阅读的兜底行同样以 widget.bookKey 为身份键），title 恒 raw
@@ -374,50 +354,6 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     host: this,
   );
 
-  // 卷页翻页（manga_fushi/page_curl.part.dart）：首次用到时创建，覆盖层按这个
-  // key 量视口尺寸。
-  PageCurlController? _pageCurl;
-
-  /// 当前这次 JS 转发的卷页手势（`onPageCurlDrag` start → end / cancel）。
-  PageCurlDrag? _pageCurlDrag;
-  final GlobalKey _pageCurlOverlayKey = GlobalKey(
-    debugLabel: 'manga_page_curl_overlay',
-  );
-
-  /// 「跳转回退」历史（[_MangaJumpBack]）：非连续跳转前压出发点。
-  final JumpHistory<MangaJumpPoint> _jumpHistory = JumpHistory<MangaJumpPoint>(
-    isSamePlace: MangaJumpPoint.isSamePlace,
-  );
-
-  /// 正在执行返回 / 前进：期间的跳转不再入栈。
-  bool _jumpHistoryRestoring = false;
-
-  /// 「跳转记录」三项设置（顶栏图标 / 刻度 / 自动隐藏）：只在这三项变化时通知，
-  /// 据此重建 chrome，设置一改图标与刻度立刻跟上。
-  ///
-  /// 首次用到才建；[dispose] 只释放建过的那份。用 `late final` 时，没走到顶栏就
-  /// 退出的页面（如加载失败的错误态）会在 dispose 里**首次**求值，在已停用的
-  /// element 上读 AppModel（同 video_fushi_page 的修法）。
-  JumpHistoryPrefsListenable get _jumpHistoryPrefs =>
-      _jumpHistoryPrefsOrNull ??= JumpHistoryPrefsListenable.fromRepository(
-        appModelNoUpdate.prefsRepo,
-      )..addListener(_markMangaJumpHistoryDirty);
-  JumpHistoryPrefsListenable? _jumpHistoryPrefsOrNull;
-
-  /// 顶栏跳转图标的自动隐藏计时（时长取 [_jumpHistoryPrefs]；到时只藏图标，
-  /// 历史 / 面板 / 刻度照旧）。到点通知时重建 chrome。同样首次用到才建。
-  JumpHistoryAutoHide get _jumpHistoryAutoHide =>
-      _jumpHistoryAutoHideOrNull ??= JumpHistoryAutoHide(
-        prefs: _jumpHistoryPrefs,
-      )..addListener(_markMangaJumpHistoryDirty);
-  JumpHistoryAutoHide? _jumpHistoryAutoHideOrNull;
-
-  /// 跳转历史 / 图标显隐变了：重建 chrome（setState 只能在 State 成员里调，扩展
-  /// [_MangaJumpBack] 经此）。
-  void _markMangaJumpHistoryDirty() {
-    if (mounted) setState(() {});
-  }
-
   /// 每装一次页会话（开书 / 换章）取一个新代次，编进页图 URL
   /// （[mangaImageUrl]）。代次取自进程级计数器而不是每个阅读器各数
   /// 各的：后者每次新开阅读器都从 1 起，退出再开另一卷时代次与上一卷相同。
@@ -427,8 +363,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// 当前页会话的卷作用域（[mangaPageScope]），随 [_imagesDir] 定。
   String? _pageScope;
 
-  /// 低清页 AI 超分（偏好 `aiUpscale` 开着、本地章才有）。状态在 Rust 引擎里，这里只是命令入口。
-  MangaUpscaleController? _upscale;
+  /// 低清页 AI 超分接线（偏好 `aiUpscale` 开着、本地章才有），见 [MangaUpscaleGlue]。
+  late final MangaUpscaleGlue _upscale;
 
   /// WebView 页图服务（拦截 / 自定义 scheme、降采样、超分替换），见
   /// [MangaPageResourceServer]。
@@ -523,6 +459,15 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// [MangaReaderNavigator]。
   late final MangaReaderNavigator _nav;
 
+  /// 跳转记录（返回 / 前进、面板、顶栏图标与滑块刻度），见 [MangaJumpHistoryController]。
+  late final MangaJumpHistoryController _jump;
+
+  /// 卷页翻页，见 [MangaPageCurlController]。
+  late final MangaPageCurlController _curl;
+
+  /// Kavita 条目的进度同步，见 [MangaKavitaSyncController]。
+  late final MangaKavitaSyncController _kavita;
+
   /// 键盘 / 手柄 / 鼠标 / WebView 键桥 / 音量键的输入解析与分派，以及逐格读状态，
   /// 见 [MangaReaderInputController]。
   late final MangaReaderInputController _input;
@@ -599,7 +544,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// 章进度落库后转发给 Kavita 同步（防抖上报；非 Kavita 条目为空操作）。
   @override
   void onChapterPageSaved(String shelfChapterKey, int page) =>
-      _kavitaMangaSync?.onPageSaved(shelfChapterKey, page);
+      _kavita.onChapterPageSaved(shelfChapterKey, page);
 
   @override
   Future<void> markBookCompleted() => appModel.database
@@ -665,19 +610,18 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   void initState() {
     super.initState();
+    // 装配点：各子对象共用同一份偏好仓库（经 Provider 取一次，不直取 AppModel）。
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     _ocr = MangaReaderOcrController(
       host: this,
       registry: ref.read(mangaOcrJobRegistryProvider),
-      prefs: appModelNoUpdate.prefsRepo,
+      prefs: prefs,
       ocrService: () => ref.read(mangaOcrServiceProvider),
     );
-    _panels = MangaPanelNavigator(
-      host: this,
-      prefs: appModelNoUpdate.prefsRepo,
-    );
+    _panels = MangaPanelNavigator(host: this, prefs: prefs);
     _lookup = MangaLookupMiningController(
       host: this,
-      prefs: appModelNoUpdate.prefsRepo,
+      prefs: prefs,
       database: appModelNoUpdate.database,
       panels: _panels,
       matchSearch: ref.read(dictionaryLookupProvider),
@@ -686,7 +630,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _input = MangaReaderInputController(host: this);
     _chrome.addListener(_onChromeChanged);
     _study = MangaStudySession(
-      startMode: appModelNoUpdate.prefsRepo.readerStudyClockStartMode,
+      startMode: prefs.readerStudyClockStartMode,
       payload: () => _payload,
       suspended: () => _sourceReviewActive,
     );
@@ -697,7 +641,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _loader = MangaChapterLoader(
       host: this,
       database: appModelNoUpdate.database,
-      prefs: appModelNoUpdate.prefsRepo,
+      prefs: prefs,
       libraryService:
           appModelNoUpdate.onlineSourcesHost.onlineMangaLibraryService,
       downloads: () => appModelNoUpdate.mangaDownloadService,
@@ -717,7 +661,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     );
     _settings = MangaReaderSettingsController(
       host: this,
-      prefs: appModelNoUpdate.prefsRepo,
+      prefs: prefs,
       database: appModelNoUpdate.database,
       fullscreen: _fullscreen,
       ocr: _ocr,
@@ -733,11 +677,35 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       chapters: _chapters,
       loader: _loader,
       database: appModelNoUpdate.database,
-      prefs: appModelNoUpdate.prefsRepo,
+      prefs: prefs,
       registry: appModelNoUpdate.shortcutRegistry,
       bookKey: widget.bookKey,
     );
     _nav.page.addListener(_onReaderPageChanged);
+    _jump = MangaJumpHistoryController(
+      host: this,
+      navigator: _nav,
+      loader: _loader,
+      settings: _settings,
+      prefs: prefs,
+    );
+    _curl = MangaPageCurlController(
+      host: this,
+      navigator: _nav,
+      settings: _settings,
+    );
+    _kavita = MangaKavitaSyncController(
+      host: this,
+      database: appModelNoUpdate.database,
+      prefs: prefs,
+      navigator: _nav,
+      loader: _loader,
+    );
+    _upscale = MangaUpscaleGlue(
+      host: this,
+      settings: _settings,
+      navigator: _nav,
+    );
     _pageActions = MangaPageActionsController(
       host: this,
       database: appModelNoUpdate.database,
@@ -860,15 +828,12 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   void dispose() {
     _resources.dispose();
-    _upscale?.dispose();
-    _upscale = null;
+    _upscale.dispose();
     _webBridge.dispose();
     _readAloud.dispose();
     // 反馈 kEFPY4cuKZ：离开这部作品 = 撤掉它的作品级配置覆盖层。
     WorkProfileScope.instance.leave(this);
-    _pageCurlDrag = null;
-    _pageCurl?.dispose();
-    _pageCurl = null;
+    _curl.dispose();
     // ONNX session 每本书新建一份（模型 9 MB 级），不关就是每开一本书泄漏一份；
     // 还在建的那份落地后由检测器槽自己关掉。
     _panels.dispose();
@@ -887,8 +852,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _nav.dispose();
     _progress.dispose();
     _loader.dispose();
-    _jumpHistoryAutoHideOrNull?.dispose();
-    _jumpHistoryPrefsOrNull?.dispose();
+    _jump.dispose();
     // BUG-2449：这里只是不再观察；整卷 OCR 任务归注册表所有，退出页面照跑。
     _ocr.dispose();
     final MangaReaderSession? pageSession = _pageSession;
@@ -906,7 +870,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     ExitFlushRegistry.instance.defer(_flushPosition);
     // 异常拆栈兜底（正常退出已在 onSourcePagePop 收掉）：只推已排队的进度，
     // 不 await 网络。
-    _closeKavitaMangaSync();
+    _kavita.close();
     _chrome
       ..removeListener(_onChromeChanged)
       ..dispose();
@@ -961,7 +925,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     await _flushPosition();
     await _study.stop();
     // Kavita：位置已落库并转发，这里限时 flush 后释放（不 await 网络）。
-    _closeKavitaMangaSync();
+    _kavita.close();
   }
 
   @override
@@ -1065,7 +1029,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _pageSession = chapter.pageSession;
     _pageSessionGeneration = ++_pageSessionGenerationCounter;
     _pageScope = mangaPageScope(chapter.imagesDir);
-    _syncUpscale(force: true);
+    _upscale.sync(force: true);
     _resources.bindLocalPages(chapter.relativePagePaths);
     if (previousPageSession != null && !_ocr.ownsSession(previousPageSession)) {
       unawaited(previousPageSession.close());
@@ -1116,10 +1080,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     EpubBookRow row,
     OnlineMangaLibraryEntry entry,
     OnlineMangaChapter chapter,
-  ) => _attachKavitaMangaSync(row, entry, chapter);
+  ) => _kavita.attach(row, entry, chapter);
 
   @override
-  void loaderHostNoteKavitaLanding(int? page) => _kavitaLandingPage = page;
+  void loaderHostNoteKavitaLanding(int? page) => _kavita.noteLanding(page);
 
   @override
   void loaderHostPresentNotDownloaded(EpubBookRow row) {
@@ -1201,7 +1165,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       preferences.volumeKeys,
       invertDirection: preferences.invertVolumeKeys,
     );
-    _syncUpscale();
+    _upscale.sync();
   }
 
   @override
@@ -1259,29 +1223,90 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   }
 
   @override
-  String? navHostUpscaleTag(int page) => _upscaleTagIfCached(page);
+  String? navHostUpscaleTag(int page) => _upscale.tagIfCached(page);
 
   @override
-  void navHostUpscaleAround(int page) => _upscaleAround(page);
+  void navHostUpscaleAround(int page) => _upscale.around(page);
 
   @override
-  void navHostUpscaleAfterOcrChange(int page) => _upscaleAfterOcrChange(page);
+  void navHostUpscaleAfterOcrChange(int page) => _upscale.afterOcrChange(page);
 
   @override
   String get navHostReadAloudReapplyJs => _readAloud.reapplyJs;
 
   @override
-  bool get navHostCurlEnabled => _mangaCurlEnabled;
+  bool get navHostCurlEnabled => _curl.enabled;
 
   @override
   Future<void> navHostCurlTurn({required bool forward}) =>
-      _mangaCurlTurn(forward: forward);
+      _curl.turn(forward: forward);
 
   @override
   void navHostRecordJumpDeparture({
     required JumpSource source,
     int? targetPage,
-  }) => _recordMangaJumpDeparture(source: source, targetPage: targetPage);
+  }) => _jump.recordDeparture(source: source, targetPage: targetPage);
+
+  // ── 跳转记录 / 卷页 / Kavita / 超分 宿主口 ─────────────────────────────
+
+  @override
+  bool get jumpHostAlive => mounted;
+
+  @override
+  BuildContext get jumpHostContext => context;
+
+  @override
+  MokuroPayload? get jumpHostPayload => _payload;
+
+  @override
+  bool get jumpHostChapterNotDownloaded => _chapterNotDownloaded;
+
+  @override
+  bool get jumpHostChromeActionsEnabled =>
+      _chrome.actionsEnabled(contentReady: _chromeContentReady);
+
+  @override
+  void jumpHostChanged() => setState(() {});
+
+  @override
+  bool get curlHostAlive => mounted;
+
+  @override
+  InAppWebViewController? get curlHostWebView => _controller;
+
+  @override
+  void curlHostReclaimFocusForGesture() =>
+      _focusOwnership.reclaim(FocusReclaimCause.gesture);
+
+  @override
+  bool get kavitaHostAlive => mounted;
+
+  @override
+  BuildContext get kavitaHostContext => context;
+
+  @override
+  bool get kavitaHostSourceReviewActive => _sourceReviewActive;
+
+  @override
+  MokuroPayload? get kavitaHostPayload => _payload;
+
+  @override
+  bool get upscaleHostAlive => mounted;
+
+  @override
+  MangaReaderSession? get upscaleHostPageSession => _pageSession;
+
+  @override
+  int get upscaleHostPageSessionGeneration => _pageSessionGeneration;
+
+  @override
+  String? get upscaleHostPageScope => _pageScope;
+
+  @override
+  MokuroPayload? get upscaleHostPayload => _payload;
+
+  @override
+  InAppWebViewController? get upscaleHostWebView => _controller;
 
   @override
   void navHostNotePageTurn() => appModel.einkFullRefresh.notePageTurn();
@@ -1306,12 +1331,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   /// URL 上的 `sr=` 标签对应的结果文件（没有 / 被淘汰 / 超分已关返回 null）。
   @override
-  String? upscaleCachedPath(int page, String tag) {
-    final MangaUpscaleController? controller = _upscale;
-    final String? identity = _upscaleIdentity(page);
-    if (controller == null || identity == null) return null;
-    return controller.cachedPath(identity, tag);
-  }
+  String? upscaleCachedPath(int page, String tag) =>
+      _upscale.cachedPath(page, tag);
 
   /// 拦截器看到本页以 [fitWidth] 的显示宽度被请求：显示得比原图大才值得超分。
   @override
@@ -1319,23 +1340,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     int page,
     int? fitWidth,
     Future<Uint8List> Function() loadSource,
-  ) {
-    final MangaUpscaleController? controller = _upscale;
-    final List<MokuroImage>? images = _payload?.images;
-    if (controller == null ||
-        fitWidth == null ||
-        images == null ||
-        page < 0 ||
-        page >= images.length) {
-      return;
-    }
-    final double sourceWidth = images[page].size.width;
-    if (!mangaUpscaleWanted(fitWidth: fitWidth, sourceWidth: sourceWidth)) {
-      return;
-    }
-    controller.lastRatio = fitWidth / sourceWidth;
-    _requestUpscale(page, loadSource);
-  }
+  ) => _upscale.noteDemand(page, fitWidth, loadSource);
 
   /// [pageIndex] 是否属于屏上的当前跨页（条漫里每个跨页单元就是一页）。
   @override
@@ -1997,14 +2002,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
                     child: _buildBody(),
                   ),
                   // 卷页覆盖层（与 WebView 同框，不吃指针）。
-                  if (_mangaCurlEnabled)
+                  if (_curl.enabled)
                     Positioned.fill(
                       top: _chrome.topInset(context),
                       bottom: _chrome.bottomInset(
                         context,
                         contentReady: _chromeContentReady,
                       ),
-                      child: _buildMangaCurlOverlay(),
+                      child: _curl.buildOverlay(),
                     ),
                   // 全局悬浮球的场景按钮（零尺寸，见 [_buildMangaFloatingBallScene]）。
                   Positioned(
@@ -2186,16 +2191,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       appModel.mangaControlLayoutFor(compact: compact);
 
   @override
-  List<FushiToolbarItem> chromeHostJumpToolbarItems() =>
-      _mangaJumpToolbarItems();
+  List<FushiToolbarItem> chromeHostJumpToolbarItems() => _jump.toolbarItems();
 
   @override
-  MangaChromeAction? chromeHostJumpHistoryMenuAction() =>
-      _mangaJumpHistoryMenuAction();
+  MangaChromeAction? chromeHostJumpHistoryMenuAction() => _jump.menuAction();
 
   @override
   ({List<double> back, List<double> forward})? chromeHostJumpMarks() =>
-      _mangaJumpMarks();
+      _jump.marks();
 
   @override
   ImageProvider? chromeHostPageThumbnail(int pageIndex) =>
@@ -2271,7 +2274,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   @override
   void chromeHostJumpToPage(int pageIndex, {required JumpSource source}) {
-    _recordMangaJumpDeparture(source: source, targetPage: pageIndex);
+    _jump.recordDeparture(source: source, targetPage: pageIndex);
     unawaited(_nav.jumpToPage(pageIndex + 1));
   }
 
@@ -2401,8 +2404,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   }) => processMangaSelection(data, controllerLookup: controllerLookup);
 
   @override
-  void webViewHostPageCurlDrag(List<dynamic> args) =>
-      _onMangaPageCurlDrag(args);
+  void webViewHostPageCurlDrag(List<dynamic> args) => _curl.onDrag(args);
 
   @override
   Future<void> webViewHostTurn(String direction) => _nav.turn(direction);
@@ -2931,7 +2933,7 @@ class _MangaPageSessionRemote implements ReaderSessionRemote {
         pageIndex >= payload.images.length) {
       return false;
     }
-    _state._recordMangaJumpDeparture(
+    _state._jump.recordDeparture(
       source: JumpSource.remote,
       targetPage: pageIndex,
     );
@@ -2949,7 +2951,7 @@ class _MangaPageSessionRemote implements ReaderSessionRemote {
       return false;
     }
     if (chapterIndex != _state._loader.shelfChapterIndex) {
-      _state._recordMangaJumpDeparture(source: JumpSource.remote);
+      _state._jump.recordDeparture(source: JumpSource.remote);
     }
     await _state._nav.switchToChapter(chapterIndex);
     return _state.mounted && _state._loader.shelfChapterIndex == chapterIndex;

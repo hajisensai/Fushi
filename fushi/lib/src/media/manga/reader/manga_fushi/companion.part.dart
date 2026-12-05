@@ -167,7 +167,7 @@ extension _MangaCompanion on _MangaFushiPageState {
         index == _loader.shelfChapterIndex) {
       return;
     }
-    _recordMangaJumpDeparture(source: JumpSource.chapter);
+    _jump.recordDeparture(source: JumpSource.chapter);
     await _nav.switchToChapter(index);
   }
 
