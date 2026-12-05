@@ -9,7 +9,6 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
-import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
@@ -51,9 +50,6 @@ class _LookupAppModel extends AppModel {
             ? prefsRepo
             : _LookupAppModelPrefs(prefsRepo),
       );
-
-  @override
-  late final DictionaryRepository dictRepo = _LookupAppModelDict();
 }
 
 /// [_LookupAppModel] 覆写的 [ThemeNotifier] 成员。
@@ -115,12 +111,6 @@ class _LookupAppModelPrefs extends PreferencesRepository {
 
   @override
   String get globalDictCSS => '';
-}
-
-/// [_LookupAppModel] 覆写的 [DictionaryRepository] 成员。
-class _LookupAppModelDict extends Fake implements DictionaryRepository {
-  @override
-  List<Dictionary> get dictionaries => const <Dictionary>[];
 }
 
 Map<String, Object?> _mapArguments(MethodCall call) {

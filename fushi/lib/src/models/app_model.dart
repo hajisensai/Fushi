@@ -4555,22 +4555,24 @@ class AppModel
         final bool mixed = mask & hasTerm != 0;
         // 纯 kanji 词典（mask 里没有 term）保持 kanji 类型不动，但**同样**要把
         // 标记写下去——这正是旧实现漏掉的那一半，也是每次启动全表重扫的来源。
-        _recordDictTypeProbe(d.name, 'AppModel.dictKanjiReclassify', (
-          Dictionary current,
-        ) {
-          final Map<String, String> meta = Map<String, String>.of(
-            current.metadata,
-          )..[kDictTypeProbeKey] = kDictTypeProbeVersion;
-          if (mixed && mask & hasKanji != 0) {
-            meta['hasKanji'] = 'true';
-          } else if (mixed) {
-            meta.remove('hasKanji');
-          }
-          return current.copyWith(
-            type: mixed ? DictionaryType.term : current.type,
-            metadata: meta,
-          );
-        });
+        dictRepo.recordTypeProbe(
+          d.name,
+          logSource: 'AppModel.dictKanjiReclassify',
+          (Dictionary current) {
+            final Map<String, String> meta = Map<String, String>.of(
+              current.metadata,
+            )..[kDictTypeProbeKey] = kDictTypeProbeVersion;
+            if (mixed && mask & hasKanji != 0) {
+              meta['hasKanji'] = 'true';
+            } else if (mixed) {
+              meta.remove('hasKanji');
+            }
+            return current.copyWith(
+              type: mixed ? DictionaryType.term : current.type,
+              metadata: meta,
+            );
+          },
+        );
         if (mixed) {
           debugPrint('[Fushi] reclassified kanji→term (mixed dict): ${d.name}');
         }
@@ -4597,9 +4599,9 @@ class AppModel
       }
       final DictionaryType? detected = probe.type;
       // 与 kanji 分支同理：探过就落标记，哪怕结论是「类型没错，不用改」。
-      _recordDictTypeProbe(
+      dictRepo.recordTypeProbe(
         d.name,
-        'AppModel.dictTypeMigration',
+        logSource: 'AppModel.dictTypeMigration',
         (Dictionary current) => current.copyWith(
           type: detected ?? current.type,
           metadata: <String, String>{
@@ -4612,27 +4614,6 @@ class AppModel
         debugPrint('[Fushi] migrated dict type: ${d.name} → ${detected.name}');
       }
     }
-  }
-
-  /// 把一次类型探测的结论落库（[DictionaryRepository.updateDictionaryMetadata] 的写入
-  /// 失败留痕，不抛）。
-  ///
-  /// copyWith 而不是 new：构造器漏填的用户设置列会被 `_dictionaryToCompanion` 显式写成
-  /// NULL（不是 absent），这里只想换 type / metadata，逐字段重建会把用户手动指定的内容
-  /// 语言和改名一起抹掉。
-  void _recordDictTypeProbe(
-    String name,
-    String logSource,
-    Dictionary Function(Dictionary current) update,
-  ) {
-    unawaited(
-      dictRepo.updateDictionaryMetadata({name: update}).catchError((
-        Object error,
-        StackTrace stack,
-      ) {
-        ErrorLogService.instance.log(logSource, error, stack);
-      }),
-    );
   }
 
   /// 启动期一次性：给在线更新功能之前导入的词典从磁盘 index.json 补来源字段

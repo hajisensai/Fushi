@@ -14,7 +14,6 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
-import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
@@ -1060,9 +1059,6 @@ class PushDedupAppModel extends AppModel {
             ? prefsRepo
             : _PushDedupAppModelPrefs(prefsRepo, this),
       );
-
-  @override
-  late final DictionaryRepository dictRepo = _PushDedupAppModelDict();
 }
 
 /// [PushDedupAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
@@ -1133,12 +1129,6 @@ class _PushDedupAppModelPrefs extends PreferencesRepository {
 class _PushDedupAppModelTheme extends Fake implements ThemeNotifier {
   @override
   double get appUiScale => 1.0;
-}
-
-/// [PushDedupAppModel] 覆写的 [DictionaryRepository] 成员。
-class _PushDedupAppModelDict extends Fake implements DictionaryRepository {
-  @override
-  List<Dictionary> get dictionaries => const <Dictionary>[];
 }
 
 /// 持有可变结果的盒子（配合 [MutableResultPopupWebView]）。

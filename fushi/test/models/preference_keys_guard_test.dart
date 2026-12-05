@@ -1171,7 +1171,6 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   'lib/src/media/video/video_settings_actions.dart|commitVideoMetadataRuntimePreference|key':
       1,
-  'lib/src/models/app_model.dart|AppModel._setPref|key': 1,
   'lib/src/models/app_model.dart|AppModel._settleLegacyBuiltinBtSites.stored|key':
       1,
   'lib/src/models/module_id.dart|ModuleVisibility.resolve|id': 1,

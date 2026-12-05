@@ -1087,6 +1087,27 @@ class DictionaryRepository {
     });
   }
 
+  /// 启动期类型自愈（`AppModel._migrateDictionaryTypes`）的一次探测结论落库：不等写完
+  /// （写入经 [_writeMetadata] 串行，逐本落、不攒到最后，中途退出也不丢已探过的标记），
+  /// 失败按 [logSource] 留痕、不抛。
+  ///
+  /// [update] 用 copyWith 而不是 new：构造器漏填的用户设置列会被 `_dictionaryToCompanion`
+  /// 显式写成 NULL（不是 absent），这里只想换 type / metadata，逐字段重建会把用户手动指定的
+  /// 内容语言和改名一起抹掉。
+  void recordTypeProbe(
+    String name,
+    Dictionary Function(Dictionary current) update, {
+    required String logSource,
+  }) {
+    unawaited(
+      updateDictionaryMetadata(<String, Dictionary? Function(Dictionary)>{
+        name: update,
+      }).catchError((Object error, StackTrace stack) {
+        ErrorLogService.instance.log(logSource, error, stack);
+      }),
+    );
+  }
+
   /// 管理页重排的写入：[newDictionaries] 带着新的 [Dictionary.order]；
   /// [remoteDictionaries] 是同一次混排里服务器词典的新 [RemoteDictionary.order]（与本机
   /// 词典同一数轴）。两张表在 [_commitDictionaries] 的同一个事务里落库。

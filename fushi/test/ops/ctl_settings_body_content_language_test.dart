@@ -64,6 +64,9 @@ void main() {
   Future<void> pumpContext(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        // 生产里 SettingsContext 的 appModel 就是作用域里的 appProvider：两头一致，
+        // 经 Provider 读域服务的设置项才和经 appModel 读的落在同一份偏好上。
+        overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
