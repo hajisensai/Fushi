@@ -5901,12 +5901,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                 ),
                 ...seq.state.importedSubtitleSources,
               ];
-              unawaited(
-                _subtitleStore.rememberLocalFile(
-                  identity.progressKey,
-                  startupSub,
-                  add: true,
-                ),
+              _rememberLocalSubtitleFile(
+                identity.progressKey,
+                startupSub,
+                add: true,
               );
             }
           } else {
@@ -6329,9 +6327,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     SubtitleTrackRef? ref, {
     List<AudioCue> cues = const <AudioCue>[],
     bool replaceStoredCues = false,
-  }) {
+  }) async {
     final VideoSubtitleStore store = _subtitleStore;
-    return _saveReviewableChoice(
+    await _saveReviewableChoice(
       _ReviewChoiceKind.primarySubtitle,
       () => store.savePrimary(
         key,
@@ -6352,12 +6350,28 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<void> _saveSecondarySubtitle(
     EpisodeProgressKey key,
     SubtitleTrackRef? ref,
-  ) {
+  ) async {
     final VideoSubtitleStore store = _subtitleStore;
-    return _saveReviewableChoice(
+    await _saveReviewableChoice(
       _ReviewChoiceKind.secondarySubtitle,
       () => store.saveSecondary(key, ref),
     );
+  }
+
+  /// 本机字幕档 [path] 登记进（[add]）/ 移出 [key] 那一集的清单（落点见
+  /// [VideoSubtitleStore.rememberLocalFile]），不等结果。策略在调用这一刻取定。
+  ///
+  /// 取策略要读偏好仓（[VideoSubtitleStoreDeps.prefs]），所以放在异步体里：失败落在这个
+  /// Future 上、不从调用方同步抛出——调用方可能正处在自己的 `try` 里（图形字幕 OCR 收尾
+  /// 登记产物），不能被它当成本流程的失败接住吞掉。上面两个存取入口同样是 `async`。
+  void _rememberLocalSubtitleFile(
+    EpisodeProgressKey key,
+    String path, {
+    required bool add,
+  }) {
+    unawaited(() async {
+      await _subtitleStore.rememberLocalFile(key, path, add: add);
+    }());
   }
 
   /// [_saveSecondarySubtitle] 的不等版。

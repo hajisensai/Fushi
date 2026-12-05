@@ -169,7 +169,7 @@ void main() {
         code,
         'void _registerImportedSubtitleSource(String path) {',
       );
-      // BUG-3984：登记**之后**把本机档按集持久化（`_subtitleStore.rememberLocalFile`，
+      // BUG-3984：登记**之后**把本机档按集持久化（`_rememberLocalSubtitleFile`，
       // 远端写偏好、本机库书不记），那是登记成功后的副作用，不是前置门。
       // 所以前置门只在「写进列表」之前那段里找。
       const String listWrite = '.importedSubtitleSources = <SubtitleSource>[';
@@ -199,7 +199,7 @@ void main() {
       }
       // 写入之后只做按集持久化（BUG-3984），不再按后端分支。
       final String after = body.substring(writeAt);
-      expect(after, contains('_subtitleStore.rememberLocalFile('));
+      expect(after, contains('_rememberLocalSubtitleFile('));
       expect(after, isNot(contains('_backend.remote')));
       // 扩展名同样不得成为登记的前置条件：provider 给的 fileName 不受白名单约束，
       // `.sup` / `.smi` / `.ttml` 一样落进 video_subtitles/，被扩展名门吃掉就等于

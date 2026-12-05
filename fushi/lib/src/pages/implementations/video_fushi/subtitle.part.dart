@@ -745,13 +745,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
           .where(notDeleted)
           .toList();
     });
-    unawaited(
-      _subtitleStore.rememberLocalFile(
-        _progressKeyOf(session),
-        path,
-        add: false,
-      ),
-    );
+    _rememberLocalSubtitleFile(_progressKeyOf(session), path, add: false);
     _showOsd(t.video_subtitle_deleted(label: source.label));
   }
 
@@ -942,9 +936,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     });
     // Xt3RCTPKhX：远端没有本地视频文件可枚举，本机档按集持久化，换集 / 重进时据此
     // 重建列表（见 [_loadRemoteEpisode]）。
-    unawaited(
-      _subtitleStore.rememberLocalFile(_currentProgressKey, path, add: true),
-    );
+    _rememberLocalSubtitleFile(_currentProgressKey, path, add: true);
   }
 
   /// 远端：[path] 是不是本机落盘的字幕档（[session] 那一集的列表里登记过，或位于本机

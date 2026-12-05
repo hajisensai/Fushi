@@ -346,13 +346,13 @@ void main() {
       expect(
         compact,
         contains(
-          '_subtitleStore.rememberLocalFile(_currentProgressKey,path,add:true)',
+          '_rememberLocalSubtitleFile(_currentProgressKey,path,add:true)',
         ),
       );
       expect(
         compact,
         contains(
-          '_subtitleStore.rememberLocalFile(_progressKeyOf(session),path,add:false,)',
+          '_rememberLocalSubtitleFile(_progressKeyOf(session),path,add:false)',
         ),
       );
     });
