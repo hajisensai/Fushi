@@ -23,6 +23,7 @@ import 'reader_position_single_writer.dart';
 import 'remote_json_parse.dart';
 import 'seek_landing_guess.dart';
 import 'seek_target_unwrap.dart';
+import 'source_root_via_registry.dart';
 import 'stat_fact_reads_via_service.dart';
 import 'storage_write_access.dart';
 import 'stored_path_compare_by_value.dart';
@@ -63,6 +64,7 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   ReaderPositionWriters.ledger,
   TreeBytesWalks.ledger,
   VideoRowsViaIntake.ledger,
+  SourceRootViaRegistry.ledger,
   ImportSectionOrder.ledger,
   DynamicCalls.ledger,
   IsolateWithRoots.ledger,

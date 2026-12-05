@@ -1,6 +1,6 @@
 ## BUG-5857 · server-root-path-raw-update-bypasses-root-registry
 - **报告**：2026-12-05（第 3 批收口：根绑定重读收窄时发现，非用户报告）
 - **真实性**：✅ 真。`packages/fushi_server` 的 `server_backup.dart:641`、`server_layout_step.dart:365` 用 `customStatement('UPDATE media_sources SET root_path = ?')` 改来源根，不声明 updates、不走写入口，根注册表收不到通知，进程内已解析的 StoredPath 仍按旧根解析，直到重开库。根注册表的兜底重读按「改行不改根」的前提只认来源表增删（`packages/fushi_core/lib/src/database/database_prefs_media.part.dart` `watchDefinedRootsChangedUnhandled`）。
-- **[ ] ① 未修复** — 按类收口：`root_path` / `transport` 只能经单一写入口写（写入口在事务帧上标记根变化），加守卫禁止对这两列的裸 SQL 更新；上面两处改走写入口。
-- **[ ] ② 未加自动化测试** — 守卫 + 「服务端改来源根后注册表即时可解析新根」用例。
-- **备注**：第 3 批收口分支 `b3-close`。
+- **[x] ① 已修复** — fushi_core 加改根写入口 `FushiDatabase.relocateMediaSourceRoot(id, rootPath)`（`database_library.part.dart`：事务里改列后 `_noteDefinedRootsChanged(bumpVersion: true)`，返回时注册表已按新根解析、跨进程水位已抬）；服务端两处改走它。按类收口：新 lint `fushi_source_root_via_registry`（`packages/fushi_lints/lib/src/rules/source_root_via_registry.dart`），来源表的 drift 新建 / 整行覆盖 / 删除与改 `rootPath` / `transport`（含看不出写了哪些列的写入值）只许在写入口文件，裸 SQL 的 `INSERT/REPLACE INTO` / `DELETE FROM media_sources` 与 `UPDATE media_sources SET … root_path|transport` 零豁免；全仓现状零命中。
+- **[x] ② 已加自动化测试** — `packages/fushi_lints/test/source_root_via_registry_test.dart`（规则）、`packages/fushi_core/test/root_registry_test.dart`「relocateMediaSourceRoot 返回时注册表已按新根解析，并抬跨进程水位」。
+- **备注**：第 3 批收口分支 `b3-close`；第 5 批 `arch/b5-b3-leftovers` 修复。
