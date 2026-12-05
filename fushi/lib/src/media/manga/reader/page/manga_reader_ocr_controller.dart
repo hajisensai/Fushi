@@ -15,7 +15,6 @@ import 'package:fushi/src/media/manga/reader/manga_read_aloud_controller.dart'
     show MangaPageTextUnavailableReason;
 import 'package:fushi/src/media/manga/reader/manga_reader_auto_ocr.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart';
-import 'package:fushi/src/media/manga/reader/manga_stream_ocr_types.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';

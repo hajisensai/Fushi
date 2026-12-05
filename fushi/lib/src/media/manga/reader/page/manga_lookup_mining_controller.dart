@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart'
     show InAppWebViewController;
@@ -51,9 +52,6 @@ import 'package:fushi_engine/media/manga/panel_model_manifest.dart'
     show kMangaPanelModelManifest;
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show immersionMiningAudioExtension;
-import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
-    show MiningMediaCompression;
-import 'package:material_ui/material_ui.dart' show Offset, Rect, Size;
 import 'package:path/path.dart' as p;
 
 /// 漫画页交给 [MangaLookupMiningController] 的最小视图：当前正文、页源与卡图来源、
