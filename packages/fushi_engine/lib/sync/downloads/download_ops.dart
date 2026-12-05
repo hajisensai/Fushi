@@ -19,8 +19,10 @@
 ///   `title` / `subtitlePolicy` / `priority`；暂停 / 重试 `{ok}`；恢复 / 优先级 = 任务行；
 ///   删除 `{ok, jobId, deletedFiles}`；由互联 host 代办的另带 `device` / `remote`；
 /// - 错误统一成 [CtlFailure]，各宿主按自己的错误体编码：任务不存在 404 `not_found`，
-///   状态不对 409 `conflict`，下载后端要用户先处理 409 `action_required`，参数错误 400
-///   `bad_request`，这台机器没有下载能力 400 `unsupported`（列表回 `supported: false`）；
+///   状态不对 409 `conflict`，这台机器没有下载能力 400 `unsupported`（列表回
+///   `supported: false`）；门面与下载管线抛的下载域异常（已入队、下载后端要用户先处理 /
+///   没配好、参数不合格）按全仓唯一一张表换码（[downloadCtlFailure]，接在每条操作的路由
+///   上，见 `download_failures.dart`）；
 /// - 撤销读得出每一代旧载荷（操作记录是冻结的持久化数据，[_payloadJobId]）。
 library;
 
@@ -29,10 +31,8 @@ import 'dart:convert';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show
-        VideoDownloadAlreadyQueued,
-        VideoDownloadPipelineActionRequired,
-        VideoDownloadSubtitlePolicy;
+    show VideoDownloadSubtitlePolicy;
+import 'package:fushi_engine/sync/downloads/download_failures.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 
 /// 一次操作背后的任务门面（宿主注入，见库文档）。按任务 id 取不到的一律抛 404
@@ -133,7 +133,7 @@ List<FushiOp> buildDownloadOps(
 }) {
   final _DownloadOps impl = _DownloadOps(opHost);
   final OpAvailability Function()? gate = opHost.availability;
-  return <FushiOp>[
+  return mapDownloadFailures(<FushiOp>[
     for (final DownloadOpKind kind in views ? mount.kinds : mount.routeKinds)
       switch (kind) {
         DownloadOpKind.list => mount.list.bind(
@@ -230,7 +230,7 @@ List<FushiOp> buildDownloadOps(
           },
         ),
       },
-  ];
+  ]);
 }
 
 const Map<String, Object?> _ok = <String, Object?>{'ok': true};
@@ -241,21 +241,6 @@ String _validId(String id) {
     throw CtlFailure.badRequest('bad download job id: $id');
   }
   return id;
-}
-
-/// 门面与下载管线抛的类型化错误 → [CtlFailure]（三个宿主同一份映射）。
-Future<T> _guard<T>(Future<T> Function() body) async {
-  try {
-    return await body();
-  } on VideoDownloadAlreadyQueued catch (e) {
-    throw CtlFailure.conflict(e.message);
-  } on VideoDownloadPipelineActionRequired catch (e) {
-    throw CtlFailure(409, 'action_required', e.message);
-  } on FormatException catch (e) {
-    throw CtlFailure.badRequest(e.message);
-  } on ArgumentError catch (e) {
-    throw CtlFailure.badRequest('${e.message}');
-  }
 }
 
 /// 撤销载荷里的任务 id。载荷存在操作记录（`ai_agent_actions`）里，是冻结的持久化数据，
@@ -309,7 +294,7 @@ class _DownloadOps {
   Future<Map<String, Object?>> on(
     OpArgs args,
     Future<Map<String, Object?>> Function(DownloadOpFacade f, String id) body,
-  ) => _guard(() async {
+  ) async {
     final String id = _validId(args.requiredText(DownloadOps.id));
     final DownloadOpFacade f = await _facade(_device(args));
     try {
@@ -317,9 +302,9 @@ class _DownloadOps {
     } finally {
       f.release();
     }
-  });
+  }
 
-  Future<Map<String, Object?>> list(OpArgs args) => _guard(() async {
+  Future<Map<String, Object?>> list(OpArgs args) async {
     final DownloadOpFacade? f = await _opHost.facade(
       _device(args),
       forAdd: false,
@@ -335,12 +320,11 @@ class _DownloadOps {
     } finally {
       f.release();
     }
-  });
+  }
 
-  Future<Map<String, Object?>> targets() =>
-      _guard(() => _opHost.targets!.call());
+  Future<Map<String, Object?>> targets() => _opHost.targets!.call();
 
-  Future<Map<String, Object?>> add(OpArgs args) => _guard(() async {
+  Future<Map<String, Object?>> add(OpArgs args) async {
     final Map<String, Object?> values = Map<String, Object?>.of(
       args.declaredValues,
     )..remove(DownloadOps.device.name);
@@ -350,9 +334,9 @@ class _DownloadOps {
     } finally {
       f.release();
     }
-  });
+  }
 
-  Future<Map<String, Object?>> delete(OpArgs args) => _guard(() async {
+  Future<Map<String, Object?>> delete(OpArgs args) async {
     final String id = _validId(args.requiredText(DownloadOps.id));
     final DownloadOpFacade f = await _facade(_device(args));
     try {
@@ -369,7 +353,7 @@ class _DownloadOps {
     } finally {
       f.release();
     }
-  });
+  }
 
   /// 新建的长任务 id（[taskStatus] 读它）：本机任务就是 `jobId`（会话存档里已有的
   /// 格式）；由互联 host 代办的（回包 `remote: true`，「下载执行设备」偏好或调用方给了
@@ -387,18 +371,19 @@ class _DownloadOps {
 
   /// 长任务读数：按 [taskIdOf] 给的任务 id 取门面（带设备名的去那台互联 host），读一次
   /// 任务。
-  Future<OpTaskStatus> taskStatus(String taskId) => _guard(() async {
-    final int slash = taskId.lastIndexOf('/');
-    final String jobId = taskId.substring(slash + 1);
-    final DownloadOpFacade f = await _facade(
-      slash > 0 ? taskId.substring(0, slash) : null,
-    );
-    try {
-      return downloadJobTaskStatus(await f.getJob(jobId), jobId);
-    } finally {
-      f.release();
-    }
-  });
+  Future<OpTaskStatus> taskStatus(String taskId) =>
+      guardDownloadFailures(() async {
+        final int slash = taskId.lastIndexOf('/');
+        final String jobId = taskId.substring(slash + 1);
+        final DownloadOpFacade f = await _facade(
+          slash > 0 ? taskId.substring(0, slash) : null,
+        );
+        try {
+          return downloadJobTaskStatus(await f.getJob(jobId), jobId);
+        } finally {
+          f.release();
+        }
+      });
 
   /// 撤销的共同骨架：从载荷取任务 id 与执行设备，读一次任务，交给 [body]。任务已经
   /// 不在了（404）= 被别的操作抢先了（superseded）。
@@ -415,7 +400,7 @@ class _DownloadOps {
     if (id == null) return const OpUndoOutcome.failed('撤销记录里没有任务 id');
     final Object? device = payload['device'];
     try {
-      return await _guard(() async {
+      return await guardDownloadFailures(() async {
         final DownloadOpFacade f = await _facade(
           device is String && device.isNotEmpty ? device : null,
         );
@@ -524,7 +509,7 @@ class _DownloadOps {
 
   /// 优先级的撤销：当前值还是这次设的才写回旧值（被别处改过 = superseded）。
   late final OpUndo priorityUndo = OpUndo(
-    capture: (OpArgs args) => _guard(() async {
+    capture: (OpArgs args) async {
       final String id = _validId(args.requiredText(DownloadOps.id));
       final DownloadOpFacade f = await _facade(_device(args));
       try {
@@ -535,7 +520,7 @@ class _DownloadOps {
       } finally {
         f.release();
       }
-    }),
+    },
     record: (OpArgs args, Map<String, Object?> before, Object? result) {
       final Object? after = result is Map
           ? result['priority']

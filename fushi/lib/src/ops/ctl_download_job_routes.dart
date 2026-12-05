@@ -28,6 +28,7 @@ import 'package:fushi_engine/media/torrent/download_relocate_service.dart'
     show RelocateOutcome, RelocateStatus;
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
+import 'package:fushi_engine/sync/downloads/download_failures.dart';
 import 'package:fushi_engine/sync/downloads/download_ops.dart';
 import 'package:path/path.dart' as p;
 
@@ -376,7 +377,7 @@ class _DirectDownloadFacade implements DownloadOpFacade {
 List<FushiOp> buildDownloadJobRelocateOpsFor(
   VideoDownloadPipelineService? Function() pipeline, {
   OpAvailability Function()? availability,
-}) => <FushiOp>[
+}) => mapDownloadFailures(<FushiOp>[
   DownloadJobOps.relocate.bind(
     availability: availability,
     handler: (OpArgs args) async {
@@ -386,12 +387,8 @@ List<FushiOp> buildDownloadJobRelocateOpsFor(
       }
       final String id = args.requiredText(DownloadJobOps.id);
       final VideoDownloadJobRelocation request = _relocationOf(args);
-      final RelocateOutcome outcome;
-      try {
-        outcome = await service.relocateJob(id, request);
-      } on VideoDownloadPipelineActionRequired catch (e) {
-        throw CtlFailure.conflict(e.message);
-      }
+      // 管线拒绝（要用户先处理）按下载域的唯一一张表换码（[downloadCtlFailure]）。
+      final RelocateOutcome outcome = await service.relocateJob(id, request);
       return switch (outcome.status) {
         RelocateStatus.success => <String, Object?>{
           'id': id,
@@ -419,7 +416,7 @@ List<FushiOp> buildDownloadJobRelocateOpsFor(
       };
     },
   ),
-];
+]);
 
 /// 参数 → 请求：`moveTo` 与 `fileIndex + name` 恰好给一组。
 VideoDownloadJobRelocation _relocationOf(OpArgs args) {
