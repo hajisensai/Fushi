@@ -106,9 +106,11 @@ void main() {
     return target;
   }
 
-  Future<void> attach(FushiDatabase target, String srcDbPath) {
+  /// ATTACH 备份库；用例结束时先 DETACH（在删备份库目录之前，Windows 上占着的文件删不掉）。
+  Future<void> attach(FushiDatabase target, String srcDbPath) async {
     final String safe = srcDbPath.replaceAll(r'\', '/').replaceAll("'", "''");
-    return target.customStatement("ATTACH DATABASE '$safe' AS mergesrc");
+    await target.customStatement("ATTACH DATABASE '$safe' AS mergesrc");
+    addTearDown(() => target.customStatement('DETACH DATABASE mergesrc'));
   }
 
   Future<int> preview(
