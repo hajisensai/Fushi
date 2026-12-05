@@ -4,7 +4,7 @@
 // 库页布局 / 色块摆放读到缺省值），源主题上工厂以外的扩展整个丢掉。书内查词
 // 弹窗（resolveDictionaryPopupTheme）同样没把外壳样式交给工厂。
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_theme.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';

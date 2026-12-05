@@ -66,9 +66,7 @@ lib/src/media/video/video_subtitle_sync_row.dart: 2
 lib/src/media/video/video_tabletop_panel.dart: 1
 lib/src/media/video/video_volume_overlays.dart: 4
 lib/src/mining/advanced_mining/advanced_mining_sections.dart: 1
-lib/src/models/fushi_m3e_misc_themes.dart: 2
 lib/src/models/preference_keys.dart: 1
-lib/src/models/theme_notifier.dart: 34
 lib/src/ocr/system_ocr_setup_dialog.dart: 1
 lib/src/onboarding/recommended_pack_download_mini_bar.dart: 1
 lib/src/ops/settings_index.dart: 1

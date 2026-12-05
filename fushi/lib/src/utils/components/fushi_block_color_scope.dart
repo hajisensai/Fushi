@@ -18,8 +18,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/models/theme_notifier.dart'
-    show rethemeFushiWithScheme;
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiCoverBlockColors;
 import 'package:fushi/src/utils/components/fushi_popup_origin.dart';

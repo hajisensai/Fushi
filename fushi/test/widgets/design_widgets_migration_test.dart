@@ -11,7 +11,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/video/video_settings_actions.dart';
 import 'package:fushi/src/media/video/video_side_panel.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/changelog_page.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';

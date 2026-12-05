@@ -82,14 +82,18 @@ final Map<String, SettingsIndexVirtual> settingsIndexVirtuals =
       // buildDesignSystemSelector（settings_actions.dart）：只开放设置页列出的三档，
       // Apple 等隐藏值由 ThemeNotifier 在写入边界归一化。
       'appearance.design_system': SettingsIndexVirtual(
-        read: (AppModel appModel) => appModel.themeNotifier.designSystem,
+        read: (AppModel appModel) =>
+            appModel.themeNotifier.designSystemPreference.designSystem,
         options: (AppModel _) => <(String, String)>[
           ('auto', t.design_system_auto),
           ('material', 'Material'),
           ('glass', t.design_system_glass),
         ],
-        write: (SettingsContext context, String value) =>
-            context.appModel.themeNotifier.setDesignSystem(value),
+        write: (SettingsContext context, String value) => context
+            .appModel
+            .themeNotifier
+            .designSystemPreference
+            .setDesignSystem(value),
       ),
       // buildBrightnessSelector（settings_actions.dart）。
       'appearance.brightness': SettingsIndexVirtual(

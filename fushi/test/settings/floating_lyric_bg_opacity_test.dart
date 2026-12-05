@@ -8,7 +8,7 @@ import 'package:fushi/src/media/audiobook/floating_lyric_style.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 import '../helpers/source_guard.dart';
 

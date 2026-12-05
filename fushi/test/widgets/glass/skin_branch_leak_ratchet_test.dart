@@ -19,7 +19,7 @@ import '../../helpers/source_guard.dart';
 // - 判据函数：`isGlassDesign` / `isGlassDesignTheme` / `glassMaterialOf`；
 // - 绕开函数直接读源头：主题扩展 `FushiGlassTheme`（`extension<FushiGlassTheme>()
 //   ?.glassDesign`、`.material`）、字段 / 具名参数 `glassDesign`、
-//   `ThemeNotifier.designSystem`（`designSystem == 'glass'`）与 `.glassMaterial`、
+//   `DesignSystemPreference.designSystem`（`designSystem == 'glass'`）与 `.glassMaterial`、
 //   偏好键字面量 `'design_system'`；
 // - 转手：任何顶层 / extension 的 `bool` / `FushiGlassMaterial` 声明只要体里读了
 //   上面任一项，它的名字就是皮肤判据（`videoAppleChrome`、

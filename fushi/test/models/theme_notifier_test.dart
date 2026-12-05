@@ -520,7 +520,7 @@ void main() {
 
     test('material design system keeps the real platform', () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      await notifier.setDesignSystem('material');
+      await notifier.designSystemPreference.setDesignSystem('material');
 
       expect(notifier.theme.platform, TargetPlatform.windows);
       expect(notifier.darkTheme.platform, TargetPlatform.windows);
@@ -530,25 +530,25 @@ void main() {
       tearDown(() => SystemTransparency.reduceTransparency.value = false);
 
       test('glass is a visible design system rendered by Material', () async {
-        await notifier.setDesignSystem('glass');
-        expect(notifier.designSystem, 'glass');
+        await notifier.designSystemPreference.setDesignSystem('glass');
+        expect(notifier.designSystemPreference.designSystem, 'glass');
         expect(isGlassDesignTheme(notifier.theme), isTrue);
       });
 
       test(
         'glass material is off unless the glass design system is chosen',
         () async {
-          await notifier.setGlassMaterial(FushiGlassMaterial.premium);
-          await notifier.setDesignSystem('material');
-          expect(notifier.glassMaterialTier, FushiGlassMaterial.premium);
-          expect(notifier.glassMaterial, FushiGlassMaterial.off);
+          await notifier.designSystemPreference.setGlassMaterial(FushiGlassMaterial.premium);
+          await notifier.designSystemPreference.setDesignSystem('material');
+          expect(notifier.designSystemPreference.glassMaterialTier, FushiGlassMaterial.premium);
+          expect(notifier.designSystemPreference.glassMaterial, FushiGlassMaterial.off);
           expect(
             notifier.theme.extension<FushiGlassTheme>()?.material,
             FushiGlassMaterial.off,
           );
 
-          await notifier.setDesignSystem('glass');
-          expect(notifier.glassMaterial, FushiGlassMaterial.premium);
+          await notifier.designSystemPreference.setDesignSystem('glass');
+          expect(notifier.designSystemPreference.glassMaterial, FushiGlassMaterial.premium);
           expect(
             notifier.theme.extension<FushiGlassTheme>()?.material,
             FushiGlassMaterial.premium,
@@ -563,33 +563,33 @@ void main() {
         () async {
           await db.setPref('glass_material', PrefCodec.encode('liquid'));
           await notifier.refreshFromDb();
-          await notifier.setDesignSystem('glass');
-          expect(notifier.glassMaterialTier, FushiGlassMaterial.minimal);
-          expect(notifier.glassMaterial, FushiGlassMaterial.minimal);
+          await notifier.designSystemPreference.setDesignSystem('glass');
+          expect(notifier.designSystemPreference.glassMaterialTier, FushiGlassMaterial.minimal);
+          expect(notifier.designSystemPreference.glassMaterial, FushiGlassMaterial.minimal);
 
           for (final FushiGlassMaterial tier in FushiGlassMaterial.values) {
-            await notifier.setGlassMaterial(tier);
-            expect(notifier.glassMaterialTier, tier);
-            expect(notifier.glassMaterial, tier);
+            await notifier.designSystemPreference.setGlassMaterial(tier);
+            expect(notifier.designSystemPreference.glassMaterialTier, tier);
+            expect(notifier.designSystemPreference.glassMaterial, tier);
             expect(notifier.theme.extension<FushiGlassTheme>()?.material, tier);
           }
-          expect(notifier.designSystem, 'glass');
+          expect(notifier.designSystemPreference.designSystem, 'glass');
         },
       );
 
       test('system reduce-transparency turns glass off and rebuilds', () async {
-        await notifier.setDesignSystem('glass');
-        await notifier.setGlassMaterial(FushiGlassMaterial.standard);
+        await notifier.designSystemPreference.setDesignSystem('glass');
+        await notifier.designSystemPreference.setGlassMaterial(FushiGlassMaterial.standard);
         int notified = 0;
         notifier.addListener(() => notified++);
 
         SystemTransparency.reduceTransparency.value = true;
         expect(notified, 1);
-        expect(notifier.glassMaterial, FushiGlassMaterial.off);
+        expect(notifier.designSystemPreference.glassMaterial, FushiGlassMaterial.off);
 
         SystemTransparency.reduceTransparency.value = false;
         expect(notified, 2);
-        expect(notifier.glassMaterial, FushiGlassMaterial.standard);
+        expect(notifier.designSystemPreference.glassMaterial, FushiGlassMaterial.standard);
       });
     });
   });
@@ -652,7 +652,7 @@ void main() {
     });
   });
 
-  group('ThemeNotifier.designSystem normalizes the design_system pref', () {
+  group('DesignSystemPreference.designSystem normalizes the design_system pref', () {
     for (final String value in <String>['cupertino', 'macos', 'fluent']) {
       test(
         'hidden design_system=$value snapshot is immediately auto',
@@ -662,7 +662,7 @@ void main() {
             'design_system': PrefCodec.encode(value),
           });
 
-          expect(notifier.designSystem, 'auto');
+          expect(notifier.designSystemPreference.designSystem, 'auto');
           expect(isGlassDesignTheme(notifier.theme), isFalse);
           final Map<String, String> prefs = await db.getAllPrefs();
           expect(PrefCodec.decode(prefs['design_system']!, ''), 'auto');
@@ -675,7 +675,7 @@ void main() {
         notifier.addListener(() => notifyCount++);
         await notifier.refreshFromDb();
 
-        expect(notifier.designSystem, 'auto');
+        expect(notifier.designSystemPreference.designSystem, 'auto');
         final Map<String, String> prefs = await db.getAllPrefs();
         expect(PrefCodec.decode(prefs['design_system']!, ''), 'auto');
         expect(notifyCount, 1, reason: 'refreshFromDb 只在尾部统一通知一次');
@@ -687,14 +687,14 @@ void main() {
         'design_system': PrefCodec.encode('material'),
       });
 
-      expect(notifier.designSystem, 'material');
+      expect(notifier.designSystemPreference.designSystem, 'material');
       expect(isGlassDesignTheme(notifier.theme), isFalse);
     });
 
     test('absent design_system → defaults to auto', () {
       notifier.loadFromPrefsSnapshot(<String, String>{});
 
-      expect(notifier.designSystem, 'auto');
+      expect(notifier.designSystemPreference.designSystem, 'auto');
       expect(isGlassDesignTheme(notifier.theme), isFalse);
     });
 
@@ -703,16 +703,16 @@ void main() {
         'design_system': PrefCodec.encode('auto'),
       });
 
-      expect(notifier.designSystem, 'auto');
+      expect(notifier.designSystemPreference.designSystem, 'auto');
       expect(isGlassDesignTheme(notifier.theme), isFalse);
     });
 
     test(
       'setDesignSystem rejects hidden values by normalizing to auto',
       () async {
-        await notifier.setDesignSystem('macos');
+        await notifier.designSystemPreference.setDesignSystem('macos');
 
-        expect(notifier.designSystem, 'auto');
+        expect(notifier.designSystemPreference.designSystem, 'auto');
         final Map<String, String> prefs = await db.getAllPrefs();
         expect(PrefCodec.decode(prefs['design_system']!, ''), 'auto');
       },
@@ -739,7 +739,7 @@ void main() {
       await pumpEventQueue(times: 10);
 
       expect(await db.getPref('design_system'), materialRaw);
-      expect(notifier.designSystem, 'material');
+      expect(notifier.designSystemPreference.designSystem, 'material');
       expect(
         await db.getPref(FushiDatabase.prefsVersionKey),
         versionBeforeMigration,
@@ -770,8 +770,8 @@ void main() {
           await raceDb.migrationReloadReadCaptured.future;
 
           // 读在路上时用户改了设计系统，并且已经提交。
-          await raceNotifier.setDesignSystem('material');
-          expect(raceNotifier.designSystem, 'material');
+          await raceNotifier.designSystemPreference.setDesignSystem('material');
+          expect(raceNotifier.designSystemPreference.designSystem, 'material');
 
           raceDb.releaseMigrationReloadRead.complete();
           await pumpEventQueue(times: 10);
@@ -781,7 +781,7 @@ void main() {
             PrefCodec.encode('material'),
           );
           expect(
-            raceNotifier.designSystem,
+            raceNotifier.designSystemPreference.designSystem,
             'material',
             reason: '旧 migration reload 不能覆盖已开始的用户设置',
           );
@@ -846,7 +846,7 @@ void main() {
           await processBDb.getPref('design_system'),
           PrefCodec.encode('material'),
         );
-        expect(processANotifier.designSystem, 'material');
+        expect(processANotifier.designSystemPreference.designSystem, 'material');
         expect(
           await processBDb.getPref(FushiDatabase.prefsVersionKey),
           versionBeforeMigration,
@@ -927,7 +927,7 @@ void main() {
           debugPrint = previousDebugPrint;
         }
 
-        expect(notifier.designSystem, 'auto');
+        expect(notifier.designSystemPreference.designSystem, 'auto');
         expect(uncaughtErrors, isEmpty);
         // 写没成：乐观值随写入失败自己退掉，没有「失败后再重读一遍」这一步，日志只有一条。
         expect(

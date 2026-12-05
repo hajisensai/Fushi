@@ -11,7 +11,7 @@ import 'package:flutter/gestures.dart'
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/lookup/apple/apple_lookup_history_row.dart';
 import 'package:fushi/src/pages/implementations/lookup_history_row.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';

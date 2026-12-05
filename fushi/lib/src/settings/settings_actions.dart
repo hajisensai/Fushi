@@ -206,7 +206,11 @@ Widget buildDesignSystemSelector(SettingsContext settingsContext) {
   // 历史值 cupertino / macos 对应的隐藏渲染器已整删；ThemeNotifier 会在加载、
   // 刷新和写入边界把这些旧值归一化为 auto。
   const List<String> visibleValues = <String>['auto', 'material', 'glass'];
-  final String persisted = settingsContext.appModel.themeNotifier.designSystem;
+  final String persisted = settingsContext
+      .appModel
+      .themeNotifier
+      .designSystemPreference
+      .designSystem;
   // 分段控件要求 selected 必须落在 segments 内；这里保留防御性钳制，持久层的
   // Apple / 未知旧值已由 ThemeNotifier 迁移为 auto。
   final String selected = visibleValues.contains(persisted)
@@ -235,7 +239,8 @@ Widget buildDesignSystemSelector(SettingsContext settingsContext) {
     ],
     selected: selected,
     onChanged: (String value) async {
-      await settingsContext.appModel.themeNotifier.setDesignSystem(value);
+      await settingsContext.appModel.themeNotifier.designSystemPreference
+          .setDesignSystem(value);
       settingsContext.refresh();
     },
   );
