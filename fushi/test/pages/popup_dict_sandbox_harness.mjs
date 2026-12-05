@@ -9,10 +9,10 @@
 // 原生的桥锁定补丁负责（见 docs/specs/2026-10-23-dictionary-script-sandbox.md）。
 import fs from 'node:fs';
 import http from 'node:http';
-import zlib from 'node:zlib';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
+import { decodePng, pngPixel } from '../../../tool/reader_pitch_headless/png.mjs';
 
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
@@ -23,54 +23,10 @@ const scripts = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));  // NOSONA
 
 const LOCKED = 'fushi-bridge-locked-v1';
 
-// 场景 14 的像素级断言要读截图：driver.capture 给的是 PNG（8 位 RGB / RGBA、逐行过滤），
-// 这里解出一个像素的 RGB。
-function decodePng(buffer) {
-  let p = 8; let w = 0; let h = 0; let ct = 0; const idat = [];
-  while (p < buffer.length) {
-    const len = buffer.readUInt32BE(p);
-    const type = buffer.toString('ascii', p + 4, p + 8);
-    const data = buffer.subarray(p + 8, p + 8 + len);
-    if (type === 'IHDR') { w = data.readUInt32BE(0); h = data.readUInt32BE(4); ct = data[9]; }
-    else if (type === 'IDAT') idat.push(data);
-    else if (type === 'IEND') break;
-    p += 12 + len;
-  }
-  const raw = zlib.inflateSync(Buffer.concat(idat));
-  const ch = ct === 6 ? 4 : (ct === 2 ? 3 : 1);
-  const stride = w * ch;
-  const out = Buffer.alloc(h * stride);
-  let pos = 0;
-  for (let y = 0; y < h; y++) {
-    const filter = raw[pos++];
-    for (let x = 0; x < stride; x++) {
-      const v = raw[pos++];
-      const a = x >= ch ? out[y * stride + x - ch] : 0;
-      const b = y > 0 ? out[(y - 1) * stride + x] : 0;
-      const c = (x >= ch && y > 0) ? out[(y - 1) * stride + x - ch] : 0;
-      let value;
-      switch (filter) {
-        case 1: value = v + a; break;
-        case 2: value = v + b; break;
-        case 3: value = v + ((a + b) >> 1); break;
-        case 4: {
-          const pp = a + b - c;
-          const pa = Math.abs(pp - a); const pb = Math.abs(pp - b); const pc = Math.abs(pp - c);
-          value = v + ((pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c));
-          break;
-        }
-        default: value = v;
-      }
-      out[y * stride + x] = value & 0xff;
-    }
-  }
-  return { w, h, ch, data: out };
-}
-// 截 clip（client 坐标）中心那个像素的 RGB。
+// 场景 14 的像素级断言：截 clip（client 坐标）中心那个像素的 RGB。
 async function centrePixel(clip) {
   const image = decodePng(Buffer.from(await driver.capture(clip), 'base64'));
-  const i = (Math.floor(image.h / 2) * image.w + Math.floor(image.w / 2)) * image.ch;
-  return [image.data[i], image.data[i + 1], image.data[i + 2]];
+  return pngPixel(image, Math.floor(clip.width / 2), Math.floor(clip.height / 2));
 }
 
 // 「攻击者服务器」：记录收到的每个请求（`/page` 除外——那是下面 evalOnServedPage 供测试页
