@@ -220,7 +220,7 @@ Future<void> _pumpPopovers(WidgetTester tester, ThemeData theme) async {
           body: Center(
             child: Builder(
               builder: (BuildContext context) {
-                final ColorScheme cs = videoAppleChrome(context)
+                final ColorScheme cs = isGlassDesign(context)
                     ? Theme.of(context).colorScheme
                     : _kPopoverScheme;
                 return Column(

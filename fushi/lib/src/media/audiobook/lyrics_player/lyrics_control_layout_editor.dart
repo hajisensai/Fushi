@@ -25,9 +25,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -525,15 +523,11 @@ class _ChipFace extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
     final ColorScheme cs = theme.colorScheme;
-    final Color bg = glass
-        ? appleColorsOf(context).tertiaryGroupedBackground
-        : cs.secondaryContainer;
-    final Color fg = glass
-        ? appleColorsOf(context).label
-        : cs.onSecondaryContainer;
-    final Color marker = FushiRoleColors.of(context).accent;
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final Color bg = roles.chipSurface;
+    final Color fg = roles.onChipSurface;
+    final Color marker = roles.accent;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[

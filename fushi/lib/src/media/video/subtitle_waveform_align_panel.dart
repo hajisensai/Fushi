@@ -1,9 +1,6 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 
 import 'package:fushi/src/media/video/audio_energy_probe.dart';
 import 'package:fushi/src/media/video/subtitle_delay_input_debounce.dart';
@@ -32,6 +29,7 @@ import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 字幕对轴的「音频波形」入口面板（TODO-1051 阶段B；TODO-1207 改为按钮触发的放大可交互视图）。
 ///
@@ -237,9 +235,7 @@ class _SubtitleWaveformAlignPanelState
     return Material(
       key: const ValueKey<String>('subtitle-waveform-open-button'),
       color: cs.surfaceContainer,
-      borderRadius: isGlassDesign(context)
-          ? FushiAppleMetrics.of(context).groupBorderRadius
-          : FushiM3eShape.cardRadius,
+      borderRadius: fushiCardBorderRadius(context),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: _probing ? null : _openZoomView,
@@ -1871,26 +1867,6 @@ List<CueStripSlot?> layoutCueStripChips({
   return slots;
 }
 
-/// 对轴面板（入口卡 + 放大视图）用到的配色角色。MD3 原样返回 [cs]（M3E tonal
-/// 容器色，像素不变）；Apple（[isGlassDesign]）下把本面板用到的那几个容器 /
-/// 前景角色换成 Apple 语义色——分区 / 读数底 = tertiaryFill，波形与句列表底 =
-/// secondaryFill，当前句 / 非零读数 / 句块 = 强调色淡底，前景 = label /
-/// secondaryLabel / accent——面板里不再出现 secondaryContainer / surfaceContainer
-/// 这类 M3E tonal 色块。只作用于本文件的局部配色，不改主题。
-ColorScheme _alignPanelScheme(BuildContext context, ColorScheme cs) {
-  if (!isGlassDesign(context)) return cs;
-  final FushiAppleColors apple = appleColorsOf(context);
-  final Color tint = apple.accent.withValues(alpha: 0.18);
-  return cs.copyWith(
-    primary: apple.accent,
-    onPrimary: apple.onAccent,
-    error: apple.destructive,
-    surfaceContainer: apple.tertiaryFill,
-    surfaceContainerHighest: apple.secondaryFill,
-    secondaryContainer: tint,
-    onSecondaryContainer: apple.label,
-    onSurface: apple.label,
-    onSurfaceVariant: apple.secondaryLabel,
-    outlineVariant: apple.separator,
-  );
-}
+/// 对轴面板（入口卡 + 放大视图）用到的配色角色（见 [fushiPanelLocalScheme]）。
+ColorScheme _alignPanelScheme(BuildContext context, ColorScheme cs) =>
+    fushiPanelLocalScheme(context, cs);

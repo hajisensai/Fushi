@@ -1363,7 +1363,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     return FushiPopupMenuButton<Object>(
       key: const ValueKey<String>('games_toolbar_overflow'),
       tooltip: t.common_more_actions,
-      icon: FushiIcon(fushiMoreIcon(context)),
+      icon: FushiIcon(FushiRoleIcons.of(context).more),
       onSelected: (Object value) {
         if (value is GalgameSortField) {
           _selectSortField(value);
@@ -3287,7 +3287,7 @@ class _GameCard extends StatelessWidget {
                     ],
                     FushiPopupMenuButton<GalgameItemAction>(
                       tooltip: t.common_more_actions,
-                      icon: FushiIcon(fushiMoreIcon(context)),
+                      icon: FushiIcon(FushiRoleIcons.of(context).more),
                       onSelected: actions.dispatch,
                       itemBuilder: (BuildContext context) =>
                           <PopupMenuEntry<GalgameItemAction>>[

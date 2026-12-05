@@ -44,7 +44,6 @@ import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -1053,13 +1052,11 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage> {
         descriptor?.validate(_preset) ?? const <String>[];
     // Apple：直接是输入框的行交给分组排成表单行（[FushiAppleFormRowScope]），
     // 不再自带内边距；其余组合行照旧按行内边距排。
-    final bool glass = isGlassDesign(context);
-    Widget field(Widget child) => glass && child is FushiAppleFormRowField
-        ? child
-        : Padding(
-            padding: EdgeInsets.fromLTRB(rowInset, 12, rowInset, 10),
-            child: child,
-          );
+    Widget field(Widget child) => settingsSectionFieldRow(
+      context,
+      child,
+      padding: EdgeInsets.fromLTRB(rowInset, 12, rowInset, 10),
+    );
 
     List<Widget> children(BuildContext context) => <Widget>[
       if (descriptor != null && descriptor.capabilities.online)

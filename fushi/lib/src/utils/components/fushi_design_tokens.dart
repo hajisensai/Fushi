@@ -776,3 +776,10 @@ TextTheme fushiTextThemeFromRoles(List<FushiTypeSpec> r, TextStyle base) =>
       labelMedium: r[13].applyTo(base),
       labelSmall: r[14].applyTo(base),
     );
+
+/// 设置面板里的效果预览框（滤镜 / 配色示意图）圆角：Apple 14（分组行内的小预览）；
+/// M3E 走卡档 20（[kFushiMd3CardRadius]）。
+BorderRadius fushiPreviewBorderRadius(BuildContext context) =>
+    isGlassDesign(context)
+    ? const BorderRadius.all(Radius.circular(14))
+    : const BorderRadius.all(Radius.circular(kFushiMd3CardRadius));

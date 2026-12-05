@@ -37,10 +37,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5125 条。点号进各自文件。
+> 共 5126 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5867](bugs/BUG-5867-skin-contract-bool-escape.md) | 🚧 | 🚧 | skin-contract-bool-escape |
 | [BUG-5865](bugs/BUG-5865-db-close-yields-before-seal.md) | ✅ | ✅ | db-close-yields-before-seal |
 | [BUG-5864](bugs/BUG-5864-download-op-delete-files-not-deleted.md) | 🚧 | 🚧 | download-op-delete-files-not-deleted |
 | [BUG-5863](bugs/BUG-5863-step-processes-posix-grace-test-red-on-mac-worker.md) | 🚧 | 🚧 | step-processes-posix-grace-test-red-on-mac-worker |

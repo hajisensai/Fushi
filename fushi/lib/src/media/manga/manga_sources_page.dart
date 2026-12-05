@@ -24,10 +24,10 @@ import 'package:fushi/src/pages/implementations/media_sources_view.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 漫画库「导入」视图（导入稿 v2「1. 漫画」）：引导首块 + 三种方式块（导入漫画 →
 /// 导入文件夹 → 网络共享）+ 常驻来源色块。
@@ -210,7 +210,11 @@ class _MangaSourcesPageState extends ConsumerState<MangaSourcesPage> {
       kind: DesktopContentKind.readerShelf,
       child: Column(
         children: <Widget>[
-          if (!isGlassDesign(context)) _buildHeader(),
+          // 自绘页头只在 M3E；Apple 走标准导航栏。
+          FushiSkinSwitch(
+            apple: (BuildContext _) => const SizedBox.shrink(),
+            material: (BuildContext _) => _buildHeader(),
+          ),
           Expanded(
             child: ImportPageLayout(
               spec: spec,

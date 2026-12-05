@@ -28,7 +28,6 @@ import 'package:fushi/src/pages/implementations/discovery_header.dart';
 import 'package:fushi/src/pages/implementations/media_discovery_page.dart';
 import 'package:fushi/src/pages/implementations/media_library_shell.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -52,6 +51,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show fushiAppleUsesMacMetrics;
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show AdaptiveSettingsSection;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 part 'apple/apple_manga_discovery.part.dart';
 
@@ -477,10 +477,12 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage> {
       return _buildSelectedSource(catalog, feeds, selected);
     }
     // Cupertino：iOS 档来源行 / macOS 档货架流（part 里的 extension），M3E 原样。
-    if (isGlassDesign(context)) return _buildAppleAllSources(catalog, feeds);
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) =>
-          _buildAllSources(catalog, feeds, constraints.maxWidth),
+    return FushiSkinSwitch(
+      apple: (BuildContext _) => _buildAppleAllSources(catalog, feeds),
+      material: (BuildContext _) => LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) =>
+            _buildAllSources(catalog, feeds, constraints.maxWidth),
+      ),
     );
   }
 
@@ -815,18 +817,26 @@ class _FeedHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Widget? viewAll = _viewAllButton(feed);
-    // Apple：货架头字阶（标题 + 行尾转圈 /「查看全部 ›」）。
-    if (isGlassDesign(context)) {
-      final double page = appleDiscoveryPageInset(context);
-      return Padding(
-        padding: EdgeInsets.fromLTRB(page, 24, page, 4),
-        child: AppleDiscoveryShelfHeader(
-          title: t.manga_discovery_source_popular(source: feed.displayName),
-          loading: loading,
-          trailing: viewAll,
-        ),
-      );
-    }
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildApple(context, viewAll),
+      material: (BuildContext context) => _buildMaterial(context, viewAll),
+    );
+  }
+
+  /// Apple：货架头字阶（标题 + 行尾转圈 /「查看全部 ›」）。
+  Widget _buildApple(BuildContext context, Widget? viewAll) {
+    final double page = appleDiscoveryPageInset(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(page, 24, page, 4),
+      child: AppleDiscoveryShelfHeader(
+        title: t.manga_discovery_source_popular(source: feed.displayName),
+        loading: loading,
+        trailing: viewAll,
+      ),
+    );
+  }
+
+  Widget _buildMaterial(BuildContext context, Widget? viewAll) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return FushiSectionTitle(
       t.manga_discovery_source_popular(source: feed.displayName),

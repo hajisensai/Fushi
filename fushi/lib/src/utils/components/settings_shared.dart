@@ -1650,6 +1650,29 @@ double settingsDetailHorizontalInset(BuildContext context) =>
     ? settingsGlassDetailHorizontalInset(context)
     : FushiDesignTokens.of(context).spacing.page;
 
+/// 设置式面板里的说明 / 提示小字：Apple 是脚注字阶（[FushiAppleMetrics.footnoteStyle]）；
+/// M3E 是 bodySmall + onSurfaceVariant。
+TextStyle? settingsHintTextStyle(BuildContext context) {
+  if (isGlassDesign(context)) {
+    return FushiAppleMetrics.of(context).footnoteStyle(context);
+  }
+  final ThemeData theme = Theme.of(context);
+  return theme.textTheme.bodySmall?.copyWith(
+    color: theme.colorScheme.onSurfaceVariant,
+  );
+}
+
+/// 设置分组里自排的一行：Apple 下直接是输入框的行（[FushiAppleFormRowField]）由分组
+/// 排成 iOS / macOS 表单行（[FushiAppleFormRowScope]），原样返回、不再加内边距；
+/// 其余行（以及 M3E 下的所有行，含输入框）按 [padding] 排。
+Widget settingsSectionFieldRow(
+  BuildContext context,
+  Widget child, {
+  required EdgeInsetsGeometry padding,
+}) => isGlassDesign(context) && child is FushiAppleFormRowField
+    ? child
+    : Padding(padding: padding, child: child);
+
 /// 设置行同款开关（两套设计系统）：Apple 是 [glassSettingsSwitch]（iOS 27 设置页开关），
 /// M3E 是 [adaptiveSwitch]。设置行以外、要与设置行同一枚开关的地方（行内列表开关）也用它，
 /// 不在页面里自己按皮肤挑。

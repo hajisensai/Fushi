@@ -50,7 +50,6 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_renderer.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -1938,7 +1937,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     final bool navPanel =
         widget.presentation ==
         ReaderQuickSettingsPresentation.sideSheetNavigation;
-    final bool glass = isGlassDesign(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1990,13 +1988,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                         // Apple：强调色实心圆。
                         backgroundColor: FushiRoleColors.of(context).accent,
                         enabledColor: FushiRoleColors.of(context).onAccent,
-                        shapeBorder: glass
-                            ? const CircleBorder()
-                            : const RoundedRectangleBorder(
-                                borderRadius: BorderRadius.all(
-                                  Radius.circular(16),
-                                ),
-                              ),
+                        shapeBorder: fushiFieldActionShape(context),
                         padding: EdgeInsets.all(tokens.spacing.gap + 4),
                         tooltip: t.search,
                         onTap: _doSearch,
@@ -2211,11 +2203,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                   size: 22,
                   backgroundColor: theme.colorScheme.secondaryContainer,
                   enabledColor: theme.colorScheme.onSecondaryContainer,
-                  shapeBorder: isGlassDesign(context)
-                      ? const CircleBorder()
-                      : const RoundedRectangleBorder(
-                          borderRadius: BorderRadius.all(Radius.circular(16)),
-                        ),
+                  shapeBorder: fushiFieldActionShape(context),
                   padding: EdgeInsets.all(tokens.spacing.gap + 4),
                   tooltip: t.jump_to_char,
                   onTap: () => _doCharJump(context),

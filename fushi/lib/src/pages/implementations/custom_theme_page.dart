@@ -1405,7 +1405,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     return FushiPopupMenuButton<String>(
       key: const ValueKey<String>('custom-theme-more'),
       tooltip: t.common_more_actions,
-      icon: FushiIcon(fushiMoreIcon(context)),
+      icon: FushiIcon(FushiRoleIcons.of(context).more),
       onSelected: (String value) {
         if (value == 'ai') _focusAiCard();
       },
