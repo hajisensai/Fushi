@@ -5337,6 +5337,16 @@ class FushiShellHeaderActions extends StatefulWidget {
   /// `FushiToolbar(floating: true)`，横滑视口不裁投影）。MD3 不受影响。
   final bool appleFloating;
 
+  /// 这一档实际排出的动作列表（唯一实现）：Apple macOS 档把
+  /// [appleDesktopActions] 排在 [actions] 最前，其余档只有 [actions]。
+  /// 排版（[_FushiShellHeaderActionsState]）与换组身份
+  /// （[FushiFloatingActionsPill]）都从这里取，两处看到的是同一组按钮。
+  List<Widget> resolvedActions(BuildContext context) => <Widget>[
+    if (isGlassDesign(context) && fushiAppleUsesMacMetrics(context))
+      ...appleDesktopActions,
+    ...actions,
+  ];
+
   @override
   State<FushiShellHeaderActions> createState() =>
       _FushiShellHeaderActionsState();
@@ -5355,11 +5365,7 @@ class _FushiShellHeaderActionsState extends State<FushiShellHeaderActions> {
   }
 
   Widget _buildActions(BuildContext context, bool apple) {
-    final List<Widget> actions = <Widget>[
-      if (apple && fushiAppleUsesMacMetrics(context))
-        ...widget.appleDesktopActions,
-      ...widget.actions,
-    ];
+    final List<Widget> actions = widget.resolvedActions(context);
     // 库页「页头大字」顶栏（重设计外壳，MD3 与 Apple 都生效）：每个动作一枚
     // 连体按钮。收进「⋯」的判定照旧，只是每颗按钮更宽（48 + 间隙 3，估算口径
     // 一颗约 44），预算按比例收紧，免得估算放得下、实际排不下。

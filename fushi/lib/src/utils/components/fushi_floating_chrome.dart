@@ -1546,10 +1546,13 @@ class FushiFloatingActionsPill extends StatelessWidget {
   final FushiShellActionsSlot slot;
 
   /// 动作集合的身份：按 key（没有就按类型）逐个取，数量或成员变了才算换组。
-  static Object _signatureOf(Widget actions) {
+  /// 取的是 [FushiShellHeaderActions.resolvedActions]——与排版同一份列表，
+  /// Apple macOS 档的 `appleDesktopActions` 增减同样算换组。
+  static Object _signatureOf(BuildContext context, Widget actions) {
     if (actions is! FushiShellHeaderActions) return actions.runtimeType;
     return Object.hashAll(<Object>[
-      for (final Widget item in actions.actions) item.key ?? item.runtimeType,
+      for (final Widget item in actions.resolvedActions(context))
+        item.key ?? item.runtimeType,
     ]);
   }
 
@@ -1563,7 +1566,7 @@ class FushiFloatingActionsPill extends StatelessWidget {
         final Widget pill = actions == null
             ? const SizedBox.shrink(key: ValueKey<String>('empty'))
             : KeyedSubtree(
-                key: ValueKey<Object>(_signatureOf(actions)),
+                key: ValueKey<Object>(_signatureOf(context, actions)),
                 child: _FloatingActionsBody(actions: actions),
               );
         if (apple) return _appleSwitcher(context, pill);
