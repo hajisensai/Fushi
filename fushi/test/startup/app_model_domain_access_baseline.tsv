@@ -31,7 +31,7 @@ lib/src/media/acquisition/media_acquisition_backends.dart	1
 lib/src/media/audiobook/asr_transcribe_sheet.dart	4
 lib/src/media/audiobook/audiobook_material_library_dialog.dart	4
 lib/src/media/audiobook/floating_lyric_lookup_host.dart	1
-lib/src/media/audiobook/now_listening_mini_bar.dart	4
+lib/src/media/audiobook/now_listening_mini_bar.dart	2
 lib/src/media/audiobook/reader_quick_settings_sheet.dart	2
 lib/src/media/audiobook/tts/studio/tts_cast_annotator.dart	2
 lib/src/media/audiobook/tts/studio/tts_render_runner.dart	3
