@@ -22,7 +22,7 @@ import '../../helpers/source_guard.dart';
 //   上面任一项，它的名字就是皮肤判据（`adaptiveSegmentedUsesPill`……以及以后任何人新包的
 //   一层）。这份名单是从源码求出的传递闭包，不是手写的——组件层里包的一层被
 //   功能页拿去分支，同样数到。
-// - 契约上的旗：实现了 `FushiSkinContract` / `FushiSkinStyle` 的类型（含沿 extends /
+// - 契约上的旗：实现了 `FushiSkinStyle` 的类型（含沿 extends /
 //   implements / with 继承它的子类型）本身就是「按皮肤选出来的一套」，它对外给的
 //   `bool` 成员与 `Set<…>` 成员（「本外观有哪些取舍」的集合，调用方 `.contains(X)`
 //   取）都等于把「现在是哪套皮肤」又交回调用方——`skin.tintedPanel ? A : B`、
@@ -63,12 +63,9 @@ RegExp skinPredicateOf(MaskedSources sources) {
   );
 }
 
-/// 按皮肤选一套实现的契约根接口：页面契约（`fushiContractBySkin`）与样式契约
-/// （`fushiStyleBySkin`）。两者都是「按皮肤选出来的一套」，对外给布尔同样是逃逸口。
-const Set<String> _skinContractRoots = <String>{
-  'FushiSkinContract',
-  'FushiSkinStyle',
-};
+/// 按皮肤选一套实现的契约根接口（`fushiStyleBySkin` 选一套）：契约是「按皮肤选
+/// 出来的一套」，对外给布尔同样是逃逸口。
+const Set<String> _skinContractRoots = <String>{'FushiSkinStyle'};
 
 /// 契约上会把「是哪套皮肤」交回调用方的成员类型：`bool`，以及取舍集合 `Set<…>`。
 bool _isFlagType(TypeAnnotation? type) =>
@@ -320,7 +317,7 @@ void main() {
       reason:
           '这些地方在公共组件层之外读了皮肤判据（isGlassDesign / '
           'glassMaterialOf / FushiGlassTheme / designSystem，或转手它们的顶层'
-          '函数，或 FushiSkinContract / FushiSkinStyle 契约对外给的 bool / Set '
+          '函数，或 FushiSkinStyle 契约对外给的 bool / Set '
           '成员）。把分支收进 utils/components 或 utils/adaptive 的公共组件，'
           '或让契约给行为方法（返回 widget / 取值），不要加例外：\n'
           '${verdict.violations.join('\n')}',
@@ -428,8 +425,8 @@ const String note = 'isGlassDesign(context)';
       const String contract = 'lib/src/media/x/x_skin.dart';
       final Map<String, int> reads = _readsIn(<String, String>{
         contract: '''
-sealed class XSkin implements FushiSkinContract {
-  static XSkin of(BuildContext context) => fushiContractBySkin<XSkin>(
+sealed class XSkin implements FushiSkinStyle {
+  static XSkin of(BuildContext context) => fushiStyleBySkin<XSkin>(
     context, material: () => const _M(), apple: () => const _A());
   bool get tinted => false;
   bool usesRail(BuildContext context) => false;
@@ -464,8 +461,8 @@ Widget build(BuildContext context) {
       final Map<String, Set<String>> members = skinContractFlagMembers(
         MaskedSources(<String, String>{
           'lib/src/a.dart': '''
-// class Decoy implements FushiSkinContract { bool get fake => true; }
-class ASkin implements FushiSkinContract {
+// class Decoy implements FushiSkinStyle { bool get fake => true; }
+class ASkin implements FushiSkinStyle {
   bool get shown => true;
   final bool? flag = null;
   set hidden(bool v) {}

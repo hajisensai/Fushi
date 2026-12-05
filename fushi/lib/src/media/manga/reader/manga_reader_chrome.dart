@@ -186,7 +186,7 @@ MangaScrollHideEffect mangaScrollHideEffect({
 ///  * Apple：chrome 恒压在页图上，取**深色档**系统色（[appleDarkColorsOf]），
 ///    不跟随 app 亮暗——浅色主题下的单色强调色是黑，画在深色玻璃上等于隐形。
 @immutable
-sealed class MangaChromeSkin implements FushiSkinContract {
+sealed class MangaChromeSkin implements FushiSkinStyle {
   const MangaChromeSkin({
     required this.foreground,
     required this.secondaryForeground,
@@ -212,7 +212,7 @@ sealed class MangaChromeSkin implements FushiSkinContract {
 
   /// 当前设计系统下的契约实现。
   static MangaChromeSkin of(BuildContext context) =>
-      fushiContractBySkin<MangaChromeSkin>(
+      fushiStyleBySkin<MangaChromeSkin>(
         context,
         material: () => _MaterialMangaChromeSkin.resolve(context),
         apple: () => _AppleMangaChromeSkin.resolve(context),

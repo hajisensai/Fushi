@@ -26,17 +26,17 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
 // 重新着色。Apple 设计系统与墨水屏不经这里（各自保持原样）。
 
 /// 播放器浮层面板按设计系统分的页面契约（O2：面板不读皮肤，三套实现经
-/// [fushiContractBySkin] 选一套）：
+/// [fushiStyleBySkin] 选一套）：
 ///
 /// - M3E（非墨水屏）：与 app 同亮度的着色中性面板（[videoM3ePanelTheme]），列表行
 ///   是内缩的圆角选中块；
 /// - 墨水屏：保持主题原样，平铺行，标题与内容之间留一条细分隔线；
 /// - Apple：iOS 26 sheet / macOS 检查器口径，平铺行 + 强调色选中前景。
-sealed class VideoPanelSkin implements FushiSkinContract {
+sealed class VideoPanelSkin implements FushiSkinStyle {
   const VideoPanelSkin();
 
   static VideoPanelSkin of(BuildContext context) =>
-      fushiContractBySkin<VideoPanelSkin>(
+      fushiStyleBySkin<VideoPanelSkin>(
         context,
         material: () => isEinkTheme(context)
             ? const _EinkVideoPanelSkin()

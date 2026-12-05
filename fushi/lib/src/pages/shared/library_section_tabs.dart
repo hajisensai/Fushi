@@ -1700,11 +1700,11 @@ SectionTabOrderStore? resolveSectionTabOrderStore(BuildContext context) {
 
 /// 页签条按设计系统的度量与形态：默认字号、段内边距、文字内衬、条两端外边距，
 /// 浮动形态的布局档与外框，边缘渐隐的底色。
-sealed class _SectionTabSkin implements FushiSkinContract {
+sealed class _SectionTabSkin implements FushiSkinStyle {
   const _SectionTabSkin();
 
   static _SectionTabSkin of(BuildContext context) =>
-      fushiContractBySkin<_SectionTabSkin>(
+      fushiStyleBySkin<_SectionTabSkin>(
         context,
         material: () => const _MaterialSectionTabSkin(),
         apple: () => const _AppleSectionTabSkin(),
