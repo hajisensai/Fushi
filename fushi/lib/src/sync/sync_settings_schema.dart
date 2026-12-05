@@ -827,8 +827,10 @@ SettingsDestination buildInterconnectDestination() {
                     ctx.appModel.prefsRepo.gameStreamVideoSettings,
                 writeSettings:
                     ctx.appModel.prefsRepo.setGameStreamVideoSettings,
-                dictionaryConfigFor:
-                    ctx.appModel.remoteLookupDictionaryConfigFor,
+                dictionaryConfigFor: ctx
+                    .appModel
+                    .dictionaryLookup
+                    .remoteLookupDictionaryConfigFor,
                 readLookupLayout: () =>
                     ctx.appModel.prefsRepo.gameStreamLookupLayout,
                 writeLookupLayout:

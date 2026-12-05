@@ -428,7 +428,7 @@ class InterconnectGameStreamDictionaryLookup
 
   final FushiRemoteLookupClient _lookup;
 
-  /// 接收端生效配置对这台 host 的词典选择（`AppModel.remoteLookupDictionaryConfigFor`）。
+  /// 接收端生效配置对这台 host 的词典选择（`DictionaryLookupService.remoteLookupDictionaryConfigFor`）。
   /// 串流查词虽在 host 上执行，词典的隐藏与排序按接收端在词典管理里对这台 host 的设置
   /// （拍板台 pr3602）；null = 不发 `dictionaries` 字段，host 用它自己的配置。
   final RemoteLookupDictionaryConfigFor? _dictionaryConfigFor;

@@ -9,6 +9,7 @@ import 'dart:ui' as ui show Image;
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/gestures.dart';
+import 'package:fushi/src/models/app_model.dart' show dictionaryLookupProvider;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -1581,7 +1582,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       prefs: appModelNoUpdate.prefsRepo,
       database: appModelNoUpdate.database,
       panels: _panels,
-      matchSearch: appModelNoUpdate,
+      matchSearch: ref.read(dictionaryLookupProvider),
     );
     _attachControllerLookup();
     _volumeKeyPagingController = MangaVolumeKeyPagingController(

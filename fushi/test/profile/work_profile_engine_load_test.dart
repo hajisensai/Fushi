@@ -163,7 +163,7 @@ void main() {
       final String en = p.join(dictDir.path, 'EN');
 
       // 会话外：只装激活配置开着的 JP。
-      expect(await app.debugRescheduleDictsForLookupViewForTest(), isTrue);
+      expect(await app.dictionaryLookup.rescheduleForLookupView(), isTrue);
       expect(FushiDicts.debugLastScheduledSpec?.termPaths, <String>[jp]);
       expect(app.lookupSelection.hiddenDictionaryNames, <String>{
         'EN',
@@ -172,7 +172,7 @@ void main() {
       // 「上次排的是哪份」由引擎自己记（待装 / 在装 / 已装的 EngineLoadSpec），app 不再
       // 另存一份分桶来比：派生出的 spec 与引擎当前那份相等就不排期。
       expect(
-        await app.debugRescheduleDictsForLookupViewForTest(),
+        await app.dictionaryLookup.rescheduleForLookupView(),
         isFalse,
         reason: '装载集合没变：不排期（否则下一次查词前引擎白白整套重装）',
       );
@@ -184,7 +184,7 @@ void main() {
         mediaType: ProfileMediaKind.epub,
       );
       expect(scope.lookupView, isNotNull, reason: '绑定作品装上了会话');
-      expect(await app.debugRescheduleDictsForLookupViewForTest(), isTrue);
+      expect(await app.dictionaryLookup.rescheduleForLookupView(), isTrue);
       expect(
         FushiDicts.debugLastScheduledSpec?.termPaths,
         <String>[jp, en],
@@ -199,14 +199,14 @@ void main() {
         'EN',
       ], reason: '弹窗折叠名单与出结果同一口径：按作品会话视图');
       expect(
-        await app.debugRescheduleDictsForLookupViewForTest(),
+        await app.dictionaryLookup.rescheduleForLookupView(),
         isFalse,
         reason: '会话内再次通知（弹窗进程镜像会话写入）集合没变：不重排',
       );
       expect(FushiDicts.debugLastScheduledSpec?.termPaths, <String>[jp, en]);
 
       vm.leaveWorkSession(reader);
-      expect(await app.debugRescheduleDictsForLookupViewForTest(), isTrue);
+      expect(await app.dictionaryLookup.rescheduleForLookupView(), isTrue);
       expect(FushiDicts.debugLastScheduledSpec?.termPaths, <String>[
         jp,
       ], reason: '离开作品：装载集合缩回激活配置');
@@ -231,7 +231,10 @@ void main() {
     final int end = src.indexOf('},', start);
     expect(end, greaterThan(start));
     final String body = src.substring(start, end);
-    expect(body.contains('await _rescheduleDictsForLookupView()'), isTrue);
+    expect(
+      body.contains('await dictionaryLookup.rescheduleForLookupView()'),
+      isTrue,
+    );
     final String mirrors = File(
       'lib/src/models/app_pref_mirrors.dart',
     ).readAsStringSync();
@@ -247,6 +250,6 @@ void main() {
       reason: '这条镜像只在作品叠加层进出时重放',
     );
     expect(body.contains('await FushiDicts.loadPendingAsync()'), isTrue);
-    expect(body.contains('_rebuildDictPathsCache()'), isFalse);
+    expect(body.contains('requestEngineReschedule()'), isFalse);
   });
 }

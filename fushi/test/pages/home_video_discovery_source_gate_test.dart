@@ -35,6 +35,7 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
 import '../../../packages/fushi_engine/test/support/pipeline_test_hooks.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// BUG-1872 的**行为**守卫：视频发现的两条流程在「下载后端就绪、只是一个受管视频
 /// 来源都没有」时，必须先弹补来源引导、**不打开**资源搜索页 / 订阅页。
@@ -173,7 +174,13 @@ class _DiscoveryGateAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,

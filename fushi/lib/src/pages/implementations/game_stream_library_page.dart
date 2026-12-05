@@ -119,7 +119,8 @@ class GameStreamLibraryServices {
             peer: host.peer,
             session: session,
             settings: settings,
-            dictionaryConfigFor: appModel.remoteLookupDictionaryConfigFor,
+            dictionaryConfigFor:
+                appModel.dictionaryLookup.remoteLookupDictionaryConfigFor,
             onSettingsChanged: (GameStreamVideoSettings next) =>
                 unawaited(prefs.setGameStreamVideoSettings(next)),
             lookupLayout: prefs.gameStreamLookupLayout,

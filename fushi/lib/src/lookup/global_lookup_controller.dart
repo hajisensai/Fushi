@@ -7,7 +7,7 @@
 // is Esc / click-outside, handled natively).
 //
 // The main Dart engine owns the dictionary, so this controller does the lookup
-// (AppModel.lookup -> popupJson), pushes it to the native overlay
+// (DictionaryLookupService.lookup -> popupJson), pushes it to the native overlay
 // (GlobalLookupChannel), resolves gaiji bytes (image:// via FushiDicts) and the
 // deferred audio bridge calls (resolveWordAudio / queryLocalAudio).
 
@@ -1541,13 +1541,14 @@ class GlobalLookupController {
     String text,
     List<FushiRubySpan> rubySpans,
   ) {
-    final Future<DictionarySearchResult> search = _appModel!.lookup(
-      LookupQuery(
-        rawTerm: text,
-        maxTerms: _appModel!.maximumTerms,
-        rubySpans: rubySpans,
-      ),
-    );
+    final Future<DictionarySearchResult> search = _appModel!.dictionaryLookup
+        .lookup(
+          LookupQuery(
+            rawTerm: text,
+            maxTerms: _appModel!.maximumTerms,
+            rubySpans: rubySpans,
+          ),
+        );
     search.ignore();
     return search;
   }
@@ -2753,9 +2754,8 @@ class GlobalLookupController {
     }
     try {
       _recordLookupCount();
-      final Future<DictionarySearchResult> search = model.lookup(
-        LookupQuery(rawTerm: query, maxTerms: model.maximumTerms),
-      );
+      final Future<DictionarySearchResult> search = model.dictionaryLookup
+          .lookup(LookupQuery(rawTerm: query, maxTerms: model.maximumTerms));
       // Keep the old physical descendants mounted while the dictionary Future
       // is in flight, although the authoritative Dart stack is already pruned.
       // A successful ancestor replacement can then commit old -> new child in

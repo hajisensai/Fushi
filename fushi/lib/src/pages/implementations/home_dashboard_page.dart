@@ -1155,7 +1155,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       preferencesRepositoryProvider,
     )..addListener(_onPrefsChangedForRemoteGate);
     _prefsRepoForRemoteGate = prefsForRemoteGate;
-    _updateCount = HomeUpdateCount(ref.read(appProvider).updateFeedService);
+    _updateCount = HomeUpdateCount(ref.read(appUpdatesProvider).feed);
   }
 
   /// prefsRepo 变更回调：只关心「显示远端条目」门控是否翻转，其余偏好变动一概
@@ -2095,7 +2095,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                   controller: whatsNew,
                   onOpen: () => unawaited(_openWhatsNew(whatsNew, appModel)),
                 ),
-              UpdatesDashboardBanner(service: appModel.updateFeedService),
+              UpdatesDashboardBanner(
+                service: ref.read(appUpdatesProvider).feed,
+              ),
               // 已迁移只读态（Fushi 迁移 P1-4，仅老包生效）：首屏常驻引导。
               if (appModel.storageReadonly.isReadonly) ...<Widget>[
                 _MigrationReadonlyBanner(appModel: appModel),
@@ -2455,7 +2457,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                     controller: whatsNew,
                     onOpen: () => unawaited(_openWhatsNew(whatsNew, appModel)),
                   ),
-                UpdatesDashboardBanner(service: appModel.updateFeedService),
+                UpdatesDashboardBanner(
+                  service: ref.read(appUpdatesProvider).feed,
+                ),
                 if (appModel.storageReadonly.isReadonly) ...<Widget>[
                   _MigrationReadonlyBanner(appModel: appModel),
                   SizedBox(height: tokens.spacing.card),
@@ -3115,7 +3119,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   }
 
   Future<void> _openUpdates(AppModel appModel) async {
-    await openUpdatesCenter(context, appModel.updateFeedService);
+    await openUpdatesCenter(context, ref.read(appUpdatesProvider).feed);
     await _updateCount?.reload();
   }
 

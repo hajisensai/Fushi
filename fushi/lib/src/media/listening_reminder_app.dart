@@ -118,7 +118,10 @@ Future<void> _deliverListeningReminder(
     }
     return;
   }
-  await postListeningReminderNotification(app.systemNotifier, minutes: minutes);
+  await postListeningReminderNotification(
+    app.appUpdates.systemNotifier,
+    minutes: minutes,
+  );
 }
 
 /// 执行对话框的选择（关掉 / 点遮罩 = 继续听）。
@@ -203,7 +206,7 @@ Future<void> enableListeningReminder(
 }) async {
   await app.prefsRepo.setListeningReminderEnabled(value: value);
   if (!value) return;
-  final UpdateNotifier notifier = app.systemNotifier;
+  final UpdateNotifier notifier = app.appUpdates.systemNotifier;
   if (!await notifier.ensureReady()) return;
   if (await notifier.hasPermission()) return;
   await notifier.requestPermission();

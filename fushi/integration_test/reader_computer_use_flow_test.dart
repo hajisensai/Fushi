@@ -147,7 +147,7 @@ Future<void> _ensureLookupDictionary(
   final ValueNotifier<String> progress = ValueNotifier<String>('');
   final Completer<void> imported = Completer<void>();
   try {
-    await appModel.importDictionary(
+    await appModel.dictionaryMaintenance.importDictionary(
       file: generated,
       progressNotifier: progress,
       onImportSuccess: () {
@@ -177,7 +177,7 @@ Future<bool> _hasLookupEntry(
   String term,
   String expectedGloss,
 ) async {
-  final result = await appModel.lookup(
+  final result = await appModel.dictionaryLookup.lookup(
     LookupQuery(rawTerm: term, maxTerms: appModel.maximumTerms),
   );
   if (result.entries.any(

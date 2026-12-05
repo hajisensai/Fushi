@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/dictionary_lookup_service.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -156,8 +157,9 @@ void main() {
     };
   }
 
-  Future<DictionarySearchResult> search() =>
-      app.lookup(LookupQuery(rawTerm: term, maxTerms: maxTerms));
+  Future<DictionarySearchResult> search() => app.dictionaryLookup.lookup(
+    LookupQuery(rawTerm: term, maxTerms: maxTerms),
+  );
 
   List<String> popupDictionaries(DictionarySearchResult r) => <String>[
     for (final dynamic group
@@ -207,7 +209,7 @@ void main() {
     expect(merged.headwordCount, 1);
 
     // 合并结果不进缓存：本机缓存里仍是本机那份。
-    final DictionarySearchResult localOnly = await app.lookup(
+    final DictionarySearchResult localOnly = await app.dictionaryLookup.lookup(
       LookupQuery(rawTerm: term, maxTerms: maxTerms),
       allowRemoteLookup: false,
     );
