@@ -116,7 +116,8 @@ void main() {
         ).readAsStringSync();
         // BUG-2815：必须是现读的 provider，不是互联启动时的快照。
         expect(
-          src.contains('localAudioEntries: () => localAudioDbs'),
+          // F7 第二轮（#4919）删了 AppModel.localAudioDbs 转发，现读 manager 的清单。
+          src.contains('localAudioEntries: () => localAudioManager.entries'),
           isTrue,
           reason: 'AppModel 必须把现读的本地音频清单传给 LocalLibraryHostService',
         );
