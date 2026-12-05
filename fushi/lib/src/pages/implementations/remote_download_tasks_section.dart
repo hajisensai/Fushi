@@ -25,6 +25,10 @@ import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_host_failure_text.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
+    show VideoDownloadJobFilesNotDeleted;
+import 'package:fushi_engine/sync/downloads/download_ops.dart'
+    show DownloadDeleteOutcome;
 import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -326,14 +330,18 @@ class _RemoteDownloadTasksSectionState
             ? null
             : () => _action(s, () => client.cancel(target, job.jobId)),
         delete: finished
-            ? ({required bool deleteFiles}) => _action(
-                s,
-                () => client.delete(
+            ? ({required bool deleteFiles}) => _action(s, () async {
+                final DownloadDeleteOutcome outcome = await client.delete(
                   target,
                   job.jobId,
                   deleteFiles: target.deleteFilesParam ? deleteFiles : null,
-                ),
-              )
+                );
+                // 任务已删、部分文件被占用没删掉（BUG-5864）：与本机任务删除同一条
+                // 失败提示（同一个异常），不当作安静的成功。
+                if (outcome.undeletedFiles.isNotEmpty) {
+                  throw VideoDownloadJobFilesNotDeleted(outcome.undeletedFiles);
+                }
+              })
             : null,
         deletesFiles: target.deleteFilesParam,
       ),

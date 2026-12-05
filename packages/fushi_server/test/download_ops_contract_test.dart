@@ -438,8 +438,10 @@ void main() {
         expect(obj(r)['ok'], isTrue, reason: s.name);
         expect(obj(r)['jobId'], 'j1', reason: s.name);
         expect(obj(r)['deletedFiles'], isFalse, reason: s.name);
+        expect(obj(r)['undeletedFiles'], isEmpty, reason: s.name);
         r = await s.send('DELETE', '${s.root}/j2', query: confirm);
         expect(obj(r)['deletedFiles'], isTrue, reason: s.name);
+        expect(obj(r)['undeletedFiles'], isEmpty, reason: s.name);
         r = await s.send('DELETE', '${s.root}/ghost', query: confirm);
         expect(r.status, 404, reason: s.name);
         expect(host.calls, <String>[
@@ -447,6 +449,53 @@ void main() {
           'delete j2 files=true',
         ], reason: s.name);
       });
+    },
+  );
+
+  test(
+    '删除时文件被占用（任务已删、部分文件没删掉）：三个面同一个 200 回包——'
+    'deletedFiles: false + undeletedFiles 列出没删掉的文件 + 说明；不回 500（BUG-5864）',
+    () async {
+      const List<String> locked = <String>[
+        '/downloads/Frieren/E01.mkv',
+        '/downloads/Frieren/E02.mkv',
+      ];
+      final List<Map<String, Object?>> bodies = <Map<String, Object?>>[];
+      await onEach((_Surface s) async {
+        final Map<String, String> confirm = s.name == 'app'
+            ? <String, String>{'confirm': 'true'}
+            : <String, String>{};
+        host
+          ..put('j1')
+          ..lockedFiles['j1'] = locked;
+        final _Reply r = await s.send(
+          'DELETE',
+          '${s.root}/j1',
+          query: <String, String>{...confirm, 'deleteFiles': 'true'},
+        );
+        expect(r.status, 200, reason: '${s.name} ${r.body}');
+        final Map<String, Object?> body = obj(r);
+        expect(body['ok'], isTrue, reason: s.name);
+        expect(body['jobId'], 'j1', reason: s.name);
+        expect(body['deletedFiles'], isFalse, reason: s.name);
+        expect(body['undeletedFiles'], locked, reason: s.name);
+        expect(body['message'], contains('E01.mkv'), reason: s.name);
+        expect(host.jobs, isNot(contains('j1')), reason: s.name);
+        bodies.add(<String, Object?>{
+          for (final String k in <String>[
+            'ok',
+            'jobId',
+            'deletedFiles',
+            'undeletedFiles',
+            'message',
+          ])
+            k: body[k],
+        });
+      });
+      // 三个面的删除回包逐字段一致（同一份门面结果，不各自拼）。
+      for (final Map<String, Object?> b in bodies.skip(1)) {
+        expect(b, bodies.first);
+      }
     },
   );
 
@@ -557,6 +606,18 @@ void main() {
         OpUndoStatus.superseded,
       );
       expect(host.jobs, contains('j2'));
+    });
+
+    test('新建 → 撤销时文件被占用：任务已移除，撤销报部分完成（BUG-5864）', () async {
+      final OpUndoRecord r = await run('server.download.add', <String, Object?>{
+        'magnet': _magnet,
+      });
+      host.lockedFiles['j1'] = <String>['/downloads/Frieren/E01.mkv.part'];
+      expect(
+        await revert(server, 'server.download.add', r.payload),
+        OpUndoStatus.partial,
+      );
+      expect(host.jobs, isEmpty);
     });
 
     test('暂停 → 撤销恢复；已被别处恢复 → superseded', () async {

@@ -7,6 +7,6 @@
   - `fushi/test/ops/ctl_ui_flow_cli_coverage_guard_test.dart`：`importDiscoveryPdf` 已搬进 fushi_engine，登记过期。
   - `fushi/test/tools/dist_host_exe_guard_test.dart`：`step_processes_test.dart` 里按名启动的 `echo` 没登记。
   - `fushi/test/pages/reader_fushi_vertical_test.dart`：BUG-5655（209d7efa9a）把会话提交改成 `charAnchor: _charAnchorOf(saveArgs.charOffset)`，守卫仍找 `final int? exact = saveArgs.charOffset;`。
-- **[ ] ① 未修复** — 逐条把守卫指到新位置 / 补登记；机制上应让这类守卫用 AST / `methodBody` 定位而非字面行（参照 `fushi/test/helpers/source_guard.dart`）。
-- **[ ] ② 未加自动化测试** — 守卫本身即测试。
+- **[x] ① 已修复（develop 侧逐条已修，第 6 批 `arch/b6-bugs-misc` 在 integration/batch6 尖端 0588ed2bc5 上核对全绿后结案）** — 六条各自的修复：`flutter_failure_hint_test` 改按「启动锁被占」判归类（a5ba3ca0e1）；`release.yml` push paths 补 `analyze_standalone` / `pub_get_standalone`（898378fba0）；`kanji_ffi_binding_guard` 改钉 `EngineLoadSpec.kanjiPaths` 与 `spec.kanjiPaths.forEach(engine.addKanjiDict)`（3f7b61ed4c）；`ctl_ui_flow_cli_coverage_guard` 删已迁出的 `importDiscoveryPdf` 登记（9a865a5b3f）；`reader_fushi_vertical` 改钉 `charAnchor: _charAnchorOf(saveArgs.charOffset)`（c820eb94ea）；`dist_host_exe_guard` 的按名启动程序改由登记表自动识别（4afbaa01b1）。机制层：守卫读的源文件被改时 PR 快门不跑这条守卫、漂移要到全量才暴露——已由守卫文件头的扫描面声明（`// tests-for-changes:`，9c88adad82，`scan_scope_declaration_guard_test` 钉住）让快门按改动文件挑中读它的守卫；字面锚点向 `source_guard.dart` / AST 定位收敛由 `source_guard_adoption_test` 棘轮推进。
+- **[x] ② 已加自动化测试** — 守卫本身即测试：六个 suite 在 0588ed2bc5 上 `dart tool/heavy.dart -- flutter test …`（与 BUG-5845/5846/5850/5851 同批 47 个 suite，461 个用例）全绿。
 - **备注**：develop 已有。

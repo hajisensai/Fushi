@@ -2,6 +2,7 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/ast_receiver.dart' show receiverOf;
 import '../../helpers/dart_decl_ast.dart' show nodesOf;
 import '../../helpers/design_predicate_scan.dart';
 import '../../helpers/source_guard.dart';
@@ -199,18 +200,14 @@ List<SkinRead> skinContractFlagReads(MaskedSources sources) {
         PrefixedIdentifier(:final SimpleIdentifier identifier)
             when members.contains(identifier.name) =>
           identifier,
-        PropertyAccess(
-          :final Expression? target,
-          :final SimpleIdentifier propertyName,
-        )
-            when !ownReceiver(target) && members.contains(propertyName.name) =>
+        // 接收者经 [receiverOf] 取（级联段取级联目标，见 ast_receiver.dart）。
+        PropertyAccess(:final SimpleIdentifier propertyName)
+            when !ownReceiver(receiverOf(e)) &&
+                members.contains(propertyName.name) =>
           propertyName,
-        MethodInvocation(
-          :final Expression? target,
-          :final SimpleIdentifier methodName,
-        )
-            when target != null &&
-                !ownReceiver(target) &&
+        MethodInvocation(:final SimpleIdentifier methodName)
+            when receiverOf(e) != null &&
+                !ownReceiver(receiverOf(e)) &&
                 members.contains(methodName.name) =>
           methodName,
         _ => null,
