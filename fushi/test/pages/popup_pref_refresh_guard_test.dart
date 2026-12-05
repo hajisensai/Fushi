@@ -61,12 +61,12 @@ void main() {
       reason: 'TODO-855：偏好仍须经 prefs_version 门控，不得改成无条件全量刷新',
     );
     expect(
-      body.contains('await prefsRepo.refreshFromDb()'),
+      body.contains('await _prefs.refreshFromDb()'),
       isFalse,
       reason: 'TODO-855 回归：热路径不得无条件 refreshPrefCache()',
     );
     expect(
-      body.contains('await dictRepo.reloadMetadataIfChangedInDb()'),
+      body.contains('await _dictionaries.reloadMetadataIfChangedInDb()'),
       isTrue,
       reason: 'BUG-3662：热路径必须对账词典元数据（顺序 / 启用 / 折叠）',
     );
