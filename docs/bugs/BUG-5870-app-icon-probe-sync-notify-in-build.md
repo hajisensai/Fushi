@@ -2,6 +2,7 @@
 - **报告**：2026-12-05（F7 第二轮 4/4 定向测试中发现，非用户报告）
 - **真实性**：✅ 真 bug（宿主平台相关）。`fushi/lib/src/pages/implementations/miscellaneous_settings_page.dart` `AppIconPresetGrid` 的 `initState` → `_loadCurrentIcon` → `unawaited(loadAppIconCustomSupport())`；`fushi/lib/src/utils/misc/app_icon_apply.dart:51` `_probeAppIconCustomSupport` 在 Windows 上走 `hostPlatform.isWindows ? true : …` 分支，`async` 函数第一个 `await` 之前就执行 `appIconCustomSupported.value = supported`（:59），即在网格的 `initState`（父级正在 build）里同步通知全局 `ValueNotifier`；「外观 › 应用图标」分组的 `liveListenable` 挂着它的 `ListenableBuilder` 被构建期标脏 → `setState() or markNeedsBuild() called during build`。Android / macOS / Linux 上中间隔着一次平台通道 `await`，不触发。
   - 复现：Windows 本机 `flutter test test/settings/settings_schema_coverage_test.dart`「all settings destinations: focus-driven, change persists and takes effect」的 appIcon 目的地渲染失败（`arch/b5-f7-s4` 上 dist 本机两轮都红；该路径本 PR 未改）。
-- **[ ] ① 未修复** — 根本方案：能力探测不该挂在某个 widget 的 initState 上顺手发布全局状态。把 `loadAppIconCustomSupport()` 收进启动装配（与 `currentAppIconSelection` 的装载同处，进程内只探一次），网格与分组脚注只读 `appIconCustomSupported`；不加延迟 / post-frame 补丁。
-- **[ ] ② 未加自动化测试** — 建议：widget 测试在 `debugDefaultTargetPlatformOverride` / `hostPlatform` 置 Windows 时挂「外观 › 应用图标」分组，断言零构建期异常；外加 settings_schema_coverage 恢复 Windows 本机绿。
+- **[x] ① 已修复** — 探测收进启动装配：`fushi/lib/main.dart` 在 runApp 之前（应用图标选择恢复之后）`await loadAppIconCustomSupport()` 探一次并发布 `appIconCustomSupported`；`AppIconPresetGrid._loadCurrentIcon` 删掉探测调用，网格与分组脚注只读该判据；`app_icon_apply.dart` 文档写明「启动装配探、widget 只读」。没有加延迟 / post-frame。
+- **[x] ② 已加自动化测试** — `fushi/test/pages/app_icon_custom_support_probe_test.dart`：`debugHostPlatformOverride` 钉 Windows（任何宿主都走同步分支），在监听 `appIconCustomSupported` 的父级下挂 `AppIconPresetGrid`，断言零构建期异常且判据零通知；另一条钉启动探测在 Windows 上发布 true。`settings_schema_coverage_test.dart` 恢复 Windows 本机绿。
 - **备注**：与 F7 无关，登记待修。
+- **重复**：与 [BUG-5869](BUG-5869-app-icon-probe-notifies-during-build.md) 同一根因，同一次修复结案。

@@ -87,7 +87,7 @@ import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/utils/misc/app_icon_apply.dart'
-    show restoreWindowsWindowIcon;
+    show loadAppIconCustomSupport, restoreWindowsWindowIcon;
 import 'package:fushi/src/utils/misc/app_icon_preferences.dart';
 import 'package:fushi/src/utils/misc/flutter_error_log.dart';
 import 'package:fushi/src/utils/misc/present_watchdog.dart';
@@ -541,6 +541,14 @@ void main([List<String> args = const <String>[]]) {
         } catch (e) {
           debugPrint('[Fushi] Android launcher icon restore failed: $e');
         }
+      }
+      // BUG-5869 / BUG-5870：「能否自定义应用图标」是进程常量，在启动装配里探一次并
+      // 发布到 [appIconCustomSupported]；图标网格、分组脚注只读它，不在 widget 生命周期
+      // 里探测（Windows 分支没有 await，挂在 initState 上会在父级 build 期同步通知）。
+      try {
+        await loadAppIconCustomSupport();
+      } catch (e) {
+        debugPrint('[Fushi] app icon custom-support probe failed: $e');
       }
       // BUG-2462：Windows 子窗 resize 闸门的确认信号。必须在 runApp 之前挂——
       // 首帧起 runner 就在等这条上报来确认它交付的第一个尺寸。

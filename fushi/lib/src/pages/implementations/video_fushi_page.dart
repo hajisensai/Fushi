@@ -13603,7 +13603,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 画成网页档的档位二选一 + 本档超分（拍板 cbKi3PN0G7-r2）。
     groups = _driver.settingsGroups(groups);
     return VideoQuickSettingsSheet(
-      appModel: appModel,
       ref: ref,
       webPlaybackMode: _driver.playbackModeHost,
       // 单分组面板（字幕 / 音频）恒开在自己的分组；字幕面板挂载即触发字幕源加载。

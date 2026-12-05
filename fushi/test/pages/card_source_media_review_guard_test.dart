@@ -1,7 +1,10 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show CompilationUnit, MethodInvocation, SimpleIdentifier;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf;
 import '../helpers/source_guard.dart' as guard;
 
 String _body(String source, String name) {
@@ -398,10 +401,25 @@ void main() {
         expect(body, contains(exit), reason: method);
       }
       // 绕过暂存出口直写存取策略的只剩清理（删档后清回无偏好，见下一条用例）。
+      // 按语法树数调用（注释里的同名文本不算）。
+      final DartSource reviewSources = DartSource.files(<String>[
+        'lib/src/pages/implementations/video_fushi_page.dart',
+        'lib/src/pages/implementations/video_fushi/audio_track.part.dart',
+        'lib/src/pages/implementations/video_fushi/subtitle.part.dart',
+      ]);
       expect(
-        RegExp(
-          r'_subtitleStore\.save(Primary|Secondary)\(',
-        ).allMatches(all).length,
+        <MethodInvocation>[
+          for (final CompilationUnit unit in reviewSources.units)
+            for (final MethodInvocation call in nodesOf<MethodInvocation>(unit))
+              if (const <String>{
+                    'savePrimary',
+                    'saveSecondary',
+                  }.contains(call.methodName.name) &&
+                  call.realTarget is SimpleIdentifier &&
+                  (call.realTarget! as SimpleIdentifier).name ==
+                      '_subtitleStore')
+                call,
+        ].length,
         1,
       );
       expect(all, isNot(contains('setRemoteSubtitleSource(')));

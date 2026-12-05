@@ -42,8 +42,8 @@
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
 | [BUG-5871](bugs/BUG-5871-skin-ratchet-misses-ctor-param-and-trait-set.md) | 🚧 | 🚧 | skin-ratchet-misses-ctor-param-and-trait-set |
-| [BUG-5870](bugs/BUG-5870-app-icon-probe-sync-notify-in-build.md) | 🚧 | 🚧 | 应用图标网格 initState 在 Windows 上同步改全局 appIconCustomSupported，构建期触发 ListenableBuilder 重建（settings_schema_coverage 本机红） |
-| [BUG-5869](bugs/BUG-5869-app-icon-probe-notifies-during-build.md) | 🚧 | 🚧 | app-icon-probe-notifies-during-build |
+| [BUG-5870](bugs/BUG-5870-app-icon-probe-sync-notify-in-build.md) | ✅ | ✅ | 应用图标网格 initState 在 Windows 上同步改全局 appIconCustomSupported，构建期触发 ListenableBuilder 重建（settings_schema_coverage 本机红） |
+| [BUG-5869](bugs/BUG-5869-app-icon-probe-notifies-during-build.md) | ✅ | ✅ | app-icon-probe-notifies-during-build |
 | [BUG-5868](bugs/BUG-5868-o2-video-page-skin-branches.md) | ✅ | ✅ | o2-video-page-skin-branches |
 | [BUG-5867](bugs/BUG-5867-skin-contract-bool-escape.md) | 🚧 | ✅ | skin-contract-bool-escape |
 | [BUG-5866](bugs/BUG-5866-skin-ratchet-misses-contract-enum-compare.md) | 🚧 | 🚧 | skin-ratchet-misses-contract-enum-compare |

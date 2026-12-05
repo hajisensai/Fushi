@@ -73,7 +73,6 @@ ThemeData videoQuickSettingsCompactTheme(ThemeData base) {
 /// 仍是 app 主色，见 video_m3e_panel_theme.dart）；Apple 是液态玻璃厚档。
 class VideoQuickSettingsSheet extends StatefulWidget {
   const VideoQuickSettingsSheet({
-    required this.appModel,
     required this.ref,
     required this.host,
     this.initialCategory,
@@ -95,10 +94,11 @@ class VideoQuickSettingsSheet extends StatefulWidget {
   /// 本面板展示的分组；只有一个时不画顶部页签（字幕 / 音频面板）。
   final List<VideoGroup> groups;
 
-  final AppModel appModel;
-
   /// Riverpod ref from the video page, forwarded to the schema-projected
-  /// settings so [SettingsContext] always has a real [WidgetRef].
+  /// settings so [SettingsContext] always has a real [WidgetRef]. The
+  /// [AppModel] is derived from it ([SettingsContext.appModel] reads the
+  /// scope's `appProvider`); the sheet takes no second AppModel, so the panel
+  /// can never read prefs from a different model than the one its rows write.
   final WidgetRef ref;
 
   /// 播放页能力槽：schema 投影项经它读页面权威值 / 回调持久化 + 实时应用。

@@ -246,11 +246,10 @@ Widget _settingsPanel(
     onSnapDelayToCue: ({required bool next}) => null,
     onEnterSubtitleDelayBar: () {},
   );
-  final Widget sheet = ProviderScope(
+  final Widget sheet = harness.scope(
     child: Consumer(
       builder: (BuildContext context, WidgetRef ref, Widget? _) =>
           VideoQuickSettingsSheet(
-            appModel: harness.appModel,
             ref: ref,
             host: host,
             initialCategory: category,

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -48,8 +47,6 @@ class _AppIconPresetGridState extends BasePageState<AppIconPresetGrid> {
   }
 
   Future<void> _loadCurrentIcon() async {
-    // 「能否自定义」是全局判据（app_icon_apply.dart），网格与分组脚注都读它。
-    unawaited(loadAppIconCustomSupport());
     if (Platform.isAndroid) {
       final String? current = await FushiChannels.iconSwitch
           .invokeMethod<String>('getCurrentIcon');
