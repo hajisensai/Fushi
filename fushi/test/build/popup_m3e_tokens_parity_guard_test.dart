@@ -119,12 +119,19 @@ void main() {
       injection,
       contains("classList.toggle('fushi-reduced-motion', \$reducedMotion)"),
     );
+    // 判据只写在 [popupDocumentM3eLayer] 一处（原生查词卡的 tonal 高亮同读它），
+    // 注入的 toggle 取它。
     expect(
       skinClasses,
       contains(
-        'final bool m3e = !eink && theme.extension<FushiAppleColors>() == null;',
+        'bool popupDocumentM3eLayer(ThemeData theme, {required bool eink}) =>\n'
+        '    !eink && theme.extension<FushiAppleColors>() == null;',
       ),
       reason: 'M3E 视觉层只在 Material 设计系统、非墨水屏下挂',
+    );
+    expect(
+      skinClasses,
+      contains('final bool m3e = popupDocumentM3eLayer(theme, eink: eink);'),
     );
   });
 
