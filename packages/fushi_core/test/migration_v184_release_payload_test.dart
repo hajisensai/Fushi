@@ -391,4 +391,48 @@ void main() {
     expect(plan, contains('idx_video_download_jobs_metadata_identity'));
     expect(plan, isNot(contains('SCAN video_download_jobs')));
   });
+
+  test('定向查询：两边原样相同的非 ASCII 大写 / \t / NBSP 身份必须查到（规范化同一函数）', () async {
+    // 复审发现：参数若按 Dart trim()/toLowerCase() 规范化、列侧是 SQLite lower(trim())，
+    // 'ÄBC' / '123	' / NBSP 前缀这类两边原样相同的身份会查不到（旧实现全表比能命中）。
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    const List<(String, String, String)> rows = <(String, String, String)>[
+      ('u', 'ÄniDB', 'ÄBC'),
+      ('t', 'ext', '123	'),
+      ('n', ' mal', ' y'),
+      ('x', 'ext', 'äbc'),
+    ];
+    for (final (String id, String provider, String externalId) in rows) {
+      await _job(
+        db,
+        id,
+        policy: 'library',
+        mediaKind: 'tv',
+        stage: VideoDownloadJobStage.download,
+      );
+      await db.customUpdate(
+        'UPDATE video_download_jobs SET metadata_provider = ?, external_id = ? '
+        'WHERE job_id = ?',
+        variables: <Variable<Object>>[
+          Variable<String>(provider),
+          Variable<String>(externalId),
+          Variable<String>(id),
+        ],
+      );
+    }
+    Future<List<String>> find(String provider, String externalId) async =>
+        (await db.getVideoDownloadJobsByMetadataIdentities(
+          <({String provider, String externalId})>[
+            (provider: provider, externalId: externalId),
+          ],
+        )).map((VideoDownloadJobRow r) => r.jobId).toList()..sort();
+    expect(await find('ÄniDB', 'ÄBC'), <String>['u']);
+    expect(await find(' ÄNIDB ', 'ÄBC'), <String>['u']);
+    expect(await find('ext', '123	'), <String>['t']);
+    expect(await find(' mal', ' y'), <String>['n']);
+    // 口径只折 ASCII：非 ASCII 大小写不同的不算同一身份（与 videoIdentityFold 一致）。
+    expect(await find('ext', 'ÄBC'), isEmpty);
+    expect(await find('ext', 'äbc'), <String>['x']);
+  });
 }

@@ -38,8 +38,9 @@ const Set<String> _typedDiscoveryIdentityProviders = <String>{
 };
 
 /// 发现条目 [reference] 认作「同一部作品」的全部 (provider, externalId) 身份，两边都
-/// 去首尾空白、小写：主身份 `providerId:mediaId`、有专门字段的跨源 id（tmdb / anidb /
-/// anilist / bangumi / imdb / tvdb）、其余 `externalIds` 条目。
+/// 经 [videoIdentityFold] 规范化（视频元数据身份唯一口径，≡ SQLite `lower(trim(x))`）：
+/// 主身份 `providerId:mediaId`、有专门字段的跨源 id（tmdb / anidb / anilist / bangumi /
+/// imdb / tvdb）、其余 `externalIds` 条目。
 ///
 /// 「按发现条目找任务 / 订阅」的唯一口径：[videoDiscoveryIdentityMatches] 就是对它的
 /// 成员判断，按身份查库（`getVideoDownloadJobsByMetadataIdentities`）直接把它当参数，
@@ -50,8 +51,8 @@ Set<({String provider, String externalId})> videoDiscoveryIdentityKeys(
   final Set<({String provider, String externalId})> keys =
       <({String provider, String externalId})>{};
   void add(String provider, String? externalId) {
-    final String p = provider.trim().toLowerCase();
-    final String id = externalId?.trim().toLowerCase() ?? '';
+    final String p = videoIdentityFold(provider);
+    final String id = videoIdentityFold(externalId ?? '');
     if (p.isEmpty || id.isEmpty) return;
     keys.add((provider: p, externalId: id));
   }
@@ -65,7 +66,7 @@ Set<({String provider, String externalId})> videoDiscoveryIdentityKeys(
   add('tvdb', reference.tvdbId?.toString());
   for (final MapEntry<String, String> entry in reference.externalIds.entries) {
     if (_typedDiscoveryIdentityProviders.contains(
-      entry.key.trim().toLowerCase(),
+      videoIdentityFold(entry.key),
     )) {
       continue;
     }
@@ -81,8 +82,8 @@ bool videoDiscoveryIdentityMatches(
   String? provider,
   String? externalId,
 ) {
-  final String normalizedProvider = provider?.trim().toLowerCase() ?? '';
-  final String normalizedId = externalId?.trim().toLowerCase() ?? '';
+  final String normalizedProvider = videoIdentityFold(provider ?? '');
+  final String normalizedId = videoIdentityFold(externalId ?? '');
   if (normalizedProvider.isEmpty || normalizedId.isEmpty) return false;
   return videoDiscoveryIdentityKeys(
     reference,

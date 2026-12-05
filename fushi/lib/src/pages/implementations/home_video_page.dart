@@ -1979,7 +1979,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       }
     }
     // 只取解析用得到的任务：订阅条目指向的（主键）+ 与订阅同一元数据身份的（v184
-    // 身份索引），不拿全表（BUG-5873）。身份查询是大小写不敏感的候选，精确比对在
+    // 身份索引），不拿全表（BUG-5873）。身份查询按 videoIdentityFold 筛（原样相等必然命中），精确比对在
     // [subscribedVideoCollectionIds] 里照旧做。
     final Map<String, VideoDownloadJobRow> jobsById =
         <String, VideoDownloadJobRow>{

@@ -65,6 +65,7 @@ import '../storage/stored_path_shape.dart';
 import '../storage/stored_path_values.dart';
 import 'pref_codec.dart';
 import 'sql_functions.dart';
+import 'video_metadata_identity.dart';
 import 'sqlite_busy_timeout.dart';
 import 'source_library_kind.dart';
 import 'state_sync.dart';

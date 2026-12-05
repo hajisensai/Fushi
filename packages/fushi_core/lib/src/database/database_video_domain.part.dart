@@ -2011,13 +2011,14 @@ mixin _FushiDbVideoDomain
     return out;
   }
 
-  /// 元数据身份（`metadata_provider` + `external_id`）命中 [identities] 任一的任务，两边
-  /// 都去首尾空格、大小写不敏感比较；走 v184 的 `idx_video_download_jobs_metadata_identity`
-  /// 表达式索引（`lower(trim(…))`，与这里发出的比较逐字相同，改一边必须改另一边）。
+  /// 元数据身份（`metadata_provider` + `external_id`）按 [videoIdentityFold] 与 [identities]
+  /// 任一相等的任务；走 v184 的 `idx_video_download_jobs_metadata_identity` 表达式索引
+  /// （`lower(trim(…))`，查询经 [videoIdentityFoldSql] 发出同一表达式）。
   ///
-  /// 这是「按身份找」的**候选集**：SQLite 的 `trim` / `lower` 只认 ASCII 空格与字母，调用方
-  /// 自己的身份口径（比如外部 id 区分大小写）在返回的行上再判一次。空 provider / 空 id 的
-  /// 身份忽略。顺序同 [getVideoDownloadJobs]。
+  /// [videoIdentityFold] 就是 SQLite `lower(trim(x))` 的 Dart 版，所以返回的行与「两边
+  /// [videoIdentityFold] 相等」的行完全一致；口径比它严的调用方（在场判定的外部 id 只按
+  /// [videoIdentityTrim] 比、区分大小写）在返回的行上收窄即可，不会漏行。规范化后空
+  /// provider / 空 id 的身份忽略。顺序同 [getVideoDownloadJobs]。
   Future<List<VideoDownloadJobRow>> getVideoDownloadJobsByMetadataIdentities(
     Iterable<({String provider, String externalId})> identities,
   ) async {
@@ -2025,12 +2026,13 @@ mixin _FushiDbVideoDomain
         <({String provider, String externalId})>{
           for (final ({String provider, String externalId}) identity
               in identities)
-            if (identity.provider.trim().isNotEmpty &&
-                identity.externalId.trim().isNotEmpty)
-              (
-                provider: identity.provider.trim().toLowerCase(),
-                externalId: identity.externalId.trim().toLowerCase(),
-              ),
+            if ((
+                  provider: videoIdentityFold(identity.provider),
+                  externalId: videoIdentityFold(identity.externalId),
+                )
+                case final ({String provider, String externalId}) key
+                when key.provider.isNotEmpty && key.externalId.isNotEmpty)
+              key,
         }.toList();
     if (keys.isEmpty) return const <VideoDownloadJobRow>[];
     final List<VideoDownloadJobRow> out = <VideoDownloadJobRow>[];
@@ -2044,8 +2046,10 @@ mixin _FushiDbVideoDomain
         await (select(videoDownloadJobs)..where(
               ($VideoDownloadJobsTable t) => Expression.or(<Expression<bool>>[
                 for (final ({String provider, String externalId}) key in chunk)
-                  t.metadataProvider.trim().lower().equals(key.provider) &
-                      t.externalId.trim().lower().equals(key.externalId),
+                  videoIdentityFoldSql(
+                        t.metadataProvider,
+                      ).equals(key.provider) &
+                      videoIdentityFoldSql(t.externalId).equals(key.externalId),
               ]),
             ))
             .get(),
@@ -3094,11 +3098,11 @@ mixin _FushiDbVideoDomain
     ];
   }
 
-  /// 作品身份归一键（provider 小写去空白、externalId 去空白，与
-  /// `resolveVideoLibraryPresence` 同口径）；任一缺失返回 `''`，不与任何身份相等。
+  /// 作品身份归一键（provider 经 [videoIdentityFold]、externalId 经 [videoIdentityTrim]，
+  /// 与 `resolveVideoLibraryPresence` 同口径）；任一缺失返回 `''`，不与任何身份相等。
   String _subscriptionIdentityKey(String? provider, String? externalId) {
-    final String p = provider?.trim().toLowerCase() ?? '';
-    final String e = externalId?.trim() ?? '';
+    final String p = videoIdentityFold(provider ?? '');
+    final String e = videoIdentityTrim(externalId ?? '');
     return p.isEmpty || e.isEmpty ? '' : '$p\u0000$e';
   }
 
