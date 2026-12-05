@@ -14,9 +14,9 @@ import '../../helpers/source_guard.dart';
 /// 账本与时钟归 `MangaStudySession`（第 4 批拆漫画页 State，`page/manga_study_session.dart`），
 /// 页面只在位置变化入口把当前可见页交给它。
 ///
-/// 1. **唯一账本**：位置落定只经 `_noteVisiblePages()` → `MangaStudySession.arrive`
+/// 1. **唯一账本**：位置落定只经 `MangaReaderNavigator.noteVisiblePages()` → `MangaStudySession.arrive`
 ///    （`touch()` + 开始方式门 + `arrive`），`_ledger.arrive(` 不直接出现；四个位置变化入口（本地开书 / 在线开章 /
-///    `_recordProgress` / spread↔webtoon 切换）都走它。
+///    `recordProgress` / spread↔webtoon 切换）都走它。
 /// 2. **离开结算只在翻走**：换章 `leave()` + `reset()`。关书三条路（`onSourcePagePop` /
 ///    dispose 的 `StudyClock.detach()` / 进程退出 `_flushForExit`）**不碰账本**
 ///    （BUG-2264：关书不是翻走，站着的那页下次翻走时才计；dispose 全程零 DB IO——
@@ -34,13 +34,19 @@ void main() {
   // 负向断言先掩掉注释：源码注释里刻意保留旧字段名作历史说明，不能让它把
   // 「字段已删除」的断言判假（等长掩码，下标与原文对齐）。
   final String src = maskComments(raw);
+  // 位置变化入口（翻页 / 换模式 / 设置重应用）归 MangaReaderNavigator（L4 第三轮 2/2）。
+  final String nav = maskComments(
+    File(
+      'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n'),
+  );
   final String study = maskComments(
     File(
       'lib/src/media/manga/reader/page/manga_study_session.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n'),
   );
 
-  test('唯一账本：arrive 只经 _noteVisiblePages，四个位置变化入口都走它', () {
+  test('唯一账本：arrive 只经 noteVisiblePages，位置变化入口都走它', () {
     expect(
       study.contains('late final ReadUnitLedger _ledger = ReadUnitLedger('),
       isTrue,
@@ -58,7 +64,7 @@ void main() {
     );
     expect(study, contains('_clock?.retractChars(removed.chars);'));
     expect(study, contains('_clock?.retractPages(removed.pages);'));
-    for (final String source in <String>[src, study]) {
+    for (final String source in <String>[src, nav, study]) {
       expect(
         RegExp(r'_l\w*edger\.arrive\(').allMatches(source),
         isEmpty,
@@ -68,6 +74,7 @@ void main() {
       );
     }
     expect(src.contains('ReadUnitLedger'), isFalse, reason: '页面不再持账本');
+    expect(nav.contains('ReadUnitLedger'), isFalse, reason: '导航不持账本');
     expect(
       'ledger: _ledger,'.allMatches(study).length,
       1,
@@ -82,38 +89,45 @@ void main() {
     expect(arrive, contains('arriveReadUnitThroughStartGate('));
     expect(arrive, contains('ledger: _ledger,'));
     final String note = _functionSource(
-      src,
-      '  void _noteVisiblePages() {',
+      nav,
+      '  void noteVisiblePages() {',
       '\n  }\n',
     );
     expect(note, contains('_study.arrive(start, end)'));
     expect(
-      '_study.arrive('.allMatches(src).length,
+      '_study.arrive('.allMatches(nav).length,
       1,
-      reason: '页面只在 _noteVisiblePages 一处把可见页交给账本',
+      reason: '只在 noteVisiblePages 一处把可见页交给账本',
     );
+    expect('_study.arrive('.allMatches(src).length, 0);
     // 装载（本地卷 / 已下载的在线章 / 在线直读章共用 _presentPayload，阅读器
-    // 只有这一条装载路径）/ _recordProgress / spread↔webtoon 切换 / 卡片来源
+    // 只有这一条装载路径）/ recordProgress / spread↔webtoon 切换 / 卡片来源
     // 回看转正常阅读（_onSourceReviewChanged：回看态不计统计，用户点「继续阅读」
     // 那一刻才建时钟并把当前页交给账本）。
     // 第五个入口（2026-09-22）：阅读器设置面板改完阅读模式后的重新应用
-    // （`_reapplyReaderPreferences`）——与顶栏切换同一语义，同样是位置落定。
+    // （`MangaReaderSettingsController.reapply`）——与顶栏切换同一语义，同样是位置落定。
+    // 页面：装载（loaderHostAdoptChapter）+ 回看转正常阅读；导航：recordProgress /
+    // spread↔webtoon 切换 / 设置重应用后的重排（reloadAfterPreferences）。
     expect(
-      '_noteVisiblePages();'.allMatches(src).length,
+      '_nav.noteVisiblePages();'.allMatches(src).length +
+          RegExp(r'(?<![.\w])noteVisiblePages\(\);').allMatches(nav).length,
       5,
       reason: '每个位置变化入口都必须把当前单元交给账本，少一处就是那条路上的页永远不计',
     );
-    expect(
-      _functionSource(
-        src,
-        '  Future<void> _reapplyReaderPreferences() async {',
-        '\n  }\n',
-      ),
-      contains('_noteVisiblePages();'),
-    );
+    for (final String entry in <String>[
+      '  Future<void> reloadAfterPreferences({required bool relayout}) async {',
+      '  void recordProgress() {',
+      '  Future<void> toggleReadingMode() async {',
+    ]) {
+      expect(
+        _functionSource(nav, entry, '\n  }\n'),
+        contains('noteVisiblePages();'),
+        reason: entry,
+      );
+    }
     expect(
       _functionSource(src, '  void _onSourceReviewChanged() {', '\n  }\n'),
-      contains('_noteVisiblePages();'),
+      contains('_nav.noteVisiblePages();'),
     );
   });
 

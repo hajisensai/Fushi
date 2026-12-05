@@ -24,7 +24,8 @@ MangaOcrSettingsSection wiredMangaOcrSettingsSection(
   void Function()? onEngineChanged,
 }) {
   final AppModel appModel = ref.read(appProvider);
-  final bool aiEnabled = ref.watch(
+  // 订阅 AI 模块开关：只在它翻转时重建（不跟整个 AppModel 的每次通知）。
+  ref.watch(
     appProvider.select((AppModel m) => isAiModuleEnabled(m.moduleVisibility)),
   );
   final PreferencesRepository prefs = ref.watch(preferencesRepositoryProvider);
@@ -47,7 +48,9 @@ MangaOcrSettingsSection wiredMangaOcrSettingsSection(
     pairedHostModelGetter: () => prefs.mangaOcrPairedHostModel,
     pairedHostModelSetter: prefs.setMangaOcrPairedHostModel,
     // AI 档位面板按 aiModeGetter 是否为 null 自我门控：AI 模块关掉时不传。
-    aiModeGetter: aiEnabled ? () => prefs.mangaOcrAiMode : null,
+    aiModeGetter: isAiModuleEnabled(appModel.moduleVisibility)
+        ? () => prefs.mangaOcrAiMode
+        : null,
     aiModeSetter: prefs.setMangaOcrAiMode,
     aiProviderReady: () => mangaAiOcrProviderReady(appModel),
     openAiSettings: pushAiSettingsPage,

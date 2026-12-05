@@ -274,7 +274,16 @@ void main() {
           contains('$signature\n    if (_suspended()) return'),
         );
       }
-      expect(manga, contains('entry.copyWith(currentChapterIndex: index)'));
+      // 换章归 MangaReaderNavigator（L4 第三轮 2/2）：回看态只在内存里换章，不写书架。
+      expect(
+        File(
+          'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
+        ).readAsStringSync(),
+        contains(
+          '_host.navHostSourceReviewActive\n'
+          '          ? entry.copyWith(currentChapterIndex: index)',
+        ),
+      );
       // 卡片来源定位只在装载链里套用一次（MangaChapterLoader，第 5 批拆漫画页 State）。
       expect(
         File(

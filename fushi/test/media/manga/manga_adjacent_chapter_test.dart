@@ -259,6 +259,12 @@ void main() {
         'lib/src/media/manga/reader/manga_fushi_page.dart',
       ).readAsStringSync(),
     );
+    // 翻页 / 换章 / 记进度归 [MangaReaderNavigator]（第 5 批拆漫画页 State）。
+    final String navigator = maskComments(
+      File(
+        'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
+      ).readAsStringSync(),
+    );
     // 相邻章判据与预下载归 [MangaChapterPrefetcher]（第 4 批拆漫画页 State）。
     final String prefetcher = maskComments(
       File(
@@ -271,7 +277,7 @@ void main() {
       // BUG-5729），真实现在它一跳可达的 `_onReachedChapterEdgeUnguarded` 里：
       // 先钉住入口确实委托给它，再在实现体里断言换章目标走跳章规则。
       final String? entry = topLevelFunctionBody(
-        source,
+        navigator,
         '_onReachedChapterEdge',
       );
       expect(entry, isNotNull, reason: '找不到 _onReachedChapterEdge 的声明');
@@ -285,7 +291,7 @@ void main() {
         reason: '章边界入口必须委托给 _onReachedChapterEdgeUnguarded',
       );
       final String? edge = topLevelFunctionBody(
-        source,
+        navigator,
         '_onReachedChapterEdgeUnguarded',
       );
       expect(edge, isNotNull, reason: '找不到 _onReachedChapterEdgeUnguarded');
@@ -304,7 +310,7 @@ void main() {
     });
 
     test('progress recording drives the next-chapter prefetch', () {
-      final String record = methodBody(source, 'void _recordProgress() {');
+      final String record = methodBody(navigator, 'void recordProgress() {');
       expect(record, contains('_chapters.maybePrefetchNext()'));
       final String prefetch = methodBody(
         prefetcher,

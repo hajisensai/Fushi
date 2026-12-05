@@ -208,10 +208,29 @@ void main() {
   // ── 阅读模式覆盖 ────────────────────────────────────────────────────
 
   test('阅读模式读写 EpubBooks.mangaReadingMode（null=自动判定）', () {
-    final String src = read('lib/src/media/manga/reader/manga_fushi_page.dart');
-    expect(src.contains('mangaReadingMode'), isTrue, reason: '打开时读列值、切换时写列值');
+    // 打开时读列值在章装载（MangaChapterLoader），页内切换写列值在
+    // MangaReaderNavigator，二者与设置重应用共用 mangaResolveReaderMode 判优先级。
+    final String loader = read(
+      'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
+    );
+    final String navigator = read(
+      'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
+    );
+    final String pure = read(
+      'lib/src/media/manga/reader/page/manga_reader_page_pure.dart',
+    );
     expect(
-      src.contains('detectReadingMode'),
+      loader.contains('legacyMode: row.mangaReadingMode'),
+      isTrue,
+      reason: '打开时读列值',
+    );
+    expect(
+      navigator.contains('EpubBooksCompanion(mangaReadingMode:'),
+      isTrue,
+      reason: '切换时写列值',
+    );
+    expect(
+      pure.contains('preferences.autoMode ? detectReadingMode(payload)'),
       isTrue,
       reason: 'null 覆盖必须回落自动判定',
     );
@@ -221,11 +240,13 @@ void main() {
 
   // 查词与制卡归 MangaLookupMiningController（第 5 批拆漫画页 State），页面只留
   // BaseSourcePageState 契约的一行转发；两份源码合起来判。
+  // 卡图（当前页图文件路径）随翻页导航归 MangaReaderNavigator（L4 第三轮 2/2）。
   String pageWithLookup() =>
       read('lib/src/media/manga/reader/manga_fushi_page.dart') +
       read(
         'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
-      );
+      ) +
+      read('lib/src/media/manga/reader/page/manga_reader_navigator.dart');
 
   test('漫画页接在共享查词链路上（BaseSourcePage + buildDictionary + 弹窗入口）', () {
     final String src = pageWithLookup();
@@ -273,9 +294,12 @@ void main() {
   });
 
   test('卡图更新在全部推进路径被调用（加载/翻页/滚动/切模式）', () {
-    final String src = read('lib/src/media/manga/reader/manga_fushi_page.dart');
-    // 至少 4 处调用点：_loadInitialWindow、_onMangaTurn（窗口内分支）、
-    // _onMangaScroll（spread 变化）、_toggleReadingMode。
+    // 翻页导航归 MangaReaderNavigator（L4 第三轮 2/2）。
+    final String src = read(
+      'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
+    );
+    // 至少 4 处调用点：documentLoaded（窗口装好）、commitSpread（翻页）、
+    // onScroll（spread 变化）、toggleReadingMode。
     final int calls = '_updateCurrentPageImagePath()'.allMatches(src).length;
     expect(
       calls >= 4,

@@ -87,11 +87,21 @@ const window2={__mangaDocumentGeneration: 3, flutter_inappwebview:{}};
     expect(ready, greaterThan(0));
     expect(
       page.substring(ready, page.indexOf('\n  }', ready)),
-      contains('await _markWindowReady(controller);'),
+      contains('await _nav.window.markReady(controller);'),
       reason: '就绪信号与 onLoadStop 走同一个收尾入口',
     );
+    // 窗口文档装载与收尾归 MangaWindowDocumentLoader（L4 第三轮 2/2）。
+    final String window = File(
+      'lib/src/media/manga/reader/page/manga_window_document_loader.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n');
+    final int markReady = window.indexOf(
+      'Future<void> markReady(InAppWebViewController controller) async {',
+    );
+    expect(markReady, greaterThan(0));
     expect(
-      page.contains('_windowGate.claimReady('),
+      window
+          .substring(markReady, window.indexOf('\n  }', markReady))
+          .contains('_gate.claimReady('),
       isTrue,
       reason: '两路信号必须经认领去重，不能各跑一遍收尾',
     );

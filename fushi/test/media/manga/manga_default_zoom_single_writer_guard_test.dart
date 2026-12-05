@@ -45,6 +45,10 @@ void main() {
     return bridge.substring(handler, next);
   }
 
+  String settingsSource() => File(
+    'lib/src/media/manga/reader/page/manga_reader_settings_controller.dart',
+  ).readAsStringSync().replaceAll('\r\n', '\n');
+
   String hostZoomBody() {
     final String page = File(
       'lib/src/media/manga/reader/manga_fushi_page.dart',
@@ -60,8 +64,16 @@ void main() {
     final String handler = bridgeHandler();
     expect(handler, contains('_host.webViewHostZoomReported('));
     final String body = hostZoomBody();
-    expect(body, contains('_zoomPercent = percent'));
-    for (final String code in <String>[handler, body]) {
+    // 会话倍率归 MangaReaderSettingsController（L4 第三轮 2/2）：页面只转交。
+    expect(body, contains('_settings.noteZoomReported(percent)'));
+    final String note = settingsSource().substring(
+      settingsSource().indexOf('bool noteZoomReported(int percent) {'),
+    );
+    expect(
+      note.substring(0, note.indexOf('\n  }')),
+      contains('_zoomPercent = percent'),
+    );
+    for (final String code in <String>[handler, body, note]) {
       expect(code, isNot(contains('Persist')));
       expect(code, isNot(contains('setMangaZoomPercent')));
     }
@@ -90,25 +102,28 @@ void main() {
   });
 
   test('改无关阅读设置不把会话缩放跳回默认值', () {
-    final String page = File(
-      'lib/src/media/manga/reader/manga_fushi_page.dart',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
-    final RegExp reset = RegExp(r'_zoomPercent = prefs\.zoomStart');
+    // 设置重应用归 MangaReaderSettingsController（L4 第三轮 2/2）。
+    final String page = settingsSource();
+    final RegExp reset = RegExp(
+      r'if \(resetSessionZoom\) _zoomPercent = restZoomPercent;',
+    );
     expect(reset.allMatches(page), hasLength(1));
+    // 复位只挂在 resetSessionZoom 判据后面（正则本身就钉住了这个 if）。
     final int at = page.indexOf(reset);
-    final String guard = page.substring(at - 60, at);
-    expect(guard, contains('if (resetSessionZoom) {'));
+    // 复位值读的是**新**设置的默认缩放：先换偏好，再复位。
+    expect(page.indexOf('_preferences = prefs;'), lessThan(at));
+    expect(
+      page,
+      contains(
+        'int get restZoomPercent =>\n'
+        '      _preferences.zoomStart.clamp(kMangaZoomMinPercent, kMangaZoomMaxPercent);',
+      ),
+    );
     // BUG-2845：改缩放方式（选「适应屏幕」）也要把会话缩放回到默认值。
     final int decl = page.indexOf('final bool resetSessionZoom =');
     expect(decl, greaterThan(0));
     final String condition = page.substring(decl, page.indexOf(';', decl));
-    expect(
-      condition,
-      contains('prefs.zoomStart != _readerPreferences.zoomStart'),
-    );
-    expect(
-      condition,
-      contains('prefs.scaleType != _readerPreferences.scaleType'),
-    );
+    expect(condition, contains('prefs.zoomStart != _preferences.zoomStart'));
+    expect(condition, contains('prefs.scaleType != _preferences.scaleType'));
   });
 }

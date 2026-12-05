@@ -2414,9 +2414,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   void webViewHostZoomReported(int percent) {
     // 捏合 / Ctrl+滚轮每一步都回报一次：不为每一步重建整个阅读页，只有 debug
     // 命中胶囊显示倍率（见 [MangaReaderSettingsController.noteZoomReported]）。
-    if (_settings.noteZoomReported(percent) && kDebugMode && mounted) {
-      setState(() {});
-    }
+    final bool changed = _settings.noteZoomReported(percent);
+    if (kDebugMode && changed && mounted) setState(() {});
   }
 
   @override

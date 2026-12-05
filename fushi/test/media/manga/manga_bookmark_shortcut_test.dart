@@ -214,13 +214,20 @@ void main() {
         ).hasMatch(bridge),
         isTrue,
       );
+      // 换窗注入归 MangaWindowDocumentLoader（L4 第三轮 2/2），注册表由页面装配时传入。
+      final String window = maskComments(
+        File(
+          'lib/src/media/manga/reader/page/manga_window_document_loader.dart',
+        ).readAsStringSync().replaceAll('\r\n', '\n'),
+      );
       expect(
         RegExp(
           r'mangaCommandKeyBridgeScript\(\s*'
-          r'mangaCommandKeyBridgeTokens\(appModel\.shortcutRegistry\),',
-        ).hasMatch(src),
+          r'mangaCommandKeyBridgeTokens\(_registry\),',
+        ).hasMatch(window),
         isTrue,
       );
+      expect(src, contains('registry: appModelNoUpdate.shortcutRegistry,'));
     });
 
     test('桥 token 用 fromBridgeToken 反解析（认小键盘 DOM code）', () {
