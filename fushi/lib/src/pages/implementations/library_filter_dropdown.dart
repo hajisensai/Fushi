@@ -129,67 +129,62 @@ class LibraryFilterChip extends StatelessWidget
   /// 状态层（2026-10-05 用户反馈：灰色反馈范围与高亮 chip 对不上）。
   @override
   ShapeBorder menuTriggerShape(BuildContext context) =>
-      _FilterChipFace.of(context).triggerShape;
+      _FilterChipFace.of(context).triggerShape(context);
 
   @override
   Widget build(BuildContext context) {
     final ColorScheme colors = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
     if (eink) return _buildEink(context, colors);
+    return _FilterChipFace.of(context).face(context, this);
+  }
+
+  /// M3E 筛选 chip：激活 = secondaryContainer 选中底 + 对勾，未激活 = 搜索面底。
+  Widget _buildMaterial(BuildContext context) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
     final double height = libraryFilterChipHeight(context);
-    return FushiSkinSwitch(
-      apple: (BuildContext context) => FushiApplePopUpButtonFace(
-        label: label,
-        active: active,
-        height: height,
+    final Color foreground = active
+        ? colors.onSecondaryContainer
+        : colors.onSurfaceVariant;
+    final TextStyle? textStyle = Theme.of(context).textTheme.labelLarge
+        ?.copyWith(
+          color: foreground,
+          fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+        );
+    final Widget row = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        if (active) ...<Widget>[
+          Icon(Icons.check_rounded, size: 18, color: foreground),
+          const SizedBox(width: 6),
+        ],
         // 长档位名（德语等）在窄窗口里不能把整条工具栏撑溢出。
-        maxLabelWidth: 160,
-      ),
-      material: (BuildContext context) {
-        final Color foreground = active
-            ? colors.onSecondaryContainer
-            : colors.onSurfaceVariant;
-        final TextStyle? textStyle = Theme.of(context).textTheme.labelLarge
-            ?.copyWith(
-              color: foreground,
-              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-            );
-        final Widget row = Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            if (active) ...<Widget>[
-              Icon(Icons.check_rounded, size: 18, color: foreground),
-              const SizedBox(width: 6),
-            ],
-            // 长档位名（德语等）在窄窗口里不能把整条工具栏撑溢出。
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 160),
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: textStyle,
-              ),
-            ),
-            const SizedBox(width: 4),
-            Icon(Icons.expand_more_rounded, size: 18, color: foreground),
-          ],
-        );
-        return AnimatedContainer(
-          duration: fushiMotionDuration(context, FushiMotion.short),
-          curve: FushiSpringCurve.effects,
-          height: height,
-          padding: EdgeInsetsDirectional.only(start: active ? 8 : 12, end: 8),
-          alignment: Alignment.center,
-          decoration: ShapeDecoration(
-            color: active
-                ? FushiDesignTokens.of(context).surfaces.selected
-                : FushiDesignTokens.of(context).surfaces.search,
-            shape: const StadiumBorder(),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 160),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textStyle,
           ),
-          child: row,
-        );
-      },
+        ),
+        const SizedBox(width: 4),
+        Icon(Icons.expand_more_rounded, size: 18, color: foreground),
+      ],
+    );
+    return AnimatedContainer(
+      duration: fushiMotionDuration(context, FushiMotion.short),
+      curve: FushiSpringCurve.effects,
+      height: height,
+      padding: EdgeInsetsDirectional.only(start: active ? 8 : 12, end: 8),
+      alignment: Alignment.center,
+      decoration: ShapeDecoration(
+        color: active
+            ? FushiDesignTokens.of(context).surfaces.selected
+            : FushiDesignTokens.of(context).surfaces.search,
+        shape: const StadiumBorder(),
+      ),
+      child: row,
     );
   }
 
@@ -518,31 +513,60 @@ class LibraryToolbar extends StatelessWidget {
   }
 }
 
-/// 筛选 chip 外形的样式契约：菜单裁剪悬停 / 按压状态层用的形状与画出来的胶囊
-/// 一致。M3E 胶囊（墨水屏是输入框圆角矩形）；Apple 是 pop-up 按钮的圆角矩形。
-@immutable
-class _FilterChipFace implements FushiSkinStyle {
-  const _FilterChipFace({required this.triggerShape});
+/// 筛选 chip 的两套外观（样式契约）：画出来的 chip 与菜单裁剪悬停 / 按压状态层用的
+/// 形状出自同一套，不会对不上（2026-10-05 用户反馈）。
+sealed class _FilterChipFace implements FushiSkinStyle {
+  const _FilterChipFace();
 
-  factory _FilterChipFace.of(BuildContext context) =>
+  static _FilterChipFace of(BuildContext context) =>
       fushiStyleBySkin<_FilterChipFace>(
         context,
-        material: () => _FilterChipFace(
-          triggerShape: isEinkTheme(context)
-              ? RoundedRectangleBorder(
-                  borderRadius: const OutlineInputBorder().borderRadius,
-                )
-              : const StadiumBorder(),
-        ),
-        apple: () => _FilterChipFace(
-          triggerShape: RoundedRectangleBorder(
-            borderRadius: FushiApplePopUpButtonFace.radiusOf(
-              context,
-              libraryFilterChipHeight(context),
-            ),
-          ),
-        ),
+        material: () => const _FilterChipMaterialFace(),
+        apple: () => const _FilterChipAppleFace(),
       );
 
-  final ShapeBorder triggerShape;
+  /// 菜单裁剪状态层用的形状。
+  ShapeBorder triggerShape(BuildContext context);
+
+  /// chip 本体（墨水屏另由 [LibraryFilterChip] 自己画）。
+  Widget face(BuildContext context, LibraryFilterChip chip);
+}
+
+/// M3E：胶囊（墨水屏是与并排搜索框同一来源的输入框圆角矩形）。
+final class _FilterChipMaterialFace extends _FilterChipFace {
+  const _FilterChipMaterialFace();
+
+  @override
+  ShapeBorder triggerShape(BuildContext context) => isEinkTheme(context)
+      ? RoundedRectangleBorder(
+          borderRadius: const OutlineInputBorder().borderRadius,
+        )
+      : const StadiumBorder();
+
+  @override
+  Widget face(BuildContext context, LibraryFilterChip chip) =>
+      chip._buildMaterial(context);
+}
+
+/// Apple：macOS 27 / iOS pop-up 按钮面（[FushiApplePopUpButtonFace]）的圆角矩形。
+final class _FilterChipAppleFace extends _FilterChipFace {
+  const _FilterChipAppleFace();
+
+  @override
+  ShapeBorder triggerShape(BuildContext context) => RoundedRectangleBorder(
+    borderRadius: FushiApplePopUpButtonFace.radiusOf(
+      context,
+      libraryFilterChipHeight(context),
+    ),
+  );
+
+  @override
+  Widget face(BuildContext context, LibraryFilterChip chip) =>
+      FushiApplePopUpButtonFace(
+        label: chip.label,
+        active: chip.active,
+        height: libraryFilterChipHeight(context),
+        // 长档位名（德语等）在窄窗口里不能把整条工具栏撑溢出。
+        maxLabelWidth: 160,
+      );
 }

@@ -45,7 +45,7 @@ void main() {
   test('MD3：M3E 形状 / 字阶 / 表面色阶', () {
     final ThemeData theme = _theme(apple: false);
     final SrsCardTokens t = SrsCardTokens.fromTheme(theme);
-    expect(t.apple, isFalse);
+    expect(t.surfaceLadder, SrsCardSurfaceLadder.tonal);
     expect(t.radius, FushiM3eShape.card);
     expect(t.radiusSmall, FushiM3eShape.small);
     expect(t.radiusInner, FushiRadii.chipValue);
@@ -69,7 +69,7 @@ void main() {
   test('Apple：inset grouped 圆角 / HIG 字阶 / 分组背景', () {
     final ThemeData theme = _theme(apple: true);
     final SrsCardTokens t = SrsCardTokens.fromTheme(theme);
-    expect(t.apple, isTrue);
+    expect(t.surfaceLadder, SrsCardSurfaceLadder.grouped);
     expect(t.radius, FushiAppleMetrics.forPlatform(theme.platform).groupRadius);
     expect(t.radiusSmall, 10);
     expect(

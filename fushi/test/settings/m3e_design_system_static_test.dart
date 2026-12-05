@@ -769,6 +769,18 @@ class AnotherPopupPart {
           'Library panorama glyph atlas: words are rasterized once at the atlas em size into GPU sprites (3D content scaled per frame by the Rust core), not page chrome.',
       'lib/src/media/panorama/panorama_book_flip.dart':
           'Library panorama book flip: the opened page lays out vertical body text sized from the page height (book content), not page chrome.',
+      'lib/src/pages/implementations/popup_settings_injection.dart':
+          'Popup WebView settings injection hands the theme ColorScheme '
+          'surfaceContainerHigh role to buildPopupThemeCssVars as a CSS custom '
+          'property source (both design systems feed their own scheme; the '
+          'Apple scheme already maps it to a system gray) — same reviewed '
+          'exception class as popup_theme_css, not page chrome. The design '
+          'system classes live in utils/adaptive/popup_document_skin.dart.',
+      'lib/src/pages/implementations/storage_usage_view.dart':
+          'Storage donut chart track: the unfilled ring is painted on the chart '
+          'canvas from the theme ColorScheme (the Apple theme maps tonal '
+          'containers to system grays via appleColorScheme) — chart content, '
+          'same class as srs_calibration_charts, not page chrome.',
       'lib/src/pages/implementations/srs_calibration_charts.dart':
           'SRS calibration / UM+ chart painters draw the low-emphasis data dots '
           'with the tonal role directly on the plot canvas; the dots are chart '
@@ -1220,10 +1232,18 @@ class AnotherPopupPart {
           'semantic notice bar over the video controls; same reviewed '
           'media-page exception class as the parent video player page '
           'allowlist entry.',
+      'lib/src/pages/implementations/video_fushi/chrome_skin.part.dart':
+          'Video player chrome design-system contract (_VideoChromeSkin, BUG-5868): '
+          'the M3E and Apple values of the player chrome moved here verbatim '
+          'from video_fushi_page.dart / controls_theme.part.dart — the Apple '
+          'top-bar title (15pt semibold, fontSize scales with appUiScale) and '
+          'the M3E horizontal-seek HUD frame (BorderRadius.circular(12)); same '
+          'reviewed media-page exception class as the parent video player page '
+          'allowlist entry.',
       'lib/src/pages/implementations/video_fushi/controls_theme.part.dart':
           'Mobile/desktop media-controls theme + horizontal-seek absolute-time '
-          'HUD indicator chrome (BorderRadius.circular frame, fontSize '
-          'target/delta time labels in _buildSeekIndicator) extracted from '
+          'HUD indicator chrome (fontSize target/delta time labels in '
+          '_buildSeekIndicator; the HUD frame lives in chrome_skin.part) extracted from '
           'video_fushi_page.dart (TODO-590) and extended by TODO-916; the '
           'seek HUD typography scales with appUiScale and is the same '
           'reviewed media-page exception class as the parent video player '
@@ -1405,7 +1425,6 @@ class AnotherPopupPart {
       'lib/src/utils/components/fushi_tag.dart': kSharedComponentImplementation,
       'lib/src/pages/shared/library_section_tabs.dart':
           kSharedComponentImplementation,
-      'lib/src/utils/misc/fushi_toast.dart': kSharedComponentImplementation,
       // PR #3397 外壳改版（M3E 色块 + 页头大字）的共享积木本体：库页封面色块、
       // 「继续」色块、海报色块、页头大字（页名字阶 / 连体页签）、溢出标题、海报
       // 详情外壳（按封面取色派生整套 surfaceContainer 色阶 + 海报面板圆角）。
@@ -1546,6 +1565,12 @@ class AnotherPopupPart {
     const Map<String, Set<String>> allowedTokens = <String, Set<String>>{
       'lib/src/media/panorama/panorama_atlas.dart': <String>{'fontSize:'},
       'lib/src/media/panorama/panorama_book_flip.dart': <String>{'fontSize:'},
+      'lib/src/pages/implementations/popup_settings_injection.dart': <String>{
+        'surfaceContainerHigh',
+      },
+      'lib/src/pages/implementations/storage_usage_view.dart': <String>{
+        'surfaceContainerHighest',
+      },
       'lib/src/pages/implementations/srs_calibration_charts.dart': <String>{
         'surfaceContainerLow',
       },
@@ -1805,8 +1830,10 @@ class AnotherPopupPart {
       'lib/src/pages/implementations/reader_fushi_page.dart': <String>{
         'BorderRadius.circular(',
       },
-      'lib/src/pages/implementations/video_fushi/controls_theme.part.dart':
+      'lib/src/pages/implementations/video_fushi/chrome_skin.part.dart':
           <String>{'BorderRadius.circular(', 'fontSize:'},
+      'lib/src/pages/implementations/video_fushi/controls_theme.part.dart':
+          <String>{'fontSize:'},
       'lib/src/pages/implementations/video_fushi/episode.part.dart': <String>{
         'BorderRadius.circular(',
         'VisualDensity.compact',
@@ -1999,7 +2026,6 @@ class AnotherPopupPart {
         'fontSize:',
       },
       'lib/src/pages/shared/library_section_tabs.dart': <String>{'fontSize:'},
-      'lib/src/utils/misc/fushi_toast.dart': <String>{'fontSize:'},
     };
 
     expect(
@@ -2610,7 +2636,7 @@ class AnotherPopupPart {
     expect(frame, contains('_Md3SegmentRow('));
     expect(frame, contains('kSettingsSegmentOuterRadius'));
     expect(frame, contains('kSettingsSegmentInnerRadius'));
-    expect(frame, contains('_ActionGridStyle(rowGap: kSettingsSegmentGap)'));
+    expect(frame, contains('double get gap => kSettingsSegmentGap;'));
     expect(frame, contains('FushiFilledButton.tonalIcon('));
     // E（2026-11-20 #4b 统一骨架）：右键菜单与手机底部面板共用 _ItemMenuPanel，
     // 低频项收进「更多 ›」二级菜单（_ItemSubmenuRow），右键里浮出、面板里下钻。

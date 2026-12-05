@@ -683,7 +683,7 @@ class MediaServerLibraryCard extends StatelessWidget {
     final ImageProvider? image = mediaServerLibraryCoverImage(browser, library);
     final IconData icon = iconFor(library.kind);
     final bool eink = isEinkTheme(context);
-    final _LibraryTileStyle tileStyle = _LibraryTileStyle.of(context);
+    final TextStyle tileLabelStyle = context.fushiType.cardLabel;
     final Widget fallback = MediaServerLibraryCollage(
       browser: browser,
       items: fallbackItems,
@@ -693,7 +693,7 @@ class MediaServerLibraryCard extends StatelessWidget {
     final Color labelColor = eink
         ? Theme.of(context).colorScheme.onSurface
         : Colors.white;
-    final TextStyle labelStyle = tileStyle.labelStyle.copyWith(
+    final TextStyle labelStyle = tileLabelStyle.copyWith(
       color: labelColor,
       shadows: eink
           ? null
@@ -1614,22 +1614,4 @@ class MediaServerLibraryBlock extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 媒体库卡片库名的字阶契约：Apple titleMedium emphasized，M3E titleSmall
-/// emphasized。
-@immutable
-class _LibraryTileStyle implements FushiSkinStyle {
-  const _LibraryTileStyle({required this.labelStyle});
-
-  factory _LibraryTileStyle.of(BuildContext context) {
-    final FushiTypography type = context.fushiType;
-    return fushiStyleBySkin<_LibraryTileStyle>(
-      context,
-      material: () => _LibraryTileStyle(labelStyle: type.titleSmallEmphasized),
-      apple: () => _LibraryTileStyle(labelStyle: type.titleMediumEmphasized),
-    );
-  }
-
-  final TextStyle labelStyle;
 }

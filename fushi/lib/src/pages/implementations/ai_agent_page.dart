@@ -1754,10 +1754,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
   /// 中间）。Apple / 墨水屏没有外层面板，输入框自己带底色 / 描边。
   Widget _composer(BuildContext context, {bool tight = false}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     final _ComposerStyle composerStyle = _ComposerStyle.of(context);
-    final bool panel = composerStyle.floatingPanel;
-    final bool eink = isEinkTheme(context);
     final bool busy = _controller.busy;
     final bool acceptsImages = _controller.acceptsImages;
     final AgentUiContext? uiContext = _activeContext;
@@ -1791,7 +1788,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
         // （多行时按钮贴底），高度不一致时单行提示语就偏离按钮的中线（用户
         // 2026-11-16「输入框没居中」）。
         contentPadding: EdgeInsets.symmetric(
-          horizontal: panel ? 8 : 20,
+          horizontal: composerStyle.fieldHorizontalPadding,
           vertical: 12,
         ),
       ),
@@ -1824,9 +1821,9 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
             enabled: !busy,
             keepImage: acceptsImages,
           ),
-          if (!panel) SizedBox(width: tokens.spacing.gap / 2),
-        ] else if (panel)
-          const SizedBox(width: 12),
+          SizedBox(width: composerStyle.gapAfterScreenButton(tokens)),
+        ] else
+          SizedBox(width: composerStyle.leadingInset),
         // 紧凑排版没有 chip 行：上下文 chip 与屏幕附件 chip 收进输入行左侧一条，
         // 最多占行宽的 [kAiAgentTightAttachmentWidthFactor]，上下文标题省略号截断，
         // 删除键始终可见。
@@ -1847,19 +1844,8 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
               ),
             ),
           ),
-        Expanded(
-          child: panel
-              ? field
-              : DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: eink ? scheme.surface : scheme.surfaceContainerHigh,
-                    borderRadius: FushiBorderRadius.dialog,
-                    border: eink ? Border.all(color: scheme.onSurface) : null,
-                  ),
-                  child: field,
-                ),
-        ),
-        SizedBox(width: panel ? 4 : tokens.spacing.gap),
+        Expanded(child: composerStyle.fieldShell(context, field)),
+        SizedBox(width: composerStyle.gapBeforeAction(tokens)),
         // 交出去的话还在准备 / 排队时也给「停止」：停掉它，话回到输入框。
         if (busy)
           FushiIconButtonControl(
@@ -1889,9 +1875,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Padding(
-          padding: panel
-              ? const EdgeInsets.fromLTRB(6, 4, 6, 0)
-              : EdgeInsets.zero,
+          padding: composerStyle.chipRowPadding,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1907,10 +1891,10 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
         ),
         // 与上方 chip 行的 4 顶距对称：没有 chip 时单行输入才落在面板正中
         // （用户 2026-11-16「还是不居中」：上空比下空多 4）。
-        if (panel)
-          Padding(padding: const EdgeInsets.only(bottom: 4), child: row)
-        else
-          row,
+        Padding(
+          padding: EdgeInsets.only(bottom: composerStyle.rowBottomInset),
+          child: row,
+        ),
       ],
     );
     final EdgeInsets outer = EdgeInsets.fromLTRB(
@@ -1919,20 +1903,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
       tokens.spacing.page,
       tokens.spacing.gap + bottomSafeInsetOf(context),
     );
-    if (!panel) return Padding(padding: outer, child: body);
-    return Padding(
-      padding: outer,
-      child: DecoratedBox(
-        decoration: fushiFloatingPillDecoration(
-          context,
-          color: scheme.surfaceContainerHigh,
-          shape: const RoundedRectangleBorder(
-            borderRadius: FushiBorderRadius.dialog,
-          ),
-        ),
-        child: Padding(padding: const EdgeInsets.all(4), child: body),
-      ),
-    );
+    return Padding(padding: outer, child: composerStyle.frame(context, body));
   }
 
   /// 上下文 chip 里的页面名：库页页头「问 AI」给的是内部页面键，换成用户看得懂
@@ -2083,7 +2054,7 @@ class _AgentChoiceOptionTile extends StatelessWidget {
 /// （输入框自己带底色 / 描边）。
 @immutable
 class _ComposerStyle implements FushiSkinStyle {
-  const _ComposerStyle({required this.floatingPanel});
+  const _ComposerStyle({required bool floatingPanel}) : _panel = floatingPanel;
 
   factory _ComposerStyle.of(BuildContext context) =>
       fushiStyleBySkin<_ComposerStyle>(
@@ -2092,6 +2063,59 @@ class _ComposerStyle implements FushiSkinStyle {
         apple: () => const _ComposerStyle(floatingPanel: false),
       );
 
-  /// 输入栏外有一层悬浮面板（chip、输入框、按钮都直接放在面板上）。
-  final bool floatingPanel;
+  /// 输入栏外有一层悬浮面板（chip、输入框、按钮都直接放在面板上）。只在契约
+  /// 内部决定排版，调用方取下面的度量与外框。
+  final bool _panel;
+
+  /// 输入框文字左右内边距。
+  double get fieldHorizontalPadding => _panel ? 8 : 20;
+
+  /// 屏幕附件按钮之后的间距（面板里按钮直接挨着输入框）。
+  double gapAfterScreenButton(FushiDesignTokens tokens) =>
+      _panel ? 0 : tokens.spacing.gap / 2;
+
+  /// 没有屏幕附件按钮时输入行的起始缩进。
+  double get leadingInset => _panel ? 12 : 0;
+
+  /// 输入框与发送 / 停止按钮的间距。
+  double gapBeforeAction(FushiDesignTokens tokens) =>
+      _panel ? 4 : tokens.spacing.gap;
+
+  /// chip 行的内边距。
+  EdgeInsets get chipRowPadding =>
+      _panel ? const EdgeInsets.fromLTRB(6, 4, 6, 0) : EdgeInsets.zero;
+
+  /// 输入行下方留白（与 chip 行的 4 顶距对称，单行输入落在面板正中）。
+  double get rowBottomInset => _panel ? 4 : 0;
+
+  /// 输入框外壳：面板里不另套框；没有面板时输入框自带底色 / 描边（墨水屏纸色
+  /// 底 + 正文色描边）。
+  Widget fieldShell(BuildContext context, Widget field) {
+    if (_panel) return field;
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final bool eink = isEinkTheme(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: eink ? scheme.surface : scheme.surfaceContainerHigh,
+        borderRadius: FushiBorderRadius.dialog,
+        border: eink ? Border.all(color: scheme.onSurface) : null,
+      ),
+      child: field,
+    );
+  }
+
+  /// 整条输入栏的外框：悬浮面板（level 投影的大圆角块）或不加框。
+  Widget frame(BuildContext context, Widget body) {
+    if (!_panel) return body;
+    return DecoratedBox(
+      decoration: fushiFloatingPillDecoration(
+        context,
+        color: Theme.of(context).colorScheme.surfaceContainerHigh,
+        shape: const RoundedRectangleBorder(
+          borderRadius: FushiBorderRadius.dialog,
+        ),
+      ),
+      child: Padding(padding: const EdgeInsets.all(4), child: body),
+    );
+  }
 }

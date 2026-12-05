@@ -386,7 +386,9 @@ SettingsCustomItem _shellRailStyleItem() => SettingsCustomItem(
   ],
   icon: FushiIcons.widgets,
   visible: (SettingsContext c) =>
-      _AppearanceSkin.of(c.context).offersRailStyle &&
+      // 只有 MD3 的重设计外壳有；Apple 的侧栏是系统风格的 `AppleSidebarTabsShell`
+      // （墨水屏另由 [shellRedesignActive] 排除）。
+      fushiSkinHas(c.context, FushiSkinOnly.material) &&
       shellRedesignActive(c.context),
   reset: SettingsCustomReset(
     isModified: (SettingsContext c) =>
@@ -577,7 +579,7 @@ SettingsDestination buildAppearanceDestination() {
             subtitle: t.glass_quality_hint,
             icon: Icons.blur_on_outlined,
             visible: (SettingsContext settingsContext) =>
-                _AppearanceSkin.of(settingsContext.context).offersBlurQuality,
+                fushiSkinHas(settingsContext.context, FushiSkinOnly.apple),
             options: <SettingsSegmentOption<FushiGlassMaterial>>[
               SettingsSegmentOption<FushiGlassMaterial>(
                 value: FushiGlassMaterial.off,
@@ -1247,30 +1249,3 @@ String einkFullRefreshIntervalLabel(int interval) => switch (interval) {
   1 => t.eink_full_refresh_interval_every_page,
   _ => t.eink_full_refresh_interval_every_n_pages(n: interval),
 };
-
-/// 外观设置在两套设计系统下各自提供哪些项（页面级皮肤契约，
-/// [fushiStyleBySkin]）。
-final class _AppearanceSkin implements FushiSkinStyle {
-  const _AppearanceSkin({
-    required this.offersRailStyle,
-    required this.offersBlurQuality,
-  });
-
-  static _AppearanceSkin of(
-    BuildContext context,
-  ) => fushiStyleBySkin<_AppearanceSkin>(
-    context,
-    material: () =>
-        const _AppearanceSkin(offersRailStyle: true, offersBlurQuality: false),
-    apple: () =>
-        const _AppearanceSkin(offersRailStyle: false, offersBlurQuality: true),
-  );
-
-  /// 「侧栏样式」（镂空脊 / 色脊）：只有 MD3 的重设计外壳有；Apple 的侧栏是系统
-  /// 风格的 `AppleSidebarTabsShell`（墨水屏另由 [shellRedesignActive] 排除）。
-  final bool offersRailStyle;
-
-  /// 「玻璃画质」（背景模糊 / 半透明的画质档）：只在 Apple（Cupertino）设计系统下
-  /// 出现，M3E 不显示。
-  final bool offersBlurQuality;
-}

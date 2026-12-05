@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
+    show fushiMotionDuration;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -63,6 +65,14 @@ Future<T> fushiPresentBySkin<T>(
   required Future<T> Function() apple,
 }) => isGlassDesign(context) ? apple() : material();
 
+/// [FushiSkinSwitch] 的顶栏版：`Scaffold.appBar` 这类要 [PreferredSizeWidget] 的槽位
+/// 按设计系统选一套顶栏（两套高度各自声明），只建其中一个。
+PreferredSizeWidget fushiAppBarBySkin(
+  BuildContext context, {
+  required PreferredSizeWidget Function() material,
+  required PreferredSizeWidget Function() apple,
+}) => isGlassDesign(context) ? apple() : material();
+
 /// 可导航行的行尾 chevron：Apple 是 [FushiAppleChevron]（chevron_forward、
 /// tertiaryLabel、随度量缩放）；M3E 是 onSurfaceVariant 的 chevron_right，尺寸
 /// [materialSize]。
@@ -81,6 +91,91 @@ class FushiRowChevron extends StatelessWidget {
           color: Theme.of(context).colorScheme.onSurfaceVariant,
         );
 }
+
+/// 可折叠块的展开指示：Apple 是 iOS 披露 chevron（[FushiAppleChevron]，展开时转到
+/// 朝下 = 1/4 圈），M3E 是 expand_more（展开时翻转朝上 = 半圈，尺寸
+/// [materialSize]、颜色 [materialColor]，null 跟随 IconTheme）。旋转时长 / 曲线由
+/// 调用方给，时长在此经 [fushiMotionDuration] 门控（减弱动态效果 / 墨水屏直接落位）；
+/// 曲线 null = 线性（[AnimatedRotation] 默认）。
+class FushiDisclosureChevron extends StatelessWidget {
+  const FushiDisclosureChevron({
+    super.key,
+    required this.expanded,
+    required this.duration,
+    this.curve,
+    this.materialIcon = FushiIcons.expandMore,
+    this.materialSize = 18,
+    this.materialColor,
+  });
+
+  final bool expanded;
+  final Duration duration;
+  final Curve? curve;
+
+  /// M3E 字形。
+  final IconData materialIcon;
+
+  /// M3E 字形尺寸。
+  final double materialSize;
+
+  /// M3E 字形颜色；null 跟随 IconTheme。
+  final Color? materialColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool apple = isGlassDesign(context);
+    final double turns = expanded ? (apple ? 0.25 : 0.5) : 0.0;
+    final Duration gated = fushiMotionDuration(context, duration);
+    final Widget glyph = apple
+        ? const FushiAppleChevron()
+        : FushiIcon(materialIcon, size: materialSize, color: materialColor);
+    final Curve? curve = this.curve;
+    return curve == null
+        ? AnimatedRotation(turns: turns, duration: gated, child: glyph)
+        : AnimatedRotation(
+            turns: turns,
+            duration: gated,
+            curve: curve,
+            child: glyph,
+          );
+  }
+}
+
+/// 单选列表行的行尾选择标记：Apple 是 iOS 单选列表口径——只在选中行画强调色对勾，
+/// 未选中行是透明对勾占位（行高与对齐不跳），不画空心圆；M3E 是 radio 实心 / 空心
+/// 圆（选中强调色、未选 onSurfaceVariant）。
+class FushiRadioMark extends StatelessWidget {
+  const FushiRadioMark({super.key, required this.selected, this.size = 22});
+
+  final bool selected;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color accent = FushiRoleColors.of(context).accent;
+    if (isGlassDesign(context)) {
+      return FushiIcon(
+        CupertinoIcons.check_mark,
+        size: size,
+        color: selected ? accent : Colors.transparent,
+      );
+    }
+    return FushiIcon(
+      selected ? Icons.radio_button_checked : Icons.radio_button_off,
+      size: size,
+      color: selected ? accent : Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+  }
+}
+
+/// 输入框旁的提交钮（搜索的「前往」）外形：Apple 强调色实心圆，M3E 强调色实心
+/// 圆角方块（圆角 16）。
+ShapeBorder fushiSubmitButtonShape(BuildContext context) =>
+    isGlassDesign(context)
+    ? const CircleBorder()
+    : const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(16)),
+      );
 
 /// 发送钮的字形：Apple 上箭头（iOS Messages 口径），M3E 前进箭头。
 IconData fushiSendIcon(BuildContext context) =>
@@ -188,6 +283,34 @@ T fushiStyleBySkin<T extends FushiSkinStyle>(
   required T Function() apple,
 }) => isGlassDesign(context) ? apple() : material();
 
+/// [fushiStyleBySkin] 的主题版：没有 BuildContext 的装配点（卡面 WebView 注入、
+/// 主题派生）按 [ThemeData] 选样式契约 [T] 的一套实现，判据与 [isGlassDesign] 同源
+/// （[isGlassDesignTheme]）。
+T fushiStyleBySkinTheme<T extends FushiSkinStyle>(
+  ThemeData theme, {
+  required T Function() material,
+  required T Function() apple,
+}) => isGlassDesignTheme(theme) ? apple() : material();
+
+/// 只在一套设计系统下存在的东西（[fushiSkinHas]）。
+enum FushiSkinOnly {
+  /// 只在 M3E（含墨水屏）下存在。
+  material,
+
+  /// 只在 Apple（Cupertino / liquid glass）下存在。
+  apple,
+}
+
+/// 声明式能力：[only] 声明的那套设计系统是不是当前这套。只给「某一项只在一套设计
+/// 系统下**存在**」的声明式可见性用——设置 schema 是不带 BuildContext 的常量树，
+/// 项的有无只能在 `visible` 回调里声明。版式 / 取值差异一律走公共组件或契约，不许
+/// 拿它分支：皮肤分支外泄守卫把组件层之外的每一处读取都计为违规，只有登记在
+/// `_declaredExceptions` 里的声明式能力表放行。
+bool fushiSkinHas(BuildContext context, FushiSkinOnly only) => switch (only) {
+  FushiSkinOnly.material => !isGlassDesign(context),
+  FushiSkinOnly.apple => isGlassDesign(context),
+};
+
 /// 页面级契约的非 widget 实现（设计对象 / 布局策略 / 主题装配这类「一整套」）：
 /// 实现了它的类型才能经 [fushiContractBySkin] 按设计系统选一套。颜色、圆角、
 /// 字号这类单值不实现它——单值差异读 [FushiRoleColors] 或进公共组件本身。
@@ -236,6 +359,14 @@ class FushiRoleColors {
     required this.heroGlow,
     required this.groupedSurfaceLow,
     required this.controlGlyph,
+    required this.menuChevron,
+    required this.completedStatus,
+    required this.neutralFill,
+    required this.placeholderFill,
+    required this.inputFill,
+    required this.barDivider,
+    required this.conflictOutline,
+    required this.playerPageBackground,
   });
 
   /// 主文字：Apple label / MD3 onSurface。
@@ -342,6 +473,37 @@ class FushiRoleColors {
   /// MD3 primary。
   final Color controlGlyph;
 
+  /// 打开下一层的菜单行 / 工作台行行尾 chevron：Apple label / MD3
+  /// onSurfaceVariant。
+  final Color menuChevron;
+
+  /// 「已完成」状态字形（下载任务等的生命周期图标）：Apple 语义绿 success（单色
+  /// 强调色在 Apple 下是黑 / 白，不表达成功）/ MD3 primary。
+  final Color completedStatus;
+
+  /// 无色调的中性小胶囊底：Apple systemFill / MD3 surfaceContainerHigh。
+  final Color neutralFill;
+
+  /// 缺图占位（无头像首字等）的中性底：Apple systemFill / MD3 搜索面色阶
+  /// （[FushiSurfaceColors.search]）。
+  final Color placeholderFill;
+
+  /// 未编辑态输入框 / 地址栏的底：Apple tertiarySystemFill（Safari 地址栏）/ MD3
+  /// surfaceContainerHighest。
+  final Color inputFill;
+
+  /// 工具条 / 标签栏底边的分隔线：Apple 系统 separator（本身带 alpha 的发丝线色）/
+  /// MD3 30% outline（墨水屏实心 outline：30% alpha 合成抖动灰）。
+  final Color barDivider;
+
+  /// 冲突条目卡的描边：Apple destructive 45% 细描边（不铺粉色错误底块）/ MD3
+  /// errorContainer。
+  final Color conflictOutline;
+
+  /// 播放页整页底：Apple 页面底 surface（顶栏恒透明，整页黑底会让它变成黑条）/
+  /// MD3 黑底（深色浮动胶囊浮在画面上方的黑带里，与原生播放器同一套）。
+  final Color playerPageBackground;
+
   static FushiRoleColors of(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     if (isGlassDesign(context)) {
@@ -376,8 +538,17 @@ class FushiRoleColors {
         heroGlow: scheme.primary.withValues(alpha: 0.22),
         groupedSurfaceLow: apple.secondaryGroupedBackground,
         controlGlyph: apple.label,
+        menuChevron: apple.label,
+        completedStatus: apple.success,
+        neutralFill: apple.fill,
+        placeholderFill: apple.fill,
+        inputFill: apple.tertiaryFill,
+        barDivider: apple.separator,
+        conflictOutline: apple.destructive.withValues(alpha: 0.45),
+        playerPageBackground: scheme.surface,
       );
     }
+    final FushiSurfaceColors surfaces = FushiDesignTokens.of(context).surfaces;
     return FushiRoleColors(
       label: scheme.onSurface,
       secondaryLabel: scheme.onSurfaceVariant,
@@ -408,6 +579,16 @@ class FushiRoleColors {
       heroGlow: scheme.primaryContainer.withValues(alpha: 0.55),
       groupedSurfaceLow: scheme.surfaceContainerLow,
       controlGlyph: scheme.primary,
+      menuChevron: scheme.onSurfaceVariant,
+      completedStatus: scheme.primary,
+      neutralFill: scheme.surfaceContainerHigh,
+      placeholderFill: surfaces.search,
+      inputFill: scheme.surfaceContainerHighest,
+      barDivider: isEinkTheme(context)
+          ? surfaces.outline
+          : surfaces.outline.withValues(alpha: 0.3),
+      conflictOutline: scheme.errorContainer,
+      playerPageBackground: Colors.black,
     );
   }
 }
@@ -513,4 +694,38 @@ class FushiRoleIcons {
 
   static FushiRoleIcons of(BuildContext context) =>
       isGlassDesign(context) ? _apple : _material;
+}
+
+/// 页内横幅 / 页头卡（更新提醒、「新功能」页头）的底、前景与圆角：M3E 是 [tone]
+/// 的饱和容器色块（圆角 28），Apple 是实色 secondarySystemGroupedBackground 卡底
+/// + 正文色（圆角 12，iOS inset grouped 口径）。
+@immutable
+final class FushiBannerStyle implements FushiSkinStyle {
+  const FushiBannerStyle({
+    required this.fill,
+    required this.onFill,
+    required this.radius,
+  });
+
+  static FushiBannerStyle of(BuildContext context, FushiTone tone) =>
+      fushiStyleBySkin<FushiBannerStyle>(
+        context,
+        material: () {
+          final ColorScheme cs = Theme.of(context).colorScheme;
+          return FushiBannerStyle(
+            fill: cs.containerOf(tone),
+            onFill: cs.onContainerOf(tone),
+            radius: FushiM3eShape.containerLargeRadius,
+          );
+        },
+        apple: () => FushiBannerStyle(
+          fill: appleColorsOf(context).secondaryGroupedBackground,
+          onFill: FushiDesignTokens.of(context).surfaces.onSurface,
+          radius: FushiBorderRadius.card,
+        ),
+      );
+
+  final Color fill;
+  final Color onFill;
+  final BorderRadius radius;
 }

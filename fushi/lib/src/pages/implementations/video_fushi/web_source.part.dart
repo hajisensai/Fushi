@@ -2268,10 +2268,9 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver {
     final WebVideoHosting current = _webHosting;
     final WebVideoHosting other = otherWebVideoMode(current);
     final bool canSwitch = _webHostingAvailable(other);
-    return WebVideoModeChip(
+    return _state._chromeSkin.webModeChip(
+      _state,
       hosting: current,
-      scale: _state._videoUiScale,
-      filled: !_state._appleChrome,
       tooltip: canSwitch
           ? t.web_video_mode_chip_tooltip(
               mode: webVideoModeTitle(current),

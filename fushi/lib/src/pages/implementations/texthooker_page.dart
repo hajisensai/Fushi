@@ -2739,7 +2739,6 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
         .where((TexthookerLineEntry e) => lineMatchesFilter(e, _lineFilter))
         .toList(growable: false);
     final FushiTypography type = context.fushiType;
-    final bool glass = isGlassDesign(context);
     final Widget threadSelector = _buildThreadSelector(
       textThreads,
       selectedTextThreadKey,
@@ -2767,7 +2766,9 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     // 原来的分组卡（inset grouped 由各行自己的卡片承担）。
     return FushiCard(
       padding: EdgeInsets.zero,
-      variant: glass ? FushiCardVariant.filled : FushiCardVariant.outlined,
+      // M3E 描边卡：分段在框内各自成卡，填充外框会吃掉段间缝。Apple 的 FushiCard
+      // 是玻璃分组卡，不看 variant。
+      variant: FushiCardVariant.outlined,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -3692,7 +3693,6 @@ class _SessionOverviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool glass = isGlassDesign(context);
     final bool hasStart = onLaunch != null || onAttach != null;
     final _SessionSummary summary = _SessionSummary.of(
       state: state,
@@ -3958,9 +3958,7 @@ class _SessionOverviewCard extends StatelessWidget {
       key: const ValueKey<String>('game-session-overview'),
       tone: heroTone,
       padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
-      borderRadius: glass
-          ? fushiCardBorderRadius(context)
-          : const BorderRadius.all(Radius.circular(28)),
+      borderRadius: fushiHeroCardBorderRadius(context),
       child: heroBody,
     );
     final List<_SessionTool> regular = <_SessionTool>[
@@ -4381,70 +4379,76 @@ class _SessionHeroBadge extends StatelessWidget {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiMotionScheme motion = context.fushiMotion;
     final bool eink = isEinkTheme(context);
-    final Widget badge;
-    if (isGlassDesign(context)) {
-      final Color accent = switch (tone) {
-        FushiCardTone.error => cs.error,
-        FushiCardTone.tertiary => cs.tertiary,
-        FushiCardTone.neutral => cs.outline,
-        FushiCardTone.primary || FushiCardTone.secondary => cs.primary,
-      };
-      badge = DecoratedBox(
-        key: ValueKey<IconData>(icon),
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: accent.withValues(alpha: 0.14),
-        ),
-        child: SizedBox.square(
-          dimension: size,
-          child: Center(
-            child: FushiIcon(icon, size: size * 0.5, color: accent),
-          ),
-        ),
-      );
-    } else {
-      final Color fill = switch (tone) {
-        FushiCardTone.error => cs.error,
-        FushiCardTone.tertiary => cs.tertiary,
-        FushiCardTone.primary => cs.primary,
-        FushiCardTone.secondary => cs.secondary,
-        FushiCardTone.neutral => cs.secondaryContainer,
-      };
-      final Color onFill = switch (tone) {
-        FushiCardTone.error => cs.onError,
-        FushiCardTone.tertiary => cs.onTertiary,
-        FushiCardTone.primary => cs.onPrimary,
-        FushiCardTone.secondary => cs.onSecondary,
-        FushiCardTone.neutral => cs.onSecondaryContainer,
-      };
-      final BorderSide side = eink
-          ? BorderSide(color: cs.outline)
-          : BorderSide.none;
-      badge = DecoratedBox(
-        key: ValueKey<IconData>(icon),
-        decoration: ShapeDecoration(
-          color: eink ? Colors.transparent : fill,
-          shape: MaterialShapeBorder(
-            shape: switch (tone) {
-              FushiCardTone.error => MaterialShapes.softBurst,
-              FushiCardTone.tertiary => MaterialShapes.clover4Leaf,
-              _ => active ? MaterialShapes.cookie9Sided : MaterialShapes.sunny,
-            },
-            side: side,
-          ),
-        ),
-        child: SizedBox.square(
-          dimension: size,
-          child: Center(
-            child: FushiIcon(
-              icon,
-              size: size * 0.5,
-              color: eink ? cs.onSurface : onFill,
+    // Apple：强调色 14% 淡染圆底 + 同色字形；M3E：按色调取实色 Material 形状块
+    // （墨水屏透明底 + outline 描边）。
+    final Widget badge = KeyedSubtree(
+      key: ValueKey<IconData>(icon),
+      child: FushiSkinSwitch(
+        apple: (_) {
+          final Color accent = switch (tone) {
+            FushiCardTone.error => cs.error,
+            FushiCardTone.tertiary => cs.tertiary,
+            FushiCardTone.neutral => cs.outline,
+            FushiCardTone.primary || FushiCardTone.secondary => cs.primary,
+          };
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: accent.withValues(alpha: 0.14),
             ),
-          ),
-        ),
-      );
-    }
+            child: SizedBox.square(
+              dimension: size,
+              child: Center(
+                child: FushiIcon(icon, size: size * 0.5, color: accent),
+              ),
+            ),
+          );
+        },
+        material: (_) {
+          final Color fill = switch (tone) {
+            FushiCardTone.error => cs.error,
+            FushiCardTone.tertiary => cs.tertiary,
+            FushiCardTone.primary => cs.primary,
+            FushiCardTone.secondary => cs.secondary,
+            FushiCardTone.neutral => cs.secondaryContainer,
+          };
+          final Color onFill = switch (tone) {
+            FushiCardTone.error => cs.onError,
+            FushiCardTone.tertiary => cs.onTertiary,
+            FushiCardTone.primary => cs.onPrimary,
+            FushiCardTone.secondary => cs.onSecondary,
+            FushiCardTone.neutral => cs.onSecondaryContainer,
+          };
+          final BorderSide side = eink
+              ? BorderSide(color: cs.outline)
+              : BorderSide.none;
+          return DecoratedBox(
+            decoration: ShapeDecoration(
+              color: eink ? Colors.transparent : fill,
+              shape: MaterialShapeBorder(
+                shape: switch (tone) {
+                  FushiCardTone.error => MaterialShapes.softBurst,
+                  FushiCardTone.tertiary => MaterialShapes.clover4Leaf,
+                  _ =>
+                    active ? MaterialShapes.cookie9Sided : MaterialShapes.sunny,
+                },
+                side: side,
+              ),
+            ),
+            child: SizedBox.square(
+              dimension: size,
+              child: Center(
+                child: FushiIcon(
+                  icon,
+                  size: size * 0.5,
+                  color: eink ? cs.onSurface : onFill,
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
     return AnimatedSwitcher(
       duration: motion.spatialDefault.duration,
       transitionBuilder: (Widget child, Animation<double> animation) =>
@@ -5274,13 +5278,17 @@ class _HealthRow extends StatelessWidget {
           FushiIcon(
             ready ? Icons.check_circle_outline : Icons.schedule_outlined,
             size: 17,
-            color: isGlassDesign(context)
-                ? (ready
-                      ? appleColorsOf(context).success
-                      : appleColorsOf(context).tertiaryLabel)
-                : ready
-                ? Theme.of(context).colorScheme.primary
-                : Theme.of(context).colorScheme.outline,
+            color: fushiStyleBySkin<_HealthGlyphStyle>(
+              context,
+              material: () => _HealthGlyphStyle(
+                ready: Theme.of(context).colorScheme.primary,
+                pending: Theme.of(context).colorScheme.outline,
+              ),
+              apple: () => _HealthGlyphStyle(
+                ready: appleColorsOf(context).success,
+                pending: appleColorsOf(context).tertiaryLabel,
+              ),
+            ).of(ready: ready),
           ),
           const SizedBox(width: 8),
           Expanded(child: Text(label)),
@@ -5337,17 +5345,26 @@ class _LineCountBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
-    final bool glass = isGlassDesign(context);
-    final Color? fill = eink
-        ? null
-        : glass
-        ? appleColorsOf(context).accent.withValues(alpha: 0.14)
-        : cs.secondaryContainer;
-    final Color foreground = eink
-        ? cs.onSurface
-        : glass
-        ? appleColorsOf(context).accent
-        : cs.onSecondaryContainer;
+    final _CountBadgeStyle style = fushiStyleBySkin<_CountBadgeStyle>(
+      context,
+      // M3E：secondaryContainer 签；墨水屏无底、正文色。
+      material: () => eink
+          ? _CountBadgeStyle(fill: null, ink: cs.onSurface)
+          : _CountBadgeStyle(
+              fill: cs.secondaryContainer,
+              ink: cs.onSecondaryContainer,
+            ),
+      // Apple：强调色 14% 淡染 + 强调色字。
+      apple: () {
+        final Color accent = appleColorsOf(context).accent;
+        return _CountBadgeStyle(
+          fill: accent.withValues(alpha: 0.14),
+          ink: accent,
+        );
+      },
+    );
+    final Color? fill = style.fill;
+    final Color foreground = style.ink;
     final FushiMotionScheme motion = context.fushiMotion;
     return Semantics(
       label: '${t.game_live_lines} $count',
@@ -5497,151 +5514,165 @@ class _TexthookerLine extends ConsumerWidget {
     // 内侧 4 圆角、行间 2px 缝；悬停 / 按下 / 选中时内侧角弹簧形变，选中底
     // secondaryContainer。卡片自己就是焦点站点（键 / 焦点 id 不变）。Apple 维持
     // 独立圆角卡 + 上下 4 间距（iOS 列表无分段缝）。
-    final bool glass = isGlassDesign(context);
     final bool last = index >= count - 1;
-    return FushiCard(
+    final Widget body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                '${formatGameClockTime(line.receivedAt)} · $source'
+                '${line.textThreadLabel == null ? '' : ' · ${line.textThreadLabel}'}'
+                '${line.sourceSequence == null ? '' : ' · #${line.sourceSequence}'}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+              ),
+            ),
+            const SizedBox(width: 8),
+            // 已制卡徽章优先于音频态并列显示（样式对齐 _LineAudioChip）。
+            if (line.mined) ...<Widget>[
+              const _LineMinedChip(),
+              const SizedBox(width: 6),
+            ],
+            _LineAudioChip(
+              status: line.audioStatus,
+              backend: line.audioBackend,
+              fallbackReason: line.fallbackReason,
+            ),
+            const SizedBox(width: 4),
+            // 行内试听已配音频（用户实拍：音频就绪却听不了）。仅 hasAudio 行显示；
+            // 试听中变停止钮。样式对齐收藏星。
+            if (line.hasAudio) ...<Widget>[
+              FushiIconButton(
+                icon: previewingAudio
+                    ? Icons.stop_circle_outlined
+                    : Icons.play_circle_outline,
+                tooltip: previewingAudio
+                    ? t.game_track_preview_stop
+                    : t.game_line_preview_tooltip,
+                size: 18,
+                enabledColor: previewingAudio ? colors.primary : null,
+                focusId: FushiFocusId('game-line-preview-${line.id}'),
+                onTap: () => onPreviewAudio(line),
+              ),
+              const SizedBox(width: 4),
+            ],
+            // 逐行改音轨（BUG-1102）：自动选源在真机上会误选 BGM/旁白轨，
+            // 用户必须能对**这一句**直接指定用哪条轨重抓。
+            if (canPickTrack) ...<Widget>[
+              FushiIconButton(
+                icon: Icons.multitrack_audio_outlined,
+                tooltip: t.game_line_track_tooltip,
+                size: 18,
+                focusId: FushiFocusId('game-line-track-${line.id}'),
+                onTap: () => onPickTrack(line),
+              ),
+              const SizedBox(width: 4),
+            ],
+            // 行内补录：missing/兜底行的一键补救此前只在浮窗有入口，工作台里
+            // 用户对着红标没有任何补救手段。录音中变停止钮（收束并落定）。
+            if (canRecapture) ...<Widget>[
+              FushiIconButton(
+                icon: recapturing
+                    ? Icons.stop_circle_outlined
+                    : Icons.mic_none_outlined,
+                tooltip: recapturing
+                    ? t.game_line_recapture_stop
+                    : t.game_line_recapture,
+                size: 18,
+                enabledColor: recapturing ? colors.error : null,
+                focusId: FushiFocusId('game-line-recapture-${line.id}'),
+                onTap: () => onRecapture(line),
+              ),
+              const SizedBox(width: 4),
+            ],
+            FushiIconButton(
+              icon: Icons.copy_all_outlined,
+              tooltip: t.game_line_copy_tooltip,
+              size: 18,
+              focusId: FushiFocusId('game-line-copy-${line.id}'),
+              onTap: () => onCopy(line),
+            ),
+            const SizedBox(width: 4),
+            // 会话内存态收藏星（不落 DB）；已收藏填充金黄星，未收藏描边星。
+            FushiIconButton(
+              icon: line.favorited ? Icons.star : Icons.star_border,
+              tooltip: line.favorited
+                  ? t.game_line_unfavorite_tooltip
+                  : t.game_line_favorite_tooltip,
+              size: 18,
+              enabledColor: line.favorited ? colors.tertiary : null,
+              onTap: () => onToggleFavorite(line),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        _TexthookerLineText(
+          line: line,
+          displayText: displayText,
+          sourceOffset: sourceOffset,
+          presentation: presentation,
+          words: words,
+          style: wordStyle,
+          warningColor: colors.tertiary,
+          hintColor: colors.onSurfaceVariant,
+          onCharTap: onCharTap,
+          autoLookupCharIndex: autoLookupCharIndex,
+          autoLookupAnchorKey: autoLookupAnchorKey,
+        ),
+        // BUG-4206：backend 只在这行真有音频时才是事实；「匹配中 / 未匹配」的行
+        // 不报来源（否则一句还没配上的台词会顶着 game_resource 字样）。
+        if ((line.hasAudio && line.audioBackend != null) ||
+            line.audioResourceId != null ||
+            line.fallbackReason != null) ...<Widget>[
+          const SizedBox(height: 6),
+          Text(
+            <String>[
+              if (line.hasAudio && line.audioBackend != null)
+                line.audioBackend!,
+              if (line.audioResourceId != null) line.audioResourceId!,
+              if (line.audioDurationMs != null)
+                '${(line.audioDurationMs! / 1000).toStringAsFixed(2)}s',
+              if (line.fallbackReason != null) line.fallbackReason!,
+            ].join(' · '),
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+          ),
+        ],
+      ],
+    );
+    Widget card({
+      required bool grouped,
+      required BorderRadius? radius,
+      required EdgeInsets margin,
+    }) => FushiCard(
       key: ValueKey<String>('game-line-${line.id}'),
       selected: selected,
-      grouped: !glass,
-      borderRadius: glass
-          ? null
-          : fushiGroupedItemRadius(context, index, count),
-      margin: glass
-          ? const EdgeInsets.symmetric(vertical: 4)
-          : EdgeInsets.only(bottom: last ? 0 : fushiGroupedListGap(context)),
+      grouped: grouped,
+      borderRadius: radius,
+      margin: margin,
       focusId: FushiFocusId('game-line-${line.id}'),
       onTap: () => onSelectLine(line),
       padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  '${formatGameClockTime(line.receivedAt)} · $source'
-                  '${line.textThreadLabel == null ? '' : ' · ${line.textThreadLabel}'}'
-                  '${line.sourceSequence == null ? '' : ' · #${line.sourceSequence}'}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              // 已制卡徽章优先于音频态并列显示（样式对齐 _LineAudioChip）。
-              if (line.mined) ...<Widget>[
-                const _LineMinedChip(),
-                const SizedBox(width: 6),
-              ],
-              _LineAudioChip(
-                status: line.audioStatus,
-                backend: line.audioBackend,
-                fallbackReason: line.fallbackReason,
-              ),
-              const SizedBox(width: 4),
-              // 行内试听已配音频（用户实拍：音频就绪却听不了）。仅 hasAudio 行显示；
-              // 试听中变停止钮。样式对齐收藏星。
-              if (line.hasAudio) ...<Widget>[
-                FushiIconButton(
-                  icon: previewingAudio
-                      ? Icons.stop_circle_outlined
-                      : Icons.play_circle_outline,
-                  tooltip: previewingAudio
-                      ? t.game_track_preview_stop
-                      : t.game_line_preview_tooltip,
-                  size: 18,
-                  enabledColor: previewingAudio ? colors.primary : null,
-                  focusId: FushiFocusId('game-line-preview-${line.id}'),
-                  onTap: () => onPreviewAudio(line),
-                ),
-                const SizedBox(width: 4),
-              ],
-              // 逐行改音轨（BUG-1102）：自动选源在真机上会误选 BGM/旁白轨，
-              // 用户必须能对**这一句**直接指定用哪条轨重抓。
-              if (canPickTrack) ...<Widget>[
-                FushiIconButton(
-                  icon: Icons.multitrack_audio_outlined,
-                  tooltip: t.game_line_track_tooltip,
-                  size: 18,
-                  focusId: FushiFocusId('game-line-track-${line.id}'),
-                  onTap: () => onPickTrack(line),
-                ),
-                const SizedBox(width: 4),
-              ],
-              // 行内补录：missing/兜底行的一键补救此前只在浮窗有入口，工作台里
-              // 用户对着红标没有任何补救手段。录音中变停止钮（收束并落定）。
-              if (canRecapture) ...<Widget>[
-                FushiIconButton(
-                  icon: recapturing
-                      ? Icons.stop_circle_outlined
-                      : Icons.mic_none_outlined,
-                  tooltip: recapturing
-                      ? t.game_line_recapture_stop
-                      : t.game_line_recapture,
-                  size: 18,
-                  enabledColor: recapturing ? colors.error : null,
-                  focusId: FushiFocusId('game-line-recapture-${line.id}'),
-                  onTap: () => onRecapture(line),
-                ),
-                const SizedBox(width: 4),
-              ],
-              FushiIconButton(
-                icon: Icons.copy_all_outlined,
-                tooltip: t.game_line_copy_tooltip,
-                size: 18,
-                focusId: FushiFocusId('game-line-copy-${line.id}'),
-                onTap: () => onCopy(line),
-              ),
-              const SizedBox(width: 4),
-              // 会话内存态收藏星（不落 DB）；已收藏填充金黄星，未收藏描边星。
-              FushiIconButton(
-                icon: line.favorited ? Icons.star : Icons.star_border,
-                tooltip: line.favorited
-                    ? t.game_line_unfavorite_tooltip
-                    : t.game_line_favorite_tooltip,
-                size: 18,
-                enabledColor: line.favorited ? colors.tertiary : null,
-                onTap: () => onToggleFavorite(line),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          _TexthookerLineText(
-            line: line,
-            displayText: displayText,
-            sourceOffset: sourceOffset,
-            presentation: presentation,
-            words: words,
-            style: wordStyle,
-            warningColor: colors.tertiary,
-            hintColor: colors.onSurfaceVariant,
-            onCharTap: onCharTap,
-            autoLookupCharIndex: autoLookupCharIndex,
-            autoLookupAnchorKey: autoLookupAnchorKey,
-          ),
-          // BUG-4206：backend 只在这行真有音频时才是事实；「匹配中 / 未匹配」的行
-          // 不报来源（否则一句还没配上的台词会顶着 game_resource 字样）。
-          if ((line.hasAudio && line.audioBackend != null) ||
-              line.audioResourceId != null ||
-              line.fallbackReason != null) ...<Widget>[
-            const SizedBox(height: 6),
-            Text(
-              <String>[
-                if (line.hasAudio && line.audioBackend != null)
-                  line.audioBackend!,
-                if (line.audioResourceId != null) line.audioResourceId!,
-                if (line.audioDurationMs != null)
-                  '${(line.audioDurationMs! / 1000).toStringAsFixed(2)}s',
-                if (line.fallbackReason != null) line.fallbackReason!,
-              ].join(' · '),
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-            ),
-          ],
-        ],
+      child: body,
+    );
+    return FushiSkinSwitch(
+      material: (BuildContext context) => card(
+        grouped: true,
+        radius: fushiGroupedItemRadius(context, index, count),
+        margin: EdgeInsets.only(
+          bottom: last ? 0 : fushiGroupedListGap(context),
+        ),
+      ),
+      apple: (_) => card(
+        grouped: false,
+        radius: null,
+        margin: const EdgeInsets.symmetric(vertical: 4),
       ),
     );
   }
@@ -6129,3 +6160,23 @@ String? _ocrIssueText(GalOcrSourceIssue issue) => switch (issue) {
   GalOcrSourceIssue.recognizeFailed => t.game_ocr_issue_recognize_failed,
   GalOcrSourceIssue.recognizerUnavailable => t.game_ocr_issue_unavailable,
 };
+
+/// 健康检查行首图标色（就绪 / 未就绪）。
+@immutable
+final class _HealthGlyphStyle implements FushiSkinStyle {
+  const _HealthGlyphStyle({required this.ready, required this.pending});
+
+  final Color ready;
+  final Color pending;
+
+  Color of({required bool ready}) => ready ? this.ready : pending;
+}
+
+/// 实时台词计数签的底与字色。
+@immutable
+final class _CountBadgeStyle implements FushiSkinStyle {
+  const _CountBadgeStyle({required this.fill, required this.ink});
+
+  final Color? fill;
+  final Color ink;
+}

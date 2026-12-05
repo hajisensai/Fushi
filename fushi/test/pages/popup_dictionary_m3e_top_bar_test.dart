@@ -187,10 +187,12 @@ void main() {
       findsNothing,
       reason: '顶栏与正文之间用间距与层级区分，不画硬分隔线',
     );
-    final SourceLookupTextPanel panel = tester.widget(
-      find.byType(SourceLookupTextPanel),
+    expect(
+      SourceLookupTextPanel.tonalHighlightOf(
+        tester.element(find.byType(SourceLookupTextPanel)),
+      ),
+      isTrue,
     );
-    expect(panel.tonalHighlight, isTrue);
 
     final FushiPopupSurface card = _outerCard(tester);
     expect(card.showBorder, isFalse, reason: '移动端 M3E 浮动表面靠投影托起');
@@ -247,10 +249,12 @@ void main() {
       ),
       findsOneWidget,
     );
-    final SourceLookupTextPanel panel = tester.widget(
-      find.byType(SourceLookupTextPanel),
+    expect(
+      SourceLookupTextPanel.tonalHighlightOf(
+        tester.element(find.byType(SourceLookupTextPanel)),
+      ),
+      isFalse,
     );
-    expect(panel.tonalHighlight, isFalse);
     expect(_outerCard(tester).showBorder, isTrue);
   });
 
@@ -264,7 +268,6 @@ void main() {
           body: SourceLookupTextPanel(
             text: 'こもる',
             onLookup: (_, __, ___) {},
-            tonalHighlight: true,
             highlight: const SourceLookupHighlight(start: 0, length: 2),
           ),
         ),

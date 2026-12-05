@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/system_transparency.dart';
+import 'package:fushi/src/utils/window_caption_channel.dart';
 
 /// macOS 标准标题栏高度（逻辑像素）。`main.dart` 无条件启用透明标题栏 +
 /// full-size content view（`WindowManipulator`，Mica / vibrancy 窗口材质需要），Flutter 内容会整块
@@ -162,6 +163,19 @@ bool windowBackdropRequestedOf(BuildContext context) {
     glassDesign: isGlassDesign(context),
     reduceTransparency: SystemTransparency.reduceTransparency.value,
     highContrast: MediaQuery.maybeHighContrastOf(context) ?? false,
+  );
+}
+
+/// 按当前设计系统向原生 runner 下发系统窗口材质（Windows 11 Mica / macOS
+/// NSVisualEffectView vibrancy），[dark] 是已落定主题的明暗。根 build 每次换主题都
+/// 调一次。判据只用 [windowBackdropRequestedOf]（设计系统 + 降低透明度 + 增强对比度），
+/// 刻意不看组件材质档 [glassMaterialOf]（所有者 2026-10-13：Apple 浮层是实色、材质
+/// 钉成 off，但窗口级 Mica / vibrancy 保留）。守卫见
+/// `test/widgets/window_backdrop_decoupling_test.dart`。
+void syncWindowSystemBackdrop(BuildContext context, {required bool dark}) {
+  WindowCaptionChannel.setSystemBackdrop(
+    mica: windowBackdropRequestedOf(context),
+    dark: dark,
   );
 }
 

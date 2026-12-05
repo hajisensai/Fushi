@@ -47,6 +47,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 class PopupDictionaryPage extends ConsumerStatefulWidget {
   const PopupDictionaryPage({
@@ -904,17 +905,38 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     FushiDesignTokens tokens, {
     required double fullCardHeight,
     required double webViewOverflowHeight,
-  }) {
+  }) => FushiSkinSwitch(
     // M3E 顶部区域（MD3 设计系统；Apple 与墨水屏维持各自原样）：关闭钮并进搜索栏
     // 同一枚 tonal 胶囊，顶栏与源文本条之间不再画硬分隔线、改用间距区分，源文本条
     // 命中高亮走 primaryContainer。见 [_buildM3eSearchToolbar]。
-    final bool m3e = !isGlassDesign(context) && !isEinkTheme(context);
+    material: (BuildContext context) => _buildCardBody(
+      tokens,
+      fullCardHeight: fullCardHeight,
+      webViewOverflowHeight: webViewOverflowHeight,
+      tonalChrome: !isEinkTheme(context),
+    ),
+    apple: (_) => _buildCardBody(
+      tokens,
+      fullCardHeight: fullCardHeight,
+      webViewOverflowHeight: webViewOverflowHeight,
+      tonalChrome: false,
+    ),
+  );
+
+  /// [tonalChrome]：M3E tonal 顶部区域（关闭钮并进搜索胶囊、无硬分隔线、源文本
+  /// tonal 高亮、移动端浮卡投影）；否则是关闭钮 + 搜索栏 + 发丝分隔线的原样。
+  Widget _buildCardBody(
+    FushiDesignTokens tokens, {
+    required double fullCardHeight,
+    required double webViewOverflowHeight,
+    required bool tonalChrome,
+  }) {
     // 移动端的 app 外查词窗是全屏透明窗里的一张浮卡，投影不会被窗边裁掉：M3E 浮动
     // 表面用投影托起、去掉发丝描边。桌面独立窗贴着窗边，投影会被裁掉，仍靠描边勾
     // 轮廓（BUG-2166 / BUG-818），不动。
     final TargetPlatform platform = Theme.of(context).platform;
     final bool floatingSurface =
-        m3e &&
+        tonalChrome &&
         (platform == TargetPlatform.android || platform == TargetPlatform.iOS);
     final Widget? miningTarget = _buildMiningTargetButton();
     final Widget card = FushiPopupSurface(
@@ -929,7 +951,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
           // 关闭 X 渲染在 [SwipeDismissWrapper] 之外（不在其 Listener 子树内）——点 X 永远
           // 直接 [_close]（无滑出动画），不会因 X 落在可滑区里被横拖手势误判/连带播放滑动
           // 特效。横滑只裹搜索栏本体（拖它仍可滑出关闭，那是滑动这一触发行为本身的动画）。
-          if (widget.showSearchBar && m3e)
+          if (widget.showSearchBar && tonalChrome)
             _buildM3eSearchToolbar(tokens, miningTarget)
           else if (widget.showSearchBar)
             Row(
@@ -952,7 +974,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
                 _buildCloseButton(),
               ],
             ),
-          if (m3e)
+          if (tonalChrome)
             const SizedBox(height: 4)
           else
             FushiDividerControl(
@@ -975,7 +997,6 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
                             (widget.embedded
                                 ? kInAppSourceViewportFraction
                                 : kExternalSourceViewportFraction),
-                        tonalHighlight: m3e,
                       ),
                     Expanded(
                       child: _buildStack(
@@ -1047,16 +1068,12 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     );
   }
 
-  Widget _buildSourceRegion({
-    required double maxHeight,
-    required bool tonalHighlight,
-  }) {
+  Widget _buildSourceRegion({required double maxHeight}) {
     // key 只随请求代数变：同一原文的新请求（热复用）重建本条以重新露出被点的字；窗口
     // 尺寸变化不重建（本条订阅窗口尺寸自己重排 reveal），免得缩放窗口时逐帧重建整条。
     final Widget source = SourceLookupTextPanel(
       key: ValueKey<int>(widget.searchGeneration),
       text: _sourceLookupText,
-      tonalHighlight: tonalHighlight,
       coordinateSpaceKey: _resultStackKey,
       dictionaryHeadwordScale: _dictionaryHeadwordScale,
       highlight: _sourceHighlight,

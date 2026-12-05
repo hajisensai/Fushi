@@ -601,6 +601,8 @@ import 'package:fushi/src/mining/sentence_audio_source_text.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptivePageRoute;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart'
+    show FushiSkinStyle, fushiStyleBySkin;
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
@@ -652,6 +654,7 @@ part 'video_fushi/subtitle.part.dart';
 part 'video_fushi/controls_popover.part.dart';
 part 'video_fushi/volume_osd.part.dart';
 part 'video_fushi/apple_chrome.part.dart';
+part 'video_fushi/chrome_skin.part.dart';
 part 'video_fushi/chapter.part.dart';
 part 'video_fushi/audio_track.part.dart';
 part 'video_fushi/quality.part.dart';
@@ -1725,41 +1728,30 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   static const double _videoPlayPauseIconSizeBase = 36;
   static const double _videoControlTitleFontSizeBase = 16;
 
-  /// 按钮条触摸高度，随界面大小缩放（TODO-067）。
+  /// 按钮条触摸高度，随界面大小缩放（TODO-067）。基线按设计系统取
+  /// （[_VideoChromeSkin.buttonBarHeightBase]）。
   double get _videoButtonBarHeight =>
-      (_appleChrome
-          ? _videoButtonBarHeightBase
-          : _videoM3eButtonBarHeightBase) *
-      _videoUiScale;
+      _chromeSkin.buttonBarHeightBase * _videoUiScale;
 
   /// M3E 底栏 / 顶栏胶囊高（2026-10-06 遮挡最小化重做）：40 按钮 + 上下各 4 = 48。
   static const double _videoM3eButtonBarHeightBase = 48;
 
   /// 顶/底栏控制图标尺寸，随界面大小缩放（TODO-067）。与查词弹窗 ×appUiScale 同口径。
-  /// Apple 设计系统下取 SF Symbols 在 AVKit 控件条里的字形尺寸（24，玻璃胶囊里
-  /// 32 的 Material 字形显得笨重）；按钮命中区仍是 IconButton 的 字形 + 16。
+  /// 基线按设计系统取（[_VideoChromeSkin.controlIconSizeBase]）。
   double get _videoControlIconSize =>
-      _videoControlIconSizeBase *
-      _videoUiScale *
-      (_appleChrome
-          ? _videoAppleControlIconSizeBase / _videoControlIconSizeBase
-          : 1.0);
+      _chromeSkin.controlIconSizeBase * _videoUiScale;
 
-  /// 中央播放/暂停键尺寸，随界面大小缩放（TODO-067）。Apple 下主播放键比其余
-  /// 按钮大一档（32 vs 24），与 AVKit 底栏同一层级关系。
+  /// 中央播放/暂停键尺寸，随界面大小缩放（TODO-067）。基线按设计系统取
+  /// （[_VideoChromeSkin.playPauseIconSizeBase]）。
   double get _videoPlayPauseIconSize =>
-      _videoPlayPauseIconSizeBase *
-      _videoUiScale *
-      (_appleChrome
-          ? _videoApplePlayPauseIconSizeBase / _videoPlayPauseIconSizeBase
-          : 1.0);
+      _chromeSkin.playPauseIconSizeBase * _videoUiScale;
 
   static const double _videoAppleControlIconSizeBase = 24;
   static const double _videoApplePlayPauseIconSizeBase = 32;
 
-  /// Apple（iOS / macOS 26）设计系统下的播放器 chrome（[isGlassDesign]，墨水屏
-  /// 恒 false）。只换几何参数与叶子，控制条结构不随它增删。
-  bool get _appleChrome => isGlassDesign(context);
+  /// 播放器 chrome 的设计系统契约（[_VideoChromeSkin]：M3E 浮动工具栏 / Apple
+  /// 方案 C）。两套之间的取值与控件差异都在契约里，页面不按设计系统分支。
+  _VideoChromeSkin get _chromeSkin => _VideoChromeSkin.of(context);
 
   /// Apple：底栏玻璃胶囊把按钮行与进度条整体抬离播放区底边的量（胶囊离底
   /// [kVideoAppleChromeEdgeInset]，按钮行下沿再高出胶囊下沿
@@ -1776,9 +1768,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 抬升口径——不另开第二套几何。
   double get _floatingChromeBottomLift {
     if (!_controlsDensity.showBottomButtonBar) return 0;
-    final double target = _appleChrome
-        ? kVideoAppleChromeEdgeInset + kVideoAppleCapsuleBottomPadding
-        : _videoM3eFloatingEdgeInset;
+    final double target = _chromeSkin.floatingBottomInset;
     return _isDesktopVideoControls
         ? target
         : math.max(0, target - _videoBottomChromeBaseline);
@@ -1803,10 +1793,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       ? _floatingChromeBottomLift + _videoM3eDesktopTrackRaise
       : 0;
 
-  /// M3E 桌面细轨中线高出按钮行上沿的量（Apple / 墨水屏外的 M3E 才有）。
-  double get _videoM3eDesktopTrackRaise => _m3eChrome && _isDesktopVideoControls
-      ? 10 * _videoUiScale * _controlsDensityScale
-      : 0;
+  /// M3E 桌面细轨中线高出按钮行上沿的量（[_VideoChromeSkin.desktopTrackRaise]；
+  /// Apple 为 0）。
+  double get _videoM3eDesktopTrackRaise => _chromeSkin.desktopTrackRaise(this);
 
   /// 进度条几何推导里移动端的离底基线（[_videoBottomChromeBaseline] + 抬升）。
   double get _videoGeometryBottomBaseline =>
@@ -1822,17 +1811,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// Apple 触屏（方案 C）：进度条一行两端是时间，轨道再让出时间标签的宽
   /// （[_VideoAppleChrome._appleTouchTimeLabelReserve]）。Apple 桌面进度条在底部条
   /// 行内，不读本值。
-  double get _videoSeekBarSideInset => _appleChrome
-      ? _videoAppleButtonBarSideInset +
-            (_isDesktopVideoControls ? 0 : _appleTouchTimeLabelReserve)
-      : _videoM3eFloatingSideInset + _videoM3eSeekLaneOverhang;
+  double get _videoSeekBarSideInset => _chromeSkin.seekBarSideInset(this);
 
   /// M3E 进度条轨道相对底栏胶囊外缘的内缩量（随界面缩放）。
   double get _videoM3eSeekLaneOverhang =>
       8 * _videoUiScale * _controlsDensityScale;
-
-  /// M3E 底栏按钮行左右内缩：胶囊外缘贴 [_videoM3eFloatingSideInset]。
-  double get _videoM3eBottomBarSideInset => _videoM3eFloatingSideInset;
 
   /// M3E 桌面进度条轨道中线离进度条热区容器底缘的距离：容器被下压 overlap 骑在
   /// 按钮行上沿，轨道再抬 10 × 缩放，细轨落在底栏小胶囊上方、手柄不压胶囊。
@@ -1860,39 +1843,18 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 轨道在容器里的中线。章节刻度、缩略图预览、自动连播卡、M3E 暗角、Apple 玻璃
   /// 胶囊全部从这里取，与真实画出来的轨道同一个几何来源。
   ///
-  /// - M3E（非 Apple）：轨道由宿主 [VideoM3eSeekTrack] 画，中线走它自己用的
-  ///   [videoM3eSeekTrackCenterFromBottom]（移动端底对齐 = 底缘之上 10×缩放，桌面抬到
-  ///   底栏小胶囊上方）。
-  /// - Apple：fork 原生轨道——移动端贴容器底缘（中线 = 轨道半高），桌面在容器竖直正中。
-  double get _videoSeekBarTrackCenter {
-    final double d = _controlsDensityScale;
-    final bool desktop = _isDesktopVideoControls;
-    // Apple 桌面（方案 C）：进度条在底部单行条里，轨道中线 = 按钮行竖直正中。
-    if (_appleInlineSeekLane) {
-      return _floatingChromeBottomLift + _videoButtonBarHeight * d / 2;
-    }
-    final double inContainer;
-    if (_appleChrome) {
-      inContainer = desktop
-          ? _videoDesktopSeekBarContainerHeight * d / 2
-          : _videoSeekBarTrackHeight * d / 2;
-    } else {
-      inContainer = videoM3eSeekTrackCenterFromBottom(
-        containerHeight: _activeSeekBarContainerHeight * d,
-        scale: _videoUiScale * d,
-        alignment: Alignment.bottomCenter,
-        trackBottomInset: desktop ? _videoM3eDesktopTrackBottomInset : null,
-      );
-    }
-    return _videoSeekBarContainerBottom + inContainer;
-  }
+  /// 两套设计系统的轨道画法不同，中线由契约给（[_VideoChromeSkin.seekTrackCenter]）。
+  double get _videoSeekBarTrackCenter => _chromeSkin.seekTrackCenter(this);
 
   /// M3E 控件显示时的底部暗角高度（[VideoM3eBottomScrim]，只为压住高亮画面让白字
   /// 不发虚）：到进度条轨道上方 16 × 缩放为止，不超过进度条热区上缘——字幕避让
   /// （[_subtitleControlsBottomReserve]）按热区上缘 + 呼吸间距算，暗角因此恒在避让
-  /// 线以下、绝不压字幕。Apple / mini 档返回 0（不画）。
-  double _m3eBottomScrimHeight() {
-    if (_appleChrome || !_controlsDensity.showBottomButtonBar) return 0;
+  /// 线以下、绝不压字幕。Apple 不画（[_VideoChromeSkin.bottomScrimHeight]）。
+  double _m3eBottomScrimHeight() => _chromeSkin.bottomScrimHeight(this);
+
+  /// M3E 暗角高度本体（[_m3eBottomScrimHeight]）；mini 档返回 0（不画）。
+  double _bottomScrimHeightOverTrack() {
+    if (!_controlsDensity.showBottomButtonBar) return 0;
     final double d = _controlsDensityScale;
     final double s = _videoUiScale * d;
     final double barHeight = _videoButtonBarHeight * d;
@@ -1906,7 +1868,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// Apple：底栏按钮行左右内缩（胶囊外边距 + 8）。
-  double get _videoAppleButtonBarSideInset => kVideoAppleChromeEdgeInset + 8;
+  static const double _videoAppleButtonBarSideInset =
+      kVideoAppleChromeEdgeInset + 8;
 
   /// 移动控制条底部留白基线（BUG-184）：进度条 / 底部按钮条不贴屏幕物理底边。
   ///
@@ -1996,14 +1959,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 进度条拖动滑块尺寸，随界面大小缩放（TODO-157）。Apple 下没有滑块（iOS 26
   /// 的 scrubber 靠按住时加粗轨道反馈，见 [_videoAppleSeekBarActiveHeightBase]）。
   double get _videoSeekBarThumbSize =>
-      _appleChrome ? 0 : _videoSeekBarThumbSizeBase * _videoUiScale;
+      _chromeSkin.seekBarThumbSizeBase * _videoUiScale;
 
   /// 进度条轨道高度，随界面大小缩放（TODO-157）。Apple 下是 iOS 26 的 4pt 细轨。
   double get _videoSeekBarTrackHeight =>
-      (_appleChrome
-          ? _videoAppleSeekBarTrackHeightBase
-          : _videoSeekBarTrackHeightBase) *
-      _videoUiScale;
+      _chromeSkin.seekBarTrackHeightBase * _videoUiScale;
 
   static const double _videoAppleSeekBarTrackHeightBase = 4;
 
@@ -2096,8 +2056,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ///
   /// Apple 设计系统下恒白（AVKit：按钮字形、已播放进度、时间都是白色 label，强调色
   /// 不上播放器 chrome——玻璃 + 白字才是 iOS 26 的播放控件）。
-  Color _videoChromeAccent(ColorScheme cs) =>
-      _appleChrome ? videoChromeNeutralForeground : videoChromeAccentColor(cs);
+  Color _videoChromeAccent(ColorScheme cs) => _chromeSkin.chromeAccent(cs);
 
   /// chrome 按钮字形 / 标注的前景（底栏 ±Ns、逐帧、media_kit 自带按钮——都在悬浮
   /// 胶囊里）：与 [VideoM3eIconButton] 同一前景。M3E 走胶囊前景
@@ -2105,17 +2064,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 日间 / 深色模式，2026-10-14）；Apple 恒白（玻璃 + 白字）。强调色只留给播放键、
   /// 进度已播段 / 手柄与开关的「开」态（2026-10-06，shishamo「悬浮色彩有点怪」）。
   /// 直接压在画面上、没有胶囊垫底的裸图标不走这里（见 layout.part 的侧浮单钮）。
-  Color _videoChromeButtonForeground(ColorScheme cs) => _appleChrome
-      ? videoChromeNeutralForeground
-      : videoM3eChromeForegroundOf(context);
+  Color _videoChromeButtonForeground(ColorScheme cs) =>
+      _chromeSkin.buttonForeground(context);
 
   /// 音量 / 倍速浮层的配色：M3E（非墨水屏）取无色相中性方案
   /// （[videoM3eNeutralChromeScheme]，与悬浮胶囊同一表面）；Apple / 墨水屏仍跟主题。
-  ColorScheme _videoPopoverColorScheme(BuildContext context) {
-    final ColorScheme cs = _videoChromeColorScheme(context);
-    if (_appleChrome || isEinkTheme(context)) return cs;
-    return videoM3eNeutralChromeScheme(cs);
-  }
+  ColorScheme _videoPopoverColorScheme(BuildContext context) =>
+      _chromeSkin.popoverColorScheme(context, _videoChromeColorScheme(context));
 
   /// 顶栏标题字号，随界面大小缩放（TODO-067），与图标按钮同口径。
   double get _videoControlTitleFontSize =>
@@ -2125,18 +2080,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ///
   /// Apple：iOS 26 播放器标题是 15pt semibold 白字（headline 档），比 MD3 的 16
   /// 常规字重更紧凑、更有层级。
-  TextStyle _videoControlTitleStyle() => _appleChrome
-      ? TextStyle(
-          color: _videoChromeNeutralFg,
-          fontSize: 15 * _videoUiScale,
-          fontWeight: FontWeight.w600,
-          letterSpacing: -0.2,
-        )
-      : TextStyle(
-          // M3E：标题在顶栏胶囊里，前景跟胶囊走（日间近黑、深色近白）。
-          color: videoM3eChromeForegroundOf(context),
-          fontSize: _videoControlTitleFontSize,
-        );
+  TextStyle _videoControlTitleStyle() => _chromeSkin.titleStyle(this);
 
   Color _subtitleShadowColor(ColorScheme cs) => cs.shadow;
   // TODO-1059 方案A：字幕盒默认底色不再跟随主题 `surface`（浅色主题下近白 → 字幕
@@ -2153,14 +2097,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// ——此前取 inverseSurface，日间模式下是深色、深色模式下反而是浅色，和旁边的
   /// 胶囊 / 面板正好反着来（2026-10-14 用户：播放器不吃日间 / 深色模式）。
   /// Apple / 墨水屏保持 inverseSurface 自配对。
-  Color _osdSurfaceColor(ColorScheme cs) => _m3eChrome && !isEinkTheme(context)
-      ? videoM3eFloatingColor(cs)
-      : cs.inverseSurface.withValues(alpha: 0.82);
+  Color _osdSurfaceColor(ColorScheme cs) => _chromeSkin.osdSurface(context, cs);
 
   /// OSD 前景，与 [_osdSurfaceColor] 同一判据自配对。
-  Color _osdTextColor(ColorScheme cs) => _m3eChrome && !isEinkTheme(context)
-      ? videoM3eForeground(cs)
-      : cs.onInverseSurface;
+  Color _osdTextColor(ColorScheme cs) => _chromeSkin.osdForeground(context, cs);
 
   @override
   int? get debugPositionMs => _controller?.positionMs;
@@ -10907,7 +10847,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       message: MaterialLocalizations.of(context).showMenuTooltip,
       child: _chromeIconButton(
         // MD3 Expressive：溢出菜单用竖排 ⋮（M3 顶栏 / 底栏的溢出惯例）。
-        icon: _appleChrome ? Icons.more_horiz : Icons.more_vert,
+        icon: _chromeSkin.overflowIcon,
         onPressed: onPressed,
         desktop: desktop,
         tonal: tonal,
@@ -10952,9 +10892,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _controlsHoldSeekDrag;
   }
 
-  /// MD3 Expressive chrome 是否生效（Apple 设计系统之外的一切，含墨水屏）。
-  bool get _m3eChrome => !_appleChrome;
-
   /// MD3 Expressive 图标钮的直径：沿用旧 media_kit 按钮「字形 + 12」的命中区量级，
   /// 按钮行高（[_videoButtonBarHeight]）与字幕避让的几何不变。
   double get _m3eButtonExtent => 40 * _videoUiScale * _controlsDensityScale;
@@ -10973,38 +10910,24 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     bool selected = false,
     VideoM3eButtonTone tone = VideoM3eButtonTone.neutral,
     double? appleIconSize,
-  }) {
-    if (_appleChrome) {
-      final double size = appleIconSize ?? _videoControlIconSize;
-      final Widget glyph = FushiIcon(icon, size: size);
-      return desktop
-          ? MaterialDesktopCustomButton(
-              icon: glyph,
-              iconSize: appleIconSize,
-              onPressed: onPressed,
-            )
-          : MaterialCustomButton(
-              icon: glyph,
-              iconSize: appleIconSize,
-              onPressed: onPressed,
-            );
-    }
-    final double extent = _m3eButtonExtent;
-    return VideoM3eIconButton(
-      icon: FushiIcon(icon),
-      onPressed: onPressed,
-      extent: extent,
-      iconSize: extent * 0.54,
-      tonal: tonal,
-      selected: selected,
-      tone: tone,
-    );
-  }
+  }) => _chromeSkin.iconButton(
+    this,
+    icon: icon,
+    onPressed: onPressed,
+    desktop: desktop,
+    tonal: tonal,
+    selected: selected,
+    tone: tone,
+    glyphSize: appleIconSize,
+  );
 
   /// 状态型按钮的 tonal 强调档（M3E「中性面 + 关键处 tonal 色块」）：面板 / 列表
   /// 已打开、字幕已开 → secondary；当前句已收藏 → tertiary；其余中性。
-  VideoM3eButtonTone _videoControlItemTone(VideoControlItem item) {
-    if (!_m3eChrome) return VideoM3eButtonTone.neutral;
+  VideoM3eButtonTone _videoControlItemTone(VideoControlItem item) =>
+      _chromeSkin.itemTone(this, item);
+
+  /// [_videoControlItemTone] 的 M3E 判定（Apple 恒中性）。
+  VideoM3eButtonTone _m3eControlItemTone(VideoControlItem item) {
     final _VideoSidePanelKind? panel = _videoSidePanel.value?.kind;
     bool on;
     switch (item) {
@@ -11189,19 +11112,18 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     //
     // 标题走 ValueListenableBuilder（BUG-120）：全屏路由不随页面 setState 重建，
     // 监听 _titleNotifier 才能在全屏换集后刷新标题。
-    // Apple：标题在中段（topCenter）时与 iOS 26 播放器一样居中于两组玻璃钮之间。
-    return _topBarTitleText(
+    // 本方法只服务 M3E 顶栏（[_VideoChromeSkin.topButtonBar]）；Apple 顶栏标题见
+    // [_appleTopBarTitleText]。
+    return _m3eTopBarTitle(
       alignment: slot == VideoControlSlot.topRight
           ? AlignmentDirectional.centerEnd
-          : _appleChrome && slot == VideoControlSlot.topCenter
-          ? AlignmentDirectional.center
           : AlignmentDirectional.centerStart,
     );
   }
 
-  Widget _topBarTitleText({required AlignmentGeometry alignment}) {
-    if (_m3eChrome) return _m3eTopBarTitle(alignment: alignment);
-    // 标题不在玻璃里：Apple 控制条显隐时跟玻璃同一条进度淡（[FushiGlassPresenceFade]）。
+  /// Apple 顶栏标题（[_VideoAppleChrome._appleTopButtonBar]）。标题不在玻璃里：
+  /// 控制条显隐时跟玻璃同一条进度淡（[FushiGlassPresenceFade]）。
+  Widget _appleTopBarTitleText({required AlignmentGeometry alignment}) {
     return FushiGlassPresenceFade(
       child: Align(
         alignment: alignment,
@@ -11337,7 +11259,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 合成一颗「返回 + 标题」胶囊（遮挡最小化，2026-10-06）。用户把别的按钮放进左上、
   /// 或把标题挪走时照旧各自成胶囊。
   bool _m3eBackMergedIntoTitle(VideoControlLayout layout) {
-    if (!_m3eChrome || !_controlsDensity.showTopBar) return false;
+    if (!_controlsDensity.showTopBar) return false;
     if (_topBarTitleSlot() != VideoControlSlot.topCenter) return false;
     final List<VideoControlItem> left = layout.itemsIn(
       VideoControlSlot.topLeft,
@@ -11386,31 +11308,18 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       case VideoControlItem.playPause:
         return FushiTooltip(
           message: t.video_bottom_play_pause,
-          child: _appleChrome
-              ? _applePlayPauseButton(controller, desktop: desktop)
-              : _m3eChrome
-              ? _m3ePlayPauseButton(controller, slot: slot)
-              : desktop
-              ? MaterialDesktopPlayOrPauseButton(
-                  iconSize: _videoPlayPauseIconSize,
-                )
-              : Listener(
-                  // TODO-1059：media_kit 自带的播放/暂停按钮走它自己的 onPressed，无宿主
-                  // 续命路径。Listener 的 onPointerDown 在每次按下续命控制条，且不吞手势
-                  // （Listener 不参与手势 arena、不消费点击），按钮的播放/暂停照常触发。
-                  onPointerDown: (_) => _pokeControlsVisible(),
-                  child: MaterialPlayOrPauseButton(
-                    iconSize: _videoPlayPauseIconSize,
-                  ),
-                ),
+          child: _chromeSkin.playPauseButton(
+            this,
+            controller,
+            desktop: desktop,
+            slot: slot,
+          ),
         );
       case VideoControlItem.previousCue:
         return FushiTooltip(
           message: t.video_bottom_prev_cue,
           child: _chromeIconButton(
-            icon: _appleChrome
-                ? Icons.skip_previous
-                : Icons.keyboard_double_arrow_left_rounded,
+            icon: _chromeSkin.previousCueIcon,
             desktop: desktop,
             onPressed: () => _skipCueAndPokeControls(forward: false),
           ),
@@ -11419,9 +11328,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         return FushiTooltip(
           message: t.video_bottom_next_cue,
           child: _chromeIconButton(
-            icon: _appleChrome
-                ? Icons.skip_next
-                : Icons.keyboard_double_arrow_right_rounded,
+            icon: _chromeSkin.nextCueIcon,
             desktop: desktop,
             onPressed: () => _skipCueAndPokeControls(forward: true),
           ),
@@ -11884,13 +11791,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       );
     }
 
-    return VideoGlassSurface(
-      enabled: _appleChrome,
-      padding: items.length + disc.length > 1
-          ? EdgeInsets.symmetric(horizontal: 4 * _videoUiScale)
-          : EdgeInsets.zero,
-      child: buttonGroup(),
-    );
+    // 本方法只服务 M3E 顶栏（[_VideoChromeSkin.topButtonBar]）：按钮组外形由
+    // [VideoBarClusterStyle] 胶囊给，背后没有玻璃。
+    return buttonGroup();
   }
 
   /// [slot] / [segment] 是不是右上组挂「⋯」的最后一段（槽里没有标题时是 lead，有
@@ -12383,10 +12286,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
   }
 
-  /// M3E 浮动工具栏的胶囊外形（底栏贴底、顶栏按钮组居中）；Apple 为 null（玻璃
-  /// 胶囊另画）。
-  VideoBarClusterStyle? _m3eFloatingBarStyle({double verticalAlignment = 1}) {
-    if (!_m3eChrome) return null;
+  /// M3E 浮动工具栏的胶囊外形（底栏贴底、顶栏按钮组居中）。只服务 M3E 的顶栏 /
+  /// 底栏 / 跳转记录组（Apple 的玻璃胶囊另画，见 [_VideoAppleChrome]）。
+  VideoBarClusterStyle _m3eFloatingBarStyle({double verticalAlignment = 1}) {
     return videoM3eFloatingBarStyle(
       context,
       scale: _videoUiScale * _controlsDensityScale,
@@ -12453,23 +12355,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 底栏时间指示器，前景走 chrome 固定亮色强调色（压固定深色 scrim，不随 colorScheme）。
   Widget _bottomPositionIndicator({required bool desktop}) {
-    // Apple：AVKit 的时间是 13pt 等宽数字（tabular figures，跳秒时不左右抖），
-    // 白色 label 略降透明度，让它比按钮字形低一个层级。
-    final TextStyle style = _appleChrome
-        ? TextStyle(
-            height: 1.0,
-            fontSize: 13.0 * _videoUiScale,
-            fontWeight: FontWeight.w500,
-            color: videoChromeNeutralForeground.withValues(alpha: 0.85),
-            fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-          )
-        : TextStyle(
-            height: 1.0,
-            fontSize: 12.0 * _videoUiScale,
-            color: _videoChromeAccent(Theme.of(context).colorScheme),
-          );
+    // 本方法只服务 M3E 底栏（[_centeredBottomControlBar]）；Apple 的时间见
+    // [_VideoAppleChrome._appleTimeLabelStyle]。
+    final TextStyle style = TextStyle(
+      height: 1.0,
+      fontSize: 12.0 * _videoUiScale,
+      color: _videoChromeAccent(Theme.of(context).colorScheme),
+    );
     final Player? player = _controller?.videoController?.player;
-    if (_m3eChrome && player != null) {
+    if (player != null) {
       // MD3 Expressive：等宽数字（跳秒不左右抖）、中性前景，点按切「已播 / 剩余」
       // （偏好 [_videoTimeShowsRemaining]，见 [_toggleVideoTimeRemaining]）。
       // 时间读数是一枚 secondary tonal 小胶囊（半透明，M3E 关键处色块）；墨水屏
@@ -12557,30 +12451,57 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     required int seconds,
     required Color color,
     required VoidCallback onTap,
+  }) => _chromeSkin.seekStepButton(
+    this,
+    icon: icon,
+    label: label,
+    tooltip: tooltip,
+    forward: forward,
+    seconds: seconds,
+    color: color,
+    onTap: onTap,
+  );
+
+  /// Apple 的 seek 键视觉体（[_VideoChromeSkin.seekStepButton]）。
+  Widget _appleSeekStepGlyph({
+    required String label,
+    required String tooltip,
+    required bool forward,
+    required int seconds,
+    required Color color,
+    required VoidCallback onTap,
   }) {
     // Apple：AVKit 的 ±N 秒键是带数字的 SF 字形（gobackward.10 / goforward.30 …），
     // 不另挂文字标注；秒数 = 调用方给的 [seconds]（短步进取 seekSeconds，长步进取
     // longSeekSeconds）。
     // SF 没有对应数字字形的秒数由 [VideoAppleSeekGlyph] 在无数字圆箭头里叠数字。
-    if (_appleChrome) {
-      return FushiTooltip(
-        message: tooltip,
-        child: InkWell(
-          onTap: onTap,
-          customBorder: const CircleBorder(),
-          child: Padding(
-            padding: EdgeInsets.all(8 * _videoUiScale),
-            child: VideoAppleSeekGlyph(
-              forward: forward,
-              seconds: seconds,
-              size: _videoControlIconSize,
-              color: color,
-              semanticLabel: label,
-            ),
+    return FushiTooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        child: Padding(
+          padding: EdgeInsets.all(8 * _videoUiScale),
+          child: VideoAppleSeekGlyph(
+            forward: forward,
+            seconds: seconds,
+            size: _videoControlIconSize,
+            color: color,
+            semanticLabel: label,
           ),
         ),
-      );
-    }
+      ),
+    );
+  }
+
+  /// M3E 的 seek 键视觉体：图标 + 紧凑 `−Ns`/`+Ns` 标注。
+  Widget _m3eSeekStepLabel({
+    required IconData icon,
+    required String label,
+    required String tooltip,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
     return FushiTooltip(
       message: tooltip,
       child: InkWell(
@@ -12669,13 +12590,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final Widget controlButton = ListenableBuilder(
       listenable: _videoChromeToneListenable,
       builder: (BuildContext _, Widget? __) {
-        // M3E：倍速≠1.0 时直接显示数值 tonal 胶囊。
-        if (_m3eChrome &&
-            button == VideoControlButton.speed &&
-            (_playbackSpeed - 1.0).abs() > 0.001) {
-          return _m3eSpeedValueButton(onPressed: onPressed);
-        }
-        return _chromeIconButton(
+        Widget plain() => _chromeIconButton(
           icon: _videoControlButtonIcon(button),
           desktop: desktop,
           tone: item == null
@@ -12683,6 +12598,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               : _videoControlItemTone(item),
           onPressed: onPressed,
         );
+        // M3E：倍速≠1.0 时直接显示数值 tonal 胶囊（[_VideoChromeSkin.speedButton]）。
+        if (button == VideoControlButton.speed) {
+          return _chromeSkin.speedButton(
+            this,
+            onPressed: onPressed,
+            plain: plain,
+          );
+        }
+        return plain();
       },
     );
     if (popoverLink == null) return controlButton;
@@ -12820,13 +12744,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 那条细线承担），此时热区高必须按 0 算——否则字幕会为一条根本没画出来的
       // 进度条让出三四十像素，小窗里那是画面高度的一大截。
       // Apple 桌面（方案 C）：进度条在底部单行条里，热区不高出按钮行，只让按钮行。
-      seekBarContainerHeight:
-          _controlsDensity.showSeekBar && !_appleInlineSeekLane
-          ? _activeSeekBarContainerHeight * densityScale
+      seekBarContainerHeight: _controlsDensity.showSeekBar
+          ? _chromeSkin.standaloneSeekBarExtent(
+              this,
+              _activeSeekBarContainerHeight * densityScale,
+            )
           : 0,
-      seekBarBottomButtonBarOverlap:
-          _controlsDensity.showSeekBar && !_appleInlineSeekLane
-          ? _activeSeekBarButtonBarOverlap * densityScale
+      seekBarBottomButtonBarOverlap: _controlsDensity.showSeekBar
+          ? _chromeSkin.standaloneSeekBarExtent(
+              this,
+              _activeSeekBarButtonBarOverlap * densityScale,
+            )
           : 0,
       subtitleBreathingGap: _videoSubtitleSeekBarBreathingGap * densityScale,
       bottomChromeBaseline: _videoGeometryBottomBaseline,
@@ -14702,19 +14630,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (!left && !right) return false; // 中带：落空，交回平台分流。
     final bool forward = right;
     // MD3 Expressive：提示改成被点那一侧的涟漪（[VideoM3eDoubleTapRipple]），
-    // 取代 OSD 文字条；Apple 保持 OSD。
-    void feedback(String label) {
-      if (_m3eChrome) {
-        _doubleTapRipple.value = VideoM3eRippleEvent(
-          forward: forward,
-          label: label,
-          origin: renderObject.globalToLocal(globalPosition),
-          serial: (_doubleTapRipple.value?.serial ?? 0) + 1,
-        );
-      } else {
-        _showOsd(label, icon: forward ? Icons.fast_forward : Icons.fast_rewind);
-      }
-    }
+    // 取代 OSD 文字条；Apple 保持 OSD（[_VideoChromeSkin.doubleTapFeedback]）。
+    void feedback(String label) => _chromeSkin.doubleTapFeedback(
+      this,
+      forward: forward,
+      label: label,
+      origin: renderObject.globalToLocal(globalPosition),
+    );
 
     if (action == VideoAsbplayerConfig.kDoubleTapSubtitle) {
       // 字幕模式：双击左/右 = 跳上/下一句（无字幕段回退/前进 seekSeconds 秒，TODO-119/073）。

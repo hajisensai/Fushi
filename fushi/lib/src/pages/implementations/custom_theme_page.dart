@@ -1911,11 +1911,11 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     required double size,
     required bool squared,
   }) {
-    final bool morphs = _ThemeEditorStyle.of(context).colorBlocksMorph;
+    final _ThemeEditorStyle style = _ThemeEditorStyle.of(context);
     final FushiMotionScheme motion = context.fushiMotion;
     final Color border = Theme.of(context).colorScheme.outlineVariant;
     return SettingsSpringValue(
-      value: squared && morphs ? 1 : 0,
+      value: style.blockMorphTarget(squared: squared),
       spring: fushiExpressiveFastSpatial,
       builder: (BuildContext context, double v, Widget? _) {
         final double radius = (lerpDouble(size / 2, size * 0.3, v) ?? size / 2)
@@ -2546,12 +2546,7 @@ class _ShapeSwatch extends StatelessWidget {
         spring: fushiExpressiveFastSpatial,
         builder: (BuildContext context, double v, Widget? _) {
           final double settled = v.clamp(0.0, 1.0);
-          final double radius = !style.colorBlocksMorph
-              ? size / 2
-              : (lerpDouble(size / 2, size * 0.28, v) ?? size / 2).clamp(
-                  4.0,
-                  size / 2,
-                );
+          final double radius = style.swatchRadius(size, v);
           final BorderRadius shape = BorderRadius.circular(radius);
           return Semantics(
             selected: selected,
@@ -2573,16 +2568,11 @@ class _ShapeSwatch extends StatelessWidget {
                       color: Color.lerp(cs.outlineVariant, ring, settled)!,
                     ),
                   ),
-                  child: !style.swatchShowsCheck
-                      ? null
-                      : Opacity(
-                          opacity: settled,
-                          child: FushiIcon(
-                            FushiIcons.check,
-                            size: size * 0.5,
-                            color: check,
-                          ),
-                        ),
+                  child: style.swatchCheck(
+                    opacity: settled,
+                    size: size,
+                    color: check,
+                  ),
                 ),
               ),
             ),
@@ -2867,10 +2857,11 @@ class _ThemeEditorStyle implements FushiSkinStyle {
     required this.aiBadgeShape,
     required this.tileFill,
     required this.toneStripRadius,
-    required this.colorBlocksMorph,
+    required bool colorBlocksMorph,
     required this.swatchRing,
-    required this.swatchShowsCheck,
-  });
+    required bool swatchShowsCheck,
+  }) : _morphs = colorBlocksMorph,
+       _checks = swatchShowsCheck;
 
   factory _ThemeEditorStyle.of(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
@@ -2914,12 +2905,34 @@ class _ThemeEditorStyle implements FushiSkinStyle {
   /// 色调条圆角。
   final double toneStripRadius;
 
-  /// 色块按状态在正圆与圆角方块之间弹簧形变。
-  final bool colorBlocksMorph;
+  /// 色块按状态在正圆与圆角方块之间弹簧形变（契约内部用，调用方取
+  /// [blockMorphTarget] / [swatchRadius]）。
+  final bool _morphs;
 
   /// 色板选中描边色。
   final Color swatchRing;
 
-  /// 色板选中时打勾。
-  final bool swatchShowsCheck;
+  /// 色板选中时打勾（契约内部用，调用方取 [swatchCheck]）。
+  final bool _checks;
+
+  /// 色块形变的弹簧目标：0 = 正圆，1 = 圆角方块（[squared] 且本外观会形变）。
+  double blockMorphTarget({required bool squared}) =>
+      squared && _morphs ? 1 : 0;
+
+  /// 色板在选中进度 [v] 下的圆角：会形变时从正圆弹成圆角方块，否则恒为正圆。
+  double swatchRadius(double size, double v) => !_morphs
+      ? size / 2
+      : (lerpDouble(size / 2, size * 0.28, v) ?? size / 2).clamp(4.0, size / 2);
+
+  /// 色板选中对勾（随选中进度 [opacity] 渐显）；不打勾的外观为 null。
+  Widget? swatchCheck({
+    required double opacity,
+    required double size,
+    required Color color,
+  }) => !_checks
+      ? null
+      : Opacity(
+          opacity: opacity,
+          child: FushiIcon(FushiIcons.check, size: size * 0.5, color: color),
+        );
 }

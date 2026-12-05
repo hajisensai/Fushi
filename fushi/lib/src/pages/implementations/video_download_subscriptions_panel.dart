@@ -46,7 +46,6 @@ import 'package:fushi/src/pages/implementations/remote_subscriptions_section.dar
 import 'package:fushi/src/pages/implementations/video_download_subscription_edit_dialog.dart';
 import 'package:fushi/src/sync/app_download_host.dart' show AppSubscriptionHost;
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -782,13 +781,11 @@ class _SubscriptionChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
     final FushiCardColors? toned = tone == null
         ? null
         : fushiCardToneColors(context, tone!);
     final Color background =
-        toned?.container ??
-        (glass ? appleColorsOf(context).fill : cs.surfaceContainerHigh);
+        toned?.container ?? FushiRoleColors.of(context).neutralFill;
     final Color foreground = toned?.onContainer ?? cs.onSurfaceVariant;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -1175,11 +1172,9 @@ class _VideoDownloadSubscriptionCard extends StatelessWidget {
     final FushiTypography type = context.fushiType;
     final FushiMotionScheme motion = context.fushiMotion;
     final DateTime now = DateTime.now();
-    final bool glass = isGlassDesign(context);
-    final Color secondary = glass
-        ? appleColorsOf(context).secondaryLabel
-        : cs.onSurfaceVariant;
-    final Color accent = glass ? appleColorsOf(context).accent : cs.primary;
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final Color secondary = roles.secondaryLabel;
+    final Color accent = roles.accent;
     final List<String> strictParts = videoDownloadSubscriptionFilterSummary(
       subscription.filterJson,
     );

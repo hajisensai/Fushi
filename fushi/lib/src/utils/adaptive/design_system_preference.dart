@@ -11,6 +11,21 @@ import 'package:fushi/src/utils/system_transparency.dart';
 /// 设计系统偏好键（冻结名）：auto / material（MD3）/ glass（Apple，Cupertino）。
 const String kDesignSystemPrefKey = 'design_system';
 
+/// [kDesignSystemPrefKey] 的登记：随 Profile、进备份、跨设备同步（与登记成类型化键
+/// 之前按名字兜底的生效策略 [PrefPolicy.profile] 相同）；值是 [PrefCodec] 编码的
+/// 字符串，缺行 = auto。键名只在本文件出现一次，设计系统的偏好由设计系统层自己登记。
+const PrefKey<String> kDesignSystemPref = PrefKey<String>(
+  kDesignSystemPrefKey,
+  defaultValue: 'auto',
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 设计系统层的偏好键登记（经 `fushi_pref_registry.dart` 汇总）。
+const List<PrefKeyDef> kDesignSystemPrefKeyDefs = <PrefKeyDef>[
+  kDesignSystemPref,
+];
+
 /// 玻璃画质档位偏好键（存 [FushiGlassMaterial] 的枚举名）。旧键 `glass_material`
 /// （frosted / liquid）冻结，不读不改写。
 const String kGlassQualityPrefKey = 'glass_quality';

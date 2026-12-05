@@ -29,7 +29,6 @@ import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
@@ -358,9 +357,8 @@ class LeaderboardAvatar extends ConsumerWidget {
     final String initial = account.nickname.isEmpty
         ? '?'
         : String.fromCharCodes(account.nickname.runes.take(1));
-    // 无头像时的首字占位：中性底（MD3 surfaceContainerHigh / Apple fill），
-    // 不再是 primaryContainer 彩色圆。
-    final _AvatarFallbackStyle fallbackStyle = _AvatarFallbackStyle.of(context);
+    // 无头像时的首字占位：中性底（[FushiRoleColors.placeholderFill]），不再是
+    // primaryContainer 彩色圆。
     final Widget initialText = Text(
       initial,
       style: Theme.of(context).textTheme.titleSmall?.copyWith(
@@ -368,7 +366,7 @@ class LeaderboardAvatar extends ConsumerWidget {
       ),
     );
     final Widget fallback = ColoredBox(
-      color: fallbackStyle.fill,
+      color: FushiRoleColors.of(context).placeholderFill,
       // 大头像（大西瓜的球）首字按比例放大：仍是 titleSmall 字阶，只由
       // FittedBox 等比缩放；常规尺寸原样居中。
       child: size > 48
@@ -834,21 +832,4 @@ class _RecoveryImportDialogState extends ConsumerState<_RecoveryImportDialog> {
       ),
     );
   }
-}
-
-/// 无头像首字占位的底色契约：中性底（MD3 搜索面色阶 / Apple fill），不用彩色圆。
-@immutable
-class _AvatarFallbackStyle implements FushiSkinStyle {
-  const _AvatarFallbackStyle({required this.fill});
-
-  factory _AvatarFallbackStyle.of(BuildContext context) =>
-      fushiStyleBySkin<_AvatarFallbackStyle>(
-        context,
-        material: () => _AvatarFallbackStyle(
-          fill: FushiDesignTokens.of(context).surfaces.search,
-        ),
-        apple: () => _AvatarFallbackStyle(fill: appleColorsOf(context).fill),
-      );
-
-  final Color fill;
 }

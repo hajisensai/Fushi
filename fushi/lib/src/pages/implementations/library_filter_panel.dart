@@ -409,16 +409,88 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final MediaQueryData media = MediaQuery.of(context);
+  /// M3E 面板：surfaceContainerHigh 圆角 24、level 6 投影（墨水屏描边不投影）。
+  Widget _buildMaterialPanel(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool eink = isEinkTheme(context);
+    const BorderRadius radius = BorderRadius.all(Radius.circular(24));
+    return Material(
+      color: cs.surfaceContainerHigh,
+      surfaceTintColor: Colors.transparent,
+      elevation: eink ? 0 : 6,
+      shadowColor: cs.shadow,
+      shape: RoundedRectangleBorder(
+        borderRadius: radius,
+        side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: FushiDialogScope(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+              child: Row(
+                children: <Widget>[
+                  FushiIcon(
+                    FushiIcons.filter,
+                    color: cs.onSurfaceVariant,
+                    size: 20,
+                  ),
+                  SizedBox(width: tokens.spacing.gap + 4),
+                  Expanded(
+                    child: Text(
+                      widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: tokens.type.listTitle.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: Focus(
+                focusNode: _contentNode,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: widget.sections(context, _update),
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: FushiTextButton(
+                  key: widget.clearKey,
+                  onPressed: () => _update(widget.onClearAll),
+                  child: Text(widget.clearLabel),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final MediaQueryData media = MediaQuery.of(context);
     final Size screen = media.size;
+    final _FilterPopoverSkin skin = _FilterPopoverSkin.of(context);
 
     final double width = math.min(
-      _FilterPopoverMetrics.of(context).preferredWidth,
+      skin.preferredWidth(context),
       screen.width - _kPopoverMargin * 2,
     );
     // 锚点在右半边（页头动作）时右缘对齐锚点右缘，在左半边（chip 行里的生效
@@ -439,77 +511,7 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover> {
       0.0,
       1.0,
     );
-    const BorderRadius radius = BorderRadius.all(Radius.circular(24));
-
-    final Widget panel = FushiSkinSwitch(
-      apple: _buildApplePanel,
-      material: (BuildContext context) => Material(
-        color: cs.surfaceContainerHigh,
-        surfaceTintColor: Colors.transparent,
-        elevation: eink ? 0 : 6,
-        shadowColor: cs.shadow,
-        shape: RoundedRectangleBorder(
-          borderRadius: radius,
-          side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: FushiDialogScope(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-                child: Row(
-                  children: <Widget>[
-                    FushiIcon(
-                      FushiIcons.filter,
-                      color: cs.onSurfaceVariant,
-                      size: 20,
-                    ),
-                    SizedBox(width: tokens.spacing.gap + 4),
-                    Expanded(
-                      child: Text(
-                        widget.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: tokens.type.listTitle.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Flexible(
-                child: Focus(
-                  focusNode: _contentNode,
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: widget.sections(context, _update),
-                    ),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                child: Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: FushiTextButton(
-                    key: widget.clearKey,
-                    onPressed: () => _update(widget.onClearAll),
-                    child: Text(widget.clearLabel),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+    final Widget panel = skin.panel(context, this);
 
     Widget body = Semantics(
       role: SemanticsRole.dialog,
@@ -951,20 +953,45 @@ class LibraryActiveFilterChip extends StatelessWidget {
   }
 }
 
-/// 筛选弹出面板的度量契约：M3E 420 宽；Apple 380 宽（macOS 档随桌面缩放）。
-@immutable
-class _FilterPopoverMetrics implements FushiSkinStyle {
-  const _FilterPopoverMetrics({required this.preferredWidth});
+/// 筛选弹出面板的两套实现（样式契约）：面板外观与它的首选宽度出自同一套。
+sealed class _FilterPopoverSkin implements FushiSkinStyle {
+  const _FilterPopoverSkin();
 
-  factory _FilterPopoverMetrics.of(BuildContext context) =>
-      fushiStyleBySkin<_FilterPopoverMetrics>(
+  static _FilterPopoverSkin of(BuildContext context) =>
+      fushiStyleBySkin<_FilterPopoverSkin>(
         context,
-        material: () =>
-            const _FilterPopoverMetrics(preferredWidth: _kPopoverWidth),
-        apple: () => _FilterPopoverMetrics(
-          preferredWidth: _kApplePopoverWidth * fushiAppleMacScale(context),
-        ),
+        material: () => const _FilterPopoverMaterialSkin(),
+        apple: () => const _FilterPopoverAppleSkin(),
       );
 
-  final double preferredWidth;
+  /// 面板首选宽（再夹进窗口）。
+  double preferredWidth(BuildContext context);
+
+  /// 面板本体。
+  Widget panel(BuildContext context, _LibraryFilterPopoverState state);
+}
+
+/// M3E：420 宽的 surfaceContainerHigh 面板。
+final class _FilterPopoverMaterialSkin extends _FilterPopoverSkin {
+  const _FilterPopoverMaterialSkin();
+
+  @override
+  double preferredWidth(BuildContext context) => _kPopoverWidth;
+
+  @override
+  Widget panel(BuildContext context, _LibraryFilterPopoverState state) =>
+      state._buildMaterialPanel(context);
+}
+
+/// Apple：380 宽（macOS 档随桌面缩放）的 macOS 27 菜单面板。
+final class _FilterPopoverAppleSkin extends _FilterPopoverSkin {
+  const _FilterPopoverAppleSkin();
+
+  @override
+  double preferredWidth(BuildContext context) =>
+      _kApplePopoverWidth * fushiAppleMacScale(context);
+
+  @override
+  Widget panel(BuildContext context, _LibraryFilterPopoverState state) =>
+      state._buildApplePanel(context);
 }

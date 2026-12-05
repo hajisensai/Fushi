@@ -25,7 +25,11 @@ void main() {
   const String themeCssVarsPath = 'lib/src/utils/popup_theme_css.dart';
   const String injectionPath =
       'lib/src/pages/implementations/popup_settings_injection.dart';
-  const String appModelPath = 'lib/src/models/app_model.dart';
+  // 设计系统 class（fushi-m3e / fushi-apple …）由设计系统层生成，注入模板只拼接。
+  const String skinClassPath =
+      'lib/src/utils/adaptive/popup_document_skin.dart';
+  // 浏览器扩展的主题 map 由扩展宿主下发（不在 AppModel 上）。
+  const String appModelPath = 'lib/src/models/browser_extension_host.dart';
   const String begin = '/* @m3e-tokens:begin */';
   const String end = '/* @m3e-tokens:end */';
 
@@ -108,13 +112,15 @@ void main() {
 
   test('注入按设计系统 toggle fushi-m3e 与 fushi-reduced-motion', () {
     final String injection = read(injectionPath);
-    expect(injection, contains("classList.toggle('fushi-m3e', \$m3e)"));
+    final String skinClasses = read(skinClassPath);
+    expect(skinClasses, contains("classList.toggle('fushi-m3e', \$m3e)"));
+    expect(injection, contains('popupDocumentSkinClassJs('));
     expect(
       injection,
       contains("classList.toggle('fushi-reduced-motion', \$reducedMotion)"),
     );
     expect(
-      injection,
+      skinClasses,
       contains(
         'final bool m3e = !eink && theme.extension<FushiAppleColors>() == null;',
       ),

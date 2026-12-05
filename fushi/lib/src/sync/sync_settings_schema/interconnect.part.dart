@@ -3104,19 +3104,3 @@ class _InterconnectTextPromptDialogState
     );
   }
 }
-
-/// 互联设置在两套设计系统下的取值（页面级皮肤契约，[fushiStyleBySkin]）。
-final class _InterconnectSkin implements FushiSkinStyle {
-  const _InterconnectSkin({required this.qrCardRadius});
-
-  static _InterconnectSkin of(BuildContext context) =>
-      fushiStyleBySkin<_InterconnectSkin>(
-        context,
-        material: () =>
-            const _InterconnectSkin(qrCardRadius: FushiM3eShape.card),
-        apple: () => const _InterconnectSkin(qrCardRadius: 16),
-      );
-
-  /// 配对二维码白底卡的圆角：M3E 卡档；Apple 16。
-  final double qrCardRadius;
-}

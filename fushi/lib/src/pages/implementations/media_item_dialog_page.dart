@@ -1364,37 +1364,22 @@ class _ActionGridSection extends StatelessWidget {
     ).resolve(direction);
   }
 
-  Widget _cell(BuildContext context, int i, int cols) {
-    final DialogAction action = actions[i];
+  Widget _cell(BuildContext context, _ActionGridSkin skin, int i, int cols) {
     return FushiStaggeredEntrance(
       index: firstIndex + i,
-      child: FushiSkinSwitch(
-        apple: (_) => _AppleMenuRow(
-          icon: action.icon,
-          label: action.label,
-          onPressed: action.onPressed,
-          selected: action.selected,
-        ),
-        material: (BuildContext context) => _Md3SegmentRow(
-          icon: action.icon,
-          label: action.label,
-          onPressed: action.onPressed,
-          selected: action.selected,
-          gridCell: true,
-          borderRadius: radiusFor(
-            i,
-            actions.length,
-            cols,
-            Directionality.of(context),
-          ),
-        ),
+      child: skin.cell(
+        context,
+        actions[i],
+        segmentRadius: () =>
+            radiusFor(i, actions.length, cols, Directionality.of(context)),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final double gap = _ActionGridStyle.of(context).rowGap;
+    final _ActionGridSkin skin = _ActionGridSkin.of(context);
+    final double gap = skin.gap;
     final int cols = columns < 1 ? 1 : columns;
     final List<Widget> rows = <Widget>[];
     for (int start = 0; start < actions.length; start += cols) {
@@ -1408,7 +1393,7 @@ class _ActionGridSection extends StatelessWidget {
                 if (c > 0) SizedBox(width: gap),
                 Expanded(
                   child: start + c < actions.length
-                      ? _cell(context, start + c, cols)
+                      ? _cell(context, skin, start + c, cols)
                       : const SizedBox.shrink(),
                 ),
               ],
@@ -1422,17 +1407,7 @@ class _ActionGridSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: rows,
     );
-    // Apple：整组装进一块二级分组底的圆角面板（iOS 菜单组）；M3E 分段格直接铺。
-    return FushiSkinSwitch(
-      apple: (BuildContext context) => DecoratedBox(
-        decoration: BoxDecoration(
-          color: appleColorsOf(context).secondaryGroupedBackground,
-          borderRadius: const BorderRadius.all(Radius.circular(12)),
-        ),
-        child: Padding(padding: const EdgeInsets.all(4), child: grid),
-      ),
-      material: (_) => grid,
-    );
+    return skin.frame(context, grid);
   }
 }
 
@@ -2305,19 +2280,83 @@ class _WidePaneStyle implements FushiSkinStyle {
   final TextStyle sectionHeader;
 }
 
-/// 动作宫格的契约：行 / 列间距——M3E 分段间距，Apple 0（行连成一组菜单）。
-@immutable
-class _ActionGridStyle implements FushiSkinStyle {
-  const _ActionGridStyle({required this.rowGap});
+/// 动作宫格的两套实现（样式契约）：格子、格间距与整组外框出自同一套。
+sealed class _ActionGridSkin implements FushiSkinStyle {
+  const _ActionGridSkin();
 
-  factory _ActionGridStyle.of(BuildContext context) =>
-      fushiStyleBySkin<_ActionGridStyle>(
+  static _ActionGridSkin of(BuildContext context) =>
+      fushiStyleBySkin<_ActionGridSkin>(
         context,
-        material: () => const _ActionGridStyle(rowGap: kSettingsSegmentGap),
-        apple: () => const _ActionGridStyle(rowGap: 0),
+        material: () => const _ActionGridMaterialSkin(),
+        apple: () => const _ActionGridAppleSkin(),
       );
 
-  final double rowGap;
+  /// 行 / 列间距。
+  double get gap;
+
+  /// 一格；[segmentRadius] 是这一格在分段网格里的圆角（[_ActionGridSection.radiusFor]）。
+  Widget cell(
+    BuildContext context,
+    DialogAction action, {
+    required BorderRadius Function() segmentRadius,
+  });
+
+  /// 整组外框。
+  Widget frame(BuildContext context, Widget grid);
+}
+
+/// M3E：分段格（外圈大圆角、内侧小圆角）按分段间距直接铺。
+final class _ActionGridMaterialSkin extends _ActionGridSkin {
+  const _ActionGridMaterialSkin();
+
+  @override
+  double get gap => kSettingsSegmentGap;
+
+  @override
+  Widget cell(
+    BuildContext context,
+    DialogAction action, {
+    required BorderRadius Function() segmentRadius,
+  }) => _Md3SegmentRow(
+    icon: action.icon,
+    label: action.label,
+    onPressed: action.onPressed,
+    selected: action.selected,
+    gridCell: true,
+    borderRadius: segmentRadius(),
+  );
+
+  @override
+  Widget frame(BuildContext context, Widget grid) => grid;
+}
+
+/// Apple：菜单行连成一组（间距 0），整组装进一块二级分组底的圆角面板（iOS 菜单组）。
+final class _ActionGridAppleSkin extends _ActionGridSkin {
+  const _ActionGridAppleSkin();
+
+  @override
+  double get gap => 0;
+
+  @override
+  Widget cell(
+    BuildContext context,
+    DialogAction action, {
+    required BorderRadius Function() segmentRadius,
+  }) => _AppleMenuRow(
+    icon: action.icon,
+    label: action.label,
+    onPressed: action.onPressed,
+    selected: action.selected,
+  );
+
+  @override
+  Widget frame(BuildContext context, Widget grid) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: appleColorsOf(context).secondaryGroupedBackground,
+      borderRadius: const BorderRadius.all(Radius.circular(12)),
+    ),
+    child: Padding(padding: const EdgeInsets.all(4), child: grid),
+  );
 }
 
 /// 宫格动作形状钮的契约。M3E：56 见方 surfaceContainerHighest、圆角 18，悬停 /

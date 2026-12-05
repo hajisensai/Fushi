@@ -865,12 +865,10 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 「去掉大标题」），清空历史仍在搜索栏那一行。
   bool _mastheadHeader(BuildContext context) => shellRedesignActive(context);
 
-  /// Apple（iOS）搜索中折叠大标题：搜索区持焦或已有查询时收起，把高度让给建议与
-  /// 结果（UISearchController 搜索态隐藏导航栏大标题的同款）。只在窄屏——桌面 /
-  /// 平板的大标题不挤占结果区。独立路由不折叠：它的返回键在页头里，是 iOS 上唯一的
-  /// 出口（见 [build] 注释）。
-  bool _collapsesLargeTitle(BuildContext context) =>
-      _LookupPageSkin.of(context).collapsesLargeTitleWhileSearching &&
+  /// 窄屏根页（不是独立路由）正处在搜索态：搜索区持焦或已有查询。只在窄屏——
+  /// 桌面 / 平板的大标题不挤占结果区；独立路由的返回键在页头里，是 iOS 上唯一的
+  /// 出口（见 [build] 注释）。页头在搜索态收不收由 [_LookupPageSkin.searchHeader] 定。
+  bool _compactRootSearching(BuildContext context) =>
       !widget.showBackButton &&
       MediaQuery.sizeOf(context).width < 600 &&
       (_searchRegionFocused || _hasActiveQuery);
@@ -947,9 +945,12 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
               // 关掉侧滑，藏掉页头就等于把用户锁在查词页里。
               // MD3 窄屏同理不画页头（见 [_hidesCompactPageHeader]）。
               if (!_hidesCompactPageHeader(context) || widget.showBackButton)
-                _buildCollapsibleHeader(
-                  collapsed: _collapsesLargeTitle(context),
-                  child: _buildPageHeader(),
+                _LookupPageSkin.of(context).searchHeader(
+                  searching: _compactRootSearching(context),
+                  build: (bool collapsed) => _buildCollapsibleHeader(
+                    collapsed: collapsed,
+                    child: _buildPageHeader(),
+                  ),
                 ),
               Expanded(
                 child: DesktopContentLayout(
@@ -1185,9 +1186,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final _LookupPageSkin skin = _LookupPageSkin.of(context);
     final double horizontalPadding = tokens.spacing.page;
-    // Apple 搜索栏的「取消」：搜索中（持焦或已有查询）才滑出，点了退出搜索。
-    final bool showCancel =
-        skin.searchBarHasCancel && (_searchRegionFocused || _hasActiveQuery);
+    final bool searching = _searchRegionFocused || _hasActiveQuery;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         horizontalPadding,
@@ -1200,8 +1199,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Expanded(
-            child: _SearchFocusLift(
-              enabled: skin.searchFieldLiftsOnFocus && !isEinkTheme(context),
+            child: skin.searchFieldFrame(
+              eink: isEinkTheme(context),
               focused: _searchRegionFocused,
               child: FushiSearchField(
                 fieldKey: const ValueKey<String>(
@@ -1224,8 +1223,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                 // 墨水屏不铺 tonal 底。Apple 下没有这枚钮（与原来一致）。
                 trailing: <Widget>[
                   if (_showsHideKeyboardButton) _buildHideKeyboardButton(),
-                  if (skin.searchBarHasManageButton)
-                    FushiIconButton(
+                  ...skin.searchBarManageButton(
+                    () => FushiIconButton(
                       key: const ValueKey<String>(
                         'home_dictionary_manage_button',
                       ),
@@ -1243,6 +1242,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                       ),
                       onTap: appModel.showDictionaryMenu,
                     ),
+                  ),
                 ],
               ),
             ),
@@ -1252,20 +1252,17 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             duration: fushiMotionDuration(context, FushiMotion.short),
             curve: FushiMotion.standard,
             alignment: AlignmentDirectional.centerStart,
-            child: showCancel
-                ? Padding(
-                    padding: EdgeInsetsDirectional.only(
-                      start: tokens.spacing.gap,
-                    ),
-                    child: FushiTextButton(
-                      key: const ValueKey<String>(
-                        'home_dictionary_search_cancel',
-                      ),
-                      onPressed: _cancelSearch,
-                      child: Text(t.dialog_cancel),
-                    ),
-                  )
-                : const SizedBox.shrink(),
+            child: skin.searchCancel(
+              searching: searching,
+              build: () => Padding(
+                padding: EdgeInsetsDirectional.only(start: tokens.spacing.gap),
+                child: FushiTextButton(
+                  key: const ValueKey<String>('home_dictionary_search_cancel'),
+                  onPressed: _cancelSearch,
+                  child: Text(t.dialog_cancel),
+                ),
+              ),
+            ),
           ),
           if (_hidesCompactPageHeader(context))
             FushiIconButton(
@@ -1479,7 +1476,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   }
 
   Widget _buildRecentSearches(List<String> recents) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Widget title = _buildSectionTitle(
       t.lookup_recent_searches,
       trailing: FushiTextButton(
@@ -1488,45 +1484,56 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         child: Text(t.clear),
       ),
     );
-    if (_LookupPageSkin.of(context).recentSearchesAsChips) {
-      // MD3：建议 chip（全胶囊、tonal 面），点即查、× 删一条。
-      return Padding(
-        padding: EdgeInsets.only(bottom: tokens.spacing.gap),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            title,
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
-              child: Wrap(
-                spacing: tokens.spacing.gap,
-                runSpacing: tokens.spacing.gap,
-                children: <Widget>[
-                  for (int i = 0; i < recents.length; i++)
-                    FushiStaggeredEntrance(
-                      key: ValueKey<String>(
-                        'home_dictionary_recent_${recents[i]}',
-                      ),
-                      index: i,
-                      child: FushiPressScale(
-                        child: FushiTagChip(
-                          label: recents[i].replaceAll('\n', ' '),
-                          tone: FushiTagChipTone.surface,
-                          onTap: () => _searchRecent(recents[i]),
-                          onDeleted: () => _removeRecentSearch(recents[i]),
-                        ),
+    // 设计系统在根上分派：MD3 建议 chip，Apple inset grouped 行。
+    return FushiSkinSwitch(
+      material: (_) => _buildRecentSearchChips(recents, title),
+      apple: (_) => _buildRecentSearchRows(recents, title),
+    );
+  }
+
+  /// MD3 最近搜索：建议 chip（全胶囊、tonal 面），点即查、× 删一条。
+  Widget _buildRecentSearchChips(List<String> recents, Widget title) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    return Padding(
+      padding: EdgeInsets.only(bottom: tokens.spacing.gap),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          title,
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
+            child: Wrap(
+              spacing: tokens.spacing.gap,
+              runSpacing: tokens.spacing.gap,
+              children: <Widget>[
+                for (int i = 0; i < recents.length; i++)
+                  FushiStaggeredEntrance(
+                    key: ValueKey<String>(
+                      'home_dictionary_recent_${recents[i]}',
+                    ),
+                    index: i,
+                    child: FushiPressScale(
+                      child: FushiTagChip(
+                        label: recents[i].replaceAll('\n', ' '),
+                        tone: FushiTagChipTone.surface,
+                        onTap: () => _searchRecent(recents[i]),
+                        onDeleted: () => _removeRecentSearch(recents[i]),
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
-          ],
-        ),
-      );
-    }
-    // Apple：inset grouped 最近搜索——时钟图标 + 词，左滑删除一条，标题行「清除」
-    // 清空全部（键盘 / 手柄删除走它）。
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Apple 最近搜索：inset grouped——时钟图标 + 词，左滑删除一条，标题行「清除」
+  /// 清空全部（键盘 / 手柄删除走它）。
+  Widget _buildRecentSearchRows(List<String> recents, Widget title) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final FushiAppleColors apple = appleColorsOf(context);
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
     final List<String> rows = recents
@@ -1640,10 +1647,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     // 设计系统在根上分派：Apple 一套（inset grouped + 色点 + Apple 菜单），M3E
     // 重设计外壳是色条行，旧外壳 / 墨水屏是分段分组行。三者的数据与动作都来自
     // [_historyRowData]。
-    final bool insetGrouped = _LookupPageSkin.of(
-      context,
-    ).historyAsInsetGroupedRows;
-    final bool collage = !insetGrouped && shellRedesignActive(context);
+    final bool collage = shellRedesignActive(context);
     final int count = historyResults.length;
     final EdgeInsets margin = EdgeInsets.symmetric(
       horizontal: tokens.spacing.page,
@@ -1669,8 +1673,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
           final int row = index - 1;
           final DictionarySearchResult result = historyResults[row];
           final LookupHistoryRowData data = _historyRowData(result);
-          if (insetGrouped) {
-            return AppleLookupHistoryRow(
+          return FushiSkinSwitch(
+            apple: (_) => AppleLookupHistoryRow(
               key: ValueKey<String>(
                 'home_dictionary_history_${row}_${data.term}',
               ),
@@ -1678,51 +1682,67 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
               index: row,
               count: count,
               margin: margin,
-            );
-          }
-          if (collage) {
-            // 重设计外壳的查词历史（设计稿 #lookup L1）：左侧按词取色的色条、完整
-            // 词形（不截断）、写法 / 读音、行尾命中词典数，悬停 / 聚焦露出「⋯」。
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                tokens.spacing.page,
-                0,
-                tokens.spacing.page,
-                2,
-              ),
-              child: LookupHistoryCollageRow(
-                key: ValueKey<String>(
-                  'home_dictionary_history_${row}_${data.term}',
-                ),
-                term: data.term,
-                subtitle: data.subtitle('・'),
-                dictionaryCount: data.dictionaryCount,
-                selected: data.selected,
-                onOpen: data.onOpen,
-                onFavorite: data.onFavorite,
-                onRemove: data.onRemove,
-              ),
-            );
-          }
-          // M3E 分段分组：titleMedium 词 + bodySmall 读音，行尾 tonal 计数胶囊；
-          // 没有箭头（整行可点，状态层 / 选中 secondaryContainer + 形变由分段外壳
-          // 负责）；悬停 / 聚焦时行尾露出「⋯」（收藏 / 移出历史）。
-          return FushiGroupedListItem(
-            index: row,
-            count: count,
-            margin: margin,
-            selected: data.selected,
-            onTap: data.onOpen,
-            child: _LookupHistoryRow(
-              term: data.term,
-              subtitle: data.subtitle('  '),
-              dictionaryCount: data.dictionaryCount,
-              selected: data.selected,
-              onFavorite: data.onFavorite,
-              onRemove: data.onRemove,
+            ),
+            material: (_) => _buildMaterialHistoryRow(
+              data,
+              row: row,
+              count: count,
+              margin: margin,
+              collage: collage,
             ),
           );
         }),
+      ),
+    );
+  }
+
+  /// M3E 查词历史行：重设计外壳（[collage]）是色条行，旧外壳 / 墨水屏是分段分组行。
+  Widget _buildMaterialHistoryRow(
+    LookupHistoryRowData data, {
+    required int row,
+    required int count,
+    required EdgeInsets margin,
+    required bool collage,
+  }) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    if (collage) {
+      // 重设计外壳的查词历史（设计稿 #lookup L1）：左侧按词取色的色条、完整
+      // 词形（不截断）、写法 / 读音、行尾命中词典数，悬停 / 聚焦露出「⋯」。
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          tokens.spacing.page,
+          0,
+          tokens.spacing.page,
+          2,
+        ),
+        child: LookupHistoryCollageRow(
+          key: ValueKey<String>('home_dictionary_history_${row}_${data.term}'),
+          term: data.term,
+          subtitle: data.subtitle('・'),
+          dictionaryCount: data.dictionaryCount,
+          selected: data.selected,
+          onOpen: data.onOpen,
+          onFavorite: data.onFavorite,
+          onRemove: data.onRemove,
+        ),
+      );
+    }
+    // M3E 分段分组：titleMedium 词 + bodySmall 读音，行尾 tonal 计数胶囊；
+    // 没有箭头（整行可点，状态层 / 选中 secondaryContainer + 形变由分段外壳
+    // 负责）；悬停 / 聚焦时行尾露出「⋯」（收藏 / 移出历史）。
+    return FushiGroupedListItem(
+      index: row,
+      count: count,
+      margin: margin,
+      selected: data.selected,
+      onTap: data.onOpen,
+      child: _LookupHistoryRow(
+        term: data.term,
+        subtitle: data.subtitle('  '),
+        dictionaryCount: data.dictionaryCount,
+        selected: data.selected,
+        onFavorite: data.onFavorite,
+        onRemove: data.onRemove,
       ),
     );
   }
@@ -2134,11 +2154,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                   ),
                   child: SourceLookupTextPanel(
                     text: _sourceLookupText,
-                    // 与下方结果 WebView 同一口径：Material（非玻璃 / 非墨水屏）挂
-                    // html.fushi-m3e，卡内命中走 primaryContainer，本条同色。
-                    tonalHighlight:
-                        _LookupPageSkin.of(context).sourceTextTonalHighlight &&
-                        !isEinkTheme(context),
                     dictionaryHeadwordScale:
                         appModel.prefsRepo.dictionaryFontSize /
                         appModel.prefsRepo.defaultDictionaryFontSize,
@@ -2875,27 +2890,29 @@ sealed class _LookupPageSkin implements FushiSkinStyle {
         apple: () => const _LookupPageAppleSkin(),
       );
 
-  /// 搜索中折叠大标题（iOS UISearchController 搜索态隐藏导航栏大标题的同款）。
-  bool get collapsesLargeTitleWhileSearching;
+  /// 页头在搜索态（[searching]：窄屏根页、搜索区持焦或已有查询）的形态，[build]
+  /// 按「收起」建页头。
+  Widget searchHeader({
+    required bool searching,
+    required Widget Function(bool collapsed) build,
+  });
 
-  /// 搜索栏右侧滑出「取消」（iOS）。
-  bool get searchBarHasCancel;
+  /// 包住搜索栏（[child]）的那一层：持焦时的抬升效果。
+  Widget searchFieldFrame({
+    required bool eink,
+    required bool focused,
+    required Widget child,
+  });
 
-  /// 搜索区持焦时浮起（M3E）。
-  bool get searchFieldLiftsOnFocus;
+  /// 搜索栏尾部的词典管理钮（[build] 建钮）。
+  List<Widget> searchBarManageButton(Widget Function() build);
 
-  /// 搜索栏尾部一枚直达词典管理的 tonal 圆钮（M3E）；Apple 把词典管理放在页头
-  /// 动作里（[headerManageActions]）。
-  bool get searchBarHasManageButton;
-
-  /// 最近搜索画成建议 chip（M3E）；Apple 是 inset grouped 列表。
-  bool get recentSearchesAsChips;
-
-  /// 查词历史画成 Apple inset grouped 行（色点 + Apple 菜单）。
-  bool get historyAsInsetGroupedRows;
-
-  /// 原文面板的命中走 M3E tonal 高亮（与结果 WebView 的 html.fushi-m3e 同口径）。
-  bool get sourceTextTonalHighlight;
+  /// 搜索栏右侧的「取消」（[build] 建钮）；[searching] = 持焦或已有查询。结构恒定：
+  /// 外面的 AnimatedSize 一直在，这里只给钮或零尺寸。
+  Widget searchCancel({
+    required bool searching,
+    required Widget Function() build,
+  });
 
   /// 空态的占位图标；null = M3E 的「粘贴剪贴板查词」空态（墨水屏除外）。
   IconData? idlePlaceholderIcon({required bool eink});
@@ -2917,26 +2934,32 @@ sealed class _LookupPageSkin implements FushiSkinStyle {
 final class _LookupPageMaterialSkin extends _LookupPageSkin {
   const _LookupPageMaterialSkin();
 
+  /// M3E 页头不随搜索收起。
   @override
-  bool get collapsesLargeTitleWhileSearching => false;
+  Widget searchHeader({
+    required bool searching,
+    required Widget Function(bool collapsed) build,
+  }) => build(false);
+
+  /// 持焦时 spring 微放大 + level2 投影（[_SearchFocusLift]）；墨水屏不套。
+  @override
+  Widget searchFieldFrame({
+    required bool eink,
+    required bool focused,
+    required Widget child,
+  }) => _SearchFocusLift(enabled: !eink, focused: focused, child: child);
+
+  /// SearchBar 尾部一枚 tonal 圆钮直达词典管理（导入 / 排序 / 启用）。
+  @override
+  List<Widget> searchBarManageButton(Widget Function() build) => <Widget>[
+    build(),
+  ];
 
   @override
-  bool get searchBarHasCancel => false;
-
-  @override
-  bool get searchFieldLiftsOnFocus => true;
-
-  @override
-  bool get searchBarHasManageButton => true;
-
-  @override
-  bool get recentSearchesAsChips => true;
-
-  @override
-  bool get historyAsInsetGroupedRows => false;
-
-  @override
-  bool get sourceTextTonalHighlight => true;
+  Widget searchCancel({
+    required bool searching,
+    required Widget Function() build,
+  }) => const SizedBox.shrink();
 
   @override
   IconData? idlePlaceholderIcon({required bool eink}) =>
@@ -2964,26 +2987,32 @@ final class _LookupPageMaterialSkin extends _LookupPageSkin {
 final class _LookupPageAppleSkin extends _LookupPageSkin {
   const _LookupPageAppleSkin();
 
+  /// 搜索中折叠大标题，把高度让给建议与结果（iOS UISearchController 搜索态隐藏导航栏
+  /// 大标题的同款）。
   @override
-  bool get collapsesLargeTitleWhileSearching => true;
+  Widget searchHeader({
+    required bool searching,
+    required Widget Function(bool collapsed) build,
+  }) => build(searching);
 
   @override
-  bool get searchBarHasCancel => true;
+  Widget searchFieldFrame({
+    required bool eink,
+    required bool focused,
+    required Widget child,
+  }) => child;
 
+  /// iOS 搜索栏右侧只留「取消」，词典管理在页头动作里（[headerManageActions]）。
   @override
-  bool get searchFieldLiftsOnFocus => false;
+  List<Widget> searchBarManageButton(Widget Function() build) =>
+      const <Widget>[];
 
+  /// iOS 搜索栏的「取消」：搜索中才滑出，点了退出搜索。
   @override
-  bool get searchBarHasManageButton => false;
-
-  @override
-  bool get recentSearchesAsChips => false;
-
-  @override
-  bool get historyAsInsetGroupedRows => true;
-
-  @override
-  bool get sourceTextTonalHighlight => false;
+  Widget searchCancel({
+    required bool searching,
+    required Widget Function() build,
+  }) => searching ? build() : const SizedBox.shrink();
 
   @override
   IconData? idlePlaceholderIcon({required bool eink}) => CupertinoIcons.search;

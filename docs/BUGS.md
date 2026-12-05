@@ -37,13 +37,14 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5130 条。点号进各自文件。
+> 共 5131 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5871](bugs/BUG-5871-skin-ratchet-misses-ctor-param-and-trait-set.md) | 🚧 | 🚧 | skin-ratchet-misses-ctor-param-and-trait-set |
 | [BUG-5870](bugs/BUG-5870-app-icon-probe-sync-notify-in-build.md) | 🚧 | 🚧 | 应用图标网格 initState 在 Windows 上同步改全局 appIconCustomSupported，构建期触发 ListenableBuilder 重建（settings_schema_coverage 本机红） |
 | [BUG-5869](bugs/BUG-5869-app-icon-probe-notifies-during-build.md) | 🚧 | 🚧 | app-icon-probe-notifies-during-build |
-| [BUG-5868](bugs/BUG-5868-o2-video-page-skin-branches.md) | 🚧 | 🚧 | o2-video-page-skin-branches |
+| [BUG-5868](bugs/BUG-5868-o2-video-page-skin-branches.md) | ✅ | ✅ | o2-video-page-skin-branches |
 | [BUG-5867](bugs/BUG-5867-skin-contract-bool-escape.md) | 🚧 | ✅ | skin-contract-bool-escape |
 | [BUG-5866](bugs/BUG-5866-skin-ratchet-misses-contract-enum-compare.md) | 🚧 | 🚧 | skin-ratchet-misses-contract-enum-compare |
 | [BUG-5865](bugs/BUG-5865-db-close-yields-before-seal.md) | ✅ | ✅ | db-close-yields-before-seal |

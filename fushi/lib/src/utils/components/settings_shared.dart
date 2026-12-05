@@ -35,6 +35,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/components/fushi_focusable.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_option_selection_page.dart';
@@ -486,18 +487,13 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
                   style: tokens.type.metadata,
                 ),
               ),
-            AnimatedRotation(
-              // 玻璃：iOS 披露箭头 chevron_forward 展开时转到朝下（1/4 圈）。
-              turns: expanded ? (glassDesign ? 0.25 : 0.5) : 0.0,
+            FushiDisclosureChevron(
+              expanded: expanded,
               // eink 下动画归零（连续重绘=残影），箭头直接跳到目标朝向。
               duration: fushiMotionDuration(context, FushiMotion.short),
-              child: glassDesign
-                  ? const FushiAppleChevron()
-                  : FushiIcon(
-                      Icons.expand_more,
-                      size: 22,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+              materialIcon: Icons.expand_more,
+              materialSize: 22,
+              materialColor: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ],
         ),
@@ -879,6 +875,7 @@ class AdaptiveSettingsRow extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.controlBelow = false,
+    this.actionBelowOnTouch = false,
     this.trailingFlexible = false,
     this.trailingWidth,
     this.titleMaxLines,
@@ -965,6 +962,11 @@ class AdaptiveSettingsRow extends StatelessWidget {
   final VoidCallback? onTap;
   final bool controlBelow;
 
+  /// [trailing] 是状态行的动作按钮：iOS「设置」触屏档把它换到标题下方；macOS 系统
+  /// 设置（Apple 桌面档）与 MD3（Android 16 设置）留在行右侧（窄到放不下时行照常
+  /// 自己堆叠）。按设计系统换位由本组件定，调用方只声明「这是动作按钮」。
+  final bool actionBelowOnTouch;
+
   /// When true (and [controlBelow] is false), [trailing] is hosted as a
   /// `Flexible(fit: loose)` child of the inline Row instead of a non-flex one,
   /// so it receives BOUNDED main-axis constraints. Use this for an intrinsically
@@ -987,6 +989,11 @@ class AdaptiveSettingsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool controlBelow =
+        this.controlBelow ||
+        (actionBelowOnTouch &&
+            isGlassDesign(context) &&
+            !FushiAppleMetrics.of(context).desktop);
     // 「玻璃」：分组里一行「标题 + 输入框」的设置行就是 iOS / macOS 的表单行——
     // 标题交给字段（iOS 写法① 当占位 / 写法② 左标题；macOS 左标题 + 右输入框），
     // 说明排在行内下方，不再是「标题在上 + 下面一个填充框」的 M3E 表单写法。

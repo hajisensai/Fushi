@@ -20,7 +20,7 @@ void main() {
   ).readAsStringSync();
   // BUG-2434：弹窗覆盖主题的决策已抽成纯函数，断言面跟着搬到这里。
   final String popupTheme = File(
-    'lib/src/pages/implementations/dictionary_popup_theme.dart',
+    'lib/src/utils/adaptive/dictionary_popup_theme.dart',
   ).readAsStringSync();
 
   test('词典弹窗：配色即 app ColorScheme，不 fromSeed(纸色)、不叠纸色梯度', () {

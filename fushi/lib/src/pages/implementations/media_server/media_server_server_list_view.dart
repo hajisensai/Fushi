@@ -24,7 +24,6 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -563,7 +562,7 @@ class _ServerRow extends StatelessWidget {
     const double badge = 40;
     final double rowPad = tokens.spacing.rowHorizontal;
     final TextStyle secondary = tokens.type.metadata.copyWith(
-      color: _ServerRowStyle.of(context).metadataColor,
+      color: FushiRoleColors.of(context).secondaryLabel,
     );
     return FushiGroupedListItem(
       index: index,
@@ -711,23 +710,4 @@ class _PlainListHeader extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 服务器行的样式契约：副行（账号 / 地址）色——Apple secondaryLabel，M3E 沿用
-/// metadata 字阶默认色。
-@immutable
-class _ServerRowStyle implements FushiSkinStyle {
-  const _ServerRowStyle({required this.metadataColor});
-
-  factory _ServerRowStyle.of(BuildContext context) =>
-      fushiStyleBySkin<_ServerRowStyle>(
-        context,
-        material: () => const _ServerRowStyle(metadataColor: null),
-        apple: () => _ServerRowStyle(
-          metadataColor: appleColorsOf(context).secondaryLabel,
-        ),
-      );
-
-  /// null = 字阶默认色。
-  final Color? metadataColor;
 }

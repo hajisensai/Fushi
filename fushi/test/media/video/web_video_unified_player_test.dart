@@ -159,7 +159,12 @@ void main() {
         'bool _webHostingAvailable(',
       );
       expect(chip, isNot(contains('widget.webSite != null')));
-      expect(chip, contains('WebVideoModeChip('));
+      // 档位标识两套外观（M3E 实心 / Apple 由玻璃胶囊供底）出自 chrome 契约。
+      expect(chip, contains('_chromeSkin.webModeChip('));
+      final String skin = File(
+        'lib/src/pages/implementations/video_fushi/chrome_skin.part.dart',
+      ).readAsStringSync();
+      expect('WebVideoModeChip('.allMatches(skin).length, 2);
       // M3E 顶栏与 Apple 右上玻璃胶囊都挂同一枚档位标识。
       expect(chip, contains('Widget? _webHostingTopBarButton('));
       expect(

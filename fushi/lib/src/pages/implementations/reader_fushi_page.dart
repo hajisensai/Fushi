@@ -67,7 +67,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
         kDictionaryPopupTopActionIconSize;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart'
     show DictionaryPopupInputSpec, withPopupArrowPageTurnKeys;
-import 'package:fushi/src/pages/implementations/dictionary_popup_theme.dart';
+import 'package:fushi/src/utils/adaptive/dictionary_popup_theme.dart';
 import 'package:fushi/src/pages/implementations/kavita/kavita_progress_conflict_dialog.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -2698,7 +2698,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                 row: bookRow,
                 extractDir: extractDir,
                 database: db,
-                manager: () => appModelNoUpdate.onlineSourcesHost.lnReaderManager,
+                manager: () =>
+                    appModelNoUpdate.onlineSourcesHost.lnReaderManager,
               ),
             );
         return retrier == null ? null : _createOnlineMissingImages(retrier);

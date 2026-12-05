@@ -112,10 +112,17 @@ void main() {
     expect(await _requestedUnder(tester, glassDesign: true), isFalse);
   });
 
-  test('main.dart 的 setSystemBackdrop 接的是窗口材质判据，不是组件材质档', () {
-    final String src = File('lib/main.dart').readAsStringSync();
+  test('系统窗口材质下发接的是窗口材质判据，不是组件材质档', () {
+    expect(
+      File('lib/main.dart').readAsStringSync(),
+      contains('syncWindowSystemBackdrop('),
+      reason: 'main.dart 必须经设计系统层下发系统窗口材质',
+    );
+    final String src = File(
+      'lib/src/utils/adaptive/adaptive_platform.dart',
+    ).readAsStringSync();
     final int call = src.indexOf('WindowCaptionChannel.setSystemBackdrop(');
-    expect(call, isNot(-1), reason: 'main.dart 必须下发系统窗口材质');
+    expect(call, isNot(-1), reason: 'syncWindowSystemBackdrop 必须下发系统窗口材质');
     final int end = src.indexOf(');', call);
     final String args = src.substring(call, end);
     expect(args, contains('mica: windowBackdropRequestedOf(context)'));

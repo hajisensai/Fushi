@@ -16,7 +16,7 @@
 /// （首屏主角卡自己就有这颗主按钮，首屏不重复）。
 ///
 /// Apple（iOS 26 / macOS 26 HIG）：没有 FAB 这个控件——「继续」只走主角卡封面行
-/// 本身（[HomeChromeSkin.resumeFabEnabled] 为 false，列表底部也不再为 FAB 让位）；头像是
+/// 本身（[HomeChromeSkin.resumeFab] 为 null，列表底部也不再为 FAB 让位）；头像是
 /// 导航栏里的纯圆账户钮，栏高随 [fushiAppleFloatingExtent]（桌面 36 / 移动 44）。
 library;
 
@@ -62,8 +62,12 @@ sealed class HomeChromeSkin implements FushiSkinStyle {
   /// [fushiAppleFloatingExtent]（与 Apple 分组玻璃胶囊同高）。
   double toolbarHeight(BuildContext context);
 
-  /// 「继续」FAB 是否存在：Apple 没有 FAB（主操作留在主角卡封面行）。
-  bool get resumeFabEnabled;
+  /// 「继续」FAB（[build] 造出摆好位置的 FAB）；Apple 没有 FAB（主操作留在主角卡
+  /// 封面行），为 null。
+  Widget? resumeFab(Widget Function() build);
+
+  /// 列表底部为 FAB 预留的高度；没有 FAB 时为 0。
+  double get fabClearance;
 }
 
 final class _HomeMaterialChrome extends HomeChromeSkin {
@@ -73,7 +77,10 @@ final class _HomeMaterialChrome extends HomeChromeSkin {
   double toolbarHeight(BuildContext context) => kHomeToolbarHeight;
 
   @override
-  bool get resumeFabEnabled => true;
+  Widget? resumeFab(Widget Function() build) => build();
+
+  @override
+  double get fabClearance => kHomeFabClearance;
 }
 
 final class _HomeAppleChrome extends HomeChromeSkin {
@@ -84,7 +91,10 @@ final class _HomeAppleChrome extends HomeChromeSkin {
       fushiAppleFloatingExtent(context);
 
   @override
-  bool get resumeFabEnabled => false;
+  Widget? resumeFab(Widget Function() build) => null;
+
+  @override
+  double get fabClearance => 0;
 }
 
 /// 内容列表顶部要让出的高度（栏 + 上留白），按当前设计系统的栏高。
@@ -93,7 +103,7 @@ double homeToolbarExtent(BuildContext context) =>
 
 /// 列表底部为 FAB 预留的高度；没有 FAB 时不留。
 double homeFabClearance(BuildContext context) =>
-    HomeChromeSkin.of(context).resumeFabEnabled ? kHomeFabClearance : 0;
+    HomeChromeSkin.of(context).fabClearance;
 
 /// 同一方向累计滚过这么多才切换显隐，避免手指微抖导致栏来回闪。
 const double _kRevealHysteresis = 24;

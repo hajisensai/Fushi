@@ -367,48 +367,11 @@ class HomeWidgetFigure extends StatelessWidget {
         : (style?.foreground ?? tokens.surfaces.onSurface);
     final Color muted = style?.muted ?? tokens.surfaces.onVariant;
     final String? u = unit;
-    if (!poster && _FrameSkin.of(context).figureInSystemType) {
-      // Apple（Health 摘要卡）：大数字 label 粗体、单位 secondaryLabel semibold。
-      final FushiAppleColors a = appleColorsOf(context);
-      final FushiAppleMetrics m = FushiAppleMetrics.of(context);
-      final double bodyLineHeight =
-          Theme.of(context).textTheme.bodyLarge?.height ?? 1.25;
-      final double valueSize =
-          (m.desktop ? (large ? 28 : 22) : (large ? 34 : 28)) * m.scale;
-      return FittedBox(
-        fit: BoxFit.scaleDown,
-        alignment: AlignmentDirectional.centerStart,
-        child: Text.rich(
-          TextSpan(
-            children: <InlineSpan>[
-              TextSpan(
-                text: value,
-                style: appleTextStyle(
-                  context,
-                  size: valueSize,
-                  weight: FontWeight.w700,
-                  height: 1.1,
-                  color: a.label,
-                ),
-              ),
-              if (u != null)
-                TextSpan(
-                  text: ' $u',
-                  // 单位沿用 bodyLarge 的行高（与数字同一行盒）。
-                  style: appleTextStyle(
-                    context,
-                    size: m.subtitleSize,
-                    weight: FontWeight.w600,
-                    height: bodyLineHeight,
-                    color: a.secondaryLabel,
-                  ),
-                ),
-            ],
-          ),
-          maxLines: 1,
-          softWrap: false,
-        ),
-      );
+    if (!poster) {
+      final Widget? figure = _FrameSkin.of(
+        context,
+      ).systemFigure(context, value: value, unit: u, large: large);
+      if (figure != null) return figure;
     }
     final FushiTypography type = context.fushiType;
     final TextStyle role = large ? type.displaySmall : type.headlineMedium;
@@ -643,9 +606,14 @@ sealed class _FrameSkin implements FushiSkinStyle {
   /// 小标题与正文的间距。
   double get headerGap;
 
-  /// 大数字走系统字号（Apple Health 摘要卡：label 粗体 + secondaryLabel 单位）；
-  /// M3E 走 display / headline 字阶。
-  bool get figureInSystemType;
+  /// 非海报大数字按系统字号排好的整块（Apple Health 摘要卡：label 粗体 +
+  /// secondaryLabel 单位）；null = 走调用方的 display / headline 字阶（M3E）。
+  Widget? systemFigure(
+    BuildContext context, {
+    required String value,
+    required String? unit,
+    required bool large,
+  });
 
   /// 卡面（[onTap] 为 null 时不可点）。
   Widget sectionCard(
@@ -686,8 +654,14 @@ final class _FrameMaterialSkin extends _FrameSkin {
   @override
   double get headerGap => kHomeWidgetHeaderGap;
 
+  /// M3E 大数字走 display / headline 字阶（由调用方排）。
   @override
-  bool get figureInSystemType => false;
+  Widget? systemFigure(
+    BuildContext context, {
+    required String value,
+    required String? unit,
+    required bool large,
+  }) => null;
 
   /// 与原 `_sectionCard` 同口径（墨水屏描边）。
   @override
@@ -761,8 +735,56 @@ final class _FrameAppleSkin extends _FrameSkin {
   @override
   double get headerGap => kHomeWidgetAppleHeaderGap;
 
+  /// Apple（Health 摘要卡）：大数字 label 粗体、单位 secondaryLabel semibold。
   @override
-  bool get figureInSystemType => true;
+  Widget? systemFigure(
+    BuildContext context, {
+    required String value,
+    required String? unit,
+    required bool large,
+  }) {
+    final String? u = unit;
+    final FushiAppleColors a = appleColorsOf(context);
+    final FushiAppleMetrics m = FushiAppleMetrics.of(context);
+    final double bodyLineHeight =
+        Theme.of(context).textTheme.bodyLarge?.height ?? 1.25;
+    final double valueSize =
+        (m.desktop ? (large ? 28 : 22) : (large ? 34 : 28)) * m.scale;
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: AlignmentDirectional.centerStart,
+      child: Text.rich(
+        TextSpan(
+          children: <InlineSpan>[
+            TextSpan(
+              text: value,
+              style: appleTextStyle(
+                context,
+                size: valueSize,
+                weight: FontWeight.w700,
+                height: 1.1,
+                color: a.label,
+              ),
+            ),
+            if (u != null)
+              TextSpan(
+                text: ' $u',
+                // 单位沿用 bodyLarge 的行高（与数字同一行盒）。
+                style: appleTextStyle(
+                  context,
+                  size: m.subtitleSize,
+                  weight: FontWeight.w600,
+                  height: bodyLineHeight,
+                  color: a.secondaryLabel,
+                ),
+              ),
+          ],
+        ),
+        maxLines: 1,
+        softWrap: false,
+      ),
+    );
+  }
 
   /// secondarySystemGroupedBackground 实色、连续曲率圆角，按压是系统高亮（不画
   /// 墨水）。

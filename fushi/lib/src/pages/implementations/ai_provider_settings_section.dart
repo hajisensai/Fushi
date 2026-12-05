@@ -2215,28 +2215,59 @@ const double _kAiChoiceMd3MaxWidth =
 /// [_AiChoiceButton] 在当前设计系统下的最大宽度：给 [AdaptiveSettingsRow.trailingWidth]，
 /// 让行的堆叠判据跟着按钮走（改 [_kAiChoiceLabelMaxWidth] 判据自动跟上）。
 double _aiChoiceMaxWidth(BuildContext context) =>
-    _AiChoiceMetrics.of(context).maxWidth;
+    _AiChoiceSkin.of(context).maxWidth(context);
 
-/// [_AiChoiceButton] 两套实现的尺寸契约：Apple 是 [GlassSettingsPopUpButton] 的
-/// 最大面宽，MD3 是 [_kAiChoiceMd3MaxWidth]。
-@immutable
-class _AiChoiceMetrics implements FushiSkinStyle {
-  const _AiChoiceMetrics({required this.maxWidth});
+/// [_AiChoiceButton] 的两套实现（样式契约）：按钮外观与它的最大宽度出自同一套，
+/// 行的堆叠判据（[_aiChoiceMaxWidth]）不会与画出来的按钮对不上。
+sealed class _AiChoiceSkin implements FushiSkinStyle {
+  const _AiChoiceSkin();
 
-  factory _AiChoiceMetrics.of(BuildContext context) =>
-      fushiStyleBySkin<_AiChoiceMetrics>(
+  static _AiChoiceSkin of(BuildContext context) =>
+      fushiStyleBySkin<_AiChoiceSkin>(
         context,
-        material: () => const _AiChoiceMetrics(maxWidth: _kAiChoiceMd3MaxWidth),
-        apple: () => _AiChoiceMetrics(
-          maxWidth: GlassSettingsPopUpButton.maxFaceWidth(
-            context,
-            maxLabelWidth: _kAiChoiceLabelMaxWidth,
-          ),
-        ),
+        material: () => const _AiChoiceMaterialSkin(),
+        apple: () => const _AiChoiceAppleSkin(),
       );
 
   /// 按钮的最大宽度。
-  final double maxWidth;
+  double maxWidth(BuildContext context);
+
+  /// 按钮本体。
+  Widget button(BuildContext context, _AiChoiceButtonState state);
+}
+
+/// MD3：无底文字按钮 + `arrow_drop_down`，最大宽 [_kAiChoiceMd3MaxWidth]。
+final class _AiChoiceMaterialSkin extends _AiChoiceSkin {
+  const _AiChoiceMaterialSkin();
+
+  @override
+  double maxWidth(BuildContext context) => _kAiChoiceMd3MaxWidth;
+
+  @override
+  Widget button(BuildContext context, _AiChoiceButtonState state) =>
+      state._buildMaterial(context);
+}
+
+/// Apple：共享的 [GlassSettingsPopUpButton]，最大宽是它的最大面宽。
+final class _AiChoiceAppleSkin extends _AiChoiceSkin {
+  const _AiChoiceAppleSkin();
+
+  @override
+  double maxWidth(BuildContext context) =>
+      GlassSettingsPopUpButton.maxFaceWidth(
+        context,
+        maxLabelWidth: _kAiChoiceLabelMaxWidth,
+      );
+
+  @override
+  Widget button(BuildContext context, _AiChoiceButtonState state) =>
+      GlassSettingsPopUpButton(
+        semanticLabel: state.widget.semanticLabel,
+        labels: state.widget.labels,
+        selectedIndex: state.widget.selectedIndex,
+        onChanged: state.widget.onChanged,
+        maxLabelWidth: _kAiChoiceLabelMaxWidth,
+      );
 }
 
 /// 设置行尾的单选弹出按钮：当前值 + 下拉箭头，点开菜单（当前项打勾）。
@@ -2309,16 +2340,8 @@ class _AiChoiceButtonState extends State<_AiChoiceButton> {
   }
 
   @override
-  Widget build(BuildContext context) => FushiSkinSwitch(
-    apple: (BuildContext context) => GlassSettingsPopUpButton(
-      semanticLabel: widget.semanticLabel,
-      labels: widget.labels,
-      selectedIndex: widget.selectedIndex,
-      onChanged: widget.onChanged,
-      maxLabelWidth: _kAiChoiceLabelMaxWidth,
-    ),
-    material: _buildMaterial,
-  );
+  Widget build(BuildContext context) =>
+      _AiChoiceSkin.of(context).button(context, this);
 
   Widget _buildMaterial(BuildContext context) {
     final int? selected = widget.selectedIndex;

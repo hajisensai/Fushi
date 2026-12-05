@@ -283,6 +283,17 @@ BorderRadius fushiCardBorderRadius(BuildContext context) {
   return const BorderRadius.all(Radius.circular(kFushiMd3CardRadius));
 }
 
+/// 概览 / 主视觉卡（hero）的圆角：MD3 是 M3E extra-large 28（与普通卡片 20 拉开层级）；
+/// Apple 与其它卡片同一分组圆角（[fushiCardBorderRadius]）。
+BorderRadius fushiHeroCardBorderRadius(BuildContext context) {
+  if (isGlassDesign(context)) return fushiCardBorderRadius(context);
+  return const BorderRadius.all(Radius.circular(28));
+}
+
+/// 弹层 / 面板里内嵌的独立白底卡（配对二维码卡）的圆角：M3E 卡档 20；Apple 16。
+double fushiInsetCardRadius(BuildContext context) =>
+    isGlassDesign(context) ? 16 : kFushiMd3CardRadius;
+
 class FushiTypeRoles {
   const FushiTypeRoles({
     required this.pageTitle,

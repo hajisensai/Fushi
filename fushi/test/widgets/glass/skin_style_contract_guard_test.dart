@@ -15,6 +15,13 @@ import '../../helpers/dart_decl_ast.dart';
 // 判法（按语法树）：全库实现 / 继承 `FushiSkinStyle` 的类（含经同库其它契约类
 // 传递继承的子类），其实例字段与 getter 的名字按驼峰拆词后，任一词是皮肤旗词
 // 即红。
+//
+// 第二条（O2 收口）：**单值契约**判红。一个契约连同它的全部子类只对外给一个取值
+// 成员（字段 / getter，没有任何方法），调用方拿到就 `.字段` 取走——
+// `fushiStyleBySkin<_X>(material: () => _X(a), apple: () => _X(b)).color` 与
+// `isGlassDesign ? a : b` 等价，只是换了个名字（`fushi_skin.dart` 的
+// `fushiStyleBySkin` 文档明令禁止）。单值差异读语义角色（`FushiRoleColors`、设计
+// 令牌、组件变体），或并进该功能块已有的完整样式契约，或收进公共组件。
 
 /// 皮肤旗词（驼峰拆词后逐词比，小写）。
 const Set<String> _skinFlagWords = <String>{
@@ -108,6 +115,76 @@ List<String> _superNamesOf(ClassDeclaration c) => <String>[
   return (contracts: contracts, violations: violations..sort());
 }
 
+/// 一个契约的对外成员：名字 → 是否取值成员（字段 / getter；方法为 false）。
+Map<String, bool> _contractMembersOf(ClassDeclaration c) => <String, bool>{
+  for (final ClassMember member in c.body.members)
+    ...switch (member) {
+      FieldDeclaration(
+        isStatic: false,
+        :final VariableDeclarationList fields,
+      ) =>
+        <String, bool>{
+          for (final VariableDeclaration v in fields.variables)
+            v.name.lexeme: true,
+        },
+      MethodDeclaration(isStatic: false, isOperator: false, isSetter: false)
+          when !const <String>{
+            'toString',
+            'hashCode',
+            'noSuchMethod',
+          }.contains(member.name.lexeme) =>
+        <String, bool>{member.name.lexeme: member.isGetter},
+      _ => const <String, bool>{},
+    },
+};
+
+/// 扫 [sources] 里的**单值契约**：直接实现 `FushiSkinStyle` 的类连同它（同批源码里）
+/// 的全部子类合起来只有一个对外成员、且那是字段 / getter。返回 `文件:行: 类.成员`。
+List<String> scanSingleValueSkinStyles(Map<String, String> sources) {
+  final Map<String, ({String path, ClassDeclaration decl, int line})> classes =
+      <String, ({String path, ClassDeclaration decl, int line})>{};
+  for (final MapEntry<String, String> entry in sources.entries) {
+    if (!entry.value.contains(_contractRoot)) continue;
+    final CompilationUnit unit = parseString(
+      content: entry.value.replaceAll('\r\n', '\n'),
+      throwIfDiagnostics: false,
+    ).unit;
+    for (final ClassDeclaration c in nodesOf<ClassDeclaration>(unit)) {
+      classes[_classNameOf(c)] = (
+        path: entry.key,
+        decl: c,
+        line: unit.lineInfo.getLocation(c.namePart.typeName.offset).lineNumber,
+      );
+    }
+  }
+  bool descendsFrom(String name, String root, [Set<String>? seen]) {
+    if (name == root) return true;
+    final Set<String> visited = seen ?? <String>{};
+    if (!visited.add(name)) return false;
+    final ClassDeclaration? c = classes[name]?.decl;
+    if (c == null) return false;
+    return _superNamesOf(c).any((String s) => descendsFrom(s, root, visited));
+  }
+
+  final List<String> violations = <String>[];
+  for (final MapEntry<String, ({String path, ClassDeclaration decl, int line})>
+      root
+      in classes.entries) {
+    if (!_superNamesOf(root.value.decl).contains(_contractRoot)) continue;
+    final Map<String, bool> members = <String, bool>{
+      for (final String name in classes.keys)
+        if (descendsFrom(name, root.key))
+          ..._contractMembersOf(classes[name]!.decl),
+    };
+    if (members.length == 1 && members.values.single) {
+      violations.add(
+        '${root.value.path}:${root.value.line}: ${root.key}.${members.keys.single}',
+      );
+    }
+  }
+  return violations..sort();
+}
+
 void main() {
   test('FushiSkinStyle 样式契约不带皮肤旗字段', () {
     final ({Set<String> contracts, List<_Violation> violations}) scan =
@@ -148,6 +225,58 @@ class _Plain {
       'lib/a.dart: _Apple.apple',
       'lib/a.dart: _Apple.usesGlassChrome',
       'lib/a.dart: _Base.usesGlassChrome',
+    ]);
+  });
+
+  test('FushiSkinStyle 不许是单值契约（单值差异读角色 / 令牌，或并进完整契约）', () {
+    final List<String> violations = scanSingleValueSkinStyles(readLibSources());
+    expect(
+      violations,
+      isEmpty,
+      reason:
+          '这些样式契约只对外给一个取值成员，调用点取完就扔，等于把 '
+          '`isGlassDesign ? a : b` 换了个名字：改读 FushiRoleColors / 设计令牌 / '
+          '组件变体，或并进该功能块已有的完整样式契约，或收进公共组件。\n'
+          '${violations.join('\n')}',
+    );
+  });
+
+  test('单值契约守卫认得出（含子类分摊、构造私有字段），多成员 / 行为方法不算', () {
+    final List<String> violations = scanSingleValueSkinStyles(<String, String>{
+      'lib/a.dart': '''
+// class _Decoy implements FushiSkinStyle { final Color c; }
+final class _Divider implements FushiSkinStyle {
+  const _Divider(this.color);
+  static _Divider of(BuildContext context) => fushiStyleBySkin<_Divider>(
+    context, material: () => const _Divider(A), apple: () => const _Divider(B));
+  final Color color;
+}
+sealed class _Radius implements FushiSkinStyle {
+  const _Radius();
+  BorderRadius get radius;
+}
+final class _RadiusM extends _Radius {
+  const _RadiusM();
+  @override
+  BorderRadius get radius => BorderRadius.zero;
+}
+final class _Pair implements FushiSkinStyle {
+  const _Pair(this.fill, this.ink);
+  final Color fill;
+  final Color ink;
+}
+final class _Builder implements FushiSkinStyle {
+  Widget build(BuildContext context) => const SizedBox();
+}
+final class _ValueAndBehavior implements FushiSkinStyle {
+  final double extent = 1;
+  Widget frame(Widget child) => child;
+}
+''',
+    });
+    expect(violations, <String>[
+      'lib/a.dart:2: _Divider.color',
+      'lib/a.dart:8: _Radius.radius',
     ]);
   });
 }
