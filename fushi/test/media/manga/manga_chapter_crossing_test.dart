@@ -300,7 +300,17 @@ void main() {
     });
 
     test('生产接线：onMangaTurn 处理器答复前等 whenIdle', () {
-      expect(source, contains('.then((void _) => _turnQueue.whenIdle)'));
+      // 页内 JS 消息归 MangaWebViewBridge（L4 第三轮），whenIdle 经宿主口取。
+      final String bridge = File(
+        'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
+      ).readAsStringSync();
+      expect(bridge, contains('.then((void _) => _host.webViewHostTurnsIdle)'));
+      expect(
+        source,
+        contains(
+          'Future<void> get webViewHostTurnsIdle => _turnQueue.whenIdle;',
+        ),
+      );
     });
   });
 }

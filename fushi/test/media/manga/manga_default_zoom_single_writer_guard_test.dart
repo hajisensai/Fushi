@@ -33,17 +33,38 @@ void main() {
     expect(offenders, isEmpty);
   });
 
-  test('漫画页的缩放回调不再持久化', () {
+  // 页内 JS 消息归 MangaWebViewBridge（L4 第三轮）：handler 只解码、夹范围，交页面的
+  // webViewHostZoomReported 改会话倍率。
+  String bridgeHandler() {
+    final String bridge = File(
+      'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
+    ).readAsStringSync();
+    final int handler = bridge.indexOf("handlerName: 'onMangaZoomChanged'");
+    expect(handler, greaterThan(0));
+    final int next = bridge.indexOf('addJavaScriptHandler(', handler);
+    return bridge.substring(handler, next);
+  }
+
+  String hostZoomBody() {
     final String page = File(
       'lib/src/media/manga/reader/manga_fushi_page.dart',
-    ).readAsStringSync();
-    final int handler = page.indexOf("handlerName: 'onMangaZoomChanged'");
-    expect(handler, greaterThan(0));
-    final int next = page.indexOf('addJavaScriptHandler(', handler);
-    final String body = page.substring(handler, next);
-    expect(body, contains('_zoomPercent = normalized'));
-    expect(body, isNot(contains('Persist')));
-    expect(body, isNot(contains('setMangaZoomPercent')));
+    ).readAsStringSync().replaceAll('\r\n', '\n');
+    final int start = page.indexOf(
+      'void webViewHostZoomReported(int percent) {',
+    );
+    expect(start, greaterThan(0));
+    return page.substring(start, page.indexOf('\n  }', start));
+  }
+
+  test('漫画页的缩放回调不再持久化', () {
+    final String handler = bridgeHandler();
+    expect(handler, contains('_host.webViewHostZoomReported('));
+    final String body = hostZoomBody();
+    expect(body, contains('_zoomPercent = percent'));
+    for (final String code in <String>[handler, body]) {
+      expect(code, isNot(contains('Persist')));
+      expect(code, isNot(contains('setMangaZoomPercent')));
+    }
   });
 
   test('漫画页的缩放回调在 release 下不重建整个阅读页（manga-14）', () {
@@ -51,13 +72,9 @@ void main() {
     // 消费者（右键菜单打开时现读、窗口文档重建时才取），每步 setState 只是白白
     // 重建整页。唯一的 build 消费者是 debug 命中胶囊，所以 setState 只能挂在
     // kDebugMode 后面。
-    final String page = File(
-      'lib/src/media/manga/reader/manga_fushi_page.dart',
-    ).readAsStringSync();
-    final int handler = page.indexOf("handlerName: 'onMangaZoomChanged'");
-    expect(handler, greaterThan(0));
-    final int next = page.indexOf('addJavaScriptHandler(', handler);
-    final String body = page.substring(handler, next);
+    expect(bridgeHandler(), isNot(contains('setState(')));
+    expect(bridgeHandler(), isNot(contains('webViewHostChanged(')));
+    final String body = hostZoomBody();
     final Iterable<RegExpMatch> rebuilds = RegExp(
       r'setState\(',
     ).allMatches(body);

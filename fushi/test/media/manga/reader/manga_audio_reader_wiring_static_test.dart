@@ -140,7 +140,11 @@ void main() {
   });
 
   test('滚动收起界面经 mangaScrollHideEffect 分流，悬浮态不碰持久隐藏', () {
-    expect(page, contains('_chrome.onReaderScrollHide(args.first as bool)'));
+    // 页内 JS 消息归 MangaWebViewBridge（L4 第三轮）。
+    expect(
+      _read(<String>['reader', 'page', 'manga_webview_bridge.dart']),
+      contains('_chrome.onReaderScrollHide(args.first as bool)'),
+    );
     final String chrome = _read(<String>[
       'reader',
       'page',
