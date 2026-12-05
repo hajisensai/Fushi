@@ -50,14 +50,23 @@ void main() {
       final String subtitle = File(
         'lib/src/pages/implementations/video_fushi/subtitle.part.dart',
       ).readAsStringSync();
-      expect(subtitle, contains('_canRunWebSubtitlePipeline;'));
+      expect(subtitle, contains('_driver.canRunPageSubtitlePipeline;'));
       expect(
         subtitle,
         contains(
-          'if (_backend.rendersInWebPage) return _webSubtitleStudioPanel(controller);',
+          'return _driver.subtitleStudioPanel(controller, inApp: inApp);',
         ),
       );
-      expect(subtitle, contains('await _openWebSubtitlePipeline(controller);'));
+      expect(subtitle, contains('await _driver.openSubtitlePipeline('));
+      // 网页档 driver 的这两项落到网页档自己的面板 / 管线。
+      expect(
+        webSource,
+        contains('}) async => _webSubtitleStudioPanel(controller);'),
+      );
+      expect(
+        webSource,
+        contains('}) => _openWebSubtitlePipeline(controller);'),
+      );
     });
 
     test('制卡重放宿主页不给生成字幕入口，只读回书上登记的生成字幕', () {

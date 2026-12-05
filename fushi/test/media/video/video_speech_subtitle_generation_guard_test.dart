@@ -512,18 +512,28 @@ void main() {
     final String gate = source
         .split('bool get _canRunSubtitlePipeline =>')[1]
         .split('bool _subtitleStudioAvailable(')[0];
-    expect(gate, contains('_canRunWebSubtitlePipeline'));
+    expect(gate, contains('_driver.canRunPageSubtitlePipeline'));
     expect(
       web.split('bool get _canRunWebSubtitlePipeline =>')[1],
-      contains('encrypted: _backend.webSession?.lastState?.encrypted ?? false'),
+      contains('encrypted: _session?.lastState?.encrypted ?? false'),
     );
+    // 网页档的入口经 driver（[_WebVideoPlaybackController]）回到同一套网页档例程。
+    expect(
+      web,
+      contains(
+        'bool get canRunPageSubtitlePipeline => _canRunWebSubtitlePipeline;',
+      ),
+    );
+    expect(web, contains('}) => _openWebSubtitlePipeline(controller);'));
+    expect(web, contains('}) async => _webSubtitleStudioPanel(controller);'));
+    expect(web, contains('await _webSubtitleFrameInput(session) != null'));
 
     final String router = source
         .split('Future<void> _openSubtitleGeneration(')[1]
         .split('Future<void> _generateSubtitleWithSpeechModel(')[0];
-    expect(router, contains('await _openWebSubtitlePipeline(controller)'));
+    // 先按画面来源分（网页档整条走自己的管线），本机播放器再分远端 / 在线流 / 本机。
     expect(
-      router.indexOf('if (_backend.rendersInWebPage)'),
+      router.indexOf('await _driver.openSubtitlePipeline('),
       lessThan(router.indexOf('_remoteHostVideoTargetOf(session) == null')),
     );
 
@@ -532,9 +542,7 @@ void main() {
         .split('final String? videoPath = _localPipelineMediaPath;')[0];
     expect(
       studioPanel,
-      contains(
-        'if (_backend.rendersInWebPage) return _webSubtitleStudioPanel(controller);',
-      ),
+      contains('return _driver.subtitleStudioPanel(controller, inApp: inApp);'),
     );
 
     final String aiReference = source
@@ -544,8 +552,8 @@ void main() {
         .split(
           'Map<String, List<SubtitleEvidenceTrack>> _playerSubtitleEvidence(',
         )[0];
-    expect(aiReference, contains('_canRunWebSubtitlePipeline'));
-    expect(aiReference, contains('_webSubtitleFrameInput(webSession)'));
+    expect(aiReference, contains('_driver.canRunPageSubtitlePipeline'));
+    expect(aiReference, contains('_driver.hasPageSubtitleFrameInput()'));
 
     // 菜单：工作台入口在网页档轨列表里。
     final String rows = web
@@ -556,7 +564,7 @@ void main() {
     // 行本身画在纯展示的 [VideoWebSubtitleTrackRows] 里（BUG-5543 抽出，widget 测试直接构建）。
     final String rowsWidget = web
         .split('class VideoWebSubtitleTrackRows')[1]
-        .split('extension _VideoWebSource')[0];
+        .split('final class _WebVideoPlaybackController')[0];
     expect(rowsWidget, contains("'video-web-subtitle-studio'"));
 
     // 取地址：页面回执 + cookie；拿不到时以说明原因的失败结束。这一集的身份 / 开拉 / 管线目标

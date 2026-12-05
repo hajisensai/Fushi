@@ -95,9 +95,7 @@ void main() {
     test('本机库书：书键、落库、不渲染在站点页面', () {
       const VideoPlaybackBackend local = LocalVideoPlaybackBackend();
       expect(local.remote, isNull);
-      expect(local.webSession, isNull);
       expect(local.remoteDisc, isNull);
-      expect(local.rendersInWebPage, isFalse);
       expect(local.subtitleAppliesInMemory, isFalse);
       expect(
         local.progressKeyOf(
@@ -111,11 +109,10 @@ void main() {
       );
     });
 
-    test('网页档：站点会话在后端上，画面是站点页面，进度按书', () {
+    test('网页档：站点会话在后端上，进度按书', () {
       final WebVideoSession session = _FakeWebSession();
-      final VideoPlaybackBackend web = WebVideoPlaybackBackend(session);
-      expect(web.webSession, same(session));
-      expect(web.rendersInWebPage, isTrue);
+      final WebVideoPlaybackBackend web = WebVideoPlaybackBackend(session);
+      expect(web.session, same(session));
       expect(web.remote, isNull);
       expect(web.subtitleAppliesInMemory, isFalse);
       expect(
@@ -130,14 +127,12 @@ void main() {
       expect(backend.remoteDisc, same(disc));
       expect(backend.subtitleAppliesInMemory, isTrue);
       expect(backend.remote, isNull);
-      expect(backend.rendersInWebPage, isFalse);
     });
 
     test('远端：断点键取这一程的身份，字幕只在内存里应用', () {
       final RemoteVideoPlaybackBackend remote = _remote();
       expect(remote.remote, same(remote));
       expect(remote.subtitleAppliesInMemory, isTrue);
-      expect(remote.rendersInWebPage, isFalse);
       const EpisodeIdentity identity = EpisodeIdentity(
         listIndex: 2,
         progressKey: EpisodeProgressKey('member', 0),

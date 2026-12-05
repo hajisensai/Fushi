@@ -150,7 +150,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
       listenable: _videoJumpToolbarListenable,
       builder: (BuildContext jumpContext, Widget? _) {
         final VideoBarEntry? jumpMenu = _videoJumpHistoryMenuEntry(jumpContext);
-        final Widget? webHosting = _webHostingButton(desktop: desktop);
+        final Widget? webHosting = _driver.hostingButton(desktop: desktop);
         final List<VideoBarEntry> entries = <VideoBarEntry>[
           // 有条件出现的条目钉死（不参与收起）、带身份键：插在前面时后面的按钮
           // 不错位继承状态。

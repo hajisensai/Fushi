@@ -48,18 +48,22 @@ extension _VideoAudioTrack on _VideoFushiPageState {
     final VideoEpisodeSession generation = _episodeSlot.current;
     await controller.selectAudioTrack(track);
     if (!mounted || !generation.isCurrent) return;
-    // 网页档：音轨 id 是站点的（每部作品各自一套），不落库 / 不进互联；站点自己会把选择带到下一
-    // 集。用户亲手选过之后不再按语言偏好替他改（P1-5）。
-    if (_backend.rendersInWebPage) {
-      _webAudioUserChosen = true;
-      _rebuild(() => _currentAudioTrackId = track.id);
-      _showOsd(
-        t.video_audio_track_switched(
-          label: _trackLabel(track.title, track.language, track.id),
-        ),
-      );
-      return;
-    }
+    // 记忆与提示按画面来源（网页档的音轨 id 是站点的，不落库，
+    // [_WebVideoPlaybackController.rememberAudioTrack]）。
+    await _driver.rememberAudioTrack(
+      controller,
+      track,
+      bookUid: bookUid,
+      generation: generation,
+    );
+  }
+
+  /// 本机播放器选了音轨：持久化 id（换集复用）+ 提示。
+  Future<void> _persistAudioTrackChoice(
+    AudioTrack track, {
+    required String bookUid,
+    required VideoEpisodeSession generation,
+  }) async {
     // 同系列音轨记忆（schema v52）：合集内选音轨写系列级，全系列共享（换集/从书架
     // 重进任一集都读到）；单文件视频（无合集）仍走 per-book，行为与旧版一致。
     //

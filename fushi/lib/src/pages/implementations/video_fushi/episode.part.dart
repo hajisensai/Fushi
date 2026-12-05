@@ -203,13 +203,7 @@ extension _VideoEpisode on _VideoFushiPageState {
     // 列表 / 合集），换集 = 同一个 WebView 导航到那一集的播放页；落书 / 进度 / 字幕身份由
     // [_onWebState] 按新地址接上。列表里那一集不是网页站地址（合集里混着直链 / 本地文件）
     // 就照本地换集换页，新页按它自己的地址分流。
-    if (_backend.rendersInWebPage &&
-        (!_streamBookEpisodes ||
-            (index < _webEpisodeUrls.length &&
-                shouldOpenInWebVideoPlayer(_webEpisodeUrls[index])))) {
-      _switchWebEpisode(index);
-      return;
-    }
+    if (_driver.switchEpisodeInPage(index)) return;
 
     // TODO-885: 远端播放列表换集——本端无 VideoBooks 行：开新一程（[_openRemoteEpisode]
     // → [VideoEpisodeSlot.open]）时旧一程按它自己的身份收尾（同步释放流 → 精确位置落
@@ -493,16 +487,23 @@ extension _VideoEpisode on _VideoFushiPageState {
     _applyStreamBookEpisodes(refs, idx);
   }
 
+  /// 网页档进度写库：与本地书同一个写入口 [_recordProgress]（断点 + 片长），按远端流的门槛
+  /// 记（[VideoProgressSource.remotePlayback]）：播放头近起点不算「看过」（站点自己从
+  /// 片头起播 / 片头广告，不能把已有进度抹成 0）。
+  Future<void> _recordWebProgress(String uid, int posMs) async {
+    await _recordProgress(
+      VideoProgressKey(uid),
+      posMs,
+      source: VideoProgressSource.remotePlayback,
+    );
+  }
+
   /// 换上一份每集一本书的列表（[refs] 里第 [current] 集是本页这本书）。
   void _applyStreamBookEpisodes(List<_PlaylistEpisodeRef> refs, int current) {
     _rebuild(() {
       _streamBookEpisodes = true;
       _episodes = refs;
       _currentEpisode = current;
-      // 网页档原地换集导航到的地址（[_switchWebEpisode]）。
-      _webEpisodeUrls = <String>[
-        for (final _PlaylistEpisodeRef e in refs) e.path,
-      ];
     });
   }
 
@@ -527,7 +528,6 @@ extension _VideoEpisode on _VideoFushiPageState {
     _rebuild(() {
       _streamBookEpisodes = false;
       _episodes = const <_PlaylistEpisodeRef>[];
-      _webEpisodeUrls = const <String>[];
       _currentEpisode = 0;
     });
   }

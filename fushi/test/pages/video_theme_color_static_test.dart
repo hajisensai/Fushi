@@ -79,7 +79,7 @@ void main() {
     expect(
       source.replaceAll(RegExp(r'\s+'), ' '),
       contains(
-        'fill: _backend.rendersInWebPage ? Colors.transparent : Colors.black,',
+        'fill: _driver.videoShowsThroughPage ? Colors.transparent : Colors.black,',
       ),
     );
     expect(

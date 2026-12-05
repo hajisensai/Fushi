@@ -672,6 +672,7 @@ part 'video_fushi/remote_control.part.dart';
 part 'video_fushi/advanced_mining.part.dart';
 part 'video_fushi/sentence_audio_source.part.dart';
 part 'video_fushi/web_source.part.dart';
+part 'video_fushi/playback_driver.part.dart';
 part 'video_fushi/jump_history.part.dart';
 part 'video_fushi/theme_song.part.dart';
 part 'video_fushi/subtitle_text_edit.part.dart';
@@ -998,9 +999,15 @@ class _PlaylistEpisodeRef {
     this.sectionKey,
     this.positionMs = 0,
     this.episodeNumber,
+    this.siteUrl,
   });
   final String? bookUid;
   final String title;
+
+  /// 站点自己的剧集（Netflix metadata）里这一集的 watch 地址：网页档原地换集时同一个
+  /// WebView 导航过去（[_WebVideoPlaybackController._siteUrlOf]；每集一本书的列表直接用
+  /// [path]）。其余列表为 null。
+  final String? siteUrl;
 
   /// 生效分栏键：本地集是文件名派生叠上手动分栏 / 手动季集指定（见
   /// `loadCollectionSections`）；互联远端合集成员是 host 下发的生效分栏
@@ -2170,15 +2177,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   bool get debugIsWebBackend => _controller?.isWebBackend ?? false;
 
   @override
-  bool get debugWebHasVideo => _webPlayerMode;
+  bool get debugWebHasVideo => _driver.debugSitePlayerMode;
 
   @override
-  int get debugWebVideoHeight =>
-      _backend.webSession?.lastState?.videoHeight ?? 0;
+  int get debugWebVideoHeight => _driver.debugVideoHeight;
 
   @override
-  Future<String?> debugWebEvalJs(String js) async =>
-      _backend.webSession?.evaluateRaw(js);
+  Future<String?> debugWebEvalJs(String js) => _driver.debugEvalJs(js);
 
   @override
   Future<void> debugSelectRemoteEmbeddedSubtitle(int streamIndex) async {
@@ -2883,133 +2888,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 在途的后台制卡任务。离开页面时先等它们暂存完，再统一写入。
   final List<Future<void>> _backgroundMineJobs = <Future<void>>[];
 
-  // ── 网页站点后端（Netflix / YouTube 页……；方法见 web_source.part.dart）──
-
-  /// 网页档的 media_kit 播放器后端（页面快照 → player.state）。
-  WebVideoPlatformPlayer? _webPlatform;
-
-  /// 本页持有一份底层合成（[acquireUnderlayComposition]），dispose 归还。
-  bool _webUnderlayHeld = false;
-
-  /// 持有底层合成期间让路由层页底（[FushiPageBackdrop]）整个让开的那条路由，dispose 恢复。
-  Route<Object?>? _webTransparentRoute;
-
-  /// 播放器档（[_webPlayerModeFor]）：否则露出站点页面（观看页还没有视频 / 站点弹层打断）
-  /// ——WebView 收输入、整页原样，播放器控件不挂，只留顶部一条细返回条。
-  bool _webPlayerMode = false;
-
-  /// 网页档实际用的播放档位（[_openWebSource] 定）：「画质优先」= 窗口宿主档 + 底层合成
-  /// （WebView2 子窗口垫在 Flutter 下面，硬件 DRM）；「制卡优先」= 可捕获档（离屏纹理画在 Flutter
-  /// 树里，软件 DRM ≤1080p，帧可截 → 超分 / 截图 / OCR）。两档同一套播放器外观与控件。
-  WebVideoHosting _webHosting = WebVideoHosting.windowed;
-
-  /// 这台机器能不能用「画质优先」（引擎支持底层合成）；不能时档位切换只剩「制卡优先」。
-  bool _webQualityFirstAvailable = false;
-
-  /// 实测探针（[_observeWebHosting]）：按本页实际档位下结论（[_openWebSource] 建）。
-  WebVideoHostingProbe? _webHostingProbe;
-
-  /// 「制卡优先」档的超分档位（与 mpv 页同一套 Anime4K 文件，经 fork 的 libplacebo 通道跑在
-  /// 页面帧上，偏好 [kWebVideoShaderTierPrefKey]）。
-  VideoShaderTier _webShaderTier = VideoShaderTier.off;
-
-  /// 「制卡优先」档：用户自己开播时检查过一次可捕获档会话有没有停在静音重放留下的 -100 dB。
-  bool _webDuckResidueChecked = false;
-
-  /// 正在因离开观看页 / 「在浏览器中打开」关掉本页（[_exitWebToBrowser] 只跑一次）。
-  bool _webExitingToBrowser = false;
-
-  /// 站点正在放广告（glue 在跳 / 快进）：播放器档盖黑屏，快照不进播放器状态。
-  bool _webAdShowing = false;
-
-  /// 网页档里播起的那一集落成的书（站点入口打开 / 站内换了集）；null = 仍是打开时那本。
-  String? _webEpisodeBookUid;
-
-  /// [_activeBookUid] 此刻代表的那一集的规范地址（[webVideoEpisodeUrl]）；站点入口还没播
-  /// 起任何一集时为 null。正在落库的那一集记在 [_webBindingEpisodeUrl]。
-  String? _webBoundEpisodeUrl;
-  String? _webBindingEpisodeUrl;
-
-  /// 这一集的书名 / 封面已补全（或补全失败不再重试）的那一集；补全进行中不重入。
-  String? _webEpisodeMetaDoneUrl;
-  bool _webEpisodeMetaBusy = false;
-
-  /// 站点当前视频身份、它名下的字幕轨与当前选择（与内置网页播放器同一份
-  /// [WebVideoTrackSelection]）。
-  final WebVideoTrackSelection _webTrackSel = WebVideoTrackSelection();
-
-  /// 这一集生成的字幕（完整管线产物，登记在这一集的书 `subtitleSource` 上，重进时读回）：
-  /// 作为一条可选轨并进 [_webTrackSel.tracks]（key 见 [webVideoGeneratedTrackKey]），站点换了视频
-  /// key 而仍是这一集时按新 key 重挂。
-  ({String bookUid, String path, List<AudioCue> cues})? _webGeneratedSubtitle;
-
-  /// 已读过生成字幕登记的那一集的书：每集只读一次（换集后重读）。
-  String? _webGeneratedCheckedBookUid;
-
-  /// 站点播放器自己的字幕轨清单（Netflix）与它当前开着的轨；用户 / 默认选轨请求的那条在采到
-  /// 整轨前记在 [WebVideoTrackSelection.pendingKey]（`videoKey|lang`），采到即选中；每集只替用户
-  /// 自动开一次。
-  List<WebVideoSiteTrack> _webSiteTracks = const <WebVideoSiteTrack>[];
-  String _webSiteTrackCurrent = '';
-  String? _webSiteTrackAutoVideoKey;
-
-  /// 待采整轨的确定失败判据（P2-1）：请求那一刻 live 轨已有的 cue 数。站点已切到所请求的轨、
-  /// live 轨在那之后又长出新 cue（= 播放器已在显示这条轨的文字，文件早已下完），整轨却没截到
-  /// → 截获失败，面板显示失败而不是永远「加载中」。bridge 的抓取失败回执同样落到这里。
-  int _webPendingLiveCueCount = 0;
-  final Set<String> _webFailedTrackKeys = <String>{};
-
-  /// 用户亲手选过字幕轨 / 音轨（面板点选）：此后不再按语言偏好替用户改（P1-5）。站点会把用户的
-  /// 选择带到下一集，所以整个页面会话有效。
-  bool _webSubtitleUserChosen = false;
-  bool _webAudioUserChosen = false;
-
-  /// 待恢复的重放前状态（[VideoFushiPage.webReturnState]）；逐拍对齐，见 `_applyWebPendingRestore`。
-  WebMineRestoreTracker? _webPendingRestore;
-
-  /// 这一集待做的续播判定（打开 / 换集时按书的 `lastPositionMs` 建；见 `_applyWebResumeSeek`）。
-  WebVideoResumeSeek? _webResumeSeek;
-  String? _webAudioAutoVideoKey;
-
-  /// 当前选中的是站点的图片字幕：Fushi 叠层画不了，站点自己的字幕层要显示出来。
-  bool _webSiteImageTrackShown = false;
-
-  /// 已经为哪一个打断 / 错误状态（`videoKey#blocker`）提示过：同一次打断只提示一次。
-  String _webBlockerNotified = '';
-
-  /// Netflix metadata（剧集 / 片头片尾标记）：按播放 id 缓存（同一部剧各集共用一份）；在途请求
-  /// 记 id 防重。
-  final Map<String, NetflixTitleMetadata> _webNetflixMeta =
-      <String, NetflixTitleMetadata>{};
-  final Set<String> _webNetflixMetaRequested = <String>{};
-
-  /// 已向站点要过、还没回执的 Netflix metadata id（回执只认这里面的）。
-  final Set<String> _webNetflixMetaInFlight = <String>{};
-
-  /// 要失败过的 Netflix metadata id → 失败时页面上的 videoKey。同一个视频文档里不再要（页面
-  /// 条件没变，再要还是失败）；换了视频文档（重新加载 / 换集）再要一次。旧实现失败一次本页
-  /// 永久放弃，选集 / 封面就一直没有（BUG-3801）。
-  final Map<String, String> _webNetflixMetaFailedAt = <String, String>{};
-
-  /// 剧集面板（[_episodes]）里每一集对应的站点播放地址。
-  List<String> _webEpisodeUrls = const <String>[];
-
-  /// 网页档的全屏 = 窗口全屏（不推全屏路由：WebView2 子窗口不会跟着进新路由）。
-  bool _webWindowFullscreen = false;
-  bool _webWindowFullscreenTransitioning = false;
-
-  /// 网页档制卡只入队（硬件 DRM 画面截不到、没有本地媒体源），由内置档逐句重放落卡。
-  late final WebMineQueueStore _webMineQueue = WebMineQueueStore(
-    appModel.database,
-  );
-
-  /// 网页档的空闲自动制卡：用户暂停后离开电脑，换到内置档静音重放队列，跑完换回本页
-  /// （`web_mine_idle.dart`；仅 Windows）。
-  WebMineIdleScheduler? _webMineIdle;
-
-  /// 站点 WebView 的稳定身份：视频区 Stack 里有无 `<video>` 两种布局之间不重建它。
-  final GlobalKey _webSurfaceKey = GlobalKey(debugLabel: 'video-web-surface');
-
   /// 本页所在的 [ProviderContainer]，在 [didChangeDependencies]（element 仍 active）
   /// 时抓住。**不能**在 [dispose] 里或跨 async gap 之后 `ref.read`：那时 element 已经
   /// deactivated，debug 抛「Looking up a deactivated widget's ancestor is unsafe」、
@@ -3396,7 +3274,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   List<SubtitleTrack>? _discLastSubtitleTracks;
   int _discSubtitleTracksRevision = 0;
   String get _activeBookUid =>
-      _discBookUid ?? _webEpisodeBookUid ?? widget.bookUid;
+      _discBookUid ?? _driver.episodeBookUid ?? widget.bookUid;
   bool get _discLearningBlocked =>
       _controller?.isBlurayNavigationSession == true &&
       (_controller!.discMenuActive || !_controller!.discTitleReady);
@@ -3670,10 +3548,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   @override
   Future<AdvancedMiningSections> buildAdvancedMiningSections({
     required String matched,
-  }) => _backend.rendersInWebPage
-      // 网页档没有可抽帧 / 裁音的本地媒体（dump-cache），高级制卡分区一个都给不出。
-      ? Future<AdvancedMiningSections>.value(AdvancedMiningSections.none)
-      : _buildAdvancedMiningSectionsImpl();
+  }) => _driver.advancedMiningSections();
 
   /// TODO-382「+句」可撤销（视频车道）：弹窗点「清空已加句子」清掉本会话累积的全部草稿
   /// 句，回传清空后的句数（恒 0）。不动字幕列表「选入词卡」的 cue 选择集（两套独立机制）。
@@ -4394,6 +4269,20 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final VideoPlaybackBackend previous = _backend;
     _backend = next;
     if (!identical(previous, next)) previous.release(_remoteTeardown);
+  }
+
+  /// 本页按「画面从哪来」分的呈现与路由（[_VideoPlaybackDriver]，H7 第二步）：先是本机
+  /// 播放器，网页档接上站点会话时（[_WebVideoPlaybackController]）与后端同一刻换一次。
+  late _VideoPlaybackDriver _driver = _PlayerVideoPlaybackDriver(this);
+
+  /// 正在打开、还没接上会话的网页档控制器：接上前页面退出也由 dispose 收尾（底层合成、
+  /// 透明路由）。接上即转成 [_driver]。
+  _VideoPlaybackDriver? _pendingDriver;
+
+  /// 网页档接上会话：driver 换成它（与 [_installBackend] 同一刻）。
+  void _installDriver(_VideoPlaybackDriver next) {
+    _driver = next;
+    if (identical(_pendingDriver, next)) _pendingDriver = null;
   }
 
   /// 用到远端客户端的退出收尾（断点落库、停止上报）在途登记，见 [RemoteClientTeardown]。
@@ -5255,7 +5144,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             rootRegistry.localPathOrEmpty(row.videoPath),
           )) {
         if (!session.isCurrent) return;
-        await _openWebSource(row);
+        final _WebVideoPlaybackController web = _WebVideoPlaybackController(
+          this,
+        );
+        _pendingDriver = web;
+        await web.open(row);
         return;
       }
       // TODO-1307：把「正在连接视频流…」阶段反馈提前到 buildStreamVideoLaunch（YouTube 快
@@ -8234,7 +8127,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (next == null) return;
     final String path = _episodes[next].path;
     // 只有本机文件有内嵌字幕可预热：流媒体书（直链 / 网页站地址）、网页档剧集都没有。
-    if (_backend.rendersInWebPage ||
+    if (!_driver.prewarmsEpisodeSubtitles ||
         path.isEmpty ||
         path == _lastPrewarmedEpisodePath ||
         isNetworkStreamUrl(path)) {
@@ -8481,8 +8374,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // BUG-2043：加载中就被退出（ESC / 系统返回）而还没压上全屏路由 → 接管来的原生
     // 全屏由本页亲自退，不能把窗口留在「原生全屏、栈上无全屏路由」的悬空态。
     _releaseHandedOverNativeFullscreen();
-    // 网页档：退窗口全屏、拆会话、归还底层合成（见 web_source.part.dart）。
-    _disposeWebSource();
+    _detachControllerChapterListener();
+    // 网页档：退窗口全屏、拆会话、归还底层合成（[_WebVideoPlaybackController.dispose]）；
+    // 会话还没接上就退页的那只在 [_pendingDriver] 上。
+    _pendingDriver?.dispose();
+    _pendingDriver = null;
+    _driver.dispose();
     if (Platform.isWindows) {
       // Abnormal route teardown must never leave the app frame hidden. The
       // normal fullscreen exit releases this owner only after HWND restoration.
@@ -9424,7 +9321,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (controller == null) return;
     if (!controller.canCaptureFrame) {
       _showOsd(
-        _webFrameCaptureUnavailableMessage(t.video_ocr_frame_web_unsupported),
+        _driver.frameCaptureUnavailableMessage(
+          t.video_ocr_frame_web_unsupported,
+        ),
         icon: FushiIcons.ocr,
       );
       return;
@@ -10012,7 +9911,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       if (controlsContext != null && fullscreen && controlsContext.mounted) {
         await _exitVideoFullscreen(controlsContext);
       }
-      if (_webWindowFullscreen) await _toggleWebWindowFullscreen();
+      await _driver.leaveWindowFullscreen();
       if (!mounted) return true;
       if (!route.isCurrent) return false;
       // 导航到此才确定要关本页：上面任一处取消导航，本页留下且流仍可用（BUG-4461）。
@@ -10435,8 +10334,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   void _handleVideoEscapeAction() {
     if (_dismissTopForegroundLayer()) return;
     // 网页档的全屏是窗口全屏（无全屏路由），同一级「退全屏」。
-    if (_webWindowFullscreen) {
-      unawaited(_toggleWebWindowFullscreen());
+    if (_driver.inWindowFullscreen) {
+      unawaited(_driver.leaveWindowFullscreen());
       return;
     }
     final BuildContext? ctx = _videoControlsContext;
@@ -11712,12 +11611,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           customSlot == _customActionBindings.firstUnboundSlotIndex;
     }
     // 网页档（站点视频）：逐帧 / 截图 / 片段导出 / 音轨都要 libmpv 或本地媒体，按钮不画。
-    if (_backend.rendersInWebPage &&
-        !videoWebBackendSupportsControlItem(
-          item,
-          hasSiteAudioTracks: _controller?.audioTracks.isNotEmpty ?? false,
-          canCaptureFrame: _controller?.canCaptureFrame ?? false,
-        )) {
+    if (!_driver.supportsControlItem(item)) {
       return false;
     }
     switch (item) {
@@ -11840,7 +11734,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             segment: segment,
             jumpContext: jumpContext,
           );
-          final Widget? webHosting = _webHostingTopBarButton(desktop: desktop);
+          final Widget? webHosting = _driver.hostingTopBarButton(
+            desktop: desktop,
+          );
           if (!_videoJumpToolbarShown && webHosting == null) return group;
           return Row(
             mainAxisSize: MainAxisSize.min,
@@ -13193,7 +13089,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 播放器重选档位。mpv 路径播放中换档走画质侧栏，这里的目标对下次打开生效。
   Future<void> _setYoutubeQualityTargetHeight(int height) async {
     await appModel.prefsRepo.setYoutubeQualityTargetHeight(height);
-    await _backend.webSession?.setQualityTarget(height);
+    await _driver.setQualityTarget(height);
   }
 
   /// Persist + apply a new 9-slot control button layout (TODO-274/312 phase 2).
@@ -13767,23 +13663,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }) {
     // 网页档：mpv / 弹幕都作用在 libmpv 或本地文件上，站点视频用不上；「画质增强」页签
     // 画成网页档的档位二选一 + 本档超分（拍板 cbKi3PN0G7-r2）。
-    if (_backend.rendersInWebPage) {
-      groups = videoWebBackendSettingsGroups(groups);
-    }
+    groups = _driver.settingsGroups(groups);
     return VideoQuickSettingsSheet(
       appModel: appModel,
       ref: ref,
-      webPlaybackMode: _backend.rendersInWebPage
-          ? VideoWebPlaybackModeHost(
-              current: _webHosting,
-              qualityFirstAvailable: _webQualityFirstAvailable,
-              onSelectMode: (WebVideoHosting mode) =>
-                  unawaited(_switchWebHosting(mode)),
-              shaderTier: _webShaderTier,
-              onSelectShaderTier: (VideoShaderTier tier) =>
-                  unawaited(_selectWebShaderTier(tier)),
-            )
-          : null,
+      webPlaybackMode: _driver.playbackModeHost,
       // 单分组面板（字幕 / 音频）恒开在自己的分组；字幕面板挂载即触发字幕源加载。
       initialCategory: groups.length == 1
           ? groups.single.name
@@ -14134,7 +14018,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       );
     }
     // 网页档（站点页面）：顶栏实色、页面从顶栏下沿开始——工具条不能被窗口按钮压住。
-    if (_backend.rendersInWebPage && !_webPlayerMode) {
+    if (_driver.showsSitePage) {
       return fushiTitleBarColorsOn(cs.surface);
     }
     final bool videoShown =
@@ -14144,7 +14028,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         videoController != null &&
         _videoReadyToShow &&
         // 网页档没视频时顶上是站点页面自己（登录 / 选人），不是黑底画面。
-        (!_backend.rendersInWebPage || _webPlayerMode);
+        !_driver.showsSitePage;
     return videoShown ? fushiTitleBarColorsOn(Colors.black) : null;
   }
 
@@ -14184,7 +14068,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     return Scaffold(
       // 网页档（底层合成）：站点画面是垫在 Flutter 下面的 WebView2 子窗口，从透明像素处
       // 透出来——页底不能有任何不透明底色（加载 / 失败态自己垫底）。
-      backgroundColor: _backend.rendersInWebPage
+      backgroundColor: _driver.videoShowsThroughPage
           ? Colors.transparent
           : cs.surface,
       body: Column(

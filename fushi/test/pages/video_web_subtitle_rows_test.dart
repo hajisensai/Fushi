@@ -145,15 +145,17 @@ void main() {
     final String importOuter = compactCode(
       methodBody(subtitle, 'Future<void> _importExternalSubtitle('),
     );
+    expect(importOuter, contains('if(!_driver.acceptsSubtitleImport)return;'));
     expect(
       importOuter,
-      contains(
-        'if(!_backend.rendersInWebPage&&_currentVideoPath==null)return;',
-      ),
+      contains('_driver.importSubtitleFile(controller,srcPath)'),
     );
+    // 网页档 driver：没有本机视频文件也收，登记成站点视频的一条轨。
+    final String compactWeb = compactCode(web);
+    expect(compactWeb, contains('boolgetacceptsSubtitleImport=>true;'));
     expect(
-      importOuter,
-      contains('_importWebSubtitleFile(srcPath,secondary:false)'),
+      compactWeb,
+      contains('await_importWebSubtitleFile(path,secondary:false);'),
     );
     // 副字幕层与主轨同一次重选得出，在主轨的重灌闸门之前灌（主轨不变时副层照样能换）。
     final String reselect = compactCode(

@@ -40,24 +40,34 @@ void main() {
       final String body = compactCode(
         methodBody(remote, 'void _registerVideoRemote('),
       );
-      expect(body, contains('finalboolweb=controller.isWebBackend;'));
-      expect(body, contains('mine:web?_mineRemoteWebCue:_mineRemoteVideoCue'));
+      // 分流交给画面来源 driver（本机播放器 / 网页档控制器），绑定里不再判网页档。
+      expect(body, isNot(contains('isWebBackend')));
+      expect(body, contains('mine:_driver.mineRemoteCue'));
+      expect(body, contains('subtitleTracks:_driver.remoteSubtitleOptions'));
       expect(
         body,
-        contains(
-          'subtitleTracks:web?_remoteWebSubtitleOptions:_remoteSubtitleOptions',
-        ),
+        contains('_driver.downloadRemoteOnlineSubtitle(controller,id)'),
       );
-      expect(body, contains('_downloadRemoteWebOnlineSubtitle(controller,id)'));
       expect(
         compactCode(methodBody(remote, 'String _videoRemoteIdentity(')),
-        contains('controller.isWebBackend?_webTrackSel.videoKey'),
+        contains('_driver.remoteIdentitySuffix'),
+      );
+      final String web = compactCode(webSource);
+      expect(web, contains('=>_mineRemoteWebCue(cue,request,selection);'));
+      expect(web, contains('=>_remoteWebSubtitleOptions();'));
+      expect(
+        web,
+        contains('=>_downloadRemoteWebOnlineSubtitle(controller,id);'),
+      );
+      expect(
+        web,
+        contains('StringgetremoteIdentitySuffix=>_webTrackSel.videoKey;'),
       );
     });
 
     test('网页档在线字幕登记成站点视频的一条轨，不直接 setCues', () {
       final String body = methodBody(
-        remote,
+        webSource,
         'Future<VideoRemoteSubtitleApply> _downloadRemoteWebOnlineSubtitle(',
       );
       // 登记轨的那几行与网页档本机生成 / 手动导入共用 [_selectWebLocalSubtitleTrack]。

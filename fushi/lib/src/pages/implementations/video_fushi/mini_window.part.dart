@@ -25,9 +25,8 @@ extension _VideoMiniWindow on _VideoFushiPageState {
   /// 本机有没有小窗可用：桌面恒有（主窗自己变形）；移动端取决于系统画中画，
   /// 只有 Android 有、且要 API 26+（见 [AndroidPictureInPicture.isSupported]）。
   bool get _miniWindowAvailable =>
-      // 网页档没有小窗：站点画面是 WebView2 子窗口，主窗缩成小窗塞不下站点布局，
-      // 系统画中画也拿不到这条画面。
-      !_backend.rendersInWebPage &&
+      // 网页档没有小窗（[_WebVideoPlaybackController.hasMiniWindow]）。
+      _driver.hasMiniWindow &&
       (isDesktopPlatform || _pictureInPictureSupported);
 
   /// 当前画面宽高比；尺寸还没解析出来时退回 16:9（两个平台的小窗几何都要它，
