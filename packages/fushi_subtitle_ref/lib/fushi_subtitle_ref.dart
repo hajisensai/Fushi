@@ -13,9 +13,11 @@
 /// | 前缀对但内容坏（`embedded:abc` / `embedded:-1` / `embedded:01`、`hostsidecar:`、`off:x`） | 历史畸形值，原样保留 | [SubtitleTrackUnrecognized] |
 ///
 /// [SubtitleTrackRefCodec] 是这套编码与类型互转的**唯一实现**：app、引擎、服务端、
-/// CLI 都从这里解码，别处不得再按前缀嗅字符串（守卫
-/// `fushi/test/media/video/subtitle_track_ref_codec_guard_test.dart`）。放在 fushi_cli
-/// 是因为它是 wire 契约、CLI 也要读（引擎依赖 fushi_cli，反过来不行）；引擎侧经
+/// CLI、库层（fushi_core 的 `StoredSubtitleSource` 与换根改写的 `SubtitleSourceShape`）
+/// 都从这里解码，别处不得再按前缀嗅字符串（守卫
+/// `fushi/test/media/video/subtitle_track_ref_codec_guard_test.dart`）。单独成包是因为
+/// fushi_core（drift / sqlite3）与 fushi_cli（`dart compile exe` 直出，不能背 sqlite3 的
+/// build hook）都要用、谁也不该依赖谁（BUG-5861）；引擎侧经
 /// `package:fushi_engine/media/video/video_subtitle_source.dart` 再导出并补上按扩展名判
 /// 格式（`SubtitleTrackFileFormat`）。消费方
 /// `switch (SubtitleTrackRef.parse(value))`，新增一种来源加一个 sealed 分支，
@@ -163,20 +165,6 @@ abstract final class SubtitleTrackRefCodec {
     SubtitleTrackFile(:final String path) => path,
     SubtitleTrackHostSidecar(:final String fileName) =>
       '$_hostSidecarPrefix$fileName',
-    SubtitleTrackUnrecognized(:final String raw) => raw,
-  };
-}
-
-/// CLI 人读标签：把 wire 里的字幕选择值（`null` / 字符串）渲染成一行中文。
-/// 两个 CLI 命令（`online` 播放状态、`video player` 字幕状态）共用这一份。
-String subtitleTrackLabel(Object? source) {
-  if (source is! String) return source == null ? '未选' : '$source';
-  return switch (SubtitleTrackRef.parse(source)) {
-    null => '未选',
-    SubtitleTrackOff() => '关闭',
-    SubtitleTrackEmbedded(:final int streamIndex) => '内嵌轨 $streamIndex',
-    SubtitleTrackHostSidecar(:final String fileName) => '互联外挂 $fileName',
-    SubtitleTrackFile(:final String path) => path,
     SubtitleTrackUnrecognized(:final String raw) => raw,
   };
 }

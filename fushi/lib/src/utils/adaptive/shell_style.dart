@@ -219,12 +219,6 @@ FushiShellTheme shellThemeOf(BuildContext context) =>
 /// 系统风格的 `AppleSidebarTabsShell`。
 bool shellRedesignActive(BuildContext context) => !isEinkTheme(context);
 
-/// 侧栏样式（镂空脊 / 色脊，[FushiShellTheme.railStyle]）是否生效：只在 MD3 的
-/// 重设计外壳下——Apple 设计系统的侧栏是系统风格，墨水屏保持原外壳。外观设置里
-/// 「侧栏样式」一行按它显隐。
-bool shellRailStyleActive(BuildContext context) =>
-    !isGlassDesign(context) && shellRedesignActive(context);
-
 /// 生效的库页布局：重设计不生效时恒为 [ShellContentLayout.grid]。
 ShellContentLayout shellContentLayoutOf(BuildContext context) =>
     shellRedesignActive(context)

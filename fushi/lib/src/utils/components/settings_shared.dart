@@ -3609,6 +3609,15 @@ class SettingsGroupField extends StatelessWidget
   /// M3E 下的行内边距。
   final EdgeInsets padding;
 
+  /// 分组里自成一行的任意子节点：文本输入组件（[FushiAppleFormRowField]）交给
+  /// [SettingsGroupField]（Apple 排成表单行）；其余组合行（带开关 / 删除钮）两套
+  /// 设计系统都按 [padding] 排在自己的一行里。分组只认**直接**子节点的类型，所以
+  /// 这里按子节点类型分派，页面不各写一遍。
+  static Widget row(Widget child, {required EdgeInsets padding}) =>
+      child is FushiAppleFormRowField
+      ? SettingsGroupField(padding: padding, field: child)
+      : Padding(padding: padding, child: child);
+
   @override
   Widget build(BuildContext context) =>
       isGlassDesign(context) ? field : Padding(padding: padding, child: field);

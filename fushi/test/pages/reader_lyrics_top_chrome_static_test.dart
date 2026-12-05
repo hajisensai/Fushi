@@ -31,10 +31,10 @@ void main() {
   }
 
   group('顶栏在歌词模式在场', () {
-    test('_desktopChromeEnabled 不再随 _lyricsMode 翻转', () {
+    test('_desktopChromeEnabled 不再随 _lyrics.mode 翻转', () {
       expect(
         getterExpression('_desktopChromeEnabled'),
-        isNot(contains('_lyricsMode')),
+        isNot(contains('_lyrics.mode')),
         reason: '顶栏一旦跟着歌词模式关掉，歌词模式就没有返回 / 设置面，也没有回正文的入口',
       );
     });
@@ -45,7 +45,7 @@ void main() {
     test('底部状态行的启用与预留不随歌词覆盖层翻转', () {
       final String expr = getterExpression('_statusFooterEnabled');
       expect(expr, contains('lyricsMode: false'));
-      expect(expr, isNot(contains('_lyricsMode')));
+      expect(expr, isNot(contains('_lyrics.mode')));
     });
 
     test('并进播放条右端的状态文字跟状态行同真值，不跟整套 chrome', () {
@@ -97,17 +97,17 @@ void main() {
       );
       final int gallery = navGroup.indexOf('case ReaderControlItem.gallery:');
       expect(gallery, greaterThan(0));
-      // navigation 自己那段先于 gallery，且不再被 !_lyricsMode 藏掉。
+      // navigation 自己那段先于 gallery，且不再被 !_lyrics.mode 藏掉。
       final String navOnly = navGroup.substring(0, gallery);
       expect(
         navOnly,
         contains('return true;'),
         reason: '用户报「歌词模式没有跳章节按钮」——导航键在歌词模式必须在场',
       );
-      expect(navOnly, isNot(contains('_lyricsMode')));
+      expect(navOnly, isNot(contains('_lyrics.mode')));
       expect(
         navGroup.substring(gallery),
-        contains('return !_lyricsMode;'),
+        contains('return !_lyrics.mode;'),
         reason: '图集仍是正文文档的东西，歌词模式不挂',
       );
     });

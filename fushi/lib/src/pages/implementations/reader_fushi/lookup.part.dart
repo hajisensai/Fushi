@@ -279,7 +279,7 @@ extension _ReaderLookup on _ReaderFushiPageState {
       // 合成有声书 / 竖排空段 DOM 等模式可能回空（即便 JS 已有块级 textContent 兜底），
       // 而 data.text 由本方法开头 `if (data.text.isEmpty) return;` 守卫保证非空。空 sentence
       // 时退回选中的词，杜绝收藏读点（chrome.part.dart）误报「未选择句子」。
-      if (_lyricsMode) {
+      if (_lyrics.mode) {
         appModel.currentMediaSource?.setCurrentSentence(
           selection: FushiTextSelection(
             text: ReaderSelectionScripts.resolveCurrentSentenceText(
@@ -309,7 +309,7 @@ extension _ReaderLookup on _ReaderFushiPageState {
           if (data.carriesLyricsCueContext) {
             ctx = data.lyricsCueContext;
           } else {
-            final Object? ctxRaw = await _lyricsController?.evaluateJavascript(
+            final Object? ctxRaw = await _lyrics.controller?.evaluateJavascript(
               source: 'JSON.stringify(window.__lyricsCueContext || null)',
             );
             ctx = ctxRaw is String && ctxRaw != 'null'
@@ -354,8 +354,8 @@ extension _ReaderLookup on _ReaderFushiPageState {
             }
             if (cueIdx != null &&
                 cueIdx >= 0 &&
-                cueIdx < _lyricsCueList.length) {
-              _audiobook.lookupCue = _lyricsCueList[cueIdx];
+                cueIdx < _lyrics.cueList.length) {
+              _audiobook.lookupCue = _lyrics.cueList[cueIdx];
             }
           }
         } catch (e, stack) {
@@ -451,8 +451,8 @@ extension _ReaderLookup on _ReaderFushiPageState {
   /// 在覆盖层的歌词栏里（宽屏是右栏），必须加上它相对 Stack 的偏移，否则弹窗会
   /// 落到左栏封面上。RenderBox 不可用时原样返回（退化为旧行为，不崩）。
   Rect _surfaceRectToPage(Rect local) {
-    if (!_lyricsMode) return local;
-    final RenderObject? web = _lyricsWebViewKey.currentContext
+    if (!_lyrics.mode) return local;
+    final RenderObject? web = _lyrics.webViewKey.currentContext
         ?.findRenderObject();
     final RenderObject? stack = _pageStackKey.currentContext
         ?.findRenderObject();

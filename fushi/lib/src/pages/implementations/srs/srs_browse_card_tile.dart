@@ -14,7 +14,6 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -23,7 +22,6 @@ import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
@@ -112,12 +110,21 @@ class SrsBrowseRetentionBar extends StatelessWidget {
   final double retention;
   final double? width;
 
+  /// 轨道色两套设计系统各取一阶（Apple 二级分组底 / MD3 最高容器色），不成对，
+  /// 由 [FushiSkinSwitch] 分派。
   @override
-  Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
-    final Color track = apple
-        ? appleColorsOf(context).secondaryGroupedBackground
-        : Theme.of(context).colorScheme.surfaceContainerHighest;
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    material: (BuildContext context) => _buildBar(
+      context,
+      track: Theme.of(context).colorScheme.surfaceContainerHighest,
+    ),
+    apple: (BuildContext context) => _buildBar(
+      context,
+      track: appleColorsOf(context).secondaryGroupedBackground,
+    ),
+  );
+
+  Widget _buildBar(BuildContext context, {required Color track}) {
     final Color fill = fushiStatusColor(
       context,
       srsBrowseRetentionTone(retention),
@@ -384,11 +391,26 @@ class _SrsBrowseSwipeRevealState extends State<SrsBrowseSwipeReveal>
     // 停用（多选中 / 忙）时只关掉手势与底层动作，子树形状不变：换成裸 child 会把整张卡（悬停 / 按压动效的
     // 状态）销毁重建，长按进多选那一下松手的指针事件就打到已销毁的状态上。
     final bool enabled = widget.enabled && widget.actions.isNotEmpty;
-    final bool apple = isGlassDesign(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final Color under = apple
-        ? appleColorsOf(context).tertiaryGroupedBackground
-        : scheme.surfaceContainerHighest;
+    // 动作底色两套设计系统各取一阶（Apple 三级分组底 / MD3 最高容器色），不成对。
+    return FushiSkinSwitch(
+      material: (BuildContext context) => _buildReveal(
+        context,
+        enabled: enabled,
+        under: Theme.of(context).colorScheme.surfaceContainerHighest,
+      ),
+      apple: (BuildContext context) => _buildReveal(
+        context,
+        enabled: enabled,
+        under: appleColorsOf(context).tertiaryGroupedBackground,
+      ),
+    );
+  }
+
+  Widget _buildReveal(
+    BuildContext context, {
+    required bool enabled,
+    required Color under,
+  }) {
     final TextDirection dir = Directionality.of(context);
     final double sign = dir == TextDirection.rtl ? 1 : -1;
     return GestureDetector(
@@ -406,9 +428,7 @@ class _SrsBrowseSwipeRevealState extends State<SrsBrowseSwipeReveal>
               _settle(v > 300 || (v > -300 && _open.value > 0.5));
             },
       child: ClipRRect(
-        borderRadius: apple
-            ? FushiAppleMetrics.of(context).groupBorderRadius
-            : FushiM3eShape.cardRadius,
+        borderRadius: fushiCardBorderRadius(context),
         child: Stack(
           children: <Widget>[
             Positioned.fill(

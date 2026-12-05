@@ -18,7 +18,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
   String? get bookTitle => _state.mounted ? _state._book?.title : null;
 
   @override
-  bool get audiobookView => _state._lyricsMode && _state._hasActiveAudiobook;
+  bool get audiobookView => _state._lyrics.mode && _state._hasActiveAudiobook;
 
   @override
   Map<String, Object?> readerState() {

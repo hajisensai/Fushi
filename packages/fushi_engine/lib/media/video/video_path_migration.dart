@@ -20,7 +20,7 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/subtitle_text_override_keys.dart';
-import 'package:fushi_cli/subtitle_track_ref.dart';
+import 'package:fushi_subtitle_ref/fushi_subtitle_ref.dart';
 
 /// 一个值是否是本地绝对路径（而不是哨兵 / 流媒体 URL / 相对路径）。
 ///

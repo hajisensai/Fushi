@@ -170,7 +170,7 @@ void main() {
         isTrue,
         reason: 'helper 必须门控光标态',
       );
-      expect(body.contains('_lyricsMode'), isTrue, reason: 'helper 必须门控歌词态');
+      expect(body.contains('_lyrics.mode'), isTrue, reason: 'helper 必须门控歌词态');
       expect(
         body.contains('isDictionaryShown') || body.contains('_hasVisiblePopup'),
         isTrue,

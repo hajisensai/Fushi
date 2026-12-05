@@ -3571,7 +3571,7 @@ class AppModel
   final ValueNotifier<bool> mediaOpenNotifier = ValueNotifier<bool>(false);
 
   /// 宽屏主导航 rail 用户手动选的展开（true）/ 收起（false）；null = 没选过，
-  /// 按窗口尺寸档走默认（见 `adaptiveNavRailExtended`）。首页 rail 与桌面自绘
+  /// 按窗口尺寸档走默认（见 `resolveAdaptiveNavLayout`）。首页 rail 与桌面自绘
   /// 标题栏（按 rail 宽缩进标题）都听它，偏好装载后在 [initialise] 里同步。
   final ValueNotifier<bool?> navRailExpandedNotifier = ValueNotifier<bool?>(
     null,

@@ -265,8 +265,8 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     if (!_moduleVisibility.isEnabled(ModuleId.listening)) {
       // 歌词模式靠有声书 cue 活着；没有控制器就把它复位，与函数末尾那条
       // 「_audiobook.controller == null → 关歌词」是同一条不变式。
-      if (_lyricsMode) {
-        _lyricsMode = false;
+      if (_lyrics.mode) {
+        _lyrics.leave();
         await ReaderFushiSource.instance.setLyricsModeForBook(
           widget.bookKey,
           false,
@@ -318,8 +318,8 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
     await _primeAudioCuesForCurrentBook();
 
-    if (_audiobook.controller == null && _lyricsMode) {
-      _lyricsMode = false;
+    if (_audiobook.controller == null && _lyrics.mode) {
+      _lyrics.leave();
       await ReaderFushiSource.instance.setLyricsModeForBook(
         widget.bookKey,
         false,
@@ -335,7 +335,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     session.detachReader(this);
     // 歌词模式在场时本页给旧控制器挂的「正文面脱开」随解绑一起撤（会话可能比本页
     // 活得久）；新控制器接上后由 [_reapplyLyricsReaderDetached] 补挂。
-    if (_lyricsMode) old.setReaderDetached(false);
+    if (_lyrics.mode) old.setReaderDetached(false);
     old.setReaderVisible(true);
     _audiobook.unbind();
     // cue 生命周期 = 音频槽绑定：detach 即失效，重接后由
@@ -348,7 +348,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// 上，与 [_toggleLyricsMode] 进入分支同一不变式——歌词模式在场 ⇔ 当前控制器的
   /// 正文面脱开。
   void _reapplyLyricsReaderDetached() {
-    if (_lyricsMode) _audiobook.controller?.setReaderDetached(true);
+    if (_lyrics.mode) _audiobook.controller?.setReaderDetached(true);
   }
 
   /// 复用 session 已持有的控制器：装 reader WebView 侧回调 + 监听 cue（经 session 转发）。
@@ -541,7 +541,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
     // 歌词模式：正文停着不换章，控制器的当前句在整书 cue 上解析（见
     // [_useWholeBookCuesForLyrics]）；按章装是正文跟随的事。
-    if (_lyricsMode) {
+    if (_lyrics.mode) {
       controller.setChapterCues(allCues);
       return;
     }
@@ -752,7 +752,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // 句落定成歌词模式自己的阅读位置 / 阅读单元（[_settleLyricsCue]），随即返回——
     // 下面整段是正文跟随（翻页 / 高亮 / 跨章），歌词模式不走。强制对齐让歌词层把当前
     // 行滚回居中（BUG-757）；正文脱开时状态机不发显式跳句 / 被动跟读的 reveal。
-    if (_lyricsMode) {
+    if (_lyrics.mode) {
       final bool lyricsForceReveal = switch (revealDecision) {
         ForceReveal() => true,
         NoReveal() || PassiveReveal() || NavigationReveal() => false,
@@ -835,7 +835,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // 歌词模式到不了这里（上面的歌词分支已返回；插图停留归歌词插图状态机）。
     final bool pauseEnabled = audiobookTextImagePauseEnabled(
       imagePauseSec: controller.imagePauseSec.value,
-      lyricsMode: _lyricsMode,
+      lyricsMode: _lyrics.mode,
     );
     // TODO-825：cue 权威驱动视口跟随时（reveal=true）AudiobookBridge.highlight 会经 JS
     // scrollToTarget 用 behavior:'smooth' 平滑滚动到当前句。这条程序化跟随滚动必须武装 B-3
@@ -892,7 +892,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   Future<void> _handleCueCrossChapter(int newSection) async {
     // 歌词模式下正文面脱开，控制器不会发跨章；这里兜住进歌词那一刻在途的那一次
     // （回调已排队）——正文不换章，放掉守卫。
-    if (_lyricsMode ||
+    if (_lyrics.mode ||
         _restoreInFlight ||
         _book == null ||
         newSection < 0 ||
@@ -1015,14 +1015,14 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       // （避免闪烁 + 重复停留）。非吸收图片章 resolve 到自身，行为不变。
       int lastResolved = -1;
       for (final int chapter in imageChapters) {
-        if (!mounted || _lyricsMode) break;
+        if (!mounted || _lyrics.mode) break;
         final int resolved = _resolveNavChapter(chapter);
         if (resolved == lastResolved) continue;
         lastResolved = resolved;
         // 中间章载入完成会清掉 _chapterTransition；序列未结束前重新持住，防重入跨章。
         controller.holdChapterTransition();
         final bool loaded = await _navigateToChapterAndWait(chapter);
-        if (!mounted || _lyricsMode) break;
+        if (!mounted || _lyrics.mode) break;
         if (!loaded) continue;
         // BUG-898：停留前揭开该纯图片章的防剧透模糊图（此路径无 cue，不经区间揭遮罩
         // 原语 __fushiRevealBlurredBetween，否则音频停在一张仍模糊的图上）。
@@ -1059,7 +1059,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     );
     if (targetCues.isEmpty) {
       // 歌词模式下正文面脱开：没有句子的章在歌词里不存在，不去挪停着的正文。
-      if (_lyricsMode) return;
+      if (_lyrics.mode) return;
       await _navigateToChapter(targetSec);
       return;
     }
@@ -1091,7 +1091,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
   /// 分页模式且「跨页句子」选了「读到页边就翻」（默认）。歌词模式正文脱开，不算。
   bool get _audiobookPageEdgeFollowActive =>
-      !_lyricsMode &&
+      !_lyrics.mode &&
       _settings?.viewMode == ReaderViewMode.paginated &&
       ReaderFushiSource.instance.audiobookPageSplitFollow ==
           kAudiobookPageSplitPageEdge;
@@ -1250,7 +1250,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   }
 
   int get _lookupSectionIndex {
-    if (_lyricsMode && _audiobook.lookupCue != null) {
+    if (_lyrics.mode && _audiobook.lookupCue != null) {
       final SubtitleRematchFragment? frag = SubtitleRematchCodec.tryDecode(
         _audiobook.lookupCue!.textFragmentId,
       );
@@ -1279,8 +1279,8 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   }
 
   List<AudioCue> _sentenceAudioMiningCues(AudioCue? cue) {
-    if (_lyricsMode && _lyricsCueList.isNotEmpty) {
-      return _lyricsCueList;
+    if (_lyrics.mode && _lyrics.cueList.isNotEmpty) {
+      return _lyrics.cueList;
     }
 
     final List<AudioCue>? srtCues = _audioCues.srtMiningCues(_currentChapter);
@@ -1305,22 +1305,13 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     return cue != null ? <AudioCue>[cue] : const <AudioCue>[];
   }
 
-  /// 取与 [_book] 同生命周期的 [LyricsCueTextResolver]（字段在 State 上，见
-  /// [_lyricsCueTextResolver]）：它自带三章 LRU 缓存，每次查词都 new 一个等于
-  /// 每次查词整章重解析 DOM，白白叠在查词延迟上。
-  LyricsCueTextResolver _lyricsCueTextResolverFor(EpubBook book) {
-    final LyricsCueTextResolver? cached = _lyricsCueTextResolver;
-    if (cached != null && identical(cached.book, book)) return cached;
-    return _lyricsCueTextResolver = LyricsCueTextResolver(book);
-  }
-
   void _syncCueSentence() {
     final AudioCue? cue = _audiobook.lookupCue;
     final EpubBook? book = _book;
     final String cueText = cue == null
         ? ''
-        : _lyricsMode && book != null
-        ? _lyricsCueTextResolverFor(book).textForCue(cue)
+        : _lyrics.mode && book != null
+        ? _lyrics.cueTextResolverFor(book).textForCue(cue)
         : cue.text;
     if (cueText.isNotEmpty) {
       appModel.currentMediaSource?.setCurrentCueSentence(

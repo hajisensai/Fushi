@@ -15,7 +15,7 @@
 ///   在 [RemoteDiscVideoPlaybackBackend]。拿句柄就是拿到了那种后端，不会出现「判了是远端
 ///   却拿到空客户端」。
 /// - 按后端不同的决策写在后端里一次（[progressKeyOf]、[subtitleAppliesInMemory]、
-///   [rendersInWebPage]、[RemoteVideoPlaybackBackend.episodeIdentity]、
+///   [rendersInWebPage]、[subtitleStore]、[RemoteVideoPlaybackBackend.episodeIdentity]、
 ///   [RemoteVideoPlaybackBackend.hostTarget]……），sealed 保证新加一种后端时每一项都要
 ///   回答。
 /// - 后端持有的资源由后端收尾（[release]）：本页现建的远端客户端等退出收尾用完再关
@@ -34,6 +34,7 @@ import 'package:fushi/src/media/video/disc/remote_disc_menu_source.dart';
 import 'package:fushi/src/media/video/netflix_metadata.dart'
     show WebVideoCoverFetcher;
 import 'package:fushi/src/media/video/remote_client_teardown.dart';
+import 'package:fushi/src/media/video/backend/video_subtitle_store.dart';
 import 'package:fushi/src/media/video/session/video_episode_session.dart';
 import 'package:fushi/src/media/video/web_video_session.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
@@ -70,6 +71,10 @@ sealed class VideoPlaybackBackend {
   /// 生成 / 转录 / 重定时 / 导入得到的字幕只在内存里应用、不落本机库：本机没有这一集
   /// 的库行（远端流、流式原盘会话）。
   bool get subtitleAppliesInMemory => false;
+
+  /// 字幕选择存在哪（[VideoSubtitleStore]，H7 第二步）：本机库书写库行，远端写偏好并把副
+  /// 字幕上报 host，流式原盘会话只在内存。每种后端都要回答（不给默认）。
+  VideoSubtitleStore subtitleStore(VideoSubtitleStoreDeps deps);
 
   /// 断点 / 字幕 / 调轴偏好键：远端按这一程的身份（合集成员 id、host 集下标），其余后端
   /// 按书（[bookKey]，本地每集是独立的库行）。
@@ -114,6 +119,10 @@ sealed class VideoPlaybackBackend {
 /// 只有库行），解析完成即换成 [RemoteVideoPlaybackBackend]。
 final class LocalVideoPlaybackBackend extends VideoPlaybackBackend {
   const LocalVideoPlaybackBackend();
+
+  @override
+  VideoSubtitleStore subtitleStore(VideoSubtitleStoreDeps deps) =>
+      LibraryVideoSubtitleStore(deps);
 }
 
 /// 网页档：站点页面在 WebView 里放，播放器状态来自页面快照。
@@ -127,6 +136,11 @@ final class WebVideoPlaybackBackend extends VideoPlaybackBackend {
 
   @override
   bool get rendersInWebPage => true;
+
+  /// 网页档的每一集有自己的库行（`_webEpisodeBookUid`），选择记在库行上。
+  @override
+  VideoSubtitleStore subtitleStore(VideoSubtitleStoreDeps deps) =>
+      LibraryVideoSubtitleStore(deps);
 
   /// 剧集剧照来自站点公开 CDN（Netflix metadata），用站点取图器。
   static const WebVideoCoverFetcher _coverFetcher = WebVideoCoverFetcher();
@@ -150,6 +164,10 @@ final class RemoteDiscVideoPlaybackBackend extends VideoPlaybackBackend {
 
   @override
   bool get subtitleAppliesInMemory => true;
+
+  @override
+  VideoSubtitleStore subtitleStore(VideoSubtitleStoreDeps deps) =>
+      const InMemoryVideoSubtitleStore();
 }
 
 /// 远端流：互联 host、媒体服务器、书架流媒体书（粘贴 URL / 来源库网络视频）、在线视频
@@ -188,6 +206,10 @@ final class RemoteVideoPlaybackBackend extends VideoPlaybackBackend {
 
   @override
   bool get subtitleAppliesInMemory => true;
+
+  @override
+  VideoSubtitleStore subtitleStore(VideoSubtitleStoreDeps deps) =>
+      RemoteVideoSubtitleStore(deps, capability<RemoteVideoPlaybackSync>());
 
   @override
   T? capability<T extends Object>() {

@@ -7,6 +7,8 @@ import 'dart:async';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
 import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -17,8 +19,6 @@ import 'package:fushi/src/pages/implementations/music/apple/apple_music_sources_
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiSwitch;
 import 'package:fushi/src/pages/implementations/music/music_plugin_settings.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/settings/settings_kit_core.dart'
     show SettingsEmptyState;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -326,86 +326,93 @@ class _MusicLyricsProvidersBodyState extends State<MusicLyricsProvidersBody> {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final List<LyricsProviderEntry>? entries = _entries;
-    if (isGlassDesign(context)) {
-      final String? title = widget.sectionTitle;
-      return title == null
-          ? _buildApple(context, entries)
-          : _buildAppleList(context, entries, title);
-    }
-    return FushiEntranceScope(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: tokens.spacing.gap,
-        children: <Widget>[
-          Text(
-            t.music_lyrics_providers_hint,
-            style: context.fushiType.bodySmall,
-          ),
-          if (entries == null)
-            const FushiLinearProgressIndicator()
-          else
-            FushiReorderableColumn(
-              itemCount: entries.length,
-              spacing: tokens.spacing.gap,
-              keyForIndex: (int i) =>
-                  ValueKey<String>('music-lyrics-provider-${entries[i].id}'),
-              onReorder: _move,
-              itemBuilder: (BuildContext context, int i) =>
-                  FushiStaggeredEntrance(
-                    index: i,
-                    child: _ProviderRow(
-                      entry: entries[i],
-                      plugin: _byId[entries[i].id],
-                      onToggle: (bool v) => _toggle(entries[i].id, v),
-                      onMoveUp: i > 0 ? () => _move(i, i - 1) : null,
-                      onMoveDown: i < entries.length - 1
-                          ? () => _move(i, i + 1)
-                          : null,
-                    ),
+    return FushiSkinSwitch(
+      apple: (BuildContext context) {
+        final String? title = widget.sectionTitle;
+        return title == null
+            ? _buildApple(context, entries)
+            : _buildAppleList(context, entries, title);
+      },
+      material: (BuildContext context) {
+        return FushiEntranceScope(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: tokens.spacing.gap,
+            children: <Widget>[
+              Text(
+                t.music_lyrics_providers_hint,
+                style: context.fushiType.bodySmall,
+              ),
+              if (entries == null)
+                const FushiLinearProgressIndicator()
+              else
+                FushiReorderableColumn(
+                  itemCount: entries.length,
+                  spacing: tokens.spacing.gap,
+                  keyForIndex: (int i) => ValueKey<String>(
+                    'music-lyrics-provider-${entries[i].id}',
                   ),
-            ),
-          // 列表里只有内置的 LRCLIB：空态说明 + 安装入口。
-          if (entries != null && !_hasPlugins(entries))
-            FushiStaggeredEntrance(
-              index: entries.length,
-              child: SettingsEmptyState(
-                icon: FushiIcons.browserExtension,
-                title: t.music_lyrics_providers_empty,
-                message: t.music_lyrics_providers_empty_hint,
-                action: !widget.canInstall
-                    ? null
-                    : FushiPressScale(
-                        child: FushiFilledButton.icon(
-                          key: const ValueKey<String>(
-                            'music_lyrics_provider_install',
-                          ),
-                          onPressed: () => unawaited(_install()),
-                          icon: const FushiIcon(FushiIcons.importFile),
-                          label: Text(t.music_lyrics_providers_install_action),
+                  onReorder: _move,
+                  itemBuilder: (BuildContext context, int i) =>
+                      FushiStaggeredEntrance(
+                        index: i,
+                        child: _ProviderRow(
+                          entry: entries[i],
+                          plugin: _byId[entries[i].id],
+                          onToggle: (bool v) => _toggle(entries[i].id, v),
+                          onMoveUp: i > 0 ? () => _move(i, i - 1) : null,
+                          onMoveDown: i < entries.length - 1
+                              ? () => _move(i, i + 1)
+                              : null,
                         ),
                       ),
-              ),
-            ),
-          // 已有插件时也能再装：与空态同一条安装流程。
-          if (widget.canInstall && entries != null && _hasPlugins(entries))
-            FushiStaggeredEntrance(
-              index: entries.length,
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: FushiPressScale(
-                  child: FushiOutlinedButton.icon(
-                    key: const ValueKey<String>(
-                      'music_lyrics_provider_install_more',
-                    ),
-                    onPressed: () => unawaited(_install()),
-                    icon: const FushiIcon(FushiIcons.importFile),
-                    label: Text(t.music_lyrics_providers_install_action),
+                ),
+              // 列表里只有内置的 LRCLIB：空态说明 + 安装入口。
+              if (entries != null && !_hasPlugins(entries))
+                FushiStaggeredEntrance(
+                  index: entries.length,
+                  child: SettingsEmptyState(
+                    icon: FushiIcons.browserExtension,
+                    title: t.music_lyrics_providers_empty,
+                    message: t.music_lyrics_providers_empty_hint,
+                    action: !widget.canInstall
+                        ? null
+                        : FushiPressScale(
+                            child: FushiFilledButton.icon(
+                              key: const ValueKey<String>(
+                                'music_lyrics_provider_install',
+                              ),
+                              onPressed: () => unawaited(_install()),
+                              icon: const FushiIcon(FushiIcons.importFile),
+                              label: Text(
+                                t.music_lyrics_providers_install_action,
+                              ),
+                            ),
+                          ),
                   ),
                 ),
-              ),
-            ),
-        ],
-      ),
+              // 已有插件时也能再装：与空态同一条安装流程。
+              if (widget.canInstall && entries != null && _hasPlugins(entries))
+                FushiStaggeredEntrance(
+                  index: entries.length,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: FushiPressScale(
+                      child: FushiOutlinedButton.icon(
+                        key: const ValueKey<String>(
+                          'music_lyrics_provider_install_more',
+                        ),
+                        onPressed: () => unawaited(_install()),
+                        icon: const FushiIcon(FushiIcons.importFile),
+                        label: Text(t.music_lyrics_providers_install_action),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
