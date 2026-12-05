@@ -57,7 +57,7 @@ void main() {
         reason: '阶梯不带退书旗标，面板「退出」等显式退书会被截成关弹窗',
       );
       expect(
-        RegExp(r'if \(_lyricsMode').hasMatch(popScope),
+        RegExp(r'if \(_lyrics\.mode').hasMatch(popScope),
         isFalse,
         reason: 'PopScope 不许再自己拦歌词层：系统返回在歌词模式下直接回书架',
       );
@@ -77,7 +77,7 @@ void main() {
         reason: 'Esc 不许先掀开歌词层回正文：歌词模式下一次就回书架',
       );
       expect(
-        RegExp(r'_lyricsMode\b').hasMatch(body),
+        RegExp(r'_lyrics\.mode\b').hasMatch(body),
         isFalse,
         reason: 'Esc 的退书判定不看歌词模式（退书也不关歌词层，BUG-785）',
       );
@@ -159,7 +159,7 @@ void main() {
     test('换接控制器时旧控制器撤、新控制器补挂', () {
       final String source = read(audiobookPath);
       expect(
-        source.contains('if (_lyricsMode) old.setReaderDetached(false);'),
+        source.contains('if (_lyrics.mode) old.setReaderDetached(false);'),
         isTrue,
       );
       expect(

@@ -158,7 +158,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
       // 已确认是本平台的纯复制手势，且有 WebView：接管这条复制路径并吞键。全部可见面
       // 都没有选区时静默跳过（不覆盖剪贴板），但仍吞键——阅读器的复制键没有其它合法
       // 语义。无 WebView 时不吞键，交回默认解析。
-      if (_controller != null || _lyricsController != null) {
+      if (_controller != null || _lyrics.controller != null) {
         unawaited(_copyNativeSelectionToClipboard());
         return KeyEventResult.handled;
       }
@@ -402,14 +402,14 @@ extension _ReaderCaret on _ReaderFushiPageState {
   /// WebView，把它的选区写系统剪贴板（[copyFromTopmostSurfaceWithSelection]）。
   ///
   /// 候选自顶向下：可见词典弹窗各层（最上层在前，弹窗自己负责穿透 iframe 取选区与
-  /// 复制提示）→ 阅读面。阅读面在歌词覆盖层显示时是歌词 WebView（[_lyricsController]，
+  /// 复制提示）→ 阅读面。阅读面在歌词覆盖层显示时是歌词 WebView（[_lyrics.controller]，
   /// 正文被盖住，它残留的原生选区不是用户看得见的那份，不进候选），否则是正文
   /// [_controller]——与光标 / 查词按 `_caretOnLyrics` 在两个 controller 间切换同一事实，
   /// 只是这里看的是「哪一面在屏上」而不是光标在哪。
   /// 全部为空不写（不覆盖剪贴板已有内容）。
   Future<void> _copyNativeSelectionToClipboard() async {
     final InAppWebViewController? readingSurface = _lyricsOverlayShown
-        ? _lyricsController
+        ? _lyrics.controller
         : _controller;
     await copyFromTopmostSurfaceWithSelection(<Future<bool> Function()>[
       for (final DictionaryPopupWebViewState popup
@@ -854,18 +854,18 @@ extension _ReaderCaret on _ReaderFushiPageState {
     // 歌词覆盖层在场时焦点环进歌词 WebView（[_surfaceController]），否则进正文。
     final InAppWebViewController? surface = _surfaceController;
     if (surface == null || !_readerContentReady || _caretBusy) return;
-    if (_lyricsMode && !_lyricsPageReady) return;
+    if (_lyrics.mode && !_lyrics.pageReady) return;
     _caretBusy = true;
     try {
       final Object? raw = await surface.evaluateJavascript(
-        source: _lyricsMode
+        source: _lyrics.mode
             ? ReaderLyricsCaretScripts.enterInvocation()
             : ReaderCaretScripts.enterInvocation(),
       );
       if (!mounted) return;
       // enter() returns {ok:false} on an empty page (no visible character).
       if (ReaderCaretScripts.moveStatus(raw) != 'moved') return;
-      if (_lyricsMode) {
+      if (_lyrics.mode) {
         // 激活后暂停播放跟随滚动：setCue 只换高亮，不抢滚动。
         await surface.evaluateJavascript(
           source: 'window.__lyricsCaretActive = true;',
@@ -891,11 +891,11 @@ extension _ReaderCaret on _ReaderFushiPageState {
         );
         break;
       case CaretSurface.lyrics:
-        _lyricsController?.evaluateJavascript(
+        _lyrics.controller?.evaluateJavascript(
           source: ReaderLyricsCaretScripts.exitInvocation(),
         );
         // 退出焦点：恢复播放跟随并立即把当前播放行重新居中。
-        _lyricsController?.evaluateJavascript(
+        _lyrics.controller?.evaluateJavascript(
           source:
               'window.__lyricsCaretActive = false;'
               'if(window.__lyricsScrollToCue&&window.__lyricsGetCurrentIndex)'
@@ -1070,7 +1070,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
       return;
     }
     final InAppWebViewController? caretWeb = _caretOnLyrics
-        ? _lyricsController
+        ? _lyrics.controller
         : _controller;
     if (caretWeb == null) return;
     final Object? raw = await caretWeb.evaluateJavascript(
@@ -1107,7 +1107,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
         return;
       }
       final InAppWebViewController? caretWeb = _caretOnLyrics
-          ? _lyricsController
+          ? _lyrics.controller
           : _controller;
       if (caretWeb == null) return;
       final Object? raw = await caretWeb.evaluateJavascript(
@@ -1136,7 +1136,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
       return;
     }
     final InAppWebViewController? caretWeb = _caretOnLyrics
-        ? _lyricsController
+        ? _lyrics.controller
         : _controller;
     if (caretWeb == null) return;
     await caretWeb.evaluateJavascript(
@@ -1157,7 +1157,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
       return;
     }
     final InAppWebViewController? caretWeb = _caretOnLyrics
-        ? _lyricsController
+        ? _lyrics.controller
         : _controller;
     if (caretWeb == null) return;
     await caretWeb.evaluateJavascript(
@@ -1173,7 +1173,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
       return;
     }
     final InAppWebViewController? caretWeb = _caretOnLyrics
-        ? _lyricsController
+        ? _lyrics.controller
         : _controller;
     if (caretWeb == null) return;
     await caretWeb.evaluateJavascript(
@@ -1222,7 +1222,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
   Future<void> _caretRefresh() async {
     if (!_caretOnReader && !_caretOnLyrics) return;
     final InAppWebViewController? caretWeb = _caretOnLyrics
-        ? _lyricsController
+        ? _lyrics.controller
         : _controller;
     if (caretWeb == null) return;
     await caretWeb.evaluateJavascript(

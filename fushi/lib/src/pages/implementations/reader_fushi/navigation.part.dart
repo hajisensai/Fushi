@@ -343,7 +343,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         now: DateTime.now(),
         // 歌词模式是独立模式：正文停着，它的滚动回传（重排 / 窗口变尺寸的瞬态）
         // 不代表阅读位置，不采样。
-        lyricsMode: _lyricsMode,
+        lyricsMode: _lyrics.mode,
         controllerAvailable: _controller != null,
       ),
     );
@@ -360,7 +360,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         '[ReaderDiag] _handleReaderScroll'
         ' readerContentReady=$_readerContentReady'
         ' restoreInFlight=$_restoreInFlight'
-        ' lyricsMode=$_lyricsMode'
+        ' lyricsMode=${_lyrics.mode}'
         ' controllerAvailable=${_controller != null}'
         ' effects=$effects',
       );
@@ -728,7 +728,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     required JumpSource source,
   }) async {
     await _recordTextJumpDeparture(source: source);
-    if (_lyricsMode) {
+    if (_lyrics.mode) {
       await _jumpToChapterInLyricsMode(index, source: source);
       return;
     }
@@ -745,7 +745,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
 
   /// 歌词模式的「跳章」（BUG-2596）。歌词文档是全书 cue 的连续列表，WebView 里
   /// 没有 EPUB 章可换——直接走 [_navigateToChapter] 会把歌词页换成正文章而
-  /// `_lyricsMode` 仍为真（歌词消失、cue 推进再也找不到 `__lyricsSetCue`）。这里
+  /// `_lyrics.mode` 仍为真（歌词消失、cue 推进再也找不到 `__lyricsSetCue`）。这里
   /// 把「跳章」定义成**把音频定位到该章首句**：[_onCueChanged] 的歌词分支随即把
   /// 高亮滚/重开窗口到那句，与有声书面板「章节」tab 的 `skipToCue` 同一条路。
   /// 目录里的 `#anchor` 子节在歌词里没有对应物，一律落该章首句。
@@ -763,7 +763,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       return;
     }
     await _toggleLyricsMode();
-    if (!mounted || _lyricsMode) return;
+    if (!mounted || _lyrics.mode) return;
     await _navigateToChapter(index, manual: true);
   }
 
@@ -795,7 +795,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       return;
     }
     await _toggleLyricsMode();
-    if (!mounted || _lyricsMode) return;
+    if (!mounted || _lyrics.mode) return;
     await _jumpToGlobalCharOffset(globalOffset, source: source);
   }
 
@@ -1267,14 +1267,14 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // 歌词模式是独立模式（2026-11-10）：阅读位置 / 账本单元归当前句
     // （`_settleLyricsCue`），正文停在进歌词那一刻的页上。10s 轮询与补刷 Timer 不看
     // 歌词态，这里统一挡住——否则正文那页会和当前句轮流 arrive，账本来回撤回 / 入账。
-    if (_controller == null || _restoreInFlight || _lyricsMode) return;
+    if (_controller == null || _restoreInFlight || _lyrics.mode) return;
     // 取样 + 「JS 往返期间换了章 / 重载 / 换了 WebView 就丢」的闸都在
     // [_takeStableProgressSnapshot]，与退出读共用同一份判据。
     final ({PositionSampleToken token, Object result})? sample =
         await _takeStableProgressSnapshot('ReaderFushi._refreshProgress.eval');
     // 采样在飞期间进了歌词模式：正文这页已在进歌词那一刻结算，位置 / 账本此后归
     // 当前句，晚到的正文快照不得再 arrive。
-    if (_lyricsMode) return;
+    if (_lyrics.mode) return;
     if (sample == null) {
       // 什么也不写：样本不可信 / evaluateJavascript 抛错（已记日志），或 BUG-493：
       // JS stableProgressInvocation 早退（重锚在飞 _reanchorPending / 尚未 settle）。
@@ -1519,7 +1519,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     if (landed.sectionIndex < 0 ||
         landed.sectionIndex >= book.chapters.length ||
         _suppressPositionPersist ||
-        _lyricsMode ||
+        _lyrics.mode ||
         _cueOwnsReadingPosition ||
         _position.state.restoreInFlight ||
         !_readerContentReady) {
@@ -1648,7 +1648,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (ctrl == null) return null;
     // 歌词模式的当前句与歌词层高亮同源（整书 cue）；正文模式是控制器的跟随句。
-    final AudioCue? cue = _lyricsMode
+    final AudioCue? cue = _lyrics.mode
         ? _lyricsReadingCue(ctrl)
         : ctrl.currentCue;
     if (cue == null) return null;
@@ -1702,7 +1702,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   ///
   /// 歌词模式是独立模式：正文停着，阅读位置恒归当前句（映射得出时），不看跟读门。
   bool get _cueOwnsReadingPosition =>
-      (_lyricsMode || _audiobook.controller?.shouldRevealCurrentCue == true) &&
+      (_lyrics.mode || _audiobook.controller?.shouldRevealCurrentCue == true) &&
       _readingPositionFromCurrentCue() != null;
 
   // HBK-AUDIT-122: in lyrics mode the persisted position must be derived from
@@ -1735,7 +1735,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       // 歌词模式：位置归当前句（同步、不碰 WebView）；正文停着的那页不是阅读位置。
       // 当前句映射不出位置时保留最近一次落定的存档，不拿正文旧页去盖。
       probe: () async {
-        if (_lyricsMode) {
+        if (_lyrics.mode) {
           _syncPositionFromCurrentCue();
           return;
         }
@@ -1798,7 +1798,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     JumpSource source = JumpSource.positionJump,
   }) async {
     if (_chapterCumulativeChars.isEmpty || _controller == null) return;
-    if (_lyricsMode) {
+    if (_lyrics.mode) {
       await _jumpToGlobalCharOffsetInLyricsMode(globalOffset, source: source);
       return;
     }

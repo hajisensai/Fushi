@@ -366,8 +366,8 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     if (_ttsReadAlong == null) return;
     _detachAudioSlotFromReader(session);
     await session.stop();
-    if (_lyricsMode) {
-      _lyricsMode = false;
+    if (_lyrics.mode) {
+      _lyrics.leave();
       await ReaderFushiSource.instance.setLyricsMode(false);
     }
     final InAppWebViewController? web = _controller;

@@ -118,7 +118,7 @@ void main() {
       );
       expect(
         navGroup,
-        contains('return !_lyricsMode;'),
+        contains('return !_lyrics.mode;'),
         reason: '歌词页翻章会把歌词文档换成 EPUB 章节，目录 / 插图只在正文模式挂',
       );
     });

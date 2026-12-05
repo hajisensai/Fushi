@@ -288,8 +288,8 @@ void main() {
       expect(start, greaterThanOrEqualTo(0));
       final String body = src.substring(start, src.indexOf('\n  }', start));
       expect(body, contains('readerCanOwnFocus('));
-      expect(body, contains('lyricsMode: _lyricsMode'));
-      expect(src, isNot(contains('_lyricsMode ? false : isDictionaryShown')));
+      expect(body, contains('lyricsMode: _lyrics.mode'));
+      expect(src, isNot(contains('_lyrics.mode ? false : isDictionaryShown')));
     });
   });
 }

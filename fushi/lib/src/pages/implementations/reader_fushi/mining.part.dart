@@ -753,7 +753,7 @@ extension _ReaderMining on _ReaderFushiPageState {
       commit: () {
         // 歌词模式下正文停着（它重排 / 重载时也会走到这里）：控制器的章 cue 保持
         // 整书 cue，不被正文这一章的顶掉。
-        controller.setChapterCues(_lyricsMode ? allCues : cues);
+        controller.setChapterCues(_lyrics.mode ? allCues : cues);
         controller.setAllBookCues(allCues);
         // 歌词模式：_onCueChanged 里的 _syncLyricsOverlayCue 按 cue 数据源决定歌词层
         // 怎么跟——整书窗口仍是当前整书 cue 的同一段就只换高亮 / 滑窗口，元素换了才重载；

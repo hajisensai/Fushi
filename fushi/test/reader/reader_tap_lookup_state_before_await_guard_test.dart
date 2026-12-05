@@ -98,7 +98,7 @@ void main() {
       final String handler = maskComments(
         methodBody(lookup, 'Future<void> _handleTextSelected('),
       );
-      final int lyricsStart = handler.indexOf('if (_lyricsMode) {');
+      final int lyricsStart = handler.indexOf('if (_lyrics.mode) {');
       expect(lyricsStart, isNonNegative);
       final int reset = handler.indexOf(
         '_resetSelectionImages();',
@@ -167,7 +167,7 @@ void main() {
       methodBody(lookup, 'Future<void> _handleTextSelected('),
     );
     // 歌词分支以 `return;` 收尾，正文分支是其后的全部。
-    final int lyricsStart = handler.indexOf('if (_lyricsMode) {');
+    final int lyricsStart = handler.indexOf('if (_lyrics.mode) {');
     final String lyricsBlock = balancedBlockFrom(handler, lyricsStart);
     final String body = handler.substring(lyricsStart + lyricsBlock.length);
 
