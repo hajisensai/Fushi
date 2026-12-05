@@ -139,8 +139,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   void _onRestoreComplete({required bool revealed}) {
     ReaderChapterPerfTrace.mark('jsInitRestore');
     // 墨水屏全刷：翻页跨章到这里新章才真正落定，这一刻才计这一页。
-    if (_einkTurnPendingOnContentReady) {
-      _einkTurnPendingOnContentReady = false;
+    if (_pageTurn.takeEinkTurnPending()) {
       _noteEinkPageTurn();
     }
     // 文字领读：恢复期间的换屏上报被丢弃（见 _onTextLeadsScreenCues），落定后补报
@@ -150,13 +149,12 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     }
 
     if (revealed) {
-      // BUG-111: 基线必须是「JS 实际分页用的宽高」(_paginatedWidth/Height)，
+      // BUG-111: 基线必须是「JS 实际分页用的宽高」(notePaginatedSize 记下的)，
       // 不能用 content-ready 这一刻的当前 MediaQuery——否则下面 postFrame 的
       // _syncPageSize 比对的是同一个值，width/height 差永远为 0、初始重排校验恒
-      // no-op。改用 _paginatedWidth 后：若界面缩放(scale!=1.0)未 settle 致初始
+      // no-op。取已分页尺寸后：若界面缩放(scale!=1.0)未 settle 致初始
       // 分页偏窄，settle 后的真实视口宽与基线不等 → _syncPageSize 重新分页铺满。
-      _lastSyncedWidth = _paginatedWidth;
-      _lastSyncedHeight = _paginatedHeight;
+      _viewport.adoptPaginatedBaseline();
       _openTrace.mark('firstRestore');
       _openTrace.report();
       // BUG-467：_hasEverLoaded 刚翻 true，底栏预留 _bottomChromeReserve 此刻才非 0。
@@ -275,7 +273,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       // _prefetchAdjacentChapterImages 的实测注释与配额）。方向来自 _beginNavigation 的
       // 采样：倒着读时预热上一章，而不是刚离开的那一章。
       _prefetchAdjacentChapterImages(
-        _currentChapter + _chapterAdvanceDirection,
+        _currentChapter + _pageTurn.advanceDirection,
       );
       // BUG-2424：积压的翻页意图在收尾的**最后**重放——此刻遮罩已撤、新章可见、
       // `fushiReader` 已就绪，页边界判定是在真实状态上做的（这正是原始「跳两章」
@@ -470,28 +468,22 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // 同章重恢复（换字号/重排版/保不动点）不改方向——方向属于「读到哪儿去了」，
     // 不属于重排版。方向只喂给两路预热（插图 _prefetchAdjacentChapterImages、章节 HTML
     // _htmlPrefetchTarget，novel-17f）。
-    if (chapter != previousChapter) {
-      _chapterAdvanceDirection = chapter > previousChapter ? 1 : -1;
-    }
+    // 同一个采样点上一并处理（ReaderPageTurnController.beginNavigation 一处）：
+    // BUG-2424 非翻页导航（目录 / 书签 / 搜索 / 内链跳转）作废积压的翻页意图，翻页
+    // 触发的导航**保留**队列（排队正发生在它开启的在飞窗口里）；翻页动画（跨章）只有
+    // 翻页触发的跨章在新章恢复完位置后让正文整体淡入（效果为无 / 墨水屏 / 非翻页模式
+    // 不淡入，见 [_buildChapterTransitionOverlay]）；墨水屏等新章恢复完才计这一页。
+    // 「由翻页触发」消费一次即复位（下一次导航默认按非翻页处理）。
+    _pageTurn.beginNavigation(
+      fromChapter: previousChapter,
+      toChapter: chapter,
+      chapterFadeInEnabled: () => readerChapterFadeInEnabled(
+        viewMode: _settings?.viewMode,
+        effect: _effectivePageTurnAnimation,
+      ),
+    );
     // BUG-4103：落点标记只属于跳转目标那一章；导航去别的章就作废（同章重恢复保留）。
     if (_jumpTargetSpan?.chapter != chapter) _jumpTargetSpan = null;
-    // BUG-2424：非翻页导航（目录 / 书签 / 搜索 / 内链跳转）作废积压的翻页意图。翻页
-    // 触发的导航必须**保留**队列——排队正是发生在它开启的这段在飞窗口里，清掉就等于
-    // 又把用户的输入丢了。标记消费一次即复位（下一次导航默认按非翻页处理）。
-    if (!_navigationFromPageTurn) {
-      _pageTurnQueue.clear();
-    }
-    // 翻页动画（跨章）：只有翻页触发的跨章（不含目录 / 书签 / 搜索 / 恢复）在新章恢复完
-    // 位置后让正文整体淡入；效果为无 / 墨水屏 / 非翻页模式不淡入。见
-    // [_buildChapterTransitionOverlay]。
-    _chapterFadeInPending =
-        _navigationFromPageTurn &&
-        readerChapterFadeInEnabled(
-          viewMode: _settings?.viewMode,
-          effect: _effectivePageTurnAnimation,
-        );
-    _einkTurnPendingOnContentReady = _navigationFromPageTurn;
-    _navigationFromPageTurn = false;
     _rebuild(() {});
   }
 
@@ -1056,7 +1048,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       swipeFastDistThreshold: swipeThresholds.fastDist,
       swipeFastVelocity: swipeThresholds.fastVelocity,
       keyBridgeScript: keyBridgeScript,
-      gutterPx: _foldSpreadGutterPx,
+      gutterPx: _viewport.spreadGutterPx,
     );
 
     // BUG-1280：置位必须在 loadData 之前——`onLoadStop` 可能在 await 返回前就
@@ -1116,8 +1108,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         _controller == null) {
       return true;
     }
-    if (_chapterTransitionCaptureInFlight) return false;
-    _chapterTransitionCaptureInFlight = true;
+    if (!_pageTurn.beginSnapshotCapture()) return false;
     final InAppWebViewController controller = _controller!;
     try {
       final bytes = await controller.takeScreenshot().timeout(
@@ -1134,9 +1125,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         unawaited(snapshot.evict());
         return false;
       }
-      final MemoryImage? previous = _chapterTransitionSnapshot;
-      _rebuild(() => _chapterTransitionSnapshot = snapshot);
-      if (previous != null) unawaited(previous.evict());
+      _rebuild(() => _pageTurn.adoptTransitionSnapshot(snapshot));
       return true;
     } catch (error) {
       debugPrint(
@@ -1144,7 +1133,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       );
       return true;
     } finally {
-      _chapterTransitionCaptureInFlight = false;
+      _pageTurn.endSnapshotCapture();
     }
   }
 
@@ -1156,10 +1145,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 淡出——那正是 reader_fushi_lyrics_transition_static_test 要防的整屏遮罩。
   void _discardIdleChapterTransitionSnapshot() {
     if (!_readerContentReady) return;
-    final MemoryImage? snapshot = _chapterTransitionSnapshot;
-    if (snapshot == null) return;
-    _rebuild(() => _chapterTransitionSnapshot = null);
-    unawaited(snapshot.evict());
+    if (_pageTurn.transitionSnapshot == null) return;
+    _rebuild(_pageTurn.discardTransitionSnapshot);
   }
 
   /// 墨水屏「每 N 页全刷」的计数入口（`EinkFullRefreshController.notePageTurn`）。
@@ -1177,7 +1164,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // BUG-2424：本次导航由翻页触发。[_beginNavigation] 读它来决定要不要作废积压的
     // 翻页意图——只有**非翻页**导航（目录 / 书签 / 搜索 / 内链跳转）才作废：用户已经
     // 显式换了目的地，把之前排队的滚轮意图重放到新位置只会把他从那里带走。
-    _navigationFromPageTurn = true;
+    _pageTurn.markPageTurnNavigation();
     // BUG-369/TODO-656 诊断：跨章真正落子前记录方向与当前章号，便于对照「跳早了」。
     debugPrint(
       '[xchapter] handlePageTurnLimit dir=$direction '

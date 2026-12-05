@@ -406,7 +406,7 @@ void main() {
         contains('readDesktopWindowFullscreen()'),
         reason: '① 进页必须问一次 native 真值，而不是相信镜像的初值',
       );
-      expect(initial, contains('_isWindowFullscreen = fullscreen'));
+      expect(initial, contains('_viewport.adoptWindowFullscreen(fullscreen)'));
 
       final String change = methodBody(
         chrome,
@@ -414,7 +414,7 @@ void main() {
       );
       expect(
         change,
-        contains('_isWindowFullscreen = applied'),
+        contains('_viewport.adoptWindowFullscreen(applied)'),
         reason: '② 按钮那条路必须按 native 回读的实际结果更新镜像',
       );
 
@@ -424,7 +424,7 @@ void main() {
       );
       expect(
         esc,
-        contains('_isWindowFullscreen = false'),
+        contains('_viewport.adoptWindowFullscreen(false)'),
         reason: '③ Esc 退掉全屏后图标必须跟着回到「进入全屏」，否则它稳定撒谎',
       );
     });

@@ -370,18 +370,14 @@ extension _ReaderCaret on _ReaderFushiPageState {
     // press fired), even when the caret left meanwhile; a new press needs the
     // caret, and a stray repeat / release (its press went elsewhere) is not
     // ours.
-    final bool pressInFlight = _gamepadAHoldTimer != null || _gamepadALongFired;
+    final bool pressInFlight = _pageTurn.gamepadAPressInFlight;
     if (event is KeyDownEvent) {
       if (!_caretActive) return null;
     } else if (!pressInFlight) {
       return null;
     }
     if (event is KeyDownEvent) {
-      if (_gamepadAHoldTimer != null) return KeyEventResult.handled;
-      _gamepadALongFired = false;
-      _gamepadAHoldTimer = Timer(const Duration(milliseconds: 500), () {
-        _gamepadAHoldTimer = null;
-        _gamepadALongFired = true;
+      _pageTurn.beginGamepadAHold(() {
         if (!mounted || !_focusNavEnabled || !_caretActive) return;
         unawaited(_runCaretAction(CaretAction.longPress));
       });
@@ -389,8 +385,7 @@ extension _ReaderCaret on _ReaderFushiPageState {
     }
     if (event is KeyRepeatEvent) return KeyEventResult.handled;
     if (event is KeyUpEvent) {
-      final bool longFired = _gamepadALongFired;
-      _clearGamepadAHold();
+      final bool longFired = _pageTurn.endGamepadAHold();
       if (longFired || !_caretActive) return KeyEventResult.handled;
       unawaited(_runCaretAction(CaretAction.activate));
       return KeyEventResult.handled;
@@ -441,12 +436,6 @@ extension _ReaderCaret on _ReaderFushiPageState {
     if (text.isEmpty) return false;
     await Clipboard.setData(ClipboardData(text: text));
     return true;
-  }
-
-  void _clearGamepadAHold() {
-    _gamepadAHoldTimer?.cancel();
-    _gamepadAHoldTimer = null;
-    _gamepadALongFired = false;
   }
 
   /// Handles a gamepad button delivered via [GamepadButtonIntent] (desktop

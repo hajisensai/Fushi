@@ -443,7 +443,7 @@ void main() {
       // 删除，顶部预留不再含 _macosWindowTitlebarInset；派生 getter 本身仍是
       // 唯一真相源（关掉进度 / 桌面顶栏挤压都靠它回收空白）。
       for (final String term in <String>[
-        '_stableTopInset',
+        '_viewport.topInset',
         '_topProgressReserve',
         '_desktopHeaderReserve',
       ]) {

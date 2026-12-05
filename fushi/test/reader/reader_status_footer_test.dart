@@ -1177,7 +1177,7 @@ void main() {
         reason: '状态行坐进系统底部安全区：带高 = max(预留, inset)，不再叠加',
       );
       expect(
-        src.contains('_stableBottomInset + (_separatePlaybackStatus'),
+        src.contains('_viewport.bottomInset + (_separatePlaybackStatus'),
         isFalse,
         reason: '状态行不再画在系统 inset 之上（旧 _statusFooterBottomOffset）',
       );
@@ -1308,7 +1308,7 @@ void main() {
               '挤压态窄屏是底栏坐到它上面（_wrapBottomChromeBar），不是它往上挪',
         );
         expect(
-          build.contains('bottomInset: _stableBottomInset,'),
+          build.contains('bottomInset: _viewport.bottomInset,'),
           isTrue,
           reason: '带高 = max(行高, 系统底 inset) 由组件按 bottomInset 画',
         );

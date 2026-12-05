@@ -50,23 +50,24 @@ extension _ReaderChrome on _ReaderFushiPageState {
   ///   * 重放只是**章内翻页**（新章还有下一页）→ 不会再有 content-ready 把我们叫醒，
   ///     必须就地继续消费，否则剩余意图一直压到下一次跨章才突然连翻。
   ///
-  /// 重放**不过 [_lastPaginateTime] 节流**——该节流限的是「用户新输入的速率」，
+  /// 重放**不过翻页输入节流**（[ReaderPageTurnController.acceptPageTurnInput]）——该节流
+  /// 限的是「用户新输入的速率」，
   /// 而积压意图早已是用户按下过的、被延后执行的输入，再节流一次就等于又丢一遍。
   ///
-  /// `_replayingPageTurns` 防重入：本方法在 await 期间可能被另一个 content-ready
+  /// 防重入闸（[ReaderPageTurnController.beginReplay]）：本方法在 await 期间可能被另一个
+  /// content-ready
   /// 完成点再次调用（spreadReady / 兜底超时与 onRestoreComplete 并非互斥），两个
   /// 循环同时消费同一个队列会让意图乱序落到不同章上。
   Future<void> _replayPendingPageTurn() async {
-    if (_replayingPageTurns) return;
-    _replayingPageTurns = true;
+    if (!_pageTurn.beginReplay()) return;
     try {
       while (mounted && _controller != null && !_paginationInFlight) {
-        final ReaderNavigationDirection? next = _pageTurnQueue.consume();
+        final ReaderNavigationDirection? next = _pageTurn.takeQueued();
         if (next == null) return;
         await _paginate(next);
       }
     } finally {
-      _replayingPageTurns = false;
+      _pageTurn.endReplay();
     }
   }
 
@@ -79,24 +80,16 @@ extension _ReaderChrome on _ReaderFushiPageState {
     }
     // TODO-737: 翻页输入节流闸门归一到此唯一入口。各源传不同 throttleMs：滚轮
     // wheelPageTurnInterval(450)、音量键固定 defaultScrollingSpeed(100)、键盘/手柄 0。
-    // 时间戳语义（与音量键旧 _lastVolumeKeyTime / HBK-AUDIT-120 一致）：读 throttleMs
-    // 时即生效，无残留 timer。
+    // 时间戳语义（与音量键句子导航节流 / HBK-AUDIT-120 一致）：读 throttleMs 时即生效，
+    // 无残留 timer。
     //
     // BUG-2424：节流必须排在在飞判定**之前**。它是用户在设置里配的「滚轮翻页间隔」，
     // 语义是「每隔这么久接受一次翻页输入」——**统一管所有滚轮翻页，含跨章**，与分页/
     // 连续模式无关。放在在飞判定之后的话，换章加载期到达的输入会绕过限速直接入队，
     // 落定后一次性连翻，等于用户配的速率对跨章不生效。
-    if (throttleMs > 0 && _lastPaginateTime != null) {
-      final int elapsedMs = DateTime.now()
-          .difference(_lastPaginateTime!)
-          .inMilliseconds;
-      if (elapsedMs < throttleMs) return;
-    }
     // 过了节流 = 这一次输入被**接受**，占掉一个翻页配额，所以此刻就 stamp——哪怕它
     // 接着要进队列等重放。不 stamp 的话，加载期内的每一个 tick 都会被接受入队。
-    if (throttleMs > 0) {
-      _lastPaginateTime = DateTime.now();
-    }
+    if (!_pageTurn.acceptPageTurnInput(throttleMs)) return;
     if (_paginationInFlight) {
       // BUG-2424：换章加载期到达的输入**排队**而不是丢弃。旧实现在这里直接 return，
       // 用户在换章那几百毫秒里拨的滚轮石沉大海（「按了没反应，要再按一次」）。
@@ -104,7 +97,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       // `_didScroll` 误读成页边界而多跨一章（原始「跳两章」的成因之一）——所以存下
       // 意图，由 [_replayPendingPageTurn] 在 content-ready 之后重放，那时判定是在
       // 已就绪状态上做的。重放不再过节流：这一格在**入队前**就已经过了。
-      _pageTurnQueue.push(direction);
+      _pageTurn.enqueue(direction);
       return;
     }
     // Lyrics mode renders LyricsModeHtml — a vertical cue list with no
@@ -1332,7 +1325,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     studyDiag(
       'chrome',
       'insets top=$top bottom=$bottom '
-          'sysTop=$_stableTopInset sysBottom=$_stableBottomInset '
+          'sysTop=${_viewport.topInset} sysBottom=${_viewport.bottomInset} '
           'header=$_desktopHeaderReserve progress=$_topProgressReserve '
           'bar=$_bottomChromeReserve footerBand=$_statusFooterBand '
           'floating=$_bottomBarFloating showChrome=$_showChrome',
@@ -1360,7 +1353,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// _showChrome`，但**初始 WebView HTML** 在 [_buildWebView] 里用 `chromeBottomInset:
   /// _readerBottomReserve` 求值时 `_hasEverLoaded` 仍为 false → 初始 HTML 只预留了系统
   /// 底 inset（多数桌面/手势导航机为 0），把底栏高度漏掉。TODO-975 之前的旧式
-  /// `_showChrome ? _readerChromeHeight + _stableBottomInset : _stableBottomInset`
+  /// `_showChrome ? _readerChromeHeight + _viewport.bottomInset : _viewport.bottomInset`
   /// 不依赖 `_hasEverLoaded`、`_showChrome` 默认 true，故首屏即正确预留；而内容就绪后
   /// （`_hasEverLoaded` 翻 true）又**没有任何代码重下 chrome insets**，于是 WebView 永远
   /// 停在「底栏未预留」状态——正文列（尤其竖排 vertical-rl，字形沿物理纵轴流到屏底）
@@ -1796,7 +1789,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
                   ColoredBox(
                     color: _chromeSurfaceColor(),
                     child: SizedBox(
-                      height: _separatePlaybackStatus ? 0 : _stableBottomInset,
+                      height: _separatePlaybackStatus
+                          ? 0
+                          : _viewport.bottomInset,
                       width: double.infinity,
                     ),
                   ),
@@ -2133,7 +2128,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       case ReaderControlItem.fullscreen:
         return ReaderHeaderAction(
           key: const ValueKey<String>('fushi_reader_fullscreen_button'),
-          icon: _isWindowFullscreen
+          icon: _viewport.windowFullscreen
               ? FushiIcons.fullscreenExit
               : FushiIcons.fullscreen,
           label: t.shortcut_action_global_toggle_fullscreen,
@@ -2398,24 +2393,25 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 自己那份镜像——用户可能刚用快捷键（默认 F11）切过，镜像会落后，按镜像取反就会
   /// 出现「点一下没反应、要点两下」。镜像只用来选图标。
   ///
-  /// 串行闸 [_ReaderFushiPageState._windowFullscreenTransitioning] 挡住 native 往返
+  /// 串行闸 [ReaderViewportController.beginFullscreenTransition] 挡住 native 往返
   /// 期间的重入；按钮本身不置灰（状态更新常早于 finally 清闸，置灰会让按钮闪一下）。
   Future<void> _changeReaderWindowFullscreen() async {
-    if (!desktopWindowFullscreenSupported || _windowFullscreenTransitioning) {
+    if (!desktopWindowFullscreenSupported ||
+        !_viewport.beginFullscreenTransition()) {
       return;
     }
-    _windowFullscreenTransitioning = true;
     try {
       final bool next =
-          !((await readDesktopWindowFullscreen()) ?? _isWindowFullscreen);
+          !((await readDesktopWindowFullscreen()) ??
+              _viewport.windowFullscreen);
       if (!mounted) return;
       final bool? applied = await setDesktopWindowFullscreen(next);
       if (!mounted || applied == null) return;
-      if (_isWindowFullscreen != applied) {
-        _rebuild(() => _isWindowFullscreen = applied);
+      if (_viewport.windowFullscreen != applied) {
+        _rebuild(() => _viewport.adoptWindowFullscreen(applied));
       }
     } finally {
-      _windowFullscreenTransitioning = false;
+      _viewport.endFullscreenTransition();
     }
   }
 
@@ -2434,8 +2430,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
       // 的是同一个全屏，不同步的话底栏图标会稳定停在「退出全屏」上，而窗口早已不是全屏
       // 了 —— 图标撒谎，而且不会自愈（下一次按按钮读的是 native 真值，图标只是在那之后
       // 才碰巧变对）。
-      if (mounted && _isWindowFullscreen) {
-        _rebuild(() => _isWindowFullscreen = false);
+      if (mounted && _viewport.windowFullscreen) {
+        _rebuild(() => _viewport.adoptWindowFullscreen(false));
       }
       return;
     }
@@ -2474,10 +2470,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 只读不写：读到什么就照着画什么图标，绝不在进页时替用户改窗口状态。
   Future<void> _readInitialWindowFullscreenState() async {
     final bool? fullscreen = await readDesktopWindowFullscreen();
-    if (!mounted || fullscreen == null || fullscreen == _isWindowFullscreen) {
+    if (!mounted ||
+        fullscreen == null ||
+        fullscreen == _viewport.windowFullscreen) {
       return;
     }
-    _rebuild(() => _isWindowFullscreen = fullscreen);
+    _rebuild(() => _viewport.adoptWindowFullscreen(fullscreen));
   }
 
   /// 底栏（无有声书播放条时）：只在用户把按钮拖进底栏槽位后才出现，内容全部
@@ -3797,7 +3795,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 差别只有贴右 / 居中。
   Widget _buildStatusFooterRow({required bool centered}) => ReaderStatusFooter(
     key: const ValueKey<String>('fushi_status_footer'),
-    bottomInset: _stableBottomInset,
+    bottomInset: _viewport.bottomInset,
     centered: centered,
     sessionTotals: _studyClock.sessionTotals,
     currentChars: _progressCurrentChars,
@@ -3840,7 +3838,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       return Positioned(
         left: 0,
         right: 0,
-        bottom: _stableBottomInset > 6 ? _stableBottomInset : 6,
+        bottom: _viewport.bottomInset > 6 ? _viewport.bottomInset : 6,
         child: IgnorePointer(
           child: RepaintBoundary(
             child: Center(
