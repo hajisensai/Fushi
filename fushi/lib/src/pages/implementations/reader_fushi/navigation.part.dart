@@ -477,7 +477,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     _pageTurn.beginNavigation(
       fromChapter: previousChapter,
       toChapter: chapter,
-      chapterFadeInEnabled: readerChapterFadeInEnabled(
+      chapterFadeInEnabled: () => readerChapterFadeInEnabled(
         viewMode: _settings?.viewMode,
         effect: _effectivePageTurnAnimation,
       ),

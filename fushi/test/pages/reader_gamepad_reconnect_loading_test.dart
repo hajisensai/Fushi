@@ -71,7 +71,9 @@ void main() {
         final int arm = viewportSrc.indexOf('void armResizeDebounce() {');
         expect(arm, isNonNegative);
         expect(
-          viewportSrc.substring(arm, arm + 300).contains('milliseconds: 50'),
+          viewportSrc
+              .substring(arm, (arm + 300).clamp(0, viewportSrc.length))
+              .contains('milliseconds: 50'),
           isTrue,
           reason: '去抖窗口必须是 ~50ms（与 noteLayoutConstraints 共用）',
         );

@@ -10,6 +10,9 @@ import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 /// （`chapter_turn_queue_test` / `reader_mouse_paging_boundary_guard_static_test` 等）；
 /// 这里钉对象自身的语义。
 void main() {
+  // curlSize 经 GlobalKey.currentContext 查渲染树，要有 binding。
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   int curlsCreated = 0;
   DateTime clock = DateTime(2026, 12, 5);
 
@@ -69,7 +72,7 @@ void main() {
       turn.beginNavigation(
         fromChapter: 3,
         toChapter: 4,
-        chapterFadeInEnabled: true,
+        chapterFadeInEnabled: () => true,
       );
       expect(turn.takeQueued(), ReaderNavigationDirection.forward);
       expect(turn.takeQueued(), isNull);
@@ -78,7 +81,7 @@ void main() {
       turn.beginNavigation(
         fromChapter: 4,
         toChapter: 9,
-        chapterFadeInEnabled: true,
+        chapterFadeInEnabled: () => true,
       );
       expect(turn.takeQueued(), isNull, reason: '目录 / 书签跳转换了目的地');
     });
@@ -89,7 +92,7 @@ void main() {
       turn.beginNavigation(
         fromChapter: 1,
         toChapter: 2,
-        chapterFadeInEnabled: true,
+        chapterFadeInEnabled: () => true,
       );
       expect(turn.chapterFadeInPending, isTrue);
       expect(turn.takeEinkTurnPending(), isTrue);
@@ -100,7 +103,7 @@ void main() {
       turn.beginNavigation(
         fromChapter: 2,
         toChapter: 2,
-        chapterFadeInEnabled: true,
+        chapterFadeInEnabled: () => true,
       );
       expect(turn.chapterFadeInPending, isFalse, reason: '换字号重排不淡入');
       expect(turn.takeEinkTurnPending(), isFalse);
@@ -112,10 +115,34 @@ void main() {
       turn.beginNavigation(
         fromChapter: 1,
         toChapter: 2,
-        chapterFadeInEnabled: false,
+        chapterFadeInEnabled: () => false,
       );
       expect(turn.chapterFadeInPending, isFalse);
       expect(turn.takeEinkTurnPending(), isTrue);
+    });
+
+    test('淡入判据只在翻页触发的导航上求值', () {
+      final ReaderPageTurnController turn = controller();
+      int evaluated = 0;
+      turn.beginNavigation(
+        fromChapter: 1,
+        toChapter: 2,
+        chapterFadeInEnabled: () {
+          evaluated++;
+          return true;
+        },
+      );
+      expect(evaluated, 0);
+      turn.markPageTurnNavigation();
+      turn.beginNavigation(
+        fromChapter: 2,
+        toChapter: 3,
+        chapterFadeInEnabled: () {
+          evaluated++;
+          return true;
+        },
+      );
+      expect(evaluated, 1);
     });
 
     test('重放闸不重入', () {
@@ -133,13 +160,13 @@ void main() {
     turn.beginNavigation(
       fromChapter: 5,
       toChapter: 4,
-      chapterFadeInEnabled: false,
+      chapterFadeInEnabled: () => false,
     );
     expect(turn.advanceDirection, -1);
     turn.beginNavigation(
       fromChapter: 4,
       toChapter: 4,
-      chapterFadeInEnabled: false,
+      chapterFadeInEnabled: () => false,
     );
     expect(turn.advanceDirection, -1);
     turn.enqueue(ReaderNavigationDirection.backward);

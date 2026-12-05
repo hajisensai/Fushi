@@ -128,12 +128,13 @@ final class ReaderPageTurnController {
   /// - 非翻页导航（目录 / 书签 / 搜索 / 内链跳转）作废积压的翻页意图——用户已显式换了
   ///   目的地；翻页触发的导航必须**保留**队列（排队正发生在它开启的在飞窗口里）；
   /// - 翻页跨章：落定后正文整体淡入（[chapterFadeInEnabled] = 翻页模式 + 有翻页动画，
-  ///   `readerChapterFadeInEnabled`），墨水屏等新章恢复完才计这一页；
+  ///   `readerChapterFadeInEnabled`；只在翻页触发的导航上求值，它要读页面的 context），
+  ///   墨水屏等新章恢复完才计这一页；
   /// - 「由翻页触发」消费一次即复位（下一次导航默认按非翻页处理）。
   void beginNavigation({
     required int fromChapter,
     required int toChapter,
-    required bool chapterFadeInEnabled,
+    required bool Function() chapterFadeInEnabled,
   }) {
     if (toChapter != fromChapter) {
       _advanceDirection = toChapter > fromChapter ? 1 : -1;
@@ -141,7 +142,7 @@ final class ReaderPageTurnController {
     final bool fromPageTurn = _navigationFromPageTurn;
     _navigationFromPageTurn = false;
     if (!fromPageTurn) _queue.clear();
-    _chapterFadeInPending = fromPageTurn && chapterFadeInEnabled;
+    _chapterFadeInPending = fromPageTurn && chapterFadeInEnabled();
     _einkTurnPending = fromPageTurn;
   }
 

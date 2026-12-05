@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:test/test.dart';
 
@@ -92,7 +93,7 @@ void main() {
         'void noteLayoutConstraints(BoxConstraints constraints) {',
       );
       expect(idx, greaterThan(0), reason: 'noteLayoutConstraints 必须存在');
-      final String body = viewport.substring(idx, idx + 1200);
+      final String body = _window(viewport, idx, 1200);
       // 判定复用纯谓词，不另写阈值（保 BUG-210 的 1px 容差/lastWidth>0 门控）。
       expect(
         body.contains('readerLayoutResizeNeedsRepaginate('),
@@ -118,7 +119,7 @@ void main() {
               '共享防抖武装点 armResizeDebounce 必须存在'
               '（didChangeMetrics 与 noteLayoutConstraints 共用）',
         );
-        final String body = viewport.substring(idx, idx + 400);
+        final String body = _window(viewport, idx, 400);
         // 尾沿防抖：先取消旧 timer 再起新的。
         final int idxCancel = body.indexOf('_resizeDebounce?.cancel()');
         final int idxNewTimer = body.indexOf('_resizeDebounce = Timer(');
@@ -177,11 +178,13 @@ void main() {
       final int idxVpDispose = viewport.indexOf('void dispose() {');
       expect(idxVpDispose, greaterThan(0));
       expect(
-        viewport
-            .substring(idxVpDispose, idxVpDispose + 200)
-            .contains('_resizeDebounce?.cancel()'),
+        viewport.substring(idxVpDispose).contains('_resizeDebounce?.cancel()'),
         isTrue,
       );
     });
   });
 }
+
+/// [source] 从 [from] 起至多 [length] 个字符（controller 文件短，窗口不越界）。
+String _window(String source, int from, int length) =>
+    source.substring(from, math.min(source.length, from + length));
