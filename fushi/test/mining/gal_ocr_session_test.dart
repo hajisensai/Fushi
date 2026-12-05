@@ -304,6 +304,7 @@ void main() {
     );
     final GalOcrLineSource ocr = source;
     unawaited(controller.startAttachedCapture(window));
+    // 屏障：切到附着捕获先停 OCR 泵、退出 OCR 模式，之后才注入。
     await untilReal(() => injections.isNotEmpty, what: 'injections.isNotEmpty');
     expect(ocr.isRunning, isFalse);
     expect(controller.state.isOcrMode, isFalse);

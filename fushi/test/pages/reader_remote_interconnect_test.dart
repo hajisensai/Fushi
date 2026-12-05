@@ -630,6 +630,8 @@ void main() {
 
       await tester.runAsync(() async {
         await tester.tap(find.byTooltip(t.remote_book_download));
+        // 屏障：整书下载先导入 EPUB、再拉有声书（_downloadRemoteBook），有声书导入时
+        // EPUB 必已落地。
         await untilReal(
           () => importedAudiobooks.isNotEmpty,
           what: 'remote audiobook imported',
@@ -1376,6 +1378,7 @@ void main() {
 
     await tester.runAsync(() async {
       await tester.tap(action);
+      // 屏障：只拉音频的路径到有声书导入就收尾，不会再回头下 EPUB。
       await untilReal(
         () => importedAudiobooks.isNotEmpty,
         what: 'remote audiobook imported',

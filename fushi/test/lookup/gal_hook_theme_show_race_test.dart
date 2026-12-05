@@ -150,6 +150,8 @@ void main() {
         const ExternalWindowInfo(hwnd: 77, pid: 1234, title: 'Synthetic game'),
       );
       textService.appendLine('合成テキスト', source: TexthookerLineSource.websocket);
+      // 屏障：show 被 showGate 卡住——调用已发出、回包未到，此刻看可见镜像与已推的
+      // 工具栏色。
       await _until(() => calls.any((MethodCall c) => c.method == 'show'));
       expect(controller.isVisible, isFalse);
       expect(nativeToolbarColor, galHookToolbarPalette(before).toolbarBgColor);

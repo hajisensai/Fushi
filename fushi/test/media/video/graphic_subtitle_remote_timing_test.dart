@@ -385,8 +385,8 @@ void main() {
         () => c.graphicSubtitleRegionTrack.value != null,
         what: 'c.graphicSubtitleRegionTrack.value != null',
       );
-      expect(downloads, 1);
       expect(c.graphicSubtitleRegionTrack.value?.regions, hasLength(1));
+      expect(downloads, 1);
       // 整轨 OCR 拿控制器手里同一个输入（页面 [_remoteGraphicTrackOcrInput]）。
       expect(
         c.graphicSubtitleTimingInputForTrack(

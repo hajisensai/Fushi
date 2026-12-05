@@ -149,8 +149,8 @@ void main() {
         () => !(failuresAtDelete < 0),
         what: '!(failuresAtDelete < 0)',
       );
-      expect(wire.where((String r) => r.startsWith('DELETE ')), hasLength(1));
       expect(failuresAtDelete, 4, reason: '只在判定断连之后才清理');
+      expect(wire.where((String r) => r.startsWith('DELETE ')), hasLength(1));
     });
   });
 }

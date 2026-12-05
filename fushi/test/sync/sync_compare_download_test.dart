@@ -326,9 +326,9 @@ void main() {
       await tester.pump();
 
       // 下载确实发生，且远端书被导入本机。
-      expect(fake.fetchedAssetIds, contains(_FakeSyncBackend.epubAssetId));
       expect(books, isNotEmpty, reason: '点 Apply 必须把远端独有书真正下载导入本机');
       expect(books.any((EpubBookRow b) => b.title == 'RemoteOnlyBook'), isTrue);
+      expect(fake.fetchedAssetIds, contains(_FakeSyncBackend.epubAssetId));
     },
   );
 }
