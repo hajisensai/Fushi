@@ -24,8 +24,6 @@ import 'package:fushi/src/pages/implementations/music/apple/apple_music_recommen
 import 'package:fushi/src/pages/implementations/music/music_preview_badge.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
     show musicWithContextMenu;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptivePageRoute;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
@@ -112,14 +110,13 @@ Widget musicRecommendSourceTabs({
     secondary: true,
   );
   // Cupertino（方案 A）：大标题下的 Apple 来源胶囊行。
-  return Builder(
-    builder: (BuildContext context) => isGlassDesign(context)
-        ? musicRecommendAppleSourcePills(
-            sources: sources,
-            selected: effective,
-            onSelect: onSelect,
-          )
-        : material,
+  return FushiSkinSwitch(
+    apple: (BuildContext context) => musicRecommendAppleSourcePills(
+      sources: sources,
+      selected: effective,
+      onSelect: onSelect,
+    ),
+    material: (BuildContext context) => material,
   );
 }
 
@@ -687,23 +684,22 @@ class _AppleMusicRegionButton extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => isGlassDesign(context)
-      // Cupertino：设计稿③的「地区 · JP」胶囊，点开是系统 pull-down（showFushiMenu
-      // 的 Apple 分支）。
-      ? AppleMusicCapsuleButton(
-          key: const ValueKey<String>('music-apple-music-region'),
-          icon: FushiIcons.globe,
-          label: '${t.music_sources_region} · ${storefront.toUpperCase()}',
-          onTap: () => unawaited(_open(context)),
-        )
-      : FushiPressScale(
-          child: FushiTextButton.icon(
-            key: const ValueKey<String>('music-apple-music-region'),
-            onPressed: () => unawaited(_open(context)),
-            icon: const FushiIcon(FushiIcons.globe, size: 18),
-            label: Text(
-              '${t.music_sources_region} · ${storefront.toUpperCase()}',
-            ),
-          ),
-        );
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    // Cupertino：设计稿③的「地区 · JP」胶囊，点开是系统 pull-down（showFushiMenu
+    // 的 Apple 分支）。
+    apple: (BuildContext context) => AppleMusicCapsuleButton(
+      key: const ValueKey<String>('music-apple-music-region'),
+      icon: FushiIcons.globe,
+      label: '${t.music_sources_region} · ${storefront.toUpperCase()}',
+      onTap: () => unawaited(_open(context)),
+    ),
+    material: (BuildContext context) => FushiPressScale(
+      child: FushiTextButton.icon(
+        key: const ValueKey<String>('music-apple-music-region'),
+        onPressed: () => unawaited(_open(context)),
+        icon: const FushiIcon(FushiIcons.globe, size: 18),
+        label: Text('${t.music_sources_region} · ${storefront.toUpperCase()}'),
+      ),
+    ),
+  );
 }

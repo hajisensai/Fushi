@@ -149,7 +149,7 @@ void main() {
       // 浏览中播放推进不滑窗口；播放句走出窗口只摘高亮，不重载（重载会拽走视口）。
       final int follows = sync.indexOf('final bool follows =');
       expect(follows, isNonNegative);
-      expect(sync, contains('_lyricsCueWindowUsesAllBookCues && follows'));
+      expect(sync, contains('_lyrics.cueWindowUsesAllBookCues && follows'));
       // BUG-4007 R2：摘高亮的同时照样下发播放态（见 lyrics_play_state_sync_test）。
       const String clear =
           'overlaySyncScript(playing: playing, clearCue: true)';
@@ -165,7 +165,7 @@ void main() {
         'case LyricsBrowse():',
       );
       expect(edge, contains('_lyricsFollowsPlayback(ctrl)'));
-      expect(edge, contains('_lyricsCueIndexOffset + viewRel'));
+      expect(edge, contains('_lyrics.cueIndexOffset + viewRel'));
       expect(edge, contains('__lyricsEdgeIdle'));
 
       final String browse = _between(
@@ -173,7 +173,7 @@ void main() {
         'case LyricsBrowse():',
         'case LyricsVisible():',
       );
-      expect(browse, contains('_lyricsJsBrowsing = event.browsing'));
+      expect(browse, contains('_lyrics.jsBrowsing = event.browsing'));
       expect(browse, contains('_resyncLyricsOverlayToAudio()'));
     },
   );
@@ -299,7 +299,7 @@ void main() {
       );
       // 无整书 cue 的书：按章 cue 列表身份重载（跨章照常换章）。
       final int chapterReload = sync.indexOf(
-        '!identical(controller.chapterCuesSnapshot, _lyricsCueList)',
+        '!identical(controller.chapterCuesSnapshot, _lyrics.cueList)',
       );
       // 整书 cue 窗口：元素身份校验失败才重载，且排在任何 setCue 下发之前。
       final int sliceCheck = sync.indexOf('lyricsWindowIsSliceOf<AudioCue>(');
@@ -313,7 +313,7 @@ void main() {
       );
       expect(
         sync.substring(sliceCheck - 200, sliceCheck),
-        contains('_lyricsCueWindowUsesAllBookCues &&'),
+        contains('_lyrics.cueWindowUsesAllBookCues &&'),
       );
 
       // 滑动窗口与同步共用同一判据。

@@ -864,7 +864,7 @@ abstract final class PlaybackPlaySites {
         'PlaybackHoldSet 适配：查词按住全部放手后的续播',
       ),
       Allowance(
-        'fushi/lib/src/pages/implementations/reader_fushi/lyrics.part.dart',
+        'fushi/lib/src/pages/implementations/reader_fushi/controllers/reader_lyrics_controller.dart',
         audiobookPlay,
         1,
         '用户关掉插图卡：结束停留、接着播',

@@ -21,7 +21,7 @@ void main() {
     );
 
     expect(contentReadyOverlay, isNot(contains('AnimatedOpacity(')));
-    expect(contentReadyOverlay, isNot(contains('_lyricsModeTransition')));
+    expect(contentReadyOverlay, isNot(contains('_lyrics.transitioning')));
     expect(toggleSource, isNot(contains('Duration(milliseconds: 200)')));
 
     // BUG-2015：content-ready 遮罩的实现被挪进了 _buildChapterTransitionOverlay()，

@@ -343,24 +343,18 @@ void main() {
       reason: '内存态 overlay cue 要清空',
     );
     expect(
-      forget.contains('setRemoteSubtitleSource(uid, ep, null)'),
+      forget.contains(
+        '_subtitleStore.savePrimary(_progressKeyOf(session), null)',
+      ),
       isTrue,
-      reason: '远端：清回 null，下次起播恢复 host 默认字幕',
+      reason:
+          '清回 null（远端下次起播恢复 host 默认字幕；三种落点由后端的字幕存取策略定，'
+          '见 video_subtitle_store_test）',
     );
     expect(
       forget.contains('remoteSubtitleUserDismissed'),
       isFalse,
       reason: '用户没有表达「不要字幕」，不得置 userDismissed',
-    );
-    expect(
-      forget.contains('subtitleSource: null,'),
-      isTrue,
-      reason: '单视频：cue + 指针原子写（BUG-081），指针为 null',
-    );
-    expect(
-      forget.contains('updateSubtitleSource(_activeBookUid, null)'),
-      isTrue,
-      reason: '播放列表：只写指针，为 null',
     );
     expect(
       forget.contains('SubtitleTrackOff'),

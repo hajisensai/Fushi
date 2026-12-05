@@ -138,10 +138,10 @@ void main() {
     final DartSource src = page();
     // 基线（2026-12-04，PR #4878）。收掉一处就把对应数字调低；新增一处不许调高。
     const Map<String, int> baseline = <String, int>{
-      'remoteNullCheck': 59,
+      'remoteNullCheck': 56,
       'rendersInWebPage': 38,
       'remoteHandle': 34,
-      'webOrDiscHandle': 41,
+      'webOrDiscHandle': 40,
     };
     final Map<String, int> actual = <String, int>{
       'remoteNullCheck': all<BinaryExpression>(src)

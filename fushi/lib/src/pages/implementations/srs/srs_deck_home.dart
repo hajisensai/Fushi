@@ -593,11 +593,30 @@ class _SrsTodayPlan extends StatelessWidget {
   final bool horizontal;
   final void Function(SrsDeckSummary deck) onReview;
 
+  /// 卡上前景两套设计系统不成对：Apple 主文字色 + 强调色完成勾 / MD3 主容器上的
+  /// 前景色（完成勾同色）。
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    material: (BuildContext context) {
+      final Color onCard = Theme.of(context).colorScheme.onPrimaryContainer;
+      return _buildPlan(context, onCard: onCard, doneMark: onCard);
+    },
+    apple: (BuildContext context) {
+      final FushiAppleColors palette = appleColorsOf(context);
+      return _buildPlan(
+        context,
+        onCard: palette.label,
+        doneMark: palette.accent,
+      );
+    },
+  );
+
+  Widget _buildPlan(
+    BuildContext context, {
+    required Color onCard,
+    required Color doneMark,
+  }) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final _SrsHomeSkin skin = _SrsHomeSkin.of(context);
-    final Color onCard = skin.heroForeground(context);
     final ({Color fresh, Color learn, Color review}) colors = srsCountColors(
       context,
     );
@@ -635,11 +654,7 @@ class _SrsTodayPlan extends StatelessWidget {
             spacing: tokens.spacing.gap,
             children: <Widget>[
               if (allDone)
-                FushiIcon(
-                  FushiIcons.check,
-                  size: 28,
-                  color: skin.heroDoneIconColor(context) ?? onCard,
-                ),
+                FushiIcon(FushiIcons.check, size: 28, color: doneMark),
               Flexible(
                 child: Text(
                   title,
@@ -1116,10 +1131,19 @@ class _SrsDeckProgress extends StatelessWidget {
 
   final double value;
 
+  /// 轨道色两套设计系统不成对：Apple 三级填充 / MD3 最高容器色。
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    material: (BuildContext context) => _buildBar(
+      context,
+      track: Theme.of(context).colorScheme.surfaceContainerHighest,
+    ),
+    apple: (BuildContext context) =>
+        _buildBar(context, track: appleColorsOf(context).tertiaryFill),
+  );
+
+  Widget _buildBar(BuildContext context, {required Color track}) {
     final Color fill = FushiRoleColors.of(context).accent;
-    final Color track = _SrsHomeSkin.of(context).progressTrack(context);
     return ClipRRect(
       borderRadius: BorderRadius.circular(_height / 2),
       child: SizedBox(
@@ -1152,11 +1176,23 @@ class _SrsDeckPlayButton extends StatelessWidget {
 
   final VoidCallback onTap;
 
+  /// 两套设计系统的 tonal 配色不成对：Apple 强调色 + 15% 着色底 / MD3 次容器。
   @override
-  Widget build(BuildContext context) {
-    final (:Color ink, :Color fill) = _SrsHomeSkin.of(
-      context,
-    ).reviewButton(context);
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    material: (BuildContext context) {
+      final ColorScheme scheme = Theme.of(context).colorScheme;
+      return _buildButton(
+        ink: scheme.onSecondaryContainer,
+        fill: scheme.secondaryContainer,
+      );
+    },
+    apple: (BuildContext context) {
+      final Color accent = appleColorsOf(context).accent;
+      return _buildButton(ink: accent, fill: accent.withValues(alpha: 0.15));
+    },
+  );
+
+  Widget _buildButton({required Color ink, required Color fill}) {
     return FushiPressScale(
       child: FushiIconButton(
         icon: FushiIcons.play,
@@ -1194,16 +1230,41 @@ class _SrsDeckBadge extends StatelessWidget {
   /// 今天这里没事做了：徽章换成弱化色。
   final bool done;
 
+  /// 两套设计系统的徽章不成对：Apple 圆角方块 + 强调色着色 / MD3 M3E 形状 + 主容器
+  /// （做完了换弱化色）。块里的徽章传了 [fill] / [ink] 时两套都用块的配色。
   @override
-  Widget build(BuildContext context) {
-    final _SrsHomeSkin skin = _SrsHomeSkin.of(context);
-    final ({Color fill, Color ink}) badge = skin.deckBadge(context, done: done);
-    final Color fill = this.fill ?? badge.fill;
-    final Color ink = this.ink ?? badge.ink;
-    final ShapeBorder border = skin.deckBadgeBorder(
-      size: size,
-      material: MaterialShapeBorder(shape: shape),
-    );
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    material: (BuildContext context) {
+      final ColorScheme scheme = Theme.of(context).colorScheme;
+      return _buildBadge(
+        context,
+        fill:
+            fill ??
+            (done ? scheme.surfaceContainerHighest : scheme.primaryContainer),
+        ink:
+            ink ?? (done ? scheme.onSurfaceVariant : scheme.onPrimaryContainer),
+        border: MaterialShapeBorder(shape: shape),
+      );
+    },
+    apple: (BuildContext context) {
+      final Color accent = appleColorsOf(context).accent;
+      return _buildBadge(
+        context,
+        fill: fill ?? accent.withValues(alpha: done ? 0.08 : 0.18),
+        ink: ink ?? accent,
+        border: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(size / 4),
+        ),
+      );
+    },
+  );
+
+  Widget _buildBadge(
+    BuildContext context, {
+    required Color fill,
+    required Color ink,
+    required ShapeBorder border,
+  }) {
     return ExcludeSemantics(
       child: SizedBox.square(
         dimension: size,
@@ -2280,27 +2341,35 @@ Future<void> _showDeckMenu(
   final Rect anchorRect = pointer != null
       ? overlay.globalToLocal(pointer) & Size.zero
       : Rect.fromLTWH(rowRect.right, rowRect.top, 0, rowRect.height);
-  final _DeckAction? picked = await showFushiMenu<_DeckAction>(
-    context: anchorContext,
-    position: RelativeRect.fromRect(anchorRect, Offset.zero & overlay.size),
-    semanticLabel: t.srs_deck_menu,
+  Future<_DeckAction?> show(List<PopupMenuEntry<_DeckAction>> items) =>
+      showFushiMenu<_DeckAction>(
+        context: anchorContext,
+        position: RelativeRect.fromRect(anchorRect, Offset.zero & overlay.size),
+        semanticLabel: t.srs_deck_menu,
+        items: items,
+      );
+  final _DeckAction? picked = await fushiPresentBySkin<_DeckAction?>(
+    anchorContext,
+    material: () => show(
+      _deckMenuItems(
+        isDefault: isDefault,
+        canMoveUp: canMoveUp,
+        canMoveDown: canMoveDown,
+        remote: remote,
+        details: onDetails != null,
+      ),
+    ),
     // Apple：带图标、删除单独一节红字的系统菜单（srs/apple/，同项同序）。
-    items: _SrsHomeSkin.of(anchorContext).deckMenuWithIcons
-        ? _appleDeckMenuItems(
-            anchorContext,
-            isDefault: isDefault,
-            canMoveUp: canMoveUp,
-            canMoveDown: canMoveDown,
-            remote: remote,
-            details: onDetails != null,
-          )
-        : _deckMenuItems(
-            isDefault: isDefault,
-            canMoveUp: canMoveUp,
-            canMoveDown: canMoveDown,
-            remote: remote,
-            details: onDetails != null,
-          ),
+    apple: () => show(
+      _appleDeckMenuItems(
+        anchorContext,
+        isDefault: isDefault,
+        canMoveUp: canMoveUp,
+        canMoveDown: canMoveDown,
+        remote: remote,
+        details: onDetails != null,
+      ),
+    ),
   );
   if (picked == null) return;
   if (picked == _DeckAction.details) {
@@ -2545,125 +2614,4 @@ class _SrsSwitchPrimaryScopeState extends State<_SrsSwitchPrimaryScope> {
       child: widget.child,
     );
   }
-}
-
-/// 复习页牌组首页在两套设计系统下的配色与形态（页面级皮肤契约，
-/// [fushiStyleBySkin]）。
-sealed class _SrsHomeSkin implements FushiSkinStyle {
-  const _SrsHomeSkin();
-
-  static _SrsHomeSkin of(BuildContext context) =>
-      fushiStyleBySkin<_SrsHomeSkin>(
-        context,
-        material: () => const _SrsHomeMaterialSkin(),
-        apple: () => const _SrsHomeAppleSkin(),
-      );
-
-  /// 今日主卡上的文字色。
-  Color heroForeground(BuildContext context);
-
-  /// 今日全部完成时的对勾色；null = 同主卡文字色。
-  Color? heroDoneIconColor(BuildContext context);
-
-  /// 进度条底轨。
-  Color progressTrack(BuildContext context);
-
-  /// 牌组行「开始复习」钮的前景 / 底色。
-  ({Color ink, Color fill}) reviewButton(BuildContext context);
-
-  /// 牌组首字徽标的底色 / 字色（[done] = 今日已复习完）。
-  ({Color fill, Color ink}) deckBadge(
-    BuildContext context, {
-    required bool done,
-  });
-
-  /// 牌组首字徽标的形状：M3E 是 [material]（Expressive 形状）；Apple 是 1/4 边长的
-  /// 圆角方块。
-  ShapeBorder deckBadgeBorder({
-    required double size,
-    required ShapeBorder material,
-  });
-
-  /// 牌组菜单是带图标、删除单独一节红字的系统菜单（Apple，srs/apple/，同项同序）。
-  bool get deckMenuWithIcons;
-}
-
-final class _SrsHomeMaterialSkin extends _SrsHomeSkin {
-  const _SrsHomeMaterialSkin();
-
-  @override
-  Color heroForeground(BuildContext context) =>
-      Theme.of(context).colorScheme.onPrimaryContainer;
-
-  @override
-  Color? heroDoneIconColor(BuildContext context) => null;
-
-  @override
-  Color progressTrack(BuildContext context) =>
-      Theme.of(context).colorScheme.surfaceContainerHighest;
-
-  @override
-  ({Color ink, Color fill}) reviewButton(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    return (ink: scheme.onSecondaryContainer, fill: scheme.secondaryContainer);
-  }
-
-  @override
-  ({Color fill, Color ink}) deckBadge(
-    BuildContext context, {
-    required bool done,
-  }) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    return done
-        ? (fill: scheme.surfaceContainerHighest, ink: scheme.onSurfaceVariant)
-        : (fill: scheme.primaryContainer, ink: scheme.onPrimaryContainer);
-  }
-
-  @override
-  ShapeBorder deckBadgeBorder({
-    required double size,
-    required ShapeBorder material,
-  }) => material;
-
-  @override
-  bool get deckMenuWithIcons => false;
-}
-
-final class _SrsHomeAppleSkin extends _SrsHomeSkin {
-  const _SrsHomeAppleSkin();
-
-  @override
-  Color heroForeground(BuildContext context) => appleColorsOf(context).label;
-
-  @override
-  Color? heroDoneIconColor(BuildContext context) =>
-      appleColorsOf(context).accent;
-
-  @override
-  Color progressTrack(BuildContext context) =>
-      appleColorsOf(context).tertiaryFill;
-
-  @override
-  ({Color ink, Color fill}) reviewButton(BuildContext context) {
-    final Color accent = appleColorsOf(context).accent;
-    return (ink: accent, fill: accent.withValues(alpha: 0.15));
-  }
-
-  @override
-  ({Color fill, Color ink}) deckBadge(
-    BuildContext context, {
-    required bool done,
-  }) {
-    final Color accent = appleColorsOf(context).accent;
-    return (fill: accent.withValues(alpha: done ? 0.08 : 0.18), ink: accent);
-  }
-
-  @override
-  ShapeBorder deckBadgeBorder({
-    required double size,
-    required ShapeBorder material,
-  }) => RoundedRectangleBorder(borderRadius: BorderRadius.circular(size / 4));
-
-  @override
-  bool get deckMenuWithIcons => true;
 }

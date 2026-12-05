@@ -46,7 +46,7 @@
 | [BUG-5864](bugs/BUG-5864-download-op-delete-files-not-deleted.md) | 🚧 | 🚧 | download-op-delete-files-not-deleted |
 | [BUG-5863](bugs/BUG-5863-step-processes-posix-grace-test-red-on-mac-worker.md) | 🚧 | 🚧 | step-processes-posix-grace-test-red-on-mac-worker |
 | [BUG-5862](bugs/BUG-5862-local-analyze-job-ceiling-crash.md) | ✅ | ✅ | local-analyze-job-ceiling-crash |
-| [BUG-5861](bugs/BUG-5861-subtitle-source-shape-own-codec.md) | 🚧 | 🚧 | subtitle-source-shape-own-codec |
+| [BUG-5861](bugs/BUG-5861-subtitle-source-shape-own-codec.md) | ✅ | ✅ | subtitle-source-shape-own-codec |
 | [BUG-5858](bugs/BUG-5858-drift-zone-key-root-registry.md) | 🚧 | 🚧 | drift-zone-key-root-registry |
 | [BUG-5857](bugs/BUG-5857-server-root-path-raw-update-bypasses-root-registry.md) | ✅ | ✅ | server-root-path-raw-update-bypasses-root-registry |
 | [BUG-5856](bugs/BUG-5856-dist-worker-prepare-python-missing.md) | ✅ | ✅ | dist-worker-prepare-python-missing |
@@ -65,7 +65,7 @@
 | [BUG-5843](bugs/BUG-5843-video-remote-default-subtitle-catch-narrowed-to-exception.md) | 🚧 | 🚧 | video-remote-default-subtitle-catch-narrowed-to-exception |
 | [BUG-5842](bugs/BUG-5842-video-page-stale-remote-episode-failure-test-hangs.md) | 🚧 | 🚧 | video-page-stale-remote-episode-failure-test-hangs |
 | [BUG-5841](bugs/BUG-5841-backup-merge-manga-chapter-states-no-landing-broadcast.md) | ✅ | ✅ | backup-merge-manga-chapter-states-no-landing-broadcast |
-| [BUG-5840](bugs/BUG-5840-subtitle-selection-two-typed-codecs.md) | 🚧 | 🚧 | subtitle-selection-two-typed-codecs |
+| [BUG-5840](bugs/BUG-5840-subtitle-selection-two-typed-codecs.md) | ✅ | ✅ | subtitle-selection-two-typed-codecs |
 | [BUG-5839](bugs/BUG-5839-h7-video-page-backend-branching-step2.md) | 🚧 | ✅ | h7-video-page-backend-branching-step2 |
 | [BUG-5838](bugs/BUG-5838-develop-reader-guard-reds.md) | ✅ | ✅ | develop-reader-guard-reds |
 | [BUG-5837](bugs/BUG-5837-server-audiobook-prune-test-persist-dir.md) | ✅ | ✅ | 服务端有声书对账用例仍按「对账直接删持久目录」断言（managed-ledger 合入后红） |

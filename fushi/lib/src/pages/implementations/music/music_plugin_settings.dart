@@ -11,6 +11,7 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 import 'package:fushi/src/media/drag_drop/drop_classification.dart'
     show kPluginPackageExtensions;
 import 'package:fushi/src/media/drag_drop/plugin_package_drop_target.dart';
@@ -305,52 +306,58 @@ class _MusicPluginSettingsBodyState extends State<MusicPluginSettingsBody> {
             final List<InstalledMusicPlugin> plugins =
                 snap.data ?? const <InstalledMusicPlugin>[];
             return FushiSkinSwitch(
-              apple: (BuildContext context) =>
-                  _buildApple(context, snap, plugins),
-              material: (BuildContext context) => FushiEntranceScope(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: tokens.spacing.gap,
-                  children: <Widget>[
-                    Text(
-                      t.music_plugins_hint,
-                      style: context.fushiType.bodySmall,
-                    ),
-                    if (snap.connectionState != ConnectionState.done || _busy)
-                      const FushiLinearProgressIndicator()
-                    else if (plugins.isEmpty)
+              apple: (BuildContext context) {
+                return _buildApple(context, snap, plugins);
+              },
+              material: (BuildContext context) {
+                return FushiEntranceScope(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: tokens.spacing.gap,
+                    children: <Widget>[
                       Text(
-                        t.music_plugins_empty,
-                        style: context.fushiType.bodyMedium,
+                        t.music_plugins_hint,
+                        style: context.fushiType.bodySmall,
                       ),
-                    for (int i = 0; i < plugins.length; i++)
-                      FushiStaggeredEntrance(
-                        index: i,
-                        child: _PluginTile(
-                          key: ValueKey<String>(
-                            'music-plugin-setting-${plugins[i].id}',
+                      if (snap.connectionState != ConnectionState.done || _busy)
+                        const FushiLinearProgressIndicator()
+                      else if (plugins.isEmpty)
+                        Text(
+                          t.music_plugins_empty,
+                          style: context.fushiType.bodyMedium,
+                        ),
+                      for (int i = 0; i < plugins.length; i++)
+                        FushiStaggeredEntrance(
+                          index: i,
+                          child: _PluginTile(
+                            key: ValueKey<String>(
+                              'music-plugin-setting-${plugins[i].id}',
+                            ),
+                            plugin: plugins[i],
+                            appModel: widget.appModel,
+                            onToggle: (bool v) =>
+                                unawaited(_toggle(plugins[i], v)),
+                            onUninstall: () =>
+                                unawaited(_uninstall(plugins[i])),
                           ),
-                          plugin: plugins[i],
-                          appModel: widget.appModel,
-                          onToggle: (bool v) =>
-                              unawaited(_toggle(plugins[i], v)),
-                          onUninstall: () => unawaited(_uninstall(plugins[i])),
+                        ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: FushiPressScale(
+                          child: FushiFilledButton.icon(
+                            key: const ValueKey<String>('music_plugin_install'),
+                            onPressed: _busy
+                                ? null
+                                : () => unawaited(_install()),
+                            icon: const FushiIcon(FushiIcons.importFile),
+                            label: Text(t.music_plugins_install),
+                          ),
                         ),
                       ),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: FushiPressScale(
-                        child: FushiFilledButton.icon(
-                          key: const ValueKey<String>('music_plugin_install'),
-                          onPressed: _busy ? null : () => unawaited(_install()),
-                          icon: const FushiIcon(FushiIcons.importFile),
-                          label: Text(t.music_plugins_install),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+                    ],
+                  ),
+                );
+              },
             );
           },
     );
@@ -766,46 +773,48 @@ class _PluginAccountRowState extends State<_PluginAccountRow> {
               ),
             );
           },
-          material: (BuildContext context) => Padding(
-            padding: EdgeInsets.only(left: tokens.spacing.gap),
-            child: Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: tokens.spacing.gap,
-              runSpacing: tokens.spacing.gap * 0.5,
-              children: <Widget>[
-                FushiIcon(FushiIcons.account, size: 18),
-                Text(
-                  status,
-                  key: ValueKey<String>(
-                    'music-plugin-account-status-${widget.manifest.id}',
-                  ),
-                  style: context.fushiType.bodyMedium,
-                ),
-                if (login)
-                  FushiPressScale(
-                    child: FushiTextButton.icon(
-                      key: ValueKey<String>(
-                        'music-plugin-login-${widget.manifest.id}',
-                      ),
-                      onPressed: () => unawaited(_login()),
-                      icon: const FushiIcon(FushiIcons.login),
-                      label: Text(t.music_plugin_account_login),
+          material: (BuildContext context) {
+            return Padding(
+              padding: EdgeInsets.only(left: tokens.spacing.gap),
+              child: Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: tokens.spacing.gap,
+                runSpacing: tokens.spacing.gap * 0.5,
+                children: <Widget>[
+                  FushiIcon(FushiIcons.account, size: 18),
+                  Text(
+                    status,
+                    key: ValueKey<String>(
+                      'music-plugin-account-status-${widget.manifest.id}',
                     ),
+                    style: context.fushiType.bodyMedium,
                   ),
-                if (logout)
-                  FushiPressScale(
-                    child: FushiTextButton.icon(
-                      key: ValueKey<String>(
-                        'music-plugin-logout-${widget.manifest.id}',
+                  if (login)
+                    FushiPressScale(
+                      child: FushiTextButton.icon(
+                        key: ValueKey<String>(
+                          'music-plugin-login-${widget.manifest.id}',
+                        ),
+                        onPressed: () => unawaited(_login()),
+                        icon: const FushiIcon(FushiIcons.login),
+                        label: Text(t.music_plugin_account_login),
                       ),
-                      onPressed: () => unawaited(_logout()),
-                      icon: const FushiIcon(FushiIcons.logout),
-                      label: Text(t.music_plugin_account_logout),
                     ),
-                  ),
-              ],
-            ),
-          ),
+                  if (logout)
+                    FushiPressScale(
+                      child: FushiTextButton.icon(
+                        key: ValueKey<String>(
+                          'music-plugin-logout-${widget.manifest.id}',
+                        ),
+                        onPressed: () => unawaited(_logout()),
+                        icon: const FushiIcon(FushiIcons.logout),
+                        label: Text(t.music_plugin_account_logout),
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
         );
       },
     );

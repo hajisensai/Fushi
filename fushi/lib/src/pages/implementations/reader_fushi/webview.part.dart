@@ -1370,53 +1370,29 @@ extension _ReaderWebView on _ReaderFushiPageState {
     InAppWebViewController controller, {
     required int generation,
   }) async {
-    if (!mounted || !_lyricsMode || generation != _lyricsLoadGeneration) {
+    if (!mounted || !_lyrics.mode || !_lyrics.isCurrentLoad(generation)) {
       return false;
     }
-    if (_lyricsPageReady) return true;
-    if (_lyricsReadyFinalizingGeneration == generation) return false;
-    _lyricsReadyFinalizingGeneration = generation;
+    if (_lyrics.pageReady) return true;
+    if (!_lyrics.beginFinalizing(generation)) return false;
     try {
       if (!await _isLoadedLyricsDocument(controller, generation: generation)) {
         return false;
       }
-      if (!mounted || !_lyricsMode || generation != _lyricsLoadGeneration) {
+      if (!mounted || !_lyrics.mode || !_lyrics.isCurrentLoad(generation)) {
         return false;
       }
-      if (!_lyricsPageReady) {
+      if (!_lyrics.pageReady) {
         await _onLyricsDocumentReady(controller, generation: generation);
       }
-      if (!mounted || !_lyricsMode || generation != _lyricsLoadGeneration) {
+      if (!mounted || !_lyrics.mode || !_lyrics.isCurrentLoad(generation)) {
         return false;
       }
-      if (_lyricsDocumentLoadGeneration == generation) {
-        _lyricsDocumentLoadGeneration = null;
-      }
-      return _lyricsPageReady;
+      _lyrics.endDocumentRequest(generation);
+      return _lyrics.pageReady;
     } finally {
-      if (_lyricsReadyFinalizingGeneration == generation) {
-        _lyricsReadyFinalizingGeneration = null;
-      }
+      _lyrics.endFinalizing(generation);
     }
-  }
-
-  int? _lyricsDocumentGenerationFromUrl(String? raw) {
-    final Uri? uri = raw == null ? null : Uri.tryParse(raw);
-    if (uri == null ||
-        !uri.isScheme('https') ||
-        uri.host != 'fushi.local' ||
-        uri.path != '/lyrics') {
-      return null;
-    }
-    return int.tryParse(uri.queryParameters['generation'] ?? '');
-  }
-
-  bool _isCurrentLyricsDocumentUrl(String raw) {
-    final int? generation = _lyricsDocumentGenerationFromUrl(raw);
-    return _lyricsMode &&
-        generation != null &&
-        generation == _lyricsDocumentLoadGeneration &&
-        generation == _lyricsLoadGeneration;
   }
 
   /// [url] 是否就是当前导航目标章的那份文档（只比路径，与 `onLoadStop` 的陈旧判据
@@ -1569,9 +1545,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
         // 加载歌词 HTML 跳过 EPUB 的 iOS 白屏。一次性（下面立即清零）防每章重触发；
         // 无有声书（controller==null）则不恢复（歌词模式依赖音频），意图也一并清掉。
         ReaderChapterSideStep('lyricsRestore', () {
-          if (!_pendingLyricsRestore) return;
-          _pendingLyricsRestore = false;
-          if (_audiobook.controller != null && !_lyricsMode) {
+          if (!_lyrics.takePendingRestore()) return;
+          if (_audiobook.controller != null && !_lyrics.mode) {
             unawaited(_toggleLyricsMode());
           }
         }),
@@ -1707,7 +1682,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // 恢复 / 换章在飞时的程序化滚动不是用户翻页，丢弃——翻页跨章由
       // _onRestoreComplete 自己计。
       case ReaderEinkScrollPage():
-        if (!_readerContentReady || _restoreInFlight || _lyricsMode) {
+        if (!_readerContentReady || _restoreInFlight || _lyrics.mode) {
           return null;
         }
         _noteEinkPageTurn();
@@ -1782,7 +1757,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // BUG-1442：反解析的 scope **不在这里硬编码**，而是由
       // [resolveSpreadKeyBridgeAction] 走阅读器分派计划（[ShortcutSurface.reader]）。
       case ReaderSpreadKey():
-        if (_lyricsMode) return null;
+        if (_lyrics.mode) return null;
         final InputBinding? binding = InputBinding.deserialize(event.token);
         if (binding == null) return null;
         final ShortcutAction? bound = resolveSpreadKeyBridgeAction(
@@ -1805,7 +1780,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
 
       // 卷页跟手（JS 手势转发手指位置，page_curl.part.dart）。
       case ReaderPageCurlDrag():
-        if (_lyricsMode) return null;
+        if (_lyrics.mode) return null;
         _onPageCurlDrag(event);
         return null;
 
@@ -1824,7 +1799,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // onSwipe/onTap 的 BUG-136 修复）。带修饰键 / 文本框 / composing 的空格 JS 侧已
       // 放行，不会到这里。
       case ReaderSpaceKey():
-        if (_lyricsMode) return null;
+        if (_lyrics.mode) return null;
         final ShortcutAction? action = _resolveWebViewSpaceAction();
         if (action == null) return null;
         _executeShortcutAction(action);
@@ -1838,7 +1813,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // 一次、红点模式不停，见 lyrics.part.dart `_observeLyricsIllustrations`），正文
       // WebView 的跨图信号不再重复触发。
       case ReaderImageDetected():
-        if (_lyricsMode) return null;
+        if (_lyrics.mode) return null;
         _audiobook.controller?.triggerImagePause();
         return null;
 
@@ -1958,7 +1933,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   }
 
   void _onBodySwipe(String dir) {
-    if (_lyricsMode) return;
+    if (_lyrics.mode) return;
     // The swipe/wheel gesture handed OS focus to the WebView; reclaim it so ESC
     // still exits the book after a page turn (BUG-136).
     _focusOwnership.reclaim(FocusReclaimCause.gesture);
@@ -1992,7 +1967,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // 该开关折算，横向另看书写方向（BUG-3358）。横向触控板惯性先经跨 document 持久的
   // ReaderWheelGestureGate 聚合为一次手势；纵向鼠标滚轮只走既有固定窗口节流。
   void _onBodyWheelPaginate(ReaderWheelPaginate event) {
-    if (_lyricsMode) return;
+    if (_lyrics.mode) return;
     final int throttleMs = ReaderFushiSource.instance.wheelPageTurnInterval;
     // BUG-1380：闸门的 token 消费必须晚于「这一 tick 能不能翻页」的确认。换章加载 /
     // restore 在飞时 _paginate 会直接丢弃这一 tick，若此刻仍认领 token，整段惯性的后续
@@ -2028,7 +2003,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   }
 
   Future<void> _onBodyBoundarySwipe(ReaderBoundarySwipe event) async {
-    if (_lyricsMode) return;
+    if (_lyrics.mode) return;
     // TODO-737 节流分流：连续滚轮跨章直接调 _handlePageTurnLimit、**绕过 _paginate
     // 入口闸门**，所以用户配的「滚轮翻页间隔」必须在这里就地补一道，否则连续模式的
     // 跨章不受任何限速。

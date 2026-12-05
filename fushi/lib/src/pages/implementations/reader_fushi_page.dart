@@ -117,7 +117,6 @@ import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dar
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_overlay.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
-import 'package:fushi/src/media/audiobook/lyrics_cue_text.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_lookup_routing.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/media/audiobook/highlight_bridge.dart';
@@ -170,6 +169,7 @@ import 'package:fushi/src/reader/reader_session_remote.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_audio_cue_set.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_audiobook_binding.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_chapter_content_cache.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_lyrics_controller.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_study_clock_controller.dart';
 import 'package:fushi_compute/fushi_compute.dart'
     show ChapterTextMap, MatchableOffset, StudyOffset, StudySpan;
@@ -1628,9 +1628,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   /// 查词弹窗下的正文：歌词模式时是盖在书上的歌词 WebView，否则是书页 WebView。
   @override
-  Object? get popupBodyWebViewId => _lyricsMode
-      ? _lyricsWebViewController?.getViewId()
-      : _controller?.getViewId();
+  Object? get popupBodyWebViewId =>
+      _lyrics.mode ? _lyrics.webViewId : _controller?.getViewId();
 
   /// 订阅中的 app 主题通知器（dispose 时按同一实例退订）。
   ThemeNotifier? _observedThemeNotifier;
@@ -1659,10 +1658,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 打开的书（[OpenedEpubBook.open]：解析 / 回退 / 路径解析 / 字数口径都在它上面）。
   OpenedEpubBook? _openedBook;
   EpubBook? get _book => _openedBook?.book;
-
-  /// 歌词模式下按 cue 反查 EPUB 原文的解析器，与 [_book] 同生命周期；只经
-  /// `_lyricsCueTextResolverFor` 取（audiobook.part.dart）。
-  LyricsCueTextResolver? _lyricsCueTextResolver;
 
   /// TODO-1204：查词计数归属本书——[title] 与阅读统计 tile 的聚合键（[EpubBook.title]，
   /// 见 study_segments 的 mediaKey）对齐，[bookKey] 存书身份。
@@ -2160,31 +2155,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     },
   );
 
-  /// 歌词覆盖层 WebView 的 renderer 死亡处置（救命动作同上：传非 null 的
-  /// `onRenderProcessGone` / `onWebContentProcessDidTerminate`）。
-  ///
-  /// 与正文不同，这里**重建**：歌词文档无状态（不落进度、不记统计，窗口每次按
-  /// 播放器当前句重新锚定），换 epoch key 后新 WebView 的 `onWebViewCreated` 会
-  /// 走 [_loadLyricsPage] 重新装载，不存在恢复锚回退的风险。flush 侧只作废报废的
-  /// controller 与就绪标志，避免新 WebView 起来前旧引用被当成活的。
-  late final WebViewDeathGuard _lyricsWebViewDeathGuard = WebViewDeathGuard(
-    surface: 'reader_fushi_lyrics',
-    flushBeforeRebuild: () async {
-      ++_lyricsLoadGeneration;
-      _lyricsJsRouter.retireDocument();
-      _lyricsReadyFinalizingGeneration = null;
-      _lyricsDocumentLoadGeneration = null;
-      _lyricsWebViewController = null;
-      _lyricsPageReady = false;
-      if (_caretSurface == CaretSurface.lyrics) {
-        _caretSurface = CaretSurface.none;
-      }
-    },
-    afterRebuild: () {
-      if (mounted) _rebuild(() {});
-    },
-  );
-
   /// 程序化「退出书籍」在途（[_exitReaderBook]）。PopScope 的返回阶梯（词典弹窗
   /// 先关，见 [resolveReaderBackStep]）只针对用户的路由返回；面板「退出」、
   /// 重导入后正文作废这类显式退书路径不能被它截成「关弹窗」。
@@ -2292,26 +2262,24 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 全书 cue 缓存与逐句音频判据、SRT 切章映射、查词坐标索引、音频槽已落定。
   /// 生命周期 = 音频槽绑定（解绑时 [ReaderAudioCueSet.clear]）。
   final ReaderAudioCueSet _audioCues = ReaderAudioCueSet();
+
+  /// 歌词模式子域（G6）：模式与切换、歌词 WebView（复用 / 停放 / renderer 死亡换代）、
+  /// 文档代次、cue 窗口、歌词阅读位置、插图与「弹出停留」、歌词主题都归它；编排在
+  /// lyrics.part.dart。
+  late final ReaderLyricsController _lyrics = ReaderLyricsController(
+    onJsEvent: (ReaderJsEvent event) => _onLyricsJsEvent(event),
+    onWebViewRetired: () {
+      if (_caretSurface == CaretSurface.lyrics) {
+        _caretSurface = CaretSurface.none;
+      }
+    },
+    afterWebViewRebuild: () {
+      if (mounted) _rebuild(() {});
+    },
+  );
   List<FavoriteSentence>? _favoriteSentencesForBookCache;
   Future<List<FavoriteSentence>>? _favoriteSentencesForBookFuture;
 
-  bool _lyricsMode = false;
-  bool _lyricsModeTransition = false;
-  // 页面外的歌词主题宿主（路由 builder 包的那层）。歌词模式下查词弹窗跟随它的
-  // 封面取色 scheme（[_syncDictionaryTheme]），宿主主题一变就重算弹窗主题。
-  LyricsThemeHostState? _lyricsThemeHost;
-  // BUG-785: 「上次退出时在歌词模式」的待恢复意图。fresh open 仍先以正文加载
-  // （_lyricsMode=false，避免直接整页加载歌词 HTML 跳过 EPUB → iOS 白屏），等 EPUB
-  // 内容就绪 + 有声书已挂载后再切歌词（等价用户手动切，已知安全）。一次性，恢复后清零。
-  bool _pendingLyricsRestore = false;
-
-  /// 歌词模式的阅读位置：当前句所在章 + 章内学习单位偏移（只知道章时偏移为 -1）。
-  /// 歌词模式是独立模式，位置归当前句（`_settleLyricsCue` 每次换句更新），正文的
-  /// `_currentChapter` 停在进歌词那一刻。不在歌词模式时为 null。
-  ({int chapter, int offset})? _lyricsReadingPoint;
-
-  /// 上一次落定过的当前句（`_settleLyricsCue` 去重：同一句只落定一次）。
-  AudioCue? _lyricsSettledCue;
   bool _gamepadALongFired = false;
   // 重入守卫：「调整」面板从点击到 show 之间有 DB 读 await，快速连点会二次进入并
   // 弹出两个面板（BUG-026）。打开期间置 true、关闭后于 finally 复位。
@@ -2362,40 +2330,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     },
   );
 
-  bool _lyricsPageReady = false;
-  int _lyricsLoadGeneration = 0;
-  int? _lyricsReadyFinalizingGeneration;
-  int? _lyricsDocumentLoadGeneration;
-  // 首次进入歌词模式的提示对话框的一次性待弹旗：_toggleLyricsMode 进入分支置 true，
-  // 歌词文档真正就绪（_onChapterLoadComplete 歌词分支，_lyricsPageReady 置位点）消费。
-  // 事件驱动，替代旧的「loadData 后裸 delay 100ms 再弹」（慢机 100ms 未必加载完，
-  // 对话框可能压在空白页上）。退出歌词模式随 _lyricsPageReady 一并复位。
-  bool _pendingLyricsHintOnReady = false;
-  int _lyricsEntryCueIndex = 0;
-  int _lyricsCueIndexOffset = 0;
-  bool _lyricsCueWindowUsesAllBookCues = false;
-  // 歌词文档 JS 侧的手动浏览态（`onLyricsBrowse` 回报，每份文档从 false 起）。与
-  // 「跟随音频」开关一起决定滑动窗口的锚点：跟随中锚播放句，浏览中锚视口中线句。
-  bool _lyricsJsBrowsing = false;
-  List<AudioCue> _lyricsCueList = const [];
-
-  // ── 歌词覆盖层（2026-10-04，对齐 Niratan）──────────────────────────────
-  // 歌词模式是独立模式（2026-11-10），有自己的 WebView（[_lyricsController]）、
-  // 自己的阅读位置与统计（单元 = 当前句，见 lyrics.part.dart）。正文 WebView
-  // （[_controller]）实例留着但停在进歌词那一刻的位置，不跟随音频、不采样、不记账；
-  // 退出歌词时一次性对齐到当前句。
-  //
-  // BUG-3913：歌词 WebView 第一次进歌词模式时创建，之后**整页存活期间复用同一个
-  // 实例**——退出时不卸载，按 [_lyricsWebViewKey] 停到屏外（[ParkedWebViewSlot]），
-  // 再进入时搬回覆盖层、重装歌词文档。Windows 上每新建一个 WebView 都留下一份不归还
-  // 的显存，旧实现每进出一轮就新建一个。
-  InAppWebViewController? _lyricsWebViewController;
-
   /// 正文 / 歌词两个 WebView 上方的菜单（文本右键菜单、歌词顶栏「⋯」）点 WebView
   /// 即关（[WebViewMenuDismissBridge]，macOS 上平台视图吞点击）。
   final WebViewMenuDismissBridge _bodyMenuDismiss = WebViewMenuDismissBridge();
-  final WebViewMenuDismissBridge _lyricsMenuDismiss =
-      WebViewMenuDismissBridge();
 
   /// 正文 / 歌词两个 WebView 的 JS 事件落地点（[ReaderJsRouter]：铸文档 id、剥信封、丢
   /// 过期文档的事件、释放悬停背压）。两个 WebView 都只注册各自这一个 router。
@@ -2403,60 +2340,18 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     ReaderJsSurface.body,
     onEvent: (ReaderJsEvent event) => _onBodyJsEvent(event),
   );
-  late final ReaderJsRouter _lyricsJsRouter = ReaderJsRouter(
-    ReaderJsSurface.lyrics,
-    onEvent: (ReaderJsEvent event) => _onLyricsJsEvent(event),
-  );
-
-  /// 歌词 WebView 已经挂上过（第一次进入歌词模式之后恒真）：此后不在歌词模式时
-  /// 它停在屏外，不卸载。
-  bool _lyricsWebViewRetained = false;
-
-  /// 离开覆盖层那一刻歌词 WebView 的尺寸：停放时按它摆，尺寸不变就不触发 Windows
-  /// 侧重新下发尺寸 / 扩纹理容量。
-  Size? _lyricsWebViewParkedSize;
-
-  /// 当前可交互的歌词文档控制器：只在歌词模式里非 null。停放中的实例不算——
-  /// 所有往歌词文档推 cue / 主题 / caret 的路径都经它，停放期间自然全部短路。
-  InAppWebViewController? get _lyricsController =>
-      _lyricsMode ? _lyricsWebViewController : null;
-
-  /// 歌词 WebView 的 RenderBox 钥匙：查词弹窗屏障的点击 / 悬停要映射回歌词文档的
-  /// 局部坐标（正文用 [_webViewKey]），歌词选区矩形也要映射回页面 Stack 坐标。
-  /// 它同时是歌词 WebView 在「覆盖层 ↔ 屏外停放」之间搬家的身份（BUG-3913）。
-  final GlobalKey _lyricsWebViewKey = GlobalKey(
-    debugLabel: 'reader_lyrics_webview',
-  );
 
   /// 页面主 Stack（正文 / chrome / 歌词覆盖层 / 查词弹窗的共同坐标系）。
   final GlobalKey _pageStackKey = GlobalKey(debugLabel: 'reader_page_stack');
 
-  /// 覆盖层外观给出的歌词 HTML 主题（设计系统 / 封面取色变化时热更）。
-  LyricsHtmlTheme? _lyricsHtmlTheme;
-
-  /// 歌词模式的书中插图状态（进歌词模式时异步探测装入，退出时丢弃）；null =
-  /// 不在歌词模式 / 还没探测完 / 这本书没有可显示的插图。
-  LyricsIllustrationController? _lyricsIllustrations;
-
-  /// 「弹出停留」在途：控制器（停留结束 / 用户按播放或暂停）与插图状态机（用户
-  /// 手动关卡）两头都听，任一头先到就收尾。
-  ({AudiobookPlayerController ctrl, LyricsIllustrationController ill})?
-  _lyricsIllustrationStay;
-
-  /// 上一次喂插图状态机时的（控制器跳转序号, 音频位置），判「连续播放」用。
-  ({int jumpSerial, int audioMs})? _lyricsIllustrationLastObservation;
-
-  /// 插图探测的代次：退出歌词模式（或重进）后，在途的探测结果作废。
-  int _lyricsIllustrationGeneration = 0;
-
   /// 当前可交互文档的 WebView：歌词覆盖层在场时是歌词 WebView，否则是正文。
   /// 选词 / 清选区 / 查词高亮这类「对用户正在看的那份文档」的操作都走它。
   InAppWebViewController? get _surfaceController =>
-      _lyricsMode ? _lyricsController : _controller;
+      _lyrics.mode ? _lyrics.controller : _controller;
 
   /// 与 [_surfaceController] 配对的 RenderBox 钥匙。
   GlobalKey get _surfaceWebViewKey =>
-      _lyricsMode ? _lyricsWebViewKey : _webViewKey;
+      _lyrics.mode ? _lyrics.webViewKey : _webViewKey;
 
   /// 阅读计时子域（G6）：本页唯一的阅读时钟、开始方式门、停表旗与「被路由盖住」
   /// 观察都归它；页面只把生命周期 / 面板 / 有声书播放态喂进去。打开书这一刻按设置
@@ -2879,9 +2774,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // BUG-3292：底栏不占位（「点空白隐藏控制栏」）但被点出来时，它画在弹层之上，
     // 弹窗必须让开；收起时 0。门控看「不占位」而不是工具栏样式：悬浮样式
     // （[_buildFloatingBottomChrome]）与贴边样式（[_buildBottomChrome] →
-    // [_wrapBottomChromeBar]）此刻都按 `!_lyricsMode && _bottomBarShouldPaint` 画。
+    // [_wrapBottomChromeBar]）此刻都按 `!_lyrics.mode && _bottomBarShouldPaint` 画。
     floatingChromePainted:
-        _bottomBarFloating && !_lyricsMode && _bottomBarShouldPaint,
+        _bottomBarFloating && !_lyrics.mode && _bottomBarShouldPaint,
     // 贴边样式是一条缩放后的 [_readerChromeHeight]，悬浮样式是叠放高 + 外边距。
     floatingChromeExtent: _bottomChromeExtent,
     chromeBaseBand: readerBottomChromeBaseBand(
@@ -2897,7 +2792,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   @override
   bool get popupVerticalWriting => readerPopupVerticalWriting(
-    lyricsMode: _lyricsMode,
+    lyricsMode: _lyrics.mode,
     lyricsVerticalWriting: ReaderFushiSource.instance.lyricsVerticalWriting,
     writingMode: _settings?.writingMode,
   );
@@ -2942,7 +2837,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       };
       ReaderFushiPage.debugToggleLyricsMode = _toggleLyricsMode;
       ReaderFushiPage.debugLyricsModeReady = () =>
-          mounted && _lyricsMode && _lyricsPageReady;
+          mounted && _lyrics.mode && _lyrics.pageReady;
       ReaderFushiPage.debugJumpToFavorite = _jumpToFavoriteSentence;
       ReaderFushiPage.debugJumpSection = (int index) =>
           _jumpToChapterAnchor(index, null, source: JumpSource.tableOfContents);
@@ -3370,12 +3265,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _syncDictionaryTheme();
 
     // BUG-785: 歌词模式改为可跨会话恢复（用户请求「重进书籍还在歌词模式」）。
-    // fresh open 仍先以正文加载（_lyricsMode=false）——直接按 persisted lyrics_mode
+    // fresh open 仍先以正文加载（_lyrics.mode=false）——直接按 persisted lyrics_mode
     // 让 WebView 整页加载歌词 HTML、跳过 EPUB 正文，iOS 大字幕书会内容超时甚至白屏。
     // 这里把「上次是歌词模式」记成待恢复意图（保留偏好、不再抹除），等 EPUB 内容就绪
     // + 有声书已挂载后（见 _onChapterLoadComplete）再切歌词，等价用户手动切、已知安全。
-    _lyricsMode = false;
-    _pendingLyricsRestore =
+    _lyrics.leave();
+    _lyrics.pendingRestore =
         _sourceReviewSession == null &&
         ReaderFushiSource.instance.lyricsModeForBook(widget.bookKey);
 
@@ -3668,7 +3563,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _onlineChapterLoader?.dispose();
     _onlineMissingImages?.dispose();
     _bodyMenuDismiss.detach();
-    _lyricsMenuDismiss.detach();
     // 反馈 kEFPY4cuKZ：离开这本书 = 撤掉它的作品级配置覆盖层（全局配置从未改动）。
     WorkProfileScope.instance.leave(this);
     // 离开这本书 = 撤掉它登记的书本排版（全局设置从未被改写）。
@@ -3683,11 +3577,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 必须随页面一起撤：控制器是会话对象，开着后台播放时会比页面活得久，不撤的话
     // 再开书时正文不跟随音频、也不跨章。只在本页确实还在歌词模式时撤——退出歌词时
     // [_exitLyricsMode] 已经撤过。
-    if (_lyricsMode) _audiobook.controller?.setReaderDetached(false);
+    if (_lyrics.mode) _audiobook.controller?.setReaderDetached(false);
     // 可见性是本页喂的；会话比本页活得久，撤掉本页的「后台」判断（BUG-3777 D）。
     _audiobook.controller?.setReaderVisible(true);
-    // 歌词模式插图「弹出停留」挂在控制器上的监听随页面一起摘（控制器比本页活得久）。
-    _endLyricsIllustrationStay();
+    // 歌词 WebView 的菜单关闭桥、插图「弹出停留」挂在控制器上的监听随页面一起摘
+    // （控制器比本页活得久）。
+    _lyrics.dispose();
     // 控制器是会话对象、可能比页面活得久：解绑（连同播放态监听）。
     _audiobook.unbind();
     _audiobook.dispose();
@@ -3766,8 +3661,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _clearGamepadAHold();
     VolumeKeyChannel.instance.setHandlers();
     VolumeKeyChannel.instance.setInterceptEnabled(false);
-    _lyricsThemeHost?.themeChanges.removeListener(_onLyricsThemeHostChanged);
-    _lyricsThemeHost = null;
+    _lyrics.themeHost?.themeChanges.removeListener(_onLyricsThemeHostChanged);
+    _lyrics.themeHost = null;
     appModel.setOverrideDictionaryTheme(null);
     appModel.setOverrideDictionaryColor(null);
     // 退出那一刻的位置（BUG-203/032）交给退出汇合点，dispose 里不发起（同上：无人
@@ -4078,9 +3973,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _studyClock.attachRoute(ModalRoute.of(context));
     _companion.attach(ModalRoute.of(context));
     final LyricsThemeHostState? themeHost = LyricsThemeHost.maybeOf(context);
-    if (!identical(themeHost, _lyricsThemeHost)) {
-      _lyricsThemeHost?.themeChanges.removeListener(_onLyricsThemeHostChanged);
-      _lyricsThemeHost = themeHost;
+    if (!identical(themeHost, _lyrics.themeHost)) {
+      _lyrics.themeHost?.themeChanges.removeListener(_onLyricsThemeHostChanged);
+      _lyrics.themeHost = themeHost;
       themeHost?.themeChanges.addListener(_onLyricsThemeHostChanged);
     }
     final EdgeInsets vp = MediaQuery.of(context).viewPadding;
@@ -4332,7 +4227,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                             const SizedBox.shrink(
                               key: ValueKey<String>('fushi_content_ready'),
                             ),
-                          if (!kReleaseMode && _lyricsMode && _lyricsPageReady)
+                          if (!kReleaseMode &&
+                              _lyrics.mode &&
+                              _lyrics.pageReady)
                             Positioned(
                               left: 0,
                               top: 0,
@@ -4359,7 +4256,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                           // ring sits inside the reading viewport and the bottom bar never
                           // occludes it — and so it is always on-screen (unlike the native
                           // WebView focus outline, which drew off-screen at the scroll pos).
-                          if (_readerContentReady && !_lyricsMode)
+                          if (_readerContentReady && !_lyrics.mode)
                             Positioned.fill(
                               child: IgnorePointer(
                                 child: AnimatedBuilder(
@@ -4694,7 +4591,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       // 覆盖层架构：正文与歌词是两个 WebView，开关两份文档都要拿到。
       for (final InAppWebViewController? web in <InAppWebViewController?>[
         _controller,
-        _lyricsController,
+        _lyrics.controller,
       ]) {
         await web?.evaluateJavascript(
           source:
@@ -4730,7 +4627,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 监听器据此跳过 Shift 门控）。独立于样式/歌词分支：阅读器与歌词模式都吃此开关。
     await _applyHoverAutoLookupLive();
     if (!mounted || _controller == null) return;
-    if (_lyricsMode) {
+    if (_lyrics.mode) {
       await _updateLyricsStyleLive();
       if (!mounted || _controller == null) return;
     }
@@ -4877,7 +4774,7 @@ $liveConfigJs
     final InAppWebViewController? controller = _controller;
     if (span == null ||
         controller == null ||
-        _lyricsMode ||
+        _lyrics.mode ||
         span.chapter != _currentChapter) {
       return;
     }
@@ -4895,9 +4792,9 @@ $liveConfigJs
   }
 
   Future<void> _applyLyricsFavorites() async {
-    if (_lyricsController == null) return;
+    if (_lyrics.controller == null) return;
     final List<FavoriteSentence> all = await _favoriteSentencesForBook();
-    final InAppWebViewController? lyrics = _lyricsController;
+    final InAppWebViewController? lyrics = _lyrics.controller;
     if (lyrics == null || !mounted) return;
     final List<String> texts = all
         .map((s) => s.text)
@@ -5031,7 +4928,7 @@ $liveConfigJs
     // 歌词模式：查词发生在独立的歌词 WebView 里，正文 WebView 没有选区，
     // getSurroundingSentences 恒返回空 →「前加一句 / 后加一句」一点就被判到边界
     // 禁用（BUG-3434）。歌词一行就是一条 cue，上下文取相邻 cue。
-    if (_lyricsMode) {
+    if (_lyrics.mode) {
       return _setLyricsSentenceContextToDraft(prevCount, nextCount);
     }
     final InAppWebViewController? controller = _controller;
@@ -5237,7 +5134,7 @@ $liveConfigJs
     final ModalRoute<Object?>? owner = ModalRoute.of(context);
     return readerCanOwnFocus(
       cause,
-      lyricsMode: _lyricsMode,
+      lyricsMode: _lyrics.mode,
       dictionaryShown: isDictionaryShown,
       chromeHasFocus: _chromeFocusScope.hasFocus,
       contentReady: _readerContentReady,
@@ -5739,7 +5636,7 @@ $liveConfigJs
     // GitHub #3088：「单击查词」关闭时单击正文不查词，弹窗外的这一击就是「点空白关
     // 弹窗」——不转给 _selectTextAt（那会命中词就换词）。歌词覆盖层的单击另有语义
     // （查词 + 跳句），不受本开关管辖。
-    if (!_lyricsMode && !ReaderFushiSource.instance.highlightOnTap) {
+    if (!_lyrics.mode && !ReaderFushiSource.instance.highlightOnTap) {
       clearDictionaryResult();
       return;
     }

@@ -66,7 +66,7 @@ class _ReaderControllerLookupTarget extends ControllerLookupTarget {
     if (_detached || !s.mounted || s._book == null || !s._readerContentReady) {
       return false;
     }
-    if (s._lyricsMode && !s._lyricsPageReady) return false;
+    if (s._lyrics.mode && !s._lyrics.pageReady) return false;
     if (s._sideSheetOpen || s._appearanceSheetOpen || s._studyClock.modalHeld) {
       return false;
     }
@@ -164,7 +164,7 @@ class _ReaderControllerLookupTarget extends ControllerLookupTarget {
     if (s._caretBusy || s._caretSurface == CaretSurface.popup) return;
     final bool lyrics = s._caretOnLyrics;
     final InAppWebViewController? web = lyrics
-        ? s._lyricsController
+        ? s._lyrics.controller
         : s._controller;
     if (web == null) return;
     final String physicalDir = dir > 0 ? 'forward' : 'backward';
@@ -293,7 +293,7 @@ class _ReaderControllerLookupTarget extends ControllerLookupTarget {
     if (s._caretSurface == CaretSurface.popup) return 0;
     final bool lyrics = s._caretOnLyrics;
     final InAppWebViewController? web = lyrics
-        ? s._lyricsController
+        ? s._lyrics.controller
         : s._controller;
     if (web == null) return 0;
     final ({int token, ReaderControllerLookupRequest request}) started =

@@ -1,4 +1,4 @@
-import 'package:fushi_cli/subtitle_track_ref.dart';
+import 'package:fushi_subtitle_ref/fushi_subtitle_ref.dart';
 import 'package:test/test.dart';
 
 /// H3 `SubtitleTrackRefCodec`：冻结编码与类型互转，对现存持久化值完全向后兼容
@@ -123,18 +123,6 @@ void main() {
         SubtitleTrackRef.parse(const SubtitleTrackFile('/off').persisted),
         isNot(const SubtitleTrackOff()),
       );
-    });
-  });
-
-  group('subtitleTrackLabel（CLI 人读）', () {
-    test('各分支', () {
-      expect(subtitleTrackLabel(null), '未选');
-      expect(subtitleTrackLabel(''), '未选');
-      expect(subtitleTrackLabel('off:'), '关闭');
-      expect(subtitleTrackLabel('embedded:3'), '内嵌轨 3');
-      expect(subtitleTrackLabel('hostsidecar:a.srt'), '互联外挂 a.srt');
-      expect(subtitleTrackLabel('/x/a.srt'), '/x/a.srt');
-      expect(subtitleTrackLabel('embedded:abc'), 'embedded:abc');
     });
   });
 }
