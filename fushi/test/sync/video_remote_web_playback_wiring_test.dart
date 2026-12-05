@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/web_video_controller_source.dart';
 
 /// BUG-3878：手机遥控器对「浏览器里的视频」完全无法控制——遥控宿主只有原生播放器页的
 /// 本地 / 远端片源登记过绑定，网页站点的两种播放形态（原生播放器页的网页档、内置网页
@@ -16,11 +17,7 @@ void main() {
     late String webSource;
     late String remote;
     setUpAll(() {
-      webSource = maskComments(
-        File(
-          'lib/src/pages/implementations/video_fushi/web_source.part.dart',
-        ).readAsStringSync(),
-      );
+      webSource = maskComments(readWebVideoControllerSource());
       remote = maskComments(
         File(
           'lib/src/pages/implementations/video_fushi/remote_control.part.dart',

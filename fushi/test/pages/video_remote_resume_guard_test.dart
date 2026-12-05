@@ -228,7 +228,8 @@ void main() {
         _flat(src),
         contains(
           _flat(
-            'String get _activeBookUid => _discBookUid ?? _webEpisodeBookUid ?? widget.bookUid;',
+            'String get _activeBookUid =>'
+            ' _discBookUid ?? _driver.episodeBookUid ?? widget.bookUid;',
           ),
         ),
         reason: '非原盘会话必须仍回落 widget.bookUid，不能改变远端断点身份',

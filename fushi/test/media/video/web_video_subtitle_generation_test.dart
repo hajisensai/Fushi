@@ -10,6 +10,7 @@ import 'package:fushi/src/media/video/web_video_bridge.dart';
 import 'package:fushi/src/media/video/web_video_hosting.dart';
 import 'package:fushi/src/media/video/web_video_hosting_default.dart';
 import 'package:fushi/src/media/video/web_video_subtitle_generation.dart';
+import '../../helpers/web_video_controller_source.dart';
 
 void main() {
   // BUG-5419（反馈 lXyoHX1wtr）：Windows 上 YouTube 默认走网页档的可捕获档（原来是内置网页播放器
@@ -38,9 +39,7 @@ void main() {
     // 拍板 cbKi3PN0G7-r2（PR #4400）：网页视频两档都在原生播放器页里播，内置网页播放器页只当
     // 制卡重放宿主。生成字幕入口跟着搬到原生播放器页的网页档，两档都给。
     test('原生播放器页网页档的生成字幕入口不看宿主档（制卡优先 / 画质优先都给）', () {
-      final String webSource = File(
-        'lib/src/pages/implementations/video_fushi/web_source.part.dart',
-      ).readAsStringSync();
+      final String webSource = readWebVideoControllerSource();
       final int at = webSource.indexOf('bool get _canRunWebSubtitlePipeline');
       expect(at, greaterThan(-1));
       final String gate = webSource.substring(at, webSource.indexOf(');', at));

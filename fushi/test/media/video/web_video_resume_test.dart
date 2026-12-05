@@ -5,6 +5,7 @@ import 'package:fushi/src/media/video/video_episode_start_policy.dart';
 import 'package:fushi/src/media/video/video_resume.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart';
 import 'package:fushi/src/media/video/web_video_resume.dart';
+import '../../helpers/web_video_controller_source.dart';
 
 const String _episode = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
 
@@ -210,9 +211,7 @@ void main() {
   });
 
   group('native player page web branch wiring', () {
-    final String web = _read(
-      'lib/src/pages/implementations/video_fushi/web_source.part.dart',
-    );
+    final String web = readWebVideoControllerSource();
     final String chat = _read(
       'lib/src/pages/implementations/video_fushi/live_chat.part.dart',
     );

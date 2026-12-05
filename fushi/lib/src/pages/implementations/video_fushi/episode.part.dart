@@ -487,17 +487,6 @@ extension _VideoEpisode on _VideoFushiPageState {
     _applyStreamBookEpisodes(refs, idx);
   }
 
-  /// 网页档进度写库：与本地书同一个写入口 [_recordProgress]（断点 + 片长），按远端流的门槛
-  /// 记（[VideoProgressSource.remotePlayback]）：播放头近起点不算「看过」（站点自己从
-  /// 片头起播 / 片头广告，不能把已有进度抹成 0）。
-  Future<void> _recordWebProgress(String uid, int posMs) async {
-    await _recordProgress(
-      VideoProgressKey(uid),
-      posMs,
-      source: VideoProgressSource.remotePlayback,
-    );
-  }
-
   /// 换上一份每集一本书的列表（[refs] 里第 [current] 集是本页这本书）。
   void _applyStreamBookEpisodes(List<_PlaylistEpisodeRef> refs, int current) {
     _rebuild(() {

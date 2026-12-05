@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../helpers/web_video_controller_source.dart';
 
 // The page requires the native media_kit surface. These guards cover its
 // orchestration; ASR conversion and subtitle parsing have separate unit tests.
@@ -505,9 +506,7 @@ void main() {
   // 流），整集音频与在线流同一个拉取器、同一个 resolveStream；产物登记到这一集的书上，作为
   // 「生成的字幕」轨并进站点轨、选中，重进时读回。字幕菜单里有工作台入口。
   test('web mode reaches the full pipeline and shows the generated track', () {
-    final String web = File(
-      'lib/src/pages/implementations/video_fushi/web_source.part.dart',
-    ).readAsStringSync();
+    final String web = readWebVideoControllerSource();
 
     final String gate = source
         .split('bool get _canRunSubtitlePipeline =>')[1]
@@ -673,6 +672,10 @@ void main() {
     final String split = source
         .split('Future<void> _extractJapaneseFromBilingualSubtitle(')[1]
         .split('Future<void> _openSubtitleGeneration(')[0];
-    expect(split, contains('_selectWebLocalSubtitleTrack(target, cues)'));
+    expect(split, contains('await _driver.adoptSplitSubtitle('));
+    final String adoptWeb = web
+        .split('Future<void> adoptSplitSubtitle(')[1]
+        .split('bool get acceptsSubtitleImport')[0];
+    expect(adoptWeb, contains('_selectWebLocalSubtitleTrack(target, cues)'));
   });
 }

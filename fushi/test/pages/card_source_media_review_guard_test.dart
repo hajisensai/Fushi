@@ -328,7 +328,7 @@ void main() {
           in <({String source, String method, String kind})>[
             (
               source: audio,
-              method: 'Future<void> _selectAudioTrack(',
+              method: 'Future<void> _persistAudioTrackChoice(',
               kind: 'audioTrack',
             ),
             (

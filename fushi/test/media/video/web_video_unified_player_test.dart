@@ -13,9 +13,8 @@ import 'package:fushi/src/media/video/web_video_mode_chip.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../helpers/web_video_controller_source.dart';
 
-const String _webSourcePath =
-    'lib/src/pages/implementations/video_fushi/web_source.part.dart';
 const String _hostPagePath =
     'lib/src/pages/implementations/web_video_fushi_page.dart';
 const String _playerPagePath =
@@ -102,7 +101,7 @@ void main() {
     late String hostPage;
 
     setUpAll(() {
-      webSource = maskComments(File(_webSourcePath).readAsStringSync());
+      webSource = maskComments(readWebVideoControllerSource());
       hostPage = maskComments(File(_hostPagePath).readAsStringSync());
     });
 
@@ -126,7 +125,7 @@ void main() {
       final String init = _slice(
         webSource,
         'Future<void> _initWebSource(',
-        'Future<void> _recordWebProgress(',
+        'void _onWebState(',
       );
       expect(
         init,
@@ -260,7 +259,7 @@ void main() {
     late String playerPage;
 
     setUpAll(() {
-      webSource = maskComments(File(_webSourcePath).readAsStringSync());
+      webSource = maskComments(readWebVideoControllerSource());
       playerPage = maskComments(File(_playerPagePath).readAsStringSync());
     });
 
@@ -268,7 +267,7 @@ void main() {
       final String init = _slice(
         webSource,
         'Future<void> _initWebSource(',
-        'Future<void> _recordWebProgress(',
+        'void _onWebState(',
       );
       expect(init, contains('onKeyToken: _onWebKeyToken,'));
       final String token = _slice(
@@ -315,7 +314,7 @@ void main() {
     late String clipExport;
 
     setUpAll(() {
-      webSource = maskComments(File(_webSourcePath).readAsStringSync());
+      webSource = maskComments(readWebVideoControllerSource());
       playerPage = maskComments(File(_playerPagePath).readAsStringSync());
       clipExport = maskComments(File(_clipExportPath).readAsStringSync());
     });
