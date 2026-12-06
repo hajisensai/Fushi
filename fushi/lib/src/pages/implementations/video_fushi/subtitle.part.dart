@@ -1660,6 +1660,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
                 sectionKeys: sectionKeys,
               ),
       );
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } on Object catch (error) {
       ErrorLogService.instance.logDiagnostic(
         'VideoFushiPage._subtitleCollectionSpec',

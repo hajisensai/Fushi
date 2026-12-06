@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pdf/pdf_text_search.dart';
-import 'package:fushi/src/reader/reader_panel_kit.dart';
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
@@ -22,7 +22,7 @@ import 'package:fushi/src/utils/components/fushi_skin.dart';
 ///
 /// 外壳是 [FushiModalSheetFrame]（窄屏 M3E 底部弹层 / 宽屏居中浮动面板，Apple 走
 /// iOS sheet 观感），结果卡 / 空状态 / 小节标题与小说阅读器书内搜索同一套
-/// `reader_panel_kit` 组件，两套设计系统都只从主题取色。
+/// `reader_panel_chrome_kit` 组件，两套设计系统都只从主题取色。
 class PdfSearchSheet extends StatefulWidget {
   const PdfSearchSheet({
     super.key,
@@ -203,7 +203,7 @@ class _PdfSearchSheetState extends State<PdfSearchSheet> {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: ReaderPanelSectionLabel(
               t.book_search_results(n: hits.length),
-              trailing: '「${search.query}」',
+              trailing: Text('「${search.query}」'),
             ),
           ),
         if (search.truncated)
@@ -233,19 +233,13 @@ class _PdfSearchSheetState extends State<PdfSearchSheet> {
                     child: ReaderQuoteCard(
                       key: ValueKey<String>('pdf_search_result_$i'),
                       overline: t.pdf_search_page(page: hit.pageIndex + 1),
-                      accent: i == search.currentIndex
-                          ? fushiAccentForeground(context)
-                          : null,
-                      quote: Text.rich(
-                        readerHighlightSpans(
-                          context,
-                          text: hit.snippet,
-                          start: hit.snippetMatchStart,
-                          end: hit.snippetMatchEnd,
-                        ),
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
+                      current: i == search.currentIndex,
+                      text: hit.snippet,
+                      highlight: TextRange(
+                        start: hit.snippetMatchStart,
+                        end: hit.snippetMatchEnd,
                       ),
+                      maxLines: 3,
                       onTap: () => widget.onSelect(i),
                       focusIdPrefix: 'pdf-search-result',
                     ),

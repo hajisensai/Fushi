@@ -4,7 +4,11 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show MediaSourceRow, VideoDownloadSubtitlePin, VideoSubtitlePinProvider;
+    show
+        MediaSourceRow,
+        NativeLibraryUnavailableError,
+        VideoDownloadSubtitlePin,
+        VideoSubtitlePinProvider;
 import 'package:fushi_engine/media/torrent/nyaa_resource_provider.dart'
     show
         NyaaResourceCandidate,
@@ -813,6 +817,8 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
           _chosenSubs = _chooseSubsFor(torrent);
         }
       });
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (_) {
       if (mounted && _selectedMedia?.id == guardId) {
         setState(() => _jimakuError = true);

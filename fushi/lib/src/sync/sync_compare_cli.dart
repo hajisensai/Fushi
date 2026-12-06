@@ -21,7 +21,8 @@ import 'package:fushi/src/sync/sync_auto_trigger.dart'
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart' show SyncDirection;
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
+import 'package:fushi_core/fushi_core.dart'
+    show scratchSessionDirectory, NativeLibraryUnavailableError;
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 
 /// 条目 id（见库注释）。
@@ -246,6 +247,8 @@ Future<Map<String, Object?>> applySyncCompareForCli(
       if (imported) downloaded.add(e.title);
     } on DuplicateImportCancelledException {
       skippedDuplicates.add(e.title);
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (err) {
       downloadErrors.add('${e.title}: $err');
     }

@@ -1,7 +1,12 @@
-/// 阅读器面板（导航 / 有声书 / 阅读设置 / 统计）共用的视觉组件——四类侧板是
-/// **一个整体**，页头、页签、进度、引文卡、空状态、当前项高亮只在这里定义一次
-/// （设计约定见 scratchpad/reader-chrome-brief.md；外壳在
+/// 阅读器面板（导航 / 有声书 / 阅读设置 / 统计）与其它播放器 / 阅读器侧板共用的
+/// **唯一一份**视觉组件库——四类侧板是一个整体，页头、页签、进度、卡片、引文卡、
+/// 空状态、形状徽标、搜索命中高亮、当前项高亮只在这里定义一次（外壳在
 /// `lib/src/reader/reader_desktop_chrome.dart`）。
+///
+/// 曾有第二份同名组件库 `reader_panel_kit.dart`（BUG-5874），2026-12-06 拍板以本
+/// 文件为准合一：旧库独有的多形状徽标（[ReaderShapeBadge]）与命中高亮
+/// （[readerHighlightSpans]）、引文卡的上标 / 动作行 / 焦点登记都已并入，旧文件删除；
+/// 守卫 `reader_panel_kit_single_source_guard_test.dart` 防止再分叉。
 ///
 /// 两套设计系统：
 ///  * Material 一律 **M3 Expressive**（用户 2026-10-05：不再区分 MD3 / M3E）：
@@ -15,11 +20,12 @@
 /// 按压用 [FushiPressScale]；墨水屏 / 减弱动态效果下全部瞬时（共享判据）。
 library;
 
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiActivatableFocusTarget;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -67,7 +73,7 @@ Widget readerPanelStagger(int index, Widget child) =>
 
 /// 面板页头：`[cookie 图标底] 标题 / 副标题 … [动作] [×]`。
 ///
-/// M3E：图标落在 primaryContainer 的 9 瓣 cookie 形底上（[ReaderCookieBorder]），
+/// M3E：图标落在 primaryContainer 的 9 瓣 cookie 形底上（[ReaderPanelIconBadge]），
 /// 标题 titleLarge w800（Emphasized）。Apple：图标是强调色字形、无底，标题
 /// title2 粗体，关闭键是灰色圆底 xmark（iOS sheet 关闭键）。
 ///
@@ -185,50 +191,74 @@ class ReaderPanelHeader extends StatelessWidget {
   }
 }
 
-/// 页头 / 当前项的图标底。M3E：primaryContainer 的 9 瓣 cookie（M3E 形状库
-/// 「Cookie9Sided」）；Apple：强调色淡底圆角方（iOS 设置图标形）。
-class ReaderPanelIconBadge extends StatelessWidget {
-  const ReaderPanelIconBadge({super.key, required this.icon, this.size = 40});
+// ── 形状徽标 ───────────────────────────────────────────────────────────────
+
+/// M3E 装饰形状（官方 M3E 形状库 [MaterialShapes]，不自绘）。
+enum ReaderBadgeShape {
+  /// 圆。
+  circle,
+
+  /// 4 瓣饼干（Cookie 4）。
+  cookie4,
+
+  /// 9 瓣饼干（Cookie 9，边缘细碎起伏；页头 / 空状态图标底）。
+  cookie9,
+
+  /// 花瓣（Flower，深起伏 8 瓣）。
+  flower,
+}
+
+/// [shape] 对应的 [ShapeBorder]。
+ShapeBorder readerBadgeShapeBorder(ReaderBadgeShape shape) => switch (shape) {
+  ReaderBadgeShape.circle => const CircleBorder(),
+  ReaderBadgeShape.cookie4 => MaterialShapeBorder(
+    shape: MaterialShapes.cookie4Sided,
+  ),
+  ReaderBadgeShape.cookie9 => MaterialShapeBorder(
+    shape: MaterialShapes.cookie9Sided,
+  ),
+  ReaderBadgeShape.flower => MaterialShapeBorder(shape: MaterialShapes.flower),
+};
+
+/// 形状底的图标徽标：M3E 用 [shape] 装饰形状，Apple 一律圆角方块（圆角 = 边长
+/// 1/4，SF Symbols 风格的 tinted 底，[ReaderPanelSkin.badgeBorder]）。[color] /
+/// [iconColor] 缺省取强调色 / 强调色上的前景。
+class ReaderShapeBadge extends StatelessWidget {
+  const ReaderShapeBadge({
+    super.key,
+    required this.icon,
+    this.size = 36,
+    this.shape = ReaderBadgeShape.cookie4,
+    this.color,
+    this.iconColor,
+    this.iconSize,
+  });
 
   final IconData icon;
   final double size;
+  final ReaderBadgeShape shape;
+  final Color? color;
+  final Color? iconColor;
+  final double? iconSize;
 
   @override
-  Widget build(BuildContext context) =>
-      FushiSkinSwitch(material: _buildMaterial, apple: _buildApple);
-
-  Widget _buildApple(BuildContext context) {
-    final FushiAppleColors apple = appleColorsOf(context);
+  Widget build(BuildContext context) {
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final ShapeBorder border = ReaderPanelSkin.of(
+      context,
+    ).badgeBorder(shape: readerBadgeShapeBorder(shape), size: size);
     return SizedBox.square(
       dimension: size,
       child: DecoratedBox(
         decoration: ShapeDecoration(
-          color: apple.accent.withValues(alpha: 0.14),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(Radius.circular(size * 0.25)),
-          ),
-        ),
-        child: Center(
-          child: FushiIcon(icon, color: apple.accent, size: size * 0.55),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMaterial(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    return SizedBox.square(
-      dimension: size,
-      child: DecoratedBox(
-        decoration: ShapeDecoration(
-          color: scheme.primaryContainer,
-          shape: const ReaderCookieBorder(),
+          color: color ?? roles.accent,
+          shape: border,
         ),
         child: Center(
           child: FushiIcon(
             icon,
-            color: scheme.onPrimaryContainer,
-            size: size * 0.52,
+            size: iconSize ?? size * 0.5,
+            color: iconColor ?? roles.onAccent,
           ),
         ),
       ),
@@ -236,58 +266,27 @@ class ReaderPanelIconBadge extends StatelessWidget {
   }
 }
 
-/// M3E 形状库的「cookie」：极径 r(θ) = R·(1 − a + a·cos(nθ))，n 瓣、凹凸幅度 a。
-/// 9 瓣 + 幅度 0.08 ≈ Cookie9Sided。按实际尺寸解析，可直接用作 [ShapeDecoration]。
-class ReaderCookieBorder extends OutlinedBorder {
-  const ReaderCookieBorder({super.side, this.petals = 9, this.depth = 0.08});
+/// 页头 / 空状态的图标底：9 瓣饼干形 [ReaderShapeBadge]，底与字形取
+/// [ReaderPanelSkin.badgeIconFill] / [ReaderPanelSkin.badgeIconForeground]
+/// （M3E primaryContainer；Apple 强调色淡底圆角方 + 强调色字形）。
+class ReaderPanelIconBadge extends StatelessWidget {
+  const ReaderPanelIconBadge({super.key, required this.icon, this.size = 40});
 
-  final int petals;
-  final double depth;
+  final IconData icon;
+  final double size;
 
-  Path _path(Rect rect) {
-    final double radius = math.min(rect.width, rect.height) / 2;
-    final Offset c = rect.center;
-    const int samples = 144;
-    final Path path = Path();
-    for (int i = 0; i <= samples; i++) {
-      final double theta = i / samples * 2 * math.pi - math.pi / 2;
-      final double r = radius * (1 - depth + depth * math.cos(petals * theta));
-      final Offset p = Offset(
-        c.dx + r * math.cos(theta),
-        c.dy + r * math.sin(theta),
-      );
-      if (i == 0) {
-        path.moveTo(p.dx, p.dy);
-      } else {
-        path.lineTo(p.dx, p.dy);
-      }
-    }
-    return path..close();
+  @override
+  Widget build(BuildContext context) {
+    final ReaderPanelSkin skin = ReaderPanelSkin.of(context);
+    return ReaderShapeBadge(
+      icon: icon,
+      size: size,
+      shape: ReaderBadgeShape.cookie9,
+      color: skin.badgeIconFill,
+      iconColor: skin.badgeIconForeground,
+      iconSize: size * 0.52,
+    );
   }
-
-  @override
-  ReaderCookieBorder copyWith({BorderSide? side}) =>
-      ReaderCookieBorder(side: side ?? this.side, petals: petals, depth: depth);
-
-  @override
-  EdgeInsetsGeometry get dimensions => EdgeInsets.all(side.strokeInset);
-
-  @override
-  Path getInnerPath(Rect rect, {TextDirection? textDirection}) =>
-      _path(rect.deflate(side.strokeInset));
-
-  @override
-  Path getOuterPath(Rect rect, {TextDirection? textDirection}) => _path(rect);
-
-  @override
-  void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) {
-    if (side.style == BorderStyle.none) return;
-    canvas.drawPath(_path(rect), side.toPaint());
-  }
-
-  @override
-  ShapeBorder scale(double t) =>
-      ReaderCookieBorder(side: side.scale(t), petals: petals, depth: depth);
 }
 
 // ── 页签 ─────────────────────────────────────────────────────────────────
@@ -310,6 +309,10 @@ class ReaderPanelTab<T> {
 
 /// 面板分段页签（约定：四类侧板只用这一种）。M3E = 连接式按钮组（选中段弹成
 /// 全胶囊、primary 填充）；Apple = 分段控件。撑满可用宽度。
+///
+/// 按值受控（[selected] / [onChanged]），不持有也不绑定 [TabController]：带横滑
+/// 翻页（[TabBarView]）的调用方自己持有控制器，用 [ListenableBuilder] 把
+/// `controller.index` 映射成 [selected]，[onChanged] 里 `animateTo`。
 class ReaderPanelTabs<T> extends StatelessWidget {
   const ReaderPanelTabs({
     super.key,
@@ -317,6 +320,7 @@ class ReaderPanelTabs<T> extends StatelessWidget {
     required this.selected,
     required this.onChanged,
     this.padding = const EdgeInsets.fromLTRB(16, 4, 16, 8),
+    this.showIcons,
   });
 
   final List<ReaderPanelTab<T>> tabs;
@@ -324,11 +328,14 @@ class ReaderPanelTabs<T> extends StatelessWidget {
   final ValueChanged<T> onChanged;
   final EdgeInsets padding;
 
+  /// 段内是否带图标；null = 自动（不多于 3 段才带，窄侧板放不下更多）。调用方自己
+  /// 保证宽度（如放进可横滑容器）时可强制 true。
+  final bool? showIcons;
+
   @override
   Widget build(BuildContext context) {
     if (tabs.length < 2) return const SizedBox.shrink();
-    // 标签多于 3 颗时不带图标（窄侧板放不下），只留文字。
-    final bool icons = tabs.length <= 3;
+    final bool icons = showIcons ?? tabs.length <= 3;
     return Padding(
       padding: padding,
       child: FushiSegmentedButton<T>(
@@ -502,111 +509,224 @@ class ReaderPanelCard extends StatelessWidget {
   }
 }
 
-/// 引文卡（收藏 / 搜索结果 / 句子共用）：左侧细色条 + 正文 + 次要信息行 +
-/// 可选尾部动作。[current] = 当前项（secondaryContainer 底 + 色条加粗）。
+/// 引文卡（收藏 / 书签 / 搜索结果 / 句子共用）：左侧直色条 + 可选上标（章名 /
+/// 页码 / 时间）+ 正文（可带搜索命中高亮）+ 次要信息行 + 右下动作。
+///
+/// [current] = 当前项（[ReaderPanelSkin.quoteCurrentFill] 底 + 色条加粗）。
+/// [highlight] 给出 [text] 里的命中区间时正文按 [readerHighlightSpans] 高亮。
+/// 整卡可点（[onTap]）带按压回弹；在 FushiFocusRoot 下登记成可激活焦点目标
+/// （[focusIdPrefix]），否则由 [InkWell] 自己聚焦。墨水屏加描边。
+///
+/// 色条用 [Stack] 里上下贴边的 [PositionedDirectional] 画（随卡高伸缩），不用
+/// [IntrinsicHeight]：[actions] 里的按钮 / Tooltip / 尺寸动画子树不一定支持固有尺寸
+/// 查询。
 class ReaderQuoteCard extends StatelessWidget {
   const ReaderQuoteCard({
     super.key,
     required this.text,
+    this.highlight,
+    this.overline,
     this.meta,
+    this.actions = const <Widget>[],
     this.onTap,
-    this.trailing,
     this.railColor,
     this.current = false,
     this.maxLines = 4,
-    this.textStyle,
+    this.textKey,
+    this.focusIdPrefix = 'reader-quote-card',
   });
 
   final String text;
+
+  /// [text] 里的搜索命中区间（越界 / 空区间不高亮）。
+  final TextRange? highlight;
+
+  /// 正文上方的小字上标（章名 / 页码 / 时间戳）。
+  final String? overline;
   final String? meta;
+
+  /// 次要信息行右侧的动作（播放 / 复制 / 删除……）。
+  final List<Widget> actions;
   final VoidCallback? onTap;
-  final Widget? trailing;
+
+  /// 色条颜色；null = 强调色。
   final Color? railColor;
   final bool current;
   final int maxLines;
-  final TextStyle? textStyle;
+
+  /// 正文 [Text] 的 key（测试 / 焦点定位）。
+  final Key? textKey;
+
+  /// FushiFocusRoot 下登记焦点目标用的 id 前缀。
+  final String focusIdPrefix;
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ReaderPanelSkin skin = ReaderPanelSkin.of(context);
     final FushiRoleColors roles = FushiRoleColors.of(context);
-    final double radius = skin.quoteRadius;
+    final bool eink = isEinkTheme(context);
     final Color bg = current ? skin.quoteCurrentFill : roles.groupedSurface;
     final Color fg = current ? skin.quoteCurrentForeground : roles.label;
     final Color rail = railColor ?? roles.accent;
+    final String? over = overline?.trim();
     final String? m = meta?.trim();
-    final Widget body = IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          AnimatedContainer(
+    final bool hasMeta = m != null && m.isNotEmpty;
+    final TextStyle? bodyStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: fg,
+      height: 1.5,
+    );
+    final TextRange? hit = highlight;
+    final Widget body = hit == null
+        ? Text(
+            text,
+            key: textKey,
+            maxLines: maxLines,
+            overflow: TextOverflow.ellipsis,
+            style: bodyStyle,
+          )
+        : Text.rich(
+            readerHighlightSpans(
+              context,
+              text: text,
+              start: hit.start,
+              end: hit.end,
+            ),
+            key: textKey,
+            maxLines: maxLines,
+            overflow: TextOverflow.ellipsis,
+            style: bodyStyle,
+          );
+    final Widget column = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        if (over != null && over.isNotEmpty) ...<Widget>[
+          Text(
+            over,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: current ? fg : roles.accent,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 4),
+        ],
+        body,
+        if (hasMeta || actions.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    m ?? '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: fg.withValues(alpha: 0.7),
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
+                  ),
+                ),
+                ...actions,
+              ],
+            ),
+          ),
+      ],
+    );
+    final double railWidth = current ? 6 : 4;
+    final Widget content = Stack(
+      children: <Widget>[
+        Padding(
+          padding: EdgeInsetsDirectional.fromSTEB(
+            railWidth + 12,
+            2,
+            0,
+            actions.isEmpty ? 2 : 0,
+          ),
+          child: column,
+        ),
+        PositionedDirectional(
+          key: const ValueKey<String>('reader_quote_card_rail'),
+          start: 0,
+          top: 0,
+          bottom: 0,
+          child: AnimatedContainer(
             duration: fushiMotionDuration(context, FushiMotion.short),
             curve: FushiMotion.standard,
-            width: current ? 6 : 4,
+            width: railWidth,
             decoration: ShapeDecoration(
               color: rail,
               shape: const StadiumBorder(),
             ),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(
-                    text,
-                    maxLines: maxLines,
-                    overflow: TextOverflow.ellipsis,
-                    style: (textStyle ?? theme.textTheme.bodyMedium)?.copyWith(
-                      color: fg,
-                      height: 1.5,
-                    ),
-                  ),
-                  if (m != null && m.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 4),
-                    Text(
-                      m,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: fg.withValues(alpha: 0.7),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          if (trailing != null) ...<Widget>[
-            const SizedBox(width: 4),
-            Center(child: trailing),
-          ],
-        ],
-      ),
+        ),
+      ],
     );
+    final bool focusRoot = FushiFocusRoot.maybeControllerOf(context) != null;
     final Widget card = Material(
       color: bg,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(radius)),
+        borderRadius: BorderRadius.all(Radius.circular(skin.quoteRadius)),
+        side: eink
+            ? BorderSide(color: theme.colorScheme.outline)
+            : BorderSide.none,
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
+        // FushiFocusRoot 下由登记的焦点目标做唯一停靠点，否则 InkWell 自己可聚焦。
+        canRequestFocus: !focusRoot,
+        splashFactory: skin.splashFactory,
+        highlightColor: skin.highlightColor,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 10, 8, 10),
-          child: body,
+          padding: EdgeInsetsDirectional.fromSTEB(
+            10,
+            10,
+            actions.isEmpty ? 8 : 2,
+            actions.isEmpty ? 10 : 2,
+          ),
+          child: content,
         ),
       ),
     );
-    return Semantics(
+    final Widget pressable = Semantics(
       selected: current,
-      child: onTap == null ? card : FushiPressScale(child: card),
+      child: FushiPressScale(enabled: onTap != null, child: card),
+    );
+    if (onTap == null || !focusRoot) return pressable;
+    return FushiActivatableFocusTarget(
+      focusIdPrefix: focusIdPrefix,
+      onTap: onTap!,
+      child: pressable,
     );
   }
+}
+
+/// 把 [text] 里 [start, end) 的命中段做成高亮 span（[ReaderPanelSkin.highlightHit]：
+/// M3E tertiaryContainer 底 + 加粗；Apple 强调色 22% 底 + 加粗）。空区间不高亮，
+/// 越界按文本长度截断。
+TextSpan readerHighlightSpans(
+  BuildContext context, {
+  required String text,
+  required int start,
+  required int end,
+}) {
+  final int s = start.clamp(0, text.length);
+  final int e = end.clamp(s, text.length);
+  if (s == e) return TextSpan(text: text);
+  final TextStyle hit = ReaderPanelSkin.of(context).highlightHit;
+  return TextSpan(
+    children: <InlineSpan>[
+      TextSpan(text: text.substring(0, s)),
+      TextSpan(text: text.substring(s, e), style: hit),
+      TextSpan(text: text.substring(e)),
+    ],
+  );
 }
 
 /// 列表行（章节 / 句子 / 资源）：最小高 48 / 40，当前项 = secondaryContainer
@@ -847,7 +967,8 @@ class ReaderPanelEmpty extends StatelessWidget {
 }
 
 /// 面板内分组小标题（M3E：primary labelLarge w700；Apple：13 号 secondaryLabel
-/// 大写感灰字——取 labelMedium）。
+/// 大写感灰字——取 labelMedium）。右侧 [trailing]（计数 / 查询词等补充）默认
+/// labelMedium 三级标签色、等宽数字。
 class ReaderPanelSectionLabel extends StatelessWidget {
   const ReaderPanelSectionLabel(
     this.label, {
@@ -871,7 +992,14 @@ class ReaderPanelSectionLabel extends StatelessWidget {
       child: Row(
         children: <Widget>[
           Expanded(child: Text(label, style: style)),
-          if (trailing != null) trailing!,
+          if (trailing != null)
+            DefaultTextStyle.merge(
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: FushiRoleColors.of(context).tertiaryLabel,
+                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+              ),
+              child: trailing!,
+            ),
         ],
       ),
     );

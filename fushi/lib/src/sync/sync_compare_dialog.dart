@@ -1129,6 +1129,8 @@ Future<SyncCompareApplyResult> applySyncCompareChoices({
           if (imported) applied++;
         } on DuplicateImportCancelledException {
           // 良性：本机已有同名书，跳过。
+        } on NativeLibraryUnavailableError {
+          rethrow;
         } catch (e, stack) {
           errors.add(entry.title);
           failureReasons[entry.title] = friendlySyncErrorDetail(e);
@@ -1720,6 +1722,8 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
           await _applyChoices();
         }
       }
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e) {
       if (mounted) setState(() => _error = friendlySyncError(e));
     }
@@ -1802,6 +1806,8 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
         }
         Navigator.pop(context, result.applied);
       }
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -1848,6 +1854,8 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
           _progressLabel = null;
         });
       }
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e) {
       if (mounted) {
         setState(() {

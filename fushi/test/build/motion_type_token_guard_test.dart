@@ -81,7 +81,8 @@ void main() {
   test(
     'geometry exemption is limited to one exact expression in its owner',
     () {
-      const String path = 'lib/src/reader/reader_panel_kit.dart';
+      const String path =
+          'lib/src/utils/components/fushi_expressive_progress.dart';
       const String envelope =
           'Curves.easeInOut.transform(math.min(head, tail))';
       expect(_curveCount(path, envelope), 0);
@@ -1192,10 +1193,10 @@ _registeredUngatedMotion = <String, ({int count, String why})>{
 final RegExp _curvePattern = RegExp(r'\bCurves\.\w+');
 final RegExp _fontSizePattern = RegExp(r'fontSize:\s*[0-9]');
 
-/// 这两处把下载进度映射成静态波幅，并非按时间驱动动画。保留几何轮廓；
+/// 这处把进度映射成静态波幅，并非按时间驱动动画。保留几何轮廓；
 /// 豁免仅限指定文件里此完整表达式的一次调用，不放宽该文件其它曲线预算。
+/// （原第二处 `reader_panel_kit.dart` 的静止波浪进度随 BUG-5874 合并删除。）
 const Set<String> _waveEnvelopeOwners = <String>{
-  'lib/src/reader/reader_panel_kit.dart',
   'lib/src/utils/components/fushi_expressive_progress.dart',
 };
 final RegExp _waveEnvelope = RegExp(

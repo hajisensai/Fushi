@@ -680,6 +680,8 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
                   ? ScrapeBatchItemResult.applied
                   : ScrapeBatchItemResult.skipped;
             }
+          } on NativeLibraryUnavailableError {
+            rethrow;
           } catch (e, stack) {
             ErrorLogService.instance.log('GamesLibrary.scrapeAll', e, stack);
             result = ScrapeBatchItemResult.failed;
