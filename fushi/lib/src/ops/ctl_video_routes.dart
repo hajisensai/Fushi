@@ -1,41 +1,16 @@
 import 'dart:async';
 
-import 'package:collection/collection.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show
-        FushiDatabase,
-        MediaSourceRow,
-        VideoMetadataWorkRow,
-        VideoSourceScrapeRunRow;
+    show FushiDatabase, VideoMetadataWorkRow, VideoSourceScrapeRunRow;
 import 'package:fushi/src/media/source_library/source_kind_ui.dart'
     show sourceKindUiOfDbValue;
-import 'package:fushi_engine/media/external_provider.dart'
-    show ExternalProviderFailure, ProviderBatchResult;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
-import 'package:fushi_engine/media/torrent/nyaa_resource_provider.dart'
-    show preferredNyaaSearchQueries;
-import 'package:fushi_engine/media/torrent/video_release_language.dart'
-    show releaseHasBurnedInSubtitles, releaseIsDubOnly;
-import 'package:fushi_engine/media/torrent/video_resource_provider.dart'
-    show VideoResourceCandidate, VideoResourceSearchRequest;
-import 'package:fushi_engine/media/video/acquisition/video_work_content_language.dart'
-    show resolveVideoWorkContentLanguage;
-import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
-import 'package:fushi_engine/media/video/discovery/video_discovery_service.dart';
-import 'package:fushi_engine/media/video/download/video_discovery_selection.dart'
-    show VideoDiscoveryDownloadSelection;
-import 'package:fushi_engine/media/video/download/video_discovery_submit.dart'
-    show enqueueLocalVideoDownload;
-import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart'
-    show VideoDownloadBackendTarget;
-import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
-import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
     show VideoMetadataDatabaseStore;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
-    show VideoMetadataMediaKind, VideoMetadataProviderKind, VideoMetadataWork;
+    show VideoMetadataMediaKind, VideoMetadataProviderKind;
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
     show VideoMetadataLookup;
 import 'package:fushi_engine/media/video/metadata/video_metadata_work_loader.dart'
@@ -48,15 +23,10 @@ import 'package:fushi_engine/media/video/metadata/video_series_relation_refresh.
 import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
-import 'package:fushi_engine/sync/downloads/download_failures.dart';
 
 import 'package:fushi/src/media/privacy/media_visibility.dart';
-import 'package:fushi/src/media/video/acquisition/app_video_acquisition_assembly.dart'
-    show videoDiscoveryScrapeConfig;
 import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/ops/ctl_video_organize_routes.dart';
 import 'package:fushi/src/ops/ctl_video_player_routes.dart';
 import 'package:fushi/src/ops/ctl_video_support.dart';
