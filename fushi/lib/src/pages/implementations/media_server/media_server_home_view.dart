@@ -22,6 +22,8 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart';
+import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
+    show fushiPageTitleTextStyle;
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -384,10 +386,14 @@ class _MediaServerHomeViewState extends State<MediaServerHomeView>
     );
     return FushiSkinSwitch(
       // Apple：大标题粗体收字距，不套胶囊。
+      // 页名叠上用户的页面标题样式（拍板台 DN2p82rNPg）。
       apple: (BuildContext _) => row(
-        tokens.type.pageTitle.copyWith(
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.4,
+        fushiPageTitleTextStyle(
+          context,
+          tokens.type.pageTitle.copyWith(
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.4,
+          ),
         ),
         MainAxisSize.max,
       ),
