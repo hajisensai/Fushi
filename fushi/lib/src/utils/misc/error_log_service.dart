@@ -9,6 +9,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart' show DatabaseWorkCancelledException;
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/sync/remote_debug/remote_debug_protocol.dart';
 
 class ErrorLogEntry {
   ErrorLogEntry({
@@ -16,11 +17,29 @@ class ErrorLogEntry {
     required this.source,
     required this.error,
     this.stackTrace,
+    this.seq = 0,
+    this.kind = RemoteDebugLogKind.diagnostic,
   });
   final DateTime timestamp;
   final String source;
   final String error;
   final String? stackTrace;
+
+  /// 进程内单调序号（错误与诊断两个环共用一条序列），远程调试分页的游标；
+  /// 不进日志文件。0 = 不参与远程调试（数据位置取证环、旧运行读回的条目）。
+  final int seq;
+
+  /// 远程调试里的种类。
+  final RemoteDebugLogKind kind;
+
+  RemoteDebugLogRecord toRemoteDebugRecord() => RemoteDebugLogRecord(
+    seq: seq,
+    at: timestamp,
+    kind: kind,
+    source: source,
+    message: error,
+    stack: stackTrace,
+  );
 
   String format() {
     final buf = StringBuffer()
@@ -50,6 +69,31 @@ class ErrorLogService extends ChangeNotifier
 
   final List<ErrorLogEntry> _entries = [];
   List<ErrorLogEntry> get entries => List.unmodifiable(_entries);
+
+  /// 远程调试（拍板台 Q-VhIhw-1v）：本次运行的标识与最近发出的序号。错误环与诊断环
+  /// 共用一条序列，分页按它把两个环合成一条时间线（[readRemoteDebugLog]）。
+  final String remoteDebugEpoch = newRemoteDebugEpoch();
+  int _seq = 0;
+
+  /// 本机日志一页（远程调试拉 / 推都经它）。两个环里还留着的条目就是全部可给的；被挤掉
+  /// 的按序号空缺计进 [RemoteDebugLogPage.dropped]。
+  RemoteDebugLogPage readRemoteDebugLog({
+    required int after,
+    String? clientEpoch,
+    int? limit,
+  }) => pageRemoteDebugLog(
+    <RemoteDebugLogRecord>[
+      for (final ErrorLogEntry e in _entries)
+        if (e.seq > 0) e.toRemoteDebugRecord(),
+      for (final ErrorLogEntry e in _diagnosticEntries)
+        if (e.seq > 0) e.toRemoteDebugRecord(),
+    ],
+    epoch: remoteDebugEpoch,
+    latestSeq: _seq,
+    after: after,
+    clientEpoch: clientEpoch,
+    limit: limit,
+  );
 
   /// TODO-1083：诊断/取证条目（**不是**用户可见的「报错」）。与 [_entries] 分列：
   /// 瞬时网络探测失败摘要、WGC 帧捕获生命周期取证（BUG-209）等既非应用错误、又不该
@@ -474,6 +518,8 @@ class ErrorLogService extends ChangeNotifier
       source: source,
       error: error.toString(),
       stackTrace: stack?.toString(),
+      seq: ++_seq,
+      kind: RemoteDebugLogKind.error,
     );
     _entries.add(entry);
     if (_entries.length > _maxEntries) {
@@ -499,6 +545,7 @@ class ErrorLogService extends ChangeNotifier
       timestamp: DateTime.now(),
       source: source,
       error: info.toString(),
+      seq: ++_seq,
     );
     _diagnosticEntries.add(entry);
     if (_diagnosticEntries.length > _maxDiagnosticEntries) {
@@ -677,6 +724,8 @@ class ErrorLogService extends ChangeNotifier
       source: source,
       error: error.toString(),
       stackTrace: stack?.toString(),
+      seq: ++_seq,
+      kind: RemoteDebugLogKind.fatal,
     );
     _entries.add(entry);
     if (_entries.length > _maxEntries) {
