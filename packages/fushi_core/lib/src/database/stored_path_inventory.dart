@@ -129,7 +129,12 @@ const Set<String> _kSubtitleAreas = <String>{'video_subtitles'};
 const Set<String> _kBookAreas = <String>{'epub_books'};
 const Set<String> _kAudiobookAreas = <String>{kAudiobookPersistArea};
 const Set<String> _kGameCoverAreas = <String>{'game_covers'};
-const Set<String> _kPickedVideoCopyAreas = <String>{kPickedVideoCopiesArea};
+// 选择器副本与收件箱批次：视频行指着的 app 自有副本只可能落在这两处（守卫
+// fushi `test/storage/picked_video_copy_landing_guard_test.dart`）。
+const Set<String> _kPickedVideoCopyAreas = <String>{
+  kPickedVideoCopiesArea,
+  kInboxImportsArea,
+};
 
 ManagedLedgerSpec _ledger(
   ManagedFileOwnerKind owner,
@@ -223,8 +228,9 @@ kStoredPathColumns = List<StoredPathColumn>.unmodifiable(<StoredPathColumn>[
   // （`VideoStorage` 类文档）。每次写下的值都在写入事务里入队登记，属主删掉时这些副本一并回收。
   // 播放列表书行（`video/playlist/…`）没有单一主文件：空串 = 没有，各集路径在
   // playlist_json（sync_root_spill_prune_test 里的「与用户 DB 现象一致」）。
-  // 选择器副本（`imported_videos`，v185 起 iOS / 安卓缓存里的存量副本也已搬进来）是属主自有
-  // 文件，只由账本回收；用户原件不在受管区域，账本不碰（拍板台 `design-b3-d3-playlist-ledger`）。
+  // 选择器副本（`imported_videos`，v185 起 iOS / 安卓缓存里的存量副本也已搬进来）与 iOS
+  // 收件箱批次（`inbox_imports`）是属主自有文件，只由账本回收；用户原件不在受管区域，账本
+  // 不碰——删原件只有「同时删除本地文件」这一种用户意图（拍板台 `design-b3-d3-playlist-ledger`）。
   StoredPathColumn(
     (FushiDatabase db) => db.videoBooks.videoPath,
     _bare,
@@ -247,7 +253,7 @@ kStoredPathColumns = List<StoredPathColumn>.unmodifiable(<StoredPathColumn>[
     empty: EmptyStoredPath.toNull,
     ledger: _ledger(ManagedFileOwnerKind.videoBook, _kCoverAreas),
   ),
-  // 播放列表各集逐成员记账（设计 §3.2）：同 `video_path`，只有落在选择器副本区域的成员归账本。
+  // 播放列表各集逐成员记账（设计 §3.2）：同 `video_path`，只有落在副本区域的成员归账本。
   StoredPathColumn(
     (FushiDatabase db) => db.videoBooks.playlistJson,
     kPlaylistJsonShape,

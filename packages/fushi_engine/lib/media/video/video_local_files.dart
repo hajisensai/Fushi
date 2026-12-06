@@ -27,7 +27,9 @@ import 'package:fushi_core/fushi_core.dart'
         StoredSubtitleSource,
         VideoBookRow,
         VideoPlaybackSettingsRow,
+        WriteResidueKind,
         deleteLocalFiles,
+        deleteWriteResidue,
         platformPathKey,
         rootRegistry;
 import 'package:path/path.dart' as p;
@@ -39,6 +41,7 @@ import 'package:fushi_engine/media/video/dvd/dvd_angle.dart'
 import 'package:fushi_engine/media/video/dvd/dvd_disc.dart' show isDvdTitlePath;
 import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart'
     show dvdDiscRootForTitlePath, dvdTitleNumberForPath, dvdTitlePath;
+import 'package:fushi_engine/foundation/engine_paths.dart' show enginePaths;
 import 'package:fushi_engine/sync/ttu_filename.dart' show sanitizeTtuFilename;
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show listSidecarSubtitles;
@@ -210,22 +213,6 @@ Set<String> referencedLocalVideoPaths(Iterable<VideoBookRow> rows) => <String>{
       platformPathKey(path),
 };
 
-/// 纯函数：[path] 是否落在某个选择器导入副本目录 [copyDirs] 之内（BUG-2863，
-/// 见 `EnginePaths.pickerImportCopyDirectories`）。落在里面的视频是 app 拷出来的
-/// 副本而非用户原件，删库条目时不论「同时删除本地文件」勾没勾都要回收。
-///
-/// 比对走 [platformPathKey] 归一后的 `p.isWithin`：只认严格位于目录**之内**的
-/// 路径，目录本身与同名前缀的兄弟目录（`tmp2/`）都不算。
-bool isPickerImportCopyPath(String path, Iterable<String> copyDirs) {
-  if (!isLocalVideoFilePath(path)) return false;
-  final String key = platformPathKey(path.trim());
-  for (final String dir in copyDirs) {
-    if (dir.trim().isEmpty) continue;
-    if (p.isWithin(platformPathKey(dir.trim()), key)) return true;
-  }
-  return false;
-}
-
 /// 删除 [candidates] 中真实存在、且不在 [stillReferenced]（[platformPathKey] 归一
 /// 的路径集）里的文件；逐条结果原样回传，失败不吞。
 ///
@@ -355,27 +342,38 @@ Set<String> referencedLocalSubtitlePaths(
 /// [isRealPath] = true（桌面 / 安卓 SAF 解析到原始位置 / 拖入）原样返回，不复制。
 /// false = 平台临时副本（iOS import 模式的 `NSTemporaryDirectory()`、安卓 app
 /// cache）：系统清 tmp、词典 / 外部阅读器导入调 `FilePicker.clearTemporaryFiles()`
-/// 都会把它删掉。这里把它**挪**进
-/// `<copiesRoot>/<sanitize(bookUid)>/<原文件名>` 再返回新路径：先 rename（同卷零
-/// 额外空间），跨卷失败才退回 copy + 删源。保留原文件名，标题 / sidecar 派生不变。
+/// 都会把它删掉。这里把它**挪**进选择器副本区域
+/// （`EnginePaths.pickedVideoCopiesDirectory`，`<support>/imported_videos`）再返回新路径：
+/// 先 rename（同卷零额外空间），跨卷失败才退回 copy + 删源。
 ///
-/// 目标目录按 bookUid 归属 app 自有；同名旧文件（重新选择文件、或同 uid 删后重导
-/// 的残留）先删再落。复制成功但删源失败时撤掉新副本再抛，不留两份。
+/// 落点只能是选择器副本区域（拍板台 `design-b3-d3-playlist-ledger`，守卫
+/// `picked_video_copy_landing_guard_test.dart`）：区域由本函数自己取，调用方给不了别的
+/// 目录。副本归引用它的视频行，只由受管文件账本回收——本函数**不删**区域里任何已有文件：
+/// 落点是 `<区域>/<sanitize(bookUid)>/<n>/<原文件名>`，`n` 取第一个还不存在的序号，同一本书
+/// 重新选择 / 重新链接时旧副本原样留给账本（还被指着就保留，释放了才回收）。保留原文件名，
+/// 标题 / sidecar 派生不变。复制成功但删源失败时撤掉新副本再抛，不留两份。
 Future<String> adoptPickedVideoCopy({
   required String pickedPath,
   required bool isRealPath,
   required String bookUid,
-  required Directory copiesRoot,
 }) async {
   if (isRealPath) return pickedPath;
-  final Directory dir = Directory(
+  final Directory copiesRoot = await enginePaths.pickedVideoCopiesDirectory();
+  final Directory bookDir = Directory(
     p.join(copiesRoot.path, sanitizeTtuFilename(bookUid)),
   );
-  await dir.create(recursive: true);
-  final String target = p.join(dir.path, p.basename(pickedPath));
-  if (platformPathKey(target) == platformPathKey(pickedPath)) return target;
-  final File existing = File(target);
-  if (await existing.exists()) await existing.delete();
+  // 已经在区域里（重试时调用方拿到的是上一次收进来的路径）：原样返回。
+  if (p.isWithin(platformPathKey(bookDir.path), platformPathKey(pickedPath))) {
+    return pickedPath;
+  }
+  final String name = p.basename(pickedPath);
+  String target;
+  int n = 0;
+  do {
+    target = p.join(bookDir.path, '$n', name);
+    n++;
+  } while (await File(target).exists() || await Directory(target).exists());
+  await Directory(p.dirname(target)).create(recursive: true);
   final File source = File(pickedPath);
   try {
     await source.rename(target);
@@ -388,7 +386,9 @@ Future<String> adoptPickedVideoCopy({
   try {
     await source.delete();
   } on FileSystemException {
-    await copied.delete();
+    // 新副本还没被任何行引用（落库在本函数返回之后）：`<n>/` 是本次新建的目录，整个是
+    // 本次写入的残留。
+    await deleteWriteResidue(copied.parent, WriteResidueKind.uncommitted);
     rethrow;
   }
   return target;

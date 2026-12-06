@@ -13,8 +13,6 @@ import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart'
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_pipeline.dart'
     show videoSubtitleJobId, videoSubtitleJobsRootUnder;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/media/video/video_local_files.dart'
-    show isPickerImportCopyPath;
 import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -1124,150 +1122,34 @@ void main() {
     });
   });
 
-  group('iOS 选择器导入副本随删除回收（BUG-2863）', () {
-    late EnginePaths previousPaths;
-    late Directory copyDir;
-    late Directory userDir;
+  // 拍板台 design-b3-d3-playlist-ledger：选择器副本 / iOS 收件箱批次只由受管文件账本回收
+  // （回收器端到端见 fushi_engine `managed_file_keeper_test.dart`）。删行路径只删用户勾选的原件，
+  // 不再按「副本目录」另开一个删除者。
+  test('没勾「同时删除本地文件」：删行不删任何文件（副本由账本回收，原件不动）', () async {
+    final Directory dir = await Directory.systemTemp.createTemp(
+      'fushi_delete_no_files_',
+    );
+    addTearDown(() => dir.delete(recursive: true));
+    final db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final repo = VideoBookRepository(db);
+    final File video = File(p.join(dir.path, 'ep01.mp4'))
+      ..writeAsStringSync('x');
+    final File sub = File(p.join(dir.path, 'ep01.srt'))..writeAsStringSync('x');
+    await repo.database.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: const Value('video/a'),
+        title: const Value('a'),
+        videoPath: Value(rootRegistry.toStored(video.path)),
+      ),
+    );
 
-    setUp(() async {
-      previousPaths = enginePaths;
-      copyDir = await Directory.systemTemp.createTemp('fushi_picker_copy_');
-      userDir = await Directory.systemTemp.createTemp('fushi_user_media_');
-      enginePaths = _PickerCopyEnginePaths(previousPaths, copyDir);
-    });
+    final int deleted = await repo.deleteVideoBooksAndReclaimAssets(<String>[
+      'video/a',
+    ], compactDatabase: false);
 
-    tearDown(() async {
-      enginePaths = previousPaths;
-      await copyDir.delete(recursive: true);
-      await userDir.delete(recursive: true);
-    });
-
-    Future<String> touch(Directory dir, String name) async {
-      final File file = File(p.join(dir.path, name));
-      await file.writeAsString('x');
-      return file.path;
-    }
-
-    test('没勾「同时删除本地文件」也回收副本目录里的视频与同名字幕，原件不动', () async {
-      final db = FushiDatabase.forTesting(NativeDatabase.memory());
-      addTearDown(db.close);
-      final repo = VideoBookRepository(db);
-      final String copy = await touch(copyDir, 'ep01.mp4');
-      final String copySub = await touch(copyDir, 'ep01.srt');
-      final String original = await touch(userDir, 'ep02.mkv');
-      final String originalSub = await touch(userDir, 'ep02.srt');
-      await repo.database.upsertVideoBook(
-        VideoBooksCompanion(
-          bookUid: const Value('video/copy'),
-          title: const Value('copy'),
-          videoPath: Value(rootRegistry.toStored(copy)),
-        ),
-      );
-      await repo.database.upsertVideoBook(
-        VideoBooksCompanion(
-          bookUid: const Value('video/original'),
-          title: const Value('original'),
-          videoPath: Value(rootRegistry.toStored(original)),
-        ),
-      );
-
-      final int deleted = await repo.deleteVideoBooksAndReclaimAssets(<String>[
-        'video/copy',
-        'video/original',
-      ], compactDatabase: false);
-
-      expect(deleted, 2);
-      expect(File(copy).existsSync(), isFalse);
-      expect(File(copySub).existsSync(), isFalse);
-      expect(File(original).existsSync(), isTrue);
-      expect(File(originalSub).existsSync(), isTrue);
-    });
-
-    test('副本仍被幸存行引用 → 保留', () async {
-      final db = FushiDatabase.forTesting(NativeDatabase.memory());
-      addTearDown(db.close);
-      final repo = VideoBookRepository(db);
-      final String copy = await touch(copyDir, 'shared.mp4');
-      for (final String uid in <String>['video/a', 'video/b']) {
-        await repo.database.upsertVideoBook(
-          VideoBooksCompanion(
-            bookUid: Value(uid),
-            title: Value(uid),
-            videoPath: Value(rootRegistry.toStored(copy)),
-          ),
-        );
-      }
-
-      await repo.deleteVideoBooksAndReclaimAssets(<String>[
-        'video/a',
-      ], compactDatabase: false);
-
-      expect(File(copy).existsSync(), isTrue);
-    });
-
-    test('keepLocalFiles 里的副本（已转交音乐库，BUG-4175）→ 保留', () async {
-      final db = FushiDatabase.forTesting(NativeDatabase.memory());
-      addTearDown(db.close);
-      final repo = VideoBookRepository(db);
-      final String copy = await touch(copyDir, 'drama.flac');
-      await repo.database.upsertVideoBook(
-        VideoBooksCompanion(
-          bookUid: const Value('video/drama'),
-          title: const Value('drama'),
-          videoPath: Value(rootRegistry.toStored(copy)),
-        ),
-      );
-
-      final int deleted = await repo.deleteVideoBooksAndReclaimAssets(
-        <String>['video/drama'],
-        compactDatabase: false,
-        keepLocalFiles: <String>[copy],
-      );
-
-      expect(deleted, 1);
-      expect(File(copy).existsSync(), isTrue);
-    });
-
-    test('isPickerImportCopyPath 只认严格位于副本目录之内的本地路径', () {
-      final String root = copyDir.path;
-      final List<String> roots = <String>[root];
-      expect(isPickerImportCopyPath(p.join(root, 'a.mp4'), roots), isTrue);
-      expect(
-        isPickerImportCopyPath(p.join(root, 'sub', 'a.mp4'), roots),
-        isTrue,
-      );
-      expect(isPickerImportCopyPath(root, roots), isFalse);
-      expect(
-        isPickerImportCopyPath('${root}2${p.separator}a.mp4', roots),
-        isFalse,
-      );
-      expect(isPickerImportCopyPath('https://host/a.mp4', roots), isFalse);
-      expect(
-        isPickerImportCopyPath(p.join(root, 'a.mp4'), const <String>[]),
-        isFalse,
-      );
-    });
+    expect(deleted, 1);
+    expect(video.existsSync(), isTrue);
+    expect(sub.existsSync(), isTrue);
   });
-}
-
-/// 模拟 iOS：选择器把文件拷进 [copyDir]；其余根委派原装配。
-class _PickerCopyEnginePaths extends EnginePaths {
-  const _PickerCopyEnginePaths(this.inner, this.copyDir);
-
-  final EnginePaths inner;
-  final Directory copyDir;
-
-  @override
-  Future<Directory> documentsRootDirectory() => inner.documentsRootDirectory();
-
-  @override
-  Future<Directory> supportRootDirectory() => inner.supportRootDirectory();
-
-  @override
-  Future<Directory> tempRootDirectory() => inner.tempRootDirectory();
-
-  @override
-  Future<List<Directory>> pickerImportCopyDirectories() async => <Directory>[
-    copyDir,
-  ];
 }
