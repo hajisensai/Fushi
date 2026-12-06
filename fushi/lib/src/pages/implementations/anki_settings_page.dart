@@ -2690,65 +2690,44 @@ String ankiHandlebarLabel(String option) {
 }
 
 /// [ankiHandlebarLabel] 的裸标签部分（不含「已弃用」标注）。
+///
+/// 按登记表 [AnkiHandlebar] 穷举分派：新加一个占位符没配标签会在编译期报错，选择器里
+/// 不会出现裸字面量。登记表外（带参数的模式等）原样返回。
 String _ankiHandlebarBaseLabel(String option) {
-  switch (option) {
-    case '{card-video}':
-      return t.anki_video_template_title;
-    case '{expression}':
-      return t.handlebar_expression;
-    case '{reading}':
-      return t.handlebar_reading;
-    case '{furigana-plain}':
-      return t.handlebar_furigana_plain;
-    case '{audio}':
-      return t.handlebar_audio;
-    case '{glossary}':
-      return t.handlebar_glossary;
-    case '{glossary-first}':
-      return t.handlebar_glossary_first;
-    case '{glossary-first-2}':
-      return t.handlebar_glossary_first_n(count: 2);
-    case '{glossary-first-3}':
-      return t.handlebar_glossary_first_n(count: 3);
-    case '{selected-glossary}':
-      return t.handlebar_selected_glossary;
-    case '{popup-selection-text}':
-      return t.handlebar_popup_selection_text;
-    case '{popup-selection-html}':
-      return t.handlebar_popup_selection_html;
-    case '{sentence}':
-      return t.handlebar_sentence;
-    case '{cue-sentence}':
-      return t.handlebar_cue_sentence;
-    case '{frequencies}':
-      return t.handlebar_frequencies;
-    case '{frequency-harmonic-rank}':
-      return t.handlebar_frequency_harmonic_rank;
-    case '{pitch-accent-positions}':
-      return t.handlebar_pitch_accent_positions;
-    case '{pitch-accent-positions-inline}':
-      return t.handlebar_pitch_accent_positions_inline;
-    case '{pitch-accent-categories}':
-      return t.handlebar_pitch_accent_categories;
-    case '{phonetic-transcriptions}':
-      return t.handlebar_phonetic_transcriptions;
-    case '{document-title}':
-      return t.handlebar_document_title;
-    case '{clip-timestamp}':
-      return t.handlebar_clip_timestamp;
-    case '{source-link}':
-      return t.handlebar_source_link;
-    case '{card-image}':
-      return t.handlebar_card_image;
-    case '{book-cover}':
-      return t.handlebar_book_cover;
-    case '{video-clip}':
-      return t.handlebar_video_clip;
-    case '{sentence-audio}':
-      return t.handlebar_sentence_audio;
-    default:
-      return option;
-  }
+  final AnkiHandlebar? handlebar = AnkiHandlebar.fromWire(option);
+  if (handlebar == null) return option;
+  return switch (handlebar) {
+    AnkiHandlebar.cardVideo => t.anki_video_template_title,
+    AnkiHandlebar.expression => t.handlebar_expression,
+    AnkiHandlebar.reading => t.handlebar_reading,
+    AnkiHandlebar.furiganaPlain => t.handlebar_furigana_plain,
+    AnkiHandlebar.audio => t.handlebar_audio,
+    AnkiHandlebar.glossary => t.handlebar_glossary,
+    AnkiHandlebar.glossaryFirst => t.handlebar_glossary_first,
+    AnkiHandlebar.glossaryFirst2 => t.handlebar_glossary_first_n(count: 2),
+    AnkiHandlebar.glossaryFirst3 => t.handlebar_glossary_first_n(count: 3),
+    AnkiHandlebar.selectedGlossary => t.handlebar_selected_glossary,
+    AnkiHandlebar.popupSelectionText => t.handlebar_popup_selection_text,
+    AnkiHandlebar.popupSelectionHtml => t.handlebar_popup_selection_html,
+    AnkiHandlebar.sentence => t.handlebar_sentence,
+    AnkiHandlebar.cueSentence => t.handlebar_cue_sentence,
+    AnkiHandlebar.primarySubtitle => t.handlebar_primary_subtitle,
+    AnkiHandlebar.secondarySubtitle => t.handlebar_secondary_subtitle,
+    AnkiHandlebar.frequencies => t.handlebar_frequencies,
+    AnkiHandlebar.frequencyHarmonicRank => t.handlebar_frequency_harmonic_rank,
+    AnkiHandlebar.pitchAccentPositions => t.handlebar_pitch_accent_positions,
+    AnkiHandlebar.pitchAccentPositionsInline =>
+      t.handlebar_pitch_accent_positions_inline,
+    AnkiHandlebar.pitchAccentCategories => t.handlebar_pitch_accent_categories,
+    AnkiHandlebar.phoneticTranscriptions => t.handlebar_phonetic_transcriptions,
+    AnkiHandlebar.documentTitle => t.handlebar_document_title,
+    AnkiHandlebar.clipTimestamp => t.handlebar_clip_timestamp,
+    AnkiHandlebar.sourceLink => t.handlebar_source_link,
+    AnkiHandlebar.cardImage => t.handlebar_card_image,
+    AnkiHandlebar.bookCover => t.handlebar_book_cover,
+    AnkiHandlebar.videoClip => t.handlebar_video_clip,
+    AnkiHandlebar.sentenceAudio => t.handlebar_sentence_audio,
+  };
 }
 
 /// 默认标签回调：恒等返回原字面量（const 构造器默认值需顶层函数）。

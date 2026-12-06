@@ -1206,6 +1206,7 @@ class ImmersionMiningEngine {
       sourceLink: sourceLink,
       sentence: req.sentence,
       cueSentence: req.cueSentence,
+      subtitleTracks: req.subtitleTracks,
       documentTitle: req.documentTitle,
       coverPath: coverPath,
       sentenceAudioPath: audioPath,
