@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart';
-import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
@@ -20,8 +20,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
-import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/srs/srs_mining_choices.dart';
 import 'package:fushi_anki/fushi_anki.dart'
     show AnkiDeck, AnkiNoteType, AnkiSettings, MiningRequestOverrides;
 import 'package:fushi_srs/fushi_srs.dart' show SrsNoteTypeView;
@@ -32,10 +31,26 @@ import 'package:fushi_srs/fushi_srs.dart' show SrsNoteTypeView;
 ///
 /// 额外的制卡按钮（制卡方案）也是这里的行：点行编辑，行尾可删；列表末尾「添加制卡按钮」。
 /// 方案只记它和字段映射不一样的项，落卡时作为单次请求的覆盖项随 fields map 走。
+///
+/// 依赖收窄成偏好仓库 + 两个回调（由设置 schema 注入），不收 `SettingsContext`、不读
+/// Riverpod：`SettingsContext` 持有 AppModel，收它会让本文件进 AppModel 的 import 环
+/// （import_cycle_guard_test）。
 class PopupHeaderButtonsList extends StatefulWidget {
-  const PopupHeaderButtonsList({required this.settingsContext, super.key});
+  const PopupHeaderButtonsList({
+    required this.prefs,
+    required this.onChanged,
+    required this.loadSchemeTarget,
+    super.key,
+  });
 
-  final SettingsContext settingsContext;
+  /// 排布读写的偏好仓库（[PreferencesRepository.popupHeaderButtons]）。
+  final PreferencesRepository prefs;
+
+  /// 排布落库后通知宿主重建（设置页的 `SettingsContext.refresh`）。
+  final VoidCallback onChanged;
+
+  /// 按当前「卡落进哪」读制卡方案编辑器的落点（Anki / 本机复习）。
+  final Future<PopupMiningSchemeTarget> Function() loadSchemeTarget;
 
   @override
   State<PopupHeaderButtonsList> createState() => _PopupHeaderButtonsListState();
@@ -85,18 +100,16 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
   PopupHeaderButtonsConfig? _pending;
 
   PopupHeaderButtonsConfig get _config =>
-      _pending ?? widget.settingsContext.appModel.prefsRepo.popupHeaderButtons;
+      _pending ?? widget.prefs.popupHeaderButtons;
 
   Future<void> _save(PopupHeaderButtonsConfig next) async {
     setState(() => _pending = next);
     try {
-      await widget.settingsContext.appModel.prefsRepo.setPopupHeaderButtons(
-        next,
-      );
+      await widget.prefs.setPopupHeaderButtons(next);
     } finally {
       if (mounted) {
         setState(() => _pending = null);
-        widget.settingsContext.refresh();
+        widget.onChanged();
       }
     }
   }
@@ -124,9 +137,7 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
   }
 
   Future<void> _editScheme(PopupMiningScheme? existing) async {
-    final PopupMiningSchemeTarget target = await loadPopupMiningSchemeTarget(
-      widget.settingsContext.ref,
-    );
+    final PopupMiningSchemeTarget target = await widget.loadSchemeTarget();
     if (!mounted) return;
     final PopupMiningScheme? edited = await showPopupMiningSchemeEditor(
       context: context,
@@ -382,21 +393,6 @@ class PopupMiningSchemeTarget {
     for (final String name in type?.fields ?? settings.fieldMappings.keys)
       (name: name, template: settings.fieldMappings[name] ?? ''),
   ];
-}
-
-/// 按当前「卡落进哪」读制卡方案编辑器的落点。
-Future<PopupMiningSchemeTarget> loadPopupMiningSchemeTarget(
-  WidgetRef ref,
-) async {
-  if (ref.read(miningDestinationProvider).landsInLocalReview) {
-    final SrsMiningChoices? choices = await ref.read(
-      srsMiningChoicesProvider.future,
-    );
-    if (choices != null) return PopupMiningSchemeTarget.fromSrs(choices);
-  }
-  return PopupMiningSchemeTarget.fromAnki(
-    ref.read(ankiViewModelProvider).settings,
-  );
 }
 
 /// 新建 / 编辑一套制卡方案。返回 null = 取消。

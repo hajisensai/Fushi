@@ -36,17 +36,6 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
-/// 播放页的一次性启动任务：页面就绪（这一集能跑字幕生成管线）后打开字幕工作台、开始拉
-/// 整集音频，拉好后停在预填好的「生成字幕」面板上，由用户点开始。
-@immutable
-class VideoSubtitleGenerateLaunch {
-  const VideoSubtitleGenerateLaunch({this.subtitleLanguage});
-
-  /// 用户在网页上正看着的字幕轨语言（[SubtitleGenerateLink.subtitleLanguage]）：播放页这一程
-  /// 的默认字幕语言按它挑，选中的那条随即成为 AI 校对的参考轨。null = 照常按偏好。
-  final String? subtitleLanguage;
-}
-
 /// [subtitleGenerateLinkTarget] 的裁决。
 enum SubtitleGenerateLinkTarget {
   /// 能落地：开播放页。

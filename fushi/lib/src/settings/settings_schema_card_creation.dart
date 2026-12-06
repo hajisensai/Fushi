@@ -1,3 +1,4 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/anki/sync_client/anki_sync_host.dart';
@@ -15,7 +16,7 @@ import 'package:fushi/src/settings/settings_schema_models.dart'
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show buildMineToServerItems;
 import 'package:fushi/src/srs/srs_providers.dart'
-    show miningDestinationProvider;
+    show SrsMiningChoices, miningDestinationProvider, srsMiningChoicesProvider;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi_engine/mining/mining_destination.dart';
@@ -344,8 +345,11 @@ SettingsDestination _buildPopupHeaderButtonsPage() => SettingsDestination(
           id: 'card_creation.popup_buttons.list',
           searchTitle: t.popup_header_buttons_title,
           subtitle: t.popup_header_buttons_hint,
-          builder: (SettingsContext c) =>
-              PopupHeaderButtonsList(settingsContext: c),
+          builder: (SettingsContext c) => PopupHeaderButtonsList(
+            prefs: c.appModel.prefsRepo,
+            onChanged: c.refresh,
+            loadSchemeTarget: () => _loadPopupMiningSchemeTarget(c.ref),
+          ),
         ),
       ],
     ),
@@ -834,3 +838,18 @@ SettingsSection _ankiDeliverySection() => SettingsSection(
     _rowsItem('card_creation.anki.delivery_rows', ankiDeliveryRowsFor),
   ],
 );
+
+/// 按当前「卡落进哪」读制卡方案编辑器的落点。
+Future<PopupMiningSchemeTarget> _loadPopupMiningSchemeTarget(
+  WidgetRef ref,
+) async {
+  if (ref.read(miningDestinationProvider).landsInLocalReview) {
+    final SrsMiningChoices? choices = await ref.read(
+      srsMiningChoicesProvider.future,
+    );
+    if (choices != null) return PopupMiningSchemeTarget.fromSrs(choices);
+  }
+  return PopupMiningSchemeTarget.fromAnki(
+    ref.read(ankiViewModelProvider).settings,
+  );
+}

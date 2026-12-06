@@ -2,6 +2,22 @@
 // 的链接分类也用它，不必为了判一个 host 把播放页 / 数据库拉进平台层的 import 图。
 
 import 'package:fushi_cli/fushi_cli.dart' show isHttpUrl;
+import 'package:meta/meta.dart' show immutable;
+
+/// 播放页的一次性启动任务：页面就绪（这一集能跑字幕生成管线）后打开字幕工作台、开始拉
+/// 整集音频，拉好后停在预填好的「生成字幕」面板上，由用户点开始。
+///
+/// 放在这个纯数据文件而不是落地流程 `subtitle_generate_link_launch.dart` 里：播放页只要这个
+/// 类型，落地流程却要读 AppModel、push 播放页；播放页 import 落地流程会把它拖进 AppModel 的
+/// import 环（import_cycle_guard_test）。
+@immutable
+class VideoSubtitleGenerateLaunch {
+  const VideoSubtitleGenerateLaunch({this.subtitleLanguage});
+
+  /// 用户在网页上正看着的字幕轨语言（[SubtitleGenerateLink.subtitleLanguage]）：播放页这一程
+  /// 的默认字幕语言按它挑，选中的那条随即成为 AI 校对的参考轨。null = 照常按偏好。
+  final String? subtitleLanguage;
+}
 
 /// 浏览器扩展播放器菜单「在 Fushi 中生成字幕」（拍板台 Cw5paA2akm）交给 app 的深链：
 /// `fushi://subtitles/generate?url=<观看页>&lang=<字幕轨语言>&title=<页面标题>`。

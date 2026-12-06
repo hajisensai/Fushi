@@ -193,7 +193,7 @@ import 'package:fushi/src/media/video/subtitle/video_stream_subtitle_audio.dart'
         videoStreamSubtitleAudioKey,
         videoStreamSubtitleExportDirUnder,
         videoStreamSubtitleFrameSource;
-import 'package:fushi/src/media/video/subtitle/subtitle_generate_link_launch.dart'
+import 'package:fushi/src/media/video/subtitle/subtitle_generate_link.dart'
     show VideoSubtitleGenerateLaunch;
 import 'package:fushi/src/media/video/subtitle/video_stream_subtitle_audio_panel.dart'
     show VideoStreamSubtitleAudioPanel;

@@ -25,7 +25,8 @@ import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/media/sources/book_cover_file_resolver.dart'
+    show resolveBookCoverFilePath;
 
 /// 每部作品最多展示的词数。
 const int kPanoramaWordsPerWork = 40;
@@ -420,7 +421,7 @@ List<String> panoramaSourceKeys(SrsSourceRef? source) {
 
 /// 书 / 漫画的 `epub_books.cover_path` 是相对 `extract_dir` 的路径（如
 /// `item/image/cover.jpg`），不能直接当文件读。与书架同一套解析
-/// （[ReaderFushiSource.resolveCoverFilePath]：拼解压目录、大小写不敏感、
+/// （[resolveBookCoverFilePath]：拼解压目录、大小写不敏感、
 /// `cover.jpg` 等兜底）转成磁盘绝对路径；找不到文件为 null。逐目录列文件，放后台 isolate。
 Future<List<String?>> panoramaResolveBookCovers(List<(String, String?)> books) {
   return runIsolateWithRoots<List<String?>>(
@@ -428,7 +429,7 @@ Future<List<String?>> panoramaResolveBookCovers(List<(String, String?)> books) {
       for (final (String extractDir, String? coverPath) in books)
         extractDir.isEmpty
             ? null
-            : ReaderFushiSource.resolveCoverFilePath(
+            : resolveBookCoverFilePath(
                 extractDir: extractDir,
                 coverPath: coverPath,
               ),
