@@ -31,8 +31,6 @@ library;
 
 import 'dart:convert';
 
-import 'package:drift/drift.dart';
-
 import '../../../utils/cert_fingerprint.dart';
 import '../../database.dart';
 
@@ -107,27 +105,14 @@ String _decodeSecret(String encoded) {
   }
 }
 
-Future<String?> _readPref(FushiDatabase db, String key) async {
-  final QueryRow? row = await db
-      .customSelect(
-        'SELECT value FROM preferences WHERE key = ?',
-        variables: <Variable<Object>>[Variable<String>(key)],
-      )
-      .getSingleOrNull();
-  return row?.read<String>('value');
-}
-
 /// 跑 v185 ⑤（见库文档）。须在调用方的事务里调。
 Future<V185PairingReport> materializeInterconnectPairing(
   FushiDatabase db,
 ) async {
   final V185PairingReport report = V185PairingReport();
-  final String? urlsRaw = await _readPref(db, kV185PairingUrlsPrefKey);
-  final String? legacyUrl = await _readPref(db, kV185PairingLegacyUrlPrefKey);
-  final String? tokenRaw = await _readPref(
-    db,
-    kV185PairingFallbackTokenPrefKey,
-  );
+  final String? urlsRaw = await db.getPref(kV185PairingUrlsPrefKey);
+  final String? legacyUrl = await db.getPref(kV185PairingLegacyUrlPrefKey);
+  final String? tokenRaw = await db.getPref(kV185PairingFallbackTokenPrefKey);
 
   final List<Map<String, Object?>> rows;
   if (urlsRaw != null) {
@@ -171,23 +156,13 @@ Future<V185PairingReport> materializeInterconnectPairing(
   }
 
   if (changed) {
-    await db.customStatement(
-      'INSERT INTO preferences (key, value) VALUES (?, ?) '
-      'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-      <Object?>[kV185PairingUrlsPrefKey, jsonEncode(rows)],
-    );
+    await db.putPrefRowUnstamped(kV185PairingUrlsPrefKey, jsonEncode(rows));
   }
-  if (tokenRaw != null) {
-    await db.customStatement('DELETE FROM preferences WHERE key = ?', <Object?>[
-      kV185PairingFallbackTokenPrefKey,
-    ]);
-    report.fallbackTokenRetired = true;
-  }
-  if (legacyUrl != null) {
-    await db.customStatement('DELETE FROM preferences WHERE key = ?', <Object?>[
-      kV185PairingLegacyUrlPrefKey,
-    ]);
-  }
+  await db.deletePrefs(<String>[
+    if (tokenRaw != null) kV185PairingFallbackTokenPrefKey,
+    if (legacyUrl != null) kV185PairingLegacyUrlPrefKey,
+  ]);
+  report.fallbackTokenRetired = tokenRaw != null;
   return report;
 }
 

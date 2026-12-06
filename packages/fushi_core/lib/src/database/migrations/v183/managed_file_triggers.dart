@@ -228,11 +228,15 @@ const String _kRefPathSql =
     'managed_file_refs.rel_path';
 
 /// [column] 的新值里还出现引用行那个文件的条件（见库文档：保守判据）。
+///
+/// 结果恒为 0 / 1、不为 NULL：几列的条件按 `OR` 拼起来再取 `NOT`，任何一列给出 NULL
+/// （JSON 列为 NULL 时 `instr` 是 NULL）都会让整个判据变成 NULL、该释放的引用不释放——
+/// 同一张表上有可空 JSON 账本列（`video_books.playlist_json`，v185）时就会发生。
 String _stillNamedSql(StoredPathColumn column, FushiDatabase db) {
   final String value = 'NEW."${column.of(db).name}"';
   return switch (column.shape) {
     BarePathShape() || SubtitleSourceShape() => '$value IS $_kRefPathSql',
-    _ => '(instr($value, json_quote($_kRefPathSql)) > 0)',
+    _ => '(coalesce(instr($value, json_quote($_kRefPathSql)), 0) > 0)',
   };
 }
 
